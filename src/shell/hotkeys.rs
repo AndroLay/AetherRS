@@ -393,7 +393,11 @@ fn hk_launch_settings_uri(uri: &str) {
 
 /// "ms-settings:page=SettingsPageFonts": pages without an address of their own are opened by the name Windows has for them.
 fn settings_page(uri: &str) -> Option<&str> {
-    uri.strip_prefix(crate::aether_settings::model::winlist::TARGET).filter(|p| crate::aether_settings::model::winlist::is_page(p))
+    uri.strip_prefix("ms-settings:page=").filter(|p| {
+        p.starts_with("SettingsPage")
+            && p.len() < 80
+            && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    })
 }
 
 /// Hand the job to a new launcher thread. Thread creation fails -> the job is freed.

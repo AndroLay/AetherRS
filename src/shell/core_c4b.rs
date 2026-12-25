@@ -1110,8 +1110,11 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             super::cal_sync::sync_async();
             return LRESULT(1);
         }
-        if let Some(s) = crate::aether_settings::model::spaces::said() {
-            super::hotkeys::hk_toast(&s, 0xE7C4);
+        if let Some(s) = crate::reg::get_string(crate::reg::OUR_KEY, "SpaceSaid") {
+            crate::reg::delete_value(crate::reg::OUR_KEY, "SpaceSaid");
+            if !s.is_empty() {
+                super::hotkeys::hk_toast(&s, 0xE7C4);
+            }
         }
         if !settings_reload() {
             return LRESULT(1);
@@ -1834,7 +1837,7 @@ pub fn w_win_main() -> i32 {
 
     // settings, theme and formats.
     super::look_trial::finish_old(); // before the settings are read
-    crate::aether_settings::model::setup::open_if_new();
+    open_setup_if_new();
     crate::envs::refresh();
     load_settings();
     // Keep the AetherRS apps' file-handler registration in step with settings.ini (no-op when unchanged).
@@ -2035,20 +2038,7 @@ pub fn w_win_main() -> i32 {
     media_tick();
     super::net_watch::start();
     super::notif_worker::start(MSG.get());
-    crate::updates::start_reminder(
-        || ini_int("updates", "appnotify", 1) != 0,
-        |title, body| {
-            super::notif_worker::push(NtNotif {
-                app: "Updates".into(),
-                title,
-                body,
-                aumid: crate::updates::REMINDER.into(),
-                // SAFETY: only reads the tick counter.
-                t: unsafe { windows::Win32::System::SystemInformation::GetTickCount64() },
-                ..Default::default()
-            })
-        },
-    );
+    spawn_bg_app_update_reminder();
     super::cal_sync::init_and_sync();
     super::nightlight::init();
     super::livewall_host::sync();
@@ -2089,4 +2079,73 @@ pub fn w_win_main() -> i32 {
     }
     log("exit: wWinMain done");
     0
+}
+
+/// Opens the first-run Setup page once after initial installation without linking `aether_settings::model`.
+fn open_setup_if_new() {
+    if crate::reg::our_dword("SetupPending") == 0 {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("first-setup".into()).stack_size(128 * 1024).spawn(|| {
+        std::thread::sleep(Duration::from_secs(4));
+        while unsafe { FindWindowW(w!("AetherRSSetup"), PCWSTR::null()) }.is_ok_and(|h| !h.0.is_null()) {
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        if crate::reg::our_dword("SetupPending") != 0 {
+            let exe = crate::log::exe_dir().join("aethersettings.exe");
+            if exe.is_file() {
+                let _ = std::process::Command::new(exe).arg("--page=setup").spawn();
+            }
+        }
+    });
+}
+
+/// Runs the daily app-update reminder via `aethersettings.exe --bg-app-updates` so `aethershell.exe`
+/// does not link the Windows Package Manager / winget client.
+fn spawn_bg_app_update_reminder() {
+    use std::os::windows::process::CommandExt;
+    let _ = std::thread::Builder::new().name("app-reminder".into()).stack_size(192 * 1024).spawn(|| {
+        std::thread::sleep(Duration::from_secs(5 * 60));
+        loop {
+            let enabled = aether_core::ini::IniStore::new()
+                .get("updates", "appnotify")
+                .and_then(|v| v.trim().parse::<i32>().ok())
+                .map(|n| n != 0)
+                .unwrap_or(true);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let last = crate::reg::get_string(crate::reg::OUR_KEY, "LastAppUpdateCheck")
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            if enabled && crate::updates::reminder_due(now, last) {
+                let exe = crate::log::exe_dir().join("aethersettings.exe");
+                if exe.is_file()
+                    && std::process::Command::new(exe)
+                        .arg("--bg-app-updates")
+                        .creation_flags(0x0800_0000)
+                        .status()
+                        .is_ok()
+                {
+                    if let Some(raw) = crate::reg::get_string(crate::reg::OUR_KEY, "PendingAppUpdateNotice") {
+                        crate::reg::delete_value(crate::reg::OUR_KEY, "PendingAppUpdateNotice");
+                        if let Some((title, body)) = raw.split_once('\t') {
+                            if !title.is_empty() {
+                                super::notif_worker::push(NtNotif {
+                                    app: "Updates".into(),
+                                    title: title.into(),
+                                    body: body.into(),
+                                    aumid: crate::updates::REMINDER.into(),
+                                    // SAFETY: only reads the tick counter.
+                                    t: unsafe { GetTickCount64() },
+                                    ..Default::default()
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    });
 }

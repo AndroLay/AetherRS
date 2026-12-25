@@ -2,31 +2,42 @@
 //! hides the taskbar or can't be read never locks anybody out. The question belongs to the shell, not to Settings: closing
 //! Settings changes nothing, and after a crash the old look is back at the next start.
 
-use crate::aether_settings::model::{themes, Store};
 use crate::reg;
 use crate::wide::{pcw, to_wide_z};
+use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+const TRIAL: &str = "LookTrial";
 const SECONDS: u32 = 15;
 static OPEN: AtomicBool = AtomicBool::new(false);
 static ASKING: AtomicU32 = AtomicU32::new(0);
 
+fn revert_theme_via_settings() -> bool {
+    let exe = crate::log::exe_dir().join("aethersettings.exe");
+    exe.is_file()
+        && std::process::Command::new(exe)
+            .arg("--bg-theme-back")
+            .creation_flags(0x0800_0000)
+            .status()
+            .is_ok_and(|s| s.success())
+}
+
 /// At the start of the shell: a trial that nobody answered.
 pub fn finish_old() {
-    if reg::our_dword(themes::TRIAL) != 0 {
-        reg::delete_value(reg::OUR_KEY, themes::TRIAL);
-        let back = themes::go_back(&Store::new());
+    if reg::our_dword(TRIAL) != 0 {
+        reg::delete_value(reg::OUR_KEY, TRIAL);
+        let back = revert_theme_via_settings();
         crate::log::log(&format!("look: the trial of a theme never ended; the old look is back: {back}"));
     }
 }
 
 /// The settings have changed: if that was a theme from a file, ask.
 pub fn begin() {
-    if reg::our_dword(themes::TRIAL) == 0 || OPEN.swap(true, Ordering::SeqCst) {
+    if reg::our_dword(TRIAL) == 0 || OPEN.swap(true, Ordering::SeqCst) {
         return;
     }
     let ask = || {
@@ -38,10 +49,10 @@ pub fn begin() {
         let kind = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND;
         // SAFETY: both texts end with a zero and live until the question is answered.
         let keep = unsafe { MessageBoxW(None, pcw(&text), pcw(&title), kind) } == IDYES;
-        reg::delete_value(reg::OUR_KEY, themes::TRIAL);
+        reg::delete_value(reg::OUR_KEY, TRIAL);
         OPEN.store(false, Ordering::SeqCst);
         if !keep {
-            themes::go_back(&Store::new());
+            let _ = revert_theme_via_settings();
             // SAFETY: tells our own programs to read the settings again.
             let _ = unsafe { PostMessageW(Some(HWND_BROADCAST), crate::app_frame::settings_msg(), WPARAM(0), LPARAM(0)) };
         }

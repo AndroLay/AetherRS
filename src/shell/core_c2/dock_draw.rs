@@ -19,7 +19,7 @@ fn draw_own_start(cx: f32, cy: f32, s: f32) -> bool {
     if own.0 != which {
         icon_free(&mut own.1);
         own.0 = which;
-        let file = crate::aether_settings::model::install_dir().join(crate::aether_settings::model::start_pic::FILE);
+        let file = crate::log::exe_dir().join("start-button.png");
         own.1.src = std::fs::read(file).ok().and_then(|b| super::core_c1::decode_art_bytes(&b, 128));
     }
     if own.1.src.is_none() {

@@ -144,7 +144,11 @@ pub fn go_beside(name: Option<String>) {
             Some(n) => go(&store, &n),
             None => next(&store).unwrap_or_else(|| Err("Add workspaces in Settings first".into())),
         };
-        *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(r.unwrap_or_else(|e| e)).filter(|s| !s.is_empty());
+        let msg = r.unwrap_or_else(|e| e);
+        if !msg.is_empty() {
+            crate::reg::set_string(crate::reg::OUR_KEY, "SpaceSaid", &msg);
+            *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg);
+        }
         super::notify_shell();
     };
     let _ = std::thread::Builder::new().name("workspace".into()).stack_size(512 * 1024).spawn(work);

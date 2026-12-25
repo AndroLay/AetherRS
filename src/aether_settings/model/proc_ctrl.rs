@@ -1972,52 +1972,106 @@ fn fetch_latest_github_tag() -> Option<String> {
     extract_json_tag_name(&String::from_utf8_lossy(&body))
 }
 
-/// Non-blocking background auto-updater spawned at `aethershell` startup.
+/// Non-blocking background auto-updater spawned at `aethershell` / `apps_triggers` startup.
 /// Respects `[shell] autoupdate` (default `1`) and checks GitHub Releases at most once every 12 hours.
 pub fn spawn_background_auto_update() {
     std::thread::spawn(|| {
         std::thread::sleep(std::time::Duration::from_secs(18));
-        let st = Store::new();
-        let enabled = st
-            .get("shell", "autoupdate")
-            .and_then(|v| v.trim().parse::<i32>().ok())
-            .map(|n| n != 0)
-            .unwrap_or(true);
-        if !enabled {
-            return;
-        }
-        let now_secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let last = crate::reg::get_string(crate::reg::OUR_KEY, "LastAutoUpdateCheck")
-            .and_then(|s| s.trim().parse::<u64>().ok())
-            .unwrap_or(0);
-        if now_secs.saturating_sub(last) < 12 * 3600 {
-            return;
-        }
-        // An update starts the desktop again: not in the middle of a game.
-        while crate::shell::game::playing() {
-            std::thread::sleep(std::time::Duration::from_secs(120));
-        }
-        let _ = crate::reg::set_string(crate::reg::OUR_KEY, "LastAutoUpdateCheck", &now_secs.to_string());
-        let Some(latest_tag) = fetch_latest_github_tag() else {
-            return;
-        };
-        let cur_v = parse_semver(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0, 0));
-        let lat_v = parse_semver(&latest_tag).unwrap_or((0, 0, 0));
-        if lat_v > cur_v {
-            if crate::printers::has_active_print_jobs() {
-                crate::log::log("auto-update deferred: active print job in progress");
-                return;
-            }
-            let act = aether_island_sdk::Activity::new("aether:update", "AetherRS", format!("Updating to {latest_tag}..."))
-                .subtitle("Downloading latest GitHub Release")
-                .transient_ms(6000);
-            let _ = aether_island_sdk::send_to_island(&aether_island_sdk::WireMessage::Upsert(act));
-            let _ = download_and_launch_update(&latest_tag, true);
-        }
+        run_background_auto_update_sync();
     });
+}
+
+/// Synchronous body of the background GitHub Releases auto-update check (also invoked via `aethersettings.exe --bg-auto-update`).
+pub fn run_background_auto_update_sync() {
+    let st = Store::new();
+    let enabled = st
+        .get("shell", "autoupdate")
+        .and_then(|v| v.trim().parse::<i32>().ok())
+        .map(|n| n != 0)
+        .unwrap_or(true);
+    if !enabled {
+        return;
+    }
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let last = crate::reg::get_string(crate::reg::OUR_KEY, "LastAutoUpdateCheck")
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    if now_secs.saturating_sub(last) < 12 * 3600 {
+        return;
+    }
+    // An update starts the desktop again: not in the middle of a game.
+    while crate::shell::game::playing() {
+        std::thread::sleep(std::time::Duration::from_secs(120));
+    }
+    let _ = crate::reg::set_string(crate::reg::OUR_KEY, "LastAutoUpdateCheck", &now_secs.to_string());
+    let Some(latest_tag) = fetch_latest_github_tag() else {
+        return;
+    };
+    let cur_v = parse_semver(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0, 0));
+    let lat_v = parse_semver(&latest_tag).unwrap_or((0, 0, 0));
+    if lat_v > cur_v {
+        if crate::printers::has_active_print_jobs() {
+            crate::log::log("auto-update deferred: active print job in progress");
+            return;
+        }
+        let act = aether_island_sdk::Activity::new("aether:update", "AetherRS", format!("Updating to {latest_tag}..."))
+            .subtitle("Downloading latest GitHub Release")
+            .transient_ms(6000);
+        let _ = aether_island_sdk::send_to_island(&aether_island_sdk::WireMessage::Upsert(act));
+        let _ = download_and_launch_update(&latest_tag, true);
+    }
+}
+
+/// Headless background helper commands run by `aethersettings.exe` on behalf of `aethershell.exe`,
+/// keeping the Settings schema, theme engine, workspace manager, and update client out of `aethershell.exe`.
+pub fn run_bg_command() -> Option<i32> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let first = args.first()?.as_str();
+    match first {
+        "--bg-auto-update" => {
+            run_background_auto_update_sync();
+            Some(0)
+        }
+        "--bg-app-updates" => {
+            if let Some((title, body)) = crate::updates::check_reminder_once() {
+                let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
+                crate::reg::set_string(
+                    crate::reg::OUR_KEY,
+                    "PendingAppUpdateNotice",
+                    &format!("{}\t{}", clean(&title), clean(&body)),
+                );
+            }
+            Some(0)
+        }
+        "--bg-theme" => {
+            let name = args.get(1).map(String::as_str).unwrap_or("");
+            let ok = !name.is_empty() && super::themes::use_named(&Store::new(), name);
+            Some(if ok { 0 } else { 1 })
+        }
+        "--bg-theme-back" => {
+            let ok = super::themes::go_back(&Store::new());
+            Some(if ok { 0 } else { 1 })
+        }
+        "--bg-space" | "--bg-space-next" => {
+            let store = Store::new();
+            let r = if first == "--bg-space" {
+                let name = args.get(1).map(String::as_str).unwrap_or("");
+                super::spaces::go(&store, name)
+            } else {
+                super::spaces::next(&store).unwrap_or_else(|| Err("Add workspaces in Settings first".into()))
+            };
+            let msg = r.unwrap_or_else(|e| e);
+            if !msg.is_empty() {
+                crate::reg::set_string(crate::reg::OUR_KEY, "SpaceSaid", &msg);
+            }
+            notify_shell();
+            Some(0)
+        }
+        _ => None,
+    }
 }
 
 fn check_aether_updates() -> String {

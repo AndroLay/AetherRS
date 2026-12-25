@@ -732,27 +732,35 @@ pub fn reminder_due(now: u64, last: u64) -> bool {
     now < last || now - last >= 24 * 3600
 }
 
-/// Once a day, tell about app updates through `show(title, text)`. `on()` = the setting. Nothing is shown twice for
-/// the same updates. The package manager is only loaded for the check.
-pub fn start_reminder(on: impl Fn() -> bool + Send + 'static, show: impl Fn(String, String) + Send + 'static) {
+/// Runs one daily app-update check and returns the notification `(title, text)` when new updates are found.
+pub fn check_reminder_once() -> Option<(String, String)> {
     use crate::reg::{get_string, set_string, OUR_KEY};
     const LAST: &str = "LastAppUpdateCheck";
     const SHOWN: &str = "LastAppUpdateShown";
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let last = get_string(OUR_KEY, LAST).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    if !reminder_due(now, last) {
+        return None;
+    }
+    set_string(OUR_KEY, LAST, &now.to_string());
+    let list = apps::check().ok()?;
+    let key = list.iter().map(|a| format!("{}={}", a.id, a.to)).collect::<Vec<_>>().join("|");
+    if get_string(OUR_KEY, SHOWN).as_deref() == Some(key.as_str()) {
+        return None;
+    }
+    set_string(OUR_KEY, SHOWN, &key);
+    reminder_text(&list)
+}
+
+/// Once a day, tell about app updates through `show(title, text)`. `on()` = the setting. Nothing is shown twice for
+/// the same updates. The package manager is only loaded for the check.
+pub fn start_reminder(on: impl Fn() -> bool + Send + 'static, show: impl Fn(String, String) + Send + 'static) {
     let _ = std::thread::Builder::new().name("app-reminder".into()).stack_size(256 * 1024).spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(5 * 60));
         loop {
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let last = get_string(OUR_KEY, LAST).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-            if on() && reminder_due(now, last) {
-                set_string(OUR_KEY, LAST, &now.to_string());
-                if let Ok(list) = apps::check() {
-                    let key = list.iter().map(|a| format!("{}={}", a.id, a.to)).collect::<Vec<_>>().join("|");
-                    if get_string(OUR_KEY, SHOWN).as_deref() != Some(key.as_str()) {
-                        set_string(OUR_KEY, SHOWN, &key);
-                        if let Some((title, text)) = reminder_text(&list) {
-                            show(title, text);
-                        }
-                    }
+            if on() {
+                if let Some((title, text)) = check_reminder_once() {
+                    show(title, text);
                 }
             }
             std::thread::sleep(std::time::Duration::from_secs(3600));

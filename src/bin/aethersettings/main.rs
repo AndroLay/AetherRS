@@ -8,5 +8,8 @@ fn main() {
     if aether_rs::to_windows::command() {
         return;
     }
+    if let Some(code) = aether_rs::aether_settings::model::run_bg_command() {
+        std::process::exit(code);
+    }
     std::process::exit(aether_rs::aether_settings::run());
 }

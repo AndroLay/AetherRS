@@ -508,15 +508,55 @@ fn menu_flags(base: MENU_ITEM_FLAGS, extra: MENU_ITEM_FLAGS, on: bool) -> MENU_I
     }
 }
 
+/// Workspace names stored as `workspaces/*.aethertheme` (mirrors `spaces::names()` without pulling `aether_settings::model`).
+fn workspace_names() -> Vec<String> {
+    let dir = crate::log::exe_dir().join("workspaces");
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("aethertheme")))
+        .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
+        .take(12)
+        .collect();
+    v.sort_by_key(|n| n.to_lowercase());
+    v
+}
+
+/// Switch workspace asynchronously via `aethersettings.exe` (`None` = next workspace).
+pub(crate) fn switch_workspace_async(name: Option<&str>) {
+    use std::os::windows::process::CommandExt;
+    let exe = crate::log::exe_dir().join("aethersettings.exe");
+    if !exe.is_file() {
+        return;
+    }
+    let mut cmd = std::process::Command::new(exe);
+    match name {
+        Some(n) => {
+            cmd.args(["--bg-space", n]);
+        }
+        None => {
+            cmd.arg("--bg-space-next");
+        }
+    }
+    let _ = cmd.creation_flags(0x0800_0000).spawn();
+}
+
 /// "Workspace" with all of them, once there are some.
 fn append_spaces(m: HMENU) -> Vec<String> {
-    use crate::aether_settings::model::{spaces, Store};
-    let all = spaces::names();
+    let all = workspace_names();
     if all.is_empty() {
         return all;
     }
     let Ok(sub) = (unsafe { CreatePopupMenu() }) else { return Vec::new() };
-    let here = spaces::now(&Store::new());
+    let here_raw = ini_string("shell", "workspace", "", 128);
+    let here = (!here_raw.is_empty()
+        && crate::log::exe_dir()
+            .join("workspaces")
+            .join(format!("{here_raw}.aethertheme"))
+            .is_file())
+    .then_some(here_raw);
     for (i, n) in all.iter().enumerate() {
         let name = crate::wide::to_wide_z(&n.replace('&', "&&"));
         let raw = crate::lang::raw(); // names stay as they were written
@@ -648,7 +688,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         CMD_SPACES => open_aether_settings(Some("--page=workspaces")),
         c if (CMD_SPACE0..CMD_SPACES).contains(&c) => {
             if let Some(n) = spaces.get((c - CMD_SPACE0) as usize) {
-                crate::aether_settings::model::spaces::go_beside(Some(n.clone()));
+                switch_workspace_async(Some(n));
             }
         }
         _ => {}

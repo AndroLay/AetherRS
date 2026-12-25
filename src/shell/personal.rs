@@ -70,7 +70,7 @@ fn run(action: &str) {
                 super::slideshow::slideshow_next();
             }
         }
-        "nextspace" => crate::aether_settings::model::spaces::go_beside(None),
+        "nextspace" => super::core_c3b::switch_workspace_async(None),
         "settings" => {
             open_aether_settings(None);
         }

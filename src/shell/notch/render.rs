@@ -1954,7 +1954,7 @@ fn nt_act(id: i32) {
                             _ => "",
                         };
                         if !exe_name.is_empty() {
-                            let p = crate::aether_settings::model::install_dir().join(exe_name);
+                            let p = crate::log::exe_dir().join(exe_name);
                             if p.is_file() {
                                 shell_open(&p.to_string_lossy());
                             }

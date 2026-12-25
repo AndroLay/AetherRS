@@ -3,7 +3,7 @@
 //! until then.
 
 use super::prelude::*;
-use crate::aether_settings::model::{themes, Store};
+use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::SeqCst};
 use windows::Win32::UI::WindowsAndMessaging::HWND_BROADCAST;
 
@@ -110,11 +110,18 @@ pub fn look(changed: bool) {
             BUSY.store(false, SeqCst); // now it is known where the sun rises; look again in the next minute
             return;
         }
-        let store = Store::new();
         let done = if themed && !name.is_empty() {
-            themes::use_named(&store, &name)
+            let exe = crate::log::exe_dir().join("aethersettings.exe");
+            exe.is_file()
+                && std::process::Command::new(exe)
+                    .args(["--bg-theme", &name])
+                    .creation_flags(0x0800_0000)
+                    .status()
+                    .is_ok_and(|s| s.success())
         } else {
-            store.set("shell", "theme", Some(if day { "light" } else { "dark" }))
+            aether_core::ini::IniStore::new()
+                .set("shell", "theme", if day { "light" } else { "dark" })
+                .is_ok()
         };
         if windows {
             super::theme_fade::set_dark(!day, !day);
