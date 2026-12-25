@@ -30,6 +30,9 @@ const LOWER: u32 = 23;
 const REMOVE: u32 = 24;
 const TIDY: u32 = 25;
 const SHOW: u32 = 26;
+const BROWSE_ADD: u32 = 27;
+const REVEAL: u32 = 28;
+const CONFIRM_SYS_CHANGE: u32 = 29;
 const ADMIN: u32 = 30;
 const SAVE: u32 = 31;
 /// Longer than this no variable may be.
@@ -65,9 +68,30 @@ pub struct Page {
     tools: Vec<Found>,
     history: History,
     fresh: String,
+    pending_sys_val: Option<(String, String)>,
+    reveal_secret: bool,
     find: String,
     said: String,
     denied: bool,
+}
+
+/// Core Windows system variables whose accidental corruption can break shells or programs.
+fn is_critical_sys(name: &str) -> bool {
+    [
+        "path",
+        "pathext",
+        "systemroot",
+        "windir",
+        "comspec",
+        "temp",
+        "tmp",
+        "os",
+        "processor_architecture",
+        "systemdrive",
+        "programfiles",
+    ]
+    .iter()
+    .any(|k| name.eq_ignore_ascii_case(k))
 }
 
 fn text((_, b): &Raw) -> String {
@@ -204,8 +228,8 @@ impl Tool for Page {
 
     fn paint(&mut self, ui: &mut Ui, r: Rect) {
         let mut b = vec![
-            ("Mine", MINE, matches!(self.show, Show::Mine) || self.show == Show::Folders && !self.pc),
-            ("Whole PC", PC, matches!(self.show, Show::Pc) || self.show == Show::Folders && self.pc),
+            ("User variables", MINE, matches!(self.show, Show::Mine) || self.show == Show::Folders && !self.pc),
+            ("System variables", PC, matches!(self.show, Show::Pc) || self.show == Show::Folders && self.pc),
             ("Developer tools", TOOLS, self.show == Show::Tools),
         ];
         if self.history.can_undo() {
@@ -273,26 +297,37 @@ impl Tool for Page {
             Show::Mine | Show::Pc => {
                 if let Some((n, r)) = self.chosen.and_then(|c| self.vars.get(c)) {
                     let v = text(r);
+                    let secret = is_secret(n);
                     ui.title(&mut p, n);
-                    let mut b = vec![("Change", CHANGE, !is_list(n, &v)), ("Copy", COPY, false), ("Delete", DELETE, false)];
+                    let mut b = vec![("Edit", CHANGE, !is_list(n, &v)), ("Copy", COPY, false), ("Delete", DELETE, false)];
                     if is_list(n, &v) {
-                        b.insert(0, ("Folders one by one", FOLDERS, true));
+                        b.insert(0, ("Edit folders", FOLDERS, true));
+                    }
+                    if secret {
+                        b.push((if self.reveal_secret { "Hide value" } else { "Reveal value" }, REVEAL, false));
                     }
                     p.y = ui.buttons(p.r.left, p.r.right, p.y, &b) + 6.0;
-                    ui.fact(&mut p, "Contents", &if is_list(n, &v) { envs::split(&v).join("\n") } else { v }, true);
+                    let shown_val = if secret && !self.reveal_secret {
+                        "\u{2022}".repeat(12)
+                    } else if is_list(n, &v) {
+                        envs::split(&v).join("\n")
+                    } else {
+                        v
+                    };
+                    ui.fact(&mut p, "Value", &shown_val, true);
                     p.y += 6.0;
                 }
                 p.y = ui.buttons(p.r.left, p.r.right, p.y, &[("New variable", NEW, false), ("Save all to a file", SAVE, false)]) + 6.0;
-                let who = if self.show == Show::Mine { "These are only for you and need no administrator. A variable of yours goes before one of the PC with the same name." } else { "These are for everybody who uses this PC. Changing them needs an administrator." };
+                let who = if self.show == Show::Mine { "User variables apply only to your account and do not require administrator rights. They override System variables of the same name (except PATH, which appends)." } else { "System variables apply to every user on this PC and require administrator rights to change." };
                 ui.long(&mut p, who, false);
                 ui.long(&mut p, "New programs know a change at once. Terminals that are open have to be opened again. Before every change, what was there is saved, and Undo takes it back.", false);
             }
             Show::Folders => {
                 let name = self.chosen.and_then(|c| self.vars.get(c)).map_or("", |v| v.0.as_str());
                 ui.title(&mut p, name);
-                let mut b = vec![("Add a folder", ADD, true), ("Back", BACK, false)];
+                let mut b = vec![("Add folder", ADD, true), ("Browse folder...", BROWSE_ADD, false), ("Back", BACK, false)];
                 if self.troubled() > 0 {
-                    b.insert(1, ("Remove what is missing or there twice", TIDY, false));
+                    b.insert(2, ("Remove what is missing or there twice", TIDY, false));
                 }
                 p.y = ui.buttons(p.r.left, p.r.right, p.y, &b) + 6.0;
                 if let Some(f) = self.folder.and_then(|i| self.folders.get(i)) {
@@ -300,9 +335,9 @@ impl Tool for Page {
                     let vars = both();
                     let full = envs::expand(f, &envs::lookup(&vars));
                     if full != *f {
-                        ui.fact(&mut p, "That is", &full, true);
+                        ui.fact(&mut p, "Resolves to", &full, true);
                     }
-                    p.y = ui.buttons(p.r.left, p.r.right, p.y, &[("Higher", HIGHER, false), ("Lower", LOWER, false), ("Change", EDIT, false), ("Show", SHOW, false), ("Remove", REMOVE, false)]) + 6.0;
+                    p.y = ui.buttons(p.r.left, p.r.right, p.y, &[("Move Up", HIGHER, false), ("Move Down", LOWER, false), ("Edit", EDIT, false), ("Open folder", SHOW, false), ("Remove", REMOVE, false)]) + 6.0;
                 }
                 ui.long(&mut p, "Windows looks from top to bottom and takes the first program it finds. The folders of the PC come before yours.", false);
             }
@@ -325,11 +360,43 @@ impl Tool for Page {
         ui.page_end(p);
     }
 
+    fn menu(&self) -> Vec<(&'static str, u32, bool)> {
+        match self.show {
+            Show::Mine | Show::Pc => {
+                let Some((n, r)) = self.chosen.and_then(|c| self.vars.get(c)) else { return Vec::new() };
+                let mut m = Vec::new();
+                if is_list(n, &text(r)) {
+                    m.push(("Edit folders", FOLDERS, true));
+                }
+                m.extend([("Edit", CHANGE, true), ("Copy", COPY, true), ("Delete", DELETE, true)]);
+                m
+            }
+            Show::Folders => {
+                let Some(i) = self.folder else { return Vec::new() };
+                vec![
+                    ("Move Up", HIGHER, i > 0),
+                    ("Move Down", LOWER, i + 1 < self.folders.len()),
+                    ("Edit", EDIT, true),
+                    ("Open folder", SHOW, true),
+                    ("Remove", REMOVE, true),
+                ]
+            }
+            Show::Tools => {
+                if self.chosen.is_none() {
+                    Vec::new()
+                } else {
+                    vec![("Open folder", SHOW, true), ("Copy", COPY, true)]
+                }
+            }
+        }
+    }
+
     fn click(&mut self, id: u32) -> Ask {
         let tr = |s: &str| crate::lang::tr(s).into_owned();
         if id >= ROWS {
             let i = (id - ROWS) as usize;
             self.said.clear();
+            self.reveal_secret = false;
             match self.show {
                 Show::Mine | Show::Pc => self.chosen = self.shown().get(i).copied(),
                 Show::Folders => self.folder = Some(i),
@@ -346,7 +413,7 @@ impl Tool for Page {
                     PC => (Show::Pc, true),
                     _ => (Show::Tools, self.pc),
                 };
-                (self.chosen, self.folder, self.denied) = (None, None, false);
+                (self.chosen, self.folder, self.denied, self.reveal_secret) = (None, None, false, false);
                 self.said.clear();
                 self.read();
             }
@@ -366,9 +433,16 @@ impl Tool for Page {
             }
             DELETE => {
                 if let Some((n, _)) = var {
-                    return Ask::Sure(format!("{}: {n}", tr("Delete")), tr("Programs that need it may stop working. Undo brings it back."), DELETE);
+                    let msg = if self.pc && is_critical_sys(&n) {
+                        tr("This is a core Windows system variable. Deleting it may prevent Windows or programs from starting. Undo brings it back.")
+                    } else {
+                        tr("Programs that need it may stop working. Undo brings it back.")
+                    };
+                    return Ask::Sure(format!("{}: {n}", tr("Delete")), msg, DELETE);
                 }
             }
+            REVEAL => self.reveal_secret = !self.reveal_secret,
+            BROWSE_ADD => return Ask::PickFolder(BROWSE_ADD),
             COPY => {
                 let tool = (self.show == Show::Tools).then(|| self.chosen.and_then(|c| self.tools.get(c)).map(|t| t.2[0].to_string_lossy().into_owned())).flatten();
                 return tool.or(var.map(|v| v.1)).map_or(Ask::Nothing, Ask::Copy);
@@ -455,7 +529,21 @@ impl Tool for Page {
             }
             CHANGE => {
                 if let Some(n) = name {
-                    self.put(&n, Some(typed.trim()), "Changed. Terminals that are open have to be opened again.");
+                    let val = typed.trim().to_string();
+                    if self.pc && is_critical_sys(&n) {
+                        self.pending_sys_val = Some((n.clone(), val));
+                        return Ask::Sure(
+                            format!("{}: {n}", tr("Edit")),
+                            tr("This is a core Windows system variable. Changing it affects all users and programs. Undo takes it back."),
+                            CONFIRM_SYS_CHANGE,
+                        );
+                    }
+                    self.put(&n, Some(&val), "Changed. Terminals that are open have to be opened again.");
+                }
+            }
+            CONFIRM_SYS_CHANGE => {
+                if let Some((n, val)) = self.pending_sys_val.take() {
+                    self.put(&n, Some(&val), "Changed. Terminals that are open have to be opened again.");
                 }
             }
             DELETE => {
@@ -464,7 +552,7 @@ impl Tool for Page {
                     self.chosen = None;
                 }
             }
-            ADD | EDIT => {
+            ADD | EDIT | BROWSE_ADD => {
                 let f = typed.trim().trim_matches('"').to_string();
                 if f.is_empty() {
                     return Ask::Nothing;
@@ -487,6 +575,35 @@ impl Tool for Page {
     fn typed(&mut self, text: &str) -> bool {
         self.find = text.to_string();
         matches!(self.show, Show::Mine | Show::Pc)
+    }
+
+    fn step(&mut self, by: i32) {
+        self.reveal_secret = false;
+        match self.show {
+            Show::Mine | Show::Pc => {
+                let l = self.shown();
+                if l.is_empty() {
+                    return;
+                }
+                let at = self.chosen.and_then(|c| l.iter().position(|i| *i == c));
+                let to = at.map_or(0, |a| (a as i64 + i64::from(by)).clamp(0, l.len() as i64 - 1) as usize);
+                self.chosen = Some(l[to]);
+            }
+            Show::Folders => {
+                if self.folders.is_empty() {
+                    return;
+                }
+                let to = self.folder.map_or(0, |a| (a as i64 + i64::from(by)).clamp(0, self.folders.len() as i64 - 1) as usize);
+                self.folder = Some(to);
+            }
+            Show::Tools => {
+                if self.tools.is_empty() {
+                    return;
+                }
+                let to = self.chosen.map_or(0, |a| (a as i64 + i64::from(by)).clamp(0, self.tools.len() as i64 - 1) as usize);
+                self.chosen = Some(to);
+            }
+        }
     }
 
     fn list(&self) -> String {

@@ -21,6 +21,8 @@ const OFF: u32 = 17;
 const SHOW: u32 = 18;
 const UNDO: u32 = 19;
 const ADMIN: u32 = 20;
+const COPY_NAME: u32 = 21;
+const COPY_CMD: u32 = 22;
 
 enum Work {
     List(Vec<ServiceRow>),
@@ -58,11 +60,11 @@ pub fn found<'a>(all: &'a [ServiceRow], find: &str, only: u32) -> Vec<&'a Servic
 
 fn starts(kind: u32, late: bool) -> &'static str {
     match (kind, late) {
-        (2, false) => "With Windows",
-        (2, true) => "With Windows, a little later",
-        (3, _) => "When it is needed",
-        (4, _) => "Never (disabled)",
-        _ => "Together with Windows itself",
+        (2, false) => "Automatic",
+        (2, true) => "Automatic (Delayed Start)",
+        (3, _) => "Manual",
+        (4, _) => "Disabled",
+        _ => "Boot / System",
     }
 }
 
@@ -162,10 +164,10 @@ impl Tool for Page {
                 if sv::vital(&d.name) {
                     ui.long(&mut p, "Windows can't do without this service, so it can't be stopped here.", false);
                 }
-                ui.fact(&mut p, "It starts", starts(d.start, d.late), false);
+                ui.fact(&mut p, "Startup type", starts(d.start, d.late), false);
                 if (2..=4).contains(&d.start) && !sv::vital(&d.name) {
                     let k = (d.start, d.late);
-                    p.y = ui.buttons(p.r.left, p.r.right, p.y, &[("With Windows", AUTO, k == (2, false)), ("A little later", LATER, k == (2, true)), ("When needed", MANUAL, d.start == 3), ("Never", OFF, d.start == 4)]) + 6.0;
+                    p.y = ui.buttons(p.r.left, p.r.right, p.y, &[("Automatic", AUTO, k == (2, false)), ("Automatic (Delayed)", LATER, k == (2, true)), ("Manual", MANUAL, d.start == 3), ("Disabled", OFF, d.start == 4)]) + 6.0;
                 }
                 if let Some(c) = self.changed.iter().find(|c| c.name == d.name && c.after == (d.start, d.late)) {
                     let before = starts(c.before.0, c.before.1);
@@ -189,7 +191,14 @@ impl Tool for Page {
     fn menu(&self) -> Vec<(&'static str, u32, bool)> {
         let Some(s) = self.chosen.as_ref().and_then(|n| self.all.iter().find(|s| s.name == *n)) else { return Vec::new() };
         let free = !sv::vital(&s.name);
-        vec![("Start", START, s.state == "Stopped"), ("Stop", STOP, free && s.state == "Running"), ("Restart", RESTART, free && s.state == "Running"), ("Show the program", SHOW, true)]
+        vec![
+            ("Start", START, s.state == "Stopped"),
+            ("Stop", STOP, free && s.state == "Running"),
+            ("Restart", RESTART, free && s.state == "Running"),
+            ("Show the program", SHOW, true),
+            ("Copy service name", COPY_NAME, true),
+            ("Copy command", COPY_CMD, self.about.as_ref().is_some_and(|r| r.is_ok())),
+        ]
     }
 
     fn click(&mut self, id: u32) -> Ask {
@@ -228,6 +237,8 @@ impl Tool for Page {
             MANUAL => self.set(n, StartType::Manual, false),
             OFF => return Ask::Sure(format!("{}: {}", crate::lang::tr("Never start"), d.display), "Programs that need this service may stop working. Undo brings it back.".into(), OFF),
             SHOW => return Ask::Show(d.program),
+            COPY_NAME => return Ask::Copy(d.name),
+            COPY_CMD => return Ask::Copy(d.command),
             UNDO => {
                 if let Some(c) = self.changed.iter().find(|c| c.name == n && c.after == (d.start, d.late)).cloned() {
                     self.change("Back to how it was before".into(), move || sv::undo(&c));

@@ -103,6 +103,8 @@ enum Hit {
     Part(u32),
     /// An entry of the Control Panel.
     Tool(usize),
+    /// Filter Control Panel by category (None = All).
+    ControlGroup(Option<u8>),
     /// Windows' own version of this page.
     Original,
 }
@@ -125,6 +127,7 @@ struct AppState {
     list: String,
     /// What was typed to look for a tool, and the entry chosen with the keyboard.
     typed: String,
+    control_group: Option<u8>,
     chosen: Option<usize>,
     status: String,
     scroll: f32,
@@ -164,7 +167,11 @@ impl AppState {
 
     /// The entries that fit what was typed, and where they are in the list.
     fn tools(&self) -> (Vec<control::Placed>, f32) {
-        control::layout((self.w - NAV_W - 14.0 - 18.0).max(240.0) - 28.0, &control::found(&self.typed))
+        let mut shown = control::found(&self.typed);
+        if let Some(g) = self.control_group {
+            shown.retain(|&i| control::ITEMS[i].group == g);
+        }
+        control::layout((self.w - NAV_W - 14.0 - 18.0).max(240.0) - 28.0, &shown)
     }
 
     /// Bring the chosen entry into view.
@@ -285,8 +292,23 @@ impl AppState {
             c.text(&self.status, &f_sub, Rect { left: r.right + 14.0, top: 57.0, right: cx + cw, bottom: 78.0 }, sub);
         }
 
+        // Category filter pills for Control Panel
+        let mut gx = cx;
+        let gy = 86.0;
+        let all_w = c.text_w("All", &f_btn) + 22.0;
+        draw_btn(&mut hits, Rect { left: gx, top: gy, right: gx + all_w, bottom: gy + 26.0 }, "All", self.control_group.is_none(), Hit::ControlGroup(None));
+        gx += all_w + 6.0;
+        for (gi, gname) in control::GROUPS.iter().enumerate() {
+            let gw = c.text_w(gname, &f_btn) + 22.0;
+            if gx + gw > cx + cw {
+                break;
+            }
+            draw_btn(&mut hits, Rect { left: gx, top: gy, right: gx + gw, bottom: gy + 26.0 }, gname, self.control_group == Some(gi as u8), Hit::ControlGroup(Some(gi as u8)));
+            gx += gw + 6.0;
+        }
+
         // Scrollable list card
-        let list_r = Rect { left: cx, top: 88.0, right: cx + cw, bottom: self.h - 16.0 };
+        let list_r = Rect { left: cx, top: 120.0, right: cx + cw, bottom: self.h - 16.0 };
         c.fill(list_r, 8.0, card);
         c.stroke(list_r, 8.0, border, 1.0);
         c.set_clip(Some(list_r));
@@ -649,6 +671,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             Hit::Nav(Page::Registry) => page_registry::open_editor(""),
                             Hit::Nav(p) => st.load_page(p),
                             Hit::Refresh => st.refresh(),
+                            Hit::ControlGroup(g) => {
+                                st.control_group = g;
+                                st.scroll = 0.0;
+                                st.chosen = None;
+                            }
                             Hit::Part(id) => {
                                 if let Some(i) = st.page.part() {
                                     ask = st.pages[i].click(id);
@@ -902,6 +929,7 @@ pub fn run() -> i32 {
         tall: [0.0; 2],
         list: String::new(),
         typed: String::new(),
+        control_group: None,
         chosen: None,
         status: String::new(),
         scroll: 0.0,

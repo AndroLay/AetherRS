@@ -810,7 +810,26 @@ impl Look<'_> {
         }
         let from = way.first().map(|w| w.encode_utf16().map(folded).collect::<Vec<u16>>());
         // Go on behind the key where the last search ended. When it is gone: behind its place in the alphabet.
-        let at = from.as_ref().and_then(|f| keys.iter().position(|k| k.iter().map(|u| folded(*u)).eq(f.iter().copied())));
+        // If a sibling key was concurrently deleted during RegEnumKeyExW, indices can shift and skip `way[0]`;
+        // verify with RegOpenKeyExW so the starting branch is never missed.
+        let mut at = from.as_ref().and_then(|f| keys.iter().position(|k| k.iter().map(|u| folded(*u)).eq(f.iter().copied())));
+        if let (Some(w0), Some(f)) = (way.first(), &from) {
+            if at.is_none() {
+                let wz: Vec<u16> = w0.encode_utf16().chain([0]).collect();
+                let mut probe = HKEY::default();
+                // SAFETY: `wz` is NUL-terminated; handle is closed immediately on success.
+                if unsafe { RegOpenKeyExW(h, pcw(&wz), None, KEY_READ, &mut probe) } == ERROR_SUCCESS {
+                    let _ = unsafe { RegCloseKey(probe) };
+                    let raw: Vec<u16> = w0.encode_utf16().collect();
+                    let pos = keys
+                        .iter()
+                        .position(|k| k.iter().map(|u| folded(*u)).cmp(f.iter().copied()) == std::cmp::Ordering::Greater)
+                        .unwrap_or(keys.len());
+                    keys.insert(pos, raw);
+                    at = Some(pos);
+                }
+            }
+        }
         for (i, k) in keys.into_iter().enumerate() {
             let name = String::from_utf16_lossy(&k);
             let mut rest: &[&str] = &[];

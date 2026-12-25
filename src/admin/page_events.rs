@@ -10,7 +10,12 @@ use std::sync::Arc;
 const ROWS: u32 = 1000;
 const LOGS: [&str; 3] = ["System", "Application", "Security"];
 const MORE: u32 = 5;
-const LEVELS: [(&str, u32, Option<Level>); 3] = [("Everything", 10, None), ("Warnings", 11, Some(Level::Warning)), ("Errors", 12, Some(Level::Error))];
+const LEVELS: [(&str, u32, Option<Level>); 4] = [
+    ("Everything", 10, None),
+    ("Warnings", 11, Some(Level::Warning)),
+    ("Errors", 12, Some(Level::Error)),
+    ("Critical", 13, Some(Level::Critical)),
+];
 const TIMES: [(&str, u32, Option<u32>); 4] = [("1 hour", 20, Some(1)), ("24 hours", 21, Some(24)), ("7 days", 22, Some(168)), ("Any time", 23, None)];
 const GROUP: u32 = 30;
 const AROUND: u32 = 31;
@@ -18,6 +23,8 @@ const COPY: u32 = 32;
 const SAVE: u32 = 33;
 const BACK: u32 = 34;
 const ADMIN: u32 = 35;
+const FILTER_SRC: u32 = 36;
+const CLEAR_SRC: u32 = 37;
 /// The bars of the time line.
 const BARS: u32 = 500;
 const BAR_COUNT: usize = 60;
@@ -30,6 +37,7 @@ pub struct Page {
     level: Option<Level>,
     hours: Option<u32>,
     group: bool,
+    source_filter: Option<String>,
     find: String,
     all: Vec<Event>,
     list: Vec<(Event, usize)>,
@@ -53,6 +61,7 @@ impl Default for Page {
             level: Some(Level::Warning),
             hours: Some(168),
             group: true,
+            source_filter: None,
             find: String::new(),
             all: Vec::new(),
             list: Vec::new(),
@@ -159,9 +168,13 @@ impl Page {
             }
         });
     }
-    /// The list as it is shown: every event, or repeated ones as one.
+    /// The list as it is shown: every event, or repeated ones as one, optionally filtered by source.
     fn arrange(&mut self) {
-        self.list = if self.group && self.moment.is_none() { ev::together(&self.all) } else { self.all.iter().map(|e| (e.clone(), 1)).collect() };
+        let base = if self.group && self.moment.is_none() { ev::together(&self.all) } else { self.all.iter().map(|e| (e.clone(), 1)).collect() };
+        self.list = match &self.source_filter {
+            Some(src) => base.into_iter().filter(|(e, _)| e.source.eq_ignore_ascii_case(src)).collect(),
+            None => base,
+        };
     }
     fn logs_found(&self) -> Vec<String> {
         let f = self.find.to_lowercase();
@@ -194,6 +207,9 @@ impl Tool for Page {
             b.extend(TIMES.iter().map(|(l, id, v)| (*l, *id, self.hours == *v)));
             b.push(("", 0, false));
             b.push(("Repeated as one", GROUP, self.group));
+            if self.source_filter.is_some() {
+                b.push(("Clear source filter", CLEAR_SRC, true));
+            }
             y = ui.buttons(r.left, r.right, y, &b);
         }
         ui.find(r.left, r.right, y, if self.logs.is_some() { "Type to find a log" } else { "Type to search: words, a source, or an event number" });
@@ -259,16 +275,18 @@ impl Tool for Page {
             None => ui.long(&mut p, "Choose an event to read all of it.", false),
             Some((e, n)) => {
                 ui.title(&mut p, &format!("{} {}", e.source, e.id));
-                let mut b = vec![("Copy", COPY, false), ("Save the list", SAVE, false)];
+                let mut b = vec![("Copy", COPY, false), ("Filter by source", FILTER_SRC, false), ("Save the list", SAVE, false)];
                 if self.moment.is_none() {
                     b.insert(0, ("What else happened then?", AROUND, true));
                 }
                 p.y = ui.buttons(p.r.left, p.r.right, p.y, &b) + 6.0;
                 ui.long(&mut p, &e.message, true);
-                ui.fact(&mut p, "Kind", e.level.label(), false);
+                ui.fact(&mut p, "Level", e.level.label(), false);
+                ui.fact(&mut p, "Source", &e.source, true);
+                ui.fact(&mut p, "Event ID", &e.id.to_string(), true);
                 ui.fact(&mut p, "Time", &local(&e.time), true);
                 if *n > 1 {
-                    ui.fact(&mut p, "How often", &format!("{n} times in this list"), false);
+                    ui.fact(&mut p, "Occurrences", &format!("{n} times in this list"), false);
                 }
                 ui.fact(&mut p, "Log", &e.log, true);
             }
@@ -280,7 +298,11 @@ impl Tool for Page {
         if self.logs.is_some() || self.chosen.is_none() {
             return Vec::new();
         }
-        vec![("Copy", COPY, true), ("What else happened then?", AROUND, true)]
+        vec![
+            ("Copy", COPY, true),
+            ("Filter by source", FILTER_SRC, true),
+            ("What else happened then?", AROUND, self.moment.is_none()),
+        ]
     }
 
     fn click(&mut self, id: u32) -> Ask {
@@ -321,6 +343,18 @@ impl Tool for Page {
             }
             GROUP => {
                 (self.group, self.chosen) = (!self.group, None);
+                self.arrange();
+            }
+            FILTER_SRC => {
+                if let Some(e) = self.at() {
+                    self.source_filter = Some(e.source);
+                    self.chosen = None;
+                    self.arrange();
+                }
+            }
+            CLEAR_SRC => {
+                self.source_filter = None;
+                self.chosen = None;
                 self.arrange();
             }
             AROUND => {

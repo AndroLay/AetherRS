@@ -33,7 +33,7 @@ const fn item(group: u8, name: &'static str, icon: &'static str, open: Open, wor
     Item { group, name, icon, open, words }
 }
 
-pub const ITEMS: [Item; 59] = [
+pub const ITEMS: [Item; 66] = [
     item(0, "About this PC", "\u{E946}", Open::Page("about"), "system processor memory ram version windows name"),
     item(0, "Installed apps", "\u{E71D}", Open::Page("appsfeatures"), "programs and features uninstall remove appwiz"),
     item(0, "Default apps", "\u{E7AC}", Open::Page("defaultapps"), "default programs browser open with"),
@@ -93,6 +93,13 @@ pub const ITEMS: [Item; 59] = [
     item(4, "Graphics and sound report", "\u{E9D9}", Open::Tool("dxdiag.exe", ""), "directx dxdiag gpu"),
     item(4, "Hyper-V Manager", "\u{E977}", Open::Console("virtmgmt.msc"), "virtual machine"),
     item(4, "All Control Panel items", "\u{E8A9}", Open::Classic, "classic control panel windows old"),
+    item(0, "Windows Update", "\u{E895}", Open::Page("windowsupdate"), "update patch security check"),
+    item(0, "Task Manager", "\u{E9D9}", Open::Tool("Taskmgr.exe", ""), "processes cpu memory performance startup"),
+    item(0, "Disk Cleanup", "\u{E74D}", Open::Tool("cleanmgr.exe", ""), "cleanmgr free space temporary files"),
+    item(1, "Display settings", "\u{E7F4}", Open::Page("display"), "monitor resolution scale refresh rate night light"),
+    item(1, "Bluetooth & devices", "\u{E702}", Open::Page("bluetooth"), "bluetooth pair headphones mouse keyboard"),
+    item(4, "Services", "\u{E912}", Open::Console("services.msc"), "services background daemon startup"),
+    item(4, "Event Viewer", "\u{E7BA}", Open::Console("eventvwr.msc"), "event log errors crashes audit"),
 ];
 
 /// Windows' Control Panel with everything in it.
