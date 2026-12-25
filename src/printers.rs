@@ -492,9 +492,25 @@ pub fn summary() -> (u32, Option<(String, &'static str)>) {
     (jobs, problem)
 }
 
-/// True when any printer currently has jobs in the Windows spooler (used by Q35 tray icon & Q36 sleep guard).
+/// Anything in a print queue, also what waits or is paused: Windows should not restart for an update then.
 pub fn has_active_print_jobs() -> bool {
     list_printers().iter().any(|p| p.jobs > 0)
+}
+
+/// The jobs that are really being printed or prepared, as a number that changes with every step they make. None = there
+/// are none: paused, failed, and waiting for a printer that is off does not count.
+pub fn working() -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    const STUCK: u32 = JOB_STATUS_PAUSED | JOB_STATUS_ERROR | JOB_STATUS_DELETING | JOB_STATUS_OFFLINE | JOB_STATUS_PAPEROUT | JOB_STATUS_BLOCKED_DEVQ | JOB_STATUS_USER_INTERVENTION;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut any = false;
+    for p in list_printers().iter().filter(|p| p.jobs > 0 && !p.has_problem) {
+        for j in list_jobs(&p.name).iter().filter(|j| j.status & STUCK == 0 && j.status & (JOB_STATUS_PRINTING | JOB_STATUS_SPOOLING) != 0) {
+            (&p.name, j.id, j.status, j.pages_printed, j.total_pages, j.size_bytes).hash(&mut h);
+            any = true;
+        }
+    }
+    any.then(|| h.finish())
 }
 
 pub fn list_jobs(printer_name: &str) -> Vec<PrintJob> {
@@ -1009,7 +1025,7 @@ fn extract_mdns_printer_name(pkt: &[u8]) -> Option<String> {
     None
 }
 
-/// Add a Wi-Fi / LAN printer by IP using Windows' built-in IPP / Standard TCP/IP port when explicitly clicked.
+/// Add a Wi-Fi / LAN printer by its address with the IPP support of Windows, only after a click.
 /// Falls back to Windows' Add Printer wizard if permissions or driver binding require user elevation.
 pub fn add_network_printer_ip(ip: &str, name: &str) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
@@ -1023,16 +1039,15 @@ pub fn add_network_printer_ip(ip: &str, name: &str) -> Result<String, String> {
     } else {
         name.trim().replace('\'', "").replace('"', "")
     };
-    let port_name = format!("IP_{ip}");
+    let host = if ip.contains(':') { format!("[{ip}]") } else { ip.to_string() };
     let ps = format!(
+        // Windows talks to nearly every newer printer by IPP itself. The old way needs a driver made for that printer: one
+        // that prints anything on anything ("Generic / Text Only") would only fill the paper with strange letters.
         "$ErrorActionPreference='Stop'; \
-         if (-not (Get-PrinterPort -Name '{port_name}' -ErrorAction SilentlyContinue)) {{ \
-             Add-PrinterPort -Name '{port_name}' -PrinterHostAddress '{ip}' \
+         if ((Get-Command Add-Printer).Parameters.ContainsKey('IppURL')) {{ \
+             foreach ($u in 'ipp://{host}/ipp/print','ipps://{host}/ipp/print','ipp://{host}/') {{ try {{ Add-Printer -IppURL $u; exit 0 }} catch {{ }} }} \
          }}; \
-         $drv = (Get-PrinterDriver -Name 'Microsoft IPP Class Driver' -ErrorAction SilentlyContinue).Name; \
-         if (-not $drv) {{ $drv = (Get-PrinterDriver -Name 'Generic / Text Only' -ErrorAction SilentlyContinue).Name }}; \
-         if (-not $drv) {{ throw 'No built-in IPP driver found' }}; \
-         Add-Printer -Name '{safe_name}' -PortName '{port_name}' -DriverName $drv"
+         throw 'no answer by IPP'"
     );
     let out = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &ps])
@@ -1041,7 +1056,7 @@ pub fn add_network_printer_ip(ip: &str, name: &str) -> Result<String, String> {
     match out {
         Ok(o) if o.status.success() => Ok(format!("Added {safe_name}")),
         _ => {
-            // Administrator rights or a vendor driver may be needed: hand off to Windows' own Add Printer dialog.
+            // An older printer, or one that needs the driver of its maker: the dialog of Windows can do that.
             let _ = open_windows_add_printer();
             Err("Opened Windows Add Printer wizard to finish setup".into())
         }

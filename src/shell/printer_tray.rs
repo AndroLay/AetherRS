@@ -110,7 +110,8 @@ pub fn start(msg_wnd: HWND) {
 }
 
 pub fn stop() {
-    set_print_sleep_guard(false);
+    // The thread sees it within a minute.
+    SLEEP_HELD.store(false, Ordering::SeqCst);
     for slot in [&DEV_NOTIF_USB, &DEV_NOTIF_PRN] {
         let raw = slot.get();
         if raw != 0 {
@@ -121,23 +122,39 @@ pub fn stop() {
     }
 }
 
-/// Prevent Windows from entering sleep while any print job is active; release immediately when the queue clears.
-fn set_print_sleep_guard(active: bool) {
+/// A job that makes no step for this long is stuck, whatever its status says.
+const NO_STEP: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+
+/// Keeps the PC awake while something is really being printed. The request to stay awake belongs to a thread, so one
+/// thread makes it, looks once a minute as long as the printing lasts, and gives it back.
+fn stay_awake_for_printing() {
     use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
-    let prev = SLEEP_HELD.swap(active, Ordering::SeqCst);
-    if prev == active {
+    if crate::printers::working().is_none() || SLEEP_HELD.swap(true, Ordering::SeqCst) {
         return;
     }
-    let flags = if active { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS };
-    // SAFETY: per-thread execution state hint; harmless if called from UI or spooler thread.
-    unsafe {
-        let _ = SetThreadExecutionState(flags);
-    }
-    crate::log::log(if active {
-        "print guard: keeping PC awake while print jobs are active"
-    } else {
-        "print guard: print queue cleared, normal sleep resumed"
+    let started = std::thread::Builder::new().name("aether-print-awake".into()).spawn(|| {
+        // SAFETY: a wish of this thread; it ends with the second call.
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
+        crate::log::log("print: the PC stays awake while it prints");
+        let mut last = (None, std::time::Instant::now());
+        while SLEEP_HELD.load(Ordering::SeqCst) {
+            let now = crate::printers::working();
+            if now.is_none() || now == last.0 && last.1.elapsed() > NO_STEP {
+                break;
+            }
+            if now != last.0 {
+                last = (now, std::time::Instant::now());
+            }
+            std::thread::sleep(std::time::Duration::from_secs(60));
+        }
+        // SAFETY: see above.
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+        SLEEP_HELD.store(false, Ordering::SeqCst);
+        crate::log::log("print: the PC may sleep again");
     });
+    if started.is_err() {
+        SLEEP_HELD.store(false, Ordering::SeqCst);
+    }
 }
 
 fn register_dev_iface(hwnd: HWND, guid: GUID, slot: &SyncCell<Cell<isize>>) {
@@ -165,7 +182,9 @@ fn register_dev_iface(hwnd: HWND, guid: GUID, slot: &SyncCell<Cell<isize>>) {
 
 fn refresh_spool_state(msg_hwnd: isize) {
     let (jobs, prob) = crate::printers::summary();
-    set_print_sleep_guard(jobs > 0);
+    if jobs > 0 {
+        stay_awake_for_printing();
+    }
     let old_jobs = PRINTER_JOBS.swap(jobs, Ordering::Relaxed);
     let old_prob = PRINTER_PROBLEM.swap(prob.is_some(), Ordering::Relaxed);
     if (old_jobs == 0) != (jobs == 0) || old_prob != prob.is_some() || old_jobs != jobs {

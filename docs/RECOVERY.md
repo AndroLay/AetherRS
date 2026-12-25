@@ -72,3 +72,12 @@ Run `"%LOCALAPPDATA%\AetherRS\aethersettings.exe"` and choose a mode under **Hom
 processor use of the taskbar. Settings › About › **Open log** shows it. Please attach the last part of it when you
 [report a problem](https://github.com/AndroLay/AetherRS/issues), after checking that it holds nothing private: it
 can contain names of apps and folders.
+
+## No Task Manager opens
+
+Only when AetherRS was deleted by hand while **Ctrl+Shift+Esc opens AetherRS Task Manager** was on. Uninstalling gives
+the Task Manager of Windows back by itself. To do it yourself, open **Terminal (Admin)** and run:
+
+```
+reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe" /v Debugger /f
+```

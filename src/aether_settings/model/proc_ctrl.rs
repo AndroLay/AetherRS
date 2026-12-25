@@ -1121,6 +1121,7 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
         }
         _ => {
             crate::apps_triggers::remove_all();
+            let _ = crate::apps_triggers::give_back_taskmgr(&dir);
             let _ = stop_all_aether_processes(&dir, true);
             let _ = store.set("shell", "shell_mode", Some("replace"));
             let _ = store.set("files", "own", Some("0"));

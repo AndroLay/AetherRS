@@ -320,18 +320,17 @@ fn parse_psd(f: &mut File) -> Option<PrintMeta> {
                     break;
                 }
                 if res_id == 0x03ED && sz >= 16 {
-                    // ResolutionInfo: hRes (fixed 16.16), hResUnit (1=px/in, 2=px/cm), widthUnit, vRes, vResUnit
+                    // ResolutionInfo: hRes (fixed 16.16), hResUnit, widthUnit, vRes, vResUnit. The numbers are always pixels per
+                    // inch; the unit only says how Photoshop shows them.
                     let mut rb = [0u8; 16];
                     if f.read_exact(&mut rb).is_ok() {
                         let hx = u32::from_be_bytes([rb[0], rb[1], rb[2], rb[3]]) as f32 / 65536.0;
-                        let hu = u16::from_be_bytes([rb[4], rb[5]]);
                         let vy = u32::from_be_bytes([rb[8], rb[9], rb[10], rb[11]]) as f32 / 65536.0;
-                        let vu = u16::from_be_bytes([rb[12], rb[13]]);
                         if hx > 1.0 && hx < 50_000.0 {
-                            dpi_x = Some(if hu == 2 { hx * 2.54 } else { hx });
+                            dpi_x = Some(hx);
                         }
                         if vy > 1.0 && vy < 50_000.0 {
-                            dpi_y = Some(if vu == 2 { vy * 2.54 } else { vy });
+                            dpi_y = Some(vy);
                         }
                     }
                 } else if (res_id == 0x040C || res_id == 0x0409) && sz > 28 && sz <= MAX_EMBEDDED_THUMB_BYTES && thumb.is_none() {

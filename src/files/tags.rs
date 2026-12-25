@@ -1075,7 +1075,11 @@ unsafe extern "system" fn tm_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     }
                     TmHit::DeleteTag(i) => {
                         if let Some(td) = tags.get(i) {
-                            if delete_tag(&td.name) {
+                            let ask = crate::lang::tr("Delete the tag {}? {} files lose it. The files themselves stay.").replacen("{}", &td.name, 1).replacen("{}", &td.count.to_string(), 1);
+                            let (ask, title) = (to_wide_z(&ask), to_wide_z(&crate::lang::tr("Tags")));
+                            use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONQUESTION, MB_YESNO};
+                            let sure = td.count == 0 || MessageBoxW(Some(h), pcw(&ask), pcw(&title), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+                            if sure && delete_tag(&td.name) {
                                 refresh_owner_after_tag_change(owner);
                             }
                         }

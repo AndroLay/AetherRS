@@ -96,6 +96,7 @@ enum SettingsDiff {
     Unchanged,
     WidgetsOnly,
     CalendarsOnly,
+    RulesOnly,
     BarOnly,
     Full,
 }
@@ -118,6 +119,7 @@ fn diff_settings() -> SettingsDiff {
         lines: Vec<String>,
         widgets: (u64, u64),
         calendars: (u64, u64),
+        rules: (u64, u64),
         win_wall: String,
         win_light: Option<u32>,
     }
@@ -125,6 +127,7 @@ fn diff_settings() -> SettingsDiff {
         lines: Vec::new(),
         widgets: (0, 0),
         calendars: (0, 0),
+        rules: (0, 0),
         win_wall: String::new(),
         win_light: None,
     }));
@@ -143,6 +146,7 @@ fn diff_settings() -> SettingsDiff {
     let w_stamp = file_stamp(&format!("{}\\widgets.ini", dir.as_str()));
     let c_stamp = file_stamp(&format!("{}\\calendars.txt", dir.as_str()));
     drop(dir);
+    let r_stamp = file_stamp(&super::personal::rules_file().to_string_lossy());
     let win_wall = crate::reg::get_string(r"Control Panel\Desktop", "WallPaper").unwrap_or_default();
     let win_light = crate::reg::get_dword(
         r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
@@ -154,6 +158,8 @@ fn diff_settings() -> SettingsDiff {
     let old_lines = std::mem::replace(&mut prev.lines, now.clone());
     let w_changed = prev.widgets != w_stamp;
     let c_changed = prev.calendars != c_stamp;
+    let r_changed = prev.rules != r_stamp;
+    prev.rules = r_stamp;
     let ext_changed = prev.win_wall != win_wall || prev.win_light != win_light;
     prev.widgets = w_stamp;
     prev.calendars = c_stamp;
@@ -194,6 +200,8 @@ fn diff_settings() -> SettingsDiff {
         SettingsDiff::CalendarsOnly
     } else if w_changed && c_changed {
         SettingsDiff::Full
+    } else if r_changed {
+        SettingsDiff::RulesOnly
     } else {
         SettingsDiff::Unchanged
     }
@@ -212,6 +220,10 @@ pub fn settings_reload() -> bool {
         }
         SettingsDiff::CalendarsOnly => {
             super::cal_sync::sync_async();
+            return true;
+        }
+        SettingsDiff::RulesOnly => {
+            super::personal::reload();
             return true;
         }
         SettingsDiff::BarOnly | SettingsDiff::Full => {}

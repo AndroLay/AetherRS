@@ -1,6 +1,6 @@
 //! Lightweight, optional, event-driven trigger helper for `Apps only` mode (`shell_mode=appsonly`).
 //!
-//! Runs via `aether.exe triggers` with zero UI/D2D/WIC dependencies and blocks on `GetMessageW` (< 2 MB RAM).
+//! Runs via `aetherguard.exe triggers` (a program without a console window) with zero UI/D2D/WIC dependencies and blocks on `GetMessageW` (< 2 MB RAM).
 //! Only handles global triggers Windows does not offer through per-user HKCU registry:
 //! - `Win+E` -> AetherRS File Explorer (when File Explorer replace mode is enabled)
 //! - `Print Screen` -> AetherRS Snipping Tool (when Snipping Tool replace mode is enabled)
@@ -26,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, EVENT_OBJECT_SHOW, HHOOK, HWND_MESSAGE, IDYES,
     KBDLLHOOKSTRUCT, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_YESNO, MSG, OBJID_WINDOW, SW_HIDE, WH_KEYBOARD_LL,
     WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_KEYDOWN,
-    WM_SYSKEYDOWN, WNDCLASSEXW,
+    WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW,
 };
 
 use crate::wide::{pcw, to_wide_z};
@@ -89,7 +89,9 @@ pub fn sync(dir: &Path, startup_with_windows: bool) {
         crate::reg::delete_value(RUN_KEY, RUN_VAL);
         return;
     }
-    let exe = dir.join("aether.exe");
+    // Not `aether.exe`: that is made for terminals, so Windows would open a black window at every sign-in, and closing it
+    // would end the shortcuts.
+    let exe = dir.join("aetherguard.exe");
     if !exe.is_file() {
         return;
     }
@@ -116,7 +118,24 @@ pub fn remove_all() {
 
 // ---- Low-level event hooks (microsecond return, zero allocations) ----
 
+/// The key that was used last and is still held: holding it repeats it, but opens nothing again.
+static HELD: AtomicU32 = AtomicU32::new(0);
+
+/// A key without a meaning. Without it Windows sees Win pressed alone, because E never reached it, and opens Start.
+fn mask_start_key() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_KEYBOARD, KEYEVENTF_KEYUP, VIRTUAL_KEY};
+    let mut i = [INPUT { r#type: INPUT_KEYBOARD, ..Default::default() }; 2];
+    i[0].Anonymous.ki.wVk = VIRTUAL_KEY(0xE8);
+    i[1].Anonymous.ki.wVk = VIRTUAL_KEY(0xE8);
+    i[1].Anonymous.ki.dwFlags = KEYEVENTF_KEYUP;
+    // SAFETY: two complete keyboard inputs.
+    unsafe { SendInput(&i, std::mem::size_of::<INPUT>() as i32) };
+}
+
 unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code >= 0 && matches!(wp.0 as u32, WM_KEYUP | WM_SYSKEYUP) && lp.0 != 0 && (*(lp.0 as *const KBDLLHOOKSTRUCT)).vkCode == HELD.load(Ordering::Relaxed) {
+        HELD.store(0, Ordering::Relaxed);
+    }
     if code >= 0 && (wp.0 as u32 == WM_KEYDOWN || wp.0 as u32 == WM_SYSKEYDOWN) && lp.0 != 0 {
         let kb = &*(lp.0 as *const KBDLLHOOKSTRUCT);
         let vk = kb.vkCode;
@@ -134,7 +153,12 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
         if act != 0 {
             let h = MSG_HWND.load(Ordering::Relaxed);
             if h != 0 {
-                let _ = PostMessageW(Some(HWND(h as *mut _)), WM_TRIG_ACTION, WPARAM(act), LPARAM(0));
+                if HELD.swap(vk, Ordering::Relaxed) != vk {
+                    let _ = PostMessageW(Some(HWND(h as *mut _)), WM_TRIG_ACTION, WPARAM(act), LPARAM(0));
+                    if win_down {
+                        mask_start_key();
+                    }
+                }
                 return LRESULT(1);
             }
         }
@@ -219,7 +243,7 @@ fn trim_working_set_light() {
     }
 }
 
-/// Entry point for `aether.exe triggers`: sleeps on `GetMessageW`, zero polling, < 2 MB RAM.
+/// Entry point for `aetherguard.exe triggers`: sleeps on `GetMessageW`, zero polling, < 2 MB RAM.
 pub fn run() -> i32 {
     if !crate::apps::apps_only_mode() || !triggers_enabled() {
         return 0;
@@ -377,6 +401,34 @@ pub fn toggle_taskmgr_ifeo_with_uac(owner: HWND, dir: &Path) -> String {
     } else {
         "Setting AetherRS Task Manager for Ctrl+Shift+Esc".into()
     }
+}
+
+/// Ctrl+Shift+Esc opens the Task Manager of Windows again. Has to come before `aethertaskmgr.exe` goes: Windows would
+/// look for it, and no Task Manager could be opened at all. false = it is still redirected, because the administrator
+/// permission was refused.
+pub fn give_back_taskmgr(dir: &Path) -> bool {
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    if !taskmgr_ifeo_enabled() {
+        return true;
+    }
+    let exe = to_wide_z(&dir.join("aether.exe").to_string_lossy());
+    let mut i = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: pcw(&exe),
+        lpParameters: w!("taskmgr-ifeo disable"),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    // SAFETY: a complete structure whose texts live for the call; the process handle is closed here.
+    unsafe {
+        if ShellExecuteExW(&mut i).is_ok() && !i.hProcess.is_invalid() {
+            windows::Win32::System::Threading::WaitForSingleObject(i.hProcess, 30_000);
+            let _ = CloseHandle(i.hProcess);
+        }
+    }
+    !taskmgr_ifeo_enabled()
 }
 
 /// Elevated worker invoked via UAC: `aether.exe taskmgr-ifeo enable "<path>"` or `disable`.

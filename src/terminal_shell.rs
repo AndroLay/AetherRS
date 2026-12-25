@@ -561,7 +561,9 @@ pub(crate) fn open_external(owner: Option<HWND>, cwd: &str, as_admin: bool) -> b
         } else if entry.id == "cmd" && !dir.is_empty() {
             format!("/k cd /d \"{}\"", dir)
         } else if entry.args.contains("{dir}") {
-            entry.args.replace("{dir}", &dir)
+            // "C:\" would take the closing quotation mark with it: the backslash before it has to be written twice.
+            let last = if dir.ends_with('\\') { "\\" } else { "" };
+            entry.args.replace("{dir}", &format!("{dir}{last}"))
         } else {
             entry.args.clone()
         };

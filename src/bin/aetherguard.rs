@@ -111,6 +111,10 @@ fn show_tray(cls: &[u16]) {
 
 fn main() {
     aether_rs::crash::install_crash_hook("aetherguard");
+    // The shortcuts of the mode "Apps only": without the shell there is nothing else to guard.
+    if std::env::args().nth(1).is_some_and(|a| a == "triggers") {
+        std::process::exit(aether_rs::apps_triggers::run());
+    }
     // Only one guard: leave without doing anything when another one runs.
     let mname = to_wide_z(MUTEX_NAME);
     let mtx = unsafe { CreateMutexW(None, false, pcw(&mname)) };

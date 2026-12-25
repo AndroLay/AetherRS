@@ -236,7 +236,6 @@ fn app_caches(local: &Path, roaming: &Path) -> Vec<PathBuf> {
         roaming.join(r"Code\CachedData"),
         roaming.join(r"Code\Code Cache\js"),
         roaming.join(r"Code\GPUCache"),
-        local.join(r"Spotify\Storage"),
         local.join(r"Steam\htmlcache\Cache\Cache_Data"),
         local.join(r"Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\Default\Cache\Cache_Data"),
     ];
@@ -405,7 +404,7 @@ pub fn scan_categories(drive_root: &str, sandbox: Option<&Path>) -> Vec<CleanCat
         cats.push(CleanCategory {
             id: "app_caches",
             name: "Application caches",
-            desc: "Temporary web/GPU caches from Discord, VS Code, Slack, Spotify, Steam, and Teams.",
+            desc: "Temporary web/GPU caches from Discord, VS Code, Slack, Steam, and Teams.",
             kind: CleanKind::Dirs(app_caches(&local, &roaming)),
             checked: false,
             bytes: 0,

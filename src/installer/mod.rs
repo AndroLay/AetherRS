@@ -600,6 +600,10 @@ pub fn perform_uninstall_progress(
     };
     let mut removed = 0usize;
     if !dry_run {
+        // First, while nothing is changed yet and the user can still try again.
+        if !crate::apps_triggers::give_back_taskmgr(dst_dir) {
+            return Err("Ctrl+Shift+Esc still opens the Task Manager of AetherRS. Allow the change when Windows asks, or no Task Manager could be opened afterwards. Nothing was removed".into());
+        }
         // Safely stop all running AetherRS processes first and ensure Windows Explorer desktop is active.
         on_progress(0.12, "Stopping AetherRS processes & ensuring Windows Explorer is active...");
         let _ = crate::aether_settings::model::stop_all_aether_processes(dst_dir, false);
