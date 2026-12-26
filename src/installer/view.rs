@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
 
 use super::plan::{Plan, PROGRAMS, SETTINGS};
-pub use advanced::{RESTORE, SHORTCUT, START};
+pub use advanced::{RESTORE, SHORTCUT, START, WIN_WIDGETS};
 use crate::lang::tr;
 use crate::sky::{at, linear, rgb, Moment, Scene, Sky, Words};
 
@@ -98,8 +98,8 @@ pub enum Hit {
 }
 
 pub const SWITCHES: u8 = 6;
-/// Every switch there is: the simple page, the parts, the settings, and three of the first tab.
-pub const KNOBS: usize = SWITCHES as usize + PROGRAMS.len() + SETTINGS.len() + 3;
+/// Every switch there is: the simple page, the parts, the settings, and four of the first tab.
+pub const KNOBS: usize = SWITCHES as usize + PROGRAMS.len() + SETTINGS.len() + 4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Style {
@@ -187,7 +187,8 @@ impl State {
                 i => match (i - Self::EXTRAS) as u8 {
                     START => self.plan.with_windows,
                     SHORTCUT => self.plan.shortcut,
-                    _ => self.plan.restore_point,
+                    RESTORE => self.plan.restore_point,
+                    _ => self.plan.disable_win_widgets,
                 },
             })
         })

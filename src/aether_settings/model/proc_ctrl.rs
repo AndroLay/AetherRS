@@ -398,10 +398,21 @@ pub fn run_action(a: Act) -> String {
             }
             match crate::gamebar::detect() {
                 crate::gamebar::Status::Installed(_) => {
-                    if !crate::shell_ipc::ask_shell_open("ms-gamebar:") {
-                        open("ms-gamebar:");
+                    if !crate::gamebar::is_enabled() {
+                        if crate::gamebar::set_enabled(true) {
+                            return "Xbox Game Bar enabled — press Win+G".into();
+                        }
+                        return "Could not enable Xbox Game Bar in Windows settings".into();
                     }
-                    "Opening Xbox Game Bar".into()
+                    match crate::gamebar::launch_overlay() {
+                        Ok(()) => "Opening Xbox Game Bar".into(),
+                        Err(e) => {
+                            if !crate::shell_ipc::ask_shell_open("ms-gamebar:") {
+                                open("ms-gamebar:");
+                            }
+                            e
+                        }
+                    }
                 }
                 crate::gamebar::Status::NeedsRegistration(manifest) => {
                     crate::gamebar::start_repair(manifest);
@@ -415,6 +426,22 @@ pub fn run_action(a: Act) -> String {
                 }
             }
         }
+        Act::GameBarToggle => {
+            let now = crate::gamebar::is_enabled();
+            if crate::gamebar::set_enabled(!now) {
+                if !now {
+                    "Xbox Game Bar enabled".into()
+                } else {
+                    "Xbox Game Bar disabled".into()
+                }
+            } else {
+                "Could not update Xbox Game Bar setting".into()
+            }
+        }
+        Act::PrinterServerProps => match crate::printers::open_print_server_properties() {
+            Ok(()) => "Opened Print Server Properties".into(),
+            Err(e) => e,
+        },
         Act::OpenPage(_) | Act::Tell => String::new(),
         Act::LaunchTarget(target) => {
             if target.ends_with(".exe") {
@@ -486,6 +513,38 @@ pub fn run_action(a: Act) -> String {
                 crate::updates::close_and_retry(a.id);
                 return format!("Closing {}", a.name);
             }
+            // V12: detect if the target app is currently running BEFORE starting the update,
+            // warn about unsaved work, and let the user choose Close & Update, Continue, or Defer.
+            if !crate::updates::apps::find_running_pids(&a).is_empty() {
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    GetForegroundWindow, IDNO, IDYES, MB_DEFBUTTON3, MB_ICONWARNING, MB_YESNOCANCEL,
+                };
+                let prompt = crate::lang::tr(
+                    "{} is currently running.\n\nSave your work first to avoid losing unsaved changes.\n\n• Yes: Close {} safely and update\n• No: Try updating without closing it\n• Cancel: Defer this update for later",
+                )
+                .replace("{}", &a.name);
+                let title = crate::lang::tr("Application is running");
+                let pw = crate::wide::to_wide_z(&prompt);
+                let tw = crate::wide::to_wide_z(&title);
+                let owner = unsafe { GetForegroundWindow() };
+                let ans = unsafe {
+                    crate::lang::MessageBoxW(
+                        Some(owner),
+                        crate::wide::pcw(&pw),
+                        crate::wide::pcw(&tw),
+                        MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3,
+                    )
+                };
+                if ans == IDYES {
+                    crate::log::log(&format!("app update: user chose safe close + update for {}", a.id));
+                    crate::updates::close_and_retry(a.id);
+                    return format!("Closing {} to update\u{2026}", a.name);
+                } else if ans != IDNO {
+                    crate::log::log(&format!("app update: user deferred update for running app {}", a.id));
+                    return format!("Update deferred for {}", a.name);
+                }
+            }
+            crate::log::log(&format!("app update: starting update for {} ({} -> {})", a.id, a.from, a.to));
             crate::updates::update_apps(vec![a.id]);
             format!("Updating {}", a.name)
         }
@@ -518,7 +577,7 @@ pub fn run_action(a: Act) -> String {
             open(&super::themes::folder().to_string_lossy());
             "Opened the themes folder".into()
         }
-        Act::KeyApp(_) | Act::RuleRemove(_) | Act::WindowsAppRemove(_) | Act::NeverSlowAdd | Act::NeverSlowRemove(_) | Act::AccentPick | Act::NotchAccent | Act::NotchColor | Act::AddPrinterScan | Act::AddPrinterIp | Act::TaskMgrIfeo | Act::PickDefaultTerminal | Act::AddCustomTerminal | Act::RemoveCustomTerminal => String::new(), // also the window's work
+        Act::KeyApp(_) | Act::RuleRemove(_) | Act::WindowsAppRemove(_) | Act::NeverSlowAdd | Act::NeverSlowRemove(_) | Act::AccentPick | Act::NotchAccent | Act::NotchColor | Act::AddPrinterScan | Act::AddPrinterIp | Act::TaskMgrIfeo | Act::ToggleWinWidgets | Act::PrinterVendorApps | Act::PickDefaultTerminal | Act::AddCustomTerminal | Act::RemoveCustomTerminal => String::new(), // also the window's work
         Act::PerfMetric(kind) => {
             let launch_app = |exe_name: &str, arg: Option<&str>, ok_msg: &str| {
                 let exe = dir.join(exe_name);
@@ -2165,9 +2224,7 @@ pub fn run_background_auto_update_sync() {
     let Some(latest_tag) = fetch_latest_github_tag() else {
         return;
     };
-    let cur_v = parse_semver(env!("CARGO_PKG_VERSION")).unwrap_or((0, 0, 0));
-    let lat_v = parse_semver(&latest_tag).unwrap_or((0, 0, 0));
-    if lat_v > cur_v {
+    if crate::version::is_newer_than_current(&latest_tag) {
         if crate::printers::has_active_print_jobs() {
             crate::log::log("auto-update deferred: active print job in progress");
             return;
@@ -2230,22 +2287,20 @@ pub fn run_bg_command() -> Option<i32> {
 }
 
 fn check_aether_updates() -> String {
-    let cur = env!("CARGO_PKG_VERSION");
+    let full = crate::version::display_full();
     let Some(latest_tag) = fetch_latest_github_tag() else {
-        return format!("Could not reach GitHub Releases (current: v{cur}). Check your internet connection.");
+        return format!("Could not reach GitHub Releases (current: v{full}). Check your internet connection.");
     };
-    let cur_v = parse_semver(cur).unwrap_or((0, 0, 0));
-    let lat_v = parse_semver(&latest_tag).unwrap_or((0, 0, 0));
-    if lat_v > cur_v {
+    if crate::version::is_newer_than_current(&latest_tag) {
         match download_and_launch_update(&latest_tag, false) {
-            Ok(msg) => format!("Update {latest_tag} found (current: v{cur}) — {msg}"),
+            Ok(msg) => format!("Update {latest_tag} found (current: v{full}) — {msg}"),
             Err(_) => {
                 open("https://github.com/AndroLay/AetherRS/releases/latest");
-                format!("Update available: {latest_tag} (installed: v{cur}) — opened Releases page")
+                format!("Update available: {latest_tag} (installed: v{full}) — opened Releases page")
             }
         }
     } else {
-        format!("AetherRS v{cur} is up to date (latest release: {latest_tag})")
+        format!("AetherRS v{full} is up to date (latest release: {latest_tag})")
     }
 }
 

@@ -739,9 +739,15 @@ pub fn perform_uninstall_progress(
         crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Run", "AetherRS");
         crate::apps_triggers::remove_all();
         crate::to_windows::remove_shortcuts();
+        let mut restored_widgets = false;
         if !crate::logon_task::remove() && crate::logon_task::active() {
-            // Task may have been registered with admin rights during install; offer a single elevated cleanup.
+            // Task may have been registered with admin rights during install; offer a single elevated cleanup
+            // (which also restores Windows Widgets policy if AetherRS turned it off).
             let _ = remove_logon_task_elevated();
+            restored_widgets = true;
+        }
+        if !restored_widgets && crate::win_widgets_policy::owned_by_aether() {
+            let _ = crate::win_widgets_policy::set_via_uac(windows::Win32::Foundation::HWND::default(), false);
         }
         crate::handlers::give_back();
         crate::apps::forget_all();
@@ -820,6 +826,9 @@ pub fn run() -> i32 {
     // The copy with administrator rights, see `ask_admin`.
     let (mut task_dir, mut task_user, mut only_admin, mut remove_task) = (None::<PathBuf>, String::new(), false, false);
     let mut pack_src: Option<PathBuf> = None;
+    let mut win_widgets_cmd: Option<bool> = None;
+    let mut disable_win_widgets_admin = false;
+    let mut keep_win_widgets = false;
     // For setting up many PCs the same way: everything the advanced page offers.
     let (mut without, mut set, mut alongside, mut apps_only, mut no_shortcut, mut restore_point) = (Vec::new(), Vec::new(), false, false, false, false);
     for a in std::env::args().skip(1) {
@@ -841,6 +850,12 @@ pub fn run() -> i32 {
             no_shortcut = true;
         } else if a.eq_ignore_ascii_case("--restore-point") {
             restore_point = true;
+        } else if a.eq_ignore_ascii_case("--disable-win-widgets") {
+            disable_win_widgets_admin = true;
+        } else if a.eq_ignore_ascii_case("--keep-win-widgets") {
+            keep_win_widgets = true;
+        } else if let Some(v) = a.strip_prefix("--win-widgets=") {
+            win_widgets_cmd = Some(v.trim() == "0");
         } else if let Some(p) = a.strip_prefix("--without=") {
             without.push(p.to_string());
         } else if let Some(p) = a.strip_prefix("--set=") {
@@ -866,11 +881,18 @@ pub fn run() -> i32 {
         }
     }
 
+    if let Some(disable) = win_widgets_cmd {
+        return i32::from(!crate::win_widgets_policy::apply_in_elevated_process(disable));
+    }
     if remove_task {
-        return i32::from(!crate::logon_task::remove());
+        let task_ok = crate::logon_task::remove();
+        if crate::win_widgets_policy::owned_by_aether() {
+            let _ = crate::win_widgets_policy::apply_in_elevated_process(false);
+        }
+        return i32::from(!task_ok);
     }
     if only_admin || task_dir.is_some() {
-        // The copy with administrator rights: 1 = no task, 2 = no restore point.
+        // The copy with administrator rights: 1 = no task, 2 = no restore point, 4 = widgets policy unchanged.
         if restore_point {
             let_restore_service_in();
         }
@@ -879,7 +901,9 @@ pub fn run() -> i32 {
             let user = if task_user.is_empty() { crate::logon_task::user() } else { task_user };
             crate::logon_task::create_for(&user, &dir).is_err()
         });
-        return i32::from(no_task) | i32::from(no_point) << 1;
+        let no_widgets = disable_win_widgets_admin
+            && !crate::win_widgets_policy::apply_in_elevated_process(true);
+        return i32::from(no_task) | (i32::from(no_point) << 1) | (i32::from(no_widgets) << 2);
     }
     let src_dir = pack_src.unwrap_or_else(find_source_dir);
     if let Some(out) = pack_out {
@@ -893,6 +917,9 @@ pub fn run() -> i32 {
     let mut plan = if again { plan::Plan::of(&dst_dir) } else { plan::Plan::default() };
     plan.with_windows |= enable_startup;
     plan.shortcut &= !no_shortcut;
+    if keep_win_widgets {
+        plan.disable_win_widgets = false;
+    }
     // Windows asks for an administrator once in any case when AetherRS starts with it; the way back comes along.
     plan.restore_point = restore_point || !again && !silent && !uninstall && plan.with_windows && keeps_restore_points();
     if apps_only {
@@ -911,7 +938,7 @@ pub fn run() -> i32 {
         let res = if uninstall {
             perform_uninstall(&dst_dir, dry_run)
         } else {
-            let task = !dry_run && first_steps(&dst_dir, plan.with_windows && !plan.apps_only(), plan.restore_point, false, 0);
+            let task = !dry_run && first_steps(&dst_dir, plan.with_windows && !plan.apps_only(), plan.restore_point, plan.disable_win_widgets, false, 0);
             let r = perform_install(&src_dir, &dst_dir, dry_run, plan.mods);
             if r.is_ok() && !dry_run {
                 plan.apply(&dst_dir);
@@ -1043,13 +1070,22 @@ fn forget_what_was_noted(dir: &Path) {
 /// Windows asks for an administrator at most once for both. Without the task, AetherRS starts with the other startup
 /// programs. True = the task is there.
 /// `owner` = the window the question belongs to (0 = none).
-fn first_steps(dst_dir: &Path, with_windows: bool, point: bool, may_ask: bool, owner: isize) -> bool {
+fn first_steps(dst_dir: &Path, with_windows: bool, point: bool, disable_win_widgets: bool, may_ask: bool, owner: isize) -> bool {
     use windows::Win32::Foundation::E_ACCESSDENIED;
     // SAFETY: no parameters.
     let admin = unsafe { windows::Win32::UI::Shell::IsUserAnAdmin() }.as_bool();
     let mut point_missing = point;
     if point && admin {
         point_missing = !try_create_restore_point("Before AetherRS");
+    }
+    let want_widgets_off = disable_win_widgets
+        && matches!(crate::win_widgets_policy::state(), crate::win_widgets_policy::PolicyState::WindowsOn);
+    let mut widgets_pending = want_widgets_off;
+    if want_widgets_off && admin {
+        if crate::win_widgets_policy::apply_in_elevated_process(true) {
+            let _ = crate::reg::set_our_dword("WinWidgetsPolicyOwned", 1);
+            widgets_pending = false;
+        }
     }
     let mut task = false;
     let mut denied = false;
@@ -1062,10 +1098,18 @@ fn first_steps(dst_dir: &Path, with_windows: bool, point: bool, may_ask: bool, o
             }
         }
     }
-    if may_ask && (denied || point_missing && !admin) {
-        let (no_task, no_point) = ask_admin(denied.then_some(dst_dir), point_missing && !admin, owner);
+    if may_ask && (denied || (point_missing && !admin) || (widgets_pending && !admin)) {
+        let (no_task, no_point, no_widgets) = ask_admin(
+            denied.then_some(dst_dir),
+            point_missing && !admin,
+            widgets_pending && !admin,
+            owner,
+        );
         task |= denied && !no_task;
         point_missing = point && if admin { point_missing } else { no_point };
+        if widgets_pending && !no_widgets {
+            let _ = crate::reg::set_our_dword("WinWidgetsPolicyOwned", 1);
+        }
     }
     NO_POINT.store(point_missing, std::sync::atomic::Ordering::Relaxed);
     task
@@ -1125,15 +1169,18 @@ fn remove_logon_task_elevated() -> bool {
 }
 
 /// The same through a second copy with administrator rights, for the account that is installing.
-/// Returns what is missing afterwards: (the task, the restore point).
-fn ask_admin(task_for: Option<&Path>, point: bool, owner: isize) -> (bool, bool) {
+/// Returns what is missing afterwards: (the task, the restore point, windows widgets policy).
+fn ask_admin(task_for: Option<&Path>, point: bool, disable_win_widgets: bool, owner: isize) -> (bool, bool, bool) {
     use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
     use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
-    let Ok(exe) = std::env::current_exe() else { return (true, true) };
+    let Ok(exe) = std::env::current_exe() else { return (true, true, true) };
     let exe = HSTRING::from(exe.as_os_str());
     let mut args = String::from("--admin-steps");
     if point {
         args += " --restore-point";
+    }
+    if disable_win_widgets {
+        args += " --disable-win-widgets";
     }
     if let Some(d) = task_for {
         args += &format!(" --sign-in-task={} --for=\"{}\"", quoted_folder(d), crate::logon_task::user());
@@ -1149,11 +1196,11 @@ fn ask_admin(task_for: Option<&Path>, point: bool, owner: isize) -> (bool, bool)
         lpParameters: PCWSTR(args.as_ptr()),
         ..Default::default()
     };
-    let mut code = 3u32;
+    let mut code = 7u32;
     // SAFETY: the texts live until the function returns; the handle is closed once.
     unsafe {
         if ShellExecuteExW(&mut info).is_err() || info.hProcess.is_invalid() {
-            return (true, true); // refused
+            return (true, true, true); // refused
         }
         // A restore point takes up to a minute or two.
         WaitForSingleObject(info.hProcess, if point { 240_000 } else { 60_000 });
@@ -1161,10 +1208,10 @@ fn ask_admin(task_for: Option<&Path>, point: bool, owner: isize) -> (bool, bool)
         let _ = windows::Win32::Foundation::CloseHandle(info.hProcess);
     }
     // Anything else means that it was ended or never finished.
-    if code > 3 {
-        return (true, true);
+    if code > 7 {
+        return (true, true, true);
     }
-    (code & 1 != 0, code & 2 != 0)
+    (code & 1 != 0, code & 2 != 0, code & 4 != 0)
 }
 
 static SWITCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

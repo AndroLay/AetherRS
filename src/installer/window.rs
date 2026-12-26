@@ -18,7 +18,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::plan::{self, Plan};
-use super::view::{Hit, Page, State, View, H, KNOBS, RESTORE, SHORTCUT, START, W};
+use super::view::{Hit, Page, State, View, H, KNOBS, RESTORE, SHORTCUT, START, W, WIN_WIDGETS};
 use super::Language;
 use crate::sky::{self, Moment};
 use crate::wide::{pcw, to_wide_z};
@@ -284,7 +284,7 @@ impl App {
                 Work::Install => {
                     let fresh = !dst.join("settings.ini").is_file();
                     let again = dst.join("aethershell.exe").is_file();
-                    let task = !dry && super::first_steps(&dst, plan.with_windows && !plan.apps_only(), plan.restore_point, true, owner);
+                    let task = !dry && super::first_steps(&dst, plan.with_windows && !plan.apps_only(), plan.restore_point, plan.disable_win_widgets, true, owner);
                     let done = super::perform_install_progress(&src, &dst, dry, plan.mods, part);
                     if done.is_err() && task && !again {
                         crate::logon_task::remove();
@@ -366,6 +366,7 @@ impl App {
                     START => &mut p.with_windows,
                     SHORTCUT => &mut p.shortcut,
                     RESTORE => &mut p.restore_point,
+                    WIN_WIDGETS => &mut p.disable_win_widgets,
                     _ => return false,
                 };
                 *which = !*which;

@@ -120,6 +120,9 @@ pub struct Plan {
     pub with_windows: bool,
     pub shortcut: bool,
     pub restore_point: bool,
+    /// V31: Turn off Windows built-in Widgets via official HKLM policy (default ON on fresh install,
+    /// preserved on upgrades).
+    pub disable_win_widgets: bool,
     /// AetherRS starts with Windows already.
     started: bool,
 }
@@ -135,6 +138,7 @@ impl Default for Plan {
             with_windows: false,
             shortcut: true,
             restore_point: false,
+            disable_win_widgets: true,
             started: false,
         }
     }
@@ -146,7 +150,9 @@ impl Plan {
         let ini = IniStore::from_path(dir.join("settings.ini"));
         let started = crate::reg::get_string(RUN, "AetherRS").is_some_and(|v| !v.trim().is_empty());
         let shortcut = super::start_menu_dir().is_some_and(|d| d.join("AetherRS.lnk").is_file());
-        Self { with_windows: started, started, shortcut, ..Self::read(dir, &ini) }
+        // Preserve existing user choice on upgrades: never re-disable if the user turned Windows Widgets back on.
+        let disable_win_widgets = crate::win_widgets_policy::owned_by_aether();
+        Self { with_windows: started, started, shortcut, disable_win_widgets, ..Self::read(dir, &ini) }
     }
 
     fn read(dir: &Path, ini: &IniStore) -> Self {

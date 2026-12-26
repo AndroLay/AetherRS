@@ -44,7 +44,6 @@ const SECTION_GAP: f32 = 10.0;
 const NAV_STEP_MIN: f32 = 29.0;
 /// Where the rows of a page begin; on Home they begin under the sky and move over it.
 const CONTENT_TOP: f32 = 116.0;
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// How long a page or a list takes to come in.
 const COME_IN_MS: f32 = 240.0;
 /// How an AetherRS module lives next to its Windows counterpart (index = `ModuleMode::as_index`).
@@ -1221,6 +1220,67 @@ impl App {
                     }
                 }
             }
+            model::Act::ToggleWinWidgets => {
+                use crate::win_widgets_policy::{self, PolicyState};
+                match win_widgets_policy::state() {
+                    PolicyState::ManagedByOrg(_) => {
+                        self.set_status("Windows Widgets is managed by your administrator or organization.".into(), false);
+                    }
+                    PolicyState::TurnedOffByAether => match win_widgets_policy::set_via_uac(self.h, false) {
+                        Ok(()) => self.set_status("Windows built-in widgets turned back on (sign out and back in if needed)".into(), true),
+                        Err(e) => self.set_status(e, false),
+                    },
+                    PolicyState::WindowsOn => match win_widgets_policy::set_via_uac(self.h, true) {
+                        Ok(()) => self.set_status("Windows built-in widgets turned off for all accounts on this PC".into(), true),
+                        Err(e) => self.set_status(e, false),
+                    },
+                }
+            }
+            model::Act::PrinterVendorApps => {
+                let apps = crate::printers::detect_vendor_apps();
+                let prev = crate::printers::list_previous_printers();
+                if apps.is_empty() && prev.is_empty() {
+                    self.set_status("No printer vendor apps (Epson, HP, Canon, Brother) or disconnected printers detected".into(), true);
+                } else if !apps.is_empty() {
+                    let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
+                    for (idx, (name, _)) in apps.iter().enumerate() {
+                        let w = crate::wide::to_wide_z(name);
+                        let _ = unsafe { AppendMenuW(menu, MF_STRING, idx + 1, crate::wide::pcw(&w)) };
+                    }
+                    if !prev.is_empty() {
+                        let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
+                        let lbl = crate::wide::to_wide_z(&format!("Previously used (disconnected): {}", prev.len()));
+                        let _ = unsafe { AppendMenuW(menu, MF_STRING | MF_GRAYED, 900, crate::wide::pcw(&lbl)) };
+                        for (p_name, p_mfg) in prev.iter().take(6) {
+                            let txt = if p_mfg.is_empty() { p_name.clone() } else { format!("{p_name} ({p_mfg})") };
+                            let w = crate::wide::to_wide_z(&txt);
+                            let _ = unsafe { AppendMenuW(menu, MF_STRING | MF_GRAYED, 901, crate::wide::pcw(&w)) };
+                        }
+                    }
+                    let mut pt = POINT::default();
+                    let _ = unsafe { GetCursorPos(&mut pt) };
+                    let cmd = unsafe { TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD, pt.x, pt.y, Some(0), self.h, None) }.0 as usize;
+                    let _ = unsafe { DestroyMenu(menu) };
+                    if cmd >= 1 && cmd <= apps.len() {
+                        let (ref name, ref path) = apps[cmd - 1];
+                        let pw = crate::wide::to_wide_z(&path.to_string_lossy());
+                        let _ = unsafe {
+                            windows::Win32::UI::Shell::ShellExecuteW(
+                                Some(self.h),
+                                w!("open"),
+                                crate::wide::pcw(&pw),
+                                PCWSTR::null(),
+                                PCWSTR::null(),
+                                SW_SHOWNORMAL,
+                            )
+                        };
+                        self.set_status(format!("Opened {name}"), true);
+                    }
+                } else {
+                    let names: Vec<String> = prev.iter().take(5).map(|(n, _)| n.clone()).collect();
+                    self.set_status(format!("Previously used (disconnected): {}", names.join(", ")), true);
+                }
+            }
             model::Act::TaskMgrIfeo => {
                 let dir = model::install_dir();
                 let said = crate::apps_triggers::toggle_taskmgr_ifeo_with_uac(self.h, &dir);
@@ -2119,7 +2179,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::ToggleWinWidgets | model::Act::PrinterVendorApps | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy)) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Action(model::Act::ShowGuide(i)) => {
@@ -3123,7 +3183,8 @@ impl App {
             cv.circle(cx - 1.2, cy - 1.4, 1.5, D2D1_COLOR_F { a: 0.55 * on, ..p.on_accent });
         }
         self.text(if self.shell_ok { "Running" } else { "Not running" }, &self.fonts.group, rf(r.left + 47.0, cy - 19.0, r.right - 24.0, cy + 1.0), p.text);
-        let about = if self.shell_ok { format!("{} MB · version {VERSION}", self.mem) } else { format!("version {VERSION}") };
+        let ver = crate::version::display_short();
+        let about = if self.shell_ok { format!("{} MB · {ver}", self.mem) } else { ver };
         self.text(&about, &self.fonts.small, rf(r.left + 47.0, cy, r.right - 12.0, cy + 18.0), p.sub);
         self.text("\u{E76C}", &self.fonts.cap, rf(r.right - 28.0 + 3.0 * k, r.top, r.right - 10.0 + 3.0 * k, r.bottom), alpha(p.sub, k));
         self.push_hit(Hit::Status, r);
@@ -3865,13 +3926,39 @@ impl App {
                     "Registering Game Bar for this account\u{2026}".into()
                 } else {
                     match crate::gamebar::cached() {
-                        crate::gamebar::Status::Installed(_) => "Ready \u{2014} press Win+G to open the overlay".into(),
+                        crate::gamebar::Status::Installed(_) if crate::gamebar::is_enabled() => {
+                            "Ready \u{2014} press Win+G to open the overlay".into()
+                        }
+                        crate::gamebar::Status::Installed(_) => {
+                            "Installed, currently disabled \u{2014} click Enable to turn on Win+G".into()
+                        }
                         crate::gamebar::Status::NeedsRegistration(_) => {
                             "Installed on this PC, but not registered for this account".into()
                         }
                         crate::gamebar::Status::NotInstalled => "Not installed \u{2014} get it from Microsoft Store".into(),
                     }
                 }
+            }
+            Kind::Action(model::Act::GameBarToggle) => {
+                if crate::gamebar::is_enabled() {
+                    "Enabled \u{2014} Win+G and Game Bar capture are allowed".into()
+                } else {
+                    "Disabled \u{2014} Game Bar is turned off in Windows settings".into()
+                }
+            }
+            Kind::Action(model::Act::ToggleWinWidgets) => match crate::win_widgets_policy::state() {
+                crate::win_widgets_policy::PolicyState::WindowsOn => {
+                    "On \u{2014} Windows' own Widgets panel is allowed".into()
+                }
+                crate::win_widgets_policy::PolicyState::TurnedOffByAether => {
+                    "Off \u{2014} Turned off by AetherRS policy (all accounts)".into()
+                }
+                crate::win_widgets_policy::PolicyState::ManagedByOrg(_) => {
+                    "Managed by your administrator or organization (not modified by AetherRS)".into()
+                }
+            },
+            Kind::Action(model::Act::CheckUpdates) => {
+                format!("{} \u{00B7} {}", crate::version::display_full(), crate::lang::tr("Check for a newer release on GitHub"))
             }
             Kind::Action(model::Act::PerfMetric(k)) => match model::perf_stats::snapshot() {
                 Some(s) => match k {
@@ -4756,12 +4843,21 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         WindowsAddPrinter | OpenDevicesDrivers => "Open",
         AddMiniPaper(_) => "Add size",
         TaskMgrIfeo => if crate::apps_triggers::taskmgr_ifeo_enabled() { "Restore" } else { "Enable" },
+        ToggleWinWidgets => match crate::win_widgets_policy::state() {
+            crate::win_widgets_policy::PolicyState::ManagedByOrg(_) => "Managed",
+            crate::win_widgets_policy::PolicyState::TurnedOffByAether => "Turn on",
+            crate::win_widgets_policy::PolicyState::WindowsOn => "Turn off",
+        },
+        PrinterServerProps => "Open",
+        PrinterVendorApps => "Show",
+        GameBarToggle => if crate::gamebar::is_enabled() { "Disable" } else { "Enable" },
         GameBarAction => {
             if crate::gamebar::is_repairing() {
                 return None;
             }
             match crate::gamebar::cached() {
-                crate::gamebar::Status::Installed(_) => "Open",
+                crate::gamebar::Status::Installed(_) if crate::gamebar::is_enabled() => "Open",
+                crate::gamebar::Status::Installed(_) => "Enable",
                 crate::gamebar::Status::NeedsRegistration(_) => "Repair",
                 crate::gamebar::Status::NotInstalled => "Get from Store",
             }

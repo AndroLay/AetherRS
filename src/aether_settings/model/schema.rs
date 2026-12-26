@@ -385,6 +385,14 @@ pub enum Act {
     AccentPick,
     /// Open, repair per-user registration, or install official Xbox Game Bar.
     GameBarAction,
+    /// Enable or disable Xbox Game Bar via official Windows HKCU GameDVR/GameBar keys.
+    GameBarToggle,
+    /// Toggle Windows built-in Widgets policy (`AllowNewsAndInterests`) via UAC (V31).
+    ToggleWinWidgets,
+    /// Open Windows Print Server Properties (`printui /s`: Drivers, Ports, Forms, Advanced).
+    PrinterServerProps,
+    /// Inspect or launch installed printer vendor utilities (Epson, HP, Canon, Brother) & previous printers.
+    PrinterVendorApps,
     /// Search USB, Wi-Fi, Bluetooth, and 3D printers into the unified discovery list.
     AddPrinterScan,
     /// Prompt for an IP address to add a Wi-Fi / LAN printer manually.
@@ -1352,6 +1360,7 @@ fn all_pages() -> Vec<Page> {
             subtitle: "Clock, calendar, system monitor, and more on the desktop",
             items: vec![
                 t("shell", "widgets", "Desktop widgets", "Right-click the desktop to add more", true).i('\u{E80A}').g("General"),
+                act(Act::ToggleWinWidgets, "Windows built-in widgets", "Turn Windows' own Widgets panel off or back on for all accounts on this PC").i('\u{E713}').g("General"),
                 widget(act(Act::EditDesktopWidgets, "Add and arrange widgets", "Choose from 38 widgets, move and resize them on the desktop")).i('\u{E70F}').g("General"),
                 widget(t("shell", "desklayer", "Keep behind windows", "Widgets never cover your apps", true)).i('\u{E81E}').g("General"),
                 widget(t("widgets", "snap", "Snap to grid", "Line widgets up while you move them", true)).i('\u{E80A}').g("General"),
@@ -1897,6 +1906,12 @@ fn all_pages() -> Vec<Page> {
                 ])
                 .i('\u{E749}')
                 .g("Taskbar & drivers"),
+                act(Act::PrinterServerProps, "Print Server Properties", "Manage Windows printer drivers, ports, forms, and advanced server settings")
+                    .i('\u{E749}')
+                    .g("Taskbar & drivers"),
+                act(Act::PrinterVendorApps, "Printer vendor apps & previous printers", "Open installed Epson, HP, Canon, or Brother utilities, or view disconnected printers")
+                    .i('\u{E71D}')
+                    .g("Taskbar & drivers"),
                 act(Act::OpenDevicesDrivers, "Devices & drivers", "See all installed drivers, fix missing drivers, or install a .inf file")
                     .i('\u{E90F}')
                     .g("Taskbar & drivers"),
@@ -1994,6 +2009,7 @@ pub fn performance_items() -> Vec<Item> {
         .g("Background apps"),
         win_t("gamemode", "Game mode of Windows", "Fewer interruptions while a game runs", true).i('\u{E7FC}').g("Games"),
         act(Act::GameBarAction, "Xbox Game Bar", "Open, repair, or install Game Bar").i('\u{E7FC}').g("Games"),
+        act(Act::GameBarToggle, "Enable Xbox Game Bar", "Turn Windows' Game Bar and Win+G overlay on or off").i('\u{E7FC}').g("Games"),
         win_t("gamebarkey", "The button of a controller opens Game Bar", "", true).i('\u{E7FC}').g("Games"),
         t("shell", "gamequiet", "Background work waits while a game runs", "Calendar, file search, and updates of AetherRS go on afterwards", true).i('\u{E7FC}').g("Games"),
         win_t("gamerecord", "Game Bar may record", "Off frees some graphics power", true).i('\u{E7C8}').g("Games"),

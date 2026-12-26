@@ -20,6 +20,7 @@ pub const TEXTS: [&str; 11] = [
 pub const START: u8 = 0;
 pub const SHORTCUT: u8 = 1;
 pub const RESTORE: u8 = 2;
+pub const WIN_WIDGETS: u8 = 3;
 
 const PANEL: (f32, f32, f32, f32) = (26.0, 46.0, 848.0, 490.0);
 const NAV: f32 = 42.0;
@@ -108,9 +109,10 @@ impl View {
             (START, "Start with Windows", "AetherRS is there as soon as you sign in"),
             (SHORTCUT, "Start menu shortcut", "Find AetherRS in the Windows Start menu"),
             (RESTORE, "Restore point", "A way back for the whole PC. Windows asks first"),
+            (WIN_WIDGETS, "Turn off the widgets of Windows", "AetherRS has its own widgets. Applies to all accounts on this PC"),
         ] {
             self.switch_row(st, y, name, about, Hit::Extra(i), st.knobs[State::EXTRAS + i as usize], a);
-            y += 58.0;
+            y += 52.0;
         }
     }
 
