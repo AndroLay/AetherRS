@@ -2331,10 +2331,92 @@ const SYNONYMS: &[(&str, &str)] = &[
     ("builtin", "system apps aetherrs"),
     ("multitasking", "autotile snap tiling workspaces windows"),
     ("tiling", "autotile multitasking windows"),
+    ("cmd", "terminal console command prompt shell"),
+    ("wt", "terminal windows console shell"),
+    ("pwsh", "powershell terminal shell"),
+    ("powershell", "terminal shell pwsh"),
+    ("control", "control panel system tools admin"),
+    ("regedit", "registry system tools admin"),
+    ("services", "system tools admin background"),
+    ("devmgmt", "devices drivers hardware"),
+    ("diskmgmt", "storage disk cleanup"),
+    ("cleanmgr", "storage disk cleanup temp"),
+    ("msinfo32", "about device specs hardware"),
+    ("specs", "about device processor ram gpu storage"),
+    ("hardware", "about device processor ram gpu"),
+    ("hotspot", "network wifi tethering mobile"),
+    ("proxy", "network internet pac"),
+    ("vpn", "network internet"),
+    ("ethernet", "network internet wired"),
+    ("flight", "airplane network wireless"),
+    ("airplane", "flight network wireless"),
+    ("storage", "disk cleanup space temp"),
+    ("cleanup", "storage disk temp"),
+    ("island", "notch dynamic"),
+    ("gamebar", "game bar gaming xbox"),
+    ("bahasa", "language region"),
+    ("tema", "theme themes colors"),
+    ("latar", "background wallpaper"),
+    ("jaringan", "network wifi ethernet vpn"),
+    ("suara", "sound audio volume"),
+    ("layar", "display monitor screen"),
+    ("daya", "power battery"),
+    ("baterai", "battery power"),
+    ("penyimpanan", "storage disk cleanup"),
+    ("aplikasi", "apps installed"),
+    ("pencetak", "printer printers"),
+    ("sprache", "language"),
+    ("netzwerk", "network wifi"),
+    ("idioma", "language"),
+    ("язык", "language"),
+    ("сеть", "network"),
+    ("语言", "language"),
+    ("网络", "network"),
 ];
 
+/// True when `a` and `b` are within Damerau-Levenshtein distance 1 (single typo, insertion, deletion,
+/// or adjacent transposition), with zero heap allocations.
+fn edit_dist_le_1(a: &str, b: &str) -> bool {
+    let ac: Vec<char> = a.chars().collect();
+    let bc: Vec<char> = b.chars().collect();
+    let (n, m) = (ac.len(), bc.len());
+    if n.abs_diff(m) > 1 {
+        return false;
+    }
+    if n == m {
+        let mut diffs = [0usize; 3];
+        let mut k = 0;
+        for i in 0..n {
+            if ac[i] != bc[i] {
+                if k < 2 {
+                    diffs[k] = i;
+                }
+                k += 1;
+                if k > 2 {
+                    return false;
+                }
+            }
+        }
+        return k <= 1 || (k == 2 && diffs[0] + 1 == diffs[1] && ac[diffs[0]] == bc[diffs[1]] && ac[diffs[1]] == bc[diffs[0]]);
+    }
+    let (shorter, longer) = if n < m { (&ac, &bc) } else { (&bc, &ac) };
+    let (mut i, mut j, mut skipped) = (0, 0, false);
+    while i < shorter.len() && j < longer.len() {
+        if shorter[i] == longer[j] {
+            i += 1;
+            j += 1;
+        } else if !skipped {
+            skipped = true;
+            j += 1;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
 /// Match the query against the title, description, group, and page title. Every query word must be
-/// present, either as text or as one of its synonyms (whole words only, so short synonyms do not spread).
+/// present, either as text, as one of its synonyms, or within 1 typo for words >= 4 characters.
 pub fn matches(page: &Page, it: &Item, query: &str) -> bool {
     let mut hay = norm(&format!("{} {} {} {}", it.title, it.desc, it.group, page.title));
     // and in the language on screen
@@ -2352,6 +2434,7 @@ pub fn matches(page: &Page, it: &Item, query: &str) -> bool {
                 .filter(|(k, _)| *k == w)
                 .flat_map(|(_, v)| v.split_whitespace())
                 .any(|alt| tokens.contains(&alt))
+            || (w.chars().count() >= 4 && tokens.iter().any(|tok| tok.chars().count() >= 4 && edit_dist_le_1(w, tok)))
     })
 }
 

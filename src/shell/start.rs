@@ -224,10 +224,24 @@ const ST_SETTINGS: &[StSetting] = &[
     StSetting { name: "QR codes", keywords: "aetherrs qr code reader scanner generator wifi barcode", uri: "aethertools.exe --page=qr" },
     StSetting { name: "Services", keywords: "services.msc service manager background daemon", uri: "services.msc" },
     StSetting { name: "Event Viewer", keywords: "event viewer eventvwr logs errors warnings", uri: "eventvwr.msc" },
-    StSetting { name: "Registry Editor", keywords: "registry editor regedit hkcu hklm", uri: "regedit.exe" },
-    StSetting { name: "Environment variables", keywords: "environment variables path sdk compiler java_home developer variabel lingkungan", uri: "aetheradmin.exe --page=environment" },
-    StSetting { name: "Device Manager", keywords: "device manager devmgmt hardware drivers", uri: "devmgmt.msc" },
-    StSetting { name: "Disk Management", keywords: "disk management diskmgmt partitions volumes drives", uri: "diskmgmt.msc" },
+    StSetting { name: "Registry Editor", keywords: "registry editor regedit regedit.exe hkcu hklm registri", uri: "regedit.exe" },
+    StSetting { name: "Environment variables", keywords: "environment variables env path sdk compiler java_home developer variabel lingkungan umgebungsvariablen", uri: "aetheradmin.exe --page=environment" },
+    StSetting { name: "Device Manager", keywords: "device manager devmgmt devmgmt.msc hardware drivers perangkat pengelola", uri: "devmgmt.msc" },
+    StSetting { name: "Disk Management", keywords: "disk management diskmgmt diskmgmt.msc partitions volumes drives partisi", uri: "diskmgmt.msc" },
+    StSetting { name: "Command Prompt", keywords: "cmd cmd.exe command prompt console dos shell terminal prompt perintah eingabeaufforderung simbolo del sistema командная строка 命令提示符", uri: "cmd.exe" },
+    StSetting { name: "Windows Terminal", keywords: "wt wt.exe windows terminal console shell cmd powershell", uri: "wt.exe" },
+    StSetting { name: "PowerShell", keywords: "powershell powershell.exe pwsh pwsh.exe terminal shell script", uri: "powershell.exe" },
+    StSetting { name: "Control Panel", keywords: "control control.exe control panel panel kontrol systemsteuerung panel de control painel de controle панель управления 控制面板", uri: "control.exe" },
+    StSetting { name: "File Explorer", keywords: "explorer explorer.exe file explorer files folders berkas penjelajah datei-explorer explorador проводник 文件资源管理器", uri: "explorer.exe" },
+    StSetting { name: "System Information", keywords: "msinfo32 msinfo32.exe system information specs hardware informasi sistem systeminformationen", uri: "msinfo32.exe" },
+    StSetting { name: "System Configuration", keywords: "msconfig msconfig.exe boot startup safe mode konfigurasi sistem", uri: "msconfig.exe" },
+    StSetting { name: "Resource Monitor", keywords: "resmon resmon.exe resource monitor cpu ram disk network", uri: "resmon.exe" },
+    StSetting { name: "Task Scheduler", keywords: "taskschd taskschd.msc task scheduler jadwal tugas aufgabenplanung", uri: "taskschd.msc" },
+    StSetting { name: "Performance Monitor", keywords: "perfmon perfmon.msc performance monitor", uri: "perfmon.msc" },
+    StSetting { name: "Computer Management", keywords: "compmgmt compmgmt.msc computer management manajemen komputer", uri: "compmgmt.msc" },
+    StSetting { name: "Remote Desktop", keywords: "mstsc mstsc.exe remote desktop rdp desktop jarak jauh", uri: "mstsc.exe" },
+    StSetting { name: "Character Map", keywords: "charmap charmap.exe character map symbols peta karakter", uri: "charmap.exe" },
+    StSetting { name: "Windows Features", keywords: "optionalfeatures optionalfeatures.exe turn windows features on or off wsl hyper-v fitur windows", uri: "OptionalFeatures.exe" },
     // Windows Settings pages
     StSetting { name: "All Settings", keywords: "settings pengaturan preferences", uri: "ms-settings:" },
     StSetting { name: "System", keywords: "system sistem", uri: "ms-settings:system" },
@@ -275,21 +289,30 @@ const ST_SETTINGS: &[StSetting] = &[
     StSetting { name: "Troubleshoot", keywords: "troubleshoot diagnosis pemecahan masalah", uri: "ms-settings:troubleshoot" },
 ];
 
-/// Makes the settings' search fields, once.
+/// Makes the settings' search fields, rebuilt when the active UI language changes so localized names match.
 fn st_settings_ensure() {
-    if ST_SETTINGS_READY.get() {
+    static ST_SETTINGS_LANG_VER: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(u32::MAX));
+    let cur_ver = crate::lang::version();
+    if ST_SETTINGS_READY.get() && ST_SETTINGS_LANG_VER.get() == cur_ver {
         return;
     }
     let fields: Vec<W12SearchFields> = ST_SETTINGS
         .iter()
         .map(|st| {
-            w12_search_build_fields(st.keywords).unwrap_or(W12SearchFields {
+            let localized = crate::lang::tr(st.name);
+            let combined = if localized.as_ref() == st.name {
+                format!("{} {}", st.name, st.keywords)
+            } else {
+                format!("{} {} {}", st.name, localized, st.keywords)
+            };
+            w12_search_build_fields(&combined).unwrap_or(W12SearchFields {
                 lower: Vec::new(),
                 initials: Vec::new(),
             })
         })
         .collect();
     *ST_SETTING_FIELDS.borrow_mut() = fields;
+    ST_SETTINGS_LANG_VER.set(cur_ver);
     ST_SETTINGS_READY.set(true);
 }
 
@@ -1204,12 +1227,53 @@ pub fn st_search() {
                 }
             }
         }
-        // Settings: a score without a match position (mpos = -1, mlen = length of the query).
+        // Settings & Windows command aliases: exact match first, with boost for direct Windows command names/acronyms,
+        // plus fuzzy typo fallback when nothing matched strictly.
         {
+            let q_trim = query.trim().to_ascii_lowercase();
             let sfs = ST_SETTING_FIELDS.borrow();
+            let mut setting_hits = 0usize;
             for (i, f) in sfs.iter().enumerate() {
-                if let Some(st) = ST_SETTINGS.get(i) {
-                    // Explicit "AetherRS ..." entries only appear in Side-by-side mode (no duplicates in AetherRS-only, hidden when Off).
+                let Some(st) = ST_SETTINGS.get(i) else { continue };
+                // Explicit "AetherRS ..." entries only appear in Side-by-side mode (no duplicates in AetherRS-only, hidden when Off).
+                if st.name.starts_with("AetherRS ")
+                    && st.uri.ends_with(".exe")
+                    && !crate::apps::show_side_by_side_entry(st.uri)
+                {
+                    continue;
+                }
+                if st.uri == "aethersearch.exe" && !crate::apps::enabled(&crate::apps::SEARCH) {
+                    continue;
+                }
+                let exact_cmd = st.uri.eq_ignore_ascii_case(&q_trim)
+                    || st.uri.strip_suffix(".exe").is_some_and(|u| u.eq_ignore_ascii_case(&q_trim))
+                    || st.uri.strip_suffix(".msc").is_some_and(|u| u.eq_ignore_ascii_case(&q_trim))
+                    || st.keywords.split_whitespace().any(|kw| kw.eq_ignore_ascii_case(&q_trim));
+                if !exact_cmd
+                    && !st.uri.starts_with("ms-settings:")
+                    && !st.name.starts_with("AetherRS ")
+                    && st.uri != "aethersearch.exe"
+                    && st_has_hit_named(st.name)
+                {
+                    continue;
+                }
+                let sc = w12_search_score(&f.lower, &f.initials, Some(&wq), None, None);
+                if sc != 0 {
+                    setting_hits += 1;
+                    let boosted = if exact_cmd { sc.max(900) + 350 } else { sc };
+                    st_add_hit(st_make_hit(
+                        ST_HIT_SETTING,
+                        i as i32,
+                        boosted,
+                        -1,
+                        wq.length,
+                        n_idx + napps + i as i32,
+                    ));
+                }
+            }
+            if setting_hits == 0 {
+                for (i, f) in sfs.iter().enumerate() {
+                    let Some(st) = ST_SETTINGS.get(i) else { continue };
                     if st.name.starts_with("AetherRS ")
                         && st.uri.ends_with(".exe")
                         && !crate::apps::show_side_by_side_entry(st.uri)
@@ -1219,24 +1283,17 @@ pub fn st_search() {
                     if st.uri == "aethersearch.exe" && !crate::apps::enabled(&crate::apps::SEARCH) {
                         continue;
                     }
-                    if !st.uri.starts_with("ms-settings:")
-                        && !st.name.starts_with("AetherRS ")
-                        && st.uri != "aethersearch.exe"
-                        && st_has_hit_named(st.name)
-                    {
-                        continue;
+                    let sc = crate::search::w12_search_fuzzy(&f.lower, &wq);
+                    if sc != 0 {
+                        st_add_hit(st_make_hit(
+                            ST_HIT_SETTING,
+                            i as i32,
+                            sc,
+                            -1,
+                            wq.length,
+                            n_idx + napps + i as i32,
+                        ));
                     }
-                }
-                let sc = w12_search_score(&f.lower, &f.initials, Some(&wq), None, None);
-                if sc != 0 {
-                    st_add_hit(st_make_hit(
-                        ST_HIT_SETTING,
-                        i as i32,
-                        sc,
-                        -1,
-                        wq.length,
-                        n_idx + napps + i as i32,
-                    ));
                 }
             }
         }
