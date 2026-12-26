@@ -931,6 +931,17 @@ impl App {
     fn own(&mut self, a: model::Act) {
         use crate::shell::personal::{rules_load, rules_save};
         match a {
+            model::Act::ConvertIconTheme => match model::themes::convert_icon_theme_dialog(self.h) {
+                Ok(msg) if !msg.is_empty() => {
+                    self.set_status(msg, true);
+                    if let Some(pg) = self.pages.iter().position(|pg| pg.id == "themes") {
+                        self.pages[pg].items = model::themes::theme_items();
+                    }
+                    self.rebuild();
+                }
+                Ok(_) => {}
+                Err(e) => self.set_status(e, false),
+            },
             model::Act::AddonRemove(i) => {
                 let file = crate::addons::file();
                 let all = crate::addons::programs(&file);
@@ -2207,7 +2218,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::ToggleWinWidgets | model::Act::PrinterVendorApps | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy | model::Act::KeysReset | model::Act::AddonRemove(_))) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::ToggleWinWidgets | model::Act::PrinterVendorApps | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy | model::Act::KeysReset | model::Act::AddonRemove(_) | model::Act::ConvertIconTheme)) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Action(model::Act::ShowGuide(i)) => {

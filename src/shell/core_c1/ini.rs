@@ -391,6 +391,7 @@ pub fn load_settings() {
             crate::aether_settings::model::notch_editor::parse_page_names(&raw_names).into_iter().collect();
     }
     *super::state::NOTCH_MAIN_PAGE.borrow_mut() = ini_string("shell", "notchmain", "home", 32).trim().to_string();
+    super::state::ICON_FRAME.set(ini_int("shell", "iconframe", 0).clamp(0, 3));
     super::state::NOTCH_ACCENT.set(u32::from_str_radix(ini_string("shell", "notchaccent", "", 16).trim(), 16).map_or(u32::MAX, |v| v & 0x00FF_FFFF));
     super::state::NOTCH_STYLE.set(ini_int("shell", "notchstyle", 0).clamp(0, 4));
     super::state::NOTCH_OPACITY.set(ini_int("shell", "notchopacity", 84).clamp(20, 100));

@@ -453,6 +453,8 @@ pub enum Act {
     KeysReset,
     /// Forget/remove a registered external add-on entry from `live-info.txt` & `[addons]`.
     AddonRemove(usize),
+    /// Convert a local Linux SVG/PNG icon theme folder into an installable `.aetherpack`.
+    ConvertIconTheme,
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -559,7 +561,7 @@ fn file_terminal_opts() -> &'static [(&'static str, &'static str)] {
     .as_slice()
 }
 
-fn item(sec: &'static str, key: &'static str, title: &'static str, desc: &'static str, kind: Kind) -> Item {
+pub(super) fn item(sec: &'static str, key: &'static str, title: &'static str, desc: &'static str, kind: Kind) -> Item {
     Item { sec, key, title, desc, kind, group: "", req: None, icon: '\0', look: Look::Auto }
 }
 

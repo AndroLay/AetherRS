@@ -218,6 +218,36 @@ pub fn main() -> i32 {
     if cmd == "taskmgr-ifeo" {
         return crate::apps_triggers::run_taskmgr_ifeo_admin(&all[1..]);
     }
+    if cmd == "convert-icons" {
+        let Some(src) = all.get(1) else {
+            eprintln!("usage: aether convert-icons <linux-icon-folder> [out.aetherpack]");
+            return 2;
+        };
+        let src_p = std::path::PathBuf::from(src);
+        let out_p = all
+            .get(2)
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| src_p.with_extension("aetherpack"));
+        match crate::icon_convert::convert_linux_icon_theme(&src_p, &out_p, None, None) {
+            Ok(r) => {
+                say(&format!(
+                    "converted={} svg={} png={} name={} creator={} license={} out={}",
+                    r.icons_converted,
+                    r.svg_rendered,
+                    r.png_copied,
+                    r.name,
+                    r.creator,
+                    r.license,
+                    r.pack_path.display()
+                ));
+                return 0;
+            }
+            Err(e) => {
+                eprintln!("aether convert-icons: {e}");
+                return 1;
+            }
+        }
+    }
     let a = match parse_args(&cmd, &all[1..]) {
         Ok(a) => a,
         Err(e) => return wrong(&e),

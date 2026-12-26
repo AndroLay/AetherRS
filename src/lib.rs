@@ -38,6 +38,7 @@ pub mod envs;
 pub mod focus;
 pub mod tones;
 pub mod themepack;
+pub mod icon_convert;
 pub mod wifi;
 pub mod tasks_logic;
 pub mod media_calm;

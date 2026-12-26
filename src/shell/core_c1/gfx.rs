@@ -485,7 +485,7 @@ pub fn icon_from_exe_file(path: &str, size: i32) -> Option<IWICBitmapSource> {
     if n == 0 || n == u32::MAX || hi[0].0.is_null() {
         return None;
     }
-    let out = icon_from_hicon(hi[0], size);
+    let out = icon_from_hicon(hi[0], size).map(|s| crate::shell::pack::frame_fallback(s, size));
     // SAFETY: HICON was created by PrivateExtractIconsW above and is owned by us.
     let _ = unsafe { DestroyIcon(hi[0]) };
     out
@@ -503,7 +503,7 @@ pub fn icon_from_parsing_name(name: &str, size: i32) -> Option<IWICBitmapSource>
     }
     let w = to_wide_z(name);
     let si: IShellItem = unsafe { SHCreateItemFromParsingName(pcw(&w), None::<&IBindCtx>) }.ok()?;
-    icon_from_shell_item(&si, size)
+    icon_from_shell_item(&si, size).map(|s| crate::shell::pack::frame_fallback(s, size))
 }
 
 /// HICON -> WIC, scaled (Fant) when its width isn't `size`. None when the scaler can't start.

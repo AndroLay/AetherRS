@@ -199,6 +199,51 @@ pub fn write(look: &str, from: &Path, picture: Option<(&str, &[u8])>) -> std::io
     zip(&files)
 }
 
+/// Package `(relative_name, bytes)` entries into an uncompressed `.aetherpack` ZIP archive.
+pub fn zip_entries(files: &[(String, Vec<u8>)]) -> std::io::Result<Vec<u8>> {
+    zip(files)
+}
+
+/// List all installed pack folders under `themes_dir` as `(pack_name, has_icons, has_cursors)`.
+pub fn list_packs(themes_dir: &Path) -> Vec<(String, bool, bool)> {
+    let mut out = Vec::new();
+    let Ok(rd) = std::fs::read_dir(themes_dir) else { return out };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || !p.join(LOOK_FILE).is_file() {
+            continue;
+        }
+        let has_icons = !index(&p.join(ICONS), &["png"]).is_empty();
+        let has_cursors = !index(&p.join(CURSORS), &["cur", "ani"]).is_empty();
+        if has_icons || has_cursors {
+            out.push((name, has_icons, has_cursors));
+        }
+    }
+    out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    out
+}
+
+/// Read an optional `https://` `source=` line from a pack's `NOTES.txt` for "Download again".
+pub fn read_source_url(dir: &Path) -> Option<String> {
+    for name in ["NOTES.txt", "README.txt", "README.md"] {
+        if let Ok(txt) = std::fs::read_to_string(dir.join(name)) {
+            for line in txt.lines() {
+                if let Some((k, v)) = line.split_once('=') {
+                    let v = v.trim();
+                    if k.trim().eq_ignore_ascii_case("source") && v.starts_with("https://") {
+                        return Some(v.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// A ZIP file with everything as it is.
 fn zip(files: &[(String, Vec<u8>)]) -> std::io::Result<Vec<u8>> {
     let table: [u32; 256] = std::array::from_fn(|i| (0..8).fold(i as u32, |c, _| if c & 1 != 0 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 }));

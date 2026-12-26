@@ -85,6 +85,19 @@ pub const LOOK: &[(&str, &str)] = &[
     ("shell", "ncard_system"),
     ("shell", "sounds"),
     ("shell", "barstart"),
+    ("shell", "iconpack"),
+    ("shell", "cursorpack"),
+    ("shell", "iconframe"),
+    ("shell", "notchwidth"),
+    ("shell", "notchheight"),
+    ("shell", "notchalign"),
+    ("shell", "notchpad"),
+    ("shell", "notchgap"),
+    ("shell", "notchborder"),
+    ("shell", "notchshadow"),
+    ("shell", "notchanim"),
+    ("shell", "notchmain"),
+    ("shell", "npage_custom"),
 ];
 
 /// Also part of a look, but without a row of their own in Settings: they are changed on the taskbar or in the notch itself.
@@ -138,6 +151,7 @@ fn part_of(sec: &str, key: &str) -> &'static str {
         ("windows", _) | (_, "widgets") => "p_desktop",
         ("files", _) | (_, "theme" | "accent" | "glass" | "animpreset" | "corners") => "p_colors",
         (_, k) if k.starts_with("notch") || k.starts_with("npage_") || k.starts_with("ncard_") || matches!(k, "sounds" | "notifstyle" | "notifpos" | "hudstyle" | "poplook") => "p_notch",
+        (_, "iconpack" | "cursorpack" | "iconframe") => "p_icons",
         (_, k) if k.starts_with("tb") || k == "barcorners" => "p_barlook",
         _ => SHAPE,
     }
@@ -215,6 +229,27 @@ fn built_in() -> Vec<Theme> {
         ]),
         th("Light on memory", "No glass and no animations, for slower PCs", &[
             ("shell", "theme", "dark"), ("shell", "glass", "0"), ("shell", "animpreset", "off"), ("shell", "tbcolormode", "1"), ("shell", "tbstyle", "3"), ("shell", "poplook", "1"), ("files", "surface", "solid"),
+        ]),
+        th("Breeze Glass", "Luminous top bar, floating dock, cool slate-blue accents, and crisp glass Explorer", &[
+            ("shell", "theme", "light"), ("shell", "accent", "2563EB"), ("shell", "mode", "3"), ("shell", "barcorners", "85"),
+            ("shell", "corners", "80"), ("shell", "tbopacity", "56"), ("shell", "notchshape", "0"), ("shell", "notchstyle", "1"),
+            ("shell", "notchopacity", "78"), ("shell", "iconframe", "1"), ("files", "surface", "glass"), ("files", "opacity", "86"),
+        ]),
+        th("Velvet Dusk", "Soft indigo and lavender dark palette with rounded dock and warm tinted notch", &[
+            ("shell", "theme", "dark"), ("shell", "accent", "A78BFA"), ("shell", "mode", "1"), ("shell", "barcorners", "90"),
+            ("shell", "corners", "85"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "1E1B2E"), ("shell", "tbopacity", "76"),
+            ("shell", "notchstyle", "3"), ("shell", "notchopacity", "84"), ("shell", "iconframe", "1"), ("files", "surface", "mica"),
+        ]),
+        th("Neon Pulse", "High-contrast midnight surface with vivid cyan accents and snappy dock motion", &[
+            ("shell", "theme", "dark"), ("shell", "accent", "06B6D4"), ("shell", "mode", "1"), ("shell", "barcorners", "60"),
+            ("shell", "corners", "55"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "0B0F1A"), ("shell", "tbopacity", "86"),
+            ("shell", "notchstyle", "4"), ("shell", "notchcolor", "0B0F1A"), ("shell", "notchborder", "2"), ("shell", "animpreset", "quality"),
+            ("shell", "iconframe", "2"), ("files", "surface", "glass"), ("files", "opacity", "84"),
+        ]),
+        th("Nordic Mist", "Calm frosted arctic slate palette with balanced taskbar and subtle surfaces", &[
+            ("shell", "theme", "dark"), ("shell", "accent", "60A5FA"), ("shell", "mode", "2"), ("shell", "barcorners", "40"),
+            ("shell", "corners", "50"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "1F2937"), ("shell", "tbopacity", "84"),
+            ("shell", "notchstyle", "0"), ("shell", "notchopacity", "86"), ("shell", "iconframe", "1"), ("files", "surface", "mica"),
         ]),
     ]
 }
@@ -483,6 +518,44 @@ pub fn theme_items() -> Vec<Item> {
     for (i, (th, own)) in list.iter().enumerate() {
         v.push(act(Act::ApplyTheme(i), super::schema::keep(&th.name), super::schema::keep(&th.about)).i('\u{E771}').g(if own.is_some() { "Yours" } else { "Included" }));
     }
+    // P1: independent icon pack & pointer pack pickers from installed .aetherpack folders
+    let packs = crate::themepack::list_packs(&folder());
+    let mut icon_opts: Vec<(&'static str, &'static str)> = vec![("", "Follow theme / Windows default"), ("none", "Windows default")];
+    let mut cur_opts: Vec<(&'static str, &'static str)> = vec![("", "Follow theme / Windows default"), ("none", "Windows default")];
+    for (name, has_i, has_c) in &packs {
+        let s = super::schema::keep(name);
+        if *has_i {
+            icon_opts.push((s, s));
+        }
+        if *has_c {
+            cur_opts.push((s, s));
+        }
+    }
+    let icon_slice: &'static [(&'static str, &'static str)] = Box::leak(icon_opts.into_boxed_slice());
+    let cur_slice: &'static [(&'static str, &'static str)] = Box::leak(cur_opts.into_boxed_slice());
+    v.push(
+        super::schema::item("shell", "iconpack", "Icon pack", "Use icons from any installed pack independently of your active theme", Kind::Choice { def: "", opts: icon_slice })
+            .i('\u{E74C}')
+            .g("Icons & pointers"),
+    );
+    v.push(
+        super::schema::item("shell", "cursorpack", "Pointer pack", "Use cursors from any installed pack independently of your active theme", Kind::Choice { def: "", opts: cur_slice })
+            .i('\u{E8B0}')
+            .g("Icons & pointers"),
+    );
+    v.push(
+        super::schema::item("shell", "iconframe", "Uniform icon frame", "Wraps apps missing from an icon pack inside a cohesive frame", Kind::Choice {
+            def: "0",
+            opts: &[("0", "Off"), ("1", "Soft squircle"), ("2", "Rounded tile"), ("3", "Circle")],
+        })
+        .i('\u{E8D7}')
+        .g("Icons & pointers"),
+    );
+    v.push(
+        act(Act::ConvertIconTheme, "Convert Linux icon theme (SVG folder)", "Turns a local Freedesktop SVG/PNG icon folder into an installable .aetherpack with author & license notes")
+            .i('\u{E8B5}')
+            .g("Icons & pointers"),
+    );
     for (key, title, what) in PARTS {
         v.push(t("themes", key, title, what, true).i('\u{E73E}').g("What a theme changes"));
     }
@@ -619,13 +692,22 @@ fn ask_about_missing(th: &Theme) -> bool {
     if lines.is_empty() {
         return true;
     }
-    let kept = repair.filter(|p| kept_pack(p).is_file());
+    let source_url = repair
+        .as_ref()
+        .and_then(|p| crate::themepack::folder_of(&folder(), p))
+        .and_then(|d| crate::themepack::read_source_url(&d));
+    let kept = repair.as_ref().filter(|p| kept_pack(p).is_file()).cloned();
     let mut buttons = Vec::new();
     if kept.is_some() {
-        buttons.push((100, tr("Bring back what is missing").into_owned()));
+        buttons.push((100, tr("Restore missing assets").into_owned()));
     }
-    buttons.push((101, tr("Use it without them").into_owned()));
-    let more = if kept.is_none() && th.unknown == 0 { format!("\n\n{}", tr("To get them back, open the file of the theme again.")) } else { String::new() };
+    buttons.push((102, tr("Download / Import again").into_owned()));
+    buttons.push((101, tr("Apply with fallback").into_owned()));
+    let more = if kept.is_none() && th.unknown == 0 {
+        format!("\n\n{}", tr("Other theme settings will stay intact. You can re-import the .aetherpack file at any time."))
+    } else {
+        String::new()
+    };
     let title = tr("A part of {} is missing").replace("{}", &th.name);
     match crate::to_windows::dialog(&title, &format!("{}{more}", lines.join("\n\n")), &buttons, None).0 {
         101 => true,
@@ -633,6 +715,14 @@ fn ask_about_missing(th: &Theme) -> bool {
             let p = kept.unwrap_or_default();
             let back = std::fs::read(kept_pack(&p)).ok().and_then(|b| crate::themepack::read(&b).ok());
             back.is_some_and(|b| crate::themepack::install(&b, &folder().join(&p)).is_ok())
+        }
+        102 => {
+            if let Some(url) = source_url {
+                let _ = super::proc_ctrl::run_action(Act::LaunchTarget(super::schema::keep(&url)));
+                false
+            } else {
+                open_theme().ok().flatten().is_some()
+            }
         }
         _ => false,
     }
@@ -772,6 +862,39 @@ fn open_pack(p: &Path) -> Result<Option<(String, usize)>, String> {
 }
 
 const ADDED: &str = "Added. Look at it, then choose Use";
+
+/// P2: Ask user for a local Linux SVG/PNG icon theme folder, convert it into `.aetherpack`, and install it.
+pub fn convert_icon_theme_dialog(owner: windows::Win32::Foundation::HWND) -> Result<String, String> {
+    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+    // SAFETY: standard COM IFileOpenDialog folder picker.
+    let picked = unsafe {
+        let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(|_| "Could not open folder picker")?;
+        if let Ok(opts) = dlg.GetOptions() {
+            let _ = dlg.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+        }
+        if dlg.Show(Some(owner)).is_err() {
+            return Ok(String::new());
+        }
+        let item = dlg.GetResult().map_err(|_| "No folder selected")?;
+        let raw = item.GetDisplayName(SIGDN_FILESYSPATH).map_err(|_| "Invalid folder path")?;
+        let path = raw.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(raw.0 as *const _));
+        PathBuf::from(path)
+    };
+    if !picked.is_dir() {
+        return Ok(String::new());
+    }
+    let stem = file_name(picked.file_name().and_then(|s| s.to_str()).unwrap_or("ConvertedIcons"));
+    let _ = std::fs::create_dir_all(folder().join(".packs"));
+    let pack_out = kept_pack(&stem);
+    let rep = crate::icon_convert::convert_linux_icon_theme(&picked, &pack_out, None, None)?;
+    let _ = open_pack(&pack_out)?;
+    Ok(format!(
+        "Converted '{}' ({} icons: {} SVG, {} PNG) — Author: {}, License: {}",
+        rep.name, rep.icons_converted, rep.svg_rendered, rep.png_copied, rep.creator, rep.license
+    ))
+}
 
 /// Copies a theme file to the others; it is looked at before it is used. The message, and its number in the list.
 pub fn open_theme() -> Result<Option<(String, usize)>, String> {

@@ -17,30 +17,63 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Set while pointers are lent, so that a shell that ended without a word is tidied up after.
 const LENT: &str = "PointersLent";
 
-static NOW: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
+static NOW_ICONS: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
+static NOW_CURSORS: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
+static NOW_FRAME: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 
 fn folder(name: &str) -> Option<PathBuf> {
     tp::folder_of(&crate::log::exe_dir().join("themes"), name)
 }
 
-/// Read the setting again without triggering `reload_icons()` itself. Returns true when the active pack changed.
+/// Active uniform fallback icon frame mode (`0=Off, 1=Squircle, 2=Rounded, 3=Circle`).
+pub fn frame_mode() -> i32 {
+    super::state::ICON_FRAME.get().clamp(0, 3)
+}
+
+/// Read `[shell] iconpack`, `[shell] cursorpack`, `[shell] pack`, and `[shell] iconframe`.
+/// Supports P1 per-part selection: icons and pointers may come from different packs!
 pub fn reload_only() -> bool {
-    let name = ini_string("shell", "pack", "", 80);
-    let dir = folder(name.trim());
-    let name = if dir.is_some() { name.trim().to_string() } else { String::new() };
-    if *NOW.borrow() == name {
-        if name.is_empty() && crate::reg::our_dword(LENT) != 0 {
+    let base = ini_string("shell", "pack", "", 80).trim().to_string();
+    let raw_i = ini_string("shell", "iconpack", "", 80).trim().to_string();
+    let raw_c = ini_string("shell", "cursorpack", "", 80).trim().to_string();
+    let want_i = if raw_i.eq_ignore_ascii_case("none") {
+        String::new()
+    } else if !raw_i.is_empty() {
+        raw_i
+    } else {
+        base.clone()
+    };
+    let want_c = if raw_c.eq_ignore_ascii_case("none") {
+        String::new()
+    } else if !raw_c.is_empty() {
+        raw_c
+    } else {
+        base
+    };
+    let dir_i = folder(&want_i);
+    let dir_c = folder(&want_c);
+    let name_i = if dir_i.is_some() { want_i } else { String::new() };
+    let name_c = if dir_c.is_some() { want_c } else { String::new() };
+    let frame = frame_mode();
+
+    let icons_changed = *NOW_ICONS.borrow() != name_i || NOW_FRAME.get() != frame;
+    let cursors_changed = *NOW_CURSORS.borrow() != name_c;
+
+    if icons_changed {
+        *NOW_ICONS.borrow_mut() = name_i;
+        NOW_FRAME.set(frame);
+        tp::use_icons(dir_i.as_deref());
+    }
+    if cursors_changed {
+        let had = !NOW_CURSORS.replace(name_c).is_empty();
+        if had {
             give_back();
         }
-        return false;
-    }
-    let had = !NOW.replace(name).is_empty();
-    tp::use_icons(dir.as_deref());
-    if had {
+        lend();
+    } else if NOW_CURSORS.borrow().is_empty() && crate::reg::our_dword(LENT) != 0 {
         give_back();
     }
-    lend();
-    true
+    icons_changed || cursors_changed
 }
 
 /// Read the setting again. Also the start.
@@ -57,7 +90,7 @@ pub fn pointers_again() {
 }
 
 fn lend() {
-    let Some(dir) = folder(&NOW.borrow()) else { return };
+    let Some(dir) = folder(&NOW_CURSORS.borrow()) else { return };
     let mut n = 0;
     for (id, file) in tp::pointers(&dir) {
         // The file was checked when the pack was opened, but somebody may have changed it since.
@@ -109,4 +142,82 @@ pub fn icon(what: &str, size: i32) -> Option<IWICBitmapSource> {
         let b = f.CreateBitmapFromSource(&s, windows::Win32::Graphics::Imaging::WICBitmapCacheOnLoad).ok()?;
         windows::core::Interface::cast(&b).ok()
     }
+}
+
+/// P3: Wrap a native application icon inside a uniform translucent frame (squircle, rounded tile,
+/// or circle) when the active icon pack does not ship an icon for that app.
+pub fn frame_fallback(src: IWICBitmapSource, size: i32) -> IWICBitmapSource {
+    let mode = frame_mode();
+    if mode == 0 || size < 12 {
+        return src;
+    }
+    let side = size.clamp(16, 128) as u32;
+    let inner = ((side as f32 * 0.72).round() as u32).clamp(10, side);
+    let off = (side - inner) / 2;
+    let light = LIGHT.get();
+    // SAFETY: WIC objects live strictly inside this scope.
+    let framed: Option<IWICBitmapSource> = (|| -> Option<IWICBitmapSource> {
+        unsafe {
+            let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+            let conv = f.CreateFormatConverter().ok()?;
+            conv.Initialize(&src, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
+            let sc = f.CreateBitmapScaler().ok()?;
+            sc.Initialize(&conv, inner, inner, WICBitmapInterpolationModeFant).ok()?;
+            let mut fg = vec![0u8; (inner * inner * 4) as usize];
+            sc.CopyPixels(std::ptr::null(), inner * 4, &mut fg).ok()?;
+
+            let mut out = vec![0u8; (side * side * 4) as usize];
+            let half = side as f32 * 0.5;
+            let rad = match mode {
+                3 => half - 1.0,
+                2 => side as f32 * 0.20,
+                _ => side as f32 * 0.28,
+            };
+            let (bg_r, bg_g, bg_b, bg_a) = if light { (246.0f32, 248.0, 252.0, 0.86) } else { (34.0, 38.0, 48.0, 0.84) };
+            let (rim_r, rim_g, rim_b, rim_a) = if light { (0.0f32, 0.0, 0.0, 0.14) } else { (255.0, 255.0, 255.0, 0.18) };
+            for y in 0..side {
+                for x in 0..side {
+                    let px = x as f32 + 0.5 - half;
+                    let py = y as f32 + 0.5 - half;
+                    let bx = (half - 1.0 - rad).max(0.0);
+                    let qx = px.abs() - bx;
+                    let qy = py.abs() - bx;
+                    let d = (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0)) - rad;
+                    let cov = (0.5 - d).clamp(0.0, 1.0);
+                    if cov <= 0.001 {
+                        continue;
+                    }
+                    let is_rim = d > -1.3;
+                    let (mut r, mut g, mut b, mut a) = if is_rim {
+                        let ra = rim_a * cov;
+                        let ba = bg_a * cov * (1.0 - ra);
+                        (rim_r * ra + bg_r * ba, rim_g * ra + bg_g * ba, rim_b * ra + bg_b * ba, ra + ba)
+                    } else {
+                        let ba = bg_a * cov;
+                        (bg_r * ba, bg_g * ba, bg_b * ba, ba)
+                    };
+                    if x >= off && x < off + inner && y >= off && y < off + inner {
+                        let idx = (((y - off) * inner + (x - off)) * 4) as usize;
+                        let fb = fg[idx] as f32;
+                        let fg_g = fg[idx + 1] as f32;
+                        let fr = fg[idx + 2] as f32;
+                        let fa = fg[idx + 3] as f32 / 255.0;
+                        // Premultiplied Porter-Duff source-over
+                        r = fr + r * (1.0 - fa);
+                        g = fg_g + g * (1.0 - fa);
+                        b = fb + b * (1.0 - fa);
+                        a = fa + a * (1.0 - fa);
+                    }
+                    let oidx = ((y * side + x) * 4) as usize;
+                    out[oidx] = b.clamp(0.0, 255.0) as u8;
+                    out[oidx + 1] = g.clamp(0.0, 255.0) as u8;
+                    out[oidx + 2] = r.clamp(0.0, 255.0) as u8;
+                    out[oidx + 3] = (a * 255.0).clamp(0.0, 255.0) as u8;
+                }
+            }
+            let bmp = f.CreateBitmapFromMemory(side, side, &GUID_WICPixelFormat32bppPBGRA, side * 4, &out).ok()?;
+            windows::core::Interface::cast(&bmp).ok()
+        }
+    })();
+    framed.unwrap_or(src)
 }

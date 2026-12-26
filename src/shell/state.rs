@@ -433,6 +433,8 @@ pub static NOTCH_PAGE_NAMES: SyncCell<RefCell<std::collections::BTreeMap<String,
     SyncCell::new(RefCell::new(std::collections::BTreeMap::new()));
 pub static NOTCH_MAIN_PAGE: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 pub static NOTCH_CUSTOM_CARDS: SyncCell<RefCell<Vec<usize>>> = SyncCell::new(RefCell::new(Vec::new()));
+/// Uniform fallback icon frame for apps not in the active icon pack (0=Off, 1=Soft squircle, 2=Rounded tile, 3=Circle).
+pub static ICON_FRAME: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// Taskbar transparency mode: 0=Auto(Mica / Live with Wallpaper Engine), 1=Live Screen Transparent, 2=Static Wallpaper Mica, 3=Solid.
 pub static TB_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// Taskbar opacity percentage (0..=100).
