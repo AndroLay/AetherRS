@@ -47,6 +47,38 @@ use crate::wide::{from_wide, pcw, to_wide_z};
 
 const SUBCLASS_ID: usize = 0x5731_434D; // "W1CM"
 const SUBCLASS_ITEMS_ID: usize = 0x5731_4954; // "W1IT"
+const SUBCLASS_HOST_ID: usize = 0x5731_4842; // "W1HB"
+
+/// Paint exposed background areas of ExplorerBrowserControl / SHELLDLL_DefView / DirectUIHWND
+/// with the active theme surface color so horizontal resize never exposes a solid white strip (V7).
+unsafe fn paint_view_surface_bkgnd(wp: WPARAM) {
+    let hdc = windows::Win32::Graphics::Gdi::HDC(wp.0 as *mut c_void);
+    if !hdc.0.is_null() {
+        let mut rc = RECT::default();
+        if windows::Win32::Graphics::Gdi::GetClipBox(hdc, &mut rc).0 > 0 {
+            let dark = crate::files::chrome::DARK.load(std::sync::atomic::Ordering::Relaxed);
+            crate::files::chrome::fill(hdc, &rc, crate::files::chrome::pal(dark).raised);
+        }
+    }
+}
+
+unsafe extern "system" fn host_bg_subclass(
+    h: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    uid: usize,
+    _ref_data: usize,
+) -> LRESULT {
+    if msg == windows::Win32::UI::WindowsAndMessaging::WM_ERASEBKGND {
+        paint_view_surface_bkgnd(wp);
+        return LRESULT(1);
+    }
+    if msg == WM_NCDESTROY {
+        let _ = RemoveWindowSubclass(h, Some(host_bg_subclass), uid);
+    }
+    DefSubclassProc(h, msg, wp, lp)
+}
 const CM_FIRST: u32 = 1;
 const CM_LAST: u32 = 0x5FFF;
 
@@ -83,7 +115,14 @@ pub(crate) fn attach(sv: &IShellView, frame_hwnd: HWND) {
         return;
     }
     let _ = unsafe { SetWindowSubclass(view_hwnd, Some(defview_subclass), SUBCLASS_ID, frame_hwnd.0 as usize) };
+    if let Ok(parent) = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(view_hwnd) } {
+        if !parent.0.is_null() && parent != frame_hwnd {
+            let _ = unsafe { SetWindowSubclass(parent, Some(host_bg_subclass), SUBCLASS_HOST_ID, 0) };
+        }
+    }
     attach_item_children(view_hwnd, frame_hwnd);
+    let dark = crate::files::chrome::DARK.load(std::sync::atomic::Ordering::Relaxed);
+    crate::files::bar::apply_view_theme(view_hwnd, dark);
 }
 
 /// The one folder that is selected (or focused when `require_selected == false`).
@@ -241,6 +280,10 @@ unsafe extern "system" fn items_subclass(
     match msg {
         WM_NCDESTROY => {
             let _ = RemoveWindowSubclass(h, Some(items_subclass), uid);
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_ERASEBKGND => {
+            paint_view_surface_bkgnd(wp);
+            return LRESULT(1);
         }
         WM_LBUTTONDBLCLK => {
             let alt = GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0 as i32) < 0;
@@ -1893,6 +1936,10 @@ unsafe extern "system" fn defview_subclass(
     match msg {
         WM_NCDESTROY => {
             let _ = RemoveWindowSubclass(h, Some(defview_subclass), uid);
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_ERASEBKGND => {
+            paint_view_surface_bkgnd(wp);
+            return LRESULT(1);
         }
         WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR => {
             if let Some(r) = forward_menu_msg(msg, wp, lp) {

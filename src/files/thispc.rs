@@ -8,7 +8,7 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, DeleteObject, EndPaint, InvalidateRect, UpdateWindow, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_VCENTER, HGDIOBJ,
     PAINTSTRUCT, SRCCOPY,
@@ -144,6 +144,17 @@ pub(crate) fn focus(any_child: HWND) -> bool {
 pub(crate) fn refresh(frame: HWND) {
     if let Some(h) = visible(frame) {
         load(h);
+    }
+}
+
+/// Update colors live when the user switches dark/light or accent theme.
+pub(crate) fn set_theme(frame: HWND, dark: bool, accent: COLORREF) {
+    if let Some(h) = find(frame) {
+        if let Some(p) = page_of(h) {
+            let mut p = p.borrow_mut();
+            (p.dark, p.accent) = (dark, chrome::accent_rgb(accent));
+        }
+        let _ = unsafe { InvalidateRect(Some(h), None, false) };
     }
 }
 

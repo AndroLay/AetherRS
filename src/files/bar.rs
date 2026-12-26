@@ -54,7 +54,7 @@ use crate::fm_logic::{
     w12_fm_palette_for, w12_fm_tab_close_hit, w12_fm_tab_slot_at, w12_fm_tab_width, w12_fm_theme_is_dark,
     w12_fm_cmd_enabled, w12_fm_sort_next, w12_hist_back, w12_hist_can_back, w12_hist_can_forward, w12_hist_forward,
     w12_hist_push, w12_tabs_add, w12_tabs_close, w12_tabs_move, W12FC_COPY, W12FC_COUNT, W12FC_CUT, W12FC_DELETE,
-    W12FC_NEWFOLDER, W12FC_PASTE, W12FC_RENAME, W12FC_SORT, W12FC_VIEW,
+    W12FC_NEWFOLDER, W12FC_PASTE, W12FC_RENAME, W12FC_SORT, W12FC_VIEW, W12FM_MAXTABS,
 };
 use crate::files::chrome;
 use crate::wide::{pcw, to_wide, to_wide_z};
@@ -713,44 +713,121 @@ fn fold_ascii(c: u16) -> u16 {
     }
 }
 
-// GetPrivateProfileStringW (kernel32) is declared directly: the `Win32_System_WindowsProgramming` feature
-// was not enabled in Cargo.toml when this was written. Signature matches windows 0.61.3.
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetPrivateProfileStringW(
-        lp_app_name: *const u16,
-        lp_key_name: *const u16,
-        lp_default: *const u16,
-        lp_returned_string: *mut u16,
-        n_size: u32,
-        lp_file_name: *const u16,
-    ) -> u32;
+/// Helper: read active dark-mode flag from `%LOCALAPPDATA%\AetherRS\settings.ini` (`[shell] theme`)
+/// falling back to Windows `AppsUseLightTheme` (which matches ExplorerBrowser / uxtheme).
+fn read_fm_dark(st: &crate::ini::IniStore) -> bool {
+    let theme_s = st.get("shell", "theme").unwrap_or_default();
+    let theme_arg = if theme_s.is_empty() { None } else { Some(theme_s.as_str()) };
+    let mut apps_light: u32 = 1;
+    let mut sz: u32 = std::mem::size_of::<u32>() as u32;
+    let sub = to_wide_z(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let val = to_wide_z("AppsUseLightTheme");
+    let _ = unsafe {
+        SHGetValueW(
+            HKEY_CURRENT_USER,
+            pcw(&sub),
+            pcw(&val),
+            None,
+            Some(&mut apps_light as *mut u32 as *mut c_void),
+            Some(&mut sz as *mut u32),
+        )
+    };
+    w12_fm_theme_is_dark(theme_arg, apps_light != 0)
 }
 
-/// Dark mode for the shell context menu and dialogs via uxtheme.
-/// Ordinals 135 and 133 are undocumented, so best effort. The uxtheme module is not freed (loaded for the whole process).
+/// Dark/light mode for the shell controls, menus, and embedded ExplorerBrowser views via uxtheme.
+/// Ordinals 135 (SetPreferredAppMode), 133 (AllowDarkModeForWindow), and 136 (FlushMenuThemes) are best effort.
+pub(crate) fn apply_view_theme(view_hwnd: HWND, dark: bool) {
+    if view_hwnd.0.is_null() {
+        return;
+    }
+    let dll = to_wide_z("uxtheme.dll");
+    let ux = unsafe { LoadLibraryW(pcw(&dll)) }.ok();
+    let allow: Option<unsafe extern "system" fn(HWND, BOOL) -> BOOL> = ux.and_then(|m| {
+        unsafe { GetProcAddress(m, PCSTR(133usize as *const u8)) }.map(|f| unsafe { std::mem::transmute(f) })
+    });
+    let theme_w = to_wide_z(if dark { "DarkMode_Explorer" } else { "Explorer" });
+    let apply_one = |hwnd: HWND| {
+        if hwnd.0.is_null() {
+            return;
+        }
+        if let Some(f) = allow {
+            let _ = unsafe { f(hwnd, BOOL(dark as i32)) };
+        }
+        let _ = unsafe { SetWindowTheme(hwnd, pcw(&theme_w), PCWSTR::null()) };
+        let _ = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+                hwnd,
+                windows::Win32::UI::WindowsAndMessaging::WM_THEMECHANGED,
+                Some(windows::Win32::Foundation::WPARAM(0)),
+                Some(windows::Win32::Foundation::LPARAM(0)),
+            )
+        };
+    };
+    if let Ok(parent) = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(view_hwnd) } {
+        apply_one(parent);
+    }
+    apply_one(view_hwnd);
+    unsafe extern "system" fn enum_children(child: HWND, lp: windows::Win32::Foundation::LPARAM) -> BOOL {
+        let dark = lp.0 != 0;
+        let dll = to_wide_z("uxtheme.dll");
+        if let Ok(m) = LoadLibraryW(pcw(&dll)) {
+            if let Some(f) = GetProcAddress(m, PCSTR(133usize as *const u8)) {
+                let f: unsafe extern "system" fn(HWND, BOOL) -> BOOL = std::mem::transmute(f);
+                let _ = f(child, BOOL(dark as i32));
+            }
+        }
+        let theme_w = to_wide_z(if dark { "DarkMode_Explorer" } else { "Explorer" });
+        let _ = SetWindowTheme(child, pcw(&theme_w), PCWSTR::null());
+        let _ = windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+            child,
+            windows::Win32::UI::WindowsAndMessaging::WM_THEMECHANGED,
+            Some(windows::Win32::Foundation::WPARAM(0)),
+            Some(windows::Win32::Foundation::LPARAM(0)),
+        );
+        BOOL(1)
+    }
+    let _ = unsafe {
+        windows::Win32::UI::WindowsAndMessaging::EnumChildWindows(
+            Some(view_hwnd),
+            Some(enum_children),
+            windows::Win32::Foundation::LPARAM(dark as isize),
+        )
+    };
+}
+
 fn fm_dark_shell(w: &FmWin) {
     let dll = to_wide_z("uxtheme.dll");
     let ux = match unsafe { LoadLibraryW(pcw(&dll)) } {
         Ok(m) => m,
         Err(_) => return,
     };
-    // MAKEINTRESOURCEA(n): the ordinal is passed as a PCSTR holding a small value.
+    // MAKEINTRESOURCEA(n): ordinal 135 = SetPreferredAppMode, 133 = AllowDarkModeForWindow, 136 = FlushMenuThemes.
     let set_pref = unsafe { GetProcAddress(ux, PCSTR(135usize as *const u8)) };
     let allow = unsafe { GetProcAddress(ux, PCSTR(133usize as *const u8)) };
+    let flush = unsafe { GetProcAddress(ux, PCSTR(136usize as *const u8)) };
     if let Some(f) = set_pref {
-        // SetPreferredAppMode(1) = AllowDark: follow the app theme, not ForceDark.
+        // ForceDark (2) / ForceLight (3) so ExplorerBrowser matches AetherRS even when Windows AppsUseLightTheme differs.
         let f: unsafe extern "system" fn(i32) -> i32 = unsafe { std::mem::transmute(f) };
-        let _ = unsafe { f(1) };
+        let _ = unsafe { f(if w.dark { 2 } else { 3 }) };
     }
     if let Some(f) = allow {
-        // AllowDarkModeForWindow(hwnd, TRUE).
         let f: unsafe extern "system" fn(HWND, BOOL) -> BOOL = unsafe { std::mem::transmute(f) };
-        let _ = unsafe { f(w.h, BOOL(1)) };
+        let _ = unsafe { f(w.h, BOOL(w.dark as i32)) };
     }
-    if !w.addr.0.is_null() {
-        let theme = to_wide_z("DarkMode_CFD");
-        let _ = unsafe { SetWindowTheme(w.addr, pcw(&theme), PCWSTR::null()) };
+    if let Some(f) = flush {
+        let f: unsafe extern "system" fn() = unsafe { std::mem::transmute(f) };
+        unsafe { f() };
+    }
+    let edit_theme = to_wide_z(if w.dark { "DarkMode_CFD" } else { "" });
+    for eh in [w.addr, w.search] {
+        if !eh.0.is_null() {
+            if let Some(f) = allow {
+                let f: unsafe extern "system" fn(HWND, BOOL) -> BOOL = unsafe { std::mem::transmute(f) };
+                let _ = unsafe { f(eh, BOOL(w.dark as i32)) };
+            }
+            let _ = unsafe { SetWindowTheme(eh, pcw(&edit_theme), PCWSTR::null()) };
+        }
     }
 }
 
@@ -760,44 +837,15 @@ pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
     aether_core::anim::set_preset_str(&st.get("shell", "animpreset").unwrap_or_default());
     aether_core::corners::set_str(&st.get("shell", "corners").unwrap_or_default());
     let lang_changed = crate::lang::start();
-    let ini = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("settings.ini")))
-        .unwrap_or_else(|| std::path::PathBuf::from("settings.ini"));
-    let ini_w = to_wide_z(&ini.to_string_lossy());
-    let section = to_wide_z("shell");
-    let key = to_wide_z("theme");
-    let empty = to_wide_z("");
-    let mut theme = [0u16; 32];
-    let n = unsafe {
-        GetPrivateProfileStringW(
-            section.as_ptr(),
-            key.as_ptr(),
-            empty.as_ptr(),
-            theme.as_mut_ptr(),
-            theme.len() as u32,
-            ini_w.as_ptr(),
-        )
-    } as usize;
-    let theme_s = String::from_utf16_lossy(&theme[..n.min(theme.len())]);
-    let theme_arg = if theme_s.is_empty() { None } else { Some(theme_s.as_str()) };
-
-    let mut system_light: u32 = 1;
-    let mut sz: u32 = std::mem::size_of::<u32>() as u32;
-    let sub = to_wide_z(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let val = to_wide_z("SystemUsesLightTheme");
-    let _ = unsafe {
-        SHGetValueW(
-            HKEY_CURRENT_USER,
-            pcw(&sub),
-            pcw(&val),
-            None,
-            Some(&mut system_light as *mut u32 as *mut c_void),
-            Some(&mut sz as *mut u32),
-        )
-    };
-    w.dark = w12_fm_theme_is_dark(theme_arg, system_light != 0);
+    let prev_dark = w.dark;
+    w.dark = read_fm_dark(&st);
+    chrome::DARK.store(w.dark, std::sync::atomic::Ordering::Relaxed);
     w.pal = w12_fm_palette_for(w.dark);
+    if !w.edit_brush.0.is_null() {
+        let _ = unsafe { DeleteObject(HGDIOBJ(w.edit_brush.0)) };
+    }
+    w.edit_brush = unsafe { CreateSolidBrush(fm_rgb(chrome::box_color(w.dark))) };
+    fm_dark_shell(w);
     if !w.term.0.is_null() {
         crate::files::term::term_set_dark(w.term, w.dark);
     }
@@ -806,6 +854,7 @@ pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
     crate::files::sidebar::set_theme(w.sidebar, w.dark, w.accent);
     crate::files::details::set_theme(w.details_pane, w.dark, w.accent);
     crate::files::search_view::set_theme(w.h, w.dark, w.accent);
+    crate::files::thispc::set_theme(w.h, w.dark, w.accent);
     let dark_attr = BOOL(w.dark as i32);
     let corner: u32 = if aether_core::corners::part() == 0 { 1 } else { 0 };
     let cap = chrome::caption_color(w.dark);
@@ -830,6 +879,18 @@ pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
             std::mem::size_of::<u32>() as u32,
         );
     }
+    if w.dark != prev_dark {
+        let n_tabs = w.tabs.n.clamp(0, W12FM_MAXTABS as i32) as usize;
+        for t in w.tab.iter().take(n_tabs) {
+            if let Some(sv) = fm_current_view(t) {
+                if let Ok(vh) = unsafe { sv.GetWindow() } {
+                    apply_view_theme(vh, w.dark);
+                }
+                let _ = unsafe { sv.Refresh() };
+            }
+        }
+        let _ = unsafe { InvalidateRect(Some(w.h), None, true) };
+    }
     if lang_changed {
         fm_refresh_chrome(w);
     }
@@ -838,45 +899,9 @@ pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
 /// Theme, colors, Mica, edit brush, a single-tool tooltip, and the selection status timer.
 /// Called from WM_CREATE after the address box is created.
 pub(crate) fn fm_init_bar(w: &mut FmWin) {
-    // settings.ini in the same folder as the exe. If the exe path is unreadable, use a relative name.
-    let ini = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("settings.ini")))
-        .unwrap_or_else(|| std::path::PathBuf::from("settings.ini"));
-    let ini_w = to_wide_z(&ini.to_string_lossy());
-    let section = to_wide_z("shell");
-    let key = to_wide_z("theme");
-    let empty = to_wide_z("");
-    let mut theme = [0u16; 32];
-    let n = unsafe {
-        GetPrivateProfileStringW(
-            section.as_ptr(),
-            key.as_ptr(),
-            empty.as_ptr(),
-            theme.as_mut_ptr(),
-            theme.len() as u32,
-            ini_w.as_ptr(),
-        )
-    } as usize;
-    let theme_s = String::from_utf16_lossy(&theme[..n.min(theme.len())]);
-    let theme_arg = if theme_s.is_empty() { None } else { Some(theme_s.as_str()) };
-
-    // SystemUsesLightTheme (DWORD). If unreadable, assume light like C.
-    let mut system_light: u32 = 1;
-    let mut sz: u32 = std::mem::size_of::<u32>() as u32;
-    let sub = to_wide_z(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let val = to_wide_z("SystemUsesLightTheme");
-    let _ = unsafe {
-        SHGetValueW(
-            HKEY_CURRENT_USER,
-            pcw(&sub),
-            pcw(&val),
-            None,
-            Some(&mut system_light as *mut u32 as *mut c_void),
-            Some(&mut sz as *mut u32),
-        )
-    };
-    w.dark = w12_fm_theme_is_dark(theme_arg, system_light != 0);
+    let st = crate::ini::IniStore::new();
+    w.dark = read_fm_dark(&st);
+    chrome::DARK.store(w.dark, std::sync::atomic::Ordering::Relaxed);
     w.pal = w12_fm_palette_for(w.dark);
     if !w.term.0.is_null() {
         crate::files::term::term_set_dark(w.term, w.dark);
@@ -917,9 +942,7 @@ pub(crate) fn fm_init_bar(w: &mut FmWin) {
         let _ = unsafe { DeleteObject(HGDIOBJ(w.edit_brush.0)) };
     }
     w.edit_brush = unsafe { CreateSolidBrush(fm_rgb(chrome::box_color(w.dark))) };
-    if w.dark {
-        fm_dark_shell(w);
-    }
+    fm_dark_shell(w);
 
     // One tooltip tool for the whole bar. The text is set by fm_update_tip when the cursor moves.
     let hinst = unsafe { GetModuleHandleW(PCWSTR::null()) }.ok().map(|m| HINSTANCE(m.0));

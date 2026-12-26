@@ -895,7 +895,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         WM_TIMER => Some(on_timer(h, wp)),
         // Live wallpaper / Windows theme / AetherRS Settings accent changes: re-sync adaptive accent immediately.
-        0x001A | 0x0320 => {
+        0x001A | 0x031A | 0x0320 => {
             // Programs opened from here get the new variables.
             if msg == 0x001A && crate::shell::core_c4b::lparam_wstr(lp) == "Environment" {
                 crate::envs::refresh();
