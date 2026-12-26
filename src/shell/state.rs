@@ -266,7 +266,7 @@ pub const NT_TOP: i32 = 10;
 pub const NT_ANIM_MS: i32 = 180;
 pub const NT_GROW_MS: i32 = 260;
 pub const NT_HOTKEY: i32 = 0x4E54;
-pub const NT_MAXHIT: i32 = 96;
+pub const NT_MAXHIT: i32 = 160;
 pub const TK_SW_STEP: i32 = 1;
 pub const TK_SW_COMMIT: i32 = 2;
 pub const TK_SW_CANCEL: i32 = 3;
@@ -431,6 +431,8 @@ pub static NOTCH_FONT_SCALE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100))
 pub static NOTCH_ICON_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static NOTCH_PAGE_NAMES: SyncCell<RefCell<std::collections::BTreeMap<String, String>>> =
     SyncCell::new(RefCell::new(std::collections::BTreeMap::new()));
+pub static NOTCH_MAIN_PAGE: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
+pub static NOTCH_CUSTOM_CARDS: SyncCell<RefCell<Vec<usize>>> = SyncCell::new(RefCell::new(Vec::new()));
 /// Taskbar transparency mode: 0=Auto(Mica / Live with Wallpaper Engine), 1=Live Screen Transparent, 2=Static Wallpaper Mica, 3=Solid.
 pub static TB_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// Taskbar opacity percentage (0..=100).

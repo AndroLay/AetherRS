@@ -68,6 +68,26 @@ const NI_ACT_DISMISS: i32 = 131; // dismiss active external Aether Island activi
 const NI_ACT_BTN: i32 = 132; // 132..134: up to 3 IPC v2 action callback buttons
 // Notch Drop Shelf (multi-file / app hold tray for drag-out, Copy, and Move)
 const NTT_SHELF: i32 = 5;
+const NTT_CUSTOM: i32 = 7;
+// Inline Notch Edit Mode controls (600..690, collision-free)
+const NI_EDIT: i32 = 600;
+const NI_EDIT_DONE: i32 = 601;
+const NI_EDIT_RESET: i32 = 602;
+const NI_EDIT_SZ_DN: i32 = 603;
+const NI_EDIT_SZ_UP: i32 = 604;
+const NI_EDIT_W_DN: i32 = 605;
+const NI_EDIT_W_UP: i32 = 606;
+const NI_EDIT_H_DN: i32 = 607;
+const NI_EDIT_H_UP: i32 = 608;
+const NI_EDIT_GAP_DN: i32 = 609;
+const NI_EDIT_GAP_UP: i32 = 610;
+const NI_EDIT_ALIGN: i32 = 612; // 612..614: Left, Center, Right
+const NI_EDIT_MAIN: i32 = 616;  // set active page as Main Page
+const NI_EDIT_RENAME: i32 = 617; // start/commit inline rename of active page
+const NI_EDIT_CUSTOM_ADD: i32 = 618; // add/toggle custom page
+const NI_EDIT_PAGE: i32 = 620;  // 620..627: enable/disable page by PAGES index
+const NI_EDIT_CARD: i32 = 640;  // 640..643: toggle/restore card by CARDS index
+const NI_EDIT_HIDE_CARD: i32 = 650; // 650..653: hide a card directly on the Notch
 const NI_SHELF_DRAG_ALL: i32 = 140;
 const NI_SHELF_COPY_ALL: i32 = 141;
 const NI_SHELF_CUT_ALL: i32 = 142;
@@ -108,6 +128,19 @@ static NT_PREV: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(NT_IDLE));
 static NT_TAB: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(NTT_HOME));
 // Notch Settings panel (gear button in the tab row); replaces the tab content while open.
 static NT_SET: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+// Direct Notch Edit Mode: inline controls + drag-and-drop reordering of tabs & cards without zooming out desktop.
+static NT_EDIT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+// Drag-and-drop state in Edit Mode: kind (0=none, 1=tab, 2=card), item index in PAGES/CARDS, start x, cur x, active.
+static NT_DRAG_KIND: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static NT_DRAG_ITEM: SyncCell<Cell<usize>> = SyncCell::new(Cell::new(0));
+static NT_DRAG_X0: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static NT_DRAG_CX: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
+static NT_DRAG_ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+// Rendered tab positions (PAGES index, (left, right)) in logical notch coords for drag-and-drop.
+static NT_TAB_RECTS: SyncCell<RefCell<Vec<(usize, (f32, f32))>>> = SyncCell::new(RefCell::new(Vec::new()));
+// Inline page rename state: PAGES index being renamed (-1 = none) + typed text.
+static NT_RENAME_IDX: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+static NT_RENAME_BUF: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 static NT_FROM: SyncCell<Cell<NtGeo>> = SyncCell::new(Cell::new(NT_GEO_ZERO));
 static NT_TO: SyncCell<Cell<NtGeo>> = SyncCell::new(Cell::new(NT_GEO_ZERO));
 static NT_T0: SyncCell<Cell<i64>> = SyncCell::new(Cell::new(0));

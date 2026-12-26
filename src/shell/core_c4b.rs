@@ -1109,6 +1109,11 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             super::notch::notch_hotkey();
             return LRESULT(1);
         }
+        if wp.0 == 0x4E45 {
+            super::notch::notch_ensure();
+            super::notch::notch_enter_edit();
+            return LRESULT(1);
+        }
         if wp.0 == 0x4358 {
             super::cal_sync::sign_out_all();
             return LRESULT(1);

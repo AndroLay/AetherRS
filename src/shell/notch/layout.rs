@@ -24,7 +24,16 @@ pub fn home_columns4(w: f32, pad: f32, gap: f32) -> [(f32, f32); 4] {
 }
 
 /// Pages of the open notch: name in settings.ini (`[shell] npage_<name>`, order in `notchpages`) and page number.
-pub const PAGES: [(&str, i32); 7] = [("home", 0), ("downloads", NTT_DOWN), ("shelf", NTT_SHELF), ("timer", NTT_TIMER), ("notes", NTT_NOTES), ("notifications", NTT_NOTIF), ("calendar", NTT_CAL)];
+pub const PAGES: [(&str, i32); 8] = [
+    ("home", 0),
+    ("downloads", NTT_DOWN),
+    ("shelf", NTT_SHELF),
+    ("timer", NTT_TIMER),
+    ("notes", NTT_NOTES),
+    ("notifications", NTT_NOTIF),
+    ("calendar", NTT_CAL),
+    ("custom", NTT_CUSTOM),
+];
 /// Cards of the main page (`[shell] ncard_<name>`, order in `notchcards`), and how wide they are compared to each other.
 pub const CARDS: [(&str, f32); 4] = [("clock", 1.05), ("media", 1.42), ("timer", 0.95), ("system", 0.95)];
 /// Width of a card of width 1.
@@ -50,9 +59,64 @@ pub fn chosen(order: &str, names: &[&str], on: impl Fn(&str) -> bool) -> Vec<usi
 
 pub fn pages_load() {
     use super::core_c1::{ini_int, ini_string};
-    let read = |order: &str, first: &str, names: &[&str]| chosen(&ini_string("shell", order, "", 200), names, |n| ini_int("shell", &format!("{first}{n}"), 1) != 0);
-    *super::state::NOTCH_PAGES.borrow_mut() = read("notchpages", "npage_", &PAGES.map(|p| p.0));
-    *super::state::NOTCH_CARDS.borrow_mut() = read("notchcards", "ncard_", &CARDS.map(|c| c.0));
+    let names_p = PAGES.map(|p| p.0);
+    let names_c = CARDS.map(|c| c.0);
+    // Custom page defaults to off (0) for a clean beginner layout until the user adds it.
+    *super::state::NOTCH_PAGES.borrow_mut() = chosen(&ini_string("shell", "notchpages", "", 200), &names_p, |n| {
+        let def = if n == "custom" { 0 } else { 1 };
+        ini_int("shell", &format!("npage_{n}"), def) != 0
+    });
+    *super::state::NOTCH_CARDS.borrow_mut() = chosen(&ini_string("shell", "notchcards", "", 200), &names_c, |n| {
+        ini_int("shell", &format!("ncard_{n}"), 1) != 0
+    });
+    let raw_cc = ini_string("shell", "notchcustom_cards", "clock,system", 120);
+    let mut cc: Vec<usize> = raw_cc
+        .split(',')
+        .filter_map(|s| {
+            let t = s.trim();
+            names_c.iter().position(|&c| c == t)
+        })
+        .collect();
+    if cc.is_empty() {
+        cc = vec![0, 3];
+    }
+    *super::state::NOTCH_CUSTOM_CARDS.borrow_mut() = cc;
+}
+
+/// Resolve which page opens first when the user opens the Notch (honors `[shell] notchmain`).
+pub fn nt_main_tab() -> i32 {
+    let want = super::state::NOTCH_MAIN_PAGE.borrow().clone();
+    let pages = super::state::NOTCH_PAGES.borrow();
+    if !want.is_empty() {
+        if let Some(idx) = PAGES.iter().position(|(name, _)| *name == want) {
+            if pages.contains(&idx) {
+                return PAGES[idx].1;
+            }
+        }
+    }
+    pages.first().map_or(NTT_HOME, |i| PAGES[*i].1)
+}
+
+/// Human label for a page tab, honoring custom renamed labels in `[shell] notchpage_names`.
+pub fn nt_page_label(tid: i32, default_label: &str) -> String {
+    if let Some((key, _)) = PAGES.iter().find(|(_, id)| *id == tid) {
+        if let Some(custom) = super::state::NOTCH_PAGE_NAMES.borrow().get(*key) {
+            if !custom.trim().is_empty() {
+                return custom.clone();
+            }
+        }
+    }
+    crate::lang::tr(default_label).into_owned()
+}
+
+/// Move an item inside `list` from `from_pos` to `to_pos` (used by Notch Edit Mode drag-and-drop).
+pub fn reorder_slot(list: &mut Vec<usize>, from_pos: usize, to_pos: usize) -> bool {
+    if from_pos >= list.len() || to_pos >= list.len() || from_pos == to_pos {
+        return false;
+    }
+    let item = list.remove(from_pos);
+    list.insert(to_pos, item);
+    true
 }
 
 /// Page numbers in their order. A hidden page that was opened by something else (a click on a notification) is there as
@@ -269,10 +333,11 @@ fn nt_target(st: i32) -> NtGeo {
             let h_scale = super::state::NOTCH_HEIGHT.get().clamp(80, 130) as f32 / 100.0;
             let base_w = (2.0 * pad + gap * (cards.len() - 1) as f32 + CARD_W * cards.iter().map(|c| CARDS[*c].1).sum::<f32>()) * w_scale;
             let want_w = sf(base_w.clamp(LEAST_W * 0.80, NT_OPEN_W * 1.25));
-            // Without the line for notes the main page is as much lower.
+            // Without the line for notes the main page is as much lower; Edit Mode adds its inline control bar.
             let low = !NT_SET.get() && NT_TAB.get() == NTT_HOME && !nt_note_visible();
-            let base_h = if notif_exp { 392.0 } else if low { 276.0 } else { 320.0 };
-            let want_h = sf((base_h * h_scale).clamp(220.0, 520.0));
+            let edit_extra = if NT_EDIT.get() { 88.0 } else { 0.0 };
+            let base_h = (if notif_exp { 392.0 } else if low { 276.0 } else { 320.0 }) + edit_extra;
+            let want_h = sf((base_h * h_scale).clamp(220.0, 560.0));
             let sw = sw / nt_k();
             g.w = if sw < want_w { sw.floor() } else { want_w };
             g.h = want_h;
@@ -585,6 +650,10 @@ fn nt_close(restore_focus: bool) {
         return;
     }
     if NT_STATE.get() == NT_OPEN {
+        NT_EDIT.set(false);
+        NT_DRAG_KIND.set(0);
+        NT_DRAG_ON.set(false);
+        NT_RENAME_IDX.set(-1);
         NT_NOTIF_EXPANDED.set(0);
         NT_NOTIF_SCROLL.set(0.0);
         let _ = unsafe { KillTimer(Some(wnd), 3) };

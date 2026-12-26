@@ -1246,6 +1246,12 @@ fn nt_settings_tab(l: f32, t: f32, r: f32, b: f32) {
         text(SL[i], f.as_ref(), nl + sf(36.0), y, nr - sf(4.0), y + ih, c, 1.0);
         y += ih + sf(4.0);
     }
+    // Direct "Edit Notch" action at the bottom of the Settings sidebar (V17)
+    let eb_b = b - sf(10.0);
+    let eb_t = eb_b - sf(30.0);
+    if eb_t > y + sf(4.0) {
+        nt_button(nl, eb_t, nr, eb_b, "Edit Notch", NI_EDIT, true);
+    }
     fill_rr(nr + sf(8.0), t + sf(12.0), nr + sf(9.0), b - sf(12.0), 0.0, p.line, 1.0);
     // section content (right)
     let cl = nr + sf(22.0);
@@ -1358,17 +1364,130 @@ fn nt_settings_tab(l: f32, t: f32, r: f32, b: f32) {
 
 /// The quick note field shows where notes belong, and anywhere else once something is typed.
 fn nt_note_visible() -> bool {
-    !NT_SET.get() && (NT_TAB.get() == NTT_HOME && super::state::NOTCH_NOTE_ROW.get() || NT_TAB.get() == NTT_NOTES) || NT_NOTE_LEN.get() > 0
+    !NT_SET.get() && !NT_EDIT.get() && (NT_TAB.get() == NTT_HOME && super::state::NOTCH_NOTE_ROW.get() || NT_TAB.get() == NTT_NOTES) || NT_NOTE_LEN.get() > 0
+}
+
+/// Inline Notch Edit Mode bar (size/width/height/gap/align/reset/done + pages, main page, rename, custom page, cards).
+fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
+    let p = *PALETTE.borrow();
+    bt_card(l, t, r, b, sf(12.0), &p.chip, &p.accent_line, 1.0);
+    let mut x = l + sf(8.0);
+    let r1_t = t + sf(7.0);
+    let r1_b = r1_t + sf(26.0);
+    let step_pair = |x: &mut f32, lbl: &str, val: i32, id_dn: i32, id_up: i32| {
+        let s_txt = format!("{lbl} {val}");
+        let lw = measure_text(&s_txt, TF_XS.borrow().as_ref()) + sf(6.0);
+        let bw = sf(22.0);
+        nt_button(*x, r1_t, *x + bw, r1_b, "-", id_dn, false);
+        *x += bw + sf(2.0);
+        wf_text_c(&s_txt, TF_XS.borrow().as_ref(), *x + lw * 0.5, r1_t, r1_b, &p.text);
+        *x += lw + sf(2.0);
+        nt_button(*x, r1_t, *x + bw, r1_b, "+", id_up, false);
+        *x += bw + sf(8.0);
+    };
+    step_pair(&mut x, "Size", super::state::NOTCH_SIZE.get(), NI_EDIT_SZ_DN, NI_EDIT_SZ_UP);
+    step_pair(&mut x, "W", super::state::NOTCH_WIDTH.get(), NI_EDIT_W_DN, NI_EDIT_W_UP);
+    step_pair(&mut x, "H", super::state::NOTCH_HEIGHT.get(), NI_EDIT_H_DN, NI_EDIT_H_UP);
+    step_pair(&mut x, "Gap", super::state::NOTCH_GAP.get(), NI_EDIT_GAP_DN, NI_EDIT_GAP_UP);
+    let align_l = x;
+    let align_w = sf(84.0);
+    if align_l + align_w < r - sf(142.0) {
+        const AL: [&str; 3] = ["L", "C", "R"];
+        let cur_a = match super::state::NOTCH_ALIGN.get() {
+            1 => 0,
+            2 => 2,
+            _ => 1,
+        };
+        nt_segment(align_l, r1_t, align_l + align_w, r1_b, &AL, cur_a, NI_EDIT_ALIGN);
+    }
+    let done_w = sf(58.0);
+    let rst_w = sf(58.0);
+    nt_button(r - sf(8.0) - done_w, r1_t, r - sf(8.0), r1_b, "Done", NI_EDIT_DONE, true);
+    nt_button(r - sf(14.0) - done_w - rst_w, r1_t, r - sf(14.0) - done_w, r1_b, "Reset", NI_EDIT_RESET, false);
+
+    // Row 2: Page enable/disable chips, Set main, Rename, + Custom page, and restore hidden cards.
+    let r2_t = r1_b + sf(7.0);
+    let r2_b = b - sf(7.0);
+    let mut px = l + sf(8.0);
+    let active_pages = super::state::NOTCH_PAGES.borrow().clone();
+    let cur_tab = NT_TAB.get();
+    let main_name = super::state::NOTCH_MAIN_PAGE.borrow().clone();
+    if NT_RENAME_IDX.get() >= 0 {
+        let buf = NT_RENAME_BUF.borrow().clone();
+        let prompt = format!("Rename page: {}_", buf);
+        bt_card(px, r2_t, r - sf(136.0), r2_b, sf(8.0), &p.panel, &p.accent, 1.0);
+        text(&prompt, TF_XS.borrow().as_ref(), px + sf(8.0), r2_t, r - sf(142.0), r2_b, p.text, 1.0);
+        nt_button(r - sf(130.0), r2_t, r - sf(68.0), r2_b, "Save", NI_EDIT_RENAME, true);
+        nt_button(r - sf(64.0), r2_t, r - sf(8.0), r2_b, "Cancel", NI_EDIT_MAIN, false);
+        return;
+    }
+    // Action chips on right of row 2: Set Main & Rename for the currently viewed page
+    let ren_w = sf(62.0);
+    let main_w = sf(74.0);
+    let cur_key = PAGES.iter().find(|(_, id)| *id == cur_tab).map(|(k, _)| *k).unwrap_or("home");
+    let is_main = main_name.eq_ignore_ascii_case(cur_key) || (main_name.is_empty() && cur_key == "home");
+    nt_button(r - sf(8.0) - ren_w, r2_t, r - sf(8.0), r2_b, "Rename", NI_EDIT_RENAME, false);
+    nt_button(r - sf(14.0) - ren_w - main_w, r2_t, r - sf(14.0) - ren_w, r2_b, if is_main { "Main \u{2605}" } else { "Set main" }, NI_EDIT_MAIN, is_main);
+    let max_px = r - sf(22.0) - ren_w - main_w;
+
+    // Show toggleable page pills (and hidden Home cards if on Home/Custom)
+    if cur_tab == NTT_HOME || cur_tab == NTT_CUSTOM {
+        let shown_cards = if cur_tab == NTT_CUSTOM {
+            super::state::NOTCH_CUSTOM_CARDS.borrow().clone()
+        } else {
+            nt_cards()
+        };
+        const CLBL: [&str; 4] = ["Clock", "Media", "Timer", "System"];
+        for (ci, lbl) in CLBL.iter().enumerate() {
+            let on = shown_cards.contains(&ci);
+            let txt = if on { format!("\u{2713} {lbl}") } else { format!("+ {lbl}") };
+            let cw = measure_text(&txt, TF_XS.borrow().as_ref()) + sf(14.0);
+            if px + cw > max_px {
+                break;
+            }
+            nt_button(px, r2_t, px + cw, r2_b, &txt, NI_EDIT_CARD + ci as i32, on);
+            px += cw + sf(4.0);
+        }
+        px += sf(4.0);
+    }
+    const PLBL: [&str; 8] = ["Home", "Dl", "Shelf", "Timer", "Notes", "Notif", "Cal", "+ Custom"];
+    for (pi, lbl) in PLBL.iter().enumerate() {
+        let on = active_pages.contains(&pi);
+        let txt = if pi == 7 && on { "Custom \u{2713}" } else { lbl };
+        let pw = measure_text(txt, TF_XS.borrow().as_ref()) + sf(12.0);
+        if px + pw > max_px {
+            break;
+        }
+        let id = if pi == 7 { NI_EDIT_CUSTOM_ADD } else { NI_EDIT_PAGE + pi as i32 };
+        nt_button(px, r2_t, px + pw, r2_b, txt, id, on);
+        px += pw + sf(4.0);
+    }
+}
+
+/// Custom Notch page rendering the user-selected cards (`[shell] notchcustom_cards`).
+fn nt_custom_tab(w: f32, pad: f32, gap: f32, b0: f32, b1: f32) {
+    let cards = super::state::NOTCH_CUSTOM_CARDS.borrow().clone();
+    let cards = if cards.is_empty() { vec![0, 3] } else { cards };
+    let cols = nt_columns(&cards, w, pad, gap);
+    for (card, (l, r)) in cards.iter().zip(&cols) {
+        match card {
+            0 => nt_home_clock(*l, b0, *r, b1),
+            1 => nt_home_media(*l, b0, *r, b1),
+            2 => nt_home_timer(*l, b0, *r, b1),
+            _ => nt_home_sys(*l, b0, *r, b1),
+        }
+    }
 }
 
 fn nt_draw_open(w: f32, h: f32) {
     let p = *PALETTE.borrow();
-    let pad = sf(12.0);
+    let pad = sf(super::state::NOTCH_PAD.get().clamp(8, 24) as f32);
+    let gap = sf(super::state::NOTCH_GAP.get().clamp(6, 20) as f32);
     let t0 = pad;
     let t1 = pad + sf(32.0);
     let cy = (t0 + t1) * 0.5;
     // the open tab shows its name; the others are icons
-    const TABS: [(i32, u16, &str); 7] = [
+    const TABS: [(i32, u16, &str); 8] = [
         (NTT_HOME, 0xE80F, "Home"),
         (NTT_DOWN, 0xE896, "Downloads"),
         (NTT_SHELF, 0xE8B7, "Shelf"),
@@ -1376,16 +1495,20 @@ fn nt_draw_open(w: f32, h: f32) {
         (NTT_NOTES, 0xE70B, "Notes"),
         (NTT_NOTIF, 0xEA8F, "Notifications"),
         (NTT_CAL, 0xE787, "Calendar"),
+        (NTT_CUSTOM, 0xE734, "Custom"),
     ];
     let tab = NT_TAB.get();
     let on_set = NT_SET.get();
+    let on_edit = NT_EDIT.get();
     let shelf_n = NT_SHELF.borrow().len();
     // badge follows the worker history, so dismissed items stop counting
     let notif_n = super::notif_worker::history_len();
     let rad = sf(16.0);
     let mut x = pad;
-    for (tid, g, name) in nt_pages().into_iter().filter_map(|n| TABS.iter().find(|t| t.0 == n).copied()) {
+    let mut tab_rects: Vec<(usize, (f32, f32))> = Vec::with_capacity(8);
+    for (tid, g, default_name) in nt_pages().into_iter().filter_map(|n| TABS.iter().find(|t| t.0 == n).copied()) {
         let on = !on_set && tab == tid;
+        let label = nt_page_label(tid, default_name);
         let badge = match tid {
             NTT_SHELF if shelf_n > 99 => "99+".to_string(),
             NTT_SHELF if shelf_n > 0 => shelf_n.to_string(),
@@ -1393,19 +1516,24 @@ fn nt_draw_open(w: f32, h: f32) {
         };
         let mut tw = sf(34.0);
         if on {
-            tw += measure_text(name, TF_SS.borrow().as_ref()) + sf(8.0);
+            tw += measure_text(&label, TF_SS.borrow().as_ref()) + sf(8.0);
         }
         if !badge.is_empty() {
             tw += measure_text(&badge, TF_XS.borrow().as_ref()) + sf(8.0);
         }
         if on {
             fill_rr(x, t0, x + tw, t1, rad, p.accent_soft, 1.0);
+        } else if on_edit {
+            bt_card(x, t0, x + tw, t1, rad, &rgba(0, 0, 0, 0.0), &p.accent_line, 1.0);
         }
         nt_hover(x, t0, x + tw, t1, rad, NI_TAB + tid);
+        if let Some(pidx) = PAGES.iter().position(|(_, id)| *id == tid) {
+            tab_rects.push((pidx, (x, x + tw)));
+        }
         let c = if on { p.accent_ink } else { p.sub };
         glyph(g, TF_GLYPH_MD.borrow().as_ref(), x + sf(17.0), cy, sf(9.0), c, 1.0);
         if on {
-            text(name, TF_SS.borrow().as_ref(), x + sf(31.0), t0, x + tw, t1, p.text, 1.0);
+            text(&label, TF_SS.borrow().as_ref(), x + sf(31.0), t0, x + tw, t1, p.text, 1.0);
         }
         if !badge.is_empty() {
             nt_text_r(&badge, TF_XS.borrow().as_ref(), x + tw - sf(9.0), t0, t1, p.accent_ink);
@@ -1416,7 +1544,19 @@ fn nt_draw_open(w: f32, h: f32) {
         }
         x += tw + sf(4.0);
     }
-    // right side: status, time, date, then the gear
+    *NT_TAB_RECTS.borrow_mut() = tab_rects.clone();
+    // Draw live drag drop-indicator on tabs during Edit Mode drag-and-drop
+    if on_edit && NT_DRAG_ON.get() && NT_DRAG_KIND.get() == 1 {
+        let cx = NT_DRAG_CX.get();
+        let drop_x = tab_rects
+            .iter()
+            .find(|(_, (l, r))| cx < (*l + *r) * 0.5)
+            .map(|(_, (l, _))| *l - sf(2.0))
+            .or_else(|| tab_rects.last().map(|(_, (_, r))| *r + sf(2.0)))
+            .unwrap_or(pad);
+        fill_rr(drop_x - sf(1.5), t0 + sf(2.0), drop_x + sf(1.5), t1 - sf(2.0), sf(1.5), p.accent, 1.0);
+    }
+    // right side: status, time, date, edit pencil, then the gear
     let gs = sf(32.0);
     let gl = w - pad - gs;
     if on_set {
@@ -1424,7 +1564,13 @@ fn nt_draw_open(w: f32, h: f32) {
     }
     nt_hover(gl, t0, gl + gs, t1, rad, NI_SET);
     glyph(0xE713, TF_GLYPH_MD.borrow().as_ref(), gl + gs * 0.5, cy, sf(9.0), if on_set { p.accent_ink } else { p.sub }, 1.0);
-    let mut rx = gl - sf(10.0);
+    let el = gl - sf(4.0) - gs;
+    if on_edit {
+        fill_rr(el, t0, el + gs, t1, rad, p.accent_soft, 1.0);
+    }
+    nt_hover(el, t0, el + gs, t1, rad, NI_EDIT);
+    glyph(0xE70F, TF_GLYPH_MD.borrow().as_ref(), el + gs * 0.5, cy, sf(9.0), if on_edit { p.accent_ink } else { p.sub }, 1.0);
+    let mut rx = el - sf(10.0);
     // the greeting on Home already shows the time and date
     let mut cards = nt_cards();
     if cards.len() == CARDS.len() && w < sf(NT_GREETS) {
@@ -1448,13 +1594,20 @@ fn nt_draw_open(w: f32, h: f32) {
     }
     let b0 = t1 + sf(10.0);
     let note = nt_note_visible();
-    let b1 = if note { h - pad - sf(34.0) - sf(10.0) } else { h - pad };
+    let edit_h = if on_edit { sf(78.0) } else { 0.0 };
+    let b1 = if on_edit {
+        h - pad - edit_h - sf(8.0)
+    } else if note {
+        h - pad - sf(34.0) - sf(10.0)
+    } else {
+        h - pad
+    };
     if on_set {
         nt_settings_tab(pad, b0, w - pad, b1);
     } else if tab == NTT_HOME {
         // While music has a card, a download or another activity takes the place of the idle timer.
         let act = nt_has_media() && pm_state(&pm()) == 0 && super::island_host::primary_activity().is_some();
-        let cols = nt_columns(&cards, w, pad, sf(10.0));
+        let cols = nt_columns(&cards, w, pad, gap);
         for (card, (l, r)) in cards.iter().zip(&cols) {
             match card {
                 0 => nt_home_clock(*l, b0, *r, b1),
@@ -1469,8 +1622,29 @@ fn nt_draw_open(w: f32, h: f32) {
                 }
                 _ => nt_home_sys(*l, b0, *r, b1),
             }
+            if on_edit {
+                bt_card(*l, b0, *r, b1, sf(16.0), &rgba(0, 0, 0, 0.0), &p.accent_line, 1.5);
+                if cards.len() > 1 {
+                    let xb = *r - sf(6.0);
+                    let xt = b0 + sf(6.0);
+                    nt_button(xb - sf(20.0), xt, xb, xt + sf(20.0), "\u{00D7}", NI_EDIT_HIDE_CARD + *card as i32, false);
+                }
+            }
+        }
+        // Draw live drag drop-indicator between cards during Edit Mode drag-and-drop
+        if on_edit && NT_DRAG_ON.get() && NT_DRAG_KIND.get() == 2 {
+            let cx = NT_DRAG_CX.get();
+            let drop_x = cols
+                .iter()
+                .find(|(l, r)| cx < (*l + *r) * 0.5)
+                .map(|(l, _)| *l - gap * 0.5)
+                .or_else(|| cols.last().map(|(_, r)| *r + sf(3.0)))
+                .unwrap_or(pad);
+            fill_rr(drop_x - sf(2.0), b0 + sf(6.0), drop_x + sf(2.0), b1 - sf(6.0), sf(2.0), p.accent, 1.0);
         }
         *NT_COLS.borrow_mut() = cards.into_iter().zip(cols).collect();
+    } else if tab == NTT_CUSTOM {
+        nt_custom_tab(w, pad, gap, b0, b1);
     } else if tab == NTT_DOWN {
         nt_down_tab(pad, b0, w - pad, b1);
     } else if tab == NTT_SHELF {
@@ -1484,7 +1658,9 @@ fn nt_draw_open(w: f32, h: f32) {
     } else {
         nt_notes_tab(pad, b0, w - pad, b1);
     }
-    if note {
+    if on_edit {
+        nt_draw_edit_bar(pad, h - pad - edit_h, w - pad, h - pad);
+    } else if note {
         nt_note_row(pad, h - pad - sf(34.0), w - pad, h - pad);
     }
 }
@@ -1498,7 +1674,7 @@ fn nt_arrange_menu(hit: i32, x: i32) -> bool {
     if NT_STATE.get() != NT_OPEN || NT_SET.get() {
         return false;
     }
-    let page = (NI_TAB..NI_TAB + 7).contains(&hit).then(|| PAGES.iter().position(|p| p.1 == hit - NI_TAB)).flatten();
+    let page = (NI_TAB..NI_TAB + 8).contains(&hit).then(|| PAGES.iter().position(|p| p.1 == hit - NI_TAB)).flatten();
     let lx = nt_local(x as f32);
     let card = || (NT_TAB.get() == NTT_HOME).then(|| NT_COLS.borrow().iter().find(|(_, (l, r))| lx >= *l && lx < *r).map(|c| c.0)).flatten();
     let (is_page, what) = match page {
@@ -1524,6 +1700,7 @@ fn nt_arrange_menu(hit: i32, x: i32) -> bool {
         add(2, "Move to the right", at + 1 < v.len());
         add(3, if is_page { "Hide this page" } else { "Hide this card" }, v.len() > 1);
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
+        add(5, "Edit Notch", true);
         add(4, "Choose what is shown", true);
         let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), NT_WND.get(), None).0;
         let _ = DestroyMenu(m);
@@ -1543,6 +1720,13 @@ fn nt_arrange_menu(hit: i32, x: i32) -> bool {
         4 => {
             nt_close(false);
             super::core_c3b::open_aether_settings(Some("--page=notch"));
+            return true;
+        }
+        5 => {
+            NT_SET.set(false);
+            NT_EDIT.set(true);
+            nt_refit();
+            nt_inval();
             return true;
         }
         _ => return true,
@@ -2195,7 +2379,201 @@ fn nt_act(id: i32) {
     }
     if id == NI_SET {
         NT_SET.set(!NT_SET.get());
+        if NT_SET.get() {
+            NT_EDIT.set(false);
+        }
         nt_refit();
+        nt_inval();
+        return;
+    }
+    if id == NI_EDIT || id == NI_EDIT_DONE {
+        let on = if id == NI_EDIT_DONE { false } else { !NT_EDIT.get() };
+        NT_EDIT.set(on);
+        if on {
+            NT_SET.set(false);
+        } else {
+            NT_RENAME_IDX.set(-1);
+            NT_DRAG_KIND.set(0);
+            NT_DRAG_ON.set(false);
+        }
+        nt_refit();
+        nt_inval();
+        return;
+    }
+    if id == NI_EDIT_RESET {
+        for (k, v) in [
+            ("notchsize", "90"),
+            ("notchwidth", "100"),
+            ("notchheight", "100"),
+            ("notchgap", "10"),
+            ("notchpad", "12"),
+            ("notchalign", "0"),
+            ("notchmain", "home"),
+            ("notchpages", "home,downloads,shelf,timer,notes,notifications,calendar"),
+            ("notchcards", "clock,media,timer,system"),
+            ("notchcustom_cards", "clock,system"),
+            ("notchpage_names", ""),
+            ("npage_home", "1"),
+            ("npage_downloads", "1"),
+            ("npage_shelf", "1"),
+            ("npage_timer", "1"),
+            ("npage_notes", "1"),
+            ("npage_notifications", "1"),
+            ("npage_calendar", "1"),
+            ("npage_custom", "0"),
+            ("ncard_clock", "1"),
+            ("ncard_media", "1"),
+            ("ncard_timer", "1"),
+            ("ncard_system", "1"),
+        ] {
+            let _ = ini_write("shell", k, v);
+        }
+        super::state::NOTCH_SIZE.set(90);
+        super::state::NOTCH_WIDTH.set(100);
+        super::state::NOTCH_HEIGHT.set(100);
+        super::state::NOTCH_GAP.set(10);
+        super::state::NOTCH_PAD.set(12);
+        super::state::NOTCH_ALIGN.set(0);
+        *super::state::NOTCH_MAIN_PAGE.borrow_mut() = "home".into();
+        super::state::NOTCH_PAGE_NAMES.borrow_mut().clear();
+        pages_load();
+        NT_TAB.set(NTT_HOME);
+        NT_RENAME_IDX.set(-1);
+        nt_refit();
+        nt_inval();
+        return;
+    }
+    if id == NI_EDIT_SZ_DN || id == NI_EDIT_SZ_UP {
+        let v = (super::state::NOTCH_SIZE.get() + if id == NI_EDIT_SZ_UP { 5 } else { -5 }).clamp(70, 120);
+        super::state::NOTCH_SIZE.set(v);
+        let _ = ini_write("shell", "notchsize", &v.to_string());
+        nt_refit();
+        nt_inval();
+        return;
+    }
+    if id == NI_EDIT_W_DN || id == NI_EDIT_W_UP {
+        let v = (super::state::NOTCH_WIDTH.get() + if id == NI_EDIT_W_UP { 5 } else { -5 }).clamp(75, 125);
+        super::state::NOTCH_WIDTH.set(v);
+        let _ = ini_write("shell", "notchwidth", &v.to_string());
+        nt_refit();
+        nt_inval();
+        return;
+    }
+    if id == NI_EDIT_H_DN || id == NI_EDIT_H_UP {
+        let v = (super::state::NOTCH_HEIGHT.get() + if id == NI_EDIT_H_UP { 5 } else { -5 }).clamp(80, 130);
+        super::state::NOTCH_HEIGHT.set(v);
+        let _ = ini_write("shell", "notchheight", &v.to_string());
+        nt_refit();
+        nt_inval();
+        return;
+    }
+    if id == NI_EDIT_GAP_DN || id == NI_EDIT_GAP_UP {
+        let v = (super::state::NOTCH_GAP.get() + if id == NI_EDIT_GAP_UP { 2 } else { -2 }).clamp(6, 20);
+        super::state::NOTCH_GAP.set(v);
+        let _ = ini_write("shell", "notchgap", &v.to_string());
+        nt_refit();
+        nt_inval();
+        return;
+    }
+    if (NI_EDIT_ALIGN..NI_EDIT_ALIGN + 3).contains(&id) {
+        let a = match id - NI_EDIT_ALIGN {
+            0 => 1, // Left
+            2 => 2, // Right
+            _ => 0, // Center
+        };
+        super::state::NOTCH_ALIGN.set(a);
+        let _ = ini_write("shell", "notchalign", &a.to_string());
+        nt_inval();
+        return;
+    }
+    if id == NI_EDIT_MAIN {
+        if NT_RENAME_IDX.get() >= 0 {
+            NT_RENAME_IDX.set(-1);
+            nt_inval();
+            return;
+        }
+        if let Some((key, _)) = PAGES.iter().find(|(_, tid)| *tid == NT_TAB.get()) {
+            *super::state::NOTCH_MAIN_PAGE.borrow_mut() = (*key).to_string();
+            let _ = ini_write("shell", "notchmain", key);
+        }
+        nt_inval();
+        return;
+    }
+    if id == NI_EDIT_RENAME {
+        if NT_RENAME_IDX.get() >= 0 {
+            let pidx = NT_RENAME_IDX.get() as usize;
+            let txt = NT_RENAME_BUF.borrow().trim().replace(['|', '='], " ");
+            if pidx < PAGES.len() {
+                let key = PAGES[pidx].0.to_string();
+                let mut names = super::state::NOTCH_PAGE_NAMES.borrow_mut();
+                if txt.is_empty() {
+                    names.remove(&key);
+                } else {
+                    names.insert(key, txt);
+                }
+                let ser = names.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("|");
+                let _ = ini_write("shell", "notchpage_names", &ser);
+            }
+            NT_RENAME_IDX.set(-1);
+        } else if let Some(pidx) = PAGES.iter().position(|(_, tid)| *tid == NT_TAB.get()) {
+            let cur = super::state::NOTCH_PAGE_NAMES
+                .borrow()
+                .get(PAGES[pidx].0)
+                .cloned()
+                .unwrap_or_default();
+            *NT_RENAME_BUF.borrow_mut() = cur;
+            NT_RENAME_IDX.set(pidx as i32);
+        }
+        nt_inval();
+        return;
+    }
+    if id == NI_EDIT_CUSTOM_ADD || (NI_EDIT_PAGE..NI_EDIT_PAGE + 8).contains(&id) {
+        let pidx = if id == NI_EDIT_CUSTOM_ADD { 7 } else { (id - NI_EDIT_PAGE) as usize };
+        if pidx < PAGES.len() {
+            let active = super::state::NOTCH_PAGES.borrow().clone();
+            let is_on = active.contains(&pidx);
+            if !is_on || active.len() > 1 {
+                let next_on = !is_on;
+                let _ = ini_write("shell", &format!("npage_{}", PAGES[pidx].0), if next_on { "1" } else { "0" });
+                pages_load();
+                if next_on && pidx == 7 {
+                    NT_TAB.set(NTT_CUSTOM);
+                } else if !next_on && NT_TAB.get() == PAGES[pidx].1 {
+                    NT_TAB.set(nt_main_tab());
+                }
+                nt_refit();
+            }
+        }
+        nt_inval();
+        return;
+    }
+    if (NI_EDIT_CARD..NI_EDIT_CARD + 4).contains(&id) || (NI_EDIT_HIDE_CARD..NI_EDIT_HIDE_CARD + 4).contains(&id) {
+        let hide_only = id >= NI_EDIT_HIDE_CARD;
+        let ci = (if hide_only { id - NI_EDIT_HIDE_CARD } else { id - NI_EDIT_CARD }) as usize;
+        if ci < CARDS.len() {
+            if NT_TAB.get() == NTT_CUSTOM && !hide_only {
+                let mut cc = super::state::NOTCH_CUSTOM_CARDS.borrow().clone();
+                if let Some(pos) = cc.iter().position(|&x| x == ci) {
+                    if cc.len() > 1 {
+                        cc.remove(pos);
+                    }
+                } else {
+                    cc.push(ci);
+                }
+                let s = cc.iter().map(|&i| CARDS[i].0).collect::<Vec<_>>().join(",");
+                let _ = ini_write("shell", "notchcustom_cards", &s);
+                *super::state::NOTCH_CUSTOM_CARDS.borrow_mut() = cc;
+            } else {
+                let active = nt_cards();
+                let is_on = active.contains(&ci);
+                let next_on = if hide_only { false } else { !is_on };
+                if next_on || active.len() > 1 {
+                    let _ = ini_write("shell", &format!("ncard_{}", CARDS[ci].0), if next_on { "1" } else { "0" });
+                    pages_load();
+                }
+            }
+            nt_refit();
+        }
         nt_inval();
         return;
     }
@@ -2277,7 +2655,7 @@ fn nt_act(id: i32) {
     }
     if id == NI_MUTE {
         qs_toggle_mute(); // the new value also arrives via WM_VOLCHG
-    } else if (NI_TAB..NI_TAB + 7).contains(&id) {
+    } else if (NI_TAB..NI_TAB + 8).contains(&id) {
         let was_exp = NT_NOTIF_EXPANDED.get() != 0;
         NT_TAB.set(id - NI_TAB);
         NT_SET.set(false);
@@ -2371,7 +2749,26 @@ fn nt_key(vk: VIRTUAL_KEY) {
         nt_inval();
         return;
     }
+    if NT_RENAME_IDX.get() >= 0 {
+        if vk == VK_ESCAPE {
+            NT_RENAME_IDX.set(-1);
+        } else if vk == VK_RETURN {
+            nt_act(NI_EDIT_RENAME);
+        } else if vk == VK_BACK {
+            NT_RENAME_BUF.borrow_mut().pop();
+        }
+        nt_inval();
+        return;
+    }
     if vk == VK_ESCAPE {
+        if NT_EDIT.get() {
+            NT_EDIT.set(false);
+            NT_DRAG_KIND.set(0);
+            NT_DRAG_ON.set(false);
+            nt_refit();
+            nt_inval();
+            return;
+        }
         nt_close(true);
         return;
     }
@@ -2435,6 +2832,18 @@ fn nt_note_edit(edit: impl FnOnce(&mut String) -> bool) -> bool {
 
 // Note text characters; the shortcuts, such as Ctrl+V, arrive in nt_key.
 fn nt_char(c: u16) {
+    if NT_STATE.get() == NT_OPEN && NT_RENAME_IDX.get() >= 0 {
+        if c >= 0x20 && c != 0x7F {
+            if let Some(ch) = char::from_u32(c as u32) {
+                let mut buf = NT_RENAME_BUF.borrow_mut();
+                if buf.chars().count() < 20 && ch != '|' && ch != '=' {
+                    buf.push(ch);
+                }
+            }
+            nt_inval();
+        }
+        return;
+    }
     if NT_STATE.get() == NT_OPEN && focus_char(c) {
         nt_inval();
         return;
@@ -2669,6 +3078,18 @@ pub unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
                 nt_seek_drag(mx, false); // drag-and-drop timeline scrubbing
                 return LRESULT(0);
             }
+            if NT_DRAG_KIND.get() != 0 && (wp.0 & 0x0001) != 0 {
+                let lx = nt_local(mx as f32);
+                NT_DRAG_CX.set(lx);
+                if !NT_DRAG_ON.get() && (lx - NT_DRAG_X0.get()).abs() >= sf(6.0) {
+                    NT_DRAG_ON.set(true);
+                    NT_DOWN.set(-1);
+                }
+                if NT_DRAG_ON.get() {
+                    nt_inval();
+                    return LRESULT(0);
+                }
+            }
             let (sp_id, sp_x, sp_y) = NT_SHELF_PRESS.get();
             if sp_id >= 0 && (wp.0 & 0x0001) != 0 {
                 if (mx - sp_x).abs() >= 5 || (my - sp_y).abs() >= 5 {
@@ -2745,6 +3166,32 @@ pub unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
                 nt_seek_drag(mx, false);
                 return LRESULT(0);
             }
+            if NT_EDIT.get() && NT_STATE.get() == NT_OPEN && !NT_SET.get() {
+                let lx = nt_local(mx as f32);
+                if (NI_TAB..NI_TAB + 8).contains(&hit) {
+                    if let Some(pidx) = PAGES.iter().position(|(_, id)| *id == hit - NI_TAB) {
+                        NT_DRAG_KIND.set(1);
+                        NT_DRAG_ITEM.set(pidx);
+                        NT_DRAG_X0.set(lx);
+                        NT_DRAG_CX.set(lx);
+                        NT_DRAG_ON.set(false);
+                    }
+                } else if NT_TAB.get() == NTT_HOME && !(NI_EDIT..NI_EDIT_HIDE_CARD + 4).contains(&hit) {
+                    if let Some((cidx, _)) = NT_COLS.borrow().iter().find(|(_, (l, r))| lx >= *l && lx < *r).copied() {
+                        NT_DRAG_KIND.set(2);
+                        NT_DRAG_ITEM.set(cidx);
+                        NT_DRAG_X0.set(lx);
+                        NT_DRAG_CX.set(lx);
+                        NT_DRAG_ON.set(false);
+                    }
+                } else {
+                    NT_DRAG_KIND.set(0);
+                    NT_DRAG_ON.set(false);
+                }
+            } else {
+                NT_DRAG_KIND.set(0);
+                NT_DRAG_ON.set(false);
+            }
             if hit == NI_SHELF_DRAG_ALL || (NI_SHELF_ITEM..NI_SHELF_ITEM + NT_SHELF_MAX as i32).contains(&hit) {
                 NT_SHELF_PRESS.set((hit, mx, my));
             } else {
@@ -2760,6 +3207,48 @@ pub unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             let down = NT_DOWN.get();
             NT_DOWN.set(-1);
             NT_SHELF_PRESS.set((-1, 0, 0));
+            if NT_DRAG_ON.get() {
+                let kind = NT_DRAG_KIND.get();
+                let item = NT_DRAG_ITEM.get();
+                let cx = nt_local(mx as f32);
+                NT_DRAG_KIND.set(0);
+                NT_DRAG_ON.set(false);
+                if kind == 1 {
+                    let mut v = super::state::NOTCH_PAGES.borrow().clone();
+                    if let Some(from) = v.iter().position(|&x| x == item) {
+                        let rects = NT_TAB_RECTS.borrow();
+                        let to = rects
+                            .iter()
+                            .position(|(_, (l, r))| cx < (*l + *r) * 0.5)
+                            .unwrap_or(v.len().saturating_sub(1))
+                            .min(v.len().saturating_sub(1));
+                        if reorder_slot(&mut v, from, to) {
+                            let all: Vec<&str> = v.iter().map(|&i| PAGES[i].0).collect();
+                            let _ = ini_write("shell", "notchpages", &all.join(","));
+                            pages_load();
+                        }
+                    }
+                } else if kind == 2 {
+                    let mut v = nt_cards();
+                    if let Some(from) = v.iter().position(|&x| x == item) {
+                        let cols = NT_COLS.borrow();
+                        let to = cols
+                            .iter()
+                            .position(|(_, (l, r))| cx < (*l + *r) * 0.5)
+                            .unwrap_or(v.len().saturating_sub(1))
+                            .min(v.len().saturating_sub(1));
+                        if reorder_slot(&mut v, from, to) {
+                            let all: Vec<&str> = v.iter().map(|&i| CARDS[i].0).collect();
+                            let _ = ini_write("shell", "notchcards", &all.join(","));
+                            pages_load();
+                        }
+                    }
+                }
+                nt_refit();
+                nt_inval();
+                return LRESULT(0);
+            }
+            NT_DRAG_KIND.set(0);
             if down == NI_VOLTRK {
                 // SAFETY: GetCapture and ReleaseCapture only manage the mouse capture.
                 if unsafe { GetCapture() } == h {
@@ -3140,8 +3629,23 @@ pub fn notch_hotkey() {
     if NT_STATE.get() == NT_OPEN {
         nt_close(true);
     } else {
-        nt_open(super::state::NOTCH_PAGES.borrow().first().map_or(NTT_HOME, |i| PAGES[*i].1));
+        nt_open(nt_main_tab());
     }
+}
+
+/// Open the Notch directly in inline Edit Mode (no desktop zoom-out; triggered from Settings or shortcut).
+pub fn notch_enter_edit() {
+    if NOTCH_ON.get() && !nt_alive() {
+        notch_create();
+    }
+    if !nt_alive() || !NT_SHOWN.get() {
+        return;
+    }
+    NT_SET.set(false);
+    NT_EDIT.set(true);
+    nt_open(nt_main_tab());
+    nt_refit();
+    nt_inval();
 }
 
 // Media changed (MediaChanged): a new song that is playing triggers a 3-second peek.

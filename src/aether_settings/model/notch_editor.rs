@@ -29,7 +29,9 @@ pub const NOTCH_KEYS: &[&str] = &[
     "notchicons",
     "notchpages",
     "notchpage_names",
+    "notchmain",
     "notchcards",
+    "notchcustom_cards",
     "npage_home",
     "npage_downloads",
     "npage_shelf",
@@ -37,6 +39,7 @@ pub const NOTCH_KEYS: &[&str] = &[
     "npage_notes",
     "npage_notifications",
     "npage_calendar",
+    "npage_custom",
     "ncard_clock",
     "ncard_media",
     "ncard_timer",
@@ -52,6 +55,7 @@ pub const PAGE_IDS: &[(&str, &str)] = &[
     ("notes", "Notes"),
     ("notifications", "Notifications"),
     ("calendar", "Calendar"),
+    ("custom", "Custom"),
 ];
 
 static SNAPSHOT: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
@@ -187,6 +191,15 @@ pub fn pages_summary(store: &Store) -> String {
 
 /// Open/toggle the live Notch preview on the running AetherRS shell without stealing Settings focus permanently.
 pub fn trigger_live_preview() -> bool {
+    post_shell_notch_cmd(0x4E50) // 'NP' = Notch Preview
+}
+
+/// Open the running Notch directly in inline Edit Mode (no desktop zoom-out).
+pub fn trigger_live_edit() -> bool {
+    post_shell_notch_cmd(0x4E45) // 'NE' = Notch Edit
+}
+
+fn post_shell_notch_cmd(code: usize) -> bool {
     use windows::core::w;
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, RegisterWindowMessageW};
@@ -200,7 +213,7 @@ pub fn trigger_live_preview() -> bool {
         }
         let msg = RegisterWindowMessageW(w!("AetherRS.SettingsChanged"));
         if msg != 0 {
-            let _ = PostMessageW(Some(h), msg, WPARAM(0x4E50), LPARAM(0)); // 'NP' = Notch Preview
+            let _ = PostMessageW(Some(h), msg, WPARAM(code), LPARAM(0));
             return true;
         }
         false

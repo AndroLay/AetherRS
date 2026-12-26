@@ -1347,7 +1347,7 @@ impl App {
             }
             model::Act::NotchEditEnter => {
                 model::notch_editor::begin_edit(&self.store);
-                let _ = model::notch_editor::trigger_live_preview();
+                let _ = model::notch_editor::trigger_live_edit();
                 if let Some(p) = self.pages.iter().position(|p| p.id == "notch_edit") {
                     self.set_page(p);
                 }
