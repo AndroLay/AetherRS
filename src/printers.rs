@@ -647,6 +647,118 @@ pub fn open_windows_add_printer() -> Result<(), String> {
     run_printui("/il")
 }
 
+/// Open Windows Print Server Properties (Drivers, Ports, Forms, and Advanced settings).
+pub fn open_print_server_properties() -> Result<(), String> {
+    run_printui("/s")
+}
+
+/// Open the native Windows Print Queue window for a specific printer.
+pub fn open_print_queue(printer_name: &str) -> Result<(), String> {
+    let safe = printer_name.replace('"', "");
+    run_printui(&format!("/o /n \"{safe}\""))
+}
+
+/// Detect previously used (currently disconnected) printer devices known to Windows PnP.
+/// Returns `(display_name, manufacturer)` for devices NOT currently connected.
+pub fn list_previous_printers() -> Vec<(String, String)> {
+    let mut present_ids = std::collections::HashSet::<String>::new();
+    if let Ok(hpres) = unsafe { SetupDiGetClassDevsW(None, PCWSTR::null(), None, DIGCF_PRESENT | DIGCF_ALLCLASSES) } {
+        let mut idx = 0u32;
+        while idx < 1200 {
+            let mut data = SP_DEVINFO_DATA { cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
+            if unsafe { SetupDiEnumDeviceInfo(hpres, idx, &mut data) }.is_err() {
+                break;
+            }
+            idx += 1;
+            let mut id_buf = [0u16; 260];
+            if unsafe { SetupDiGetDeviceInstanceIdW(hpres, &data, Some(&mut id_buf), None) }.is_ok() {
+                let end = id_buf.iter().position(|&c| c == 0).unwrap_or(id_buf.len());
+                present_ids.insert(String::from_utf16_lossy(&id_buf[..end]).to_ascii_uppercase());
+            }
+        }
+        let _ = unsafe { SetupDiDestroyDeviceInfoList(hpres) };
+    }
+    let Ok(hall) = (unsafe { SetupDiGetClassDevsW(None, PCWSTR::null(), None, DIGCF_ALLCLASSES) }) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::<String>::new();
+    let mut idx = 0u32;
+    while idx < 2000 {
+        let mut data = SP_DEVINFO_DATA { cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
+        if unsafe { SetupDiEnumDeviceInfo(hall, idx, &mut data) }.is_err() {
+            break;
+        }
+        idx += 1;
+        let class = read_dev_str(hall, &data, SPDRP_CLASS);
+        if !class.eq_ignore_ascii_case("Printer") && !class.eq_ignore_ascii_case("USBPrint") && !class.eq_ignore_ascii_case("PrintQueue") {
+            continue;
+        }
+        let mut id_buf = [0u16; 260];
+        if unsafe { SetupDiGetDeviceInstanceIdW(hall, &data, Some(&mut id_buf), None) }.is_err() {
+            continue;
+        }
+        let end = id_buf.iter().position(|&c| c == 0).unwrap_or(id_buf.len());
+        let id = String::from_utf16_lossy(&id_buf[..end]).to_ascii_uppercase();
+        if present_ids.contains(&id) {
+            continue;
+        }
+        let friendly = read_dev_str(hall, &data, SPDRP_FRIENDLYNAME);
+        let desc = read_dev_str(hall, &data, SPDRP_DEVICEDESC);
+        let name = if !friendly.is_empty() { friendly } else { desc };
+        let mfg = read_dev_str(hall, &data, SPDRP_MFG);
+        if !name.is_empty() && seen.insert(name.to_ascii_lowercase()) {
+            out.push((name, mfg));
+        }
+    }
+    let _ = unsafe { SetupDiDestroyDeviceInfoList(hall) };
+    out.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+    out
+}
+
+/// Detect installed official printer vendor utilities (Epson, MyEpson, HP Smart, Canon, Brother).
+/// Returns `(display_name, shortcut_path)` — never fabricates entries.
+pub fn detect_vendor_apps() -> Vec<(String, PathBuf)> {
+    const NEEDLES: &[&str] = &["epson", "myepson", "hp smart", "hp printer", "canon", "brother"];
+    let mut dirs = Vec::new();
+    for env_key in ["ProgramData", "APPDATA"] {
+        if let Some(base) = std::env::var_os(env_key) {
+            dirs.push(PathBuf::from(base).join(r"Microsoft\Windows\Start Menu\Programs"));
+        }
+    }
+    let mut found = Vec::new();
+    let mut seen = std::collections::HashSet::<String>::new();
+    fn walk(dir: &Path, depth: usize, out: &mut Vec<(String, PathBuf)>, seen: &mut std::collections::HashSet<String>) {
+        if depth > 3 {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for ent in rd.flatten() {
+            let p = ent.path();
+            if p.is_dir() {
+                walk(&p, depth + 1, out, seen);
+                continue;
+            }
+            if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+                continue;
+            }
+            let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+            let low = stem.to_ascii_lowercase();
+            if low.contains("uninstall") || low.contains("readme") || low.contains("manual") {
+                continue;
+            }
+            if NEEDLES.iter().any(|k| low.contains(k)) && seen.insert(low) {
+                out.push((stem, p));
+            }
+        }
+    }
+    for d in &dirs {
+        walk(d, 0, &mut found, &mut seen);
+    }
+    found.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+    found
+}
+
 /// Event-driven waiter on the local print spooler (zero polling!). Calls `on_change` whenever a printer or job changes.
 pub fn watch_spooler(on_change: impl Fn() + Send + 'static) {
     let _ = std::thread::Builder::new()
