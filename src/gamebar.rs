@@ -36,6 +36,66 @@ pub enum Status {
     NotInstalled,
 }
 
+const REG_GAMEDVR: &str = r"Software\Microsoft\Windows\CurrentVersion\GameDVR";
+const REG_GAMECONFIG: &str = r"System\GameConfigStore";
+const REG_GAMEBAR: &str = r"Software\Microsoft\GameBar";
+
+/// True when Windows' Game Bar / GameDVR HKCU keys allow `Win+G` overlay activation.
+pub fn is_enabled() -> bool {
+    let app_cap = crate::reg::get_dword(REG_GAMEDVR, "AppCaptureEnabled").unwrap_or(1);
+    let dvr = crate::reg::get_dword(REG_GAMECONFIG, "GameDVR_Enabled").unwrap_or(1);
+    let nexus = crate::reg::get_dword(REG_GAMEBAR, "UseNexusForGameBarEnabled").unwrap_or(1);
+    app_cap != 0 && dvr != 0 && nexus != 0
+}
+
+/// Enable or disable Xbox Game Bar using official Windows HKCU GameBar/GameDVR keys.
+/// Never uninstalls or modifies the Xbox Game Bar AppX package.
+pub fn set_enabled(on: bool) -> bool {
+    let v: u32 = if on { 1 } else { 0 };
+    let ok1 = crate::reg::set_dword(REG_GAMEDVR, "AppCaptureEnabled", v);
+    let ok2 = crate::reg::set_dword(REG_GAMECONFIG, "GameDVR_Enabled", v);
+    let ok3 = crate::reg::set_dword(REG_GAMEBAR, "UseNexusForGameBarEnabled", v);
+    let _ = crate::reg::set_dword(REG_GAMEBAR, "ShowStartupPanel", v);
+    ok1 && ok2 && ok3
+}
+
+/// Launch Xbox Game Bar overlay via its official protocol (`ms-gamebar:` / `ms-gamingoverlay:`).
+/// Returns `Ok(())` only if Game Bar is registered, enabled, and ShellExecute succeeded.
+pub fn launch_overlay() -> Result<(), String> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    match detect() {
+        Status::Installed(_) => {}
+        Status::NeedsRegistration(_) => {
+            return Err("Game Bar is staged on this PC but needs registration repair".into());
+        }
+        Status::NotInstalled => {
+            return Err("Xbox Game Bar is not installed on this PC".into());
+        }
+    }
+    if !is_enabled() {
+        return Err("Xbox Game Bar is disabled in Windows settings".into());
+    }
+    for uri in ["ms-gamebar:", "ms-gamingoverlay:"] {
+        let uw = to_wide_z(uri);
+        let r = unsafe {
+            ShellExecuteW(
+                None,
+                windows::core::w!("open"),
+                PCWSTR(uw.as_ptr()),
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if r.0 as usize > 32 {
+            return Ok(());
+        }
+    }
+    Err("Windows could not activate Xbox Game Bar (ms-gamebar:)".into())
+}
+
 #[derive(Default)]
 struct State {
     cached: Option<Status>,
@@ -166,8 +226,22 @@ pub fn start_repair(manifest: Option<PathBuf>) -> bool {
             }
         }
 
+        // 3) Ensure Windows HKCU Game Bar / GameDVR keys are enabled so Win+G actually opens the overlay.
+        if matches!(st, Status::Installed(_)) {
+            let _ = set_enabled(true);
+        }
+
+        // Verify both package registration AND protocol association truthfully before reporting ready.
+        let proto_ok = protocol_aumid("ms-gamebar").is_some() || protocol_aumid("ms-gamingoverlay").is_some();
         let note = match &st {
-            Status::Installed(_) => ("Xbox Game Bar is ready — press Win+G".to_string(), true),
+            Status::Installed(_) if proto_ok => (
+                "Xbox Game Bar is registered and enabled — press Win+G".to_string(),
+                true,
+            ),
+            Status::Installed(_) => (
+                "Game Bar package registered, but ms-gamebar: protocol is still missing — open Microsoft Store to update Game Bar".to_string(),
+                false,
+            ),
             _ => ("Could not register Game Bar — get it from Microsoft Store".to_string(), false),
         };
         let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());

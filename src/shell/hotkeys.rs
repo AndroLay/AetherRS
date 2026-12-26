@@ -142,18 +142,27 @@ fn hk_packaged_exe(pfn: &str, app_id: &str) -> Option<String> {
     hk_manifest_app(&hk_package_dir(pfn)?, app_id)
 }
 
-/// Win+G. Windows leaves this shortcut to Explorer. Checks both current-user registration and staged
-/// machine packages so unregistered installations give a clear repair path instead of "not installed".
+/// Win+G. Windows leaves this shortcut to Explorer. Checks current-user registration, Windows
+/// GameDVR/GameBar enabled keys, and staged packages; launches via official `ms-gamebar:` protocol
+/// first (with AUMID activation fallback) and never reports false readiness.
 fn game_bar() {
     match crate::gamebar::detect() {
         crate::gamebar::Status::Installed(aumid) => {
-            log("Win+G: opening Game Bar");
-            hk_spawn_job(HkLaunchJob {
-                aumid,
-                args: String::new(),
-                orig: "ms-gamebar:".to_string(),
-                proto: false,
-            });
+            if !crate::gamebar::is_enabled() {
+                log("Win+G: Game Bar is installed but disabled in Windows GameDVR/GameBar settings");
+                hk_toast("Game Bar is disabled — turn it on in Settings > Performance", 0xE7FC);
+                return;
+            }
+            log("Win+G: opening Game Bar via ms-gamebar: protocol");
+            if crate::gamebar::launch_overlay().is_err() {
+                log("Win+G: protocol launch fallback to AUMID activation");
+                hk_spawn_job(HkLaunchJob {
+                    aumid,
+                    args: String::new(),
+                    orig: "ms-gamebar:".to_string(),
+                    proto: true,
+                });
+            }
         }
         crate::gamebar::Status::NeedsRegistration(_) => {
             log("Win+G: Game Bar is staged on this PC but not registered for this account");
