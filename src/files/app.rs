@@ -585,6 +585,42 @@ pub(crate) fn fm_tab_empty() -> FmTab {
     }
 }
 
+/// Recreate each tab's `IExplorerBrowser` in-place after a live Dark <-> Light switch while
+/// preserving every tab, its history, and its current folder. Windows 11's `DirectUIHWND` caches
+/// its dark/light brush set at `IExplorerBrowser::Initialize`, so recreating the browser after
+/// updating `SetPreferredAppMode` is the only reliable way to make live theme switches match 100%.
+pub(crate) fn fm_recreate_views_for_theme(w: &mut FmWin) {
+    let n = w.tabs.n.clamp(0, W12FM_MAXTABS as i32) as usize;
+    let mut saved: Vec<(usize, *mut ITEMIDLIST)> = Vec::with_capacity(n);
+    for pos in 0..n {
+        let cur = if !w.tab[pos].cur.is_null() {
+            unsafe { ILClone(w.tab[pos].cur) }
+        } else {
+            null_mut()
+        };
+        if let Some(eb) = w.tab[pos].eb.take() {
+            let cookie = std::mem::replace(&mut w.tab[pos].cookie, 0);
+            unsafe {
+                if cookie != 0 {
+                    let _ = eb.Unadvise(cookie);
+                }
+                let _ = eb.Destroy();
+            }
+        }
+        saved.push((pos, cur));
+    }
+    for (pos, pidl) in saved {
+        if fm_tab_init(w, pos) && !pidl.is_null() {
+            w.tab[pos].hist_pending = true;
+            if let Some(eb) = w.tab[pos].eb.clone() {
+                let _ = unsafe { eb.BrowseToIDList(pidl, SBSP_ABSOLUTE) };
+            }
+        }
+        free_pidl(pidl);
+    }
+    fm_layout(w);
+}
+
 /// FmTabInit: create the IExplorerBrowser for the tab at position `pos`, then attach its events.
 pub(crate) fn fm_tab_init(w: &mut FmWin, pos: usize) -> bool {
     if pos >= W12FM_MAXTABS {

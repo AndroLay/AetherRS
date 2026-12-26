@@ -54,7 +54,7 @@ use crate::fm_logic::{
     w12_fm_palette_for, w12_fm_tab_close_hit, w12_fm_tab_slot_at, w12_fm_tab_width, w12_fm_theme_is_dark,
     w12_fm_cmd_enabled, w12_fm_sort_next, w12_hist_back, w12_hist_can_back, w12_hist_can_forward, w12_hist_forward,
     w12_hist_push, w12_tabs_add, w12_tabs_close, w12_tabs_move, W12FC_COPY, W12FC_COUNT, W12FC_CUT, W12FC_DELETE,
-    W12FC_NEWFOLDER, W12FC_PASTE, W12FC_RENAME, W12FC_SORT, W12FC_VIEW, W12FM_MAXTABS,
+    W12FC_NEWFOLDER, W12FC_PASTE, W12FC_RENAME, W12FC_SORT, W12FC_VIEW,
 };
 use crate::files::chrome;
 use crate::wide::{pcw, to_wide, to_wide_z};
@@ -802,14 +802,20 @@ fn fm_dark_shell(w: &FmWin) {
         Ok(m) => m,
         Err(_) => return,
     };
-    // MAKEINTRESOURCEA(n): ordinal 135 = SetPreferredAppMode, 133 = AllowDarkModeForWindow, 136 = FlushMenuThemes.
+    // MAKEINTRESOURCEA(n): ordinal 135 = SetPreferredAppMode, 104 = RefreshImmersiveColorPolicyState,
+    // 133 = AllowDarkModeForWindow, 136 = FlushMenuThemes.
     let set_pref = unsafe { GetProcAddress(ux, PCSTR(135usize as *const u8)) };
+    let refresh_pol = unsafe { GetProcAddress(ux, PCSTR(104usize as *const u8)) };
     let allow = unsafe { GetProcAddress(ux, PCSTR(133usize as *const u8)) };
     let flush = unsafe { GetProcAddress(ux, PCSTR(136usize as *const u8)) };
     if let Some(f) = set_pref {
         // ForceDark (2) / ForceLight (3) so ExplorerBrowser matches AetherRS even when Windows AppsUseLightTheme differs.
         let f: unsafe extern "system" fn(i32) -> i32 = unsafe { std::mem::transmute(f) };
         let _ = unsafe { f(if w.dark { 2 } else { 3 }) };
+    }
+    if let Some(f) = refresh_pol {
+        let f: unsafe extern "system" fn() = unsafe { std::mem::transmute(f) };
+        unsafe { f() };
     }
     if let Some(f) = allow {
         let f: unsafe extern "system" fn(HWND, BOOL) -> BOOL = unsafe { std::mem::transmute(f) };
@@ -880,15 +886,7 @@ pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
         );
     }
     if w.dark != prev_dark {
-        let n_tabs = w.tabs.n.clamp(0, W12FM_MAXTABS as i32) as usize;
-        for t in w.tab.iter().take(n_tabs) {
-            if let Some(sv) = fm_current_view(t) {
-                if let Ok(vh) = unsafe { sv.GetWindow() } {
-                    apply_view_theme(vh, w.dark);
-                }
-                let _ = unsafe { sv.Refresh() };
-            }
-        }
+        crate::files::app::fm_recreate_views_for_theme(w);
         let _ = unsafe { InvalidateRect(Some(w.h), None, true) };
     }
     if lang_changed {

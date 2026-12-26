@@ -23,7 +23,7 @@ const RULES: &[(&str, Show)] = &[
     ])),
     ("dock", Only(&["Arrange the taskbar", "Style", "Position", "Hide the taskbar", "Thickness", "Color", "Custom color", "Opacity"])),
     ("notch", Only(&["Edit Notch / Island", "Live preview on screen", "Notch", "Volume, brightness, and battery", "How volume and brightness look", "Open from the top edge", "Size", "Shape", "Show media by itself", "Show notifications", "How notifications look", "Notification sounds", "Notification volume", "Sound theme", "Play preview", "Stop preview", "Do not disturb at certain times", "From", "Until", "Show downloads"])),
-    ("widgets", Only(&["Desktop widgets", "Add and arrange widgets", "Weather city", "Photo folder", "Productivity", "Power user", "Default"])),
+    ("widgets", Only(&["Desktop widgets", "Windows built-in widgets", "Add and arrange widgets", "Weather city", "Photo folder", "Productivity", "Power user", "Default"])),
     ("windows", Only(&[
         "Snap windows at the edges", "Arrange windows automatically", "How they are arranged", "Space between windows",
         "Workspaces & virtual desktops", "Alt+Tab & task switching", "Windows multitasking settings",

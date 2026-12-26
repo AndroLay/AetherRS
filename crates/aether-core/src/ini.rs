@@ -36,7 +36,8 @@ impl IniStore {
 
     /// Read a key from `[section]` (case-insensitive section & key match).
     pub fn get(&self, section: &str, key: &str) -> Option<String> {
-        let text = std::fs::read_to_string(&self.path).ok()?;
+        let raw_text = std::fs::read_to_string(&self.path).ok()?;
+        let text = raw_text.trim_start_matches('\u{FEFF}');
         let mut in_sec = false;
         for raw in text.lines() {
             let line = raw.trim();
