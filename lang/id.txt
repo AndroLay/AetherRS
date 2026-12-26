@@ -5014,3 +5014,6 @@ Neon Pulse = Neon Pulse
 High-contrast midnight surface with vivid cyan accents and snappy dock motion = Permukaan tengah malam kontras tinggi dengan aksen sian cerah dan gerak dock cepat
 Nordic Mist = Nordic Mist
 Calm frosted arctic slate palette with balanced taskbar and subtle surfaces = Palet arktik tenang dengan taskbar seimbang dan permukaan halus
+External add-ons run in their own process and may only send text, numbers, and validated links. Through AetherRS they get zero file, registry, or internet access. = Add-on eksternal berjalan di proses sendiri dan hanya boleh mengirim teks, angka, serta tautan terverifikasi. Lewat AetherRS mereka tidak mendapat akses file, registri, atau internet.
+Hosts native and external desktop widgets over a local pipe. Disabled widgets create 0 windows and use 0% CPU. = Menjalankan widget desktop bawaan dan eksternal lewat pipa lokal. Widget yang dimatikan membuat 0 jendela dan memakai 0% CPU.
+Lowers priority of idle background apps when RAM runs low; protects games and active workloads. ~0.2% CPU when enabled, 0 when off. = Menurunkan prioritas aplikasi latar yang diam saat RAM menipis; melindungi game dan pekerjaan aktif. ~0,2% CPU saat aktif, 0 saat mati.

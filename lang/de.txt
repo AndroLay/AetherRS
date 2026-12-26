@@ -5014,3 +5014,6 @@ Neon Pulse = Neon Pulse
 High-contrast midnight surface with vivid cyan accents and snappy dock motion = Kontrastreiche Mitternachtsoberfläche mit kräftigem Cyan und flinker Dock-Animation
 Nordic Mist = Nordic Mist
 Calm frosted arctic slate palette with balanced taskbar and subtle surfaces = Ruhige arktische Schieferpalette mit ausgewogener Taskleiste und dezenten Flächen
+External add-ons run in their own process and may only send text, numbers, and validated links. Through AetherRS they get zero file, registry, or internet access. = Externe Add-ons laufen im eigenen Prozess und dürfen nur Text, Zahlen und geprüfte Links senden. Über AetherRS erhalten sie keinen Datei-, Registrierungs- oder Internetzugriff.
+Hosts native and external desktop widgets over a local pipe. Disabled widgets create 0 windows and use 0% CPU. = Betreibt eingebaute und externe Desktop-Widgets über eine lokale Pipe. Deaktivierte Widgets erstellen 0 Fenster und nutzen 0 % CPU.
+Lowers priority of idle background apps when RAM runs low; protects games and active workloads. ~0.2% CPU when enabled, 0 when off. = Senkt die Priorität inaktiver Hintergrund-Apps bei knappem RAM; schützt Spiele und aktive Aufgaben. ~0,2 % CPU wenn aktiv, 0 wenn aus.

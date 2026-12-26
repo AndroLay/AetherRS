@@ -307,6 +307,60 @@ fn try_create_restore_point(desc: &str) -> bool {
     ok
 }
 
+/// Move an existing installed binary aside before writing the new version.
+/// If `<name>.prev` is still locked by a long-running helper from a previous upgrade (for example
+/// `aether.exe mcp` spawned by an AI IDE), fall back to a unique `<name>.prev.<pid>.<n>` name so
+/// upgrades never fail with Win32 error 32 (`ERROR_SHARING_VIOLATION`).
+pub fn backup_for_replace(dst_dir: &Path, dst: &Path, name: &str) -> Option<PathBuf> {
+    if !dst.is_file() {
+        return None;
+    }
+    let primary = dst_dir.join(format!("{name}.prev"));
+    let _ = std::fs::remove_file(&primary);
+    if std::fs::rename(dst, &primary).is_ok() {
+        return Some(primary);
+    }
+    let pid = std::process::id();
+    for n in 0u32..32 {
+        let alt = dst_dir.join(format!("{name}.prev.{pid}.{n}"));
+        let _ = std::fs::remove_file(&alt);
+        if std::fs::rename(dst, &alt).is_ok() {
+            return Some(alt);
+        }
+    }
+    None
+}
+
+/// Remove a `.prev` backup now, or ask Windows to delete it on next reboot if still locked.
+fn remove_or_defer(path: &Path) {
+    if std::fs::remove_file(path).is_ok() {
+        return;
+    }
+    let w = HSTRING::from(path.as_os_str());
+    unsafe {
+        let _ = windows::Win32::Storage::FileSystem::MoveFileExW(
+            PCWSTR(w.as_ptr()),
+            PCWSTR::null(),
+            windows::Win32::Storage::FileSystem::MOVEFILE_DELAY_UNTIL_REBOOT,
+        );
+    }
+}
+
+/// Best-effort removal of stale `*.prev` / `*.prev.<pid>.<n>` backup binaries once unlocked.
+pub fn sweep_stale_prevs(dst_dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dst_dir) else { return };
+    for ent in rd.flatten() {
+        let p = ent.path();
+        if !p.is_file() {
+            continue;
+        }
+        let name = ent.file_name().to_string_lossy().to_ascii_lowercase();
+        if name.ends_with(".prev") || name.contains(".prev.") {
+            remove_or_defer(&p);
+        }
+    }
+}
+
 pub fn perform_install(src_dir: &Path, dst_dir: &Path, dry_run: bool, mods: InstallModules) -> Result<String, String> {
     perform_install_progress(src_dir, dst_dir, dry_run, mods, |_, _| {})
 }
@@ -354,13 +408,9 @@ pub fn perform_install_progress(
             let dst = dst_dir.join(&ent.name);
             if !dry_run {
                 let mut backed_up = false;
-                if dst.is_file() {
-                    let bak = dst_dir.join(format!("{}.prev", ent.name));
-                    let _ = std::fs::remove_file(&bak);
-                    if std::fs::rename(&dst, &bak).is_ok() {
-                        backups.push((dst.clone(), bak));
-                        backed_up = true;
-                    }
+                if let Some(bak) = backup_for_replace(dst_dir, &dst, &ent.name) {
+                    backups.push((dst.clone(), bak));
+                    backed_up = true;
                 }
                 let step = (|| -> Result<(), String> {
                     src_f.seek(SeekFrom::Start(ent.offset)).map_err(|e| e.to_string())?;
@@ -389,14 +439,10 @@ pub fn perform_install_progress(
                 src_f.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
                 let mut stub = vec![0u8; bundle.stub_size as usize];
                 src_f.read_exact(&mut stub).map_err(|e| format!("Failed to extract uninstaller stub: {e}"))?;
-                if dst_setup.is_file() && dst_setup != exe {
-                    let bak = dst_dir.join("aethersetup.exe.prev");
-                    let _ = std::fs::remove_file(&bak);
-                    if std::fs::rename(&dst_setup, &bak).is_ok() {
+                if dst_setup != exe {
+                    if let Some(bak) = backup_for_replace(dst_dir, &dst_setup, "aethersetup.exe") {
                         backups.push((dst_setup.clone(), bak));
                     }
-                }
-                if dst_setup != exe {
                     std::fs::write(&dst_setup, &stub).map_err(|e| format!("Failed to write aethersetup.exe: {e}"))?;
                 }
                 Ok(())
@@ -420,13 +466,9 @@ pub fn perform_install_progress(
             if !dry_run && src != dst {
                 let mut backed_up = false;
                 // Rename running exe aside before replacing if needed.
-                if dst.is_file() {
-                    let bak = dst_dir.join(format!("{name}.prev"));
-                    let _ = std::fs::remove_file(&bak);
-                    if std::fs::rename(&dst, &bak).is_ok() {
-                        backups.push((dst.clone(), bak));
-                        backed_up = true;
-                    }
+                if let Some(bak) = backup_for_replace(dst_dir, &dst, name) {
+                    backups.push((dst.clone(), bak));
+                    backed_up = true;
                 }
                 make_parent(&dst);
                 if let Err(e) = std::fs::copy(&src, &dst) {
@@ -446,8 +488,9 @@ pub fn perform_install_progress(
     if !dry_run {
         // Extraction succeeded: clean up temporary `.prev` rollback backups so upgrades leave zero stray files.
         for (_, bak) in &backups {
-            let _ = std::fs::remove_file(bak);
+            remove_or_defer(bak);
         }
+        sweep_stale_prevs(dst_dir);
         on_progress(0.91, "Registering AetherRS in Windows Apps & Start Menu...");
         for old in RETIRED {
             let _ = std::fs::remove_file(dst_dir.join(old));
@@ -768,6 +811,7 @@ pub fn perform_uninstall_progress(
                 removed += 1;
             }
         }
+        sweep_stale_prevs(dst_dir);
         on_progress(0.90, "Cleaning per-user registry & file associations...");
         let _ = std::fs::remove_file(&manifest);
         for d in ["lang", "data"] {
