@@ -1153,16 +1153,16 @@ impl App {
                         let ask = crate::wide::to_wide_z(&crate::lang::tr("Remove {}?\n\nIts own uninstaller does the work. Save your work in the app first.").replace("{}", name));
                         let yes = unsafe { MessageBoxW(Some(self.h), PCWSTR(ask.as_ptr()), w!("AetherRS"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) } == IDYES;
                         if yes {
-                            self.set_status(format!("Removing: {name}"), true);
+                            self.set_status(crate::lang::tr("Removing: {}").replace("{}", name), true);
                             installed::remove(app, |said| crate::log::log(&format!("installed apps: {said}")));
                         }
                     }
                     CMD_MODIFY => {
-                        self.set_status(format!("Starting Modify for {name}\u{2026}"), true);
+                        self.set_status(crate::lang::tr("Starting Modify for {}\u{2026}").replace("{}", name), true);
                         installed::modify(app, |said| crate::log::log(&format!("installed apps: {said}")));
                     }
                     CMD_REPAIR => {
-                        self.set_status(format!("Starting Repair for {name}\u{2026}"), true);
+                        self.set_status(crate::lang::tr("Starting Repair for {}\u{2026}").replace("{}", name), true);
                         installed::repair(app, |said| crate::log::log(&format!("installed apps: {said}")));
                     }
                     CMD_TERM => {
@@ -1930,9 +1930,9 @@ impl App {
         model::sync_apps_only_runtime(&self.store);
         self.shell_ok = model::notify_shell();
         let msg = if self.shell_ok || crate::apps::apps_only_mode() {
-            format!("{what}")
+            crate::lang::tr(what).into_owned()
         } else {
-            format!("{what}. Takes effect when AetherRS is running")
+            format!("{}. {}", crate::lang::tr(what), crate::lang::tr("Takes effect when AetherRS is running"))
         };
         self.set_status(msg, true);
         let dark = want_dark(&self.store);
