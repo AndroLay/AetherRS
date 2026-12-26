@@ -43,6 +43,10 @@ fn wf(dip: f32, weight: i32, al: Al) -> Option<IDWriteTextFormat> {
 struct Cx {
     pal: Palette,
     acc: D2D1_COLOR_F,
+    /// Explicitly chosen per-widget accent color (`None` = follows global accent / semantic color).
+    custom_acc: Option<D2D1_COLOR_F>,
+    style: WidgetStyle,
+    fscale: f32,
     rad: f32,
     w: f32,
     h: f32,
@@ -54,12 +58,22 @@ struct Cx {
 }
 
 impl Cx {
+    /// Resolve a widget's primary accent color: per-widget override first, then global AetherRS accent.
+    fn accent(&self) -> D2D1_COLOR_F {
+        self.custom_acc.unwrap_or(self.acc)
+    }
+
+    /// Resolve a secondary/semantic tint: per-widget override when explicitly set, else the semantic color.
+    fn tint(&self, default_hex: u32) -> D2D1_COLOR_F {
+        self.custom_acc.unwrap_or_else(|| col(default_hex))
+    }
+
     fn hit(&mut self, r: D2D_RECT_F, act: impl Into<String>) {
         self.hits.push(ActionHit { rect: r, action_id: act.into() });
     }
 
     fn t(&self, s: &str, dip: f32, wt: i32, al: Al, r: [f32; 4], c: D2D1_COLOR_F) {
-        text(s, wf(dip, wt, al).as_ref(), sf(r[0]), sf(r[1]), sf(r[2]), sf(r[3]), c, 1.0);
+        text(s, wf(dip * self.fscale, wt, al).as_ref(), sf(r[0]), sf(r[1]), sf(r[2]), sf(r[3]), c, 1.0);
     }
 
     /// Width in DIP.
@@ -257,6 +271,7 @@ fn clock_face(cx: f32, cy: f32, r: f32, h: i32, m: i32, sec: i32, night: bool) {
 fn draw_extra(id: &str, c: &mut Cx) -> bool {
     match id {
         "clock" => x_clock(c),
+        "flipclock" => x_flipclock(c),
         "calendar" => x_month(c),
         "agenda" => x_agenda(c),
         "system" => x_system(c),
@@ -276,8 +291,10 @@ fn draw_extra(id: &str, c: &mut Cx) -> bool {
         "network" => x_network(c),
         "storage" => x_storage(c),
         "pc" => x_pc(c),
+        "devinfo" => x_devinfo(c),
         "batteryring" => x_battery(c),
         "todo" => x_todo(c),
+        "search" => x_search(c),
         "sticky" => x_sticky(c),
         "folders" => x_folders(c),
         "recent" => x_recent(c),
@@ -301,7 +318,7 @@ fn draw_extra(id: &str, c: &mut Cx) -> bool {
 fn x_clock(c: &mut Cx) {
     let t = unsafe { GetLocalTime() };
     let r = c.wd() - 18.0;
-    c.t(&wday(t.wDayOfWeek as i32, true).to_uppercase(), 11.5, BOLD, Al::L, [18.0, 14.0, 200.0, 31.0], col(RED));
+    c.t(&wday(t.wDayOfWeek as i32, true).to_uppercase(), 11.5, BOLD, Al::L, [18.0, 14.0, 200.0, 31.0], c.accent());
     c.t(&TZ.borrow().clone(), 11.0, SEMI, Al::R, [200.0, 14.0, r, 31.0], c.pal.sub);
     // Hours and minutes large, seconds and AM/PM small behind them.
     let shown = TIME.borrow().clone();
@@ -309,7 +326,7 @@ fn x_clock(c: &mut Cx) {
         Some((a, b)) => (a.to_string(), b.to_string()),
         None => (shown, String::new()),
     };
-    let f = wf(54.0, THIN, Al::L);
+    let f = wf(54.0 * c.fscale, THIN, Al::L);
     text(&main, f.as_ref(), sf(15.0), sf(30.0), c.w - sf(40.0), sf(98.0), c.pal.text, 1.0);
     if !tail.is_empty() {
         let x = 15.0 + measure_text(&main, f.as_ref()) / sf(1.0) + 6.0;
@@ -319,11 +336,104 @@ fn x_clock(c: &mut Cx) {
     c.bg = Some("app:clock".into());
 }
 
+/// Lightweight split-flap Flip Clock widget (no 1-second timer unless `flip_seconds` is enabled).
+fn x_flipclock(c: &mut Cx) {
+    let t = unsafe { GetLocalTime() };
+    let st = c.style;
+    let hd = c.h / sf(1.0);
+    let wd = c.wd();
+    let show_sec = st.flip_seconds;
+    let show_date = st.flip_date;
+    let (h_num, ampm) = if st.flip_24h {
+        (t.wHour as i32, "")
+    } else {
+        let h12 = if t.wHour % 12 == 0 { 12 } else { (t.wHour % 12) as i32 };
+        (h12, if t.wHour < 12 { "AM" } else { "PM" })
+    };
+    let acc = c.accent();
+    let (card_top, card_bot, digit_col, seam_col) = match st.flip_style {
+        1 => (col(0xF6F7FB), col(0xE8EBF2), c.style.text_rgb.map(col).unwrap_or_else(|| col(0x181B24)), rgba(0, 0, 0, 0.14)),
+        2 => (fade(acc, 0.88), fade(acc, 0.72), c.style.text_rgb.map(col).unwrap_or_else(|| col(0xFFFFFF)), rgba(0, 0, 0, 0.28)),
+        _ => (col(0x23262F), col(0x1A1D24), c.style.text_rgb.map(col).unwrap_or_else(|| col(0xF8FAFC)), rgba(0, 0, 0, 0.55)),
+    };
+    let n_cards: usize = if show_sec { 3 } else { 2 };
+    let pad_x = 14.0;
+    let gap = 10.0;
+    let top_y = if show_date { 14.0 } else { 18.0 };
+    let bot_reserve = if show_date { 30.0 } else { 16.0 };
+    let ch = (hd - top_y - bot_reserve).max(68.0);
+    let cw = (wd - pad_x * 2.0 - gap * (n_cards - 1) as f32) / n_cards as f32;
+    let digit_dip = ((ch * 0.54).min(cw * 0.56)).clamp(24.0, 62.0);
+    let vals = [format!("{h_num:02}"), format!("{:02}", t.wMinute), format!("{:02}", t.wSecond)];
+    for (i, val) in vals.iter().take(n_cards).enumerate() {
+        let x0 = pad_x + i as f32 * (cw + gap);
+        let mid_y = top_y + ch * 0.5;
+        let r_px = sf(10.0);
+        fill_rr(sf(x0), sf(top_y), sf(x0 + cw), sf(top_y + ch), r_px, card_bot, 1.0);
+        fill_rr(sf(x0), sf(top_y), sf(x0 + cw), sf(mid_y), r_px, card_top, 1.0);
+        fill_rr(sf(x0), sf(mid_y - 3.0), sf(x0 + cw), sf(mid_y), 0.0, card_top, 1.0);
+        c.t(val, digit_dip, BOLD, Al::C, [x0, top_y + 2.0, x0 + cw, top_y + ch - 2.0], digit_col);
+        fill_rr(sf(x0), sf(mid_y - 0.8), sf(x0 + cw), sf(mid_y + 0.8), 0.0, seam_col, 1.0);
+        fill_rr(sf(x0 + 2.0), sf(mid_y - 4.0), sf(x0 + 5.0), sf(mid_y + 4.0), sf(1.0), acc, 0.85);
+        fill_rr(sf(x0 + cw - 5.0), sf(mid_y - 4.0), sf(x0 + cw - 2.0), sf(mid_y + 4.0), sf(1.0), acc, 0.85);
+        if i == 0 && !ampm.is_empty() {
+            c.t(ampm, 9.5, BOLD, Al::L, [x0 + 7.0, top_y + 5.0, x0 + cw - 6.0, top_y + 18.0], acc);
+        }
+    }
+    if show_date {
+        let date_s = format!(
+            "{} \u{00B7} {} {}, {}",
+            wday(t.wDayOfWeek as i32, true),
+            month(t.wMonth as i32),
+            t.wDay,
+            t.wYear
+        );
+        c.t(&date_s, 11.5, SEMI, Al::C, [12.0, hd - 24.0, wd - 12.0, hd - 6.0], c.pal.sub);
+    }
+    c.bg = Some("app:clock".into());
+}
+
+/// Quick Search bar widget on the desktop (launches AetherRS Search on click).
+fn x_search(c: &mut Cx) {
+    let wd = c.wd();
+    let hd = c.h / sf(1.0);
+    let acc = c.accent();
+    let cy = hd * 0.5;
+    disc(sf(28.0), sf(cy), sf(14.0), fade(acc, 0.18));
+    glyph(0xE721, TF_GLYPH_SM.borrow().as_ref(), sf(28.0), sf(cy), sf(9.0), acc, 1.0);
+    c.t("Search apps, files, settings...", 13.0, REG, Al::L, [50.0, 0.0, wd - 16.0, hd], c.pal.sub);
+    c.bg = Some("app:search".into());
+}
+
+/// Developer Information widget (OS build, live CPU/RAM, uptime, quick developer tools).
+fn x_devinfo(c: &mut Cx) {
+    let wd = c.wd();
+    let acc = c.accent();
+    c.t("DEVELOPER", 11.0, BOLD, Al::L, [16.0, 12.0, wd - 90.0, 28.0], acc);
+    c.t(crate::version::VERSION, 11.0, SEMI, Al::R, [wd - 90.0, 12.0, wd - 16.0, 28.0], c.pal.sub);
+    let cpu = CPU.get().max(0.0);
+    let ram = RAM.get().max(0.0);
+    let mins = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } / 60_000;
+    let up = format!("{}h {:02}m", mins / 60, mins % 60);
+    let arch = std::env::consts::ARCH;
+    c.t(&format!("CPU {:.0}%  \u{00B7}  RAM {:.0}%  \u{00B7}  {arch}", cpu, ram), 13.5, SEMI, Al::L, [16.0, 36.0, wd - 16.0, 58.0], c.pal.text);
+    c.t(&format!("Uptime {up}  \u{00B7}  Build {}", crate::version::BUILD_NUM), 11.5, REG, Al::L, [16.0, 60.0, wd - 16.0, 80.0], c.pal.sub);
+    let btns = [("Terminal", "app:terminal"), ("Task Mgr", "app:taskmgr"), ("Settings", "app:settings")];
+    let bw = (wd - 32.0 - 12.0) / 3.0;
+    for (i, (lbl, act)) in btns.iter().enumerate() {
+        let x0 = 16.0 + i as f32 * (bw + 6.0);
+        let r = rf(sf(x0), sf(94.0), sf(x0 + bw), sf(130.0));
+        fill_rr(r.left, r.top, r.right, r.bottom, sf(9.0), fade(acc, 0.16), 1.0);
+        c.t(lbl, 11.5, SEMI, Al::C, [x0, 94.0, x0 + bw, 130.0], c.pal.text);
+        c.hit(r, *act);
+    }
+}
+
 /// The month grid. Row height and header match `base_size_for_id`; arrows and title are clicked through `CAL_*`.
 fn x_month(c: &mut Cx) {
     let (y, m) = cal_month();
     let r = c.wd() - 16.0;
-    c.t(&month(m as i32), 15.0, BOLD, Al::L, [18.0, 11.0, 160.0, 35.0], col(RED));
+    c.t(&month(m as i32), 15.0, BOLD, Al::L, [18.0, 11.0, 160.0, 35.0], c.accent());
     let mw = measure_text(&month(m as i32), wf(15.0, BOLD, Al::L).as_ref()) / sf(1.0);
     c.t(&y.to_string(), 15.0, REG, Al::L, [18.0 + mw + 6.0, 11.0, r - 64.0, 35.0], c.pal.sub);
     CAL_HEAD.set(rf(sf(16.0), sf(8.0), c.w - sf(80.0), sf(38.0)));
@@ -344,9 +454,9 @@ fn x_month(c: &mut Cx) {
         let (cx, cy) = (12.0 + cw * (dow as f32 + 0.5), 64.0 + row as f32 * 26.0 + 13.0);
         let today = (now.wYear as i32, now.wMonth as i32, now.wDay as i32) == (y, m, d);
         if today {
-            disc(sf(cx), sf(cy), sf(12.0), col(RED));
+            disc(sf(cx), sf(cy), sf(12.0), c.accent());
         } else if super::cal_sync::has_events_on(y, m as u8, d as u8) {
-            disc(sf(cx), sf(cy + 11.0), sf(1.7), col(BLUE));
+            disc(sf(cx), sf(cy + 11.0), sf(1.7), c.tint(BLUE));
         }
         let ink = if today { col(0xFFFFFF) } else if dow == 0 || dow == 6 { c.pal.sub } else { c.pal.text };
         c.t(&d.to_string(), 12.0, if today { BOLD } else { REG }, Al::C, [cx - 16.0, cy - 11.0, cx + 16.0, cy + 11.0], ink);
@@ -360,7 +470,7 @@ fn x_agenda(c: &mut Cx) {
     let r = c.wd() - 15.0;
     let rows = (((hh - 46.0) / 40.0).floor() as usize).max(1);
     let list = super::cal_sync::upcoming_list(rows);
-    c.t("Upcoming", 14.0, BOLD, Al::L, [16.0, 11.0, r - 30.0, 31.0], col(RED));
+    c.t("Upcoming", 14.0, BOLD, Al::L, [16.0, 11.0, r - 30.0, 31.0], c.accent());
     if !small {
         glyph(0xE72C, TF_GLYPH_SM.borrow().as_ref(), sf(r - 9.0), sf(21.0), sf(9.0), c.pal.sub, 1.0);
         c.hit(rf(sf(r - 24.0), sf(6.0), c.w, sf(36.0)), "cmd:cal_sync");
@@ -399,7 +509,7 @@ fn x_system(c: &mut Cx) {
     let cw = (c.wd() - 24.0) / 3.0;
     for (i, (name, v, k)) in [("CPU", CPU.get(), BLUE), ("Memory", RAM.get(), GREEN), ("GPU", GPU.get(), VIOLET)].into_iter().enumerate() {
         let cx = 12.0 + cw * (i as f32 + 0.5);
-        gauge(sf(cx), sf(68.0), sf(28.0), v.max(0.0) / 100.0, sf(6.0), col(k));
+        gauge(sf(cx), sf(68.0), sf(28.0), v.max(0.0) / 100.0, sf(6.0), c.tint(k));
         let shown = if v < 0.0 { "…".into() } else { format!("{v:.0}%") };
         c.t(&shown, 14.0, SEMI, Al::C, [cx - 28.0, 57.0, cx + 28.0, 79.0], c.pal.text);
         c.t(name, 11.0, REG, Al::C, [cx - 40.0, 104.0, cx + 40.0, 121.0], c.pal.sub);
@@ -425,7 +535,7 @@ fn x_power(c: &mut Cx) {
 fn x_notes(c: &mut Cx) {
     let lines = read_notes_lines();
     let r = c.wd() - 16.0;
-    c.t("Notes", 14.0, BOLD, Al::L, [16.0, 11.0, r, 31.0], col(ORANGE));
+    c.t("Notes", 14.0, BOLD, Al::L, [16.0, 11.0, r, 31.0], c.accent());
     if lines.is_empty() {
         c.t("Click to write something down", 12.5, REG, Al::L, [16.0, 42.0, r, 62.0], c.pal.sub);
     }
@@ -500,7 +610,7 @@ fn x_timer(c: &mut Cx) {
     let (st, left, total) = super::notch::focus_view();
     let (cx, cy) = (c.w / 2.0, sf(64.0));
     let phase = super::notch::focus_phase();
-    let tint = col(if phase == crate::focus::Phase::Work { ORANGE } else { TEAL });
+    let tint = c.tint(if phase == crate::focus::Phase::Work { ORANGE } else { TEAL });
     let part = if st == 0 { 1.0 } else { left as f32 / total as f32 };
     gauge(cx, cy, sf(43.0), part, sf(6.5), if st == 2 { fade(tint, 0.6) } else { tint });
     let mid = c.wd() / 2.0;
@@ -520,7 +630,7 @@ fn x_timer(c: &mut Cx) {
 fn x_today(c: &mut Cx) {
     let t = unsafe { GetLocalTime() };
     let r = c.wd() - 14.0;
-    c.t(&wday(t.wDayOfWeek as i32, true).to_uppercase(), 11.5, BOLD, Al::L, [15.0, 12.0, r, 28.0], col(RED));
+    c.t(&wday(t.wDayOfWeek as i32, true).to_uppercase(), 11.5, BOLD, Al::L, [15.0, 12.0, r, 28.0], c.accent());
     c.t(&t.wDay.to_string(), 46.0, THIN, Al::L, [13.0, 24.0, r, 82.0], c.pal.text);
     let next = super::cal_sync::upcoming_list(1).into_iter().find(|(_, today)| *today).map(|(e, _)| e);
     match next {
@@ -537,7 +647,7 @@ fn x_today(c: &mut Cx) {
 fn x_week(c: &mut Cx) {
     let t = unsafe { GetLocalTime() };
     let today = wl::days_from_civil(t.wYear as i32, t.wMonth as u32, t.wDay as u32);
-    c.t(&month(t.wMonth as i32), 13.0, BOLD, Al::L, [16.0, 11.0, 200.0, 29.0], col(RED));
+    c.t(&month(t.wMonth as i32), 13.0, BOLD, Al::L, [16.0, 11.0, 200.0, 29.0], c.accent());
     let cw = (c.wd() - 24.0) / 7.0;
     for i in 0..7 {
         let (y, m, d) = civil_from_days(today + i);
@@ -546,7 +656,7 @@ fn x_week(c: &mut Cx) {
         let weekend = wd == 0 || wd == 6;
         c.t(&wday_letter(wd), 10.5, SEMI, Al::C, [cx - 18.0, 33.0, cx + 18.0, 47.0], c.pal.sub);
         if i == 0 {
-            disc(sf(cx), sf(61.0), sf(13.0), col(RED));
+            disc(sf(cx), sf(61.0), sf(13.0), c.accent());
         }
         let ink = if i == 0 { col(0xFFFFFF) } else if weekend { c.pal.sub } else { c.pal.text };
         c.t(&d.to_string(), 13.5, if i == 0 { BOLD } else { REG }, Al::C, [cx - 18.0, 50.0, cx + 18.0, 72.0], ink);
@@ -582,7 +692,7 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
 
 fn x_nextup(c: &mut Cx) {
     let r = c.wd() - 14.0;
-    c.t("UP NEXT", 11.0, BOLD, Al::L, [15.0, 12.0, r, 28.0], col(VIOLET));
+    c.t("UP NEXT", 11.0, BOLD, Al::L, [15.0, 12.0, r, 28.0], c.accent());
     match super::cal_sync::next_imminent() {
         Some((e, min)) => {
             c.t(&wl::until_text(min), 19.0, SEMI, Al::L, [15.0, 32.0, r, 58.0], c.pal.text);
@@ -616,7 +726,7 @@ fn x_year(c: &mut Cx) {
 }
 
 fn x_load(c: &mut Cx, which: usize, name: &str, now: f32, tint: u32) {
-    let k = col(tint);
+    let k = c.tint(tint);
     let r = c.wd() - 14.0;
     c.t(name, 12.0, SEMI, Al::L, [15.0, 12.0, r, 29.0], k);
     let shown = if now < 0.0 { "…".to_string() } else { format!("{now:.0}%") };
@@ -666,7 +776,7 @@ fn x_network(c: &mut Cx) {
     c.t(&via, 11.0, REG, Al::R, [110.0, 11.0, r, 28.0], c.pal.sub);
     for (i, (v, g, tint, lab)) in [(&rx, 0xE74Bu16, TEAL, "Download"), (&tx, 0xE74A, VIOLET, "Upload")].into_iter().enumerate() {
         let l = if i == 0 { 16.0 } else { mid + 8.0 };
-        let k = col(tint);
+        let k = c.tint(tint);
         glyph(g, TF_GLYPH_SM.borrow().as_ref(), sf(l + 6.0), sf(47.0), sf(9.0), k, 1.0);
         c.t(&last(v), 15.0, SEMI, Al::L, [l + 17.0, 36.0, l + mid - 26.0, 58.0], c.pal.text);
         c.t(lab, 10.0, REG, Al::L, [l, 57.0, l + mid - 26.0, 71.0], c.pal.sub);
@@ -702,7 +812,7 @@ fn x_pc(c: &mut Cx) {
     let up = tick_now() / 60_000;
     let (d, h, m) = (up / 1440, up / 60 % 24, up % 60);
     let main = if d > 0 { format!("{d}d {h}h") } else if h > 0 { format!("{h}h {m}m") } else { format!("{m} min") };
-    disc(sf(29.0), sf(29.0), sf(14.0), col(BLUE));
+    disc(sf(29.0), sf(29.0), sf(14.0), c.accent());
     glyph(0xE977, TF_GLYPH.borrow().as_ref(), sf(29.0), sf(29.0), sf(10.0), col(0xFFFFFF), 1.0);
     c.t(&main, 21.0, SEMI, Al::L, [15.0, 54.0, r, 82.0], c.pal.text);
     c.t("since last restart", 11.0, REG, Al::L, [15.0, 81.0, r, 97.0], c.pal.sub);
@@ -737,7 +847,7 @@ fn x_todo(c: &mut Cx) {
     }
     let open = list.iter().filter(|t| !t.done).count();
     let r = c.wd() - 16.0;
-    c.t("To Do", 14.0, BOLD, Al::L, [16.0, 12.0, r - 34.0, 32.0], col(ORANGE));
+    c.t("To Do", 14.0, BOLD, Al::L, [16.0, 12.0, r - 34.0, 32.0], c.accent());
     c.t(&open.to_string(), 20.0, SEMI, Al::R, [r - 40.0, 9.0, r, 35.0], c.pal.text);
     if list.is_empty() {
         c.t("Nothing here yet. Click to add a task.", 12.0, REG, Al::L, [16.0, 48.0, r, 70.0], c.pal.sub);
@@ -947,7 +1057,7 @@ fn x_sound(c: &mut Cx) {
     let v = VOL.get();
     let mute = MUTE.get() || v < 0;
     let r = c.wd() - 14.0;
-    let k = col(if mute { 0x8E8E93 } else { BLUE });
+    let k = if mute { col(0x8E8E93) } else { c.accent() };
     c.t("Sound", 12.0, SEMI, Al::L, [15.0, 12.0, r, 29.0], k);
     let shown = if v < 0 { "No device".to_string() } else if MUTE.get() { "Muted".into() } else { format!("{v}%") };
     c.t(&shown, if v < 0 { 19.0 } else { 30.0 }, SEMI, Al::L, [14.0, 30.0, r, 68.0], c.pal.text);
@@ -994,7 +1104,7 @@ fn x_toggles(c: &mut Cx) {
         let r = rf(sf(l), sf(t), sf(l + tw), sf(t + th));
         fill_rr(r.left, r.top, r.right, r.bottom, sf(14.0), fade(c.pal.text, 0.08), 1.0);
         let (x, y) = (sf(l + 26.0), sf(t + th / 2.0));
-        disc(x, y, sf(16.0), if on { col(tint) } else { fade(c.pal.text, 0.14) });
+        disc(x, y, sf(16.0), if on { c.tint(tint) } else { fade(c.pal.text, 0.14) });
         glyph(g, TF_GLYPH.borrow().as_ref(), x, y, sf(11.0), if on { col(0xFFFFFF) } else { c.pal.text }, 1.0);
         c.t(name, 12.0, SEMI, Al::L, [l + 50.0, t + 11.0, l + tw - 6.0, t + 29.0], c.pal.text);
         c.t(&sub, 10.5, REG, Al::L, [l + 50.0, t + 28.0, l + tw - 6.0, t + 44.0], c.pal.sub);

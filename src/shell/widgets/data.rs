@@ -639,6 +639,9 @@ pub fn widgets_on_sample() {
 pub fn widgets_on_second() {
     super::notch::focus_end_if_due(); // only matters where there is no notch
     invalidate_widget_by_id("analog");
+    if flip_seconds_active() {
+        invalidate_widget_by_id("flipclock");
+    }
     invalidate_widget_by_id("timer");
     if bar_live(Part::Timer) {
         bar_widget_repaint(IT_TIMER);

@@ -234,10 +234,28 @@ pub struct WidgetStyle {
     pub opacity: u8,
     /// Corner radius style.
     pub corners: WidgetCorners,
-    /// Optional custom RGB accent override (`0xRRGGBB`); `None` follows wallpaper-adaptive accent.
+    /// Optional custom RGB accent override (`0xRRGGBB`); `None` follows global/wallpaper accent.
     pub accent_rgb: Option<u32>,
+    /// Optional custom card background RGB (`0xRRGGBB`).
+    pub bg_rgb: Option<u32>,
+    /// Optional custom foreground text RGB (`0xRRGGBB`).
+    pub text_rgb: Option<u32>,
+    /// Optional custom border RGB (`0xRRGGBB`).
+    pub border_rgb: Option<u32>,
+    /// Relative text size percentage (`80..=130`, default `100`).
+    pub font_scale: u8,
     /// Show subtle border stroke around the widget card.
     pub border: bool,
+    /// Show subtle drop shadow under the widget card.
+    pub shadow: bool,
+    /// Flip Clock: show live seconds card (off by default so no 1s timer runs).
+    pub flip_seconds: bool,
+    /// Flip Clock: 24-hour (`true`) vs 12-hour AM/PM (`false`).
+    pub flip_24h: bool,
+    /// Flip Clock: show date line below the flip cards.
+    pub flip_date: bool,
+    /// Flip Clock style: `0` = Classic Dark, `1` = Light Card, `2` = Accent Split.
+    pub flip_style: u8,
 }
 
 impl Default for WidgetStyle {
@@ -247,7 +265,16 @@ impl Default for WidgetStyle {
             opacity: 100,
             corners: WidgetCorners::Rounded,
             accent_rgb: None,
+            bg_rgb: None,
+            text_rgb: None,
+            border_rgb: None,
+            font_scale: 100,
             border: true,
+            shadow: true,
+            flip_seconds: false,
+            flip_24h: true,
+            flip_date: true,
+            flip_style: 0,
         }
     }
 }
@@ -789,7 +816,24 @@ impl WidgetBoard {
                 }
                 "corners" => p.style.corners = WidgetCorners::parse(val),
                 "accent" => p.style.accent_rgb = WidgetStyle::parse_accent_hex(val),
+                "bg" => p.style.bg_rgb = WidgetStyle::parse_accent_hex(val),
+                "text" => p.style.text_rgb = WidgetStyle::parse_accent_hex(val),
+                "border_color" => p.style.border_rgb = WidgetStyle::parse_accent_hex(val),
+                "font_scale" => {
+                    if let Ok(fs) = val.parse::<u8>() {
+                        p.style.font_scale = fs.clamp(80, 130);
+                    }
+                }
                 "border" => p.style.border = val != "0" && !val.eq_ignore_ascii_case("false"),
+                "shadow" => p.style.shadow = val != "0" && !val.eq_ignore_ascii_case("false"),
+                "flip_seconds" => p.style.flip_seconds = val != "0" && !val.eq_ignore_ascii_case("false"),
+                "flip_24h" => p.style.flip_24h = val != "0" && !val.eq_ignore_ascii_case("false"),
+                "flip_date" => p.style.flip_date = val != "0" && !val.eq_ignore_ascii_case("false"),
+                "flip_style" => {
+                    if let Ok(fs) = val.parse::<u8>() {
+                        p.style.flip_style = fs.min(2);
+                    }
+                }
                 _ => {}
             }
         }
@@ -829,8 +873,29 @@ impl WidgetBoard {
             out.push_str(&format!("opacity={}\r\n", p.style.clamped_opacity()));
             out.push_str(&format!("corners={}\r\n", p.style.corners.as_str()));
             out.push_str(&format!("border={}\r\n", if p.style.border { 1 } else { 0 }));
+            if !p.style.shadow {
+                out.push_str("shadow=0\r\n");
+            }
+            if p.style.font_scale != 100 && p.style.font_scale >= 80 {
+                out.push_str(&format!("font_scale={}\r\n", p.style.font_scale.clamp(80, 130)));
+            }
             if let Some(rgb) = p.style.accent_rgb {
                 out.push_str(&format!("accent={}\r\n", WidgetStyle::format_accent_hex(rgb)));
+            }
+            if let Some(rgb) = p.style.bg_rgb {
+                out.push_str(&format!("bg={}\r\n", WidgetStyle::format_accent_hex(rgb)));
+            }
+            if let Some(rgb) = p.style.text_rgb {
+                out.push_str(&format!("text={}\r\n", WidgetStyle::format_accent_hex(rgb)));
+            }
+            if let Some(rgb) = p.style.border_rgb {
+                out.push_str(&format!("border_color={}\r\n", WidgetStyle::format_accent_hex(rgb)));
+            }
+            if p.id.starts_with("flipclock") {
+                out.push_str(&format!("flip_seconds={}\r\n", if p.style.flip_seconds { 1 } else { 0 }));
+                out.push_str(&format!("flip_24h={}\r\n", if p.style.flip_24h { 1 } else { 0 }));
+                out.push_str(&format!("flip_date={}\r\n", if p.style.flip_date { 1 } else { 0 }));
+                out.push_str(&format!("flip_style={}\r\n", p.style.flip_style.min(2)));
             }
         }
         out
@@ -1467,6 +1532,7 @@ mod tests {
                 corners: WidgetCorners::Sharp,
                 accent_rgb: Some(0x2563EB),
                 border: true,
+                ..Default::default()
             })
             .click_action("open:https://github.com/AndroLay/AetherRS")
             .node(WidgetNode::header("Release Build", Some("aether-rs"), Some("LIVE")))

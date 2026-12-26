@@ -110,70 +110,111 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
     let pal = *PALETTE.borrow();
     let st = wg_style(pi);
     let (acc, _) = widget_accent_colors(st, &pal);
+    let border_col = if let Some(rgb) = st.border_rgb {
+        rgb_to_d2d(rgb, 0.85)
+    } else if st.accent_rgb.is_some() {
+        D2D1_COLOR_F { r: acc.r, g: acc.g, b: acc.b, a: 0.45 }
+    } else {
+        pal.line
+    };
 
-    match st.surface {
-        WidgetSurface::Transparent => {
-            // Pure floating typography over wallpaper; show subtle hover guide only while hovered.
-            if hovered {
-                let hover_bg = if LIGHT.get() { rgba(255, 255, 255, 0.22) } else { rgba(255, 255, 255, 0.07) };
-                fill_rr(0.0, 0.0, fw, fh, rad, hover_bg, 1.0);
-                if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
-                    set_color(pal.line, 1.0);
-                    let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
-                    unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
-                }
+    if st.shadow && st.surface != WidgetSurface::Transparent {
+        fill_rr(0.0, sf(2.0), fw, fh, rad, rgba(0, 0, 0, if LIGHT.get() { 0.08 } else { 0.24 }), 1.0);
+    }
+
+    if let Some(bg_rgb) = st.bg_rgb {
+        let a = if st.surface == WidgetSurface::Transparent {
+            0.35
+        } else if st.surface == WidgetSurface::Solid {
+            0.96
+        } else {
+            0.80
+        };
+        fill_rr(0.0, 0.0, fw, fh, rad, rgb_to_d2d(bg_rgb, a), 1.0);
+        if st.border {
+            if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
+                set_color(border_col, 1.0);
+                let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
+                unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
             }
         }
-        WidgetSurface::Solid => {
-            let fill = if LIGHT.get() { rgba(248, 249, 252, 0.96) } else { rgba(24, 26, 32, 0.96) };
-            fill_rr(0.0, 0.0, fw, fh, rad, fill, 1.0);
-            if st.border {
-                if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
-                    set_color(pal.line, 1.0);
-                    let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
-                    unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
-                }
-            }
-        }
-        WidgetSurface::Tinted => {
-            let live_wall = super::wallapps::wallapps_live_here();
-            if !live_wall {
-                mica_fill(0.0, 0.0, fw, fh, rad);
-            }
-            let mut fill = pal.veil;
-            if live_wall {
-                fill.a = if LIGHT.get() { 0.72 } else { 0.66 };
-            }
-            fill_rr(0.0, 0.0, fw, fh, rad, fill, 1.0);
-            let tint_a = if LIGHT.get() { 0.14 } else { 0.16 };
-            fill_rr(0.0, 0.0, fw, fh, rad, D2D1_COLOR_F { r: acc.r, g: acc.g, b: acc.b, a: tint_a }, 1.0);
-            if st.border {
-                if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
-                    set_color(D2D1_COLOR_F { r: acc.r, g: acc.g, b: acc.b, a: 0.42 }, 1.0);
-                    let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
-                    unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
-                }
-            }
-        }
-        WidgetSurface::Glass => {
-            if super::wallapps::wallapps_live_here() {
-                // Live wallpaper behind widget: use translucent frosted glass instead of stale static wallpaper Mica.
-                let mut fill = pal.veil;
-                fill.a = if LIGHT.get() { 0.72 } else { 0.66 };
-                fill_rr(0.0, 0.0, fw, fh, rad, fill, 1.0);
-                if st.border {
+    } else {
+        match st.surface {
+            WidgetSurface::Transparent => {
+                // Pure floating typography over wallpaper; show subtle hover guide only while hovered.
+                if hovered {
+                    let hover_bg = if LIGHT.get() { rgba(255, 255, 255, 0.22) } else { rgba(255, 255, 255, 0.07) };
+                    fill_rr(0.0, 0.0, fw, fh, rad, hover_bg, 1.0);
                     if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
-                        let rim = if LIGHT.get() { rgba(0, 0, 0, 0.14) } else { rgba(255, 255, 255, 0.22) };
-                        set_color(rim, 1.0);
+                        set_color(border_col, 1.0);
                         let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
                         unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
                     }
                 }
-            } else if st.border {
-                surface(0.0, 0.0, fw, fh, rad, pal.veil);
-            } else {
-                mica_fill(0.0, 0.0, fw, fh, rad);
-                fill_rr(0.0, 0.0, fw, fh, rad, pal.veil, 1.0);
+            }
+            WidgetSurface::Solid => {
+                let fill = if LIGHT.get() { rgba(248, 249, 252, 0.96) } else { rgba(24, 26, 32, 0.96) };
+                fill_rr(0.0, 0.0, fw, fh, rad, fill, 1.0);
+                if st.border {
+                    if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
+                        set_color(border_col, 1.0);
+                        let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
+                        unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
+                    }
+                }
+            }
+            WidgetSurface::Tinted => {
+                let live_wall = super::wallapps::wallapps_live_here();
+                if !live_wall {
+                    mica_fill(0.0, 0.0, fw, fh, rad);
+                }
+                let mut fill = pal.veil;
+                if live_wall {
+                    fill.a = if LIGHT.get() { 0.72 } else { 0.66 };
+                }
+                fill_rr(0.0, 0.0, fw, fh, rad, fill, 1.0);
+                let tint_a = if LIGHT.get() { 0.14 } else { 0.16 };
+                fill_rr(0.0, 0.0, fw, fh, rad, D2D1_COLOR_F { r: acc.r, g: acc.g, b: acc.b, a: tint_a }, 1.0);
+                if st.border {
+                    if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
+                        set_color(border_col, 1.0);
+                        let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
+                        unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
+                    }
+                }
+            }
+            WidgetSurface::Glass => {
+                if super::wallapps::wallapps_live_here() {
+                    let mut fill = pal.veil;
+                    fill.a = if LIGHT.get() { 0.72 } else { 0.66 };
+                    fill_rr(0.0, 0.0, fw, fh, rad, fill, 1.0);
+                    if st.border {
+                        if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
+                            let rim = if st.border_rgb.is_some() || st.accent_rgb.is_some() {
+                                border_col
+                            } else if LIGHT.get() {
+                                rgba(0, 0, 0, 0.14)
+                            } else {
+                                rgba(255, 255, 255, 0.22)
+                            };
+                            set_color(rim, 1.0);
+                            let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
+                            unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
+                        }
+                    }
+                } else if st.border && st.border_rgb.is_none() && st.accent_rgb.is_none() {
+                    surface(0.0, 0.0, fw, fh, rad, pal.veil);
+                } else {
+                    mica_fill(0.0, 0.0, fw, fh, rad);
+                    fill_rr(0.0, 0.0, fw, fh, rad, pal.veil, 1.0);
+                    if st.border {
+                        if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
+                            set_color(border_col, 1.0);
+                            let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
+                            unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
+                        }
+                    }
+                }
             }
         }
     }
@@ -564,9 +605,17 @@ pub fn widget_draw(pi: i32, w: f32, h: f32) {
 
 /// Draw widget `id` at base size `w` x `h`. The gallery uses `PREVIEW_SLOT`, whose clicks go nowhere.
 fn widget_draw_id(id: &str, slot: usize, style: WidgetStyle, w: f32, h: f32) {
-    let pal = *PALETTE.borrow();
+    let mut pal = *PALETTE.borrow();
+    if let Some(rgb) = style.text_rgb {
+        pal.text = rgb_to_d2d(rgb, 1.0);
+        pal.sub = rgb_to_d2d(rgb, 0.72);
+    }
+    let acc = widget_accent_colors(style, &pal).0;
     let mut cx = Cx {
-        acc: widget_accent_colors(style, &pal).0,
+        acc,
+        custom_acc: style.accent_rgb.map(|rgb| rgb_to_d2d(rgb, 1.0)),
+        style,
+        fscale: (style.font_scale.clamp(80, 130) as f32) / 100.0,
         pal,
         rad: sf(style.corners.radius_dips()),
         w,
@@ -1124,15 +1173,49 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
             let _ = crate::lang::AppendMenuW(co_m, chk(st.corners == WidgetCorners::Soft), 32, w!("Soft (26 px)"));
             let _ = crate::lang::AppendMenuW(m, MF_POPUP, co_m.0 as usize, w!("Corners"));
         }
-        // Accent color submenu
+        // Accent color submenu (presets + custom Windows color picker)
         if let Ok(ac_m) = CreatePopupMenu() {
             for (i, (name, rgb)) in ACCENT_PRESETS.iter().enumerate() {
                 let nw = to_wide_z(name);
                 let _ = crate::lang::AppendMenuW(ac_m, chk(st.accent_rgb == *rgb), 40 + i, pcw(&nw));
             }
+            let _ = crate::lang::AppendMenuW(ac_m, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(ac_m, MF_STRING, 49, w!("Choose custom color..."));
             let _ = crate::lang::AppendMenuW(m, MF_POPUP, ac_m.0 as usize, w!("Accent color"));
         }
+        // Background / Text / Border / Font / Shadow submenu
+        if let Ok(cl_m) = CreatePopupMenu() {
+            let _ = crate::lang::AppendMenuW(cl_m, chk(st.bg_rgb.is_none()), 70, w!("Auto background"));
+            let _ = crate::lang::AppendMenuW(cl_m, MF_STRING, 71, w!("Choose background color..."));
+            let _ = crate::lang::AppendMenuW(cl_m, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(cl_m, chk(st.text_rgb.is_none()), 72, w!("Auto text color"));
+            let _ = crate::lang::AppendMenuW(cl_m, MF_STRING, 73, w!("Choose text color..."));
+            let _ = crate::lang::AppendMenuW(cl_m, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(cl_m, chk(st.border_rgb.is_none()), 74, w!("Auto border color"));
+            let _ = crate::lang::AppendMenuW(cl_m, MF_STRING, 75, w!("Choose border color..."));
+            let _ = crate::lang::AppendMenuW(cl_m, MF_SEPARATOR, 0, PCWSTR::null());
+            let fs = st.font_scale.clamp(80, 130);
+            let _ = crate::lang::AppendMenuW(cl_m, chk(fs <= 90), 80, w!("Font size: Compact (85%)"));
+            let _ = crate::lang::AppendMenuW(cl_m, chk((91..=108).contains(&fs)), 81, w!("Font size: Normal (100%)"));
+            let _ = crate::lang::AppendMenuW(cl_m, chk((109..=120).contains(&fs)), 82, w!("Font size: Large (115%)"));
+            let _ = crate::lang::AppendMenuW(cl_m, chk(fs > 120), 83, w!("Font size: Extra large (125%)"));
+            let _ = crate::lang::AppendMenuW(m, MF_POPUP, cl_m.0 as usize, w!("Colors & typography"));
+        }
+        // Widget-specific configuration submenu (only shown for widgets that have dedicated options)
+        if wg_kind(&id) == "flipclock" {
+            if let Ok(fc_m) = CreatePopupMenu() {
+                let _ = crate::lang::AppendMenuW(fc_m, chk(st.flip_24h), 90, w!("24-hour format"));
+                let _ = crate::lang::AppendMenuW(fc_m, chk(st.flip_seconds), 91, w!("Show seconds"));
+                let _ = crate::lang::AppendMenuW(fc_m, chk(st.flip_date), 92, w!("Show date"));
+                let _ = crate::lang::AppendMenuW(fc_m, MF_SEPARATOR, 0, PCWSTR::null());
+                let _ = crate::lang::AppendMenuW(fc_m, chk(st.flip_style == 0), 93, w!("Style: Classic Dark"));
+                let _ = crate::lang::AppendMenuW(fc_m, chk(st.flip_style == 1), 94, w!("Style: Light Card"));
+                let _ = crate::lang::AppendMenuW(fc_m, chk(st.flip_style == 2), 95, w!("Style: Accent Split"));
+                let _ = crate::lang::AppendMenuW(m, MF_POPUP, fc_m.0 as usize, w!("Configure Flip Clock"));
+            }
+        }
         let _ = crate::lang::AppendMenuW(m, chk(st.border), 50, w!("Show border"));
+        let _ = crate::lang::AppendMenuW(m, chk(st.shadow), 51, w!("Show shadow"));
         let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = crate::lang::AppendMenuW(m, MF_STRING | gr(locked || sc >= 1.8), 1, w!("Bigger\tCtrl+Wheel Up"));
         let _ = crate::lang::AppendMenuW(m, MF_STRING | gr(locked || sc <= 0.7), 2, w!("Smaller\tCtrl+Wheel Down"));
@@ -1201,17 +1284,96 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
             BOARD.borrow_mut().ensure(&id, true).style.corners = co;
             style_changed = true;
         }
-        40..=49 => {
+        40..=48 => {
             if let Some((_, rgb)) = ACCENT_PRESETS.get((cmd - 40) as usize) {
                 BOARD.borrow_mut().ensure(&id, true).style.accent_rgb = *rgb;
                 style_changed = true;
             }
+        }
+        49 => {
+            if let Some(hex) = crate::aether_settings::model::pick_color(h, &format!("{:06X}", st.accent_rgb.unwrap_or(0x3B82F6))) {
+                if let Ok(rgb) = u32::from_str_radix(hex.trim(), 16) {
+                    BOARD.borrow_mut().ensure(&id, true).style.accent_rgb = Some(rgb & 0x00FF_FFFF);
+                    style_changed = true;
+                }
+            }
+        }
+        70 => {
+            BOARD.borrow_mut().ensure(&id, true).style.bg_rgb = None;
+            style_changed = true;
+        }
+        71 => {
+            if let Some(hex) = crate::aether_settings::model::pick_color(h, &format!("{:06X}", st.bg_rgb.unwrap_or(0x181A20))) {
+                if let Ok(rgb) = u32::from_str_radix(hex.trim(), 16) {
+                    BOARD.borrow_mut().ensure(&id, true).style.bg_rgb = Some(rgb & 0x00FF_FFFF);
+                    style_changed = true;
+                }
+            }
+        }
+        72 => {
+            BOARD.borrow_mut().ensure(&id, true).style.text_rgb = None;
+            style_changed = true;
+        }
+        73 => {
+            if let Some(hex) = crate::aether_settings::model::pick_color(h, &format!("{:06X}", st.text_rgb.unwrap_or(0xFFFFFF))) {
+                if let Ok(rgb) = u32::from_str_radix(hex.trim(), 16) {
+                    BOARD.borrow_mut().ensure(&id, true).style.text_rgb = Some(rgb & 0x00FF_FFFF);
+                    style_changed = true;
+                }
+            }
+        }
+        74 => {
+            BOARD.borrow_mut().ensure(&id, true).style.border_rgb = None;
+            style_changed = true;
+        }
+        75 => {
+            if let Some(hex) = crate::aether_settings::model::pick_color(h, &format!("{:06X}", st.border_rgb.unwrap_or(0x3B82F6))) {
+                if let Ok(rgb) = u32::from_str_radix(hex.trim(), 16) {
+                    BOARD.borrow_mut().ensure(&id, true).style.border_rgb = Some(rgb & 0x00FF_FFFF);
+                    style_changed = true;
+                }
+            }
+        }
+        80..=83 => {
+            let fs = [85u8, 100, 115, 125][(cmd - 80) as usize];
+            BOARD.borrow_mut().ensure(&id, true).style.font_scale = fs;
+            style_changed = true;
+        }
+        90 => {
+            let mut b = BOARD.borrow_mut();
+            let p = b.ensure(&id, true);
+            p.style.flip_24h = !p.style.flip_24h;
+            style_changed = true;
+        }
+        91 => {
+            let mut b = BOARD.borrow_mut();
+            let p = b.ensure(&id, true);
+            p.style.flip_seconds = !p.style.flip_seconds;
+            drop(b);
+            second_timer();
+            style_changed = true;
+        }
+        92 => {
+            let mut b = BOARD.borrow_mut();
+            let p = b.ensure(&id, true);
+            p.style.flip_date = !p.style.flip_date;
+            style_changed = true;
+        }
+        93..=95 => {
+            BOARD.borrow_mut().ensure(&id, true).style.flip_style = (cmd - 93) as u8;
+            style_changed = true;
         }
         61..=63 => wg_set_size(&id, (cmd - 60) as u8),
         50 => {
             let mut b = BOARD.borrow_mut();
             let p = b.ensure(&id, true);
             p.style.border = !p.style.border;
+            style_changed = true;
+        }
+        51 => {
+            let mut b = BOARD.borrow_mut();
+            let p = b.ensure(&id, true);
+            p.style.shadow = !p.style.shadow;
             style_changed = true;
         }
         _ => {}

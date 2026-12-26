@@ -198,7 +198,7 @@ pub fn sizes_of(id: &str) -> &'static [u8] {
     match id {
         "cpu" | "memory" | "gpu" => &[1, 2],
         "weather" | "network" | "todo" | "agenda" | "recent" | "notifs" => &[1, 2, 3],
-        "news" | "sports" => &[2, 3],
+        "news" | "sports" | "flipclock" => &[2, 3],
         "stocks" => &[1, 2, 3],
         "photo" | "mini" | "sticky" | "analog" => &[1, 2, 3],
         _ => &[],

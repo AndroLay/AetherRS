@@ -62,6 +62,7 @@ pub enum Cat {
 
 pub const BUILTIN_WIDGETS: &[BuiltinWidgetDef] = &[
     BuiltinWidgetDef { id: "clock", label: "Digital Clock", default_enabled: false, size: WidgetSize::Custom(300, 142), cat: Cat::Clock, glyph: 0xE823, desc: "Time, date and time zone" },
+    BuiltinWidgetDef { id: "flipclock", label: "Flip Clock", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::Clock, glyph: 0xE823, desc: "Split-flap clock with optional seconds" },
     BuiltinWidgetDef { id: "analog", label: "Analog Clock", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::Clock, glyph: 0xE917, desc: "A clock face with a second hand" },
     BuiltinWidgetDef { id: "worldclock", label: "World Clocks", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::Clock, glyph: 0xE909, desc: "Four cities at a glance" },
     BuiltinWidgetDef { id: "timer", label: "Focus Timer", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::Clock, glyph: 0xE916, desc: "Start and pause a focus session" },
@@ -80,7 +81,9 @@ pub const BUILTIN_WIDGETS: &[BuiltinWidgetDef] = &[
     BuiltinWidgetDef { id: "battery", label: "Battery & Power", default_enabled: false, size: WidgetSize::Custom(280, 132), cat: Cat::System, glyph: 0xE83F, desc: "Charge level and power state" },
     BuiltinWidgetDef { id: "batteryring", label: "Battery Ring", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::System, glyph: 0xEBA6, desc: "Charge as a ring" },
     BuiltinWidgetDef { id: "pc", label: "This PC", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::System, glyph: 0xE977, desc: "Time since the last restart" },
+    BuiltinWidgetDef { id: "devinfo", label: "Developer Info", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::System, glyph: 0xE943, desc: "OS build, load and quick tools" },
     BuiltinWidgetDef { id: "todo", label: "To Do", default_enabled: false, size: WidgetSize::Custom(316, 214), cat: Cat::Work, glyph: 0xE73A, desc: "Tick tasks off on the desktop" },
+    BuiltinWidgetDef { id: "search", label: "Quick Search", default_enabled: false, size: WidgetSize::Custom(316, 68), cat: Cat::Work, glyph: 0xE721, desc: "Search apps, files and settings" },
     BuiltinWidgetDef { id: "notes", label: "Quick Notes", default_enabled: false, size: WidgetSize::Custom(300, 186), cat: Cat::Work, glyph: 0xE70B, desc: "The notes from the notch" },
     BuiltinWidgetDef { id: "sticky", label: "Sticky Note", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::Work, glyph: 0xE70F, desc: "One yellow note" },
     BuiltinWidgetDef { id: "shortcuts", label: "Quick Launch", default_enabled: false, size: WidgetSize::Custom(300, 152), cat: Cat::Work, glyph: 0xE71D, desc: "Buttons for AetherRS tools" },
@@ -101,7 +104,7 @@ pub const BUILTIN_WIDGETS: &[BuiltinWidgetDef] = &[
     BuiltinWidgetDef { id: "quote", label: "Daily Thought", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::World, glyph: 0xE8BD, desc: "A short line every day" },
 ];
 
-pub const BUILTIN_IDS: &[&str] = &["clock", "analog", "worldclock", "timer", "calendar", "today", "week", "agenda", "nextup", "year", "system", "cpu", "memory", "gpu", "network", "storage", "battery", "batteryring", "pc", "todo", "notes", "sticky", "shortcuts", "folders", "recent", "bin", "notifs", "media", "mini", "photo", "sound", "toggles", "weather", "news", "stocks", "sports", "moon", "quote"];
+pub const BUILTIN_IDS: &[&str] = &["clock", "flipclock", "analog", "worldclock", "timer", "calendar", "today", "week", "agenda", "nextup", "year", "system", "cpu", "memory", "gpu", "network", "storage", "battery", "batteryring", "pc", "devinfo", "todo", "search", "notes", "sticky", "shortcuts", "folders", "recent", "bin", "notifs", "media", "mini", "photo", "sound", "toggles", "weather", "news", "stocks", "sports", "moon", "quote"];
 
 /// Command ID base for the shared "Desktop widgets" context submenu (used by `desk_icons.rs` and `wg_menu`).
 pub const WG_DESK_CMD_BASE: i32 = 4200;
@@ -434,10 +437,21 @@ fn widget_covered(p: &Pill) -> bool {
     fg.left <= p.x && fg.top <= p.y && fg.right >= p.x + p.w && fg.bottom >= p.y + p.ht
 }
 
+/// True when at least one visible Flip Clock widget explicitly enabled live seconds.
+pub(crate) fn flip_seconds_active() -> bool {
+    if !wg_visible("flipclock") {
+        return false;
+    }
+    let board = BOARD.borrow();
+    board.items.iter().any(|p| p.enabled && wg_kind(&p.id) == "flipclock" && p.style.flip_seconds)
+}
+
 /// Tick once a second only while something on screen moves every second.
 pub(crate) fn second_timer() {
     static ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-    let want = wg_visible("analog") || (super::notch::focus_view().0 == 1 && (wg_visible("timer") || bar_live(Part::Timer)));
+    let want = wg_visible("analog")
+        || flip_seconds_active()
+        || (super::notch::focus_view().0 == 1 && (wg_visible("timer") || bar_live(Part::Timer)));
     if want != ON.replace(want) {
         if want {
             set_timer(T_WGSEC, 1000);
@@ -534,7 +548,7 @@ fn invalidate_widget_by_id(target_id: &str) {
 
 /// Repaint clock/calendar/agenda widgets only if enabled, shown, and uncovered.
 pub fn widgets_on_clock_tick() {
-    for id in ["clock", "agenda", "worldclock", "today", "week", "nextup", "year", "moon", "quote", "pc"] {
+    for id in ["clock", "flipclock", "agenda", "worldclock", "today", "week", "nextup", "year", "moon", "quote", "pc", "devinfo"] {
         invalidate_widget_by_id(id);
     }
     bar_event_tick();
