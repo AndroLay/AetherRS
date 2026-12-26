@@ -735,63 +735,53 @@ fn read_fm_dark(st: &crate::ini::IniStore) -> bool {
     w12_fm_theme_is_dark(theme_arg, apps_light != 0)
 }
 
-/// Dark/light mode for the shell controls, menus, and embedded ExplorerBrowser views via uxtheme.
-/// Ordinals 135 (SetPreferredAppMode), 133 (AllowDarkModeForWindow), and 136 (FlushMenuThemes) are best effort.
+/// Dark/light mode for embedded ExplorerBrowser views via uxtheme.
+/// CRITICAL: Never call `SetWindowTheme(..., "DarkMode_Explorer", None)` on `DirectUIHWND` (`UIItemsView`),
+/// `SHELLDLL_DefView`, or `ExplorerBrowserControl` — doing so strips Windows 11's native `ItemsView` /
+/// `DarkMode_ItemsView` theme class, destroying blue click/arrow selection highlights and turning drag
+/// marquee selection black (V37). Only apply `AllowDarkModeForWindow` to the container hierarchy and
+/// limit `SetWindowTheme("DarkMode_Explorer")` strictly to `ScrollBar` / `SysListView32` children.
 pub(crate) fn apply_view_theme(view_hwnd: HWND, dark: bool) {
     if view_hwnd.0.is_null() {
         return;
     }
     let dll = to_wide_z("uxtheme.dll");
-    let ux = unsafe { LoadLibraryW(pcw(&dll)) }.ok();
+    let ux = unsafe { GetModuleHandleW(pcw(&dll)) }.ok();
     let allow: Option<unsafe extern "system" fn(HWND, BOOL) -> BOOL> = ux.and_then(|m| {
         unsafe { GetProcAddress(m, PCSTR(133usize as *const u8)) }.map(|f| unsafe { std::mem::transmute(f) })
     });
-    let theme_w = to_wide_z(if dark { "DarkMode_Explorer" } else { "Explorer" });
-    let apply_one = |hwnd: HWND| {
-        if hwnd.0.is_null() {
-            return;
-        }
-        if let Some(f) = allow {
-            let _ = unsafe { f(hwnd, BOOL(dark as i32)) };
-        }
-        let _ = unsafe { SetWindowTheme(hwnd, pcw(&theme_w), PCWSTR::null()) };
-        let _ = unsafe {
-            windows::Win32::UI::WindowsAndMessaging::SendMessageW(
-                hwnd,
-                windows::Win32::UI::WindowsAndMessaging::WM_THEMECHANGED,
-                Some(windows::Win32::Foundation::WPARAM(0)),
-                Some(windows::Win32::Foundation::LPARAM(0)),
-            )
-        };
-    };
-    if let Ok(parent) = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(view_hwnd) } {
-        apply_one(parent);
-    }
-    apply_one(view_hwnd);
-    unsafe extern "system" fn enum_children(child: HWND, lp: windows::Win32::Foundation::LPARAM) -> BOOL {
-        let dark = lp.0 != 0;
-        let dll = to_wide_z("uxtheme.dll");
-        if let Ok(m) = LoadLibraryW(pcw(&dll)) {
-            if let Some(f) = GetProcAddress(m, PCSTR(133usize as *const u8)) {
-                let f: unsafe extern "system" fn(HWND, BOOL) -> BOOL = std::mem::transmute(f);
-                let _ = f(child, BOOL(dark as i32));
+    if let Some(f) = allow {
+        if let Ok(parent) = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(view_hwnd) } {
+            if !parent.0.is_null() {
+                let _ = unsafe { f(parent, BOOL(dark as i32)) };
             }
         }
-        let theme_w = to_wide_z(if dark { "DarkMode_Explorer" } else { "Explorer" });
-        let _ = SetWindowTheme(child, pcw(&theme_w), PCWSTR::null());
-        let _ = windows::Win32::UI::WindowsAndMessaging::SendMessageW(
-            child,
-            windows::Win32::UI::WindowsAndMessaging::WM_THEMECHANGED,
-            Some(windows::Win32::Foundation::WPARAM(0)),
-            Some(windows::Win32::Foundation::LPARAM(0)),
-        );
+        let _ = unsafe { f(view_hwnd, BOOL(dark as i32)) };
+    }
+    struct ChildCtx {
+        dark: bool,
+        allow: Option<unsafe extern "system" fn(HWND, BOOL) -> BOOL>,
+    }
+    let ctx = ChildCtx { dark, allow };
+    unsafe extern "system" fn enum_children(child: HWND, lp: windows::Win32::Foundation::LPARAM) -> BOOL {
+        let ctx = &*(lp.0 as *const ChildCtx);
+        if let Some(f) = ctx.allow {
+            let _ = f(child, BOOL(ctx.dark as i32));
+        }
+        let mut cls_buf = [0u16; 64];
+        let n = windows::Win32::UI::WindowsAndMessaging::GetClassNameW(child, &mut cls_buf).max(0) as usize;
+        let cls = crate::wide::from_wide(&cls_buf[..n.min(cls_buf.len())]);
+        if cls.eq_ignore_ascii_case("ScrollBar") || cls.eq_ignore_ascii_case("SysListView32") {
+            let theme_w = to_wide_z(if ctx.dark { "DarkMode_Explorer" } else { "Explorer" });
+            let _ = SetWindowTheme(child, pcw(&theme_w), PCWSTR::null());
+        }
         BOOL(1)
     }
     let _ = unsafe {
         windows::Win32::UI::WindowsAndMessaging::EnumChildWindows(
             Some(view_hwnd),
             Some(enum_children),
-            windows::Win32::Foundation::LPARAM(dark as isize),
+            windows::Win32::Foundation::LPARAM(&ctx as *const ChildCtx as isize),
         )
     };
 }

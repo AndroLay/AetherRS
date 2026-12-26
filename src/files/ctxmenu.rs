@@ -49,15 +49,18 @@ const SUBCLASS_ID: usize = 0x5731_434D; // "W1CM"
 const SUBCLASS_ITEMS_ID: usize = 0x5731_4954; // "W1IT"
 const SUBCLASS_HOST_ID: usize = 0x5731_4842; // "W1HB"
 
-/// Paint exposed background areas of ExplorerBrowserControl / SHELLDLL_DefView / DirectUIHWND
-/// with the active theme surface color so horizontal resize never exposes a solid white strip (V7).
+/// Paint exposed outer container areas of ExplorerBrowserControl / SHELLDLL_DefView (never DirectUIHWND)
+/// with the exact ItemsView surface color so horizontal resize never exposes a solid white strip (V7)
+/// while leaving DirectUIHWND's native selection highlights and blue marquee box untouched (V37).
 unsafe fn paint_view_surface_bkgnd(wp: WPARAM) {
     let hdc = windows::Win32::Graphics::Gdi::HDC(wp.0 as *mut c_void);
     if !hdc.0.is_null() {
         let mut rc = RECT::default();
         if windows::Win32::Graphics::Gdi::GetClipBox(hdc, &mut rc).0 > 0 {
             let dark = crate::files::chrome::DARK.load(std::sync::atomic::Ordering::Relaxed);
-            crate::files::chrome::fill(hdc, &rc, crate::files::chrome::pal(dark).raised);
+            // Match Windows 11 ItemsView canvas (#191919 dark / #FFFFFF light).
+            let bg = if dark { 0x191919 } else { 0xFFFFFF };
+            crate::files::chrome::fill(hdc, &rc, bg);
         }
     }
 }
@@ -280,10 +283,6 @@ unsafe extern "system" fn items_subclass(
     match msg {
         WM_NCDESTROY => {
             let _ = RemoveWindowSubclass(h, Some(items_subclass), uid);
-        }
-        windows::Win32::UI::WindowsAndMessaging::WM_ERASEBKGND => {
-            paint_view_surface_bkgnd(wp);
-            return LRESULT(1);
         }
         WM_LBUTTONDBLCLK => {
             let alt = GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0 as i32) < 0;

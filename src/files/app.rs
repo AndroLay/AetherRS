@@ -486,7 +486,13 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
             }
             // thumbs.rs (custom thumbnails) is disabled: it needs FVO_VISTALAYOUT, which was removed.
             crate::files::ctxmenu::attach(sv, h);
-            if let Some(th) = crate::files::extras::term_wants_focus(h) {
+            let is_active_tab = fm_with_win(h, |w| {
+                tab_pos(w, self.id).is_some_and(|pos| pos as i32 == w.tabs.active)
+            })
+            .unwrap_or(true);
+            if !is_active_tab {
+                let _ = unsafe { sv.UIActivate(SVUIA_ACTIVATE_NOFOCUS.0 as u32) };
+            } else if let Some(th) = crate::files::extras::term_wants_focus(h) {
                 let _ = unsafe { sv.UIActivate(SVUIA_ACTIVATE_NOFOCUS.0 as u32) };
                 if unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() } != th {
                     let _ = unsafe { SetFocus(Some(th)) };

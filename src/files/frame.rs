@@ -682,9 +682,10 @@ fn fm_handle_xbutton(msg: &MSG) -> bool {
 fn fm_handle_item_dblclk(msg: &MSG) -> bool {
     use std::cell::Cell;
     use windows::Win32::System::SystemInformation::GetTickCount64;
-    use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, GetDoubleClickTime};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, SM_CXDOUBLECLK, SM_CYDOUBLECLK, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        GetSystemMetrics, SM_CXDOUBLECLK, SM_CXDRAG, SM_CYDOUBLECLK, SM_CYDRAG, WM_LBUTTONDBLCLK,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     };
 
     thread_local! {
@@ -693,6 +694,18 @@ fn fm_handle_item_dblclk(msg: &MSG) -> bool {
     }
 
     let m = msg.message;
+    if m == WM_MOUSEMOVE {
+        // Cancel any pending double-click candidate as soon as the user starts a drag/marquee selection.
+        let (prev_h, prev_x, prev_y, _) = LAST_CLICK.get();
+        if prev_h != 0 {
+            let drag_x = unsafe { GetSystemMetrics(SM_CXDRAG) }.max(4);
+            let drag_y = unsafe { GetSystemMetrics(SM_CYDRAG) }.max(4);
+            if (msg.pt.x - prev_x).abs() > drag_x || (msg.pt.y - prev_y).abs() > drag_y {
+                LAST_CLICK.set((0, 0, 0, 0));
+            }
+        }
+        return false;
+    }
     if !matches!(m, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP) {
         return false;
     }
@@ -705,6 +718,12 @@ fn fm_handle_item_dblclk(msg: &MSG) -> bool {
             SWALLOW_UP.set((0, 0));
             return true;
         }
+        return false;
+    }
+
+    // Never intercept while a window holds mouse capture (active drag/marquee/scrollbar).
+    if !unsafe { GetCapture() }.0.is_null() {
+        LAST_CLICK.set((0, 0, 0, 0));
         return false;
     }
 
