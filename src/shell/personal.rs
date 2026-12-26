@@ -222,24 +222,52 @@ pub fn key_pressed(id: i32) -> bool {
     true
 }
 
-// ---------------------------------------------------------------- screen corners
+// ---------------------------------------------------------------- screen corners & edges (V22)
 
-const CORNERS: [&str; 4] = ["tl", "tr", "bl", "br"];
-/// The mouse has to rest this long, so passing by does nothing.
-const REST_MS: u32 = 200;
-static CORNER_WND: SyncCell<Cell<[HWND; 4]>> = SyncCell::new(Cell::new([HWND(std::ptr::null_mut()); 4]));
-static CORNER_ACT: SyncCell<RefCell<[String; 4]>> = SyncCell::new(RefCell::new([const { String::new() }; 4]));
+/// 9 trigger slots: 4 corners + 4 edges (top edge splits left/right around the center Notch zone).
+const CORNER_KEYS: [&str; 9] = ["tl", "tr", "bl", "br", "top", "top", "bottom", "left", "right"];
+static CORNER_DELAY_MS: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(200));
+static CORNER_ALLOW_FS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static CORNER_WND: SyncCell<Cell<[HWND; 9]>> = SyncCell::new(Cell::new([HWND(std::ptr::null_mut()); 9]));
+static CORNER_ACT: SyncCell<RefCell<[String; 9]>> = SyncCell::new(RefCell::new([const { String::new() }; 9]));
 /// Done its thing; waits until the mouse has left.
 static CORNER_USED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static CORNER_HIDDEN: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+
+/// Compute non-overlapping `[x, y, w, h]` rectangles for the 4 corners and 4 screen edges
+/// (excluding the top-center Notch zone when `notch_on` is true).
+pub fn edge_zones(mon: [i32; 4], px: i32, notch_on: bool) -> [[i32; 4]; 9] {
+    let [l, t, r, b] = mon;
+    let mw = (r - l).max(64);
+    let mh = (b - t).max(64);
+    let thick = px.clamp(1, 6);
+    let cs = (thick * 2).clamp(2, 12);
+    let inset = cs.max(24).min(mw / 4).min(mh / 4);
+    let cx = l + mw / 2;
+    let notch_half = if notch_on { 200.min((mw / 2 - inset - 8).max(0)) } else { 0 };
+    let top_l_w = (cx - notch_half - (l + inset)).max(0);
+    let top_r_x = cx + notch_half;
+    let top_r_w = ((r - inset) - top_r_x).max(0);
+    [
+        [l, t, cs, cs],                                       // 0: tl
+        [r - cs, t, cs, cs],                                  // 1: tr
+        [l, b - cs, cs, cs],                                  // 2: bl
+        [r - cs, b - cs, cs, cs],                             // 3: br
+        [l + inset, t, top_l_w, thick],                       // 4: top (left of Notch)
+        [top_r_x, t, top_r_w, thick],                         // 5: top (right of Notch)
+        [l + inset, b - thick, (mw - inset * 2).max(0), thick], // 6: bottom
+        [l, t + inset, thick, (mh - inset * 2).max(0)],       // 7: left
+        [r - thick, t + inset, thick, (mh - inset * 2).max(0)], // 8: right
+    ]
+}
 
 unsafe extern "system" fn corner_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_LBUTTON};
     match m {
         WM_MOUSEMOVE => {
-            // Something is being dragged into the corner: not a wish for the action.
+            // Something is being dragged into the corner/edge: not a wish for the action.
             if !CORNER_USED.get() && GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0 {
-                SetTimer(Some(h), 1, REST_MS, None);
+                SetTimer(Some(h), 1, CORNER_DELAY_MS.get().clamp(50, 1000), None);
             }
             let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
             let _ = TrackMouseEvent(&mut t);
@@ -251,7 +279,8 @@ unsafe extern "system" fn corner_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -
         WM_TIMER => {
             let _ = KillTimer(Some(h), 1);
             let i = CORNER_WND.get().iter().position(|w| *w == h);
-            if let Some(i) = i.filter(|_| !CORNER_USED.get() && !FULLSCREEN.get()) {
+            let allowed = !FULLSCREEN.get() || CORNER_ALLOW_FS.get();
+            if let Some(i) = i.filter(|_| !CORNER_USED.get() && allowed) {
                 CORNER_USED.set(true);
                 let a = CORNER_ACT.borrow()[i].clone();
                 run(&a);
@@ -263,43 +292,51 @@ unsafe extern "system" fn corner_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -
 }
 
 fn corners_start() {
-    let acts: [String; 4] = std::array::from_fn(|i| {
-        let a = ini_string("corners", CORNERS[i], "", 40).trim().to_string();
+    CORNER_DELAY_MS.set(ini_int("corners", "delay", 200).clamp(50, 1000) as u32);
+    let px = ini_int("corners", "px", 2).clamp(1, 6);
+    CORNER_ALLOW_FS.set(ini_int("corners", "fullscreen", 0) == 1);
+    let acts: [String; 9] = std::array::from_fn(|i| {
+        let a = ini_string("corners", CORNER_KEYS[i], "", 40).trim().to_string();
         if ACTIONS.iter().any(|x| x.0 == a) { a } else { String::new() }
     });
     let mut wnd = CORNER_WND.get();
     let r = super::monitors::target_monitor().monitor;
-    const PX: i32 = 2;
-    for i in 0..4 {
-        if acts[i].is_empty() {
+    let zones = edge_zones([r.left, r.top, r.right, r.bottom], px, NOTCH_ON.get());
+    let hide = CORNER_HIDDEN.get() && !CORNER_ALLOW_FS.get();
+    for i in 0..9 {
+        let [x, y, w, h] = zones[i];
+        if acts[i].is_empty() || w <= 0 || h <= 0 {
             if !wnd[i].0.is_null() {
                 // SAFETY: our own window.
                 let _ = unsafe { DestroyWindow(std::mem::take(&mut wnd[i])) };
             }
             continue;
         }
-        let x = if i % 2 == 0 { r.left } else { r.right - PX };
-        let y = if i < 2 { r.top } else { r.bottom - PX };
         // SAFETY: plain window calls with valid parameters on the UI thread.
         unsafe {
             if wnd[i].0.is_null() {
                 reg_class(w!("AetherRSCorner"), Some(corner_proc), WNDCLASS_STYLES(0), true);
                 let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
-                wnd[i] = CreateWindowExW(ex, w!("AetherRSCorner"), PCWSTR::null(), WS_POPUP, x, y, PX, PX, None, None, Some(HI.get()), None).unwrap_or_default();
+                wnd[i] = CreateWindowExW(ex, w!("AetherRSCorner"), PCWSTR::null(), WS_POPUP, x, y, w, h, None, None, Some(HI.get()), None).unwrap_or_default();
                 // Alpha 1: not visible, but the mouse still finds it.
                 let _ = SetLayeredWindowAttributes(wnd[i], COLORREF(0), 1, LWA_ALPHA);
             }
-            let _ = SetWindowPos(wnd[i], Some(HWND_TOPMOST), x, y, PX, PX, SWP_NOACTIVATE | if CORNER_HIDDEN.get() { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW });
+            let _ = SetWindowPos(wnd[i], Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | if hide { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW });
         }
     }
     CORNER_WND.set(wnd);
     *CORNER_ACT.borrow_mut() = acts;
 }
 
-/// The corners go before the line that brings back a hidden taskbar.
+/// The corners and edges go before the line that brings back a hidden taskbar.
 pub fn corners_up() {
-    for h in CORNER_WND.get() {
-        if !h.0.is_null() && !CORNER_HIDDEN.get() {
+    if CORNER_HIDDEN.get() && !CORNER_ALLOW_FS.get() {
+        return;
+    }
+    // Edges first, then corners on top so corners always win near intersections.
+    for &i in &[4usize, 5, 6, 7, 8, 0, 1, 2, 3] {
+        let h = CORNER_WND.get()[i];
+        if !h.0.is_null() {
             // SAFETY: our own window.
             let _ = unsafe { SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) };
         }
@@ -311,10 +348,11 @@ pub fn on_fullscreen(full: bool) {
     if CORNER_HIDDEN.replace(full) == full {
         return;
     }
+    let hide = full && !CORNER_ALLOW_FS.get();
     for h in CORNER_WND.get() {
         if !h.0.is_null() {
             // SAFETY: our own window.
-            let _ = unsafe { ShowWindow(h, if full { SW_HIDE } else { SW_SHOWNOACTIVATE }) };
+            let _ = unsafe { ShowWindow(h, if hide { SW_HIDE } else { SW_SHOWNOACTIVATE }) };
         }
     }
     if full {
@@ -652,10 +690,29 @@ pub fn reload() {
 
 pub fn stop() {
     keys_stop();
-    for h in CORNER_WND.replace([HWND(std::ptr::null_mut()); 4]).into_iter().chain([DIM_WND.replace(HWND(std::ptr::null_mut()))]) {
+    for h in CORNER_WND.replace([HWND(std::ptr::null_mut()); 9]).into_iter().chain([DIM_WND.replace(HWND(std::ptr::null_mut()))]) {
         if !h.0.is_null() {
             // SAFETY: our own window.
             let _ = unsafe { DestroyWindow(h) };
         }
+    }
+}
+
+#[cfg(test)]
+mod v22_tests {
+    use super::*;
+
+    #[test]
+    fn edge_zones_exclude_notch_and_never_overlap_corners() {
+        let z = edge_zones([0, 0, 1920, 1080], 2, true);
+        // Top-left corner [0,0,4,4], top-left edge starts at x>=24 and ends before center-200 = 760
+        assert_eq!(z[0], [0, 0, 4, 4]);
+        assert!(z[4][0] >= 24);
+        assert!(z[4][0] + z[4][2] <= 1920 / 2 - 200);
+        // Top-right edge starts at center+200 = 1160 and stops before 1920-24
+        assert!(z[5][0] >= 1920 / 2 + 200);
+        assert!(z[5][0] + z[5][2] <= 1920 - 24);
+        // Center top (960, 0) is completely free for the Notch
+        assert!(z[4][0] + z[4][2] < 960 && z[5][0] > 960);
     }
 }

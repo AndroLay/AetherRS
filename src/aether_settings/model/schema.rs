@@ -2111,9 +2111,36 @@ pub fn window_items() -> Vec<Item> {
         };
         v.push(act(Act::RuleRemove(i), keep(r.exe.trim_end_matches(".exe")), what).i('\u{E73F}').g("Apps with their own place"));
     }
-    for (key, title) in [("tl", "Top left"), ("tr", "Top right"), ("bl", "Bottom left"), ("br", "Bottom right")] {
-        v.push(item("corners", key, title, "Rest the mouse in this corner", Kind::Choice { def: "", opts: CORNER_OPTS }).i('\u{E8B0}').g("Screen corners"));
+    for (key, title, desc) in [
+        ("tl", "Top left", "Rest the mouse in the top-left corner"),
+        ("tr", "Top right", "Rest the mouse in the top-right corner"),
+        ("bl", "Bottom left", "Rest the mouse in the bottom-left corner"),
+        ("br", "Bottom right", "Rest the mouse in the bottom-right corner"),
+        ("top", "Top edge", "Left and right of the Notch; top-center stays reserved for the Notch"),
+        ("bottom", "Bottom edge", "Rest the mouse along the bottom edge away from corners"),
+        ("left", "Left edge", "Rest the mouse along the left screen edge"),
+        ("right", "Right edge", "Rest the mouse along the right screen edge"),
+    ] {
+        v.push(item("corners", key, title, desc, Kind::Choice { def: "", opts: CORNER_OPTS }).i('\u{E8B0}').g("Screen corners & edges"));
     }
+    v.push(
+        item("corners", "delay", "Activation delay", "How long the pointer must rest before triggering", Kind::Slider { def: 200, min: 50, max: 800, unit: " ms" })
+            .i('\u{E916}')
+            .g("Screen corners & edges"),
+    );
+    v.push(
+        item("corners", "px", "Edge sensitivity", "Thickness of corner and edge trigger strips", Kind::Choice {
+            def: "2",
+            opts: &[("1", "1 px (Tight)"), ("2", "2 px (Normal)"), ("4", "4 px (Easy)"), ("6", "6 px (Wide)")],
+        })
+        .i('\u{E7C2}')
+        .g("Screen corners & edges"),
+    );
+    v.push(
+        item("corners", "fullscreen", "Allow during full-screen apps", "Off: games and full-screen videos suppress hot corners and edges", Kind::Toggle { def: false })
+            .i('\u{E740}')
+            .g("Screen corners & edges"),
+    );
     for (id, title) in ACTIONS {
         v.push(item("keys", id, title, "", Kind::Keys).i('\u{E765}').g("Your own shortcuts"));
     }
