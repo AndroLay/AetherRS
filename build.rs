@@ -82,10 +82,45 @@ fn main() {
     println!("cargo:rustc-link-arg-tests={}", obj.display());
 
     let pkg_maj = env::var("CARGO_PKG_VERSION_MAJOR").unwrap_or_else(|_| "0".into());
-    let pkg_min = env::var("CARGO_PKG_VERSION_MINOR").unwrap_or_else(|_| "2".into());
+    let pkg_min = env::var("CARGO_PKG_VERSION_MINOR").unwrap_or_else(|_| "7".into());
     let pkg_pat = env::var("CARGO_PKG_VERSION_PATCH").unwrap_or_else(|_| "0".into());
-    let ver_comma = format!("{pkg_maj},{pkg_min},{pkg_pat},0");
-    let ver_dot = format!("{pkg_maj}.{pkg_min}.{pkg_pat}.0");
+
+    // Single-source build metadata: build number, short commit SHA, UTC date, and release channel.
+    let build_num: u32 = Command::new("git")
+        .args(["rev-list", "--count", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u32>().ok())
+        .unwrap_or(0);
+    let git_sha = Command::new("git")
+        .args(["rev-parse", "--short", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "dev".into());
+    let build_date = Command::new("git")
+        .args(["log", "-1", "--format=%cs"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| s.len() == 10)
+        .unwrap_or_else(|| "2026-12-26".into());
+    let channel = env::var("AETHER_CHANNEL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "preview".into());
+    println!("cargo:rustc-env=AETHER_BUILD_NUM={build_num}");
+    println!("cargo:rustc-env=AETHER_GIT_SHA={git_sha}");
+    println!("cargo:rustc-env=AETHER_BUILD_DATE={build_date}");
+    println!("cargo:rustc-env=AETHER_CHANNEL={channel}");
+    println!("cargo:rerun-if-env-changed=AETHER_CHANNEL");
+    let build_u16 = build_num.min(u16::MAX as u32);
+    let ver_comma = format!("{pkg_maj},{pkg_min},{pkg_pat},{build_u16}");
+    let ver_dot = format!("{pkg_maj}.{pkg_min}.{pkg_pat}.{build_u16}");
 
     // Helper: stamp dynamic CARGO_PKG_VERSION into an assets/*.rc file and compile via windres.
     let assets_dir = manifest_dir.join("assets");
