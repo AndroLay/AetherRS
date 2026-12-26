@@ -925,8 +925,14 @@ pub fn fm_main() -> i32 {
     // files like .csv, .jpg, .png never loop into Windows's broken OpenWith.exe without Explorer):
     // `aetherfiles.exe --open "<path>"`.
     if first_arg.as_deref() == Some("--open") {
-        let target = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
-        let p = std::path::PathBuf::from(target.trim().trim_matches('"'));
+        let rest: Vec<String> = args.filter_map(|a| a.into_string().ok()).collect();
+        let mut p = crate::files::openwith::normalize_openwith_target(rest.first().map_or("", String::as_str));
+        if !p.is_file() && rest.len() > 1 {
+            let joined = crate::files::openwith::normalize_openwith_target(&rest.join(" "));
+            if joined.is_file() {
+                p = joined;
+            }
+        }
         if p.is_file() {
             let _ = unsafe { OleInitialize(None) };
             let handled = crate::files::openwith::activate_file(HWND::default(), &p);
@@ -950,16 +956,22 @@ pub fn fm_main() -> i32 {
         return 0;
     }
     // Standalone centered "Open with" dialog mode:
-    // - `--openwith [path|protocol]`: used by `Unknown\shell\openas\command` and OS fallbacks;
-    //   honors the user's saved AetherRS "Always" default first (even when Windows 11 UCPD blocks
-    //   UserChoice), showing the picker only if no saved user default exists or it fails to launch.
+    // - `--openwith [path|protocol]`: used by `Undecided\shell\open`, `Unknown\shell\*`, `AllProtocols`,
+    //   and OS fallbacks; honors the user's saved AetherRS "Always" default first (even when Windows 11 UCPD
+    //   blocks UserChoice), showing the picker only if no saved user default exists or it fails to launch.
     // - `--openwith-pick [path]`: explicit "Open with..." menu click; ALWAYS shows the picker.
     // - `--openwith-empty [path|protocol]`: file-less Open With fallback.
     if matches!(first_arg.as_deref(), Some("--openwith" | "--openwith-pick" | "--openwith-empty")) {
         let force_pick = first_arg.as_deref() == Some("--openwith-pick");
         let mut force_empty = first_arg.as_deref() == Some("--openwith-empty");
-        let target = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
-        let p = std::path::PathBuf::from(target.trim().trim_matches('"'));
+        let rest: Vec<String> = args.filter_map(|a| a.into_string().ok()).collect();
+        let mut p = crate::files::openwith::normalize_openwith_target(rest.first().map_or("", String::as_str));
+        if !p.is_file() && rest.len() > 1 {
+            let joined = crate::files::openwith::normalize_openwith_target(&rest.join(" "));
+            if joined.is_file() {
+                p = joined;
+            }
+        }
         let is_real_file = p.is_file();
         if !is_real_file {
             force_empty = true;

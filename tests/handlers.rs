@@ -82,3 +82,86 @@ fn no_app_takes_what_windows_runs() {
         }
     }
 }
+
+#[test]
+fn undecided_unknown_and_exec_unknown_roundtrip_clean() {
+    let t = Test::new("v35-exec-unknown");
+    assert!(t.0.take_exec_unknown(EXE));
+    for verb in [
+        r"Undecided\shell\open\command",
+        r"Unknown\shell\openas\command",
+        r"Unknown\shell\Open\command",
+        r"Unknown\shell\OpenWithSetDefaultOn\command",
+        r"Unknown\shell\InvokeDefaultVerbInOtherProcess\command",
+        r"AllProtocols\shell\openas\command",
+    ] {
+        assert_eq!(
+            t.get(verb, "").as_deref(),
+            Some(r#""C:\Some folder\AetherRS\aetherfiles.exe" --openwith "%1""#),
+            "verb {verb}"
+        );
+        assert_eq!(t.get(verb, "DelegateExecute").as_deref(), Some(""), "DelegateExecute {verb}");
+    }
+    for clsid in [
+        r"CLSID\{e44e9428-bdbc-4987-a099-40dc8fd255e7}",
+        r"WOW6432Node\CLSID\{e44e9428-bdbc-4987-a099-40dc8fd255e7}",
+    ] {
+        assert_eq!(
+            t.get(&format!(r"{clsid}\LocalServer32"), "").as_deref(),
+            Some(r#""C:\Some folder\AetherRS\aetherfiles.exe" --openwith-server"#)
+        );
+        assert_eq!(t.get(clsid, "AppId").as_deref(), Some(""));
+    }
+    assert!(!t.0.take_exec_unknown(EXE), "idempotent second registration");
+    // Apps-only transition keeps Unknown\shell\openas while removing Undecided/CLSID.
+    assert!(t.0.give_back_exec_unknown_opts(true));
+    assert!(t.get(r"Unknown\shell\openas\command", "").is_some());
+    assert_eq!(t.get(r"Undecided\shell\open\command", ""), None);
+    assert_eq!(t.get(r"CLSID\{e44e9428-bdbc-4987-a099-40dc8fd255e7}\LocalServer32", ""), None);
+    // Full give_back removes everything cleanly without leaving empty keys.
+    assert!(t.0.give_back());
+    assert!(reg::subkeys(&t.0.root).is_empty(), "no empty keys remain after give_back");
+}
+
+#[test]
+fn normalize_openwith_target_handles_file_uris_and_line_suffixes() {
+    use aether_rs::files::openwith::normalize_openwith_target;
+    let dir = std::env::temp_dir().join(format!("aetherrs-v35-norm-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let md = dir.join("my note.md");
+    std::fs::write(&md, "# hi\n").unwrap();
+    let uri = format!(
+        "file:///{}#L10-L25",
+        md.to_string_lossy().replace('\\', "/").replace(' ', "%20")
+    );
+    assert_eq!(normalize_openwith_target(&uri), md);
+    let with_line = format!("{}:42:7", md.display());
+    assert_eq!(normalize_openwith_target(&with_line), md);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn backup_for_replace_falls_back_when_prev_is_locked() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = std::env::temp_dir().join(format!("aetherrs-v36-prev-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dst = dir.join("aether.exe");
+    let prev = dir.join("aether.exe.prev");
+    std::fs::write(&dst, b"old-running").unwrap();
+    std::fs::write(&prev, b"stale-locked-prev").unwrap();
+    // Hold an exclusive lock (share_mode = 0) on `aether.exe.prev` like a running `aether.exe mcp`.
+    let locked = std::fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&prev).unwrap();
+    let bak = aether_rs::installer::backup_for_replace(&dir, &dst, "aether.exe")
+        .expect("should fall back to unique .prev.<pid>.<n>");
+    assert_ne!(bak, prev);
+    assert!(bak.is_file());
+    assert!(!dst.exists(), "original destination must now be free to write");
+    std::fs::write(&dst, b"new-version").unwrap();
+    drop(locked);
+    aether_rs::installer::sweep_stale_prevs(&dir);
+    assert!(!prev.exists(), "stale .prev swept once unlocked");
+    assert!(!bak.exists(), "fallback .prev.<pid>.<n> swept once unlocked");
+    assert_eq!(std::fs::read(&dst).unwrap(), b"new-version");
+    let _ = std::fs::remove_dir_all(&dir);
+}

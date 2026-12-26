@@ -86,6 +86,98 @@ fn take_cotask_pwstr(p: PWSTR) -> String {
     s
 }
 
+/// Percent-decode a UTF-8 URI path component (e.g. `file:///D:/My%20Docs/a.md` -> `D:\My Docs\a.md`).
+fn percent_decode_utf8(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let h1 = (bytes[i + 1] as char).to_digit(16);
+            let h2 = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(a), Some(b)) = (h1, h2) {
+                out.push(((a << 4) | b) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Normalize a file target passed by Windows `ShellExecuteExW`, terminals, AI IDEs, or browsers:
+/// - trims surrounding whitespace and quotes;
+/// - converts `file:///D:/dir/note%201.md#L10-L20` (and `file://localhost/...` / `file://server/share/...`)
+///   into a real Windows filesystem path;
+/// - strips trailing `#fragment`, `?query`, or `:line[:col]` ONLY when the raw path does not exist on disk
+///   and the stripped candidate is an existing file or directory.
+pub fn normalize_openwith_target(raw: &str) -> PathBuf {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return PathBuf::new();
+    }
+    let low = trimmed.to_ascii_lowercase();
+    let mut cand = if low.starts_with("file://") {
+        let rest = &trimmed[7..];
+        let body = if let Some(after_local) = rest
+            .strip_prefix("localhost/")
+            .or_else(|| rest.strip_prefix("LOCALHOST/"))
+            .or_else(|| rest.strip_prefix("localhost\\"))
+            .or_else(|| rest.strip_prefix("LOCALHOST\\"))
+        {
+            after_local.trim_start_matches(['/', '\\']).to_string()
+        } else if let Some(after_slash) = rest.strip_prefix('/').or_else(|| rest.strip_prefix('\\')) {
+            after_slash.trim_start_matches(['/', '\\']).to_string()
+        } else {
+            // UNC `file://server/share/file.md` -> `\\server\share\file.md`
+            format!(r"\\{}", rest.trim_start_matches(['/', '\\']))
+        };
+        let decoded = percent_decode_utf8(&body).replace('/', "\\");
+        // Strip leading `\` before a drive letter (`\D:\...` -> `D:\...`).
+        let dbytes = decoded.as_bytes();
+        if dbytes.len() >= 3 && dbytes[0] == b'\\' && dbytes[1].is_ascii_alphabetic() && dbytes[2] == b':' {
+            decoded[1..].to_string()
+        } else {
+            decoded
+        }
+    } else {
+        trimmed.to_string()
+    };
+
+    let p = PathBuf::from(&cand);
+    if p.exists() {
+        return p;
+    }
+    // Strip URL fragment (`#L10-L20`) or query (`?foo=bar`) when the base path exists on disk.
+    for sep in ['#', '?'] {
+        if let Some((before, _)) = cand.split_once(sep) {
+            let bp = PathBuf::from(before);
+            if bp.exists() {
+                return bp;
+            }
+            if low.starts_with("file://") {
+                cand = before.to_string();
+            }
+        }
+    }
+    // Strip terminal `:line` or `:line:col` suffix (e.g. `D:\path\notes.md:42:5`) if base file exists.
+    let mut probe = cand.as_str();
+    for _ in 0..2 {
+        let Some((left, right)) = probe.rsplit_once(':') else { break };
+        if left.len() <= 2 || right.is_empty() || !right.bytes().all(|b| b.is_ascii_digit()) {
+            break;
+        }
+        let lp = PathBuf::from(left);
+        if lp.exists() {
+            return lp;
+        }
+        probe = left;
+    }
+    PathBuf::from(cand)
+}
+
 /// Returns `true` if `file_path` should be opened by an AetherRS replacement app on default `open`,
 /// respecting any 3rd-party default app the user explicitly configured (e.g. mpv, VLC, Photoshop).
 pub fn should_aether_handle_open(file_path: &Path) -> bool {
@@ -3575,9 +3667,9 @@ impl windows::Win32::UI::Shell::IObjectWithSelection_Impl for ExecUnknownCmd_Imp
                 .or_else(|_| unsafe { item.GetDisplayName(windows::Win32::UI::Shell::SIGDN_DESKTOPABSOLUTEPARSING) });
             if let Ok(pw) = p {
                 let s = take_cotask_pwstr(pw);
-                let trimmed = s.trim().trim_matches('"');
-                if !trimmed.is_empty() {
-                    collected.push(PathBuf::from(trimmed));
+                let norm = normalize_openwith_target(&s);
+                if !norm.as_os_str().is_empty() {
+                    collected.push(norm);
                 }
             }
         }
@@ -3622,11 +3714,11 @@ impl windows::Win32::UI::Shell::IExecuteCommand_Impl for ExecUnknownCmd_Impl {
     fn SetParameters(&self, pszparameters: &PCWSTR) -> windows::core::Result<()> {
         if !pszparameters.is_null() {
             if let Ok(s) = unsafe { pszparameters.to_string() } {
-                let cleaned = s.trim().trim_matches('"');
-                if !cleaned.is_empty() && Path::new(cleaned).is_file() {
+                let norm = normalize_openwith_target(&s);
+                if norm.is_file() {
                     if let Ok(mut g) = self.paths.lock() {
                         if g.is_empty() {
-                            g.push(PathBuf::from(cleaned));
+                            g.push(norm);
                         }
                     }
                 }
