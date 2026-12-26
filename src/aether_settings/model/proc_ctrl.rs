@@ -640,7 +640,8 @@ pub fn run_action(a: Act) -> String {
         | Act::ProxySetManual
         | Act::ProxySetBypass
         | Act::AboutRenamePc
-        | Act::AboutCopy => String::new(),
+        | Act::AboutCopy
+        | Act::KeysReset => String::new(),
         Act::AboutField(_) => {
             super::about_info::refresh_async(true);
             super::net_info::refresh_async(true);

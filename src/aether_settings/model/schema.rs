@@ -449,6 +449,8 @@ pub enum Act {
     AboutField(u8),
     AboutRenamePc,
     AboutCopy,
+    /// Reset all custom keyboard shortcuts (`[keys]`) to default.
+    KeysReset,
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -2141,6 +2143,31 @@ pub fn window_items() -> Vec<Item> {
             .i('\u{E740}')
             .g("Screen corners & edges"),
     );
+    v.push(
+        act(Act::KeysReset, "Reset all custom shortcuts", "Clears all custom key bindings while preserving built-in Windows and AetherRS shortcuts")
+            .i('\u{E777}')
+            .g("Your own shortcuts"),
+    );
+    let shell_mode = super::Store::new().get("shell", "shell_mode").unwrap_or_else(|| "only".into());
+    let mode_tag = if shell_mode.eq_ignore_ascii_case("only") {
+        "Shell mode active"
+    } else if shell_mode.eq_ignore_ascii_case("appsonly") {
+        "Apps-only mode (Windows desktop handles Win keys)"
+    } else {
+        "Alongside mode (Windows Explorer handles some Win keys)"
+    };
+    v.push(
+        act(Act::Tell, "Shortcut status (live)", keep(&format!("{mode_tag}. Custom shortcuts below are validated live against Windows and running apps.")))
+            .i('\u{E946}')
+            .g("Built-in AetherRS & Windows shortcuts"),
+    );
+    for (keys, title, desc, _) in crate::shell::personal::BUILTIN_SHORTCUTS {
+        v.push(
+            act(Act::Tell, keep(&format!("{keys}  \u{2014}  {title}")), *desc)
+                .i('\u{E765}')
+                .g("Built-in AetherRS & Windows shortcuts"),
+        );
+    }
     for (id, title) in ACTIONS {
         v.push(item("keys", id, title, "", Kind::Keys).i('\u{E765}').g("Your own shortcuts"));
     }
