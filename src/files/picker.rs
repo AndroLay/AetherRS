@@ -333,42 +333,69 @@ pub(crate) fn begin(arg: &str) -> Option<String> {
     Some(start_folder(h))
 }
 
-/// Extensions in a filter such as `Pictures (*.png;*.jpg)`; empty = no restriction (or Windows hides them).
+/// Extensions in a filter such as `Pictures (*.png;*.jpg)` or `Archives (*.tar.gz;*.zip)`.
+/// Empty = no restriction (e.g. `All Files (*.*)` or `*`, or when Windows hides extensions).
 pub fn filter_exts(s: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for part in s.split(['(', ')', ';', ',', ' ']) {
-        let Some(e) = part.trim().strip_prefix("*.") else { continue };
-        if e.is_empty() || e.contains('*') {
+    for part in s.split(['(', ')', ';', ',', ' ', '|']) {
+        let tok = part.trim();
+        if tok == "*" || tok == "*.*" {
             return Vec::new();
         }
-        out.push(e.to_ascii_lowercase());
+        let Some(e) = tok.strip_prefix("*.") else { continue };
+        if e.is_empty() || e.contains('*') || e.contains('?') {
+            return Vec::new();
+        }
+        let low = e.to_ascii_lowercase();
+        if !out.contains(&low) {
+            out.push(low);
+        }
     }
     out
 }
 
 /// What a type stands for when Windows leaves out the endings, which it does while "File name extensions" are
-/// hidden: "Image files", "JPG File", "Microsoft Word Document". Empty when it can't be told, or for all files.
+/// hidden: "Image files", "JPG File", "Microsoft Word Document", "Archives", "Executable files".
+/// Empty when it can't be told, or for All Files.
 pub fn type_exts(s: &str) -> Vec<String> {
     let known = filter_exts(s);
-    if !known.is_empty() || s.contains("*.") {
+    if !known.is_empty() || s.contains("*.") || s.contains("(*)") {
         return known;
     }
     let low = s.to_lowercase();
     let own = |l: &[&str]| l.iter().map(|e| e.to_string()).collect::<Vec<_>>();
     let has = |w: &[&str]| w.iter().any(|w| low.contains(w));
-    if has(&["all ", "any ", "custom", "semua", "supported"]) {
+    if has(&["all ", "any ", "custom", "semua", "alle ", "todos", "все ", "所有", "supported"]) {
         return Vec::new();
     }
     let mut out = Vec::new();
-    if has(&["image", "picture", "photo", "gambar"]) {
+    if has(&["image", "picture", "photo", "gambar", "bild"]) {
         out.extend(crate::apps::PHOTOS.types.iter().flat_map(|t| own(t.exts)));
-        out.push("svg".into());
+        out.extend(own(&["svg", "ico", "tif", "tiff", "avif", "heic"]));
     }
-    if has(&["video"]) {
+    if has(&["video", "movie"]) {
         out.extend(own(crate::media::VIDEO));
     }
-    if has(&["audio", "music", "sound"]) {
+    if has(&["audio", "music", "sound", "suara"]) {
         out.extend(own(crate::media::AUDIO));
+    }
+    if has(&["executable", "program", "application", "installer", "aplikasi"]) {
+        out.extend(own(&["exe", "msi", "msix", "bat", "cmd", "com", "ps1", "lnk"]));
+    }
+    if has(&["archive", "compressed", "zip", "arsip"]) {
+        out.extend(own(&["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst", "tar.gz", "tar.xz", "tar.zst", "tar.bz2", "cab"]));
+    }
+    if has(&["document", "dokumen", "text", "teks", "markdown"]) {
+        out.extend(own(&["txt", "md", "rtf", "pdf", "doc", "docx", "odt", "csv", "log", "json", "xml", "yaml", "yml", "ini"]));
+    }
+    if has(&["source", "code", "script", "kode"]) {
+        out.extend(own(&["rs", "c", "h", "cpp", "hpp", "py", "js", "ts", "tsx", "jsx", "html", "css", "cs", "java", "go", "sh", "ps1", "sql", "toml"]));
+    }
+    if has(&["font", "typeface", "huruf"]) {
+        out.extend(own(&["ttf", "otf", "woff", "woff2", "fon", "ttc"]));
+    }
+    if has(&["disk image", "iso", "virtual disk"]) {
+        out.extend(own(&["iso", "img", "vhd", "vhdx", "vmdk", "wim", "esd"]));
     }
     if has(&["pdf"]) {
         out.push("pdf".into());
@@ -376,11 +403,11 @@ pub fn type_exts(s: &str) -> Vec<String> {
     if has(&["word"]) {
         out.extend(own(&["doc", "docx", "docm", "rtf"]));
     }
-    if has(&["excel"]) {
-        out.extend(own(&["xls", "xlsx", "xlsm", "csv"]));
+    if has(&["excel", "spreadsheet"]) {
+        out.extend(own(&["xls", "xlsx", "xlsm", "csv", "ods"]));
     }
-    if has(&["powerpoint"]) {
-        out.extend(own(&["ppt", "pptx", "pptm"]));
+    if has(&["powerpoint", "presentation"]) {
+        out.extend(own(&["ppt", "pptx", "pptm", "odp"]));
     }
     if out.is_empty() {
         // "JPG File", as Windows names a type without a program.
@@ -391,7 +418,32 @@ pub fn type_exts(s: &str) -> Vec<String> {
             }
         }
     }
+    out.sort();
+    out.dedup();
     out
+}
+
+/// True when `file_name` matches any extension in `exts` (case-insensitive, supports multi-dot extensions
+/// like `tar.gz` / `tar.zst` as well as single extensions, and handles extensionless files cleanly).
+pub fn matches_exts(file_name: &str, exts: &[String]) -> bool {
+    if exts.is_empty() {
+        return true;
+    }
+    let leaf = Path::new(file_name)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_else(|| file_name.to_ascii_lowercase());
+    let Some((_, _)) = leaf.rsplit_once('.') else {
+        // Extensionless file: only matches if filter explicitly permits extensionless (empty entry).
+        return exts.iter().any(|e| e.is_empty());
+    };
+    exts.iter().any(|e| {
+        if e.is_empty() {
+            return false;
+        }
+        let suffix = format!(".{e}");
+        leaf.len() > suffix.len() && leaf.ends_with(&suffix)
+    })
 }
 
 /// Folder shown by the Windows dialog, else Downloads.
@@ -432,8 +484,7 @@ pub(crate) fn allows(name: &str) -> bool {
         if b.exts.is_empty() || b.every {
             return true;
         }
-        let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
-        ext.is_some_and(|e| b.exts.contains(&e))
+        matches_exts(name, &b.exts)
     })
 }
 
@@ -992,11 +1043,28 @@ fn apply_type(bar: HWND, i: usize) {
     crate::files::app::fm_with_win(frame, |w| crate::files::extras::refresh_view(w));
 }
 
-/// `name` with the ending of the chosen type; None when it already fits or its ending isn't one of the app's.
+/// `name` with the ending of the chosen type (supports multi-dot endings like `tar.gz`);
+/// returns `None` when it already fits or its ending isn't one of the app's known endings.
 pub fn with_type(name: &str, ext: &str, known: &[String]) -> Option<String> {
-    let p = Path::new(name);
-    let old = p.extension()?.to_string_lossy().to_ascii_lowercase();
-    (old != ext && known.contains(&old)).then(|| p.with_extension(ext).to_string_lossy().into_owned())
+    let low = name.to_ascii_lowercase();
+    let want_suffix = format!(".{}", ext.to_ascii_lowercase());
+    if low.ends_with(&want_suffix) {
+        return None;
+    }
+    // Check longest known multi-dot suffix first (e.g. `.tar.gz` before `.gz`).
+    let mut sorted = known.to_vec();
+    sorted.sort_by(|a, b| b.len().cmp(&a.len()));
+    for k in sorted {
+        if k.is_empty() {
+            continue;
+        }
+        let suf = format!(".{}", k.to_ascii_lowercase());
+        if low.len() > suf.len() && low.ends_with(&suf) {
+            let base = &name[..name.len() - suf.len()];
+            return Some(format!("{base}.{ext}"));
+        }
+    }
+    None
 }
 
 fn scale_of(h: HWND) -> f32 {
