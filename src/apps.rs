@@ -595,10 +595,12 @@ pub fn icon_exe_for_entry(target: &str, exe_hint: &str, name_hint: Option<&str>)
     if p.is_file() { Some(p) } else { None }
 }
 
-/// The Control Panel page of System Tools. `false` = switched off or missing.
+/// Standalone AetherRS Control Panel window (independent of File Explorer). `false` = switched off or missing.
 pub fn open_control_panel() -> bool {
     let exe = exe_path(&ADMIN);
-    replaces_windows(&ADMIN) && exe.is_file() && start(std::process::Command::new(exe).arg("--page=control"))
+    replaces_windows(&ADMIN)
+        && exe.is_file()
+        && start(std::process::Command::new(exe).args(["--page=control", "--standalone"]))
 }
 
 /// Intercept built-in Windows app launches (Start, search, Run, Win+X, notch, widgets, `.lnk`, `ms-settings:`)

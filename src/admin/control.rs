@@ -14,7 +14,7 @@ pub enum Open {
     Panel(&'static str),
     /// A page of Windows Settings.
     Page(&'static str),
-    /// Windows' own Control Panel, shown in File Explorer.
+    /// Windows' own classic Control Panel (launched directly via shell32 Control_RunDLL, never merged into File Explorer).
     Classic,
 }
 
@@ -102,8 +102,11 @@ pub const ITEMS: [Item; 66] = [
     item(4, "Event Viewer", "\u{E7BA}", Open::Console("eventvwr.msc"), "event log errors crashes audit"),
 ];
 
-/// Windows' Control Panel with everything in it.
-const CLASSIC: &str = "shell:::{21EC2020-3AEA-1069-A2DD-08002B30309D}";
+/// Launches a System32 executable directly (for example `msinfo32.exe` or `resmon.exe`).
+pub fn open_sys32(exe_name: &'static str) -> Result<(), &'static str> {
+    let (exe, args) = command(Open::Tool(exe_name, "")).ok_or(FAILED)?;
+    start(&exe.to_string_lossy(), &args)
+}
 
 fn system32() -> PathBuf {
     PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32")
@@ -116,7 +119,7 @@ pub fn command(open: Open) -> Option<(PathBuf, String)> {
         Open::Tool(exe, args) => (sys.join(exe), args.to_string()),
         Open::Console(msc) => (sys.join("mmc.exe"), format!("\"{}\"", sys.join(msc).display())),
         Open::Panel(cpl) => (sys.join("rundll32.exe"), format!("shell32.dll,Control_RunDLL {}", sys.join(cpl).display())),
-        Open::Classic => (crate::aether_settings::model::install_dir().join("aetherfiles.exe"), CLASSIC.to_string()),
+        Open::Classic => (sys.join("rundll32.exe"), "shell32.dll,Control_RunDLL".to_string()),
         Open::Page(_) => return None,
     })
 }
@@ -143,6 +146,12 @@ pub fn open(i: usize) -> Result<(), &'static str> {
         return if crate::shell_ipc::ask_shell_open(&uri) { Ok(()) } else { start(&uri, "") };
     }
     let (exe, args) = command(what).ok_or(FAILED)?;
+    start(&exe.to_string_lossy(), &args)
+}
+
+/// Opens classic Windows Control Panel without spawning explorer.exe or merging into File Explorer.
+pub fn open_classic() -> Result<(), &'static str> {
+    let (exe, args) = command(Open::Classic).ok_or(FAILED)?;
     start(&exe.to_string_lossy(), &args)
 }
 

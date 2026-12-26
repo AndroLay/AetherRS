@@ -496,9 +496,10 @@ fn shell_mode_open(target: &str, args: Option<&str>) -> bool {
     let arg = args.map(str::trim).unwrap_or("");
     if target.eq_ignore_ascii_case("control") || base.eq_ignore_ascii_case("control.exe") {
         if arg.is_empty() {
-            // Our own page; Windows' one when System Tools is off or missing.
+            // Standalone AetherRS Control Panel app; falls back to Windows' own Control Panel via rundll32
+            // (never merged into File Explorer).
             if !crate::apps::open_control_panel() {
-                crate::shell::core_c3b::open_folder_window(CONTROL_PANEL_PATH);
+                let _ = crate::admin::control::open_classic();
             }
             return true;
         }
@@ -797,9 +798,6 @@ fn open_rest(target: &str, args: Option<&str>) {
 }
 
 // ---------------------------------------------------------------- "needs Explorer" message and mode switching
-
-/// Control Panel (category view), opened in aetherfiles in shell mode.
-const CONTROL_PANEL_PATH: &str = "shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}";
 
 /// HKCU key for the switch message (Software\AetherRS).
 const AETHER_KEY: &str = "Software\\AetherRS";

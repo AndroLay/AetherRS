@@ -28,6 +28,8 @@ const ACT_CONFIRM_INF: u32 = 23;
 const ACT_PROPERTIES: u32 = 24;
 const ACT_BACKUP: u32 = 25;
 const ACT_COPY_ID: u32 = 26;
+const ACT_TOGGLE_DEV: u32 = 27;
+const ACT_CONFIRM_TOGGLE: u32 = 28;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Filter {
@@ -257,10 +259,15 @@ impl Tool for Page {
             }
             btns.push(("Install from .inf", ACT_INSTALL_INF, false));
             if !d.instance_id.is_empty() {
+                let is_disabled = d.problem_code == 22;
+                btns.push((if is_disabled { "Enable device" } else { "Disable device" }, ACT_TOGGLE_DEV, false));
                 btns.push(("Roll back / properties", ACT_PROPERTIES, false));
             }
             if !d.inf_name.is_empty() {
                 btns.push(("Back up driver", ACT_BACKUP, false));
+            }
+            if !d.hardware_id.is_empty() {
+                btns.push(("Copy hardware ID", ACT_COPY_ID, false));
             }
             p.y = ui.buttons(p.r.left, p.r.right, p.y, &btns);
             p.y += 4.0;
@@ -329,6 +336,21 @@ impl Tool for Page {
                     return Ask::Copy(hw);
                 }
             }
+            ACT_TOGGLE_DEV => {
+                if let Some(d) = self.selected() {
+                    let enable = d.problem_code == 22;
+                    let title = if enable { "Enable device" } else { "Disable device" };
+                    let msg = if enable {
+                        format!("Enable \"{}\" using administrator permission?", d.name)
+                    } else {
+                        format!(
+                            "Disable \"{}\" ({})?\n\nDisabling essential hardware such as display, storage, keyboard, or mouse can interrupt your PC. Windows will ask for administrator permission.",
+                            d.name, d.class
+                        )
+                    };
+                    return Ask::Sure(title.into(), msg, ACT_CONFIRM_TOGGLE);
+                }
+            }
             r if r >= ROWS => {
                 let shown = self.shown();
                 if let Some(&idx) = shown.get((r - ROWS) as usize) {
@@ -381,6 +403,22 @@ impl Tool for Page {
                     let dest = PathBuf::from(text);
                     match data::export_driver_package(&d.inf_name, &dest) {
                         Ok(m) => self.said = m,
+                        Err(e) => self.said = e,
+                    }
+                }
+            }
+            ACT_CONFIRM_TOGGLE => {
+                if let Some(d) = self.selected().cloned() {
+                    let enable = d.problem_code == 22;
+                    match data::set_device_enabled_uac(&d.instance_id, enable) {
+                        Ok(()) => {
+                            self.said = if enable {
+                                "Device enabled — refreshing list".into()
+                            } else {
+                                "Device disabled — refreshing list".into()
+                            };
+                            self.reload();
+                        }
                         Err(e) => self.said = e,
                     }
                 }

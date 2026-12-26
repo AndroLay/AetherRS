@@ -803,6 +803,24 @@ pub fn open_device_properties(instance_id: &str) -> Result<(), String> {
     }
 }
 
+/// Safely enable or disable a device via official `pnputil.exe` with UAC elevation.
+pub fn set_device_enabled_uac(instance_id: &str, enable: bool) -> Result<(), String> {
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    if instance_id.trim().is_empty() {
+        return Err("This device has no Windows instance ID".into());
+    }
+    let verb = if enable { "/enable-device" } else { "/disable-device" };
+    let exe = to_wide_z("pnputil.exe");
+    let args = to_wide_z(&format!("{verb} \"{instance_id}\""));
+    let r = unsafe { ShellExecuteW(None, windows::core::w!("runas"), pcw(&exe), pcw(&args), PCWSTR::null(), SW_HIDE) };
+    if r.0 as usize > 32 {
+        Ok(())
+    } else {
+        Err("Permission was not given to change this device".into())
+    }
+}
+
 // ---- Disk Management ----
 
 #[derive(Clone, Debug)]

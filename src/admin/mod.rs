@@ -9,6 +9,7 @@ pub mod page_devices;
 pub mod page_env;
 pub mod page_events;
 pub mod page_registry;
+pub mod page_system;
 pub mod regedit;
 pub mod page_services;
 pub mod regdiff;
@@ -56,11 +57,12 @@ enum Page {
     Registry,
     Environment,
     Devices,
+    System,
 }
 
 impl Page {
-    fn all() -> [Page; 6] {
-        [Page::Control, Page::Services, Page::Events, Page::Registry, Page::Environment, Page::Devices]
+    fn all() -> [Page; 7] {
+        [Page::Control, Page::Services, Page::Events, Page::Registry, Page::Environment, Page::Devices, Page::System]
     }
     fn label(self) -> &'static str {
         match self {
@@ -70,6 +72,7 @@ impl Page {
             Page::Registry => "Registry Editor",
             Page::Environment => "Environment",
             Page::Devices => "Devices & drivers",
+            Page::System => "System & tools",
         }
     }
     /// Its place in `AppState::pages`.
@@ -81,6 +84,7 @@ impl Page {
             Page::Registry => Some(2),
             Page::Environment => Some(3),
             Page::Devices => Some(4),
+            Page::System => Some(5),
         }
     }
     fn icon(self) -> &'static str {
@@ -91,6 +95,7 @@ impl Page {
             Page::Registry => "\u{E74C}",
             Page::Environment => "\u{E943}",
             Page::Devices => "\u{E772}",
+            Page::System => "\u{E950}",
         }
     }
 }
@@ -107,6 +112,8 @@ enum Hit {
     ControlGroup(Option<u8>),
     /// Windows' own version of this page.
     Original,
+    /// Open full System Tools from standalone Control Panel.
+    OpenTools,
 }
 
 struct AppState {
@@ -116,10 +123,11 @@ struct AppState {
     scale: f32,
     w: f32,
     h: f32,
+    standalone_control: bool,
     page: Page,
-    /// Services, Event Viewer, Registry Editor, Environment, Devices & drivers; and which of them have been opened.
-    pages: [Box<dyn Tool>; 5],
-    opened: [bool; 5],
+    /// Services, Event Viewer, Registry Editor, Environment, Devices & drivers, System & tools.
+    pages: [Box<dyn Tool>; 6],
+    opened: [bool; 6],
     /// How far the list and the part at the right are scrolled, and how much there is to scroll.
     ways: [f32; 2],
     tall: [f32; 2],
@@ -171,7 +179,8 @@ impl AppState {
         if let Some(g) = self.control_group {
             shown.retain(|&i| control::ITEMS[i].group == g);
         }
-        control::layout((self.w - NAV_W - 14.0 - 18.0).max(240.0) - 28.0, &shown)
+        let nav_w = if self.standalone_control { 4.0 } else { NAV_W };
+        control::layout((self.w - nav_w - 14.0 - 18.0).max(240.0) - 28.0, &shown)
     }
 
     /// Bring the chosen entry into view.
@@ -221,20 +230,22 @@ impl AppState {
         let f_btn = Font::new("Segoe UI Variable Text", 12.0, 600, true, self.scale);
         let f_ico = Font::new("Segoe Fluent Icons", 14.0, 400, true, self.scale);
 
-        let nav_w = NAV_W;
-        for (i, p) in Page::all().into_iter().enumerate() {
-            let r = Rect { left: 10.0, top: 16.0 + i as f32 * 40.0, right: nav_w - 10.0, bottom: 50.0 + i as f32 * 40.0 };
-            let idx = hits.len();
-            let active = self.page == p;
-            if active || self.hover == Some(idx) {
-                c.fill(r, 6.0, if active { btn_hov } else { btn_bg });
+        let nav_w = if self.standalone_control { 4.0 } else { NAV_W };
+        if !self.standalone_control {
+            for (i, p) in Page::all().into_iter().enumerate() {
+                let r = Rect { left: 10.0, top: 16.0 + i as f32 * 40.0, right: nav_w - 10.0, bottom: 50.0 + i as f32 * 40.0 };
+                let idx = hits.len();
+                let active = self.page == p;
+                if active || self.hover == Some(idx) {
+                    c.fill(r, 6.0, if active { btn_hov } else { btn_bg });
+                }
+                if active {
+                    c.fill(Rect { left: r.left + 2.0, top: r.top + 8.0, right: r.left + 5.0, bottom: r.bottom - 8.0 }, 1.5, self.accent);
+                }
+                c.text(p.icon(), &f_ico, Rect { left: r.left + 10.0, top: r.top + 8.0, right: r.left + 32.0, bottom: r.bottom - 6.0 }, if active { self.accent } else { sub });
+                c.text(p.label(), &f_sec, Rect { left: r.left + 38.0, top: r.top + 9.0, right: r.right - 8.0, bottom: r.bottom - 6.0 }, if active { text } else { sub });
+                hits.push((r, Hit::Nav(p)));
             }
-            if active {
-                c.fill(Rect { left: r.left + 2.0, top: r.top + 8.0, right: r.left + 5.0, bottom: r.bottom - 8.0 }, 1.5, self.accent);
-            }
-            c.text(p.icon(), &f_ico, Rect { left: r.left + 10.0, top: r.top + 8.0, right: r.left + 32.0, bottom: r.bottom - 6.0 }, if active { self.accent } else { sub });
-            c.text(p.label(), &f_sec, Rect { left: r.left + 38.0, top: r.top + 9.0, right: r.right - 8.0, bottom: r.bottom - 6.0 }, if active { text } else { sub });
-            hits.push((r, Hit::Nav(p)));
         }
 
         let hover = self.hover;
@@ -253,7 +264,16 @@ impl AppState {
         let cx = nav_w + 14.0;
         let cw = (self.w - cx - 18.0).max(240.0);
         c.text(self.page.label(), &f_h1, Rect { left: cx, top: 14.0, right: cx + 320.0, bottom: 44.0 }, text);
-        if self.page != Page::Control {
+        if self.page == Page::Control {
+            let win_lbl = "Open Windows Control Panel";
+            let ww = c.text_w(win_lbl, &f_btn) + 26.0;
+            draw_btn(&mut hits, Rect { left: cx + cw - ww, top: 16.0, right: cx + cw, bottom: 42.0 }, win_lbl, false, Hit::Original);
+            if self.standalone_control {
+                let tools_lbl = "Open System Tools";
+                let tw = c.text_w(tools_lbl, &f_btn) + 24.0;
+                draw_btn(&mut hits, Rect { left: cx + cw - ww - 8.0 - tw, top: 16.0, right: cx + cw - ww - 8.0, bottom: 42.0 }, tools_lbl, false, Hit::OpenTools);
+            }
+        } else {
             // Everything this page can't do is in Windows' own version.
             let label = "Open the Windows version";
             let w = c.text_w(label, &f_btn) + 26.0;
@@ -529,11 +549,17 @@ fn begin(h: HWND, hit: Hit) {
     let page = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map(|s| s.page));
     let done = match (hit, page) {
         (Hit::Tool(i), _) => control::open(i),
+        (Hit::Original, Some(Page::Control)) => control::open_classic(),
         (Hit::Original, Some(Page::Services)) => control::open_console("services.msc"),
         (Hit::Original, Some(Page::Events)) => control::open_console("eventvwr.msc"),
         (Hit::Original, Some(Page::Registry)) => control::open_registry(),
         (Hit::Original, Some(Page::Environment)) => control::open_environment(),
         (Hit::Original, Some(Page::Devices)) => control::open_console("devmgmt.msc"),
+        (Hit::Original, Some(Page::System)) => control::open_sys32("msinfo32.exe"),
+        (Hit::OpenTools, _) => {
+            let exe = crate::aether_settings::model::install_dir().join("aetheradmin.exe");
+            std::process::Command::new(exe).arg("--page=system").spawn().map(|_| ()).map_err(|_| "Windows could not open this tool.")
+        }
         _ => return,
     };
     STATE.with(|c| {
@@ -556,11 +582,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     }
     let settings_m = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map_or(0, |s| s.msg_settings));
     if settings_m != 0 && msg == settings_m {
+        let _ = crate::lang::start();
         STATE.with(|c| {
             if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                 st.dark = want_dark();
                 st.accent = accent_color();
                 apply_frame(h, st.dark, true);
+                crate::lang::title(h, if st.standalone_control { "Control Panel" } else { "System Tools" });
                 let _ = InvalidateRect(Some(h), None, false);
             }
         });
@@ -687,7 +715,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                     }
                                 }
                             }
-                            h @ (Hit::Tool(_) | Hit::Original) => start = Some(h),
+                            h @ (Hit::Tool(_) | Hit::Original | Hit::OpenTools) => start = Some(h),
                         }
                         let _ = InvalidateRect(Some(h), None, false);
                     }
@@ -826,7 +854,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
         }
         WM_CLOSE => {
-            save_window(h, "AdminWindow", None);
+            let reg_key = STATE.with(|c| {
+                if c.try_borrow().ok().and_then(|g| g.as_ref().map(|s| s.standalone_control)).unwrap_or(false) {
+                    "ControlPanelWindow"
+                } else {
+                    "AdminWindow"
+                }
+            });
+            save_window(h, reg_key, None);
             let _ = DestroyWindow(h);
             return LRESULT(0);
         }
@@ -869,9 +904,25 @@ pub fn run() -> i32 {
     };
     unsafe { RegisterClassExW(&wc) };
 
+    let mut start_page = Page::Control;
+    let mut standalone_control = false;
+    for a in std::env::args().skip(1) {
+        if a.eq_ignore_ascii_case("--page=events") { start_page = Page::Events; }
+        else if a.eq_ignore_ascii_case("--page=regchanges") { start_page = Page::Registry; }
+        else if a.eq_ignore_ascii_case("--page=services") { start_page = Page::Services; }
+        else if a.eq_ignore_ascii_case("--page=environment") { start_page = Page::Environment; }
+        else if a.eq_ignore_ascii_case("--page=devices") { start_page = Page::Devices; }
+        else if a.eq_ignore_ascii_case("--page=system") { start_page = Page::System; }
+        else if a.eq_ignore_ascii_case("--standalone") || a.eq_ignore_ascii_case("--control") { standalone_control = true; }
+    }
+    if standalone_control {
+        start_page = Page::Control;
+    }
+
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96);
     let scale = dpi as f32 / 96.0;
-    let title_w = to_wide_z(&crate::lang::tr("System Tools"));
+    let win_title = if standalone_control { "Control Panel" } else { "System Tools" };
+    let title_w = to_wide_z(&crate::lang::tr(win_title));
     let Ok(hwnd) = (unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -900,15 +951,6 @@ pub fn run() -> i32 {
     unsafe { let _ = GetClientRect(hwnd, &mut cr); }
     let wdpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
 
-    let mut start_page = Page::Control;
-    for a in std::env::args().skip(1) {
-        if a.eq_ignore_ascii_case("--page=events") { start_page = Page::Events; }
-        else if a.eq_ignore_ascii_case("--page=regchanges") { start_page = Page::Registry; }
-        else if a.eq_ignore_ascii_case("--page=services") { start_page = Page::Services; }
-        else if a.eq_ignore_ascii_case("--page=environment") { start_page = Page::Environment; }
-        else if a.eq_ignore_ascii_case("--page=devices") { start_page = Page::Devices; }
-    }
-
     let mut st = Box::new(AppState {
         hwnd,
         dark,
@@ -916,6 +958,7 @@ pub fn run() -> i32 {
         scale: wdpi,
         w: (cr.right as f32 / wdpi).max(1.0),
         h: (cr.bottom as f32 / wdpi).max(1.0),
+        standalone_control,
         page: start_page,
         pages: [
             Box::<page_services::Page>::default(),
@@ -923,8 +966,9 @@ pub fn run() -> i32 {
             Box::<page_registry::Page>::default(),
             Box::<page_env::Page>::default(),
             Box::<page_devices::Page>::default(),
+            Box::<page_system::Page>::default(),
         ],
-        opened: [false; 5],
+        opened: [false; 6],
         ways: [0.0; 2],
         tall: [0.0; 2],
         list: String::new(),
@@ -941,9 +985,10 @@ pub fn run() -> i32 {
     st.load_page(start_page);
     STATE.with(|c| *c.borrow_mut() = Some(st));
 
-    crate::app_frame::follow_title(hwnd, "System Tools");
-    crate::guide::on(hwnd, "admin");
-    if !restore_window(hwnd, "AdminWindow") {
+    crate::app_frame::follow_title(hwnd, win_title);
+    crate::guide::on(hwnd, if standalone_control { "control" } else { "admin" });
+    let reg_key = if standalone_control { "ControlPanelWindow" } else { "AdminWindow" };
+    if !restore_window(hwnd, reg_key) {
         crate::app_frame::show_first(hwnd);
     }
     let _ = unsafe { SetForegroundWindow(hwnd) };
