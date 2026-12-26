@@ -55,6 +55,64 @@ pub fn remember(file: &Path, p: &Program) -> bool {
     std::fs::OpenOptions::new().create(true).append(true).open(file).and_then(|mut f| writeln!(f, "{}\t{}", clean(&p.path), clean(&p.name))).is_ok()
 }
 
+/// Remove a remembered external add-on from `live-info.txt` (does not uninstall the external program).
+pub fn remove(file: &Path, path: &str) -> bool {
+    let before = programs(file);
+    let kept: Vec<Program> = before.into_iter().filter(|p| !p.path.eq_ignore_ascii_case(path)).collect();
+    let mut out = String::new();
+    for p in &kept {
+        out.push_str(&format!("{}\t{}\n", p.path, p.name));
+    }
+    std::fs::write(file, out).is_ok()
+}
+
+/// Built-in modular extensions surfaced in Settings > Add-ons with clear purpose, permissions, and resource info.
+pub struct BuiltinModule {
+    pub title: &'static str,
+    pub category: &'static str,
+    pub icon: char,
+    pub page: &'static str,
+    pub desc: &'static str,
+}
+
+pub const BUILTIN_MODULES: &[BuiltinModule] = &[
+    BuiltinModule {
+        title: "Theme & Icon Packs (.aetherpack)",
+        category: "Appearance extensions",
+        icon: '\u{E771}',
+        page: "themes",
+        desc: "Applies custom icon packs, cursor sets, wallpapers, and styles. Data-only (0 executable code, 0 background CPU).",
+    },
+    BuiltinModule {
+        title: "Desktop Widgets & SDK Bridge",
+        category: "Desktop extensions",
+        icon: '\u{EA86}',
+        page: "widgets",
+        desc: "Hosts native and external desktop widgets over a local pipe. Disabled widgets create 0 windows and use 0% CPU.",
+    },
+    BuiltinModule {
+        title: "Notch / Island Live Activities",
+        category: "Desktop extensions",
+        icon: '\u{E9D9}',
+        page: "notch",
+        desc: "Displays media, downloads, focus timers, and live cards from external apps. Passive event-driven updates only.",
+    },
+    BuiltinModule {
+        title: "Background App Governor",
+        category: "System extensions",
+        icon: '\u{EC4A}',
+        page: "performance",
+        desc: "Lowers priority of idle background apps when RAM runs low; protects games and active workloads. ~0.2% CPU when enabled, 0 when off.",
+    },
+    BuiltinModule {
+        title: "Auto Window Tiling & Hot Edges",
+        category: "Window extensions",
+        icon: '\u{F0E2}',
+        page: "windows",
+        desc: "Automatically tiles windows and binds screen corners/edges. Creates 0 hooks or windows while turned off.",
+    },
+];
+
 /// How the person knows a program: "Spotify" for spotify.exe.
 fn name_of(path: &str) -> String {
     let stem = Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();

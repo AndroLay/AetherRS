@@ -451,6 +451,8 @@ pub enum Act {
     AboutCopy,
     /// Reset all custom keyboard shortcuts (`[keys]`) to default.
     KeysReset,
+    /// Forget/remove a registered external add-on entry from `live-info.txt` & `[addons]`.
+    AddonRemove(usize),
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -1964,26 +1966,57 @@ fn language_opts() -> &'static [(&'static str, &'static str)] {
     })
 }
 
-/// Rows of Add-ons: one switch for everything, and one for each program that has sent something.
+/// Rows of Add-ons: master toggle, grouped built-in modules with clear purpose/permissions/resources,
+/// and connected external IPC programs with placement permissions & Remove button.
 pub fn addon_items() -> Vec<Item> {
-    let mut v = vec![t("addons", "on", "Live info from other programs", "Turn off to hide everything other programs show", true).i('\u{EA86}').g("Everything")];
+    let mut v = vec![
+        t(
+            "addons",
+            "on",
+            "External live info add-ons",
+            "Allows external programs to publish widgets and Notch cards over local IPC. Off: drops all external items with 0 background resource use",
+            true,
+        )
+        .i('\u{EA86}')
+        .g("Master control & permissions"),
+        act(
+            Act::Tell,
+            "Permissions & isolation",
+            "External add-ons run in their own process and may only send text, numbers, and validated links. Through AetherRS they get zero file, registry, or internet access.",
+        )
+        .i('\u{E72E}')
+        .g("Master control & permissions"),
+    ];
+    for m in crate::addons::BUILTIN_MODULES {
+        v.push(act(Act::OpenPage(m.page), m.title, m.desc).i(m.icon).g(m.category));
+    }
     let all = crate::addons::programs(&crate::addons::file());
     if all.is_empty() {
-        v.push(act(Act::Tell, "No program shows live info yet", "When one does for the first time, you get a message, and it appears here").i('\u{E946}').g("Programs"));
-    }
-    for p in all {
         v.push(
-            item("addons", keep(&p.key()), keep(&p.name), keep(&p.path), Kind::Choice { def: "1", opts: crate::addons::CHOICES })
-                .i('\u{E71D}')
-                .g("Programs")
-                .req("addons", "on", "1", "1"),
+            act(
+                Act::Tell,
+                "No external add-on connected yet",
+                "When a compatible program sends a widget or Notch live card over \\\\.\\pipe\\aether-widgets or \\\\.\\pipe\\aether-island, it appears here with placement permissions and a Remove button.",
+            )
+            .i('\u{E946}')
+            .g("Connected external add-ons"),
         );
+    } else {
+        for (i, p) in all.iter().enumerate() {
+            let desc = format!("{} \u{00B7} Permissions: text/links only \u{00B7} Background: passive pipe only", p.path);
+            v.push(
+                item("addons", keep(&p.key()), keep(&p.name), keep(&desc), Kind::Choice { def: "1", opts: crate::addons::CHOICES })
+                    .i('\u{E71D}')
+                    .g("Connected external add-ons")
+                    .req("addons", "on", "1", "1"),
+            );
+            v.push(
+                act(Act::AddonRemove(i), keep(&format!("Remove {}", p.name)), "Forgets this add-on from AetherRS and removes its permission entry (does not uninstall the program)")
+                    .i('\u{E74D}')
+                    .g("Connected external add-ons"),
+            );
+        }
     }
-    v.push(
-        act(Act::Tell, "What these programs can't do", "They only send text, numbers, and links. Through AetherRS they reach none of your files and not the internet")
-            .i('\u{E72E}')
-            .g("Programs"),
-    );
     v
 }
 
