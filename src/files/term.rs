@@ -51,6 +51,8 @@ const WM_TERM_EXIT: u32 = WM_APP + 0x41;
 pub(crate) const WM_FM_TERM_CLOSED: u32 = WM_APP + 0x42;
 /// Shell folder changed (cd, z, Set-Location): LPARAM = raw Box<String>, the receiver must Box::from_raw.
 pub(crate) const WM_FM_TERM_CWD: u32 = WM_APP + 0x43;
+/// Deferred refocus posted when ExplorerBrowser's view asynchronously steals focus during terminal `cd`/refresh.
+pub(crate) const WM_TERM_REFOCUS: u32 = WM_APP + 0x44;
 const SCROLLBACK: usize = 3000;
 
 // ---- colors ----
@@ -1643,7 +1645,35 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_SETFOCUS | WM_KILLFOCUS => {
             t.focused = m == WM_SETFOCUS;
+            if m == WM_KILLFOCUS && crate::files::extras::term_held_hwnd(t.frame) == Some(h) {
+                let next = HWND(wp.0 as *mut c_void);
+                let mouse_down = key_down(0x01 /* VK_LBUTTON */) || key_down(0x02 /* VK_RBUTTON */);
+                let stolen_by_view = !mouse_down
+                    && !next.0.is_null()
+                    && next != h
+                    && unsafe { windows::Win32::UI::WindowsAndMessaging::GetAncestor(next, windows::Win32::UI::WindowsAndMessaging::GA_ROOT) } == t.frame
+                    && {
+                        let mut cls = [0u16; 24];
+                        let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(next, &mut cls) }.max(0) as usize;
+                        !String::from_utf16_lossy(&cls[..n.min(cls.len())]).eq_ignore_ascii_case("Edit")
+                    };
+                if stolen_by_view {
+                    let _ = PostMessageW(Some(h), WM_TERM_REFOCUS, WPARAM(0), LPARAM(0));
+                } else {
+                    // User intentionally clicked outside, focused an edit box, or switched apps.
+                    crate::files::extras::term_release_hold(t.frame);
+                }
+            }
             invalidate(h);
+            LRESULT(0)
+        }
+        WM_TERM_REFOCUS => {
+            if crate::files::extras::term_held_hwnd(t.frame) == Some(h)
+                && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(h).as_bool() }
+                && unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == t.frame
+            {
+                let _ = SetFocus(Some(h));
+            }
             LRESULT(0)
         }
         WM_KEYDOWN => {
@@ -1707,6 +1737,10 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             if m == WM_SYSCHAR {
                 t.write(b"\x1b");
+            }
+            if u == 0x0D {
+                // Command submitted in terminal: guard focus against async ExplorerBrowser view steals (cd / file changes).
+                crate::files::extras::term_hold_focus(t.frame, h, 1500);
             }
             t.write(s.as_bytes());
             LRESULT(0)

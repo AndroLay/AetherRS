@@ -33,7 +33,7 @@ use windows::Win32::UI::Shell::{
     ShellExecuteW, EBO_ALWAYSNAVIGATE, EBO_NOBORDER, EBO_SHOWFRAMES, EXPLORER_BROWSER_OPTIONS, FOLDERSETTINGS,
     FVM_DETAILS, SBSP_ABSOLUTE, SHFILEINFOW, SHGFI_FLAGS, SHGFI_ICON, SHGFI_PIDL, SHGFI_SMALLICON, SHGFI_SYSICONINDEX,
     SIGDN_DESKTOPABSOLUTEEDITING, SIGDN_NORMALDISPLAY, SVSI_ENSUREVISIBLE, SVSI_FOCUSED, SVSI_SELECT,
-    SVUIA_ACTIVATE_FOCUS,
+    SVUIA_ACTIVATE_FOCUS, SVUIA_ACTIVATE_NOFOCUS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, GetAncestor, GetClientRect,
@@ -486,7 +486,14 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
             }
             // thumbs.rs (custom thumbnails) is disabled: it needs FVO_VISTALAYOUT, which was removed.
             crate::files::ctxmenu::attach(sv, h);
-            let _ = unsafe { sv.UIActivate(SVUIA_ACTIVATE_FOCUS.0 as u32) };
+            if let Some(th) = crate::files::extras::term_wants_focus(h) {
+                let _ = unsafe { sv.UIActivate(SVUIA_ACTIVATE_NOFOCUS.0 as u32) };
+                if unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() } != th {
+                    let _ = unsafe { SetFocus(Some(th)) };
+                }
+            } else {
+                let _ = unsafe { sv.UIActivate(SVUIA_ACTIVATE_FOCUS.0 as u32) };
+            }
         }
         Ok(())
     }
@@ -740,6 +747,19 @@ pub(crate) fn fm_tab_navigated(w: &mut FmWin, id: i32, pidl: *const ITEMIDLIST) 
     if active {
         crate::files::viewstate::fill_soon(w.h);
         fm_refresh_chrome(w);
+        if let Some(th) = crate::files::extras::term_held_hwnd(w.h) {
+            unsafe {
+                if windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() != th {
+                    let _ = SetFocus(Some(th));
+                }
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    Some(th),
+                    crate::files::term::WM_TERM_REFOCUS,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
     } else {
         let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
     }

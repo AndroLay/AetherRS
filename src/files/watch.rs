@@ -182,12 +182,20 @@ pub(crate) fn on_timer(w: &mut FmWin) {
             }
         }
     }
+    let term_had_focus = crate::files::extras::term_has_focus(w);
+    let term_h = w.term;
     let mut ws = WATCHES.borrow_mut();
     let Some(x) = ws.iter_mut().find(|x| x.h == h) else { return };
     let now = list(&x.dir);
     let (Some(old), Some(new)) = (x.snap.as_ref(), now.as_ref()) else {
         x.snap = now;
+        if term_had_focus {
+            crate::files::extras::term_hold_focus(h, term_h, 600);
+        }
         let _ = unsafe { sv.Refresh() };
+        if term_had_focus && unsafe { GetFocus() } != term_h {
+            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(term_h)) };
+        }
         return;
     };
     // Size changed = remove then insert again (thumbnail and size are refreshed).
@@ -206,7 +214,13 @@ pub(crate) fn on_timer(w: &mut FmWin) {
     }
     let ok = removed.len() + added.len() <= MAX_INCR && unsafe { apply_incr(&sv, &removed, &added) };
     if !ok {
+        if term_had_focus {
+            crate::files::extras::term_hold_focus(h, term_h, 600);
+        }
         let _ = unsafe { sv.Refresh() };
+        if term_had_focus && unsafe { GetFocus() } != term_h {
+            let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(term_h)) };
+        }
     }
     x.snap = now;
     drop(ws);
