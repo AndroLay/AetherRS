@@ -32,6 +32,9 @@
 *.dat
 settings.ini
 widgets.ini
+calendar-login.ini
+*OAuth*.json
+client_secret*.json
 
 # OS & editor files
 Thumbs.db
