@@ -8,6 +8,12 @@ For maintainers. AetherRS is in beta: versions are `0.x.y` until it has proved i
 ## Steps
 
 1. **Everything is tested**, including installing over the last release and removing it again.
+   - Run the full CI gate locally:
+     ```powershell
+     cargo test --workspace --no-fail-fast --tests
+     cargo clippy --workspace --all-targets -- -A clippy::all -D clippy::correctness -D clippy::suspicious
+     ```
+   - Run the repeatable headless VMware release checklist (`V28`: silent install, 3-sample shell RAM & version check, compact Settings & `R3` fast exit, core app screenshots, `aether addon` CLI & AppContainer probe, `V35` universal Open With in `AetherRS only`, and `V5` clean silent uninstall with zero crash log) against the packed installer.
 2. **The version** in `Cargo.toml` (`[workspace.package]`), then `cargo check` so that `Cargo.lock` follows.
 3. **`CHANGELOG.md`**: give `[Unreleased]` the version and the date, and start a new empty `[Unreleased]`.
 4. **`docs/releases/v0.x.y.md`**: the text people see on the release page. Short: what is new, what is known not to work,
