@@ -5639,7 +5639,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 a.back = None;
                 a.hero = None;
                 a.icons.borrow_mut().clear();
-                a.thumbs.clear();
+                a.thumbs = Default::default();
                 id
             }) {
                 save_window(h, id);

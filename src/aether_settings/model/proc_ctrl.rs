@@ -2439,8 +2439,9 @@ fn export_diag_report(dir: &Path) -> String {
     report.push_str(&format!("Shell mode: {mode}\n"));
     report.push_str(&format!("Theme: {theme} | Language: {lang}\n"));
     report.push_str(&format!("Monitors: {monitors}\n"));
-    report.push_str(&format!("Shell running: {} | Explorer running: {}\n", shell_running(), explorer_running()));
-    report.push_str(&format!("Windows Widgets policy disabled: {}\n", crate::win_widgets_policy::is_disabled_by_policy()));
+    let (sh_run, exp_run, _, _) = live_status_signature();
+    report.push_str(&format!("Shell running: {sh_run} | Explorer running: {exp_run}\n"));
+    report.push_str(&format!("Windows Widgets policy: {:?}\n", crate::win_widgets_policy::state()));
     report.push_str(&format!("Game Bar enabled: {}\n", crate::gamebar::is_enabled()));
     report.push_str(&format!("stopHosts: {stop_hosts}\n\n"));
     report.push_str("Memory snapshot (U2)\n--------------------\n");
