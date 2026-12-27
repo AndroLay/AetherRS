@@ -18,9 +18,31 @@ use windows::core::{Param, PCWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{self as menus, HMENU, MENU_ITEM_FLAGS, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MF_BITMAP, MF_OWNERDRAW, MF_SEPARATOR};
 
+#[inline]
+fn fnv1a64(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in s.as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// Compact offset entry into `Table::blob`: `(hash, en_off, en_len, to_off, to_len)`.
+/// Replaces ~10,000 individual `String` heap allocations with 2 contiguous allocations per process.
+#[derive(Clone, Copy)]
+struct ExactEntry {
+    hash: u64,
+    en_off: u32,
+    en_len: u32,
+    to_off: u32,
+    to_len: u32,
+}
+
 #[derive(Default)]
 struct Table {
-    exact: HashMap<String, String>,
+    blob: Box<str>,
+    exact: Vec<ExactEntry>,
     /// Lines with `{}`, by the first two characters of their first fixed part ("" when it starts with a `{}`).
     open: HashMap<String, Vec<Pattern>>,
 }
@@ -79,6 +101,8 @@ fn unescape(s: &str) -> String {
 
 fn parse(text: &str) -> Table {
     let mut t = Table::default();
+    let mut blob = String::with_capacity(text.len());
+    let mut exact = Vec::with_capacity(text.lines().count());
     for line in text.trim_start_matches('\u{feff}').lines() {
         let line = line.trim_end_matches('\r');
         if line.starts_with('#') {
@@ -94,9 +118,20 @@ fn parse(text: &str) -> Table {
             let any_start = parts.iter().map(String::len).sum::<usize>() >= 15 || NAME_FIRST.contains(&en.as_str());
             t.open.entry(parts[0].chars().take(2).collect()).or_default().push(Pattern { parts, to, any_start });
         } else {
-            t.exact.insert(en, to);
+            let hash = fnv1a64(&en);
+            let en_off = blob.len() as u32;
+            let en_len = en.len() as u32;
+            blob.push_str(&en);
+            let to_off = blob.len() as u32;
+            let to_len = to.len() as u32;
+            blob.push_str(&to);
+            exact.push(ExactEntry { hash, en_off, en_len, to_off, to_len });
         }
     }
+    exact.sort_unstable_by_key(|e| e.hash);
+    exact.shrink_to_fit();
+    t.blob = blob.into_boxed_str();
+    t.exact = exact;
     // The line with the most fixed text knows best.
     for v in t.open.values_mut() {
         v.sort_by_key(|p| std::cmp::Reverse(p.parts.iter().map(String::len).sum::<usize>()));
@@ -145,15 +180,33 @@ impl Pattern {
 }
 
 impl Table {
+    #[inline]
+    fn exact_get(&self, s: &str) -> Option<&str> {
+        let h = fnv1a64(s);
+        let idx = self.exact.partition_point(|e| e.hash < h);
+        // Walk any hash collisions; last matching entry wins (matching HashMap::insert overwrite semantics).
+        let mut found = None;
+        for e in &self.exact[idx..] {
+            if e.hash != h {
+                break;
+            }
+            let en = &self.blob[e.en_off as usize..(e.en_off + e.en_len) as usize];
+            if en == s {
+                found = Some(&self.blob[e.to_off as usize..(e.to_off + e.to_len) as usize]);
+            }
+        }
+        found
+    }
+
     /// A short line that starts with a changing part would match many sentences ("{} items": "Collect items from..."),
     /// so there that part has to be a number, a known word, or a short name in capitals (PNG).
     fn is_value(&self, s: &str) -> bool {
-        s.bytes().any(|b| b.is_ascii_digit()) || self.exact.contains_key(s) || s.len() <= 6 && !s.is_empty() && s.bytes().all(|b| b.is_ascii_uppercase())
+        s.bytes().any(|b| b.is_ascii_digit()) || self.exact_get(s).is_some() || s.len() <= 6 && !s.is_empty() && s.bytes().all(|b| b.is_ascii_uppercase())
     }
 
     fn find(&self, s: &str, deep: bool) -> Option<String> {
-        if let Some(t) = self.exact.get(s) {
-            return Some(t.clone());
+        if let Some(t) = self.exact_get(s) {
+            return Some(t.to_string());
         }
         let key: String = s.chars().take(2).collect();
         let one: String = s.chars().take(1).collect();

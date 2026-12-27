@@ -30,6 +30,21 @@ pub mod sync {
     use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND};
     use windows::Win32::UI::WindowsAndMessaging::HHOOK;
 
+    #[cfg(debug_assertions)]
+    static UI_THREAD_ID: AtomicU32 = AtomicU32::new(0);
+
+    /// Bind the current thread as the owning UI thread for `SyncCell` debug-mode checks.
+    /// Zero cost in release builds; no-op if never called (keeps parallel unit tests happy).
+    #[inline]
+    pub fn bind_ui_thread() {
+        #[cfg(debug_assertions)]
+        {
+            // SAFETY: GetCurrentThreadId has no preconditions.
+            let tid = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+            UI_THREAD_ID.store(tid, Ordering::Release);
+        }
+    }
+
     /// Thread-confined wrapper allowing `Cell`/`RefCell` UI state in `static` variables.
     ///
     /// # Safety Contract
@@ -47,7 +62,17 @@ pub mod sync {
 
     impl<T> Deref for SyncCell<T> {
         type Target = T;
+        #[inline]
         fn deref(&self) -> &T {
+            #[cfg(debug_assertions)]
+            {
+                let owner = UI_THREAD_ID.load(Ordering::Acquire);
+                if owner != 0 {
+                    // SAFETY: GetCurrentThreadId has no preconditions.
+                    let cur = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+                    debug_assert_eq!(cur, owner, "SyncCell accessed from non-UI thread (tid={cur}, ui_tid={owner})");
+                }
+            }
             &self.0
         }
     }

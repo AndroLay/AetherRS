@@ -113,6 +113,20 @@ fn schema(t: &Tool) -> Json {
     ])
 }
 
+/// Security deny-list for `settings.change` invoked through MCP (`aether mcp`).
+/// Protects against indirect prompt injection silently toggling shell mode, security, or add-on policies.
+pub fn is_mcp_setting_blocked(name: &str) -> bool {
+    let low = name.trim().to_ascii_lowercase();
+    matches!(
+        low.as_str(),
+        "shell.shell_mode" | "shell.winkey" | "shell.uwphost" | "shell.safe_mode"
+    ) || low.starts_with("addons.")
+        || low.starts_with("apps.")
+        || low.starts_with("winwidgets.")
+        || low.starts_with("wincomp.")
+        || low.starts_with("updates.")
+}
+
 fn call(name: &str, a: &Json) -> Outcome {
     let tool = TOOLS.iter().find(|t| t.name == name).ok_or_else(|| format!("There is no tool '{name}'"))?;
     for (n, ty, _, need) in tool.args {
@@ -140,7 +154,14 @@ fn call(name: &str, a: &Json) -> Outcome {
             return Err(format!("{action} belongs to the tool {right}"));
         }
         let none = Json::obj([]);
-        return apps::perform(action, if a.get("args").is_null() { &none } else { a.get("args") });
+        let args = if a.get("args").is_null() { &none } else { a.get("args") };
+        if action == "settings.change" {
+            let key = args.get("name").str().unwrap_or("");
+            if is_mcp_setting_blocked(key) {
+                return Err(format!("Changing '{key}' is blocked via MCP for safety; change it in AetherRS Settings or `aether set`."));
+            }
+        }
+        return apps::perform(action, args);
     }
     let s = |k: &str| a.get(k).str().unwrap_or("");
     let n = |k: &str| a.get(k).int();

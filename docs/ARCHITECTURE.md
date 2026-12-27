@@ -69,7 +69,7 @@ flowchart BT
     Core["<b>aether-core</b><br/>windows, drawing, languages, animation"]
     Lib["<b>src/</b><br/>desktop and apps"]
     Ctl["<b>aether-island-ctl</b><br/>command line"]
-    Exe["26 small programs"]
+    Exe["27 small programs"]
 
     Core --> Theme
     Lib --> Core
@@ -81,7 +81,7 @@ flowchart BT
 | Folder | What is in it |
 | :--- | :--- |
 | `crates/aether-core` | What every window needs: drawing, sharp text at any scaling, colors, languages, animation, logs |
-| `crates/aether-*` | Six small libraries without any dependency. You can use them in your own projects |
+| `crates/aether-*` | Seven small libraries without any dependency (8 crates total including `aether-core`). You can use them in your own projects |
 | `src/shell` | The desktop: taskbar, Start, notch, widgets, notifications, shortcuts |
 | `src/files`, `src/notepad`, ... | One folder for each app |
 | `src/bin` | The start of each program, a few lines each |
@@ -200,7 +200,8 @@ flowchart LR
 
 | What | Where it is | Does it leave the PC? |
 | :--- | :--- | :--- |
-| Settings, widgets, notes, clipboard history | `%LOCALAPPDATA%\AetherRS` | No |
+| Settings, widgets, notes | `%LOCALAPPDATA%\AetherRS` | No |
+| Clipboard history (`Win+V`) | RAM only (never written to disk; honors password-manager exclusion formats) | No |
 | Index of file names for the search | `%LOCALAPPDATA%\AetherRS` | No |
 | Sign-in for a calendar you connect | Encrypted by Windows for your account | Only to that calendar service |
 | Weather, news, markets, sports | Loaded when such a widget is on your desktop | The question, for example the city |

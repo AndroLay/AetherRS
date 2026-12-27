@@ -109,3 +109,19 @@ fn p04_zip_slip_and_single_root_guard() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn fase1_mcp_sensitive_setting_denylist() {
+    use aether_rs::agent::mcp::is_mcp_setting_blocked;
+    assert!(is_mcp_setting_blocked("shell.shell_mode"));
+    assert!(is_mcp_setting_blocked("SHELL.WINKEY"));
+    assert!(is_mcp_setting_blocked("addons.paused"));
+    assert!(is_mcp_setting_blocked("apps.notepad"));
+    assert!(is_mcp_setting_blocked("winwidgets.disable"));
+    assert!(is_mcp_setting_blocked("updates.auto"));
+
+    // Benign UI/preference settings remain allowed when requested by user
+    assert!(!is_mcp_setting_blocked("shell.theme"));
+    assert!(!is_mcp_setting_blocked("shell.notchhold"));
+    assert!(!is_mcp_setting_blocked("files.opacity"));
+}
