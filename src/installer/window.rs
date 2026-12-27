@@ -716,12 +716,12 @@ fn pick_folder(owner: HWND, from: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Pixels per unit, and the size of the window. Smaller where the screen has no room for all of it.
+/// Pixels per unit, and the size of the window. Scales cleanly across modern high-DPI and smaller screens (O2).
 fn measure(dpi: f32) -> (f32, i32, i32) {
     let mut work = RECT::default();
     let _ = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
-    let room = ((work.right - work.left) as f32 / W).min((work.bottom - work.top) as f32 / H) * 0.96;
-    let scale = if room > 0.3 { dpi.min(room) } else { dpi };
+    let room = ((work.right - work.left) as f32 / W).min((work.bottom - work.top) as f32 / H) * 0.94;
+    let scale = if room > 0.3 { dpi.min(room).clamp(0.55, 2.25) } else { dpi.clamp(0.75, 2.25) };
     (scale, (W * scale).round() as i32, (H * scale).round() as i32)
 }
 

@@ -14,14 +14,14 @@ pub use advanced::{RESTORE, SHORTCUT, START, WIN_WIDGETS};
 use crate::lang::tr;
 use crate::sky::{at, linear, rgb, Moment, Scene, Sky, Words};
 
-/// The size of the window.
-pub const W: f32 = 900.0;
-pub const H: f32 = 560.0;
-const SCENE: Scene = Scene { left: 0.0, width: W, height: H, kite: (262.0, 292.0), zoom: 1.0, words: Words::Right, morning: false, ground: None };
+/// The initial size of the installer window (O2: comfortable modern desktop dimensions, auto-scaled on small displays).
+pub const W: f32 = 1080.0;
+pub const H: f32 = 660.0;
+const SCENE: Scene = Scene { left: 0.0, width: W, height: H, kite: (310.0, 340.0), zoom: 1.0, words: Words::Right, morning: false, ground: None };
 
 /// The column with the words.
-const X: f32 = 528.0;
-const COL: f32 = 316.0;
+const X: f32 = 608.0;
+const COL: f32 = 408.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {

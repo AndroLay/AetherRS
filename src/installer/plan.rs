@@ -16,18 +16,20 @@ pub struct Program {
     pub about: &'static str,
     /// The switch on the simple page: 0 notch, 1 widgets, 2 File Explorer, 3 apps.
     pub group: u8,
+    /// True when this component integrates with Windows Explorer / shell namespace components (O2).
+    pub explorer_dep: bool,
 }
 
 const fn app(exes: &'static [&'static str], key: &'static str, name: &'static str, about: &'static str) -> Program {
-    Program { exes, switch: ("apps", key), name, about, group: 3 }
+    Program { exes, switch: ("apps", key), name, about, group: 3, explorer_dep: false }
 }
 
 pub const PROGRAMS: [Program; 19] = [
-    Program { exes: &["aetherisland.exe", "aether-island-ctl.exe"], switch: ("shell", "notch"), name: "Aether Island", about: "Music and quick news at the top of the screen", group: 0 },
-    Program { exes: &["aetherwidgets.exe"], switch: ("shell", "widgets"), name: "Widgets", about: "Weather, calendar and more on the desktop", group: 1 },
-    Program { exes: &["aetherfiles.exe"], switch: ("files", "own"), name: "File Explorer", about: "Tabs, tags and a fast search", group: 2 },
-    Program { exes: &["aethersearch.exe"], switch: ("apps", "search"), name: "Fast File Search", about: "Find any file in an instant", group: 2 },
-    Program { exes: &["aethercopy.exe"], switch: ("apps", "copy"), name: "Copy progress", about: "Speed and time left when copying files", group: 2 },
+    Program { exes: &["aetherisland.exe", "aether-island-ctl.exe"], switch: ("shell", "notch"), name: "Aether Island", about: "Music and quick news at the top of the screen", group: 0, explorer_dep: false },
+    Program { exes: &["aetherwidgets.exe"], switch: ("shell", "widgets"), name: "Widgets", about: "Weather, calendar and more on the desktop", group: 1, explorer_dep: false },
+    Program { exes: &["aetherfiles.exe"], switch: ("files", "own"), name: "File Explorer", about: "Tabs, tags, fast search, and Windows shell namespace compatibility", group: 2, explorer_dep: true },
+    Program { exes: &["aethersearch.exe"], switch: ("apps", "search"), name: "Fast File Search", about: "Find any file in an instant", group: 2, explorer_dep: false },
+    Program { exes: &["aethercopy.exe"], switch: ("apps", "copy"), name: "Copy progress", about: "Speed and time left when copying files", group: 2, explorer_dep: false },
     app(&["aethertaskmgr.exe"], "taskmgr", "Task Manager", "Running apps and performance"),
     app(&["aetheradmin.exe"], "admin", "System Tools", "Services, events, registry, devices, and disks"),
     app(&["aethercleanup.exe"], "cleanup", "Disk Cleanup", "Free up storage space"),

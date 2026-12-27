@@ -22,13 +22,13 @@ pub const SHORTCUT: u8 = 1;
 pub const RESTORE: u8 = 2;
 pub const WIN_WIDGETS: u8 = 3;
 
-const PANEL: (f32, f32, f32, f32) = (26.0, 46.0, 848.0, 490.0);
-const NAV: f32 = 42.0;
-const NAV_W: f32 = 178.0;
-const LEFT: f32 = 248.0;
-const WIDE: f32 = 602.0;
+const PANEL: (f32, f32, f32, f32) = (28.0, 46.0, 1024.0, 588.0);
+const NAV: f32 = 44.0;
+const NAV_W: f32 = 192.0;
+const LEFT: f32 = 264.0;
+const WIDE: f32 = 764.0;
 const TOP: f32 = 124.0;
-const FOOT: f32 = 482.0;
+const FOOT: f32 = 578.0;
 const ACCENT: u32 = 0x7B55F5;
 
 fn megabytes(b: u64) -> String {
@@ -125,12 +125,22 @@ impl View {
             self.chip(st, rect(right, 66.0, w + 26.0, 30.0), &tr(label), hit, false, a);
             right -= 8.0;
         }
-        const ROW: f32 = 38.5;
-        const COLUMN: f32 = 293.0;
-        let half = PROGRAMS.len().div_ceil(2);
-        for (i, p) in PROGRAMS.iter().enumerate() {
-            let x = LEFT + if i < half { 0.0 } else { COLUMN + 16.0 };
-            let y = TOP - 8.0 + ROW * (i % half) as f32;
+        // Group A: Independent Applications (can run without Windows Explorer, O2).
+        let indep: Vec<(usize, &crate::installer::plan::Program)> =
+            PROGRAMS.iter().enumerate().filter(|(_, p)| !p.explorer_dep).collect();
+        let shell_dep: Vec<(usize, &crate::installer::plan::Program)> =
+            PROGRAMS.iter().enumerate().filter(|(_, p)| p.explorer_dep).collect();
+
+        if let Some((l, ..)) = self.layout(&tr("Independent Applications \u{2014} run with AetherRS without requiring Windows Explorer"), Style::Small, WIDE, true) {
+            self.put(&l, LEFT, TOP - 10.0, 0xA9C8FF, 0.95 * a);
+        }
+        const ROW: f32 = 34.5;
+        const COLUMN: f32 = 374.0;
+        let half = indep.len().div_ceil(2);
+        let grid_top = TOP + 10.0;
+        for (slot, &(i, p)) in indep.iter().enumerate() {
+            let x = LEFT + if slot < half { 0.0 } else { COLUMN + 16.0 };
+            let y = grid_top + ROW * (slot % half) as f32;
             let hit = Hit::Program(i as u8);
             let r = rect(x - 8.0, y, COLUMN + 8.0, ROW - 1.5);
             if st.hover == Some(hit) {
@@ -138,13 +148,42 @@ impl View {
             }
             self.offer(st, r, hit, 8.0);
             let k = st.knobs[State::PARTS + i];
-            if let Some((l, ..)) = self.layout(&tr(p.name), Style::Row, COLUMN - 60.0, true) {
-                self.put(&l, x, y + 1.0, WHITE, (0.62 + 0.38 * k) * a);
+            if let Some((l, ..)) = self.layout(&tr(p.name), Style::Row, COLUMN - 56.0, true) {
+                self.put(&l, x, y + 0.5, WHITE, (0.62 + 0.38 * k) * a);
             }
-            if let Some((l, ..)) = self.layout(&tr(p.about), Style::Small, COLUMN - 60.0, true) {
-                self.put(&l, x, y + 18.5, SOFT, (0.55 + 0.35 * k) * a);
+            if let Some((l, ..)) = self.layout(&tr(p.about), Style::Small, COLUMN - 56.0, true) {
+                self.put(&l, x, y + 17.0, SOFT, (0.55 + 0.35 * k) * a);
             }
             self.switch(x + COLUMN - 40.0, y + (ROW - 23.5) * 0.5, k, a);
+        }
+
+        // Group B: Applications Requiring Windows Explorer / Shell Components (Side-by-Side coexistence, O2).
+        let sec_y = grid_top + ROW * half as f32 + 12.0;
+        self.lines(&[(LEFT, sec_y - 4.0), (LEFT + WIDE, sec_y - 4.0)], 1.0, WHITE, 0.10 * a);
+        if let Some((l, ..)) = self.layout(&tr("Applications Requiring Windows Explorer or Shell Components"), Style::Small, WIDE, true) {
+            self.put(&l, LEFT, sec_y + 2.0, 0xFFD28E, 0.95 * a);
+        }
+        let mut cy = sec_y + 20.0;
+        for (i, p) in shell_dep {
+            let hit = Hit::Program(i as u8);
+            let r = rect(LEFT - 8.0, cy, WIDE + 8.0, 36.0);
+            if st.hover == Some(hit) {
+                self.round(r, 8.0, WHITE, 0.07 * a);
+            }
+            self.offer(st, r, hit, 8.0);
+            let k = st.knobs[State::PARTS + i];
+            if let Some((l, ..)) = self.layout(&tr(p.name), Style::Row, WIDE - 60.0, true) {
+                self.put(&l, LEFT, cy + 1.0, WHITE, (0.62 + 0.38 * k) * a);
+            }
+            if let Some((l, ..)) = self.layout(&tr(p.about), Style::Small, WIDE - 60.0, true) {
+                self.put(&l, LEFT, cy + 17.5, SOFT, (0.55 + 0.35 * k) * a);
+            }
+            self.switch(LEFT + WIDE - 40.0, cy + 6.0, k, a);
+            cy += 38.0;
+        }
+        let note = tr("Some Windows apps depend on Windows Explorer or shell components. When opened, AetherRS and Windows Explorer operate side by side \u{2014} this is expected compatibility behavior, not an installation failure.");
+        if let Some((l, ..)) = self.layout(&note, Style::Small, WIDE, false) {
+            self.put(&l, LEFT, cy + 2.0, SOFT, 0.85 * a);
         }
     }
 
