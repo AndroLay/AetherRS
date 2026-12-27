@@ -68,7 +68,11 @@ pub enum Hit {
     Recent(usize),
     ClearRecent,
     Row(usize),
+    QueueDel(usize),
     LibRow(usize),
+    LibAdd(usize),
+    LibFilter(u8),
+    ResumeLast,
     QueueClear,
     Content,
 }
@@ -149,6 +153,7 @@ pub struct Player {
     pub queue_scroll: f32,
     pub lib_open: bool,
     pub lib_items: Vec<String>,
+    pub lib_filter: u8, // 0=All, 1=Audio, 2=Video
     pub lib_scroll: f32,
     pub lib_rect: D2D_RECT_F,
     pub subs: Vec<extras::SubCue>,
@@ -224,6 +229,7 @@ impl Player {
             queue_scroll: 0.0,
             lib_open: false,
             lib_items: Vec::new(),
+            lib_filter: 0,
             lib_scroll: 0.0,
             lib_rect: D2D_RECT_F::default(),
             subs: Vec::new(),

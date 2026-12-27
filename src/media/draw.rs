@@ -281,16 +281,174 @@ fn bar(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, h: f32, video: bool, dark: b
     }
 }
 
-/// Nothing is open: a black screen with one line that says how to begin. Recent files are in the menu.
+/// Home Library screen when nothing is playing: Open File / Open Folder / Resume, Recent files (with Clear),
+/// and auto-scanned Music & Videos library with Audio/Video filter and one-click Play or + Queue.
 fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
     let s = p.scale;
-    let (cx, cy) = ((area.left + area.right) / 2.0, (area.top + area.bottom) / 2.0);
-    let hint = "Drop a file here, or click to open one";
-    let half = p.gpu.text_w(hint, &pen.f.center) / 2.0 + 20.0 * s;
-    let r = rect(cx - half, cy - 18.0 * s, cx + half, cy + 18.0 * s);
-    let hot = p.hot == Some(Hit::OpenFile);
-    pen.text(hint, &pen.f.center, r, if hot { pl.text } else { pl.dim });
-    p.hits.push((r, Hit::OpenFile));
+    let acc = crate::aether_settings::ui::accent(p.dark);
+    let on_acc = if p.dark { gray(0.0) } else { gray(1.0) };
+    let pad = 28.0 * s;
+    let l = area.left + pad;
+    let r = (area.right - pad).max(l + 200.0 * s);
+    let mut y = area.top + 24.0 * s;
+
+    // Header + action pills
+    pen.text("Media Player", &pen.f.big_title, rect(l, y, l + 240.0 * s, y + 36.0 * s), pl.text);
+    let mut rx = r;
+    let btn_h = 34.0 * s;
+    let open_f_w = 112.0 * s;
+    let r_fold = rect(rx - open_f_w, y + 2.0 * s, rx, y + 2.0 * s + btn_h);
+    pen.fill(r_fold, 6.0 * s, if p.hot == Some(Hit::OpenFolder) { pl.hover } else { pl.panel });
+    pen.text("Open folder", &pen.f.center, r_fold, pl.text);
+    p.hits.push((r_fold, Hit::OpenFolder));
+    rx = r_fold.left - 8.0 * s;
+
+    let open_w = 104.0 * s;
+    let r_open = rect(rx - open_w, y + 2.0 * s, rx, y + 2.0 * s + btn_h);
+    pen.fill(
+        r_open,
+        6.0 * s,
+        if p.hot == Some(Hit::OpenFile) { rgba(acc.r * 0.9, acc.g * 0.9, acc.b * 0.9, 1.0) } else { acc },
+    );
+    pen.text("Open file", &pen.f.center, r_open, on_acc);
+    p.hits.push((r_open, Hit::OpenFile));
+    rx = r_open.left - 8.0 * s;
+
+    if super::win::has_saved_queue() && rx - l > 360.0 * s {
+        let rw = 104.0 * s;
+        let r_res = rect(rx - rw, y + 2.0 * s, rx, y + 2.0 * s + btn_h);
+        pen.fill(r_res, 6.0 * s, if p.hot == Some(Hit::ResumeLast) { pl.hover } else { pl.panel });
+        pen.text("Resume last", &pen.f.center, r_res, pl.text);
+        p.hits.push((r_res, Hit::ResumeLast));
+    }
+    y += 50.0 * s;
+
+    // Recently played section (compact horizontal chips + Clear)
+    if !p.recent.is_empty() {
+        pen.text("Recently played", &pen.f.title, rect(l, y, r - 90.0 * s, y + 24.0 * s), pl.text);
+        let clr_r = rect(r - 82.0 * s, y, r, y + 24.0 * s);
+        if p.hot == Some(Hit::ClearRecent) {
+            pen.fill(clr_r, 5.0 * s, pl.hover);
+        }
+        pen.text("Clear", &pen.f.center, clr_r, pl.dim);
+        p.hits.push((clr_r, Hit::ClearRecent));
+        y += 30.0 * s;
+
+        let mut cx = l;
+        let chip_h = 34.0 * s;
+        let recent = p.recent.clone();
+        for (i, path) in recent.iter().take(6).enumerate() {
+            let name = meta::name_of(path);
+            let cw = (p.gpu.text_w(name, &pen.f.small) + 34.0 * s).clamp(90.0 * s, 210.0 * s);
+            if cx + cw > r && cx > l {
+                break;
+            }
+            let cr = rect(cx, y, cx + cw, y + chip_h);
+            pen.fill(cr, 7.0 * s, if p.hot == Some(Hit::Recent(i)) { pl.hover } else { pl.panel });
+            let g = if meta::is_video_type(path) { '\u{E714}' } else { '\u{E8D6}' };
+            pen.glyph(g, &pen.f.small, rect(cr.left + 8.0 * s, cr.top, cr.left + 26.0 * s, cr.bottom), pl.dim);
+            pen.text(crate::lang::keep(name), &pen.f.small, rect(cr.left + 26.0 * s, cr.top, cr.right - 8.0 * s, cr.bottom), pl.text);
+            p.hits.push((cr, Hit::Recent(i)));
+            cx += cw + 8.0 * s;
+        }
+        y += chip_h + 18.0 * s;
+    }
+
+    // Music & Videos Library section + filter tabs
+    let filtered: Vec<usize> = p
+        .lib_items
+        .iter()
+        .enumerate()
+        .filter(|(_, path)| match p.lib_filter {
+            1 => !meta::is_video_type(path),
+            2 => meta::is_video_type(path),
+            _ => true,
+        })
+        .map(|(i, _)| i)
+        .collect();
+
+    let hdr_lbl = format!("Music & Videos Library ({})", filtered.len());
+    pen.text(&hdr_lbl, &pen.f.title, rect(l, y, r - 210.0 * s, y + 28.0 * s), pl.text);
+    let mut fx = r - 196.0 * s;
+    for (idx, lbl) in [(0u8, "All"), (1, "Audio"), (2, "Video")] {
+        let fr = rect(fx, y, fx + 62.0 * s, y + 26.0 * s);
+        let active = p.lib_filter == idx;
+        pen.fill(
+            fr,
+            6.0 * s,
+            if active { acc } else if p.hot == Some(Hit::LibFilter(idx)) { pl.hover } else { pl.panel },
+        );
+        pen.text(lbl, &pen.f.center, fr, if active { on_acc } else { pl.text });
+        p.hits.push((fr, Hit::LibFilter(idx)));
+        fx += 66.0 * s;
+    }
+    y += 36.0 * s;
+
+    let list_r = rect(l, y, r, (area.bottom - 16.0 * s).max(y + 40.0 * s));
+    p.lib_rect = list_r;
+    if filtered.is_empty() {
+        let cy = (list_r.top + list_r.bottom) * 0.5;
+        pen.glyph('\u{E8D6}', &pen.f.icon_huge, rect(list_r.left, cy - 72.0 * s, list_r.right, cy - 12.0 * s), pl.dim);
+        pen.text("Drop a media file here, or click Open file to start playing", &pen.f.center, rect(list_r.left, cy - 6.0 * s, list_r.right, cy + 22.0 * s), pl.dim);
+        return;
+    }
+
+    let rh = 48.0 * s;
+    let total_h = filtered.len() as f32 * rh;
+    let max_s = (total_h - (list_r.bottom - list_r.top)).max(0.0);
+    p.lib_scroll = p.lib_scroll.clamp(0.0, max_s);
+    let first = ((p.lib_scroll / rh).floor() as usize).min(filtered.len());
+    let visible = ((list_r.bottom - list_r.top) / rh).ceil() as usize + 1;
+
+    pen.clip(list_r);
+    for slot in first..(first + visible).min(filtered.len()) {
+        let i = filtered[slot];
+        let ry = list_r.top + slot as f32 * rh - p.lib_scroll;
+        let row_r = rect(list_r.left, ry + 2.0 * s, list_r.right - 10.0 * s, ry + rh - 2.0 * s);
+        let path = p.lib_items[i].clone();
+        let hot = p.hot == Some(Hit::LibRow(i)) || p.hot == Some(Hit::LibAdd(i));
+        pen.fill(row_r, 6.0 * s, if hot { pl.hover } else { pl.panel });
+        let is_vid = meta::is_video_type(&path);
+        pen.glyph(
+            if is_vid { '\u{E714}' } else { '\u{E8D6}' },
+            &pen.f.icon,
+            rect(row_r.left + 8.0 * s, row_r.top, row_r.left + 42.0 * s, row_r.bottom),
+            if is_vid { acc } else { pl.dim },
+        );
+        let name = meta::name_of(&path).to_string();
+        let parent = std::path::Path::new(&path)
+            .parent()
+            .and_then(|d| d.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let sub = if parent.is_empty() {
+            if is_vid { "Video".to_string() } else { "Audio".to_string() }
+        } else {
+            format!("{} \u{00B7} {parent}", if is_vid { "Video" } else { "Audio" })
+        };
+        let add_r = rect(row_r.right - 78.0 * s, row_r.top + 8.0 * s, row_r.right - 8.0 * s, row_r.bottom - 8.0 * s);
+        pen.text(crate::lang::keep(&name), &pen.f.text, rect(row_r.left + 46.0 * s, row_r.top + 4.0 * s, add_r.left - 10.0 * s, row_r.top + 24.0 * s), pl.text);
+        pen.text(crate::lang::keep(&sub), &pen.f.small, rect(row_r.left + 46.0 * s, row_r.top + 23.0 * s, add_r.left - 10.0 * s, row_r.bottom - 3.0 * s), pl.dim);
+
+        let vis_row = rect(row_r.left, row_r.top.max(list_r.top), add_r.left - 4.0 * s, row_r.bottom.min(list_r.bottom));
+        if vis_row.bottom > vis_row.top {
+            p.hits.push((vis_row, Hit::LibRow(i)));
+        }
+        pen.fill(add_r, 5.0 * s, if p.hot == Some(Hit::LibAdd(i)) { acc } else { pl.tile });
+        pen.text("+ Queue", &pen.f.small, rect(add_r.left + 10.0 * s, add_r.top, add_r.right - 4.0 * s, add_r.bottom), if p.hot == Some(Hit::LibAdd(i)) { on_acc } else { pl.text });
+        let vis_add = rect(add_r.left, add_r.top.max(list_r.top), add_r.right, add_r.bottom.min(list_r.bottom));
+        if vis_add.bottom > vis_add.top {
+            p.hits.push((vis_add, Hit::LibAdd(i)));
+        }
+    }
+    pen.unclip();
+
+    if max_s > 1.0 {
+        let vh = list_r.bottom - list_r.top;
+        let th = (vh * vh / total_h.max(vh)).clamp(24.0 * s, vh);
+        let ty = list_r.top + (vh - th) * (p.lib_scroll / max_s);
+        pen.fill(rect(list_r.right - 5.0 * s, ty, list_r.right - 1.0 * s, ty + th), 2.0 * s, pl.dim);
+    }
 }
 
 fn now_playing(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
@@ -366,17 +524,20 @@ fn queue_panel(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, bottom: f32, dark: b
         let y = list.top + i as f32 * rh - p.queue_scroll;
         let r = rect(qx + 8.0 * s, y + 2.0 * s, w - 8.0 * s, y + rh - 2.0 * s);
         let cur = i == p.pos;
+        let row_hot = p.hot == Some(Hit::Row(i)) || p.hot == Some(Hit::QueueDel(i));
         if cur {
             pen.fill(r, 4.0 * s, rgba(acc.r, acc.g, acc.b, 0.16));
             pen.fill(rect(r.left, r.top + 16.0 * s, r.left + 3.0 * s, r.bottom - 16.0 * s), 1.5 * s, acc);
-        } else if p.hot == Some(Hit::Row(i)) {
+        } else if row_hot {
             pen.fill(r, 4.0 * s, pl.hover);
         }
         let path = p.queue[i].clone();
         let tags = p.tags.get(&path).clone();
         let dur = if tags.duration > 0.0 { clock(tags.duration) } else { String::new() };
         let dw = p.gpu.text_w(&dur, &pen.f.small);
-        let tr = r.right - 12.0 * s - dw - 12.0 * s;
+        let del_w = 28.0 * s;
+        let del_r = rect(r.right - del_w - 4.0 * s, y + 14.0 * s, r.right - 4.0 * s, y + rh - 14.0 * s);
+        let tr = del_r.left - 8.0 * s - dw - 8.0 * s;
         let line2 = tags.line2();
         let color = if cur { acc } else { pl.text };
         if line2.is_empty() {
@@ -385,10 +546,20 @@ fn queue_panel(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, bottom: f32, dark: b
             pen.text(crate::lang::keep(&tags.title), &pen.f.text, rect(r.left + 14.0 * s, y + 8.0 * s, tr, y + 30.0 * s), color);
             pen.text(crate::lang::keep(&line2), &pen.f.small, rect(r.left + 14.0 * s, y + 29.0 * s, tr, y + 48.0 * s), pl.dim);
         }
-        pen.text(&dur, &pen.f.small, rect(r.right - 12.0 * s - dw, y, r.right, y + rh), pl.dim);
-        let vis = rect(r.left, r.top.max(list.top), r.right, r.bottom.min(list.bottom));
+        pen.text(&dur, &pen.f.small, rect(del_r.left - 8.0 * s - dw, y, del_r.left - 4.0 * s, y + rh), pl.dim);
+        let vis = rect(r.left, r.top.max(list.top), del_r.left - 2.0 * s, r.bottom.min(list.bottom));
         if vis.bottom > vis.top {
             p.hits.push((vis, Hit::Row(i)));
+        }
+        if row_hot || cur {
+            if p.hot == Some(Hit::QueueDel(i)) {
+                pen.fill(del_r, 4.0 * s, rgba(0.85, 0.22, 0.26, 0.85));
+            }
+            pen.glyph('\u{E711}', &pen.f.small, del_r, if p.hot == Some(Hit::QueueDel(i)) { gray(1.0) } else { pl.dim });
+        }
+        let vis_del = rect(del_r.left, del_r.top.max(list.top), del_r.right, del_r.bottom.min(list.bottom));
+        if vis_del.bottom > vis_del.top {
+            p.hits.push((vis_del, Hit::QueueDel(i)));
         }
     }
     pen.unclip();
@@ -459,7 +630,7 @@ pub fn paint(p: &mut Player) {
     let (w, h) = p.client();
     let video = p.video_mode();
     let blank = p.queue.is_empty();
-    let dark = p.dark || video || blank;
+    let dark = p.dark || video;
     let pl = pal(dark);
     p.hits.clear();
     let qw = if p.queue_open || p.lib_open { QUEUE_W * s } else { 0.0 };
@@ -475,7 +646,7 @@ pub fn paint(p: &mut Player) {
     // SAFETY: drawing on the back buffer of this frame.
     unsafe {
         dc.BeginDraw();
-        dc.Clear(Some(&if video || blank { gray(0.0) } else { pl.bg }));
+        dc.Clear(Some(&if video { gray(0.0) } else { pl.bg }));
     }
     if video {
         p.gpu.draw_frame(video_rect(p.vsize, content_w, h, p.aspect));

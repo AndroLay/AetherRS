@@ -40,6 +40,15 @@ const SLIDE_MS: u32 = 4000;
 const MAX_ZOOM: f32 = 32.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GalleryTab {
+    All,
+    Favorites,
+    Screenshots,
+    CameraRoll,
+    Folder(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
     ZoomOut,
     ZoomPct,
@@ -57,6 +66,14 @@ pub enum Hit {
     InfoClose,
     Open,
     Film(usize),
+    BackToGallery,
+    GalTab(GalleryTab),
+    GalItem(usize),
+    GalFav(usize),
+    GalDel(usize),
+    GalSort,
+    GalRefresh,
+    GalAddFolder,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -170,6 +187,17 @@ pub struct View {
     pub tip: Option<(Hit, Instant)>,
     pub hits: Vec<(D2D_RECT_F, Hit)>,
     opened_at: Instant,
+    /// Full Windows 11 + mobile-inspired Gallery View state.
+    pub gallery_mode: bool,
+    pub gallery_loading: bool,
+    pub gallery_tab: GalleryTab,
+    pub gallery_items: Vec<img::GalleryItem>,
+    pub gallery_folders: Vec<(String, String, usize)>,
+    pub gallery_extra_folders: Vec<String>,
+    pub gallery_scroll: f32,
+    pub gallery_max_scroll: f32,
+    pub gallery_thumbs_requested: std::collections::HashSet<String>,
+    pub favorites: std::collections::HashSet<String>,
 }
 
 impl View {
@@ -182,7 +210,7 @@ impl View {
             list: Vec::new(),
             all_list: Vec::new(),
             fav_only: false,
-            sort_mode: SortMode::Name,
+            sort_mode: SortMode::DateDesc,
             idx: 0,
             cache: Vec::new(),
             cur: None,
@@ -213,7 +241,130 @@ impl View {
             tip: None,
             hits: Vec::new(),
             opened_at: Instant::now(),
+            gallery_mode: false,
+            gallery_loading: false,
+            gallery_tab: GalleryTab::All,
+            gallery_items: Vec::new(),
+            gallery_folders: Vec::new(),
+            gallery_extra_folders: Vec::new(),
+            gallery_scroll: 0.0,
+            gallery_max_scroll: 0.0,
+            gallery_thumbs_requested: std::collections::HashSet::new(),
+            favorites: load_favorites(),
         }
+    }
+
+    pub fn enter_gallery(&mut self) {
+        self.gallery_mode = true;
+        self.favorites = load_favorites();
+        self.crop_mode = false;
+        self.crop_drag = None;
+        self.crop_rect = None;
+        if self.gallery_items.is_empty() && !self.gallery_loading {
+            self.start_gallery_scan();
+        }
+        self.title();
+        self.redraw();
+    }
+
+    pub fn start_gallery_scan(&mut self) {
+        self.gallery_loading = true;
+        self.gallery_thumbs_requested.clear();
+        img::scan_gallery_async(self.h, self.gallery_extra_folders.clone());
+        self.redraw();
+    }
+
+    pub fn set_gallery_items(&mut self, items: Vec<img::GalleryItem>) {
+        self.gallery_loading = false;
+        self.favorites = load_favorites();
+        let mut counts: std::collections::BTreeMap<String, (String, String, usize)> = std::collections::BTreeMap::new();
+        for it in &items {
+            let k = it.folder_path.to_ascii_lowercase();
+            let entry = counts.entry(k).or_insert_with(|| (it.folder_name.clone(), it.folder_path.clone(), 0));
+            entry.2 += 1;
+        }
+        let mut folders: Vec<(String, String, usize)> = counts.into_values().collect();
+        folders.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase())));
+        self.gallery_folders = folders;
+        self.gallery_items = items;
+        self.gallery_scroll = self.gallery_scroll.clamp(0.0, self.gallery_max_scroll.max(0.0));
+        self.title();
+        self.redraw();
+    }
+
+    pub fn filtered_gallery_indices(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = self
+            .gallery_items
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| match self.gallery_tab {
+                GalleryTab::All => true,
+                GalleryTab::Favorites => self.favorites.contains(&it.path.trim().to_ascii_lowercase()),
+                GalleryTab::Screenshots => it.is_screenshot,
+                GalleryTab::CameraRoll => it.is_camera,
+                GalleryTab::Folder(fi) => self
+                    .gallery_folders
+                    .get(fi)
+                    .is_some_and(|(_, fp, _)| it.folder_path.eq_ignore_ascii_case(fp)),
+            })
+            .map(|(i, _)| i)
+            .collect();
+        match self.sort_mode {
+            SortMode::DateDesc => out.sort_by(|&a, &b| {
+                self.gallery_items[b]
+                    .modified_secs
+                    .cmp(&self.gallery_items[a].modified_secs)
+                    .then_with(|| img::logical_cmp(img::name_of(&self.gallery_items[a].path), img::name_of(&self.gallery_items[b].path)))
+            }),
+            SortMode::Name => out.sort_by(|&a, &b| {
+                img::logical_cmp(img::name_of(&self.gallery_items[a].path), img::name_of(&self.gallery_items[b].path))
+            }),
+            SortMode::SizeDesc => out.sort_by(|&a, &b| {
+                self.gallery_items[b]
+                    .size_bytes
+                    .cmp(&self.gallery_items[a].size_bytes)
+            }),
+        }
+        out
+    }
+
+    pub fn open_from_gallery(&mut self, item_idx: usize) {
+        let indices = self.filtered_gallery_indices();
+        let list: Vec<String> = indices.iter().filter_map(|&i| self.gallery_items.get(i).map(|x| x.path.clone())).collect();
+        let pos = indices.iter().position(|&i| i == item_idx).unwrap_or(0);
+        if list.is_empty() {
+            return;
+        }
+        self.list = list;
+        self.all_list.clear();
+        self.fav_only = false;
+        self.gallery_mode = false;
+        self.cache.clear();
+        self.go(pos);
+    }
+
+    pub fn toggle_gallery_fav(&mut self, item_idx: usize) {
+        let Some(path) = self.gallery_items.get(item_idx).map(|x| x.path.clone()) else { return };
+        let added = toggle_favorite_path(&path);
+        self.favorites = load_favorites();
+        self.say(if added { "Added to Favorites" } else { "Removed from Favorites" });
+    }
+
+    pub fn cycle_gallery_sort(&mut self) {
+        self.sort_mode = match self.sort_mode {
+            SortMode::DateDesc => SortMode::Name,
+            SortMode::Name => SortMode::SizeDesc,
+            SortMode::SizeDesc => SortMode::DateDesc,
+        };
+        self.gallery_scroll = 0.0;
+        self.redraw();
+    }
+
+    pub fn add_gallery_folder(&mut self, folder: String) {
+        if !self.gallery_extra_folders.iter().any(|f| f.eq_ignore_ascii_case(&folder)) {
+            self.gallery_extra_folders.push(folder);
+        }
+        self.start_gallery_scan();
     }
 
     pub fn redraw(&self) {
@@ -451,7 +602,14 @@ impl View {
             Hit::Prev => "Previous (Left arrow)",
             Hit::Next => "Next (Right arrow)",
             Hit::InfoClose => "Close",
-            Hit::Open => "",
+            Hit::Open => "Open picture",
+            Hit::BackToGallery => "Back to Gallery (Esc)",
+            Hit::GalSort => "Change sort order",
+            Hit::GalRefresh => "Refresh gallery",
+            Hit::GalAddFolder => "Add folder to gallery",
+            Hit::GalFav(_) => "Toggle favorite",
+            Hit::GalDel(_) => "Move to Recycle Bin",
+            Hit::GalTab(_) | Hit::GalItem(_) => "",
             Hit::Film(i) => {
                 return self.list.get(i).map(|p| img::name_of(p).to_string()).unwrap_or_default();
             }
@@ -477,6 +635,7 @@ impl View {
         };
         let (list, idx) = img::folder_images(&file);
         self.list = list;
+        self.gallery_mode = false;
         self.cache.clear();
         self.go(idx);
     }
@@ -541,7 +700,7 @@ impl View {
     }
 
     fn trim_cache(&mut self) {
-        // Keep only the active full-res image in memory; neighbors keep tiny 96x68 thumbnails only.
+        // Keep only the active full-res image in memory; neighbors keep thumbnails only.
         let active_path = self.path().map(str::to_string);
         self.cache.retain(|c| {
             let is_cur = active_path.as_deref() == Some(c.path.as_str());
@@ -552,7 +711,12 @@ impl View {
             self.cache.drain(..keep_from);
         }
         self.cache.shrink_to_fit();
-        self.thumb_bmps.retain(|p, _| self.list.iter().any(|x| x == p));
+        if !self.gallery_mode {
+            self.thumb_bmps.retain(|p, _| self.list.iter().any(|x| x == p));
+        } else if self.thumb_bmps.len() > 220 {
+            self.thumb_bmps.clear();
+            self.gallery_thumbs_requested.clear();
+        }
     }
 
     pub fn start_anim(&mut self) {
@@ -596,6 +760,15 @@ impl View {
     }
 
     pub fn decoded(&mut self, d: Decoded) {
+        if self.gallery_mode {
+            if !d.thumb.is_empty() && d.tw > 0 && d.th > 0 {
+                if let Some(b) = self.gfx.bitmap(&d.thumb, d.tw, d.th) {
+                    self.thumb_bmps.insert(d.path.clone(), b);
+                    self.redraw();
+                }
+            }
+            return;
+        }
         if !self.list.contains(&d.path) {
             return;
         }
@@ -627,21 +800,30 @@ impl View {
     }
 
     fn title(&self) {
-        let t = match self.path() {
-            Some(p) => {
-                let name = img::name_of(p);
-                let pos = if self.list.len() > 1 {
-                    format!(" ({}/{})", self.idx + 1, self.list.len())
-                } else {
-                    String::new()
-                };
-                let dims = self
-                    .shown()
-                    .map(|d| format!(" · {}×{}", d.src_w, d.src_h))
-                    .unwrap_or_default();
-                format!("{name}{pos}{dims} - Photos")
+        let t = if self.gallery_mode {
+            let n = self.filtered_gallery_indices().len();
+            if n > 0 {
+                format!("Photos \u{2014} Gallery ({n})")
+            } else {
+                "Photos \u{2014} Gallery".to_string()
             }
-            None => "Photos".to_string(),
+        } else {
+            match self.path() {
+                Some(p) => {
+                    let name = img::name_of(p);
+                    let pos = if self.list.len() > 1 {
+                        format!(" ({}/{})", self.idx + 1, self.list.len())
+                    } else {
+                        String::new()
+                    };
+                    let dims = self
+                        .shown()
+                        .map(|d| format!(" · {}×{}", d.src_w, d.src_h))
+                        .unwrap_or_default();
+                    format!("{name}{pos}{dims} - Photos")
+                }
+                None => "Photos".to_string(),
+            }
         };
         let wz = windows::core::HSTRING::from(t);
         // SAFETY: window owned by this thread; the string lives for the call.
@@ -694,18 +876,26 @@ impl View {
         self.go(i);
     }
 
-    /// The file was deleted: drop it from the list and show its neighbor.
+    /// The file was deleted: drop it from the list (and Gallery) and show its neighbor.
     pub fn removed(&mut self, path: &str) {
-        let Some(i) = self.list.iter().position(|p| p == path) else { return };
+        self.gallery_items.retain(|g| !g.path.eq_ignore_ascii_case(path));
+        self.thumb_bmps.remove(path);
+        let Some(i) = self.list.iter().position(|p| p.eq_ignore_ascii_case(path)) else {
+            self.redraw();
+            return;
+        };
         self.list.remove(i);
         self.cache.retain(|c| c.path != path);
         if self.cur.as_ref().is_some_and(|c| c.path == path) {
             self.cur = None;
             self.bmp = None;
         }
-        if self.list.is_empty() {
+        if self.gallery_mode {
+            self.title();
+            self.redraw();
+        } else if self.list.is_empty() {
             self.idx = 0;
-            self.go(0);
+            self.enter_gallery();
         } else {
             self.go(i.min(self.list.len() - 1));
         }

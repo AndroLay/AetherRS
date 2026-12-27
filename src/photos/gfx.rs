@@ -368,6 +368,30 @@ pub fn paint(v: &mut View, hdc: HDC) {
         rt.SetTransform(&Matrix3x2::identity());
         rt.Clear(Some(&if shell { gray(0.0) } else { pl.canvas }));
     }
+    if v.gallery_mode {
+        paint_gallery(&p, &pl, v, cw, ch);
+        // Short notice ("Added to Favorites") near the bottom.
+        if let Some(t) = v.toast_text() {
+            let tw = v.gfx.text_w(&t, false) + 32.0 * s;
+            let mx = cw * 0.5;
+            let r = rect(mx - tw / 2.0, ch - 60.0 * s, mx + tw / 2.0, ch - 24.0 * s);
+            p.fill(r, 6.0 * s, pl.float);
+            p.text(&t, &f.center, r, pl.text);
+        }
+        let res = unsafe { rt.EndDraw(None, None) };
+        if let Err(e) = res {
+            if e.code().0 == D2DERR_RECREATE_TARGET {
+                v.gfx.lost();
+                v.bmp = None;
+                v.thumb_bmps.clear();
+            }
+        } else if !hdc.0.is_null() {
+            unsafe {
+                let _ = BitBlt(hdc, 0, 0, bw, bh, Some(mem_dc), 0, 0, SRCCOPY);
+            }
+        }
+        return;
+    }
     let area = v.area();
     v.layout_zoom();
 
@@ -628,16 +652,29 @@ fn toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
     }
     let left_end = x - 16.0 * s;
 
-    // File name and position in the folder.
-    if !v.list.is_empty() {
+    // Back to Gallery button + File name and position in the folder.
+    let mut name_x = 12.0 * s;
+    let back_w = 88.0 * s;
+    let back_r = rect(name_x, top, name_x + back_w, bot);
+    if v.pressed == Some(Hit::BackToGallery) && v.hot == Some(Hit::BackToGallery) {
+        p.fill(back_r, 5.0 * s, pl.press);
+    } else if v.hot == Some(Hit::BackToGallery) {
+        p.fill(back_r, 5.0 * s, pl.hover);
+    }
+    p.glyph('\u{E72B}', rect(back_r.left + 4.0 * s, back_r.top, back_r.left + 26.0 * s, back_r.bottom), pl.text);
+    p.text("Gallery", &p.f.text, rect(back_r.left + 28.0 * s, back_r.top, back_r.right - 4.0 * s, back_r.bottom), pl.text);
+    v.hits.push((back_r, Hit::BackToGallery));
+    name_x = back_r.right + 10.0 * s;
+
+    if !v.list.is_empty() && left_end > name_x + 40.0 * s {
         let name = super::img::name_of(&v.list[v.idx]).to_string();
         let count = format!("{} of {}", v.idx + 1, v.list.len());
         let cnt_w = v.gfx.text_w(&count, true) + 12.0 * s;
-        let room = left_end - 16.0 * s;
+        let room = left_end - name_x;
         let name_w = v.gfx.text_w(&name, false).min((room - cnt_w).max(0.0));
-        p.text(&name, &p.f.text, rect(16.0 * s, 0.0, 16.0 * s + name_w, BAR * s), pl.text);
+        p.text(&name, &p.f.text, rect(name_x, 0.0, name_x + name_w, BAR * s), pl.text);
         if room - name_w > cnt_w * 0.6 {
-            p.text(&count, &p.f.dim, rect(16.0 * s + name_w + 12.0 * s, 0.0, left_end, BAR * s), pl.dim);
+            p.text(&count, &p.f.dim, rect(name_x + name_w + 10.0 * s, 0.0, left_end, BAR * s), pl.dim);
         }
     }
 
@@ -714,5 +751,359 @@ fn info_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
 impl Gfx {
     pub fn dw(&self) -> &IDWriteFactory {
         &self.dw
+    }
+}
+
+fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
+    let s = v.scale;
+    let bar_h = BAR * s;
+    let acc = crate::aether_settings::ui::accent(v.dark);
+    let on_acc = if v.dark { gray(0.0) } else { gray(1.0) };
+    let filtered = v.filtered_gallery_indices();
+
+    // Top bar.
+    p.fill(rect(0.0, 0.0, cw, bar_h), 0.0, pl.bar);
+    p.fill(rect(0.0, bar_h - 1.0, cw, bar_h), 0.0, pl.line);
+
+    let tab_title = match v.gallery_tab {
+        super::GalleryTab::All => "All photos".to_string(),
+        super::GalleryTab::Favorites => "Favorites".to_string(),
+        super::GalleryTab::Screenshots => "Screenshots".to_string(),
+        super::GalleryTab::CameraRoll => "Camera Roll".to_string(),
+        super::GalleryTab::Folder(fi) => v
+            .gallery_folders
+            .get(fi)
+            .map(|(n, _, _)| n.clone())
+            .unwrap_or_else(|| "Folder".to_string()),
+    };
+    let count_lbl = if v.gallery_loading {
+        "Scanning\u{2026}".to_string()
+    } else if filtered.len() == 1 {
+        "1 photo".to_string()
+    } else {
+        format!("{} photos", filtered.len())
+    };
+    p.text(&tab_title, &p.f.title, rect(18.0 * s, 0.0, 260.0 * s, bar_h), pl.text);
+    let tw = v.gfx.text_w(&tab_title, false).min(210.0 * s);
+    p.text(&count_lbl, &p.f.dim, rect(28.0 * s + tw + 18.0 * s, 2.0 * s, cw - 340.0 * s, bar_h), pl.dim);
+
+    // Top-right action pills: Sort | + Folder | Open file | Refresh.
+    let top_y = 7.0 * s;
+    let bot_y = bar_h - 7.0 * s;
+    let mut rx = cw - 14.0 * s;
+
+    let ref_r = rect(rx - 34.0 * s, top_y, rx, bot_y);
+    if v.hot == Some(Hit::GalRefresh) {
+        p.fill(ref_r, 6.0 * s, pl.hover);
+    }
+    p.glyph('\u{E72C}', ref_r, pl.text);
+    v.hits.push((ref_r, Hit::GalRefresh));
+    rx = ref_r.left - 8.0 * s;
+
+    let open_w = 88.0 * s;
+    let open_r = rect(rx - open_w, top_y, rx, bot_y);
+    p.fill(
+        open_r,
+        6.0 * s,
+        if v.hot == Some(Hit::Open) { rgba(acc.r * 0.9, acc.g * 0.9, acc.b * 0.9, 1.0) } else { acc },
+    );
+    p.text("Open file", &p.f.center, open_r, on_acc);
+    v.hits.push((open_r, Hit::Open));
+    rx = open_r.left - 8.0 * s;
+
+    let add_w = 96.0 * s;
+    let add_r = rect(rx - add_w, top_y, rx, bot_y);
+    p.fill(add_r, 6.0 * s, if v.hot == Some(Hit::GalAddFolder) { pl.hover } else { pl.canvas });
+    p.text("+ Folder", &p.f.center, add_r, pl.text);
+    v.hits.push((add_r, Hit::GalAddFolder));
+    rx = add_r.left - 8.0 * s;
+
+    let sort_lbl = match v.sort_mode {
+        super::SortMode::DateDesc => "Sort: Newest",
+        super::SortMode::Name => "Sort: Name",
+        super::SortMode::SizeDesc => "Sort: Size",
+    };
+    let sort_w = 104.0 * s;
+    let sort_r = rect(rx - sort_w, top_y, rx, bot_y);
+    p.fill(sort_r, 6.0 * s, if v.hot == Some(Hit::GalSort) { pl.hover } else { pl.canvas });
+    p.text(sort_lbl, &p.f.center, sort_r, pl.text);
+    v.hits.push((sort_r, Hit::GalSort));
+
+    // Left sidebar (responsive: shown when window width >= 620 DIPs).
+    let side_w = if cw >= 620.0 * s { 202.0 * s } else { 0.0 };
+    if side_w > 0.0 {
+        p.fill(rect(0.0, bar_h, side_w, ch), 0.0, pl.bar);
+        p.fill(rect(side_w - 1.0, bar_h, side_w, ch), 0.0, pl.line);
+
+        let all_n = v.gallery_items.len();
+        let fav_n = v
+            .gallery_items
+            .iter()
+            .filter(|it| v.favorites.contains(&it.path.trim().to_ascii_lowercase()))
+            .count();
+        let shot_n = v.gallery_items.iter().filter(|it| it.is_screenshot).count();
+        let cam_n = v.gallery_items.iter().filter(|it| it.is_camera).count();
+
+        let mut sy = bar_h + 12.0 * s;
+        let row_h = 34.0 * s;
+        let static_tabs = [
+            (super::GalleryTab::All, '\u{E91B}', "All photos", all_n),
+            (super::GalleryTab::Favorites, '\u{EB51}', "Favorites", fav_n),
+            (super::GalleryTab::Screenshots, '\u{E722}', "Screenshots", shot_n),
+            (super::GalleryTab::CameraRoll, '\u{E8B9}', "Camera Roll", cam_n),
+        ];
+        for (tab, g, lbl, cnt) in static_tabs {
+            let r = rect(10.0 * s, sy, side_w - 10.0 * s, sy + row_h);
+            let active = v.gallery_tab == tab;
+            let hit = Hit::GalTab(tab);
+            if active {
+                p.fill(r, 7.0 * s, rgba(acc.r, acc.g, acc.b, 0.18));
+                p.fill(rect(r.left, r.top + 7.0 * s, r.left + 3.0 * s, r.bottom - 7.0 * s), 1.5 * s, acc);
+            } else if v.hot == Some(hit) {
+                p.fill(r, 7.0 * s, pl.hover);
+            }
+            p.glyph(g, rect(r.left + 8.0 * s, r.top, r.left + 32.0 * s, r.bottom), if active { acc } else { pl.text });
+            p.text(lbl, &p.f.text, rect(r.left + 36.0 * s, r.top, r.right - 36.0 * s, r.bottom), if active { acc } else { pl.text });
+            let cs = cnt.to_string();
+            p.text(&cs, &p.f.dim, rect(r.right - 36.0 * s, r.top, r.right - 8.0 * s, r.bottom), pl.dim);
+            v.hits.push((r, hit));
+            sy += row_h + 3.0 * s;
+        }
+
+        if !v.gallery_folders.is_empty() && sy + 36.0 * s < ch {
+            sy += 6.0 * s;
+            p.fill(rect(16.0 * s, sy, side_w - 16.0 * s, sy + 1.0), 0.0, pl.line);
+            sy += 10.0 * s;
+            p.text("Folders", &p.f.dim, rect(16.0 * s, sy, side_w - 12.0 * s, sy + 18.0 * s), pl.dim);
+            sy += 22.0 * s;
+            let folders = v.gallery_folders.clone();
+            for (fi, (fname, _, cnt)) in folders.iter().enumerate() {
+                if sy + row_h > ch - 10.0 * s {
+                    break;
+                }
+                let tab = super::GalleryTab::Folder(fi);
+                let hit = Hit::GalTab(tab);
+                let active = v.gallery_tab == tab;
+                let r = rect(10.0 * s, sy, side_w - 10.0 * s, sy + row_h);
+                if active {
+                    p.fill(r, 7.0 * s, rgba(acc.r, acc.g, acc.b, 0.18));
+                    p.fill(rect(r.left, r.top + 7.0 * s, r.left + 3.0 * s, r.bottom - 7.0 * s), 1.5 * s, acc);
+                } else if v.hot == Some(hit) {
+                    p.fill(r, 7.0 * s, pl.hover);
+                }
+                p.glyph('\u{E8B7}', rect(r.left + 8.0 * s, r.top, r.left + 32.0 * s, r.bottom), if active { acc } else { pl.dim });
+                p.text(fname, &p.f.text, rect(r.left + 36.0 * s, r.top, r.right - 36.0 * s, r.bottom), if active { acc } else { pl.text });
+                let cs = cnt.to_string();
+                p.text(&cs, &p.f.dim, rect(r.right - 36.0 * s, r.top, r.right - 8.0 * s, r.bottom), pl.dim);
+                v.hits.push((r, hit));
+                sy += row_h + 2.0 * s;
+            }
+        }
+    }
+
+    // Main Gallery grid viewport.
+    let vp = rect(side_w, bar_h, cw, ch);
+    let pad = 18.0 * s;
+    let grid_w = (vp.right - vp.left - pad * 2.0 - 10.0 * s).max(160.0 * s);
+
+    if v.gallery_loading && filtered.is_empty() {
+        let cy = (vp.top + vp.bottom) * 0.5;
+        p.text("\u{E91B}", &p.f.big, rect(vp.left, cy - 82.0 * s, vp.right, cy - 16.0 * s), pl.dim);
+        p.text("Scanning Pictures, Screenshots & Camera Roll\u{2026}", &p.f.center, rect(vp.left, cy - 10.0 * s, vp.right, cy + 16.0 * s), pl.dim);
+        return;
+    }
+
+    if filtered.is_empty() {
+        let cy = (vp.top + vp.bottom) * 0.5;
+        let msg = if v.gallery_tab == super::GalleryTab::Favorites {
+            "No favorite photos yet. Hover any photo and click the heart icon."
+        } else {
+            "No photos found here yet. Open a picture or add a folder."
+        };
+        p.text("\u{E91B}", &p.f.big, rect(vp.left, cy - 94.0 * s, vp.right, cy - 28.0 * s), pl.dim);
+        p.text(msg, &p.f.center, rect(vp.left + 20.0 * s, cy - 18.0 * s, vp.right - 20.0 * s, cy + 8.0 * s), pl.text);
+        let mx = (vp.left + vp.right) * 0.5;
+        let b1 = rect(mx - 122.0 * s, cy + 20.0 * s, mx - 6.0 * s, cy + 52.0 * s);
+        p.fill(b1, 6.0 * s, acc);
+        p.text("Open file", &p.f.center, b1, on_acc);
+        v.hits.push((b1, Hit::Open));
+        let b2 = rect(mx + 6.0 * s, cy + 20.0 * s, mx + 122.0 * s, cy + 52.0 * s);
+        p.fill(b2, 6.0 * s, pl.bar);
+        p.text("+ Add folder", &p.f.center, b2, pl.text);
+        v.hits.push((b2, Hit::GalAddFolder));
+        v.gallery_max_scroll = 0.0;
+        return;
+    }
+
+    // Group by Month/Year when sorted by DateDesc (mobile + Windows 11 gallery feel).
+    let mut sections: Vec<(String, Vec<usize>)> = Vec::new();
+    if v.sort_mode == super::SortMode::DateDesc {
+        for gi in filtered {
+            let lbl = v.gallery_items[gi].month_label.clone();
+            if sections.last().is_some_and(|(k, _)| k == &lbl) {
+                if let Some((_, list)) = sections.last_mut() {
+                    list.push(gi);
+                }
+            } else {
+                sections.push((lbl, vec![gi]));
+            }
+        }
+    } else {
+        sections.push((String::new(), filtered));
+    }
+
+    let gap = 10.0 * s;
+    let cols = ((grid_w + gap) / (172.0 * s)).floor().clamp(2.0, 7.0) as usize;
+    let cell = ((grid_w - gap * (cols - 1) as f32) / cols as f32).floor().max(80.0 * s);
+    let hdr_h = 30.0 * s;
+
+    // First pass: total height for scroll bounds.
+    let mut total_h = pad;
+    for (hdr, items) in &sections {
+        if !hdr.is_empty() {
+            total_h += hdr_h;
+        }
+        let rows = (items.len() + cols - 1) / cols;
+        total_h += rows as f32 * (cell + gap) + 10.0 * s;
+    }
+    let vp_h = (vp.bottom - vp.top).max(1.0);
+    v.gallery_max_scroll = (total_h - vp_h).max(0.0);
+    v.gallery_scroll = v.gallery_scroll.clamp(0.0, v.gallery_max_scroll);
+
+    let mut need_thumbs: Vec<(String, bool)> = Vec::new();
+    let (mx, my) = (v.mouse.0 as f32, v.mouse.1 as f32);
+
+    // SAFETY: clipped inside viewport, popped immediately after grid loop.
+    unsafe {
+        p.rt.PushAxisAlignedClip(&vp, D2D1_ANTIALIAS_MODE_ALIASED);
+    }
+
+    let mut y = vp.top + pad - v.gallery_scroll;
+    for (hdr, items) in &sections {
+        if !hdr.is_empty() {
+            if y + hdr_h >= vp.top - 10.0 * s && y <= vp.bottom + 10.0 * s {
+                let title_hdr = format!("{hdr}  \u{00B7}  {}", items.len());
+                p.text(&title_hdr, &p.f.title, rect(vp.left + pad, y, vp.right - pad, y + hdr_h - 4.0 * s), pl.text);
+            }
+            y += hdr_h;
+        }
+        for (slot, &gi) in items.iter().enumerate() {
+            let r_idx = slot / cols;
+            let c_idx = slot % cols;
+            let tx = vp.left + pad + c_idx as f32 * (cell + gap);
+            let ty = y + r_idx as f32 * (cell + gap);
+            let tr = rect(tx, ty, tx + cell, ty + cell);
+
+            let in_prefetch = tr.bottom >= vp.top - cell * 1.5 && tr.top <= vp.bottom + cell * 1.5;
+            if in_prefetch && need_thumbs.len() < 24 {
+                let path = &v.gallery_items[gi].path;
+                if !v.thumb_bmps.contains_key(path) && !v.gallery_thumbs_requested.contains(path) {
+                    v.gallery_thumbs_requested.insert(path.clone());
+                    need_thumbs.push((path.clone(), true));
+                }
+            }
+
+            if tr.bottom < vp.top || tr.top > vp.bottom {
+                continue;
+            }
+
+            let path = v.gallery_items[gi].path.clone();
+            let is_fav = v.favorites.contains(&path.trim().to_ascii_lowercase());
+            let hovered_card = inside(&tr, mx, my) && my >= vp.top && my <= vp.bottom;
+
+            // Card container.
+            p.fill(tr, 8.0 * s, pl.bar);
+            if let Some(tb) = v.thumb_bmps.get(&path) {
+                let sz = unsafe { tb.GetSize() };
+                // Center-crop square (aspect fill) just like iOS/Android & Windows 11 Photos!
+                let (sw, sh) = (sz.width.max(1.0), sz.height.max(1.0));
+                let side = sw.min(sh);
+                let sx = (sw - side) * 0.5;
+                let sy_c = (sh - side) * 0.5;
+                let src = rect(sx, sy_c, sx + side, sy_c + side);
+                let clip_r = rect(tr.left + 1.0, tr.top + 1.0, tr.right - 1.0, tr.bottom - 1.0);
+                unsafe {
+                    p.rt.DrawBitmap(tb, Some(&clip_r), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Some(&src));
+                }
+            } else {
+                p.glyph('\u{E91B}', tr, pl.dim);
+            }
+
+            // Crisp hover border & bottom filename scrim.
+            if hovered_card {
+                unsafe {
+                    p.br.SetColor(&acc);
+                    p.rt.DrawRoundedRectangle(
+                        &D2D1_ROUNDED_RECT { rect: tr, radiusX: 8.0 * s, radiusY: 8.0 * s },
+                        &p.br,
+                        2.0 * s,
+                        None,
+                    );
+                }
+                let scrim = rect(tr.left, tr.bottom - 30.0 * s, tr.right, tr.bottom);
+                p.fill(scrim, 0.0, rgba(0.0, 0.0, 0.0, 0.58));
+                let fname = super::img::name_of(&path);
+                p.text(
+                    fname,
+                    &p.f.dim,
+                    rect(tr.left + 8.0 * s, scrim.top, tr.right - 34.0 * s, scrim.bottom),
+                    gray(1.0),
+                );
+            }
+
+            // Card click area (clipped to viewport).
+            let vis_r = rect(tr.left, tr.top.max(vp.top), tr.right, tr.bottom.min(vp.bottom));
+            if vis_r.bottom > vis_r.top {
+                v.hits.push((vis_r, Hit::GalItem(gi)));
+            }
+
+            // Quick Favorite heart pill (always visible if favorited, or on card hover).
+            if is_fav || hovered_card {
+                let btn_s = 26.0 * s;
+                let fav_r = rect(tr.right - btn_s - 6.0 * s, tr.top + 6.0 * s, tr.right - 6.0 * s, tr.top + 6.0 * s + btn_s);
+                let fav_hot = v.hot == Some(Hit::GalFav(gi));
+                p.fill(fav_r, btn_s * 0.5, rgba(0.0, 0.0, 0.0, if fav_hot { 0.72 } else { 0.52 }));
+                p.glyph(
+                    if is_fav { '\u{EB52}' } else { '\u{EB51}' },
+                    fav_r,
+                    if is_fav { rgba(0.96, 0.30, 0.38, 1.0) } else { gray(1.0) },
+                );
+                if fav_r.bottom > vp.top && fav_r.top < vp.bottom {
+                    v.hits.push((fav_r, Hit::GalFav(gi)));
+                }
+            }
+
+            // Quick Delete pill on hover (bottom-right).
+            if hovered_card {
+                let btn_s = 26.0 * s;
+                let del_r = rect(tr.right - btn_s - 4.0 * s, tr.bottom - btn_s - 2.0 * s, tr.right - 4.0 * s, tr.bottom - 2.0 * s);
+                let del_hot = v.hot == Some(Hit::GalDel(gi));
+                if del_hot {
+                    p.fill(del_r, 5.0 * s, rgba(0.85, 0.22, 0.26, 0.90));
+                }
+                p.glyph('\u{E74D}', del_r, gray(1.0));
+                if del_r.bottom > vp.top && del_r.top < vp.bottom {
+                    v.hits.push((del_r, Hit::GalDel(gi)));
+                }
+            }
+        }
+        let rows = (items.len() + cols - 1) / cols;
+        y += rows as f32 * (cell + gap) + 10.0 * s;
+    }
+
+    unsafe {
+        p.rt.PopAxisAlignedClip();
+    }
+
+    // Scrollbar thumb when content overflows.
+    if v.gallery_max_scroll > 1.0 {
+        let track_h = (vp_h - 12.0 * s).max(20.0);
+        let thumb_h = (track_h * vp_h / total_h.max(vp_h)).clamp(28.0 * s, track_h);
+        let thumb_y = vp.top + 6.0 * s + (track_h - thumb_h) * (v.gallery_scroll / v.gallery_max_scroll);
+        p.fill(rect(cw - 8.0 * s, thumb_y, cw - 3.0 * s, thumb_y + thumb_h), 2.5 * s, pl.dim);
+    }
+
+    if !need_thumbs.is_empty() {
+        super::img::request(v.h, need_thumbs);
     }
 }

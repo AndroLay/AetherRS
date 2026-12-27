@@ -19,6 +19,21 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 /// Posted to the viewer window with `LPARAM` = `Box<Decoded>` raw pointer.
 pub const WM_DECODED: u32 = WM_APP + 1;
+/// Posted to the viewer window when background Gallery folder scan finishes (`LPARAM` = `Box<Vec<GalleryItem>>`).
+pub const WM_GALLERY_SCANNED: u32 = WM_APP + 2;
+
+#[derive(Clone, Debug)]
+pub struct GalleryItem {
+    pub path: String,
+    pub folder_name: String,
+    pub folder_path: String,
+    pub modified_secs: u64,
+    pub size_bytes: u64,
+    pub month_key: u32,
+    pub month_label: String,
+    pub is_screenshot: bool,
+    pub is_camera: bool,
+}
 
 /// Largest side decoded for viewport display; matches full-HD/WUXGA displays cleanly while keeping RAM ultra-low.
 pub static MAX_SIDE: AtomicU32 = AtomicU32::new(1920);
@@ -172,8 +187,8 @@ unsafe fn decode_into(f: &IWICImagingFactory, path: &str, thumb_only: bool, d: &
         d.src_h = sh;
         d.orient = if self_oriented(path) { 1 } else { orientation(&frame) };
 
-        // Build compact filmstrip thumbnail (fit inside 96x68, ~26 KB).
-        let tk = (96.0 / sw as f64).min(68.0 / sh as f64).min(1.0);
+        // Build crisp thumbnail for Gallery grid & filmstrip (fit inside 220x165, <= ~145 KB).
+        let tk = (220.0 / sw as f64).min(165.0 / sh as f64).min(1.0);
         let tw = ((sw as f64 * tk).round() as u32).max(1);
         let th = ((sh as f64 * tk).round() as u32).max(1);
         if let Ok(sc) = f.CreateBitmapScaler() {
@@ -430,4 +445,149 @@ pub fn logical_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     // SAFETY: both strings are NUL-terminated and live for the call.
     let r = unsafe { StrCmpLogicalW(PCWSTR(wa.as_ptr()), PCWSTR(wb.as_ptr())) };
     r.cmp(&0)
+}
+
+/// Convert Unix timestamp (seconds) into `(YYYY*100 + MM, "Month YYYY")` using Hinnant's civil-from-days algorithm.
+pub fn month_from_unix(secs: u64) -> (u32, String) {
+    if secs == 0 {
+        return (0, "Unknown date".to_string());
+    }
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let year = (if m <= 2 { y + 1 } else { y }).max(1970) as u32;
+    const MONTHS: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    ];
+    let mname = MONTHS.get(m.saturating_sub(1) as usize).copied().unwrap_or("Unknown");
+    (year * 100 + m, format!("{mname} {year}"))
+}
+
+fn scan_dir_images(
+    dir: &Path,
+    depth: u8,
+    seen: &mut std::collections::HashSet<String>,
+    out: &mut Vec<GalleryItem>,
+) {
+    if out.len() >= 900 || depth > 2 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let folder_path = dir.to_string_lossy().into_owned();
+    let folder_name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| folder_path.clone());
+    let low_dir = folder_path.to_ascii_lowercase();
+    let dir_is_shot = low_dir.contains("screenshot") || low_dir.contains("tangkapan");
+    let dir_is_cam = low_dir.contains("camera roll") || low_dir.contains("dcim") || low_dir.contains("kamera");
+
+    for entry in rd.flatten() {
+        if out.len() >= 900 {
+            break;
+        }
+        let Ok(ft) = entry.file_type() else { continue };
+        let path = entry.path();
+        let path_str = path.to_string_lossy().into_owned();
+        if ft.is_dir() {
+            let dname = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if dname.starts_with('.') || dname == "node_modules" || dname == "appdata" || hidden(&path_str) {
+                continue;
+            }
+            if depth < 2 {
+                scan_dir_images(&path, depth + 1, seen, out);
+            }
+            continue;
+        }
+        if !ft.is_file() || !is_image(&path_str) || hidden(&path_str) {
+            continue;
+        }
+        let key = path_str.to_ascii_lowercase();
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        let meta = entry.metadata().ok();
+        let modified_secs = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let (month_key, month_label) = month_from_unix(modified_secs);
+        let low_name = name_of(&path_str).to_ascii_lowercase();
+        let is_screenshot = dir_is_shot || low_name.starts_with("screenshot") || low_name.contains("snip");
+        let is_camera = dir_is_cam || low_name.starts_with("img_") || low_name.starts_with("pxl_") || low_name.starts_with("dsc");
+        out.push(GalleryItem {
+            path: path_str,
+            folder_name: folder_name.clone(),
+            folder_path: folder_path.clone(),
+            modified_secs,
+            size_bytes,
+            month_key,
+            month_label,
+            is_screenshot,
+            is_camera,
+        });
+    }
+}
+
+/// Scan Pictures (incl. OneDrive Pictures, Screenshots, Camera Roll), Downloads, Desktop, and custom folders.
+pub fn scan_gallery_folders(extra_folders: &[String]) -> Vec<GalleryItem> {
+    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(home) = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from) {
+        for rel in [
+            "Pictures",
+            "OneDrive\\Pictures",
+            "OneDrive\\Gambar",
+            "Downloads",
+            "Desktop",
+        ] {
+            let p = home.join(rel);
+            if p.is_dir() {
+                roots.push(p);
+            }
+        }
+    }
+    if let Some(pub_dir) = std::env::var_os("PUBLIC").map(std::path::PathBuf::from) {
+        let p = pub_dir.join("Pictures");
+        if p.is_dir() {
+            roots.push(p);
+        }
+    }
+    for ef in extra_folders {
+        let p = std::path::PathBuf::from(ef);
+        if p.is_dir() && !roots.iter().any(|r| r.to_string_lossy().eq_ignore_ascii_case(ef)) {
+            roots.push(p);
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for r in roots {
+        scan_dir_images(&r, 0, &mut seen, &mut out);
+    }
+    out.sort_by(|a, b| b.modified_secs.cmp(&a.modified_secs).then_with(|| logical_cmp(name_of(&a.path), name_of(&b.path))));
+    out.truncate(800);
+    out
+}
+
+/// Asynchronously scan gallery folders on a background thread and post `WM_GALLERY_SCANNED` to `hwnd`.
+pub fn scan_gallery_async(hwnd: HWND, extra_folders: Vec<String>) {
+    let raw = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let items = scan_gallery_folders(&extra_folders);
+        let ptr = Box::into_raw(Box::new(items));
+        // SAFETY: window frees Box on WM_GALLERY_SCANNED; freed here if window already closed.
+        unsafe {
+            if PostMessageW(Some(HWND(raw as *mut _)), WM_GALLERY_SCANNED, WPARAM(0), LPARAM(ptr as isize)).is_err() {
+                drop(Box::from_raw(ptr));
+            }
+        }
+    });
 }

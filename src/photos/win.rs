@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::actions;
 use crate::app_frame::{self, apply_frame, menu_theme, want_dark};
-use super::img::{Decoded, WM_DECODED};
+use super::img::{Decoded, GalleryItem, WM_DECODED, WM_GALLERY_SCANNED};
 use super::{gfx, Hit, View, T_ANIM, T_BAR, T_FADE, T_LOAD, T_SLIDE, T_TIP, T_TOAST};
 
 const CLASS: PCWSTR = w!("AetherRSPhotos");
@@ -170,7 +170,15 @@ fn hit_cmd(hit: Hit) -> u32 {
         Hit::Prev => C_PREV,
         Hit::Next => C_NEXT,
         Hit::Open => C_OPEN,
-        Hit::Film(_) => 0,
+        Hit::Film(_)
+        | Hit::BackToGallery
+        | Hit::GalTab(_)
+        | Hit::GalItem(_)
+        | Hit::GalFav(_)
+        | Hit::GalDel(_)
+        | Hit::GalSort
+        | Hit::GalRefresh
+        | Hit::GalAddFolder => 0,
     }
 }
 
@@ -333,7 +341,7 @@ fn command(h: HWND, id: u32, at: Option<POINT>) {
             set_full(h, !on);
         }
         C_ESC => {
-            let (crop, show, full) = with(|v| (v.crop_mode, v.slideshow, v.full)).unwrap_or((false, false, false));
+            let (gal, crop, show, full) = with(|v| (v.gallery_mode, v.crop_mode, v.slideshow, v.full)).unwrap_or((false, false, false, false));
             if crop {
                 with(|v| {
                     v.cancel_crop();
@@ -343,6 +351,8 @@ fn command(h: HWND, id: u32, at: Option<POINT>) {
                 set_slideshow(h, false);
             } else if full {
                 set_full(h, false);
+            } else if !gal {
+                with(|v| v.enter_gallery());
             }
         }
         C_MORE => {
@@ -615,6 +625,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 with(|v| v.decoded(*d));
                 return LRESULT(0);
             }
+            x if x == WM_GALLERY_SCANNED => {
+                let items = Box::from_raw(lp.0 as *mut Vec<GalleryItem>);
+                with(|v| v.set_gallery_items(*items));
+                return LRESULT(0);
+            }
             WM_MOUSEMOVE => {
                 let (x, y) = mouse_xy(lp);
                 let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
@@ -712,15 +727,60 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 })
                 .flatten();
                 if let Some((hit, r)) = click {
-                    if let Hit::Film(i) = hit {
-                        with(|v| v.go(i));
-                    } else {
-                        let at = r.map(|r| {
-                            let mut p = POINT { x: r.right as i32, y: r.bottom as i32 };
-                            let _ = ClientToScreen(h, &mut p);
-                            p
-                        });
-                        command(h, hit_cmd(hit), at);
+                    match hit {
+                        Hit::Film(i) => {
+                            with(|v| v.go(i));
+                        }
+                        Hit::BackToGallery => {
+                            with(|v| v.enter_gallery());
+                        }
+                        Hit::GalTab(tab) => {
+                            with(|v| {
+                                v.gallery_tab = tab;
+                                v.gallery_scroll = 0.0;
+                                v.title();
+                                v.redraw();
+                            });
+                        }
+                        Hit::GalItem(gi) => {
+                            with(|v| v.open_from_gallery(gi));
+                        }
+                        Hit::GalFav(gi) => {
+                            with(|v| v.toggle_gallery_fav(gi));
+                        }
+                        Hit::GalDel(gi) => {
+                            let path = with(|v| v.gallery_items.get(gi).map(|x| x.path.clone())).flatten();
+                            if let Some(p) = path {
+                                if actions::confirm_delete(h, super::img::name_of(&p)) {
+                                    match actions::delete(h, &p) {
+                                        Ok(true) => {
+                                            with(|v| v.removed(&p));
+                                        }
+                                        Ok(false) => {}
+                                        Err(e) => say(&e),
+                                    }
+                                }
+                            }
+                        }
+                        Hit::GalSort => {
+                            with(|v| v.cycle_gallery_sort());
+                        }
+                        Hit::GalRefresh => {
+                            with(|v| v.start_gallery_scan());
+                        }
+                        Hit::GalAddFolder => {
+                            if let Some(dir) = actions::open_folder_dialog(h) {
+                                with(|v| v.add_gallery_folder(dir));
+                            }
+                        }
+                        _ => {
+                            let at = r.map(|r| {
+                                let mut p = POINT { x: r.right as i32, y: r.bottom as i32 };
+                                let _ = ClientToScreen(h, &mut p);
+                                p
+                            });
+                            command(h, hit_cmd(hit), at);
+                        }
                     }
                 }
             }
@@ -760,8 +820,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let mut pt = POINT { x: mouse_xy(lp).0, y: mouse_xy(lp).1 };
                 let _ = ScreenToClient(h, &mut pt);
                 with(|v| {
-                    let f = 1.2f32.powf(delta / 120.0);
-                    v.zoom_step(f, Some((pt.x as f32, pt.y as f32)));
+                    if v.gallery_mode {
+                        v.gallery_scroll = (v.gallery_scroll - delta * 0.7 * v.scale).clamp(0.0, v.gallery_max_scroll);
+                        v.redraw();
+                    } else {
+                        let f = 1.2f32.powf(delta / 120.0);
+                        v.zoom_step(f, Some((pt.x as f32, pt.y as f32)));
+                    }
                 });
                 return LRESULT(0);
             }
@@ -929,7 +994,7 @@ pub fn run() -> i32 {
         if let Some(p) = arg {
             with(|v| v.open(&p));
         } else {
-            with(|v| v.go(0));
+            with(|v| v.enter_gallery());
         }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

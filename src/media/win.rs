@@ -469,12 +469,29 @@ fn activate(h: HWND, hit: Hit) {
                 }
             });
         }
+        Hit::QueueDel(i) => {
+            with(|p| p.remove(i));
+        }
         Hit::LibRow(i) => {
             let picked = with(|p| p.lib_items.get(i).cloned()).flatten();
             if let Some(path) = picked {
                 open_paths(vec![path], false);
             }
         }
+        Hit::LibAdd(i) => {
+            let picked = with(|p| p.lib_items.get(i).cloned()).flatten();
+            if let Some(path) = picked {
+                open_paths(vec![path], true);
+            }
+        }
+        Hit::LibFilter(f) => {
+            with(|p| {
+                p.lib_filter = f;
+                p.lib_scroll = 0.0;
+                p.redraw();
+            });
+        }
+        Hit::ResumeLast => command(h, C_RESUME),
         Hit::More => {
             let r = with(|p| p.hits.iter().rev().find(|(_, x)| *x == Hit::More).map(|(r, _)| *r)).flatten();
             if let Some(r) = r {
@@ -938,9 +955,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     let lr = p.lib_rect;
                     if p.queue_open && x >= q.left && x < q.right && y >= q.top && y < q.bottom {
                         p.scroll_queue(-delta * ROW * p.scale * 1.5);
-                    } else if p.lib_open && x >= lr.left && x < lr.right && y >= lr.top && y < lr.bottom {
-                        let max_s = (p.lib_items.len() as f32 * ROW * p.scale - (lr.bottom - lr.top - 64.0 * p.scale)).max(0.0);
-                        p.lib_scroll = (p.lib_scroll - delta * ROW * p.scale * 1.5).clamp(0.0, max_s);
+                    } else if (p.lib_open || p.queue.is_empty()) && x >= lr.left && x < lr.right && y >= lr.top && y < lr.bottom {
+                        let row_h = if p.queue.is_empty() { 48.0 * p.scale } else { ROW * p.scale };
+                        let max_s = (p.lib_items.len() as f32 * row_h - (lr.bottom - lr.top)).max(0.0);
+                        p.lib_scroll = (p.lib_scroll - delta * row_h * 1.5).clamp(0.0, max_s);
                         p.redraw();
                     } else {
                         let v = if p.muted && delta > 0.0 { p.volume } else { p.volume + 0.02 * delta as f64 };
@@ -1312,6 +1330,11 @@ pub fn run() -> i32 {
             // Files Explorer hands to more processes right after this one belong to the same queue.
             LAST_COPY.with(|l| *l.borrow_mut() = Some(Instant::now()));
             open_paths(args, false);
+        } else {
+            with(|p| {
+                p.lib_items = super::extras::scan_library();
+                p.redraw();
+            });
         }
         let _ = UpdateWindow(h);
 
@@ -1343,6 +1366,10 @@ pub fn run() -> i32 {
         OleUninitialize();
         msg.wParam.0 as i32
     }
+}
+
+pub(super) fn has_saved_queue() -> bool {
+    load_queue().is_some()
 }
 
 fn lib_menu(h: HWND, pt: POINT, idx: usize) {

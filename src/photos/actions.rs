@@ -64,6 +64,22 @@ pub fn open_dialog(h: HWND) -> Option<String> {
     }
 }
 
+/// Pick a folder to include in the Photos Gallery.
+pub fn open_folder_dialog(h: HWND) -> Option<String> {
+    use windows::Win32::UI::Shell::FOS_PICKFOLDERS;
+    // SAFETY: COM STA on the UI thread.
+    unsafe {
+        let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        if let Ok(opts) = dlg.GetOptions() {
+            let _ = dlg.SetOptions(opts | FOS_PICKFOLDERS);
+        }
+        let _ = dlg.SetTitle(w!("Add folder to Gallery"));
+        dlg.Show(Some(h)).ok()?;
+        let it = dlg.GetResult().ok()?;
+        Some(pwstr_take(it.GetDisplayName(SIGDN_FILESYSPATH).ok()?))
+    }
+}
+
 /// Ask before deleting, unless the user ticked "Don't ask me again". Returns true to delete.
 pub fn confirm_delete(h: HWND, name: &str) -> bool {
     if crate::reg::our_dword(REG_NO_ASK) != 0 {

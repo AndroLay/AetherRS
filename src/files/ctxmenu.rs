@@ -387,6 +387,7 @@ enum ModAction {
     Copy,
     Paste,
     Rename,
+    BatchRename,
     Delete,
     Open,
     OpenWith,
@@ -1701,6 +1702,9 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
             rows.push(ModRow { action: ModAction::Extract, glyph: "\u{E8DE}", label: "Extract here", shortcut: "", sep: false, has_submenu: false });
         }
     }
+    if count >= 2 {
+        rows.push(ModRow { action: ModAction::BatchRename, glyph: "\u{E8AC}", label: "Batch rename...", shortcut: "F2", sep: false, has_submenu: false });
+    }
     if first_path.is_some() {
         rows.push(ModRow { action: ModAction::Compress, glyph: "\u{F012}", label: "Compress...", shortcut: "", sep: false, has_submenu: false });
     }
@@ -1884,9 +1888,19 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
             true
         }
         ModAction::Rename => {
-            if let Ok(fi) = unsafe { fv2.GetFocusedItem() } {
+            if count >= 2 {
+                fm_with_win(frame_hwnd, |w| {
+                    let _ = crate::files::ops::rename_begin(w);
+                });
+            } else if let Ok(fi) = unsafe { fv2.GetFocusedItem() } {
                 let _ = unsafe { fv2.SelectItem(fi, SVSI_EDIT.0 as u32) };
             }
+            true
+        }
+        ModAction::BatchRename => {
+            fm_with_win(frame_hwnd, |w| {
+                let _ = crate::files::ops::rename_begin(w);
+            });
             true
         }
         ModAction::Cut => {
