@@ -2,7 +2,7 @@
   <img src="assets/logo/aetherrs-256.png" width="104" alt="AetherRS logo" />
   <h1>AetherRS</h1>
   <p><strong>A light, customizable desktop for Windows, written in Rust.</strong></p>
-  <p>Taskbar, Start, notch, widgets, a file manager, and more than a dozen apps.<br />Install all of it or only what you like, and get your Windows desktop back at any time.</p>
+  <p>It takes the place of Windows Explorer: taskbar, Start, notch, widgets, a file manager, and more than a dozen apps.<br />Install all of it or only what you like, and get your Windows desktop back at any time.</p>
 
   <p>
     <a href="https://github.com/AndroLay/AetherRS/releases/latest"><img src="https://img.shields.io/github/v/release/AndroLay/AetherRS?style=flat-square&amp;label=Release&amp;color=7C3AED" alt="Latest release" /></a>
@@ -29,11 +29,37 @@
 ## What is AetherRS?
 
 AetherRS gives Windows a new desktop. It replaces what you see and use all day: the taskbar, the Start menu, the widgets,
-and apps such as File Explorer and Task Manager. Windows itself stays as it is, and all your programs keep working.
+and apps such as File Explorer and Task Manager. Windows itself stays as it is, and your programs keep working.
 
 - **It is light.** The whole desktop needs about as much memory as one browser tab.
 - **It is yours.** Nearly everything can be moved, changed, or switched off.
 - **It is easy to undo.** One click brings the Windows desktop back.
+
+## Instead of Windows Explorer
+
+The taskbar, the desktop, and the folder windows of Windows all come from one program: Windows Explorer. AetherRS takes its
+place while you are signed in. Explorer is not removed or changed, so it is there again whenever you want it.
+
+| | What you gain |
+| :--- | :--- |
+| **Taskbar** | At any edge of the screen, as a dock, a full bar, or both. You drag the parts where you want them |
+| **Start** | Finds apps, settings, and files while you type, forgives small typing mistakes, and does sums |
+| **Desktop** | Widgets you place by hand, and a notch for music, timers, and downloads |
+| **Folders** | Tabs, two folders side by side, colored tags, and a search that also looks inside documents |
+| **Look** | Colors, glass, corners, and whole themes that you can save and share |
+| **Memory** | The whole desktop uses 34 to 50 MB of its own memory while you work ([how it was measured](#performance)) |
+| **Choice** | Take everything or only the parts you like. Each app also works on its own |
+| **Privacy** | No account and no advertising, and nobody counts what you do |
+| **If it gets stuck** | It is noticed and started again. If that fails several times, the Windows desktop opens by itself |
+
+Not sure yet? Choose **Side by side**: AetherRS and the Windows desktop then run together.
+
+### Good to know
+
+- **Going back to Windows?** Save your work first: *Windows only* also closes the apps of AetherRS.
+- **Apps from the Microsoft Store work too.** Some of them need Explorer, so AetherRS starts it quietly in the background.
+- **For a live wallpaper**, the built-in scenes are lighter on memory than a video.
+- **AetherRS brings its own taskbar**, so tools made for the taskbar of Windows, such as StartAllBack, are not needed.
 
 ## What you can do with it
 
@@ -171,7 +197,7 @@ You don't have to take everything. The installer lets you choose, and each app a
 
 | Your question | The answer |
 | :--- | :--- |
-| **Does it change Windows?** | No. No file of Windows is touched. AetherRS is an ordinary program that starts when you sign in |
+| **Does it change Windows?** | No file of Windows is touched. AetherRS is an ordinary program that starts when you sign in. For your account it sets what opens folders and some kinds of files |
 | **What if it doesn't work?** | It starts itself again. After several failures it opens the Windows desktop on its own. You can also press `Ctrl+Alt+Shift+Backspace`, or hold `Shift` while you sign in |
 | **What does it know about me?** | Your files, notes, and searches stay on your PC. There is no account, no advertising, and nobody counts what you do. It only goes online for updates and for what you use, such as the weather |
 | **Is the download genuine?** | GitHub builds it from the code on this page, with a proof you can check yourself (see [Installation](#installation)) |
@@ -193,8 +219,8 @@ Get-FileHash AetherRS-Setup.exe -Algorithm SHA256                     # compare 
 **Updates** come from the releases here and are only installed when their checksum is right. You can switch them off in
 Settings > Home.
 
-**Back to Windows:** choose *Windows only* in Settings > Home, press `Ctrl+Alt+Shift+Backspace` in an emergency, or remove
-AetherRS in Windows' list of apps. [Every way back](docs/RECOVERY.md), also when nothing works.
+**Back to Windows:** save your work, then choose *Windows only* in Settings > Home. In an emergency press
+`Ctrl+Alt+Shift+Backspace`, or remove AetherRS in Windows' list of apps. [Every way back](docs/RECOVERY.md), also when nothing works.
 
 <details>
 <summary><b>Setting up several PCs</b></summary>
