@@ -739,8 +739,8 @@ pub const HUBS: [Hub; 3] = [
         icon: '\u{E71D}',
         tint: (236, 140, 60),
         title: "Apps & files",
-        subtitle: "Installed apps, System Apps, and File Explorer",
-        pages: &["installed", "files", "apps"],
+        subtitle: "Installed apps, Default apps, System Apps, and File Explorer",
+        pages: &["installed", "default_apps", "files", "apps"],
     },
     Hub {
         id: "pc",

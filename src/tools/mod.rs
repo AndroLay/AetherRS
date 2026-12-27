@@ -872,7 +872,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             return LRESULT(0);
         }
         WM_GETMINMAXINFO => {
-            crate::app_frame::keep_min_size(h, lp, 820.0, 540.0);
+            crate::app_frame::keep_min_size(h, lp, 480.0, 400.0);
             return LRESULT(0);
         }
         WM_PAINT => {

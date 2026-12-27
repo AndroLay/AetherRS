@@ -24,6 +24,9 @@ mod nearby;
 
 const CLASS: PCWSTR = w!("AetherRSSettings");
 const NAV_W: f32 = 240.0;
+/// Compact icon-rail width when Settings is narrower than `NAV_COMPACT_BELOW` (half-screen / compact mode).
+const NAV_SLIM: f32 = 56.0;
+const NAV_COMPACT_BELOW: f32 = 740.0;
 /// Height of the window buttons; the window is moved by the free space beside them.
 const TITLE_H: f32 = 36.0;
 const ROW_H: f32 = 64.0;
@@ -83,6 +86,10 @@ const REG_RECT: &str = "SettingsWindow";
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
     Nav(usize),
+    /// Toggle expanded navigation drawer when the window is narrow.
+    NavToggle,
+    /// Click outside the expanded narrow navigation drawer to close it.
+    NavClose,
     Search,
     Row(usize),
     Opt(usize, usize),
@@ -200,6 +207,8 @@ struct App {
     /// How far the list of pages is scrolled, and the page it was last moved for.
     nav_scroll: std::cell::Cell<f32>,
     nav_for: std::cell::Cell<usize>,
+    /// True when the user toggled the full sidebar drawer open in narrow (< 740 DIP) mode.
+    nav_expanded: bool,
     anim_t: Option<std::time::Instant>,
     page_t0: Option<std::time::Instant>,
     /// Something moves: pictures follow one another as fast as the screen shows them.
@@ -562,7 +571,7 @@ impl App {
     fn draw_steps(&self, x0: f32, x1: f32, h: f32) {
         let p = self.pal;
         let top = h - STEPS_H;
-        self.fill(rf(NAV_W, top, x1 + 32.0, h), 0.0, p.bg);
+        self.fill(rf(self.rail_w(), top, x1 + 32.0, h), 0.0, p.bg);
         self.line(x0, top, x1, top, p.line, 1.0);
         let all = Step::all(self.apps_only());
         let at = all.iter().position(|s| *s == self.step).unwrap_or(0);
@@ -1770,11 +1779,26 @@ impl App {
             && scene::may_move();
     }
 
+    /// True when the window is narrow (half-screen or smaller) so the sidebar collapses to an icon rail.
+    fn narrow(&self) -> bool {
+        self.size().0 < NAV_COMPACT_BELOW
+    }
+
+    /// Layout gutter reserved for the sidebar (`NAV_SLIM` when narrow, `NAV_W` when wide).
+    fn rail_w(&self) -> f32 {
+        if self.narrow() { NAV_SLIM } else { NAV_W }
+    }
+
+    /// Drawn sidebar width (`NAV_W` when wide or expanded overlay drawer, `NAV_SLIM` when collapsed).
+    fn nav_w(&self) -> f32 {
+        if self.narrow() && !self.nav_expanded { NAV_SLIM } else { NAV_W }
+    }
+
     fn mouse_in_sky(&self) -> bool {
         let mut p = POINT::default();
         // SAFETY: a local variable and our own window.
         let there = unsafe { GetCursorPos(&mut p).is_ok() && WindowFromPoint(p) == self.h && windows::Win32::Graphics::Gdi::ScreenToClient(self.h, &mut p).as_bool() };
-        there && p.x as f32 / self.scale > NAV_W && (p.y as f32 / self.scale) < HERO_H - self.scroll
+        there && p.x as f32 / self.scale > self.rail_w() && (p.y as f32 / self.scale) < HERO_H - self.scroll
     }
 
     /// Whether the next picture is wanted right away: `Some(true)` as fast as the screen, `Some(false)` for the sky alone.
@@ -1821,6 +1845,8 @@ impl App {
     fn heat(&self, h: Hit) -> f32 {
         let (a, b) = match h {
             Hit::Nav(i) => (i, 1),
+            Hit::NavToggle => (0, 19),
+            Hit::NavClose => (0, 20),
             Hit::Link(i) => (i, 2),
             Hit::Drop(e) => (e, 3),
             Hit::DropItem(o) => (o, 4),
@@ -2742,7 +2768,20 @@ impl App {
             self.set_caret(false);
         }
         match h {
-            Some(Hit::Nav(i) | Hit::Link(i)) => self.set_page(i),
+            Some(Hit::Nav(i) | Hit::Link(i)) => {
+                if self.narrow() {
+                    self.nav_expanded = false;
+                }
+                self.set_page(i);
+            }
+            Some(Hit::NavToggle) => {
+                self.nav_expanded = !self.nav_expanded;
+                self.kick_anim();
+            }
+            Some(Hit::NavClose) => {
+                self.nav_expanded = false;
+                self.kick_anim();
+            }
             Some(Hit::Drop(e)) => {
                 self.focus = Some(e);
                 self.open_drop(e);
@@ -2752,6 +2791,9 @@ impl App {
             Some(Hit::DropClose) => self.drop = None,
             Some(Hit::Search) if self.picker.is_some() && self.drop.is_some() => {}
             Some(Hit::Search) => {
+                if self.narrow() && !self.nav_expanded {
+                    self.nav_expanded = true;
+                }
                 self.set_caret(true);
             }
             Some(Hit::Opt(e, o)) => {
@@ -2907,13 +2949,22 @@ impl App {
         }
         self.back = Some(back);
         self.draw_sky();
-        self.draw_nav(h);
+        let overlay_nav = self.narrow() && self.nav_expanded;
+        if !overlay_nav {
+            self.draw_nav(h);
+        }
         self.draw_content(w, h);
+        if overlay_nav {
+            // Dim content slightly and render the expanded sidebar as a drawer over content.
+            self.fill(rf(0.0, 0.0, w, h), 0.0, alpha(rgb(0, 0, 0), if self.dark { 0.32 } else { 0.16 }));
+            self.push_hit(Hit::NavClose, rf(NAV_W, 0.0, w, h));
+            self.draw_nav(h);
+        }
         self.draw_buttons(w);
         self.draw_drop(h);
         self.draw_picker(h);
         self.draw_status(w, h);
-        uia::present(self.h, true, NAV_W, self.scale, || self.spoken());
+        uia::present(self.h, true, self.rail_w(), self.scale, || self.spoken());
         if cfg!(debug_assertions) {
             // For tests: how many pictures there were.
             // SAFETY: own window, a number nobody else uses.
@@ -2987,7 +3038,8 @@ impl App {
                 Hit::Min => one = one.named("Minimize"),
                 Hit::Max => one = one.named("Maximize"),
                 Hit::Close => one = one.named("Close"),
-                Hit::Bar | Hit::DropClose | Hit::Toast => continue,
+                Hit::NavToggle => one = one.named("Toggle navigation"),
+                Hit::Bar | Hit::DropClose | Hit::NavClose | Hit::Toast => continue,
                 Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::Update | Hit::More | Hit::Reset | Hit::Step(_) | Hit::Help | Hit::Status => {}
             }
             out.push(one);
@@ -3034,8 +3086,9 @@ impl App {
         if !self.at_home() || seen <= 0.0 {
             return;
         }
+        let rail = self.rail_w();
         if let Some(cv) = &self.cv {
-            self.hero.get_or_insert_default().draw(cv, NAV_W, HERO_H, seen, self.dark, !self.shell_ok);
+            self.hero.get_or_insert_default().draw(cv, rail, HERO_H, seen, self.dark, !self.shell_ok);
         }
     }
 
@@ -3113,36 +3166,56 @@ impl App {
 
     fn draw_nav(&self, h: f32) {
         let p = self.pal;
-        self.fill(rf(0.0, 0.0, NAV_W, h), 0.0, alpha(p.card, if self.dark { 0.5 } else { 0.6 }));
-        self.line(NAV_W - 0.5, 0.0, NAV_W - 0.5, h, p.line, 1.0);
-        let logo = self.logo_icon(28.0);
-        if let (Some(cv), false) = (&self.cv, logo.0.is_null()) {
-            cv.icon(logo, 22.0, 15.0, 28.0, 1.0);
+        let narrow = self.narrow();
+        let slim = narrow && !self.nav_expanded;
+        let nw = if slim { NAV_SLIM } else { NAV_W };
+        let bg_a = if narrow && self.nav_expanded { if self.dark { 0.96 } else { 0.97 } } else if self.dark { 0.5 } else { 0.6 };
+        self.fill(rf(0.0, 0.0, nw, h), 0.0, alpha(p.card, bg_a));
+        self.line(nw - 0.5, 0.0, nw - 0.5, h, p.line, 1.0);
+        if narrow {
+            // Hamburger button to expand/collapse the sidebar in half-screen / compact mode.
+            let tr = rf(if slim { 10.0 } else { nw - 44.0 }, 12.0, if slim { nw - 10.0 } else { nw - 10.0 }, 44.0);
+            self.fill(tr, 8.0, alpha(p.nav_sel, self.heat(Hit::NavToggle)));
+            self.text("\u{E700}", &self.fonts.icon, tr, p.text);
+            self.push_hit(Hit::NavToggle, tr);
         }
-        self.text("AetherRS", &self.fonts.h, rf(60.0, 12.0, NAV_W - 10.0, 46.0), p.text);
-        // Search box.
-        let sr = rf(14.0, 58.0, NAV_W - 14.0, 94.0);
-        let active = self.caret_on || self.searching();
-        self.fill(sr, 18.0, p.field);
-        self.stroke(sr, 18.0, if active { p.accent } else { mix(p.line, p.faint, self.heat(Hit::Search)) }, if active { 1.6 } else { 1.0 });
-        self.text("\u{E721}", &self.fonts.icon_s, rf(sr.left + 10.0, sr.top, sr.left + 34.0, sr.bottom), p.sub);
-        let tx = rf(sr.left + 40.0, sr.top, sr.right - 12.0, sr.bottom);
-        if self.search.is_empty() {
-            self.text("Find a setting", &self.fonts.body, tx, p.faint);
+        if !slim {
+            let logo = self.logo_icon(28.0);
+            if let (Some(cv), false) = (&self.cv, logo.0.is_null()) {
+                cv.icon(logo, 22.0, 15.0, 28.0, 1.0);
+            }
+            self.text("AetherRS", &self.fonts.h, rf(60.0, 12.0, if narrow { nw - 48.0 } else { nw - 10.0 }, 46.0), p.text);
+            // Search box.
+            let sr = rf(14.0, 58.0, nw - 14.0, 94.0);
+            let active = self.caret_on || self.searching();
+            self.fill(sr, 18.0, p.field);
+            self.stroke(sr, 18.0, if active { p.accent } else { mix(p.line, p.faint, self.heat(Hit::Search)) }, if active { 1.6 } else { 1.0 });
+            self.text("\u{E721}", &self.fonts.icon_s, rf(sr.left + 10.0, sr.top, sr.left + 34.0, sr.bottom), p.sub);
+            let tx = rf(sr.left + 40.0, sr.top, sr.right - 12.0, sr.bottom);
+            if self.search.is_empty() {
+                self.text("Find a setting", &self.fonts.body, tx, p.faint);
+            }
+            let (caret, sel) = crate::text_edit::view("settings", &self.search);
+            let x_of = |at: usize| tx.left + if at == 0 { 0.0 } else { self.text_w(&self.search[..at], &self.fonts.body) };
+            if self.caret_on && !sel.is_empty() {
+                self.fill(rf(x_of(sel.start), sr.top + 8.0, x_of(sel.end).min(tx.right), sr.bottom - 8.0), 3.0, alpha(p.accent, 0.4));
+            }
+            if !self.search.is_empty() {
+                self.text(&self.search, &self.fonts.body, tx, p.text);
+            }
+            if self.caret_on && self.caret_vis && sel.is_empty() {
+                let cx = x_of(caret).min(tx.right) + 1.0;
+                self.line(cx, sr.top + 10.0, cx, sr.bottom - 10.0, p.text, 1.0);
+            }
+            self.push_hit(Hit::Search, sr);
+        } else {
+            // Compact search icon button (expands drawer and focuses search).
+            let sr = rf(10.0, 56.0, nw - 10.0, 90.0);
+            let active = self.caret_on || self.searching();
+            self.fill(sr, 10.0, if active { alpha(p.accent, 0.16) } else { alpha(p.nav_sel, self.heat(Hit::Search)) });
+            self.text("\u{E721}", &self.fonts.icon_s, sr, if active { p.accent } else { p.sub });
+            self.push_hit(Hit::Search, sr);
         }
-        let (caret, sel) = crate::text_edit::view("settings", &self.search);
-        let x_of = |at: usize| tx.left + if at == 0 { 0.0 } else { self.text_w(&self.search[..at], &self.fonts.body) };
-        if self.caret_on && !sel.is_empty() {
-            self.fill(rf(x_of(sel.start), sr.top + 8.0, x_of(sel.end).min(tx.right), sr.bottom - 8.0), 3.0, alpha(p.accent, 0.4));
-        }
-        if !self.search.is_empty() {
-            self.text(&self.search, &self.fonts.body, tx, p.text);
-        }
-        if self.caret_on && self.caret_vis && sel.is_empty() {
-            let cx = x_of(caret).min(tx.right) + 1.0;
-            self.line(cx, sr.top + 10.0, cx, sr.bottom - 10.0, p.text, 1.0);
-        }
-        self.push_hit(Hit::Search, sr);
 
         // Pages; on a short window they move closer together, then the list scrolls.
         let (nav, chosen) = self.nav();
@@ -3167,12 +3240,13 @@ impl App {
         let want = want.clamp(0.0, over);
         self.nav_scroll.set(want);
         let by = self.ease((NAV, 2, 0), want, 19.0);
-        let view = rf(0.0, top - 4.0, NAV_W - 1.0, if over > 0.0 { end } else { h });
+        let view = rf(0.0, top - 4.0, nw - 1.0, if over > 0.0 { end } else { h });
         if let Some(cv) = &self.cv {
             cv.set_clip(Some(view));
         }
         let at = self.ease((NAV, 1, h.to_bits() as usize), at, 19.0) - by;
-        let lamp = rf(12.0, at, NAV_W - 12.0, at + row_h);
+        let pad_x = if slim { 8.0 } else { 12.0 };
+        let lamp = rf(pad_x, at, nw - pad_x, at + row_h);
         for g in [6.0f32, 4.0, 2.0] {
             self.glow(rf(lamp.left - g * 0.5, lamp.top + 3.0, lamp.right + g * 0.5, lamp.bottom + g), 9.0 + g, 0.09 * shown);
         }
@@ -3183,13 +3257,17 @@ impl App {
             if apart(n) {
                 y += SECTION_GAP;
             }
-            let r = rf(12.0, y, NAV_W - 12.0, y + row_h);
+            let r = rf(pad_x, y, nw - pad_x, y + row_h);
             let sel = n == chosen && !self.searching();
             // As much as the light covers the row, its words are white.
             let k = (1.0 - (at - y).abs() / row_h).clamp(0.0, 1.0) * shown;
             self.fill(r, 9.0, alpha(p.nav_sel, self.heat(Hit::Nav(i)) * (1.0 - k)));
-            self.text(&pg.icon.to_string(), &self.fonts.icon, rf(22.0, y, 46.0, y + row_h), mix(p.sub, p.on_accent, k));
-            self.text(pg.title, if sel { &self.fonts.group } else { &self.fonts.body }, rf(57.0, y, NAV_W - 16.0, y + row_h), mix(p.text, p.on_accent, k));
+            if slim {
+                self.text(&pg.icon.to_string(), &self.fonts.icon, r, mix(p.sub, p.on_accent, k));
+            } else {
+                self.text(&pg.icon.to_string(), &self.fonts.icon, rf(22.0, y, 46.0, y + row_h), mix(p.sub, p.on_accent, k));
+                self.text(pg.title, if sel { &self.fonts.group } else { &self.fonts.body }, rf(57.0, y, nw - 16.0, y + row_h), mix(p.text, p.on_accent, k));
+            }
             if r.bottom > view.top + 4.0 && r.top < view.bottom - 4.0 {
                 self.push_hit(Hit::Nav(i), rf(r.left, r.top.max(view.top), r.right, r.bottom.min(view.bottom)));
             }
@@ -3198,13 +3276,27 @@ impl App {
         if over > 0.0 {
             let (room, len) = (end - top, (end - top) * (end - top) / (end - top + over));
             let t = top + (room - len) * by / over;
-            self.fill(rf(NAV_W - 7.0, t, NAV_W - 4.0, t + len), 1.5, alpha(p.sub, 0.45));
+            self.fill(rf(nw - 7.0, t, nw - 4.0, t + len), 1.5, alpha(p.sub, 0.45));
         }
         if let Some(cv) = &self.cv {
             cv.set_clip(None);
         }
 
-        self.draw_state(rf(12.0, h - 66.0, NAV_W - 12.0, h - 12.0));
+        if slim {
+            let r = rf(8.0, h - 54.0, nw - 8.0, h - 12.0);
+            let k = self.heat(Hit::Status);
+            self.fill(r, 11.0, mix(p.card, p.card_hot, k));
+            let (cx, cy) = ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
+            let on = self.ease((CARD, 0, 0), f32::from(self.shell_ok), 6.0);
+            let c = mix(p.faint, p.ok, on);
+            if let Some(cv) = &self.cv {
+                cv.circle(cx, cy, 8.0, alpha(c, 0.18));
+                cv.circle(cx, cy, 4.5, c);
+            }
+            self.push_hit(Hit::Status, r);
+        } else {
+            self.draw_state(rf(12.0, h - 66.0, nw - 12.0, h - 12.0));
+        }
     }
 
     /// How AetherRS is doing, at the lower left. A click leads to Home.
@@ -3233,10 +3325,12 @@ impl App {
     }
 
     fn content_x(&self, w: f32) -> (f32, f32) {
-        let avail = (w - NAV_W - 64.0).max(260.0);
+        let rail = self.rail_w();
+        let pad = if w < NAV_COMPACT_BELOW { 14.0 } else { 32.0 };
+        let avail = (w - rail - pad * 2.0).max(260.0);
         // Cards stretch with the window like Windows 11 Settings (cap only for ultrawide screens).
         let col_w = avail.min(1600.0);
-        let x0 = NAV_W + 32.0 + (avail - col_w) * 0.5;
+        let x0 = rail + pad + (avail - col_w) * 0.5;
         (x0, x0 + col_w)
     }
 
@@ -4595,7 +4689,7 @@ impl App {
         const ROW: f32 = 40.0;
         let mh = BOX + pk.rows.len().max(1) as f32 * ROW + 8.0;
         let top = if a.bottom + 4.0 + mh <= h - 8.0 { a.bottom + 4.0 } else { (a.top - 4.0 - mh).max(8.0) };
-        let r = rf((a.right - 420.0).max(NAV_W + 8.0), top, a.right, top + mh);
+        let r = rf((a.right - 420.0).max(self.rail_w() + 8.0), top, a.right, top + mh);
         self.push_hit(Hit::DropClose, rf(0.0, 0.0, 1.0e5, 1.0e5));
         self.push_hit(Hit::Search, r); // clicks between the rows keep it open
         self.shade(r, 12.0);
@@ -4760,7 +4854,8 @@ impl App {
             _ => (all, None),
         };
         // A window that is being minimized is far narrower than the side bar.
-        let max = (w - NAV_W - 150.0).clamp(110.0, 520.0);
+        let rail = self.rail_w();
+        let max = (w - rail - 120.0).clamp(110.0, 520.0);
         let (l1, l2) = match tail {
             Some(t) => (head, Some(t)),
             None => self.wrap2(&head, &self.fonts.group, max),
@@ -4768,7 +4863,7 @@ impl App {
         let second = &self.fonts.body;
         let tw = self.text_w(&l1, &self.fonts.group).max(l2.as_ref().map_or(0.0, |s| self.text_w(s, second))).clamp(110.0, max);
         let high = if l2.is_some() { 58.0 } else { 46.0 };
-        let cx = (NAV_W + w) * 0.5;
+        let cx = (rail + w) * 0.5;
         let y = h - 22.0 - high + (1.0 - k) * 26.0;
         let r = rf(cx - (tw + 76.0) * 0.5, y, cx + (tw + 76.0) * 0.5, y + high);
         let Some(cv) = &self.cv else { return };
@@ -5384,8 +5479,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             let delta = ((wp.0 >> 16) & 0xFFFF) as i16 as f32;
             let mut at = POINT { x: lp.0 as i16 as i32, y: (lp.0 >> 16) as i16 as i32 };
             let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut at);
-            let on_nav = (at.x as f32) < NAV_W * GetDpiForWindow(h).max(96) as f32 / 96.0 && lp.0 != 0;
+            let dpi_s = GetDpiForWindow(h).max(96) as f32 / 96.0;
             with_app(|a| {
+                let on_nav = (at.x as f32) < a.nav_w() * dpi_s && lp.0 != 0;
                 if on_nav {
                     a.nav_scroll.set((a.nav_scroll.get() - delta / 120.0 * 58.0).max(0.0)); // the end is known when drawing
                     a.kick_anim();
@@ -5634,7 +5730,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             DefWindowProcW(h, m, wp, lp)
         }
         WM_GETMINMAXINFO => {
-            crate::app_frame::keep_min_size(h, lp, 880.0, 560.0);
+            // Allow half-screen and compact narrow layouts on all display sizes and DPI scales.
+            crate::app_frame::keep_min_size(h, lp, 460.0, 400.0);
             LRESULT(0)
         }
         WM_CLOSE => {
@@ -5897,6 +5994,7 @@ pub fn run() -> i32 {
                 scroll_to: 0.0,
                 nav_scroll: std::cell::Cell::new(0.0),
                 nav_for: std::cell::Cell::new(0),
+                nav_expanded: false,
                 anim_t: None,
                 page_t0: None,
                 running: false,
@@ -6012,6 +6110,16 @@ pub fn run() -> i32 {
             let _ = PostMessageW(Some(h), crate::wifi::WM_WIFI, WPARAM(1), LPARAM(0));
         }
         run_window();
+        // Window state and settings are already persisted in WM_CLOSE / on change. When no in-process
+        // download or disk cleanup is running, terminate directly so software-rendered D3D11/WARP
+        // teardown on GPU-less PCs does not stall exit for 4-6 seconds (R3).
+        let busy = crate::updates::with(|s| s.busy()) || model::storage::snapshot().cleaning;
+        if !busy {
+            let _ = windows::Win32::System::Threading::TerminateProcess(
+                windows::Win32::System::Threading::GetCurrentProcess(),
+                0,
+            );
+        }
         APP.with(|a| a.borrow_mut().take());
         0
     }

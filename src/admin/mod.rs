@@ -179,7 +179,13 @@ impl AppState {
         if let Some(g) = self.control_group {
             shown.retain(|&i| control::ITEMS[i].group == g);
         }
-        let nav_w = if self.standalone_control { 4.0 } else { NAV_W };
+        let nav_w = if self.standalone_control {
+            4.0
+        } else if self.w < 720.0 {
+            52.0
+        } else {
+            NAV_W
+        };
         control::layout((self.w - nav_w - 14.0 - 18.0).max(240.0) - 28.0, &shown)
     }
 
@@ -230,10 +236,21 @@ impl AppState {
         let f_btn = Font::new("Segoe UI Variable Text", 12.0, 600, true, self.scale);
         let f_ico = Font::new("Segoe Fluent Icons", 14.0, 400, true, self.scale);
 
-        let nav_w = if self.standalone_control { 4.0 } else { NAV_W };
+        let slim_nav = !self.standalone_control && self.w < 720.0;
+        let nav_w = if self.standalone_control {
+            4.0
+        } else if slim_nav {
+            52.0
+        } else {
+            NAV_W
+        };
         if !self.standalone_control {
             for (i, p) in Page::all().into_iter().enumerate() {
-                let r = Rect { left: 10.0, top: 16.0 + i as f32 * 40.0, right: nav_w - 10.0, bottom: 50.0 + i as f32 * 40.0 };
+                let r = if slim_nav {
+                    Rect { left: 6.0, top: 16.0 + i as f32 * 40.0, right: nav_w - 6.0, bottom: 50.0 + i as f32 * 40.0 }
+                } else {
+                    Rect { left: 10.0, top: 16.0 + i as f32 * 40.0, right: nav_w - 10.0, bottom: 50.0 + i as f32 * 40.0 }
+                };
                 let idx = hits.len();
                 let active = self.page == p;
                 if active || self.hover == Some(idx) {
@@ -242,8 +259,12 @@ impl AppState {
                 if active {
                     c.fill(Rect { left: r.left + 2.0, top: r.top + 8.0, right: r.left + 5.0, bottom: r.bottom - 8.0 }, 1.5, self.accent);
                 }
-                c.text(p.icon(), &f_ico, Rect { left: r.left + 10.0, top: r.top + 8.0, right: r.left + 32.0, bottom: r.bottom - 6.0 }, if active { self.accent } else { sub });
-                c.text(p.label(), &f_sec, Rect { left: r.left + 38.0, top: r.top + 9.0, right: r.right - 8.0, bottom: r.bottom - 6.0 }, if active { text } else { sub });
+                if slim_nav {
+                    c.text(p.icon(), &f_ico, r, if active { self.accent } else { sub });
+                } else {
+                    c.text(p.icon(), &f_ico, Rect { left: r.left + 10.0, top: r.top + 8.0, right: r.left + 32.0, bottom: r.bottom - 6.0 }, if active { self.accent } else { sub });
+                    c.text(p.label(), &f_sec, Rect { left: r.left + 38.0, top: r.top + 9.0, right: r.right - 8.0, bottom: r.bottom - 6.0 }, if active { text } else { sub });
+                }
                 hits.push((r, Hit::Nav(p)));
             }
         }

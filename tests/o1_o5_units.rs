@@ -95,4 +95,24 @@ fn o5_default_apps_resolution_and_override_parsing() {
     assert_eq!(txt.target, ".txt");
     let https = resolve_protocol("https");
     assert_eq!(https.target, "https");
+    // Default apps must be nested inside Apps & files hub ("programs"), never a standalone sidebar item.
+    assert_eq!(aether_rs::aether_settings::model::hub_of("default_apps"), Some("programs"));
+}
+
+#[test]
+fn notepad_long_table_column_fitting_never_overflows() {
+    use aether_rs::notepad::fit_table_cols;
+    // Fits naturally: untouched.
+    assert_eq!(fit_table_cols(&[80, 120, 100], 600, 48), vec![80, 120, 100]);
+    // Very wide description column + short ID/Status columns: short columns keep natural width,
+    // long column shrinks cleanly so total <= max_w and rows wrap vertically.
+    let cols = fit_table_cols(&[60, 90, 1400, 80], 500, 48);
+    assert_eq!(cols.iter().sum::<i32>(), 500);
+    assert_eq!(cols[0], 60);
+    assert_eq!(cols[1], 90);
+    assert_eq!(cols[3], 80);
+    assert_eq!(cols[2], 270);
+    // Extreme 8-column table on narrow pane: sum strictly <= max_w.
+    let many = fit_table_cols(&[300; 8], 420, 48);
+    assert!(many.iter().sum::<i32>() <= 420);
 }

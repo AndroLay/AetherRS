@@ -206,22 +206,18 @@ pub fn layout(cx: &mut Ctx, blocks: &[Block], width: i32, st: &Style, widths: &m
                 let all: Vec<(bool, &Vec<Cell>)> =
                     std::iter::once((true, head)).chain(rows.iter().map(|r| (false, r))).collect();
                 let ncol = all.iter().map(|(_, r)| r.len()).max().unwrap_or(1).max(1);
-                // Column widths: the widest cell (plus padding), then made smaller proportionally when they exceed
-                // `max`.
-                let mut cw = vec![cpad * 2; ncol];
+                // Measure natural width of each column (widest unwrapped cell + padding), then fit strictly
+                // within `max` while protecting short columns and letting long cells wrap cleanly downward.
+                let mut natural = vec![cpad * 2 + cx.px(24); ncol];
                 for (is_head, row) in &all {
                     for (c, cell) in row.iter().enumerate() {
                         let toks = cell_tokens(cx, st, cell, *is_head, widths);
                         let w: i32 = toks.iter().map(|t| t.w).sum();
-                        cw[c] = cw[c].max(w + cpad * 2);
+                        natural[c] = natural[c].max(w + cpad * 2);
                     }
                 }
-                let total: i32 = cw.iter().sum();
-                if total > max {
-                    for w in cw.iter_mut() {
-                        *w = (*w * max / total).max(cpad * 3);
-                    }
-                }
+                let min_col = (cpad * 2 + cx.px(36)).min((max / ncol as i32).max(cpad * 2 + 8));
+                let cw = fit_table_cols(&natural, max, min_col);
                 let table_w: i32 = cw.iter().sum::<i32>().min(max);
                 let mut offs = vec![0i32; ncol];
                 for c in 1..ncol {
@@ -230,31 +226,39 @@ pub fn layout(cx: &mut Ctx, blocks: &[Block], width: i32, st: &Style, widths: &m
                 let top = y;
                 let mut ry = y;
                 let empty: Cell = Vec::new();
-                for (is_head, row) in &all {
+                for (row_idx, (is_head, row)) in all.iter().enumerate() {
                     let mut row_ops: Vec<Op> = Vec::new();
                     let mut rh = lh;
                     for c in 0..ncol {
                         let cell = row.get(c).unwrap_or(&empty);
-                        let toks = cell_tokens(cx, st, cell, *is_head, widths);
+                        let raw_toks = cell_tokens(cx, st, cell, *is_head, widths);
                         let x = x0 + offs[c] + cpad;
-                        let iw = (cw[c] - cpad * 2).max(20);
+                        let iw = (cw[c] - cpad * 2).max(16);
+                        let toks = split_overwide_tokens(&cx.cv, widths, st.chip, raw_toks, iw);
                         let end = wrap(&mut row_ops, st, toks, x, ry + cpad, iw, lh, st.fg);
                         rh = rh.max(end - ry - cpad);
                     }
                     let h = rh + cpad * 2;
                     if *is_head {
                         row_ops.insert(0, Op::Fill { r: R::new(x0, ry, x0 + table_w, ry + h), color: st.code_bg });
+                    } else if row_idx % 2 == 0 {
+                        // Subtle alternating tint helps track wide multi-line rows vertically.
+                        row_ops.insert(0, Op::Fill { r: R::new(x0, ry, x0 + table_w, ry + h), color: blend_rgb(st.bg, st.code_bg, 45) });
                     }
                     ops.extend(row_ops);
                     ry += h;
                     ops.push(Op::Fill { r: R::new(x0, ry - 1, x0 + table_w, ry), color: st.rule });
                 }
-                // Lines between the columns and above the table.
+                // Outer frame + column dividers aligned strictly to `table_w`.
+                ops.push(Op::Fill { r: R::new(x0, top, x0 + table_w, top + 1), color: st.rule });
+                ops.push(Op::Fill { r: R::new(x0, top, x0 + 1, ry), color: st.rule });
+                ops.push(Op::Fill { r: R::new(x0 + table_w - 1, top, x0 + table_w, ry), color: st.rule });
                 for c in 1..ncol {
                     let gx = x0 + offs[c];
-                    ops.push(Op::Fill { r: R::new(gx, top, gx + 1, ry), color: st.rule });
+                    if gx < x0 + table_w {
+                        ops.push(Op::Fill { r: R::new(gx, top, gx + 1, ry), color: st.rule });
+                    }
                 }
-                ops.push(Op::Fill { r: R::new(x0, top, x0 + table_w, top + 1), color: st.rule });
                 y = ry + cx.px(8);
             }
             Block::Img { alt, src } => {
@@ -297,6 +301,128 @@ fn cell_tokens(cx: &mut Ctx, st: &Style, cell: &Cell, bold: bool, widths: &mut W
         .map(|s| Span { text: s.text.clone(), flags: if bold { s.flags | BOLD } else { s.flags } })
         .collect();
     tokens(cx, st, &spans, 0, widths)
+}
+
+/// Blends two `0xRRGGBB` colors where `pct` (0..=100) is the weight of `b`.
+fn blend_rgb(a: u32, b: u32, pct: u32) -> u32 {
+    let p = pct.min(100);
+    let q = 100 - p;
+    let r = (((a >> 16) & 0xFF) * q + ((b >> 16) & 0xFF) * p) / 100;
+    let g = (((a >> 8) & 0xFF) * q + ((b >> 8) & 0xFF) * p) / 100;
+    let bl = ((a & 0xFF) * q + (b & 0xFF) * p) / 100;
+    (r << 16) | (g << 8) | bl
+}
+
+/// Distributes table column widths cleanly within `max_w`:
+/// - When everything fits, keep natural widths untouched.
+/// - When wider than `max_w`, keep short columns (below fair share) at natural width and scale only the
+///   long columns proportionally so long content wraps vertically instead of crushing short columns or
+///   overflowing past the table edge. Always guarantees `sum(out) <= max_w`.
+pub(crate) fn fit_table_cols(natural: &[i32], max_w: i32, min_col: i32) -> Vec<i32> {
+    let ncol = natural.len();
+    if ncol == 0 {
+        return Vec::new();
+    }
+    let max_w = max_w.max(ncol as i32);
+    let min_col = min_col.clamp(1, (max_w / ncol as i32).max(1));
+    let total: i64 = natural.iter().map(|&w| i64::from(w.max(min_col))).sum();
+    if total <= i64::from(max_w) {
+        return natural.iter().map(|&w| w.max(min_col)).collect();
+    }
+    let mut cw: Vec<i32> = natural.iter().map(|&w| w.max(min_col)).collect();
+    let mut locked = vec![false; ncol];
+    loop {
+        let locked_sum: i32 = cw.iter().enumerate().filter(|(i, _)| locked[*i]).map(|(_, &w)| w).sum();
+        let free_cnt = locked.iter().filter(|&&l| !l).count();
+        if free_cnt == 0 {
+            break;
+        }
+        let rem = (max_w - locked_sum).max(free_cnt as i32 * min_col);
+        let fair = (rem / free_cnt as i32).max(min_col);
+        let mut newly_locked = false;
+        for i in 0..ncol {
+            if !locked[i] && cw[i] <= fair {
+                locked[i] = true;
+                newly_locked = true;
+            }
+        }
+        if !newly_locked {
+            // Distribute remaining budget proportionally across all wide (unlocked) columns.
+            let wide_sum: i64 = cw.iter().enumerate().filter(|(i, _)| !locked[*i]).map(|(_, &w)| i64::from(w)).sum();
+            let rem = (max_w - locked_sum).max(free_cnt as i32 * min_col);
+            for i in 0..ncol {
+                if !locked[i] {
+                    cw[i] = ((i64::from(cw[i]) * i64::from(rem) / wide_sum.max(1)) as i32).max(min_col);
+                }
+            }
+            break;
+        }
+    }
+    // Enforce exact `sum(cw) <= max_w` so vertical dividers never exceed `table_w`.
+    let mut sum: i32 = cw.iter().sum();
+    while sum > max_w {
+        if let Some((idx, _)) = cw.iter().enumerate().filter(|(_, &w)| w > min_col).max_by_key(|(_, &w)| w) {
+            let cut = (sum - max_w).min(cw[idx] - min_col);
+            cw[idx] -= cut;
+            sum -= cut;
+        } else {
+            // Even min_col exceeded max_w due to extreme column count: shave widest > 1.
+            let Some((idx, _)) = cw.iter().enumerate().max_by_key(|(_, &w)| w) else { break };
+            if cw[idx] <= 1 {
+                break;
+            }
+            cw[idx] -= 1;
+            sum -= 1;
+        }
+    }
+    cw
+}
+
+/// Splits any non-space token wider than `max_w` into vertical-wrapping chunks at natural punctuation
+/// (`/`, `\`, `-`, `_`, `.`, `,`) or character boundaries so long strings never overflow into adjacent cells.
+fn split_overwide_tokens(cv: &Canvas, widths: &mut Widths, chip: i32, toks: Vec<Tok>, max_w: i32) -> Vec<Tok> {
+    let mut out = Vec::with_capacity(toks.len());
+    for t in toks {
+        let pad = if t.flags & CODE != 0 { chip * 2 } else { 0 };
+        if t.space || t.w + pad <= max_w || t.text.chars().count() <= 1 {
+            out.push(t);
+            continue;
+        }
+        let budget = (max_w - pad).max(8);
+        let mut rest = t.text.as_str();
+        while !rest.is_empty() {
+            if cv.width(t.font, rest) <= budget {
+                out.push(tok(cv, widths, t.font, t.flags, rest.to_string(), false));
+                break;
+            }
+            // Binary search longest fitting char prefix.
+            let indices: Vec<usize> = rest.char_indices().map(|(i, _)| i).collect();
+            let mut lo = 1usize;
+            let mut hi = indices.len();
+            while lo < hi {
+                let mid = (lo + hi + 1) / 2;
+                let end = indices.get(mid).copied().unwrap_or(rest.len());
+                if cv.width(t.font, &rest[..end]) <= budget {
+                    lo = mid;
+                } else {
+                    hi = mid - 1;
+                }
+            }
+            let mut split_at = indices.get(lo).copied().unwrap_or(rest.len());
+            // Prefer breaking right after a natural separator inside the second half of the chunk.
+            let half = split_at / 2;
+            if let Some(pos) = rest[half..split_at].rfind(['/', '\\', '-', '_', '.', ',', ';', ':']) {
+                let cand = half + pos + 1;
+                if cand > 0 && cand < rest.len() {
+                    split_at = cand;
+                }
+            }
+            let (head, tail) = rest.split_at(split_at);
+            out.push(tok(cv, widths, t.font, t.flags, head.to_string(), false));
+            rest = tail;
+        }
+    }
+    out
 }
 
 /// The font for style `flags` in a heading of level `lvl` (0 = paragraph). `Fonts` keeps the fonts.

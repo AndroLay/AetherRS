@@ -889,7 +889,7 @@ fn pick_wav(h: HWND) -> Option<String> {
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_GETMINMAXINFO {
-        crate::app_frame::keep_min_size(h, lp, 676.0, 500.0);
+        crate::app_frame::keep_min_size(h, lp, 460.0, 400.0);
         return LRESULT(0);
     }
     // Windows can send a message while an earlier one is still using the state (a resize that repaints a

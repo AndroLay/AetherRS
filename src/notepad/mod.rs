@@ -25,6 +25,9 @@ mod paint;
 mod pics;
 mod pill;
 mod preview;
+pub fn fit_table_cols(natural: &[i32], max_w: i32, min_col: i32) -> Vec<i32> {
+    preview::fit_table_cols(natural, max_w, min_col)
+}
 mod print;
 mod recent;
 mod selpill;
