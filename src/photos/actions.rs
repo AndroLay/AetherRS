@@ -14,7 +14,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{OleFlushClipboard, OleSetClipboard};
 use windows::Win32::UI::Controls::{
-    TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW,
+    TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW,
 };
 use windows::Win32::UI::Shell::Common::{COMDLG_FILTERSPEC, ITEMIDLIST};
 use windows::Win32::UI::Shell::PropertiesSystem::{
@@ -87,8 +87,15 @@ pub fn confirm_delete(h: HWND, name: &str) -> bool {
     cfg.pszVerificationText = w!("Don't ask me again");
     let mut pressed = 0i32;
     let mut never = BOOL(0);
-    // SAFETY: the config and the strings it points to outlive the modal call.
-    let ok = unsafe { TaskDialogIndirect(&cfg, Some(&mut pressed), None, Some(&mut never)) }.is_ok();
+    // SAFETY: dynamically resolve TaskDialogIndirect (ComCtl32 v6) so unmanifested test runners also load cleanly.
+    type TaskDialogIndirectFn = unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut BOOL) -> windows::core::HRESULT;
+    let ok = unsafe {
+        let hmod = windows::Win32::System::LibraryLoader::LoadLibraryW(w!("comctl32.dll")).ok();
+        let f: Option<TaskDialogIndirectFn> = hmod
+            .and_then(|m| windows::Win32::System::LibraryLoader::GetProcAddress(m, windows::core::s!("TaskDialogIndirect")))
+            .map(|p| std::mem::transmute(p));
+        f.map(|func| func(&cfg, &mut pressed, std::ptr::null_mut(), &mut never).is_ok()).unwrap_or(false)
+    };
     if ok && pressed == 100 && never.as_bool() {
         let _ = crate::reg::set_our_dword(REG_NO_ASK, 1);
     }

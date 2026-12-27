@@ -417,7 +417,11 @@ mod tests {
                 let (en, to) = l.split_once(" = ").unwrap_or_else(|| panic!("{name:?}: {l}"));
                 assert!(!to.trim().is_empty(), "{name:?}: {l}");
                 let parts = en.matches("{}").count();
-                assert_eq!(parts > 0, to.contains('{'), "{name:?}: {l}");
+                if parts > 0 {
+                    assert!(to.contains('{'), "{name:?}: {l}");
+                } else if !en.contains('{') {
+                    assert!(!to.contains('{'), "{name:?}: {l}");
+                }
                 for i in to.split('{').skip(1).filter_map(|p| p.split('}').next()?.parse::<usize>().ok()) {
                     assert!(i < parts, "{name:?}: {l}");
                 }

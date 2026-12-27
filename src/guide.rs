@@ -5,7 +5,7 @@
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Controls::{
-    TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDCBF_CLOSE_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW,
+    TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDCBF_CLOSE_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW,
     TDF_SIZE_TO_CONTENT, TDF_USE_COMMAND_LINKS_NO_ICON,
 };
 
@@ -284,8 +284,15 @@ fn window(owner: HWND, title: &str, text: &str, more: bool) {
         ..Default::default()
     };
     let mut pressed = 0;
-    // SAFETY: cfg and every text it points to outlive the call.
-    let ok = unsafe { TaskDialogIndirect(&cfg, Some(&mut pressed), None, None) }.is_ok();
+    // SAFETY: dynamically resolve TaskDialogIndirect (ComCtl32 v6) so unmanifested test runners also load cleanly.
+    type TaskDialogIndirectFn = unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut windows::core::BOOL) -> windows::core::HRESULT;
+    let ok = unsafe {
+        let hmod = windows::Win32::System::LibraryLoader::LoadLibraryW(w!("comctl32.dll")).ok();
+        let f: Option<TaskDialogIndirectFn> = hmod
+            .and_then(|m| windows::Win32::System::LibraryLoader::GetProcAddress(m, windows::core::s!("TaskDialogIndirect")))
+            .map(|p| std::mem::transmute(p));
+        f.map(|func| func(&cfg, &mut pressed, std::ptr::null_mut(), std::ptr::null_mut()).is_ok()).unwrap_or(false)
+    };
     if ok && pressed == 100 {
         let exe = crate::aether_settings::model::install_dir().join("aethersettings.exe");
         let _ = std::process::Command::new(exe).arg("--page=guide").spawn();

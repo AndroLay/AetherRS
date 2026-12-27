@@ -385,18 +385,6 @@ pub fn type_exts(s: &str) -> Vec<String> {
     if has(&["archive", "compressed", "zip", "arsip"]) {
         out.extend(own(&["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst", "tar.gz", "tar.xz", "tar.zst", "tar.bz2", "cab"]));
     }
-    if has(&["document", "dokumen", "text", "teks", "markdown"]) {
-        out.extend(own(&["txt", "md", "rtf", "pdf", "doc", "docx", "odt", "csv", "log", "json", "xml", "yaml", "yml", "ini"]));
-    }
-    if has(&["source", "code", "script", "kode"]) {
-        out.extend(own(&["rs", "c", "h", "cpp", "hpp", "py", "js", "ts", "tsx", "jsx", "html", "css", "cs", "java", "go", "sh", "ps1", "sql", "toml"]));
-    }
-    if has(&["font", "typeface", "huruf"]) {
-        out.extend(own(&["ttf", "otf", "woff", "woff2", "fon", "ttc"]));
-    }
-    if has(&["disk image", "iso", "virtual disk"]) {
-        out.extend(own(&["iso", "img", "vhd", "vhdx", "vmdk", "wim", "esd"]));
-    }
     if has(&["pdf"]) {
         out.push("pdf".into());
     }
@@ -408,6 +396,18 @@ pub fn type_exts(s: &str) -> Vec<String> {
     }
     if has(&["powerpoint", "presentation"]) {
         out.extend(own(&["ppt", "pptx", "pptm", "odp"]));
+    }
+    if out.is_empty() && has(&["document", "dokumen", "text", "teks", "markdown"]) {
+        out.extend(own(&["txt", "md", "rtf", "pdf", "doc", "docx", "odt", "csv", "log", "json", "xml", "yaml", "yml", "ini"]));
+    }
+    if has(&["source", "code", "script", "kode"]) {
+        out.extend(own(&["rs", "c", "h", "cpp", "hpp", "py", "js", "ts", "tsx", "jsx", "html", "css", "cs", "java", "go", "sh", "ps1", "sql", "toml"]));
+    }
+    if has(&["font", "typeface", "huruf"]) {
+        out.extend(own(&["ttf", "otf", "woff", "woff2", "fon", "ttc"]));
+    }
+    if has(&["disk image", "iso", "virtual disk"]) {
+        out.extend(own(&["iso", "img", "vhd", "vhdx", "vmdk", "wim", "esd"]));
     }
     if out.is_empty() {
         // "JPG File", as Windows names a type without a program.

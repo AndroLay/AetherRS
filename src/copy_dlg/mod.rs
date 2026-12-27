@@ -453,11 +453,12 @@ fn clashing(sources: &[PathBuf], dest: &Path) -> Vec<PathBuf> {
 
 /// Ask once, like Explorer's "Replace or Skip Files". Falls back to "Keep both" (never loses data).
 fn ask_clash(clash: &[PathBuf], dest: &Path, is_move: bool) -> Clash {
-    use windows::core::{w, HSTRING};
+    use windows::core::{s, w, HRESULT, HSTRING};
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
     use windows::Win32::UI::Controls::{
-        TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION,
-        TDF_USE_COMMAND_LINKS,
+        TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_USE_COMMAND_LINKS,
     };
+    type TaskDialogIndirectFn = unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut windows::core::BOOL) -> HRESULT;
     let first = clash.first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let folder = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dest.display().to_string());
     let main = HSTRING::from(if clash.len() == 1 {
@@ -483,8 +484,18 @@ fn ask_clash(clash: &[PathBuf], dest: &Path, is_move: bool) -> Clash {
     cfg.nDefaultButton = 101;
     cfg.Anonymous1.pszMainIcon = windows::Win32::UI::WindowsAndMessaging::IDI_WARNING;
     let mut pressed = 0i32;
-    // SAFETY: cfg and every string it points to outlive the modal call.
-    if unsafe { TaskDialogIndirect(&cfg, Some(&mut pressed), None, None) }.is_err() {
+    // SAFETY: dynamically resolve TaskDialogIndirect (ComCtl32 v6) so unmanifested test runners also load cleanly.
+    let hr = unsafe {
+        let hmod = LoadLibraryW(w!("comctl32.dll")).ok();
+        let f: Option<TaskDialogIndirectFn> = hmod
+            .and_then(|m| GetProcAddress(m, s!("TaskDialogIndirect")))
+            .map(|p| std::mem::transmute(p));
+        match f {
+            Some(func) => func(&cfg, &mut pressed, std::ptr::null_mut(), std::ptr::null_mut()),
+            None => HRESULT(-1),
+        }
+    };
+    if hr.is_err() {
         return Clash::KeepBoth;
     }
     match pressed {

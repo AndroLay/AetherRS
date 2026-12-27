@@ -9,7 +9,7 @@ use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
 use windows::Win32::UI::Controls::{
-    TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDCBF_CANCEL_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_USE_COMMAND_LINKS,
+    TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDCBF_CANCEL_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_USE_COMMAND_LINKS,
 };
 use windows::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT,
@@ -238,8 +238,15 @@ pub fn dialog(main: &str, text: &str, buttons: &[(i32, String)], check: Option<&
         cfg.pszVerificationText = PCWSTR(c.as_ptr());
     }
     let (mut pressed, mut checked) = (0i32, windows::core::BOOL(0));
-    // SAFETY: cfg and every text it points to outlive the call.
-    let ok = unsafe { TaskDialogIndirect(&cfg, Some(&mut pressed), None, Some(&mut checked)) }.is_ok();
+    // SAFETY: dynamically resolve TaskDialogIndirect (ComCtl32 v6) so unmanifested test runners also load cleanly.
+    type TaskDialogIndirectFn = unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut windows::core::BOOL) -> windows::core::HRESULT;
+    let ok = unsafe {
+        let hmod = windows::Win32::System::LibraryLoader::LoadLibraryW(w!("comctl32.dll")).ok();
+        let f: Option<TaskDialogIndirectFn> = hmod
+            .and_then(|m| windows::Win32::System::LibraryLoader::GetProcAddress(m, windows::core::s!("TaskDialogIndirect")))
+            .map(|p| std::mem::transmute(p));
+        f.map(|func| func(&cfg, &mut pressed, std::ptr::null_mut(), &mut checked).is_ok()).unwrap_or(false)
+    };
     if ok && buttons.iter().any(|b| b.0 == pressed) { (pressed, checked.as_bool()) } else { (0, checked.as_bool()) }
 }
 

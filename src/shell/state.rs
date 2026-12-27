@@ -189,7 +189,7 @@ pub const P_MEDIA: i32 = 9;
 /// First dynamic desktop widget pill slot (slots `P_WG_EXT..MAXPILLS` host additional built-in and SDK widgets).
 pub const P_WG_EXT: i32 = 10;
 /// Total simultaneous desktop widget slots: `P_SYS` (0), `P_CAL` (1), and `P_WG_EXT..MAXPILLS` (2..10).
-pub const MAX_WIDGET_SLOTS: usize = 48;
+pub const MAX_WIDGET_SLOTS: usize = 64;
 pub const MAXPILLS: i32 = P_WG_EXT + (MAX_WIDGET_SLOTS as i32 - 2);
 pub const P_TOP: i32 = P_SYS;
 pub const PN_START: i32 = 0;

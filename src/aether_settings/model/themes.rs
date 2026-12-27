@@ -85,9 +85,6 @@ pub const LOOK: &[(&str, &str)] = &[
     ("shell", "ncard_system"),
     ("shell", "sounds"),
     ("shell", "barstart"),
-    ("shell", "iconpack"),
-    ("shell", "cursorpack"),
-    ("shell", "iconframe"),
     ("shell", "notchwidth"),
     ("shell", "notchheight"),
     ("shell", "notchalign"),
@@ -96,14 +93,9 @@ pub const LOOK: &[(&str, &str)] = &[
     ("shell", "notchborder"),
     ("shell", "notchshadow"),
     ("shell", "notchanim"),
-    ("shell", "notchmain"),
-    ("shell", "npage_custom"),
-    ("shell", "uifont"),
-    ("shell", "uifontscale"),
-    ("shell", "splashstyle"),
 ];
 
-/// Also part of a look, but without a row of their own in Settings: they are changed on the taskbar or in the notch itself.
+/// Also part of a look, but without a row of their own in Settings: they are changed on the taskbar, in the notch, or via pickers.
 const MORE_LOOK: &[(&str, &str)] = &[
     ("shell", "barorder"),
     ("shell", "barmusic"),
@@ -122,6 +114,14 @@ const MORE_LOOK: &[(&str, &str)] = &[
     ("shell", "kbdlang"),
     ("shell", "notchpages"),
     ("shell", "notchcards"),
+    ("shell", "iconpack"),
+    ("shell", "cursorpack"),
+    ("shell", "iconframe"),
+    ("shell", "notchmain"),
+    ("shell", "npage_custom"),
+    ("shell", "uifont"),
+    ("shell", "uifontscale"),
+    ("shell", "splashstyle"),
 ];
 
 /// How many settings a theme had before 0.7: older files say nothing about the rest, so it stays as it is.
