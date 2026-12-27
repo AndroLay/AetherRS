@@ -873,14 +873,28 @@ impl App {
     }
 
     fn updates_changed(&mut self) {
-        let Some(p) = self.pages.iter().position(|p| p.id == "updates") else { return };
-        let items = model::update_items();
-        let old = &self.pages[p].items;
-        let act = |i: &Item| if let Kind::Action(a) = i.kind { Some(a) } else { None };
-        let same = old.len() == items.len() && old.iter().zip(&items).all(|(a, b)| a.title == b.title && act(a) == act(b));
-        self.pages[p].items = items;
-        if same || (self.page != p && !self.searching()) {
-            return; // only texts changed; they are read while painting
+        let mut need_rebuild = false;
+        if let Some(p) = self.pages.iter().position(|p| p.id == "updates") {
+            let items = model::update_items();
+            let old = &self.pages[p].items;
+            let act = |i: &Item| if let Kind::Action(a) = i.kind { Some(a) } else { None };
+            let same = old.len() == items.len() && old.iter().zip(&items).all(|(a, b)| a.title == b.title && act(a) == act(b));
+            self.pages[p].items = items;
+            if !same && (self.page == p || self.searching()) {
+                need_rebuild = true;
+            }
+        }
+        if let Some(p) = self.pages.iter().position(|p| p.id == "update_history") {
+            let items = model::update_history_items();
+            let old = &self.pages[p].items;
+            let same = old.len() == items.len() && old.iter().zip(&items).all(|(a, b)| a.title == b.title && a.desc == b.desc);
+            self.pages[p].items = items;
+            if !same && (self.page == p || self.searching()) {
+                need_rebuild = true;
+            }
+        }
+        if !need_rebuild {
+            return;
         }
         let (scroll, focus) = (self.scroll, self.focus);
         self.rebuild();
@@ -1687,6 +1701,86 @@ impl App {
                     }
                 }
             }
+            model::Act::NotchResetDefault => {
+                model::notch_editor::reset_defaults(&self.store);
+                self.store.clear_cache();
+                self.changed("Notch settings reset to defaults");
+                self.rebuild();
+            }
+            model::Act::DefaultAppsPick(target) => {
+                if target.starts_with('.') {
+                    match model::default_apps::show_default_app_picker(self.h, target) {
+                        Ok(Some(msg)) => {
+                            if let Some(pg) = self.pages.iter().position(|pg| pg.id == "default_apps") {
+                                self.pages[pg].items = model::default_apps_items();
+                            }
+                            self.rebuild();
+                            self.set_status(msg, true);
+                        }
+                        Ok(None) => {}
+                        Err(e) => self.set_status(e, false),
+                    }
+                } else {
+                    if !crate::shell_ipc::ask_shell_open("ms-settings:defaultapps") {
+                        let wuri = crate::wide::to_wide_z("ms-settings:defaultapps");
+                        unsafe {
+                            let _ = windows::Win32::UI::Shell::ShellExecuteW(
+                                Some(self.h),
+                                w!("open"),
+                                PCWSTR(wuri.as_ptr()),
+                                PCWSTR::null(),
+                                PCWSTR::null(),
+                                SW_SHOWNORMAL,
+                            );
+                        }
+                    }
+                    self.set_status(format!("Opened Windows Default Apps to change {target}"), true);
+                }
+            }
+            model::Act::DefaultAppsCustomExt => {
+                if let Some(raw) = crate::app_frame::prompt_text(
+                    self.h,
+                    "Choose file extension",
+                    "Enter a file extension (for example .md, .svg, .log, .docx):",
+                    ".md",
+                ) {
+                    let ext = model::default_apps::normalize_ext(&raw);
+                    if ext.len() >= 2 && ext[1..].chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                        match model::default_apps::show_default_app_picker(self.h, &ext) {
+                            Ok(Some(msg)) => {
+                                if let Some(pg) = self.pages.iter().position(|pg| pg.id == "default_apps") {
+                                    self.pages[pg].items = model::default_apps_items();
+                                }
+                                self.rebuild();
+                                self.set_status(msg, true);
+                            }
+                            Ok(None) => {}
+                            Err(e) => self.set_status(e, false),
+                        }
+                    } else {
+                        self.set_status("Please enter a valid extension such as .md or .svg".into(), false);
+                    }
+                }
+            }
+            model::Act::UpdHistoryRefresh => {
+                crate::updates::refresh_history();
+                self.set_status("Refreshing Windows Update history\u{2026}".into(), true);
+            }
+            model::Act::UpdHistoryItem(idx) => {
+                let info = crate::updates::with(|s| s.win_history.get(idx).cloned());
+                if let Some(h) = info {
+                    let details = format!(
+                        "{}\n\nDate: {}\nStatus: {}",
+                        h.title,
+                        if h.date.is_empty() { "Unknown" } else { h.date.as_str() },
+                        h.status
+                    );
+                    let w_msg = crate::wide::to_wide_z(&details);
+                    unsafe {
+                        let _ = MessageBoxW(Some(self.h), PCWSTR(w_msg.as_ptr()), w!("Update details"), MB_OK | MB_ICONINFORMATION);
+                    }
+                }
+            }
             model::Act::NotifSoundPick => {
                 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
                 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
@@ -1815,6 +1909,8 @@ impl App {
             model::Act::ApplyTheme(i) => model::apply_theme(&self.store, i),
             model::Act::SaveTheme => model::save_theme(&self.store),
             model::Act::ExportThemePreset => model::themes::export_current_preset(&self.store),
+            model::Act::DuplicateThemePreset => model::themes::duplicate_preset_dialog(self.h),
+            model::Act::DeleteThemePreset => model::themes::delete_preset_dialog(self.h),
             model::Act::RestorePrevTheme => model::themes::restore_previous_look(&self.store),
             model::Act::ResetThemeDefault => model::themes::reset_to_default_look(&self.store),
             _ => {
@@ -1838,6 +1934,9 @@ impl App {
         }
         self.thumbs.forget(); // "Previous look" may have another picture now
         self.themes_opened();
+        if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
+            self.pages[pg].items = model::addon_items();
+        }
         self.rebuild();
         self.scroll = self.scroll.min(self.max_scroll());
         self.scroll_to = self.scroll;
@@ -1866,9 +1965,15 @@ impl App {
     }
 
     /// The Updates page was opened: look once, without a click.
-    fn updates_opened(&self) {
+    fn updates_opened(&mut self) {
         if matches!(self.pages[self.page].id, "installed" | "updates") && crate::updates::installed::list().is_none() {
             crate::updates::installed::look();
+        }
+        if self.pages[self.page].id == "update_history" {
+            crate::updates::load_history();
+            if let Some(p) = self.pages.iter().position(|p| p.id == "update_history") {
+                self.pages[p].items = model::update_history_items();
+            }
         }
         if self.pages[self.page].id == "updates" {
             use crate::updates::{check_apps, check_windows, with, Phase};
@@ -2427,8 +2532,8 @@ impl App {
                         }
                         return;
                     }
-                    Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme | model::Act::ExportThemePreset | model::Act::RestorePrevTheme | model::Act::ResetThemeDefault)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::ToggleWinWidgets | model::Act::PrinterVendorApps | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::NetForgetProfile(_) | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy | model::Act::KeysReset | model::Act::AddonRemove(_) | model::Act::ConvertIconTheme | model::Act::StoreInstallCatalog(_) | model::Act::StoreInstallFile | model::Act::StoreUninstallPkg(_) | model::Act::StoreRollbackPkg(_) | model::Act::StoreReportPkg(_) | model::Act::RuleToggle(_) | model::Act::AddonSafeModeToggle | model::Act::AddonSandboxProbe)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme | model::Act::ExportThemePreset | model::Act::DuplicateThemePreset | model::Act::DeleteThemePreset | model::Act::RestorePrevTheme | model::Act::ResetThemeDefault)) => return self.theme(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::ToggleWinWidgets | model::Act::PrinterVendorApps | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::NotchResetDefault | model::Act::DefaultAppsPick(_) | model::Act::DefaultAppsCustomExt | model::Act::UpdHistoryRefresh | model::Act::UpdHistoryItem(_) | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::NetForgetProfile(_) | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy | model::Act::KeysReset | model::Act::AddonRemove(_) | model::Act::ConvertIconTheme | model::Act::StoreInstallCatalog(_) | model::Act::StoreInstallFile | model::Act::StoreUninstallPkg(_) | model::Act::StoreRollbackPkg(_) | model::Act::StoreReportPkg(_) | model::Act::RuleToggle(_) | model::Act::AddonSafeModeToggle | model::Act::AddonSandboxProbe)) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Action(model::Act::ShowGuide(i)) => {
@@ -5176,6 +5281,15 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         NextBackground | NextVideo => "Next",
         ResetScreenshotFolder => "Reset",
         DefaultApps(_) => "Set default",
+        DefaultAppsPick(_) => "Change",
+        DefaultAppsCustomExt => "Choose",
+        DefaultAppsResetOverrides => "Reset",
+        UpdHistoryRefresh => "Refresh",
+        UpdHistoryItem(_) => "Details",
+        NotchResetDefault => "Reset",
+        DuplicateThemePreset => "Duplicate",
+        DeleteThemePreset => "Delete",
+        ConvertIconTheme => "Import",
         AddPrinterScan => "Search",
         AddPrinterIp => "Add by IP",
         WindowsAddPrinter | OpenDevicesDrivers => "Open",

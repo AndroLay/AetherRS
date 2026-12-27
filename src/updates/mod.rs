@@ -736,12 +736,38 @@ pub fn load_history() {
     });
     if go {
         worker("windows-update-history", || {
-            let list = windows_update::history(15).unwrap_or_default();
+            let list = windows_update::history(50).unwrap_or_default();
             with(|s| {
                 s.win_history = list;
                 s.win_history_loaded = true;
                 s.win_history_loading = false;
             });
+            tell();
+        });
+    }
+}
+
+/// Force-reload Windows Update history on a background thread.
+pub fn refresh_history() {
+    let go = with(|s| {
+        if s.win_history_loading {
+            false
+        } else {
+            s.win_history_loading = true;
+            s.win_history_loaded = false;
+            true
+        }
+    });
+    if go {
+        tell();
+        worker("windows-update-history", || {
+            let list = windows_update::history(50).unwrap_or_default();
+            with(|s| {
+                s.win_history = list;
+                s.win_history_loaded = true;
+                s.win_history_loading = false;
+            });
+            tell();
         });
     }
 }

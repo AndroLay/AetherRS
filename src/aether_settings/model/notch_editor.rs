@@ -84,6 +84,16 @@ pub fn apply_edit() {
     *SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// Reset all Notch style, geometry, widget, and page settings to clean built-in defaults.
+pub fn reset_defaults(store: &Store) {
+    for &k in NOTCH_KEYS {
+        if k == "notch" {
+            continue;
+        }
+        let _ = store.set("shell", k, None);
+    }
+}
+
 /// Discard all edits made in Notch Edit Mode and restore the exact previous configuration.
 pub fn discard_edit(store: &Store) -> bool {
     let saved = SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()).take();

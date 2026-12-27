@@ -276,8 +276,10 @@ pub enum Act {
     DefaultApps(&'static str),
     /// Clear AetherRS per-extension `Always` overrides and refresh file association icon caches (O5).
     DefaultAppsResetOverrides,
-    /// Open the official Windows Default Apps page for a specific extension or protocol (O5).
+    /// Open interactive AetherRS Default App picker for a file extension, or Windows Default Apps for a protocol (O5).
     DefaultAppsPick(&'static str),
+    /// Prompt for any custom file extension (e.g. `.svg`, `.log`) and open the Default App picker.
+    DefaultAppsCustomExt,
     /// Launch a Windows CPL / ms-settings URI / AetherRS utility tool.
     LaunchTarget(&'static str),
     /// Another page of Settings; the window goes there itself.
@@ -320,6 +322,8 @@ pub enum Act {
     UpdWindowsInstall,
     UpdRestart,
     UpdInfo,
+    UpdHistoryRefresh,
+    UpdHistoryItem(usize),
     /// Settings > Updates: look for app updates; update all; update the app with this number in the list.
     UpdAppsCheck,
     UpdAppsAll,
@@ -376,6 +380,8 @@ pub enum Act {
     SaveTheme,
     OpenTheme,
     ExportThemePreset,
+    DuplicateThemePreset,
+    DeleteThemePreset,
     RestorePrevTheme,
     ResetThemeDefault,
     ThemeFolder,
@@ -442,6 +448,7 @@ pub enum Act {
     NotchPageRename,
     NotchPageAdd,
     NotchPageRemove,
+    NotchResetDefault,
     /// Install an application by WinGet package ID from Aether App Manager.
     InstallAppWinget,
     /// Network and Internet actions (`model::net_info` & `qs_link`).
@@ -789,6 +796,9 @@ const SIDEBAR: [(&str, u8); 10] = [
 pub fn hub_of(page: &str) -> Option<&'static str> {
     if page == super::setup::PAGE {
         return Some("home"); // opened from there, and only now and then
+    }
+    if page == "update_history" {
+        return Some("updates");
     }
     HUBS.iter().find(|h| h.pages.contains(&page)).map(|h| h.id)
 }
@@ -1391,10 +1401,16 @@ fn all_pages() -> Vec<Page> {
                 notch(t("shell", "ncard_timer", "Focus timer widget", "Show Pomodoro focus timer card", true)).i('\u{E916}').g("Widget placement"),
                 notch(t("shell", "ncard_system", "System widget", "Show CPU, RAM, network, and volume controls", true)).i('\u{E950}').g("Widget placement"),
                 notch(t("shell", "notchnote", "Quick note bar", "Show single-line quick note input", true)).i('\u{E70B}').g("Widget placement"),
-                act(Act::NotchPageReorder, "Reorder pages", "Move a notch page earlier or later in the tab bar").i('\u{E8CB}').g("Page management"),
-                act(Act::NotchPageRename, "Rename a page", "Set a custom label for any notch page").i('\u{E8AC}').g("Page management"),
-                act(Act::NotchPageAdd, "Add / enable a page", "Restore a hidden page into the notch tab bar").i('\u{E710}').g("Page management"),
-                act(Act::NotchPageRemove, "Remove / hide a page", "Remove an enabled page from the notch tab bar").i('\u{E74D}').g("Page management"),
+                notch(t("shell", "npage_home", "Main page", "Show the primary overview page in the Notch tab bar", true)).i('\u{E80F}').g("Notch pages"),
+                notch(t("shell", "npage_downloads", "Downloads page", "Show live download cards and recent downloaded files", true)).i('\u{E896}').g("Notch pages"),
+                notch(t("shell", "npage_notifications", "Notifications page", "Show recent Windows & AetherRS notifications", true)).i('\u{EA8F}').g("Notch pages"),
+                notch(t("shell", "npage_notes", "Quick notes page", "Show quick note input and editable notes list", true)).i('\u{E70B}').g("Notch pages"),
+                notch(t("shell", "npage_calendar", "Calendar page", "Show upcoming schedule and daily calendar view", true)).i('\u{E787}').g("Notch pages"),
+                notch(t("shell", "npage_timer", "Focus timer page", "Show Pomodoro and focus timer page", true)).i('\u{E916}').g("Notch pages"),
+                notch(t("shell", "npage_shelf", "File shelf page", "Show temporary drag-and-drop file shelf", true)).i('\u{E8B7}').g("Notch pages"),
+                act(Act::NotchPageReorder, "Reorder pages", "Move a notch page earlier or later in the tab bar").i('\u{E8CB}').g("Notch pages"),
+                act(Act::NotchPageRename, "Rename a page", "Set a custom label for any notch page").i('\u{E8AC}').g("Notch pages"),
+                act(Act::NotchResetDefault, "Reset Notch to default", "Restore default Notch shape, colors, spacing, and pages").i('\u{E777}').g("Edit session"),
             ],
         },
         Page {
@@ -1633,6 +1649,15 @@ fn all_pages() -> Vec<Page> {
             title: "Updates",
             subtitle: "Windows and the apps on this PC",
             items: update_items(),
+        },
+        Page {
+            id: "update_history",
+            icon: '\u{E81C}',
+            tint: (22, 150, 110),
+            section: 3,
+            title: "Update history",
+            subtitle: "Installed Windows quality, feature, and driver updates with dates and status",
+            items: update_history_items(),
         },
         Page {
             id: "system",
@@ -2121,7 +2146,33 @@ pub fn wifi_page_items() -> Vec<Item> {
 pub fn addon_items() -> Vec<Item> {
     use crate::addon_store;
     let safe_on = crate::addons::is_safe_mode();
+    let store = super::Store::new();
+    let cur_icons = store.get("shell", "iconpack").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Windows / Theme default".into());
+    let cur_cursors = store.get("shell", "cursorpack").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Windows / Theme default".into());
+    let cur_font = store.get("shell", "uifont").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Segoe UI Variable (Default)".into());
+    let installed = addon_store::list_installed_in(&addon_store::addons_root());
     let mut v = vec![
+        act(
+            Act::OpenPage("themes"),
+            "Active personalization packs",
+            keep(&format!("Icons: {cur_icons} \u{00B7} Pointers: {cur_cursors} \u{00B7} Font: {cur_font}")),
+        )
+        .i('\u{E771}')
+        .g("Active personalization"),
+        act(
+            Act::ConvertIconTheme,
+            "Add icon pack from folder (SVG/PNG)",
+            "Import any local icon theme folder into an installable .aetherpack with author & license info",
+        )
+        .i('\u{E74C}')
+        .g("Active personalization"),
+        act(
+            Act::ResetThemeDefault,
+            "Reset personalization to default",
+            "Restores clean default theme, icon pack, cursor pack, and colors (keeps a backup)",
+        )
+        .i('\u{E777}')
+        .g("Active personalization"),
         act(
             Act::StoreInstallFile,
             "Install local package (.aetheraddon)",
@@ -2131,8 +2182,10 @@ pub fn addon_items() -> Vec<Item> {
         .g("Store — Install & Discover"),
     ];
     for (i, c) in addon_store::STORE_CATALOG.iter().enumerate() {
+        let is_inst = installed.iter().any(|(m, _)| m.id.eq_ignore_ascii_case(c.id) || m.name.eq_ignore_ascii_case(c.name));
         let desc = format!(
-            "{} \u{00B7} {} \u{00B7} {} \u{00B7} {} \u{00B7} {}",
+            "{}{} \u{00B7} {} \u{00B7} {} \u{00B7} {} \u{00B7} {}",
+            if is_inst { "[Installed] " } else { "" },
             c.category.label(),
             c.kind.label(),
             c.author,
@@ -2171,7 +2224,6 @@ pub fn addon_items() -> Vec<Item> {
     }
 
     // X4: Installed .aetheraddon packages with Rollback, Report, and Clean Uninstall.
-    let installed = addon_store::list_installed_in(&addon_store::addons_root());
     if installed.is_empty() {
         v.push(
             act(
@@ -2546,17 +2598,23 @@ pub fn update_items() -> Vec<Item> {
             v.push(act(Act::UpdInfo, keep(&u.title), d).i('\u{E946}').g("Windows"));
         }
         v.push(act(Act::LaunchTarget("ms-settings:windowsupdate"), "More update options", "Pause updates for weeks, active hours, optional updates and history").i('\u{E713}').g("Windows"));
-        if s.win_history_loading && s.win_history.is_empty() {
-            v.push(act(Act::UpdInfo, "Reading update history\u{2026}", "Checking Windows Update history").i('\u{E81C}').g("Update history"));
-        } else if s.win_history.is_empty() && s.win_history_loaded {
-            v.push(act(Act::UpdInfo, "No recent updates recorded", "Installed Windows updates will appear here").i('\u{E81C}').g("Update history"));
+        let hist_desc = if s.win_history_loading && s.win_history.is_empty() {
+            "Checking installed Windows updates\u{2026}".to_string()
+        } else if s.win_history.is_empty() {
+            "View installed Windows quality, feature, and driver updates".to_string()
         } else {
-            for h in &s.win_history {
-                let desc = if h.date.is_empty() { h.status.clone() } else { format!("{} \u{00B7} {}", h.date, h.status) };
-                let icon = if h.failed { '\u{E783}' } else { '\u{E73E}' };
-                v.push(act(Act::UpdInfo, keep(&h.title), keep(&desc)).i(icon).g("Update history"));
+            let latest = s.win_history.first().map(|h| h.date.as_str()).unwrap_or("");
+            if latest.is_empty() {
+                format!("{} updates recorded \u{2014} click to view full timeline", s.win_history.len())
+            } else {
+                format!("{} updates recorded \u{00B7} Latest: {latest}", s.win_history.len())
             }
-        }
+        };
+        v.push(
+            act(Act::OpenPage("update_history"), "Update history", keep(&hist_desc))
+                .i('\u{E81C}')
+                .g("Windows"),
+        );
         v.push(act(Act::UpdAppsCheck, "App updates", "See which installed apps have a newer version").i('\u{E71D}').g("Apps"));
         if s.open_ids().len() > 1 {
             v.push(act(Act::UpdAppsAll, "Update all apps", "One after the other. Save your work first: an app may be closed for its update.").i('\u{E896}').g("Apps"));
@@ -2566,6 +2624,64 @@ pub fn update_items() -> Vec<Item> {
         }
         v.push(act(Act::LaunchTarget("ms-windows-store://downloadsandupdates"), "Microsoft Store", "Apps from the Store update by themselves. See them in the Store.").i('\u{E719}').g("Apps"));
         v.push(t("updates", "appnotify", "Tell me about app updates", "Looks once a day, with the Windows Package Manager", true).i('\u{EA8F}').g("Apps"));
+        v
+    })
+}
+
+/// Rows of the dedicated `Updates > Update history` subpage: full chronological Windows Update history with dates, status, and details.
+pub fn update_history_items() -> Vec<Item> {
+    use crate::updates;
+    updates::load_history();
+    updates::with(|s| {
+        let mut v = vec![
+            act(
+                Act::UpdHistoryRefresh,
+                "Refresh update history",
+                if s.win_history_loading {
+                    "Reading Windows Update history\u{2026}"
+                } else {
+                    "Re-query installed quality, feature, security, and driver updates"
+                },
+            )
+            .i('\u{E72C}')
+            .g("History controls"),
+            act(
+                Act::LaunchTarget("ms-settings:windowsupdate-history"),
+                "Open Windows Update history",
+                "View uninstallable updates and recovery options in Windows Settings",
+            )
+            .i('\u{E713}')
+            .g("History controls"),
+        ];
+        if s.win_history_loading && s.win_history.is_empty() {
+            v.push(act(Act::Tell, "Loading update history\u{2026}", "Querying Windows Update history").i('\u{E81C}').g("Installed updates"));
+            return v;
+        }
+        if s.win_history.is_empty() {
+            v.push(
+                act(Act::Tell, "No updates recorded yet", "Installed Windows quality, feature, and driver updates will appear here")
+                    .i('\u{E81C}')
+                    .g("Installed updates"),
+            );
+            return v;
+        }
+        for (i, h) in s.win_history.iter().enumerate() {
+            let low = h.title.to_ascii_lowercase();
+            let grp = if low.contains("driver") {
+                "Driver updates"
+            } else if low.contains("defender") || low.contains("security intelligence") || low.contains("antivirus") {
+                "Definition & security updates"
+            } else {
+                "Quality & feature updates"
+            };
+            let desc = if h.date.is_empty() {
+                format!("{} \u{00B7} Click to inspect", h.status)
+            } else {
+                format!("{} \u{00B7} {} \u{00B7} Click for details", h.date, h.status)
+            };
+            let icon = if h.failed { '\u{E783}' } else { '\u{E73E}' };
+            v.push(act(Act::UpdHistoryItem(i), keep(&h.title), keep(&desc)).i(icon).g(grp));
+        }
         v
     })
 }
@@ -2582,6 +2698,15 @@ pub fn default_apps_items() -> Vec<Item> {
                 .g("Web browser & protocols"),
         );
     }
+    v.push(
+        act(
+            Act::DefaultAppsCustomExt,
+            "Choose default app for any file type...",
+            "Enter any file extension (e.g. .svg, .log, .docx, .yaml) to pick its default app",
+        )
+        .i('\u{E710}')
+        .g("File extensions"),
+    );
     for &ext in COMMON_EXTS {
         let r = default_apps::resolve_extension(ext);
         v.push(

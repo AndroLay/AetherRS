@@ -597,6 +597,8 @@ pub fn theme_items() -> Vec<Item> {
     }
     v.push(t("themes", "askbar", "Ask which components to apply before changing a Global Theme", "Shows per-category checkboxes so your individual overrides stay safe", true).i('\u{E90E}').g("What a Global Theme changes"));
     v.push(act(Act::SaveTheme, "Save current look as Preset", "Saves your complete personalization configuration as a reusable preset").i('\u{E74E}').g("Presets & backup"));
+    v.push(act(Act::DuplicateThemePreset, "Duplicate saved preset", "Create a copy of any saved theme preset to tweak safely").i('\u{E8C8}').g("Presets & backup"));
+    v.push(act(Act::DeleteThemePreset, "Delete saved preset", "Remove a custom saved theme or preset without touching built-in themes").i('\u{E74D}').g("Presets & backup"));
     v.push(act(Act::ExportThemePreset, "Export preset to Desktop", "Exports your active personalization preset as a shareable .aethertheme file").i('\u{EDE1}').g("Presets & backup"));
     v.push(t("themes", "picture", "Include my wallpaper in presets", "Embeds your desktop picture inside saved or exported presets", false).i('\u{EB9F}').g("Presets & backup"));
     v.push(act(Act::OpenTheme, "Import theme or preset file", "Preview a .aethertheme or .aetherpack file before applying").i('\u{E8E5}').g("Presets & backup"));
@@ -1205,4 +1207,98 @@ pub fn open_theme() -> Result<Option<(String, usize)>, String> {
     refresh();
     let at = LIST.lock().unwrap_or_else(|e| e.into_inner()).iter().position(|(_, x)| x.as_deref() == Some(&to));
     Ok(Some((ADDED.into(), at.ok_or("This theme no longer exists")?)))
+}
+
+/// List user-owned presets (saved `.aethertheme` files and `.aetherpack` folders, excluding `.previous`).
+pub fn user_presets() -> Vec<(String, PathBuf)> {
+    refresh();
+    let list = LIST.lock().unwrap_or_else(|e| e.into_inner());
+    list.iter()
+        .filter_map(|(th, own)| {
+            let p = own.as_ref()?;
+            if p.file_stem().is_some_and(|s| s == PREVIOUS) {
+                return None;
+            }
+            Some((th.name.clone(), p.clone()))
+        })
+        .collect()
+}
+
+/// Duplicate a user-saved preset via a quick selection prompt directly inside Settings > Themes.
+pub fn duplicate_preset_dialog(owner: windows::Win32::Foundation::HWND) -> Result<String, String> {
+    let presets = user_presets();
+    if presets.is_empty() {
+        return Err("No saved presets yet — save your current look as a preset first".into());
+    }
+    let names: Vec<String> = presets.iter().enumerate().map(|(i, (n, _))| format!("{}. {n}", i + 1)).collect();
+    let prompt = format!("Choose preset number or name to duplicate:\n{}", names.join("\n"));
+    let default_val = presets[0].0.clone();
+    let Some(pick) = crate::app_frame::prompt_text(owner, "Duplicate Saved Preset", &prompt, &default_val) else {
+        return Ok(String::new());
+    };
+    let pick = pick.trim();
+    if pick.is_empty() {
+        return Ok(String::new());
+    }
+    let idx = pick
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .filter(|&i| i < presets.len())
+        .or_else(|| presets.iter().position(|(n, _)| n.eq_ignore_ascii_case(pick)))
+        .ok_or_else(|| format!("Preset '{pick}' not found"))?;
+    let (orig_name, orig_path) = &presets[idx];
+    let Some(new_name) = crate::app_frame::prompt_text(
+        owner,
+        "Name for duplicated preset",
+        &format!("Enter a name for the copy of '{orig_name}':"),
+        &format!("{orig_name} Copy"),
+    ) else {
+        return Ok(String::new());
+    };
+    let clean_name = clean(new_name.trim());
+    if clean_name.is_empty() {
+        return Err("Preset name cannot be empty".into());
+    }
+    let mut th = load(orig_path).ok_or("Could not read the selected preset")?;
+    th.name = clean_name.clone();
+    let dst = folder().join(format!("{}.{EXTENSION}", file_name(&clean_name)));
+    std::fs::write(&dst, write(&th)).map_err(|_| "Could not write duplicated preset")?;
+    refresh();
+    Ok(format!("Duplicated preset as '{clean_name}'"))
+}
+
+/// Delete a user-saved preset directly inside Settings > Themes (never deletes built-in themes).
+pub fn delete_preset_dialog(owner: windows::Win32::Foundation::HWND) -> Result<String, String> {
+    let presets = user_presets();
+    if presets.is_empty() {
+        return Err("No saved presets to delete".into());
+    }
+    let names: Vec<String> = presets.iter().enumerate().map(|(i, (n, _))| format!("{}. {n}", i + 1)).collect();
+    let prompt = format!("Choose preset number or name to delete:\n{}", names.join("\n"));
+    let default_val = presets[0].0.clone();
+    let Some(pick) = crate::app_frame::prompt_text(owner, "Delete Saved Preset", &prompt, &default_val) else {
+        return Ok(String::new());
+    };
+    let pick = pick.trim();
+    if pick.is_empty() {
+        return Ok(String::new());
+    }
+    let idx = pick
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .filter(|&i| i < presets.len())
+        .or_else(|| presets.iter().position(|(n, _)| n.eq_ignore_ascii_case(pick)))
+        .ok_or_else(|| format!("Preset '{pick}' not found"))?;
+    let (name, path) = &presets[idx];
+    if path.file_name().is_some_and(|f| f == crate::themepack::LOOK_FILE) {
+        if let Some(pack_dir) = path.parent() {
+            let _ = std::fs::remove_dir_all(pack_dir);
+        }
+    } else {
+        std::fs::remove_file(path).map_err(|_| "Could not delete preset file")?;
+    }
+    refresh();
+    Ok(format!("Deleted preset '{name}'"))
 }

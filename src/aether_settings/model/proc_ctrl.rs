@@ -409,10 +409,15 @@ pub fn run_action(a: Act) -> String {
         Act::ExportDiagReport => export_diag_report(&dir),
         Act::DefaultAppsResetOverrides => super::default_apps::clear_aether_overrides(),
         Act::DefaultAppsPick(target) => {
-            // Respect Windows UserChoice/UCPD: open the official Windows Default Apps page for changes.
             open("ms-settings:defaultapps");
             format!("Opened Windows Default Apps for {target}")
         }
+        Act::DefaultAppsCustomExt
+        | Act::UpdHistoryRefresh
+        | Act::UpdHistoryItem(_)
+        | Act::NotchResetDefault
+        | Act::DuplicateThemePreset
+        | Act::DeleteThemePreset => String::new(),
         Act::DefaultApps(key) => {
             crate::apps::sync();
             let app = crate::apps::APPS.iter().copied().find(|a| a.key == key).unwrap_or(&crate::apps::PHOTOS);
