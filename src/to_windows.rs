@@ -263,6 +263,21 @@ fn switch_dialog() {
     if b == 101 {
         startup_off();
     }
+    // N5: Only ask once about optional Windows components if the user actually turned any off via AetherRS.
+    if crate::win_components::any_modified_by_aether() {
+        let (rc, _) = dialog(
+            &tr("Restore optional Windows components?"),
+            &tr("You turned off optional Windows components (such as Copilot, Phone Link, or Start web suggestions) in Save memory. Do you want to restore them to their original Windows state now?"),
+            &[
+                (200, link("Restore to Windows default", "Returns each component to how Windows had it before AetherRS")),
+                (201, link("Keep off", "Leaves your Save memory choices as they are")),
+            ],
+            None,
+        );
+        if rc == 200 {
+            crate::win_components::restore_all_to_original();
+        }
+    }
     log(&format!("switch to Windows: asked for, {}", if b == 101 { "from now on" } else { "for now" }));
     if !run("aetherboot.exe", &["--to-windows".into()]) {
         log("switch to Windows: aetherboot.exe is missing");

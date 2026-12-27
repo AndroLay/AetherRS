@@ -2,7 +2,7 @@
 //! (that is in stophosts_ui.rs). Tests are in `tests/stophosts.rs`.
 
 /// Number of names in the whitelist (`usize`, because it is an array length).
-pub const W12STOP_COUNT: usize = 7;
+pub const W12STOP_COUNT: usize = 10;
 /// How many appearances are remembered per name (`usize`, because it is an array length).
 pub const W12STOP_LIMIT: usize = 3;
 
@@ -23,6 +23,10 @@ pub const W12_STOP_NAME_TABLE: [&str; W12STOP_COUNT] = [
     "CrossDeviceResume.exe",
     "AppActions.exe",
     "SDXHelper.exe",
+    // opt-in optional Windows components (N4; never enabled by default).
+    "Copilot.exe",
+    "WidgetService.exe",
+    "PhoneExperienceHost.exe",
 ];
 
 /// ASCII A..Z become a..z; other units stay the same.

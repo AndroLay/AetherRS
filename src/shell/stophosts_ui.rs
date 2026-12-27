@@ -23,6 +23,17 @@ static STOP_IDX: SyncCell<Cell<[i32; W12STOP_COUNT]>> = SyncCell::new(Cell::new(
 static STOP_N: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 static STOP_ST: SyncCell<Cell<W12StopState>> = SyncCell::new(Cell::new(STOP_EMPTY));
 static STOP_LOADED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static STOP_RAW: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
+
+/// Called every 10 s from the T_STATUS timer; does nothing outside shell mode.
+pub fn stop_hosts_tick_reload_check(raw_str: &str) -> bool {
+    let mut prev = STOP_RAW.borrow_mut();
+    if *prev != raw_str {
+        *prev = raw_str.to_string();
+        return true;
+    }
+    false
+}
 
 /// Number of names accepted from stopHosts= (at most W12STOP_COUNT).
 fn stop_count() -> usize {
@@ -104,13 +115,14 @@ pub fn stop_hosts_tick() {
     if !SHELL_MODE.get() {
         return;
     }
-    if !STOP_LOADED.get() {
+    const DEFAULT_STOP_HOSTS: &str = "SearchHost.exe,StartMenuExperienceHost.exe,ShellExperienceHost.exe,ShellHost.exe,CrossDeviceResume.exe,AppActions.exe";
+    let raw_str = ini_string("shell", "stopHosts", DEFAULT_STOP_HOSTS, 512);
+    if !STOP_LOADED.get() || stop_hosts_tick_reload_check(&raw_str) {
         STOP_LOADED.set(true);
         let mut st = STOP_ST.get();
         w12_stop_reset(&mut st);
         STOP_ST.set(st);
-        const DEFAULT_STOP_HOSTS: &str = "SearchHost.exe,StartMenuExperienceHost.exe,ShellExperienceHost.exe,ShellHost.exe,CrossDeviceResume.exe,AppActions.exe";
-        let raw = to_wide_z(&ini_string("shell", "stopHosts", DEFAULT_STOP_HOSTS, 256));
+        let raw = to_wide_z(&raw_str);
         let mut idx = [0i32; W12STOP_COUNT];
         let mut rej = 0i32;
         let n = w12_stop_parse(&raw, &mut idx, Some(&mut rej));

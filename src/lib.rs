@@ -112,6 +112,7 @@ pub mod handlers;
 pub mod gamebar;
 pub mod printers;
 pub mod version;
+pub mod win_components;
 pub mod win_widgets_policy;
 /// Daily utility tools (`aethertools.exe`: PDF reader/merge/split, WIA scanner + OCR, personal backup, QR reader/generator).
 pub mod tools;

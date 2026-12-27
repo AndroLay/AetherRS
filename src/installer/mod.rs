@@ -792,6 +792,8 @@ pub fn perform_uninstall_progress(
         if !restored_widgets && crate::win_widgets_policy::owned_by_aether() {
             let _ = crate::win_widgets_policy::set_via_uac(windows::Win32::Foundation::HWND::default(), false);
         }
+        // N5: Silently restore any opt-in Windows components modified by AetherRS back to original state.
+        crate::win_components::restore_all_to_original();
         crate::handlers::give_back();
         crate::apps::forget_all();
         remove_start_menu_shortcuts();

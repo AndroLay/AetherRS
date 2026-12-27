@@ -19,6 +19,12 @@ pub enum PcSwitch {
     Captions,
     /// The clock is set from the internet (`clock.rs`).
     AutoClock,
+    /// Opt-in optional Windows component controls (N1–N5).
+    OptCopilot,
+    OptWidgetsHost,
+    OptPhoneLink,
+    OptRecall,
+    OptBingSearch,
 }
 use PcSwitch::*;
 
@@ -38,6 +44,11 @@ pub fn pc_switch(s: PcSwitch) -> bool {
         MonoAudio => q::acc_mono_audio_on(),
         Captions => q::live_captions_on(),
         AutoClock => super::clock::automatic(),
+        OptCopilot => crate::win_components::is_disabled(crate::win_components::WinComp::Copilot),
+        OptWidgetsHost => crate::win_components::is_disabled(crate::win_components::WinComp::WidgetsHost),
+        OptPhoneLink => crate::win_components::is_disabled(crate::win_components::WinComp::PhoneLink),
+        OptRecall => crate::win_components::is_disabled(crate::win_components::WinComp::Recall),
+        OptBingSearch => crate::win_components::is_disabled(crate::win_components::WinComp::BingSearch),
     }
 }
 
@@ -75,6 +86,11 @@ pub fn set_pc_switch(s: PcSwitch, on: bool) -> Option<&'static str> {
                 return Some("Not changed: this needs an administrator");
             }
         }
+        OptCopilot => crate::win_components::set_disabled(crate::win_components::WinComp::Copilot, on),
+        OptWidgetsHost => crate::win_components::set_disabled(crate::win_components::WinComp::WidgetsHost, on),
+        OptPhoneLink => crate::win_components::set_disabled(crate::win_components::WinComp::PhoneLink, on),
+        OptRecall => crate::win_components::set_disabled(crate::win_components::WinComp::Recall, on),
+        OptBingSearch => crate::win_components::set_disabled(crate::win_components::WinComp::BingSearch, on),
     }
     None
 }
