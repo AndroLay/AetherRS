@@ -7,8 +7,9 @@ use windows::core::{IUnknown, Ref, BSTR};
 use windows::Win32::Foundation::{VARIANT_FALSE, VARIANT_TRUE};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
 use windows::Win32::System::UpdateAgent::{
-    orcSucceeded, orcSucceededWithErrors, IDownloadCompletedCallback, IDownloadCompletedCallbackArgs, IDownloadCompletedCallback_Impl, IDownloadJob,
-    IDownloadProgressChangedCallback, IDownloadProgressChangedCallbackArgs, IDownloadProgressChangedCallback_Impl, IInstallationCompletedCallback,
+    orcAborted, orcFailed, orcInProgress, orcSucceeded, orcSucceededWithErrors, uoUninstallation, IDownloadCompletedCallback,
+    IDownloadCompletedCallbackArgs, IDownloadCompletedCallback_Impl, IDownloadJob, IDownloadProgressChangedCallback,
+    IDownloadProgressChangedCallbackArgs, IDownloadProgressChangedCallback_Impl, IInstallationCompletedCallback,
     IInstallationCompletedCallbackArgs, IInstallationCompletedCallback_Impl, IInstallationJob, IInstallationProgressChangedCallback,
     IInstallationProgressChangedCallbackArgs, IInstallationProgressChangedCallback_Impl, IUpdate, IUpdate3, IUpdateCollection, IUpdateSession,
     UpdateCollection, UpdateSession,
@@ -24,6 +25,73 @@ pub struct WinUpdate {
     pub downloaded: bool,
     /// Windows offers it under "Optional updates" and does not install it by itself.
     pub optional: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WinUpdateHistory {
+    pub title: String,
+    pub date: String,
+    pub status: String,
+    pub failed: bool,
+}
+
+/// Format an OLE Automation `DATE` (days since 1899-12-30) as `"YYYY-MM-DD"`.
+pub fn format_ole_date(ole_days: f64) -> String {
+    if !ole_days.is_finite() || ole_days < 1.0 {
+        return String::new();
+    }
+    // 1970-01-01 is OLE Automation day 25569.
+    let z = (ole_days.floor() as i64) - 25_569 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Query real Windows Update installation history via `IUpdateSearcher::QueryHistory` (no admin rights needed).
+pub fn history(limit: i32) -> Result<Vec<WinUpdateHistory>, String> {
+    let _com = Com::start();
+    // SAFETY: COM calls on objects created on this thread.
+    unsafe {
+        let s: IUpdateSession = CoCreateInstance(&UpdateSession, None, CLSCTX_INPROC_SERVER).map_err(text)?;
+        let _ = s.SetClientApplicationID(&BSTR::from(APP_ID));
+        let q = s.CreateUpdateSearcher().map_err(text)?;
+        let total = q.GetTotalHistoryCount().map_err(text)?;
+        let take = total.min(limit.max(0));
+        if take <= 0 {
+            return Ok(Vec::new());
+        }
+        let col = q.QueryHistory(0, take).map_err(text)?;
+        let n = col.Count().map_err(text)?;
+        let mut out = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let Ok(entry) = col.get_Item(i) else { continue };
+            let title = entry.Title().map(|t| t.to_string()).unwrap_or_default();
+            let title = title.trim().to_string();
+            if title.is_empty() {
+                continue;
+            }
+            let date = entry.Date().map(format_ole_date).unwrap_or_default();
+            let uninst = entry.Operation().map(|o| o == uoUninstallation).unwrap_or(false);
+            let hr = entry.HResult().unwrap_or(0) as u32;
+            let (status, failed) = match entry.ResultCode() {
+                Ok(c) if c == orcSucceeded => (if uninst { "Uninstalled".into() } else { "Installed".into() }, false),
+                Ok(c) if c == orcSucceededWithErrors => ("Installed with warnings".into(), false),
+                Ok(c) if c == orcFailed => (format!("Failed (0x{hr:08X})"), true),
+                Ok(c) if c == orcAborted => ("Cancelled".into(), true),
+                Ok(c) if c == orcInProgress => ("In progress".into(), false),
+                _ => ("Unknown".into(), false),
+            };
+            out.push(WinUpdateHistory { title, date, status, failed });
+        }
+        Ok(out)
+    }
 }
 
 struct Com;
@@ -306,4 +374,17 @@ pub fn install(hooks: &Hooks) -> Result<Installed, String> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_ole_date;
+
+    #[test]
+    fn formats_ole_automation_dates() {
+        assert_eq!(format_ole_date(25_569.0), "1970-01-01");
+        assert_eq!(format_ole_date(46_000.5), "2025-12-09");
+        assert_eq!(format_ole_date(0.0), "");
+        assert_eq!(format_ole_date(f64::NAN), "");
+    }
 }

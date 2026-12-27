@@ -2260,6 +2260,7 @@ pub(super) fn keep(s: &str) -> &'static str {
 /// Rows of the Updates page for what is known right now. Texts that change while something runs come from `row_desc`.
 pub fn update_items() -> Vec<Item> {
     use crate::updates;
+    updates::load_history();
     let restart = updates::pending::ready();
     updates::with(|s| {
         let mut v = vec![act(Act::UpdWindowsCheck, "Windows Update", "Security, feature and driver updates").i('\u{E895}').g("Windows")];
@@ -2274,6 +2275,17 @@ pub fn update_items() -> Vec<Item> {
             v.push(act(Act::UpdInfo, keep(&u.title), d).i('\u{E946}').g("Windows"));
         }
         v.push(act(Act::LaunchTarget("ms-settings:windowsupdate"), "More update options", "Pause updates for weeks, active hours, optional updates and history").i('\u{E713}').g("Windows"));
+        if s.win_history_loading && s.win_history.is_empty() {
+            v.push(act(Act::UpdInfo, "Reading update history\u{2026}", "Checking Windows Update history").i('\u{E81C}').g("Update history"));
+        } else if s.win_history.is_empty() && s.win_history_loaded {
+            v.push(act(Act::UpdInfo, "No recent updates recorded", "Installed Windows updates will appear here").i('\u{E81C}').g("Update history"));
+        } else {
+            for h in &s.win_history {
+                let desc = if h.date.is_empty() { h.status.clone() } else { format!("{} \u{00B7} {}", h.date, h.status) };
+                let icon = if h.failed { '\u{E783}' } else { '\u{E73E}' };
+                v.push(act(Act::UpdInfo, keep(&h.title), keep(&desc)).i(icon).g("Update history"));
+            }
+        }
         v.push(act(Act::UpdAppsCheck, "App updates", "See which installed apps have a newer version").i('\u{E71D}').g("Apps"));
         if s.open_ids().len() > 1 {
             v.push(act(Act::UpdAppsAll, "Update all apps", "One after the other. Save your work first: an app may be closed for its update.").i('\u{E896}').g("Apps"));

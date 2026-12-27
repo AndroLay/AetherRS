@@ -305,6 +305,10 @@ pub struct State {
     pub closable: Vec<String>,
     /// Result of the last Windows installation.
     pub win_result: Option<String>,
+    /// Recent Windows Update history from `IUpdateSearcher::QueryHistory`.
+    pub win_history: Vec<windows_update::WinUpdateHistory>,
+    pub win_history_loaded: bool,
+    pub win_history_loading: bool,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -721,6 +725,27 @@ pub fn cancel_apps(ids: &[String]) {
     }
 }
 
+/// Load recent Windows Update history once on a background thread (read-only, no UAC).
+pub fn load_history() {
+    let go = with(|s| {
+        let go = !s.win_history_loaded && !s.win_history_loading;
+        if go {
+            s.win_history_loading = true;
+        }
+        go
+    });
+    if go {
+        worker("windows-update-history", || {
+            let list = windows_update::history(15).unwrap_or_default();
+            with(|s| {
+                s.win_history = list;
+                s.win_history_loaded = true;
+                s.win_history_loading = false;
+            });
+        });
+    }
+}
+
 /// Ask Windows Update.
 pub fn check_windows() {
     let go = with(|s| {
@@ -737,12 +762,20 @@ pub fn check_windows() {
         tell();
         worker("windows-update", || {
             let r = windows_update::check();
-            with(|s| match r {
-                Ok(v) => {
-                    s.win_list = v;
-                    s.win = Phase::Known;
+            let hist = windows_update::history(15).ok();
+            with(|s| {
+                if let Some(h) = hist {
+                    s.win_history = h;
+                    s.win_history_loaded = true;
+                    s.win_history_loading = false;
                 }
-                Err(e) => s.win = Phase::Failed(e),
+                match r {
+                    Ok(v) => {
+                        s.win_list = v;
+                        s.win = Phase::Known;
+                    }
+                    Err(e) => s.win = Phase::Failed(e),
+                }
             });
         });
     }
