@@ -40,6 +40,7 @@ const ALL: &[(&str, Place, i32)] = &[
     ("wheellines", Place::Spi(0x68, 0x69, true), 3),
     ("wheelchars", Place::Spi(0x6C, 0x6D, true), 3),
     ("wheelhover", Place::Own, 1),
+    ("reversescroll", Place::Reg(r"Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad", &["ScrollDirection"], true), 0),
     ("doubleclick", Place::Own, 500),
     ("snapdefault", Place::Spi(0x5F, 0x60, true), 0),
     ("trails", Place::Spi(0x5E, 0x5D, true), 0),

@@ -270,7 +270,8 @@ pub fn key_pressed(id: i32) -> bool {
 const CORNER_KEYS: [&str; 9] = ["tl", "tr", "bl", "br", "top", "top", "bottom", "left", "right"];
 static CORNER_DELAY_MS: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(200));
 static CORNER_ALLOW_FS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-static CORNER_WND: SyncCell<Cell<[HWND; 9]>> = SyncCell::new(Cell::new([HWND(std::ptr::null_mut()); 9]));
+/// `(hwnd, slot_index_0_to_8)` across the primary monitor or all monitors (`[corners] all_monitors`).
+static CORNER_WND: SyncCell<RefCell<Vec<(HWND, usize)>>> = SyncCell::new(RefCell::new(Vec::new()));
 static CORNER_ACT: SyncCell<RefCell<[String; 9]>> = SyncCell::new(RefCell::new([const { String::new() }; 9]));
 /// Done its thing; waits until the mouse has left.
 static CORNER_USED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
@@ -320,9 +321,9 @@ unsafe extern "system" fn corner_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -
         }
         WM_TIMER => {
             let _ = KillTimer(Some(h), 1);
-            let i = CORNER_WND.get().iter().position(|w| *w == h);
+            let slot = CORNER_WND.borrow().iter().find(|(w, _)| *w == h).map(|&(_, s)| s);
             let allowed = !FULLSCREEN.get() || CORNER_ALLOW_FS.get();
-            if let Some(i) = i.filter(|_| !CORNER_USED.get() && allowed) {
+            if let Some(i) = slot.filter(|_| !CORNER_USED.get() && allowed) {
                 CORNER_USED.set(true);
                 let a = CORNER_ACT.borrow()[i].clone();
                 run(&a);
@@ -337,36 +338,53 @@ fn corners_start() {
     CORNER_DELAY_MS.set(ini_int("corners", "delay", 200).clamp(50, 1000) as u32);
     let px = ini_int("corners", "px", 2).clamp(1, 6);
     CORNER_ALLOW_FS.set(ini_int("corners", "fullscreen", 0) == 1);
+    let all_mon = ini_int("corners", "all_monitors", 0) == 1;
     let acts: [String; 9] = std::array::from_fn(|i| {
         let a = ini_string("corners", CORNER_KEYS[i], "", 40).trim().to_string();
         if ACTIONS.iter().any(|x| x.0 == a) { a } else { String::new() }
     });
-    let mut wnd = CORNER_WND.get();
-    let r = super::monitors::target_monitor().monitor;
-    let zones = edge_zones([r.left, r.top, r.right, r.bottom], px, NOTCH_ON.get());
-    let hide = CORNER_HIDDEN.get() && !CORNER_ALLOW_FS.get();
-    for i in 0..9 {
-        let [x, y, w, h] = zones[i];
-        if acts[i].is_empty() || w <= 0 || h <= 0 {
-            if !wnd[i].0.is_null() {
-                // SAFETY: our own window.
-                let _ = unsafe { DestroyWindow(std::mem::take(&mut wnd[i])) };
+    let primary = super::monitors::target_monitor().monitor;
+    let mut rects = vec![(primary, true)];
+    if all_mon {
+        for m in super::monitors::enumerate_monitors() {
+            if m.monitor != primary {
+                rects.push((m.monitor, false));
             }
-            continue;
-        }
-        // SAFETY: plain window calls with valid parameters on the UI thread.
-        unsafe {
-            if wnd[i].0.is_null() {
-                reg_class(w!("AetherRSCorner"), Some(corner_proc), WNDCLASS_STYLES(0), true);
-                let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
-                wnd[i] = CreateWindowExW(ex, w!("AetherRSCorner"), PCWSTR::null(), WS_POPUP, x, y, w, h, None, None, Some(HI.get()), None).unwrap_or_default();
-                // Alpha 1: not visible, but the mouse still finds it.
-                let _ = SetLayeredWindowAttributes(wnd[i], COLORREF(0), 1, LWA_ALPHA);
-            }
-            let _ = SetWindowPos(wnd[i], Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | if hide { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW });
         }
     }
-    CORNER_WND.set(wnd);
+    let mut desired: Vec<(usize, [i32; 4])> = Vec::new();
+    for (r, is_primary) in rects {
+        let zones = edge_zones([r.left, r.top, r.right, r.bottom], px, is_primary && NOTCH_ON.get());
+        for (i, z) in zones.into_iter().enumerate() {
+            if !acts[i].is_empty() && z[2] > 0 && z[3] > 0 {
+                desired.push((i, z));
+            }
+        }
+    }
+    let mut wnd = std::mem::take(&mut *CORNER_WND.borrow_mut());
+    for (h, _) in wnd.drain(desired.len().min(wnd.len())..) {
+        if !h.0.is_null() {
+            // SAFETY: our own window.
+            let _ = unsafe { DestroyWindow(h) };
+        }
+    }
+    let hide = CORNER_HIDDEN.get() && !CORNER_ALLOW_FS.get();
+    for (k, (slot, [x, y, w, h])) in desired.into_iter().enumerate() {
+        // SAFETY: plain window calls with valid parameters on the UI thread.
+        unsafe {
+            if k >= wnd.len() {
+                reg_class(w!("AetherRSCorner"), Some(corner_proc), WNDCLASS_STYLES(0), true);
+                let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
+                let Ok(hw) = CreateWindowExW(ex, w!("AetherRSCorner"), PCWSTR::null(), WS_POPUP, x, y, w, h, None, None, Some(HI.get()), None) else { continue };
+                let _ = SetLayeredWindowAttributes(hw, COLORREF(0), 1, LWA_ALPHA);
+                wnd.push((hw, slot));
+            } else {
+                wnd[k].1 = slot;
+            }
+            let _ = SetWindowPos(wnd[k].0, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | if hide { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW });
+        }
+    }
+    *CORNER_WND.borrow_mut() = wnd;
     *CORNER_ACT.borrow_mut() = acts;
 }
 
@@ -376,8 +394,8 @@ pub fn corners_up() {
         return;
     }
     // Edges first, then corners on top so corners always win near intersections.
-    for &i in &[4usize, 5, 6, 7, 8, 0, 1, 2, 3] {
-        let h = CORNER_WND.get()[i];
+    let wnd = CORNER_WND.borrow();
+    for &(h, slot) in wnd.iter().filter(|&&(_, s)| s >= 4).chain(wnd.iter().filter(|&&(_, s)| s < 4)) {
         if !h.0.is_null() {
             // SAFETY: our own window.
             let _ = unsafe { SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) };
@@ -391,7 +409,7 @@ pub fn on_fullscreen(full: bool) {
         return;
     }
     let hide = full && !CORNER_ALLOW_FS.get();
-    for h in CORNER_WND.get() {
+    for &(h, _) in CORNER_WND.borrow().iter() {
         if !h.0.is_null() {
             // SAFETY: our own window.
             let _ = unsafe { ShowWindow(h, if hide { SW_HIDE } else { SW_SHOWNOACTIVATE }) };
@@ -732,7 +750,8 @@ pub fn reload() {
 
 pub fn stop() {
     keys_stop();
-    for h in CORNER_WND.replace([HWND(std::ptr::null_mut()); 9]).into_iter().chain([DIM_WND.replace(HWND(std::ptr::null_mut()))]) {
+    let corners: Vec<HWND> = std::mem::take(&mut *CORNER_WND.borrow_mut()).into_iter().map(|(h, _)| h).collect();
+    for h in corners.into_iter().chain([DIM_WND.replace(HWND(std::ptr::null_mut()))]) {
         if !h.0.is_null() {
             // SAFETY: our own window.
             let _ = unsafe { DestroyWindow(h) };

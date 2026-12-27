@@ -1788,6 +1788,7 @@ fn all_pages() -> Vec<Page> {
                 win("mousespeed", "Pointer speed", "", Kind::Slider { def: 10, min: 1, max: 20, unit: "" }).i('\u{E962}').g("Mouse"),
                 win_t("precision", "Pointer precision", "Fast movements go farther than slow ones", true).i('\u{E962}').g("Mouse"),
                 win_t("swapbuttons", "Swap the mouse buttons", "For the left hand", false).i('\u{E962}').g("Mouse"),
+                win_t("reversescroll", "Natural scroll direction", "Touchpad scrolls content with your fingers (mouse wheel uses Windows device settings)", false).i('\u{EFA5}').g("Mouse"),
                 win("doubleclick", "Time for a double click", "Longer is easier", Kind::Slider { def: 500, min: 200, max: 900, unit: " ms" }).i('\u{E8B0}').g("Mouse"),
                 win("wheellines", "Lines per step of the wheel", "", Kind::Slider { def: 3, min: 1, max: 30, unit: "" }).i('\u{EC8F}').g("Wheel"),
                 win("wheelchars", "Characters when scrolling sideways", "", Kind::Slider { def: 3, min: 1, max: 30, unit: "" }).i('\u{EC8F}').g("Wheel"),
@@ -2192,6 +2193,11 @@ pub fn window_items() -> Vec<Item> {
     v.push(
         item("corners", "fullscreen", "Allow during full-screen apps", "Off: games and full-screen videos suppress hot corners and edges", Kind::Toggle { def: false })
             .i('\u{E740}')
+            .g("Screen corners & edges"),
+    );
+    v.push(
+        item("corners", "all_monitors", "Active on all monitors", "Enable screen corners and edges on every connected display", Kind::Toggle { def: false })
+            .i('\u{E7F4}')
             .g("Screen corners & edges"),
     );
     v.push(

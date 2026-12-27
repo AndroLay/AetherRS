@@ -145,6 +145,65 @@ fn lines_wanted() -> Vec<RECT> {
         .collect()
 }
 
+/// Lightweight OLE drop target on the hidden edge strip: reveals an auto-hidden taskbar as soon as
+/// the user drags files or objects to the screen edge without any background polling (U3).
+#[windows::core::implement(windows::Win32::System::Ole::IDropTarget)]
+struct EdgeDropTarget;
+
+impl windows::Win32::System::Ole::IDropTarget_Impl for EdgeDropTarget_Impl {
+    fn DragEnter(
+        &self,
+        _: windows::core::Ref<'_, windows::Win32::System::Com::IDataObject>,
+        _: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
+        _: &windows::Win32::Foundation::POINTL,
+        pdweffect: *mut windows::Win32::System::Ole::DROPEFFECT,
+    ) -> windows::core::Result<()> {
+        if HIDE.get() {
+            // SAFETY: GetTickCount64 has no preconditions.
+            LAST.set(unsafe { GetTickCount64() });
+            go(false);
+        }
+        if !pdweffect.is_null() {
+            // SAFETY: caller provides valid writable pointer per IDropTarget contract.
+            unsafe { *pdweffect = windows::Win32::System::Ole::DROPEFFECT_NONE };
+        }
+        Ok(())
+    }
+
+    fn DragOver(
+        &self,
+        _: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
+        _: &windows::Win32::Foundation::POINTL,
+        pdweffect: *mut windows::Win32::System::Ole::DROPEFFECT,
+    ) -> windows::core::Result<()> {
+        if HIDE.get() {
+            LAST.set(unsafe { GetTickCount64() });
+            go(false);
+        }
+        if !pdweffect.is_null() {
+            unsafe { *pdweffect = windows::Win32::System::Ole::DROPEFFECT_NONE };
+        }
+        Ok(())
+    }
+
+    fn DragLeave(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+
+    fn Drop(
+        &self,
+        _: windows::core::Ref<'_, windows::Win32::System::Com::IDataObject>,
+        _: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
+        _: &windows::Win32::Foundation::POINTL,
+        pdweffect: *mut windows::Win32::System::Ole::DROPEFFECT,
+    ) -> windows::core::Result<()> {
+        if !pdweffect.is_null() {
+            unsafe { *pdweffect = windows::Win32::System::Ole::DROPEFFECT_NONE };
+        }
+        Ok(())
+    }
+}
+
 unsafe extern "system" fn line_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
@@ -168,8 +227,11 @@ fn lines(show: bool) {
     LINES_AT.borrow_mut().clone_from(&want);
     let mut l = std::mem::take(&mut *LINES.borrow_mut());
     for h in l.drain(want.len().min(l.len())..) {
-        // SAFETY: our own window; nothing uses it any more.
-        let _ = unsafe { DestroyWindow(h) };
+        // SAFETY: our own window; revoke drop target before destroying.
+        unsafe {
+            let _ = windows::Win32::System::Ole::RevokeDragDrop(h);
+            let _ = DestroyWindow(h);
+        }
     }
     for (i, r) in want.iter().enumerate() {
         // SAFETY: plain window calls on the UI thread.
@@ -180,6 +242,8 @@ fn lines(show: bool) {
                 let Ok(h) = CreateWindowExW(ex, w!("AetherRSBarLine"), PCWSTR::null(), WS_POPUP, r.left, r.top, PX, PX, None, None, Some(HI.get()), None) else { break };
                 // Alpha 1: not visible, but the mouse still finds it.
                 let _ = SetLayeredWindowAttributes(h, COLORREF(0), 1, LWA_ALPHA);
+                let dt: windows::Win32::System::Ole::IDropTarget = EdgeDropTarget.into();
+                let _ = windows::Win32::System::Ole::RegisterDragDrop(h, &dt);
                 l.push(h);
             }
             let _ = SetWindowPos(l[i], Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);

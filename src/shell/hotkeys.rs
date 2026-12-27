@@ -1690,6 +1690,8 @@ const HK_EMOJI: i32 = 21; // Win+. and Win+;: emoji panel (emoji_ui)
 const HK_TILEALL: i32 = 22; // Win+Alt+T: tile all windows in a grid (snap.rs)
 const HK_SHOT_AREA: i32 = 23; // PrtScn: capture overlay (Rectangle / Window / Full screen / Freeform / Record)
 const HK_GAMEBAR: i32 = 24; // Win+G: Xbox Game Bar
+const HK_GAME_REC: i32 = 25; // Win+Alt+R: Game Bar record or AetherRS Recorder fallback (U4)
+const HK_GAME_SHOT: i32 = 26; // Win+Alt+PrtScn: Game Bar screenshot or AetherRS Screenshot fallback (U4)
 
 const HK_ID0: i32 = 0x5700;
 const HK_MAXN: usize = 96;
@@ -1814,6 +1816,8 @@ fn hk_build() -> Vec<HkSlot> {
     hk_add(&mut t, wm, VK_OEM_PLUS.0 as u32, HK_OPEN, 0, 0, "magnify.exe"); // Magnifier (Win+Esc closes it)
     hk_add(&mut t, wm, VK_ADD.0 as u32, HK_OPEN, 0, 0, "magnify.exe");
     hk_add(&mut t, wm, b'0' as u32, HK_SHELLKEY, b'0' as i32, 0, ""); // tenth app
+    hk_add(&mut t, wm | am, b'R' as u32, HK_GAME_REC, 0, 0, ""); // Win+Alt+R (U4)
+    hk_add(&mut t, wm | am, VK_SNAPSHOT.0 as u32, HK_GAME_SHOT, 0, 0, ""); // Win+Alt+PrtScn (U4)
     t
 }
 
@@ -2032,6 +2036,21 @@ fn run_def(def: HkDef) {
             hk_toast(def.text, 0xE946);
         }
         HK_GAMEBAR => game_bar(),
+        HK_GAME_REC => {
+            if matches!(crate::gamebar::detect(), crate::gamebar::Status::Installed(_)) && crate::gamebar::is_enabled() {
+                game_bar();
+            } else {
+                shell_open("aetherrecorder.exe");
+                hk_toast("Game Bar unavailable \u{2014} opened AetherRS Sound Recorder", 0xE720);
+            }
+        }
+        HK_GAME_SHOT => {
+            if matches!(crate::gamebar::detect(), crate::gamebar::Status::Installed(_)) && crate::gamebar::is_enabled() {
+                game_bar();
+            } else {
+                hk_screenshot_window();
+            }
+        }
         _ => {}
     }
 }
