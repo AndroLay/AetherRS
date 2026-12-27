@@ -66,10 +66,12 @@ fn running_shell_dir() -> Option<PathBuf> {
     }
 }
 
-/// settings.ini access with an in-memory read cache so WM_PAINT never hits disk per frame.
+/// settings.ini access with an in-memory read cache so WM_PAINT never hits disk per frame,
+/// plus a 30-step session undo stack (`71-14` / `G5`, Ctrl+Z in Settings).
 pub struct Store {
     pub ini: PathBuf,
     cache: std::cell::RefCell<std::collections::HashMap<(String, String), Option<String>>>,
+    undo: std::cell::RefCell<Vec<(String, String, Option<String>)>>,
 }
 
 impl Store {
@@ -77,12 +79,13 @@ impl Store {
         Store {
             ini: install_dir().join("settings.ini"),
             cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+            undo: std::cell::RefCell::new(Vec::new()),
         }
     }
 
     /// Another file of the same kind.
     pub fn at(ini: PathBuf) -> Self {
-        Store { ini, cache: Default::default() }
+        Store { ini, cache: Default::default(), undo: Default::default() }
     }
 
     pub fn clear_cache(&self) {
@@ -111,6 +114,33 @@ impl Store {
     }
 
     pub fn set(&self, sec: &str, key: &str, val: Option<&str>) -> bool {
+        let prev = self.get(sec, key);
+        let ok = self.set_raw(sec, key, val);
+        if ok && prev.as_deref() != val {
+            let mut u = self.undo.borrow_mut();
+            if u.len() >= 30 {
+                u.remove(0);
+            }
+            u.push((sec.to_string(), key.to_string(), prev));
+        }
+        ok
+    }
+
+    /// Undo the most recent setting change in this session (`Ctrl+Z`, `71-14` / `G5`).
+    pub fn undo_last(&self) -> Option<(String, String, Option<String>)> {
+        let (sec, key, prev) = self.undo.borrow_mut().pop()?;
+        if self.set_raw(&sec, &key, prev.as_deref()) {
+            Some((sec, key, prev))
+        } else {
+            None
+        }
+    }
+
+    pub fn undo_depth(&self) -> usize {
+        self.undo.borrow().len()
+    }
+
+    fn set_raw(&self, sec: &str, key: &str, val: Option<&str>) -> bool {
         if sec == super::windows::SECTION {
             let ok = super::windows::set(key, val);
             self.cache.borrow_mut().insert((sec.to_ascii_lowercase(), key.to_ascii_lowercase()), super::windows::get(key));
@@ -690,6 +720,10 @@ pub fn run_action(a: Act) -> String {
                 } else {
                     "Could not copy network details to clipboard".into()
                 }
+            }
+            7 => {
+                let act = super::privacy_activity::query_active_media();
+                super::privacy_activity::format_activity_summary(&act)
             }
             _ => {
                 super::net_info::refresh_async(true);

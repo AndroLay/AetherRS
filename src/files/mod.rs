@@ -31,7 +31,7 @@ pub(crate) mod sidebar;
 pub(crate) mod thispc;
 pub(crate) mod navdrop;
 pub(crate) mod popup;
-pub(crate) mod tags;
+pub mod tags;
 pub mod term;
 pub mod thumbs;
 pub mod viewstate;

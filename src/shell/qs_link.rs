@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use windows::core::{Interface, HSTRING};
-use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothLEDevice};
+use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothDevice, BluetoothLEDevice};
 use windows::Devices::Enumeration::{
     DeviceInformation, DeviceInformationCustomPairing, DevicePairingKinds, DevicePairingRequestedEventArgs, DevicePairingResultStatus, DeviceUnpairingResultStatus,
     DeviceWatcher,
@@ -148,33 +148,71 @@ fn open_device(id: &str) -> Option<DeviceInformation> {
     wait(&op, Duration::from_secs(8)).then(|| op.GetResults().ok()).flatten()
 }
 
-/// Pair a device. Asks in the panel when a code is needed. `Err` = what to tell the user.
+/// Pair a Classic/Dual-Mode Bluetooth device by its 48-bit address using Windows' modern WinRT
+/// `BluetoothDevice::FromBluetoothAddressAsync` + `DeviceInformationCustomPairing` stack.
+/// Works seamlessly for Xbox/DualSense/DualShock/Switch wireless controllers, headsets, keyboards,
+/// phones, and PIN/password devices.
+pub fn classic_pair_by_address(address: u64, name: &str) -> Result<(), String> {
+    let _r = Ready::new().ok_or("Bluetooth can't be reached")?;
+    let op = BluetoothDevice::FromBluetoothAddressAsync(address)
+        .map_err(|_| "Could not open Bluetooth device".to_string())?;
+    if !wait(&op, Duration::from_secs(10)) {
+        return Err("Bluetooth device did not respond".into());
+    }
+    let btd = op.GetResults().map_err(|_| "Bluetooth device unavailable".to_string())?;
+    let dev = btd.DeviceInformation().map_err(|_| "Bluetooth device info unavailable".to_string())?;
+    pair_device_info(&dev, name)
+}
+
+/// Pair a device. Asks in the panel (or a Win32 dialog when paired from Settings) when a PIN/code is needed.
 pub fn le_pair(id: &str, name: &str) -> Result<(), String> {
     let _r = Ready::new().ok_or("Bluetooth can't be reached")?;
     let dev = open_device(id).ok_or("The device is not there any more")?;
-    let pairing = dev.Pairing().and_then(|p| p.Custom()).map_err(|_| "This device can't be paired")?;
+    pair_device_info(&dev, name)
+}
+
+fn pair_device_info(dev: &DeviceInformation, name: &str) -> Result<(), String> {
+    let pairing_info = dev.Pairing().map_err(|_| "This device can't be paired".to_string())?;
+    if pairing_info.IsPaired().unwrap_or(false) {
+        return Ok(());
+    }
+    let pairing = pairing_info.Custom().map_err(|_| "This device can't be paired".to_string())?;
     let who = name.to_string();
     let asked = TypedEventHandler::<DeviceInformationCustomPairing, DevicePairingRequestedEventArgs>::new(move |_, a| {
         let Some(a) = a.as_ref() else { return Ok(()) };
+        // Hold a WinRT deferral while waiting for user PIN/passkey confirmation so Windows never drops the request.
+        let deferral = a.GetDeferral().ok();
         let code = a.Pin().map(|p| p.to_string_lossy()).ok();
-        match a.PairingKind()? {
+        let res = match a.PairingKind()? {
             DevicePairingKinds::DisplayPin => {
                 qs_ops::bt_show_code(&who, code);
                 a.Accept()
             }
             DevicePairingKinds::ConfirmPinMatch => {
-                if qs_ops::bt_ask(&who, BtAuthKind::NumericCompare, code).is_some() { a.Accept() } else { Ok(()) }
+                if qs_ops::bt_ask(&who, BtAuthKind::NumericCompare, code).is_some() {
+                    a.Accept()
+                } else {
+                    Ok(())
+                }
             }
-            DevicePairingKinds::ProvidePin => match qs_ops::bt_ask(&who, BtAuthKind::PasskeyInput, None) {
+            DevicePairingKinds::ProvidePin => match qs_ops::bt_ask(&who, BtAuthKind::LegacyPin, None) {
                 Some(pin) => a.AcceptWithPin(&HSTRING::from(pin)),
                 None => Ok(()),
             },
+            DevicePairingKinds::ConfirmOnly => a.Accept(),
             _ => a.Accept(),
+        };
+        if let Some(d) = deferral {
+            let _ = d.Complete();
         }
+        res
     });
     let failed = |_| "This device can't be paired".to_string();
     let token = pairing.PairingRequested(&asked).map_err(failed)?;
-    let kinds = DevicePairingKinds::ConfirmOnly | DevicePairingKinds::DisplayPin | DevicePairingKinds::ProvidePin | DevicePairingKinds::ConfirmPinMatch;
+    let kinds = DevicePairingKinds::ConfirmOnly
+        | DevicePairingKinds::DisplayPin
+        | DevicePairingKinds::ProvidePin
+        | DevicePairingKinds::ConfirmPinMatch;
     let op = pairing.PairAsync(kinds).map_err(failed)?;
     let done = wait(&op, Duration::from_secs(75));
     let _ = pairing.RemovePairingRequested(token);
@@ -183,6 +221,7 @@ pub fn le_pair(id: &str, name: &str) -> Result<(), String> {
         Some(DevicePairingResultStatus::Paired | DevicePairingResultStatus::AlreadyPaired) => Ok(()),
         Some(DevicePairingResultStatus::PairingCanceled | DevicePairingResultStatus::RejectedByHandler) => Err("Pairing was canceled".into()),
         Some(DevicePairingResultStatus::AuthenticationTimeout) | None => Err("The device did not answer in time".into()),
+        Some(DevicePairingResultStatus::InvalidCeremonyData) => Err("Incorrect PIN or passkey. Try again".into()),
         Some(_) => Err("Pairing failed. Put the device in pairing mode and try again".into()),
     }
 }

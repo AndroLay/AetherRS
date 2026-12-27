@@ -583,13 +583,23 @@ fn settings_capture_folder() -> String {
     String::new()
 }
 
+/// Automatic timestamped filename (`Screenshot-YYYY-MM-DD-HHMMSS.png`) (`71-22` / `Desktop.md §12`).
+pub fn default_screenshot_name() -> String {
+    // SAFETY: GetLocalTime writes into a valid stack SYSTEMTIME.
+    let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!(
+        "Screenshot-{:04}-{:02}-{:02}-{:02}{:02}{:02}.png",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond
+    )
+}
+
 fn pick_save(owner: HWND) -> Option<PathBuf> {
     let dlg: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
     let n1 = to_wide_z("PNG Image (*.png)");
     let s1 = to_wide_z("*.png");
     let filters = [COMDLG_FILTERSPEC { pszName: pcw(&n1), pszSpec: pcw(&s1) }];
     let ext = to_wide_z("png");
-    let name = to_wide_z("Screenshot.png");
+    let name = to_wide_z(&default_screenshot_name());
     unsafe {
         let _ = dlg.SetFileTypes(&filters);
         let _ = dlg.SetDefaultExtension(pcw(&ext));

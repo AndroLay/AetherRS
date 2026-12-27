@@ -163,6 +163,9 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
     crate::files::thispc::sync(w);
     // Sync native Dolphin-style sidebar active path and right-side Details & Live Preview pane.
     let cur_dir = crate::files::extras::cur_path(w);
+    if !cur_dir.is_empty() {
+        crate::files::viewstate::record_recent_location(&cur_dir);
+    }
     let side_dir = if !cur_dir.is_empty() {
         cur_dir
     } else {
@@ -1448,6 +1451,9 @@ pub(crate) fn fm_nav_up(w: &mut FmWin) {
 /// Refresh the active folder view (FmCommand REFRESH): clear live thumbs, refresh drives & details, IShellView::Refresh.
 pub(crate) fn fm_nav_refresh(w: &mut FmWin) {
     let cur_dir = crate::files::extras::cur_path(w);
+    if !cur_dir.is_empty() {
+        crate::files::viewstate::record_recent_location(&cur_dir);
+    }
     if !cur_dir.is_empty() {
         crate::files::thumbs::clear_dir(&cur_dir);
     }

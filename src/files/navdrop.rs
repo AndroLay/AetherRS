@@ -465,9 +465,19 @@ pub(crate) fn sidebar_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
             let d = dir.unwrap_or_default();
             let ok = crate::files::ops::invoke_verb(frame, &d, "eject");
             fm_with_win(frame, |w| {
-                let s = if ok { "Ejecting the drive..." } else { "This drive could not be ejected. Close the files that are open on it" };
+                let s = if ok { "Ejecting the drive..." } else { "This drive is busy — inspecting open handles..." };
                 crate::files::app::fm_status(w, s, !ok);
             });
+            if !ok && !d.is_empty() {
+                let owner_raw = frame.0 as isize;
+                let path_buf = std::path::PathBuf::from(d);
+                std::thread::spawn(move || {
+                    crate::copy_dlg::problem::show_locks_dialog(
+                        HWND(owner_raw as *mut c_void),
+                        &path_buf,
+                    );
+                });
+            }
         }
         9 => {
             // Windows asks for confirmation itself.

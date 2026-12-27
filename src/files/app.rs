@@ -829,6 +829,61 @@ pub(crate) fn fm_tab_navigation_failed(w: &mut FmWin, id: i32) {
     }
 }
 
+/// Normalize Smart Address Bar shortcuts (`~`, `file:///...`, relative paths, Recycle Bin aliases) (`71-9`).
+pub fn resolve_smart_address(raw: &str, current_dir: &str) -> String {
+    let t = raw.trim().trim_matches('"');
+    if t.is_empty() {
+        return String::new();
+    }
+    let low = t.to_ascii_lowercase();
+    if matches!(low.as_str(), "recycle bin" | "tempat sampah" | "trash") {
+        return "shell:::{645FF040-5081-101B-9F08-00AA002F954E}".to_string();
+    }
+    if t == "~" || t.starts_with("~/") || t.starts_with("~\\") {
+        let rest = t[1..].trim_start_matches(['/', '\\']).replace('/', "\\");
+        return if rest.is_empty() {
+            "%USERPROFILE%".to_string()
+        } else {
+            format!(r"%USERPROFILE%\{rest}")
+        };
+    }
+    if let Some(uri_rest) = low.strip_prefix("file:///").map(|_| &t[8..]) {
+        let decoded = percent_decode_utf8(uri_rest).replace('/', "\\");
+        return decoded;
+    }
+    let absolute = t.contains(':')
+        || t.starts_with('\\')
+        || t.starts_with('/')
+        || t.starts_with('%')
+        || low.starts_with("shell:");
+    if !absolute && !current_dir.is_empty() {
+        let joined = std::path::Path::new(current_dir).join(t);
+        if joined.exists() {
+            return joined.to_string_lossy().into_owned();
+        }
+    }
+    t.to_string()
+}
+
+fn percent_decode_utf8(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok());
+            if let Some(byte) = hex {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// FmNavigateTo: translate the address text into a PIDL, then open it in the active tab.
 /// `select` = select the last item after going up to the parent (/select,).
 pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
@@ -849,22 +904,9 @@ pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
             }
         };
     }
-    // Relative names ("sub", "notes.md", "..\\x") resolve against the active folder, like Explorer.
-    let rel;
-    let text = {
-        let t = text.trim().trim_matches('"');
-        let low = t.to_ascii_lowercase();
-        let absolute = t.contains(':') || t.starts_with('\\') || t.starts_with('/') || t.starts_with('%') || low.starts_with("shell:");
-        let base = if absolute || t.is_empty() { String::new() } else { crate::files::extras::cur_path(w) };
-        if !base.is_empty() && std::path::Path::new(&base).join(t).exists() {
-            rel = std::path::Path::new(&base).join(t).to_string_lossy().into_owned();
-            rel.as_str()
-        } else if matches!(low.as_str(), "recycle bin" | "tempat sampah" | "trash") {
-            "shell:::{645FF040-5081-101B-9F08-00AA002F954E}"
-        } else {
-            text
-        }
-    };
+    let cur = crate::files::extras::cur_path(w);
+    let smart = resolve_smart_address(text, &cur);
+    let text = if smart.is_empty() { text } else { smart.as_str() };
     let mut norm = [0u16; FM_SEARCH_PATH];
     let _ = w12_fm_normalize_address(Some(text), &mut norm);
     // %VARIABLES% are replaced before SHParseDisplayName.

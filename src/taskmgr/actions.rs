@@ -61,6 +61,40 @@ pub fn terminate(pid: u32) -> Res {
     }
 }
 
+/// Gracefully close (or force-terminate if needed) a non-critical app and relaunch its executable (`71-17` / `C6`).
+pub fn restart_process(pid: u32) -> Res {
+    if pid <= 4 {
+        return Err("System processes cannot be restarted".into());
+    }
+    let path = unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).map_err(err_text)?;
+        let img = image_name(h);
+        if CRITICAL_IMAGES.contains(&img.as_str()) {
+            let _ = CloseHandle(h);
+            return Err("Critical Windows processes cannot be restarted here".into());
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(h);
+        if !ok || len == 0 {
+            return Err("Could not locate the process executable".into());
+        }
+        String::from_utf16_lossy(&buf[..len as usize])
+    };
+    let closed_soft = close_windows(pid);
+    if closed_soft {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+    }
+    // If still running after soft close, terminate before relaunching.
+    let _ = terminate(pid);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    std::process::Command::new(&path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Process stopped, but relaunch failed: {e}"))
+}
+
 /// End a process together with all its descendants (children first).
 pub fn terminate_tree(pid: u32, procs: &[(u32, u32, i64)]) -> Res {
     fn collect(pid: u32, procs: &[(u32, u32, i64)], out: &mut Vec<u32>) {

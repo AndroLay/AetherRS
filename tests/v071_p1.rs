@@ -96,3 +96,83 @@ fn e1_network_diag_verdict_covers_every_stage() {
     assert!(net_info::format_diag_verdict("Wi-Fi", "192.168.1.5", "192.168.1.1", "8.8.8.8", true, true, false).contains("timed out"));
     assert!(net_info::format_diag_verdict("Wi-Fi", "192.168.1.5", "192.168.1.1", "8.8.8.8", true, true, true).contains("Healthy"));
 }
+
+#[test]
+fn smart_address_bar_handles_home_uri_and_trash() {
+    use aether_rs::files::app::resolve_smart_address;
+    assert_eq!(resolve_smart_address("~", ""), "%USERPROFILE%");
+    assert_eq!(resolve_smart_address("~/Documents/Notes", ""), r"%USERPROFILE%\Documents\Notes");
+    assert_eq!(resolve_smart_address("file:///C:/My%20Files/test.txt", ""), r"C:\My Files\test.txt");
+    assert!(resolve_smart_address("recycle bin", "").starts_with("shell:::"));
+}
+
+#[test]
+fn smart_unit_converter_handles_valid_and_incompatible_units() {
+    use aether_rs::query::w12_unit_convert;
+    let lb = w12_unit_convert("150 kg to lb").unwrap();
+    assert!((lb.starts_with("= 330.") || lb.starts_with("= 330,")) && lb.ends_with(" lb"), "got {lb}");
+    assert_eq!(w12_unit_convert("25 C to F").unwrap(), "= 77 °F");
+    assert_eq!(w12_unit_convert("1024 MB to GB").unwrap(), "= 1 GB");
+    let bad = w12_unit_convert("150 kg to cm").unwrap();
+    assert!(bad.contains("Incompatible units") && bad.contains("mass") && bad.contains("length"), "got {bad}");
+    assert!(w12_unit_convert("hello world").is_none());
+}
+
+#[test]
+fn privacy_activity_and_format_classifier_and_screenshot_name() {
+    use aether_rs::aether_settings::model::privacy_activity::{
+        format_activity_summary, friendly_consent_name, MediaActivity,
+    };
+    assert_eq!(friendly_consent_name("C:#Program Files#OBS#obs64.exe"), "obs64");
+    assert_eq!(friendly_consent_name("Microsoft.WindowsCamera_8wekyb3d8bbwe"), "Microsoft.WindowsCamera");
+    let s = format_activity_summary(&MediaActivity {
+        camera_apps: vec!["Zoom".into()],
+        mic_apps: vec![],
+    });
+    assert!(s.contains("Camera in use: Zoom") && s.contains("Microphone: idle"));
+
+    let (blend_k, blend_h) = aether_rs::files::tags::classify_format(Path::new("scene.blend"));
+    assert!(blend_k.contains("Blender") && blend_h.contains("Blender"));
+    let (pdf_k, _) = aether_rs::files::tags::classify_format(Path::new("spec.pdf"));
+    assert!(pdf_k.contains("PDF"));
+
+    let shot = aether_rs::snip::default_screenshot_name();
+    assert!(shot.starts_with("Screenshot-") && shot.ends_with(".png") && shot.len() == 32, "got {shot}");
+}
+
+#[test]
+fn settings_store_undo_and_smart_dialog_placement() {
+    use aether_rs::aether_settings::model::Store;
+    use windows::Win32::Foundation::RECT;
+
+    let dir = std::env::temp_dir().join("aetherrs_v071_undo_test");
+    let _ = std::fs::create_dir_all(&dir);
+    let ini = dir.join("settings.ini");
+    let _ = std::fs::remove_file(&ini);
+    let store = Store::at(ini);
+    assert!(store.set("shell", "tb_midclick", Some("close")));
+    assert_eq!(store.get("shell", "tb_midclick").as_deref(), Some("close"));
+    assert_eq!(store.undo_depth(), 1);
+    let undone = store.undo_last().unwrap();
+    assert_eq!(undone.0, "shell");
+    assert_eq!(undone.1, "tb_midclick");
+    assert_eq!(store.get("shell", "tb_midclick"), None);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let wa = RECT { left: 0, top: 0, right: 1920, bottom: 1040 };
+    let parent_near_edge = RECT { left: 1700, top: 800, right: 1920, bottom: 1040 };
+    let dlg = aether_core::app_frame::smart_dialog_rect(parent_near_edge, 400, 300, wa);
+    assert!(dlg.left >= wa.left && dlg.right <= wa.right && dlg.top >= wa.top && dlg.bottom <= wa.bottom);
+}
+
+#[test]
+fn bluetooth_pairing_api_loads_from_bthprops_never_error_127() {
+    use aether_rs::shell::qs_ops::{bt_auth_dll_available, bt_error_text};
+    assert!(
+        bt_auth_dll_available(),
+        "BluetoothAuthenticateDeviceEx must resolve from bthprops.cpl on Windows (prevents error 127)"
+    );
+    assert!(bt_error_text(1223).to_ascii_lowercase().contains("cancel"));
+    assert!(bt_error_text(1244).to_ascii_lowercase().contains("pin"));
+    assert!(bt_error_text(1460).to_ascii_lowercase().contains("timed out"));
+}

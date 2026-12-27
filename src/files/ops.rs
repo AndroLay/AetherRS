@@ -36,6 +36,8 @@ pub struct OpsState {
     sel_key: u64,
     /// (bytes, finished?, files, folders) for the current selection.
     pub sel_size: Option<(u64, bool, u64, u64)>,
+    /// Largest file in a multi-file selection (`71-11` / `B6`).
+    pub sel_largest: Option<(String, u64)>,
     /// Rating/tags of the single selected file (props.rs).
     meta: Option<String>,
     /// (folder, time, text) of the last drive free space.
@@ -49,6 +51,7 @@ struct SizeMsg {
     done: bool,
     files: u64,
     dirs: u64,
+    largest: Option<(String, u64)>,
 }
 
 /// Address box input waiting for Enter.
@@ -1282,6 +1285,7 @@ pub(crate) fn sel_changed(w: &mut FmWin) {
     }
     w.ops.sel_key = key;
     w.ops.sel_size = None;
+    w.ops.sel_largest = None;
     w.ops.meta = if paths.len() == 1 { crate::files::props::meta_label(&paths[0]) } else { None };
     let gen = GEN.fetch_add(1, Ordering::Relaxed) + 1;
     if paths.is_empty() {
@@ -1291,8 +1295,8 @@ pub(crate) fn sel_changed(w: &mut FmWin) {
     std::thread::spawn(move || measure(h, gen, paths));
 }
 
-fn post(h: isize, gen: u64, bytes: u64, done: bool, files: u64, dirs: u64) {
-    let m = Box::into_raw(Box::new(SizeMsg { bytes, done, files, dirs }));
+fn post(h: isize, gen: u64, bytes: u64, done: bool, files: u64, dirs: u64, largest: Option<(String, u64)>) {
+    let m = Box::into_raw(Box::new(SizeMsg { bytes, done, files, dirs, largest }));
     // SAFETY: the receiver (on_msg) takes over the Box; if sending fails, the Box is freed here.
     unsafe {
         if PostMessageW(Some(HWND(h as *mut _)), MSG_SELSIZE, WPARAM(gen as usize), LPARAM(m as isize)).is_err() {
@@ -1307,13 +1311,26 @@ fn measure(h: isize, gen: u64, paths: Vec<PathBuf>) {
     let (mut files, mut dirs) = (0u64, 0u64);
     let mut stack: Vec<PathBuf> = Vec::new();
     let mut any_dir = false;
+    let mut top_files = 0u64;
+    let mut top_dirs = 0u64;
+    let mut largest: Option<(String, u64)> = None;
     for p in paths {
         match std::fs::symlink_metadata(&p) {
             Ok(m) if m.is_dir() => {
                 any_dir = true;
+                top_dirs += 1;
                 stack.push(p);
             }
-            Ok(m) => total += m.len(),
+            Ok(m) => {
+                top_files += 1;
+                let sz = m.len();
+                total += sz;
+                if largest.as_ref().is_none_or(|(_, prev)| sz > *prev) {
+                    if let Some(n) = p.file_name().map(|x| x.to_string_lossy().into_owned()) {
+                        largest = Some((n, sz));
+                    }
+                }
+            }
             Err(_) => {}
         }
     }
@@ -1333,17 +1350,23 @@ fn measure(h: isize, gen: u64, paths: Vec<PathBuf>) {
                 stack.push(e.path());
             } else if let Ok(m) = e.metadata() {
                 files += 1;
-                total += m.len();
+                let sz = m.len();
+                total += sz;
+                if largest.as_ref().is_none_or(|(_, prev)| sz > *prev) {
+                    if let Some(n) = e.file_name().to_str().map(str::to_string) {
+                        largest = Some((n, sz));
+                    }
+                }
             }
         }
         if last.elapsed() > Duration::from_millis(400) {
             last = Instant::now();
-            post(h, gen, total, false, files, dirs);
+            post(h, gen, total, false, files, dirs, largest.clone());
         }
     }
-    // The contents summary only makes sense when a folder is selected.
-    let (f, d) = if any_dir { (files, dirs) } else { (u64::MAX, 0) };
-    post(h, gen, total, true, f, d);
+    let (f, d) = if any_dir { (files + top_files, dirs + top_dirs) } else if top_files > 1 { (top_files, 0) } else { (u64::MAX, 0) };
+    let show_largest = (top_files + top_dirs > 1 || any_dir).then_some(largest).flatten();
+    post(h, gen, total, true, f, d, show_largest);
 }
 
 /// MSG_SELSIZE on the frame window.
@@ -1357,6 +1380,7 @@ pub(crate) fn on_msg(w: &mut FmWin, wp: WPARAM, lp: LPARAM) {
         return;
     }
     w.ops.sel_size = Some((m.bytes, m.done, m.files, m.dirs));
+    w.ops.sel_largest = m.largest;
     // SAFETY: window owned by this thread.
     unsafe {
         let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false);
@@ -1394,7 +1418,14 @@ pub(crate) fn sel_label(w: &FmWin) -> Option<String> {
     let mut s = if done { fmt_size(b) } else { format!("{}…", fmt_size(b)) };
     // Folder contents summary (Dolphin: information panel): files and subfolders inside the selection.
     if done && files != u64::MAX {
-        s.push_str(&format!("  ·  contains: {files} files, {dirs} folders"));
+        s.push_str(&format!("  \u{00B7}  {files} files, {dirs} folders"));
+    }
+    if done {
+        if let Some((ref name, sz)) = w.ops.sel_largest {
+            if sz > 0 {
+                s.push_str(&format!("  \u{00B7}  largest: {name} ({})", fmt_size(sz)));
+            }
+        }
     }
     if let Some(m) = meta {
         s.push_str("  ·  ");

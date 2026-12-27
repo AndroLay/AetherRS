@@ -71,6 +71,7 @@ enum Hit {
     MasterSlider,
     AppMute(usize),
     AppSlider(usize),
+    AudioRouting,
     ResetAll,
     Refresh,
 }
@@ -267,10 +268,15 @@ impl AppState {
         let pad = 18.0;
         c.text("Volume mixer", &f_h1, Rect { left: pad, top: 14.0, right: self.w - 180.0, bottom: 44.0 }, text);
 
-        // Refresh + Reset buttons
-        let ref_r = Rect { left: self.w - pad - 82.0, top: 16.0, right: self.w - pad, bottom: 42.0 };
-        let rst_r = Rect { left: ref_r.left - 88.0, top: 16.0, right: ref_r.left - 8.0, bottom: 42.0 };
-        for (r, lbl, h) in [(rst_r, "Reset all", Hit::ResetAll), (ref_r, "Refresh", Hit::Refresh)] {
+        // Refresh + Reset + Per-App Audio Routing buttons (`71-4`)
+        let ref_r = Rect { left: self.w - pad - 76.0, top: 16.0, right: self.w - pad, bottom: 42.0 };
+        let rst_r = Rect { left: ref_r.left - 82.0, top: 16.0, right: ref_r.left - 6.0, bottom: 42.0 };
+        let rte_r = Rect { left: rst_r.left - 104.0, top: 16.0, right: rst_r.left - 6.0, bottom: 42.0 };
+        for (r, lbl, h) in [
+            (rte_r, "App routing", Hit::AudioRouting),
+            (rst_r, "Reset all", Hit::ResetAll),
+            (ref_r, "Refresh", Hit::Refresh),
+        ] {
             let idx = hits.len();
             c.fill(r, 6.0, if self.hover == Some(idx) { btn_hov } else { btn_bg });
             c.stroke(r, 6.0, border, 1.0);
@@ -518,6 +524,19 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                     s.muted = !s.muted;
                                     let _ = s.simple.SetMute(s.muted, std::ptr::null());
                                 }
+                            }
+                            Hit::AudioRouting => {
+                                // Official Windows per-app audio output/input routing page (`71-4`).
+                                let verb = to_wide_z("open");
+                                let uri = to_wide_z("ms-settings:apps-volume");
+                                let _ = windows::Win32::UI::Shell::ShellExecuteW(
+                                    Some(h),
+                                    pcw(&verb),
+                                    pcw(&uri),
+                                    PCWSTR::null(),
+                                    PCWSTR::null(),
+                                    SW_SHOWNORMAL,
+                                );
                             }
                             Hit::ResetAll => {
                                 for s in &mut st.sessions {

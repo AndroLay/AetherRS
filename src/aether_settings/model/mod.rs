@@ -13,6 +13,7 @@ pub mod notch_editor;
 pub mod perf_stats;
 pub mod power;
 pub mod privacy;
+pub mod privacy_activity;
 pub mod quick;
 pub mod proc_ctrl;
 pub mod schema;

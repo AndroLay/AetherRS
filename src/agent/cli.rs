@@ -234,6 +234,9 @@ pub fn main() -> i32 {
     if cmd == "wake" {
         return run_wake_cli(&all[1..]);
     }
+    if cmd == "privacy" {
+        return run_privacy_cli(&all[1..]);
+    }
     if cmd == "doctor" && all[1..].iter().any(|x| x == "--repair") {
         let json = all[1..].iter().any(|x| x == "--json");
         return doctor_repair(json);
@@ -706,6 +709,23 @@ fn run_hash_cli(args: &[String]) -> i32 {
         }
     }
     if matched == Some(false) { 1 } else { 0 }
+}
+
+/// `aether privacy [--json]` — active camera and microphone usage from Windows ConsentStore (`71-8` / `D5`).
+fn run_privacy_cli(args: &[String]) -> i32 {
+    let json = args.iter().any(|x| x == "--json");
+    let act = crate::aether_settings::model::privacy_activity::query_active_media();
+    if json {
+        say(&Json::obj([
+            ("ok", Json::Bool(true)),
+            ("camera", Json::strings(&act.camera_apps)),
+            ("microphone", Json::strings(&act.mic_apps)),
+        ])
+        .to_string());
+    } else {
+        say(&crate::aether_settings::model::privacy_activity::format_activity_summary(&act));
+    }
+    0
 }
 
 /// `aether wake [--json]` — "What's Keeping My PC Awake?" diagnostics via `powercfg` (`D2` / `71-7`).

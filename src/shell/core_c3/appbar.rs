@@ -706,6 +706,18 @@ pub fn click_app(ai: i32, new_instance: bool) {
         };
         (a.launch.clone(), a.wins.clone())
     };
+    if new_instance && !wins.is_empty() {
+        let mode = ini_string("shell", "tb_midclick", "new", 16);
+        if mode.eq_ignore_ascii_case("close") {
+            // SAFETY: WM_CLOSE asks the app window to close gracefully.
+            unsafe { let _ = PostMessageW(Some(wins[0]), WM_CLOSE, WPARAM(0), LPARAM(0)); }
+            return;
+        }
+        if mode.eq_ignore_ascii_case("minimize") {
+            minimize_dock_window(wins[0]);
+            return;
+        }
+    }
     if new_instance || wins.is_empty() {
         crate::log::timed("start app", || launch_app(&launch));
         let key: Vec<u16> = launch.encode_utf16().take(599).collect();

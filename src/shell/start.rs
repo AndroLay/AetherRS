@@ -986,9 +986,42 @@ const PALETTE_CMDS: &[PaletteCmd] = &[
     PaletteCmd { id: "taskmgr", label: "> Open Aether Task Manager", keywords: "task manager cpu ram processes" },
     PaletteCmd { id: "cleanup", label: "> Open Disk Cleanup & Storage Map", keywords: "cleanup disk storage space" },
     PaletteCmd { id: "wake", label: "> Sleep & Wake Diagnostics (powercfg)", keywords: "wake sleep powercfg awake battery" },
+    PaletteCmd { id: "awake-60", label: "> Keep Awake for 1 hour (Temporary Override)", keywords: "awake caffeinate keep sleep override prevent" },
+    PaletteCmd { id: "awake-off", label: "> Keep Awake: Turn Off (Normal Sleep)", keywords: "awake off normal sleep restore" },
     PaletteCmd { id: "lock", label: "> Lock PC", keywords: "lock screen workstation" },
     PaletteCmd { id: "reload", label: "> Reload AetherRS Shell Configuration", keywords: "reload refresh restart config shell" },
 ];
+
+static AWAKE_UNTIL_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Set or clear temporary Keep Awake override via official `SetThreadExecutionState` (`71-16` / `D7`).
+pub fn set_keep_awake_minutes(mins: u32) {
+    use windows::Win32::System::Power::{
+        SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+    };
+    if mins == 0 {
+        AWAKE_UNTIL_TICK.store(0, std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: standard Win32 execution-state reset.
+        unsafe { let _ = SetThreadExecutionState(ES_CONTINUOUS); }
+        super::popups::message("Keep Awake off — normal sleep restored", 0xE708, false, 2400);
+    } else {
+        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        let until = now.saturating_add(mins as u64 * 60_000);
+        AWAKE_UNTIL_TICK.store(until, std::sync::atomic::Ordering::Relaxed);
+        // SAFETY: standard Win32 keep-awake flag on shell thread + auto-expiry thread.
+        unsafe {
+            let _ = SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
+        }
+        super::popups::message(&format!("Keep Awake active for {mins} min"), 0xE706, false, 2800);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(mins as u64 * 60));
+            if AWAKE_UNTIL_TICK.load(std::sync::atomic::Ordering::Relaxed) == until {
+                AWAKE_UNTIL_TICK.store(0, std::sync::atomic::Ordering::Relaxed);
+                unsafe { let _ = SetThreadExecutionState(ES_CONTINUOUS); }
+            }
+        });
+    }
+}
 
 fn run_palette_cmd(id: &str) {
     panel_close();
@@ -1008,6 +1041,8 @@ fn run_palette_cmd(id: &str) {
         "taskmgr" => { pan_uri("aethertaskmgr.exe"); }
         "cleanup" => { pan_uri("aethercleanup.exe"); }
         "wake" => { pan_uri("aetheradmin.exe --page=system"); }
+        "awake-60" => { set_keep_awake_minutes(60); }
+        "awake-off" => { set_keep_awake_minutes(0); }
         "lock" => {
             // SAFETY: standard Win32 LockWorkStation call.
             unsafe { let _ = windows::Win32::System::Shutdown::LockWorkStation(); }
@@ -1360,7 +1395,8 @@ pub fn st_search() {
         }
     }
 
-    // Calculator: only with a valid result.
+    // Calculator & Smart Unit Converter (`71-20`): only with a valid result.
+    let mut calc_hit = false;
     if mode == W12Q_CALC || (normal && w12_calc_looks_like(rest)) {
         let mut v = 0.0f64;
         if w12_calc_eval(rest, &mut v) {
@@ -1369,6 +1405,13 @@ pub fn st_search() {
             let num = st_wide_to_string(&buf);
             *ST_CALC.borrow_mut() = st_clip_units(&format!("= {num}"), 63);
             st_add_hit(st_make_hit(ST_HIT_CALC, 0, 1100, -1, 0, -1));
+            calc_hit = true;
+        }
+    }
+    if !calc_hit && (mode == W12Q_CALC || normal) {
+        if let Some(conv) = crate::query::w12_unit_convert(rest) {
+            *ST_CALC.borrow_mut() = st_clip_units(&conv, 63);
+            st_add_hit(st_make_hit(ST_HIT_CALC, 0, 1120, -1, 0, -1));
         }
     }
 

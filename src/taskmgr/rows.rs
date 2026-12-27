@@ -1033,6 +1033,7 @@ pub(super) fn context_menu(h: HWND, pt: POINT) {
         }
         _ => {
             add(menu, 1, "End task\tDel", if has_p { MENU_ITEM_FLAGS(0) } else { MF_GRAYED });
+            add(menu, 17, "Restart app", if has_p { MENU_ITEM_FLAGS(0) } else { MF_GRAYED });
             add(menu, 2, "End process tree\tShift+Del", if has_p { MENU_ITEM_FLAGS(0) } else { MF_GRAYED });
             add(menu, 3, "Efficiency mode", if eff { MF_CHECKED } else { MENU_ITEM_FLAGS(0) });
             // SAFETY: the submenu is owned by the parent menu once added.
@@ -1104,6 +1105,12 @@ pub(super) fn context_menu(h: HWND, pt: POINT) {
     with_app(|a| {
         match id {
             1 => a.end_task(false),
+            17 => {
+                if let Some(&pid) = a.selected_pids().first() {
+                    let res = actions::restart_process(pid);
+                    a.report(res, "App restarted");
+                }
+            }
             2 => a.end_task(true),
             3 => a.toggle_efficiency(),
             10..=15 => {

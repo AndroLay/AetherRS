@@ -2838,6 +2838,14 @@ impl App {
         let edits = self.caret_on
             || (ctrl && vk == b'V' as u16)
             || (self.searching() && (VIRTUAL_KEY(vk) == VK_BACK || (ctrl && vk == b'A' as u16)));
+        if ctrl && !shift && !edits && vk == b'Z' as u16 {
+            if let Some((sec, key, _)) = self.store.undo_last() {
+                let _ = model::notify_shell();
+                self.rebuild();
+                self.set_status(format!("Undid change to {sec}.{key}"), true);
+                return true;
+            }
+        }
         if edits {
             let old = self.search.clone();
             if crate::text_edit::key("settings", &mut self.search, vk, SEARCH_MAX) {
@@ -4296,6 +4304,10 @@ impl App {
                     }
                     5 => it.desc.to_string(),
                     6 => format!("{} \u{00B7} {}", s.wifi_summary, s.ethernet_summary),
+                    7 => {
+                        let a = model::privacy_activity::query_active_media();
+                        model::privacy_activity::format_activity_summary(&a)
+                    }
                     _ => model::net_info::proxy_summary(&s),
                 }
             }

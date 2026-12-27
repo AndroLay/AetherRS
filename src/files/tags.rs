@@ -760,10 +760,22 @@ unsafe extern "system" fn ql_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                                 y += 16.5;
                             }
                         } else {
-                            let msg = format!(
-                                "Path: {}\n\nPress Enter to open with default app.",
+                            let (kind_name, hint) = classify_format(&st.path);
+                            let mut msg = format!(
+                                "Format: {kind_name}\n{hint}\n\nPath: {}\n\nPress Enter to open with default app.",
                                 st.path.display()
                             );
+                            if st.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+                                let root_info = match aether_zip::single_root_dir(&st.path) {
+                                    Ok(Some(r)) => format!("Single root folder: {r}"),
+                                    Ok(None) => "Multiple root items (extracts into a new folder)".to_string(),
+                                    Err(_) => "Encrypted or multi-part archive".to_string(),
+                                };
+                                msg = format!(
+                                    "Format: {kind_name}\n{root_info}\n\nPath: {}\n\nPress Enter to open or right-click -> Extract here.",
+                                    st.path.display()
+                                );
+                            }
                             cv.text(&msg, &f_sub, Rect { left: box_r.left + 14.0, top: box_r.top + 18.0, right: box_r.right - 14.0, bottom: box_r.bottom - 14.0 }, sub);
                         }
                         cv.blit(hdc);
@@ -779,6 +791,30 @@ unsafe extern "system" fn ql_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         _ => {}
     }
     DefWindowProcW(h, msg, wp, lp)
+}
+
+/// Honest Smart Format Classifier for Quick Look & specialized file types (`71-21` / `Desktop.md §6`).
+pub fn classify_format(path: &Path) -> (&'static str, &'static str) {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "blend" => ("Blender 3D Project (.blend)", "Specialized 3D scene format — recommended app: Blender"),
+        "psd" | "psb" => ("Photoshop Document (.psd)", "Layered raster project — recommended: Adobe Photoshop, GIMP, or Krita"),
+        "ai" => ("Vector Illustration (.ai)", "Vector artwork — recommended: Adobe Illustrator or Inkscape"),
+        "fig" | "sketch" => ("UI Design File", "Interface design package — recommended: Figma or compatible viewer"),
+        "dwg" | "dxf" => ("CAD Drawing", "2D/3D engineering drawing — recommended: AutoCAD, LibreCAD, or FreeCAD"),
+        "pdf" => ("PDF Document (.pdf)", "Open with Aether Daily Tools (PDF reader), browser, or installed PDF app"),
+        "zip" | "7z" | "rar" | "tar" | "gz" | "xz" | "zst" => ("Archive Package", "Inspect contents or right-click -> Extract here"),
+        "exe" | "msi" | "msix" => ("Windows Application / Installer", "Executable package — inspect publisher before running"),
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif" | "ico" | "avif" => ("Image File", "Open with Aether Photos for full zoom & editing"),
+        "mp4" | "mkv" | "mov" | "avi" | "webm" => ("Video File", "Open with Aether Media Player"),
+        "mp3" | "wav" | "flac" | "ogg" | "m4a" => ("Audio File", "Open with Aether Media Player"),
+        "docx" | "xlsx" | "pptx" | "odt" | "ods" => ("Office Document", "Open with LibreOffice or Microsoft Office"),
+        _ => ("Binary / Specialized File", "No inline text preview available for this format"),
+    }
 }
 
 pub fn colorref_of(rgb: u32) -> COLORREF {

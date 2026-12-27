@@ -21,6 +21,48 @@ use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, SM_CXVSCROLL};
 use crate::files::state::FmTab;
 
 const VIEWS_KEY: &str = r"Software\AetherRS\Files\Views";
+const RECENT_KEY: &str = r"Software\AetherRS\Files";
+const RECENT_VAL: &str = "RecentLocations";
+const MAX_RECENT_LOCATIONS: usize = 12;
+
+/// Record a visited folder in the bounded 12-item Recent Locations ring (`71-17` / `B14`).
+/// Memoizes the last path on this thread so repeated selection refreshes perform zero registry I/O.
+pub fn record_recent_location(path: &str) {
+    thread_local! {
+        static LAST_RECORDED: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    }
+    let clean = path.trim();
+    if clean.len() < 3 || clean.contains('\n') || clean.starts_with("::{") {
+        return;
+    }
+    let same = LAST_RECORDED.with(|c| c.borrow().eq_ignore_ascii_case(clean));
+    if same {
+        return;
+    }
+    LAST_RECORDED.with(|c| *c.borrow_mut() = clean.to_string());
+    let mut list = recent_locations();
+    list.retain(|x| !x.eq_ignore_ascii_case(clean));
+    list.insert(0, clean.to_string());
+    list.truncate(MAX_RECENT_LOCATIONS);
+    crate::reg::set_string(RECENT_KEY, RECENT_VAL, &list.join("\n"));
+}
+
+/// Read the bounded recent folder list (most recent first).
+pub fn recent_locations() -> Vec<String> {
+    crate::reg::get_string(RECENT_KEY, RECENT_VAL)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .take(MAX_RECENT_LOCATIONS)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Clear all saved Recent Locations.
+pub fn clear_recent_locations() {
+    crate::reg::delete_value(RECENT_KEY, RECENT_VAL);
+}
 /// Window timer: refill the column width shortly after navigation (DefView sometimes sets widths late).
 pub(crate) const FM_TIMER_FILL: usize = 8;
 /// FVM_AUTO (-1): let the folder pick its type's default view.

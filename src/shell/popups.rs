@@ -116,9 +116,15 @@ fn hidden_now() -> bool {
     FULLSCREEN.get() && nt_fs_policy() == 0 || QUITTING.get()
 }
 
+static DND_DIGEST_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 /// A notification of a program. It is in the list behind the clock already.
 pub fn card(n: NtNotif) {
-    if hidden_now() || super::qs_ops::dnd_is_on() {
+    if hidden_now() {
+        return;
+    }
+    if super::qs_ops::dnd_is_on() {
+        DND_DIGEST_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return;
     }
     if LIST.borrow().len() >= MOST {
@@ -130,6 +136,19 @@ pub fn card(n: NtNotif) {
     }
     LIST.borrow_mut().push(Card { n, until: now() + STAY_MS.get() });
     place_cards();
+}
+
+/// Show a single concise digest summary when Do Not Disturb is turned off (`71-15` / `F1`).
+pub fn flush_dnd_digest() {
+    let count = DND_DIGEST_COUNT.swap(0, std::sync::atomic::Ordering::Relaxed);
+    if count > 0 {
+        let label = if count == 1 {
+            "Do Not Disturb off \u{00B7} 1 notification arrived while muted".to_string()
+        } else {
+            format!("Do Not Disturb off \u{00B7} {count} notifications arrived while muted")
+        };
+        message(&label, 0xEA8F, false, 3600);
+    }
 }
 
 pub fn volume() {

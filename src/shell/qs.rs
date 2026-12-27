@@ -171,8 +171,27 @@ fn qs_vp_bot() -> i32 {
     qs_vp_top() + qs_vp_h()
 }
 
+/// Return indices of Quick Settings tiles visible according to `[qs] hidden` in `settings.ini` (`71-23`).
+fn qs_visible_tiles() -> Vec<usize> {
+    let hidden = ini_string("qs", "hidden", "", 256);
+    if hidden.trim().is_empty() {
+        return (0..QS_NTILE).collect();
+    }
+    let blocked: Vec<String> = hidden
+        .split(',')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let vis: Vec<usize> = (0..QS_NTILE)
+        .filter(|&i| !blocked.iter().any(|b| G_QS_TILES[i].label.eq_ignore_ascii_case(b)))
+        .collect();
+    if vis.is_empty() { (0..QS_NTILE).collect() } else { vis }
+}
+
 fn qs_content_h() -> i32 {
-    QS_TROWS * sd(QS_TILEH) + (QS_TROWS - 1) * sd(QS_TGAP)
+    let n = qs_visible_tiles().len() as i32;
+    let rows = ((n + QS_TCOLS - 1) / QS_TCOLS).max(1);
+    rows * sd(QS_TILEH) + (rows - 1) * sd(QS_TGAP)
 }
 
 fn qs_max_scroll() -> i32 {
@@ -1357,9 +1376,9 @@ fn qs_tiles(cw: i32, vp_t: i32, vp_b: i32) {
     let th = sd(QS_TILEH);
     let tw = (cw - 2 * pad - (QS_TCOLS - 1) * gap) / QS_TCOLS; // the same width for every tile
     let scroll = QS_SCROLL_CUR.get();
-    for i in 0..QS_NTILE {
-        let r = i as i32 / QS_TCOLS;
-        let c = i as i32 % QS_TCOLS;
+    for (slot, i) in qs_visible_tiles().into_iter().enumerate() {
+        let r = slot as i32 / QS_TCOLS;
+        let c = slot as i32 % QS_TCOLS;
         let x0 = (pad + c * (tw + gap)) as f32;
         let y0 = (vp_t + r * (th + gap)) as f32 - scroll;
         qs_tile(i, x0, y0, x0 + tw as f32, y0 + th as f32, vp_t as f32, vp_b as f32);

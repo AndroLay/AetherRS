@@ -127,11 +127,13 @@ const BT_AUTH_PASSKEY: u32 = 5;
 const BT_SVC_DISABLE: u32 = 0x00;
 const BT_SVC_ENABLE: u32 = 0x01;
 
-// Standard Bluetooth service UUIDs (Audio Sink, Handsfree, HID)
+// Standard Bluetooth service UUIDs (Audio Sink, Handsfree, Headset, HID/Controllers, Serial Port)
 const GUID_AUDIO_SINK: GUID = GUID::from_u128(0x0000110b_0000_1000_8000_00805f9b34fb);
 const GUID_HANDSFREE: GUID = GUID::from_u128(0x0000111e_0000_1000_8000_00805f9b34fb);
 const GUID_HEADSET: GUID = GUID::from_u128(0x00001108_0000_1000_8000_00805f9b34fb);
 const GUID_HID: GUID = GUID::from_u128(0x00001124_0000_1000_8000_00805f9b34fb);
+const GUID_SERIAL_PORT: GUID = GUID::from_u128(0x00001101_0000_1000_8000_00805f9b34fb);
+const BT_IO_NO_INPUT_NO_OUTPUT: u32 = 3;
 
 type BtAuthCallbackEx = unsafe extern "system" fn(*mut c_void, *mut BtAuthCallbackParams) -> i32;
 
@@ -160,8 +162,38 @@ extern "system" {
     fn BluetoothRemoveDevice(p_address: *const u64) -> u32;
 }
 
-/// Dynamic lookup for `BluetoothAuthenticateDeviceEx` from `BluetoothAPIs.dll`
-/// (absent from MinGW-w64's static import lib, always present in Windows `BluetoothAPIs.dll`).
+/// Dynamic lookup for `BluetoothAuthenticateDeviceEx` from `bthprops.cpl` (where Windows 10/11
+/// actually exports it — `BluetoothAPIs.dll` does NOT export it, which previously caused Error 127!),
+/// with a fallback probe to `BluetoothAPIs.dll`.
+pub fn bt_auth_dll_available() -> bool {
+    load_bt_authenticate_device_ex().is_some()
+}
+
+type BtAuthenticateDeviceExFn =
+    unsafe extern "system" fn(HWND, *mut c_void, *mut BtDeviceInfo, *mut c_void, u32) -> u32;
+
+fn load_bt_authenticate_device_ex() -> Option<BtAuthenticateDeviceExFn> {
+    static FN_PTR: OnceLock<Option<BtAuthenticateDeviceExFn>> = OnceLock::new();
+    *FN_PTR.get_or_init(|| {
+        for dll in [w!("bthprops.cpl"), w!("BluetoothAPIs.dll")] {
+            // SAFETY: LoadLibraryW + GetProcAddress on standard Windows system DLLs.
+            if let Ok(h) = unsafe { windows::Win32::System::LibraryLoader::LoadLibraryW(dll) } {
+                if let Some(p) = unsafe {
+                    windows::Win32::System::LibraryLoader::GetProcAddress(
+                        h,
+                        windows::core::s!("BluetoothAuthenticateDeviceEx"),
+                    )
+                } {
+                    return Some(unsafe {
+                        std::mem::transmute::<unsafe extern "system" fn() -> isize, BtAuthenticateDeviceExFn>(p)
+                    });
+                }
+            }
+        }
+        None
+    })
+}
+
 unsafe fn bt_authenticate_device_ex(
     hwnd_parent_in: HWND,
     h_radio_in: *mut c_void,
@@ -169,16 +201,24 @@ unsafe fn bt_authenticate_device_ex(
     pbt_oob_data: *mut c_void,
     auth_requirement: u32,
 ) -> u32 {
-    type FnType = unsafe extern "system" fn(HWND, *mut c_void, *mut BtDeviceInfo, *mut c_void, u32) -> u32;
-    static FN_PTR: OnceLock<Option<FnType>> = OnceLock::new();
-    let f = *FN_PTR.get_or_init(|| {
-        let h = windows::Win32::System::LibraryLoader::LoadLibraryW(w!("BluetoothAPIs.dll")).ok()?;
-        let p = windows::Win32::System::LibraryLoader::GetProcAddress(h, windows::core::s!("BluetoothAuthenticateDeviceEx"))?;
-        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, FnType>(p))
-    });
-    match f {
+    match load_bt_authenticate_device_ex() {
         Some(func) => func(hwnd_parent_in, h_radio_in, pbtdi_inout, pbt_oob_data, auth_requirement),
         None => 127, // ERROR_PROC_NOT_FOUND
+    }
+}
+
+/// Human-readable message for common Windows Bluetooth pairing Win32 error codes.
+pub fn bt_error_text(code: u32) -> String {
+    match code {
+        0 => "Paired".into(),
+        5 => "Pairing denied — check Bluetooth permissions or put device in pairing mode".into(),
+        87 => "Device rejected pairing parameters — put device in pairing mode and try again".into(),
+        127 => "Windows Bluetooth pairing API (bthprops.cpl) could not be loaded".into(),
+        1167 | 1168 => "Device not reachable — ensure it is powered on and in pairing mode".into(),
+        1223 => "Pairing was canceled".into(),
+        1244 => "Incorrect PIN/passkey or device refused authentication".into(),
+        1460 => "Pairing timed out — device did not respond in time".into(),
+        _ => format!("Pairing failed (code {code}) — put the device in pairing mode and try again"),
     }
 }
 
@@ -257,8 +297,50 @@ pub fn bt_devices() -> Vec<BtDevice> {
     out
 }
 
-/// Ask in the panel and wait for the answer; `None` = refused, or a minute went by.
+/// True when the Quick Settings popup panel is currently open and able to display inline BT auth prompts.
+fn qs_panel_is_open() -> bool {
+    let w = BT_WATCH.load(Ordering::SeqCst);
+    // When BT_WATCH is set, Settings (aethersettings.exe) owns the list, not Quick Settings inline prompt.
+    w == 0 && !PAN.get().0.is_null()
+}
+
+/// Ask in the Quick Settings panel (or via a native Win32 dialog when pairing from Settings)
+/// and wait for the answer; `None` = canceled or timed out.
 pub fn bt_ask(device: &str, kind: BtAuthKind, code: Option<String>) -> Option<String> {
+    if !qs_panel_is_open() {
+        let owner = HWND(BT_WATCH.load(Ordering::SeqCst) as *mut c_void);
+        return match kind {
+            BtAuthKind::NumericCompare => {
+                let c = code.unwrap_or_default();
+                let title = to_wide_z("Bluetooth Pairing");
+                let body = to_wide_z(&format!(
+                    "Confirm that the pairing code below matches what is shown on {device}:\n\n{c}\n\nClick Yes to pair."
+                ));
+                let res = unsafe {
+                    MessageBoxW(
+                        (!owner.0.is_null()).then_some(owner),
+                        pcw(&body),
+                        pcw(&title),
+                        MB_YESNO | MB_ICONQUESTION | MB_TOPMOST,
+                    )
+                };
+                (res == IDYES).then(String::new)
+            }
+            BtAuthKind::LegacyPin => crate::app_frame::prompt_text(
+                owner,
+                "Bluetooth Pairing",
+                &format!("Enter PIN / password for {device} (common defaults: 0000 or 1234):"),
+                "",
+            ),
+            BtAuthKind::PasskeyInput => crate::app_frame::prompt_text(
+                owner,
+                "Bluetooth Pairing",
+                &format!("Enter the numeric passkey shown on {device}:"),
+                "",
+            ),
+            BtAuthKind::PasskeyDisplay => Some(String::new()),
+        };
+    }
     let (lk, cv) = bt_auth_sync();
     let mut g = lk.lock().ok()?;
     g.reply = None;
@@ -269,8 +351,30 @@ pub fn bt_ask(device: &str, kind: BtAuthKind, code: Option<String>) -> Option<St
     g.reply.take().and_then(|r| r.ok())
 }
 
-/// Show the code that has to be typed on the device.
+/// Show the code that has to be typed on the device (e.g. Bluetooth keyboards).
 pub fn bt_show_code(device: &str, code: Option<String>) {
+    if let Some(ref c) = code {
+        set_bt_status(format!("Type passkey {c} on {device}, then press Enter"));
+    }
+    if !qs_panel_is_open() {
+        let dev = device.to_string();
+        let c = code.unwrap_or_default();
+        let owner_raw = BT_WATCH.load(Ordering::SeqCst);
+        std::thread::spawn(move || {
+            let owner = HWND(owner_raw as *mut c_void);
+            let title = to_wide_z("Bluetooth Pairing Passkey");
+            let body = to_wide_z(&format!("Type this passkey on {dev} and press Enter:\n\n{c}"));
+            unsafe {
+                let _ = MessageBoxW(
+                    (!owner.0.is_null()).then_some(owner),
+                    pcw(&body),
+                    pcw(&title),
+                    MB_OK | MB_ICONINFORMATION | MB_TOPMOST,
+                );
+            }
+        });
+        return;
+    }
     if let Ok(mut g) = bt_auth_sync().0.lock() {
         g.prompt = Some(BtAuthPrompt { device_name: device.into(), kind: BtAuthKind::PasskeyDisplay, code });
     }
@@ -474,26 +578,15 @@ unsafe extern "system" fn bt_auth_callback(_param: *mut c_void, p: *mut BtAuthCa
 
     match cp.auth_method {
         BT_AUTH_NUMERIC_COMP => {
-            let code = format!("{:06}", cp.numeric_or_passkey);
-            let (lk, cv) = bt_auth_sync();
-            let accepted = if let Ok(mut g) = lk.lock() {
-                g.reply = None;
-                g.prompt = Some(BtAuthPrompt {
-                    device_name: dev_name,
-                    kind: BtAuthKind::NumericCompare,
-                    code: Some(code),
-                });
-                invalidate_panel();
-                let res = cv.wait_timeout_while(g, Duration::from_secs(60), |s| s.reply.is_none());
-                match res {
-                    Ok((mut guard, _)) => {
-                        guard.prompt = None;
-                        matches!(guard.reply.take(), Some(Ok(_)))
-                    }
-                    Err(_) => false,
-                }
+            // "Just Works" SSP (controllers, headsets, mice, speakers with NoInputNoOutput):
+            // auto-accept without blocking on a 6-digit dialog the device cannot display.
+            let just_works = cp.io_capability == BT_IO_NO_INPUT_NO_OUTPUT
+                || (cp.numeric_or_passkey == 0 && cp.auth_requirements == 0);
+            let accepted = if just_works {
+                true
             } else {
-                false
+                let code = format!("{:06}", cp.numeric_or_passkey);
+                bt_ask(&dev_name, BtAuthKind::NumericCompare, Some(code)).is_some()
             };
             if accepted {
                 resp.data[0..4].copy_from_slice(&cp.numeric_or_passkey.to_le_bytes());
@@ -504,39 +597,12 @@ unsafe extern "system" fn bt_auth_callback(_param: *mut c_void, p: *mut BtAuthCa
         }
         BT_AUTH_PASSKEY_NOTIF => {
             let code = format!("{:06}", cp.numeric_or_passkey);
-            let (lk, _cv) = bt_auth_sync();
-            if let Ok(mut g) = lk.lock() {
-                g.prompt = Some(BtAuthPrompt {
-                    device_name: dev_name,
-                    kind: BtAuthKind::PasskeyDisplay,
-                    code: Some(code),
-                });
-            }
-            invalidate_panel();
+            bt_show_code(&dev_name, Some(code));
             resp.data[0..4].copy_from_slice(&cp.numeric_or_passkey.to_le_bytes());
             resp.negative_response = 0;
         }
         BT_AUTH_PASSKEY => {
-            let (lk, cv) = bt_auth_sync();
-            let entered = if let Ok(mut g) = lk.lock() {
-                g.reply = None;
-                g.prompt = Some(BtAuthPrompt {
-                    device_name: dev_name,
-                    kind: BtAuthKind::PasskeyInput,
-                    code: None,
-                });
-                invalidate_panel();
-                let res = cv.wait_timeout_while(g, Duration::from_secs(60), |s| s.reply.is_none());
-                match res {
-                    Ok((mut guard, _)) => {
-                        guard.prompt = None;
-                        guard.reply.take().and_then(|r| r.ok())
-                    }
-                    Err(_) => None,
-                }
-            } else {
-                None
-            };
+            let entered = bt_ask(&dev_name, BtAuthKind::PasskeyInput, None);
             if let Some(s) = entered.and_then(|v| v.trim().parse::<u32>().ok()) {
                 resp.data[0..4].copy_from_slice(&s.to_le_bytes());
                 resp.negative_response = 0;
@@ -545,26 +611,7 @@ unsafe extern "system" fn bt_auth_callback(_param: *mut c_void, p: *mut BtAuthCa
             }
         }
         BT_AUTH_LEGACY => {
-            let (lk, cv) = bt_auth_sync();
-            let entered = if let Ok(mut g) = lk.lock() {
-                g.reply = None;
-                g.prompt = Some(BtAuthPrompt {
-                    device_name: dev_name,
-                    kind: BtAuthKind::LegacyPin,
-                    code: None,
-                });
-                invalidate_panel();
-                let res = cv.wait_timeout_while(g, Duration::from_secs(60), |s| s.reply.is_none());
-                match res {
-                    Ok((mut guard, _)) => {
-                        guard.prompt = None;
-                        guard.reply.take().and_then(|r| r.ok())
-                    }
-                    Err(_) => None,
-                }
-            } else {
-                None
-            };
+            let entered = bt_ask(&dev_name, BtAuthKind::LegacyPin, None);
             if let Some(pin) = entered {
                 let bytes = pin.as_bytes();
                 let len = bytes.len().min(16);
@@ -617,50 +664,76 @@ pub fn bt_toggle_or_pair(dev: BtDevice) {
     let _ = std::thread::Builder::new().name("qs-bt-act".into()).spawn(move || {
         let mut info = make_bt_info(&dev);
         let msg = if !dev.remembered {
-            // Pair with inline authentication callback (PIN / Passkey / Numeric Compare / Just Works)
-            let mut reg_handle: *mut c_void = std::ptr::null_mut();
-            let reg_rc = unsafe {
-                BluetoothRegisterForAuthenticationEx(
-                    &info,
-                    &mut reg_handle,
-                    bt_auth_callback,
-                    std::ptr::null_mut(),
-                )
-            };
-            // MITMProtectionNotDefined = 0xFF lets Windows negotiate the device's required auth method
-            let auth_rc = unsafe {
-                bt_authenticate_device_ex(
-                    HWND::default(),
-                    std::ptr::null_mut(),
-                    &mut info,
-                    std::ptr::null_mut(),
-                    0xFF,
-                )
-            };
-            if reg_rc == 0 && !reg_handle.is_null() {
-                unsafe {
-                    BluetoothUnregisterAuthentication(reg_handle);
+            // Stage 1: Modern WinRT pairing (best for Xbox/DualSense/DualShock/Switch controllers,
+            // headsets, keyboards, phones, and PIN/password devices on Windows 10/11).
+            let winrt_res = super::qs_link::classic_pair_by_address(dev.address, &name);
+            let mut paired = winrt_res.is_ok();
+            let mut last_err = winrt_res.err().unwrap_or_default();
+
+            // Stage 2: Classic Win32 `bthprops.cpl` `BluetoothAuthenticateDeviceEx` fallback
+            // (handles Bluetooth 2.0/2.1 legacy PIN devices & inquiry-only devices not yet in PnP).
+            if !paired && !last_err.contains("canceled") {
+                let mut reg_handle: *mut c_void = std::ptr::null_mut();
+                let reg_rc = unsafe {
+                    BluetoothRegisterForAuthenticationEx(
+                        &info,
+                        &mut reg_handle,
+                        bt_auth_callback,
+                        std::ptr::null_mut(),
+                    )
+                };
+                // Try MITMProtectionNotDefined (0xFF) first, then MITMProtectionNotRequired (0x00)
+                // for game controllers / legacy peripherals that reject MITM flags.
+                let mut auth_rc = unsafe {
+                    bt_authenticate_device_ex(
+                        HWND::default(),
+                        std::ptr::null_mut(),
+                        &mut info,
+                        std::ptr::null_mut(),
+                        0xFF,
+                    )
+                };
+                if auth_rc != 0 && auth_rc != 1223 {
+                    auth_rc = unsafe {
+                        bt_authenticate_device_ex(
+                            HWND::default(),
+                            std::ptr::null_mut(),
+                            &mut info,
+                            std::ptr::null_mut(),
+                            0x00,
+                        )
+                    };
+                }
+                if reg_rc == 0 && !reg_handle.is_null() {
+                    unsafe {
+                        BluetoothUnregisterAuthentication(reg_handle);
+                    }
+                }
+                if auth_rc == 0 {
+                    paired = true;
+                } else {
+                    last_err = bt_error_text(auth_rc);
                 }
             }
             // Clear any leftover passkey display prompt
             if let Ok(mut g) = bt_auth_sync().0.lock() {
                 g.prompt = None;
             }
-            if auth_rc == 0 {
-                // Enable standard profiles so audio/HID connects right after pairing
-                for guid in [&GUID_AUDIO_SINK, &GUID_HANDSFREE, &GUID_HEADSET, &GUID_HID] {
+            if paired {
+                // Enable standard profiles so HID controllers, audio, and serial devices connect immediately
+                for guid in [&GUID_HID, &GUID_AUDIO_SINK, &GUID_HANDSFREE, &GUID_HEADSET, &GUID_SERIAL_PORT] {
                     unsafe {
                         BluetoothSetServiceState(std::ptr::null_mut(), &info, guid, BT_SVC_ENABLE);
                     }
                 }
                 format!("Paired with {name}")
             } else {
-                format!("Pairing failed (code {auth_rc})")
+                last_err
             }
         } else {
             let flags = if dev.connected { BT_SVC_DISABLE } else { BT_SVC_ENABLE };
             let mut any_ok = false;
-            for guid in [&GUID_AUDIO_SINK, &GUID_HANDSFREE, &GUID_HEADSET, &GUID_HID] {
+            for guid in [&GUID_HID, &GUID_AUDIO_SINK, &GUID_HANDSFREE, &GUID_HEADSET, &GUID_SERIAL_PORT] {
                 let rc = unsafe { BluetoothSetServiceState(std::ptr::null_mut(), &info, guid, flags) };
                 if rc == 0 {
                     any_ok = true;
@@ -1439,6 +1512,9 @@ pub fn dnd_is_on() -> bool {
 
 pub fn dnd_set(on: bool) {
     reg::set_dword(r"Software\AetherRS", "DoNotDisturb", u32::from(on));
+    if !on {
+        super::popups::flush_dnd_digest();
+    }
 }
 
 pub fn nearby_level() -> u32 {

@@ -1137,6 +1137,14 @@ fn all_pages() -> Vec<Page> {
                 .i('\u{E8B1}')
                 .g("Switching windows"),
                 t("shell", "allscreens", "On every screen", "The same taskbar on all connected screens", false).i('\u{E7F9}'),
+                item("shell", "tb_midclick", "Middle-click on taskbar apps", "Choose what happens when you middle-click an app icon on the taskbar", Kind::Choice {
+                    def: "new",
+                    opts: &[("new", "Open new window"), ("close", "Close window"), ("minimize", "Minimize window")],
+                }).i('\u{E962}').g("Switching windows"),
+                item("shell", "start_size", "Start menu size", "Choose a compact, standard, or wide Start menu layout", Kind::Choice {
+                    def: "default",
+                    opts: &[("compact", "Compact"), ("default", "Standard"), ("wide", "Wide")],
+                }).i('\u{E740}').g("Items"),
                 item("shell", "barstart", "Start button", "What it shows", Kind::Choice { def: "0", opts: &[("0", "Four panes"), ("1", "AetherRS logo"), ("2", "Your picture")] }).i('\u{E8FC}').g("Items"),
                 act(Act::StartPicture, "Picture for the Start button", "A PNG, icon, or photo of yours. A simple shape without a background looks best").i('\u{EB9F}').g("Items"),
                 t("shell", "iconsleft", "Icons on the left", "Start and your apps begin at the left edge", false).i('\u{E8E4}').g("Items").req("shell", "mode", "2", "1"),
@@ -1722,6 +1730,7 @@ fn all_pages() -> Vec<Page> {
             title: "Privacy",
             subtitle: "What apps may see and hear",
             items: vec![
+                act(Act::NetInfo(7), "Active camera & microphone apps", "Inspect which apps are using your camera or microphone right now").i('\u{E722}').g("App permissions"),
                 live(LiveSwitch::Camera, "Camera", "Apps may use the camera").i('\u{E722}').g("Camera"),
                 live(LiveSwitch::CameraDesktop, "Camera in desktop programs", "Browsers, video calls, and other programs that aren't from the Store").i('\u{E722}').g("Camera"),
                 live(LiveSwitch::Microphone, "Microphone", "Apps may listen").i('\u{E720}').g("Microphone"),

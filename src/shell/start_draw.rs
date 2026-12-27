@@ -233,10 +233,20 @@ fn open_quick_links_editor() {
     }
 }
 
-/// The panel uses this to measure PN_START.
+/// The panel uses this to measure PN_START (supports `start_size` presets and custom `startW`/`startH`, `71-20`).
 pub fn start_measure(cw: &mut i32, ch: &mut i32) {
-    *cw = s(START_W as f32);
-    *ch = s(START_H as f32);
+    let preset = ini_string("shell", "start_size", "default", 16);
+    let (def_w, def_h) = if preset.eq_ignore_ascii_case("compact") {
+        (660, 580)
+    } else if preset.eq_ignore_ascii_case("wide") {
+        (940, 740)
+    } else {
+        (START_W, START_H)
+    };
+    let w = ini_int("shell", "startW", def_w).clamp(560, 1120);
+    let h = ini_int("shell", "startH", def_h).clamp(480, 900);
+    *cw = s(w as f32);
+    *ch = s(h as f32);
     if !ST_USER_OK.get() {
         let mut buf = ST_USER.borrow_mut();
         let mut n: u32 = buf.len() as u32;

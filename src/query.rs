@@ -285,6 +285,127 @@ pub fn w12_query_classify<'a>(q: &'a str, rest: Option<&mut &'a str>) -> i32 {
     kind
 }
 
+/// Smart unit conversion for Start Search (`71-20` / `Desktop.md §5`):
+/// handles mass, length, temperature, data size, speed, and time (e.g. `150 kg to lb`, `25 C to F`),
+/// and detects dimensional mismatches honestly (e.g. `150 kg to cm` -> clear error message).
+pub fn w12_unit_convert(q: &str) -> Option<String> {
+    let raw = c_str(q).trim();
+    let lower = raw.to_ascii_lowercase();
+    let sep = if lower.contains(" to ") {
+        " to "
+    } else if lower.contains(" in ") {
+        " in "
+    } else if lower.contains(" -> ") {
+        " -> "
+    } else {
+        return None;
+    };
+    let (lhs, rhs) = lower.split_once(sep)?;
+    let lhs = lhs.trim();
+    let dst_u = rhs.trim();
+    if lhs.is_empty() || dst_u.is_empty() {
+        return None;
+    }
+    // Split leading numeric value from source unit (supports both "150 kg" and "150kg" and "-40 C").
+    let mut split_at = 0usize;
+    for (i, ch) in lhs.char_indices() {
+        if ch.is_ascii_digit() || matches!(ch, '.' | ',' | '+' | '-') && (i == 0 || split_at > 0) {
+            split_at = i + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if split_at == 0 {
+        return None;
+    }
+    let val: f64 = lhs[..split_at].replace(',', ".").parse().ok()?;
+    if !val.is_finite() {
+        return None;
+    }
+    let src_u = lhs[split_at..].trim();
+    if src_u.is_empty() {
+        return None;
+    }
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Dim { Mass, Length, Temp, Data, Speed, Time }
+    fn parse_unit(u: &str) -> Option<(Dim, f64, &'static str)> {
+        Some(match u {
+            // Mass (base: kg)
+            "kg" | "kilogram" | "kilograms" => (Dim::Mass, 1.0, "kg"),
+            "g" | "gram" | "grams" => (Dim::Mass, 0.001, "g"),
+            "mg" | "milligram" | "milligrams" => (Dim::Mass, 1e-6, "mg"),
+            "lb" | "lbs" | "pound" | "pounds" => (Dim::Mass, 0.453_592_37, "lb"),
+            "oz" | "ounce" | "ounces" => (Dim::Mass, 0.028_349_523_125, "oz"),
+            "t" | "ton" | "tonne" | "tonnes" => (Dim::Mass, 1000.0, "t"),
+            // Length (base: m)
+            "km" | "kilometer" | "kilometers" | "kilometre" => (Dim::Length, 1000.0, "km"),
+            "m" | "meter" | "meters" | "metre" => (Dim::Length, 1.0, "m"),
+            "cm" | "centimeter" | "centimeters" => (Dim::Length, 0.01, "cm"),
+            "mm" | "millimeter" | "millimeters" => (Dim::Length, 0.001, "mm"),
+            "mi" | "mile" | "miles" => (Dim::Length, 1609.344, "mi"),
+            "yd" | "yard" | "yards" => (Dim::Length, 0.9144, "yd"),
+            "ft" | "foot" | "feet" => (Dim::Length, 0.3048, "ft"),
+            "in" | "inch" | "inches" => (Dim::Length, 0.0254, "in"),
+            // Temperature (special)
+            "c" | "°c" | "celsius" => (Dim::Temp, 0.0, "°C"),
+            "f" | "°f" | "fahrenheit" => (Dim::Temp, 1.0, "°F"),
+            "k" | "kelvin" => (Dim::Temp, 2.0, "K"),
+            // Data size (base: bytes, binary 1024)
+            "b" | "byte" | "bytes" => (Dim::Data, 1.0, "B"),
+            "kb" | "kib" => (Dim::Data, 1024.0, "KB"),
+            "mb" | "mib" => (Dim::Data, 1024.0 * 1024.0, "MB"),
+            "gb" | "gib" => (Dim::Data, 1024.0 * 1024.0 * 1024.0, "GB"),
+            "tb" | "tib" => (Dim::Data, 1024.0 * 1024.0 * 1024.0 * 1024.0, "TB"),
+            // Speed (base: m/s)
+            "m/s" | "mps" => (Dim::Speed, 1.0, "m/s"),
+            "km/h" | "kph" | "kmh" => (Dim::Speed, 1.0 / 3.6, "km/h"),
+            "mph" => (Dim::Speed, 0.447_04, "mph"),
+            "kt" | "knot" | "knots" => (Dim::Speed, 0.514_444, "kt"),
+            // Time (base: seconds)
+            "ms" | "millisecond" | "milliseconds" => (Dim::Time, 0.001, "ms"),
+            "s" | "sec" | "second" | "seconds" => (Dim::Time, 1.0, "s"),
+            "min" | "mins" | "minute" | "minutes" => (Dim::Time, 60.0, "min"),
+            "h" | "hr" | "hrs" | "hour" | "hours" => (Dim::Time, 3600.0, "h"),
+            "d" | "day" | "days" => (Dim::Time, 86400.0, "d"),
+            _ => return None,
+        })
+    }
+    fn dim_name(d: Dim) -> &'static str {
+        match d {
+            Dim::Mass => "mass",
+            Dim::Length => "length",
+            Dim::Temp => "temperature",
+            Dim::Data => "data size",
+            Dim::Speed => "speed",
+            Dim::Time => "time",
+        }
+    }
+    let (sd, sf, sl) = parse_unit(src_u)?;
+    let (dd, df, dl) = parse_unit(dst_u)?;
+    if sd != dd {
+        return Some(format!("Incompatible units: {} ({sl}) vs {} ({dl})", dim_name(sd), dim_name(dd)));
+    }
+    let out = if sd == Dim::Temp {
+        let c = match sf as i32 {
+            0 => val,
+            1 => (val - 32.0) * 5.0 / 9.0,
+            _ => val - 273.15,
+        };
+        match df as i32 {
+            0 => c,
+            1 => c * 9.0 / 5.0 + 32.0,
+            _ => c + 273.15,
+        }
+    } else {
+        (val * sf) / df
+    };
+    let mut buf = [0u16; 64];
+    w12_calc_format(out, &mut buf);
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let num = String::from_utf16_lossy(&buf[..len]);
+    Some(format!("= {num} {dl}"))
+}
+
 /// True when the text has digits and operators and nothing but calculator characters; 'x' only between two numbers.
 pub fn w12_calc_looks_like(q: &str) -> bool {
     let q: Vec<char> = c_str(q).chars().collect();
