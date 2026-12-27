@@ -2,6 +2,7 @@
 
 **Use it**
 - [What AetherRS does](AETHERRS_OVERVIEW.md)
+- [Performance measurements](PERFORMANCE.md)
 - [Getting your Windows desktop back](RECOVERY.md)
 - [Which programs work, and how](COMPATIBILITY.md)
 - [AetherRS for AI agents and scripts](AI-AGENTS.md)
@@ -10,7 +11,8 @@
 - [Translate AetherRS](TRANSLATING.md)
 - [How each app is used](GUIDE.md)
 - [Make and share a theme](THEMES.md)
-- [Add-ons: your own widgets and notch cards](ADDONS.md)
+- [Add-ons: Store, v2 widgets, rules & CLI](ADDONS.md)
+- [Stage 2 AppContainer sandbox research](ADDON_SANDBOX.md)
 
 **Work on it**
 - [Contributing](../CONTRIBUTING.md)

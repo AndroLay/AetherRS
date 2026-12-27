@@ -24,8 +24,7 @@
 </div>
 
 > [!NOTE]
-> AetherRS is in **beta** (0.x). It is used every day, but save your work before you try it, and please
-> [tell us](https://github.com/AndroLay/AetherRS/issues/new/choose) what doesn't work.
+> AetherRS is in **beta** (0.7.0). All three modes (*AetherRS only*, *Side by side*, and *Apps only*) keep your open apps running when switching back to Windows. Please [tell us](https://github.com/AndroLay/AetherRS/issues/new/choose) what doesn't work.
 
 ## What is AetherRS?
 
@@ -161,9 +160,9 @@ One place for AetherRS and for much of Windows. Every choice says in plain words
 </tr>
 </table>
 
-**Also included:** Photos · Media Player · Calculator with graphs · Clock with timers and focus sessions · Snipping Tool with
+**Also included:** Store & Add-ons (themes, icon packs, widgets, and data-only *"If X → Y"* rules) · Photos · Media Player · Calculator with graphs · Clock with timers and focus sessions · Snipping Tool with
 text recognition and screen recording · Sound Recorder · Camera · Disk Cleanup that finds duplicate files · Volume Mixer ·
-System Tools with a Registry Editor that can undo · a live wallpaper · themes you can share · seven languages · support for
+System Tools with a Registry Editor that can undo · Daily Tools (PDF, Scan, Backup, QR) · a live wallpaper · themes you can share · seven languages · support for
 screen readers.
 
 You don't have to take everything. The installer lets you choose, and each app also works on its own.
@@ -270,17 +269,18 @@ The [architecture page](docs/ARCHITECTURE.md) shows each part and every step, wi
 
 ## Performance
 
-Measured on 24 December 2026 with a build made shortly before 0.6.0, on a laptop with an AMD Ryzen 7 7735HS and a screen of
-1920×1200 at 150%.
+Measured on Windows 11 x64 (`v0.7.0`, commits `58934e6` / `4db8ea8`, 24–27 December 2026) on both a physical laptop (AMD Ryzen 7 7735HS, 1920×1200 @ 150%) and a clean VMware Workstation Win11 VM. Full methodology and numbers are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 | | |
 | :--- | :--- |
-| **Desktop** (taskbar, Start, notch, widgets) | 34 to 50 MB of its own memory while in use, about 0.6% of one processor core when nothing happens |
-| **Notepad** | 2.4 MB of its own memory; started minimized, it is there after 75 ms |
-| **Calculator** | 4.9 MB of its own memory once nothing moves, 13 MB while it draws |
+| **Desktop shell (`aethershell.exe`)** | **11.8 – 25.3 MB** private memory idle on clean Win11 VM (**25 – 50 MB** in active daily laptop use, **~0.4 – 0.6%** of one core idle); `4.059 MB` binary |
+| **Notepad (`aethernotepad.exe`)** | **2.3 – 2.4 MB** private memory; starts minimized in **75 ms** |
+| **Calculator (`aethercalc.exe`)** | **3.5 – 4.9 MB** private memory idle |
+| **File Explorer (`aetherfiles.exe`)** | **16.3 MB** private memory in a 120-file `.exe`/`.msi` folder with async LRU icon pipeline |
+| **Live Wallpaper (`aetherwall.exe`)** | **2.0 MB** private while hidden or paused for games; **~10 – 59 MB** while playing |
+| **Settings close (`aethersettings.exe`)** | **48 ms** on GPU laptop, **91 – 121 ms** on no-GPU VM |
 
-"Its own memory" is what Task Manager calls private memory. AetherRS adds a desktop; it does not make Windows itself
-smaller. Some apps from the Microsoft Store need Windows Explorer, and AetherRS starts it for them in the background.
+"Private memory" is what Task Manager calls private working set / commit for the process itself. AetherRS adds a lightweight desktop; it does not modify Windows files. Some apps from the Microsoft Store need Windows Explorer, and AetherRS starts it for them in the background.
 
 ## Building
 

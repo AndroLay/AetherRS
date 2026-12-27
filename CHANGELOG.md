@@ -2,13 +2,16 @@
 
 All notable changes to **AetherRS** are documented in this file.
 
-## [Unreleased]
-
-### Changed
-- **The Start button** can show the logo of AetherRS or a picture of yours instead of the four panes. Accounts in the calendar have plain signs of our own.
-- **Licenses** of everything AetherRS is made with come with the installation; Settings > System opens them.
+## [0.7.0] - 2026-12-27 (beta)
 
 ### Added
+- **Store & Add-ons (`Settings > Personalization > Store & Add-ons`)**: offline-first catalog for Global Themes, Icon Themes, Sound Themes, Widgets, and data-only *"If X → Y"* automation rules; `.aetheraddon` ZIP installer with SHA-256 verification, version rollback, revocation check, Safe Mode (`--safe-mode`), circuit breaker, Win32 Job Object caps, and `aether addon` creator CLI (`new`, `check`, `pack`, `install`, `list`, `rollback`, `remove`, `sandbox-probe`).
+- **Expanded Windows-like Settings**: unified *Storage & Disk Cleanup*, live *Performance* telemetry, *Network & Internet* (Wi-Fi, Ethernet, Bluetooth, VPN, Mobile Hotspot with real QR code, Proxy, Dial-up), *About* hardware overview & Rename PC, *Notification sounds* with volume & preview, *Notch visual editor*, *Default apps* under *Apps & files*, and opt-in *Save memory* Windows component controls with automatic restore on uninstall.
+- **10-category Global Theme personalization**: independent Icon, Cursor, Color, Wallpaper, Desktop & Shell, Widget, Typography, Sound, Animation & Effects, and Splash categories, with a per-component confirmation dialog when applying Global Themes so personal overrides stay intact.
+- **Responsive compact & half-screen Settings**: Settings and System Tools collapse their navigation sidebar into a slim icon rail below 740 DIP and resize down to `460×400` DIP cleanly.
+- **Installer compatibility grouping**: larger initial window (`1080×660` DIP, DPI-adaptive) clearly separating *Independent Applications* from *Applications Requiring Windows Explorer* with a Side-by-Side explanation.
+- **The Start button** can show the logo of AetherRS or a custom PNG/ICO/SVG picture instead of the four panes (included in Backup & Restore). Accounts in the calendar have plain signs of our own.
+- **Licenses** of everything AetherRS is made with come with the installation; Settings > System opens them.
 - **Set up AetherRS**: after the first installation, a few steps to choose how much of Windows it replaces, a style, the taskbar, colors, and a picture, with a small desktop that shows each choice. Skip is always there, everything can be put back at once, and Home opens it again.
 - **Apps for a new PC**: apps for every day, school, games, and design from the Windows Package Manager. None is chosen beforehand, and the terms come first.
 - **Workspaces**: a desktop for work, one for studying, one for games, and your own. Each keeps its look, background, widgets, and taskbar, and opens its apps. Change them in Settings, with a right-click on the taskbar, or with a shortcut.
