@@ -211,6 +211,19 @@ pub fn fill_rr(l: f32, t: f32, r: f32, b: f32, rad: f32, c: D2D1_COLOR_F, mul: f
     }
 }
 
+/// stroked rounded rectangle outline in color `c` (times `mul`) with stroke width `w`.
+#[allow(clippy::too_many_arguments)]
+pub fn stroke_rr(l: f32, t: f32, r: f32, b: f32, rad: f32, c: D2D1_COLOR_F, mul: f32, w: f32) {
+    let rr = shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad });
+    set_color(c, mul);
+    let rt_g = RT.borrow();
+    let br_g = BR.borrow();
+    if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
+        let brush: &ID2D1Brush = br;
+        unsafe { rt.DrawRoundedRectangle(&rr, brush, w, None::<&ID2D1StrokeStyle>) };
+    }
+}
+
 /// text with `DrawText` (CLIP, NATURAL). Skipped when the string or format is empty.
 #[allow(clippy::too_many_arguments)]
 pub fn text(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F, mul: f32) {
@@ -452,18 +465,136 @@ pub fn wic_from_pixels(w: i32, h: i32, px: &[u8]) -> Option<IWICBitmapSource> {
     wb.cast::<IWICBitmapSource>().ok()
 }
 
+/// Compute the tight visible bounding box `(x0, y0, bw, bh)` of non-transparent pixels (`alpha > 16`)
+/// in a 32-bpp BGRA/RGBA buffer. Returns `None` if the image is completely transparent or empty.
+pub fn optical_crop_box(px: &[u8], w: u32, h: u32) -> Option<(u32, u32, u32, u32)> {
+    if w < 4 || h < 4 || px.len() < (w * h * 4) as usize {
+        return None;
+    }
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (w, h, 0u32, 0u32);
+    for y in 0..h {
+        let row = (y * w * 4) as usize;
+        for x in 0..w {
+            if px[row + (x * 4) as usize + 3] > 16 {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    if min_x > max_x || min_y > max_y {
+        return None;
+    }
+    Some((min_x, min_y, max_x - min_x + 1, max_y - min_y + 1))
+}
+
+/// Optically normalize an icon bitmap so icons with large transparent margins (e.g. AetherRS `.ico`,
+/// padded UWP/Chromium icons) match the full visual weight of native Windows 11 taskbar icons.
+fn normalize_icon_wic(wic: &windows::Win32::Graphics::Imaging::IWICImagingFactory, src: IWICBitmapSource, size: i32) -> Option<IWICBitmapSource> {
+    let target = size.clamp(16, 256) as u32;
+    let (mut w, mut h) = (0u32, 0u32);
+    unsafe { src.GetSize(&mut w, &mut h) }.ok()?;
+    if w < 8 || h < 8 {
+        return Some(src);
+    }
+    let cv = unsafe { wic.CreateFormatConverter() }.ok()?;
+    unsafe {
+        cv.Initialize(
+            &src,
+            &GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapDitherTypeNone,
+            None::<&IWICPalette>,
+            0.0,
+            WICBitmapPaletteTypeCustom,
+        )
+    }
+    .ok()?;
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    unsafe { cv.CopyPixels(std::ptr::null(), w * 4, &mut px) }.ok()?;
+    let Some((bx, by, bw, bh)) = optical_crop_box(&px, w, h) else {
+        return Some(src);
+    };
+    let span = bw.max(bh) as f32;
+    let side = w.max(h) as f32;
+    let fill = span / side;
+    // Only normalize when there is noticeably excessive transparent padding (fill < 0.85)
+    // and enough real artwork (fill > 0.14) to avoid magnifying 1px artifacts.
+    if !(0.14..0.85).contains(&fill) {
+        if w == target && h == target {
+            return Some(src);
+        }
+        let sc = unsafe { wic.CreateBitmapScaler() }.ok()?;
+        unsafe { sc.Initialize(&src, target, target, WICBitmapInterpolationModeFant) }.ok()?;
+        return sc.cast::<IWICBitmapSource>().ok();
+    }
+    // Check edge occupancy: solid full-bleed squares look optically larger than circles/irregular shapes,
+    // so target 0.86 fill for dense square art and 0.90 for rounded/circular icons.
+    let mut opaque = 0u32;
+    for y in by..(by + bh) {
+        let row = (y * w * 4) as usize;
+        for x in bx..(bx + bw) {
+            if px[row + (x * 4) as usize + 3] > 200 {
+                opaque += 1;
+            }
+        }
+    }
+    let density = opaque as f32 / (bw * bh).max(1) as f32;
+    let want_fill = if density > 0.88 { 0.86 } else { 0.91 };
+    let draw_w = ((bw as f32 / span) * target as f32 * want_fill).round().clamp(4.0, target as f32) as u32;
+    let draw_h = ((bh as f32 / span) * target as f32 * want_fill).round().clamp(4.0, target as f32) as u32;
+
+    let clip = unsafe { wic.CreateBitmapClipper() }.ok()?;
+    let rect = windows::Win32::Graphics::Imaging::WICRect {
+        X: bx as i32,
+        Y: by as i32,
+        Width: bw as i32,
+        Height: bh as i32,
+    };
+    let cv_src: IWICBitmapSource = cv.cast().ok()?;
+    unsafe { clip.Initialize(&cv_src, &rect) }.ok()?;
+    let clip_src: IWICBitmapSource = clip.cast().ok()?;
+    let sc = unsafe { wic.CreateBitmapScaler() }.ok()?;
+    unsafe { sc.Initialize(&clip_src, draw_w, draw_h, WICBitmapInterpolationModeFant) }.ok()?;
+    let mut scaled = vec![0u8; (draw_w * draw_h * 4) as usize];
+    unsafe { sc.CopyPixels(std::ptr::null(), draw_w * 4, &mut scaled) }.ok()?;
+
+    let mut out = vec![0u8; (target * target * 4) as usize];
+    let ox = (target - draw_w) / 2;
+    let oy = (target - draw_h) / 2;
+    for y in 0..draw_h {
+        let s0 = (y * draw_w * 4) as usize;
+        let d0 = (((oy + y) * target + ox) * 4) as usize;
+        out[d0..d0 + (draw_w * 4) as usize].copy_from_slice(&scaled[s0..s0 + (draw_w * 4) as usize]);
+    }
+    let bmp = unsafe {
+        wic.CreateBitmapFromMemory(target, target, &GUID_WICPixelFormat32bppPBGRA, target * 4, &out)
+    }
+    .ok()?;
+    bmp.cast::<IWICBitmapSource>().ok()
+}
+
 /// an icon of `size` px from an `IShellItem` (IShellItemImageFactory, ICONONLY).
 pub fn icon_from_shell_item(si: &IShellItem, size: i32) -> Option<IWICBitmapSource> {
     let f: IShellItemImageFactory = si.cast().ok()?;
-    let hb = unsafe { f.GetImage(SIZE { cx: size, cy: size }, SIIGBF_ICONONLY) }.ok()?;
+    // Request high-res (>= 64px) before optical normalization so cropped icons stay razor-sharp.
+    let req = size.max(64);
+    let hb = unsafe { f.GetImage(SIZE { cx: req, cy: req }, SIIGBF_ICONONLY) }.ok()?;
     if hb.0.is_null() {
         return None;
     }
-    let out = wic_from_hbitmap(hb);
+    let raw = wic_from_hbitmap(hb);
     unsafe {
         let _ = DeleteObject(HGDIOBJ(hb.0));
     }
-    out
+    let src = raw?;
+    let wic_g = WIC.borrow();
+    if let Some(wic) = wic_g.as_ref() {
+        if let Some(norm) = normalize_icon_wic(wic, src.clone(), size) {
+            return Some(norm);
+        }
+    }
+    Some(src)
 }
 
 /// Extract an icon directly from an executable on disk (`PrivateExtractIconsW`), bypassing the
@@ -480,8 +611,10 @@ pub fn icon_from_exe_file(path: &str, size: i32) -> Option<IWICBitmapSource> {
         buf[i] = c;
     }
     let mut hi = [HICON(std::ptr::null_mut())];
+    // Extract at >= 64px so optical normalization never upscales a tiny 32px icon.
+    let req = size.max(64);
     // SAFETY: buf is NUL-terminated and lives for the call; hi receives up to 1 icon handle.
-    let n = unsafe { PrivateExtractIconsW(&buf, 0, size, size, Some(&mut hi), None, 0) };
+    let n = unsafe { PrivateExtractIconsW(&buf, 0, req, req, Some(&mut hi), None, 0) };
     if n == 0 || n == u32::MAX || hi[0].0.is_null() {
         return None;
     }
@@ -506,7 +639,7 @@ pub fn icon_from_parsing_name(name: &str, size: i32) -> Option<IWICBitmapSource>
     icon_from_shell_item(&si, size).map(|s| crate::shell::pack::frame_fallback(s, size))
 }
 
-/// HICON -> WIC, scaled (Fant) when its width isn't `size`. None when the scaler can't start.
+/// HICON -> WIC, optically normalized & scaled (Fant) to `size`. None when the scaler can't start.
 pub fn icon_from_hicon(hi: HICON, size: i32) -> Option<IWICBitmapSource> {
     if hi.0.is_null() {
         return None;
@@ -514,17 +647,8 @@ pub fn icon_from_hicon(hi: HICON, size: i32) -> Option<IWICBitmapSource> {
     let wic_g = WIC.borrow();
     let wic = wic_g.as_ref()?;
     let wb = unsafe { wic.CreateBitmapFromHICON(hi) }.ok()?;
-    let (mut w, mut h) = (0u32, 0u32);
-    let _ = unsafe { wb.GetSize(&mut w, &mut h) };
-    if w as i32 == size {
-        return wb.cast::<IWICBitmapSource>().ok();
-    }
-    let Ok(sc) = (unsafe { wic.CreateBitmapScaler() }) else {
-        return wb.cast::<IWICBitmapSource>().ok();
-    };
     let src: IWICBitmapSource = wb.cast().ok()?;
-    unsafe { sc.Initialize(&src, size as u32, size as u32, WICBitmapInterpolationModeFant) }.ok()?;
-    sc.cast::<IWICBitmapSource>().ok()
+    normalize_icon_wic(wic, src, size)
 }
 
 // ---------------------------------------------------------------- Direct2D calls through the vtable

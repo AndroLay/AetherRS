@@ -354,8 +354,10 @@ pub fn anim_step() {
 
 pub fn tip_hide() {
     kill_timer(T_TIP);
-    if !super::tb_preview::cursor_inside() {
-        super::tb_preview::hide();
+    if super::tb_preview::is_open() {
+        if !super::tb_preview::cursor_inside() {
+            super::tb_preview::schedule_hide();
+        }
     }
     let tip = TIP.get();
     if tip.0.is_null() {
@@ -936,6 +938,9 @@ pub fn disable_async(h: HWND) {
 }
 
 pub fn hide_native_taskbar() {
+    // Ensure Windows never draws floating minimized window stubs in the bottom-left corner
+    // while the native taskbar is hidden (both full-shell and side-by-side Explorer modes).
+    super::core_c3b::arrange_hide_minimized();
     let tray = tray_wnd();
     if tray.0.is_null() {
         return;
@@ -986,6 +991,7 @@ pub fn restore_native_taskbar() {
     }
     show_tray_windows(true);
     give_auto_hide_back(tray);
+    super::core_c3b::restore_minimized_metrics();
 }
 
 /// Explorer's own setting for hiding its taskbar, as it was before AetherRS changed it.

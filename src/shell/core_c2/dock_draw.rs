@@ -558,6 +558,15 @@ pub fn mica_moved(h: HWND, lp: LPARAM) {
     if !GLASS_OK.get() || lp.0 == 0 {
         return;
     }
+    // During active widget drag/resize, `wg_apply` commits `render_pill` synchronously
+    // right after `SetWindowPos(..., SWP_NOREDRAW)` so we avoid redundant delayed repaints.
+    if matches!(WG_MODE.get(), 2 | 4) && WG_PILL.get() >= 0 {
+        if let Some(p) = PILLS.borrow().get(WG_PILL.get() as usize) {
+            if p.h == h {
+                return;
+            }
+        }
+    }
     // SAFETY: lp of WM_WINDOWPOSCHANGED points to a WINDOWPOS that is valid while the message is handled.
     let p = unsafe { &*(lp.0 as *const WINDOWPOS) };
     if (p.flags.0 & SWP_NOMOVE.0) != 0 {
@@ -945,13 +954,107 @@ pub fn draw_item(idx: i32, h: f32) {
     draw_item_at(idx, x, w, h);
 }
 
+/// Continuous macOS-style raised-cosine Dock magnification curve.
+/// Given `cursor_pos` along the icon strip, each icon's resting center in `centers`, the average
+/// `slot_w`, and peak `strength` (e.g. `0.28` Subtle, `0.56` macOS Wave), returns
+/// `(scale_boost, pos_shift)` for each icon so neighboring icons smoothly part without overlapping.
+pub fn macos_dock_wave(cursor_pos: f32, centers: &[f32], slot_w: f32, strength: f32) -> Vec<(f32, f32)> {
+    let n = centers.len();
+    if n == 0 || strength <= 0.001 || slot_w <= 1.0 {
+        return vec![(0.0, 0.0); n];
+    }
+    let radius = slot_w * 2.65;
+    let mut boosts = vec![0.0f32; n];
+    let mut extras = vec![0.0f32; n];
+    for i in 0..n {
+        let d = (centers[i] - cursor_pos).abs();
+        if d < radius {
+            let t = (d / radius).clamp(0.0, 1.0);
+            let w = (std::f32::consts::FRAC_PI_2 * t).cos().powi(2);
+            boosts[i] = strength * w;
+            // Extra footprint needed so enlarged icons glide apart smoothly without colliding.
+            extras[i] = slot_w * boosts[i] * 0.42;
+        }
+    }
+    // Symmetric outward displacement around the cursor center so the strip expands evenly both ways.
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let mut shift = 0.0f32;
+        for j in 0..n {
+            if j == i || extras[j] <= 0.001 {
+                continue;
+            }
+            if centers[j] < centers[i] {
+                shift += extras[j] * 0.5;
+            } else if centers[j] > centers[i] {
+                shift -= extras[j] * 0.5;
+            }
+        }
+        // Keep the displacement subtle enough never to push items outside the pill bounds.
+        shift = shift.clamp(-slot_w * 0.48, slot_w * 0.48);
+        out.push((boosts[i], shift));
+    }
+    out
+}
+
+/// Compute `(scale_boost, shift_px)` for taskbar app item `idx` using continuous macOS Dock wave physics.
+fn app_magnify_for(idx: i32, pill: i32, dock: bool) -> (f32, f32) {
+    let zoom_mode = super::state::BAR_ZOOM.get();
+    if SMALL.get() || pill >= NBOTTOM || zoom_mode == 0 {
+        return (0.0, 0.0);
+    }
+    let strength = match (zoom_mode, dock) {
+        (2, true) => 0.56,
+        (2, false) => 0.44,
+        (_, true) => 0.28,
+        _ => 0.20,
+    };
+    let n = NITEMS.get().max(0) as usize;
+    let v = ITEMS.borrow();
+    let mut app_indices = Vec::new();
+    let mut centers = Vec::new();
+    let mut max_hov = 0.0f32;
+    let mut avg_w = 0.0f32;
+    for i in 0..n {
+        if let Some(it) = v.get(i) {
+            if it.pill == pill && it.ty == IT_APP {
+                app_indices.push(i as i32);
+                centers.push(it.dx + it.w * 0.5);
+                max_hov = max_hov.max(it.hov);
+                avg_w += it.w;
+            }
+        }
+    }
+    if app_indices.is_empty() || max_hov <= 0.005 {
+        return (0.0, 0.0);
+    }
+    let Some(pos_in_apps) = app_indices.iter().position(|&k| k == idx) else {
+        return (0.0, 0.0);
+    };
+    let slot = (avg_w / app_indices.len() as f32).max(sf(36.0));
+    let hx = if super::state::DOCK_HPILL.get() == pill && DOCK_HX.get() >= 0.0 {
+        DOCK_HX.get()
+    } else {
+        // Fallback to the hottest app center if cursor just entered from keyboard/non-dock path.
+        app_indices
+            .iter()
+            .zip(&centers)
+            .max_by(|(a, _), (b, _)| {
+                let ha = v.get(**a as usize).map_or(0.0, |i| i.hov);
+                let hb = v.get(**b as usize).map_or(0.0, |i| i.hov);
+                ha.total_cmp(&hb)
+            })
+            .map_or(centers[pos_in_apps], |(_, c)| *c)
+    };
+    let wave = macos_dock_wave(hx, &centers, slot, strength * max_hov);
+    wave[pos_in_apps]
+}
+
 fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
-    let (it, prev, next) = {
+    let it = {
         let v = ITEMS.borrow();
         let Some(it) = v.get(idx as usize).copied() else { return };
-        let prev = if idx > 0 { v.get(idx as usize - 1).copied() } else { None };
-        let next = v.get(idx as usize + 1).copied();
-        (it, prev, next)
+        it
     };
     let pal = *PALETTE.borrow();
     let stands = super::core_c2::side_of(it.pill) != 0;
@@ -989,45 +1092,30 @@ fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
             let Some((launch, nw)) = APPS.borrow().get(it.app as usize).map(|a| (a.launch.clone(), a.wins.len())) else {
                 return;
             };
-            // the icon grows a little under the pointer (its neighbours slightly too) and bounces when its program
-            // opens
-            let mut mag = 0.0f32;
-            if !small && it.pill < NBOTTOM {
-                // Dock: stronger magnification; the other looks stay subtle.
-                let (k0, k1) = match (super::state::BAR_ZOOM.get(), dock) {
-                    (0, _) => (0.0, 0.0),
-                    (2, true) => (0.42, 0.20),
-                    (2, _) => (0.28, 0.12),
-                    (_, true) => (0.24, 0.09),
-                    _ => (0.16, 0.05),
-                };
-                mag = it.hov * k0;
-                if let Some(p) = prev {
-                    if p.ty == IT_APP && p.pill == it.pill {
-                        mag = mag.max(p.hov * k1);
-                    }
-                }
-                if idx + 1 < NITEMS.get() {
-                    if let Some(n) = next {
-                        if n.ty == IT_APP && n.pill == it.pill {
-                            mag = mag.max(n.hov * k1);
-                        }
-                    }
-                }
-            }
+            // True macOS Dock wave magnification: continuous cosine bell curve across neighboring
+            // app icons with smooth elastic outward shift, subtle upward lift, and zero overlap.
+            let (mut mag, mag_shift) = app_magnify_for(idx, it.pill, dock);
             if DRAG_ON.get() && idx == DRAG_ITEM.get() {
                 mag = mag.max(0.18);
             } else if SETTLE_K.get() > 0.0 && it.app == SETTLE_APP.get() {
                 mag = mag.max(0.18 * SETTLE_K.get());
             }
-            let mut s = ic * (1.0 + mag);
+            let max_s = (h - sf(8.0)).max(ic);
+            let mut s = (ic * (1.0 + mag)).min(max_s);
             if pressed && !DRAG_ON.get() {
                 s -= sf(2.0);
             }
-            let mut lift = (s - ic) * 0.55;
+            let mut lift = ((s - ic) * 0.62).min((cy - s * 0.5 - sf(2.0)).max(0.0));
             // With a name the icon sits at the left and the marks below it follow.
             let label = super::core_c2::app_label(it.app);
-            let cx = if label.is_some() { (x + slot_w() / 2.0).round() } else { cx };
+            let cx = if label.is_some() {
+                (x + slot_w() / 2.0).round()
+            } else if stands {
+                cx
+            } else {
+                (cx + mag_shift).round()
+            };
+            let cy_shifted = if stands { (cy + mag_shift).round() } else { cy };
             let bouncing = {
                 let bk = BOUNCE_KEY.borrow();
                 !bk.is_empty() && *bk == launch && nw == 0
@@ -1039,7 +1127,7 @@ fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
                 }
             }
             if let Some(a) = APPS.borrow_mut().get_mut(it.app as usize) {
-                draw_icon_tile(&mut a.icon, cx, cy - sf(1.0) - lift, s.round() as i32);
+                draw_icon_tile(&mut a.icon, cx, cy_shifted - sf(1.0) - lift, s.round() as i32);
             }
             if let Some(n) = label {
                 let _own = crate::lang::raw();

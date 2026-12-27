@@ -767,6 +767,11 @@ pub(crate) fn apply_view_theme(view_hwnd: HWND, dark: bool) {
     }
     let ctx = ChildCtx { dark, allow };
     unsafe extern "system" fn enum_children(child: HWND, lp: windows::Win32::Foundation::LPARAM) -> BOOL {
+        const LVM_SETBKCOLOR: u32 = 0x1001;
+        const LVM_SETTEXTCOLOR: u32 = 0x1024;
+        const LVM_SETTEXTBKCOLOR: u32 = 0x1026;
+        const WM_THEMECHANGED: u32 = 0x031A;
+        const WM_SETTINGCHANGE: u32 = 0x001A;
         let ctx = &*(lp.0 as *const ChildCtx);
         if let Some(f) = ctx.allow {
             let _ = f(child, BOOL(ctx.dark as i32));
@@ -777,6 +782,18 @@ pub(crate) fn apply_view_theme(view_hwnd: HWND, dark: bool) {
         if cls.eq_ignore_ascii_case("ScrollBar") || cls.eq_ignore_ascii_case("SysListView32") {
             let theme_w = to_wide_z(if ctx.dark { "DarkMode_Explorer" } else { "Explorer" });
             let _ = SetWindowTheme(child, pcw(&theme_w), PCWSTR::null());
+            if cls.eq_ignore_ascii_case("SysListView32") {
+                // Guarantee crisp white text on dark background in dark mode, and crisp dark text on light background in light mode.
+                let (bg, fg) = if ctx.dark { (0x0019_1919isize, 0x00F5_F5F7isize) } else { (0x00FF_FFFFisize, 0x001F_1C1Bisize) };
+                let _ = SendMessageW(child, LVM_SETBKCOLOR, None, Some(windows::Win32::Foundation::LPARAM(bg)));
+                let _ = SendMessageW(child, LVM_SETTEXTBKCOLOR, None, Some(windows::Win32::Foundation::LPARAM(bg)));
+                let _ = SendMessageW(child, LVM_SETTEXTCOLOR, None, Some(windows::Win32::Foundation::LPARAM(fg)));
+            }
+        } else if cls.eq_ignore_ascii_case("DirectUIHWND") || cls.eq_ignore_ascii_case("SHELLDLL_DefView") {
+            // Notify native DirectUI ItemsView of the updated immersive dark/light theme without stripping ItemsView class.
+            let imm = to_wide_z("ImmersiveColorSet");
+            let _ = SendMessageW(child, WM_SETTINGCHANGE, None, Some(windows::Win32::Foundation::LPARAM(imm.as_ptr() as isize)));
+            let _ = SendMessageW(child, WM_THEMECHANGED, None, None);
         }
         BOOL(1)
     }

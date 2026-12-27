@@ -1,0 +1,1310 @@
+// ============================================================================
+// 3-Panel Desktop Customization Studio rendered inside `AetherRSEditStage`:
+//   - Top Studio Bar: Widgets | Taskbar mode switch, live status, Undo/Redo/Layouts/Cancel/Done
+//   - Left Panel: Searchable, categorized, scrollable Widgets or Taskbar Parts (click or drag to desktop)
+//   - Center-Bottom Live Desktop Stage: Real DWM preview with live selection highlight, drag & resize
+//   - Right Panel: Live Properties Inspector for the selected widget or taskbar (incl. Magnification)
+// All panels animate smoothly in/out via `ST_CLOCK` synchronized with the desktop zoom animation.
+// ============================================================================
+
+/// Pure geometric layout of the 3-Panel Studio (in logical DIPs relative to monitor origin).
+#[derive(Clone, Copy, Debug)]
+pub struct StudioLayout {
+    pub top: aether_core::canvas::Rect,
+    pub left: aether_core::canvas::Rect,
+    pub right: aether_core::canvas::Rect,
+    pub stage_box: aether_core::canvas::Rect,
+    pub footer: aether_core::canvas::Rect,
+}
+
+/// Compute non-overlapping 3-panel Studio layout in logical DIPs for a monitor of size `(w, h)`.
+pub fn studio_compute_layout(w: f32, h: f32) -> StudioLayout {
+    use aether_core::canvas::Rect as CR;
+    let margin = 12.0f32;
+    let top_h = 52.0f32;
+    let footer_h = 30.0f32;
+    let side_w = if w >= 1440.0 {
+        282.0
+    } else if w >= 1200.0 {
+        254.0
+    } else {
+        (w * 0.22).clamp(204.0, 240.0)
+    };
+    let panel_top = top_h + 10.0;
+    let panel_bot = (h - margin).max(panel_top + 120.0);
+    let left = CR { left: margin, top: panel_top, right: margin + side_w, bottom: panel_bot };
+    let right = CR { left: w - margin - side_w, top: panel_top, right: w - margin, bottom: panel_bot };
+    let stage_l = left.right + 14.0;
+    let stage_r = (right.left - 14.0).max(stage_l + 120.0);
+    let footer_t = (h - footer_h - 6.0).max(panel_top + 80.0);
+    let stage_box = CR { left: stage_l, top: panel_top + 6.0, right: stage_r, bottom: footer_t - 8.0 };
+    let footer = CR { left: stage_l, top: footer_t, right: stage_r, bottom: h - 4.0 };
+    StudioLayout {
+        top: CR { left: 0.0, top: 0.0, right: w, bottom: top_h },
+        left,
+        right,
+        stage_box,
+        footer,
+    }
+}
+
+/// Pure computation of the centered-lower live desktop pose `(left_px, top_px, scale)` inside the 3-panel Studio.
+pub fn studio_stage_pose(mon: &RECT, dpi_scale: f32) -> (f32, f32, f32) {
+    let k_dpi = dpi_scale.max(0.5);
+    let (mw, mh) = ((mon.right - mon.left) as f32, (mon.bottom - mon.top) as f32);
+    let lay = studio_compute_layout(mw / k_dpi, mh / k_dpi);
+    let bx = lay.stage_box.left * k_dpi;
+    let by = lay.stage_box.top * k_dpi;
+    let bw = (lay.stage_box.right - lay.stage_box.left).max(120.0) * k_dpi;
+    let bh = (lay.stage_box.bottom - lay.stage_box.top).max(90.0) * k_dpi;
+    let scale = (bw / mw.max(1.0)).min(bh / mh.max(1.0)).clamp(0.24, 0.88);
+    let pw = mw * scale;
+    let ph = mh * scale;
+    // Slightly lower-biased vertically so the desktop sits comfortably beneath the top bar between left & right panels.
+    let ox = mon.left as f32 + bx + (bw - pw) * 0.5;
+    let oy = mon.top as f32 + by + (bh - ph) * 0.58;
+    (ox, oy, scale)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum StudioHit {
+    ModeWidgets,
+    ModeTaskbar,
+    Undo,
+    Redo,
+    Layouts,
+    Cancel,
+    Done,
+    Search,
+    Cat(usize),
+    LeftCard(usize),
+    BarPart(usize),
+    SelPrev,
+    SelNext,
+    PropSurface(u8),
+    PropCorner(u8),
+    PropCardSize(u8),
+    PropScaleDelta(i32),
+    PropScalePreset(u16),
+    PropOpacity(u8),
+    PropAccent(i32), // -1 = Auto, 0..N = swatch, 99 = Custom picker
+    PropBorder,
+    PropShadow,
+    PropAlign(u8), // 0=TL, 1=TC, 2=TR, 3=BL, 4=BC, 5=BR, 6=Auto
+    PropDuplicate,
+    PropReset,
+    PropRemove,
+    BarStep(i32),
+    BarReset,
+}
+
+struct StudioState {
+    selected: Option<String>,
+    left_scroll: f32,
+    left_max: f32,
+    right_scroll: f32,
+    right_max: f32,
+    hover: Option<StudioHit>,
+    down_card: Option<(usize, POINT)>,
+    hits: Vec<(aether_core::canvas::Rect, StudioHit)>,
+}
+
+impl StudioState {
+    const fn new() -> Self {
+        Self {
+            selected: None,
+            left_scroll: 0.0,
+            left_max: 0.0,
+            right_scroll: 0.0,
+            right_max: 0.0,
+            hover: None,
+            down_card: None,
+            hits: Vec::new(),
+        }
+    }
+}
+
+static STUDIO: SyncCell<RefCell<StudioState>> = SyncCell::new(RefCell::new(StudioState::new()));
+
+/// List all currently enabled desktop widget IDs in deterministic display order.
+fn studio_active_widget_ids() -> Vec<String> {
+    let mut out = Vec::new();
+    for id in SLOT_IDS.borrow().iter().flatten() {
+        if !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    if out.is_empty() {
+        let board = BOARD.borrow();
+        for def in BUILTIN_WIDGETS {
+            if board.get(def.id).map_or(def.default_enabled, |p| p.enabled) {
+                out.push(def.id.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Ensure a valid enabled widget is selected in the Right Properties Panel so it is never blank.
+fn studio_ensure_selected() -> Option<String> {
+    let active = studio_active_widget_ids();
+    let mut st = STUDIO.borrow_mut();
+    if let Some(cur) = st.selected.as_ref() {
+        if active.iter().any(|a| a == cur) {
+            return Some(cur.clone());
+        }
+    }
+    st.selected = active.first().cloned();
+    st.selected.clone()
+}
+
+/// Select a specific desktop widget by ID and refresh the Right Properties Panel + stage highlight.
+pub fn studio_select_widget(id: &str) {
+    let changed = {
+        let mut st = STUDIO.borrow_mut();
+        let diff = st.selected.as_deref() != Some(id);
+        st.selected = Some(id.to_string());
+        st.right_scroll = 0.0;
+        diff
+    };
+    if changed {
+        invalidate_pills(false, true);
+        studio_repaint();
+    }
+}
+
+/// Select the widget belonging to pill index `pi` (when clicked or dragged on the live desktop).
+pub fn studio_select_pill(pi: i32) {
+    if let Some(id) = wg_id_for_pill(pi) {
+        studio_select_widget(&id);
+    }
+}
+
+fn studio_reset_state() {
+    let mut st = STUDIO.borrow_mut();
+    st.left_scroll = 0.0;
+    st.right_scroll = 0.0;
+    st.hover = None;
+    st.down_card = None;
+    st.hits.clear();
+    drop(st);
+    let _ = studio_ensure_selected();
+}
+
+pub fn studio_repaint() {
+    let h = stage_wnd();
+    if !h.0.is_null() {
+        let _ = unsafe { InvalidateRect(Some(h), None, false) };
+    }
+}
+
+fn studio_title_for_id(id: &str) -> String {
+    let kind = wg_kind(id);
+    if let Some(def) = BUILTIN_WIDGETS.iter().find(|d| d.id == kind) {
+        let base = crate::lang::tr(def.label).into_owned();
+        if id != kind {
+            if let Some(num) = id.strip_prefix(kind).and_then(|s| s.strip_prefix('-')) {
+                return format!("{base} #{num}");
+            }
+        }
+        return base;
+    }
+    if let Some(sp) = EXTERNAL_SPECS.borrow().iter().find(|s| s.id == id) {
+        return sp.title.clone();
+    }
+    id.to_string()
+}
+
+fn studio_in_rect(r: aether_core::canvas::Rect, x: f32, y: f32) -> bool {
+    x >= r.left && x < r.right && y >= r.top && y < r.bottom
+}
+
+fn studio_offset_rect(r: aether_core::canvas::Rect, dx: f32, dy: f32) -> aether_core::canvas::Rect {
+    aether_core::canvas::Rect { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy }
+}
+
+const STUDIO_SWATCHES: [u32; 6] = [0x3B82F6, 0x8B5CF6, 0xEC4899, 0x10B981, 0xF59E0B, 0xEF4444];
+
+const STUDIO_CATS: [(&str, usize); 8] = [
+    ("All", 0),
+    ("Active", 1),
+    ("Clocks", 3),
+    ("Calendar", 4),
+    ("System", 5),
+    ("Work", 6),
+    ("Media", 7),
+    ("World", 8),
+];
+
+/// Paint the entire 3-Panel Desktop Studio (Top Bar, Left Widgets/Taskbar Panel, Right Properties Panel,
+/// Center-Bottom Stage Frame + Selected Widget Accent Highlight, and Bottom Hint) onto `Canvas`.
+fn studio_paint(
+    c: &aether_core::canvas::Canvas,
+    w_dip: f32,
+    h_dip: f32,
+    k: f32,
+    now: Pose,
+    to: Pose,
+    mon: RECT,
+    leaving: bool,
+) {
+    use aether_core::canvas::{Color, Font, Rect as CR};
+
+    let dark = !LIGHT.get();
+    c.backdrop(dark);
+
+    // Compute smooth 0..1 reveal progress synchronized with the desktop zoom animation.
+    let target_drop = (1.0 - to.2).max(0.05);
+    let anim_t = ((1.0 - now.2) / target_drop).clamp(0.0, 1.0);
+    let ease = 1.0 - (1.0 - anim_t).powi(3);
+    if ease <= 0.01 {
+        return;
+    }
+
+    let lay = studio_compute_layout(w_dip, h_dip);
+    let pal = *PALETTE.borrow();
+    let acc = Color { r: pal.accent.r, g: pal.accent.g, b: pal.accent.b, a: 1.0 };
+    let on_acc = if 0.299 * acc.r + 0.587 * acc.g + 0.114 * acc.b > 0.62 {
+        Color { r: 0.06, g: 0.07, b: 0.10, a: 1.0 }
+    } else {
+        Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    };
+    let ink = |a: f32| {
+        if dark {
+            Color { r: 1.0, g: 1.0, b: 1.0, a: a * ease }
+        } else {
+            Color { r: 0.07, g: 0.09, b: 0.14, a: a * ease }
+        }
+    };
+    let panel_bg = if dark {
+        Color { r: 0.105, g: 0.112, b: 0.135, a: 0.94 * ease }
+    } else {
+        Color { r: 0.975, g: 0.980, b: 0.992, a: 0.95 * ease }
+    };
+    let card_bg = if dark {
+        Color { r: 0.155, g: 0.165, b: 0.198, a: 0.95 * ease }
+    } else {
+        Color { r: 1.0, g: 1.0, b: 1.0, a: 0.98 * ease }
+    };
+    let chip_bg = if dark {
+        Color { r: 0.185, g: 0.198, b: 0.238, a: 0.95 * ease }
+    } else {
+        Color { r: 0.915, g: 0.925, b: 0.950, a: 0.98 * ease }
+    };
+    let chip_hov = if dark {
+        Color { r: 0.245, g: 0.262, b: 0.312, a: 0.98 * ease }
+    } else {
+        Color { r: 0.855, g: 0.870, b: 0.910, a: 0.98 * ease }
+    };
+    let border_c = ink(if dark { 0.13 } else { 0.12 });
+    let acc_a = |a: f32| Color { r: acc.r, g: acc.g, b: acc.b, a: a * ease };
+
+    let f_title = Font::new("Segoe UI Variable Display", 14.5, 600, true, k);
+    let f_sec = Font::new("Segoe UI Variable Text", 11.0, 600, true, k);
+    let f_btn = Font::new("Segoe UI Variable Text", 12.0, 600, true, k);
+    let f_body = Font::new("Segoe UI Variable Text", 11.5, 400, true, k);
+    let f_sm = Font::new("Segoe UI Variable Text", 10.5, 400, true, k);
+    let f_glyph = Font::new("Segoe Fluent Icons", 13.0, 400, true, k);
+    let f_glyph_sm = Font::new("Segoe Fluent Icons", 10.5, 400, true, k);
+
+    let hov = STUDIO.borrow().hover.clone();
+    let mut hits: Vec<(CR, StudioHit)> = Vec::with_capacity(96);
+    let is_hov = |id: &StudioHit| hov.as_ref() == Some(id);
+
+    // Smooth slide-in offsets for Top, Left, and Right panels!
+    let top_dy = -(1.0 - ease) * 56.0;
+    let left_dx = -(1.0 - ease) * (lay.left.right + 20.0);
+    let right_dx = (1.0 - ease) * (w_dip - lay.right.left + 20.0);
+    let bar_mode = GAL_CAT.get() == SEC_BAR;
+
+    // ------------------------------------------------------------------ 1. TOP STUDIO HEADER BAR
+    let top_r = studio_offset_rect(lay.top, 0.0, top_dy);
+    c.fill(top_r, 0.0, panel_bg);
+    c.line(top_r.left, top_r.bottom - 1.0, top_r.right, top_r.bottom - 1.0, border_c, 1.0);
+
+    // Mode segmented switch: Widgets | Taskbar
+    let seg_r = CR { left: 14.0, top: top_r.top + 9.0, right: if bar_here() { 216.0 } else { 116.0 }, bottom: top_r.top + 43.0 };
+    c.fill(seg_r, 10.0, chip_bg);
+    let w_btn = CR { left: seg_r.left + 3.0, top: seg_r.top + 3.0, right: seg_r.left + 99.0, bottom: seg_r.bottom - 3.0 };
+    let w_on = !bar_mode;
+    if w_on || is_hov(&StudioHit::ModeWidgets) {
+        c.fill(w_btn, 8.0, if w_on { acc_a(1.0) } else { chip_hov });
+    }
+    let w_ink = if w_on { Color { a: ease, ..on_acc } } else { ink(0.92) };
+    c.text("\u{F246}", &f_glyph_sm, CR { left: w_btn.left + 10.0, top: w_btn.top, right: w_btn.left + 28.0, bottom: w_btn.bottom }, w_ink);
+    c.text(&crate::lang::tr("Widgets"), &f_btn, CR { left: w_btn.left + 30.0, top: w_btn.top, right: w_btn.right - 6.0, bottom: w_btn.bottom }, w_ink);
+    hits.push((w_btn, StudioHit::ModeWidgets));
+
+    if bar_here() {
+        let t_btn = CR { left: w_btn.right + 4.0, top: seg_r.top + 3.0, right: seg_r.right - 3.0, bottom: seg_r.bottom - 3.0 };
+        let t_on = bar_mode;
+        if t_on || is_hov(&StudioHit::ModeTaskbar) {
+            c.fill(t_btn, 8.0, if t_on { acc_a(1.0) } else { chip_hov });
+        }
+        let t_ink = if t_on { Color { a: ease, ..on_acc } } else { ink(0.92) };
+        c.text("\u{E7C4}", &f_glyph_sm, CR { left: t_btn.left + 10.0, top: t_btn.top, right: t_btn.left + 28.0, bottom: t_btn.bottom }, t_ink);
+        c.text(&crate::lang::tr("Taskbar"), &f_btn, CR { left: t_btn.left + 30.0, top: t_btn.top, right: t_btn.right - 6.0, bottom: t_btn.bottom }, t_ink);
+        hits.push((t_btn, StudioHit::ModeTaskbar));
+    }
+
+    // Right-aligned action buttons: Undo, Redo, Layouts, Cancel, Done
+    let (can_undo, can_redo) = {
+        let h = HISTORY.borrow();
+        (h.can_undo(&desk_now()), h.can_redo())
+    };
+    let mut rx = w_dip - 14.0;
+    let draw_top_btn = |rx: &mut f32, hit: StudioHit, glyph: &str, label: &str, primary: bool, enabled: bool, hits: &mut Vec<(CR, StudioHit)>| {
+        let tw = if label.is_empty() { 0.0 } else { c.text_w(&crate::lang::tr(label), &f_btn) };
+        let bw = if label.is_empty() { 34.0 } else { tw + if glyph.is_empty() { 24.0 } else { 42.0 } };
+        let br = CR { left: *rx - bw, top: top_r.top + 10.0, right: *rx, bottom: top_r.top + 42.0 };
+        let hot = enabled && is_hov(&hit);
+        let bg = if primary {
+            acc_a(if hot { 0.88 } else { 1.0 })
+        } else if hot {
+            chip_hov
+        } else {
+            chip_bg
+        };
+        let fg = if primary {
+            Color { a: ease, ..on_acc }
+        } else {
+            ink(if enabled { 0.92 } else { 0.35 })
+        };
+        c.fill(br, 8.0, bg);
+        if label.is_empty() {
+            c.text(glyph, &f_glyph_sm, CR { left: br.left + 11.0, top: br.top, right: br.right, bottom: br.bottom }, fg);
+        } else {
+            let mut tx = br.left + 12.0;
+            if !glyph.is_empty() {
+                c.text(glyph, &f_glyph_sm, CR { left: tx, top: br.top, right: tx + 16.0, bottom: br.bottom }, fg);
+                tx += 18.0;
+            }
+            c.text(&crate::lang::tr(label), &f_btn, CR { left: tx, top: br.top, right: br.right - 8.0, bottom: br.bottom }, fg);
+        }
+        if enabled {
+            hits.push((br, hit));
+        }
+        *rx = br.left - 7.0;
+    };
+    draw_top_btn(&mut rx, StudioHit::Done, "\u{E73E}", "Done", true, true, &mut hits);
+    draw_top_btn(&mut rx, StudioHit::Cancel, "", "Cancel", false, true, &mut hits);
+    rx -= 6.0;
+    draw_top_btn(&mut rx, StudioHit::Layouts, "\u{F0E2}", "Layouts", false, true, &mut hits);
+    draw_top_btn(&mut rx, StudioHit::Redo, "\u{E7A6}", "", false, can_redo, &mut hits);
+    draw_top_btn(&mut rx, StudioHit::Undo, "\u{E7A7}", "", false, can_undo, &mut hits);
+
+    // Center live status message in Top Bar
+    let note = GAL_NOTE.borrow().clone();
+    let status_txt = if let Some(m) = bar_drag_note() {
+        m.to_string()
+    } else if !note.is_empty() {
+        note
+    } else if bar_mode {
+        crate::lang::tr("Drag parts onto the taskbar or adjust settings on the right").into_owned()
+    } else {
+        crate::lang::tr("Left: Widgets · Center: Live Desktop · Right: Properties").into_owned()
+    };
+    let st_l = seg_r.right + 16.0;
+    let st_r = (rx - 10.0).max(st_l + 40.0);
+    c.text(&status_txt, &f_body, CR { left: st_l, top: top_r.top + 4.0, right: st_r, bottom: top_r.bottom - 4.0 }, ink(0.72));
+
+    // ------------------------------------------------------------------ 2. LEFT PANEL (WIDGETS / TASKBAR PARTS)
+    let lp = studio_offset_rect(lay.left, left_dx, 0.0);
+    c.fill(lp, 16.0, panel_bg);
+    c.stroke(lp, 16.0, border_c, 1.0);
+
+    let pad = 12.0;
+    let lx0 = lp.left + pad;
+    let lx1 = lp.right - pad;
+    let mut ly = lp.top + 12.0;
+
+    if bar_mode {
+        c.text(&crate::lang::tr("Taskbar Parts"), &f_title, CR { left: lx0, top: ly, right: lx1, bottom: ly + 22.0 }, ink(0.95));
+        ly += 24.0;
+        c.text(&crate::lang::tr("Click to toggle or drag onto the taskbar"), &f_sm, CR { left: lx0, top: ly, right: lx1, bottom: ly + 16.0 }, ink(0.62));
+        ly += 24.0;
+
+        let list_top = ly;
+        let list_bot = lp.bottom - 10.0;
+        let view_h = (list_bot - list_top).max(40.0);
+        let parts = bar_cards();
+        let on_bits = bar_setup().on;
+        let card_h = 54.0;
+        let gap = 8.0;
+        let total_h = parts.len() as f32 * (card_h + gap);
+        let max_sc = (total_h - view_h).max(0.0);
+        let scroll = {
+            let mut st = STUDIO.borrow_mut();
+            st.left_max = max_sc;
+            st.left_scroll = st.left_scroll.clamp(0.0, max_sc);
+            st.left_scroll
+        };
+        c.set_clip(Some(CR { left: lp.left + 4.0, top: list_top, right: lp.right - 4.0, bottom: list_bot }));
+        for (i, part) in parts.iter().enumerate() {
+            let cy = list_top + i as f32 * (card_h + gap) - scroll;
+            if cy + card_h < list_top - 4.0 || cy > list_bot + 4.0 {
+                continue;
+            }
+            let cr = CR { left: lx0, top: cy, right: lx1 - 6.0, bottom: cy + card_h };
+            let active = !part.spacer() && (on_bits & part.bit() != 0);
+            let hot = is_hov(&StudioHit::BarPart(i));
+            c.fill(cr, 11.0, if hot { chip_hov } else { card_bg });
+            c.stroke(cr, 11.0, if active { acc_a(0.9) } else { border_c }, if active { 1.5 } else { 1.0 });
+            let info = part.info();
+            let sub_txt = if part.spacer() {
+                "Flexible space between items"
+            } else if active {
+                "Shown on taskbar"
+            } else {
+                "Click to add to taskbar"
+            };
+            c.text(&crate::lang::tr(info.title), &f_btn, CR { left: cr.left + 12.0, top: cr.top + 8.0, right: cr.right - 68.0, bottom: cr.top + 28.0 }, ink(0.95));
+            c.text(&crate::lang::tr(sub_txt), &f_sm, CR { left: cr.left + 12.0, top: cr.top + 28.0, right: cr.right - 12.0, bottom: cr.bottom - 6.0 }, ink(0.62));
+            let badge = CR { left: cr.right - 56.0, top: cr.top + 9.0, right: cr.right - 8.0, bottom: cr.top + 27.0 };
+            c.fill(badge, 9.0, if active { acc_a(0.22) } else { chip_bg });
+            let blbl = if active { "On" } else { "+ Add" };
+            c.text(&crate::lang::tr(blbl), &f_sm, CR { left: badge.left + 10.0, top: badge.top, right: badge.right, bottom: badge.bottom }, if active { acc_a(1.0) } else { ink(0.75) });
+            hits.push((cr, StudioHit::BarPart(i)));
+        }
+        c.set_clip(None);
+        if max_sc > 1.0 {
+            let sb_h = (view_h * view_h / (view_h + max_sc)).clamp(28.0, view_h);
+            let sb_y = list_top + (view_h - sb_h) * (scroll / max_sc);
+            c.fill(CR { left: lp.right - 7.0, top: sb_y, right: lp.right - 3.5, bottom: sb_y + sb_h }, 2.0, ink(0.28));
+        }
+    } else {
+        let active_n = studio_active_widget_ids().len();
+        c.text(&crate::lang::tr("Widgets"), &f_title, CR { left: lx0, top: ly, right: lx1 - 64.0, bottom: ly + 22.0 }, ink(0.95));
+        let cnt_txt = format!("{active_n} {}", crate::lang::tr("active"));
+        let cnt_w = c.text_w(&cnt_txt, &f_sm) + 14.0;
+        let cnt_r = CR { left: lx1 - cnt_w, top: ly + 2.0, right: lx1, bottom: ly + 20.0 };
+        c.fill(cnt_r, 9.0, acc_a(0.18));
+        c.text(&cnt_txt, &f_sm, CR { left: cnt_r.left + 7.0, top: cnt_r.top, right: cnt_r.right, bottom: cnt_r.bottom }, acc_a(1.0));
+        ly += 28.0;
+
+        // Search box
+        let sr = CR { left: lx0, top: ly, right: lx1, bottom: ly + 30.0 };
+        c.fill(sr, 9.0, chip_bg);
+        let find = GAL_FIND.borrow().clone();
+        c.stroke(sr, 9.0, if !find.is_empty() { acc_a(0.85) } else { border_c }, 1.0);
+        c.text("\u{E721}", &f_glyph_sm, CR { left: sr.left + 9.0, top: sr.top, right: sr.left + 26.0, bottom: sr.bottom }, ink(0.60));
+        if find.is_empty() {
+            c.text(&crate::lang::tr("Type to search..."), &f_body, CR { left: sr.left + 28.0, top: sr.top, right: sr.right - 8.0, bottom: sr.bottom }, ink(0.50));
+        } else {
+            c.text(&find, &f_body, CR { left: sr.left + 28.0, top: sr.top, right: sr.right - 8.0, bottom: sr.bottom }, ink(0.95));
+        }
+        hits.push((sr, StudioHit::Search));
+        ly += 38.0;
+
+        // Category filter chips (2 clean wrapped rows of 4)
+        let cur_cat = GAL_CAT.get();
+        let chip_gap = 5.0;
+        let chip_w = ((lx1 - lx0) - 3.0 * chip_gap) / 4.0;
+        for (idx, (name, sec_id)) in STUDIO_CATS.iter().enumerate() {
+            let row = idx / 4;
+            let col = idx % 4;
+            let cr = CR {
+                left: lx0 + col as f32 * (chip_w + chip_gap),
+                top: ly + row as f32 * 26.0,
+                right: lx0 + col as f32 * (chip_w + chip_gap) + chip_w,
+                bottom: ly + row as f32 * 26.0 + 22.0,
+            };
+            let on = cur_cat == *sec_id;
+            let hot = is_hov(&StudioHit::Cat(*sec_id));
+            c.fill(cr, 7.0, if on { acc_a(0.95) } else if hot { chip_hov } else { chip_bg });
+            let txt = crate::lang::tr(name);
+            let tw = c.text_w(&txt, &f_sm);
+            let tx = (cr.left + (chip_w - tw).max(4.0) * 0.5).max(cr.left + 3.0);
+            c.text(&txt, &f_sm, CR { left: tx, top: cr.top, right: cr.right - 2.0, bottom: cr.bottom }, if on { Color { a: ease, ..on_acc } } else { ink(0.84) });
+            hits.push((cr, StudioHit::Cat(*sec_id)));
+        }
+        ly += 58.0;
+
+        // Scrollable widget cards
+        let list_top = ly;
+        let list_bot = lp.bottom - 10.0;
+        let view_h = (list_bot - list_top).max(40.0);
+        let cards = gallery_section(gallery_cards(), cur_cat, &find);
+        let sel_id = STUDIO.borrow().selected.clone();
+        let card_h = 62.0;
+        let gap = 8.0;
+        let total_h = cards.len() as f32 * (card_h + gap);
+        let max_sc = (total_h - view_h).max(0.0);
+        let scroll = {
+            let mut st = STUDIO.borrow_mut();
+            st.left_max = max_sc;
+            st.left_scroll = st.left_scroll.clamp(0.0, max_sc);
+            st.left_scroll
+        };
+
+        c.set_clip(Some(CR { left: lp.left + 4.0, top: list_top, right: lp.right - 4.0, bottom: list_bot }));
+        if cards.is_empty() {
+            let empty_msg = if find.is_empty() { "No widgets in this group" } else { "No widget found" };
+            c.text(&crate::lang::tr(empty_msg), &f_body, CR { left: lx0 + 8.0, top: list_top + 16.0, right: lx1 - 8.0, bottom: list_top + 40.0 }, ink(0.55));
+        }
+        for (i, card) in cards.iter().enumerate() {
+            let cy = list_top + i as f32 * (card_h + gap) - scroll;
+            if cy + card_h < list_top - 4.0 || cy > list_bot + 4.0 {
+                continue;
+            }
+            let cr = CR { left: lx0, top: cy, right: lx1 - 6.0, bottom: cy + card_h };
+            let is_sel = sel_id.as_deref().is_some_and(|s| wg_kind(s) == card.id);
+            let hot = is_hov(&StudioHit::LeftCard(i));
+            c.fill(cr, 11.0, if hot { chip_hov } else { card_bg });
+            c.stroke(cr, 11.0, if is_sel { acc_a(1.0) } else if card.on { acc_a(0.45) } else { border_c }, if is_sel { 1.8 } else { 1.0 });
+
+            // Crisp Fluent glyph tile on the left of the card
+            let icon_r = CR { left: cr.left + 10.0, top: cr.top + 11.0, right: cr.left + 48.0, bottom: cr.bottom - 11.0 };
+            c.fill(icon_r, 10.0, if card.on { acc_a(0.18) } else { chip_bg });
+            let glyph_ch = BUILTIN_WIDGETS
+                .iter()
+                .find(|d| d.id == card.id)
+                .map_or('\u{F246}', |d| char::from_u32(d.glyph as u32).unwrap_or('\u{F246}'));
+            let mut gbuf = [0u8; 4];
+            let gstr = glyph_ch.encode_utf8(&mut gbuf);
+            c.text(gstr, &f_glyph, CR { left: icon_r.left + 11.0, top: icon_r.top + 1.0, right: icon_r.right, bottom: icon_r.bottom }, if card.on { acc_a(1.0) } else { ink(0.84) });
+
+            let tx = icon_r.right + 10.0;
+            c.text(&crate::lang::tr(&card.title), &f_btn, CR { left: tx, top: cr.top + 10.0, right: cr.right - 56.0, bottom: cr.top + 30.0 }, ink(0.95));
+            c.text(&crate::lang::tr(&card.desc), &f_sm, CR { left: tx, top: cr.top + 32.0, right: cr.right - 10.0, bottom: cr.bottom - 8.0 }, ink(0.60));
+
+            let badge_r = CR { left: cr.right - 52.0, top: cr.top + 11.0, right: cr.right - 8.0, bottom: cr.top + 29.0 };
+            c.fill(badge_r, 9.0, if card.on { acc_a(0.20) } else { chip_bg });
+            let blbl = if card.on { "Added" } else { "+ Add" };
+            c.text(&crate::lang::tr(blbl), &f_sm, CR { left: badge_r.left + 7.0, top: badge_r.top, right: badge_r.right, bottom: badge_r.bottom }, if card.on { acc_a(1.0) } else { ink(0.75) });
+            hits.push((cr, StudioHit::LeftCard(i)));
+        }
+        c.set_clip(None);
+        if max_sc > 1.0 {
+            let sb_h = (view_h * view_h / (view_h + max_sc)).clamp(28.0, view_h);
+            let sb_y = list_top + (view_h - sb_h) * (scroll / max_sc);
+            c.fill(CR { left: lp.right - 7.0, top: sb_y, right: lp.right - 3.5, bottom: sb_y + sb_h }, 2.0, ink(0.28));
+        }
+    }
+
+    // ------------------------------------------------------------------ 3. RIGHT PANEL (PROPERTIES INSPECTOR)
+    let rp = studio_offset_rect(lay.right, right_dx, 0.0);
+    c.fill(rp, 16.0, panel_bg);
+    c.stroke(rp, 16.0, border_c, 1.0);
+
+    let rx0 = rp.left + pad;
+    let rx1 = rp.right - pad;
+    let mut ry = rp.top + 12.0;
+
+    if bar_mode {
+        c.text(&crate::lang::tr("Taskbar Properties"), &f_title, CR { left: rx0, top: ry, right: rx1, bottom: ry + 22.0 }, ink(0.95));
+        ry += 24.0;
+        c.text(&crate::lang::tr("Live taskbar style, position & magnification"), &f_sm, CR { left: rx0, top: ry, right: rx1, bottom: ry + 16.0 }, ink(0.60));
+        ry += 24.0;
+
+        let rows = bar_rows();
+        let list_top = ry;
+        let list_bot = rp.bottom - 50.0;
+        let view_h = (list_bot - list_top).max(60.0);
+        let row_h = 38.0;
+        let total_h = rows.len() as f32 * (row_h + 6.0);
+        let max_sc = (total_h - view_h).max(0.0);
+        let scroll = {
+            let mut st = STUDIO.borrow_mut();
+            st.right_max = max_sc;
+            st.right_scroll = st.right_scroll.clamp(0.0, max_sc);
+            st.right_scroll
+        };
+
+        c.set_clip(Some(CR { left: rp.left + 4.0, top: list_top, right: rp.right - 4.0, bottom: list_bot }));
+        for (i, (name, value)) in rows.iter().enumerate() {
+            let y = list_top + i as f32 * (row_h + 6.0) - scroll;
+            if y + row_h < list_top - 4.0 || y > list_bot + 4.0 {
+                continue;
+            }
+            let rr = CR { left: rx0, top: y, right: rx1 - 4.0, bottom: y + row_h };
+            let off = value.is_empty();
+            c.fill(rr, 9.0, card_bg);
+            c.stroke(rr, 9.0, if i == 8 { acc_a(0.45) } else { border_c }, 1.0);
+            c.text(&crate::lang::tr(name), &f_body, CR { left: rr.left + 10.0, top: rr.top, right: rr.left + 108.0, bottom: rr.bottom }, ink(if off { 0.35 } else { 0.90 }));
+
+            let b_w = 24.0;
+            let b_l = CR { left: rr.right - 122.0, top: rr.top + 6.0, right: rr.right - 122.0 + b_w, bottom: rr.bottom - 6.0 };
+            let b_r = CR { left: rr.right - b_w - 6.0, top: rr.top + 6.0, right: rr.right - 6.0, bottom: rr.bottom - 6.0 };
+            let hit_l = StudioHit::BarStep(T_BAR_STEP + (i * 2) as i32);
+            let hit_r = StudioHit::BarStep(T_BAR_STEP + (i * 2 + 1) as i32);
+            c.fill(b_l, 6.0, if !off && is_hov(&hit_l) { chip_hov } else { chip_bg });
+            c.fill(b_r, 6.0, if !off && is_hov(&hit_r) { chip_hov } else { chip_bg });
+            c.text("\u{E76B}", &f_glyph_sm, CR { left: b_l.left + 6.0, top: b_l.top, right: b_l.right, bottom: b_l.bottom }, ink(if off { 0.30 } else { 0.88 }));
+            c.text("\u{E76C}", &f_glyph_sm, CR { left: b_r.left + 6.0, top: b_r.top, right: b_r.right, bottom: b_r.bottom }, ink(if off { 0.30 } else { 0.88 }));
+            let vtxt = if off { "\u{2013}".to_string() } else { crate::lang::tr(value).into_owned() };
+            let vw = c.text_w(&vtxt, &f_sm);
+            let mid_w = (b_r.left - b_l.right).max(20.0);
+            let vx = (b_l.right + (mid_w - vw).max(2.0) * 0.5).max(b_l.right + 2.0);
+            c.text(&vtxt, &f_sm, CR { left: vx, top: rr.top, right: b_r.left - 2.0, bottom: rr.bottom }, ink(if off { 0.35 } else { 0.95 }));
+            if !off {
+                hits.push((b_l, hit_l));
+                hits.push((b_r, hit_r));
+            }
+        }
+        c.set_clip(None);
+
+        // Bottom Reset Taskbar button
+        let rst_r = CR { left: rx0, top: rp.bottom - 42.0, right: rx1, bottom: rp.bottom - 12.0 };
+        c.fill(rst_r, 9.0, if is_hov(&StudioHit::BarReset) { chip_hov } else { chip_bg });
+        let rtxt = crate::lang::tr("Reset taskbar to default");
+        let rtw = c.text_w(&rtxt, &f_btn);
+        c.text(&rtxt, &f_btn, CR { left: rst_r.left + ((rst_r.right - rst_r.left) - rtw).max(8.0) * 0.5, top: rst_r.top, right: rst_r.right - 6.0, bottom: rst_r.bottom }, ink(0.90));
+        hits.push((rst_r, StudioHit::BarReset));
+    } else {
+        // Widgets Properties Inspector
+        c.text(&crate::lang::tr("Properties"), &f_title, CR { left: rx0, top: ry, right: rx1, bottom: ry + 22.0 }, ink(0.95));
+        ry += 26.0;
+
+        let active = studio_active_widget_ids();
+        let sel_id = studio_ensure_selected();
+        let Some(id) = sel_id else {
+            c.text(&crate::lang::tr("Add a widget from the left panel to customize its appearance and layout."), &f_body, CR { left: rx0, top: ry + 12.0, right: rx1, bottom: ry + 64.0 }, ink(0.62));
+            STUDIO.borrow_mut().hits = hits;
+            return;
+        };
+
+        // Active widget switcher bar: [ < ]  Title (1/N)  [ > ]
+        let sw_r = CR { left: rx0, top: ry, right: rx1, bottom: ry + 34.0 };
+        c.fill(sw_r, 10.0, card_bg);
+        c.stroke(sw_r, 10.0, acc_a(0.65), 1.2);
+        let p_btn = CR { left: sw_r.left + 4.0, top: sw_r.top + 4.0, right: sw_r.left + 30.0, bottom: sw_r.bottom - 4.0 };
+        let n_btn = CR { left: sw_r.right - 30.0, top: sw_r.top + 4.0, right: sw_r.right - 4.0, bottom: sw_r.bottom - 4.0 };
+        if active.len() > 1 {
+            c.fill(p_btn, 7.0, if is_hov(&StudioHit::SelPrev) { chip_hov } else { chip_bg });
+            c.fill(n_btn, 7.0, if is_hov(&StudioHit::SelNext) { chip_hov } else { chip_bg });
+            c.text("\u{E76B}", &f_glyph_sm, CR { left: p_btn.left + 7.0, top: p_btn.top, right: p_btn.right, bottom: p_btn.bottom }, ink(0.90));
+            c.text("\u{E76C}", &f_glyph_sm, CR { left: n_btn.left + 7.0, top: n_btn.top, right: n_btn.right, bottom: n_btn.bottom }, ink(0.90));
+            hits.push((p_btn, StudioHit::SelPrev));
+            hits.push((n_btn, StudioHit::SelNext));
+        }
+        let sel_pos = active.iter().position(|a| a == &id).unwrap_or(0) + 1;
+        let sel_lbl = if active.len() > 1 {
+            format!("{} ({}/{})", studio_title_for_id(&id), sel_pos, active.len())
+        } else {
+            studio_title_for_id(&id)
+        };
+        let slw = c.text_w(&sel_lbl, &f_btn);
+        let mid_l = p_btn.right + 4.0;
+        let mid_r = n_btn.left - 4.0;
+        let slx = (mid_l + ((mid_r - mid_l) - slw).max(0.0) * 0.5).max(mid_l);
+        c.text(&sel_lbl, &f_btn, CR { left: slx, top: sw_r.top, right: mid_r, bottom: sw_r.bottom }, ink(0.96));
+        ry += 40.0;
+
+        // Read live placement, geometry & style
+        let (pl_x, pl_y, pl_w, pl_h, scale, card_sz, st) = {
+            let b = BOARD.borrow();
+            let pl = b.get(&id);
+            let sc = pl.map_or(1.0, |p| WidgetBoard::clamp_scale(p.scale));
+            let csz = pl.map_or(0, |p| p.size);
+            let sty = pl.map_or_else(WidgetStyle::default, |p| p.style);
+            let pill_rc = SLOT_IDS
+                .borrow()
+                .iter()
+                .position(|s| s.as_deref() == Some(id.as_str()))
+                .and_then(|slot| PILLS.borrow().get(wg_slot_to_pill(slot) as usize).copied())
+                .map(|p| (p.x, p.y, p.w, p.ht))
+                .unwrap_or_else(|| {
+                    let (bw, bh) = base_size_for_id(&id);
+                    (0, 0, (bw as f32 * sc) as i32, (bh as f32 * sc) as i32)
+                });
+            (pill_rc.0, pill_rc.1, pill_rc.2, pill_rc.3, sc, csz, sty)
+        };
+
+        // Live coordinates & pixel size bar
+        let geo_txt = format!("Pos: {pl_x}, {pl_y}  \u{00B7}  {pl_w}\u{00D7}{pl_h} px");
+        c.text(&geo_txt, &f_sm, CR { left: rx0 + 2.0, top: ry, right: rx1, bottom: ry + 16.0 }, ink(0.62));
+        ry += 22.0;
+
+        // Scrollable Inspector Sections
+        let list_top = ry;
+        let list_bot = rp.bottom - 50.0;
+        let view_h = (list_bot - list_top).max(80.0);
+        let sizes = sizes_of(wg_kind(&id));
+        let content_h = if sizes.is_empty() { 438.0 } else { 492.0 };
+        let max_sc = (content_h - view_h).max(0.0);
+        let scroll = {
+            let mut sst = STUDIO.borrow_mut();
+            sst.right_max = max_sc;
+            sst.right_scroll = sst.right_scroll.clamp(0.0, max_sc);
+            sst.right_scroll
+        };
+
+        c.set_clip(Some(CR { left: rp.left + 4.0, top: list_top, right: rp.right - 4.0, bottom: list_bot }));
+        let mut y = list_top - scroll;
+        let iw = rx1 - rx0 - 4.0;
+
+        // Helper for segmented button row
+        let draw_row = |y: &mut f32, hits: &mut Vec<(CR, StudioHit)>, title: &str, items: &[(&str, bool, StudioHit)]| {
+            c.text(&crate::lang::tr(title), &f_sec, CR { left: rx0, top: *y, right: rx1, bottom: *y + 16.0 }, ink(0.68));
+            *y += 19.0;
+            let gap = 5.0;
+            let bw = (iw - gap * (items.len().saturating_sub(1)) as f32) / items.len().max(1) as f32;
+            for (i, (lbl, on, hit)) in items.iter().enumerate() {
+                let r = CR { left: rx0 + i as f32 * (bw + gap), top: *y, right: rx0 + i as f32 * (bw + gap) + bw, bottom: *y + 28.0 };
+                let hot = is_hov(hit);
+                c.fill(r, 7.0, if *on { acc_a(0.95) } else if hot { chip_hov } else { chip_bg });
+                let txt = crate::lang::tr(lbl);
+                let tw = c.text_w(&txt, &f_sm);
+                let tx = (r.left + (bw - tw).max(2.0) * 0.5).max(r.left + 2.0);
+                c.text(&txt, &f_sm, CR { left: tx, top: r.top, right: r.right - 2.0, bottom: r.bottom }, if *on { Color { a: ease, ..on_acc } } else { ink(0.88) });
+                if r.bottom > list_top && r.top < list_bot {
+                    hits.push((r, hit.clone()));
+                }
+            }
+            *y += 38.0;
+        };
+
+        // Surface Style
+        draw_row(
+            &mut y,
+            &mut hits,
+            "Surface style",
+            &[
+                ("Glass", st.surface == WidgetSurface::Glass, StudioHit::PropSurface(0)),
+                ("Tinted", st.surface == WidgetSurface::Tinted, StudioHit::PropSurface(1)),
+                ("Solid", st.surface == WidgetSurface::Solid, StudioHit::PropSurface(2)),
+                ("Clear", st.surface == WidgetSurface::Transparent, StudioHit::PropSurface(3)),
+            ],
+        );
+
+        // Corners
+        draw_row(
+            &mut y,
+            &mut hits,
+            "Corners",
+            &[
+                ("Sharp", st.corners == WidgetCorners::Sharp, StudioHit::PropCorner(0)),
+                ("Rounded", st.corners == WidgetCorners::Rounded, StudioHit::PropCorner(1)),
+                ("Soft", st.corners == WidgetCorners::Soft, StudioHit::PropCorner(2)),
+            ],
+        );
+
+        // Card size presets (if supported by widget)
+        if !sizes.is_empty() {
+            let own = BUILTIN_WIDGETS.iter().find(|d| d.id == wg_kind(&id)).map(|d| d.size.base_dips()).unwrap_or_default();
+            let fits = |n: u8| card_sz == n || (card_sz == 0 && card_size(&id, n) == Some((own.0 as f32, own.1 as f32)));
+            let mut sz_items = Vec::new();
+            for (n, lbl) in [(1u8, "Small"), (2, "Medium"), (3, "Large")] {
+                if sizes.contains(&n) {
+                    sz_items.push((lbl, fits(n), StudioHit::PropCardSize(n)));
+                }
+            }
+            draw_row(&mut y, &mut hits, "Card layout", &sz_items);
+        }
+
+        // Scale stepper + quick presets
+        let pct = (scale * 100.0).round() as u16;
+        c.text(&crate::lang::tr("Scale"), &f_sec, CR { left: rx0, top: y, right: rx1 - 60.0, bottom: y + 16.0 }, ink(0.68));
+        let pct_txt = format!("{pct}%");
+        c.text(&pct_txt, &f_sec, CR { left: rx1 - 48.0, top: y, right: rx1 - 4.0, bottom: y + 16.0 }, acc_a(1.0));
+        y += 19.0;
+        let step_w = 34.0;
+        let minus_r = CR { left: rx0, top: y, right: rx0 + step_w, bottom: y + 28.0 };
+        let plus_r = CR { left: rx0 + iw - step_w, top: y, right: rx0 + iw, bottom: y + 28.0 };
+        c.fill(minus_r, 7.0, if is_hov(&StudioHit::PropScaleDelta(-1)) { chip_hov } else { chip_bg });
+        c.fill(plus_r, 7.0, if is_hov(&StudioHit::PropScaleDelta(1)) { chip_hov } else { chip_bg });
+        c.text("\u{E738}", &f_glyph_sm, CR { left: minus_r.left + 11.0, top: minus_r.top, right: minus_r.right, bottom: minus_r.bottom }, ink(0.92));
+        c.text("\u{E710}", &f_glyph_sm, CR { left: plus_r.left + 11.0, top: plus_r.top, right: plus_r.right, bottom: plus_r.bottom }, ink(0.92));
+        if minus_r.bottom > list_top && minus_r.top < list_bot {
+            hits.push((minus_r, StudioHit::PropScaleDelta(-1)));
+            hits.push((plus_r, StudioHit::PropScaleDelta(1)));
+        }
+        let pre_l = minus_r.right + 5.0;
+        let pre_w = ((plus_r.left - 5.0 - pre_l) - 10.0) / 3.0;
+        for (i, p) in [85u16, 100, 125].iter().enumerate() {
+            let pr = CR { left: pre_l + i as f32 * (pre_w + 5.0), top: y, right: pre_l + i as f32 * (pre_w + 5.0) + pre_w, bottom: y + 28.0 };
+            let on = pct.abs_diff(*p) <= 3;
+            let hit = StudioHit::PropScalePreset(*p);
+            c.fill(pr, 7.0, if on { acc_a(0.95) } else if is_hov(&hit) { chip_hov } else { chip_bg });
+            let plbl = format!("{p}%");
+            let tw = c.text_w(&plbl, &f_sm);
+            c.text(&plbl, &f_sm, CR { left: pr.left + (pre_w - tw).max(2.0) * 0.5, top: pr.top, right: pr.right, bottom: pr.bottom }, if on { Color { a: ease, ..on_acc } } else { ink(0.88) });
+            if pr.bottom > list_top && pr.top < list_bot {
+                hits.push((pr, hit));
+            }
+        }
+        y += 38.0;
+
+        // Opacity presets
+        let op = st.clamped_opacity();
+        draw_row(
+            &mut y,
+            &mut hits,
+            "Opacity",
+            &[
+                ("55%", op < 65, StudioHit::PropOpacity(55)),
+                ("70%", (65..80).contains(&op), StudioHit::PropOpacity(70)),
+                ("85%", (80..95).contains(&op), StudioHit::PropOpacity(85)),
+                ("100%", op >= 95, StudioHit::PropOpacity(100)),
+            ],
+        );
+
+        // Accent Color swatches
+        c.text(&crate::lang::tr("Accent color"), &f_sec, CR { left: rx0, top: y, right: rx1, bottom: y + 16.0 }, ink(0.68));
+        y += 19.0;
+        let auto_r = CR { left: rx0, top: y, right: rx0 + 44.0, bottom: y + 26.0 };
+        let auto_on = st.accent_rgb.is_none();
+        c.fill(auto_r, 7.0, if auto_on { acc_a(0.95) } else if is_hov(&StudioHit::PropAccent(-1)) { chip_hov } else { chip_bg });
+        c.text(&crate::lang::tr("Auto"), &f_sm, CR { left: auto_r.left + 9.0, top: auto_r.top, right: auto_r.right, bottom: auto_r.bottom }, if auto_on { Color { a: ease, ..on_acc } } else { ink(0.88) });
+        if auto_r.bottom > list_top && auto_r.top < list_bot {
+            hits.push((auto_r, StudioHit::PropAccent(-1)));
+        }
+        let mut sx = auto_r.right + 7.0;
+        for (i, rgb) in STUDIO_SWATCHES.iter().enumerate() {
+            let sr = CR { left: sx, top: y + 2.0, right: sx + 22.0, bottom: y + 24.0 };
+            let sc = Color {
+                r: ((*rgb >> 16) & 0xFF) as f32 / 255.0,
+                g: ((*rgb >> 8) & 0xFF) as f32 / 255.0,
+                b: (*rgb & 0xFF) as f32 / 255.0,
+                a: ease,
+            };
+            c.circle((sr.left + sr.right) * 0.5, (sr.top + sr.bottom) * 0.5, 10.0, sc);
+            if st.accent_rgb == Some(*rgb) || is_hov(&StudioHit::PropAccent(i as i32)) {
+                c.stroke(CR { left: sr.left - 1.5, top: sr.top - 1.5, right: sr.right + 1.5, bottom: sr.bottom + 1.5 }, 12.0, ink(0.95), 1.8);
+            }
+            if sr.bottom > list_top && sr.top < list_bot {
+                hits.push((sr, StudioHit::PropAccent(i as i32)));
+            }
+            sx += 26.0;
+        }
+        let pick_r = CR { left: (rx0 + iw - 26.0).max(sx), top: y, right: rx0 + iw, bottom: y + 26.0 };
+        c.fill(pick_r, 7.0, if is_hov(&StudioHit::PropAccent(99)) { chip_hov } else { chip_bg });
+        c.text("\u{E790}", &f_glyph_sm, CR { left: pick_r.left + 7.0, top: pick_r.top, right: pick_r.right, bottom: pick_r.bottom }, ink(0.88));
+        if pick_r.bottom > list_top && pick_r.top < list_bot {
+            hits.push((pick_r, StudioHit::PropAccent(99)));
+        }
+        y += 36.0;
+
+        // Border & Shadow toggles
+        draw_row(
+            &mut y,
+            &mut hits,
+            "Frame",
+            &[
+                ("Border", st.border, StudioHit::PropBorder),
+                ("Shadow", st.shadow, StudioHit::PropShadow),
+            ],
+        );
+
+        // Quick Position / Align buttons
+        draw_row(
+            &mut y,
+            &mut hits,
+            "Quick position",
+            &[
+                ("TL", false, StudioHit::PropAlign(0)),
+                ("Top", false, StudioHit::PropAlign(1)),
+                ("TR", false, StudioHit::PropAlign(2)),
+                ("BL", false, StudioHit::PropAlign(3)),
+                ("BR", false, StudioHit::PropAlign(5)),
+                ("Auto", false, StudioHit::PropAlign(6)),
+            ],
+        );
+        c.set_clip(None);
+
+        // Bottom fixed action buttons: Duplicate | Reset | Remove
+        let act_y = rp.bottom - 42.0;
+        let act_w = ((rx1 - rx0) - 10.0) / 3.0;
+        let dup_r = CR { left: rx0, top: act_y, right: rx0 + act_w, bottom: act_y + 30.0 };
+        let rst_r = CR { left: dup_r.right + 5.0, top: act_y, right: dup_r.right + 5.0 + act_w, bottom: act_y + 30.0 };
+        let rem_r = CR { left: rst_r.right + 5.0, top: act_y, right: rx1, bottom: act_y + 30.0 };
+        for (r, lbl, hit, danger) in [
+            (dup_r, "Duplicate", StudioHit::PropDuplicate, false),
+            (rst_r, "Reset", StudioHit::PropReset, false),
+            (rem_r, "Remove", StudioHit::PropRemove, true),
+        ] {
+            let hot = is_hov(&hit);
+            let bg = if danger {
+                Color { r: 0.85, g: 0.24, b: 0.28, a: if hot { 0.96 } else { 0.80 } * ease }
+            } else if hot {
+                chip_hov
+            } else {
+                chip_bg
+            };
+            let fg = if danger { Color { r: 1.0, g: 1.0, b: 1.0, a: ease } } else { ink(0.92) };
+            c.fill(r, 8.0, bg);
+            let txt = crate::lang::tr(lbl);
+            let tw = c.text_w(&txt, &f_sm);
+            c.text(&txt, &f_sm, CR { left: r.left + ((r.right - r.left) - tw).max(4.0) * 0.5, top: r.top, right: r.right - 2.0, bottom: r.bottom }, fg);
+            hits.push((r, hit));
+        }
+    }
+
+    // ------------------------------------------------------------------ 4. CENTER LIVE DESKTOP FRAME & SELECTED RING
+    if !leaving {
+        let sx = (now.0 - mon.left as f32) / k;
+        let sy = (now.1 - mon.top as f32) / k;
+        let sw = (mon.right - mon.left) as f32 * now.2 / k;
+        let sh = (mon.bottom - mon.top) as f32 * now.2 / k;
+        for (out, a) in [(8.0, 0.04), (5.0, 0.06), (2.5, 0.09)] {
+            c.stroke(CR { left: sx - out, top: sy - out, right: sx + sw + out, bottom: sy + sh + out }, 10.0 + out, ink(a), 2.0);
+        }
+        c.stroke(CR { left: sx - 1.5, top: sy - 1.5, right: sx + sw + 1.5, bottom: sy + sh + 1.5 }, 4.0, acc_a(0.55), 1.8);
+
+        // Footer hint below live desktop
+        let foot_txt = if bar_mode {
+            "Live Desktop Preview  \u{00B7}  Drag taskbar parts directly  \u{00B7}  Esc to exit"
+        } else {
+            "Live Desktop Preview  \u{00B7}  Click widget to inspect  \u{00B7}  Drag to move  \u{00B7}  Corner to resize  \u{00B7}  Esc to exit"
+        };
+        let ft = crate::lang::tr(foot_txt);
+        let ftw = c.text_w(&ft, &f_sm);
+        let fx = lay.footer.left + ((lay.footer.right - lay.footer.left) - ftw).max(0.0) * 0.5;
+        c.text(&ft, &f_sm, CR { left: fx, top: lay.footer.top, right: lay.footer.right, bottom: lay.footer.bottom }, ink(0.62));
+    }
+
+    STUDIO.borrow_mut().hits = hits;
+}
+
+fn studio_hit_at(x_px: i32, y_px: i32) -> Option<StudioHit> {
+    let k = sf(1.0).max(0.5);
+    let (x, y) = (x_px as f32 / k, y_px as f32 / k);
+    let st = STUDIO.borrow();
+    st.hits.iter().rev().find(|(r, _)| studio_in_rect(*r, x, y)).map(|(_, h)| h.clone())
+}
+
+fn studio_point_in_panels(x_px: i32, y_px: i32) -> bool {
+    let Some(mon) = STAGE.borrow().as_ref().map(|s| s.mon) else { return false };
+    let k = sf(1.0).max(0.5);
+    let lay = studio_compute_layout((mon.right - mon.left) as f32 / k, (mon.bottom - mon.top) as f32 / k);
+    let (x, y) = (x_px as f32 / k, y_px as f32 / k);
+    studio_in_rect(lay.top, x, y) || studio_in_rect(lay.left, x, y) || studio_in_rect(lay.right, x, y)
+}
+
+fn studio_scroll_at(x_px: i32, y_px: i32, delta_dip: f32) -> bool {
+    let Some(mon) = STAGE.borrow().as_ref().map(|s| s.mon) else { return false };
+    let k = sf(1.0).max(0.5);
+    let lay = studio_compute_layout((mon.right - mon.left) as f32 / k, (mon.bottom - mon.top) as f32 / k);
+    let (x, y) = (x_px as f32 / k, y_px as f32 / k);
+    let mut st = STUDIO.borrow_mut();
+    if studio_in_rect(lay.left, x, y) {
+        let next = (st.left_scroll + delta_dip).clamp(0.0, st.left_max);
+        if (next - st.left_scroll).abs() > 0.1 {
+            st.left_scroll = next;
+            drop(st);
+            studio_repaint();
+        }
+        return true;
+    }
+    if studio_in_rect(lay.right, x, y) {
+        let next = (st.right_scroll + delta_dip).clamp(0.0, st.right_max);
+        if (next - st.right_scroll).abs() > 0.1 {
+            st.right_scroll = next;
+            drop(st);
+            studio_repaint();
+        }
+        return true;
+    }
+    false
+}
+
+/// Apply a property mutation to the currently selected desktop widget cleanly with Undo support.
+fn studio_mutate_selected(f: impl FnOnce(&str, &mut aether_widget_sdk::WidgetPlacement) -> bool) {
+    let Some(id) = studio_ensure_selected() else { return };
+    wg_remember();
+    let changed = {
+        let mut b = BOARD.borrow_mut();
+        let pl = b.ensure(&id, true);
+        f(&id, pl)
+    };
+    if changed {
+        widgets_save();
+        relayout();
+        invalidate_widget_by_id(&id);
+        stage_changed();
+        studio_repaint();
+    }
+}
+
+fn studio_align_selected(pos: u8) {
+    let Some(id) = studio_ensure_selected() else { return };
+    let Some(slot) = SLOT_IDS.borrow().iter().position(|s| s.as_deref() == Some(id.as_str())) else { return };
+    let pi = wg_slot_to_pill(slot);
+    let Some(p) = PILLS.borrow().get(pi as usize).copied() else { return };
+    let work = monitor_work_area_for(p.x, p.y, p.w, p.ht);
+    let m = s(20.0);
+    wg_remember();
+    {
+        let mut b = BOARD.borrow_mut();
+        let pl = b.ensure(&id, true);
+        match pos {
+            0 => { pl.x = work.left + m; pl.y = work.top + m; }
+            1 => { pl.x = work.left + (work.right - work.left - p.w) / 2; pl.y = work.top + m; }
+            2 => { pl.x = work.right - p.w - m; pl.y = work.top + m; }
+            3 => { pl.x = work.left + m; pl.y = work.bottom - p.ht - m; }
+            4 => { pl.x = work.left + (work.right - work.left - p.w) / 2; pl.y = work.bottom - p.ht - m; }
+            5 => { pl.x = work.right - p.w - m; pl.y = work.bottom - p.ht - m; }
+            _ => { pl.x = NO_POS; pl.y = NO_POS; }
+        }
+    }
+    widgets_save();
+    relayout();
+    invalidate_widget_by_id(&id);
+    stage_changed();
+    studio_repaint();
+}
+
+fn studio_layouts_menu(h: HWND) {
+    let Ok(m) = (unsafe { CreatePopupMenu() }) else { return };
+    sync_popup_menu_theme(!LIGHT.get());
+    let snap = BOARD.borrow().config.snap_to_grid;
+    let mut pt = POINT::default();
+    let _ = unsafe { GetCursorPos(&mut pt) };
+    let cmd = unsafe {
+        if GAL_CAT.get() == SEC_BAR {
+            let _ = crate::lang::AppendMenuW(m, MF_STRING, 9001, w!("Put the taskbar back as it was at first"));
+            let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        }
+        for (name, cmd) in [("Minimal", CMD_DESK_PRESET_MIN), ("Productivity", CMD_DESK_PRESET_PROD), ("Power user", CMD_DESK_PRESET_POWER)] {
+            let w = to_wide_z(name);
+            let _ = crate::lang::AppendMenuW(m, MF_STRING, cmd as usize, pcw(&w));
+        }
+        let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(m, MF_STRING, CMD_DESK_AUTOARRANGE as usize, w!("Auto-arrange"));
+        let _ = crate::lang::AppendMenuW(m, if snap { MF_STRING | MF_CHECKED } else { MF_STRING }, CMD_DESK_SNAP as usize, w!("Snap to grid"));
+        let c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_TOPALIGN | TPM_RIGHTALIGN, pt.x, pt.y + 8, None, h, None).0;
+        let _ = DestroyMenu(m);
+        c
+    };
+    if cmd == 9001 {
+        bar_reset();
+        studio_repaint();
+        return;
+    }
+    if cmd != 0 {
+        wg_remember();
+        let _ = wg_handle_desktop_cmd(cmd);
+        *GAL_NOTE.borrow_mut() = if cmd == CMD_DESK_SNAP { String::new() } else { "Layout changed. Undo brings yours back".into() };
+        let _ = studio_ensure_selected();
+        stage_changed();
+        studio_repaint();
+    }
+}
+
+fn studio_click(h: HWND, hit: StudioHit) {
+    match hit {
+        StudioHit::ModeWidgets => {
+            if GAL_CAT.get() == SEC_BAR {
+                GAL_CAT.set(0);
+                STUDIO.borrow_mut().left_scroll = 0.0;
+                STUDIO.borrow_mut().right_scroll = 0.0;
+                let _ = studio_ensure_selected();
+                stage_retitle();
+            }
+        }
+        StudioHit::ModeTaskbar => {
+            if GAL_CAT.get() != SEC_BAR {
+                GAL_CAT.set(SEC_BAR);
+                STUDIO.borrow_mut().left_scroll = 0.0;
+                STUDIO.borrow_mut().right_scroll = 0.0;
+                stage_retitle();
+            }
+        }
+        StudioHit::Undo => {
+            wg_undo(false);
+            let _ = studio_ensure_selected();
+            stage_changed();
+            studio_repaint();
+        }
+        StudioHit::Redo => {
+            wg_undo(true);
+            let _ = studio_ensure_selected();
+            stage_changed();
+            studio_repaint();
+        }
+        StudioHit::Layouts => studio_layouts_menu(h),
+        StudioHit::Cancel => {
+            if let Some(b) = HISTORY.borrow().cancel() {
+                wg_use_board(b);
+            }
+            wg_set_edit_mode(false);
+        }
+        StudioHit::Done => wg_set_edit_mode(false),
+        StudioHit::Search => {
+            let _ = unsafe { SetForegroundWindow(h) };
+        }
+        StudioHit::Cat(sec) => {
+            GAL_CAT.set(sec);
+            STUDIO.borrow_mut().left_scroll = 0.0;
+            studio_repaint();
+        }
+        StudioHit::LeftCard(idx) => {
+            let card = gallery_section(gallery_cards(), GAL_CAT.get(), &GAL_FIND.borrow()).into_iter().nth(idx);
+            if let Some(c) = card {
+                wg_remember();
+                match wg_add(&c.id, None) {
+                    Err(e) => *GAL_NOTE.borrow_mut() = e.to_string(),
+                    Ok(id) => {
+                        studio_select_widget(&id);
+                        *GAL_NOTE.borrow_mut() = if wg_overlaps(&id) {
+                            format!("{} added on top: drag to place", c.title)
+                        } else {
+                            format!("{} added", c.title)
+                        };
+                    }
+                }
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarPart(idx) => {
+            if let Some(&p) = bar_cards().get(idx) {
+                bar_card_click(p);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::SelPrev | StudioHit::SelNext => {
+            let active = studio_active_widget_ids();
+            if active.len() > 1 {
+                let cur = STUDIO.borrow().selected.clone();
+                let idx = cur.as_ref().and_then(|c| active.iter().position(|a| a == c)).unwrap_or(0) as isize;
+                let next = if matches!(hit, StudioHit::SelNext) {
+                    (idx + 1).rem_euclid(active.len() as isize) as usize
+                } else {
+                    (idx - 1).rem_euclid(active.len() as isize) as usize
+                };
+                studio_select_widget(&active[next]);
+            }
+        }
+        StudioHit::PropSurface(v) => studio_mutate_selected(|_, pl| {
+            pl.style.surface = match v {
+                1 => WidgetSurface::Tinted,
+                2 => WidgetSurface::Solid,
+                3 => WidgetSurface::Transparent,
+                _ => WidgetSurface::Glass,
+            };
+            true
+        }),
+        StudioHit::PropCorner(v) => studio_mutate_selected(|_, pl| {
+            pl.style.corners = match v {
+                0 => WidgetCorners::Sharp,
+                2 => WidgetCorners::Soft,
+                _ => WidgetCorners::Rounded,
+            };
+            true
+        }),
+        StudioHit::PropCardSize(sz) => {
+            if let Some(id) = studio_ensure_selected() {
+                wg_remember();
+                wg_set_size(&id, sz);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::PropScaleDelta(d) => studio_mutate_selected(|_, pl| {
+            pl.scale = WidgetBoard::clamp_scale(pl.scale + d as f32 * 0.10);
+            true
+        }),
+        StudioHit::PropScalePreset(pct) => studio_mutate_selected(|_, pl| {
+            pl.scale = WidgetBoard::clamp_scale(pct as f32 / 100.0);
+            true
+        }),
+        StudioHit::PropOpacity(op) => studio_mutate_selected(|_, pl| {
+            pl.style.opacity = op;
+            true
+        }),
+        StudioHit::PropAccent(-1) => studio_mutate_selected(|_, pl| {
+            pl.style.accent_rgb = None;
+            true
+        }),
+        StudioHit::PropAccent(99) => {
+            let cur = studio_ensure_selected()
+                .and_then(|id| BOARD.borrow().get(&id).and_then(|p| p.style.accent_rgb))
+                .unwrap_or(0x3B82F6);
+            if let Some(hex) = crate::aether_settings::model::pick_color(h, &format!("{cur:06X}")) {
+                if let Ok(rgb) = u32::from_str_radix(hex.trim(), 16) {
+                    studio_mutate_selected(|_, pl| {
+                        pl.style.accent_rgb = Some(rgb & 0x00FF_FFFF);
+                        true
+                    });
+                }
+            }
+        }
+        StudioHit::PropAccent(i) => {
+            if let Some(&rgb) = STUDIO_SWATCHES.get(i as usize) {
+                studio_mutate_selected(|_, pl| {
+                    pl.style.accent_rgb = Some(rgb);
+                    true
+                });
+            }
+        }
+        StudioHit::PropBorder => studio_mutate_selected(|_, pl| {
+            pl.style.border = !pl.style.border;
+            true
+        }),
+        StudioHit::PropShadow => studio_mutate_selected(|_, pl| {
+            pl.style.shadow = !pl.style.shadow;
+            true
+        }),
+        StudioHit::PropAlign(pos) => studio_align_selected(pos),
+        StudioHit::PropDuplicate => {
+            if let Some(id) = studio_ensure_selected() {
+                wg_copy(&id);
+                let _ = studio_ensure_selected();
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::PropReset => studio_mutate_selected(|_, pl| {
+            pl.scale = 1.0;
+            pl.size = 0;
+            pl.style = WidgetStyle::default();
+            pl.x = NO_POS;
+            pl.y = NO_POS;
+            true
+        }),
+        StudioHit::PropRemove => {
+            if let Some(id) = studio_ensure_selected() {
+                wg_remove(&id);
+                let _ = studio_ensure_selected();
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarStep(step_id) => {
+            bar_step(step_id);
+            stage_changed();
+            studio_repaint();
+        }
+        StudioHit::BarReset => {
+            bar_reset();
+            stage_changed();
+            studio_repaint();
+        }
+    }
+}
+
+/// Begin dragging a widget card from the Left Panel directly onto the live Center Desktop!
+fn studio_drag_begin(card_idx: usize) {
+    if GAL_CAT.get() == SEC_BAR {
+        if let Some(&p) = bar_cards().get(card_idx) {
+            bar_drag_begin(p, None);
+        }
+        return;
+    }
+    let Some(c) = gallery_section(gallery_cards(), GAL_CAT.get(), &GAL_FIND.borrow()).into_iter().nth(card_idx) else { return };
+    let at = edit_cursor();
+    wg_remember();
+    let id = match wg_add(&c.id, Some(at)) {
+        Ok(id) => id,
+        Err(e) => {
+            *GAL_NOTE.borrow_mut() = e.into();
+            studio_repaint();
+            return;
+        }
+    };
+    studio_select_widget(&id);
+    let Some(slot) = SLOT_IDS.borrow().iter().position(|s| s.as_deref() == Some(id.as_str())) else { return };
+    let pi = wg_slot_to_pill(slot);
+    let Some(p) = PILLS.borrow().get(pi as usize).copied() else { return };
+    WG_PILL.set(pi);
+    WG_MODE.set(2);
+    WG_DOWN.set(at);
+    WG_START_RC.set(RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.ht });
+    WG_START_SCALE.set(wg_scale(pi));
+    SH_DRAG.set(pi);
+    stage_changed();
+    studio_repaint();
+}

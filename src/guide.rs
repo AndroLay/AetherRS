@@ -2,12 +2,8 @@
 //! is the only place with these texts: F1 shows them in the app, Settings > Guide lists them, and `docs/GUIDE.md` is
 //! written from them with `aether guide`. Nothing is loaded before somebody asks.
 
-use windows::core::{w, HSTRING, PCWSTR};
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::UI::Controls::{
-    TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDCBF_CLOSE_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW,
-    TDF_SIZE_TO_CONTENT, TDF_USE_COMMAND_LINKS_NO_ICON,
-};
 
 use crate::lang::tr;
 use crate::wide::{pcw, to_wide_z};
@@ -254,49 +250,450 @@ fn text(g: &Guide) -> String {
     o + &format!("\n{}\n{}", tr("If something goes wrong"), tr(g.trouble))
 }
 
-/// Shows the guide of an app above its window. The app goes on meanwhile.
+/// One step in the interactive multi-slide spotlight guided tour.
+#[derive(Clone)]
+struct TourSlide {
+    badge: String,
+    title: String,
+    body: String,
+    keys: Vec<(String, String)>,
+    /// Normalized highlight region `(l, t, r, b)` inside the owner window (`0.0..1.0`).
+    spot: (f32, f32, f32, f32),
+}
+
+fn build_slides(g: &Guide, custom_title: Option<&str>, custom_about: Option<&str>) -> Vec<TourSlide> {
+    let mut slides = Vec::new();
+    let app_name = custom_title.map(|s| tr(s).into_owned()).unwrap_or_else(|| tr(g.name).into_owned());
+    let intro = custom_about.map(|s| tr(s).into_owned()).unwrap_or_else(|| tr(g.what).into_owned());
+    // Slide 1: Overview highlighting the top navigation / header area.
+    slides.push(TourSlide {
+        badge: format!("{} · {}", app_name, tr("Overview")),
+        title: format!("{} {}", tr("Welcome to"), app_name),
+        body: intro,
+        keys: Vec::new(),
+        spot: (0.02, 0.02, 0.98, 0.14),
+    });
+    // Step slides: highlight distinct interactive zones (Sidebar/Search -> Main Controls -> Actions).
+    let zones: [(f32, f32, f32, f32); 4] = [
+        (0.02, 0.14, 0.28, 0.94),
+        (0.28, 0.14, 0.97, 0.56),
+        (0.28, 0.52, 0.97, 0.94),
+        (0.04, 0.16, 0.96, 0.92),
+    ];
+    for (idx, step) in g.how.iter().enumerate() {
+        slides.push(TourSlide {
+            badge: format!("{} {}", tr("Tip"), idx + 1),
+            title: format!("{} — {}", app_name, tr("How it works")),
+            body: tr(step).into_owned(),
+            keys: Vec::new(),
+            spot: zones[idx % zones.len()],
+        });
+    }
+    // Shortcuts & troubleshooting slide highlighting bottom/workspace area.
+    let mut keys: Vec<(String, String)> = g.keys.iter().map(|(k, w)| ((*k).to_string(), tr(w).into_owned())).collect();
+    if keys.len() > 6 {
+        keys.truncate(6);
+    }
+    slides.push(TourSlide {
+        badge: tr("Shortcuts & help").into_owned(),
+        title: tr("If something goes wrong").into_owned(),
+        body: tr(g.trouble).into_owned(),
+        keys,
+        spot: (0.08, 0.20, 0.92, 0.86),
+    });
+    slides
+}
+
+struct TourState {
+    owner: HWND,
+    slides: Vec<TourSlide>,
+    idx: usize,
+    more: bool,
+    hover: i32, // -1 none, 1 prev, 2 next, 3 close, 4 more, 100.. dot
+    hits: Vec<(aether_core::canvas::Rect, i32)>,
+}
+
+thread_local! {
+    static TOUR: std::cell::RefCell<Option<TourState>> = const { std::cell::RefCell::new(None) };
+    static TOUR_HWND: std::cell::Cell<HWND> = const { std::cell::Cell::new(HWND(std::ptr::null_mut())) };
+}
+
+/// Shows the interactive theme-aware multi-slide spotlight guide over `owner`.
 pub fn show(owner: HWND, id: &str) {
     if let Some(g) = find(id) {
-        window(owner, &tr(g.name), &text(g), id != "settings");
+        let slides = build_slides(g, None, None);
+        open_tour(owner, slides, id != "settings");
     }
 }
 
-/// A page of Settings: what it is for, and what is the same on every page.
+/// Interactive guide for a specific Settings page with spotlight highlights.
 pub fn show_page(owner: HWND, title: &str, about: &str) {
     let Some(g) = find("settings") else { return };
-    window(owner, &tr(title), &format!("{}.\n\n{}", tr(about).trim_end_matches('.'), text(g)), false);
+    let slides = build_slides(g, Some(title), Some(about));
+    open_tour(owner, slides, false);
 }
 
-fn window(owner: HWND, title: &str, text: &str, more: bool) {
-    let (title, text) = (HSTRING::from(title), HSTRING::from(text));
-    let link = HSTRING::from(format!("{}\n{}", tr("Open the whole guide"), tr("In Settings, with a search for everything")));
-    let buttons = [TASKDIALOG_BUTTON { nButtonID: 100, pszButtonText: PCWSTR(link.as_ptr()) }];
-    let cfg = TASKDIALOGCONFIG {
-        cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
-        hwndParent: owner,
-        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_USE_COMMAND_LINKS_NO_ICON | TDF_POSITION_RELATIVE_TO_WINDOW | TDF_SIZE_TO_CONTENT,
-        dwCommonButtons: TDCBF_CLOSE_BUTTON,
-        pszWindowTitle: w!("AetherRS"),
-        pszMainInstruction: PCWSTR(title.as_ptr()),
-        pszContent: PCWSTR(text.as_ptr()),
-        cButtons: u32::from(more),
-        pButtons: buttons.as_ptr(),
-        ..Default::default()
+fn open_tour(owner: HWND, slides: Vec<TourSlide>, more: bool) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GetWindowRect, LoadCursorW, RegisterClassExW, SetForegroundWindow, SetLayeredWindowAttributes,
+        SetWindowPos, IDC_ARROW, LWA_ALPHA, SWP_SHOWWINDOW, WINDOW_EX_STYLE, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_POPUP,
     };
-    let mut pressed = 0;
-    // SAFETY: dynamically resolve TaskDialogIndirect (ComCtl32 v6) so unmanifested test runners also load cleanly.
-    type TaskDialogIndirectFn = unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut windows::core::BOOL) -> windows::core::HRESULT;
-    let ok = unsafe {
-        let hmod = windows::Win32::System::LibraryLoader::LoadLibraryW(w!("comctl32.dll")).ok();
-        let f: Option<TaskDialogIndirectFn> = hmod
-            .and_then(|m| windows::Win32::System::LibraryLoader::GetProcAddress(m, windows::core::s!("TaskDialogIndirect")))
-            .map(|p| std::mem::transmute(p));
-        f.map(|func| func(&cfg, &mut pressed, std::ptr::null_mut(), std::ptr::null_mut()).is_ok()).unwrap_or(false)
-    };
-    if ok && pressed == 100 {
-        let exe = crate::aether_settings::model::install_dir().join("aethersettings.exe");
-        let _ = std::process::Command::new(exe).arg("--page=guide").spawn();
+    let old = TOUR_HWND.with(|c| c.replace(HWND(std::ptr::null_mut())));
+    if !old.0.is_null() {
+        let _ = unsafe { DestroyWindow(old) };
     }
+    if slides.is_empty() {
+        return;
+    }
+    let mut rc = RECT { left: 140, top: 100, right: 1020, bottom: 700 };
+    if !owner.0.is_null() {
+        let _ = unsafe { GetWindowRect(owner, &mut rc) };
+    }
+    let w = (rc.right - rc.left).max(460);
+    let h = (rc.bottom - rc.top).max(340);
+
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    let cls = w!("AetherRSInteractiveGuide");
+    ONCE.call_once(|| unsafe {
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(tour_proc),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            lpszClassName: cls,
+            ..Default::default()
+        };
+        let _ = RegisterClassExW(&wc);
+    });
+
+    TOUR.with(|t| {
+        *t.borrow_mut() = Some(TourState { owner, slides, idx: 0, more, hover: -1, hits: Vec::new() });
+    });
+
+    let ex = WINDOW_EX_STYLE(WS_EX_LAYERED.0 | WS_EX_TOOLWINDOW.0);
+    let Ok(hwnd) = (unsafe {
+        CreateWindowExW(ex, cls, w!("AetherRS Guide"), WS_POPUP, rc.left, rc.top, w, h, if owner.0.is_null() { None } else { Some(owner) }, None, None, None)
+    }) else {
+        return;
+    };
+    TOUR_HWND.with(|c| c.set(hwnd));
+    unsafe {
+        let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 244, LWA_ALPHA);
+        let _ = SetWindowPos(hwnd, None, rc.left, rc.top, w, h, SWP_SHOWWINDOW);
+        let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+fn tour_is_dark() -> bool {
+    let st = crate::ini::IniStore::new();
+    match st.get("shell", "theme").as_deref() {
+        Some("light") => false,
+        Some("dark") => true,
+        _ => crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme").unwrap_or(0) == 0,
+    }
+}
+
+fn tour_paint(h: HWND) {
+    use aether_core::canvas::{accent, Canvas, Color, Font, Rect as CR};
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let mut ps = PAINTSTRUCT::default();
+    let hdc = unsafe { BeginPaint(h, &mut ps) };
+    let mut rc = RECT::default();
+    let _ = unsafe { GetClientRect(h, &mut rc) };
+    let dpi = unsafe { GetDpiForWindow(h) }.max(96) as f32;
+    let k = (dpi / 96.0).max(0.75);
+    let (w, ht) = (rc.right as f32 / k, rc.bottom as f32 / k);
+
+    let snap = TOUR.with(|t| {
+        let b = t.borrow();
+        let st = b.as_ref()?;
+        Some((st.slides.get(st.idx)?.clone(), st.idx, st.slides.len(), st.more, st.hover))
+    });
+
+    if let Some((slide, idx, total, more, hover)) = snap {
+        let dark = tour_is_dark();
+        let acc = accent(dark);
+        let on_acc = if 0.299 * acc.r + 0.587 * acc.g + 0.114 * acc.b > 0.62 {
+            Color { r: 0.06, g: 0.07, b: 0.10, a: 1.0 }
+        } else {
+            Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+        };
+        let mut hits: Vec<(CR, i32)> = Vec::new();
+        let _ = Canvas::with_cached(rc.right, rc.bottom, k, |c| {
+            // Subtle themed backdrop veil with clear spotlight highlight region.
+            let scrim = if dark {
+                Color { r: 0.06, g: 0.07, b: 0.10, a: 1.0 }
+            } else {
+                Color { r: 0.90, g: 0.92, b: 0.96, a: 1.0 }
+            };
+            c.clear(scrim);
+
+            // Highlighted spotlight zone (shows users WHERE on the app this slide refers to).
+            let sp = CR {
+                left: (w * slide.spot.0).clamp(12.0, w - 80.0),
+                top: (ht * slide.spot.1).clamp(12.0, ht - 80.0),
+                right: (w * slide.spot.2).clamp(92.0, w - 12.0),
+                bottom: (ht * slide.spot.3).clamp(92.0, ht - 12.0),
+            };
+            let spot_fill = if dark {
+                Color { r: 0.14, g: 0.16, b: 0.22, a: 0.85 }
+            } else {
+                Color { r: 1.0, g: 1.0, b: 1.0, a: 0.92 }
+            };
+            c.fill(sp, 14.0, spot_fill);
+            c.stroke(CR { left: sp.left - 3.0, top: sp.top - 3.0, right: sp.right + 3.0, bottom: sp.bottom + 3.0 }, 17.0, Color { a: 0.28, ..acc }, 4.0);
+            c.stroke(sp, 14.0, acc, 2.2);
+
+            // Smart non-overlapping card placement: prefer the side with the most free space outside spotlight.
+            let cw = 400.0f32.min((w - 36.0).max(280.0));
+            let ch = (232.0f32 + if slide.keys.is_empty() { 0.0f32 } else { 54.0f32 }).min(ht - 32.0);
+            let cx = if w - sp.right >= cw + 20.0 {
+                sp.right + 16.0
+            } else if sp.left >= cw + 20.0 {
+                sp.left - cw - 16.0
+            } else {
+                ((w - cw) * 0.5).max(16.0)
+            };
+            let cy = if ht - sp.bottom >= ch + 20.0 {
+                sp.bottom + 14.0
+            } else if sp.top >= ch + 20.0 {
+                sp.top - ch - 14.0
+            } else {
+                ((ht - ch) * 0.5).max(16.0)
+            };
+            let card = CR { left: cx, top: cy, right: cx + cw, bottom: cy + ch };
+
+            let card_bg = if dark {
+                Color { r: 0.115, g: 0.125, b: 0.155, a: 1.0 }
+            } else {
+                Color { r: 0.995, g: 0.997, b: 1.0, a: 1.0 }
+            };
+            let ink = |a: f32| if dark { Color { r: 1.0, g: 1.0, b: 1.0, a } } else { Color { r: 0.08, g: 0.10, b: 0.15, a } };
+            let chip = if dark { Color { r: 0.19, g: 0.21, b: 0.26, a: 1.0 } } else { Color { r: 0.92, g: 0.93, b: 0.96, a: 1.0 } };
+            let chip_h = if dark { Color { r: 0.26, g: 0.29, b: 0.35, a: 1.0 } } else { Color { r: 0.85, g: 0.87, b: 0.92, a: 1.0 } };
+
+            c.fill(card, 16.0, card_bg);
+            c.stroke(card, 16.0, Color { a: 0.65, ..acc }, 1.4);
+
+            let f_badge = Font::new("Segoe UI Variable Text", 11.0, 600, true, k);
+            let f_title = Font::new("Segoe UI Variable Display", 17.0, 600, true, k);
+            let f_body = Font::new("Segoe UI Variable Text", 12.5, 400, false, k);
+            let f_btn = Font::new("Segoe UI Variable Text", 12.0, 600, true, k);
+            let f_sm = Font::new("Segoe UI Variable Text", 11.0, 600, true, k);
+
+            // Header badge + step counter + Close X
+            let b_w = c.text_w(&slide.badge, &f_badge) + 18.0;
+            let br = CR { left: card.left + 18.0, top: card.top + 16.0, right: (card.left + 18.0 + b_w).min(card.right - 90.0), bottom: card.top + 38.0 };
+            c.fill(br, 10.0, Color { a: 0.18, ..acc });
+            c.text(&slide.badge, &f_badge, CR { left: br.left + 9.0, top: br.top, right: br.right - 4.0, bottom: br.bottom }, acc);
+
+            let step_s = format!("{}/{}", idx + 1, total);
+            c.text(&step_s, &f_sm, CR { left: card.right - 76.0, top: card.top + 16.0, right: card.right - 44.0, bottom: card.top + 38.0 }, ink(0.55));
+
+            let x_r = CR { left: card.right - 40.0, top: card.top + 14.0, right: card.right - 14.0, bottom: card.top + 40.0 };
+            c.fill(x_r, 8.0, if hover == 3 { chip_h } else { chip });
+            c.text("\u{00D7}", &f_title, CR { left: x_r.left + 8.0, top: x_r.top - 1.0, right: x_r.right, bottom: x_r.bottom }, ink(0.85));
+            hits.push((x_r, 3));
+
+            // Title & wrapped body text
+            c.text(&slide.title, &f_title, CR { left: card.left + 18.0, top: card.top + 48.0, right: card.right - 18.0, bottom: card.top + 74.0 }, ink(0.96));
+            let mut body_y = card.top + 80.0;
+            let max_chars = ((cw - 36.0) / 6.8).max(28.0) as usize;
+            let mut line = String::new();
+            let mut lines = Vec::new();
+            for word in slide.body.split_whitespace() {
+                if !line.is_empty() && line.len() + 1 + word.len() > max_chars {
+                    lines.push(std::mem::take(&mut line));
+                }
+                if !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(word);
+            }
+            if !line.is_empty() {
+                lines.push(line);
+            }
+            for ln in lines.iter().take(4) {
+                c.text(ln, &f_body, CR { left: card.left + 18.0, top: body_y, right: card.right - 18.0, bottom: body_y + 20.0 }, ink(0.80));
+                body_y += 20.0;
+            }
+
+            // Keyboard shortcut badges (on the shortcuts slide)
+            if !slide.keys.is_empty() {
+                let mut kx = card.left + 18.0;
+                let ky = body_y + 8.0;
+                for (key, desc) in slide.keys.iter().take(3) {
+                    let lbl = format!("{key} · {desc}");
+                    let kw = (c.text_w(&lbl, &f_sm) + 16.0).min(cw - 36.0);
+                    if kx + kw > card.right - 16.0 {
+                        break;
+                    }
+                    let kr = CR { left: kx, top: ky, right: kx + kw, bottom: ky + 24.0 };
+                    c.fill(kr, 7.0, chip);
+                    c.text(&lbl, &f_sm, CR { left: kr.left + 8.0, top: kr.top, right: kr.right - 4.0, bottom: kr.bottom }, ink(0.88));
+                    kx = kr.right + 6.0;
+                }
+            }
+
+            // Bottom slide pagination dots + Back / Next buttons
+            let foot_y = card.bottom - 48.0;
+            let mut dx = card.left + 18.0;
+            for i in 0..total {
+                let active = i == idx;
+                let dw = if active { 20.0 } else { 8.0 };
+                let dr = CR { left: dx, top: foot_y + 12.0, right: dx + dw, bottom: foot_y + 20.0 };
+                c.fill(dr, 4.0, if active { acc } else { ink(0.28) });
+                hits.push((CR { left: dr.left - 3.0, top: dr.top - 6.0, right: dr.right + 3.0, bottom: dr.bottom + 6.0 }, 100 + i as i32));
+                dx += dw + 6.0;
+            }
+
+            let next_lbl = if idx + 1 < total { tr("Next \u{2192}") } else { tr("Got it") };
+            let nw = c.text_w(&next_lbl, &f_btn) + 28.0;
+            let next_r = CR { left: card.right - 18.0 - nw, top: foot_y + 2.0, right: card.right - 18.0, bottom: foot_y + 34.0 };
+            c.fill(next_r, 8.0, Color { a: if hover == 2 { 0.88 } else { 1.0 }, ..acc });
+            c.text(&next_lbl, &f_btn, CR { left: next_r.left + 14.0, top: next_r.top, right: next_r.right, bottom: next_r.bottom }, on_acc);
+            hits.push((next_r, 2));
+
+            if idx > 0 {
+                let prev_lbl = tr("\u{2190} Back");
+                let pw = c.text_w(&prev_lbl, &f_btn) + 24.0;
+                let prev_r = CR { left: next_r.left - 8.0 - pw, top: foot_y + 2.0, right: next_r.left - 8.0, bottom: foot_y + 34.0 };
+                c.fill(prev_r, 8.0, if hover == 1 { chip_h } else { chip });
+                c.text(&prev_lbl, &f_btn, CR { left: prev_r.left + 12.0, top: prev_r.top, right: prev_r.right, bottom: prev_r.bottom }, ink(0.90));
+                hits.push((prev_r, 1));
+            } else if more {
+                let more_lbl = tr("Full guide");
+                let mw = c.text_w(&more_lbl, &f_sm) + 20.0;
+                let more_r = CR { left: next_r.left - 8.0 - mw, top: foot_y + 2.0, right: next_r.left - 8.0, bottom: foot_y + 34.0 };
+                c.fill(more_r, 8.0, if hover == 4 { chip_h } else { chip });
+                c.text(&more_lbl, &f_sm, CR { left: more_r.left + 10.0, top: more_r.top, right: more_r.right, bottom: more_r.bottom }, ink(0.84));
+                hits.push((more_r, 4));
+            }
+            c.blit(hdc);
+        });
+        TOUR.with(|t| {
+            if let Some(st) = t.borrow_mut().as_mut() {
+                st.hits = hits;
+            }
+        });
+    }
+    let _ = unsafe { EndPaint(h, &ps) };
+}
+
+unsafe extern "system" fn tour_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    use windows::Win32::Graphics::Gdi::InvalidateRect;
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DefWindowProcW, DestroyWindow, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_PAINT,
+    };
+    let hit_at = |x_px: i32, y_px: i32| -> i32 {
+        let k = (GetDpiForWindow(h).max(96) as f32 / 96.0).max(0.75);
+        let (x, y) = (x_px as f32 / k, y_px as f32 / k);
+        TOUR.with(|t| {
+            t.borrow()
+                .as_ref()
+                .and_then(|st| st.hits.iter().rev().find(|(r, _)| x >= r.left && x < r.right && y >= r.top && y < r.bottom).map(|(_, id)| *id))
+                .unwrap_or(-1)
+        })
+    };
+    let step = |delta: isize| {
+        let close = TOUR.with(|t| {
+            let mut b = t.borrow_mut();
+            let Some(st) = b.as_mut() else { return true };
+            if delta > 0 && st.idx + 1 >= st.slides.len() {
+                return true;
+            }
+            let next = (st.idx as isize + delta).clamp(0, st.slides.len().saturating_sub(1) as isize) as usize;
+            st.idx = next;
+            false
+        });
+        if close {
+            let _ = DestroyWindow(h);
+        } else {
+            let _ = InvalidateRect(Some(h), None, false);
+        }
+    };
+    match msg {
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PAINT => {
+            tour_paint(h);
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            let x = (lp.0 & 0xFFFF) as i16 as i32;
+            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
+            let hit = hit_at(x, y);
+            let changed = TOUR.with(|t| {
+                let mut b = t.borrow_mut();
+                if let Some(st) = b.as_mut() {
+                    if st.hover != hit {
+                        st.hover = hit;
+                        return true;
+                    }
+                }
+                false
+            });
+            if changed {
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+            return LRESULT(0);
+        }
+        WM_LBUTTONUP => {
+            let x = (lp.0 & 0xFFFF) as i16 as i32;
+            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
+            match hit_at(x, y) {
+                1 => step(-1),
+                2 => step(1),
+                3 | -1 => {
+                    let _ = DestroyWindow(h);
+                }
+                4 => {
+                    let _ = DestroyWindow(h);
+                    let exe = crate::aether_settings::model::install_dir().join("aethersettings.exe");
+                    let _ = std::process::Command::new(exe).arg("--page=guide").spawn();
+                }
+                d if d >= 100 => {
+                    TOUR.with(|t| {
+                        if let Some(st) = t.borrow_mut().as_mut() {
+                            st.idx = ((d - 100) as usize).min(st.slides.len().saturating_sub(1));
+                        }
+                    });
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+                _ => {}
+            }
+            return LRESULT(0);
+        }
+        WM_KEYDOWN => match wp.0 as u16 {
+            0x1B => {
+                let _ = DestroyWindow(h);
+                return LRESULT(0);
+            }
+            0x27 | 0x20 | 0x0D => {
+                step(1);
+                return LRESULT(0);
+            }
+            0x25 => {
+                step(-1);
+                return LRESULT(0);
+            }
+            _ => {}
+        },
+        WM_NCDESTROY => {
+            TOUR.with(|t| *t.borrow_mut() = None);
+            TOUR_HWND.with(|c| {
+                if c.get() == h {
+                    c.set(HWND(std::ptr::null_mut()));
+                }
+            });
+        }
+        _ => {}
+    }
+    DefWindowProcW(h, msg, wp, lp)
 }
 
 // ---------------------------------------------------------------- F1 in every app
@@ -304,23 +701,12 @@ fn window(owner: HWND, title: &str, text: &str, more: bool) {
 /// In the menu of the title bar. The low four bits belong to Windows.
 const SC_GUIDE: usize = 0xA910;
 const SUBCLASS: usize = 0xA9;
-/// Our own message: say once that there is a guide.
-const WM_HINT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x3A9;
-const HINT_MS: u32 = 9_000;
-/// Apps whose hint was shown, with commas.
-const SEEN: &str = "GuideSeen";
 
-/// F1 opens the guide `id` in this window, and so does "Help" in the menu of its title bar. Somebody who opens the app
-/// for the first time is told so, once. Also adds a visible `?` Help button on native-titlebar windows (Q34).
+/// F1 opens the interactive spotlight guide `id` in this window, and so does "Help" in the title-bar menu.
+/// Never injects intrusive floating Win32 `?` child buttons or white balloon tooltips over app UI.
 pub fn on(h: HWND, id: &'static str) {
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Shell::SetWindowSubclass;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreateWindowExW, DrawMenuBar, GetClientRect, GetMenu, GetSystemMenu, GetWindowLongW, InsertMenuItemW, PostMessageW,
-        SetWindowPos, GWL_STYLE, HMENU, HWND_TOP, MENUITEMINFOW, MFT_RIGHTJUSTIFY, MFT_STRING, MF_SEPARATOR, MF_STRING, MIIM_FTYPE, MIIM_ID,
-        MIIM_STRING, SWP_NOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CAPTION, WS_CHILD, WS_CLIPSIBLINGS, WS_VISIBLE,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{AppendMenuW, GetSystemMenu, MF_SEPARATOR, MF_STRING};
     let Some(at) = ALL.iter().position(|g| g.id == id) else { return };
     let label = to_wide_z(&format!("{}\tF1", tr("Help")));
     // SAFETY: our own window, on its own thread; the procedure lives as long as the program.
@@ -333,77 +719,21 @@ pub fn on(h: HWND, id: &'static str) {
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(m, MF_STRING, SC_GUIDE, pcw(&label));
         }
-        // Always-visible Help control on native-titlebar apps (Q34):
-        // - Menu-bar windows get a right-aligned `?` Help item directly in the menu bar.
-        // - Native-caption windows without a menu bar (excluding custom-chrome apps) get a compact `?` button.
-        let menu = GetMenu(h);
-        if !menu.is_invalid() && !matches!(id, "notepad") {
-            let mut q = to_wide_z("?");
-            let mii = MENUITEMINFOW {
-                cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
-                fMask: MIIM_FTYPE | MIIM_ID | MIIM_STRING,
-                fType: MFT_STRING | MFT_RIGHTJUSTIFY,
-                wID: SC_GUIDE as u32,
-                dwTypeData: windows::core::PWSTR(q.as_mut_ptr()),
-                ..Default::default()
-            };
-            let _ = InsertMenuItemW(menu, u32::MAX, true, &mii);
-            let _ = DrawMenuBar(h);
-        } else if menu.is_invalid()
-            && !matches!(id, "settings" | "files" | "taskmgr" | "notepad")
-            && (GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0) != 0
-        {
-            let dpi = GetDpiForWindow(h).max(96) as i32;
-            let (bw, bh) = (24 * dpi / 96, 22 * dpi / 96);
-            let mut rc = RECT::default();
-            let _ = GetClientRect(h, &mut rc);
-            let (x, y) = help_btn_xy(id, rc.right - rc.left, dpi, bw);
-            let cls = to_wide_z("BUTTON");
-            let txt = to_wide_z("?");
-            if let Ok(btn) = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                pcw(&cls),
-                pcw(&txt),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | WS_CLIPSIBLINGS.0 | 0x0000_8000), // BS_FLAT
-                x,
-                y,
-                bw,
-                bh,
-                Some(h),
-                Some(HMENU(SC_GUIDE as *mut _)),
-                None,
-                None,
-            ) {
-                let _ = SetWindowPos(btn, Some(HWND_TOP), x, y, bw, bh, SWP_NOACTIVATE);
-            }
-        }
-        let _ = PostMessageW(Some(h), WM_HINT, WPARAM(0), LPARAM(0));
     }
 }
 
-fn help_btn_xy(id: &str, cw: i32, dpi: i32, bw: i32) -> (i32, i32) {
-    let sc = |v: i32| v * dpi / 96;
-    let right_margin = if id == "calc" { sc(96) } else { sc(6) };
-    ((cw - bw - right_margin).max(sc(4)), sc(6))
-}
-
 unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: usize, at: usize) -> LRESULT {
-    use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_F1, VK_MENU, VK_SHIFT};
     use windows::Win32::UI::Shell::DefSubclassProc;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetDlgItem, SetWindowPos, HWND_TOP, SWP_NOACTIVATE, WM_COMMAND, WM_HELP, WM_KEYDOWN, WM_SIZE, WM_SYSCOMMAND,
-    };
+    use windows::Win32::UI::WindowsAndMessaging::{WM_COMMAND, WM_HELP, WM_KEYDOWN, WM_SYSCOMMAND};
     let id = ALL.get(at).map_or("", |g| g.id);
     match m {
         WM_KEYDOWN if wp.0 == VK_F1.0 as usize && lp.0 & (1 << 30) == 0 => {
-            // SAFETY: only asks which keys are held.
             if unsafe { [VK_CONTROL, VK_MENU, VK_SHIFT].iter().all(|k| GetKeyState(k.0 as i32) >= 0) } {
                 show(h, id);
                 return LRESULT(0);
             }
         }
-        // F1 in a text box or a list of the app comes this way.
         WM_HELP => {
             show(h, id);
             return LRESULT(1);
@@ -416,80 +746,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: usize
             show(h, id);
             return LRESULT(0);
         }
-        WM_SIZE => {
-            // SAFETY: repositions our optional `?` child button if present.
-            if let Ok(btn) = unsafe { GetDlgItem(Some(h), SC_GUIDE as i32) } {
-                let cw = (lp.0 & 0xFFFF) as i16 as i32;
-                let dpi = unsafe { GetDpiForWindow(h) }.max(96) as i32;
-                let (bw, bh) = (24 * dpi / 96, 22 * dpi / 96);
-                let (x, y) = help_btn_xy(id, cw, dpi, bw);
-                let _ = unsafe { SetWindowPos(btn, Some(HWND_TOP), x, y, bw, bh, SWP_NOACTIVATE) };
-            }
-        }
-        WM_HINT => {
-            hint(h, at);
-            return LRESULT(0);
-        }
         _ => {}
     }
-    // SAFETY: passes on the message Windows gave us.
     unsafe { DefSubclassProc(h, m, wp, lp) }
-}
-
-/// "New here? F1 shows how … works", a balloon that goes away by itself and never comes back for this app.
-fn hint(h: HWND, at: usize) {
-    use windows::Win32::Foundation::RECT;
-    use windows::Win32::UI::Controls::{TOOLTIPS_CLASSW, TTF_ABSOLUTE, TTF_TRACK, TTM_ADDTOOLW, TTM_SETMAXTIPWIDTH, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTS_ALWAYSTIP, TTS_BALLOON, TTS_NOPREFIX, TTTOOLINFOW};
-    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GetWindowRect, IsWindowVisible, SendMessageW, SetTimer, CW_USEDEFAULT, WINDOW_STYLE, WS_EX_TOPMOST, WS_POPUP};
-    let Some(g) = ALL.get(at) else { return };
-    let seen = crate::reg::get_string(crate::reg::OUR_KEY, SEEN).unwrap_or_default();
-    // SAFETY: plain question about our own window.
-    if seen.split(',').any(|s| s == g.id) || !unsafe { IsWindowVisible(h) }.as_bool() {
-        return;
-    }
-    crate::reg::set_string(crate::reg::OUR_KEY, SEEN, &format!("{seen}{}{}", if seen.is_empty() { "" } else { "," }, g.id));
-    let mut text = to_wide_z(&tr("New here? Press F1 to see how {} works.").replace("{}", &tr(g.name)));
-    let mut r = RECT::default();
-    // SAFETY: the balloon belongs to our window and thread; the texts live for the calls, and it copies them.
-    unsafe {
-        let _ = GetWindowRect(h, &mut r);
-        let Ok(t) = CreateWindowExW(
-            WS_EX_TOPMOST,
-            TOOLTIPS_CLASSW,
-            PCWSTR::null(),
-            WINDOW_STYLE(WS_POPUP.0 | TTS_BALLOON | TTS_ALWAYSTIP | TTS_NOPREFIX),
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            Some(h),
-            None,
-            None,
-            None,
-        ) else {
-            return;
-        };
-        let info = TTTOOLINFOW {
-            cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
-            uFlags: TTF_TRACK | TTF_ABSOLUTE,
-            hwnd: h,
-            uId: 1,
-            lpszText: windows::core::PWSTR(text.as_mut_ptr()),
-            ..Default::default()
-        };
-        let p = Some(LPARAM(&info as *const _ as isize));
-        SendMessageW(t, TTM_ADDTOOLW, None, p);
-        SendMessageW(t, TTM_SETMAXTIPWIDTH, None, Some(LPARAM(360)));
-        let (x, y) = ((r.left + r.right) / 2, r.top + 40);
-        SendMessageW(t, TTM_TRACKPOSITION, None, Some(LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as i32 as isize)));
-        SendMessageW(t, TTM_TRACKACTIVATE, Some(WPARAM(1)), p);
-        // The timer belongs to the balloon and ends with it.
-        unsafe extern "system" fn gone(t: HWND, _: u32, _: usize, _: u32) {
-            // SAFETY: the balloon the timer was made for.
-            let _ = unsafe { DestroyWindow(t) };
-        }
-        SetTimer(Some(t), 1, HINT_MS, Some(gone));
-    }
 }
 
 /// `docs/GUIDE.md`.

@@ -519,10 +519,14 @@ fn wg_gallery_paint(h: HWND) {
 }
 
 fn gallery_repaint() {
+    if !wg_is_edit_mode() {
+        return;
+    }
     let h = WG_GALLERY_HWND.get();
-    if wg_is_edit_mode() && !h.0.is_null() {
+    if !h.0.is_null() {
         let _ = unsafe { InvalidateRect(Some(h), None, false) };
     }
+    studio_repaint();
 }
 
 fn gallery_scroll(h: HWND, by: f32) {
@@ -738,6 +742,13 @@ fn wg_drop_point(pi: i32, x: i32, y: i32, w: i32, h: i32) -> (i32, i32) {
 
 /// Is the mouse over the shelf?
 fn over_shelf() -> bool {
+    if stage_on() {
+        let mut c = POINT::default();
+        let h = stage_wnd();
+        if !h.0.is_null() && unsafe { GetCursorPos(&mut c).is_ok() && ScreenToClient(h, &mut c).as_bool() } {
+            return studio_point_in_panels(c.x, c.y);
+        }
+    }
     let (mut c, mut rc) = (POINT::default(), RECT::default());
     // SAFETY: local values; the window is our own.
     unsafe { GetCursorPos(&mut c).is_ok() && GetWindowRect(WG_GALLERY_HWND.get(), &mut rc).is_ok() && c.x >= rc.left && c.x < rc.right && c.y >= rc.top && c.y < rc.bottom }
@@ -1028,7 +1039,7 @@ fn shelf_rect(work: &RECT, open: bool) -> (i32, i32, i32, i32) {
 /// The shelf with its widgets (`open`), or only the row of tools.
 /// The keyboard goes to the shelf: Esc, undo, and typing to search.
 fn shelf_keys() {
-    let h = WG_GALLERY_HWND.get();
+    let h = if stage_on() { stage_wnd() } else { WG_GALLERY_HWND.get() };
     if !h.0.is_null() {
         // SAFETY: our own window. Windows may refuse; then a click does it.
         let _ = unsafe { SetForegroundWindow(h) };
@@ -1038,6 +1049,10 @@ fn shelf_keys() {
 fn wg_gallery_show(open: bool) {
     WG_GALLERY_OPEN.set(open);
     if !wg_is_edit_mode() {
+        return;
+    }
+    if stage_on() {
+        studio_repaint();
         return;
     }
     let m = super::monitors::target_monitor();
@@ -1079,8 +1094,12 @@ fn wg_shelf_show(show: bool) {
         GAL_POS.set((0.0, 0.0));
         GAL_NOTE.borrow_mut().clear();
         GAL_FIND.borrow_mut().clear();
+        WG_GALLERY_OPEN.set(true);
         stage_show(true);
-        wg_gallery_show(true);
+        // Only fall back to the legacy bottom shelf if the fullscreen 3-panel Studio stage could not open.
+        if !stage_on() {
+            wg_gallery_show(true);
+        }
         return;
     }
     stage_show(false);

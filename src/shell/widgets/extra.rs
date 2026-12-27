@@ -476,14 +476,12 @@ fn x_agenda(c: &mut Cx) {
         c.hit(rf(sf(r - 24.0), sf(6.0), c.w, sf(36.0)), "cmd:cal_sync");
     }
     if list.is_empty() {
-        let msg = if feeds == 0 { if small { "No calendar yet" } else { "No calendar connected" } } else { if small { "Nothing planned" } else { "Nothing today or tomorrow" } };
+        let msg = if small { "Nothing planned" } else { "No upcoming events today or tomorrow" };
         c.t(msg, 12.5, REG, Al::L, [16.0, 42.0, r, 62.0], c.pal.sub);
-        if feeds == 0 {
-            let b = rf(sf(16.0), sf(74.0), sf(if small { r } else { 156.0 }), sf(104.0));
-            fill_rr(b.left, b.top, b.right, b.bottom, sf(15.0), col(BLUE), 1.0);
-            text("Connect calendar", wf(12.0, SEMI, Al::C).as_ref(), b.left, b.top, b.right, b.bottom, col(0xFFFFFF), 1.0);
-            c.hit(b, "cmd:cal_feeds");
-        }
+        let b = rf(sf(16.0), sf(74.0), sf(if small { r } else { 156.0 }), sf(104.0));
+        fill_rr(b.left, b.top, b.right, b.bottom, sf(15.0), c.pal.chip, 1.0);
+        text("Calendar settings", wf(12.0, SEMI, Al::C).as_ref(), b.left, b.top, b.right, b.bottom, c.pal.text, 1.0);
+        c.hit(b, "cmd:cal_feeds");
         return;
     }
     for (i, (e, today)) in list.iter().enumerate() {

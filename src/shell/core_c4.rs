@@ -1239,12 +1239,14 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             return LRESULT(0);
         }
         WM_MOUSEMOVE => {
-            if (pi == 0 && super::core_c2::dock_look()) || (pi < NBOTTOM && MODE.get() == MODE_SEGMENTED) {
-                // the shine on the dock's rim follows the pointer (drawn only after moving more than 2 px)
+            if (pi == 0 && super::core_c2::dock_look())
+                || (pi < NBOTTOM && (MODE.get() == MODE_SEGMENTED || super::state::BAR_ZOOM.get() > 0))
+            {
+                // Track live cursor coordinate along the taskbar for rim shine & macOS wave magnification.
                 let nx = super::core_c2::along(pi, lp_x(lp), lp_y(lp)) as f32;
                 let hx = DOCK_HX.get();
                 let hp = super::state::DOCK_HPILL.get();
-                if hp != pi || hx < 0.0 || (nx - hx).abs() > sf(2.0) {
+                if hp != pi || hx < 0.0 || (nx - hx).abs() > sf(1.0) {
                     super::state::DOCK_HPILL.set(pi);
                     DOCK_HX.set(nx);
                     let _ = w12_invalidate(h, None, false);

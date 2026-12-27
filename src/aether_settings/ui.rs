@@ -1187,6 +1187,25 @@ impl App {
                     }
                 }
             }
+            model::Act::NetForgetProfile(idx) => {
+                let profiles = model::net_info::snapshot().wifi_known;
+                let Some(p) = profiles.get(idx) else {
+                    self.set_status("Wi-Fi profile list changed — refreshing".into(), true);
+                    model::net_info::refresh_async(true);
+                    return;
+                };
+                match model::net_info::forget_wifi_profile(p) {
+                    Ok(msg) => {
+                        self.set_status(msg, true);
+                        if let Some(pg) = self.pages.iter().position(|pg| pg.id == "net_wifi") {
+                            self.pages[pg].items = model::wifi_page_items();
+                            self.rebuild();
+                        }
+                        self.near_opened();
+                    }
+                    Err(e) => self.set_status(e, false),
+                }
+            }
             model::Act::NetForgetWifi => {
                 let profiles = model::net_info::snapshot().wifi_known;
                 if profiles.is_empty() {
@@ -2107,9 +2126,12 @@ impl App {
                     model::storage::scan_async();
                 }
             }
-            "network" => {
+            "network" | "net_wifi" | "net_ethernet" | "net_bluetooth" | "net_vpn" | "net_hotspot" | "net_proxy" => {
                 model::net_info::refresh_async(true);
                 crate::shell::qs_link::hotspot_refresh();
+                if let Some(pg) = self.pages.iter().position(|pg| pg.id == "net_wifi") {
+                    self.pages[pg].items = model::wifi_page_items();
+                }
             }
             "about" => {
                 model::about_info::refresh_async(false);
@@ -2406,7 +2428,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme | model::Act::ExportThemePreset | model::Act::RestorePrevTheme | model::Act::ResetThemeDefault)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::ToggleWinWidgets | model::Act::PrinterVendorApps | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy | model::Act::KeysReset | model::Act::AddonRemove(_) | model::Act::ConvertIconTheme | model::Act::StoreInstallCatalog(_) | model::Act::StoreInstallFile | model::Act::StoreUninstallPkg(_) | model::Act::StoreRollbackPkg(_) | model::Act::StoreReportPkg(_) | model::Act::RuleToggle(_) | model::Act::AddonSafeModeToggle | model::Act::AddonSandboxProbe)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::ToggleWinWidgets | model::Act::PrinterVendorApps | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::NetForgetProfile(_) | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy | model::Act::KeysReset | model::Act::AddonRemove(_) | model::Act::ConvertIconTheme | model::Act::StoreInstallCatalog(_) | model::Act::StoreInstallFile | model::Act::StoreUninstallPkg(_) | model::Act::StoreRollbackPkg(_) | model::Act::StoreReportPkg(_) | model::Act::RuleToggle(_) | model::Act::AddonSafeModeToggle | model::Act::AddonSandboxProbe)) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Action(model::Act::ShowGuide(i)) => {
@@ -2779,7 +2801,7 @@ impl App {
     /// In `Apps only` mode, desktop-shell-only hubs/pages stay hidden while Personalization, Apps, and Files stay accessible.
     fn nav(&self) -> (Vec<usize>, usize) {
         let apps_only = model::smart_preset_state(&self.store) == 2;
-        let hide_in_apps_only = |id: &str| matches!(id, "dock" | "notch" | "widgets" | "addons");
+        let hide_in_apps_only = |id: &str| matches!(id, "dock" | "notch" | "widgets");
         let all: Vec<usize> = (0..self.pages.len())
             .filter(|i| model::hub_of(self.pages[*i].id).is_none() && !(apps_only && hide_in_apps_only(self.pages[*i].id)))
             .collect();

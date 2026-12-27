@@ -219,20 +219,24 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
         }
     }
     if wg_is_edit_mode() {
-        // Highlight every widget clearly with an adaptive accent outline while in Desktop Edit Mode.
-        let edit_veil = D2D1_COLOR_F { r: acc.r, g: acc.g, b: acc.b, a: if hovered { 0.14 } else { 0.06 } };
-        fill_rr(0.0, 0.0, fw, fh, rad, edit_veil, 1.0);
-        if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
-            let stroke_a = if hovered { 0.95 } else { 0.72 };
-            set_color(D2D1_COLOR_F { r: acc.r, g: acc.g, b: acc.b, a: stroke_a }, 1.0);
-            let rr = if rad > 1.0 { rad - 1.0 } else { 0.0 };
-            unsafe {
-                rt.DrawRoundedRectangle(
-                    &wg_rrect(1.0, 1.0, fw - 1.0, fh - 1.0, rr),
-                    br,
-                    sf(2.0).max(1.5),
-                    None::<&ID2D1StrokeStyle>,
-                );
+        let selected = wg_id_for_pill(pi).is_some_and(|id| STUDIO.borrow().selected.as_deref() == Some(id.as_str()));
+        // Keep every widget's surface 100% visually accurate (no color tint overlay); only show a crisp
+        // selection outline when the user hovers or actively selects/interacts with this widget.
+        if selected || hovered {
+            if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
+                let stroke_a = if selected { 0.96 } else { 0.72 };
+                let stroke_w = if selected { sf(2.4).max(2.0) } else { sf(1.6).max(1.2) };
+                set_color(D2D1_COLOR_F { r: acc.r, g: acc.g, b: acc.b, a: stroke_a }, 1.0);
+                let ins = stroke_w * 0.5;
+                let rr = if rad > ins { rad - ins } else { 0.0 };
+                unsafe {
+                    rt.DrawRoundedRectangle(
+                        &wg_rrect(ins, ins, fw - ins, fh - ins, rr),
+                        br,
+                        stroke_w,
+                        None::<&ID2D1StrokeStyle>,
+                    );
+                }
             }
         }
     }
@@ -974,15 +978,15 @@ fn wg_apply(pi: i32, x: i32, y: i32, sc: f32, resize: bool) {
         *slot = p;
     }
     let flags = if resize { SET_WINDOW_POS_FLAGS(0) } else { SWP_NOSIZE };
+    // Use SWP_NOREDRAW + synchronous render_pill so layered Mica glass moves & resizes
+    // atomically in a single UpdateLayeredWindow commit without black shuttering frames.
     let _ = unsafe {
-        SetWindowPos(p.h, None, p.x, p.y, p.w, p.ht, SWP_NOZORDER | SWP_NOACTIVATE | flags)
+        SetWindowPos(p.h, None, p.x, p.y, p.w, p.ht, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | flags)
     };
     if let Some(slot) = PILLS.borrow_mut().get_mut(pi as usize) {
         slot.applied = RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.ht };
     }
-    if resize {
-        w12_invalidate(p.h, None, false);
-    }
+    super::core_c2::render_pill(p.h, pi);
 }
 
 pub fn wg_down(h: HWND, pi: i32, x: i32, y: i32) {
@@ -1046,6 +1050,7 @@ pub fn wg_up() -> bool {
     if moved {
         widgets_save();
         gallery_repaint(); // Undo has something to do now
+        studio_repaint();
     }
     moved
 }

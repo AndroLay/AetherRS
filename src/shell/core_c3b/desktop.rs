@@ -288,8 +288,13 @@ pub fn shell_mode_start() {
     super::crash_watch::start();
 }
 
-/// Without Explorer, minimized windows stack up as small bars: hide them instead (ARW_HIDE).
+/// Saved user `MINIMIZEDMETRICS.iArrange` value before AetherRS adds `ARW_HIDE`.
+static ORIG_MIN_ARRANGE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// Hide Windows 3.1-style minimized titlebar stubs in the bottom-left corner (`ARW_HIDE`)
+/// whenever AetherRS owns the taskbar (both full-shell and Explorer side-by-side modes).
 pub fn arrange_hide_minimized() {
+    use windows::Win32::UI::WindowsAndMessaging::SPIF_SENDCHANGE;
     let mut mm: MINIMIZEDMETRICS = unsafe { zeroed() };
     mm.cbSize = size_of::<MINIMIZEDMETRICS>() as u32;
     // SAFETY: mm lives during the call; its size is passed in cbSize.
@@ -301,15 +306,53 @@ pub fn arrange_hide_minimized() {
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         )
     };
-    if got.is_ok() && (mm.iArrange.0 & ARW_HIDE) == 0 {
-        mm.iArrange = MINIMIZEDMETRICS_ARRANGE(mm.iArrange.0 | ARW_HIDE);
-        // SAFETY: as for GET above.
+    if got.is_ok() {
+        let _ = ORIG_MIN_ARRANGE.compare_exchange(
+            -1,
+            mm.iArrange.0 as i32,
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        if (mm.iArrange.0 & ARW_HIDE) == 0 {
+            mm.iArrange = MINIMIZEDMETRICS_ARRANGE(mm.iArrange.0 | ARW_HIDE);
+            // SAFETY: as for GET above; SPIF_SENDCHANGE immediately hides existing minimized stubs.
+            let _ = unsafe {
+                SystemParametersInfoW(
+                    SPI_SETMINIMIZEDMETRICS,
+                    mm.cbSize,
+                    Some(&mut mm as *mut MINIMIZEDMETRICS as *mut c_void),
+                    SPIF_SENDCHANGE,
+                )
+            };
+        }
+    }
+}
+
+/// Restore the user's original `MINIMIZEDMETRICS.iArrange` when AetherRS releases the taskbar.
+pub fn restore_minimized_metrics() {
+    use windows::Win32::UI::WindowsAndMessaging::SPIF_SENDCHANGE;
+    let orig = ORIG_MIN_ARRANGE.swap(-1, std::sync::atomic::Ordering::Relaxed);
+    if orig < 0 {
+        return;
+    }
+    let mut mm: MINIMIZEDMETRICS = unsafe { zeroed() };
+    mm.cbSize = size_of::<MINIMIZEDMETRICS>() as u32;
+    let got = unsafe {
+        SystemParametersInfoW(
+            SPI_GETMINIMIZEDMETRICS,
+            mm.cbSize,
+            Some(&mut mm as *mut MINIMIZEDMETRICS as *mut c_void),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    if got.is_ok() && mm.iArrange.0 != orig {
+        mm.iArrange = MINIMIZEDMETRICS_ARRANGE(orig);
         let _ = unsafe {
             SystemParametersInfoW(
                 SPI_SETMINIMIZEDMETRICS,
                 mm.cbSize,
                 Some(&mut mm as *mut MINIMIZEDMETRICS as *mut c_void),
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+                SPIF_SENDCHANGE,
             )
         };
     }
@@ -317,6 +360,7 @@ pub fn arrange_hide_minimized() {
 
 /// The reverse of `shell_mode_start`. Called from core_c4b on exit.
 pub fn shell_mode_stop() {
+    restore_minimized_metrics();
     super::wallapps::wallapps_leave_live(); // the desktop goes back to the shell window, destroyed below
     super::uwp_host::uwp_host_on_exit();
     super::compat_desktop::withdraw();

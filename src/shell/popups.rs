@@ -65,17 +65,17 @@ fn now() -> u64 {
 }
 
 fn no_notch() -> bool {
-    NT_WND.get().0.is_null()
+    !NOTCH_ON.get() || NT_WND.get().0.is_null()
 }
 
-/// Notifications come as cards.
+/// Notifications come as cards whenever user chooses card style OR when Notch is disabled/hidden.
 pub fn cards() -> bool {
     CARDS.get() || no_notch()
 }
 
-/// Volume and brightness are shown here. Beside the Windows desktop without a notch, Windows shows them itself.
+/// Volume and brightness HUD popup: active whenever user picks non-notch HUD style OR Notch is off.
 pub fn hud() -> bool {
-    HUD.get() != 0 || no_notch() && SHELL_MODE.get()
+    HUD.get() != 0 || no_notch()
 }
 
 /// At the start of the shell and after a change of the settings.

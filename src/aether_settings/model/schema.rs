@@ -447,6 +447,8 @@ pub enum Act {
     /// Network and Internet actions (`model::net_info` & `qs_link`).
     NetInfo(u8),
     NetForgetWifi,
+    /// Forget a specific saved Wi-Fi profile by index from `net_info::snapshot().wifi_known`.
+    NetForgetProfile(usize),
     HotspotConfig,
     HotspotQr,
     ProxyToggleAuto,
@@ -734,14 +736,14 @@ pub struct Hub {
     pub pages: &'static [&'static str],
 }
 
-pub const HUBS: [Hub; 3] = [
+pub const HUBS: [Hub; 4] = [
     Hub {
         id: "personal",
         icon: '\u{E771}',
         tint: (168, 85, 247),
         title: "Personalization",
         subtitle: "Background, themes, colors, Start, taskbar, notch, and widgets",
-        pages: &["background", "themes", "appearance", "search", "dock", "notch", "notch_edit", "widgets", "calendar", "workspaces", "addons"],
+        pages: &["background", "themes", "appearance", "search", "dock", "notch", "notch_edit", "widgets", "calendar", "workspaces"],
     },
     Hub {
         id: "programs",
@@ -759,14 +761,23 @@ pub const HUBS: [Hub; 3] = [
         subtitle: "Display, sound, power, storage, multitasking, performance, privacy, and about",
         pages: &["system", "display", "storage", "windows", "performance", "input", "time", "privacy", "access", "about", "winall"],
     },
+    Hub {
+        id: "network",
+        icon: '\u{E701}',
+        tint: (20, 150, 200),
+        title: "Network & internet",
+        subtitle: "Wi-Fi, Ethernet, Bluetooth, VPN, Mobile hotspot, Proxy, and Diagnostics",
+        pages: &["net_wifi", "net_ethernet", "net_bluetooth", "net_vpn", "net_hotspot", "net_proxy"],
+    },
 ];
 
 /// The sidebar from top to bottom, with the group each entry stands in.
-const SIDEBAR: [(&str, u8); 9] = [
+const SIDEBAR: [(&str, u8); 10] = [
     ("home", 0),
     ("setup", 0),
     ("guide", 0),
     ("personal", 1),
+    ("addons", 1),
     ("programs", 2),
     ("pc", 3),
     ("network", 3),
@@ -1094,11 +1105,12 @@ fn all_pages() -> Vec<Page> {
                     opts: &[("0", "Off"), ("1", "Top"), ("2", "Left"), ("3", "Right"), ("4", "Bottom")],
                 })
                 .i('\u{E90D}'),
-                item("shell", "barzoom", "Icons grow under the mouse", "", Kind::Choice {
+                item("shell", "barzoom", "Dock magnification", "Smooth macOS-style icon zoom when hovering the taskbar (also editable in Edit Desktop > Taskbar)", Kind::Choice {
                     def: "1",
-                    opts: &[("0", "Off"), ("1", "A little"), ("2", "Clearly")],
+                    opts: &[("0", "Off"), ("1", "Subtle"), ("2", "macOS Wave")],
                 })
                 .i('\u{E8A3}'),
+                t("shell", "volsound", "Volume change sound", "Play a soft tick when raising or lowering volume", true).i('\u{E767}'),
                 t("shell", "applabels", "App names", "Show the name of running apps next to their icon", false).i('\u{E8D2}'),
                 item("shell", "tbcolormode", "Color", "Match your wallpaper, stay neutral, or pick your own", Kind::Choice {
                     def: "0",
@@ -1890,29 +1902,76 @@ fn all_pages() -> Vec<Page> {
             items: super::winlist::items(),
         },
         Page {
-            id: "network",
+            id: "net_wifi",
             icon: '\u{E701}',
             tint: (20, 150, 200),
             section: 3,
-            title: "Network and Internet",
-            subtitle: "Wi-Fi, Ethernet, Bluetooth, VPN, Mobile Hotspot, Flight Mode, Proxy, and Dial-up",
+            title: "Wi-Fi",
+            subtitle: "Connect to wireless networks, manage known profiles, and view adapter security",
+            items: wifi_page_items(),
+        },
+        Page {
+            id: "net_ethernet",
+            icon: '\u{E839}',
+            tint: (32, 138, 196),
+            section: 3,
+            title: "Ethernet",
+            subtitle: "Wired connection status, IPv4/IPv6, DNS, MAC address, and link properties",
             items: vec![
-                live(LiveSwitch::Wifi, "Wi-Fi", "Wireless internet and adapter status").i('\u{E701}').g("Wi-Fi"),
-                act(Act::NetInfo(0), "Wi-Fi status & security", "Reading Wi-Fi adapter status\u{2026}").i('\u{E701}').g("Wi-Fi"),
-                item("", "", "Wi-Fi networks", "Connect to or disconnect from available networks", Kind::WifiList).i('\u{E774}').g("Wi-Fi"),
-                act(Act::NetForgetWifi, "Known networks (Forget)", "Remove a saved Wi-Fi network profile from this PC").i('\u{E74D}').g("Wi-Fi"),
-                act(Act::LaunchTarget("ms-settings:network-wifi"), "Wi-Fi properties & random hardware addresses", "Metered connection, random MAC addresses, and advanced Wi-Fi options").i('\u{E713}').g("Wi-Fi"),
-                act(Act::NetInfo(1), "Ethernet", "Reading Ethernet connection, IP, DNS, and hardware properties\u{2026}").i('\u{E839}').g("Ethernet"),
-                act(Act::LaunchTarget("ms-settings:network-ethernet"), "Ethernet IP, DNS & metered settings", "Configure network profile, IP/DNS assignment, and link properties").i('\u{E839}').g("Ethernet"),
-                live(LiveSwitch::Bluetooth, "Bluetooth", "Headphones, mice, phones, and controllers").i('\u{E702}').g("Bluetooth"),
-                item("", "", "Bluetooth devices", "Pair, connect, disconnect, or remove devices", Kind::BtList).i('\u{E772}').g("Bluetooth"),
-                act(Act::LaunchTarget("ms-settings:bluetooth"), "More Bluetooth properties", "Device properties, Swift Pair, and advanced Bluetooth settings").i('\u{E702}').g("Bluetooth"),
-                item("", "", "VPN", "Connect to or disconnect from VPN profiles", Kind::VpnList).i('\u{E705}').g("VPN"),
-                act(Act::LaunchTarget("ms-settings:network-vpn"), "Add VPN & advanced VPN settings", "Create a VPN profile or configure roaming and metered VPN options").i('\u{E705}').g("VPN"),
-                pc(PcSwitch::Hotspot, "Mobile hotspot", "Share this PC's internet connection over Wi-Fi").i('\u{E704}').g("Mobile Hotspot"),
-                act(Act::HotspotConfig, "Hotspot name, password & connected devices", "Configure network SSID and password").i('\u{E70F}').g("Mobile Hotspot"),
-                act(Act::HotspotQr, "Show Mobile Hotspot QR code", "Generate a scannable Wi-Fi QR code from your active Hotspot credentials").i('\u{ED14}').g("Mobile Hotspot"),
-                act(Act::LaunchTarget("ms-settings:network-mobilehotspot"), "Hotspot band & share connection from", "Choose network band (2.4 / 5 GHz) and upstream connection in Windows Settings").i('\u{E713}').g("Mobile Hotspot"),
+                act(Act::NetInfo(1), "Ethernet status & link properties", "Reading Ethernet connection, IP, DNS, and hardware properties\u{2026}").i('\u{E839}').g("Connection"),
+                act(Act::LaunchTarget("ms-settings:network-ethernet"), "IP assignment, DNS & metered connection", "Configure network profile (Public/Private), DHCP/Manual IP, and DNS servers").i('\u{E713}').g("Configuration"),
+                act(Act::LaunchTarget("ncpa.cpl"), "Network adapters", "Classic adapter list for advanced IP, DNS, and bindings").i('\u{E839}').g("Advanced"),
+                act(Act::LaunchTarget("ms-settings:datausage"), "Data usage", "View network traffic per app over the last 30 days").i('\u{E9D9}').g("Advanced"),
+                act(Act::LaunchTarget("windowsdefender://network"), "Firewall & network protection", "Windows Defender Firewall status and rules").i('\u{E83D}').g("Advanced"),
+            ],
+        },
+        Page {
+            id: "net_bluetooth",
+            icon: '\u{E702}',
+            tint: (38, 128, 224),
+            section: 3,
+            title: "Bluetooth",
+            subtitle: "Pair and manage headphones, wireless controllers, mice, and phones",
+            items: vec![
+                live(LiveSwitch::Bluetooth, "Bluetooth", "Turn Bluetooth radio on or off").i('\u{E702}').g("Bluetooth"),
+                item("", "", "Bluetooth devices", "Pair, connect, disconnect, or remove devices", Kind::BtList).i('\u{E772}').g("Devices"),
+                act(Act::LaunchTarget("ms-settings:bluetooth"), "More Bluetooth properties", "Device properties, Swift Pair, and advanced Bluetooth settings").i('\u{E702}').g("Advanced"),
+            ],
+        },
+        Page {
+            id: "net_vpn",
+            icon: '\u{E705}',
+            tint: (72, 132, 200),
+            section: 3,
+            title: "VPN",
+            subtitle: "Connect, disconnect, and manage virtual private networks",
+            items: vec![
+                item("", "", "VPN connections", "Connect to or disconnect from VPN profiles", Kind::VpnList).i('\u{E705}').g("VPN"),
+                act(Act::LaunchTarget("ms-settings:network-vpn"), "Add VPN & advanced VPN settings", "Create a VPN profile or configure roaming and metered VPN options").i('\u{E710}').g("Configuration"),
+            ],
+        },
+        Page {
+            id: "net_hotspot",
+            icon: '\u{E704}',
+            tint: (24, 160, 180),
+            section: 3,
+            title: "Mobile hotspot",
+            subtitle: "Share your internet connection over Wi-Fi with QR code support",
+            items: vec![
+                pc(PcSwitch::Hotspot, "Mobile hotspot", "Share this PC's internet connection over Wi-Fi").i('\u{E704}').g("Mobile hotspot"),
+                act(Act::HotspotConfig, "Network name & password", "Configure hotspot SSID and Wi-Fi passphrase").i('\u{E70F}').g("Properties"),
+                act(Act::HotspotQr, "Show Mobile Hotspot QR code", "Generate a scannable Wi-Fi QR code from your active Hotspot credentials").i('\u{ED14}').g("Share"),
+                act(Act::LaunchTarget("ms-settings:network-mobilehotspot"), "Band & upstream connection", "Choose 2.4 / 5 GHz band and shared adapter in Windows Settings").i('\u{E713}').g("Advanced"),
+            ],
+        },
+        Page {
+            id: "net_proxy",
+            icon: '\u{E774}',
+            tint: (88, 124, 178),
+            section: 3,
+            title: "Proxy, Flight Mode & Diagnostics",
+            subtitle: "Proxy server, Flight Mode, Dial-up, Nearby sharing, and live network diagnostics",
+            items: vec![
                 act(Act::NetInfo(2), "Flight Mode", "Reading current Flight Mode status\u{2026}").i('\u{E709}').g("Flight Mode"),
                 act(Act::NetInfo(4), "Proxy status", "Reading current Windows proxy configuration\u{2026}").i('\u{E774}').g("Proxy"),
                 act(Act::ProxyToggleAuto, "Automatically detect proxy settings", "Toggle WPAD automatic proxy discovery").i('\u{E895}').g("Proxy"),
@@ -1924,11 +1983,8 @@ fn all_pages() -> Vec<Page> {
                 act(Act::LaunchTarget("ms-settings:network-dialup"), "Add or manage dial-up connections", "Configure dial-up credentials, properties, and connections in Windows Settings").i('\u{E717}').g("Dial-up"),
                 act(Act::NetInfo(5), "Run network & Wi-Fi diagnostics", "Check adapter, IPv4/DHCP, gateway, DNS, and internet reachability on demand").i('\u{E9D9}').g("Diagnostics"),
                 act(Act::NetInfo(6), "Copy network details", "Copy Wi-Fi, Ethernet, IPv4, DNS, proxy, and adapter summary to clipboard").i('\u{E8C8}').g("Diagnostics"),
-                live_choice(LiveChoiceId::Pc(PcChoice::Nearby), super::quick::NEARBY_OPTS, "Nearby sharing", "Who may send files to this PC").i('\u{E72D}').g("More Network Options"),
-                act(Act::LaunchTarget("ms-settings:network"), "More Network Options (Windows Settings)", "Open native Windows Network & Internet settings").i('\u{E713}').g("More Network Options"),
-                act(Act::LaunchTarget("ncpa.cpl"), "Network adapters", "Classic adapter list for advanced IP, DNS, and bindings").i('\u{E839}').g("More Network Options"),
-                act(Act::LaunchTarget("ms-settings:datausage"), "Data usage", "View network traffic per app over the last 30 days").i('\u{E9D9}').g("More Network Options"),
-                act(Act::LaunchTarget("windowsdefender://network"), "Firewall & network protection", "Windows Defender Firewall status and rules").i('\u{E83D}').g("More Network Options"),
+                live_choice(LiveChoiceId::Pc(PcChoice::Nearby), super::quick::NEARBY_OPTS, "Nearby sharing", "Who may send files to this PC").i('\u{E72D}').g("More"),
+                act(Act::LaunchTarget("ms-settings:network"), "More Network Options (Windows Settings)", "Open native Windows Network & Internet settings").i('\u{E713}').g("More"),
             ],
         },
         Page {
@@ -2027,6 +2083,37 @@ fn language_opts() -> &'static [(&'static str, &'static str)] {
         v.extend(crate::lang::list().iter().filter(|(code, _)| code != "en").map(|(code, name)| (keep(code), keep(name))));
         v
     })
+}
+
+/// Build the dedicated Windows 11-style Wi-Fi subpage items, including clean inline Manage Known Networks rows.
+pub fn wifi_page_items() -> Vec<Item> {
+    let mut v = vec![
+        live(LiveSwitch::Wifi, "Wi-Fi", "Turn wireless internet radio on or off").i('\u{E701}').g("Wi-Fi"),
+        act(Act::NetInfo(0), "Wi-Fi status & security", "Reading Wi-Fi adapter status\u{2026}").i('\u{E701}').g("Wi-Fi"),
+        item("", "", "Show available networks", "Connect, disconnect, or forget nearby Wi-Fi networks", Kind::WifiList).i('\u{E774}').g("Available networks"),
+    ];
+    let known = super::net_info::snapshot().wifi_known;
+    if known.is_empty() {
+        v.push(
+            act(Act::NetInfo(0), "No saved Wi-Fi networks yet", "Networks you connect to appear here so you can forget them in one click")
+                .i('\u{E701}')
+                .g("Manage known networks"),
+        );
+    } else {
+        for (i, ssid) in known.iter().enumerate() {
+            v.push(
+                act(Act::NetForgetProfile(i), keep(ssid), "Saved Wi-Fi network · Click to forget this network")
+                    .i('\u{E74D}')
+                    .g("Manage known networks"),
+            );
+        }
+    }
+    v.push(
+        act(Act::LaunchTarget("ms-settings:network-wifi"), "Hardware properties & random hardware addresses", "Metered connection, random MAC addresses, and advanced Wi-Fi options")
+            .i('\u{E713}')
+            .g("Advanced"),
+    );
+    v
 }
 
 /// Rows of Add-ons: master toggle, grouped built-in modules with clear purpose/permissions/resources,

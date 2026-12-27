@@ -274,7 +274,11 @@ fn bars(signal: u32) -> &'static str {
 impl App {
     /// The lists belong to this page.
     pub(super) fn near_page(&self) -> bool {
-        !self.searching() && self.pages.get(self.page).is_some_and(|p| matches!(p.id, "network" | "display" | "printers"))
+        !self.searching()
+            && self
+                .pages
+                .get(self.page)
+                .is_some_and(|p| matches!(p.id, "network" | "net_wifi" | "net_bluetooth" | "net_vpn" | "display" | "printers"))
     }
 
     pub(super) fn trigger_printer_scan(&mut self) {

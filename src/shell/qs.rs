@@ -144,6 +144,8 @@ static BRI_JOB: SyncCell<RefCell<Option<Arc<BriJob>>>> = SyncCell::new(RefCell::
 static BRI_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// Bluetooth's state from the radio worker; -1 = not read yet.
 pub(crate) static RAD_BT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+/// True when the user clicked the pencil icon in Quick Settings to show/hide tiles.
+static QS_EDIT_TILES: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 
 /// Scales dip to px (integers).
 fn sd(v: i32) -> i32 {
@@ -171,17 +173,61 @@ fn qs_vp_bot() -> i32 {
     qs_vp_top() + qs_vp_h()
 }
 
+fn qs_hidden_labels() -> Vec<String> {
+    let hidden = ini_string("qs", "hidden", "", 256);
+    hidden
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn qs_is_hidden(i: usize) -> bool {
+    let lbl = G_QS_TILES[i].label;
+    qs_hidden_labels().iter().any(|b| b.eq_ignore_ascii_case(lbl))
+}
+
+fn qs_toggle_hidden(i: usize) {
+    let lbl = G_QS_TILES[i].label;
+    let mut blocked = qs_hidden_labels();
+    if let Some(pos) = blocked.iter().position(|b| b.eq_ignore_ascii_case(lbl)) {
+        blocked.remove(pos);
+    } else {
+        let vis_count = (0..QS_NTILE)
+            .filter(|&k| !blocked.iter().any(|b| G_QS_TILES[k].label.eq_ignore_ascii_case(b)))
+            .count();
+        if vis_count <= 1 {
+            qs_show_toast("Keep at least one Quick Settings tile visible");
+            return;
+        }
+        blocked.push(lbl.to_string());
+    }
+    if blocked.is_empty() {
+        let _ = ini_delete("qs", "hidden");
+    } else {
+        let _ = ini_write("qs", "hidden", &blocked.join(","));
+    }
+    qs_clamp_scroll();
+    if !PAN.get().0.is_null() {
+        w12_invalidate(PAN.get(), None, false);
+    }
+}
+
+fn qs_reset_hidden() {
+    let _ = ini_delete("qs", "hidden");
+    qs_clamp_scroll();
+    qs_show_toast("All Quick Settings tiles restored");
+    if !PAN.get().0.is_null() {
+        w12_invalidate(PAN.get(), None, false);
+    }
+}
+
 /// Return indices of Quick Settings tiles visible according to `[qs] hidden` in `settings.ini` (`71-23`).
 fn qs_visible_tiles() -> Vec<usize> {
-    let hidden = ini_string("qs", "hidden", "", 256);
-    if hidden.trim().is_empty() {
+    let blocked = qs_hidden_labels();
+    if blocked.is_empty() {
         return (0..QS_NTILE).collect();
     }
-    let blocked: Vec<String> = hidden
-        .split(',')
-        .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| !s.is_empty())
-        .collect();
     let vis: Vec<usize> = (0..QS_NTILE)
         .filter(|&i| !blocked.iter().any(|b| G_QS_TILES[i].label.eq_ignore_ascii_case(b)))
         .collect();
@@ -189,7 +235,7 @@ fn qs_visible_tiles() -> Vec<usize> {
 }
 
 fn qs_content_h() -> i32 {
-    let n = qs_visible_tiles().len() as i32;
+    let n = if QS_EDIT_TILES.get() { QS_NTILE as i32 } else { qs_visible_tiles().len() as i32 };
     let rows = ((n + QS_TCOLS - 1) / QS_TCOLS).max(1);
     rows * sd(QS_TILEH) + (rows - 1) * sd(QS_TGAP)
 }
@@ -960,7 +1006,7 @@ pub fn qs_is_tile(id: i32) -> bool {
 
 /// Holding a tile: its page opens in this panel.
 pub fn qs_tile_hold(id: i32) {
-    if !qs_is_tile(id) {
+    if QS_EDIT_TILES.get() || !qs_is_tile(id) {
         return;
     }
     let d = &G_QS_TILES[(id - PAN_ID_QS_TILE) as usize];
@@ -977,12 +1023,26 @@ pub fn qs_activate(id: i32) {
         return;
     }
     if qs_is_tile(id) {
-        qs_tile_act(&G_QS_TILES[(id - PAN_ID_QS_TILE) as usize]);
+        let idx = (id - PAN_ID_QS_TILE) as usize;
+        if QS_EDIT_TILES.get() {
+            qs_toggle_hidden(idx);
+        } else {
+            qs_tile_act(&G_QS_TILES[idx]);
+        }
         return;
     }
     match id {
         PAN_ID_VOL_MUTE => qs_toggle_mute(),
+        PAN_ID_QS_EDIT => {
+            QS_EDIT_TILES.set(!QS_EDIT_TILES.get());
+            qs_clamp_scroll();
+            if !PAN.get().0.is_null() {
+                w12_invalidate(PAN.get(), None, false);
+            }
+        }
+        PAN_ID_QS_RESET => qs_reset_hidden(),
         PAN_ID_QS_SET => {
+            QS_EDIT_TILES.set(false);
             panel_close();
             super::core_c3b::open_aether_settings(None);
         }
@@ -1046,6 +1106,7 @@ pub fn qs_measure(cw: &mut i32, ch: &mut i32) {
     let lay = qs_vlayout(s(96.0), work.bottom - work.top, BRI_VAL.get() >= 0);
     QS_VP_H.set(lay.vp_h);
     *ch = lay.total_h;
+    QS_EDIT_TILES.set(false);
     QS_SCROLL.set(0);
     QS_SCROLL_CUR.set(0.0);
     qs_clamp_scroll();
@@ -1328,34 +1389,50 @@ fn qs_tile(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) {
     let d = &G_QS_TILES[i];
     let c = *PALETTE.borrow();
     let id = PAN_ID_QS_TILE + i as i32;
-    let on = qs_on(d);
+    let editing = QS_EDIT_TILES.get();
+    let hidden = editing && qs_is_hidden(i);
+    let on = if editing { !hidden } else { qs_on(d) };
     let rad = sf(12.0);
     let ct = if y0 < vt { vt } else { y0 };
     let cb = if y1 > vb { vb } else { y1 };
     if cb > ct {
         pan_hit(x0, ct, x1, cb, id);
     }
-    fill_rr(x0, y0, x1, y1, rad, if on { c.accent } else { c.chip }, 1.0);
+    let bg_alpha = if hidden { 0.42 } else { 1.0 };
+    let fg_alpha = if hidden { 0.50 } else { 1.0 };
+    let bg_col = if editing {
+        c.chip
+    } else if on {
+        c.accent
+    } else {
+        c.chip
+    };
+    fill_rr(x0, y0, x1, y1, rad, bg_col, bg_alpha);
+    if editing && !hidden {
+        stroke_rr(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, rad, c.accent, 0.9, sf(1.4));
+    } else if editing {
+        stroke_rr(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, rad, c.line, 0.5, sf(1.0));
+    }
     if PAN_DOWN.get() == id {
         fill_rr(x0, y0, x1, y1, rad, c.press, 1.0);
     } else if PAN_HOV.get() == id {
         fill_rr(x0, y0, x1, y1, rad, c.hover, 1.0);
     }
-    let ink = if on { QS_ON_INK } else { c.text };
+    let ink = if !editing && on { QS_ON_INK } else { c.text };
     let mid = (x0 + x1) * 0.5;
     if d.glyph != 0 {
-        let gc = if on { QS_ON_INK } else { c.glyph };
-        glyph(d.glyph, TF_GLYPH_MD.borrow().as_ref(), mid, y0 + sf(20.0), sf(9.5), gc, 1.0);
+        let gc = if !editing && on { QS_ON_INK } else { c.glyph };
+        glyph(d.glyph, TF_GLYPH_MD.borrow().as_ref(), mid, y0 + sf(20.0), sf(9.5), gc, fg_alpha);
     } else {
         // Energy saver: a battery icon on a background in the theme's color.
-        let bg = if on {
+        let bg = if !editing && on {
             c.accent
         } else if LIGHT.get() {
             rgba(251, 250, 254, 1.0)
         } else {
             rgba(30, 35, 66, 1.0)
         };
-        let gc = if on { QS_ON_INK } else { c.glyph };
+        let gc = if !editing && on { QS_ON_INK } else { c.glyph };
         draw_battery(mid, y0 + sf(20.0), sf(19.0), gc, bg);
     }
     let dyn_lbl;
@@ -1373,8 +1450,31 @@ fn qs_tile(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) {
         x1 - sf(3.0),
         y1 - sf(7.0),
         ink,
-        1.0,
+        fg_alpha,
     );
+    if editing {
+        let br = sf(8.0);
+        let bx = x1 - sf(12.0);
+        let by = y0 + sf(12.0);
+        fill_rr(
+            bx - br,
+            by - br,
+            bx + br,
+            by + br,
+            br,
+            if hidden { c.line } else { c.accent },
+            if hidden { 0.8 } else { 1.0 },
+        );
+        glyph(
+            if hidden { 0xE710 } else { 0xE73E },
+            TF_GLYPH_SM.borrow().as_ref(),
+            bx,
+            by,
+            sf(5.5),
+            if hidden { c.text } else { QS_ON_INK },
+            1.0,
+        );
+    }
 }
 
 /// The grid of tiles, moved by the scroll position and clipped to the viewport.
@@ -1384,7 +1484,12 @@ fn qs_tiles(cw: i32, vp_t: i32, vp_b: i32) {
     let th = sd(QS_TILEH);
     let tw = (cw - 2 * pad - (QS_TCOLS - 1) * gap) / QS_TCOLS; // the same width for every tile
     let scroll = QS_SCROLL_CUR.get();
-    for (slot, i) in qs_visible_tiles().into_iter().enumerate() {
+    let items: Vec<usize> = if QS_EDIT_TILES.get() {
+        (0..QS_NTILE).collect()
+    } else {
+        qs_visible_tiles()
+    };
+    for (slot, i) in items.into_iter().enumerate() {
         let r = slot as i32 / QS_TCOLS;
         let c = slot as i32 % QS_TCOLS;
         let x0 = (pad + c * (tw + gap)) as f32;
@@ -1412,13 +1517,34 @@ fn qs_scroll_bar(w: f32, vp_t: i32, vp_b: i32) {
     fill_rr(x0, ty, x1, ty + th, (x1 - x0) * 0.5, c.sub2, 0.8);
 }
 
-/// The title "Quick Settings" and the settings icon.
+/// The title "Quick Settings" and the edit / settings icons.
 fn qs_header(cw: i32, t: i32, b: i32) {
     let c = *PALETTE.borrow();
     let l = sd(QS_PAD) as f32;
     let r = (cw - sd(QS_PAD)) as f32;
+    if QS_EDIT_TILES.get() {
+        text(
+            "Edit Quick Settings",
+            TF_T2.borrow().as_ref(),
+            l,
+            t as f32,
+            r - sf(132.0),
+            b as f32,
+            c.text,
+            1.0,
+        );
+        let (rx0, rx1) = (r - sf(126.0), r - sf(66.0));
+        fill_rr(rx0, t as f32 + sf(3.0), rx1, b as f32 - sf(3.0), sf(10.0), c.chip, 1.0);
+        pan_hover(rx0, t as f32 + sf(3.0), rx1, b as f32 - sf(3.0), sf(10.0), PAN_ID_QS_RESET);
+        text("Reset", TF_SSC.borrow().as_ref(), rx0, t as f32, rx1, b as f32, c.text, 1.0);
+        let (dx0, dx1) = (r - sf(60.0), r);
+        fill_rr(dx0, t as f32 + sf(3.0), dx1, b as f32 - sf(3.0), sf(10.0), c.accent, 1.0);
+        pan_hover(dx0, t as f32 + sf(3.0), dx1, b as f32 - sf(3.0), sf(10.0), PAN_ID_QS_EDIT);
+        text("Done", TF_SSC.borrow().as_ref(), dx0, t as f32, dx1, b as f32, QS_ON_INK, 1.0);
+        return;
+    }
     if crate::to_windows::possible() {
-        let (x0, x1) = (r - sf(190.0), r - sf(40.0));
+        let (x0, x1) = (r - sf(224.0), r - sf(74.0));
         fill_rr(x0, t as f32 + sf(2.0), x1, b as f32 - sf(2.0), sf(10.0), c.chip, 1.0);
         pan_hover(x0, t as f32 + sf(2.0), x1, b as f32 - sf(2.0), sf(10.0), PAN_ID_QS_WINDOWS);
         text("Switch to Windows", TF_SSC.borrow().as_ref(), x0 + sf(4.0), t as f32, x1 - sf(4.0), b as f32, c.text, 1.0);
@@ -1428,9 +1554,19 @@ fn qs_header(cw: i32, t: i32, b: i32) {
         TF_T2.borrow().as_ref(),
         l,
         t as f32,
-        r - sf(44.0),
+        r - sf(74.0),
         b as f32,
         c.text,
+        1.0,
+    );
+    pan_hover(r - sf(66.0), t as f32, r - sf(34.0), b as f32, sf(10.0), PAN_ID_QS_EDIT);
+    glyph(
+        0xE70F,
+        TF_GLYPH_MD.borrow().as_ref(),
+        r - sf(50.0),
+        (t + b) as f32 * 0.5,
+        sf(9.5),
+        c.glyph,
         1.0,
     );
     pan_hover(r - sf(32.0), t as f32, r, b as f32, sf(10.0), PAN_ID_QS_SET);

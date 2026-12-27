@@ -12,7 +12,8 @@ use windows::Win32::Graphics::Dwm::{
 
 const PREV_CLS: PCWSTR = w!("AetherRSTaskPreview");
 const T_PREV_LEAVE: usize = 0x7B01;
-const MAX_CARDS: usize = 4;
+const MAX_CARDS: usize = 6;
+const LEAVE_GRACE_MS: u32 = 340;
 
 #[derive(Clone)]
 struct PrevCard {
@@ -26,6 +27,9 @@ struct PrevCard {
 struct PrevState {
     hwnd: HWND,
     app_idx: i32,
+    anchor_x: i32,
+    anchor_y: i32,
+    below: bool,
     cards: Vec<PrevCard>,
     hov_card: i32,
     hov_close: i32,
@@ -61,19 +65,39 @@ pub fn is_open() -> bool {
 }
 
 pub fn cursor_inside() -> bool {
-    let h = match PREV.borrow().as_ref() {
-        Some(st) if !st.hwnd.0.is_null() => st.hwnd,
+    let info = match PREV.borrow().as_ref() {
+        Some(st) if !st.hwnd.0.is_null() => (st.hwnd, st.anchor_x, st.anchor_y, st.below),
         _ => return false,
     };
+    let (h, ax, ay, below) = info;
     let mut pt = POINT::default();
     let mut rc = RECT::default();
-    unsafe {
-        GetCursorPos(&mut pt).is_ok()
-            && GetWindowRect(h, &mut rc).is_ok()
-            && pt.x >= rc.left - 4
-            && pt.x <= rc.right + 4
-            && pt.y >= rc.top - 4
-            && pt.y <= rc.bottom + 4
+    if unsafe { !GetCursorPos(&mut pt).is_ok() || !GetWindowRect(h, &mut rc).is_ok() } {
+        return false;
+    }
+    // Inside the preview popup itself (with generous 8px forgiveness margin).
+    if pt.x >= rc.left - 8 && pt.x <= rc.right + 8 && pt.y >= rc.top - 8 && pt.y <= rc.bottom + 8 {
+        return true;
+    }
+    // Bridge corridor between the hovered taskbar icon and the preview popup so moving the mouse
+    // upward (or downward for a top taskbar) never drops the preview across the gap!
+    let bridge_l = (rc.left).min(ax - s(32.0)) - 8;
+    let bridge_r = (rc.right).max(ax + s(32.0)) + 8;
+    let (bridge_t, bridge_b) = if below {
+        (ay - s(24.0), rc.top + 8)
+    } else {
+        (rc.bottom - 8, ay + s(24.0))
+    };
+    pt.x >= bridge_l && pt.x <= bridge_r && pt.y >= bridge_t && pt.y <= bridge_b
+}
+
+/// Defer hiding the preview briefly so the user can move the pointer from the taskbar icon up into a preview card.
+pub fn schedule_hide() {
+    let h = PREV.borrow().as_ref().map(|st| st.hwnd).unwrap_or_default();
+    if !h.0.is_null() {
+        unsafe {
+            let _ = SetTimer(Some(h), T_PREV_LEAVE, LEAVE_GRACE_MS, None);
+        }
     }
 }
 
@@ -205,6 +229,9 @@ pub fn show_for_app(app_idx: i32, ax: i32, ay: i32, below: bool) -> bool {
     *PREV.borrow_mut() = Some(PrevState {
         hwnd,
         app_idx,
+        anchor_x: ax,
+        anchor_y: ay,
+        below,
         cards,
         hov_card: -1,
         hov_close: -1,
@@ -214,7 +241,7 @@ pub fn show_for_app(app_idx: i32, ax: i32, ay: i32, below: bool) -> bool {
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let _ = InvalidateRect(Some(hwnd), None, false);
-        let _ = SetTimer(Some(hwnd), T_PREV_LEAVE, 220, None);
+        let _ = SetTimer(Some(hwnd), T_PREV_LEAVE, LEAVE_GRACE_MS, None);
     }
     true
 }
@@ -294,29 +321,58 @@ unsafe extern "system" fn prev_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                 st.hov_close = -1;
             }
             let _ = InvalidateRect(Some(h), None, false);
+            schedule_hide();
             LRESULT(0)
         }
         WM_LBUTTONUP => {
             let x = (lp.0 & 0xFFFF) as i16 as i32;
             let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
             let action = PREV.borrow().as_ref().and_then(|st| {
-                for c in &st.cards {
+                for (i, c) in st.cards.iter().enumerate() {
                     if pt_in(&c.close_r, x, y) {
-                        return Some((c.src, true));
+                        return Some((i, c.src, true));
                     }
                     if pt_in(&c.card_r, x, y) {
-                        return Some((c.src, false));
+                        return Some((i, c.src, false));
                     }
                 }
                 None
             });
-            hide();
-            if let Some((target, close)) = action {
+            if let Some((idx, target, close)) = action {
                 if close {
                     let _ = PostMessageW(Some(target), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    let remaining = {
+                        let mut b = PREV.borrow_mut();
+                        if let Some(st) = b.as_mut() {
+                            if idx < st.cards.len() {
+                                let gone = st.cards.remove(idx);
+                                if gone.thumb != 0 {
+                                    let _ = DwmUnregisterThumbnail(gone.thumb);
+                                }
+                            }
+                            st.cards.len()
+                        } else {
+                            0
+                        }
+                    };
+                    if remaining == 0 {
+                        hide();
+                    } else {
+                        // Re-layout remaining cards cleanly so the user can close or pick another window.
+                        if let Some((app_idx, ax, ay, below)) = PREV.borrow().as_ref().map(|st| (st.app_idx, st.anchor_x, st.anchor_y, st.below)) {
+                            let still: Vec<HWND> = PREV.borrow().as_ref().map(|st| st.cards.iter().map(|c| c.src).collect()).unwrap_or_default();
+                            hide();
+                            if !still.is_empty() {
+                                let _ = show_for_app(app_idx, ax, ay, below);
+                            }
+                        }
+                    }
                 } else {
+                    hide();
                     activate_window(target);
                 }
+            } else {
+                hide();
             }
             LRESULT(0)
         }

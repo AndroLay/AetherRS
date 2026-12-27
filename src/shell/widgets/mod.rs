@@ -7,6 +7,7 @@ include!("data.rs");
 include!("extra.rs");
 include!("gallery.rs");
 include!("stage.rs");
+include!("studio.rs");
 include!("bar.rs");
 include!("bar_edit.rs");
 #[cfg(debug_assertions)]

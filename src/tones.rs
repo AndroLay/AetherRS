@@ -60,11 +60,82 @@ fn notes(tone: &str) -> Option<(f32, Vec<Note>)> {
                 "in" => &[523.3, 784.0],
                 "out" => &[784.0, 523.3],
                 "low" => &[440.0, 440.0, 349.2],
+                "snap" => &[1480.0, 987.8],
+                "ok" => &[659.3, 987.8],
+                "err" => &[330.0, 246.9],
                 _ => return None,
             };
-            (1.6, row(&[0.0, 0.11, 0.24], hz, fade, soft, o))
+            (if matches!(what, "snap" | "ok" | "err") { 0.45 } else { 1.6 }, row(&[0.0, 0.11, 0.24], hz, fade, soft, o))
         }
     })
+}
+
+/// Build a short, soft pitch-scaled volume tick WAV (macOS/Fluent pop style) for volume up/down feedback.
+pub fn volume_tick_wav(vol_pct: i32, sound_vol: u32) -> Option<Vec<u8>> {
+    if sound_vol == 0 || vol_pct <= 0 {
+        return None;
+    }
+    let p = (vol_pct.clamp(1, 100) as f32) / 100.0;
+    // Gentle ascending pitch from ~460 Hz (quiet) to ~740 Hz (loud), short 52 ms warm pop.
+    let hz = 460.0 + 280.0 * p;
+    let n = (RATE as f32 * 0.052) as usize;
+    let mut s = vec![0f32; n];
+    for (i, x) in s.iter_mut().enumerate() {
+        let t = i as f32 / RATE as f32;
+        let env = (t / 0.0025).min(1.0) * (-t / 0.011).exp();
+        *x = env * ((std::f32::consts::TAU * hz * t).sin() + 0.22 * (std::f32::consts::TAU * hz * 2.0 * t).sin());
+    }
+    let tail = (RATE as usize / 200).min(n);
+    for (i, x) in s[n - tail..].iter_mut().enumerate() {
+        *x *= 1.0 - i as f32 / tail as f32;
+    }
+    let most = s.iter().fold(0.001f32, |m, x| m.max(x.abs()));
+    let gain = gain(sound_vol.min(100)) * 0.42 * 32767.0 / most;
+    let mut out = Vec::with_capacity(44 + n * 2);
+    out.extend(b"RIFF");
+    out.extend((36 + n as u32 * 2).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend([1, 0, 1, 0]);
+    out.extend(RATE.to_le_bytes());
+    out.extend((RATE * 2).to_le_bytes());
+    out.extend([2, 0, 16, 0]);
+    out.extend(b"data");
+    out.extend((n as u32 * 2).to_le_bytes());
+    out.extend(s.iter().flat_map(|x| ((x * gain) as i16).to_le_bytes()));
+    Some(out)
+}
+
+/// Play a debounced soft feedback pop when volume is raised or lowered (never blocks UI thread).
+pub fn play_volume_tick(vol_pct: i32, muted: bool, theme: &str, sound_vol: u32) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    if muted || vol_pct <= 0 || theme == "none" || sound_vol == 0 {
+        return;
+    }
+    static LAST_TICK: AtomicU64 = AtomicU64::new(0);
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let prev = LAST_TICK.load(Ordering::Relaxed);
+    if now.saturating_sub(prev) < 60 {
+        return;
+    }
+    LAST_TICK.store(now, Ordering::Relaxed);
+    static VOL_BUF: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+    if let Some(buf) = volume_tick_wav(vol_pct, sound_vol) {
+        let mut g = VOL_BUF.lock().unwrap_or_else(|e| e.into_inner());
+        *g = Some(buf);
+        if let Some(b) = g.as_ref() {
+            play(b, SND_ASYNC);
+        }
+    }
+}
+
+/// Play a subtle desktop event sound ("in", "out", "snap", "ok", "err", "low") respecting theme & volume.
+pub fn play_event(theme: &str, what: &str, volume: u32) {
+    if theme == "none" || volume == 0 {
+        return;
+    }
+    let resolved = if theme == "windows" { "soft" } else { theme };
+    let _ = desktop(resolved, what, volume);
 }
 
 /// Sounds of the desktop: value of `[shell] sounds`, and text in Settings.

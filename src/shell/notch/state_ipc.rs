@@ -482,6 +482,9 @@ fn nt_notes_load() {
     }
 }
 
+/// Index of note currently being edited in the Quick Note box (`-1` = adding a new note).
+static NT_NOTE_EDIT_IDX: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+
 fn nt_note_save() -> bool {
     let note: [u16; 301] = *NT_NOTE.borrow();
     let mut b = 0usize;
@@ -495,7 +498,14 @@ fn nt_note_save() -> bool {
     if e <= b {
         return false;
     }
-    if note_append(&nt_note_path(), &String::from_utf16_lossy(&note[b..e])).is_err() {
+    let text = String::from_utf16_lossy(&note[b..e]);
+    let edit_idx = NT_NOTE_EDIT_IDX.replace(-1);
+    let ok = if edit_idx >= 0 {
+        note_update_recent(&nt_note_path(), edit_idx as usize, &text).is_ok()
+    } else {
+        note_append(&nt_note_path(), &text).is_ok()
+    };
+    if !ok {
         return false;
     }
     NT_NOTE.borrow_mut()[0] = 0;
@@ -503,6 +513,50 @@ fn nt_note_save() -> bool {
     NT_SAVED.set(nt_tick64());
     nt_notes_load();
     true
+}
+
+/// Delete the `recent_idx`-th newest non-empty line (0 = newest) from `notes.txt`.
+pub fn note_delete_recent(path: &std::path::Path, recent_idx: usize) -> Result<(), String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let body = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
+    let mut lines: Vec<String> = body.lines().filter(|l| !l.trim().is_empty()).map(|s| s.to_string()).collect();
+    if recent_idx >= lines.len() {
+        return Ok(());
+    }
+    let target = lines.len() - 1 - recent_idx;
+    lines.remove(target);
+    let mut out = String::from("\u{FEFF}");
+    for l in lines {
+        out.push_str(&l);
+        out.push_str("\r\n");
+    }
+    std::fs::write(path, out.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Replace the `recent_idx`-th newest non-empty line in `notes.txt` with `new_text`.
+pub fn note_update_recent(path: &std::path::Path, recent_idx: usize, new_text: &str) -> Result<(), String> {
+    let raw = std::fs::read_to_string(path).unwrap_or_default();
+    let body = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
+    let mut lines: Vec<String> = body.lines().filter(|l| !l.trim().is_empty()).map(|s| s.to_string()).collect();
+    let st = nt_local_time();
+    let fresh = format!("{:04}-{:02}-{:02} {:02}.{:02}  {}", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, new_text);
+    if recent_idx < lines.len() {
+        let target = lines.len() - 1 - recent_idx;
+        lines[target] = fresh;
+    } else {
+        lines.push(fresh);
+    }
+    let mut out = String::from("\u{FEFF}");
+    for l in lines {
+        out.push_str(&l);
+        out.push_str("\r\n");
+    }
+    std::fs::write(path, out.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Clear all saved quick notes cleanly (keeps a valid UTF-8 BOM file).
+pub fn note_clear_all(path: &std::path::Path) -> Result<(), String> {
+    std::fs::write(path, b"\xEF\xBB\xBF").map_err(|e| e.to_string())
 }
 
 /// Add one line with the time to the quick notes file.
@@ -783,11 +837,8 @@ pub fn notch_notify(n: NtNotif) {
 
 /// Shows a notification card without the chime, for in-island messages such as a missing app.
 pub fn notch_show_notif(n: NtNotif) {
-    if super::popups::cards() {
+    if super::popups::cards() || !NOTCH_ON.get() || NT_WND.get().0.is_null() || !NT_SHOWN.get() {
         return super::popups::card(n);
-    }
-    if NT_WND.get().0.is_null() || !NT_SHOWN.get() {
-        return;
     }
     let st = NT_STATE.get();
     if st == NT_OPEN {

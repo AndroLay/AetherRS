@@ -242,8 +242,9 @@ fn fm_body_rect(w: &FmWin) -> RECT {
 /// never shows as unpainted white or black.
 pub(crate) fn fm_flush_paint(frame: HWND) {
     use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW};
-    // SAFETY: frame is our top-level window; synchronous redraw eliminates horizontal resize white strips.
-    let _ = unsafe { RedrawWindow(Some(frame), None, None, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN) };
+    // SAFETY: frame is our top-level window; repaint only the frame chrome synchronously without
+    // forcing child ExplorerBrowser (DirectUIHWND) to flash black on every resize/drag pixel.
+    let _ = unsafe { RedrawWindow(Some(frame), None, None, RDW_INVALIDATE | RDW_UPDATENOW | windows::Win32::Graphics::Gdi::RDW_NOCHILDREN) };
 }
 
 pub(crate) fn fm_layout(w: &mut FmWin) {
@@ -279,8 +280,7 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
                     sb_w,
                     body_h,
                     windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
-                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
-                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOCOPYBITS,
+                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
                 );
                 let _ = ShowWindow(w.sidebar, windows::Win32::UI::WindowsAndMessaging::SW_SHOW);
             } else {
@@ -310,8 +310,7 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
                     det_w,
                     body_h,
                     windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
-                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
-                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOCOPYBITS,
+                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
                 );
                 let _ = ShowWindow(w.details_pane, windows::Win32::UI::WindowsAndMessaging::SW_SHOW);
             } else {

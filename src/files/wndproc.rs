@@ -348,7 +348,7 @@ fn on_create(h: HWND) -> LRESULT {
     LRESULT(0)
 }
 
-/// WM_SIZE: redo the layout, then flush paint synchronously so newly uncovered horizontal edges never flash white.
+/// WM_SIZE: redo the layout and flush frame chrome without tearing down DWM frame on every pixel.
 fn on_size(h: HWND, lp: LPARAM) -> LRESULT {
     if fm_with_win(h, |w| fm_layout(w)).is_none() {
         // Resized while the state is in use: lay out as soon as it is free, or the panes stay misplaced.
@@ -356,8 +356,6 @@ fn on_size(h: HWND, lp: LPARAM) -> LRESULT {
         return LRESULT(0);
     }
     let _ = lp;
-    crate::files::chrome::extend_frame(h);
-    // Repaint the frame and all child panes in the same frame as the resize so no white edge appears.
     crate::files::app::fm_flush_paint(h);
     LRESULT(0)
 }
@@ -770,7 +768,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             Some(LRESULT(0))
         }
         WM_PAINT => Some(on_paint(h)),
-        WM_CTLCOLOREDIT => on_ctl_color_edit(h, wp),
+        WM_CTLCOLOREDIT | 0x0138 /* WM_CTLCOLORSTATIC */ => on_ctl_color_edit(h, wp),
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_MBUTTONDOWN | WM_MOUSEMOVE | WM_MOUSELEAVE | 0x0205 => {
             fm_with_win(h, |w| fm_mouse(w, msg, lp));
             Some(LRESULT(0))

@@ -302,11 +302,41 @@ unsafe extern "system" fn clp_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let y = ((lp.0 >> 16) & 0xFFFF) as i32;
+            let x = (lp.0 & 0xFFFF) as i16 as i32;
+            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
+            let mut rc = RECT::default();
+            let _ = GetClientRect(h, &mut rc);
+            let w = rc.right.max(1);
+            // Header "Clear" button on the top-right clears all unpinned entries.
+            if y < CLP_HEAD && x >= w - 76 && !CLP_ITEMS.borrow().is_empty() {
+                super::cliphist::ch_clear();
+                *CLP_ITEMS.borrow_mut() = ch_items();
+                CLP_SEL_IDX.set(0);
+                CLP_TOP.set(0);
+                clp_repaint();
+                return LRESULT(0);
+            }
             if y >= CLP_HEAD {
                 let idx = CLP_TOP.get() + ((y - CLP_HEAD) / CLP_ROW) as usize;
-                if idx < CLP_ITEMS.borrow().len() {
-                    clp_pick(idx);
+                let len = CLP_ITEMS.borrow().len();
+                if idx < len {
+                    // Per-row Delete (×) button at right edge
+                    if x >= w - 34 {
+                        clp_delete(idx);
+                    // Per-row Pin (★) button right beside Delete
+                    } else if x >= w - 62 {
+                        let target = CLP_ITEMS.borrow().get(idx).cloned();
+                        if let Some(text) = target {
+                            ch_toggle_pin(&text);
+                            let updated = ch_items();
+                            let next_sel = updated.iter().position(|it| it == &text).unwrap_or(0);
+                            *CLP_ITEMS.borrow_mut() = updated;
+                            CLP_SEL_IDX.set(next_sel);
+                            clp_repaint();
+                        }
+                    } else {
+                        clp_pick(idx);
+                    }
                 }
             }
             LRESULT(0)
@@ -362,11 +392,24 @@ fn clp_paint(h: HWND) {
         TF_SS.borrow().as_ref(),
         14.0,
         0.0,
-        (w - 14) as f32,
+        (w - 84) as f32,
         CLP_HEAD as f32,
         p.sub,
         1.0,
     );
+    if !items.is_empty() {
+        fill_rr((w - 72) as f32, 6.0, (w - 10) as f32, (CLP_HEAD - 6) as f32, 6.0, p.chip, 0.85);
+        text(
+            "Clear",
+            TF_XS.borrow().as_ref(),
+            (w - 60) as f32,
+            0.0,
+            (w - 14) as f32,
+            CLP_HEAD as f32,
+            p.text,
+            1.0,
+        );
+    }
     if items.is_empty() {
         text(
             "No history yet. Copy some text first.",
@@ -381,6 +424,7 @@ fn clp_paint(h: HWND) {
     }
     for (i, raw) in items.iter().enumerate().skip(top).take(CLP_VIS) {
         let y0 = (CLP_HEAD + ((i - top) as i32) * CLP_ROW) as f32;
+        let pinned = ch_is_pinned(raw);
         let row_fg = if i == cur {
             fill_rr(8.0, y0 + 2.0, (w - 8) as f32, y0 + CLP_ROW as f32 - 2.0, 8.0, p.accent, 0.92);
             p.accent_ink
@@ -388,24 +432,44 @@ fn clp_paint(h: HWND) {
             fill_rr(8.0, y0 + 2.0, (w - 8) as f32, y0 + CLP_ROW as f32 - 2.0, 8.0, p.chip, 0.45);
             p.text
         };
-        let prefix = if ch_is_pinned(raw) { "\u{2605} " } else { "" };
-        let clean: String = format!(
-            "{prefix}{}",
-            raw.chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .take(120)
-                .collect::<String>()
-                .trim()
-        );
+        let clean: String = raw
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(120)
+            .collect::<String>()
+            .trim()
+            .to_string();
         text(
             &clean,
             TF_S.borrow().as_ref(),
             16.0,
             y0,
-            (w - 16) as f32,
+            (w - 68) as f32,
             y0 + CLP_ROW as f32,
             row_fg,
             1.0,
+        );
+        // Clickable Pin (★) and Delete (×) buttons right on every row.
+        let pin_c = if pinned { rgba(250, 204, 21, 1.0) } else { row_fg };
+        text(
+            if pinned { "\u{2605}" } else { "\u{2606}" },
+            TF_S.borrow().as_ref(),
+            (w - 58) as f32,
+            y0,
+            (w - 36) as f32,
+            y0 + CLP_ROW as f32,
+            pin_c,
+            if pinned { 1.0 } else { 0.65 },
+        );
+        text(
+            "\u{00D7}",
+            TF_S.borrow().as_ref(),
+            (w - 30) as f32,
+            y0,
+            (w - 10) as f32,
+            y0 + CLP_ROW as f32,
+            row_fg,
+            0.78,
         );
     }
     drop(items);

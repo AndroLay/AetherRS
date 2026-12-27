@@ -1306,15 +1306,24 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_VOLCHG => {
             let (pv, pm) = (VOL.get(), MUTE.get());
-            MUTE.set(wp.0 != 0);
-            VOL.set(lp.0 as i32);
+            let new_mute = wp.0 != 0;
+            let new_vol = lp.0 as i32;
+            MUTE.set(new_mute);
+            VOL.set(new_vol);
             invalidate_pills(true, false);
             if PANEL_OPEN.get() >= 0 {
                 invalidate_pan();
             }
             tip_refresh(IT_VOL, VOL_WHEEL.replace(false));
             super::widgets::widgets_on_volume();
-            notch_volume(pv, pm); // the volume shown in the notch
+            notch_volume(pv, pm); // the volume shown in the notch (or popup HUD when notch is off)
+            if pv >= 0 && (new_vol != pv || (pm && !new_mute)) && !new_mute && new_vol > 0 && !super::qs_ops::dnd_is_on() {
+                if ini_int("shell", "volsound", 1) != 0 {
+                    let theme = ini_string("shell", "sounds", "windows", 16);
+                    let sv = ini_int("shell", "soundvol", 60).clamp(0, 100) as u32;
+                    crate::tones::play_volume_tick(new_vol, new_mute, &theme, sv);
+                }
+            }
             return LRESULT(0);
         }
         super::cliphist::WM_CLIPBOARDUPDATE => {
@@ -1451,6 +1460,11 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             let had = USB_COUNT.get() > 0;
             usb_refresh(ev == DBT_DEVICEARRIVAL);
+            if !super::qs_ops::dnd_is_on() {
+                let theme = ini_string("shell", "sounds", "windows", 16);
+                let sv = ini_int("shell", "soundvol", 60).clamp(0, 100) as u32;
+                crate::tones::play_event(&theme, if ev == DBT_DEVICEARRIVAL { "in" } else { "out" }, sv);
+            }
             if had != (USB_COUNT.get() > 0) {
                 relayout();
             } else {

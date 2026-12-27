@@ -178,6 +178,8 @@ pub struct Setup {
     pub top: i32,
     /// `barhide`: 0 always there, 1 hides itself, 2 only behind a window.
     pub hide: i32,
+    /// `barzoom`: 0 Off, 1 Subtle, 2 macOS Wave magnification.
+    pub zoom: i32,
 }
 
 /// Which edge the second taskbar gets (0 bottom, 1 top, 2 left, 3 right): the chosen one, or the next one that is free.

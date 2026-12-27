@@ -10,7 +10,7 @@ const SEC_BAR: usize = 2;
 /// How far from the taskbar a part may be held and still belongs to it.
 const BAR_NEAR: f32 = 34.0;
 const BAR_PANEL: f32 = 900.0;
-const BAR_ROWS: usize = 9;
+const BAR_ROWS: usize = 10;
 const BAR_CARD: f32 = 96.0;
 const T_BAR_STEP: i32 = 400;
 const T_BAR_END: i32 = T_BAR_STEP + 2 * BAR_ROWS as i32;
@@ -50,6 +50,7 @@ fn bar_setup() -> Setup {
         spread: (super::state::SEG_SPACE.get(), super::state::BAR_SPACE.get()),
         top: super::state::TOP_SIZE.get(),
         hide: super::barhide::BAR_HIDE.get(),
+        zoom: super::state::BAR_ZOOM.get(),
     }
 }
 
@@ -125,6 +126,7 @@ fn bar_use(b: &Setup) {
         super::state::BAR_SPACE.set(b.spread.1);
         super::barhide::BAR_HIDE.set(b.hide);
         super::state::BAR_ROUND.set(b.round);
+        super::state::BAR_ZOOM.set(b.zoom.clamp(0, 2));
         if b.mode != now.mode {
             set_mode(b.mode);
         }
@@ -167,6 +169,7 @@ fn bar_save(b: &Setup) {
     put("barcorners", b.round.to_string(), &bar_plan::ROUND.to_string());
     put("bar2", b.second.to_string(), "0");
     put("iconsleft", bit(b.icons_left), "0");
+    put("barzoom", b.zoom.clamp(0, 2).to_string(), "1");
 }
 
 fn bar_part_of(it: &Item) -> Option<Part> {
@@ -267,8 +270,9 @@ pub fn bar_edit_down(pi: i32, x: i32, y: i32) -> bool {
         return true;
     }
     let c = edit_cursor();
-    // SAFETY: the shelf is our own window on this thread.
-    unsafe { SetCapture(WG_GALLERY_HWND.get()) };
+    let cap_h = if stage_on() { stage_wnd() } else { WG_GALLERY_HWND.get() };
+    // SAFETY: our own window on this thread.
+    unsafe { SetCapture(cap_h) };
     BAR_DOWN.set((at as i32, c));
     true
 }
@@ -672,6 +676,7 @@ fn bar_rows() -> [(&'static str, String); BAR_ROWS] {
         .into()),
         ("Corners", if classic { String::new() } else if b.round == 0 { "Square".into() } else { own(b.round) }),
         ("Hide", ["Never", "Always", "When covered"][b.hide.clamp(0, 2) as usize].into()),
+        ("Magnification", ["Off", "Subtle", "macOS Wave"][b.zoom.clamp(0, 2) as usize].into()),
         // The last place: what matters most in this style.
         match b.mode {
             MODE_SPLIT => ("Top bar", own(b.top)),
@@ -767,9 +772,10 @@ fn bar_step(hit: i32) {
         }
         6 if b.mode != MODE_CLASSIC => b.round = ((b.round + d * 10).div_euclid(10) * 10).clamp(0, 100),
         7 => b.hide = (b.hide + d).rem_euclid(3),
-        8 if b.mode == MODE_SEGMENTED => b.spread.0 = (b.spread.0 + d * 4).clamp(0, bar_plan::SPACES.0),
-        8 if b.mode != MODE_SPLIT => b.spread.1 = (b.spread.1 + d * 2).clamp(0, bar_plan::SPACES.1),
-        8 if b.mode == MODE_SPLIT => b.top = (b.top + d * 10).clamp(bar_plan::SIZES.0, bar_plan::SIZES.1),
+        8 => b.zoom = (b.zoom + d).rem_euclid(3),
+        9 if b.mode == MODE_SEGMENTED => b.spread.0 = (b.spread.0 + d * 4).clamp(0, bar_plan::SPACES.0),
+        9 if b.mode != MODE_SPLIT => b.spread.1 = (b.spread.1 + d * 2).clamp(0, bar_plan::SPACES.1),
+        9 if b.mode == MODE_SPLIT => b.top = (b.top + d * 10).clamp(bar_plan::SIZES.0, bar_plan::SIZES.1),
         _ => return,
     }
     if b == was {
@@ -797,7 +803,7 @@ fn bar_reset() {
     let mut b = bar_setup();
     b.order = bar_plan::default_order();
     b.on = bar_plan::PARTS.iter().filter(|i| i.on).fold(0, |a, i| a | i.part.bit());
-    (b.size, b.len, b.align, b.icons_left, b.second, b.round, b.top, b.hide) = (100, 0, 0, false, 0, bar_plan::ROUND, 100, 0);
+    (b.size, b.len, b.align, b.icons_left, b.second, b.round, b.top, b.hide, b.zoom) = (100, 0, 0, false, 0, bar_plan::ROUND, 100, 0, 1);
     if b == bar_setup() {
         return;
     }

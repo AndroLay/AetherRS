@@ -1037,34 +1037,64 @@ fn nt_timer_tab(l: f32, t: f32, r: f32, b: f32) {
     }
 }
 
-// Notes tab: up to five recent notes and a button that opens notes.txt.
+const NI_NOTECOPY: i32 = 850;
+const NI_NOTEDEL: i32 = 860;
+const NI_NOTECLEAR: i32 = 870;
+
+// Notes tab: full CRUD — click a note to edit it in the input bar, Copy button, Delete (×) per note, Clear all, and Open in Notepad.
 fn nt_notes_tab(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
     let pad = sf(14.0);
-    text("Recent notes", TF_SS.borrow().as_ref(), l + pad, t + sf(10.0), r - sf(150.0), t + sf(30.0), p.sub, 1.0);
-    let lw = measure_text("Open notes.txt", TF_XS.borrow().as_ref());
-    nt_hover(r - pad - lw - sf(16.0), t + sf(8.0), r - pad + sf(4.0), t + sf(32.0), sf(12.0), NI_NOTEFILE);
-    nt_text_r("Open notes.txt", TF_XS.borrow().as_ref(), r - pad - sf(4.0), t + sf(8.0), t + sf(32.0), p.accent_ink);
     let n = NT_N_NOTES.get();
+    text("Quick notes", TF_SS.borrow().as_ref(), l + pad, t + sf(10.0), r - sf(190.0), t + sf(30.0), p.sub, 1.0);
+    let lw = measure_text("Open file", TF_XS.borrow().as_ref());
+    let open_l = r - pad - lw - sf(12.0);
+    nt_hover(open_l, t + sf(8.0), r - pad + sf(4.0), t + sf(30.0), sf(10.0), NI_NOTEFILE);
+    nt_text_r("Open file", TF_XS.borrow().as_ref(), r - pad - sf(2.0), t + sf(8.0), t + sf(30.0), p.accent_ink);
+    if n > 0 {
+        let cw = measure_text("Clear all", TF_XS.borrow().as_ref());
+        let clr_r = open_l - sf(8.0);
+        let clr_l = clr_r - cw - sf(12.0);
+        nt_hover(clr_l, t + sf(8.0), clr_r, t + sf(30.0), sf(10.0), NI_NOTECLEAR);
+        nt_text_r("Clear all", TF_XS.borrow().as_ref(), clr_r - sf(4.0), t + sf(8.0), t + sf(30.0), p.sub);
+    }
     if n == 0 {
         wf_text_c("No notes yet. Type below and press Enter.", TF_S.borrow().as_ref(), (l + r) * 0.5, (t + b) * 0.5, (t + b) * 0.5 + sf(20.0), &p.sub);
         return;
     }
-    // time differences use wrapping_sub so a wrapping tick counter does not panic
     let copied = NT_COPIED.get() >= 0 && nt_tick64().wrapping_sub(NT_COPIED_T.get()) < 1600;
+    let edit_idx = NT_NOTE_EDIT_IDX.get();
     for i in 0..n {
-        let y0 = t + sf(38.0) + i as f32 * sf(23.0);
-        let y1 = y0 + sf(22.0);
-        nt_hover(l + sf(6.0), y0, r - sf(6.0), y1, sf(8.0), NI_NOTEROW + i); // click: copy to clipboard
+        let y0 = t + sf(36.0) + i as f32 * sf(24.0);
+        let y1 = y0 + sf(23.0);
+        let cy = (y0 + y1) * 0.5;
+        let del_r = r - pad + sf(2.0);
+        let del_l = del_r - sf(22.0);
+        let cp_r = del_l - sf(4.0);
+        let cp_l = cp_r - sf(22.0);
+        let tm_r = cp_l - sf(6.0);
+        // Click note text: load into input bar to edit & update.
+        if edit_idx == i {
+            fill_rr(l + sf(6.0), y0, tm_r, y1, sf(7.0), p.accent_soft, 0.9);
+        }
+        nt_hover(l + sf(6.0), y0, tm_r, y1, sf(7.0), NI_NOTEROW + i);
         let note = nt_wstr(&NT_NOTES.borrow()[i as usize]);
-        text(&note, TF_S.borrow().as_ref(), l + pad, y0, r - sf(84.0), y1, p.text, 1.0);
+        text(&note, TF_S.borrow().as_ref(), l + pad, y0, tm_r - sf(48.0), y1, p.text, 1.0);
         if copied && NT_COPIED.get() == i {
-            nt_text_r("Copied", TF_XS.borrow().as_ref(), r - pad, y0, y1, p.accent_ink);
+            nt_text_r("Copied", TF_XS.borrow().as_ref(), tm_r - sf(4.0), y0, y1, p.accent_ink);
+        } else if edit_idx == i {
+            nt_text_r("Editing", TF_XS.borrow().as_ref(), tm_r - sf(4.0), y0, y1, p.accent_ink);
         } else {
             let tm = nt_wstr(&NT_NOTE_T.borrow()[i as usize]);
-            nt_text_r(&tm, TF_XS.borrow().as_ref(), r - pad, y0, y1, p.sub);
+            nt_text_r(&tm, TF_XS.borrow().as_ref(), tm_r - sf(4.0), y0, y1, p.sub);
         }
+        // Per-note Copy button
+        nt_hover(cp_l, y0 + sf(1.0), cp_r, y1 - sf(1.0), sf(6.0), NI_NOTECOPY + i);
+        glyph(0xE8C8, TF_GLYPH_SM.borrow().as_ref(), (cp_l + cp_r) * 0.5, cy, sf(6.5), p.sub, 1.0);
+        // Per-note Delete (×) button
+        nt_hover(del_l, y0 + sf(1.0), del_r, y1 - sf(1.0), sf(6.0), NI_NOTEDEL + i);
+        glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), (del_l + del_r) * 0.5, cy, sf(6.5), rgba(235, 92, 98, 0.95), 1.0);
     }
 }
 
@@ -1117,7 +1147,8 @@ fn nt_note_row(l: f32, t: f32, r: f32, b: f32) {
         fill_rr(caret, cy - sf(8.0), caret + sf(1.5), cy + sf(8.0), 0.0, p.accent_ink, 1.0);
     }
     bt_card(r - sf(60.0), cy - sf(10.0), r - sf(12.0), cy + sf(10.0), sf(6.0), &p.chip, &p.line, 1.0);
-    wf_text_c("Enter", TF_XS.borrow().as_ref(), r - sf(36.0), cy - sf(10.0), cy + sf(10.0), &p.sub);
+    let enter_lbl = if NT_NOTE_EDIT_IDX.get() >= 0 { "Save" } else { "Enter" };
+    wf_text_c(enter_lbl, TF_XS.borrow().as_ref(), r - sf(36.0), cy - sf(10.0), cy + sf(10.0), &p.sub);
 }
 
 // Open card: tab bar, clock/date, status cluster, tab content, then the note row
@@ -2723,12 +2754,37 @@ fn nt_act(id: i32) {
         nt_close(false);
         shell_open(&path.to_string_lossy());
         return;
-    } else if (NI_NOTEROW..NI_NOTEROW + NT_N_NOTES.get()).contains(&id) {
-        let i = (id - NI_NOTEROW) as usize;
+    } else if id == NI_NOTECLEAR {
+        NT_NOTE_EDIT_IDX.set(-1);
+        let _ = note_clear_all(&nt_note_path());
+        nt_notes_load();
+    } else if (NI_NOTEDEL..NI_NOTEDEL + NT_N_NOTES.get()).contains(&id) {
+        let i = (id - NI_NOTEDEL) as usize;
+        if NT_NOTE_EDIT_IDX.get() == i as i32 {
+            NT_NOTE_EDIT_IDX.set(-1);
+            NT_NOTE.borrow_mut()[0] = 0;
+            NT_NOTE_LEN.set(0);
+        }
+        let _ = note_delete_recent(&nt_note_path(), i);
+        nt_notes_load();
+    } else if (NI_NOTECOPY..NI_NOTECOPY + NT_N_NOTES.get()).contains(&id) {
+        let i = (id - NI_NOTECOPY) as usize;
         let row = nt_wstr(&NT_NOTES.borrow()[i]);
         nt_copy(&row);
         NT_COPIED.set(i as i32);
         NT_COPIED_T.set(nt_tick64());
+    } else if (NI_NOTEROW..NI_NOTEROW + NT_N_NOTES.get()).contains(&id) {
+        // Clicking a note loads it into the input bar for live editing & updating.
+        let i = (id - NI_NOTEROW) as usize;
+        let row = nt_wstr(&NT_NOTES.borrow()[i]);
+        let units: Vec<u16> = row.encode_utf16().take(299).collect();
+        let mut buf = NT_NOTE.borrow_mut();
+        buf[..units.len()].copy_from_slice(&units);
+        buf[units.len()] = 0;
+        drop(buf);
+        NT_NOTE_LEN.set(units.len() as i32);
+        NT_NOTE_EDIT_IDX.set(i as i32);
+        let _ = unsafe { SetForegroundWindow(NT_WND.get()) };
     } else if id == NI_SYS {
         nt_close(false);
         shell_open("taskmgr.exe");

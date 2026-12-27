@@ -672,6 +672,7 @@ pub fn run_action(a: Act) -> String {
         | Act::NotchPageRemove
         | Act::InstallAppWinget
         | Act::NetForgetWifi
+        | Act::NetForgetProfile(_)
         | Act::HotspotConfig
         | Act::ProxySetScript
         | Act::ProxySetManual
