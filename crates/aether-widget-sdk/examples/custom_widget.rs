@@ -33,6 +33,7 @@ fn main() {
             corners: WidgetCorners::Rounded,
             accent_rgb: None,
             border: true,
+            ..WidgetStyle::default()
         })
         .node(WidgetNode::header("Dev Pulse", Some("AetherRS workspace"), Some("LIVE")))
         .node(WidgetNode::RingRow {
