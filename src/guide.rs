@@ -376,7 +376,7 @@ pub fn on(h: HWND, id: &'static str) {
 
 fn help_btn_xy(id: &str, cw: i32, dpi: i32, bw: i32) -> (i32, i32) {
     let sc = |v: i32| v * dpi / 96;
-    let right_margin = if id == "calc" { sc(48) } else { sc(6) };
+    let right_margin = if id == "calc" { sc(96) } else { sc(6) };
     ((cw - bw - right_margin).max(sc(4)), sc(6))
 }
 

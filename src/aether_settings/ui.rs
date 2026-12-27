@@ -5682,6 +5682,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 if a.pages[a.page].id == "installed" || a.search_has_page("installed") {
                     a.installed_changed();
                 }
+                if crate::nl_json::refresh_installed() {
+                    if let Some(pg) = a.pages.iter_mut().find(|p| p.id == "search") {
+                        if let Some(fresh) = model::pages().into_iter().find(|p| p.id == "search") {
+                            pg.items = fresh.items;
+                        }
+                    }
+                    a.rebuild_keep_scroll();
+                }
                 if a.arranged() != a.entries {
                     a.rebuild_keep_scroll();
                 }

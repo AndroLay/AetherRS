@@ -44,10 +44,10 @@ struct CompSpec {
 }
 
 const COPILOT_POLICIES: &[PolicySpec] = &[PolicySpec {
-    key: r"Software\Policies\Microsoft\Windows\WindowsCopilot",
-    val: "TurnOffWindowsCopilot",
-    off_dword: 1,
-    tag: "copilot_policy",
+    key: r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+    val: "ShowCopilotButton",
+    off_dword: 0,
+    tag: "copilot_btn",
 }];
 
 const PHONE_POLICIES: &[PolicySpec] = &[
@@ -74,16 +74,16 @@ const RECALL_POLICIES: &[PolicySpec] = &[PolicySpec {
 
 const BING_POLICIES: &[PolicySpec] = &[
     PolicySpec {
-        key: r"Software\Policies\Microsoft\Windows\Explorer",
-        val: "DisableSearchBoxSuggestions",
-        off_dword: 1,
-        tag: "bing_suggest",
-    },
-    PolicySpec {
         key: r"Software\Microsoft\Windows\CurrentVersion\Search",
         val: "BingSearchEnabled",
         off_dword: 0,
         tag: "bing_search",
+    },
+    PolicySpec {
+        key: r"Software\Microsoft\Windows\CurrentVersion\Search",
+        val: "CortanaConsent",
+        off_dword: 0,
+        tag: "bing_cortana",
     },
 ];
 
@@ -149,20 +149,29 @@ pub fn is_disabled(c: WinComp) -> bool {
 
 /// Opt-in toggle for an optional Windows component (N2/N3).
 /// `disable = true` turns the component off cleanly; `disable = false` restores its original pre-AetherRS state.
-pub fn set_disabled(c: WinComp, disable: bool) {
+/// Returns `false` if Windows denied writing the required policy key (e.g. admin-protected `Policies` key).
+pub fn set_disabled(c: WinComp, disable: bool) -> bool {
+    let mut ok = true;
     if disable {
         snapshot_if_needed(c);
         let sp = spec(c);
         for p in sp.policies {
-            let _ = reg::set_dword(p.key, p.val, p.off_dword);
+            if !reg::set_dword(p.key, p.val, p.off_dword) {
+                ok = false;
+            }
         }
         if let Some(h) = sp.stop_host {
             ini_stop_set(h, true);
+        }
+        if !ok && sp.stop_host.is_none() {
+            restore(c);
+            return false;
         }
     } else {
         restore(c);
     }
     crate::aether_settings::model::notify_shell();
+    ok || spec(c).stop_host.is_some()
 }
 
 /// Restore one optional component to its recorded pre-AetherRS state (never turns on what was originally off).

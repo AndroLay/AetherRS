@@ -86,11 +86,23 @@ pub fn set_pc_switch(s: PcSwitch, on: bool) -> Option<&'static str> {
                 return Some("Not changed: this needs an administrator");
             }
         }
-        OptCopilot => crate::win_components::set_disabled(crate::win_components::WinComp::Copilot, on),
-        OptWidgetsHost => crate::win_components::set_disabled(crate::win_components::WinComp::WidgetsHost, on),
-        OptPhoneLink => crate::win_components::set_disabled(crate::win_components::WinComp::PhoneLink, on),
-        OptRecall => crate::win_components::set_disabled(crate::win_components::WinComp::Recall, on),
-        OptBingSearch => crate::win_components::set_disabled(crate::win_components::WinComp::BingSearch, on),
+        OptCopilot => {
+            crate::win_components::set_disabled(crate::win_components::WinComp::Copilot, on);
+        }
+        OptWidgetsHost => {
+            crate::win_components::set_disabled(crate::win_components::WinComp::WidgetsHost, on);
+        }
+        OptPhoneLink => {
+            crate::win_components::set_disabled(crate::win_components::WinComp::PhoneLink, on);
+        }
+        OptRecall => {
+            if !crate::win_components::set_disabled(crate::win_components::WinComp::Recall, on) {
+                return Some("Not changed: Windows Recall policy requires administrator permission");
+            }
+        }
+        OptBingSearch => {
+            crate::win_components::set_disabled(crate::win_components::WinComp::BingSearch, on);
+        }
     }
     None
 }
