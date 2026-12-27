@@ -5631,9 +5631,20 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_CLOSE => {
-            if let Some(id) = with_app(|a| a.pages[a.page].id) {
+            if let Some(id) = with_app(|a| {
+                // Hide immediately and release D2D/WARP targets while the HWND is still valid so
+                // software-rendered PCs (no GPU) exit in milliseconds instead of 4-6 s (R3).
+                let id = a.pages[a.page].id;
+                a.cv = None;
+                a.back = None;
+                a.hero = None;
+                a.icons.borrow_mut().clear();
+                a.thumbs.clear();
+                id
+            }) {
                 save_window(h, id);
             }
+            let _ = ShowWindow(h, SW_HIDE);
             let _ = DestroyWindow(h);
             LRESULT(0)
         }

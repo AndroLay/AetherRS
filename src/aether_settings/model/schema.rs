@@ -267,6 +267,8 @@ pub enum Act {
     ClearRunHistory,
     OpenInstallFolder,
     OpenLog,
+    /// Save a privacy-safe diagnostic report (no personal names or files) to Desktop (U1).
+    ExportDiagReport,
     /// THIRD_PARTY_NOTICES.txt beside the programs.
     Licenses,
     OpenWindowsSettings,
@@ -1628,6 +1630,7 @@ fn all_pages() -> Vec<Page> {
                 stop("SDXHelper.exe", "Stop the Office helper", "Background helper of Microsoft Office").g("Save memory"),
                 act(Act::OpenInstallFolder, "AetherRS folder", "Open the folder AetherRS is installed in").i('\u{E838}').g("Troubleshooting"),
                 act(Act::OpenLog, "Log file", "Useful when reporting a problem").i('\u{E9F9}').g("Troubleshooting"),
+                act(Act::ExportDiagReport, "Create diagnostic report", "Saves a privacy-safe report to the Desktop (no personal names or files)").i('\u{E9D9}').g("Troubleshooting"),
                 act(Act::Licenses, "Licenses", "What AetherRS is made with, and the terms of each part").i('\u{E8A5}').g("Troubleshooting"),
             ])
             .collect(),
