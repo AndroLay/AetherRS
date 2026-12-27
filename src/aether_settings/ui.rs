@@ -3932,8 +3932,14 @@ impl App {
         match it.kind {
             Kind::Place { .. } if self.store.get(it.sec, it.key).is_some_and(|v| v.trim() == crate::places::AUTO) => {
                 match crate::places::last() {
-                    Some((_, crate::places::From::Position)) => "Follows this PC, with the location from Windows".into(),
-                    Some(_) => "Windows' location is off, so this is a guess from your time zone and region".into(),
+                    Some((p, crate::places::From::Position)) => format!("{} \u{2014} from Windows Location", p.name),
+                    Some((p, crate::places::From::TimeZone)) => {
+                        if crate::places::location_consent_off() {
+                            format!("Estimated from time zone ({}) \u{2014} Windows Location is off in Privacy. Turn it on or pick your city.", p.name)
+                        } else {
+                            format!("Estimated from time zone ({}) \u{2014} Windows gave no position. Pick your city or enable Location.", p.name)
+                        }
+                    }
                     None => "Looking for where you are\u{2026}".into(),
                 }
             }
