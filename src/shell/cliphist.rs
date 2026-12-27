@@ -17,6 +17,8 @@ pub const CH_MAX: usize = 25;
 const CH_MAX_CHARS: usize = 4096;
 
 static CH_HIST: SyncCell<RefCell<Vec<String>>> = SyncCell::new(RefCell::new(Vec::new()));
+/// Pinned entries (kept in RAM only, pinned at top and never evicted by `CH_MAX`).
+static CH_PINNED: SyncCell<RefCell<Vec<String>>> = SyncCell::new(RefCell::new(Vec::new()));
 
 /// Starts watching the clipboard with the shell's message window.
 pub fn ch_start(hwnd: HWND) {
@@ -29,11 +31,43 @@ pub fn ch_stop(hwnd: HWND) {
     // SAFETY: pairs with AddClipboardFormatListener in ch_start.
     let _ = unsafe { RemoveClipboardFormatListener(hwnd) };
     CH_HIST.borrow_mut().clear();
+    CH_PINNED.borrow_mut().clear();
 }
 
-/// A copy of the history (newest first) for display.
+/// Toggle pin state for a clipboard entry (pinned entries stay at top of history).
+pub fn ch_toggle_pin(text: &str) -> bool {
+    let mut pins = CH_PINNED.borrow_mut();
+    if let Some(pos) = pins.iter().position(|s| s == text) {
+        pins.remove(pos);
+        false
+    } else {
+        if pins.len() >= 10 {
+            pins.pop();
+        }
+        pins.insert(0, text.to_string());
+        true
+    }
+}
+
+/// Whether `text` is currently pinned in clipboard history.
+pub fn ch_is_pinned(text: &str) -> bool {
+    CH_PINNED.borrow().iter().any(|s| s == text)
+}
+
+/// A copy of the history (pinned first, then newest unpinned) for display.
 pub fn ch_items() -> Vec<String> {
-    CH_HIST.borrow().clone()
+    let pins = CH_PINNED.borrow();
+    let hist = CH_HIST.borrow();
+    let mut out = Vec::with_capacity(pins.len() + hist.len());
+    for p in pins.iter() {
+        out.push(p.clone());
+    }
+    for h in hist.iter() {
+        if !pins.iter().any(|p| p == h) {
+            out.push(h.clone());
+        }
+    }
+    out
 }
 
 /// On WM_CLIPBOARDUPDATE: puts the new text at the front of the history.
@@ -52,12 +86,25 @@ pub fn ch_on_update() {
 
 /// Deletes one entry by its text (not its index, because the history can move while the panel is open).
 pub fn ch_remove(text: &str) {
+    CH_PINNED.borrow_mut().retain(|s| s != text);
     CH_HIST.borrow_mut().retain(|s| s != text);
 }
 
-/// Deletes the whole clipboard history from memory.
+/// Deletes the whole clipboard history from memory (keeps pinned entries unless `all` is cleared).
 pub fn ch_clear() {
     CH_HIST.borrow_mut().clear();
+    CH_PINNED.borrow_mut().clear();
+}
+
+/// `Win+Shift+V` (C2): strip rich formatting (HTML/RTF) from the current clipboard by re-writing
+/// pure `CF_UNICODETEXT`, then paste via Ctrl+V. Never records password-manager excluded text.
+pub fn ch_paste_plain_text_now() {
+    let Some(text) = ch_read_text() else {
+        return;
+    };
+    if super::cliphist_ui::clp_set_plain_clipboard(&text) {
+        super::cliphist_ui::clp_send_ctrl_v();
+    }
 }
 
 /// Check Windows standard clipboard privacy formats set by password managers (Bitwarden, 1Password, KeePass, etc.).

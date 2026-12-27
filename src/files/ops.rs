@@ -980,6 +980,60 @@ pub(crate) fn expand(pattern: &str, i: usize) -> String {
     format!("{}{:0len$}{}", &pattern[..start], i, &pattern[start + len..])
 }
 
+/// Build a validated, collision-checked batch rename plan (`B2` / `71-2`).
+/// Supported patterns:
+/// - `prefix_##` (zero-padded counter at `#` run)
+/// - `{name}` (original stem), `{n}` (1-based counter) — e.g. `2026_{name}` or `{name}_{n}`
+/// - `s/find/replace/` (replace substring in original stem)
+/// - `lower:` / `upper:` (case transform on original stem)
+pub fn batch_rename_plan(paths: &[PathBuf], pattern: &str) -> Result<Vec<(PathBuf, String)>, String> {
+    let pat = pattern.trim();
+    if pat.is_empty() {
+        return Err("Empty rename pattern".into());
+    }
+    let mut plan = Vec::with_capacity(paths.len());
+    let mut seen: Vec<(PathBuf, String)> = Vec::with_capacity(paths.len());
+
+    let replace_pair = pat
+        .strip_prefix("s/")
+        .and_then(|rest| rest.strip_suffix('/'))
+        .and_then(|inner| inner.split_once('/'));
+
+    for (idx, p) in paths.iter().enumerate() {
+        let (stem, ext) = split_name(p);
+        let new_stem = if let Some((from, to)) = replace_pair {
+            if from.is_empty() {
+                return Err("Find text cannot be empty".into());
+            }
+            stem.replace(from, to)
+        } else if pat.eq_ignore_ascii_case("lower:") {
+            stem.to_lowercase()
+        } else if pat.eq_ignore_ascii_case("upper:") {
+            stem.to_uppercase()
+        } else if pat.contains("{name}") || pat.contains("{n}") {
+            let mut s = pat.replace("{name}", &stem).replace("{n}", &(idx + 1).to_string());
+            if s.contains('#') {
+                s = expand(&s, idx + 1);
+            }
+            s
+        } else {
+            expand(pat, idx + 1)
+        };
+        if new_stem.is_empty() || new_stem.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
+            return Err(format!("Invalid resulting name: {new_stem}"));
+        }
+        let full_name = format!("{new_stem}{ext}");
+        let parent = p.parent().unwrap_or(Path::new("")).to_path_buf();
+        let low = full_name.to_ascii_lowercase();
+        if seen.iter().any(|(d, n)| *d == parent && *n == low) {
+            return Err(format!("Name collision: \"{full_name}\" would be produced twice"));
+        }
+        seen.push((parent, low));
+        plan.push((p.clone(), full_name));
+    }
+    Ok(plan)
+}
+
 /// Enter in the address box during batch rename.
 pub(crate) fn rename_apply(w: &mut FmWin, pattern: &str) {
     let paths = match w.ops.prompt.take() {
@@ -987,20 +1041,21 @@ pub(crate) fn rename_apply(w: &mut FmWin, pattern: &str) {
         Some(Prompt::Tags(p)) => return crate::files::props::tags_apply(w, p, pattern),
         None => return,
     };
-    let pattern = pattern.trim();
-    if pattern.is_empty() || pattern.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
-        fm_status(w, "Invalid name pattern", true);
-        return;
-    }
+    let plan = match batch_rename_plan(&paths, pattern) {
+        Ok(p) => p,
+        Err(msg) => {
+            fm_status(w, &msg, true);
+            return;
+        }
+    };
     ingest_copy_journal();
     let mut rename_pairs: Vec<(PathBuf, PathBuf)> = Vec::new();
     let res = (|| -> windows::core::Result<()> {
         let op = file_op(w.h, 0)?;
-        for (i, p) in paths.iter().enumerate() {
+        for (p, name) in &plan {
             let Some(item) = item_of(p) else { continue };
-            let name = format!("{}{}", expand(pattern, i + 1), split_name(p).1);
             if let Some(parent) = p.parent() {
-                rename_pairs.push((p.clone(), parent.join(&name)));
+                rename_pairs.push((p.clone(), parent.join(name)));
             }
             // SAFETY: valid item; the name is copied by IFileOperation.
             unsafe { op.RenameItem(&item, &HSTRING::from(name.as_str()), None)? };

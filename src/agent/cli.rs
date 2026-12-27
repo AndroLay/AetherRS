@@ -17,6 +17,9 @@ FOLDERS AND FILES
   aether close <window> [--tab N]              close a window or one tab
   aether recycle <file>...                     move to the Recycle Bin (never deletes for good)
   aether locks <path>                          inspect processes currently locking a file or folder
+  aether hash <file> [--alg sha256|sha1|md5|all] [--expect <hex>]
+                                               streaming Windows CNG checksum & verification
+  aether wake                                  inspect what is keeping this PC awake (powercfg)
 
 EVERY APP
   aether do                                    list what every app can do
@@ -35,7 +38,7 @@ AI AGENTS
   aether connect                               show how to connect Claude Code, Codex and Antigravity
   aether connect claude|codex|agy              connect one of them
   aether mcp                                   MCP tool server (started by the agent, not by you)
-  aether doctor                                check what works on this PC
+  aether doctor [--repair]                     check (or repair after Windows Update) what works on this PC
 
 Add --json for machine-readable output. Exit code 0 = done, 1 = failed, 2 = wrong use.
 ";
@@ -224,6 +227,16 @@ pub fn main() -> i32 {
     }
     if cmd == "locks" {
         return run_locks_cli(&all[1..]);
+    }
+    if cmd == "hash" {
+        return run_hash_cli(&all[1..]);
+    }
+    if cmd == "wake" {
+        return run_wake_cli(&all[1..]);
+    }
+    if cmd == "doctor" && all[1..].iter().any(|x| x == "--repair") {
+        let json = all[1..].iter().any(|x| x == "--json");
+        return doctor_repair(json);
     }
     if cmd == "convert-icons" {
         let Some(src) = all.get(1) else {
@@ -570,6 +583,168 @@ fn run_locks_cli(args: &[String]) -> i32 {
                 say(&format!("pid={} app={} service={}", h.pid, h.app_name, h.service_name));
             }
         }
+    }
+    0
+}
+
+/// `aether doctor --repair [--json]` — self-healing after Windows Feature Updates (`1.4.4`).
+/// Re-syncs per-user HKCU app shortcuts/handlers and removes stale `.prev` upgrade leftovers.
+fn doctor_repair(json: bool) -> i32 {
+    let ini = crate::ini::IniStore::new();
+    let mode = ini.get("shell", "shell_mode").unwrap_or_default();
+    let desktop_mode = mode.is_empty() || mode.eq_ignore_ascii_case("replace");
+    crate::apps::sync();
+    crate::handlers::sync(desktop_mode);
+    let mut swept = 0usize;
+    let dir = crate::log::exe_dir();
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for ent in rd.flatten() {
+            let name = ent.file_name().to_string_lossy().into_owned();
+            if name.contains(".prev") && std::fs::remove_file(ent.path()).is_ok() {
+                swept += 1;
+            }
+        }
+    }
+    let rows = actions::doctor();
+    if json {
+        let checks: Vec<Json> = rows
+            .iter()
+            .map(|r| Json::obj([("check", r.0.into()), ("ok", r.1.into()), ("detail", r.2.as_str().into())]))
+            .collect();
+        say(&Json::obj([
+            ("repaired", Json::Bool(true)),
+            ("shell_mode", Json::Str(if desktop_mode { "replace".into() } else { mode })),
+            ("stale_prev_removed", Json::Num(swept as f64)),
+            ("checks", Json::Arr(checks)),
+        ])
+        .to_string());
+    } else {
+        say(&format!("Repaired per-user AetherRS registrations (mode={}, stale_prev_removed={swept}).", if desktop_mode { "replace" } else { &mode }));
+        for (what, ok, detail) in &rows {
+            say(&format!("{}  {what}: {detail}", if *ok { "OK " } else { "-- " }));
+        }
+    }
+    0
+}
+
+/// `aether hash <file> [--alg sha256|sha1|md5|all] [--expect <hex>] [--json]` (`B9`).
+fn run_hash_cli(args: &[String]) -> i32 {
+    use aether_core::hash::{hash_file, HashAlg};
+    let json = args.iter().any(|a| a == "--json");
+    let mut alg_s = "sha256".to_string();
+    let mut expect: Option<String> = None;
+    let mut file: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => {}
+            "--alg" => {
+                if let Some(v) = args.get(i + 1) {
+                    alg_s = v.to_ascii_lowercase();
+                    i += 1;
+                }
+            }
+            "--expect" => {
+                if let Some(v) = args.get(i + 1) {
+                    expect = Some(v.trim().to_ascii_lowercase());
+                    i += 1;
+                }
+            }
+            s if !s.starts_with('-') && file.is_none() => file = Some(s.to_string()),
+            _ => {}
+        }
+        i += 1;
+    }
+    let Some(file) = file else {
+        eprintln!("usage: aether hash <file> [--alg sha256|sha1|md5|all] [--expect <hex>] [--json]");
+        return 2;
+    };
+    let path = std::path::Path::new(&file);
+    let algs: Vec<HashAlg> = match alg_s.as_str() {
+        "sha256" | "sha-256" => vec![HashAlg::Sha256],
+        "sha1" | "sha-1" => vec![HashAlg::Sha1],
+        "md5" => vec![HashAlg::Md5],
+        "all" => vec![HashAlg::Sha256, HashAlg::Sha1, HashAlg::Md5],
+        _ => {
+            eprintln!("aether hash: unsupported algorithm '{alg_s}' (use sha256, sha1, md5, or all)");
+            return 2;
+        }
+    };
+    let mut results: Vec<(&'static str, String)> = Vec::new();
+    for alg in algs {
+        match hash_file(alg, path) {
+            Ok(hex) => results.push((alg.name(), hex)),
+            Err(e) => {
+                if json {
+                    say(&Json::obj([("ok", Json::Bool(false)), ("error", Json::Str(e))]).to_string());
+                } else {
+                    eprintln!("aether hash: {e}");
+                }
+                return 1;
+            }
+        }
+    }
+    let matched = expect.as_ref().map(|exp| results.iter().any(|(_, h)| h.eq_ignore_ascii_case(exp)));
+    if json {
+        let mut fields: Vec<(String, Json)> = vec![
+            ("ok".into(), Json::Bool(matched.unwrap_or(true))),
+            ("path".into(), Json::Str(path.display().to_string())),
+        ];
+        for (name, hex) in &results {
+            fields.push(((*name).to_string(), Json::Str(hex.clone())));
+        }
+        if let Some(m) = matched {
+            fields.push(("match".into(), Json::Bool(m)));
+        }
+        say(&Json::Obj(fields).to_string());
+    } else {
+        for (name, hex) in &results {
+            say(&format!("{name}: {hex}"));
+        }
+        if let Some(m) = matched {
+            say(if m { "MATCH: checksum verified" } else { "MISMATCH: checksum does NOT match expected value" });
+        }
+    }
+    if matched == Some(false) { 1 } else { 0 }
+}
+
+/// `aether wake [--json]` — "What's Keeping My PC Awake?" diagnostics via `powercfg` (`D2` / `71-7`).
+fn run_wake_cli(args: &[String]) -> i32 {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let json = args.iter().any(|a| a == "--json");
+    let run_pcfg = |arg: &str| -> (bool, String) {
+        match std::process::Command::new("powercfg").arg(arg).creation_flags(CREATE_NO_WINDOW).output() {
+            Ok(o) => {
+                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                let e = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                (o.status.success(), if !s.is_empty() { s } else { e })
+            }
+            Err(e) => (false, format!("failed to run powercfg {arg}: {e}")),
+        }
+    };
+    let (req_ok, req_out) = run_pcfg("/requests");
+    let (lw_ok, lw_out) = run_pcfg("/lastwake");
+    let needs_admin = !req_ok || req_out.to_ascii_lowercase().contains("administrator");
+    if json {
+        say(&Json::obj([
+            ("requests_ok", Json::Bool(req_ok && !needs_admin)),
+            ("needs_admin", Json::Bool(needs_admin)),
+            ("requests", Json::Str(req_out)),
+            ("lastwake_ok", Json::Bool(lw_ok)),
+            ("lastwake", Json::Str(lw_out)),
+        ])
+        .to_string());
+    } else {
+        say("=== Active Sleep Blockers (powercfg /requests) ===");
+        if needs_admin {
+            say("(Administrator privileges required to list active power requests. Run from an elevated terminal or System Tools.)");
+        } else {
+            say(&req_out);
+        }
+        say("");
+        say("=== Last Wake Source (powercfg /lastwake) ===");
+        say(&lw_out);
     }
     0
 }

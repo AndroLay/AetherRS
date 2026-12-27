@@ -1,7 +1,7 @@
 //! The Win+V panel: the clipboard history (from `cliphist`) in the bottom right corner of the pointer's screen. Enter
 //! or a click on a row copies the text, gives the focus back to the previous window and sends Ctrl+V. Esc, a click
 //! outside or Win+V again closes the panel. The history is never written to disk.
-use super::cliphist::{ch_items, ch_remove};
+use super::cliphist::{ch_is_pinned, ch_items, ch_remove, ch_toggle_pin};
 use super::prelude::*;
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
@@ -228,6 +228,11 @@ pub(super) fn clp_send_ctrl_v() {
     unsafe { SendInput(&inp, std::mem::size_of::<INPUT>() as i32) };
 }
 
+/// Alias used by `ch_paste_plain_text_now` (`Win+Shift+V`) to place plain text on the clipboard.
+pub(super) fn clp_set_plain_clipboard(text: &str) -> bool {
+    clp_set_clipboard(text)
+}
+
 /// Writes text to the clipboard as CF_UNICODETEXT. The memory is freed when it could not be handed over.
 pub(super) fn clp_set_clipboard(text: &str) -> bool {
     let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
@@ -276,6 +281,23 @@ unsafe extern "system" fn clp_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 clp_move(1);
             } else if vk == VK_DELETE.0 {
                 clp_delete(CLP_SEL_IDX.get());
+            } else if vk == b'P' as u16 {
+                let idx = CLP_SEL_IDX.get();
+                let target = CLP_ITEMS.borrow().get(idx).cloned();
+                if let Some(text) = target {
+                    ch_toggle_pin(&text);
+                    let updated = ch_items();
+                    let next_sel = updated.iter().position(|x| x == &text).unwrap_or(0);
+                    *CLP_ITEMS.borrow_mut() = updated;
+                    CLP_SEL_IDX.set(next_sel);
+                    let top = CLP_TOP.get();
+                    if next_sel < top {
+                        CLP_TOP.set(next_sel);
+                    } else if next_sel >= top + CLP_VIS {
+                        CLP_TOP.set(next_sel + 1 - CLP_VIS);
+                    }
+                    clp_repaint();
+                }
             }
             LRESULT(0)
         }
@@ -366,13 +388,15 @@ fn clp_paint(h: HWND) {
             fill_rr(8.0, y0 + 2.0, (w - 8) as f32, y0 + CLP_ROW as f32 - 2.0, 8.0, p.chip, 0.45);
             p.text
         };
-        let clean: String = raw
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .take(120)
-            .collect::<String>()
-            .trim()
-            .to_string();
+        let prefix = if ch_is_pinned(raw) { "\u{2605} " } else { "" };
+        let clean: String = format!(
+            "{prefix}{}",
+            raw.chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .take(120)
+                .collect::<String>()
+                .trim()
+        );
         text(
             &clean,
             TF_S.borrow().as_ref(),

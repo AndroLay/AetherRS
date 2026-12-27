@@ -1686,6 +1686,7 @@ const HK_COLOR: i32 = 17;
 const HK_INFO: i32 = 18;
 const HK_SHOT_WIN: i32 = 19; // Alt+PrtScn: capture the active window
 const HK_CLIP: i32 = 20; // Win+V: clipboard history panel (cliphist_ui)
+const HK_PASTE_PLAIN: i32 = 28; // Win+Shift+V: paste current clipboard as plain text (C2)
 const HK_EMOJI: i32 = 21; // Win+. and Win+;: emoji panel (emoji_ui)
 const HK_TILEALL: i32 = 22; // Win+Alt+T: tile all windows in a grid (snap.rs)
 const HK_SHOT_AREA: i32 = 23; // PrtScn: capture overlay (Rectangle / Window / Full screen / Freeform / Record)
@@ -1802,6 +1803,7 @@ fn hk_build() -> Vec<HkSlot> {
     hk_add(&mut t, wm | cm, b'Q' as u32, HK_OPEN, 0, 0, "ms-quick-assist:");
     // Parts of Explorer/TextInputHost with no replacement yet: say so instead of staying silent.
     hk_add(&mut t, wm, b'V' as u32, HK_CLIP, 0, 0, "");
+    hk_add(&mut t, wm | sm, b'V' as u32, HK_PASTE_PLAIN, 0, 0, "");
     hk_add(&mut t, wm, VK_OEM_PERIOD.0 as u32, HK_EMOJI, 0, 0, "");
     hk_add(&mut t, wm, VK_OEM_1.0 as u32, HK_EMOJI, 0, 0, "");
     hk_add(&mut t, wm, b'H' as u32, HK_INFO, 0, 0, "Voice typing needs regular Windows");
@@ -2028,6 +2030,9 @@ fn run_def(def: HkDef) {
         }
         HK_CLIP => {
             super::cliphist_ui::clp_toggle();
+        }
+        HK_PASTE_PLAIN => {
+            super::cliphist::ch_paste_plain_text_now();
         }
         HK_EMOJI => {
             super::emoji_ui::emo_toggle();

@@ -681,6 +681,16 @@ pub fn run_action(a: Act) -> String {
                 open("rasphone.exe");
                 "Opened Dial-up connections".into()
             }
+            5 => super::net_info::run_wifi_diagnostics(),
+            6 => {
+                let s = super::net_info::snapshot();
+                let txt = super::net_info::quick_copy_summary(&s);
+                if super::about_info::copy_to_clipboard(&txt) {
+                    "Copied network details to clipboard".into()
+                } else {
+                    "Could not copy network details to clipboard".into()
+                }
+            }
             _ => {
                 super::net_info::refresh_async(true);
                 "Refreshed network configuration".into()
@@ -2364,7 +2374,7 @@ pub fn sanitize_diag_line(line: &str, user: &str, computer: &str, profile: &str)
     if !computer.is_empty() && computer.len() >= 2 {
         s = replace_ci(&s, computer, "<PC>");
     }
-    s
+    aether_core::diag::redact_sensitive(&s)
 }
 
 fn replace_ci(haystack: &str, needle: &str, replacement: &str) -> String {

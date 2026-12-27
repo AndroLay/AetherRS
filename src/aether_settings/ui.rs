@@ -4294,6 +4294,8 @@ impl App {
                             format!("{} profile(s): {}", s.dialup_profiles.len(), s.dialup_profiles.join(", "))
                         }
                     }
+                    5 => it.desc.to_string(),
+                    6 => format!("{} \u{00B7} {}", s.wifi_summary, s.ethernet_summary),
                     _ => model::net_info::proxy_summary(&s),
                 }
             }

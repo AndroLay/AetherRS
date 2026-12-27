@@ -23,6 +23,7 @@ enum ToolTarget {
     Console(&'static str),
     Sys32(&'static str),
     ControlStandalone,
+    WakeDiag,
 }
 
 const TOOLS: &[LaunchTool] = &[
@@ -30,6 +31,7 @@ const TOOLS: &[LaunchTool] = &[
     LaunchTool { label: "Registry Editor", note: "Tree, search, .reg import/export, and automatic undo", kind: ToolTarget::Aether("aetheradmin.exe", &["--page=regedit"]) },
     LaunchTool { label: "Disk Cleanup & Map", note: "Largest files, storage map, and safe temporary cleanup", kind: ToolTarget::Aether("aethercleanup.exe", &[]) },
     LaunchTool { label: "Task Manager", note: "Processes, CPU, RAM, GPU, and startup impact", kind: ToolTarget::Aether("aethertaskmgr.exe", &[]) },
+    LaunchTool { label: "Sleep & wake diagnostics", note: "Inspect what is keeping this PC awake (powercfg /requests & /lastwake)", kind: ToolTarget::WakeDiag },
     LaunchTool { label: "Device Manager", note: "Windows Device Manager (devmgmt.msc)", kind: ToolTarget::Console("devmgmt.msc") },
     LaunchTool { label: "Disk Management", note: "Partitions, volumes, and drive letters (diskmgmt.msc)", kind: ToolTarget::Console("diskmgmt.msc") },
     LaunchTool { label: "Task Scheduler", note: "Scheduled tasks and triggers (taskschd.msc)", kind: ToolTarget::Console("taskschd.msc") },
@@ -156,6 +158,38 @@ impl Tool for Page {
                     }
                     ToolTarget::Console(msc) => control::open_console(msc),
                     ToolTarget::Sys32(exe) => control::open_sys32(exe),
+                    ToolTarget::WakeDiag => {
+                        let aether = crate::aether_settings::model::install_dir().join("aether.exe");
+                        std::thread::spawn(move || {
+                            use std::os::windows::process::CommandExt;
+                            let out = std::process::Command::new(&aether)
+                                .arg("wake")
+                                .creation_flags(0x0800_0000)
+                                .output()
+                                .map(|o| {
+                                    let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                                    if s.is_empty() {
+                                        String::from_utf8_lossy(&o.stderr).trim().to_string()
+                                    } else {
+                                        s
+                                    }
+                                })
+                                .unwrap_or_else(|e| format!("Could not run wake diagnostics: {e}"));
+                            let title = crate::wide::to_wide_z("Sleep & Wake Diagnostics");
+                            let body = crate::wide::to_wide_z(&out);
+                            // SAFETY: NUL-terminated UTF-16 strings on worker thread.
+                            unsafe {
+                                let _ = windows::Win32::UI::WindowsAndMessaging::MessageBoxW(
+                                    None,
+                                    crate::wide::pcw(&body),
+                                    crate::wide::pcw(&title),
+                                    windows::Win32::UI::WindowsAndMessaging::MB_OK
+                                        | windows::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION,
+                                );
+                            }
+                        });
+                        Ok(())
+                    }
                 };
                 self.said = match res {
                     Ok(()) => format!("Opened {}", crate::lang::tr(t.label)),

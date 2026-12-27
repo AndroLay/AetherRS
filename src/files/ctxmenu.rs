@@ -400,7 +400,11 @@ enum ModAction {
     OpenNewTab,
     OpenTerminal,
     CopyPath,
+    CopyPathMore,
+    CopyPathAs(crate::files::extras::CopyPathKind),
     CheckLocks,
+    Checksum,
+    FolderSize,
     Properties,
     NewFolder,
     NewTextFile,
@@ -533,8 +537,8 @@ fn draw_mod_icon(c: &Canvas, action: ModAction, glyph: &str, f_ic: &Font, cx: f3
             let col = match action {
                 ModAction::Open | ModAction::OpenNewTab | ModAction::NewTextFile => blue,
                 ModAction::OpenWith | ModAction::TogglePreview => acc,
-                ModAction::Properties | ModAction::CheckLocks => purple,
-                ModAction::CopyPath => teal,
+                ModAction::Properties | ModAction::CheckLocks | ModAction::Checksum | ModAction::FolderSize => purple,
+                ModAction::CopyPath | ModAction::CopyPathMore | ModAction::CopyPathAs(_) => teal,
                 _ => text,
             };
             c.text(glyph, f_ic, Rect { left: cx - 12.0, top: cy - 12.0, right: cx + 12.0, bottom: cy + 12.0 }, col);
@@ -1703,7 +1707,14 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
     rows.push(ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true, has_submenu: false });
     rows.push(ModRow { action: ModAction::CopyPath, glyph: "\u{E71B}", label: "Copy as path", shortcut: "Ctrl+Shift+C", sep: false, has_submenu: false });
     if first_path.is_some() {
+        rows.push(ModRow { action: ModAction::CopyPathMore, glyph: "\u{E8C8}", label: "Copy path as...", shortcut: "", sep: false, has_submenu: false });
         rows.push(ModRow { action: ModAction::CheckLocks, glyph: "\u{E72E}", label: "What's using this file?", shortcut: "", sep: false, has_submenu: false });
+    }
+    if single_file.is_some() {
+        rows.push(ModRow { action: ModAction::Checksum, glyph: "\u{E73E}", label: "Verify checksum (SHA-256)...", shortcut: "", sep: false, has_submenu: false });
+    }
+    if single_dir.is_some() {
+        rows.push(ModRow { action: ModAction::FolderSize, glyph: "\u{E9D9}", label: "Calculate folder size", shortcut: "", sep: false, has_submenu: false });
     }
     rows.push(ModRow { action: ModAction::OpenTerminal, glyph: "\u{E756}", label: "Open in Terminal", shortcut: "F4", sep: false, has_submenu: false });
     rows.push(ModRow { action: ModAction::Properties, glyph: "\u{E946}", label: "Properties", shortcut: "Alt+Enter", sep: false, has_submenu: false });
@@ -1722,6 +1733,18 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
             ways.push(row(archive::Kind::Rar, "RAR: with WinRAR"));
         }
         act = run_modern_popup(frame_hwnd, pt, dark, Vec::new(), ways);
+    }
+    if act == ModAction::CopyPathMore {
+        use crate::files::extras::CopyPathKind;
+        let row = |k, label| ModRow { action: ModAction::CopyPathAs(k), glyph: "\u{E71B}", label, shortcut: "", sep: false, has_submenu: false };
+        let kinds = vec![
+            row(CopyPathKind::Unquoted, "Unquoted path"),
+            row(CopyPathKind::FileName, "File name only"),
+            row(CopyPathKind::ParentDir, "Parent folder path"),
+            row(CopyPathKind::FileUri, "File URI (file:///)"),
+            row(CopyPathKind::WslPath, "WSL path (/mnt/...)"),
+        ];
+        act = run_modern_popup(frame_hwnd, pt, dark, Vec::new(), kinds);
     }
     let frame = frame_hwnd.0 as isize;
     let say = move |text: String, failed: bool| crate::files::wndproc::post_note(frame, text, failed);
@@ -1886,6 +1909,39 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
             fm_with_win(frame_hwnd, |w| crate::files::bar::fm_run_verb(w, false, &v));
             true
         }
+        ModAction::CopyPathMore => true,
+        ModAction::CopyPathAs(kind) => {
+            let mut lines = Vec::new();
+            for i in 0..count {
+                if let Ok(it) = unsafe { psia.GetItemAt(i) } {
+                    if let Some(p) = fs_path(&it) {
+                        lines.push(crate::files::extras::format_path_as(&p, kind));
+                    }
+                }
+            }
+            if !lines.is_empty() {
+                copy_text_clip(frame_hwnd, &lines.join("\r\n"));
+            }
+            true
+        }
+        ModAction::Checksum => {
+            if let Some(fp) = single_file {
+                let owner_raw = frame_hwnd.0 as isize;
+                std::thread::spawn(move || {
+                    show_checksum_dialog(HWND(owner_raw as *mut c_void), &fp);
+                });
+            }
+            true
+        }
+        ModAction::FolderSize => {
+            if let Some(dp) = single_dir {
+                let owner_raw = frame_hwnd.0 as isize;
+                std::thread::spawn(move || {
+                    show_folder_size_dialog(HWND(owner_raw as *mut c_void), &dp);
+                });
+            }
+            true
+        }
         ModAction::CheckLocks => {
             if let Some(p) = first_path {
                 let owner_raw = frame_hwnd.0 as isize;
@@ -1903,6 +1959,102 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
         }
         _ => true,
     }
+}
+
+/// Compute SHA-256, SHA-1, and MD5 off the UI thread and offer to copy SHA-256 to clipboard (`B9`).
+fn show_checksum_dialog(owner: HWND, path: &std::path::Path) {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+    let title = to_wide_z("File Checksum");
+    let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    match aether_core::hash::hash_file_all(path) {
+        Ok((sha256, sha1, md5)) => {
+            let body = format!(
+                "{name} ({bytes} bytes)\n\nSHA-256:\n{sha256}\n\nSHA-1:\n{sha1}\n\nMD5:\n{md5}\n\nClick Yes to copy SHA-256 to the clipboard."
+            );
+            let bw = to_wide_z(&body);
+            // SAFETY: NUL-terminated UTF-16 strings; runs on its own worker thread.
+            let res = unsafe { MessageBoxW(Some(owner), pcw(&bw), pcw(&title), MB_YESNO | MB_ICONINFORMATION) };
+            if res == IDYES {
+                copy_text_clip(owner, &sha256);
+            }
+        }
+        Err(e) => {
+            let bw = to_wide_z(&format!("Could not compute checksum for {name}:\n{e}"));
+            unsafe { let _ = MessageBoxW(Some(owner), pcw(&bw), pcw(&title), MB_OK | MB_ICONWARNING); }
+        }
+    }
+}
+
+/// Compute folder size on demand off the UI thread, skipping symlinks and cloud-only OneDrive placeholders (`B3`).
+fn show_folder_size_dialog(owner: HWND, root: &std::path::Path) {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
+    const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
+    const MAX_ENTRIES: u64 = 500_000;
+
+    let mut total_bytes: u64 = 0;
+    let mut files: u64 = 0;
+    let mut folders: u64 = 0;
+    let mut skipped_cloud: u64 = 0;
+    let mut truncated = false;
+    let mut stack = vec![root.to_path_buf()];
+
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for ent in rd.flatten() {
+            if files + folders >= MAX_ENTRIES {
+                truncated = true;
+                break;
+            }
+            let Ok(ft) = ent.file_type() else { continue };
+            if ft.is_symlink() {
+                continue;
+            }
+            if ft.is_dir() {
+                folders += 1;
+                stack.push(ent.path());
+            } else if ft.is_file() {
+                files += 1;
+                if let Ok(meta) = ent.metadata() {
+                    let attrs = meta.file_attributes();
+                    if (attrs & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)) != 0 {
+                        skipped_cloud += 1;
+                    } else {
+                        total_bytes = total_bytes.saturating_add(meta.len());
+                    }
+                }
+            }
+        }
+        if truncated {
+            break;
+        }
+    }
+
+    let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.display().to_string());
+    let human = format_bytes_human(total_bytes);
+    let mut body = format!(
+        "{name}\n\nTotal local size: {human} ({total_bytes} bytes)\nFiles: {files}\nSubfolders: {folders}"
+    );
+    if skipped_cloud > 0 {
+        body.push_str(&format!("\nSkipped cloud-only placeholders (not hydrated): {skipped_cloud}"));
+    }
+    if truncated {
+        body.push_str(&format!("\n(Stopped after scanning {MAX_ENTRIES} entries)"));
+    }
+    let title = to_wide_z("Folder Size");
+    let bw = to_wide_z(&body);
+    unsafe { let _ = MessageBoxW(Some(owner), pcw(&bw), pcw(&title), MB_OK | MB_ICONINFORMATION); }
+}
+
+fn format_bytes_human(bytes: u64) -> String {
+    const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB"];
+    let mut v = bytes as f64;
+    let mut u = 0usize;
+    while v >= 1024.0 && u + 1 < UNITS.len() {
+        v /= 1024.0;
+        u += 1;
+    }
+    if u == 0 { format!("{bytes} B") } else { format!("{v:.2} {}", UNITS[u]) }
 }
 
 fn forward_menu_msg(m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {

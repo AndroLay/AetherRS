@@ -745,8 +745,66 @@ pub(crate) fn clip_set(h: HWND, s: &str) -> bool {
     }
 }
 
-/// Ctrl+Shift+C: copy the paths of the selected items (quoted, one per line) or the active folder, like "Copy as path".
-pub(crate) fn copy_path(w: &mut FmWin) {
+/// Format variants for Advanced Copy Path (`B1` / `71-1`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyPathKind {
+    Quoted,
+    Unquoted,
+    FileName,
+    ParentDir,
+    FileUri,
+    WslPath,
+}
+
+/// Format a filesystem path according to `CopyPathKind`.
+pub fn format_path_as(path: &std::path::Path, kind: CopyPathKind) -> String {
+    let raw = path.to_string_lossy();
+    match kind {
+        CopyPathKind::Quoted => format!("\"{raw}\""),
+        CopyPathKind::Unquoted => raw.into_owned(),
+        CopyPathKind::FileName => path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| raw.into_owned()),
+        CopyPathKind::ParentDir => path
+            .parent()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| raw.into_owned()),
+        CopyPathKind::FileUri => {
+            let slash = raw.replace('\\', "/");
+            let mut enc = String::with_capacity(slash.len() + 16);
+            enc.push_str("file:///");
+            for b in slash.trim_start_matches('/').bytes() {
+                match b {
+                    b' ' => enc.push_str("%20"),
+                    b'#' => enc.push_str("%23"),
+                    b'%' => enc.push_str("%25"),
+                    b'?' => enc.push_str("%3F"),
+                    _ => enc.push(b as char),
+                }
+            }
+            enc
+        }
+        CopyPathKind::WslPath => {
+            let b = raw.as_bytes();
+            if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+                let drive = (b[0] as char).to_ascii_lowercase();
+                let rest = raw[2..].replace('\\', "/");
+                let rest = rest.trim_start_matches('/');
+                if rest.is_empty() {
+                    format!("/mnt/{drive}")
+                } else {
+                    format!("/mnt/{drive}/{rest}")
+                }
+            } else {
+                raw.replace('\\', "/")
+            }
+        }
+    }
+}
+
+/// Copy paths of the selected items (or active folder) in any `CopyPathKind` format (`B1`).
+pub(crate) fn copy_path_as(w: &mut FmWin, kind: CopyPathKind) {
     let mut out: Vec<String> = Vec::new();
     if let Some(fv) = folder_view(w) {
         if let Ok(arr) = unsafe { fv.GetSelection(false) } {
@@ -755,7 +813,8 @@ pub(crate) fn copy_path(w: &mut FmWin) {
             for i in 0..n {
                 if let Ok(it) = unsafe { arr.GetItemAt(i) } {
                     if let Ok(s) = unsafe { it.GetDisplayName(SIGDN_FILESYSPATH) } {
-                        out.push(format!("\"{}\"", String::from_utf16_lossy(unsafe { s.as_wide() })));
+                        let p = String::from_utf16_lossy(unsafe { s.as_wide() });
+                        out.push(format_path_as(std::path::Path::new(&p), kind));
                         unsafe { CoTaskMemFree(Some(s.0 as *const c_void)) };
                     }
                 }
@@ -765,7 +824,7 @@ pub(crate) fn copy_path(w: &mut FmWin) {
     if out.is_empty() {
         let p = cur_path(w);
         if !p.is_empty() {
-            out.push(format!("\"{}\"", p));
+            out.push(format_path_as(std::path::Path::new(&p), kind));
         }
     }
     if out.is_empty() {
@@ -776,6 +835,11 @@ pub(crate) fn copy_path(w: &mut FmWin) {
     if clip_set(w.h, &out.join("\r\n")) {
         fm_status(w, &if n == 1 { "Path copied".to_string() } else { format!("{} paths copied", n) }, false);
     }
+}
+
+/// Ctrl+Shift+C: copy the paths of the selected items (quoted, one per line) or the active folder, like "Copy as path".
+pub(crate) fn copy_path(w: &mut FmWin) {
+    copy_path_as(w, CopyPathKind::Quoted);
 }
 
 /// "Open in Terminal": launches the user's configured default terminal in the active folder.

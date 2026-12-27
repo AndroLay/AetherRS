@@ -14,7 +14,7 @@ pub(crate) mod search_view;
 pub mod state;
 pub(crate) mod filter;
 pub(crate) mod split;
-pub(crate) mod ops;
+pub mod ops;
 pub(crate) mod viewopts;
 pub(crate) mod props;
 pub(crate) mod services;

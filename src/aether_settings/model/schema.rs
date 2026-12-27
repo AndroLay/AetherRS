@@ -1911,6 +1911,8 @@ fn all_pages() -> Vec<Page> {
                 act(Act::ProxySetBypass, "Proxy bypass list", "Addresses that bypass the manual proxy (semicolon-separated)").i('\u{E8FD}').g("Proxy"),
                 act(Act::NetInfo(3), "Dial-up", "Reading available dial-up connections\u{2026}").i('\u{E717}').g("Dial-up"),
                 act(Act::LaunchTarget("ms-settings:network-dialup"), "Add or manage dial-up connections", "Configure dial-up credentials, properties, and connections in Windows Settings").i('\u{E717}').g("Dial-up"),
+                act(Act::NetInfo(5), "Run network & Wi-Fi diagnostics", "Check adapter, IPv4/DHCP, gateway, DNS, and internet reachability on demand").i('\u{E9D9}').g("Diagnostics"),
+                act(Act::NetInfo(6), "Copy network details", "Copy Wi-Fi, Ethernet, IPv4, DNS, proxy, and adapter summary to clipboard").i('\u{E8C8}').g("Diagnostics"),
                 live_choice(LiveChoiceId::Pc(PcChoice::Nearby), super::quick::NEARBY_OPTS, "Nearby sharing", "Who may send files to this PC").i('\u{E72D}').g("More Network Options"),
                 act(Act::LaunchTarget("ms-settings:network"), "More Network Options (Windows Settings)", "Open native Windows Network & Internet settings").i('\u{E713}').g("More Network Options"),
                 act(Act::LaunchTarget("ncpa.cpl"), "Network adapters", "Classic adapter list for advanced IP, DNS, and bindings").i('\u{E839}').g("More Network Options"),

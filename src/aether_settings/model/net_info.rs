@@ -396,6 +396,103 @@ pub fn hotspot_summary() -> String {
     }
 }
 
+/// Pure verdict formatter for Wi-Fi / Network diagnostics (`E1` / `E3`).
+pub fn format_diag_verdict(
+    adapter: &str,
+    ipv4: &str,
+    gateway: &str,
+    dns_server: &str,
+    gateway_ok: bool,
+    dns_ok: bool,
+    internet_ok: bool,
+) -> String {
+    if ipv4.is_empty() {
+        return format!("Adapter ({adapter}): no IPv4 address assigned. Check Wi-Fi connection, Ethernet cable, or Flight Mode.");
+    }
+    if ipv4.starts_with("169.254.") {
+        return format!("DHCP failed on {adapter} (self-assigned {ipv4}). Restart your router or reconnect to the network.");
+    }
+    if !gateway.is_empty() && !gateway_ok {
+        return format!("Router/gateway ({gateway}) did not respond on {adapter} ({ipv4}). Check Wi-Fi signal or cable.");
+    }
+    if !dns_ok {
+        let ds = if dns_server.is_empty() { "default DNS" } else { dns_server };
+        return format!("Router reachable, but DNS lookup failed ({ds}). Check DNS settings or VPN/proxy.");
+    }
+    if !internet_ok {
+        return format!("DNS resolved on {adapter} ({ipv4}), but outbound internet connection timed out (firewall, captive portal, or ISP outage).");
+    }
+    format!("Healthy on {adapter} \u{00B7} IPv4 {ipv4} \u{00B7} Gateway & DNS OK \u{00B7} Internet reachable")
+}
+
+/// Run an on-demand, step-by-step network diagnostic (Adapter -> IPv4/DHCP -> Gateway -> DNS -> Internet).
+/// Zero background polling; runs only when explicitly invoked by the user (`E1` / `E3`).
+pub fn run_wifi_diagnostics() -> String {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let ip_out = run_cmd("ipconfig", &["/all"]);
+    let (mut adapter, mut ipv4, mut gateway, mut dns) = (String::new(), String::new(), String::new(), String::new());
+    let (mut cur_name, mut cur_ip, mut cur_gw, mut cur_dns) = (String::new(), String::new(), String::new(), String::new());
+    let mut commit = |name: &str, ip: &str, gw: &str, d: &str| {
+        if ipv4.is_empty() && !ip.is_empty() && !ip.starts_with("127.") {
+            adapter = name.to_string();
+            ipv4 = ip.to_string();
+            gateway = gw.to_string();
+            dns = d.to_string();
+        }
+    };
+    for raw in ip_out.lines() {
+        if !raw.starts_with(' ') && raw.ends_with(':') {
+            commit(&cur_name, &cur_ip, &cur_gw, &cur_dns);
+            cur_name = raw.trim_end_matches(':').trim().to_string();
+            cur_ip.clear();
+            cur_gw.clear();
+            cur_dns.clear();
+            continue;
+        }
+        if let Some((k, v)) = raw.split_once(':') {
+            let kl = k.trim().to_ascii_lowercase();
+            let val = v.trim();
+            if kl.contains("ipv4 address") && cur_ip.is_empty() {
+                cur_ip = val.split('(').next().unwrap_or(val).trim().to_string();
+            } else if kl.contains("default gateway") && cur_gw.is_empty() && !val.is_empty() {
+                cur_gw = val.to_string();
+            } else if kl.contains("dns servers") && cur_dns.is_empty() && !val.is_empty() {
+                cur_dns = val.to_string();
+            }
+        }
+    }
+    commit(&cur_name, &cur_ip, &cur_gw, &cur_dns);
+    if adapter.is_empty() {
+        adapter = "Active network".into();
+    }
+    let gw_ok = if gateway.is_empty() {
+        false
+    } else {
+        !run_cmd("ping", &["-n", "1", "-w", "1200", &gateway]).is_empty()
+    };
+    let resolved: Vec<_> = ("dns.msftncsi.com", 80u16)
+        .to_socket_addrs()
+        .map(|it| it.take(2).collect())
+        .unwrap_or_default();
+    let dns_ok = !resolved.is_empty();
+    let internet_ok = resolved
+        .iter()
+        .any(|addr| TcpStream::connect_timeout(addr, Duration::from_secs(2)).is_ok());
+    format_diag_verdict(&adapter, &ipv4, &gateway, &dns, gw_ok, dns_ok, internet_ok)
+}
+
+/// Format a clean plain-text network summary for one-click clipboard copy (`E2`).
+pub fn quick_copy_summary(s: &NetSnapshot) -> String {
+    format!(
+        "Wi-Fi: {}\r\nEthernet: {} ({})\r\nProxy: {}\r\nAdapters: {}",
+        s.wifi_summary,
+        s.ethernet_summary,
+        s.ethernet_details,
+        proxy_summary(s),
+        s.adapters_short
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

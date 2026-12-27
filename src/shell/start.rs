@@ -965,6 +965,58 @@ fn st_add_hit(hit: StHit) {
     ST_N_HITS.set(n);
 }
 
+/// Built-in Command Palette actions triggered with `>` in Start Search (`C3`).
+/// Zero extra daemon — reuses the existing Start Search overlay and `ST_HIT_CMD` pipeline.
+struct PaletteCmd {
+    id: &'static str,
+    label: &'static str,
+    keywords: &'static str,
+}
+
+const PALETTE_CMDS: &[PaletteCmd] = &[
+    PaletteCmd { id: "theme-dark", label: "> Theme: Switch to Dark mode", keywords: "theme dark night mode appearance" },
+    PaletteCmd { id: "theme-light", label: "> Theme: Switch to Light mode", keywords: "theme light day mode appearance" },
+    PaletteCmd { id: "theme-system", label: "> Theme: Follow Windows system", keywords: "theme system auto mode" },
+    PaletteCmd { id: "settings", label: "> Open AetherRS Settings", keywords: "settings preferences config" },
+    PaletteCmd { id: "settings-net", label: "> Network & Wi-Fi Diagnostics", keywords: "network wifi internet diagnostics" },
+    PaletteCmd { id: "settings-apps", label: "> Open Installed Apps & Default Apps", keywords: "apps default installed uninstall" },
+    PaletteCmd { id: "settings-updates", label: "> Check for AetherRS Updates", keywords: "updates version upgrade" },
+    PaletteCmd { id: "clipboard", label: "> Open Clipboard History (Win+V)", keywords: "clipboard history paste pin" },
+    PaletteCmd { id: "files", label: "> Open Aether File Explorer", keywords: "files explorer folder" },
+    PaletteCmd { id: "taskmgr", label: "> Open Aether Task Manager", keywords: "task manager cpu ram processes" },
+    PaletteCmd { id: "cleanup", label: "> Open Disk Cleanup & Storage Map", keywords: "cleanup disk storage space" },
+    PaletteCmd { id: "wake", label: "> Sleep & Wake Diagnostics (powercfg)", keywords: "wake sleep powercfg awake battery" },
+    PaletteCmd { id: "lock", label: "> Lock PC", keywords: "lock screen workstation" },
+    PaletteCmd { id: "reload", label: "> Reload AetherRS Shell Configuration", keywords: "reload refresh restart config shell" },
+];
+
+fn run_palette_cmd(id: &str) {
+    panel_close();
+    match id {
+        "theme-dark" | "theme-light" | "theme-system" => {
+            let val = match id { "theme-dark" => "dark", "theme-light" => "light", _ => "system" };
+            let store = crate::aether_settings::model::Store::new();
+            store.set("shell", "theme", Some(val));
+            let _ = crate::aether_settings::model::notify_shell();
+        }
+        "settings" => { pan_uri("aethersettings.exe"); }
+        "settings-net" => { pan_uri("aethersettings.exe --page=network"); }
+        "settings-apps" => { pan_uri("aethersettings.exe --page=apps"); }
+        "settings-updates" => { pan_uri("aethersettings.exe --page=updates"); }
+        "clipboard" => { super::cliphist_ui::clp_toggle(); }
+        "files" => { pan_uri("aetherfiles.exe"); }
+        "taskmgr" => { pan_uri("aethertaskmgr.exe"); }
+        "cleanup" => { pan_uri("aethercleanup.exe"); }
+        "wake" => { pan_uri("aetheradmin.exe --page=system"); }
+        "lock" => {
+            // SAFETY: standard Win32 LockWorkStation call.
+            unsafe { let _ = windows::Win32::System::Shutdown::LockWorkStation(); }
+        }
+        "reload" => { let _ = crate::aether_settings::model::notify_shell(); }
+        _ => {}
+    }
+}
+
 /// The name shown for a result. Out of range → empty.
 pub(crate) fn st_hit_name(h: &StHit) -> String {
     match h.kind {
@@ -982,7 +1034,16 @@ pub(crate) fn st_hit_name(h: &StHit) -> String {
             .map(|r| st_wide_to_string(&r.name[h.reference as usize]))
             .unwrap_or_default(),
         ST_HIT_CALC => ST_CALC.borrow().clone(),
-        ST_HIT_CMD => ST_CMD_TEXT.borrow().clone(),
+        ST_HIT_CMD => {
+            if h.reference > 0 {
+                PALETTE_CMDS
+                    .get((h.reference - 1) as usize)
+                    .map(|c| c.label.to_string())
+                    .unwrap_or_default()
+            } else {
+                ST_CMD_TEXT.borrow().clone()
+            }
+        }
         _ => APPS
             .borrow()
             .get(h.reference as usize)
@@ -1311,10 +1372,29 @@ pub fn st_search() {
         }
     }
 
-    // Command: only when there is one. Without the sign for it too, when nothing has that name but a program or a place.
+    // Command Palette (`>`): match built-in actions first, and still allow running arbitrary commands.
+    if mode == W12Q_CMD {
+        let needle = rest.trim().to_ascii_lowercase();
+        let mut shown = 0usize;
+        for (i, cmd) in PALETTE_CMDS.iter().enumerate() {
+            let label_low = cmd.label.to_ascii_lowercase();
+            let hit = needle.is_empty()
+                || needle
+                    .split_whitespace()
+                    .all(|tok| label_low.contains(tok) || cmd.keywords.contains(tok));
+            if hit {
+                let score = if needle.is_empty() { 1150 - i as i32 } else { 1200 - i as i32 };
+                st_add_hit(st_make_hit(ST_HIT_CMD, (i + 1) as i32, score, -1, 0, i as i32));
+                shown += 1;
+                if shown >= 8 {
+                    break;
+                }
+            }
+        }
+    }
     if (mode == W12Q_CMD && !rest.is_empty()) || (normal && !named && runs(rest)) {
         *ST_CMD_TEXT.borrow_mut() = st_clip_units(&format!("Run: {rest}"), 95);
-        st_add_hit(st_make_hit(ST_HIT_CMD, 0, 1100, -1, 0, -1));
+        st_add_hit(st_make_hit(ST_HIT_CMD, 0, 1050, -1, 0, -1));
     }
 
     // Files: only ask again when the query's key changed.
@@ -1508,6 +1588,12 @@ pub fn st_open_hit(k: i32) {
             panel_close();
         }
         ST_HIT_CMD => {
+            if h.reference > 0 {
+                if let Some(cmd) = PALETTE_CMDS.get((h.reference - 1) as usize) {
+                    run_palette_cmd(cmd.id);
+                }
+                return;
+            }
             let query = st_query_string();
             let mut rest: &str = &query;
             let _ = w12_query_classify(&query, Some(&mut rest));
