@@ -56,7 +56,7 @@ Not sure yet? Choose **Side by side**: AetherRS and the Windows desktop then run
 
 ### Good to know
 
-- **Going back to Windows?** Save your work first: *Windows only* also closes the apps of AetherRS.
+- **Going back to Windows?** Your open AetherRS and Windows apps stay open when switching between *AetherRS only*, *Side by side*, *Apps only*, and *Windows only*.
 - **Apps from the Microsoft Store work too.** Some of them need Explorer, so AetherRS starts it quietly in the background.
 - **For a live wallpaper**, the built-in scenes are lighter on memory than a video.
 - **AetherRS brings its own taskbar**, so tools made for the taskbar of Windows, such as StartAllBack, are not needed.
@@ -219,8 +219,8 @@ Get-FileHash AetherRS-Setup.exe -Algorithm SHA256                     # compare 
 **Updates** come from the releases here and are only installed when their checksum is right. You can switch them off in
 Settings > Home.
 
-**Back to Windows:** save your work, then choose *Windows only* in Settings > Home. In an emergency press
-`Ctrl+Alt+Shift+Backspace`, or remove AetherRS in Windows' list of apps. [Every way back](docs/RECOVERY.md), also when nothing works.
+**Back to Windows:** choose *Windows only* in Settings > Home (your open apps stay open), press `Ctrl+Alt+Shift+Backspace` in an emergency, or remove
+AetherRS in Windows' list of apps. [Every way back](docs/RECOVERY.md), also when nothing works.
 
 <details>
 <summary><b>Setting up several PCs</b></summary>
