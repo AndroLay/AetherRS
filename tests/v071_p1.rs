@@ -182,10 +182,10 @@ fn taskbar_preview_layout_photos_sort_and_action_history() {
     use aether_rs::photos::{sort_photo_list, SortMode};
     use aether_rs::shell::tb_preview::preview_layout;
 
-    // 71-19: Taskbar live preview layout caps at 4 cards and keeps close button inside each card.
-    let (tw, th, rects) = preview_layout(6, 200, 140, 10, 8, 20);
-    assert_eq!(rects.len(), 4);
-    assert_eq!(tw, 10 * 2 + 4 * 200 + 3 * 8);
+    // 71-19: Taskbar live preview layout caps at 6 cards and keeps close button inside each card.
+    let (tw, th, rects) = preview_layout(8, 200, 140, 10, 8, 20);
+    assert_eq!(rects.len(), 6);
+    assert_eq!(tw, 10 * 2 + 6 * 200 + 5 * 8);
     assert_eq!(th, 10 * 2 + 140);
     for (card, close) in &rects {
         assert!(close.left >= card.left && close.right <= card.right);
@@ -202,4 +202,88 @@ fn taskbar_preview_layout_photos_sort_and_action_history() {
     let hist = aether_core::diag::recent_actions();
     assert!(!hist.is_empty());
     assert!(!hist[0].contains("secret_tok_999"));
+}
+
+#[test]
+fn optical_icon_crop_and_macos_dock_wave_and_studio_layout() {
+    use aether_rs::shell::core_c1::optical_crop_box;
+    use aether_rs::shell::core_c2::macos_dock_wave;
+    use aether_rs::shell::widgets::{studio_compute_layout, studio_stage_pose};
+    use windows::Win32::Foundation::RECT;
+
+    // 1. Optical icon crop trims excessive transparent padding around a tiny centered icon.
+    let (w, h) = (64u32, 64u32);
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    for y in 16..48 {
+        for x in 16..48 {
+            let idx = ((y * w + x) * 4) as usize;
+            px[idx] = 255;
+            px[idx + 1] = 200;
+            px[idx + 2] = 100;
+            px[idx + 3] = 255;
+        }
+    }
+    let crop = optical_crop_box(&px, w, h).expect("padded icon should be cropped");
+    assert_eq!(crop, (16, 16, 32, 32));
+
+    // Full-bleed icon spans the entire canvas; completely transparent image returns None.
+    let full = vec![255u8; (w * h * 4) as usize];
+    assert_eq!(optical_crop_box(&full, w, h), Some((0, 0, w, h)));
+    let empty = vec![0u8; (w * h * 4) as usize];
+    assert!(optical_crop_box(&empty, w, h).is_none());
+
+    // 2. macOS wave dock magnification returns `(scale_boost, pos_shift)` peaking on hovered icon and parting neighbors.
+    let centers = [100.0, 150.0, 200.0, 250.0, 300.0];
+    let wave = macos_dock_wave(200.0, &centers, 50.0, 0.56);
+    assert_eq!(wave.len(), 5);
+    assert!((wave[2].0 - 0.56).abs() < 0.01, "center hovered icon should peak at strength: {:?}", wave[2]);
+    assert!(wave[1].0 > 0.15 && wave[1].0 < wave[2].0, "left neighbor should smoothly fall off: {:?}", wave[1]);
+    assert!(wave[3].0 > 0.15 && wave[3].0 < wave[2].0, "right neighbor should smoothly fall off: {:?}", wave[3]);
+    assert!(wave[1].1 < 0.0 && wave[3].1 > 0.0, "neighbors should shift outward away from center");
+    let off = macos_dock_wave(200.0, &centers, 50.0, 0.0);
+    assert!(off.iter().all(|&(b, dx)| b.abs() < 0.001 && dx.abs() < 0.001));
+
+    // 3. Desktop 3-Panel Studio layout is strictly non-overlapping on 1920x1080 and 1280x720.
+    for (mw, mh) in [(1920.0f32, 1080.0f32), (1280.0, 720.0)] {
+        let lay = studio_compute_layout(mw, mh);
+        assert!(lay.left.right < lay.stage_box.left);
+        assert!(lay.stage_box.right < lay.right.left);
+        assert!(lay.top.bottom < lay.left.top);
+        assert!(lay.stage_box.bottom < lay.footer.top);
+        let mon = RECT { left: 0, top: 0, right: mw as i32, bottom: mh as i32 };
+        let (ox, oy, sc) = studio_stage_pose(&mon, 1.0);
+        assert!(sc > 0.25 && sc < 0.85, "stage scale {sc}");
+        assert!(ox >= lay.left.right && oy >= lay.top.bottom);
+    }
+}
+
+#[test]
+fn default_apps_override_format_parity_and_volume_tick_and_gallery_month() {
+    use aether_rs::aether_settings::model::default_apps::parse_aether_override;
+    use aether_rs::photos::month_from_unix;
+    use aether_rs::tones::volume_tick_wav;
+
+    // Canonical openwith.rs format: exe_path|ui_name|aumid|cmd_template
+    let (name, target) = parse_aether_override(r"C:\Program Files\Markpad\markpad.exe|Markpad").unwrap();
+    assert_eq!(name, "Markpad");
+    assert_eq!(target, r"C:\Program Files\Markpad\markpad.exe");
+
+    // Packaged UWP/Store app format: |ui_name|aumid
+    let (uwp_name, uwp_aumid) = parse_aether_override("|Photos|Microsoft.Windows.Photos_8wekyb3d8bbwe!App").unwrap();
+    assert_eq!(uwp_name, "Photos");
+    assert_eq!(uwp_aumid, "Microsoft.Windows.Photos_8wekyb3d8bbwe!App");
+
+    // Legacy backwards-compatible format: app_name|exe_path
+    let (leg_name, leg_exe) = parse_aether_override(r"VS Code|C:\Users\dev\Code.exe").unwrap();
+    assert_eq!(leg_name, "VS Code");
+    assert_eq!(leg_exe, r"C:\Users\dev\Code.exe");
+
+    // Volume change WAV tick generates a valid RIFF WAVE header and returns None when muted (0).
+    let wav = volume_tick_wav(50, 60).expect("volume tick should synthesize WAV bytes");
+    assert!(wav.len() > 44 && &wav[0..4] == b"RIFF" && &wav[8..12] == b"WAVE");
+    assert!(volume_tick_wav(50, 0).is_none());
+
+    // Gallery month grouping computes exact civil month/year from Unix timestamps.
+    assert_eq!(month_from_unix(1_735_689_600), (202501, "January 2025".to_string())); // 2025-01-01T00:00:00Z
+    assert_eq!(month_from_unix(0), (0, "Unknown date".to_string()));
 }

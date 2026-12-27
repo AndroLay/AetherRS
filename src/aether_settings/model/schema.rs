@@ -714,6 +714,9 @@ pub fn pages() -> Vec<Page> {
     for (id, section) in SIDEBAR {
         let Some(h) = HUBS.iter().find(|h| h.id == id) else {
             out.extend(take(id).map(|p| Page { section, ..p }));
+            if id == "updates" {
+                out.extend(take("update_history").map(|p| Page { section, ..p }));
+            }
             continue;
         };
         let inside: Vec<Page> = h.pages.iter().filter_map(|p| take(p)).map(|p| Page { section, ..p }).collect();

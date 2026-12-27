@@ -27,6 +27,7 @@ use gfx::{inside, rect, BAR, INFO_W};
 use img::Decoded;
 
 pub use actions::{crop_bgra, transform_bgra};
+pub use img::month_from_unix;
 pub use win::run;
 
 pub(crate) const T_SLIDE: usize = 1;
