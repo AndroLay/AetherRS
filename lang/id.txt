@@ -5057,3 +5057,4 @@ Tabs, tags, fast search, and Windows shell namespace compatibility = Tab, tag, p
 Independent Applications (run without Windows Explorer) = Aplikasi Independen (berjalan tanpa Windows Explorer)
 These apps operate with AetherRS without requiring Windows Explorer to run. = Aplikasi ini berjalan bersama AetherRS tanpa memerlukan Windows Explorer.
 Opening these may start Windows Explorer side by side with AetherRS — normal compatibility behavior. = Membuka aplikasi ini dapat menjalankan Windows Explorer berdampingan dengan AetherRS — perilaku kompatibilitas normal.
+What's using this file? = Apa yang sedang memakai file ini?

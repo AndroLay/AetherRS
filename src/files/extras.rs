@@ -716,16 +716,7 @@ fn select_all(w: &mut FmWin, mode: u8) {
 /// Path of the active folder (file system); empty when it is not a file folder (Home, This PC).
 pub(crate) fn cur_path(w: &mut FmWin) -> String {
     let Some(t) = fm_active(w) else { return String::new() };
-    if t.cur.is_null() {
-        return String::new();
-    }
-    let mut buf = [0u16; 260];
-    if unsafe { SHGetPathFromIDListW(t.cur, &mut buf) }.as_bool() {
-        let n = buf.iter().position(|&c| c == 0).unwrap_or(0);
-        String::from_utf16_lossy(&buf[..n])
-    } else {
-        String::new()
-    }
+    crate::files::state::pidl_to_path(t.cur).unwrap_or_default()
 }
 
 /// Put `s` on the clipboard as Unicode text.

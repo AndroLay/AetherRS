@@ -7,7 +7,7 @@
 mod read;
 mod write;
 
-pub use read::{extract, is_plain};
+pub use read::{extract, is_plain, single_root_dir};
 pub use write::create;
 
 use std::path::PathBuf;

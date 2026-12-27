@@ -2,7 +2,7 @@
 //! Win11 Mica transfer progress window with live throughput graph (`area_grad`),
 //! Pause/Resume, Cancel, ETA, items remaining, and expandable details.
 
-mod problem;
+pub mod problem;
 
 pub use problem::{describe, Answer, Ask, Problem, Question};
 
@@ -433,9 +433,83 @@ fn write_undo_journal(pairs: &[(PathBuf, PathBuf)], is_move: bool, path: &Path) 
 #[derive(Clone, Copy, PartialEq)]
 enum Clash {
     Replace,
+    ReplaceIfNewer,
     KeepBoth,
     Skip,
     Cancel,
+}
+
+/// True when `src` has a strictly newer modification timestamp than `dst` (safe fallback: false if unreadable).
+pub fn is_source_newer(src: &Path, dst: &Path) -> bool {
+    let Ok(sm) = std::fs::metadata(src).and_then(|m| m.modified()) else { return false };
+    let Ok(dm) = std::fs::metadata(dst).and_then(|m| m.modified()) else { return false };
+    sm > dm
+}
+
+fn fmt_clash_size(b: u64) -> String {
+    if b < 1024 {
+        format!("{b} B")
+    } else if b < 1024 * 1024 {
+        format!("{:.1} KB", b as f64 / 1024.0)
+    } else if b < 1024 * 1024 * 1024 {
+        format!("{:.2} MB", b as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{:.2} GB", b as f64 / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
+fn fmt_clash_time(t: std::time::SystemTime) -> String {
+    let Ok(d) = t.duration_since(std::time::UNIX_EPOCH) else { return "unknown date".into() };
+    let secs = d.as_secs() as i64;
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    // Howard Hinnant civil_from_days (UTC)
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {:02}:{:02} UTC", sod / 3600, (sod % 3600) / 60)
+}
+
+/// Build a concise side-by-side comparison summary for conflicting source & destination items (P0.2).
+pub fn describe_clash(clash: &[PathBuf], dest: &Path, is_move: bool) -> String {
+    let folder = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dest.display().to_string());
+    let verb = if is_move { "Moving" } else { "Copying" };
+    let mut lines = vec![format!("{verb} to \"{folder}\".")];
+    if let Some(src) = clash.first() {
+        if let Some(name) = src.file_name() {
+            let dst = dest.join(name);
+            let sm = std::fs::metadata(src).ok();
+            let dm = std::fs::metadata(&dst).ok();
+            if let (Some(sm), Some(dm)) = (sm, dm) {
+                let s_sz = if sm.is_dir() { "Folder".into() } else { fmt_clash_size(sm.len()) };
+                let d_sz = if dm.is_dir() { "Folder".into() } else { fmt_clash_size(dm.len()) };
+                let s_tm = sm.modified().ok().map(fmt_clash_time).unwrap_or_else(|| "unknown".into());
+                let d_tm = dm.modified().ok().map(fmt_clash_time).unwrap_or_else(|| "unknown".into());
+                let verdict = match (sm.modified().ok(), dm.modified().ok()) {
+                    (Some(a), Some(b)) if a > b => "Source is newer",
+                    (Some(a), Some(b)) if a < b => "Destination is newer",
+                    (Some(_), Some(_)) => "Same modification time",
+                    _ => "Dates unavailable",
+                };
+                lines.push(String::new());
+                lines.push(format!("Source:      {s_sz}  ({s_tm})"));
+                lines.push(format!("Destination: {d_sz}  ({d_tm})"));
+                lines.push(format!("Comparison:  {verdict}"));
+                if clash.len() > 1 {
+                    let newer_cnt = clash.iter().filter(|s| s.file_name().is_some_and(|n| is_source_newer(s, &dest.join(n)))).count();
+                    lines.push(format!("({newer_cnt} of {} conflicting items are newer in source)", clash.len()));
+                }
+            }
+        }
+    }
+    lines.join("\n")
 }
 
 /// Items whose name already exists in another destination folder (same-folder copies get "- Copy").
@@ -466,9 +540,10 @@ fn ask_clash(clash: &[PathBuf], dest: &Path, is_move: bool) -> Clash {
     } else {
         format!("The destination has {} items with the same names", clash.len())
     });
-    let content = HSTRING::from(format!("{} to \"{folder}\".", if is_move { "Moving" } else { "Copying" }));
+    let content = HSTRING::from(describe_clash(clash, dest, is_move));
     let buttons = [
         TASKDIALOG_BUTTON { nButtonID: 100, pszButtonText: w!("Replace the files in the destination") },
+        TASKDIALOG_BUTTON { nButtonID: 103, pszButtonText: w!("Replace only if newer\nOverwrites older destination files and skips the rest") },
         TASKDIALOG_BUTTON { nButtonID: 101, pszButtonText: w!("Keep both\nNew items get a number, like \"name (2)\"") },
         TASKDIALOG_BUTTON { nButtonID: 102, pszButtonText: w!("Skip these files") },
     ];
@@ -500,6 +575,7 @@ fn ask_clash(clash: &[PathBuf], dest: &Path, is_move: bool) -> Clash {
     }
     match pressed {
         100 => Clash::Replace,
+        103 => Clash::ReplaceIfNewer,
         101 => Clash::KeepBoth,
         102 => Clash::Skip,
         _ => Clash::Cancel,
@@ -1557,6 +1633,12 @@ pub fn run() -> i32 {
             if !clash.is_empty() {
                 match ask_clash(&clash, d, is_move) {
                     Clash::Replace => {}
+                    Clash::ReplaceIfNewer => {
+                        sources.retain(|s| {
+                            !clash.contains(s)
+                                || s.file_name().is_some_and(|n| is_source_newer(s, &d.join(n)))
+                        });
+                    }
                     Clash::KeepBoth => keep_both = true,
                     Clash::Skip => sources.retain(|s| !clash.contains(s)),
                     Clash::Cancel => return 0,

@@ -770,6 +770,39 @@ fn launch_default_windows_handler(owner: HWND, file_path: &Path) -> bool {
 /// 4. Launches the real Windows default handler directly (Win32 command template OR UWP `ActivateForFile`)
 ///    without ever triggering Windows 11's broken `OpenWith.exe` loop in `AetherRS only`.
 /// 5. Only when no valid default app exists at all, opens our crisp AetherRS Open With picker.
+/// Detect deceptive double extensions where a document/image/archive extension precedes an
+/// executable or script extension (e.g. `invoice.pdf.exe`, `photo.jpg.scr`, `archive.zip.bat`).
+pub fn suspicious_double_extension(path: &Path) -> Option<(&'static str, &'static str)> {
+    const EXEC_EXTS: &[&str] = &[
+        "exe", "scr", "bat", "cmd", "com", "pif", "msi", "vbs", "vbe", "js", "jse", "wsf", "hta", "ps1", "lnk",
+    ];
+    const DECOY_EXTS: &[&str] = &[
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "csv", "odt",
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "svg",
+        "mp3", "wav", "mp4", "mkv", "avi", "mov", "zip", "rar", "7z", "iso",
+    ];
+    let name = path.file_name()?.to_str()?;
+    let (stem, outer) = name.rsplit_once('.')?;
+    let outer_low = outer.to_ascii_lowercase();
+    let &outer_static = EXEC_EXTS.iter().find(|&&e| e == outer_low)?;
+    let (_, inner) = stem.rsplit_once('.')?;
+    let inner_low = inner.to_ascii_lowercase();
+    let &inner_static = DECOY_EXTS.iter().find(|&&e| e == inner_low)?;
+    Some((inner_static, outer_static))
+}
+
+fn confirm_double_extension(owner: HWND, path: &Path, decoy: &str, actual: &str) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO};
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+    let msg = format!(
+        "\"{name}\" looks like a .{decoy} file, but it is actually an executable (.{actual}) program.\n\nOnly run it if you trust the source. Run this file anyway?"
+    );
+    let title = to_wide_z("AetherRS Security Warning");
+    let body = to_wide_z(&msg);
+    // SAFETY: null-terminated strings outlive modal MessageBoxW; No is default (MB_DEFBUTTON2).
+    unsafe { MessageBoxW(Some(owner), pcw(&body), pcw(&title), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES }
+}
+
 pub fn activate_file(owner: HWND, file_path: &Path) -> bool {
     if !file_path.is_file() {
         return false;
@@ -777,6 +810,12 @@ pub fn activate_file(owner: HWND, file_path: &Path) -> bool {
     // Choosing a file for another app: hand it over instead of opening it.
     if crate::files::picker::active() {
         return crate::files::picker::accept(vec![file_path.to_string_lossy().into_owned()]);
+    }
+    // P0.4: Warn before executing deceptive double-extension files (e.g., invoice.pdf.exe).
+    if let Some((decoy, actual)) = suspicious_double_extension(file_path) {
+        if !confirm_double_extension(owner, file_path, decoy, actual) {
+            return true; // blocked safely
+        }
     }
     let ext = file_path
         .extension()
@@ -1180,7 +1219,7 @@ fn collect_openwith_list_exes(root: HKEY, sub: &str, out: &mut Vec<String>) {
     for idx in 0..48u32 {
         let mut nb = [0u16; 64];
         let mut nl = nb.len() as u32;
-        let mut data = [0u16; 260];
+        let mut data = [0u16; 1024];
         let mut dl = (data.len() * 2) as u32;
         let mut ty = REG_VALUE_TYPE(0);
         if unsafe {

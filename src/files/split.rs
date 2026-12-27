@@ -203,13 +203,7 @@ pub(crate) fn transfer(w: &mut FmWin, mv: bool) {
         return;
     };
     let src_paths = crate::files::ops::selected(w);
-    let mut dst_buf = [0u16; 260];
-    let dst_dir = if unsafe { windows::Win32::UI::Shell::SHGetPathFromIDListW(dest_pidl, &mut dst_buf) }.as_bool() {
-        let len = dst_buf.iter().position(|&c| c == 0).unwrap_or(dst_buf.len());
-        Some(std::path::PathBuf::from(String::from_utf16_lossy(&dst_buf[..len])))
-    } else {
-        None
-    };
+    let dst_dir = crate::files::state::pidl_to_path(dest_pidl).map(std::path::PathBuf::from);
     // Only names that are free now: undo must never touch a file that was there before the operation.
     let expected_pairs: Vec<(std::path::PathBuf, std::path::PathBuf)> = dst_dir
         .as_ref()

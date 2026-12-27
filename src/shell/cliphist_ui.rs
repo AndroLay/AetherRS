@@ -94,6 +94,13 @@ fn clp_open() {
         return;
     };
     CLP_WND.set(hwnd);
+    // 1.1.5: Exclude Clipboard History popup from screen sharing / capture tools (Zoom, Teams, Discord, OBS).
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity(
+            hwnd,
+            windows::Win32::UI::WindowsAndMessaging::WDA_EXCLUDEFROMCAPTURE,
+        );
+    }
     // Apply Windows 11 DWM rounded corners so the Win+V popup matches the shell design language.
     unsafe {
         let pref = aether_core::corners::dwm();

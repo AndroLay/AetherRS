@@ -5057,3 +5057,4 @@ Tabs, tags, fast search, and Windows shell namespace compatibility = Pestañas, 
 Independent Applications (run without Windows Explorer) = Aplicaciones independientes (funcionan sin el Explorador de Windows)
 These apps operate with AetherRS without requiring Windows Explorer to run. = Estas aplicaciones funcionan con AetherRS sin necesidad de ejecutar el Explorador de Windows.
 Opening these may start Windows Explorer side by side with AetherRS — normal compatibility behavior. = Al abrirlas puede iniciarse el Explorador de Windows junto a AetherRS: comportamiento normal de compatibilidad.
+What's using this file? = ¿Qué programa usa este archivo?

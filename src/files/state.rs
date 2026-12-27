@@ -280,3 +280,24 @@ pub struct FmSearchResult {
     /// The results' PIDLs (at most FM_SEARCH_MAX, n = how many).
     pub pidl: Vec<PCIDLIST_ABSOLUTE>,
 }
+
+/// Convert a shell PIDL to a filesystem path with full long-path (>260 char) support via `SHGetPathFromIDListEx` (P0.3).
+pub(crate) fn pidl_to_path(pidl: *const windows::Win32::UI::Shell::Common::ITEMIDLIST) -> Option<String> {
+    if pidl.is_null() {
+        return None;
+    }
+    let mut buf = vec![0u16; 4096];
+    // SAFETY: valid PIDL and 4096-wchar buffer.
+    let ok = unsafe {
+        windows::Win32::UI::Shell::SHGetPathFromIDListEx(
+            pidl,
+            &mut buf,
+            windows::Win32::UI::Shell::GPFIDL_DEFAULT,
+        )
+    };
+    if !ok.as_bool() || buf[0] == 0 {
+        return None;
+    }
+    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..n]))
+}

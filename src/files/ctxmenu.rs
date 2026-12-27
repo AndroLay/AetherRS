@@ -400,6 +400,7 @@ enum ModAction {
     OpenNewTab,
     OpenTerminal,
     CopyPath,
+    CheckLocks,
     Properties,
     NewFolder,
     NewTextFile,
@@ -532,7 +533,7 @@ fn draw_mod_icon(c: &Canvas, action: ModAction, glyph: &str, f_ic: &Font, cx: f3
             let col = match action {
                 ModAction::Open | ModAction::OpenNewTab | ModAction::NewTextFile => blue,
                 ModAction::OpenWith | ModAction::TogglePreview => acc,
-                ModAction::Properties => purple,
+                ModAction::Properties | ModAction::CheckLocks => purple,
                 ModAction::CopyPath => teal,
                 _ => text,
             };
@@ -1701,6 +1702,9 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
     }
     rows.push(ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true, has_submenu: false });
     rows.push(ModRow { action: ModAction::CopyPath, glyph: "\u{E71B}", label: "Copy as path", shortcut: "Ctrl+Shift+C", sep: false, has_submenu: false });
+    if first_path.is_some() {
+        rows.push(ModRow { action: ModAction::CheckLocks, glyph: "\u{E72E}", label: "What's using this file?", shortcut: "", sep: false, has_submenu: false });
+    }
     rows.push(ModRow { action: ModAction::OpenTerminal, glyph: "\u{E756}", label: "Open in Terminal", shortcut: "F4", sep: false, has_submenu: false });
     rows.push(ModRow { action: ModAction::Properties, glyph: "\u{E946}", label: "Properties", shortcut: "Alt+Enter", sep: false, has_submenu: false });
     rows.push(ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true, has_submenu: false });
@@ -1880,6 +1884,15 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
         ModAction::Delete => {
             let v = to_wide_z("delete");
             fm_with_win(frame_hwnd, |w| crate::files::bar::fm_run_verb(w, false, &v));
+            true
+        }
+        ModAction::CheckLocks => {
+            if let Some(p) = first_path {
+                let owner_raw = frame_hwnd.0 as isize;
+                std::thread::spawn(move || {
+                    crate::copy_dlg::problem::show_locks_dialog(HWND(owner_raw as *mut c_void), &p);
+                });
+            }
             true
         }
         ModAction::Properties => {

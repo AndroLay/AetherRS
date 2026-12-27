@@ -25,7 +25,7 @@ pub(crate) mod control;
 pub mod takeover;
 pub(crate) mod archive;
 pub(crate) mod ctxmenu;
-pub(crate) mod details;
+pub mod details;
 pub(crate) mod print_meta;
 pub(crate) mod sidebar;
 pub(crate) mod thispc;

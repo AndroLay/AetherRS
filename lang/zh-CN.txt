@@ -5057,3 +5057,4 @@ Tabs, tags, fast search, and Windows shell namespace compatibility = 标签页�
 Independent Applications (run without Windows Explorer) = 独立应用（无需 Windows 资源管理器即可运行）
 These apps operate with AetherRS without requiring Windows Explorer to run. = 这些应用可与 AetherRS 配合运行，无需启动 Windows 资源管理器。
 Opening these may start Windows Explorer side by side with AetherRS — normal compatibility behavior. = 打开这些应用可能会与 AetherRS 并行启动 Windows 资源管理器，属于正常兼容行为。
+What's using this file? = 查看占用此文件的程序

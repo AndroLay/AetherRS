@@ -160,15 +160,7 @@ pub(crate) unsafe fn bytes_to_cotask_pidl(bytes: &[u8]) -> *mut ITEMIDLIST {
 }
 
 fn pidl_fs_path(pidl: *const ITEMIDLIST) -> Option<String> {
-    if pidl.is_null() {
-        return None;
-    }
-    let mut buf = [0u16; 260];
-    if unsafe { SHGetPathFromIDListW(pidl, &mut buf) }.as_bool() && buf[0] != 0 {
-        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        return Some(String::from_utf16_lossy(&buf[..n]));
-    }
-    None
+    crate::files::state::pidl_to_path(pidl)
 }
 
 fn known_folder_path(id: &GUID) -> Option<String> {

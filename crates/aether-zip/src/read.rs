@@ -140,6 +140,31 @@ pub fn is_plain(zip: &Path) -> bool {
     File::open(zip).map_err(Error::from).and_then(|f| list(&f)).is_ok()
 }
 
+/// If every safe entry inside `zip` lives inside a single top-level directory, returns that folder's name.
+/// Returns `Ok(None)` when extraction would scatter multiple top-level items (or a loose top-level file),
+/// signaling that callers should wrap extraction into a dedicated folder (P0.4 / ND2).
+pub fn single_root_dir(zip: &Path) -> Result<Option<String>, Error> {
+    let f = File::open(zip)?;
+    let entries = list(&f)?;
+    let mut root: Option<String> = None;
+    for e in &entries {
+        let Some(rel) = &e.to else { continue };
+        let mut comps = rel.components();
+        let Some(first) = comps.next() else { continue };
+        let first_s = first.as_os_str().to_string_lossy().into_owned();
+        // A bare top-level file (not inside a directory) always needs a wrapper folder.
+        if !e.dir && comps.next().is_none() {
+            return Ok(None);
+        }
+        match &root {
+            None => root = Some(first_s),
+            Some(prev) if !prev.eq_ignore_ascii_case(&first_s) => return Ok(None),
+            _ => {}
+        }
+    }
+    Ok(root)
+}
+
 struct Tools {
     z: Decompress,
     from: Vec<u8>,

@@ -16,6 +16,7 @@ FOLDERS AND FILES
   aether focus <window> [--tab N]              bring a window (and tab) to the front
   aether close <window> [--tab N]              close a window or one tab
   aether recycle <file>...                     move to the Recycle Bin (never deletes for good)
+  aether locks <path>                          inspect processes currently locking a file or folder
 
 EVERY APP
   aether do                                    list what every app can do
@@ -220,6 +221,9 @@ pub fn main() -> i32 {
     }
     if cmd == "addon" {
         return run_addon_cli(&all[1..]);
+    }
+    if cmd == "locks" {
+        return run_locks_cli(&all[1..]);
     }
     if cmd == "convert-icons" {
         let Some(src) = all.get(1) else {
@@ -519,4 +523,53 @@ fn run_addon_cli(args: &[String]) -> i32 {
             0
         }
     }
+}
+
+/// `aether locks <path> [--json]` — read-only File Lock Inspector powered by Windows Restart Manager (P0.1).
+fn run_locks_cli(args: &[String]) -> i32 {
+    let json = args.iter().any(|a| a == "--json");
+    let Some(target) = args.iter().find(|a| !a.starts_with('-')) else {
+        eprintln!("usage: aether locks <path> [--json]");
+        return 2;
+    };
+    let path = std::path::Path::new(target);
+    if !path.exists() {
+        if json {
+            say(&Json::obj([("ok", Json::Bool(false)), ("error", Json::Str("path not found".into()))]).to_string());
+        } else {
+            eprintln!("aether locks: path not found: {target}");
+        }
+        return 1;
+    }
+    let holders = crate::copy_dlg::problem::inspect_locks(path);
+    if json {
+        let items: Vec<Json> = holders
+            .iter()
+            .map(|h| {
+                Json::obj([
+                    ("pid", Json::Num(h.pid as f64)),
+                    ("app", Json::Str(h.app_name.clone())),
+                    ("service", Json::Str(h.service_name.clone())),
+                ])
+            })
+            .collect();
+        say(&Json::obj([
+            ("ok", Json::Bool(true)),
+            ("path", Json::Str(path.display().to_string())),
+            ("count", Json::Num(holders.len() as f64)),
+            ("holders", Json::Arr(items)),
+        ])
+        .to_string());
+    } else if holders.is_empty() {
+        say(&format!("unlocked path={}", path.display()));
+    } else {
+        for h in &holders {
+            if h.service_name.is_empty() {
+                say(&format!("pid={} app={}", h.pid, h.app_name));
+            } else {
+                say(&format!("pid={} app={} service={}", h.pid, h.app_name, h.service_name));
+            }
+        }
+    }
+    0
 }

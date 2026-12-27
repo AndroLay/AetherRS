@@ -52,7 +52,7 @@ pub fn format_physical_size(w_cm: f64, h_cm: f64) -> String {
 /// True when Windows has a real desktop executable registered for `.ext` (e.g. CorelDRAW, Illustrator, Inkscape).
 pub fn has_registered_app(ext: &str) -> bool {
     let dot = to_wide_z(&format!(".{ext}"));
-    let mut buf = [0u16; 260];
+    let mut buf = [0u16; 1024];
     let mut len = buf.len() as u32;
     let ok = unsafe {
         AssocQueryStringW(

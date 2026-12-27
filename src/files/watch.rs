@@ -81,20 +81,14 @@ fn list(dir: &str) -> Option<Snap> {
 }
 
 fn open(pidl: *const ITEMIDLIST) -> (HANDLE, String) {
-    if pidl.is_null() {
-        return (HANDLE::default(), String::new());
-    }
-    let mut buf = [0u16; 260];
-    // SAFETY: MAX_PATH buffer; pidl valid while the tab lives.
-    if !unsafe { SHGetPathFromIDListW(pidl, &mut buf) }.as_bool() || buf[0] == 0 {
+    let Some(dir) = crate::files::state::pidl_to_path(pidl) else {
         return (HANDLE::default(), String::new()); // virtual folder (This PC, Home, etc.): leave it to DefView
-    }
-    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    let dir = String::from_utf16_lossy(&buf[..n]);
+    };
+    let wide = crate::wide::to_wide_z(&dir);
     // Name and size only; attributes deliberately not (OneDrive keeps changing them).
     let filter = FILE_NOTIFY_CHANGE(FILE_NOTIFY_CHANGE_FILE_NAME.0 | FILE_NOTIFY_CHANGE_DIR_NAME.0 | FILE_NOTIFY_CHANGE_SIZE.0);
-    // SAFETY: buf is NUL-terminated.
-    match unsafe { FindFirstChangeNotificationW(PCWSTR(buf.as_ptr()), false, filter) } {
+    // SAFETY: wide is NUL-terminated.
+    match unsafe { FindFirstChangeNotificationW(PCWSTR(wide.as_ptr()), false, filter) } {
         Ok(h) if !h.is_invalid() => (h, dir),
         _ => (HANDLE::default(), String::new()),
     }

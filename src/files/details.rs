@@ -803,6 +803,18 @@ fn preview_host_rect(h: HWND) -> RECT {
 const VIDEO_EXTS: &[&str] = &["mp4", "mkv", "mov", "avi", "wmv", "webm", "m4v", "mpg", "mpeg", "ts", "3gp", "flv"];
 const AUDIO_EXTS: &[&str] = &["mp3", "m4a", "flac", "wav", "wma", "aac", "ogg", "opus"];
 
+/// Warn when a file or folder path approaches or exceeds legacy Windows `MAX_PATH` (260 chars).
+pub fn long_path_warning(path: &Path) -> Option<String> {
+    let chars = path.as_os_str().to_string_lossy().chars().count();
+    if chars >= 260 {
+        Some(format!("{chars} chars (exceeds 260 — legacy apps may fail)"))
+    } else if chars >= 240 {
+        Some(format!("{chars} chars (near 260-char legacy limit)"))
+    } else {
+        None
+    }
+}
+
 /// What Windows knows about a photo, video, song or document, formatted the way File Explorer shows it.
 fn file_facts(path: &Path, ext: &str) -> Vec<(&'static str, String)> {
     use windows::Win32::System::Com::CoTaskMemFree;
@@ -1043,6 +1055,15 @@ fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: boo
     }
 
     let mut facts = if is_dir || cloud { Vec::new() } else { file_facts(&path, &ext) };
+    // P0.3: Long path warning (>= 240/260 chars) & 3.1.2: Symlink / Junction target display.
+    if let Some(warn) = long_path_warning(&path) {
+        facts.insert(0, ("Long path", warn));
+    }
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        if let Ok(target) = std::fs::read_link(&path) {
+            facts.insert(0, ("Link target", target.display().to_string()));
+        }
+    }
     if let Some(pm) = &print_meta {
         if let (Some(wc), Some(hc)) = (pm.width_cm, pm.height_cm) {
             facts.insert(0, ("Print size", crate::files::print_meta::format_physical_size(wc, hc)));
