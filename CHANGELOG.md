@@ -2,6 +2,29 @@
 
 All notable changes to **AetherRS** are documented in this file.
 
+## [0.7.1] - Unreleased
+
+### Added
+- **Data Safety & File Protection (P0):**
+  - **File Lock Inspector (`What's using this file?`)**: read-only Windows Restart Manager inspection for both files and folders in File Explorer's right-click menu and via `aether locks <path> [--json]`.
+  - **Smart File Conflict Comparison**: file copy/move clash dialog compares source vs. destination size and modification time, adding a **Replace only if newer** choice.
+  - **Long Path Awareness**: replaced 260-char path buffers in File Explorer PIDL resolution with 4,096-char `SHGetPathFromIDListEx` and added length warnings (`>= 240/260` chars) plus symlink/junction targets in the Details pane.
+  - **Double-Extension Security Warning & Safe Archive Inspection**: default-No confirmation before launching suspicious disguised executables (e.g. `.pdf.exe`, `.docx.scr`) plus `aether_zip::single_root_dir()` alongside Zip-Slip path guards.
+- **File Explorer Productivity (P1/P2):**
+  - **Advanced Copy Path (`Copy path as...`)**: copy unquoted path, filename only, parent folder, `file:///` URI, or WSL `/mnt/...` path.
+  - **Expanded Batch Rename (`batch_rename_plan`)**: supports `#` numbering, `{name}`/`{n}` templates, `s/find/replace/`, `lower:`, `upper:`, invalid-character validation, and pre-flight duplicate/collision blocking.
+  - **File Checksum Verifier (`Verify checksum (SHA-256)...` & `aether hash`)**: zero-dependency streaming Windows CNG (`bcrypt.dll`) SHA-256, SHA-1, and MD5 calculation with `--expect` matching and one-click clipboard copy.
+  - **Folder Size on Demand (`Calculate folder size`)**: background bounded walk skipping symlinks and cloud-only OneDrive placeholders (never hydrates cloud files).
+- **Shell, Clipboard, Network & System Diagnostics:**
+  - **Clipboard History Enhancements**: screen-capture exclusion (`WDA_EXCLUDEFROMCAPTURE`), pin/unpin entries (`P` in `Win+V`), and **Paste as plain text** (`Win+Shift+V`).
+  - **Start Command Palette (`>`)**: built-in instant commands for theme switching, Settings pages, Clipboard History, Lock PC, Reload Shell, and diagnostics inside Start Search with zero extra background daemons.
+  - **Network & Wi-Fi Diagnostics + Quick Copy**: on-demand step-by-step adapter → IPv4/DHCP → gateway → DNS → internet reachability check and one-click details copy in *Settings > Network and Internet*.
+  - **Sleep & Wake Diagnostics (`aether wake` & System Tools)**: inspects `powercfg /requests` and `/lastwake` with honest administrator-privilege reporting.
+  - **Self-Healing Repair (`aether doctor --repair`)**: re-syncs app handlers and cleans stale `.prev` backup files after Windows Feature Updates.
+
+### Improved & Hardened
+- **Architecture & Security Hardening**: contiguous 2-allocation `lang.rs` translation table (eliminating ~10,000 per-process `String` allocations), debug-only UI thread check on `SyncCell`, MCP `settings.change` deny-list for sensitive shell/add-on/policy keys, privacy-safe token & path redaction (`aether_core::diag::redact_sensitive`) wired into diagnostic exports, adversarial parser tests (`aether-widget-sdk`, `aether-ical`, `agent::json`, `themes`), and updated `docs/AETHERRS_OVERVIEW.md`, `docs/ARCHITECTURE.md`, and `docs/REPO_MAP.md`.
+
 ## [0.7.0] - 2026-12-27 (beta)
 
 ### Added
