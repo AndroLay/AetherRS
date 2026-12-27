@@ -98,6 +98,9 @@ pub const LOOK: &[(&str, &str)] = &[
     ("shell", "notchanim"),
     ("shell", "notchmain"),
     ("shell", "npage_custom"),
+    ("shell", "uifont"),
+    ("shell", "uifontscale"),
+    ("shell", "splashstyle"),
 ];
 
 /// Also part of a look, but without a row of their own in Settings: they are changed on the taskbar or in the notch itself.
@@ -131,29 +134,46 @@ fn whole_look() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
     LOOK.iter().chain(MORE_LOOK)
 }
 
-/// Parts of a look that can be left out when a theme is used: key in `[themes]`, title, what it is.
-const PARTS: &[(&str, &str, &str)] = &[
-    ("p_colors", "Colors and effects", "Dark or light, accent color, corners, glass, animations, and File Explorer"),
-    (SHAPE, "Shape of the taskbar", "Dock or full bar, where it is, what is on it, and Alt+Tab"),
-    ("p_barlook", "Colors of the taskbar", "Its color, glass, and corners. They suit every shape"),
-    ("p_notch", "Notch, notifications, and volume", "Whether there is a notch, its shape and colors, and how messages look"),
-    ("p_desktop", "Widgets and window gaps", "Which widgets there are and where"),
-    ("p_background", "Background", "The wallpaper, when the theme has one"),
-    ("p_icons", "Icons and pointers", "When the theme has its own"),
+/// 10 independent personalization categories that compose a Global Theme (O3/O4).
+pub const PARTS: &[(&str, &str, &str)] = &[
+    ("p_icons", "Icon Theme", "App, system, folder, and file icons (reversible presentation layer)"),
+    ("p_cursors", "Cursor Theme", "Pointer styles across cursor states"),
+    ("p_colors", "Color Scheme", "Dark or light mode, accent color, surfaces, borders, and File Explorer colors"),
+    ("p_background", "Wallpaper Theme", "Desktop wallpaper, slideshow, and live wallpaper"),
+    (SHAPE, "Desktop & Shell Style", "Taskbar shape and colors, dock/top bar, notch, notifications, and Alt+Tab"),
+    ("p_desktop", "Widget Theme & Layout", "Desktop widgets, layout, and window tiling gaps"),
+    ("p_typography", "Font & Typography Theme", "UI font family and scale for AetherRS surfaces"),
+    ("p_sounds", "Sound Theme", "Notification and interaction audio feedback"),
+    ("p_animations", "Animation & Effects Theme", "Glass blur, corner radius, motion presets, and reduced-motion"),
+    ("p_splash", "Splash & Startup Theme", "AetherRS startup transition and loading screen"),
 ];
 
 /// The part of a theme most people have made their own already.
 const SHAPE: &str = "p_bar";
 
-fn part_of(sec: &str, key: &str) -> &'static str {
+pub fn part_of(sec: &str, key: &str) -> &'static str {
     match (sec, key) {
         ("livewall", _) => "p_background",
         ("windows", _) | (_, "widgets") => "p_desktop",
-        ("files", _) | (_, "theme" | "accent" | "glass" | "animpreset" | "corners") => "p_colors",
-        (_, k) if k.starts_with("notch") || k.starts_with("npage_") || k.starts_with("ncard_") || matches!(k, "sounds" | "notifstyle" | "notifpos" | "hudstyle" | "poplook") => "p_notch",
-        (_, "iconpack" | "cursorpack" | "iconframe") => "p_icons",
-        (_, k) if k.starts_with("tb") || k == "barcorners" => "p_barlook",
+        (_, "iconpack" | "iconframe") => "p_icons",
+        (_, "cursorpack") => "p_cursors",
+        (_, "uifont" | "uifontscale") => "p_typography",
+        (_, "sounds") => "p_sounds",
+        (_, "splashstyle") => "p_splash",
+        (_, "glass" | "animpreset" | "corners" | "barcorners" | "alttabanim" | "notchanim" | "notchcorners" | "barzoom") => "p_animations",
+        ("files", _) | (_, "theme" | "accent" | "tbcolormode" | "tbcolor" | "tbopacity" | "notchcolor" | "notchaccent" | "notchopacity") => "p_colors",
         _ => SHAPE,
+    }
+}
+
+/// True when `th` explicitly includes settings/assets belonging to category `part_key`.
+pub fn theme_includes_part(th: &Theme, part_key: &str) -> bool {
+    match part_key {
+        "p_background" => th.picture.is_some() || th.values.iter().any(|(s, k, _)| part_of(s, k) == "p_background"),
+        "p_desktop" => th.widgets.is_some() || th.values.iter().any(|(s, k, _)| part_of(s, k) == "p_desktop"),
+        "p_icons" => th.pack.is_some() || th.values.iter().any(|(s, k, _)| part_of(s, k) == "p_icons"),
+        "p_cursors" => th.pack.is_some() || th.values.iter().any(|(s, k, _)| part_of(s, k) == "p_cursors"),
+        _ => th.whole || th.values.iter().any(|(s, k, _)| part_of(s, k) == part_key),
     }
 }
 
@@ -556,15 +576,303 @@ pub fn theme_items() -> Vec<Item> {
             .i('\u{E8B5}')
             .g("Icons & pointers"),
     );
+    v.push(
+        super::schema::item("shell", "uifont", "UI font (AetherRS apps)", "Typography for AetherRS panels and surfaces without modifying Windows system fonts", Kind::Choice {
+            def: "",
+            opts: &[("", "Segoe UI Variable (Default)"), ("Segoe UI", "Segoe UI"), ("Calibri", "Calibri"), ("Consolas", "Consolas (Monospace)")],
+        })
+        .i('\u{E8D2}')
+        .g("Typography & startup"),
+    );
+    v.push(
+        super::schema::item("shell", "splashstyle", "Startup & splash appearance", "AetherRS desktop initialization transition (never modifies Windows boot/login)", Kind::Choice {
+            def: "calm",
+            opts: &[("calm", "Calm fade"), ("minimal", "Minimal"), ("off", "Instant (Reduced motion)")],
+        })
+        .i('\u{E7E8}')
+        .g("Typography & startup"),
+    );
     for (key, title, what) in PARTS {
-        v.push(t("themes", key, title, what, true).i('\u{E73E}').g("What a theme changes"));
+        v.push(t("themes", key, title, what, true).i('\u{E73E}').g("What a Global Theme changes"));
     }
-    v.push(t("themes", "askbar", "Ask before the taskbar changes its shape", "You choose each time whether your own stays", true).i('\u{E90E}').g("What a theme changes"));
-    v.push(act(Act::SaveTheme, "Save my look", "Keeps your colors, taskbar, notch, widgets, and effects as a theme, also to give to others").i('\u{E74E}').g("Save and share"));
-    v.push(t("themes", "picture", "Include my wallpaper", "Anyone you give the theme to gets your picture too", false).i('\u{EB9F}').g("Save and share"));
-    v.push(act(Act::OpenTheme, "Open a theme file", "You see it here first. A theme can only change the look, nothing else").i('\u{E8E5}').g("Save and share"));
-    v.push(act(Act::ThemeFolder, "Themes folder", "Delete or rename your themes here").i('\u{E838}').g("Save and share"));
+    v.push(t("themes", "askbar", "Ask which components to apply before changing a Global Theme", "Shows per-category checkboxes so your individual overrides stay safe", true).i('\u{E90E}').g("What a Global Theme changes"));
+    v.push(act(Act::SaveTheme, "Save current look as Preset", "Saves your complete personalization configuration as a reusable preset").i('\u{E74E}').g("Presets & backup"));
+    v.push(act(Act::ExportThemePreset, "Export preset to Desktop", "Exports your active personalization preset as a shareable .aethertheme file").i('\u{EDE1}').g("Presets & backup"));
+    v.push(t("themes", "picture", "Include my wallpaper in presets", "Embeds your desktop picture inside saved or exported presets", false).i('\u{EB9F}').g("Presets & backup"));
+    v.push(act(Act::OpenTheme, "Import theme or preset file", "Preview a .aethertheme or .aetherpack file before applying").i('\u{E8E5}').g("Presets & backup"));
+    v.push(act(Act::RestorePrevTheme, "Restore previous look", "Rolls back to the configuration automatically saved before your last theme change").i('\u{E7A7}').g("Presets & backup"));
+    v.push(act(Act::ResetThemeDefault, "Reset personalization to default", "Restores all AetherRS personalization categories to clean defaults (saves backup first)").i('\u{E777}').g("Presets & backup"));
+    v.push(act(Act::ThemeFolder, "Manage presets & themes folder", "Rename, duplicate, or delete saved themes and presets").i('\u{E838}').g("Presets & backup"));
     v
+}
+
+/// Interactive per-component Global Theme confirmation dialog (O4, Section 4.2).
+/// Lets the user choose which of the 10 personalization categories to apply without overwriting unchecked overrides.
+fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collections::HashSet<&'static str>> {
+    use std::cell::RefCell;
+    use std::collections::HashSet;
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{GetStockObject, DEFAULT_GUI_FONT, HBRUSH, COLOR_WINDOW};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::HiDpi::GetDpiForSystem;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use crate::wide::{pcw, to_wide_z};
+
+    if store.get("themes", "askbar").as_deref() == Some("0") {
+        let chosen: HashSet<&'static str> = PARTS
+            .iter()
+            .filter(|(k, _, _)| store.get("themes", k).as_deref() != Some("0"))
+            .map(|(k, _, _)| *k)
+            .collect();
+        return Some(chosen);
+    }
+
+    struct DlgState {
+        done: bool,
+        accepted: bool,
+        checks: [bool; 10],
+        boxes: [HWND; 10],
+    }
+    thread_local! {
+        static DLG: RefCell<Option<DlgState>> = const { RefCell::new(None) };
+    }
+    const ID_APPLY: usize = 1001;
+    const ID_CANCEL: usize = 1002;
+    const ID_CHK0: usize = 2000;
+
+    unsafe extern "system" fn dlg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        match m {
+            WM_COMMAND => {
+                let id = wp.0 & 0xFFFF;
+                if id == ID_APPLY {
+                    DLG.with(|d| {
+                        if let Some(st) = d.borrow_mut().as_mut() {
+                            for i in 0..PARTS.len().min(10) {
+                                let checked = SendMessageW(st.boxes[i], 0x00F0, None, None).0 != 0; // BM_GETCHECK
+                                st.checks[i] = checked;
+                            }
+                            st.accepted = true;
+                            st.done = true;
+                        }
+                    });
+                    let _ = DestroyWindow(h);
+                    return LRESULT(0);
+                }
+                if id == ID_CANCEL || id == 2 {
+                    DLG.with(|d| {
+                        if let Some(st) = d.borrow_mut().as_mut() {
+                            st.accepted = false;
+                            st.done = true;
+                        }
+                    });
+                    let _ = DestroyWindow(h);
+                    return LRESULT(0);
+                }
+            }
+            WM_CLOSE => {
+                DLG.with(|d| {
+                    if let Some(st) = d.borrow_mut().as_mut() {
+                        st.accepted = false;
+                        st.done = true;
+                    }
+                });
+                let _ = DestroyWindow(h);
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+        DefWindowProcW(h, m, wp, lp)
+    }
+
+    let mut init_checks = [false; 10];
+    for (i, (k, _, _)) in PARTS.iter().take(10).enumerate() {
+        let included = theme_includes_part(th, k);
+        let pref_on = store.get("themes", k).as_deref() != Some("0");
+        init_checks[i] = included && pref_on;
+    }
+
+    let cls = to_wide_z("AetherRSGlobalThemeDlg");
+    let tr = crate::lang::tr;
+    let title = to_wide_z(&tr("Apply {}?").replace("{}", &th.name));
+    // SAFETY: modal dialog window created, pumped, and destroyed on this UI thread.
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(dlg_proc),
+            hInstance: hinst.into(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as *mut _),
+            lpszClassName: pcw(&cls),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+        let dpi = GetDpiForSystem().max(96) as i32;
+        let sc = |v: i32| v * dpi / 96;
+        let (ww, wh) = (sc(460), sc(430));
+        let mut work = RECT::default();
+        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&raw mut work).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        let x = work.left + ((work.right - work.left) - ww).max(0) / 2;
+        let y = work.top + ((work.bottom - work.top) - wh).max(0) / 2;
+        let owner = GetActiveWindow();
+        let Ok(h) = CreateWindowExW(
+            WS_EX_DLGMODALFRAME | WS_EX_TOPMOST,
+            pcw(&cls),
+            pcw(&title),
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+            x,
+            y,
+            ww,
+            wh,
+            (!owner.0.is_null()).then_some(owner),
+            None,
+            Some(hinst.into()),
+            None,
+        ) else {
+            return None;
+        };
+        let font = GetStockObject(DEFAULT_GUI_FONT);
+        let static_cls = to_wide_z("STATIC");
+        let btn_cls = to_wide_z("BUTTON");
+        let intro = to_wide_z(&tr("Select which personalization components to change. Unchecked categories keep your current settings and overrides:"));
+        if let Ok(lbl) = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            pcw(&static_cls),
+            pcw(&intro),
+            WS_CHILD | WS_VISIBLE,
+            sc(16),
+            sc(14),
+            ww - sc(48),
+            sc(34),
+            Some(h),
+            None,
+            Some(hinst.into()),
+            None,
+        ) {
+            SendMessageW(lbl, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+        }
+        let mut boxes = [HWND::default(); 10];
+        for (i, (k, label, _)) in PARTS.iter().take(10).enumerate() {
+            let inc = theme_includes_part(th, k);
+            let txt = if inc {
+                tr(label).into_owned()
+            } else {
+                format!("{} ({})", tr(label), tr("not included — current kept"))
+            };
+            let wt = to_wide_z(&txt);
+            if let Ok(cb) = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                pcw(&btn_cls),
+                pcw(&wt),
+                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | 0x0000_0003), // BS_AUTOCHECKBOX
+                sc(20),
+                sc(56 + i as i32 * 28),
+                ww - sc(56),
+                sc(24),
+                Some(h),
+                Some(HMENU((ID_CHK0 + i) as *mut _)),
+                Some(hinst.into()),
+                None,
+            ) {
+                SendMessageW(cb, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+                SendMessageW(cb, 0x00F1, Some(WPARAM(usize::from(init_checks[i]))), None); // BM_SETCHECK
+                if !inc {
+                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(cb, false);
+                }
+                boxes[i] = cb;
+            }
+        }
+        let apply_t = to_wide_z(&tr("Apply"));
+        let cancel_t = to_wide_z(&tr("Cancel"));
+        if let Ok(b1) = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            pcw(&btn_cls),
+            pcw(&apply_t),
+            WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | 0x0000_0001), // BS_DEFPUSHBUTTON
+            ww - sc(212),
+            wh - sc(82),
+            sc(88),
+            sc(30),
+            Some(h),
+            Some(HMENU(ID_APPLY as *mut _)),
+            Some(hinst.into()),
+            None,
+        ) {
+            SendMessageW(b1, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+        }
+        if let Ok(b2) = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            pcw(&btn_cls),
+            pcw(&cancel_t),
+            WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0),
+            ww - sc(116),
+            wh - sc(82),
+            sc(88),
+            sc(30),
+            Some(h),
+            Some(HMENU(ID_CANCEL as *mut _)),
+            Some(hinst.into()),
+            None,
+        ) {
+            SendMessageW(b2, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+        }
+        DLG.with(|d| *d.borrow_mut() = Some(DlgState { done: false, accepted: false, checks: init_checks, boxes }));
+        let mut msg = MSG::default();
+        while !DLG.with(|d| d.borrow().as_ref().is_none_or(|s| s.done)) {
+            if !GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                break;
+            }
+            if !IsDialogMessageW(h, &msg).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+    let res = DLG.with(|d| d.borrow_mut().take())?;
+    if !res.accepted {
+        return None;
+    }
+    let mut chosen = HashSet::new();
+    for (i, (k, _, _)) in PARTS.iter().take(10).enumerate() {
+        if res.checks[i] {
+            chosen.insert(*k);
+        }
+    }
+    Some(chosen)
+}
+
+/// Export the current complete personalization configuration as a shareable `.aethertheme` preset on Desktop (O4).
+pub fn export_current_preset(store: &Store) -> Result<String, String> {
+    let name = "AetherRS-Preset";
+    let with_pic = store.get("themes", "picture").as_deref() == Some("1");
+    let th = current(store, name, with_pic);
+    let out = super::proc_ctrl::backup_file_path_desktop(&format!("{name}.{EXTENSION}"));
+    std::fs::write(&out, write(&th)).map_err(|e| format!("Could not export preset: {e}"))?;
+    Ok(format!("Exported preset to Desktop: {}", out.file_name().unwrap_or_default().to_string_lossy()))
+}
+
+/// Restore the automatically saved "Previous look" snapshot (O4).
+pub fn restore_previous_look(store: &Store) -> Result<String, String> {
+    let p = folder().join(format!("{PREVIOUS}.{EXTENSION}"));
+    let Some(th) = load(&p) else {
+        return Err("No previous look saved yet".into());
+    };
+    if !put(store, &th, |_| true) {
+        return Err(format!("Could not write {}", store.ini.display()));
+    }
+    Ok("Restored previous look".into())
+}
+
+/// Reset all AetherRS personalization categories to clean defaults (automatically backs up current look first, O4).
+pub fn reset_to_default_look(store: &Store) -> Result<String, String> {
+    let before = current(store, PREVIOUS, false);
+    let _ = std::fs::create_dir_all(folder());
+    let _ = std::fs::write(folder().join(format!("{PREVIOUS}.{EXTENSION}")), write(&before));
+    for &(s, k) in whole_look() {
+        let _ = store.set(s, k, None);
+    }
+    let _ = store.set("shell", "pack", None);
+    Ok("Personalization reset to defaults (previous look saved)".into())
 }
 
 /// Use theme number `i`. The look until now is kept as "Previous look".
@@ -582,10 +890,18 @@ pub fn apply_theme(store: &Store, i: usize) -> Result<String, String> {
         Some(p) if th.pack.is_some() || th.lost_pack.is_some() => load(p).unwrap_or(th),
         _ => th,
     };
-    // "Previous look" brings everything back, whatever a theme may change.
+    // "Previous look" brings everything back; otherwise show the per-component Global Theme dialog (O4).
     let back = th.name == PREVIOUS;
-    let Some(keep_shape) = (if back { Some(false) } else { ask_about_shape(store, &th) }) else { return Ok(String::new()) };
-    let on = |part: &str| back || !(keep_shape && part == SHAPE) && store.get("themes", part).as_deref() != Some("0");
+    let selected = if back {
+        None
+    } else {
+        match confirm_global_theme_dialog(store, &th) {
+            Some(set) if set.is_empty() => return Ok(String::new()),
+            Some(set) => Some(set),
+            None => return Ok(String::new()),
+        }
+    };
+    let on = |part: &str| back || selected.as_ref().is_some_and(|s| s.contains(part));
     let before = current(store, PREVIOUS, th.picture.is_some() && on("p_background"));
     let _ = std::fs::create_dir_all(folder());
     if std::fs::write(folder().join(format!("{PREVIOUS}.{EXTENSION}")), write(&before)).is_err() {
@@ -601,44 +917,6 @@ pub fn apply_theme(store: &Store, i: usize) -> Result<String, String> {
         return Err(format!("Could not write {}", store.ini.display()));
     }
     Ok(format!("Theme: {}", th.name))
-}
-
-/// A theme brings the shape of the taskbar it looks best with. Somebody who arranged their own may keep it: the colors
-/// suit every shape. Some(true) = keep it, None = the theme is not used after all.
-fn ask_about_shape(store: &Store, th: &Theme) -> Option<bool> {
-    if store.get("themes", SHAPE).as_deref() == Some("0") || store.get("themes", "askbar").as_deref() == Some("0") {
-        return Some(false); // decided earlier; `SHAPE` says how
-    }
-    let all = pages();
-    let value = |s: &str, k: &str, v: Option<String>| v.or_else(|| usual(&all, s, k)).unwrap_or_default();
-    let differs = ["mode", "barpos", "barhide", "bar2", "iconsleft", "baralign", "barorder"].into_iter().any(|k| {
-        let new = th.values.iter().find(|x| x.0 == "shell" && x.1 == k).map(|x| x.2.clone());
-        (new.is_some() || th.whole) && value("shell", k, new) != value("shell", k, store.get("shell", k))
-    });
-    if !differs {
-        return Some(false);
-    }
-    let tr = crate::lang::tr;
-    let link = |a: &str, b: &str| format!("{}\n{}", tr(a), tr(b));
-    let (pressed, always) = crate::to_windows::dialog(
-        &tr("Change the shape of the taskbar too?"),
-        &tr("This theme has a taskbar of its own. Its colors and everything else are used either way."),
-        &[
-            (100, link("Use the whole theme", "The taskbar looks as it was meant for this theme")),
-            (101, link("Keep the shape of my taskbar", "It stays where it is, with the same things on it")),
-        ],
-        Some(&tr("Do not ask again")),
-    );
-    let keep = match pressed {
-        100 => false,
-        101 => true,
-        _ => return None,
-    };
-    if always {
-        store.set("themes", "askbar", Some("0"));
-        store.set("themes", SHAPE, Some(if keep { "0" } else { "1" }));
-    }
-    Some(keep)
 }
 
 /// Writes a look, all in one go; the shell reads it once afterwards, so nothing is half changed. `on`: which parts.
@@ -658,6 +936,9 @@ pub(super) fn put(store: &Store, th: &Theme, on: impl Fn(&str) -> bool) -> bool 
     }
     if on("p_icons") {
         store.set("shell", "pack", th.pack.as_deref());
+    }
+    if on("p_cursors") && th.pack.is_some() && !on("p_icons") {
+        store.set("shell", "cursorpack", th.pack.as_deref());
     }
     if let Some(w) = th.widgets.as_ref().filter(|_| on("p_desktop")) {
         ok &= std::fs::write(widgets_file(), w).is_ok();

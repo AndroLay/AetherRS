@@ -751,7 +751,12 @@ pub fn run_action(a: Act) -> String {
                 Err(e) => e,
             }
         }
-        Act::ApplyTheme(_) | Act::SaveTheme | Act::OpenTheme => String::new(), // the window does it, it has the settings
+        Act::ApplyTheme(_)
+        | Act::SaveTheme
+        | Act::OpenTheme
+        | Act::ExportThemePreset
+        | Act::RestorePrevTheme
+        | Act::ResetThemeDefault => String::new(), // handled in Settings UI with live Store
         Act::ExportBackup => export_aether_backup(dir),
         Act::ImportBackup => import_aether_backup(&dir),
         Act::CalSignInGoogle => {
@@ -2464,6 +2469,11 @@ fn export_diag_report(dir: &Path) -> String {
         Ok(()) => format!("Saved privacy-safe report to Desktop: {}", out.file_name().unwrap_or_default().to_string_lossy()),
         Err(e) => format!("Could not save diagnostic report: {e}"),
     }
+}
+
+/// Path inside the user's Desktop folder for exports/presets.
+pub fn backup_file_path_desktop(file_name: &str) -> PathBuf {
+    backup_file_path().parent().unwrap_or_else(|| Path::new(".")).join(file_name)
 }
 
 /// First without the list of apps, so that there is a file even when the window is closed; then again with it.

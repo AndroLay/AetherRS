@@ -371,6 +371,9 @@ pub enum Act {
     ApplyTheme(usize),
     SaveTheme,
     OpenTheme,
+    ExportThemePreset,
+    RestorePrevTheme,
+    ResetThemeDefault,
     ThemeFolder,
     /// Settings > Windows & shortcuts: choose the program for shortcut 1..5, forget the window rule with this number.
     KeyApp(usize),
