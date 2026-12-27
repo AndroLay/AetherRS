@@ -64,6 +64,47 @@ fn redact_token_patterns(input: &str) -> String {
     lines.join("\n")
 }
 
+const MAX_RECENT_ACTIONS: usize = 25;
+
+fn history_path() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("AetherRS")
+        .join("action-history.txt")
+}
+
+/// Record a privacy-safe user action in the bounded 25-item Recent Action History (`71-18` / `A10`).
+pub fn record_action(category: &str, summary: &str) {
+    let clean = redact_sensitive(summary).replace(['\r', '\n'], " ");
+    let clean = clean.trim();
+    if clean.is_empty() {
+        return;
+    }
+    let entry = format!("{category}: {clean}");
+    let p = history_path();
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut items = recent_actions();
+    items.insert(0, entry);
+    items.truncate(MAX_RECENT_ACTIONS);
+    let _ = std::fs::write(&p, items.join("\n"));
+}
+
+/// Read recent AetherRS actions (most recent first, max 25).
+pub fn recent_actions() -> Vec<String> {
+    let p = history_path();
+    std::fs::read_to_string(p)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .take(MAX_RECENT_ACTIONS)
+        .map(str::to_string)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -559,13 +559,21 @@ fn qs_bri_read() {
     qs_bri_start();
 }
 
-/// A request from the UI: the screen shows it at once, the worker follows.
+fn monitor_bri_key() -> String {
+    let m = super::monitors::target_monitor().monitor;
+    format!("mon_{}x{}_{}_{}", m.right - m.left, m.bottom - m.top, m.left, m.top)
+}
+
+/// A request from the UI: the screen shows it at once, the worker follows,
+/// and remembers the level per monitor in `[display_bri]` (`71-18` / `D6`).
 fn qs_bri_set(v: i32) {
     if BRI_VAL.get() < 0 {
         return;
     }
     let nv = v.clamp(0, 100);
     BRI_VAL.set(nv);
+    let store = crate::aether_settings::model::Store::new();
+    let _ = store.set("display_bri", &monitor_bri_key(), Some(&nv.to_string()));
     if BRI_JOB.borrow().is_none() {
         qs_bri_start();
     }

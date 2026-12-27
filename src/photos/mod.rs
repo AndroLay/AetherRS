@@ -59,12 +59,81 @@ pub enum Hit {
     Film(usize),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SortMode {
+    Name,
+    DateDesc,
+    SizeDesc,
+}
+
+fn fav_file_path() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("AetherRS")
+        .join("photos-favorites.txt")
+}
+
+/// Load persisted favorite photo paths (`71-22`).
+pub fn load_favorites() -> std::collections::HashSet<String> {
+    std::fs::read_to_string(fav_file_path())
+        .unwrap_or_default()
+        .lines()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// Toggle favorite state for a photo path and persist cleanly (`71-22`).
+pub fn toggle_favorite_path(path: &str) -> bool {
+    let key = path.trim().to_ascii_lowercase();
+    if key.is_empty() {
+        return false;
+    }
+    let mut set = load_favorites();
+    let added = if set.contains(&key) {
+        set.remove(&key);
+        false
+    } else {
+        set.insert(key);
+        true
+    };
+    let p = fav_file_path();
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut lines: Vec<String> = set.into_iter().collect();
+    lines.sort();
+    let _ = std::fs::write(&p, lines.join("\n"));
+    added
+}
+
+/// Sort a photo list by Name, Date Modified (newest first), or Size (largest first) (`71-22`).
+pub fn sort_photo_list(list: &mut [String], mode: SortMode) {
+    match mode {
+        SortMode::Name => list.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase())),
+        SortMode::DateDesc => list.sort_by(|a, b| {
+            let ta = std::fs::metadata(a).and_then(|m| m.modified()).ok();
+            let tb = std::fs::metadata(b).and_then(|m| m.modified()).ok();
+            tb.cmp(&ta).then_with(|| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()))
+        }),
+        SortMode::SizeDesc => list.sort_by(|a, b| {
+            let sa = std::fs::metadata(a).map(|m| m.len()).unwrap_or(0);
+            let sb = std::fs::metadata(b).map(|m| m.len()).unwrap_or(0);
+            sb.cmp(&sa).then_with(|| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()))
+        }),
+    }
+}
+
 pub struct View {
     pub h: HWND,
     pub scale: f32,
     pub dark: bool,
     pub gfx: gfx::Gfx,
     pub list: Vec<String>,
+    pub all_list: Vec<String>,
+    pub fav_only: bool,
+    pub sort_mode: SortMode,
     pub idx: usize,
     pub cache: Vec<Rc<Decoded>>,
     pub cur: Option<Rc<Decoded>>,
@@ -111,6 +180,9 @@ impl View {
             dark,
             gfx,
             list: Vec::new(),
+            all_list: Vec::new(),
+            fav_only: false,
+            sort_mode: SortMode::Name,
             idx: 0,
             cache: Vec::new(),
             cur: None,

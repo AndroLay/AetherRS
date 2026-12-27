@@ -49,6 +49,7 @@ pub mod run_mode;
 pub mod winx;
 pub mod overlay;
 pub mod tasks_ui;
+pub mod tb_preview;
 pub mod panel;
 pub mod widgets;
 pub mod calendar;

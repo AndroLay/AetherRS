@@ -176,3 +176,30 @@ fn bluetooth_pairing_api_loads_from_bthprops_never_error_127() {
     assert!(bt_error_text(1244).to_ascii_lowercase().contains("pin"));
     assert!(bt_error_text(1460).to_ascii_lowercase().contains("timed out"));
 }
+
+#[test]
+fn taskbar_preview_layout_photos_sort_and_action_history() {
+    use aether_rs::photos::{sort_photo_list, SortMode};
+    use aether_rs::shell::tb_preview::preview_layout;
+
+    // 71-19: Taskbar live preview layout caps at 4 cards and keeps close button inside each card.
+    let (tw, th, rects) = preview_layout(6, 200, 140, 10, 8, 20);
+    assert_eq!(rects.len(), 4);
+    assert_eq!(tw, 10 * 2 + 4 * 200 + 3 * 8);
+    assert_eq!(th, 10 * 2 + 140);
+    for (card, close) in &rects {
+        assert!(close.left >= card.left && close.right <= card.right);
+        assert!(close.top >= card.top && close.bottom <= card.bottom);
+    }
+
+    // 71-22: Photos sort by name
+    let mut names = vec!["C:\\z.png".into(), "C:\\a.png".into(), "C:\\m.png".into()];
+    sort_photo_list(&mut names, SortMode::Name);
+    assert_eq!(names, vec!["C:\\a.png", "C:\\m.png", "C:\\z.png"]);
+
+    // 71-18: Recent Action History redacts tokens cleanly
+    aether_core::diag::record_action("test", "ran with Bearer secret_tok_999");
+    let hist = aether_core::diag::recent_actions();
+    assert!(!hist.is_empty());
+    assert!(!hist[0].contains("secret_tok_999"));
+}

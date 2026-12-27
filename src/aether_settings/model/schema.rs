@@ -1141,6 +1141,8 @@ fn all_pages() -> Vec<Page> {
                     def: "new",
                     opts: &[("new", "Open new window"), ("close", "Close window"), ("minimize", "Minimize window")],
                 }).i('\u{E962}').g("Switching windows"),
+                t("shell", "tb_previews", "Taskbar window previews", "Show live window thumbnails with quick close buttons when hovering running apps", true).i('\u{E7C4}').g("Switching windows"),
+                t("shell", "capslock_osd", "Caps Lock indicator", "Show a native keyboard indicator when Caps Lock is toggled", true).i('\u{E765}').g("Items"),
                 item("shell", "start_size", "Start menu size", "Choose a compact, standard, or wide Start menu layout", Kind::Choice {
                     def: "default",
                     opts: &[("compact", "Compact"), ("default", "Standard"), ("wide", "Wide")],

@@ -57,6 +57,11 @@ const C_SAVE_ROT: u32 = 27;
 const C_FILMSTRIP: u32 = 28;
 const C_CROP: u32 = 29;
 const C_CROP_APPLY: u32 = 30;
+const C_FAV_TOGGLE: u32 = 31;
+const C_FAV_FILTER: u32 = 32;
+const C_SORT_NAME: u32 = 33;
+const C_SORT_DATE: u32 = 34;
+const C_SORT_SIZE: u32 = 35;
 
 thread_local! {
     static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
@@ -376,6 +381,68 @@ fn command(h: HWND, id: u32, at: Option<POINT>) {
                     let n = v.list.len();
                     v.go(n.saturating_sub(1));
                 }
+                C_FAV_TOGGLE => {
+                    if let Some(p) = v.list.get(v.idx).cloned() {
+                        let added = super::toggle_favorite_path(&p);
+                        v.say(if added { "\u{2605} Added to Favorites" } else { "Removed from Favorites" });
+                    }
+                }
+                C_FAV_FILTER => {
+                    if !v.fav_only {
+                        let favs = super::load_favorites();
+                        if v.all_list.is_empty() {
+                            v.all_list = v.list.clone();
+                        }
+                        let filtered: Vec<String> = v
+                            .all_list
+                            .iter()
+                            .filter(|p| favs.contains(&p.trim().to_ascii_lowercase()))
+                            .cloned()
+                            .collect();
+                        if filtered.is_empty() {
+                            v.say("No favorited photos in this folder (press Ctrl+D to favorite)");
+                        } else {
+                            v.fav_only = true;
+                            v.list = filtered;
+                            v.go(0);
+                            v.say(&format!("Showing {} favorite(s)", v.list.len()));
+                        }
+                    } else {
+                        v.fav_only = false;
+                        if !v.all_list.is_empty() {
+                            let cur = v.list.get(v.idx).cloned();
+                            v.list = v.all_list.clone();
+                            let next = cur
+                                .and_then(|c| v.list.iter().position(|x| x == &c))
+                                .unwrap_or(0);
+                            v.go(next);
+                        }
+                        v.say("Showing all photos in folder");
+                    }
+                }
+                C_SORT_NAME | C_SORT_DATE | C_SORT_SIZE => {
+                    let mode = match id {
+                        C_SORT_DATE => super::SortMode::DateDesc,
+                        C_SORT_SIZE => super::SortMode::SizeDesc,
+                        _ => super::SortMode::Name,
+                    };
+                    let cur = v.list.get(v.idx).cloned();
+                    super::sort_photo_list(&mut v.list, mode);
+                    if !v.all_list.is_empty() {
+                        super::sort_photo_list(&mut v.all_list, mode);
+                    }
+                    v.sort_mode = mode;
+                    let next = cur
+                        .and_then(|c| v.list.iter().position(|x| x == &c))
+                        .unwrap_or(0);
+                    v.go(next);
+                    let msg = match mode {
+                        super::SortMode::DateDesc => "Sorted by Date (newest first)",
+                        super::SortMode::SizeDesc => "Sorted by Size (largest first)",
+                        super::SortMode::Name => "Sorted by Name (A–Z)",
+                    };
+                    v.say(msg);
+                }
                 _ => {}
             });
         }
@@ -411,6 +478,20 @@ fn menu(h: HWND, pt: POINT, more: bool) {
         sep();
         let has_rot = with(|v| v.rot != 0).unwrap_or(false);
         let film_on = with(|v| v.filmstrip).unwrap_or(true);
+        let (is_fav, fav_only) = with(|v| {
+            let f = v
+                .list
+                .get(v.idx)
+                .is_some_and(|p| super::load_favorites().contains(&p.trim().to_ascii_lowercase()));
+            (f, v.fav_only)
+        })
+        .unwrap_or((false, false));
+        add(C_FAV_TOGGLE, if is_fav { "Remove from Favorites\tCtrl+D" } else { "Add to Favorites\tCtrl+D" }, has);
+        add(C_FAV_FILTER, if fav_only { "Show all photos\tCtrl+Shift+D" } else { "Show favorites only\tCtrl+Shift+D" }, has);
+        add(C_SORT_DATE, "Sort by Date (newest first)", has);
+        add(C_SORT_NAME, "Sort by Name (A–Z)", has);
+        add(C_SORT_SIZE, "Sort by Size (largest first)", has);
+        sep();
         add(C_ROTATE, "Rotate\tCtrl+R", shown);
         add(C_CROP, "Crop\tCtrl+K", shown);
         add(C_SAVE_ROT, "Save rotated image\tCtrl+S", shown && has_rot);
@@ -456,6 +537,13 @@ fn key_cmd(vk: u16, ctrl: bool, shift: bool) -> Option<u32> {
         VK_K => C_CROP,
         VK_S => C_SAVE_ROT,
         VK_F => C_FILMSTRIP,
+        VK_D => {
+            if shift {
+                C_FAV_FILTER
+            } else {
+                C_FAV_TOGGLE
+            }
+        }
         VK_C => {
             if shift {
                 C_COPY_PATH

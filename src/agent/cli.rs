@@ -237,6 +237,9 @@ pub fn main() -> i32 {
     if cmd == "privacy" {
         return run_privacy_cli(&all[1..]);
     }
+    if cmd == "history" {
+        return run_history_cli(&all[1..]);
+    }
     if cmd == "doctor" && all[1..].iter().any(|x| x == "--repair") {
         let json = all[1..].iter().any(|x| x == "--json");
         return doctor_repair(json);
@@ -709,6 +712,22 @@ fn run_hash_cli(args: &[String]) -> i32 {
         }
     }
     if matched == Some(false) { 1 } else { 0 }
+}
+
+/// `aether history [--json]` — recent privacy-safe AetherRS user actions (`71-18` / `A10`).
+fn run_history_cli(args: &[String]) -> i32 {
+    let json = args.iter().any(|x| x == "--json");
+    let items = aether_core::diag::recent_actions();
+    if json {
+        say(&Json::obj([("ok", Json::Bool(true)), ("actions", Json::strings(&items))]).to_string());
+    } else if items.is_empty() {
+        say("No recent actions recorded yet.");
+    } else {
+        for (i, it) in items.iter().enumerate() {
+            say(&format!("{}. {it}", i + 1));
+        }
+    }
+    0
 }
 
 /// `aether privacy [--json]` — active camera and microphone usage from Windows ConsentStore (`71-8` / `D5`).

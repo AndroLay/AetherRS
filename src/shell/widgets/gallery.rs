@@ -341,8 +341,31 @@ fn gallery_draw(rt: &ID2D1DCRenderTarget, fw: f32, fh: f32) {
     }
     let dragging = SH_DRAG.get() >= 0;
     let note = GAL_NOTE.borrow().clone();
+    // Live Desktop Edit Mode Properties Inspector (`71-23` / `Desktop.md §11`):
+    // shows exact coordinates and dimensions while positioning/resizing a widget.
+    let prop_inspector: String = {
+        let wp = WG_PILL.get();
+        if wp >= 0 {
+            let pills = PILLS.borrow();
+            pills.get(wp as usize).map(|p| {
+                let id = SLOT_IDS
+                    .borrow()
+                    .get(wg_idx(wp).max(0) as usize)
+                    .and_then(|s| s.clone())
+                    .unwrap_or_else(|| "Widget".into());
+                format!(
+                    "{id}  \u{00B7}  Pos: {}, {}  \u{00B7}  Size: {}\u{00D7}{} px  \u{00B7}  Right-click for style",
+                    p.x, p.y, p.w, p.ht
+                )
+            }).unwrap_or_default()
+        } else {
+            String::new()
+        }
+    };
     let msg = if let Some(m) = bar_drag_note() {
         m
+    } else if !prop_inspector.is_empty() {
+        &prop_inspector
     } else if dragging {
         "Drop it here to put it back"
     } else if !note.is_empty() {

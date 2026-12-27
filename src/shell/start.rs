@@ -1024,6 +1024,7 @@ pub fn set_keep_awake_minutes(mins: u32) {
 }
 
 fn run_palette_cmd(id: &str) {
+    aether_core::diag::record_action("palette", id);
     panel_close();
     match id {
         "theme-dark" | "theme-light" | "theme-system" => {

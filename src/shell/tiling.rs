@@ -83,14 +83,28 @@ static OUT: SyncCell<RefCell<Vec<isize>>> = SyncCell::new(RefCell::new(Vec::new(
 static LARGE: SyncCell<RefCell<Vec<isize>>> = SyncCell::new(RefCell::new(Vec::new()));
 /// The window being dragged and where it was.
 static DRAG: SyncCell<Cell<Option<(isize, RECT)>>> = SyncCell::new(Cell::new(None));
+/// Pre-tiled original window rects so disabling Auto Tiling cleanly restores user positions (`71-19`).
+static SAVED_RECTS: SyncCell<RefCell<Vec<(isize, RECT)>>> = SyncCell::new(RefCell::new(Vec::new()));
 
 pub fn reload() {
     LAYOUT.set(Layout::named(&ini_string("windows", "tilelayout", "grid", 16)));
     GAP.set(ini_int("windows", "tilegap", 3).clamp(0, 40));
 }
 
-/// Switched off: the next time everything begins anew.
+/// Switched off: restore every still-alive window back to its pre-tiled position (`71-19`).
 pub fn stop() {
+    let saved: Vec<(isize, RECT)> = SAVED_RECTS.borrow_mut().drain(..).collect();
+    for (id, r) in saved {
+        let h = HWND(id as *mut _);
+        // SAFETY: only reposition live, non-minimized, non-maximized windows back to their original rect.
+        unsafe {
+            if IsWindow(Some(h)).as_bool() && !IsIconic(h).as_bool() && !IsZoomed(h).as_bool() {
+                let w = (r.right - r.left).max(160);
+                let ht = (r.bottom - r.top).max(120);
+                let _ = SetWindowPos(h, None, r.left, r.top, w, ht, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+    }
     TURNS.borrow_mut().clear();
     OUT.borrow_mut().clear();
     LARGE.borrow_mut().clear();
@@ -155,6 +169,7 @@ pub fn arrange() {
     *TURNS.borrow_mut() = all.clone();
     OUT.borrow_mut().retain(|w| alive(*w));
     LARGE.borrow_mut().retain(|w| alive(*w));
+    SAVED_RECTS.borrow_mut().retain(|(w, _)| alive(*w));
     let here: Vec<(isize, isize)> = all.into_iter().filter(|w| front.contains(w)).map(|w| (w, screen_of(w))).collect();
     let mut screens: Vec<isize> = here.iter().map(|h| h.1).collect();
     screens.sort_unstable();
@@ -172,6 +187,13 @@ pub fn arrange() {
                     LARGE.borrow_mut().push(id);
                 }
                 continue;
+            }
+            // Capture original pre-tiled rect once before moving the window (`71-19`).
+            if !SAVED_RECTS.borrow().iter().any(|(k, _)| *k == id) {
+                let mut orig = RECT::default();
+                if unsafe { GetWindowRect(*w, &mut orig) }.is_ok() && orig.right > orig.left && orig.bottom > orig.top {
+                    SAVED_RECTS.borrow_mut().push((id, orig));
+                }
             }
             super::snap::tile_into(*w, c, s(GAP.get() as f32) as f32);
         }
