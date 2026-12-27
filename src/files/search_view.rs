@@ -21,7 +21,7 @@ use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBU
 use windows::Win32::UI::Controls::{ImageList_Draw, ImageList_GetIconSize, HIMAGELIST, ILD_TRANSPARENT, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
-use windows::Win32::UI::Shell::{SHGetFileInfoW, ShellExecuteW, SHFILEINFOW, SHGFI_SMALLICON, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES};
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::cleanup::scan::fmt_bytes;
@@ -437,41 +437,11 @@ fn remove_chip_from_query(query: &str, chip: &str) -> String {
     query.to_string()
 }
 
-fn ensure_icon(p: &mut Page, name: &str, is_dir: bool) -> i32 {
-    let key = if is_dir {
-        ":dir".to_string()
-    } else {
-        Path::new(name)
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| format!(".{}", e.to_ascii_lowercase()))
-            .unwrap_or_else(|| ".file".to_string())
-    };
-    if let Some(&idx) = p.icon_cache.get(&key) {
-        return idx;
+fn ensure_icon(h: HWND, p: &mut Page, full_path: &str, is_dir: bool, size: u64, mtime: u64) -> i32 {
+    if p.himl == 0 {
+        p.himl = crate::files::icon_pipeline::system_image_list();
     }
-    let w = to_wide_z(if is_dir { "folder" } else { &key });
-    let attrs = if is_dir { FILE_ATTRIBUTE_DIRECTORY } else { FILE_ATTRIBUTE_NORMAL };
-    let mut sfi = SHFILEINFOW::default();
-    let himl = unsafe {
-        SHGetFileInfoW(
-            pcw(&w),
-            attrs,
-            Some(&mut sfi),
-            std::mem::size_of::<SHFILEINFOW>() as u32,
-            SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES,
-        )
-    };
-    if himl != 0 {
-        if p.himl == 0 {
-            p.himl = himl as isize;
-        }
-        p.icon_cache.insert(key, sfi.iIcon);
-        sfi.iIcon
-    } else {
-        p.icon_cache.insert(key, -1);
-        -1
-    }
+    crate::files::icon_pipeline::request_sys_icon(Path::new(full_path), is_dir, mtime, size, h)
 }
 
 fn paint(h: HWND, dc: HDC) {
@@ -628,7 +598,7 @@ fn paint(h: HWND, dc: HDC) {
         let rows_slice: Vec<HitRow> = p.rows[first_vis..end_vis].to_vec();
         let mut icons: Vec<i32> = Vec::with_capacity(rows_slice.len());
         for r in &rows_slice {
-            icons.push(ensure_icon(&mut p, &r.name, r.is_dir));
+            icons.push(ensure_icon(h, &mut p, &r.path, r.is_dir, r.size, 0));
             let fw = chrome::text_width(mem, &to_wide(&r.folder), f_sub);
             widest_folder = widest_folder.max(fw + d(12));
         }

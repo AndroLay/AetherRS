@@ -2374,6 +2374,7 @@ pub fn make_default_and_invoke(
             None,
         );
     }
+    crate::files::icon_pipeline::bump_assoc_epoch();
     invoke_handler(owner, app, data_obj, file_path)
 }
 

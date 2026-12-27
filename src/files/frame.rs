@@ -1089,6 +1089,8 @@ pub fn fm_main() -> i32 {
     unsafe {
         let _ = OleInitialize(None);
     }
+    // O1: Initialize Windows' system icon cache once so `.exe`/`.msi` icons stay fast without explorer.exe.
+    crate::files::icon_pipeline::init_shell_icon_cache();
     let inst = fm_hinstance();
 
     // SAFETY: WNDCLASSEXW is a POD struct; zero means None/null for every pointer and handle.

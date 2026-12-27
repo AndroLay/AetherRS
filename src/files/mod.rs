@@ -6,6 +6,7 @@ pub mod bar;
 pub mod chrome;
 pub mod extras;
 pub mod frame;
+pub mod icon_pipeline;
 pub mod model;
 pub mod content;
 pub mod search_ui;
