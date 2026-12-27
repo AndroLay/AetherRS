@@ -218,6 +218,9 @@ pub fn main() -> i32 {
     if cmd == "taskmgr-ifeo" {
         return crate::apps_triggers::run_taskmgr_ifeo_admin(&all[1..]);
     }
+    if cmd == "addon" {
+        return run_addon_cli(&all[1..]);
+    }
     if cmd == "convert-icons" {
         let Some(src) = all.get(1) else {
             eprintln!("usage: aether convert-icons <linux-icon-folder> [out.aetherpack]");
@@ -312,4 +315,208 @@ fn actions_text() -> String {
 fn wrong(e: &str) -> i32 {
     eprintln!("aether: {e}. Run 'aether help'.");
     2
+}
+
+/// Creator & package manager CLI (`aether addon new|check|pack|install|list|rollback|remove|sandbox-probe`, `X4`/`X8`/`X5`).
+fn run_addon_cli(args: &[String]) -> i32 {
+    use crate::addon_store;
+    let sub = args.first().map(String::as_str).unwrap_or("help");
+    match sub {
+        "new" => {
+            let Some(id) = args.get(1) else {
+                eprintln!("usage: aether addon new <id> [--kind data|widget|rules] [--lang ps|py|rust] [--out <dir>]");
+                return 2;
+            };
+            let mut kind = "data";
+            let mut lang = "ps";
+            let mut out = std::path::PathBuf::from(id);
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--kind" => {
+                        if let Some(v) = args.get(i + 1) {
+                            kind = v.as_str();
+                            i += 1;
+                        }
+                    }
+                    "--lang" => {
+                        if let Some(v) = args.get(i + 1) {
+                            lang = v.as_str();
+                            i += 1;
+                        }
+                    }
+                    "--out" => {
+                        if let Some(v) = args.get(i + 1) {
+                            out = std::path::PathBuf::from(v);
+                            i += 1;
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            match addon_store::scaffold_addon(&out, id, kind, lang) {
+                Ok(()) => {
+                    say(&format!("created={} kind={} lang={}", out.display(), kind, lang));
+                    0
+                }
+                Err(e) => {
+                    eprintln!("aether addon new: {e}");
+                    1
+                }
+            }
+        }
+        "pack" => {
+            let Some(src) = args.get(1) else {
+                eprintln!("usage: aether addon pack <dir> [out.aetheraddon]");
+                return 2;
+            };
+            let src_p = std::path::PathBuf::from(src);
+            let out_p = args
+                .get(2)
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| src_p.with_extension("aetheraddon"));
+            match addon_store::pack_directory(&src_p, &out_p) {
+                Ok(m) => {
+                    say(&format!(
+                        "packed={} id={} version={} files={} out={}",
+                        m.name,
+                        m.id,
+                        m.version,
+                        m.files_sha256.len(),
+                        out_p.display()
+                    ));
+                    0
+                }
+                Err(e) => {
+                    eprintln!("aether addon pack: {e}");
+                    1
+                }
+            }
+        }
+        "check" => {
+            let Some(target) = args.get(1) else {
+                eprintln!("usage: aether addon check <file.aetheraddon|dir>");
+                return 2;
+            };
+            let p = std::path::PathBuf::from(target);
+            let rev = addon_store::revoked_ids(&addon_store::revoked_path());
+            if p.is_file() {
+                match std::fs::read(&p).map_err(|e| e.to_string()).and_then(|b| addon_store::validate_package(&b, &rev)) {
+                    Ok((m, files)) => {
+                        say(&format!(
+                            "ok id={} version={} kind={} category={} files={}",
+                            m.id,
+                            m.version,
+                            m.kind.as_str(),
+                            m.category.as_str(),
+                            files.len()
+                        ));
+                        0
+                    }
+                    Err(e) => {
+                        eprintln!("aether addon check: {e}");
+                        1
+                    }
+                }
+            } else if p.is_dir() {
+                let mp = p.join("addon.json");
+                match std::fs::read_to_string(&mp).map_err(|e| e.to_string()).and_then(|s| addon_store::AddonManifest::parse_json(&s)) {
+                    Ok(m) => {
+                        say(&format!("ok id={} version={} kind={} category={}", m.id, m.version, m.kind.as_str(), m.category.as_str()));
+                        0
+                    }
+                    Err(e) => {
+                        eprintln!("aether addon check: {e}");
+                        1
+                    }
+                }
+            } else {
+                eprintln!("aether addon check: path not found");
+                1
+            }
+        }
+        "install" => {
+            let Some(file) = args.get(1) else {
+                eprintln!("usage: aether addon install <file.aetheraddon> [--allow-programs]");
+                return 2;
+            };
+            let allow_prog = args.iter().any(|a| a == "--allow-programs");
+            match std::fs::read(file)
+                .map_err(|e| e.to_string())
+                .and_then(|b| addon_store::install_package_into(&b, &addon_store::addons_root(), allow_prog))
+            {
+                Ok(m) => {
+                    say(&format!("installed id={} version={} kind={}", m.id, m.version, m.kind.as_str()));
+                    0
+                }
+                Err(e) => {
+                    eprintln!("aether addon install: {e}");
+                    1
+                }
+            }
+        }
+        "list" => {
+            let items = addon_store::list_installed_in(&addon_store::addons_root());
+            if items.is_empty() {
+                say("No .aetheraddon packages installed.");
+            } else {
+                for (m, rb) in items {
+                    say(&format!(
+                        "{}\tv{}\t{}\t{}\trollback={}",
+                        m.id,
+                        m.version,
+                        m.category.as_str(),
+                        m.kind.as_str(),
+                        rb
+                    ));
+                }
+            }
+            0
+        }
+        "rollback" => {
+            let Some(id) = args.get(1) else {
+                eprintln!("usage: aether addon rollback <id>");
+                return 2;
+            };
+            match addon_store::rollback_addon_in(id, &addon_store::addons_root()) {
+                Ok(m) => {
+                    say(&format!("rolled_back id={} version={}", m.id, m.version));
+                    0
+                }
+                Err(e) => {
+                    eprintln!("aether addon rollback: {e}");
+                    1
+                }
+            }
+        }
+        "remove" => {
+            let Some(id) = args.get(1) else {
+                eprintln!("usage: aether addon remove <id>");
+                return 2;
+            };
+            match addon_store::uninstall_addon_in(id, &addon_store::addons_root()) {
+                Ok(()) => {
+                    say(&format!("removed id={id}"));
+                    0
+                }
+                Err(e) => {
+                    eprintln!("aether addon remove: {e}");
+                    1
+                }
+            }
+        }
+        "sandbox-probe" => {
+            let p = crate::addon_sandbox::probe_appcontainer();
+            say(&format!(
+                "supported={} profile_created={} sid_derived={} notes={}",
+                p.supported, p.profile_created, p.sid_derived, p.notes
+            ));
+            if p.supported && p.profile_created { 0 } else { 1 }
+        }
+        _ => {
+            say("aether addon <new|check|pack|install|list|rollback|remove|sandbox-probe>");
+            0
+        }
+    }
 }

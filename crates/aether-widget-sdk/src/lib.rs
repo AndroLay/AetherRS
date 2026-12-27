@@ -22,11 +22,21 @@ pub mod edit;
 /// Local Windows Named Pipe endpoint listened to by the AetherRS desktop widget host.
 pub const PIPE_NAME: &str = r"\\.\pipe\aether-widgets";
 
-/// Protocol version carried in every widget IPC envelope.
+/// Protocol version carried in every widget IPC envelope (v1 legacy default).
 pub const PROTOCOL_VERSION: u32 = 1;
+/// Extended v2 protocol version supporting canvas, images, interactive controls, and two-way events (X1/X2).
+pub const PROTOCOL_VERSION_V2: u32 = 2;
 
-/// Maximum accepted UTF-8 JSON line size over the Named Pipe (32 KB) to prevent DoS.
+/// Maximum accepted UTF-8 JSON line size over the Named Pipe for v1 (32 KB).
 pub const MAX_IPC_LINE_BYTES: usize = 32 * 1024;
+/// Maximum accepted UTF-8 JSON line size over the Named Pipe for v2 (64 KB).
+pub const MAX_IPC_LINE_BYTES_V2: usize = 64 * 1024;
+/// Maximum drawing primitives per `Canvas` node (X2 safety cap).
+pub const MAX_CANVAS_OPS: usize = 64;
+/// Maximum choices per `Select` node (X2 safety cap).
+pub const MAX_SELECT_OPTIONS: usize = 24;
+/// Maximum text length for `Input` node (X2 safety cap; passwords forbidden).
+pub const MAX_INPUT_LEN: u16 = 200;
 
 /// Maximum JSON nesting depth allowed by the zero-dependency parser to prevent stack overflow DoS.
 pub const MAX_JSON_DEPTH: usize = 16;
@@ -338,6 +348,60 @@ pub struct ActionItem {
     pub accent: bool,
 }
 
+/// Safe drawing primitive inside a v2 `WidgetNode::Canvas` (pure data, zero executable code).
+#[derive(Clone, Debug, PartialEq)]
+pub enum CanvasOp {
+    Line { x1: f32, y1: f32, x2: f32, y2: f32, width: f32, accent: bool },
+    Rect { x: f32, y: f32, w: f32, h: f32, accent: bool, fill: bool },
+    RoundRect { x: f32, y: f32, w: f32, h: f32, r: f32, accent: bool, fill: bool },
+    Circle { cx: f32, cy: f32, r: f32, accent: bool, fill: bool },
+    Text { x: f32, y: f32, text: String, muted: bool, bold: bool },
+}
+
+/// Two-way interaction event sent from AetherRS back to a v2 external widget client (X1/X2).
+#[derive(Clone, Debug, PartialEq)]
+pub enum WidgetEvent {
+    Click { widget: String, control: String },
+    Change { widget: String, control: String, value: String },
+    Visibility { widget: String, visible: bool },
+}
+
+impl WidgetEvent {
+    pub fn to_json_line(&self) -> String {
+        match self {
+            Self::Click { widget, control } => format!(
+                r#"{{"v":2,"event":"click","widget":"{}","control":"{}"}}"#,
+                json_escape(widget),
+                json_escape(control)
+            ),
+            Self::Change { widget, control, value } => format!(
+                r#"{{"v":2,"event":"change","widget":"{}","control":"{}","value":"{}"}}"#,
+                json_escape(widget),
+                json_escape(control),
+                json_escape(value)
+            ),
+            Self::Visibility { widget, visible } => format!(
+                r#"{{"v":2,"event":"visibility","widget":"{}","visible":{}}}"#,
+                json_escape(widget),
+                if *visible { "true" } else { "false" }
+            ),
+        }
+    }
+}
+
+/// Validates a relative asset path inside an add-on package (rejects traversal `..`, drive letters, or absolute paths).
+pub fn safe_rel_asset_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().replace('\\', "/");
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.contains(':')
+        || trimmed.split('/').any(|seg| seg == ".." || seg == "." || seg.is_empty())
+    {
+        return None;
+    }
+    Some(trimmed)
+}
+
 /// Declarative, renderer-agnostic UI building blocks rendered natively by AetherRS in Direct2D.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WidgetNode {
@@ -385,6 +449,48 @@ pub enum WidgetNode {
     /// Empty vertical spacing in logical DIPs.
     Spacer {
         height: u16,
+    },
+    /// v2: Declarative vector drawing canvas (max 64 ops, clamped to 720x640, zero executable code).
+    Canvas {
+        w: u16,
+        h: u16,
+        ops: Vec<CanvasOp>,
+    },
+    /// v2: Safe image display (relative package asset or inline PNG, bounded).
+    Image {
+        asset: Option<String>,
+        w: u16,
+        h: u16,
+        alt: String,
+    },
+    /// v2: Single-line text input (non-secret, max 200 chars).
+    Input {
+        id: String,
+        placeholder: String,
+        value: String,
+        max_len: u16,
+    },
+    /// v2: Boolean toggle switch.
+    Toggle {
+        id: String,
+        label: String,
+        checked: bool,
+    },
+    /// v2: Numeric range slider.
+    Slider {
+        id: String,
+        label: String,
+        min: f32,
+        max: f32,
+        value: f32,
+        unit: String,
+    },
+    /// v2: Option selector (max 24 options).
+    Select {
+        id: String,
+        label: String,
+        value: String,
+        options: Vec<(String, String)>,
     },
 }
 
@@ -965,11 +1071,15 @@ impl WidgetEnvelope {
 
     pub fn parse_json_line(line: &str) -> Result<Self, String> {
         let trimmed = line.trim();
-        if trimmed.len() > MAX_IPC_LINE_BYTES {
-            return Err("payload exceeds 32 KB limit".into());
+        if trimmed.len() > MAX_IPC_LINE_BYTES_V2 {
+            return Err("payload exceeds 64 KB limit".into());
         }
         let mut p = JsonParser::new(trimmed);
         let root = p.parse_object(0)?;
+        let proto_v = root.get_num("v").map(|n| n.round() as u32).unwrap_or(PROTOCOL_VERSION);
+        if proto_v <= PROTOCOL_VERSION && trimmed.len() > MAX_IPC_LINE_BYTES {
+            return Err("v1 payload exceeds 32 KB limit".into());
+        }
         let op = root.get_str("op").unwrap_or("upsert");
         match op {
             "remove" | "dismiss" => {
@@ -1180,6 +1290,69 @@ fn encode_node(out: &mut String, node: &WidgetNode) {
         }
         WidgetNode::Divider => out.push_str(r#"{"type":"divider"}"#),
         WidgetNode::Spacer { height } => out.push_str(&format!(r#"{{"type":"spacer","height":{}}}"#, height)),
+        WidgetNode::Canvas { w, h, ops } => {
+            out.push_str(&format!(r#"{{"type":"canvas","w":{},"h":{},"ops":["#, w, h));
+            for (i, op) in ops.iter().take(MAX_CANVAS_OPS).enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                match op {
+                    CanvasOp::Line { x1, y1, x2, y2, width, accent } => out.push_str(&format!(
+                        r#"{{"op":"line","x1":{:.1},"y1":{:.1},"x2":{:.1},"y2":{:.1},"width":{:.1},"accent":{}}}"#,
+                        x1, y1, x2, y2, width, accent
+                    )),
+                    CanvasOp::Rect { x, y, w, h, accent, fill } => out.push_str(&format!(
+                        r#"{{"op":"rect","x":{:.1},"y":{:.1},"w":{:.1},"h":{:.1},"accent":{},"fill":{}}}"#,
+                        x, y, w, h, accent, fill
+                    )),
+                    CanvasOp::RoundRect { x, y, w, h, r, accent, fill } => out.push_str(&format!(
+                        r#"{{"op":"round_rect","x":{:.1},"y":{:.1},"w":{:.1},"h":{:.1},"r":{:.1},"accent":{},"fill":{}}}"#,
+                        x, y, w, h, r, accent, fill
+                    )),
+                    CanvasOp::Circle { cx, cy, r, accent, fill } => out.push_str(&format!(
+                        r#"{{"op":"circle","cx":{:.1},"cy":{:.1},"r":{:.1},"accent":{},"fill":{}}}"#,
+                        cx, cy, r, accent, fill
+                    )),
+                    CanvasOp::Text { x, y, text, muted, bold } => out.push_str(&format!(
+                        r#"{{"op":"text","x":{:.1},"y":{:.1},"text":"{}","muted":{},"bold":{}}}"#,
+                        x, y, json_escape(text), muted, bold
+                    )),
+                }
+            }
+            out.push_str("]}");
+        }
+        WidgetNode::Image { asset, w, h, alt } => {
+            out.push_str(&format!(r#"{{"type":"image","w":{},"h":{},"alt":"{}""#, w, h, json_escape(alt)));
+            if let Some(a) = asset {
+                out.push_str(&format!(r#","asset":"{}""#, json_escape(a)));
+            }
+            out.push('}');
+        }
+        WidgetNode::Input { id, placeholder, value, max_len } => out.push_str(&format!(
+            r#"{{"type":"input","id":"{}","placeholder":"{}","value":"{}","max_len":{}}}"#,
+            json_escape(id), json_escape(placeholder), json_escape(value), max_len
+        )),
+        WidgetNode::Toggle { id, label, checked } => out.push_str(&format!(
+            r#"{{"type":"toggle","id":"{}","label":"{}","checked":{}}}"#,
+            json_escape(id), json_escape(label), checked
+        )),
+        WidgetNode::Slider { id, label, min, max, value, unit } => out.push_str(&format!(
+            r#"{{"type":"slider","id":"{}","label":"{}","min":{:.2},"max":{:.2},"value":{:.2},"unit":"{}"}}"#,
+            json_escape(id), json_escape(label), min, max, value, json_escape(unit)
+        )),
+        WidgetNode::Select { id, label, value, options } => {
+            out.push_str(&format!(
+                r#"{{"type":"select","id":"{}","label":"{}","value":"{}","options":["#,
+                json_escape(id), json_escape(label), json_escape(value)
+            ));
+            for (i, (oid, olbl)) in options.iter().take(MAX_SELECT_OPTIONS).enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&format!(r#"{{"id":"{}","label":"{}"}}"#, json_escape(oid), json_escape(olbl)));
+            }
+            out.push_str("]}");
+        }
     }
 }
 
@@ -1259,6 +1432,118 @@ fn decode_node(obj: &JsonObj) -> Option<WidgetNode> {
         "spacer" => Some(WidgetNode::Spacer {
             height: (obj.get_num("height").unwrap_or(8.0) as u16).clamp(2, 64),
         }),
+        "canvas" => {
+            let w = (obj.get_num("w").unwrap_or(200.0) as u16).clamp(16, 720);
+            let h = (obj.get_num("h").unwrap_or(64.0) as u16).clamp(16, 640);
+            let mut ops = Vec::new();
+            if let Some(arr) = obj.get_array("ops") {
+                for item in arr.iter().take(MAX_CANVAS_OPS) {
+                    let Some(o) = item.as_object() else { continue };
+                    match o.get_str("op").unwrap_or("") {
+                        "line" => ops.push(CanvasOp::Line {
+                            x1: o.get_num("x1").unwrap_or(0.0) as f32,
+                            y1: o.get_num("y1").unwrap_or(0.0) as f32,
+                            x2: o.get_num("x2").unwrap_or(0.0) as f32,
+                            y2: o.get_num("y2").unwrap_or(0.0) as f32,
+                            width: (o.get_num("width").unwrap_or(1.5) as f32).clamp(0.5, 16.0),
+                            accent: o.get_bool("accent").unwrap_or(true),
+                        }),
+                        "rect" => ops.push(CanvasOp::Rect {
+                            x: o.get_num("x").unwrap_or(0.0) as f32,
+                            y: o.get_num("y").unwrap_or(0.0) as f32,
+                            w: (o.get_num("w").unwrap_or(10.0) as f32).clamp(1.0, 720.0),
+                            h: (o.get_num("h").unwrap_or(10.0) as f32).clamp(1.0, 640.0),
+                            accent: o.get_bool("accent").unwrap_or(false),
+                            fill: o.get_bool("fill").unwrap_or(true),
+                        }),
+                        "round_rect" => ops.push(CanvasOp::RoundRect {
+                            x: o.get_num("x").unwrap_or(0.0) as f32,
+                            y: o.get_num("y").unwrap_or(0.0) as f32,
+                            w: (o.get_num("w").unwrap_or(10.0) as f32).clamp(1.0, 720.0),
+                            h: (o.get_num("h").unwrap_or(10.0) as f32).clamp(1.0, 640.0),
+                            r: (o.get_num("r").unwrap_or(4.0) as f32).clamp(0.0, 64.0),
+                            accent: o.get_bool("accent").unwrap_or(false),
+                            fill: o.get_bool("fill").unwrap_or(true),
+                        }),
+                        "circle" => ops.push(CanvasOp::Circle {
+                            cx: o.get_num("cx").unwrap_or(0.0) as f32,
+                            cy: o.get_num("cy").unwrap_or(0.0) as f32,
+                            r: (o.get_num("r").unwrap_or(6.0) as f32).clamp(1.0, 320.0),
+                            accent: o.get_bool("accent").unwrap_or(true),
+                            fill: o.get_bool("fill").unwrap_or(true),
+                        }),
+                        "text" => ops.push(CanvasOp::Text {
+                            x: o.get_num("x").unwrap_or(0.0) as f32,
+                            y: o.get_num("y").unwrap_or(0.0) as f32,
+                            text: o.get_str("text").unwrap_or("").chars().take(120).collect(),
+                            muted: o.get_bool("muted").unwrap_or(false),
+                            bold: o.get_bool("bold").unwrap_or(false),
+                        }),
+                        _ => {}
+                    }
+                }
+            }
+            Some(WidgetNode::Canvas { w, h, ops })
+        }
+        "image" => {
+            let asset = obj.get_str("asset").and_then(safe_rel_asset_path);
+            Some(WidgetNode::Image {
+                asset,
+                w: (obj.get_num("w").unwrap_or(64.0) as u16).clamp(16, 720),
+                h: (obj.get_num("h").unwrap_or(48.0) as u16).clamp(16, 640),
+                alt: obj.get_str("alt").unwrap_or("").chars().take(120).collect(),
+            })
+        }
+        "input" => {
+            // Password/secret inputs are forbidden by X1 spec.
+            if obj.get_bool("password").unwrap_or(false) {
+                return None;
+            }
+            let max_len = (obj.get_num("max_len").unwrap_or(120.0) as u16).clamp(1, MAX_INPUT_LEN);
+            Some(WidgetNode::Input {
+                id: sanitize_id(obj.get_str("id").unwrap_or("input")),
+                placeholder: obj.get_str("placeholder").unwrap_or("").chars().take(80).collect(),
+                value: obj.get_str("value").unwrap_or("").chars().take(max_len as usize).collect(),
+                max_len,
+            })
+        }
+        "toggle" => Some(WidgetNode::Toggle {
+            id: sanitize_id(obj.get_str("id").unwrap_or("toggle")),
+            label: obj.get_str("label").unwrap_or("").chars().take(80).collect(),
+            checked: obj.get_bool("checked").unwrap_or(false),
+        }),
+        "slider" => {
+            let min = obj.get_num("min").unwrap_or(0.0) as f32;
+            let max = (obj.get_num("max").unwrap_or(100.0) as f32).max(min + 0.01);
+            let value = (obj.get_num("value").unwrap_or(min as f64) as f32).clamp(min, max);
+            Some(WidgetNode::Slider {
+                id: sanitize_id(obj.get_str("id").unwrap_or("slider")),
+                label: obj.get_str("label").unwrap_or("").chars().take(80).collect(),
+                min,
+                max,
+                value,
+                unit: obj.get_str("unit").unwrap_or("").chars().take(12).collect(),
+            })
+        }
+        "select" => {
+            let mut options = Vec::new();
+            if let Some(arr) = obj.get_array("options") {
+                for v in arr.iter().take(MAX_SELECT_OPTIONS) {
+                    if let Some(o) = v.as_object() {
+                        options.push((
+                            o.get_str("id").unwrap_or("").chars().take(48).collect(),
+                            o.get_str("label").unwrap_or("").chars().take(64).collect(),
+                        ));
+                    }
+                }
+            }
+            Some(WidgetNode::Select {
+                id: sanitize_id(obj.get_str("id").unwrap_or("select")),
+                label: obj.get_str("label").unwrap_or("").chars().take(80).collect(),
+                value: obj.get_str("value").unwrap_or("").chars().take(48).collect(),
+                options,
+            })
+        }
         _ => None,
     }
 }

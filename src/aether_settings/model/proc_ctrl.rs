@@ -650,7 +650,15 @@ pub fn run_action(a: Act) -> String {
         | Act::AboutCopy
         | Act::KeysReset
         | Act::AddonRemove(_)
-        | Act::ConvertIconTheme => String::new(),
+        | Act::ConvertIconTheme
+        | Act::StoreInstallCatalog(_)
+        | Act::StoreInstallFile
+        | Act::StoreUninstallPkg(_)
+        | Act::StoreRollbackPkg(_)
+        | Act::StoreReportPkg(_)
+        | Act::RuleToggle(_)
+        | Act::AddonSafeModeToggle
+        | Act::AddonSandboxProbe => String::new(),
         Act::AboutField(_) => {
             super::about_info::refresh_async(true);
             super::net_info::refresh_async(true);

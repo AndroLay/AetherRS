@@ -50,6 +50,8 @@ pub mod vdfile;
 pub mod fm_logic;
 pub mod gov_logic;
 pub mod guide;
+pub mod addon_store;
+pub mod addon_sandbox;
 
 // Shell (UI Win32/D2D).
 pub mod shell;

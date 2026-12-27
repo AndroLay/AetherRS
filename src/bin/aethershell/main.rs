@@ -4,6 +4,10 @@
 
 fn main() {
     aether_rs::crash::install_crash_hook("aethershell");
+    if std::env::args().any(|a| a.eq_ignore_ascii_case("--safe-mode")) {
+        let _ = aether_rs::addons::set_safe_mode(true);
+        aether_rs::log::log("aethershell: started in --safe-mode (external add-ons paused)");
+    }
     aether_rs::profile::settle();
     aether_rs::text_edit::install();
     aether_rs::lang::start();

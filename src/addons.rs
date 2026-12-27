@@ -145,24 +145,184 @@ pub fn own(p: &Program, dir: &Path) -> bool {
     Path::new(&p.path).parent().is_some_and(|d| d.to_string_lossy().eq_ignore_ascii_case(&dir.to_string_lossy())) && p.name != "Command line"
 }
 
-/// Where a program wants to show something.
+/// Where a program wants to show something or act (X3 granular scopes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Notch,
     Desktop,
+    Taskbar,
+    Search,
+    ExplorerMenu,
+    SettingsSchema,
+    /// Stage 2 (X11): desktop/window control — strictly OFF by default until explicitly enabled.
+    ControlDesktop,
+}
+
+impl Place {
+    pub fn scope_id(self) -> &'static str {
+        match self {
+            Self::Notch => "notch.card",
+            Self::Desktop => "desktop.widget",
+            Self::Taskbar => "taskbar.pill",
+            Self::Search => "search.provider",
+            Self::ExplorerMenu => "explorer.menu",
+            Self::SettingsSchema => "settings.schema",
+            Self::ControlDesktop => "desktop.control",
+        }
+    }
+
+    /// True for sensitive scopes that are NEVER auto-enabled by legacy `"1"` (Everywhere).
+    pub fn requires_explicit_opt_in(self) -> bool {
+        matches!(self, Self::Search | Self::ControlDesktop)
+    }
 }
 
 /// What may be chosen for a program: value in settings.ini and text in Settings.
-pub const CHOICES: &[(&str, &str)] = &[("1", "Everywhere"), ("notch", "Only in the notch"), ("desktop", "Only on the desktop"), ("0", "Nowhere")];
+pub const CHOICES: &[(&str, &str)] = &[
+    ("1", "Desktop & Notch"),
+    ("notch", "Only in the notch"),
+    ("desktop", "Only on the desktop"),
+    ("desktop.widget,notch.card,taskbar.pill", "Desktop, Notch & Taskbar"),
+    ("desktop.widget,notch.card,taskbar.pill,search.provider", "Include Search provider"),
+    ("0", "Nowhere"),
+];
 
-/// Does its entry in settings.ini allow this place? Without one it may appear everywhere; what can't be read allows
-/// nothing.
+/// Does its entry in settings.ini allow this place?
+/// Legacy `"1"` allows Desktop & Notch (plus Taskbar/Explorer/Settings if listed), while sensitive
+/// scopes (`search.provider`, `desktop.control`) ALWAYS require explicit opt-in by scope name (X3).
 pub fn allows(entry: Option<&str>, place: Place) -> bool {
-    match entry.map(|e| e.trim().to_ascii_lowercase()).as_deref() {
-        None | Some("" | "1") => true,
-        Some("notch") => place == Place::Notch,
-        Some("desktop") => place == Place::Desktop,
-        Some(_) => false,
+    let raw = match entry {
+        None => return !place.requires_explicit_opt_in() && matches!(place, Place::Notch | Place::Desktop),
+        Some(s) => s.trim().to_ascii_lowercase(),
+    };
+    if raw.is_empty() || raw == "1" {
+        return !place.requires_explicit_opt_in() && matches!(place, Place::Notch | Place::Desktop);
+    }
+    if raw == "0" {
+        return false;
+    }
+    if raw == "notch" {
+        return place == Place::Notch;
+    }
+    if raw == "desktop" {
+        return place == Place::Desktop;
+    }
+    raw.split(',').any(|tok| tok.trim() == place.scope_id())
+}
+
+/// True when Safe Mode (`--safe-mode` CLI flag or `AddonsPaused` registry flag) disables all external add-ons (X10).
+pub fn is_safe_mode() -> bool {
+    std::env::args().any(|a| a.eq_ignore_ascii_case("--safe-mode")) || crate::reg::our_dword(PAUSED) != 0
+}
+
+/// Toggle persistent Safe Mode (pauses all external add-ons immediately with 0 background processes).
+pub fn set_safe_mode(on: bool) -> bool {
+    crate::reg::set_dword(crate::reg::OUR_KEY, PAUSED, u32::from(on))
+}
+
+/// Circuit breaker (X10): tracks failures/crashes per add-on within a 5-minute sliding window.
+/// Reaching `MAX_FAILURES` (3) automatically trips the breaker so the add-on is disabled safely.
+#[derive(Default)]
+pub struct CircuitBreaker {
+    hits: HashMap<String, Vec<u64>>,
+}
+
+pub const CIRCUIT_WINDOW_MS: u64 = 5 * 60 * 1000;
+pub const CIRCUIT_MAX_FAILURES: usize = 3;
+
+impl CircuitBreaker {
+    /// Records a failure timestamp and returns `true` when the circuit trips (`>= 3` in 5 minutes).
+    pub fn record(&mut self, key: &str, now_ms: u64) -> bool {
+        let entry = self.hits.entry(key.to_ascii_lowercase()).or_default();
+        entry.retain(|&t| now_ms.saturating_sub(t) <= CIRCUIT_WINDOW_MS);
+        entry.push(now_ms);
+        entry.len() >= CIRCUIT_MAX_FAILURES
+    }
+
+    pub fn count(&self, key: &str, now_ms: u64) -> usize {
+        self.hits
+            .get(&key.to_ascii_lowercase())
+            .map(|v| v.iter().filter(|&&t| now_ms.saturating_sub(t) <= CIRCUIT_WINDOW_MS).count())
+            .unwrap_or(0)
+    }
+}
+
+static CIRCUIT: Mutex<Option<CircuitBreaker>> = Mutex::new(None);
+
+/// Records a runtime error/malformed payload for an add-on; trips circuit breaker at 3 failures / 5 min (X10).
+pub fn record_failure(path: &str, name: &str, reason: &str) -> bool {
+    let p = Program { path: path.to_string(), name: name.to_string() };
+    let key = p.key();
+    // SAFETY: GetTickCount64 has no preconditions.
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let tripped = CIRCUIT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(CircuitBreaker::default)
+        .record(&key, now);
+    if tripped {
+        let dir = crate::log::exe_dir();
+        let ini = crate::ini::IniStore::from_path(dir.join("settings.ini"));
+        let _ = ini.set(SECTION, &key, "0");
+        crate::log::log(&format!("add-ons circuit breaker tripped: {} ({reason}) — disabled automatically", p.path));
+        crate::shell::notif_worker::push(crate::shell::prelude::NtNotif {
+            app: "AetherRS".into(),
+            title: format!("{} was turned off automatically", p.name),
+            body: format!("Repeated errors ({reason}). Re-enable in Settings > Store & Add-ons."),
+            t: now,
+            ..Default::default()
+        });
+    }
+    tripped
+}
+
+/// Applies Win32 Job Object RAM (`mem_mb`) and CPU (`cpu_pct`, 1..=100) hard caps to an external add-on process (X10).
+/// Returns the Job Object handle on success; caller may keep it alive for the process lifetime.
+pub fn apply_addon_job_limits(
+    proc_handle: windows::Win32::Foundation::HANDLE,
+    mem_mb: usize,
+    cpu_pct: u32,
+) -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectCpuRateControlInformation,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_CPU_RATE_CONTROL_INFORMATION, JOBOBJECT_CPU_RATE_CONTROL_INFORMATION_0,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_CPU_RATE_CONTROL_ENABLE,
+        JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+    };
+    // SAFETY: standard Win32 Job Object creation and configuration on a valid process handle.
+    unsafe {
+        let job = CreateJobObjectW(None, None).ok()?;
+        let mut ext = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        ext.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        ext.ProcessMemoryLimit = mem_mb.clamp(16, 1024) * 1024 * 1024;
+        let ok_mem = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &ext as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+        .is_ok();
+        let cpu_rate = (cpu_pct.clamp(1, 100)) * 100; // units of 1/100th percent
+        let cpu = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION {
+            ControlFlags: JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP,
+            Anonymous: JOBOBJECT_CPU_RATE_CONTROL_INFORMATION_0 { CpuRate: cpu_rate },
+        };
+        let _ = SetInformationJobObject(
+            job,
+            JobObjectCpuRateControlInformation,
+            &cpu as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>() as u32,
+        );
+        if ok_mem && AssignProcessToJobObject(job, proc_handle).is_ok() {
+            Some(job)
+        } else {
+            let _ = CloseHandle(job);
+            None
+        }
     }
 }
 
@@ -216,7 +376,7 @@ pub fn admit(pid: u32, place: Place) -> Option<Program> {
     let on = ini.get(SECTION, "on").is_none_or(|v| v.trim() != "0");
     let here = allows(ini.get(SECTION, &p.key()).as_deref(), place);
     let known = programs(&file()).iter().any(|x| x.path.eq_ignore_ascii_case(&p.path));
-    match decide(on, crate::reg::our_dword(PAUSED) != 0, here, known) {
+    match decide(on, is_safe_mode(), here, known) {
         Answer::No => return None,
         Answer::Yes => {}
         Answer::New => {
@@ -241,5 +401,5 @@ pub fn stays(path: &str, place: Place) -> bool {
     let dir = crate::log::exe_dir();
     let ini = crate::ini::IniStore::from_path(dir.join("settings.ini"));
     let on = ini.get(SECTION, "on").is_none_or(|v| v.trim() != "0");
-    own(&p, &dir) || on && crate::reg::our_dword(PAUSED) == 0 && allows(ini.get(SECTION, &p.key()).as_deref(), place)
+    own(&p, &dir) || on && !is_safe_mode() && allows(ini.get(SECTION, &p.key()).as_deref(), place)
 }

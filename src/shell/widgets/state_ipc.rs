@@ -618,7 +618,7 @@ fn widget_pipe_loop() {
                 ),
                 PIPE_UNLIMITED_INSTANCES,
                 0,
-                32 * 1024,
+                aether_widget_sdk::MAX_IPC_LINE_BYTES_V2 as u32,
                 0,
                 Some(sec.as_ptr()),
             )
@@ -632,7 +632,7 @@ fn widget_pipe_loop() {
             Err(e) => e.code() == windows::core::HRESULT::from_win32(ERROR_PIPE_CONNECTED.0),
         };
         if connected && !QUITTING.get() {
-            let data = crate::shell_ipc::read_client(h, 32 * 1024, crate::shell_ipc::CLIENT_MS);
+            let data = crate::shell_ipc::read_client(h, aether_widget_sdk::MAX_IPC_LINE_BYTES_V2, crate::shell_ipc::CLIENT_MS);
             let mut pid = 0u32;
             // SAFETY: the pipe is open; `pid` lives for the call.
             let _ = unsafe { windows::Win32::System::Pipes::GetNamedPipeClientProcessId(h, &mut pid) };
@@ -644,11 +644,18 @@ fn widget_pipe_loop() {
                 if trimmed.is_empty() {
                     continue;
                 }
-                if let Ok(env) = WidgetEnvelope::parse_json_line(trimmed) {
-                    if let Ok(mut q) = ipc_queue().lock() {
-                        if q.len() < 64 {
-                            q.push((who.as_ref().map(|p| p.path.clone()).unwrap_or_default(), env));
-                            pushed = true;
+                match WidgetEnvelope::parse_json_line(trimmed) {
+                    Ok(env) => {
+                        if let Ok(mut q) = ipc_queue().lock() {
+                            if q.len() < 64 {
+                                q.push((who.as_ref().map(|p| p.path.clone()).unwrap_or_default(), env));
+                                pushed = true;
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        if let Some(ref p) = who {
+                            crate::addons::record_failure(&p.path, &p.name, "Malformed widget IPC payload");
                         }
                     }
                 }

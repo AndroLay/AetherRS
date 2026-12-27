@@ -875,6 +875,19 @@ pub fn reset_to_default_look(store: &Store) -> Result<String, String> {
     Ok("Personalization reset to defaults (previous look saved)".into())
 }
 
+/// Applies a theme preset by its display name (used by Store & Add-ons catalog).
+pub fn apply_theme_by_name(store: &Store, name: &str) -> Result<String, String> {
+    refresh();
+    let idx = {
+        let list = LIST.lock().unwrap_or_else(|e| e.into_inner());
+        list.iter().position(|(th, _)| th.name.eq_ignore_ascii_case(name))
+    };
+    match idx {
+        Some(i) => apply_theme(store, i),
+        None => Err(format!("Theme '{name}' not found")),
+    }
+}
+
 /// Use theme number `i`. The look until now is kept as "Previous look".
 pub fn apply_theme(store: &Store, i: usize) -> Result<String, String> {
     let (listed, path) = LIST.lock().unwrap_or_else(|e| e.into_inner()).get(i).cloned().ok_or("This theme no longer exists")?;

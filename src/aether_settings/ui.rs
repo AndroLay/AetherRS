@@ -964,6 +964,165 @@ impl App {
                 }
                 self.rebuild();
             }
+            model::Act::StoreInstallCatalog(i) => {
+                if let Some(item) = crate::addon_store::STORE_CATALOG.get(i) {
+                    match crate::addon_store::apply_catalog_item(item) {
+                        Ok(res) if res.starts_with("theme:") => {
+                            let name = &res["theme:".len()..];
+                            match model::themes::apply_theme_by_name(&self.store, name) {
+                                Ok(say) if !say.is_empty() => self.changed(&say),
+                                Ok(_) => {}
+                                Err(e) => self.set_status(e, false),
+                            }
+                        }
+                        Ok(msg) => {
+                            self.store.clear_cache();
+                            self.changed(&msg);
+                            if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
+                                self.pages[pg].items = model::addon_items();
+                            }
+                            self.rebuild();
+                        }
+                        Err(e) => self.set_status(e, false),
+                    }
+                }
+            }
+            model::Act::StoreInstallFile => {
+                use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+                use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+                use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH};
+                let picked: Option<std::path::PathBuf> = unsafe {
+                    let dlg: IFileOpenDialog = match CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) {
+                        Ok(d) => d,
+                        Err(_) => {
+                            self.set_status("Could not open file picker".into(), false);
+                            return;
+                        }
+                    };
+                    let _ = dlg.SetOptions(FOS_FORCEFILESYSTEM);
+                    let _ = dlg.SetTitle(w!("Install AetherRS Add-on (.aetheraddon)"));
+                    let spec = [
+                        COMDLG_FILTERSPEC { pszName: w!("AetherRS Add-on (*.aetheraddon)"), pszSpec: w!("*.aetheraddon") },
+                        COMDLG_FILTERSPEC { pszName: w!("All files (*.*)"), pszSpec: w!("*.*") },
+                    ];
+                    let _ = dlg.SetFileTypes(&spec);
+                    if dlg.Show(Some(self.h)).is_ok() {
+                        dlg.GetResult().ok().and_then(|it| {
+                            let p = it.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+                            let s = p.to_string().ok();
+                            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as _));
+                            s.map(std::path::PathBuf::from)
+                        })
+                    } else {
+                        None
+                    }
+                };
+                if let Some(path) = picked {
+                    match std::fs::read(&path) {
+                        Ok(bytes) => {
+                            match crate::addon_store::install_package_into(&bytes, &crate::addon_store::addons_root(), false) {
+                                Ok(m) => {
+                                    self.changed(&format!("Installed {} v{} ({})", m.name, m.version, m.kind.label()));
+                                    if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
+                                        self.pages[pg].items = model::addon_items();
+                                    }
+                                    self.rebuild();
+                                }
+                                Err(e) => self.set_status(e, false),
+                            }
+                        }
+                        Err(e) => self.set_status(format!("Cannot read package: {e}"), false),
+                    }
+                }
+            }
+            model::Act::StoreUninstallPkg(i) => {
+                let root = crate::addon_store::addons_root();
+                let list = crate::addon_store::list_installed_in(&root);
+                if let Some((m, _)) = list.get(i) {
+                    match crate::addon_store::uninstall_addon_in(&m.id, &root) {
+                        Ok(()) => {
+                            self.changed(&format!("Uninstalled {}", m.name));
+                            if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
+                                self.pages[pg].items = model::addon_items();
+                            }
+                            self.rebuild();
+                        }
+                        Err(e) => self.set_status(e, false),
+                    }
+                }
+            }
+            model::Act::StoreRollbackPkg(i) => {
+                let root = crate::addon_store::addons_root();
+                let list = crate::addon_store::list_installed_in(&root);
+                if let Some((m, _)) = list.get(i) {
+                    match crate::addon_store::rollback_addon_in(&m.id, &root) {
+                        Ok(prev) => {
+                            self.changed(&format!("Rolled back {} to v{}", prev.name, prev.version));
+                            if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
+                                self.pages[pg].items = model::addon_items();
+                            }
+                            self.rebuild();
+                        }
+                        Err(e) => self.set_status(e, false),
+                    }
+                }
+            }
+            model::Act::StoreReportPkg(i) => {
+                let root = crate::addon_store::addons_root();
+                let list = crate::addon_store::list_installed_in(&root);
+                if let Some((m, _)) = list.get(i) {
+                    let url = crate::addon_store::report_issue_url(&m.id, &m.version);
+                    let wurl = crate::wide::to_wide_z(&url);
+                    unsafe {
+                        let _ = windows::Win32::UI::Shell::ShellExecuteW(
+                            Some(self.h),
+                            w!("open"),
+                            PCWSTR(wurl.as_ptr()),
+                            PCWSTR::null(),
+                            PCWSTR::null(),
+                            SW_SHOWNORMAL,
+                        );
+                    }
+                    self.set_status("Opened report page in your browser (no personal data sent)".into(), true);
+                }
+            }
+            model::Act::RuleToggle(i) => {
+                let path = crate::addon_store::rules_path();
+                let rules = crate::addon_store::load_rules(&path);
+                if let Some(r) = rules.get(i) {
+                    if let Some(on) = crate::addon_store::toggle_rule(&r.id) {
+                        self.changed(&format!("{}: {}", r.name, if on { "Active" } else { "Off" }));
+                        if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
+                            self.pages[pg].items = model::addon_items();
+                        }
+                        self.rebuild();
+                    }
+                }
+            }
+            model::Act::AddonSafeModeToggle => {
+                let next = !crate::addons::is_safe_mode();
+                let _ = crate::addons::set_safe_mode(next);
+                self.changed(if next {
+                    "Add-ons Safe Mode enabled — all external add-ons paused"
+                } else {
+                    "Add-ons Safe Mode disabled — external add-ons resumed"
+                });
+                if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
+                    self.pages[pg].items = model::addon_items();
+                }
+                self.rebuild();
+            }
+            model::Act::AddonSandboxProbe => {
+                let p = crate::addon_sandbox::probe_appcontainer();
+                self.set_status(
+                    format!(
+                        "AppContainer sandbox: {} ({})",
+                        if p.supported && p.profile_created && p.sid_derived { "Available" } else { "Unavailable" },
+                        p.notes
+                    ),
+                    p.supported && p.profile_created,
+                );
+            }
             model::Act::KeysReset => {
                 for (id, _) in crate::shell::personal::ACTIONS {
                     let _ = self.store.set("keys", id, None);
@@ -2247,7 +2406,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme | model::Act::ExportThemePreset | model::Act::RestorePrevTheme | model::Act::ResetThemeDefault)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::ToggleWinWidgets | model::Act::PrinterVendorApps | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy | model::Act::KeysReset | model::Act::AddonRemove(_) | model::Act::ConvertIconTheme)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::ToggleWinWidgets | model::Act::PrinterVendorApps | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy | model::Act::KeysReset | model::Act::AddonRemove(_) | model::Act::ConvertIconTheme | model::Act::StoreInstallCatalog(_) | model::Act::StoreInstallFile | model::Act::StoreUninstallPkg(_) | model::Act::StoreRollbackPkg(_) | model::Act::StoreReportPkg(_) | model::Act::RuleToggle(_) | model::Act::AddonSafeModeToggle | model::Act::AddonSandboxProbe)) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Action(model::Act::ShowGuide(i)) => {
@@ -4993,6 +5152,14 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         },
         PrinterServerProps => "Open",
         PrinterVendorApps => "Show",
+        StoreInstallCatalog(_) => "Install",
+        StoreInstallFile => "Browse",
+        StoreUninstallPkg(_) | AddonRemove(_) => "Remove",
+        StoreRollbackPkg(_) => "Roll back",
+        StoreReportPkg(_) => "Report",
+        RuleToggle(_) => "Toggle",
+        AddonSafeModeToggle => if crate::addons::is_safe_mode() { "Resume" } else { "Pause all" },
+        AddonSandboxProbe => "Check",
         GameBarToggle => if crate::gamebar::is_enabled() { "Disable" } else { "Enable" },
         GameBarAction => {
             if crate::gamebar::is_repairing() {

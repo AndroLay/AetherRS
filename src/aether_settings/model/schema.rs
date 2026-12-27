@@ -464,6 +464,15 @@ pub enum Act {
     AddonRemove(usize),
     /// Convert a local Linux SVG/PNG icon theme folder into an installable `.aetherpack`.
     ConvertIconTheme,
+    /// KDE-Plasma-style Store & Add-ons (`X4`, `X6`, `X9`, `X10`, `X5`).
+    StoreInstallCatalog(usize),
+    StoreInstallFile,
+    StoreUninstallPkg(usize),
+    StoreRollbackPkg(usize),
+    StoreReportPkg(usize),
+    RuleToggle(usize),
+    AddonSafeModeToggle,
+    AddonSandboxProbe,
 }
 
 /// Enable condition: the row is editable only when `[sec] key` equals `want` (default `def` when the key is missing).
@@ -1021,11 +1030,11 @@ fn all_pages() -> Vec<Page> {
         },
         Page {
             id: "addons",
-            icon: '\u{EA86}',
+            icon: '\u{E719}',
             tint: (86, 156, 214),
             section: 1,
-            title: "Add-ons",
-            subtitle: "What other programs may show in the notch and on your desktop",
+            title: "Store & Add-ons",
+            subtitle: "Discover themes, icon packs, widgets, and automation rules — offline-first and sandboxed",
             items: addon_items(),
         },
         Page {
@@ -2009,24 +2018,142 @@ fn language_opts() -> &'static [(&'static str, &'static str)] {
 /// Rows of Add-ons: master toggle, grouped built-in modules with clear purpose/permissions/resources,
 /// and connected external IPC programs with placement permissions & Remove button.
 pub fn addon_items() -> Vec<Item> {
+    use crate::addon_store;
+    let safe_on = crate::addons::is_safe_mode();
     let mut v = vec![
+        act(
+            Act::StoreInstallFile,
+            "Install local package (.aetheraddon)",
+            "Verifies SHA-256 hashes, path safety, license metadata, and revocation list before installing (works 100% offline)",
+        )
+        .i('\u{E896}')
+        .g("Store — Install & Discover"),
+    ];
+    for (i, c) in addon_store::STORE_CATALOG.iter().enumerate() {
+        let desc = format!(
+            "{} \u{00B7} {} \u{00B7} {} \u{00B7} {} \u{00B7} {}",
+            c.category.label(),
+            c.kind.label(),
+            c.author,
+            c.license,
+            c.summary
+        );
+        v.push(
+            act(Act::StoreInstallCatalog(i), keep(c.name), keep(&desc))
+                .i(match c.category {
+                    addon_store::AddonCategory::GlobalTheme => '\u{E771}',
+                    addon_store::AddonCategory::IconTheme => '\u{E74C}',
+                    addon_store::AddonCategory::CursorTheme => '\u{E8B0}',
+                    addon_store::AddonCategory::SoundTheme => '\u{E767}',
+                    addon_store::AddonCategory::WidgetPack => '\u{EA86}',
+                    addon_store::AddonCategory::RulesPack => '\u{E945}',
+                    addon_store::AddonCategory::AddonProgram => '\u{E756}',
+                })
+                .g("Store — Install & Discover"),
+        );
+    }
+
+    // X9: Data-only "If X, then Y" automation rules (zero code execution).
+    let rules = addon_store::load_rules(&addon_store::rules_path());
+    for (i, r) in rules.iter().enumerate() {
+        let state = if r.enabled { "Active" } else { "Off" };
+        let desc = format!(
+            "{state} \u{00B7} {} \u{2192} {} (data-only rule, 0 code)",
+            r.trigger.human_label(),
+            r.action.human_label()
+        );
+        v.push(
+            act(Act::RuleToggle(i), keep(&r.name), keep(&desc))
+                .i('\u{E945}')
+                .g("Automation rules (If X \u{2192} Y)"),
+        );
+    }
+
+    // X4: Installed .aetheraddon packages with Rollback, Report, and Clean Uninstall.
+    let installed = addon_store::list_installed_in(&addon_store::addons_root());
+    if installed.is_empty() {
+        v.push(
+            act(
+                Act::Tell,
+                "No .aetheraddon packages installed yet",
+                "Install a local .aetheraddon package above or create one with `aether addon new` and `aether addon pack`.",
+            )
+            .i('\u{E7B8}')
+            .g("Installed packages"),
+        );
+    } else {
+        for (i, (m, has_rb)) in installed.iter().enumerate() {
+            let desc = format!(
+                "v{} \u{00B7} {} \u{00B7} {} \u{00B7} {} \u{00B7} {}",
+                m.version,
+                m.category.label(),
+                m.kind.label(),
+                m.author,
+                m.license
+            );
+            v.push(
+                act(Act::StoreUninstallPkg(i), keep(&m.name), keep(&desc))
+                    .i('\u{E74D}')
+                    .g("Installed packages"),
+            );
+            if *has_rb {
+                v.push(
+                    act(
+                        Act::StoreRollbackPkg(i),
+                        keep(&format!("Roll back {}", m.name)),
+                        "Restores the previous installed version of this package",
+                    )
+                    .i('\u{E7A7}')
+                    .g("Installed packages"),
+                );
+            }
+            v.push(
+                act(
+                    Act::StoreReportPkg(i),
+                    keep(&format!("Report {}", m.name)),
+                    "Opens a GitHub issue report page in your browser without sending any personal data",
+                )
+                .i('\u{E7BA}')
+                .g("Installed packages"),
+            );
+        }
+    }
+
+    // X10 & X5: Safety net, circuit breaker, Safe Mode, and AppContainer containment probe.
+    v.push(
+        act(
+            Act::AddonSafeModeToggle,
+            "Add-ons Safe Mode",
+            if safe_on {
+                "Active: all external add-ons are paused (0 processes, 0 IPC). Click to resume normal operation"
+            } else {
+                "Off: click to pause all external add-ons immediately without uninstalling them (also available via aethershell --safe-mode)"
+            },
+        )
+        .i('\u{E72E}')
+        .g("Safety net & permissions"),
+    );
+    v.push(
         t(
             "addons",
             "on",
             "External live info add-ons",
-            "Allows external programs to publish widgets and Notch cards over local IPC. Off: drops all external items with 0 background resource use",
+            "Allows external programs to publish v1/v2 widgets and Notch cards over local IPC (rate limited to 60 msgs / 10 s, circuit breaker trips at 3 errors / 5 min)",
             true,
         )
         .i('\u{EA86}')
-        .g("Master control & permissions"),
+        .g("Safety net & permissions"),
+    );
+    v.push(
         act(
-            Act::Tell,
-            "Permissions & isolation",
-            "External add-ons run in their own process and may only send text, numbers, and validated links. Through AetherRS they get zero file, registry, or internet access.",
+            Act::AddonSandboxProbe,
+            "AppContainer sandbox check (Stage 2)",
+            "Verifies whether Windows AppContainer profile isolation is available on this PC for optional external program add-ons",
         )
-        .i('\u{E72E}')
-        .g("Master control & permissions"),
-    ];
+        .i('\u{EA18}')
+        .g("Safety net & permissions"),
+    );
+
     for m in crate::addons::BUILTIN_MODULES {
         v.push(act(Act::OpenPage(m.page), m.title, m.desc).i(m.icon).g(m.category));
     }
@@ -2036,14 +2163,14 @@ pub fn addon_items() -> Vec<Item> {
             act(
                 Act::Tell,
                 "No external add-on connected yet",
-                "When a compatible program sends a widget or Notch live card over \\\\.\\pipe\\aether-widgets or \\\\.\\pipe\\aether-island, it appears here with placement permissions and a Remove button.",
+                "When a compatible program sends a widget or Notch live card over \\\\.\\pipe\\aether-widgets or \\\\.\\pipe\\aether-island, it appears here with granular permissions and a Remove button.",
             )
             .i('\u{E946}')
             .g("Connected external add-ons"),
         );
     } else {
         for (i, p) in all.iter().enumerate() {
-            let desc = format!("{} \u{00B7} Permissions: text/links only \u{00B7} Background: passive pipe only", p.path);
+            let desc = format!("{} \u{00B7} Permissions: granular scopes (search & desktop control off by default)", p.path);
             v.push(
                 item("addons", keep(&p.key()), keep(&p.name), keep(&desc), Kind::Choice { def: "1", opts: crate::addons::CHOICES })
                     .i('\u{E71D}')
