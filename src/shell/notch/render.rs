@@ -2676,10 +2676,11 @@ fn nt_act(id: i32) {
         return;
     } else if id == NI_CAL_SYNC {
         super::cal_sync::sync_async();
-    } else if id == NI_CAL_GOOGLE {
-        super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Google);
-    } else if id == NI_CAL_MS {
-        super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Microsoft);
+    // Deferred until Google/Microsoft OAuth app verification:
+    // } else if id == NI_CAL_GOOGLE {
+    //     super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Google);
+    // } else if id == NI_CAL_MS {
+    //     super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Microsoft);
     } else if id == NI_CAL_ICLOUD {
         super::cal_sync::sign_in_async(super::cal_sync::CalProvider::ICloud);
     } else if id == NI_CAL_OTHER {

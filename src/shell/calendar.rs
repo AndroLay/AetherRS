@@ -588,16 +588,18 @@ pub fn cal_draw(w: f32, h: f32) {
     glyph(0xE895, TF_GLYPH_SM.borrow().as_ref(), rx0 + ico_s * 0.5, bcy, sf(7.5), c_glyph, 1.0);
     right_x = rx0 - sf(10.0);
 
-    // 4 provider icon buttons centered in remaining strip
+    // Provider icon buttons centered in remaining strip
+    // Google & Microsoft OAuth sign-in hidden for now (deferred until OAuth app verification).
     let providers_row = [
-        (super::cal_sync::CalProvider::Google, prov.google, PAN_ID_CAL_GOOGLE),
-        (super::cal_sync::CalProvider::Microsoft, prov.outlook, PAN_ID_CAL_MS),
+        // (super::cal_sync::CalProvider::Google, prov.google, PAN_ID_CAL_GOOGLE),
+        // (super::cal_sync::CalProvider::Microsoft, prov.outlook, PAN_ID_CAL_MS),
         (super::cal_sync::CalProvider::ICloud, prov.icloud, PAN_ID_CAL_ICLOUD),
         (super::cal_sync::CalProvider::Other, prov.other, PAN_ID_CAL_OTHER),
     ];
     let p_sz = sf(28.0);
     let p_gap = sf(6.0);
-    let total_pw = p_sz * 4.0 + p_gap * 3.0;
+    let p_cnt = providers_row.len() as f32;
+    let total_pw = p_sz * p_cnt + p_gap * (p_cnt - 1.0).max(0.0);
     let p_start = lx + today_w + ((right_x - (lx + today_w) - total_pw).max(sf(6.0))) * 0.5;
     for (idx, (pr, conn, bid)) in providers_row.iter().enumerate() {
         let px0 = p_start + idx as f32 * (p_sz + p_gap);
@@ -652,7 +654,7 @@ pub fn cal_draw(w: f32, h: f32) {
 
     if feeds == 0 {
         let st_msg = super::cal_sync::auth_status()
-            .unwrap_or_else(|| "Tap a calendar icon to sign in or connect".to_string());
+            .unwrap_or_else(|| "Connect an iCloud or .ics calendar feed".to_string());
         wf_text_c(
             &st_msg,
             TF_XS.borrow().as_ref(),
@@ -663,7 +665,8 @@ pub fn cal_draw(w: f32, h: f32) {
         );
         let tile = sf(42.0);
         let tgap = sf(14.0);
-        let tw = tile * 4.0 + tgap * 3.0;
+        let tcnt = providers_row.len() as f32;
+        let tw = tile * tcnt + tgap * (tcnt - 1.0).max(0.0);
         let tx0 = (lx + rx - tw) * 0.5;
         let tcy = card_t + sf(56.0);
         for (idx, (pr, conn, bid)) in providers_row.iter().enumerate() {
@@ -720,10 +723,11 @@ pub fn cal_activate(id: i32) {
         cal_today();
     } else if id == PAN_ID_CAL_SYNC {
         super::cal_sync::sync_async();
-    } else if id == PAN_ID_CAL_GOOGLE {
-        super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Google);
-    } else if id == PAN_ID_CAL_MS {
-        super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Microsoft);
+    // Deferred until Google/Microsoft OAuth app verification:
+    // } else if id == PAN_ID_CAL_GOOGLE {
+    //     super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Google);
+    // } else if id == PAN_ID_CAL_MS {
+    //     super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Microsoft);
     } else if id == PAN_ID_CAL_ICLOUD {
         super::cal_sync::sign_in_async(super::cal_sync::CalProvider::ICloud);
     } else if id == PAN_ID_CAL_OTHER {

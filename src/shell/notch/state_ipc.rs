@@ -1198,9 +1198,10 @@ fn nt_cal_tab(l: f32, t: f32, r: f32, b: f32) {
     let auth_st = super::cal_sync::auth_status();
     let has_oauth = !accts.is_empty();
 
+    // Google & Microsoft OAuth sign-in hidden for now (deferred until OAuth app verification).
     let providers_row = [
-        (super::cal_sync::CalProvider::Google, prov.google, NI_CAL_GOOGLE),
-        (super::cal_sync::CalProvider::Microsoft, prov.outlook, NI_CAL_MS),
+        // (super::cal_sync::CalProvider::Google, prov.google, NI_CAL_GOOGLE),
+        // (super::cal_sync::CalProvider::Microsoft, prov.outlook, NI_CAL_MS),
         (super::cal_sync::CalProvider::ICloud, prov.icloud, NI_CAL_ICLOUD),
         (super::cal_sync::CalProvider::Other, prov.other, NI_CAL_OTHER),
     ];
@@ -1260,13 +1261,14 @@ fn nt_cal_tab(l: f32, t: f32, r: f32, b: f32) {
     if feeds == 0 {
         let cy = (top + b) * 0.5;
         let cx = (l + r) * 0.5;
-        let sub_line = auth_st.unwrap_or_else(|| "Choose a calendar app to sign in or connect".to_string());
+        let sub_line = auth_st.unwrap_or_else(|| "Connect an iCloud or .ics calendar feed".to_string());
         let sub_fit = nt_fit(&sub_line, TF_S.borrow().as_ref(), (r - l - sf(32.0)).max(sf(120.0)));
         wf_text_c(&sub_fit, TF_S.borrow().as_ref(), cx, cy - sf(52.0), cy - sf(30.0), &p.sub);
 
         let tile = sf(52.0);
         let tgap = sf(18.0);
-        let total_w = tile * 4.0 + tgap * 3.0;
+        let tcnt = providers_row.len() as f32;
+        let total_w = tile * tcnt + tgap * (tcnt - 1.0).max(0.0);
         let tx0 = cx - total_w * 0.5;
         let tcy = cy + sf(4.0);
         for (idx, &(pr, conn, bid)) in providers_row.iter().enumerate() {
