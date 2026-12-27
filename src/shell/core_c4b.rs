@@ -504,25 +504,36 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
 
 /// WM_QUIT from kb_hook_stop ends the message loop.
 unsafe extern "system" fn kb_thread(_param: *mut c_void) -> u32 {
+    // Run at HIGHEST priority so 100% CPU spikes (builds, games, video export) never starve
+    // kb_hook_proc past Windows's 300 ms LowLevelHooksTimeout and cause silent hook removal.
+    let _ = windows::Win32::System::Threading::SetThreadPriority(
+        windows::Win32::System::Threading::GetCurrentThread(),
+        windows::Win32::System::Threading::THREAD_PRIORITY_HIGHEST,
+    );
     let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook_proc), Some(HI.get()), 0).ok();
     KB_HOOK.set(hook.unwrap_or(HHOOK(std::ptr::null_mut())));
     let mut m: MSG = std::mem::zeroed();
-    // Windows silently removes a low-level hook that exceeds LowLevelHooksTimeout once (e.g. a full CPU during a
-    // game). Then the Win key no longer opens Start. So the hook is set again every 20 s while Win isn't held.
-    let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(None, 0, 20_000, None);
+    // Windows silently removes a low-level hook that exceeds LowLevelHooksTimeout once (e.g. heavy CPU load).
+    // Check every 5 s and always resync KB_WIN_DOWN from the OS first so a dropped keyup can never block recovery.
+    let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(None, 0, 5_000, None);
     while GetMessageW(&mut m, None, 0, 0).0 > 0 {
-        // Don't set the hook again during a full-screen game (outside shell mode), to avoid stutter and trouble with
-        // anti-cheat.
         let game_active = GAME_FS.load(std::sync::atomic::Ordering::Relaxed) && !SHELL_MODE.get();
-        if m.message == windows::Win32::UI::WindowsAndMessaging::WM_TIMER && !KB_WIN_DOWN.get() && !game_active {
-            let old = KB_HOOK.get();
-            if !old.0.is_null() {
-                let _ = UnhookWindowsHookEx(old);
+        if m.message == windows::Win32::UI::WindowsAndMessaging::WM_TIMER && !game_active {
+            if KB_WIN_DOWN.get() && ak(VK_LWIN.0 as u32) >= 0 && ak(VK_RWIN.0 as u32) >= 0 {
+                KB_WIN_DOWN.set(false);
+                KB_WIN_COMBO.set(false);
+                KB_WIN_SEARCH.set(false);
             }
-            let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook_proc), Some(HI.get()), 0).ok();
-            KB_HOOK.set(hook.unwrap_or(HHOOK(std::ptr::null_mut())));
-            if hook.is_none() {
-                crate::log::log("keyboard hook: reinstalling failed");
+            if !KB_WIN_DOWN.get() {
+                let old = KB_HOOK.get();
+                if !old.0.is_null() {
+                    let _ = UnhookWindowsHookEx(old);
+                }
+                let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook_proc), Some(HI.get()), 0).ok();
+                KB_HOOK.set(hook.unwrap_or(HHOOK(std::ptr::null_mut())));
+                if hook.is_none() {
+                    crate::log::log("keyboard hook: reinstalling failed");
+                }
             }
         }
     }

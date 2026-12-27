@@ -435,25 +435,34 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
     }
     panel_render(pan);
     unsafe {
-        let _ = ShowWindow(pan, SW_SHOWNOACTIVATE);
-        // active: a click outside closes the panel (WM_ACTIVATE), and so does Esc
+        let _ = ShowWindow(pan, if id == PN_START { SW_SHOW } else { SW_SHOWNOACTIVATE });
+        // Guarantee Start and shell panels reliably claim keyboard focus (even when opened from a
+        // WS_EX_NOACTIVATE taskbar click or while another app holds foreground lock).
+        let _ = BringWindowToTop(pan);
         let _ = SetForegroundWindow(pan);
-    }
-    // opened with the Windows key: another program still has the focus
-    unsafe {
         if GetForegroundWindow() != pan {
             let fg = GetForegroundWindow();
             let ft = if fg.0.is_null() { 0 } else { GetWindowThreadProcessId(fg, None) };
             let me = GetCurrentThreadId();
             if ft != 0 && ft != me && AttachThreadInput(me, ft, true).as_bool() {
+                let _ = BringWindowToTop(pan);
                 let _ = SetForegroundWindow(pan);
+                let _ = SetActiveWindow(pan);
                 let _ = AttachThreadInput(me, ft, false);
             }
         }
-    if aether_core::anim::is_enabled() {
-        pan_boost_set(true);
-        aether_core::anim::beat(pan, 1);
-    }
+        // Final fallback when foreground lock / UIPI blocks AttachThreadInput (e.g. elevated app focused):
+        // a harmless synthetic Alt key-up satisfies Windows's foreground-change rule so Start Search accepts typing.
+        if GetForegroundWindow() != pan {
+            keybd_event(VK_MENU.0 as u8, 0, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP, 0);
+            let _ = BringWindowToTop(pan);
+            let _ = SetForegroundWindow(pan);
+        }
+        let _ = SetFocus(Some(pan));
+        if aether_core::anim::is_enabled() {
+            pan_boost_set(true);
+            aether_core::anim::beat(pan, 1);
+        }
     }
     // a panel is open: the top pills are hidden (TopBlocked)
     apply_pills(false);
@@ -648,6 +657,12 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             return LRESULT(0);
         }
         WM_LBUTTONDOWN => {
+            // Ensure clicking anywhere inside Start / Quick Settings (especially the search box)
+            // reclaims keyboard focus if Windows previously withheld foreground activation.
+            if GetForegroundWindow() != h {
+                let _ = SetForegroundWindow(h);
+            }
+            let _ = SetFocus(Some(h));
             let x = lp_x(lp);
             let y = lp_y(lp);
             PAN_DOWN.set(pan_hit_at(x, y));
