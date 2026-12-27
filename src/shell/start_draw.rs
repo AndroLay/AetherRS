@@ -37,7 +37,14 @@ enum StartSideCard {
 fn start_side_card_mode() -> StartSideCard {
     let raw = ini_string("start", "side_card", "shortcuts", 32);
     match raw.trim().to_ascii_lowercase().as_str() {
-        "nectarlink" | "phone" => StartSideCard::NectarLink,
+        // Keep the saved setting intact if NectarLink is uninstalled; fall back cleanly to Quick access.
+        "nectarlink" | "phone" => {
+            if crate::nl_json::is_installed() {
+                StartSideCard::NectarLink
+            } else {
+                StartSideCard::Shortcuts
+            }
+        }
         "none" | "off" | "hidden" => StartSideCard::None,
         _ => StartSideCard::Shortcuts,
     }

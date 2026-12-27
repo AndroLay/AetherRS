@@ -2,7 +2,51 @@
 //! are wiped with volatile writes, and numbers saturate at 32 bits. The `nl_json_parse_*` functions fill `out`;
 //! `nl_json_read_bool` accepts `None`.
 
+use std::path::PathBuf;
 use std::ptr;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// Cached NectarLink installation state: 0 = not installed, 1 = installed, 2 = not checked yet.
+/// Updated at startup and whenever `app_watch` receives a Windows Uninstall/AppModel change event (zero polling).
+static NL_INSTALLED_CACHE: AtomicU8 = AtomicU8::new(2);
+
+/// Returns the installed `nectarlink-desktop.exe` path if NectarLink Desktop is installed on this PC.
+pub fn nectarlink_exe() -> Option<PathBuf> {
+    let mut candidates = Vec::with_capacity(4);
+    if let Some(pf) = std::env::var_os("ProgramFiles") {
+        candidates.push(PathBuf::from(pf).join("Nectarlink").join("nectarlink-desktop.exe"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let local = PathBuf::from(local);
+        candidates.push(local.join("Programs").join("Nectarlink").join("nectarlink-desktop.exe"));
+        candidates.push(local.join("Nectarlink").join("nectarlink-desktop.exe"));
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Checks whether NectarLink is currently installed and updates the shared atomic cache.
+pub fn probe_installed() -> bool {
+    let installed = nectarlink_exe().is_some();
+    NL_INSTALLED_CACHE.store(u8::from(installed), Ordering::Relaxed);
+    installed
+}
+
+/// Fast non-I/O check backed by the event-updated cache (probes once on first call).
+pub fn is_installed() -> bool {
+    match NL_INSTALLED_CACHE.load(Ordering::Relaxed) {
+        0 => false,
+        1 => true,
+        _ => probe_installed(),
+    }
+}
+
+/// Re-probes NectarLink installation state (called on `app_watch` change events) and returns `true` if it changed.
+pub fn refresh_installed() -> bool {
+    let prev = NL_INSTALLED_CACHE.load(Ordering::Relaxed);
+    let now = u8::from(nectarlink_exe().is_some());
+    NL_INSTALLED_CACHE.store(now, Ordering::Relaxed);
+    prev != 2 && prev != now
+}
 
 const MAX_DEVICES_JSON: usize = 32768;
 const MAX_TOKEN_JSON: usize = 4096;

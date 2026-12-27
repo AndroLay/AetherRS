@@ -1306,6 +1306,9 @@ fn poll_nectarlink_history(
     seen_keys: &mut HashSet<String>,
     fresh: &mut Vec<NtNotif>,
 ) {
+    if !crate::nl_json::is_installed() {
+        return;
+    }
     let Ok(local) = std::env::var("LOCALAPPDATA") else {
         return;
     };

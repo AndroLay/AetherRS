@@ -5597,6 +5597,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             with_app(|a| {
                 // Back to the window: refresh INI cache and live shell/explorer/startup/governor status.
                 a.store.clear_cache();
+                if active && crate::nl_json::refresh_installed() {
+                    if let Some(pg) = a.pages.iter_mut().find(|p| p.id == "search") {
+                        if let Some(fresh) = model::pages().into_iter().find(|p| p.id == "search") {
+                            pg.items = fresh.items;
+                        }
+                    }
+                    a.rebuild_keep_scroll();
+                }
                 let sig = model::live_status_signature();
                 a.live_sig = sig;
                 a.shell_ok = sig.0;

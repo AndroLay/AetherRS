@@ -1417,30 +1417,43 @@ fn all_pages() -> Vec<Page> {
             section: 2,
             title: "Start & input",
             subtitle: "Start menu, search, Windows key, and gestures",
-            items: vec![
-                item("start", "side_card", "Start side panel", "What sits next to your pinned apps", Kind::Choice {
-                    def: "shortcuts",
-                    opts: &[("shortcuts", "Quick access"), ("nectarlink", "NectarLink phone"), ("none", "Nothing")],
-                })
-                .i('\u{E8A0}')
-                .g("Start menu"),
-                t("shell", "winkey", "Windows key opens AetherRS Start", "Turn off to open the Windows Start menu instead", true).i('\u{E765}').g("Start menu"),
-                item("search", "web", "Search engine", "For web searches from Start", Kind::Choice {
-                    def: "https://www.google.com/search?q=",
-                    opts: &[
-                        ("https://www.google.com/search?q=", "Google"),
-                        ("https://www.bing.com/search?q=", "Bing"),
-                        ("https://duckduckgo.com/?q=", "DuckDuckGo"),
-                        ("https://search.brave.com/search?q=", "Brave"),
-                    ],
-                })
-                .i('\u{E774}')
-                .g("Search"),
-                act(Act::LaunchTarget("aethersearch.exe"), "Fast File Search", "Find any file on this PC (Win+Shift+F)").i('\u{E721}').g("Search"),
-                act(Act::ClearRunHistory, "Run history", "Forget the commands typed in Win+R").i('\u{E81C}').g("Search"),
-                t("gestures", "enabled", "Touchpad gestures", "Swipe with three or four fingers to switch windows", true).i('\u{EFA5}').g("Input"),
-                t("shell", "gamehook", "Game mode", "Fewer interruptions while a game is running", true).i('\u{E7FC}').g("Input"),
-            ],
+            items: {
+                let nl_on = crate::nl_json::probe_installed();
+                let side_desc = if nl_on {
+                    "What sits next to your pinned apps. Works with NectarLink when installed (separate app, not part of AetherRS)."
+                } else {
+                    "What sits next to your pinned apps"
+                };
+                let side_opts: &'static [(&'static str, &'static str)] = if nl_on {
+                    &[("shortcuts", "Quick access"), ("nectarlink", "NectarLink phone"), ("none", "Nothing")]
+                } else {
+                    &[("shortcuts", "Quick access"), ("none", "Nothing")]
+                };
+                vec![
+                    item("start", "side_card", "Start side panel", side_desc, Kind::Choice {
+                        def: "shortcuts",
+                        opts: side_opts,
+                    })
+                    .i('\u{E8A0}')
+                    .g("Start menu"),
+                    t("shell", "winkey", "Windows key opens AetherRS Start", "Turn off to open the Windows Start menu instead", true).i('\u{E765}').g("Start menu"),
+                    item("search", "web", "Search engine", "For web searches from Start", Kind::Choice {
+                        def: "https://www.google.com/search?q=",
+                        opts: &[
+                            ("https://www.google.com/search?q=", "Google"),
+                            ("https://www.bing.com/search?q=", "Bing"),
+                            ("https://duckduckgo.com/?q=", "DuckDuckGo"),
+                            ("https://search.brave.com/search?q=", "Brave"),
+                        ],
+                    })
+                    .i('\u{E774}')
+                    .g("Search"),
+                    act(Act::LaunchTarget("aethersearch.exe"), "Fast File Search", "Find any file on this PC (Win+Shift+F)").i('\u{E721}').g("Search"),
+                    act(Act::ClearRunHistory, "Run history", "Forget the commands typed in Win+R").i('\u{E81C}').g("Search"),
+                    t("gestures", "enabled", "Touchpad gestures", "Swipe with three or four fingers to switch windows", true).i('\u{EFA5}').g("Input"),
+                    t("shell", "gamehook", "Game mode", "Fewer interruptions while a game is running", true).i('\u{E7FC}').g("Input"),
+                ]
+            },
         },
         Page {
             id: "windows",

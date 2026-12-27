@@ -25,6 +25,7 @@ const PLACES: [(HKEY, &str); 4] = [
 pub fn start() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     let msg = MSG.get().0 as isize;
+    crate::nl_json::probe_installed();
     ONCE.call_once(|| {
         let _ = std::thread::Builder::new().name("app-list".into()).stack_size(128 * 1024).spawn(move || watch(msg));
     });
@@ -59,6 +60,7 @@ fn watch(msg: isize) {
         if !ask(k, e) {
             return log("apps: Windows stopped reporting changes of installed programs");
         }
+        let _ = crate::nl_json::refresh_installed();
         // SAFETY: posting to our message window; it fails harmlessly while the shell closes.
         let _ = unsafe { PostMessageW(Some(HWND(msg as *mut std::ffi::c_void)), WM_W12_STARTNOTIFY, WPARAM(0), LPARAM(0)) };
     }
@@ -89,6 +91,15 @@ fn file_gone(p: &str) -> bool {
 /// The list of programs was read: put the pins right. UI thread; nothing is read from the disk for a program that is in
 /// the list.
 pub fn sort_out(list: &[StIdxEntry]) {
+    if crate::nl_json::refresh_installed() || !crate::nl_json::is_installed() {
+        ST_NL_ICON_TRIED.set(false);
+        ST_NL_EXE.borrow_mut().clear();
+        if !crate::nl_json::is_installed() {
+            ST_NL.set(0);
+            nl_api_close();
+        }
+        start_lists_invalidate();
+    }
     // Half a list (Windows is still starting, or more programs than fit) proves nothing.
     if list.len() < 10 || list.len() >= super::start::ST_APP_INDEX_MAX as usize {
         return;

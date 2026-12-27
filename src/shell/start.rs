@@ -2017,18 +2017,15 @@ pub fn st_hit_icon_with<R>(h: &StHit, px: i32, f: impl FnOnce(&mut Icon) -> R) -
 
 /// Looks for NectarLink when Start opens: ST_NL 0 = not installed, 1 = installed, 2 = running.
 pub fn start_nl_check() {
-    if ST_NL_EXE.borrow().is_empty() {
-        let src = to_wide_z("%ProgramFiles%\\Nectarlink\\nectarlink-desktop.exe");
-        let mut buf = [0u16; 260];
-        unsafe { ExpandEnvironmentStringsW(pcw(&src), Some(&mut buf[..])) };
-        *ST_NL_EXE.borrow_mut() = st_wide_to_string(&buf);
-    }
     ST_NL.set(0);
-    let exe = ST_NL_EXE.borrow().clone();
-    let wide = to_wide_z(&exe);
-    if unsafe { GetFileAttributesW(pcw(&wide)) } == INVALID_FILE_ATTRIBUTES {
+    let Some(path) = crate::nl_json::nectarlink_exe() else {
+        ST_NL_EXE.borrow_mut().clear();
+        let _ = crate::nl_json::probe_installed();
         return;
-    }
+    };
+    let exe = path.to_string_lossy().into_owned();
+    *ST_NL_EXE.borrow_mut() = exe;
+    let _ = crate::nl_json::probe_installed();
     ST_NL.set(1);
     let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
         return;

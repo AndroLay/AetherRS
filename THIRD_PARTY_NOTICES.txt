@@ -75,7 +75,15 @@ SERVICES
 
 These are only asked when you use what needs them. Their own terms apply.
 LRCLIB (https://lrclib.net) for lyrics; Google Calendar and Microsoft Graph when
-you sign in; the Windows Package Manager and its catalog for apps.
+you sign in; the Windows Package Manager and its catalog for apps; OpenStreetMap
+Nominatim (https://nominatim.openstreetmap.org, data (c) OpenStreetMap
+contributors, ODbL 1.0: https://www.openstreetmap.org/copyright) for reverse
+geocoding when automatic weather location is enabled.
+
+NectarLink (The NectarLink contributors, https://github.com/thtbee/nectarlink,
+GPL-3.0-or-later desktop app).
+Works with NectarLink when it is installed. No code or files of it are part of
+AetherRS.
 
 
 NAMES
