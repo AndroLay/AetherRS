@@ -2377,6 +2377,16 @@ fn bundle_of(dir: &Path) -> (String, usize, usize) {
             count += 1;
         }
     }
+    let start_pic_path = dir.join(super::start_pic::FILE);
+    if let Ok(meta) = std::fs::metadata(&start_pic_path) {
+        if meta.len() > 0 && meta.len() <= 2 * 1024 * 1024 {
+            if let Ok(bytes) = std::fs::read(&start_pic_path) {
+                let b64 = super::win_bg::base64_encode(&bytes);
+                add_part(&mut bundle, "start-button.png.b64", &b64);
+                count += 1;
+            }
+        }
+    }
     let themes = super::themes::folder();
     for (sub, before, ends) in [(themes.clone(), THEME, super::themes::EXTENSION), (super::spaces::folder(), SPACE, super::themes::EXTENSION), (themes.join(".packs"), PACK, crate::themepack::EXTENSION)] {
         for e in std::fs::read_dir(sub).into_iter().flatten().flatten() {
@@ -2409,6 +2419,7 @@ fn part_ok(name: &str) -> bool {
     };
     BACKUP_FILES.contains(&name)
         || name == APP_LIST
+        || name == "start-button.png.b64"
         || name.strip_prefix(THEME).is_some_and(|n| theme(n, super::themes::EXTENSION))
         || name.strip_prefix(SPACE).is_some_and(|n| theme(n, super::themes::EXTENSION))
         || name.strip_prefix(PACK).is_some_and(|n| theme(n, crate::themepack::EXTENSION))
@@ -2502,6 +2513,18 @@ fn import_aether_backup(dir: &Path) -> String {
         }
     }
     bring_themes(&all);
+    if let Some((_, b64)) = all.iter().find(|f| f.0 == "start-button.png.b64") {
+        if let Some(bytes) = crate::shell::slideshow::base64_decode(b64.as_bytes()) {
+            const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+            if bytes.len() <= 2 * 1024 * 1024 && bytes.starts_with(PNG_MAGIC) {
+                let dst = dir.join(super::start_pic::FILE);
+                let tmp = dst.with_extension("new");
+                if std::fs::write(&tmp, &bytes).and_then(|()| std::fs::rename(&tmp, &dst)).is_err() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            }
+        }
+    }
     let more = all.iter().find(|f| f.0 == APP_LIST).is_some_and(|f| !crate::updates::bundle::take_over(f.1).is_empty());
     notify_shell();
     if more {

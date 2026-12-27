@@ -304,10 +304,16 @@ const HINT_MS: u32 = 9_000;
 const SEEN: &str = "GuideSeen";
 
 /// F1 opens the guide `id` in this window, and so does "Help" in the menu of its title bar. Somebody who opens the app
-/// for the first time is told so, once.
+/// for the first time is told so, once. Also adds a visible `?` Help button on native-titlebar windows (Q34).
 pub fn on(h: HWND, id: &'static str) {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Shell::SetWindowSubclass;
-    use windows::Win32::UI::WindowsAndMessaging::{AppendMenuW, GetSystemMenu, PostMessageW, MF_SEPARATOR, MF_STRING};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreateWindowExW, DrawMenuBar, GetClientRect, GetMenu, GetSystemMenu, GetWindowLongW, InsertMenuItemW, PostMessageW,
+        SetWindowPos, GWL_STYLE, HMENU, HWND_TOP, MENUITEMINFOW, MFT_RIGHTJUSTIFY, MFT_STRING, MF_SEPARATOR, MF_STRING, MIIM_FTYPE, MIIM_ID,
+        MIIM_STRING, SWP_NOACTIVATE, WINDOW_EX_STYLE, WINDOW_STYLE, WS_CAPTION, WS_CHILD, WS_CLIPSIBLINGS, WS_VISIBLE,
+    };
     let Some(at) = ALL.iter().position(|g| g.id == id) else { return };
     let label = to_wide_z(&format!("{}\tF1", tr("Help")));
     // SAFETY: our own window, on its own thread; the procedure lives as long as the program.
@@ -320,14 +326,67 @@ pub fn on(h: HWND, id: &'static str) {
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(m, MF_STRING, SC_GUIDE, pcw(&label));
         }
+        // Always-visible Help control on native-titlebar apps (Q34):
+        // - Menu-bar windows get a right-aligned `?` Help item directly in the menu bar.
+        // - Native-caption windows without a menu bar (excluding custom-chrome apps) get a compact `?` button.
+        let menu = GetMenu(h);
+        if !menu.is_invalid() && !matches!(id, "notepad") {
+            let mut q = to_wide_z("?");
+            let mii = MENUITEMINFOW {
+                cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+                fMask: MIIM_FTYPE | MIIM_ID | MIIM_STRING,
+                fType: MFT_STRING | MFT_RIGHTJUSTIFY,
+                wID: SC_GUIDE as u32,
+                dwTypeData: windows::core::PWSTR(q.as_mut_ptr()),
+                ..Default::default()
+            };
+            let _ = InsertMenuItemW(menu, u32::MAX, true, &mii);
+            let _ = DrawMenuBar(h);
+        } else if menu.is_invalid()
+            && !matches!(id, "settings" | "files" | "taskmgr" | "notepad")
+            && (GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0) != 0
+        {
+            let dpi = GetDpiForWindow(h).max(96) as i32;
+            let (bw, bh) = (24 * dpi / 96, 22 * dpi / 96);
+            let mut rc = RECT::default();
+            let _ = GetClientRect(h, &mut rc);
+            let (x, y) = help_btn_xy(id, rc.right - rc.left, dpi, bw);
+            let cls = to_wide_z("BUTTON");
+            let txt = to_wide_z("?");
+            if let Ok(btn) = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                pcw(&cls),
+                pcw(&txt),
+                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | WS_CLIPSIBLINGS.0 | 0x0000_8000), // BS_FLAT
+                x,
+                y,
+                bw,
+                bh,
+                Some(h),
+                Some(HMENU(SC_GUIDE as *mut _)),
+                None,
+                None,
+            ) {
+                let _ = SetWindowPos(btn, Some(HWND_TOP), x, y, bw, bh, SWP_NOACTIVATE);
+            }
+        }
         let _ = PostMessageW(Some(h), WM_HINT, WPARAM(0), LPARAM(0));
     }
 }
 
+fn help_btn_xy(id: &str, cw: i32, dpi: i32, bw: i32) -> (i32, i32) {
+    let sc = |v: i32| v * dpi / 96;
+    let right_margin = if id == "calc" { sc(48) } else { sc(6) };
+    ((cw - bw - right_margin).max(sc(4)), sc(6))
+}
+
 unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: usize, at: usize) -> LRESULT {
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_F1, VK_MENU, VK_SHIFT};
     use windows::Win32::UI::Shell::DefSubclassProc;
-    use windows::Win32::UI::WindowsAndMessaging::{WM_HELP, WM_KEYDOWN, WM_SYSCOMMAND};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetDlgItem, SetWindowPos, HWND_TOP, SWP_NOACTIVATE, WM_COMMAND, WM_HELP, WM_KEYDOWN, WM_SIZE, WM_SYSCOMMAND,
+    };
     let id = ALL.get(at).map_or("", |g| g.id);
     match m {
         WM_KEYDOWN if wp.0 == VK_F1.0 as usize && lp.0 & (1 << 30) == 0 => {
@@ -345,6 +404,20 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: usize
         WM_SYSCOMMAND if wp.0 & 0xFFF0 == SC_GUIDE => {
             show(h, id);
             return LRESULT(0);
+        }
+        WM_COMMAND if (wp.0 & 0xFFFF) == SC_GUIDE => {
+            show(h, id);
+            return LRESULT(0);
+        }
+        WM_SIZE => {
+            // SAFETY: repositions our optional `?` child button if present.
+            if let Ok(btn) = unsafe { GetDlgItem(Some(h), SC_GUIDE as i32) } {
+                let cw = (lp.0 & 0xFFFF) as i16 as i32;
+                let dpi = unsafe { GetDpiForWindow(h) }.max(96) as i32;
+                let (bw, bh) = (24 * dpi / 96, 22 * dpi / 96);
+                let (x, y) = help_btn_xy(id, cw, dpi, bw);
+                let _ = unsafe { SetWindowPos(btn, Some(HWND_TOP), x, y, bw, bh, SWP_NOACTIVATE) };
+            }
         }
         WM_HINT => {
             hint(h, at);

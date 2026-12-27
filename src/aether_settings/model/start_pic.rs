@@ -15,8 +15,8 @@ const MOST_SIDE: u32 = 12_000;
 
 /// Asks for a picture and uses it at once. What to say, also when nothing was chosen.
 pub fn choose() -> String {
-    let Some(p) = open_file_dialog(Default::default(), "Pictures", "*.png;*.ico;*.jpg;*.jpeg;*.bmp;*.gif;*.webp") else { return String::new() };
-    let Some(small) = read(&p) else { return "Could not open this picture. Try a PNG or JPG".into() };
+    let Some(p) = open_file_dialog(Default::default(), "Pictures", "*.png;*.svg;*.ico;*.jpg;*.jpeg;*.bmp;*.gif;*.webp") else { return String::new() };
+    let Some(small) = read(&p) else { return "Could not open this picture. Try a PNG, SVG, or JPG".into() };
     let store = Store::new();
     let to = install_dir().join(FILE);
     let new = to.with_extension("new");
@@ -34,10 +34,24 @@ pub fn choose() -> String {
 }
 
 fn read(p: &Path) -> Option<BgraImage> {
-    if std::fs::metadata(p).ok()?.len() > MOST_BYTES {
+    let len = std::fs::metadata(p).ok()?.len();
+    if len > MOST_BYTES {
         return None;
     }
-    let i = decode_file_bgra(p).ok()?;
+    let i = if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
+        if len == 0 || len > 2 * 1024 * 1024 {
+            return None;
+        }
+        let svg = std::fs::read(p).ok()?;
+        let png = crate::icon_convert::render_svg_to_png(&svg, SIDE)?;
+        let tmp = std::env::temp_dir().join(format!("aether-start-svg-{}.png", std::process::id()));
+        let ok = std::fs::write(&tmp, &png).is_ok();
+        let img = if ok { decode_file_bgra(&tmp).ok() } else { None };
+        let _ = std::fs::remove_file(&tmp);
+        img?
+    } else {
+        decode_file_bgra(p).ok()?
+    };
     (i.w > 0 && i.h > 0 && i.w <= MOST_SIDE && i.h <= MOST_SIDE && i.px.len() >= i.w as usize * i.h as usize).then(|| square(&i))?
 }
 
