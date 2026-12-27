@@ -2668,22 +2668,33 @@ pub fn update_history_items() -> Vec<Item> {
             );
             return v;
         }
+        let mut quality: Vec<(usize, &crate::updates::windows_update::WinUpdateHistory)> = Vec::new();
+        let mut drivers: Vec<(usize, &crate::updates::windows_update::WinUpdateHistory)> = Vec::new();
+        let mut defs: Vec<(usize, &crate::updates::windows_update::WinUpdateHistory)> = Vec::new();
         for (i, h) in s.win_history.iter().enumerate() {
             let low = h.title.to_ascii_lowercase();
-            let grp = if low.contains("driver") {
-                "Driver updates"
+            if low.contains("driver") || low.contains(" - system - ") || low.contains(" - net - ") || low.contains(" - display - ") {
+                drivers.push((i, h));
             } else if low.contains("defender") || low.contains("security intelligence") || low.contains("antivirus") {
-                "Definition & security updates"
+                defs.push((i, h));
             } else {
-                "Quality & feature updates"
-            };
-            let desc = if h.date.is_empty() {
-                format!("{} \u{00B7} Click to inspect", h.status)
-            } else {
-                format!("{} \u{00B7} {} \u{00B7} Click for details", h.date, h.status)
-            };
-            let icon = if h.failed { '\u{E783}' } else { '\u{E73E}' };
-            v.push(act(Act::UpdHistoryItem(i), keep(&h.title), keep(&desc)).i(icon).g(grp));
+                quality.push((i, h));
+            }
+        }
+        for (grp, bucket) in [
+            ("Quality & feature updates", quality),
+            ("Driver updates", drivers),
+            ("Definition & security updates", defs),
+        ] {
+            for (i, h) in bucket {
+                let desc = if h.date.is_empty() {
+                    format!("{} \u{00B7} Click to inspect", h.status)
+                } else {
+                    format!("{} \u{00B7} {} \u{00B7} Click for details", h.date, h.status)
+                };
+                let icon = if h.failed { '\u{E783}' } else { '\u{E73E}' };
+                v.push(act(Act::UpdHistoryItem(i), keep(&h.title), keep(&desc)).i(icon).g(grp));
+            }
         }
         v
     })

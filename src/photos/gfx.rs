@@ -784,8 +784,22 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
         format!("{} photos", filtered.len())
     };
     p.text(&tab_title, &p.f.title, rect(18.0 * s, 0.0, 260.0 * s, bar_h), pl.text);
-    let tw = v.gfx.text_w(&tab_title, false).min(210.0 * s);
-    p.text(&count_lbl, &p.f.dim, rect(28.0 * s + tw + 18.0 * s, 2.0 * s, cw - 340.0 * s, bar_h), pl.dim);
+    // Measure title with bold title font so count pill never crowds the heading.
+    let tw = {
+        let u: Vec<u16> = crate::lang::tr(&tab_title).encode_utf16().collect();
+        unsafe {
+            v.gfx_dw()
+                .CreateTextLayout(&u, &p.f.title, 1000.0, 100.0)
+                .ok()
+                .and_then(|l| {
+                    let mut m = DWRITE_TEXT_METRICS::default();
+                    l.GetMetrics(&mut m).ok().map(|_| m.widthIncludingTrailingWhitespace)
+                })
+                .unwrap_or_else(|| v.gfx.text_w(&tab_title, false) * 1.35)
+        }
+        .min(220.0 * s)
+    };
+    p.text(&count_lbl, &p.f.dim, rect(18.0 * s + tw + 14.0 * s, 2.0 * s, cw - 340.0 * s, bar_h), pl.dim);
 
     // Top-right action pills: Sort | + Folder | Open file | Refresh.
     let top_y = 7.0 * s;

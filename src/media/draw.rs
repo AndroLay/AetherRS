@@ -292,8 +292,8 @@ fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
     let r = (area.right - pad).max(l + 200.0 * s);
     let mut y = area.top + 24.0 * s;
 
-    // Header + action pills
-    pen.text("Media Player", &pen.f.big_title, rect(l, y, l + 240.0 * s, y + 36.0 * s), pl.text);
+    // Header + action pills (left-aligned to match library header cleanly)
+    pen.text("Media Player", &pen.f.title, rect(l, y + 4.0 * s, l + 240.0 * s, y + 36.0 * s), pl.text);
     let mut rx = r;
     let btn_h = 34.0 * s;
     let open_f_w = 112.0 * s;
