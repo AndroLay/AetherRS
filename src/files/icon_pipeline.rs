@@ -23,7 +23,8 @@ use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, Lo
 use windows::Win32::UI::Shell::{
     SHGetFileInfoW, SHFILEINFOW, SHGFI_SMALLICON, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
 };
-use windows::Win32::UI::WindowsAndMessaging::{InvalidateRect, PostMessageW, WM_APP};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 use crate::wide::{pcw, to_wide_z};
 
@@ -276,13 +277,20 @@ fn worker_loop() {
             continue;
         }
         let target = if job.key.is_dir {
-            "folder"
+            "folder".to_string()
         } else if job.embedded {
-            job.full_path.as_str()
+            job.full_path.clone()
         } else {
-            job.key.identity.as_str()
+            // O5: Ensure displayed file icon matches the actual default handler (including AetherRS Always overrides).
+            let resolved = crate::aether_settings::model::default_apps::resolve_extension(&job.key.identity);
+            if resolved.from_aether_override && !resolved.exe_path.is_empty() && Path::new(&resolved.exe_path).is_file() {
+                resolved.exe_path
+            } else {
+                job.key.identity.clone()
+            }
         };
-        let (icon_idx, himl) = extract_sys_icon_sync(target, job.key.is_dir, job.embedded);
+        let use_real_file = job.embedded || (!job.key.is_dir && target != job.key.identity);
+        let (icon_idx, himl) = extract_sys_icon_sync(&target, job.key.is_dir, use_real_file);
         if himl != 0 && SYS_HIML.load(Ordering::Relaxed) == 0 {
             SYS_HIML.store(himl, Ordering::Relaxed);
         }

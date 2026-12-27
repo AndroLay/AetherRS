@@ -274,6 +274,10 @@ pub enum Act {
     OpenWindowsSettings,
     /// Settings > Default apps for the AetherRS app with this `[apps]` key.
     DefaultApps(&'static str),
+    /// Clear AetherRS per-extension `Always` overrides and refresh file association icon caches (O5).
+    DefaultAppsResetOverrides,
+    /// Open the official Windows Default Apps page for a specific extension or protocol (O5).
+    DefaultAppsPick(&'static str),
     /// Launch a Windows CPL / ms-settings URI / AetherRS utility tool.
     LaunchTarget(&'static str),
     /// Another page of Settings; the window goes there itself.
@@ -1523,6 +1527,15 @@ fn all_pages() -> Vec<Page> {
             ],
         },
         Page {
+            id: "default_apps",
+            icon: '\u{E7AC}',
+            tint: (59, 130, 246),
+            section: 2,
+            title: "Default apps",
+            subtitle: "Choose which app opens each file type and link — icons and opening always stay in sync",
+            items: default_apps_items(),
+        },
+        Page {
             id: "apps",
             icon: '\u{E71D}',
             tint: (99, 102, 241),
@@ -2329,6 +2342,42 @@ pub fn update_items() -> Vec<Item> {
     })
 }
 
+/// Rows of the Default Apps page (O5): live resolution of real Windows defaults + AetherRS overrides.
+pub fn default_apps_items() -> Vec<Item> {
+    use super::default_apps::{self, COMMON_EXTS, COMMON_PROTOS};
+    let mut v = Vec::new();
+    for &(proto, label) in COMMON_PROTOS {
+        let r = default_apps::resolve_protocol(proto);
+        v.push(
+            act(Act::DefaultAppsPick(proto), label, keep(&format!("Current default: {}", r.summary())))
+                .i('\u{E774}')
+                .g("Web browser & protocols"),
+        );
+    }
+    for &ext in COMMON_EXTS {
+        let r = default_apps::resolve_extension(ext);
+        v.push(
+            act(Act::DefaultAppsPick(ext), ext, keep(&format!("Opens with & shows icon of: {}", r.summary())))
+                .i('\u{E8A5}')
+                .g("File extensions"),
+        );
+    }
+    v.push(act(Act::DefaultApps("photos"), "Open pictures with AetherRS Photos", "Open Windows Default Apps to assign image formats").i('\u{EB9F}').g("By AetherRS app"));
+    v.push(act(Act::DefaultApps("media"), "Open media with AetherRS Media Player", "Open Windows Default Apps to assign audio & video formats").i('\u{E8D6}').g("By AetherRS app"));
+    v.push(act(Act::DefaultApps("notepad"), "Open text files with AetherRS Notepad", "Open Windows Default Apps to assign text & code formats").i('\u{E8A5}').g("By AetherRS app"));
+    v.push(
+        act(Act::DefaultAppsResetOverrides, "Refresh file icons & clear AetherRS overrides", "Syncs icon caches with Windows defaults without touching UserChoice")
+            .i('\u{E72C}')
+            .g("Windows association compatibility"),
+    );
+    v.push(
+        act(Act::LaunchTarget("ms-settings:defaultapps"), "Open Windows Default Apps", "Manage all file types, link types, and reset to Microsoft recommended defaults")
+            .i('\u{E713}')
+            .g("Windows association compatibility"),
+    );
+    v
+}
+
 /// The page "Installed apps" (Aether App Manager).
 pub fn installed_items() -> Vec<Item> {
     use crate::updates::installed::{filter_apps, list, looking, sorted, Order};
@@ -2361,7 +2410,7 @@ pub fn installed_items() -> Vec<Item> {
         act(Act::InstallAppWinget, "Install an app (WinGet)", "Install a verified package by WinGet ID (for example Mozilla.Firefox or 7zip.7zip)")
             .i('\u{E896}')
             .g("Aether App Manager"),
-        act(Act::LaunchTarget("ms-settings:defaultapps"), "Default apps", "Choose default apps by file extension or link protocol")
+        act(Act::OpenPage("default_apps"), "Default apps", "View and manage default apps by file extension, protocol, and web browser")
             .i('\u{E7AC}')
             .g("Additional apps settings"),
         act(Act::LaunchTarget("ms-settings:startupapps"), "Startup", "Choose which applications launch when you sign in")

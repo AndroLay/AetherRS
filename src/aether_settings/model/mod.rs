@@ -6,6 +6,7 @@
 
 pub mod about_info;
 pub mod clock;
+pub mod default_apps;
 pub mod gallery;
 pub mod net_info;
 pub mod notch_editor;

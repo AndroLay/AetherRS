@@ -5608,6 +5608,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     }
                     a.rebuild_keep_scroll();
                 }
+                if active && a.pages[a.page].id == "default_apps" {
+                    a.pages[a.page].items = model::default_apps_items();
+                    a.rebuild_keep_scroll();
+                }
                 let sig = model::live_status_signature();
                 a.live_sig = sig;
                 a.shell_ok = sig.0;

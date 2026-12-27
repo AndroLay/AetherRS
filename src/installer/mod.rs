@@ -6,6 +6,8 @@
 mod plan;
 mod view;
 mod window;
+pub use plan::PROGRAMS;
+pub use view::{H as WINDOW_H, W as WINDOW_W};
 
 use std::path::{Path, PathBuf};
 

@@ -714,7 +714,7 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
         let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&raw mut work).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
         let x = work.left + ((work.right - work.left) - ww).max(0) / 2;
         let y = work.top + ((work.bottom - work.top) - wh).max(0) / 2;
-        let owner = GetActiveWindow();
+        let owner = windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow();
         let Ok(h) = CreateWindowExW(
             WS_EX_DLGMODALFRAME | WS_EX_TOPMOST,
             pcw(&cls),
