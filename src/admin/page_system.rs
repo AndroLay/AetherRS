@@ -22,16 +22,21 @@ enum ToolTarget {
     Aether(&'static str, &'static [&'static str]),
     Console(&'static str),
     Sys32(&'static str),
+    Registry,
+    Environment,
     ControlStandalone,
     WakeDiag,
 }
 
 const TOOLS: &[LaunchTool] = &[
     LaunchTool { label: "Control Panel", note: "Standalone AetherRS Control Panel window", kind: ToolTarget::ControlStandalone },
-    LaunchTool { label: "Registry Editor", note: "Tree, search, .reg import/export, and automatic undo", kind: ToolTarget::Aether("aetheradmin.exe", &["--page=regedit"]) },
+    LaunchTool { label: "Registry Editor", note: "Native Windows Registry Editor (regedit.exe)", kind: ToolTarget::Registry },
+    LaunchTool { label: "Environment Variables", note: "Native Windows User & System Variables (sysdm.cpl)", kind: ToolTarget::Environment },
     LaunchTool { label: "Disk Cleanup & Map", note: "Largest files, storage map, and safe temporary cleanup", kind: ToolTarget::Aether("aethercleanup.exe", &[]) },
     LaunchTool { label: "Task Manager", note: "Processes, CPU, RAM, GPU, and startup impact", kind: ToolTarget::Aether("aethertaskmgr.exe", &[]) },
     LaunchTool { label: "Sleep & wake diagnostics", note: "Inspect what is keeping this PC awake (powercfg /requests & /lastwake)", kind: ToolTarget::WakeDiag },
+    LaunchTool { label: "Services", note: "Native Windows Services console (services.msc)", kind: ToolTarget::Console("services.msc") },
+    LaunchTool { label: "Event Viewer", note: "Native Windows Event Viewer console (eventvwr.msc)", kind: ToolTarget::Console("eventvwr.msc") },
     LaunchTool { label: "Device Manager", note: "Windows Device Manager (devmgmt.msc)", kind: ToolTarget::Console("devmgmt.msc") },
     LaunchTool { label: "Disk Management", note: "Partitions, volumes, and drive letters (diskmgmt.msc)", kind: ToolTarget::Console("diskmgmt.msc") },
     LaunchTool { label: "Task Scheduler", note: "Scheduled tasks and triggers (taskschd.msc)", kind: ToolTarget::Console("taskschd.msc") },
@@ -158,6 +163,8 @@ impl Tool for Page {
                     }
                     ToolTarget::Console(msc) => control::open_console(msc),
                     ToolTarget::Sys32(exe) => control::open_sys32(exe),
+                    ToolTarget::Registry => control::open_registry(),
+                    ToolTarget::Environment => control::open_environment(),
                     ToolTarget::WakeDiag => {
                         let aether = crate::aether_settings::model::install_dir().join("aether.exe");
                         std::thread::spawn(move || {

@@ -1,20 +1,12 @@
-//! AetherRS System Tools (`aetheradmin.exe`).
-//! Unified Win11 Mica replacement for Windows MMC admin tools:
-//! the Control Panel, Services, Event Viewer, and Registry Editor. Device Manager and Disk Management are Windows' own.
+//! AetherRS System Tools (`aetheradmin.exe`) — `71-24` Option A.
+//! Streamlined 8-category Windows Admin & Diagnostics Hub + live System Summary.
+//! Launches Windows' native admin consoles (`regedit.exe`, `services.msc`, `eventvwr.msc`,
+//! `devmgmt.msc`, `diskmgmt.msc`, `rundll32 sysdm.cpl,EditEnvironmentVariables`, etc.)
+//! directly with proper UAC instead of risky custom rewrites.
 
 pub mod control;
 pub mod data;
-pub mod events;
-pub mod page_devices;
-pub mod page_env;
-pub mod page_events;
-pub mod page_registry;
 pub mod page_system;
-pub mod regedit;
-pub mod page_services;
-pub mod regdiff;
-pub mod registry;
-pub mod services;
 pub mod ui;
 
 use std::cell::RefCell;
@@ -52,49 +44,29 @@ fn accent_color() -> Color {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Control,
-    Services,
-    Events,
-    Registry,
-    Environment,
-    Devices,
     System,
 }
 
 impl Page {
-    fn all() -> [Page; 7] {
-        [Page::Control, Page::Services, Page::Events, Page::Registry, Page::Environment, Page::Devices, Page::System]
+    fn all() -> [Page; 2] {
+        [Page::Control, Page::System]
     }
     fn label(self) -> &'static str {
         match self {
-            Page::Control => "Control Panel",
-            Page::Services => "Services",
-            Page::Events => "Event Viewer",
-            Page::Registry => "Registry Editor",
-            Page::Environment => "Environment",
-            Page::Devices => "Devices & drivers",
-            Page::System => "System & tools",
+            Page::Control => "Admin Hub",
+            Page::System => "System & diagnostics",
         }
     }
     /// Its place in `AppState::pages`.
     fn part(self) -> Option<usize> {
         match self {
             Page::Control => None,
-            Page::Services => Some(0),
-            Page::Events => Some(1),
-            Page::Registry => Some(2),
-            Page::Environment => Some(3),
-            Page::Devices => Some(4),
-            Page::System => Some(5),
+            Page::System => Some(0),
         }
     }
     fn icon(self) -> &'static str {
         match self {
             Page::Control => "\u{E8A9}",
-            Page::Services => "\u{E912}",
-            Page::Events => "\u{E7BA}",
-            Page::Registry => "\u{E74C}",
-            Page::Environment => "\u{E943}",
-            Page::Devices => "\u{E772}",
             Page::System => "\u{E950}",
         }
     }
@@ -125,9 +97,9 @@ struct AppState {
     h: f32,
     standalone_control: bool,
     page: Page,
-    /// Services, Event Viewer, Registry Editor, Environment, Devices & drivers, System & tools.
-    pages: [Box<dyn Tool>; 6],
-    opened: [bool; 6],
+    /// System & diagnostics page.
+    pages: [Box<dyn Tool>; 1],
+    opened: [bool; 1],
     /// How far the list and the part at the right are scrolled, and how much there is to scroll.
     ways: [f32; 2],
     tall: [f32; 2],
@@ -333,23 +305,24 @@ impl AppState {
             c.text(&self.status, &f_sub, Rect { left: r.right + 14.0, top: 57.0, right: cx + cw, bottom: 78.0 }, sub);
         }
 
-        // Category filter pills for Control Panel
+        // Wrapped category filter pills for the 8 Admin Hub categories
         let mut gx = cx;
-        let gy = 86.0;
-        let all_w = c.text_w("All", &f_btn) + 22.0;
+        let mut gy = 86.0;
+        let all_w = c.text_w("All", &f_btn) + 20.0;
         draw_btn(&mut hits, Rect { left: gx, top: gy, right: gx + all_w, bottom: gy + 26.0 }, "All", self.control_group.is_none(), Hit::ControlGroup(None));
         gx += all_w + 6.0;
         for (gi, gname) in control::GROUPS.iter().enumerate() {
-            let gw = c.text_w(gname, &f_btn) + 22.0;
-            if gx + gw > cx + cw {
-                break;
+            let gw = c.text_w(gname, &f_btn) + 18.0;
+            if gx + gw > cx + cw && gx > cx {
+                gx = cx;
+                gy += 32.0;
             }
-            draw_btn(&mut hits, Rect { left: gx, top: gy, right: gx + gw, bottom: gy + 26.0 }, gname, self.control_group == Some(gi as u8), Hit::ControlGroup(Some(gi as u8)));
+            draw_btn(&mut hits, Rect { left: gx, top: gy, right: (gx + gw).min(cx + cw), bottom: gy + 26.0 }, gname, self.control_group == Some(gi as u8), Hit::ControlGroup(Some(gi as u8)));
             gx += gw + 6.0;
         }
 
         // Scrollable list card
-        let list_r = Rect { left: cx, top: 120.0, right: cx + cw, bottom: self.h - 16.0 };
+        let list_r = Rect { left: cx, top: gy + 34.0, right: cx + cw, bottom: self.h - 16.0 };
         c.fill(list_r, 8.0, card);
         c.stroke(list_r, 8.0, border, 1.0);
         c.set_clip(Some(list_r));
@@ -445,8 +418,7 @@ fn follow(h: HWND, first: Ask) {
                 None => return,
             },
             Ask::Admin => {
-                let page = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map(|s| s.page));
-                let page = match page { Some(Page::Services) => "--page=services", Some(Page::Events) => "--page=events", Some(Page::Environment) => "--page=environment --pc", Some(Page::Devices) => "--page=devices", _ => "--page=regchanges" };
+                let page = "--page=system";
                 let Ok(exe) = std::env::current_exe() else { return };
                 let (f, a) = (to_wide_z(&exe.to_string_lossy()), to_wide_z(page));
                 // SAFETY: the texts live for the call. Windows asks for permission itself.
@@ -571,11 +543,6 @@ fn begin(h: HWND, hit: Hit) {
     let done = match (hit, page) {
         (Hit::Tool(i), _) => control::open(i),
         (Hit::Original, Some(Page::Control)) => control::open_classic(),
-        (Hit::Original, Some(Page::Services)) => control::open_console("services.msc"),
-        (Hit::Original, Some(Page::Events)) => control::open_console("eventvwr.msc"),
-        (Hit::Original, Some(Page::Registry)) => control::open_registry(),
-        (Hit::Original, Some(Page::Environment)) => control::open_environment(),
-        (Hit::Original, Some(Page::Devices)) => control::open_console("devmgmt.msc"),
         (Hit::Original, Some(Page::System)) => control::open_sys32("msinfo32.exe"),
         (Hit::OpenTools, _) => {
             let exe = crate::aether_settings::model::install_dir().join("aetheradmin.exe");
@@ -717,7 +684,6 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
                         match st.hits[idx].1 {
-                            Hit::Nav(Page::Registry) => page_registry::open_editor(""),
                             Hit::Nav(p) => st.load_page(p),
                             Hit::Refresh => st.refresh(),
                             Hit::ControlGroup(g) => {
@@ -896,14 +862,23 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 }
 
 pub fn run() -> i32 {
-    // Older versions of AetherRS ask for these two pages: Windows' own tools do that job.
-    for (page, msc) in [("--page=devmgmt", "devmgmt.msc"), ("--page=diskmgmt", "diskmgmt.msc")] {
+    // 71-24 Option A: legacy per-tool page flags forward straight to Windows' native consoles/dialogs.
+    for (page, msc) in [
+        ("--page=devmgmt", "devmgmt.msc"),
+        ("--page=devices", "devmgmt.msc"),
+        ("--page=diskmgmt", "diskmgmt.msc"),
+        ("--page=services", "services.msc"),
+        ("--page=events", "eventvwr.msc"),
+    ] {
         if std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case(page)) {
             return i32::from(control::open_console(msc).is_err());
         }
     }
-    if std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case("--page=regedit")) {
-        return regedit::run();
+    if std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case("--page=regedit") || a.eq_ignore_ascii_case("--page=regchanges")) {
+        return i32::from(control::open_registry().is_err());
+    }
+    if std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case("--page=environment")) {
+        return i32::from(control::open_environment().is_err());
     }
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -928,12 +903,7 @@ pub fn run() -> i32 {
     let mut start_page = Page::Control;
     let mut standalone_control = false;
     for a in std::env::args().skip(1) {
-        if a.eq_ignore_ascii_case("--page=events") { start_page = Page::Events; }
-        else if a.eq_ignore_ascii_case("--page=regchanges") { start_page = Page::Registry; }
-        else if a.eq_ignore_ascii_case("--page=services") { start_page = Page::Services; }
-        else if a.eq_ignore_ascii_case("--page=environment") { start_page = Page::Environment; }
-        else if a.eq_ignore_ascii_case("--page=devices") { start_page = Page::Devices; }
-        else if a.eq_ignore_ascii_case("--page=system") { start_page = Page::System; }
+        if a.eq_ignore_ascii_case("--page=system") { start_page = Page::System; }
         else if a.eq_ignore_ascii_case("--standalone") || a.eq_ignore_ascii_case("--control") { standalone_control = true; }
     }
     if standalone_control {
@@ -982,14 +952,9 @@ pub fn run() -> i32 {
         standalone_control,
         page: start_page,
         pages: [
-            Box::<page_services::Page>::default(),
-            Box::<page_events::Page>::default(),
-            Box::<page_registry::Page>::default(),
-            Box::<page_env::Page>::default(),
-            Box::<page_devices::Page>::default(),
             Box::<page_system::Page>::default(),
         ],
-        opened: [false; 6],
+        opened: [false; 1],
         ways: [0.0; 2],
         tall: [0.0; 2],
         list: String::new(),

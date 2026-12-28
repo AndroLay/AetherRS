@@ -143,7 +143,7 @@ pub const ADMIN: App = App {
     key: "admin",
     exe: "aetheradmin.exe",
     name: "AetherRS System Tools",
-    desc: "Services, Event Viewer, Registry Editor, Device Manager, and Disk Management.",
+    desc: "8-category Windows Admin & Diagnostics Hub and hardware summary.",
     types: &[],
 };
 
@@ -201,7 +201,7 @@ const LAUNCHABLE_APPS: &[(&str, &str, &str, Option<&str>)] = &[
     ("aethervolmixer.exe", "AetherRS Volume Mixer", "Control master and per-app audio levels.", Some("volmixer")),
     ("aethertaskmgr.exe", "AetherRS Task Manager", "Monitor processes, performance, startup apps, and services.", Some("taskmgr")),
     ("aethercleanup.exe", "AetherRS Disk Cleanup", "Clean temporary files, caches, and inspect storage usage.", Some("cleanup")),
-    ("aetheradmin.exe", "AetherRS System Tools", "Services, Event Viewer, Registry Editor, Devices, and Disks.", Some("admin")),
+    ("aetheradmin.exe", "AetherRS System Tools", "8-category Windows Admin & Diagnostics Hub and system summary.", Some("admin")),
     ("aethersearch.exe", "AetherRS Fast File Search", "Instant indexed file search across folders and drives.", Some("search")),
     ("aethertools.exe", "AetherRS Daily Tools", "PDF tools, scanning, backup, and QR codes.", Some("tools")),
 ];
@@ -492,28 +492,8 @@ fn match_builtin_target(
         return Some(BuiltinTarget::App(&VOLMIXER));
     }
 
-    if is_leaf("services.msc") || is_leaf("services.lnk") || name_low == "services" {
-        return Some(BuiltinTarget::Admin("services"));
-    }
-    if is_leaf("eventvwr.msc")
-        || is_leaf("eventvwr.exe")
-        || is_leaf("event viewer.lnk")
-        || contains("bb044bfd-25b7-2f")
-        || name_low == "event viewer"
-    {
-        return Some(BuiltinTarget::Admin("events"));
-    }
-    if is_leaf("regedit.exe") || is_leaf("regedit") || is_leaf("registry editor.lnk") || name_low == "registry editor" {
-        return Some(BuiltinTarget::Admin("regedit"));
-    }
-    // Device Manager and Disk Management stay Windows' own: ours only show lists.
-    if is_leaf("compmgmt.msc")
-        || is_leaf("computer management.lnk")
-        || contains("8abd94fb-e7d6-84a6-a997-c918edde0ae5")
-        || name_low == "computer management"
-    {
-        return Some(BuiltinTarget::Admin("services"));
-    }
+    // 71-24 Option A: native Windows admin consoles (regedit, services, eventvwr, compmgmt,
+    // devmgmt, diskmgmt) launch Windows' own signed tools directly with proper UAC instead of custom rewrites.
 
     if is_leaf("camera.lnk")
         || target_low.starts_with("microsoft.windows.camera:")

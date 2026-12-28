@@ -611,8 +611,8 @@ pub fn shell_open(target: &str) {
     if let Some(page) = own_page(target).filter(|_| ini_int("shell", "ownsettings", 1) != 0) {
         return super::core_c3b::open_aether_settings(Some(&format!("--page={page}")));
     }
-    match target.split_once(".exe --") {
-        Some((exe, args)) if !exe.contains(['\\', '/', ' ']) => shell_open_with(&format!("{exe}.exe"), Some(&format!("--{args}"))),
+    match target.split_once(".exe ") {
+        Some((exe, args)) if !exe.contains(['\\', '/', ' ']) => shell_open_with(&format!("{exe}.exe"), Some(args.trim())),
         _ => shell_open_with(target, None),
     }
 }
