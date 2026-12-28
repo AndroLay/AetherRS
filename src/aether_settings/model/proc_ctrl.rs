@@ -678,6 +678,8 @@ pub fn run_action(a: Act) -> String {
         | Act::InstallAppWinget
         | Act::NetForgetWifi
         | Act::NetForgetProfile(_)
+        | Act::EthEditIp
+        | Act::EthEditDns
         | Act::HotspotConfig
         | Act::ProxySetScript
         | Act::ProxySetManual
@@ -700,14 +702,72 @@ pub fn run_action(a: Act) -> String {
             super::net_info::refresh_async(true);
             "Refreshed device specifications".into()
         }
+        Act::EthToggleProfile => {
+            let cur = super::net_info::snapshot().ethernet_private_profile;
+            super::net_info::set_active_profile_private(!cur)
+        }
+        Act::EthCopyProps => {
+            let s = super::net_info::snapshot();
+            let txt = super::net_info::ethernet_properties_copy(&s);
+            if super::about_info::copy_to_clipboard(&txt) {
+                "Copied Ethernet properties to clipboard".into()
+            } else {
+                "Could not copy Ethernet properties".into()
+            }
+        }
+        Act::OpenEnvVars => match crate::admin::control::open_environment() {
+            Ok(()) => "Opened Windows Environment Variables".into(),
+            Err(e) => e.into(),
+        },
+        Act::Parity(key) => {
+            use super::win_parity as wp;
+            if let Some(cap) = key.strip_prefix("cap:") {
+                wp::toggle_consent(cap)
+            } else {
+                match key {
+                    "dynamic_lock" => wp::toggle_dynamic_lock(),
+                    "game_mode" => wp::toggle_game_mode(),
+                    "game_bar" => wp::toggle_game_bar(),
+                    "autoplay" => wp::toggle_autoplay(),
+                    "usb_notify" => wp::toggle_usb_notify(),
+                    "ad_id" => wp::toggle_advertising_id(),
+                    "track_apps" => wp::toggle_track_app_launches(),
+                    "text_scale" => wp::cycle_text_scale(),
+                    "scrollbars" => wp::toggle_always_show_scrollbars(),
+                    "mono_audio" => wp::toggle_mono_audio(),
+                    "cursor_size" => wp::cycle_cursor_size(),
+                    "captures" => {
+                        let p = std::env::var("USERPROFILE").map(|u| format!("{u}\\Videos\\Captures")).unwrap_or_default();
+                        if !p.is_empty() {
+                            let _ = std::fs::create_dir_all(&p);
+                            open(&p);
+                        }
+                        wp::captures_folder_summary()
+                    }
+                    "defender" => {
+                        open("windowsdefender:");
+                        wp::defender_summary()
+                    }
+                    "account_info" => {
+                        let a = wp::query_account();
+                        format!("{} ({}) · {}", a.username, a.computer, if a.is_admin { "Administrator" } else { "Standard user" })
+                    }
+                    "hags" => wp::hags_status().into(),
+                    "wu_active_hours" => format!("Active hours: {}", wp::wu_active_hours_summary()),
+                    "wu_pause" => wp::wu_pause_summary(),
+                    "wu_delivery" => format!("Delivery Optimisation: {}", wp::wu_delivery_opt_summary()),
+                    _ => String::new(),
+                }
+            }
+        }
         Act::NetInfo(kind) => match kind {
             0 => {
                 super::net_info::refresh_async(true);
                 "Refreshing Wi-Fi status\u{2026}".into()
             }
-            1 => {
-                open("ms-settings:network-ethernet");
-                "Opened Ethernet settings".into()
+            1 | 8 => {
+                super::net_info::refresh_async(true);
+                "Refreshing Ethernet properties\u{2026}".into()
             }
             2 => {
                 open("ms-settings:network-airplanemode");

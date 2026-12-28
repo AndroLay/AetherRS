@@ -90,6 +90,10 @@ enum Hit {
     NavToggle,
     /// Click outside the expanded narrow navigation drawer to close it.
     NavClose,
+    /// Click the `...` breadcrumb overflow button (Part H1).
+    CrumbOverflow,
+    /// Click outside the breadcrumb overflow dropdown to close it.
+    CrumbClose,
     Search,
     Row(usize),
     Opt(usize, usize),
@@ -209,6 +213,10 @@ struct App {
     nav_for: std::cell::Cell<usize>,
     /// True when the user toggled the full sidebar drawer open in narrow (< 740 DIP) mode.
     nav_expanded: bool,
+    /// Breadcrumb `...` overflow dropdown open state and anchor rect (Part H1).
+    crumb_open: bool,
+    crumb_at: std::cell::Cell<D2D_RECT_F>,
+    crumb_hidden: RefCell<Vec<usize>>,
     anim_t: Option<std::time::Instant>,
     page_t0: Option<std::time::Instant>,
     /// Something moves: pictures follow one another as fast as the screen shows them.
@@ -1211,13 +1219,49 @@ impl App {
                 match model::net_info::forget_wifi_profile(p) {
                     Ok(msg) => {
                         self.set_status(msg, true);
-                        if let Some(pg) = self.pages.iter().position(|pg| pg.id == "net_wifi") {
-                            self.pages[pg].items = model::wifi_page_items();
-                            self.rebuild();
+                        for id in ["net_wifi", "net_wifi_known"] {
+                            if let Some(pg) = self.pages.iter().position(|pg| pg.id == id) {
+                                self.pages[pg].items = if id == "net_wifi" {
+                                    model::wifi_page_items()
+                                } else {
+                                    model::wifi_known_items()
+                                };
+                            }
                         }
+                        self.rebuild();
                         self.near_opened();
                     }
                     Err(e) => self.set_status(e, false),
+                }
+            }
+            model::Act::EthEditIp => {
+                let s = model::net_info::snapshot();
+                let cur = if s.ethernet_dhcp || s.ethernet_ipv4.is_empty() {
+                    "dhcp".to_string()
+                } else {
+                    format!("{} {} {}", s.ethernet_ipv4, s.ethernet_subnet, s.ethernet_gateway).trim().to_string()
+                };
+                if let Some(spec) = crate::app_frame::prompt_text(
+                    self.h,
+                    "Edit IP assignment",
+                    "Enter \"dhcp\" for Automatic, or \"<IPv4> <SubnetMask> [Gateway]\":",
+                    &cur,
+                ) {
+                    let msg = model::net_info::apply_ethernet_ip(&spec);
+                    self.set_status(msg, true);
+                }
+            }
+            model::Act::EthEditDns => {
+                let s = model::net_info::snapshot();
+                let cur = if s.ethernet_dns.is_empty() { "dhcp".to_string() } else { s.ethernet_dns };
+                if let Some(spec) = crate::app_frame::prompt_text(
+                    self.h,
+                    "Edit DNS server assignment",
+                    "Enter \"dhcp\" for Automatic, or \"<PrimaryDNS> [SecondaryDNS]\" (e.g. 1.1.1.1 1.0.0.1):",
+                    &cur,
+                ) {
+                    let msg = model::net_info::apply_ethernet_dns(&spec);
+                    self.set_status(msg, true);
                 }
             }
             model::Act::NetForgetWifi => {
@@ -2130,6 +2174,8 @@ impl App {
             Hit::Nav(i) => (i, 1),
             Hit::NavToggle => (0, 19),
             Hit::NavClose => (0, 20),
+            Hit::CrumbOverflow => (0, 21),
+            Hit::CrumbClose => (0, 22),
             Hit::Link(i) => (i, 2),
             Hit::Drop(e) => (e, 3),
             Hit::DropItem(o) => (o, 4),
@@ -2231,11 +2277,14 @@ impl App {
                     model::storage::scan_async();
                 }
             }
-            "network" | "net_wifi" | "net_ethernet" | "net_bluetooth" | "net_vpn" | "net_hotspot" | "net_proxy" => {
+            "network" | "net_wifi" | "net_wifi_known" | "net_ethernet" | "net_bluetooth" | "net_vpn" | "net_hotspot" | "net_proxy" => {
                 model::net_info::refresh_async(true);
                 crate::shell::qs_link::hotspot_refresh();
                 if let Some(pg) = self.pages.iter().position(|pg| pg.id == "net_wifi") {
                     self.pages[pg].items = model::wifi_page_items();
+                }
+                if let Some(pg) = self.pages.iter().position(|pg| pg.id == "net_wifi_known") {
+                    self.pages[pg].items = model::wifi_known_items();
                 }
             }
             "about" => {
@@ -2247,6 +2296,7 @@ impl App {
         }
         self.search.clear();
         self.caret_on = false;
+        self.crumb_open = false;
         if changed {
             self.rebuild();
             self.hot = None;
@@ -2533,7 +2583,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme | model::Act::ExportThemePreset | model::Act::DuplicateThemePreset | model::Act::DeleteThemePreset | model::Act::RestorePrevTheme | model::Act::ResetThemeDefault)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::ToggleWinWidgets | model::Act::PrinterVendorApps | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::NotchResetDefault | model::Act::DefaultAppsPick(_) | model::Act::DefaultAppsCustomExt | model::Act::UpdHistoryRefresh | model::Act::UpdHistoryItem(_) | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::NetForgetProfile(_) | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy | model::Act::KeysReset | model::Act::AddonRemove(_) | model::Act::ConvertIconTheme | model::Act::StoreInstallCatalog(_) | model::Act::StoreInstallFile | model::Act::StoreUninstallPkg(_) | model::Act::StoreRollbackPkg(_) | model::Act::StoreReportPkg(_) | model::Act::RuleToggle(_) | model::Act::AddonSafeModeToggle | model::Act::AddonSandboxProbe)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::ToggleWinWidgets | model::Act::PrinterVendorApps | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::NotchResetDefault | model::Act::DefaultAppsPick(_) | model::Act::DefaultAppsCustomExt | model::Act::UpdHistoryRefresh | model::Act::UpdHistoryItem(_) | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::NetForgetProfile(_) | model::Act::EthEditIp | model::Act::EthEditDns | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy | model::Act::KeysReset | model::Act::AddonRemove(_) | model::Act::ConvertIconTheme | model::Act::StoreInstallCatalog(_) | model::Act::StoreInstallFile | model::Act::StoreUninstallPkg(_) | model::Act::StoreRollbackPkg(_) | model::Act::StoreReportPkg(_) | model::Act::RuleToggle(_) | model::Act::AddonSafeModeToggle | model::Act::AddonSandboxProbe)) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Action(model::Act::ShowGuide(i)) => {
@@ -2910,9 +2960,29 @@ impl App {
         let all: Vec<usize> = (0..self.pages.len())
             .filter(|i| model::hub_of(self.pages[*i].id).is_none() && !(apps_only && hide_in_apps_only(self.pages[*i].id)))
             .collect();
-        let here = model::hub_of(self.pages[self.page].id).unwrap_or(self.pages[self.page].id);
+        let here = model::sidebar_root(self.pages[self.page].id);
         let at = all.iter().position(|i| self.pages[*i].id == here).unwrap_or(0);
         (all, at)
+    }
+
+    /// Full ancestor page-index chain from top-level sidebar category down to current page (Part H1).
+    fn breadcrumb_chain(&self) -> Vec<usize> {
+        if self.searching() {
+            return Vec::new();
+        }
+        let mut chain = vec![self.page];
+        let mut cur = self.pages[self.page].id;
+        for _ in 0..6 {
+            let Some(parent) = model::hub_of(cur) else { break };
+            if let Some(pi) = self.pages.iter().position(|p| p.id == parent) {
+                chain.push(pi);
+                cur = parent;
+            } else {
+                break;
+            }
+        }
+        chain.reverse();
+        chain
     }
 
     /// The page this one was opened from.
@@ -3066,7 +3136,16 @@ impl App {
                 if self.narrow() {
                     self.nav_expanded = false;
                 }
+                self.crumb_open = false;
                 self.set_page(i);
+            }
+            Some(Hit::CrumbOverflow) => {
+                self.crumb_open = !self.crumb_open;
+                self.kick_anim();
+            }
+            Some(Hit::CrumbClose) => {
+                self.crumb_open = false;
+                self.kick_anim();
             }
             Some(Hit::NavToggle) => {
                 self.nav_expanded = !self.nav_expanded;
@@ -3333,8 +3412,8 @@ impl App {
                 Hit::Max => one = one.named("Maximize"),
                 Hit::Close => one = one.named("Close"),
                 Hit::NavToggle => one = one.named("Toggle navigation"),
-                Hit::Bar | Hit::DropClose | Hit::NavClose | Hit::Toast => continue,
-                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::Update | Hit::More | Hit::Reset | Hit::Step(_) | Hit::Help | Hit::Status => {}
+                Hit::Bar | Hit::DropClose | Hit::NavClose | Hit::CrumbClose | Hit::Toast => continue,
+                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::CrumbOverflow | Hit::Update | Hit::More | Hit::Reset | Hit::Step(_) | Hit::Help | Hit::Status => {}
             }
             out.push(one);
         }
@@ -3645,8 +3724,8 @@ impl App {
             if self.setting_up() { (self.step.title(), self.step.about().to_string()) } else { (pg.title, pg.subtitle.to_string()) }
         };
         if !self.at_home() {
-            // Inside another page: the way back stands before the title.
-            let x = match self.up() {
+            // Single-line interactive hierarchical breadcrumb with `...` overflow dropdown (Part H1).
+            let mut x = match self.up() {
                 Some(up) => {
                     let r = rf(x0, 38.0, x0 + 34.0, 72.0);
                     let k = self.heat(Hit::Link(up));
@@ -3657,8 +3736,61 @@ impl App {
                 }
                 None => x0 + 2.0,
             };
-            self.text(title, &self.fonts.title, rf(x, 34.0, x1, 76.0), p.text);
-            let l = (x + self.text_w(title, &self.fonts.title) + 12.0).min(x1 - 32.0);
+            let chain = self.breadcrumb_chain();
+            let max_end = (x1 - 44.0).max(x + 120.0);
+            let mut hidden_ancestors: Vec<usize> = Vec::new();
+            if chain.len() > 1 && !self.setting_up() {
+                let chev_w = 18.0;
+                let widths: Vec<f32> = chain.iter().map(|&pi| self.text_w(self.pages[pi].title, &self.fonts.title)).collect();
+                let mut total: f32 = widths.iter().sum::<f32>() + (chain.len() - 1) as f32 * chev_w;
+                let avail = max_end - x;
+                let mut start = 0usize;
+                if total > avail && chain.len() >= 2 {
+                    let dots_w = 34.0 + chev_w;
+                    while start + 1 < chain.len() && total + if start > 0 { dots_w } else { 0.0 } > avail {
+                        hidden_ancestors.push(chain[start]);
+                        total -= widths[start] + chev_w;
+                        start += 1;
+                    }
+                }
+                if !hidden_ancestors.is_empty() {
+                    let dr = rf(x, 40.0, x + 32.0, 70.0);
+                    let k = self.heat(Hit::CrumbOverflow);
+                    self.fill(dr, 8.0, mix(p.btn, p.btn_hot, k));
+                    self.text("\u{2026}", &self.fonts.group, rf(dr.left + 8.0, dr.top, dr.right, dr.bottom), p.text);
+                    self.push_hit(Hit::CrumbOverflow, dr);
+                    self.crumb_at.set(dr);
+                    x = dr.right + 2.0;
+                    self.text("\u{E76C}", &self.fonts.small, rf(x + 3.0, 40.0, x + chev_w, 70.0), p.sub);
+                    x += chev_w;
+                }
+                for (k_i, &pi) in chain.iter().enumerate().skip(start) {
+                    let is_last = k_i + 1 == chain.len();
+                    let seg_title = self.pages[pi].title;
+                    let tw = widths[k_i].min((max_end - x).max(40.0));
+                    let sr = rf(x, 34.0, (x + tw + 6.0).min(max_end), 76.0);
+                    if is_last {
+                        self.text(seg_title, &self.fonts.title, sr, p.text);
+                    } else {
+                        let hk = self.heat(Hit::Link(pi));
+                        if hk > 0.01 {
+                            self.fill(rf(sr.left - 4.0, 40.0, sr.right, 70.0), 7.0, alpha(p.btn_hot, hk * 0.8));
+                        }
+                        self.text(seg_title, &self.fonts.title, sr, mix(p.sub, p.text, hk));
+                        self.push_hit(Hit::Link(pi), rf(sr.left - 4.0, 40.0, sr.right, 70.0));
+                    }
+                    x = sr.right;
+                    if !is_last && x + chev_w < max_end {
+                        self.text("\u{E76C}", &self.fonts.small, rf(x + 3.0, 40.0, x + chev_w, 70.0), p.sub);
+                        x += chev_w;
+                    }
+                }
+            } else {
+                self.text(title, &self.fonts.title, rf(x, 34.0, max_end, 76.0), p.text);
+                x = (x + self.text_w(title, &self.fonts.title) + 6.0).min(max_end);
+            }
+            *self.crumb_hidden.borrow_mut() = hidden_ancestors;
+            let l = (x + 8.0).min(x1 - 32.0);
             let r = rf(l, 42.0, l + 30.0, 72.0);
             let k = self.heat(Hit::Help);
             self.fill(r, 15.0, alpha(p.btn_hot, k));
@@ -3688,6 +3820,30 @@ impl App {
         }
         if self.setting_up() {
             self.draw_steps(x0, x1, h);
+        }
+        // Breadcrumb `...` overflow dropdown (Part H1) — rendered above content within window bounds.
+        if self.crumb_open {
+            let hidden = self.crumb_hidden.borrow().clone();
+            if !hidden.is_empty() {
+                self.push_hit(Hit::CrumbClose, rf(0.0, 0.0, w, h));
+                let anchor = self.crumb_at.get();
+                let mw = 230.0f32.min((w - 24.0).max(160.0));
+                let mh = hidden.len() as f32 * 34.0 + 10.0;
+                let ml = anchor.left.clamp(12.0, (w - mw - 12.0).max(12.0));
+                let mt = (anchor.bottom + 4.0).clamp(12.0, (h - mh - 12.0).max(12.0));
+                let mr = rf(ml, mt, ml + mw, mt + mh);
+                self.fill(mr, 10.0, if self.dark { D2D1_COLOR_F { r: 0.125, g: 0.133, b: 0.165, a: 0.98 } } else { D2D1_COLOR_F { r: 0.988, g: 0.992, b: 1.0, a: 0.98 } });
+                self.stroke(mr, 10.0, p.line, 1.0);
+                for (idx, pi) in hidden.into_iter().enumerate() {
+                    let rr = rf(ml + 5.0, mt + 5.0 + idx as f32 * 34.0, ml + mw - 5.0, mt + 37.0 + idx as f32 * 34.0);
+                    let hk = self.heat(Hit::Link(pi));
+                    if hk > 0.01 {
+                        self.fill(rr, 7.0, alpha(p.btn_hot, hk));
+                    }
+                    self.text(self.pages[pi].title, &self.fonts.body, rf(rr.left + 10.0, rr.top, rr.right - 8.0, rr.bottom), p.text);
+                    self.push_hit(Hit::Link(pi), rr);
+                }
+            }
         }
         // The scrollbar is thin until the pointer comes near.
         let ms = self.max_scroll();
@@ -4435,7 +4591,70 @@ impl App {
                         let a = model::privacy_activity::query_active_media();
                         model::privacy_activity::format_activity_summary(&a)
                     }
+                    8 => {
+                        let mut p = Vec::new();
+                        if !s.ethernet_desc.is_empty() { p.push(s.ethernet_desc); }
+                        if !s.ethernet_ipv4.is_empty() { p.push(format!("IPv4 {}", s.ethernet_ipv4)); }
+                        if !s.ethernet_gateway.is_empty() { p.push(format!("GW {}", s.ethernet_gateway)); }
+                        if !s.ethernet_dns.is_empty() { p.push(format!("DNS {}", s.ethernet_dns)); }
+                        if !s.ethernet_mac.is_empty() { p.push(format!("MAC {}", s.ethernet_mac)); }
+                        if p.is_empty() { "No active Ethernet adapter properties".into() } else { p.join(" · ") }
+                    }
                     _ => model::net_info::proxy_summary(&s),
+                }
+            }
+            Kind::Action(model::Act::EthToggleProfile) => {
+                if model::net_info::snapshot().ethernet_private_profile {
+                    "Private network (discoverable on trusted LAN) · Click to switch to Public".into()
+                } else {
+                    "Public network (recommended, hidden from other devices) · Click to switch to Private".into()
+                }
+            }
+            Kind::Action(model::Act::EthEditIp) => {
+                let s = model::net_info::snapshot();
+                if s.ethernet_dhcp {
+                    format!("Automatic (DHCP){}", if s.ethernet_ipv4.is_empty() { String::new() } else { format!(" · {}", s.ethernet_ipv4) })
+                } else {
+                    format!("Manual · {}", s.ethernet_ipv4)
+                }
+            }
+            Kind::Action(model::Act::EthEditDns) => {
+                let s = model::net_info::snapshot();
+                if s.ethernet_dns.is_empty() {
+                    "Automatic (DHCP) · Click to configure custom DNS".into()
+                } else {
+                    format!("Current DNS: {} · Click to edit", s.ethernet_dns)
+                }
+            }
+            Kind::Action(model::Act::Parity(key)) => {
+                use model::win_parity as wp;
+                if let Some(cap) = key.strip_prefix("cap:") {
+                    if wp::consent_allowed(cap) { "Allowed · Click to deny".into() } else { "Denied · Click to allow".into() }
+                } else {
+                    match key {
+                        "defender" => wp::defender_summary(),
+                        "account_info" => {
+                            let a = wp::query_account();
+                            format!("{} · {} · {}", a.username, a.computer, if a.is_admin { "Administrator" } else { "Standard user" })
+                        }
+                        "dynamic_lock" => if wp::query_account().dynamic_lock { "On".into() } else { "Off".into() },
+                        "game_mode" => if wp::game_mode_on() { "On — PC optimised for play".into() } else { "Off".into() },
+                        "game_bar" => if wp::game_bar_on() { "On".into() } else { "Off".into() },
+                        "captures" => wp::captures_folder_summary(),
+                        "hags" => wp::hags_status().into(),
+                        "autoplay" => if wp::autoplay_on() { "On".into() } else { "Off".into() },
+                        "usb_notify" => if wp::usb_notify_on() { "On".into() } else { "Off".into() },
+                        "ad_id" => if wp::advertising_id_on() { "On".into() } else { "Off".into() },
+                        "track_apps" => if wp::track_app_launches_on() { "On".into() } else { "Off".into() },
+                        "text_scale" => format!("{}% · Click to cycle", wp::text_scale_pct()),
+                        "scrollbars" => if wp::always_show_scrollbars_on() { "On".into() } else { "Off".into() },
+                        "mono_audio" => if wp::mono_audio_on() { "On".into() } else { "Off".into() },
+                        "cursor_size" => format!("{} px · Click to cycle", wp::cursor_size_px()),
+                        "wu_active_hours" => wp::wu_active_hours_summary(),
+                        "wu_pause" => wp::wu_pause_summary(),
+                        "wu_delivery" => wp::wu_delivery_opt_summary(),
+                        _ => it.desc.to_string(),
+                    }
                 }
             }
             Kind::Action(model::Act::HotspotConfig) => model::net_info::hotspot_summary(),
@@ -6312,6 +6531,9 @@ pub fn run() -> i32 {
                 nav_scroll: std::cell::Cell::new(0.0),
                 nav_for: std::cell::Cell::new(0),
                 nav_expanded: false,
+                crumb_open: false,
+                crumb_at: std::cell::Cell::new(rf(0.0, 0.0, 0.0, 0.0)),
+                crumb_hidden: RefCell::new(Vec::new()),
                 anim_t: None,
                 page_t0: None,
                 running: false,

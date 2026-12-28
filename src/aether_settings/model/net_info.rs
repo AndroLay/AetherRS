@@ -25,6 +25,17 @@ const RADIO_KEY: &str = r"SYSTEM\CurrentControlSet\Control\RadioManagement";
 pub struct NetSnapshot {
     pub wifi_summary: String,
     pub wifi_known: Vec<String>,
+    pub ethernet_adapter: String,
+    pub ethernet_desc: String,
+    pub ethernet_ipv4: String,
+    pub ethernet_subnet: String,
+    pub ethernet_gateway: String,
+    pub ethernet_dns: String,
+    pub ethernet_ipv6: String,
+    pub ethernet_mac: String,
+    pub ethernet_dhcp: bool,
+    pub ethernet_metered: bool,
+    pub ethernet_private_profile: bool,
     pub ethernet_summary: String,
     pub ethernet_details: String,
     pub flight_mode: Option<bool>,
@@ -176,20 +187,48 @@ fn collect_full() -> NetSnapshot {
         .filter(|v| !v.is_empty())
         .collect();
 
-    // Ethernet / IP / DNS via official ipconfig /all
+    // Ethernet / IP / DNS via official ipconfig /all (full 1:1 properties table)
     let ip_out = run_cmd("ipconfig", &["/all"]);
     let mut cur_name = String::new();
     let mut cur_is_eth = false;
+    let mut cur_desc = String::new();
     let mut cur_ip = String::new();
+    let mut cur_mask = String::new();
+    let mut cur_gw = String::new();
     let mut cur_dns = String::new();
+    let mut cur_v6 = String::new();
     let mut cur_mac = String::new();
+    let mut cur_dhcp = true;
     let mut cur_media_disc = false;
-    let mut eth_found: Option<(String, String, String, String, bool)> = None;
+    struct EthFound {
+        name: String,
+        desc: String,
+        ip: String,
+        mask: String,
+        gw: String,
+        dns: String,
+        v6: String,
+        mac: String,
+        dhcp: bool,
+        disc: bool,
+    }
+    let mut eth_found: Option<EthFound> = None;
     let mut adapter_names: Vec<String> = Vec::new();
     for raw in ip_out.lines() {
         if !raw.starts_with(' ') && raw.ends_with(':') {
             if cur_is_eth && eth_found.is_none() {
-                eth_found = Some((cur_name.clone(), cur_ip.clone(), cur_dns.clone(), cur_mac.clone(), cur_media_disc));
+                eth_found = Some(EthFound {
+                    name: cur_name.clone(),
+                    desc: cur_desc.clone(),
+                    ip: cur_ip.clone(),
+                    mask: cur_mask.clone(),
+                    gw: cur_gw.clone(),
+                    dns: cur_dns.clone(),
+                    v6: cur_v6.clone(),
+                    mac: cur_mac.clone(),
+                    dhcp: cur_dhcp,
+                    disc: cur_media_disc,
+                });
             }
             cur_name = raw.trim_end_matches(':').trim().to_string();
             let low = cur_name.to_ascii_lowercase();
@@ -197,9 +236,14 @@ fn collect_full() -> NetSnapshot {
                 adapter_names.push(cur_name.clone());
             }
             cur_is_eth = low.contains("ethernet");
+            cur_desc.clear();
             cur_ip.clear();
+            cur_mask.clear();
+            cur_gw.clear();
             cur_dns.clear();
+            cur_v6.clear();
             cur_mac.clear();
+            cur_dhcp = true;
             cur_media_disc = false;
             continue;
         }
@@ -208,35 +252,68 @@ fn collect_full() -> NetSnapshot {
             let val = v.trim();
             if kl.contains("media state") && val.to_ascii_lowercase().contains("disconnected") {
                 cur_media_disc = true;
+            } else if kl.contains("description") && cur_desc.is_empty() {
+                cur_desc = val.to_string();
+            } else if kl.contains("dhcp enabled") {
+                cur_dhcp = val.eq_ignore_ascii_case("yes");
             } else if kl.contains("ipv4 address") && cur_ip.is_empty() {
                 cur_ip = val.split('(').next().unwrap_or(val).trim().to_string();
-            } else if kl.contains("dns servers") && cur_dns.is_empty() {
+            } else if kl.contains("subnet mask") && cur_mask.is_empty() {
+                cur_mask = val.to_string();
+            } else if kl.contains("default gateway") && cur_gw.is_empty() && !val.is_empty() {
+                cur_gw = val.to_string();
+            } else if kl.contains("dns servers") && cur_dns.is_empty() && !val.is_empty() {
                 cur_dns = val.to_string();
+            } else if kl.contains("ipv6 address") && cur_v6.is_empty() {
+                cur_v6 = val.split('(').next().unwrap_or(val).trim().to_string();
             } else if kl.contains("physical address") && cur_mac.is_empty() {
                 cur_mac = val.to_string();
             }
         }
     }
     if cur_is_eth && eth_found.is_none() {
-        eth_found = Some((cur_name, cur_ip, cur_dns, cur_mac, cur_media_disc));
+        eth_found = Some(EthFound {
+            name: cur_name,
+            desc: cur_desc,
+            ip: cur_ip,
+            mask: cur_mask,
+            gw: cur_gw,
+            dns: cur_dns,
+            v6: cur_v6,
+            mac: cur_mac,
+            dhcp: cur_dhcp,
+            disc: cur_media_disc,
+        });
     }
-    if let Some((name, ip, dns, mac, disc)) = eth_found {
-        if disc || ip.is_empty() {
-            s.ethernet_summary = format!("{name} \u{2014} Disconnected");
-            s.ethernet_details = if mac.is_empty() {
+    s.ethernet_metered = metered == Some(true);
+    s.ethernet_private_profile = is_active_profile_private();
+    if let Some(ef) = eth_found {
+        let iface = ef.name.strip_prefix("Ethernet adapter ").unwrap_or(&ef.name).trim().to_string();
+        s.ethernet_adapter = iface;
+        s.ethernet_desc = ef.desc;
+        s.ethernet_ipv4 = ef.ip.clone();
+        s.ethernet_subnet = ef.mask;
+        s.ethernet_gateway = ef.gw;
+        s.ethernet_dns = ef.dns.clone();
+        s.ethernet_ipv6 = ef.v6;
+        s.ethernet_mac = ef.mac.clone();
+        s.ethernet_dhcp = ef.dhcp;
+        if ef.disc || ef.ip.is_empty() {
+            s.ethernet_summary = format!("{} \u{2014} Disconnected", ef.name);
+            s.ethernet_details = if ef.mac.is_empty() {
                 "No cable connected".into()
             } else {
-                format!("Hardware MAC: {mac}")
+                format!("Hardware MAC: {}", ef.mac)
             };
         } else {
-            let meter_str = if metered == Some(true) { " \u{00B7} Metered" } else { "" };
-            s.ethernet_summary = format!("{name} \u{2014} Connected ({ip}){meter_str}");
-            let mut det = vec![format!("IPv4: {ip}")];
-            if !dns.is_empty() {
-                det.push(format!("DNS: {dns}"));
+            let meter_str = if s.ethernet_metered { " \u{00B7} Metered" } else { "" };
+            s.ethernet_summary = format!("{} \u{2014} Connected ({}){}", ef.name, ef.ip, meter_str);
+            let mut det = vec![format!("IPv4: {}", ef.ip)];
+            if !ef.dns.is_empty() {
+                det.push(format!("DNS: {}", ef.dns));
             }
-            if !mac.is_empty() {
-                det.push(format!("MAC: {mac}"));
+            if !ef.mac.is_empty() {
+                det.push(format!("MAC: {}", ef.mac));
             }
             s.ethernet_details = det.join(" \u{00B7} ");
         }
@@ -479,6 +556,161 @@ pub fn run_wifi_diagnostics() -> String {
         .iter()
         .any(|addr| TcpStream::connect_timeout(addr, Duration::from_secs(2)).is_ok());
     format_diag_verdict(&adapter, &ipv4, &gateway, &dns, gw_ok, dns_ok, internet_ok)
+}
+
+/// Format a clean plain-text Ethernet properties block matching Windows 11 Settings Copy button.
+pub fn ethernet_properties_copy(s: &NetSnapshot) -> String {
+    let mut lines = Vec::new();
+    if !s.ethernet_adapter.is_empty() {
+        lines.push(format!("Adapter: {}", s.ethernet_adapter));
+    }
+    if !s.ethernet_desc.is_empty() {
+        lines.push(format!("Description: {}", s.ethernet_desc));
+    }
+    lines.push(format!("Network profile: {}", if s.ethernet_private_profile { "Private" } else { "Public" }));
+    lines.push(format!("IP assignment: {}", if s.ethernet_dhcp { "Automatic (DHCP)" } else { "Manual" }));
+    if !s.ethernet_ipv4.is_empty() {
+        lines.push(format!("IPv4 address: {}", s.ethernet_ipv4));
+    }
+    if !s.ethernet_subnet.is_empty() {
+        lines.push(format!("IPv4 subnet mask: {}", s.ethernet_subnet));
+    }
+    if !s.ethernet_gateway.is_empty() {
+        lines.push(format!("IPv4 default gateway: {}", s.ethernet_gateway));
+    }
+    if !s.ethernet_dns.is_empty() {
+        lines.push(format!("IPv4 DNS servers: {}", s.ethernet_dns));
+    }
+    if !s.ethernet_ipv6.is_empty() {
+        lines.push(format!("IPv6 address: {}", s.ethernet_ipv6));
+    }
+    if !s.ethernet_mac.is_empty() {
+        lines.push(format!("Physical address (MAC): {}", s.ethernet_mac));
+    }
+    lines.join("\r\n")
+}
+
+/// Read whether the active internet profile is Private via `INetworkListManager` (WinRT `NetworkInformation` fallback).
+fn is_active_profile_private() -> bool {
+    use windows::Win32::Networking::NetworkListManager::{INetworkListManager, NetworkListManager, NLM_ENUM_NETWORK_CONNECTED, NLM_NETWORK_CATEGORY_PRIVATE};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+        let res = (|| -> windows::core::Result<bool> {
+            let mgr: INetworkListManager = CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL)?;
+            let en = mgr.GetNetworks(NLM_ENUM_NETWORK_CONNECTED)?;
+            let mut arr = [None; 1];
+            let mut fetched = 0u32;
+            while en.Next(&mut arr, Some(&mut fetched)).is_ok() && fetched > 0 {
+                if let Some(net) = arr[0].take() {
+                    if net.GetCategory()? == NLM_NETWORK_CATEGORY_PRIVATE {
+                        return Ok(true);
+                    }
+                }
+            }
+            Ok(false)
+        })();
+        if com {
+            CoUninitialize();
+        }
+        res.unwrap_or(false)
+    }
+}
+
+/// Set active connected network profile category (Private vs Public) via COM `INetworkListManager` (or UAC if needed).
+pub fn set_active_profile_private(private: bool) -> String {
+    use windows::Win32::Networking::NetworkListManager::{
+        INetworkListManager, NetworkListManager, NLM_ENUM_NETWORK_CONNECTED, NLM_NETWORK_CATEGORY_PRIVATE,
+        NLM_NETWORK_CATEGORY_PUBLIC,
+    };
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
+    let cat = if private { NLM_NETWORK_CATEGORY_PRIVATE } else { NLM_NETWORK_CATEGORY_PUBLIC };
+    let ok = unsafe {
+        let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+        let mut changed = false;
+        if let Ok(mgr) = CoCreateInstance::<_, INetworkListManager>(&NetworkListManager, None, CLSCTX_ALL) {
+            if let Ok(en) = mgr.GetNetworks(NLM_ENUM_NETWORK_CONNECTED) {
+                let mut arr = [None; 1];
+                let mut fetched = 0u32;
+                while en.Next(&mut arr, Some(&mut fetched)).is_ok() && fetched > 0 {
+                    if let Some(net) = arr[0].take() {
+                        if net.SetCategory(cat).is_ok() {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        if com {
+            CoUninitialize();
+        }
+        changed
+    };
+    refresh_async(true);
+    if ok {
+        format!("Network profile type: {}", if private { "Private" } else { "Public" })
+    } else {
+        "Changing network profile requires Administrator privileges (run Settings as Administrator)".into()
+    }
+}
+
+/// Configure Ethernet IP assignment (`dhcp` or `ip mask gateway`) using elevated `netsh.exe` (zero PowerShell).
+pub fn apply_ethernet_ip(spec: &str) -> String {
+    let iface = snapshot().ethernet_adapter;
+    if iface.is_empty() {
+        return "No Ethernet adapter detected".into();
+    }
+    let clean = spec.trim();
+    let args = if clean.eq_ignore_ascii_case("dhcp") || clean.eq_ignore_ascii_case("auto") || clean.is_empty() {
+        format!("interface ip set address name=\"{iface}\" source=dhcp")
+    } else {
+        let parts: Vec<&str> = clean.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|s| !s.is_empty()).collect();
+        if parts.len() < 2 {
+            return "Enter \"dhcp\" or \"<IP> <SubnetMask> [Gateway]\" (e.g. 192.168.1.50 255.255.255.0 192.168.1.1)".into();
+        }
+        let gw = parts.get(2).copied().unwrap_or("");
+        if gw.is_empty() {
+            format!("interface ip set address name=\"{iface}\" static {} {}", parts[0], parts[1])
+        } else {
+            format!("interface ip set address name=\"{iface}\" static {} {} {}", parts[0], parts[1], gw)
+        }
+    };
+    match super::win_parity::run_elevated_sys32("netsh.exe", &args) {
+        Ok(()) => {
+            refresh_async(true);
+            format!("Updated IP assignment on {iface}")
+        }
+        Err(e) => e,
+    }
+}
+
+/// Configure Ethernet DNS server assignment (`dhcp` or `primary [secondary]`) via elevated `netsh.exe`.
+pub fn apply_ethernet_dns(spec: &str) -> String {
+    let iface = snapshot().ethernet_adapter;
+    if iface.is_empty() {
+        return "No Ethernet adapter detected".into();
+    }
+    let clean = spec.trim();
+    let args = if clean.eq_ignore_ascii_case("dhcp") || clean.eq_ignore_ascii_case("auto") || clean.is_empty() {
+        format!("interface ip set dns name=\"{iface}\" source=dhcp")
+    } else {
+        let parts: Vec<&str> = clean.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|s| !s.is_empty()).collect();
+        format!("interface ip set dns name=\"{iface}\" static {} primary", parts[0])
+    };
+    match super::win_parity::run_elevated_sys32("netsh.exe", &args) {
+        Ok(()) => {
+            let parts: Vec<&str> = clean.split(|c: char| c.is_whitespace() || c == ',' || c == ';').filter(|s| !s.is_empty()).collect();
+            if parts.len() >= 2 && !clean.eq_ignore_ascii_case("dhcp") {
+                let _ = super::win_parity::run_elevated_sys32(
+                    "netsh.exe",
+                    &format!("interface ip add dns name=\"{iface}\" {} index=2", parts[1]),
+                );
+            }
+            refresh_async(true);
+            format!("Updated DNS server assignment on {iface}")
+        }
+        Err(e) => e,
+    }
 }
 
 /// Format a clean plain-text network summary for one-click clipboard copy (`E2`).

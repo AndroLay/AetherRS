@@ -456,6 +456,15 @@ pub enum Act {
     NetForgetWifi,
     /// Forget a specific saved Wi-Fi profile by index from `net_info::snapshot().wifi_known`.
     NetForgetProfile(usize),
+    /// Native 1:1 Ethernet configuration actions (Profile, IP DHCP/Static, DNS/DoH, Copy properties).
+    EthToggleProfile,
+    EthEditIp,
+    EthEditDns,
+    EthCopyProps,
+    /// Native Windows 11 Settings Parity actions (`win_parity.rs` — Accounts, Gaming, Privacy ConsentStore, Accessibility, USB, WU).
+    Parity(&'static str),
+    /// Open native Windows Environment Variables (`71-24` Option A).
+    OpenEnvVars,
     HotspotConfig,
     HotspotQr,
     ProxyToggleAuto,
@@ -714,7 +723,10 @@ pub fn pages() -> Vec<Page> {
     for (id, section) in SIDEBAR {
         let Some(h) = HUBS.iter().find(|h| h.id == id) else {
             out.extend(take(id).map(|p| Page { section, ..p }));
-            if id == "updates" {
+            if id == "home" {
+                out.extend(take("setup").map(|p| Page { section, ..p }));
+                out.extend(take("guide").map(|p| Page { section, ..p }));
+            } else if id == "updates" {
                 out.extend(take("update_history").map(|p| Page { section, ..p }));
             }
             continue;
@@ -727,7 +739,11 @@ pub fn pages() -> Vec<Page> {
             section,
             title: h.title,
             subtitle: h.subtitle,
-            items: inside.iter().map(|p| act(Act::OpenPage(p.id), p.title, p.subtitle).i(p.icon)).collect(),
+            items: inside
+                .iter()
+                .filter(|p| hub_of(p.id) == Some(h.id))
+                .map(|p| act(Act::OpenPage(p.id), p.title, p.subtitle).i(p.icon))
+                .collect(),
         });
         out.extend(inside);
     }
@@ -746,64 +762,89 @@ pub struct Hub {
     pub pages: &'static [&'static str],
 }
 
-pub const HUBS: [Hub; 4] = [
-    Hub {
-        id: "personal",
-        icon: '\u{E771}',
-        tint: (168, 85, 247),
-        title: "Personalization",
-        subtitle: "Background, themes, colors, Start, taskbar, notch, and widgets",
-        pages: &["background", "themes", "appearance", "search", "dock", "notch", "notch_edit", "widgets", "calendar", "workspaces"],
-    },
-    Hub {
-        id: "programs",
-        icon: '\u{E71D}',
-        tint: (236, 140, 60),
-        title: "Apps & files",
-        subtitle: "Installed apps, Default apps, System Apps, and File Explorer",
-        pages: &["installed", "default_apps", "files", "apps"],
-    },
+pub const HUBS: [Hub; 5] = [
     Hub {
         id: "pc",
         icon: '\u{E770}',
         tint: (100, 116, 139),
         title: "System",
-        subtitle: "Display, sound, power, storage, multitasking, performance, privacy, and about",
-        pages: &["system", "display", "storage", "windows", "performance", "input", "time", "privacy", "access", "about", "winall"],
+        subtitle: "Display, sound, notifications, power, storage, multitasking, performance, and about",
+        pages: &["system", "display", "storage", "windows", "performance", "about", "winall"],
+    },
+    Hub {
+        id: "devices",
+        icon: '\u{E702}',
+        tint: (38, 128, 224),
+        title: "Bluetooth & devices",
+        subtitle: "Bluetooth, printers & scanners, mouse, keyboard, touchpad, mobile devices, and USB",
+        pages: &["net_bluetooth", "printers", "input", "devices_usb"],
     },
     Hub {
         id: "network",
         icon: '\u{E701}',
         tint: (20, 150, 200),
         title: "Network & internet",
-        subtitle: "Wi-Fi, Ethernet, Bluetooth, VPN, Mobile hotspot, Proxy, and Diagnostics",
-        pages: &["net_wifi", "net_ethernet", "net_bluetooth", "net_vpn", "net_hotspot", "net_proxy"],
+        subtitle: "Wi-Fi, Ethernet, VPN, Mobile hotspot, Flight mode, Proxy, Dial-up, and Diagnostics",
+        pages: &["net_wifi", "net_wifi_known", "net_ethernet", "net_vpn", "net_hotspot", "net_proxy"],
+    },
+    Hub {
+        id: "personal",
+        icon: '\u{E771}',
+        tint: (168, 85, 247),
+        title: "Personalisation",
+        subtitle: "Background, themes, colors, Start, taskbar, notch, widgets, and workspaces",
+        pages: &["background", "themes", "appearance", "search", "dock", "notch", "notch_edit", "widgets", "calendar", "workspaces"],
+    },
+    Hub {
+        id: "programs",
+        icon: '\u{E71D}',
+        tint: (236, 140, 60),
+        title: "Apps",
+        subtitle: "Installed apps, Default apps, System Apps, File Explorer, and Store & Add-ons",
+        pages: &["installed", "default_apps", "apps", "files", "addons"],
     },
 ];
 
-/// The sidebar from top to bottom, with the group each entry stands in.
-const SIDEBAR: [(&str, u8); 10] = [
+/// The 12 Windows 11 Settings top-level sidebar categories (`spek settings aetherrs.md`).
+const SIDEBAR: [(&str, u8); 12] = [
     ("home", 0),
-    ("setup", 0),
-    ("guide", 0),
-    ("personal", 1),
-    ("addons", 1),
+    ("pc", 1),
+    ("devices", 1),
+    ("network", 1),
+    ("personal", 2),
     ("programs", 2),
-    ("pc", 3),
-    ("network", 3),
-    ("printers", 3),
+    ("accounts", 2),
+    ("time", 3),
+    ("gaming", 3),
+    ("access", 3),
+    ("privacy", 3),
     ("updates", 3),
 ];
 
-/// The entry a page is found in; nothing = it stands in the sidebar itself.
+/// Direct parent page id for hierarchical breadcrumbs (`Network & internet > Wi-Fi > Manage known networks`).
 pub fn hub_of(page: &str) -> Option<&'static str> {
-    if page == super::setup::PAGE {
-        return Some("home"); // opened from there, and only now and then
+    if page == super::setup::PAGE || page == "guide" {
+        return Some("home");
     }
     if page == "update_history" {
         return Some("updates");
     }
+    if page == "net_wifi_known" {
+        return Some("net_wifi");
+    }
+    if page == "notch_edit" {
+        return Some("notch");
+    }
     HUBS.iter().find(|h| h.pages.contains(&page)).map(|h| h.id)
+}
+
+/// Top-level sidebar category owning `page` (walks `hub_of` up to root).
+pub fn sidebar_root(mut page: &str) -> &str {
+    for _ in 0..6 {
+        let Some(p) = hub_of(page) else { break };
+        page = p;
+    }
+    page
 }
 
 fn all_pages() -> Vec<Page> {
@@ -1649,8 +1690,8 @@ fn all_pages() -> Vec<Page> {
             icon: '\u{E895}',
             tint: (22, 150, 110),
             section: 3,
-            title: "Updates",
-            subtitle: "Windows and the apps on this PC",
+            title: "Windows Update",
+            subtitle: "Windows quality & security updates, Active hours, Delivery Optimisation, and AetherRS Updates",
             items: update_items(),
         },
         Page {
@@ -1757,6 +1798,7 @@ fn all_pages() -> Vec<Page> {
                 act(Act::AboutField(25), "Windows activation status", "Checking activation status\u{2026}").i('\u{E8D7}').g("Additional information"),
                 // Verified Actions
                 act(Act::AboutCopy, "Copy specifications", "Copy hardware and Windows specifications to the clipboard (sensitive IDs remain masked)").i('\u{E8C8}').g("Actions"),
+                act(Act::OpenEnvVars, "Environment variables", "Open native Windows User & System Environment Variables dialog (sysdm.cpl)").i('\u{E943}').g("Actions"),
                 act(Act::LaunchTarget("SystemPropertiesAdvanced.exe"), "Open Advanced System Settings", "Performance options, environment variables, and startup recovery").i('\u{E90F}').g("Actions"),
                 act(Act::LaunchTarget("ms-settings:windowsupdate"), "Open Windows Update", "Check for Windows security and feature updates").i('\u{E895}').g("Actions"),
                 act(Act::LaunchTarget("devmgmt.msc"), "Open Device Manager", "Inspect hardware devices and drivers").i('\u{E950}').g("Actions"),
@@ -1769,25 +1811,79 @@ fn all_pages() -> Vec<Page> {
             icon: '\u{E72E}',
             tint: (124, 92, 220),
             section: 3,
-            title: "Privacy",
-            subtitle: "What apps may see and hear",
+            title: "Privacy & security",
+            subtitle: "Windows Security, general privacy, and per-capability app permissions (ConsentStore)",
             items: vec![
-                act(Act::NetInfo(7), "Active camera & microphone apps", "Inspect which apps are using your camera or microphone right now").i('\u{E722}').g("App permissions"),
-                live(LiveSwitch::Camera, "Camera", "Apps may use the camera").i('\u{E722}').g("Camera"),
-                live(LiveSwitch::CameraDesktop, "Camera in desktop programs", "Browsers, video calls, and other programs that aren't from the Store").i('\u{E722}').g("Camera"),
-                live(LiveSwitch::Microphone, "Microphone", "Apps may listen").i('\u{E720}').g("Microphone"),
-                live(LiveSwitch::MicrophoneDesktop, "Microphone in desktop programs", "Browsers, video calls, and other programs that aren't from the Store").i('\u{E720}').g("Microphone"),
-                live(LiveSwitch::Location, "Location", "Apps may see where this PC is. Windows also needs it to list Wi-Fi networks.").i('\u{E81D}').g("Location"),
-                live(LiveSwitch::LocationDesktop, "Location in desktop programs", "Browsers and other programs that aren't from the Store").i('\u{E81D}').g("Location"),
-                live(LiveSwitch::AdvertisingId, "Advertising ID", "Lets apps show ads that match what you do").i('\u{E7C1}').g("Ads"),
-                win_t("tailored", "Offers made from diagnostic data", "Windows uses what it knows about this PC for tips and ads", true).i('\u{E719}').g("Suggestions and ads"),
-                win_t("suggestions", "Suggestions in the settings of Windows", "", true).i('\u{E719}').g("Suggestions and ads"),
-                win_t("tips", "Tips about Windows", "", true).i('\u{E82F}').g("Suggestions and ads"),
-                win_t("finishsetup", "Ask to finish setting up this PC", "The full-screen page after updates", true).i('\u{E777}').g("Suggestions and ads"),
-                win_t("weblanguage", "Websites may see my languages", "", true).i('\u{E774}').g("Traces"),
-                win_t("applaunch", "Windows remembers which apps I start", "", true).i('\u{E81C}').g("Traces"),
-                win_t("notiflock", "Show notifications on the lock screen", "Off keeps incoming notifications hidden until you unlock", true).i('\u{EA8F}').g("Lock screen"),
-                act(Act::LaunchTarget("ms-settings:privacy"), "Choose app by app", "All privacy settings of Windows").i('\u{E713}').g("More"),
+                act(Act::Parity("defender"), "Windows Security", "Checking Real-Time Protection status\u{2026}").i('\u{E83D}').g("Security"),
+                act(Act::LaunchTarget("windowsdefender:"), "Open Windows Security", "Virus & threat protection, firewall, and device security").i('\u{E83D}').g("Security"),
+                act(Act::NetInfo(7), "Active camera & microphone apps", "Inspect which apps are using your camera or microphone right now").i('\u{E722}').g("Active sensors"),
+                act(Act::Parity("ad_id"), "Let apps show personalised ads using advertising ID", "Toggle Windows Advertising ID").i('\u{E7C1}').g("Windows permissions"),
+                win_t("applaunch", "Let Windows improve Start and search results by tracking app launches", "Toggle Start app launch tracking", true).i('\u{E81C}').g("Windows permissions"),
+                live(LiveSwitch::Camera, "Camera", "Apps may use the camera").i('\u{E722}').g("App permissions"),
+                live(LiveSwitch::CameraDesktop, "Camera in desktop programs", "Browsers, video calls, and other programs that aren't from the Store").i('\u{E722}').g("App permissions"),
+                live(LiveSwitch::Microphone, "Microphone", "Apps may listen").i('\u{E720}').g("App permissions"),
+                live(LiveSwitch::MicrophoneDesktop, "Microphone in desktop programs", "Browsers, video calls, and other programs that aren't from the Store").i('\u{E720}').g("App permissions"),
+                live(LiveSwitch::Location, "Location", "Apps may see where this PC is. Windows also needs it to list Wi-Fi networks.").i('\u{E81D}').g("App permissions"),
+                live(LiveSwitch::LocationDesktop, "Location in desktop programs", "Browsers and other programs that aren't from the Store").i('\u{E81D}').g("App permissions"),
+                act(Act::Parity("cap:userNotificationListener"), "Notifications access", "Click to allow or deny app access to notifications").i('\u{EA8F}').g("App permissions"),
+                act(Act::Parity("cap:userAccountInformation"), "Account info access", "Click to allow or deny app access to name and profile picture").i('\u{E77B}').g("App permissions"),
+                act(Act::Parity("cap:contacts"), "Contacts access", "Click to allow or deny app access to contacts").i('\u{E77B}').g("App permissions"),
+                act(Act::Parity("cap:appointments"), "Calendar access", "Click to allow or deny app access to calendar events").i('\u{E787}').g("App permissions"),
+                act(Act::Parity("cap:documentsLibrary"), "Documents library access", "Click to allow or deny Store app access to Documents").i('\u{E8A5}').g("App permissions"),
+                act(Act::Parity("cap:picturesLibrary"), "Pictures library access", "Click to allow or deny Store app access to Pictures").i('\u{EB9F}').g("App permissions"),
+                act(Act::Parity("cap:videosLibrary"), "Videos library access", "Click to allow or deny Store app access to Videos").i('\u{E714}').g("App permissions"),
+                act(Act::Parity("cap:appDiagnostics"), "App diagnostics access", "Click to allow or deny apps viewing diagnostic info").i('\u{E9D9}').g("App permissions"),
+                win_t("tailored", "Offers made from diagnostic data", "Windows uses what it knows about this PC for tips and ads", true).i('\u{E719}').g("Diagnostics & suggestions"),
+                win_t("tips", "Tips about Windows", "", true).i('\u{E82F}').g("Diagnostics & suggestions"),
+                win_t("suggestions", "Show suggested content in Settings", "Off hides Microsoft promos and tips in Settings", true).i('\u{E719}').g("Diagnostics & suggestions"),
+                win_t("finishsetup", "Remind me to finish setting up this device", "Off stops Windows post-update setup prompts", true).i('\u{E7F4}').g("Diagnostics & suggestions"),
+                win_t("weblanguage", "Websites may see my languages", "", true).i('\u{E774}').g("Diagnostics & suggestions"),
+                win_t("notiflock", "Show notifications on the lock screen", "Off keeps incoming notifications hidden until you unlock", true).i('\u{EA8F}').g("Diagnostics & suggestions"),
+            ],
+        },
+        Page {
+            id: "accounts",
+            icon: '\u{E77B}',
+            tint: (56, 148, 228),
+            section: 2,
+            title: "Accounts",
+            subtitle: "Your profile, administrator status, sign-in options, and AetherRS backup",
+            items: vec![
+                act(Act::Parity("account_info"), "Your info", "Reading current Windows user account\u{2026}").i('\u{E77B}').g("Account profile"),
+                act(Act::Parity("dynamic_lock"), "Dynamic lock", "Allow Windows to automatically lock your device when paired Bluetooth device is away").i('\u{E72E}').g("Sign-in options"),
+                act(Act::LaunchTarget("netplwiz.exe"), "Manage user accounts", "Classic Windows user accounts and group memberships (netplwiz)").i('\u{E716}').g("Family & other users"),
+                act(Act::LaunchTarget("rundll32.exe keymgr.dll,KRShowKeyMgr"), "Credential Manager", "Inspect and manage saved Windows and web credentials").i('\u{E8D7}').g("Sign-in options"),
+                act(Act::ExportBackup, "Back up AetherRS settings", "Save your AetherRS preferences and personalization snapshot").i('\u{E74E}').g("Windows & AetherRS backup"),
+                act(Act::ImportBackup, "Restore AetherRS settings", "Restore a previously saved AetherRS configuration backup").i('\u{E777}').g("Windows & AetherRS backup"),
+            ],
+        },
+        Page {
+            id: "gaming",
+            icon: '\u{E7FC}',
+            tint: (16, 185, 129),
+            section: 3,
+            title: "Gaming",
+            subtitle: "Game Mode, Xbox Game Bar, Captures, and GPU scheduling",
+            items: vec![
+                act(Act::Parity("game_mode"), "Game Mode", "Optimise your PC for play by turning background interruptions off").i('\u{E7FC}').g("Game Mode"),
+                act(Act::Parity("game_bar"), "Xbox Game Bar", "Open Game Bar using a controller or Win+G").i('\u{E7FC}').g("Game Bar"),
+                act(Act::Parity("captures"), "Captures location", "Default folder for game clips and screenshots").i('\u{E8B7}').g("Captures"),
+                act(Act::Parity("hags"), "Hardware-accelerated GPU scheduling", "Reading GPU scheduling state from Windows GraphicsDrivers\u{2026}").i('\u{E7F4}').g("Graphics"),
+                act(Act::LaunchTarget("ms-settings:display-advancedgraphics"), "Per-app graphics preferences", "Choose Power saving or High performance GPU per app").i('\u{E7F4}').g("Graphics"),
+            ],
+        },
+        Page {
+            id: "devices_usb",
+            icon: '\u{E88E}',
+            tint: (46, 146, 212),
+            section: 1,
+            title: "Mobile devices, AutoPlay & USB",
+            subtitle: "NectarLink phone companion, removable media AutoPlay, and USB error notifications",
+            items: vec![
+                act(Act::Parity("autoplay"), "Use AutoPlay for all media and devices", "Choose whether Windows automatically prompts when drives or media are inserted").i('\u{E88E}').g("AutoPlay"),
+                act(Act::Parity("usb_notify"), "Connection notifications (USB)", "Notify me if there are issues connecting to USB devices").i('\u{E88E}').g("USB"),
+                act(Act::LaunchTarget("devmgmt.msc"), "USB controllers & hardware devices", "Inspect connected USB hubs and drivers in Device Manager").i('\u{E964}').g("USB"),
+                act(Act::LaunchTarget("ms-settings:mobile-devices"), "Phone Link & mobile devices", "Pair Android or iOS devices with Windows mobile services").i('\u{E8EA}').g("Mobile devices"),
             ],
         },
         Page {
@@ -1845,8 +1941,8 @@ fn all_pages() -> Vec<Page> {
             icon: '\u{E823}',
             tint: (240, 130, 70),
             section: 3,
-            title: "Date & time",
-            subtitle: "The clock of this PC, its time zone, and how time is shown",
+            title: "Time & language",
+            subtitle: "Date & time, time zone, region, formats, and language",
             items: vec![
                 pc(PcSwitch::AutoClock, "Set the time automatically", "From the internet. Changing this needs an administrator").i('\u{E895}').g("Clock"),
                 item("", "", "Time zone", "Where this PC is", Kind::Zone).i('\u{E909}').g("Clock"),
@@ -1905,6 +2001,8 @@ fn all_pages() -> Vec<Page> {
             subtitle: "Seeing, hearing, and typing",
             items: vec![
                 pc(PcSwitch::Magnifier, "Magnifier", "Makes part of the screen larger").i('\u{E71E}').g("Seeing"),
+                act(Act::Parity("text_scale"), "Text size", "Scale Windows UI text size (100% – 150%)").i('\u{E8D2}').g("Seeing"),
+                act(Act::Parity("cursor_size"), "Mouse pointer size", "Adjust Windows mouse pointer size (32 – 64 px)").i('\u{E8B0}').g("Seeing"),
                 pc(PcSwitch::ColorFilter, "Color filters", "Colors that are easier to tell apart").i('\u{E790}').g("Seeing"),
                 pc(PcSwitch::Contrast, "High contrast", "Few, strong colors").i('\u{E793}').g("Seeing"),
                 pc(PcSwitch::Narrator, "Narrator", "Reads aloud what is on the screen").i('\u{E720}').g("Seeing"),
@@ -1933,24 +2031,35 @@ fn all_pages() -> Vec<Page> {
             id: "net_wifi",
             icon: '\u{E701}',
             tint: (20, 150, 200),
-            section: 3,
+            section: 1,
             title: "Wi-Fi",
-            subtitle: "Connect to wireless networks, manage known profiles, and view adapter security",
+            subtitle: "Connect to wireless networks, inspect signal & security, and manage known networks",
             items: wifi_page_items(),
+        },
+        Page {
+            id: "net_wifi_known",
+            icon: '\u{E701}',
+            tint: (20, 150, 200),
+            section: 1,
+            title: "Manage known networks",
+            subtitle: "Saved Wi-Fi profiles on this PC — inspect or forget saved wireless networks",
+            items: wifi_known_items(),
         },
         Page {
             id: "net_ethernet",
             icon: '\u{E839}',
             tint: (32, 138, 196),
-            section: 3,
+            section: 1,
             title: "Ethernet",
-            subtitle: "Wired connection status, IPv4/IPv6, DNS, MAC address, and link properties",
+            subtitle: "Wired connection status, Public/Private profile, IP & DNS assignment, and hardware properties",
             items: vec![
-                act(Act::NetInfo(1), "Ethernet status & link properties", "Reading Ethernet connection, IP, DNS, and hardware properties\u{2026}").i('\u{E839}').g("Connection"),
-                act(Act::LaunchTarget("ms-settings:network-ethernet"), "IP assignment, DNS & metered connection", "Configure network profile (Public/Private), DHCP/Manual IP, and DNS servers").i('\u{E713}').g("Configuration"),
-                act(Act::LaunchTarget("ncpa.cpl"), "Network adapters", "Classic adapter list for advanced IP, DNS, and bindings").i('\u{E839}').g("Advanced"),
-                act(Act::LaunchTarget("ms-settings:datausage"), "Data usage", "View network traffic per app over the last 30 days").i('\u{E9D9}').g("Advanced"),
-                act(Act::LaunchTarget("windowsdefender://network"), "Firewall & network protection", "Windows Defender Firewall status and rules").i('\u{E83D}').g("Advanced"),
+                act(Act::NetInfo(1), "Ethernet status & link", "Reading Ethernet adapter status\u{2026}").i('\u{E839}').g("Connection"),
+                act(Act::EthToggleProfile, "Network profile type", "Click to switch between Public (recommended) and Private network").i('\u{E83D}').g("Network profile"),
+                act(Act::EthEditIp, "IP assignment", "Click to switch between Automatic (DHCP) or Manual IPv4/Subnet/Gateway").i('\u{E70F}').g("IP & DNS assignment"),
+                act(Act::EthEditDns, "DNS server assignment", "Click to switch between Automatic (DHCP) or Manual Primary/Secondary DNS").i('\u{E774}').g("IP & DNS assignment"),
+                act(Act::NetInfo(8), "Adapter properties (IPv4, Gateway, DNS, IPv6, MAC)", "Reading adapter properties\u{2026}").i('\u{E946}').g("Properties"),
+                act(Act::EthCopyProps, "Copy Ethernet properties", "Copy adapter, IPv4, subnet, gateway, DNS, IPv6, and MAC address to clipboard").i('\u{E8C8}').g("Properties"),
+                act(Act::LaunchTarget("rundll32.exe shell32.dll,Control_RunDLL ncpa.cpl"), "Network adapters (ncpa.cpl)", "Classic adapter list for bindings and advanced NIC properties").i('\u{E839}').g("Advanced"),
             ],
         },
         Page {
@@ -2113,34 +2222,43 @@ fn language_opts() -> &'static [(&'static str, &'static str)] {
     })
 }
 
-/// Build the dedicated Windows 11-style Wi-Fi subpage items, including clean inline Manage Known Networks rows.
+/// Build the dedicated Windows 11-style Wi-Fi subpage items (`Network & internet > Wi-Fi`).
+/// Saved network management lives in its own nested subpage `net_wifi_known` (Part H1).
 pub fn wifi_page_items() -> Vec<Item> {
-    let mut v = vec![
+    let n_known = super::net_info::snapshot().wifi_known.len();
+    let known_sub = if n_known == 0 {
+        "No saved Wi-Fi networks yet"
+    } else {
+        "View saved Wi-Fi profiles and forget networks you no longer use"
+    };
+    vec![
         live(LiveSwitch::Wifi, "Wi-Fi", "Turn wireless internet radio on or off").i('\u{E701}').g("Wi-Fi"),
         act(Act::NetInfo(0), "Wi-Fi status & security", "Reading Wi-Fi adapter status\u{2026}").i('\u{E701}').g("Wi-Fi"),
-        item("", "", "Show available networks", "Connect, disconnect, or forget nearby Wi-Fi networks", Kind::WifiList).i('\u{E774}').g("Available networks"),
-    ];
+        item("", "", "Show available networks", "Connect, disconnect, or inspect nearby Wi-Fi networks", Kind::WifiList).i('\u{E774}').g("Available networks"),
+        act(Act::OpenPage("net_wifi_known"), "Manage known networks", known_sub).i('\u{E839}').g("Known networks"),
+        act(Act::NetInfo(5), "Run Wi-Fi diagnostics", "Check adapter, IPv4/DHCP, gateway, DNS, and internet reachability").i('\u{E9D9}').g("Diagnostics"),
+    ]
+}
+
+/// Build the nested `Network & internet > Wi-Fi > Manage known networks` page items (Part H1).
+pub fn wifi_known_items() -> Vec<Item> {
+    let mut v = Vec::new();
     let known = super::net_info::snapshot().wifi_known;
     if known.is_empty() {
         v.push(
-            act(Act::NetInfo(0), "No saved Wi-Fi networks yet", "Networks you connect to appear here so you can forget them in one click")
+            act(Act::NetInfo(0), "No saved Wi-Fi networks found", "Networks you connect to are stored here; click to refresh")
                 .i('\u{E701}')
-                .g("Manage known networks"),
+                .g("Known networks"),
         );
     } else {
         for (i, ssid) in known.iter().enumerate() {
             v.push(
-                act(Act::NetForgetProfile(i), keep(ssid), "Saved Wi-Fi network · Click to forget this network")
+                act(Act::NetForgetProfile(i), keep(ssid), "Saved Wi-Fi profile · Click to forget this network")
                     .i('\u{E74D}')
-                    .g("Manage known networks"),
+                    .g("Known networks"),
             );
         }
     }
-    v.push(
-        act(Act::LaunchTarget("ms-settings:network-wifi"), "Hardware properties & random hardware addresses", "Metered connection, random MAC addresses, and advanced Wi-Fi options")
-            .i('\u{E713}')
-            .g("Advanced"),
-    );
     v
 }
 

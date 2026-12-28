@@ -25,6 +25,7 @@ pub mod storage;
 pub mod sys_actions;
 pub mod themes;
 pub mod win_bg;
+pub mod win_parity;
 pub mod windows;
 pub mod winlist;
 

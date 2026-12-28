@@ -432,12 +432,13 @@ fn tour_paint(h: HWND) {
             };
             c.clear(scrim);
 
-            // Highlighted spotlight zone (shows users WHERE on the app this slide refers to).
+            // Highlighted spotlight zone (Part H2: keep completely clear of Settings header/breadcrumb 0..76 DIP).
+            let safe_top = 78.0f32.min((ht - 120.0).max(16.0));
             let sp = CR {
-                left: (w * slide.spot.0).clamp(12.0, w - 80.0),
-                top: (ht * slide.spot.1).clamp(12.0, ht - 80.0),
-                right: (w * slide.spot.2).clamp(92.0, w - 12.0),
-                bottom: (ht * slide.spot.3).clamp(92.0, ht - 12.0),
+                left: (w * slide.spot.0).clamp(14.0, (w - 96.0).max(14.0)),
+                top: (ht * slide.spot.1).clamp(safe_top, (ht - 96.0).max(safe_top)),
+                right: (w * slide.spot.2).clamp(110.0, (w - 14.0).max(110.0)),
+                bottom: (ht * slide.spot.3).clamp(safe_top + 72.0, (ht - 16.0).max(safe_top + 72.0)),
             };
             let spot_fill = if dark {
                 Color { r: 0.14, g: 0.16, b: 0.22, a: 0.85 }
@@ -448,9 +449,9 @@ fn tour_paint(h: HWND) {
             c.stroke(CR { left: sp.left - 3.0, top: sp.top - 3.0, right: sp.right + 3.0, bottom: sp.bottom + 3.0 }, 17.0, Color { a: 0.28, ..acc }, 4.0);
             c.stroke(sp, 14.0, acc, 2.2);
 
-            // Smart non-overlapping card placement: prefer the side with the most free space outside spotlight.
+            // Smart non-overlapping card placement: prefer free space outside spotlight AND strictly below header/breadcrumb.
             let cw = 400.0f32.min((w - 36.0).max(280.0));
-            let ch = (232.0f32 + if slide.keys.is_empty() { 0.0f32 } else { 54.0f32 }).min(ht - 32.0);
+            let ch = (232.0f32 + if slide.keys.is_empty() { 0.0f32 } else { 54.0f32 }).min((ht - safe_top - 16.0).max(196.0));
             let cx = if w - sp.right >= cw + 20.0 {
                 sp.right + 16.0
             } else if sp.left >= cw + 20.0 {
@@ -459,11 +460,11 @@ fn tour_paint(h: HWND) {
                 ((w - cw) * 0.5).max(16.0)
             };
             let cy = if ht - sp.bottom >= ch + 20.0 {
-                sp.bottom + 14.0
-            } else if sp.top >= ch + 20.0 {
-                sp.top - ch - 14.0
+                (sp.bottom + 14.0).max(safe_top)
+            } else if sp.top - safe_top >= ch + 18.0 {
+                (sp.top - ch - 14.0).max(safe_top)
             } else {
-                ((ht - ch) * 0.5).max(16.0)
+                ((ht - ch) * 0.5).clamp(safe_top, (ht - ch - 14.0).max(safe_top))
             };
             let card = CR { left: cx, top: cy, right: cx + cw, bottom: cy + ch };
 
@@ -648,7 +649,7 @@ unsafe extern "system" fn tour_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             match hit_at(x, y) {
                 1 => step(-1),
                 2 => step(1),
-                3 | -1 => {
+                3 => {
                     let _ = DestroyWindow(h);
                 }
                 4 => {
