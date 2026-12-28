@@ -235,7 +235,19 @@ fn qs_visible_tiles() -> Vec<usize> {
 }
 
 fn qs_content_h() -> i32 {
-    let n = if QS_EDIT_TILES.get() { QS_NTILE as i32 } else { qs_visible_tiles().len() as i32 };
+    let items: Vec<usize> = if QS_EDIT_TILES.get() {
+        (0..QS_NTILE).collect()
+    } else {
+        qs_visible_tiles()
+    };
+    let has_hero = !QS_EDIT_TILES.get() && items.contains(&0) && items.contains(&1);
+    if has_hero {
+        let rest = items.iter().filter(|&&i| i != 0 && i != 1).count() as i32;
+        let rest_rows = ((rest + QS_TCOLS - 1) / QS_TCOLS).max(1);
+        let rows = 1 + rest_rows;
+        return rows * sd(QS_TILEH) + (rows - 1) * sd(QS_TGAP);
+    }
+    let n = items.len() as i32;
     let rows = ((n + QS_TCOLS - 1) / QS_TCOLS).max(1);
     rows * sd(QS_TILEH) + (rows - 1) * sd(QS_TGAP)
 }
@@ -1477,18 +1489,79 @@ fn qs_tile(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) {
     }
 }
 
-/// The grid of tiles, moved by the scroll position and clipped to the viewport.
+/// Wide single-piece hero pill for Wi-Fi or Bluetooth (Part F1: NO `|` divider and NO `>` chevron).
+/// Single click toggles ON/OFF; ~350ms hold or right-click opens its in-place sub-page.
+fn qs_hero_pill(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) {
+    let d = &G_QS_TILES[i];
+    let c = *PALETTE.borrow();
+    let id = PAN_ID_QS_TILE + i as i32;
+    let on = qs_on(d);
+    let rad = sf(14.0);
+    let ct = if y0 < vt { vt } else { y0 };
+    let cb = if y1 > vb { vb } else { y1 };
+    if cb > ct {
+        pan_hit(x0, ct, x1, cb, id);
+    }
+    fill_rr(x0, y0, x1, y1, rad, if on { c.accent } else { c.chip }, 1.0);
+    if PAN_DOWN.get() == id {
+        fill_rr(x0, y0, x1, y1, rad, c.press, 1.0);
+    } else if PAN_HOV.get() == id {
+        fill_rr(x0, y0, x1, y1, rad, c.hover, 1.0);
+    }
+    let ink = if on { QS_ON_INK } else { c.text };
+    let sub_ink = if on { rgba(255, 255, 255, 0.80) } else { c.sub };
+    let gc = if on { QS_ON_INK } else { c.glyph };
+    let cy = (y0 + y1) * 0.5;
+    glyph(d.glyph, TF_GLYPH_MD.borrow().as_ref(), x0 + sf(22.0), cy, sf(10.5), gc, 1.0);
+    let sub = if d.st == QST_WIFI {
+        if on {
+            let ssid = SSID.borrow().clone();
+            if ssid.is_empty() { "Available".to_string() } else { ssid }
+        } else {
+            "Off".to_string()
+        }
+    } else if d.st == QST_BT {
+        if on {
+            let lbl = super::qs_sub::bt_tile_label(true);
+            if lbl.eq_ignore_ascii_case("Bluetooth") { "On".to_string() } else { lbl }
+        } else {
+            "Off".to_string()
+        }
+    } else {
+        String::new()
+    };
+    text(d.label, TF_SS.borrow().as_ref(), x0 + sf(42.0), y0 + sf(9.0), x1 - sf(10.0), cy + sf(1.0), ink, 1.0);
+    text(&sub, TF_XS.borrow().as_ref(), x0 + sf(42.0), cy + sf(1.0), x1 - sf(10.0), y1 - sf(8.0), sub_ink, 1.0);
+}
+
+/// The grid of tiles: 2 wide hero pills (Wi-Fi & Bluetooth, no divider/arrow) on top + 4-column scrollable grid below.
 fn qs_tiles(cw: i32, vp_t: i32, vp_b: i32) {
     let pad = sd(QS_PAD);
     let gap = sd(QS_TGAP);
     let th = sd(QS_TILEH);
-    let tw = (cw - 2 * pad - (QS_TCOLS - 1) * gap) / QS_TCOLS; // the same width for every tile
+    let tw = (cw - 2 * pad - (QS_TCOLS - 1) * gap) / QS_TCOLS;
     let scroll = QS_SCROLL_CUR.get();
     let items: Vec<usize> = if QS_EDIT_TILES.get() {
         (0..QS_NTILE).collect()
     } else {
         qs_visible_tiles()
     };
+    let has_hero = !QS_EDIT_TILES.get() && items.contains(&0) && items.contains(&1);
+    if has_hero {
+        let hero_w = (cw - 2 * pad - gap) as f32 * 0.5;
+        let hy0 = vp_t as f32 - scroll;
+        qs_hero_pill(0, pad as f32, hy0, pad as f32 + hero_w, hy0 + th as f32, vp_t as f32, vp_b as f32);
+        qs_hero_pill(1, pad as f32 + hero_w + gap as f32, hy0, (cw - pad) as f32, hy0 + th as f32, vp_t as f32, vp_b as f32);
+        let rest_y0 = vp_t + th + gap;
+        for (slot, i) in items.into_iter().filter(|&idx| idx != 0 && idx != 1).enumerate() {
+            let r = slot as i32 / QS_TCOLS;
+            let c = slot as i32 % QS_TCOLS;
+            let x0 = (pad + c * (tw + gap)) as f32;
+            let y0 = (rest_y0 + r * (th + gap)) as f32 - scroll;
+            qs_tile(i, x0, y0, x0 + tw as f32, y0 + th as f32, vp_t as f32, vp_b as f32);
+        }
+        return;
+    }
     for (slot, i) in items.into_iter().enumerate() {
         let r = slot as i32 / QS_TCOLS;
         let c = slot as i32 % QS_TCOLS;
@@ -1542,12 +1615,6 @@ fn qs_header(cw: i32, t: i32, b: i32) {
         pan_hover(dx0, t as f32 + sf(3.0), dx1, b as f32 - sf(3.0), sf(10.0), PAN_ID_QS_EDIT);
         text("Done", TF_SSC.borrow().as_ref(), dx0, t as f32, dx1, b as f32, QS_ON_INK, 1.0);
         return;
-    }
-    if crate::to_windows::possible() {
-        let (x0, x1) = (r - sf(224.0), r - sf(74.0));
-        fill_rr(x0, t as f32 + sf(2.0), x1, b as f32 - sf(2.0), sf(10.0), c.chip, 1.0);
-        pan_hover(x0, t as f32 + sf(2.0), x1, b as f32 - sf(2.0), sf(10.0), PAN_ID_QS_WINDOWS);
-        text("Switch to Windows", TF_SSC.borrow().as_ref(), x0 + sf(4.0), t as f32, x1 - sf(4.0), b as f32, c.text, 1.0);
     }
     text(
         "Quick Settings",

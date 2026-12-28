@@ -195,6 +195,11 @@ static OV_DK_TH: SyncCell<RefCell<[isize; VD_MAX as usize]>> = SyncCell::new(Ref
 static OV_BG_TH: SyncCell<Cell<isize>> = SyncCell::new(Cell::new(0));
 static OV_DK_HOT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 static OV_DK_HOT_X: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+// Task View window drag-and-drop onto Virtual Desktops (Part E4)
+static TV_DRAG_ITEM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+static TV_DRAG_ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static TV_DRAG_PT0: SyncCell<Cell<POINT>> = SyncCell::new(Cell::new(POINT { x: 0, y: 0 }));
+static TV_DRAG_CUR: SyncCell<Cell<POINT>> = SyncCell::new(Cell::new(POINT { x: 0, y: 0 }));
 /// The state of Alt+Tab.
 static AT_STATE: SyncCell<Cell<W12AltTab>> = SyncCell::new(Cell::new(W12AltTab { state: 0, alt_vk: 0 }));
 
@@ -2884,6 +2889,16 @@ fn tv_menu(i: i32, pt: POINT) {
 fn ov_mouse(m: u32, x: i32, y: i32) {
     let (hi, ix) = ov_hit_item(x, y);
     let (hd, dx) = ov_hit_desk(x, y);
+    if m == WM_LBUTTONDOWN {
+        if OV_MODE.get() == OV_TV && hi >= 0 && !ix {
+            TV_DRAG_ITEM.set(hi);
+            TV_DRAG_ON.set(false);
+            TV_DRAG_PT0.set(POINT { x, y });
+            TV_DRAG_CUR.set(POINT { x, y });
+            unsafe { SetCapture(OV_UI.get()) };
+        }
+        return;
+    }
     if m == WM_MOUSEMOVE {
         if !OV_TRACK.get() {
             let mut t = TRACKMOUSEEVENT {
@@ -2893,6 +2908,18 @@ fn ov_mouse(m: u32, x: i32, y: i32) {
                 dwHoverTime: 0,
             };
             OV_TRACK.set(unsafe { TrackMouseEvent(&mut t) }.is_ok());
+        }
+        if OV_MODE.get() == OV_TV && TV_DRAG_ITEM.get() >= 0 {
+            let p0 = TV_DRAG_PT0.get();
+            TV_DRAG_CUR.set(POINT { x, y });
+            if !TV_DRAG_ON.get() && ((x - p0.x).abs() >= s(6.0) || (y - p0.y).abs() >= s(6.0)) {
+                TV_DRAG_ON.set(true);
+            }
+            if TV_DRAG_ON.get() {
+                OV_DK_HOT.set(hd);
+                ov_render();
+                return;
+            }
         }
         if hi != OV_HOT.get()
             || ix != OV_HOT_X.get()
@@ -2916,6 +2943,26 @@ fn ov_mouse(m: u32, x: i32, y: i32) {
         return;
     }
     if m == WM_LBUTTONUP {
+        if OV_MODE.get() == OV_TV && TV_DRAG_ITEM.get() >= 0 {
+            let drag_idx = TV_DRAG_ITEM.get();
+            let was_drag = TV_DRAG_ON.get();
+            TV_DRAG_ITEM.set(-1);
+            TV_DRAG_ON.set(false);
+            let _ = unsafe { ReleaseCapture() };
+            if was_drag {
+                let target_h = ov_item_h(drag_idx);
+                if hd >= 0 && !target_h.0.is_null() && hd != VD_CUR.get() {
+                    // Move window to target desktop (or auto-create when dropped on + New desktop)
+                    // while preserving its exact rect, monitor, DPI, and maximized/normal state.
+                    vd_move(target_h, hd);
+                    let _ = unsafe { KillTimer(Some(TK_MSG.get()), TKT_FOCUS as usize) };
+                    tv_relayout();
+                } else {
+                    ov_render();
+                }
+                return;
+            }
+        }
         if OV_MODE.get() == OV_SWITCH {
             if hi >= 0 && ix {
                 sw_close_member(hi, OV_HOT_M.get());
@@ -3446,11 +3493,19 @@ unsafe extern "system" fn tk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             let _ = unsafe { ValidateRect(Some(h), None) };
             return LRESULT(0);
         }
-        WM_MOUSEMOVE | WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP => {
+        WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP => {
             if h == OV_UI.get() {
                 let x = (lp.0 & 0xFFFF) as i16 as i32; // GET_X_LPARAM
                 let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32; // GET_Y_LPARAM
                 ov_mouse(m, x, y);
+            }
+            return LRESULT(0);
+        }
+        WM_CAPTURECHANGED => {
+            if TV_DRAG_ITEM.get() >= 0 {
+                TV_DRAG_ITEM.set(-1);
+                TV_DRAG_ON.set(false);
+                ov_render();
             }
             return LRESULT(0);
         }

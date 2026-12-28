@@ -845,9 +845,25 @@ pub fn all_apps_tick() {
     let _ = w12_invalidate(PAN.get(), None, false);
 }
 
-/// Scrolls All apps: animated, 2.5 rows per wheel notch; a touchpad (small deltas) stays proportional.
+/// Scrolls Start Menu seamlessly: wheel down on Home enters All apps; wheel up at top of All apps returns Home (Part D).
 pub fn start_wheel(delta: i32) {
-    if !ST_ALL_APPS_MODE.get() || ST_Q_LEN.get() != 0 {
+    if ST_Q_LEN.get() != 0 {
+        return;
+    }
+    if !ST_ALL_APPS_MODE.get() {
+        if delta < 0 {
+            ST_ALL_APPS_MODE.set(true);
+            ST_ALL_SELECTED.set(-1);
+            all_scroll_reset();
+            st_all_apps_ensure();
+            ST_ALL_ENTER.set(Some(std::time::Instant::now()));
+            all_anim_set(true);
+        }
+        return;
+    }
+    if delta > 0 && ST_ALL_SCROLL.get() <= 0 && ST_ALL_SCROLL_F.get() <= 1.0 {
+        ST_ALL_APPS_MODE.set(false);
+        all_scroll_reset();
         return;
     }
     st_all_apps_ensure();

@@ -185,7 +185,14 @@ pub fn draw_battery(cx: f32, cy: f32, bw: f32, ink: D2D1_COLOR_F, bg: D2D1_COLOR
     let inset = sw + if bw >= sf(24.0) { sf(2.0) } else { sf(1.5) };
     let x0 = l + inset;
     let x1 = x0 + (r - inset - x0) * lv as f32 / 100.0;
-    let fill = if !charging && lv <= 15 { rgba(232, 72, 85, 1.0) } else { ink };
+    // Semantic battery fill thresholds (Part F2): Red 0-20%, Amber 21-59%, Green 60-100% or charging.
+    let fill = if charging || lv >= 60 {
+        rgba(34, 197, 94, 1.0)
+    } else if lv <= 20 {
+        rgba(239, 68, 68, 1.0)
+    } else {
+        rgba(245, 158, 11, 1.0)
+    };
     if x1 - x0 > 0.75 {
         let fr = if rad > inset { rad - inset } else { 1.0 };
         fill_rr(x0, t + inset, x1, b - inset, fr, fill, 1.0);

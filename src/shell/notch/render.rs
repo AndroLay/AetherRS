@@ -2961,15 +2961,7 @@ fn nt_act(id: i32) {
         return;
     } else if id == NI_CAL_SYNC {
         super::cal_sync::sync_async();
-    // Deferred until Google/Microsoft OAuth app verification:
-    // } else if id == NI_CAL_GOOGLE {
-    //     super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Google);
-    // } else if id == NI_CAL_MS {
-    //     super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Microsoft);
-    } else if id == NI_CAL_ICLOUD {
-        super::cal_sync::sign_in_async(super::cal_sync::CalProvider::ICloud);
-    } else if id == NI_CAL_OTHER {
-        super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Other);
+    // Deferred until Google/Microsoft OAuth app verification; iCloud/Other removed per Part F3.
     } else if id == NI_CAL_SIGNOUT {
         super::cal_sync::sign_out_all();
     } else if id == NI_CAL_FEEDS {

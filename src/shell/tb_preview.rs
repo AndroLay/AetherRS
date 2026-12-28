@@ -12,7 +12,8 @@ use windows::Win32::Graphics::Dwm::{
 
 const PREV_CLS: PCWSTR = w!("AetherRSTaskPreview");
 const T_PREV_LEAVE: usize = 0x7B01;
-const MAX_CARDS: usize = 6;
+const MAX_VISIBLE: usize = 4;
+const MAX_TRACKED: usize = 20;
 const LEAVE_GRACE_MS: u32 = 340;
 
 #[derive(Clone)]
@@ -30,18 +31,23 @@ struct PrevState {
     anchor_x: i32,
     anchor_y: i32,
     below: bool,
+    all_wins: Vec<HWND>,
+    scroll_off: usize,
+    nav_l: RECT,
+    nav_r: RECT,
     cards: Vec<PrevCard>,
     hov_card: i32,
     hov_close: i32,
+    hov_nav: i32, // -1 none, 1 prev, 2 next
     tracking: bool,
 }
 
 static PREV_REG: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static PREV: SyncCell<RefCell<Option<PrevState>>> = SyncCell::new(RefCell::new(None));
 
-/// Pure layout helper computing card and close-button rects for `count` preview cards (`71-19`).
+/// Pure layout helper computing card and close-button rects for `count` preview cards (`71-19` / Part E3).
 pub fn preview_layout(count: usize, card_w: i32, card_h: i32, pad: i32, gap: i32, close_sz: i32) -> (i32, i32, Vec<(RECT, RECT)>) {
-    let n = count.clamp(1, MAX_CARDS) as i32;
+    let n = count.clamp(1, MAX_VISIBLE) as i32;
     let total_w = pad * 2 + n * card_w + (n - 1) * gap;
     let total_h = pad * 2 + card_h;
     let mut rects = Vec::with_capacity(n as usize);
@@ -126,17 +132,40 @@ fn win_title(h: HWND) -> String {
 }
 
 /// Show a live DWM thumbnail preview strip for taskbar app `app_idx` anchored at `(ax, ay)`.
-/// Returns `true` if a live preview strip was shown (caller skips plain text tooltip).
+/// Caps visible DWM thumbnails at 4 (`MAX_VISIBLE`) and enables smooth horizontal scrolling when 5..20 windows are open (Part E3).
 pub fn show_for_app(app_idx: i32, ax: i32, ay: i32, below: bool) -> bool {
-    let wins: Vec<HWND> = {
+    show_for_app_offset(app_idx, ax, ay, below, 0)
+}
+
+fn show_for_app_offset(app_idx: i32, ax: i32, ay: i32, below: bool, req_off: usize) -> bool {
+    let all_wins: Vec<HWND> = {
         let apps = APPS.borrow();
         let Some(a) = apps.get(app_idx as usize) else { return false };
-        a.wins.iter().copied().filter(|&w| unsafe { IsWindow(Some(w)) }.as_bool()).take(MAX_CARDS).collect()
+        let mut list: Vec<HWND> = a
+            .wins
+            .iter()
+            .copied()
+            .filter(|&w| unsafe { IsWindow(Some(w)) }.as_bool())
+            .take(MAX_TRACKED)
+            .collect();
+        // MRU ordering: place active foreground window first when present.
+        let fg = unsafe { GetForegroundWindow() };
+        if let Some(pos) = list.iter().position(|&w| w == fg) {
+            if pos > 0 {
+                let w = list.remove(pos);
+                list.insert(0, w);
+            }
+        }
+        list
     };
-    if wins.is_empty() {
+    if all_wins.is_empty() {
         return false;
     }
-    if PREV.borrow().as_ref().is_some_and(|st| st.app_idx == app_idx && !st.hwnd.0.is_null()) {
+    let max_off = all_wins.len().saturating_sub(MAX_VISIBLE);
+    let scroll_off = req_off.min(max_off);
+    if PREV.borrow().as_ref().is_some_and(|st| {
+        st.app_idx == app_idx && st.scroll_off == scroll_off && st.all_wins.len() == all_wins.len() && !st.hwnd.0.is_null()
+    }) {
         return true;
     }
     hide();
@@ -152,16 +181,20 @@ pub fn show_for_app(app_idx: i32, ax: i32, ay: i32, below: bool) -> bool {
     }
 
     let mon = super::monitors::target_monitor().monitor;
-    let mon_w = (mon.right - mon.left).max(s(220.0));
+    let mon_w = (mon.right - mon.left).max(s(240.0));
     let pad = s(10.0);
     let gap = s(8.0);
     let close_sz = s(20.0);
     let head_h = s(26.0);
-    let n_cards = wins.len().clamp(1, MAX_CARDS) as i32;
-    let max_card_w = ((mon_w - s(16.0) - pad * 2 - (n_cards - 1) * gap) / n_cards).clamp(s(110.0), s(204.0));
-    let card_w = s(204.0).min(max_card_w);
-    let card_h = s(142.0);
-    let (tw, th, rects) = preview_layout(wins.len(), card_w, card_h, pad, gap, close_sz);
+    let has_scroll = all_wins.len() > MAX_VISIBLE;
+    let nav_h = if has_scroll { s(26.0) } else { 0 };
+    let vis_wins: Vec<HWND> = all_wins.iter().copied().skip(scroll_off).take(MAX_VISIBLE).collect();
+    let n_cards = vis_wins.len().clamp(1, MAX_VISIBLE) as i32;
+    let max_card_w = ((mon_w - s(20.0) - pad * 2 - (n_cards - 1) * gap) / n_cards).clamp(s(120.0), s(212.0));
+    let card_w = s(212.0).min(max_card_w);
+    let card_h = s(144.0);
+    let (tw, base_th, rects) = preview_layout(vis_wins.len(), card_w, card_h, pad, gap, close_sz);
+    let th = base_th + nav_h;
 
     let min_x = mon.left + s(6.0);
     let max_x = (mon.right - tw - s(6.0)).max(min_x);
@@ -203,8 +236,8 @@ pub fn show_for_app(app_idx: i32, ax: i32, ay: i32, below: bool) -> bool {
         );
     }
 
-    let mut cards = Vec::with_capacity(wins.len());
-    for (&w, (card_r, close_r)) in wins.iter().zip(rects.into_iter()) {
+    let mut cards = Vec::with_capacity(vis_wins.len());
+    for (&w, (card_r, close_r)) in vis_wins.iter().zip(rects.into_iter()) {
         let thumb = unsafe { DwmRegisterThumbnail(hwnd, w) }.unwrap_or(0);
         if thumb != 0 {
             let dest_area = RECT {
@@ -233,15 +266,32 @@ pub fn show_for_app(app_idx: i32, ax: i32, ay: i32, below: bool) -> bool {
         });
     }
 
+    let (nav_l, nav_r) = if has_scroll {
+        let ny0 = base_th - s(2.0);
+        let ny1 = th - s(6.0);
+        let bw = s(44.0);
+        (
+            RECT { left: pad, top: ny0, right: pad + bw, bottom: ny1 },
+            RECT { left: tw - pad - bw, top: ny0, right: tw - pad, bottom: ny1 },
+        )
+    } else {
+        (RECT::default(), RECT::default())
+    };
+
     *PREV.borrow_mut() = Some(PrevState {
         hwnd,
         app_idx,
         anchor_x: ax,
         anchor_y: ay,
         below,
+        all_wins,
+        scroll_off,
+        nav_l,
+        nav_r,
         cards,
         hov_card: -1,
         hov_close: -1,
+        hov_nav: -1,
         tracking: false,
     });
 
@@ -299,20 +349,28 @@ unsafe extern "system" fn prev_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 let mut hc = -1;
                 let mut hx = -1;
-                for (i, c) in st.cards.iter().enumerate() {
-                    if pt_in(&c.close_r, x, y) {
-                        hc = i as i32;
-                        hx = i as i32;
-                        break;
-                    }
-                    if pt_in(&c.card_r, x, y) {
-                        hc = i as i32;
-                        break;
+                let mut hn = -1;
+                if st.all_wins.len() > MAX_VISIBLE {
+                    if pt_in(&st.nav_l, x, y) { hn = 1; }
+                    else if pt_in(&st.nav_r, x, y) { hn = 2; }
+                }
+                if hn < 0 {
+                    for (i, c) in st.cards.iter().enumerate() {
+                        if pt_in(&c.close_r, x, y) {
+                            hc = i as i32;
+                            hx = i as i32;
+                            break;
+                        }
+                        if pt_in(&c.card_r, x, y) {
+                            hc = i as i32;
+                            break;
+                        }
                     }
                 }
-                if hc != st.hov_card || hx != st.hov_close {
+                if hc != st.hov_card || hx != st.hov_close || hn != st.hov_nav {
                     st.hov_card = hc;
                     st.hov_close = hx;
+                    st.hov_nav = hn;
                     dirty = true;
                 }
             }
@@ -321,11 +379,31 @@ unsafe extern "system" fn prev_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             LRESULT(0)
         }
+        WM_MOUSEWHEEL => {
+            let delta = ((wp.0 >> 16) as u16 as i16) as i32;
+            let shift = PREV.borrow().as_ref().and_then(|st| {
+                if st.all_wins.len() <= MAX_VISIBLE {
+                    return None;
+                }
+                let max_off = st.all_wins.len() - MAX_VISIBLE;
+                let next = if delta < 0 { (st.scroll_off + 1).min(max_off) } else { st.scroll_off.saturating_sub(1) };
+                if next != st.scroll_off {
+                    Some((st.app_idx, st.anchor_x, st.anchor_y, st.below, next))
+                } else {
+                    None
+                }
+            });
+            if let Some((app_idx, ax, ay, below, next)) = shift {
+                let _ = show_for_app_offset(app_idx, ax, ay, below, next);
+            }
+            LRESULT(0)
+        }
         windows::Win32::UI::Controls::WM_MOUSELEAVE => {
             if let Some(st) = PREV.borrow_mut().as_mut() {
                 st.tracking = false;
                 st.hov_card = -1;
                 st.hov_close = -1;
+                st.hov_nav = -1;
             }
             let _ = InvalidateRect(Some(h), None, false);
             schedule_hide();
@@ -334,6 +412,23 @@ unsafe extern "system" fn prev_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_LBUTTONUP => {
             let x = (lp.0 & 0xFFFF) as i16 as i32;
             let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
+            let nav_shift = PREV.borrow().as_ref().and_then(|st| {
+                if st.all_wins.len() <= MAX_VISIBLE {
+                    return None;
+                }
+                let max_off = st.all_wins.len() - MAX_VISIBLE;
+                if pt_in(&st.nav_l, x, y) {
+                    Some((st.app_idx, st.anchor_x, st.anchor_y, st.below, st.scroll_off.saturating_sub(1)))
+                } else if pt_in(&st.nav_r, x, y) {
+                    Some((st.app_idx, st.anchor_x, st.anchor_y, st.below, (st.scroll_off + 1).min(max_off)))
+                } else {
+                    None
+                }
+            });
+            if let Some((app_idx, ax, ay, below, next)) = nav_shift {
+                let _ = show_for_app_offset(app_idx, ax, ay, below, next);
+                return LRESULT(0);
+            }
             let action = PREV.borrow().as_ref().and_then(|st| {
                 for (i, c) in st.cards.iter().enumerate() {
                     if pt_in(&c.close_r, x, y) {
@@ -467,6 +562,16 @@ fn prev_paint(h: HWND) {
                 if x_hot { rgba(255, 255, 255, 1.0) } else { p.sub },
                 1.0,
             );
+        }
+        if st.all_wins.len() > MAX_VISIBLE {
+            let can_l = st.scroll_off > 0;
+            let can_r = st.scroll_off + MAX_VISIBLE < st.all_wins.len();
+            fill_rr(st.nav_l.left as f32, st.nav_l.top as f32, st.nav_l.right as f32, st.nav_l.bottom as f32, sf(6.0), if st.hov_nav == 1 && can_l { p.hover } else { p.chip }, 0.9);
+            fill_rr(st.nav_r.left as f32, st.nav_r.top as f32, st.nav_r.right as f32, st.nav_r.bottom as f32, sf(6.0), if st.hov_nav == 2 && can_r { p.hover } else { p.chip }, 0.9);
+            text("\u{2039}", TF_SC.borrow().as_ref(), st.nav_l.left as f32, st.nav_l.top as f32, st.nav_l.right as f32, st.nav_l.bottom as f32, if can_l { p.text } else { p.sub2 }, 1.0);
+            text("\u{203A}", TF_SC.borrow().as_ref(), st.nav_r.left as f32, st.nav_r.top as f32, st.nav_r.right as f32, st.nav_r.bottom as f32, if can_r { p.text } else { p.sub2 }, 1.0);
+            let range_lbl = format!("{}–{} of {} windows", st.scroll_off + 1, (st.scroll_off + st.cards.len()).min(st.all_wins.len()), st.all_wins.len());
+            text(&range_lbl, TF_XSC.borrow().as_ref(), st.nav_l.right as f32 + sf(6.0), st.nav_l.top as f32, st.nav_r.left as f32 - sf(6.0), st.nav_l.bottom as f32, p.sub, 1.0);
         }
     }
 

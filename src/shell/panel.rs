@@ -513,6 +513,71 @@ pub fn pan_keys(k1: u16, k2: u16, k3: u16) {
     send_keys(k1, k2, k3);
 }
 
+// Start Menu drag-edge resize state (Part D: resizable width & height persisted in [shell] startW/startH).
+// Edge bitmask: 1=left, 2=right, 4=top, 8=bottom.
+static PAN_RESIZE_MASK: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
+static PAN_RESIZE_PT0: SyncCell<Cell<POINT>> = SyncCell::new(Cell::new(POINT { x: 0, y: 0 }));
+static PAN_RESIZE_SZ0: SyncCell<Cell<(i32, i32)>> = SyncCell::new(Cell::new((0, 0)));
+
+fn start_edge_mask(h: HWND, x: i32, y: i32) -> u8 {
+    if PANEL_OPEN.get() != PN_START {
+        return 0;
+    }
+    let mut rc = RECT::default();
+    if unsafe { GetClientRect(h, &mut rc) }.is_err() {
+        return 0;
+    }
+    let m = pan_m();
+    let l = m;
+    let t = m;
+    let r = rc.right - m;
+    let b = rc.bottom - m;
+    let grip = s(9.0).max(7);
+    let mut mask = 0u8;
+    if y >= t - 4 && y <= b + 4 {
+        if (x - l).abs() <= grip { mask |= 1; }
+        if (x - r).abs() <= grip { mask |= 2; }
+    }
+    if x >= l - 4 && x <= r + 4 {
+        if (y - t).abs() <= grip { mask |= 4; }
+        if (y - b).abs() <= grip { mask |= 8; }
+    }
+    mask
+}
+
+fn start_resize_apply(h: HWND) {
+    let mask = PAN_RESIZE_MASK.get();
+    if mask == 0 || PANEL_OPEN.get() != PN_START {
+        return;
+    }
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) }.is_err() {
+        return;
+    }
+    let p0 = PAN_RESIZE_PT0.get();
+    let (w0, h0) = PAN_RESIZE_SZ0.get();
+    let dx = pt.x - p0.x;
+    let dy = pt.y - p0.y;
+    let work = super::monitors::target_monitor().work;
+    let max_w = ((work.right - work.left) - s(32.0)).clamp(s(560.0), s(1120.0));
+    let max_h = ((work.bottom - work.top) - s(32.0)).clamp(s(480.0), s(900.0));
+    let mut nw = w0;
+    let mut nh = h0;
+    // Start Menu is centered horizontally, so dragging left/right expands symmetrically by 2*dx.
+    if mask & 2 != 0 { nw = w0 + dx * 2; }
+    if mask & 1 != 0 { nw = w0 - dx * 2; }
+    if mask & 4 != 0 { nh = h0 - dy; }
+    if mask & 8 != 0 { nh = h0 + dy; }
+    nw = nw.clamp(s(560.0), max_w);
+    nh = nh.clamp(s(480.0), max_h);
+    let (wx, wy, ww, wh) = panel_place(nw, nh);
+    PAN_UP.set(0);
+    unsafe {
+        let _ = SetWindowPos(h, Some(HWND_TOPMOST), wx, wy, ww, wh, SWP_NOACTIVATE);
+    }
+    panel_render(h);
+}
+
 pub fn panel_drag(x: i32) {
     if PANEL_OPEN.get() == PN_QS {
         qs_drag((x - pan_m()) as f32);
@@ -638,6 +703,10 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             }
             let x = lp_x(lp);
             let y = lp_y(lp);
+            if PAN_RESIZE_MASK.get() != 0 {
+                start_resize_apply(h);
+                return LRESULT(0);
+            }
             if PAN_DRAG.get() {
                 panel_drag(x);
             }
@@ -665,6 +734,19 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             let _ = SetFocus(Some(h));
             let x = lp_x(lp);
             let y = lp_y(lp);
+            let rmask = start_edge_mask(h, x, y);
+            if rmask != 0 {
+                let mut pt = POINT::default();
+                let mut rc = RECT::default();
+                if GetCursorPos(&mut pt).is_ok() && GetClientRect(h, &mut rc).is_ok() {
+                    let m2 = pan_m() * 2;
+                    PAN_RESIZE_MASK.set(rmask);
+                    PAN_RESIZE_PT0.set(pt);
+                    PAN_RESIZE_SZ0.set(((rc.right - rc.left - m2).max(s(560.0)), (rc.bottom - rc.top - m2).max(s(480.0))));
+                    SetCapture(h);
+                    return LRESULT(0);
+                }
+            }
             PAN_DOWN.set(pan_hit_at(x, y));
             let down = PAN_DOWN.get();
             if down == PAN_ID_VOL_TRACK
@@ -676,7 +758,8 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
                 panel_drag(x);
             }
             if PANEL_OPEN.get() == PN_QS && qs_is_tile(down) {
-                SetTimer(Some(h), 2, 500, None);
+                // ~350ms hold opens Quick Settings sub-page in-place (Part F1).
+                SetTimer(Some(h), 2, 350, None);
             }
             w12_invalidate(h, None, false);
             return LRESULT(0);
@@ -684,7 +767,21 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
         WM_LBUTTONUP => {
             let x = lp_x(lp);
             let y = lp_y(lp);
-            // released within 0.5 seconds: a normal tap
+            if PAN_RESIZE_MASK.get() != 0 {
+                PAN_RESIZE_MASK.set(0);
+                let _ = ReleaseCapture();
+                let mut rc = RECT::default();
+                if GetClientRect(h, &mut rc).is_ok() {
+                    let m2 = pan_m() * 2;
+                    let scale = sf(1.0).max(0.5);
+                    let w_dip = (((rc.right - rc.left - m2) as f32) / scale).round() as i32;
+                    let h_dip = (((rc.bottom - rc.top - m2) as f32) / scale).round() as i32;
+                    let _ = ini_write("shell", "startW", &w_dip.clamp(560, 1120).to_string());
+                    let _ = ini_write("shell", "startH", &h_dip.clamp(480, 900).to_string());
+                }
+                return LRESULT(0);
+            }
+            // released within 0.35 seconds: a normal tap
             let _ = KillTimer(Some(h), 2);
             if PAN_DRAG.get() {
                 PAN_DRAG.set(false);
@@ -741,6 +838,24 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             return LRESULT(0);
         }
         WM_SETCURSOR => {
+            if PANEL_OPEN.get() == PN_START {
+                let mut pt = POINT::default();
+                if GetCursorPos(&mut pt).is_ok() && ScreenToClient(h, &mut pt).as_bool() {
+                    let mask = if PAN_RESIZE_MASK.get() != 0 { PAN_RESIZE_MASK.get() } else { start_edge_mask(h, pt.x, pt.y) };
+                    if mask != 0 {
+                        let cid = match mask {
+                            1 | 2 => IDC_SIZEWE,
+                            4 | 8 => IDC_SIZENS,
+                            5 | 10 => IDC_SIZENWSE,
+                            _ => IDC_SIZENESW,
+                        };
+                        if let Ok(cur) = LoadCursorW(None, cid) {
+                            let _ = SetCursor(Some(cur));
+                            return LRESULT(1);
+                        }
+                    }
+                }
+            }
             if (lp.0 & 0xFFFF) == HTCLIENT as isize && PAN_HOV.get() >= 0 {
                 if let Ok(cur) = LoadCursorW(None, IDC_HAND) {
                     let _ = SetCursor(Some(cur));

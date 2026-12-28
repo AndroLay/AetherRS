@@ -1029,6 +1029,38 @@ struct SysBatState {
     a2: u32,
 }
 
+/// Real hardware charge/discharge wattage string (e.g. `"+45W"` or `"-12W"`) from `SystemBatteryState`.
+/// Returns `None` on desktops, VMs, or hardware that reports 0 / unknown rate (never fabricates values).
+fn batt_watt_badge() -> Option<String> {
+    let nt = BATT_POW.get().nt_info?;
+    let mut s = SysBatState::default();
+    let rc = unsafe {
+        nt(
+            5,
+            std::ptr::null_mut(),
+            0,
+            (&mut s as *mut SysBatState).cast(),
+            std::mem::size_of::<SysBatState>() as u32,
+        )
+    };
+    if rc != 0 || s.present == 0 {
+        return None;
+    }
+    let mw = s.rate as i32;
+    if mw == 0 || mw == i32::MIN || mw.unsigned_abs() < 500 || mw.unsigned_abs() > 350_000 {
+        return None;
+    }
+    let w = (mw.abs() as f32 / 1000.0).round() as i32;
+    if w <= 0 {
+        return None;
+    }
+    if s.charging != 0 || mw > 0 {
+        Some(format!("+{w}W"))
+    } else {
+        Some(format!("-{w}W"))
+    }
+}
+
 /// An estimate in minutes: until full (to_full), or how long the battery will last. 0 = unknown.
 fn batt_estimate(to_full: &mut bool) -> i32 {
     *to_full = false;
@@ -1238,9 +1270,15 @@ fn bt_big(l: f32, cy: f32, w: f32, h: f32, charging: bool) {
     } else {
         bat as f32 / 100.0
     };
-    let low = bat >= 0 && bat <= 15 && !CHARGING.get();
+    // Semantic battery fill (Part F2): Red 0-20%, Amber 21-59%, Green 60-100% or charging.
     if frac > 0.0 {
-        let c = if low { rgba(232, 72, 85, 1.0) } else { pal.accent };
+        let c = if charging || bat >= 60 {
+            rgba(34, 197, 94, 1.0)
+        } else if bat <= 20 {
+            rgba(239, 68, 68, 1.0)
+        } else {
+            rgba(245, 158, 11, 1.0)
+        };
         fill_rr(fl, t + inset, fl + (fr - fl) * frac, b - inset, sf(5.0), c, 1.0);
     }
     if charging {
@@ -1310,7 +1348,17 @@ pub fn batt_draw(w: f32, h: f32) {
     } else {
         "--".to_string()
     };
-    text(&pct, TF_HUGE.borrow().as_ref(), lx + sf(80.0), sf(12.0), rx - sf(40.0), sf(56.0), pal.text, 1.0);
+    text(&pct, TF_HUGE.borrow().as_ref(), lx + sf(80.0), sf(12.0), rx - sf(92.0), sf(56.0), pal.text, 1.0);
+    // Conditional hardware wattage pill (only rendered when hardware reports valid non-zero mW)
+    if let Some(wb) = batt_watt_badge() {
+        let bw_w = measure_text(&wb, TF_XS.borrow().as_ref()) + sf(14.0);
+        let br = rx - sf(36.0);
+        let bl = br - bw_w;
+        let pill_c = if chg { rgba(34, 197, 94, 0.22) } else { pal.chip };
+        let ink_c = if chg { rgba(34, 197, 94, 1.0) } else { pal.sub };
+        fill_rr(bl, sf(24.0), br, sf(44.0), sf(10.0), pill_c, 1.0);
+        wf_text_c(&wb, TF_XS.borrow().as_ref(), (bl + br) * 0.5, sf(24.0), sf(44.0), &ink_c);
+    }
     let st = if !has_bat {
         "No battery \u{00B7} AC power connected"
     } else if chg {
@@ -1431,9 +1479,8 @@ pub fn batt_draw(w: f32, h: f32) {
         text(ml[i], tf.as_ref(), x0, b0 + sf(35.0), x1, b0 + sf(55.0), pal.text, mul);
     }
 
-    // 24-hour history: one bar per hour; bright = it was charging
-    text("Battery history", TF_BS.borrow().as_ref(), lx, sf(299.0), rx - sf(120.0), sf(321.0), pal.text, 1.0);
-    bt_text_r("Last 24 hours", TF_S.borrow().as_ref(), rx, sf(299.0), sf(321.0), pal.sub);
+    // 24-hour history: green = charging, blue = on battery; hovering a bar shows its exact hour & % tooltip.
+    text("Battery history", TF_BS.borrow().as_ref(), lx, sf(299.0), rx - sf(145.0), sf(321.0), pal.text, 1.0);
     let gl = lx + sf(36.0);
     let gb = sf(395.0);
     let gh = sf(64.0);
@@ -1446,33 +1493,39 @@ pub fn batt_draw(w: f32, h: f32) {
     let now = bat_hour_key();
     let hist_loaded = BAT_HIST_LOADED.get();
     let hist = *BAT_HIST.borrow();
+    let lt = unsafe { GetLocalTime() };
+    let mut hov_tip: Option<String> = None;
+    let hov_id = PAN_HOV.get();
     for i in 0..24u32 {
         let k = now.wrapping_sub(23).wrapping_add(i);
         let hs = (k % 24) as usize;
         let x0 = gl + i as f32 * pitch + sf(1.75);
         let x1 = x0 + bar_w;
+        let bar_id = 470 + i as i32;
+        pan_hit(x0, gb - gh, x1, gb, bar_id);
+        let is_hov = hov_id == bar_id;
         if hist_loaded && hist.key[hs] == k {
             let mut top = gb - gh * (f32::from(hist.pct[hs]) / 100.0);
             if top > gb - sf(2.0) {
                 top = gb - sf(2.0);
             }
             let c = if hist.chg[hs] != 0 {
-                if light {
-                    pal.accent
-                } else {
-                    rgba(76, 168, 240, 1.0)
-                }
-            } else if light {
-                rgba(0, 99, 184, 0.55)
+                rgba(34, 197, 94, if is_hov { 1.0 } else { 0.88 })
             } else {
-                rgba(70, 120, 180, 1.0)
+                rgba(59, 130, 246, if is_hov { 1.0 } else { 0.82 })
             };
             fill_rr(x0, top, x1, gb, sf(2.0), c, 1.0);
+            if is_hov {
+                let hr = (lt.wHour as i32 - (23 - i as i32) + 48) % 24;
+                let state_s = if hist.chg[hs] != 0 { "Charging" } else { "Battery" };
+                hov_tip = Some(format!("{hr:02}:00 \u{00B7} {}% ({state_s})", hist.pct[hs]));
+            }
         } else {
             fill_rr(x0, gb - sf(2.0), x1, gb, sf(1.0), pal.track, 1.0); // an hour without an entry
         }
     }
-    let lt = unsafe { GetLocalTime() };
+    let right_hdr = hov_tip.as_deref().unwrap_or("Last 24 hours");
+    bt_text_r(right_hdr, TF_S.borrow().as_ref(), rx, sf(299.0), sf(321.0), if hov_tip.is_some() { pal.accent_ink } else { pal.sub });
     for i in (0..=24usize).step_by(6) {
         let bi = if i < 24 { i } else { 23 };
         let hr = (lt.wHour as i32 - (23 - bi as i32) + 48) % 24;

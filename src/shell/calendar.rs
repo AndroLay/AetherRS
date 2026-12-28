@@ -34,11 +34,12 @@ const PAN_ID_CAL_EDIT: i32 = 573; // 573..575: the same rows, to change them
 const PAN_ID_CAL_FEEDS: i32 = 561;
 const PAN_ID_CAL_EV: i32 = 562; // 562..564 (up to 3 agenda rows)
 const PAN_ID_CAL_CLEAR_NOTIF: i32 = 566;
-const PAN_ID_CAL_GOOGLE: i32 = 567;
-const PAN_ID_CAL_MS: i32 = 568;
-const PAN_ID_CAL_SIGNOUT: i32 = 569;
-const PAN_ID_CAL_ICLOUD: i32 = 570;
-const PAN_ID_CAL_OTHER: i32 = 571;
+const PAN_ID_CAL_DND: i32 = 567;
+const PAN_ID_CAL_FOC_DN: i32 = 568;
+const PAN_ID_CAL_FOC_UP: i32 = 569;
+const PAN_ID_CAL_FOC_GO: i32 = 570;
+const PAN_ID_CAL_FOC_STOP: i32 = 571;
+const PAN_ID_CAL_SIGNOUT: i32 = 576;
 const CAL_NOTIF_VIS_MAX: i32 = 20;
 const PAN_ID_CAL_NOTIF_ROW: i32 = 600; // 600..619: single click expands wider, double click opens
 const PAN_ID_CAL_NOTIF_SRC: i32 = 630; // 630..649: clickable app/source badge (opens source app directly)
@@ -276,7 +277,16 @@ pub fn cal_draw(w: f32, h: f32) {
     } else {
         "Notifications".to_string()
     };
-    text(&nhdr, TF_BS.borrow().as_ref(), lx, sf(14.0), rx - sf(68.0), sf(34.0), c_text, 1.0);
+    let dnd_on = super::qs_ops::dnd_is_on();
+    let dnd_r = if notifs.is_empty() { rx } else { rx - sf(68.0) };
+    let dnd_l = dnd_r - sf(50.0);
+    text(&nhdr, TF_BS.borrow().as_ref(), lx, sf(14.0), dnd_l - sf(6.0), sf(34.0), c_text, 1.0);
+    // Do Not Disturb toggle pill directly in Notifications header (Part F3)
+    let dnd_bg = if dnd_on { c_accent } else { c_chip };
+    let dnd_ink = if dnd_on { rgba(255, 255, 255, 1.0) } else { c_sub };
+    fill_rr(dnd_l, sf(14.0), dnd_r, sf(32.0), sf(9.0), dnd_bg, 1.0);
+    pan_hover(dnd_l, sf(14.0), dnd_r, sf(32.0), sf(9.0), PAN_ID_CAL_DND);
+    wf_text_c("DND", TF_XS.borrow().as_ref(), (dnd_l + dnd_r) * 0.5, sf(14.0), sf(32.0), &dnd_ink);
     if !notifs.is_empty() {
         pan_hover(rx - sf(64.0), sf(13.0), rx, sf(33.0), sf(8.0), PAN_ID_CAL_CLEAR_NOTIF);
         wf_text_c("Clear all", TF_XS.borrow().as_ref(), rx - sf(32.0), sf(13.0), sf(33.0), &c_accent);
@@ -484,7 +494,7 @@ pub fn cal_draw(w: f32, h: f32) {
     let title = date_text(&lt, "dddd, d MMMM", 64);
     text(&title, TF_B.borrow().as_ref(), lx, sf(104.0) + dy, rx, sf(126.0) + dy, c_text, 1.0);
 
-    // the month and year on screen, then the ‹ › buttons
+    // the month and year on screen, then Today pill + ‹ › buttons (Part F3)
     let ms = SYSTEMTIME {
         wYear: CAL_Y.get() as u16,
         wMonth: CAL_M.get() as u16,
@@ -492,9 +502,14 @@ pub fn cal_draw(w: f32, h: f32) {
         ..Default::default()
     };
     let my = date_text(&ms, "MMMM yyyy", 48);
-    text(&my, TF_BS.borrow().as_ref(), lx, sf(136.0) + dy, rx - sf(70.0), sf(164.0) + dy, c_text, 1.0);
     let nt = sf(136.0) + dy;
     let nb = sf(164.0) + dy;
+    let today_r = rx - sf(70.0);
+    let today_l = today_r - sf(52.0);
+    text(&my, TF_BS.borrow().as_ref(), lx, nt, today_l - sf(6.0), nb, c_text, 1.0);
+    bt_card(today_l, nt + sf(2.0), today_r, nb - sf(2.0), sf(11.0), &c_chip, &c_line, 1.0);
+    pan_hover(today_l, nt + sf(2.0), today_r, nb - sf(2.0), sf(11.0), PAN_ID_CAL_TODAY);
+    wf_text_c("Today", TF_XS.borrow().as_ref(), (today_l + today_r) * 0.5, nt, nb, &c_text);
     pan_hover(rx - sf(64.0), nt, rx - sf(36.0), nb, sf(14.0), PAN_ID_CAL_PREV);
     glyph(0xE76B, TF_GLYPH.borrow().as_ref(), rx - sf(50.0), (nt + nb) * 0.5, sf(10.0), c_glyph, 1.0);
     pan_hover(rx - sf(28.0), nt, rx, nb, sf(14.0), PAN_ID_CAL_NEXT);
@@ -563,55 +578,7 @@ pub fn cal_draw(w: f32, h: f32) {
         }
     }
 
-    // Compact icon-first provider & action bar: Today | [G] [O] [iCloud] [+] | Sync | (Sign out)
-    let by0 = sf(378.0) + dy;
-    let by1 = sf(408.0) + dy;
-    let bcy = (by0 + by1) * 0.5;
-    let prov = super::cal_sync::connected_providers();
-    let has_oauth = super::cal_sync::has_oauth_accounts();
-
-    let today_w = sf(56.0);
-    bt_card(lx, by0 + sf(2.0), lx + today_w, by1 - sf(2.0), sf(13.0), &c_chip, &c_line, 1.0);
-    pan_hover(lx, by0 + sf(2.0), lx + today_w, by1 - sf(2.0), sf(13.0), PAN_ID_CAL_TODAY);
-    wf_text_c("Today", TF_XS.borrow().as_ref(), lx + today_w * 0.5, by0, by1, &c_text);
-
-    // Right utility icon buttons: Sync (+ Sign out when signed in via OAuth)
-    let ico_s = sf(28.0);
-    let mut right_x = rx;
-    if has_oauth {
-        let sx0 = right_x - ico_s;
-        bt_card(sx0, bcy - ico_s * 0.5, right_x, bcy + ico_s * 0.5, sf(9.0), &c_chip, &c_line, 1.0);
-        pan_hover(sx0, bcy - ico_s * 0.5, right_x, bcy + ico_s * 0.5, sf(9.0), PAN_ID_CAL_SIGNOUT);
-        glyph(0xF3B1, TF_GLYPH_SM.borrow().as_ref(), sx0 + ico_s * 0.5, bcy, sf(7.5), c_sub, 1.0);
-        right_x = sx0 - sf(6.0);
-    }
-    let rx0 = right_x - ico_s;
-    bt_card(rx0, bcy - ico_s * 0.5, right_x, bcy + ico_s * 0.5, sf(9.0), &c_chip, &c_line, 1.0);
-    pan_hover(rx0, bcy - ico_s * 0.5, right_x, bcy + ico_s * 0.5, sf(9.0), PAN_ID_CAL_SYNC);
-    glyph(0xE895, TF_GLYPH_SM.borrow().as_ref(), rx0 + ico_s * 0.5, bcy, sf(7.5), c_glyph, 1.0);
-    right_x = rx0 - sf(10.0);
-
-    // Provider icon buttons centered in remaining strip
-    // Google & Microsoft OAuth sign-in hidden for now (deferred until OAuth app verification).
-    let providers_row = [
-        // (super::cal_sync::CalProvider::Google, prov.google, PAN_ID_CAL_GOOGLE),
-        // (super::cal_sync::CalProvider::Microsoft, prov.outlook, PAN_ID_CAL_MS),
-        (super::cal_sync::CalProvider::ICloud, prov.icloud, PAN_ID_CAL_ICLOUD),
-        (super::cal_sync::CalProvider::Other, prov.other, PAN_ID_CAL_OTHER),
-    ];
-    let p_sz = sf(28.0);
-    let p_gap = sf(6.0);
-    let p_cnt = providers_row.len() as f32;
-    let total_pw = p_sz * p_cnt + p_gap * (p_cnt - 1.0).max(0.0);
-    let p_start = lx + today_w + ((right_x - (lx + today_w) - total_pw).max(sf(6.0))) * 0.5;
-    for (idx, (pr, conn, bid)) in providers_row.iter().enumerate() {
-        let px0 = p_start + idx as f32 * (p_sz + p_gap);
-        let py0 = bcy - p_sz * 0.5;
-        draw_cal_provider_badge(*pr, px0 + p_sz * 0.5, bcy, p_sz, *conn);
-        pan_hover(px0, py0, px0 + p_sz, py0 + p_sz, sf(8.0), *bid);
-    }
-
-    // Selected-day Agenda section (synced Google / Outlook / iCloud / Other calendars)
+    // Selected-day Agenda section (Part F3: clean, NO iCloud/Other provider clutter!)
     let is_today = sy == lt.wYear as i32 && sm == lt.wMonth as i32 && sd == lt.wDay as i32;
     let ag_title = if is_today {
         "Today's agenda".to_string()
@@ -625,24 +592,29 @@ pub fn cal_draw(w: f32, h: f32) {
         date_text(&sel_st, "ddd, d MMM", 32)
     };
     let feeds = super::cal_sync::feed_count();
-    let accts = super::cal_sync::account_labels();
-    let badge = if !accts.is_empty() {
-        if accts.len() == 1 { accts[0].clone() } else { format!("{} accounts", accts.len()) }
-    } else if feeds == 0 {
-        "Not connected".to_string()
-    } else if feeds == 1 {
-        "1 connected".to_string()
-    } else {
-        format!("{feeds} connected")
-    };
     let edits = super::cal_sync::can_edit();
-    let badge_r = if edits { rx - sf(28.0) } else { rx };
-    text(&ag_title, TF_SS.borrow().as_ref(), lx, sf(416.0) + dy, rx - sf(138.0), sf(434.0) + dy, c_text, 1.0);
-    text(&badge, TF_XS.borrow().as_ref(), badge_r - sf(110.0), sf(417.0) + dy, badge_r, sf(434.0) + dy, c_sub, 1.0);
+    let ag_y0 = sf(380.0) + dy;
+    let ag_y1 = sf(404.0) + dy;
+    let ag_cy = (ag_y0 + ag_y1) * 0.5;
+    text(&ag_title, TF_SS.borrow().as_ref(), lx, ag_y0, rx - sf(90.0), ag_y1, c_text, 1.0);
+    // Compact right actions: Sync + Settings (+ Add when editable)
+    let ico_s = sf(22.0);
+    let mut ax = rx;
+    let set_l = ax - ico_s;
+    pan_hover(set_l, ag_cy - ico_s * 0.5, ax, ag_cy + ico_s * 0.5, sf(7.0), PAN_ID_CAL_FEEDS);
+    glyph(0xE713, TF_GLYPH_SM.borrow().as_ref(), set_l + ico_s * 0.5, ag_cy, sf(7.0), c_sub, 1.0);
+    ax = set_l - sf(4.0);
+    if feeds > 0 {
+        let sy_l = ax - ico_s;
+        pan_hover(sy_l, ag_cy - ico_s * 0.5, ax, ag_cy + ico_s * 0.5, sf(7.0), PAN_ID_CAL_SYNC);
+        glyph(0xE895, TF_GLYPH_SM.borrow().as_ref(), sy_l + ico_s * 0.5, ag_cy, sf(7.0), c_glyph, 1.0);
+        ax = sy_l - sf(4.0);
+    }
     if edits {
-        let y = sf(425.0) + dy;
-        pan_hover(rx - sf(22.0), y - sf(11.0), rx, y + sf(11.0), sf(8.0), PAN_ID_CAL_NEW);
-        glyph(0xE710, TF_GLYPH_SM.borrow().as_ref(), rx - sf(11.0), y, sf(7.0), c_accent, 1.0);
+        let add_l = ax - sf(46.0);
+        bt_card(add_l, ag_y0 + sf(2.0), ax, ag_y1 - sf(2.0), sf(8.0), &c_chip, &c_line, 1.0);
+        pan_hover(add_l, ag_y0 + sf(2.0), ax, ag_y1 - sf(2.0), sf(8.0), PAN_ID_CAL_NEW);
+        wf_text_c("+ Add", TF_XS.borrow().as_ref(), (add_l + ax) * 0.5, ag_y0, ag_y1, &c_accent);
     }
 
     {
@@ -651,67 +623,100 @@ pub fn cal_draw(w: f32, h: f32) {
             u.clear();
         }
     }
-    let card_t = sf(438.0) + dy;
-    let card_b = (h - sf(16.0)).max(card_t + sf(88.0));
+    // Bottom Quick Focus Timer bar pinned cleanly at bottom (Part F3)
+    let foc_b = h - sf(12.0);
+    let foc_t = foc_b - sf(38.0);
+    let card_t = ag_y1 + sf(6.0);
+    let card_b = (foc_t - sf(10.0)).max(card_t + sf(52.0));
     bt_card(lx, card_t, rx, card_b, sf(12.0), &c_chip, &c_line, 1.0);
 
-    if feeds == 0 {
-        let st_msg = super::cal_sync::auth_status()
-            .unwrap_or_else(|| "Connect an iCloud or .ics calendar feed".to_string());
+    let events = if feeds > 0 {
+        super::cal_sync::events_for_day(sy, sm as u8, sd as u8)
+    } else {
+        Vec::new()
+    };
+    if events.is_empty() {
         wf_text_c(
-            &st_msg,
-            TF_XS.borrow().as_ref(),
+            "No scheduled events",
+            TF_S.borrow().as_ref(),
             (lx + rx) * 0.5,
-            card_t + sf(10.0),
-            card_t + sf(28.0),
+            card_t,
+            card_b,
             &c_sub,
         );
-        let tile = sf(42.0);
-        let tgap = sf(14.0);
-        let tcnt = providers_row.len() as f32;
-        let tw = tile * tcnt + tgap * (tcnt - 1.0).max(0.0);
-        let tx0 = (lx + rx - tw) * 0.5;
-        let tcy = card_t + sf(56.0);
-        for (idx, (pr, conn, bid)) in providers_row.iter().enumerate() {
-            let x0 = tx0 + idx as f32 * (tile + tgap);
-            let cx = x0 + tile * 0.5;
-            draw_cal_provider_badge(*pr, cx, tcy, tile, *conn);
-            pan_hover(x0, tcy - tile * 0.5, x0 + tile, tcy + tile * 0.5, sf(12.0), *bid);
-            wf_text_c(pr.label(), TF_XS.borrow().as_ref(), cx, tcy + tile * 0.5 + sf(2.0), card_b - sf(2.0), &c_sub);
-        }
     } else {
-        let events = super::cal_sync::events_for_day(sy, sm as u8, sd as u8);
-        if events.is_empty() {
-            wf_text_c("No scheduled events", TF_S.borrow().as_ref(), (lx + rx) * 0.5, card_t, card_b, &c_sub);
-        } else {
-            let row_h = sf(30.0);
-            let mut urls = CAL_EV_URLS.borrow_mut();
-            for (idx, ev) in events.iter().take(3).enumerate() {
-                let ry = card_t + sf(5.0) + idx as f32 * row_h;
-                let has_join = ev.meeting_url.is_some();
-                let own = edits && ev.uid.starts_with("gcal:");
-                if own {
-                    pan_hover(lx + sf(4.0), ry, rx - sf(4.0), ry + row_h - sf(2.0), sf(8.0), PAN_ID_CAL_EDIT + idx as i32);
-                }
-                if let Some(u) = &ev.meeting_url {
-                    urls[idx] = u.clone();
-                    // Only the button joins when the rest of the row opens the event.
-                    let l = if own { rx - sf(48.0) } else { lx + sf(4.0) };
-                    pan_hover(l, ry, rx - sf(4.0), ry + row_h - sf(2.0), sf(8.0), PAN_ID_CAL_EV + idx as i32);
-                }
-                // Accent vertical bar
-                fill_rr(lx + sf(10.0), ry + sf(6.0), lx + sf(13.0), ry + row_h - sf(8.0), sf(1.5), c_accent, 1.0);
-                let time_s = ev.time_label();
-                let time_w = sf(46.0);
-                text(&time_s, TF_XS.borrow().as_ref(), lx + sf(18.0), ry, lx + sf(18.0) + time_w, ry + row_h - sf(2.0), c_sub, 1.0);
-                let title_r = if has_join { rx - sf(50.0) } else { rx - sf(10.0) };
-                text(crate::lang::keep(&ev.title), TF_S.borrow().as_ref(), lx + sf(66.0), ry, title_r, ry + row_h - sf(2.0), c_text, 1.0);
-                if has_join {
-                    let white = rgba(255, 255, 255, 1.0);
-                    fill_rr(rx - sf(46.0), ry + sf(5.0), rx - sf(8.0), ry + row_h - sf(7.0), sf(8.0), c_accent, 1.0);
-                    wf_text_c("Join", TF_XS.borrow().as_ref(), rx - sf(27.0), ry + sf(5.0), ry + row_h - sf(7.0), &white);
-                }
+        let row_h = sf(28.0);
+        let mut urls = CAL_EV_URLS.borrow_mut();
+        for (idx, ev) in events.iter().take(3).enumerate() {
+            let ry = card_t + sf(4.0) + idx as f32 * row_h;
+            if ry + row_h > card_b {
+                break;
             }
+            let has_join = ev.meeting_url.is_some();
+            let own = edits && ev.uid.starts_with("gcal:");
+            if own {
+                pan_hover(lx + sf(4.0), ry, rx - sf(4.0), ry + row_h - sf(2.0), sf(8.0), PAN_ID_CAL_EDIT + idx as i32);
+            }
+            if let Some(u) = &ev.meeting_url {
+                urls[idx] = u.clone();
+                let l = if own { rx - sf(48.0) } else { lx + sf(4.0) };
+                pan_hover(l, ry, rx - sf(4.0), ry + row_h - sf(2.0), sf(8.0), PAN_ID_CAL_EV + idx as i32);
+            }
+            fill_rr(lx + sf(10.0), ry + sf(5.0), lx + sf(13.0), ry + row_h - sf(7.0), sf(1.5), c_accent, 1.0);
+            let time_s = ev.time_label();
+            let time_w = sf(46.0);
+            text(&time_s, TF_XS.borrow().as_ref(), lx + sf(18.0), ry, lx + sf(18.0) + time_w, ry + row_h - sf(2.0), c_sub, 1.0);
+            let title_r = if has_join { rx - sf(50.0) } else { rx - sf(10.0) };
+            text(crate::lang::keep(&ev.title), TF_S.borrow().as_ref(), lx + sf(66.0), ry, title_r, ry + row_h - sf(2.0), c_text, 1.0);
+            if has_join {
+                let white = rgba(255, 255, 255, 1.0);
+                fill_rr(rx - sf(46.0), ry + sf(4.0), rx - sf(8.0), ry + row_h - sf(6.0), sf(8.0), c_accent, 1.0);
+                wf_text_c("Join", TF_XS.borrow().as_ref(), rx - sf(27.0), ry + sf(4.0), ry + row_h - sf(6.0), &white);
+            }
+        }
+    }
+
+    // Quick Focus Timer Bar (Part F3: Idle `- 30 mins + | ▶ Focus`, Running `Focus · MM:SS | Pause | Stop`)
+    bt_card(lx, foc_t, rx, foc_b, sf(12.0), &c_chip, &c_line, 1.0);
+    let foc = crate::focus::current();
+    let now_ms = crate::focus::now_ms();
+    let white = rgba(255, 255, 255, 1.0);
+    match foc.run {
+        crate::focus::Run::Idle => {
+            let mins = (foc.length(crate::focus::Phase::Work) / 60).max(5);
+            let dn_r = lx + sf(34.0);
+            let up_l = lx + sf(112.0);
+            let up_r = up_l + sf(26.0);
+            pan_hover(lx + sf(6.0), foc_t + sf(5.0), dn_r, foc_b - sf(5.0), sf(8.0), PAN_ID_CAL_FOC_DN);
+            wf_text_c("\u{2212}", TF_BS.borrow().as_ref(), lx + sf(20.0), foc_t, foc_b, &c_text);
+            wf_text_c(&format!("{mins} mins"), TF_SS.borrow().as_ref(), (dn_r + up_l) * 0.5, foc_t, foc_b, &c_text);
+            pan_hover(up_l, foc_t + sf(5.0), up_r, foc_b - sf(5.0), sf(8.0), PAN_ID_CAL_FOC_UP);
+            wf_text_c("+", TF_BS.borrow().as_ref(), (up_l + up_r) * 0.5, foc_t, foc_b, &c_text);
+
+            let go_l = rx - sf(92.0);
+            fill_rr(go_l, foc_t + sf(5.0), rx - sf(6.0), foc_b - sf(5.0), sf(9.0), c_accent, 1.0);
+            pan_hover(go_l, foc_t + sf(5.0), rx - sf(6.0), foc_b - sf(5.0), sf(9.0), PAN_ID_CAL_FOC_GO);
+            wf_text_c("\u{25B6} Focus", TF_XS.borrow().as_ref(), (go_l + rx - sf(6.0)) * 0.5, foc_t + sf(5.0), foc_b - sf(5.0), &white);
+        }
+        crate::focus::Run::Until(_) | crate::focus::Run::Paused(_) => {
+            let left_s = (foc.left_ms(now_ms) + 999) / 1000;
+            let mm = left_s / 60;
+            let ss = left_s % 60;
+            let paused = matches!(foc.run, crate::focus::Run::Paused(_));
+            let frac = 1.0 - (foc.left_ms(now_ms) as f32 / foc.total_ms().max(1) as f32).clamp(0.0, 1.0);
+            // Subtle bottom progress bar
+            let pb_w = (rx - lx - sf(12.0)) * frac;
+            fill_rr(lx + sf(6.0), foc_b - sf(3.0), lx + sf(6.0) + pb_w.max(sf(4.0)), foc_b - sf(1.0), sf(1.0), c_accent, 0.9);
+            let lbl = format!("Focus \u{00B7} {mm:02}:{ss:02}{}", if paused { " (Paused)" } else { "" });
+            text(&lbl, TF_SS.borrow().as_ref(), lx + sf(12.0), foc_t, rx - sf(118.0), foc_b - sf(2.0), c_text, 1.0);
+            let stp_l = rx - sf(54.0);
+            let pau_l = stp_l - sf(58.0);
+            fill_rr(pau_l, foc_t + sf(6.0), stp_l - sf(4.0), foc_b - sf(6.0), sf(8.0), c_accent, 1.0);
+            pan_hover(pau_l, foc_t + sf(6.0), stp_l - sf(4.0), foc_b - sf(6.0), sf(8.0), PAN_ID_CAL_FOC_GO);
+            wf_text_c(if paused { "Resume" } else { "Pause" }, TF_XS.borrow().as_ref(), (pau_l + stp_l - sf(4.0)) * 0.5, foc_t + sf(6.0), foc_b - sf(6.0), &white);
+            bt_card(stp_l, foc_t + sf(6.0), rx - sf(6.0), foc_b - sf(6.0), sf(8.0), &c_chip, &c_line, 1.0);
+            pan_hover(stp_l, foc_t + sf(6.0), rx - sf(6.0), foc_b - sf(6.0), sf(8.0), PAN_ID_CAL_FOC_STOP);
+            wf_text_c("Stop", TF_XS.borrow().as_ref(), (stp_l + rx - sf(6.0)) * 0.5, foc_t + sf(6.0), foc_b - sf(6.0), &c_text);
         }
     }
 }
@@ -726,15 +731,21 @@ pub fn cal_activate(id: i32) {
         cal_today();
     } else if id == PAN_ID_CAL_SYNC {
         super::cal_sync::sync_async();
-    // Deferred until Google/Microsoft OAuth app verification:
-    // } else if id == PAN_ID_CAL_GOOGLE {
-    //     super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Google);
-    // } else if id == PAN_ID_CAL_MS {
-    //     super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Microsoft);
-    } else if id == PAN_ID_CAL_ICLOUD {
-        super::cal_sync::sign_in_async(super::cal_sync::CalProvider::ICloud);
-    } else if id == PAN_ID_CAL_OTHER {
-        super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Other);
+    } else if id == PAN_ID_CAL_DND {
+        let next = !super::qs_ops::dnd_is_on();
+        super::qs_ops::dnd_set(next);
+    } else if id == PAN_ID_CAL_FOC_DN || id == PAN_ID_CAL_FOC_UP {
+        let delta: i32 = if id == PAN_ID_CAL_FOC_UP { 5 } else { -5 };
+        crate::focus::change(|f| {
+            let cur_m = (f.length(crate::focus::Phase::Work) / 60) as i32;
+            let next_m = (cur_m + delta).clamp(5, 180) as u32;
+            f.set_length(crate::focus::Phase::Work, next_m * 60);
+        });
+    } else if id == PAN_ID_CAL_FOC_GO {
+        let now = crate::focus::now_ms();
+        crate::focus::change(|f| f.toggle(now));
+    } else if id == PAN_ID_CAL_FOC_STOP {
+        crate::focus::change(|f| f.stop());
     } else if id == PAN_ID_CAL_SIGNOUT {
         super::cal_sync::sign_out_all();
     } else if id == PAN_ID_CAL_CLEAR_NOTIF {
