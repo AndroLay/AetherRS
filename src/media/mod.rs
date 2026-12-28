@@ -51,6 +51,15 @@ pub const T_MODAL: usize = 6;
 pub const SPEEDS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MediaTab {
+    All,
+    Videos,
+    Music,
+    Recent,
+    Folder(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
     Seek,
     Shuffle,
@@ -72,6 +81,10 @@ pub enum Hit {
     LibRow(usize),
     LibAdd(usize),
     LibFilter(u8),
+    LibTab(MediaTab),
+    LibAddFolder,
+    LibRefresh,
+    BackToLibrary,
     ResumeLast,
     QueueClear,
     Content,
@@ -153,9 +166,19 @@ pub struct Player {
     pub queue_scroll: f32,
     pub lib_open: bool,
     pub lib_items: Vec<String>,
+    pub lib_folders: Vec<(String, String, usize)>,
+    pub lib_extra_folders: Vec<String>,
+    pub lib_tab: MediaTab,
     pub lib_filter: u8, // 0=All, 1=Audio, 2=Video
     pub lib_scroll: f32,
+    pub lib_grid_max_scroll: f32,
+    pub lib_side_scroll: f32,
+    pub lib_side_max_scroll: f32,
     pub lib_rect: D2D_RECT_F,
+    pub lib_thumbs: std::collections::HashMap<String, ID2D1Bitmap1>,
+    pub lib_thumb_lru: std::collections::VecDeque<String>,
+    pub lib_thumbs_requested: std::collections::HashSet<String>,
+    pub lib_thumbs_failed: std::collections::HashSet<String>,
     pub subs: Vec<extras::SubCue>,
     pub subs_on: bool,
     pub hot: Option<Hit>,
@@ -229,9 +252,19 @@ impl Player {
             queue_scroll: 0.0,
             lib_open: false,
             lib_items: Vec::new(),
+            lib_folders: Vec::new(),
+            lib_extra_folders: Vec::new(),
+            lib_tab: MediaTab::All,
             lib_filter: 0,
             lib_scroll: 0.0,
+            lib_grid_max_scroll: 0.0,
+            lib_side_scroll: 0.0,
+            lib_side_max_scroll: 0.0,
             lib_rect: D2D_RECT_F::default(),
+            lib_thumbs: std::collections::HashMap::new(),
+            lib_thumb_lru: std::collections::VecDeque::new(),
+            lib_thumbs_requested: std::collections::HashSet::new(),
+            lib_thumbs_failed: std::collections::HashSet::new(),
             subs: Vec::new(),
             subs_on: true,
             hot: None,
@@ -256,6 +289,101 @@ impl Player {
         };
         p.apply_volume();
         p
+    }
+
+    pub fn refresh_library(&mut self) {
+        let (items, folders) = extras::scan_library_with_folders(&self.lib_extra_folders);
+        self.lib_items = items;
+        self.lib_folders = folders;
+        self.lib_thumbs_failed.clear();
+        if let MediaTab::Folder(fi) = self.lib_tab {
+            if fi >= self.lib_folders.len() {
+                self.lib_tab = MediaTab::All;
+            }
+        }
+        self.redraw();
+    }
+
+    pub fn add_library_folder(&mut self, dir: String) {
+        if !self.lib_extra_folders.iter().any(|f| f.eq_ignore_ascii_case(&dir)) {
+            self.lib_extra_folders.push(dir);
+        }
+        self.refresh_library();
+    }
+
+    /// Returns `(optional_lib_index, path)` for the active Gallery tab.
+    pub fn filtered_gallery_media(&self) -> Vec<(Option<usize>, String)> {
+        match self.lib_tab {
+            MediaTab::Recent => self
+                .recent
+                .iter()
+                .map(|p| {
+                    let li = self.lib_items.iter().position(|x| x.eq_ignore_ascii_case(p));
+                    (li, p.clone())
+                })
+                .collect(),
+            MediaTab::All => self.lib_items.iter().enumerate().map(|(i, p)| (Some(i), p.clone())).collect(),
+            MediaTab::Videos => self
+                .lib_items
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| meta::is_video_type(p))
+                .map(|(i, p)| (Some(i), p.clone()))
+                .collect(),
+            MediaTab::Music => self
+                .lib_items
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| !meta::is_video_type(p))
+                .map(|(i, p)| (Some(i), p.clone()))
+                .collect(),
+            MediaTab::Folder(fi) => {
+                let Some((_, fp, _)) = self.lib_folders.get(fi) else {
+                    return Vec::new();
+                };
+                self.lib_items
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| {
+                        std::path::Path::new(p)
+                            .parent()
+                            .is_some_and(|d| d.to_string_lossy().eq_ignore_ascii_case(fp))
+                    })
+                    .map(|(i, p)| (Some(i), p.clone()))
+                    .collect()
+            }
+        }
+    }
+
+    pub fn on_media_thumb(&mut self, t: extras::MediaThumb) {
+        if t.px.is_empty() || t.w == 0 || t.h == 0 {
+            self.lib_thumbs_failed.insert(t.path);
+            return;
+        }
+        self.lib_thumbs_failed.remove(&t.path);
+        if let Some(bmp) = self.gpu.bitmap(&t.px, t.w, t.h) {
+            self.lib_thumbs.insert(t.path.clone(), bmp);
+            self.lib_thumb_lru.push_back(t.path);
+            while self.lib_thumbs.len() > 120 {
+                if let Some(old) = self.lib_thumb_lru.pop_front() {
+                    self.lib_thumbs.remove(&old);
+                    self.lib_thumbs_requested.remove(&old);
+                } else {
+                    break;
+                }
+            }
+            if self.queue.is_empty() {
+                self.redraw();
+            }
+        }
+    }
+
+    pub fn back_to_library(&mut self) {
+        self.clear();
+        if self.lib_items.is_empty() {
+            self.refresh_library();
+        }
+        self.redraw();
     }
 
     pub fn redraw(&self) {

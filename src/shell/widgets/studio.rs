@@ -1916,7 +1916,8 @@ fn studio_click(h: HWND, hit: StudioHit) {
                         };
                     }
                 }
-                stage_changed();
+                stage_sync();
+                let _ = unsafe { SetForegroundWindow(h) };
                 studio_repaint();
             }
         }
@@ -2270,6 +2271,10 @@ fn studio_drag_begin(card_idx: usize) {
     WG_START_RC.set(RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.ht });
     WG_START_SCALE.set(wg_scale(pi));
     SH_DRAG.set(pi);
-    stage_changed();
+    stage_sync();
+    let st_h = stage_wnd();
+    if !st_h.0.is_null() {
+        let _ = unsafe { SetForegroundWindow(st_h) };
+    }
     studio_repaint();
 }

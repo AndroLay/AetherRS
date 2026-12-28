@@ -268,6 +268,13 @@ pub fn write(key: &str, n: i32) -> bool {
                 let _ = crate::reg::set_dword(r"Software\Microsoft\Accessibility", "CursorSize", acc_idx);
                 // SPI_SETCURSORS (0x0057) reloads system cursors immediately at the new CursorBaseSize!
                 let ok2 = tell(0x0057, 0, std::ptr::null_mut());
+                use windows::Win32::Foundation::{LPARAM, WPARAM};
+                use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE};
+                let w = crate::wide::to_wide_z(r"Control Panel\Cursors");
+                let mut res = 0usize;
+                let _ = unsafe {
+                    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(w.as_ptr() as isize), SMTO_ABORTIFHUNG, 200, Some(&mut res))
+                };
                 announce();
                 ok1 && ok2
             }

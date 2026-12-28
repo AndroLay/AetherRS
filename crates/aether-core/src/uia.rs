@@ -197,6 +197,15 @@ impl Voice {
         if !asked() {
             return;
         }
+        // Throttle UIA tree/event broadcasts to <= 4 Hz so Windows Narrator never triggers a
+        // 60fps COM/WM_GETOBJECT storm or desktop lag during animations and live counters.
+        static LAST_UIA_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let now_ms = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        let prev_ms = LAST_UIA_MS.load(Ordering::Relaxed);
+        if now_ms.saturating_sub(prev_ms) < 250 {
+            return;
+        }
+        LAST_UIA_MS.store(now_ms, Ordering::Relaxed);
         let new = WRITTEN.with(|w| read(items, &w.borrow(), split));
         let old = {
             let mut s = self.shared.state();

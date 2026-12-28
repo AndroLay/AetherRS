@@ -56,7 +56,7 @@ fn notes(tone: &str) -> Option<(f32, Vec<Note>)> {
                 "note" => &[784.0, 1174.7],
                 "msg" => &[659.3, 987.8, 1318.5],
                 "mail" => &[587.3, 880.0, 1174.7],
-                "alert" => &[880.0, 659.3, 880.0],
+                "alert" => &[659.3, 784.0],
                 "in" => &[523.3, 784.0],
                 "out" => &[784.0, 523.3],
                 "low" => &[440.0, 440.0, 349.2],
@@ -130,12 +130,13 @@ pub fn play_volume_tick(vol_pct: i32, muted: bool, theme: &str, sound_vol: u32) 
 }
 
 /// Play a subtle desktop event sound ("in", "out", "snap", "ok", "err", "low") respecting theme & volume.
+/// When the user keeps the default `"windows"` sound scheme, let Windows handle system sounds natively
+/// instead of playing a duplicate synthetic chime.
 pub fn play_event(theme: &str, what: &str, volume: u32) {
-    if theme == "none" || volume == 0 {
+    if theme == "none" || theme == "windows" || volume == 0 {
         return;
     }
-    let resolved = if theme == "windows" { "soft" } else { theme };
-    let _ = desktop(resolved, what, volume);
+    let _ = desktop(theme, what, volume);
 }
 
 /// Sounds of the desktop: value of `[shell] sounds`, and text in Settings.

@@ -10,11 +10,18 @@ use std::sync::{Condvar, Mutex, OnceLock};
 
 use windows::core::{w, Interface, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{E_OUTOFMEMORY, GENERIC_READ, HWND, LPARAM, WINCODEC_ERR_BADIMAGE, WINCODEC_ERR_COMPONENTNOTFOUND, WINCODEC_ERR_UNKNOWNIMAGEFORMAT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, DIB_RGB_COLORS, HBITMAP,
+};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Storage::FileSystem::{GetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, INVALID_FILE_ATTRIBUTES};
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToUInt32WithDefault, PROPVARIANT};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
-use windows::Win32::UI::Shell::StrCmpLogicalW;
+use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+use windows::Win32::UI::Shell::{
+    IShellItemImageFactory, SHCreateItemFromParsingName, StrCmpLogicalW, SIIGBF_BIGGERSIZEOK,
+    SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
+};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 /// Posted to the viewer window with `LPARAM` = `Box<Decoded>` raw pointer.
@@ -106,7 +113,7 @@ fn queue() -> &'static Queue {
     q
 }
 
-/// Replace the pending work with `(path, thumb_only)` pairs (decoded in order).
+/// Replace the pending work with `(path, thumb_only)` pairs (viewer navigation).
 pub fn request(hwnd: HWND, paths: Vec<(String, bool)>) {
     let q = queue();
     if let Ok(mut l) = q.list.lock() {
@@ -116,9 +123,98 @@ pub fn request(hwnd: HWND, paths: Vec<(String, bool)>) {
     }
 }
 
+/// Queue gallery thumbnail requests WITHOUT wiping previously queued slow/4K paths.
+/// Visible viewport paths are prioritized at the front and deduplicated cleanly.
+pub fn enqueue_thumbs(hwnd: HWND, paths: Vec<String>) {
+    if paths.is_empty() {
+        return;
+    }
+    let q = queue();
+    if let Ok(mut l) = q.list.lock() {
+        for path in paths.into_iter().rev() {
+            if !l.iter().any(|r| r.thumb_only && r.path.eq_ignore_ascii_case(&path)) {
+                l.push_front(Req { hwnd: hwnd.0 as isize, path, thumb_only: true });
+            }
+        }
+        while l.len() > 96 {
+            l.pop_back();
+        }
+        q.cv.notify_all();
+    }
+}
+
+/// Fast Windows Shell thumbnail cache lookup (`IShellItemImageFactory`).
+/// Instantly loads 4K PNGs and OneDrive ReparsePoint screenshots without decoding multi-megabyte sources.
+pub fn shell_thumbnail(path: &str, target: u32) -> Option<(Vec<u8>, u32, u32)> {
+    let sz = windows::Win32::Foundation::SIZE { cx: target as i32, cy: target as i32 };
+    let hpath = HSTRING::from(path);
+    unsafe {
+        let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&hpath, None).ok()?;
+        let hbmp: HBITMAP = factory
+            .GetImage(sz, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)
+            .or_else(|_| factory.GetImage(sz, SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK))
+            .ok()?;
+        let out = hbitmap_to_pbgra(hbmp);
+        let _ = DeleteObject(hbmp.into());
+        out
+    }
+}
+
+/// Extract top-down premultiplied 32-bit BGRA pixels from a GDI `HBITMAP`.
+pub unsafe fn hbitmap_to_pbgra(hbmp: HBITMAP) -> Option<(Vec<u8>, u32, u32)> {
+    unsafe {
+        let mut bm = BITMAP::default();
+        if GetObjectW(hbmp.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut _)) == 0 {
+            return None;
+        }
+        let w = bm.bmWidth.max(0) as u32;
+        let h = bm.bmHeight.abs() as u32;
+        if w == 0 || h == 0 || w > 4096 || h > 4096 {
+            return None;
+        }
+        let mut bi = BITMAPINFO::default();
+        bi.bmiHeader = BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w as i32,
+            biHeight: -(h as i32), // top-down
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; (w as usize) * (h as usize) * 4];
+        let hdc = CreateCompatibleDC(None);
+        if hdc.is_invalid() {
+            return None;
+        }
+        let lines = GetDIBits(hdc, hbmp, 0, h, Some(buf.as_mut_ptr() as *mut _), &mut bi, DIB_RGB_COLORS);
+        let _ = DeleteDC(hdc);
+        if lines == 0 {
+            return None;
+        }
+        // Check if GDI returned 0-alpha opaque pixels (common for JPEG/BMP shell thumbnails).
+        let any_alpha = buf.chunks_exact(4).any(|px| px[3] != 0);
+        if !any_alpha {
+            for px in buf.chunks_exact_mut(4) {
+                px[3] = 255;
+            }
+        } else {
+            for px in buf.chunks_exact_mut(4) {
+                let a = px[3] as u32;
+                if a < 255 {
+                    px[0] = ((px[0] as u32 * a + 127) / 255) as u8;
+                    px[1] = ((px[1] as u32 * a + 127) / 255) as u8;
+                    px[2] = ((px[2] as u32 * a + 127) / 255) as u8;
+                }
+            }
+        }
+        Some((buf, w, h))
+    }
+}
+
 fn worker() {
-    // SAFETY: COM is initialized once for this worker thread.
-    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    // SAFETY: STA COM is required by `IShellItemImageFactory` and also supports in-proc WIC.
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     // SAFETY: in-process WIC factory, used only on this thread.
     let wic: Option<IWICImagingFactory> = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }.ok();
     let q = queue();
@@ -136,9 +232,26 @@ fn worker() {
                 None => continue,
             }
         };
-        let d = match &wic {
-            Some(f) => decode(f, &req.path, req.thumb_only),
-            None => failed(&req.path, "Windows Imaging Component is not available.".into()),
+        let d = if req.thumb_only {
+            let target = THUMB_SIDE.load(Ordering::Relaxed).clamp(220, 480);
+            if let Some((thumb, tw, th)) = shell_thumbnail(&req.path, target) {
+                let mut ok = failed(&req.path, String::new());
+                ok.err = None;
+                ok.thumb = thumb;
+                ok.tw = tw;
+                ok.th = th;
+                ok
+            } else {
+                match &wic {
+                    Some(f) => decode(f, &req.path, true),
+                    None => failed(&req.path, "Windows Imaging Component is not available.".into()),
+                }
+            }
+        } else {
+            match &wic {
+                Some(f) => decode(f, &req.path, false),
+                None => failed(&req.path, "Windows Imaging Component is not available.".into()),
+            }
         };
         let p = Box::into_raw(Box::new(d));
         // SAFETY: if the window is gone the result is freed here instead.

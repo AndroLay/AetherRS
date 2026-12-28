@@ -8,6 +8,7 @@
 
 pub mod geom;
 pub(crate) mod actions;
+pub(crate) mod edit;
 mod gfx;
 mod img;
 pub(crate) mod save;
@@ -55,6 +56,7 @@ pub enum Hit {
     ZoomPct,
     ZoomIn,
     Fit,
+    EditBtn,
     Rotate,
     Crop,
     Delete,
@@ -77,6 +79,18 @@ pub enum Hit {
     GalTileSize,
     GalRefresh,
     GalAddFolder,
+    EditCancel,
+    EditReset,
+    EditSaveCopy,
+    EditSave,
+    EditTab(edit::EditTab),
+    EditRotate,
+    EditFlipH,
+    EditFlipV,
+    EditCropPreset(usize),
+    EditSlider(edit::AdjustKey),
+    EditSliderReset(edit::AdjustKey),
+    EditFilter(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -199,11 +213,24 @@ pub struct View {
     pub gallery_extra_folders: Vec<String>,
     pub gallery_scroll: f32,
     pub gallery_max_scroll: f32,
+    pub gallery_side_scroll: f32,
+    pub gallery_side_max_scroll: f32,
     pub gallery_fit: bool,
     pub gallery_tile_sz: u8, // 0=Small (128), 1=Medium (172), 2=Large (236)
     pub gallery_thumbs_requested: std::collections::HashSet<String>,
+    pub gallery_thumbs_failed: std::collections::HashSet<String>,
     pub thumb_lru: std::collections::VecDeque<String>,
     pub favorites: std::collections::HashSet<String>,
+    /// Built-in Windows 11 Photos-style Image Editor state.
+    pub edit_mode: bool,
+    pub edit_tab: edit::EditTab,
+    pub edit_params: edit::EditParams,
+    pub edit_bmp: Option<ID2D1Bitmap>,
+    pub edit_dirty_bmp: bool,
+    pub edit_drag_slider: Option<(edit::AdjustKey, D2D_RECT_F, i32, i32)>,
+    pub edit_panel_scroll: f32,
+    pub edit_panel_max_scroll: f32,
+    pub edit_crop_drag: Option<((f32, f32), (f32, f32))>,
 }
 
 impl View {
@@ -255,11 +282,81 @@ impl View {
             gallery_extra_folders: Vec::new(),
             gallery_scroll: 0.0,
             gallery_max_scroll: 0.0,
+            gallery_side_scroll: 0.0,
+            gallery_side_max_scroll: 0.0,
             gallery_fit: false,
             gallery_tile_sz: 1,
             gallery_thumbs_requested: std::collections::HashSet::new(),
+            gallery_thumbs_failed: std::collections::HashSet::new(),
             thumb_lru: std::collections::VecDeque::new(),
             favorites: load_favorites(),
+            edit_mode: false,
+            edit_tab: edit::EditTab::Adjust,
+            edit_params: edit::EditParams::default(),
+            edit_bmp: None,
+            edit_dirty_bmp: false,
+            edit_drag_slider: None,
+            edit_panel_scroll: 0.0,
+            edit_panel_max_scroll: 0.0,
+            edit_crop_drag: None,
+        }
+    }
+
+    pub fn enter_edit(&mut self) {
+        if self.shown().is_none() {
+            return;
+        }
+        self.gallery_mode = false;
+        self.crop_mode = false;
+        self.crop_drag = None;
+        self.crop_rect = None;
+        self.edit_mode = true;
+        self.edit_tab = edit::EditTab::Adjust;
+        self.edit_params = edit::EditParams::default();
+        self.edit_params.rot = self.rot % 4;
+        self.edit_bmp = None;
+        self.edit_dirty_bmp = true;
+        self.edit_drag_slider = None;
+        self.edit_crop_drag = None;
+        self.edit_panel_scroll = 0.0;
+        self.fit = true;
+        self.layout_zoom();
+        self.title();
+        self.redraw();
+    }
+
+    pub fn exit_edit(&mut self) {
+        self.edit_mode = false;
+        self.edit_bmp = None;
+        self.edit_dirty_bmp = false;
+        self.edit_drag_slider = None;
+        self.edit_crop_drag = None;
+        self.edit_params = edit::EditParams::default();
+        self.fit = true;
+        self.layout_zoom();
+        self.title();
+        self.redraw();
+    }
+
+    pub fn rebuild_edit_bmp(&mut self) {
+        if !self.edit_mode || (!self.edit_dirty_bmp && self.edit_bmp.is_some()) {
+            return;
+        }
+        self.edit_dirty_bmp = false;
+        if let Some(d) = self.cur.clone() {
+            let src_px = if d.anim.len() > 1 {
+                &d.anim[self.anim_idx % d.anim.len()].0
+            } else {
+                &d.px
+            };
+            if !src_px.is_empty() && d.w > 0 && d.h > 0 {
+                if self.edit_params.has_pixel_edits() {
+                    let px = edit::apply_edits_pbgra(src_px, d.w, d.h, &self.edit_params);
+                    self.edit_bmp = self.gfx.bitmap(&px, d.w, d.h);
+                } else {
+                    self.edit_bmp = self.gfx.bitmap(src_px, d.w, d.h);
+                }
+            }
         }
     }
 
@@ -278,6 +375,7 @@ impl View {
             self.thumb_bmps.clear();
             self.thumb_lru.clear();
             self.gallery_thumbs_requested.clear();
+            self.gallery_thumbs_failed.clear();
         }
     }
 
@@ -291,6 +389,9 @@ impl View {
     }
 
     pub fn enter_gallery(&mut self) {
+        self.edit_mode = false;
+        self.edit_bmp = None;
+        self.edit_drag_slider = None;
         self.gallery_mode = true;
         self.favorites = load_favorites();
         self.crop_mode = false;
@@ -306,6 +407,7 @@ impl View {
     pub fn start_gallery_scan(&mut self) {
         self.gallery_loading = true;
         self.gallery_thumbs_requested.clear();
+        self.gallery_thumbs_failed.clear();
         img::scan_gallery_async(self.h, self.gallery_extra_folders.clone());
         self.redraw();
     }
@@ -453,15 +555,21 @@ impl View {
     }
 
     pub fn filmstrip_shown(&self) -> bool {
-        self.filmstrip && self.list.len() > 1 && !self.slideshow && !self.full
+        !self.edit_mode && self.filmstrip && self.list.len() > 1 && !self.slideshow && !self.full
     }
 
     /// Where the picture is shown (the toolbar floats over it in full screen).
     pub fn area(&self) -> D2D_RECT_F {
         let (w, h) = self.client();
-        let top = if self.full { 0.0 } else { BAR * self.scale };
+        let top = if self.full && !self.edit_mode { 0.0 } else { BAR * self.scale };
         let bot = if self.filmstrip_shown() { h - gfx::FILM_H * self.scale } else { h };
-        let right = if self.info && !self.slideshow { w - INFO_W * self.scale } else { w };
+        let right = if self.edit_mode {
+            w - gfx::EDIT_PANEL_W * self.scale
+        } else if self.info && !self.slideshow {
+            w - INFO_W * self.scale
+        } else {
+            w
+        };
         rect(0.0, top, right.max(1.0), bot.max(top + 1.0))
     }
 
@@ -482,7 +590,8 @@ impl View {
     /// The mirror is applied first, then the rotation.
     pub fn turns(&self) -> (u32, bool) {
         let o = self.cur.as_ref().map_or(1, |d| d.orient);
-        geom::orient_turns(o, self.rot)
+        let extra = if self.edit_mode { self.edit_params.rot } else { self.rot };
+        geom::orient_turns(o, extra)
     }
 
     /// Displayed size of the picture in source pixels (after rotation).
@@ -557,7 +666,7 @@ impl View {
 
     pub fn enabled(&self, hit: Hit) -> bool {
         match hit {
-            Hit::ZoomOut | Hit::ZoomIn | Hit::ZoomPct | Hit::Fit | Hit::Rotate | Hit::Crop => self.shown().is_some(),
+            Hit::ZoomOut | Hit::ZoomIn | Hit::ZoomPct | Hit::Fit | Hit::EditBtn | Hit::Rotate | Hit::Crop => self.shown().is_some(),
             Hit::Delete | Hit::Info | Hit::More | Hit::Slideshow => !self.list.is_empty(),
             _ => true,
         }
@@ -635,6 +744,7 @@ impl View {
                     "Fit to window (Ctrl+0)"
                 }
             }
+            Hit::EditBtn => "Edit image (Ctrl+E)",
             Hit::Rotate => "Rotate (Ctrl+R)",
             Hit::Crop => "Crop (Ctrl+K)",
             Hit::Delete => "Delete (Delete)",
@@ -666,7 +776,20 @@ impl View {
             Hit::GalAddFolder => "Add folder to gallery",
             Hit::GalFav(_) => "Toggle favorite",
             Hit::GalDel(_) => "Move to Recycle Bin",
-            Hit::GalTab(_) | Hit::GalItem(_) => "",
+            Hit::GalTab(_)
+            | Hit::GalItem(_)
+            | Hit::EditCancel
+            | Hit::EditReset
+            | Hit::EditSaveCopy
+            | Hit::EditSave
+            | Hit::EditTab(_)
+            | Hit::EditRotate
+            | Hit::EditFlipH
+            | Hit::EditFlipV
+            | Hit::EditCropPreset(_)
+            | Hit::EditSlider(_)
+            | Hit::EditSliderReset(_)
+            | Hit::EditFilter(_) => "",
             Hit::Film(i) => {
                 return self.list.get(i).map(|p| img::name_of(p).to_string()).unwrap_or_default();
             }
@@ -827,6 +950,7 @@ impl View {
     pub fn decoded(&mut self, d: Decoded) {
         if self.gallery_mode {
             if !d.thumb.is_empty() && d.tw > 0 && d.th > 0 {
+                self.gallery_thumbs_failed.remove(&d.path);
                 if let Some(b) = self.gfx.bitmap(&d.thumb, d.tw, d.th) {
                     self.thumb_bmps.insert(d.path.clone(), b);
                     self.thumb_lru.push_back(d.path.clone());
@@ -840,6 +964,9 @@ impl View {
                     }
                     self.redraw();
                 }
+            } else {
+                // Decode failed or empty thumbnail: mark failed so it never stalls the queue.
+                self.gallery_thumbs_failed.insert(d.path);
             }
             return;
         }

@@ -415,15 +415,22 @@ enum Hit {
     Cat(Cat),
     Card(usize),
     Back,
+    Slide(u8),
     Install(usize),
     Apply(usize),
     EditDesktop(usize),
     Browse(usize),
     Remove(usize),
+    ToggleReport,
+    ReportKind(u8),
+    SubmitReport(usize),
+    OpenReportsDir,
     BrowseRoot,
     CheckOnline,
     OpenSettings,
 }
+
+const REPORT_KINDS: [&str; 5] = ["Visual Glitch", "Crash / Freeze", "Missing Asset", "Compatibility", "Other"];
 
 struct StoreUi {
     cat: Cat,
@@ -431,6 +438,10 @@ struct StoreUi {
     scroll: f32,
     max_scroll: f32,
     selected: Option<usize>,
+    preview_slide: u8,
+    report_open: bool,
+    report_kind: u8,
+    report_text: String,
     hover: Option<Hit>,
     hits: Vec<(CR, Hit)>,
     toast: String,
@@ -444,6 +455,10 @@ impl StoreUi {
             scroll: 0.0,
             max_scroll: 0.0,
             selected: None,
+            preview_slide: 0,
+            report_open: false,
+            report_kind: 0,
+            report_text: String::new(),
             hover: None,
             hits: Vec::new(),
             toast: String::new(),
@@ -581,6 +596,161 @@ fn draw_item_preview(c: &Canvas, it: &StoreItem, r: CR, dark: bool, f_title: &Fo
     }
 }
 
+fn reports_dir() -> PathBuf {
+    store_root().join("reports")
+}
+
+fn save_bug_report(it: &StoreItem, kind_idx: u8, details: &str) -> Result<PathBuf, String> {
+    let dir = reports_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let path = dir.join(format!("{}-{ts}.md", it.id));
+    let kind = REPORT_KINDS.get(kind_idx as usize).copied().unwrap_or("Other");
+    let body = format!(
+        "# AetherRS Store Issue Report\n\n- **Package:** {} (`{}`)\n- **Category:** {}\n- **Version:** {}\n- **Author:** {}\n- **Installed locally:** {}\n- **Issue type:** {}\n- **AetherRS Version:** 0.7.1\n\n## Description\n{}\n",
+        it.name,
+        it.id,
+        it.cat.label(),
+        it.version,
+        it.author,
+        is_installed(it),
+        kind,
+        if details.trim().is_empty() { "(No extra description provided)" } else { details.trim() }
+    );
+    std::fs::write(&path, body).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// Draw a specific preview slide (0 = Overview, 1 = Explorer / Surface, 2 = Dark / Notch) for a Store item.
+fn draw_item_preview_slide(c: &Canvas, it: &StoreItem, r: CR, dark: bool, f_title: &Font, f_sm: &Font, slide: u8) {
+    if slide == 0 {
+        draw_item_preview(c, it, r, dark, f_title, f_sm);
+        return;
+    }
+    let acc = Color {
+        r: it.accent.0 as f32 / 255.0,
+        g: it.accent.1 as f32 / 255.0,
+        b: it.accent.2 as f32 / 255.0,
+        a: 1.0,
+    };
+    let w = r.right - r.left;
+    let h = r.bottom - r.top;
+    let mx = (r.left + r.right) * 0.5;
+    if slide == 1 {
+        // Slide 1: File Explorer & Application Surface preview
+        let bg = if it.dark_preview { Color { r: 0.11, g: 0.12, b: 0.16, a: 1.0 } } else { Color { r: 0.94, g: 0.95, b: 0.98, a: 1.0 } };
+        let fg = if it.dark_preview { Color { r: 0.95, g: 0.97, b: 1.0, a: 0.86 } } else { Color { r: 0.10, g: 0.12, b: 0.18, a: 0.82 } };
+        c.fill(r, 10.0, bg);
+        // Sidebar strip + 4 file cards
+        c.fill(CR { left: r.left + 8.0, top: r.top + 8.0, right: r.left + w * 0.28, bottom: r.bottom - 8.0 }, 6.0, Color { a: 0.14, ..acc });
+        for row in 0..2 {
+            for col in 0..2 {
+                let x0 = r.left + w * 0.32 + col as f32 * (w * 0.31);
+                let y0 = r.top + 14.0 + row as f32 * (h * 0.42);
+                c.fill(CR { left: x0, top: y0, right: x0 + w * 0.27, bottom: y0 + h * 0.34 }, 6.0, Color { a: if row == 0 && col == 0 { 0.35 } else { 0.14 }, ..if row == 0 && col == 0 { acc } else { fg } });
+            }
+        }
+    } else {
+        // Slide 2: Notch + Dark Contrast Showcase
+        c.fill(r, 10.0, Color { r: 0.06, g: 0.07, b: 0.11, a: 1.0 });
+        c.fill(CR { left: mx - w * 0.28, top: r.top + 10.0, right: mx + w * 0.28, bottom: r.top + 30.0 }, 10.0, Color { r: 0.14, g: 0.16, b: 0.22, a: 1.0 });
+        c.circle(mx - w * 0.18, r.top + 20.0, 4.5, acc);
+        c.fill(CR { left: r.left + 16.0, top: r.top + 42.0, right: r.right - 16.0, bottom: r.bottom - 14.0 }, 8.0, Color { a: 0.22, ..acc });
+        c.text(it.name, f_sm, CR { left: r.left + 24.0, top: r.top + 50.0, right: r.right - 24.0, bottom: r.bottom - 18.0 }, Color { r: 0.98, g: 0.99, b: 1.0, a: 0.94 });
+    }
+}
+
+/// Build a sharp custom RGBA shopping-bag + AetherRS diamond icon (`size` = 16 or 32) for Titlebar & Taskbar.
+fn make_store_icon(size: i32) -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
+    use windows::Win32::Graphics::Gdi::{
+        CreateBitmap, CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, ICONINFO};
+
+    let w = size.max(16) as usize;
+    let h = w;
+    let mut bi = BITMAPINFO::default();
+    bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+    bi.bmiHeader.biWidth = w as i32;
+    bi.bmiHeader.biHeight = -(h as i32); // top-down
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB.0;
+
+    let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+    let hbm_color = unsafe { CreateDIBSection(None, &bi, DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
+    if bits.is_null() {
+        let _ = unsafe { DeleteObject(hbm_color.into()) };
+        return None;
+    }
+    let slice = unsafe { std::slice::from_raw_parts_mut(bits as *mut u8, w * h * 4) };
+    let wf = w as f32;
+    for y in 0..h {
+        for x in 0..w {
+            let u = (x as f32 + 0.5) / wf;
+            let v = (y as f32 + 0.5) / wf;
+            let mut r = 0.0f32;
+            let mut g = 0.0f32;
+            let mut b = 0.0f32;
+            let mut a = 0.0f32;
+
+            // Rounded bag body (u in 0.14..0.86, v in 0.30..0.92)
+            let bx = (u - 0.50).abs() - 0.30;
+            let by = (v - 0.61).abs() - 0.24;
+            let sd_bag = (bx.max(0.0).hypot(by.max(0.0)) + bx.max(by).min(0.0)) - 0.08;
+            if sd_bag < 0.03 {
+                let cov = ((0.03 - sd_bag) / 0.06).clamp(0.0, 1.0);
+                // Indigo -> vibrant royal blue -> violet gradient
+                r = (0.24 + 0.36 * u) * 255.0;
+                g = (0.44 + 0.22 * (1.0 - v)) * 255.0;
+                b = (0.94 + 0.05 * v) * 255.0;
+                a = cov;
+            }
+            // Top bag handle arc (centered at 0.50, 0.33, radius 0.16)
+            let d_arc = ((u - 0.50).hypot(v - 0.32) - 0.16).abs();
+            if v <= 0.34 && d_arc < 0.045 {
+                let cov = ((0.045 - d_arc) / 0.035).clamp(0.0, 1.0);
+                if cov > a {
+                    r = 120.0;
+                    g = 175.0;
+                    b = 255.0;
+                    a = cov;
+                }
+            }
+            // Crisp glowing AetherRS diamond star in the center of the bag (0.50, 0.62)
+            let dx = (u - 0.50).abs();
+            let dy = (v - 0.62).abs();
+            let d_star = (dx + dy) - 0.14;
+            if d_star < 0.025 {
+                let cov = ((0.025 - d_star) / 0.04).clamp(0.0, 1.0);
+                r = r * (1.0 - cov) + 255.0 * cov;
+                g = g * (1.0 - cov) + 255.0 * cov;
+                b = b * (1.0 - cov) + 255.0 * cov;
+                a = a.max(cov);
+            }
+            let idx = (y * w + x) * 4;
+            slice[idx] = b.clamp(0.0, 255.0) as u8;
+            slice[idx + 1] = g.clamp(0.0, 255.0) as u8;
+            slice[idx + 2] = r.clamp(0.0, 255.0) as u8;
+            slice[idx + 3] = (a.clamp(0.0, 1.0) * 255.0) as u8;
+        }
+    }
+    let hbm_mask = unsafe { CreateBitmap(w as i32, h as i32, 1, 1, None) };
+    let ii = ICONINFO {
+        fIcon: true.into(),
+        xHotspot: 0,
+        yHotspot: 0,
+        hbmMask: hbm_mask,
+        hbmColor: hbm_color,
+    };
+    let ico = unsafe { CreateIconIndirect(&ii) }.ok();
+    let _ = unsafe { DeleteObject(hbm_color.into()) };
+    let _ = unsafe { DeleteObject(hbm_mask.into()) };
+    ico
+}
+
 fn dpi_scale(hwnd: HWND) -> f32 {
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) };
     if dpi == 0 { 1.0 } else { (dpi as f32 / 96.0).max(0.5) }
@@ -620,9 +790,9 @@ fn paint(hwnd: HWND) {
         let f_glyph = Font::new("Segoe Fluent Icons", 14.0, 400, true, k);
 
         let mut hits: Vec<(CR, Hit)> = Vec::with_capacity(64);
-        let (cur_cat, query, scroll, selected, hov, toast) = UI.with(|u| {
+        let (cur_cat, query, scroll, selected, slide, report_open, report_kind, report_text, hov, toast) = UI.with(|u| {
             let s = u.borrow();
-            (s.cat, s.query.clone(), s.scroll, s.selected, s.hover.clone(), s.toast.clone())
+            (s.cat, s.query.clone(), s.scroll, s.selected, s.preview_slide, s.report_open, s.report_kind, s.report_text.clone(), s.hover.clone(), s.toast.clone())
         });
         let is_hov = |hh: &Hit| hov.as_ref() == Some(hh);
 
@@ -705,44 +875,58 @@ fn paint(hwnd: HWND) {
         let body_bot = if toast.is_empty() { h - 16.0 } else { h - 54.0 };
 
         if let Some(idx) = selected.filter(|&i| i < CATALOG.len()) {
-            // --- ITEM DETAIL VIEW ---
+            // --- ITEM DETAIL VIEW (Multi-Preview Gallery + Install/Apply/Browse + Report Bug) ---
             let it = &CATALOG[idx];
             let back_r = CR { left: cx0, top: body_top, right: cx0 + 96.0, bottom: body_top + 32.0 };
             c.fill(back_r, 8.0, if is_hov(&Hit::Back) { chip_hov } else { chip_bg });
-            c.text("\u{2190}  Back", &f_btn, CR { left: back_r.left + 12.0, top: back_r.top, right: back_r.right - 8.0, bottom: back_r.bottom }, ink(0.92));
+            c.text("\u{2190}  Back", &f_btn_c, back_r, ink(0.92));
             hits.push((back_r, Hit::Back));
 
-            let det = CR { left: cx0, top: body_top + 44.0, right: cx1, bottom: (body_top + 360.0).min(body_bot) };
+            let det_bot = if report_open { (body_top + 486.0).min(body_bot) } else { (body_top + 392.0).min(body_bot) };
+            let det = CR { left: cx0, top: body_top + 42.0, right: cx1, bottom: det_bot };
             c.fill(det, 14.0, card_bg);
             c.stroke(det, 14.0, border, 1.0);
 
-            let pv = CR { left: det.left + 20.0, top: det.top + 20.0, right: det.left + 260.0, bottom: det.top + 170.0 };
-            draw_item_preview(c, it, pv, dark, &f_h1, &f_sm);
+            // Main large preview + 3 clickable gallery preview thumbnails underneath
+            let pv = CR { left: det.left + 20.0, top: det.top + 18.0, right: det.left + 280.0, bottom: det.top + 168.0 };
+            draw_item_preview_slide(c, it, pv, dark, &f_h1, &f_sm, slide);
+            let thumb_y = pv.bottom + 8.0;
+            let tw = 82.0;
+            for (si, sl_lbl) in [(0u8, "Desktop"), (1, "Explorer"), (2, "Notch")] {
+                let tr = CR { left: pv.left + si as f32 * (tw + 7.0), top: thumb_y, right: pv.left + si as f32 * (tw + 7.0) + tw, bottom: thumb_y + 46.0 };
+                draw_item_preview_slide(c, it, tr, dark, &f_sm, &f_sm, si);
+                c.stroke(tr, 7.0, if slide == si { acc } else { border }, if slide == si { 1.8 } else { 1.0 });
+                let _ = sl_lbl;
+                hits.push((tr, Hit::Slide(si)));
+            }
 
             let tx = pv.right + 22.0;
             let tr = det.right - 20.0;
-            c.text(it.name, &f_h1, CR { left: tx, top: det.top + 18.0, right: tr, bottom: det.top + 48.0 }, ink(0.96));
+            c.text(it.name, &f_h1, CR { left: tx, top: det.top + 16.0, right: tr, bottom: det.top + 46.0 }, ink(0.96));
             let meta = format!("{}  \u{00B7}  by {}  \u{00B7}  v{}  \u{00B7}  {}", it.cat.label(), it.author, it.version, it.size);
-            c.text(&meta, &f_sm, CR { left: tx, top: det.top + 50.0, right: tr, bottom: det.top + 70.0 }, ink(0.62));
-            c.text(it.summary, &f_body, CR { left: tx, top: det.top + 76.0, right: tr, bottom: det.top + 120.0 }, ink(0.86));
+            c.text(&meta, &f_sm, CR { left: tx, top: det.top + 48.0, right: tr, bottom: det.top + 68.0 }, ink(0.62));
+            c.text(it.summary, &f_body, CR { left: tx, top: det.top + 74.0, right: tr, bottom: det.top + 122.0 }, ink(0.86));
 
             let inst = is_installed(it);
             let badge_txt = if inst {
-                "Installed locally"
+                "Installed locally · Ready to apply or browse"
             } else if it.in_dev_online {
                 "Online pack · In Development (Local Preview Ready)"
             } else {
                 "Built-in AetherRS Pack"
             };
             let badge_col = if inst { green } else if it.in_dev_online { amber } else { acc };
-            c.text(badge_txt, &f_sm, CR { left: tx, top: det.top + 126.0, right: tr, bottom: det.top + 146.0 }, badge_col);
+            c.text(badge_txt, &f_sm, CR { left: tx, top: det.top + 128.0, right: tr, bottom: det.top + 148.0 }, badge_col);
 
-            // Action row
-            let ay = det.top + 190.0;
+            // Action row (Install / Apply / Edit Desktop / Browse / Report Bug / Uninstall)
+            let ay = thumb_y + 58.0;
             let mut ax = det.left + 20.0;
             let mut add_btn = |lbl: &str, hit: Hit, primary: bool, danger: bool| {
-                let bw = (c.text_w(lbl, &f_btn) + 28.0).max(102.0);
-                let br = CR { left: ax, top: ay, right: ax + bw, bottom: ay + 36.0 };
+                let bw = (c.text_w(lbl, &f_btn_c) + 24.0).max(94.0);
+                if ax + bw > det.right - 16.0 {
+                    return;
+                }
+                let br = CR { left: ax, top: ay, right: ax + bw, bottom: ay + 34.0 };
                 let bg_b = if primary {
                     acc
                 } else if danger {
@@ -753,10 +937,10 @@ fn paint(hwnd: HWND) {
                     chip_bg
                 };
                 let fg_b = if primary || danger { on_acc } else { ink(0.92) };
-                c.fill(br, 9.0, bg_b);
+                c.fill(br, 8.0, bg_b);
                 c.text(lbl, &f_btn_c, br, fg_b);
                 hits.push((br, hit));
-                ax += bw + 10.0;
+                ax += bw + 8.0;
             };
 
             if !inst {
@@ -768,15 +952,48 @@ fn paint(hwnd: HWND) {
                 add_btn("Install & Apply", Hit::Apply(idx), false, false);
             }
             if it.widget_id.is_some() || it.cat == Cat::Themes {
-                add_btn("Open Edit Desktop", Hit::EditDesktop(idx), false, false);
+                add_btn("Edit Desktop", Hit::EditDesktop(idx), false, false);
             }
             add_btn("Browse Folder", Hit::Browse(idx), false, false);
+            add_btn(if report_open { "Close Report" } else { "Report Bug" }, Hit::ToggleReport, false, false);
             if inst {
                 add_btn("Uninstall", Hit::Remove(idx), false, true);
             }
 
             let path_s = format!("Local package directory: {}", item_dir(it).display());
-            c.text(&path_s, &f_sm, CR { left: det.left + 20.0, top: ay + 52.0, right: det.right - 20.0, bottom: ay + 74.0 }, ink(0.56));
+            c.text(&path_s, &f_sm, CR { left: det.left + 20.0, top: ay + 44.0, right: det.right - 20.0, bottom: ay + 64.0 }, ink(0.56));
+
+            // Inline Bug / Issue Reporter panel per Store item
+            if report_open {
+                let ry = ay + 70.0;
+                let rbox = CR { left: det.left + 20.0, top: ry, right: det.right - 20.0, bottom: det.bottom - 14.0 };
+                c.fill(rbox, 10.0, chip_bg);
+                c.stroke(rbox, 10.0, border, 1.0);
+                c.text("Report a bug or visual issue for this package", &f_btn, CR { left: rbox.left + 12.0, top: rbox.top + 8.0, right: rbox.right - 12.0, bottom: rbox.top + 28.0 }, ink(0.94));
+                let mut kx = rbox.left + 12.0;
+                for (ki, klbl) in REPORT_KINDS.iter().enumerate() {
+                    let kw = (c.text_w(klbl, &f_sm_c) + 18.0).max(66.0);
+                    let kr = CR { left: kx, top: rbox.top + 32.0, right: kx + kw, bottom: rbox.top + 56.0 };
+                    let kon = report_kind == ki as u8;
+                    c.fill(kr, 7.0, if kon { acc } else { card_bg });
+                    c.text(klbl, &f_sm_c, kr, if kon { on_acc } else { ink(0.86) });
+                    hits.push((kr, Hit::ReportKind(ki as u8)));
+                    kx += kw + 6.0;
+                }
+                let inp = CR { left: rbox.left + 12.0, top: rbox.top + 64.0, right: rbox.right - 240.0, bottom: rbox.top + 96.0 };
+                c.fill(inp, 8.0, card_bg);
+                c.stroke(inp, 8.0, acc, 1.2);
+                let hint = if report_text.is_empty() { "Type issue details here (saved locally, no personal data)\u{2026}" } else { &report_text };
+                c.text(hint, &f_sm, CR { left: inp.left + 10.0, top: inp.top, right: inp.right - 8.0, bottom: inp.bottom }, ink(if report_text.is_empty() { 0.48 } else { 0.94 }));
+                let sub_r = CR { left: inp.right + 8.0, top: inp.top, right: inp.right + 118.0, bottom: inp.bottom };
+                c.fill(sub_r, 8.0, acc);
+                c.text("Save Report", &f_sm_c, sub_r, on_acc);
+                hits.push((sub_r, Hit::SubmitReport(idx)));
+                let dir_r = CR { left: sub_r.right + 6.0, top: inp.top, right: rbox.right - 12.0, bottom: inp.bottom };
+                c.fill(dir_r, 8.0, card_bg);
+                c.text("Reports Folder", &f_sm_c, dir_r, ink(0.88));
+                hits.push((dir_r, Hit::OpenReportsDir));
+            }
         } else {
             // --- CATEGORY GRID VIEW ---
             c.text(cur_cat.label(), &f_h1, CR { left: cx0, top: body_top, right: cx1, bottom: body_top + 30.0 }, ink(0.96));
@@ -882,10 +1099,49 @@ fn handle_click(h: HWND, hit: Hit) {
             let mut s = u.borrow_mut();
             s.cat = cat;
             s.selected = None;
+            s.report_open = false;
             s.scroll = 0.0;
         }),
-        Hit::Card(idx) => UI.with(|u| u.borrow_mut().selected = Some(idx)),
-        Hit::Back => UI.with(|u| u.borrow_mut().selected = None),
+        Hit::Card(idx) => UI.with(|u| {
+            let mut s = u.borrow_mut();
+            s.selected = Some(idx);
+            s.preview_slide = 0;
+            s.report_open = false;
+        }),
+        Hit::Back => UI.with(|u| {
+            let mut s = u.borrow_mut();
+            s.selected = None;
+            s.report_open = false;
+        }),
+        Hit::Slide(si) => UI.with(|u| u.borrow_mut().preview_slide = si),
+        Hit::ToggleReport => UI.with(|u| {
+            let mut s = u.borrow_mut();
+            s.report_open = !s.report_open;
+        }),
+        Hit::ReportKind(k) => UI.with(|u| u.borrow_mut().report_kind = k),
+        Hit::SubmitReport(idx) => {
+            if let Some(it) = CATALOG.get(idx) {
+                let (k, txt) = UI.with(|u| {
+                    let s = u.borrow();
+                    (s.report_kind, s.report_text.clone())
+                });
+                let msg = match save_bug_report(it, k, &txt) {
+                    Ok(p) => format!("Issue report saved to {}", p.display()),
+                    Err(e) => format!("Could not save report: {e}"),
+                };
+                UI.with(|u| {
+                    let mut s = u.borrow_mut();
+                    s.report_text.clear();
+                    s.report_open = false;
+                    s.toast = msg;
+                });
+            }
+        }
+        Hit::OpenReportsDir => {
+            let dir = reports_dir();
+            open_in_explorer(&dir);
+            UI.with(|u| u.borrow_mut().toast = format!("Opened {}", dir.display()));
+        }
         Hit::Install(idx) => {
             if let Some(it) = CATALOG.get(idx) {
                 let msg = match install_local_pack(it) {
@@ -993,7 +1249,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if !ch.is_control() {
                     UI.with(|u| {
                         let mut s = u.borrow_mut();
-                        if s.query.chars().count() < 48 {
+                        if s.report_open {
+                            if s.report_text.chars().count() < 160 {
+                                s.report_text.push(ch);
+                            }
+                        } else if s.query.chars().count() < 48 {
                             s.query.push(ch);
                             s.selected = None;
                             s.scroll = 0.0;
@@ -1009,8 +1269,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 0x08 => {
                     UI.with(|u| {
                         let mut s = u.borrow_mut();
-                        s.query.pop();
-                        s.scroll = 0.0;
+                        if s.report_open {
+                            s.report_text.pop();
+                        } else {
+                            s.query.pop();
+                            s.scroll = 0.0;
+                        }
                     });
                     repaint(h);
                 }
@@ -1110,6 +1374,14 @@ pub fn run() -> i32 {
         };
         let dark = app_frame::want_dark();
         app_frame::apply_frame(hwnd, dark, false);
+        // Attach custom AetherRS Store icon (32px taskbar/Alt+Tab + 16px titlebar)
+        use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, ICON_BIG, ICON_SMALL, WM_SETICON};
+        if let Some(big) = make_store_icon(32) {
+            let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(big.0 as isize)));
+        }
+        if let Some(sm) = make_store_icon(16) {
+            let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(sm.0 as isize)));
+        }
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = InvalidateRect(Some(hwnd), None, false);
 

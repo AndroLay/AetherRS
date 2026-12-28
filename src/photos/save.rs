@@ -95,12 +95,31 @@ fn swap_in(target: &Path, write: impl FnOnce(&Path) -> Res<()>) -> Result<(), St
 
 /// Premultiplied BGRA pixels to a PNG file.
 pub fn write_png(out: &str, px: &[u8], w: u32, h: u32) -> Result<(), String> {
+    write_with_container(out, px, w, h, GUID_ContainerFormatPng)
+}
+
+/// Premultiplied BGRA pixels to PNG, JPEG, or BMP atomically.
+pub fn write_with_container(out: &str, px: &[u8], w: u32, h: u32, container: GUID) -> Result<(), String> {
     swap_in(Path::new(out), |tmp| unsafe {
         let f = factory()?;
         let bmp = f.CreateBitmapFromMemory(w, h, &GUID_WICPixelFormat32bppPBGRA, w * 4, px)?;
-        encode(&f, tmp, &GUID_ContainerFormatPng, |frame, bag| {
+        let want_fmt = if container == GUID_ContainerFormatJpeg {
+            GUID_WICPixelFormat24bppBGR
+        } else {
+            GUID_WICPixelFormat32bppBGRA
+        };
+        encode(&f, tmp, &container, |frame, bag| {
+            if container == GUID_ContainerFormatJpeg {
+                if let Some(bag) = bag {
+                    let p = PROPBAG2 {
+                        pstrName: windows::core::PWSTR(w!("ImageQuality").0 as *mut _),
+                        ..Default::default()
+                    };
+                    let _ = bag.Write(1, &p, &VARIANT::from(0.95f32));
+                }
+            }
             frame.Initialize(bag)?;
-            write_pixels(&f, frame, &bmp.cast()?, GUID_WICPixelFormat32bppBGRA)
+            write_pixels(&f, frame, &bmp.cast()?, want_fmt)
         })
     })
 }

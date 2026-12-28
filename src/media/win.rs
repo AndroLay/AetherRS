@@ -491,6 +491,24 @@ fn activate(h: HWND, hit: Hit) {
                 p.redraw();
             });
         }
+        Hit::LibTab(tab) => {
+            with(|p| {
+                p.lib_tab = tab;
+                p.lib_scroll = 0.0;
+                p.redraw();
+            });
+        }
+        Hit::LibAddFolder => {
+            if let Some(dir) = dialogs::open_folder(h) {
+                with(|p| p.add_library_folder(dir));
+            }
+        }
+        Hit::LibRefresh => {
+            with(|p| p.refresh_library());
+        }
+        Hit::BackToLibrary => {
+            with(|p| p.back_to_library());
+        }
         Hit::ResumeLast => command(h, C_RESUME),
         Hit::More => {
             let r = with(|p| p.hits.iter().rev().find(|(_, x)| *x == Hit::More).map(|(r, _)| *r)).flatten();
@@ -930,7 +948,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let _ = ClientToScreen(h, &mut pt);
                 match hit {
                     Some(Hit::Row(i)) => menu(h, pt, Some(i), false),
-                    Some(Hit::LibRow(i)) => lib_menu(h, pt, i),
+                    Some(Hit::LibRow(i)) | Some(Hit::LibAdd(i)) => lib_menu(h, pt, i),
                     Some(Hit::Content) | None => menu(h, pt, None, false),
                     _ => {}
                 }
@@ -955,8 +973,18 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     let lr = p.lib_rect;
                     if p.queue_open && x >= q.left && x < q.right && y >= q.top && y < q.bottom {
                         p.scroll_queue(-delta * ROW * p.scale * 1.5);
-                    } else if (p.lib_open || p.queue.is_empty()) && x >= lr.left && x < lr.right && y >= lr.top && y < lr.bottom {
-                        let row_h = if p.queue.is_empty() { 48.0 * p.scale } else { ROW * p.scale };
+                    } else if p.queue.is_empty() {
+                        let (cw, _) = p.client();
+                        let side_w = if cw >= 620.0 * p.scale { 210.0 * p.scale } else { 0.0 };
+                        if side_w > 0.0 && x < side_w && y >= 52.0 * p.scale {
+                            p.lib_side_scroll =
+                                (p.lib_side_scroll - delta * 64.0 * p.scale).clamp(0.0, p.lib_side_max_scroll);
+                        } else {
+                            p.lib_scroll = (p.lib_scroll - delta * 92.0 * p.scale).clamp(0.0, p.lib_grid_max_scroll);
+                        }
+                        p.redraw();
+                    } else if p.lib_open && x >= lr.left && x < lr.right && y >= lr.top && y < lr.bottom {
+                        let row_h = ROW * p.scale;
                         let max_s = (p.lib_items.len() as f32 * row_h - (lr.bottom - lr.top)).max(0.0);
                         p.lib_scroll = (p.lib_scroll - delta * row_h * 1.5).clamp(0.0, max_s);
                         p.redraw();
@@ -1069,6 +1097,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 if lp.0 != 0 {
                     let a = Box::from_raw(lp.0 as *mut Art);
                     with(|p| p.set_art(*a));
+                }
+                LRESULT(0)
+            }
+            x if x == super::extras::WM_MEDIA_THUMB => {
+                if lp.0 != 0 {
+                    let t = Box::from_raw(lp.0 as *mut super::extras::MediaThumb);
+                    with(|p| p.on_media_thumb(*t));
                 }
                 LRESULT(0)
             }
@@ -1331,10 +1366,7 @@ pub fn run() -> i32 {
             LAST_COPY.with(|l| *l.borrow_mut() = Some(Instant::now()));
             open_paths(args, false);
         } else {
-            with(|p| {
-                p.lib_items = super::extras::scan_library();
-                p.redraw();
-            });
+            with(|p| p.refresh_library());
         }
         let _ = UpdateWindow(h);
 
@@ -1373,6 +1405,8 @@ pub(super) fn has_saved_queue() -> bool {
 }
 
 fn lib_menu(h: HWND, pt: POINT, idx: usize) {
+    const C_LIB_COPY: u32 = 9101;
+    const C_LIB_PROPS: u32 = 9102;
     let Some(path) = with(|p| p.lib_items.get(idx).cloned()).flatten() else { return };
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
@@ -1380,7 +1414,9 @@ fn lib_menu(h: HWND, pt: POINT, idx: usize) {
         add(m, C_LIB_NEXT, "Play next", true, false);
         add(m, C_LIB_ADD, "Add to queue", true, false);
         sep(m);
-        add(m, C_LIB_FOLDER, "Show in folder", true, false);
+        add(m, C_LIB_FOLDER, "Open folder in File Explorer", true, false);
+        add(m, C_LIB_COPY, "Copy path", true, false);
+        add(m, C_LIB_PROPS, "Properties", true, false);
         with(|p| p.menu_open = true);
         let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), h, None).0 as u32;
         let _ = DestroyMenu(m);
@@ -1405,6 +1441,12 @@ fn lib_menu(h: HWND, pt: POINT, idx: usize) {
             }
             C_LIB_ADD => open_paths(vec![path], true),
             C_LIB_FOLDER => dialogs::show_in_folder(&path),
+            C_LIB_COPY => {
+                if crate::photos::actions::copy_path(h, &path) {
+                    with(|p| p.say("Path copied"));
+                }
+            }
+            C_LIB_PROPS => dialogs::properties(h, &path),
             _ => {}
         }
     }

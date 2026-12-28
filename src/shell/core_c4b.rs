@@ -1461,9 +1461,15 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             let had = USB_COUNT.get() > 0;
             usb_refresh(ev == DBT_DEVICEARRIVAL);
             if !super::qs_ops::dnd_is_on() {
-                let theme = ini_string("shell", "sounds", "windows", 16);
-                let sv = ini_int("shell", "soundvol", 60).clamp(0, 100) as u32;
-                crate::tones::play_event(&theme, if ev == DBT_DEVICEARRIVAL { "in" } else { "out" }, sv);
+                use std::sync::atomic::{AtomicU64, Ordering};
+                static LAST_DEV_SND: AtomicU64 = AtomicU64::new(0);
+                let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+                if now.saturating_sub(LAST_DEV_SND.load(Ordering::Relaxed)) >= 4000 {
+                    LAST_DEV_SND.store(now, Ordering::Relaxed);
+                    let theme = ini_string("shell", "sounds", "windows", 16);
+                    let sv = ini_int("shell", "soundvol", 60).clamp(0, 100) as u32;
+                    crate::tones::play_event(&theme, if ev == DBT_DEVICEARRIVAL { "in" } else { "out" }, sv);
+                }
             }
             if had != (USB_COUNT.get() > 0) {
                 relayout();

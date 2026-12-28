@@ -18,6 +18,7 @@ use super::{Hit, View};
 
 pub const BAR: f32 = 48.0;
 pub const INFO_W: f32 = 320.0;
+pub const EDIT_PANEL_W: f32 = 284.0;
 const BTN: f32 = 40.0;
 const D2DERR_RECREATE_TARGET: i32 = 0x8899_000Cu32 as i32;
 
@@ -339,7 +340,9 @@ pub fn paint(v: &mut View, hdc: HDC) {
     let pl = pal(v.dark);
     let shell = v.full;
     v.hits.clear();
-    if v.bmp.is_none() {
+    if v.edit_mode {
+        v.rebuild_edit_bmp();
+    } else if v.bmp.is_none() {
         if let Some(d) = v.cur.clone() {
             let src_px = if d.anim.len() > 1 {
                 &d.anim[v.anim_idx % d.anim.len()].0
@@ -396,16 +399,27 @@ pub fn paint(v: &mut View, hdc: HDC) {
     v.layout_zoom();
 
     // Picture.
-    if let (Some(bmp), Some(d)) = (v.bmp.clone(), v.cur.clone()) {
+    let active_bmp = if v.edit_mode { v.edit_bmp.clone().or_else(|| v.bmp.clone()) } else { v.bmp.clone() };
+    if let (Some(bmp), Some(d)) = (active_bmp, v.cur.clone()) {
         let (q, flip) = v.turns();
         let fl = if flip { -1.0 } else { 1.0 };
         let z = v.zoom * d.src_w as f32 / d.w.max(1) as f32;
-        let (a, b, c, e) = match q {
+        let (mut a, mut b, mut c, mut e) = match q {
             0 => (fl, 0.0, 0.0, 1.0),
             1 => (0.0, -1.0, fl, 0.0),
             2 => (-fl, 0.0, 0.0, -1.0),
             _ => (0.0, 1.0, -fl, 0.0),
         };
+        if v.edit_mode {
+            if v.edit_params.flip_h {
+                a = -a;
+                b = -b;
+            }
+            if v.edit_params.flip_v {
+                c = -c;
+                e = -e;
+            }
+        }
         let cx = (area.left + area.right) / 2.0 + v.pan.0;
         let cy = (area.top + area.bottom) / 2.0 + v.pan.1;
         let m = Matrix3x2 { M11: a * z, M12: c * z, M21: b * z, M22: e * z, M31: cx.round(), M32: cy.round() };
@@ -473,9 +487,57 @@ pub fn paint(v: &mut View, hdc: HDC) {
         p.text(hint, &f.dim, rect(hr.left + 14.0 * s, hr.top, hr.right - 14.0 * s, hr.bottom), pl.text);
     }
 
+    // Interactive Windows 11 Editor crop frame with rule-of-thirds overlay.
+    if v.edit_mode && v.edit_tab == super::edit::EditTab::Crop {
+        if let Some(ir) = v.img_screen_rect() {
+            let iw = (ir.right - ir.left).max(1.0);
+            let ih = (ir.bottom - ir.top).max(1.0);
+            let cr = if let Some((a, b)) = v.edit_crop_drag {
+                rect(a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))
+            } else {
+                let c = v.edit_params.crop_norm;
+                rect(ir.left + c[0] * iw, ir.top + c[1] * ih, ir.left + c[2] * iw, ir.top + c[3] * ih)
+            };
+            let dim = rgba(0.0, 0.0, 0.0, 0.52);
+            p.fill(rect(ir.left, ir.top, ir.right, cr.top.max(ir.top)), 0.0, dim);
+            p.fill(rect(ir.left, cr.bottom.min(ir.bottom), ir.right, ir.bottom), 0.0, dim);
+            p.fill(rect(ir.left, cr.top.max(ir.top), cr.left.max(ir.left), cr.bottom.min(ir.bottom)), 0.0, dim);
+            p.fill(rect(cr.right.min(ir.right), cr.top.max(ir.top), ir.right, cr.bottom.min(ir.bottom)), 0.0, dim);
+            unsafe {
+                // Rule-of-thirds grid lines
+                p.br.SetColor(&rgba(1.0, 1.0, 1.0, 0.35));
+                let cw_c = cr.right - cr.left;
+                let ch_c = cr.bottom - cr.top;
+                for k in 1..=2 {
+                    let fk = k as f32 / 3.0;
+                    let gx = cr.left + cw_c * fk;
+                    let gy = cr.top + ch_c * fk;
+                    p.rt.DrawLine(Vector2 { X: gx, Y: cr.top }, Vector2 { X: gx, Y: cr.bottom }, &p.br, 1.0, None);
+                    p.rt.DrawLine(Vector2 { X: cr.left, Y: gy }, Vector2 { X: cr.right, Y: gy }, &p.br, 1.0, None);
+                }
+                p.br.SetColor(&rgba(1.0, 1.0, 1.0, 0.96));
+                p.rt.DrawRectangle(&cr, &p.br, 2.0 * s, None);
+            }
+            let hs = 10.0 * s;
+            let corners = [
+                rect(cr.left - 2.0, cr.top - 2.0, cr.left + hs, cr.top + 3.0 * s),
+                rect(cr.left - 2.0, cr.top - 2.0, cr.left + 3.0 * s, cr.top + hs),
+                rect(cr.right - hs, cr.top - 2.0, cr.right + 2.0, cr.top + 3.0 * s),
+                rect(cr.right - 3.0 * s, cr.top - 2.0, cr.right + 2.0, cr.top + hs),
+                rect(cr.left - 2.0, cr.bottom - 3.0 * s, cr.left + hs, cr.bottom + 2.0),
+                rect(cr.left - 2.0, cr.bottom - hs, cr.left + 3.0 * s, cr.bottom + 2.0),
+                rect(cr.right - hs, cr.bottom - 3.0 * s, cr.right + 2.0, cr.bottom + 2.0),
+                rect(cr.right - 3.0 * s, cr.bottom - hs, cr.right + 2.0, cr.bottom + 2.0),
+            ];
+            for hr in corners {
+                p.fill(hr, 1.0, gray(1.0));
+            }
+        }
+    }
+
     // Previous / next arrows while the pointer is over the picture.
     let (mx, my) = (v.mouse.0 as f32, v.mouse.1 as f32);
-    if v.list.len() > 1 && !v.slideshow && inside(&area, mx, my) && v.drag.is_none() {
+    if !v.edit_mode && v.list.len() > 1 && !v.slideshow && inside(&area, mx, my) && v.drag.is_none() {
         let bw = 40.0 * s;
         let bh = 40.0 * s;
         let cy = (area.top + area.bottom) / 2.0;
@@ -490,7 +552,13 @@ pub fn paint(v: &mut View, hdc: HDC) {
     }
 
     // Toolbar (hidden in full screen until the pointer moves).
-    if v.bar_visible() {
+    if v.edit_mode {
+        let bar = rect(0.0, 0.0, cw, BAR * s);
+        p.fill(bar, 0.0, pl.bar);
+        p.fill(rect(0.0, BAR * s - 1.0, cw, BAR * s), 0.0, pl.line);
+        paint_editor_toolbar(&p, &pl, v, cw);
+        paint_editor_panel(&p, &pl, v, cw, ch);
+    } else if v.bar_visible() {
         let bar = rect(0.0, 0.0, cw, BAR * s);
         p.fill(bar, 0.0, if shell { pl.float } else { pl.bar });
         if !shell {
@@ -505,7 +573,7 @@ pub fn paint(v: &mut View, hdc: HDC) {
     }
 
     // File information panel.
-    if v.info && !v.slideshow {
+    if !v.edit_mode && v.info && !v.slideshow {
         info_panel(&p, &pl, v, cw, ch);
     }
 
@@ -644,7 +712,7 @@ fn toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
     let gap = 2.0 * s;
     let zw = 60.0 * s;
     let sep = 13.0 * s;
-    let center_w = bw * 8.0 + zw + gap * 9.0 + sep;
+    let center_w = bw * 9.0 + zw + gap * 10.0 + sep;
     let right_w = bw * 2.0 + gap;
     let mut x = ((cw - center_w) / 2.0).max(16.0 * s + 160.0 * s);
     if x + center_w > cw - right_w - 16.0 * s {
@@ -698,6 +766,7 @@ fn toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
     p.fill(rect(x + sep / 2.0 - 0.5 * s, 14.0 * s, x + sep / 2.0 + 0.5 * s, (BAR - 14.0) * s), 0.0, pl.line);
     x += sep;
     button(p, pl, v, slot(&mut x, bw), Hit::Fit, '\u{E9A6}', false);
+    button(p, pl, v, slot(&mut x, bw), Hit::EditBtn, '\u{E70F}', false);
     button(p, pl, v, slot(&mut x, bw), Hit::Rotate, '\u{E7AD}', false);
     let crop_on = v.crop_mode;
     button(p, pl, v, slot(&mut x, bw), Hit::Crop, '\u{E7A8}', crop_on);
@@ -867,9 +936,10 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
         v.hits.push((fit_r, Hit::GalFit));
     }
 
-    // Left sidebar (responsive: shown when window width >= 620 DIPs).
+    // Left sidebar (responsive & scrollable: shown when window width >= 620 DIPs).
     let side_w = if cw >= 620.0 * s { 202.0 * s } else { 0.0 };
     if side_w > 0.0 {
+        let side_vp = rect(0.0, bar_h, side_w - 1.0, ch);
         p.fill(rect(0.0, bar_h, side_w, ch), 0.0, pl.bar);
         p.fill(rect(side_w - 1.0, bar_h, side_w, ch), 0.0, pl.line);
 
@@ -882,7 +952,6 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
         let shot_n = v.gallery_items.iter().filter(|it| it.is_screenshot).count();
         let cam_n = v.gallery_items.iter().filter(|it| it.is_camera).count();
 
-        let mut sy = bar_h + 12.0 * s;
         let row_h = 34.0 * s;
         let static_tabs = [
             (super::GalleryTab::All, '\u{E91B}', "All photos", all_n),
@@ -890,25 +959,44 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
             (super::GalleryTab::Screenshots, '\u{E722}', "Screenshots", shot_n),
             (super::GalleryTab::CameraRoll, '\u{E8B9}', "Camera Roll", cam_n),
         ];
+        let folders_cnt = v.gallery_folders.len();
+        let mut total_side_h = 12.0 * s + static_tabs.len() as f32 * (row_h + 3.0 * s) + 14.0 * s;
+        if folders_cnt > 0 {
+            total_side_h += 38.0 * s + folders_cnt as f32 * (row_h + 2.0 * s);
+        }
+        let side_vp_h = (ch - bar_h).max(1.0);
+        v.gallery_side_max_scroll = (total_side_h - side_vp_h).max(0.0);
+        v.gallery_side_scroll = v.gallery_side_scroll.clamp(0.0, v.gallery_side_max_scroll);
+
+        unsafe {
+            p.rt.PushAxisAlignedClip(&side_vp, D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+
+        let mut sy = bar_h + 12.0 * s - v.gallery_side_scroll;
         for (tab, g, lbl, cnt) in static_tabs {
-            let r = rect(10.0 * s, sy, side_w - 10.0 * s, sy + row_h);
-            let active = v.gallery_tab == tab;
-            let hit = Hit::GalTab(tab);
-            if active {
-                p.fill(r, 7.0 * s, rgba(acc.r, acc.g, acc.b, 0.18));
-                p.fill(rect(r.left, r.top + 7.0 * s, r.left + 3.0 * s, r.bottom - 7.0 * s), 1.5 * s, acc);
-            } else if v.hot == Some(hit) {
-                p.fill(r, 7.0 * s, pl.hover);
+            let r = rect(10.0 * s, sy, side_w - 12.0 * s, sy + row_h);
+            if r.bottom > bar_h && r.top < ch {
+                let active = v.gallery_tab == tab;
+                let hit = Hit::GalTab(tab);
+                if active {
+                    p.fill(r, 7.0 * s, rgba(acc.r, acc.g, acc.b, 0.18));
+                    p.fill(rect(r.left, r.top + 7.0 * s, r.left + 3.0 * s, r.bottom - 7.0 * s), 1.5 * s, acc);
+                } else if v.hot == Some(hit) {
+                    p.fill(r, 7.0 * s, pl.hover);
+                }
+                p.glyph(g, rect(r.left + 8.0 * s, r.top, r.left + 32.0 * s, r.bottom), if active { acc } else { pl.text });
+                p.text(lbl, &p.f.text, rect(r.left + 36.0 * s, r.top, r.right - 36.0 * s, r.bottom), if active { acc } else { pl.text });
+                let cs = cnt.to_string();
+                p.text(&cs, &p.f.dim, rect(r.right - 36.0 * s, r.top, r.right - 8.0 * s, r.bottom), pl.dim);
+                let vr = rect(r.left, r.top.max(bar_h), r.right, r.bottom.min(ch));
+                if vr.bottom > vr.top {
+                    v.hits.push((vr, hit));
+                }
             }
-            p.glyph(g, rect(r.left + 8.0 * s, r.top, r.left + 32.0 * s, r.bottom), if active { acc } else { pl.text });
-            p.text(lbl, &p.f.text, rect(r.left + 36.0 * s, r.top, r.right - 36.0 * s, r.bottom), if active { acc } else { pl.text });
-            let cs = cnt.to_string();
-            p.text(&cs, &p.f.dim, rect(r.right - 36.0 * s, r.top, r.right - 8.0 * s, r.bottom), pl.dim);
-            v.hits.push((r, hit));
             sy += row_h + 3.0 * s;
         }
 
-        if !v.gallery_folders.is_empty() && sy + 36.0 * s < ch {
+        if !v.gallery_folders.is_empty() {
             sy += 6.0 * s;
             p.fill(rect(16.0 * s, sy, side_w - 16.0 * s, sy + 1.0), 0.0, pl.line);
             sy += 10.0 * s;
@@ -916,26 +1004,39 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
             sy += 22.0 * s;
             let folders = v.gallery_folders.clone();
             for (fi, (fname, _, cnt)) in folders.iter().enumerate() {
-                if sy + row_h > ch - 10.0 * s {
-                    break;
+                let r = rect(10.0 * s, sy, side_w - 12.0 * s, sy + row_h);
+                if r.bottom > bar_h && r.top < ch {
+                    let tab = super::GalleryTab::Folder(fi);
+                    let hit = Hit::GalTab(tab);
+                    let active = v.gallery_tab == tab;
+                    if active {
+                        p.fill(r, 7.0 * s, rgba(acc.r, acc.g, acc.b, 0.18));
+                        p.fill(rect(r.left, r.top + 7.0 * s, r.left + 3.0 * s, r.bottom - 7.0 * s), 1.5 * s, acc);
+                    } else if v.hot == Some(hit) {
+                        p.fill(r, 7.0 * s, pl.hover);
+                    }
+                    p.glyph('\u{E8B7}', rect(r.left + 8.0 * s, r.top, r.left + 32.0 * s, r.bottom), if active { acc } else { pl.dim });
+                    p.text(fname, &p.f.text, rect(r.left + 36.0 * s, r.top, r.right - 36.0 * s, r.bottom), if active { acc } else { pl.text });
+                    let cs = cnt.to_string();
+                    p.text(&cs, &p.f.dim, rect(r.right - 36.0 * s, r.top, r.right - 8.0 * s, r.bottom), pl.dim);
+                    let vr = rect(r.left, r.top.max(bar_h), r.right, r.bottom.min(ch));
+                    if vr.bottom > vr.top {
+                        v.hits.push((vr, hit));
+                    }
                 }
-                let tab = super::GalleryTab::Folder(fi);
-                let hit = Hit::GalTab(tab);
-                let active = v.gallery_tab == tab;
-                let r = rect(10.0 * s, sy, side_w - 10.0 * s, sy + row_h);
-                if active {
-                    p.fill(r, 7.0 * s, rgba(acc.r, acc.g, acc.b, 0.18));
-                    p.fill(rect(r.left, r.top + 7.0 * s, r.left + 3.0 * s, r.bottom - 7.0 * s), 1.5 * s, acc);
-                } else if v.hot == Some(hit) {
-                    p.fill(r, 7.0 * s, pl.hover);
-                }
-                p.glyph('\u{E8B7}', rect(r.left + 8.0 * s, r.top, r.left + 32.0 * s, r.bottom), if active { acc } else { pl.dim });
-                p.text(fname, &p.f.text, rect(r.left + 36.0 * s, r.top, r.right - 36.0 * s, r.bottom), if active { acc } else { pl.text });
-                let cs = cnt.to_string();
-                p.text(&cs, &p.f.dim, rect(r.right - 36.0 * s, r.top, r.right - 8.0 * s, r.bottom), pl.dim);
-                v.hits.push((r, hit));
                 sy += row_h + 2.0 * s;
             }
+        }
+
+        unsafe {
+            p.rt.PopAxisAlignedClip();
+        }
+
+        if v.gallery_side_max_scroll > 1.0 {
+            let track_h = (side_vp_h - 12.0 * s).max(20.0);
+            let thumb_h = (track_h * side_vp_h / total_side_h.max(side_vp_h)).clamp(24.0 * s, track_h);
+            let thumb_y = bar_h + 6.0 * s + (track_h - thumb_h) * (v.gallery_side_scroll / v.gallery_side_max_scroll);
+            p.fill(rect(side_w - 6.0 * s, thumb_y, side_w - 2.0 * s, thumb_y + thumb_h), 2.0 * s, pl.dim);
         }
     }
 
@@ -1009,7 +1110,7 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
     v.gallery_max_scroll = (total_h - vp_h).max(0.0);
     v.gallery_scroll = v.gallery_scroll.clamp(0.0, v.gallery_max_scroll);
 
-    let mut need_thumbs: Vec<(String, bool)> = Vec::new();
+    let mut need_thumbs: Vec<String> = Vec::new();
     let (mx, my) = (v.mouse.0 as f32, v.mouse.1 as f32);
 
     // SAFETY: clipped inside viewport, popped immediately after grid loop.
@@ -1034,11 +1135,14 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
             let tr = rect(tx, ty, tx + cell, ty + cell);
 
             let in_prefetch = tr.bottom >= vp.top - cell * 1.5 && tr.top <= vp.bottom + cell * 1.5;
-            if in_prefetch && need_thumbs.len() < 24 {
+            if in_prefetch && need_thumbs.len() < 40 {
                 let path = &v.gallery_items[gi].path;
-                if !v.thumb_bmps.contains_key(path) && !v.gallery_thumbs_requested.contains(path) {
+                if !v.thumb_bmps.contains_key(path)
+                    && !v.gallery_thumbs_requested.contains(path)
+                    && !v.gallery_thumbs_failed.contains(path)
+                {
                     v.gallery_thumbs_requested.insert(path.clone());
-                    need_thumbs.push((path.clone(), true));
+                    need_thumbs.push(path.clone());
                 }
             }
 
@@ -1158,6 +1262,292 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
     }
 
     if !need_thumbs.is_empty() {
-        super::img::request(v.h, need_thumbs);
+        super::img::enqueue_thumbs(v.h, need_thumbs);
+    }
+}
+
+/// Top toolbar for built-in Windows 11 Photos-style Image Editor.
+fn paint_editor_toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
+    let s = v.scale;
+    let acc = crate::aether_settings::ui::accent(v.dark);
+    let on_acc = if v.dark { gray(0.05) } else { gray(1.0) };
+    let top = 7.0 * s;
+    let bot = (BAR - 7.0) * s;
+
+    let cancel_r = rect(12.0 * s, top, 102.0 * s, bot);
+    p.fill(cancel_r, 6.0 * s, if v.hot == Some(Hit::EditCancel) { pl.hover } else { pl.canvas });
+    p.glyph('\u{E72B}', rect(cancel_r.left + 6.0 * s, cancel_r.top, cancel_r.left + 28.0 * s, cancel_r.bottom), pl.text);
+    p.text("Cancel", &p.f.text, rect(cancel_r.left + 30.0 * s, cancel_r.top, cancel_r.right - 6.0 * s, cancel_r.bottom), pl.text);
+    v.hits.push((cancel_r, Hit::EditCancel));
+
+    let tabs = [
+        (super::edit::EditTab::Crop, '\u{E7A8}', "Crop & Rotate", 124.0 * s),
+        (super::edit::EditTab::Adjust, '\u{E9E9}', "Adjustment", 112.0 * s),
+        (super::edit::EditTab::Filter, '\u{E790}', "Filter", 86.0 * s),
+    ];
+    let total_tw: f32 = tabs.iter().map(|t| t.3).sum::<f32>() + 12.0 * s;
+    let mut tx = ((cw - total_tw) * 0.5).max(114.0 * s);
+    for (tab, g, lbl, tw) in tabs {
+        let r = rect(tx, top, tx + tw, bot);
+        let active = v.edit_tab == tab;
+        let hit = Hit::EditTab(tab);
+        if active {
+            p.fill(r, 6.0 * s, rgba(acc.r, acc.g, acc.b, 0.20));
+            p.fill(rect(r.left + 12.0 * s, r.bottom - 2.5 * s, r.right - 12.0 * s, r.bottom), 1.0, acc);
+        } else if v.hot == Some(hit) {
+            p.fill(r, 6.0 * s, pl.hover);
+        }
+        p.glyph(g, rect(r.left + 6.0 * s, r.top, r.left + 26.0 * s, r.bottom), if active { acc } else { pl.text });
+        p.text(lbl, &p.f.text, rect(r.left + 28.0 * s, r.top, r.right - 6.0 * s, r.bottom), if active { acc } else { pl.text });
+        v.hits.push((r, hit));
+        tx += tw + 6.0 * s;
+    }
+
+    let mut rx = cw - 12.0 * s;
+    let save_w = 78.0 * s;
+    let save_r = rect(rx - save_w, top, rx, bot);
+    p.fill(save_r, 6.0 * s, acc);
+    p.text("Save", &p.f.center, save_r, on_acc);
+    v.hits.push((save_r, Hit::EditSave));
+    rx = save_r.left - 8.0 * s;
+
+    let copy_w = 104.0 * s;
+    let copy_r = rect(rx - copy_w, top, rx, bot);
+    p.fill(copy_r, 6.0 * s, if v.hot == Some(Hit::EditSaveCopy) { pl.hover } else { pl.canvas });
+    p.text("Save a copy", &p.f.center, copy_r, pl.text);
+    v.hits.push((copy_r, Hit::EditSaveCopy));
+    rx = copy_r.left - 8.0 * s;
+
+    let reset_w = 68.0 * s;
+    if rx - reset_w > tx + 8.0 * s {
+        let reset_r = rect(rx - reset_w, top, rx, bot);
+        p.fill(reset_r, 6.0 * s, if v.hot == Some(Hit::EditReset) { pl.hover } else { pl.canvas });
+        p.text("Reset", &p.f.center, reset_r, if v.edit_params.is_dirty() { pl.text } else { pl.dim });
+        v.hits.push((reset_r, Hit::EditReset));
+    }
+}
+
+/// Right inspector sidebar for Windows 11 Photos-style Image Editor.
+fn paint_editor_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
+    let s = v.scale;
+    let top = BAR * s;
+    let l = cw - EDIT_PANEL_W * s;
+    let acc = crate::aether_settings::ui::accent(v.dark);
+    let panel_vp = rect(l + 1.0, top, cw, ch);
+
+    p.fill(rect(l, top, cw, ch), 0.0, pl.bar);
+    p.fill(rect(l, top, l + 1.0, ch), 0.0, pl.line);
+
+    let vp_h = (ch - top).max(1.0);
+    let total_h = match v.edit_tab {
+        super::edit::EditTab::Crop => 360.0 * s,
+        super::edit::EditTab::Adjust => 56.0 * s + super::edit::ADJUST_ROWS.len() as f32 * 58.0 * s + 24.0 * s,
+        super::edit::EditTab::Filter => 56.0 * s + 5.0 * 66.0 * s + 84.0 * s,
+    };
+    v.edit_panel_max_scroll = (total_h - vp_h).max(0.0);
+    v.edit_panel_scroll = v.edit_panel_scroll.clamp(0.0, v.edit_panel_max_scroll);
+
+    unsafe {
+        p.rt.PushAxisAlignedClip(&panel_vp, D2D1_ANTIALIAS_MODE_ALIASED);
+    }
+
+    let pad = 16.0 * s;
+    let x0 = l + pad;
+    let x1 = cw - pad - 4.0 * s;
+    let mut y = top + 14.0 * s - v.edit_panel_scroll;
+
+    match v.edit_tab {
+        super::edit::EditTab::Crop => {
+            p.text("Transform", &p.f.title, rect(x0, y, x1, y + 24.0 * s), pl.text);
+            y += 32.0 * s;
+            let bw = ((x1 - x0) - 12.0 * s) / 3.0;
+            let bh = 44.0 * s;
+            let btns = [
+                (Hit::EditRotate, '\u{E7AD}', "Rotate"),
+                (Hit::EditFlipH, '\u{E8AC}', "Flip H"),
+                (Hit::EditFlipV, '\u{E8AB}', "Flip V"),
+            ];
+            for (i, (hit, g, lbl)) in btns.iter().enumerate() {
+                let bx = x0 + i as f32 * (bw + 6.0 * s);
+                let br = rect(bx, y, bx + bw, y + bh);
+                let on = (*hit == Hit::EditFlipH && v.edit_params.flip_h) || (*hit == Hit::EditFlipV && v.edit_params.flip_v);
+                p.fill(br, 7.0 * s, if on { rgba(acc.r, acc.g, acc.b, 0.22) } else if v.hot == Some(*hit) { pl.hover } else { pl.canvas });
+                p.glyph(*g, rect(br.left, br.top + 3.0 * s, br.right, br.top + 24.0 * s), if on { acc } else { pl.text });
+                p.text(lbl, &p.f.center, rect(br.left, br.top + 22.0 * s, br.right, br.bottom - 2.0 * s), if on { acc } else { pl.dim });
+                v.hits.push((br, *hit));
+            }
+            y += bh + 20.0 * s;
+
+            p.text("Aspect ratio", &p.f.title, rect(x0, y, x1, y + 24.0 * s), pl.text);
+            y += 30.0 * s;
+            let pw = ((x1 - x0) - 8.0 * s) * 0.5;
+            let ph = 34.0 * s;
+            for (idx, (name, _)) in super::edit::CROP_PRESETS.iter().enumerate() {
+                let col = idx % 2;
+                let row = idx / 2;
+                let px = x0 + col as f32 * (pw + 8.0 * s);
+                let py = y + row as f32 * (ph + 8.0 * s);
+                let pr = rect(px, py, px + pw, py + ph);
+                let hit = Hit::EditCropPreset(idx);
+                let active = v.edit_params.crop_preset == idx;
+                p.fill(pr, 6.0 * s, if active { rgba(acc.r, acc.g, acc.b, 0.22) } else if v.hot == Some(hit) { pl.hover } else { pl.canvas });
+                if active {
+                    unsafe {
+                        p.br.SetColor(&acc);
+                        p.rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: pr, radiusX: 6.0 * s, radiusY: 6.0 * s }, &p.br, 1.5 * s, None);
+                    }
+                }
+                p.text(name, &p.f.center, pr, if active { acc } else { pl.text });
+                v.hits.push((pr, hit));
+            }
+            let rows = (super::edit::CROP_PRESETS.len() + 1) / 2;
+            y += rows as f32 * (ph + 8.0 * s) + 14.0 * s;
+            p.text(
+                "Tip: Drag directly on the image to draw a custom crop area.",
+                &p.f.wrap,
+                rect(x0, y, x1, y + 48.0 * s),
+                pl.dim,
+            );
+        }
+        super::edit::EditTab::Adjust => {
+            p.text("Light & Color", &p.f.title, rect(x0, y, x1, y + 24.0 * s), pl.text);
+            y += 34.0 * s;
+            for &(key, name, min_v, max_v) in super::edit::ADJUST_ROWS {
+                draw_editor_slider(p, pl, v, acc, x0, x1, y, top, ch, key, name, min_v, max_v);
+                y += 58.0 * s;
+            }
+        }
+        super::edit::EditTab::Filter => {
+            p.text("Filters", &p.f.title, rect(x0, y, x1, y + 24.0 * s), pl.text);
+            y += 32.0 * s;
+            let cw_f = ((x1 - x0) - 8.0 * s) * 0.5;
+            let ch_f = 56.0 * s;
+            let swatches = [
+                rgba(0.45, 0.52, 0.62, 1.0),
+                rgba(0.28, 0.62, 0.92, 1.0),
+                rgba(0.95, 0.36, 0.44, 1.0),
+                rgba(0.92, 0.62, 0.24, 1.0),
+                rgba(0.24, 0.64, 0.86, 1.0),
+                rgba(0.56, 0.58, 0.62, 1.0),
+                rgba(0.68, 0.52, 0.36, 1.0),
+                rgba(0.50, 0.50, 0.50, 1.0),
+                rgba(0.22, 0.22, 0.24, 1.0),
+                rgba(0.32, 0.34, 0.48, 1.0),
+            ];
+            for (idx, &name) in super::edit::FILTER_NAMES.iter().enumerate() {
+                let col = idx % 2;
+                let row = idx / 2;
+                let fx = x0 + col as f32 * (cw_f + 8.0 * s);
+                let fy = y + row as f32 * (ch_f + 8.0 * s);
+                let fr = rect(fx, fy, fx + cw_f, fy + ch_f);
+                let hit = Hit::EditFilter(idx);
+                let active = v.edit_params.filter == idx;
+                p.fill(fr, 7.0 * s, if active { rgba(acc.r, acc.g, acc.b, 0.20) } else if v.hot == Some(hit) { pl.hover } else { pl.canvas });
+                let sw = rect(fr.left + 8.0 * s, fr.top + 8.0 * s, fr.right - 8.0 * s, fr.top + 26.0 * s);
+                p.fill(sw, 4.0 * s, swatches[idx % swatches.len()]);
+                if active {
+                    unsafe {
+                        p.br.SetColor(&acc);
+                        p.rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: fr, radiusX: 7.0 * s, radiusY: 7.0 * s }, &p.br, 1.8 * s, None);
+                    }
+                }
+                p.text(name, &p.f.center, rect(fr.left + 4.0 * s, fr.top + 28.0 * s, fr.right - 4.0 * s, fr.bottom - 4.0 * s), if active { acc } else { pl.text });
+                let vr = rect(fr.left, fr.top.max(top), fr.right, fr.bottom.min(ch));
+                if vr.bottom > vr.top {
+                    v.hits.push((vr, hit));
+                }
+            }
+            let rows = (super::edit::FILTER_NAMES.len() + 1) / 2;
+            y += rows as f32 * (ch_f + 8.0 * s) + 14.0 * s;
+            draw_editor_slider(
+                p,
+                pl,
+                v,
+                acc,
+                x0,
+                x1,
+                y,
+                top,
+                ch,
+                super::edit::AdjustKey::FilterIntensity,
+                "Filter intensity",
+                0,
+                100,
+            );
+        }
+    }
+
+    unsafe {
+        p.rt.PopAxisAlignedClip();
+    }
+
+    if v.edit_panel_max_scroll > 1.0 {
+        let track_h = (vp_h - 12.0 * s).max(20.0);
+        let thumb_h = (track_h * vp_h / total_h.max(vp_h)).clamp(24.0 * s, track_h);
+        let thumb_y = top + 6.0 * s + (track_h - thumb_h) * (v.edit_panel_scroll / v.edit_panel_max_scroll);
+        p.fill(rect(cw - 6.0 * s, thumb_y, cw - 2.0 * s, thumb_y + thumb_h), 2.0 * s, pl.dim);
+    }
+}
+
+fn draw_editor_slider(
+    p: &P,
+    pl: &Pal,
+    v: &mut View,
+    acc: D2D1_COLOR_F,
+    x0: f32,
+    x1: f32,
+    y: f32,
+    clip_top: f32,
+    clip_bot: f32,
+    key: super::edit::AdjustKey,
+    name: &str,
+    min_v: i32,
+    max_v: i32,
+) {
+    let s = v.scale;
+    if y + 52.0 * s < clip_top || y > clip_bot {
+        return;
+    }
+    let val = v.edit_params.get(key);
+    p.text(name, &p.f.text, rect(x0, y, x1 - 46.0 * s, y + 20.0 * s), pl.text);
+
+    let val_r = rect(x1 - 46.0 * s, y, x1, y + 20.0 * s);
+    let val_hit = Hit::EditSliderReset(key);
+    if v.hot == Some(val_hit) {
+        p.fill(val_r, 4.0 * s, pl.hover);
+    }
+    let vs = format!("{val}");
+    p.text(&vs, &p.f.center, val_r, if val != 0 { acc } else { pl.dim });
+    if val_r.bottom > clip_top && val_r.top < clip_bot {
+        v.hits.push((val_r, val_hit));
+    }
+
+    let track_r = rect(x0 + 4.0 * s, y + 30.0 * s, x1 - 4.0 * s, y + 34.0 * s);
+    let hit_r = rect(x0, y + 21.0 * s, x1, y + 45.0 * s);
+    p.fill(track_r, 2.0 * s, pl.line);
+
+    let span = (max_v - min_v).max(1) as f32;
+    let frac = ((val - min_v) as f32 / span).clamp(0.0, 1.0);
+    let tw = (track_r.right - track_r.left).max(1.0);
+    let kx = track_r.left + tw * frac;
+    let zero_x = if min_v < 0 {
+        track_r.left + tw * ((-min_v) as f32 / span)
+    } else {
+        track_r.left
+    };
+    p.fill(rect(zero_x.min(kx), track_r.top, zero_x.max(kx), track_r.bottom), 2.0 * s, acc);
+
+    let kr = if v.hot == Some(Hit::EditSlider(key)) || v.edit_drag_slider.is_some_and(|(k, ..)| k == key) {
+        8.0 * s
+    } else {
+        6.5 * s
+    };
+    let ky = (track_r.top + track_r.bottom) * 0.5;
+    p.fill(rect(kx - kr, ky - kr, kx + kr, ky + kr), kr, acc);
+    p.fill(rect(kx - kr * 0.45, ky - kr * 0.45, kx + kr * 0.45, ky + kr * 0.45), kr * 0.45, gray(1.0));
+
+    let vr = rect(hit_r.left, hit_r.top.max(clip_top), hit_r.right, hit_r.bottom.min(clip_bot));
+    if vr.bottom > vr.top {
+        v.hits.push((vr, Hit::EditSlider(key)));
     }
 }

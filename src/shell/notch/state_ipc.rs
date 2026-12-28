@@ -838,12 +838,14 @@ fn play_notif_sound(app: &str, title: &str) {
     };
     let theme = ini_string("shell", "sounds", "windows", 16);
     let choice = ini_string("shell", key, "default", 32);
-    let custom = ini_string("shell", "notifsound_custom", "", 520);
-    let vol = ini_int("shell", "soundvol", 60).clamp(0, 100) as u32;
-    if crate::tones::play_notification(&choice, &custom, &theme, cat, vol, false) || choice == "none" || theme == "none" {
+    // When using the native Windows sound scheme with default notification sound, let Windows play
+    // each notification's own sound (or remain silent for silent toasts) without a duplicate synthetic chime.
+    if (choice == "default" || choice == "windows") && theme == "windows" {
         return;
     }
-    let _ = unsafe { MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_OK) };
+    let custom = ini_string("shell", "notifsound_custom", "", 520);
+    let vol = ini_int("shell", "soundvol", 60).clamp(0, 100) as u32;
+    let _ = crate::tones::play_notification(&choice, &custom, &theme, cat, vol, false);
 }
 
 fn nt_notif_show(n: NtNotif) {

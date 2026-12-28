@@ -281,173 +281,327 @@ fn bar(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, h: f32, video: bool, dark: b
     }
 }
 
-/// Home Library screen when nothing is playing: Open File / Open Folder / Resume, Recent files (with Clear),
-/// and auto-scanned Music & Videos library with Audio/Video filter and one-click Play or + Queue.
+/// Photos-inspired Media Library Home screen:
+/// Top action bar, scrollable left sidebar (All Media, Videos, Music, Recently Played, Folders),
+/// and a visual 16:9 card grid with async video/audio thumbnails and folder location labels.
 fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
     let s = p.scale;
     let acc = crate::aether_settings::ui::accent(p.dark);
-    let on_acc = if p.dark { gray(0.0) } else { gray(1.0) };
-    let pad = 28.0 * s;
-    let l = area.left + pad;
-    let r = (area.right - pad).max(l + 200.0 * s);
-    let mut y = area.top + 24.0 * s;
+    let on_acc = if p.dark { gray(0.05) } else { gray(1.0) };
+    let cw = area.right - area.left;
+    let ch = area.bottom - area.top;
+    let bar_h = 52.0 * s;
 
-    // Header + action pills (left-aligned to match library header cleanly)
-    pen.text("Media Player", &pen.f.title, rect(l, y + 4.0 * s, l + 240.0 * s, y + 36.0 * s), pl.text);
-    let mut rx = r;
-    let btn_h = 34.0 * s;
-    let open_f_w = 112.0 * s;
-    let r_fold = rect(rx - open_f_w, y + 2.0 * s, rx, y + 2.0 * s + btn_h);
-    pen.fill(r_fold, 6.0 * s, if p.hot == Some(Hit::OpenFolder) { pl.hover } else { pl.panel });
-    pen.text("Open folder", &pen.f.center, r_fold, pl.text);
-    p.hits.push((r_fold, Hit::OpenFolder));
-    rx = r_fold.left - 8.0 * s;
+    // Top Header Bar
+    pen.fill(rect(area.left, area.top, area.right, area.top + bar_h), 0.0, pl.bar);
+    pen.fill(rect(area.left, area.top + bar_h - 1.0, area.right, area.top + bar_h), 0.0, pl.line);
 
-    let open_w = 104.0 * s;
-    let r_open = rect(rx - open_w, y + 2.0 * s, rx, y + 2.0 * s + btn_h);
-    pen.fill(
-        r_open,
-        6.0 * s,
-        if p.hot == Some(Hit::OpenFile) { rgba(acc.r * 0.9, acc.g * 0.9, acc.b * 0.9, 1.0) } else { acc },
-    );
-    pen.text("Open file", &pen.f.center, r_open, on_acc);
-    p.hits.push((r_open, Hit::OpenFile));
-    rx = r_open.left - 8.0 * s;
-
-    if super::win::has_saved_queue() && rx - l > 360.0 * s {
-        let rw = 104.0 * s;
-        let r_res = rect(rx - rw, y + 2.0 * s, rx, y + 2.0 * s + btn_h);
-        pen.fill(r_res, 6.0 * s, if p.hot == Some(Hit::ResumeLast) { pl.hover } else { pl.panel });
-        pen.text("Resume last", &pen.f.center, r_res, pl.text);
-        p.hits.push((r_res, Hit::ResumeLast));
+    let items = p.filtered_gallery_media();
+    let (hdr_title, hdr_sub) = match p.lib_tab {
+        super::MediaTab::All => (format!("All Media  \u{00B7}  {}", items.len()), String::new()),
+        super::MediaTab::Videos => (format!("Videos  \u{00B7}  {}", items.len()), String::new()),
+        super::MediaTab::Music => (format!("Music  \u{00B7}  {}", items.len()), String::new()),
+        super::MediaTab::Recent => (format!("Recently Played  \u{00B7}  {}", items.len()), String::new()),
+        super::MediaTab::Folder(fi) => p
+            .lib_folders
+            .get(fi)
+            .map(|(n, fp, c)| (format!("{n}  \u{00B7}  {c}"), fp.clone()))
+            .unwrap_or_else(|| ("Folder".into(), String::new())),
+    };
+    if hdr_sub.is_empty() {
+        pen.text(&hdr_title, &pen.f.title, rect(area.left + 16.0 * s, area.top + 8.0 * s, area.left + 320.0 * s, area.top + bar_h - 8.0 * s), pl.text);
+    } else {
+        pen.text(&hdr_title, &pen.f.title, rect(area.left + 16.0 * s, area.top + 6.0 * s, area.left + 340.0 * s, area.top + 28.0 * s), pl.text);
+        pen.text(crate::lang::keep(&hdr_sub), &pen.f.small, rect(area.left + 16.0 * s, area.top + 27.0 * s, area.left + 440.0 * s, area.top + bar_h - 4.0 * s), pl.dim);
     }
-    y += 50.0 * s;
 
-    // Recently played section (compact horizontal chips + Clear)
-    if !p.recent.is_empty() {
-        pen.text("Recently played", &pen.f.title, rect(l, y, r - 90.0 * s, y + 24.0 * s), pl.text);
-        let clr_r = rect(r - 82.0 * s, y, r, y + 24.0 * s);
-        if p.hot == Some(Hit::ClearRecent) {
-            pen.fill(clr_r, 5.0 * s, pl.hover);
+    // Top-right action buttons
+    let btn_t = area.top + 9.0 * s;
+    let btn_b = area.top + bar_h - 9.0 * s;
+    let mut rx = area.right - 14.0 * s;
+
+    let ref_w = 34.0 * s;
+    let ref_r = rect(rx - ref_w, btn_t, rx, btn_b);
+    pen.fill(ref_r, 6.0 * s, if p.hot == Some(Hit::LibRefresh) { pl.hover } else { pl.bg });
+    pen.glyph('\u{E72C}', &pen.f.icon, ref_r, pl.text);
+    p.hits.push((ref_r, Hit::LibRefresh));
+    rx = ref_r.left - 8.0 * s;
+
+    let addf_w = 108.0 * s;
+    let addf_r = rect(rx - addf_w, btn_t, rx, btn_b);
+    pen.fill(addf_r, 6.0 * s, if p.hot == Some(Hit::LibAddFolder) { pl.hover } else { pl.bg });
+    pen.text("+ Add folder", &pen.f.center, addf_r, pl.text);
+    p.hits.push((addf_r, Hit::LibAddFolder));
+    rx = addf_r.left - 8.0 * s;
+
+    let open_w = 96.0 * s;
+    let open_r = rect(rx - open_w, btn_t, rx, btn_b);
+    pen.fill(open_r, 6.0 * s, if p.hot == Some(Hit::OpenFile) { rgba(acc.r * 0.9, acc.g * 0.9, acc.b * 0.9, 1.0) } else { acc });
+    pen.text("Open file", &pen.f.center, open_r, on_acc);
+    p.hits.push((open_r, Hit::OpenFile));
+    rx = open_r.left - 8.0 * s;
+
+    if super::win::has_saved_queue() && rx > area.left + 320.0 * s {
+        let res_w = 100.0 * s;
+        let res_r = rect(rx - res_w, btn_t, rx, btn_b);
+        pen.fill(res_r, 6.0 * s, if p.hot == Some(Hit::ResumeLast) { pl.hover } else { pl.bg });
+        pen.text("Resume last", &pen.f.center, res_r, pl.text);
+        p.hits.push((res_r, Hit::ResumeLast));
+    }
+
+    // Left scrollable sidebar (matching Photos Gallery)
+    let side_w = if cw >= 620.0 * s { 210.0 * s } else { 0.0 };
+    if side_w > 0.0 {
+        let side_vp = rect(area.left, area.top + bar_h, area.left + side_w - 1.0, area.bottom);
+        pen.fill(rect(area.left, area.top + bar_h, area.left + side_w, area.bottom), 0.0, pl.bar);
+        pen.fill(rect(area.left + side_w - 1.0, area.top + bar_h, area.left + side_w, area.bottom), 0.0, pl.line);
+
+        let all_n = p.lib_items.len();
+        let vid_n = p.lib_items.iter().filter(|x| meta::is_video_type(x)).count();
+        let mus_n = all_n.saturating_sub(vid_n);
+        let rec_n = p.recent.len();
+        let row_h = 34.0 * s;
+        let static_tabs = [
+            (super::MediaTab::All, '\u{EA69}', "All media", all_n),
+            (super::MediaTab::Videos, '\u{E714}', "Videos", vid_n),
+            (super::MediaTab::Music, '\u{E8D6}', "Music", mus_n),
+            (super::MediaTab::Recent, '\u{E823}', "Recent", rec_n),
+        ];
+
+        let mut total_side_h = 12.0 * s + static_tabs.len() as f32 * (row_h + 3.0 * s) + 16.0 * s;
+        if !p.lib_folders.is_empty() {
+            total_side_h += 38.0 * s + p.lib_folders.len() as f32 * (row_h + 2.0 * s);
         }
-        pen.text("Clear", &pen.f.center, clr_r, pl.dim);
-        p.hits.push((clr_r, Hit::ClearRecent));
-        y += 30.0 * s;
+        let side_vp_h = (ch - bar_h).max(1.0);
+        p.lib_side_max_scroll = (total_side_h - side_vp_h).max(0.0);
+        p.lib_side_scroll = p.lib_side_scroll.clamp(0.0, p.lib_side_max_scroll);
 
-        let mut cx = l;
-        let chip_h = 34.0 * s;
-        let recent = p.recent.clone();
-        for (i, path) in recent.iter().take(6).enumerate() {
-            let name = meta::name_of(path);
-            let cw = (p.gpu.text_w(name, &pen.f.small) + 34.0 * s).clamp(90.0 * s, 210.0 * s);
-            if cx + cw > r && cx > l {
-                break;
+        pen.clip(side_vp);
+        let mut sy = area.top + bar_h + 12.0 * s - p.lib_side_scroll;
+        for (tab, g, lbl, cnt) in static_tabs {
+            let r = rect(area.left + 10.0 * s, sy, area.left + side_w - 12.0 * s, sy + row_h);
+            if r.bottom > side_vp.top && r.top < side_vp.bottom {
+                let active = p.lib_tab == tab;
+                let hit = Hit::LibTab(tab);
+                if active {
+                    pen.fill(r, 7.0 * s, rgba(acc.r, acc.g, acc.b, 0.18));
+                    pen.fill(rect(r.left, r.top + 7.0 * s, r.left + 3.0 * s, r.bottom - 7.0 * s), 1.5 * s, acc);
+                } else if p.hot == Some(hit) {
+                    pen.fill(r, 7.0 * s, pl.hover);
+                }
+                pen.glyph(g, &pen.f.icon, rect(r.left + 8.0 * s, r.top, r.left + 32.0 * s, r.bottom), if active { acc } else { pl.text });
+                pen.text(lbl, &pen.f.text, rect(r.left + 36.0 * s, r.top, r.right - 36.0 * s, r.bottom), if active { acc } else { pl.text });
+                let cs = cnt.to_string();
+                pen.text(&cs, &pen.f.small, rect(r.right - 34.0 * s, r.top, r.right - 6.0 * s, r.bottom), pl.dim);
+                let vr = rect(r.left, r.top.max(side_vp.top), r.right, r.bottom.min(side_vp.bottom));
+                if vr.bottom > vr.top {
+                    p.hits.push((vr, hit));
+                }
             }
-            let cr = rect(cx, y, cx + cw, y + chip_h);
-            pen.fill(cr, 7.0 * s, if p.hot == Some(Hit::Recent(i)) { pl.hover } else { pl.panel });
-            let g = if meta::is_video_type(path) { '\u{E714}' } else { '\u{E8D6}' };
-            pen.glyph(g, &pen.f.small, rect(cr.left + 8.0 * s, cr.top, cr.left + 26.0 * s, cr.bottom), pl.dim);
-            pen.text(crate::lang::keep(name), &pen.f.small, rect(cr.left + 26.0 * s, cr.top, cr.right - 8.0 * s, cr.bottom), pl.text);
-            p.hits.push((cr, Hit::Recent(i)));
-            cx += cw + 8.0 * s;
+            sy += row_h + 3.0 * s;
         }
-        y += chip_h + 18.0 * s;
+
+        if !p.lib_folders.is_empty() {
+            sy += 6.0 * s;
+            pen.fill(rect(area.left + 16.0 * s, sy, area.left + side_w - 16.0 * s, sy + 1.0), 0.0, pl.line);
+            sy += 10.0 * s;
+            pen.text("Folders", &pen.f.small, rect(area.left + 16.0 * s, sy, area.left + side_w - 12.0 * s, sy + 18.0 * s), pl.dim);
+            sy += 22.0 * s;
+            let folders = p.lib_folders.clone();
+            for (fi, (fname, _, cnt)) in folders.iter().enumerate() {
+                let r = rect(area.left + 10.0 * s, sy, area.left + side_w - 12.0 * s, sy + row_h);
+                if r.bottom > side_vp.top && r.top < side_vp.bottom {
+                    let tab = super::MediaTab::Folder(fi);
+                    let hit = Hit::LibTab(tab);
+                    let active = p.lib_tab == tab;
+                    if active {
+                        pen.fill(r, 7.0 * s, rgba(acc.r, acc.g, acc.b, 0.18));
+                        pen.fill(rect(r.left, r.top + 7.0 * s, r.left + 3.0 * s, r.bottom - 7.0 * s), 1.5 * s, acc);
+                    } else if p.hot == Some(hit) {
+                        pen.fill(r, 7.0 * s, pl.hover);
+                    }
+                    pen.glyph('\u{E8B7}', &pen.f.icon, rect(r.left + 8.0 * s, r.top, r.left + 32.0 * s, r.bottom), if active { acc } else { pl.dim });
+                    pen.text(crate::lang::keep(fname), &pen.f.text, rect(r.left + 36.0 * s, r.top, r.right - 36.0 * s, r.bottom), if active { acc } else { pl.text });
+                    let cs = cnt.to_string();
+                    pen.text(&cs, &pen.f.small, rect(r.right - 34.0 * s, r.top, r.right - 6.0 * s, r.bottom), pl.dim);
+                    let vr = rect(r.left, r.top.max(side_vp.top), r.right, r.bottom.min(side_vp.bottom));
+                    if vr.bottom > vr.top {
+                        p.hits.push((vr, hit));
+                    }
+                }
+                sy += row_h + 2.0 * s;
+            }
+        }
+        pen.unclip();
+
+        if p.lib_side_max_scroll > 1.0 {
+            let track_h = (side_vp_h - 12.0 * s).max(20.0);
+            let thumb_h = (track_h * side_vp_h / total_side_h.max(side_vp_h)).clamp(24.0 * s, track_h);
+            let thumb_y = side_vp.top + 6.0 * s + (track_h - thumb_h) * (p.lib_side_scroll / p.lib_side_max_scroll);
+            pen.fill(rect(side_vp.right - 5.0 * s, thumb_y, side_vp.right - 1.0 * s, thumb_y + thumb_h), 2.0 * s, pl.dim);
+        }
     }
 
-    // Music & Videos Library section + filter tabs
-    let filtered: Vec<usize> = p
-        .lib_items
-        .iter()
-        .enumerate()
-        .filter(|(_, path)| match p.lib_filter {
-            1 => !meta::is_video_type(path),
-            2 => meta::is_video_type(path),
-            _ => true,
-        })
-        .map(|(i, _)| i)
-        .collect();
+    // Main Visual Card Grid (with 16:9 Thumbnails & Folder Location)
+    let vp = rect(area.left + side_w, area.top + bar_h, area.right, area.bottom);
+    p.lib_rect = vp;
+    let pad = 18.0 * s;
+    let grid_w = (vp.right - vp.left - pad * 2.0 - 10.0 * s).max(180.0 * s);
 
-    let hdr_lbl = format!("Music & Videos Library ({})", filtered.len());
-    pen.text(&hdr_lbl, &pen.f.title, rect(l, y, r - 210.0 * s, y + 28.0 * s), pl.text);
-    let mut fx = r - 196.0 * s;
-    for (idx, lbl) in [(0u8, "All"), (1, "Audio"), (2, "Video")] {
-        let fr = rect(fx, y, fx + 62.0 * s, y + 26.0 * s);
-        let active = p.lib_filter == idx;
-        pen.fill(
-            fr,
-            6.0 * s,
-            if active { acc } else if p.hot == Some(Hit::LibFilter(idx)) { pl.hover } else { pl.panel },
-        );
-        pen.text(lbl, &pen.f.center, fr, if active { on_acc } else { pl.text });
-        p.hits.push((fr, Hit::LibFilter(idx)));
-        fx += 66.0 * s;
-    }
-    y += 36.0 * s;
-
-    let list_r = rect(l, y, r, (area.bottom - 16.0 * s).max(y + 40.0 * s));
-    p.lib_rect = list_r;
-    if filtered.is_empty() {
-        let cy = (list_r.top + list_r.bottom) * 0.5;
-        pen.glyph('\u{E8D6}', &pen.f.icon_huge, rect(list_r.left, cy - 72.0 * s, list_r.right, cy - 12.0 * s), pl.dim);
-        pen.text("Drop a media file here, or click Open file to start playing", &pen.f.center, rect(list_r.left, cy - 6.0 * s, list_r.right, cy + 22.0 * s), pl.dim);
+    if items.is_empty() {
+        let cy = (vp.top + vp.bottom) * 0.5;
+        let msg = if p.lib_tab == super::MediaTab::Recent {
+            "No recently played files yet."
+        } else {
+            "No media found here. Drop a video or audio file, or click + Add folder."
+        };
+        pen.glyph('\u{E714}', &pen.f.icon_huge, rect(vp.left, cy - 86.0 * s, vp.right, cy - 22.0 * s), pl.dim);
+        pen.text(msg, &pen.f.center, rect(vp.left + 24.0 * s, cy - 12.0 * s, vp.right - 24.0 * s, cy + 16.0 * s), pl.text);
+        let mx = (vp.left + vp.right) * 0.5;
+        let b1 = rect(mx - 116.0 * s, cy + 28.0 * s, mx - 6.0 * s, cy + 62.0 * s);
+        pen.fill(b1, 6.0 * s, acc);
+        pen.text("Open file", &pen.f.center, b1, on_acc);
+        p.hits.push((b1, Hit::OpenFile));
+        let b2 = rect(mx + 6.0 * s, cy + 28.0 * s, mx + 116.0 * s, cy + 62.0 * s);
+        pen.fill(b2, 6.0 * s, pl.panel);
+        pen.text("+ Add folder", &pen.f.center, b2, pl.text);
+        p.hits.push((b2, Hit::LibAddFolder));
+        p.lib_grid_max_scroll = 0.0;
         return;
     }
 
-    let rh = 48.0 * s;
-    let total_h = filtered.len() as f32 * rh;
-    let max_s = (total_h - (list_r.bottom - list_r.top)).max(0.0);
-    p.lib_scroll = p.lib_scroll.clamp(0.0, max_s);
-    let first = ((p.lib_scroll / rh).floor() as usize).min(filtered.len());
-    let visible = ((list_r.bottom - list_r.top) / rh).ceil() as usize + 1;
+    let gap = 14.0 * s;
+    let cols = ((grid_w + gap) / (228.0 * s)).floor().clamp(2.0, 6.0) as usize;
+    let card_w = ((grid_w - gap * (cols - 1) as f32) / cols as f32).floor().max(150.0 * s);
+    let thumb_h = (card_w * 9.0 / 16.0).round();
+    let meta_h = 52.0 * s;
+    let card_h = thumb_h + meta_h;
+    let rows = (items.len() + cols - 1) / cols;
+    let total_h = pad * 2.0 + rows as f32 * (card_h + gap);
+    let vp_h = (vp.bottom - vp.top).max(1.0);
+    p.lib_grid_max_scroll = (total_h - vp_h).max(0.0);
+    p.lib_scroll = p.lib_scroll.clamp(0.0, p.lib_grid_max_scroll);
 
-    pen.clip(list_r);
-    for slot in first..(first + visible).min(filtered.len()) {
-        let i = filtered[slot];
-        let ry = list_r.top + slot as f32 * rh - p.lib_scroll;
-        let row_r = rect(list_r.left, ry + 2.0 * s, list_r.right - 10.0 * s, ry + rh - 2.0 * s);
-        let path = p.lib_items[i].clone();
-        let hot = p.hot == Some(Hit::LibRow(i)) || p.hot == Some(Hit::LibAdd(i));
-        pen.fill(row_r, 6.0 * s, if hot { pl.hover } else { pl.panel });
-        let is_vid = meta::is_video_type(&path);
-        pen.glyph(
-            if is_vid { '\u{E714}' } else { '\u{E8D6}' },
-            &pen.f.icon,
-            rect(row_r.left + 8.0 * s, row_r.top, row_r.left + 42.0 * s, row_r.bottom),
-            if is_vid { acc } else { pl.dim },
-        );
-        let name = meta::name_of(&path).to_string();
-        let parent = std::path::Path::new(&path)
+    let mut need_thumbs: Vec<String> = Vec::new();
+    let (mx, my) = p.mouse;
+
+    pen.clip(vp);
+    for (slot, (opt_li, path)) in items.iter().enumerate() {
+        let r_idx = slot / cols;
+        let c_idx = slot % cols;
+        let cx = vp.left + pad + c_idx as f32 * (card_w + gap);
+        let cy = vp.top + pad + r_idx as f32 * (card_h + gap) - p.lib_scroll;
+        let card_r = rect(cx, cy, cx + card_w, cy + card_h);
+
+        let in_prefetch = card_r.bottom >= vp.top - card_h * 1.5 && card_r.top <= vp.bottom + card_h * 1.5;
+        if in_prefetch && need_thumbs.len() < 24 {
+            if !p.lib_thumbs.contains_key(path)
+                && !p.lib_thumbs_requested.contains(path)
+                && !p.lib_thumbs_failed.contains(path)
+            {
+                p.lib_thumbs_requested.insert(path.clone());
+                need_thumbs.push(path.clone());
+            }
+        }
+        if card_r.bottom < vp.top || card_r.top > vp.bottom {
+            continue;
+        }
+
+        let is_vid = meta::is_video_type(path);
+        let hovered = mx >= card_r.left && mx < card_r.right && my >= card_r.top.max(vp.top) && my < card_r.bottom.min(vp.bottom);
+        let hit = if let Some(li) = opt_li {
+            Hit::LibRow(*li)
+        } else {
+            Hit::Recent(slot)
+        };
+
+        // Card background
+        pen.fill(card_r, 8.0 * s, if hovered { pl.hover } else { pl.panel });
+
+        // 16:9 Thumbnail box
+        let thumb_r = rect(card_r.left + 1.0, card_r.top + 1.0, card_r.right - 1.0, card_r.top + thumb_h);
+        pen.fill(thumb_r, 7.0 * s, pl.tile);
+        if let Some(tb) = p.lib_thumbs.get(path) {
+            pen.image(tb, thumb_r, true);
+        } else {
+            pen.glyph(if is_vid { '\u{E714}' } else { '\u{E8D6}' }, &pen.f.icon_huge, thumb_r, if is_vid { acc } else { pl.dim });
+        }
+
+        // Format pill badge (top-left of thumbnail)
+        let ext = std::path::Path::new(path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_uppercase())
+            .unwrap_or_else(|| if is_vid { "VID".into() } else { "AUD".into() });
+        let badge_w = (p.gpu.text_w(&ext, &pen.f.small) + 14.0 * s).clamp(36.0 * s, 68.0 * s);
+        let badge_r = rect(thumb_r.left + 8.0 * s, thumb_r.top + 8.0 * s, thumb_r.left + 8.0 * s + badge_w, thumb_r.top + 28.0 * s);
+        pen.fill(badge_r, 5.0 * s, rgba(0.0, 0.0, 0.0, 0.65));
+        pen.text(&ext, &pen.f.center, badge_r, gray(1.0));
+
+        // Hover Play center overlay
+        if hovered {
+            let pcx = (thumb_r.left + thumb_r.right) * 0.5;
+            let pcy = (thumb_r.top + thumb_r.bottom) * 0.5;
+            pen.circle(pcx, pcy, 20.0 * s, rgba(0.0, 0.0, 0.0, 0.68));
+            pen.glyph('\u{E768}', &pen.f.icon_big, rect(pcx - 16.0 * s, pcy - 16.0 * s, pcx + 18.0 * s, pcy + 16.0 * s), gray(1.0));
+        }
+
+        // Metadata footer: Title + Source Folder Location
+        let name = meta::name_of(path).to_string();
+        let folder = std::path::Path::new(path)
             .parent()
             .and_then(|d| d.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let sub = if parent.is_empty() {
+        let meta_top = card_r.top + thumb_h + 6.0 * s;
+        pen.text(
+            crate::lang::keep(&name),
+            &pen.f.text,
+            rect(card_r.left + 10.0 * s, meta_top, card_r.right - 10.0 * s, meta_top + 20.0 * s),
+            pl.text,
+        );
+        let sub = if folder.is_empty() {
             if is_vid { "Video".to_string() } else { "Audio".to_string() }
         } else {
-            format!("{} \u{00B7} {parent}", if is_vid { "Video" } else { "Audio" })
+            format!("\u{E8B7} {folder}")
         };
-        let add_r = rect(row_r.right - 78.0 * s, row_r.top + 8.0 * s, row_r.right - 8.0 * s, row_r.bottom - 8.0 * s);
-        pen.text(crate::lang::keep(&name), &pen.f.text, rect(row_r.left + 46.0 * s, row_r.top + 4.0 * s, add_r.left - 10.0 * s, row_r.top + 24.0 * s), pl.text);
-        pen.text(crate::lang::keep(&sub), &pen.f.small, rect(row_r.left + 46.0 * s, row_r.top + 23.0 * s, add_r.left - 10.0 * s, row_r.bottom - 3.0 * s), pl.dim);
+        pen.text(
+            crate::lang::keep(&sub),
+            &pen.f.small,
+            rect(card_r.left + 10.0 * s, meta_top + 21.0 * s, card_r.right - 10.0 * s, card_r.bottom - 4.0 * s),
+            pl.dim,
+        );
 
-        let vis_row = rect(row_r.left, row_r.top.max(list_r.top), add_r.left - 4.0 * s, row_r.bottom.min(list_r.bottom));
-        if vis_row.bottom > vis_row.top {
-            p.hits.push((vis_row, Hit::LibRow(i)));
+        let vis_card = rect(card_r.left, card_r.top.max(vp.top), card_r.right, card_r.bottom.min(vp.bottom));
+        if vis_card.bottom > vis_card.top {
+            p.hits.push((vis_card, hit));
         }
-        pen.fill(add_r, 5.0 * s, if p.hot == Some(Hit::LibAdd(i)) { acc } else { pl.tile });
-        pen.text("+ Queue", &pen.f.small, rect(add_r.left + 10.0 * s, add_r.top, add_r.right - 4.0 * s, add_r.bottom), if p.hot == Some(Hit::LibAdd(i)) { on_acc } else { pl.text });
-        let vis_add = rect(add_r.left, add_r.top.max(list_r.top), add_r.right, add_r.bottom.min(list_r.bottom));
-        if vis_add.bottom > vis_add.top {
-            p.hits.push((vis_add, Hit::LibAdd(i)));
+
+        // Quick + Queue button on hover (top-right of thumbnail)
+        if let Some(li) = opt_li {
+            if hovered {
+                let add_r = rect(thumb_r.right - 74.0 * s, thumb_r.top + 8.0 * s, thumb_r.right - 8.0 * s, thumb_r.top + 30.0 * s);
+                let add_hot = p.hot == Some(Hit::LibAdd(*li));
+                pen.fill(add_r, 5.0 * s, if add_hot { acc } else { rgba(0.0, 0.0, 0.0, 0.70) });
+                pen.text("+ Queue", &pen.f.center, add_r, if add_hot { on_acc } else { gray(1.0) });
+                let vis_add = rect(add_r.left, add_r.top.max(vp.top), add_r.right, add_r.bottom.min(vp.bottom));
+                if vis_add.bottom > vis_add.top {
+                    p.hits.push((vis_add, Hit::LibAdd(*li)));
+                }
+            }
         }
     }
     pen.unclip();
 
-    if max_s > 1.0 {
-        let vh = list_r.bottom - list_r.top;
-        let th = (vh * vh / total_h.max(vh)).clamp(24.0 * s, vh);
-        let ty = list_r.top + (vh - th) * (p.lib_scroll / max_s);
-        pen.fill(rect(list_r.right - 5.0 * s, ty, list_r.right - 1.0 * s, ty + th), 2.0 * s, pl.dim);
+    if p.lib_grid_max_scroll > 1.0 {
+        let track_h = (vp_h - 12.0 * s).max(20.0);
+        let thumb_h_s = (track_h * vp_h / total_h.max(vp_h)).clamp(28.0 * s, track_h);
+        let thumb_y = vp.top + 6.0 * s + (track_h - thumb_h_s) * (p.lib_scroll / p.lib_grid_max_scroll);
+        pen.fill(rect(vp.right - 8.0 * s, thumb_y, vp.right - 3.0 * s, thumb_y + thumb_h_s), 2.5 * s, pl.dim);
+    }
+
+    if !need_thumbs.is_empty() {
+        super::extras::enqueue_thumbs(p.hwnd, need_thumbs);
     }
 }
 
@@ -662,11 +816,23 @@ pub fn paint(p: &mut Player) {
         error(p, &pen, &pl, area, &msg);
     } else if !video {
         now_playing(p, &pen, &pl, area);
+        if !p.mini {
+            let back_r = rect(14.0 * s, 12.0 * s, 108.0 * s, 44.0 * s);
+            pen.fill(back_r, 6.0 * s, if p.hot == Some(Hit::BackToLibrary) { pl.hover } else { pl.panel });
+            pen.glyph('\u{E72B}', &pen.f.icon, rect(back_r.left + 6.0 * s, back_r.top, back_r.left + 28.0 * s, back_r.bottom), pl.text);
+            pen.text("Library", &pen.f.text, rect(back_r.left + 30.0 * s, back_r.top, back_r.right - 6.0 * s, back_r.bottom), pl.text);
+            p.hits.push((back_r, Hit::BackToLibrary));
+        }
     } else if bar_on {
         if let Some(path) = p.current().map(str::to_string) {
             let title = p.tags.get(&path).title.clone();
             pen.vgrad(rect(0.0, 0.0, w, 72.0 * s), rgba(0.0, 0.0, 0.0, 0.6), rgba(0.0, 0.0, 0.0, 0.0));
-            pen.text(crate::lang::keep(&title), &f.title, rect(20.0 * s, 12.0 * s, area.right - 20.0 * s, 40.0 * s), pl.text);
+            let back_r = rect(14.0 * s, 10.0 * s, 106.0 * s, 42.0 * s);
+            pen.fill(back_r, 6.0 * s, if p.hot == Some(Hit::BackToLibrary) { pl.hover } else { rgba(0.0, 0.0, 0.0, 0.42) });
+            pen.glyph('\u{E72B}', &pen.f.icon, rect(back_r.left + 6.0 * s, back_r.top, back_r.left + 28.0 * s, back_r.bottom), gray(1.0));
+            pen.text("Library", &pen.f.text, rect(back_r.left + 30.0 * s, back_r.top, back_r.right - 6.0 * s, back_r.bottom), gray(1.0));
+            p.hits.push((back_r, Hit::BackToLibrary));
+            pen.text(crate::lang::keep(&title), &f.title, rect(120.0 * s, 12.0 * s, area.right - 20.0 * s, 40.0 * s), pl.text);
         }
     }
     if p.subs_on && !p.subs.is_empty() && !p.queue.is_empty() && !p.mini {

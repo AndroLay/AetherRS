@@ -160,6 +160,7 @@ fn hit_cmd(hit: Hit) -> u32 {
         Hit::ZoomPct => C_FIT,
         Hit::ZoomIn => C_ZOOM_IN,
         Hit::Fit => C_FIT_TOGGLE,
+        Hit::EditBtn => C_EDIT,
         Hit::Rotate => C_ROTATE,
         Hit::Crop => C_CROP,
         Hit::Delete => C_DELETE,
@@ -180,7 +181,19 @@ fn hit_cmd(hit: Hit) -> u32 {
         | Hit::GalFit
         | Hit::GalTileSize
         | Hit::GalRefresh
-        | Hit::GalAddFolder => 0,
+        | Hit::GalAddFolder
+        | Hit::EditCancel
+        | Hit::EditReset
+        | Hit::EditSaveCopy
+        | Hit::EditSave
+        | Hit::EditTab(_)
+        | Hit::EditRotate
+        | Hit::EditFlipH
+        | Hit::EditFlipV
+        | Hit::EditCropPreset(_)
+        | Hit::EditSlider(_)
+        | Hit::EditSliderReset(_)
+        | Hit::EditFilter(_) => 0,
     }
 }
 
@@ -310,11 +323,21 @@ fn command(h: HWND, id: u32, at: Option<POINT>) {
                 actions::open_with(h, &p);
             }
         }
-        C_EDIT | C_PRINT => {
+        C_EDIT => {
+            with(|v| {
+                if v.shown().is_some() {
+                    if v.edit_mode {
+                        v.exit_edit();
+                    } else {
+                        v.enter_edit();
+                    }
+                }
+            });
+        }
+        C_PRINT => {
             if let Some((p, _)) = current() {
-                let verb = if id == C_EDIT { "edit" } else { "print" };
-                if !actions::verb(h, verb, &p) {
-                    say(if id == C_EDIT { "No app is set up to edit this picture" } else { "This picture can't be printed" });
+                if !actions::verb(h, "print", &p) {
+                    say("This picture can't be printed");
                 }
             }
         }
@@ -343,8 +366,11 @@ fn command(h: HWND, id: u32, at: Option<POINT>) {
             set_full(h, !on);
         }
         C_ESC => {
-            let (gal, crop, show, full) = with(|v| (v.gallery_mode, v.crop_mode, v.slideshow, v.full)).unwrap_or((false, false, false, false));
-            if crop {
+            let (edit, gal, crop, show, full) = with(|v| (v.edit_mode, v.gallery_mode, v.crop_mode, v.slideshow, v.full))
+                .unwrap_or((false, false, false, false, false));
+            if edit {
+                with(|v| v.exit_edit());
+            } else if crop {
                 with(|v| {
                     v.cancel_crop();
                     v.say("Crop cancelled");
@@ -457,6 +483,140 @@ fn command(h: HWND, id: u32, at: Option<POINT>) {
                 }
                 _ => {}
             });
+        }
+    }
+}
+
+/// Accurate right-click context menu for Gallery mode, operating on the EXACT tile under the cursor.
+fn gallery_menu(h: HWND, pt: POINT, gi: Option<usize>) {
+    const G_OPEN: u32 = 201;
+    const G_EDIT: u32 = 202;
+    const G_FAV: u32 = 203;
+    const G_COPY: u32 = 204;
+    const G_COPY_PATH: u32 = 205;
+    const G_BG: u32 = 206;
+    const G_FOLDER: u32 = 207;
+    const G_OPEN_WITH: u32 = 208;
+    const G_DEL: u32 = 209;
+    const G_REFRESH: u32 = 210;
+    const G_ADD_DIR: u32 = 211;
+    const G_OPEN_FILE: u32 = 212;
+
+    let item_info = gi.and_then(|idx| {
+        with(|v| {
+            let path = v.gallery_items.get(idx)?.path.clone();
+            let is_fav = v.favorites.contains(&path.trim().to_ascii_lowercase());
+            Some((idx, path, is_fav))
+        })
+        .flatten()
+    });
+
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return };
+        let add = |id: u32, text: &str| {
+            let t = HSTRING::from(text);
+            let _ = crate::lang::AppendMenuW(m, MF_STRING, id as usize, &t);
+        };
+        let sep = || {
+            let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        };
+        if let Some((_, _, is_fav)) = &item_info {
+            add(G_OPEN, "Open");
+            add(G_EDIT, "Edit image");
+            add(G_FAV, if *is_fav { "Remove from Favorites" } else { "Add to Favorites" });
+            sep();
+            add(G_COPY, "Copy");
+            add(G_COPY_PATH, "Copy as path");
+            add(G_BG, "Set as desktop background");
+            sep();
+            add(G_FOLDER, "Show in folder");
+            add(G_OPEN_WITH, "Open with...");
+            sep();
+            add(G_DEL, "Delete");
+        } else {
+            add(G_REFRESH, "Refresh gallery");
+            add(G_ADD_DIR, "Add folder...");
+            add(G_OPEN_FILE, "Open picture...");
+        }
+        let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN, pt.x, pt.y, None, h, None);
+        let _ = DestroyMenu(m);
+        if id.0 <= 0 {
+            return;
+        }
+        match id.0 as u32 {
+            G_OPEN => {
+                if let Some((idx, _, _)) = item_info {
+                    with(|v| v.open_from_gallery(idx));
+                }
+            }
+            G_EDIT => {
+                if let Some((idx, _, _)) = item_info {
+                    with(|v| {
+                        v.open_from_gallery(idx);
+                        v.enter_edit();
+                    });
+                }
+            }
+            G_FAV => {
+                if let Some((idx, _, _)) = item_info {
+                    with(|v| v.toggle_gallery_fav(idx));
+                }
+            }
+            G_COPY => {
+                if let Some((_, p, _)) = item_info {
+                    say(if actions::copy(&p, None) { "Copied" } else { "Couldn't copy" });
+                }
+            }
+            G_COPY_PATH => {
+                if let Some((_, p, _)) = item_info {
+                    if actions::copy_path(h, &p) {
+                        say("Path copied");
+                    }
+                }
+            }
+            G_BG => {
+                if let Some((_, p, _)) = item_info {
+                    match actions::set_background(&p, None) {
+                        Ok(()) => say("Set as desktop background"),
+                        Err(e) => say(&e),
+                    }
+                }
+            }
+            G_FOLDER => {
+                if let Some((_, p, _)) = item_info {
+                    actions::show_in_folder(&p);
+                }
+            }
+            G_OPEN_WITH => {
+                if let Some((_, p, _)) = item_info {
+                    actions::open_with(h, &p);
+                }
+            }
+            G_DEL => {
+                if let Some((_, p, _)) = item_info {
+                    if actions::confirm_delete(h, super::img::name_of(&p)) {
+                        match actions::delete(h, &p) {
+                            Ok(true) => {
+                                with(|v| v.removed(&p));
+                            }
+                            Ok(false) => {}
+                            Err(e) => say(&e),
+                        }
+                    }
+                }
+            }
+            G_REFRESH => {
+                with(|v| v.start_gallery_scan());
+            }
+            G_ADD_DIR => {
+                if let Some(dir) = actions::open_folder_dialog(h) {
+                    with(|v| v.add_gallery_folder(dir));
+                }
+            }
+            G_OPEN_FILE => {
+                command(h, C_OPEN, None);
+            }
+            _ => {}
         }
     }
 }
@@ -641,6 +801,27 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     let was_in = gfx::inside(&a, v.mouse.0 as f32, v.mouse.1 as f32);
                     let moved = v.mouse != (x, y);
                     v.mouse = (x, y);
+                    if let Some((key, sr, min_v, max_v)) = v.edit_drag_slider {
+                        let tw = (sr.right - sr.left - 8.0 * v.scale).max(1.0);
+                        let frac = ((x as f32 - (sr.left + 4.0 * v.scale)) / tw).clamp(0.0, 1.0);
+                        let next_v = (min_v as f32 + frac * (max_v - min_v) as f32).round() as i32;
+                        if v.edit_params.get(key) != next_v {
+                            v.edit_params.set(key, next_v);
+                            v.edit_dirty_bmp = true;
+                            v.redraw();
+                        }
+                        return;
+                    }
+                    if let Some((start, _)) = v.edit_crop_drag {
+                        let (mut fx, mut fy) = (x as f32, y as f32);
+                        if let Some(ir) = v.img_screen_rect() {
+                            fx = fx.clamp(ir.left, ir.right);
+                            fy = fy.clamp(ir.top, ir.bottom);
+                        }
+                        v.edit_crop_drag = Some((start, (fx, fy)));
+                        v.redraw();
+                        return;
+                    }
                     if let Some((start, _)) = v.crop_drag {
                         let (mut fx, mut fy) = (x as f32, y as f32);
                         if let Some(ir) = v.img_screen_rect() {
@@ -688,10 +869,37 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let _ = SetFocus(Some(h));
                 with(|v| {
                     if let Some(hit) = v.hit_at(x as f32, y as f32) {
+                        if let Hit::EditSlider(key) = hit {
+                            if let Some((sr, _)) = v.hits.iter().find(|(_, hh)| *hh == hit).copied() {
+                                let (min_v, max_v) = super::edit::ADJUST_ROWS
+                                    .iter()
+                                    .find(|r| r.0 == key)
+                                    .map(|r| (r.2, r.3))
+                                    .unwrap_or((0, 100));
+                                let tw = (sr.right - sr.left - 8.0 * v.scale).max(1.0);
+                                let frac = ((x as f32 - (sr.left + 4.0 * v.scale)) / tw).clamp(0.0, 1.0);
+                                let next_v = (min_v as f32 + frac * (max_v - min_v) as f32).round() as i32;
+                                v.edit_params.set(key, next_v);
+                                v.edit_dirty_bmp = true;
+                                v.edit_drag_slider = Some((key, sr, min_v, max_v));
+                                SetCapture(h);
+                                v.redraw();
+                                return;
+                            }
+                        }
                         v.pressed = Some(hit);
                         v.tip = None;
                         SetCapture(h);
                         v.redraw();
+                    } else if v.edit_mode && v.edit_tab == super::edit::EditTab::Crop && gfx::inside(&v.area(), x as f32, y as f32) {
+                        if let Some(ir) = v.img_screen_rect() {
+                            let fx = (x as f32).clamp(ir.left, ir.right);
+                            let fy = (y as f32).clamp(ir.top, ir.bottom);
+                            v.edit_crop_drag = Some(((fx, fy), (fx, fy)));
+                            v.edit_params.crop_preset = 0;
+                            SetCapture(h);
+                            v.redraw();
+                        }
                     } else if v.crop_mode && gfx::inside(&v.area(), x as f32, y as f32) {
                         if let Some(ir) = v.img_screen_rect() {
                             let fx = (x as f32).clamp(ir.left, ir.right);
@@ -713,6 +921,20 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let click = with(|v| {
                     let was = v.pressed.take();
                     v.drag = None;
+                    v.edit_drag_slider = None;
+                    if let Some((a, b)) = v.edit_crop_drag.take() {
+                        if let Some(ir) = v.img_screen_rect() {
+                            let iw = (ir.right - ir.left).max(1.0);
+                            let ih = (ir.bottom - ir.top).max(1.0);
+                            let l = ((a.0.min(b.0) - ir.left) / iw).clamp(0.0, 0.98);
+                            let t = ((a.1.min(b.1) - ir.top) / ih).clamp(0.0, 0.98);
+                            let r = ((a.0.max(b.0) - ir.left) / iw).clamp(l + 0.02, 1.0);
+                            let bt = ((a.1.max(b.1) - ir.top) / ih).clamp(t + 0.02, 1.0);
+                            if (r - l) * iw >= 8.0 && (bt - t) * ih >= 8.0 {
+                                v.edit_params.crop_norm = [l, t, r, bt];
+                            }
+                        }
+                    }
                     if let Some((a, b)) = v.crop_drag.take() {
                         let r = gfx::rect(a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1));
                         if r.right - r.left >= 4.0 && r.bottom - r.top >= 4.0 {
@@ -787,6 +1009,95 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                                 with(|v| v.add_gallery_folder(dir));
                             }
                         }
+                        Hit::EditCancel => {
+                            with(|v| v.exit_edit());
+                        }
+                        Hit::EditReset => {
+                            with(|v| {
+                                v.edit_params = super::edit::EditParams::default();
+                                v.edit_dirty_bmp = true;
+                                v.layout_zoom();
+                                v.say("Edits reset");
+                            });
+                        }
+                        Hit::EditTab(tab) => {
+                            with(|v| {
+                                v.edit_tab = tab;
+                                v.edit_panel_scroll = 0.0;
+                                v.redraw();
+                            });
+                        }
+                        Hit::EditRotate => {
+                            with(|v| {
+                                v.edit_params.rot = (v.edit_params.rot + 1) % 4;
+                                v.fit = true;
+                                v.layout_zoom();
+                                v.redraw();
+                            });
+                        }
+                        Hit::EditFlipH => {
+                            with(|v| {
+                                v.edit_params.flip_h = !v.edit_params.flip_h;
+                                v.redraw();
+                            });
+                        }
+                        Hit::EditFlipV => {
+                            with(|v| {
+                                v.edit_params.flip_v = !v.edit_params.flip_v;
+                                v.redraw();
+                            });
+                        }
+                        Hit::EditCropPreset(preset) => {
+                            with(|v| {
+                                if let Some((dw, dh)) = v.disp() {
+                                    v.edit_params.apply_crop_preset(preset, dw, dh);
+                                    v.redraw();
+                                }
+                            });
+                        }
+                        Hit::EditSliderReset(key) => {
+                            with(|v| {
+                                let def = if key == super::edit::AdjustKey::FilterIntensity { 100 } else { 0 };
+                                v.edit_params.set(key, def);
+                                v.edit_dirty_bmp = true;
+                                v.redraw();
+                            });
+                        }
+                        Hit::EditFilter(idx) => {
+                            with(|v| {
+                                v.edit_params.filter = idx;
+                                v.edit_dirty_bmp = true;
+                                v.redraw();
+                            });
+                        }
+                        Hit::EditSave | Hit::EditSaveCopy => {
+                            let save_copy = hit == Hit::EditSaveCopy;
+                            let req = with(|v| {
+                                let p = v.path()?.to_string();
+                                let orient = v.shown()?.orient;
+                                Some((p, orient, v.edit_params.clone()))
+                            })
+                            .flatten();
+                            if let Some((p, orient, params)) = req {
+                                match super::edit::save_edited_file(&p, orient, &params, save_copy) {
+                                    Ok(saved) => {
+                                        with(|v| {
+                                            v.exit_edit();
+                                            v.rot = 0;
+                                            v.cache.retain(|c| c.path != p && c.path != saved);
+                                            v.thumb_bmps.remove(&p);
+                                            v.thumb_bmps.remove(&saved);
+                                            v.gallery_thumbs_requested.remove(&p);
+                                            v.gallery_thumbs_requested.remove(&saved);
+                                            v.open(&saved);
+                                            v.say(if save_copy { "Saved edited copy" } else { "Saved changes" });
+                                        });
+                                    }
+                                    Err(e) => say(&e),
+                                }
+                            }
+                        }
+                        Hit::EditSlider(_) => {}
                         _ => {
                             let at = r.map(|r| {
                                 let mut p = POINT { x: r.right as i32, y: r.bottom as i32 };
@@ -813,9 +1124,25 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 });
             }
             WM_RBUTTONUP => {
-                let mut pt = POINT { x: mouse_xy(lp).0, y: mouse_xy(lp).1 };
+                let (cx, cy) = mouse_xy(lp);
+                let mut pt = POINT { x: cx, y: cy };
                 let _ = ClientToScreen(h, &mut pt);
-                menu(h, pt, false);
+                let gal_hit = with(|v| {
+                    if !v.gallery_mode {
+                        return None;
+                    }
+                    let gi = match v.hit_at(cx as f32, cy as f32) {
+                        Some(Hit::GalItem(i)) | Some(Hit::GalFav(i)) | Some(Hit::GalDel(i)) => Some(i),
+                        _ => None,
+                    };
+                    Some(gi)
+                })
+                .flatten();
+                if let Some(gi) = gal_hit {
+                    gallery_menu(h, pt, gi);
+                } else {
+                    menu(h, pt, false);
+                }
                 return LRESULT(0);
             }
             WM_CONTEXTMENU => {
@@ -835,7 +1162,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let _ = ScreenToClient(h, &mut pt);
                 with(|v| {
                     if v.gallery_mode {
-                        if held(VK_CONTROL) {
+                        let (cw, _) = v.client();
+                        let side_w = if cw >= 620.0 * v.scale { 202.0 * v.scale } else { 0.0 };
+                        if side_w > 0.0 && (pt.x as f32) < side_w {
+                            v.gallery_side_scroll =
+                                (v.gallery_side_scroll - delta * 0.55 * v.scale).clamp(0.0, v.gallery_side_max_scroll);
+                            v.redraw();
+                        } else if held(VK_CONTROL) {
                             let next = if delta > 0.0 {
                                 (v.gallery_tile_sz + 1).min(2)
                             } else {
@@ -845,6 +1178,16 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         } else {
                             v.gallery_scroll = (v.gallery_scroll - delta * 0.7 * v.scale).clamp(0.0, v.gallery_max_scroll);
                             v.redraw();
+                        }
+                    } else if v.edit_mode {
+                        let (cw, _) = v.client();
+                        if (pt.x as f32) >= cw - gfx::EDIT_PANEL_W * v.scale {
+                            v.edit_panel_scroll =
+                                (v.edit_panel_scroll - delta * 0.55 * v.scale).clamp(0.0, v.edit_panel_max_scroll);
+                            v.redraw();
+                        } else {
+                            let f = 1.2f32.powf(delta / 120.0);
+                            v.zoom_step(f, Some((pt.x as f32, pt.y as f32)));
                         }
                     } else {
                         let f = 1.2f32.powf(delta / 120.0);
