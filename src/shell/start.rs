@@ -37,8 +37,8 @@ use windows::Win32::Graphics::Imaging::IWICBitmapSource;
 use super::prelude::*;
 
 // Size of the panel and limits of its lists.
-pub const START_W: i32 = 780;
-/// 680, so that Pinned has room for 4 rows (24 programs).
+pub const START_W: i32 = 860;
+/// 680, so unified Pinned + Recommended + All + Right Hub fit comfortably.
 pub const START_H: i32 = 680;
 pub const START_PINS: i32 = 24;
 pub const START_MAXQ: i32 = 63;
@@ -2075,6 +2075,29 @@ pub fn start_context_menu(owner: HWND, x: i32, y: i32) -> bool {
         return false;
     }
     start_context_track(owner, pt, &parsing, file_hit);
+    if uninitialize {
+        unsafe { CoUninitialize() };
+    }
+    true
+}
+
+/// Opens the native context menu for an All Apps entry when its inline `...` button is clicked.
+pub fn start_context_menu_for_all_idx(owner: HWND, idx: i32) -> bool {
+    if PANEL_OPEN.get() != PN_START || START_CONTEXT_MENU_OPEN.get() {
+        return false;
+    }
+    let Some(parsing) = st_all_app_parsing_name(idx) else {
+        return false;
+    };
+    let pt = start_context_hit_center(PAN_ID_START_ALL_MENU + idx)
+        .or_else(|| start_context_hit_center(PAN_ID_START_ALL_APP + idx))
+        .unwrap_or(POINT { x: 200, y: 200 });
+    let co = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let uninitialize = co.is_ok();
+    if co.is_err() && co != RPC_E_CHANGED_MODE {
+        return false;
+    }
+    start_context_track(owner, pt, &parsing, false);
     if uninitialize {
         unsafe { CoUninitialize() };
     }
