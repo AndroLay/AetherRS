@@ -1859,8 +1859,8 @@ fn all_pages() -> Vec<Page> {
             items: vec![
                 act(Act::Parity("account_info"), "Your info", "Reading current Windows user account\u{2026}").i('\u{E77B}').g("Account profile"),
                 pc(PcSwitch::DynamicLock, "Dynamic lock", "Automatically lock this PC when your paired Bluetooth device moves out of range").i('\u{E72E}').g("Sign-in options"),
-                act(Act::LaunchTarget("netplwiz.exe"), "Manage user accounts", "Classic Windows user accounts and group memberships (netplwiz)").i('\u{E716}').g("Family & other users"),
                 act(Act::LaunchTarget("rundll32.exe keymgr.dll,KRShowKeyMgr"), "Credential Manager", "Inspect and manage saved Windows and web credentials").i('\u{E8D7}').g("Sign-in options"),
+                act(Act::LaunchTarget("netplwiz.exe"), "Manage user accounts", "Classic Windows user accounts and group memberships (netplwiz)").i('\u{E716}').g("Family & other users"),
                 act(Act::ExportBackup, "Back up AetherRS settings", "Save your AetherRS preferences and personalization snapshot").i('\u{E74E}').g("Windows & AetherRS backup"),
                 act(Act::ImportBackup, "Restore AetherRS settings", "Restore a previously saved AetherRS configuration backup").i('\u{E777}').g("Windows & AetherRS backup"),
             ],

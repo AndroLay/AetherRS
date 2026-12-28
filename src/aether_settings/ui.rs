@@ -717,10 +717,17 @@ impl App {
                 }
             }
         } else {
+            let mid = (qr_r.top + qr_r.bottom) * 0.5;
             self.text(
-                "Turn on or save hotspot credentials to show QR",
+                "Turn on or save",
                 &self.fonts.center,
-                rf(qr_r.left + 10.0, qr_r.top + 10.0, qr_r.right - 10.0, qr_r.bottom - 10.0),
+                rf(qr_r.left + 8.0, mid - 18.0, qr_r.right - 8.0, mid),
+                p.sub,
+            );
+            self.text(
+                "hotspot first",
+                &self.fonts.center,
+                rf(qr_r.left + 8.0, mid, qr_r.right - 8.0, mid + 18.0),
                 p.sub,
             );
         }
@@ -3333,10 +3340,13 @@ impl App {
             let title = crate::lang::tr(it.title).into_owned();
             let desc = {
                 let d = self.row_desc(it);
-                if d.trim().is_empty() {
+                let t = d.trim();
+                if t.is_empty() {
                     format!("Use this control to configure {title} directly from Settings.")
+                } else if t.ends_with('.') || t.ends_with('!') || t.ends_with('?') {
+                    t.to_string()
                 } else {
-                    d
+                    format!("{t}.")
                 }
             };
             let action_hint = match &it.kind {

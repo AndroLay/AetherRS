@@ -490,8 +490,10 @@ fn studio_paint(
         note
     } else if bar_mode {
         crate::lang::tr("Drag parts onto the taskbar or adjust settings on the right").into_owned()
+    } else if left_open {
+        crate::lang::tr("Studio Mode · Drag widgets onto the Live Desktop").into_owned()
     } else {
-        crate::lang::tr("Left: Widgets · Center: Live Desktop · Right: Properties").into_owned()
+        crate::lang::tr("Expanded Canvas · Click Library to add widgets or parts").into_owned()
     };
     let st_l = seg_r.right + 16.0;
     let st_r = (rx - 10.0).max(st_l + 40.0);
@@ -1105,7 +1107,7 @@ fn studio_paint(
         let list_bot = rp.bottom - 50.0;
         let view_h = (list_bot - list_top).max(80.0);
         let sizes = sizes_of(wg_kind(&id));
-        let content_h = if sizes.is_empty() { 438.0 } else { 492.0 };
+        let content_h = if sizes.is_empty() { 476.0 } else { 530.0 };
         let max_sc = (content_h - view_h).max(0.0);
         let scroll = {
             let mut sst = STUDIO.borrow_mut();
@@ -1139,19 +1141,38 @@ fn studio_paint(
             *y += 38.0;
         };
 
-        // Universal Surface Style (5 modes: Frameless | Glass | Tinted | Solid | Outline)
-        draw_row(
-            &mut y,
-            &mut hits,
-            "Surface style",
+        // Universal Surface Style (5 modes in 2 clean rows so zero labels ever truncate)
+        c.text(&crate::lang::tr("Surface style"), &f_sec, CR { left: rx0, top: y, right: rx1, bottom: y + 16.0 }, ink(0.68));
+        y += 19.0;
+        let surf_rows: [&[(&str, bool, StudioHit)]; 2] = [
             &[
                 ("Frameless", st.surface == WidgetSurface::Transparent && !st.border, StudioHit::PropSurface(3)),
                 ("Glass", st.surface == WidgetSurface::Glass, StudioHit::PropSurface(0)),
                 ("Tinted", st.surface == WidgetSurface::Tinted, StudioHit::PropSurface(1)),
+            ],
+            &[
                 ("Solid", st.surface == WidgetSurface::Solid, StudioHit::PropSurface(2)),
                 ("Outline", st.surface == WidgetSurface::Transparent && st.border, StudioHit::PropSurface(4)),
             ],
-        );
+        ];
+        for row_items in surf_rows {
+            let gap = 5.0;
+            let bw = (iw - gap * (row_items.len().saturating_sub(1)) as f32) / row_items.len().max(1) as f32;
+            for (i, (lbl, on, hit)) in row_items.iter().enumerate() {
+                let r = CR { left: rx0 + i as f32 * (bw + gap), top: y, right: rx0 + i as f32 * (bw + gap) + bw, bottom: y + 28.0 };
+                let hot = is_hov(hit);
+                c.fill(r, 7.0, if *on { acc_a(0.95) } else if hot { chip_hov } else { chip_bg });
+                let txt = crate::lang::tr(lbl);
+                let tw = c.text_w(&txt, &f_sm);
+                let tx = (r.left + (bw - tw).max(2.0) * 0.5).max(r.left + 2.0);
+                c.text(&txt, &f_sm, CR { left: tx, top: r.top, right: r.right - 2.0, bottom: r.bottom }, if *on { Color { a: ease, ..on_acc } } else { ink(0.88) });
+                if r.bottom > list_top && r.top < list_bot {
+                    hits.push((r, hit.clone()));
+                }
+            }
+            y += 33.0;
+        }
+        y += 5.0;
 
         // Precision Numeric Stepper helper: [ − ] [ value ] [ + ] paired with a visual slider bar
         let draw_prec_stepper = |y: &mut f32, hits: &mut Vec<(CR, StudioHit)>, label: &str, val_txt: &str, frac: f32, minus_hit: StudioHit, plus_hit: StudioHit| {

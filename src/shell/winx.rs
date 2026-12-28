@@ -312,36 +312,10 @@ fn cursor_or_anchor() -> POINT {
     }
 }
 
-/// `Win+V` lightweight native Clipboard History popup (shares `cliphist` in-memory history; zero Explorer dependency).
+/// `Win+V` Clipboard History panel (delegates to modern Notes-grade `cliphist_ui::clp_toggle`; zero Explorer dependency).
 pub fn clipboard_history_menu() {
     super::desk_menu_ui::desk_menu_close();
-    super::cliphist::ch_on_update();
-    let items: Vec<String> = super::cliphist::ch_items().into_iter().take(15).collect();
-    let Ok(m) = (unsafe { CreatePopupMenu() }) else {
-        return;
-    };
-    const ID_CLEAR: usize = 900;
-    if items.is_empty() {
-        winx_item(m, MF_STRING | MF_GRAYED, 0, "Clipboard history is empty");
-    } else {
-        for (i, s) in items.iter().enumerate() {
-            let lbl = format!("{}.  {}", i + 1, clip_preview(s));
-            winx_item(m, MF_STRING, i + 1, &lbl);
-        }
-        winx_sep(m);
-        winx_item(m, MF_STRING, ID_CLEAR, "Clear clipboard history");
-    }
-    let cmd = track_menu(m, winx_start_owner(), cursor_or_anchor(), true);
-    let _ = unsafe { DestroyMenu(m) };
-    if cmd == ID_CLEAR as i32 {
-        super::cliphist::ch_clear();
-        notch_alert("Clipboard history cleared", 0xE74D, false, 2000);
-    } else if cmd >= 1 && (cmd as usize) <= items.len() {
-        let picked = &items[cmd as usize - 1];
-        if write_clipboard_text(picked) {
-            notch_alert("Copied to clipboard (Ctrl+V to paste)", 0xE77F, false, 2200);
-        }
-    }
+    super::cliphist_ui::clp_toggle();
 }
 
 /// `Win+.` lightweight native Emoji Picker popup (works in Full Shell mode without TextInputHost/Explorer).
