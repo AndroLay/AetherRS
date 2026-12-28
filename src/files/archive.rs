@@ -197,6 +197,25 @@ pub fn compress(kind: Kind, items: Vec<PathBuf>, say: impl Fn(String, bool) + Se
     );
 }
 
+/// Unpack into a user-chosen destination folder (Part G1 "Extract to...").
+pub fn extract_to(from: PathBuf, dest_parent: PathBuf, say: impl Fn(String, bool) + Send + Sync + 'static) {
+    let name = name_of(&from);
+    let to = super::ops::free_name(&dest_parent, stem(&name).unwrap_or(&name), "");
+    let done = format!("Extracted to {}", to.display());
+    begin(
+        "Extracting",
+        done,
+        move |p| {
+            let r = unpack(&from, &to, p);
+            if r.is_err() {
+                let _ = std::fs::remove_dir_all(&to);
+            }
+            r
+        },
+        say,
+    );
+}
+
 /// Unpack into a new folder beside the archive. Never into one that exists.
 pub fn extract(from: PathBuf, say: impl Fn(String, bool) + Send + Sync + 'static) {
     let Some(base) = from.parent().map(Path::to_path_buf) else { return };

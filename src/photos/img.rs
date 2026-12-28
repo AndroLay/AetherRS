@@ -37,6 +37,8 @@ pub struct GalleryItem {
 
 /// Largest side decoded for viewport display; matches full-HD/WUXGA displays cleanly while keeping RAM ultra-low.
 pub static MAX_SIDE: AtomicU32 = AtomicU32::new(1920);
+/// DPI-aware target thumbnail dimension in physical pixels (Part G2: sharp Fant downscaling, never upscaled 220px).
+pub static THUMB_SIDE: AtomicU32 = AtomicU32::new(320);
 /// Cap decoded pixel buffer (~9.2 MB BGRA max) so opening 4K images stays fast and memory-efficient.
 const MAX_PIXELS: u64 = 2_350_000;
 
@@ -95,7 +97,11 @@ fn queue() -> &'static Queue {
         Queue { list: Mutex::new(VecDeque::new()), cv: Condvar::new() }
     });
     if fresh {
-        std::thread::spawn(worker);
+        // Bounded parallel WIC worker pool (2..=4 threads) for fast Gallery thumbnail loading (Part G2).
+        let workers = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(2, 4));
+        for _ in 0..workers {
+            std::thread::spawn(worker);
+        }
     }
     q
 }
@@ -106,7 +112,7 @@ pub fn request(hwnd: HWND, paths: Vec<(String, bool)>) {
     if let Ok(mut l) = q.list.lock() {
         l.clear();
         l.extend(paths.into_iter().map(|(path, thumb_only)| Req { hwnd: hwnd.0 as isize, path, thumb_only }));
-        q.cv.notify_one();
+        q.cv.notify_all();
     }
 }
 
@@ -187,22 +193,51 @@ unsafe fn decode_into(f: &IWICImagingFactory, path: &str, thumb_only: bool, d: &
         d.src_h = sh;
         d.orient = if self_oriented(path) { 1 } else { orientation(&frame) };
 
-        // Build crisp thumbnail for Gallery grid & filmstrip (fit inside 220x165, <= ~145 KB).
-        let tk = (220.0 / sw as f64).min(165.0 / sh as f64).min(1.0);
+        // Build DPI-aware crisp thumbnail with Fant downscaling + EXIF orientation applied (Part G2).
+        let target_side = THUMB_SIDE.load(Ordering::Relaxed).clamp(220, 480) as f64;
+        let tk = (target_side / sw.max(sh) as f64).min(1.0);
         let tw = ((sw as f64 * tk).round() as u32).max(1);
         let th = ((sh as f64 * tk).round() as u32).max(1);
         if let Ok(sc) = f.CreateBitmapScaler() {
-            if sc.Initialize(&frame, tw, th, WICBitmapInterpolationModeLinear).is_ok() {
+            if sc.Initialize(&frame, tw, th, WICBitmapInterpolationModeFant).is_ok() {
+                let mut src_thumb: IWICBitmapSource = sc.cast()?;
+                let mut out_w = tw;
+                let mut out_h = th;
+                // Apply EXIF orientation into the Gallery thumbnail so portrait photos are always upright.
+                let opt = match d.orient {
+                    2 => Some(WICBitmapTransformFlipHorizontal),
+                    3 => Some(WICBitmapTransformRotate180),
+                    4 => Some(WICBitmapTransformFlipVertical),
+                    5 => Some(WICBitmapTransformOptions(WICBitmapTransformRotate90.0 | WICBitmapTransformFlipHorizontal.0)),
+                    6 => Some(WICBitmapTransformRotate90),
+                    7 => Some(WICBitmapTransformOptions(WICBitmapTransformRotate270.0 | WICBitmapTransformFlipHorizontal.0)),
+                    8 => Some(WICBitmapTransformRotate270),
+                    _ => None,
+                };
+                if let Some(tr) = opt {
+                    if let Ok(rot) = f.CreateBitmapFlipRotator() {
+                        if rot.Initialize(&src_thumb, tr).is_ok() {
+                            if let Ok(rsrc) = rot.cast::<IWICBitmapSource>() {
+                                let (mut rw, mut rh) = (out_w, out_h);
+                                if rsrc.GetSize(&mut rw, &mut rh).is_ok() && rw > 0 && rh > 0 {
+                                    out_w = rw;
+                                    out_h = rh;
+                                    src_thumb = rsrc;
+                                }
+                            }
+                        }
+                    }
+                }
                 if let Ok(tcv) = f.CreateFormatConverter() {
                     if tcv
-                        .Initialize(&sc, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None::<&IWICPalette>, 0.0, WICBitmapPaletteTypeCustom)
+                        .Initialize(&src_thumb, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None::<&IWICPalette>, 0.0, WICBitmapPaletteTypeCustom)
                         .is_ok()
                     {
-                        let mut tbuf = vec![0u8; (tw * th * 4) as usize];
-                        if tcv.CopyPixels(std::ptr::null(), tw * 4, &mut tbuf).is_ok() {
+                        let mut tbuf = vec![0u8; (out_w * out_h * 4) as usize];
+                        if tcv.CopyPixels(std::ptr::null(), out_w * 4, &mut tbuf).is_ok() {
                             d.thumb = tbuf;
-                            d.tw = tw;
-                            d.th = th;
+                            d.tw = out_w;
+                            d.th = out_h;
                         }
                     }
                 }

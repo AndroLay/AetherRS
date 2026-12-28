@@ -842,6 +842,30 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
     p.fill(sort_r, 6.0 * s, if v.hot == Some(Hit::GalSort) { pl.hover } else { pl.canvas });
     p.text(sort_lbl, &p.f.center, sort_r, pl.text);
     v.hits.push((sort_r, Hit::GalSort));
+    rx = sort_r.left - 8.0 * s;
+
+    let sz_lbl = match v.gallery_tile_sz {
+        0 => "Size: S",
+        2 => "Size: L",
+        _ => "Size: M",
+    };
+    let sz_w = 72.0 * s;
+    if rx - sz_w > 180.0 * s {
+        let sz_r = rect(rx - sz_w, top_y, rx, bot_y);
+        p.fill(sz_r, 6.0 * s, if v.hot == Some(Hit::GalTileSize) { pl.hover } else { pl.canvas });
+        p.text(sz_lbl, &p.f.center, sz_r, pl.text);
+        v.hits.push((sz_r, Hit::GalTileSize));
+        rx = sz_r.left - 8.0 * s;
+    }
+
+    let fit_lbl = if v.gallery_fit { "View: Fit" } else { "View: Crop" };
+    let fit_w = 82.0 * s;
+    if rx - fit_w > 180.0 * s {
+        let fit_r = rect(rx - fit_w, top_y, rx, bot_y);
+        p.fill(fit_r, 6.0 * s, if v.hot == Some(Hit::GalFit) { pl.hover } else { pl.canvas });
+        p.text(fit_lbl, &p.f.center, fit_r, pl.text);
+        v.hits.push((fit_r, Hit::GalFit));
+    }
 
     // Left sidebar (responsive: shown when window width >= 620 DIPs).
     let side_w = if cw >= 620.0 * s { 202.0 * s } else { 0.0 };
@@ -967,7 +991,8 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
     }
 
     let gap = 10.0 * s;
-    let cols = ((grid_w + gap) / (172.0 * s)).floor().clamp(2.0, 7.0) as usize;
+    let tile_target = v.gallery_tile_dip() * s;
+    let cols = ((grid_w + gap) / tile_target).floor().clamp(2.0, 9.0) as usize;
     let cell = ((grid_w - gap * (cols - 1) as f32) / cols as f32).floor().max(80.0 * s);
     let hdr_h = 30.0 * s;
 
@@ -1029,15 +1054,30 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
             p.fill(tr, 8.0 * s, pl.bar);
             if let Some(tb) = v.thumb_bmps.get(&path) {
                 let sz = unsafe { tb.GetSize() };
-                // Center-crop square (aspect fill) just like iOS/Android & Windows 11 Photos!
                 let (sw, sh) = (sz.width.max(1.0), sz.height.max(1.0));
-                let side = sw.min(sh);
-                let sx = (sw - side) * 0.5;
-                let sy_c = (sh - side) * 0.5;
-                let src = rect(sx, sy_c, sx + side, sy_c + side);
-                let clip_r = rect(tr.left + 1.0, tr.top + 1.0, tr.right - 1.0, tr.bottom - 1.0);
-                unsafe {
-                    p.rt.DrawBitmap(tb, Some(&clip_r), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Some(&src));
+                if v.gallery_fit {
+                    // Aspect-preserving Fit mode (uncropped preview inside tile).
+                    let aw = (tr.right - tr.left - 8.0 * s).max(1.0);
+                    let ah = (tr.bottom - tr.top - 8.0 * s).max(1.0);
+                    let scale_fit = (aw / sw).min(ah / sh);
+                    let dw = sw * scale_fit;
+                    let dh = sh * scale_fit;
+                    let dl = tr.left + ((tr.right - tr.left) - dw) * 0.5;
+                    let dt = tr.top + ((tr.bottom - tr.top) - dh) * 0.5;
+                    let dst = rect(dl, dt, dl + dw, dt + dh);
+                    unsafe {
+                        p.rt.DrawBitmap(tb, Some(&dst), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+                    }
+                } else {
+                    // Center-crop square (aspect fill) with sharp DPI-matched Fant thumbnail.
+                    let side = sw.min(sh);
+                    let sx = (sw - side) * 0.5;
+                    let sy_c = (sh - side) * 0.5;
+                    let src = rect(sx, sy_c, sx + side, sy_c + side);
+                    let clip_r = rect(tr.left + 1.0, tr.top + 1.0, tr.right - 1.0, tr.bottom - 1.0);
+                    unsafe {
+                        p.rt.DrawBitmap(tb, Some(&clip_r), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Some(&src));
+                    }
                 }
             } else {
                 p.glyph('\u{E91B}', tr, pl.dim);

@@ -177,6 +177,8 @@ fn hit_cmd(hit: Hit) -> u32 {
         | Hit::GalFav(_)
         | Hit::GalDel(_)
         | Hit::GalSort
+        | Hit::GalFit
+        | Hit::GalTileSize
         | Hit::GalRefresh
         | Hit::GalAddFolder => 0,
     }
@@ -765,6 +767,18 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         Hit::GalSort => {
                             with(|v| v.cycle_gallery_sort());
                         }
+                        Hit::GalFit => {
+                            with(|v| {
+                                v.gallery_fit = !v.gallery_fit;
+                                v.redraw();
+                            });
+                        }
+                        Hit::GalTileSize => {
+                            with(|v| {
+                                let next = (v.gallery_tile_sz + 1) % 3;
+                                v.set_gallery_tile_size(next);
+                            });
+                        }
                         Hit::GalRefresh => {
                             with(|v| v.start_gallery_scan());
                         }
@@ -821,8 +835,17 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let _ = ScreenToClient(h, &mut pt);
                 with(|v| {
                     if v.gallery_mode {
-                        v.gallery_scroll = (v.gallery_scroll - delta * 0.7 * v.scale).clamp(0.0, v.gallery_max_scroll);
-                        v.redraw();
+                        if held(VK_CONTROL) {
+                            let next = if delta > 0.0 {
+                                (v.gallery_tile_sz + 1).min(2)
+                            } else {
+                                v.gallery_tile_sz.saturating_sub(1)
+                            };
+                            v.set_gallery_tile_size(next);
+                        } else {
+                            v.gallery_scroll = (v.gallery_scroll - delta * 0.7 * v.scale).clamp(0.0, v.gallery_max_scroll);
+                            v.redraw();
+                        }
                     } else {
                         let f = 1.2f32.powf(delta / 120.0);
                         v.zoom_step(f, Some((pt.x as f32, pt.y as f32)));

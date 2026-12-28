@@ -398,6 +398,7 @@ enum ModAction {
     Compress,
     CompressAs(archive::Kind),
     Extract,
+    ExtractTo,
     OpenNewTab,
     OpenTerminal,
     CopyPath,
@@ -1700,6 +1701,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
         rows.push(ModRow { action: ModAction::TagFile, glyph: "\u{E8EC}", label: "Add / Remove tag...", shortcut: "", sep: false, has_submenu: false });
         if single_file.as_ref().is_some_and(|p| archive::is_archive(p)) {
             rows.push(ModRow { action: ModAction::Extract, glyph: "\u{E8DE}", label: "Extract here", shortcut: "", sep: false, has_submenu: false });
+            rows.push(ModRow { action: ModAction::ExtractTo, glyph: "\u{E8B7}", label: "Extract to...", shortcut: "", sep: false, has_submenu: false });
         }
     }
     if count >= 2 {
@@ -1764,6 +1766,15 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
         ModAction::Extract => {
             if let Some(f) = single_file.clone() {
                 archive::extract(f, say);
+            }
+            true
+        }
+        ModAction::ExtractTo => {
+            if let Some(f) = single_file.clone() {
+                let start = f.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                if let Some(dest) = crate::aether_settings::model::pick_folder("Extract archive to...", &start) {
+                    archive::extract_to(f, PathBuf::from(dest), say);
+                }
             }
             true
         }

@@ -7,7 +7,7 @@
 mod read;
 mod write;
 
-pub use read::{extract, is_plain, single_root_dir};
+pub use read::{extract, extract_entries, is_plain, list_entries, list_folder, mutate_zip, single_root_dir, ZipEntryInfo, ZipMutation};
 pub use write::create;
 
 use std::path::PathBuf;
@@ -175,5 +175,46 @@ mod tests {
         ] {
             assert_eq!(read::safe(n).is_some(), ok, "{n:?}");
         }
+    }
+
+    #[test]
+    fn virtual_folder_listing_selective_extract_and_atomic_crud() {
+        let d = place("vfolder");
+        let src = d.join("src");
+        fs::create_dir_all(src.join("docs/sub")).unwrap();
+        fs::write(src.join("readme.txt"), b"hello aether zip").unwrap();
+        fs::write(src.join("docs/guide.md"), b"# Guide").unwrap();
+        fs::write(src.join("docs/sub/note.txt"), b"nested note").unwrap();
+        let zip = d.join("pack.zip");
+        create(&zip, &src, &[src.join("readme.txt"), src.join("docs")], 6, 0, &Progress::default()).unwrap();
+
+        // Root listing should show readme.txt and docs/
+        let root = list_folder(&zip, "").unwrap();
+        assert!(root.iter().any(|e| !e.dir && e.name == "readme.txt"));
+        assert!(root.iter().any(|e| e.dir && e.name == "docs"));
+
+        // Subfolder listing
+        let sub = list_folder(&zip, "docs").unwrap();
+        assert!(sub.iter().any(|e| !e.dir && e.name == "docs/guide.md"));
+        assert!(sub.iter().any(|e| e.dir && e.name == "docs/sub"));
+
+        // Selective extract of one file
+        let sel_out = d.join("sel");
+        let done = extract_entries(&zip, &["docs/sub/note.txt".into()], &sel_out, &Progress::default()).unwrap();
+        assert_eq!(done.files, 1);
+        assert_eq!(fs::read(sel_out.join("docs/sub/note.txt")).unwrap(), b"nested note");
+        assert!(!sel_out.join("readme.txt").exists());
+
+        // Atomic CreateDir + Rename + Delete
+        mutate_zip(&zip, ZipMutation::CreateDir("docs/empty_dir".into()), 0, &Progress::default()).unwrap();
+        mutate_zip(&zip, ZipMutation::Rename { from: "readme.txt".into(), to: "README.md".into() }, 0, &Progress::default()).unwrap();
+        mutate_zip(&zip, ZipMutation::Delete(vec!["docs/guide.md".into()]), 0, &Progress::default()).unwrap();
+
+        let all = list_entries(&zip).unwrap();
+        assert!(all.iter().any(|e| e.name == "README.md"));
+        assert!(!all.iter().any(|e| e.name == "readme.txt"));
+        assert!(!all.iter().any(|e| e.name == "docs/guide.md"));
+        assert!(all.iter().any(|e| e.dir && e.name.trim_end_matches('/') == "docs/empty_dir"));
+        let _ = fs::remove_dir_all(d);
     }
 }

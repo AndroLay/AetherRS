@@ -269,3 +269,226 @@ pub fn extract(zip: &Path, to: &Path, p: &Progress) -> Result<Done, Error> {
     done.bytes = files.iter().map(|e| e.size).sum();
     Ok(done)
 }
+
+/// Public metadata for one entry inside a ZIP archive (Part G1 virtual folder & details).
+#[derive(Clone, Debug)]
+pub struct ZipEntryInfo {
+    pub name: String,
+    pub dir: bool,
+    pub size: u64,
+    pub compressed: u64,
+    pub method: u16,
+    pub encrypted: bool,
+    pub modified: Option<i32>,
+}
+
+/// Atomic transactional mutations supported on a ZIP archive (Part G1).
+#[derive(Clone, Debug)]
+pub enum ZipMutation {
+    Delete(Vec<String>),
+    Rename { from: String, to: String },
+    Add { base: PathBuf, items: Vec<PathBuf>, dest_dir: String },
+    CreateDir(String),
+}
+
+const MAX_BOMB_RATIO: u64 = 128;
+const BOMB_SIZE_FLOOR: u64 = 64 * 1024 * 1024;
+
+/// List all safe entries in a ZIP archive (supports virtual-folder browsing, details, and search).
+pub fn list_entries(zip: &Path) -> Result<Vec<ZipEntryInfo>, Error> {
+    let f = File::open(zip)?;
+    let entries = list(&f)?;
+    Ok(entries
+        .into_iter()
+        .filter(|e| e.to.is_some())
+        .map(|e| ZipEntryInfo {
+            name: e.name.replace('\\', "/"),
+            dir: e.dir,
+            size: e.size,
+            compressed: e.small,
+            method: e.method,
+            encrypted: false,
+            modified: e.time,
+        })
+        .collect())
+}
+
+/// List direct children of virtual subfolder `sub` ("" for root) inside `zip`, synthesizing implicit folders.
+pub fn list_folder(zip: &Path, sub: &str) -> Result<Vec<ZipEntryInfo>, Error> {
+    let all = list_entries(zip)?;
+    let prefix = sub.replace('\\', "/");
+    let prefix = prefix.trim_matches('/');
+    let pre_slash = if prefix.is_empty() { String::new() } else { format!("{prefix}/") };
+    let mut dirs: std::collections::BTreeMap<String, ZipEntryInfo> = std::collections::BTreeMap::new();
+    let mut files: Vec<ZipEntryInfo> = Vec::new();
+    for e in all {
+        let norm = e.name.trim_start_matches('/').to_string();
+        if !pre_slash.is_empty() && !norm.starts_with(&pre_slash) {
+            continue;
+        }
+        let rest = norm.strip_prefix(&pre_slash).unwrap_or(&norm);
+        let trimmed = rest.trim_end_matches('/');
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(slash) = trimmed.find('/') {
+            let child_dir = &trimmed[..slash];
+            let full_dir = if pre_slash.is_empty() { child_dir.to_string() } else { format!("{pre_slash}{child_dir}") };
+            dirs.entry(full_dir.to_ascii_lowercase()).or_insert(ZipEntryInfo {
+                name: full_dir,
+                dir: true,
+                size: 0,
+                compressed: 0,
+                method: 0,
+                encrypted: e.encrypted,
+                modified: e.modified,
+            });
+        } else if e.dir {
+            let full_dir = if pre_slash.is_empty() { trimmed.to_string() } else { format!("{pre_slash}{trimmed}") };
+            dirs.entry(full_dir.to_ascii_lowercase()).or_insert(ZipEntryInfo {
+                name: full_dir,
+                dir: true,
+                size: 0,
+                compressed: 0,
+                method: 0,
+                encrypted: e.encrypted,
+                modified: e.modified,
+            });
+        } else {
+            files.push(ZipEntryInfo { name: norm, ..e });
+        }
+    }
+    let mut out: Vec<ZipEntryInfo> = dirs.into_values().collect();
+    files.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    out.extend(files);
+    Ok(out)
+}
+
+/// Extract selected entry paths (files or folder prefixes) with Zip-Slip and zip-bomb ratio hardening.
+pub fn extract_entries(zip: &Path, wanted: &[String], to: &Path, p: &Progress) -> Result<Done, Error> {
+    let f = File::open(zip)?;
+    let entries = list(&f)?;
+    let norm_want: Vec<String> = wanted
+        .iter()
+        .map(|w| w.replace('\\', "/").trim_matches('/').to_ascii_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut selected: Vec<&Entry> = Vec::new();
+    for e in &entries {
+        if e.to.is_none() {
+            continue;
+        }
+        // Zip-bomb ratio guard on oversized entries
+        if !e.dir && e.size > BOMB_SIZE_FLOOR && e.small > 0 && e.size / e.small > MAX_BOMB_RATIO {
+            return Err(Error::Damaged("Suspicious compression ratio blocked (possible zip bomb)"));
+        }
+        let n = e.name.replace('\\', "/");
+        let nl = n.trim_matches('/').to_ascii_lowercase();
+        if norm_want.iter().any(|w| nl == *w || nl.starts_with(&format!("{w}/"))) {
+            selected.push(e);
+        }
+    }
+    p.all.store(selected.iter().map(|e| e.size).sum(), Ordering::Relaxed);
+    std::fs::create_dir_all(to)?;
+    let mut t = Tools { z: Decompress::new(false), from: vec![0; 128 << 10], to: vec![0; 256 << 10] };
+    let mut done = Done::default();
+    for e in selected {
+        let Some(rel) = &e.to else { continue };
+        let path = to.join(rel);
+        if e.dir {
+            std::fs::create_dir_all(&path)?;
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        unpack(&f, e, &path, &mut t, p)?;
+        done.files += 1;
+        done.bytes += e.size;
+    }
+    Ok(done)
+}
+
+/// Apply an atomic transactional mutation to `zip` via staging + temp ZIP rebuild + safe replace.
+pub fn mutate_zip(zip: &Path, op: ZipMutation, zone: i32, p: &Progress) -> Result<(), Error> {
+    let parent = zip.parent().unwrap_or_else(|| Path::new("."));
+    let stamp = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let stage = std::env::temp_dir().join(format!("aether-zip-mut-{}-{stamp}", std::process::id()));
+    let tmp_zip = parent.join(format!(
+        ".{}.aether-tmp-{stamp}.zip",
+        zip.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default()
+    ));
+    let res = (|| -> Result<(), Error> {
+        extract(zip, &stage, p)?;
+        match op {
+            ZipMutation::Delete(paths) => {
+                for raw in paths {
+                    let Some(rel) = safe(&raw) else { continue };
+                    let target = stage.join(rel);
+                    if target.is_dir() {
+                        std::fs::remove_dir_all(&target)?;
+                    } else if target.is_file() {
+                        std::fs::remove_file(&target)?;
+                    }
+                }
+            }
+            ZipMutation::Rename { from, to } => {
+                let rel_from = safe(&from).ok_or(Error::Damaged("Invalid source entry path"))?;
+                let rel_to = safe(&to).ok_or(Error::Damaged("Invalid target entry path"))?;
+                let dst = stage.join(rel_to);
+                if let Some(par) = dst.parent() {
+                    std::fs::create_dir_all(par)?;
+                }
+                std::fs::rename(stage.join(rel_from), dst)?;
+            }
+            ZipMutation::CreateDir(dir) => {
+                let rel = safe(&dir).ok_or(Error::Damaged("Invalid folder name"))?;
+                std::fs::create_dir_all(stage.join(rel))?;
+            }
+            ZipMutation::Add { base: _, items, dest_dir } => {
+                let dst_root = if dest_dir.trim().is_empty() {
+                    stage.clone()
+                } else {
+                    let rel = safe(&dest_dir).ok_or(Error::Damaged("Invalid destination folder"))?;
+                    let d = stage.join(rel);
+                    std::fs::create_dir_all(&d)?;
+                    d
+                };
+                for src in items {
+                    let Some(name) = src.file_name() else { continue };
+                    copy_recursive(&src, &dst_root.join(name))?;
+                }
+            }
+        }
+        let top_items: Vec<PathBuf> = std::fs::read_dir(&stage)?.flatten().map(|e| e.path()).collect();
+        crate::write::create(&tmp_zip, &stage, &top_items, 6, zone, p)?;
+        // Atomic replace on Windows: remove backup if any, swap safely so original survives on failure.
+        let bak = parent.join(format!(".aether-bak-{stamp}.zip"));
+        std::fs::rename(zip, &bak)?;
+        if let Err(e) = std::fs::rename(&tmp_zip, zip) {
+            let _ = std::fs::rename(&bak, zip);
+            return Err(e.into());
+        }
+        let _ = std::fs::remove_file(&bak);
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&stage);
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp_zip);
+    }
+    res
+}
+
+fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if src.is_dir() {
+        std::fs::create_dir_all(dst)?;
+        for entry in std::fs::read_dir(src)?.flatten() {
+            copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+    } else if src.is_file() {
+        std::fs::copy(src, dst)?;
+    }
+    Ok(())
+}

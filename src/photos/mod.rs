@@ -73,6 +73,8 @@ pub enum Hit {
     GalFav(usize),
     GalDel(usize),
     GalSort,
+    GalFit,
+    GalTileSize,
     GalRefresh,
     GalAddFolder,
 }
@@ -197,7 +199,10 @@ pub struct View {
     pub gallery_extra_folders: Vec<String>,
     pub gallery_scroll: f32,
     pub gallery_max_scroll: f32,
+    pub gallery_fit: bool,
+    pub gallery_tile_sz: u8, // 0=Small (128), 1=Medium (172), 2=Large (236)
     pub gallery_thumbs_requested: std::collections::HashSet<String>,
+    pub thumb_lru: std::collections::VecDeque<String>,
     pub favorites: std::collections::HashSet<String>,
 }
 
@@ -250,8 +255,38 @@ impl View {
             gallery_extra_folders: Vec::new(),
             gallery_scroll: 0.0,
             gallery_max_scroll: 0.0,
+            gallery_fit: false,
+            gallery_tile_sz: 1,
             gallery_thumbs_requested: std::collections::HashSet::new(),
+            thumb_lru: std::collections::VecDeque::new(),
             favorites: load_favorites(),
+        }
+    }
+
+    pub fn gallery_tile_dip(&self) -> f32 {
+        match self.gallery_tile_sz {
+            0 => 128.0,
+            2 => 236.0,
+            _ => 172.0,
+        }
+    }
+
+    pub fn sync_thumb_side(&mut self, clear_if_larger: bool) {
+        let want = (self.gallery_tile_dip() * self.scale * 1.25).round().clamp(220.0, 480.0) as u32;
+        let prev = img::THUMB_SIDE.swap(want, std::sync::atomic::Ordering::Relaxed);
+        if clear_if_larger && want > prev + 32 {
+            self.thumb_bmps.clear();
+            self.thumb_lru.clear();
+            self.gallery_thumbs_requested.clear();
+        }
+    }
+
+    pub fn set_gallery_tile_size(&mut self, sz: u8) {
+        let next = sz.min(2);
+        if self.gallery_tile_sz != next {
+            self.gallery_tile_sz = next;
+            self.sync_thumb_side(true);
+            self.redraw();
         }
     }
 
@@ -285,9 +320,28 @@ impl View {
             entry.2 += 1;
         }
         let mut folders: Vec<(String, String, usize)> = counts.into_values().collect();
+        // Disambiguate duplicate folder leaf names in sidebar by prepending immediate parent folder (Part G2).
+        let mut leaf_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for (name, _, _) in &folders {
+            *leaf_counts.entry(name.to_ascii_lowercase()).or_insert(0) += 1;
+        }
+        for (name, fp, _) in &mut folders {
+            if leaf_counts.get(&name.to_ascii_lowercase()).copied().unwrap_or(0) > 1 {
+                if let Some(par) = std::path::Path::new(fp.as_str())
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .map(|s| s.to_string_lossy().into_owned())
+                {
+                    if !par.is_empty() {
+                        *name = format!("{par}\\{name}");
+                    }
+                }
+            }
+        }
         folders.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase())));
         self.gallery_folders = folders;
         self.gallery_items = items;
+        self.sync_thumb_side(false);
         self.gallery_scroll = self.gallery_scroll.clamp(0.0, self.gallery_max_scroll.max(0.0));
         self.title();
         self.redraw();
@@ -606,6 +660,8 @@ impl View {
             Hit::Open => "Open picture",
             Hit::BackToGallery => "Back to Gallery (Esc)",
             Hit::GalSort => "Change sort order",
+            Hit::GalFit => if self.gallery_fit { "Switch to square crop grid" } else { "Show uncropped aspect fit" },
+            Hit::GalTileSize => "Cycle thumbnail size (Ctrl+Wheel)",
             Hit::GalRefresh => "Refresh gallery",
             Hit::GalAddFolder => "Add folder to gallery",
             Hit::GalFav(_) => "Toggle favorite",
@@ -714,9 +770,17 @@ impl View {
         self.cache.shrink_to_fit();
         if !self.gallery_mode {
             self.thumb_bmps.retain(|p, _| self.list.iter().any(|x| x == p));
-        } else if self.thumb_bmps.len() > 220 {
-            self.thumb_bmps.clear();
-            self.gallery_thumbs_requested.clear();
+            self.thumb_lru.retain(|p| self.thumb_bmps.contains_key(p));
+        } else {
+            // Bounded LRU eviction (Part G2): keep newest 280 thumbnails without flashing visible viewport.
+            while self.thumb_bmps.len() > 280 {
+                if let Some(old) = self.thumb_lru.pop_front() {
+                    self.thumb_bmps.remove(&old);
+                    self.gallery_thumbs_requested.remove(&old);
+                } else {
+                    break;
+                }
+            }
         }
     }
 
@@ -765,6 +829,15 @@ impl View {
             if !d.thumb.is_empty() && d.tw > 0 && d.th > 0 {
                 if let Some(b) = self.gfx.bitmap(&d.thumb, d.tw, d.th) {
                     self.thumb_bmps.insert(d.path.clone(), b);
+                    self.thumb_lru.push_back(d.path.clone());
+                    while self.thumb_bmps.len() > 280 {
+                        if let Some(old) = self.thumb_lru.pop_front() {
+                            self.thumb_bmps.remove(&old);
+                            self.gallery_thumbs_requested.remove(&old);
+                        } else {
+                            break;
+                        }
+                    }
                     self.redraw();
                 }
             }
