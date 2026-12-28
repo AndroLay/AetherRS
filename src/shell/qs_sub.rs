@@ -507,7 +507,10 @@ fn exe_friendly_name(exe_path: &str) -> Option<String> {
                 let sl = unsafe { std::slice::from_raw_parts(ptr as *const u16, len as usize) };
                 let end = sl.iter().position(|&c| c == 0).unwrap_or(sl.len());
                 let s = String::from_utf16_lossy(&sl[..end]).trim().to_string();
-                if !s.is_empty() && !s.eq_ignore_ascii_case("application") {
+                if !s.is_empty()
+                    && !s.eq_ignore_ascii_case("application")
+                    && !s.contains("Operating System")
+                {
                     return Some(s);
                 }
             }
@@ -548,6 +551,7 @@ fn proc_info_for_pid(pid: u32, session_display: &str) -> (String, String) {
                         "discord" => "Discord".into(),
                         "vlc" => "VLC media player".into(),
                         "aethermedia" => "AetherRS Media Player".into(),
+                        "powershell" | "pwsh" => "Windows PowerShell".into(),
                         _ => {
                             let mut chs = stem.chars();
                             if let Some(first) = chs.next() {

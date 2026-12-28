@@ -135,10 +135,6 @@ fn clp_open() {
     };
     CLP_WND.set(hwnd);
     unsafe {
-        let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity(
-            hwnd,
-            windows::Win32::UI::WindowsAndMessaging::WDA_EXCLUDEFROMCAPTURE,
-        );
         let pref = aether_core::corners::dwm();
         let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
             hwnd,
