@@ -503,13 +503,14 @@ pub fn show_default_app_picker(
             let border = ink(if dark { 0.11 } else { 0.10 });
             let acc_soft = Color { r: acc.r, g: acc.g, b: acc.b, a: if dark { 0.22 } else { 0.14 } };
 
-            let f_title = Font::new("Segoe UI Variable Display", 18.0, 600, true, k);
-            let f_sub = Font::new("Segoe UI Variable Text", 12.0, 400, true, k);
-            let f_name = Font::new("Segoe UI Variable Text", 13.5, 600, true, k);
+            let f_title = Font::new("Segoe UI Variable Display", 18.0, 600, false, k);
+            let f_sub = Font::new("Segoe UI Variable Text", 12.0, 400, false, k);
+            let f_name = Font::new("Segoe UI Variable Text", 13.5, 600, false, k);
             let f_btn = Font::new("Segoe UI Variable Text", 12.5, 600, true, k);
-            let f_sm = Font::new("Segoe UI Variable Text", 11.0, 400, true, k);
+            let f_sm = Font::new("Segoe UI Variable Text", 11.0, 400, false, k);
             let f_sm_b = Font::new("Segoe UI Variable Text", 10.5, 600, true, k);
             let f_glyph = Font::new("Segoe Fluent Icons", 13.0, 400, true, k);
+            let f_chk = Font::new("Segoe Fluent Icons", 10.0, 600, true, k);
 
             let pad = 20.0f32;
             let mut hits: Vec<(CR, Hit)> = Vec::with_capacity(32);
@@ -520,8 +521,7 @@ pub fn show_default_app_picker(
             let badge_r = CR { left: pad, top: 18.0, right: pad + ext_w, bottom: 42.0 };
             c.fill(badge_r, 8.0, acc_soft);
             c.stroke(badge_r, 8.0, Color { a: 0.45, ..acc }, 1.0);
-            let tw_ext = c.text_w(&ext_txt, &f_sm_b);
-            c.text(&ext_txt, &f_sm_b, CR { left: badge_r.left + (ext_w - tw_ext) * 0.5, top: badge_r.top, right: badge_r.right, bottom: badge_r.bottom }, acc);
+            c.text(&ext_txt, &f_sm_b, badge_r, acc);
 
             let hdr_title = format!("Choose default app for {}", st.ext);
             c.text(&hdr_title, &f_title, CR { left: badge_r.right + 10.0, top: 16.0, right: w - pad, bottom: 44.0 }, ink(0.96));
@@ -596,9 +596,7 @@ pub fn show_default_app_picker(
                         let cw_pill = 64.0;
                         let pr = CR { left: tr - cw_pill - 6.0, top: rr.top + 17.0, right: tr - 6.0, bottom: rr.top + 39.0 };
                         c.fill(pr, 11.0, Color { r: 0.13, g: 0.77, b: 0.37, a: if dark { 0.22 } else { 0.16 } });
-                        let clbl = "Current";
-                        let clw = c.text_w(clbl, &f_sm_b);
-                        c.text(clbl, &f_sm_b, CR { left: pr.left + (cw_pill - clw) * 0.5, top: pr.top, right: pr.right, bottom: pr.bottom }, Color { r: 0.13, g: 0.77, b: 0.37, a: 1.0 });
+                        c.text("Current", &f_sm_b, pr, Color { r: 0.13, g: 0.77, b: 0.37, a: 1.0 });
                         tr = pr.left - 8.0;
                     }
 
@@ -610,7 +608,7 @@ pub fn show_default_app_picker(
                     let cy = (rr.top + rr.bottom) * 0.5;
                     if is_sel {
                         c.circle(cx, cy, 9.0, acc);
-                        c.text("\u{E73E}", &f_sm_b, CR { left: cx - 5.5, top: cy - 7.0, right: cx + 7.0, bottom: cy + 7.0 }, on_acc);
+                        c.text("\u{E73E}", &f_chk, CR { left: cx - 9.0, top: cy - 9.0, right: cx + 9.0, bottom: cy + 9.0 }, on_acc);
                     } else {
                         c.stroke(CR { left: cx - 8.5, top: cy - 8.5, right: cx + 8.5, bottom: cy + 8.5 }, 8.5, ink(0.28), 1.2);
                     }
@@ -647,7 +645,7 @@ pub fn show_default_app_picker(
                 let hot = st.hover == Some(hit);
                 c.fill(br, 8.0, if hot { card_hov } else { card });
                 c.stroke(br, 8.0, border, 1.0);
-                c.text(lbl, &f_sm_b, CR { left: br.left + 11.0, top: br.top, right: br.right - 6.0, bottom: br.bottom }, ink(0.86));
+                c.text(lbl, &f_sm_b, br, ink(0.86));
                 hits.push((br, hit));
                 ux += bw + 8.0;
             }
@@ -664,8 +662,7 @@ pub fn show_default_app_picker(
             let can_hot = st.hover == Some(Hit::Cancel);
             c.fill(can_r, 9.0, if can_hot { card_hov } else { card });
             c.stroke(can_r, 9.0, border, 1.0);
-            let clw = c.text_w("Cancel", &f_btn);
-            c.text("Cancel", &f_btn, CR { left: can_r.left + (can_w - clw) * 0.5, top: can_r.top, right: can_r.right, bottom: can_r.bottom }, ink(0.90));
+            c.text("Cancel", &f_btn, can_r, ink(0.90));
             hits.push((can_r, Hit::Cancel));
 
             let ok_hot = can_ok && st.hover == Some(Hit::Confirm);
@@ -677,8 +674,7 @@ pub fn show_default_app_picker(
                 acc
             };
             c.fill(ok_r, 9.0, ok_bg);
-            let olw = c.text_w("Set as default", &f_btn);
-            c.text("Set as default", &f_btn, CR { left: ok_r.left + (ok_w - olw) * 0.5, top: ok_r.top, right: ok_r.right, bottom: ok_r.bottom }, if can_ok { on_acc } else { ink(0.38) });
+            c.text("Set as default", &f_btn, ok_r, if can_ok { on_acc } else { ink(0.38) });
             if can_ok {
                 hits.push((ok_r, Hit::Confirm));
             }

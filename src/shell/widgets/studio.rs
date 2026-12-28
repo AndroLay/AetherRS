@@ -58,13 +58,14 @@ pub fn studio_stage_pose(mon: &RECT, dpi_scale: f32) -> (f32, f32, f32) {
     let by = lay.stage_box.top * k_dpi;
     let bw = (lay.stage_box.right - lay.stage_box.left).max(120.0) * k_dpi;
     let bh = (lay.stage_box.bottom - lay.stage_box.top).max(90.0) * k_dpi;
-    let scale = (bw / mw.max(1.0)).min((bh - 18.0 * k_dpi).max(60.0) / mh.max(1.0)).clamp(0.24, 0.88);
+    let scale = (bw / mw.max(1.0)).min((bh - 62.0 * k_dpi).max(60.0) / mh.max(1.0)).clamp(0.24, 0.88);
     let pw = mw * scale;
     let ph = mh * scale;
     let ox = mon.left as f32 + bx + (bw - pw) * 0.5;
-    // Top-edge anchor (14 DIPs below stage_box top, centered gently if extra vertical space exists).
-    let top_gap = (14.0 * k_dpi).min((bh - ph).max(0.0) * 0.5);
-    let oy = mon.top as f32 + by + top_gap;
+    // Leave clean room above (26 DIPs) for LIVE DESKTOP PREVIEW pill and below (36 DIPs) for the floating action toolbar.
+    let top_pad = 26.0 * k_dpi;
+    let extra = (bh - 62.0 * k_dpi - ph).max(0.0);
+    let oy = mon.top as f32 + by + top_pad + extra * 0.45;
     (ox, oy, scale)
 }
 
@@ -1184,17 +1185,17 @@ fn studio_paint(
         c.line(sx + sw - brk, sy + sh + 2.0, sx + sw + 2.0, sy + sh + 2.0, brk_c, 2.2);
         c.line(sx + sw + 2.0, sy + sh - brk, sx + sw + 2.0, sy + sh + 2.0, brk_c, 2.2);
 
-        // Centered LIVE DESKTOP PREVIEW (DISPLAY 1) header pill inside top edge of frame
+        // Centered LIVE DESKTOP PREVIEW (DISPLAY 1) header pill strictly ABOVE the DWM thumbnail frame
         let pv_lbl = "LIVE DESKTOP PREVIEW (DISPLAY 1)";
         let pvl_w = c.text_w(pv_lbl, &f_sm) + 22.0;
-        let pvl_r = CR { left: sx + (sw - pvl_w) * 0.5, top: sy - 10.0, right: sx + (sw + pvl_w) * 0.5, bottom: sy + 10.0 };
-        c.fill(pvl_r, 10.0, panel_bg);
-        c.stroke(pvl_r, 10.0, brk_c, 1.0);
+        let pvl_r = CR { left: sx + (sw - pvl_w) * 0.5, top: sy - 24.0, right: sx + (sw + pvl_w) * 0.5, bottom: sy - 5.0 };
+        c.fill(pvl_r, 9.5, panel_bg);
+        c.stroke(pvl_r, 9.5, brk_c, 1.0);
         c.text(pv_lbl, &f_sm, CR { left: pvl_r.left + 11.0, top: pvl_r.top, right: pvl_r.right - 8.0, bottom: pvl_r.bottom }, brk_c);
 
-        // Floating mid-bottom interaction pill toolbar inside Live Preview: Drag to move | + Spacer | Delete
-        let tb_w = 276.0f32.min(sw - 20.0);
-        let tb_r = CR { left: sx + (sw - tb_w) * 0.5, top: sy + sh - 34.0, right: sx + (sw + tb_w) * 0.5, bottom: sy + sh - 6.0 };
+        // Floating interaction pill toolbar cleanly BELOW the DWM thumbnail frame (never occluded by live preview)
+        let tb_w = 276.0f32.min(sw - 12.0);
+        let tb_r = CR { left: sx + (sw - tb_w) * 0.5, top: sy + sh + 6.0, right: sx + (sw + tb_w) * 0.5, bottom: sy + sh + 33.0 };
         c.fill(tb_r, 14.0, panel_bg);
         c.stroke(tb_r, 14.0, border_c, 1.0);
         let t_mid1 = tb_r.left + tb_w * 0.42;

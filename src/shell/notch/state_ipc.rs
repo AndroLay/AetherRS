@@ -108,7 +108,7 @@ const NI_EDIT_GAP_SL: i32 = 722;    // 722..726: 6, 9, 12, 16, 20 px
 const NI_EDIT_SHAD_SL: i32 = 728;   // 728..732: 0, 25, 50, 75, 100 %
 const NI_EDIT_ACC_SL: i32 = 734;    // 734=Auto, 735..740=accent swatches
 const NT_EDIT_GAP: f32 = 12.0;
-const NT_EDIT_STUDIO_H: f32 = 264.0;
+const NT_EDIT_STUDIO_H: f32 = 312.0;
 const NI_SHELF_DRAG_ALL: i32 = 140;
 const NI_SHELF_COPY_ALL: i32 = 141;
 const NI_SHELF_CUT_ALL: i32 = 142;

@@ -895,7 +895,8 @@ fn nt_home_timer(l: f32, t: f32, r: f32, b: f32) {
     let st = pm_state(&f);
     text(f.phase.label(), TF_BS.borrow().as_ref(), l + pad + sf(2.0), t + sf(10.0), r - pad, t + sf(30.0), p.text, 1.0);
     let mode = if st == 2 { crate::lang::tr("Paused").into_owned() } else { format!("{}/{}", f.round, f.rounds) };
-    nt_text_r(&mode, TF_XS.borrow().as_ref(), r - pad - sf(2.0), t + sf(10.0), t + sf(30.0), p.accent_ink);
+    let edit_rm = if NT_EDIT.get() { sf(24.0) } else { 0.0 };
+    nt_text_r(&mode, TF_XS.borrow().as_ref(), r - pad - sf(2.0) - edit_rm, t + sf(10.0), t + sf(30.0), p.accent_ink);
     let c1 = b - pad;
     let c0 = c1 - sf(28.0);
     let rad = sf(50.0).min((c0 - t - sf(48.0)) * 0.5);
@@ -949,9 +950,10 @@ fn nt_home_sys(l: f32, t: f32, r: f32, b: f32) {
         "Ethernet"
     };
     // the network label shares the header row with the title: shorten it instead of overlapping
-    let net_max = sys_net_label_max(l, r, pad, sf(68.0), sf(6.0));
+    let edit_rm = if NT_EDIT.get() { sf(24.0) } else { 0.0 };
+    let net_max = (sys_net_label_max(l, r, pad, sf(68.0), sf(6.0)) - edit_rm).max(sf(24.0));
     let net = nt_fit(net, TF_XS.borrow().as_ref(), net_max);
-    nt_text_r(&net, TF_XS.borrow().as_ref(), r - pad, t + sf(10.0), t + sf(30.0), p.sub);
+    nt_text_r(&net, TF_XS.borrow().as_ref(), r - pad - edit_rm, t + sf(10.0), t + sf(30.0), p.sub);
 
     let bat = HAS_BAT.get() && BAT.get() >= 0;
     let mut rows = vec![("CPU", CPU.get()), ("Memory", RAM.get()), ("GPU", GPU.get())];
@@ -1568,7 +1570,7 @@ fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
             let cur_sz = super::state::NOTCH_SIZE.get();
             let sgap = sf(6.0);
             let sw = (col_w - 3.0 * sgap) / 4.0;
-            let sh = sf(44.0);
+            let sh = sf(42.0);
             let shape_cards: [(&str, i32, bool); 4] = [
                 ("Attached", NI_EDIT_SHAPE + 1, cur_sh == 1),
                 ("Floating", NI_EDIT_SHAPE, cur_sh == 0 && cur_sz >= 95),
@@ -1582,7 +1584,7 @@ fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
                 nt_hover(cx0, ly, cx1, ly + sh, sf(9.0), *hit_id);
                 // Mini top-of-screen shape silhouette
                 let mx = (cx0 + cx1) * 0.5;
-                let my = ly + sf(8.0);
+                let my = ly + sf(7.0);
                 let sc = if *on { p.accent } else { p.sub };
                 match si {
                     0 => fill_rr(mx - sf(12.0), my, mx + sf(12.0), my + sf(8.0), sf(3.0), sc, 0.9),
@@ -1590,21 +1592,21 @@ fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
                     2 => fill_rr(mx - sf(18.0), my + sf(1.0), mx + sf(18.0), my + sf(7.0), sf(2.0), sc, 0.9),
                     _ => fill_rr(mx - sf(8.0), my + sf(3.0), mx + sf(8.0), my + sf(10.0), sf(3.5), sc, 0.9),
                 }
-                wf_text_c(lbl, TF_XS.borrow().as_ref(), mx, ly + sf(23.0), ly + sh - sf(3.0), if *on { &p.text } else { &p.sub });
+                wf_text_c(lbl, TF_XS.borrow().as_ref(), mx, ly + sf(22.0), ly + sh - sf(3.0), if *on { &p.text } else { &p.sub });
             }
-            ly += sh + sf(10.0);
+            ly += sh + sf(9.0);
 
             // LEFT COLUMN: 2. Background Style segmented pill
             text("Background Style", TF_XS.borrow().as_ref(), l0, ly, l1, ly + sf(15.0), p.sub, 1.0);
-            ly += sf(17.0);
+            ly += sf(16.0);
             const STYLES: [&str; 5] = ["Default", "Glass", "Solid", "Accent", "Custom"];
             let st_sel = super::state::NOTCH_STYLE.get().clamp(0, 4) as usize;
-            nt_segment(l0, ly, l1, ly + sf(26.0), &STYLES, st_sel, NI_ST_STYLE);
-            ly += sf(34.0);
+            nt_segment(l0, ly, l1, ly + sf(25.0), &STYLES, st_sel, NI_ST_STYLE);
+            ly += sf(33.0);
 
             // LEFT COLUMN: 3. Custom Background swatches + #RRGGBB hex box
             text("Custom Background", TF_XS.borrow().as_ref(), l0, ly, l1, ly + sf(15.0), p.sub, 1.0);
-            ly += sf(17.0);
+            ly += sf(16.0);
             let mut sx = l0;
             let cur_c = super::state::NOTCH_COLOR.get();
             for (i, (_, hex)) in NOTCH_COL_VALS.iter().enumerate() {
@@ -1622,9 +1624,11 @@ fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
             let hex_s = format!("#{:06X}", cur_c & 0x00FF_FFFF);
             bt_card(l1 - sf(68.0), ly, l1, ly + sf(20.0), sf(6.0), &p.chip, &p.line, 1.0);
             wf_text_c(&hex_s, TF_XS.borrow().as_ref(), l1 - sf(34.0), ly, ly + sf(20.0), &p.text);
-            ly += sf(26.0);
+            ly += sf(28.0);
 
             // LEFT COLUMN: 4. Custom Accent swatches
+            text("Custom Accent", TF_XS.borrow().as_ref(), l0, ly, l1, ly + sf(15.0), p.sub, 1.0);
+            ly += sf(16.0);
             let mut ax = l0;
             let cur_acc = super::state::NOTCH_ACCENT.get();
             let auto_w = sf(40.0);
@@ -1649,29 +1653,29 @@ fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
             let mut ry = body_t;
             let op = super::state::NOTCH_OPACITY.get();
             draw_nt_slider(ry, "Opacity", &format!("{op}%"), (op - 40) as f32 / 60.0, NI_ST_OP, 5);
-            ry += sf(33.0);
+            ry += sf(31.0);
 
             let rad = super::state::NOTCH_CORNERS.get();
             draw_nt_slider(ry, "Corner Radius", &format!("{rad}px"), (rad - 8) as f32 / 24.0, NI_EDIT_RAD_SL, 6);
-            ry += sf(33.0);
+            ry += sf(31.0);
 
             let pad_v = super::state::NOTCH_PAD.get();
             draw_nt_slider(ry, "Padding", &format!("{pad_v}px"), (pad_v - 8) as f32 / 14.0, NI_EDIT_PAD_SL, 5);
-            ry += sf(33.0);
+            ry += sf(31.0);
 
             let gap_v = super::state::NOTCH_GAP.get();
             draw_nt_slider(ry, "Card Spacing", &format!("{gap_v}px"), (gap_v - 6) as f32 / 14.0, NI_EDIT_GAP_SL, 5);
-            ry += sf(33.0);
+            ry += sf(31.0);
 
             let sh_v = super::state::NOTCH_SHADOW.get();
             draw_nt_slider(ry, "Shadow Strength", &format!("{sh_v}%"), sh_v as f32 / 100.0, NI_EDIT_SHAD_SL, 5);
-            ry += sf(31.0);
+            ry += sf(32.0);
 
-            // Border selector compact at bottom-right
+            // Border selector cleanly at bottom-right
             const BORDS: [&str; 3] = ["No Border", "Subtle", "Accent"];
             let b_sel = super::state::NOTCH_BORDER.get().clamp(0, 2) as usize;
-            if ry + sf(22.0) <= foot_t - sf(4.0) {
-                nt_segment(r0, ry, r1, ry + sf(22.0), &BORDS, b_sel, NI_EDIT_BORDER);
+            if ry + sf(24.0) <= foot_t - sf(4.0) {
+                nt_segment(r0, ry, r1, ry + sf(24.0), &BORDS, b_sel, NI_EDIT_BORDER);
             }
         }
         2 => {
