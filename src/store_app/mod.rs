@@ -610,11 +610,13 @@ fn paint(hwnd: HWND) {
     let _ = Canvas::with_cached(rc.right, rc.bottom, k, |c| {
         c.fill(CR { left: 0.0, top: 0.0, right: w, bottom: h }, 0.0, bg);
 
-        let f_h1 = Font::new("Segoe UI Variable Display", 20.0, 700, true, k);
-        let f_h2 = Font::new("Segoe UI Variable Display", 15.0, 600, true, k);
-        let f_btn = Font::new("Segoe UI Variable Text", 12.5, 600, true, k);
-        let f_body = Font::new("Segoe UI Variable Text", 12.0, 400, true, k);
-        let f_sm = Font::new("Segoe UI Variable Text", 10.5, 400, true, k);
+        let f_h1 = Font::new("Segoe UI Variable Display", 20.0, 700, false, k);
+        let f_h2 = Font::new("Segoe UI Variable Display", 15.0, 600, false, k);
+        let f_btn = Font::new("Segoe UI Variable Text", 12.5, 600, false, k);
+        let f_btn_c = Font::new("Segoe UI Variable Text", 12.0, 600, true, k);
+        let f_body = Font::new("Segoe UI Variable Text", 12.0, 400, false, k);
+        let f_sm = Font::new("Segoe UI Variable Text", 10.5, 400, false, k);
+        let f_sm_c = Font::new("Segoe UI Variable Text", 10.5, 600, true, k);
         let f_glyph = Font::new("Segoe Fluent Icons", 14.0, 400, true, k);
 
         let mut hits: Vec<(CR, Hit)> = Vec::with_capacity(64);
@@ -631,9 +633,9 @@ fn paint(hwnd: HWND) {
 
         c.text("AetherRS Store", &f_h2, CR { left: 18.0, top: 18.0, right: side_w - 14.0, bottom: 42.0 }, ink(0.95));
         // Honest Preview · In Development pill
-        let dev_pill = CR { left: 18.0, top: 44.0, right: 176.0, bottom: 64.0 };
+        let dev_pill = CR { left: 18.0, top: 44.0, right: 182.0, bottom: 64.0 };
         c.fill(dev_pill, 10.0, Color { a: 0.16, ..amber });
-        c.text("Preview \u{00B7} In Development", &f_sm, CR { left: dev_pill.left + 9.0, top: dev_pill.top, right: dev_pill.right - 6.0, bottom: dev_pill.bottom }, amber);
+        c.text("Preview \u{00B7} In Development", &f_sm_c, dev_pill, amber);
 
         let inst_count = CATALOG.iter().filter(|it| is_installed(it)).count();
         let mut sy = 80.0;
@@ -658,15 +660,17 @@ fn paint(hwnd: HWND) {
             sy += 40.0;
         }
 
-        // Bottom sidebar actions: Browse Folder + Open Settings
+        // Bottom sidebar actions: Browse Folder + Open Settings (crisp Segoe Fluent Icons glyphs)
         let br_r = CR { left: 12.0, top: h - 92.0, right: side_w - 12.0, bottom: h - 56.0 };
         c.fill(br_r, 9.0, if is_hov(&Hit::BrowseRoot) { chip_hov } else { chip_bg });
-        c.text("\u{E8B7}  Browse Store Folder", &f_sm, CR { left: br_r.left + 12.0, top: br_r.top, right: br_r.right - 8.0, bottom: br_r.bottom }, ink(0.90));
+        c.text("\u{E8B7}", &f_glyph, CR { left: br_r.left + 10.0, top: br_r.top, right: br_r.left + 32.0, bottom: br_r.bottom }, ink(0.90));
+        c.text("Browse Store Folder", &f_sm, CR { left: br_r.left + 36.0, top: br_r.top, right: br_r.right - 8.0, bottom: br_r.bottom }, ink(0.90));
         hits.push((br_r, Hit::BrowseRoot));
 
         let st_r = CR { left: 12.0, top: h - 48.0, right: side_w - 12.0, bottom: h - 12.0 };
         c.fill(st_r, 9.0, if is_hov(&Hit::OpenSettings) { chip_hov } else { chip_bg });
-        c.text("\u{E713}  AetherRS Settings", &f_sm, CR { left: st_r.left + 12.0, top: st_r.top, right: st_r.right - 8.0, bottom: st_r.bottom }, ink(0.90));
+        c.text("\u{E713}", &f_glyph, CR { left: st_r.left + 10.0, top: st_r.top, right: st_r.left + 32.0, bottom: st_r.bottom }, ink(0.90));
+        c.text("AetherRS Settings", &f_sm, CR { left: st_r.left + 36.0, top: st_r.top, right: st_r.right - 8.0, bottom: st_r.bottom }, ink(0.90));
         hits.push((st_r, Hit::OpenSettings));
 
         // --- MAIN CONTENT AREA ---
@@ -683,7 +687,7 @@ fn paint(hwnd: HWND) {
         let on_r = CR { left: sr.right + 10.0, top: 18.0, right: cx1, bottom: 52.0 };
         c.fill(on_r, 10.0, if is_hov(&Hit::CheckOnline) { chip_hov } else { chip_bg });
         c.stroke(on_r, 10.0, border, 1.0);
-        c.text("Check online catalog", &f_sm, CR { left: on_r.left + 14.0, top: on_r.top, right: on_r.right - 10.0, bottom: on_r.bottom }, ink(0.88));
+        c.text("Check online catalog", &f_sm_c, on_r, ink(0.88));
         hits.push((on_r, Hit::CheckOnline));
 
         // Honest In-Development info banner
@@ -750,7 +754,7 @@ fn paint(hwnd: HWND) {
                 };
                 let fg_b = if primary || danger { on_acc } else { ink(0.92) };
                 c.fill(br, 9.0, bg_b);
-                c.text(lbl, &f_btn, CR { left: br.left + 12.0, top: br.top, right: br.right - 8.0, bottom: br.bottom }, fg_b);
+                c.text(lbl, &f_btn_c, br, fg_b);
                 hits.push((br, hit));
                 ax += bw + 10.0;
             };
