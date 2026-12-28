@@ -306,16 +306,17 @@ Every number below was measured directly on Windows 11 x64 (`v0.7.1` and `v0.7.0
 
 ---
 
-## Trust, Safety & Reversibility
+## Trust, Safety & Transparency
 
 | Question | Honest Answer |
 | :--- | :--- |
-| **Does it modify Windows system files?** | **No.** AetherRS installs into `%LOCALAPPDATA%\AetherRS` as a normal user-mode application suite. Explorer is never patched or deleted. |
+| **Does it modify Windows system files?** | **No.** AetherRS installs into `%LOCALAPPDATA%\AetherRS` as a normal user-mode application suite. Windows Explorer is never patched or deleted. |
+| **What happens if Windows Explorer stays running?** | Running in **Side by side** mode, **Apps only** mode, or launching Microsoft Store / UWP apps that require Explorer introduces a modest extra memory/CPU cost from Windows' own `explorer.exe` and shell hosts. **Why this is worth it:** you keep full compatibility with Store apps, third-party shell extensions, instant switching back and forth without closing open windows, and zero risk to Windows stability. For the lowest memory footprint, **AetherRS only** lets AetherRS run on its own and only wakes Explorer on demand when an app genuinely needs it. |
 | **How do I go back to Windows?** | Pick **Windows only** in *Settings > Home* (all your open apps stay open), press **`Ctrl+Alt+Shift+Backspace`** at any moment, hold **`Shift`** during sign-in, or uninstall from Windows *Installed Apps*. See [docs/RECOVERY.md](docs/RECOVERY.md). |
 | **Do Microsoft Store / UWP apps work?** | **Yes.** Apps that depend on Explorer's immersive shell automatically trigger Explorer quietly in the background without disabling AetherRS. |
 | **Why does Windows SmartScreen warn on download?** | AetherRS is an independent open-source project without a paid Authenticode certificate yet. You can verify the official GitHub Actions provenance and SHA-256 checksum below, or compile directly from source. |
 | **Does it collect telemetry?** | **Zero telemetry, zero ads, no account required.** Network calls happen only for explicit user actions (checking GitHub releases, weather widget, or package search). |
-| **What is still in development?** | **AetherRS Store's** online community catalog sync is marked *Preview · In Development* (local packages & built-in themes work now). **Windows 10** compatibility is untested; primary target is **Windows 11 x64**. |
+| **Is everything finished, or are there still rough edges?** | AetherRS is an **actively developed beta**. The core desktop, apps, and safety fallbacks are tested daily, and **every release brings meaningful improvements** — at the same time, edge-case bugs and evolving features are still a natural part of the journey (for example, **AetherRS Store's** online community catalog is marked *Preview · In Development* while local packs and built-in themes already work, and **Windows 10** has not been tested yet). Every bug report and suggestion directly shapes what lands next. |
 
 ---
 

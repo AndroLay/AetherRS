@@ -62,10 +62,11 @@
 - **Unit & Integration Tests:** 288 passed, 0 failed.
 - **Clean VMware Win11 (`1440×900`) Showcase & Benchmark:** `INSTALL_EXIT=0`, `SHELL_ALIVE=True`, `CRASH_BYTES=0`, all 14 feature demo scenes & 21 screenshots visually verified.
 
-## Known Limitations
+## Transparency & Active Development
+- **When Windows Explorer stays active:** In **Side by side** mode, **Apps only** mode, or whenever a Microsoft Store / UWP app requires Explorer in the background, Windows' own `explorer.exe` and shell hosts add a modest extra RAM/CPU footprint. In exchange, you get seamless compatibility with Microsoft Store apps, classic shell extensions, non-destructive mode switching that keeps all open apps alive, and instant recovery back to Windows. Use **AetherRS only** when you want the leanest memory footprint (Explorer only wakes on demand).
+- **Actively evolving beta:** AetherRS is under continuous active development. While the core shell, apps, and safety fallbacks are thoroughly tested, you may still encounter occasional edge-case bugs or features that are still maturing across releases (such as **AetherRS Store's** online community catalog, clearly marked *Preview · In Development*, while local packages and built-in themes work today). Community feedback directly guides each update.
 - **Unsigned binary:** Windows Defender SmartScreen may show *"Unknown publisher"* until code-signing is added. Always verify the SHA-256 hash above or build from source.
-- **AetherRS Store online catalog:** Marked *Preview · In Development*; local packages and built-in themes work now.
-- **Windows 10:** Untested; built and verified for **Windows 11 x64**.
+- **Platform focus:** Built and verified for **Windows 11 x64** (**Windows 10** is not yet tested).
 
 ## Upgrade / Recovery
 - Run `AetherRS-Setup-0.7.1.exe` directly over any previous version — your themes, widgets, and settings are preserved.
