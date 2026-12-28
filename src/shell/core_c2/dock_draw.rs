@@ -252,6 +252,46 @@ pub fn draw_battery(cx: f32, cy: f32, bw: f32, ink: D2D1_COLOR_F, bg: D2D1_COLOR
     }
 }
 
+/// Modern capsule battery style with bold percentage number directly inside the body (`BAT_STYLE = 1`).
+pub fn draw_battery_number_inside(cx: f32, cy: f32, bw: f32, ink: D2D1_COLOR_F, pct_v: i32) {
+    let bw = bw.round();
+    let bh = sf(15.0).round();
+    let nub = sf(2.0).max(2.0).round();
+    let sw = sf(1.2).max(1.0);
+    let l = (cx - (bw + nub + 1.0) * 0.5).round();
+    let t = (cy - bh * 0.5).round();
+    let r = l + bw;
+    let b = t + bh;
+    let rad = sf(4.0);
+    let lv = pct_v.clamp(0, 100);
+    let charging = CHARGING.get();
+    let fill = if charging || lv >= 60 {
+        rgba(34, 197, 94, 0.92)
+    } else if lv <= 20 {
+        rgba(239, 68, 68, 0.92)
+    } else {
+        rgba(245, 158, 11, 0.92)
+    };
+    // Subtle translucent base + semantic progress fill
+    fill_rr(l, t, r, b, rad, ink, 0.16);
+    let fw = ((r - l) * lv as f32 / 100.0).clamp(0.0, r - l);
+    if fw > 1.5 {
+        fill_rr(l, t, l + fw, b, rad, fill, 1.0);
+    }
+    stroke_rr(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rad, ink, 0.72, sw);
+    fill_rr(r + 1.0, cy - bh * 0.22, r + 1.0 + nub, cy + bh * 0.22, nub * 0.5, ink, 0.8);
+    // Bold high-contrast number centered inside capsule
+    let txt = if charging { format!("{lv}") } else { format!("{lv}") };
+    let num_col = if lv >= 55 || charging {
+        rgba(12, 16, 26, 0.96)
+    } else if LIGHT.get() {
+        rgba(22, 24, 34, 0.95)
+    } else {
+        rgba(250, 252, 255, 0.98)
+    };
+    text(&txt, TF_XSC.borrow().as_ref(), l, t - sf(0.5), r, b + sf(0.5), num_col, 1.0);
+}
+
 /// media cover in a rounded box. Without a bitmap: a dim box with the music glyph.
 pub fn draw_art(x: f32, y: f32, s: f32) {
     let bmp = {
@@ -1173,14 +1213,28 @@ fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
         IT_VOL => glyph(vol_glyph(), TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
         IT_BAT if stands => {
             let bg_c = if LIGHT.get() { rgba(251, 250, 254, 1.0) } else { rgba(18, 22, 50, 1.0) };
-            draw_battery(cx, cy - sf(7.0), sf(19.0), pal.glyph, bg_c);
-            under(&format!("{}%", if BAT.get() < 0 { 100 } else { BAT.get() }), x, w, cy, pal.text);
+            let pct_v = if BAT.get() < 0 { 100 } else { BAT.get() };
+            match super::state::BAT_STYLE.get() {
+                1 => draw_battery_number_inside(cx, cy, sf(26.0), pal.glyph, pct_v),
+                2 => draw_battery(cx, cy, sf(19.0), pal.glyph, bg_c),
+                _ => {
+                    draw_battery(cx, cy - sf(7.0), sf(19.0), pal.glyph, bg_c);
+                    under(&format!("{pct_v}%"), x, w, cy, pal.text);
+                }
+            }
         }
         IT_BAT => {
             let bg_c = if LIGHT.get() { rgba(251, 250, 254, 1.0) } else { rgba(18, 22, 50, 1.0) };
-            draw_battery((x + tray_w() / 2.0).round(), cy, sf(19.0), pal.glyph, bg_c);
-            let pct = format!("{}%", if BAT.get() < 0 { 100 } else { BAT.get() });
-            text(&pct, TF_TRAY.borrow().as_ref(), x + tray_w() - sf(4.0), 0.0, x + w, h, pal.text, 1.0);
+            let pct_v = if BAT.get() < 0 { 100 } else { BAT.get() };
+            match super::state::BAT_STYLE.get() {
+                1 => draw_battery_number_inside(cx, cy, sf(26.0), pal.glyph, pct_v),
+                2 => draw_battery(cx, cy, sf(19.0), pal.glyph, bg_c),
+                _ => {
+                    draw_battery((x + tray_w() / 2.0).round(), cy, sf(19.0), pal.glyph, bg_c);
+                    let pct = format!("{pct_v}%");
+                    text(&pct, TF_TRAY.borrow().as_ref(), x + tray_w() - sf(4.0), 0.0, x + w, h, pal.text, 1.0);
+                }
+            }
         }
         IT_TCLOCK if stands => {
             // "21.41" / "5 Nov": without the time zone and the day of the week there is room for both.

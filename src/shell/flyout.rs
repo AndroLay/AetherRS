@@ -1271,15 +1271,18 @@ fn bt_big(l: f32, cy: f32, w: f32, h: f32, charging: bool) {
         bat as f32 / 100.0
     };
     // Semantic battery fill (Part F2): Red 0-20%, Amber 21-59%, Green 60-100% or charging.
+    let sem_c = if charging || bat >= 60 {
+        rgba(34, 197, 94, 1.0)
+    } else if bat <= 20 {
+        rgba(239, 68, 68, 1.0)
+    } else {
+        rgba(245, 158, 11, 1.0)
+    };
+    // Subtle ambient semantic glow behind hero battery (matching contoh bagian baterai.jpeg)
+    fill_rr(l - sf(4.0), t - sf(4.0), r + sf(4.0), b + sf(4.0), rad + sf(4.0), sem_c, 0.14);
+    fill_rr(l - sf(1.5), t - sf(1.5), r + sf(1.5), b + sf(1.5), rad + sf(1.5), sem_c, 0.12);
     if frac > 0.0 {
-        let c = if charging || bat >= 60 {
-            rgba(34, 197, 94, 1.0)
-        } else if bat <= 20 {
-            rgba(239, 68, 68, 1.0)
-        } else {
-            rgba(245, 158, 11, 1.0)
-        };
-        fill_rr(fl, t + inset, fl + (fr - fl) * frac, b - inset, sf(5.0), c, 1.0);
+        fill_rr(fl, t + inset, fl + (fr - fl) * frac, b - inset, sf(5.0), sem_c, 1.0);
     }
     if charging {
         bt_bolt((l + r) * 0.5, cy, h * 0.62, rgba(255, 255, 255, 1.0));
@@ -1403,7 +1406,7 @@ pub fn batt_draw(w: f32, h: f32) {
     };
     bt_text_r(&ev, TF_BS.borrow().as_ref(), rx, sf(86.0), sf(108.0), pal.text);
 
-    // battery saver card: a click turns it on or off
+    // battery saver card: inline clickable threshold dropdown pill + toggle switch
     let c0 = sf(121.0);
     let c1 = sf(180.0);
     let cy = (c0 + c1) * 0.5;
@@ -1414,23 +1417,38 @@ pub fn batt_draw(w: f32, h: f32) {
         "Battery saver",
         TF_BS.borrow().as_ref(),
         lx + sf(49.0),
-        c0 + sf(10.0),
+        c0 + sf(9.0),
         rx - sf(70.0),
-        c0 + sf(30.0),
+        c0 + sf(29.0),
         pal.text,
         1.0,
     );
     let thresh = BS_THRESH.get();
-    let ss = if saver {
-        "Active now".to_string()
+    let (prefix, pill_lbl) = if saver {
+        ("Active now \u{00B7} Auto at", if thresh >= 100 { "Always".to_string() } else if thresh <= 0 { "Off".to_string() } else { format!("{thresh}%") })
     } else if thresh > 0 && thresh < 100 {
-        format!("Turns on automatically at {}%", thresh)
+        ("Turns on automatically at", format!("{thresh}%"))
     } else if thresh >= 100 {
-        "Always on when on battery".to_string()
+        ("Turns on automatically", "Always".to_string())
     } else {
-        "Does not turn on automatically".to_string()
+        ("Auto trigger", "Off".to_string())
     };
-    text(&ss, TF_S.borrow().as_ref(), lx + sf(49.0), c0 + sf(30.0), rx - sf(70.0), c0 + sf(48.0), pal.sub, 1.0);
+    let pref_w = measure_text(prefix, TF_XS.borrow().as_ref());
+    let sub_x = lx + sf(49.0);
+    let sub_y0 = c0 + sf(30.0);
+    let sub_y1 = c0 + sf(50.0);
+    text(prefix, TF_XS.borrow().as_ref(), sub_x, sub_y0, sub_x + pref_w + sf(4.0), sub_y1, pal.sub, 1.0);
+    // Inline clickable threshold dropdown pill (20% ▾ / 30% ▾ / 50% ▾ / Always)
+    let px0 = sub_x + pref_w + sf(6.0);
+    let pill_txt = format!("{pill_lbl} \u{25BE}");
+    let pw = (measure_text(&pill_txt, TF_XS.borrow().as_ref()) + sf(14.0)).min((rx - sf(68.0) - px0).max(sf(42.0)));
+    let px1 = px0 + pw;
+    if px1 <= rx - sf(64.0) {
+        fill_rr(px0, sub_y0 + sf(1.0), px1, sub_y1 - sf(1.0), sf(8.0), pal.chip_hover, 1.0);
+        stroke_rr(px0, sub_y0 + sf(1.0), px1, sub_y1 - sf(1.0), sf(8.0), pal.sep, 0.9, sf(1.0));
+        pan_hover(px0, sub_y0 + sf(1.0), px1, sub_y1 - sf(1.0), sf(8.0), PAN_ID_BATT_THRESH);
+        text(&pill_txt, TF_XSC.borrow().as_ref(), px0, sub_y0 + sf(1.0), px1, sub_y1 - sf(1.0), pal.text, 1.0);
+    }
     let tx = rx - sf(16.0) - sf(40.0);
     let ty = cy - sf(11.0);
     fill_rr(
@@ -1456,7 +1474,12 @@ pub fn batt_draw(w: f32, h: f32) {
     text("Power mode", TF_BS.borrow().as_ref(), lx, sf(194.0), rx - sf(150.0), sf(216.0), pal.text, 1.0);
     let custom = BM_CUSTOM.get();
     if custom {
-        bt_text_r("Set by a custom power plan", TF_S.borrow().as_ref(), rx, sf(194.0), sf(216.0), pal.sub);
+        let sw_lbl = "Custom plan \u{00B7} Switch \u{2197}";
+        let sw_w = measure_text(sw_lbl, TF_XS.borrow().as_ref()) + sf(14.0);
+        let sx0 = rx - sw_w;
+        fill_rr(sx0, sf(195.0), rx, sf(215.0), sf(9.0), pal.accent_soft, 1.0);
+        pan_hover(sx0, sf(195.0), rx, sf(215.0), sf(9.0), PAN_ID_BATT_SET);
+        text(sw_lbl, TF_XSC.borrow().as_ref(), sx0, sf(195.0), rx, sf(215.0), pal.accent_ink, 1.0);
     }
     let ml = ["Efficiency", "Balanced", "Performance"];
     let bw = (rx - lx - 2.0 * sf(8.0)) / 3.0;
@@ -1479,8 +1502,18 @@ pub fn batt_draw(w: f32, h: f32) {
         text(ml[i], tf.as_ref(), x0, b0 + sf(35.0), x1, b0 + sf(55.0), pal.text, mul);
     }
 
-    // 24-hour history: green = charging, blue = on battery; hovering a bar shows its exact hour & % tooltip.
-    text("Battery history", TF_BS.borrow().as_ref(), lx, sf(299.0), rx - sf(145.0), sf(321.0), pal.text, 1.0);
+    // 24-hour history: green = charging, blue = on battery; legend on header + floating pill above hovered bar.
+    text("Battery history", TF_BS.borrow().as_ref(), lx, sf(299.0), rx - sf(195.0), sf(321.0), pal.text, 1.0);
+    // Compact right legend: ● Charging  ● On battery
+    let lg_bat_w = measure_text("On battery", TF_XS.borrow().as_ref());
+    let lg_bat_x = rx - lg_bat_w;
+    fill_rr(lg_bat_x - sf(10.0), sf(307.0), lg_bat_x - sf(4.0), sf(313.0), sf(3.0), rgba(59, 130, 246, 0.9), 1.0);
+    text("On battery", TF_XS.borrow().as_ref(), lg_bat_x, sf(299.0), rx, sf(321.0), pal.sub, 1.0);
+    let lg_chg_w = measure_text("Charging", TF_XS.borrow().as_ref());
+    let lg_chg_x = lg_bat_x - sf(18.0) - lg_chg_w;
+    fill_rr(lg_chg_x - sf(10.0), sf(307.0), lg_chg_x - sf(4.0), sf(313.0), sf(3.0), rgba(34, 197, 94, 0.95), 1.0);
+    text("Charging", TF_XS.borrow().as_ref(), lg_chg_x, sf(299.0), lg_chg_x + lg_chg_w + sf(2.0), sf(321.0), pal.sub, 1.0);
+
     let gl = lx + sf(36.0);
     let gb = sf(395.0);
     let gh = sf(64.0);
@@ -1494,7 +1527,7 @@ pub fn batt_draw(w: f32, h: f32) {
     let hist_loaded = BAT_HIST_LOADED.get();
     let hist = *BAT_HIST.borrow();
     let lt = unsafe { GetLocalTime() };
-    let mut hov_tip: Option<String> = None;
+    let mut hov_tip: Option<(f32, f32, String)> = None;
     let hov_id = PAN_HOV.get();
     for i in 0..24u32 {
         let k = now.wrapping_sub(23).wrapping_add(i);
@@ -1516,16 +1549,15 @@ pub fn batt_draw(w: f32, h: f32) {
             };
             fill_rr(x0, top, x1, gb, sf(2.0), c, 1.0);
             if is_hov {
+                stroke_rr(x0 - sf(0.5), top - sf(0.5), x1 + sf(0.5), gb, sf(2.5), pal.text, 0.75, sf(1.0));
                 let hr = (lt.wHour as i32 - (23 - i as i32) + 48) % 24;
-                let state_s = if hist.chg[hs] != 0 { "Charging" } else { "Battery" };
-                hov_tip = Some(format!("{hr:02}:00 \u{00B7} {}% ({state_s})", hist.pct[hs]));
+                let state_s = if hist.chg[hs] != 0 { "Charging" } else { "On battery" };
+                hov_tip = Some(((x0 + x1) * 0.5, top, format!("{hr:02}:00 \u{00B7} {}% \u{00B7} {state_s}", hist.pct[hs])));
             }
         } else {
-            fill_rr(x0, gb - sf(2.0), x1, gb, sf(1.0), pal.track, 1.0); // an hour without an entry
+            fill_rr(x0, gb - sf(2.0), x1, gb, sf(1.0), pal.track, 1.0);
         }
     }
-    let right_hdr = hov_tip.as_deref().unwrap_or("Last 24 hours");
-    bt_text_r(right_hdr, TF_S.borrow().as_ref(), rx, sf(299.0), sf(321.0), if hov_tip.is_some() { pal.accent_ink } else { pal.sub });
     for i in (0..=24usize).step_by(6) {
         let bi = if i < 24 { i } else { 23 };
         let hr = (lt.wHour as i32 - (23 - bi as i32) + 48) % 24;
@@ -1536,6 +1568,19 @@ pub fn batt_draw(w: f32, h: f32) {
         } else {
             bt_text_r(&hl, TF_XS.borrow().as_ref(), rx, sf(400.0), sf(416.0), pal.sub);
         }
+    }
+    // Floating dark rounded tooltip pill positioned directly above the hovered 24h bar
+    if let Some((bx, bar_top, tip_txt)) = hov_tip {
+        let tw = measure_text(&tip_txt, TF_XS.borrow().as_ref()) + sf(16.0);
+        let th = sf(22.0);
+        let tx0 = (bx - tw * 0.5).clamp(lx, rx - tw);
+        let ty1 = (bar_top - sf(5.0)).max(sf(324.0) + th);
+        let ty0 = ty1 - th;
+        let tip_bg = if light { rgba(24, 28, 42, 0.94) } else { rgba(14, 18, 30, 0.96) };
+        fill_rr(tx0 - sf(1.0), ty0 + sf(1.0), tx0 + tw + sf(1.0), ty1 + sf(2.0), sf(8.0), pal.shadow, 0.35);
+        fill_rr(tx0, ty0, tx0 + tw, ty1, sf(7.0), tip_bg, 1.0);
+        stroke_rr(tx0, ty0, tx0 + tw, ty1, sf(7.0), pal.accent, 0.65, sf(1.0));
+        text(&tip_txt, TF_XSC.borrow().as_ref(), tx0, ty0, tx0 + tw, ty1, rgba(245, 248, 255, 1.0), 1.0);
     }
 }
 
@@ -1578,6 +1623,27 @@ fn qs_page(sub: i32) {
 
 /// Handles clicks on the Battery flyout.
 pub fn batt_activate(id: i32) {
+    if id == PAN_ID_BATT_THRESH {
+        let Ok(mn) = (unsafe { CreatePopupMenu() }) else { return };
+        let cur = BS_THRESH.get();
+        for &(val, lbl) in &[(10i32, "10%"), (20, "20%"), (30, "30%"), (50, "50%"), (100, "Always"), (0, "Never")] {
+            let w = to_wide_z(lbl);
+            let fl = if cur == val { MF_STRING | MF_CHECKED } else { MF_STRING };
+            let _ = unsafe { crate::lang::AppendMenuW(mn, fl, (val + 1) as usize, pcw(&w)) };
+        }
+        let mut pt = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut pt) };
+        let cmd = track_menu_ex(mn, PAN.get(), pt, (TPM_RETURNCMD | TPM_LEFTALIGN | TPM_NONOTIFY).0);
+        let _ = unsafe { DestroyMenu(mn) };
+        if cmd > 0 {
+            saver_set_from((cmd - 1) as u32);
+            batt_read_modes();
+            if !PAN.get().0.is_null() {
+                w12_invalidate(PAN.get(), None, false);
+            }
+        }
+        return;
+    }
     if id == PAN_ID_BATT_SAVER {
         saver_set_from(if saver_from() >= 100 { 20 } else { 100 });
         batt_read_modes();

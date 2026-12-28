@@ -400,6 +400,7 @@ pub fn load_settings() {
         super::state::NOTCH_COLOR.set(v & 0x00FF_FFFF);
     }
     super::state::TB_STYLE.set(ini_int("shell", "tbstyle", 0).clamp(0, 3));
+    super::state::BAT_STYLE.set(ini_int("shell", "batstyle", 0).clamp(0, 2));
     super::state::TB_OPACITY.set(ini_int("shell", "tbopacity", 70).clamp(0, 100));
     super::state::TB_COLOR_MODE.set(ini_int("shell", "tbcolormode", 0).clamp(0, 2));
     let tc_hex = ini_string("shell", "tbcolor", "12162E", 16);

@@ -1222,6 +1222,12 @@ fn all_pages() -> Vec<Page> {
                 t("shell", "search", "Search button", "Show search on the taskbar", true).i('\u{E721}').g("Items"),
                 t("shell", "trayclock", "Clock", "Show the time and date in the corner", true).i('\u{E917}').g("Items"),
                 t("shell", "small", "Small icons", "Fit more on the taskbar", false).i('\u{E73F}').g("Items"),
+                item("shell", "batstyle", "Battery icon style", "Choose how battery level appears on the taskbar", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Classic + %"), ("1", "Number inside"), ("2", "Icon only")],
+                })
+                .i('\u{E83F}')
+                .g("Items"),
                 t("shell", "dockrun", "Separate running apps", "Put a divider before apps that aren't pinned", true)
                     .i('\u{E746}')
                     .g("Items")

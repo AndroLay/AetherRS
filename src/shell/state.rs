@@ -229,6 +229,7 @@ pub const PAN_ID_BATT_SAVER: i32 = 400;
 pub const PAN_ID_BATT_SET: i32 = 401;
 pub const PAN_ID_BATT_MORE: i32 = 402;
 pub const PAN_ID_BATT_MODE: i32 = 403;
+pub const PAN_ID_BATT_THRESH: i32 = 406;
 pub const PAN_ID_CAL_PREV: i32 = 500;
 pub const PAN_ID_CAL_NEXT: i32 = 501;
 pub const PAN_ID_CAL_TODAY: i32 = 502;
@@ -462,6 +463,8 @@ pub static NOTCH_CUSTOM_CARDS: SyncCell<RefCell<Vec<usize>>> = SyncCell::new(Ref
 pub static ICON_FRAME: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// Taskbar transparency mode: 0=Auto(Mica / Live with Wallpaper Engine), 1=Live Screen Transparent, 2=Static Wallpaper Mica, 3=Solid.
 pub static TB_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+/// Taskbar battery icon style: 0 = Classic + %, 1 = Number inside, 2 = Icon only.
+pub static BAT_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// Taskbar opacity percentage (0..=100).
 pub static TB_OPACITY: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(70));
 /// Taskbar color mode: 0=Adaptive (wallpaper tint), 1=Neutral theme, 2=Custom solid color.

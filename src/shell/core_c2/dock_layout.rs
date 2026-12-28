@@ -692,7 +692,12 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
             if !HAS_BAT.get() {
                 return None;
             }
-            (IT_BAT, tray_w() + measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(6.0))
+            let w = match super::state::BAT_STYLE.get() {
+                1 => sf(38.0), // Number inside capsule
+                2 => tray_w(), // Icon only
+                _ => tray_w() + measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(6.0), // Classic + %
+            };
+            (IT_BAT, w)
         }
         Part::Usb => {
             if USB_COUNT.get() <= 0 {
