@@ -1,7 +1,7 @@
-﻿<div align="center">
+<div align="center">
   <img src="assets/logo/aetherrs-256.png" width="108" alt="AetherRS logo" />
   <h1>AetherRS</h1>
-  <p><strong>A lightweight, deeply customizable desktop ecosystem for Windows â€” written in Rust.</strong></p>
+  <p><strong>A lightweight, deeply customizable desktop ecosystem for Windows — written in Rust.</strong></p>
   <p>
     Bringing together the familiarity and compatibility of <strong>Windows</strong>, the customization power of <strong>KDE Plasma</strong>,
     the interaction polish of <strong>macOS</strong>, and a native <strong>Rust + Win32 + Direct2D</strong> performance-first architecture.
@@ -16,12 +16,12 @@
   </p>
 
   <p>
-    <a href="https://github.com/AndroLay/AetherRS/releases/latest"><b>Download 0.7.1</b></a> Â·
-    <a href="#feature-demos">Feature Demos</a> Â·
-    <a href="#built-in-app-ecosystem">Built-in Apps</a> Â·
-    <a href="#performance">Performance</a> Â·
-    <a href="#installation">Installation</a> Â·
-    <a href="docs/README.md">Docs</a> Â·
+    <a href="https://github.com/AndroLay/AetherRS/releases/latest"><b>Download 0.7.1</b></a> ·
+    <a href="#feature-demos">Feature Demos</a> ·
+    <a href="#built-in-app-ecosystem">Built-in Apps</a> ·
+    <a href="#performance">Performance</a> ·
+    <a href="#installation">Installation</a> ·
+    <a href="docs/README.md">Docs</a> ·
     <a href="CHANGELOG.md">Changelog</a>
   </p>
 
@@ -39,9 +39,9 @@
 
 ## Why AetherRS?
 
-Modern Windows ships a heavy web-backed desktop stack across Explorer, Widgets, Search, and Start. **AetherRS** gives you a cohesive, native Rust alternative for the parts you look at and interact with all day â€” without sacrificing Windows compatibility or forcing you into an all-or-nothing lock-in.
+Modern Windows ships a heavy web-backed desktop stack across Explorer, Widgets, Search, and Start. **AetherRS** gives you a cohesive, native Rust alternative for the parts you look at and interact with all day — without sacrificing Windows compatibility or forcing you into an all-or-nothing lock-in.
 
-- **Native & Lightweight:** Written in pure Rust against Win32, Direct2D, DirectWrite, and WIC â€” no Electron, no Chromium, no WebView2 in the shell. The entire desktop shell runs in **~25 MB** private RAM with **0.0% idle GPU** usage.
+- **Native & Lightweight:** Written in pure Rust against Win32, Direct2D, DirectWrite, and WIC — no Electron, no Chromium, no WebView2 in the shell. The entire desktop shell runs in **~25 MB** private RAM with **0.0% idle GPU** usage.
 - **KDE-Class Customization:** Drag desktop widgets, rearrange taskbar parts with visual previews, pick curated Global Themes, tune live behind-window Acrylic glass, and manage themes/packs in **Desktop Studio v2** and **AetherRS Store (Preview)**.
 - **macOS-Grade Interaction Polish:** Smooth sinusoidal **macOS Dock Magnification**, true **Live Behind-Window Acrylic Glass**, Dynamic Island / Notch for media, calendar & quick notes, and crisp 120fps-aware animations.
 - **Windows-First Compatibility & Safety:** Zero Windows system files are modified. Microsoft Store / UWP apps that need Explorer automatically launch it quietly in the background. A built-in watchdog (`aetherboot`) recovers automatically on crashes, and `Ctrl+Alt+Shift+Backspace` always restores Windows Explorer immediately.
@@ -94,7 +94,7 @@ Right-click the desktop and open **Edit Desktop** for a full 3-panel visual stud
 
 ### Start Menu & Command Palette
 
-Press **Win** and start typing. Start searches apps, Settings pages, local files, math expressions, unit conversions (`150 kg to lb`, `25 C to F`), and `>` instant commands â€” rendered on **Live Behind-Window Acrylic Glass** with fuzzy matching and resizable layout presets.
+Press **Win** and start typing. Start searches apps, Settings pages, local files, math expressions, unit conversions (`150 kg to lb`, `25 C to F`), and `>` instant commands — rendered on **Live Behind-Window Acrylic Glass** with fuzzy matching and resizable layout presets.
 
 </td>
 <td width="60%">
@@ -188,7 +188,7 @@ Lightweight native video & audio player featuring a Photos-style **Media Library
 <tr>
 <td width="40%" valign="middle">
 
-### AetherRS Store *(Preview Â· In Development)*
+### AetherRS Store *(Preview · In Development)*
 
 Inspired by KDE Plasma's *Get New* ecosystem, **AetherRS Store** lets you browse curated **Global Themes**, **Icon Themes**, **Cursor Themes**, **Desktop Widgets**, and **Notch Styles** with 3-slide previews, local package installation, File Explorer browsing, and an inline **Bug Reporter**. *(Online catalog sync is currently in development; local packs & built-in themes work today.)*
 
@@ -206,7 +206,7 @@ Inspired by KDE Plasma's *Get New* ecosystem, **AetherRS Store** lets you browse
 
 ### Unified Settings (`aethersettings.exe`)
 
-One cohesive Settings app for both **AetherRS** and core **Windows** controls â€” including **Personalisation** (5 curated Global Themes, Background, Colors, Taskbar, Notch, Widgets, Workspaces), **System** (Display, Sound, Notifications, Power, Storage & Disk Cleanup, Multitasking, Performance, About), **Network & Internet** (Wi-Fi, Ethernet, universal Bluetooth pairing, VPN, Mobile Hotspot with inline QR), **Apps & Default Apps**, **Accounts**, and **Accessibility** with live steppers, mouse-wheel sliders, and a docked contextual Guide.
+One cohesive Settings app for both **AetherRS** and core **Windows** controls — including **Personalisation** (5 curated Global Themes, Background, Colors, Taskbar, Notch, Widgets, Workspaces), **System** (Display, Sound, Notifications, Power, Storage & Disk Cleanup, Multitasking, Performance, About), **Network & Internet** (Wi-Fi, Ethernet, universal Bluetooth pairing, VPN, Mobile Hotspot with inline QR), **Apps & Default Apps**, **Accounts**, and **Accessibility** with live steppers, mouse-wheel sliders, and a docked contextual Guide.
 
 </td>
 <td width="60%">
@@ -270,7 +270,7 @@ Snap windows cleanly with **`Win + Arrow`** keys or arrange your entire workspac
 
 ## Built-in App Ecosystem
 
-AetherRS is modular â€” pick the full suite or only the tools you want in the installer. Every app works standalone even if you keep the standard Windows desktop.
+AetherRS is modular — pick the full suite or only the tools you want in the installer. Every app works standalone even if you keep the standard Windows desktop.
 
 | Category | Applications | Highlights |
 | :--- | :--- | :--- |
@@ -284,25 +284,25 @@ AetherRS is modular â€” pick the full suite or only the tools you want in t
 
 ## Performance
 
-Every number below was measured directly on Windows 11 x64 (`v0.7.1` and `v0.7.0` baselines) â€” no estimates, no synthetic padding. Full methodology and caveats live in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+Every number below was measured directly on Windows 11 x64 (`v0.7.1` and `v0.7.0` baselines) — no estimates, no synthetic padding. Full methodology and caveats live in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 | Component | Measured Private RAM | Measured Idle CPU / GPU | Binary Size |
 | :--- | :---: | :---: | :---: |
-| **Desktop Shell (`aethershell.exe`)** | **19 â€“ 26 MB** *(clean Win11 VM)*<br>**25 â€“ 50 MB** *(active daily laptop)* | **< 1% of 1 core** / **0.0% GPU** | `4.38 MB` |
+| **Desktop Shell (`aethershell.exe`)** | **19 – 26 MB** *(clean Win11 VM)*<br>**25 – 50 MB** *(active daily laptop)* | **< 1% of 1 core** / **0.0% GPU** | `4.38 MB` |
 | **Notepad (`aethernotepad.exe`)** | **2.4 MB** *(unfocused / minimized)* | **0.00% CPU** / **0.0% GPU** | `0.99 MB` |
 | **File Explorer (`aetherfiles.exe`)** | **16.3 MB** *(120-file `.exe`/`.msi` folder)* | **0.00% CPU** / **0.0% GPU** | `2.32 MB` |
 | **Resource Governor (`aethergov.exe`)** | **1.7 MB** | **~0.12% CPU** *(adaptive sleep)* | `0.50 MB` |
 | **AetherRS Store (`aetherstore.exe`)** | **~8 MB** | **0.00% CPU** *(when closed: 0 MB)* | `0.58 MB` |
 | **Photos (`aetherphotos.exe`)** | **~14 MB** *(gallery)* | **0.00% CPU** idle | `0.91 MB` |
 | **Media Player (`aethermedia.exe`)** | **~12 MB** *(library)* | **0.00% CPU** idle | `0.87 MB` |
-| **Calculator (`aethercalc.exe`)** | **3.5 â€“ 4.9 MB** | **0.00% CPU** idle | `0.78 MB` |
-| **Standalone All-in-One Installer** | â€” | â€” | **`38.76 MB`** *(all 27+ binaries + 7 languages)* |
+| **Calculator (`aethercalc.exe`)** | **3.5 – 4.9 MB** | **0.00% CPU** idle | `0.78 MB` |
+| **Standalone All-in-One Installer** | — | — | **`38.76 MB`** *(all 27+ binaries + 7 languages)* |
 
 ### Real-World Speed Highlights
 - **ZIP Compression:** `~3 s` for a 1.1 GB folder in `aetherfiles.exe` vs `71 s` in stock Windows Explorer.
 - **Disk Cleanup Scan:** `3.1 s` across 777,000 files.
 - **File Explorer Icon Pipeline:** 500 warm LRU icon lookups in `< 100 ms` with non-blocking 2-worker COM-STA extraction.
-- **Settings Close Time:** `48 ms` on a physical GPU laptop (`91 â€“ 121 ms` on a software-rendered VM).
+- **Settings Close Time:** `48 ms` on a physical GPU laptop (`91 – 121 ms` on a software-rendered VM).
 
 ---
 
@@ -315,7 +315,7 @@ Every number below was measured directly on Windows 11 x64 (`v0.7.1` and `v0.7.0
 | **Do Microsoft Store / UWP apps work?** | **Yes.** Apps that depend on Explorer's immersive shell automatically trigger Explorer quietly in the background without disabling AetherRS. |
 | **Why does Windows SmartScreen warn on download?** | AetherRS is an independent open-source project without a paid Authenticode certificate yet. You can verify the official GitHub Actions provenance and SHA-256 checksum below, or compile directly from source. |
 | **Does it collect telemetry?** | **Zero telemetry, zero ads, no account required.** Network calls happen only for explicit user actions (checking GitHub releases, weather widget, or package search). |
-| **What is still in development?** | **AetherRS Store's** online community catalog sync is marked *Preview Â· In Development* (local packages & built-in themes work now). **Windows 10** compatibility is untested; primary target is **Windows 11 x64**. |
+| **What is still in development?** | **AetherRS Store's** online community catalog sync is marked *Preview · In Development* (local packages & built-in themes work now). **Windows 10** compatibility is untested; primary target is **Windows 11 x64**. |
 
 ---
 
@@ -323,7 +323,7 @@ Every number below was measured directly on Windows 11 x64 (`v0.7.1` and `v0.7.0
 
 ### Option 1: Standalone Installer (Recommended)
 1. Download **`AetherRS-Setup-0.7.1.exe`** from the [Latest Release](https://github.com/AndroLay/AetherRS/releases/latest).
-2. Run the installer â€” use **Customize** to pick between **AetherRS only**, **Side by side**, or **Apps only**, and select exactly which apps to install.
+2. Run the installer — use **Customize** to pick between **AetherRS only**, **Side by side**, or **Apps only**, and select exactly which apps to install.
 3. Optional integrity verification:
 ```powershell
 gh attestation verify AetherRS-Setup-0.7.1.exe --repo AndroLay/AetherRS
@@ -420,7 +420,7 @@ We are launching **0.7.1** to the broader Windows, Rust, and desktop-customizati
 
 - **Discussions & Showcase:** [GitHub Discussions](https://github.com/AndroLay/AetherRS/discussions)
 - **Bug Reports & Feature Requests:** [GitHub Issues](https://github.com/AndroLay/AetherRS/issues/new/choose)
-- **Contributing Guide:** [CONTRIBUTING.md](CONTRIBUTING.md) Â· [Good First Issues](https://github.com/AndroLay/AetherRS/labels/good%20first%20issue)
+- **Contributing Guide:** [CONTRIBUTING.md](CONTRIBUTING.md) · [Good First Issues](https://github.com/AndroLay/AetherRS/labels/good%20first%20issue)
 - **Security Policy:** [SECURITY.md](SECURITY.md)
 
 ## License

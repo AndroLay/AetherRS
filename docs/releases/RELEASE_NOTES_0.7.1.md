@@ -1,6 +1,6 @@
-﻿# AetherRS 0.7.1 â€” Public Beta Release Notes
+# AetherRS 0.7.1 — Public Beta Release Notes
 
-**AetherRS 0.7.1** is our biggest milestone yet â€” bringing **Live Behind-Window Acrylic Glass**, **macOS-style Taskbar Dock Magnification**, **Desktop Studio v2**, **Photos Gallery + Windows 11-style Image Editor**, **Media Player Visual Library**, **AetherRS Store (Preview)**, **Universal Bluetooth Pairing**, and major **CPU/RAM & notification-noise optimizations** into a single **`38.76 MB`** standalone Windows 11 x64 installer.
+**AetherRS 0.7.1** is our biggest milestone yet — bringing **Live Behind-Window Acrylic Glass**, **macOS-style Taskbar Dock Magnification**, **Desktop Studio v2**, **Photos Gallery + Windows 11-style Image Editor**, **Media Player Visual Library**, **AetherRS Store (Preview)**, **Universal Bluetooth Pairing**, and major **CPU/RAM & notification-noise optimizations** into a single **`38.76 MB`** standalone Windows 11 x64 installer.
 
 > **Installer:** `AetherRS-Setup-0.7.1.exe` (`38.76 MB`)
 > **SHA-256:** `6889826C232BAFF0185713120FEF5FB5EF13971E9708A2E6EA7C43417D2E410F`
@@ -13,7 +13,7 @@
 ### 1. Live Behind-Window Acrylic Glass & macOS Dock Magnification
 - **True Behind-Window Frost:** Start Menu, Quick Settings, and Floating/Classic Taskbar now sample and blur the actual open windows directly behind them (`SRCCOPY` without `CAPTUREBLT` + 2-pass blur), preserving crisp rounded corners and live hover magnification without DWM black boxes.
 - **macOS-Style Taskbar Magnification:** Smooth parabolic hover magnification across dock icons with adaptive spacing, spring easing, and instant toggle in *Edit Desktop* or *Settings > Personalisation > Taskbar*.
-- **Taskbar Live Window Previews:** Hovering app icons shows interactive DWM thumbnails with hover-retention and per-window close (`Ã—`) buttons.
+- **Taskbar Live Window Previews:** Hovering app icons shows interactive DWM thumbnails with hover-retention and per-window close (`×`) buttons.
 
 ### 2. Desktop Studio v2 (`Edit Desktop`)
 - **Full 3-Panel Visual Studio:**
@@ -33,10 +33,10 @@
 ### 4. Media Player Visual Library Gallery (`aethermedia.exe`)
 - Redesigned start experience matching AetherRS Photos: scrollable folder sidebar (`All media`, `Videos`, `Music`, `Recent`, custom folders), 16:9 thumbnail cards for videos and audio, and instant switching between Library and Player.
 
-### 5. AetherRS Store â€” *Preview Â· In Development* (`aetherstore.exe`)
+### 5. AetherRS Store — *Preview · In Development* (`aetherstore.exe`)
 - Dedicated PerMonitorV2 HD app (`0.58 MB`) with a custom embedded icon searchable directly from the Start Menu.
 - Browse **Global Themes** (5 curated presets), **Icon Themes**, **Cursor Themes**, **Desktop Widgets**, and **Notch Styles** with 3-slide visual previews, local pack installation, File Explorer folder browsing, and an inline **Bug Reporter**.
-- Transparently labeled *Preview Â· In Development* while online catalog sync is being built.
+- Transparently labeled *Preview · In Development* while online catalog sync is being built.
 
 ### 6. Unified Settings, Accessibility & Hardware Polish (`aethersettings.exe`)
 - **5 Curated Global Themes:** *Aether Glass*, *macOS Frost*, *Midnight Obsidian*, *Familiar Windows*, and *Nordic Calm*.
@@ -44,7 +44,7 @@
 - **Consistent Controls Everywhere:** 120fps smooth slider drag previews, fixed-anchor Reset buttons, and mouse-wheel adjustment on all sliders & numeric steppers.
 - **Mobile Hotspot Inline QR:** Renders real local Wi-Fi QR codes directly inside Settings (never launches Photos externally).
 - **Accounts > Your info** subpage, **Default Web Browser** parity with Default Apps, **Docked Contextual Guide** (never obscures content), and **Core Audio Per-App Volume Mixer** showing real app names and icons.
-- **Universal Bluetooth Pairing:** Fixed `ERROR_PROC_NOT_FOUND` (Error 127) via `bthprops.cpl` + two-stage WinRT â†’ Classic pairing with SSP *Just Works* and native PIN/passkey dialogs.
+- **Universal Bluetooth Pairing:** Fixed `ERROR_PROC_NOT_FOUND` (Error 127) via `bthprops.cpl` + two-stage WinRT → Classic pairing with SSP *Just Works* and native PIN/passkey dialogs.
 
 ### 7. Notification Quietness & CPU/RAM/GPU Optimizations
 - **Eliminated Random Notification Replays & Alarm-Like Sounds:**
@@ -52,7 +52,7 @@
   - Increased Windows Security (`defender_watch.rs`) Controlled Folder Access cooldown from 60s to 5 minutes.
   - Added 5-second shell startup grace, 4-second charger/battery sound debounce, and softened `low` / `alert` chimes.
 - **Measured Resource Wins (`0.7.1`):**
-  - **`aethernotepad.exe`:** Pauses `TIMER_CARET` when unfocused or minimized -> idle CPU dropped from **~1.56â€“3.45% continuous** to **`0.00%`** (`2.43 MB` private RAM).
+  - **`aethernotepad.exe`:** Pauses `TIMER_CARET` when unfocused or minimized -> idle CPU dropped from **~1.56–3.45% continuous** to **`0.00%`** (`2.43 MB` private RAM).
   - **`aethershell.exe`:** Throttled passive behind-window glass captures to `2000 ms` (still instant `force=true` when opening Start/Quick Settings) -> **`25.64 MB`** private RAM idle on clean Win11 VM, **`0.0%` GPU** idle.
   - **`aethergov.exe`:** Adaptive idle backoff when system RAM is comfortable (`tier == 0`) -> **`1.7 MB`** private RAM, **`~0.12%`** avg CPU.
 
@@ -60,15 +60,15 @@
 
 ## Verification Summary
 - **Unit & Integration Tests:** 288 passed, 0 failed.
-- **Clean VMware Win11 (`1440Ã—900`) Showcase & Benchmark:** `INSTALL_EXIT=0`, `SHELL_ALIVE=True`, `CRASH_BYTES=0`, all 14 feature demo scenes & 21 screenshots visually verified.
+- **Clean VMware Win11 (`1440×900`) Showcase & Benchmark:** `INSTALL_EXIT=0`, `SHELL_ALIVE=True`, `CRASH_BYTES=0`, all 14 feature demo scenes & 21 screenshots visually verified.
 
 ## Known Limitations
 - **Unsigned binary:** Windows Defender SmartScreen may show *"Unknown publisher"* until code-signing is added. Always verify the SHA-256 hash above or build from source.
-- **AetherRS Store online catalog:** Marked *Preview Â· In Development*; local packages and built-in themes work now.
+- **AetherRS Store online catalog:** Marked *Preview · In Development*; local packages and built-in themes work now.
 - **Windows 10:** Untested; built and verified for **Windows 11 x64**.
 
 ## Upgrade / Recovery
-- Run `AetherRS-Setup-0.7.1.exe` directly over any previous version â€” your themes, widgets, and settings are preserved.
+- Run `AetherRS-Setup-0.7.1.exe` directly over any previous version — your themes, widgets, and settings are preserved.
 - To return to stock Windows Explorer at any time: *Settings > Home > Windows only*, press **`Ctrl+Alt+Shift+Backspace`**, or uninstall via Windows *Installed Apps*.
 
 
