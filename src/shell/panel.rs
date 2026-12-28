@@ -283,11 +283,11 @@ pub fn panel_render(h: HWND) {
         rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
         rt.SetTransform(&origin);
     }
-    // Mica glass: the piece of wallpaper stays where it is on the screen while the panel rises.
+    // Live behind-window Acrylic glass: blurs the actual windows behind Start Menu / Quick Settings!
     mica_begin(h, &wr);
     pan_shadow(cw, ch, rad);
     let pal = *PALETTE.borrow();
-    surface(0.0, 0.0, cw, ch, rad, pal.panel);
+    super::core_c2::surface_live(0.0, 0.0, cw, ch, rad, pal.panel);
     panel_content(cw, ch);
     unsafe {
         rt.SetTransform(&ident);
@@ -430,6 +430,8 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
         set_timer(T_NL_ICON, 300);
     }
     let (wx, wy, ww, wh) = panel_place(cw, ch);
+    // Capture the real live windows behind the panel right before it becomes visible!
+    super::core_c2::live_glass_capture(true);
     unsafe {
         let _ = SetWindowPos(pan, Some(HWND_TOPMOST), wx, wy, ww, wh, SWP_NOACTIVATE);
     }

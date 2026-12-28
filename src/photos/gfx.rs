@@ -487,17 +487,13 @@ pub fn paint(v: &mut View, hdc: HDC) {
         p.text(hint, &f.dim, rect(hr.left + 14.0 * s, hr.top, hr.right - 14.0 * s, hr.bottom), pl.text);
     }
 
-    // Interactive Windows 11 Editor crop frame with rule-of-thirds overlay.
+    // Interactive Windows 11 Editor crop frame with 8 draggable handles (4 corners + 4 edges) & rule-of-thirds overlay.
     if v.edit_mode && v.edit_tab == super::edit::EditTab::Crop {
         if let Some(ir) = v.img_screen_rect() {
             let iw = (ir.right - ir.left).max(1.0);
             let ih = (ir.bottom - ir.top).max(1.0);
-            let cr = if let Some((a, b)) = v.edit_crop_drag {
-                rect(a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))
-            } else {
-                let c = v.edit_params.crop_norm;
-                rect(ir.left + c[0] * iw, ir.top + c[1] * ih, ir.left + c[2] * iw, ir.top + c[3] * ih)
-            };
+            let c = v.edit_params.crop_norm;
+            let cr = rect(ir.left + c[0] * iw, ir.top + c[1] * ih, ir.left + c[2] * iw, ir.top + c[3] * ih);
             let dim = rgba(0.0, 0.0, 0.0, 0.52);
             p.fill(rect(ir.left, ir.top, ir.right, cr.top.max(ir.top)), 0.0, dim);
             p.fill(rect(ir.left, cr.bottom.min(ir.bottom), ir.right, ir.bottom), 0.0, dim);
@@ -518,19 +514,30 @@ pub fn paint(v: &mut View, hdc: HDC) {
                 p.br.SetColor(&rgba(1.0, 1.0, 1.0, 0.96));
                 p.rt.DrawRectangle(&cr, &p.br, 2.0 * s, None);
             }
-            let hs = 10.0 * s;
-            let corners = [
-                rect(cr.left - 2.0, cr.top - 2.0, cr.left + hs, cr.top + 3.0 * s),
-                rect(cr.left - 2.0, cr.top - 2.0, cr.left + 3.0 * s, cr.top + hs),
-                rect(cr.right - hs, cr.top - 2.0, cr.right + 2.0, cr.top + 3.0 * s),
-                rect(cr.right - 3.0 * s, cr.top - 2.0, cr.right + 2.0, cr.top + hs),
-                rect(cr.left - 2.0, cr.bottom - 3.0 * s, cr.left + hs, cr.bottom + 2.0),
-                rect(cr.left - 2.0, cr.bottom - hs, cr.left + 3.0 * s, cr.bottom + 2.0),
-                rect(cr.right - hs, cr.bottom - 3.0 * s, cr.right + 2.0, cr.bottom + 2.0),
-                rect(cr.right - 3.0 * s, cr.bottom - hs, cr.right + 2.0, cr.bottom + 2.0),
+            // Crisp 4 corner L-handles (diagonal) + 4 side edge pill handles (horizontal/vertical)
+            let hs = 14.0 * s;
+            let th = 3.5 * s;
+            let mx_c = (cr.left + cr.right) * 0.5;
+            let my_c = (cr.top + cr.bottom) * 0.5;
+            let side_len = 18.0 * s;
+            let handles = [
+                // 4 corners
+                rect(cr.left - 2.0, cr.top - 2.0, cr.left + hs, cr.top + th),
+                rect(cr.left - 2.0, cr.top - 2.0, cr.left + th, cr.top + hs),
+                rect(cr.right - hs, cr.top - 2.0, cr.right + 2.0, cr.top + th),
+                rect(cr.right - th, cr.top - 2.0, cr.right + 2.0, cr.top + hs),
+                rect(cr.left - 2.0, cr.bottom - th, cr.left + hs, cr.bottom + 2.0),
+                rect(cr.left - 2.0, cr.bottom - hs, cr.left + th, cr.bottom + 2.0),
+                rect(cr.right - hs, cr.bottom - th, cr.right + 2.0, cr.bottom + 2.0),
+                rect(cr.right - th, cr.bottom - hs, cr.right + 2.0, cr.bottom + 2.0),
+                // 4 side edges (top, bottom, left, right)
+                rect(mx_c - side_len * 0.5, cr.top - 2.5 * s, mx_c + side_len * 0.5, cr.top + 2.5 * s),
+                rect(mx_c - side_len * 0.5, cr.bottom - 2.5 * s, mx_c + side_len * 0.5, cr.bottom + 2.5 * s),
+                rect(cr.left - 2.5 * s, my_c - side_len * 0.5, cr.left + 2.5 * s, my_c + side_len * 0.5),
+                rect(cr.right - 2.5 * s, my_c - side_len * 0.5, cr.right + 2.5 * s, my_c + side_len * 0.5),
             ];
-            for hr in corners {
-                p.fill(hr, 1.0, gray(1.0));
+            for hr in handles {
+                p.fill(hr, 1.5 * s, gray(1.0));
             }
         }
     }
@@ -1403,9 +1410,9 @@ fn paint_editor_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
             let rows = (super::edit::CROP_PRESETS.len() + 1) / 2;
             y += rows as f32 * (ph + 8.0 * s) + 14.0 * s;
             p.text(
-                "Tip: Drag directly on the image to draw a custom crop area.",
+                "Tip: Drag any white edge or corner handle to crop vertically, horizontally, or diagonally, or drag inside to move.",
                 &p.f.wrap,
-                rect(x0, y, x1, y + 48.0 * s),
+                rect(x0, y, x1, y + 60.0 * s),
                 pl.dim,
             );
         }

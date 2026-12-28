@@ -30,6 +30,7 @@ fn main() {
         "aethercam.rc", "aethercam.manifest",
         "aetherrecorder.rc", "aetherrecorder.manifest",
         "aethersetup.rc", "aethersetup.manifest",
+        "aetherstore.rc", "aetherstore.manifest",
     ] {
         println!("cargo:rerun-if-changed=assets/{f}");
     }
@@ -38,7 +39,7 @@ fn main() {
         "aetherfiles.ico", "aethertaskmgr.ico", "aetherphotos.ico", "aethermedia.ico",
         "aethercleanup.ico", "aethernotepad.ico", "aethercalc.ico", "aetherclock.ico",
         "aethersnip.ico", "aethervolmixer.ico", "aethercopy.ico",
-        "aetheradmin.ico", "aethersearch.ico", "aethercam.ico", "aetherrecorder.ico", "aethersetup.ico",
+        "aetheradmin.ico", "aethersearch.ico", "aethercam.ico", "aetherrecorder.ico", "aethersetup.ico", "aetherstore.ico",
     ] {
         println!("cargo:rerun-if-changed=assets/icons/{ico}");
     }
@@ -184,6 +185,7 @@ fn main() {
         "aethercam",
         "aetherrecorder",
         "aethersetup",
+        "aetherstore",
     ] {
         compile_asset_rc(bin, &format!("{bin}.rc"));
     }

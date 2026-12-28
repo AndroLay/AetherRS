@@ -812,14 +812,58 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         }
                         return;
                     }
-                    if let Some((start, _)) = v.edit_crop_drag {
-                        let (mut fx, mut fy) = (x as f32, y as f32);
+                    if let Some((handle, start, orig)) = v.edit_crop_drag {
                         if let Some(ir) = v.img_screen_rect() {
-                            fx = fx.clamp(ir.left, ir.right);
-                            fy = fy.clamp(ir.top, ir.bottom);
+                            let iw = (ir.right - ir.left).max(1.0);
+                            let ih = (ir.bottom - ir.top).max(1.0);
+                            let dx = (x as f32 - start.0) / iw;
+                            let dy = (y as f32 - start.1) / ih;
+                            let min_s = 0.05f32;
+                            let [mut l, mut t, mut r, mut b] = orig;
+                            match handle {
+                                super::CropHandle::Left => {
+                                    l = (orig[0] + dx).clamp(0.0, orig[2] - min_s);
+                                }
+                                super::CropHandle::Right => {
+                                    r = (orig[2] + dx).clamp(orig[0] + min_s, 1.0);
+                                }
+                                super::CropHandle::Top => {
+                                    t = (orig[1] + dy).clamp(0.0, orig[3] - min_s);
+                                }
+                                super::CropHandle::Bottom => {
+                                    b = (orig[3] + dy).clamp(orig[1] + min_s, 1.0);
+                                }
+                                super::CropHandle::TopLeft => {
+                                    l = (orig[0] + dx).clamp(0.0, orig[2] - min_s);
+                                    t = (orig[1] + dy).clamp(0.0, orig[3] - min_s);
+                                }
+                                super::CropHandle::TopRight => {
+                                    r = (orig[2] + dx).clamp(orig[0] + min_s, 1.0);
+                                    t = (orig[1] + dy).clamp(0.0, orig[3] - min_s);
+                                }
+                                super::CropHandle::BottomLeft => {
+                                    l = (orig[0] + dx).clamp(0.0, orig[2] - min_s);
+                                    b = (orig[3] + dy).clamp(orig[1] + min_s, 1.0);
+                                }
+                                super::CropHandle::BottomRight => {
+                                    r = (orig[2] + dx).clamp(orig[0] + min_s, 1.0);
+                                    b = (orig[3] + dy).clamp(orig[1] + min_s, 1.0);
+                                }
+                                super::CropHandle::Move => {
+                                    let w_box = orig[2] - orig[0];
+                                    let h_box = orig[3] - orig[1];
+                                    l = (orig[0] + dx).clamp(0.0, (1.0 - w_box).max(0.0));
+                                    t = (orig[1] + dy).clamp(0.0, (1.0 - h_box).max(0.0));
+                                    r = l + w_box;
+                                    b = t + h_box;
+                                }
+                            }
+                            v.edit_params.crop_norm = [l, t, r, b];
+                            if handle != super::CropHandle::Move {
+                                v.edit_params.crop_preset = 0;
+                            }
+                            v.redraw();
                         }
-                        v.edit_crop_drag = Some((start, (fx, fy)));
-                        v.redraw();
                         return;
                     }
                     if let Some((start, _)) = v.crop_drag {
@@ -891,12 +935,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         v.tip = None;
                         SetCapture(h);
                         v.redraw();
-                    } else if v.edit_mode && v.edit_tab == super::edit::EditTab::Crop && gfx::inside(&v.area(), x as f32, y as f32) {
-                        if let Some(ir) = v.img_screen_rect() {
-                            let fx = (x as f32).clamp(ir.left, ir.right);
-                            let fy = (y as f32).clamp(ir.top, ir.bottom);
-                            v.edit_crop_drag = Some(((fx, fy), (fx, fy)));
-                            v.edit_params.crop_preset = 0;
+                    } else if v.edit_mode && v.edit_tab == super::edit::EditTab::Crop {
+                        if let Some(handle) = v.crop_handle_at(x as f32, y as f32) {
+                            let orig = v.edit_params.crop_norm;
+                            v.edit_crop_drag = Some((handle, (x as f32, y as f32), orig));
                             SetCapture(h);
                             v.redraw();
                         }
@@ -922,19 +964,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     let was = v.pressed.take();
                     v.drag = None;
                     v.edit_drag_slider = None;
-                    if let Some((a, b)) = v.edit_crop_drag.take() {
-                        if let Some(ir) = v.img_screen_rect() {
-                            let iw = (ir.right - ir.left).max(1.0);
-                            let ih = (ir.bottom - ir.top).max(1.0);
-                            let l = ((a.0.min(b.0) - ir.left) / iw).clamp(0.0, 0.98);
-                            let t = ((a.1.min(b.1) - ir.top) / ih).clamp(0.0, 0.98);
-                            let r = ((a.0.max(b.0) - ir.left) / iw).clamp(l + 0.02, 1.0);
-                            let bt = ((a.1.max(b.1) - ir.top) / ih).clamp(t + 0.02, 1.0);
-                            if (r - l) * iw >= 8.0 && (bt - t) * ih >= 8.0 {
-                                v.edit_params.crop_norm = [l, t, r, bt];
-                            }
-                        }
-                    }
+                    v.edit_crop_drag = None;
                     if let Some((a, b)) = v.crop_drag.take() {
                         let r = gfx::rect(a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1));
                         if r.right - r.left >= 4.0 && r.bottom - r.top >= 4.0 {
@@ -1208,6 +1238,16 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                             return Some(None);
                         }
                         let (x, y) = (v.mouse.0 as f32, v.mouse.1 as f32);
+                        if let Some(ch) = v.edit_crop_drag.map(|(h, ..)| h).or_else(|| v.crop_handle_at(x, y)) {
+                            let cur = match ch {
+                                super::CropHandle::Left | super::CropHandle::Right => IDC_SIZEWE,
+                                super::CropHandle::Top | super::CropHandle::Bottom => IDC_SIZENS,
+                                super::CropHandle::TopLeft | super::CropHandle::BottomRight => IDC_SIZENWSE,
+                                super::CropHandle::TopRight | super::CropHandle::BottomLeft => IDC_SIZENESW,
+                                super::CropHandle::Move => IDC_SIZEALL,
+                            };
+                            return Some(Some(cur));
+                        }
                         let pan = v.drag.is_some() || (v.hit_at(x, y).is_none() && gfx::inside(&v.area(), x, y) && v.pannable());
                         Some(Some(if pan { IDC_HAND } else { IDC_ARROW }))
                     })

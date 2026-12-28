@@ -13,13 +13,16 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowExW, FindWindowW, GetClientRect,
-    GetMessageW, GetSystemMetrics, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW,
-    RegisterWindowMessageW, SetCursor, ShowWindow, TranslateMessage, CW_USEDEFAULT, IDC_ARROW,
-    IDC_HAND, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WM_CHAR, WM_CLOSE, WM_DESTROY,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
-    WM_SETCURSOR, WM_SIZE, WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
+    GetMessageW, GetSystemMetrics, LoadCursorW, LoadImageW, PostMessageW, PostQuitMessage,
+    RegisterClassExW, RegisterWindowMessageW, SetCursor, SetWindowPos, ShowWindow, TranslateMessage,
+    IDC_ARROW, IDC_HAND, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MINMAXINFO, MSG, SM_CXSCREEN,
+    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOW, WM_CHAR, WM_CLOSE, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_EX_APPWINDOW,
+    WS_OVERLAPPEDWINDOW,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -436,7 +439,9 @@ struct StoreUi {
     cat: Cat,
     query: String,
     scroll: f32,
+    scroll_to: f32,
     max_scroll: f32,
+    boosted: bool,
     selected: Option<usize>,
     preview_slide: u8,
     report_open: bool,
@@ -453,7 +458,9 @@ impl StoreUi {
             cat: initial_cat,
             query: String::new(),
             scroll: 0.0,
+            scroll_to: 0.0,
             max_scroll: 0.0,
+            boosted: false,
             selected: None,
             preview_slide: 0,
             report_open: false,
@@ -493,20 +500,40 @@ impl StoreUi {
 
 thread_local! {
     static UI: RefCell<StoreUi> = RefCell::new(StoreUi::new(Cat::Discover));
+    static CLOCK: aether_core::anim::FrameClock = aether_core::anim::FrameClock::new();
+}
+
+fn kick_scroll_anim(h: HWND) {
+    let need = UI.with(|u| {
+        let mut s = u.borrow_mut();
+        if !s.boosted {
+            s.boosted = true;
+            aether_core::anim::boost_begin();
+        }
+        true
+    });
+    if need {
+        CLOCK.with(|c| c.start());
+        aether_core::anim::beat(h, 1);
+    }
+}
+
+fn stop_scroll_anim(h: HWND) {
+    aether_core::anim::beat_end(h, 1);
+    UI.with(|u| {
+        let mut s = u.borrow_mut();
+        if s.boosted {
+            s.boosted = false;
+            aether_core::anim::boost_end();
+        }
+    });
 }
 
 fn in_rect(r: CR, x: f32, y: f32) -> bool {
     x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
 }
 
-fn draw_item_preview(c: &Canvas, it: &StoreItem, r: CR, dark: bool, f_title: &Font, f_sm: &Font) {
-    let bg = if it.dark_preview {
-        Color { r: 0.09, g: 0.10, b: 0.14, a: 1.0 }
-    } else if dark {
-        Color { r: 0.16, g: 0.18, b: 0.24, a: 1.0 }
-    } else {
-        Color { r: 0.90, g: 0.93, b: 0.98, a: 1.0 }
-    };
+fn draw_item_preview(c: &Canvas, it: &StoreItem, r: CR, dark: bool, f_title: &Font, f_sm: &Font, f_glyph: &Font) {
     let acc = Color {
         r: it.accent.0 as f32 / 255.0,
         g: it.accent.1 as f32 / 255.0,
@@ -514,86 +541,213 @@ fn draw_item_preview(c: &Canvas, it: &StoreItem, r: CR, dark: bool, f_title: &Fo
         a: 1.0,
     };
     let fg = if it.dark_preview || dark {
-        Color { r: 0.96, g: 0.97, b: 1.0, a: 0.95 }
+        Color { r: 0.96, g: 0.97, b: 1.0, a: 0.96 }
     } else {
         Color { r: 0.08, g: 0.10, b: 0.16, a: 0.92 }
     };
-    c.fill(r, 10.0, bg);
     let mx = (r.left + r.right) * 0.5;
     let my = (r.top + r.bottom) * 0.5;
     let w = r.right - r.left;
     let h = r.bottom - r.top;
 
+    // Rich HD theme-specific backdrop (layered sky + ambient glow + horizon)
+    let (bg_top, bg_bot) = match it.id {
+        "theme-aether-glass" => (Color { r: 0.14, g: 0.21, b: 0.42, a: 1.0 }, Color { r: 0.28, g: 0.22, b: 0.52, a: 1.0 }),
+        "theme-macos-frost" => (Color { r: 0.64, g: 0.80, b: 0.98, a: 1.0 }, Color { r: 0.85, g: 0.91, b: 0.99, a: 1.0 }),
+        "theme-midnight-obsidian" => (Color { r: 0.05, g: 0.06, b: 0.11, a: 1.0 }, Color { r: 0.11, g: 0.12, b: 0.22, a: 1.0 }),
+        "theme-familiar-win" => (Color { r: 0.12, g: 0.46, b: 0.82, a: 1.0 }, Color { r: 0.34, g: 0.72, b: 0.96, a: 1.0 }),
+        "theme-nordic-calm" => (Color { r: 0.11, g: 0.17, b: 0.25, a: 1.0 }, Color { r: 0.19, g: 0.28, b: 0.38, a: 1.0 }),
+        _ if it.dark_preview => (Color { r: 0.08, g: 0.09, b: 0.14, a: 1.0 }, Color { r: 0.12, g: 0.14, b: 0.20, a: 1.0 }),
+        _ if dark => (Color { r: 0.14, g: 0.16, b: 0.22, a: 1.0 }, Color { r: 0.18, g: 0.20, b: 0.27, a: 1.0 }),
+        _ => (Color { r: 0.89, g: 0.92, b: 0.98, a: 1.0 }, Color { r: 0.95, g: 0.96, b: 0.99, a: 1.0 }),
+    };
+    c.fill(r, 10.0, bg_top);
+    c.set_clip(Some(r));
+    // Soft ambient horizon + luminous bloom orb
+    c.fill(CR { left: r.left, top: my - h * 0.05, right: r.right, bottom: r.bottom }, 0.0, bg_bot);
+    c.circle(r.left + w * 0.24, r.top + h * 0.30, h * 0.56, Color { a: 0.26, ..acc });
+    c.circle(r.right - w * 0.18, r.bottom - h * 0.20, h * 0.48, Color { a: 0.18, ..acc });
+
     match it.cat {
         Cat::Themes => {
-            // Miniature desktop mockup with taskbar + accent wallpaper card
-            c.fill(CR { left: r.left + 12.0, top: r.top + 10.0, right: r.left + w * 0.52, bottom: r.bottom - 24.0 }, 7.0, Color { a: 0.25, ..acc });
-            c.fill(CR { left: r.left + w * 0.56, top: r.top + 10.0, right: r.right - 12.0, bottom: r.top + h * 0.48 }, 7.0, Color { a: 0.18, ..fg });
-            // Mini floating dock at bottom
-            let dw = (w * 0.62).min(130.0);
-            c.fill(CR { left: mx - dw * 0.5, top: r.bottom - 18.0, right: mx + dw * 0.5, bottom: r.bottom - 6.0 }, 6.0, Color { a: 0.85, ..acc });
+            let win_bg = if it.dark_preview {
+                Color { r: 0.11, g: 0.12, b: 0.16, a: 0.94 }
+            } else {
+                Color { r: 0.98, g: 0.99, b: 1.0, a: 0.95 }
+            };
+            let win_fg = if it.dark_preview {
+                Color { r: 0.95, g: 0.97, b: 1.0, a: 0.85 }
+            } else {
+                Color { r: 0.12, g: 0.15, b: 0.22, a: 0.82 }
+            };
+            // Optional top notch or menu bar
+            if it.id == "theme-macos-frost" {
+                c.fill(CR { left: r.left, top: r.top, right: r.right, bottom: r.top + 10.0 }, 0.0, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.65 });
+                c.fill(CR { left: mx - 20.0, top: r.top, right: mx + 20.0, bottom: r.top + 11.0 }, 5.0, Color { r: 0.08, g: 0.09, b: 0.12, a: 0.92 });
+            } else if it.id != "theme-familiar-win" {
+                c.fill(CR { left: mx - 22.0, top: r.top + 5.0, right: mx + 22.0, bottom: r.top + 14.0 }, 4.5, Color { r: 0.05, g: 0.06, b: 0.09, a: 0.90 });
+                c.circle(mx - 12.0, r.top + 9.5, 2.2, acc);
+            }
+            // Miniature Settings/App window on desktop
+            let wr = CR { left: r.left + w * 0.10, top: r.top + h * 0.19, right: r.left + w * 0.63, bottom: r.bottom - h * 0.24 };
+            c.fill(wr, 7.0, win_bg);
+            c.stroke(wr, 7.0, Color { r: 1.0, g: 1.0, b: 1.0, a: if it.dark_preview { 0.14 } else { 0.55 } }, 1.0);
+            // Window sidebar + content lines + accent pill
+            let sw_w = (wr.right - wr.left) * 0.30;
+            c.fill(CR { left: wr.left + 4.0, top: wr.top + 5.0, right: wr.left + sw_w, bottom: wr.bottom - 5.0 }, 4.0, Color { a: 0.12, ..acc });
+            c.fill(CR { left: wr.left + sw_w + 6.0, top: wr.top + 9.0, right: wr.right - 14.0, bottom: wr.top + 14.0 }, 2.5, Color { a: 0.35, ..win_fg });
+            c.fill(CR { left: wr.left + sw_w + 6.0, top: wr.top + 19.0, right: wr.right - 22.0, bottom: wr.top + 23.0 }, 2.0, Color { a: 0.18, ..win_fg });
+            c.fill(CR { left: wr.left + sw_w + 6.0, top: wr.bottom - 16.0, right: wr.left + sw_w + 34.0, bottom: wr.bottom - 7.0 }, 4.0, acc);
+
+            // Mini desktop widget on right side
+            let wg = CR { left: r.left + w * 0.68, top: r.top + h * 0.21, right: r.right - w * 0.08, bottom: r.top + h * 0.56 };
+            c.fill(wg, 7.0, Color { a: 0.86, ..win_bg });
+            c.stroke(wg, 7.0, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.22 }, 1.0);
+            c.circle((wg.left + wg.right) * 0.5, (wg.top + wg.bottom) * 0.5, ((wg.bottom - wg.top) * 0.30).min(11.0), Color { a: 0.22, ..acc });
+            c.stroke(
+                CR {
+                    left: (wg.left + wg.right) * 0.5 - 8.0,
+                    top: (wg.top + wg.bottom) * 0.5 - 8.0,
+                    right: (wg.left + wg.right) * 0.5 + 8.0,
+                    bottom: (wg.top + wg.bottom) * 0.5 + 8.0,
+                },
+                8.0,
+                acc,
+                2.0,
+            );
+
+            // Mini Taskbar / Floating Dock with 5 colored app icons
+            let full_tb = it.id == "theme-familiar-win";
+            let dock_r = if full_tb {
+                CR { left: r.left, top: r.bottom - 16.0, right: r.right, bottom: r.bottom }
+            } else {
+                let dw = (w * 0.68).min(156.0);
+                CR { left: mx - dw * 0.5, top: r.bottom - 19.0, right: mx + dw * 0.5, bottom: r.bottom - 5.0 }
+            };
+            c.fill(dock_r, if full_tb { 0.0 } else { 7.0 }, Color { a: 0.88, ..win_bg });
+            c.stroke(dock_r, if full_tb { 0.0 } else { 7.0 }, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.30 }, 1.0);
+            let icon_cols = [
+                acc,
+                Color { r: 0.23, g: 0.51, b: 0.96, a: 1.0 },
+                Color { r: 0.96, g: 0.66, b: 0.16, a: 1.0 },
+                Color { r: 0.10, g: 0.74, b: 0.52, a: 1.0 },
+                Color { r: 0.68, g: 0.35, b: 0.96, a: 1.0 },
+            ];
+            let dcy = (dock_r.top + dock_r.bottom) * 0.5;
+            for (ii, ic) in icon_cols.iter().enumerate() {
+                let ix = mx + (ii as f32 - 2.0) * 15.0;
+                c.fill(CR { left: ix - 4.5, top: dcy - 4.5, right: ix + 4.5, bottom: dcy + 4.5 }, 2.5, *ic);
+            }
         }
         Cat::Icons => {
-            let cols = [
-                acc,
-                Color { r: 0.06, g: 0.72, b: 0.50, a: 1.0 },
-                Color { r: 0.96, g: 0.62, b: 0.14, a: 1.0 },
-                Color { r: 0.66, g: 0.33, b: 0.97, a: 1.0 },
+            let tiles = [
+                (acc, "\u{E8B7}"),
+                (Color { r: 0.08, g: 0.72, b: 0.50, a: 1.0 }, "\u{E91B}"),
+                (Color { r: 0.95, g: 0.56, b: 0.14, a: 1.0 }, "\u{E8D6}"),
+                (Color { r: 0.64, g: 0.34, b: 0.96, a: 1.0 }, "\u{E713}"),
             ];
-            for (i, col) in cols.iter().enumerate() {
-                let bx = mx - 62.0 + i as f32 * 34.0;
-                c.fill(CR { left: bx, top: my - 13.0, right: bx + 26.0, bottom: my + 13.0 }, 7.0, *col);
+            let sq = (h * 0.44).clamp(28.0, 42.0);
+            let gap = 10.0;
+            let total = tiles.len() as f32 * sq + (tiles.len() - 1) as f32 * gap;
+            let sx = mx - total * 0.5;
+            for (i, (col, g)) in tiles.iter().enumerate() {
+                let bx = sx + i as f32 * (sq + gap);
+                let tr = CR { left: bx, top: my - sq * 0.5, right: bx + sq, bottom: my + sq * 0.5 };
+                c.fill(CR { left: tr.left, top: tr.top + 2.0, right: tr.right, bottom: tr.bottom + 2.0 }, 9.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.18 });
+                let fill_c = if it.id == "icons-minimal-mono" {
+                    Color { r: 0.22, g: 0.25, b: 0.30, a: 1.0 }
+                } else {
+                    *col
+                };
+                c.fill(tr, 9.0, fill_c);
+                c.stroke(tr, 9.0, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.28 }, 1.0);
+                c.text(g, f_glyph, tr, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.96 });
             }
         }
         Cat::Cursors => {
-            c.circle(mx, my, 20.0, Color { a: 0.16, ..acc });
-            c.line(mx - 6.0, my - 11.0, mx - 6.0, my + 11.0, fg, 2.4);
-            c.line(mx - 6.0, my - 11.0, mx + 9.0, my + 4.0, fg, 2.4);
-            c.line(mx - 6.0, my + 11.0, mx + 9.0, my + 4.0, acc, 2.0);
+            // Showcase 3 cursor silhouettes on clean contrast tiles (Arrow, Hand, I-Beam)
+            let cards = [("\u{E8B0}", "Pointer"), ("\u{E7C9}", "Select"), ("\u{E8D3}", "Text")];
+            let cw = 54.0;
+            let gap = 10.0;
+            let sx = mx - (3.0 * cw + 2.0 * gap) * 0.5;
+            for (i, (g, lbl)) in cards.iter().enumerate() {
+                let cr = CR { left: sx + i as f32 * (cw + gap), top: my - 26.0, right: sx + i as f32 * (cw + gap) + cw, bottom: my + 26.0 };
+                c.fill(cr, 8.0, Color { a: if i == 0 { 0.22 } else { 0.10 }, ..acc });
+                c.stroke(cr, 8.0, Color { a: if i == 0 { 0.72 } else { 0.22 }, ..acc }, 1.2);
+                c.text(g, f_glyph, CR { left: cr.left, top: cr.top + 4.0, right: cr.right, bottom: cr.top + 32.0 }, if i == 0 { acc } else { fg });
+                c.text(lbl, f_sm, CR { left: cr.left + 4.0, top: cr.top + 31.0, right: cr.right - 4.0, bottom: cr.bottom - 3.0 }, Color { a: 0.75, ..fg });
+            }
         }
         Cat::Widgets => match it.widget_id {
             Some("flipclock") => {
-                let b1 = CR { left: mx - 36.0, top: my - 18.0, right: mx - 4.0, bottom: my + 18.0 };
-                let b2 = CR { left: mx + 4.0, top: my - 18.0, right: mx + 36.0, bottom: my + 18.0 };
-                c.fill(b1, 6.0, Color { r: 0.16, g: 0.18, b: 0.23, a: 1.0 });
-                c.fill(b2, 6.0, Color { r: 0.16, g: 0.18, b: 0.23, a: 1.0 });
+                let b1 = CR { left: mx - 44.0, top: my - 24.0, right: mx - 5.0, bottom: my + 24.0 };
+                let b2 = CR { left: mx + 5.0, top: my - 24.0, right: mx + 44.0, bottom: my + 24.0 };
+                c.fill(b1, 7.0, Color { r: 0.13, g: 0.15, b: 0.20, a: 1.0 });
+                c.fill(b2, 7.0, Color { r: 0.13, g: 0.15, b: 0.20, a: 1.0 });
+                c.stroke(b1, 7.0, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.14 }, 1.0);
+                c.stroke(b2, 7.0, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.14 }, 1.0);
                 c.text("04", f_title, b1, Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
                 c.text("11", f_title, b2, Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
+                c.line(b1.left, my, b1.right, my, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.55 }, 1.2);
+                c.line(b2.left, my, b2.right, my, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.55 }, 1.2);
             }
             Some("system") => {
-                for (ri, col) in [
-                    Color { r: 0.23, g: 0.51, b: 0.96, a: 1.0 },
-                    Color { r: 0.06, g: 0.72, b: 0.50, a: 1.0 },
-                    Color { r: 0.66, g: 0.33, b: 0.97, a: 1.0 },
+                let card = CR { left: mx - 76.0, top: my - 26.0, right: mx + 76.0, bottom: my + 26.0 };
+                c.fill(card, 10.0, Color { r: 0.12, g: 0.14, b: 0.20, a: 0.90 });
+                c.stroke(card, 10.0, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.15 }, 1.0);
+                for (ri, (col, pct)) in [
+                    (Color { r: 0.23, g: 0.51, b: 0.96, a: 1.0 }, "34%"),
+                    (Color { r: 0.06, g: 0.72, b: 0.50, a: 1.0 }, "62%"),
+                    (Color { r: 0.66, g: 0.33, b: 0.97, a: 1.0 }, "18%"),
                 ]
                 .iter()
                 .enumerate()
                 {
-                    let rx = mx + (ri as f32 - 1.0) * 32.0;
-                    c.stroke(CR { left: rx - 12.0, top: my - 12.0, right: rx + 12.0, bottom: my + 12.0 }, 12.0, *col, 2.6);
+                    let rx = mx + (ri as f32 - 1.0) * 44.0;
+                    c.stroke(CR { left: rx - 15.0, top: my - 15.0, right: rx + 15.0, bottom: my + 15.0 }, 15.0, *col, 2.8);
+                    c.text(pct, f_sm, CR { left: rx - 16.0, top: my - 8.0, right: rx + 16.0, bottom: my + 8.0 }, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.92 });
                 }
             }
             Some("sound") => {
-                for (bi, bh) in [12.0f32, 26.0, 36.0, 20.0, 32.0, 40.0, 18.0, 26.0].iter().enumerate() {
-                    let bx = mx - 38.0 + bi as f32 * 10.0;
-                    c.fill(CR { left: bx, top: r.bottom - 12.0 - bh, right: bx + 6.0, bottom: r.bottom - 12.0 }, 2.5, acc);
+                for (bi, bh) in [14.0f32, 30.0, 44.0, 24.0, 38.0, 48.0, 22.0, 34.0, 16.0].iter().enumerate() {
+                    let bx = mx - 48.0 + bi as f32 * 11.0;
+                    c.fill(CR { left: bx, top: r.bottom - 14.0 - bh, right: bx + 6.5, bottom: r.bottom - 14.0 }, 3.0, acc);
+                    c.circle(bx + 3.25, r.bottom - 18.0 - bh, 2.2, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.85 });
                 }
             }
             _ => {
-                let nr = CR { left: mx - 24.0, top: r.top + 10.0, right: mx + 24.0, bottom: r.bottom - 10.0 };
-                c.fill(nr, 7.0, acc);
-                c.text("Notes", f_sm, nr, Color { r: 0.14, g: 0.11, b: 0.04, a: 0.92 });
+                let nr = CR { left: mx - 54.0, top: r.top + 12.0, right: mx + 54.0, bottom: r.bottom - 12.0 };
+                c.fill(nr, 8.0, Color { r: 0.99, g: 0.91, b: 0.58, a: 1.0 });
+                c.fill(CR { left: nr.left, top: nr.top, right: nr.right, bottom: nr.top + 14.0 }, 8.0, acc);
+                c.text("Quick Notes", f_sm, CR { left: nr.left + 8.0, top: nr.top + 18.0, right: nr.right - 8.0, bottom: nr.top + 36.0 }, Color { r: 0.16, g: 0.12, b: 0.04, a: 0.94 });
+                c.fill(CR { left: nr.left + 8.0, top: nr.top + 40.0, right: nr.right - 16.0, bottom: nr.top + 44.0 }, 2.0, Color { r: 0.25, g: 0.20, b: 0.08, a: 0.45 });
+                c.fill(CR { left: nr.left + 8.0, top: nr.top + 50.0, right: nr.right - 28.0, bottom: nr.top + 54.0 }, 2.0, Color { r: 0.25, g: 0.20, b: 0.08, a: 0.35 });
             }
         },
         Cat::Notch => {
-            let top = if it.id == "notch-dynamic-island" { r.top + 16.0 } else { r.top + 4.0 };
-            let rad = if it.id == "notch-rect-bar" { 5.0 } else { 14.0 };
-            c.fill(CR { left: mx - 56.0, top, right: mx + 56.0, bottom: top + 28.0 }, rad, Color { r: 0.05, g: 0.06, b: 0.09, a: 0.96 });
-            c.circle(mx - 36.0, top + 14.0, 5.0, acc);
-            c.fill(CR { left: mx - 22.0, top: top + 11.0, right: mx + 36.0, bottom: top + 17.0 }, 3.0, Color { r: 0.95, g: 0.97, b: 1.0, a: 0.72 });
+            // Top desktop edge with live Notch / Dynamic Island / Rectangle bar
+            let is_island = it.id == "notch-dynamic-island";
+            let is_rect = it.id == "notch-rect-bar";
+            let top = if is_island { r.top + 14.0 } else { r.top };
+            let nw = if is_rect { w * 0.72 } else { (w * 0.58).min(144.0) };
+            let rad = if is_rect { 4.0 } else if is_island { 15.0 } else { 11.0 };
+            let nr = CR { left: mx - nw * 0.5, top, right: mx + nw * 0.5, bottom: top + 30.0 };
+            c.fill(nr, rad, Color { r: 0.05, g: 0.06, b: 0.09, a: 0.96 });
+            c.stroke(nr, rad, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.16 }, 1.0);
+            c.circle(nr.left + 16.0, top + 15.0, 6.0, acc);
+            c.fill(CR { left: nr.left + 28.0, top: top + 10.0, right: nr.right - 34.0, bottom: top + 15.0 }, 2.5, Color { r: 0.96, g: 0.98, b: 1.0, a: 0.85 });
+            c.fill(CR { left: nr.left + 28.0, top: top + 18.0, right: nr.right - 52.0, bottom: top + 22.0 }, 2.0, Color { r: 0.96, g: 0.98, b: 1.0, a: 0.45 });
+            // Mini audio visualizer bars inside notch
+            for bi in 0..3 {
+                let bx = nr.right - 22.0 + bi as f32 * 5.0;
+                let bh = [7.0, 12.0, 8.0][bi];
+                c.fill(CR { left: bx, top: top + 15.0 - bh * 0.5, right: bx + 3.0, bottom: top + 15.0 + bh * 0.5 }, 1.5, acc);
+            }
         }
         _ => {}
     }
+    c.set_clip(None);
+    c.stroke(r, 10.0, Color { r: 1.0, g: 1.0, b: 1.0, a: if dark || it.dark_preview { 0.12 } else { 0.42 } }, 1.0);
 }
 
 fn reports_dir() -> PathBuf {
@@ -624,9 +778,9 @@ fn save_bug_report(it: &StoreItem, kind_idx: u8, details: &str) -> Result<PathBu
 }
 
 /// Draw a specific preview slide (0 = Overview, 1 = Explorer / Surface, 2 = Dark / Notch) for a Store item.
-fn draw_item_preview_slide(c: &Canvas, it: &StoreItem, r: CR, dark: bool, f_title: &Font, f_sm: &Font, slide: u8) {
+fn draw_item_preview_slide(c: &Canvas, it: &StoreItem, r: CR, dark: bool, f_title: &Font, f_sm: &Font, f_glyph: &Font, slide: u8) {
     if slide == 0 {
-        draw_item_preview(c, it, r, dark, f_title, f_sm);
+        draw_item_preview(c, it, r, dark, f_title, f_sm, f_glyph);
         return;
     }
     let acc = Color {
@@ -889,14 +1043,16 @@ fn paint(hwnd: HWND) {
 
             // Main large preview + 3 clickable gallery preview thumbnails underneath
             let pv = CR { left: det.left + 20.0, top: det.top + 18.0, right: det.left + 280.0, bottom: det.top + 168.0 };
-            draw_item_preview_slide(c, it, pv, dark, &f_h1, &f_sm, slide);
+            draw_item_preview_slide(c, it, pv, dark, &f_h1, &f_sm, &f_glyph, slide);
             let thumb_y = pv.bottom + 8.0;
             let tw = 82.0;
             for (si, sl_lbl) in [(0u8, "Desktop"), (1, "Explorer"), (2, "Notch")] {
                 let tr = CR { left: pv.left + si as f32 * (tw + 7.0), top: thumb_y, right: pv.left + si as f32 * (tw + 7.0) + tw, bottom: thumb_y + 46.0 };
-                draw_item_preview_slide(c, it, tr, dark, &f_sm, &f_sm, si);
+                draw_item_preview_slide(c, it, tr, dark, &f_sm, &f_sm, &f_glyph, si);
                 c.stroke(tr, 7.0, if slide == si { acc } else { border }, if slide == si { 1.8 } else { 1.0 });
-                let _ = sl_lbl;
+                let lbl_r = CR { left: tr.left + 4.0, top: tr.bottom - 15.0, right: tr.right - 4.0, bottom: tr.bottom - 2.0 };
+                c.fill(lbl_r, 4.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.52 });
+                c.text(sl_lbl, &f_sm_c, lbl_r, Color { r: 1.0, g: 1.0, b: 1.0, a: 0.94 });
                 hits.push((tr, Hit::Slide(si)));
             }
 
@@ -1004,7 +1160,7 @@ fn paint(hwnd: HWND) {
             let cols = if avail_w >= 760.0 { 3 } else if avail_w >= 460.0 { 2 } else { 1 };
             let gap = 14.0;
             let card_w = (avail_w - gap * (cols - 1) as f32) / cols as f32;
-            let card_h = 186.0;
+            let card_h = 204.0;
             let rows = vis.len().div_ceil(cols);
             let total_h = rows as f32 * (card_h + gap);
             let view_h = (body_bot - list_top).max(60.0);
@@ -1012,6 +1168,7 @@ fn paint(hwnd: HWND) {
             let sc = UI.with(|u| {
                 let mut s = u.borrow_mut();
                 s.max_scroll = max_sc;
+                s.scroll_to = s.scroll_to.clamp(0.0, max_sc);
                 s.scroll = s.scroll.clamp(0.0, max_sc);
                 s.scroll
             });
@@ -1039,11 +1196,11 @@ fn paint(hwnd: HWND) {
                 c.fill(cr, 12.0, if hot { chip_hov } else { card_bg });
                 c.stroke(cr, 12.0, if hot { acc } else { border }, if hot { 1.5 } else { 1.0 });
 
-                let pv = CR { left: cr.left + 10.0, top: cr.top + 10.0, right: cr.right - 10.0, bottom: cr.top + 96.0 };
-                draw_item_preview(c, it, pv, dark, &f_h2, &f_sm);
+                let pv = CR { left: cr.left + 10.0, top: cr.top + 10.0, right: cr.right - 10.0, bottom: cr.top + 114.0 };
+                draw_item_preview(c, it, pv, dark, &f_h2, &f_sm, &f_glyph);
 
-                c.text(it.name, &f_btn, CR { left: cr.left + 12.0, top: cr.top + 104.0, right: cr.right - 12.0, bottom: cr.top + 124.0 }, ink(0.95));
-                c.text(it.summary, &f_sm, CR { left: cr.left + 12.0, top: cr.top + 125.0, right: cr.right - 12.0, bottom: cr.top + 145.0 }, ink(0.64));
+                c.text(it.name, &f_btn, CR { left: cr.left + 12.0, top: cr.top + 122.0, right: cr.right - 12.0, bottom: cr.top + 142.0 }, ink(0.95));
+                c.text(it.summary, &f_sm, CR { left: cr.left + 12.0, top: cr.top + 143.0, right: cr.right - 12.0, bottom: cr.top + 163.0 }, ink(0.64));
 
                 let inst = is_installed(it);
                 let (st_lbl, st_col) = if inst {
@@ -1101,6 +1258,7 @@ fn handle_click(h: HWND, hit: Hit) {
             s.selected = None;
             s.report_open = false;
             s.scroll = 0.0;
+            s.scroll_to = 0.0;
         }),
         Hit::Card(idx) => UI.with(|u| {
             let mut s = u.borrow_mut();
@@ -1209,6 +1367,39 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             repaint(h);
             LRESULT(0)
         }
+        WM_DPICHANGED => {
+            let r = &*(lp.0 as *const RECT);
+            let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            repaint(h);
+            LRESULT(0)
+        }
+        WM_GETMINMAXINFO => {
+            let mi = &mut *(lp.0 as *mut MINMAXINFO);
+            let k = dpi_scale(h);
+            mi.ptMinTrackSize = POINT { x: (780.0 * k) as i32, y: (520.0 * k) as i32 };
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            let dt = CLOCK.with(|c| c.step());
+            let still = UI.with(|u| {
+                let mut s = u.borrow_mut();
+                let target = s.scroll_to.clamp(0.0, s.max_scroll);
+                let part = aether_core::anim::part_in(0.16, dt);
+                let next = s.scroll + (target - s.scroll) * part;
+                if (target - next).abs() < 0.4 {
+                    s.scroll = target;
+                    false
+                } else {
+                    s.scroll = next;
+                    true
+                }
+            });
+            repaint(h);
+            if !still {
+                stop_scroll_anim(h);
+            }
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             let x = (lp.0 & 0xFFFF) as i16 as i32;
             let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
@@ -1236,12 +1427,19 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
-            let delta = -((wp.0 >> 16) as u16 as i16 as f32) / 120.0 * 48.0;
+            let delta = -((wp.0 >> 16) as u16 as i16 as f32) / 120.0 * 96.0;
             UI.with(|u| {
                 let mut s = u.borrow_mut();
-                s.scroll = (s.scroll + delta).clamp(0.0, s.max_scroll);
+                s.scroll_to = (s.scroll_to + delta).clamp(0.0, s.max_scroll);
+                if !aether_core::anim::is_enabled() {
+                    s.scroll = s.scroll_to;
+                }
             });
-            repaint(h);
+            if aether_core::anim::is_enabled() {
+                kick_scroll_anim(h);
+            } else {
+                repaint(h);
+            }
             LRESULT(0)
         }
         WM_CHAR => {
@@ -1314,6 +1512,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             LRESULT(0)
         }
         WM_DESTROY => {
+            stop_scroll_anim(h);
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -1339,6 +1538,7 @@ pub fn run() -> i32 {
     UI.with(|u| *u.borrow_mut() = StoreUi::new(initial_cat));
 
     unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let hi = GetModuleHandleW(None).unwrap_or_default();
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
@@ -1351,8 +1551,8 @@ pub fn run() -> i32 {
 
         let sw = GetSystemMetrics(SM_CXSCREEN).max(960);
         let sh = GetSystemMetrics(SM_CYSCREEN).max(640);
-        let ww = 1040.min(sw - 64);
-        let wh = 680.min(sh - 80);
+        let ww = 1100.min(sw - 64);
+        let wh = 720.min(sh - 80);
         let wx = ((sw - ww) / 2).max(20);
         let wy = ((sh - wh) / 2).max(20);
 
@@ -1374,13 +1574,21 @@ pub fn run() -> i32 {
         };
         let dark = app_frame::want_dark();
         app_frame::apply_frame(hwnd, dark, false);
-        // Attach custom AetherRS Store icon (32px taskbar/Alt+Tab + 16px titlebar)
-        use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, ICON_BIG, ICON_SMALL, WM_SETICON};
-        if let Some(big) = make_store_icon(32) {
-            let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(big.0 as isize)));
+        // Load embedded HD multi-size aetherstore.ico (with procedural RGBA fallback)
+        use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, HICON, ICON_BIG, ICON_SMALL, WM_SETICON};
+        let big = LoadImageW(Some(hi.into()), PCWSTR(1 as *const u16), IMAGE_ICON, 32, 32, LR_SHARED)
+            .ok()
+            .map(|h| HICON(h.0))
+            .or_else(|| make_store_icon(32));
+        let sm = LoadImageW(Some(hi.into()), PCWSTR(1 as *const u16), IMAGE_ICON, 16, 16, LR_SHARED)
+            .ok()
+            .map(|h| HICON(h.0))
+            .or_else(|| make_store_icon(16));
+        if let Some(ico) = big {
+            let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(ico.0 as isize)));
         }
-        if let Some(sm) = make_store_icon(16) {
-            let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(sm.0 as isize)));
+        if let Some(ico) = sm {
+            let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(ico.0 as isize)));
         }
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = InvalidateRect(Some(hwnd), None, false);

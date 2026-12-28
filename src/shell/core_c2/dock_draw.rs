@@ -445,8 +445,144 @@ fn prop_value(v: i32) -> HANDLE {
     HANDLE((v as isize) as *mut std::ffi::c_void)
 }
 
+/// Downscale factor for live behind-window Acrylic glass (1920x1080 -> 240x135 px, ~129 KB).
+const LIVE_K: i32 = 8;
+
+static LIVE_SRC: SyncCell<RefCell<Option<IWICBitmap>>> = SyncCell::new(RefCell::new(None));
+static LIVE_BMP: SyncCell<RefCell<Option<ID2D1Bitmap>>> = SyncCell::new(RefCell::new(None));
+static LIVE_BR: SyncCell<RefCell<Option<ID2D1BitmapBrush>>> = SyncCell::new(RefCell::new(None));
+static LIVE_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+static LIVE_MON: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
+static LIVE_AT: SyncCell<Cell<Option<std::time::Instant>>> = SyncCell::new(Cell::new(None));
+
+/// Captures the actual opaque desktop + open application windows behind our `WS_EX_LAYERED`
+/// Start Menu / Taskbar / panels using `SRCCOPY` (without `CAPTUREBLT`, so layered shell windows
+/// are excluded automatically with zero flicker or self-feedback!).
+pub fn live_glass_capture(force: bool) -> bool {
+    if !super::core_c1::glass_wanted() {
+        return false;
+    }
+    if !force {
+        // Never stall hover magnification frames; refresh at most every 450ms on normal redraws.
+        if super::state::DOCK_MAG_GAIN.get() > 0.01 {
+            return LIVE_SRC.borrow().is_some();
+        }
+        if let Some(prev) = LIVE_AT.get() {
+            if prev.elapsed().as_millis() < 450 {
+                return LIVE_SRC.borrow().is_some();
+            }
+        }
+    }
+    let Some(wic) = WIC.borrow().as_ref().cloned() else {
+        return false;
+    };
+    let (vx, vy, mw, mh) = unsafe {
+        (
+            GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_XVIRTUALSCREEN),
+            GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_YVIRTUALSCREEN),
+            GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CYVIRTUALSCREEN),
+        )
+    };
+    let (vx, vy, mw, mh) = if mw > 0 && mh > 0 {
+        (vx, vy, mw, mh)
+    } else {
+        unsafe { (0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
+    };
+    let tw = ((mw + LIVE_K - 1) / LIVE_K).clamp(16, 640);
+    let th = ((mh + LIVE_K - 1) / LIVE_K).clamp(16, 360);
+    let Some(mut px) = mica_grab_rect(vx, vy, mw, mh, tw, th, false) else {
+        return false;
+    };
+    for p in px.chunks_exact_mut(4) {
+        p[3] = 255;
+    }
+    // Smooth 2-pass blur for true Acrylic / macOS Vibrancy frost behind Start Menu & Taskbar.
+    mica_blur(&mut px, tw, th, 3);
+    mica_blur(&mut px, tw, th, 2);
+    let Ok(captured) = (unsafe {
+        wic.CreateBitmapFromMemory(tw as u32, th as u32, &GUID_WICPixelFormat32bppPBGRA, (tw * 4) as u32, &px)
+    }) else {
+        return false;
+    };
+    LIVE_BR.replace(None);
+    LIVE_BMP.replace(None);
+    LIVE_SRC.replace(Some(captured));
+    LIVE_GEN.set(-1);
+    LIVE_MON.set(RECT { left: vx, top: vy, right: vx + mw, bottom: vy + mh });
+    LIVE_AT.set(Some(std::time::Instant::now()));
+    true
+}
+
+/// Fills `(l, t, r, b)` with the blurred live behind-window backdrop; falls back to `mica_fill`.
+pub fn live_glass_fill(l: f32, t: f32, r: f32, b: f32, rad: f32) -> bool {
+    let rad = aether_core::corners::round(r - l, b - t, rad, sf(1.0));
+    if !super::core_c1::glass_wanted() {
+        return false;
+    }
+    let Some(src) = LIVE_SRC.borrow().as_ref().cloned() else {
+        return mica_fill(l, t, r, b, rad);
+    };
+    let Some(rt) = RT.borrow().as_ref().cloned() else {
+        return false;
+    };
+    if LIVE_GEN.get() != RT_GEN.get() || LIVE_BR.borrow().is_none() {
+        LIVE_BR.replace(None);
+        LIVE_BMP.replace(None);
+        let Ok(bmp) = (unsafe { rt.CreateBitmapFromWicBitmap(&src, None) }) else {
+            return mica_fill(l, t, r, b, rad);
+        };
+        LIVE_BMP.replace(Some(bmp.clone()));
+        let bp = D2D1_BITMAP_BRUSH_PROPERTIES {
+            extendModeX: D2D1_EXTEND_MODE_CLAMP,
+            extendModeY: D2D1_EXTEND_MODE_CLAMP,
+            interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+        };
+        let Ok(br) = (unsafe { rt.CreateBitmapBrush(&bmp, Some(&bp as *const _), None) }) else {
+            return mica_fill(l, t, r, b, rad);
+        };
+        LIVE_BR.replace(Some(br));
+        LIVE_GEN.set(RT_GEN.get());
+    }
+    let Some(br) = LIVE_BR.borrow().as_ref().cloned() else {
+        return mica_fill(l, t, r, b, rad);
+    };
+    let mut m = Matrix3x2::default();
+    unsafe { rt.GetTransform(&mut m) };
+    if m.M11.abs() < 1e-4 || m.M22.abs() < 1e-4 {
+        return false;
+    }
+    let mon = LIVE_MON.get();
+    let org = MICA_ORG.get();
+    let (mut sw, mut sh) = (1u32, 1u32);
+    let _ = unsafe { src.GetSize(&mut sw, &mut sh) };
+    let sx = (mon.right - mon.left).max(1) as f32 / sw.max(1) as f32;
+    let sy = (mon.bottom - mon.top).max(1) as f32 / sh.max(1) as f32;
+    let bm = Matrix3x2 {
+        M11: sx / m.M11,
+        M12: 0.0,
+        M21: 0.0,
+        M22: sy / m.M22,
+        M31: ((mon.left - org.x) as f32 - m.M31) / m.M11,
+        M32: ((mon.top - org.y) as f32 - m.M32) / m.M22,
+    };
+    unsafe {
+        br.SetTransform(&bm);
+        if rad > 0.0 {
+            rt.FillRoundedRectangle(&rrect(l, t, r, b, rad), &br);
+        } else {
+            rt.FillRectangle(&rf(l, t, r, b), &br);
+        }
+    }
+    true
+}
+
 /// Copies the pixels of a 32-bit DIB made by `StretchBlt` from the screen. `None` on failure.
 fn mica_grab(tw: i32, th: i32, mw: i32, mh: i32) -> Option<Vec<u8>> {
+    mica_grab_rect(0, 0, mw, mh, tw, th, true)
+}
+
+fn mica_grab_rect(sx: i32, sy: i32, sw: i32, sh: i32, tw: i32, th: i32, include_layered: bool) -> Option<Vec<u8>> {
     unsafe {
         let mut bi: BITMAPINFO = std::mem::zeroed();
         bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
@@ -484,20 +620,8 @@ fn mica_grab(tw: i32, th: i32, mw: i32, mh: i32) -> Option<Vec<u8>> {
         let old = SelectObject(sample, HGDIOBJ(dib.0));
         SetStretchBltMode(sample, HALFTONE);
         let _ = SetBrushOrgEx(sample, 0, 0, None);
-        let copied = StretchBlt(
-            sample,
-            0,
-            0,
-            tw,
-            th,
-            Some(screen),
-            0,
-            0,
-            mw,
-            mh,
-            ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0),
-        )
-        .as_bool();
+        let rop = if include_layered { ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0) } else { SRCCOPY };
+        let copied = StretchBlt(sample, 0, 0, tw, th, Some(screen), sx, sy, sw, sh, rop).as_bool();
         let out = if copied {
             let n = tw as usize * th as usize * 4;
             mica_alloc(n).map(|mut v| {
@@ -756,11 +880,14 @@ pub fn taskbar_backdrop_fill() -> D2D1_COLOR_F {
     base
 }
 
-/// Render a taskbar pill / segment surface respecting Live Screen / Static Wallpaper / Solid + Opacity + Color Mode.
+/// Render a taskbar pill / segment surface respecting Live Screen Acrylic / Static Wallpaper / Solid + Opacity + Color Mode.
 pub fn surface_taskbar(l: f32, t: f32, r: f32, b: f32, rad: f32) {
     let fill = taskbar_backdrop_fill();
-    let use_mica = taskbar_wants_static_mica();
-    if use_mica {
+    let style = super::state::TB_STYLE.get();
+    if style == 0 && !super::wallapps::wallapps_live_here() {
+        live_glass_capture(false);
+        live_glass_fill(l, t, r, b, rad);
+    } else if taskbar_wants_static_mica() {
         mica_fill(l, t, r, b, rad);
     }
     if fill.a > 0.005 {
@@ -830,6 +957,62 @@ pub fn surface_taskbar(l: f32, t: f32, r: f32, b: f32, rad: f32) {
             unsafe { rt.DrawRoundedRectangle(&ed, br, 1.0, None::<&ID2D1StrokeStyle>) };
         }
         return;
+    }
+    set_color(PALETTE.borrow().line, 1.0);
+    if let Some(br) = BR.borrow().as_ref() {
+        unsafe { rt.DrawRoundedRectangle(&ed, br, 1.0, None::<&ID2D1StrokeStyle>) };
+    }
+}
+
+/// Live behind-window Acrylic glass (for Start Menu & shell panels) with fallback to static Mica.
+pub fn surface_live(l: f32, t: f32, r: f32, b: f32, rad: f32, mut fill: D2D1_COLOR_F) {
+    if super::wallapps::wallapps_live_here() {
+        fill.a = fill.a.max(0.92);
+    } else if live_glass_fill(l, t, r, b, rad) {
+        // Slightly lower tint opacity so the real blurred windows behind Start Menu shine through clearly!
+        fill.a = (fill.a * 0.84).clamp(0.58, 0.84);
+    } else {
+        mica_fill(l, t, r, b, rad);
+    }
+    fill_rr(l, t, r, b, rad, fill, 1.0);
+    let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
+    let ed = rrect(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rr);
+    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+    if GLASS_OK.get() && !LIGHT.get() {
+        let gen = RT_GEN.get();
+        let (sh_br, rim_br) = {
+            let mut cache = SURF_BRUSHES.borrow_mut();
+            if cache.0 != gen || cache.1.is_none() || cache.2.is_none() {
+                let sh = [gstop(0.0, rgba(255, 255, 255, 0.055)), gstop(1.0, rgba(255, 255, 255, 0.0))];
+                let rim = [gstop(0.0, rgba(255, 255, 255, 0.22)), gstop(1.0, rgba(255, 255, 255, 0.07))];
+                let p0 = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: v2(0.0, 0.0), endPoint: v2(0.0, 1.0) };
+                let b1 = unsafe {
+                    rt.CreateGradientStopCollection(&sh, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                        .ok()
+                        .and_then(|sc| rt.CreateLinearGradientBrush(&p0, None, &sc).ok())
+                };
+                let b2 = unsafe {
+                    rt.CreateGradientStopCollection(&rim, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                        .ok()
+                        .and_then(|sc| rt.CreateLinearGradientBrush(&p0, None, &sc).ok())
+                };
+                *cache = (gen, b1, b2);
+            }
+            (cache.1.clone(), cache.2.clone())
+        };
+        unsafe {
+            if let Some(lb) = sh_br {
+                lb.SetStartPoint(v2(l, t));
+                lb.SetEndPoint(v2(l, t + (b - t) * 0.55));
+                rt.FillRoundedRectangle(&rrect(l, t, r, b, rad), &lb);
+            }
+            if let Some(lb) = rim_br {
+                lb.SetStartPoint(v2(l, t));
+                lb.SetEndPoint(v2(l, b));
+                rt.DrawRoundedRectangle(&ed, &lb, 1.0, None::<&ID2D1StrokeStyle>);
+                return;
+            }
+        }
     }
     set_color(PALETTE.borrow().line, 1.0);
     if let Some(br) = BR.borrow().as_ref() {
@@ -1666,7 +1849,10 @@ pub fn render_pill(h: HWND, pi: i32) {
     let pal = *PALETTE.borrow();
     if classic {
         let tb_fill = taskbar_backdrop_fill();
-        if taskbar_wants_static_mica() {
+        if super::state::TB_STYLE.get() == 0 && !super::wallapps::wallapps_live_here() {
+            live_glass_capture(false);
+            live_glass_fill(0.0, 0.0, fw, fh, 0.0);
+        } else if taskbar_wants_static_mica() {
             mica_fill(0.0, 0.0, fw, fh, 0.0);
         }
         if tb_fill.a > 0.005 {

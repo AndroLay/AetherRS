@@ -250,6 +250,8 @@ struct App {
     kb_focus: bool,
     hot: Option<Hit>,
     drag_slider: Option<(usize, f32, f32)>,
+    /// Live preview value while dragging a slider so `WM_MOUSEMOVE` stays 120fps without blocking broadcasts.
+    drag_val: Option<(usize, i32)>,
     /// Active inline numeric edit on a `Kind::Slider` row: `(entry_idx, buffer)`.
     num_edit: Option<(usize, String)>,
     /// Inline Mobile Hotspot editor state (synced with `qs_link::hotspot()`).
@@ -3682,7 +3684,7 @@ impl App {
             Some(Hit::Slider(e, l, r)) => {
                 self.focus = Some(e);
                 self.drag_slider = Some((e, l, r));
-                self.apply_slider_x(e, l, r, x);
+                self.preview_slider_x(e, l, r, x);
                 // SAFETY: capture mouse while dragging slider.
                 unsafe { let _ = SetCapture(self.h); }
             }
@@ -3812,12 +3814,37 @@ impl App {
         self.scroll_to = self.scroll;
     }
 
-    fn apply_slider_x(&mut self, e: usize, l: f32, r: f32, x: f32) {
+    fn preview_slider_x(&mut self, e: usize, l: f32, r: f32, x: f32) {
         let Some(&Entry::Row(p, i)) = self.entries.get(e) else { return };
         let Kind::Slider { min, max, .. } = self.item(p, i).kind else { return };
         let t = ((x - l) / (r - l).max(1.0)).clamp(0.0, 1.0);
         let val = (min as f32 + t * (max - min) as f32).round() as i32;
-        self.activate(e, Some(val.clamp(min, max) as usize));
+        self.drag_val = Some((e, val.clamp(min, max)));
+    }
+
+    fn commit_slider_drag(&mut self) {
+        if let Some((e, val)) = self.drag_val.take() {
+            self.activate(e, Some(val as usize));
+        }
+    }
+
+    fn wheel_slider(&mut self, e: usize, dir: i32, shift: bool) -> bool {
+        let Some(&Entry::Row(p, i)) = self.entries.get(e) else { return false };
+        let Kind::Slider { min, max, .. } = self.item(p, i).kind else { return false };
+        let cur = self.store.slider(self.item(p, i));
+        let span = (max - min).max(1);
+        let step = if shift {
+            if span >= 80 { 10 } else { 5 }
+        } else if span >= 80 {
+            5
+        } else {
+            1
+        };
+        let next = (cur + dir * step).clamp(min, max);
+        if next != cur {
+            self.activate(e, Some(next as usize));
+        }
+        true
     }
 
     /// Hand cursor only over clickable elements.
@@ -5408,24 +5435,16 @@ impl App {
             }
             Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList | Kind::PrinterList | Kind::PrinterFoundList => right,
             Kind::Slider { def, min, max, unit } => {
-                let val = self.store.slider(it);
+                let val = match self.drag_val {
+                    Some((j, v)) if j == e => v,
+                    _ => self.store.slider(it),
+                };
                 let frac = ((val - *min) as f32 / (*max - *min).max(1) as f32).clamp(0.0, 1.0);
-                let mut r_edge = right;
 
-                // Optional Reset-to-default micro button when value differs from default
-                if enabled && val != *def {
-                    let rst_r = rf(r_edge - 26.0, cy - 13.0, r_edge, cy + 13.0);
-                    let hk = self.heat(Hit::NumReset(e));
-                    self.fill(rst_r, 6.0, mix(p.btn, p.btn_hot, hk));
-                    self.text("\u{E72C}", &self.fonts.icon_s, rst_r, mix(p.sub, p.text, hk));
-                    self.push_hit(Hit::NumReset(e), rst_r);
-                    r_edge = rst_r.left - 6.0;
-                }
-
-                // Precision Numeric Stepper: [ − ] [ editable value ] [ + ]
+                // Precision Numeric Stepper stays right-anchored so dragging NEVER shifts the track!
                 let btn_w = 26.0;
                 let val_w = 64.0;
-                let plus_r = rf(r_edge - btn_w, cy - 14.0, r_edge, cy + 14.0);
+                let plus_r = rf(right - btn_w, cy - 14.0, right, cy + 14.0);
                 let box_r = rf(plus_r.left - val_w, cy - 14.0, plus_r.left, cy + 14.0);
                 let minus_r = rf(box_r.left - btn_w, cy - 14.0, box_r.left, cy + 14.0);
                 let pill_r = rf(minus_r.left, cy - 14.0, plus_r.right, cy + 14.0);
@@ -5451,9 +5470,9 @@ impl App {
                 self.text(&disp, &self.fonts.center, box_r, if enabled { p.text } else { p.faint });
                 if enabled { self.push_hit(Hit::NumEdit(e), box_r); }
 
-                // Companion visual slider to the left of the stepper
+                // Companion visual slider to the left of the stepper (fixed coordinates during drag!)
                 let track_r = minus_r.left - 12.0;
-                let track_l = track_r - 122.0;
+                let track_l = track_r - 128.0;
                 let kx = track_l + (track_r - track_l) * frac;
                 self.fill(rf(track_l, cy - 2.0, track_r, cy + 2.0), 2.0, p.track);
                 let done = rf(track_l, cy - 2.0, kx.max(track_l + 4.0), cy + 2.0);
@@ -5471,7 +5490,18 @@ impl App {
                 if enabled {
                     self.push_hit(Hit::Slider(e, track_l, track_r), rf(track_l - 8.0, cy - 16.0, track_r + 8.0, cy + 16.0));
                 }
-                track_l - 8.0
+
+                // Reset-to-default micro button sits to the LEFT of the slider track so it never shifts the track!
+                let mut left_edge = track_l - 8.0;
+                if enabled && val != *def {
+                    let rst_r = rf(left_edge - 26.0, cy - 13.0, left_edge, cy + 13.0);
+                    let hk = self.heat(Hit::NumReset(e));
+                    self.fill(rst_r, 6.0, mix(p.btn, p.btn_hot, hk));
+                    self.text("\u{E72C}", &self.fonts.icon_s, rst_r, mix(p.sub, p.text, hk));
+                    self.push_hit(Hit::NumReset(e), rst_r);
+                    left_edge = rst_r.left - 6.0;
+                }
+                left_edge
             }
             Kind::HotspotCard | Kind::AccountHero => right,
             Kind::Action(a) => {
@@ -6513,7 +6543,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             let changed = with_app(|a| {
                 let (x, y) = mouse_xy(lp, a.scale);
                 if let Some((e, l, r)) = a.drag_slider {
-                    a.apply_slider_x(e, l, r, x);
+                    a.preview_slider_x(e, l, r, x);
                     return true;
                 }
                 if a.drag_bar.is_some() {
@@ -6560,7 +6590,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             DefWindowProcW(h, m, wp, lp)
         }
         WM_LBUTTONUP => {
-            let was = with_app(|a| a.drag_slider.take().is_some() | a.drag_bar.take().is_some()).unwrap_or(false);
+            let was = with_app(|a| {
+                let s = a.drag_slider.take().is_some();
+                if s {
+                    a.commit_slider_drag();
+                }
+                s | a.drag_bar.take().is_some()
+            })
+            .unwrap_or(false);
             if was {
                 let _ = ReleaseCapture();
                 redraw(h);
@@ -6665,7 +6702,19 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             let mut at = POINT { x: lp.0 as i16 as i32, y: (lp.0 >> 16) as i16 as i32 };
             let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut at);
             let dpi_s = GetDpiForWindow(h).max(96) as f32 / 96.0;
+            let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
             with_app(|a| {
+                // Mouse wheel over ANY slider or numeric stepper adjusts its value directly!
+                let (hx, hy) = (at.x as f32 / a.scale, at.y as f32 / a.scale);
+                let dir = if delta > 0.0 { 1 } else { -1 };
+                match a.hit(hx, hy) {
+                    Some(Hit::Slider(e, ..)) | Some(Hit::NumEdit(e)) | Some(Hit::NumStep(e, _)) => {
+                        if a.wheel_slider(e, dir, shift) {
+                            return;
+                        }
+                    }
+                    _ => {}
+                }
                 let on_nav = (at.x as f32) < a.nav_w() * dpi_s && lp.0 != 0;
                 if on_nav {
                     a.nav_scroll.set((a.nav_scroll.get() - delta / 120.0 * 58.0).max(0.0)); // the end is known when drawing
@@ -7196,6 +7245,7 @@ pub fn run() -> i32 {
                 kb_focus: false,
                 hot: None,
                 drag_slider: None,
+                drag_val: None,
                 num_edit: None,
                 hs_ssid: String::new(),
                 hs_pass: String::new(),

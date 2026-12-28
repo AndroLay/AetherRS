@@ -94,6 +94,19 @@ pub enum Hit {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CropHandle {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    Move,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SortMode {
     Name,
     DateDesc,
@@ -230,7 +243,7 @@ pub struct View {
     pub edit_drag_slider: Option<(edit::AdjustKey, D2D_RECT_F, i32, i32)>,
     pub edit_panel_scroll: f32,
     pub edit_panel_max_scroll: f32,
-    pub edit_crop_drag: Option<((f32, f32), (f32, f32))>,
+    pub edit_crop_drag: Option<(CropHandle, (f32, f32), [f32; 4])>,
 }
 
 impl View {
@@ -681,6 +694,62 @@ impl View {
         let hw = (dw * self.zoom) * 0.5;
         let hh = (dh * self.zoom) * 0.5;
         Some(rect(cx - hw, cy - hh, cx + hw, cy + hh))
+    }
+
+    /// Screen rectangle of the active white crop frame in Editor Crop tab.
+    pub fn edit_crop_screen_rect(&self) -> Option<D2D_RECT_F> {
+        let ir = self.img_screen_rect()?;
+        let iw = (ir.right - ir.left).max(1.0);
+        let ih = (ir.bottom - ir.top).max(1.0);
+        let c = self.edit_params.crop_norm;
+        Some(rect(ir.left + c[0] * iw, ir.top + c[1] * ih, ir.left + c[2] * iw, ir.top + c[3] * ih))
+    }
+
+    /// Hit-test the 4 corners, 4 edges, or interior of the white crop box for Windows 11-style direct dragging.
+    pub fn crop_handle_at(&self, x: f32, y: f32) -> Option<CropHandle> {
+        if !self.edit_mode || self.edit_tab != edit::EditTab::Crop {
+            return None;
+        }
+        let cr = self.edit_crop_screen_rect()?;
+        let corner_r = 16.0 * self.scale;
+        let edge_r = 12.0 * self.scale;
+        let near = |a: f32, b: f32, tol: f32| (a - b).abs() <= tol;
+
+        // 1. Corners (diagonal resize)
+        if near(x, cr.left, corner_r) && near(y, cr.top, corner_r) {
+            return Some(CropHandle::TopLeft);
+        }
+        if near(x, cr.right, corner_r) && near(y, cr.top, corner_r) {
+            return Some(CropHandle::TopRight);
+        }
+        if near(x, cr.left, corner_r) && near(y, cr.bottom, corner_r) {
+            return Some(CropHandle::BottomLeft);
+        }
+        if near(x, cr.right, corner_r) && near(y, cr.bottom, corner_r) {
+            return Some(CropHandle::BottomRight);
+        }
+        // 2. Edges (horizontal / vertical resize)
+        if y >= cr.top - edge_r && y <= cr.bottom + edge_r {
+            if near(x, cr.left, edge_r) {
+                return Some(CropHandle::Left);
+            }
+            if near(x, cr.right, edge_r) {
+                return Some(CropHandle::Right);
+            }
+        }
+        if x >= cr.left - edge_r && x <= cr.right + edge_r {
+            if near(y, cr.top, edge_r) {
+                return Some(CropHandle::Top);
+            }
+            if near(y, cr.bottom, edge_r) {
+                return Some(CropHandle::Bottom);
+            }
+        }
+        // 3. Inside crop frame (pan/move crop box)
+        if x > cr.left && x < cr.right && y > cr.top && y < cr.bottom {
+            return Some(CropHandle::Move);
+        }
+        None
     }
 
     pub fn cancel_crop(&mut self) {

@@ -1358,32 +1358,53 @@ pub fn acc_toggle_magnifier() {
     let _ = acc_set_magnifier(!acc_magnifier_on());
 }
 
-/// Send official Windows `Ctrl + Win + Enter` chord cleanly to toggle/exit `uiAccess="true"` Narrator
-/// even from a non-elevated process (where UIPI blocks `WM_CLOSE` and `TerminateProcess`).
+/// Send official Windows `Ctrl + Win + Enter` chord cleanly with hardware scan codes,
+/// `KEYEVENTF_EXTENDEDKEY` on `VK_LWIN`, and a realistic keydown/keyup hold so Windows's
+/// global Accessibility shortcut hook catches it reliably across the UIPI boundary.
 fn send_ctrl_win_enter() {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
-        VK_LCONTROL, VK_LWIN, VK_RETURN,
+        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+        KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_LCONTROL,
+        VK_LWIN, VK_RETURN,
     };
-    let mk = |vk: VIRTUAL_KEY, up: bool| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: vk,
-                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
-                ..Default::default()
+    let mk = |vk: VIRTUAL_KEY, ext: bool, up: bool| {
+        let mut flags = windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0);
+        if ext {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        if up {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        let scan = unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) } as u16;
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: scan,
+                    dwFlags: flags,
+                    ..Default::default()
+                },
             },
-        },
+        }
     };
-    let seq = [
-        mk(VK_LCONTROL, false),
-        mk(VK_LWIN, false),
-        mk(VK_RETURN, false),
-        mk(VK_RETURN, true),
-        mk(VK_LWIN, true),
-        mk(VK_LCONTROL, true),
+    let down = [
+        mk(VK_LCONTROL, false, false),
+        mk(VK_LWIN, true, false),
+        mk(VK_RETURN, false, false),
     ];
-    let _ = unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) };
+    let up = [
+        mk(VK_RETURN, false, true),
+        mk(VK_LWIN, true, true),
+        mk(VK_LCONTROL, false, true),
+    ];
+    unsafe {
+        let _ = SendInput(&down, std::mem::size_of::<INPUT>() as i32);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(45));
+    unsafe {
+        let _ = SendInput(&up, std::mem::size_of::<INPUT>() as i32);
+    }
 }
 
 pub fn acc_narrator_on() -> bool {
@@ -1395,25 +1416,36 @@ pub fn acc_set_narrator(on: bool) -> Result<(), &'static str> {
         return Ok(());
     }
     if on {
+        let _ = reg::set_dword(r"Software\Microsoft\Narrator\NoRoam", "RunningState", 1);
         let _ = shell_open_exe("narrator.exe");
-        for _ in 0..25 {
-            std::thread::sleep(std::time::Duration::from_millis(60));
+        for _ in 0..24 {
+            std::thread::sleep(std::time::Duration::from_millis(35));
             if acc_narrator_on() {
                 return Ok(());
             }
         }
         Err("Could not start Windows Narrator. Try again or open Windows Accessibility settings.")
     } else {
-        // 1. Official Windows exit chord (works across UIPI boundary for uiAccess="true" Narrator.exe)
+        // 1. Mark RunningState=0 and ensure the official shortcut toggle is enabled so Ctrl+Win+Enter works.
+        let prev_hotkey = reg::get_dword(r"Software\Microsoft\Narrator\NoRoam", "WinEnterLaunchEnabled");
+        if prev_hotkey == Some(0) {
+            let _ = reg::set_dword(r"Software\Microsoft\Narrator\NoRoam", "WinEnterLaunchEnabled", 1);
+        }
+        let _ = reg::set_dword(r"Software\Microsoft\Narrator\NoRoam", "RunningState", 0);
+
+        // 2. Official Windows Ctrl+Win+Enter exit chord (works across UIPI for uiAccess="true" Narrator.exe)
         send_ctrl_win_enter();
-        for _ in 0..24 {
-            std::thread::sleep(std::time::Duration::from_millis(60));
+        for _ in 0..16 {
+            std::thread::sleep(std::time::Duration::from_millis(30));
             if !acc_narrator_on() {
+                if let Some(0) = prev_hotkey {
+                    let _ = reg::set_dword(r"Software\Microsoft\Narrator\NoRoam", "WinEnterLaunchEnabled", 0);
+                }
                 return Ok(());
             }
         }
-        // 2. Fallback: close known Narrator windows & attempt process termination
-        for cls in ["NarratorQuickStart", "NarratorMainWindow", "NarratorHelperWindow"] {
+        // 3. Fallback: close known Narrator windows & non-elevated terminate
+        for cls in ["NarratorQuickStart", "NarratorMainWindow", "NarratorHelperWindow", "ScreenReader"] {
             let w = crate::wide::to_wide_z(cls);
             if let Ok(hwnd) = unsafe { FindWindowW(PCWSTR(w.as_ptr()), PCWSTR::null()) } {
                 if !hwnd.0.is_null() {
@@ -1422,13 +1454,50 @@ pub fn acc_set_narrator(on: bool) -> Result<(), &'static str> {
             }
         }
         kill_process_by_name("Narrator.exe");
-        for _ in 0..12 {
-            std::thread::sleep(std::time::Duration::from_millis(60));
+        for _ in 0..8 {
+            std::thread::sleep(std::time::Duration::from_millis(30));
             if !acc_narrator_on() {
+                if let Some(0) = prev_hotkey {
+                    let _ = reg::set_dword(r"Software\Microsoft\Narrator\NoRoam", "WinEnterLaunchEnabled", 0);
+                }
                 return Ok(());
             }
         }
-        Err("Could not stop Windows Narrator automatically. Press Ctrl+Win+Enter to close it.")
+        // 4. Final fallback: elevated taskkill via Windows UAC (handles uiAccess="true" when hotkey was ignored)
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::WaitForSingleObject;
+        use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+        use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+        let verb = crate::wide::to_wide_z("runas");
+        let exe = crate::wide::to_wide_z("taskkill.exe");
+        let args = crate::wide::to_wide_z("/F /IM Narrator.exe");
+        let mut sei = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+            lpVerb: PCWSTR(verb.as_ptr()),
+            lpFile: PCWSTR(exe.as_ptr()),
+            lpParameters: PCWSTR(args.as_ptr()),
+            nShow: SW_HIDE.0,
+            ..Default::default()
+        };
+        if unsafe { ShellExecuteExW(&mut sei) }.is_ok() {
+            if !sei.hProcess.is_invalid() {
+                unsafe {
+                    let _ = WaitForSingleObject(sei.hProcess, 3500);
+                    let _ = CloseHandle(sei.hProcess);
+                }
+            }
+        }
+        if let Some(0) = prev_hotkey {
+            let _ = reg::set_dword(r"Software\Microsoft\Narrator\NoRoam", "WinEnterLaunchEnabled", 0);
+        }
+        for _ in 0..8 {
+            if !acc_narrator_on() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        Err("Could not stop Windows Narrator. Approve UAC or press Ctrl+Win+Enter.")
     }
 }
 

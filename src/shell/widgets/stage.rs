@@ -46,6 +46,18 @@ struct Stage {
 static STAGE: SyncCell<RefCell<Option<Stage>>> = SyncCell::new(RefCell::new(None));
 static ST_CLOCK: SyncCell<aether_core::anim::FrameClock> = SyncCell::new(aether_core::anim::FrameClock::new());
 static ST_PENDING: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static ST_BOOST: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+
+fn stage_boost_set(on: bool) {
+    let was = ST_BOOST.get();
+    if on && !was {
+        ST_BOOST.set(true);
+        aether_core::anim::boost_begin();
+    } else if !on && was {
+        ST_BOOST.set(false);
+        aether_core::anim::boost_end();
+    }
+}
 
 /// The desktop is shown small, and the mouse acts on that picture.
 pub fn stage_on() -> bool {
@@ -120,6 +132,7 @@ fn stage_make_room(shelf: i32) {
         s.h
     };
     ST_CLOCK.start();
+    stage_boost_set(true);
     aether_core::anim::beat(h, 1);
 }
 
@@ -134,9 +147,11 @@ fn stage_show(show: bool) {
         };
         if aether_core::anim::is_enabled() {
             ST_CLOCK.start();
+            stage_boost_set(true);
             aether_core::anim::beat(h, 1);
         } else {
             // SAFETY: our own window; WM_NCDESTROY clears the rest.
+            stage_boost_set(false);
             let _ = unsafe { DestroyWindow(h) };
         }
         return;
@@ -167,6 +182,7 @@ fn stage_show(show: bool) {
     let _ = unsafe { SetForegroundWindow(h) };
     if aether_core::anim::is_enabled() {
         ST_CLOCK.start();
+        stage_boost_set(true);
         aether_core::anim::beat(h, 1);
     } else {
         let _ = unsafe { InvalidateRect(Some(h), None, false) };
@@ -247,29 +263,37 @@ fn stage_first(shown: &[(HWND, Shown)]) {
 }
 
 fn stage_sync() {
-    use windows::Win32::Graphics::Dwm::{
-        DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION,
-        DWM_TNP_RECTSOURCE, DWM_TNP_VISIBLE,
-    };
+    use windows::Win32::Graphics::Dwm::{DwmRegisterThumbnail, DwmUnregisterThumbnail};
     ST_PENDING.set(false);
     let Some(mon) = STAGE.borrow().as_ref().map(|s| s.mon) else { return };
     let want = stage_sources(&mon);
     stage_first(&want);
-    let mut st = STAGE.borrow_mut();
-    let Some(s) = st.as_mut() else { return };
-    if want.len() != s.shots.len() || want.iter().zip(&s.shots).any(|(a, b)| a.0 != b.src) {
-        // Later ones lie on top of earlier ones: with another order all of them are made again.
-        for t in s.shots.drain(..) {
-            // SAFETY: made below, given back once.
-            let _ = unsafe { DwmUnregisterThumbnail(t.thumb) };
-        }
-        for (src, kind) in want {
-            // SAFETY: two top-level windows; a window that cannot be shown is left out.
-            if let Ok(thumb) = unsafe { DwmRegisterThumbnail(s.h, src) } {
-                s.shots.push(Shot { src, thumb, kind });
+    {
+        let mut st = STAGE.borrow_mut();
+        let Some(s) = st.as_mut() else { return };
+        if want.len() != s.shots.len() || want.iter().zip(&s.shots).any(|(a, b)| a.0 != b.src) {
+            // Later ones lie on top of earlier ones: with another order all of them are made again.
+            for t in s.shots.drain(..) {
+                let _ = unsafe { DwmUnregisterThumbnail(t.thumb) };
+            }
+            for (src, kind) in want {
+                if let Ok(thumb) = unsafe { DwmRegisterThumbnail(s.h, src) } {
+                    s.shots.push(Shot { src, thumb, kind });
+                }
             }
         }
     }
+    stage_update_thumbs();
+}
+
+/// Fast per-frame DWM thumbnail position/opacity update with zero `EnumWindows` overhead.
+fn stage_update_thumbs() {
+    use windows::Win32::Graphics::Dwm::{
+        DwmUpdateThumbnailProperties, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY,
+        DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_VISIBLE,
+    };
+    let st = STAGE.borrow();
+    let Some(s) = st.as_ref() else { return };
     let bar = GAL_CAT.get() == SEC_BAR;
     let (ox, oy, k) = (s.now.0 - s.mon.left as f32, s.now.1 - s.mon.top as f32, s.now.2);
     // While it opens and closes everything is there; in between the part that is not edited steps back.
@@ -277,11 +301,9 @@ fn stage_sync() {
     let faint = (255.0 - (255.0 - f32::from(ST_FAINT)) * if s.leaving { 0.0 } else { part }) as u8;
     for t in &s.shots {
         let mut rc = RECT::default();
-        // SAFETY: local value.
         if unsafe { GetWindowRect(t.src, &mut rc) }.is_err() {
             continue;
         }
-        // Only what lies on this screen.
         let c = RECT { left: rc.left.max(s.mon.left), top: rc.top.max(s.mon.top), right: rc.right.min(s.mon.right), bottom: rc.bottom.min(s.mon.bottom) };
         let x = |v: i32| (ox + (v - s.mon.left) as f32 * k).round() as i32;
         let y = |v: i32| (oy + (v - s.mon.top) as f32 * k).round() as i32;
@@ -374,10 +396,11 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 (done, s.leaving)
             };
             let drawer_busy = studio_step_anims(dt, leaving);
-            stage_sync();
+            stage_update_thumbs();
             let _ = unsafe { InvalidateRect(Some(h), None, false) };
             if pose_done && !drawer_busy {
                 aether_core::anim::beat_end(h, 1);
+                stage_boost_set(false);
                 if leaving {
                     let _ = unsafe { DestroyWindow(h) };
                 }

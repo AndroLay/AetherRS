@@ -570,7 +570,7 @@ fn studio_paint(
         let view_h = (list_bot - list_top).max(40.0);
         let parts = bar_cards();
         let on_bits = bar_setup().on;
-        let card_h = 54.0;
+        let card_h = 84.0;
         let gap = 8.0;
         let total_h = parts.len() as f32 * (card_h + gap);
         let max_sc = (total_h - view_h).max(0.0);
@@ -592,27 +592,87 @@ fn studio_paint(
             c.fill(cr, 11.0, if hot { chip_hov } else { card_bg });
             c.stroke(cr, 11.0, if active { acc_a(0.9) } else { border_c }, if active { 1.5 } else { 1.0 });
 
-            // Sharp 20px vector icon inside a subtle framed badge on the left
-            let ico_r = CR { left: cr.left + 9.0, top: cr.top + 11.0, right: cr.left + 41.0, bottom: cr.top + 43.0 };
-            c.fill(ico_r, 8.0, if active { acc_a(0.20) } else { chip_bg });
-            c.stroke(ico_r, 8.0, if active { acc_a(0.55) } else { border_c }, 1.0);
-            let p_glyph = if part.spacer() {
-                "\u{E76F}"
+            // Top miniature taskbar strip preview showing EXACTLY what this item looks like when added!
+            let pv = CR { left: cr.left + 8.0, top: cr.top + 7.0, right: cr.right - 8.0, bottom: cr.top + 41.0 };
+            let strip_bg = if dark {
+                Color { r: 0.08, g: 0.09, b: 0.12, a: 0.94 * ease }
+            } else {
+                Color { r: 0.91, g: 0.93, b: 0.97, a: 0.96 * ease }
+            };
+            c.fill(pv, 8.0, strip_bg);
+            c.stroke(pv, 8.0, if active { acc_a(0.45) } else { ink(0.09) }, 1.0);
+            let pmx = (pv.left + pv.right) * 0.5;
+            let pmy = (pv.top + pv.bottom) * 0.5;
+            let pill_bg = if dark {
+                Color { r: 0.18, g: 0.20, b: 0.25, a: 0.95 * ease }
+            } else {
+                Color { r: 1.0, g: 1.0, b: 1.0, a: 0.96 * ease }
+            };
+            if part.spacer() {
+                let sp = CR { left: pv.left + 18.0, top: pmy - 9.0, right: pv.right - 18.0, bottom: pmy + 9.0 };
+                c.stroke(sp, 6.0, acc_a(0.65), 1.2);
+                c.text("\u{2190}   Flexible Space   \u{2192}", &f_sm, sp, acc_a(0.95));
             } else {
                 match part {
-                    bar_plan::Part::Line => "\u{E74A}",
-                    bar_plan::Part::Music => "\u{E8D6}",
-                    bar_plan::Part::Event => "\u{E787}",
-                    bar_plan::Part::Timer => "\u{E916}",
-                    bar_plan::Part::Speed => "\u{E896}",
-                    bar_plan::Part::Stat => "\u{E9D9}",
-                    bar_plan::Part::Weather => "\u{E753}",
-                    bar_plan::Part::Bin => "\u{E74D}",
-                    bar_plan::Part::Desktop => "\u{E7F4}",
-                    _ => "\u{E71D}",
+                    bar_plan::Part::Line => {
+                        c.fill(CR { left: pmx - 28.0, top: pmy - 8.0, right: pmx - 12.0, bottom: pmy + 8.0 }, 4.0, chip_bg);
+                        c.fill(CR { left: pmx - 1.0, top: pv.top + 6.0, right: pmx + 1.0, bottom: pv.bottom - 6.0 }, 1.0, acc_a(0.95));
+                        c.fill(CR { left: pmx + 12.0, top: pmy - 8.0, right: pmx + 28.0, bottom: pmy + 8.0 }, 4.0, chip_bg);
+                    }
+                    bar_plan::Part::Music => {
+                        let mp = CR { left: pv.left + 12.0, top: pmy - 11.0, right: pv.right - 12.0, bottom: pmy + 11.0 };
+                        c.fill(mp, 6.0, pill_bg);
+                        c.fill(CR { left: mp.left + 4.0, top: mp.top + 3.0, right: mp.left + 20.0, bottom: mp.bottom - 3.0 }, 4.0, acc_a(0.85));
+                        c.text("Now Playing", &f_sm, CR { left: mp.left + 25.0, top: mp.top, right: mp.right - 34.0, bottom: mp.bottom }, ink(0.92));
+                        c.text("\u{E768}", &f_glyph_sm, CR { left: mp.right - 22.0, top: mp.top, right: mp.right - 6.0, bottom: mp.bottom }, acc_a(1.0));
+                    }
+                    bar_plan::Part::Event => {
+                        let ep = CR { left: pv.left + 14.0, top: pmy - 11.0, right: pv.right - 14.0, bottom: pmy + 11.0 };
+                        c.fill(ep, 6.0, pill_bg);
+                        c.fill(CR { left: ep.left + 6.0, top: ep.top + 5.0, right: ep.left + 9.0, bottom: ep.bottom - 5.0 }, 1.5, acc_a(1.0));
+                        c.text("14:00  Team Sync", &f_sm, CR { left: ep.left + 15.0, top: ep.top, right: ep.right - 6.0, bottom: ep.bottom }, ink(0.92));
+                    }
+                    bar_plan::Part::Timer => {
+                        let tp = CR { left: pmx - 46.0, top: pmy - 11.0, right: pmx + 46.0, bottom: pmy + 11.0 };
+                        c.fill(tp, 11.0, pill_bg);
+                        c.circle(tp.left + 13.0, pmy, 5.0, Color { r: 0.96, g: 0.62, b: 0.14, a: ease });
+                        c.text("24:59", &f_sm, CR { left: tp.left + 24.0, top: tp.top, right: tp.right - 8.0, bottom: tp.bottom }, ink(0.95));
+                    }
+                    bar_plan::Part::Speed => {
+                        let sp = CR { left: pv.left + 14.0, top: pmy - 11.0, right: pv.right - 14.0, bottom: pmy + 11.0 };
+                        c.fill(sp, 6.0, pill_bg);
+                        c.text("\u{2193} 42 MB/s   \u{2191} 12 MB/s", &f_sm, CR { left: sp.left + 8.0, top: sp.top, right: sp.right - 8.0, bottom: sp.bottom }, Color { r: 0.06, g: 0.72, b: 0.50, a: ease });
+                    }
+                    bar_plan::Part::Stat => {
+                        let sp = CR { left: pv.left + 14.0, top: pmy - 11.0, right: pv.right - 14.0, bottom: pmy + 11.0 };
+                        c.fill(sp, 6.0, pill_bg);
+                        c.text("CPU 34%  ·  RAM 62%", &f_sm, CR { left: sp.left + 8.0, top: sp.top, right: sp.right - 8.0, bottom: sp.bottom }, Color { r: 0.23, g: 0.51, b: 0.96, a: ease });
+                    }
+                    bar_plan::Part::Weather => {
+                        let wp = CR { left: pv.left + 14.0, top: pmy - 11.0, right: pv.right - 14.0, bottom: pmy + 11.0 };
+                        c.fill(wp, 6.0, pill_bg);
+                        c.circle(wp.left + 14.0, pmy, 6.0, Color { r: 0.98, g: 0.76, b: 0.18, a: ease });
+                        c.text("26\u{00B0}C  Partly Sunny", &f_sm, CR { left: wp.left + 26.0, top: wp.top, right: wp.right - 6.0, bottom: wp.bottom }, ink(0.94));
+                    }
+                    bar_plan::Part::Bin => {
+                        let bp = CR { left: pmx - 42.0, top: pmy - 11.0, right: pmx + 42.0, bottom: pmy + 11.0 };
+                        c.fill(bp, 6.0, pill_bg);
+                        c.text("\u{E74D}", &f_glyph_sm, CR { left: bp.left + 8.0, top: bp.top, right: bp.left + 26.0, bottom: bp.bottom }, acc_a(1.0));
+                        c.text("Bin (3)", &f_sm, CR { left: bp.left + 28.0, top: bp.top, right: bp.right - 6.0, bottom: bp.bottom }, ink(0.92));
+                    }
+                    bar_plan::Part::Desktop => {
+                        let dp = CR { left: pv.left + 14.0, top: pmy - 11.0, right: pv.right - 14.0, bottom: pmy + 11.0 };
+                        c.fill(dp, 6.0, pill_bg);
+                        c.fill(CR { left: dp.right - 10.0, top: dp.top + 3.0, right: dp.right - 4.0, bottom: dp.bottom - 3.0 }, 2.0, acc_a(0.95));
+                        c.text("Peek Desktop", &f_sm, CR { left: dp.left + 10.0, top: dp.top, right: dp.right - 16.0, bottom: dp.bottom }, ink(0.90));
+                    }
+                    _ => {
+                        let gp = CR { left: pmx - 16.0, top: pmy - 11.0, right: pmx + 16.0, bottom: pmy + 11.0 };
+                        c.fill(gp, 6.0, pill_bg);
+                        c.text("\u{E71D}", &f_glyph_sm, gp, acc_a(1.0));
+                    }
                 }
-            };
-            c.text(p_glyph, &f_glyph, ico_r, if active { acc_a(1.0) } else { ink(0.88) });
+            }
 
             let info = part.info();
             let title_str = if matches!(part, bar_plan::Part::Weather) {
@@ -623,15 +683,15 @@ fn studio_paint(
             let sub_txt = if part.spacer() {
                 "Flexible space between items"
             } else if matches!(part, bar_plan::Part::Weather) {
-                "Smart Stack: Weather, CPU, Net, Timer"
+                "Weather, CPU, Net, Timer stack"
             } else if active {
                 "Shown on taskbar"
             } else {
                 "Click or drag to taskbar"
             };
-            c.text(&crate::lang::tr(title_str), &f_btn, CR { left: ico_r.right + 9.0, top: cr.top + 8.0, right: cr.right - 64.0, bottom: cr.top + 28.0 }, ink(0.95));
-            c.text(&crate::lang::tr(sub_txt), &f_sm, CR { left: ico_r.right + 9.0, top: cr.top + 28.0, right: cr.right - 10.0, bottom: cr.bottom - 6.0 }, ink(0.62));
-            let badge = CR { left: cr.right - 56.0, top: cr.top + 9.0, right: cr.right - 8.0, bottom: cr.top + 27.0 };
+            c.text(&crate::lang::tr(title_str), &f_btn, CR { left: cr.left + 10.0, top: cr.top + 44.0, right: cr.right - 64.0, bottom: cr.top + 63.0 }, ink(0.95));
+            c.text(&crate::lang::tr(sub_txt), &f_sm, CR { left: cr.left + 10.0, top: cr.top + 62.0, right: cr.right - 64.0, bottom: cr.bottom - 4.0 }, ink(0.62));
+            let badge = CR { left: cr.right - 58.0, top: cr.top + 51.0, right: cr.right - 8.0, bottom: cr.top + 71.0 };
             c.fill(badge, 9.0, if active { acc_a(0.22) } else { chip_bg });
             let blbl = if active { "Added" } else { "+ Add" };
             c.text(&crate::lang::tr(blbl), &f_sm, CR { left: badge.left + 8.0, top: badge.top, right: badge.right, bottom: badge.bottom }, if active { acc_a(1.0) } else { ink(0.75) });
@@ -2225,6 +2285,7 @@ fn studio_click(h: HWND, hit: StudioHit) {
             super::notch::notch_enter_edit();
         }
         StudioHit::OpenStore => {
+            wg_set_edit_mode(false);
             let exe = crate::log::exe_dir().join("aetherstore.exe");
             let arg = if GAL_CAT.get() == SEC_BAR { "--tab=themes" } else { "--tab=widgets" };
             let _ = std::process::Command::new(exe).arg(arg).spawn();

@@ -263,20 +263,22 @@ pub fn write(key: &str, n: i32) -> bool {
             "cursorsize" => {
                 let px = n.clamp(32, 96) as u32;
                 let ok1 = crate::reg::set_dword(r"Control Panel\Cursors", "CursorBaseSize", px);
-                // Windows 11 Accessibility scale index (1 = 32px .. 5 = 96px)
+                // Windows 11 Accessibility pointer scale index (1 = 32px .. 5 = 96px)
                 let acc_idx = ((px.saturating_sub(32)) / 16 + 1).clamp(1, 15);
                 let _ = crate::reg::set_dword(r"Software\Microsoft\Accessibility", "CursorSize", acc_idx);
-                // SPI_SETCURSORS (0x0057) reloads system cursors immediately at the new CursorBaseSize!
+                // SPI_SETCURSORSIZE (0x2029) resizes the live Windows 10/11 mouse pointer immediately!
+                let ok_live = tell(0x2029, 0, px as usize as *mut c_void);
+                // SPI_SETCURSORS (0x0057) reloads cursor bitmaps at the new size as a safety complement.
                 let ok2 = tell(0x0057, 0, std::ptr::null_mut());
                 use windows::Win32::Foundation::{LPARAM, WPARAM};
                 use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE};
                 let w = crate::wide::to_wide_z(r"Control Panel\Cursors");
                 let mut res = 0usize;
                 let _ = unsafe {
-                    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(w.as_ptr() as isize), SMTO_ABORTIFHUNG, 200, Some(&mut res))
+                    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(w.as_ptr() as isize), SMTO_ABORTIFHUNG, 120, Some(&mut res))
                 };
                 announce();
-                ok1 && ok2
+                ok1 && (ok_live || ok2)
             }
             _ => false,
         },
