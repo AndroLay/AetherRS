@@ -22,13 +22,13 @@ pub fn studio_compute_layout(w: f32, h: f32) -> StudioLayout {
     use aether_core::canvas::Rect as CR;
     let margin = 12.0f32;
     let top_h = 50.0f32;
-    let dock_h = 92.0f32; // Quick Switch strip + bottom action dock beneath live desktop preview
+    let dock_h = 120.0f32; // Visual Quick Switch mini-thumbnails + floating action dock beneath live preview
     let side_w = if w >= 1440.0 {
-        304.0
+        306.0
     } else if w >= 1200.0 {
-        268.0
+        272.0
     } else {
-        (w * 0.23).clamp(210.0, 248.0)
+        (w * 0.235).clamp(216.0, 254.0)
     };
     let panel_top = top_h + 10.0;
     let panel_bot = (h - margin).max(panel_top + 120.0);
@@ -97,8 +97,18 @@ enum StudioHit {
     PropReset,
     PropRemove,
     BarStep(i32),
+    BarEdge(i32),
+    BarMode(i32),
+    BarAlign(i32),
+    BarHide(i32),
+    BarZoom(i32),
+    BarBatStyle(i32),
+    BarSizeVal(i32),
+    BarRoundVal(i32),
     BarReset,
+    StageAddSpacer,
     QuickPreset(i32),
+    QuickTheme(u32),
     ToggleSnapGrid,
     OpenGlobalTheme,
     OpenNotchEdit,
@@ -661,18 +671,29 @@ fn studio_paint(
     let mut ry = rp.top + 12.0;
 
     if bar_mode {
-        c.text(&crate::lang::tr("Taskbar Properties"), &f_title, CR { left: rx0, top: ry, right: rx1, bottom: ry + 22.0 }, ink(0.95));
-        ry += 24.0;
-        c.text(&crate::lang::tr("Live taskbar style, position & magnification"), &f_sm, CR { left: rx0, top: ry, right: rx1, bottom: ry + 16.0 }, ink(0.60));
-        ry += 24.0;
+        c.text(&crate::lang::tr("Panel Properties"), &f_title, CR { left: rx0, top: ry, right: rx1, bottom: ry + 22.0 }, ink(0.96));
+        ry += 26.0;
 
-        let rows = bar_rows();
+        let b = bar_setup();
+        let edge_name = match b.edge {
+            1 => "Top Taskbar",
+            2 => "Left Taskbar",
+            3 => "Right Taskbar",
+            _ => "Bottom Taskbar",
+        };
+        // Accent pill: Selected: Bottom Taskbar (matching contoh edit desktop.jpeg)
+        let sel_r = CR { left: rx0, top: ry, right: rx1, bottom: ry + 28.0 };
+        c.fill(sel_r, 9.0, acc_a(0.18));
+        c.stroke(sel_r, 9.0, acc_a(0.65), 1.0);
+        let sel_txt = format!("Selected: {}", crate::lang::tr(edge_name));
+        c.text(&sel_txt, &f_sm, CR { left: sel_r.left + 10.0, top: sel_r.top, right: sel_r.right - 8.0, bottom: sel_r.bottom }, acc_a(1.0));
+        ry += 36.0;
+
         let list_top = ry;
-        let list_bot = rp.bottom - 50.0;
-        let view_h = (list_bot - list_top).max(60.0);
-        let row_h = 38.0;
-        let total_h = rows.len() as f32 * (row_h + 6.0);
-        let max_sc = (total_h - view_h).max(0.0);
+        let list_bot = rp.bottom - 86.0;
+        let view_h = (list_bot - list_top).max(80.0);
+        let content_h = 468.0f32;
+        let max_sc = (content_h - view_h).max(0.0);
         let scroll = {
             let mut st = STUDIO.borrow_mut();
             st.right_max = max_sc;
@@ -681,44 +702,167 @@ fn studio_paint(
         };
 
         c.set_clip(Some(CR { left: rp.left + 4.0, top: list_top, right: rp.right - 4.0, bottom: list_bot }));
-        for (i, (name, value)) in rows.iter().enumerate() {
-            let y = list_top + i as f32 * (row_h + 6.0) - scroll;
-            if y + row_h < list_top - 4.0 || y > list_bot + 4.0 {
-                continue;
-            }
-            let rr = CR { left: rx0, top: y, right: rx1 - 4.0, bottom: y + row_h };
-            let off = value.is_empty();
-            c.fill(rr, 9.0, card_bg);
-            c.stroke(rr, 9.0, if i == 8 { acc_a(0.45) } else { border_c }, 1.0);
-            c.text(&crate::lang::tr(name), &f_body, CR { left: rr.left + 10.0, top: rr.top, right: rr.left + 108.0, bottom: rr.bottom }, ink(if off { 0.35 } else { 0.90 }));
+        let mut y = list_top - scroll;
+        let iw = rx1 - rx0 - 4.0;
 
-            let b_w = 24.0;
-            let b_l = CR { left: rr.right - 122.0, top: rr.top + 6.0, right: rr.right - 122.0 + b_w, bottom: rr.bottom - 6.0 };
-            let b_r = CR { left: rr.right - b_w - 6.0, top: rr.top + 6.0, right: rr.right - 6.0, bottom: rr.bottom - 6.0 };
-            let hit_l = StudioHit::BarStep(T_BAR_STEP + (i * 2) as i32);
-            let hit_r = StudioHit::BarStep(T_BAR_STEP + (i * 2 + 1) as i32);
-            c.fill(b_l, 6.0, if !off && is_hov(&hit_l) { chip_hov } else { chip_bg });
-            c.fill(b_r, 6.0, if !off && is_hov(&hit_r) { chip_hov } else { chip_bg });
-            c.text("\u{E76B}", &f_glyph_sm, CR { left: b_l.left + 6.0, top: b_l.top, right: b_l.right, bottom: b_l.bottom }, ink(if off { 0.30 } else { 0.88 }));
-            c.text("\u{E76C}", &f_glyph_sm, CR { left: b_r.left + 6.0, top: b_r.top, right: b_r.right, bottom: b_r.bottom }, ink(if off { 0.30 } else { 0.88 }));
-            let vtxt = if off { "\u{2013}".to_string() } else { crate::lang::tr(value).into_owned() };
-            let vw = c.text_w(&vtxt, &f_sm);
-            let mid_w = (b_r.left - b_l.right).max(20.0);
-            let vx = (b_l.right + (mid_w - vw).max(2.0) * 0.5).max(b_l.right + 2.0);
-            c.text(&vtxt, &f_sm, CR { left: vx, top: rr.top, right: b_r.left - 2.0, bottom: rr.bottom }, ink(if off { 0.35 } else { 0.95 }));
-            if !off {
-                hits.push((b_l, hit_l));
-                hits.push((b_r, hit_r));
+        // 1. Visual Position Icon Cards (Top | Bottom | Left | Right)
+        c.text(&crate::lang::tr("Position"), &f_sec, CR { left: rx0, top: y, right: rx1, bottom: y + 16.0 }, ink(0.68));
+        y += 19.0;
+        let pgap = 6.0;
+        let pw = (iw - 3.0 * pgap) / 4.0;
+        let ph = 52.0;
+        for (idx, (lbl, edge_val)) in [("Top", 1i32), ("Bottom", 0), ("Left", 2), ("Right", 3)].iter().enumerate() {
+            let pr = CR { left: rx0 + idx as f32 * (pw + pgap), top: y, right: rx0 + idx as f32 * (pw + pgap) + pw, bottom: y + ph };
+            let on = b.edge == *edge_val;
+            let hit = StudioHit::BarEdge(*edge_val);
+            c.fill(pr, 9.0, if on { acc_a(0.20) } else if is_hov(&hit) { chip_hov } else { card_bg });
+            c.stroke(pr, 9.0, if on { acc_a(0.95) } else { border_c }, if on { 1.6 } else { 1.0 });
+            // Mini screen icon with highlighted bar on the corresponding edge
+            let mx0 = (pr.left + pr.right) * 0.5 - 12.0;
+            let my0 = pr.top + 8.0;
+            let mr = CR { left: mx0, top: my0, right: mx0 + 24.0, bottom: my0 + 18.0 };
+            c.fill(mr, 3.0, chip_bg);
+            c.stroke(mr, 3.0, ink(0.35), 1.0);
+            let bar_c = if on { acc_a(1.0) } else { ink(0.70) };
+            match *edge_val {
+                1 => c.fill(CR { left: mr.left + 2.0, top: mr.top + 2.0, right: mr.right - 2.0, bottom: mr.top + 5.5 }, 1.5, bar_c),
+                2 => c.fill(CR { left: mr.left + 2.0, top: mr.top + 2.0, right: mr.left + 5.5, bottom: mr.bottom - 2.0 }, 1.5, bar_c),
+                3 => c.fill(CR { left: mr.right - 5.5, top: mr.top + 2.0, right: mr.right - 2.0, bottom: mr.bottom - 2.0 }, 1.5, bar_c),
+                _ => c.fill(CR { left: mr.left + 2.0, top: mr.bottom - 5.5, right: mr.right - 2.0, bottom: mr.bottom - 2.0 }, 1.5, bar_c),
+            }
+            let txt = crate::lang::tr(lbl);
+            let tw = c.text_w(&txt, &f_sm);
+            c.text(&txt, &f_sm, CR { left: pr.left + (pw - tw).max(2.0) * 0.5, top: pr.top + 29.0, right: pr.right - 2.0, bottom: pr.bottom - 3.0 }, if on { acc_a(1.0) } else { ink(0.86) });
+            if pr.bottom > list_top && pr.top < list_bot {
+                hits.push((pr, hit));
+            }
+        }
+        y += ph + 12.0;
+
+        // Helper for clean segmented pill row inside Panel Properties
+        let draw_seg = |y: &mut f32, hits: &mut Vec<(CR, StudioHit)>, title: &str, items: &[(&str, bool, StudioHit)]| {
+            c.text(&crate::lang::tr(title), &f_sec, CR { left: rx0, top: *y, right: rx1, bottom: *y + 16.0 }, ink(0.68));
+            *y += 19.0;
+            let track = CR { left: rx0, top: *y, right: rx0 + iw, bottom: *y + 30.0 };
+            c.fill(track, 9.0, chip_bg);
+            c.stroke(track, 9.0, border_c, 1.0);
+            let bw = (iw - 6.0) / items.len().max(1) as f32;
+            for (i, (lbl, on, hit)) in items.iter().enumerate() {
+                let r = CR { left: rx0 + 3.0 + i as f32 * bw, top: *y + 3.0, right: rx0 + 3.0 + (i + 1) as f32 * bw, bottom: *y + 27.0 };
+                let hot = is_hov(hit);
+                if *on || hot {
+                    c.fill(r, 7.0, if *on { acc_a(0.95) } else { chip_hov });
+                }
+                let txt = crate::lang::tr(lbl);
+                let tw = c.text_w(&txt, &f_sm);
+                c.text(&txt, &f_sm, CR { left: r.left + (bw - tw).max(2.0) * 0.5, top: r.top, right: r.right - 2.0, bottom: r.bottom }, if *on { Color { a: ease, ..on_acc } } else { ink(0.86) });
+                if r.bottom > list_top && r.top < list_bot {
+                    hits.push((r, hit.clone()));
+                }
+            }
+            *y += 40.0;
+        };
+
+        // 2. Style (Floating | Dock | Full | Split)
+        draw_seg(&mut y, &mut hits, "Panel style", &[
+            ("Pills", b.mode == 0, StudioHit::BarMode(0)),
+            ("Dock", b.mode == 1, StudioHit::BarMode(1)),
+            ("Full", b.mode == 2, StudioHit::BarMode(2)),
+            ("Split", b.mode == 3, StudioHit::BarMode(3)),
+        ]);
+
+        // 3. Alignment (Left | Center | Right)
+        draw_seg(&mut y, &mut hits, "Alignment", &[
+            ("Left", b.align == 1, StudioHit::BarAlign(1)),
+            ("Center", b.align == 0, StudioHit::BarAlign(0)),
+            ("Right", b.align == 2, StudioHit::BarAlign(2)),
+        ]);
+
+        // 4. Visibility (Always | Auto-hide | Dodge)
+        draw_seg(&mut y, &mut hits, "Visibility", &[
+            ("Always", b.hide == 0, StudioHit::BarHide(0)),
+            ("Auto-hide", b.hide == 1, StudioHit::BarHide(1)),
+            ("Dodge", b.hide == 2, StudioHit::BarHide(2)),
+        ]);
+
+        // 5. Dock Magnification (Off | Subtle | macOS)
+        draw_seg(&mut y, &mut hits, "Dock magnification", &[
+            ("Off", b.zoom == 0, StudioHit::BarZoom(0)),
+            ("Subtle", b.zoom == 1, StudioHit::BarZoom(1)),
+            ("macOS", b.zoom == 2, StudioHit::BarZoom(2)),
+        ]);
+
+        // 6. Taskbar Battery Icon Style (Classic+% | Inside | Icon)
+        let cur_bat_s = super::state::BAT_STYLE.get();
+        draw_seg(&mut y, &mut hits, "Battery icon style", &[
+            ("Classic+%", cur_bat_s == 0, StudioHit::BarBatStyle(0)),
+            ("Inside", cur_bat_s == 1, StudioHit::BarBatStyle(1)),
+            ("Icon", cur_bat_s == 2, StudioHit::BarBatStyle(2)),
+        ]);
+
+        // 7. Interactive Slider: Panel Height / Size (80%..130%)
+        {
+            c.text(&crate::lang::tr("Panel size"), &f_sec, CR { left: rx0, top: y, right: rx1 - 52.0, bottom: y + 16.0 }, ink(0.68));
+            let val_s = format!("{}%", b.size);
+            c.text(&val_s, &f_sec, CR { left: rx1 - 46.0, top: y, right: rx1 - 4.0, bottom: y + 16.0 }, acc_a(1.0));
+            y += 20.0;
+            let tr_y = y + 9.0;
+            let frac = ((b.size - 80) as f32 / 50.0).clamp(0.0, 1.0);
+            c.fill(CR { left: rx0, top: tr_y - 2.5, right: rx0 + iw, bottom: tr_y + 2.5 }, 2.5, chip_bg);
+            c.fill(CR { left: rx0, top: tr_y - 2.5, right: rx0 + (iw * frac).max(6.0), bottom: tr_y + 2.5 }, 2.5, acc_a(0.95));
+            let kx = rx0 + iw * frac;
+            c.circle(kx, tr_y, 7.0, acc_a(1.0));
+            c.circle(kx, tr_y, 3.5, Color { r: 1.0, g: 1.0, b: 1.0, a: ease });
+            // 6 clickable stop zones along track for instant smooth value selection
+            for step_i in 0..=5 {
+                let sw = iw / 6.0;
+                let sr = CR { left: rx0 + step_i as f32 * sw, top: y - 2.0, right: rx0 + (step_i + 1) as f32 * sw, bottom: y + 20.0 };
+                if sr.bottom > list_top && sr.top < list_bot {
+                    hits.push((sr, StudioHit::BarSizeVal(80 + step_i * 10)));
+                }
+            }
+            y += 30.0;
+        }
+
+        // 8. Interactive Slider: Corner Radius (0%..100%)
+        {
+            c.text(&crate::lang::tr("Corner radius"), &f_sec, CR { left: rx0, top: y, right: rx1 - 52.0, bottom: y + 16.0 }, ink(0.68));
+            let val_s = format!("{}%", b.round);
+            c.text(&val_s, &f_sec, CR { left: rx1 - 46.0, top: y, right: rx1 - 4.0, bottom: y + 16.0 }, acc_a(1.0));
+            y += 20.0;
+            let tr_y = y + 9.0;
+            let frac = (b.round as f32 / 100.0).clamp(0.0, 1.0);
+            c.fill(CR { left: rx0, top: tr_y - 2.5, right: rx0 + iw, bottom: tr_y + 2.5 }, 2.5, chip_bg);
+            c.fill(CR { left: rx0, top: tr_y - 2.5, right: rx0 + (iw * frac).max(6.0), bottom: tr_y + 2.5 }, 2.5, acc_a(0.95));
+            let kx = rx0 + iw * frac;
+            c.circle(kx, tr_y, 7.0, acc_a(1.0));
+            c.circle(kx, tr_y, 3.5, Color { r: 1.0, g: 1.0, b: 1.0, a: ease });
+            for step_i in 0..=5 {
+                let sw = iw / 6.0;
+                let sr = CR { left: rx0 + step_i as f32 * sw, top: y - 2.0, right: rx0 + (step_i + 1) as f32 * sw, bottom: y + 20.0 };
+                if sr.bottom > list_top && sr.top < list_bot {
+                    hits.push((sr, StudioHit::BarRoundVal(step_i * 20)));
+                }
             }
         }
         c.set_clip(None);
 
-        // Bottom Reset Taskbar button
+        // Bottom 2 stacked action buttons (matching contoh edit desktop.jpeg)
+        let add_r = CR { left: rx0, top: rp.bottom - 78.0, right: rx1, bottom: rp.bottom - 48.0 };
+        c.fill(add_r, 9.0, if is_hov(&StudioHit::ModeWidgets) { chip_hov } else { acc_a(0.18) });
+        c.stroke(add_r, 9.0, acc_a(0.65), 1.0);
+        let atxt = crate::lang::tr("+ Add Widgets to Desktop");
+        let atw = c.text_w(&atxt, &f_sm);
+        c.text(&atxt, &f_sm, CR { left: add_r.left + ((add_r.right - add_r.left) - atw).max(6.0) * 0.5, top: add_r.top, right: add_r.right - 6.0, bottom: add_r.bottom }, acc_a(1.0));
+        hits.push((add_r, StudioHit::ModeWidgets));
+
         let rst_r = CR { left: rx0, top: rp.bottom - 42.0, right: rx1, bottom: rp.bottom - 12.0 };
-        c.fill(rst_r, 9.0, if is_hov(&StudioHit::BarReset) { chip_hov } else { chip_bg });
-        let rtxt = crate::lang::tr("Reset taskbar to default");
-        let rtw = c.text_w(&rtxt, &f_btn);
-        c.text(&rtxt, &f_btn, CR { left: rst_r.left + ((rst_r.right - rst_r.left) - rtw).max(8.0) * 0.5, top: rst_r.top, right: rst_r.right - 6.0, bottom: rst_r.bottom }, ink(0.90));
+        let red_c = Color { r: 0.90, g: 0.30, b: 0.32, a: ease };
+        c.fill(rst_r, 9.0, if is_hov(&StudioHit::BarReset) { Color { r: 0.85, g: 0.24, b: 0.28, a: 0.26 * ease } } else { Color { r: 0.85, g: 0.24, b: 0.28, a: 0.12 * ease } });
+        c.stroke(rst_r, 9.0, red_c, 1.0);
+        let rtxt = crate::lang::tr("Reset Panel to Default");
+        let rtw = c.text_w(&rtxt, &f_sm);
+        c.text(&rtxt, &f_sm, CR { left: rst_r.left + ((rst_r.right - rst_r.left) - rtw).max(6.0) * 0.5, top: rst_r.top, right: rst_r.right - 6.0, bottom: rst_r.bottom }, red_c);
         hits.push((rst_r, StudioHit::BarReset));
     } else {
         // Widgets Properties Inspector
@@ -1040,39 +1184,131 @@ fn studio_paint(
         c.line(sx + sw - brk, sy + sh + 2.0, sx + sw + 2.0, sy + sh + 2.0, brk_c, 2.2);
         c.line(sx + sw + 2.0, sy + sh - brk, sx + sw + 2.0, sy + sh + 2.0, brk_c, 2.2);
 
+        // Centered LIVE DESKTOP PREVIEW (DISPLAY 1) header pill inside top edge of frame
+        let pv_lbl = "LIVE DESKTOP PREVIEW (DISPLAY 1)";
+        let pvl_w = c.text_w(pv_lbl, &f_sm) + 22.0;
+        let pvl_r = CR { left: sx + (sw - pvl_w) * 0.5, top: sy - 10.0, right: sx + (sw + pvl_w) * 0.5, bottom: sy + 10.0 };
+        c.fill(pvl_r, 10.0, panel_bg);
+        c.stroke(pvl_r, 10.0, brk_c, 1.0);
+        c.text(pv_lbl, &f_sm, CR { left: pvl_r.left + 11.0, top: pvl_r.top, right: pvl_r.right - 8.0, bottom: pvl_r.bottom }, brk_c);
+
+        // Floating mid-bottom interaction pill toolbar inside Live Preview: Drag to move | + Spacer | Delete
+        let tb_w = 276.0f32.min(sw - 20.0);
+        let tb_r = CR { left: sx + (sw - tb_w) * 0.5, top: sy + sh - 34.0, right: sx + (sw + tb_w) * 0.5, bottom: sy + sh - 6.0 };
+        c.fill(tb_r, 14.0, panel_bg);
+        c.stroke(tb_r, 14.0, border_c, 1.0);
+        let t_mid1 = tb_r.left + tb_w * 0.42;
+        let t_mid2 = tb_r.left + tb_w * 0.72;
+        c.text("\u{2725} Drag to move", &f_sm, CR { left: tb_r.left + 10.0, top: tb_r.top, right: t_mid1, bottom: tb_r.bottom }, ink(0.82));
+        c.line(t_mid1, tb_r.top + 6.0, t_mid1, tb_r.bottom - 6.0, border_c, 1.0);
+        let sp_r = CR { left: t_mid1 + 3.0, top: tb_r.top + 3.0, right: t_mid2 - 3.0, bottom: tb_r.bottom - 3.0 };
+        if is_hov(&StudioHit::StageAddSpacer) {
+            c.fill(sp_r, 9.0, chip_hov);
+        }
+        c.text("+ Spacer", &f_sm, CR { left: sp_r.left + 8.0, top: sp_r.top, right: sp_r.right, bottom: sp_r.bottom }, ink(0.92));
+        hits.push((sp_r, StudioHit::StageAddSpacer));
+        c.line(t_mid2, tb_r.top + 6.0, t_mid2, tb_r.bottom - 6.0, border_c, 1.0);
+        let del_r = CR { left: t_mid2 + 3.0, top: tb_r.top + 3.0, right: tb_r.right - 3.0, bottom: tb_r.bottom - 3.0 };
+        if is_hov(&StudioHit::PropRemove) {
+            c.fill(del_r, 9.0, Color { r: 0.85, g: 0.24, b: 0.28, a: 0.30 * ease });
+        }
+        c.text("Delete", &f_sm, CR { left: del_r.left + 12.0, top: del_r.top, right: del_r.right, bottom: del_r.bottom }, Color { r: 0.96, g: 0.42, b: 0.44, a: ease });
+        hits.push((del_r, StudioHit::PropRemove));
+
         // Live drag-and-drop visual insertion feedback when dragging a widget or taskbar item
         if SH_DRAG.get() >= 0 || BAR_DRAG.borrow().is_some() {
             c.stroke(CR { left: sx + 4.0, top: sy + 4.0, right: sx + sw - 4.0, bottom: sy + sh - 4.0 }, 8.0, acc_a(0.85), 2.0);
         }
 
-        // Row A of Footer: Quick Switch & Layout Presets strip
+        // Row A of Footer: Quick Switch & Presets visual mini-thumbnails + theme accents (contoh edit desktop.jpeg)
         let qy0 = lay.footer.top;
-        let qy1 = qy0 + 38.0;
+        let qy1 = qy0 + 66.0;
         let strip_r = CR { left: lay.footer.left, top: qy0, right: lay.footer.right, bottom: qy1 };
-        c.fill(strip_r, 12.0, panel_bg);
-        c.stroke(strip_r, 12.0, border_c, 1.0);
+        c.fill(strip_r, 13.0, panel_bg);
+        c.stroke(strip_r, 13.0, border_c, 1.0);
         let mut qx = strip_r.left + 10.0;
-        c.text(&crate::lang::tr("Quick Switch"), &f_sec, CR { left: qx, top: qy0, right: qx + 86.0, bottom: qy1 }, ink(0.65));
-        qx += 88.0;
+        c.text(&crate::lang::tr("Quick Switch"), &f_sec, CR { left: qx, top: qy0 + 6.0, right: qx + 90.0, bottom: qy0 + 22.0 }, ink(0.68));
+        c.text(&crate::lang::tr("Layouts & Themes"), &f_sm, CR { left: qx, top: qy0 + 22.0, right: qx + 96.0, bottom: qy0 + 38.0 }, ink(0.45));
+        qx += 98.0;
+
         let snap_on = BOARD.borrow().config.snap_to_grid;
-        for (lbl, hit, active) in [
-            ("Minimal", StudioHit::QuickPreset(CMD_DESK_PRESET_MIN), false),
-            ("Productivity", StudioHit::QuickPreset(CMD_DESK_PRESET_PROD), false),
-            ("Power", StudioHit::QuickPreset(CMD_DESK_PRESET_POWER), false),
-            ("Auto-Arrange", StudioHit::QuickPreset(CMD_DESK_AUTOARRANGE), false),
-            ("Notch Studio", StudioHit::OpenNotchEdit, false),
-        ] {
-            let txt = crate::lang::tr(lbl);
-            let pw = c.text_w(&txt, &f_sm) + 20.0;
-            if qx + pw > strip_r.right - 8.0 {
+        let presets: [(&str, StudioHit, u8); 4] = [
+            ("Minimal Dock", StudioHit::QuickPreset(CMD_DESK_PRESET_MIN), 0),
+            ("Classic Bar", StudioHit::QuickPreset(CMD_DESK_PRESET_PROD), 1),
+            ("Power Grid", StudioHit::QuickPreset(CMD_DESK_PRESET_POWER), 2),
+            ("Notch Studio", StudioHit::OpenNotchEdit, 3),
+        ];
+        let thumb_w = 88.0f32;
+        for (lbl, hit, kind) in presets {
+            if qx + thumb_w > strip_r.right - 110.0 {
                 break;
             }
-            let pr = CR { left: qx, top: qy0 + 6.0, right: qx + pw, bottom: qy1 - 6.0 };
+            let pr = CR { left: qx, top: qy0 + 6.0, right: qx + thumb_w, bottom: qy1 - 6.0 };
             let hot = is_hov(&hit);
-            c.fill(pr, 8.0, if active { acc_a(0.95) } else if hot { chip_hov } else { chip_bg });
-            c.text(&txt, &f_sm, CR { left: pr.left + 10.0, top: pr.top, right: pr.right - 6.0, bottom: pr.bottom }, if active { Color { a: ease, ..on_acc } } else { ink(0.90) });
+            c.fill(pr, 9.0, if hot { chip_hov } else { card_bg });
+            c.stroke(pr, 9.0, if hot { acc_a(0.90) } else { border_c }, 1.0);
+            // Mini visual desktop diagram inside thumbnail
+            let mr = CR { left: pr.left + 8.0, top: pr.top + 6.0, right: pr.right - 8.0, bottom: pr.top + 33.0 };
+            c.fill(mr, 4.0, chip_bg);
+            c.stroke(mr, 4.0, ink(0.14), 1.0);
+            match kind {
+                0 => {
+                    // Floating dock pill at bottom center + 1 clock widget
+                    c.fill(CR { left: mr.left + 20.0, top: mr.bottom - 5.0, right: mr.right - 20.0, bottom: mr.bottom - 2.0 }, 1.5, acc_a(0.95));
+                    c.fill(CR { left: mr.right - 20.0, top: mr.top + 4.0, right: mr.right - 4.0, bottom: mr.top + 14.0 }, 2.0, ink(0.35));
+                }
+                1 => {
+                    // Full bottom bar + 2 side widgets
+                    c.fill(CR { left: mr.left + 2.0, top: mr.bottom - 5.0, right: mr.right - 2.0, bottom: mr.bottom - 1.5 }, 1.0, acc_a(0.90));
+                    c.fill(CR { left: mr.left + 4.0, top: mr.top + 4.0, right: mr.left + 22.0, bottom: mr.top + 16.0 }, 2.0, ink(0.35));
+                    c.fill(CR { left: mr.right - 22.0, top: mr.top + 4.0, right: mr.right - 4.0, bottom: mr.top + 18.0 }, 2.0, ink(0.35));
+                }
+                2 => {
+                    // Dual panel (top + bottom) + rich widget grid
+                    c.fill(CR { left: mr.left + 4.0, top: mr.top + 2.0, right: mr.right - 4.0, bottom: mr.top + 5.0 }, 1.5, acc_a(0.75));
+                    c.fill(CR { left: mr.left + 12.0, top: mr.bottom - 5.0, right: mr.right - 12.0, bottom: mr.bottom - 2.0 }, 1.5, acc_a(0.95));
+                    c.fill(CR { left: mr.left + 5.0, top: mr.top + 8.0, right: mr.left + 24.0, bottom: mr.top + 18.0 }, 2.0, ink(0.35));
+                    c.fill(CR { left: mr.right - 24.0, top: mr.top + 8.0, right: mr.right - 5.0, bottom: mr.top + 18.0 }, 2.0, ink(0.35));
+                }
+                _ => {
+                    // Top Notch island pill highlight
+                    c.fill(CR { left: (mr.left + mr.right) * 0.5 - 16.0, top: mr.top + 2.0, right: (mr.left + mr.right) * 0.5 + 16.0, bottom: mr.top + 9.0 }, 3.5, acc_a(0.95));
+                }
+            }
+            let txt = crate::lang::tr(lbl);
+            let tw = c.text_w(&txt, &f_sm);
+            c.text(&txt, &f_sm, CR { left: pr.left + (thumb_w - tw).max(2.0) * 0.5, top: pr.top + 36.0, right: pr.right - 2.0, bottom: pr.bottom - 2.0 }, ink(0.88));
             hits.push((pr, hit));
-            qx += pw + 6.0;
+            qx += thumb_w + 6.0;
+        }
+
+        // Right side of Quick Switch: Theme accent mini-swatches
+        let div_x = (strip_r.right - 102.0).max(qx + 4.0);
+        if div_x + 92.0 <= strip_r.right {
+            c.line(div_x, qy0 + 10.0, div_x, qy1 - 10.0, border_c, 1.0);
+            let sw_cols: [u32; 4] = [0x3B82F6, 0x8B5CF6, 0x10B981, 0xF59E0B];
+            for (si, rgb) in sw_cols.iter().enumerate() {
+                let row = si / 2;
+                let col = si % 2;
+                let sr = CR {
+                    left: div_x + 10.0 + col as f32 * 42.0,
+                    top: qy0 + 10.0 + row as f32 * 24.0,
+                    right: div_x + 46.0 + col as f32 * 42.0,
+                    bottom: qy0 + 30.0 + row as f32 * 24.0,
+                };
+                let sc = Color {
+                    r: ((*rgb >> 16) & 0xFF) as f32 / 255.0,
+                    g: ((*rgb >> 8) & 0xFF) as f32 / 255.0,
+                    b: (*rgb & 0xFF) as f32 / 255.0,
+                    a: 0.90 * ease,
+                };
+                let hit = StudioHit::QuickTheme(*rgb);
+                c.fill(sr, 6.0, sc);
+                if is_hov(&hit) {
+                    c.stroke(sr, 6.0, ink(0.95), 1.5);
+                }
+                hits.push((sr, hit));
+            }
         }
 
         // Row B of Footer: Floating Bottom Action Dock (Mode Switch | Snap Grid | Global Theme | Undo | Redo | Done)
@@ -1422,10 +1658,104 @@ fn studio_click(h: HWND, hit: StudioHit) {
             stage_changed();
             studio_repaint();
         }
+        StudioHit::BarEdge(edge) => {
+            let mut b = bar_setup();
+            if b.edge != edge {
+                wg_remember();
+                b.edge = edge.clamp(0, 3);
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarMode(mode) => {
+            let mut b = bar_setup();
+            if b.mode != mode {
+                wg_remember();
+                b.mode = mode.clamp(0, 3);
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarAlign(align) => {
+            let mut b = bar_setup();
+            if b.align != align {
+                wg_remember();
+                b.align = align.clamp(0, 2);
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarHide(hide) => {
+            let mut b = bar_setup();
+            if b.hide != hide {
+                wg_remember();
+                b.hide = hide.clamp(0, 2);
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarZoom(zoom) => {
+            let mut b = bar_setup();
+            if b.zoom != zoom {
+                wg_remember();
+                b.zoom = zoom.clamp(0, 2);
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarBatStyle(bs) => {
+            let v = bs.clamp(0, 2);
+            super::state::BAT_STYLE.set(v);
+            let _ = ini_write("shell", "batstyle", &v.to_string());
+            relayout();
+            invalidate_pills(true, false);
+            stage_changed();
+            studio_repaint();
+        }
+        StudioHit::BarSizeVal(sz) => {
+            let mut b = bar_setup();
+            let v = sz.clamp(bar_plan::SIZES.0, bar_plan::SIZES.1);
+            if b.size != v {
+                wg_remember();
+                b.size = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarRoundVal(rd) => {
+            let mut b = bar_setup();
+            let v = rd.clamp(0, 100);
+            if b.round != v {
+                wg_remember();
+                b.round = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
         StudioHit::BarReset => {
             bar_reset();
             stage_changed();
             studio_repaint();
+        }
+        StudioHit::StageAddSpacer => {
+            if let Some(&p) = bar_cards().iter().find(|p| p.spacer()) {
+                bar_card_click(p);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::QuickTheme(rgb) => {
+            studio_mutate_selected(|_, pl| {
+                pl.style.accent_rgb = Some(rgb);
+                true
+            });
         }
         StudioHit::QuickPreset(cmd) => {
             wg_remember();
