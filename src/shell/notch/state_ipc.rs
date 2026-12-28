@@ -1168,7 +1168,9 @@ fn nt_notif_list(l: f32, t: f32, r: f32, b: f32, allow_expand: bool) -> bool {
     if has_sb {
         let sb_l = r - sf(4.5);
         let sb_r = r - sf(1.5);
-        let thumb_h = ((vp_h / total_h) * vp_h).clamp(sf(20.0), vp_h - sf(6.0));
+        let max_th = (vp_h - sf(6.0)).max(sf(12.0));
+        let min_th = sf(20.0).min(max_th);
+        let thumb_h = ((vp_h / total_h) * vp_h).clamp(min_th, max_th);
         let frac = (scroll / max_scroll).clamp(0.0, 1.0);
         let thumb_t = t + frac * (vp_h - thumb_h);
         fill_rr(sb_l, t, sb_r, b, sf(1.5), p.line, 0.45);

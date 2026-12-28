@@ -241,10 +241,50 @@ fn fm_body_rect(w: &FmWin) -> RECT {
 /// frame. Called after each resize or splitter drag (with no FmWin borrow held) so the strip a resize uncovers
 /// never shows as unpainted white or black.
 pub(crate) fn fm_flush_paint(frame: HWND) {
-    use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW};
-    // SAFETY: frame is our top-level window; repaint only the frame chrome synchronously without
+    use windows::Win32::Graphics::Gdi::{RedrawWindow, UpdateWindow, RDW_INVALIDATE, RDW_NOCHILDREN, RDW_UPDATENOW};
+    // SAFETY: frame is our top-level window; repaint the frame chrome synchronously without
     // forcing child ExplorerBrowser (DirectUIHWND) to flash black on every resize/drag pixel.
-    let _ = unsafe { RedrawWindow(Some(frame), None, None, RDW_INVALIDATE | RDW_UPDATENOW | windows::Win32::Graphics::Gdi::RDW_NOCHILDREN) };
+    let _ = unsafe { RedrawWindow(Some(frame), None, None, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN) };
+    let (sb, det) = fm_with_win(frame, |w| (w.sidebar, w.details_pane)).unwrap_or_default();
+    if !sb.0.is_null() {
+        let _ = unsafe { InvalidateRect(Some(sb), None, false) };
+        let _ = unsafe { UpdateWindow(sb) };
+    }
+    if !det.0.is_null() {
+        let _ = unsafe { InvalidateRect(Some(det), None, false) };
+        let _ = unsafe { UpdateWindow(det) };
+    }
+}
+
+/// Cleanly repaint the active `IShellView` (`DirectUIHWND`) once a window resize or splitter drag finishes,
+/// clearing any stale/ghosted item pixels without triggering mid-drag black flashes.
+pub(crate) fn fm_refresh_active_view(frame: HWND) {
+    use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW};
+    let views: Vec<HWND> = fm_with_win(frame, |w| {
+        let mut out = Vec::new();
+        if let Some((lp, rp)) = crate::files::split::visible_pair(w) {
+            for idx in [lp, rp] {
+                if let Some(sv) = w.tab.get(idx).and_then(fm_current_view) {
+                    if let Ok(vh) = unsafe { sv.GetWindow() } {
+                        if !vh.0.is_null() {
+                            out.push(vh);
+                        }
+                    }
+                }
+            }
+        } else if let Some(sv) = fm_active(w).and_then(|t| fm_current_view(t)) {
+            if let Ok(vh) = unsafe { sv.GetWindow() } {
+                if !vh.0.is_null() {
+                    out.push(vh);
+                }
+            }
+        }
+        out
+    })
+    .unwrap_or_default();
+    for vh in views {
+        let _ = unsafe { RedrawWindow(Some(vh), None, None, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW) };
+    }
 }
 
 pub(crate) fn fm_layout(w: &mut FmWin) {
@@ -280,7 +320,8 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
                     sb_w,
                     body_h,
                     windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
-                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
+                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOCOPYBITS,
                 );
                 let _ = ShowWindow(w.sidebar, windows::Win32::UI::WindowsAndMessaging::SW_SHOW);
             } else {
@@ -310,7 +351,8 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
                     det_w,
                     body_h,
                     windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
-                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE
+                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOCOPYBITS,
                 );
                 let _ = ShowWindow(w.details_pane, windows::Win32::UI::WindowsAndMessaging::SW_SHOW);
             } else {

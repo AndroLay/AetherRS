@@ -1127,8 +1127,8 @@ pub fn refit_restored_frame(f: RECT, old: RECT, new: RECT, mon: RECT, force_clam
         }
         let w = (nf.right - nf.left).min(new.right - new.left);
         let h = (nf.bottom - nf.top).min(new.bottom - new.top);
-        let left = nf.left.clamp(new.left, new.right - w);
-        let top = nf.top.clamp(new.top, new.bottom - h);
+        let left = nf.left.clamp(new.left, (new.right - w).max(new.left));
+        let top = nf.top.clamp(new.top, (new.bottom - h).max(new.top));
         nf = RECT { left, top, right: left + w, bottom: top + h };
         return (nf != f).then_some(nf);
     }

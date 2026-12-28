@@ -1048,6 +1048,7 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) {
                     w.press.index = slot;
                     w.dragging = true;
                     let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
+                    let _ = unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(w.h) };
                 }
             }
         }

@@ -1745,9 +1745,21 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     let _ = ReleaseCapture();
                 }
                 crate::files::app::fm_with_win(frame, |w| save_sidebar_width(w.sidebar_w));
+                crate::files::app::fm_refresh_active_view(frame);
                 let _ = InvalidateRect(Some(h), None, false);
                 return LRESULT(0);
             }
+        }
+        0x0215 /* WM_CAPTURECHANGED */ => {
+            if let Ok(mut map) = STATES.try_borrow_mut() {
+                if let Some(st) = map.get_mut(&(h.0 as isize)) {
+                    if st.drag_split {
+                        st.drag_split = false;
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                }
+            }
+            return LRESULT(0);
         }
         WM_LBUTTONDBLCLK => {
             let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;

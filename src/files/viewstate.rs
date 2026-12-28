@@ -190,6 +190,11 @@ pub(crate) fn save(t: &FmTab) {
 /// Details columns fill the view width like Dolphin: the remaining space is added to the Name column.
 /// If the user resizes Name, that width becomes the new base; when the window shrinks, the extra is reduced again.
 pub(crate) fn fill_columns(t: &mut FmTab) {
+    // Never fight an active mouse drag (column header resize or panel splitter drag).
+    let lbtn_down = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x01) } < 0;
+    if lbtn_down {
+        return;
+    }
     let Some(sv) = crate::files::app::fm_current_view(t) else { return };
     let Ok(fv) = sv.cast::<IFolderView2>() else { return };
     let mut vm = FOLDERVIEWMODE(0);
@@ -232,7 +237,7 @@ pub(crate) fn fill_columns(t: &mut FmTab) {
     let want = base + extra;
     t.fill_extra = extra;
     t.fill_w = want;
-    if want != name {
+    if (want - name).abs() > 2 {
         let mut ci = CM_COLUMNINFO {
             cbSize: size_of::<CM_COLUMNINFO>() as u32,
             dwMask: CM_MASK_WIDTH.0 as u32,
@@ -248,7 +253,7 @@ pub(crate) fn fill_columns(t: &mut FmTab) {
 pub(crate) fn fill_soon(h: HWND) {
     // SAFETY: timer on the frame window owned by this thread.
     unsafe {
-        let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(h), FM_TIMER_FILL, 120, None);
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(Some(h), FM_TIMER_FILL, 180, None);
     }
 }
 

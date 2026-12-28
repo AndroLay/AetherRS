@@ -262,7 +262,8 @@ pub fn cal_draw(w: f32, h: f32) {
     let cal_block_h = sf(444.0);
     let notif_top = sf(40.0);
     let max_notif_bot = if expanded_id != 0 { sf(288.0) } else { sf(228.0) };
-    let notif_bot = (h - cal_block_h - sf(14.0)).clamp(sf(120.0), max_notif_bot);
+    let min_notif_bot = sf(120.0).min(max_notif_bot);
+    let notif_bot = (h - cal_block_h - sf(14.0)).clamp(min_notif_bot, max_notif_bot);
     let dy = notif_bot - sf(94.0);
 
     // Notifications header + scrollable interactive Notification Center feed (synced with Notch + NectarLink)
@@ -469,7 +470,9 @@ pub fn cal_draw(w: f32, h: f32) {
         if has_sb {
             let sb_l = vp_r - sf(4.5);
             let sb_r = vp_r - sf(1.5);
-            let thumb_h = ((vp_h / total_h) * vp_h).clamp(sf(22.0), vp_h - sf(8.0));
+            let max_th = (vp_h - sf(8.0)).max(sf(12.0));
+            let min_th = sf(22.0).min(max_th);
+            let thumb_h = ((vp_h / total_h) * vp_h).clamp(min_th, max_th);
             let frac = (scroll / max_scroll).clamp(0.0, 1.0);
             let thumb_t = vp_t + frac * (vp_h - thumb_h);
             fill_rr(sb_l, vp_t, sb_r, vp_b, sf(1.5), c_line, 0.45);

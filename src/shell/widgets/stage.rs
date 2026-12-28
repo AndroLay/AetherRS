@@ -561,7 +561,9 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             if SH_DRAG.get() >= 0 {
                 shelf_drag_end(false);
             }
-            STUDIO.borrow_mut().down_card = None;
+            if let Ok(mut st) = STUDIO.try_borrow_mut() {
+                st.down_card = None;
+            }
             let (on, held, _) = state();
             if held {
                 put(on, false);
@@ -600,9 +602,11 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_DISPLAYCHANGE => wg_set_edit_mode(false),
         WM_NCDESTROY => {
             aether_core::anim::beat_end(h, 1);
-            let gone = STAGE.borrow().as_ref().is_some_and(|s| s.h == h);
+            let gone = STAGE.try_borrow().ok().and_then(|g| g.as_ref().map(|s| s.h == h)).unwrap_or(false);
             if gone {
-                *STAGE.borrow_mut() = None;
+                if let Ok(mut g) = STAGE.try_borrow_mut() {
+                    *g = None;
+                }
             }
             ST_PENDING.set(false);
         }

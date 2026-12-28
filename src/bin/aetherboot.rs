@@ -515,6 +515,9 @@ fn start_explorer(why: &str) {
     if launched {
         let tray = if find_window(TRAY_CLASS).is_some() { "ready" } else { "not there yet" };
         log(&format!("Explorer taskbar {} after {} ms", tray, i * 200));
+        // If AetherRS crashed abruptly while uwp_host had auto-hidden Explorer's taskbar,
+        // restore StuckRects3 and unhide Shell_TrayWnd so recovery never leaves a missing taskbar.
+        show_hidden_taskbar();
     }
     if !had {
         return;

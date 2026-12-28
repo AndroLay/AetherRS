@@ -102,7 +102,7 @@ pub fn schedule_hide() {
 }
 
 pub fn hide() {
-    let st = PREV.borrow_mut().take();
+    let st = PREV.try_borrow_mut().ok().and_then(|mut g| g.take());
     if let Some(st) = st {
         for c in &st.cards {
             if c.thumb != 0 {
@@ -151,20 +151,27 @@ pub fn show_for_app(app_idx: i32, ax: i32, ay: i32, below: bool) -> bool {
         PREV_REG.set(unsafe { RegisterClassExW(&wc) } != 0);
     }
 
-    let card_w = s(204.0);
-    let card_h = s(142.0);
+    let mon = super::monitors::target_monitor().monitor;
+    let mon_w = (mon.right - mon.left).max(s(220.0));
     let pad = s(10.0);
     let gap = s(8.0);
     let close_sz = s(20.0);
     let head_h = s(26.0);
+    let n_cards = wins.len().clamp(1, MAX_CARDS) as i32;
+    let max_card_w = ((mon_w - s(16.0) - pad * 2 - (n_cards - 1) * gap) / n_cards).clamp(s(110.0), s(204.0));
+    let card_w = s(204.0).min(max_card_w);
+    let card_h = s(142.0);
     let (tw, th, rects) = preview_layout(wins.len(), card_w, card_h, pad, gap, close_sz);
 
-    let mon = super::monitors::target_monitor().monitor;
-    let x = (ax - tw / 2).clamp(mon.left + s(6.0), (mon.right - tw - s(6.0)).max(mon.left));
+    let min_x = mon.left + s(6.0);
+    let max_x = (mon.right - tw - s(6.0)).max(min_x);
+    let x = (ax - tw / 2).clamp(min_x, max_x);
+    let min_y = mon.top + s(6.0);
+    let max_y = (mon.bottom - th - s(6.0)).max(min_y);
     let y = if below {
-        (ay + s(8.0)).min(mon.bottom - th - s(6.0))
+        (ay + s(8.0)).clamp(min_y, max_y)
     } else {
-        (ay - th - s(10.0)).max(mon.top + s(6.0))
+        (ay - th - s(10.0)).clamp(min_y, max_y)
     };
 
     let Ok(hwnd) = (unsafe {

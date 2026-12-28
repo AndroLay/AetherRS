@@ -1240,11 +1240,14 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
         let iw = d(13);
         let gap = d(5);
         let tot = iw + gap + tw;
-        let sx = (b.left + b.right - tot) / 2;
+        let sx = ((b.left + b.right - tot) / 2).max(b.left + d(4));
         let ic = if on { acc } else if hot { p.text } else { p.sub };
         let tc = if on || hot { p.text } else { p.sub };
-        chrome::text(mem, &RECT { left: sx, top: b.top, right: sx + iw, bottom: b.bottom - d(1) }, glyph, ic, f.icon, mid);
-        chrome::text(mem, &RECT { left: sx + iw + gap, top: b.top, right: b.right - d(4), bottom: b.bottom - d(1) }, label, tc, f.button, left);
+        chrome::text(mem, &RECT { left: sx, top: b.top, right: (sx + iw).min(b.right - d(2)), bottom: b.bottom - d(1) }, glyph, ic, f.icon, mid);
+        let lbl_l = (sx + iw + gap).min(b.right - d(4));
+        if lbl_l < b.right - d(4) {
+            chrome::text(mem, &RECT { left: lbl_l, top: b.top, right: b.right - d(4), bottom: b.bottom - d(1) }, label, tc, f.button, left);
+        }
     }
     let mut y = d(46);
 
@@ -1466,9 +1469,13 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
             chrome::fill(mem, &RECT { left: il, top: cy, right: ir, bottom: cy + 1 }, p.card_line);
         }
         let key_tr = crate::lang::tr(key);
-        let kw = chrome::text_width(mem, &to_wide(&key_tr), f.value);
-        chrome::text(mem, &RECT { left: il, top: cy, right: ir, bottom: cy + row_h }, key, p.sub, f.value, left);
-        chrome::text(mem, &RECT { left: il + kw + d(8), top: cy, right: ir, bottom: cy + row_h }, crate::lang::keep(val), p.text, f.value, DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS);
+        let max_kw = ((ir - il) / 2).max(d(40));
+        let kw = chrome::text_width(mem, &to_wide(&key_tr), f.value).min(max_kw);
+        chrome::text(mem, &RECT { left: il, top: cy, right: (il + kw + d(4)).min(ir), bottom: cy + row_h }, key, p.sub, f.value, left);
+        let val_l = (il + kw + d(8)).min(ir);
+        if val_l < ir {
+            chrome::text(mem, &RECT { left: val_l, top: cy, right: ir, bottom: cy + row_h }, crate::lang::keep(val), p.text, f.value, DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS);
+        }
         cy += row_h;
     }
     if show_loc_end {
@@ -1625,6 +1632,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             if !dragging {
                 let _ = post(h, MSG_FIT, 0);
             }
+            let _ = InvalidateRect(Some(h), None, false);
             return LRESULT(0);
         }
         WM_TIMER => {
@@ -1865,9 +1873,28 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     let _ = ReleaseCapture();
                 }
                 crate::files::app::fm_with_win(frame, |w| save_details_width(w.details_w));
+                crate::files::app::fm_refresh_active_view(frame);
                 let _ = InvalidateRect(Some(h), None, false);
                 return LRESULT(0);
             }
+        }
+        0x0215 /* WM_CAPTURECHANGED */ => {
+            let frame = STATES.try_borrow_mut().ok().and_then(|mut m| {
+                m.get_mut(&(h.0 as isize)).and_then(|st| {
+                    if st.drag_split {
+                        st.drag_split = false;
+                        Some(st.frame)
+                    } else {
+                        None
+                    }
+                })
+            });
+            if let Some(frame) = frame {
+                fit_preview(h, true);
+                crate::files::app::fm_refresh_active_view(frame);
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+            return LRESULT(0);
         }
         WM_LBUTTONDOWN => {
             let x = (lp.0 & 0xFFFF) as i16 as i32;

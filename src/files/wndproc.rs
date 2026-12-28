@@ -739,16 +739,24 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             None
         }
         WM_ERASEBKGND => {
-            // Paint newly uncovered resize strips immediately with the active theme surface color.
-            let hdc = HDC(wp.0 as *mut c_void);
-            if !hdc.0.is_null() {
-                let mut rc = RECT::default();
-                if windows::Win32::Graphics::Gdi::GetClipBox(hdc, &mut rc).0 > 0 {
-                    let dark = crate::files::chrome::DARK.load(std::sync::atomic::Ordering::Relaxed);
-                    crate::files::chrome::fill(hdc, &rc, crate::files::chrome::pal(dark).tabrow);
-                }
-            }
+            // Frame chrome (top bar DIB, status bar DIB, body margins) paints opaquely in WM_PAINT.
+            // Filling directly on WM_ERASEBKGND writes alpha=0 into the DWM extended top frame and
+            // causes the title/tab/address chrome to vanish or flash black during resize/drag.
             Some(LRESULT(1))
+        }
+        0x0215 /* WM_CAPTURECHANGED */ => {
+            fm_with_win(h, |w| {
+                w.press = crate::files::state::FmHit::default();
+                w.dragging = false;
+                w.drag_tab = -1;
+                let _ = InvalidateRect(Some(h), None, false);
+            });
+            Some(LRESULT(0))
+        }
+        0x0232 /* WM_EXITSIZEMOVE */ => {
+            crate::files::app::fm_flush_paint(h);
+            crate::files::app::fm_refresh_active_view(h);
+            Some(LRESULT(0))
         }
         WM_TIMER if wp.0 == crate::files::state::FM_TIMER_REPAINT => {
             if fm_with_win(h, |w| fm_layout(w)).is_some() {
