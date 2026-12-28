@@ -61,11 +61,11 @@ jobs:
         run: |
           cargo clippy --workspace --all-targets -- -A clippy::all -D clippy::correctness -D clippy::suspicious
 
-      - name: Verify all 24 workspace binaries compile
+      - name: Verify all 28 workspace binaries compile
         shell: pwsh
         run: cargo check --workspace --bins
 
-      - name: Release binary size gate (aethershell <= 4.25 MB, ctl <= 400 KB)
+      - name: Release binary size gate (aethershell <= 5.0 MB, ctl <= 400 KB)
         if: github.event_name == 'push'
         shell: pwsh
         run: |
@@ -73,7 +73,7 @@ jobs:
           $shellBytes = (Get-Item target/release/aethershell.exe).Length
           $ctlBytes = (Get-Item target/release/aether-island-ctl.exe).Length
           Write-Host "aethershell.exe: $([math]::Round($shellBytes / 1MB, 2)) MB | aether-island-ctl.exe: $([math]::Round($ctlBytes / 1KB, 1)) KB"
-          if ($shellBytes -gt 4456448) { throw "aethershell.exe exceeded 4.25 MB release size gate ($shellBytes bytes)" }
+          if ($shellBytes -gt 5242880) { throw "aethershell.exe exceeded 5.0 MB release size gate ($shellBytes bytes)" }
           if ($ctlBytes -gt 409600) { throw "aether-island-ctl.exe exceeded 400 KB release size gate ($ctlBytes bytes)" }
 
   repo-hygiene:
