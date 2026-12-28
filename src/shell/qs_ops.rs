@@ -1358,6 +1358,34 @@ pub fn acc_toggle_magnifier() {
     let _ = acc_set_magnifier(!acc_magnifier_on());
 }
 
+/// Send official Windows `Ctrl + Win + Enter` chord cleanly to toggle/exit `uiAccess="true"` Narrator
+/// even from a non-elevated process (where UIPI blocks `WM_CLOSE` and `TerminateProcess`).
+fn send_ctrl_win_enter() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
+        VK_LCONTROL, VK_LWIN, VK_RETURN,
+    };
+    let mk = |vk: VIRTUAL_KEY, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                ..Default::default()
+            },
+        },
+    };
+    let seq = [
+        mk(VK_LCONTROL, false),
+        mk(VK_LWIN, false),
+        mk(VK_RETURN, false),
+        mk(VK_RETURN, true),
+        mk(VK_LWIN, true),
+        mk(VK_LCONTROL, true),
+    ];
+    let _ = unsafe { SendInput(&seq, std::mem::size_of::<INPUT>() as i32) };
+}
+
 pub fn acc_narrator_on() -> bool {
     is_process_running("narrator.exe")
 }
@@ -1368,7 +1396,7 @@ pub fn acc_set_narrator(on: bool) -> Result<(), &'static str> {
     }
     if on {
         let _ = shell_open_exe("narrator.exe");
-        for _ in 0..20 {
+        for _ in 0..25 {
             std::thread::sleep(std::time::Duration::from_millis(60));
             if acc_narrator_on() {
                 return Ok(());
@@ -1376,14 +1404,31 @@ pub fn acc_set_narrator(on: bool) -> Result<(), &'static str> {
         }
         Err("Could not start Windows Narrator. Try again or open Windows Accessibility settings.")
     } else {
-        kill_process_by_name("Narrator.exe");
-        for _ in 0..10 {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+        // 1. Official Windows exit chord (works across UIPI boundary for uiAccess="true" Narrator.exe)
+        send_ctrl_win_enter();
+        for _ in 0..24 {
+            std::thread::sleep(std::time::Duration::from_millis(60));
             if !acc_narrator_on() {
                 return Ok(());
             }
         }
-        Err("Could not stop Windows Narrator. Press Win+Ctrl+Enter to close it.")
+        // 2. Fallback: close known Narrator windows & attempt process termination
+        for cls in ["NarratorQuickStart", "NarratorMainWindow", "NarratorHelperWindow"] {
+            let w = crate::wide::to_wide_z(cls);
+            if let Ok(hwnd) = unsafe { FindWindowW(PCWSTR(w.as_ptr()), PCWSTR::null()) } {
+                if !hwnd.0.is_null() {
+                    let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                }
+            }
+        }
+        kill_process_by_name("Narrator.exe");
+        for _ in 0..12 {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            if !acc_narrator_on() {
+                return Ok(());
+            }
+        }
+        Err("Could not stop Windows Narrator automatically. Press Ctrl+Win+Enter to close it.")
     }
 }
 
@@ -1395,13 +1440,37 @@ pub fn acc_color_filter_on() -> bool {
     reg::get_dword(r"Software\Microsoft\ColorFiltering", "Active").unwrap_or(0) != 0
 }
 
-pub fn acc_toggle_color_filter() {
-    let nv: u32 = if acc_color_filter_on() { 0 } else { 1 };
-    reg::set_dword(r"Software\Microsoft\ColorFiltering", "Active", nv);
+pub fn acc_set_color_filter(on: bool) -> Result<(), &'static str> {
+    if acc_color_filter_on() == on {
+        return Ok(());
+    }
+    let nv = u32::from(on);
+    let _ = reg::set_dword(r"Software\Microsoft\ColorFiltering", "Active", nv);
+    let _ = reg::set_dword(r"Software\Microsoft\ColorFiltering", "HotkeyEnabled", 1);
+    let w = crate::wide::to_wide_z(r"Software\Microsoft\ColorFiltering");
     let mut res = 0usize;
     let _ = unsafe {
-        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 150, Some(&mut res))
+        SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            WPARAM(0),
+            LPARAM(w.as_ptr() as isize),
+            SMTO_ABORTIFHUNG,
+            200,
+            Some(&mut res),
+        )
     };
+    // Trigger AtBroker to refresh DWM color matrix if available
+    let _ = shell_open_exe("atbroker.exe");
+    if acc_color_filter_on() == on {
+        Ok(())
+    } else {
+        Err("Could not change Color filters in Windows.")
+    }
+}
+
+pub fn acc_toggle_color_filter() {
+    let _ = acc_set_color_filter(!acc_color_filter_on());
 }
 
 pub fn acc_high_contrast_on() -> bool {
@@ -1421,7 +1490,10 @@ pub fn acc_high_contrast_on() -> bool {
     ok && (hc.dwFlags & HCF_HIGHCONTRASTON).0 != 0
 }
 
-pub fn acc_toggle_high_contrast() {
+pub fn acc_set_high_contrast(on: bool) -> Result<(), &'static str> {
+    if acc_high_contrast_on() == on {
+        return Ok(());
+    }
     let mut hc = HIGHCONTRASTW {
         cbSize: std::mem::size_of::<HIGHCONTRASTW>() as u32,
         ..Default::default()
@@ -1435,10 +1507,10 @@ pub fn acc_toggle_high_contrast() {
         )
         .is_ok()
     } {
-        if (hc.dwFlags & HCF_HIGHCONTRASTON).0 != 0 {
-            hc.dwFlags = windows::Win32::UI::Accessibility::HIGHCONTRASTW_FLAGS(hc.dwFlags.0 & !HCF_HIGHCONTRASTON.0);
-        } else {
+        if on {
             hc.dwFlags |= HCF_HIGHCONTRASTON;
+        } else {
+            hc.dwFlags = windows::Win32::UI::Accessibility::HIGHCONTRASTW_FLAGS(hc.dwFlags.0 & !HCF_HIGHCONTRASTON.0);
         }
         let _ = unsafe {
             SystemParametersInfoW(
@@ -1449,6 +1521,15 @@ pub fn acc_toggle_high_contrast() {
             )
         };
     }
+    if acc_high_contrast_on() == on {
+        Ok(())
+    } else {
+        Err("Could not change High contrast in Windows.")
+    }
+}
+
+pub fn acc_toggle_high_contrast() {
+    let _ = acc_set_high_contrast(!acc_high_contrast_on());
 }
 
 pub fn acc_sticky_keys_on() -> bool {
@@ -1468,7 +1549,10 @@ pub fn acc_sticky_keys_on() -> bool {
     ok && (sk.dwFlags & SKF_STICKYKEYSON).0 != 0
 }
 
-pub fn acc_toggle_sticky_keys() {
+pub fn acc_set_sticky_keys(on: bool) -> Result<(), &'static str> {
+    if acc_sticky_keys_on() == on {
+        return Ok(());
+    }
     let mut sk = STICKYKEYS {
         cbSize: std::mem::size_of::<STICKYKEYS>() as u32,
         ..Default::default()
@@ -1482,10 +1566,10 @@ pub fn acc_toggle_sticky_keys() {
         )
         .is_ok()
     } {
-        if (sk.dwFlags & SKF_STICKYKEYSON).0 != 0 {
-            sk.dwFlags = windows::Win32::UI::Accessibility::STICKYKEYS_FLAGS(sk.dwFlags.0 & !SKF_STICKYKEYSON.0);
-        } else {
+        if on {
             sk.dwFlags |= SKF_STICKYKEYSON;
+        } else {
+            sk.dwFlags = windows::Win32::UI::Accessibility::STICKYKEYS_FLAGS(sk.dwFlags.0 & !SKF_STICKYKEYSON.0);
         }
         let _ = unsafe {
             SystemParametersInfoW(
@@ -1496,15 +1580,40 @@ pub fn acc_toggle_sticky_keys() {
             )
         };
     }
+    if acc_sticky_keys_on() == on {
+        Ok(())
+    } else {
+        Err("Could not change Sticky keys in Windows.")
+    }
+}
+
+pub fn acc_toggle_sticky_keys() {
+    let _ = acc_set_sticky_keys(!acc_sticky_keys_on());
 }
 
 pub fn acc_mono_audio_on() -> bool {
     reg::get_dword(r"Software\Microsoft\Multimedia\Audio", "AccessibilityMonoMixState").unwrap_or(0) != 0
 }
 
+pub fn acc_set_mono_audio(on: bool) -> Result<(), &'static str> {
+    if acc_mono_audio_on() == on {
+        return Ok(());
+    }
+    let nv = u32::from(on);
+    let _ = reg::set_dword(r"Software\Microsoft\Multimedia\Audio", "AccessibilityMonoMixState", nv);
+    let mut res = 0usize;
+    let _ = unsafe {
+        SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 150, Some(&mut res))
+    };
+    if acc_mono_audio_on() == on {
+        Ok(())
+    } else {
+        Err("Could not change Mono audio in Windows.")
+    }
+}
+
 pub fn acc_toggle_mono_audio() {
-    let nv: u32 = if acc_mono_audio_on() { 0 } else { 1 };
-    reg::set_dword(r"Software\Microsoft\Multimedia\Audio", "AccessibilityMonoMixState", nv);
+    let _ = acc_set_mono_audio(!acc_mono_audio_on());
 }
 
 // ============================================================================

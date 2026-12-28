@@ -260,6 +260,8 @@ pub enum Kind {
     Slider { def: i32, min: i32, max: i32, unit: &'static str },
     /// Inline Mobile Hotspot configuration & local QR code panel (no popup, never opens Photos).
     HotspotCard,
+    /// Native Windows 11-style Account Profile Hero card (avatar, display name, role, local/MS status).
+    AccountHero,
     /// Action button.
     Action(Act),
 }
@@ -730,6 +732,8 @@ pub fn pages() -> Vec<Page> {
                 out.extend(take("guide").map(|p| Page { section, ..p }));
             } else if id == "updates" {
                 out.extend(take("update_history").map(|p| Page { section, ..p }));
+            } else if id == "accounts" {
+                out.extend(take("acc_your_info").map(|p| Page { section, ..p }));
             }
             continue;
         };
@@ -830,6 +834,9 @@ pub fn hub_of(page: &str) -> Option<&'static str> {
     }
     if page == "update_history" {
         return Some("updates");
+    }
+    if page == "acc_your_info" {
+        return Some("accounts");
     }
     if page == "net_wifi_known" {
         return Some("net_wifi");
@@ -1857,12 +1864,29 @@ fn all_pages() -> Vec<Page> {
             title: "Accounts",
             subtitle: "Your profile, administrator status, sign-in options, and AetherRS backup",
             items: vec![
-                act(Act::Parity("account_info"), "Your info", "Reading current Windows user account\u{2026}").i('\u{E77B}').g("Account profile"),
+                act(Act::OpenPage("acc_your_info"), "Your info", "Profile photo, account type, user folder, and Windows account details").i('\u{E77B}').g("Account profile"),
                 pc(PcSwitch::DynamicLock, "Dynamic lock", "Automatically lock this PC when your paired Bluetooth device moves out of range").i('\u{E72E}').g("Sign-in options"),
                 act(Act::LaunchTarget("rundll32.exe keymgr.dll,KRShowKeyMgr"), "Credential Manager", "Inspect and manage saved Windows and web credentials").i('\u{E8D7}').g("Sign-in options"),
                 act(Act::LaunchTarget("netplwiz.exe"), "Manage user accounts", "Classic Windows user accounts and group memberships (netplwiz)").i('\u{E716}').g("Family & other users"),
                 act(Act::ExportBackup, "Back up AetherRS settings", "Save your AetherRS preferences and personalization snapshot").i('\u{E74E}').g("Windows & AetherRS backup"),
                 act(Act::ImportBackup, "Restore AetherRS settings", "Restore a previously saved AetherRS configuration backup").i('\u{E777}').g("Windows & AetherRS backup"),
+            ],
+        },
+        Page {
+            id: "acc_your_info",
+            icon: '\u{E77B}',
+            tint: (56, 148, 228),
+            section: 2,
+            title: "Your info",
+            subtitle: "Account profile, photo, privilege level, and user folder",
+            items: vec![
+                item("acc", "hero", "Account profile", "Current signed-in Windows account overview", Kind::AccountHero).i('\u{E77B}').g("Profile"),
+                act(Act::LaunchTarget("ms-settings:yourinfo"), "Adjust your photo", "Choose or take a profile picture in Windows Account settings").i('\u{E722}').g("Adjust your photo"),
+                act(Act::Parity("open_account_pictures"), "Account pictures folder", "Browse saved Windows profile pictures in File Explorer").i('\u{E8B9}').g("Adjust your photo"),
+                act(Act::Parity("account_info"), "Account type & identity", "Reading current Windows user account\u{2026}").i('\u{E7EF}').g("Account settings"),
+                act(Act::Parity("open_user_profile"), "User profile folder", "Open your personal user directory in AetherRS File Explorer").i('\u{E8B7}').g("Account settings"),
+                act(Act::LaunchTarget("netplwiz.exe"), "Change account type or password", "Manage administrator membership and local user accounts (netplwiz)").i('\u{E716}').g("Account settings"),
+                act(Act::OpenPage("accounts"), "Sign-in options & backup", "Dynamic lock, Credential Manager, and AetherRS settings backup").i('\u{E72E}').g("Related settings"),
             ],
         },
         Page {
@@ -2280,6 +2304,13 @@ pub fn addon_items() -> Vec<Item> {
     let cur_font = store.get("shell", "uifont").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Segoe UI Variable (Default)".into());
     let installed = addon_store::list_installed_in(&addon_store::addons_root());
     let mut v = vec![
+        act(
+            Act::Parity("open_aether_store"),
+            "Open AetherRS Store (Preview \u{00B7} In Development)",
+            "Launch the standalone AetherRS Store app to browse themes, icons, cursors, widgets, and notch styles",
+        )
+        .i('\u{E719}')
+        .g("AetherRS Store"),
         act(
             Act::OpenPage("themes"),
             "Active personalization packs",

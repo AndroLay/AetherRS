@@ -752,6 +752,46 @@ pub fn run_action(a: Act) -> String {
                         let a = wp::query_account();
                         format!("{} ({}) · {}", a.username, a.computer, if a.is_admin { "Administrator" } else { "Standard user" })
                     }
+                    "open_user_profile" => {
+                        let dir = wp::query_account().profile_dir;
+                        if !dir.is_empty() {
+                            let fm = crate::log::exe_dir().join("aetherfiles.exe");
+                            if fm.exists() {
+                                let _ = std::process::Command::new(fm).arg(&dir).spawn();
+                            } else {
+                                open(&dir);
+                            }
+                            format!("Opened {dir}")
+                        } else {
+                            "User profile folder not available".into()
+                        }
+                    }
+                    "open_account_pictures" => {
+                        let dir = std::env::var("APPDATA")
+                            .map(|a| format!("{a}\\Microsoft\\Windows\\AccountPictures"))
+                            .unwrap_or_default();
+                        if !dir.is_empty() {
+                            let _ = std::fs::create_dir_all(&dir);
+                            let fm = crate::log::exe_dir().join("aetherfiles.exe");
+                            if fm.exists() {
+                                let _ = std::process::Command::new(fm).arg(&dir).spawn();
+                            } else {
+                                open(&dir);
+                            }
+                            "Opened AccountPictures folder".into()
+                        } else {
+                            "AccountPictures folder not available".into()
+                        }
+                    }
+                    "open_aether_store" => {
+                        let store = crate::log::exe_dir().join("aetherstore.exe");
+                        if store.exists() {
+                            let _ = std::process::Command::new(store).spawn();
+                            "Opened AetherRS Store (Preview)".into()
+                        } else {
+                            "AetherRS Store binary not found in install folder".into()
+                        }
+                    }
                     "hags" => wp::hags_status().into(),
                     "wu_active_hours" => format!("Active hours: {}", wp::wu_active_hours_summary()),
                     "wu_pause" => wp::wu_pause_summary(),

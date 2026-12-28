@@ -2218,11 +2218,30 @@ fn notch_render() {
         g.h
     };
     if g.e > 0.01 && shadow_k > 0.01 {
-        // shadow: 8 layers when idle, 4 layers (2x spacing, 2x alpha) while animating = half the pixel fill
-        let n: i32 = if NT_T.get() < 1.0 { 4 } else { 8 };
-        for i in 0..n {
-            let e = sf((i * 16 / n) as f32);
-            fill_rr(-e, -e + sf(5.0), g.w + e, shell_h + e + sf(5.0), g.rad + e, p.shadow, 0.56 * shadow_k / n as f32 * g.e);
+        // Outer-only shadow matching the exact active shape so Notch / Rectangle / Dynamic NEVER show
+        // a dark rounded Island capsule bleeding through behind a semi-transparent surface!
+        let n: i32 = if NT_T.get() < 1.0 { 3 } else { 6 };
+        if hangs {
+            let hang_rad = if super::state::NOTCH_SHAPE.get() == 2 {
+                sf(super::state::NOTCH_CORNERS.get() as f32)
+            } else {
+                g.rad.min(shell_h * 0.5)
+            };
+            let transparent = rgba(0, 0, 0, 0.0);
+            for i in 1..=n {
+                let sw = sf((i * 12 / n) as f32).max(1.5);
+                let mut sc = p.shadow;
+                sc.a *= (0.34 * shadow_k / n as f32 * g.e).clamp(0.0, 0.25);
+                // Stroke-only outer halo along the exact hanging notch/rectangle contour (zero inner bleed).
+                nt_hanging(&rt, g.w, shell_h + sf(1.0), hang_rad, ear, transparent, sc);
+                let _ = sw;
+            }
+        } else {
+            for i in 1..=n {
+                let e = sf((i * 12 / n) as f32);
+                let a = (0.38 * shadow_k / n as f32 * g.e).clamp(0.0, 0.28);
+                stroke_rr(-e * 0.5, -e * 0.3 + sf(2.5), g.w + e * 0.5, shell_h + e * 0.6 + sf(2.5), g.rad + e * 0.5, p.shadow, a, e.max(1.5));
+            }
         }
     }
     let style = super::state::NOTCH_STYLE.get();

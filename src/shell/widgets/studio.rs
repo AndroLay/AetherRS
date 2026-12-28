@@ -167,6 +167,7 @@ enum StudioHit {
     ToggleSnapGrid,
     OpenGlobalTheme,
     OpenNotchEdit,
+    OpenStore,
 }
 
 struct StudioState {
@@ -183,6 +184,10 @@ struct StudioState {
     right_open: bool,
     presets_open: bool,
     bottom_collapsed: bool,
+    /// Independent smooth 0..1 animations so toggling Library/Inspector never flickers or closes Edit Desktop!
+    open_anim: f32,
+    left_anim: f32,
+    right_anim: f32,
 }
 
 impl StudioState {
@@ -200,6 +205,9 @@ impl StudioState {
             right_open: true,
             presets_open: false,
             bottom_collapsed: false,
+            open_anim: 1.0,
+            left_anim: 0.0,
+            right_anim: 1.0,
         }
     }
 }
@@ -266,14 +274,50 @@ pub fn studio_select_pill(pi: i32) {
 }
 
 fn studio_reset_state() {
+    let anim = aether_core::anim::is_enabled();
     let mut st = STUDIO.borrow_mut();
     st.left_scroll = 0.0;
     st.right_scroll = 0.0;
     st.hover = None;
     st.down_card = None;
     st.hits.clear();
+    st.left_open = false;
+    st.right_open = true;
+    st.presets_open = false;
+    st.bottom_collapsed = false;
+    st.open_anim = if anim { 0.0 } else { 1.0 };
+    st.left_anim = 0.0;
+    st.right_anim = 1.0;
     drop(st);
     let _ = studio_ensure_selected();
+}
+
+/// Advance independent open / left-drawer / right-inspector animations cleanly each frame.
+/// Returns `true` while any drawer or studio chrome transition is still animating.
+fn studio_step_anims(dt: f32, leaving: bool) -> bool {
+    let anim = aether_core::anim::is_enabled();
+    let mut st = STUDIO.borrow_mut();
+    let step = |cur: &mut f32, target: f32, dur: f32| -> bool {
+        if !anim {
+            *cur = target;
+            return false;
+        }
+        let k = aether_core::anim::part_in(dur, dt);
+        let next = *cur + (target - *cur) * k;
+        if (target - next).abs() < 0.004 {
+            *cur = target;
+            false
+        } else {
+            *cur = next;
+            true
+        }
+    };
+    let lo = st.left_open;
+    let ro = st.right_open;
+    let b1 = step(&mut st.open_anim, if leaving { 0.0 } else { 1.0 }, 0.22);
+    let b2 = step(&mut st.left_anim, if lo && !leaving { 1.0 } else { 0.0 }, 0.19);
+    let b3 = step(&mut st.right_anim, if ro && !leaving { 1.0 } else { 0.0 }, 0.19);
+    b1 || b2 || b3
 }
 
 pub fn studio_repaint() {
@@ -338,19 +382,24 @@ fn studio_paint(
     let dark = !LIGHT.get();
     c.backdrop(dark);
 
-    // Compute smooth 0..1 reveal progress synchronized with the desktop zoom animation.
-    let target_drop = (1.0 - to.2).max(0.05);
-    let anim_t = ((1.0 - now.2) / target_drop).clamp(0.0, 1.0);
-    let ease = 1.0 - (1.0 - anim_t).powi(3);
+    // Independent open/drawer progress: toggling Library or Inspector NEVER fades or closes the Studio!
+    let (left_open, right_open, presets_open, bottom_collapsed, open_a, left_a, right_a) = {
+        let st = STUDIO.borrow();
+        (st.left_open, st.right_open, st.presets_open, st.bottom_collapsed, st.open_anim, st.left_anim, st.right_anim)
+    };
+    let ease = if leaving {
+        open_a.clamp(0.0, 1.0)
+    } else {
+        1.0 - (1.0 - open_a.clamp(0.0, 1.0)).powi(3)
+    };
     if ease <= 0.01 {
         return;
     }
 
     let lay = studio_layout_now(w_dip, h_dip);
-    let (left_open, right_open, presets_open, bottom_collapsed) = {
-        let st = STUDIO.borrow();
-        (st.left_open, st.right_open, st.presets_open, st.bottom_collapsed)
-    };
+    let lay_full = studio_compute_layout_ex(w_dip, h_dip, true, true, presets_open, bottom_collapsed);
+    let left_ease = 1.0 - (1.0 - left_a.clamp(0.0, 1.0)).powi(3);
+    let right_ease = 1.0 - (1.0 - right_a.clamp(0.0, 1.0)).powi(3);
     let pal = *PALETTE.borrow();
     let acc = Color { r: pal.accent.r, g: pal.accent.g, b: pal.accent.b, a: 1.0 };
     let on_acc = if 0.299 * acc.r + 0.587 * acc.g + 0.114 * acc.b > 0.62 {
@@ -400,10 +449,10 @@ fn studio_paint(
     let mut hits: Vec<(CR, StudioHit)> = Vec::with_capacity(96);
     let is_hov = |id: &StudioHit| hov.as_ref() == Some(id);
 
-    // Smooth slide-in offsets for Top, Left, and Right panels!
+    // Smooth independent slide-in offsets for Top Bar, Left Library Drawer, and Right Inspector!
     let top_dy = -(1.0 - ease) * 56.0;
-    let left_dx = -(1.0 - ease) * (lay.left.right + 20.0);
-    let right_dx = (1.0 - ease) * (w_dip - lay.right.left + 20.0);
+    let left_dx = -(1.0 - left_ease) * (lay_full.left.right + 22.0);
+    let right_dx = (1.0 - right_ease) * (w_dip - lay_full.right.left + 22.0);
     let bar_mode = GAL_CAT.get() == SEC_BAR;
 
     // ------------------------------------------------------------------ 1. TOP STUDIO HEADER BAR
@@ -500,8 +549,8 @@ fn studio_paint(
     c.text(&status_txt, &f_body, CR { left: st_l, top: top_r.top + 4.0, right: st_r, bottom: top_r.bottom - 4.0 }, ink(0.72));
 
     // ------------------------------------------------------------------ 2. LEFT PANEL (COLLAPSIBLE LIBRARY DRAWER)
-    if left_open {
-    let lp = studio_offset_rect(lay.left, left_dx, 0.0);
+    if left_ease > 0.01 {
+    let lp = studio_offset_rect(lay_full.left, left_dx, 0.0);
     c.fill(lp, 16.0, panel_bg);
     c.stroke(lp, 16.0, border_c, 1.0);
 
@@ -642,9 +691,9 @@ fn studio_paint(
         }
         ly += 58.0;
 
-        // Scrollable 2-column visual widget gallery with miniature live previews
+        // Scrollable 2-column visual widget gallery with miniature live previews + Store link footer
         let list_top = ly;
-        let list_bot = lp.bottom - 10.0;
+        let list_bot = lp.bottom - 44.0;
         let view_h = (list_bot - list_top).max(40.0);
         let cards = gallery_section(gallery_cards(), cur_cat, &find);
         let sel_id = STUDIO.borrow().selected.clone();
@@ -702,22 +751,27 @@ fn studio_paint(
                     c.line(b1.left, pmy, b1.right, pmy, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.55 * ease }, 1.0);
                     c.line(b2.left, pmy, b2.right, pmy, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.55 * ease }, 1.0);
                 }
-                "clock" | "worldclock" => {
-                    let b1 = CR { left: pmx - 28.0, top: pmy - 14.0, right: pmx - 3.0, bottom: pmy + 14.0 };
-                    let b2 = CR { left: pmx + 3.0, top: pmy - 14.0, right: pmx + 28.0, bottom: pmy + 14.0 };
-                    c.fill(b1, 5.0, chip_bg);
-                    c.fill(b2, 5.0, chip_bg);
-                    c.text("12", &f_btn, b1, ink(0.95));
-                    c.text("45", &f_btn, b2, acc_a(1.0));
+                "clock" => {
+                    // Clean digital clock matching the actual desktop Digital Clock widget
+                    c.text("12:45", &f_title, CR { left: pv.left + 8.0, top: pv.top + 8.0, right: pv.right - 8.0, bottom: pmy + 6.0 }, ink(0.96));
+                    c.text("Mon, 28 Dec", &f_sm, CR { left: pv.left + 8.0, top: pmy + 5.0, right: pv.right - 8.0, bottom: pv.bottom - 6.0 }, acc_a(0.92));
+                }
+                "worldclock" => {
+                    // Two compact city time rows matching World Clocks
+                    c.text("NYC", &f_sm, CR { left: pv.left + 10.0, top: pv.top + 9.0, right: pmx, bottom: pmy - 1.0 }, ink(0.68));
+                    c.text("09:45", &f_sm, CR { left: pmx, top: pv.top + 9.0, right: pv.right - 10.0, bottom: pmy - 1.0 }, ink(0.95));
+                    c.text("TYO", &f_sm, CR { left: pv.left + 10.0, top: pmy + 2.0, right: pmx, bottom: pv.bottom - 8.0 }, ink(0.68));
+                    c.text("23:45", &f_sm, CR { left: pmx, top: pmy + 2.0, right: pv.right - 10.0, bottom: pv.bottom - 8.0 }, acc_a(1.0));
                 }
                 "analog" => {
                     c.circle(pmx, pmy, 18.0, chip_bg);
-                    c.stroke(CR { left: pmx - 18.0, top: pmy - 18.0, right: pmx + 18.0, bottom: pmy + 18.0 }, 18.0, acc_a(0.7), 1.4);
-                    c.line(pmx, pmy, pmx, pmy - 11.0, ink(0.92), 1.8);
+                    c.stroke(CR { left: pmx - 18.0, top: pmy - 18.0, right: pmx + 18.0, bottom: pmy + 18.0 }, 18.0, acc_a(0.75), 1.4);
+                    c.line(pmx, pmy, pmx, pmy - 11.0, ink(0.94), 1.8);
                     c.line(pmx, pmy, pmx + 9.0, pmy + 3.0, acc_a(1.0), 1.5);
+                    c.circle(pmx, pmy, 2.0, acc_a(1.0));
                 }
-                "system" | "sysmon" | "cpu" | "memory" | "gpu" | "net" | "network" => {
-                    // 3 colored sensor rings (CPU, RAM, GPU) matching Studio v2 reference
+                "system" => {
+                    // 3 colored sensor rings (CPU, Memory, GPU) identical to desktop System Monitor
                     let cols = [
                         Color { r: 0.23, g: 0.51, b: 0.96, a: ease },
                         Color { r: 0.06, g: 0.72, b: 0.50, a: ease },
@@ -727,6 +781,29 @@ fn studio_paint(
                         let cx_r = pmx + (ri as f32 - 1.0) * 26.0;
                         c.stroke(CR { left: cx_r - 10.0, top: pmy - 10.0, right: cx_r + 10.0, bottom: pmy + 10.0 }, 10.0, *col_r, 2.2);
                     }
+                }
+                "cpu" | "memory" | "gpu" => {
+                    let (col_r, pct_s) = match card.id.as_str() {
+                        "cpu" => (Color { r: 0.23, g: 0.51, b: 0.96, a: ease }, "34%"),
+                        "memory" => (Color { r: 0.06, g: 0.72, b: 0.50, a: ease }, "62%"),
+                        _ => (Color { r: 0.66, g: 0.33, b: 0.97, a: ease }, "18%"),
+                    };
+                    c.stroke(CR { left: pmx - 16.0, top: pmy - 16.0, right: pmx + 16.0, bottom: pmy + 16.0 }, 16.0, col_r, 2.6);
+                    c.text(pct_s, &f_sm, CR { left: pmx - 16.0, top: pmy - 8.0, right: pmx + 16.0, bottom: pmy + 8.0 }, ink(0.96));
+                }
+                "network" => {
+                    c.text("\u{2193} 42 MB/s", &f_sm, CR { left: pv.left + 8.0, top: pv.top + 10.0, right: pv.right - 8.0, bottom: pmy }, Color { r: 0.06, g: 0.72, b: 0.50, a: ease });
+                    c.text("\u{2191} 12 MB/s", &f_sm, CR { left: pv.left + 8.0, top: pmy + 2.0, right: pv.right - 8.0, bottom: pv.bottom - 8.0 }, Color { r: 0.23, g: 0.51, b: 0.96, a: ease });
+                }
+                "storage" => {
+                    c.text("C:  240 GB free", &f_sm, CR { left: pv.left + 9.0, top: pv.top + 10.0, right: pv.right - 9.0, bottom: pmy }, ink(0.92));
+                    let bar = CR { left: pv.left + 10.0, top: pmy + 6.0, right: pv.right - 10.0, bottom: pmy + 14.0 };
+                    c.fill(bar, 4.0, chip_bg);
+                    c.fill(CR { right: bar.left + (bar.right - bar.left) * 0.62, ..bar }, 4.0, acc_a(0.92));
+                }
+                "pc" | "devinfo" => {
+                    c.text(if card.id == "pc" { "This PC" } else { "Win 11 · x64" }, &f_sm, CR { left: pv.left + 9.0, top: pv.top + 10.0, right: pv.right - 9.0, bottom: pmy }, ink(0.94));
+                    c.text(if card.id == "pc" { "16 GB · Online" } else { "Build 26100" }, &f_sm, CR { left: pv.left + 9.0, top: pmy + 1.0, right: pv.right - 9.0, bottom: pv.bottom - 8.0 }, ink(0.65));
                 }
                 "sound" => {
                     // Warm amber/gold equalizer spectrum bars
@@ -751,7 +828,6 @@ fn studio_paint(
                     c.fill(CR { left: pv.left + 40.0, top: pv.bottom - 14.0, right: pv.right - 10.0, bottom: pv.bottom - 10.0 }, 2.0, acc_a(0.9));
                 }
                 "sticky" => {
-                    // Warm yellow sticky note card with simulated lines
                     let nr = CR { left: pmx - 20.0, top: pv.top + 8.0, right: pmx + 20.0, bottom: pv.bottom - 8.0 };
                     c.fill(nr, 6.0, Color { r: 0.98, g: 0.86, b: 0.36, a: 0.95 * ease });
                     for r in 0..3 {
@@ -759,8 +835,7 @@ fn studio_paint(
                         c.fill(CR { left: nr.left + 6.0, top: yy, right: nr.right - 6.0 - r as f32 * 4.0, bottom: yy + 3.0 }, 1.5, Color { r: 0.25, g: 0.20, b: 0.05, a: 0.55 * ease });
                     }
                 }
-                "calendar" | "today" | "week" | "agenda" => {
-                    // Miniature monthly grid with amber active-day highlight
+                "calendar" => {
                     let gx0 = pmx - 24.0;
                     let gy0 = pv.top + 10.0;
                     c.fill(CR { left: gx0, top: gy0, right: gx0 + 48.0, bottom: gy0 + 8.0 }, 2.0, acc_a(0.75));
@@ -770,6 +845,80 @@ fn studio_paint(
                             c.fill(dr, 2.0, if row == 1 && col == 2 { acc_a(1.0) } else { ink(0.28) });
                         }
                     }
+                }
+                "today" => {
+                    c.text("DEC", &f_sm, CR { left: pv.left + 8.0, top: pv.top + 7.0, right: pv.right - 8.0, bottom: pv.top + 22.0 }, Color { r: 0.94, g: 0.33, b: 0.31, a: ease });
+                    c.text("28", &f_title, CR { left: pv.left + 8.0, top: pv.top + 22.0, right: pv.right - 8.0, bottom: pv.bottom - 6.0 }, ink(0.96));
+                }
+                "week" => {
+                    for d in 0..5 {
+                        let dx = pv.left + 8.0 + d as f32 * ((pw - 16.0) / 5.0);
+                        let br = CR { left: dx, top: pmy - 12.0, right: dx + 14.0, bottom: pmy + 12.0 };
+                        c.fill(br, 4.0, if d == 2 { acc_a(0.95) } else { chip_bg });
+                    }
+                }
+                "agenda" | "nextup" => {
+                    for r in 0..2 {
+                        let yy = pv.top + 11.0 + r as f32 * 20.0;
+                        c.fill(CR { left: pv.left + 10.0, top: yy, right: pv.left + 13.0, bottom: yy + 14.0 }, 1.5, acc_a(0.95));
+                        c.fill(CR { left: pv.left + 18.0, top: yy + 2.0, right: pv.right - 12.0, bottom: yy + 7.0 }, 2.0, ink(0.78));
+                        c.fill(CR { left: pv.left + 18.0, top: yy + 10.0, right: pv.right - 30.0, bottom: yy + 13.0 }, 1.5, ink(0.45));
+                    }
+                }
+                "year" => {
+                    c.text("99% of year", &f_sm, CR { left: pv.left + 9.0, top: pv.top + 10.0, right: pv.right - 9.0, bottom: pmy }, ink(0.92));
+                    let bar = CR { left: pv.left + 10.0, top: pmy + 6.0, right: pv.right - 10.0, bottom: pmy + 14.0 };
+                    c.fill(bar, 4.0, chip_bg);
+                    c.fill(CR { right: bar.left + (bar.right - bar.left) * 0.88, ..bar }, 4.0, Color { r: 0.16, g: 0.72, b: 0.50, a: ease });
+                }
+                "search" => {
+                    let sr = CR { left: pv.left + 10.0, top: pmy - 11.0, right: pv.right - 10.0, bottom: pmy + 11.0 };
+                    c.fill(sr, 11.0, card_bg);
+                    c.stroke(sr, 11.0, border_c, 1.0);
+                    c.text("Search\u{2026}", &f_sm, CR { left: sr.left + 10.0, top: sr.top, right: sr.right - 6.0, bottom: sr.bottom }, ink(0.60));
+                }
+                "shortcuts" | "folders" | "toggles" => {
+                    for i2 in 0..4 {
+                        let c0 = (i2 % 2) as f32;
+                        let r0 = (i2 / 2) as f32;
+                        let bw = (pw - 24.0) * 0.5;
+                        let bh = (ph - 20.0) * 0.5;
+                        let tr = CR { left: pv.left + 9.0 + c0 * (bw + 6.0), top: pv.top + 8.0 + r0 * (bh + 4.0), right: pv.left + 9.0 + c0 * (bw + 6.0) + bw, bottom: pv.top + 8.0 + r0 * (bh + 4.0) + bh };
+                        let col = if card.id == "folders" {
+                            Color { r: 0.95, g: 0.72, b: 0.22, a: 0.85 * ease }
+                        } else if i2 == 0 || (card.id == "toggles" && i2 == 3) {
+                            acc_a(0.85)
+                        } else {
+                            chip_bg
+                        };
+                        c.fill(tr, 5.0, col);
+                    }
+                }
+                "recent" | "notifs" | "news" | "quote" => {
+                    for r in 0..3 {
+                        let yy = pv.top + 11.0 + r as f32 * 13.0;
+                        c.fill(CR { left: pv.left + 10.0, top: yy, right: pv.right - (12.0 + r as f32 * 12.0).min(pw * 0.42), bottom: yy + 5.0 }, 2.5, if r == 0 { ink(0.82) } else { ink(0.45) });
+                    }
+                }
+                "photo" => {
+                    let fr = CR { left: pv.left + 10.0, top: pv.top + 7.0, right: pv.right - 10.0, bottom: pv.bottom - 7.0 };
+                    c.fill(fr, 6.0, Color { r: 0.18, g: 0.42, b: 0.72, a: 0.85 * ease });
+                    c.circle(fr.left + 14.0, fr.top + 12.0, 5.0, Color { r: 0.99, g: 0.84, b: 0.32, a: 0.95 * ease });
+                    c.fill(CR { left: fr.left, top: fr.bottom - 14.0, right: fr.right, bottom: fr.bottom }, 4.0, Color { r: 0.12, g: 0.48, b: 0.34, a: 0.92 * ease });
+                }
+                "stocks" => {
+                    let g_col = Color { r: 0.06, g: 0.75, b: 0.48, a: ease };
+                    c.line(pv.left + 10.0, pv.bottom - 14.0, pmx - 8.0, pmy + 2.0, g_col, 2.0);
+                    c.line(pmx - 8.0, pmy + 2.0, pmx + 8.0, pmy - 6.0, g_col, 2.0);
+                    c.line(pmx + 8.0, pmy - 6.0, pv.right - 10.0, pv.top + 14.0, g_col, 2.0);
+                    c.text("+2.4%", &f_sm, CR { left: pv.left + 10.0, top: pv.top + 8.0, right: pv.right - 8.0, bottom: pv.top + 22.0 }, g_col);
+                }
+                "sports" => {
+                    c.text("2  \u{2013}  1", &f_title, CR { left: pv.left + 8.0, top: pmy - 11.0, right: pv.right - 8.0, bottom: pmy + 11.0 }, ink(0.95));
+                }
+                "moon" => {
+                    c.circle(pmx, pmy, 15.0, Color { r: 0.96, g: 0.86, b: 0.46, a: 0.95 * ease });
+                    c.circle(pmx + 7.0, pmy - 3.0, 13.0, if dark { Color { r: 0.08, g: 0.09, b: 0.12, a: ease } } else { Color { r: 0.92, g: 0.94, b: 0.98, a: ease } });
                 }
                 "notes" | "todo" => {
                     let ny = pv.top + 11.0;
@@ -785,7 +934,7 @@ fn studio_paint(
                     c.text(lbl, &f_sm, CR { left: pmx - 18.0, top: pmy - 8.0, right: pmx + 18.0, bottom: pmy + 8.0 }, ink(0.95));
                 }
                 _ => {
-                    // Clean glyph badge fallback for Calendar, Photos, Launcher, External widgets
+                    // Clean glyph badge fallback for Recycle Bin and external SDK widgets
                     let glyph_ch = BUILTIN_WIDGETS
                         .iter()
                         .find(|d| d.id == card.id)
@@ -812,13 +961,21 @@ fn studio_paint(
             let sb_y = list_top + (view_h - sb_h) * (scroll / max_sc);
             c.fill(CR { left: lp.right - 7.0, top: sb_y, right: lp.right - 3.5, bottom: sb_y + sb_h }, 2.0, ink(0.28));
         }
+        // Bottom AetherRS Store discovery button inside Left Library Drawer
+        let st_r = CR { left: lx0, top: lp.bottom - 38.0, right: lx1, bottom: lp.bottom - 10.0 };
+        let st_hot = is_hov(&StudioHit::OpenStore);
+        c.fill(st_r, 8.0, if st_hot { acc_a(0.24) } else { acc_a(0.14) });
+        c.stroke(st_r, 8.0, acc_a(0.45), 1.0);
+        c.text("\u{E719}", &f_glyph_sm, CR { left: st_r.left + 10.0, top: st_r.top, right: st_r.left + 26.0, bottom: st_r.bottom }, acc_a(1.0));
+        c.text(&crate::lang::tr("Get more in AetherRS Store"), &f_sm, CR { left: st_r.left + 28.0, top: st_r.top, right: st_r.right - 8.0, bottom: st_r.bottom }, acc_a(1.0));
+        hits.push((st_r, StudioHit::OpenStore));
     }
-    } // end if left_open
+    } // end if left_ease > 0.01
 
     // ------------------------------------------------------------------ 3. RIGHT PANEL (COLLAPSIBLE PROPERTIES INSPECTOR)
-    if right_open {
+    if right_ease > 0.01 {
     let pad = 12.0;
-    let rp = studio_offset_rect(lay.right, right_dx, 0.0);
+    let rp = studio_offset_rect(lay_full.right, right_dx, 0.0);
     c.fill(rp, 16.0, panel_bg);
     c.stroke(rp, 16.0, border_c, 1.0);
 
@@ -2056,6 +2213,11 @@ fn studio_click(h: HWND, hit: StudioHit) {
         StudioHit::OpenNotchEdit => {
             wg_set_edit_mode(false);
             super::notch::notch_enter_edit();
+        }
+        StudioHit::OpenStore => {
+            let exe = crate::log::exe_dir().join("aetherstore.exe");
+            let arg = if GAL_CAT.get() == SEC_BAR { "--tab=themes" } else { "--tab=widgets" };
+            let _ = std::process::Command::new(exe).arg(arg).spawn();
         }
     }
 }

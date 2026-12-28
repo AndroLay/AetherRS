@@ -320,6 +320,57 @@ pub fn anim_step() {
         mark(&mut dirty, drag_pill);
     }
 
+    // Smooth 60fps envelope & cursor glide for authentic macOS Dock magnification.
+    if super::state::BAR_ZOOM.get() == 2 {
+        let hp = super::state::DOCK_HPILL.get();
+        let hx = DOCK_HX.get();
+        let active = hp >= 0 && hp < NBOTTOM && hx >= 0.0 && super::core_c2::dock_mag_pad(hp).0 > 0;
+        let cur_pill = if active {
+            super::state::DOCK_MAG_PILL.set(hp);
+            hp
+        } else {
+            super::state::DOCK_MAG_PILL.get()
+        };
+        let target_g = if active { 1.0 } else { 0.0 };
+        let g0 = super::state::DOCK_MAG_GAIN.get();
+        let g1 = if anim {
+            let k = aether_core::anim::part_in(if active { 0.14 } else { 0.18 }, dt);
+            let n = g0 + (target_g - g0) * k;
+            if (target_g - n).abs() < 0.004 { target_g } else { n }
+        } else {
+            target_g
+        };
+        let mut mac_dirty = (g1 - g0).abs() > 0.0005;
+        super::state::DOCK_MAG_GAIN.set(g1);
+        if active {
+            let x0 = super::state::DOCK_MAG_X.get();
+            let x1 = if !anim || x0 < 0.0 || g0 < 0.05 {
+                hx
+            } else {
+                let k = aether_core::anim::part_in(0.08, dt);
+                let n = x0 + (hx - x0) * k;
+                if (hx - n).abs() < 0.4 { hx } else { n }
+            };
+            if (x1 - x0).abs() > 0.1 {
+                mac_dirty = true;
+            }
+            super::state::DOCK_MAG_X.set(x1);
+        } else if g1 <= 0.001 {
+            super::state::DOCK_MAG_X.set(-1.0);
+            super::state::DOCK_MAG_PILL.set(-1);
+        }
+        if (target_g - g1).abs() > 0.004 || (active && (super::state::DOCK_MAG_X.get() - hx).abs() > 0.5) {
+            busy = true;
+        }
+        if mac_dirty && cur_pill >= 0 && cur_pill < NBOTTOM {
+            mark(&mut dirty, cur_pill);
+        }
+    } else if super::state::DOCK_MAG_GAIN.get() > 0.0 {
+        super::state::DOCK_MAG_GAIN.set(0.0);
+        super::state::DOCK_MAG_X.set(-1.0);
+        super::state::DOCK_MAG_PILL.set(-1);
+    }
+
     // the icon bounces when its program opens
     if !BOUNCE_KEY.borrow().is_empty() {
         let elapsed = unsafe { GetTickCount64() }.saturating_sub(BOUNCE_START.get());

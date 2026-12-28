@@ -202,7 +202,7 @@ pub struct Theme {
     pub unknown: usize,
 }
 
-/// What comes with AetherRS. A setting that isn't listed gets its default.
+/// Curated 5 signature built-in Global Themes. A setting that isn't listed gets its clean default.
 fn built_in() -> Vec<Theme> {
     let th = |name: &str, about: &str, v: &[(&'static str, &'static str, &str)]| Theme {
         name: name.into(),
@@ -212,64 +212,36 @@ fn built_in() -> Vec<Theme> {
         ..Default::default()
     };
     vec![
-        th("Aether", "The look AetherRS comes with", &[]),
-        // All of these are our own; nothing is named after or copied from another system.
-        th("Familiar", "Taskbar along the bottom and no notch", &[
-            ("shell", "theme", "system"), ("shell", "mode", "2"), ("shell", "barpos", "0"), ("shell", "iconsleft", "0"), ("shell", "tbopacity", "82"),
-            ("shell", "corners", "60"), ("shell", "notch", "0"), ("shell", "widgets", "0"), ("shell", "alttab", "0"),
-            ("shell", "notifstyle", "1"), ("shell", "hudstyle", "1"), ("shell", "kbdlang", "1"), ("shell", "barzoom", "0"), ("files", "surface", "mica"), ("shell", "bardesktop", "1"),
+        th("Aether Glass", "Signature AetherRS look — balanced floating dock, smooth glass, and adaptive notch", &[
+            ("shell", "theme", "system"), ("shell", "mode", "1"), ("shell", "barcorners", "75"),
+            ("shell", "corners", "75"), ("shell", "tbopacity", "72"), ("shell", "notchshape", "0"),
+            ("shell", "notchstyle", "0"), ("shell", "barzoom", "2"), ("files", "surface", "mica"),
         ]),
-        th("Morning", "Light and warm, with a dock of glass", &[
-            ("shell", "theme", "light"), ("shell", "accent", "F97316"), ("shell", "mode", "1"), ("shell", "corners", "80"), ("shell", "tbcolormode", "2"),
-            ("shell", "tbcolor", "FFE7D1"), ("shell", "tbopacity", "62"), ("shell", "barcorners", "85"), ("shell", "notchshape", "1"), ("shell", "hudstyle", "1"), ("files", "surface", "mica"),
+        th("macOS Frost", "Crisp luminous top bar + floating dock with smooth macOS magnification", &[
+            ("shell", "theme", "light"), ("shell", "accent", "2563EB"), ("shell", "mode", "3"),
+            ("shell", "barcorners", "88"), ("shell", "corners", "80"), ("shell", "tbopacity", "58"),
+            ("shell", "notchshape", "1"), ("shell", "notchstyle", "0"), ("shell", "notchopacity", "82"),
+            ("shell", "barzoom", "2"), ("shell", "iconframe", "1"), ("files", "surface", "glass"), ("files", "opacity", "86"),
         ]),
-        th("Plain", "Square, solid, and with the names of apps", &[
-            ("shell", "theme", "system"), ("shell", "mode", "2"), ("shell", "iconsleft", "1"), ("shell", "applabels", "1"), ("shell", "corners", "0"),
-            ("shell", "glass", "0"), ("shell", "tbstyle", "3"), ("shell", "tbcolormode", "1"), ("shell", "notch", "0"), ("shell", "widgets", "0"),
-            ("shell", "alttab", "1"), ("shell", "notifstyle", "1"), ("shell", "hudstyle", "1"), ("shell", "poplook", "1"), ("shell", "kbdlang", "1"), ("shell", "barzoom", "0"), ("files", "surface", "solid"), ("shell", "bardesktop", "1"),
+        th("Midnight Obsidian", "Deep high-contrast dark surfaces with indigo accents and floating dock", &[
+            ("shell", "theme", "dark"), ("shell", "accent", "818CF8"), ("shell", "mode", "1"),
+            ("shell", "barcorners", "85"), ("shell", "corners", "80"), ("shell", "tbcolormode", "2"),
+            ("shell", "tbcolor", "111424"), ("shell", "tbopacity", "86"), ("shell", "notchstyle", "3"),
+            ("shell", "notchopacity", "88"), ("shell", "barzoom", "1"), ("files", "surface", "mica"),
         ]),
-        th("Top bar and dock", "Apps below, everything else above", &[
-            ("shell", "mode", "3"), ("shell", "barcorners", "70"), ("shell", "notchshape", "1"), ("shell", "tbopacity", "60"),
+        th("Familiar Windows", "Classic bottom taskbar without notch — crisp, fast, and instantly familiar", &[
+            ("shell", "theme", "system"), ("shell", "mode", "2"), ("shell", "barpos", "0"),
+            ("shell", "iconsleft", "0"), ("shell", "tbopacity", "84"), ("shell", "corners", "60"),
+            ("shell", "notch", "0"), ("shell", "widgets", "0"), ("shell", "alttab", "0"),
+            ("shell", "notifstyle", "1"), ("shell", "hudstyle", "1"), ("shell", "kbdlang", "1"),
+            ("shell", "barzoom", "0"), ("files", "surface", "mica"), ("shell", "bardesktop", "1"),
         ]),
-        th("Game", "Dark and small, and out of the way", &[
-            ("shell", "theme", "dark"), ("shell", "mode", "1"), ("shell", "small", "1"), ("shell", "barhide", "2"), ("shell", "glass", "0"),
-            ("shell", "animpreset", "off"), ("shell", "tbstyle", "3"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "0B0D14"), ("shell", "widgets", "0"),
-            ("shell", "notchcompact", "1"), ("shell", "hudstyle", "2"), ("shell", "poplook", "1"), ("files", "surface", "solid"),
-        ]),
-        th("Midnight", "Dark, calm, and almost solid", &[
-            ("shell", "theme", "dark"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "12162E"), ("shell", "tbopacity", "92"), ("shell", "notchopacity", "95"),
-        ]),
-        th("Paper", "Light, with a classic taskbar", &[
-            ("shell", "theme", "light"), ("shell", "mode", "2"), ("shell", "tbcolormode", "1"), ("shell", "tbopacity", "88"),
-            ("shell", "notifstyle", "1"), ("shell", "notifpos", "1"), ("shell", "poplook", "1"),
-        ]),
-        th("Clear glass", "Lets your wallpaper shine through", &[
-            ("shell", "theme", "dark"), ("shell", "mode", "0"), ("shell", "tbcolormode", "0"), ("shell", "tbopacity", "35"), ("shell", "notchopacity", "60"),
-            ("shell", "animpreset", "quality"), ("files", "surface", "glass"), ("files", "opacity", "80"), ("shell", "hudstyle", "1"),
-        ]),
-        th("Light on memory", "No glass and no animations, for slower PCs", &[
-            ("shell", "theme", "dark"), ("shell", "glass", "0"), ("shell", "animpreset", "off"), ("shell", "tbcolormode", "1"), ("shell", "tbstyle", "3"), ("shell", "poplook", "1"), ("files", "surface", "solid"),
-        ]),
-        th("Breeze Glass", "Luminous top bar, floating dock, cool slate-blue accents, and crisp glass Explorer", &[
-            ("shell", "theme", "light"), ("shell", "accent", "2563EB"), ("shell", "mode", "3"), ("shell", "barcorners", "85"),
-            ("shell", "corners", "80"), ("shell", "tbopacity", "56"), ("shell", "notchshape", "0"), ("shell", "notchstyle", "1"),
-            ("shell", "notchopacity", "78"), ("shell", "iconframe", "1"), ("files", "surface", "glass"), ("files", "opacity", "86"),
-        ]),
-        th("Velvet Dusk", "Soft indigo and lavender dark palette with rounded dock and warm tinted notch", &[
-            ("shell", "theme", "dark"), ("shell", "accent", "A78BFA"), ("shell", "mode", "1"), ("shell", "barcorners", "90"),
-            ("shell", "corners", "85"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "1E1B2E"), ("shell", "tbopacity", "76"),
-            ("shell", "notchstyle", "3"), ("shell", "notchopacity", "84"), ("shell", "iconframe", "1"), ("files", "surface", "mica"),
-        ]),
-        th("Neon Pulse", "High-contrast midnight surface with vivid cyan accents and snappy dock motion", &[
-            ("shell", "theme", "dark"), ("shell", "accent", "06B6D4"), ("shell", "mode", "1"), ("shell", "barcorners", "60"),
-            ("shell", "corners", "55"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "0B0F1A"), ("shell", "tbopacity", "86"),
-            ("shell", "notchstyle", "4"), ("shell", "notchcolor", "0B0F1A"), ("shell", "notchborder", "2"), ("shell", "animpreset", "quality"),
-            ("shell", "iconframe", "2"), ("files", "surface", "glass"), ("files", "opacity", "84"),
-        ]),
-        th("Nordic Mist", "Calm frosted arctic slate palette with balanced taskbar and subtle surfaces", &[
-            ("shell", "theme", "dark"), ("shell", "accent", "60A5FA"), ("shell", "mode", "2"), ("shell", "barcorners", "40"),
-            ("shell", "corners", "50"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "1F2937"), ("shell", "tbopacity", "84"),
-            ("shell", "notchstyle", "0"), ("shell", "notchopacity", "86"), ("shell", "iconframe", "1"), ("files", "surface", "mica"),
+        th("Nordic Calm", "Frosted arctic slate palette with cool sky accents for long focus sessions", &[
+            ("shell", "theme", "dark"), ("shell", "accent", "60A5FA"), ("shell", "mode", "2"),
+            ("shell", "barcorners", "45"), ("shell", "corners", "55"), ("shell", "tbcolormode", "2"),
+            ("shell", "tbcolor", "1E293B"), ("shell", "tbopacity", "84"), ("shell", "notchshape", "0"),
+            ("shell", "notchstyle", "0"), ("shell", "notchopacity", "86"), ("shell", "iconframe", "1"),
+            ("files", "surface", "mica"),
         ]),
     ]
 }
@@ -596,6 +568,7 @@ pub fn theme_items() -> Vec<Item> {
         v.push(t("themes", key, title, what, true).i('\u{E73E}').g("What a Global Theme changes"));
     }
     v.push(t("themes", "askbar", "Ask which components to apply before changing a Global Theme", "Shows per-category checkboxes so your individual overrides stay safe", true).i('\u{E90E}').g("What a Global Theme changes"));
+    v.push(act(Act::Parity("open_aether_store"), "Get more themes in AetherRS Store (Preview)", "Open AetherRS Store to discover global themes, icon packs, cursor themes, and widgets").i('\u{E719}').g("Presets & backup"));
     v.push(act(Act::SaveTheme, "Save current look as Preset", "Saves your complete personalization configuration as a reusable preset").i('\u{E74E}').g("Presets & backup"));
     v.push(act(Act::DuplicateThemePreset, "Duplicate saved preset", "Create a copy of any saved theme preset to tweak safely").i('\u{E8C8}').g("Presets & backup"));
     v.push(act(Act::DeleteThemePreset, "Delete saved preset", "Remove a custom saved theme or preset without touching built-in themes").i('\u{E74D}').g("Presets & backup"));

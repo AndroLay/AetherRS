@@ -78,6 +78,8 @@ pub mod notepad;
 pub mod calc;
 /// Clock (`aetherclock.exe`).
 pub mod clock;
+/// AetherRS Store (`aetherstore.exe` — KDE Plasma Discover-inspired local & preview store).
+pub mod store_app;
 /// Snipping Tool editor (`aethersnip.exe`).
 pub mod snip;
 /// Live wallpaper (`aetherwall.exe`).

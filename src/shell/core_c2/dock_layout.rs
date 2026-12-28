@@ -1458,6 +1458,62 @@ pub fn invalidate_pills(bottom: bool, top: bool) {
     }
 }
 
+/// Transparent `(side_pad_px, headroom_px)` reserved around a horizontal floating dock pill when
+/// macOS Magnification (`BAR_ZOOM == 2`) is active, so the capsule expands smoothly left/right and
+/// magnified icons rise cleanly above the dock edge without ever clipping or overlapping.
+/// Because layered pixels with `alpha == 0` are natively click-through, this adds zero hit-test interference.
+pub fn dock_mag_pad(pi: i32) -> (i32, i32) {
+    if super::state::BAR_ZOOM.get() != 2 || SMALL.get() || pi < 0 || pi >= NBOTTOM || side_of(pi) != 0 {
+        return (0, 0);
+    }
+    let eligible = (pi == 0 && dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED);
+    if !eligible {
+        return (0, 0);
+    }
+    (s(68.0), s(30.0))
+}
+
+fn apply_dock_mag_headroom() {
+    let n = NITEMS.get().max(0) as usize;
+    let on_top = bar_on_top();
+    for pi in 0..NBOTTOM {
+        let (side, head) = dock_mag_pad(pi);
+        if side <= 0 && head <= 0 {
+            continue;
+        }
+        {
+            let mut pills = PILLS.borrow_mut();
+            let p = &mut pills[pi as usize];
+            if !p.want {
+                continue;
+            }
+            p.x -= side;
+            p.w += side * 2;
+            if on_top {
+                p.ht += head;
+            } else {
+                p.y -= head;
+                p.ht += head;
+            }
+        }
+        {
+            let mut items = ITEMS.borrow_mut();
+            for it in items.iter_mut().take(n) {
+                if it.pill == pi {
+                    it.x += side as f32;
+                }
+            }
+        }
+        if (pi == 0 && dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED) {
+            let mut sep = SEP_X.get();
+            for s_i in 0..NSEP.get().clamp(0, G_COUNT) as usize {
+                sep[s_i] += side as f32;
+            }
+            SEP_X.set(sep);
+        }
+    }
+}
+
 /// Arranges items and pills again and puts them in place.
 pub fn relayout() {
     if QUITTING.get() {
@@ -1486,6 +1542,7 @@ pub fn relayout() {
     build_bottom();
     build_top();
     place_bottom();
+    apply_dock_mag_headroom();
     place_top();
     let n = NITEMS.get() as usize;
     {

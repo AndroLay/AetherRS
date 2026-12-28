@@ -1,0 +1,1119 @@
+//! AetherRS Store (`aetherstore.exe`) — lightweight KDE Plasma Discover-inspired ecosystem browser
+//! for Global Themes, Icon Themes, Cursor Themes, Desktop Widgets, and Notch Styles.
+//!
+//! Zero background overhead when closed. Clearly marks the online catalog as **Preview · In Development**
+//! while providing real local package installation, live Shell/Edit Desktop integration, and File Explorer browsing.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+
+use aether_core::app_frame;
+use aether_core::canvas::{Canvas, Color, Font, Rect as CR};
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowExW, FindWindowW, GetClientRect,
+    GetMessageW, GetSystemMetrics, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SetCursor, ShowWindow, TranslateMessage, CW_USEDEFAULT, IDC_ARROW,
+    IDC_HAND, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, WM_CHAR, WM_CLOSE, WM_DESTROY,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
+    WM_SETCURSOR, WM_SIZE, WNDCLASSEXW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Cat {
+    Discover,
+    Themes,
+    Icons,
+    Cursors,
+    Widgets,
+    Notch,
+    Installed,
+}
+
+impl Cat {
+    const ALL: [Cat; 7] = [
+        Cat::Discover,
+        Cat::Themes,
+        Cat::Icons,
+        Cat::Cursors,
+        Cat::Widgets,
+        Cat::Notch,
+        Cat::Installed,
+    ];
+    fn label(self) -> &'static str {
+        match self {
+            Cat::Discover => "Discover",
+            Cat::Themes => "Global Themes",
+            Cat::Icons => "Icon Themes",
+            Cat::Cursors => "Cursor Themes",
+            Cat::Widgets => "Desktop Widgets",
+            Cat::Notch => "Notch Styles",
+            Cat::Installed => "Installed",
+        }
+    }
+    fn glyph(self) -> &'static str {
+        match self {
+            Cat::Discover => "\u{E719}",
+            Cat::Themes => "\u{E771}",
+            Cat::Icons => "\u{E8B9}",
+            Cat::Cursors => "\u{E8B0}",
+            Cat::Widgets => "\u{F246}",
+            Cat::Notch => "\u{E737}",
+            Cat::Installed => "\u{E896}",
+        }
+    }
+    fn folder(self) -> &'static str {
+        match self {
+            Cat::Themes => "themes",
+            Cat::Icons => "icons",
+            Cat::Cursors => "cursors",
+            Cat::Widgets => "widgets",
+            Cat::Notch => "notch",
+            _ => "packages",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct StoreItem {
+    id: &'static str,
+    name: &'static str,
+    cat: Cat,
+    author: &'static str,
+    version: &'static str,
+    size: &'static str,
+    summary: &'static str,
+    accent: (u8, u8, u8),
+    dark_preview: bool,
+    /// Optional INI key-values applied when user clicks Apply.
+    apply_ini: &'static [(&'static str, &'static str, &'static str)],
+    /// Optional widget ID to highlight/launch in Edit Desktop.
+    widget_id: Option<&'static str>,
+    in_dev_online: bool,
+}
+
+const CATALOG: &[StoreItem] = &[
+    StoreItem {
+        id: "theme-aether-glass",
+        name: "Aether Glass",
+        cat: Cat::Themes,
+        author: "AetherRS Team",
+        version: "1.0.0",
+        size: "12 KB",
+        summary: "Signature balanced glass theme with floating dock, macOS magnification, and adaptive notch.",
+        accent: (99, 102, 241),
+        dark_preview: false,
+        apply_ini: &[("shell", "theme", "system"), ("shell", "mode", "1"), ("shell", "barzoom", "2"), ("shell", "notchshape", "0")],
+        widget_id: None,
+        in_dev_online: false,
+    },
+    StoreItem {
+        id: "theme-macos-frost",
+        name: "macOS Frost",
+        cat: Cat::Themes,
+        author: "AetherRS Team",
+        version: "1.0.0",
+        size: "14 KB",
+        summary: "Luminous top bar with centered floating dock, wave magnification, and soft frosted surfaces.",
+        accent: (37, 99, 235),
+        dark_preview: false,
+        apply_ini: &[("shell", "theme", "light"), ("shell", "mode", "3"), ("shell", "barzoom", "2"), ("shell", "notchshape", "1"), ("shell", "accent", "2563EB")],
+        widget_id: None,
+        in_dev_online: false,
+    },
+    StoreItem {
+        id: "theme-midnight-obsidian",
+        name: "Midnight Obsidian",
+        cat: Cat::Themes,
+        author: "AetherRS Team",
+        version: "1.0.0",
+        size: "12 KB",
+        summary: "Deep high-contrast obsidian dark mode with indigo glow and calm floating dock.",
+        accent: (129, 140, 248),
+        dark_preview: true,
+        apply_ini: &[("shell", "theme", "dark"), ("shell", "mode", "1"), ("shell", "accent", "818CF8"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "111424")],
+        widget_id: None,
+        in_dev_online: false,
+    },
+    StoreItem {
+        id: "theme-familiar-win",
+        name: "Familiar Windows",
+        cat: Cat::Themes,
+        author: "AetherRS Team",
+        version: "1.0.0",
+        size: "10 KB",
+        summary: "Classic full-width bottom taskbar without notch — crisp, fast, and familiar.",
+        accent: (0, 120, 212),
+        dark_preview: false,
+        apply_ini: &[("shell", "theme", "system"), ("shell", "mode", "2"), ("shell", "notch", "0"), ("shell", "barzoom", "0")],
+        widget_id: None,
+        in_dev_online: false,
+    },
+    StoreItem {
+        id: "theme-nordic-calm",
+        name: "Nordic Calm",
+        cat: Cat::Themes,
+        author: "AetherRS Community",
+        version: "0.9.0",
+        size: "15 KB",
+        summary: "Arctic slate palette with muted sky-blue accents designed for long focus sessions.",
+        accent: (96, 165, 250),
+        dark_preview: true,
+        apply_ini: &[("shell", "theme", "dark"), ("shell", "mode", "2"), ("shell", "accent", "60A5FA"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "1E293B")],
+        widget_id: None,
+        in_dev_online: true,
+    },
+    StoreItem {
+        id: "icons-aether-fluent",
+        name: "Aether Fluent Icons",
+        cat: Cat::Icons,
+        author: "AetherRS Design",
+        version: "0.7.1",
+        size: "Preview",
+        summary: "Cohesive vector icon language for AetherRS apps, folders, and popular third-party tools.",
+        accent: (56, 189, 248),
+        dark_preview: false,
+        apply_ini: &[("shell", "iconframe", "1")],
+        widget_id: None,
+        in_dev_online: true,
+    },
+    StoreItem {
+        id: "icons-minimal-mono",
+        name: "Monochrome Crisp",
+        cat: Cat::Icons,
+        author: "Community Preview",
+        version: "0.4.0",
+        size: "Preview",
+        summary: "Clean high-contrast monochrome glyph aesthetic for distraction-free desktops.",
+        accent: (148, 163, 184),
+        dark_preview: true,
+        apply_ini: &[("shell", "iconframe", "2")],
+        widget_id: None,
+        in_dev_online: true,
+    },
+    StoreItem {
+        id: "cursor-bibata-modern",
+        name: "Modern Rounded Cursor",
+        cat: Cat::Cursors,
+        author: "Community Preview",
+        version: "0.5.0",
+        size: "Preview",
+        summary: "Smooth high-DPI pointer set inspired by KDE Plasma / Bibata style. Online download in development.",
+        accent: (249, 115, 22),
+        dark_preview: true,
+        apply_ini: &[],
+        widget_id: None,
+        in_dev_online: true,
+    },
+    StoreItem {
+        id: "cursor-high-contrast",
+        name: "Crisp High-Contrast Pointer",
+        cat: Cat::Cursors,
+        author: "AetherRS Accessibility",
+        version: "1.0.0",
+        size: "Local",
+        summary: "High-visibility enlarged pointer profile synced with Windows Accessibility cursor settings.",
+        accent: (16, 185, 129),
+        dark_preview: false,
+        apply_ini: &[],
+        widget_id: None,
+        in_dev_online: false,
+    },
+    StoreItem {
+        id: "widget-flip-clock",
+        name: "Frameless Flip Clock",
+        cat: Cat::Widgets,
+        author: "AetherRS Studio",
+        version: "1.0.0",
+        size: "Built-in",
+        summary: "Mechanical split-flap desktop clock with frameless dark tiles and subtle elevation shadow.",
+        accent: (245, 158, 11),
+        dark_preview: true,
+        apply_ini: &[],
+        widget_id: Some("flipclock"),
+        in_dev_online: false,
+    },
+    StoreItem {
+        id: "widget-system-rings",
+        name: "System Monitor Rings",
+        cat: Cat::Widgets,
+        author: "AetherRS Studio",
+        version: "1.0.0",
+        size: "Built-in",
+        summary: "Live CPU, Memory, and GPU radial gauges with instant surface style switching.",
+        accent: (59, 130, 246),
+        dark_preview: false,
+        apply_ini: &[],
+        widget_id: Some("system"),
+        in_dev_online: false,
+    },
+    StoreItem {
+        id: "widget-audio-spectrum",
+        name: "Audio Spectrum & Volume",
+        cat: Cat::Widgets,
+        author: "AetherRS Studio",
+        version: "1.0.0",
+        size: "Built-in",
+        summary: "Warm gold equalizer bars paired with instant desktop volume control.",
+        accent: (245, 184, 61),
+        dark_preview: true,
+        apply_ini: &[],
+        widget_id: Some("sound"),
+        in_dev_online: false,
+    },
+    StoreItem {
+        id: "widget-sticky-note",
+        name: "Sticky Note",
+        cat: Cat::Widgets,
+        author: "AetherRS Studio",
+        version: "1.0.0",
+        size: "Built-in",
+        summary: "Quick warm-yellow desktop note card that syncs cleanly with your workspace.",
+        accent: (234, 179, 8),
+        dark_preview: false,
+        apply_ini: &[],
+        widget_id: Some("sticky"),
+        in_dev_online: false,
+    },
+    StoreItem {
+        id: "notch-dynamic-island",
+        name: "Dynamic Island",
+        cat: Cat::Notch,
+        author: "AetherRS Shell",
+        version: "1.0.0",
+        size: "Built-in",
+        summary: "Floating capsule island with live media visualizer, downloads, and native monthly calendar.",
+        accent: (99, 102, 241),
+        dark_preview: true,
+        apply_ini: &[("shell", "notch", "1"), ("shell", "notchshape", "0"), ("shell", "notchstyle", "0")],
+        widget_id: None,
+        in_dev_online: false,
+    },
+    StoreItem {
+        id: "notch-classic-hang",
+        name: "Edge-Attached Notch",
+        cat: Cat::Notch,
+        author: "AetherRS Shell",
+        version: "1.0.0",
+        size: "Built-in",
+        summary: "Seamless top-edge hanging notch with unified single-surface glass and clean ear curves.",
+        accent: (59, 130, 246),
+        dark_preview: true,
+        apply_ini: &[("shell", "notch", "1"), ("shell", "notchshape", "1"), ("shell", "notchstyle", "0")],
+        widget_id: None,
+        in_dev_online: false,
+    },
+    StoreItem {
+        id: "notch-rect-bar",
+        name: "Minimal Rectangle Bar",
+        cat: Cat::Notch,
+        author: "AetherRS Shell",
+        version: "1.0.0",
+        size: "Built-in",
+        summary: "Crisp top-attached rectangular header surface without outer pill wrapping.",
+        accent: (16, 185, 129),
+        dark_preview: false,
+        apply_ini: &[("shell", "notch", "1"), ("shell", "notchshape", "2"), ("shell", "notchstyle", "0")],
+        widget_id: None,
+        in_dev_online: false,
+    },
+];
+
+fn store_root() -> PathBuf {
+    let base = std::env::var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| crate::log::exe_dir());
+    base.join("AetherRS").join("store")
+}
+
+fn item_dir(it: &StoreItem) -> PathBuf {
+    store_root().join(it.cat.folder()).join(it.id)
+}
+
+fn is_installed(it: &StoreItem) -> bool {
+    item_dir(it).join("manifest.json").exists()
+}
+
+fn install_local_pack(it: &StoreItem) -> Result<PathBuf, String> {
+    let dir = item_dir(it);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let manifest = format!(
+        "{{\n  \"id\": \"{}\",\n  \"name\": \"{}\",\n  \"category\": \"{}\",\n  \"author\": \"{}\",\n  \"version\": \"{}\",\n  \"status\": \"local_preview\"\n}}\n",
+        it.id,
+        it.name,
+        it.cat.folder(),
+        it.author,
+        it.version
+    );
+    std::fs::write(dir.join("manifest.json"), manifest).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+fn uninstall_local_pack(it: &StoreItem) -> Result<(), String> {
+    let dir = item_dir(it);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn open_in_explorer(path: &PathBuf) {
+    let _ = std::fs::create_dir_all(path);
+    let fm = crate::log::exe_dir().join("aetherfiles.exe");
+    if fm.exists() {
+        let _ = std::process::Command::new(fm).arg(path).spawn();
+    } else {
+        let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
+    }
+}
+
+fn notify_shell_reload(edit_desktop: bool) {
+    unsafe {
+        let msg = RegisterWindowMessageW(w!("AetherRS.SettingsChanged"));
+        if msg == 0 {
+            return;
+        }
+        let mut h = FindWindowW(w!("AetherRSShellMsg"), PCWSTR::null()).unwrap_or_default();
+        if h.0.is_null() {
+            h = FindWindowExW(Some(HWND(-3isize as _)), None, w!("AetherRSShellMsg"), PCWSTR::null())
+                .unwrap_or_default();
+        }
+        if !h.0.is_null() {
+            let wp = if edit_desktop { WPARAM(0x5747) } else { WPARAM(0) };
+            let _ = PostMessageW(Some(h), msg, wp, LPARAM(0));
+        }
+    }
+}
+
+fn apply_store_item(it: &StoreItem) -> String {
+    if !is_installed(it) {
+        let _ = install_local_pack(it);
+    }
+    let store = crate::aether_settings::model::Store::new();
+    for &(sec, key, val) in it.apply_ini {
+        let _ = store.set(sec, key, Some(val));
+    }
+    if it.id == "cursor-high-contrast" {
+        let _ = crate::aether_settings::model::windows::write("cursorsize", 64);
+    }
+    if !it.apply_ini.is_empty() {
+        notify_shell_reload(false);
+        return format!("Applied '{}' to AetherRS Shell.", it.name);
+    }
+    if it.widget_id.is_some() {
+        notify_shell_reload(true);
+        return format!("Opened Desktop Studio — drag '{}' onto your desktop.", it.name);
+    }
+    format!("Installed '{}' locally (online asset pack preview — in development).", it.name)
+}
+
+#[derive(Clone, PartialEq)]
+enum Hit {
+    Cat(Cat),
+    Card(usize),
+    Back,
+    Install(usize),
+    Apply(usize),
+    EditDesktop(usize),
+    Browse(usize),
+    Remove(usize),
+    BrowseRoot,
+    CheckOnline,
+    OpenSettings,
+}
+
+struct StoreUi {
+    cat: Cat,
+    query: String,
+    scroll: f32,
+    max_scroll: f32,
+    selected: Option<usize>,
+    hover: Option<Hit>,
+    hits: Vec<(CR, Hit)>,
+    toast: String,
+}
+
+impl StoreUi {
+    fn new(initial_cat: Cat) -> Self {
+        Self {
+            cat: initial_cat,
+            query: String::new(),
+            scroll: 0.0,
+            max_scroll: 0.0,
+            selected: None,
+            hover: None,
+            hits: Vec::new(),
+            toast: String::new(),
+        }
+    }
+
+    fn visible_indices(&self) -> Vec<usize> {
+        let q = self.query.trim().to_ascii_lowercase();
+        CATALOG
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| {
+                let cat_ok = match self.cat {
+                    Cat::Discover => true,
+                    Cat::Installed => is_installed(it),
+                    c => it.cat == c,
+                };
+                if !cat_ok {
+                    return false;
+                }
+                if q.is_empty() {
+                    return true;
+                }
+                it.name.to_ascii_lowercase().contains(&q)
+                    || it.summary.to_ascii_lowercase().contains(&q)
+                    || it.cat.label().to_ascii_lowercase().contains(&q)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+}
+
+thread_local! {
+    static UI: RefCell<StoreUi> = RefCell::new(StoreUi::new(Cat::Discover));
+}
+
+fn in_rect(r: CR, x: f32, y: f32) -> bool {
+    x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+}
+
+fn draw_item_preview(c: &Canvas, it: &StoreItem, r: CR, dark: bool, f_title: &Font, f_sm: &Font) {
+    let bg = if it.dark_preview {
+        Color { r: 0.09, g: 0.10, b: 0.14, a: 1.0 }
+    } else if dark {
+        Color { r: 0.16, g: 0.18, b: 0.24, a: 1.0 }
+    } else {
+        Color { r: 0.90, g: 0.93, b: 0.98, a: 1.0 }
+    };
+    let acc = Color {
+        r: it.accent.0 as f32 / 255.0,
+        g: it.accent.1 as f32 / 255.0,
+        b: it.accent.2 as f32 / 255.0,
+        a: 1.0,
+    };
+    let fg = if it.dark_preview || dark {
+        Color { r: 0.96, g: 0.97, b: 1.0, a: 0.95 }
+    } else {
+        Color { r: 0.08, g: 0.10, b: 0.16, a: 0.92 }
+    };
+    c.fill(r, 10.0, bg);
+    let mx = (r.left + r.right) * 0.5;
+    let my = (r.top + r.bottom) * 0.5;
+    let w = r.right - r.left;
+    let h = r.bottom - r.top;
+
+    match it.cat {
+        Cat::Themes => {
+            // Miniature desktop mockup with taskbar + accent wallpaper card
+            c.fill(CR { left: r.left + 12.0, top: r.top + 10.0, right: r.left + w * 0.52, bottom: r.bottom - 24.0 }, 7.0, Color { a: 0.25, ..acc });
+            c.fill(CR { left: r.left + w * 0.56, top: r.top + 10.0, right: r.right - 12.0, bottom: r.top + h * 0.48 }, 7.0, Color { a: 0.18, ..fg });
+            // Mini floating dock at bottom
+            let dw = (w * 0.62).min(130.0);
+            c.fill(CR { left: mx - dw * 0.5, top: r.bottom - 18.0, right: mx + dw * 0.5, bottom: r.bottom - 6.0 }, 6.0, Color { a: 0.85, ..acc });
+        }
+        Cat::Icons => {
+            let cols = [
+                acc,
+                Color { r: 0.06, g: 0.72, b: 0.50, a: 1.0 },
+                Color { r: 0.96, g: 0.62, b: 0.14, a: 1.0 },
+                Color { r: 0.66, g: 0.33, b: 0.97, a: 1.0 },
+            ];
+            for (i, col) in cols.iter().enumerate() {
+                let bx = mx - 62.0 + i as f32 * 34.0;
+                c.fill(CR { left: bx, top: my - 13.0, right: bx + 26.0, bottom: my + 13.0 }, 7.0, *col);
+            }
+        }
+        Cat::Cursors => {
+            c.circle(mx, my, 20.0, Color { a: 0.16, ..acc });
+            c.line(mx - 6.0, my - 11.0, mx - 6.0, my + 11.0, fg, 2.4);
+            c.line(mx - 6.0, my - 11.0, mx + 9.0, my + 4.0, fg, 2.4);
+            c.line(mx - 6.0, my + 11.0, mx + 9.0, my + 4.0, acc, 2.0);
+        }
+        Cat::Widgets => match it.widget_id {
+            Some("flipclock") => {
+                let b1 = CR { left: mx - 36.0, top: my - 18.0, right: mx - 4.0, bottom: my + 18.0 };
+                let b2 = CR { left: mx + 4.0, top: my - 18.0, right: mx + 36.0, bottom: my + 18.0 };
+                c.fill(b1, 6.0, Color { r: 0.16, g: 0.18, b: 0.23, a: 1.0 });
+                c.fill(b2, 6.0, Color { r: 0.16, g: 0.18, b: 0.23, a: 1.0 });
+                c.text("04", f_title, b1, Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
+                c.text("11", f_title, b2, Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
+            }
+            Some("system") => {
+                for (ri, col) in [
+                    Color { r: 0.23, g: 0.51, b: 0.96, a: 1.0 },
+                    Color { r: 0.06, g: 0.72, b: 0.50, a: 1.0 },
+                    Color { r: 0.66, g: 0.33, b: 0.97, a: 1.0 },
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let rx = mx + (ri as f32 - 1.0) * 32.0;
+                    c.stroke(CR { left: rx - 12.0, top: my - 12.0, right: rx + 12.0, bottom: my + 12.0 }, 12.0, *col, 2.6);
+                }
+            }
+            Some("sound") => {
+                for (bi, bh) in [12.0f32, 26.0, 36.0, 20.0, 32.0, 40.0, 18.0, 26.0].iter().enumerate() {
+                    let bx = mx - 38.0 + bi as f32 * 10.0;
+                    c.fill(CR { left: bx, top: r.bottom - 12.0 - bh, right: bx + 6.0, bottom: r.bottom - 12.0 }, 2.5, acc);
+                }
+            }
+            _ => {
+                let nr = CR { left: mx - 24.0, top: r.top + 10.0, right: mx + 24.0, bottom: r.bottom - 10.0 };
+                c.fill(nr, 7.0, acc);
+                c.text("Notes", f_sm, nr, Color { r: 0.14, g: 0.11, b: 0.04, a: 0.92 });
+            }
+        },
+        Cat::Notch => {
+            let top = if it.id == "notch-dynamic-island" { r.top + 16.0 } else { r.top + 4.0 };
+            let rad = if it.id == "notch-rect-bar" { 5.0 } else { 14.0 };
+            c.fill(CR { left: mx - 56.0, top, right: mx + 56.0, bottom: top + 28.0 }, rad, Color { r: 0.05, g: 0.06, b: 0.09, a: 0.96 });
+            c.circle(mx - 36.0, top + 14.0, 5.0, acc);
+            c.fill(CR { left: mx - 22.0, top: top + 11.0, right: mx + 36.0, bottom: top + 17.0 }, 3.0, Color { r: 0.95, g: 0.97, b: 1.0, a: 0.72 });
+        }
+        _ => {}
+    }
+}
+
+fn dpi_scale(hwnd: HWND) -> f32 {
+    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd) };
+    if dpi == 0 { 1.0 } else { (dpi as f32 / 96.0).max(0.5) }
+}
+
+fn paint(hwnd: HWND) {
+    let mut ps = PAINTSTRUCT::default();
+    let hdc = unsafe { BeginPaint(hwnd, &mut ps) };
+    let mut rc = RECT::default();
+    let _ = unsafe { GetClientRect(hwnd, &mut rc) };
+    let k = dpi_scale(hwnd);
+    let w = rc.right as f32 / k;
+    let h = rc.bottom as f32 / k;
+    let dark = app_frame::want_dark();
+    let acc = aether_core::canvas::accent(dark);
+    let on_acc = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+    let bg = if dark { Color { r: 0.095, g: 0.102, b: 0.125, a: 1.0 } } else { Color { r: 0.955, g: 0.962, b: 0.980, a: 1.0 } };
+    let side_bg = if dark { Color { r: 0.115, g: 0.122, b: 0.150, a: 1.0 } } else { Color { r: 0.985, g: 0.988, b: 0.996, a: 1.0 } };
+    let card_bg = if dark { Color { r: 0.140, g: 0.150, b: 0.182, a: 1.0 } } else { Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } };
+    let chip_bg = if dark { Color { r: 0.185, g: 0.198, b: 0.240, a: 1.0 } } else { Color { r: 0.920, g: 0.930, b: 0.955, a: 1.0 } };
+    let chip_hov = if dark { Color { r: 0.235, g: 0.250, b: 0.300, a: 1.0 } } else { Color { r: 0.870, g: 0.885, b: 0.925, a: 1.0 } };
+    let ink = |a: f32| if dark { Color { r: 0.98, g: 0.99, b: 1.0, a } } else { Color { r: 0.08, g: 0.10, b: 0.15, a } };
+    let border = ink(if dark { 0.12 } else { 0.10 });
+    let amber = Color { r: 0.92, g: 0.58, b: 0.08, a: 1.0 };
+    let green = Color { r: 0.08, g: 0.72, b: 0.48, a: 1.0 };
+
+    let _ = Canvas::with_cached(rc.right, rc.bottom, k, |c| {
+        c.fill(CR { left: 0.0, top: 0.0, right: w, bottom: h }, 0.0, bg);
+
+        let f_h1 = Font::new("Segoe UI Variable Display", 20.0, 700, true, k);
+        let f_h2 = Font::new("Segoe UI Variable Display", 15.0, 600, true, k);
+        let f_btn = Font::new("Segoe UI Variable Text", 12.5, 600, true, k);
+        let f_body = Font::new("Segoe UI Variable Text", 12.0, 400, true, k);
+        let f_sm = Font::new("Segoe UI Variable Text", 10.5, 400, true, k);
+        let f_glyph = Font::new("Segoe Fluent Icons", 14.0, 400, true, k);
+
+        let mut hits: Vec<(CR, Hit)> = Vec::with_capacity(64);
+        let (cur_cat, query, scroll, selected, hov, toast) = UI.with(|u| {
+            let s = u.borrow();
+            (s.cat, s.query.clone(), s.scroll, s.selected, s.hover.clone(), s.toast.clone())
+        });
+        let is_hov = |hh: &Hit| hov.as_ref() == Some(hh);
+
+        // --- LEFT SIDEBAR (KDE Plasma Discover style) ---
+        let side_w = 224.0;
+        c.fill(CR { left: 0.0, top: 0.0, right: side_w, bottom: h }, 0.0, side_bg);
+        c.line(side_w, 0.0, side_w, h, border, 1.0);
+
+        c.text("AetherRS Store", &f_h2, CR { left: 18.0, top: 18.0, right: side_w - 14.0, bottom: 42.0 }, ink(0.95));
+        // Honest Preview · In Development pill
+        let dev_pill = CR { left: 18.0, top: 44.0, right: 176.0, bottom: 64.0 };
+        c.fill(dev_pill, 10.0, Color { a: 0.16, ..amber });
+        c.text("Preview \u{00B7} In Development", &f_sm, CR { left: dev_pill.left + 9.0, top: dev_pill.top, right: dev_pill.right - 6.0, bottom: dev_pill.bottom }, amber);
+
+        let inst_count = CATALOG.iter().filter(|it| is_installed(it)).count();
+        let mut sy = 80.0;
+        for cat in Cat::ALL {
+            let rr = CR { left: 12.0, top: sy, right: side_w - 12.0, bottom: sy + 36.0 };
+            let on = cur_cat == cat && selected.is_none();
+            let hot = is_hov(&Hit::Cat(cat));
+            if on {
+                c.fill(rr, 9.0, acc);
+            } else if hot {
+                c.fill(rr, 9.0, chip_hov);
+            }
+            let fg = if on { on_acc } else { ink(0.90) };
+            c.text(cat.glyph(), &f_glyph, CR { left: rr.left + 12.0, top: rr.top, right: rr.left + 32.0, bottom: rr.bottom }, fg);
+            let lbl = if cat == Cat::Installed {
+                format!("Installed ({inst_count})")
+            } else {
+                cat.label().to_string()
+            };
+            c.text(&lbl, &f_btn, CR { left: rr.left + 38.0, top: rr.top, right: rr.right - 8.0, bottom: rr.bottom }, fg);
+            hits.push((rr, Hit::Cat(cat)));
+            sy += 40.0;
+        }
+
+        // Bottom sidebar actions: Browse Folder + Open Settings
+        let br_r = CR { left: 12.0, top: h - 92.0, right: side_w - 12.0, bottom: h - 56.0 };
+        c.fill(br_r, 9.0, if is_hov(&Hit::BrowseRoot) { chip_hov } else { chip_bg });
+        c.text("\u{E8B7}  Browse Store Folder", &f_sm, CR { left: br_r.left + 12.0, top: br_r.top, right: br_r.right - 8.0, bottom: br_r.bottom }, ink(0.90));
+        hits.push((br_r, Hit::BrowseRoot));
+
+        let st_r = CR { left: 12.0, top: h - 48.0, right: side_w - 12.0, bottom: h - 12.0 };
+        c.fill(st_r, 9.0, if is_hov(&Hit::OpenSettings) { chip_hov } else { chip_bg });
+        c.text("\u{E713}  AetherRS Settings", &f_sm, CR { left: st_r.left + 12.0, top: st_r.top, right: st_r.right - 8.0, bottom: st_r.bottom }, ink(0.90));
+        hits.push((st_r, Hit::OpenSettings));
+
+        // --- MAIN CONTENT AREA ---
+        let cx0 = side_w + 24.0;
+        let cx1 = (w - 24.0).max(cx0 + 260.0);
+
+        // Top search + online catalog status button
+        let sr = CR { left: cx0, top: 18.0, right: (cx1 - 178.0).max(cx0 + 180.0), bottom: 52.0 };
+        c.fill(sr, 10.0, card_bg);
+        c.stroke(sr, 10.0, border, 1.0);
+        let q_txt = if query.is_empty() { "Type to search themes, icons, cursors, widgets\u{2026}" } else { &query };
+        c.text(q_txt, &f_body, CR { left: sr.left + 14.0, top: sr.top, right: sr.right - 10.0, bottom: sr.bottom }, ink(if query.is_empty() { 0.48 } else { 0.94 }));
+
+        let on_r = CR { left: sr.right + 10.0, top: 18.0, right: cx1, bottom: 52.0 };
+        c.fill(on_r, 10.0, if is_hov(&Hit::CheckOnline) { chip_hov } else { chip_bg });
+        c.stroke(on_r, 10.0, border, 1.0);
+        c.text("Check online catalog", &f_sm, CR { left: on_r.left + 14.0, top: on_r.top, right: on_r.right - 10.0, bottom: on_r.bottom }, ink(0.88));
+        hits.push((on_r, Hit::CheckOnline));
+
+        // Honest In-Development info banner
+        let ban = CR { left: cx0, top: 64.0, right: cx1, bottom: 102.0 };
+        c.fill(ban, 10.0, Color { a: if dark { 0.14 } else { 0.10 }, ..amber });
+        c.stroke(ban, 10.0, Color { a: 0.35, ..amber }, 1.0);
+        c.text(
+            "Online catalog is currently in development. Local packages, built-in themes, widgets, and File Explorer browsing work right now.",
+            &f_sm,
+            CR { left: ban.left + 14.0, top: ban.top, right: ban.right - 12.0, bottom: ban.bottom },
+            ink(0.86),
+        );
+
+        let body_top = 116.0;
+        let body_bot = if toast.is_empty() { h - 16.0 } else { h - 54.0 };
+
+        if let Some(idx) = selected.filter(|&i| i < CATALOG.len()) {
+            // --- ITEM DETAIL VIEW ---
+            let it = &CATALOG[idx];
+            let back_r = CR { left: cx0, top: body_top, right: cx0 + 96.0, bottom: body_top + 32.0 };
+            c.fill(back_r, 8.0, if is_hov(&Hit::Back) { chip_hov } else { chip_bg });
+            c.text("\u{2190}  Back", &f_btn, CR { left: back_r.left + 12.0, top: back_r.top, right: back_r.right - 8.0, bottom: back_r.bottom }, ink(0.92));
+            hits.push((back_r, Hit::Back));
+
+            let det = CR { left: cx0, top: body_top + 44.0, right: cx1, bottom: (body_top + 360.0).min(body_bot) };
+            c.fill(det, 14.0, card_bg);
+            c.stroke(det, 14.0, border, 1.0);
+
+            let pv = CR { left: det.left + 20.0, top: det.top + 20.0, right: det.left + 260.0, bottom: det.top + 170.0 };
+            draw_item_preview(c, it, pv, dark, &f_h1, &f_sm);
+
+            let tx = pv.right + 22.0;
+            let tr = det.right - 20.0;
+            c.text(it.name, &f_h1, CR { left: tx, top: det.top + 18.0, right: tr, bottom: det.top + 48.0 }, ink(0.96));
+            let meta = format!("{}  \u{00B7}  by {}  \u{00B7}  v{}  \u{00B7}  {}", it.cat.label(), it.author, it.version, it.size);
+            c.text(&meta, &f_sm, CR { left: tx, top: det.top + 50.0, right: tr, bottom: det.top + 70.0 }, ink(0.62));
+            c.text(it.summary, &f_body, CR { left: tx, top: det.top + 76.0, right: tr, bottom: det.top + 120.0 }, ink(0.86));
+
+            let inst = is_installed(it);
+            let badge_txt = if inst {
+                "Installed locally"
+            } else if it.in_dev_online {
+                "Online pack · In Development (Local Preview Ready)"
+            } else {
+                "Built-in AetherRS Pack"
+            };
+            let badge_col = if inst { green } else if it.in_dev_online { amber } else { acc };
+            c.text(badge_txt, &f_sm, CR { left: tx, top: det.top + 126.0, right: tr, bottom: det.top + 146.0 }, badge_col);
+
+            // Action row
+            let ay = det.top + 190.0;
+            let mut ax = det.left + 20.0;
+            let mut add_btn = |lbl: &str, hit: Hit, primary: bool, danger: bool| {
+                let bw = (c.text_w(lbl, &f_btn) + 28.0).max(102.0);
+                let br = CR { left: ax, top: ay, right: ax + bw, bottom: ay + 36.0 };
+                let bg_b = if primary {
+                    acc
+                } else if danger {
+                    Color { r: 0.86, g: 0.24, b: 0.28, a: if is_hov(&hit) { 0.95 } else { 0.86 } }
+                } else if is_hov(&hit) {
+                    chip_hov
+                } else {
+                    chip_bg
+                };
+                let fg_b = if primary || danger { on_acc } else { ink(0.92) };
+                c.fill(br, 9.0, bg_b);
+                c.text(lbl, &f_btn, CR { left: br.left + 12.0, top: br.top, right: br.right - 8.0, bottom: br.bottom }, fg_b);
+                hits.push((br, hit));
+                ax += bw + 10.0;
+            };
+
+            if !inst {
+                add_btn("Install Local Pack", Hit::Install(idx), true, false);
+            } else {
+                add_btn("Apply Now", Hit::Apply(idx), true, false);
+            }
+            if !inst && (!it.apply_ini.is_empty() || it.widget_id.is_some()) {
+                add_btn("Install & Apply", Hit::Apply(idx), false, false);
+            }
+            if it.widget_id.is_some() || it.cat == Cat::Themes {
+                add_btn("Open Edit Desktop", Hit::EditDesktop(idx), false, false);
+            }
+            add_btn("Browse Folder", Hit::Browse(idx), false, false);
+            if inst {
+                add_btn("Uninstall", Hit::Remove(idx), false, true);
+            }
+
+            let path_s = format!("Local package directory: {}", item_dir(it).display());
+            c.text(&path_s, &f_sm, CR { left: det.left + 20.0, top: ay + 52.0, right: det.right - 20.0, bottom: ay + 74.0 }, ink(0.56));
+        } else {
+            // --- CATEGORY GRID VIEW ---
+            c.text(cur_cat.label(), &f_h1, CR { left: cx0, top: body_top, right: cx1, bottom: body_top + 30.0 }, ink(0.96));
+            let list_top = body_top + 38.0;
+            let vis = UI.with(|u| u.borrow().visible_indices());
+
+            let avail_w = (cx1 - cx0).max(240.0);
+            let cols = if avail_w >= 760.0 { 3 } else if avail_w >= 460.0 { 2 } else { 1 };
+            let gap = 14.0;
+            let card_w = (avail_w - gap * (cols - 1) as f32) / cols as f32;
+            let card_h = 186.0;
+            let rows = vis.len().div_ceil(cols);
+            let total_h = rows as f32 * (card_h + gap);
+            let view_h = (body_bot - list_top).max(60.0);
+            let max_sc = (total_h - view_h).max(0.0);
+            let sc = UI.with(|u| {
+                let mut s = u.borrow_mut();
+                s.max_scroll = max_sc;
+                s.scroll = s.scroll.clamp(0.0, max_sc);
+                s.scroll
+            });
+
+            c.set_clip(Some(CR { left: cx0 - 2.0, top: list_top, right: cx1 + 2.0, bottom: body_bot }));
+            if vis.is_empty() {
+                let empty_msg = if cur_cat == Cat::Installed {
+                    "No local store packages installed yet. Open Discover to install themes, icons, cursors, or widgets."
+                } else {
+                    "No packages match your search."
+                };
+                c.text(empty_msg, &f_body, CR { left: cx0 + 4.0, top: list_top + 18.0, right: cx1, bottom: list_top + 48.0 }, ink(0.60));
+            }
+            for (pos, &idx) in vis.iter().enumerate() {
+                let it = &CATALOG[idx];
+                let row = pos / cols;
+                let col = pos % cols;
+                let x = cx0 + col as f32 * (card_w + gap);
+                let y = list_top + row as f32 * (card_h + gap) - sc;
+                if y + card_h < list_top - 4.0 || y > body_bot + 4.0 {
+                    continue;
+                }
+                let cr = CR { left: x, top: y, right: x + card_w, bottom: y + card_h };
+                let hot = is_hov(&Hit::Card(idx));
+                c.fill(cr, 12.0, if hot { chip_hov } else { card_bg });
+                c.stroke(cr, 12.0, if hot { acc } else { border }, if hot { 1.5 } else { 1.0 });
+
+                let pv = CR { left: cr.left + 10.0, top: cr.top + 10.0, right: cr.right - 10.0, bottom: cr.top + 96.0 };
+                draw_item_preview(c, it, pv, dark, &f_h2, &f_sm);
+
+                c.text(it.name, &f_btn, CR { left: cr.left + 12.0, top: cr.top + 104.0, right: cr.right - 12.0, bottom: cr.top + 124.0 }, ink(0.95));
+                c.text(it.summary, &f_sm, CR { left: cr.left + 12.0, top: cr.top + 125.0, right: cr.right - 12.0, bottom: cr.top + 145.0 }, ink(0.64));
+
+                let inst = is_installed(it);
+                let (st_lbl, st_col) = if inst {
+                    ("Installed", green)
+                } else if it.in_dev_online {
+                    ("In Development", amber)
+                } else {
+                    ("Built-in", acc)
+                };
+                c.text(st_lbl, &f_sm, CR { left: cr.left + 12.0, top: cr.bottom - 28.0, right: cr.left + 130.0, bottom: cr.bottom - 8.0 }, st_col);
+                c.text(it.cat.label(), &f_sm, CR { left: cr.right - 110.0, top: cr.bottom - 28.0, right: cr.right - 10.0, bottom: cr.bottom - 8.0 }, ink(0.50));
+                if cr.bottom > list_top && cr.top < body_bot {
+                    hits.push((cr, Hit::Card(idx)));
+                }
+            }
+            c.set_clip(None);
+        }
+
+        // Bottom toast feedback bar
+        if !toast.is_empty() {
+            let tr = CR { left: cx0, top: h - 46.0, right: cx1, bottom: h - 12.0 };
+            c.fill(tr, 9.0, Color { a: 0.16, ..acc });
+            c.stroke(tr, 9.0, Color { a: 0.45, ..acc }, 1.0);
+            c.text(&toast, &f_sm, CR { left: tr.left + 14.0, top: tr.top, right: tr.right - 12.0, bottom: tr.bottom }, ink(0.92));
+        }
+
+        UI.with(|u| u.borrow_mut().hits = hits);
+        c.blit(hdc);
+    });
+    let _ = unsafe { EndPaint(hwnd, &ps) };
+}
+
+fn repaint(h: HWND) {
+    let _ = unsafe { InvalidateRect(Some(h), None, false) };
+}
+
+fn hit_at(h: HWND, x_px: i32, y_px: i32) -> Option<Hit> {
+    let k = dpi_scale(h);
+    let (x, y) = (x_px as f32 / k, y_px as f32 / k);
+    UI.with(|u| {
+        u.borrow()
+            .hits
+            .iter()
+            .rev()
+            .find(|(r, _)| in_rect(*r, x, y))
+            .map(|(_, h)| h.clone())
+    })
+}
+
+fn handle_click(h: HWND, hit: Hit) {
+    match hit {
+        Hit::Cat(cat) => UI.with(|u| {
+            let mut s = u.borrow_mut();
+            s.cat = cat;
+            s.selected = None;
+            s.scroll = 0.0;
+        }),
+        Hit::Card(idx) => UI.with(|u| u.borrow_mut().selected = Some(idx)),
+        Hit::Back => UI.with(|u| u.borrow_mut().selected = None),
+        Hit::Install(idx) => {
+            if let Some(it) = CATALOG.get(idx) {
+                let msg = match install_local_pack(it) {
+                    Ok(dir) => format!("Installed '{}' to {}", it.name, dir.display()),
+                    Err(e) => format!("Install failed: {e}"),
+                };
+                UI.with(|u| u.borrow_mut().toast = msg);
+            }
+        }
+        Hit::Apply(idx) => {
+            if let Some(it) = CATALOG.get(idx) {
+                let msg = apply_store_item(it);
+                UI.with(|u| u.borrow_mut().toast = msg);
+            }
+        }
+        Hit::EditDesktop(idx) => {
+            if let Some(it) = CATALOG.get(idx) {
+                let _ = install_local_pack(it);
+                notify_shell_reload(true);
+                UI.with(|u| u.borrow_mut().toast = "Opened AetherRS Desktop Studio.".into());
+            }
+        }
+        Hit::Browse(idx) => {
+            if let Some(it) = CATALOG.get(idx) {
+                let dir = item_dir(it);
+                open_in_explorer(&dir);
+                UI.with(|u| u.borrow_mut().toast = format!("Opened {} in File Explorer.", dir.display()));
+            }
+        }
+        Hit::Remove(idx) => {
+            if let Some(it) = CATALOG.get(idx) {
+                let msg = match uninstall_local_pack(it) {
+                    Ok(()) => format!("Uninstalled '{}' from local store.", it.name),
+                    Err(e) => format!("Uninstall failed: {e}"),
+                };
+                UI.with(|u| u.borrow_mut().toast = msg);
+            }
+        }
+        Hit::BrowseRoot => {
+            let dir = store_root();
+            open_in_explorer(&dir);
+            UI.with(|u| u.borrow_mut().toast = format!("Opened {} in File Explorer.", dir.display()));
+        }
+        Hit::CheckOnline => {
+            UI.with(|u| {
+                u.borrow_mut().toast = "Online catalog sync is currently in development. Local preview packs and manual folder browsing are available now.".into();
+            });
+        }
+        Hit::OpenSettings => {
+            let exe = crate::log::exe_dir().join("aethersettings.exe");
+            let _ = std::process::Command::new(exe).arg("--page=addons").spawn();
+        }
+    }
+    repaint(h);
+}
+
+unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            paint(h);
+            LRESULT(0)
+        }
+        WM_SIZE => {
+            repaint(h);
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            let x = (lp.0 & 0xFFFF) as i16 as i32;
+            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
+            let hit = hit_at(h, x, y);
+            let changed = UI.with(|u| {
+                let mut s = u.borrow_mut();
+                if s.hover != hit {
+                    s.hover = hit;
+                    true
+                } else {
+                    false
+                }
+            });
+            if changed {
+                repaint(h);
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let x = (lp.0 & 0xFFFF) as i16 as i32;
+            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
+            if let Some(hit) = hit_at(h, x, y) {
+                handle_click(h, hit);
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = -((wp.0 >> 16) as u16 as i16 as f32) / 120.0 * 48.0;
+            UI.with(|u| {
+                let mut s = u.borrow_mut();
+                s.scroll = (s.scroll + delta).clamp(0.0, s.max_scroll);
+            });
+            repaint(h);
+            LRESULT(0)
+        }
+        WM_CHAR => {
+            if let Some(ch) = char::from_u32(wp.0 as u32) {
+                if !ch.is_control() {
+                    UI.with(|u| {
+                        let mut s = u.borrow_mut();
+                        if s.query.chars().count() < 48 {
+                            s.query.push(ch);
+                            s.selected = None;
+                            s.scroll = 0.0;
+                        }
+                    });
+                    repaint(h);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            match wp.0 as u16 {
+                0x08 => {
+                    UI.with(|u| {
+                        let mut s = u.borrow_mut();
+                        s.query.pop();
+                        s.scroll = 0.0;
+                    });
+                    repaint(h);
+                }
+                0x1B => {
+                    let cleared = UI.with(|u| {
+                        let mut s = u.borrow_mut();
+                        if s.selected.is_some() {
+                            s.selected = None;
+                            true
+                        } else if !s.query.is_empty() {
+                            s.query.clear();
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    if cleared {
+                        repaint(h);
+                    }
+                }
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_SETCURSOR => {
+            let mut pt = POINT::default();
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt);
+            let cur = if hit_at(h, pt.x, pt.y).is_some() { IDC_HAND } else { IDC_ARROW };
+            if let Ok(c) = LoadCursorW(None, cur) {
+                SetCursor(Some(c));
+            }
+            LRESULT(1)
+        }
+        WM_CLOSE => {
+            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(h);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(h, msg, wp, lp),
+    }
+}
+
+pub fn run() -> i32 {
+    let mut initial_cat = Cat::Discover;
+    for arg in std::env::args().skip(1) {
+        if let Some(t) = arg.strip_prefix("--tab=") {
+            initial_cat = match t {
+                "themes" => Cat::Themes,
+                "icons" => Cat::Icons,
+                "cursors" => Cat::Cursors,
+                "widgets" => Cat::Widgets,
+                "notch" => Cat::Notch,
+                "installed" => Cat::Installed,
+                _ => Cat::Discover,
+            };
+        }
+    }
+    UI.with(|u| *u.borrow_mut() = StoreUi::new(initial_cat));
+
+    unsafe {
+        let hi = GetModuleHandleW(None).unwrap_or_default();
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(wnd_proc),
+            hInstance: hi.into(),
+            lpszClassName: w!("AetherRSStoreWnd"),
+            ..Default::default()
+        };
+        let _ = RegisterClassExW(&wc);
+
+        let sw = GetSystemMetrics(SM_CXSCREEN).max(960);
+        let sh = GetSystemMetrics(SM_CYSCREEN).max(640);
+        let ww = 1040.min(sw - 64);
+        let wh = 680.min(sh - 80);
+        let wx = ((sw - ww) / 2).max(20);
+        let wy = ((sh - wh) / 2).max(20);
+
+        let Ok(hwnd) = CreateWindowExW(
+            WS_EX_APPWINDOW,
+            w!("AetherRSStoreWnd"),
+            w!("AetherRS Store (Preview)"),
+            WS_OVERLAPPEDWINDOW,
+            wx,
+            wy,
+            ww,
+            wh,
+            None,
+            None,
+            Some(hi.into()),
+            None,
+        ) else {
+            return 1;
+        };
+        let dark = app_frame::want_dark();
+        app_frame::apply_frame(hwnd, dark, false);
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = InvalidateRect(Some(hwnd), None, false);
+
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    0
+}

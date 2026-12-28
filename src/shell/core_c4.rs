@@ -1065,9 +1065,20 @@ pub fn on_dpi(dpi: i32) {
 
 /// the item in pill `pi` at client x, or -1.
 pub fn hit_item(pi: i32, x: i32) -> i32 {
+    let xf = x as f32;
+    if super::state::BAR_ZOOM.get() == 2 && super::core_c2::dock_mag_pad(pi).0 > 0 {
+        let (fw, fh) = PILLS.borrow().get(pi as usize).map_or((0.0, 0.0), |p| (p.w as f32, p.ht as f32));
+        if let Some(ml) = super::core_c2::compute_mac_dock_layout(pi, fw, fh) {
+            for &(idx, vx, vw, _) in &ml.items {
+                if xf >= vx && xf < vx + vw {
+                    return idx;
+                }
+            }
+            return -1;
+        }
+    }
     let n = NITEMS.get().max(0) as usize;
     let items = ITEMS.borrow();
-    let xf = x as f32;
     for (i, it) in items.iter().enumerate().take(n) {
         if it.pill == pi && xf >= it.x && xf < it.x + it.w {
             return i as i32;
@@ -1253,6 +1264,9 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 if hp != pi || hx < 0.0 || (nx - hx).abs() > sf(1.0) {
                     super::state::DOCK_HPILL.set(pi);
                     DOCK_HX.set(nx);
+                    if super::state::BAR_ZOOM.get() == 2 {
+                        start_anim();
+                    }
                     let _ = w12_invalidate(h, None, false);
                 }
             }
@@ -1338,6 +1352,9 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             if super::state::DOCK_HPILL.get() == pi && DOCK_HX.get() >= 0.0 {
                 super::state::DOCK_HPILL.set(-1);
                 DOCK_HX.set(-1.0);
+                if super::state::BAR_ZOOM.get() == 2 {
+                    start_anim();
+                }
                 let _ = w12_invalidate(h, None, false);
             }
             let hot = HOT.get();

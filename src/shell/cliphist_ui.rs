@@ -490,8 +490,9 @@ fn clp_paint(h: HWND) {
         (FILT_LINK, "Links", 252.0, 310.0),
     ] {
         let on = filt == fid;
-        fill_rr(x0, 78.0, x1, 104.0, 13.0, if on { p.accent } else { p.chip }, if on { 0.95 } else { 0.85 });
-        text(lbl, TF_XS.borrow().as_ref(), x0 + 10.0, 78.0, x1 - 4.0, 104.0, if on { p.accent_ink } else { p.sub }, 1.0);
+        fill_rr(x0, 78.0, x1, 104.0, 13.0, if on { p.accent } else { p.chip }, if on { 0.96 } else { 0.85 });
+        let txt_col = if on { rgba(255, 255, 255, 1.0) } else { p.sub };
+        text(lbl, TF_XS.borrow().as_ref(), x0 + 10.0, 78.0, x1 - 4.0, 104.0, txt_col, 1.0);
     }
 
     // 4. Scrollable Notes-grade clip cards

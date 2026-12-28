@@ -362,19 +362,21 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_ERASEBKGND => return LRESULT(1),
         WM_STAGE_SYNC => stage_sync(),
         WM_TIMER => {
-            let done = {
+            let dt = ST_CLOCK.step();
+            let (pose_done, leaving) = {
                 let mut st = STAGE.borrow_mut();
                 let Some(s) = st.as_mut() else { return LRESULT(0) };
-                let part = aether_core::anim::part_in(0.24, ST_CLOCK.step());
+                let part = aether_core::anim::part_in(0.22, dt);
                 let go = |a: f32, b: f32| a + (b - a) * part;
                 let next = (go(s.now.0, s.to.0), go(s.now.1, s.to.1), go(s.now.2, s.to.2));
                 let done = (s.to.2 - next.2).abs() < 0.0015 && (s.to.0 - next.0).abs() < 1.0 && (s.to.1 - next.1).abs() < 1.0;
                 s.now = if done { s.to } else { next };
-                done.then_some(s.leaving)
+                (done, s.leaving)
             };
+            let drawer_busy = studio_step_anims(dt, leaving);
             stage_sync();
             let _ = unsafe { InvalidateRect(Some(h), None, false) };
-            if let Some(leaving) = done {
+            if pose_done && !drawer_busy {
                 aether_core::anim::beat_end(h, 1);
                 if leaving {
                     let _ = unsafe { DestroyWindow(h) };

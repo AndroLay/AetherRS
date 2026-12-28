@@ -114,15 +114,13 @@ pub fn set_pc_switch(s: PcSwitch, on: bool) -> Option<&'static str> {
             }
         }
         ColorFilter => {
-            q::acc_toggle_color_filter();
-            if pc_switch(s) != on {
-                return Some("Could not change Color filters in Windows.");
+            if let Err(msg) = q::acc_set_color_filter(on) {
+                return Some(msg);
             }
         }
         Contrast => {
-            q::acc_toggle_high_contrast();
-            if pc_switch(s) != on {
-                return Some("Could not change High contrast in Windows.");
+            if let Err(msg) = q::acc_set_high_contrast(on) {
+                return Some(msg);
             }
         }
         Narrator => {
@@ -131,15 +129,13 @@ pub fn set_pc_switch(s: PcSwitch, on: bool) -> Option<&'static str> {
             }
         }
         StickyKeys => {
-            q::acc_toggle_sticky_keys();
-            if pc_switch(s) != on {
-                return Some("Could not change Sticky keys in Windows.");
+            if let Err(msg) = q::acc_set_sticky_keys(on) {
+                return Some(msg);
             }
         }
         MonoAudio => {
-            q::acc_toggle_mono_audio();
-            if pc_switch(s) != on {
-                return Some("Could not change Mono audio in Windows.");
+            if let Err(msg) = q::acc_set_mono_audio(on) {
+                return Some(msg);
             }
         }
         Captions => {

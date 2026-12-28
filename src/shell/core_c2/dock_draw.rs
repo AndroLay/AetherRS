@@ -1004,44 +1004,149 @@ pub fn draw_item(idx: i32, h: f32) {
 /// Continuous macOS-style raised-cosine / parabolic Dock magnification wave curve.
 /// Given `cursor_pos` along the icon strip, each icon's resting center in `centers`, the average
 /// `slot_w`, and peak `strength` (default `0.625` for macOS: active 32->52px, ±1 44px, ±2 36px),
-/// returns `(scale_boost, pos_shift)` so neighboring icons smoothly part without overlapping.
+/// returns `(scale_boost, pos_shift)` using exact cumulative packing so neighboring icons glide
+/// apart smoothly with mathematically ZERO overlap.
 pub fn macos_dock_wave(cursor_pos: f32, centers: &[f32], slot_w: f32, strength: f32) -> Vec<(f32, f32)> {
     let n = centers.len();
     if n == 0 || strength <= 0.001 || slot_w <= 1.0 {
         return vec![(0.0, 0.0); n];
     }
-    // Radius = 2.55 slots yields: d=0 -> 1.00*strength (+62.5%), d=1 -> ~0.60*strength (+37.5%), d=2 -> ~0.20*strength (+12.5%).
-    let radius = slot_w * 2.55;
+    // Radius = 2.60 slots yields authentic macOS bell curve: d=0 -> 1.00*strength (+62.5%), d=1 -> ~0.60*strength, d=2 -> ~0.20*strength.
+    let radius = slot_w * 2.60;
     let mut boosts = vec![0.0f32; n];
     let mut extras = vec![0.0f32; n];
+    let mut total_extra = 0.0f32;
     for i in 0..n {
         let d = (centers[i] - cursor_pos).abs();
         if d < radius {
             let t = (d / radius).clamp(0.0, 1.0);
             let w = (std::f32::consts::FRAC_PI_2 * t).cos().powi(2);
             boosts[i] = strength * w;
-            // Extra footprint needed so enlarged icons glide apart smoothly without colliding.
-            extras[i] = slot_w * boosts[i] * 0.44;
+            // Full 105% of the icon's growth so adjacent icons never collide or overlap.
+            extras[i] = slot_w * boosts[i] * 1.05;
+            total_extra += extras[i];
         }
     }
-    // Symmetric outward displacement around the cursor center so the strip expands evenly both ways.
+    // Exact prefix-sum packing centered symmetrically around the strip: zero overlap guaranteed.
     let mut out = Vec::with_capacity(n);
+    let mut acc = -total_extra * 0.5;
     for i in 0..n {
-        let mut shift = 0.0f32;
-        for j in 0..n {
-            if j == i || extras[j] <= 0.001 {
-                continue;
-            }
-            if centers[j] < centers[i] {
-                shift += extras[j] * 0.5;
-            } else if centers[j] > centers[i] {
-                shift -= extras[j] * 0.5;
-            }
-        }
-        shift = shift.clamp(-slot_w * 0.56, slot_w * 0.56);
+        let shift = acc + extras[i] * 0.5;
+        acc += extras[i];
         out.push((boosts[i], shift));
     }
     out
+}
+
+/// Exact cumulative per-frame layout for a horizontal macOS Magnification dock pill.
+/// Guarantees mathematically zero overlap between every icon, separator, Start button, and Tray.
+pub struct MacDockLayout {
+    pub bar_l: f32,
+    pub bar_t: f32,
+    pub bar_r: f32,
+    pub bar_b: f32,
+    pub items: Vec<(i32, f32, f32, f32)>, // (item_idx, vis_x, vis_w, boost)
+    pub sep_x: [f32; G_COUNT as usize],
+}
+
+pub fn compute_mac_dock_layout(pi: i32, fw: f32, fh: f32) -> Option<MacDockLayout> {
+    let (side_i, head_i) = super::core_c2::dock_mag_pad(pi);
+    if side_i <= 0 && head_i <= 0 {
+        return None;
+    }
+    let side = side_i as f32;
+    let head = head_i as f32;
+    let on_top = super::core_c2::bar_on_top();
+    let bar_t = if on_top { 0.0 } else { head };
+    let bar_b = if on_top { (fh - head).max(12.0) } else { fh };
+
+    let n = NITEMS.get().max(0) as usize;
+    let v = ITEMS.borrow();
+    let mut order: Vec<(i32, f32, f32, i32, i32)> = Vec::new(); // (idx, dx, w, ty, app)
+    let mut app_w_sum = 0.0f32;
+    let mut app_cnt = 0usize;
+    for i in 0..n {
+        if let Some(it) = v.get(i) {
+            if it.pill == pi {
+                order.push((i as i32, it.dx, it.w, it.ty, it.app));
+                if it.ty == IT_APP {
+                    app_w_sum += it.w;
+                    app_cnt += 1;
+                }
+            }
+        }
+    }
+    drop(v);
+    order.sort_by(|a, b| a.1.total_cmp(&b.1));
+
+    let gain = if super::state::DOCK_MAG_PILL.get() == pi {
+        super::state::DOCK_MAG_GAIN.get().clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let hx = super::state::DOCK_MAG_X.get();
+    let ic = icon_size() as f32;
+    let slot = if app_cnt > 0 { (app_w_sum / app_cnt as f32).max(sf(36.0)) } else { sf(44.0) };
+    let radius = slot * 2.65;
+    let peak = 0.625f32;
+
+    let mut raw_boosts = vec![0.0f32; order.len()];
+    let mut raw_extras = vec![0.0f32; order.len()];
+    let mut raw_total = 0.0f32;
+    if gain > 0.002 && hx >= 0.0 {
+        for (k, &(_, dx, w, ty, app)) in order.iter().enumerate() {
+            if ty != IT_APP || super::core_c2::app_label(app).is_some() {
+                continue;
+            }
+            let cx = dx + w * 0.5;
+            let d = (cx - hx).abs();
+            if d < radius {
+                let t = (d / radius).clamp(0.0, 1.0);
+                let wave = (std::f32::consts::FRAC_PI_2 * t).cos().powi(2);
+                let b = peak * gain * wave;
+                raw_boosts[k] = b;
+                // Reserve full icon growth plus gentle breathing space so icons never touch or overlap.
+                let ew = (ic * b) + sf(6.0) * (b / peak);
+                raw_extras[k] = ew;
+                raw_total += ew;
+            }
+        }
+    }
+
+    let max_avail = (side * 2.0 - sf(6.0)).max(0.0);
+    let pack_k = if raw_total > max_avail && raw_total > 0.01 { max_avail / raw_total } else { 1.0 };
+    let total_extra = raw_total * pack_k;
+
+    let bar_l = (side - total_extra * 0.5).clamp(1.0, fw * 0.45);
+    let bar_r = (fw - side + total_extra * 0.5).clamp(bar_l + 20.0, fw - 1.0);
+
+    let mut sep_x = SEP_X.get();
+    let nsep = NSEP.get().clamp(0, G_COUNT) as usize;
+    let mut sep_done = [false; G_COUNT as usize];
+
+    let mut items_out = Vec::with_capacity(order.len());
+    let mut acc = -total_extra * 0.5;
+    for (k, &(idx, dx, w, _, _)) in order.iter().enumerate() {
+        for s_i in 0..nsep {
+            if !sep_done[s_i] && sep_x[s_i] <= dx {
+                sep_x[s_i] += acc;
+                sep_done[s_i] = true;
+            }
+        }
+        let ew = raw_extras[k] * pack_k;
+        let vis_x = dx + acc;
+        let vis_w = w + ew;
+        let boost = raw_boosts[k] * pack_k;
+        items_out.push((idx, vis_x, vis_w, boost));
+        acc += ew;
+    }
+    for s_i in 0..nsep {
+        if !sep_done[s_i] {
+            sep_x[s_i] += acc;
+        }
+    }
+
+    Some(MacDockLayout { bar_l, bar_t, bar_r, bar_b, items: items_out, sep_x })
 }
 
 /// Compute `(scale_boost, shift_px)` for taskbar app item `idx` matching the 3 standardized modes:
@@ -1104,15 +1209,20 @@ fn app_magnify_for(idx: i32, pill: i32, dock: bool) -> (f32, f32) {
 }
 
 fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
+    draw_item_at_ex(idx, x, w, 0.0, h, None);
+}
+
+fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: Option<f32>) {
     let it = {
         let v = ITEMS.borrow();
         let Some(it) = v.get(idx as usize).copied() else { return };
         it
     };
+    let h = bot_y - top_y;
     let pal = *PALETTE.borrow();
     let stands = super::core_c2::side_of(it.pill) != 0;
     let cx = (x + w / 2.0).round();
-    let cy = (h / 2.0).round();
+    let cy = (top_y + h / 2.0).round();
     let ic = if it.ty == IT_APP && super::core_c2::app_label(it.app).is_none() {
         (icon_size() as f32).min(it.w - sf(4.0)) // closer together when there are many
     } else {
@@ -1127,15 +1237,15 @@ fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
     let vins = if dock { ((h - sf(42.0) * super::core_c2::bar_scale()) / 2.0).round().max(sf(3.0)) } else { sf(4.0) };
     let bg = if stands {
         let v = if dock { ((w - sf(42.0) * super::core_c2::bar_scale()) / 2.0).round().max(sf(3.0)) } else { sf(4.0) };
-        rf(x + v, ins, x + w - v, h - ins)
+        rf(x + v, top_y + ins, x + w - v, bot_y - ins)
     } else {
-        rf(x + ins, vins, x + w - ins, h - vins)
+        rf(x + ins, top_y + vins, x + w - ins, bot_y - vins)
     };
     let rad = if dock { sf(12.0) } else { sf(5.0) };
     if it.ty == IT_APP && APPS.borrow().get(it.app as usize).is_some_and(|a| a.flash) {
         fill_rr(bg.left, bg.top, bg.right, bg.bottom, rad, pal.flash, 1.0);
     }
-    let hover_bg = !top && (it.ty != IT_APP || dock) && !matches!(it.ty, super::state::IT_GAP | super::state::IT_LINE);
+    let hover_bg = !top && (it.ty != IT_APP || (dock && mac_boost.is_none())) && !matches!(it.ty, super::state::IT_GAP | super::state::IT_LINE);
     if it.hov > 0.01 && hover_bg {
         fill_rr(bg.left, bg.top, bg.right, bg.bottom, rad, if pressed { pal.press } else { pal.hover }, it.hov);
     }
@@ -1145,15 +1255,21 @@ fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
             let Some((launch, nw)) = APPS.borrow().get(it.app as usize).map(|a| (a.launch.clone(), a.wins.len())) else {
                 return;
             };
-            // True macOS Dock wave magnification: continuous cosine bell curve across neighboring
-            // app icons with smooth elastic outward shift, subtle upward lift, and zero overlap.
-            let (mut mag, mag_shift) = app_magnify_for(idx, it.pill, dock);
+            // When `mac_boost` is Some(b), exact cumulative macOS packing has already placed this icon
+            // in its own non-overlapping expanded slot `(x, w)` with zero shift needed!
+            let (mut mag, mag_shift) = if let Some(b) = mac_boost {
+                (b, 0.0)
+            } else {
+                app_magnify_for(idx, it.pill, dock)
+            };
             if DRAG_ON.get() && idx == DRAG_ITEM.get() {
                 mag = mag.max(0.18);
             } else if SETTLE_K.get() > 0.0 && it.app == SETTLE_APP.get() {
                 mag = mag.max(0.18 * SETTLE_K.get());
             }
-            let max_s = if dock && super::state::BAR_ZOOM.get() == 2 {
+            let max_s = if mac_boost.is_some() {
+                (ic * 1.70).min(w - sf(2.0)).max(ic)
+            } else if dock && super::state::BAR_ZOOM.get() == 2 {
                 (h - sf(4.0)).max(ic * 1.625)
             } else {
                 (h - sf(6.0)).max(ic * 1.25)
@@ -1162,7 +1278,18 @@ fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
             if pressed && !DRAG_ON.get() {
                 s -= sf(2.0);
             }
-            let mut lift = ((s - ic) * 0.62).min((cy - s * 0.5 - sf(2.0)).max(0.0));
+            let mut lift = if mac_boost.is_some() {
+                // Authentic macOS Dock baseline: bottom edge stays anchored near the dock floor while
+                // enlarged icons rise seamlessly upward into the transparent headroom above the capsule.
+                let grow = (s - ic).max(0.0);
+                if super::core_c2::bar_on_top() {
+                    -(grow * 0.56)
+                } else {
+                    grow * 0.58 + sf(3.0) * (mag / 0.625).clamp(0.0, 1.0)
+                }
+            } else {
+                ((s - ic) * 0.62).min((cy - top_y - s * 0.5 - sf(2.0)).max(0.0))
+            };
             // With a name the icon sits at the left and the marks below it follow.
             let label = super::core_c2::app_label(it.app);
             let cx = if label.is_some() {
@@ -1189,10 +1316,10 @@ fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
             if let Some(n) = label {
                 let _own = crate::lang::raw();
                 let lx = x + slot_w() - sf(2.0);
-                text(&n, TF_TRAY.borrow().as_ref(), lx, 0.0, x + w - sf(6.0), h, mix_c(pal.sub, pal.text, 0.35 + 0.65 * it.act), 1.0);
+                text(&n, TF_TRAY.borrow().as_ref(), lx, top_y, x + w - sf(6.0), bot_y, mix_c(pal.sub, pal.text, 0.35 + 0.65 * it.act), 1.0);
             }
             let wins = APPS.borrow().get(it.app as usize).map(|a| a.wins.clone()).unwrap_or_default();
-            let by = h - sf(if dock { 6.0 } else { 4.0 });
+            let by = bot_y - sf(if dock { 5.0 } else { 4.0 });
             let bar = nw > 0 && super::compat::draw_button_extras(&wins, cx, cy - sf(1.0) - lift, s, by);
             if nw > 0 && !bar {
                 // the dot of a running program; it widens into an accent line when its window has the focus
@@ -1242,7 +1369,7 @@ fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
                 _ => {
                     draw_battery((x + tray_w() / 2.0).round(), cy, sf(19.0), pal.glyph, bg_c);
                     let pct = format!("{pct_v}%");
-                    text(&pct, TF_TRAY.borrow().as_ref(), x + tray_w() - sf(4.0), 0.0, x + w, h, pal.text, 1.0);
+                    text(&pct, TF_TRAY.borrow().as_ref(), x + tray_w() - sf(4.0), top_y, x + w, bot_y, pal.text, 1.0);
                 }
             }
         }
@@ -1266,9 +1393,23 @@ fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
         }
         IT_BELL => glyph(0xEA8F, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
         super::state::IT_LINE if stands => fill_rr((x + w * 0.26).round(), cy, (x + w * 0.74).round(), cy + 1.0, 0.0, pal.sep, 1.0),
-        super::state::IT_LINE => fill_rr(cx, (h * 0.26).round(), cx + 1.0, (h * 0.74).round(), 0.0, pal.sep, 1.0),
+        super::state::IT_LINE => fill_rr(cx, top_y + (h * 0.26).round(), cx + 1.0, top_y + (h * 0.74).round(), 0.0, pal.sep, 1.0),
         super::state::IT_STAT | super::state::IT_WEATHER | super::state::IT_SPEED..=super::state::IT_TITLE => {
-            if stands { super::widgets::bar_widget_draw_standing(it.ty, x, w, h) } else { super::widgets::bar_widget_draw(it.ty, x, w, h) }
+            if stands {
+                super::widgets::bar_widget_draw_standing(it.ty, x, w, h)
+            } else if top_y.abs() > 0.5 {
+                if let Some(rt) = RT.borrow().as_ref().cloned() {
+                    let mut old = Matrix3x2::default();
+                    unsafe {
+                        rt.GetTransform(&mut old);
+                        rt.SetTransform(&Matrix3x2 { M32: old.M32 + top_y, ..old });
+                    }
+                    super::widgets::bar_widget_draw(it.ty, x, w, h);
+                    unsafe { rt.SetTransform(&old) };
+                }
+            } else {
+                super::widgets::bar_widget_draw(it.ty, x, w, h)
+            }
         }
         super::state::IT_KBD => {
             let t = super::kbd::sign();
@@ -1505,6 +1646,13 @@ pub fn render_pill(h: HWND, pi: i32) {
     let classic = MODE.get() == MODE_CLASSIC && pi == 0 || MODE.get() == super::state::MODE_SPLIT && pi == 2;
     let ws = if widget { wg_scale(pi) } else { 1.0 };
     let wg_st = if widget { super::widgets::wg_style(pi) } else { Default::default() };
+    let mac_lay = if !widget && !classic && pi < NBOTTOM {
+        compute_mac_dock_layout(pi, fw, fh)
+    } else {
+        None
+    };
+    let bar_h_vis = mac_lay.as_ref().map_or(fh, |m| m.bar_b - m.bar_t);
+    let bar_w_vis = mac_lay.as_ref().map_or(fw, |m| m.bar_r - m.bar_l);
     let rad = if widget {
         sf(wg_st.corners.radius_dips()) * ws
     } else if pi >= P_TOP {
@@ -1512,7 +1660,7 @@ pub fn render_pill(h: HWND, pi: i32) {
     } else if classic {
         0.0
     } else {
-        (fh.min(fw) * 0.5 * super::state::BAR_ROUND.get() as f32 / 100.0).round()
+        (bar_h_vis.min(bar_w_vis) * 0.5 * super::state::BAR_ROUND.get() as f32 / 100.0).round()
     };
     mica_begin(h, &wr);
     let pal = *PALETTE.borrow();
@@ -1533,6 +1681,8 @@ pub fn render_pill(h: HWND, pi: i32) {
         }
     } else if widget {
         super::widgets::widget_draw_backdrop(pi, fw, fh, rad, WG_HOVER.get() == pi || WG_PILL.get() == pi);
+    } else if let Some(ref ml) = mac_lay {
+        surface_taskbar(ml.bar_l, ml.bar_t, ml.bar_r, ml.bar_b, rad);
     } else if pi < NBOTTOM {
         surface_taskbar(0.0, 0.0, fw, fh, rad);
     } else {
@@ -1561,6 +1711,29 @@ pub fn render_pill(h: HWND, pi: i32) {
                 let (cx, cy) = ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
                 fill_rr(r.left, r.top, r.right, r.bottom, (r.right - r.left) * 0.5, if LIGHT.get() { rgba(255, 255, 255, 0.94) } else { rgba(44, 46, 56, 0.94) }, 1.0);
                 glyph(g, TF_GLYPH_SM.borrow().as_ref(), cx, cy, sf(7.5), pal.text, 1.0);
+            }
+        }
+    } else if let Some(ref ml) = mac_lay {
+        // Draw items using exact cumulative macOS layout so every icon sits in its own expanded slot with zero overlap!
+        let mut dragged: Option<(i32, f32, f32, f32)> = None;
+        for &(i, vx, vw, boost) in &ml.items {
+            if DRAG_ON.get() && i == DRAG_ITEM.get() {
+                dragged = Some((i, vx, vw, boost));
+            } else {
+                draw_item_at_ex(i, vx, vw, ml.bar_t, ml.bar_b, Some(boost));
+            }
+        }
+        if let Some((i, vx, vw, boost)) = dragged {
+            draw_item_at_ex(i, vx, vw, ml.bar_t, ml.bar_b, Some(boost));
+        }
+        if pi < NBOTTOM && super::widgets::wg_is_edit_mode() {
+            super::widgets::bar_edit_overlay(pi, fw, fh);
+        }
+        if (pi == 0 && super::core_c2::dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED) {
+            let bh = ml.bar_b - ml.bar_t;
+            for s in 0..NSEP.get().clamp(0, G_COUNT) as usize {
+                let sx = ml.sep_x[s].round();
+                fill_rr(sx, ml.bar_t + (bh * 0.24).round(), sx + 1.0, ml.bar_t + (bh * 0.76).round(), 0.0, pal.sep, 1.0);
             }
         }
     } else {
@@ -1629,9 +1802,14 @@ pub fn glow_update() {
         }
         return;
     }
-    // The light only covers the dock: its window is TOPMOST, so it must not reach past the dock's edges onto the
-    // programs around it.
-    let r = RECT { left: d.x, top: d.y, right: d.x + d.w, bottom: d.y + d.ht };
+    // The light only covers the visible dock capsule (excluding transparent macOS magnification headroom/side padding).
+    let (side_p, head_p) = super::core_c2::dock_mag_pad(0);
+    let r = RECT {
+        left: d.x + side_p,
+        top: if super::core_c2::bar_on_top() { d.y } else { d.y + head_p },
+        right: d.x + d.w - side_p,
+        bottom: if super::core_c2::bar_on_top() { d.y + d.ht - head_p } else { d.y + d.ht },
+    };
     if unsafe { IsWindowVisible(glow) }.as_bool() && rect_eq(&r, &GLOW_APPLIED.get()) && !GLOW_DIRTY.get() {
         return;
     }

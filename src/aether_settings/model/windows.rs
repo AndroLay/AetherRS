@@ -57,8 +57,8 @@ const ALL: &[(&str, Place, i32)] = &[
     ("caretblink", Place::Own, 530),
     ("clipboard", Place::Reg(r"Software\Microsoft\Clipboard", &["EnableClipboardHistory"], false), 0),
     // Seeing, hearing, and typing
-    ("textscale", Place::Reg(r"Software\Microsoft\Accessibility", &["TextScaleFactor"], false), 100),
-    ("cursorsize", Place::Reg(r"Control Panel\Cursors", &["CursorBaseSize"], false), 32),
+    ("textscale", Place::Own, 100),
+    ("cursorsize", Place::Own, 32),
     ("animations", Place::Spi(0x1042, 0x1043, false), 1),
     ("notetime", Place::Spi(0x2016, 0x2017, false), 5),
     ("scrollbars", Place::Reg(r"Control Panel\Accessibility", &["DynamicScrollbars"], true), 0),
@@ -183,6 +183,8 @@ pub fn read(key: &str) -> Option<i32> {
                     i32::from(a[1] != 0)
                 }
                 "showhidden" => i32::from(crate::reg::get_dword(EXPLORER, "Hidden").unwrap_or(2) == 1),
+                "textscale" => (crate::reg::get_dword(r"Software\Microsoft\Accessibility", "TextScaleFactor").unwrap_or(100) as i32).clamp(100, 225),
+                "cursorsize" => (crate::reg::get_dword(r"Control Panel\Cursors", "CursorBaseSize").unwrap_or(32) as i32).clamp(32, 96),
                 _ => return None,
             }
         },
@@ -234,6 +236,40 @@ pub fn write(key: &str, n: i32) -> bool {
                 let ok = crate::reg::set_dword(EXPLORER, "Hidden", if n != 0 { 1 } else { 2 });
                 announce();
                 ok
+            }
+            "textscale" => {
+                let val = n.clamp(100, 225) as u32;
+                let ok = crate::reg::set_dword(r"Software\Microsoft\Accessibility", "TextScaleFactor", val);
+                if ok {
+                    use windows::Win32::Foundation::{LPARAM, WPARAM};
+                    use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE};
+                    let w = crate::wide::to_wide_z(r"Software\Microsoft\Accessibility");
+                    let mut res = 0usize;
+                    let _ = unsafe {
+                        SendMessageTimeoutW(
+                            HWND_BROADCAST,
+                            WM_SETTINGCHANGE,
+                            WPARAM(0),
+                            LPARAM(w.as_ptr() as isize),
+                            SMTO_ABORTIFHUNG,
+                            200,
+                            Some(&mut res),
+                        )
+                    };
+                    announce();
+                }
+                ok
+            }
+            "cursorsize" => {
+                let px = n.clamp(32, 96) as u32;
+                let ok1 = crate::reg::set_dword(r"Control Panel\Cursors", "CursorBaseSize", px);
+                // Windows 11 Accessibility scale index (1 = 32px .. 5 = 96px)
+                let acc_idx = ((px.saturating_sub(32)) / 16 + 1).clamp(1, 15);
+                let _ = crate::reg::set_dword(r"Software\Microsoft\Accessibility", "CursorSize", acc_idx);
+                // SPI_SETCURSORS (0x0057) reloads system cursors immediately at the new CursorBaseSize!
+                let ok2 = tell(0x0057, 0, std::ptr::null_mut());
+                announce();
+                ok1 && ok2
             }
             _ => false,
         },

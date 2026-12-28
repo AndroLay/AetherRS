@@ -665,6 +665,50 @@ impl App {
     }
 
     /// Inline Mobile Hotspot card: local Wi-Fi QR (~25% left) + inline editable SSID, Password, Band & Save (~75% right).
+    /// Windows 11-style Account Profile Hero Card inside `Accounts > Your info`.
+    fn draw_account_hero(&self, e: usize, x0: f32, x1: f32, y: f32) {
+        let p = self.pal;
+        let rh = self.heights[e];
+        let card_r = rf(x0 + 4.0, y + 4.0, x1 - 4.0, y + rh - 4.0);
+        self.fill(card_r, 12.0, p.card);
+        self.stroke(card_r, 12.0, p.line, 1.0);
+
+        let acc = model::win_parity::query_account();
+        let initial: String = acc
+            .username
+            .chars()
+            .find(|c| c.is_alphanumeric())
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_else(|| "U".into());
+
+        // Circular Fluent avatar on the left
+        let av_s = 68.0;
+        let av_l = card_r.left + 20.0;
+        let av_t = card_r.top + (card_r.bottom - card_r.top - av_s) * 0.5;
+        let av_r = rf(av_l, av_t, av_l + av_s, av_t + av_s);
+        self.fill(av_r, av_s * 0.5, alpha(p.accent, 0.92));
+        self.stroke(av_r, av_s * 0.5, alpha(p.accent, 0.35), 2.5);
+        self.text(&initial, &self.fonts.title, rf(av_l + 22.0, av_t + 16.0, av_l + av_s - 4.0, av_t + av_s - 10.0), D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
+
+        // Identity details on the right
+        let tx = av_l + av_s + 20.0;
+        let tr = card_r.right - 20.0;
+        self.text(&acc.username, &self.fonts.title, rf(tx, card_r.top + 18.0, tr, card_r.top + 50.0), p.text);
+        let sub = format!("{} \\ {}  \u{00B7}  Local account", acc.computer, acc.username);
+        self.text(&sub, &self.fonts.small, rf(tx, card_r.top + 50.0, tr, card_r.top + 70.0), p.sub);
+
+        // Privilege badge pill (Administrator vs Standard user)
+        let (role_lbl, role_col) = if acc.is_admin {
+            ("Administrator", rgb(34, 158, 92))
+        } else {
+            ("Standard user", p.accent)
+        };
+        let bw = 108.0;
+        let br = rf(tx, card_r.top + 74.0, tx + bw, card_r.top + 96.0);
+        self.fill(br, 6.0, alpha(role_col, 0.14));
+        self.text(role_lbl, &self.fonts.center, br, role_col);
+    }
+
     fn draw_hotspot_card(&self, e: usize, x0: f32, x1: f32, y: f32) {
         let p = self.pal;
         let rh = self.heights[e];
@@ -1118,6 +1162,7 @@ impl App {
                     match (&it.kind, it.look) {
                         (Kind::SmartPreset, _) => (MODES_H, 0.0),
                         (Kind::HotspotCard, _) => (258.0, 0.0),
+                        (Kind::AccountHero, _) => (116.0, 0.0),
                         (_, Look::SwitchTiles) => (ROW_H + TILE_H + 42.0, 0.0),
                         (Kind::Action(model::Act::ApplyTheme(_)), _) => (LOOK_H, 0.0),
                         (k @ (Kind::Gallery | Kind::Videos), _) => (ROW_H + self.shelf(k).len().div_ceil(model::gallery::ACROSS) as f32 * (PIC_H + PIC_GAP) + 8.0, 0.0),
@@ -2901,7 +2946,7 @@ impl App {
                         self.recording = if self.recording == Some(e) { None } else { Some(e) };
                         return;
                     }
-                    Kind::HotspotCard => Ok(None),
+                    Kind::HotspotCard | Kind::AccountHero => Ok(None),
                     Kind::Action(a) => {
                         let act = if opt == Some(CANCEL) { cancel_of(*a).unwrap_or(*a) } else { *a };
                         let said = model::run_action(act);
@@ -3361,6 +3406,7 @@ impl App {
                 }
                 Kind::Choice { .. } | Kind::LiveChoice { .. } => "Choose an option from the selector to switch modes immediately.",
                 Kind::HotspotCard => "Scan the QR code on the left, or edit Network name, Password, and Band on the right then click Save changes.",
+                Kind::AccountHero => "Displays your active Windows user identity, computer name, and privilege level.",
                 _ => "Click this row to open or run the corresponding action.",
             };
             steps.push((idx, title, format!("{desc} {action_hint}")));
@@ -4951,6 +4997,9 @@ impl App {
         if matches!(it.kind, Kind::HotspotCard) {
             return self.draw_hotspot_card(e, x0, x1, y);
         }
+        if matches!(it.kind, Kind::AccountHero) {
+            return self.draw_account_hero(e, x0, x1, y);
+        }
         if nearby::in_list(&it.kind) && self.near_page() {
             return self.draw_near(e, &it.kind, x0, x1, y);
         }
@@ -5424,7 +5473,7 @@ impl App {
                 }
                 track_l - 8.0
             }
-            Kind::HotspotCard => right,
+            Kind::HotspotCard | Kind::AccountHero => right,
             Kind::Action(a) => {
                 let label = if self.arm == Some((e, 0)) { Some("Click again") } else { action_label(*a) };
                 let Some(label) = label else {
