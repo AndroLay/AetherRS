@@ -2005,17 +2005,26 @@ fn studio_click(h: HWND, hit: StudioHit) {
             true
         }),
         StudioHit::ToggleLeftDrawer => {
-            STUDIO.borrow_mut().left_open = !STUDIO.borrow().left_open;
+            {
+                let mut st = STUDIO.borrow_mut();
+                st.left_open = !st.left_open;
+            }
             stage_make_room(0);
             studio_repaint();
         }
         StudioHit::ToggleRightDrawer => {
-            STUDIO.borrow_mut().right_open = !STUDIO.borrow().right_open;
+            {
+                let mut st = STUDIO.borrow_mut();
+                st.right_open = !st.right_open;
+            }
             stage_make_room(0);
             studio_repaint();
         }
         StudioHit::TogglePresetsPopover => {
-            STUDIO.borrow_mut().presets_open = !STUDIO.borrow().presets_open;
+            {
+                let mut st = STUDIO.borrow_mut();
+                st.presets_open = !st.presets_open;
+            }
             stage_make_room(0);
             studio_repaint();
         }
