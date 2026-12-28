@@ -333,11 +333,13 @@ fn nt_target(st: i32) -> NtGeo {
             let h_scale = super::state::NOTCH_HEIGHT.get().clamp(80, 130) as f32 / 100.0;
             let base_w = (2.0 * pad + gap * (cards.len() - 1) as f32 + CARD_W * cards.iter().map(|c| CARDS[*c].1).sum::<f32>()) * w_scale;
             let want_w = sf(base_w.clamp(LEAST_W * 0.80, NT_OPEN_W * 1.25));
-            // Without the line for notes the main page is as much lower; Edit Mode adds its inline control bar.
+            // Without the line for notes the main page is as much lower; floating Notch Edit Studio sits cleanly below live Notch.
             let low = !NT_SET.get() && NT_TAB.get() == NTT_HOME && !nt_note_visible();
-            let edit_extra = if NT_EDIT.get() { 88.0 } else { 0.0 };
-            let base_h = (if notif_exp { 392.0 } else if low { 276.0 } else { 320.0 }) + edit_extra;
-            let want_h = sf((base_h * h_scale).clamp(220.0, 560.0));
+            let live_base_h = (if notif_exp { 392.0 } else if low { 276.0 } else { 320.0 }) * h_scale;
+            let live_h = live_base_h.clamp(220.0, 440.0);
+            let edit_extra = if NT_EDIT.get() { NT_EDIT_GAP + NT_EDIT_STUDIO_H } else { 0.0 };
+            let mon_h = ((mon.bottom - mon.top).max(600) as f32 / sf(1.0).max(0.5)) - 48.0;
+            let want_h = sf((live_h + edit_extra).min(mon_h).max(220.0));
             let sw = sw / nt_k();
             g.w = if sw < want_w { sw.floor() } else { want_w };
             g.h = want_h;

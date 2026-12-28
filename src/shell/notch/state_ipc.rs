@@ -88,6 +88,22 @@ const NI_EDIT_CUSTOM_ADD: i32 = 618; // add/toggle custom page
 const NI_EDIT_PAGE: i32 = 620;  // 620..627: enable/disable page by PAGES index
 const NI_EDIT_CARD: i32 = 640;  // 640..643: toggle/restore card by CARDS index
 const NI_EDIT_HIDE_CARD: i32 = 650; // 650..653: hide a card directly on the Notch
+// Floating Notch Edit Studio controls (Part C: 4-tab visual studio directly below live Notch)
+const NI_EDIT_TAB: i32 = 660;       // 660..663: Layout & Cards | Appearance | Type & Motion | Sound & Alerts
+const NI_EDIT_ALL_SET: i32 = 665;   // Open full Settings > Personalisation > Notch
+const NI_EDIT_SHAPE: i32 = 670;     // 670..672: Floating | Attached | Flat Top
+const NI_EDIT_PAD_DN: i32 = 674;
+const NI_EDIT_PAD_UP: i32 = 675;
+const NI_EDIT_RAD_DN: i32 = 676;
+const NI_EDIT_RAD_UP: i32 = 677;
+const NI_EDIT_BORDER: i32 = 680;    // 680..682: Off | Subtle | Accent
+const NI_EDIT_SHADOW: i32 = 684;    // 684..686: 0% | 50% | 100%
+const NI_EDIT_ANIM: i32 = 688;      // 688..691: Spring | Smooth | Fast | Off
+const NI_EDIT_SOUND_TEST: i32 = 694;
+const NI_EDIT_SOUND_OPEN: i32 = 695;
+const NI_EDIT_NOTIF_OPEN: i32 = 696;
+const NT_EDIT_GAP: f32 = 12.0;
+const NT_EDIT_STUDIO_H: f32 = 216.0;
 const NI_SHELF_DRAG_ALL: i32 = 140;
 const NI_SHELF_COPY_ALL: i32 = 141;
 const NI_SHELF_CUT_ALL: i32 = 142;
@@ -128,8 +144,10 @@ static NT_PREV: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(NT_IDLE));
 static NT_TAB: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(NTT_HOME));
 // Notch Settings panel (gear button in the tab row); replaces the tab content while open.
 static NT_SET: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-// Direct Notch Edit Mode: inline controls + drag-and-drop reordering of tabs & cards without zooming out desktop.
+// Direct Notch Edit Mode: floating 4-tab Notch Edit Studio card below live Notch + smooth drag-and-drop.
 static NT_EDIT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static NT_EDIT_TAB: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static NT_DRAG_LAST_MS: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 // Drag-and-drop state in Edit Mode: kind (0=none, 1=tab, 2=card), item index in PAGES/CARDS, start x, cur x, active.
 static NT_DRAG_KIND: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 static NT_DRAG_ITEM: SyncCell<Cell<usize>> = SyncCell::new(Cell::new(0));

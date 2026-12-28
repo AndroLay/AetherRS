@@ -1398,101 +1398,270 @@ fn nt_note_visible() -> bool {
     !NT_SET.get() && !NT_EDIT.get() && (NT_TAB.get() == NTT_HOME && super::state::NOTCH_NOTE_ROW.get() || NT_TAB.get() == NTT_NOTES) || NT_NOTE_LEN.get() > 0
 }
 
-/// Inline Notch Edit Mode bar (size/width/height/gap/align/reset/done + pages, main page, rename, custom page, cards).
+/// Floating 4-tab Notch Edit Studio rendered cleanly below the live Notch (Part C).
 fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
-    bt_card(l, t, r, b, sf(12.0), &p.chip, &p.accent_line, 1.0);
-    let mut x = l + sf(8.0);
-    let r1_t = t + sf(7.0);
-    let r1_b = r1_t + sf(26.0);
-    let step_pair = |x: &mut f32, lbl: &str, val: i32, id_dn: i32, id_up: i32| {
-        let s_txt = format!("{lbl} {val}");
-        let lw = measure_text(&s_txt, TF_XS.borrow().as_ref()) + sf(6.0);
-        let bw = sf(22.0);
-        nt_button(*x, r1_t, *x + bw, r1_b, "-", id_dn, false);
-        *x += bw + sf(2.0);
-        wf_text_c(&s_txt, TF_XS.borrow().as_ref(), *x + lw * 0.5, r1_t, r1_b, &p.text);
-        *x += lw + sf(2.0);
-        nt_button(*x, r1_t, *x + bw, r1_b, "+", id_up, false);
-        *x += bw + sf(8.0);
-    };
-    step_pair(&mut x, "Size", super::state::NOTCH_SIZE.get(), NI_EDIT_SZ_DN, NI_EDIT_SZ_UP);
-    step_pair(&mut x, "W", super::state::NOTCH_WIDTH.get(), NI_EDIT_W_DN, NI_EDIT_W_UP);
-    step_pair(&mut x, "H", super::state::NOTCH_HEIGHT.get(), NI_EDIT_H_DN, NI_EDIT_H_UP);
-    step_pair(&mut x, "Gap", super::state::NOTCH_GAP.get(), NI_EDIT_GAP_DN, NI_EDIT_GAP_UP);
-    let align_l = x;
-    let align_w = sf(84.0);
-    if align_l + align_w < r - sf(142.0) {
-        const AL: [&str; 3] = ["L", "C", "R"];
-        let cur_a = match super::state::NOTCH_ALIGN.get() {
-            1 => 0,
-            2 => 2,
-            _ => 1,
-        };
-        nt_segment(align_l, r1_t, align_l + align_w, r1_b, &AL, cur_a, NI_EDIT_ALIGN);
-    }
-    let done_w = sf(58.0);
-    let rst_w = sf(58.0);
-    nt_button(r - sf(8.0) - done_w, r1_t, r - sf(8.0), r1_b, "Done", NI_EDIT_DONE, true);
-    nt_button(r - sf(14.0) - done_w - rst_w, r1_t, r - sf(14.0) - done_w, r1_b, "Reset", NI_EDIT_RESET, false);
+    // Floating frosted Studio container
+    bt_card(l, t, r, b, sf(16.0), &p.panel, &p.accent_line, 1.2);
+    let pad = sf(12.0);
+    let ix0 = l + pad;
+    let ix1 = r - pad;
 
-    // Row 2: Page enable/disable chips, Set main, Rename, + Custom page, and restore hidden cards.
-    let r2_t = r1_b + sf(7.0);
-    let r2_b = b - sf(7.0);
-    let mut px = l + sf(8.0);
-    let active_pages = super::state::NOTCH_PAGES.borrow().clone();
-    let cur_tab = NT_TAB.get();
-    let main_name = super::state::NOTCH_MAIN_PAGE.borrow().clone();
-    if NT_RENAME_IDX.get() >= 0 {
-        let buf = NT_RENAME_BUF.borrow().clone();
-        let prompt = format!("Rename page: {}_", buf);
-        bt_card(px, r2_t, r - sf(136.0), r2_b, sf(8.0), &p.panel, &p.accent, 1.0);
-        text(&prompt, TF_XS.borrow().as_ref(), px + sf(8.0), r2_t, r - sf(142.0), r2_b, p.text, 1.0);
-        nt_button(r - sf(130.0), r2_t, r - sf(68.0), r2_b, "Save", NI_EDIT_RENAME, true);
-        nt_button(r - sf(64.0), r2_t, r - sf(8.0), r2_b, "Cancel", NI_EDIT_MAIN, false);
-        return;
-    }
-    // Action chips on right of row 2: Set Main & Rename for the currently viewed page
-    let ren_w = sf(62.0);
-    let main_w = sf(74.0);
-    let cur_key = PAGES.iter().find(|(_, id)| *id == cur_tab).map(|(k, _)| *k).unwrap_or("home");
-    let is_main = main_name.eq_ignore_ascii_case(cur_key) || (main_name.is_empty() && cur_key == "home");
-    nt_button(r - sf(8.0) - ren_w, r2_t, r - sf(8.0), r2_b, "Rename", NI_EDIT_RENAME, false);
-    nt_button(r - sf(14.0) - ren_w - main_w, r2_t, r - sf(14.0) - ren_w, r2_b, if is_main { "Main \u{2605}" } else { "Set main" }, NI_EDIT_MAIN, is_main);
-    let max_px = r - sf(22.0) - ren_w - main_w;
+    // Header row: "Notch Edit Studio" | 4 Tabs | "All Settings"
+    let h0 = t + sf(10.0);
+    let h1 = h0 + sf(28.0);
+    text("Notch Edit Studio", TF_BS.borrow().as_ref(), ix0, h0, ix0 + sf(138.0), h1, p.text, 1.0);
+    let all_w = sf(84.0);
+    nt_button(ix1 - all_w, h0, ix1, h1, "All Settings", NI_EDIT_ALL_SET, false);
 
-    // Show toggleable page pills (and hidden Home cards if on Home/Custom)
-    if cur_tab == NTT_HOME || cur_tab == NTT_CUSTOM {
-        let shown_cards = if cur_tab == NTT_CUSTOM {
-            super::state::NOTCH_CUSTOM_CARDS.borrow().clone()
-        } else {
-            nt_cards()
-        };
-        const CLBL: [&str; 4] = ["Clock", "Media", "Timer", "System"];
-        for (ci, lbl) in CLBL.iter().enumerate() {
-            let on = shown_cards.contains(&ci);
-            let txt = if on { format!("\u{2713} {lbl}") } else { format!("+ {lbl}") };
-            let cw = measure_text(&txt, TF_XS.borrow().as_ref()) + sf(14.0);
-            if px + cw > max_px {
-                break;
-            }
-            nt_button(px, r2_t, px + cw, r2_b, &txt, NI_EDIT_CARD + ci as i32, on);
-            px += cw + sf(4.0);
-        }
-        px += sf(4.0);
-    }
-    const PLBL: [&str; 8] = ["Home", "Dl", "Shelf", "Timer", "Notes", "Notif", "Cal", "+ Custom"];
-    for (pi, lbl) in PLBL.iter().enumerate() {
-        let on = active_pages.contains(&pi);
-        let txt = if pi == 7 && on { "Custom \u{2713}" } else { lbl };
-        let pw = measure_text(txt, TF_XS.borrow().as_ref()) + sf(12.0);
-        if px + pw > max_px {
+    const TABS: [&str; 4] = ["Layout & Cards", "Appearance", "Type & Motion", "Sound & Alerts"];
+    let cur_tab = NT_EDIT_TAB.get().clamp(0, 3);
+    let mut tx = ix0 + sf(142.0);
+    let tab_max_r = ix1 - all_w - sf(10.0);
+    for (ti, lbl) in TABS.iter().enumerate() {
+        let tw = measure_text(lbl, TF_XS.borrow().as_ref()) + sf(18.0);
+        if tx + tw > tab_max_r {
             break;
         }
-        let id = if pi == 7 { NI_EDIT_CUSTOM_ADD } else { NI_EDIT_PAGE + pi as i32 };
-        nt_button(px, r2_t, px + pw, r2_b, txt, id, on);
-        px += pw + sf(4.0);
+        let on = cur_tab == ti as i32;
+        nt_chip(tx, h0 + sf(2.0), tx + tw, h1 - sf(2.0), lbl, NI_EDIT_TAB + ti as i32, on);
+        tx += tw + sf(6.0);
     }
+    fill_rr(ix0, h1 + sf(6.0), ix1, h1 + sf(7.0), 0.0, p.line, 1.0);
+
+    // Body area between header and footer
+    let body_t = h1 + sf(12.0);
+    let foot_t = b - sf(38.0);
+    let r1_t = body_t;
+    let r1_b = r1_t + sf(26.0);
+    let r2_t = r1_b + sf(10.0);
+    let r2_b = r2_t + sf(26.0);
+    let r3_t = r2_b + sf(10.0);
+    let r3_b = (r3_t + sf(26.0)).min(foot_t - sf(6.0));
+
+    let step_pair = |x: &mut f32, y0: f32, y1: f32, lbl: &str, val: i32, id_dn: i32, id_up: i32| {
+        let s_txt = format!("{lbl} {val}");
+        let lw = measure_text(&s_txt, TF_XS.borrow().as_ref()) + sf(8.0);
+        let bw = sf(22.0);
+        nt_button(*x, y0, *x + bw, y1, "-", id_dn, false);
+        *x += bw + sf(2.0);
+        wf_text_c(&s_txt, TF_XS.borrow().as_ref(), *x + lw * 0.5, y0, y1, &p.text);
+        *x += lw + sf(2.0);
+        nt_button(*x, y0, *x + bw, y1, "+", id_up, false);
+        *x += bw + sf(10.0);
+    };
+
+    match cur_tab {
+        0 => {
+            // Tab 0: Layout & Cards
+            let mut x = ix0;
+            const SHAPES: [&str; 3] = ["Floating", "Attached", "Flat"];
+            let cur_sh = super::state::NOTCH_SHAPE.get().clamp(0, 2) as usize;
+            nt_segment(x, r1_t, x + sf(186.0), r1_b, &SHAPES, cur_sh, NI_EDIT_SHAPE);
+            x += sf(196.0);
+            const AL: [&str; 3] = ["Left", "Center", "Right"];
+            let cur_a = match super::state::NOTCH_ALIGN.get() {
+                1 => 0,
+                2 => 2,
+                _ => 1,
+            };
+            nt_segment(x, r1_t, x + sf(156.0), r1_b, &AL, cur_a, NI_EDIT_ALIGN);
+            x += sf(166.0);
+            if x + sf(92.0) <= ix1 {
+                step_pair(&mut x, r1_t, r1_b, "Size", super::state::NOTCH_SIZE.get(), NI_EDIT_SZ_DN, NI_EDIT_SZ_UP);
+            }
+            if x + sf(82.0) <= ix1 {
+                step_pair(&mut x, r1_t, r1_b, "W", super::state::NOTCH_WIDTH.get(), NI_EDIT_W_DN, NI_EDIT_W_UP);
+            }
+            if x + sf(82.0) <= ix1 {
+                step_pair(&mut x, r1_t, r1_b, "H", super::state::NOTCH_HEIGHT.get(), NI_EDIT_H_DN, NI_EDIT_H_UP);
+            }
+
+            // Row 2: Gap, Pad, Cards toggle pills
+            let mut x2 = ix0;
+            step_pair(&mut x2, r2_t, r2_b, "Gap", super::state::NOTCH_GAP.get(), NI_EDIT_GAP_DN, NI_EDIT_GAP_UP);
+            step_pair(&mut x2, r2_t, r2_b, "Pad", super::state::NOTCH_PAD.get(), NI_EDIT_PAD_DN, NI_EDIT_PAD_UP);
+            let shown_cards = if NT_TAB.get() == NTT_CUSTOM {
+                super::state::NOTCH_CUSTOM_CARDS.borrow().clone()
+            } else {
+                nt_cards()
+            };
+            const CLBL: [&str; 4] = ["Clock", "Media", "Timer", "System"];
+            for (ci, lbl) in CLBL.iter().enumerate() {
+                let on = shown_cards.contains(&ci);
+                let txt = if on { format!("\u{2713} {lbl}") } else { format!("+ {lbl}") };
+                let cw = measure_text(&txt, TF_XS.borrow().as_ref()) + sf(16.0);
+                if x2 + cw > ix1 {
+                    break;
+                }
+                nt_button(x2, r2_t, x2 + cw, r2_b, &txt, NI_EDIT_CARD + ci as i32, on);
+                x2 += cw + sf(5.0);
+            }
+
+            // Row 3: Pages enable/disable + inline Rename & Set Main
+            if NT_RENAME_IDX.get() >= 0 {
+                let buf = NT_RENAME_BUF.borrow().clone();
+                let prompt = format!("Rename page: {}_", buf);
+                bt_card(ix0, r3_t, ix1 - sf(136.0), r3_b, sf(8.0), &p.chip, &p.accent, 1.0);
+                text(&prompt, TF_XS.borrow().as_ref(), ix0 + sf(8.0), r3_t, ix1 - sf(142.0), r3_b, p.text, 1.0);
+                nt_button(ix1 - sf(130.0), r3_t, ix1 - sf(68.0), r3_b, "Save", NI_EDIT_RENAME, true);
+                nt_button(ix1 - sf(64.0), r3_t, ix1, r3_b, "Cancel", NI_EDIT_MAIN, false);
+            } else {
+                let ren_w = sf(62.0);
+                let main_w = sf(74.0);
+                let cur_key = PAGES.iter().find(|(_, id)| *id == NT_TAB.get()).map(|(k, _)| *k).unwrap_or("home");
+                let main_name = super::state::NOTCH_MAIN_PAGE.borrow().clone();
+                let is_main = main_name.eq_ignore_ascii_case(cur_key) || (main_name.is_empty() && cur_key == "home");
+                nt_button(ix1 - ren_w, r3_t, ix1, r3_b, "Rename", NI_EDIT_RENAME, false);
+                nt_button(ix1 - ren_w - sf(6.0) - main_w, r3_t, ix1 - ren_w - sf(6.0), r3_b, if is_main { "Main \u{2605}" } else { "Set main" }, NI_EDIT_MAIN, is_main);
+                let max_px = ix1 - ren_w - main_w - sf(14.0);
+                let active_pages = super::state::NOTCH_PAGES.borrow().clone();
+                let mut px = ix0;
+                const PLBL: [&str; 8] = ["Home", "Dl", "Shelf", "Timer", "Notes", "Notif", "Cal", "+ Custom"];
+                for (pi, lbl) in PLBL.iter().enumerate() {
+                    let on = active_pages.contains(&pi);
+                    let txt = if pi == 7 && on { "Custom \u{2713}" } else { lbl };
+                    let pw = measure_text(txt, TF_XS.borrow().as_ref()) + sf(14.0);
+                    if px + pw > max_px {
+                        break;
+                    }
+                    let id = if pi == 7 { NI_EDIT_CUSTOM_ADD } else { NI_EDIT_PAGE + pi as i32 };
+                    nt_button(px, r3_t, px + pw, r3_b, txt, id, on);
+                    px += pw + sf(4.0);
+                }
+            }
+        }
+        1 => {
+            // Tab 1: Appearance (Surface, Opacity, Radius, Border, Shadow, Color Swatches)
+            const STYLES: [&str; 5] = ["Default", "Glass", "Solid", "Accent", "Custom"];
+            let st_sel = super::state::NOTCH_STYLE.get().clamp(0, 4) as usize;
+            text("Surface", TF_XS.borrow().as_ref(), ix0, r1_t, ix0 + sf(64.0), r1_b, p.sub, 1.0);
+            nt_segment(ix0 + sf(66.0), r1_t, ix0 + sf(366.0), r1_b, &STYLES, st_sel, NI_ST_STYLE);
+            let mut rx = ix0 + sf(380.0);
+            if rx + sf(112.0) <= ix1 {
+                step_pair(&mut rx, r1_t, r1_b, "Radius", super::state::NOTCH_CORNERS.get(), NI_EDIT_RAD_DN, NI_EDIT_RAD_UP);
+            }
+
+            const OPS: [&str; 5] = ["40%", "60%", "75%", "84%", "100%"];
+            let cur_op = super::state::NOTCH_OPACITY.get();
+            let op_sel = NOTCH_OP_VALS.iter().enumerate().min_by_key(|(_, &v)| (v - cur_op).abs()).map(|(i, _)| i).unwrap_or(3);
+            text("Opacity", TF_XS.borrow().as_ref(), ix0, r2_t, ix0 + sf(64.0), r2_b, p.sub, 1.0);
+            nt_segment(ix0 + sf(66.0), r2_t, ix0 + sf(316.0), r2_b, &OPS, op_sel, NI_ST_OP);
+            const BORDS: [&str; 3] = ["No Border", "Subtle", "Accent"];
+            let b_sel = super::state::NOTCH_BORDER.get().clamp(0, 2) as usize;
+            if ix0 + sf(520.0) <= ix1 {
+                nt_segment(ix0 + sf(330.0), r2_t, ix0 + sf(520.0), r2_b, &BORDS, b_sel, NI_EDIT_BORDER);
+            }
+
+            // Row 3: Shadow strength + Custom background swatches
+            const SHADS: [&str; 3] = ["No Shadow", "Soft", "Full"];
+            let sh_sel = match super::state::NOTCH_SHADOW.get() {
+                0..=15 => 0,
+                16..=75 => 1,
+                _ => 2,
+            };
+            text("Shadow", TF_XS.borrow().as_ref(), ix0, r3_t, ix0 + sf(64.0), r3_b, p.sub, 1.0);
+            nt_segment(ix0 + sf(66.0), r3_t, ix0 + sf(264.0), r3_b, &SHADS, sh_sel, NI_EDIT_SHADOW);
+            let mut sx = ix0 + sf(282.0);
+            let cur_c = super::state::NOTCH_COLOR.get();
+            for (i, (_, hex)) in NOTCH_COL_VALS.iter().enumerate() {
+                let sw = sf(22.0);
+                if sx + sw > ix1 {
+                    break;
+                }
+                let sy = r3_t + (r3_b - r3_t - sw) * 0.5;
+                let col = rgba(((hex >> 16) & 0xFF) as i32, ((hex >> 8) & 0xFF) as i32, (hex & 0xFF) as i32, 1.0);
+                fill_rr(sx, sy, sx + sw, sy + sw, sw * 0.5, col, 1.0);
+                let border = if *hex == cur_c { p.accent } else { p.line };
+                bt_card(sx, sy, sx + sw, sy + sw, sw * 0.5, &rgba(0, 0, 0, 0.0), &border, if *hex == cur_c { 2.0 } else { 1.0 });
+                nt_hit(sx - sf(3.0), sy - sf(3.0), sx + sw + sf(3.0), sy + sw + sf(3.0), NI_ST_COL + i as i32);
+                sx += sw + sf(10.0);
+            }
+        }
+        2 => {
+            // Tab 2: Type & Motion (Animation, Hover Open Delay, Behavior Chips)
+            const ANIMS: [&str; 4] = ["Spring", "Smooth", "Fast", "Off"];
+            let a_sel = super::state::NOTCH_ANIM.get().clamp(0, 3) as usize;
+            text("Animation", TF_XS.borrow().as_ref(), ix0, r1_t, ix0 + sf(76.0), r1_b, p.sub, 1.0);
+            nt_segment(ix0 + sf(78.0), r1_t, ix0 + sf(330.0), r1_b, &ANIMS, a_sel, NI_EDIT_ANIM);
+
+            const HOLD: [&str; 4] = ["Quick", "Normal", "Slow", "Never"];
+            let hold = super::state::NOTCH_HOLD.get();
+            let hs = NOTCH_HOLD_VALS.iter().position(|&v| v == hold).unwrap_or(1);
+            text("Top edge", TF_XS.borrow().as_ref(), ix0, r2_t, ix0 + sf(76.0), r2_b, p.sub, 1.0);
+            nt_segment(ix0 + sf(78.0), r2_t, ix0 + sf(330.0), r2_b, &HOLD, hs, NI_ST_HOLD);
+
+            // Behavior toggles row
+            let mut bx = ix0;
+            for (lbl, id, on) in [
+                ("Always show line", NI_SYS_ALWAYS, NOTCH_ALWAYS.get()),
+                ("System HUD", NI_ST_HUD, NOTCH_HUD.get()),
+                ("Auto Media", NI_SYS_MEDIA, NOTCH_LIVE.get()),
+                ("Temp Media", NI_SYS_MEDTEMP, NOTCH_MEDIA_TEMP.get()),
+                ("Lyrics", NI_SYS_LYR, NOTCH_LYRICS.get()),
+            ] {
+                let bw = measure_text(lbl, TF_XS.borrow().as_ref()) + sf(20.0);
+                if bx + bw > ix1 {
+                    break;
+                }
+                nt_button(bx, r3_t, bx + bw, r3_b, lbl, id, on);
+                bx += bw + sf(6.0);
+            }
+        }
+        _ => {
+            // Tab 3: Sound & Alerts
+            text(
+                "Configure notification chimes, sound preview volume, and Focus / Do Not Disturb alerts.",
+                TF_XS.borrow().as_ref(),
+                ix0,
+                r1_t,
+                ix1,
+                r1_b,
+                p.sub,
+                1.0,
+            );
+            let mut bx = ix0;
+            for (lbl, id, acc) in [
+                ("Play Test Chime", NI_EDIT_SOUND_TEST, false),
+                ("Notification Sound Settings", NI_EDIT_SOUND_OPEN, true),
+                ("Windows Notification Rules", NI_EDIT_NOTIF_OPEN, false),
+            ] {
+                let bw = measure_text(lbl, TF_XS.borrow().as_ref()) + sf(24.0);
+                if bx + bw > ix1 {
+                    break;
+                }
+                nt_button(bx, r2_t, bx + bw, r2_b, lbl, id, acc);
+                bx += bw + sf(8.0);
+            }
+            text(
+                "Tip: Hover or drag any tab or card inside the live Notch above to reorder without leaving Edit Mode.",
+                TF_XS.borrow().as_ref(),
+                ix0,
+                r3_t,
+                ix1,
+                r3_b,
+                p.sub,
+                1.0,
+            );
+        }
+    }
+
+    // Footer bar: Reset | Hint | Done
+    fill_rr(ix0, foot_t - sf(2.0), ix1, foot_t - sf(1.0), 0.0, p.line, 1.0);
+    let fb_t = foot_t + sf(4.0);
+    let fb_b = b - sf(8.0);
+    let rst_w = sf(66.0);
+    let done_w = sf(74.0);
+    nt_button(ix0, fb_t, ix0 + rst_w, fb_b, "Reset", NI_EDIT_RESET, false);
+    nt_button(ix1 - done_w, fb_t, ix1, fb_b, "Done", NI_EDIT_DONE, true);
+    wf_text_c(
+        "Drag tabs or Home cards above to reorder  \u{00B7}  Esc to exit",
+        TF_XS.borrow().as_ref(),
+        (ix0 + rst_w + ix1 - done_w) * 0.5,
+        fb_t,
+        fb_b,
+        &p.sub,
+    );
 }
 
 /// Custom Notch page rendering the user-selected cards (`[shell] notchcustom_cards`).
@@ -1625,9 +1794,10 @@ fn nt_draw_open(w: f32, h: f32) {
     }
     let b0 = t1 + sf(10.0);
     let note = nt_note_visible();
-    let edit_h = if on_edit { sf(78.0) } else { 0.0 };
+    let studio_total = if on_edit { sf(NT_EDIT_GAP + NT_EDIT_STUDIO_H) } else { 0.0 };
+    let live_h = (h - studio_total).max(b0 + sf(80.0));
     let b1 = if on_edit {
-        h - pad - edit_h - sf(8.0)
+        live_h - pad
     } else if note {
         h - pad - sf(34.0) - sf(10.0)
     } else {
@@ -1656,9 +1826,15 @@ fn nt_draw_open(w: f32, h: f32) {
             if on_edit {
                 bt_card(*l, b0, *r, b1, sf(16.0), &rgba(0, 0, 0, 0.0), &p.accent_line, 1.5);
                 if cards.len() > 1 {
-                    let xb = *r - sf(6.0);
-                    let xt = b0 + sf(6.0);
-                    nt_button(xb - sf(20.0), xt, xb, xt + sf(20.0), "\u{00D7}", NI_EDIT_HIDE_CARD + *card as i32, false);
+                    // Crisp top-right badge strictly inside card padding so × never clips or overlaps title text
+                    let xsz = sf(20.0);
+                    let xr = *r - sf(8.0);
+                    let xl = xr - xsz;
+                    let xt = b0 + sf(8.0);
+                    let xb = xt + xsz;
+                    bt_card(xl, xt, xr, xb, xsz * 0.5, &p.panel, &p.line, 1.0);
+                    nt_hover(xl, xt, xr, xb, xsz * 0.5, NI_EDIT_HIDE_CARD + *card as i32);
+                    wf_text_c("\u{00D7}", TF_XS.borrow().as_ref(), (xl + xr) * 0.5, xt, xb, &p.text);
                 }
             }
         }
@@ -1690,7 +1866,8 @@ fn nt_draw_open(w: f32, h: f32) {
         nt_notes_tab(pad, b0, w - pad, b1);
     }
     if on_edit {
-        nt_draw_edit_bar(pad, h - pad - edit_h, w - pad, h - pad);
+        let studio_t = (live_h + sf(NT_EDIT_GAP)).min(h - sf(140.0));
+        nt_draw_edit_bar(0.0, studio_t, w, h);
     } else if note {
         nt_note_row(pad, h - pad - sf(34.0), w - pad, h - pad);
     }
@@ -1924,12 +2101,20 @@ fn notch_render() {
     }
     mica_begin(h, &wr);
     let shadow_k = (super::state::NOTCH_SHADOW.get().clamp(0, 100) as f32) / 100.0;
+    let k = nt_k();
+    let on_edit_open = NT_STATE.get() == NT_OPEN && NT_EDIT.get();
+    // Draw live Notch shell ONLY for the upper live_h portion when Notch Edit Studio floats below it!
+    let shell_h = if on_edit_open {
+        (g.h - sf(NT_EDIT_GAP + NT_EDIT_STUDIO_H) * k).max(sf(160.0) * k)
+    } else {
+        g.h
+    };
     if g.e > 0.01 && shadow_k > 0.01 {
         // shadow: 8 layers when idle, 4 layers (2x spacing, 2x alpha) while animating = half the pixel fill
         let n: i32 = if NT_T.get() < 1.0 { 4 } else { 8 };
         for i in 0..n {
             let e = sf((i * 16 / n) as f32);
-            fill_rr(-e, -e + sf(5.0), g.w + e, g.h + e + sf(5.0), g.rad + e, p.shadow, 0.56 * shadow_k / n as f32 * g.e);
+            fill_rr(-e, -e + sf(5.0), g.w + e, shell_h + e + sf(5.0), g.rad + e, p.shadow, 0.56 * shadow_k / n as f32 * g.e);
         }
     }
     let style = super::state::NOTCH_STYLE.get();
@@ -1968,21 +2153,20 @@ fn notch_render() {
         _ => p.line,
     };
     if hangs {
-        nt_hanging(&rt, g.w, g.h, if super::state::NOTCH_SHAPE.get() == 2 { sf(super::state::NOTCH_CORNERS.get() as f32) } else { g.rad.min(g.h * 0.5) }, ear, bg_col, border_col);
+        nt_hanging(&rt, g.w, shell_h, if super::state::NOTCH_SHAPE.get() == 2 { sf(super::state::NOTCH_CORNERS.get() as f32) } else { g.rad.min(shell_h * 0.5) }, ear, bg_col, border_col);
     } else if style == 1 || style == 2 || style == 4 || super::wallapps::wallapps_live_here() {
         // Skip static wallpaper Mica so transparent/solid/custom/live-wallpaper notch looks crisp and true.
-        fill_rr(0.0, 0.0, g.w, g.h, g.rad, bg_col, 1.0);
+        fill_rr(0.0, 0.0, g.w, shell_h, g.rad, bg_col, 1.0);
         let rr = if g.rad > 0.5 { g.rad - 0.5 } else { 0.0 };
-        bt_card(0.0, 0.0, g.w, g.h, rr, &rgba(0, 0, 0, 0.0), &border_col, 1.0);
+        bt_card(0.0, 0.0, g.w, shell_h, rr, &rgba(0, 0, 0, 0.0), &border_col, 1.0);
     } else {
         bg_col.a = bg_col.a.clamp(0.25, 1.0);
-        surface(0.0, 0.0, g.w, g.h, g.rad, bg_col);
+        surface(0.0, 0.0, g.w, shell_h, g.rad, bg_col);
         if super::state::NOTCH_BORDER.get() == 2 {
             let rr = if g.rad > 0.5 { g.rad - 0.5 } else { 0.0 };
-            bt_card(0.0, 0.0, g.w, g.h, rr, &rgba(0, 0, 0, 0.0), &border_col, 1.0);
+            bt_card(0.0, 0.0, g.w, shell_h, rr, &rgba(0, 0, 0, 0.0), &border_col, 1.0);
         }
     }
-    let k = nt_k();
     nt_hit(0.0, 0.0, g.w / k, g.h / k, NI_BODY);
     if NT_T.get() >= 1.0 {
         // SAFETY: the same target; set back right after.
@@ -2496,6 +2680,76 @@ fn nt_act(id: i32) {
         let _ = ini_write("shell", "notchheight", &v.to_string());
         nt_refit();
         nt_inval();
+        return;
+    }
+    if (NI_EDIT_TAB..NI_EDIT_TAB + 4).contains(&id) {
+        NT_EDIT_TAB.set(id - NI_EDIT_TAB);
+        nt_inval();
+        return;
+    }
+    if id == NI_EDIT_ALL_SET {
+        nt_close(false);
+        super::core_c3b::open_aether_settings(Some("--page=notch"));
+        return;
+    }
+    if (NI_EDIT_SHAPE..NI_EDIT_SHAPE + 3).contains(&id) {
+        let sh = id - NI_EDIT_SHAPE;
+        super::state::NOTCH_SHAPE.set(sh);
+        let _ = ini_write("shell", "notchshape", &sh.to_string());
+        nt_refit();
+        nt_inval();
+        return;
+    }
+    if id == NI_EDIT_PAD_DN || id == NI_EDIT_PAD_UP {
+        let v = (super::state::NOTCH_PAD.get() + if id == NI_EDIT_PAD_UP { 2 } else { -2 }).clamp(8, 24);
+        super::state::NOTCH_PAD.set(v);
+        let _ = ini_write("shell", "notchpad", &v.to_string());
+        nt_refit();
+        nt_inval();
+        return;
+    }
+    if id == NI_EDIT_RAD_DN || id == NI_EDIT_RAD_UP {
+        let v = (super::state::NOTCH_CORNERS.get() + if id == NI_EDIT_RAD_UP { 2 } else { -2 }).clamp(4, 32);
+        super::state::NOTCH_CORNERS.set(v);
+        let _ = ini_write("shell", "notchcorners", &v.to_string());
+        nt_refit();
+        nt_inval();
+        return;
+    }
+    if (NI_EDIT_BORDER..NI_EDIT_BORDER + 3).contains(&id) {
+        let v = id - NI_EDIT_BORDER;
+        super::state::NOTCH_BORDER.set(v);
+        let _ = ini_write("shell", "notchborder", &v.to_string());
+        nt_inval();
+        return;
+    }
+    if (NI_EDIT_SHADOW..NI_EDIT_SHADOW + 3).contains(&id) {
+        let v = [0, 50, 100][(id - NI_EDIT_SHADOW) as usize];
+        super::state::NOTCH_SHADOW.set(v);
+        let _ = ini_write("shell", "notchshadow", &v.to_string());
+        nt_inval();
+        return;
+    }
+    if (NI_EDIT_ANIM..NI_EDIT_ANIM + 4).contains(&id) {
+        let v = id - NI_EDIT_ANIM;
+        super::state::NOTCH_ANIM.set(v);
+        let _ = ini_write("shell", "noanim", if v == 3 { "1" } else { "0" });
+        let _ = ini_write("shell", "notchanim", &v.to_string());
+        nt_inval();
+        return;
+    }
+    if id == NI_EDIT_SOUND_TEST {
+        let _ = unsafe { MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_OK) };
+        return;
+    }
+    if id == NI_EDIT_SOUND_OPEN {
+        nt_close(false);
+        super::core_c3b::open_aether_settings(Some("--page=notifications"));
+        return;
+    }
+    if id == NI_EDIT_NOTIF_OPEN {
+        nt_close(false);
+        super::core_c3b::open_aether_settings(Some("--page=notifications"));
         return;
     }
     if id == NI_EDIT_GAP_DN || id == NI_EDIT_GAP_UP {
@@ -3143,7 +3397,12 @@ pub unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
                     NT_DOWN.set(-1);
                 }
                 if NT_DRAG_ON.get() {
-                    nt_inval();
+                    // Throttle drag repaints to ~60-70Hz to eliminate high-DPI mouse-polling move lag (Part C).
+                    let now = nt_tick64();
+                    if now.saturating_sub(NT_DRAG_LAST_MS.get()) >= 14 {
+                        NT_DRAG_LAST_MS.set(now);
+                        nt_inval();
+                    }
                     return LRESULT(0);
                 }
             }
