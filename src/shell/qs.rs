@@ -235,12 +235,22 @@ fn qs_visible_tiles() -> Vec<usize> {
 }
 
 fn qs_content_h() -> i32 {
-    let items: Vec<usize> = if QS_EDIT_TILES.get() {
-        (0..QS_NTILE).collect()
-    } else {
-        qs_visible_tiles()
-    };
-    let has_hero = !QS_EDIT_TILES.get() && items.contains(&0) && items.contains(&1);
+    if QS_EDIT_TILES.get() {
+        let pinned = (0..QS_NTILE).filter(|&i| !qs_is_hidden(i)).count() as i32;
+        let hidden = (QS_NTILE as i32) - pinned;
+        let p_rows = ((pinned + QS_TCOLS - 1) / QS_TCOLS).max(1);
+        let h_rows = if hidden > 0 { ((hidden + QS_TCOLS - 1) / QS_TCOLS).max(1) } else { 0 };
+        let mut h = sd(24) + p_rows * sd(QS_TILEH) + (p_rows - 1).max(0) * sd(QS_TGAP);
+        h += sd(14) + sd(24);
+        if h_rows > 0 {
+            h += h_rows * sd(QS_TILEH) + (h_rows - 1).max(0) * sd(QS_TGAP);
+        } else {
+            h += sd(32);
+        }
+        return h + sd(6);
+    }
+    let items = qs_visible_tiles();
+    let has_hero = items.contains(&0) && items.contains(&1);
     if has_hero {
         let rest = items.iter().filter(|&&i| i != 0 && i != 1).count() as i32;
         let rest_rows = ((rest + QS_TCOLS - 1) / QS_TCOLS).max(1);
@@ -1356,22 +1366,28 @@ fn qs_slider(
     );
 }
 
-/// The audio output row: a click opens the sound page in this panel.
+/// Bottom row: ~72% Audio output selector pill on left + compact Mute toggle switch pill on right.
 fn qs_audio_row(cw: i32, t: i32, b: i32) {
     let c = *PALETTE.borrow();
     let l = sd(QS_PAD) as f32;
-    let r = (cw - sd(QS_PAD)) as f32;
+    let total_r = (cw - sd(QS_PAD)) as f32;
+    let gap = sf(8.0);
+    let mute_w = sf(102.0);
+    let aud_r = total_r - mute_w - gap;
     let cy = (t + b) as f32 * 0.5;
     let (tf, bf) = (t as f32, b as f32);
-    fill_rr(l, tf, r, bf, sf(12.0), c.chip, 1.0);
-    pan_hover(l, tf, r, bf, sf(12.0), PAN_ID_QS_AUDIO);
-    glyph(0xE7F5, TF_GLYPH_MD.borrow().as_ref(), l + sf(22.0), cy, sf(10.0), c.glyph, 1.0);
+
+    // Left: Audio output pill
+    fill_rr(l, tf, aud_r, bf, sf(12.0), c.chip, 1.0);
+    stroke_rr(l, tf, aud_r, bf, sf(12.0), c.sep, 0.9, sf(1.0));
+    pan_hover(l, tf, aud_r, bf, sf(12.0), PAN_ID_QS_AUDIO);
+    glyph(0xE7F5, TF_GLYPH_MD.borrow().as_ref(), l + sf(20.0), cy, sf(9.5), c.glyph, 1.0);
     text(
         "Audio output",
-        TF_SUB.borrow().as_ref(),
-        l + sf(44.0),
+        TF_XS.borrow().as_ref(),
+        l + sf(38.0),
         tf + sf(4.0),
-        r - sf(34.0),
+        aud_r - sf(24.0),
         cy,
         c.sub,
         1.0,
@@ -1385,14 +1401,33 @@ fn qs_audio_row(cw: i32, t: i32, b: i32) {
     text(
         shown,
         TF_S.borrow().as_ref(),
-        l + sf(44.0),
+        l + sf(38.0),
         cy,
-        r - sf(34.0),
+        aud_r - sf(24.0),
         bf - sf(4.0),
         c.text,
         1.0,
     );
-    glyph(0xE76C, TF_GLYPH_SM.borrow().as_ref(), r - sf(18.0), cy, sf(8.0), c.sub, 1.0);
+    glyph(0xE76C, TF_GLYPH_SM.borrow().as_ref(), aud_r - sf(14.0), cy, sf(7.5), c.sub, 1.0);
+
+    // Right: Compact Mute toggle switch pill (matching conoth bagian quick settings.jpeg)
+    let ml = aud_r + gap;
+    let muted = MUTE.get();
+    fill_rr(ml, tf, total_r, bf, sf(12.0), if muted { c.accent_soft } else { c.chip }, 1.0);
+    stroke_rr(ml, tf, total_r, bf, sf(12.0), if muted { c.accent } else { c.sep }, 0.9, sf(1.0));
+    pan_hover(ml, tf, total_r, bf, sf(12.0), PAN_ID_VOL_MUTE);
+    text("Mute", TF_XS.borrow().as_ref(), ml + sf(10.0), tf, ml + sf(52.0), bf, if muted { c.accent } else { c.text }, 1.0);
+    // Pill toggle switch track + circular knob
+    let sw_w = sf(34.0);
+    let sw_h = sf(18.0);
+    let sw_r = total_r - sf(10.0);
+    let sw_l = sw_r - sw_w;
+    let sw_t = cy - sw_h * 0.5;
+    let sw_b = cy + sw_h * 0.5;
+    fill_rr(sw_l, sw_t, sw_r, sw_b, sw_h * 0.5, if muted { c.accent } else { c.track }, 1.0);
+    let knob_r = sf(6.5);
+    let kx = if muted { sw_r - sf(9.0) } else { sw_l + sf(9.0) };
+    fill_rr(kx - knob_r, cy - knob_r, kx + knob_r, cy + knob_r, knob_r, if muted { QS_ON_INK } else { c.text }, 0.95);
 }
 
 /// One tile: icon at the top center, label below. The click box is only the part visible in the viewport `[vt, vb]`.
@@ -1421,14 +1456,26 @@ fn qs_tile(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) {
     };
     fill_rr(x0, y0, x1, y1, rad, bg_col, bg_alpha);
     if editing && !hidden {
-        stroke_rr(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, rad, c.accent, 0.9, sf(1.4));
+        stroke_rr(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, rad, c.accent, 0.85, sf(1.3));
     } else if editing {
-        stroke_rr(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, rad, c.line, 0.5, sf(1.0));
+        stroke_rr(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, rad, c.sep, 0.65, sf(1.0));
+    } else if !on {
+        stroke_rr(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, rad, c.sep, 0.85, sf(1.0));
     }
     if PAN_DOWN.get() == id {
         fill_rr(x0, y0, x1, y1, rad, c.press, 1.0);
     } else if PAN_HOV.get() == id {
         fill_rr(x0, y0, x1, y1, rad, c.hover, 1.0);
+    }
+    // 6-dot drag grip on top-left for Pinned tiles in Edit Mode (matching conoth bagian quick settings.jpeg)
+    if editing && !hidden {
+        for r_dot in 0..3 {
+            for c_dot in 0..2 {
+                let dx = x0 + sf(7.0) + c_dot as f32 * sf(3.5);
+                let dy = y0 + sf(7.0) + r_dot as f32 * sf(3.5);
+                fill_rr(dx, dy, dx + sf(1.8), dy + sf(1.8), sf(0.9), c.sub2, 0.85);
+            }
+        }
     }
     let ink = if !editing && on { QS_ON_INK } else { c.text };
     let mid = (x0 + x1) * 0.5;
@@ -1503,6 +1550,11 @@ fn qs_hero_pill(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) 
         pan_hit(x0, ct, x1, cb, id);
     }
     fill_rr(x0, y0, x1, y1, rad, if on { c.accent } else { c.chip }, 1.0);
+    if !on {
+        stroke_rr(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, rad, c.sep, 0.9, sf(1.0));
+    } else {
+        stroke_rr(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, rad, rgba(255, 255, 255, 0.22), 1.0, sf(1.0));
+    }
     if PAN_DOWN.get() == id {
         fill_rr(x0, y0, x1, y1, rad, c.press, 1.0);
     } else if PAN_HOV.get() == id {
@@ -1534,19 +1586,73 @@ fn qs_hero_pill(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) 
     text(&sub, TF_XS.borrow().as_ref(), x0 + sf(42.0), cy + sf(1.0), x1 - sf(10.0), y1 - sf(8.0), sub_ink, 1.0);
 }
 
-/// The grid of tiles: 2 wide hero pills (Wi-Fi & Bluetooth, no divider/arrow) on top + 4-column scrollable grid below.
+/// The grid of tiles: 2 wide hero pills (Wi-Fi & Bluetooth) + 4-column scrollable grid;
+/// in Edit Mode, split clearly into "Pinned on Top" and "Scrollable Drawer (Hidden / Scroll to View)".
 fn qs_tiles(cw: i32, vp_t: i32, vp_b: i32) {
     let pad = sd(QS_PAD);
     let gap = sd(QS_TGAP);
     let th = sd(QS_TILEH);
     let tw = (cw - 2 * pad - (QS_TCOLS - 1) * gap) / QS_TCOLS;
     let scroll = QS_SCROLL_CUR.get();
-    let items: Vec<usize> = if QS_EDIT_TILES.get() {
-        (0..QS_NTILE).collect()
-    } else {
-        qs_visible_tiles()
-    };
-    let has_hero = !QS_EDIT_TILES.get() && items.contains(&0) && items.contains(&1);
+    let pal = *PALETTE.borrow();
+
+    if QS_EDIT_TILES.get() {
+        let pinned: Vec<usize> = (0..QS_NTILE).filter(|&i| !qs_is_hidden(i)).collect();
+        let hidden: Vec<usize> = (0..QS_NTILE).filter(|&i| qs_is_hidden(i)).collect();
+        let mut cy = vp_t as f32 - scroll;
+
+        // Section 1: Pinned on Top
+        text("Pinned on Top", TF_SS.borrow().as_ref(), pad as f32, cy, (cw - pad) as f32, cy + sf(20.0), pal.sub, 1.0);
+        cy += sf(24.0);
+        for (slot, i) in pinned.iter().copied().enumerate() {
+            let r = slot as i32 / QS_TCOLS;
+            let c = slot as i32 % QS_TCOLS;
+            let x0 = (pad + c * (tw + gap)) as f32;
+            let y0 = cy + (r * (th + gap)) as f32;
+            qs_tile(i, x0, y0, x0 + tw as f32, y0 + th as f32, vp_t as f32, vp_b as f32);
+        }
+        let p_rows = ((pinned.len() as i32 + QS_TCOLS - 1) / QS_TCOLS).max(1);
+        cy += (p_rows * th + (p_rows - 1).max(0) * gap) as f32 + sf(12.0);
+        fill_rr(pad as f32, cy, (cw - pad) as f32, cy + sf(1.0), 0.0, pal.sep, 0.85);
+        cy += sf(8.0);
+
+        // Section 2: Scrollable Drawer (Hidden / Scroll to View)
+        text(
+            "Scrollable Drawer (Hidden / Scroll to View)",
+            TF_SS.borrow().as_ref(),
+            pad as f32,
+            cy,
+            (cw - pad) as f32,
+            cy + sf(20.0),
+            pal.sub,
+            1.0,
+        );
+        cy += sf(24.0);
+        if hidden.is_empty() {
+            text(
+                "Click any pinned tile above to move it here.",
+                TF_XS.borrow().as_ref(),
+                pad as f32,
+                cy,
+                (cw - pad) as f32,
+                cy + sf(24.0),
+                pal.sub2,
+                1.0,
+            );
+        } else {
+            for (slot, i) in hidden.iter().copied().enumerate() {
+                let r = slot as i32 / QS_TCOLS;
+                let c = slot as i32 % QS_TCOLS;
+                let x0 = (pad + c * (tw + gap)) as f32;
+                let y0 = cy + (r * (th + gap)) as f32;
+                qs_tile(i, x0, y0, x0 + tw as f32, y0 + th as f32, vp_t as f32, vp_b as f32);
+            }
+        }
+        return;
+    }
+
+    let items = qs_visible_tiles();
+    let has_hero = items.contains(&0) && items.contains(&1);
     if has_hero {
         let hero_w = (cw - 2 * pad - gap) as f32 * 0.5;
         let hy0 = vp_t as f32 - scroll;

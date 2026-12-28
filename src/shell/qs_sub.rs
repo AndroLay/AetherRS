@@ -972,27 +972,35 @@ fn draw_bt_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
                 *y += sf(6.0);
             }
             group = g;
-            let name = ["Connected", "Paired before", "New devices nearby"][g];
+            let name = ["Connected", "Paired devices", "New devices nearby"][g];
             text(name, TF_SUB.borrow().as_ref(), lx + sf(2.0), *y, rx, *y + sf(16.0), pal.sub, 1.0);
             *y += sf(20.0);
         }
         let id = SUB_ID_BT_BASE + i as i32;
         let rm_id = SUB_ID_BT_RM_BASE + i as i32;
-        let row_h = if d.connected { sf(62.0) } else { sf(50.0) };
+        let row_h = if d.connected { sf(64.0) } else { sf(54.0) };
         let r1 = *y + row_h - sf(6.0);
         let cy = (*y + r1) * 0.5;
-        let main_r = if d.remembered { rx - sf(36.0) } else { rx };
+        let disc_w = sf(80.0);
+        let main_r = if d.connected {
+            rx - disc_w - sf(10.0)
+        } else if d.remembered {
+            rx - sf(34.0)
+        } else {
+            rx
+        };
 
         if r1 > vt && *y < vb {
             if d.connected {
                 draw_card(lx, *y, rx, r1, sf(12.0), pal.chip, pal.accent);
-            } else if !d.remembered {
-                // Never paired: a plus at the end, and no card, so it can't be taken for one of your own.
+            } else if d.remembered {
+                draw_card(lx, *y, rx, r1, sf(11.0), pal.chip, pal.sep);
+            } else {
                 glyph(0xE710, TF_GLYPH_SM.borrow().as_ref(), rx - sf(18.0), cy, sf(8.5), pal.accent_ink, 1.0);
             }
             let ct = (*y).max(vt);
             let cb = r1.min(vb);
-            if cb > ct {
+            if cb > ct && !d.connected {
                 pan_hit(lx, ct, main_r, cb, id);
                 if PAN_DOWN.get() == id {
                     fill_rr(lx, *y, main_r, r1, sf(11.0), pal.press, 1.0);
@@ -1010,42 +1018,56 @@ fn draw_bt_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
                 if d.connected { pal.accent_ink } else { pal.glyph },
                 1.0,
             );
-            let name_top = if d.connected { *y + sf(9.0) } else { *y + sf(4.0) };
+            let name_top = if d.connected { *y + sf(10.0) } else { *y + sf(6.0) };
             let fmt = if d.connected { TF_BS.borrow() } else { TF_S.borrow() };
-            text(crate::lang::keep(&d.name), fmt.as_ref(), lx + sf(48.0), name_top, main_r - sf(12.0), name_top + sf(20.0), pal.text, 1.0);
+            text(crate::lang::keep(&d.name), fmt.as_ref(), lx + sf(48.0), name_top, main_r - sf(6.0), name_top + sf(20.0), pal.text, 1.0);
 
-            let st_s = match (d.connected, d.remembered, d.le.is_empty()) {
-                (true, _, true) => "Connected · Click to disconnect",
-                (true, ..) => "Connected",
-                (false, true, true) => "Not connected · Click to connect",
-                (false, true, false) => "Not connected · Connects by itself when it is on",
-                _ => "Click to pair",
-            };
-            text(
-                st_s,
-                TF_SUB.borrow().as_ref(),
-                lx + sf(48.0),
-                name_top + sf(19.0),
-                main_r - sf(12.0),
-                r1 - sf(4.0),
-                if d.connected { pal.accent_ink } else { pal.sub },
-                1.0,
-            );
-
-            if d.remembered && cb > ct {
-                pan_hit(main_r, ct, rx, cb, rm_id);
-                if PAN_HOV.get() == rm_id || PAN_DOWN.get() == rm_id {
-                    fill_rr(main_r + sf(2.0), cy - sf(14.0), rx - sf(4.0), cy + sf(14.0), sf(8.0), pal.hover, 1.0);
+            if d.connected {
+                let green = rgba(52, 211, 153, 1.0);
+                fill_rr(lx + sf(48.0), name_top + sf(24.0), lx + sf(54.0), name_top + sf(30.0), sf(3.0), green, 1.0);
+                text("Connected", TF_XS.borrow().as_ref(), lx + sf(60.0), name_top + sf(19.0), main_r - sf(6.0), r1 - sf(4.0), green, 1.0);
+                // Explicit right-side Disconnect pill button (matching conoth bagian quick settings.jpeg)
+                if cb > ct {
+                    let dx0 = rx - disc_w - sf(8.0);
+                    let dx1 = rx - sf(8.0);
+                    let dy0 = cy - sf(14.0);
+                    let dy1 = cy + sf(14.0);
+                    fill_rr(dx0, dy0, dx1, dy1, sf(8.0), pal.chip_hover, 1.0);
+                    stroke_rr(dx0, dy0, dx1, dy1, sf(8.0), pal.sep, 0.9, sf(1.0));
+                    pan_hover(dx0, dy0.max(vt), dx1, dy1.min(vb), sf(8.0), id);
+                    text("Disconnect", TF_XSC.borrow().as_ref(), dx0, dy0, dx1, dy1, pal.text, 1.0);
                 }
-                glyph(
-                    0xE74D, // Delete / Unpair
-                    TF_GLYPH_SM.borrow().as_ref(),
-                    (main_r + rx) * 0.5,
-                    cy,
-                    sf(8.5),
+            } else {
+                let st_s = match (d.remembered, d.le.is_empty()) {
+                    (true, true) => "Not connected \u{00B7} Click to connect",
+                    (true, false) => "Not connected \u{00B7} Auto-connects when nearby",
+                    _ => "Click to pair",
+                };
+                text(
+                    st_s,
+                    TF_SUB.borrow().as_ref(),
+                    lx + sf(48.0),
+                    name_top + sf(19.0),
+                    main_r - sf(8.0),
+                    r1 - sf(4.0),
                     pal.sub,
                     1.0,
                 );
+                if d.remembered && cb > ct {
+                    pan_hit(main_r, ct, rx, cb, rm_id);
+                    if PAN_HOV.get() == rm_id || PAN_DOWN.get() == rm_id {
+                        fill_rr(main_r + sf(2.0), cy - sf(14.0), rx - sf(6.0), cy + sf(14.0), sf(8.0), pal.hover, 1.0);
+                    }
+                    glyph(
+                        0xE712, // More / Remove device
+                        TF_GLYPH_SM.borrow().as_ref(),
+                        (main_r + rx - sf(4.0)) * 0.5,
+                        cy,
+                        sf(8.5),
+                        pal.sub,
+                        1.0,
+                    );
+                }
             }
         }
         *y += row_h;
