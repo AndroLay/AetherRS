@@ -14,8 +14,8 @@ AetherRS is built around three core safety principles:
 
 | Version | Supported |
 | :--- | :---: |
-| `0.6.x` (beta) | Yes |
-| `0.5.x` and older | No, please update |
+| `0.7.x` (beta) | Yes |
+| `0.6.x` and older | No, please update |
 
 ---
 

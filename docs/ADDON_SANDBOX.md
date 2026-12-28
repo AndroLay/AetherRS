@@ -20,7 +20,7 @@ This document honestly records what Windows AppContainer isolation can and canno
 1. **Named pipe ACLs:** By default, an AppContainer process cannot open `\\.\pipe\aether-widgets` unless AetherRS explicitly adds that container's SID to the pipe DACL.
 2. **Win32 desktop/window APIs (`X11`):** An AppContainer process cannot directly call `SetWindowPos`, `MoveWindow`, or `RegisterHotKey` on external desktop windows. All Stage 2 desktop control (`window.tile`, `window.focus`, `workspace.switch`, `theme.apply`) must therefore go through AetherRS's explicit allow-listed broker (`allow_desktop_control`, requires explicit `desktop.control` scope — OFF by default).
 3. **Existing unsandboxed scripts/tools:** Many user-written PowerShell/Python scripts expect access to standard user tools (`git`, `winget`, local project folders) that fail inside a 0-capability AppContainer.
-4. **Conclusion for 0.7.0:** The public/default Store gallery accepts **Stage 1 (`kind: "data"`) packs only**. Stage 2 (`kind: "program"`) packages remain **disabled by default**, require explicit user opt-in (`--allow-programs` / confirmation), and are always subject to Safe Mode (`--safe-mode`) and circuit breaker protection.
+4. **Current Policy (`0.7.x`):** The public/default Store gallery accepts **Stage 1 (`kind: "data"`) packs only**. Stage 2 (`kind: "program"`) packages remain **disabled by default**, require explicit user opt-in (`--allow-programs` / confirmation), and are always subject to Safe Mode (`--safe-mode`) and circuit breaker protection.
 
 ## 4. Stage 2 Replaceable Surfaces Guardrails (`X13`)
 - Only `start`, `alttab`, and `notch` may be registered for external replacement.

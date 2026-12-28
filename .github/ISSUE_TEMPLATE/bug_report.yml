@@ -17,6 +17,7 @@ body:
         - aethershell (Desktop Shell / Taskbar / Dock / Start / Notch)
         - aether-island-sdk / aether-island-ctl
         - aethersettings (Settings Hub)
+        - aetherstore (AetherRS Store Preview)
         - aetherfiles / aethercopy (File Explorer & Copy Dialog)
         - aethertaskmgr (Task Manager)
         - aetherphotos (Photos)
@@ -68,7 +69,7 @@ body:
         - **Windows Version:** (e.g. Windows 11 24H2)
         - **Display & Scaling:** (e.g. 1920x1200 @ 150% DPI, single/multi-monitor)
         - **AetherRS Mode:** (Side by Side / AetherRS only / Standalone app)
-        - **AetherRS Version / Commit:** (e.g. v1.0.0)
+        - **AetherRS Version / Commit:** (e.g. v0.7.1)
     validations:
       required: true
 
