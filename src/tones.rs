@@ -59,13 +59,20 @@ fn notes(tone: &str) -> Option<(f32, Vec<Note>)> {
                 "alert" => &[659.3, 784.0],
                 "in" => &[523.3, 784.0],
                 "out" => &[784.0, 523.3],
-                "low" => &[440.0, 440.0, 349.2],
+                "low" => &[523.3, 392.0],
                 "snap" => &[1480.0, 987.8],
                 "ok" => &[659.3, 987.8],
                 "err" => &[330.0, 246.9],
                 _ => return None,
             };
-            (if matches!(what, "snap" | "ok" | "err") { 0.45 } else { 1.6 }, row(&[0.0, 0.11, 0.24], hz, fade, soft, o))
+            let dur = if matches!(what, "snap" | "ok" | "err") {
+                0.45
+            } else if matches!(what, "alert" | "low" | "in" | "out") {
+                0.65
+            } else {
+                1.1
+            };
+            (dur, row(&[0.0, 0.11, 0.24], hz, fade, soft, o))
         }
     })
 }

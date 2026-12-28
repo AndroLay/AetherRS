@@ -72,7 +72,7 @@ fn tell(w: Warning) {
     {
         let mut g = LAST.lock().unwrap_or_else(|e| e.into_inner());
         // The same again and again: one program can try to save every second.
-        if g.as_ref().is_some_and(|(o, t)| *o == w && t.elapsed() < Duration::from_secs(60)) {
+        if g.as_ref().is_some_and(|(o, t)| *o == w && t.elapsed() < Duration::from_secs(300)) {
             return;
         }
         *g = Some((w.clone(), std::time::Instant::now()));

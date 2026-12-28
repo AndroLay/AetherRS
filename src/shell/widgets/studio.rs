@@ -236,7 +236,9 @@ fn studio_active_widget_ids() -> Vec<String> {
 /// Ensure a valid enabled widget is selected in the Right Properties Panel so it is never blank.
 fn studio_ensure_selected() -> Option<String> {
     let active = studio_active_widget_ids();
-    let mut st = STUDIO.borrow_mut();
+    let Ok(mut st) = STUDIO.try_borrow_mut() else {
+        return active.first().cloned();
+    };
     if let Some(cur) = st.selected.as_ref() {
         if active.iter().any(|a| a == cur) {
             return Some(cur.clone());
@@ -249,7 +251,9 @@ fn studio_ensure_selected() -> Option<String> {
 /// Select a specific desktop widget by ID and refresh the Right Properties Panel + stage highlight.
 pub fn studio_select_widget(id: &str) {
     let (changed, opened) = {
-        let mut st = STUDIO.borrow_mut();
+        let Ok(mut st) = STUDIO.try_borrow_mut() else {
+            return;
+        };
         let diff = st.selected.as_deref() != Some(id);
         let was_closed = !st.right_open;
         st.selected = Some(id.to_string());

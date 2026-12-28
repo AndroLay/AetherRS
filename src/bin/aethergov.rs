@@ -674,7 +674,13 @@ fn cmd_run(hidden: bool) {
                 quiet_rounds = 0;
                 note(&format!("profile Off: restored {n} processes"));
             }
-            sleep(Duration::from_secs(cfg.interval_sec));
+            // Gentle adaptive sleep when system is comfortable (tier 0) to keep idle CPU near 0%.
+        let wait_secs = if tier == 0 {
+            cfg.interval_sec.saturating_mul(2).max(10).min(60)
+        } else {
+            cfg.interval_sec
+        };
+        sleep(Duration::from_secs(wait_secs));
             continue;
         }
         match available_ram() {
@@ -706,7 +712,13 @@ fn cmd_run(hidden: bool) {
                 }
             }
         }
-        sleep(Duration::from_secs(cfg.interval_sec));
+        // Gentle adaptive sleep when system is comfortable (tier 0) to keep idle CPU near 0%.
+        let wait_secs = if tier == 0 {
+            cfg.interval_sec.saturating_mul(2).max(10).min(60)
+        } else {
+            cfg.interval_sec
+        };
+        sleep(Duration::from_secs(wait_secs));
     }
 }
 

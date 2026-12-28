@@ -8,7 +8,7 @@ use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use crate::notepad::app::{App, Drag, Next, TIMER_AUTOSAVE, TIMER_CARET, TIMER_PREVIEW};
+use crate::notepad::app::{App, Drag, Next, CARET_MS, TIMER_AUTOSAVE, TIMER_CARET, TIMER_PREVIEW};
 use crate::notepad::flow::{self, with};
 use crate::notepad::gfx::{hit_at, px, Hit};
 use crate::notepad::win::{self, xy};
@@ -125,6 +125,11 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_ERASEBKGND => 1,
         WM_SIZE => {
+            if wp == SIZE_MINIMIZED as usize {
+                KillTimer(hwnd, TIMER_CARET);
+            } else if GetForegroundWindow() == hwnd {
+                SetTimer(hwnd, TIMER_CARET, CARET_MS, None);
+            }
             with(hwnd, |a| {
                 a.relayout();
                 a.inval();
@@ -139,14 +144,27 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_ACTIVATE => {
             if lo(wp) == 0 {
+                // Stop caret blink timer while unfocused/backgrounded so idle CPU stays at 0.0%.
+                KillTimer(hwnd, TIMER_CARET);
                 with(hwnd, |a| {
+                    a.caret_on = false;
                     a.autosave();
                     a.close_overlay();
+                    if a.editing() {
+                        a.inval_rect(a.geo.editor);
+                    }
                 });
             } else {
+                if IsIconic(hwnd) == 0 {
+                    SetTimer(hwnd, TIMER_CARET, CARET_MS, None);
+                }
                 with(hwnd, |a| {
+                    a.caret_on = true;
                     a.reload();
                     a.look_at_files();
+                    if a.editing() {
+                        a.inval_rect(a.geo.editor);
+                    }
                 });
             }
             DefWindowProcW(hwnd, msg, wp, lp)

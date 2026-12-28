@@ -802,10 +802,19 @@ pub fn notch_alert(text: &str, glyph: u16, red: bool, ms: u32) {
 /// A sound of the chosen theme (`[shell] sounds`). true = it was played, or there shall be none.
 fn nt_sound(what: &str) -> bool {
     use super::core_c1::{ini_int, ini_string};
+    use std::sync::atomic::{AtomicU64, Ordering};
     let theme = ini_string("shell", "sounds", "windows", 16);
-    if theme == "none" {
+    if theme == "none" || theme == "windows" {
         return true;
     }
+    // Debounce charger/battery status chimes so smart-charging fluctuation never loops tones.
+    static LAST_SYS_TONE: AtomicU64 = AtomicU64::new(0);
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let prev = LAST_SYS_TONE.load(Ordering::Relaxed);
+    if now.saturating_sub(prev) < 4000 {
+        return true;
+    }
+    LAST_SYS_TONE.store(now, Ordering::Relaxed);
     !crate::shell::qs_ops::dnd_is_on() && crate::tones::desktop(&theme, what, ini_int("shell", "soundvol", 60).clamp(0, 100) as u32)
 }
 
@@ -813,6 +822,13 @@ fn play_notif_sound(app: &str, title: &str) {
     use super::core_c1::{ini_int, ini_string};
     use std::sync::atomic::{AtomicU64, Ordering};
     if ini_int("shell", "notifsound", 1) == 0 || crate::shell::qs_ops::dnd_is_on() {
+        return;
+    }
+    // Never chime during the first 5 seconds after shell startup/restart.
+    static START_TICK: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let started = *START_TICK.get_or_init(|| now);
+    if now.saturating_sub(started) < 5000 {
         return;
     }
     // Respect fullscreen games / presentation / busy Focus Assist state.
@@ -823,9 +839,8 @@ fn play_notif_sound(app: &str, title: &str) {
         }
     }
     static LAST_CHIME: AtomicU64 = AtomicU64::new(0);
-    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
     let prev = LAST_CHIME.load(Ordering::Relaxed);
-    if now.saturating_sub(prev) < 1200 {
+    if now.saturating_sub(prev) < 1500 {
         return;
     }
     LAST_CHIME.store(now, Ordering::Relaxed);

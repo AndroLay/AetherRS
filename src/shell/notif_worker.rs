@@ -741,10 +741,21 @@ pub fn deliver() {
                 || n.aumid.to_ascii_lowercase().contains("nectarlink")
                 || n.app.to_ascii_lowercase().contains("nectarlink");
             let source = clean_source_label(&n.app, &n.aumid, &n.source);
-            // Deduplicate simultaneous NectarLink Windows toast + NectarLink history update.
-            let dup = hist.iter().take(16).any(|r| {
+            // Deduplicate simultaneous NectarLink Windows toast + NectarLink history update,
+            // and suppress burst re-toasts (e.g. WhatsApp/messaging apps re-emitting the same
+            // toast text under fresh Windows IDs every few seconds).
+            let now_tick = n.t;
+            let dup = hist.iter().take(24).any(|r| {
                 (!n.key.is_empty() && r.key == n.key)
-                    || (r.title == n.title && r.body == n.body && (r.app.eq_ignore_ascii_case(&n.app) || (r.nl_source && nl)))
+                    || (r.title == n.title
+                        && r.body == n.body
+                        && (r.app.eq_ignore_ascii_case(&n.app) || (r.nl_source && nl)))
+                    || (!n.title.is_empty()
+                        && r.title == n.title
+                        && r.app.eq_ignore_ascii_case(&n.app)
+                        && now_tick != 0
+                        && r.tick_ms != 0
+                        && now_tick.saturating_sub(r.tick_ms) < 20_000)
             });
             if dup {
                 continue;
@@ -869,6 +880,9 @@ fn run() {
         suppress_existing();
     }
     let mut seen: HashSet<u32> = HashSet::new();
+    // Remember recently seen Windows toast IDs even across transient empty snapshots
+    // (e.g., Action Center reconnect or sleep/wake) so historical toasts never replay with sound.
+    let mut seen_ring: VecDeque<u32> = VecDeque::with_capacity(512);
     let mut seen_nl_keys: HashSet<String> = HashSet::new();
     let mut nl_stamp: (u64, u64) = (0, 0);
     let mut first = true;
@@ -913,6 +927,16 @@ fn run() {
                 if seen.contains(&id) {
                     continue;
                 }
+                if seen.insert(id) {
+                    seen_ring.push_back(id);
+                    while seen_ring.len() > 512 {
+                        if let Some(old_id) = seen_ring.pop_front() {
+                            if !now_ids.contains(&old_id) {
+                                seen.remove(&old_id);
+                            }
+                        }
+                    }
+                }
                 if !first {
                     if let Some(item) = read(&un) {
                         fresh.push(item);
@@ -942,7 +966,14 @@ fn run() {
                     }
                 }
             }
-            seen = now_ids;
+            // Keep `seen` monotonic across transient empty lists so prior toasts never re-fire.
+            if !now_ids.is_empty() {
+                for id in now_ids {
+                    if seen.insert(id) {
+                        seen_ring.push_back(id);
+                    }
+                }
+            }
         }
         // The database has a newer toast than the list: look once more on the next round.
         if failed || (newer && fresh.is_empty() && !again) {

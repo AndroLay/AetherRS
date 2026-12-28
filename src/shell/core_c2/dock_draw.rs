@@ -463,12 +463,13 @@ pub fn live_glass_capture(force: bool) -> bool {
         return false;
     }
     if !force {
-        // Never stall hover magnification frames; refresh at most every 450ms on normal redraws.
+        // Never stall hover magnification frames; refresh at most every 2000ms on normal taskbar redraws
+        // (panels like Start Menu & Quick Settings pass force=true when opened).
         if super::state::DOCK_MAG_GAIN.get() > 0.01 {
             return LIVE_SRC.borrow().is_some();
         }
         if let Some(prev) = LIVE_AT.get() {
-            if prev.elapsed().as_millis() < 450 {
+            if prev.elapsed().as_millis() < 2000 {
                 return LIVE_SRC.borrow().is_some();
             }
         }

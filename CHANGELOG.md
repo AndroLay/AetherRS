@@ -2,7 +2,27 @@
 
 All notable changes to **AetherRS** are documented in this file.
 
-## [0.7.1] - Unreleased
+## [0.7.1] - 2026-12-28 (public beta)
+
+### Added
+- **Live Behind-Window Acrylic Glass**: Start Menu, Quick Settings, and Floating/Classic Taskbar sample and blur open windows directly behind them (`SRCCOPY` without `CAPTUREBLT` + 2-pass blur) while preserving rounded corners and macOS magnification.
+- **macOS-Style Taskbar Dock Magnification**: smooth parabolic hover wave across dock icons with adaptive layout spacing and instant toggle in Edit Desktop and Settings.
+- **Desktop Studio v2 (`Edit Desktop`)**: 3-panel visual studio with Left Library (Widgets + **Taskbar Parts** with miniature visual previews), Center Live Desktop Preview, Right Contextual Properties Inspector, and clean *Get more in AetherRS Store* handoff.
+- **AetherRS Photos Gallery + Built-in Windows 11-Style Image Editor (`aetherphotos.exe`)**: fast `IShellItemImageFactory` thumbnail cache for 4K/OneDrive photos, scrollable sidebar, accurate gallery right-click, and `Ctrl+E` editor with **8-handle draggable Crop & Rotate**, **9 Light & Color adjustments**, **Filters**, and *Save a copy*.
+- **AetherRS Media Player Visual Library Gallery (`aethermedia.exe`)**: Photos-style `All media / Videos / Music / Recent / Folders` sidebar with 16:9 thumbnail cards and `← Library` navigation.
+- **AetherRS Store — *Preview · In Development* (`aetherstore.exe`)**: crisp PerMonitorV2 HD app with embedded custom icon (searchable from Start Menu), 5 curated Global Themes, 3-slide detail preview, local pack install/browse, and inline Bug Reporter.
+- **Data Safety, File Explorer & Shell Productivity**: File Lock Inspector, Smart Conflict Comparison, 4,096-char Long Path support, Double-Extension security guard, Advanced Copy Path, Batch Rename templates, CNG SHA-256/MD5 Checksum Verifier, Universal Bluetooth Pairing (`bthprops.cpl` + WinRT, fixing Error 127), Core Audio Per-App Volume Mixer with real names & icons, Inline Mobile Hotspot QR inside Settings, Accounts > Your info subpage, Docked Contextual Guide, and Taskbar DWM Live Previews with close (`×`) buttons.
+
+### Improved & Fixed
+- **Eliminated Unintended Notification Replays & Alarm-Like Sounds**: monotonic 512-ID seen-ring and 20s burst deduplication in `notif_worker.rs`, 5-minute cooldown in `defender_watch.rs`, 5s shell startup grace, 4s charger/battery sound debounce, and softened `low`/`alert` chimes.
+- **CPU, RAM & GPU Efficiency**:
+  - `aethernotepad.exe` stops `TIMER_CARET` on `WM_ACTIVATE(WA_INACTIVE)` and `WM_SIZE(SIZE_MINIMIZED)` -> idle CPU drops from ~1.56–3.45% to **`0.00%`** (`2.43 MB` private RAM).
+  - `aethershell.exe` throttles passive behind-window glass captures to `2000 ms` while keeping `force=true` instant when opening panels (`25.6 MB` private RAM idle on clean Win11 VM, `0.0%` GPU idle).
+  - `aethergov.exe` uses adaptive idle backoff at `tier == 0` (`1.7 MB` private RAM, `~0.12%` avg CPU).
+- **Accessibility & Settings Controls**: fixed Mouse Pointer Size (`SPI_SETCURSORSIZE` + `CursorBaseSize`), Text Size, Magnifier actual-state verification, reliable Narrator On/Off toggle + UIA throttling, 120fps slider previews, fixed-anchor Reset buttons, and mouse-wheel adjustment across all sliders/steppers.
+- **Stability**: eliminated `RefCell already borrowed` panic in `studio.rs`, eliminated per-frame `EnumWindows` lag in Desktop Studio v2, and verified `CRASH_BYTES=0` across all 288 tests and clean VMware 1440×900 showcase runs.
+
+### Detailed 0.7.1 Engineering Notes
 
 ### Added
 - **Data Safety & File Protection (P0):**
