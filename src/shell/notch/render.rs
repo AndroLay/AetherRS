@@ -1532,50 +1532,146 @@ fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
             }
         }
         1 => {
-            // Tab 1: Appearance (Surface, Opacity, Radius, Border, Shadow, Color Swatches)
+            // Tab 1: Appearance — 2-Column Visual Studio matching contoh edit notch.jpeg
+            let col_gap = sf(18.0);
+            let col_w = (ix1 - ix0 - col_gap) * 0.5;
+            let l0 = ix0;
+            let l1 = l0 + col_w;
+            let r0 = l1 + col_gap;
+            let r1 = ix1;
+            let div_x = l1 + col_gap * 0.5;
+            fill_rr(div_x, body_t, div_x + sf(1.0), foot_t - sf(8.0), 0.0, p.line, 0.85);
+
+            // Helper: interactive slider row with circular thumb knob + live value readout
+            let draw_nt_slider = |y: f32, lbl: &str, val_txt: &str, frac: f32, base_id: i32, steps: usize| {
+                text(lbl, TF_XS.borrow().as_ref(), r0, y, r1 - sf(44.0), y + sf(15.0), p.sub, 1.0);
+                wf_text_c(val_txt, TF_XS.borrow().as_ref(), r1 - sf(18.0), y, y + sf(15.0), &p.accent);
+                let ty = y + sf(22.0);
+                let tw = r1 - r0;
+                fill_rr(r0, ty - sf(2.0), r1, ty + sf(2.0), sf(2.0), p.track, 1.0);
+                let fw = (tw * frac.clamp(0.0, 1.0)).max(sf(6.0));
+                fill_rr(r0, ty - sf(2.0), r0 + fw, ty + sf(2.0), sf(2.0), p.accent, 0.95);
+                let kx = r0 + tw * frac.clamp(0.0, 1.0);
+                fill_rr(kx - sf(6.0), ty - sf(6.0), kx + sf(6.0), ty + sf(6.0), sf(6.0), p.accent, 1.0);
+                fill_rr(kx - sf(3.0), ty - sf(3.0), kx + sf(3.0), ty + sf(3.0), sf(3.0), rgba(255, 255, 255, 0.95), 1.0);
+                let sw = tw / steps.max(1) as f32;
+                for si in 0..steps {
+                    nt_hit(r0 + si as f32 * sw, y + sf(12.0), r0 + (si + 1) as f32 * sw, y + sf(30.0), base_id + si as i32);
+                }
+            };
+
+            // LEFT COLUMN: 1. Notch Shape (4 visual icon cards: Attached | Floating Pill | Wide Bar | Compact)
+            let mut ly = body_t;
+            text("Notch Shape", TF_XS.borrow().as_ref(), l0, ly, l1, ly + sf(15.0), p.sub, 1.0);
+            ly += sf(18.0);
+            let cur_sh = super::state::NOTCH_SHAPE.get().clamp(0, 2);
+            let cur_sz = super::state::NOTCH_SIZE.get();
+            let sgap = sf(6.0);
+            let sw = (col_w - 3.0 * sgap) / 4.0;
+            let sh = sf(44.0);
+            let shape_cards: [(&str, i32, bool); 4] = [
+                ("Attached", NI_EDIT_SHAPE + 1, cur_sh == 1),
+                ("Floating", NI_EDIT_SHAPE, cur_sh == 0 && cur_sz >= 95),
+                ("Wide Bar", NI_EDIT_SHAPE + 2, cur_sh == 2),
+                ("Compact", NI_EDIT_SZ_DN, cur_sh == 0 && cur_sz < 95),
+            ];
+            for (si, (lbl, hit_id, on)) in shape_cards.iter().enumerate() {
+                let cx0 = l0 + si as f32 * (sw + sgap);
+                let cx1 = cx0 + sw;
+                bt_card(cx0, ly, cx1, ly + sh, sf(9.0), if *on { &p.accent_soft } else { &p.chip }, if *on { &p.accent } else { &p.line }, if *on { 1.4 } else { 1.0 });
+                nt_hover(cx0, ly, cx1, ly + sh, sf(9.0), *hit_id);
+                // Mini top-of-screen shape silhouette
+                let mx = (cx0 + cx1) * 0.5;
+                let my = ly + sf(8.0);
+                let sc = if *on { p.accent } else { p.sub };
+                match si {
+                    0 => fill_rr(mx - sf(12.0), my, mx + sf(12.0), my + sf(8.0), sf(3.0), sc, 0.9),
+                    1 => fill_rr(mx - sf(13.0), my + sf(3.0), mx + sf(13.0), my + sf(11.0), sf(4.0), sc, 0.9),
+                    2 => fill_rr(mx - sf(18.0), my + sf(1.0), mx + sf(18.0), my + sf(7.0), sf(2.0), sc, 0.9),
+                    _ => fill_rr(mx - sf(8.0), my + sf(3.0), mx + sf(8.0), my + sf(10.0), sf(3.5), sc, 0.9),
+                }
+                wf_text_c(lbl, TF_XS.borrow().as_ref(), mx, ly + sf(23.0), ly + sh - sf(3.0), if *on { &p.text } else { &p.sub });
+            }
+            ly += sh + sf(10.0);
+
+            // LEFT COLUMN: 2. Background Style segmented pill
+            text("Background Style", TF_XS.borrow().as_ref(), l0, ly, l1, ly + sf(15.0), p.sub, 1.0);
+            ly += sf(17.0);
             const STYLES: [&str; 5] = ["Default", "Glass", "Solid", "Accent", "Custom"];
             let st_sel = super::state::NOTCH_STYLE.get().clamp(0, 4) as usize;
-            text("Surface", TF_XS.borrow().as_ref(), ix0, r1_t, ix0 + sf(64.0), r1_b, p.sub, 1.0);
-            nt_segment(ix0 + sf(66.0), r1_t, ix0 + sf(366.0), r1_b, &STYLES, st_sel, NI_ST_STYLE);
-            let mut rx = ix0 + sf(380.0);
-            if rx + sf(112.0) <= ix1 {
-                step_pair(&mut rx, r1_t, r1_b, "Radius", super::state::NOTCH_CORNERS.get(), NI_EDIT_RAD_DN, NI_EDIT_RAD_UP);
-            }
+            nt_segment(l0, ly, l1, ly + sf(26.0), &STYLES, st_sel, NI_ST_STYLE);
+            ly += sf(34.0);
 
-            const OPS: [&str; 5] = ["40%", "60%", "75%", "84%", "100%"];
-            let cur_op = super::state::NOTCH_OPACITY.get();
-            let op_sel = NOTCH_OP_VALS.iter().enumerate().min_by_key(|(_, &v)| (v - cur_op).abs()).map(|(i, _)| i).unwrap_or(3);
-            text("Opacity", TF_XS.borrow().as_ref(), ix0, r2_t, ix0 + sf(64.0), r2_b, p.sub, 1.0);
-            nt_segment(ix0 + sf(66.0), r2_t, ix0 + sf(316.0), r2_b, &OPS, op_sel, NI_ST_OP);
-            const BORDS: [&str; 3] = ["No Border", "Subtle", "Accent"];
-            let b_sel = super::state::NOTCH_BORDER.get().clamp(0, 2) as usize;
-            if ix0 + sf(520.0) <= ix1 {
-                nt_segment(ix0 + sf(330.0), r2_t, ix0 + sf(520.0), r2_b, &BORDS, b_sel, NI_EDIT_BORDER);
-            }
-
-            // Row 3: Shadow strength + Custom background swatches
-            const SHADS: [&str; 3] = ["No Shadow", "Soft", "Full"];
-            let sh_sel = match super::state::NOTCH_SHADOW.get() {
-                0..=15 => 0,
-                16..=75 => 1,
-                _ => 2,
-            };
-            text("Shadow", TF_XS.borrow().as_ref(), ix0, r3_t, ix0 + sf(64.0), r3_b, p.sub, 1.0);
-            nt_segment(ix0 + sf(66.0), r3_t, ix0 + sf(264.0), r3_b, &SHADS, sh_sel, NI_EDIT_SHADOW);
-            let mut sx = ix0 + sf(282.0);
+            // LEFT COLUMN: 3. Custom Background swatches + #RRGGBB hex box
+            text("Custom Background", TF_XS.borrow().as_ref(), l0, ly, l1, ly + sf(15.0), p.sub, 1.0);
+            ly += sf(17.0);
+            let mut sx = l0;
             let cur_c = super::state::NOTCH_COLOR.get();
             for (i, (_, hex)) in NOTCH_COL_VALS.iter().enumerate() {
-                let sw = sf(22.0);
-                if sx + sw > ix1 {
+                let sw_d = sf(20.0);
+                if sx + sw_d > l1 - sf(74.0) {
                     break;
                 }
-                let sy = r3_t + (r3_b - r3_t - sw) * 0.5;
                 let col = rgba(((hex >> 16) & 0xFF) as i32, ((hex >> 8) & 0xFF) as i32, (hex & 0xFF) as i32, 1.0);
-                fill_rr(sx, sy, sx + sw, sy + sw, sw * 0.5, col, 1.0);
+                fill_rr(sx, ly, sx + sw_d, ly + sw_d, sw_d * 0.5, col, 1.0);
                 let border = if *hex == cur_c { p.accent } else { p.line };
-                bt_card(sx, sy, sx + sw, sy + sw, sw * 0.5, &rgba(0, 0, 0, 0.0), &border, if *hex == cur_c { 2.0 } else { 1.0 });
-                nt_hit(sx - sf(3.0), sy - sf(3.0), sx + sw + sf(3.0), sy + sw + sf(3.0), NI_ST_COL + i as i32);
-                sx += sw + sf(10.0);
+                bt_card(sx, ly, sx + sw_d, ly + sw_d, sw_d * 0.5, &rgba(0, 0, 0, 0.0), &border, if *hex == cur_c { 2.0 } else { 1.0 });
+                nt_hit(sx - sf(2.0), ly - sf(2.0), sx + sw_d + sf(2.0), ly + sw_d + sf(2.0), NI_ST_COL + i as i32);
+                sx += sw_d + sf(7.0);
+            }
+            let hex_s = format!("#{:06X}", cur_c & 0x00FF_FFFF);
+            bt_card(l1 - sf(68.0), ly, l1, ly + sf(20.0), sf(6.0), &p.chip, &p.line, 1.0);
+            wf_text_c(&hex_s, TF_XS.borrow().as_ref(), l1 - sf(34.0), ly, ly + sf(20.0), &p.text);
+            ly += sf(26.0);
+
+            // LEFT COLUMN: 4. Custom Accent swatches
+            let mut ax = l0;
+            let cur_acc = super::state::NOTCH_ACCENT.get();
+            let auto_w = sf(40.0);
+            nt_button(ax, ly, ax + auto_w, ly + sf(20.0), "Auto", NI_EDIT_ACC_SL, cur_acc == u32::MAX);
+            ax += auto_w + sf(7.0);
+            const ACC_SWATCHES: [u32; 6] = [0x3B82F6, 0x8B5CF6, 0xEC4899, 0x10B981, 0xF59E0B, 0xEF4444];
+            for (ai, hex) in ACC_SWATCHES.iter().enumerate() {
+                let sw_d = sf(18.0);
+                if ax + sw_d > l1 {
+                    break;
+                }
+                let col = rgba(((hex >> 16) & 0xFF) as i32, ((hex >> 8) & 0xFF) as i32, (hex & 0xFF) as i32, 1.0);
+                fill_rr(ax, ly + sf(1.0), ax + sw_d, ly + sf(1.0) + sw_d, sw_d * 0.5, col, 1.0);
+                if cur_acc == *hex {
+                    bt_card(ax - sf(1.5), ly - sf(0.5), ax + sw_d + sf(1.5), ly + sf(2.5) + sw_d, sw_d * 0.5 + sf(1.5), &rgba(0, 0, 0, 0.0), &p.text, 1.6);
+                }
+                nt_hit(ax - sf(2.0), ly - sf(2.0), ax + sw_d + sf(2.0), ly + sw_d + sf(2.0), NI_EDIT_ACC_SL + 1 + ai as i32);
+                ax += sw_d + sf(7.0);
+            }
+
+            // RIGHT COLUMN: 5 Interactive Sliders + Border control
+            let mut ry = body_t;
+            let op = super::state::NOTCH_OPACITY.get();
+            draw_nt_slider(ry, "Opacity", &format!("{op}%"), (op - 40) as f32 / 60.0, NI_ST_OP, 5);
+            ry += sf(33.0);
+
+            let rad = super::state::NOTCH_CORNERS.get();
+            draw_nt_slider(ry, "Corner Radius", &format!("{rad}px"), (rad - 8) as f32 / 24.0, NI_EDIT_RAD_SL, 6);
+            ry += sf(33.0);
+
+            let pad_v = super::state::NOTCH_PAD.get();
+            draw_nt_slider(ry, "Padding", &format!("{pad_v}px"), (pad_v - 8) as f32 / 14.0, NI_EDIT_PAD_SL, 5);
+            ry += sf(33.0);
+
+            let gap_v = super::state::NOTCH_GAP.get();
+            draw_nt_slider(ry, "Card Spacing", &format!("{gap_v}px"), (gap_v - 6) as f32 / 14.0, NI_EDIT_GAP_SL, 5);
+            ry += sf(33.0);
+
+            let sh_v = super::state::NOTCH_SHADOW.get();
+            draw_nt_slider(ry, "Shadow Strength", &format!("{sh_v}%"), sh_v as f32 / 100.0, NI_EDIT_SHAD_SL, 5);
+            ry += sf(31.0);
+
+            // Border selector compact at bottom-right
+            const BORDS: [&str; 3] = ["No Border", "Subtle", "Accent"];
+            let b_sel = super::state::NOTCH_BORDER.get().clamp(0, 2) as usize;
+            if ry + sf(22.0) <= foot_t - sf(4.0) {
+                nt_segment(r0, ry, r1, ry + sf(22.0), &BORDS, b_sel, NI_EDIT_BORDER);
             }
         }
         2 => {
@@ -1825,8 +1921,16 @@ fn nt_draw_open(w: f32, h: f32) {
             }
             if on_edit {
                 bt_card(*l, b0, *r, b1, sf(16.0), &rgba(0, 0, 0, 0.0), &p.accent_line, 1.5);
+                // 6-dot drag handle top-left inside editable card (matching contoh edit notch.jpeg)
+                for rd in 0..3 {
+                    for cd in 0..2 {
+                        let dx = *l + sf(9.0) + cd as f32 * sf(3.5);
+                        let dy = b0 + sf(9.0) + rd as f32 * sf(3.5);
+                        fill_rr(dx, dy, dx + sf(1.8), dy + sf(1.8), sf(0.9), p.sub, 0.85);
+                    }
+                }
                 if cards.len() > 1 {
-                    // Crisp top-right badge strictly inside card padding so × never clips or overlaps title text
+                    // Crisp top-right circular dark × badge strictly inside card padding
                     let xsz = sf(20.0);
                     let xr = *r - sf(8.0);
                     let xl = xr - xsz;
@@ -2720,6 +2824,51 @@ fn nt_act(id: i32) {
         let v = id - NI_EDIT_BORDER;
         super::state::NOTCH_BORDER.set(v);
         let _ = ini_write("shell", "notchborder", &v.to_string());
+        nt_inval();
+        return;
+    }
+    if (NI_EDIT_RAD_SL..NI_EDIT_RAD_SL + 6).contains(&id) {
+        let v = [8, 12, 16, 22, 28, 32][(id - NI_EDIT_RAD_SL) as usize];
+        super::state::NOTCH_CORNERS.set(v);
+        let _ = ini_write("shell", "notchcorners", &v.to_string());
+        nt_refit();
+        nt_inval();
+        return;
+    }
+    if (NI_EDIT_PAD_SL..NI_EDIT_PAD_SL + 5).contains(&id) {
+        let v = [8, 12, 14, 18, 22][(id - NI_EDIT_PAD_SL) as usize];
+        super::state::NOTCH_PAD.set(v);
+        let _ = ini_write("shell", "notchpad", &v.to_string());
+        nt_refit();
+        nt_inval();
+        return;
+    }
+    if (NI_EDIT_GAP_SL..NI_EDIT_GAP_SL + 5).contains(&id) {
+        let v = [6, 9, 12, 16, 20][(id - NI_EDIT_GAP_SL) as usize];
+        super::state::NOTCH_GAP.set(v);
+        let _ = ini_write("shell", "notchgap", &v.to_string());
+        nt_refit();
+        nt_inval();
+        return;
+    }
+    if (NI_EDIT_SHAD_SL..NI_EDIT_SHAD_SL + 5).contains(&id) {
+        let v = [0, 25, 50, 75, 100][(id - NI_EDIT_SHAD_SL) as usize];
+        super::state::NOTCH_SHADOW.set(v);
+        let _ = ini_write("shell", "notchshadow", &v.to_string());
+        nt_inval();
+        return;
+    }
+    if (NI_EDIT_ACC_SL..NI_EDIT_ACC_SL + 7).contains(&id) {
+        let idx = (id - NI_EDIT_ACC_SL) as usize;
+        if idx == 0 {
+            super::state::NOTCH_ACCENT.set(u32::MAX);
+            let _ = ini_write("shell", "notchaccent", "");
+        } else {
+            const ACC_SWATCHES: [u32; 6] = [0x3B82F6, 0x8B5CF6, 0xEC4899, 0x10B981, 0xF59E0B, 0xEF4444];
+            let rgb = ACC_SWATCHES[idx - 1];
+            super::state::NOTCH_ACCENT.set(rgb);
+            let _ = ini_write("shell", "notchaccent", &format!("{rgb:06X}"));
+        }
         nt_inval();
         return;
     }

@@ -102,8 +102,13 @@ const NI_EDIT_ANIM: i32 = 688;      // 688..691: Spring | Smooth | Fast | Off
 const NI_EDIT_SOUND_TEST: i32 = 694;
 const NI_EDIT_SOUND_OPEN: i32 = 695;
 const NI_EDIT_NOTIF_OPEN: i32 = 696;
+const NI_EDIT_RAD_SL: i32 = 710;    // 710..715: 8, 12, 16, 22, 28, 32 px
+const NI_EDIT_PAD_SL: i32 = 716;    // 716..720: 8, 12, 14, 18, 22 px
+const NI_EDIT_GAP_SL: i32 = 722;    // 722..726: 6, 9, 12, 16, 20 px
+const NI_EDIT_SHAD_SL: i32 = 728;   // 728..732: 0, 25, 50, 75, 100 %
+const NI_EDIT_ACC_SL: i32 = 734;    // 734=Auto, 735..740=accent swatches
 const NT_EDIT_GAP: f32 = 12.0;
-const NT_EDIT_STUDIO_H: f32 = 216.0;
+const NT_EDIT_STUDIO_H: f32 = 264.0;
 const NI_SHELF_DRAG_ALL: i32 = 140;
 const NI_SHELF_COPY_ALL: i32 = 141;
 const NI_SHELF_CUT_ALL: i32 = 142;
@@ -146,7 +151,7 @@ static NT_TAB: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(NTT_HOME));
 static NT_SET: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 // Direct Notch Edit Mode: floating 4-tab Notch Edit Studio card below live Notch + smooth drag-and-drop.
 static NT_EDIT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-static NT_EDIT_TAB: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static NT_EDIT_TAB: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(1));
 static NT_DRAG_LAST_MS: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 // Drag-and-drop state in Edit Mode: kind (0=none, 1=tab, 2=card), item index in PAGES/CARDS, start x, cur x, active.
 static NT_DRAG_KIND: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
