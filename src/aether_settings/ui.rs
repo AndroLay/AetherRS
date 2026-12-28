@@ -3761,7 +3761,7 @@ impl App {
                     self.push_hit(Hit::CrumbOverflow, dr);
                     self.crumb_at.set(dr);
                     x = dr.right + 2.0;
-                    self.text("\u{E76C}", &self.fonts.small, rf(x + 3.0, 40.0, x + chev_w, 70.0), p.sub);
+                    self.text("\u{E76C}", &self.fonts.icon_s, rf(x + 3.0, 40.0, x + chev_w, 70.0), p.sub);
                     x += chev_w;
                 }
                 for (k_i, &pi) in chain.iter().enumerate().skip(start) {
@@ -3781,7 +3781,7 @@ impl App {
                     }
                     x = sr.right;
                     if !is_last && x + chev_w < max_end {
-                        self.text("\u{E76C}", &self.fonts.small, rf(x + 3.0, 40.0, x + chev_w, 70.0), p.sub);
+                        self.text("\u{E76C}", &self.fonts.icon_s, rf(x + 3.0, 40.0, x + chev_w, 70.0), p.sub);
                         x += chev_w;
                     }
                 }
