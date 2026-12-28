@@ -326,6 +326,57 @@ pub fn arrange_hide_minimized() {
             };
         }
     }
+    sweep_minimized_stubs_only();
+}
+
+/// If Windows placed a minimized window as a classic bottom-left desktop titlebar stub
+/// (common on Windows 10/11 whenever Explorer's `Shell_TrayWnd` is hidden), park its
+/// minimized stub at the standard off-screen iconic coordinate `(-32000, -32000)`.
+/// Does NOT touch `WS_VISIBLE` or `rcNormalPosition`, so taskbar, Alt+Tab, and restore work normally.
+pub fn hide_minimized_stub(h: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    };
+    if h.0.is_null() {
+        return;
+    }
+    unsafe {
+        if !IsWindow(Some(h)).as_bool() || !IsIconic(h).as_bool() || !IsWindowVisible(h).as_bool() {
+            return;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(h, &mut r).is_err() {
+            return;
+        }
+        // Standard hidden minimized coordinates are (-32000, -32000). Any iconic window
+        // still on or near the desktop monitor is a stray Windows 3.1/95 minimized stub.
+        if r.left > -10_000 && r.top > -10_000 {
+            let _ = SetWindowPos(
+                h,
+                None,
+                -32000,
+                -32000,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+            );
+        }
+    }
+}
+
+fn sweep_minimized_stubs_only() {
+    unsafe extern "system" fn cb(h: HWND, _lp: LPARAM) -> BOOL {
+        hide_minimized_stub(h);
+        BOOL(1)
+    }
+    // SAFETY: EnumWindows invokes cb synchronously on every top-level window.
+    let _ = unsafe { EnumWindows(Some(cb), LPARAM(0)) };
+}
+
+/// Re-assert `ARW_HIDE` and sweep any minimized windows thrown onto the desktop corner
+/// (e.g. after theme switch, display change, or Explorer hiding/restarting).
+pub fn sweep_minimized_stubs() {
+    arrange_hide_minimized();
 }
 
 /// Restore the user's original `MINIMIZEDMETRICS.iArrange` when AetherRS releases the taskbar.

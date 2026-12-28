@@ -1484,6 +1484,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_DISPLAYCHANGE => {
             // A mode change can re-create the desktop stack; re-insert the widget pills above it.
             DESK_Z_DIRTY.set(true);
+            super::core_c3b::sweep_minimized_stubs();
             super::nightlight::reapply();
             relayout();
             app_bar_set_pos_force();
@@ -1502,6 +1503,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_SETTINGCHANGE => {
+            // Re-assert ARW_HIDE and sweep any minimized stubs thrown to bottom-left after theme/SPI changes.
+            super::core_c3b::sweep_minimized_stubs();
             // Personalization doesn't always send SPI_SETDESKWALLPAPER
             let s = lparam_wstr(lp);
             if wp.0 == SPI_SETWORKAREA.0 as usize && (!SHELL_MODE.get() || super::uwp_host::uwp_host_explorer_up()) {

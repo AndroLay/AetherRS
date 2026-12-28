@@ -277,27 +277,27 @@ pub fn clear_aether_overrides() -> String {
 }
 
 /// Interactive dark/light-themed Default App Picker for a file extension (e.g. `".md"`).
-/// Lists all discovered Windows + AetherRS apps for `ext_with_dot`, plus Browse (`.exe`),
-/// Reset to Windows default, and Open Windows Default Apps.
-/// Returns `Ok(Some(status_message))` when the user changed or reset the default, `Ok(None)` if cancelled.
+/// Modern Fluent Direct2D/Canvas Default App Picker dialog (`aether_core::canvas::Canvas`).
+/// Replaces the legacy Win32 LISTBOX/BUTTON dialog with real app icons, live search filtering,
+/// smooth scrolling, theme-aware Fluent cards, keyboard navigation, Browse (.exe), Reset, and Windows Settings.
 pub fn show_default_app_picker(
     owner: windows::Win32::Foundation::HWND,
     ext_with_dot: &str,
 ) -> Result<Option<String>, String> {
     use std::cell::RefCell;
+    use aether_core::canvas::{accent, tint, Canvas, Color, Font, Rect as CR};
     use windows::core::{w, PCWSTR};
-    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
-    use windows::Win32::Graphics::Gdi::{
-        CreateFontW, CreateSolidBrush, DeleteObject, GetStockObject, SetBkColor, SetTextColor,
-        CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_GUI_FONT, DEFAULT_PITCH,
-        FF_SWISS, FW_NORMAL, FW_SEMIBOLD, HBRUSH, HDC, HFONT, OUT_DEFAULT_PRECIS,
-    };
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH};
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, SHGetFileInfoW, FOS_FORCEFILESYSTEM, SHFILEINFOW,
+        SHGFI_ICON, SHGFI_LARGEICON, SIGDN_FILESYSPATH,
+    };
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     let ext = normalize_ext(ext_with_dot);
@@ -308,11 +308,33 @@ pub fn show_default_app_picker(
     #[derive(Clone)]
     struct Entry {
         name: String,
+        subtitle: String,
         exe: String,
         aumid: String,
         cmd: String,
-        label: String,
+        is_current: bool,
+        icon: HICON,
     }
+
+    fn load_app_icon(path: &str) -> HICON {
+        if path.is_empty() || !Path::new(path).exists() {
+            return HICON::default();
+        }
+        let w = to_wide_z(path);
+        let mut sfi = SHFILEINFOW::default();
+        // SAFETY: SHGetFileInfoW fills sfi; caller owns returned hIcon and destroys it on Drop.
+        let ok = unsafe {
+            SHGetFileInfoW(
+                pcw(&w),
+                windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL,
+                Some(&mut sfi),
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                SHGFI_ICON | SHGFI_LARGEICON,
+            )
+        };
+        if ok != 0 { sfi.hIcon } else { HICON::default() }
+    }
+
     let mut entries: Vec<Entry> = Vec::new();
     for a in apps {
         let exe = if Path::new(&a.raw_name).is_file() {
@@ -327,28 +349,50 @@ pub fn show_default_app_picker(
         if exe.is_empty() && aumid.is_empty() && cmd.is_empty() {
             continue;
         }
-        let tag = if !a.subtitle.is_empty() {
-            format!("{}  \u{2014}  {}", a.ui_name, a.subtitle)
+        let is_current = (!current.exe_path.is_empty() && exe.eq_ignore_ascii_case(&current.exe_path))
+            || (!current.app_name.is_empty() && a.ui_name.eq_ignore_ascii_case(&current.app_name));
+        let subtitle = if !a.subtitle.is_empty() {
+            a.subtitle.clone()
         } else if !exe.is_empty() {
-            format!("{}  ({})", a.ui_name, exe)
+            exe.clone()
         } else {
-            a.ui_name.clone()
+            "Windows Store / Packaged App".to_string()
         };
+        let icon_src = if !exe.is_empty() {
+            exe.as_str()
+        } else if Path::new(&a.icon_path).is_file() {
+            a.icon_path.as_str()
+        } else {
+            ""
+        };
+        let icon = load_app_icon(icon_src);
         entries.push(Entry {
             name: a.ui_name,
+            subtitle,
             exe,
             aumid,
             cmd,
-            label: tag,
+            is_current,
+            icon,
         });
     }
+    // Bubble current default to the top so user sees it immediately.
+    if let Some(pos) = entries.iter().position(|e| e.is_current) {
+        if pos > 0 {
+            let cur = entries.remove(pos);
+            entries.insert(0, cur);
+        }
+    }
 
-    const ID_LIST: i32 = 201;
-    const ID_OK: i32 = 1;
-    const ID_CANCEL: i32 = 2;
-    const ID_BROWSE: i32 = 203;
-    const ID_RESET: i32 = 204;
-    const ID_WIN: i32 = 205;
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Hit {
+        Row(usize),
+        Browse,
+        Reset,
+        WinSettings,
+        Cancel,
+        Confirm,
+    }
 
     enum PickOutcome {
         Cancelled,
@@ -359,86 +403,456 @@ pub fn show_default_app_picker(
     }
 
     struct State {
+        ext: String,
+        cur_summary: String,
         entries: Vec<Entry>,
-        list: HWND,
+        query: String,
+        selected: usize,
+        scroll: f32,
+        max_scroll: f32,
+        hover: Option<Hit>,
+        hits: Vec<(CR, Hit)>,
         dark: bool,
-        bg_brush: HBRUSH,
-        list_brush: HBRUSH,
+        scale: f32,
         outcome: PickOutcome,
         done: bool,
+    }
+
+    impl State {
+        fn filtered(&self) -> Vec<usize> {
+            let q = self.query.trim().to_ascii_lowercase();
+            if q.is_empty() {
+                return (0..self.entries.len()).collect();
+            }
+            self.entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| {
+                    e.name.to_ascii_lowercase().contains(&q)
+                        || e.subtitle.to_ascii_lowercase().contains(&q)
+                })
+                .map(|(i, _)| i)
+                .collect()
+        }
+
+        fn ensure_sel_visible(&mut self, view_h: f32) {
+            let vis = self.filtered();
+            let Some(pos) = vis.iter().position(|&i| i == self.selected) else {
+                if let Some(&first) = vis.first() {
+                    self.selected = first;
+                }
+                self.scroll = 0.0;
+                return;
+            };
+            let step = 62.0f32;
+            let row_t = pos as f32 * step;
+            let row_b = row_t + 56.0;
+            if row_t < self.scroll {
+                self.scroll = row_t;
+            } else if row_b > self.scroll + view_h {
+                self.scroll = (row_b - view_h).max(0.0);
+            }
+        }
     }
 
     thread_local! {
         static PICK_STATE: RefCell<Option<State>> = const { RefCell::new(None) };
     }
 
+    fn in_rect(r: CR, x: f32, y: f32) -> bool {
+        x >= r.left && x < r.right && y >= r.top && y < r.bottom
+    }
+
+    fn paint_picker(h: HWND) {
+        let mut ps = PAINTSTRUCT::default();
+        let mut rc = RECT::default();
+        let dc = unsafe { BeginPaint(h, &mut ps) };
+        let _ = unsafe { GetClientRect(h, &mut rc) };
+        let (pw, ph) = ((rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1));
+
+        PICK_STATE.with(|cell| {
+            let mut g = cell.borrow_mut();
+            let Some(st) = g.as_mut() else { return };
+            let k = st.scale.max(0.5);
+            let (w, ht) = (pw as f32 / k, ph as f32 / k);
+            let Some(c) = Canvas::new(pw, ph, k) else { return };
+
+            let dark = st.dark;
+            c.backdrop(dark);
+            let acc = accent(dark);
+            let on_acc = if 0.299 * acc.r + 0.587 * acc.g + 0.114 * acc.b > 0.60 {
+                Color { r: 0.07, g: 0.08, b: 0.11, a: 1.0 }
+            } else {
+                Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+            };
+            let ink = |a: f32| {
+                if dark {
+                    Color { r: 1.0, g: 1.0, b: 1.0, a }
+                } else {
+                    Color { r: 0.08, g: 0.09, b: 0.13, a }
+                }
+            };
+            let card = tint(dark, 0.055);
+            let card_hov = tint(dark, 0.095);
+            let card_sel = Color {
+                r: card.r * 0.78 + acc.r * 0.22,
+                g: card.g * 0.78 + acc.g * 0.22,
+                b: card.b * 0.78 + acc.b * 0.22,
+                a: 1.0,
+            };
+            let border = ink(if dark { 0.11 } else { 0.10 });
+            let acc_soft = Color { r: acc.r, g: acc.g, b: acc.b, a: if dark { 0.22 } else { 0.14 } };
+
+            let f_title = Font::new("Segoe UI Variable Display", 18.0, 600, true, k);
+            let f_sub = Font::new("Segoe UI Variable Text", 12.0, 400, true, k);
+            let f_name = Font::new("Segoe UI Variable Text", 13.5, 600, true, k);
+            let f_btn = Font::new("Segoe UI Variable Text", 12.5, 600, true, k);
+            let f_sm = Font::new("Segoe UI Variable Text", 11.0, 400, true, k);
+            let f_sm_b = Font::new("Segoe UI Variable Text", 10.5, 600, true, k);
+            let f_glyph = Font::new("Segoe Fluent Icons", 13.0, 400, true, k);
+
+            let pad = 20.0f32;
+            let mut hits: Vec<(CR, Hit)> = Vec::with_capacity(32);
+
+            // Header: Extension pill + Title + Current Default subtitle
+            let ext_txt = st.ext.to_ascii_uppercase();
+            let ext_w = (c.text_w(&ext_txt, &f_sm_b) + 18.0).clamp(42.0, 90.0);
+            let badge_r = CR { left: pad, top: 18.0, right: pad + ext_w, bottom: 42.0 };
+            c.fill(badge_r, 8.0, acc_soft);
+            c.stroke(badge_r, 8.0, Color { a: 0.45, ..acc }, 1.0);
+            let tw_ext = c.text_w(&ext_txt, &f_sm_b);
+            c.text(&ext_txt, &f_sm_b, CR { left: badge_r.left + (ext_w - tw_ext) * 0.5, top: badge_r.top, right: badge_r.right, bottom: badge_r.bottom }, acc);
+
+            let hdr_title = format!("Choose default app for {}", st.ext);
+            c.text(&hdr_title, &f_title, CR { left: badge_r.right + 10.0, top: 16.0, right: w - pad, bottom: 44.0 }, ink(0.96));
+            let cur_sub = format!("Current default: {}", st.cur_summary);
+            c.text(&cur_sub, &f_sub, CR { left: pad, top: 47.0, right: w - pad, bottom: 65.0 }, ink(0.64));
+
+            // Search input pill
+            let sr = CR { left: pad, top: 74.0, right: w - pad, bottom: 108.0 };
+            c.fill(sr, 10.0, card);
+            c.stroke(sr, 10.0, if !st.query.is_empty() { Color { a: 0.75, ..acc } } else { border }, 1.2);
+            c.text("\u{E721}", &f_glyph, CR { left: sr.left + 12.0, top: sr.top, right: sr.left + 32.0, bottom: sr.bottom }, ink(0.55));
+            if st.query.is_empty() {
+                c.text("Type to filter installed apps...", &f_sub, CR { left: sr.left + 34.0, top: sr.top, right: sr.right - 12.0, bottom: sr.bottom }, ink(0.48));
+            } else {
+                let qdisp = format!("{}|", st.query);
+                c.text(&qdisp, &f_sub, CR { left: sr.left + 34.0, top: sr.top, right: sr.right - 12.0, bottom: sr.bottom }, ink(0.95));
+            }
+
+            // Scrollable app cards list
+            let list_t = 120.0f32;
+            let foot_t = ht - 102.0;
+            let list_b = (foot_t - 10.0).max(list_t + 80.0);
+            let view_h = list_b - list_t;
+            let vis = st.filtered();
+            let row_h = 56.0f32;
+            let row_gap = 6.0f32;
+            let step = row_h + row_gap;
+            let total_h = (vis.len() as f32 * step - row_gap).max(0.0);
+            st.max_scroll = (total_h - view_h).max(0.0);
+            st.scroll = st.scroll.clamp(0.0, st.max_scroll);
+
+            c.set_clip(Some(CR { left: pad - 2.0, top: list_t, right: w - pad + 2.0, bottom: list_b }));
+            if vis.is_empty() {
+                c.text(
+                    "No matching apps found. Use Browse PC (.exe) below to choose any executable.",
+                    &f_sub,
+                    CR { left: pad + 10.0, top: list_t + 24.0, right: w - pad - 10.0, bottom: list_t + 54.0 },
+                    ink(0.58),
+                );
+            } else {
+                let content_r = if st.max_scroll > 1.0 { w - pad - 10.0 } else { w - pad };
+                for (pos, &idx) in vis.iter().enumerate() {
+                    let y = list_t + pos as f32 * step - st.scroll;
+                    if y + row_h < list_t - 2.0 || y > list_b + 2.0 {
+                        continue;
+                    }
+                    let e = &st.entries[idx];
+                    let is_sel = st.selected == idx;
+                    let is_hov = st.hover == Some(Hit::Row(idx));
+                    let rr = CR { left: pad, top: y, right: content_r, bottom: y + row_h };
+                    c.fill(rr, 11.0, if is_sel { card_sel } else if is_hov { card_hov } else { card });
+                    c.stroke(rr, 11.0, if is_sel { Color { a: 0.85, ..acc } } else { border }, if is_sel { 1.4 } else { 1.0 });
+
+                    // Left active accent bar
+                    if is_sel {
+                        c.fill(CR { left: rr.left + 2.0, top: rr.top + 14.0, right: rr.left + 5.5, bottom: rr.bottom - 14.0 }, 2.0, acc);
+                    }
+
+                    // Crisp 32x32 app icon (real HICON or clean Fluent glyph fallback)
+                    let ix = rr.left + 14.0;
+                    let iy = rr.top + (row_h - 32.0) * 0.5;
+                    if !e.icon.0.is_null() {
+                        c.icon(e.icon, ix, iy, 32.0);
+                    } else {
+                        c.fill(CR { left: ix, top: iy, right: ix + 32.0, bottom: iy + 32.0 }, 8.0, acc_soft);
+                        c.text("\u{E71D}", &f_glyph, CR { left: ix + 9.0, top: iy, right: ix + 30.0, bottom: iy + 32.0 }, acc);
+                    }
+
+                    let tx = ix + 44.0;
+                    let mut tr = rr.right - 36.0;
+                    if e.is_current {
+                        let cw_pill = 64.0;
+                        let pr = CR { left: tr - cw_pill - 6.0, top: rr.top + 17.0, right: tr - 6.0, bottom: rr.top + 39.0 };
+                        c.fill(pr, 11.0, Color { r: 0.13, g: 0.77, b: 0.37, a: if dark { 0.22 } else { 0.16 } });
+                        let clbl = "Current";
+                        let clw = c.text_w(clbl, &f_sm_b);
+                        c.text(clbl, &f_sm_b, CR { left: pr.left + (cw_pill - clw) * 0.5, top: pr.top, right: pr.right, bottom: pr.bottom }, Color { r: 0.13, g: 0.77, b: 0.37, a: 1.0 });
+                        tr = pr.left - 8.0;
+                    }
+
+                    c.text(&e.name, &f_name, CR { left: tx, top: rr.top + 8.0, right: tr, bottom: rr.top + 29.0 }, ink(0.96));
+                    c.text(&e.subtitle, &f_sm, CR { left: tx, top: rr.top + 30.0, right: tr, bottom: rr.bottom - 7.0 }, ink(0.58));
+
+                    // Right radio / check indicator
+                    let cx = rr.right - 20.0;
+                    let cy = (rr.top + rr.bottom) * 0.5;
+                    if is_sel {
+                        c.circle(cx, cy, 9.0, acc);
+                        c.text("\u{E73E}", &f_sm_b, CR { left: cx - 5.5, top: cy - 7.0, right: cx + 7.0, bottom: cy + 7.0 }, on_acc);
+                    } else {
+                        c.stroke(CR { left: cx - 8.5, top: cy - 8.5, right: cx + 8.5, bottom: cy + 8.5 }, 8.5, ink(0.28), 1.2);
+                    }
+
+                    let hit_r = CR { left: rr.left, top: rr.top.max(list_t), right: rr.right, bottom: rr.bottom.min(list_b) };
+                    if hit_r.bottom > hit_r.top {
+                        hits.push((hit_r, Hit::Row(idx)));
+                    }
+                }
+            }
+            c.set_clip(None);
+
+            // Sleek scrollbar thumb
+            if st.max_scroll > 1.0 {
+                let th = ((view_h / total_h) * view_h).clamp(28.0, view_h);
+                let ty = list_t + (view_h - th) * (st.scroll / st.max_scroll);
+                c.fill(CR { left: w - pad - 4.0, top: ty, right: w - pad, bottom: ty + th }, 2.0, ink(0.28));
+            }
+
+            // Footer divider + clean 2-tier action bar
+            c.line(pad, foot_t, w - pad, foot_t, border, 1.0);
+
+            // Row 1: Secondary utilities (Browse PC, Reset to Windows, Windows Settings)
+            let u_y0 = foot_t + 10.0;
+            let u_y1 = u_y0 + 32.0;
+            let mut ux = pad;
+            for (lbl, hit) in [
+                ("Browse PC (.exe)...", Hit::Browse),
+                ("Reset to Windows", Hit::Reset),
+                ("Windows Settings \u{2197}", Hit::WinSettings),
+            ] {
+                let bw = c.text_w(lbl, &f_sm_b) + 22.0;
+                let br = CR { left: ux, top: u_y0, right: ux + bw, bottom: u_y1 };
+                let hot = st.hover == Some(hit);
+                c.fill(br, 8.0, if hot { card_hov } else { card });
+                c.stroke(br, 8.0, border, 1.0);
+                c.text(lbl, &f_sm_b, CR { left: br.left + 11.0, top: br.top, right: br.right - 6.0, bottom: br.bottom }, ink(0.86));
+                hits.push((br, hit));
+                ux += bw + 8.0;
+            }
+
+            // Row 2: Primary dialog controls (Cancel + Set as default)
+            let p_y0 = u_y1 + 12.0;
+            let p_y1 = p_y0 + 34.0;
+            let can_ok = !vis.is_empty() && st.selected < st.entries.len();
+            let ok_w = 128.0;
+            let can_w = 92.0;
+            let ok_r = CR { left: w - pad - ok_w, top: p_y0, right: w - pad, bottom: p_y1 };
+            let can_r = CR { left: ok_r.left - 8.0 - can_w, top: p_y0, right: ok_r.left - 8.0, bottom: p_y1 };
+
+            let can_hot = st.hover == Some(Hit::Cancel);
+            c.fill(can_r, 9.0, if can_hot { card_hov } else { card });
+            c.stroke(can_r, 9.0, border, 1.0);
+            let clw = c.text_w("Cancel", &f_btn);
+            c.text("Cancel", &f_btn, CR { left: can_r.left + (can_w - clw) * 0.5, top: can_r.top, right: can_r.right, bottom: can_r.bottom }, ink(0.90));
+            hits.push((can_r, Hit::Cancel));
+
+            let ok_hot = can_ok && st.hover == Some(Hit::Confirm);
+            let ok_bg = if !can_ok {
+                card
+            } else if ok_hot {
+                Color { r: acc.r * 0.90, g: acc.g * 0.90, b: acc.b * 0.90, a: 1.0 }
+            } else {
+                acc
+            };
+            c.fill(ok_r, 9.0, ok_bg);
+            let olw = c.text_w("Set as default", &f_btn);
+            c.text("Set as default", &f_btn, CR { left: ok_r.left + (ok_w - olw) * 0.5, top: ok_r.top, right: ok_r.right, bottom: ok_r.bottom }, if can_ok { on_acc } else { ink(0.38) });
+            if can_ok {
+                hits.push((ok_r, Hit::Confirm));
+            }
+
+            st.hits = hits;
+            c.blit(dc);
+        });
+
+        let _ = unsafe { EndPaint(h, &ps) };
+    }
+
     unsafe extern "system" fn dlg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match m {
-            WM_CTLCOLORDLG | WM_CTLCOLORSTATIC => {
-                let hdc = HDC(wp.0 as *mut _);
-                let out = PICK_STATE.with(|s| {
-                    let g = s.borrow();
-                    let st = g.as_ref()?;
-                    let (fg, bg) = if st.dark { (0x00F0_F0F0, 0x0020_2020) } else { (0x001A_1A1A, 0x00F6_F6F6) };
-                    unsafe {
-                        SetTextColor(hdc, COLORREF(fg));
-                        SetBkColor(hdc, COLORREF(bg));
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => {
+                paint_picker(h);
+                return LRESULT(0);
+            }
+            WM_MOUSEMOVE => {
+                let (x, y) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+                let changed = PICK_STATE.with(|c| {
+                    let mut g = c.borrow_mut();
+                    let Some(st) = g.as_mut() else { return false };
+                    let (lx, ly) = (x / st.scale.max(0.5), y / st.scale.max(0.5));
+                    let next = st.hits.iter().rev().find(|(r, _)| in_rect(*r, lx, ly)).map(|(_, h)| *h);
+                    if next != st.hover {
+                        st.hover = next;
+                        true
+                    } else {
+                        false
                     }
-                    Some(LRESULT(st.bg_brush.0 as isize))
                 });
-                if let Some(r) = out {
-                    return r;
+                if changed {
+                    let _ = unsafe { InvalidateRect(Some(h), None, false) };
+                }
+                return LRESULT(0);
+            }
+            WM_SETCURSOR => {
+                let over = PICK_STATE.with(|c| c.borrow().as_ref().is_some_and(|st| st.hover.is_some()));
+                if over {
+                    if let Ok(cur) = unsafe { LoadCursorW(None, IDC_HAND) } {
+                        unsafe { SetCursor(Some(cur)) };
+                        return LRESULT(1);
+                    }
                 }
             }
-            WM_CTLCOLORLISTBOX => {
-                let hdc = HDC(wp.0 as *mut _);
-                let out = PICK_STATE.with(|s| {
-                    let g = s.borrow();
-                    let st = g.as_ref()?;
-                    let (fg, bg) = if st.dark { (0x00F4_F4F4, 0x002A_2A2A) } else { (0x0011_1111, 0x00FF_FFFF) };
-                    unsafe {
-                        SetTextColor(hdc, COLORREF(fg));
-                        SetBkColor(hdc, COLORREF(bg));
+            WM_MOUSEWHEEL => {
+                let delta = ((wp.0 >> 16) as u16 as i16) as f32;
+                PICK_STATE.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        st.scroll = (st.scroll - delta * 0.45).clamp(0.0, st.max_scroll);
                     }
-                    Some(LRESULT(st.list_brush.0 as isize))
                 });
-                if let Some(r) = out {
-                    return r;
-                }
+                let _ = unsafe { InvalidateRect(Some(h), None, false) };
+                return LRESULT(0);
             }
-            WM_COMMAND => {
-                let id = (wp.0 & 0xFFFF) as i32;
-                let code = ((wp.0 >> 16) & 0xFFFF) as u32;
-                if id == ID_OK || (id == ID_LIST && code == LBN_DBLCLK) {
-                    PICK_STATE.with(|s| {
-                        if let Some(st) = s.borrow_mut().as_mut() {
-                            let sel = unsafe { SendMessageW(st.list, LB_GETCURSEL, None, None) }.0;
-                            if sel >= 0 && (sel as usize) < st.entries.len() {
-                                st.outcome = PickOutcome::Set(st.entries[sel as usize].clone());
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                let (x, y) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+                let dbl = m == WM_LBUTTONDBLCLK;
+                let close = PICK_STATE.with(|c| {
+                    let mut g = c.borrow_mut();
+                    let Some(st) = g.as_mut() else { return false };
+                    let (lx, ly) = (x / st.scale.max(0.5), y / st.scale.max(0.5));
+                    let hit = st.hits.iter().rev().find(|(r, _)| in_rect(*r, lx, ly)).map(|(_, h)| *h);
+                    match hit {
+                        Some(Hit::Row(idx)) => {
+                            st.selected = idx;
+                            if dbl {
+                                st.outcome = PickOutcome::Set(st.entries[idx].clone());
                                 st.done = true;
+                                return true;
+                            }
+                            false
+                        }
+                        Some(Hit::Confirm) => {
+                            if st.selected < st.entries.len() {
+                                st.outcome = PickOutcome::Set(st.entries[st.selected].clone());
+                                st.done = true;
+                                return true;
+                            }
+                            false
+                        }
+                        Some(Hit::Browse) => { st.outcome = PickOutcome::Browse; st.done = true; true }
+                        Some(Hit::Reset) => { st.outcome = PickOutcome::Reset; st.done = true; true }
+                        Some(Hit::WinSettings) => { st.outcome = PickOutcome::OpenWindows; st.done = true; true }
+                        Some(Hit::Cancel) => { st.outcome = PickOutcome::Cancelled; st.done = true; true }
+                        None => false,
+                    }
+                });
+                if close {
+                    let _ = unsafe { DestroyWindow(h) };
+                } else {
+                    let _ = unsafe { InvalidateRect(Some(h), None, false) };
+                }
+                return LRESULT(0);
+            }
+            WM_CHAR => {
+                if let Some(ch) = char::from_u32(wp.0 as u32) {
+                    if !ch.is_control() {
+                        PICK_STATE.with(|c| {
+                            if let Some(st) = c.borrow_mut().as_mut() {
+                                if st.query.chars().count() < 40 {
+                                    st.query.push(ch);
+                                    let vis = st.filtered();
+                                    if let Some(&first) = vis.first() {
+                                        st.selected = first;
+                                    }
+                                    st.scroll = 0.0;
+                                }
+                            }
+                        });
+                        let _ = unsafe { InvalidateRect(Some(h), None, false) };
+                    }
+                }
+                return LRESULT(0);
+            }
+            WM_KEYDOWN => {
+                let vk = wp.0 as u16;
+                let mut close = false;
+                PICK_STATE.with(|c| {
+                    let mut g = c.borrow_mut();
+                    let Some(st) = g.as_mut() else { return };
+                    let view_h = 310.0;
+                    match vk {
+                        0x1B => {
+                            if !st.query.is_empty() {
+                                st.query.clear();
+                                st.scroll = 0.0;
+                            } else {
+                                st.outcome = PickOutcome::Cancelled;
+                                st.done = true;
+                                close = true;
                             }
                         }
-                    });
-                    if PICK_STATE.with(|s| s.borrow().as_ref().is_some_and(|st| st.done)) {
-                        let _ = unsafe { DestroyWindow(h) };
-                    }
-                    return LRESULT(0);
-                }
-                if id == ID_BROWSE || id == ID_RESET || id == ID_WIN || id == ID_CANCEL {
-                    PICK_STATE.with(|s| {
-                        if let Some(st) = s.borrow_mut().as_mut() {
-                            st.outcome = match id {
-                                ID_BROWSE => PickOutcome::Browse,
-                                ID_RESET => PickOutcome::Reset,
-                                ID_WIN => PickOutcome::OpenWindows,
-                                _ => PickOutcome::Cancelled,
-                            };
-                            st.done = true;
+                        0x08 => {
+                            st.query.pop();
+                            let vis = st.filtered();
+                            if let Some(&first) = vis.first() {
+                                if !vis.contains(&st.selected) {
+                                    st.selected = first;
+                                }
+                            }
+                            st.scroll = 0.0;
                         }
-                    });
+                        0x0D => {
+                            let vis = st.filtered();
+                            if vis.contains(&st.selected) && st.selected < st.entries.len() {
+                                st.outcome = PickOutcome::Set(st.entries[st.selected].clone());
+                                st.done = true;
+                                close = true;
+                            }
+                        }
+                        0x26 | 0x28 => {
+                            let vis = st.filtered();
+                            if !vis.is_empty() {
+                                let cur_pos = vis.iter().position(|&i| i == st.selected).unwrap_or(0);
+                                let next_pos = if vk == 0x26 {
+                                    cur_pos.saturating_sub(1)
+                                } else {
+                                    (cur_pos + 1).min(vis.len() - 1)
+                                };
+                                st.selected = vis[next_pos];
+                                st.ensure_sel_visible(view_h);
+                            }
+                        }
+                        _ => {}
+                    }
+                });
+                if close {
                     let _ = unsafe { DestroyWindow(h) };
-                    return LRESULT(0);
+                } else {
+                    let _ = unsafe { InvalidateRect(Some(h), None, false) };
                 }
+                return LRESULT(0);
             }
             WM_CLOSE => {
                 PICK_STATE.with(|s| {
@@ -455,12 +869,13 @@ pub fn show_default_app_picker(
     }
 
     let dark = crate::app_frame::want_dark();
-    let dpi = unsafe { GetDpiForWindow(owner) }.max(96) as i32;
-    let sc = |v: i32| (v * dpi) / 96;
-    let cls = w!("AetherRSDefaultAppPickerDlg");
+    let dpi = unsafe { GetDpiForWindow(owner) }.max(96) as f32;
+    let scale = dpi / 96.0;
+    let cls = w!("AetherRSDefaultAppPickerFluent");
     let hinst = unsafe { GetModuleHandleW(None) }.unwrap_or_default();
     let wc = WNDCLASSEXW {
         cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        style: CS_DBLCLKS,
         lpfnWndProc: Some(dlg_proc),
         hInstance: hinst.into(),
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
@@ -469,8 +884,8 @@ pub fn show_default_app_picker(
     };
     unsafe { RegisterClassExW(&wc) };
 
-    let dw = sc(540);
-    let dh = sc(450);
+    let dw = (540.0 * scale).round() as i32;
+    let dh = (560.0 * scale).round() as i32;
     let mut orc = RECT::default();
     let _ = unsafe { GetWindowRect(owner, &mut orc) };
     let x = orc.left + ((orc.right - orc.left) - dw) / 2;
@@ -492,146 +907,28 @@ pub fn show_default_app_picker(
             None,
         )
     }) else {
+        for e in &entries {
+            if !e.icon.0.is_null() {
+                let _ = unsafe { DestroyIcon(e.icon) };
+            }
+        }
         return Err("Could not open default app picker".into());
     };
     crate::app_frame::apply_frame(dlg, dark, false);
 
-    let font: HFONT = unsafe {
-        let f = CreateFontW(
-            -sc(14),
-            0,
-            0,
-            0,
-            FW_NORMAL.0 as i32,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY,
-            (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
-            w!("Segoe UI"),
-        );
-        if f.0.is_null() { HFONT(GetStockObject(DEFAULT_GUI_FONT).0) } else { f }
-    };
-    let font_b: HFONT = unsafe {
-        CreateFontW(
-            -sc(14),
-            0,
-            0,
-            0,
-            FW_SEMIBOLD.0 as i32,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY,
-            (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
-            w!("Segoe UI"),
-        )
-    };
-
-    let mut crc = RECT::default();
-    let _ = unsafe { GetClientRect(dlg, &mut crc) };
-    let (cw, ch, pad) = (crc.right, crc.bottom, sc(16));
-    let set_f = |hw: HWND, f: HFONT| unsafe {
-        let _ = SendMessageW(hw, WM_SETFONT, Some(WPARAM(f.0 as usize)), Some(LPARAM(1)));
-    };
-    let mk = |class: PCWSTR, text: &str, style: WINDOW_STYLE, x: i32, y: i32, w: i32, h: i32, id: i32| -> HWND {
-        let wt = to_wide_z(text);
-        let hw = unsafe {
-            CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                class,
-                pcw(&wt),
-                WS_CHILD | WS_VISIBLE | style,
-                x,
-                y,
-                w,
-                h,
-                Some(dlg),
-                Some(HMENU(id as isize as *mut _)),
-                Some(hinst.into()),
-                None,
-            )
-        }
-        .unwrap_or_default();
-        set_f(hw, font);
-        hw
-    };
-
-    let cur_lbl = format!("Current default for {ext}: {}", current.summary());
-    let hdr = mk(w!("STATIC"), &cur_lbl, WINDOW_STYLE(0), pad, sc(12), cw - 2 * pad, sc(22), 0);
-    if !font_b.0.is_null() {
-        set_f(hdr, font_b);
-    }
-    let _sub = mk(
-        w!("STATIC"),
-        "Select an installed app below, or browse for any .exe on your PC:",
-        WINDOW_STYLE(0),
-        pad,
-        sc(36),
-        cw - 2 * pad,
-        sc(18),
-        0,
-    );
-    let list_h = (ch - sc(160)).max(sc(140));
-    let list = mk(
-        w!("LISTBOX"),
-        "",
-        WINDOW_STYLE((LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32) | WS_VSCROLL | WS_BORDER | WS_TABSTOP,
-        pad,
-        sc(60),
-        cw - 2 * pad,
-        list_h,
-        ID_LIST,
-    );
-    let mut initial_sel: Option<usize> = None;
-    for (i, e) in entries.iter().enumerate() {
-        let wl = to_wide_z(&e.label);
-        unsafe {
-            let _ = SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(wl.as_ptr() as isize)));
-        }
-        if initial_sel.is_none()
-            && ((!current.exe_path.is_empty() && e.exe.eq_ignore_ascii_case(&current.exe_path))
-                || (!current.app_name.is_empty() && e.name.eq_ignore_ascii_case(&current.app_name)))
-        {
-            initial_sel = Some(i);
-        }
-    }
-    if !entries.is_empty() {
-        let idx = initial_sel.unwrap_or(0);
-        unsafe {
-            let _ = SendMessageW(list, LB_SETCURSEL, Some(WPARAM(idx)), None);
-        }
-    }
-
-    let row1_y = ch - sc(90);
-    let row2_y = ch - sc(48);
-    let bh = sc(30);
-    let _browse = mk(w!("BUTTON"), "Choose app (.exe)...", WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP, pad, row1_y, sc(164), bh, ID_BROWSE);
-    let _reset = mk(w!("BUTTON"), "Reset to Windows default", WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP, pad + sc(172), row1_y, sc(178), bh, ID_RESET);
-    let _win = mk(w!("BUTTON"), "Windows Settings", WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP, cw - pad - sc(142), row1_y, sc(142), bh, ID_WIN);
-    let ok = mk(w!("BUTTON"), "Set as default", WINDOW_STYLE(BS_DEFPUSHBUTTON as u32) | WS_TABSTOP, cw - pad - sc(224), row2_y, sc(120), bh, ID_OK);
-    if entries.is_empty() {
-        unsafe {
-            let _ = EnableWindow(ok, false);
-        }
-    }
-    let _cancel = mk(w!("BUTTON"), "Cancel", WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP, cw - pad - sc(96), row2_y, sc(96), bh, ID_CANCEL);
-
-    let bg_brush = unsafe { CreateSolidBrush(COLORREF(if dark { 0x0020_2020 } else { 0x00F6_F6F6 })) };
-    let list_brush = unsafe { CreateSolidBrush(COLORREF(if dark { 0x002A_2A2A } else { 0x00FF_FFFF })) };
     PICK_STATE.with(|s| {
         *s.borrow_mut() = Some(State {
+            ext: ext.clone(),
+            cur_summary: current.summary(),
             entries,
-            list,
+            query: String::new(),
+            selected: 0,
+            scroll: 0.0,
+            max_scroll: 0.0,
+            hover: None,
+            hits: Vec::new(),
             dark,
-            bg_brush,
-            list_brush,
+            scale,
             outcome: PickOutcome::Cancelled,
             done: false,
         });
@@ -640,22 +937,13 @@ pub fn show_default_app_picker(
     unsafe {
         let _ = EnableWindow(owner, false);
         let _ = ShowWindow(dlg, SW_SHOW);
-        let _ = SetFocus(Some(list));
+        let _ = SetFocus(Some(dlg));
+        let _ = InvalidateRect(Some(dlg), None, false);
     }
     let mut msg = MSG::default();
     while !PICK_STATE.with(|s| s.borrow().as_ref().is_none_or(|st| st.done)) {
         if unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 <= 0 {
             break;
-        }
-        if msg.message == WM_KEYDOWN {
-            if msg.wParam.0 == 0x1B {
-                let _ = unsafe { PostMessageW(Some(dlg), WM_COMMAND, WPARAM(ID_CANCEL as usize), LPARAM(0)) };
-                continue;
-            }
-            if msg.wParam.0 == 0x0D {
-                let _ = unsafe { PostMessageW(Some(dlg), WM_COMMAND, WPARAM(ID_OK as usize), LPARAM(0)) };
-                continue;
-            }
         }
         unsafe {
             let _ = TranslateMessage(&msg);
@@ -665,17 +953,19 @@ pub fn show_default_app_picker(
     unsafe {
         let _ = EnableWindow(owner, true);
         let _ = SetForegroundWindow(owner);
-        let _ = DeleteObject(bg_brush.into());
-        let _ = DeleteObject(list_brush.into());
-        if !font_b.0.is_null() {
-            let _ = DeleteObject(font_b.into());
-        }
-        let _ = DeleteObject(font.into());
     }
 
-    let outcome = PICK_STATE
-        .with(|s| s.borrow_mut().take().map(|st| st.outcome))
-        .unwrap_or(PickOutcome::Cancelled);
+    let state_done = PICK_STATE.with(|s| s.borrow_mut().take());
+    let outcome = if let Some(st) = state_done {
+        for e in &st.entries {
+            if !e.icon.0.is_null() {
+                let _ = unsafe { DestroyIcon(e.icon) };
+            }
+        }
+        st.outcome
+    } else {
+        PickOutcome::Cancelled
+    };
 
     match outcome {
         PickOutcome::Cancelled => Ok(None),

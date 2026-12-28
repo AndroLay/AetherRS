@@ -1516,6 +1516,9 @@ unsafe extern "system" fn enum_win(h: HWND, lp: LPARAM) -> BOOL {
     if !is_task_window(h) {
         return BOOL(1);
     }
+    if IsIconic(h).as_bool() {
+        super::core_c3b::hide_minimized_stub(h);
+    }
     let Some(w) = window_identity(h) else {
         return BOOL(1);
     };
