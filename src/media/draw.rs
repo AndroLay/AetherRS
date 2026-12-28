@@ -563,7 +563,7 @@ fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
         let sub = if folder.is_empty() {
             if is_vid { "Video".to_string() } else { "Audio".to_string() }
         } else {
-            format!("\u{E8B7} {folder}")
+            format!("{} \u{00B7} {folder}", if is_vid { "Video" } else { "Audio" })
         };
         pen.text(
             crate::lang::keep(&sub),

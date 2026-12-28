@@ -78,10 +78,9 @@ fn shell_media_thumb(path: &str) -> Option<(Vec<u8>, u32, u32)> {
     let hpath = HSTRING::from(path);
     unsafe {
         let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&hpath, None).ok()?;
-        let hbmp: HBITMAP = factory
-            .GetImage(sz, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)
-            .or_else(|_| factory.GetImage(sz, SIIGBF_RESIZETOFIT | SIIGBF_BIGGERSIZEOK))
-            .ok()?;
+        // Use THUMBNAILONLY so real video frames and embedded album art load fast without falling back
+        // to generic Windows white-sheet file icons (AetherRS renders its own crisp vector tile instead).
+        let hbmp: HBITMAP = factory.GetImage(sz, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK).ok()?;
         let mut bm = BITMAP::default();
         if GetObjectW(hbmp.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut _)) == 0 {
             let _ = DeleteObject(hbmp.into());
