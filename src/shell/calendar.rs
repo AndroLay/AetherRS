@@ -216,18 +216,39 @@ fn date_text(st: &SYSTEMTIME, fmt: &str, cap: usize) -> String {
     from_wide(&out[..end])
 }
 
-/// The size of the Calendar flyout (shell mode). Widens smoothly when a notification card is expanded, so that its
-/// text and buttons fit comfortably.
+/// The size of the Calendar flyout (shell mode). Adapts cleanly to notification count and agenda items
+/// so empty states stay compact (single-row pill) instead of wasting vertical space (Part F3).
 pub fn cal_measure(cw: &mut i32, ch: &mut i32) {
     let work = super::monitors::target_monitor().work;
     let max_w = (work.right - work.left - s(24.0)).max(s(340.0));
-    let max_h = (work.bottom - work.top - s(24.0)).max(s(460.0));
-    let expanded = CAL_NOTIF_EXPANDED.get() != 0;
-    *cw = s(if expanded { FLY_CAL_W_EXPANDED } else { FLY_CAL_W } as f32).min(max_w);
-    *ch = s(if expanded { FLY_CAL_H_EXPANDED } else { FLY_CAL_H } as f32).min(max_h);
+    let max_h = (work.bottom - work.top - s(24.0)).max(s(420.0));
     if CAL_Y.get() == 0 {
         cal_today();
     }
+    let expanded = CAL_NOTIF_EXPANDED.get() != 0;
+    let notifs_len = super::notif_worker::recent_notifications().len();
+    let notif_h_dip: i32 = if notifs_len == 0 {
+        40 // compact single-row "✓ All caught up" pill
+    } else if expanded {
+        248
+    } else {
+        (notifs_len.min(3) as i32 * 52 + 12).clamp(64, 184)
+    };
+    let (sy, sm, sd) = (CAL_SEL_Y.get(), CAL_SEL_M.get(), CAL_SEL_D.get());
+    let ev_len = if super::cal_sync::feed_count() > 0 {
+        super::cal_sync::events_for_day(sy, sm as u8, sd as u8).len()
+    } else {
+        0
+    };
+    let agenda_h_dip: i32 = if ev_len == 0 {
+        32 // compact 1-line "Today's agenda · No events today" row
+    } else {
+        32 + (ev_len.min(3) as i32 * 30 + 12)
+    };
+    // Header(40) + notif_h + gap(12) + date/month/grid(276) + agenda + gap(10) + focus(40) + pad(16)
+    let want_h = (40 + notif_h_dip + 12 + 276 + agenda_h_dip + 10 + 40 + 16).clamp(436, FLY_CAL_H_EXPANDED);
+    *cw = s(if expanded { FLY_CAL_W_EXPANDED } else { FLY_CAL_W } as f32).min(max_w);
+    *ch = s(want_h as f32).min(max_h);
 }
 
 fn cal_notif_card_h(n: &super::notif_worker::NotifRecord, expanded: bool, text_w: f32) -> f32 {
@@ -259,45 +280,71 @@ pub fn cal_draw(w: f32, h: f32) {
     let lx = sf(18.0);
     let rx = w - sf(18.0);
     let expanded_id = CAL_NOTIF_EXPANDED.get();
-    // Dynamically give extra vertical room to Notifications when expanded or when panel is taller.
-    let cal_block_h = sf(444.0);
-    let notif_top = sf(40.0);
-    let max_notif_bot = if expanded_id != 0 { sf(288.0) } else { sf(228.0) };
-    let min_notif_bot = sf(120.0).min(max_notif_bot);
-    let notif_bot = (h - cal_block_h - sf(14.0)).clamp(min_notif_bot, max_notif_bot);
-    let dy = notif_bot - sf(94.0);
 
     // Notifications header + scrollable interactive Notification Center feed (synced with Notch + NectarLink)
     let notifs = super::notif_worker::recent_notifications();
     if expanded_id != 0 && !notifs.iter().any(|n| n.id == expanded_id) {
         CAL_NOTIF_EXPANDED.set(0);
     }
-    let nhdr = if notifs.is_empty() {
+    let (sy, sm, sd) = (CAL_SEL_Y.get(), CAL_SEL_M.get(), CAL_SEL_D.get());
+    let feeds = super::cal_sync::feed_count();
+    let events = if feeds > 0 {
+        super::cal_sync::events_for_day(sy, sm as u8, sd as u8)
+    } else {
+        Vec::new()
+    };
+    let agenda_body_h = if events.is_empty() {
+        0.0
+    } else {
+        (events.len().min(3) as f32 * sf(30.0) + sf(12.0)).max(sf(42.0))
+    };
+    let cal_block_h = sf(354.0) + agenda_body_h;
+    let notif_top = sf(40.0);
+    let notif_bot = if notifs.is_empty() {
+        notif_top + sf(38.0) // compact single-row "All caught up" pill
+    } else {
+        let max_nb = if expanded_id != 0 { sf(288.0) } else { sf(220.0) };
+        (h - cal_block_h - sf(14.0)).clamp(notif_top + sf(56.0), max_nb)
+    };
+    let dy = notif_bot - sf(94.0);
+
+    let nhdr = if !notifs.is_empty() {
         format!("Notifications ({})", notifs.len())
     } else {
         "Notifications".to_string()
     };
     let dnd_on = super::qs_ops::dnd_is_on();
-    let dnd_r = if notifs.is_empty() { rx } else { rx - sf(68.0) };
-    let dnd_l = dnd_r - sf(50.0);
+    let dnd_r = if notifs.is_empty() { rx } else { rx - sf(66.0) };
+    let dnd_w = if dnd_on { sf(74.0) } else { sf(30.0) };
+    let dnd_l = dnd_r - dnd_w;
     text(&nhdr, TF_BS.borrow().as_ref(), lx, sf(14.0), dnd_l - sf(6.0), sf(34.0), c_text, 1.0);
-    // Do Not Disturb toggle pill directly in Notifications header (Part F3)
-    let dnd_bg = if dnd_on { c_accent } else { c_chip };
-    let dnd_ink = if dnd_on { rgba(255, 255, 255, 1.0) } else { c_sub };
-    fill_rr(dnd_l, sf(14.0), dnd_r, sf(32.0), sf(9.0), dnd_bg, 1.0);
-    pan_hover(dnd_l, sf(14.0), dnd_r, sf(32.0), sf(9.0), PAN_ID_CAL_DND);
-    wf_text_c("DND", TF_XS.borrow().as_ref(), (dnd_l + dnd_r) * 0.5, sf(14.0), sf(32.0), &dnd_ink);
-    if !notifs.is_empty() {
-        pan_hover(rx - sf(64.0), sf(13.0), rx, sf(33.0), sf(8.0), PAN_ID_CAL_CLEAR_NOTIF);
-        wf_text_c("Clear all", TF_XS.borrow().as_ref(), rx - sf(32.0), sf(13.0), sf(33.0), &c_accent);
+    // DND header control: compact bell-slash icon when OFF, accent "DND On" pill when ON (contoh notifikasi dan kalender.jpeg)
+    if dnd_on {
+        fill_rr(dnd_l, sf(14.0), dnd_r, sf(33.0), sf(9.5), c_accent, 1.0);
+        pan_hover(dnd_l, sf(14.0), dnd_r, sf(33.0), sf(9.5), PAN_ID_CAL_DND);
+        glyph(0xE7ED, TF_GLYPH_SM.borrow().as_ref(), dnd_l + sf(13.0), sf(23.5), sf(7.0), rgba(255, 255, 255, 1.0), 1.0);
+        text("DND On", TF_XS.borrow().as_ref(), dnd_l + sf(23.0), sf(14.0), dnd_r - sf(4.0), sf(33.0), rgba(255, 255, 255, 1.0), 1.0);
+    } else {
+        bt_card(dnd_l, sf(14.0), dnd_r, sf(33.0), sf(9.5), &c_chip, &c_line, 1.0);
+        pan_hover(dnd_l, sf(14.0), dnd_r, sf(33.0), sf(9.5), PAN_ID_CAL_DND);
+        glyph(0xE7ED, TF_GLYPH_SM.borrow().as_ref(), (dnd_l + dnd_r) * 0.5, sf(23.5), sf(7.5), c_sub, 1.0);
     }
-    bt_card(lx, notif_top, rx, notif_bot, sf(12.0), &c_chip, &c_line, 1.0);
+    if !notifs.is_empty() {
+        pan_hover(rx - sf(62.0), sf(13.0), rx, sf(33.0), sf(8.0), PAN_ID_CAL_CLEAR_NOTIF);
+        wf_text_c("Clear all", TF_XS.borrow().as_ref(), rx - sf(31.0), sf(13.0), sf(33.0), &c_accent);
+    }
+    bt_card(lx, notif_top, rx, notif_bot, sf(11.0), &c_chip, &c_line, 1.0);
     CAL_NOTIF_VIS.borrow_mut().clear();
     if notifs.is_empty() {
         CAL_NOTIF_SCROLL.set(0.0);
         CAL_NOTIF_MAX_SCROLL.set(0.0);
+        let empty_msg = if dnd_on {
+            "\u{2713} All caught up  \u{00B7}  Do not disturb is on"
+        } else {
+            "\u{2713} All caught up"
+        };
         wf_text_c(
-            "No new notifications",
+            empty_msg,
             TF_S.borrow().as_ref(),
             (lx + rx) * 0.5,
             notif_top,
@@ -578,9 +625,9 @@ pub fn cal_draw(w: f32, h: f32) {
         }
     }
 
-    // Selected-day Agenda section (Part F3: clean, NO iCloud/Other provider clutter!)
+    // Adaptive Agenda section (Part F3: compact 1-line row when empty; expands cleanly when events exist!)
     let is_today = sy == lt.wYear as i32 && sm == lt.wMonth as i32 && sd == lt.wDay as i32;
-    let ag_title = if is_today {
+    let ag_base = if is_today {
         "Today's agenda".to_string()
     } else {
         let sel_st = SYSTEMTIME {
@@ -591,12 +638,16 @@ pub fn cal_draw(w: f32, h: f32) {
         };
         date_text(&sel_st, "ddd, d MMM", 32)
     };
-    let feeds = super::cal_sync::feed_count();
     let edits = super::cal_sync::can_edit();
-    let ag_y0 = sf(380.0) + dy;
+    let ag_y0 = sf(378.0) + dy;
     let ag_y1 = sf(404.0) + dy;
     let ag_cy = (ag_y0 + ag_y1) * 0.5;
-    text(&ag_title, TF_SS.borrow().as_ref(), lx, ag_y0, rx - sf(90.0), ag_y1, c_text, 1.0);
+    let ag_hdr = if events.is_empty() {
+        format!("{ag_base}  \u{00B7}  No events")
+    } else {
+        ag_base
+    };
+    text(&ag_hdr, TF_SS.borrow().as_ref(), lx, ag_y0, rx - sf(94.0), ag_y1, if events.is_empty() { c_sub } else { c_text }, 1.0);
     // Compact right actions: Sync + Settings (+ Add when editable)
     let ico_s = sf(22.0);
     let mut ax = rx;
@@ -626,25 +677,10 @@ pub fn cal_draw(w: f32, h: f32) {
     // Bottom Quick Focus Timer bar pinned cleanly at bottom (Part F3)
     let foc_b = h - sf(12.0);
     let foc_t = foc_b - sf(38.0);
-    let card_t = ag_y1 + sf(6.0);
-    let card_b = (foc_t - sf(10.0)).max(card_t + sf(52.0));
-    bt_card(lx, card_t, rx, card_b, sf(12.0), &c_chip, &c_line, 1.0);
-
-    let events = if feeds > 0 {
-        super::cal_sync::events_for_day(sy, sm as u8, sd as u8)
-    } else {
-        Vec::new()
-    };
-    if events.is_empty() {
-        wf_text_c(
-            "No scheduled events",
-            TF_S.borrow().as_ref(),
-            (lx + rx) * 0.5,
-            card_t,
-            card_b,
-            &c_sub,
-        );
-    } else {
+    if !events.is_empty() {
+        let card_t = ag_y1 + sf(6.0);
+        let card_b = (foc_t - sf(10.0)).max(card_t + sf(36.0));
+        bt_card(lx, card_t, rx, card_b, sf(12.0), &c_chip, &c_line, 1.0);
         let row_h = sf(28.0);
         let mut urls = CAL_EV_URLS.borrow_mut();
         for (idx, ev) in events.iter().take(3).enumerate() {
@@ -676,7 +712,7 @@ pub fn cal_draw(w: f32, h: f32) {
         }
     }
 
-    // Quick Focus Timer Bar (Part F3: Idle `- 30 mins + | ▶ Focus`, Running `Focus · MM:SS | Pause | Stop`)
+    // Quick Focus Timer Bar (Part F3: Idle `- 30 mins + | ▶ Focus`, Running `⏱ Focus · MM:SS left | ⏸ Pause | ■ Stop`)
     bt_card(lx, foc_t, rx, foc_b, sf(12.0), &c_chip, &c_line, 1.0);
     let foc = crate::focus::current();
     let now_ms = crate::focus::now_ms();
@@ -704,19 +740,19 @@ pub fn cal_draw(w: f32, h: f32) {
             let ss = left_s % 60;
             let paused = matches!(foc.run, crate::focus::Run::Paused(_));
             let frac = 1.0 - (foc.left_ms(now_ms) as f32 / foc.total_ms().max(1) as f32).clamp(0.0, 1.0);
-            // Subtle bottom progress bar
             let pb_w = (rx - lx - sf(12.0)) * frac;
             fill_rr(lx + sf(6.0), foc_b - sf(3.0), lx + sf(6.0) + pb_w.max(sf(4.0)), foc_b - sf(1.0), sf(1.0), c_accent, 0.9);
-            let lbl = format!("Focus \u{00B7} {mm:02}:{ss:02}{}", if paused { " (Paused)" } else { "" });
-            text(&lbl, TF_SS.borrow().as_ref(), lx + sf(12.0), foc_t, rx - sf(118.0), foc_b - sf(2.0), c_text, 1.0);
-            let stp_l = rx - sf(54.0);
-            let pau_l = stp_l - sf(58.0);
+            glyph(0xE916, TF_GLYPH_SM.borrow().as_ref(), lx + sf(16.0), (foc_t + foc_b) * 0.5, sf(7.5), c_accent, 1.0);
+            let lbl = format!("Focus \u{00B7} {mm:02}:{ss:02}{}", if paused { " (Paused)" } else { " left" });
+            text(&lbl, TF_SS.borrow().as_ref(), lx + sf(28.0), foc_t, rx - sf(122.0), foc_b - sf(2.0), c_text, 1.0);
+            let stp_l = rx - sf(56.0);
+            let pau_l = stp_l - sf(62.0);
             fill_rr(pau_l, foc_t + sf(6.0), stp_l - sf(4.0), foc_b - sf(6.0), sf(8.0), c_accent, 1.0);
             pan_hover(pau_l, foc_t + sf(6.0), stp_l - sf(4.0), foc_b - sf(6.0), sf(8.0), PAN_ID_CAL_FOC_GO);
-            wf_text_c(if paused { "Resume" } else { "Pause" }, TF_XS.borrow().as_ref(), (pau_l + stp_l - sf(4.0)) * 0.5, foc_t + sf(6.0), foc_b - sf(6.0), &white);
+            wf_text_c(if paused { "\u{25B6} Go" } else { "\u{23F8} Pause" }, TF_XS.borrow().as_ref(), (pau_l + stp_l - sf(4.0)) * 0.5, foc_t + sf(6.0), foc_b - sf(6.0), &white);
             bt_card(stp_l, foc_t + sf(6.0), rx - sf(6.0), foc_b - sf(6.0), sf(8.0), &c_chip, &c_line, 1.0);
             pan_hover(stp_l, foc_t + sf(6.0), rx - sf(6.0), foc_b - sf(6.0), sf(8.0), PAN_ID_CAL_FOC_STOP);
-            wf_text_c("Stop", TF_XS.borrow().as_ref(), (stp_l + rx - sf(6.0)) * 0.5, foc_t + sf(6.0), foc_b - sf(6.0), &c_text);
+            wf_text_c("\u{25A0} Stop", TF_XS.borrow().as_ref(), (stp_l + rx - sf(6.0)) * 0.5, foc_t + sf(6.0), foc_b - sf(6.0), &c_text);
         }
     }
 }
