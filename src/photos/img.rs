@@ -168,7 +168,7 @@ pub unsafe fn hbitmap_to_pbgra(hbmp: HBITMAP) -> Option<(Vec<u8>, u32, u32)> {
             return None;
         }
         let w = bm.bmWidth.max(0) as u32;
-        let h = bm.bmHeight.abs() as u32;
+        let h = bm.bmHeight.unsigned_abs();
         if w == 0 || h == 0 || w > 4096 || h > 4096 {
             return None;
         }
