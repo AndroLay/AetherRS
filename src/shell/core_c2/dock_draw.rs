@@ -1001,16 +1001,17 @@ pub fn draw_item(idx: i32, h: f32) {
     draw_item_at(idx, x, w, h);
 }
 
-/// Continuous macOS-style raised-cosine Dock magnification curve.
+/// Continuous macOS-style raised-cosine / parabolic Dock magnification wave curve.
 /// Given `cursor_pos` along the icon strip, each icon's resting center in `centers`, the average
-/// `slot_w`, and peak `strength` (e.g. `0.28` Subtle, `0.56` macOS Wave), returns
-/// `(scale_boost, pos_shift)` for each icon so neighboring icons smoothly part without overlapping.
+/// `slot_w`, and peak `strength` (default `0.625` for macOS: active 32->52px, ±1 44px, ±2 36px),
+/// returns `(scale_boost, pos_shift)` so neighboring icons smoothly part without overlapping.
 pub fn macos_dock_wave(cursor_pos: f32, centers: &[f32], slot_w: f32, strength: f32) -> Vec<(f32, f32)> {
     let n = centers.len();
     if n == 0 || strength <= 0.001 || slot_w <= 1.0 {
         return vec![(0.0, 0.0); n];
     }
-    let radius = slot_w * 2.65;
+    // Radius = 2.55 slots yields: d=0 -> 1.00*strength (+62.5%), d=1 -> ~0.60*strength (+37.5%), d=2 -> ~0.20*strength (+12.5%).
+    let radius = slot_w * 2.55;
     let mut boosts = vec![0.0f32; n];
     let mut extras = vec![0.0f32; n];
     for i in 0..n {
@@ -1020,7 +1021,7 @@ pub fn macos_dock_wave(cursor_pos: f32, centers: &[f32], slot_w: f32, strength: 
             let w = (std::f32::consts::FRAC_PI_2 * t).cos().powi(2);
             boosts[i] = strength * w;
             // Extra footprint needed so enlarged icons glide apart smoothly without colliding.
-            extras[i] = slot_w * boosts[i] * 0.42;
+            extras[i] = slot_w * boosts[i] * 0.44;
         }
     }
     // Symmetric outward displacement around the cursor center so the strip expands evenly both ways.
@@ -1037,25 +1038,31 @@ pub fn macos_dock_wave(cursor_pos: f32, centers: &[f32], slot_w: f32, strength: 
                 shift -= extras[j] * 0.5;
             }
         }
-        // Keep the displacement subtle enough never to push items outside the pill bounds.
-        shift = shift.clamp(-slot_w * 0.48, slot_w * 0.48);
+        shift = shift.clamp(-slot_w * 0.56, slot_w * 0.56);
         out.push((boosts[i], shift));
     }
     out
 }
 
-/// Compute `(scale_boost, shift_px)` for taskbar app item `idx` using continuous macOS Dock wave physics.
+/// Compute `(scale_boost, shift_px)` for taskbar app item `idx` matching the 3 standardized modes:
+/// - `0` (None): 0% scaling, 0px shift (highlight only).
+/// - `1` (Subtle): Single hovered icon scales +25% (32->40px); neighbors locked at baseline (0% / 0px).
+/// - `2` (macOS): Authentic parabolic wave scaling (+62.5% peak, ±1 +37.5%, ±2 +12.5%) with smooth parting.
 fn app_magnify_for(idx: i32, pill: i32, dock: bool) -> (f32, f32) {
     let zoom_mode = super::state::BAR_ZOOM.get();
     if SMALL.get() || pill >= NBOTTOM || zoom_mode == 0 {
         return (0.0, 0.0);
     }
-    let strength = match (zoom_mode, dock) {
-        (2, true) => 0.56,
-        (2, false) => 0.44,
-        (_, true) => 0.28,
-        _ => 0.20,
-    };
+    // Mode 1 (Subtle): strictly single-icon enlargement (+25%), zero neighbor effect, zero displacement.
+    if zoom_mode == 1 {
+        let hov = ITEMS.borrow().get(idx as usize).map_or(0.0, |i| i.hov);
+        if hov <= 0.005 {
+            return (0.0, 0.0);
+        }
+        return (0.25 * hov, 0.0);
+    }
+    // Mode 2 (macOS Magnification): authentic parabolic bell-curve wave across neighbors.
+    let strength = if dock { 0.625 } else { 0.48 };
     let n = NITEMS.get().max(0) as usize;
     let v = ITEMS.borrow();
     let mut app_indices = Vec::new();
@@ -1082,7 +1089,6 @@ fn app_magnify_for(idx: i32, pill: i32, dock: bool) -> (f32, f32) {
     let hx = if super::state::DOCK_HPILL.get() == pill && DOCK_HX.get() >= 0.0 {
         DOCK_HX.get()
     } else {
-        // Fallback to the hottest app center if cursor just entered from keyboard/non-dock path.
         app_indices
             .iter()
             .zip(&centers)
@@ -1147,7 +1153,11 @@ fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
             } else if SETTLE_K.get() > 0.0 && it.app == SETTLE_APP.get() {
                 mag = mag.max(0.18 * SETTLE_K.get());
             }
-            let max_s = (h - sf(8.0)).max(ic);
+            let max_s = if dock && super::state::BAR_ZOOM.get() == 2 {
+                (h - sf(4.0)).max(ic * 1.625)
+            } else {
+                (h - sf(6.0)).max(ic * 1.25)
+            };
             let mut s = (ic * (1.0 + mag)).min(max_s);
             if pressed && !DRAG_ON.get() {
                 s -= sf(2.0);

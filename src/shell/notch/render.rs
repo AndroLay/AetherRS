@@ -3112,11 +3112,14 @@ fn nt_act(id: i32) {
         nt_refit();
     } else if nt_shelf_act(id) {
         return;
+    } else if id == NI_CAL_PREV {
+        NT_CAL_OFFSET.set(NT_CAL_OFFSET.get() - 1);
+    } else if id == NI_CAL_NEXT {
+        NT_CAL_OFFSET.set(NT_CAL_OFFSET.get() + 1);
+    } else if id == NI_CAL_TODAY {
+        NT_CAL_OFFSET.set(0);
     } else if id == NI_CAL_SYNC {
         super::cal_sync::sync_async();
-    // Deferred until Google/Microsoft OAuth app verification; iCloud/Other removed per Part F3.
-    } else if id == NI_CAL_SIGNOUT {
-        super::cal_sync::sign_out_all();
     } else if id == NI_CAL_FEEDS {
         let p = super::cal_sync::ensure_calendars_file();
         nt_close(false);

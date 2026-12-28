@@ -17,14 +17,33 @@ pub struct StudioLayout {
     pub footer: aether_core::canvas::Rect,
 }
 
-/// Compute non-overlapping 3-panel Studio layout in logical DIPs for a monitor of size `(w, h)`.
+/// Compute non-overlapping Studio layout in logical DIPs for a monitor of size `(w, h)` (full 3-panel form).
 pub fn studio_compute_layout(w: f32, h: f32) -> StudioLayout {
+    studio_compute_layout_ex(w, h, true, true, false, false)
+}
+
+/// Dynamic Collapsible Canvas-First layout (Studio v2): when Left Library Drawer is closed,
+/// the Live Desktop Preview expands to ~72–90% of window width cleanly.
+pub fn studio_compute_layout_ex(
+    w: f32,
+    h: f32,
+    left_open: bool,
+    right_open: bool,
+    presets_open: bool,
+    bottom_collapsed: bool,
+) -> StudioLayout {
     use aether_core::canvas::Rect as CR;
     let margin = 12.0f32;
-    let top_h = 50.0f32;
-    let dock_h = 120.0f32; // Visual Quick Switch mini-thumbnails + floating action dock beneath live preview
+    let top_h = 48.0f32;
+    let dock_h = if bottom_collapsed {
+        36.0f32
+    } else if presets_open {
+        118.0f32
+    } else {
+        48.0f32
+    };
     let side_w = if w >= 1440.0 {
-        306.0
+        304.0
     } else if w >= 1200.0 {
         272.0
     } else {
@@ -32,12 +51,20 @@ pub fn studio_compute_layout(w: f32, h: f32) -> StudioLayout {
     };
     let panel_top = top_h + 10.0;
     let panel_bot = (h - margin).max(panel_top + 120.0);
-    let left = CR { left: margin, top: panel_top, right: margin + side_w, bottom: panel_bot };
-    let right = CR { left: w - margin - side_w, top: panel_top, right: w - margin, bottom: panel_bot };
-    let stage_l = left.right + 14.0;
-    let stage_r = (right.left - 14.0).max(stage_l + 140.0);
+    let left = if left_open {
+        CR { left: margin, top: panel_top, right: margin + side_w, bottom: panel_bot }
+    } else {
+        CR { left: margin, top: panel_top, right: margin, bottom: panel_bot }
+    };
+    let right = if right_open {
+        CR { left: w - margin - side_w, top: panel_top, right: w - margin, bottom: panel_bot }
+    } else {
+        CR { left: w - margin, top: panel_top, right: w - margin, bottom: panel_bot }
+    };
+    let stage_l = if left_open { left.right + 14.0 } else { margin + 12.0 };
+    let stage_r = (if right_open { right.left - 14.0 } else { w - margin - 12.0 }).max(stage_l + 140.0);
     let footer_t = (h - dock_h - 10.0).max(panel_top + 110.0);
-    let stage_box = CR { left: stage_l, top: panel_top + 4.0, right: stage_r, bottom: footer_t - 10.0 };
+    let stage_box = CR { left: stage_l, top: panel_top + 4.0, right: stage_r, bottom: footer_t - 8.0 };
     let footer = CR { left: stage_l, top: footer_t, right: stage_r, bottom: h - 10.0 };
     StudioLayout {
         top: CR { left: 0.0, top: 0.0, right: w, bottom: top_h },
@@ -48,17 +75,34 @@ pub fn studio_compute_layout(w: f32, h: f32) -> StudioLayout {
     }
 }
 
-/// Pure computation of the top-anchored live desktop pose `(left_px, top_px, scale)` inside the 3-panel Studio.
-/// Keeps a crisp 12–16 DIP top gap beneath the studio header so Quick Switch & Action Dock fit comfortably below.
+fn studio_layout_now(w: f32, h: f32) -> StudioLayout {
+    let st = STUDIO.borrow();
+    studio_compute_layout_ex(w, h, st.left_open, st.right_open, st.presets_open, st.bottom_collapsed)
+}
+
+/// Pure computation of the top-anchored live desktop pose `(left_px, top_px, scale)` for the 3-panel layout.
 pub fn studio_stage_pose(mon: &RECT, dpi_scale: f32) -> (f32, f32, f32) {
     let k_dpi = dpi_scale.max(0.5);
     let (mw, mh) = ((mon.right - mon.left) as f32, (mon.bottom - mon.top) as f32);
     let lay = studio_compute_layout(mw / k_dpi, mh / k_dpi);
+    studio_pose_for_layout(mon, k_dpi, lay)
+}
+
+/// Live Collapsible Canvas-First pose used by Desktop Studio v2 (expands to 72–90% width when Left Drawer is closed).
+pub fn studio_stage_pose_live(mon: &RECT, dpi_scale: f32) -> (f32, f32, f32) {
+    let k_dpi = dpi_scale.max(0.5);
+    let (mw, mh) = ((mon.right - mon.left) as f32, (mon.bottom - mon.top) as f32);
+    let lay = studio_layout_now(mw / k_dpi, mh / k_dpi);
+    studio_pose_for_layout(mon, k_dpi, lay)
+}
+
+fn studio_pose_for_layout(mon: &RECT, k_dpi: f32, lay: StudioLayout) -> (f32, f32, f32) {
+    let (mw, mh) = ((mon.right - mon.left) as f32, (mon.bottom - mon.top) as f32);
     let bx = lay.stage_box.left * k_dpi;
     let by = lay.stage_box.top * k_dpi;
     let bw = (lay.stage_box.right - lay.stage_box.left).max(120.0) * k_dpi;
     let bh = (lay.stage_box.bottom - lay.stage_box.top).max(90.0) * k_dpi;
-    let scale = (bw / mw.max(1.0)).min((bh - 62.0 * k_dpi).max(60.0) / mh.max(1.0)).clamp(0.24, 0.88);
+    let scale = (bw / mw.max(1.0)).min((bh - 62.0 * k_dpi).max(60.0) / mh.max(1.0)).clamp(0.24, 0.90);
     let pw = mw * scale;
     let ph = mh * scale;
     let ox = mon.left as f32 + bx + (bw - pw) * 0.5;
@@ -90,6 +134,16 @@ enum StudioHit {
     PropScaleDelta(i32),
     PropScalePreset(u16),
     PropOpacity(u8),
+    PropOpacityDelta(i32),
+    PropFontDelta(i32),
+    PropFlip24h,
+    PropFlipSeconds,
+    PropFlipDate,
+    ToggleLeftDrawer,
+    ToggleRightDrawer,
+    TogglePresetsPopover,
+    ToggleBottomDock,
+    OpenWallpaper,
     PropAccent(i32), // -1 = Auto, 0..N = swatch, 99 = Custom picker
     PropBorder,
     PropShadow,
@@ -124,6 +178,11 @@ struct StudioState {
     hover: Option<StudioHit>,
     down_card: Option<(usize, POINT)>,
     hits: Vec<(aether_core::canvas::Rect, StudioHit)>,
+    /// Collapsible Canvas-First Studio v2 drawer flags.
+    left_open: bool,
+    right_open: bool,
+    presets_open: bool,
+    bottom_collapsed: bool,
 }
 
 impl StudioState {
@@ -137,6 +196,10 @@ impl StudioState {
             hover: None,
             down_card: None,
             hits: Vec::new(),
+            left_open: false, // Default: Expanded Canvas Mode (Live Desktop Preview 72–90% width)
+            right_open: true,
+            presets_open: false,
+            bottom_collapsed: false,
         }
     }
 }
@@ -177,14 +240,19 @@ fn studio_ensure_selected() -> Option<String> {
 
 /// Select a specific desktop widget by ID and refresh the Right Properties Panel + stage highlight.
 pub fn studio_select_widget(id: &str) {
-    let changed = {
+    let (changed, opened) = {
         let mut st = STUDIO.borrow_mut();
         let diff = st.selected.as_deref() != Some(id);
+        let was_closed = !st.right_open;
         st.selected = Some(id.to_string());
         st.right_scroll = 0.0;
-        diff
+        st.right_open = true; // Auto-open Contextual Inspector when selecting a widget
+        (diff, was_closed)
     };
-    if changed {
+    if opened {
+        stage_make_room(0);
+    }
+    if changed || opened {
         invalidate_pills(false, true);
         studio_repaint();
     }
@@ -278,7 +346,11 @@ fn studio_paint(
         return;
     }
 
-    let lay = studio_compute_layout(w_dip, h_dip);
+    let lay = studio_layout_now(w_dip, h_dip);
+    let (left_open, right_open, presets_open, bottom_collapsed) = {
+        let st = STUDIO.borrow();
+        (st.left_open, st.right_open, st.presets_open, st.bottom_collapsed)
+    };
     let pal = *PALETTE.borrow();
     let acc = Color { r: pal.accent.r, g: pal.accent.g, b: pal.accent.b, a: 1.0 };
     let on_acc = if 0.299 * acc.r + 0.587 * acc.g + 0.114 * acc.b > 0.62 {
@@ -425,7 +497,8 @@ fn studio_paint(
     let st_r = (rx - 10.0).max(st_l + 40.0);
     c.text(&status_txt, &f_body, CR { left: st_l, top: top_r.top + 4.0, right: st_r, bottom: top_r.bottom - 4.0 }, ink(0.72));
 
-    // ------------------------------------------------------------------ 2. LEFT PANEL (WIDGETS / TASKBAR PARTS)
+    // ------------------------------------------------------------------ 2. LEFT PANEL (COLLAPSIBLE LIBRARY DRAWER)
+    if left_open {
     let lp = studio_offset_rect(lay.left, left_dx, 0.0);
     c.fill(lp, 16.0, panel_bg);
     c.stroke(lp, 16.0, border_c, 1.0);
@@ -467,20 +540,50 @@ fn studio_paint(
             let hot = is_hov(&StudioHit::BarPart(i));
             c.fill(cr, 11.0, if hot { chip_hov } else { card_bg });
             c.stroke(cr, 11.0, if active { acc_a(0.9) } else { border_c }, if active { 1.5 } else { 1.0 });
+
+            // Sharp 20px vector icon inside a subtle framed badge on the left
+            let ico_r = CR { left: cr.left + 9.0, top: cr.top + 11.0, right: cr.left + 41.0, bottom: cr.top + 43.0 };
+            c.fill(ico_r, 8.0, if active { acc_a(0.20) } else { chip_bg });
+            c.stroke(ico_r, 8.0, if active { acc_a(0.55) } else { border_c }, 1.0);
+            let p_glyph = if part.spacer() {
+                "\u{E76F}"
+            } else {
+                match part {
+                    bar_plan::Part::Line => "\u{E74A}",
+                    bar_plan::Part::Music => "\u{E8D6}",
+                    bar_plan::Part::Event => "\u{E787}",
+                    bar_plan::Part::Timer => "\u{E916}",
+                    bar_plan::Part::Speed => "\u{E896}",
+                    bar_plan::Part::Stat => "\u{E9D9}",
+                    bar_plan::Part::Weather => "\u{E753}",
+                    bar_plan::Part::Bin => "\u{E74D}",
+                    bar_plan::Part::Desktop => "\u{E7F4}",
+                    _ => "\u{E71D}",
+                }
+            };
+            c.text(p_glyph, &f_glyph, ico_r, if active { acc_a(1.0) } else { ink(0.88) });
+
             let info = part.info();
+            let title_str = if matches!(part, bar_plan::Part::Weather) {
+                "Smart Widget Slot"
+            } else {
+                info.title
+            };
             let sub_txt = if part.spacer() {
                 "Flexible space between items"
+            } else if matches!(part, bar_plan::Part::Weather) {
+                "Smart Stack: Weather, CPU, Net, Timer"
             } else if active {
                 "Shown on taskbar"
             } else {
-                "Click to add to taskbar"
+                "Click or drag to taskbar"
             };
-            c.text(&crate::lang::tr(info.title), &f_btn, CR { left: cr.left + 12.0, top: cr.top + 8.0, right: cr.right - 68.0, bottom: cr.top + 28.0 }, ink(0.95));
-            c.text(&crate::lang::tr(sub_txt), &f_sm, CR { left: cr.left + 12.0, top: cr.top + 28.0, right: cr.right - 12.0, bottom: cr.bottom - 6.0 }, ink(0.62));
+            c.text(&crate::lang::tr(title_str), &f_btn, CR { left: ico_r.right + 9.0, top: cr.top + 8.0, right: cr.right - 64.0, bottom: cr.top + 28.0 }, ink(0.95));
+            c.text(&crate::lang::tr(sub_txt), &f_sm, CR { left: ico_r.right + 9.0, top: cr.top + 28.0, right: cr.right - 10.0, bottom: cr.bottom - 6.0 }, ink(0.62));
             let badge = CR { left: cr.right - 56.0, top: cr.top + 9.0, right: cr.right - 8.0, bottom: cr.top + 27.0 };
             c.fill(badge, 9.0, if active { acc_a(0.22) } else { chip_bg });
-            let blbl = if active { "On" } else { "+ Add" };
-            c.text(&crate::lang::tr(blbl), &f_sm, CR { left: badge.left + 10.0, top: badge.top, right: badge.right, bottom: badge.bottom }, if active { acc_a(1.0) } else { ink(0.75) });
+            let blbl = if active { "Added" } else { "+ Add" };
+            c.text(&crate::lang::tr(blbl), &f_sm, CR { left: badge.left + 8.0, top: badge.top, right: badge.right, bottom: badge.bottom }, if active { acc_a(1.0) } else { ink(0.75) });
             hits.push((cr, StudioHit::BarPart(i)));
         }
         c.set_clip(None);
@@ -585,39 +688,86 @@ fn studio_paint(
             let pmx = (pv.left + pv.right) * 0.5;
             let pmy = (pv.top + pv.bottom) * 0.5;
             match card.id.as_str() {
+                "flipclock" => {
+                    // Frameless mechanical flip tiles (04 : 11) with center hinge line — no outer box!
+                    let b1 = CR { left: pmx - 32.0, top: pmy - 16.0, right: pmx - 4.0, bottom: pmy + 16.0 };
+                    let b2 = CR { left: pmx + 4.0, top: pmy - 16.0, right: pmx + 32.0, bottom: pmy + 16.0 };
+                    let tile = Color { r: 0.14, g: 0.15, b: 0.19, a: 0.96 * ease };
+                    c.fill(b1, 5.0, tile);
+                    c.fill(b2, 5.0, tile);
+                    c.text("04", &f_btn, b1, Color { r: 0.98, g: 0.98, b: 1.0, a: ease });
+                    c.text("11", &f_btn, b2, Color { r: 0.98, g: 0.98, b: 1.0, a: ease });
+                    c.line(b1.left, pmy, b1.right, pmy, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.55 * ease }, 1.0);
+                    c.line(b2.left, pmy, b2.right, pmy, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.55 * ease }, 1.0);
+                }
                 "clock" | "worldclock" => {
-                    // Mini flip-clock digits
                     let b1 = CR { left: pmx - 28.0, top: pmy - 14.0, right: pmx - 3.0, bottom: pmy + 14.0 };
                     let b2 = CR { left: pmx + 3.0, top: pmy - 14.0, right: pmx + 28.0, bottom: pmy + 14.0 };
                     c.fill(b1, 5.0, chip_bg);
                     c.fill(b2, 5.0, chip_bg);
-                    c.text("12", &f_btn, CR { left: b1.left + 5.0, top: b1.top + 4.0, right: b1.right, bottom: b1.bottom }, ink(0.95));
-                    c.text("45", &f_btn, CR { left: b2.left + 5.0, top: b2.top + 4.0, right: b2.right, bottom: b2.bottom }, acc_a(1.0));
+                    c.text("12", &f_btn, b1, ink(0.95));
+                    c.text("45", &f_btn, b2, acc_a(1.0));
                 }
                 "analog" => {
-                    // Mini circular clock dial with hour & minute hands
                     c.circle(pmx, pmy, 18.0, chip_bg);
                     c.stroke(CR { left: pmx - 18.0, top: pmy - 18.0, right: pmx + 18.0, bottom: pmy + 18.0 }, 18.0, acc_a(0.7), 1.4);
                     c.line(pmx, pmy, pmx, pmy - 11.0, ink(0.92), 1.8);
                     c.line(pmx, pmy, pmx + 9.0, pmy + 3.0, acc_a(1.0), 1.5);
                 }
-                "sysmon" | "net" => {
-                    // Mini dual system gauge bars + rings
-                    c.circle(pmx - 18.0, pmy, 12.0, acc_a(0.22));
-                    c.stroke(CR { left: pmx - 30.0, top: pmy - 12.0, right: pmx - 6.0, bottom: pmy + 12.0 }, 12.0, acc_a(0.95), 2.2);
-                    c.circle(pmx + 18.0, pmy, 12.0, Color { r: 0.06, g: 0.72, b: 0.50, a: 0.22 * ease });
-                    c.stroke(CR { left: pmx + 6.0, top: pmy - 12.0, right: pmx + 30.0, bottom: pmy + 12.0 }, 12.0, Color { r: 0.06, g: 0.72, b: 0.50, a: 0.95 * ease }, 2.2);
+                "system" | "sysmon" | "cpu" | "memory" | "gpu" | "net" | "network" => {
+                    // 3 colored sensor rings (CPU, RAM, GPU) matching Studio v2 reference
+                    let cols = [
+                        Color { r: 0.23, g: 0.51, b: 0.96, a: ease },
+                        Color { r: 0.06, g: 0.72, b: 0.50, a: ease },
+                        Color { r: 0.66, g: 0.33, b: 0.97, a: ease },
+                    ];
+                    for (ri, col_r) in cols.iter().enumerate() {
+                        let cx_r = pmx + (ri as f32 - 1.0) * 26.0;
+                        c.stroke(CR { left: cx_r - 10.0, top: pmy - 10.0, right: cx_r + 10.0, bottom: pmy + 10.0 }, 10.0, *col_r, 2.2);
+                    }
+                }
+                "sound" => {
+                    // Warm amber/gold equalizer spectrum bars
+                    let heights = [10.0f32, 22.0, 32.0, 18.0, 28.0, 36.0, 16.0, 24.0, 12.0];
+                    let bar_w = 5.0;
+                    let start_x = pmx - (heights.len() as f32 * 7.0) * 0.5;
+                    let gold = Color { r: 0.96, g: 0.72, b: 0.24, a: 0.95 * ease };
+                    for (bi, bh) in heights.iter().enumerate() {
+                        let bx = start_x + bi as f32 * 7.0;
+                        c.fill(CR { left: bx, top: pv.bottom - 10.0 - bh, right: bx + bar_w, bottom: pv.bottom - 10.0 }, 2.0, gold);
+                    }
                 }
                 "weather" => {
-                    c.circle(pv.left + 20.0, pmy - 4.0, 9.0, Color { r: 0.98, g: 0.75, b: 0.14, a: 0.92 * ease });
-                    c.fill(CR { left: pv.left + 14.0, top: pmy + 1.0, right: pv.left + 38.0, bottom: pmy + 12.0 }, 6.0, ink(0.85));
-                    c.text("24\u{00B0}", &f_btn, CR { left: pv.right - 34.0, top: pmy - 10.0, right: pv.right - 4.0, bottom: pmy + 12.0 }, ink(0.95));
+                    c.circle(pv.left + 22.0, pmy - 4.0, 9.0, Color { r: 0.98, g: 0.75, b: 0.14, a: 0.92 * ease });
+                    c.fill(CR { left: pv.left + 16.0, top: pmy + 1.0, right: pv.left + 40.0, bottom: pmy + 12.0 }, 6.0, ink(0.85));
+                    c.text("28\u{00B0}", &f_btn, CR { left: pv.right - 36.0, top: pmy - 10.0, right: pv.right - 4.0, bottom: pmy + 12.0 }, ink(0.95));
                 }
-                "media" => {
+                "media" | "mini" => {
                     c.fill(CR { left: pv.left + 8.0, top: pv.top + 10.0, right: pv.left + 34.0, bottom: pv.bottom - 10.0 }, 6.0, acc_a(0.55));
                     c.fill(CR { left: pv.left + 40.0, top: pv.top + 16.0, right: pv.right - 10.0, bottom: pv.top + 22.0 }, 3.0, ink(0.80));
                     c.fill(CR { left: pv.left + 40.0, top: pv.top + 28.0, right: pv.right - 22.0, bottom: pv.top + 33.0 }, 2.5, ink(0.45));
                     c.fill(CR { left: pv.left + 40.0, top: pv.bottom - 14.0, right: pv.right - 10.0, bottom: pv.bottom - 10.0 }, 2.0, acc_a(0.9));
+                }
+                "sticky" => {
+                    // Warm yellow sticky note card with simulated lines
+                    let nr = CR { left: pmx - 20.0, top: pv.top + 8.0, right: pmx + 20.0, bottom: pv.bottom - 8.0 };
+                    c.fill(nr, 6.0, Color { r: 0.98, g: 0.86, b: 0.36, a: 0.95 * ease });
+                    for r in 0..3 {
+                        let yy = nr.top + 11.0 + r as f32 * 9.0;
+                        c.fill(CR { left: nr.left + 6.0, top: yy, right: nr.right - 6.0 - r as f32 * 4.0, bottom: yy + 3.0 }, 1.5, Color { r: 0.25, g: 0.20, b: 0.05, a: 0.55 * ease });
+                    }
+                }
+                "calendar" | "today" | "week" | "agenda" => {
+                    // Miniature monthly grid with amber active-day highlight
+                    let gx0 = pmx - 24.0;
+                    let gy0 = pv.top + 10.0;
+                    c.fill(CR { left: gx0, top: gy0, right: gx0 + 48.0, bottom: gy0 + 8.0 }, 2.0, acc_a(0.75));
+                    for row in 0..3 {
+                        for col in 0..5 {
+                            let dr = CR { left: gx0 + col as f32 * 10.0, top: gy0 + 13.0 + row as f32 * 10.0, right: gx0 + col as f32 * 10.0 + 7.0, bottom: gy0 + 20.0 + row as f32 * 10.0 };
+                            c.fill(dr, 2.0, if row == 1 && col == 2 { acc_a(1.0) } else { ink(0.28) });
+                        }
+                    }
                 }
                 "notes" | "todo" => {
                     let ny = pv.top + 11.0;
@@ -627,10 +777,10 @@ fn studio_paint(
                         c.fill(CR { left: pv.left + 22.0, top: yy + 1.0, right: pv.right - (12.0 + r as f32 * 10.0).min(pw * 0.4), bottom: yy + 6.0 }, 2.5, ink(0.65));
                     }
                 }
-                "battery" | "timer" => {
+                "battery" | "batteryring" | "timer" => {
                     c.stroke(CR { left: pmx - 16.0, top: pmy - 16.0, right: pmx + 16.0, bottom: pmy + 16.0 }, 16.0, Color { r: 0.06, g: 0.72, b: 0.50, a: 0.95 * ease }, 2.8);
-                    let lbl = if card.id == "battery" { "92%" } else { "25m" };
-                    c.text(lbl, &f_sm, CR { left: pmx - 13.0, top: pmy - 7.0, right: pmx + 16.0, bottom: pmy + 9.0 }, ink(0.95));
+                    let lbl = if card.id == "timer" { "25m" } else { "100%" };
+                    c.text(lbl, &f_sm, CR { left: pmx - 18.0, top: pmy - 8.0, right: pmx + 18.0, bottom: pmy + 8.0 }, ink(0.95));
                 }
                 _ => {
                     // Clean glyph badge fallback for Calendar, Photos, Launcher, External widgets
@@ -661,8 +811,11 @@ fn studio_paint(
             c.fill(CR { left: lp.right - 7.0, top: sb_y, right: lp.right - 3.5, bottom: sb_y + sb_h }, 2.0, ink(0.28));
         }
     }
+    } // end if left_open
 
-    // ------------------------------------------------------------------ 3. RIGHT PANEL (PROPERTIES INSPECTOR)
+    // ------------------------------------------------------------------ 3. RIGHT PANEL (COLLAPSIBLE PROPERTIES INSPECTOR)
+    if right_open {
+    let pad = 12.0;
     let rp = studio_offset_rect(lay.right, right_dx, 0.0);
     c.fill(rp, 16.0, panel_bg);
     c.stroke(rp, 16.0, border_c, 1.0);
@@ -986,18 +1139,94 @@ fn studio_paint(
             *y += 38.0;
         };
 
-        // Surface Style
+        // Universal Surface Style (5 modes: Frameless | Glass | Tinted | Solid | Outline)
         draw_row(
             &mut y,
             &mut hits,
             "Surface style",
             &[
+                ("Frameless", st.surface == WidgetSurface::Transparent && !st.border, StudioHit::PropSurface(3)),
                 ("Glass", st.surface == WidgetSurface::Glass, StudioHit::PropSurface(0)),
                 ("Tinted", st.surface == WidgetSurface::Tinted, StudioHit::PropSurface(1)),
                 ("Solid", st.surface == WidgetSurface::Solid, StudioHit::PropSurface(2)),
-                ("Clear", st.surface == WidgetSurface::Transparent, StudioHit::PropSurface(3)),
+                ("Outline", st.surface == WidgetSurface::Transparent && st.border, StudioHit::PropSurface(4)),
             ],
         );
+
+        // Precision Numeric Stepper helper: [ − ] [ value ] [ + ] paired with a visual slider bar
+        let draw_prec_stepper = |y: &mut f32, hits: &mut Vec<(CR, StudioHit)>, label: &str, val_txt: &str, frac: f32, minus_hit: StudioHit, plus_hit: StudioHit| {
+            c.text(&crate::lang::tr(label), &f_sec, CR { left: rx0, top: *y, right: rx0 + iw * 0.45, bottom: *y + 22.0 }, ink(0.76));
+            let st_w = 112.0f32.min(iw * 0.56);
+            let sr = CR { left: rx0 + iw - st_w, top: *y, right: rx0 + iw, bottom: *y + 24.0 };
+            c.fill(sr, 7.0, chip_bg);
+            c.stroke(sr, 7.0, border_c, 1.0);
+            let m_r = CR { left: sr.left, top: sr.top, right: sr.left + 26.0, bottom: sr.bottom };
+            let p_r = CR { left: sr.right - 26.0, top: sr.top, right: sr.right, bottom: sr.bottom };
+            let v_r = CR { left: m_r.right, top: sr.top, right: p_r.left, bottom: sr.bottom };
+            if is_hov(&minus_hit) { c.fill(m_r, 6.0, chip_hov); }
+            if is_hov(&plus_hit) { c.fill(p_r, 6.0, chip_hov); }
+            c.text("\u{2212}", &f_btn, m_r, ink(0.92));
+            c.text("+", &f_btn, p_r, ink(0.92));
+            c.text(val_txt, &f_sm, v_r, acc_a(1.0));
+            if sr.bottom > list_top && sr.top < list_bot {
+                hits.push((m_r, minus_hit));
+                hits.push((p_r, plus_hit));
+            }
+            // Visual progress slider directly underneath
+            let ty = *y + 32.0;
+            c.fill(CR { left: rx0, top: ty - 2.0, right: rx0 + iw, bottom: ty + 2.0 }, 2.0, chip_bg);
+            let fill_w = (iw * frac.clamp(0.0, 1.0)).max(6.0);
+            c.fill(CR { left: rx0, top: ty - 2.0, right: rx0 + fill_w, bottom: ty + 2.0 }, 2.0, acc_a(0.92));
+            c.circle(rx0 + iw * frac.clamp(0.0, 1.0), ty, 5.5, acc_a(1.0));
+            *y += 42.0;
+        };
+
+        let pct = (scale * 100.0).round() as i32;
+        draw_prec_stepper(
+            &mut y,
+            &mut hits,
+            "Scale",
+            &format!("{pct}%"),
+            (pct - 50) as f32 / 200.0,
+            StudioHit::PropScaleDelta(-1),
+            StudioHit::PropScaleDelta(1),
+        );
+
+        let f_pct = st.font_scale.clamp(80, 135) as i32;
+        draw_prec_stepper(
+            &mut y,
+            &mut hits,
+            "Text size",
+            &format!("{f_pct}%"),
+            (f_pct - 80) as f32 / 55.0,
+            StudioHit::PropFontDelta(-1),
+            StudioHit::PropFontDelta(1),
+        );
+
+        let op = st.clamped_opacity() as i32;
+        draw_prec_stepper(
+            &mut y,
+            &mut hits,
+            "Opacity",
+            &format!("{op}%"),
+            op as f32 / 100.0,
+            StudioHit::PropOpacityDelta(-1),
+            StudioHit::PropOpacityDelta(1),
+        );
+
+        // Widget-Specific Properties for Flip Clock
+        if wg_kind(&id) == "flipclock" {
+            draw_row(
+                &mut y,
+                &mut hits,
+                "Flip Clock",
+                &[
+                    ("24-Hour", st.flip_24h, StudioHit::PropFlip24h),
+                    ("Seconds", st.flip_seconds, StudioHit::PropFlipSeconds),
+                    ("Date", st.flip_date, StudioHit::PropFlipDate),
+                ],
+            );
+        }
 
         // Corners
         draw_row(
@@ -1023,53 +1252,6 @@ fn studio_paint(
             }
             draw_row(&mut y, &mut hits, "Card layout", &sz_items);
         }
-
-        // Scale stepper + quick presets
-        let pct = (scale * 100.0).round() as u16;
-        c.text(&crate::lang::tr("Scale"), &f_sec, CR { left: rx0, top: y, right: rx1 - 60.0, bottom: y + 16.0 }, ink(0.68));
-        let pct_txt = format!("{pct}%");
-        c.text(&pct_txt, &f_sec, CR { left: rx1 - 48.0, top: y, right: rx1 - 4.0, bottom: y + 16.0 }, acc_a(1.0));
-        y += 19.0;
-        let step_w = 34.0;
-        let minus_r = CR { left: rx0, top: y, right: rx0 + step_w, bottom: y + 28.0 };
-        let plus_r = CR { left: rx0 + iw - step_w, top: y, right: rx0 + iw, bottom: y + 28.0 };
-        c.fill(minus_r, 7.0, if is_hov(&StudioHit::PropScaleDelta(-1)) { chip_hov } else { chip_bg });
-        c.fill(plus_r, 7.0, if is_hov(&StudioHit::PropScaleDelta(1)) { chip_hov } else { chip_bg });
-        c.text("\u{E738}", &f_glyph_sm, CR { left: minus_r.left + 11.0, top: minus_r.top, right: minus_r.right, bottom: minus_r.bottom }, ink(0.92));
-        c.text("\u{E710}", &f_glyph_sm, CR { left: plus_r.left + 11.0, top: plus_r.top, right: plus_r.right, bottom: plus_r.bottom }, ink(0.92));
-        if minus_r.bottom > list_top && minus_r.top < list_bot {
-            hits.push((minus_r, StudioHit::PropScaleDelta(-1)));
-            hits.push((plus_r, StudioHit::PropScaleDelta(1)));
-        }
-        let pre_l = minus_r.right + 5.0;
-        let pre_w = ((plus_r.left - 5.0 - pre_l) - 10.0) / 3.0;
-        for (i, p) in [85u16, 100, 125].iter().enumerate() {
-            let pr = CR { left: pre_l + i as f32 * (pre_w + 5.0), top: y, right: pre_l + i as f32 * (pre_w + 5.0) + pre_w, bottom: y + 28.0 };
-            let on = pct.abs_diff(*p) <= 3;
-            let hit = StudioHit::PropScalePreset(*p);
-            c.fill(pr, 7.0, if on { acc_a(0.95) } else if is_hov(&hit) { chip_hov } else { chip_bg });
-            let plbl = format!("{p}%");
-            let tw = c.text_w(&plbl, &f_sm);
-            c.text(&plbl, &f_sm, CR { left: pr.left + (pre_w - tw).max(2.0) * 0.5, top: pr.top, right: pr.right, bottom: pr.bottom }, if on { Color { a: ease, ..on_acc } } else { ink(0.88) });
-            if pr.bottom > list_top && pr.top < list_bot {
-                hits.push((pr, hit));
-            }
-        }
-        y += 38.0;
-
-        // Opacity presets
-        let op = st.clamped_opacity();
-        draw_row(
-            &mut y,
-            &mut hits,
-            "Opacity",
-            &[
-                ("55%", op < 65, StudioHit::PropOpacity(55)),
-                ("70%", (65..80).contains(&op), StudioHit::PropOpacity(70)),
-                ("85%", (80..95).contains(&op), StudioHit::PropOpacity(85)),
-                ("100%", op >= 95, StudioHit::PropOpacity(100)),
-            ],
-        );
 
         // Accent Color swatches
         c.text(&crate::lang::tr("Accent color"), &f_sec, CR { left: rx0, top: y, right: rx1, bottom: y + 16.0 }, ink(0.68));
@@ -1161,8 +1343,9 @@ fn studio_paint(
             hits.push((r, hit));
         }
     }
+    } // end if right_open
 
-    // ------------------------------------------------------------------ 4. CENTER LIVE DESKTOP FRAME + QUICK SWITCH + ACTION DOCK
+    // ------------------------------------------------------------------ 4. CENTER LIVE DESKTOP FRAME + COMPACT FLOATING BOTTOM DOCK
     if !leaving {
         let sx = (now.0 - mon.left as f32) / k;
         let sy = (now.1 - mon.top as f32) / k;
@@ -1221,7 +1404,9 @@ fn studio_paint(
             c.stroke(CR { left: sx + 4.0, top: sy + 4.0, right: sx + sw - 4.0, bottom: sy + sh - 4.0 }, 8.0, acc_a(0.85), 2.0);
         }
 
-        // Row A of Footer: Quick Switch & Presets visual mini-thumbnails + theme accents (contoh edit desktop.jpeg)
+        // Optional upward Presets & Quick Switch strip (opens when user toggles `Presets` in the floating bottom dock)
+        let snap_on = BOARD.borrow().config.snap_to_grid;
+        if presets_open && !bottom_collapsed {
         let qy0 = lay.footer.top;
         let qy1 = qy0 + 66.0;
         let strip_r = CR { left: lay.footer.left, top: qy0, right: lay.footer.right, bottom: qy1 };
@@ -1232,7 +1417,6 @@ fn studio_paint(
         c.text(&crate::lang::tr("Layouts & Themes"), &f_sm, CR { left: qx, top: qy0 + 22.0, right: qx + 96.0, bottom: qy0 + 38.0 }, ink(0.45));
         qx += 98.0;
 
-        let snap_on = BOARD.borrow().config.snap_to_grid;
         let presets: [(&str, StudioHit, u8); 4] = [
             ("Minimal Dock", StudioHit::QuickPreset(CMD_DESK_PRESET_MIN), 0),
             ("Classic Bar", StudioHit::QuickPreset(CMD_DESK_PRESET_PROD), 1),
@@ -1248,31 +1432,26 @@ fn studio_paint(
             let hot = is_hov(&hit);
             c.fill(pr, 9.0, if hot { chip_hov } else { card_bg });
             c.stroke(pr, 9.0, if hot { acc_a(0.90) } else { border_c }, 1.0);
-            // Mini visual desktop diagram inside thumbnail
             let mr = CR { left: pr.left + 8.0, top: pr.top + 6.0, right: pr.right - 8.0, bottom: pr.top + 33.0 };
             c.fill(mr, 4.0, chip_bg);
             c.stroke(mr, 4.0, ink(0.14), 1.0);
             match kind {
                 0 => {
-                    // Floating dock pill at bottom center + 1 clock widget
                     c.fill(CR { left: mr.left + 20.0, top: mr.bottom - 5.0, right: mr.right - 20.0, bottom: mr.bottom - 2.0 }, 1.5, acc_a(0.95));
                     c.fill(CR { left: mr.right - 20.0, top: mr.top + 4.0, right: mr.right - 4.0, bottom: mr.top + 14.0 }, 2.0, ink(0.35));
                 }
                 1 => {
-                    // Full bottom bar + 2 side widgets
                     c.fill(CR { left: mr.left + 2.0, top: mr.bottom - 5.0, right: mr.right - 2.0, bottom: mr.bottom - 1.5 }, 1.0, acc_a(0.90));
                     c.fill(CR { left: mr.left + 4.0, top: mr.top + 4.0, right: mr.left + 22.0, bottom: mr.top + 16.0 }, 2.0, ink(0.35));
                     c.fill(CR { left: mr.right - 22.0, top: mr.top + 4.0, right: mr.right - 4.0, bottom: mr.top + 18.0 }, 2.0, ink(0.35));
                 }
                 2 => {
-                    // Dual panel (top + bottom) + rich widget grid
                     c.fill(CR { left: mr.left + 4.0, top: mr.top + 2.0, right: mr.right - 4.0, bottom: mr.top + 5.0 }, 1.5, acc_a(0.75));
                     c.fill(CR { left: mr.left + 12.0, top: mr.bottom - 5.0, right: mr.right - 12.0, bottom: mr.bottom - 2.0 }, 1.5, acc_a(0.95));
                     c.fill(CR { left: mr.left + 5.0, top: mr.top + 8.0, right: mr.left + 24.0, bottom: mr.top + 18.0 }, 2.0, ink(0.35));
                     c.fill(CR { left: mr.right - 24.0, top: mr.top + 8.0, right: mr.right - 5.0, bottom: mr.top + 18.0 }, 2.0, ink(0.35));
                 }
                 _ => {
-                    // Top Notch island pill highlight
                     c.fill(CR { left: (mr.left + mr.right) * 0.5 - 16.0, top: mr.top + 2.0, right: (mr.left + mr.right) * 0.5 + 16.0, bottom: mr.top + 9.0 }, 3.5, acc_a(0.95));
                 }
             }
@@ -1282,8 +1461,6 @@ fn studio_paint(
             hits.push((pr, hit));
             qx += thumb_w + 6.0;
         }
-
-        // Right side of Quick Switch: Theme accent mini-swatches
         let div_x = (strip_r.right - 102.0).max(qx + 4.0);
         if div_x + 92.0 <= strip_r.right {
             c.line(div_x, qy0 + 10.0, div_x, qy1 - 10.0, border_c, 1.0);
@@ -1291,57 +1468,57 @@ fn studio_paint(
             for (si, rgb) in sw_cols.iter().enumerate() {
                 let row = si / 2;
                 let col = si % 2;
-                let sr = CR {
-                    left: div_x + 10.0 + col as f32 * 42.0,
-                    top: qy0 + 10.0 + row as f32 * 24.0,
-                    right: div_x + 46.0 + col as f32 * 42.0,
-                    bottom: qy0 + 30.0 + row as f32 * 24.0,
-                };
-                let sc = Color {
-                    r: ((*rgb >> 16) & 0xFF) as f32 / 255.0,
-                    g: ((*rgb >> 8) & 0xFF) as f32 / 255.0,
-                    b: (*rgb & 0xFF) as f32 / 255.0,
-                    a: 0.90 * ease,
-                };
+                let sr = CR { left: div_x + 10.0 + col as f32 * 42.0, top: qy0 + 10.0 + row as f32 * 24.0, right: div_x + 46.0 + col as f32 * 42.0, bottom: qy0 + 30.0 + row as f32 * 24.0 };
+                let sc = Color { r: ((*rgb >> 16) & 0xFF) as f32 / 255.0, g: ((*rgb >> 8) & 0xFF) as f32 / 255.0, b: (*rgb & 0xFF) as f32 / 255.0, a: 0.90 * ease };
                 let hit = StudioHit::QuickTheme(*rgb);
                 c.fill(sr, 6.0, sc);
-                if is_hov(&hit) {
-                    c.stroke(sr, 6.0, ink(0.95), 1.5);
-                }
+                if is_hov(&hit) { c.stroke(sr, 6.0, ink(0.95), 1.5); }
                 hits.push((sr, hit));
             }
         }
+        }
 
-        // Row B of Footer: Floating Bottom Action Dock (Mode Switch | Snap Grid | Global Theme | Undo | Redo | Done)
-        let dy0 = qy1 + 8.0;
-        let dy1 = (dy0 + 40.0).min(lay.footer.bottom);
-        let dock_w = (lay.footer.right - lay.footer.left).min(560.0);
-        let dock_l = lay.footer.left + ((lay.footer.right - lay.footer.left) - dock_w) * 0.5;
-        let dock_r = CR { left: dock_l, top: dy0, right: dock_l + dock_w, bottom: dy1 };
-        c.fill(dock_r, 14.0, panel_bg);
-        c.stroke(dock_r, 14.0, border_c, 1.0);
-        let mut dx = dock_r.left + 8.0;
-        let dock_items: [(&str, StudioHit, bool, bool); 5] = [
-            (if bar_mode { "Edit Widgets" } else { "Edit Taskbar" }, if bar_mode { StudioHit::ModeWidgets } else { StudioHit::ModeTaskbar }, false, false),
-            (if snap_on { "Snap: On" } else { "Snap: Off" }, StudioHit::ToggleSnapGrid, snap_on, false),
-            ("Global Theme", StudioHit::OpenGlobalTheme, false, false),
-            ("Undo", StudioHit::Undo, false, false),
-            ("Done", StudioHit::Done, false, true),
-        ];
-        for (lbl, hit, active, primary) in dock_items {
-            let txt = crate::lang::tr(lbl);
-            let bw = c.text_w(&txt, &f_sm) + 22.0;
-            if dx + bw > dock_r.right - 6.0 {
-                break;
+        // Compact Floating Bottom Control Dock (Studio v2 — zero duplicate Done/Undo/Mode buttons)
+        let dy1 = lay.footer.bottom;
+        let dy0 = if bottom_collapsed { dy1 - 30.0 } else { dy1 - 40.0 };
+        if bottom_collapsed {
+            let pw = 160.0;
+            let pr = CR { left: lay.footer.left + ((lay.footer.right - lay.footer.left) - pw) * 0.5, top: dy0, right: lay.footer.left + ((lay.footer.right - lay.footer.left) + pw) * 0.5, bottom: dy1 };
+            c.fill(pr, 15.0, panel_bg);
+            c.stroke(pr, 15.0, border_c, 1.0);
+            c.text("\u{25B4} Studio Controls", &f_sm, pr, ink(0.90));
+            hits.push((pr, StudioHit::ToggleBottomDock));
+        } else {
+            let dock_w = (lay.footer.right - lay.footer.left).min(640.0);
+            let dock_l = lay.footer.left + ((lay.footer.right - lay.footer.left) - dock_w) * 0.5;
+            let dock_r = CR { left: dock_l, top: dy0, right: dock_l + dock_w, bottom: dy1 };
+            c.fill(dock_r, 14.0, panel_bg);
+            c.stroke(dock_r, 14.0, border_c, 1.0);
+            let mut dx = dock_r.left + 8.0;
+            let dock_items: [(&str, StudioHit, bool); 7] = [
+                ("Library", StudioHit::ToggleLeftDrawer, left_open),
+                (if snap_on { "Snap: On" } else { "Snap: Off" }, StudioHit::ToggleSnapGrid, snap_on),
+                ("Presets", StudioHit::TogglePresetsPopover, presets_open),
+                ("Wallpaper", StudioHit::OpenWallpaper, false),
+                ("Notch Studio", StudioHit::OpenNotchEdit, false),
+                ("Inspector", StudioHit::ToggleRightDrawer, right_open),
+                ("\u{25BE}", StudioHit::ToggleBottomDock, false),
+            ];
+            for (lbl, hit, active) in dock_items {
+                let txt = crate::lang::tr(lbl);
+                let bw = (c.text_w(&txt, &f_sm) + 20.0).max(30.0);
+                if dx + bw > dock_r.right - 6.0 {
+                    break;
+                }
+                let br = CR { left: dx, top: dy0 + 5.0, right: dx + bw, bottom: dy1 - 5.0 };
+                let hot = is_hov(&hit);
+                let bg = if active { acc_a(if hot { 0.88 } else { 0.96 }) } else if hot { chip_hov } else { chip_bg };
+                let fg = if active { Color { a: ease, ..on_acc } } else { ink(0.92) };
+                c.fill(br, 9.0, bg);
+                c.text(&txt, &f_sm, br, fg);
+                hits.push((br, hit));
+                dx += bw + 6.0;
             }
-            let br = CR { left: dx, top: dy0 + 5.0, right: dx + bw, bottom: dy1 - 5.0 };
-            let hot = is_hov(&hit);
-            let bg = if primary || active { acc_a(if hot { 0.88 } else { 0.98 }) } else if hot { chip_hov } else { chip_bg };
-            let fg = if primary || active { Color { a: ease, ..on_acc } } else { ink(0.92) };
-            c.fill(br, 9.0, bg);
-            c.text(&txt, &f_sm, CR { left: br.left + 11.0, top: br.top, right: br.right - 6.0, bottom: br.bottom }, fg);
-            hits.push((br, hit));
-            dx += bw + 6.0;
         }
     }
 
@@ -1358,7 +1535,7 @@ fn studio_hit_at(x_px: i32, y_px: i32) -> Option<StudioHit> {
 fn studio_point_in_panels(x_px: i32, y_px: i32) -> bool {
     let Some(mon) = STAGE.borrow().as_ref().map(|s| s.mon) else { return false };
     let k = sf(1.0).max(0.5);
-    let lay = studio_compute_layout((mon.right - mon.left) as f32 / k, (mon.bottom - mon.top) as f32 / k);
+    let lay = studio_layout_now((mon.right - mon.left) as f32 / k, (mon.bottom - mon.top) as f32 / k);
     let (x, y) = (x_px as f32 / k, y_px as f32 / k);
     studio_in_rect(lay.top, x, y) || studio_in_rect(lay.left, x, y) || studio_in_rect(lay.right, x, y) || studio_in_rect(lay.footer, x, y)
 }
@@ -1366,7 +1543,7 @@ fn studio_point_in_panels(x_px: i32, y_px: i32) -> bool {
 fn studio_scroll_at(x_px: i32, y_px: i32, delta_dip: f32) -> bool {
     let Some(mon) = STAGE.borrow().as_ref().map(|s| s.mon) else { return false };
     let k = sf(1.0).max(0.5);
-    let lay = studio_compute_layout((mon.right - mon.left) as f32 / k, (mon.bottom - mon.top) as f32 / k);
+    let lay = studio_layout_now((mon.right - mon.left) as f32 / k, (mon.bottom - mon.top) as f32 / k);
     let (x, y) = (x_px as f32 / k, y_px as f32 / k);
     let mut st = STUDIO.borrow_mut();
     if studio_in_rect(lay.left, x, y) {
@@ -1476,21 +1653,37 @@ fn studio_layouts_menu(h: HWND) {
 fn studio_click(h: HWND, hit: StudioHit) {
     match hit {
         StudioHit::ModeWidgets => {
+            let mut st = STUDIO.borrow_mut();
+            let opened = !st.left_open;
+            st.left_open = true;
+            st.left_scroll = 0.0;
+            st.right_scroll = 0.0;
+            drop(st);
             if GAL_CAT.get() == SEC_BAR {
                 GAL_CAT.set(0);
-                STUDIO.borrow_mut().left_scroll = 0.0;
-                STUDIO.borrow_mut().right_scroll = 0.0;
                 let _ = studio_ensure_selected();
                 stage_retitle();
             }
+            if opened {
+                stage_make_room(0);
+            }
+            studio_repaint();
         }
         StudioHit::ModeTaskbar => {
+            let mut st = STUDIO.borrow_mut();
+            let opened = !st.left_open;
+            st.left_open = true;
+            st.left_scroll = 0.0;
+            st.right_scroll = 0.0;
+            drop(st);
             if GAL_CAT.get() != SEC_BAR {
                 GAL_CAT.set(SEC_BAR);
-                STUDIO.borrow_mut().left_scroll = 0.0;
-                STUDIO.borrow_mut().right_scroll = 0.0;
                 stage_retitle();
             }
+            if opened {
+                stage_make_room(0);
+            }
+            studio_repaint();
         }
         StudioHit::Undo => {
             wg_undo(false);
@@ -1527,6 +1720,16 @@ fn studio_click(h: HWND, hit: StudioHit) {
                 match wg_add(&c.id, None) {
                     Err(e) => *GAL_NOTE.borrow_mut() = e.to_string(),
                     Ok(id) => {
+                        if wg_kind(&id) == "flipclock" {
+                            let mut b = BOARD.borrow_mut();
+                            let pl = b.ensure(&id, true);
+                            pl.style.surface = WidgetSurface::Transparent;
+                            pl.style.border = false;
+                            pl.style.shadow = true;
+                            drop(b);
+                            widgets_save();
+                            invalidate_widget_by_id(&id);
+                        }
                         studio_select_widget(&id);
                         *GAL_NOTE.borrow_mut() = if wg_overlaps(&id) {
                             format!("{} added on top: drag to place", c.title)
@@ -1560,12 +1763,13 @@ fn studio_click(h: HWND, hit: StudioHit) {
             }
         }
         StudioHit::PropSurface(v) => studio_mutate_selected(|_, pl| {
-            pl.style.surface = match v {
-                1 => WidgetSurface::Tinted,
-                2 => WidgetSurface::Solid,
-                3 => WidgetSurface::Transparent,
-                _ => WidgetSurface::Glass,
-            };
+            match v {
+                1 => { pl.style.surface = WidgetSurface::Tinted; }
+                2 => { pl.style.surface = WidgetSurface::Solid; }
+                3 => { pl.style.surface = WidgetSurface::Transparent; pl.style.border = false; }
+                4 => { pl.style.surface = WidgetSurface::Transparent; pl.style.border = true; }
+                _ => { pl.style.surface = WidgetSurface::Glass; }
+            }
             true
         }),
         StudioHit::PropCorner(v) => studio_mutate_selected(|_, pl| {
@@ -1585,7 +1789,9 @@ fn studio_click(h: HWND, hit: StudioHit) {
             }
         }
         StudioHit::PropScaleDelta(d) => studio_mutate_selected(|_, pl| {
-            pl.scale = WidgetBoard::clamp_scale(pl.scale + d as f32 * 0.10);
+            let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+            let step = if shift { 0.10 } else { 0.05 };
+            pl.scale = WidgetBoard::clamp_scale(pl.scale + d as f32 * step);
             true
         }),
         StudioHit::PropScalePreset(pct) => studio_mutate_selected(|_, pl| {
@@ -1596,6 +1802,57 @@ fn studio_click(h: HWND, hit: StudioHit) {
             pl.style.opacity = op;
             true
         }),
+        StudioHit::PropOpacityDelta(d) => studio_mutate_selected(|_, pl| {
+            let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+            let step = if shift { 10 } else { 5 };
+            let cur = pl.style.clamped_opacity() as i32;
+            pl.style.opacity = (cur + d * step).clamp(0, 100) as u8;
+            true
+        }),
+        StudioHit::PropFontDelta(d) => studio_mutate_selected(|_, pl| {
+            let cur = pl.style.font_scale.clamp(80, 135) as i32;
+            pl.style.font_scale = (cur + d * 5).clamp(80, 135) as u8;
+            true
+        }),
+        StudioHit::PropFlip24h => studio_mutate_selected(|_, pl| {
+            pl.style.flip_24h = !pl.style.flip_24h;
+            true
+        }),
+        StudioHit::PropFlipSeconds => studio_mutate_selected(|_, pl| {
+            pl.style.flip_seconds = !pl.style.flip_seconds;
+            true
+        }),
+        StudioHit::PropFlipDate => studio_mutate_selected(|_, pl| {
+            pl.style.flip_date = !pl.style.flip_date;
+            true
+        }),
+        StudioHit::ToggleLeftDrawer => {
+            STUDIO.borrow_mut().left_open = !STUDIO.borrow().left_open;
+            stage_make_room(0);
+            studio_repaint();
+        }
+        StudioHit::ToggleRightDrawer => {
+            STUDIO.borrow_mut().right_open = !STUDIO.borrow().right_open;
+            stage_make_room(0);
+            studio_repaint();
+        }
+        StudioHit::TogglePresetsPopover => {
+            STUDIO.borrow_mut().presets_open = !STUDIO.borrow().presets_open;
+            stage_make_room(0);
+            studio_repaint();
+        }
+        StudioHit::ToggleBottomDock => {
+            let mut st = STUDIO.borrow_mut();
+            st.bottom_collapsed = !st.bottom_collapsed;
+            if st.bottom_collapsed { st.presets_open = false; }
+            drop(st);
+            stage_make_room(0);
+            studio_repaint();
+        }
+        StudioHit::OpenWallpaper => {
+            wg_set_edit_mode(false);
+            super::core_c3b::open_aether_settings(Some("--page=background"));
+        }
         StudioHit::PropAccent(-1) => studio_mutate_selected(|_, pl| {
             pl.style.accent_rgb = None;
             true
@@ -1801,6 +2058,16 @@ fn studio_drag_begin(card_idx: usize) {
             return;
         }
     };
+    if wg_kind(&id) == "flipclock" {
+        let mut b = BOARD.borrow_mut();
+        let pl = b.ensure(&id, true);
+        pl.style.surface = WidgetSurface::Transparent;
+        pl.style.border = false;
+        pl.style.shadow = true;
+        drop(b);
+        widgets_save();
+        invalidate_widget_by_id(&id);
+    }
     studio_select_widget(&id);
     let Some(slot) = SLOT_IDS.borrow().iter().position(|s| s.as_deref() == Some(id.as_str())) else { return };
     let pi = wg_slot_to_pill(slot);

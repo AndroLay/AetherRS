@@ -3,7 +3,7 @@
 use super::quick::{PcChoice, PcSwitch};
 
 /// Live single On/Off switch backed by real Windows/process state (never split into separate Enable/Disable buttons).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum LiveSwitch {
     /// Register or remove per-user Windows sign-in startup (`HKCU\...\Run\AetherRS`).
     Startup,
@@ -258,6 +258,8 @@ pub enum Kind {
     Keys,
     /// Continuous numeric slider (e.g. 0..=100 opacity percentage).
     Slider { def: i32, min: i32, max: i32, unit: &'static str },
+    /// Inline Mobile Hotspot configuration & local QR code panel (no popup, never opens Photos).
+    HotspotCard,
     /// Action button.
     Action(Act),
 }
@@ -1823,7 +1825,7 @@ fn all_pages() -> Vec<Page> {
                 act(Act::Parity("defender"), "Windows Security", "Checking Real-Time Protection status\u{2026}").i('\u{E83D}').g("Security"),
                 act(Act::LaunchTarget("windowsdefender:"), "Open Windows Security", "Virus & threat protection, firewall, and device security").i('\u{E83D}').g("Security"),
                 act(Act::NetInfo(7), "Active camera & microphone apps", "Inspect which apps are using your camera or microphone right now").i('\u{E722}').g("Active sensors"),
-                act(Act::Parity("ad_id"), "Let apps show personalised ads using advertising ID", "Toggle Windows Advertising ID").i('\u{E7C1}').g("Windows permissions"),
+                pc(PcSwitch::AdId, "Let apps show personalised ads using advertising ID", "Toggle Windows Advertising ID").i('\u{E7C1}').g("Windows permissions"),
                 win_t("applaunch", "Let Windows improve Start and search results by tracking app launches", "Toggle Start app launch tracking", true).i('\u{E81C}').g("Windows permissions"),
                 live(LiveSwitch::Camera, "Camera", "Apps may use the camera").i('\u{E722}').g("App permissions"),
                 live(LiveSwitch::CameraDesktop, "Camera in desktop programs", "Browsers, video calls, and other programs that aren't from the Store").i('\u{E722}').g("App permissions"),
@@ -1831,14 +1833,14 @@ fn all_pages() -> Vec<Page> {
                 live(LiveSwitch::MicrophoneDesktop, "Microphone in desktop programs", "Browsers, video calls, and other programs that aren't from the Store").i('\u{E720}').g("App permissions"),
                 live(LiveSwitch::Location, "Location", "Apps may see where this PC is. Windows also needs it to list Wi-Fi networks.").i('\u{E81D}').g("App permissions"),
                 live(LiveSwitch::LocationDesktop, "Location in desktop programs", "Browsers and other programs that aren't from the Store").i('\u{E81D}').g("App permissions"),
-                act(Act::Parity("cap:userNotificationListener"), "Notifications access", "Click to allow or deny app access to notifications").i('\u{EA8F}').g("App permissions"),
-                act(Act::Parity("cap:userAccountInformation"), "Account info access", "Click to allow or deny app access to name and profile picture").i('\u{E77B}').g("App permissions"),
-                act(Act::Parity("cap:contacts"), "Contacts access", "Click to allow or deny app access to contacts").i('\u{E77B}').g("App permissions"),
-                act(Act::Parity("cap:appointments"), "Calendar access", "Click to allow or deny app access to calendar events").i('\u{E787}').g("App permissions"),
-                act(Act::Parity("cap:documentsLibrary"), "Documents library access", "Click to allow or deny Store app access to Documents").i('\u{E8A5}').g("App permissions"),
-                act(Act::Parity("cap:picturesLibrary"), "Pictures library access", "Click to allow or deny Store app access to Pictures").i('\u{EB9F}').g("App permissions"),
-                act(Act::Parity("cap:videosLibrary"), "Videos library access", "Click to allow or deny Store app access to Videos").i('\u{E714}').g("App permissions"),
-                act(Act::Parity("cap:appDiagnostics"), "App diagnostics access", "Click to allow or deny apps viewing diagnostic info").i('\u{E9D9}').g("App permissions"),
+                pc(PcSwitch::Consent("userNotificationListener"), "Notifications access", "Allow or deny app access to notifications").i('\u{EA8F}').g("App permissions"),
+                pc(PcSwitch::Consent("userAccountInformation"), "Account info access", "Allow or deny app access to name and profile picture").i('\u{E77B}').g("App permissions"),
+                pc(PcSwitch::Consent("contacts"), "Contacts access", "Allow or deny app access to contacts").i('\u{E77B}').g("App permissions"),
+                pc(PcSwitch::Consent("appointments"), "Calendar access", "Allow or deny app access to calendar events").i('\u{E787}').g("App permissions"),
+                pc(PcSwitch::Consent("documentsLibrary"), "Documents library access", "Allow or deny Store app access to Documents").i('\u{E8A5}').g("App permissions"),
+                pc(PcSwitch::Consent("picturesLibrary"), "Pictures library access", "Allow or deny Store app access to Pictures").i('\u{EB9F}').g("App permissions"),
+                pc(PcSwitch::Consent("videosLibrary"), "Videos library access", "Allow or deny Store app access to Videos").i('\u{E714}').g("App permissions"),
+                pc(PcSwitch::Consent("appDiagnostics"), "App diagnostics access", "Allow or deny apps viewing diagnostic info").i('\u{E9D9}').g("App permissions"),
                 win_t("tailored", "Offers made from diagnostic data", "Windows uses what it knows about this PC for tips and ads", true).i('\u{E719}').g("Diagnostics & suggestions"),
                 win_t("tips", "Tips about Windows", "", true).i('\u{E82F}').g("Diagnostics & suggestions"),
                 win_t("suggestions", "Show suggested content in Settings", "Off hides Microsoft promos and tips in Settings", true).i('\u{E719}').g("Diagnostics & suggestions"),
@@ -1856,7 +1858,7 @@ fn all_pages() -> Vec<Page> {
             subtitle: "Your profile, administrator status, sign-in options, and AetherRS backup",
             items: vec![
                 act(Act::Parity("account_info"), "Your info", "Reading current Windows user account\u{2026}").i('\u{E77B}').g("Account profile"),
-                act(Act::Parity("dynamic_lock"), "Dynamic lock", "Allow Windows to automatically lock your device when paired Bluetooth device is away").i('\u{E72E}').g("Sign-in options"),
+                pc(PcSwitch::DynamicLock, "Dynamic lock", "Automatically lock this PC when your paired Bluetooth device moves out of range").i('\u{E72E}').g("Sign-in options"),
                 act(Act::LaunchTarget("netplwiz.exe"), "Manage user accounts", "Classic Windows user accounts and group memberships (netplwiz)").i('\u{E716}').g("Family & other users"),
                 act(Act::LaunchTarget("rundll32.exe keymgr.dll,KRShowKeyMgr"), "Credential Manager", "Inspect and manage saved Windows and web credentials").i('\u{E8D7}').g("Sign-in options"),
                 act(Act::ExportBackup, "Back up AetherRS settings", "Save your AetherRS preferences and personalization snapshot").i('\u{E74E}').g("Windows & AetherRS backup"),
@@ -1871,8 +1873,8 @@ fn all_pages() -> Vec<Page> {
             title: "Gaming",
             subtitle: "Game Mode, Xbox Game Bar, Captures, and GPU scheduling",
             items: vec![
-                act(Act::Parity("game_mode"), "Game Mode", "Optimise your PC for play by turning background interruptions off").i('\u{E7FC}').g("Game Mode"),
-                act(Act::Parity("game_bar"), "Xbox Game Bar", "Open Game Bar using a controller or Win+G").i('\u{E7FC}').g("Game Bar"),
+                pc(PcSwitch::GameMode, "Game Mode", "Optimise your PC for play by turning background interruptions off").i('\u{E7FC}').g("Game Mode"),
+                pc(PcSwitch::GameBar, "Xbox Game Bar", "Open Game Bar using a controller or Win+G").i('\u{E7FC}').g("Game Bar"),
                 act(Act::Parity("captures"), "Captures location", "Default folder for game clips and screenshots").i('\u{E8B7}').g("Captures"),
                 act(Act::Parity("hags"), "Hardware-accelerated GPU scheduling", "Reading GPU scheduling state from Windows GraphicsDrivers\u{2026}").i('\u{E7F4}').g("Graphics"),
                 act(Act::LaunchTarget("ms-settings:display-advancedgraphics"), "Per-app graphics preferences", "Choose Power saving or High performance GPU per app").i('\u{E7F4}').g("Graphics"),
@@ -1886,8 +1888,8 @@ fn all_pages() -> Vec<Page> {
             title: "Mobile devices, AutoPlay & USB",
             subtitle: "NectarLink phone companion, removable media AutoPlay, and USB error notifications",
             items: vec![
-                act(Act::Parity("autoplay"), "Use AutoPlay for all media and devices", "Choose whether Windows automatically prompts when drives or media are inserted").i('\u{E88E}').g("AutoPlay"),
-                act(Act::Parity("usb_notify"), "Connection notifications (USB)", "Notify me if there are issues connecting to USB devices").i('\u{E88E}').g("USB"),
+                pc(PcSwitch::AutoPlay, "Use AutoPlay for all media and devices", "Choose whether Windows automatically prompts when drives or media are inserted").i('\u{E88E}').g("AutoPlay"),
+                pc(PcSwitch::UsbNotify, "Connection notifications (USB)", "Notify me if there are issues connecting to USB devices").i('\u{E88E}').g("USB"),
                 act(Act::LaunchTarget("devmgmt.msc"), "USB controllers & hardware devices", "Inspect connected USB hubs and drivers in Device Manager").i('\u{E964}').g("USB"),
                 act(Act::LaunchTarget("ms-settings:mobile-devices"), "Phone Link & mobile devices", "Pair Android or iOS devices with Windows mobile services").i('\u{E8EA}').g("Mobile devices"),
             ],
@@ -2007,8 +2009,8 @@ fn all_pages() -> Vec<Page> {
             subtitle: "Seeing, hearing, and typing",
             items: vec![
                 pc(PcSwitch::Magnifier, "Magnifier", "Makes part of the screen larger").i('\u{E71E}').g("Seeing"),
-                act(Act::Parity("text_scale"), "Text size", "Scale Windows UI text size (100% – 150%)").i('\u{E8D2}').g("Seeing"),
-                act(Act::Parity("cursor_size"), "Mouse pointer size", "Adjust Windows mouse pointer size (32 – 64 px)").i('\u{E8B0}').g("Seeing"),
+                win("textscale", "Text size", "Scale Windows UI text size (100% – 225%)", Kind::Slider { def: 100, min: 100, max: 225, unit: "%" }).i('\u{E8D2}').g("Seeing"),
+                win("cursorsize", "Mouse pointer size", "Adjust Windows mouse pointer size (32 – 96 px)", Kind::Slider { def: 32, min: 32, max: 96, unit: " px" }).i('\u{E8B0}').g("Seeing"),
                 pc(PcSwitch::ColorFilter, "Color filters", "Colors that are easier to tell apart").i('\u{E790}').g("Seeing"),
                 pc(PcSwitch::Contrast, "High contrast", "Few, strong colors").i('\u{E793}').g("Seeing"),
                 pc(PcSwitch::Narrator, "Narrator", "Reads aloud what is on the screen").i('\u{E720}').g("Seeing"),
@@ -2099,12 +2101,11 @@ fn all_pages() -> Vec<Page> {
             tint: (24, 160, 180),
             section: 3,
             title: "Mobile hotspot",
-            subtitle: "Share your internet connection over Wi-Fi with QR code support",
+            subtitle: "Share your internet connection over Wi-Fi with inline configuration & QR code",
             items: vec![
                 pc(PcSwitch::Hotspot, "Mobile hotspot", "Share this PC's internet connection over Wi-Fi").i('\u{E704}').g("Mobile hotspot"),
-                act(Act::HotspotConfig, "Network name & password", "Configure hotspot SSID and Wi-Fi passphrase").i('\u{E70F}').g("Properties"),
-                act(Act::HotspotQr, "Show Mobile Hotspot QR code", "Generate a scannable Wi-Fi QR code from your active Hotspot credentials").i('\u{ED14}').g("Share"),
-                act(Act::LaunchTarget("ms-settings:network-mobilehotspot"), "Band & upstream connection", "Choose 2.4 / 5 GHz band and shared adapter in Windows Settings").i('\u{E713}').g("Advanced"),
+                item("net", "hotspot_card", "Network configuration & QR code", "Scan QR or edit SSID, password, and Wi-Fi band directly below", Kind::HotspotCard).i('\u{ED14}').g("Properties & QR"),
+                act(Act::LaunchTarget("ms-settings:network-mobilehotspot"), "Upstream connection & power saving", "Open Windows Mobile hotspot settings for shared adapter selection").i('\u{E713}').g("Advanced"),
             ],
         },
         Page {

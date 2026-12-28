@@ -141,12 +141,14 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
     } else {
         match st.surface {
             WidgetSurface::Transparent => {
-                // Pure floating typography over wallpaper; show subtle hover guide only while hovered.
-                if hovered {
-                    let hover_bg = if LIGHT.get() { rgba(255, 255, 255, 0.22) } else { rgba(255, 255, 255, 0.07) };
-                    fill_rr(0.0, 0.0, fw, fh, rad, hover_bg, 1.0);
+                // `None (Frameless)` when `border == false`; `Outline` when `border == true`.
+                if st.border || hovered {
+                    if hovered {
+                        let hover_bg = if LIGHT.get() { rgba(255, 255, 255, 0.18) } else { rgba(255, 255, 255, 0.06) };
+                        fill_rr(0.0, 0.0, fw, fh, rad, hover_bg, 1.0);
+                    }
                     if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
-                        set_color(border_col, 1.0);
+                        set_color(border_col, if st.border { 0.85 } else { 0.65 });
                         let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
                         unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
                     }

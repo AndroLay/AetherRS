@@ -170,32 +170,18 @@ pub fn typed(s: &str, today: (u16, u16, u16)) -> Option<SYSTEMTIME> {
     fits.then(|| SYSTEMTIME { wYear: y, wMonth: mo, wDay: d, wHour: h, wMinute: m, ..Default::default() })
 }
 
-/// Start the part with rights; Windows asks first.
+/// Start the part with rights; Windows asks first (supports standard user credential prompt via UAC).
 fn ask_admin(what: &str) -> String {
-    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::Foundation::HWND;
     let Ok(exe) = std::env::current_exe() else { return said(false) };
-    let (f, a) = (to_wide_z(&exe.to_string_lossy()), to_wide_z(&format!("{ARG_ADMIN} {what}")));
-    let mut i = SHELLEXECUTEINFOW {
-        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS,
-        lpVerb: w!("runas"),
-        lpFile: pcw(&f),
-        lpParameters: pcw(&a),
-        ..Default::default()
-    };
-    // SAFETY: the texts live for the call.
-    if unsafe { ShellExecuteExW(&mut i) }.is_err() {
-        return "Not changed: this needs an administrator".into();
-    }
-    // SAFETY: the handle was just given to us. Setting the clock takes a second or two.
-    unsafe {
-        use windows::Win32::Foundation::CloseHandle;
-        use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
-        let _ = WaitForSingleObject(i.hProcess, 20_000);
-        let mut code = 1u32;
-        let _ = GetExitCodeProcess(i.hProcess, &mut code);
-        let _ = CloseHandle(i.hProcess);
-        said(code == 0)
+    let dir = exe.parent().unwrap_or_else(|| std::path::Path::new(""));
+    match crate::updates::run_elevated(HWND::default(), &exe, &format!("{ARG_ADMIN} {what}"), dir, 0) {
+        crate::updates::ElevatedResult::Exited(0) => said(true),
+        crate::updates::ElevatedResult::Cancelled => "Not changed: administrator permission was cancelled".into(),
+        crate::updates::ElevatedResult::Exited(code) => format!("Not changed: elevated helper failed (error {code})"),
+        crate::updates::ElevatedResult::LaunchFailed(code) => {
+            format!("Not changed: could not request administrator permission (error {code})")
+        }
     }
 }
 

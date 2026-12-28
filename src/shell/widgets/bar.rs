@@ -5,6 +5,19 @@
 
 use crate::bar_plan::{self, Part, Setup};
 
+/// Active face index of the Adaptive Taskbar Smart Widget Slot (Smart Stack).
+/// 0=Weather, 1=CPU/RAM, 2=Network Speed, 3=Next Event, 4=Focus Timer, 5=Now Playing.
+/// Active-face-only efficiency: only the currently displayed face reads/fetches data (0% work for inactive faces).
+static SMART_STACK_FACE: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
+const SMART_STACK_FACES: u8 = 6;
+
+pub fn smart_stack_cycle(delta: i8) {
+    let cur = SMART_STACK_FACE.get() as i8;
+    let next = (cur + delta).rem_euclid(SMART_STACK_FACES as i8) as u8;
+    SMART_STACK_FACE.set(next);
+    bar_widget_repaint(IT_WEATHER);
+}
+
 /// Longest title of a song or an event on the taskbar.
 const BAR_TITLE: f32 = 128.0;
 
@@ -190,16 +203,57 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
             let name = bar_app();
             text(&name, TF_SS.borrow().as_ref(), x + sf(11.0), 0.0, x + w - sf(4.0), h, pal.text, 1.0);
         }
-        IT_WEATHER => match bar_weather() {
-            Some(d) => {
-                sky_icon(x + ic / 2.0 + sf(2.0), h / 2.0, sf(9.0), wl::sky(d.code), d.day);
-                text(&format!("{:.0}\u{B0}", d.temp), TF_TRAY.borrow().as_ref(), x + ic + sf(4.0), 0.0, x + w, h, pal.text, 1.0);
+        IT_WEATHER => {
+            // Adaptive Taskbar Smart Widget Slot (Smart Stack) — renders only the active face (0% idle work for others).
+            let face = SMART_STACK_FACE.get() % SMART_STACK_FACES;
+            match face {
+                0 => match bar_weather() {
+                    Some(d) => {
+                        sky_icon(x + ic / 2.0 + sf(2.0), h / 2.0, sf(9.0), wl::sky(d.code), d.day);
+                        text(&format!("{:.0}\u{B0}", d.temp), TF_TRAY.borrow().as_ref(), x + ic + sf(4.0), 0.0, x + w, h, pal.text, 1.0);
+                    }
+                    None => {
+                        feed_want(Feed::Weather);
+                        sky_icon(x + ic / 2.0 + sf(2.0), h / 2.0, sf(9.0), wl::Sky::PartlyCloudy, true);
+                    }
+                },
+                1 => {
+                    glyph(0xE9D9, TF_GLYPH_SM.borrow().as_ref(), x + ic * 0.45, cy, sf(8.0), pal.accent_ink, 1.0);
+                    let cpu = CPU.get().max(0.0);
+                    text(&format!("{cpu:.0}%"), TF_TRAY.borrow().as_ref(), x + ic * 0.85, 0.0, x + w, h, pal.text, 1.0);
+                }
+                2 => {
+                    glyph(0xE74B, TF_GLYPH_SM.borrow().as_ref(), x + ic * 0.45, cy, sf(8.0), col(TEAL), 1.0);
+                    let spd = hist(3).last().map_or("\u{2013}".to_string(), |b| wl::speed_text(*b).replace(" MB/s", "M").replace(" KB/s", "K").replace(" B/s", "B"));
+                    text(&spd, TF_XS.borrow().as_ref(), x + ic * 0.85, 0.0, x + w, h, pal.text, 1.0);
+                }
+                3 => {
+                    glyph(0xE787, TF_GLYPH_SM.borrow().as_ref(), x + ic * 0.45, cy, sf(8.0), pal.accent_ink, 1.0);
+                    let lbl = bar_event().map_or_else(|| "Clear".to_string(), |(_, when)| when);
+                    text(&lbl, TF_XS.borrow().as_ref(), x + ic * 0.85, 0.0, x + w, h, pal.text, 1.0);
+                }
+                4 => {
+                    let (st, left, _) = super::notch::focus_view();
+                    glyph(if st == 1 { 0xE769 } else { 0xE916 }, TF_GLYPH_SM.borrow().as_ref(), x + ic * 0.45, cy, sf(8.0), pal.accent_ink, 1.0);
+                    text(&format!("{}:{:02}", left / 60, left % 60), TF_XS.borrow().as_ref(), x + ic * 0.85, 0.0, x + w, h, pal.text, 1.0);
+                }
+                _ => {
+                    let (title, _) = bar_song();
+                    glyph(0xE8D6, TF_GLYPH_SM.borrow().as_ref(), x + ic * 0.45, cy, sf(8.0), pal.accent_ink, 1.0);
+                    let lbl = if title.is_empty() { "Media".to_string() } else { title.chars().take(8).collect() };
+                    text(&lbl, TF_XS.borrow().as_ref(), x + ic * 0.85, 0.0, x + w, h, pal.text, 1.0);
+                }
             }
-            None => {
-                feed_want(Feed::Weather);
-                sky_icon(x + ic / 2.0 + sf(2.0), h / 2.0, sf(9.0), wl::Sky::PartlyCloudy, true);
+            // Subtle stack position micro-dots along the bottom edge
+            let dot_gap = sf(4.5);
+            let total_dw = dot_gap * (SMART_STACK_FACES - 1) as f32;
+            let dx0 = x + (w - total_dw) * 0.5;
+            let dy = h - sf(4.0);
+            for di in 0..SMART_STACK_FACES {
+                let on = di == face;
+                disc(dx0 + di as f32 * dot_gap, dy, if on { sf(1.7) } else { sf(1.1) }, if on { pal.accent } else { pal.sub });
             }
-        },
+        }
         _ => {}
     }
 }
@@ -279,11 +333,27 @@ pub fn bar_widget_tip(ty: i32) -> String {
         },
         IT_DESKTOP => "Show the desktop".into(),
         super::state::IT_TITLE => "Windows and commands of this app".into(),
-        IT_WEATHER => match bar_weather() {
-            Some(w) => format!("{}: {:.0}\u{B0}, {}", w.city, w.temp, crate::lang::tr(wl::sky_text(w.code))),
-            None if weather_city().is_none() && !weather_auto() => "Choose your city".into(),
-            None => "Getting the forecast\u{2026}".into(),
-        },
+        IT_WEATHER => {
+            let face = SMART_STACK_FACE.get() % SMART_STACK_FACES;
+            let detail = match face {
+                0 => match bar_weather() {
+                    Some(w) => format!("{}: {:.0}\u{B0}, {}", w.city, w.temp, crate::lang::tr(wl::sky_text(w.code))),
+                    None => "Weather".into(),
+                },
+                1 => format!("System: CPU {:.0}% · RAM {:.0}%", CPU.get().max(0.0), RAM.get().max(0.0)),
+                2 => format!("Network: {}", hist(3).last().map_or("0 B/s".into(), |b| wl::speed_text(*b))),
+                3 => bar_event().map_or_else(|| "Calendar: No upcoming events".into(), |(t, w)| format!("{t} ({w})")),
+                4 => {
+                    let (_, left, _) = super::notch::focus_view();
+                    format!("Focus timer: {}:{:02}", left / 60, left % 60)
+                }
+                _ => {
+                    let (t, _) = bar_song();
+                    if t.is_empty() { "Now Playing: Idle".into() } else { format!("Playing: {t}") }
+                }
+            };
+            format!("{detail}\nClick to cycle Smart Stack")
+        }
         _ => String::new(),
     }
 }
@@ -311,11 +381,8 @@ pub fn bar_widget_click(ty: i32, ax: i32, ay: i32) {
             }
         }
         IT_WEATHER => {
-            if weather_city().is_none() && !weather_auto() {
-                open_aether_settings(Some("--page=widgets"));
-            } else {
-                feed_refresh(Feed::Weather);
-            }
+            // Left-click cycles through the Smart Widget Stack (Weather -> CPU -> Net -> Event -> Timer -> Media)
+            smart_stack_cycle(1);
         }
         _ => {}
     }

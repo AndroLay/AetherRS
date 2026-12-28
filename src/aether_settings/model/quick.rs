@@ -4,7 +4,7 @@ use super::schema::LiveChoiceId;
 use crate::shell::{qs_link, qs_ops as q};
 
 /// Switches of this PC that Windows keeps.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum PcSwitch {
     Hotspot,
     DarkWindows,
@@ -25,6 +25,14 @@ pub enum PcSwitch {
     OptPhoneLink,
     OptRecall,
     OptBingSearch,
+    /// Consistent On/Off switches for Windows Settings parity controls.
+    DynamicLock,
+    GameMode,
+    GameBar,
+    AutoPlay,
+    UsbNotify,
+    AdId,
+    Consent(&'static str),
 }
 use PcSwitch::*;
 
@@ -49,59 +57,171 @@ pub fn pc_switch(s: PcSwitch) -> bool {
         OptPhoneLink => crate::win_components::is_disabled(crate::win_components::WinComp::PhoneLink),
         OptRecall => crate::win_components::is_disabled(crate::win_components::WinComp::Recall),
         OptBingSearch => crate::win_components::is_disabled(crate::win_components::WinComp::BingSearch),
+        DynamicLock => super::win_parity::dynamic_lock_on(),
+        GameMode => super::win_parity::game_mode_on(),
+        GameBar => super::win_parity::game_bar_on(),
+        AutoPlay => super::win_parity::autoplay_on(),
+        UsbNotify => super::win_parity::usb_notify_on(),
+        AdId => super::win_parity::advertising_id_on(),
+        Consent(cap) => super::win_parity::consent_allowed(cap),
     }
 }
 
-/// What to say when it could not be changed.
+/// Apply a Windows switch and verify the real post-operation state.
+/// Returns `Some(reason)` whenever the operation failed or Windows did not adopt the requested state.
 pub fn set_pc_switch(s: PcSwitch, on: bool) -> Option<&'static str> {
     if pc_switch(s) == on {
         return None;
     }
     match s {
-        Hotspot => qs_link::hotspot_set(on),
+        Hotspot => {
+            qs_link::hotspot_set(on);
+            // Hotspot transitions asynchronously via WinRT; do not falsely report error while starting/stopping,
+            // wait briefly and re-check if an immediate error happened.
+            for _ in 0..8 {
+                std::thread::sleep(std::time::Duration::from_millis(80));
+                if qs_link::hotspot().on == on {
+                    return None;
+                }
+            }
+            if qs_link::hotspot().on != on {
+                return Some("Mobile hotspot could not be changed. Verify Wi-Fi/internet adapter support.");
+            }
+        }
         DarkWindows => {
             for name in ["AppsUseLightTheme", "SystemUsesLightTheme"] {
                 crate::reg::set_dword(LOOK, name, u32::from(!on));
             }
             tell_colors();
+            if pc_switch(s) != on {
+                return Some("Could not change Windows dark mode.");
+            }
         }
         EnergySaver => {
-            if !q::apply_battery_saver(on) {
+            if !q::apply_battery_saver(on) || pc_switch(s) != on {
                 return Some("Energy saver could not be changed");
             }
         }
-        Quiet => q::dnd_set(on),
-        Magnifier => q::acc_toggle_magnifier(),
-        ColorFilter => q::acc_toggle_color_filter(),
-        Contrast => q::acc_toggle_high_contrast(),
-        Narrator => q::acc_toggle_narrator(),
-        StickyKeys => q::acc_toggle_sticky_keys(),
-        MonoAudio => q::acc_toggle_mono_audio(),
+        Quiet => {
+            q::dnd_set(on);
+            if pc_switch(s) != on {
+                return Some("Could not change Do Not Disturb.");
+            }
+        }
+        Magnifier => {
+            if let Err(msg) = q::acc_set_magnifier(on) {
+                return Some(msg);
+            }
+        }
+        ColorFilter => {
+            q::acc_toggle_color_filter();
+            if pc_switch(s) != on {
+                return Some("Could not change Color filters in Windows.");
+            }
+        }
+        Contrast => {
+            q::acc_toggle_high_contrast();
+            if pc_switch(s) != on {
+                return Some("Could not change High contrast in Windows.");
+            }
+        }
+        Narrator => {
+            if let Err(msg) = q::acc_set_narrator(on) {
+                return Some(msg);
+            }
+        }
+        StickyKeys => {
+            q::acc_toggle_sticky_keys();
+            if pc_switch(s) != on {
+                return Some("Could not change Sticky keys in Windows.");
+            }
+        }
+        MonoAudio => {
+            q::acc_toggle_mono_audio();
+            if pc_switch(s) != on {
+                return Some("Could not change Mono audio in Windows.");
+            }
+        }
         Captions => {
             q::toggle_live_captions();
+            for _ in 0..10 {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                if pc_switch(s) == on {
+                    return None;
+                }
+            }
+            if pc_switch(s) != on {
+                return Some("Live captions did not change state. Ensure Windows Live Captions is installed.");
+            }
         }
         AutoClock => {
-            super::clock::set_automatic(on);
+            let msg = super::clock::set_automatic(on);
             if pc_switch(s) != on {
-                return Some("Not changed: this needs an administrator");
+                if msg.contains("cancelled") {
+                    return Some("Not changed: administrator permission was cancelled");
+                }
+                return Some("Not changed: administrator permission is required");
             }
         }
         OptCopilot => {
-            crate::win_components::set_disabled(crate::win_components::WinComp::Copilot, on);
+            if !crate::win_components::set_disabled(crate::win_components::WinComp::Copilot, on) || pc_switch(s) != on {
+                return Some("Could not update Windows Copilot background setting.");
+            }
         }
         OptWidgetsHost => {
-            crate::win_components::set_disabled(crate::win_components::WinComp::WidgetsHost, on);
+            if !crate::win_components::set_disabled(crate::win_components::WinComp::WidgetsHost, on) || pc_switch(s) != on {
+                return Some("Could not update Windows Widgets host setting.");
+            }
         }
         OptPhoneLink => {
-            crate::win_components::set_disabled(crate::win_components::WinComp::PhoneLink, on);
+            if !crate::win_components::set_disabled(crate::win_components::WinComp::PhoneLink, on) || pc_switch(s) != on {
+                return Some("Could not update Phone Link background setting.");
+            }
         }
         OptRecall => {
-            if !crate::win_components::set_disabled(crate::win_components::WinComp::Recall, on) {
+            if !crate::win_components::set_disabled(crate::win_components::WinComp::Recall, on) || pc_switch(s) != on {
                 return Some("Not changed: Windows Recall policy requires administrator permission");
             }
         }
         OptBingSearch => {
-            crate::win_components::set_disabled(crate::win_components::WinComp::BingSearch, on);
+            if !crate::win_components::set_disabled(crate::win_components::WinComp::BingSearch, on) || pc_switch(s) != on {
+                return Some("Could not update Windows Search web suggestions policy.");
+            }
+        }
+        DynamicLock => {
+            if let Err(msg) = super::win_parity::set_dynamic_lock(on) {
+                return Some(msg);
+            }
+        }
+        GameMode => {
+            if let Err(msg) = super::win_parity::set_game_mode(on) {
+                return Some(msg);
+            }
+        }
+        GameBar => {
+            if let Err(msg) = super::win_parity::set_game_bar(on) {
+                return Some(msg);
+            }
+        }
+        AutoPlay => {
+            if let Err(msg) = super::win_parity::set_autoplay(on) {
+                return Some(msg);
+            }
+        }
+        UsbNotify => {
+            if let Err(msg) = super::win_parity::set_usb_notify(on) {
+                return Some(msg);
+            }
+        }
+        AdId => {
+            if let Err(msg) = super::win_parity::set_advertising_id(on) {
+                return Some(msg);
+            }
+        }
+        Consent(cap) => {
+            if let Err(msg) = super::win_parity::set_consent(cap, on) {
+                return Some(msg);
+            }
         }
     }
     None

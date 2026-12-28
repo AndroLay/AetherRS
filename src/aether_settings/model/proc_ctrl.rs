@@ -796,18 +796,7 @@ pub fn run_action(a: Act) -> String {
                 "Refreshed network configuration".into()
             }
         },
-        Act::HotspotQr => match super::net_info::generate_hotspot_qr_png() {
-            Ok(path) => {
-                let photos = dir.join("aetherphotos.exe");
-                if photos.is_file() {
-                    let _ = std::process::Command::new(photos).arg(&path).spawn();
-                } else {
-                    open(&path.to_string_lossy());
-                }
-                "Generated Mobile Hotspot Wi-Fi QR code".into()
-            }
-            Err(e) => e,
-        },
+        Act::HotspotQr => "QR code is shown inline on Network & internet > Mobile hotspot".into(),
         Act::ProxyToggleAuto => {
             let cur = super::net_info::snapshot().proxy_auto_detect;
             super::net_info::set_proxy_auto_detect(!cur)
@@ -1142,7 +1131,7 @@ fn folder_writable(folder: &str) -> bool {
 }
 
 thread_local! {
-    static LIVE_SW_CACHE: std::cell::RefCell<std::collections::HashMap<u8, (std::time::Instant, bool)>> =
+    static LIVE_SW_CACHE: std::cell::RefCell<std::collections::HashMap<LiveSwitch, (std::time::Instant, bool)>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
@@ -1153,16 +1142,9 @@ pub fn live_switch_state(sw: LiveSwitch) -> bool {
     if let Some(on) = super::privacy::privacy_state(sw) {
         return on;
     }
-    let key = match sw {
-        LiveSwitch::Startup => 0,
-        LiveSwitch::Governor => 1,
-        LiveSwitch::SlideshowShuffle => 2,
-        LiveSwitch::Pc(p) => 10 + p as u8,
-        _ => return false, // handled above
-    };
     let now = std::time::Instant::now();
     if let Some(v) = LIVE_SW_CACHE.with(|c| {
-        c.borrow().get(&key).and_then(|&(t, val)| (now.duration_since(t).as_millis() < 750).then_some(val))
+        c.borrow().get(&sw).and_then(|&(t, val)| (now.duration_since(t).as_millis() < 750).then_some(val))
     }) {
         return v;
     }
@@ -1174,29 +1156,45 @@ pub fn live_switch_state(sw: LiveSwitch) -> bool {
         _ => false,
     };
     LIVE_SW_CACHE.with(|c| {
-        c.borrow_mut().insert(key, (now, val));
+        c.borrow_mut().insert(sw, (now, val));
     });
     val
 }
 
-/// Apply a unified single On/Off switch and return a concise user status string.
-pub fn set_live_switch(sw: LiveSwitch, on: bool) -> String {
+/// Apply a unified single On/Off switch and return `(message, verified_ok)`.
+/// `verified_ok` is `true` only when the operation succeeded and the real Windows state matches `on`.
+pub fn set_live_switch(sw: LiveSwitch, on: bool) -> (String, bool) {
     LIVE_SW_CACHE.with(|c| c.borrow_mut().clear());
     if let Some(said) = super::privacy::set_privacy(sw, on) {
-        return said;
+        let ok = super::privacy::privacy_state(sw).is_none_or(|v| v == on);
+        return (said, ok);
     }
     let dir = install_dir();
     match sw {
-        LiveSwitch::Wifi | LiveSwitch::Bluetooth | LiveSwitch::Sound => quick_set(sw, on),
-        LiveSwitch::Pc(p) => super::quick::set_pc_switch(p, on).unwrap_or(if on { "On" } else { "Off" }).into(),
-        LiveSwitch::Startup => set_startup_enabled(on, &dir),
-        LiveSwitch::Governor => set_governor_running(on, &dir),
+        LiveSwitch::Wifi | LiveSwitch::Bluetooth | LiveSwitch::Sound => {
+            let msg = quick_set(sw, on);
+            let bad = msg.to_ascii_lowercase().contains("could not") || msg.to_ascii_lowercase().contains("failed");
+            (msg, !bad)
+        }
+        LiveSwitch::Pc(p) => match super::quick::set_pc_switch(p, on) {
+            None => (if on { "On" } else { "Off" }.into(), true),
+            Some(err) => (err.into(), false),
+        },
+        LiveSwitch::Startup => {
+            let msg = set_startup_enabled(on, &dir);
+            (msg, startup_enabled() == on)
+        }
+        LiveSwitch::Governor => {
+            let msg = set_governor_running(on, &dir);
+            (msg, is_process_running("aethergov.exe") == on)
+        }
         LiveSwitch::SlideshowShuffle => {
             crate::reg::set_dword(WIN_SLIDESHOW_KEY, "Shuffle", if on { 1 } else { 0 });
             let _ = notify_shell();
-            format!("Slideshow shuffle {}", if on { "On" } else { "Off" })
+            let ok = (crate::reg::get_dword(WIN_SLIDESHOW_KEY, "Shuffle").unwrap_or(0) != 0) == on;
+            (format!("Slideshow shuffle {}", if on { "On" } else { "Off" }), ok)
         }
-        _ => String::new(), // privacy switches, handled above
+        _ => (String::new(), true), // privacy switches, handled above
     }
 }
 

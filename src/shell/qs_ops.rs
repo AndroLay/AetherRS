@@ -1254,28 +1254,141 @@ fn kill_process_by_name(exe_name: &str) {
         .spawn();
 }
 
+fn send_win_key_chord(vk: u16) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_LWIN,
+    };
+    let mk = |k: u16, up: bool| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(k),
+                dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                ..Default::default()
+            },
+        },
+    };
+    let seq = [mk(VK_LWIN.0, false), mk(vk, false), mk(vk, true), mk(VK_LWIN.0, true)];
+    unsafe {
+        let _ = SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+fn shell_open_exe(exe: &str) -> bool {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let wide = crate::wide::to_wide_z(exe);
+    // SAFETY: `ShellExecuteW` handles `uiAccess="true"` inbox accessibility binaries (Magnify.exe, Narrator.exe)
+    // without failing with `ERROR_ELEVATION_REQUIRED (740)` as `CreateProcess` / `Command::new` does.
+    let h = unsafe { ShellExecuteW(None, w!("open"), crate::wide::pcw(&wide), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    (h.0 as isize) > 32
+}
+
 pub fn acc_magnifier_on() -> bool {
-    is_process_running("magnify.exe")
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+    if is_process_running("magnify.exe") {
+        return true;
+    }
+    unsafe { FindWindowW(w!("MagUIClass"), PCWSTR::null()).is_ok_and(|h| !h.0.is_null()) }
+}
+
+/// Start or stop Windows Magnifier and verify actual system state before reporting success.
+pub fn acc_set_magnifier(on: bool) -> Result<(), &'static str> {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
+    if acc_magnifier_on() == on {
+        return Ok(());
+    }
+    if on {
+        let launched = shell_open_exe("magnify.exe");
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            if acc_magnifier_on() {
+                return Ok(());
+            }
+        }
+        // Fallback: official Windows shortcut Win + Plus (`VK_OEM_PLUS = 0xBB`).
+        send_win_key_chord(0xBB);
+        for _ in 0..10 {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            if acc_magnifier_on() {
+                return Ok(());
+            }
+        }
+        return Err(if launched {
+            "Magnifier did not start. Try again or open Windows Accessibility settings."
+        } else {
+            "Could not launch Windows Magnifier. Open Windows Accessibility settings to enable it."
+        });
+    } else {
+        // Prefer graceful close on MagUIClass, then official Win + Esc shortcut, then taskkill fallback.
+        if let Ok(hwnd) = unsafe { FindWindowW(w!("MagUIClass"), PCWSTR::null()) } {
+            if !hwnd.0.is_null() {
+                let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            }
+        }
+        for _ in 0..8 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if !acc_magnifier_on() {
+                return Ok(());
+            }
+        }
+        send_win_key_chord(0x1B); // Win + Esc closes Windows Magnifier cleanly without UAC
+        for _ in 0..8 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if !acc_magnifier_on() {
+                return Ok(());
+            }
+        }
+        kill_process_by_name("Magnify.exe");
+        for _ in 0..8 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if !acc_magnifier_on() {
+                return Ok(());
+            }
+        }
+        Err("Could not close Windows Magnifier. Press Win+Esc or close it from its window.")
+    }
 }
 
 pub fn acc_toggle_magnifier() {
-    if acc_magnifier_on() {
-        kill_process_by_name("Magnify.exe");
-    } else {
-        let _ = Command::new("Magnify.exe").spawn();
-    }
+    let _ = acc_set_magnifier(!acc_magnifier_on());
 }
 
 pub fn acc_narrator_on() -> bool {
     is_process_running("narrator.exe")
 }
 
-pub fn acc_toggle_narrator() {
-    if acc_narrator_on() {
-        kill_process_by_name("Narrator.exe");
-    } else {
-        let _ = Command::new("Narrator.exe").spawn();
+pub fn acc_set_narrator(on: bool) -> Result<(), &'static str> {
+    if acc_narrator_on() == on {
+        return Ok(());
     }
+    if on {
+        let _ = shell_open_exe("narrator.exe");
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            if acc_narrator_on() {
+                return Ok(());
+            }
+        }
+        Err("Could not start Windows Narrator. Try again or open Windows Accessibility settings.")
+    } else {
+        kill_process_by_name("Narrator.exe");
+        for _ in 0..10 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if !acc_narrator_on() {
+                return Ok(());
+            }
+        }
+        Err("Could not stop Windows Narrator. Press Win+Ctrl+Enter to close it.")
+    }
+}
+
+pub fn acc_toggle_narrator() {
+    let _ = acc_set_narrator(!acc_narrator_on());
 }
 
 pub fn acc_color_filter_on() -> bool {

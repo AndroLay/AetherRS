@@ -57,6 +57,8 @@ const ALL: &[(&str, Place, i32)] = &[
     ("caretblink", Place::Own, 530),
     ("clipboard", Place::Reg(r"Software\Microsoft\Clipboard", &["EnableClipboardHistory"], false), 0),
     // Seeing, hearing, and typing
+    ("textscale", Place::Reg(r"Software\Microsoft\Accessibility", &["TextScaleFactor"], false), 100),
+    ("cursorsize", Place::Reg(r"Control Panel\Cursors", &["CursorBaseSize"], false), 32),
     ("animations", Place::Spi(0x1042, 0x1043, false), 1),
     ("notetime", Place::Spi(0x2016, 0x2017, false), 5),
     ("scrollbars", Place::Reg(r"Control Panel\Accessibility", &["DynamicScrollbars"], true), 0),

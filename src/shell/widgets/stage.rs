@@ -103,9 +103,9 @@ pub fn edit_capture(h: HWND) {
     unsafe { SetCapture(if st.0.is_null() { h } else { st }) };
 }
 
-/// The live desktop stage centered-lower between the Left Widgets Panel and Right Properties Panel.
+/// The live desktop stage using Studio v2's dynamic collapsible layout.
 fn stage_pose(mon: &RECT, _shelf: i32) -> Pose {
-    studio_stage_pose(mon, sf(1.0))
+    studio_stage_pose_live(mon, sf(1.0))
 }
 
 /// The shelf has another height, or has just opened.

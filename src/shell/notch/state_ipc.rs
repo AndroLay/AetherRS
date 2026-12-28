@@ -1246,16 +1246,14 @@ pub fn notch_missing_app(app: &str) {
     });
 }
 
-/// Calendar tab in the open notch: synced Google / Outlook / iCloud / local .ics schedule.
+/// Calendar tab in the open notch: clean native monthly calendar + local agenda (no Google/Outlook/iCloud clutter).
 const NTT_CAL: i32 = 4;
 const NI_CAL_SYNC: i32 = 120;
 const NI_CAL_FEEDS: i32 = 121;
 const NI_CAL_EV: i32 = 122; // 122..125 (up to 4 upcoming rows)
-const NI_CAL_GOOGLE: i32 = 126;
-const NI_CAL_MS: i32 = 127;
-const NI_CAL_SIGNOUT: i32 = 128;
-const NI_CAL_ICLOUD: i32 = 129;
-const NI_CAL_OTHER: i32 = 135;
+const NI_CAL_PREV: i32 = 126;
+const NI_CAL_NEXT: i32 = 127;
+const NI_CAL_TODAY: i32 = 128;
 
 static NT_CAL_URLS: SyncCell<RefCell<[String; 4]>> = SyncCell::new(RefCell::new([
     String::new(),
@@ -1263,68 +1261,117 @@ static NT_CAL_URLS: SyncCell<RefCell<[String; 4]>> = SyncCell::new(RefCell::new(
     String::new(),
     String::new(),
 ]));
+/// Month offset from current month (`0` = current month).
+static NT_CAL_OFFSET: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 
 fn nt_cal_tab(l: f32, t: f32, r: f32, b: f32) {
+    use crate::cal_logic::{w12_month_grid, W12Day};
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
     let pad = sf(12.0);
-    let feeds = super::cal_sync::feed_count();
-    let accts = super::cal_sync::account_labels();
-    let prov = super::cal_sync::connected_providers();
-    let auth_st = super::cal_sync::auth_status();
-    let has_oauth = !accts.is_empty();
+    let st = unsafe { GetLocalTime() };
+    let today_y = st.wYear as i32;
+    let today_m = st.wMonth as i32;
+    let today_d = st.wDay as i32;
 
-    // Google & Microsoft OAuth sign-in hidden for now (deferred until OAuth app verification).
-    let providers_row = [
-        // (super::cal_sync::CalProvider::Google, prov.google, NI_CAL_GOOGLE),
-        // (super::cal_sync::CalProvider::Microsoft, prov.outlook, NI_CAL_MS),
-        (super::cal_sync::CalProvider::ICloud, prov.icloud, NI_CAL_ICLOUD),
-        (super::cal_sync::CalProvider::Other, prov.other, NI_CAL_OTHER),
+    let off = NT_CAL_OFFSET.get();
+    let total_m = today_y * 12 + (today_m - 1) + off;
+    let view_y = total_m.div_euclid(12);
+    let view_m = total_m.rem_euclid(12) + 1;
+
+    const MONTHS: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
     ];
+    const WDAYS_FULL: [&str; 7] = [
+        "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
+    ];
+    const WDAYS_SH: [&str; 7] = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
-    // Right-aligned compact icon-only controls: [G] [O] [iCloud] [+] | Sync | (Sign out)
-    let ico_s = sf(28.0);
-    let ico_gap = sf(6.0);
-    let hcy = t + sf(22.0);
-    let mut rx_cur = r - pad;
-    if has_oauth {
-        let sx0 = rx_cur - ico_s;
-        bt_card(sx0, hcy - ico_s * 0.5, rx_cur, hcy + ico_s * 0.5, sf(9.0), &p.panel, &p.line, 0.9);
-        nt_hover(sx0, hcy - ico_s * 0.5, rx_cur, hcy + ico_s * 0.5, sf(9.0), NI_CAL_SIGNOUT);
-        glyph(0xF3B1, TF_GLYPH_SM.borrow().as_ref(), sx0 + ico_s * 0.5, hcy, sf(7.5), p.sub, 1.0);
-        rx_cur = sx0 - ico_gap;
+    let split_x = l + (r - l) * 0.52;
+    fill_rr(split_x, t + pad, split_x + sf(1.0), b - pad, 0.0, p.line, 0.85);
+
+    // ---- LEFT COLUMN: Native Monthly Calendar Grid ----
+    let cl0 = l + pad;
+    let cl1 = split_x - pad;
+    let hdr_b = t + sf(32.0);
+    let mon_lbl = format!("{} {}", MONTHS[(view_m - 1).clamp(0, 11) as usize], view_y);
+    text(&mon_lbl, TF_BS.borrow().as_ref(), cl0, t + sf(9.0), cl1 - sf(92.0), hdr_b, p.text, 1.0);
+
+    // Compact month controls: < | Today | >
+    let nav_h = sf(22.0);
+    let nav_t = t + sf(10.0);
+    let nav_b = nav_t + nav_h;
+    let nx_r = cl1;
+    let nx_l = nx_r - sf(22.0);
+    let td_r = nx_l - sf(4.0);
+    let td_l = td_r - sf(42.0);
+    let pv_r = td_l - sf(4.0);
+    let pv_l = pv_r - sf(22.0);
+    for (x0, x1, lbl, id) in [
+        (pv_l, pv_r, "\u{2039}", NI_CAL_PREV),
+        (td_l, td_r, "Today", NI_CAL_TODAY),
+        (nx_l, nx_r, "\u{203A}", NI_CAL_NEXT),
+    ] {
+        bt_card(x0, nav_t, x1, nav_b, sf(7.0), &p.chip, &p.line, 0.9);
+        nt_hover(x0, nav_t, x1, nav_b, sf(7.0), id);
+        wf_text_c(lbl, TF_XS.borrow().as_ref(), (x0 + x1) * 0.5, nav_t, nav_b, &p.text);
     }
-    // Sync icon button
-    let sy0 = rx_cur - ico_s;
-    bt_card(sy0, hcy - ico_s * 0.5, rx_cur, hcy + ico_s * 0.5, sf(9.0), &p.panel, &p.line, 0.9);
-    nt_hover(sy0, hcy - ico_s * 0.5, rx_cur, hcy + ico_s * 0.5, sf(9.0), NI_CAL_SYNC);
-    glyph(0xE895, TF_GLYPH_SM.borrow().as_ref(), sy0 + ico_s * 0.5, hcy, sf(7.5), p.glyph, 1.0);
-    rx_cur = sy0 - sf(10.0);
 
-    // Provider icon badges (in reverse right-to-left order so visual order is Google, Outlook, iCloud, Other)
-    for &(pr, conn, bid) in providers_row.iter().rev() {
-        let px0 = rx_cur - ico_s;
-        let py0 = hcy - ico_s * 0.5;
-        super::calendar::draw_cal_provider_badge(pr, px0 + ico_s * 0.5, hcy, ico_s, conn);
-        nt_hover(px0, py0, rx_cur, py0 + ico_s, sf(8.0), bid);
-        rx_cur = px0 - ico_gap;
+    // Weekday header row
+    let gw = cl1 - cl0;
+    let col_w = gw / 7.0;
+    let wd_t = hdr_b + sf(4.0);
+    let wd_b = wd_t + sf(16.0);
+    for (ci, wd) in WDAYS_SH.iter().enumerate() {
+        let cx = cl0 + (ci as f32 + 0.5) * col_w;
+        wf_text_c(wd, TF_XS.borrow().as_ref(), cx, wd_t, wd_b, &p.sub);
     }
 
-    let header = if let Some(ref msg) = auth_st {
-        msg.clone()
-    } else if !accts.is_empty() {
-        format!("Calendar \u{00B7} {}", accts.join(", "))
-    } else if feeds == 0 {
-        "Calendar".to_string()
-    } else if feeds == 1 {
-        "Calendar \u{00B7} 1 connected".to_string()
-    } else {
-        format!("Calendar \u{00B7} {feeds} connected")
-    };
-    let hdr_r = (rx_cur - sf(6.0)).max(l + pad + sf(60.0));
-    let hdr_fit = nt_fit(&header, TF_SS.borrow().as_ref(), hdr_r - (l + pad));
-    let hdr_c = if auth_st.is_some() { p.accent_ink } else { p.sub };
-    text(&hdr_fit, TF_SS.borrow().as_ref(), l + pad, t + sf(12.0), hdr_r, t + sf(32.0), hdr_c, 1.0);
+    // 6-row Gregorian month grid (`first_dow = 6` -> Sunday first)
+    let mut cells = [W12Day::default(); 42];
+    w12_month_grid(view_y, view_m, 6, &mut cells);
+    let grid_t = wd_b + sf(2.0);
+    let grid_b = b - sf(8.0);
+    let rows_needed = if cells[35].in_month { 6 } else { 5 };
+    let row_h = ((grid_b - grid_t) / rows_needed as f32).max(sf(16.0));
+    let white = rgba(255, 255, 255, 1.0);
+    for row in 0..rows_needed {
+        for col in 0..7 {
+            let cell = cells[row * 7 + col];
+            let cx = cl0 + (col as f32 + 0.5) * col_w;
+            let ry0 = grid_t + row as f32 * row_h;
+            let ry1 = ry0 + row_h;
+            let cy = (ry0 + ry1) * 0.5;
+            let is_today = cell.in_month && cell.y == today_y && cell.m == today_m && cell.d == today_d;
+            if is_today {
+                let rad = (row_h * 0.44).min(col_w * 0.42).max(sf(8.0));
+                fill_rr(cx - rad, cy - rad, cx + rad, cy + rad, rad, p.accent, 1.0);
+            }
+            let d_txt = format!("{}", cell.d);
+            let fg = if is_today {
+                white
+            } else if cell.in_month {
+                p.text
+            } else {
+                p.sub
+            };
+            let op = if is_today || cell.in_month { 1.0 } else { 0.42 };
+            let c_fg = D2D1_COLOR_F { a: fg.a * op, ..fg };
+            wf_text_c(&d_txt, TF_XS.borrow().as_ref(), cx, ry0, ry1, &c_fg);
+        }
+    }
+
+    // ---- RIGHT COLUMN: Today summary + Upcoming local / .ics agenda ----
+    let rl0 = split_x + pad;
+    let rl1 = r - pad;
+    let today_str = format!(
+        "{}, {} {}",
+        WDAYS_FULL[(st.wDayOfWeek as usize).min(6)],
+        MONTHS[(today_m - 1).clamp(0, 11) as usize],
+        today_d
+    );
+    text(&today_str, TF_BS.borrow().as_ref(), rl0, t + sf(9.0), rl1, hdr_b, p.text, 1.0);
 
     {
         let mut urls = NT_CAL_URLS.borrow_mut();
@@ -1333,65 +1380,34 @@ fn nt_cal_tab(l: f32, t: f32, r: f32, b: f32) {
         }
     }
 
-    let top = t + sf(44.0);
-    if feeds == 0 {
-        let cy = (top + b) * 0.5;
-        let cx = (l + r) * 0.5;
-        let sub_line = auth_st.unwrap_or_else(|| "Connect an iCloud or .ics calendar feed".to_string());
-        let sub_fit = nt_fit(&sub_line, TF_S.borrow().as_ref(), (r - l - sf(32.0)).max(sf(120.0)));
-        wf_text_c(&sub_fit, TF_S.borrow().as_ref(), cx, cy - sf(52.0), cy - sf(30.0), &p.sub);
-
-        let tile = sf(52.0);
-        let tgap = sf(18.0);
-        let tcnt = providers_row.len() as f32;
-        let total_w = tile * tcnt + tgap * (tcnt - 1.0).max(0.0);
-        let tx0 = cx - total_w * 0.5;
-        let tcy = cy + sf(4.0);
-        for (idx, &(pr, conn, bid)) in providers_row.iter().enumerate() {
-            let x0 = tx0 + idx as f32 * (tile + tgap);
-            let tcx = x0 + tile * 0.5;
-            super::calendar::draw_cal_provider_badge(pr, tcx, tcy, tile, conn);
-            nt_hover(x0, tcy - tile * 0.5, x0 + tile, tcy + tile * 0.5, sf(15.0), bid);
-            let lbl = match pr {
-                super::cal_sync::CalProvider::Other => "More",
-                _ => pr.label(),
-            };
-            wf_text_c(lbl, TF_XS.borrow().as_ref(), tcx, tcy + tile * 0.5 + sf(6.0), tcy + tile * 0.5 + sf(24.0), &p.sub);
-        }
-        return;
-    }
-
     let list = super::cal_sync::upcoming_list(4);
+    let ag_top = hdr_b + sf(8.0);
     if list.is_empty() {
-        let cy = (top + b) * 0.5;
-        let cx = (l + r) * 0.5;
-        glyph(0xE787, TF_GLYPH_LG.borrow().as_ref(), cx, cy - sf(14.0), sf(14.0), p.sub, 1.0);
-        wf_text_c("No upcoming events today or tomorrow", TF_S.borrow().as_ref(), cx, cy + sf(6.0), cy + sf(24.0), &p.sub);
+        let cy = (ag_top + b - pad) * 0.5;
+        let cx = (rl0 + rl1) * 0.5;
+        glyph(0xE787, TF_GLYPH_LG.borrow().as_ref(), cx, cy - sf(12.0), sf(13.0), p.sub, 0.8);
+        wf_text_c("No upcoming events", TF_S.borrow().as_ref(), cx, cy + sf(6.0), cy + sf(24.0), &p.sub);
         return;
     }
 
-    let row_h = ((b - pad - top) / 4.0).clamp(sf(26.0), sf(34.0));
+    let ev_h = ((b - pad - ag_top) / 4.0).clamp(sf(24.0), sf(34.0));
     let mut urls = NT_CAL_URLS.borrow_mut();
     for (i, (ev, is_today)) in list.iter().enumerate() {
-        let ry = top + i as f32 * row_h;
+        let ry = ag_top + i as f32 * ev_h;
         let has_join = ev.meeting_url.is_some();
         if let Some(u) = &ev.meeting_url {
             urls[i] = u.clone();
-            nt_hover(l + pad - sf(4.0), ry, r - pad + sf(4.0), ry + row_h - sf(2.0), sf(8.0), NI_CAL_EV + i as i32);
+            nt_hover(rl0 - sf(4.0), ry, rl1 + sf(4.0), ry + ev_h - sf(2.0), sf(8.0), NI_CAL_EV + i as i32);
         }
-        let bar_c = if *is_today { p.accent } else { p.sub };
-        fill_rr(l + pad, ry + sf(5.0), l + pad + sf(3.0), ry + row_h - sf(7.0), sf(1.5), bar_c, 1.0);
+        fill_rr(rl0, ry + sf(4.0), rl0 + sf(3.0), ry + ev_h - sf(6.0), sf(1.5), if *is_today { p.accent } else { p.sub }, 1.0);
         let when = format!("{} \u{00B7} {}", if *is_today { "Today" } else { "Tomorrow" }, ev.time_label());
-        let when_w = sf(122.0);
-        text(&when, TF_XS.borrow().as_ref(), l + pad + sf(10.0), ry, l + pad + sf(10.0) + when_w, ry + row_h - sf(2.0), p.sub, 1.0);
-        let title_r = if has_join { r - pad - sf(64.0) } else { r - pad };
-        let title_l = l + pad + sf(14.0) + when_w;
-        let fitted = nt_fit(&ev.title, TF_S.borrow().as_ref(), (title_r - title_l).max(sf(40.0)));
-        text(&fitted, TF_S.borrow().as_ref(), title_l, ry, title_r, ry + row_h - sf(2.0), p.text, 1.0);
+        let title_r = if has_join { rl1 - sf(48.0) } else { rl1 };
+        let fitted = nt_fit(&ev.title, TF_XS.borrow().as_ref(), (title_r - rl0 - sf(10.0)).max(sf(40.0)));
+        text(&fitted, TF_XS.borrow().as_ref(), rl0 + sf(9.0), ry, title_r, ry + ev_h * 0.55, p.text, 1.0);
+        text(&when, TF_XS.borrow().as_ref(), rl0 + sf(9.0), ry + ev_h * 0.45, title_r, ry + ev_h - sf(2.0), p.sub, 0.85);
         if has_join {
-            let white = rgba(255, 255, 255, 1.0);
-            fill_rr(r - pad - sf(56.0), ry + sf(4.0), r - pad, ry + row_h - sf(6.0), sf(8.0), p.accent, 1.0);
-            wf_text_c("Join", TF_XS.borrow().as_ref(), r - pad - sf(28.0), ry + sf(4.0), ry + row_h - sf(6.0), &white);
+            fill_rr(rl1 - sf(44.0), ry + sf(4.0), rl1, ry + ev_h - sf(6.0), sf(7.0), p.accent, 1.0);
+            wf_text_c("Join", TF_XS.borrow().as_ref(), rl1 - sf(22.0), ry + sf(4.0), ry + ev_h - sf(6.0), &white);
         }
     }
 }

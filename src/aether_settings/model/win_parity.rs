@@ -95,11 +95,61 @@ pub fn query_account() -> AccountSummary {
     AccountSummary { username, computer, is_admin, profile_dir, dynamic_lock }
 }
 
+pub fn dynamic_lock_on() -> bool {
+    crate::reg::get_dword(r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", "EnableGoodbye").unwrap_or(0) != 0
+}
+
+/// Checks if Windows has at least one paired Bluetooth device registered under BTHPORT.
+pub fn has_paired_bluetooth_device() -> bool {
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryInfoKeyW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+    };
+    let sub = crate::wide::to_wide_z(r"SYSTEM\CurrentControlSet\Services\BTHPORT\Parameters\Devices");
+    let mut hk = HKEY::default();
+    let ok = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, crate::wide::pcw(&sub), Some(0), KEY_READ, &mut hk) }.is_ok();
+    if !ok {
+        return false;
+    }
+    let mut subkeys = 0u32;
+    let _ = unsafe {
+        RegQueryInfoKeyW(
+            hk,
+            None,
+            None,
+            None,
+            Some(&mut subkeys),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+    };
+    let _ = unsafe { RegCloseKey(hk) };
+    subkeys > 0
+}
+
+pub fn set_dynamic_lock(on: bool) -> Result<(), &'static str> {
+    if on && !has_paired_bluetooth_device() {
+        return Err("Dynamic lock requires a paired Bluetooth device. Pair a phone or device in Bluetooth & devices first.");
+    }
+    crate::reg::set_dword(r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", "EnableGoodbye", u32::from(on));
+    broadcast_setting("Winlogon");
+    if dynamic_lock_on() == on {
+        Ok(())
+    } else {
+        Err("Could not update Dynamic lock in Windows settings.")
+    }
+}
+
 pub fn toggle_dynamic_lock() -> String {
-    let cur = crate::reg::get_dword(r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", "EnableGoodbye").unwrap_or(0) != 0;
-    let next = !cur;
-    crate::reg::set_dword(r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon", "EnableGoodbye", u32::from(next));
-    format!("Dynamic lock: {}", if next { "on" } else { "off" })
+    let next = !dynamic_lock_on();
+    match set_dynamic_lock(next) {
+        Ok(()) => format!("Dynamic lock: {}", if next { "on" } else { "off" }),
+        Err(e) => e.into(),
+    }
 }
 
 // ---- Gaming (Batch 4) ----
@@ -108,21 +158,35 @@ pub fn game_mode_on() -> bool {
     crate::reg::get_dword(GAMEBAR_KEY, "AutoGameModeEnabled").unwrap_or(1) != 0
 }
 
+pub fn set_game_mode(on: bool) -> Result<(), &'static str> {
+    crate::reg::set_dword(GAMEBAR_KEY, "AutoGameModeEnabled", u32::from(on));
+    if game_mode_on() == on { Ok(()) } else { Err("Could not update Game Mode.") }
+}
+
 pub fn toggle_game_mode() -> String {
     let next = !game_mode_on();
-    crate::reg::set_dword(GAMEBAR_KEY, "AutoGameModeEnabled", u32::from(next));
-    format!("Game Mode: {}", if next { "on" } else { "off" })
+    match set_game_mode(next) {
+        Ok(()) => format!("Game Mode: {}", if next { "on" } else { "off" }),
+        Err(e) => e.into(),
+    }
 }
 
 pub fn game_bar_on() -> bool {
     crate::reg::get_dword(GAMEDVR_KEY, "AppCaptureEnabled").unwrap_or(1) != 0
 }
 
+pub fn set_game_bar(on: bool) -> Result<(), &'static str> {
+    crate::reg::set_dword(GAMEDVR_KEY, "AppCaptureEnabled", u32::from(on));
+    crate::reg::set_dword(GAMEBAR_KEY, "UseNexusForGameBarEnabled", u32::from(on));
+    if game_bar_on() == on { Ok(()) } else { Err("Could not update Xbox Game Bar.") }
+}
+
 pub fn toggle_game_bar() -> String {
     let next = !game_bar_on();
-    crate::reg::set_dword(GAMEDVR_KEY, "AppCaptureEnabled", u32::from(next));
-    crate::reg::set_dword(GAMEBAR_KEY, "UseNexusForGameBarEnabled", u32::from(next));
-    format!("Xbox Game Bar: {}", if next { "on" } else { "off" })
+    match set_game_bar(next) {
+        Ok(()) => format!("Xbox Game Bar: {}", if next { "on" } else { "off" }),
+        Err(e) => e.into(),
+    }
 }
 
 pub fn hags_status() -> &'static str {
@@ -146,20 +210,34 @@ pub fn autoplay_on() -> bool {
     crate::reg::get_dword(AUTOPLAY_KEY, "DisableAutoplay").unwrap_or(0) == 0
 }
 
+pub fn set_autoplay(on: bool) -> Result<(), &'static str> {
+    crate::reg::set_dword(AUTOPLAY_KEY, "DisableAutoplay", u32::from(!on));
+    if autoplay_on() == on { Ok(()) } else { Err("Could not update AutoPlay setting.") }
+}
+
 pub fn toggle_autoplay() -> String {
     let next = !autoplay_on();
-    crate::reg::set_dword(AUTOPLAY_KEY, "DisableAutoplay", u32::from(!next));
-    format!("AutoPlay for removable media & devices: {}", if next { "on" } else { "off" })
+    match set_autoplay(next) {
+        Ok(()) => format!("AutoPlay for removable media & devices: {}", if next { "on" } else { "off" }),
+        Err(e) => e.into(),
+    }
 }
 
 pub fn usb_notify_on() -> bool {
     crate::reg::get_dword(USB_KEY, "NotifyOnUsbErrors").unwrap_or(1) != 0
 }
 
+pub fn set_usb_notify(on: bool) -> Result<(), &'static str> {
+    crate::reg::set_dword(USB_KEY, "NotifyOnUsbErrors", u32::from(on));
+    if usb_notify_on() == on { Ok(()) } else { Err("Could not update USB notification setting.") }
+}
+
 pub fn toggle_usb_notify() -> String {
     let next = !usb_notify_on();
-    crate::reg::set_dword(USB_KEY, "NotifyOnUsbErrors", u32::from(next));
-    format!("USB connection notifications: {}", if next { "on" } else { "off" })
+    match set_usb_notify(next) {
+        Ok(()) => format!("USB connection notifications: {}", if next { "on" } else { "off" }),
+        Err(e) => e.into(),
+    }
 }
 
 // ---- Privacy & Security: Universal ConsentStore & Defender (Batch 6) ----
@@ -183,22 +261,36 @@ pub fn consent_allowed(cap: &str) -> bool {
     !crate::reg::get_string(&key, "Value").is_some_and(|v| v.eq_ignore_ascii_case("Deny"))
 }
 
-pub fn toggle_consent(cap: &str) -> String {
+pub fn set_consent(cap: &str, allow: bool) -> Result<(), &'static str> {
     let key = format!("{CONSENT_ROOT}\\{cap}");
+    crate::reg::set_string(&key, "Value", if allow { "Allow" } else { "Deny" });
+    if consent_allowed(cap) == allow { Ok(()) } else { Err("Could not update Windows app permission.") }
+}
+
+pub fn toggle_consent(cap: &str) -> String {
     let next = !consent_allowed(cap);
-    crate::reg::set_string(&key, "Value", if next { "Allow" } else { "Deny" });
     let label = CONSENT_CAPS.iter().find(|c| c.0 == cap).map_or(cap, |c| c.1);
-    format!("{label}: {}", if next { "Allowed" } else { "Denied" })
+    match set_consent(cap, next) {
+        Ok(()) => format!("{label}: {}", if next { "Allowed" } else { "Denied" }),
+        Err(e) => e.into(),
+    }
 }
 
 pub fn advertising_id_on() -> bool {
     crate::reg::get_dword(AD_ID_KEY, "Enabled").unwrap_or(0) != 0
 }
 
+pub fn set_advertising_id(on: bool) -> Result<(), &'static str> {
+    crate::reg::set_dword(AD_ID_KEY, "Enabled", u32::from(on));
+    if advertising_id_on() == on { Ok(()) } else { Err("Could not update Advertising ID setting.") }
+}
+
 pub fn toggle_advertising_id() -> String {
     let next = !advertising_id_on();
-    crate::reg::set_dword(AD_ID_KEY, "Enabled", u32::from(next));
-    format!("Advertising ID: {}", if next { "on" } else { "off" })
+    match set_advertising_id(next) {
+        Ok(()) => format!("Advertising ID: {}", if next { "on" } else { "off" }),
+        Err(e) => e.into(),
+    }
 }
 
 pub fn track_app_launches_on() -> bool {
@@ -301,19 +393,25 @@ pub fn wu_delivery_opt_summary() -> String {
     }
 }
 
-/// Request UAC elevation for a System32 command (e.g. `netsh` interface IP/DNS updates).
+/// Request UAC elevation for a System32 command (e.g. `netsh` interface IP/DNS updates),
+/// waiting for real completion and checking the actual exit code.
 pub fn run_elevated_sys32(exe: &str, args: &str) -> Result<(), String> {
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-    let f = crate::wide::to_wide_z(exe);
-    let a = crate::wide::to_wide_z(args);
-    let r = unsafe { ShellExecuteW(None, w!("runas"), crate::wide::pcw(&f), crate::wide::pcw(&a), windows::core::PCWSTR::null(), SW_HIDE) };
-    if r.0 as isize > 32 {
-        Ok(())
-    } else if r.0 as isize == 5 {
-        Err("Administrator permission was cancelled".into())
-    } else {
-        Err(format!("Failed to run {exe} with administrator privileges"))
+    use windows::Win32::Foundation::HWND;
+    let sys32 = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let path = std::path::PathBuf::from(sys32).join("System32").join(exe);
+    let target = if path.is_file() { path } else { std::path::PathBuf::from(exe) };
+    let dir = target.parent().unwrap_or_else(|| std::path::Path::new(""));
+    match crate::updates::run_elevated(HWND::default(), &target, args, dir, 0) {
+        crate::updates::ElevatedResult::Exited(0) => Ok(()),
+        crate::updates::ElevatedResult::Cancelled => {
+            Err("Administrator permission was cancelled (UAC prompt declined).".into())
+        }
+        crate::updates::ElevatedResult::Exited(code) => {
+            Err(format!("{exe} failed with exit code {code} (changes were not applied)."))
+        }
+        crate::updates::ElevatedResult::LaunchFailed(code) => {
+            Err(format!("Could not obtain administrator privileges for {exe} (error {code})."))
+        }
     }
 }
 

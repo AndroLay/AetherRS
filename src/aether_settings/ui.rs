@@ -98,6 +98,20 @@ enum Hit {
     Row(usize),
     Opt(usize, usize),
     Slider(usize, f32, f32),
+    /// Numeric stepper decrement/increment/manual-edit/reset on a `Kind::Slider` row.
+    NumStep(usize, i32),
+    NumEdit(usize),
+    NumReset(usize),
+    /// Inline Mobile Hotspot card interactive controls (never opens Photos or popup dialogs).
+    HotspotField(u8),
+    HotspotEye,
+    HotspotBand(u8),
+    HotspotSave,
+    HotspotRefresh,
+    /// Docked bottom Guide controls.
+    GuidePrev,
+    GuideNext,
+    GuideClose,
     /// Dropdown button of an entry.
     Drop(usize),
     /// Option in the open dropdown.
@@ -236,6 +250,19 @@ struct App {
     kb_focus: bool,
     hot: Option<Hit>,
     drag_slider: Option<(usize, f32, f32)>,
+    /// Active inline numeric edit on a `Kind::Slider` row: `(entry_idx, buffer)`.
+    num_edit: Option<(usize, String)>,
+    /// Inline Mobile Hotspot editor state (synced with `qs_link::hotspot()`).
+    hs_ssid: String,
+    hs_pass: String,
+    hs_band: u8,
+    hs_show_pass: bool,
+    hs_field: u8, // 0=none, 1=ssid, 2=password
+    hs_dirty: bool,
+    hs_synced: (String, String, u8),
+    /// Docked bottom Guide panel state (replaces floating popup guide).
+    guide_open: bool,
+    guide_step: usize,
     status: String,
     status_ok: bool,
     /// The message is on screen, or coming; false = going.
@@ -576,6 +603,244 @@ impl App {
     }
 
     /// Back, how far it is, and the way on: always in sight.
+    fn draw_bottom_guide(&self, x0: f32, x1: f32, h: f32) {
+        let p = self.pal;
+        let gh = 128.0;
+        let top = h - gh;
+        let bg = if self.dark {
+            D2D1_COLOR_F { r: 0.105, g: 0.115, b: 0.142, a: 0.98 }
+        } else {
+            D2D1_COLOR_F { r: 0.965, g: 0.975, b: 0.992, a: 0.98 }
+        };
+        self.fill(rf(self.rail_w(), top, x1 + 32.0, h), 0.0, bg);
+        self.line(self.rail_w(), top, x1 + 32.0, top, p.line, 1.0);
+
+        let steps = self.guide_steps();
+        let total = steps.len().max(1);
+        let idx = self.guide_step.min(total - 1);
+        let (_, ref st_title, ref st_desc) = steps[idx];
+
+        let card_r = rf(x0, top + 10.0, x1, h - 10.0);
+        self.fill(card_r, 12.0, p.card);
+        self.stroke(card_r, 12.0, alpha(p.accent, 0.45), 1.2);
+
+        // Header row: Guide badge + step title + step counter + Prev / Next / Close
+        let hy0 = card_r.top + 8.0;
+        let hy1 = hy0 + 26.0;
+        let badge_r = rf(card_r.left + 12.0, hy0 + 2.0, card_r.left + 74.0, hy1 - 2.0);
+        self.fill(badge_r, 11.0, alpha(p.accent, if self.dark { 0.24 } else { 0.14 }));
+        self.text("GUIDE", &self.fonts.small, rf(badge_r.left + 14.0, badge_r.top + 2.0, badge_r.right, badge_r.bottom), p.accent);
+
+        // Right action buttons: Close | Next | Prev | counter
+        let close_r = rf(card_r.right - 74.0, hy0, card_r.right - 10.0, hy1);
+        self.fill(close_r, 7.0, mix(p.btn, p.btn_hot, self.heat(Hit::GuideClose)));
+        self.stroke(close_r, 7.0, p.line, 1.0);
+        self.text("Close", &self.fonts.center, close_r, p.text);
+        self.push_hit(Hit::GuideClose, close_r);
+
+        let next_r = rf(close_r.left - 68.0, hy0, close_r.left - 6.0, hy1);
+        self.fill(next_r, 7.0, mix(p.btn, p.btn_hot, self.heat(Hit::GuideNext)));
+        self.text("Next \u{203A}", &self.fonts.center, next_r, p.text);
+        self.push_hit(Hit::GuideNext, next_r);
+
+        let prev_r = rf(next_r.left - 68.0, hy0, next_r.left - 6.0, hy1);
+        self.fill(prev_r, 7.0, mix(p.btn, p.btn_hot, self.heat(Hit::GuidePrev)));
+        self.text("\u{2039} Prev", &self.fonts.center, prev_r, p.text);
+        self.push_hit(Hit::GuidePrev, prev_r);
+
+        let cnt = format!("{} / {}", idx + 1, total);
+        let cnt_r = rf(prev_r.left - 54.0, hy0, prev_r.left - 6.0, hy1);
+        self.text(&cnt, &self.fonts.center, cnt_r, p.sub);
+
+        let title_r = rf(badge_r.right + 10.0, hy0, cnt_r.left - 8.0, hy1);
+        self.text(st_title, &self.fonts.group, title_r, p.text);
+
+        // Body guidance text (2 wrapped lines)
+        let bw = (card_r.right - card_r.left - 24.0).max(120.0);
+        let (l1, l2) = self.wrap2(st_desc, &self.fonts.body, bw);
+        self.text(&l1, &self.fonts.body, rf(card_r.left + 12.0, hy1 + 8.0, card_r.right - 12.0, hy1 + 30.0), p.sub);
+        if let Some(l2) = l2 {
+            self.text(&l2, &self.fonts.body, rf(card_r.left + 12.0, hy1 + 30.0, card_r.right - 12.0, hy1 + 52.0), p.sub);
+        }
+    }
+
+    /// Inline Mobile Hotspot card: local Wi-Fi QR (~25% left) + inline editable SSID, Password, Band & Save (~75% right).
+    fn draw_hotspot_card(&self, e: usize, x0: f32, x1: f32, y: f32) {
+        let p = self.pal;
+        let rh = self.heights[e];
+        let card_r = rf(x0 + 4.0, y + 4.0, x1 - 4.0, y + rh - 4.0);
+        self.fill(card_r, 12.0, p.card);
+        if self.guide_target_entry() == Some(e) {
+            self.stroke(card_r, 12.0, p.accent, 2.0);
+        } else {
+            self.stroke(card_r, 12.0, p.line, 1.0);
+        }
+
+        let h = crate::shell::qs_link::hotspot();
+        let busy = crate::shell::qs_link::hotspot_busy();
+        let ssid_val = if self.hs_dirty { &self.hs_ssid } else if !h.name.is_empty() { &h.name } else { &self.hs_ssid };
+        let pass_val = if self.hs_dirty { &self.hs_pass } else if !h.password.is_empty() { &h.password } else { &self.hs_pass };
+        let band_val = if self.hs_dirty { self.hs_band } else { h.band };
+
+        let pad = 14.0f32;
+        let inner_w = (card_r.right - card_r.left - pad * 2.0).max(240.0);
+        // Left QR pane: ~25% of available content width, clamped to remain scannable without dominating.
+        let qr_pane_w = (inner_w * 0.25).clamp(150.0, 204.0);
+        let qr_l = card_r.left + pad;
+        let qr_t = card_r.top + pad;
+        let qr_box_s = (qr_pane_w - 8.0).min(rh - 58.0).max(120.0);
+        let qr_r = rf(qr_l, qr_t, qr_l + qr_box_s, qr_t + qr_box_s);
+
+        // Local QR generation directly onto the Direct2D canvas — never opens Photos, never writes password to disk/log.
+        let qr_ssid = h.name.trim();
+        let qr_pass = h.password.as_str();
+        let have_creds = !qr_ssid.is_empty() && !qr_pass.is_empty();
+        self.fill(qr_r, 10.0, if have_creds { rgb(255, 255, 255) } else { p.btn });
+        self.stroke(qr_r, 10.0, p.line, 1.0);
+        if have_creds {
+            let payload = crate::tools::qr::wifi_payload(qr_ssid, qr_pass, false);
+            if let Ok(mat) = crate::tools::qr::encode_qr(&payload) {
+                let quiet = 3.0f32;
+                let total_m = mat.size as f32 + quiet * 2.0;
+                let cell = (qr_box_s - 10.0) / total_m;
+                let ox = qr_r.left + 5.0 + quiet * cell;
+                let oy = qr_r.top + 5.0 + quiet * cell;
+                let dark_mod = rgb(14, 18, 26);
+                for row in 0..mat.size {
+                    for col in 0..mat.size {
+                        if mat.modules[row * mat.size + col] {
+                            let ml = ox + col as f32 * cell;
+                            let mt = oy + row as f32 * cell;
+                            self.fill(rf(ml, mt, ml + cell + 0.35, mt + cell + 0.35), 0.0, dark_mod);
+                        }
+                    }
+                }
+            }
+        } else {
+            self.text(
+                "Turn on or save hotspot credentials to show QR",
+                &self.fonts.center,
+                rf(qr_r.left + 10.0, qr_r.top + 10.0, qr_r.right - 10.0, qr_r.bottom - 10.0),
+                p.sub,
+            );
+        }
+        let qr_cap = if !have_creds {
+            "QR unavailable"
+        } else if self.hs_dirty {
+            "Shows active config (save to update)"
+        } else if h.on {
+            "Scan to join active hotspot"
+        } else {
+            "Scan once hotspot is turned on"
+        };
+        self.text(qr_cap, &self.fonts.small, rf(qr_l, qr_r.bottom + 5.0, qr_l + qr_box_s + 24.0, qr_r.bottom + 24.0), p.sub);
+
+        // Right pane (~75%): Status + Inline SSID + Password (Show/Hide) + Band + Save / Refresh
+        let rx0 = qr_l + qr_box_s + 18.0;
+        let rx1 = card_r.right - pad;
+        let mut ry = card_r.top + pad;
+
+        // Status line
+        let st_badge = if busy {
+            ("Updating\u{2026}", rgb(230, 165, 45))
+        } else if h.on {
+            ("Active", rgb(36, 184, 108))
+        } else if h.able {
+            ("Ready (Off)", p.sub)
+        } else {
+            ("Unavailable", rgb(224, 92, 92))
+        };
+        let b_r = rf(rx0, ry, rx0 + 82.0, ry + 22.0);
+        self.fill(b_r, 11.0, alpha(st_badge.1, 0.18));
+        self.text(st_badge.0, &self.fonts.center, b_r, st_badge.1);
+        let status_info = if !h.said.is_empty() {
+            format!("{} connected · {}", h.guests, h.said)
+        } else if h.on {
+            format!("{} device(s) connected", h.guests)
+        } else {
+            "Edit credentials below and click Save changes".into()
+        };
+        self.text(&status_info, &self.fonts.small, rf(b_r.right + 10.0, ry + 2.0, rx1, ry + 22.0), p.sub);
+        ry += 30.0;
+
+        // Network name (SSID)
+        self.text("Network name (SSID)", &self.fonts.small, rf(rx0, ry, rx0 + 180.0, ry + 16.0), p.sub);
+        ry += 17.0;
+        let ssid_r = rf(rx0, ry, rx1, ry + 30.0);
+        let ssid_hot = self.hs_field == 1;
+        self.fill(ssid_r, 7.0, p.btn);
+        self.stroke(ssid_r, 7.0, if ssid_hot { p.accent } else { p.line }, if ssid_hot { 1.5 } else { 1.0 });
+        let ssid_disp = if ssid_hot {
+            format!("{ssid_val}|")
+        } else if ssid_val.is_empty() {
+            "Enter hotspot network name (1–32 chars)".into()
+        } else {
+            ssid_val.to_string()
+        };
+        self.text(&ssid_disp, &self.fonts.body, rf(ssid_r.left + 10.0, ssid_r.top + 4.0, ssid_r.right - 10.0, ssid_r.bottom - 4.0), if ssid_val.is_empty() && !ssid_hot { p.sub } else { p.text });
+        self.push_hit(Hit::HotspotField(1), ssid_r);
+        ry += 36.0;
+
+        // Password + Show/Hide toggle
+        self.text("Network password (8–63 characters)", &self.fonts.small, rf(rx0, ry, rx0 + 240.0, ry + 16.0), p.sub);
+        ry += 17.0;
+        let eye_w = 72.0;
+        let pass_r = rf(rx0, ry, rx1 - eye_w - 6.0, ry + 30.0);
+        let eye_r = rf(pass_r.right + 6.0, ry, rx1, ry + 30.0);
+        let pass_hot = self.hs_field == 2;
+        self.fill(pass_r, 7.0, p.btn);
+        self.stroke(pass_r, 7.0, if pass_hot { p.accent } else { p.line }, if pass_hot { 1.5 } else { 1.0 });
+        let pass_disp = if self.hs_show_pass {
+            if pass_hot { format!("{pass_val}|") } else if pass_val.is_empty() { "Enter password".into() } else { pass_val.to_string() }
+        } else if pass_val.is_empty() {
+            if pass_hot { "|".into() } else { "Enter password".into() }
+        } else {
+            let dots = "\u{2022}".repeat(pass_val.chars().count().min(32));
+            if pass_hot { format!("{dots}|") } else { dots }
+        };
+        self.text(&pass_disp, &self.fonts.body, rf(pass_r.left + 10.0, pass_r.top + 4.0, pass_r.right - 10.0, pass_r.bottom - 4.0), if pass_val.is_empty() && !pass_hot { p.sub } else { p.text });
+        self.push_hit(Hit::HotspotField(2), pass_r);
+
+        self.fill(eye_r, 7.0, mix(p.btn, p.btn_hot, self.heat(Hit::HotspotEye)));
+        self.stroke(eye_r, 7.0, p.line, 1.0);
+        self.text(if self.hs_show_pass { "Hide" } else { "Show" }, &self.fonts.center, eye_r, p.text);
+        self.push_hit(Hit::HotspotEye, eye_r);
+        ry += 38.0;
+
+        // Network band (only show supported bands!) + Save / Refresh actions on the bottom row
+        let mut bx = rx0;
+        let mut bands: Vec<(u8, &str)> = vec![(0, "Auto")];
+        if h.band_24_ok {
+            bands.push((1, "2.4 GHz"));
+        }
+        if h.band_5_ok {
+            bands.push((2, "5 GHz"));
+        }
+        for (bid, blbl) in bands {
+            let bw = (self.text_w(blbl, &self.fonts.small) + 20.0).max(52.0);
+            let br = rf(bx, ry + 2.0, bx + bw, ry + 30.0);
+            let sel = band_val == bid;
+            self.fill(br, 7.0, if sel { alpha(p.accent, 0.22) } else { mix(p.btn, p.btn_hot, self.heat(Hit::HotspotBand(bid))) });
+            self.stroke(br, 7.0, if sel { p.accent } else { p.line }, if sel { 1.3 } else { 1.0 });
+            self.text(blbl, &self.fonts.center, br, if sel { p.accent } else { p.text });
+            self.push_hit(Hit::HotspotBand(bid), br);
+            bx += bw + 6.0;
+        }
+
+        let save_w = 112.0;
+        let ref_w = 78.0;
+        let save_r = rf(rx1 - save_w, ry + 2.0, rx1, ry + 30.0);
+        let ref_r = rf(save_r.left - ref_w - 6.0, ry + 2.0, save_r.left - 6.0, ry + 30.0);
+        self.fill(ref_r, 7.0, mix(p.btn, p.btn_hot, self.heat(Hit::HotspotRefresh)));
+        self.stroke(ref_r, 7.0, p.line, 1.0);
+        self.text("Refresh", &self.fonts.center, ref_r, p.text);
+        self.push_hit(Hit::HotspotRefresh, ref_r);
+
+        self.fill(save_r, 7.0, p.accent);
+        self.text("Save changes", &self.fonts.center, save_r, p.on_accent);
+        self.push_hit(Hit::HotspotSave, save_r);
+    }
+
     fn draw_steps(&self, x0: f32, x1: f32, h: f32) {
         let p = self.pal;
         let top = h - STEPS_H;
@@ -845,6 +1110,7 @@ impl App {
                     let it = &self.pages[*p].items[*i];
                     match (&it.kind, it.look) {
                         (Kind::SmartPreset, _) => (MODES_H, 0.0),
+                        (Kind::HotspotCard, _) => (258.0, 0.0),
                         (_, Look::SwitchTiles) => (ROW_H + TILE_H + 42.0, 0.0),
                         (Kind::Action(model::Act::ApplyTheme(_)), _) => (LOOK_H, 0.0),
                         (k @ (Kind::Gallery | Kind::Videos), _) => (ROW_H + self.shelf(k).len().div_ceil(model::gallery::ACROSS) as f32 * (PIC_H + PIC_GAP) + 8.0, 0.0),
@@ -1764,6 +2030,18 @@ impl App {
                         Ok(None) => {}
                         Err(e) => self.set_status(e, false),
                     }
+                } else if target.eq_ignore_ascii_case("https") || target.eq_ignore_ascii_case("http") {
+                    match model::default_apps::show_default_browser_picker(self.h) {
+                        Ok(Some(msg)) => {
+                            if let Some(pg) = self.pages.iter().position(|pg| pg.id == "default_apps") {
+                                self.pages[pg].items = model::default_apps_items();
+                            }
+                            self.rebuild();
+                            self.set_status(msg, true);
+                        }
+                        Ok(None) => {}
+                        Err(e) => self.set_status(e, false),
+                    }
                 } else {
                     if !crate::shell_ipc::ask_shell_open("ms-settings:defaultapps") {
                         let wuri = crate::wide::to_wide_z("ms-settings:defaultapps");
@@ -2057,7 +2335,14 @@ impl App {
     }
 
     fn view_h(&self) -> f32 {
-        (self.size().1 - self.top0() - 16.0 - if self.setting_up() { STEPS_H } else { 0.0 }).max(1.0)
+        let bottom_bar = if self.setting_up() {
+            STEPS_H
+        } else if self.guide_open {
+            132.0
+        } else {
+            0.0
+        };
+        (self.size().1 - self.top0() - 16.0 - bottom_bar).max(1.0)
     }
 
     fn at_home(&self) -> bool {
@@ -2196,6 +2481,17 @@ impl App {
             Hit::Row(e) => (e, 15),
             Hit::DropClose => (0, 16),
             Hit::Near(e, id) => (e, 1000 + id),
+            Hit::NumStep(e, dir) => (e, if dir < 0 { 2001 } else { 2002 }),
+            Hit::NumEdit(e) => (e, 2003),
+            Hit::NumReset(e) => (e, 2004),
+            Hit::HotspotField(f) => (f as usize, 2010),
+            Hit::HotspotEye => (0, 2011),
+            Hit::HotspotBand(b) => (b as usize, 2012),
+            Hit::HotspotSave => (0, 2013),
+            Hit::HotspotRefresh => (0, 2014),
+            Hit::GuidePrev => (0, 2015),
+            Hit::GuideNext => (0, 2016),
+            Hit::GuideClose => (0, 2017),
         };
         let on = match (h, self.hot) {
             (Hit::Slider(e, ..), Some(Hit::Slider(j, ..))) => e == j,
@@ -2482,7 +2778,8 @@ impl App {
                         if next == cur {
                             Ok(None)
                         } else {
-                            Err((model::set_live_switch(*sw, next), true))
+                            let (msg, ok) = model::set_live_switch(*sw, next);
+                            Err((msg, ok))
                         }
                     }
                     Kind::SmartModule(m) => {
@@ -2597,6 +2894,7 @@ impl App {
                         self.recording = if self.recording == Some(e) { None } else { Some(e) };
                         return;
                     }
+                    Kind::HotspotCard => Ok(None),
                     Kind::Action(a) => {
                         let act = if opt == Some(CANCEL) { cancel_of(*a).unwrap_or(*a) } else { *a };
                         let said = model::run_action(act);
@@ -2936,6 +3234,29 @@ impl App {
     }
 
     fn type_char(&mut self, unit: u16) {
+        if let Some((e, ref mut buf)) = self.num_edit {
+            let ch = char::from_u32(unit as u32).unwrap_or('\0');
+            if ch.is_ascii_digit() || (ch == '-' && buf.is_empty()) {
+                if buf.len() < 6 {
+                    buf.push(ch);
+                }
+            }
+            let _ = e;
+            return;
+        }
+        if self.hs_field != 0 {
+            let ch = char::from_u32(unit as u32).unwrap_or('\0');
+            if !ch.is_control() {
+                if self.hs_field == 1 && self.hs_ssid.chars().count() < 32 {
+                    self.hs_ssid.push(ch);
+                    self.hs_dirty = true;
+                } else if self.hs_field == 2 && self.hs_pass.chars().count() < 63 {
+                    self.hs_pass.push(ch);
+                    self.hs_dirty = true;
+                }
+            }
+            return;
+        }
         if let (Some((e, _)), Some(pk)) = (self.drop, &mut self.picker) {
             if crate::text_edit::typed(PLACE_BOX, &mut pk.q, unit, 60) {
                 pk.fill();
@@ -2991,19 +3312,121 @@ impl App {
         self.pages.iter().position(|p| p.id == hub)
     }
 
-    /// F1, or the question mark beside the title: what this page is for.
-    fn help(&self) {
-        let pg = &self.pages[self.page];
-        if self.searching() || pg.id == "home" {
-            crate::guide::show(self.h, "settings");
-        } else {
-            crate::guide::show_page(self.h, pg.title, pg.subtitle);
+    /// F1, or the question mark beside the title: toggle the docked bottom Guide panel.
+    fn help(&mut self) {
+        self.guide_open = !self.guide_open;
+        if self.guide_open {
+            self.guide_step = 0;
+            if let Some(e) = self.guide_target_entry() {
+                self.reveal(e);
+            }
+        }
+        self.kick_anim();
+    }
+
+    /// Guide steps built from the real controls on the active Settings page so highlights always match live controls.
+    fn guide_steps(&self) -> Vec<(usize, String, String)> {
+        let mut steps = Vec::new();
+        for (idx, ent) in self.entries.iter().enumerate() {
+            let Entry::Row(p, i) = *ent else { continue };
+            let it = self.item(p, i);
+            let title = crate::lang::tr(it.title).into_owned();
+            let desc = {
+                let d = self.row_desc(it);
+                if d.trim().is_empty() {
+                    format!("Use this control to configure {title} directly from Settings.")
+                } else {
+                    d
+                }
+            };
+            let action_hint = match &it.kind {
+                Kind::Toggle { .. } | Kind::LiveToggle(_) | Kind::ListMember { .. } => "Toggle the switch on or off to apply immediately.",
+                Kind::Slider { min, max, unit, .. } => {
+                    steps.push((
+                        idx,
+                        title,
+                        format!("{desc} Use − / +, click the number to type directly ({min}–{max}{unit}), or drag the slider."),
+                    ));
+                    continue;
+                }
+                Kind::Choice { .. } | Kind::LiveChoice { .. } => "Choose an option from the selector to switch modes immediately.",
+                Kind::HotspotCard => "Scan the QR code on the left, or edit Network name, Password, and Band on the right then click Save changes.",
+                _ => "Click this row to open or run the corresponding action.",
+            };
+            steps.push((idx, title, format!("{desc} {action_hint}")));
+            if steps.len() >= 8 {
+                break;
+            }
+        }
+        if steps.is_empty() {
+            let pg = &self.pages[self.page];
+            steps.push((usize::MAX, crate::lang::tr(pg.title).into_owned(), crate::lang::tr(pg.subtitle).into_owned()));
+        }
+        steps
+    }
+
+    fn guide_target_entry(&self) -> Option<usize> {
+        if !self.guide_open {
+            return None;
+        }
+        let steps = self.guide_steps();
+        let idx = self.guide_step.min(steps.len().saturating_sub(1));
+        let e = steps[idx].0;
+        (e != usize::MAX && e < self.entries.len()).then_some(e)
+    }
+
+    fn commit_num_edit(&mut self) {
+        let Some((e, raw)) = self.num_edit.take() else { return };
+        let Some(&Entry::Row(p, i)) = self.entries.get(e) else { return };
+        let Kind::Slider { min, max, unit, .. } = self.item(p, i).kind else { return };
+        let title = self.item(p, i).title;
+        match raw.trim().parse::<i32>() {
+            Ok(v) => {
+                let clamped = v.clamp(min, max);
+                self.activate(e, Some(clamped as usize));
+                if clamped != v {
+                    self.set_status(format!("{title} clamped to valid range ({min}–{max}{unit}): {clamped}{unit}"), true);
+                }
+            }
+            Err(_) => {
+                self.set_status(format!("Invalid number for {title} (expected {min}–{max}{unit})"), false);
+            }
         }
     }
 
-    /// Space goes to the search box only while typing a query.
+    fn sync_hotspot_draft(&mut self) {
+        let h = crate::shell::qs_link::hotspot();
+        let key = (h.name.clone(), h.password.clone(), h.band);
+        if !self.hs_dirty || self.hs_synced != key {
+            if !self.hs_dirty {
+                self.hs_ssid = h.name;
+                self.hs_pass = h.password;
+                self.hs_band = h.band;
+            }
+            self.hs_synced = key;
+        }
+    }
+
+    fn save_hotspot_draft(&mut self) {
+        let ssid = self.hs_ssid.trim().to_string();
+        let pass = self.hs_pass.clone();
+        if ssid.is_empty() || ssid.len() > 32 {
+            self.set_status("Network name (SSID) must be 1 to 32 characters.".into(), false);
+            return;
+        }
+        if !(8..=63).contains(&pass.chars().count()) {
+            self.set_status("Hotspot password must be 8 to 63 characters.".into(), false);
+            return;
+        }
+        self.hs_dirty = false;
+        self.hs_field = 0;
+        crate::shell::qs_link::hotspot_configure(ssid, pass, Some(self.hs_band));
+        self.set_status("Saving Mobile Hotspot configuration\u{2026}".into(), true);
+    }
+
+    /// Space goes to the search box or inline text fields while typing.
     fn space_types(&self) -> bool {
-        (self.caret_on && self.searching()) || self.near_types() || (self.drop.is_some() && self.picker.is_some())
+        self.hs_field != 0 || self.num_edit.is_some() || (self.caret_on && self.searching()) || self.near_types() || (self.drop.is_some() && self.picker.is_some())
     }
 
     fn key(&mut self, vk: u16) -> bool {
@@ -3011,6 +3434,27 @@ impl App {
         let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0;
         let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
         self.kb_focus = true;
+        if let Some((_, ref mut buf)) = self.num_edit {
+            match VIRTUAL_KEY(vk) {
+                VK_RETURN => { self.commit_num_edit(); return true; }
+                VK_ESCAPE => { self.num_edit = None; return true; }
+                VK_BACK => { buf.pop(); return true; }
+                _ => return false,
+            }
+        }
+        if self.hs_field != 0 {
+            match VIRTUAL_KEY(vk) {
+                VK_RETURN => { self.save_hotspot_draft(); return true; }
+                VK_ESCAPE => { self.hs_field = 0; return true; }
+                VK_TAB => { self.hs_field = if self.hs_field == 1 { 2 } else { 1 }; return true; }
+                VK_BACK => {
+                    if self.hs_field == 1 { self.hs_ssid.pop(); self.hs_dirty = true; }
+                    else if self.hs_field == 2 { self.hs_pass.pop(); self.hs_dirty = true; }
+                    return true;
+                }
+                _ => return false,
+            }
+        }
         if self.drop.is_some() && self.picker.is_some() {
             return self.picker_key(vk);
         }
@@ -3131,6 +3575,12 @@ impl App {
         if h != Some(Hit::Search) {
             self.set_caret(false);
         }
+        if !matches!(h, Some(Hit::NumEdit(_))) && self.num_edit.is_some() {
+            self.commit_num_edit();
+        }
+        if !matches!(h, Some(Hit::HotspotField(_))) {
+            self.hs_field = 0;
+        }
         match h {
             Some(Hit::Nav(i) | Hit::Link(i)) => {
                 if self.narrow() {
@@ -3179,6 +3629,83 @@ impl App {
                 self.apply_slider_x(e, l, r, x);
                 // SAFETY: capture mouse while dragging slider.
                 unsafe { let _ = SetCapture(self.h); }
+            }
+            Some(Hit::NumStep(e, dir)) => {
+                self.focus = Some(e);
+                if let Some(&Entry::Row(p, i)) = self.entries.get(e) {
+                    if let Kind::Slider { min, max, .. } = self.item(p, i).kind {
+                        let cur = self.store.slider(self.item(p, i));
+                        let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+                        let span = (max - min).max(1);
+                        let step = if shift {
+                            if span >= 80 { 10 } else { 5 }
+                        } else if span >= 80 {
+                            5
+                        } else {
+                            1
+                        };
+                        let next = (cur + dir * step).clamp(min, max);
+                        self.activate(e, Some(next as usize));
+                    }
+                }
+            }
+            Some(Hit::NumEdit(e)) => {
+                self.focus = Some(e);
+                if let Some(&Entry::Row(p, i)) = self.entries.get(e) {
+                    if matches!(self.item(p, i).kind, Kind::Slider { .. }) {
+                        let cur = self.store.slider(self.item(p, i));
+                        self.num_edit = Some((e, cur.to_string()));
+                    }
+                }
+            }
+            Some(Hit::NumReset(e)) => {
+                self.focus = Some(e);
+                if let Some(&Entry::Row(p, i)) = self.entries.get(e) {
+                    if let Kind::Slider { def, .. } = self.item(p, i).kind {
+                        self.activate(e, Some(def as usize));
+                    }
+                }
+            }
+            Some(Hit::HotspotField(f)) => {
+                self.sync_hotspot_draft();
+                self.hs_field = f;
+            }
+            Some(Hit::HotspotEye) => {
+                self.hs_show_pass = !self.hs_show_pass;
+            }
+            Some(Hit::HotspotBand(b)) => {
+                self.sync_hotspot_draft();
+                self.hs_band = b;
+                self.hs_dirty = true;
+            }
+            Some(Hit::HotspotSave) => {
+                self.sync_hotspot_draft();
+                self.save_hotspot_draft();
+            }
+            Some(Hit::HotspotRefresh) => {
+                self.hs_dirty = false;
+                crate::shell::qs_link::hotspot_refresh();
+                self.set_status("Refreshing Mobile Hotspot status\u{2026}".into(), true);
+            }
+            Some(Hit::GuidePrev) => {
+                let n = self.guide_steps().len().max(1);
+                self.guide_step = if self.guide_step == 0 { n - 1 } else { self.guide_step - 1 };
+                if let Some(e) = self.guide_target_entry() {
+                    self.reveal(e);
+                }
+                self.kick_anim();
+            }
+            Some(Hit::GuideNext) => {
+                let n = self.guide_steps().len().max(1);
+                self.guide_step = (self.guide_step + 1) % n;
+                if let Some(e) = self.guide_target_entry() {
+                    self.reveal(e);
+                }
+                self.kick_anim();
+            }
+            Some(Hit::GuideClose) => {
+                self.guide_open = false;
+                self.kick_anim();
             }
             Some(Hit::Row(e)) => {
                 self.focus = Some(e);
@@ -3414,6 +3941,18 @@ impl App {
                 Hit::NavToggle => one = one.named("Toggle navigation"),
                 Hit::Bar | Hit::DropClose | Hit::NavClose | Hit::CrumbClose | Hit::Toast => continue,
                 Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::CrumbOverflow | Hit::Update | Hit::More | Hit::Reset | Hit::Step(_) | Hit::Help | Hit::Status => {}
+                Hit::NumStep(_, dir) => one = one.named(if dir < 0 { "Decrease value" } else { "Increase value" }),
+                Hit::NumEdit(_) => one = one.named("Edit numeric value"),
+                Hit::NumReset(_) => one = one.named("Reset to default"),
+                Hit::HotspotField(1) => one = one.named("Hotspot network name"),
+                Hit::HotspotField(_) => one = one.named("Hotspot password"),
+                Hit::HotspotEye => one = one.named("Show or hide password"),
+                Hit::HotspotBand(_) => one = one.named("Network band"),
+                Hit::HotspotSave => one = one.named("Save hotspot changes"),
+                Hit::HotspotRefresh => one = one.named("Refresh hotspot status"),
+                Hit::GuidePrev => one = one.named("Previous guide step"),
+                Hit::GuideNext => one = one.named("Next guide step"),
+                Hit::GuideClose => one = one.named("Close guide"),
             }
             out.push(one);
         }
@@ -3806,7 +4345,8 @@ impl App {
         let scroll = (self.scroll * self.scale).round() / self.scale;
         let Some(cv) = &self.cv else { return };
         // On Home the rows pass under the window buttons once the sky is gone.
-        let clip = rf(x0 - 4.0, if !self.at_home() { CONTENT_TOP - 4.0 } else if self.scroll > HERO_H - TITLE_H - 16.0 { TITLE_H } else { 0.0 }, w, if self.setting_up() { h - STEPS_H } else { h });
+        let bottom_reserve = if self.setting_up() { STEPS_H } else if self.guide_open { 132.0 } else { 0.0 };
+        let clip = rf(x0 - 4.0, if !self.at_home() { CONTENT_TOP - 4.0 } else if self.scroll > HERO_H - TITLE_H - 16.0 { TITLE_H } else { 0.0 }, w, h - bottom_reserve);
         cv.faded(clip, come, || self.draw_rows(x0, x1, h, clip, top0 - scroll, slide));
         if self.searching() && !self.entries.iter().any(|e| matches!(e, Entry::Row(..))) {
             let cy = CONTENT_TOP + 56.0;
@@ -3820,6 +4360,8 @@ impl App {
         }
         if self.setting_up() {
             self.draw_steps(x0, x1, h);
+        } else if self.guide_open {
+            self.draw_bottom_guide(x0, x1, h);
         }
         // Breadcrumb `...` overflow dropdown (Part H1) — rendered above content within window bounds.
         if self.crumb_open {
@@ -4396,6 +4938,9 @@ impl App {
         if matches!(it.kind, Kind::SmartPreset) {
             return self.draw_mode_cards(e, x0, x1, y);
         }
+        if matches!(it.kind, Kind::HotspotCard) {
+            return self.draw_hotspot_card(e, x0, x1, y);
+        }
         if nearby::in_list(&it.kind) && self.near_page() {
             return self.draw_near(e, &it.kind, x0, x1, y);
         }
@@ -4404,7 +4949,10 @@ impl App {
         let hot = enabled && matches!(self.hot, Some(Hit::Row(j)) | Some(Hit::Opt(j, _)) | Some(Hit::Drop(j)) if j == e);
         let warm = self.ease((ROW, e, 0), f32::from(hot && row_clickable(it)), 18.0);
         self.fill(rf(x0 + 4.0, y + 4.0, x1 - 4.0, y + rh - 4.0), 10.0, alpha(p.hover, warm));
-        if self.kb_focus && self.focus == Some(e) {
+        if self.guide_target_entry() == Some(e) {
+            self.fill(rf(x0 + 3.0, y + 3.0, x1 - 3.0, y + rh - 3.0), 10.0, alpha(p.accent, if self.dark { 0.14 } else { 0.09 }));
+            self.stroke(rf(x0 + 3.0, y + 3.0, x1 - 3.0, y + rh - 3.0), 10.0, p.accent, 2.0);
+        } else if self.kb_focus && self.focus == Some(e) {
             self.stroke(rf(x0 + 3.0, y + 3.0, x1 - 3.0, y + rh - 3.0), 8.0, p.accent, 2.0);
         }
         self.push_hit(Hit::Row(e), rf(x0, y, x1, y + rh));
@@ -4800,11 +5348,53 @@ impl App {
                 r.left
             }
             Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList | Kind::PrinterList | Kind::PrinterFoundList => right,
-            Kind::Slider { min, max, unit, .. } => {
+            Kind::Slider { def, min, max, unit } => {
                 let val = self.store.slider(it);
                 let frac = ((val - *min) as f32 / (*max - *min).max(1) as f32).clamp(0.0, 1.0);
-                let lbl_w = 46.0;
-                let (track_l, track_r) = (right - lbl_w - 168.0, right - lbl_w - 8.0);
+                let mut r_edge = right;
+
+                // Optional Reset-to-default micro button when value differs from default
+                if enabled && val != *def {
+                    let rst_r = rf(r_edge - 26.0, cy - 13.0, r_edge, cy + 13.0);
+                    let hk = self.heat(Hit::NumReset(e));
+                    self.fill(rst_r, 6.0, mix(p.btn, p.btn_hot, hk));
+                    self.text("\u{E72C}", &self.fonts.icon_s, rst_r, mix(p.sub, p.text, hk));
+                    self.push_hit(Hit::NumReset(e), rst_r);
+                    r_edge = rst_r.left - 6.0;
+                }
+
+                // Precision Numeric Stepper: [ − ] [ editable value ] [ + ]
+                let btn_w = 26.0;
+                let val_w = 64.0;
+                let plus_r = rf(r_edge - btn_w, cy - 14.0, r_edge, cy + 14.0);
+                let box_r = rf(plus_r.left - val_w, cy - 14.0, plus_r.left, cy + 14.0);
+                let minus_r = rf(box_r.left - btn_w, cy - 14.0, box_r.left, cy + 14.0);
+                let pill_r = rf(minus_r.left, cy - 14.0, plus_r.right, cy + 14.0);
+                let editing = matches!(self.num_edit, Some((j, _)) if j == e);
+                self.fill(pill_r, 7.0, p.btn);
+                self.stroke(pill_r, 7.0, if editing { p.accent } else { p.line }, if editing { 1.5 } else { 1.0 });
+
+                let mk = if enabled && val > *min { self.heat(Hit::NumStep(e, -1)) } else { 0.0 };
+                if mk > 0.01 { self.fill(minus_r, 6.0, alpha(p.btn_hot, mk)); }
+                self.text("\u{2212}", &self.fonts.center, minus_r, if enabled && val > *min { p.text } else { p.faint });
+                if enabled && val > *min { self.push_hit(Hit::NumStep(e, -1), minus_r); }
+
+                let pk = if enabled && val < *max { self.heat(Hit::NumStep(e, 1)) } else { 0.0 };
+                if pk > 0.01 { self.fill(plus_r, 6.0, alpha(p.btn_hot, pk)); }
+                self.text("+", &self.fonts.center, plus_r, if enabled && val < *max { p.text } else { p.faint });
+                if enabled && val < *max { self.push_hit(Hit::NumStep(e, 1), plus_r); }
+
+                let disp = if let Some((j, ref buf)) = self.num_edit {
+                    if j == e { format!("{buf}|") } else { format!("{val}{unit}") }
+                } else {
+                    format!("{val}{unit}")
+                };
+                self.text(&disp, &self.fonts.center, box_r, if enabled { p.text } else { p.faint });
+                if enabled { self.push_hit(Hit::NumEdit(e), box_r); }
+
+                // Companion visual slider to the left of the stepper
+                let track_r = minus_r.left - 12.0;
+                let track_l = track_r - 122.0;
                 let kx = track_l + (track_r - track_l) * frac;
                 self.fill(rf(track_l, cy - 2.0, track_r, cy + 2.0), 2.0, p.track);
                 let done = rf(track_l, cy - 2.0, kx.max(track_l + 4.0), cy + 2.0);
@@ -4816,15 +5406,15 @@ impl App {
                 let live = enabled
                     && (matches!(self.hot, Some(Hit::Slider(j, _, _)) if j == e)
                         || matches!(self.drag_slider, Some((j, _, _)) if j == e));
-                self.circle(kx, cy, 10.0, p.knob);
-                let big = 5.5 + 2.0 * self.ease((KNOB, e, 0), f32::from(live), 20.0);
+                self.circle(kx, cy, 9.0, p.knob);
+                let big = 5.0 + 1.8 * self.ease((KNOB, e, 0), f32::from(live), 20.0);
                 self.circle(kx, cy, big, if enabled { p.accent } else { p.faint });
-                self.text(&format!("{val}{unit}"), &self.fonts.center, rf(right - lbl_w, cy - 12.0, right + 4.0, cy + 12.0), if enabled { p.text } else { p.faint });
                 if enabled {
-                    self.push_hit(Hit::Slider(e, track_l, track_r), rf(track_l - 10.0, cy - 16.0, track_r + 10.0, cy + 16.0));
+                    self.push_hit(Hit::Slider(e, track_l, track_r), rf(track_l - 8.0, cy - 16.0, track_r + 8.0, cy + 16.0));
                 }
-                track_l - 6.0
+                track_l - 8.0
             }
+            Kind::HotspotCard => right,
             Kind::Action(a) => {
                 let label = if self.arm == Some((e, 0)) { Some("Click again") } else { action_label(*a) };
                 let Some(label) = label else {
@@ -6547,6 +7137,16 @@ pub fn run() -> i32 {
                 kb_focus: false,
                 hot: None,
                 drag_slider: None,
+                num_edit: None,
+                hs_ssid: String::new(),
+                hs_pass: String::new(),
+                hs_band: 0,
+                hs_show_pass: false,
+                hs_field: 0,
+                hs_dirty: false,
+                hs_synced: (String::new(), String::new(), 0),
+                guide_open: false,
+                guide_step: 0,
                 status: String::new(),
                 status_ok: true,
                 toast_on: false,

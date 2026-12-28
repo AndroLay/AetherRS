@@ -1017,6 +1017,599 @@ pub fn show_default_app_picker(
     }
 }
 
+/// Detected web browser registered in Windows (`StartMenuInternet` in HKLM / HKCU).
+#[derive(Clone, Debug)]
+pub struct DetectedBrowser {
+    pub name: String,
+    pub exe_path: String,
+    pub registered_app: String,
+    pub per_user: bool,
+}
+
+fn read_reg_sz_root(root: windows::Win32::System::Registry::HKEY, sub: &str, name: &str) -> Option<String> {
+    use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ};
+    let s = to_wide_z(sub);
+    let n = to_wide_z(name);
+    let mut buf = [0u16; 520];
+    let mut cb = (buf.len() * 2) as u32;
+    let rc = unsafe {
+        RegGetValueW(
+            root,
+            pcw(&s),
+            if name.is_empty() { windows::core::PCWSTR::null() } else { pcw(&n) },
+            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut cb),
+        )
+    };
+    if rc.is_ok() {
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let out = String::from_utf16_lossy(&buf[..len]).trim().to_string();
+        (!out.is_empty()).then_some(out)
+    } else {
+        None
+    }
+}
+
+fn parse_exe_from_command(cmd: &str) -> String {
+    let s = cmd.trim();
+    if let Some(rest) = s.strip_prefix('"') {
+        if let Some(end) = rest.find('"') {
+            return rest[..end].trim().to_string();
+        }
+    }
+    s.split_whitespace().next().unwrap_or("").trim_matches('"').to_string()
+}
+
+/// Enumerate all installed web browsers officially registered under `SOFTWARE\Clients\StartMenuInternet`.
+pub fn enumerate_installed_browsers() -> Vec<DetectedBrowser> {
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ,
+    };
+    let mut out: Vec<DetectedBrowser> = Vec::new();
+    let mut seen_exe: Vec<String> = Vec::new();
+    for (root, per_user) in [(HKEY_LOCAL_MACHINE, false), (HKEY_CURRENT_USER, true)] {
+        let base = r"SOFTWARE\Clients\StartMenuInternet";
+        let bw = to_wide_z(base);
+        let mut hk = HKEY::default();
+        if unsafe { RegOpenKeyExW(root, pcw(&bw), Some(0), KEY_READ, &mut hk) }.is_err() {
+            continue;
+        }
+        let mut idx = 0u32;
+        loop {
+            let mut name_buf = [0u16; 256];
+            let mut nlen = name_buf.len() as u32;
+            let rc = unsafe {
+                RegEnumKeyExW(
+                    hk,
+                    idx,
+                    Some(windows::core::PWSTR(name_buf.as_mut_ptr())),
+                    &mut nlen,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+            };
+            if rc.is_err() {
+                break;
+            }
+            idx += 1;
+            let key_name = String::from_utf16_lossy(&name_buf[..nlen as usize]);
+            let sub = format!("{base}\\{key_name}");
+            let cmd_raw = read_reg_sz_root(root, &format!("{sub}\\shell\\open\\command"), "").unwrap_or_default();
+            let exe_path = parse_exe_from_command(&cmd_raw);
+            if exe_path.is_empty() || !Path::new(&exe_path).is_file() {
+                continue;
+            }
+            let low = exe_path.to_ascii_lowercase();
+            if seen_exe.contains(&low) {
+                continue;
+            }
+            seen_exe.push(low);
+            let cap_name = read_reg_sz_root(root, &format!("{sub}\\Capabilities"), "ApplicationName")
+                .or_else(|| read_reg_sz_root(root, &sub, ""))
+                .unwrap_or_else(|| {
+                    Path::new(&exe_path)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or(&key_name)
+                        .to_string()
+                });
+            let registered_app = read_reg_sz_root(root, &format!("{sub}\\Capabilities"), "ApplicationName")
+                .unwrap_or_else(|| key_name.clone());
+            out.push(DetectedBrowser {
+                name: cap_name,
+                exe_path,
+                registered_app,
+                per_user,
+            });
+        }
+        let _ = unsafe { RegCloseKey(hk) };
+    }
+    out
+}
+
+/// Fluent Canvas Default Web Browser Picker matching `show_default_app_picker`.
+/// Uses official Windows `ms-settings:defaultapps?registeredApp...` handoff without bypassing UCPD/UserChoice.
+pub fn show_default_browser_picker(
+    owner: windows::Win32::Foundation::HWND,
+) -> Result<Option<String>, String> {
+    use std::cell::RefCell;
+    use aether_core::canvas::{accent, tint, Canvas, Color, Font, Rect as CR};
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+    use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    let current = resolve_protocol("https");
+    let detected = enumerate_installed_browsers();
+
+    #[derive(Clone)]
+    struct Entry {
+        name: String,
+        subtitle: String,
+        exe: String,
+        registered_app: String,
+        per_user: bool,
+        is_current: bool,
+        icon: HICON,
+    }
+
+    fn load_icon(path: &str) -> HICON {
+        if path.is_empty() || !Path::new(path).exists() {
+            return HICON::default();
+        }
+        let w = to_wide_z(path);
+        let mut sfi = SHFILEINFOW::default();
+        let ok = unsafe {
+            SHGetFileInfoW(
+                pcw(&w),
+                windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL,
+                Some(&mut sfi),
+                std::mem::size_of::<SHFILEINFOW>() as u32,
+                SHGFI_ICON | SHGFI_LARGEICON,
+            )
+        };
+        if ok != 0 { sfi.hIcon } else { HICON::default() }
+    }
+
+    let mut entries: Vec<Entry> = detected
+        .into_iter()
+        .map(|b| {
+            let is_current = (!current.exe_path.is_empty() && b.exe_path.eq_ignore_ascii_case(&current.exe_path))
+                || (!current.app_name.is_empty() && b.name.eq_ignore_ascii_case(&current.app_name));
+            let icon = load_icon(&b.exe_path);
+            Entry {
+                name: b.name,
+                subtitle: b.exe_path.clone(),
+                exe: b.exe_path,
+                registered_app: b.registered_app,
+                per_user: b.per_user,
+                is_current,
+                icon,
+            }
+        })
+        .collect();
+    if let Some(pos) = entries.iter().position(|e| e.is_current) {
+        if pos > 0 {
+            let cur = entries.remove(pos);
+            entries.insert(0, cur);
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Hit {
+        Row(usize),
+        WinSettings,
+        Cancel,
+        Confirm,
+    }
+    enum Outcome {
+        Cancelled,
+        Select(Entry),
+        OpenWindows,
+    }
+    struct State {
+        cur_summary: String,
+        entries: Vec<Entry>,
+        query: String,
+        selected: usize,
+        scroll: f32,
+        max_scroll: f32,
+        hover: Option<Hit>,
+        hits: Vec<(CR, Hit)>,
+        outcome: Outcome,
+        done: bool,
+    }
+    impl State {
+        fn filtered(&self) -> Vec<usize> {
+            let q = self.query.trim().to_ascii_lowercase();
+            self.entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| q.is_empty() || e.name.to_ascii_lowercase().contains(&q) || e.subtitle.to_ascii_lowercase().contains(&q))
+                .map(|(i, _)| i)
+                .collect()
+        }
+    }
+    thread_local! {
+        static BR_STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    }
+
+    fn paint(h: HWND) {
+        let mut ps = PAINTSTRUCT::default();
+        let dc = unsafe { BeginPaint(h, &mut ps) };
+        let mut rc = RECT::default();
+        let _ = unsafe { GetClientRect(h, &mut rc) };
+        let (pw, ph) = ((rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1));
+        let dpi = unsafe { GetDpiForWindow(h) }.max(96);
+        let k = dpi as f32 / 96.0;
+        let (w, ht) = (pw as f32 / k, ph as f32 / k);
+        BR_STATE.with(|cell| {
+            let mut b = cell.borrow_mut();
+            let Some(st) = b.as_mut() else { return };
+            let Some(c) = Canvas::new(pw, ph, k) else { return };
+            let dark = crate::app_frame::want_dark();
+            c.backdrop(dark);
+            let acc = accent(dark);
+            let on_acc = if acc.r * 0.299 + acc.g * 0.587 + acc.b * 0.114 > 0.56 {
+                Color { r: 0.08, g: 0.09, b: 0.11, a: 1.0 }
+            } else {
+                Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+            };
+            let card = tint(dark, 0.055);
+            let card_hov = tint(dark, 0.095);
+            let card_sel = Color { r: card.r * 0.78 + acc.r * 0.22, g: card.g * 0.78 + acc.g * 0.22, b: card.b * 0.78 + acc.b * 0.22, a: 1.0 };
+            let ink = |a: f32| if dark { Color { r: 0.96, g: 0.97, b: 0.99, a } } else { Color { r: 0.09, g: 0.11, b: 0.15, a } };
+            let border = ink(if dark { 0.11 } else { 0.10 });
+            let acc_soft = Color { r: acc.r, g: acc.g, b: acc.b, a: if dark { 0.22 } else { 0.14 } };
+            let f_title = Font::new("Segoe UI Variable Display", 18.0, 600, false, k);
+            let f_sub = Font::new("Segoe UI Variable Text", 12.0, 400, false, k);
+            let f_name = Font::new("Segoe UI Variable Text", 13.5, 600, false, k);
+            let f_btn = Font::new("Segoe UI Variable Text", 12.5, 600, true, k);
+            let f_sm = Font::new("Segoe UI Variable Text", 11.0, 400, false, k);
+            let f_sm_b = Font::new("Segoe UI Variable Text", 10.5, 600, true, k);
+            let f_glyph = Font::new("Segoe Fluent Icons", 13.0, 400, true, k);
+            let f_chk = Font::new("Segoe Fluent Icons", 10.0, 600, true, k);
+
+            let pad = 20.0f32;
+            let mut hits = Vec::with_capacity(20);
+
+            let badge_r = CR { left: pad, top: 18.0, right: pad + 56.0, bottom: 42.0 };
+            c.fill(badge_r, 8.0, acc_soft);
+            c.stroke(badge_r, 8.0, Color { a: 0.45, ..acc }, 1.0);
+            c.text("WEB", &f_sm_b, badge_r, acc);
+            c.text("Choose default web browser", &f_title, CR { left: badge_r.right + 10.0, top: 16.0, right: w - pad, bottom: 44.0 }, ink(0.96));
+            c.text(&format!("Current default: {}", st.cur_summary), &f_sub, CR { left: pad, top: 47.0, right: w - pad, bottom: 65.0 }, ink(0.64));
+
+            let sr = CR { left: pad, top: 74.0, right: w - pad, bottom: 108.0 };
+            c.fill(sr, 10.0, card);
+            c.stroke(sr, 10.0, if !st.query.is_empty() { Color { a: 0.75, ..acc } } else { border }, 1.2);
+            c.text("\u{E721}", &f_glyph, CR { left: sr.left + 12.0, top: sr.top, right: sr.left + 32.0, bottom: sr.bottom }, ink(0.55));
+            if st.query.is_empty() {
+                c.text("Filter installed web browsers...", &f_sub, CR { left: sr.left + 34.0, top: sr.top, right: sr.right - 12.0, bottom: sr.bottom }, ink(0.48));
+            } else {
+                c.text(&format!("{}|", st.query), &f_sub, CR { left: sr.left + 34.0, top: sr.top, right: sr.right - 12.0, bottom: sr.bottom }, ink(0.95));
+            }
+
+            let list_t = 120.0f32;
+            let foot_t = ht - 94.0;
+            let list_b = (foot_t - 10.0).max(list_t + 80.0);
+            let view_h = list_b - list_t;
+            let vis = st.filtered();
+            let step = 62.0f32;
+            let total_h = (vis.len() as f32 * step - 6.0).max(0.0);
+            st.max_scroll = (total_h - view_h).max(0.0);
+            st.scroll = st.scroll.clamp(0.0, st.max_scroll);
+
+            c.set_clip(Some(CR { left: pad - 2.0, top: list_t, right: w - pad + 2.0, bottom: list_b }));
+            if vis.is_empty() {
+                c.text("No registered web browsers detected. Open Windows Default Apps below.", &f_sub, CR { left: pad + 8.0, top: list_t + 20.0, right: w - pad - 8.0, bottom: list_t + 54.0 }, ink(0.58));
+            } else {
+                let content_r = if st.max_scroll > 1.0 { w - pad - 10.0 } else { w - pad };
+                for (pos, &idx) in vis.iter().enumerate() {
+                    let y = list_t + pos as f32 * step - st.scroll;
+                    if y + 56.0 < list_t - 2.0 || y > list_b + 2.0 { continue; }
+                    let e = &st.entries[idx];
+                    let is_sel = st.selected == idx;
+                    let is_hov = st.hover == Some(Hit::Row(idx));
+                    let rr = CR { left: pad, top: y, right: content_r, bottom: y + 56.0 };
+                    c.fill(rr, 11.0, if is_sel { card_sel } else if is_hov { card_hov } else { card });
+                    c.stroke(rr, 11.0, if is_sel { Color { a: 0.85, ..acc } } else { border }, if is_sel { 1.4 } else { 1.0 });
+                    if is_sel {
+                        c.fill(CR { left: rr.left + 2.0, top: rr.top + 14.0, right: rr.left + 5.5, bottom: rr.bottom - 14.0 }, 2.0, acc);
+                    }
+                    let ix = rr.left + 14.0;
+                    let iy = rr.top + 12.0;
+                    if !e.icon.0.is_null() {
+                        c.icon(e.icon, ix, iy, 32.0);
+                    } else {
+                        c.fill(CR { left: ix, top: iy, right: ix + 32.0, bottom: iy + 32.0 }, 8.0, acc_soft);
+                        c.text("\u{E774}", &f_glyph, CR { left: ix + 8.0, top: iy, right: ix + 30.0, bottom: iy + 32.0 }, acc);
+                    }
+                    let tx = ix + 44.0;
+                    let mut tr = rr.right - 36.0;
+                    if e.is_current {
+                        let pr = CR { left: tr - 70.0, top: rr.top + 17.0, right: tr - 6.0, bottom: rr.top + 39.0 };
+                        c.fill(pr, 11.0, Color { r: 0.13, g: 0.77, b: 0.37, a: if dark { 0.22 } else { 0.16 } });
+                        c.text("Current", &f_sm_b, pr, Color { r: 0.13, g: 0.77, b: 0.37, a: 1.0 });
+                        tr = pr.left - 8.0;
+                    }
+                    c.text(&e.name, &f_name, CR { left: tx, top: rr.top + 8.0, right: tr, bottom: rr.top + 29.0 }, ink(0.96));
+                    c.text(&e.subtitle, &f_sm, CR { left: tx, top: rr.top + 30.0, right: tr, bottom: rr.bottom - 7.0 }, ink(0.58));
+                    let (cx, cy) = (rr.right - 20.0, (rr.top + rr.bottom) * 0.5);
+                    if is_sel {
+                        c.circle(cx, cy, 9.0, acc);
+                        c.text("\u{E73E}", &f_chk, CR { left: cx - 9.0, top: cy - 9.0, right: cx + 9.0, bottom: cy + 9.0 }, on_acc);
+                    } else {
+                        c.stroke(CR { left: cx - 8.5, top: cy - 8.5, right: cx + 8.5, bottom: cy + 8.5 }, 8.5, ink(0.28), 1.2);
+                    }
+                    let hit_r = CR { left: rr.left, top: rr.top.max(list_t), right: rr.right, bottom: rr.bottom.min(list_b) };
+                    if hit_r.bottom > hit_r.top { hits.push((hit_r, Hit::Row(idx))); }
+                }
+            }
+            c.set_clip(None);
+            c.line(pad, foot_t, w - pad, foot_t, border, 1.0);
+            c.text(
+                "Windows requires confirming browser changes in its Default Apps page.",
+                &f_sm,
+                CR { left: pad, top: foot_t + 8.0, right: w - pad, bottom: foot_t + 26.0 },
+                ink(0.58),
+            );
+            let p_y0 = foot_t + 38.0;
+            let p_y1 = p_y0 + 34.0;
+            let win_r = CR { left: pad, top: p_y0, right: pad + 152.0, bottom: p_y1 };
+            c.fill(win_r, 8.0, if st.hover == Some(Hit::WinSettings) { card_hov } else { card });
+            c.stroke(win_r, 8.0, border, 1.0);
+            c.text("Windows Settings \u{2197}", &f_sm_b, win_r, ink(0.86));
+            hits.push((win_r, Hit::WinSettings));
+
+            let can_ok = !vis.is_empty() && st.selected < st.entries.len();
+            let ok_r = CR { left: w - pad - 134.0, top: p_y0, right: w - pad, bottom: p_y1 };
+            let can_r = CR { left: ok_r.left - 100.0, top: p_y0, right: ok_r.left - 8.0, bottom: p_y1 };
+            c.fill(can_r, 9.0, if st.hover == Some(Hit::Cancel) { card_hov } else { card });
+            c.stroke(can_r, 9.0, border, 1.0);
+            c.text("Cancel", &f_btn, can_r, ink(0.90));
+            hits.push((can_r, Hit::Cancel));
+
+            let ok_bg = if !can_ok { card } else if st.hover == Some(Hit::Confirm) { Color { r: acc.r * 0.90, g: acc.g * 0.90, b: acc.b * 0.90, a: 1.0 } } else { acc };
+            c.fill(ok_r, 9.0, ok_bg);
+            c.text("Set as default", &f_btn, ok_r, if can_ok { on_acc } else { ink(0.38) });
+            if can_ok { hits.push((ok_r, Hit::Confirm)); }
+
+            st.hits = hits;
+            c.blit(dc);
+        });
+        let _ = unsafe { EndPaint(h, &ps) };
+    }
+
+    unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        match m {
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => { paint(h); return LRESULT(0); }
+            WM_MOUSEMOVE => {
+                let dpi = GetDpiForWindow(h).max(96) as f32 / 96.0;
+                let (x, y) = ((lp.0 as i16) as f32 / dpi, ((lp.0 >> 16) as i16) as f32 / dpi);
+                let changed = BR_STATE.with(|c| {
+                    let mut b = c.borrow_mut();
+                    let Some(st) = b.as_mut() else { return false };
+                    let nh = st.hits.iter().rev().find(|(r, _)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom).map(|(_, hit)| *hit);
+                    if nh != st.hover { st.hover = nh; true } else { false }
+                });
+                if changed { let _ = InvalidateRect(Some(h), None, false); }
+                return LRESULT(0);
+            }
+            WM_MOUSEWHEEL => {
+                let delta = ((wp.0 >> 16) as i16) as f32 / 120.0;
+                BR_STATE.with(|c| {
+                    if let Some(st) = c.borrow_mut().as_mut() {
+                        st.scroll = (st.scroll - delta * 46.0).clamp(0.0, st.max_scroll);
+                    }
+                });
+                let _ = InvalidateRect(Some(h), None, false);
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                let dpi = GetDpiForWindow(h).max(96) as f32 / 96.0;
+                let (x, y) = ((lp.0 as i16) as f32 / dpi, ((lp.0 >> 16) as i16) as f32 / dpi);
+                let dbl = m == WM_LBUTTONDBLCLK;
+                let close = BR_STATE.with(|c| {
+                    let mut b = c.borrow_mut();
+                    let Some(st) = b.as_mut() else { return false };
+                    let hit = st.hits.iter().rev().find(|(r, _)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom).map(|(_, hit)| *hit);
+                    match hit {
+                        Some(Hit::Row(idx)) => {
+                            st.selected = idx;
+                            if dbl { st.outcome = Outcome::Select(st.entries[idx].clone()); st.done = true; return true; }
+                            false
+                        }
+                        Some(Hit::WinSettings) => { st.outcome = Outcome::OpenWindows; st.done = true; true }
+                        Some(Hit::Cancel) => { st.outcome = Outcome::Cancelled; st.done = true; true }
+                        Some(Hit::Confirm) if st.selected < st.entries.len() => {
+                            st.outcome = Outcome::Select(st.entries[st.selected].clone());
+                            st.done = true;
+                            true
+                        }
+                        _ => false,
+                    }
+                });
+                if close { let _ = DestroyWindow(h); } else { let _ = InvalidateRect(Some(h), None, false); }
+                return LRESULT(0);
+            }
+            WM_KEYDOWN => {
+                let vk = wp.0 as u16;
+                let close = BR_STATE.with(|c| {
+                    let mut b = c.borrow_mut();
+                    let Some(st) = b.as_mut() else { return false };
+                    match vk {
+                        0x1B => { st.outcome = Outcome::Cancelled; st.done = true; true }
+                        0x0D if st.selected < st.entries.len() => { st.outcome = Outcome::Select(st.entries[st.selected].clone()); st.done = true; true }
+                        0x08 => { st.query.pop(); false }
+                        _ => false,
+                    }
+                });
+                if close { let _ = DestroyWindow(h); } else { let _ = InvalidateRect(Some(h), None, false); }
+                return LRESULT(0);
+            }
+            WM_CHAR => {
+                if let Some(ch) = char::from_u32(wp.0 as u32) {
+                    if !ch.is_control() {
+                        BR_STATE.with(|c| {
+                            if let Some(st) = c.borrow_mut().as_mut() {
+                                if st.query.len() < 48 { st.query.push(ch); }
+                            }
+                        });
+                        let _ = InvalidateRect(Some(h), None, false);
+                    }
+                }
+                return LRESULT(0);
+            }
+            WM_CLOSE => {
+                BR_STATE.with(|c| { if let Some(st) = c.borrow_mut().as_mut() { st.done = true; } });
+                let _ = DestroyWindow(h);
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+        DefWindowProcW(h, m, wp, lp)
+    }
+
+    let cls = w!("AetherDefaultBrowserPicker");
+    let hinst = unsafe { GetModuleHandleW(None) }.unwrap_or_default();
+    let wc = WNDCLASSW {
+        style: CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW,
+        lpfnWndProc: Some(proc),
+        hInstance: hinst.into(),
+        hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
+        lpszClassName: cls,
+        ..Default::default()
+    };
+    unsafe { let _ = RegisterClassW(&wc); }
+
+    let dpi = unsafe { GetDpiForWindow(owner) }.max(96) as f32 / 96.0;
+    let (ww, wh) = ((540.0 * dpi).round() as i32, (520.0 * dpi).round() as i32);
+    let mut orc = RECT::default();
+    let _ = unsafe { GetWindowRect(owner, &mut orc) };
+    let wx = orc.left + ((orc.right - orc.left) - ww) / 2;
+    let wy = orc.top + ((orc.bottom - orc.top) - wh) / 2;
+
+    BR_STATE.with(|c| {
+        *c.borrow_mut() = Some(State {
+            cur_summary: current.summary(),
+            entries,
+            query: String::new(),
+            selected: 0,
+            scroll: 0.0,
+            max_scroll: 0.0,
+            hover: None,
+            hits: Vec::new(),
+            outcome: Outcome::Cancelled,
+            done: false,
+        });
+    });
+
+    let title = to_wide_z("Choose default web browser");
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_DLGMODALFRAME,
+            cls,
+            pcw(&title),
+            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+            wx.max(24),
+            wy.max(24),
+            ww,
+            wh,
+            Some(owner),
+            None,
+            Some(hinst.into()),
+            None,
+        )
+    }
+    .map_err(|e| e.to_string())?;
+    crate::app_frame::apply_frame(hwnd, crate::app_frame::want_dark(), false);
+    unsafe {
+        let _ = EnableWindow(owner, false);
+        let _ = SetFocus(Some(hwnd));
+    }
+    let mut msg = MSG::default();
+    while !BR_STATE.with(|c| c.borrow().as_ref().is_none_or(|st| st.done)) {
+        if unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 <= 0 { break; }
+        unsafe { let _ = TranslateMessage(&msg); DispatchMessageW(&msg); }
+    }
+    unsafe {
+        let _ = EnableWindow(owner, true);
+        let _ = SetForegroundWindow(owner);
+    }
+    let done = BR_STATE.with(|c| c.borrow_mut().take());
+    let outcome = if let Some(st) = done {
+        for e in &st.entries {
+            if !e.icon.0.is_null() { let _ = unsafe { DestroyIcon(e.icon) }; }
+        }
+        st.outcome
+    } else {
+        Outcome::Cancelled
+    };
+    let open_uri = |uri: &str| {
+        if !crate::shell_ipc::ask_shell_open(uri) {
+            let wuri = to_wide_z(uri);
+            unsafe {
+                let _ = windows::Win32::UI::Shell::ShellExecuteW(
+                    Some(owner),
+                    w!("open"),
+                    pcw(&wuri),
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    SW_SHOWNORMAL,
+                );
+            }
+        }
+    };
+    match outcome {
+        Outcome::Cancelled => Ok(None),
+        Outcome::OpenWindows => {
+            open_uri("ms-settings:defaultapps");
+            Ok(Some("Opened Windows Default Apps".into()))
+        }
+        Outcome::Select(e) => {
+            if e.is_current {
+                return Ok(Some(format!("{} is already your active default web browser", e.name)));
+            }
+            // Use official Windows 11 deep-link to the browser's registered Default Apps page (no UCPD bypass).
+            let enc: String = e
+                .registered_app
+                .bytes()
+                .map(|b| match b {
+                    b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+                    _ => format!("%{b:02X}"),
+                })
+                .collect();
+            let param = if e.per_user { "registeredAppUser" } else { "registeredAppMachine" };
+            let uri = if !enc.is_empty() {
+                format!("ms-settings:defaultapps?{param}={enc}")
+            } else {
+                "ms-settings:defaultapps".into()
+            };
+            open_uri(&uri);
+            refresh_icon_caches();
+            let after = resolve_protocol("https");
+            if !after.exe_path.is_empty() && after.exe_path.eq_ignore_ascii_case(&e.exe) {
+                Ok(Some(format!("Default web browser verified: {}", e.name)))
+            } else {
+                Ok(Some(format!(
+                    "Opened Windows Default Apps for {}. Click \"Set default\" there to complete the change.",
+                    e.name
+                )))
+            }
+        }
+    }
+}
+
 /// Notify Windows Shell and AetherRS File Explorer's async icon pipeline that file associations changed.
 pub fn refresh_icon_caches() {
     crate::files::icon_pipeline::bump_assoc_epoch();

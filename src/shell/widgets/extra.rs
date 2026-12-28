@@ -369,6 +369,10 @@ fn x_flipclock(c: &mut Cx) {
         let x0 = pad_x + i as f32 * (cw + gap);
         let mid_y = top_y + ch * 0.5;
         let r_px = sf(10.0);
+        // Soft drop shadow directly behind each mechanical flip tile (crisp over bright/busy wallpapers in Frameless mode)
+        if st.shadow {
+            fill_rr(sf(x0), sf(top_y + 3.0), sf(x0 + cw), sf(top_y + ch + 4.0), r_px, rgba(0, 0, 0, 0.34), 1.0);
+        }
         fill_rr(sf(x0), sf(top_y), sf(x0 + cw), sf(top_y + ch), r_px, card_bot, 1.0);
         fill_rr(sf(x0), sf(top_y), sf(x0 + cw), sf(mid_y), r_px, card_top, 1.0);
         fill_rr(sf(x0), sf(mid_y - 3.0), sf(x0 + cw), sf(mid_y), 0.0, card_top, 1.0);
