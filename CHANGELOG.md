@@ -2,6 +2,14 @@
 
 All notable changes to **AetherRS** are documented in this file.
 
+## [Unreleased]
+
+### Improved & Fixed
+- Another program on the desktop can no longer make AetherRS free memory of its choosing: windows of AetherRS exchange numbers instead of pointers.
+- With two File Explorer windows, results always reach the window that asked for them.
+- The shell no longer looks at the pointer seven times a second while the mouse rests.
+- The shell can be recorded with Windows' own tracing (`scripts/trace-wakeups.ps1`), without titles or file names.
+
 ## [0.7.1] - 2026-12-28 (public beta)
 
 ### Added

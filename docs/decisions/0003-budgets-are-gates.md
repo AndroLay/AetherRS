@@ -25,6 +25,7 @@ documents can't disagree:
 ```powershell
 .\scripts\measure-budget.ps1                          # sizes
 .\scripts\measure-budget.ps1 -Live -IdleSeconds 300   # also memory and processor time of the running shell
+.\scripts\trace-wakeups.ps1                           # what wakes the shell (as administrator)
 ```
 
 Rules:

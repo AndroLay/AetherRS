@@ -924,6 +924,15 @@ pub fn vol_wheel_post(up: bool) {
     vol_key_post(if up { APPCOMMAND_VOLUME_UP.0 } else { APPCOMMAND_VOLUME_DOWN.0 });
 }
 
+/// What woke the shell, for a recording (`aether_core::trace`): the kind of window, the message, the timer.
+fn trace_line(m: &MSG, took: std::time::Duration) -> String {
+    let mut b = [0u16; 64];
+    // SAFETY: b is an output buffer; a window that is gone gives no name.
+    let n = unsafe { GetClassNameW(m.hwnd, &mut b) }.max(0) as usize;
+    let timer = if m.message == WM_TIMER { m.wParam.0 } else { 0 };
+    format!("wake;class={};msg={:#x};timer={timer};us={}", String::from_utf16_lossy(&b[..n]), m.message, took.as_micros())
+}
+
 /// Destroys a window when there is one and clears its handle.
 fn destroy_win(cell: &SyncCell<Cell<HWND>>) {
     let h = cell.get();
@@ -2108,6 +2117,7 @@ pub fn w_win_main() -> i32 {
     };
     MSG.set(msg_hwnd);
     aether_core::sync::bind_ui_thread();
+    aether_core::trace::start();
     // Start kernel-authenticated Named Pipe for open requests (`\\.\pipe\aether-open`).
     crate::shell_ipc::start_open_pipe_server(msg_hwnd, WM_W12_OPEN);
     // Old `.prev` cleanup is deferred to T_START_TRIM (5 s post-boot) so logon paint stays instant.
@@ -2293,7 +2303,9 @@ pub fn w_win_main() -> i32 {
             let _ = TranslateMessage(&msg);
             let t0 = Instant::now();
             DispatchMessageW(&msg);
-            crate::log::note_stall(t0.elapsed(), msg.hwnd, msg.message, msg.wParam.0);
+            let took = t0.elapsed();
+            crate::log::note_stall(took, msg.hwnd, msg.message, msg.wParam.0);
+            aether_core::trace::event(|| trace_line(&msg, took));
         }
     }
     log("exit: message loop done");

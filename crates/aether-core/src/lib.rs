@@ -34,6 +34,7 @@ pub mod profile;
 pub mod reg;
 pub mod scroll_math;
 pub mod text_edit;
+pub mod trace;
 pub mod uia;
 pub mod worker;
 
