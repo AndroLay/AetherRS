@@ -58,8 +58,8 @@ pub const MEDIA: App = App {
     name: "AetherRS Media Player",
     desc: "Play music and videos, with a play queue, shuffle, and repeat.",
     types: &[
-        FileType { progid: "AetherRS.MediaPlayer.Audio", icon: SIID_AUDIOFILES, exts: crate::media::AUDIO },
-        FileType { progid: "AetherRS.MediaPlayer.Video", icon: SIID_VIDEOFILES, exts: crate::media::VIDEO },
+        FileType { progid: "AetherRS.MediaPlayer.Audio", icon: SIID_AUDIOFILES, exts: aether_schema::AUDIO_EXTS },
+        FileType { progid: "AetherRS.MediaPlayer.Video", icon: SIID_VIDEOFILES, exts: aether_schema::VIDEO_EXTS },
     ],
 };
 
@@ -218,7 +218,7 @@ pub fn edit_text(path: &str) -> bool {
 
 /// Switched on in AetherRS Settings and installed.
 pub fn enabled(app: &App) -> bool {
-    let st = crate::aether_settings::model::Store::new();
+    let st = aether_core::ini::IniStore::new();
     let on = st.get("apps", app.key).map(|v| v.trim().parse::<i32>().map(|n| n != 0).unwrap_or(true)).unwrap_or(true);
     on && exe_path(app).is_file()
 }
@@ -226,7 +226,7 @@ pub fn enabled(app: &App) -> bool {
 /// Whether an AetherRS app is set to replace the built-in Windows counterpart (`true`, default for max RAM savings)
 /// rather than running side-by-side (`false`, leaving built-in Windows triggers untouched).
 pub fn is_replace_mode(app: &App) -> bool {
-    let st = crate::aether_settings::model::Store::new();
+    let st = aether_core::ini::IniStore::new();
     let k = format!("{}_mode", app.key);
     !st.get("apps", &k).is_some_and(|v| v.trim().eq_ignore_ascii_case("sidebyside"))
 }
@@ -311,7 +311,7 @@ fn resolve_lnk_target(path: &str) -> Option<String> {
 
 /// Whether `[files] own` is enabled (defaults to true).
 pub fn files_own() -> bool {
-    let st = crate::aether_settings::model::Store::new();
+    let st = aether_core::ini::IniStore::new();
     st.get("files", "own")
         .map(|v| v.trim().parse::<i32>().map(|n| n != 0).unwrap_or(true))
         .unwrap_or(true)
@@ -319,7 +319,7 @@ pub fn files_own() -> bool {
 
 /// Whether `[files]` is configured in `AetherRS only` (`replace`) mode rather than `sidebyside`.
 pub fn files_replace_mode() -> bool {
-    let st = crate::aether_settings::model::Store::new();
+    let st = aether_core::ini::IniStore::new();
     let own = st
         .get("files", "own")
         .map(|v| v.trim().parse::<i32>().map(|n| n != 0).unwrap_or(true))
@@ -330,7 +330,7 @@ pub fn files_replace_mode() -> bool {
 
 /// Whether `[files]` is enabled in `Side-by-side` mode.
 pub fn files_side_by_side() -> bool {
-    let st = crate::aether_settings::model::Store::new();
+    let st = aether_core::ini::IniStore::new();
     let own = st
         .get("files", "own")
         .map(|v| v.trim().parse::<i32>().map(|n| n != 0).unwrap_or(true))
@@ -360,7 +360,7 @@ pub fn show_side_by_side_entry(exe: &str) -> bool {
 /// virus scan of a new file, a sleeping disk), and the taskbar must not wait. Other programs may end right after, so
 /// there it is done at once.
 fn start(cmd: &mut std::process::Command) -> bool {
-    if crate::shell::state::MSG.get().0.is_null() {
+    if crate::shell_ipc::shell_msg_window().is_none() {
         return cmd.spawn().is_ok();
     }
     let mut own = std::process::Command::new(cmd.get_program());
@@ -743,7 +743,7 @@ fn open_command(app: &App) -> String {
 /// True when AetherRS is configured in `Apps only` mode (`[shell] shell_mode=appsonly`):
 /// desktop, taskbar, and Start stay Windows, while enabled AetherRS apps stand in for Windows apps.
 pub fn apps_only_mode() -> bool {
-    crate::aether_settings::model::Store::new()
+    aether_core::ini::IniStore::new()
         .get("shell", "shell_mode")
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("appsonly"))
 }
@@ -860,7 +860,7 @@ fn launchable_enabled(dir: &std::path::Path, exe: &str, key: Option<&str>) -> bo
     if !dir.join(exe).is_file() {
         return false;
     }
-    let st = crate::aether_settings::model::Store::new();
+    let st = aether_core::ini::IniStore::new();
     match key {
         None => files_own(),
         Some(k) => st.get("apps", k).map(|v| v.trim().parse::<i32>().map(|n| n != 0).unwrap_or(true)).unwrap_or(true),

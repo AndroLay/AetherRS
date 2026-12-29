@@ -46,6 +46,13 @@ const PROFILE_ALLOWLIST: &[&str] = &[
 
 const MAX_PROFILE_FILE_BYTES: u64 = 2 * 1024 * 1024;
 
+static DOCTOR_HOOK: std::sync::OnceLock<fn() -> Vec<(&'static str, bool, String)>> = std::sync::OnceLock::new();
+
+/// Register the `aether doctor` check provider (wired by CLI/agent so `aether-shell-core` never depends on `agent`).
+pub fn set_doctor_hook(f: fn() -> Vec<(&'static str, bool, String)>) {
+    let _ = DOCTOR_HOOK.set(f);
+}
+
 /// Sanitize an INI file by redacting sensitive keys and user/path/token patterns.
 pub fn sanitize_ini_text(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
@@ -236,7 +243,7 @@ pub fn export_diagnostic_bundle(out_path: Option<&Path>) -> Result<PathBuf, Stri
     sys.push_str(&format!("Theme            : {}\n", ini.get_or("shell", "theme", "dark")));
     sys.push_str(&format!("Anim Preset      : {}\n", ini.get_or("shell", "animpreset", "performance")));
     sys.push_str("\nDoctor Checks\n-------------\n");
-    for (name, ok, detail) in crate::agent::actions::doctor() {
+    for (name, ok, detail) in DOCTOR_HOOK.get().map(|f| f()).unwrap_or_default() {
         sys.push_str(&format!(
             "{}  {name}: {}\n",
             if ok { "OK " } else { "-- " },

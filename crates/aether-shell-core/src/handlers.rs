@@ -211,7 +211,7 @@ fn tell_windows() {
 /// Also activates cleanly in `Apps only` mode when File Explorer replace mode and `catch` are enabled.
 pub fn sync(desktop: bool) {
     let exe = crate::log::exe_dir().join("aetherfiles.exe");
-    let catch = crate::aether_settings::model::Store::new().get("files", "catch").is_none_or(|v| v.trim() != "0");
+    let catch = aether_core::ini::IniStore::new().get("files", "catch").is_none_or(|v| v.trim() != "0");
     let want = (desktop || crate::apps::apps_only_mode()) && catch && exe.is_file() && crate::apps::files_replace_mode();
     let h = Handlers::default();
     let exe_s = exe.to_string_lossy();

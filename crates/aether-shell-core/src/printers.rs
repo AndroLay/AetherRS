@@ -22,6 +22,23 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use crate::wide::{pcw, to_wide_z};
 
+/// Minimal Bluetooth device descriptor used by printer discovery without coupling to shell Quick Settings.
+#[derive(Clone, Debug)]
+pub struct BtDeviceLite {
+    pub name: String,
+    pub address: u64,
+    pub cod: u32,
+    pub connected: bool,
+    pub remembered: bool,
+}
+
+static BT_DEVICES_HOOK: std::sync::OnceLock<fn() -> Vec<BtDeviceLite>> = std::sync::OnceLock::new();
+
+/// Register a Bluetooth device enumeration callback (wired by shell / Settings at startup).
+pub fn set_bt_devices_hook(f: fn() -> Vec<BtDeviceLite>) {
+    let _ = BT_DEVICES_HOOK.set(f);
+}
+
 // ---- Win32 Spooler FFI (`winspool.drv`) ----
 
 const PRINTER_ENUM_LOCAL: u32 = 0x0000_0002;
@@ -1038,7 +1055,7 @@ pub fn discover_all() -> Vec<DiscoveredPrinter> {
     out.extend(discover_mdns_printers());
 
     // 4) Bluetooth printers from paired/nearby Bluetooth devices
-    for bt in crate::shell::qs_ops::bt_devices() {
+    for bt in BT_DEVICES_HOOK.get().map(|f| f()).unwrap_or_default() {
         let major_imaging = (bt.cod & 0x1F00) == 0x0600 && (bt.cod & 0x0080) != 0;
         let by_name = is_mini_printer(&bt.name, "") || is_mobile_only_photo_printer(&bt.name) || bt.name.to_ascii_lowercase().contains("printer");
         if !major_imaging && !by_name {

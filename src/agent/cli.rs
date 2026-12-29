@@ -272,6 +272,7 @@ pub fn main() -> i32 {
         return run_history_cli(&all[1..]);
     }
     if cmd == "doctor" && all[1..].iter().any(|x| x == "--bundle") {
+        crate::diag_bundle::set_doctor_hook(crate::agent::actions::doctor);
         let json = all[1..].iter().any(|x| x == "--json");
         let out_arg = all[1..]
             .iter()

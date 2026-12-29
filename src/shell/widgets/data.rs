@@ -116,7 +116,7 @@ static EXTRA: Mutex<Extra> = Mutex::new(Extra {
     photo_none: false,
 });
 
-pub(crate) fn extra() -> std::sync::MutexGuard<'static, Extra> {
+fn extra() -> std::sync::MutexGuard<'static, Extra> {
     EXTRA.lock().unwrap_or_else(|e| e.into_inner())
 }
 

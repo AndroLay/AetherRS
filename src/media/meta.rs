@@ -20,14 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 /// Album art decoded on a worker; `LPARAM` = `Box<Art>`.
 pub const WM_ART: u32 = WM_APP + 3;
 
-pub const AUDIO: &[&str] = &[
-    "mp3", "m4a", "aac", "adts", "wma", "wav", "flac", "alac", "ogg", "oga", "opus", "ac3", "ec3", "amr", "3ga", "aif", "aiff",
-    "aifc", "mka", "m4b",
-];
-pub const VIDEO: &[&str] = &[
-    "mp4", "m4v", "mp4v", "mov", "wmv", "asf", "avi", "mkv", "mk3d", "webm", "3gp", "3gpp", "3g2", "3gp2", "ts", "m2ts", "mts",
-    "tts", "m2t", "mpg", "mpeg", "mpe", "m2v", "wtv", "dvr-ms", "ogv",
-];
+pub use aether_schema::{AUDIO_EXTS as AUDIO, VIDEO_EXTS as VIDEO};
 
 pub fn ext_of(path: &str) -> String {
     Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()

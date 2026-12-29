@@ -400,8 +400,8 @@ pub fn rss(x: &str, max: usize) -> Vec<Story> {
         let plain = |t: &str| {
             let t = t.strip_prefix("<![CDATA[").and_then(|t| t.strip_suffix("]]>")).unwrap_or(t);
             // Feeds often escape twice ("&amp;#8217;").
-            let once = crate::files::content::xml_text(t);
-            crate::files::content::xml_text(&once).split_whitespace().collect::<Vec<_>>().join(" ")
+            let once = crate::xml_text(t);
+            crate::xml_text(&once).split_whitespace().collect::<Vec<_>>().join(" ")
         };
         let (title, link) = (tag(item, "title").map(plain).unwrap_or_default(), tag(item, "link").map(plain).unwrap_or_default());
         if title.is_empty() || !web_link(&link) {

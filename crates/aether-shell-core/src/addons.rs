@@ -265,13 +265,12 @@ pub fn record_failure(path: &str, name: &str, reason: &str) -> bool {
         let ini = crate::ini::IniStore::from_path(dir.join("settings.ini"));
         let _ = ini.set(SECTION, &key, "0");
         crate::log::log(&format!("add-ons circuit breaker tripped: {} ({reason}) — disabled automatically", p.path));
-        crate::shell::notif_worker::push(crate::shell::prelude::NtNotif {
-            app: "AetherRS".into(),
-            title: format!("{} was turned off automatically", p.name),
-            body: format!("Repeated errors ({reason}). Re-enable in Settings > Store & Add-ons."),
-            t: now,
-            ..Default::default()
-        });
+        push_notify(
+            "AetherRS",
+            &format!("{} was turned off automatically", p.name),
+            &format!("Repeated errors ({reason}). Re-enable in Settings > Store & Add-ons."),
+            now,
+        );
     }
     tripped
 }
@@ -343,6 +342,19 @@ pub fn decide(all_on: bool, paused: bool, this_on: bool, known: bool) -> Answer 
     }
 }
 
+static NOTIFY_HOOK: std::sync::OnceLock<fn(&str, &str, &str, u64)> = std::sync::OnceLock::new();
+
+/// Register a UI toast callback (called by `aethershell` at startup so `aether-shell-core` stays UI-free).
+pub fn set_notify_hook(f: fn(&str, &str, &str, u64)) {
+    let _ = NOTIFY_HOOK.set(f);
+}
+
+fn push_notify(app: &str, title: &str, body: &str, t: u64) {
+    if let Some(f) = NOTIFY_HOOK.get() {
+        f(app, title, body, t);
+    }
+}
+
 /// Counts messages: `false` when a program sends more than anybody could read.
 #[derive(Default)]
 pub struct Meter(HashMap<String, (u64, u32)>);
@@ -382,13 +394,12 @@ pub fn admit(pid: u32, place: Place) -> Option<Program> {
         Answer::New => {
             if remember(&file(), &p) {
                 crate::log::log(&format!("add-ons: {} shows something for the first time", p.path));
-                crate::shell::notif_worker::push(crate::shell::prelude::NtNotif {
-                    app: "AetherRS".into(),
-                    title: format!("{} now shows live info", p.name),
-                    body: "In Settings, under Add-ons, you choose where it may appear.".into(),
-                    t: now,
-                    ..Default::default()
-                });
+                push_notify(
+                    "AetherRS",
+                    &format!("{} now shows live info", p.name),
+                    "In Settings, under Add-ons, you choose where it may appear.",
+                    now,
+                );
             }
         }
     }

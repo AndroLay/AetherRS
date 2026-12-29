@@ -170,7 +170,7 @@ pub fn set_disabled(c: WinComp, disable: bool) -> bool {
     } else {
         restore(c);
     }
-    crate::aether_settings::model::notify_shell();
+    aether_core::app_frame::broadcast_settings_changed();
     ok || spec(c).stop_host.is_some()
 }
 

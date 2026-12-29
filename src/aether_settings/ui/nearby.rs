@@ -231,6 +231,18 @@ fn scan_printers_bg() {
     }
     bt::invalidate_panel();
     let _ = std::thread::Builder::new().name("printers-scan".into()).spawn(|| {
+        crate::printers::set_bt_devices_hook(|| {
+            bt::bt_devices()
+                .into_iter()
+                .map(|d| crate::printers::BtDeviceLite {
+                    name: d.name,
+                    address: d.address,
+                    cod: d.cod,
+                    connected: d.connected,
+                    remembered: d.remembered,
+                })
+                .collect()
+        });
         let found = crate::printers::discover_all();
         if let Ok(mut g) = FOUND_PRINTERS.lock() {
             *g = found;

@@ -117,7 +117,7 @@ fn ext_of(p: &Path) -> String {
 }
 
 /// Types that never hold readable text, so they aren't opened at all.
-pub(crate) fn known_binary(p: &Path) -> bool {
+pub fn known_binary(p: &Path) -> bool {
     const SKIP: &str = " exe dll sys lib obj o pdb rlib rmeta msi cab iso img vhd vhdx vmdk zip 7z rar gz xz bz2 zst tar jar apk \
         jpg jpeg jfif png gif bmp webp heic heif avif tif tiff ico psd raw cr2 nef arw \
         mp3 flac wav ogg m4a aac opus wma mp4 mkv avi mov webm wmv m4v flv \
@@ -126,7 +126,7 @@ pub(crate) fn known_binary(p: &Path) -> bool {
     !e.is_empty() && SKIP.contains(&format!(" {e} "))
 }
 
-pub(crate) fn file_has(p: &Path, needle: &str) -> bool {
+pub fn file_has(p: &Path, needle: &str) -> bool {
     if known_binary(p) {
         return false;
     }
@@ -174,58 +174,7 @@ pub fn text_has(b: &[u8], needle: &str) -> bool {
 }
 
 /// The text of a document part: tags removed, paragraphs and cells kept apart.
-pub fn xml_text(x: &str) -> String {
-    let mut out = String::with_capacity(x.len() / 2);
-    let mut rest = x;
-    while let Some(i) = rest.find('<') {
-        unescape(&rest[..i], &mut out);
-        let Some(j) = rest[i..].find('>') else { return out };
-        let tag = &rest[i + 1..i + j];
-        let name = tag.trim_start_matches('/').split([' ', '/']).next().unwrap_or("");
-        if matches!(name, "w:p" | "a:p" | "si" | "c" | "row" | "p" | "div" | "br" | "w:br" | "w:tab" | "text:p" | "text:h" | "table:table-cell" | "li" | "h1" | "h2" | "h3") {
-            out.push(if name == "w:tab" { ' ' } else { '\n' });
-        }
-        rest = &rest[i + j + 1..];
-    }
-    unescape(rest, &mut out);
-    out
-}
-
-fn unescape(s: &str, out: &mut String) {
-    let mut rest = s;
-    while let Some(i) = rest.find('&') {
-        out.push_str(&rest[..i]);
-        rest = &rest[i..];
-        let end = rest.char_indices().take(12).find(|c| c.1 == ';').map(|c| c.0);
-        let c = end.and_then(|e| match &rest[1..e] {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            "nbsp" => Some(' '),
-            n => {
-                let n = n.strip_prefix('#')?;
-                let v = match n.strip_prefix(['x', 'X']) {
-                    Some(h) => u32::from_str_radix(h, 16).ok()?,
-                    None => n.parse().ok()?,
-                };
-                char::from_u32(v)
-            }
-        });
-        match (c, end) {
-            (Some(c), Some(e)) => {
-                out.push(c);
-                rest = &rest[e + 1..];
-            }
-            _ => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-}
+pub use aether_schema::xml_text;
 
 // ---------------------------------------------------------------- zip
 

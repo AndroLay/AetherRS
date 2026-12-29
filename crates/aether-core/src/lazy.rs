@@ -50,8 +50,10 @@ macro_rules! w12_lazy {
                 }
             }
             if !ptr.is_null() {
-                let f: P = ::std::mem::transmute(ptr);
-                f($($a),*)
+                unsafe {
+                    let f: P = ::std::mem::transmute(ptr);
+                    f($($a),*)
+                }
             } else {
                 $fail
             }

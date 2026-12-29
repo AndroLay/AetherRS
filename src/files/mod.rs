@@ -8,7 +8,7 @@ pub mod extras;
 pub mod frame;
 pub mod icon_pipeline;
 pub mod model;
-pub mod content;
+pub use aether_index::content;
 pub mod search_ui;
 pub(crate) mod search_view;
 pub mod state;

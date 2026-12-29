@@ -23,7 +23,7 @@ pub struct TerminalEntry {
 }
 
 /// Find an executable through the Windows search path.
-pub(crate) fn find_program(exe: &str) -> Option<String> {
+pub fn find_program(exe: &str) -> Option<String> {
     let name: Vec<u16> = exe.encode_utf16().chain(std::iter::once(0)).collect();
     let mut buffer = [0u16; 512];
     let len = unsafe {
@@ -117,7 +117,7 @@ fn find_in_locations(exe: &str, extras: &[PathBuf]) -> Option<String> {
 }
 
 /// Resolve an installed Nushell executable across PATH, WinGet, Scoop, Cargo, Chocolatey, and Program Files.
-pub(crate) fn nushell_path() -> Option<String> {
+pub fn nushell_path() -> Option<String> {
     let mut extras: Vec<PathBuf> = Vec::new();
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         let base = PathBuf::from(&local);
@@ -145,7 +145,7 @@ pub(crate) fn nushell_path() -> Option<String> {
 }
 
 /// Resolve PowerShell 7 (`pwsh.exe`) across PATH, Program Files, WindowsApps, and WinGet/Scoop.
-pub(crate) fn pwsh_path() -> Option<String> {
+pub fn pwsh_path() -> Option<String> {
     let mut extras = Vec::new();
     if let Some(pf) = std::env::var_os("ProgramFiles") {
         let base = PathBuf::from(&pf).join("PowerShell");
@@ -156,7 +156,7 @@ pub(crate) fn pwsh_path() -> Option<String> {
 }
 
 /// Resolve Git Bash (`bash.exe`) for ConPTY or external terminal launches.
-pub(crate) fn git_bash_path() -> Option<String> {
+pub fn git_bash_path() -> Option<String> {
     let mut extras = Vec::new();
     for env_k in ["ProgramFiles", "ProgramFiles(x86)"] {
         if let Some(pf) = std::env::var_os(env_k) {
@@ -178,12 +178,12 @@ pub(crate) fn git_bash_path() -> Option<String> {
 }
 
 /// Resolve Windows Subsystem for Linux (`wsl.exe`) when actually installed.
-pub(crate) fn wsl_path() -> Option<String> {
+pub fn wsl_path() -> Option<String> {
     find_program("wsl.exe")
 }
 
 /// Resolve Windows Terminal (`wt.exe`).
-pub(crate) fn wt_path() -> Option<String> {
+pub fn wt_path() -> Option<String> {
     find_in_locations("wt.exe", &[])
 }
 
@@ -238,7 +238,7 @@ fn conemu_path() -> Option<String> {
 }
 
 /// Extract non-hidden profile names from Windows Terminal's `settings.json` (zero-dependency parser).
-pub(crate) fn windows_terminal_profiles() -> Vec<String> {
+pub fn windows_terminal_profiles() -> Vec<String> {
     let Some(local) = std::env::var_os("LOCALAPPDATA") else { return Vec::new() };
     let pkgs = PathBuf::from(&local).join("Packages");
     let mut settings_file = None;
@@ -343,7 +343,7 @@ fn custom_ini_path() -> PathBuf {
         .unwrap_or_else(|| crate::log::exe_dir().join("terminals.ini"))
 }
 
-pub(crate) fn load_custom_terminals() -> Vec<TerminalEntry> {
+pub fn load_custom_terminals() -> Vec<TerminalEntry> {
     let Ok(raw) = std::fs::read_to_string(custom_ini_path()) else {
         return Vec::new();
     };
@@ -391,7 +391,7 @@ fn save_custom_terminals(list: &[TerminalEntry]) -> std::io::Result<()> {
 }
 
 /// Validate and register a custom terminal executable for the current user.
-pub(crate) fn add_custom_terminal(name: &str, exe_path: &str, args: &str) -> Result<String, String> {
+pub fn add_custom_terminal(name: &str, exe_path: &str, args: &str) -> Result<String, String> {
     let clean_name = name.trim().replace(['|', '\r', '\n'], "");
     let clean_exe = exe_path.trim().trim_matches('"').to_string();
     let clean_args = args.trim().replace(['|', '\r', '\n'], "");
@@ -421,7 +421,7 @@ pub(crate) fn add_custom_terminal(name: &str, exe_path: &str, args: &str) -> Res
 }
 
 /// Remove a custom terminal by name. Returns true if one was removed.
-pub(crate) fn remove_custom_terminal(name: &str) -> bool {
+pub fn remove_custom_terminal(name: &str) -> bool {
     let mut list = load_custom_terminals();
     let before = list.len();
     list.retain(|t| !t.label.eq_ignore_ascii_case(name) && !t.id.eq_ignore_ascii_case(name));
@@ -434,7 +434,7 @@ pub(crate) fn remove_custom_terminal(name: &str) -> bool {
 }
 
 /// Detect every installed terminal emulator, Windows Terminal profile, CLI shell, and custom terminal.
-pub(crate) fn detect_all() -> Vec<TerminalEntry> {
+pub fn detect_all() -> Vec<TerminalEntry> {
     let mut out = Vec::new();
     if let Some(wt) = wt_path() {
         out.push(TerminalEntry {
@@ -497,15 +497,15 @@ pub(crate) fn detect_all() -> Vec<TerminalEntry> {
 }
 
 /// Configured default external terminal ID (`[files] ext_terminal`), empty = Automatic.
-pub(crate) fn selected_external_id() -> String {
-    crate::aether_settings::model::Store::new()
+pub fn selected_external_id() -> String {
+    aether_core::ini::IniStore::new()
         .get("files", "ext_terminal")
         .map(|s| s.trim().to_string())
         .unwrap_or_default()
 }
 
 /// Human-readable label of the active default terminal for Settings.
-pub(crate) fn selected_external_label() -> String {
+pub fn selected_external_label() -> String {
     let pref = selected_external_id();
     let all = detect_all();
     if pref.is_empty() {
@@ -520,7 +520,7 @@ pub(crate) fn selected_external_label() -> String {
 
 /// Open the user's configured default terminal in `cwd` (or user profile if empty).
 /// Falls back automatically if a previously selected terminal was uninstalled or moved.
-pub(crate) fn open_external(owner: Option<HWND>, cwd: &str, as_admin: bool) -> bool {
+pub fn open_external(owner: Option<HWND>, cwd: &str, as_admin: bool) -> bool {
     let dir = if !cwd.is_empty() && Path::new(cwd).is_dir() {
         cwd.to_string()
     } else {
@@ -579,7 +579,7 @@ pub(crate) fn open_external(owner: Option<HWND>, cwd: &str, as_admin: bool) -> b
 }
 
 /// Resolve the built-in F4 ConPTY shell command for `[files] terminal`.
-pub(crate) fn resolve_conpty_shell(pref: &str) -> String {
+pub fn resolve_conpty_shell(pref: &str) -> String {
     let default_win = || -> String {
         if let Some(p) = pwsh_path() {
             return format!("\"{p}\" -NoLogo");

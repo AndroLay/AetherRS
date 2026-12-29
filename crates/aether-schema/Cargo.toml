@@ -4,4 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Zero-dependency canonical settings.ini schema, Look vs Backup key contracts, and shared enums for AetherRS"
+description = "Zero-Win32 canonical settings.ini schema, Look vs Backup contracts, pure shell/app logic, and AetherEvent definitions"
+
+[dependencies]
+aether-json = { path = "../aether-json" }
+aether-tz = { path = "../aether-tz" }
+aether-zip = { path = "../aether-zip" }
+
+[build-dependencies]
+aether-build = { path = "../aether-build" }

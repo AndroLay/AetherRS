@@ -62,7 +62,7 @@ pub struct Places {
 }
 
 fn fold(s: &str) -> String {
-    s.chars().map(crate::fastsearch::fold_char).collect()
+    s.chars().map(aether_index::query::fold_char).collect()
 }
 
 /// "North Sulawesi, Indonesia" is in "Indonesia".
@@ -235,11 +235,11 @@ pub fn location_consent_off() -> bool {
 /// from an OpenStreetMap Nominatim `reverse?format=jsonv2&addressdetails=1` response.
 /// Never invents a subdistrict when the response has none.
 pub fn parse_nominatim_place(body: &str) -> Option<(String, String)> {
-    let j = crate::agent::json::Json::parse(body).ok()?;
-    let addr = j.get("address");
+    let j = aether_json::Json::parse(body).ok()?;
+    let addr = j.get("address")?;
     let pick = |keys: &[&str]| -> Option<String> {
         for &k in keys {
-            if let Some(s) = addr.get(k).str().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(s) = addr.get_str(k).map(str::trim).filter(|s| !s.is_empty()) {
                 return Some(s.to_string());
             }
         }

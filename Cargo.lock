@@ -47,6 +47,12 @@ version = "0.8.0-dev"
 [[package]]
 name = "aether-index"
 version = "0.8.0-dev"
+dependencies = [
+ "aether-core",
+ "aether-schema",
+ "flate2",
+ "windows",
+]
 
 [[package]]
 name = "aether-island-ctl"
@@ -111,6 +117,12 @@ dependencies = [
 [[package]]
 name = "aether-schema"
 version = "0.8.0-dev"
+dependencies = [
+ "aether-build",
+ "aether-json",
+ "aether-tz",
+ "aether-zip",
+]
 
 [[package]]
 name = "aether-sensors"
@@ -143,8 +155,14 @@ name = "aether-shell-core"
 version = "0.8.0-dev"
 dependencies = [
  "aether-core",
+ "aether-http",
+ "aether-index",
+ "aether-json",
  "aether-schema",
  "aether-theme",
+ "aether-zip",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

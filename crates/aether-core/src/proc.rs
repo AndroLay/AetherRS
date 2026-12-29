@@ -247,3 +247,90 @@ pub fn program_name(pid: u32) -> String {
         })
         .unwrap_or_else(|| format!("Process {pid}"))
 }
+
+/// Outcome of launching a single elevated child process via UAC (`ShellExecuteExW` with `"runas"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ElevatedResult {
+    /// The elevated child ran and exited with this Win32 exit code.
+    Exited(u32),
+    /// The user declined the Windows UAC prompt (`ERROR_CANCELLED`).
+    Cancelled,
+    /// Launching the elevated process failed with this Win32/HRESULT error code.
+    LaunchFailed(u32),
+}
+
+/// Returns true when the current process already runs with an elevated administrator token.
+pub fn is_elevated() -> bool {
+    use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    let mut tok = HANDLE::default();
+    // SAFETY: queries our own process token and closes it before returning.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).is_err() {
+            return false;
+        }
+        let mut elev = TOKEN_ELEVATION::default();
+        let mut out_len = 0u32;
+        let ok = GetTokenInformation(
+            tok,
+            TokenElevation,
+            Some((&raw mut elev).cast()),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut out_len,
+        )
+        .is_ok();
+        let _ = CloseHandle(tok);
+        ok && elev.TokenIsElevated != 0
+    }
+}
+
+/// Launch `exe` once with Windows UAC (`runas`), preserving working directory and arguments, waiting for
+/// completion, and capturing the real child exit code. Never retries on cancellation or failure.
+pub fn run_elevated(
+    owner: HWND,
+    exe: &Path,
+    args: &str,
+    work_dir: &Path,
+    show: i32,
+) -> ElevatedResult {
+    use crate::wide::{pcw, to_wide_z};
+    use windows::Win32::Foundation::{GetLastError, ERROR_CANCELLED};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+    let file = to_wide_z(&exe.to_string_lossy());
+    let params = to_wide_z(args);
+    let dir = to_wide_z(&work_dir.to_string_lossy());
+    let verb = to_wide_z("runas");
+    let hwnd = if !owner.0.is_null() && unsafe { IsWindow(Some(owner)) }.as_bool() {
+        owner
+    } else {
+        HWND::default()
+    };
+    let mut si = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        hwnd,
+        lpVerb: pcw(&verb),
+        lpFile: pcw(&file),
+        lpParameters: pcw(&params),
+        lpDirectory: if work_dir.as_os_str().is_empty() { windows::core::PCWSTR::null() } else { pcw(&dir) },
+        nShow: show,
+        ..Default::default()
+    };
+    // SAFETY: all wide buffers live across `ShellExecuteExW`; `si.hProcess` is waited on and closed once.
+    unsafe {
+        match ShellExecuteExW(&mut si) {
+            Ok(()) if !si.hProcess.is_invalid() => {
+                WaitForSingleObject(si.hProcess, INFINITE);
+                let mut code = 1u32;
+                let got = GetExitCodeProcess(si.hProcess, &mut code).is_ok();
+                let _ = CloseHandle(si.hProcess);
+                if got { ElevatedResult::Exited(code) } else { ElevatedResult::LaunchFailed(GetLastError().0) }
+            }
+            Ok(()) => ElevatedResult::LaunchFailed(0),
+            Err(_) if GetLastError() == ERROR_CANCELLED => ElevatedResult::Cancelled,
+            Err(e) => ElevatedResult::LaunchFailed(e.code().0 as u32),
+        }
+    }
+}

@@ -1,135 +1,65 @@
-//! AetherRS's core library.
-//! Every program in `src/bin` is a thin entry point; what it does lives in the modules below.
+//! AetherRS transitional root library facade during §8 true modular migration.
+//! All Layer 0/1 shared logic lives in `crates/*`; app clusters migrate to `apps/*` across Langkah 2–7.
 
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
-/// Foundational zero-bloat primitives (`app_frame`, `canvas`, `crash`, `fmt`, `ini`, `log`, `reg`, `sync`, `wide`).
+// ---- Layer 0: `aether-core` ----
 pub use aether_core as core;
-pub use aether_core::app_frame;
-pub use aether_core::text_edit;
-pub use aether_core::canvas;
-pub use aether_core::crash;
-pub use aether_core::fmt;
-pub use aether_core::ini;
-pub use aether_core::lang;
-pub use aether_core::log;
-pub use aether_core::reg;
-pub use aether_core::sync;
-pub use aether_core::wide;
-pub mod shell_ipc;
+pub use aether_core::{
+    app_frame, canvas, crash, envs, fmt, ini, lang, lazy, log, procs, profile, reg, sync,
+    text_edit, wide,
+};
+pub use aether_core::{w12_lazy, w12_lazy_void};
+
+// ---- Layer 1: `aether-schema` (pure zero-Win32) ----
+pub use aether_schema::{
+    bar_plan, cal_logic, diag, dock_logic, downloads, events as schema_events, gesture_logic,
+    gov_logic, media_calm, nl_json, start_lists, stophosts, switcher_logic, tasks_logic,
+    themepack, ui_logic, vdfile, version, why, widget_logic,
+};
+
+// ---- Layer 1: `aether-index` (zero-UI search & AEPCIX02 Deflate index) ----
+pub use aether_index::{fm_logic, pcindex};
+
+// ---- Layer 1: `aether-shell-core` (OS services, shell IPC, policies, events, RPC) ----
+pub use aether_shell_core::{
+    addon_sandbox, addon_store, addons, apps, battery, diag_bundle, events, focus, gamebar, guide,
+    handlers, logon_task, notif_db, picfile, places, printers, query, rpc as shell_rpc, search,
+    shell_ipc, terminal_shell, to_windows, tones, uwp_cleanup, wall_library, watch, wifi,
+    win_components, win_widgets_policy,
+};
+
+// ---- Layer 1: Zero-dependency SDKs & data crates ----
+pub use aether_ical as ical;
+pub use aether_island_sdk as island_sdk;
+pub use aether_theme as theme;
+pub use aether_tz as tz;
+pub use aether_widget_sdk as widget_sdk;
+
+// ---- App modules (migrating to `apps/aether-*` in Langkah 2..7) ----
 pub mod agent;
-/// Prelaunched/cloaked UWP splash window dismissal before Explorer teardown.
-pub mod uwp_cleanup;
-
-// Plain logic (no Win32); its tests are in `tests/`.
-pub mod query;
-pub mod search;
-pub mod nl_json;
-pub mod start_lists;
-pub mod ui_logic;
-pub mod cal_logic;
-pub mod gesture_logic;
-pub mod dock_logic;
-pub mod switcher_logic;
-pub mod widget_logic;
-pub mod bar_plan;
-pub mod places;
-pub mod envs;
-pub mod focus;
-pub mod tones;
-pub mod themepack;
 pub mod icon_convert;
-pub mod wifi;
-pub mod tasks_logic;
-pub mod media_calm;
-pub mod downloads;
-pub mod stophosts;
-pub mod diag;
-pub mod diag_bundle;
-pub mod lazy;
-pub mod vdfile;
-pub mod fm_logic;
-pub mod gov_logic;
-pub mod guide;
-pub mod addon_store;
-pub mod addon_sandbox;
-
-// Shell (UI Win32/D2D).
 pub mod shell;
-
-// The file manager (aetherfiles).
 pub mod files;
 pub mod form;
 pub mod aether_settings;
-pub(crate) mod terminal_shell;
-
-// AetherRS's versions of the Windows system apps.
 pub mod taskmgr;
-pub mod notif_db;
-pub(crate) mod picfile;
 pub mod photos;
-pub mod profile;
-/// Media Player (`aethermedia.exe`).
 pub mod media;
-/// Disk Cleanup & Storage (`aethercleanup.exe`).
 pub mod cleanup;
-/// Multi-tab Notepad (`aethernotepad.exe`).
 pub mod notepad;
-/// Calculator (`aethercalc.exe`).
 pub mod calc;
-/// Clock (`aetherclock.exe`).
 pub mod clock;
-/// Snipping Tool editor (`aethersnip.exe`).
 pub mod snip;
-/// Live wallpaper (`aetherwall.exe`).
 pub mod livewall;
-/// Volume Mixer (`aethervolmixer.exe`).
 pub mod volmixer;
-/// File Copy/Move Progress Dialog (`aethercopy.exe`).
 pub mod copy_dlg;
-/// System & MMC Tools (`aetheradmin.exe`: Services, Event Viewer, Registry, Devices, Disks).
 pub mod admin;
-/// Updates of Windows and of installed programs (Settings > Updates).
 pub mod updates;
-/// Fast File Search (`aethersearch.exe`).
 pub mod fastsearch;
-pub mod pcindex;
-/// Sound Recorder (`aetherrecorder.exe`).
 pub mod recorder;
-/// Camera (`aethercam.exe`).
 pub mod camera;
-/// Per-user Installer & Uninstaller (`aethersetup.exe`).
 pub mod installer;
-/// The moving sky with the kite, for the installer and AetherRS Settings.
 pub mod sky;
-/// Switches, routing, and file-handler registration for the AetherRS apps.
-pub mod apps;
 pub mod apps_triggers;
-pub mod watch;
-pub mod procs;
-pub mod to_windows;
-pub mod why;
-pub mod addons;
-pub mod logon_task;
-pub mod handlers;
-pub mod gamebar;
-pub mod printers;
-pub mod version;
-pub mod win_components;
-pub mod win_widgets_policy;
-/// Daily utility tools (`aethertools.exe`: PDF reader/merge/split, WIA scanner + OCR, personal backup, QR reader/generator).
 pub mod tools;
-/// Pictures and videos the user collected for the desktop.
-pub mod wall_library;
-/// What the battery can still hold.
-pub mod battery;
-/// Re-export of the modular Aether Island Activity Engine & Named Pipe SDK.
-pub use aether_island_sdk as island_sdk;
-/// Re-export of the zero-dependency wallpaper-adaptive theme & contrast crate.
-pub use aether_theme as theme;
-/// Re-export of the zero-dependency universal Windows time-zone & clock formatter crate.
-pub use aether_tz as tz;
-/// Re-export of the zero-dependency RFC 5545 iCalendar parser (Google/Outlook/iCloud .ics).
-pub use aether_ical as ical;
-/// Re-export of the zero-dependency Desktop Widget SDK, declarative UI nodes, and board layout engine.
-pub use aether_widget_sdk as widget_sdk;

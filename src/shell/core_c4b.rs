@@ -1830,6 +1830,27 @@ fn register_full_shell_hooks() {
 /// start, or no shell is running (diag); 2 = invalid --diag-cycle arguments.
 pub fn w_win_main() -> i32 {
     register_full_shell_hooks();
+    crate::addons::set_notify_hook(|app, title, body, t| {
+        crate::shell::notif_worker::push(crate::shell::prelude::NtNotif {
+            app: app.to_string(),
+            title: title.to_string(),
+            body: body.to_string(),
+            t,
+            ..Default::default()
+        });
+    });
+    crate::printers::set_bt_devices_hook(|| {
+        crate::shell::qs_ops::bt_devices()
+            .into_iter()
+            .map(|d| crate::printers::BtDeviceLite {
+                name: d.name,
+                address: d.address,
+                cod: d.cod,
+                connected: d.connected,
+                remembered: d.remembered,
+            })
+            .collect()
+    });
     // instance handle and crash filter.
     let hi = unsafe { GetModuleHandleW(PCWSTR::null()) }
         .map(|h| HINSTANCE(h.0))

@@ -172,24 +172,24 @@ pub fn set_via_uac(owner: windows::Win32::Foundation::HWND, disable: bool) -> Re
         std::env::current_exe().map_err(|_| "Could not locate installer helper".to_string())?
     };
     let arg = if disable { "--win-widgets=0" } else { "--win-widgets=1" };
-    match crate::updates::run_elevated(
+    match aether_core::proc::run_elevated(
         owner,
         &exe,
         arg,
         &dir,
         windows::Win32::UI::WindowsAndMessaging::SW_HIDE.0,
     ) {
-        crate::updates::ElevatedResult::Exited(0) => {
+        aether_core::proc::ElevatedResult::Exited(0) => {
             let _ = crate::reg::set_our_dword(OWNER_VALUE, u32::from(disable));
             Ok(())
         }
-        crate::updates::ElevatedResult::Cancelled => {
+        aether_core::proc::ElevatedResult::Cancelled => {
             Err("Cancelled: administrator permission is required to change Windows Widgets policy.".into())
         }
-        crate::updates::ElevatedResult::Exited(code) => {
+        aether_core::proc::ElevatedResult::Exited(code) => {
             Err(format!("Windows Widgets policy update failed (exit code {code})."))
         }
-        crate::updates::ElevatedResult::LaunchFailed(code) => {
+        aether_core::proc::ElevatedResult::LaunchFailed(code) => {
             Err(format!("Could not launch elevated helper (Windows error {code})."))
         }
     }

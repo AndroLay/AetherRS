@@ -1,7 +1,44 @@
-//! Layer 1 (`aether-shell-core`): pure shell snapshot types, DPI/monitor geometry, and color helpers.
+//! Layer 1 (`aether-shell-core`): pure shell snapshot types, DPI/monitor geometry, shell IPC,
+//! Windows system policy/services, headless RPC bridge, and deterministic `AetherEvent` dispatcher.
 //!
-//! Strictly contains ZERO global `SyncCell` state, ZERO Taskbar/Start/QS UI, and ZERO WinRT imports
-//! so standalone surfaces (`aetherisland`, `aetherwidgets`, `aetherwall`) can depend on it cleanly.
+//! Strictly contains ZERO global `SyncCell` shell-UI state, ZERO Taskbar/Start/QS UI, and ZERO `aether-ui`
+//! dependency so standalone surfaces and detached app clusters can depend on it cleanly.
+
+#![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
+
+pub(crate) use aether_core::{ini, lang, log, reg, sync, wide};
+pub(crate) use aether_core::{w12_lazy, w12_lazy_void};
+pub(crate) use aether_schema::{themepack, why, widget_logic};
+
+pub mod addon_sandbox;
+pub mod addon_store;
+pub mod addons;
+pub mod apps;
+pub mod battery;
+pub mod diag_bundle;
+pub mod events;
+pub mod focus;
+pub mod gamebar;
+pub mod guide;
+pub mod handlers;
+pub mod logon_task;
+pub mod notif_db;
+pub mod picfile;
+pub mod places;
+pub mod printers;
+pub mod query;
+pub mod rpc;
+pub mod search;
+pub mod shell_ipc;
+pub mod terminal_shell;
+pub mod to_windows;
+pub mod tones;
+pub mod uwp_cleanup;
+pub mod wall_library;
+pub mod watch;
+pub mod wifi;
+pub mod win_components;
+pub mod win_widgets_policy;
 
 /// Stateless snapshot of active media playback (populated by `aether-sensors`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

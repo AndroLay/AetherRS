@@ -1,7 +1,96 @@
 //! Layer 1 (`aether-schema`): canonical `settings.ini` schema, Look vs Backup contracts,
 //! centralized shortcuts model, and shared strongly-typed configuration enums (zero dependencies).
 
+pub mod bar_plan;
+pub mod cal_logic;
+pub mod diag;
+pub mod dock_logic;
+pub mod downloads;
+pub mod events;
+pub mod gesture_logic;
+pub mod gov_logic;
+pub mod media_calm;
+pub mod nl_json;
 pub mod shortcuts;
+pub mod start_lists;
+pub mod stophosts;
+pub mod switcher_logic;
+pub mod tasks_logic;
+pub mod themepack;
+pub mod ui_logic;
+pub mod vdfile;
+pub mod version;
+pub mod why;
+pub mod widget_logic;
+
+/// Canonical audio extensions supported by AetherRS Media Player and file-handler registration.
+pub const AUDIO_EXTS: &[&str] = &[
+    "mp3", "m4a", "aac", "adts", "wma", "wav", "flac", "alac", "ogg", "oga", "opus", "ac3", "ec3", "amr", "3ga", "aif", "aiff",
+    "aifc", "mka", "m4b",
+];
+
+/// Canonical video extensions supported by AetherRS Media Player and file-handler registration.
+pub const VIDEO_EXTS: &[&str] = &[
+    "mp4", "m4v", "mp4v", "mov", "wmv", "asf", "avi", "mkv", "mk3d", "webm", "3gp", "3gpp", "3g2", "3gp2", "ts", "m2ts", "mts",
+    "tts", "m2t", "mpg", "mpeg", "mpe", "m2v", "wtv", "dvr-ms", "ogv",
+];
+
+/// Strip XML/HTML tags and decode standard entities (`&amp;`, `&lt;`, numeric `&#...;`), preserving paragraph breaks.
+pub fn xml_text(x: &str) -> String {
+    let mut out = String::with_capacity(x.len() / 2);
+    let mut rest = x;
+    while let Some(i) = rest.find('<') {
+        unescape_xml(&rest[..i], &mut out);
+        let Some(j) = rest[i..].find('>') else { return out };
+        let tag = &rest[i + 1..i + j];
+        let name = tag.trim_start_matches('/').split([' ', '/']).next().unwrap_or("");
+        if matches!(
+            name,
+            "w:p" | "a:p" | "si" | "c" | "row" | "p" | "div" | "br" | "w:br" | "w:tab" | "text:p" | "text:h" | "table:table-cell" | "li" | "h1" | "h2" | "h3"
+        ) {
+            out.push(if name == "w:tab" { ' ' } else { '\n' });
+        }
+        rest = &rest[i + j + 1..];
+    }
+    unescape_xml(rest, &mut out);
+    out
+}
+
+fn unescape_xml(s: &str, out: &mut String) {
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let end = rest.char_indices().take(12).find(|c| c.1 == ';').map(|c| c.0);
+        let c = end.and_then(|e| match &rest[1..e] {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "nbsp" => Some(' '),
+            n => {
+                let n = n.strip_prefix('#')?;
+                let v = match n.strip_prefix(['x', 'X']) {
+                    Some(h) => u32::from_str_radix(h, 16).ok()?,
+                    None => n.parse().ok()?,
+                };
+                char::from_u32(v)
+            }
+        });
+        match (c, end) {
+            (Some(c), Some(e)) => {
+                out.push(c);
+                rest = &rest[e + 1..];
+            }
+            _ => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+}
 
 /// Current `settings.ini` schema version written on upgrades.
 pub const CONFIG_SCHEMA_VERSION: u32 = 2;

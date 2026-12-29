@@ -20,10 +20,14 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::IO::DeviceIoControl;
 
-use crate::fastsearch::{contains_icase, is_bulk, is_noise, match_token_core, name_relevance, split_query_tokens};
-use crate::wide::{pcw, to_wide_z};
+use aether_core::wide::{pcw, to_wide_z};
+use crate::live::match_token_core;
+use crate::query::{contains_icase, is_bulk, is_noise, name_relevance, split_query_tokens};
 
-const MAGIC: &[u8; 8] = b"AEPCIX01";
+const MAGIC_V1: &[u8; 8] = b"AEPCIX01";
+/// Compressed on-disk index format (40-byte header + raw Deflate level 2 payload; ~65-75% smaller on disk).
+const MAGIC_V2: &[u8; 8] = b"AEPCIX02";
+const MAX_POOL_BYTES: u64 = 512 << 20;
 pub const NONE: u32 = u32::MAX;
 const MAX_FILES: usize = 4_000_000;
 /// Caches, packages, build output, programs: listed last.
@@ -638,14 +642,16 @@ impl Index {
         }
         let tmp = path.with_extension(format!("tmp{}", std::process::id()));
         let mut f = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
-        f.write_all(MAGIC)?;
+        f.write_all(MAGIC_V2)?;
         for n in [self.drives.len(), self.dirs.len(), self.files.len(), self.pool.len()] {
             f.write_all(&(n as u64).to_le_bytes())?;
         }
-        f.write_all(raw(&self.drives))?;
-        f.write_all(raw(&self.dirs))?;
-        f.write_all(raw(&self.files))?;
-        f.write_all(self.pool.as_bytes())?;
+        let mut enc = flate2::write::DeflateEncoder::new(f, flate2::Compression::new(2));
+        enc.write_all(raw(&self.drives))?;
+        enc.write_all(raw(&self.dirs))?;
+        enc.write_all(raw(&self.files))?;
+        enc.write_all(self.pool.as_bytes())?;
+        let f = enc.finish()?;
         let done = f.into_inner().map_err(|e| e.into_error());
         let moved = done.and_then(|_| std::fs::rename(&tmp, path));
         if moved.is_err() {
@@ -655,27 +661,54 @@ impl Index {
     }
 
     /// None when there is no index yet or the file is damaged.
+    /// Reads both `AEPCIX02` (Deflate compressed) and legacy `AEPCIX01` (uncompressed).
     pub fn load(path: &Path) -> Option<Index> {
         use std::io::Read;
         let mut f = std::fs::File::open(path).ok()?;
         let size = f.metadata().ok()?.len();
         let mut head = [0u8; 40];
         f.read_exact(&mut head).ok()?;
-        if &head[..8] != MAGIC {
-            return None;
-        }
+        let compressed = match &head[..8] {
+            m if m == MAGIC_V2 => true,
+            m if m == MAGIC_V1 => false,
+            _ => return None,
+        };
         let n = |i: usize| u64::from_le_bytes(head[8 + i * 8..16 + i * 8].try_into().unwrap_or_default());
         let (drives, dirs, files, pool) = (n(0), n(1), n(2), n(3));
-        if drives > 26 || dirs > u32::MAX as u64 / 2 || files > u32::MAX as u64 || pool > u32::MAX as u64 {
+        if drives > 26
+            || dirs > MAX_FILES as u64
+            || files > MAX_FILES as u64
+            || pool > MAX_POOL_BYTES
+        {
             return None;
         }
-        if size != 40 + drives * 24 + dirs * 40 + files * 8 + pool {
-            return None;
-        }
-        let mut out = Index { drives: read_raw(&mut f, drives as usize)?, dirs: read_raw(&mut f, dirs as usize)?, files: read_raw(&mut f, files as usize)?, pool: String::new() };
-        let mut text = vec![0u8; pool as usize];
-        f.read_exact(&mut text).ok()?;
-        out.pool = String::from_utf8(text).ok()?;
+        let out = if compressed {
+            let mut dec = flate2::read::DeflateDecoder::new(std::io::BufReader::with_capacity(256 << 10, f));
+            let mut out = Index {
+                drives: read_raw(&mut dec, drives as usize)?,
+                dirs: read_raw(&mut dec, dirs as usize)?,
+                files: read_raw(&mut dec, files as usize)?,
+                pool: String::new(),
+            };
+            let mut text = vec![0u8; pool as usize];
+            dec.read_exact(&mut text).ok()?;
+            out.pool = String::from_utf8(text).ok()?;
+            out
+        } else {
+            if size != 40 + drives * 24 + dirs * 40 + files * 8 + pool {
+                return None;
+            }
+            let mut out = Index {
+                drives: read_raw(&mut f, drives as usize)?,
+                dirs: read_raw(&mut f, dirs as usize)?,
+                files: read_raw(&mut f, files as usize)?,
+                pool: String::new(),
+            };
+            let mut text = vec![0u8; pool as usize];
+            f.read_exact(&mut text).ok()?;
+            out.pool = String::from_utf8(text).ok()?;
+            out
+        };
         out.sound().then_some(out)
     }
 
@@ -726,15 +759,7 @@ impl Index {
             if let Some(tname) = body.strip_prefix("tag:") {
                 let want = tname.trim().trim_matches('"');
                 if !want.is_empty() {
-                    let matched_tag = crate::files::tags::list_tags()
-                        .into_iter()
-                        .find(|t| t.name.eq_ignore_ascii_case(want))
-                        .map(|t| t.name)
-                        .unwrap_or_else(|| want.to_string());
-                    let paths: HashSet<String> = crate::files::tags::files_for_tag(&matched_tag)
-                        .into_iter()
-                        .map(|p| p.to_string_lossy().to_ascii_lowercase())
-                        .collect();
+                    let paths = read_tagged_paths_icase(want);
                     tag_sets.push((neg, paths));
                     continue;
                 }
@@ -895,13 +920,42 @@ fn raw<T: Copy>(v: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
 }
 
-fn read_raw<T: Copy + Default>(f: &mut std::fs::File, n: usize) -> Option<Vec<T>> {
-    use std::io::Read;
+fn read_raw<T: Copy + Default, R: std::io::Read>(f: &mut R, n: usize) -> Option<Vec<T>> {
     let mut v = vec![T::default(); n];
     // SAFETY: see `raw`; every bit pattern is a valid number.
     let b = unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr() as *mut u8, n * std::mem::size_of::<T>()) };
     f.read_exact(b).ok()?;
     Some(v)
+}
+
+/// Read-only lookup of lowercase file paths tagged with `want` (case-insensitive) from
+/// `%LOCALAPPDATA%\AetherRS\file-tags.ini` without depending on `apps/aether-files`.
+fn read_tagged_paths_icase(want: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .map(|d| PathBuf::from(d).join("AetherRS"))
+        .unwrap_or_else(aether_core::log::exe_dir);
+    let Ok(raw) = std::fs::read_to_string(dir.join("file-tags.ini")) else {
+        return out;
+    };
+    let mut active = false;
+    for line in raw.lines() {
+        let l = line.trim();
+        if l.is_empty() || l.starts_with('#') || l.starts_with(';') {
+            continue;
+        }
+        if l.starts_with('[') && l.ends_with(']') {
+            let sec = l[1..l.len() - 1].trim();
+            active = sec
+                .strip_prefix("tag:")
+                .is_some_and(|t| t.trim().eq_ignore_ascii_case(want));
+            continue;
+        }
+        if active && Path::new(l).exists() {
+            out.insert(l.to_ascii_lowercase());
+        }
+    }
+    out
 }
 
 pub fn file() -> Option<PathBuf> {
@@ -911,7 +965,7 @@ pub fn file() -> Option<PathBuf> {
 /// The up-to-date index of all fixed drives. Reads the whole PC when there is none yet and `build` is set.
 pub fn current(build: bool, low: bool) -> Option<Index> {
     let path = file()?;
-    let roots: Vec<String> = crate::fastsearch::fixed_drive_letters().iter().map(|l| format!("{l}:")).collect();
+    let roots: Vec<String> = crate::live::fixed_drive_letters().iter().map(|l| format!("{l}:")).collect();
     let Some(old) = Index::load(&path) else {
         if !build {
             return None;
@@ -941,7 +995,7 @@ static CACHED_INDEX: Mutex<Option<(Arc<Index>, Instant)>> = Mutex::new(None);
 /// If no index exists on disk yet and `allow_build` is false, spawns `build_aside()` and returns `None`
 /// so the caller can run an immediate parallel live search without stalling.
 pub fn cached_current(allow_build: bool) -> Option<Arc<Index>> {
-    let roots: Vec<String> = crate::fastsearch::fixed_drive_letters().iter().map(|l| format!("{l}:")).collect();
+    let roots: Vec<String> = crate::live::fixed_drive_letters().iter().map(|l| format!("{l}:")).collect();
     let prev = {
         let g = CACHED_INDEX.lock().unwrap_or_else(|e| e.into_inner());
         g.clone()
@@ -988,7 +1042,7 @@ pub fn release_cache() {
 /// Make or update the index in a small program of its own, with low priority: no memory stays behind here.
 pub fn build_aside() {
     use std::os::windows::process::CommandExt;
-    let exe = crate::log::exe_dir().join("aether.exe");
+    let exe = aether_core::log::exe_dir().join("aether.exe");
     // CREATE_NO_WINDOW and BELOW_NORMAL_PRIORITY_CLASS
     let _ = std::process::Command::new(exe).arg("index").creation_flags(0x0800_0000 | 0x0000_4000).spawn();
 }
@@ -1141,7 +1195,7 @@ mod tests {
     #[test]
     #[ignore]
     fn pc_times() {
-        let roots: Vec<String> = crate::fastsearch::fixed_drive_letters().iter().map(|l| format!("{l}:")).collect();
+        let roots: Vec<String> = crate::live::fixed_drive_letters().iter().map(|l| format!("{l}:")).collect();
         let f = std::env::temp_dir().join("aether-pc-times.idx");
         let ms = |t: Instant| t.elapsed().as_millis();
         let t = Instant::now();

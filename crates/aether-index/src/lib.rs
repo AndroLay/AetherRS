@@ -1,4 +1,10 @@
-//! Layer 1 (`aether-index`): zero-UI file search ranking, tokenization, and fuzzy matching.
+//! Layer 1 (`aether-index`): zero-UI file search ranking, tokenization, fuzzy matching,
+//! content search, live filesystem search, and compressed `AEPCIX02` PC file index.
+
+pub mod content;
+pub mod fm_logic;
+pub mod live;
+pub mod pcindex;
 
 pub mod query {
     /// Fold ASCII uppercase and common Latin diacritics for fast case-insensitive search.
