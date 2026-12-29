@@ -673,7 +673,10 @@ pub fn perform_install_progress(
             remove_or_defer(bak);
         }
         sweep_stale_prevs(dst_dir);
-        prune_deploy_backups(dst_dir, 1);
+        // Official installer uses `.prev` rollback; remove legacy `*-before-deploy-*.exe` dev backups
+        // and superseded uncompressed `livewall-still.bmp` (replaced by lossless PNG in 0.8.0).
+        prune_deploy_backups(dst_dir, 0);
+        remove_or_defer(&dst_dir.join("livewall-still.bmp"));
         on_progress(0.91, "Registering AetherRS in Windows Apps & Start Menu...");
         for old in RETIRED {
             let _ = std::fs::remove_file(dst_dir.join(old));
@@ -1076,7 +1079,10 @@ pub fn perform_uninstall_progress(
             }
         }
         sweep_stale_prevs(dst_dir);
-        prune_deploy_backups(dst_dir, 1);
+        // Official installer uses `.prev` rollback; remove legacy `*-before-deploy-*.exe` dev backups
+        // and superseded uncompressed `livewall-still.bmp` (replaced by lossless PNG in 0.8.0).
+        prune_deploy_backups(dst_dir, 0);
+        remove_or_defer(&dst_dir.join("livewall-still.bmp"));
         on_progress(0.90, "Cleaning per-user registry & file associations...");
         let _ = std::fs::remove_file(&manifest);
         for d in ["lang", "data"] {

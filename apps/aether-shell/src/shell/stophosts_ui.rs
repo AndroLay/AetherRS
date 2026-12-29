@@ -117,7 +117,8 @@ pub fn stop_hosts_tick() {
     }
     const DEFAULT_STOP_HOSTS: &str = "SearchHost.exe,StartMenuExperienceHost.exe,ShellExperienceHost.exe,ShellHost.exe,CrossDeviceResume.exe,AppActions.exe";
     let raw_str = ini_string("shell", "stopHosts", DEFAULT_STOP_HOSTS, 512);
-    if !STOP_LOADED.get() || stop_hosts_tick_reload_check(&raw_str) {
+    let changed = stop_hosts_tick_reload_check(&raw_str);
+    if !STOP_LOADED.get() || changed {
         STOP_LOADED.set(true);
         let mut st = STOP_ST.get();
         w12_stop_reset(&mut st);

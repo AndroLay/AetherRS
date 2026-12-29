@@ -709,7 +709,14 @@ impl Index {
             out.pool = String::from_utf8(text).ok()?;
             out
         };
-        out.sound().then_some(out)
+        if !out.sound() {
+            return None;
+        }
+        // Auto-upgrade legacy uncompressed `AEPCIX01` (~68 MB) to `AEPCIX02` Deflate (~15 MB) on first read.
+        if !compressed {
+            let _ = out.save(path);
+        }
+        Some(out)
     }
 
     /// Everything points inside, so nothing later can go out of bounds.
