@@ -557,11 +557,8 @@ impl App {
             }
             Drag::Tab => {
                 let Some(mut td) = self.tab_drag else { return Next::None };
-                let jitter = px(self.dpi, 4);
-                if !td.moved && ((x - td.start_x).abs() >= jitter || (y - td.start_y).abs() >= jitter) {
-                    td.moved = true;
-                }
-                td.cursor_x = x;
+                let cfg = crate::notepad::app::TabStripConfig::browser_like();
+                td.update_motion(x, y, self.dpi, &cfg);
                 let mut pt = POINT::default();
                 let _ = unsafe { GetCursorPos(&mut pt) };
 
@@ -589,9 +586,7 @@ impl App {
 
                 match td.phase {
                     TabDragPhase::Reorder => {
-                        let tear_dist = px(self.dpi, 32);
-                        let torn = y < self.geo.title.t - tear_dist || y > self.geo.title.b + tear_dist;
-                        if torn && self.tabs.len() > 1 && std::time::Instant::now() >= td.guard_until {
+                        if td.should_tear_off(y, self.geo.title.t, self.geo.title.b, self.tabs.len(), self.dpi, &cfg) {
                             self.tab_drag = Some(td);
                             return Next::DetachTab {
                                 idx: self.active,
@@ -604,7 +599,7 @@ impl App {
                         // Phase 1: 1:1 follow + smooth neighbor slide when crossing neighbor midpoint.
                         let tw = self.tab_strip_w.max(1);
                         let tx0 = self.tab_strip_x0;
-                        let float_l = (x - td.grab_x).clamp(tx0, (self.tab_strip_x1 - tw).max(tx0));
+                        let float_l = td.float_left().clamp(tx0, (self.tab_strip_x1 - tw).max(tx0));
                         let drag_mid = float_l + tw / 2;
                         let from = self.active;
                         let n = self.tabs.len();
@@ -637,14 +632,13 @@ impl App {
                     }
                     TabDragPhase::Detached => {
                         // Phase 2: Move entire 1-tab window 1:1 with cursor in real time!
-                        let nx = pt.x - td.win_grab_x;
-                        let ny = pt.y - td.grab_y;
+                        let (nx, ny) = td.detached_window_origin(pt.x, pt.y);
                         let _ = unsafe {
                             SetWindowPos(self.hwnd, None, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
                         };
                         self.tab_drag = Some(td);
                         // Phase 3: Live magnetic re-attach when cursor enters another Notepad window's tab bar!
-                        if std::time::Instant::now() >= td.guard_until {
+                        if !td.is_guarded() {
                             if let Some(target) = crate::notepad::find_other_tabbar_at(self.hwnd, pt.x, pt.y) {
                                 return Next::AttachTab {
                                     idx: 0,

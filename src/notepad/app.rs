@@ -69,33 +69,8 @@ pub const TIMER_PREVIEW: usize = 3;
 /// Timer for smooth (~120 ms) neighbor tab slide animation (stopped automatically when settled).
 pub const TIMER_TAB_ANIM: usize = 4;
 
-/// 3-phase direct-manipulation tab drag state (Zen Browser / Chrome / Edge style).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum TabDragPhase {
-    /// Phase 1: dragging horizontally inside the tab bar (1:1 follow + smooth neighbor slide).
-    Reorder,
-    /// Phase 2 & 3: dragging a live 1-tab detached window 1:1 with cursor, probing other windows to re-attach.
-    Detached,
-}
-
-#[derive(Clone, Copy)]
-pub struct TabDrag {
-    pub phase: TabDragPhase,
-    /// Horizontal offset from grabbed tab's left edge to pointer at drag start (client px).
-    pub grab_x: i32,
-    /// Vertical offset from window top edge to pointer at drag start (screen px).
-    pub grab_y: i32,
-    /// Horizontal offset from window left edge to pointer when moving a Detached 1-tab window.
-    pub win_grab_x: i32,
-    /// Current client X of the pointer during Reorder for 1:1 floating tab rendering.
-    pub cursor_x: i32,
-    /// Pointer position at mouse-down to filter tiny accidental jitter (< 4 DIP).
-    pub start_x: i32,
-    pub start_y: i32,
-    pub moved: bool,
-    /// Brief hysteresis deadline right after live detach/re-attach to prevent edge flicker.
-    pub guard_until: std::time::Instant,
-}
+/// 3-phase direct-manipulation tab drag state shared via `aether-ui::tab_strip`.
+pub use aether_ui::tab_strip::{TabDragPhase, TabDragState as TabDrag, TabStripConfig};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Drag {

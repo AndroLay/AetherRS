@@ -1093,12 +1093,10 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) -> crate::files::sta
             if w.press.kind == FM_HIT_TAB {
                 if let Some(mut td) = w.tab_drag {
                     let g = chrome::geo(w);
-                    let jitter = (4 * g.dpi + 48) / 96;
-                    if !td.moved && ((x - td.start_x).abs() >= jitter || (y - td.start_y).abs() >= jitter) {
-                        td.moved = true;
+                    let cfg = crate::files::state::TabStripConfig::browser_like();
+                    if td.update_motion(x, y, g.dpi.max(96) as u32, &cfg) {
                         w.dragging = true;
                     }
-                    td.cursor_x = x;
                     let mut pt = POINT::default();
                     let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) };
 
@@ -1125,12 +1123,8 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) -> crate::files::sta
 
                     match td.phase {
                         FmTabDragPhase::Reorder => {
-                            let tear_dist = (32 * g.dpi + 48) / 96;
-                            let torn = y < -tear_dist || y > g.tab_h + tear_dist;
-                            if torn
-                                && w.tabs.n > 1
-                                && w.drag_tab >= 0
-                                && std::time::Instant::now() >= td.guard_until
+                            if w.drag_tab >= 0
+                                && td.should_tear_off(y, 0, g.tab_h, w.tabs.n.max(0) as usize, g.dpi.max(96) as u32, &cfg)
                             {
                                 w.tab_drag = Some(td);
                                 return FmMouseAction::LiveDetach {
@@ -1145,7 +1139,7 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) -> crate::files::sta
                             let from = w.drag_tab;
                             let tw = g.tab_w.max(1);
                             let max_l = (g.x0 + (w.tabs.n - 1).max(0) * tw).max(g.x0);
-                            let float_l = (x - td.grab_x).clamp(g.x0, max_l);
+                            let float_l = td.float_left().clamp(g.x0, max_l);
                             let drag_mid = float_l + tw / 2;
                             let mut slot = from;
                             if from >= 0 && from + 1 < w.tabs.n {
@@ -1177,8 +1171,7 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) -> crate::files::sta
                         }
                         FmTabDragPhase::Detached => {
                             // Phase 2: move the 1-tab window 1:1 with the cursor in real time!
-                            let nx = pt.x - td.win_grab_x;
-                            let ny = pt.y - td.grab_y;
+                            let (nx, ny) = td.detached_window_origin(pt.x, pt.y);
                             let _ = unsafe {
                                 windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
                                     w.h,
@@ -1194,7 +1187,7 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) -> crate::files::sta
                             };
                             w.tab_drag = Some(td);
                             // Phase 3: live magnetic re-attach when cursor enters another Files window's tab bar!
-                            if std::time::Instant::now() >= td.guard_until {
+                            if !td.is_guarded() {
                                 if let Some(target) = crate::files::frame::fm_find_other_tabbar_at(w.h, pt.x, pt.y) {
                                     return FmMouseAction::LiveAttach {
                                         idx: 0,

@@ -4,7 +4,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Thin native Direct2D UI kit for AetherRS apps: borderless indigo-Mica AetherWindow, ThemeTokens, ScrollArea, IconId, GlassMenu, and core widgets"
+description = "Thin native Direct2D UI kit for AetherRS apps: borderless indigo-Mica AetherWindow, ThemeTokens, ScrollArea, TabStripEngine, FormControls, IconId, GlassMenu, and core widgets"
+
+[features]
+default = ["d2d", "controls", "tab-strip"]
+d2d = []
+controls = ["d2d"]
+tab-strip = []
 
 [dependencies]
 aether-core = { path = "../aether-core" }

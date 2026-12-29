@@ -102,24 +102,10 @@ pub struct FmHit {
 }
 
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum FmTabDragPhase {
-    Reorder,
-    Detached,
-}
-
-#[derive(Clone, Copy)]
-pub struct FmTabDrag {
-    pub phase: FmTabDragPhase,
-    pub grab_x: i32,
-    pub grab_y: i32,
-    pub win_grab_x: i32,
-    pub cursor_x: i32,
-    pub start_x: i32,
-    pub start_y: i32,
-    pub moved: bool,
-    pub guard_until: std::time::Instant,
-}
+/// 3-phase direct-manipulation tab drag state shared via `aether-ui::tab_strip`.
+pub use aether_ui::tab_strip::{
+    TabDragPhase as FmTabDragPhase, TabDragState as FmTabDrag, TabStripConfig,
+};
 
 #[derive(Clone, Copy)]
 pub enum FmMouseAction {
