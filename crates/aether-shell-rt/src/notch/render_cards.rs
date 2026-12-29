@@ -20,8 +20,12 @@ fn nt_home_media(l: f32, t: f32, r: f32, b: f32) {
     }
     let art = sf(64.0);
     nt_hit(l + pad, t + pad, r - pad, t + pad + art, NI_MEDIA); // cover and title: open the source app
-    draw_art(l + pad, t + pad, art);
-    let tx = l + pad + art + sf(12.0);
+    let tx = if media_has_art() {
+        draw_art(l + pad, t + pad, art);
+        l + pad + art + sf(12.0)
+    } else {
+        l + pad
+    };
     let max_tw = (r - pad - tx).max(sf(40.0));
     let raw_title = nt_wstr(&MEDIA.borrow().title);
     let artist = nt_wstr(&MEDIA.borrow().artist);

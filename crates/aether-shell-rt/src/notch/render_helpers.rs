@@ -696,10 +696,13 @@ fn nt_draw_peek(w: f32, h: f32) {
     }
     let art = sf(44.0);
     let ax = sf(10.0);
-    draw_art(ax, cy - art / 2.0, art);
+    let has_art = media_has_art();
+    if has_art {
+        draw_art(ax, cy - art / 2.0, art);
+    }
     let (big, gap) = (sf(17.0), sf(38.0));
     let bx = w - sf(20.0) - 2.0 * gap - 2.0 * sf(14.0);
-    let tx = ax + art + sf(12.0);
+    let tx = if has_art { ax + art + sf(12.0) } else { ax + sf(4.0) };
     let tr = bx - sf(10.0);
     nt_hit(ax, cy - art / 2.0, tr, cy + art / 2.0, NI_MEDIA);
     let max_tw = (tr - tx).max(sf(40.0));

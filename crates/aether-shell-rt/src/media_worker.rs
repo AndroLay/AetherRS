@@ -200,6 +200,25 @@ fn worker_main() {
     RUNNING.store(false, Ordering::SeqCst);
 }
 
+/// Fast FNV-1a 64-bit hash over thumbnail bytes to detect real art changes without locking on title/artist.
+fn art_hash(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    if h == 0 { 1 } else { h }
+}
+
+/// True when the GSMTC source app is a web browser (where switching videos/Shorts can briefly emit the previous
+/// video's thumbnail bytes before the new page's cover finishes loading).
+fn is_browser_app(app: &str) -> bool {
+    let lo = app.to_ascii_lowercase();
+    ["zen", "firefox", "chrome", "brave", "msedge", "edge", "opera", "vivaldi", "arc", "waterfox", "floorp", "librewolf"]
+        .iter()
+        .any(|k| lo.contains(k))
+}
+
 #[derive(Default)]
 struct Worker {
     mgr: Option<Manager>,
@@ -211,8 +230,17 @@ struct Worker {
     tok_props: i64,
     tok_tl: i64,
     snap: MediaSnap,
-    /// Title|artist whose cover was tried already.
-    art_key: String,
+    /// Content hash of the currently published cover (0 = empty / no cover).
+    art_hash: u64,
+    /// Last raw content hash returned by GSMTC `Thumbnail()` (0 when GSMTC returned None).
+    last_raw_hash: u64,
+    /// Content hash of the previous track's cover, rejected briefly after a track switch so browsers never flash or
+    /// lock a stale thumbnail onto a new video/Short.
+    stale_art_hash: u64,
+    track_changed_ms: u64,
+    /// Next short retry deadline (ms, 0 = none) for catching delayed browser cover art after a track switch.
+    art_retry_at: u64,
+    art_retries: u8,
     art_seq: u32,
     last_props: u64,
     mgr_fail_logged: bool,
@@ -269,9 +297,13 @@ impl Worker {
                 break;
             }
             // Events are the main trigger; the time limit is only a safety net for a missed one.
-            let timeout = if noisy {
+            let mut timeout = if noisy {
                 crate::media_calm::LOOK_MS
             } else if self.snap.status == 4 { 4000 } else { 20000 };
+            if self.art_retry_at != 0 {
+                let rem = self.art_retry_at.saturating_sub(now_ms());
+                timeout = timeout.min(rem.max(30) as u32);
+            }
             self.wait(timeout);
         }
     }
@@ -414,7 +446,8 @@ impl Worker {
             .map(|u| u.as_raw() as usize)
             .unwrap_or(0);
         let mut props_needed = (bits & (D_SESSION | D_PROPS)) != 0;
-        if key != self.sess_key {
+        let sess_changed = key != self.sess_key;
+        if sess_changed {
             self.unhook_sess();
             self.calm.reset();
             if let Some(s) = cur {
@@ -430,7 +463,14 @@ impl Worker {
                     q.clear();
                 }
             }
-            self.art_key.clear();
+            self.art_hash = 0;
+            self.last_raw_hash = 0;
+            self.stale_art_hash = 0;
+            self.art_retry_at = 0;
+            self.art_retries = 0;
+            if let Ok(mut g) = ART.lock() {
+                *g = None;
+            }
             self.publish(MediaSnap::default());
             return;
         };
@@ -463,49 +503,123 @@ impl Worker {
             next.tl_upd = tl.LastUpdatedTime().map(|v| v.UniversalTime).unwrap_or(0);
         }
 
-        // 5. Title and artist: on a property/session event, while the title is still empty, or every 30 s as a safety
-        //    net.
+        // 5. Title, artist, and content-hashed thumbnail:
+        //    - Always clear stale art immediately on track/session switches or when Thumbnail() is empty.
+        //    - Reject stale previous-video bytes on browsers (YouTube/Shorts) and do up to 3 bounded quick retries
+        //      (140 -> 260 -> 450 ms, then stop = 0% idle CPU) so switching Video <-> Shorts never swaps covers.
         let t = now_ms();
+        let retry_due = self.art_retry_at != 0 && t >= self.art_retry_at;
+        if retry_due {
+            self.art_retry_at = 0;
+            props_needed = true;
+        }
         if props_needed || next.title.is_empty() || t.wrapping_sub(self.last_props) > 30_000 {
             self.last_props = t;
             match s.TryGetMediaPropertiesAsync().and_then(|op| op.get()) {
                 Ok(p) => {
                     next.title = p.Title().map(|h| h.to_string()).unwrap_or_default();
                     next.artist = p.Artist().map(|h| h.to_string()).unwrap_or_default();
-                    let key = format!("{}\u{1}{}", next.title, next.artist);
-                    // The cover is read once per song; when that fails (programs often send it after the title), the
-                    // next property event tries again, because art_key is cleared.
-                    if key != self.art_key && !next.title.is_empty() {
+                    let track_changed = sess_changed
+                        || next.title != self.snap.title
+                        || next.artist != self.snap.artist
+                        || next.app != self.snap.app;
+
+                    if track_changed {
+                        self.stale_art_hash = self.last_raw_hash;
+                        self.art_hash = 0;
+                        self.track_changed_ms = t;
+                        self.art_retries = 0;
+                        self.art_retry_at = 0;
+                        next.art_seq = 0;
+                        if let Ok(mut g) = ART.lock() {
+                            *g = None;
+                        }
+                    }
+
+                    if next.title.is_empty() {
+                        next.art_seq = 0;
+                        self.art_hash = 0;
+                        self.last_raw_hash = 0;
+                        self.stale_art_hash = 0;
+                        self.art_retry_at = 0;
+                        self.art_retries = 0;
+                        if let Ok(mut g) = ART.lock() {
+                            *g = None;
+                        }
+                    } else {
+                        let schedule_retry = |retries: &mut u8, retry_at: &mut u64| {
+                            const DELAYS: [u64; 3] = [140, 260, 450];
+                            if (*retries as usize) < DELAYS.len() {
+                                *retry_at = t.saturating_add(DELAYS[*retries as usize]);
+                                *retries += 1;
+                            } else {
+                                *retry_at = 0;
+                            }
+                        };
                         match read_art(&p) {
                             Some(bytes) => {
-                                self.art_seq = self.art_seq.wrapping_add(1).max(1);
-                                let n = bytes.len();
-                                if let Ok(mut g) = ART.lock() {
-                                    *g = Some((self.art_seq, bytes));
+                                let h = art_hash(&bytes);
+                                self.last_raw_hash = h;
+                                let browser = is_browser_app(&next.app);
+                                let same_artist = !next.artist.is_empty() && next.artist == self.snap.artist;
+                                let elapsed = t.saturating_sub(self.track_changed_ms);
+                                let is_stale = self.stale_art_hash != 0
+                                    && h == self.stale_art_hash
+                                    && (browser || !same_artist || elapsed < 650);
+                                if is_stale {
+                                    // Browser still returned the previous video's thumbnail; keep empty and re-check shortly.
+                                    next.art_seq = 0;
+                                    self.art_hash = 0;
+                                    if let Ok(mut g) = ART.lock() {
+                                        *g = None;
+                                    }
+                                    schedule_retry(&mut self.art_retries, &mut self.art_retry_at);
+                                } else if h != self.art_hash || next.art_seq == 0 {
+                                    self.art_seq = self.art_seq.wrapping_add(1).max(1);
+                                    let n = bytes.len();
+                                    if let Ok(mut g) = ART.lock() {
+                                        *g = Some((self.art_seq, bytes));
+                                    }
+                                    next.art_seq = self.art_seq;
+                                    self.art_hash = h;
+                                    self.stale_art_hash = 0;
+                                    self.art_retry_at = 0;
+                                    self.art_retries = 0;
+                                    mlog(&format!(
+                                        "media: metadata changed app={} title_len={} artist_len={} status={} cover={} B",
+                                        next.app,
+                                        next.title.chars().count(),
+                                        next.artist.chars().count(),
+                                        next.status,
+                                        n
+                                    ));
+                                } else {
+                                    self.art_retry_at = 0;
                                 }
-                                next.art_seq = self.art_seq;
-                                self.art_key = key;
-                                mlog(&format!(
-                                    "media: metadata changed app={} title_len={} artist_len={} status={} cover={} B",
-                                    next.app,
-                                    next.title.chars().count(),
-                                    next.artist.chars().count(),
-                                    next.status,
-                                    n
-                                ));
                             }
                             None => {
-                                if next.title != self.snap.title || next.artist != self.snap.artist {
-                                    next.art_seq = 0;
+                                // No thumbnail: always clear immediately (never keep last track's cover).
+                                next.art_seq = 0;
+                                self.art_hash = 0;
+                                self.last_raw_hash = 0;
+                                self.stale_art_hash = 0;
+                                if let Ok(mut g) = ART.lock() {
+                                    *g = None;
+                                }
+                                if track_changed {
                                     mlog(&format!(
-                                        "media: metadata changed app={} title_len={} artist_len={} status={} cover=pending",
+                                        "media: metadata changed app={} title_len={} artist_len={} status={} cover=none",
                                         next.app,
                                         next.title.chars().count(),
                                         next.artist.chars().count(),
                                         next.status
                                     ));
                                 }
-                                self.art_key.clear();
+                                if t.saturating_sub(self.track_changed_ms) < 1000 {
+                                    schedule_retry(&mut self.art_retries, &mut self.art_retry_at);
+                                } else {
+                                    self.art_retry_at = 0;
+                                }
                             }
                         }
                     }

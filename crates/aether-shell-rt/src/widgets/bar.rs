@@ -91,20 +91,32 @@ pub fn bar_live_part(p: Part) -> Option<(i32, f32)> {
         Part::Speed => Some((IT_SPEED, tray_w() * 0.7 + measure_text("888.8 MB/s", TF_XS.borrow().as_ref()) + sf(8.0))),
         Part::Timer => Some((IT_TIMER, tray_w() + measure_text("88:88", TF_TRAY.borrow().as_ref()) + sf(8.0))),
         Part::Music => {
-            let (title, _) = bar_song();
+            let (title, artist) = bar_song();
             if !editing && title.is_empty() {
                 return None;
             }
-            let (_, dur_s, _, _) = media_live_timing();
-            let art_pad = sf(34.0);
-            let body_w = if title.is_empty() {
-                sf(68.0)
+            if title.is_empty() {
+                return Some((IT_MUSIC, tray_w() + sf(64.0)));
+            }
+            let has_art = media_has_art();
+            let left_pad = if has_art { sf(38.0) } else { sf(10.0) };
+            let (pos_s, dur_s, _, _) = media_live_timing();
+            let title_w = measure_text(&title, TF_XS.borrow().as_ref()).min(sf(172.0)).ceil();
+            let sub_s = if !artist.is_empty() { artist } else { media_source_name(24) };
+            let sub_w = if sub_s.is_empty() {
+                0.0
             } else {
-                let tw = bar_title_w(&title).max(sf(96.0));
-                let extra = if dur_s > 0 { sf(56.0) } else { sf(14.0) };
-                (tw + extra).min(sf(208.0))
+                measure_text(&sub_s, TF_XS.borrow().as_ref()).min(sf(96.0)).ceil()
             };
-            Some((IT_MUSIC, art_pad + body_w + sf(8.0)))
+            let time_w = if dur_s > 0 {
+                let ts = format!("{} / {}", bar_fmt_dur(pos_s), bar_fmt_dur(dur_s));
+                measure_text(&ts, TF_XS.borrow().as_ref()).ceil() + if sub_w > 0.0 { sf(10.0) } else { 0.0 }
+            } else {
+                0.0
+            };
+            let row2_w = (sub_w + time_w).min(sf(182.0));
+            let body_w = title_w.max(row2_w).clamp(sf(116.0), sf(186.0));
+            Some((IT_MUSIC, left_pad + body_w + sf(10.0)))
         }
         Part::Event => {
             if event.is_none() && !editing {
@@ -218,46 +230,67 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
                 let (l, r) = (x + ic + sf(1.0), x + w - sf(4.0));
                 text(&music, small().as_ref(), l, 0.0, r, h, pal.sub, 1.0);
             } else {
-                // Crisp cached album art thumbnail + subtle playing status badge dot
-                let art_s = (h - sf(12.0)).clamp(sf(20.0), sf(28.0));
-                let ax = x + sf(5.0);
-                let ay = (cy - art_s * 0.5).round();
-                draw_art(ax, ay, art_s);
-                let dot_c = if playing { pal.accent } else { pal.sub };
-                let ring_c = if LIGHT.get() { rgba(245, 245, 248, 0.96) } else { rgba(22, 22, 28, 0.96) };
-                disc(ax + art_s - sf(2.0), ay + art_s - sf(2.0), sf(3.2), ring_c);
-                disc(ax + art_s - sf(2.0), ay + art_s - sf(2.0), sf(2.2), dot_c);
-
-                let l = ax + art_s + sf(7.0);
-                let r = x + w - sf(7.0);
-                let has_dur = dur_s > 0;
-                if has_dur {
-                    // Row 1: Track title (left) + elapsed / total time (right)
-                    let time_s = format!("{}/{}", bar_fmt_dur(pos_s), bar_fmt_dur(dur_s));
-                    let tw = measure_text(&time_s, small().as_ref()).min(sf(66.0));
-                    let title_r = (r - tw - sf(5.0)).max(l + sf(32.0));
-                    let top_r = (cy - sf(15.0)).max(sf(3.0));
-                    let mid_r = top_r + sf(13.0);
-                    text(&title, small().as_ref(), l, top_r, title_r, mid_r, pal.text, 1.0);
-                    text(&time_s, small().as_ref(), r - tw, top_r, r, mid_r, if playing { pal.accent_ink } else { pal.sub }, 0.92);
-
-                    // Row 2: Optional compact artist + sleek rounded duration progress bar
-                    let bar_y = (h - sf(8.0)).max(mid_r + sf(9.0));
-                    if !artist.is_empty() && bar_y - mid_r >= sf(11.0) {
-                        text(&artist, small().as_ref(), l, mid_r - sf(1.0), r, bar_y - sf(2.0), pal.sub, 0.85);
-                    }
-                    let bar_h = sf(3.0);
-                    fill_rr(l, bar_y, r, bar_y + bar_h, bar_h * 0.5, pal.track, 1.0);
-                    let fw = ((r - l) * frac).clamp(0.0, r - l);
-                    if fw > 1.0 {
-                        fill_rr(l, bar_y, l + fw, bar_y + bar_h, bar_h * 0.5, pal.accent, 1.0);
-                        disc(l + fw, bar_y + bar_h * 0.5, sf(2.4), pal.accent_ink);
-                    }
-                } else if artist.is_empty() {
-                    text(&title, small().as_ref(), l, cy - sf(7.0), r, cy + sf(7.0), pal.text, 1.0);
+                let has_art = media_has_art();
+                let l = if has_art {
+                    let art_s = (h - sf(14.0)).clamp(sf(22.0), sf(28.0));
+                    let ax = x + sf(6.0);
+                    let ay = (cy - art_s * 0.5).round();
+                    draw_art(ax, ay, art_s);
+                    ax + art_s + sf(8.0)
                 } else {
-                    text(&title, small().as_ref(), l, cy - sf(13.0), r, cy, pal.text, 1.0);
-                    text(&artist, small().as_ref(), l, cy, r, cy + sf(13.0), pal.sub, 1.0);
+                    x + sf(10.0)
+                };
+                let r = x + w - sf(10.0);
+                let sub_s = if !artist.is_empty() { artist } else { media_source_name(28) };
+                let has_dur = dur_s > 0;
+
+                if has_dur || !sub_s.is_empty() {
+                    // Clean, airy 2-row composition:
+                    // Row 1: full-width Track Title (never clipped by duration text)
+                    // Row 2: Artist/Source on left + "1:24 / 3:45" cleanly right-aligned
+                    // Bottom edge: subtle 2.2px integrated hairline progress bar
+                    let y_mid = if has_dur { cy - sf(1.0) } else { cy };
+                    text(&title, small().as_ref(), l, y_mid - sf(13.5), r, y_mid + sf(0.5), pal.text, 1.0);
+
+                    let row2_t = y_mid + sf(0.5);
+                    let row2_b = y_mid + sf(13.5);
+                    if has_dur {
+                        let time_s = format!("{} / {}", bar_fmt_dur(pos_s), bar_fmt_dur(dur_s));
+                        let tw = measure_text(&time_s, small().as_ref()).ceil().min((r - l) * 0.55);
+                        text(
+                            &time_s,
+                            small().as_ref(),
+                            r - tw,
+                            row2_t,
+                            r,
+                            row2_b,
+                            if playing { pal.accent_ink } else { pal.sub },
+                            0.90,
+                        );
+                        let sub_r = r - tw - sf(8.0);
+                        if !sub_s.is_empty() && sub_r > l + sf(22.0) {
+                            text(&sub_s, small().as_ref(), l, row2_t, sub_r, row2_b, pal.sub, 0.85);
+                        }
+                        let bar_h = sf(2.2);
+                        let bar_y = (h - sf(4.5)).max(row2_b + sf(0.5));
+                        fill_rr(l, bar_y, r, bar_y + bar_h, bar_h * 0.5, pal.track, 0.65);
+                        let fw = ((r - l) * frac).clamp(0.0, r - l);
+                        if fw > 1.0 {
+                            fill_rr(
+                                l,
+                                bar_y,
+                                l + fw,
+                                bar_y + bar_h,
+                                bar_h * 0.5,
+                                pal.accent,
+                                if playing { 0.95 } else { 0.55 },
+                            );
+                        }
+                    } else {
+                        text(&sub_s, small().as_ref(), l, row2_t, r, row2_b, pal.sub, 0.88);
+                    }
+                } else {
+                    text(&title, small().as_ref(), l, cy - sf(7.0), r, cy + sf(7.0), pal.text, 1.0);
                 }
             }
         }

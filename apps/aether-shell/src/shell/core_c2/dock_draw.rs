@@ -1413,8 +1413,12 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
         IT_MEDIA_MAIN => {
             let art = sf(56.0);
             let ax = x + sf(14.0);
-            let tx = ax + art + sf(14.0);
-            draw_art(ax, cy - art / 2.0, art);
+            let tx = if media_has_art() {
+                draw_art(ax, cy - art / 2.0, art);
+                ax + art + sf(14.0)
+            } else {
+                ax
+            };
             let src = media_source_name(64);
             let (artist, title) = {
                 let m = MEDIA.borrow();

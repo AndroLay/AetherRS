@@ -606,10 +606,15 @@ fn draw_media_widget(slot: usize, style: WidgetStyle, w: f32, h: f32) {
     }
 
     let art = sf(58.0);
-    // Soft elevation behind album art + crisp specular rim
-    fill_rr(pad + sf(1.0), pad + sf(3.0), pad + art - sf(1.0), pad + art + sf(2.0), sf(10.0), rgba(0, 0, 0, if LIGHT.get() { 0.12 } else { 0.34 }), 1.0);
-    draw_art(pad, pad, art);
-    let tx = pad + art + sf(12.0);
+    let has_art = media_has_art();
+    let tx = if has_art {
+        // Soft elevation behind real album art; leave completely clean when track has no thumbnail
+        fill_rr(pad + sf(1.0), pad + sf(3.0), pad + art - sf(1.0), pad + art + sf(2.0), sf(10.0), rgba(0, 0, 0, if LIGHT.get() { 0.12 } else { 0.34 }), 1.0);
+        draw_art(pad, pad, art);
+        pad + art + sf(12.0)
+    } else {
+        pad
+    };
     let tr = w - pad;
     let src = media_source_name(40);
     let sub_base = if !artist.is_empty() && !src.is_empty() {

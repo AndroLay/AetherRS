@@ -230,23 +230,20 @@ pub fn draw_battery(cx: f32, cy: f32, bw: f32, ink: D2D1_COLOR_F, bg: D2D1_COLOR
     }
 }
 
-/// Media cover art in a rounded box (or dim placeholder glyph).
+/// True when the active media session has a real decoded thumbnail (never a stale previous cover).
+pub fn media_has_art() -> bool {
+    ART_PX.get() != 0 && MEDIA.borrow().art.src.is_some()
+}
+
+/// Media cover art in a proportionally rounded box. Draws nothing (clean empty slot) when there is no thumbnail.
 pub fn draw_art(x: f32, y: f32, s: f32) {
     let bmp = {
         let mut m = MEDIA.borrow_mut();
         icon_bitmap(&mut m.art)
     };
     let art_px = ART_PX.get();
-    let b = match bmp {
-        Some(b) if art_px != 0 => b,
-        _ => {
-            let c = if LIGHT.get() { rgba(0, 0, 0, 0.07) } else { rgba(255, 255, 255, 0.10) };
-            fill_rr(x, y, x + s, y + s, sf(12.0), c, 1.0);
-            let sub = PALETTE.borrow().sub;
-            let tf = TF_GLYPH_MD.borrow();
-            glyph(0xE8D6, tf.as_ref(), (x + s / 2.0).round(), (y + s / 2.0).round(), s, sub, 1.0);
-            return;
-        }
+    let Some(b) = bmp.filter(|_| art_px != 0) else {
+        return;
     };
     let rt_g = RT.borrow();
     let Some(rt) = rt_g.as_ref() else { return };
@@ -257,7 +254,8 @@ pub fn draw_art(x: f32, y: f32, s: f32) {
         bb.SetTransform(&mx);
         bb.SetInterpolationMode(D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
     }
-    let rr = D2D1_ROUNDED_RECT { rect: rf(x, y, x + s, y + s), radiusX: sf(12.0), radiusY: sf(12.0) };
+    let rad = (s * 0.22).clamp(sf(4.0), sf(12.0));
+    let rr = D2D1_ROUNDED_RECT { rect: rf(x, y, x + s, y + s), radiusX: rad, radiusY: rad };
     let brush: &ID2D1Brush = &bb;
     unsafe { rt.FillRoundedRectangle(&rr, brush) };
 }
