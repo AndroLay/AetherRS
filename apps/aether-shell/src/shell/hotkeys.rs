@@ -1982,7 +1982,7 @@ fn run_def(def: HkDef) {
             if !super::core_c2::bar_on(crate::bar_plan::Part::Hidden) {
                 // The button is not on the taskbar; the icons still are within reach.
                 let work = super::monitors::target_monitor().work;
-                toggle_tray_flyout(work.right - s(200.0), work.bottom);
+                crate::features::tray::toggle(work.right - s(200.0), work.bottom);
             } else if !hk_item(IT_CHEV) {
                 hk_toast("No hidden tray icons", 0xE946);
             }

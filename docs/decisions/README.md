@@ -5,7 +5,7 @@ twice.
 
 | No. | Decision | State |
 | --- | --- | --- |
-| [1](0001-features-in-the-shell.md) | How the shell is divided into features | Accepted, the tray is the trial |
+| [1](0001-features-in-the-shell.md) | How the shell is divided into features | Accepted; the tray has the new shape and waits for its measurement |
 | [2](0002-foreign-code-stays-outside.md) | Code from others never runs in the desktop | Accepted, the desktop menu still breaks it |
 | [3](0003-budgets-are-gates.md) | Size, memory, and processor time have limits | Accepted, only the sizes are checked automatically |
 | [4](0004-what-stays-compatible.md) | What stays compatible between versions | Accepted |

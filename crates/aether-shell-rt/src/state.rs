@@ -630,7 +630,6 @@ pub static FG_VALID: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static QUITTING: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(false);
 pub static AB_REG: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static PEEK: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-pub static FLY_OPEN: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static FULLSCREEN_START_PEEK: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static POP_OPEN: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static QUIET: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
@@ -664,9 +663,8 @@ pub static GLOW_DIRTY: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static TRAY_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 pub static TRAY_PID: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
 pub static NTI: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-pub static TRAY_HOST: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 pub static FLY: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
-// TRAY_LOST is in core_c3.
+// The rest of the tray is in aether-shell/src/features/tray.
 pub static DESK: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 pub static ANIM_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 pub static ANIM_FROM: SyncCell<Cell<RECT>> =

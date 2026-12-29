@@ -5,9 +5,9 @@ lists who answers. Numbers were recorded on Windows 11, build 26300; check them 
 
 | Programs use | Really is | Answered by |
 | --- | --- | --- |
-| `Shell_NotifyIcon` | `WM_COPYDATA` 1 to `Shell_TrayWnd` | `shell/core_c3/tray_host.rs` |
+| `Shell_NotifyIcon` | `WM_COPYDATA` 1 to `Shell_TrayWnd` | `features/tray/host.rs` |
 | Balloon messages (`NIF_INFO`) | same message | `shell/compat.rs` → notifications; a click sends `NIN_BALLOONUSERCLICK` |
-| `SHAppBarMessage`, `Shell_NotifyIconGetRect` | `WM_COPYDATA` 0 and 3 | `tray_host.rs` |
+| `SHAppBarMessage`, `Shell_NotifyIconGetRect` | `WM_COPYDATA` 0 and 3 | `features/tray/host.rs` |
 | `SHQueryUserNotificationState` | message `WM_USER+239` to `Shell_TrayWnd` | `compat.rs` `notify_state` |
 | `ITaskbarList` | messages to the window in the property `TaskbandHWND` of `Shell_TrayWnd`, see below | `compat.rs` `band_proc` |
 | "Start as the normal user" (`IShellWindows`, `SWC_DESKTOP`) | COM object registered by the desktop | `shell/compat_desktop.rs` |

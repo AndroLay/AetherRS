@@ -1385,7 +1385,7 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
             }
         }
         IT_CHEV => glyph(
-            if FLY_OPEN.get() { 0xE70D } else { 0xE70E },
+            if crate::features::tray::flyout_open() { 0xE70D } else { 0xE70E },
             TF_GLYPH_SM.borrow().as_ref(),
             cx,
             cy,

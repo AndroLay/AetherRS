@@ -348,11 +348,11 @@ fn ours_on_top(h: HWND) -> bool {
 fn busy() -> bool {
     if FULLSCREEN_START_PEEK.get()
         || PANEL_OPEN.get() >= 0
-        || FLY_OPEN.get()
+        || crate::features::tray::flyout_open()
         || POP_OPEN.get()
         || DRAG_ON.get()
         || START_CONTEXT_MENU_OPEN.get()
-        || super::core_c3::tray_menu_active()
+        || crate::features::tray::menu_active()
         || super::widgets::wg_is_edit_mode()
     {
         return true;

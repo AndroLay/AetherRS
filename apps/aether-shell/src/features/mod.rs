@@ -1,0 +1,5 @@
+//! The parts of the desktop, one folder each. A folder keeps its state to itself; the others call its functions.
+//! How a feature is built: `docs/decisions/0001-features-in-the-shell.md`.
+#![deny(dead_code, unused_imports, unused_variables)]
+
+pub mod tray;

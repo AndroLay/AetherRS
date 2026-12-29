@@ -176,7 +176,8 @@ pub fn on_timer(id: i32) {
             super::core_c4::watch_place(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() });
             super::wallapps::side_tick();
             update_foreground_poll();
-            tray_check();
+            keep_windows_bars_hidden();
+            crate::features::tray::check();
         }
         T_WALLPAPER => {
             mica_reload_wallpaper_if_changed(false, true);
@@ -194,7 +195,7 @@ pub fn on_timer(id: i32) {
         }
         T_TRAYSYNC => {
             kill_timer(T_TRAYSYNC);
-            TRAY_LOST.set(false);
+            crate::features::tray::icons_asked_again();
             let _ = unsafe {
                 SendNotifyMessageW(HWND_BROADCAST, WM_TASKBARCREATED.get(), WPARAM(0), LPARAM(0))
             };
@@ -989,17 +990,11 @@ pub fn shutdown_app() {
     }
     destroy_win(&PAN);
     destroy_win(&GLOW);
-    destroy_win(&TRAY_HOST); // the programs go back to Explorer's tray
+    crate::features::tray::close_host(); // the programs go back to Explorer's tray
     destroy_win(&FLY);
     min_anim_stop();
     destroy_win(&ANIM_WND);
-    loop {
-        let n = TRAY_ICONS.borrow().len();
-        if n == 0 {
-            break;
-        }
-        tray_remove(&mut TRAY_ICONS.borrow_mut(), n - 1);
-    }
+    crate::features::tray::forget_icons();
     volume_detach();
     *DEV_ENUM.borrow_mut() = None;
     let nn = NET_NOTIFY.get();
@@ -1245,7 +1240,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         }
         AB_REG.set(false);
         TRAY_PID.set(0);
-        let host = TRAY_HOST.get();
+        let host = crate::features::tray::host_window();
         if !host.0.is_null() {
             let _ = unsafe {
                 SetWindowPos(
@@ -1741,10 +1736,7 @@ pub unsafe extern "system" fn crash_filter(ep: *const EXCEPTION_POINTERS) -> i32
 /// What the crash filter and the panic hook share: give the tray and Explorer's windows back.
 unsafe fn crash_recover() {
     resume_native_start_processes();
-    let th = TRAY_HOST.get();
-    if !th.0.is_null() {
-        let _ = DestroyWindow(th);
-    }
+    crate::features::tray::close_host();
     let tray = tray_wnd();
     if !tray.0.is_null() {
         let _ = EnableWindow(tray, true);
@@ -2086,9 +2078,8 @@ pub fn w_win_main() -> i32 {
     // window classes. The message window has no cursor, the others have the arrow. "AetherRSShellPill" is registered
     // in create_pill.
     reg_class(w!("AetherRSShellMsg"), Some(msg_proc), WNDCLASS_STYLES(0), false);
-    reg_class(w!("AetherRSShellFlyout"), Some(flyout_proc), CS_DBLCLKS, true);
+    crate::features::tray::register_classes();
     reg_class(w!("AetherRSShellAnim"), Some(anim_wnd_proc), WNDCLASS_STYLES(0), true);
-    reg_class(w!("Shell_TrayWnd"), Some(tray_host_proc), WNDCLASS_STYLES(0), true);
     reg_class(w!("AetherRSShellGlow"), Some(glow_proc), WNDCLASS_STYLES(0), true);
     reg_class(w!("AetherRSShellPanel"), Some(panel_proc), WNDCLASS_STYLES(0), true);
 
@@ -2234,7 +2225,7 @@ pub fn w_win_main() -> i32 {
         hide_native_taskbar();
     }
     app_bar_register();
-    FLY.set(create_flyout());
+    FLY.set(crate::features::tray::create_flyout());
     ANIM_WND.set(hwnd_or_null(unsafe {
         CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
@@ -2251,7 +2242,7 @@ pub fn w_win_main() -> i32 {
             None,
         )
     }));
-    tray_host_create();
+    crate::features::tray::create_host();
     refresh_windows();
     relayout();
     update_foreground(true);

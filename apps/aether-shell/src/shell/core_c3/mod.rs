@@ -1,5 +1,4 @@
-﻿//! Shell Core C3 (modular domain split: appbar, tray_host).
+﻿//! Shell Core C3 (the taskbar's behaviour).
 
 include!("appbar.rs");
-include!("tray_host.rs");
 

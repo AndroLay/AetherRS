@@ -18,7 +18,7 @@ $Pure = @('aether-build', 'aether-ical', 'aether-island-sdk', 'aether-json', 'ae
 $CoreMayUse = @('aether-theme')
 $MostOutsidePackages = 35
 # Old habits that only get fewer. Lower the number when you removed some; never raise it.
-$MostGlobals = 921
+$MostGlobals = 906
 $MostPointersInMessages = 0
 
 $bad = [System.Collections.Generic.List[string]]::new()

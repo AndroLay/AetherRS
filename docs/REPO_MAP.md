@@ -22,7 +22,7 @@ You want to change something and don't know where it is? This page answers that.
 | Windows, timers, and messages of the shell | `apps/aether-shell/src/shell/core_c4b.rs`, `apps/aether-shell/src/shell/core_c4.rs` |
 | Taskbar and dock: arranging and drawing | `apps/aether-shell/src/shell/core_c2` |
 | Taskbar: clicks, animation, room on the screen | `apps/aether-shell/src/shell/core_c3/appbar.rs`, `apps/aether-shell/src/shell/barhide.rs` |
-| Tray icons | `apps/aether-shell/src/shell/core_c3/tray_host.rs` |
+| Tray icons | `apps/aether-shell/src/features/tray/` (the example for new code) |
 | Start and search | `apps/aether-shell/src/shell/start.rs`, `apps/aether-shell/src/shell/start_draw`, `apps/aether-shell/src/shell/filesearch.rs` |
 | Quick Settings | `apps/aether-shell/src/shell/qs.rs`, `apps/aether-shell/src/shell/qs_sub.rs`, `crates/aether-shell-core/src/qs_ops.rs` |
 | Shortcuts and window rules | `apps/aether-shell/src/shell/hotkeys.rs`, `apps/aether-shell/src/shell/personal.rs` |

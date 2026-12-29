@@ -12,8 +12,6 @@ use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVE
 use windows::Win32::UI::Shell::{
     SHAppBarMessage, ABE_BOTTOM, ABM_GETSTATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
     ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE, APPBARDATA,
-    NIF_GUID, NIF_ICON, NIF_MESSAGE, NIF_STATE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NIM_SETVERSION, NIN_SELECT, NIS_HIDDEN,
 };
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
@@ -45,7 +43,7 @@ fn mark(dirty: &mut [bool], pill: i32) {
 }
 
 /// `MAKELPARAM(x, y)` for messages with signed coordinates.
-fn make_lparam(x: i32, y: i32) -> LPARAM {
+pub(crate) fn make_lparam(x: i32, y: i32) -> LPARAM {
     LPARAM((((y as u32 & 0xFFFF) << 16) | (x as u32 & 0xFFFF)) as isize)
 }
 
@@ -214,7 +212,7 @@ pub fn track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i32 {
 }
 
 /// A wide string up to its first NUL.
-fn nul_str(w: &[u16]) -> String {
+pub(crate) fn nul_str(w: &[u16]) -> String {
     let n = w.iter().position(|&c| c == 0).unwrap_or(w.len());
     String::from_utf16_lossy(&w[..n])
 }
@@ -399,7 +397,7 @@ pub fn anim_step() {
     }
 
     // the flyout slides in
-    if fly_slide_step(dt) {
+    if crate::features::tray::slide_step(dt) {
         busy = true;
     }
     if !busy {
@@ -818,7 +816,7 @@ pub fn activate_item(idx: i32, middle: bool) {
                 send_keys(VK_LWIN.0, b'N' as u16, 0);
             }
         }
-        IT_CHEV => toggle_tray_flyout(ax, ay),
+        IT_CHEV => crate::features::tray::toggle(ax, ay),
         super::state::IT_STAT | super::state::IT_WEATHER | super::state::IT_SPEED..=super::state::IT_TITLE => super::widgets::bar_widget_click(it.ty, ax, ay),
         IT_USB => usb_menu(ax, ay),
         super::state::IT_PRINTER => super::printer_tray::printer_menu(ax, ay, false),
@@ -907,6 +905,30 @@ fn raise_async(h: HWND) {
     let _ = unsafe {
         SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
     };
+}
+
+/// The taskbars of Windows stay hidden, on every screen.
+pub fn keep_windows_bars_hidden() {
+    let tray = tray_wnd();
+    if !tray.0.is_null() {
+        hide_windows_bar(tray);
+    }
+    let mut after: Option<HWND> = None;
+    // SAFETY: only looks for windows by class name.
+    while let Ok(w) = unsafe { FindWindowExW(None, after, w!("Shell_SecondaryTrayWnd"), PCWSTR::null()) } {
+        hide_windows_bar(w);
+        after = Some(w);
+    }
+}
+
+fn hide_windows_bar(h: HWND) {
+    disable_async(h);
+    // SAFETY: doesn't wait for Explorer.
+    unsafe {
+        if IsWindowVisible(h).as_bool() {
+            let _ = ShowWindowAsync(h, SW_HIDE);
+        }
+    }
 }
 
 /// Disable a window of Explorer. EnableWindow waits for Explorer to answer, which can take seconds while it is
@@ -1393,10 +1415,10 @@ unsafe extern "system" fn appbar_proxy_proc(h: HWND, m: u32, wp: WPARAM, lp: LPA
 }
 
 /// Send `SHAppBarMessage` directly to Windows Explorer's `Shell_TrayWnd`, temporarily lowering
-/// AetherRS's topmost `TRAY_HOST` (`Shell_TrayWnd`) below Explorer so `shell32.dll` resolves
-/// Explorer's real HWND & PID for `SHAllocShared` instead of routing back into our own `tray_host_proc`.
+/// AetherRS's topmost `Shell_TrayWnd` (`features::tray`) below Explorer so `shell32.dll` resolves
+/// Explorer's real HWND & PID for `SHAllocShared` instead of routing back into our own window.
 fn explorer_appbar_msg(msg: u32, ab: &mut APPBARDATA) -> usize {
-    let host = TRAY_HOST.get();
+    let host = crate::features::tray::host_window();
     let lowered = !host.0.is_null() && !tray_wnd().0.is_null();
     if lowered {
         let _ = unsafe {

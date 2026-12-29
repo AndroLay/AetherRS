@@ -1,0 +1,262 @@
+//! What happens to the tray's state, and what has to be done because of it. The functions change the state and give
+//! back effects; `effects.rs` carries them out once the state is free again.
+
+use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::UI::Shell::NIN_SELECT;
+use windows::Win32::UI::WindowsAndMessaging::{
+    WM_CONTEXTMENU, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
+};
+
+use super::state::{From, Grid, Tray, TrayIcon, MOST_ICONS};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Add,
+    Modify,
+    Delete,
+    Version,
+}
+
+/// One `Shell_NotifyIcon` call. What the program left out is None.
+pub struct Change {
+    pub kind: Kind,
+    pub hwnd: u32,
+    pub uid: u32,
+    pub guid: Option<u128>,
+    pub pid: u32,
+    pub version: u32,
+    pub callback: Option<u32>,
+    /// The program's own HICON, 0 for "no picture".
+    pub picture: Option<u32>,
+    pub tip: Option<String>,
+    pub hidden: Option<bool>,
+}
+
+pub enum Effect {
+    /// A line for the log: the new icon, and how many there are now.
+    Added(String),
+    /// Copy the program's picture for icon `id`.
+    Picture { id: u32, hicon: u32 },
+    ForgetPicture(u32),
+    /// The icons of the open flyout changed: arrange and draw them again.
+    Arrange,
+    /// Ask every program to register its icons again.
+    AskAgain,
+    ShowFlyout,
+    HideFlyout,
+    StopWatchingMenu,
+}
+
+impl Tray {
+    /// A program adds, changes or removes its icon.
+    pub fn apply(&mut self, c: Change) -> Vec<Effect> {
+        let mut at = self.find(c.hwnd, c.uid, c.guid);
+        if at.is_none() && c.kind == Kind::Add {
+            at = self.take_over(&c);
+        }
+        match (c.kind, at) {
+            (Kind::Delete, Some(k)) => {
+                let id = self.icons.remove(k).id;
+                self.changed(vec![Effect::ForgetPicture(id)])
+            }
+            (Kind::Version, Some(k)) => {
+                self.icons[k].version = c.version;
+                Vec::new()
+            }
+            (Kind::Modify, Some(k)) | (Kind::Add, Some(k)) => self.fill(k, c, Vec::new()),
+            (Kind::Add, None) if self.icons.len() < MOST_ICONS => {
+                self.last_id = self.last_id.wrapping_add(1);
+                self.icons.push(TrayIcon {
+                    id: self.last_id,
+                    hwnd: c.hwnd,
+                    uid: c.uid,
+                    guid: c.guid,
+                    pid: c.pid,
+                    callback: 0,
+                    version: 0,
+                    hidden: false,
+                    tip: String::new(),
+                });
+                let n = self.icons.len();
+                let tip = c.tip.as_deref().unwrap_or("");
+                let line = format!("tray: new icon pid={} uid={} guid={} tip={tip:?} (total {n})", c.pid, c.uid, c.guid.is_some());
+                self.fill(n - 1, c, vec![Effect::Added(line)])
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// An icon of the same process with the same tooltip is a new registration (added again with another window,
+    /// number or GUID), not a new icon. Without this, icons pile up while that process runs.
+    fn take_over(&mut self, c: &Change) -> Option<usize> {
+        let tip = c.tip.as_ref().filter(|t| !t.is_empty())?;
+        let k = self.icons.iter().position(|t| t.pid == c.pid && t.tip == *tip)?;
+        let t = &mut self.icons[k];
+        (t.hwnd, t.uid, t.guid) = (c.hwnd, c.uid, c.guid);
+        Some(k)
+    }
+
+    fn fill(&mut self, k: usize, c: Change, mut todo: Vec<Effect>) -> Vec<Effect> {
+        let t = &mut self.icons[k];
+        if t.hwnd == 0 {
+            t.hwnd = c.hwnd;
+        }
+        if let Some(m) = c.callback {
+            t.callback = m;
+        }
+        if let Some(tip) = c.tip {
+            t.tip = tip;
+        }
+        let mut seen = !todo.is_empty();
+        if let Some(h) = c.hidden {
+            seen |= t.hidden != h;
+            t.hidden = h;
+        }
+        if let Some(hicon) = c.picture {
+            todo.push(Effect::Picture { id: t.id, hicon });
+            seen = true;
+        }
+        if seen { self.changed(todo) } else { todo }
+    }
+
+    /// The icons look different: that matters only while they are on the screen.
+    fn changed(&self, mut todo: Vec<Effect>) -> Vec<Effect> {
+        if self.flyout.open {
+            todo.push(Effect::Arrange);
+        }
+        todo
+    }
+
+    /// Drop the icons whose window is gone.
+    pub fn sweep(&mut self, alive: impl Fn(&TrayIcon) -> bool) -> Vec<Effect> {
+        let mut todo = Vec::new();
+        self.icons.retain(|t| {
+            let keep = alive(t);
+            if !keep {
+                todo.push(Effect::ForgetPicture(t.id));
+            }
+            keep
+        });
+        if todo.is_empty() { todo } else { self.changed(todo) }
+    }
+
+    /// The button on the taskbar: opens the flyout, or closes it. `slide` is the way it comes in from.
+    pub fn toggle(&mut self, from: From, slide: f32) -> Vec<Effect> {
+        if self.flyout.open {
+            return self.close();
+        }
+        let f = &mut self.flyout;
+        (f.open, f.hot, f.from, f.slide) = (true, None, from, slide);
+        if std::mem::take(&mut self.lost) {
+            vec![Effect::AskAgain, Effect::ShowFlyout]
+        } else {
+            vec![Effect::ShowFlyout]
+        }
+    }
+
+    pub fn close(&mut self) -> Vec<Effect> {
+        if !std::mem::take(&mut self.flyout.open) {
+            return Vec::new();
+        }
+        self.flyout.hot = None;
+        let mut todo = self.stop_hold();
+        todo.push(Effect::HideFlyout);
+        todo
+    }
+
+    /// The program's menu is no longer what keeps the flyout open.
+    pub fn stop_hold(&mut self) -> Vec<Effect> {
+        if std::mem::take(&mut self.flyout.hold) != 0 { vec![Effect::StopWatchingMenu] } else { Vec::new() }
+    }
+
+    /// The pointer is over another cell. False when it is still over the same one.
+    pub fn hover(&mut self, k: Option<usize>) -> bool {
+        std::mem::replace(&mut self.flyout.hot, k) != k
+    }
+
+    /// Put the icons that can be shown into cells, and give the place of the flyout.
+    ///
+    /// The bar draws no tray icons, so the flyout is the only place for them. Icons that asked to be hidden are shown
+    /// too, but after the others; otherwise they would be nowhere.
+    pub fn arrange(&mut self, can_show: impl Fn(&TrayIcon) -> bool, sizes: &Sizes, screen: &Screen) -> RECT {
+        let f = &mut self.flyout;
+        f.cells.clear();
+        for hidden in [false, true] {
+            f.cells.extend(self.icons.iter().filter(|t| t.hidden == hidden && can_show(t)).map(|t| t.id));
+        }
+        f.grid = Grid::new(f.cells.len() as i32, sizes.cell, sizes.pad);
+        f.rect = place(f.grid.size(sizes.empty), f.from, sizes, screen);
+        f.rect
+    }
+
+    /// One frame of sliding in: `part` is how much of the way is done now. The offset from the final place, None when
+    /// it stands still.
+    pub fn slide(&mut self, part: f32) -> Option<f32> {
+        let f = &mut self.flyout;
+        if f.slide <= 0.0 {
+            return None;
+        }
+        if !f.open {
+            f.slide = 0.0;
+            return None;
+        }
+        f.slide *= 1.0 - part;
+        if f.slide < 0.5 {
+            f.slide = 0.0;
+        }
+        Some(f.slide)
+    }
+}
+
+/// Lengths of the flyout in pixels, for the size of the screen's text.
+pub struct Sizes {
+    pub cell: i32,
+    pub pad: i32,
+    /// Distance to the edge of the screen.
+    pub edge: i32,
+    /// Width without icons.
+    pub empty: i32,
+}
+
+pub struct Screen {
+    pub width: i32,
+    pub monitor: RECT,
+    /// Height of the bar at the top.
+    pub top_bar: i32,
+}
+
+fn place((w, h): (i32, i32), from: From, z: &Sizes, screen: &Screen) -> RECT {
+    let mon = screen.monitor;
+    let (mut x, mut bottom) = ((from.x - w / 2).min(screen.width - z.edge - w).max(z.edge), from.bottom);
+    if from.edge >= 2 {
+        // Next to a taskbar that stands, level with the button.
+        x = if from.edge == 2 { from.x + z.pad } else { from.x - z.pad - w };
+        let highest = mon.top + z.edge + h;
+        bottom = (bottom + z.pad + h / 2).clamp(highest, (mon.bottom - z.edge).max(highest));
+    } else if from.edge == 1 {
+        bottom = mon.top + screen.top_bar + z.edge + h; // below it
+    }
+    RECT { left: x, top: bottom - h, right: x + w, bottom }
+}
+
+/// The messages a program expects for a click, in the form of its NOTIFYICON version.
+pub fn click_messages(version: u32, uid: u32, mouse: u32, at: POINT) -> Vec<(usize, isize)> {
+    let down = match mouse {
+        WM_RBUTTONUP => Some(WM_RBUTTONDOWN),
+        WM_LBUTTONUP => Some(WM_LBUTTONDOWN),
+        _ => None,
+    };
+    let after = match mouse {
+        WM_LBUTTONUP if version >= 3 => Some(NIN_SELECT),
+        WM_RBUTTONUP if version >= 3 => Some(WM_CONTEXTMENU),
+        _ => None,
+    };
+    let pair = |lo: u32, hi: u32| (lo & 0xFFFF) | (hi & 0xFFFF) << 16;
+    let events = down.into_iter().chain([mouse]).chain(after);
+    if version >= 4 {
+        let w = pair(at.x as u32, at.y as u32) as usize;
+        events.map(|e| (w, pair(e, uid) as isize)).collect()
+    } else {
+        events.map(|e| (uid as usize, e as isize)).collect()
+    }
+}

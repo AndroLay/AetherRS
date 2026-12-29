@@ -1,6 +1,7 @@
 # 1. How the shell is divided into features
 
-**State:** accepted on 2026-12-30. The tray is moved first, as a trial. The other parts still have the old shape.
+**State:** accepted on 2026-12-30. The tray has the new shape (`features/tray`) and waits for its measurement on a real
+desktop. The other parts still have the old shape.
 
 ## The problem
 

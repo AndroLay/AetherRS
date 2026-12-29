@@ -427,12 +427,7 @@ fn begin() {
 /// would be found before Explorer's. It is closed while Explorer hosts (tray icons go to Explorer meanwhile)
 /// and created again in `after_explorer`, which also asks apps to re-register their icons with AetherRS.
 fn drop_tray_host() {
-    let th = TRAY_HOST.get();
-    if !th.0.is_null() {
-        TRAY_HOST.set(HWND::default());
-        // SAFETY: th is our own tray window.
-        let _ = unsafe { DestroyWindow(th) };
-    }
+    crate::features::tray::close_host();
 }
 
 /// Undo `begin` before Explorer started and hand the first queued app to the old restart flow.
@@ -657,7 +652,7 @@ fn on_ready(pid: u32) {
     // repeated here in case the broadcast arrived before Explorer finished.
     hide_native_taskbar();
     // Explorer now owns the work area: register the AetherRS bar with it so maximized apps leave it free.
-    // Not left to the TaskbarCreated handler, which skips the broadcast when tray_check has already cached
+    // Not left to the TaskbarCreated handler, which skips the broadcast when the tray's check has already cached
     // Explorer's new taskbar.
     app_bar_register_new_explorer();
     close_cabinet_windows(pid);
@@ -989,7 +984,7 @@ fn stop() {
         retake();
         return;
     }
-    // Explorer ignores its exit message while its taskbar is disabled (hide_tray_bar); it stays hidden.
+    // Explorer ignores its exit message while its taskbar is disabled (hide_windows_bar); it stays hidden.
     // SAFETY: tray is Explorer's taskbar window; the exit message has no pointer parameters.
     unsafe {
         let _ = EnableWindow(tray, true);
@@ -1066,9 +1061,9 @@ fn after_explorer() {
         let _ = ini_delete("state", "OrigAutoHide");
     }
     app_bar_after_explorer();
-    if TRAY_HOST.get().0.is_null() && !QUITTING.get() {
+    if crate::features::tray::host_window().0.is_null() && !QUITTING.get() {
         // Also sets T_TRAYSYNC.
-        tray_host_create();
+        crate::features::tray::create_host();
     }
     super::compat::buttons_forget_told();
     // Apps re-register their tray icons with the AetherRS tray (Explorer's tray is gone).

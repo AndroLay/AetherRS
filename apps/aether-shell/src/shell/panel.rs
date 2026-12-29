@@ -557,9 +557,7 @@ pub fn panel_toggle(id: i32, anchor_x: i32, bar_top: i32) {
         return;
     }
     // the old tray flyout doesn't show together with a panel
-    if FLY_OPEN.get() {
-        flyout_close();
-    }
+    crate::features::tray::close_flyout();
     // close another open panel first: a pill doesn't activate its window, so there is no WM_ACTIVATE
     panel_close();
     panel_open(id, anchor_x, bar_top);

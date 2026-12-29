@@ -29,4 +29,5 @@ pub mod files {
     pub use aether_shell_core::picker_watch as picker;
 }
 
+pub mod features;
 pub mod shell;

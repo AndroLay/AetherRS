@@ -21,7 +21,7 @@ use super::state::{
 };
 use super::core_c1::{measure_text, APPS, SEARCH, TRAY_CLOCK};
 use super::state::{
-    DATE, DATE_SHORT, DESK_LAYER, DESK_Z_DIRTY, FG_VALID, FLY_OPEN, GAP, G_CENTER, G_LEFT, G_NOTE,
+    DATE, DATE_SHORT, DESK_LAYER, DESK_Z_DIRTY, FG_VALID, GAP, G_CENTER, G_LEFT, G_NOTE,
     G_RIGHT, G_TRAY, HAS_BAT, IT_APP, IT_BAT, IT_BELL, IT_CHEV, IT_CLOCK, IT_MEDIA_MAIN,
     IT_MEDIA_NEXT, IT_MEDIA_PLAY, IT_MEDIA_PREV, IT_NET, IT_SEARCH, IT_START, IT_TASKVIEW,
     IT_TCLOCK, IT_USB, IT_VOL, MARGIN_B, MODE_CLASSIC, MODE_SEGMENTED, NBOTTOM, PANEL_OPEN,
@@ -991,7 +991,7 @@ pub fn top_blocked() -> bool {
     if PEEK.get() {
         return false;
     }
-    FG_VALID.get() || POP_OPEN.get() || FLY_OPEN.get() || QUIET.get() || PANEL_OPEN.get() >= 0
+    FG_VALID.get() || POP_OPEN.get() || crate::features::tray::flyout_open() || QUIET.get() || PANEL_OPEN.get() >= 0
 }
 
 /// The top pills (index >= `P_TOP`) follow the desktop layer when `DESK_LAYER` is on.
@@ -1205,7 +1205,7 @@ pub fn apply_pills(repaint: bool) {
                 let mut fl = SWP_NOACTIVATE | SWP_SHOWWINDOW;
                 let keep_z = (p.topped && !below)
                     || desk_layer(i)
-                    || (!below && super::core_c3::tray_menu_active());
+                    || (!below && crate::features::tray::menu_active());
                 if keep_z {
                     fl = fl | SWP_NOZORDER;
                 }

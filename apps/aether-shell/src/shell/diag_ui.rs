@@ -148,7 +148,7 @@ fn diag_is_open(comp: i32) -> bool {
         W12DIAG_START => PANEL_OPEN.get() == PN_START,
         W12DIAG_PANEL => PANEL_OPEN.get() == PN_WIFI,
         W12DIAG_QS => PANEL_OPEN.get() == PN_QS,
-        W12DIAG_FLYOUT => FLY_OPEN.get(),
+        W12DIAG_FLYOUT => crate::features::tray::flyout_open(),
         W12DIAG_TASKVIEW => ov_mode() == OV_TV,
         _ => false,
     }
