@@ -4,11 +4,11 @@
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
-use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
-use windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW;
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::InvalidateRect;
+use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MESSAGEBOX_STYLE};
 
 use crate::notepad::chrome::{self, Geo};
 use crate::notepad::config::{self, Config};
@@ -171,7 +171,7 @@ impl App {
             overlay: None,
             diff: None,
             zoom: 100,
-            hwnd: null_mut(),
+            hwnd: HWND::default(),
             dir,
             th,
             cfg,
@@ -262,7 +262,7 @@ impl App {
         self.cfg = cfg;
         self.th = Theme::new(&self.cfg);
         self.clear_caches();
-        if !self.hwnd.is_null() {
+        if !self.hwnd.0.is_null() {
             unsafe { win::frame_style(self.hwnd, self.th.dark) };
         }
         self.relayout();
@@ -297,7 +297,7 @@ impl App {
 
     /// Works out the geometry from the client size and what is shown.
     pub fn relayout(&mut self) {
-        if self.hwnd.is_null() {
+        if self.hwnd.0.is_null() {
             return;
         }
         let (w, h) = unsafe { win::client_size(self.hwnd) };
@@ -453,16 +453,16 @@ impl App {
 
     /// Redraws the whole window.
     pub fn inval(&self) {
-        if !self.hwnd.is_null() {
-            unsafe { InvalidateRect(self.hwnd, null(), 0) };
+        if !self.hwnd.0.is_null() {
+            let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
         }
     }
 
     /// Redraws one client rectangle.
     pub fn inval_rect(&self, r: R) {
-        if !self.hwnd.is_null() {
+        if !self.hwnd.0.is_null() {
             let rc = r.rc();
-            unsafe { InvalidateRect(self.hwnd, &rc, 0) };
+            let _ = unsafe { InvalidateRect(Some(self.hwnd), Some(&rc), false) };
         }
     }
 
@@ -480,7 +480,10 @@ impl App {
 
 /// Message box titled "Notepad". Gives the button (IDYES = 6, IDNO = 7).
 pub fn message(owner: HWND, text: &str, flags: u32) -> i32 {
-    unsafe { MessageBoxW(owner, wide(&crate::lang::tr(text)).as_ptr(), wide("Notepad").as_ptr(), flags) }
+    let t = wide(&crate::lang::tr(text));
+    let cap = wide("Notepad");
+    let owner = (!owner.0.is_null()).then_some(owner);
+    unsafe { MessageBoxW(owner, PCWSTR(t.as_ptr()), PCWSTR(cap.as_ptr()), MESSAGEBOX_STYLE(flags)).0 }
 }
 
 /// An empty Untitled nobody typed in: shown as the welcome screen and not saved.

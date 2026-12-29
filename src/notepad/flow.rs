@@ -5,9 +5,11 @@
 use std::cell::Cell;
 use std::path::Path;
 
-use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetWindowLongPtrW, SendMessageW, SetWindowTextW, GWLP_USERDATA, WM_SYSCOMMAND,
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyWindow, GetWindowLongPtrW, SendMessageW, SetForegroundWindow, SetWindowTextW,
+    GWLP_USERDATA, WM_SYSCOMMAND,
 };
 
 use crate::notepad::app::{message, App, Next};
@@ -61,7 +63,7 @@ pub fn run(hwnd: HWND, first: Next) {
                 Next::None
             }
             Next::Sys(sc) => {
-                unsafe { SendMessageW(hwnd, WM_SYSCOMMAND, sc as usize, 0) };
+                unsafe { SendMessageW(hwnd, WM_SYSCOMMAND, Some(WPARAM(sc as usize)), Some(LPARAM(0))) };
                 Next::None
             }
         };
@@ -81,7 +83,8 @@ pub fn sync(hwnd: HWND) {
         }
     });
     if let Some(Some(t)) = t {
-        unsafe { SetWindowTextW(hwnd, wide(&t).as_ptr()) };
+        let w = wide(&t);
+        let _ = unsafe { SetWindowTextW(hwnd, PCWSTR(w.as_ptr())) };
     }
 }
 
@@ -128,7 +131,7 @@ fn command(hwnd: HWND, id: u32) -> Next {
         1060 => print_note(hwnd, false),
         1061 => print_note(hwnd, true),
         1062 => contents(hwnd),
-        1099 => crate::guide::show(windows::Win32::Foundation::HWND(hwnd as _), "notepad"),
+        1099 => crate::guide::show(hwnd, "notepad"),
         1015 => {
             ask(
                 hwnd,
@@ -399,8 +402,8 @@ fn close_window(hwnd: HWND) {
             return;
         }
     }
-    crate::app_frame::save_window(windows::Win32::Foundation::HWND(hwnd as *mut _), super::WINDOW_KEY, None);
-    unsafe { DestroyWindow(hwnd) };
+    crate::app_frame::save_window(hwnd, super::WINDOW_KEY, None);
+    let _ = unsafe { DestroyWindow(hwnd) };
 }
 
 /// Detaches tab `idx` from `hwnd` into a brand-new Notepad window in the same process.
@@ -427,7 +430,7 @@ fn detach_tab(hwnd: HWND, idx: usize, sx: i32, sy: i32) {
 
 /// Moves tab `idx` from `src` directly into `target` Notepad window's tab bar in memory.
 fn attach_tab(src: HWND, idx: usize, target: HWND, sx: i32, sy: i32) {
-    if src == target || target.is_null() {
+    if src == target || target.0.is_null() {
         return;
     }
     let taken = with(src, |a| {
@@ -460,10 +463,10 @@ fn attach_tab(src: HWND, idx: usize, target: HWND, sx: i32, sy: i32) {
     })
     .unwrap_or(false);
     if inserted {
-        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(target) };
+        let _ = unsafe { SetForegroundWindow(target) };
         sync(target);
         if src_empty {
-            unsafe { DestroyWindow(src) };
+            let _ = unsafe { DestroyWindow(src) };
         } else {
             sync(src);
         }

@@ -1,0 +1,13 @@
+[package]
+name = "aether-surfaces"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "AetherRS standalone desktop surfaces cluster (aetherisland, aetherwidgets, aetherwall)"
+
+[dependencies]
+aether-rs = { path = "../.." }
+
+[build-dependencies]
+aether-build = { path = "../../crates/aether-build" }

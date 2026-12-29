@@ -1,9 +1,10 @@
 //! Keyboard and mouse. The functions give a `Next` for actions that open a dialog or menu.
 #![allow(dead_code)]
 
-use windows_sys::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
-use windows_sys::Win32::UI::WindowsAndMessaging::IsZoomed;
+use windows::Win32::Foundation::POINT;
+use windows::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, IsZoomed};
 
 use crate::notepad::app::{App, Drag, Next};
 use aether_text::buffer::Pos;
@@ -258,7 +259,7 @@ impl App {
 
     /// Runs `f` with a canvas and the editor's metrics (to measure outside a paint).
     pub fn with_editor<T>(&mut self, f: impl FnOnce((&Canvas, &editor::Metrics, &crate::notepad::doc::Doc)) -> T) -> Option<T> {
-        let dc = unsafe { GetDC(self.hwnd) };
+        let dc = unsafe { GetDC(Some(self.hwnd)) };
         let dpi = self.dpi;
         let zd = self.zdpi();
         let out = {
@@ -273,13 +274,13 @@ impl App {
                 _ => None,
             }
         };
-        unsafe { ReleaseDC(self.hwnd, dc) };
+        unsafe { ReleaseDC(Some(self.hwnd), dc) };
         out
     }
 
     /// Runs `f` with a canvas and mutable access to the active document (for scrolling outside paint).
     fn with_editor_mut<T>(&mut self, f: impl FnOnce(&Canvas, &editor::Metrics, &mut crate::notepad::doc::Doc) -> T) -> Option<T> {
-        let dc = unsafe { GetDC(self.hwnd) };
+        let dc = unsafe { GetDC(Some(self.hwnd)) };
         let dpi = self.dpi;
         let zd = self.zdpi();
         let out = {
@@ -293,7 +294,7 @@ impl App {
                 _ => None,
             }
         };
-        unsafe { ReleaseDC(self.hwnd, dc) };
+        unsafe { ReleaseDC(Some(self.hwnd), dc) };
         out
     }
 
@@ -359,7 +360,7 @@ impl App {
         match hit_at(&self.hits, x, y) {
             Some(Hit::Min) => return Next::Sys(SC_MINIMIZE),
             Some(Hit::Max) => {
-                let z = unsafe { IsZoomed(self.hwnd) } != 0;
+                let z = unsafe { IsZoomed(self.hwnd) }.as_bool();
                 return Next::Sys(if z { SC_RESTORE } else { SC_MAXIMIZE });
             }
             Some(Hit::Close) => return Next::Sys(SC_CLOSE),
@@ -515,13 +516,13 @@ impl App {
                 config::set("editor", "padding", &self.cfg.pad.to_string());
             }
             self.drag = Drag::None;
-            unsafe { ReleaseCapture() };
+            let _ = unsafe { ReleaseCapture() };
             if matches!(was, Drag::VScroll | Drag::PScroll) {
                 self.inval();
             }
             if was == Drag::Tab && self.active < self.tabs.len() {
-                let mut pt = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
-                unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) };
+                let mut pt = POINT { x: 0, y: 0 };
+                let _ = unsafe { GetCursorPos(&mut pt) };
                 if let Some(target) = crate::notepad::find_other_tabbar_at(self.hwnd, pt.x, pt.y) {
                     return Next::AttachTab { idx: self.active, target, sx: pt.x, sy: pt.y };
                 }

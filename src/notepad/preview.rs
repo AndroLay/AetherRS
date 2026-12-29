@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use windows_sys::Win32::Graphics::Gdi::HFONT;
+use windows::Win32::Graphics::Gdi::HFONT;
 
 use crate::notepad::gfx::{mix, Canvas, Ctx, R};
 use crate::notepad::{codecolor, pics};
@@ -56,7 +56,7 @@ fn width_key(font: HFONT, text: &str) -> u64 {
     const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
     let mut h = OFFSET;
-    for b in (font as usize as u64).to_le_bytes().iter().chain(text.as_bytes()) {
+    for b in (font.0 as usize as u64).to_le_bytes().iter().chain(text.as_bytes()) {
         h ^= *b as u64;
         h = h.wrapping_mul(PRIME);
     }

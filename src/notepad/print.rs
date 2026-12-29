@@ -2,12 +2,12 @@
 //! letters, so a PDF can be searched and copied from. Always dark on white, whatever theme is used on the screen.
 
 use std::path::Path;
-use std::ptr::null;
 
-use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::Storage::Xps::{EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};
-use windows_sys::Win32::UI::Controls::Dialogs::{PrintDlgW, PD_NOPAGENUMS, PD_NOSELECTION, PD_RETURNDC, PD_USEDEVMODECOPIESANDCOLLATE, PRINTDLGW};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{GlobalFree, HWND};
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::Storage::Xps::{EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};
+use windows::Win32::UI::Controls::Dialogs::{PrintDlgW, PD_NOPAGENUMS, PD_NOSELECTION, PD_RETURNDC, PD_USEDEVMODECOPIESANDCOLLATE, PRINTDLGW};
 
 use super::gfx::{Canvas, Ctx, Fonts, R};
 use super::pics::Pics;
@@ -39,13 +39,17 @@ pub fn ask_and_print(owner: HWND, job: &Job, th: &Theme) -> Option<Result<(), St
     d.nCopies = 1;
     // SAFETY: a local structure; what it gives us is freed below.
     unsafe {
-        if PrintDlgW(&mut d) == 0 || d.hDC.is_null() {
+        if !PrintDlgW(&mut d).as_bool() || d.hDC.0.is_null() {
             return None;
         }
         let r = pages(d.hDC, job, th, None);
-        DeleteDC(d.hDC);
-        windows_sys::Win32::Foundation::GlobalFree(d.hDevMode);
-        windows_sys::Win32::Foundation::GlobalFree(d.hDevNames);
+        let _ = DeleteDC(d.hDC);
+        if !d.hDevMode.0.is_null() {
+            let _ = GlobalFree(Some(d.hDevMode));
+        }
+        if !d.hDevNames.0.is_null() {
+            let _ = GlobalFree(Some(d.hDevNames));
+        }
         Some(r)
     }
 }
@@ -53,12 +57,14 @@ pub fn ask_and_print(owner: HWND, job: &Job, th: &Theme) -> Option<Result<(), St
 pub fn save_pdf(to: &Path, job: &Job, th: &Theme) -> Result<(), String> {
     // SAFETY: constants and local texts; the device is given back.
     unsafe {
-        let dc = CreateDCW(wide("WINSPOOL").as_ptr(), wide(PDF).as_ptr(), null(), null());
-        if dc.is_null() {
+        let driver = wide("WINSPOOL");
+        let dev = wide(PDF);
+        let dc = CreateDCW(PCWSTR(driver.as_ptr()), PCWSTR(dev.as_ptr()), PCWSTR::null(), None);
+        if dc.0.is_null() {
             return Err("The printer \"Microsoft Print to PDF\" is missing. Switch it on in Windows' optional features".into());
         }
         let r = pages(dc, job, th, Some(to));
-        DeleteDC(dc);
+        let _ = DeleteDC(dc);
         r
     }
 }
@@ -79,7 +85,7 @@ pub fn breaks(parts: &[(i32, i32)], room: i32) -> Vec<i32> {
 }
 
 unsafe fn pages(dc: HDC, job: &Job, th: &Theme, file: Option<&Path>) -> Result<(), String> {
-    let cap = |i: u32| GetDeviceCaps(dc, i as i32);
+    let cap = |i: GET_DEVICE_CAPS_INDEX| GetDeviceCaps(Some(dc), i);
     let dpi = cap(LOGPIXELSX).max(72);
     let (pw, ph) = (cap(HORZRES), cap(VERTRES));
     let edge = dpi * 6 / 10;
@@ -130,7 +136,13 @@ unsafe fn pages(dc: HDC, job: &Job, th: &Theme, file: Option<&Path>) -> Result<(
     let tops = breaks(&parts, room);
     let title = wide(&job.title);
     let out = file.map(|f| wide(&f.to_string_lossy()));
-    let info = DOCINFOW { cbSize: std::mem::size_of::<DOCINFOW>() as i32, lpszDocName: title.as_ptr(), lpszOutput: out.as_ref().map_or(null(), |o| o.as_ptr()), lpszDatatype: null(), fwType: 0 };
+    let info = DOCINFOW {
+        cbSize: std::mem::size_of::<DOCINFOW>() as i32,
+        lpszDocName: PCWSTR(title.as_ptr()),
+        lpszOutput: out.as_ref().map_or(PCWSTR::null(), |o| PCWSTR(o.as_ptr())),
+        lpszDatatype: PCWSTR::null(),
+        fwType: 0,
+    };
     if StartDocW(dc, &info) <= 0 {
         return Err("Printing could not start. Is the file open in another program?".into());
     }

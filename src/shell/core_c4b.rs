@@ -248,21 +248,6 @@ pub fn on_timer(id: i32) {
 
 /// Auto-revert unconfirmed Store Look preview after 15 seconds (strictly Look appearance keys only).
 fn restore_pending_look_rollback() {
-    const LOOK_KEYS: &[(&str, &str)] = &[
-        ("shell", "theme"),
-        ("shell", "mode"),
-        ("shell", "barzoom"),
-        ("shell", "notch"),
-        ("shell", "notchshape"),
-        ("shell", "notchstyle"),
-        ("shell", "accent"),
-        ("shell", "tbcolormode"),
-        ("shell", "tbcolor"),
-        ("shell", "iconframe"),
-        ("shell", "corners"),
-        ("shell", "glass"),
-        ("shell", "animpreset"),
-    ];
     let store_dir = crate::ini::install_dir().join("store");
     let flag = store_dir.join("pending_look_rollback.flag");
     let snap_path = store_dir.join("last_known_look.ini");
@@ -272,7 +257,7 @@ fn restore_pending_look_rollback() {
     let _ = std::fs::remove_file(&flag);
     let snap = crate::ini::IniStore::from_path(snap_path);
     let cur = crate::ini::IniStore::new();
-    for &(sec, key) in LOOK_KEYS {
+    for &(sec, key) in aether_schema::LOOK_KEYS {
         if let Some(v) = snap.get(sec, key) {
             if !v.is_empty() {
                 let _ = cur.set(sec, key, &v);

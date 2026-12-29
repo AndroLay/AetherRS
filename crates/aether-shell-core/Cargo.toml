@@ -1,0 +1,12 @@
+[package]
+name = "aether-shell-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Layer 1 pure shell snapshot structs, monitor/DPI geometry, and stateless surface helpers (zero global SyncCell)"
+
+[dependencies]
+aether-core = { path = "../aether-core" }
+aether-schema = { path = "../aether-schema" }
+aether-theme = { path = "../aether-theme" }

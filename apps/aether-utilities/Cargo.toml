@@ -1,0 +1,13 @@
+[package]
+name = "aether-utilities"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "AetherRS lightweight native utilities cluster (search, clock, volmixer, taskmgr, cleanup, copy, calc, cam, recorder, tools)"
+
+[dependencies]
+aether-rs = { path = "../.." }
+
+[build-dependencies]
+aether-build = { path = "../../crates/aether-build" }

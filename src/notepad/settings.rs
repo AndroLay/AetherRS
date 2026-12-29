@@ -3,7 +3,7 @@
 //! notepad.ini through `config::set` and loaded again.
 #![allow(dead_code)]
 
-use windows_sys::Win32::Graphics::Gdi::HFONT;
+use windows::Win32::Graphics::Gdi::HFONT;
 
 use crate::notepad::app::{App, Next};
 use crate::notepad::config::{self, Config, ThemeKind};

@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::Controls::Dialogs::{
+use windows::core::{PCWSTR, PWSTR};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Controls::Dialogs::{
     OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
 };
 
@@ -73,8 +74,8 @@ pub unsafe fn pick_open(owner: HWND) -> Option<PathBuf> {
     let mut ofn: OPENFILENAMEW = std::mem::zeroed();
     ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
     ofn.hwndOwner = owner;
-    ofn.lpstrFilter = filter.as_ptr();
-    ofn.lpstrFile = file.as_mut_ptr();
+    ofn.lpstrFilter = PCWSTR(filter.as_ptr());
+    ofn.lpstrFile = PWSTR(file.as_mut_ptr());
     ofn.nMaxFile = file.len() as u32;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
     if !ofn_call("GetOpenFileNameW", &mut ofn) {
@@ -113,10 +114,10 @@ unsafe fn save_dialog(owner: HWND, suggested: &str, filter_spec: &str, ext: &str
     let mut ofn: OPENFILENAMEW = std::mem::zeroed();
     ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
     ofn.hwndOwner = owner;
-    ofn.lpstrFilter = filter.as_ptr();
-    ofn.lpstrFile = file.as_mut_ptr();
+    ofn.lpstrFilter = PCWSTR(filter.as_ptr());
+    ofn.lpstrFile = PWSTR(file.as_mut_ptr());
     ofn.nMaxFile = file.len() as u32;
-    ofn.lpstrDefExt = defext.as_ptr();
+    ofn.lpstrDefExt = PCWSTR(defext.as_ptr());
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
     if !ofn_call("GetSaveFileNameW", &mut ofn) {
         return None;

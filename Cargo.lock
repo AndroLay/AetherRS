@@ -7,6 +7,14 @@ name = "aether-build"
 version = "0.8.0-dev"
 
 [[package]]
+name = "aether-cli"
+version = "0.8.0-dev"
+dependencies = [
+ "aether-build",
+ "aether-rs",
+]
+
+[[package]]
 name = "aether-core"
 version = "0.8.0-dev"
 dependencies = [
@@ -34,6 +42,10 @@ dependencies = [
 
 [[package]]
 name = "aether-ical"
+version = "0.8.0-dev"
+
+[[package]]
+name = "aether-index"
 version = "0.8.0-dev"
 
 [[package]]
@@ -75,10 +87,14 @@ dependencies = [
  "aether-core",
  "aether-http",
  "aether-ical",
+ "aether-index",
  "aether-island-sdk",
  "aether-json",
  "aether-ocr",
  "aether-pack",
+ "aether-schema",
+ "aether-sensors",
+ "aether-shell-core",
  "aether-text",
  "aether-theme",
  "aether-tz",
@@ -90,7 +106,45 @@ dependencies = [
  "windows-core",
  "windows-future",
  "windows-numerics",
- "windows-sys",
+]
+
+[[package]]
+name = "aether-schema"
+version = "0.8.0-dev"
+
+[[package]]
+name = "aether-sensors"
+version = "0.8.0-dev"
+dependencies = [
+ "aether-shell-core",
+ "windows",
+]
+
+[[package]]
+name = "aether-settings"
+version = "0.8.0-dev"
+dependencies = [
+ "aether-build",
+ "aether-rs",
+]
+
+[[package]]
+name = "aether-shell"
+version = "0.8.0-dev"
+dependencies = [
+ "aether-build",
+ "aether-core",
+ "aether-rs",
+ "windows",
+]
+
+[[package]]
+name = "aether-shell-core"
+version = "0.8.0-dev"
+dependencies = [
+ "aether-core",
+ "aether-schema",
+ "aether-theme",
 ]
 
 [[package]]
@@ -102,10 +156,27 @@ dependencies = [
  "aether-http",
  "aether-json",
  "aether-pack",
+ "aether-schema",
  "aether-ui",
  "aether-zip",
  "windows",
  "windows-core",
+]
+
+[[package]]
+name = "aether-studio"
+version = "0.8.0-dev"
+dependencies = [
+ "aether-build",
+ "aether-rs",
+]
+
+[[package]]
+name = "aether-surfaces"
+version = "0.8.0-dev"
+dependencies = [
+ "aether-build",
+ "aether-rs",
 ]
 
 [[package]]
@@ -136,6 +207,14 @@ name = "aether-ui-demo"
 version = "0.8.0-dev"
 dependencies = [
  "aether-ui",
+]
+
+[[package]]
+name = "aether-utilities"
+version = "0.8.0-dev"
+dependencies = [
+ "aether-build",
+ "aether-rs",
 ]
 
 [[package]]
@@ -202,7 +281,7 @@ dependencies = [
  "windows-collections",
  "windows-core",
  "windows-future",
- "windows-link 0.1.3",
+ "windows-link",
  "windows-numerics",
 ]
 
@@ -223,7 +302,7 @@ checksum = "c0fdd3ddb90610c7638aa2b3a3ab2904fb9e5cdbecc643ddb3647212781c4ae3"
 dependencies = [
  "windows-implement",
  "windows-interface",
- "windows-link 0.1.3",
+ "windows-link",
  "windows-result",
  "windows-strings",
 ]
@@ -235,7 +314,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc6a41e98427b19fe4b73c550f060b59fa592d7d686537eebf9385621bfbad8e"
 dependencies = [
  "windows-core",
- "windows-link 0.1.3",
+ "windows-link",
  "windows-threading",
 ]
 
@@ -268,19 +347,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e6ad25900d524eaabdbbb96d20b4311e1e7ae1699af4fb28c17ae66c80d798a"
 
 [[package]]
-name = "windows-link"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
-
-[[package]]
 name = "windows-numerics"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9150af68066c4c5c07ddc0ce30421554771e528bde427614c61038bc2c92c2b1"
 dependencies = [
  "windows-core",
- "windows-link 0.1.3",
+ "windows-link",
 ]
 
 [[package]]
@@ -289,7 +362,7 @@ version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "56f42bd332cc6c8eac5af113fc0c1fd6a8fd2aa08a0119358686e5160d0586c6"
 dependencies = [
- "windows-link 0.1.3",
+ "windows-link",
 ]
 
 [[package]]
@@ -298,16 +371,7 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "56e6c93f3a0c3b36176cb1327a4958a0353d5d166c2a35cb268ace15e91d3b57"
 dependencies = [
- "windows-link 0.1.3",
-]
-
-[[package]]
-name = "windows-sys"
-version = "0.61.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
-dependencies = [
- "windows-link 0.2.1",
+ "windows-link",
 ]
 
 [[package]]
@@ -316,7 +380,7 @@ version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b66463ad2e0ea3bbf808b7f1d371311c80e115c0b71d60efc142cafbcfb057a6"
 dependencies = [
- "windows-link 0.1.3",
+ "windows-link",
 ]
 
 [[package]]

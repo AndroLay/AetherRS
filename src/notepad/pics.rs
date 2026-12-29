@@ -11,7 +11,7 @@ use windows::core::HSTRING;
 use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
-use windows_sys::Win32::Graphics::Gdi::{StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, SRCCOPY};
+use windows::Win32::Graphics::Gdi::{StretchDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HDC, SRCCOPY};
 
 use super::gfx::R;
 
@@ -102,7 +102,7 @@ impl Pics {
                 biHeight: -pic.h,
                 biPlanes: 1,
                 biBitCount: 32,
-                biCompression: BI_RGB,
+                biCompression: BI_RGB.0,
                 biSizeImage: 0,
                 biXPelsPerMeter: 0,
                 biYPelsPerMeter: 0,
@@ -110,7 +110,7 @@ impl Pics {
                 biClrImportant: 0,
             };
             // SAFETY: the picture is as large as the header says.
-            unsafe { StretchDIBits(dc, r.l, r.t, r.w(), r.h(), 0, 0, pic.w, pic.h, pic.px.as_ptr().cast(), &bi, DIB_RGB_COLORS, SRCCOPY) };
+            unsafe { StretchDIBits(dc, r.l, r.t, r.w(), r.h(), 0, 0, pic.w, pic.h, Some(pic.px.as_ptr().cast()), &bi, DIB_RGB_COLORS, SRCCOPY) };
         }
     }
 

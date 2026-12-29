@@ -19,11 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::catalog::{store_root, RevokedList, StorePack};
 
-const PROFILE_FILES: &[&str] = &["settings.ini", "widgets.ini", "file-tags.ini", "start-links.ini"];
-const SENSITIVE_KEYS: &[&str] = &[
-    "token", "secret", "password", "passwd", "email", "oauth", "cookie", "apikey", "api_key",
-    "credential", "refresh", "client_id", "private",
-];
+use aether_schema::{is_look_key, is_sensitive_key, LOOK_KEYS, PROFILE_FILES};
 
 /// Honest 1-line pre-apply summary computed directly from the pack's declarative changes.
 pub fn describe_pack_changes(pack: &StorePack) -> String {
@@ -49,8 +45,7 @@ fn sanitize_ini(raw: &str) -> String {
             continue;
         }
         if let Some((k, v)) = line.split_once('=') {
-            let kl = k.trim().to_ascii_lowercase();
-            if SENSITIVE_KEYS.iter().any(|w| kl.contains(w)) {
+            if is_sensitive_key(k) {
                 out.push_str(k.trim());
                 out.push_str("=<REDACTED>\n");
             } else {
@@ -153,24 +148,6 @@ pub fn restore_setup_backup() -> Result<String, String> {
     notify_shell_reload(false);
     Ok(format!("Restored {restored} setup file(s) live across AetherRS."))
 }
-
-/// Strict Look appearance key whitelist — strictly separated from full Profile Backup (`PROFILE_FILES`).
-/// Only these visual keys are touched by Store Look preview/apply and 15-second Shell rollback.
-const LOOK_KEYS: &[(&str, &str)] = &[
-    ("shell", "theme"),
-    ("shell", "mode"),
-    ("shell", "barzoom"),
-    ("shell", "notch"),
-    ("shell", "notchshape"),
-    ("shell", "notchstyle"),
-    ("shell", "accent"),
-    ("shell", "tbcolormode"),
-    ("shell", "tbcolor"),
-    ("shell", "iconframe"),
-    ("shell", "corners"),
-    ("shell", "glass"),
-    ("shell", "animpreset"),
-];
 
 pub fn pack_dir(pack: &StorePack) -> PathBuf {
     store_root().join(pack.nav.folder()).join(&pack.id)
@@ -326,7 +303,7 @@ pub fn install_and_apply(pack: &StorePack, is_preview: bool, revoked: &RevokedLi
     let ini = IniStore::new();
     for (sec, key, val) in &pack.apply_ini {
         // Enforce strict Look key whitelist so packs never touch security/account/system keys.
-        if LOOK_KEYS.iter().any(|&(s, k)| s.eq_ignore_ascii_case(sec) && k.eq_ignore_ascii_case(key)) {
+        if is_look_key(sec, key) {
             let _ = ini.set(sec, key, val);
         }
     }

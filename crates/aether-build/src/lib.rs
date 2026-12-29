@@ -149,6 +149,25 @@ pub fn embed_raw_rc(bin: Option<&str>, rc_path: &Path, extra_deps: &[&Path], als
     }
 }
 
+/// Compile a raw `.rc` file and link it into integration tests only (used by library-only root crate).
+pub fn embed_tests_rc(rc_path: &Path, extra_deps: &[&Path]) {
+    println!("cargo:rerun-if-changed={}", rc_path.display());
+    for d in extra_deps {
+        println!("cargo:rerun-if-changed={}", d.display());
+    }
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
+    let is_msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    let obj = out_dir.join(if is_msvc { "tests_raw.res" } else { "tests_raw.o" });
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into()));
+    let mut deps = vec![manifest_dir.join("build.rs"), rc_path.to_path_buf()];
+    deps.extend(extra_deps.iter().map(|p| p.to_path_buf()));
+    let work_dir = rc_path.parent().unwrap_or_else(|| Path::new("."));
+    if !is_fresh(&obj, &deps) {
+        compile_rc(rc_path, &obj, work_dir, is_msvc);
+    }
+    println!("cargo:rustc-link-arg-tests={}", obj.display());
+}
+
 /// Generate and embed a standard `VERSIONINFO` + optional icon + optional DPI/ComCtl6 manifest resource.
 pub fn embed_version_manifest_opt(
     bin: Option<&str>,

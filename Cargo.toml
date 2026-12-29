@@ -4,10 +4,14 @@ members = [
     "crates/aether-build",
     "crates/aether-core",
     "crates/aether-http",
+    "crates/aether-index",
     "crates/aether-island-sdk",
     "crates/aether-json",
     "crates/aether-ocr",
     "crates/aether-pack",
+    "crates/aether-schema",
+    "crates/aether-sensors",
+    "crates/aether-shell-core",
     "crates/aether-theme",
     "crates/aether-text",
     "crates/aether-tz",
@@ -15,20 +19,30 @@ members = [
     "crates/aether-ui",
     "crates/aether-widget-sdk",
     "crates/aether-zip",
+    "apps/aether-cli",
     "apps/aether-files",
     "apps/aether-island-ctl",
+    "apps/aether-settings",
+    "apps/aether-shell",
     "apps/aether-store",
+    "apps/aether-studio",
+    "apps/aether-surfaces",
     "apps/aether-ui-demo",
+    "apps/aether-utilities",
 ]
 default-members = [
     ".",
     "crates/aether-build",
     "crates/aether-core",
     "crates/aether-http",
+    "crates/aether-index",
     "crates/aether-island-sdk",
     "crates/aether-json",
     "crates/aether-ocr",
     "crates/aether-pack",
+    "crates/aether-schema",
+    "crates/aether-sensors",
+    "crates/aether-shell-core",
     "crates/aether-theme",
     "crates/aether-text",
     "crates/aether-tz",
@@ -36,10 +50,16 @@ default-members = [
     "crates/aether-ui",
     "crates/aether-widget-sdk",
     "crates/aether-zip",
+    "apps/aether-cli",
     "apps/aether-files",
     "apps/aether-island-ctl",
+    "apps/aether-settings",
+    "apps/aether-shell",
     "apps/aether-store",
+    "apps/aether-studio",
+    "apps/aether-surfaces",
     "apps/aether-ui-demo",
+    "apps/aether-utilities",
 ]
 resolver = "2"
 
@@ -59,15 +79,18 @@ description = "AetherRS: lightweight modular Windows desktop ecosystem written i
 [dependencies]
 aether-core = { path = "crates/aether-core" }
 aether-http = { path = "crates/aether-http" }
+aether-index = { path = "crates/aether-index" }
 aether-island-sdk = { path = "crates/aether-island-sdk" }
 aether-json = { path = "crates/aether-json" }
 aether-ocr = { path = "crates/aether-ocr" }
 aether-pack = { path = "crates/aether-pack" }
+aether-schema = { path = "crates/aether-schema" }
+aether-sensors = { path = "crates/aether-sensors" }
+aether-shell-core = { path = "crates/aether-shell-core" }
 aether-theme = { path = "crates/aether-theme" }
 aether-ui = { path = "crates/aether-ui" }
 aether-text = { path = "crates/aether-text" }
 aether-tz = { path = "crates/aether-tz" }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_Graphics_Dwm", "Win32_UI_HiDpi", "Win32_System_Memory", "Win32_UI_Shell", "Win32_Storage_Xps"] } # Notepad
 aether-ical = { path = "crates/aether-ical" }
 aether-widget-sdk = { path = "crates/aether-widget-sdk" }
 aether-zip = { path = "crates/aether-zip" }

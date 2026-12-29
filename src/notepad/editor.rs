@@ -4,7 +4,7 @@
 //! so tab stops stay absolute.
 #![allow(dead_code)]
 
-use windows_sys::Win32::Graphics::Gdi::HFONT;
+use windows::Win32::Graphics::Gdi::HFONT;
 
 use aether_text::buffer::Pos;
 use crate::notepad::config::Config;

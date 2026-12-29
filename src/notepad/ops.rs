@@ -1,7 +1,7 @@
 //! Edit commands: changes to the buffer, clipboard, Markdown formatting, and find/replace.
 #![allow(dead_code)]
 
-use windows_sys::Win32::UI::WindowsAndMessaging::SetTimer;
+use windows::Win32::UI::WindowsAndMessaging::SetTimer;
 
 use crate::notepad::files::{Encoding, Eol};
 use crate::notepad::app::{App, Next, Tab, TIMER_AUTOSAVE};
@@ -21,7 +21,7 @@ impl App {
             d.typed = true;
             self.find.mark_stale();
             if self.cfg.autosave_ms > 0 {
-                unsafe { SetTimer(self.hwnd, TIMER_AUTOSAVE, self.cfg.autosave_ms, None) };
+                unsafe { SetTimer(Some(self.hwnd), TIMER_AUTOSAVE, self.cfg.autosave_ms, None) };
             }
             self.relayout();
             self.slash_sync();

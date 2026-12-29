@@ -4,7 +4,7 @@
 //! bar's background), 7 the replacement.
 #![allow(dead_code)]
 
-use windows_sys::Win32::Graphics::Gdi::HFONT;
+use windows::Win32::Graphics::Gdi::HFONT;
 
 use aether_text::find::Find;
 use crate::notepad::gfx::{px, Ctx, Hit, R};

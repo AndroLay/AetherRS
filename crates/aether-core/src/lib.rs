@@ -23,6 +23,7 @@ pub mod ini;
 pub mod instance;
 pub mod lang;
 pub mod log;
+pub mod menu;
 pub mod motion;
 pub mod proc;
 pub mod reg;

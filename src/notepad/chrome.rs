@@ -2,7 +2,7 @@
 //! Every part registers its own hits.
 #![allow(dead_code)]
 
-use windows_sys::Win32::Graphics::Gdi::HFONT;
+use windows::Win32::Graphics::Gdi::HFONT;
 
 use crate::notepad::gfx::{mix, px, Ctx, Hit, R};
 use crate::notepad::icons::{self, Kind};

@@ -1,0 +1,29 @@
+[package]
+name = "aether-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "AetherRS Core Desktop Shell & supervisor cluster (aethershell, aetherboot, aethergov, aetherguard)"
+
+[dependencies]
+aether-core = { path = "../../crates/aether-core" }
+aether-rs = { path = "../.." }
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+aether-build = { path = "../../crates/aether-build" }

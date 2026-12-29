@@ -2,19 +2,20 @@
 #![allow(dead_code)]
 
 use std::cell::RefCell;
-use std::ptr::null_mut;
 
-use windows_sys::Win32::Foundation::{POINT, RECT, SIZE};
-use windows_sys::Win32::Graphics::Gdi::{
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{COLORREF, POINT, RECT, SIZE};
+use windows::Win32::Graphics::Gdi::{
     AlphaBlend, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateRectRgn,
     DeleteDC, DeleteObject, DrawTextW, Ellipse, GetDC, GetStockObject, GetTextExtentPoint32W,
     GetTextFaceW, GetTextMetricsW, PatBlt, Polyline, ReleaseDC, RoundRect, SelectClipRgn,
     SelectObject, SetBkMode, SetDCBrushColor, SetTextColor, TextOutW, AC_SRC_OVER, BLACKNESS,
-    BLENDFUNCTION, DC_BRUSH, HDC, HFONT, NULL_BRUSH, NULL_PEN, PATCOPY, TEXTMETRICW,
+    BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DC_BRUSH, DEFAULT_CHARSET,
+    DRAW_TEXT_FORMAT, HDC, HFONT, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PATCOPY, PS_SOLID,
+    TEXTMETRICW, TRANSPARENT,
 };
-
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::WindowsAndMessaging::{DrawIconEx, LoadImageW, DI_NORMAL, IMAGE_ICON, LR_SHARED};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{DrawIconEx, LoadImageW, DI_NORMAL, HICON, IMAGE_ICON, LR_SHARED};
 
 use crate::notepad::theme::Theme;
 use crate::notepad::win::wide;
@@ -135,12 +136,12 @@ pub fn lum(c: u32) -> u32 {
 }
 
 /// Turns `s` into UTF-16 in the shared buffer and calls `f` with it. Must not be nested (RefCell).
-fn with_units<T>(s: &str, f: impl FnOnce(&[u16]) -> T) -> T {
+fn with_units<T>(s: &str, f: impl FnOnce(&mut [u16]) -> T) -> T {
     SCRATCH.with(|b| {
         let mut buf = b.borrow_mut();
         buf.clear();
         buf.extend(s.encode_utf16());
-        f(&buf)
+        f(&mut buf)
     })
 }
 
@@ -172,12 +173,12 @@ impl Fonts {
                 italic as u32,
                 0,
                 0,
-                1, // DEFAULT_CHARSET
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY,
                 0,
-                0,
-                5, // CLEARTYPE_QUALITY
-                0,
-                w.as_ptr(),
+                PCWSTR(w.as_ptr()),
             )
         };
         self.list.push((face.to_string(), h, weight, italic, hf));
@@ -187,7 +188,7 @@ impl Fonts {
     pub fn clear(&mut self) {
         for (_, _, _, _, hf) in self.list.drain(..) {
             unsafe {
-                DeleteObject(hf);
+                let _ = DeleteObject(hf.into());
             }
         }
     }
@@ -202,15 +203,30 @@ impl Drop for Fonts {
 /// Is the font `name` installed? GDI silently uses another one when it isn't.
 pub fn has_face(name: &str) -> bool {
     unsafe {
-        let dc = GetDC(null_mut());
+        let dc = GetDC(None);
         let w = wide(name);
-        let f = CreateFontW(-16, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, w.as_ptr());
-        let old = SelectObject(dc, f);
+        let f = CreateFontW(
+            -16,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY,
+            0,
+            PCWSTR(w.as_ptr()),
+        );
+        let old = SelectObject(dc, f.into());
         let mut buf = [0u16; 80];
-        let n = GetTextFaceW(dc, buf.len() as i32, buf.as_mut_ptr());
+        let n = GetTextFaceW(dc, Some(&mut buf));
         SelectObject(dc, old);
-        DeleteObject(f);
-        ReleaseDC(null_mut(), dc);
+        let _ = DeleteObject(f.into());
+        ReleaseDC(None, dc);
         let len = (n.max(1) - 1) as usize;
         String::from_utf16_lossy(&buf[..len]).eq_ignore_ascii_case(name)
     }
@@ -227,7 +243,7 @@ impl Canvas {
         unsafe {
             SelectObject(dc, GetStockObject(DC_BRUSH));
             SelectObject(dc, GetStockObject(NULL_PEN));
-            SetBkMode(dc, 1); // TRANSPARENT
+            SetBkMode(dc, TRANSPARENT);
         }
         Canvas { dc }
     }
@@ -237,8 +253,8 @@ impl Canvas {
             return;
         }
         unsafe {
-            SetDCBrushColor(self.dc, cr(c));
-            PatBlt(self.dc, r.l, r.t, r.w(), r.h(), PATCOPY);
+            SetDCBrushColor(self.dc, COLORREF(cr(c)));
+            let _ = PatBlt(self.dc, r.l, r.t, r.w(), r.h(), PATCOPY);
         }
     }
 
@@ -251,8 +267,8 @@ impl Canvas {
             return self.fill(r, c);
         }
         unsafe {
-            SetDCBrushColor(self.dc, cr(c));
-            RoundRect(self.dc, r.l, r.t, r.r, r.b, rad * 2, rad * 2);
+            SetDCBrushColor(self.dc, COLORREF(cr(c)));
+            let _ = RoundRect(self.dc, r.l, r.t, r.r, r.b, rad * 2, rad * 2);
         }
     }
 
@@ -263,33 +279,33 @@ impl Canvas {
             return;
         }
         unsafe {
-            let mem = CreateCompatibleDC(self.dc);
+            let mem = CreateCompatibleDC(Some(self.dc));
             let bmp = CreateCompatibleBitmap(self.dc, 1, 1);
-            let old = SelectObject(mem, bmp);
-            PatBlt(mem, 0, 0, 1, 1, BLACKNESS);
+            let old = SelectObject(mem, bmp.into());
+            let _ = PatBlt(mem, 0, 0, 1, 1, BLACKNESS);
             let bf = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
                 BlendFlags: 0,
                 SourceConstantAlpha: alpha,
                 AlphaFormat: 0,
             };
-            AlphaBlend(self.dc, r.l, r.t, r.w(), r.h(), mem, 0, 0, 1, 1, bf);
+            let _ = AlphaBlend(self.dc, r.l, r.t, r.w(), r.h(), mem, 0, 0, 1, 1, bf);
             SelectObject(mem, old);
-            DeleteObject(bmp);
-            DeleteDC(mem);
+            let _ = DeleteObject(bmp.into());
+            let _ = DeleteDC(mem);
         }
     }
 
     /// 1px outline of a rounded box.
     pub fn round_frame(&self, r: R, rad: i32, c: u32) {
         unsafe {
-            let pen = CreatePen(0, 1, cr(c));
-            let op = SelectObject(self.dc, pen);
+            let pen = CreatePen(PS_SOLID, 1, COLORREF(cr(c)));
+            let op = SelectObject(self.dc, pen.into());
             let ob = SelectObject(self.dc, GetStockObject(NULL_BRUSH));
-            RoundRect(self.dc, r.l, r.t, r.r - 1, r.b - 1, rad * 2, rad * 2);
+            let _ = RoundRect(self.dc, r.l, r.t, r.r - 1, r.b - 1, rad * 2, rad * 2);
             SelectObject(self.dc, ob);
             SelectObject(self.dc, op);
-            DeleteObject(pen);
+            let _ = DeleteObject(pen.into());
         }
     }
 
@@ -300,11 +316,10 @@ impl Canvas {
             return;
         }
         unsafe {
-            let hinst = GetModuleHandleW(std::ptr::null());
+            let hinst = GetModuleHandleW(None).unwrap_or_default();
             // LR_SHARED: Windows keeps the handle per size, so no DestroyIcon is needed.
-            let icon = LoadImageW(hinst, 1 as *const u16, IMAGE_ICON, s, s, LR_SHARED);
-            if !icon.is_null() {
-                DrawIconEx(self.dc, r.l, r.t, icon as _, s, s, 0, null_mut(), DI_NORMAL);
+            if let Ok(icon) = LoadImageW(Some(hinst.into()), PCWSTR(1 as *const u16), IMAGE_ICON, s, s, LR_SHARED) {
+                let _ = DrawIconEx(self.dc, r.l, r.t, HICON(icon.0), s, s, 0, None, DI_NORMAL);
             }
         }
     }
@@ -319,21 +334,21 @@ impl Canvas {
 
     pub fn circle(&self, cx: i32, cy: i32, rad: i32, c: u32) {
         unsafe {
-            SetDCBrushColor(self.dc, cr(c));
-            Ellipse(self.dc, cx - rad, cy - rad, cx + rad, cy + rad);
+            SetDCBrushColor(self.dc, COLORREF(cr(c)));
+            let _ = Ellipse(self.dc, cx - rad, cy - rad, cx + rad, cy + rad);
         }
     }
 
     /// Circle without a fill, with a pen of width `w`.
     pub fn ring(&self, cx: i32, cy: i32, rad: i32, c: u32, w: i32) {
         unsafe {
-            let pen = CreatePen(0, w, cr(c));
-            let op = SelectObject(self.dc, pen);
+            let pen = CreatePen(PS_SOLID, w, COLORREF(cr(c)));
+            let op = SelectObject(self.dc, pen.into());
             let ob = SelectObject(self.dc, GetStockObject(NULL_BRUSH));
-            Ellipse(self.dc, cx - rad, cy - rad, cx + rad, cy + rad);
+            let _ = Ellipse(self.dc, cx - rad, cy - rad, cx + rad, cy + rad);
             SelectObject(self.dc, ob);
             SelectObject(self.dc, op);
-            DeleteObject(pen);
+            let _ = DeleteObject(pen.into());
         }
     }
 
@@ -344,11 +359,11 @@ impl Canvas {
         }
         let ps: Vec<POINT> = pts.iter().map(|&(x, y)| POINT { x, y }).collect();
         unsafe {
-            let pen = CreatePen(0, w, cr(c));
-            let op = SelectObject(self.dc, pen);
-            Polyline(self.dc, ps.as_ptr(), ps.len() as i32);
+            let pen = CreatePen(PS_SOLID, w, COLORREF(cr(c)));
+            let op = SelectObject(self.dc, pen.into());
+            let _ = Polyline(self.dc, &ps);
             SelectObject(self.dc, op);
-            DeleteObject(pen);
+            let _ = DeleteObject(pen.into());
         }
     }
 
@@ -357,9 +372,9 @@ impl Canvas {
             return;
         }
         with_units(&crate::lang::tr(s), |w| unsafe {
-            SelectObject(self.dc, font);
-            SetTextColor(self.dc, cr(c));
-            TextOutW(self.dc, x, y, w.as_ptr(), w.len() as i32);
+            SelectObject(self.dc, font.into());
+            SetTextColor(self.dc, COLORREF(cr(c)));
+            let _ = TextOutW(self.dc, x, y, w);
         });
     }
 
@@ -367,9 +382,9 @@ impl Canvas {
     pub fn text_box(&self, font: HFONT, r: R, s: &str, c: u32, flags: u32) {
         let mut rc = r.rc();
         with_units(&crate::lang::tr(s), |w| unsafe {
-            SelectObject(self.dc, font);
-            SetTextColor(self.dc, cr(c));
-            DrawTextW(self.dc, w.as_ptr(), w.len() as i32, &mut rc, flags);
+            SelectObject(self.dc, font.into());
+            SetTextColor(self.dc, COLORREF(cr(c)));
+            let _ = DrawTextW(self.dc, w, &mut rc, DRAW_TEXT_FORMAT(flags));
         });
     }
 
@@ -380,8 +395,8 @@ impl Canvas {
         }
         let mut sz: SIZE = unsafe { std::mem::zeroed() };
         with_units(&crate::lang::tr(s), |w| unsafe {
-            SelectObject(self.dc, font);
-            GetTextExtentPoint32W(self.dc, w.as_ptr(), w.len() as i32, &mut sz);
+            SelectObject(self.dc, font.into());
+            let _ = GetTextExtentPoint32W(self.dc, w, &mut sz);
         });
         sz.cx
     }
@@ -390,8 +405,8 @@ impl Canvas {
     pub fn line_h(&self, font: HFONT) -> i32 {
         let mut tm: TEXTMETRICW = unsafe { std::mem::zeroed() };
         unsafe {
-            SelectObject(self.dc, font);
-            GetTextMetricsW(self.dc, &mut tm);
+            SelectObject(self.dc, font.into());
+            let _ = GetTextMetricsW(self.dc, &mut tm);
         }
         tm.tmHeight
     }
@@ -400,14 +415,14 @@ impl Canvas {
     pub fn clip(&self, r: R) {
         unsafe {
             let rg = CreateRectRgn(r.l, r.t, r.r, r.b);
-            SelectClipRgn(self.dc, rg);
-            DeleteObject(rg);
+            SelectClipRgn(self.dc, Some(rg));
+            let _ = DeleteObject(rg.into());
         }
     }
 
     pub fn unclip(&self) {
         unsafe {
-            SelectClipRgn(self.dc, null_mut());
+            SelectClipRgn(self.dc, None);
         }
     }
 }

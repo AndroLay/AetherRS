@@ -1,0 +1,103 @@
+//! Layer 1 (`aether-shell-core`): pure shell snapshot types, DPI/monitor geometry, and color helpers.
+//!
+//! Strictly contains ZERO global `SyncCell` state, ZERO Taskbar/Start/QS UI, and ZERO WinRT imports
+//! so standalone surfaces (`aetherisland`, `aetherwidgets`, `aetherwall`) can depend on it cleanly.
+
+/// Stateless snapshot of active media playback (populated by `aether-sensors`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MediaSnap {
+    pub title: String,
+    pub artist: String,
+    pub app_id: String,
+    pub playing: bool,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+}
+
+/// Stateless snapshot of system battery / power state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PowerSnap {
+    pub has_battery: bool,
+    pub on_ac: bool,
+    pub battery_saver: bool,
+    pub percent: u8,
+}
+
+/// Stateless snapshot of local wall-clock time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClockSnap {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub weekday: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+/// Stateless snapshot of network connectivity.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NetSnap {
+    pub online: bool,
+    pub wifi: bool,
+    pub ssid: String,
+    pub signal_pct: u8,
+}
+
+/// Pure rectangle in screen pixels for monitor/work-area placement math.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MonitorRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl MonitorRect {
+    #[inline]
+    pub const fn width(self) -> i32 {
+        self.right - self.left
+    }
+
+    #[inline]
+    pub const fn height(self) -> i32 {
+        self.bottom - self.top
+    }
+
+    /// Clamp a child window rectangle `(w, h)` so it stays completely inside `self`.
+    pub fn clamp_rect(self, x: i32, y: i32, w: i32, h: i32) -> (i32, i32) {
+        let max_x = (self.right - w).max(self.left);
+        let max_y = (self.bottom - h).max(self.top);
+        (x.clamp(self.left, max_x), y.clamp(self.top, max_y))
+    }
+}
+
+/// Convert DPI (`96`, `120`, `144`, `192`, ...) into scale factor (`1.0`, `1.25`, `1.5`, `2.0`).
+#[inline]
+pub fn dpi_scale(dpi: u32) -> f32 {
+    (dpi.max(96) as f32) / 96.0
+}
+
+#[inline]
+pub fn dip_to_px(dip: f32, dpi: u32) -> i32 {
+    (dip * dpi_scale(dpi)).round() as i32
+}
+
+#[inline]
+pub fn px_to_dip(px: i32, dpi: u32) -> f32 {
+    (px as f32) / dpi_scale(dpi)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monitor_clamp_handles_tiny_and_normal_bounds() {
+        let m = MonitorRect { left: 0, top: 0, right: 1920, bottom: 1080 };
+        assert_eq!(m.clamp_rect(1800, 1000, 400, 300), (1520, 780));
+        assert_eq!(m.clamp_rect(-50, -20, 400, 300), (0, 0));
+        let tiny = MonitorRect { left: 0, top: 0, right: 100, bottom: 80 };
+        assert_eq!(tiny.clamp_rect(20, 20, 400, 300), (0, 0));
+    }
+}

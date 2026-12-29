@@ -1,33 +1,45 @@
-//! Win32 helpers on top of windows-sys: wide strings, clipboard, popup menus, DWM attributes (Mica, rounded corners,
+//! Win32 helpers on top of `windows`: wide strings, clipboard, popup menus, DWM attributes (Mica, rounded corners,
 //! dark theme) and reading coordinates.
 #![allow(dead_code)]
 
 use std::ffi::{c_void, CString};
 use std::path::PathBuf;
-use std::ptr::{null, null_mut};
+use std::ptr::null;
 
-use windows_sys::Win32::Foundation::{GlobalFree, HWND, LPARAM, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute};
-use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
-use windows_sys::Win32::System::DataExchange::{
+use windows::core::{PCSTR, PCWSTR};
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
-use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock};
-use windows_sys::Win32::UI::Controls::MARGINS;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::UI::Controls::MARGINS;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, DestroyMenu, GetClientRect, SendMessageW, SetForegroundWindow,
-    TrackPopupMenu,
+    TrackPopupMenu, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN,
 };
 
 const CF_UNICODETEXT: u32 = 13;
-const GMEM_MOVEABLE: u32 = 2;
-const MF_STRING: u32 = 0;
-const MF_SEPARATOR: u32 = 0x800;
-const TPM_RETURNCMD: u32 = 0x0100;
-const TPM_LEFTALIGN: u32 = 0x0000;
-const TPM_TOPALIGN: u32 = 0x0000;
+
+/// Accepts either `HWND` or a raw `*mut c_void` handle (for callers outside `notepad`).
+pub trait AsHwnd {
+    fn as_hwnd(self) -> HWND;
+}
+
+impl AsHwnd for HWND {
+    fn as_hwnd(self) -> HWND {
+        self
+    }
+}
+
+impl AsHwnd for *mut c_void {
+    fn as_hwnd(self) -> HWND {
+        HWND(self)
+    }
+}
 
 /// One item of a popup menu: a command (id, text; "\t" separates the shortcut) or a separator.
 pub enum Item<'a> {
@@ -43,17 +55,17 @@ pub fn wide(s: &str) -> Vec<u16> {
 /// The address of `name` in `dll`, loaded only when needed; 0 on failure. A static import from shell32 or comdlg32
 /// would load that DLL at the start, and its set-up takes private memory even when it is hardly used.
 pub unsafe fn proc_addr(dll: &str, name: &str) -> usize {
-    let m = LoadLibraryExW(wide(dll).as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if m.is_null() {
+    let w = wide(dll);
+    let Ok(m) = LoadLibraryExW(PCWSTR(w.as_ptr()), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else {
         return 0;
-    }
+    };
     let Ok(n) = CString::new(name) else { return 0 };
-    GetProcAddress(m, n.as_ptr() as *const u8).map_or(0, |f| f as usize)
+    GetProcAddress(m, PCSTR(n.as_ptr() as *const u8)).map_or(0, |f| f as usize)
 }
 
 /// ShellExecuteW with the verb "open" (shell32 is loaded on the call).
 pub unsafe fn shell_open(hwnd: HWND, file: &str) {
-    type F = unsafe extern "system" fn(HWND, *const u16, *const u16, *const u16, *const u16, i32) -> isize;
+    type F = unsafe extern "system" fn(*mut c_void, *const u16, *const u16, *const u16, *const u16, i32) -> isize;
     let a = proc_addr("shell32.dll", "ShellExecuteW");
     if a == 0 {
         return;
@@ -61,17 +73,17 @@ pub unsafe fn shell_open(hwnd: HWND, file: &str) {
     let f = std::mem::transmute::<usize, F>(a);
     let verb = wide("open");
     let path = wide(file);
-    f(hwnd, verb.as_ptr(), path.as_ptr(), null(), null(), 1);
+    f(hwnd.0, verb.as_ptr(), path.as_ptr(), null(), null(), 1);
 }
 
 /// The paths of an HDROP from WM_DROPFILES. Read straight from the DROPFILES struct, so DragQueryFileW (shell32)
 /// isn't needed. The handle is freed here, like DragFinish does.
 pub unsafe fn drop_paths(h: usize) -> Vec<PathBuf> {
-    let h = h as *mut c_void;
+    let h = HGLOBAL(h as *mut c_void);
     let mut out = Vec::new();
     let p = GlobalLock(h) as *const u8;
     if p.is_null() {
-        GlobalFree(h);
+        let _ = GlobalFree(Some(h));
         return out;
     }
     // DROPFILES: pFiles (u32 offset), pt (2 x i32), fNC (i32), fWide (i32).
@@ -105,14 +117,14 @@ pub unsafe fn drop_paths(h: usize) -> Vec<PathBuf> {
             s = s.add(n + 1);
         }
     }
-    GlobalUnlock(h);
-    GlobalFree(h);
+    let _ = GlobalUnlock(h);
+    let _ = GlobalFree(Some(h));
     out
 }
 
 /// Sends a message to a window and waits for the answer.
 pub unsafe fn send(hwnd: HWND, msg: u32, w: usize, l: isize) -> isize {
-    SendMessageW(hwnd, msg, w as WPARAM, l as LPARAM)
+    SendMessageW(hwnd, msg, Some(WPARAM(w)), Some(LPARAM(l))).0
 }
 
 /// Client coordinates from lParam (signed 16 bits).
@@ -123,7 +135,7 @@ pub fn xy(l: isize) -> (i32, i32) {
 /// Size of the window's client area.
 pub unsafe fn client_size(hwnd: HWND) -> (i32, i32) {
     let mut rc: RECT = std::mem::zeroed();
-    GetClientRect(hwnd, &mut rc);
+    let _ = GetClientRect(hwnd, &mut rc);
     (rc.right - rc.left, rc.bottom - rc.top)
 }
 
@@ -134,10 +146,9 @@ pub unsafe fn key_down(vk: i32) -> bool {
 
 /// Shows a popup menu at (x, y) in client coordinates. Gives the chosen id (0 when cancelled).
 pub unsafe fn popup(owner: HWND, x: i32, y: i32, items: &[Item]) -> u32 {
-    let menu = CreatePopupMenu();
-    if menu.is_null() {
+    let Ok(menu) = CreatePopupMenu() else {
         return 0;
-    }
+    };
     let mut texts: Vec<Vec<u16>> = Vec::new();
     for it in items {
         match it {
@@ -146,76 +157,82 @@ pub unsafe fn popup(owner: HWND, x: i32, y: i32, items: &[Item]) -> u32 {
                 let (name, keys) = text.split_once('\t').map_or((&**text, ""), |(a, b)| (a, b));
                 let name = crate::lang::tr(name);
                 texts.push(wide(&if keys.is_empty() { name.into_owned() } else { format!("{name}\t{keys}") }));
-                let p = texts.last().map_or(null(), |t| t.as_ptr());
-                AppendMenuW(menu, MF_STRING, *id as usize, p);
+                let p = texts.last().map_or(PCWSTR::null(), |t| PCWSTR(t.as_ptr()));
+                let _ = AppendMenuW(menu, MF_STRING, *id as usize, p);
             }
             Item::Sep => {
-                AppendMenuW(menu, MF_SEPARATOR, 0, null());
+                let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             }
         }
     }
     let mut pt = POINT { x, y };
-    ClientToScreen(owner, &mut pt);
-    SetForegroundWindow(owner);
+    let _ = ClientToScreen(owner, &mut pt);
+    let _ = SetForegroundWindow(owner);
     let flags = TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN;
-    let id = TrackPopupMenu(menu, flags, pt.x, pt.y, 0, owner, null());
-    DestroyMenu(menu);
-    id as u32
+    let id = TrackPopupMenu(menu, flags, pt.x, pt.y, Some(0), owner, None).0 as u32;
+    let _ = DestroyMenu(menu);
+    id
 }
 
 /// DWM attributes of the window: dark theme, rounded corners and Mica. The client area is drawn completely, so Mica
 /// is only the ground below it; the attribute is set anyway.
 pub unsafe fn frame_style(hwnd: HWND, dark: bool) {
-    let set = |attr: u32, v: i32| {
-        DwmSetWindowAttribute(hwnd, attr, &v as *const i32 as *const c_void, 4);
+    let set = |attr: DWMWINDOWATTRIBUTE, v: i32| {
+        let _ = DwmSetWindowAttribute(hwnd, attr, &v as *const i32 as *const c_void, 4);
     };
-    set(20, dark as i32); // DWMWA_USE_IMMERSIVE_DARK_MODE
-    set(33, 2); // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND
-    set(38, 2); // DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_MAINWINDOW (Mica)
+    set(DWMWINDOWATTRIBUTE(20), dark as i32); // DWMWA_USE_IMMERSIVE_DARK_MODE
+    set(DWMWINDOWATTRIBUTE(33), 2); // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND
+    set(DWMWINDOWATTRIBUTE(38), 2); // DWMWA_SYSTEMBACKDROP_TYPE = DWMSBT_MAINWINDOW (Mica)
     // Only 1 px at the bottom: shadow and corners stay, but DWM doesn't draw the system's caption buttons over ours,
     // and black pixels don't become transparent.
     let m = MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 0, cyBottomHeight: 1 };
-    DwmExtendFrameIntoClientArea(hwnd, &m);
+    let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
 }
 
 /// Copies text to the clipboard as CF_UNICODETEXT.
-pub unsafe fn clip_set(owner: HWND, text: &str) -> bool {
+pub unsafe fn clip_set(owner: impl AsHwnd, text: &str) -> bool {
+    let owner = owner.as_hwnd();
+    let owner_opt = (!owner.0.is_null()).then_some(owner);
     let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    if OpenClipboard(owner) == 0 {
+    if OpenClipboard(owner_opt).is_err() {
         return false;
     }
-    EmptyClipboard();
-    let mem = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2);
-    if !mem.is_null() {
+    let _ = EmptyClipboard();
+    if let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2) {
         let dst = GlobalLock(mem) as *mut u16;
         if !dst.is_null() {
             std::ptr::copy_nonoverlapping(units.as_ptr(), dst, units.len());
-            GlobalUnlock(mem);
-            SetClipboardData(CF_UNICODETEXT, mem);
+            let _ = GlobalUnlock(mem);
+            if SetClipboardData(CF_UNICODETEXT, Some(HANDLE(mem.0))).is_err() {
+                let _ = GlobalFree(Some(mem));
+            }
+        } else {
+            let _ = GlobalFree(Some(mem));
         }
     }
-    CloseClipboard();
+    let _ = CloseClipboard();
     true
 }
 
 /// Takes CF_UNICODETEXT from the clipboard.
 pub unsafe fn clip_get(owner: HWND) -> Option<String> {
-    if OpenClipboard(owner) == 0 {
+    let owner_opt = (!owner.0.is_null()).then_some(owner);
+    if OpenClipboard(owner_opt).is_err() {
         return None;
     }
     let mut out = None;
-    let h = GetClipboardData(CF_UNICODETEXT);
-    if !h.is_null() {
-        let p = GlobalLock(h) as *const u16;
+    if let Ok(h) = GetClipboardData(CF_UNICODETEXT) {
+        let hg = HGLOBAL(h.0);
+        let p = GlobalLock(hg) as *const u16;
         if !p.is_null() {
             let mut n = 0usize;
             while *p.add(n) != 0 {
                 n += 1;
             }
             out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(p, n)));
-            GlobalUnlock(h);
+            let _ = GlobalUnlock(hg);
         }
     }
-    CloseClipboard();
+    let _ = CloseClipboard();
     out
 }

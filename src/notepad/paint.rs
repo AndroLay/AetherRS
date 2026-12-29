@@ -1,11 +1,11 @@
 //! Draws the whole window into a bitmap in memory and copies it at once (no flicker).
 #![allow(dead_code)]
 
-use windows_sys::Win32::Graphics::Gdi::{
+use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, SelectObject, HDC,
     SRCCOPY,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{IsZoomed, SetTimer};
+use windows::Win32::UI::WindowsAndMessaging::{IsZoomed, SetTimer};
 
 use crate::notepad::app::{pristine, App, PCache, Tab, View, TIMER_PREVIEW};
 use crate::notepad::chrome;
@@ -29,16 +29,16 @@ impl App {
         self.relayout();
         let labels = self.labels();
         let editor_on = self.is_editor();
-        let zoomed = unsafe { IsZoomed(self.hwnd) } != 0;
+        let zoomed = unsafe { IsZoomed(self.hwnd) }.as_bool();
         let geo = self.geo;
         let dpi = self.dpi;
         // The document's DPI (zoom). Fonts are made at this size; no bitmap is enlarged.
         let zd = self.zdpi();
         let zoom = self.zoom;
 
-        let mem = unsafe { CreateCompatibleDC(dc) };
+        let mem = unsafe { CreateCompatibleDC(Some(dc)) };
         let bmp = unsafe { CreateCompatibleBitmap(dc, w, h) };
-        let old = unsafe { SelectObject(mem, bmp) };
+        let old = unsafe { SelectObject(mem, bmp.into()) };
 
         let face = self.cfg.ui_font.clone();
         let base = self.cfg.ui_size;
@@ -124,7 +124,7 @@ impl App {
                     let big = d.buf.lines.len() > 3000;
                     let due = self.pcache.is_none() || !big || self.pv_last.elapsed().as_millis() >= 120;
                     if stale && !due {
-                        unsafe { SetTimer(self.hwnd, TIMER_PREVIEW, 120, None) };
+                        unsafe { SetTimer(Some(self.hwnd), TIMER_PREVIEW, 120, None) };
                     }
                     if stale && due {
                         self.pv_last = std::time::Instant::now();
@@ -273,10 +273,10 @@ impl App {
         self.follow = false;
 
         unsafe {
-            BitBlt(dc, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+            let _ = BitBlt(dc, 0, 0, w, h, Some(mem), 0, 0, SRCCOPY);
             SelectObject(mem, old);
-            DeleteObject(bmp);
-            DeleteDC(mem);
+            let _ = DeleteObject(bmp.into());
+            let _ = DeleteDC(mem);
         }
     }
 }

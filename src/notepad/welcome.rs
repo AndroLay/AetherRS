@@ -91,7 +91,7 @@ pub fn paint(cx: &mut Ctx, area: R, recent: &[PathBuf], face: &str, base: i32, h
 }
 
 /// One row of a card: icon, label, and a highlight under the pointer.
-fn row(cx: &mut Ctx, r: R, kind: Kind, label: &str, font: windows_sys::Win32::Graphics::Gdi::HFONT, hot: bool) {
+fn row(cx: &mut Ctx, r: R, kind: Kind, label: &str, font: windows::Win32::Graphics::Gdi::HFONT, hot: bool) {
     let p = |v: i32| px(cx.dpi, v);
     if hot {
         cx.cv.round(r, p(6), cx.th.hover);

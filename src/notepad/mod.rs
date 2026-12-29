@@ -42,15 +42,15 @@ mod wnd;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::PathBuf;
-use std::ptr::{null, null_mut};
 use std::sync::atomic::Ordering;
 
-use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
-use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
-use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{ScreenToClient, HBRUSH};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::WindowsAndMessaging::*;
 
 use app::{message, App, Tab, CARET_MS, TIMER_CARET};
 use gfx::px;
@@ -81,15 +81,15 @@ pub(crate) fn unregister_window(hwnd: HWND) -> usize {
 pub(crate) fn find_other_tabbar_at(src: HWND, sx: i32, sy: i32) -> Option<HWND> {
     let list: Vec<HWND> = WINDOWS.with(|w| w.borrow().clone());
     for h in list {
-        if h == src || h.is_null() {
+        if h == src || h.0.is_null() {
             continue;
         }
         unsafe {
-            if IsWindowVisible(h) == 0 || IsIconic(h) != 0 {
+            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
                 continue;
             }
             let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-            if GetWindowRect(h, &mut wr) == 0 {
+            if GetWindowRect(h, &mut wr).is_err() {
                 continue;
             }
             let dpi = GetDpiForWindow(h).max(96);
@@ -106,50 +106,49 @@ pub(crate) fn find_other_tabbar_at(src: HWND, sx: i32, sy: i32) -> Option<HWND> 
 /// (preserving Undo/Redo stack, unsaved edits, caret, and scroll with zero disk temp files).
 pub(crate) fn spawn_window_with_tab(tab: Tab, cfg: config::Config, dir: PathBuf, sx: i32, sy: i32) -> Option<HWND> {
     unsafe {
-        let hinst = GetModuleHandleW(null());
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
         let class = wide(CLASS);
+        let title = wide("Notepad");
         let mut new_app = App::new(cfg, dir);
         new_app.tabs.push(tab);
         new_app.active = 0;
         let ptr = Box::into_raw(Box::new(new_app));
-        let hwnd = CreateWindowExW(
+        let Ok(hwnd) = CreateWindowExW(
             WS_EX_ACCEPTFILES,
-            class.as_ptr(),
-            wide("Notepad").as_ptr(),
+            PCWSTR(class.as_ptr()),
+            PCWSTR(title.as_ptr()),
             WS_OVERLAPPEDWINDOW,
             sx - 180,
             (sy - 20).max(0),
             980,
             660,
-            null_mut(),
-            null_mut(),
-            hinst,
-            ptr as *const c_void,
-        );
-        if hwnd.is_null() {
+            None,
+            None,
+            Some(hinst.into()),
+            Some(ptr as *const c_void),
+        ) else {
             drop(Box::from_raw(ptr));
             return None;
-        }
+        };
         let dpi = GetDpiForWindow(hwnd).max(96);
-        SetWindowPos(
+        let _ = SetWindowPos(
             hwnd,
-            null_mut(),
+            None,
             sx - px(dpi, 180),
             (sy - px(dpi, 20)).max(0),
             px(dpi, 980),
             px(dpi, 660),
             SWP_NOZORDER | SWP_FRAMECHANGED,
         );
-        let h = windows::Win32::Foundation::HWND(hwnd as *mut c_void);
-        crate::app_frame::keep_on_screen(h);
+        crate::app_frame::keep_on_screen(hwnd);
         flow::with(hwnd, |a| {
             win::frame_style(hwnd, a.th.dark);
             a.relayout();
             a.inval();
         });
-        SetTimer(hwnd, TIMER_CARET, CARET_MS, None);
-        ShowWindow(hwnd, SW_SHOW);
-        SetForegroundWindow(hwnd);
+        SetTimer(Some(hwnd), TIMER_CARET, CARET_MS, None);
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let _ = SetForegroundWindow(hwnd);
         flow::sync(hwnd);
         Some(hwnd)
     }
@@ -158,7 +157,7 @@ pub(crate) fn spawn_window_with_tab(tab: Tab, cfg: config::Config, dir: PathBuf,
 /// Convert screen X to a target Notepad window's tab insertion index.
 pub(crate) fn tab_insert_index_at(target: HWND, sx: i32, sy: i32) -> usize {
     let mut pt = POINT { x: sx, y: sy };
-    unsafe { ScreenToClient(target, &mut pt) };
+    let _ = unsafe { ScreenToClient(target, &mut pt) };
     flow::with(target, |a| {
         for (r, h) in &a.hits {
             if let gfx::Hit::Tab(i) = *h {
@@ -183,21 +182,24 @@ const MSG_AGENT: u32 = WM_APP + 0x61;
 fn settings_message() -> u32 {
     static M: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     // SAFETY: registers a system-wide message name.
-    *M.get_or_init(|| unsafe { RegisterWindowMessageW(wide("AetherRS.SettingsChanged").as_ptr()) })
+    *M.get_or_init(|| {
+        let name = wide("AetherRS.SettingsChanged");
+        unsafe { RegisterWindowMessageW(PCWSTR(name.as_ptr())) }
+    })
 }
 
 /// Hand the files to the Notepad that is already open (dwData 1 = path, 0 = only come to the front).
 unsafe fn forward(target: HWND, args: &[PathBuf]) {
     let mut pid = 0u32;
-    GetWindowThreadProcessId(target, &mut pid);
-    AllowSetForegroundWindow(pid);
+    GetWindowThreadProcessId(target, Some(&mut pid));
+    let _ = AllowSetForegroundWindow(pid);
     let send = |data: usize, buf: &[u16]| {
         let cds = COPYDATASTRUCT {
             dwData: data,
             cbData: (buf.len() * 2) as u32,
             lpData: buf.as_ptr() as *mut c_void,
         };
-        SendMessageW(target, WM_COPYDATA, 0, &cds as *const _ as isize);
+        SendMessageW(target, WM_COPYDATA, Some(WPARAM(0)), Some(LPARAM(&cds as *const _ as isize)));
     };
     if args.is_empty() {
         send(0, &[]);
@@ -215,75 +217,75 @@ pub fn run() -> i32 {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).filter(|a| !a.to_string_lossy().starts_with("--")).map(PathBuf::from).collect();
     // SAFETY: window creation and the message loop on this thread; `app` is freed in WM_NCDESTROY.
     unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let class = wide(CLASS);
         if !own {
-            let existing = FindWindowW(class.as_ptr(), null());
-            if !existing.is_null() {
-                forward(existing, &args);
-                return 0;
+            if let Ok(existing) = FindWindowW(PCWSTR(class.as_ptr()), PCWSTR::null()) {
+                if !existing.0.is_null() {
+                    forward(existing, &args);
+                    return 0;
+                }
             }
         }
-        let hinst = GetModuleHandleW(null());
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
         let wc = WNDCLASSW {
             style: CS_DBLCLKS,
             lpfnWndProc: Some(wnd::wndproc),
             cbClsExtra: 0,
             cbWndExtra: 0,
-            hInstance: hinst,
-            hIcon: LoadIconW(hinst, 1 as *const u16),
-            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            hbrBackground: null_mut(),
-            lpszMenuName: null(),
-            lpszClassName: class.as_ptr(),
+            hInstance: hinst.into(),
+            hIcon: LoadIconW(Some(hinst.into()), PCWSTR(1 as *const u16)).unwrap_or_default(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hbrBackground: HBRUSH::default(),
+            lpszMenuName: PCWSTR::null(),
+            lpszClassName: PCWSTR(class.as_ptr()),
         };
         RegisterClassW(&wc);
 
         let dir = store::data_dir();
         let app = Box::into_raw(Box::new(App::new(config::load(), dir)));
-        let hwnd = CreateWindowExW(
+        let title = wide("Notepad");
+        let Ok(hwnd) = CreateWindowExW(
             WS_EX_ACCEPTFILES,
-            class.as_ptr(),
-            wide("Notepad").as_ptr(),
+            PCWSTR(class.as_ptr()),
+            PCWSTR(title.as_ptr()),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             1100,
             720,
-            null_mut(),
-            null_mut(),
-            hinst,
-            app as *const c_void,
-        );
-        if hwnd.is_null() {
+            None,
+            None,
+            Some(hinst.into()),
+            Some(app as *const c_void),
+        ) else {
             drop(Box::from_raw(app));
-            message(null_mut(), "Notepad could not create its window.", 0x10);
+            message(HWND::default(), "Notepad could not create its window.", 0x10);
             return 1;
-        }
-        let h = windows::Win32::Foundation::HWND(hwnd as *mut c_void);
-        crate::guide::on(h, "notepad");
-        if own || !crate::app_frame::restore_window(h, WINDOW_KEY) {
+        };
+        crate::guide::on(hwnd, "notepad");
+        if own || !crate::app_frame::restore_window(hwnd, WINDOW_KEY) {
             let dpi = GetDpiForWindow(hwnd).max(96);
-            SetWindowPos(hwnd, null_mut(), 0, 0, px(dpi, 1100), px(dpi, 720), SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);
+            let _ = SetWindowPos(hwnd, None, 0, 0, px(dpi, 1100), px(dpi, 720), SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);
         } else {
-            SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+            let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
         }
-        crate::app_frame::keep_on_screen(h);
+        crate::app_frame::keep_on_screen(hwnd);
         let errs = flow::with(hwnd, |a| {
             win::frame_style(hwnd, a.th.dark);
             a.startup(args)
         })
         .unwrap_or_default();
-        SetTimer(hwnd, TIMER_CARET, CARET_MS, None);
-        ShowWindow(hwnd, SW_SHOWDEFAULT);
+        SetTimer(Some(hwnd), TIMER_CARET, CARET_MS, None);
+        let _ = ShowWindow(hwnd, SW_SHOWDEFAULT);
         flow::sync(hwnd);
         for e in errs {
             message(hwnd, &e, 0x30);
         }
 
         let mut msg: MSG = std::mem::zeroed();
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            TranslateMessage(&msg);
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
         if own {

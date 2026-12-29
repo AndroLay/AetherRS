@@ -1,0 +1,13 @@
+[package]
+name = "aether-studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "AetherRS media & content apps cluster (aetherphotos, aethermedia, aethernotepad, aethersnip)"
+
+[dependencies]
+aether-rs = { path = "../.." }
+
+[build-dependencies]
+aether-build = { path = "../../crates/aether-build" }

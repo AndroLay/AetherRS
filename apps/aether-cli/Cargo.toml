@@ -1,0 +1,13 @@
+[package]
+name = "aether-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "AetherRS headless CLI & MCP server (aether.exe)"
+
+[dependencies]
+aether-rs = { path = "../.." }
+
+[build-dependencies]
+aether-build = { path = "../../crates/aether-build" }
