@@ -28,12 +28,12 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 
-const EVERY: Duration = Duration::from_millis(450);
+const EVERY: Duration = Duration::from_millis(650);
 /// Nobody at the PC: launches from elsewhere (a phone, a schedule) are rare.
-const EVERY_IDLE: Duration = Duration::from_millis(2_000);
+const EVERY_IDLE: Duration = Duration::from_millis(4_000);
 /// Relaxed polling cadence while running on laptop battery / Windows Battery Saver.
-const EVERY_BATTERY: Duration = Duration::from_millis(1_200);
-const EVERY_BATTERY_IDLE: Duration = Duration::from_millis(4_000);
+const EVERY_BATTERY: Duration = Duration::from_millis(1_800);
+const EVERY_BATTERY_IDLE: Duration = Duration::from_millis(8_000);
 const IDLE_AFTER_MS: u32 = 120_000;
 /// An app that was helped twice in this time and never showed a window (a background task) is left alone.
 const QUIET: Duration = Duration::from_secs(10 * 60);

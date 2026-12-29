@@ -575,8 +575,8 @@ unsafe extern "system" fn kb_thread(_param: *mut c_void) -> u32 {
     KB_HOOK.set(hook.unwrap_or(HHOOK(std::ptr::null_mut())));
     let mut m: MSG = std::mem::zeroed();
     // Windows silently removes a low-level hook that exceeds LowLevelHooksTimeout once (e.g. heavy CPU load).
-    // Check every 5 s and always resync KB_WIN_DOWN from the OS first so a dropped keyup can never block recovery.
-    let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(None, 0, 5_000, None);
+    // Check every 30 s (instead of 5 s) to minimize idle kernel wake-ups while keeping recovery automatic.
+    let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(None, 0, 30_000, None);
     while GetMessageW(&mut m, None, 0, 0).0 > 0 {
         let game_active = GAME_FS.load(std::sync::atomic::Ordering::Relaxed) && !SHELL_MODE.get();
         if m.message == windows::Win32::UI::WindowsAndMessaging::WM_TIMER && !game_active {
@@ -1215,6 +1215,18 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         }
         if !settings_reload() {
             return LRESULT(1);
+        }
+        let ring2_on = NOTCH_ON.get() || WIDGETS.get();
+        if ring2_on {
+            set_timer(T_MEDIA, 3000);
+            media_tick();
+            super::cal_sync::init_and_sync();
+        } else {
+            kill_timer(T_MEDIA);
+            kill_timer(T_MEDIA_FAST);
+        }
+        if NOTCH_ON.get() {
+            super::notif_worker::start(MSG.get());
         }
         super::look_trial::begin();
         super::island_host::drop_switched_off();
@@ -2159,19 +2171,26 @@ pub fn w_win_main() -> i32 {
     super::popups::reload();
     arm_clock();
 
-    // timers.
-    set_timer(T_STATUS, 10000);
-    set_timer(T_MEDIA, 3000);
-    media_tick();
+    // timers (coalesced via SetCoalescableTimer to keep 5-min idle CPU <= 0.25% and Ring 2 off = 0 overhead).
+    let ring2_on = NOTCH_ON.get() || WIDGETS.get();
+    super::core_c1::set_timer_loose(T_STATUS, 15_000, 3_000);
+    if ring2_on {
+        set_timer(T_MEDIA, 3000);
+        media_tick();
+    }
     super::net_watch::start();
-    super::notif_worker::start(MSG.get());
+    if NOTCH_ON.get() {
+        super::notif_worker::start(MSG.get());
+    }
     spawn_bg_app_update_reminder();
-    super::cal_sync::init_and_sync();
+    if ring2_on {
+        super::cal_sync::init_and_sync();
+    }
     super::nightlight::init();
     super::livewall_host::sync();
     set_timer(T_TRIM, 4000);
-    super::core_c1::set_timer_loose(T_FGPOLL, 2000, 500);
-    super::core_c1::set_timer_loose(T_WALLPAPER, 15000, 3000);
+    super::core_c1::set_timer_loose(T_FGPOLL, 4_000, 1_000);
+    super::core_c1::set_timer_loose(T_WALLPAPER, 60_000, 10_000);
     wall_watch_arm();
     // File search index starts lazily on first Start Search query (`fs_query`) to keep idle RAM & threads lean.
 

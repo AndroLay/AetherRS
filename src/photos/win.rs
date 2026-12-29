@@ -835,8 +835,16 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     with(|v| {
                         v.bmp = None;
                         v.edit_bmp = None;
+                        v.cur = None;
+                        v.cache.clear();
+                        v.cache.shrink_to_fit();
                         v.edit_filter_bmps.clear();
+                        v.edit_filter_bmps.shrink_to_fit();
                         v.thumb_bmps.clear();
+                        v.thumb_bmps.shrink_to_fit();
+                        v.thumb_lru.clear();
+                        v.thumb_lru.shrink_to_fit();
+                        v.gallery_thumbs_requested.clear();
                         v.gfx.lost();
                         v.hide_timers();
                     });
@@ -847,6 +855,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let (w, ht) = ((lp.0 & 0xFFFF) as u32, ((lp.0 >> 16) & 0xFFFF) as u32);
                 with(|v| {
                     v.gfx.resize(w, ht);
+                    if !v.gallery_mode && v.cur.is_none() && !v.list.is_empty() {
+                        let idx = v.idx;
+                        v.go(idx);
+                    }
                     v.layout_zoom();
                     v.show_timers();
                     v.redraw();
