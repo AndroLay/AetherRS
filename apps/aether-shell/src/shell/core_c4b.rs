@@ -176,6 +176,7 @@ pub fn on_timer(id: i32) {
             super::core_c4::watch_place(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() });
             super::wallapps::side_tick();
             update_foreground_poll();
+            super::snap::snap_hover_recheck();
             keep_windows_bars_hidden();
             crate::features::tray::check();
         }
@@ -1365,6 +1366,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             super::island_host::handle_ipc();
             return LRESULT(0);
         }
+        // The mouse moved after a rest. Windows wants DefWindowProc to see this message too.
+        WM_INPUT => super::snap::snap_hover_wake(),
         WM_TIMER => {
             on_timer(wp.0 as i32);
             return LRESULT(0);

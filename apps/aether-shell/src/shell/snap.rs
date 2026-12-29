@@ -1481,6 +1481,10 @@ struct SnapFlyoutState {
     dwell_hwnd: HWND,
     dwell_since: Option<std::time::Instant>,
     last_cursor: POINT,
+    /// Checks in a row that found the pointer at the same place.
+    still: u32,
+    /// The checks have stopped until the mouse moves.
+    asleep: bool,
     cooldown_until: Option<std::time::Instant>,
 }
 
@@ -1497,6 +1501,8 @@ static SNAP_FLY: SyncCell<RefCell<SnapFlyoutState>> = SyncCell::new(RefCell::new
     dwell_hwnd: HWND(std::ptr::null_mut()),
     dwell_since: None,
     last_cursor: POINT { x: i32::MIN, y: i32::MIN },
+    still: 0,
+    asleep: false,
     cooldown_until: None,
 }));
 
@@ -1725,6 +1731,7 @@ pub fn snap_flyout_open(target: HWND, anchor: POINT, by_key: bool) {
     x = x.clamp(work.left + s(8.0), (work.right - fw - s(8.0)).max(work.left));
     y = y.clamp(work.top + s(8.0), (work.bottom - fh - s(8.0)).max(work.top));
     let fly_rc = RECT { left: x, top: y, right: x + fw, bottom: y + fh };
+    snap_hover_wake(); // the same check closes the flyout
     {
         let mut st = SNAP_FLY.borrow_mut();
         st.visible = true;
@@ -1809,6 +1816,70 @@ unsafe extern "system" fn snap_fly_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
     DefWindowProcW(h, msg, wp, lp)
 }
 
+/// Checks without movement until they stop: about two seconds, longer than the flyout needs to open.
+const SNAP_HOVER_REST: u32 = 14;
+
+/// While the pointer rests there is nothing to find, and seven checks a second would keep the processor from sleeping.
+/// So they stop, and Windows says when the mouse moves again. True when they stopped.
+fn snap_hover_rest(pt: Option<POINT>) -> bool {
+    let rests = {
+        let mut st = SNAP_FLY.borrow_mut();
+        // No pointer (lock screen) counts as one that doesn't move.
+        if st.visible || pt.is_some_and(|p| p != st.last_cursor) {
+            st.last_cursor = pt.unwrap_or(st.last_cursor);
+            st.still = 0;
+        } else {
+            st.still += 1;
+        }
+        st.still >= SNAP_HOVER_REST
+    };
+    if !rests || !snap_tell_mouse_moves(true) {
+        return false;
+    }
+    SNAP_FLY.borrow_mut().asleep = true;
+    kill_timer(super::state::T_SNAP_HOVER);
+    true
+}
+
+/// The mouse moved, or the flyout opened: check again.
+pub fn snap_hover_wake() {
+    let slept = {
+        let mut st = SNAP_FLY.borrow_mut();
+        st.still = 0;
+        std::mem::take(&mut st.asleep)
+    };
+    if slept {
+        snap_tell_mouse_moves(false);
+        super::core_c1::set_timer_loose(super::state::T_SNAP_HOVER, 140, 40);
+    }
+}
+
+/// For pointers that move without a mouse message (a pen, or a program with more rights in front).
+pub fn snap_hover_recheck() {
+    if !SNAP_FLY.borrow().asleep {
+        return;
+    }
+    let mut pt = POINT::default();
+    // SAFETY: pt is an output parameter.
+    if unsafe { GetCursorPos(&mut pt) }.is_ok() && pt != SNAP_FLY.borrow().last_cursor {
+        snap_hover_wake();
+    }
+}
+
+/// Ask for WM_INPUT at the shell's message window with the next mouse movement, or stop that. It is only on while the
+/// pointer rests, so movements cost nothing.
+fn snap_tell_mouse_moves(on: bool) -> bool {
+    use windows::Win32::UI::Input::{RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_INPUTSINK, RIDEV_REMOVE};
+    let mouse = RAWINPUTDEVICE {
+        usUsagePage: 1,
+        usUsage: 2,
+        dwFlags: if on { RIDEV_INPUTSINK } else { RIDEV_REMOVE },
+        hwndTarget: if on { MSG.get() } else { HWND::default() },
+    };
+    // SAFETY: one complete structure; the window is ours.
+    unsafe { RegisterRawInputDevices(&[mouse], size_of::<RAWINPUTDEVICE>() as u32) }.is_ok()
+}
+
 /// Lightweight timer callback (`T_SNAP_HOVER`): detects when the cursor dwells over any foreground
 /// window's Maximize button (`HTMAXBUTTON`) for ~350 ms and shows the Windows 11-style Snap Layouts flyout.
 /// Zero `SendMessageTimeoutW` overhead whenever the cursor is outside the top-right 160x56 px caption corner.
@@ -1820,7 +1891,8 @@ pub fn snap_hover_tick() {
         return;
     }
     let mut pt = POINT::default();
-    if unsafe { GetCursorPos(&mut pt) }.is_err() {
+    let known = unsafe { GetCursorPos(&mut pt) }.is_ok();
+    if snap_hover_rest(known.then_some(pt)) || !known {
         return;
     }
     let lbtn = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x01) } < 0;
@@ -1925,7 +1997,6 @@ pub fn snap_hover_tick() {
     let now = std::time::Instant::now();
     let should_open = {
         let mut st = SNAP_FLY.borrow_mut();
-        st.last_cursor = pt;
         if st.dwell_hwnd != fg || st.dwell_since.is_none() {
             st.dwell_hwnd = fg;
             st.dwell_since = Some(now);
