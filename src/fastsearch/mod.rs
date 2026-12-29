@@ -167,58 +167,9 @@ fn has_ext(name: &str, exts: &[&str]) -> bool {
     exts.iter().any(|e| ext.eq_ignore_ascii_case(e))
 }
 
-/// Lowercase with Latin diacritics removed (e-acute -> e, n-tilde -> n), so "resume" finds "Resume" with accents.
-pub(crate) fn fold_char(c: char) -> char {
-    let c = c.to_lowercase().next().unwrap_or(c);
-    match c {
-        'à'..='å' => 'a',
-        'ç' => 'c',
-        'è'..='ë' => 'e',
-        'ì'..='ï' => 'i',
-        'ñ' => 'n',
-        'ò'..='ö' | 'ø' => 'o',
-        'ù'..='ü' => 'u',
-        'ý' | 'ÿ' => 'y',
-        _ => c,
-    }
-}
-
-pub(crate) fn contains_icase(haystack: &str, needle_low: &str) -> bool {
-    if !(haystack.is_ascii() && needle_low.is_ascii()) {
-        // Unicode path: compare per char after folding. An empty needle always matches.
-        let n: Vec<char> = needle_low.chars().map(fold_char).collect();
-        if n.is_empty() {
-            return true;
-        }
-        let h: Vec<char> = haystack.chars().map(fold_char).collect();
-        return h.windows(n.len()).any(|w| w == n.as_slice());
-    }
-    let hb = haystack.as_bytes();
-    let nb = needle_low.as_bytes();
-    if nb.is_empty() {
-        return true;
-    }
-    if nb.len() > hb.len() {
-        return false;
-    }
-    let first = nb[0];
-    let limit = hb.len() - nb.len();
-    for i in 0..=limit {
-        if hb[i].to_ascii_lowercase() == first {
-            let mut ok = true;
-            for j in 1..nb.len() {
-                if hb[i + j].to_ascii_lowercase() != nb[j] {
-                    ok = false;
-                    break;
-                }
-            }
-            if ok {
-                return true;
-            }
-        }
-    }
-    false
-}
+/// Shared search folding, case-insensitive match, token splitting, and relevance ranking (`aether-index`).
+pub(crate) use aether_index::query::{contains_icase, fold_char, is_bulk, is_noise, split_query_tokens};
+pub use aether_index::query::name_relevance;
 
 fn ends_with_ext_icase(name: &str, ext_low: &str) -> bool {
     let Some((_, ext)) = name.rsplit_once('.') else { return false };
@@ -442,33 +393,6 @@ fn parse_size_bytes(raw: &str) -> Option<u64> {
     num_str.trim().parse::<u64>().ok().and_then(|v| v.checked_mul(mult))
 }
 
-/// Split query into whitespace tokens while keeping `"quoted phrases"` intact.
-pub(crate) fn split_query_tokens(q: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_q = false;
-    for ch in q.chars() {
-        match ch {
-            '"' => {
-                in_q = !in_q;
-                if !in_q && !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
-            }
-            c if c.is_whitespace() && !in_q => {
-                if !cur.is_empty() {
-                    out.push(std::mem::take(&mut cur));
-                }
-            }
-            c => cur.push(c),
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
 fn match_size_expr(size: u64, expr: &str) -> bool {
     if let Some((lo, hi)) = expr.split_once("..") {
         let lo_ok = lo.trim().is_empty() || parse_size_bytes(lo).is_some_and(|v| size >= v);
@@ -607,20 +531,6 @@ pub struct Found {
     pub skipped: bool,
 }
 
-/// Folders that only add noise: version control, packages, Windows' own stores.
-pub(crate) fn is_noise(name: &str) -> bool {
-    [".git", "node_modules", "$recycle.bin", "system volume information", "winsxs"].iter().any(|n| name.eq_ignore_ascii_case(n))
-}
-
-/// Big folders of caches, packages and build output. They are read last, so what people look for comes first.
-pub(crate) fn is_bulk(name: &str) -> bool {
-    const BULK: [&str; 14] = [
-        "appdata", "target", "build", "dist", "venv", "site-packages", ".cargo", ".rustup", ".gradle", ".npm", ".cache", ".nuget", "windowsapps",
-        "__pycache__",
-    ];
-    BULK.iter().any(|n| name.eq_ignore_ascii_case(n))
-}
-
 /// Where a search of the whole PC looks: every fixed drive without Windows and the program folders.
 pub fn pc_roots() -> Vec<PathBuf> {
     const SKIP: [&str; 6] = ["windows", "program files", "program files (x86)", "programdata", "recovery", "msocache"];
@@ -720,27 +630,6 @@ pub fn find_live(roots: Vec<PathBuf>, query: &str, limit: usize, budget: std::ti
     v.sort();
     v.truncate(limit);
     Found { hits: v.into_iter().map(|(_, _, p, d, n)| (p, d, n)).collect(), total, complete: !late.into_inner(), skipped: todo.into_inner().is_ok_and(|t| !t.1.is_empty()) }
-}
-
-/// Result rank for a file name against the main query word (lower is better): exact, prefix,
-/// word start, substring, other. Both arguments must already be lowercase.
-pub fn name_relevance(name_low: &str, needle_low: &str) -> u8 {
-    if needle_low.is_empty() {
-        return 1;
-    }
-    if name_low == needle_low {
-        return 0;
-    }
-    if name_low.starts_with(needle_low) {
-        return 1;
-    }
-    match name_low.find(needle_low) {
-        Some(pos) => {
-            let word_start = name_low[..pos].chars().last().map_or(true, |c| !c.is_alphanumeric());
-            if word_start { 2 } else { 3 }
-        }
-        None => 4,
-    }
 }
 
 /// Rows shown in the result list; matches beyond it are counted in the footer.

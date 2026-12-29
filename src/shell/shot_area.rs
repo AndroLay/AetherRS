@@ -10,7 +10,7 @@
 
 use super::hotkeys::hk_publish_shot_ex;
 use super::prelude::*;
-use crate::aether_settings::canvas::{Canvas, Color as CColor, Font as CFont, Rect as CRect};
+use aether_core::canvas::{Canvas, Color as CColor, Font as CFont, Rect as CRect};
 use std::ffi::c_void;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI};

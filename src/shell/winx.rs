@@ -199,7 +199,7 @@ pub fn winx_menu(owner: Option<HWND>) {
     };
     winx_item(pw, MF_STRING, (WX_PWR_BASE + 4) as usize, "Sign out");
     winx_item(pw, MF_STRING, (WX_PWR_BASE + 1) as usize, "Sleep");
-    if crate::updates::pending::ready() {
+    if aether_core::pe_info::update_reboot_ready() {
         winx_item(pw, MF_STRING, (WX_PWR_BASE + 5) as usize, "Update and restart");
         winx_item(pw, MF_STRING, (WX_PWR_BASE + 6) as usize, "Update and shut down");
     }

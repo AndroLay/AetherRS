@@ -7,7 +7,7 @@
 
 use super::prelude::*;
 use super::rec_encode::{clock_now, Encoder, Mixer};
-use crate::aether_settings::canvas::{Canvas, Color as CColor, Font as CFont, Rect as CRect};
+use aether_core::canvas::{Canvas, Color as CColor, Font as CFont, Rect as CRect};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

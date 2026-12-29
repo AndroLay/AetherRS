@@ -333,6 +333,15 @@ pub fn settings_msg() -> u32 {
     unsafe { RegisterWindowMessageW(w!("AetherRS.SettingsChanged")) }
 }
 
+/// Non-blocking broadcast notifying all open AetherRS windows and shell surfaces to reload settings.ini.
+pub fn broadcast_settings_changed() {
+    let msg = settings_msg();
+    if msg != 0 {
+        // SAFETY: `PostMessageW(HWND_BROADCAST, ...)` is asynchronous and never blocks on hung windows.
+        let _ = unsafe { PostMessageW(Some(HWND_BROADCAST), msg, WPARAM(0), LPARAM(0)) };
+    }
+}
+
 /// Load the embedded big and small app icons (resource ID 1) from the current executable.
 pub fn load_app_icons() -> (HICON, HICON) {
     use windows::core::PCWSTR;

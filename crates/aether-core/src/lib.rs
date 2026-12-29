@@ -25,6 +25,7 @@ pub mod lang;
 pub mod log;
 pub mod menu;
 pub mod motion;
+pub mod pe_info;
 pub mod proc;
 pub mod reg;
 pub mod scroll_math;

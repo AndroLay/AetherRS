@@ -521,47 +521,8 @@ fn pick_open(owner: HWND) -> Option<PathBuf> {
     }
 }
 
-/// Folder where screenshots are saved. `custom` is the `[capture] folder` setting (environment
-/// variables like `%USERPROFILE%` are expanded); when it is empty, the Windows Screenshots folder is used.
-pub fn screenshot_dir(custom: &str) -> String {
-    let custom = custom.trim().trim_matches('"');
-    if !custom.is_empty() {
-        let mut out = String::new();
-        let mut rest = custom;
-        while let Some(a) = rest.find('%') {
-            let Some(b) = rest[a + 1..].find('%') else { break };
-            out.push_str(&rest[..a]);
-            let name = &rest[a + 1..a + 1 + b];
-            out.push_str(&std::env::var(name).unwrap_or_else(|_| format!("%{name}%")));
-            rest = &rest[a + 2 + b..];
-        }
-        out.push_str(rest);
-        return out;
-    }
-    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Screenshots, KF_FLAG_CREATE};
-    // SAFETY: the returned PWSTR is freed by take_cotask_pwstr.
-    if let Ok(kf) = unsafe { SHGetKnownFolderPath(&FOLDERID_Screenshots, KF_FLAG_CREATE, None) } {
-        let d = take_cotask_pwstr(kf);
-        if !d.is_empty() {
-            return d;
-        }
-    }
-    // SHGetKnownFolderPath can fail in shell mode; read the folder location from the registry.
-    const USF: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders";
-    const SF: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders";
-    const SHOTS: &str = "{B7BEDE81-DF94-4682-A7D8-57A52620B86F}";
-    crate::reg::get_string(USF, SHOTS)
-        .or_else(|| crate::reg::get_string(SF, SHOTS))
-        .or_else(|| crate::reg::get_string(USF, "My Pictures").map(|p| format!("{p}\\Screenshots")))
-        .or_else(|| std::env::var("USERPROFILE").ok().map(|p| format!("{p}\\Pictures\\Screenshots")))
-        .unwrap_or_default()
-}
-
-/// Backup folder used when the chosen folder can't be written (for example when Windows Security's
-/// Controlled folder access blocks AetherRS from Pictures or OneDrive).
-pub fn screenshot_fallback_dir() -> Option<String> {
-    std::env::var("LOCALAPPDATA").ok().map(|l| format!("{l}\\AetherRS\\Screenshots"))
-}
+/// Folder where screenshots are saved (shared via `aether_core::pe_info`).
+pub use aether_core::pe_info::{screenshot_dir, screenshot_fallback_dir};
 
 /// `[capture] folder` from the AetherRS settings.ini next to this exe ("" when unset).
 fn settings_capture_folder() -> String {

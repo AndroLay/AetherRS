@@ -1390,11 +1390,9 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
             }
         }
         49 => {
-            if let Some(hex) = crate::aether_settings::model::pick_color(h, &format!("{:06X}", st.accent_rgb.unwrap_or(0x3B82F6))) {
-                if let Ok(rgb) = u32::from_str_radix(hex.trim(), 16) {
-                    BOARD.borrow_mut().ensure(&id, true).style.accent_rgb = Some(rgb & 0x00FF_FFFF);
-                    style_changed = true;
-                }
+            if let Some(rgb) = aether_core::dialogs::pick_color(h, st.accent_rgb.unwrap_or(0x3B82F6), None) {
+                BOARD.borrow_mut().ensure(&id, true).style.accent_rgb = Some(rgb & 0x00FF_FFFF);
+                style_changed = true;
             }
         }
         70 => {
@@ -1402,11 +1400,9 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
             style_changed = true;
         }
         71 => {
-            if let Some(hex) = crate::aether_settings::model::pick_color(h, &format!("{:06X}", st.bg_rgb.unwrap_or(0x181A20))) {
-                if let Ok(rgb) = u32::from_str_radix(hex.trim(), 16) {
-                    BOARD.borrow_mut().ensure(&id, true).style.bg_rgb = Some(rgb & 0x00FF_FFFF);
-                    style_changed = true;
-                }
+            if let Some(rgb) = aether_core::dialogs::pick_color(h, st.bg_rgb.unwrap_or(0x181A20), None) {
+                BOARD.borrow_mut().ensure(&id, true).style.bg_rgb = Some(rgb & 0x00FF_FFFF);
+                style_changed = true;
             }
         }
         72 => {
@@ -1414,11 +1410,9 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
             style_changed = true;
         }
         73 => {
-            if let Some(hex) = crate::aether_settings::model::pick_color(h, &format!("{:06X}", st.text_rgb.unwrap_or(0xFFFFFF))) {
-                if let Ok(rgb) = u32::from_str_radix(hex.trim(), 16) {
-                    BOARD.borrow_mut().ensure(&id, true).style.text_rgb = Some(rgb & 0x00FF_FFFF);
-                    style_changed = true;
-                }
+            if let Some(rgb) = aether_core::dialogs::pick_color(h, st.text_rgb.unwrap_or(0xFFFFFF), None) {
+                BOARD.borrow_mut().ensure(&id, true).style.text_rgb = Some(rgb & 0x00FF_FFFF);
+                style_changed = true;
             }
         }
         74 => {
@@ -1426,11 +1420,9 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
             style_changed = true;
         }
         75 => {
-            if let Some(hex) = crate::aether_settings::model::pick_color(h, &format!("{:06X}", st.border_rgb.unwrap_or(0x3B82F6))) {
-                if let Ok(rgb) = u32::from_str_radix(hex.trim(), 16) {
-                    BOARD.borrow_mut().ensure(&id, true).style.border_rgb = Some(rgb & 0x00FF_FFFF);
-                    style_changed = true;
-                }
+            if let Some(rgb) = aether_core::dialogs::pick_color(h, st.border_rgb.unwrap_or(0x3B82F6), None) {
+                BOARD.borrow_mut().ensure(&id, true).style.border_rgb = Some(rgb & 0x00FF_FFFF);
+                style_changed = true;
             }
         }
         80..=83 => {

@@ -395,7 +395,7 @@ pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {
         super::hotkeys::shell_open("ms-settings:windowsdefender");
         return true;
     }
-    if aumid == crate::updates::REMINDER {
+    if aumid == aether_core::pe_info::UPDATE_REMINDER_AUMID {
         let exe = crate::log::exe_dir().join("aethersettings.exe");
         return std::process::Command::new(exe).arg("--page=updates").spawn().is_ok();
     }

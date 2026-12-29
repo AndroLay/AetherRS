@@ -444,7 +444,7 @@ pub fn start_activate(id: i32) {
         return;
     }
     if id == PAN_ID_START_POWER {
-        ST_UPDATE_READY.set(crate::updates::pending::ready());
+        ST_UPDATE_READY.set(aether_core::pe_info::update_reboot_ready());
         ST_POWER.set(1);
         return;
     }

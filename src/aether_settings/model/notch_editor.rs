@@ -107,28 +107,9 @@ pub fn discard_edit(store: &Store) -> bool {
 }
 
 /// Parse `[shell] notchpage_names` ("home=Hub|notes=Scratchpad") into a lookup map.
-pub fn parse_page_names(raw: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    for part in raw.split('|') {
-        if let Some((k, v)) = part.split_once('=') {
-            let (k, v) = (k.trim(), v.trim());
-            if !k.is_empty() && !v.is_empty() {
-                out.insert(k.to_string(), v.to_string());
-            }
-        }
-    }
-    out
-}
-
-pub fn format_page_names(map: &HashMap<String, String>) -> String {
-    let mut pairs: Vec<(&String, &String)> = map.iter().collect();
-    pairs.sort_by(|a, b| a.0.cmp(b.0));
-    pairs
-        .into_iter()
-        .map(|(k, v)| format!("{k}={}", v.replace(['|', '='], " ")))
-        .collect::<Vec<_>>()
-        .join("|")
-}
+pub use aether_schema::{
+    format_notch_page_names as format_page_names, parse_notch_page_names as parse_page_names,
+};
 
 /// Read the current ordered list of all known page IDs.
 pub fn page_order(store: &Store) -> Vec<String> {

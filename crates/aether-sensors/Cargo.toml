@@ -10,6 +10,8 @@ description = "Layer 1 stateless system sensor pollers (Power, Clock, Net) isola
 aether-shell-core = { path = "../aether-shell-core" }
 windows = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
     "Win32_System_Power",
     "Win32_System_SystemInformation",
 ] }

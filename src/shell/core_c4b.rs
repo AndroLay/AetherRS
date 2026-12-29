@@ -2257,7 +2257,7 @@ fn spawn_bg_app_update_reminder() {
             let last = crate::reg::get_string(crate::reg::OUR_KEY, "LastAppUpdateCheck")
                 .and_then(|s| s.trim().parse::<u64>().ok())
                 .unwrap_or(0);
-            if enabled && crate::updates::reminder_due(now, last) {
+            if enabled && aether_core::pe_info::update_reminder_due(now, last) {
                 let exe = crate::log::exe_dir().join("aethersettings.exe");
                 if exe.is_file()
                     && std::process::Command::new(exe)
@@ -2274,7 +2274,7 @@ fn spawn_bg_app_update_reminder() {
                                     app: "Updates".into(),
                                     title: title.into(),
                                     body: body.into(),
-                                    aumid: crate::updates::REMINDER.into(),
+                                    aumid: aether_core::pe_info::UPDATE_REMINDER_AUMID.into(),
                                     // SAFETY: only reads the tick counter.
                                     t: unsafe { GetTickCount64() },
                                     ..Default::default()

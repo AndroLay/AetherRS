@@ -971,7 +971,7 @@ pub fn start_power_do(what: i32) {
         }
         let _ = unsafe { CloseHandle(tok) };
     }
-    if what >= 5 && crate::updates::pending::shut_down(what == 5) {
+    if what >= 5 && !crate::printers::has_active_print_jobs() && aether_core::pe_info::update_initiate_shutdown(what == 5) {
         return;
     }
     let flags = if what == 2 || what == 5 {

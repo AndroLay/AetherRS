@@ -664,34 +664,10 @@ pub struct NetIf {
 }
 
 pub fn net_ifs() -> Vec<NetIf> {
-    let mut t: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
-    // SAFETY: table allocated by the API and freed with FreeMibTable.
-    unsafe {
-        if GetIfTable2(&mut t).is_err() || t.is_null() {
-            return Vec::new();
-        }
-        let n = (*t).NumEntries as usize;
-        let rows = std::slice::from_raw_parts((*t).Table.as_ptr(), n);
-        let mut out: Vec<NetIf> = Vec::new();
-        for r in rows {
-            let flags = r.InterfaceAndOperStatusFlags._bitfield;
-            let hardware = flags & 1 != 0;
-            let filter = flags & 2 != 0;
-            let connector = flags & 4 != 0;
-            let wifi = r.Type == 71;
-            if !hardware || filter || !connector || r.OperStatus.0 != 1 || !(r.Type == 6 || wifi) {
-                continue;
-            }
-            let s = |w: &[u16]| String::from_utf16_lossy(&w[..w.iter().position(|&c| c == 0).unwrap_or(w.len())]);
-            let alias = s(&r.Alias);
-            if out.iter().any(|x| x.alias == alias) {
-                continue;
-            }
-            out.push(NetIf { alias, desc: s(&r.Description), rx: r.InOctets, tx: r.OutOctets, speed: r.ReceiveLinkSpeed, wifi });
-        }
-        FreeMibTable(t as *const c_void);
-        out
-    }
+    aether_sensors::sample_net_ifs()
+        .into_iter()
+        .map(|s| NetIf { alias: s.alias, desc: s.desc, rx: s.rx, tx: s.tx, speed: s.speed, wifi: s.wifi })
+        .collect()
 }
 
 /// PDH query for physical disks and GPU (wildcard instances).

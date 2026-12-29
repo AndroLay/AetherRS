@@ -68,7 +68,7 @@ pub fn notch_create() {
     super::downloads::start();
     notch_sync();
     pm_sync();
-    crate::clock::wake_for_alarms();
+    aether_core::pe_info::wake_clock_alarms_if_any();
 }
 
 // Release the notch window and its system registrations.

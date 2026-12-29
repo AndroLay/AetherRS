@@ -388,7 +388,7 @@ pub fn load_settings() {
     {
         let raw_names = ini_string("shell", "notchpage_names", "", 512);
         *super::state::NOTCH_PAGE_NAMES.borrow_mut() =
-            crate::aether_settings::model::notch_editor::parse_page_names(&raw_names).into_iter().collect();
+            aether_schema::parse_notch_page_names(&raw_names).into_iter().collect();
     }
     *super::state::NOTCH_MAIN_PAGE.borrow_mut() = ini_string("shell", "notchmain", "home", 32).trim().to_string();
     super::state::ICON_FRAME.set(ini_int("shell", "iconframe", 0).clamp(0, 3));

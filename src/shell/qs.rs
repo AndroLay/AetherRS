@@ -640,8 +640,8 @@ fn qs_bri_set(v: i32) {
     }
     let nv = v.clamp(0, 100);
     BRI_VAL.set(nv);
-    let store = crate::aether_settings::model::Store::new();
-    let _ = store.set("display_bri", &monitor_bri_key(), Some(&nv.to_string()));
+    let store = aether_core::ini::IniStore::new();
+    let _ = store.set("display_bri", &monitor_bri_key(), &nv.to_string());
     if BRI_JOB.borrow().is_none() {
         qs_bri_start();
     }

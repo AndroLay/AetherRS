@@ -1043,9 +1043,9 @@ fn run_palette_cmd(id: &str) {
     match id {
         "theme-dark" | "theme-light" | "theme-system" => {
             let val = match id { "theme-dark" => "dark", "theme-light" => "light", _ => "system" };
-            let store = crate::aether_settings::model::Store::new();
-            store.set("shell", "theme", Some(val));
-            let _ = crate::aether_settings::model::notify_shell();
+            let store = aether_core::ini::IniStore::new();
+            let _ = store.set("shell", "theme", val);
+            aether_core::app_frame::broadcast_settings_changed();
         }
         "settings" => { pan_uri("aethersettings.exe"); }
         "settings-net" => { pan_uri("aethersettings.exe --page=network"); }
@@ -1062,7 +1062,7 @@ fn run_palette_cmd(id: &str) {
             // SAFETY: standard Win32 LockWorkStation call.
             unsafe { let _ = windows::Win32::System::Shutdown::LockWorkStation(); }
         }
-        "reload" => { let _ = crate::aether_settings::model::notify_shell(); }
+        "reload" => { aether_core::app_frame::broadcast_settings_changed(); }
         _ => {}
     }
 }

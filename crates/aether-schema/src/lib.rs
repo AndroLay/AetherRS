@@ -89,6 +89,31 @@ impl ThemePref {
     }
 }
 
+/// Parse `[shell] notchpage_names` ("home=Hub|notes=Scratchpad") into a lookup map.
+pub fn parse_notch_page_names(raw: &str) -> std::collections::HashMap<String, String> {
+    let mut out = std::collections::HashMap::new();
+    for part in raw.split('|') {
+        if let Some((k, v)) = part.split_once('=') {
+            let (k, v) = (k.trim(), v.trim());
+            if !k.is_empty() && !v.is_empty() {
+                out.insert(k.to_string(), v.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Serialize a notch page-name lookup map back into `"key=val|..."` INI form.
+pub fn format_notch_page_names(map: &std::collections::HashMap<String, String>) -> String {
+    let mut pairs: Vec<(&String, &String)> = map.iter().collect();
+    pairs.sort_by(|a, b| a.0.cmp(b.0));
+    pairs
+        .into_iter()
+        .map(|(k, v)| format!("{k}={}", v.replace(['|', '='], " ")))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
 /// Returns true if `(section, key)` is permitted inside declarative Store Look packs.
 pub fn is_look_key(section: &str, key: &str) -> bool {
     LOOK_KEYS

@@ -102,7 +102,7 @@ pub(super) fn program_of(text: &str) -> Option<String> {
 /// "Roblox" instead of "RobloxPlayerLauncher.exe", when the file says so.
 fn title_of(path: &str) -> String {
     let p = path.trim().trim_matches('"');
-    crate::taskmgr::model::version_field(p, "FileDescription").map(|d| d.trim().to_string()).filter(|d| (2..48).contains(&d.chars().count())).unwrap_or_else(|| name_of(path))
+    aether_core::pe_info::version_field(p, "FileDescription").map(|d| d.trim().to_string()).filter(|d| (2..48).contains(&d.chars().count())).unwrap_or_else(|| name_of(path))
 }
 
 fn name_of(path: &str) -> String {

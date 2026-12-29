@@ -510,7 +510,7 @@ fn shell_mode_open(target: &str, args: Option<&str>) -> bool {
             // Standalone AetherRS Control Panel app; falls back to Windows' own Control Panel via rundll32
             // (never merged into File Explorer).
             if !crate::apps::open_control_panel() {
-                let _ = crate::admin::control::open_classic();
+                let _ = aether_core::pe_info::open_classic_control_panel();
             }
             return true;
         }
@@ -717,24 +717,16 @@ fn open_document(target: &str) -> bool {
     if matches!(ext.as_str(), "exe" | "lnk" | "bat" | "cmd" | "com" | "msi" | "msc" | "cpl" | "url" | "ps1" | "scr") {
         return false;
     }
-    if crate::files::openwith::open_with_user_default(HWND::default(), p) {
-        return true;
-    }
-    if crate::files::openwith::should_aether_handle_open(p) && crate::apps::open_file(cleaned) {
-        return true;
-    }
     // Route document opening through `aetherfiles.exe --open` (universal 6-source Win32/Office/UWP
-    // activator) so files with multiple OpenWithProgids and no UserChoice (e.g. .csv) launch their
-    // registered app directly instead of triggering Windows 11's broken `OpenWith.exe -Embedding`.
+    // activator) so `aethershell.exe` stays decoupled from `files::openwith` (3,700+ LOC) while
+    // preserving exact document activation, UserChoice, and AetherRS handler routing.
     let fm = crate::log::exe_dir().join("aetherfiles.exe");
     if fm.is_file() && std::process::Command::new(&fm).args(["--open", cleaned]).spawn().is_ok() {
         return true;
     }
-    if crate::files::openwith::has_default_assoc(p) {
-        let dir = p.parent().map(|d| d.to_string_lossy().into_owned());
-        if shell_exec_wait(cleaned, None, dir.as_deref(), true) > 32 {
-            return true;
-        }
+    let dir = p.parent().map(|d| d.to_string_lossy().into_owned());
+    if shell_exec_wait(cleaned, None, dir.as_deref(), true) > 32 {
+        return true;
     }
     open_with_window(cleaned);
     true
@@ -1579,7 +1571,7 @@ pub fn hk_publish_shot_ex(px: &[u8], w: i32, h: i32, open_snip: bool) {
 
     // `[capture] folder` in settings.ini (AetherRS Settings > Screenshots), else the Windows Screenshots folder.
     let custom = super::core_c1::ini_string("capture", "folder", "", 1024);
-    let dir = crate::snip::screenshot_dir(&custom);
+    let dir = aether_core::pe_info::screenshot_dir(&custom);
     // SAFETY: GetLocalTime has no preconditions.
     let t = unsafe { GetLocalTime() };
     let stamp = format!("{:04}-{:02}-{:02} {:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
@@ -1588,7 +1580,7 @@ pub fn hk_publish_shot_ex(px: &[u8], w: i32, h: i32, open_snip: bool) {
     if saved_path.is_none() {
         // Windows Security's Controlled folder access blocks unknown apps from writing to Pictures and
         // OneDrive (the open fails with "file not found"). Keep the screenshot in AetherRS's own folder.
-        if let Some(fb) = crate::snip::screenshot_fallback_dir() {
+        if let Some(fb) = aether_core::pe_info::screenshot_fallback_dir() {
             saved_path = hk_save_shot_in(&fb, &stamp, px, w, h);
             fallback = saved_path.is_some();
         }

@@ -178,38 +178,7 @@ pub struct Model {
 }
 
 /// One StringFileInfo value (FileDescription, CompanyName, ...) from a file's version resource.
-pub fn version_field(path: &str, field: &str) -> Option<String> {
-    use windows::core::{HSTRING, PCWSTR};
-    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
-    let p = HSTRING::from(path);
-    // SAFETY: local version buffer; the pointer returned by VerQueryValue points into it.
-    unsafe {
-        let n = GetFileVersionInfoSizeW(&p, None);
-        if n == 0 {
-            return None;
-        }
-        let mut data = vec![0u8; n as usize];
-        GetFileVersionInfoW(&p, None, n, data.as_mut_ptr() as _).ok()?;
-        let mut tr: *mut u16 = std::ptr::null_mut();
-        let mut len = 0u32;
-        let lang = if VerQueryValueW(data.as_ptr() as _, &HSTRING::from(r"\VarFileInfo\Translation"), &mut tr as *mut _ as _, &mut len).as_bool() && len >= 4 {
-            format!("{:04x}{:04x}", *tr, *tr.add(1))
-        } else {
-            "040904b0".to_string()
-        };
-        for l in [lang.as_str(), "040904b0", "040904e4"] {
-            let q = HSTRING::from(format!(r"\StringFileInfo\{l}\{field}"));
-            let mut s: *mut u16 = std::ptr::null_mut();
-            if VerQueryValueW(data.as_ptr() as _, PCWSTR(q.as_ptr()), &mut s as *mut _ as _, &mut len).as_bool() && len > 1 {
-                let v = String::from_utf16_lossy(std::slice::from_raw_parts(s, len as usize - 1)).trim().to_string();
-                if !v.is_empty() {
-                    return Some(v);
-                }
-            }
-        }
-        None
-    }
-}
+pub use aether_core::pe_info::version_field;
 
 /// Name without ".exe" when there is no file description.
 fn plain_name(name: &str) -> String {

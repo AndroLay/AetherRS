@@ -40,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::app_frame::{adaptive_accent, apply_frame, want_dark};
-use crate::aether_settings::canvas::{Canvas, Color, Font, Rect};
+use aether_core::canvas::{Canvas, Color, Font, Rect};
 use crate::sync::SyncCell;
 use crate::wide::{pcw, to_wide_z};
 

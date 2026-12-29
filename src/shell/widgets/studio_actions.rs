@@ -392,13 +392,11 @@ fn studio_click(h: HWND, hit: StudioHit) {
             let cur = studio_ensure_selected()
                 .and_then(|id| BOARD.borrow().get(&id).and_then(|p| p.style.accent_rgb))
                 .unwrap_or(0x3B82F6);
-            if let Some(hex) = crate::aether_settings::model::pick_color(h, &format!("{cur:06X}")) {
-                if let Ok(rgb) = u32::from_str_radix(hex.trim(), 16) {
-                    studio_mutate_selected(|_, pl| {
-                        pl.style.accent_rgb = Some(rgb & 0x00FF_FFFF);
-                        true
-                    });
-                }
+            if let Some(rgb) = aether_core::dialogs::pick_color(h, cur, None) {
+                studio_mutate_selected(|_, pl| {
+                    pl.style.accent_rgb = Some(rgb & 0x00FF_FFFF);
+                    true
+                });
             }
         }
         StudioHit::PropAccent(i) => {

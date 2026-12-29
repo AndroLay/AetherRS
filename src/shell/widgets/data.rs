@@ -590,8 +590,7 @@ fn hist(i: usize) -> Vec<f32> {
 }
 
 fn net_sample() {
-    let ifs = crate::taskmgr::sys::net_ifs();
-    let (rx, tx) = ifs.iter().fold((0u64, 0u64), |a, i| (a.0.wrapping_add(i.rx), a.1.wrapping_add(i.tx)));
+    let (rx, tx) = aether_sensors::sample_net_totals();
     let now = tick_now();
     let (r0, t0, at) = NET_LAST.get();
     NET_LAST.set((rx, tx, now));
