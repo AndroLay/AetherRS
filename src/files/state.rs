@@ -102,6 +102,32 @@ pub struct FmHit {
 }
 
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FmTabDragPhase {
+    Reorder,
+    Detached,
+}
+
+#[derive(Clone, Copy)]
+pub struct FmTabDrag {
+    pub phase: FmTabDragPhase,
+    pub grab_x: i32,
+    pub grab_y: i32,
+    pub win_grab_x: i32,
+    pub cursor_x: i32,
+    pub start_x: i32,
+    pub start_y: i32,
+    pub moved: bool,
+    pub guard_until: std::time::Instant,
+}
+
+#[derive(Clone, Copy)]
+pub enum FmMouseAction {
+    None,
+    LiveDetach { idx: i32, grab_x: i32, grab_y: i32, sx: i32, sy: i32 },
+    LiveAttach { idx: i32, target: HWND, grab_x: i32, grab_y: i32, sx: i32, sy: i32 },
+}
+
 pub struct FmWin {
     pub h: HWND,
     pub addr: HWND,
@@ -121,9 +147,13 @@ pub struct FmWin {
     /// Cursor highlight and pressed button.
     pub hot: FmHit,
     pub press: FmHit,
-    /// A tab is being dragged.
+    /// A tab is being dragged (3-phase Zen/Chrome live drag state).
     pub dragging: bool,
     pub drag_tab: i32,
+    pub tab_drag: Option<FmTabDrag>,
+    pub tab_slide: [f32; W12FM_MAXTABS],
+    pub tab_slide_tick: std::time::Instant,
+    pub tab_anim_on: bool,
     /// TrackMouseEvent(TME_LEAVE) is active.
     pub tracking: bool,
     /// The active view has selected items.
@@ -190,6 +220,8 @@ pub const MSG_ENTER_FOLDER: u32 = WM_APP + 23;
 pub const FM_TIMER_SEL: usize = 1;
 /// One-shot repaint after a WM_PAINT that arrived while the window state was in use.
 pub const FM_TIMER_REPAINT: usize = 0xCB1;
+/// Smooth (~120 ms) neighbor tab slide animation timer (stopped automatically when settled).
+pub const FM_TIMER_TAB_ANIM: usize = 0xCB2;
 /// FM_TOOL_ID: tooltip tool id (one tool for the whole client). usize type to match TTTOOLINFOW.uId.
 pub const FM_TOOL_ID: usize = 1;
 

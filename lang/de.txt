@@ -5106,3 +5106,6 @@ Active personalization packs = Aktive Personalisierungspakete
 Refresh update history = Updateverlauf aktualisieren
 Recently played = Zuletzt wiedergegeben
 Resume last = Letztes fortsetzen
+Photos, Media Player, Notepad, Task Manager and more = Fotos, Media Player, Editor, Task-Manager und mehr
+Optional Extras = Optionale Extras
+Camera, Recorder, Calculator, Daily Tools, Live wallpaper = Kamera, Rekorder, Rechner, Alltagswerkzeuge, Live-Hintergrund

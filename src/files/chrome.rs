@@ -1501,13 +1501,17 @@ fn paint_tabs(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
     let n = w.tabs.n.clamp(0, w.tab.len() as i32);
     let is_hot = |i: i32| (w.hot.kind == FM_HIT_TAB || w.hot.kind == FM_HIT_TABCLOSE) && w.hot.index == i;
     let icon_sz = px(16, g.dpi);
-    for i in 0..n {
-        let r = tab_rect(g, i);
-        let active = i == w.tabs.active;
-        let hot = is_hot(i);
+    let drag_float: Option<(i32, i32)> = w.tab_drag.and_then(|td| {
+        (td.phase == crate::files::state::FmTabDragPhase::Reorder && td.moved && w.drag_tab >= 0 && w.drag_tab < n)
+            .then_some((w.drag_tab, td.cursor_x - td.grab_x))
+    });
+
+    let draw_one = |i: i32, r: RECT, lifted: bool| {
+        let active = i == w.tabs.active || lifted;
+        let hot = is_hot(i) && !lifted;
         if active {
-            // A floating pill with a hairline edge.
-            round_fill(dc, &r, px(8, g.dpi), p.box_line);
+            let rim = if lifted { accent_rgb(w.accent) } else { p.box_line };
+            round_fill(dc, &r, px(8, g.dpi), rim);
             let inner = RECT { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 };
             round_fill(dc, &inner, px(8, g.dpi) - 1, p.box_fill);
         } else if hot {
@@ -1535,19 +1539,52 @@ fn paint_tabs(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
         };
         text_w(dc, &tr, &mut title, if active { p.text } else { p.sub }, f.ui, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
         if show_close {
-            if w.hot.kind == FM_HIT_TABCLOSE && w.hot.index == i {
+            if w.hot.kind == FM_HIT_TABCLOSE && w.hot.index == i && !lifted {
                 round_fill(dc, &cr, px(5, g.dpi), p.press);
             }
             text(dc, &cr, "\u{E711}", p.text, f.small, DT_CENTER | DT_VCENTER);
         }
-        let next_plain = i + 1 < n && i + 1 != w.tabs.active && !is_hot(i + 1);
-        if !active && !hot && next_plain {
-            vline(dc, r.right + px(2, g.dpi), cy - px(8, g.dpi), cy + px(8, g.dpi), p.sep);
+        if !lifted {
+            let next_plain = i + 1 < n
+                && i + 1 != w.tabs.active
+                && !is_hot(i + 1)
+                && drag_float.is_none_or(|(di, _)| di != i + 1);
+            if !active && !hot && next_plain {
+                vline(dc, r.right + px(2, g.dpi), cy - px(8, g.dpi), cy + px(8, g.dpi), p.sep);
+            }
         }
+    };
+
+    // Pass 1: draw non-dragged tabs at their smoothly animated slot positions.
+    for i in 0..n {
+        if drag_float.is_some_and(|(di, _)| di == i) {
+            continue;
+        }
+        let mut r = tab_rect(g, i);
+        let off = w.tab_slide[i as usize].round() as i32;
+        r.left += off;
+        r.right += off;
+        draw_one(i, r, false);
     }
+
     let pr = plus_rect(g, n);
     btn_fill(dc, &pr, w.hot.kind == FM_HIT_PLUS, w.press.kind == FM_HIT_PLUS, p, g.dpi);
     text(dc, &pr, "\u{E710}", p.text, f.small, DT_CENTER | DT_VCENTER);
+
+    // Pass 2: draw the dragged tab LAST on top of Z-order following the cursor 1:1.
+    if let Some((di, fx)) = drag_float {
+        let max_l = (g.x0 + (n - 1).max(0) * g.tab_w).max(g.x0);
+        let clamped_l = fx.clamp(g.x0, max_l);
+        let base = tab_rect(g, di);
+        let tw = base.right - base.left;
+        let lifted_r = RECT {
+            left: clamped_l,
+            top: (base.top - px(2, g.dpi)).max(px(2, g.dpi)),
+            right: clamped_l + tw,
+            bottom: base.bottom,
+        };
+        draw_one(di, lifted_r, true);
+    }
 }
 
 fn paint_nav(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, enabled: [bool; 4]) {

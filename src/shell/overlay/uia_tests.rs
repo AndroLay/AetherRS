@@ -365,6 +365,7 @@ unsafe extern "system" fn tk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             if TV_DRAG_ITEM.get() >= 0 {
                 TV_DRAG_ITEM.set(-1);
                 TV_DRAG_ON.set(false);
+                tv_sync_thumbs();
                 ov_render();
             }
             return LRESULT(0);

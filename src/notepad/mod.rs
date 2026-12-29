@@ -77,34 +77,49 @@ pub(crate) fn unregister_window(hwnd: HWND) -> usize {
     })
 }
 
-/// Find another live Notepad window in this single-process host whose tab bar contains screen `(sx, sy)`.
+/// Find the topmost (Z-order) live Notepad window in this single-process host whose tab bar contains
+/// screen `(sx, sy)` with ~12 DIP magnetic hysteresis margin.
 pub(crate) fn find_other_tabbar_at(src: HWND, sx: i32, sy: i32) -> Option<HWND> {
     let list: Vec<HWND> = WINDOWS.with(|w| w.borrow().clone());
-    for h in list {
-        if h == src || h.0.is_null() {
-            continue;
-        }
-        unsafe {
-            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
-                continue;
+    if list.len() <= 1 {
+        return None;
+    }
+    unsafe {
+        let mut cur = GetTopWindow(None).ok();
+        while let Some(h) = cur {
+            if h != src && list.contains(&h) && IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() {
+                let mut wr = RECT::default();
+                if GetWindowRect(h, &mut wr).is_ok() {
+                    let dpi = GetDpiForWindow(h).max(96);
+                    let hyst = px(dpi, 12);
+                    let strip_h = px(dpi, 48) + hyst;
+                    if sx >= wr.left - hyst
+                        && sx <= wr.right + hyst
+                        && sy >= wr.top - hyst
+                        && sy <= wr.top + strip_h
+                    {
+                        return Some(h);
+                    }
+                }
             }
-            let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-            if GetWindowRect(h, &mut wr).is_err() {
-                continue;
-            }
-            let dpi = GetDpiForWindow(h).max(96);
-            let strip_h = px(dpi, 54);
-            if sx >= wr.left && sx <= wr.right && sy >= wr.top - px(dpi, 12) && sy <= wr.top + strip_h {
-                return Some(h);
-            }
+            cur = GetWindow(h, GW_HWNDNEXT).ok().filter(|n| !n.0.is_null());
         }
     }
     None
 }
 
 /// Spawn a new Notepad window in the same lightweight process holding a torn-off `Tab` in memory
-/// (preserving Undo/Redo stack, unsaved edits, caret, and scroll with zero disk temp files).
-pub(crate) fn spawn_window_with_tab(tab: Tab, cfg: config::Config, dir: PathBuf, sx: i32, sy: i32) -> Option<HWND> {
+/// (preserving Undo/Redo stack, unsaved edits, caret, and scroll with zero disk temp files),
+/// positioned right under the cursor and immediately continuing Phase 2 `Detached` live drag!
+pub(crate) fn spawn_window_with_tab(
+    tab: Tab,
+    cfg: config::Config,
+    dir: PathBuf,
+    grab_x: i32,
+    grab_y: i32,
+    sx: i32,
+    sy: i32,
+) -> Option<HWND> {
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let class = wide(CLASS);
@@ -131,45 +146,62 @@ pub(crate) fn spawn_window_with_tab(tab: Tab, cfg: config::Config, dir: PathBuf,
             return None;
         };
         let dpi = GetDpiForWindow(hwnd).max(96);
+        let tx0 = px(dpi, 128);
+        let win_grab_x = (tx0 + grab_x).max(px(dpi, 40));
+        let win_grab_y = grab_y.clamp(px(dpi, 8), px(dpi, 44));
         let _ = SetWindowPos(
             hwnd,
             None,
-            sx - px(dpi, 180),
-            (sy - px(dpi, 20)).max(0),
+            sx - win_grab_x,
+            sy - win_grab_y,
             px(dpi, 980),
             px(dpi, 660),
             SWP_NOZORDER | SWP_FRAMECHANGED,
         );
-        crate::app_frame::keep_on_screen(hwnd);
         flow::with(hwnd, |a| {
             win::frame_style(hwnd, a.th.dark);
             a.relayout();
+            a.drag = app::Drag::Tab;
+            a.tab_drag = Some(app::TabDrag {
+                phase: app::TabDragPhase::Detached,
+                grab_x,
+                grab_y: win_grab_y,
+                win_grab_x,
+                cursor_x: win_grab_x,
+                start_x: win_grab_x,
+                start_y: win_grab_y,
+                moved: true,
+                guard_until: std::time::Instant::now() + std::time::Duration::from_millis(90),
+            });
             a.inval();
         });
         SetTimer(Some(hwnd), TIMER_CARET, CARET_MS, None);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
+        let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
         flow::sync(hwnd);
         Some(hwnd)
     }
 }
 
-/// Convert screen X to a target Notepad window's tab insertion index.
-pub(crate) fn tab_insert_index_at(target: HWND, sx: i32, sy: i32) -> usize {
+/// Convert screen X to a target Notepad window's tab insertion index (using rendered strip geometry).
+pub(crate) fn tab_insert_index_at(target: HWND, sx: i32, sy: i32) -> (usize, i32) {
     let mut pt = POINT { x: sx, y: sy };
     let _ = unsafe { ScreenToClient(target, &mut pt) };
-    flow::with(target, |a| {
-        for (r, h) in &a.hits {
-            if let gfx::Hit::Tab(i) = *h {
-                let mid = (r.l + r.r) / 2;
-                if pt.x < mid {
-                    return i;
-                }
+    let idx = flow::with(target, |a| {
+        let tw = a.tab_strip_w.max(1);
+        let tx0 = a.tab_strip_x0;
+        let n = a.tabs.len();
+        for i in 0..n {
+            let mid = tx0 + i as i32 * tw + tw / 2;
+            if pt.x < mid {
+                return i;
             }
         }
-        a.tabs.len()
+        n
     })
-    .unwrap_or(0)
+    .unwrap_or(0);
+    (idx, pt.x)
 }
 
 const CLASS: &str = "AetherRSNotepad";

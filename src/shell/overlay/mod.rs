@@ -599,6 +599,47 @@ fn tv_xform_rect(r: RECT, cx: f32, cy: f32, scale: f32, dx: f32, dy: f32) -> REC
     }
 }
 
+/// Compute the floating miniature `(card_rect, thumb_rect)` following the pointer 1:1 while
+/// dragging a Task View window card toward a Virtual Desktop.
+fn tv_drag_rects(it: &OvItem, cur: POINT) -> (RECT, RECT) {
+    let orig_w = (it.card.right - it.card.left).max(1) as f32;
+    let orig_h = (it.card.bottom - it.card.top).max(1) as f32;
+    let asp = (orig_w / orig_h).clamp(0.85, 2.2);
+    let w = (orig_w * 0.56).clamp(sf(168.0), sf(256.0));
+    let h = (w / asp).clamp(sf(108.0), sf(172.0));
+    let l = (cur.x as f32 - w * 0.5).round() as i32;
+    let t = (cur.y as f32 - h * 0.5).round() as i32;
+    let r = l + w.round() as i32;
+    let b = t + h.round() as i32;
+    let pad = s(6.0);
+    let hdr = s(26.0);
+    let card = ov_rc(l, t, r, b);
+    let thumb = ov_rc(l + pad, t + hdr, (r - pad).max(l + pad + 1), (b - pad).max(t + hdr + 1));
+    (card, thumb)
+}
+
+/// Re-register the dragged window's DWM thumbnail last on `OV_TH` so DWM composites it above all
+/// other window and desktop thumbnails during live dragging.
+fn tv_bring_drag_thumb_top(idx: i32) {
+    if idx < 0 {
+        return;
+    }
+    let th_hwnd = OV_TH.get();
+    if th_hwnd.0.is_null() {
+        return;
+    }
+    let mut items = OV_ITEMS.borrow_mut();
+    let Some(it) = items.get_mut(idx as usize) else { return };
+    if it.h.0.is_null() || it.th == 0 {
+        return;
+    }
+    let _ = unsafe { DwmUnregisterThumbnail(it.th) };
+    it.th = 0;
+    if let Ok(v) = unsafe { DwmRegisterThumbnail(th_hwnd, it.h) } {
+        it.th = v;
+    }
+}
+
 /// Update all Task View DWM thumbnail rects & opacities to match the current animation frame.
 fn tv_sync_thumbs() {
     if OV_MODE.get() != OV_TV {
@@ -640,13 +681,22 @@ fn tv_sync_thumbs() {
         ov_thumb_props_alpha(th_k, ad, Some(&src), false, true, bg_alpha);
     }
 
+    let dragging = TV_DRAG_ON.get();
+    let drag_idx = TV_DRAG_ITEM.get();
+    let drag_cur = TV_DRAG_CUR.get();
     let items = OV_ITEMS.borrow();
     for (i, it) in items.iter().enumerate() {
         if it.th == 0 {
             continue;
         }
+        if dragging && i as i32 == drag_idx {
+            let (_fc, ft) = tv_drag_rects(it, drag_cur);
+            ov_thumb_props_alpha(it.th, ft, None, true, true, 236);
+            continue;
+        }
         let (_, _, sc, dy, dx, af) = tv_anim_params(i);
-        let a = (af * 255.0).round().clamp(0.0, 255.0) as u8;
+        let mul = if dragging { 0.88 } else { 1.0 };
+        let a = (af * mul * 255.0).round().clamp(0.0, 255.0) as u8;
         let td = tv_xform_rect(it.thumb, cx, cy, sc, dx, dy);
         ov_thumb_props_alpha(it.th, td, None, true, true, a);
     }
@@ -1051,8 +1101,44 @@ fn ov_render() {
                 set_color(pv_rim, if is_cur { 0.85 } else { 1.0 });
                 ov_outline(&ov_rr(pv_l + 0.5, pv_t + 0.5, pv_r - 0.5, pv_b - 0.5, sf(5.0)), 1.0);
 
-                // Active desktop glowing accent ring
-                if is_cur {
+                // Active desktop glowing accent ring, or live drop-target highlight during window drag.
+                let drop_target = TV_DRAG_ON.get() && is_hot && !is_cur;
+                if drop_target {
+                    fill_rr(
+                        r.left as f32 + 1.0,
+                        r.top as f32 + 1.0,
+                        r.right as f32 - 1.0,
+                        r.bottom as f32 - 1.0,
+                        sf(11.0),
+                        c.accent_soft,
+                        0.85,
+                    );
+                    let rr = ov_rr(
+                        r.left as f32 + 1.0,
+                        r.top as f32 + 1.0,
+                        r.right as f32 - 1.0,
+                        r.bottom as f32 - 1.0,
+                        sf(11.0),
+                    );
+                    set_color(c.accent, 1.0);
+                    ov_outline(&rr, sf(2.6));
+                    // Floating "Move here" pill centered in the preview area.
+                    let pw = sf(96.0).min((pv_r - pv_l - sf(8.0)).max(sf(64.0)));
+                    let ph = sf(24.0);
+                    let px = (pv_l + pv_r - pw) * 0.5;
+                    let py = (pv_t + pv_b - ph) * 0.5;
+                    fill_rr(px, py, px + pw, py + ph, ph * 0.5, c.accent, 0.96);
+                    text(
+                        "Move here",
+                        TF_SS.borrow().as_ref(),
+                        px,
+                        py,
+                        px + pw,
+                        py + ph,
+                        rgba(255, 255, 255, 1.0),
+                        1.0,
+                    );
+                } else if is_cur {
                     let rr = ov_rr(
                         r.left as f32 + 1.0,
                         r.top as f32 + 1.0,
@@ -1062,6 +1148,16 @@ fn ov_render() {
                     );
                     set_color(c.accent, 1.0);
                     ov_outline(&rr, sf(2.2));
+                } else if TV_DRAG_ON.get() {
+                    let rr = ov_rr(
+                        r.left as f32 + 1.0,
+                        r.top as f32 + 1.0,
+                        r.right as f32 - 1.0,
+                        r.bottom as f32 - 1.0,
+                        sf(11.0),
+                    );
+                    set_color(c.accent, 0.45);
+                    ov_outline(&rr, sf(1.4));
                 } else if is_hot {
                     let rr = ov_rr(
                         r.left as f32 + 1.0,
@@ -1130,6 +1226,18 @@ fn ov_render() {
                     );
                 }
             } else {
+                let drop_new = TV_DRAG_ON.get() && is_hot;
+                if drop_new {
+                    fill_rr(
+                        r.left as f32 + 1.0,
+                        r.top as f32 + 1.0,
+                        r.right as f32 - 1.0,
+                        r.bottom as f32 - 1.0,
+                        sf(11.0),
+                        c.accent_soft,
+                        0.90,
+                    );
+                }
                 let rr = ov_rr(
                     r.left as f32 + 1.0,
                     r.top as f32 + 1.0,
@@ -1137,8 +1245,11 @@ fn ov_render() {
                     r.bottom as f32 - 1.0,
                     sf(11.0),
                 );
-                set_color(if is_hot { c.accent } else { c.line }, 0.8);
-                ov_outline(&rr, sf(1.2));
+                set_color(
+                    if is_hot || TV_DRAG_ON.get() { c.accent } else { c.line },
+                    if drop_new { 1.0 } else if TV_DRAG_ON.get() { 0.55 } else { 0.8 },
+                );
+                ov_outline(&rr, if drop_new { sf(2.6) } else { sf(1.2) });
                 glyph(
                     0xE710,
                     TF_GLYPH.borrow().as_ref(),
@@ -1148,14 +1259,15 @@ fn ov_render() {
                     if is_hot { c.accent } else { c.text },
                     1.0,
                 );
+                let tf_new = if drop_new { TF_SS.borrow() } else { TF_SC.borrow() };
                 text(
-                    "New desktop",
-                    TF_SC.borrow().as_ref(),
-                    r.left as f32,
+                    if drop_new { "Move to New desktop" } else { "New desktop" },
+                    tf_new.as_ref(),
+                    r.left as f32 + sf(4.0),
                     r.bottom as f32 - sf(30.0),
-                    r.right as f32,
+                    r.right as f32 - sf(4.0),
                     r.bottom as f32 - sf(6.0),
-                    c.text,
+                    if drop_new { c.accent } else { c.text },
                     1.0,
                 );
             }
@@ -1179,6 +1291,8 @@ fn ov_render() {
         set_color(c.line, 1.0);
         ov_outline(&rr, 1.0);
     }
+    let tv_drag_on = mode == OV_TV && TV_DRAG_ON.get();
+    let tv_drag_idx = TV_DRAG_ITEM.get();
     let items_n = OV_ITEMS.borrow().len();
     for i in 0..items_n {
         let it = OV_ITEMS.borrow()[i];
@@ -1195,8 +1309,23 @@ fn ov_render() {
         if af <= 0.01 {
             continue;
         }
-        let is_sel = i as i32 == sel;
-        let hv = i as i32 == hot_i;
+        // When this card is actively lifted and dragged, render a subtle ghost placeholder in its
+        // original grid slot so the user clearly sees where it came from.
+        if tv_drag_on && i as i32 == tv_drag_idx {
+            fill_rr(cr.left as f32, cr.top as f32, cr.right as f32, cr.bottom as f32, sf(10.0), panel, 0.24 * af);
+            let rr = ov_rr(
+                cr.left as f32 + 1.0,
+                cr.top as f32 + 1.0,
+                cr.right as f32 - 1.0,
+                cr.bottom as f32 - 1.0,
+                sf(10.0),
+            );
+            set_color(c.accent, 0.48 * af);
+            ov_outline(&rr, sf(1.5));
+            continue;
+        }
+        let is_sel = i as i32 == sel && !tv_drag_on;
+        let hv = i as i32 == hot_i && !tv_drag_on;
         // Alt+Tab: the selection is a light fill + a neutral ring; Task View uses the accent.
         let sw = mode == OV_SWITCH;
         if mode == OV_TV {
@@ -1273,6 +1402,67 @@ fn ov_render() {
                         ((t.top + t.bottom) as f32 - sz) / 2.0,
                         sz,
                         af,
+                    );
+                }
+            }
+        }
+    }
+    // Live floating drag card following the pointer 1:1 (paired with its live DWM thumbnail on OV_TH).
+    if tv_drag_on && tv_drag_idx >= 0 && (tv_drag_idx as usize) < items_n {
+        let it = OV_ITEMS.borrow()[tv_drag_idx as usize];
+        let (fc, ft) = tv_drag_rects(&it, TV_DRAG_CUR.get());
+        // Soft elevated drop shadow
+        for (pad, a) in [(sf(10.0), 0.14), (sf(5.0), 0.22)] {
+            fill_rr(
+                fc.left as f32 - pad,
+                fc.top as f32 - pad * 0.5 + sf(4.0),
+                fc.right as f32 + pad,
+                fc.bottom as f32 + pad + sf(4.0),
+                sf(14.0),
+                rgba(0, 0, 0, a),
+                1.0,
+            );
+        }
+        fill_rr(fc.left as f32, fc.top as f32, fc.right as f32, fc.bottom as f32, sf(11.0), panel, 0.96);
+        let rr = ov_rr(
+            fc.left as f32 + 1.0,
+            fc.top as f32 + 1.0,
+            fc.right as f32 - 1.0,
+            fc.bottom as f32 - 1.0,
+            sf(11.0),
+        );
+        set_color(c.accent, 0.95);
+        ov_outline(&rr, sf(2.0));
+
+        let mut tx = fc.left as f32 + sf(8.0);
+        if it.app >= 0 {
+            if let Some(app) = APPS.borrow_mut().get_mut(it.app as usize) {
+                draw_icon_at(&mut app.icon, tx, fc.top as f32 + sf(6.0), sf(14.0), 1.0);
+            }
+            tx += sf(20.0);
+        }
+        let title = ov_title(&it.title);
+        text(
+            &title,
+            TF_S.borrow().as_ref(),
+            tx,
+            fc.top as f32 + sf(2.0),
+            fc.right as f32 - sf(8.0),
+            fc.top as f32 + sf(24.0),
+            c.text,
+            1.0,
+        );
+        if it.th == 0 {
+            fill_rr(ft.left as f32, ft.top as f32, ft.right as f32, ft.bottom as f32, sf(6.0), hot, 1.0);
+            let sz = sf(34.0);
+            if it.app >= 0 {
+                if let Some(app) = APPS.borrow_mut().get_mut(it.app as usize) {
+                    draw_icon_at(
+                        &mut app.icon,
+                        ((ft.left + ft.right) as f32 - sz) * 0.5,
+                        ((ft.top + ft.bottom) as f32 - sz) * 0.5,
+                        sz,
+                        1.0,
                     );
                 }
             }
@@ -1396,6 +1586,8 @@ fn ov_close() {
     OV_TRACK.set(false);
     OV_HOT.set(-1);
     OV_DK_HOT.set(-1);
+    TV_DRAG_ITEM.set(-1);
+    TV_DRAG_ON.set(false);
     let ws = [OV_TH.get(), OV_UI.get(), OV_BG.get()];
     OV_TH.set(ov_null());
     OV_UI.set(ov_null());

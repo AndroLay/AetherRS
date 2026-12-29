@@ -8,7 +8,7 @@ use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::notepad::app::{App, Drag, Next, CARET_MS, TIMER_AUTOSAVE, TIMER_CARET, TIMER_PREVIEW};
+use crate::notepad::app::{App, Drag, Next, CARET_MS, TIMER_AUTOSAVE, TIMER_CARET, TIMER_PREVIEW, TIMER_TAB_ANIM};
 use crate::notepad::flow::{self, with};
 use crate::notepad::gfx::{hit_at, px, Hit};
 use crate::notepad::win::{self, xy};
@@ -91,11 +91,39 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     return LRESULT(ht as isize);
                 }
             }
+            if hit == Some(Hit::Max) {
+                return LRESULT(HTMAXBUTTON as isize);
+            }
             if title.has(x, y) && matches!(hit, None | Some(Hit::Caption)) {
                 HT_CAPTION
             } else {
                 HT_CLIENT
             }
+        }
+        WM_NCMOUSEMOVE => {
+            let want = (wp.0 as u32 == HTMAXBUTTON).then_some(Hit::Max);
+            with(hwnd, |a| {
+                if a.hover != want {
+                    a.hover = want;
+                    a.inval_rect(a.geo.title);
+                }
+            });
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_NCMOUSELEAVE => {
+            with(hwnd, |a| {
+                if a.hover == Some(Hit::Max) {
+                    a.hover = None;
+                    a.inval_rect(a.geo.title);
+                }
+            });
+            LRESULT(0)
+        }
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK if wp.0 as u32 == HTMAXBUTTON => LRESULT(0),
+        WM_NCLBUTTONUP if wp.0 as u32 == HTMAXBUTTON => {
+            let sc = if IsZoomed(hwnd).as_bool() { 0xF120usize } else { 0xF030usize };
+            let _ = SendMessageW(hwnd, WM_SYSCOMMAND, Some(WPARAM(sc)), Some(LPARAM(0)));
+            LRESULT(0)
         }
         WM_SETCURSOR if lo(lp.0 as usize) == HT_CLIENT.0 as u32 => {
             let (x, y) = cursor_client(hwnd);
@@ -172,18 +200,24 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_MOUSEMOVE => {
             let (x, y) = xy(lp.0);
-            let track = with(hwnd, |a| {
-                a.motion(x, y);
-                !std::mem::replace(&mut a.tracking, true)
+            let res = with(hwnd, |a| {
+                let next = a.motion(x, y);
+                let track = !std::mem::replace(&mut a.tracking, true);
+                (next, track)
             });
-            if track == Some(true) {
-                let mut t = TRACKMOUSEEVENT {
-                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE,
-                    hwndTrack: hwnd,
-                    dwHoverTime: 0,
-                };
-                let _ = TrackMouseEvent(&mut t);
+            if let Some((next, track)) = res {
+                if track {
+                    let mut t = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    let _ = TrackMouseEvent(&mut t);
+                }
+                if !matches!(next, Next::None) {
+                    flow::run(hwnd, next);
+                }
             }
             LRESULT(0)
         }
@@ -206,7 +240,8 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         WM_CAPTURECHANGED => {
             with(hwnd, |a| {
                 let was = std::mem::replace(&mut a.drag, Drag::None);
-                if matches!(was, Drag::VScroll | Drag::PScroll) {
+                a.tab_drag = None;
+                if matches!(was, Drag::VScroll | Drag::PScroll | Drag::Tab) {
                     a.inval();
                 }
             });
@@ -261,6 +296,9 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                     // The preview layout that was put off (large document) runs now.
                     let _ = KillTimer(Some(hwnd), TIMER_PREVIEW);
                     with(hwnd, |a| a.inval());
+                }
+                TIMER_TAB_ANIM => {
+                    with(hwnd, |a| a.tick_tab_anim());
                 }
                 _ => {}
             }
@@ -323,6 +361,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             let _ = KillTimer(Some(hwnd), TIMER_CARET);
             let _ = KillTimer(Some(hwnd), TIMER_AUTOSAVE);
             let _ = KillTimer(Some(hwnd), TIMER_PREVIEW);
+            let _ = KillTimer(Some(hwnd), TIMER_TAB_ANIM);
             if super::unregister_window(hwnd) == 0 {
                 PostQuitMessage(0);
             }

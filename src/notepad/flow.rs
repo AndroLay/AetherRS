@@ -46,12 +46,12 @@ pub fn run(hwnd: HWND, first: Next) {
                 close_tab(hwnd, i);
                 Next::None
             }
-            Next::DetachTab { idx, sx, sy } => {
-                detach_tab(hwnd, idx, sx, sy);
+            Next::DetachTab { idx, grab_x, grab_y, sx, sy } => {
+                detach_tab(hwnd, idx, grab_x, grab_y, sx, sy);
                 Next::None
             }
-            Next::AttachTab { idx, target, sx, sy } => {
-                attach_tab(hwnd, idx, target, sx, sy);
+            Next::AttachTab { idx, target, grab_x, grab_y, sx, sy } => {
+                attach_tab(hwnd, idx, target, grab_x, grab_y, sx, sy);
                 Next::None
             }
             Next::Open(p) => {
@@ -407,12 +407,17 @@ fn close_window(hwnd: HWND) {
 }
 
 /// Detaches tab `idx` from `hwnd` into a brand-new Notepad window in the same process.
-fn detach_tab(hwnd: HWND, idx: usize, sx: i32, sy: i32) {
+fn detach_tab(hwnd: HWND, idx: usize, grab_x: i32, grab_y: i32, sx: i32, sy: i32) {
     let taken = with(hwnd, |a| {
         if a.tabs.len() <= 1 || idx >= a.tabs.len() {
             return None;
         }
+        a.drag = crate::notepad::app::Drag::None;
+        a.tab_drag = None;
         let tab = a.tabs.remove(idx);
+        if idx < a.tab_slide.len() {
+            a.tab_slide.remove(idx);
+        }
         if a.active >= a.tabs.len() {
             a.active = a.tabs.len().saturating_sub(1);
         }
@@ -423,13 +428,15 @@ fn detach_tab(hwnd: HWND, idx: usize, sx: i32, sy: i32) {
     })
     .flatten();
     if let Some((tab, cfg, dir)) = taken {
-        let _ = super::spawn_window_with_tab(tab, cfg, dir, sx, sy);
+        let _ = super::spawn_window_with_tab(tab, cfg, dir, grab_x, grab_y, sx, sy);
         sync(hwnd);
     }
 }
 
-/// Moves tab `idx` from `src` directly into `target` Notepad window's tab bar in memory.
-fn attach_tab(src: HWND, idx: usize, target: HWND, sx: i32, sy: i32) {
+/// Live Phase 3: moves tab `idx` from `src` directly into `target` Notepad window's tab bar in memory,
+/// opens a smooth animated gap for neighbors, transfers `SetCapture` to `target`, continues Phase 1 Reorder,
+/// and closes the temporary 1-tab source window while LMB is still held.
+fn attach_tab(src: HWND, idx: usize, target: HWND, grab_x: i32, grab_y: i32, sx: i32, sy: i32) {
     if src == target || target.0.is_null() {
         return;
     }
@@ -437,6 +444,8 @@ fn attach_tab(src: HWND, idx: usize, target: HWND, sx: i32, sy: i32) {
         if idx >= a.tabs.len() {
             return None;
         }
+        a.drag = crate::notepad::app::Drag::None;
+        a.tab_drag = None;
         let tab = a.tabs.remove(idx);
         let empty = a.tabs.is_empty();
         if !empty {
@@ -451,11 +460,30 @@ fn attach_tab(src: HWND, idx: usize, target: HWND, sx: i32, sy: i32) {
     })
     .flatten();
     let Some((tab, src_empty)) = taken else { return };
-    let ins_idx = super::tab_insert_index_at(target, sx, sy);
+    let (ins_idx, client_x) = super::tab_insert_index_at(target, sx, sy);
     let inserted = with(target, |a| {
         let at = ins_idx.min(a.tabs.len());
+        let tw = a.tab_strip_w.max(64);
         a.tabs.insert(at, tab);
+        a.tab_slide.resize(a.tabs.len(), 0.0);
+        // Animate existing tabs to the right sliding smoothly open to make room.
+        for s in a.tab_slide.iter_mut().skip(at + 1) {
+            *s -= tw as f32;
+        }
         a.active = at;
+        a.drag = crate::notepad::app::Drag::Tab;
+        a.tab_drag = Some(crate::notepad::app::TabDrag {
+            phase: crate::notepad::app::TabDragPhase::Reorder,
+            grab_x: grab_x.clamp(0, tw),
+            grab_y,
+            win_grab_x: client_x,
+            cursor_x: client_x,
+            start_x: client_x,
+            start_y: grab_y,
+            moved: true,
+            guard_until: std::time::Instant::now() + std::time::Duration::from_millis(90),
+        });
+        a.start_tab_anim();
         a.pcache = None;
         a.relayout();
         a.inval();
@@ -464,6 +492,7 @@ fn attach_tab(src: HWND, idx: usize, target: HWND, sx: i32, sy: i32) {
     .unwrap_or(false);
     if inserted {
         let _ = unsafe { SetForegroundWindow(target) };
+        let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(target) };
         sync(target);
         if src_empty {
             let _ = unsafe { DestroyWindow(src) };

@@ -168,13 +168,13 @@ impl Plan {
             let off = ini.get(a.switch.0, a.switch.1).is_some_and(|v| v.trim() == "0");
             let present = a.exes.iter().any(|e| dir.join(e).is_file());
             if a.group == 4 {
-                // Tier 3 Optional Extras: preserve installed extras on upgrade; otherwise stay unchecked.
+                // Tier 3 Optional Extras: preserve installed extras on upgrade without marking user-touched.
                 if present && !off {
-                    p.mods.set(i, true);
+                    p.mods.set_initial(i, true);
                 }
             } else if off && !present {
                 // Left out on purpose: switched off and not there. A part that is new in this version comes along.
-                p.mods.set(i, false);
+                p.mods.set_initial(i, false);
             }
         }
         for (i, s) in SETTINGS.iter().enumerate() {

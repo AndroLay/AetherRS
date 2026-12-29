@@ -714,6 +714,38 @@ pub(crate) fn fm_tab_init(w: &mut FmWin, pos: usize) -> bool {
     true
 }
 
+/// Reparent an existing live `IExplorerBrowser` tab into another `aetherfiles` window in the same
+/// process via `SetParent` and rebind its `IExplorerBrowserEvents` sink — zero folder reload,
+/// preserving exact scroll position, selection, Back/Forward history, and active filter.
+pub(crate) fn fm_tab_reparent_to(tab: &mut FmTab, dst_hwnd: HWND, new_tab_id: i32) -> bool {
+    use windows::Win32::System::Ole::IOleWindow;
+    use windows::Win32::UI::WindowsAndMessaging::SetParent;
+    let Some(eb) = tab.eb.as_ref() else {
+        return false;
+    };
+    let eb_hwnd = unsafe { eb.cast::<IOleWindow>().ok().and_then(|ow| ow.GetWindow().ok()) };
+    let Some(eb_hwnd) = eb_hwnd.filter(|h| !h.0.is_null()) else {
+        return false;
+    };
+    let old_cookie = std::mem::replace(&mut tab.cookie, 0);
+    if old_cookie != 0 {
+        let _ = unsafe { eb.Unadvise(old_cookie) };
+    }
+    if unsafe { SetParent(eb_hwnd, Some(dst_hwnd)) }.is_err() {
+        return false;
+    }
+    let events: IExplorerBrowserEvents = FmEvents {
+        hwnd: dst_hwnd.0 as isize,
+        id: new_tab_id,
+    }
+    .into();
+    tab.cookie = unsafe { eb.Advise(&events) }.unwrap_or(0);
+    if let Some(sv) = fm_current_view(tab) {
+        crate::files::ctxmenu::attach(&sv, dst_hwnd);
+    }
+    true
+}
+
 /// FmTabDestroy: Unadvise and Destroy the IExplorerBrowser, free the PIDL, then clear the tab.
 pub(crate) fn fm_tab_destroy(t: &mut FmTab) {
     crate::files::viewstate::save(t); // this tab's last folder view

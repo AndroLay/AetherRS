@@ -1010,9 +1010,62 @@ pub(crate) fn fm_paint(w: &mut FmWin, dc: HDC) {
     chrome::paint(w, dc, [can_back, can_fwd, true, true]);
 }
 
-/// Bar mouse handling: highlight, press-release, tab dragging,
+/// Cancel any in-progress tab drag cleanly (`WM_CAPTURECHANGED` / `Esc`).
+pub(crate) fn fm_cancel_tab_drag(w: &mut FmWin) {
+    w.press = fm_no_hit();
+    w.dragging = false;
+    w.drag_tab = -1;
+    w.tab_drag = None;
+    let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
+}
+
+/// Start the ~120 ms smooth neighbor-slide timer for tab reordering.
+pub(crate) fn fm_start_tab_anim(w: &mut FmWin) {
+    if !w.tab_anim_on {
+        w.tab_anim_on = true;
+        w.tab_slide_tick = std::time::Instant::now();
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                Some(w.h),
+                crate::files::state::FM_TIMER_TAB_ANIM,
+                16,
+                None,
+            );
+        }
+    }
+}
+
+/// Advance smooth (~120 ms) neighbor tab slide offsets; kills timer at 0.0% idle CPU when settled.
+pub(crate) fn fm_tick_tab_anim(w: &mut FmWin) {
+    let now = std::time::Instant::now();
+    let dt = now.duration_since(w.tab_slide_tick).as_secs_f32().clamp(0.001, 0.05);
+    w.tab_slide_tick = now;
+    let factor = (-dt * 24.0).exp();
+    let mut any = false;
+    for off in &mut w.tab_slide {
+        *off *= factor;
+        if off.abs() < 0.5 {
+            *off = 0.0;
+        } else {
+            any = true;
+        }
+    }
+    if !any {
+        w.tab_anim_on = false;
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                Some(w.h),
+                crate::files::state::FM_TIMER_TAB_ANIM,
+            );
+        }
+    }
+    let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
+}
+
+/// Bar mouse handling: highlight, press-release, 3-phase live tab dragging / tear-off / magnetic re-attach,
 /// middle click closes a tab, double click on empty space = new tab.
-pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) {
+pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) -> crate::files::state::FmMouseAction {
+    use crate::files::state::{FmMouseAction, FmTabDragPhase};
     let raw = lp.0 as u32;
     let x = (raw & 0xFFFF) as u16 as i16 as i32;
     let y = ((raw >> 16) & 0xFFFF) as u16 as i16 as i32;
@@ -1038,17 +1091,123 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) {
                 crate::files::viewopts::zoom_set(w, t);
             }
             if w.press.kind == FM_HIT_TAB {
-                // Drag: swap the tab with the slot under the cursor.
-                let slot = chrome::slot_at_x(w, x, y);
-                let from = w.drag_tab;
-                if slot >= 0 && slot < w.tabs.n && slot != from {
-                    w12_tabs_move(&mut w.tabs, from, slot);
-                    fm_move_tab(w, from, slot);
-                    w.drag_tab = slot;
-                    w.press.index = slot;
-                    w.dragging = true;
-                    let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
-                    let _ = unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(w.h) };
+                if let Some(mut td) = w.tab_drag {
+                    let g = chrome::geo(w);
+                    let jitter = (4 * g.dpi + 48) / 96;
+                    if !td.moved && ((x - td.start_x).abs() >= jitter || (y - td.start_y).abs() >= jitter) {
+                        td.moved = true;
+                        w.dragging = true;
+                    }
+                    td.cursor_x = x;
+                    let mut pt = POINT::default();
+                    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) };
+
+                    // Sole-tab window: dragging immediately moves the whole window 1:1 (Phase 2 Detached).
+                    if td.phase == FmTabDragPhase::Reorder && w.tabs.n <= 1 && td.moved {
+                        let mut wr = RECT::default();
+                        if unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(w.h, &mut wr) }.is_ok() {
+                            if unsafe { windows::Win32::UI::WindowsAndMessaging::IsZoomed(w.h) }.as_bool() {
+                                let _ = unsafe {
+                                    windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                                        w.h,
+                                        windows::Win32::UI::WindowsAndMessaging::SW_RESTORE,
+                                    )
+                                };
+                                td.win_grab_x = g.x0 + td.grab_x;
+                                td.grab_y = g.tab_h / 2;
+                            } else {
+                                td.win_grab_x = (pt.x - wr.left).max(0);
+                                td.grab_y = (pt.y - wr.top).clamp(8, g.tab_h.max(24));
+                            }
+                        }
+                        td.phase = FmTabDragPhase::Detached;
+                    }
+
+                    match td.phase {
+                        FmTabDragPhase::Reorder => {
+                            let tear_dist = (32 * g.dpi + 48) / 96;
+                            let torn = y < -tear_dist || y > g.tab_h + tear_dist;
+                            if torn
+                                && w.tabs.n > 1
+                                && w.drag_tab >= 0
+                                && std::time::Instant::now() >= td.guard_until
+                            {
+                                w.tab_drag = Some(td);
+                                return FmMouseAction::LiveDetach {
+                                    idx: w.drag_tab,
+                                    grab_x: td.grab_x,
+                                    grab_y: td.grab_y,
+                                    sx: pt.x,
+                                    sy: pt.y,
+                                };
+                            }
+                            // Phase 1: 1:1 floating tab + smooth neighbor slide when crossing neighbor midpoint.
+                            let from = w.drag_tab;
+                            let tw = g.tab_w.max(1);
+                            let max_l = (g.x0 + (w.tabs.n - 1).max(0) * tw).max(g.x0);
+                            let float_l = (x - td.grab_x).clamp(g.x0, max_l);
+                            let drag_mid = float_l + tw / 2;
+                            let mut slot = from;
+                            if from >= 0 && from + 1 < w.tabs.n {
+                                let right_mid = g.x0 + (from + 1) * tw + tw / 2;
+                                if drag_mid >= right_mid {
+                                    slot = from + 1;
+                                }
+                            }
+                            if slot == from && from > 0 {
+                                let left_mid = g.x0 + (from - 1) * tw + tw / 2;
+                                if drag_mid <= left_mid {
+                                    slot = from - 1;
+                                }
+                            }
+                            if slot >= 0 && slot < w.tabs.n && slot != from {
+                                w12_tabs_move(&mut w.tabs, from, slot);
+                                fm_move_tab(w, from, slot);
+                                // Keep slide_off aligned with swapped tabs & kick smooth neighbor glide.
+                                let (a, b) = (from as usize, slot as usize);
+                                w.tab_slide.swap(a, b);
+                                w.tab_slide[a] += if slot > from { tw as f32 } else { -(tw as f32) };
+                                w.drag_tab = slot;
+                                w.press.index = slot;
+                                w.dragging = true;
+                                fm_start_tab_anim(w);
+                            }
+                            w.tab_drag = Some(td);
+                            let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
+                        }
+                        FmTabDragPhase::Detached => {
+                            // Phase 2: move the 1-tab window 1:1 with the cursor in real time!
+                            let nx = pt.x - td.win_grab_x;
+                            let ny = pt.y - td.grab_y;
+                            let _ = unsafe {
+                                windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+                                    w.h,
+                                    None,
+                                    nx,
+                                    ny,
+                                    0,
+                                    0,
+                                    windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
+                                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
+                                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
+                                )
+                            };
+                            w.tab_drag = Some(td);
+                            // Phase 3: live magnetic re-attach when cursor enters another Files window's tab bar!
+                            if std::time::Instant::now() >= td.guard_until {
+                                if let Some(target) = crate::files::frame::fm_find_other_tabbar_at(w.h, pt.x, pt.y) {
+                                    return FmMouseAction::LiveAttach {
+                                        idx: 0,
+                                        target,
+                                        grab_x: td.grab_x,
+                                        grab_y: td.grab_y,
+                                        sx: pt.x,
+                                        sy: pt.y,
+                                    };
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1058,7 +1217,7 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) {
         }
         WM_LBUTTONDOWN => {
             let hit = chrome::hit_test(w, x, y);
-            fm_press_hit(w, hit);
+            fm_press_hit(w, hit, x, y);
             if hit.kind == FM_HIT_ZOOM {
                 let t = chrome::zoom_t_at(w, x);
                 crate::files::viewopts::zoom_set(w, t);
@@ -1072,7 +1231,7 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) {
             } else if hit.kind == FM_HIT_SPLIT {
                 crate::files::extras::split_reset(w);
             } else {
-                fm_press_hit(w, hit);
+                fm_press_hit(w, hit, x, y);
             }
         }
         WM_LBUTTONUP => fm_lbutton_up(w, x, y),
@@ -1097,13 +1256,39 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) {
         }
         _ => {}
     }
+    FmMouseAction::None
 }
 
 /// Left button press on the bar: store the press, capture the cursor, highlight (FmPressHit).
-fn fm_press_hit(w: &mut FmWin, hit: FmHit) {
+fn fm_press_hit(w: &mut FmWin, hit: FmHit, x: i32, y: i32) {
     w.press = hit;
     w.dragging = false;
     w.drag_tab = if hit.kind == FM_HIT_TAB { hit.index } else { -1 };
+    if hit.kind == FM_HIT_TAB && hit.index >= 0 {
+        if w.tabs.active != hit.index {
+            w.tabs.active = hit.index;
+            fm_activate_tab(w);
+        }
+        let g = chrome::geo(w);
+        let tab_l = g.x0 + hit.index * g.tab_w;
+        let mut pt = POINT::default();
+        let mut wr = RECT::default();
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) };
+        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(w.h, &mut wr) };
+        w.tab_drag = Some(crate::files::state::FmTabDrag {
+            phase: crate::files::state::FmTabDragPhase::Reorder,
+            grab_x: (x - tab_l).clamp(0, g.tab_w.max(1)),
+            grab_y: (pt.y - wr.top).clamp(8, g.tab_h.max(24)),
+            win_grab_x: (pt.x - wr.left).max(0),
+            cursor_x: x,
+            start_x: x,
+            start_y: y,
+            moved: false,
+            guard_until: std::time::Instant::now(),
+        });
+    } else {
+        w.tab_drag = None;
+    }
     if hit.kind != FM_HIT_NONE {
         let _ = unsafe { SetCapture(w.h) };
     }
@@ -1114,6 +1299,7 @@ fn fm_press_hit(w: &mut FmWin, hit: FmHit) {
 /// Left button release: act only when released over the same button that was pressed.
 fn fm_lbutton_up(w: &mut FmWin, x: i32, y: i32) {
     let press = w.press;
+    let was_dragging = w.dragging;
     let hit = chrome::hit_test(w, x, y);
     let cap = unsafe { GetCapture() };
     if cap.0 == w.h.0 {
@@ -1122,8 +1308,9 @@ fn fm_lbutton_up(w: &mut FmWin, x: i32, y: i32) {
     w.press = fm_no_hit();
     w.dragging = false;
     w.drag_tab = -1;
-    if press.kind == FM_HIT_NONE || hit != press {
-        // Released outside the pressed button: no action.
+    w.tab_drag = None;
+    if was_dragging || press.kind == FM_HIT_NONE || hit != press {
+        // Released after a live drag or outside the pressed button: finish visually cleanly.
         let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
         return;
     }

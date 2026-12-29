@@ -53,7 +53,28 @@ impl App {
         let compact = self.cfg.compact_chrome;
         // Compact mode: the commands are in the title bar. Classic mode: they have their own bar below it.
         let inline_cmd = if compact { Some(mode) } else { None };
-        chrome::paint_title(&mut cx, geo.title, &face, &self.cfg.font, base, &labels, self.active, self.hover, zoomed, inline_cmd, self.cfg.line_numbers);
+        let drag_float = self.tab_drag.and_then(|td| {
+            (td.phase == crate::notepad::app::TabDragPhase::Reorder && td.moved)
+                .then_some((self.active, td.cursor_x - td.grab_x))
+        });
+        let (tx0, tx1, tw) = chrome::paint_title(
+            &mut cx,
+            geo.title,
+            &face,
+            &self.cfg.font,
+            base,
+            &labels,
+            self.active,
+            self.hover,
+            zoomed,
+            inline_cmd,
+            self.cfg.line_numbers,
+            drag_float,
+            &self.tab_slide,
+        );
+        self.tab_strip_x0 = tx0;
+        self.tab_strip_x1 = tx1;
+        self.tab_strip_w = tw;
         if !compact {
             cx.cv.fill(geo.cmd, th.bar);
             chrome::paint_cmd(&mut cx, geo.cmd, geo.cmd.l + px(dpi, 8), &face, &self.cfg.font, base, mode, self.hover, false, self.cfg.line_numbers);

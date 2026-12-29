@@ -331,7 +331,7 @@ impl DrawCtx {
         if cache.len() > 256 {
             cache.clear();
         }
-        if !cache.contains_key(&key) {
+        if let std::collections::hash_map::Entry::Vacant(slot) = cache.entry(key) {
             let stops = [
                 D2D1_GRADIENT_STOP { position: 0.0, color: a.to_d2d() },
                 D2D1_GRADIENT_STOP { position: 1.0, color: b.to_d2d() },
@@ -353,7 +353,7 @@ impl DrawCtx {
             };
             match created {
                 Some(b) => {
-                    cache.insert(key, b);
+                    slot.insert(b);
                 }
                 None => {
                     drop(cache);
@@ -376,10 +376,10 @@ impl DrawCtx {
                 brush.SetEndPoint(Vector2 { X: r.x, Y: r.bottom() });
             }
             if rad <= 0.0 {
-                self.rt.FillRectangle(&r.to_d2d(), &*brush);
+                self.rt.FillRectangle(&r.to_d2d(), brush);
             } else {
                 let rr = D2D1_ROUNDED_RECT { rect: r.to_d2d(), radiusX: rad, radiusY: rad };
-                self.rt.FillRoundedRectangle(&rr, &*brush);
+                self.rt.FillRoundedRectangle(&rr, brush);
             }
         }
     }

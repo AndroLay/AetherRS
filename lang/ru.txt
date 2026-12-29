@@ -5106,3 +5106,6 @@ Active personalization packs = Активные пакеты персонали�
 Refresh update history = Обновить журнал обновлений
 Recently played = Недавно воспроизведённые
 Resume last = Продолжить последнее
+Photos, Media Player, Notepad, Task Manager and more = Фотографии, Медиаплеер, Блокнот, Диспетчер задач и другое
+Optional Extras = Дополнительные компоненты
+Camera, Recorder, Calculator, Daily Tools, Live wallpaper = Камера, Запись, Калькулятор, Повседневные утилиты, Живые обои

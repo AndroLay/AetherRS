@@ -1,12 +1,14 @@
 //! Keyboard and mouse. The functions give a `Next` for actions that open a dialog or menu.
 #![allow(dead_code)]
 
-use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, IsZoomed};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetWindowRect, IsZoomed, KillTimer, SetTimer, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+};
 
-use crate::notepad::app::{App, Drag, Next};
+use crate::notepad::app::{App, Drag, Next, TabDrag, TabDragPhase, TIMER_TAB_ANIM};
 use aether_text::buffer::Pos;
 use crate::notepad::config;
 use crate::notepad::editor;
@@ -23,6 +25,11 @@ impl App {
     /// WM_KEYDOWN.
     pub fn key(&mut self, vk: u32) -> Next {
         if self.modal {
+            return Next::None;
+        }
+        if vk == 0x1B && self.drag == Drag::Tab {
+            self.cancel_tab_drag();
+            let _ = unsafe { ReleaseCapture() };
             return Next::None;
         }
         let ctrl = unsafe { key_down(0x11) };
@@ -365,8 +372,28 @@ impl App {
             }
             Some(Hit::Close) => return Next::Sys(SC_CLOSE),
             Some(Hit::Tab(i)) => {
+                let tab_l = self
+                    .hits
+                    .iter()
+                    .find_map(|(r, h)| (*h == Hit::Tab(i)).then_some(r.l))
+                    .unwrap_or(self.tab_strip_x0 + i as i32 * self.tab_strip_w);
                 self.activate(i);
+                let mut pt = POINT::default();
+                let mut wr = RECT::default();
+                let _ = unsafe { GetCursorPos(&mut pt) };
+                let _ = unsafe { GetWindowRect(self.hwnd, &mut wr) };
                 self.drag = Drag::Tab;
+                self.tab_drag = Some(TabDrag {
+                    phase: TabDragPhase::Reorder,
+                    grab_x: (x - tab_l).clamp(0, self.tab_strip_w.max(1)),
+                    grab_y: (pt.y - wr.top).clamp(8, self.geo.title.h().max(24)),
+                    win_grab_x: (pt.x - wr.left).max(0),
+                    cursor_x: x,
+                    start_x: x,
+                    start_y: y,
+                    moved: false,
+                    guard_until: std::time::Instant::now(),
+                });
                 unsafe { SetCapture(self.hwnd) };
             }
             Some(Hit::TabClose(i)) => return Next::CloseTab(i),
@@ -457,8 +484,53 @@ impl App {
         Next::None
     }
 
-    /// What is being dragged: the selection, the preview's divider, or the padding slider.
-    fn drag_to(&mut self, x: i32, y: i32) {
+    /// Cancel an active tab drag safely (WM_CAPTURECHANGED / Esc).
+    pub fn cancel_tab_drag(&mut self) {
+        if self.drag == Drag::Tab {
+            self.drag = Drag::None;
+        }
+        if self.tab_drag.take().is_some() {
+            self.inval();
+        }
+    }
+
+    /// Start the ~120 ms smooth neighbor-slide timer if not already running.
+    pub fn start_tab_anim(&mut self) {
+        if !self.tab_anim_on {
+            self.tab_anim_on = true;
+            self.tab_slide_tick = std::time::Instant::now();
+            unsafe {
+                let _ = SetTimer(Some(self.hwnd), TIMER_TAB_ANIM, 16, None);
+            }
+        }
+    }
+
+    /// Advance smooth (~120 ms) neighbor tab slide animation; stops timer at 0.0% idle CPU when settled.
+    pub fn tick_tab_anim(&mut self) {
+        let now = std::time::Instant::now();
+        let dt = now.duration_since(self.tab_slide_tick).as_secs_f32().clamp(0.001, 0.05);
+        self.tab_slide_tick = now;
+        let factor = (-dt * 24.0).exp();
+        let mut any = false;
+        for off in &mut self.tab_slide {
+            *off *= factor;
+            if off.abs() < 0.5 {
+                *off = 0.0;
+            } else {
+                any = true;
+            }
+        }
+        if !any {
+            self.tab_anim_on = false;
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_TAB_ANIM);
+            }
+        }
+        self.inval_rect(self.geo.title);
+    }
+
+    /// What is being dragged: the selection, the preview's divider, the padding slider, or a live 3-phase tab drag.
+    fn drag_to(&mut self, x: i32, y: i32) -> Next {
         match self.drag {
             Drag::Select => {
                 if let Some(p) = self.pos_at(x, y) {
@@ -484,65 +556,142 @@ impl App {
                 }
             }
             Drag::Tab => {
-                // The tab changes places with a neighbor when the pointer is past the middle of it.
-                let from = self.active;
-                let to = self.hits.iter().find_map(|(r, h)| match h {
-                    Hit::Tab(i) if *i != from && x >= r.l && x < r.r => {
-                        let mid = (r.l + r.r) / 2;
-                        ((*i > from) == (x >= mid)).then_some(*i)
+                let Some(mut td) = self.tab_drag else { return Next::None };
+                let jitter = px(self.dpi, 4);
+                if !td.moved && ((x - td.start_x).abs() >= jitter || (y - td.start_y).abs() >= jitter) {
+                    td.moved = true;
+                }
+                td.cursor_x = x;
+                let mut pt = POINT::default();
+                let _ = unsafe { GetCursorPos(&mut pt) };
+
+                // If a 1-tab window starts dragging its sole tab, enter Phase 2 (DetachedWindow) immediately!
+                if td.phase == TabDragPhase::Reorder && self.tabs.len() <= 1 && td.moved {
+                    let mut wr = RECT::default();
+                    if unsafe { GetWindowRect(self.hwnd, &mut wr) }.is_ok() {
+                        // Restore if maximized so moving the window works cleanly.
+                        if unsafe { IsZoomed(self.hwnd) }.as_bool() {
+                            let _ = unsafe {
+                                windows::Win32::UI::WindowsAndMessaging::ShowWindow(
+                                    self.hwnd,
+                                    windows::Win32::UI::WindowsAndMessaging::SW_RESTORE,
+                                )
+                            };
+                            td.win_grab_x = self.tab_strip_x0 + td.grab_x;
+                            td.grab_y = px(self.dpi, 20);
+                        } else {
+                            td.win_grab_x = (pt.x - wr.left).max(0);
+                            td.grab_y = (pt.y - wr.top).clamp(8, self.geo.title.h().max(24));
+                        }
                     }
-                    _ => None,
-                });
-                if let Some(to) = to.filter(|t| *t < self.tabs.len()) {
-                    let t = self.tabs.remove(from);
-                    self.tabs.insert(to, t);
-                    self.active = to;
-                    self.relayout();
-                    self.inval();
+                    td.phase = TabDragPhase::Detached;
+                }
+
+                match td.phase {
+                    TabDragPhase::Reorder => {
+                        let tear_dist = px(self.dpi, 32);
+                        let torn = y < self.geo.title.t - tear_dist || y > self.geo.title.b + tear_dist;
+                        if torn && self.tabs.len() > 1 && std::time::Instant::now() >= td.guard_until {
+                            self.tab_drag = Some(td);
+                            return Next::DetachTab {
+                                idx: self.active,
+                                grab_x: td.grab_x,
+                                grab_y: td.grab_y,
+                                sx: pt.x,
+                                sy: pt.y,
+                            };
+                        }
+                        // Phase 1: 1:1 follow + smooth neighbor slide when crossing neighbor midpoint.
+                        let tw = self.tab_strip_w.max(1);
+                        let tx0 = self.tab_strip_x0;
+                        let float_l = (x - td.grab_x).clamp(tx0, (self.tab_strip_x1 - tw).max(tx0));
+                        let drag_mid = float_l + tw / 2;
+                        let from = self.active;
+                        let n = self.tabs.len();
+                        let mut target = from;
+                        if from + 1 < n {
+                            let right_mid = tx0 + (from + 1) as i32 * tw + tw / 2;
+                            if drag_mid >= right_mid {
+                                target = from + 1;
+                            }
+                        }
+                        if target == from && from > 0 {
+                            let left_mid = tx0 + (from - 1) as i32 * tw + tw / 2;
+                            if drag_mid <= left_mid {
+                                target = from - 1;
+                            }
+                        }
+                        if target != from {
+                            self.tab_slide.resize(n, 0.0);
+                            let t = self.tabs.remove(from);
+                            self.tabs.insert(target, t);
+                            let s = self.tab_slide.remove(from);
+                            self.tab_slide.insert(target, s);
+                            // Neighbor moved into `from`; animate it smoothly from its old slot `target`.
+                            self.tab_slide[from] += if target > from { tw as f32 } else { -(tw as f32) };
+                            self.active = target;
+                            self.start_tab_anim();
+                        }
+                        self.tab_drag = Some(td);
+                        self.inval_rect(self.geo.title);
+                    }
+                    TabDragPhase::Detached => {
+                        // Phase 2: Move entire 1-tab window 1:1 with cursor in real time!
+                        let nx = pt.x - td.win_grab_x;
+                        let ny = pt.y - td.grab_y;
+                        let _ = unsafe {
+                            SetWindowPos(self.hwnd, None, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+                        };
+                        self.tab_drag = Some(td);
+                        // Phase 3: Live magnetic re-attach when cursor enters another Notepad window's tab bar!
+                        if std::time::Instant::now() >= td.guard_until {
+                            if let Some(target) = crate::notepad::find_other_tabbar_at(self.hwnd, pt.x, pt.y) {
+                                return Next::AttachTab {
+                                    idx: 0,
+                                    target,
+                                    grab_x: td.grab_x,
+                                    grab_y: td.grab_y,
+                                    sx: pt.x,
+                                    sy: pt.y,
+                                };
+                            }
+                        }
+                    }
                 }
             }
             Drag::VScroll => self.drag_scroll_ed(y),
             Drag::PScroll => self.drag_scroll_pv(y),
             Drag::None => {}
         }
+        Next::None
     }
 
     /// WM_LBUTTONUP.
     pub fn click_up(&mut self, x: i32, y: i32) -> Next {
         if self.drag != Drag::None {
             let was = self.drag;
-            self.drag_to(x, y);
+            let _ = self.drag_to(x, y);
             if was == Drag::Pad {
                 config::set("editor", "padding", &self.cfg.pad.to_string());
             }
             self.drag = Drag::None;
+            self.tab_drag = None;
             let _ = unsafe { ReleaseCapture() };
-            if matches!(was, Drag::VScroll | Drag::PScroll) {
+            if matches!(was, Drag::VScroll | Drag::PScroll | Drag::Tab) {
                 self.inval();
-            }
-            if was == Drag::Tab && self.active < self.tabs.len() {
-                let mut pt = POINT { x: 0, y: 0 };
-                let _ = unsafe { GetCursorPos(&mut pt) };
-                if let Some(target) = crate::notepad::find_other_tabbar_at(self.hwnd, pt.x, pt.y) {
-                    return Next::AttachTab { idx: self.active, target, sx: pt.x, sy: pt.y };
-                }
-                let tear_dist = px(self.dpi, 36);
-                let torn = y < self.geo.title.t - tear_dist || y > self.geo.title.b + tear_dist;
-                if torn && self.tabs.len() > 1 {
-                    return Next::DetachTab { idx: self.active, sx: pt.x, sy: pt.y };
-                }
             }
         }
         Next::None
     }
 
-    /// WM_MOUSEMOVE.
-    pub fn motion(&mut self, x: i32, y: i32) {
+    /// WM_MOUSEMOVE. Returns a live `Next` action for Phase 2/3 tab detach or re-attach while LMB is held.
+    pub fn motion(&mut self, x: i32, y: i32) -> Next {
         if self.drag != Drag::None {
-            self.drag_to(x, y);
+            self.drag_to(x, y)
         } else {
             let h = hit_at(&self.hits, x, y);
             self.set_hover(h);
+            Next::None
         }
     }
 

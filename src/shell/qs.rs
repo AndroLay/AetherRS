@@ -1200,8 +1200,8 @@ pub fn qs_wheel(delta: i32, ly: i32) {
         }
         return;
     }
-    // One notch = 40 dip; delta * 40 / WHEEL_DELTA, rounded to the nearest.
-    let steps = (delta as f64 * sd(40) as f64 / WHEEL_DELTA as f64).round() as i32;
+    // One notch = 56 dip; delta * 56 / WHEEL_DELTA, rounded to the nearest.
+    let steps = (delta as f64 * sd(56) as f64 / WHEEL_DELTA as f64).round() as i32;
     QS_SCROLL.set(QS_SCROLL.get() - steps);
     qs_clamp_scroll();
     QS_SCROLL_T.set(Some(std::time::Instant::now()));

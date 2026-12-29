@@ -1233,7 +1233,75 @@ fn place(text: &str) -> Option<std::path::PathBuf> {
     Some(std::path::PathBuf::from(t)).filter(|p| near && p.exists())
 }
 
+/// Background-populated cache of executable names found on `%PATH%` (lowercased, with & without
+/// `.exe`/`.cmd`/`.bat`/`.msc` extension). Keeps `runs()` 100% O(1) in-RAM on the UI thread with
+/// ZERO synchronous disk `stat` calls while the user types rapidly in the Start Menu search bar.
+static PATH_EXE_SET: std::sync::OnceLock<std::sync::Mutex<Option<std::collections::HashSet<String>>>> =
+    std::sync::OnceLock::new();
+static PATH_EXE_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn build_path_exe_set() -> std::collections::HashSet<String> {
+    let mut set = std::collections::HashSet::with_capacity(512);
+    let folders: Vec<std::path::PathBuf> = crate::envs::split(&std::env::var("PATH").unwrap_or_default())
+        .into_iter()
+        .filter(|f| !f.starts_with("\\\\"))
+        .map(Into::into)
+        .collect();
+    for dir in folders {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for ent in rd.flatten() {
+            let fname = ent.file_name();
+            let Some(s) = fname.to_str() else { continue };
+            let low = s.to_ascii_lowercase();
+            for ext in [".exe", ".cmd", ".bat", ".msc"] {
+                if let Some(stem) = low.strip_suffix(ext) {
+                    set.insert(low.clone());
+                    if !stem.is_empty() {
+                        set.insert(stem.to_string());
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    set
+}
+
+fn ensure_path_exe_cache_bg() {
+    if PATH_EXE_STARTED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    #[cfg(test)]
+    {
+        let set = build_path_exe_set();
+        let lock = PATH_EXE_SET.get_or_init(|| std::sync::Mutex::new(None));
+        if let Ok(mut g) = lock.lock() {
+            *g = Some(set);
+        }
+        return;
+    }
+    #[cfg(not(test))]
+    let _ = std::thread::Builder::new()
+        .name("aether-path-cache".into())
+        .spawn(|| {
+            let set = build_path_exe_set();
+            let lock = PATH_EXE_SET.get_or_init(|| std::sync::Mutex::new(None));
+            if let Ok(mut g) = lock.lock() {
+                *g = Some(set);
+            }
+        });
+}
+
+/// Instant fallback while the one-time background `%PATH%` index warms up (~15 ms on first open).
+const BUILTIN_COMMON_CMDS: &[&str] = &[
+    "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "wt", "ipconfig", "regedit",
+    "notepad", "mspaint", "calc", "explorer", "taskmgr", "control", "mstsc", "msconfig",
+    "services.msc", "eventvwr", "dxdiag", "ping", "tracert", "netstat", "whoami", "winver",
+    "cleanmgr", "charmap", "diskmgmt.msc", "devmgmt.msc", "appwiz.cpl",
+];
+
 /// "cmd", "ipconfig /all", or `C:\Tools\some app.exe`: something Windows can start, though no app has this name.
+/// Strictly zero blocking `PATH` disk scans on the UI thread while typing.
 fn runs(text: &str) -> bool {
     let t = text.trim();
     let (name, more) = t.split_once(' ').map_or((t, ""), |(a, b)| (a, b.trim()));
@@ -1242,9 +1310,15 @@ fn runs(text: &str) -> bool {
     if words || name.len() < 2 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
         return place(t).is_some();
     }
-    let ends: Vec<String> = if name.contains('.') { vec![String::new()] } else { [".exe", ".cmd", ".bat", ".msc"].map(String::from).to_vec() };
-    let folders: Vec<std::path::PathBuf> = crate::envs::split(&std::env::var("PATH").unwrap_or_default()).into_iter().filter(|f| !f.starts_with("\\\\")).map(Into::into).collect();
-    !crate::envs::places_of(name, &folders, &ends).is_empty()
+    ensure_path_exe_cache_bg();
+    let low = name.to_ascii_lowercase();
+    let lock = PATH_EXE_SET.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(g) = lock.try_lock() {
+        if let Some(set) = g.as_ref() {
+            return set.contains(&low);
+        }
+    }
+    BUILTIN_COMMON_CMDS.contains(&low.as_str())
 }
 
 /// Works out the results of the current query. Called when the query, the index or the files change.

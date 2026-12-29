@@ -83,6 +83,9 @@ fn hover_fill(cx: &Ctx, r: R, on: bool, c: u32) {
 /// Title bar: icon, app name, tabs, the "+" button and the window buttons. `tabs` holds the label of each tab (with
 /// its unsaved mark). `active` = index of the active tab. `cmd` = `Some(mode)` when the commands (menus, format,
 /// mode) are shown inside this bar (compact mode).
+/// `drag_float`: `Some((tab_idx, float_left_x))` when a tab is being dragged 1:1 in Phase 1 Reorder (drawn last on top).
+/// `slide_off`: per-tab horizontal smooth slide offsets in px for neighboring tabs.
+/// Returns `(tx0, tx1, tw)` so live tab drag math stays 100% aligned with the rendered strip.
 pub fn paint_title(
     cx: &mut Ctx,
     t: R,
@@ -95,7 +98,9 @@ pub fn paint_title(
     zoomed: bool,
     cmd: Option<u8>,
     numbers: bool,
-) {
+    drag_float: Option<(usize, i32)>,
+    slide_off: &[f32],
+) -> (i32, i32, i32) {
     let dpi = cx.dpi;
     let p = |v: i32| px(dpi, v);
     let th = cx.th;
@@ -115,61 +120,78 @@ pub fn paint_title(
         let end = paint_cmd(cx, t, x0, face, mono, base, mode, hover, true, numbers);
         tx0 = end + p(12);
     }
-    let tx1 = t.r - cap * 3 - p(40);
+    let tx1 = (t.r - cap * 3 - p(40)).max(tx0 + p(64));
     let n = tabs.len().max(1) as i32;
     let tw = ((tx1 - tx0) / n).clamp(p(64), p(180));
     let f_tab = cx.font(face, base, 400, false);
-    let mut x = tx0;
-    for (i, label) in tabs.iter().enumerate() {
-        let r = R::at(x, p(6), tw - p(2), t.h() - p(6));
+
+    let draw_one_tab = |cx: &mut Ctx, i: usize, x: i32, lifted: bool| {
+        let label = &tabs[i];
+        let top_y = if lifted { p(4) } else { p(6) };
+        let r = R::at(x, top_y, tw - p(2), t.h() - top_y);
         let on = i == active;
-        let fill = if on {
+        let fill = if on || lifted {
             th.tab_on
         } else if hover == Some(Hit::Tab(i)) {
             th.hover
         } else {
             th.tab_off
         };
-        // The lower corners are square, so that the tab joins the command bar below it.
+        if lifted {
+            // Subtle elevated outline so the floating 1:1 dragged tab pops cleanly over neighbors.
+            cx.cv.round(R::new(r.l - 1, r.t - 1, r.r + 1, r.b), p(9), th.accent);
+        }
         cx.cv.round(r, p(8), fill);
         cx.cv.fill(R::new(r.l, r.b - p(8), r.r, r.b), fill);
         cx.hit(r, Hit::Tab(i));
-        let fg = if on { th.text } else { th.muted };
+        let fg = if on || lifted { th.text } else { th.muted };
         cx.cv.text_box(f_tab, R::new(r.l + p(12), r.t, r.r - p(28), r.b), label, fg, LEFT_VC | ELLIPSIS);
         let xb = sq(R::at(r.r - p(24), r.t, p(24), r.h()), p(10));
-        if hover == Some(Hit::TabClose(i)) {
+        if hover == Some(Hit::TabClose(i)) && !lifted {
             cx.cv.round(sq(xb, p(18)), p(4), th.hover);
         }
         icons::draw(&cx.cv, Kind::Close, xb, fg);
         cx.hit(R::at(r.r - p(26), r.t, p(26), r.h()), Hit::TabClose(i));
-        x += tw;
+    };
+
+    // Pass 1: draw non-dragged tabs at their animated slot positions.
+    for i in 0..tabs.len() {
+        if drag_float.is_some_and(|(di, _)| di == i) {
+            continue;
+        }
+        let off = slide_off.get(i).copied().unwrap_or(0.0).round() as i32;
+        draw_one_tab(cx, i, tx0 + i as i32 * tw + off, false);
     }
 
-    let plus = R::new(x + p(4), p(8), x + p(40), t.h() - p(8));
+    let plus_x = tx0 + tabs.len() as i32 * tw;
+    let plus = R::new(plus_x + p(4), p(8), plus_x + p(40), t.h() - p(8));
     hover_fill(cx, plus, hover == Some(Hit::NewTab), th.hover);
     icons::draw(&cx.cv, Kind::Plus, sq(plus, p(12)), th.text);
     cx.hit(plus, Hit::NewTab);
 
+    // Pass 2: draw the actively dragged tab LAST on top of Z-order following the cursor 1:1.
+    if let Some((di, fx)) = drag_float {
+        if di < tabs.len() {
+            let clamped = fx.clamp(tx0, (tx1 - tw).max(tx0));
+            draw_one_tab(cx, di, clamped, true);
+        }
+    }
+
+    // Unified icon-only caption buttons (`-` amber-orange, `□`/`❐` green, `×` red, ZERO background box).
     let mn = R::new(t.r - cap * 3, t.t, t.r - cap * 2, t.b);
     let mx = R::new(t.r - cap * 2, t.t, t.r - cap, t.b);
     let cl = R::new(t.r - cap, t.t, t.r, t.b);
-    if hover == Some(Hit::Min) {
-        cx.cv.fill(mn, th.hover);
-    }
-    if hover == Some(Hit::Max) {
-        cx.cv.fill(mx, th.hover);
-    }
-    let hot = hover == Some(Hit::Close);
-    if hot {
-        cx.cv.fill(cl, CLOSE_HOT);
-    }
     let ic = p(10);
-    icons::draw(&cx.cv, Kind::Min, sq(mn, ic), th.text);
-    icons::draw(&cx.cv, if zoomed { Kind::Restore } else { Kind::Max }, sq(mx, ic), th.text);
-    icons::draw(&cx.cv, Kind::Close, sq(cl, ic), if hot { 0xFFFFFF } else { th.text });
+    let min_col = if hover == Some(Hit::Min) { 0xF5A623 } else { th.text };
+    let max_col = if hover == Some(Hit::Max) { 0x28C840 } else { th.text };
+    let cls_col = if hover == Some(Hit::Close) { 0xEF4444 } else { th.text };
+    icons::draw(&cx.cv, Kind::Min, sq(mn, ic), min_col);
+    icons::draw(&cx.cv, if zoomed { Kind::Restore } else { Kind::Max }, sq(mx, ic), max_col);
+    icons::draw(&cx.cv, Kind::Close, sq(cl, ic), cls_col);
     cx.hit(mn, Hit::Min);
     cx.hit(mx, Hit::Max);
     cx.hit(cl, Hit::Close);
+    (tx0, tx1, tw)
 }
 
 /// The commands: menus with icons (File, Edit, View), format buttons, mode button and gear. The caller draws the

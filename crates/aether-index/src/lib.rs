@@ -93,7 +93,7 @@ pub mod query {
                 let word_start = name_low[..pos]
                     .chars()
                     .last()
-                    .map_or(true, |c| !c.is_alphanumeric());
+                    .is_none_or(|c| !c.is_alphanumeric());
                 if word_start { 2 } else { 3 }
             }
             None => 4,

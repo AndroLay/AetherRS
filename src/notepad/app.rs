@@ -37,10 +37,10 @@ pub enum Next {
     Menu(u8),
     /// Close a tab (asks when needed).
     CloseTab(usize),
-    /// Tear off a tab into its own Notepad window in the same process (in-memory, zero data loss).
-    DetachTab { idx: usize, sx: i32, sy: i32 },
-    /// Re-attach a dragged tab into another live Notepad window's tab bar.
-    AttachTab { idx: usize, target: HWND, sx: i32, sy: i32 },
+    /// Tear off a tab LIVE during WM_MOUSEMOVE into a new window following the cursor in Detached mode.
+    DetachTab { idx: usize, grab_x: i32, grab_y: i32, sx: i32, sy: i32 },
+    /// Re-attach a dragged tab LIVE during WM_MOUSEMOVE into another Notepad window's tab bar.
+    AttachTab { idx: usize, target: HWND, grab_x: i32, grab_y: i32, sx: i32, sy: i32 },
     /// Open a file (recent list).
     Open(PathBuf),
     /// Open notepad.ini in its default program.
@@ -66,6 +66,36 @@ pub enum View {
 
 /// Timer of the delayed preview for large documents.
 pub const TIMER_PREVIEW: usize = 3;
+/// Timer for smooth (~120 ms) neighbor tab slide animation (stopped automatically when settled).
+pub const TIMER_TAB_ANIM: usize = 4;
+
+/// 3-phase direct-manipulation tab drag state (Zen Browser / Chrome / Edge style).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TabDragPhase {
+    /// Phase 1: dragging horizontally inside the tab bar (1:1 follow + smooth neighbor slide).
+    Reorder,
+    /// Phase 2 & 3: dragging a live 1-tab detached window 1:1 with cursor, probing other windows to re-attach.
+    Detached,
+}
+
+#[derive(Clone, Copy)]
+pub struct TabDrag {
+    pub phase: TabDragPhase,
+    /// Horizontal offset from grabbed tab's left edge to pointer at drag start (client px).
+    pub grab_x: i32,
+    /// Vertical offset from window top edge to pointer at drag start (screen px).
+    pub grab_y: i32,
+    /// Horizontal offset from window left edge to pointer when moving a Detached 1-tab window.
+    pub win_grab_x: i32,
+    /// Current client X of the pointer during Reorder for 1:1 floating tab rendering.
+    pub cursor_x: i32,
+    /// Pointer position at mouse-down to filter tiny accidental jitter (< 4 DIP).
+    pub start_x: i32,
+    pub start_y: i32,
+    pub moved: bool,
+    /// Brief hysteresis deadline right after live detach/re-attach to prevent edge flicker.
+    pub guard_until: std::time::Instant,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Drag {
@@ -111,6 +141,16 @@ pub struct App {
     pub hits: Vec<(R, Hit)>,
     pub hover: Option<Hit>,
     pub drag: Drag,
+    /// Active 3-phase live tab drag state (`Some` while holding LMB on a tab).
+    pub tab_drag: Option<TabDrag>,
+    /// Per-tab horizontal animation offsets (px) for smooth ~120 ms neighbor sliding.
+    pub tab_slide: Vec<f32>,
+    pub tab_slide_tick: std::time::Instant,
+    pub tab_anim_on: bool,
+    /// Last painted tab strip left edge (`tx0`) and slot width (`tw`) for exact 1:1 follow math.
+    pub tab_strip_x0: i32,
+    pub tab_strip_x1: i32,
+    pub tab_strip_w: i32,
     /// Last painted editor scrollbar geometry (for thumb/track hit testing and dragging).
     pub scroll_ed: Option<crate::notepad::editor::ScrollBar>,
     /// Last painted preview scrollbar geometry.
@@ -192,6 +232,13 @@ impl App {
             hits: Vec::new(),
             hover: None,
             drag: Drag::None,
+            tab_drag: None,
+            tab_slide: Vec::new(),
+            tab_slide_tick: std::time::Instant::now(),
+            tab_anim_on: false,
+            tab_strip_x0: 128,
+            tab_strip_x1: 800,
+            tab_strip_w: 160,
             scroll_ed: None,
             scroll_pv: None,
             scroll_grab: 0,

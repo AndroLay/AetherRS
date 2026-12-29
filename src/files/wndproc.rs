@@ -746,16 +746,17 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         0x0215 /* WM_CAPTURECHANGED */ => {
             fm_with_win(h, |w| {
-                w.press = crate::files::state::FmHit::default();
-                w.dragging = false;
-                w.drag_tab = -1;
-                let _ = InvalidateRect(Some(h), None, false);
+                crate::files::bar::fm_cancel_tab_drag(w);
             });
             Some(LRESULT(0))
         }
         0x0232 /* WM_EXITSIZEMOVE */ => {
             crate::files::app::fm_flush_paint(h);
             crate::files::app::fm_refresh_active_view(h);
+            Some(LRESULT(0))
+        }
+        WM_TIMER if wp.0 == crate::files::state::FM_TIMER_TAB_ANIM => {
+            fm_with_win(h, |w| crate::files::bar::fm_tick_tab_anim(w));
             Some(LRESULT(0))
         }
         WM_TIMER if wp.0 == crate::files::state::FM_TIMER_REPAINT => {
@@ -778,7 +779,17 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         WM_PAINT => Some(on_paint(h)),
         WM_CTLCOLOREDIT | 0x0138 /* WM_CTLCOLORSTATIC */ => on_ctl_color_edit(h, wp),
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_MBUTTONDOWN | WM_MOUSEMOVE | WM_MOUSELEAVE | 0x0205 => {
-            fm_with_win(h, |w| fm_mouse(w, msg, lp));
+            let action = fm_with_win(h, |w| fm_mouse(w, msg, lp))
+                .unwrap_or(crate::files::state::FmMouseAction::None);
+            match action {
+                crate::files::state::FmMouseAction::None => {}
+                crate::files::state::FmMouseAction::LiveDetach { idx, grab_x, grab_y, sx, sy } => {
+                    crate::files::frame::fm_live_detach_tab(h, idx, grab_x, grab_y, sx, sy);
+                }
+                crate::files::state::FmMouseAction::LiveAttach { idx, target, grab_x, grab_y, sx, sy } => {
+                    crate::files::frame::fm_live_attach_tab(h, idx, target, grab_x, grab_y, sx, sy);
+                }
+            }
             Some(LRESULT(0))
         }
         MSG_NOTE => {

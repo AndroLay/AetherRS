@@ -5106,3 +5106,6 @@ Active personalization packs = 当前个性化主题包
 Refresh update history = 刷新更新历史记录
 Recently played = 最近播放
 Resume last = 继续上次播放
+Photos, Media Player, Notepad, Task Manager and more = 照片、媒体播放器、记事本、任务管理器等
+Optional Extras = 可选扩展
+Camera, Recorder, Calculator, Daily Tools, Live wallpaper = 相机、录屏、计算器、日常工具、动态壁纸

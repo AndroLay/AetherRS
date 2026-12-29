@@ -615,8 +615,13 @@ fn parse_hex_rgb(hex: &str) -> (u8, u8, u8) {
     (139, 92, 246)
 }
 
+/// Map of `pack_id -> (download_url, optional_sha256)` parsed from online `catalog.json`.
+pub type RemoteSourceMap = HashMap<String, (String, Option<String>)>;
+/// Parsed online catalog payload `(packs, remote_sources)`.
+pub type ParsedCatalog = (Vec<StorePack>, RemoteSourceMap);
+
 /// Parse real online packs from verified `catalog.json` via zero-dependency `aether-json`.
-pub fn parse_catalog_json(raw: &str) -> (Vec<StorePack>, HashMap<String, (String, Option<String>)>) {
+pub fn parse_catalog_json(raw: &str) -> ParsedCatalog {
     let mut packs = Vec::new();
     let mut remotes = HashMap::new();
     let Ok(doc) = Json::parse(raw) else {

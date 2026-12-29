@@ -165,6 +165,9 @@ pub fn on_timer(id: i32) {
             kill_timer(super::state::T_LOOK_ROLLBACK);
             restore_pending_look_rollback();
         }
+        super::state::T_SNAP_HOVER => {
+            super::snap::snap_hover_tick();
+        }
         super::state::T_LOOK => super::core_c4::look_now(),
         super::state::T_WA_REFIT => super::core_c3::refit_after_appbar(),
         T_FGPOLL => {
@@ -940,6 +943,8 @@ pub fn shutdown_app() {
     kill_timer(T_STATUS);
     kill_timer(T_MEDIA);
     kill_timer(T_FGPOLL);
+    kill_timer(super::state::T_SNAP_HOVER);
+    super::snap::snap_flyout_hide();
     kill_timer(T_QUIET);
     kill_timer(T_WALLPAPER);
     wall_watch_stop();
@@ -2175,6 +2180,9 @@ pub fn w_win_main() -> i32 {
     super::livewall_host::sync();
     set_timer(T_TRIM, 4000);
     super::core_c1::set_timer_loose(T_FGPOLL, 4_000, 1_000);
+    if SHELL_MODE.get() {
+        super::core_c1::set_timer_loose(super::state::T_SNAP_HOVER, 140, 40);
+    }
     super::core_c1::set_timer_loose(T_WALLPAPER, 60_000, 10_000);
     wall_watch_arm();
     // File search index starts lazily on first Start Search query (`fs_query`) to keep idle RAM & threads lean.

@@ -89,6 +89,7 @@ pub fn shortcuts_file_path() -> PathBuf {
 
 /// Read a custom shortcut value from `shortcuts.ini` (`[keys]`), falling back transparently
 /// to `settings.ini` (`[keys]`) for seamless upgrades from 0.7.x.
+/// Thread-safe: reads via `aether_core::ini::IniStore` without touching shell UI `RefCell` globals.
 pub fn shortcuts_get(key: &str) -> String {
     if let Ok(text) = std::fs::read_to_string(shortcuts_file_path()) {
         let map = aether_schema::shortcuts::parse_shortcuts_ini(&text);
@@ -96,7 +97,9 @@ pub fn shortcuts_get(key: &str) -> String {
             return v.clone();
         }
     }
-    ini_string("keys", key, "", 520)
+    aether_core::ini::IniStore::new()
+        .get("keys", key)
+        .unwrap_or_default()
 }
 
 /// Write or remove a custom shortcut entry in `shortcuts.ini` (atomic temp+rename).

@@ -477,9 +477,11 @@ fn ov_mouse(m: u32, x: i32, y: i32) {
             TV_DRAG_CUR.set(POINT { x, y });
             if !TV_DRAG_ON.get() && ((x - p0.x).abs() >= s(6.0) || (y - p0.y).abs() >= s(6.0)) {
                 TV_DRAG_ON.set(true);
+                tv_bring_drag_thumb_top(TV_DRAG_ITEM.get());
             }
             if TV_DRAG_ON.get() {
                 OV_DK_HOT.set(hd);
+                tv_sync_thumbs();
                 ov_render();
                 return;
             }
@@ -521,6 +523,7 @@ fn ov_mouse(m: u32, x: i32, y: i32) {
                     let _ = unsafe { KillTimer(Some(TK_MSG.get()), TKT_FOCUS as usize) };
                     tv_relayout();
                 } else {
+                    tv_sync_thumbs();
                     ov_render();
                 }
                 return;
@@ -636,6 +639,14 @@ fn tv_key(vk: u16) {
         return;
     }
     if vk == VK_ESCAPE.0 {
+        if TV_DRAG_ON.get() || TV_DRAG_ITEM.get() >= 0 {
+            TV_DRAG_ITEM.set(-1);
+            TV_DRAG_ON.set(false);
+            let _ = unsafe { ReleaseCapture() };
+            tv_sync_thumbs();
+            ov_render();
+            return;
+        }
         tv_close(None);
         return;
     }

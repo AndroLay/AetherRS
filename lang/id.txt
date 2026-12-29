@@ -5106,3 +5106,6 @@ Active personalization packs = Paket personalisasi aktif
 Refresh update history = Segarkan riwayat pembaruan
 Recently played = Baru diputar
 Resume last = Lanjutkan terakhir
+Photos, Media Player, Notepad, Task Manager and more = Foto, Pemutar Media, Notepad, Pengelola Tugas, dan lainnya
+Optional Extras = Tambahan Opsional
+Camera, Recorder, Calculator, Daily Tools, Live wallpaper = Kamera, Perekam, Kalkulator, Alat Harian, Wallpaper hidup

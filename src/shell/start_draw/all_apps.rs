@@ -1,10 +1,14 @@
 // ---------------------------------------------------------------------------
-// Smooth unified scrolling (refresh-rate-aware exponential smoothing)
+// Smooth unified scrolling (browser-grade responsive smoothing + momentum)
 // ---------------------------------------------------------------------------
 static ST_ALL_SCROLL_F: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 static ST_ALL_TGT: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 static ST_ALL_CLOCK: SyncCell<aether_core::anim::FrameClock> = SyncCell::new(aether_core::anim::FrameClock::new());
 static ST_ALL_ANIM_ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static ST_WHEEL_LAST: SyncCell<Cell<Option<std::time::Instant>>> = SyncCell::new(Cell::new(None));
+static ST_WHEEL_STREAK: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
+static ST_FILTER_CACHE: SyncCell<RefCell<(i32, i32, usize, Vec<i32>)>> =
+    SyncCell::new(RefCell::new((-1, -1, 0, Vec::new())));
 
 pub fn all_apps_anim_active() -> bool {
     ST_ALL_ANIM_ON.get()
@@ -66,14 +70,15 @@ pub fn all_apps_tick() {
     let cur = ST_ALL_SCROLL_F.get();
     let tgt = ST_ALL_TGT.get().clamp(0.0, unified_max_scroll());
     let diff = tgt - cur;
-    let next = if diff.abs() <= 0.35 || !aether_core::anim::is_enabled() {
+    // Snappy browser-like smoothing (28.0 vs sluggish 16.0) so fast wheel flicks respond immediately.
+    let next = if diff.abs() <= 0.5 || !aether_core::anim::is_enabled() {
         tgt
     } else {
-        aether_core::anim::exp_smooth(cur, tgt, 16.0, dt_s)
+        aether_core::anim::exp_smooth(cur, tgt, 28.0, dt_s)
     };
     ST_ALL_SCROLL_F.set(next);
     ST_ALL_SCROLL.set(next.round() as i32);
-    if (next - tgt).abs() <= 0.35 {
+    if (next - tgt).abs() <= 0.5 {
         ST_ALL_SCROLL_F.set(tgt);
         ST_ALL_SCROLL.set(tgt.round() as i32);
         all_anim_set(false);
@@ -85,8 +90,27 @@ pub fn start_wheel(delta: i32) {
     if ST_Q_LEN.get() != 0 || ST_OPEN_FOLDER.get() >= 0 {
         return;
     }
-    let step = s(42.0);
-    let moved = unsafe { MulDiv(delta, step * 5 / 2, WHEEL_DELTA as i32) };
+    // Browser-style adaptive wheel acceleration: rapid consecutive flicks accelerate smoothly
+    // while single precision notches stay exact.
+    let now = std::time::Instant::now();
+    let fast = ST_WHEEL_LAST
+        .get()
+        .is_some_and(|t| now.duration_since(t).as_millis() < 95);
+    let streak = if fast {
+        ST_WHEEL_STREAK.get().saturating_add(1).min(8)
+    } else {
+        0
+    };
+    ST_WHEEL_LAST.set(Some(now));
+    ST_WHEEL_STREAK.set(streak);
+    let accel_num = match streak {
+        0 => 10,
+        1..=2 => 14,
+        3..=5 => 19,
+        _ => 24,
+    };
+    let base_step = s(56.0);
+    let moved = unsafe { MulDiv(delta, base_step * 2 * accel_num / 10, WHEEL_DELTA as i32) };
     let base = if (ST_ALL_TGT.get() - ST_ALL_SCROLL_F.get()).abs() > 0.5 {
         ST_ALL_TGT.get().round() as i32
     } else {
@@ -201,13 +225,22 @@ fn app_category_name(name: &str) -> &'static str {
 
 fn filtered_all_indices() -> Vec<i32> {
     let filter = ST_FILTER_MODE.get();
+    let gen = ST_IDX_GEN.get();
     let all = ST_ALL_APPS.borrow();
-    let mut out = Vec::with_capacity(all.len());
+    let len = all.len();
+    {
+        let cache = ST_FILTER_CACHE.borrow();
+        if cache.0 == gen && cache.1 == filter && cache.2 == len {
+            return cache.3.clone();
+        }
+    }
+    let mut out = Vec::with_capacity(len);
     for (i, &rf) in all.iter().enumerate() {
         if app_matches_filter(rf, filter) {
             out.push(i as i32);
         }
     }
+    *ST_FILTER_CACHE.borrow_mut() = (gen, filter, len, out.clone());
     out
 }
 

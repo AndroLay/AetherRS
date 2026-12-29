@@ -53,8 +53,8 @@ struct StoreApp {
     live_preview_active: bool,
     sync_status: Arc<Mutex<SyncStatus>>,
     revoked: Arc<Mutex<RevokedList>>,
-    online_inbox: Arc<Mutex<Option<(Vec<StorePack>, std::collections::HashMap<String, (String, Option<String>)>)>>>,
-    remote_sources: std::collections::HashMap<String, (String, Option<String>)>,
+    online_inbox: Arc<Mutex<Option<catalog::ParsedCatalog>>>,
+    remote_sources: catalog::RemoteSourceMap,
 }
 
 impl StoreApp {

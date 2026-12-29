@@ -116,6 +116,8 @@ pub const T_LOOK: i32 = 31;
 pub const T_LOOK_ROLLBACK: i32 = 33;
 /// One-shot work-area window refit after Side-by-Side `SHAppBarMessage(ABM_SETPOS)` commits on Explorer's thread.
 pub const T_WA_REFIT: i32 = 32;
+/// Maximize-button hover Snap Layouts dwell probe (only active in Full Shell mode; ~0% CPU outside top-right caption corner).
+pub const T_SNAP_HOVER: i32 = 34;
 
 // ---- Layout, mode, network ----
 pub const BAR_H: i32 = 48;

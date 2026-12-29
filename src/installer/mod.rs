@@ -364,6 +364,17 @@ impl InstallModules {
         }
     }
 
+    /// Record existing installed state during upgrade scan without marking the part as user-toggled.
+    pub(crate) fn set_initial(&mut self, part: usize, on: bool) {
+        let bit = 1 << part;
+        if on {
+            self.out &= !bit;
+        } else {
+            self.out |= bit;
+        }
+        self.woken &= !bit;
+    }
+
     /// Whether anything of a group is installed.
     pub fn group(&self, group: u8) -> bool {
         plan::PROGRAMS.iter().enumerate().any(|(i, p)| p.group == group && self.has(i))
@@ -1633,9 +1644,16 @@ mod payload_tests {
     #[test]
     fn installer_holds_every_program() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        for e in std::fs::read_dir(root.join("src/bin")).unwrap().flatten() {
-            let exe = format!("{}.exe", e.path().file_stem().unwrap().to_string_lossy());
-            assert!(super::PAYLOAD_EXES.contains(&exe.as_str()), "{exe} is missing");
+        let mut found = 0usize;
+        if let Ok(rd) = std::fs::read_dir(root.join("src/bin")) {
+            for e in rd.flatten() {
+                if e.path().extension().and_then(|x| x.to_str()) != Some("rs") {
+                    continue;
+                }
+                let exe = format!("{}.exe", e.path().file_stem().unwrap().to_string_lossy());
+                assert!(super::PAYLOAD_EXES.contains(&exe.as_str()), "{exe} is missing");
+                found += 1;
+            }
         }
         for e in std::fs::read_dir(root.join("apps")).unwrap().flatten() {
             let dir_name = e.file_name().to_string_lossy().into_owned();
@@ -1643,9 +1661,8 @@ mod payload_tests {
                 continue; // Dev-only UI Storybook sandbox (0 KB in release installer).
             }
             let toml = std::fs::read_to_string(e.path().join("Cargo.toml")).unwrap_or_default();
-            // Prefer explicit `[[bin]] name = "..."` when present, otherwise folder name.
             let mut in_bin = false;
-            let mut bin_name: Option<String> = None;
+            let mut bin_names: Vec<String> = Vec::new();
             for raw in toml.lines() {
                 let line = raw.trim();
                 if line.starts_with('[') {
@@ -1653,14 +1670,32 @@ mod payload_tests {
                 } else if in_bin {
                     if let Some(rest) = line.strip_prefix("name") {
                         if let Some((_, val)) = rest.split_once('=') {
-                            bin_name = Some(val.trim().trim_matches('"').to_string());
-                            break;
+                            bin_names.push(val.trim().trim_matches('"').to_string());
                         }
                     }
                 }
             }
-            let exe = format!("{}.exe", bin_name.unwrap_or(dir_name));
-            assert!(super::PAYLOAD_EXES.contains(&exe.as_str()), "{exe} is missing");
+            if bin_names.is_empty() {
+                if let Ok(rd) = std::fs::read_dir(e.path().join("src/bin")) {
+                    for b in rd.flatten() {
+                        let p = b.path();
+                        if p.is_file() && p.extension().and_then(|x| x.to_str()) == Some("rs") {
+                            bin_names.push(p.file_stem().unwrap().to_string_lossy().into_owned());
+                        } else if p.is_dir() && p.join("main.rs").is_file() {
+                            bin_names.push(b.file_name().to_string_lossy().into_owned());
+                        }
+                    }
+                }
+            }
+            if bin_names.is_empty() {
+                bin_names.push(dir_name);
+            }
+            for name in bin_names {
+                let exe = format!("{name}.exe");
+                assert!(super::PAYLOAD_EXES.contains(&exe.as_str()), "{exe} is missing");
+                found += 1;
+            }
         }
+        assert!(found >= 24, "expected all workspace binaries to be checked, found only {found}");
     }
 }
