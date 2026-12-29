@@ -5,8 +5,8 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
-    aether_rs::crash::install_crash_hook("aetherfiles");
-    aether_rs::text_edit::install();
-    aether_rs::lang::start();
-    std::process::exit(aether_rs::files::frame::fm_main());
+    aether_files::crash::install_crash_hook("aetherfiles");
+    aether_files::text_edit::install();
+    aether_files::lang::start();
+    std::process::exit(aether_files::files::frame::fm_main());
 }

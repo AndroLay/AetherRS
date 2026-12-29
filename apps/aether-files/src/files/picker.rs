@@ -6,7 +6,7 @@
 //! app the normal way. No code is loaded into other programs. If anything fails, the Windows dialog is made
 //! visible again, so choosing a file always stays possible.
 
-use crate::aether_settings::canvas::{Canvas, Color, Font, Rect};
+use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::wide::{from_wide, pcw, to_wide_z};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;

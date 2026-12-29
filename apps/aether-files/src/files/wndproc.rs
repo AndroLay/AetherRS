@@ -472,7 +472,7 @@ fn on_ctl_color_edit(h: HWND, wp: WPARAM) -> Option<LRESULT> {
 /// WM_DESTROY: stop timers, release all tabs, then release the small icon that was set.
 fn apply_files_surface(h: HWND) {
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_SYSTEMBACKDROP_TYPE};
-    let st = crate::aether_settings::model::Store::new();
+    let st = crate::ini::IniStore::new();
     let surf = st.get("files", "surface").unwrap_or_else(|| "mica".into()).to_ascii_lowercase();
     let backdrop: u32 = match surf.as_str() {
         "glass" | "acrylic" => 3, // DWMSBT_TRANSIENTWINDOW (Acrylic glassmorphism)
@@ -914,8 +914,16 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         // Live wallpaper / Windows theme / AetherRS Settings accent changes: re-sync adaptive accent immediately.
         0x001A | 0x031A | 0x0320 => {
             // Programs opened from here get the new variables.
-            if msg == 0x001A && crate::shell::core_c4b::lparam_wstr(lp) == "Environment" {
-                crate::envs::refresh();
+            if msg == 0x001A {
+                let is_env = lp.0 != 0 && unsafe {
+                    let p = lp.0 as *const u16;
+                    let mut n = 0usize;
+                    while n < 64 && *p.add(n) != 0 { n += 1; }
+                    String::from_utf16_lossy(std::slice::from_raw_parts(p, n)) == "Environment"
+                };
+                if is_env {
+                    crate::envs::refresh();
+                }
             }
             fm_with_win(h, |w| {
                 crate::files::bar::fm_refresh_theme(w);

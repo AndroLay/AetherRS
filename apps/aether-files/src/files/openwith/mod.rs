@@ -47,7 +47,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::aether_settings::canvas::{Canvas, Color, Font, Rect};
+use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::app_frame::{apply_frame, want_dark};
 use crate::wide::{from_wide, pcw, to_wide_z};
 

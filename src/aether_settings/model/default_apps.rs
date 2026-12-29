@@ -302,8 +302,7 @@ pub fn show_default_app_picker(
 
     let ext = normalize_ext(ext_with_dot);
     let current = resolve_extension(&ext);
-    let dummy = format!("file{ext}");
-    let apps = crate::files::openwith::enumerate_handlers(Path::new(&dummy));
+    let apps = aether_shell_core::file_ops::enumerate_ext_handlers(&ext);
 
     #[derive(Clone)]
     struct Entry {
@@ -1612,7 +1611,7 @@ pub fn show_default_browser_picker(
 
 /// Notify Windows Shell and AetherRS File Explorer's async icon pipeline that file associations changed.
 pub fn refresh_icon_caches() {
-    crate::files::icon_pipeline::bump_assoc_epoch();
+    aether_core::app_frame::broadcast_settings_changed();
     // SAFETY: standard Shell association change broadcast.
     unsafe {
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);

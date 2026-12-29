@@ -1772,7 +1772,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
         ModAction::ExtractTo => {
             if let Some(f) = single_file.clone() {
                 let start = f.parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-                if let Some(dest) = crate::aether_settings::model::pick_folder("Extract archive to...", &start) {
+                if let Some(dest) = crate::dialogs::pick_folder("Extract archive to...", &start) {
                     archive::extract_to(f, PathBuf::from(dest), say);
                 }
             }

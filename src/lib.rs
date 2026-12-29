@@ -79,10 +79,16 @@ pub mod media {
 pub mod snip {
     pub use aether_core::pe_info::screenshot_dir;
 }
+// `aether-files` (34.6k LOC) detached in Langkah 4! Thin compat namespace for shell/apps_triggers until Langkah 7.
+pub mod files {
+    pub use aether_index::content;
+    pub use aether_shell_core::explorer_takeover as takeover;
+    pub use aether_shell_core::fx_model as model;
+    pub use aether_shell_core::picker_watch as picker;
+}
 
 pub mod agent;
 pub mod shell;
-pub mod files;
 pub mod form;
 pub mod aether_settings;
 pub mod livewall;

@@ -1,8 +1,8 @@
 //! File Explorer side of the agent interface (crate::agent): lists windows and selections, opens folders,
 //! selects files. Requests come from programs of the same signed-in user.
 
-use crate::agent::json::Json;
-use crate::agent::link;
+use crate::agent_json::Json;
+use crate::agent_link as link;
 use crate::files::app::{fm_active, fm_current_view, fm_focus, fm_navigate_to, fm_with_win};
 use crate::files::bar::{fm_activate_tab, fm_close_tab, fm_new_tab_at, fm_tab_path};
 use crate::files::state::{FmWin, WINS};

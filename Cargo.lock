@@ -28,7 +28,14 @@ name = "aether-files"
 version = "0.8.0-dev"
 dependencies = [
  "aether-build",
- "aether-rs",
+ "aether-core",
+ "aether-index",
+ "aether-schema",
+ "aether-shell-core",
+ "aether-ui",
+ "aether-zip",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

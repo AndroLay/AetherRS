@@ -105,7 +105,7 @@ fn fm_win_new() -> Box<FmWin> {
         details_w: crate::files::details::load_details_width(),
         view_mode: 4, // FVM_DETAILS default
         view_icon_sz: 16,
-        tags_bar: crate::aether_settings::model::Store::new()
+        tags_bar: crate::ini::IniStore::new()
             .get("files", "tags_bar")
             .and_then(|v| v.trim().parse::<i32>().ok())
             .map(|n| n != 0)
@@ -1286,7 +1286,7 @@ pub fn fm_main() -> i32 {
     }
 
     let frame_cls = to_wide_z(CLASS_FRAME);
-    let msg_cls = to_wide_z(&crate::agent::link::files_class());
+    let msg_cls = to_wide_z(&crate::agent_link::files_class());
     let mutex_name = to_wide_z(MUTEX_NAME);
     let empty = to_wide_z("");
 
@@ -1371,7 +1371,7 @@ pub fn fm_main() -> i32 {
     }
     // SAFETY: the message class name is already registered; the buffer lives for the call.
     // The picker has none, so folders opened meanwhile still go to the real File Explorer.
-    let msg_wnd = if own_process && !crate::agent::link::testing() { None } else { unsafe {
+    let msg_wnd = if own_process && !crate::agent_link::testing() { None } else { unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             pcw(&msg_cls),

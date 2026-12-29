@@ -117,3 +117,164 @@ pub fn activate_file_smart(owner: HWND, path: &Path) -> bool {
             .spawn()
             .is_ok()
 }
+
+/// Resolve an active, still-installed AetherRS `Always` override executable path for `ext_with_dot`
+/// from `HKCU\Software\AetherRS\FileAssoc` (matching `default_apps` without cross-cluster dependency).
+pub fn resolve_aether_override_exe(ext_with_dot: &str) -> Option<String> {
+    use windows::Win32::UI::Shell::{AssocQueryStringW, ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_EXECUTABLE};
+    let e = ext_with_dot.trim().to_ascii_lowercase();
+    let ext = if e.starts_with('.') { e } else { format!(".{e}") };
+    let raw = crate::reg::get_string(r"Software\AetherRS\FileAssoc", &ext)?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let target = if !trimmed.contains('|') {
+        trimmed
+    } else {
+        let mut parts = trimmed.splitn(4, '|');
+        let p0 = parts.next().unwrap_or("").trim();
+        let p1 = parts.next().unwrap_or("").trim();
+        let p2 = parts.next().unwrap_or("").trim();
+        let looks = |s: &str| {
+            s.contains('\\') || s.contains('/') || s.contains('!') || s.to_ascii_lowercase().ends_with(".exe")
+        };
+        if !p0.is_empty() && !looks(p0) && !p1.is_empty() && looks(p1) {
+            p1
+        } else if !p0.is_empty() {
+            p0
+        } else if !p2.is_empty() {
+            p2
+        } else {
+            p1
+        }
+    };
+    if target.is_empty() {
+        return None;
+    }
+    if target.contains('\\') {
+        return Path::new(target).is_file().then(|| target.to_string());
+    }
+    let w = to_wide_z(target);
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    let hr = unsafe {
+        AssocQueryStringW(
+            ASSOCF_INIT_IGNOREUNKNOWN,
+            ASSOCSTR_EXECUTABLE,
+            pcw(&w),
+            PCWSTR::null(),
+            Some(windows::core::PWSTR(buf.as_mut_ptr())),
+            &mut len,
+        )
+    };
+    if hr.is_ok() && len > 1 {
+        let end = buf.iter().position(|&c| c == 0).unwrap_or((len as usize).min(buf.len()));
+        let exe = String::from_utf16_lossy(&buf[..end]).trim().to_string();
+        if !exe.is_empty() && Path::new(&exe).is_file() {
+            return Some(exe);
+        }
+    }
+    None
+}
+
+/// Lightweight associated handler descriptor shared between Settings Default Apps and File Explorer.
+#[derive(Clone, Debug)]
+pub struct AssocHandlerInfo {
+    pub ui_name: String,
+    pub raw_name: String,
+    pub icon_path: String,
+    pub subtitle: String,
+    pub aumid: Option<String>,
+    pub cmd_template: Option<String>,
+}
+
+/// Enumerate Windows-registered application handlers for `ext_with_dot` via `SHAssocEnumHandlers`
+/// (plus 3D slicers for 3D model extensions) without depending on `apps/aether-files`.
+pub fn enumerate_ext_handlers(ext_with_dot: &str) -> Vec<AssocHandlerInfo> {
+    use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{SHAssocEnumHandlers, ASSOC_FILTER_NONE};
+    let e = ext_with_dot.trim().to_ascii_lowercase();
+    let ext = if e.is_empty() {
+        ".txt".to_string()
+    } else if e.starts_with('.') {
+        e
+    } else {
+        format!(".{e}")
+    };
+    let mut out = Vec::new();
+    let mut seen = Vec::<String>::new();
+    let raw_ext = ext.trim_start_matches('.');
+    if crate::printers::is_3d_model_ext(raw_ext) {
+        for s in crate::printers::installed_slicers() {
+            let exe_str = s.exe.to_string_lossy().into_owned();
+            let key = s.name.to_ascii_lowercase();
+            if !seen.contains(&key) {
+                seen.push(key);
+                out.push(AssocHandlerInfo {
+                    ui_name: s.name.to_string(),
+                    raw_name: exe_str.clone(),
+                    icon_path: exe_str,
+                    subtitle: "3D Slicer".to_string(),
+                    aumid: None,
+                    cmd_template: None,
+                });
+            }
+        }
+    }
+    let ext_w = to_wide_z(&ext);
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        if let Ok(en) = SHAssocEnumHandlers(pcw(&ext_w), ASSOC_FILTER_NONE) {
+            loop {
+                let mut item = [None];
+                let mut fetched = 0u32;
+                if en.Next(&mut item, Some(&mut fetched)).is_err() || fetched == 0 {
+                    break;
+                }
+                let Some(h) = item[0].take() else { break };
+                let ui_name = h
+                    .GetUIName()
+                    .ok()
+                    .map(|p| {
+                        let s = p.to_string().unwrap_or_default();
+                        CoTaskMemFree(Some(p.0.cast()));
+                        s
+                    })
+                    .unwrap_or_default();
+                let raw_name = h
+                    .GetName()
+                    .ok()
+                    .map(|p| {
+                        let s = p.to_string().unwrap_or_default();
+                        CoTaskMemFree(Some(p.0.cast()));
+                        s
+                    })
+                    .unwrap_or_default();
+                let mut icon_p = windows::core::PWSTR::null();
+                let mut icon_idx = 0i32;
+                let icon_path = if h.GetIconLocation(&mut icon_p, &mut icon_idx).is_ok() && !icon_p.is_null() {
+                    let s = icon_p.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(icon_p.0.cast()));
+                    s
+                } else {
+                    String::new()
+                };
+                let label = if ui_name.is_empty() { raw_name.clone() } else { ui_name };
+                let key = label.to_ascii_lowercase();
+                if !key.is_empty() && !seen.contains(&key) {
+                    seen.push(key);
+                    out.push(AssocHandlerInfo {
+                        ui_name: label,
+                        raw_name,
+                        icon_path,
+                        subtitle: String::new(),
+                        aumid: None,
+                        cmd_template: None,
+                    });
+                }
+            }
+        }
+    }
+    out
+}

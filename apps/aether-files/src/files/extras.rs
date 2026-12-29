@@ -449,7 +449,10 @@ impl windows::Win32::UI::Shell::ICommDlgBrowser_Impl for FmPickFilter_Impl {
         // Programs are started by the taskbar: it says at once that the file is opening, ignores more clicks, and
         // follows a setup to its end even when this window is closed.
         if let [one] = files.as_slice() {
-            if crate::shell::starting::is_program(one) {
+            if {
+                let low = one.trim().trim_matches('"').to_ascii_lowercase();
+                crate::apps::is_disk_path(&low) && (low.ends_with(".exe") || low.ends_with(".msi"))
+            } {
                 // SAFETY: lets the taskbar bring the permission prompt to the front.
                 let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(windows::Win32::UI::WindowsAndMessaging::ASFW_ANY) };
                 if crate::shell_ipc::ask_shell_open(one) {
@@ -1106,8 +1109,8 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
         59 => ask_guide(w.h),
         51 => {
             w.tags_bar = !w.tags_bar;
-            let st = crate::aether_settings::model::Store::new();
-            let _ = st.set("files", "tags_bar", Some(if w.tags_bar { "1" } else { "0" }));
+            let st = crate::ini::IniStore::new();
+            let _ = st.set("files", "tags_bar", if w.tags_bar { "1" } else { "0" });
             let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false) };
         }
         2 => select_all(w, 0),
@@ -1206,8 +1209,8 @@ pub(crate) fn tags_menu(w: &mut FmWin, anchor: RECT) {
         crate::files::tags::set_highlights_enabled(next);
     } else if id == 202 {
         w.tags_bar = false;
-        let st = crate::aether_settings::model::Store::new();
-        let _ = st.set("files", "tags_bar", Some("0"));
+        let st = crate::ini::IniStore::new();
+        let _ = st.set("files", "tags_bar", "0");
         let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false) };
     }
 }
