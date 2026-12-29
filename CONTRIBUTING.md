@@ -17,16 +17,32 @@ Found a security problem? Please report it [privately](SECURITY.md), not as an i
 
 ## With Rust
 
-You need Windows 11 (x64), [Rust](https://rustup.rs) with the target `x86_64-pc-windows-gnu`, and `windres` from
-[MSYS2](https://www.msys2.org) (`pacman -S mingw-w64-ucrt-x86_64-gcc`) on your `PATH`.
+You need Windows 10/11 (x64) and [Rust](https://rustup.rs) — either the default `x86_64-pc-windows-msvc` toolchain
+(Visual Studio Build Tools with `rc.exe` / `llvm-rc`) or `x86_64-pc-windows-gnu` with `windres` from
+[MSYS2](https://www.msys2.org) (`pacman -S mingw-w64-ucrt-x86_64-gcc`).
+
+Because AetherRS uses a pure 3-Layer Cargo workspace (`crates/*` + 10 independent `apps/aether-*` clusters), you only
+need to check or run the single cluster you are working on:
 
 ```powershell
 git clone https://github.com/AndroLay/AetherRS
 cd AetherRS
-cargo run --bin aethercalc        # one app is enough for most work
-cargo check --workspace --bins    # does everything still compile?
-cargo test --workspace            # what the checks on GitHub run as well
+
+# Fast single-cluster iteration (seconds instead of building the whole desktop)
+cargo check -p aether-store
+cargo run -p aether-utilities --bin aethercalc
+cargo run -p aether-studio --bin aethernotepad
+cargo run -p aether-ui-demo
+
+# Full workspace checks before opening a PR
+cargo check --workspace --bins
+cargo test --workspace
 ```
+
+**Architecture rules for contributors:**
+- Keep `crates/aether-schema` 100% pure Rust (zero `windows` crate dependency).
+- Never import across Layer 2 `apps/aether-*` clusters; lift shared primitives to the appropriate Layer 0/1 crate in `crates/`.
+- Never add heavy external crates or WebView/Electron dependencies.
 
 Apps can be started next to an installed AetherRS. Be careful with `aethershell` and `aetherboot`: they are the desktop
 itself. Try changes to them in a virtual machine, and read [how to get Windows' desktop back](docs/RECOVERY.md) first.

@@ -1,9 +1,17 @@
+# Pure workspace manifest for AetherRS (0 monolith code in root).
+#
+# Strict 3-Layer Architecture:
+# - Layer 0 (`crates/aether-core`): low-level Win32/D2D/GDI/INI/i18n/anim primitives.
+# - Layer 1 (`crates/aether-*`): pure schema, index, shell-core, shell-rt, sensors, UI, zip, pack, SDKs.
+# - Layer 2 (`apps/aether-*`): 10 independent app/cluster crates (0 cross-cluster deps; `aether-files` isolated unwind).
+# - Dev-only (`tests/suite`): unified integration test harness (never linked into production binaries).
+
 [workspace]
 members = [
-    ".",
     "crates/aether-build",
     "crates/aether-core",
     "crates/aether-http",
+    "crates/aether-ical",
     "crates/aether-index",
     "crates/aether-island-sdk",
     "crates/aether-json",
@@ -13,10 +21,9 @@ members = [
     "crates/aether-sensors",
     "crates/aether-shell-core",
     "crates/aether-shell-rt",
-    "crates/aether-theme",
     "crates/aether-text",
+    "crates/aether-theme",
     "crates/aether-tz",
-    "crates/aether-ical",
     "crates/aether-ui",
     "crates/aether-widget-sdk",
     "crates/aether-zip",
@@ -30,12 +37,13 @@ members = [
     "apps/aether-surfaces",
     "apps/aether-ui-demo",
     "apps/aether-utilities",
+    "tests/suite",
 ]
 default-members = [
-    ".",
     "crates/aether-build",
     "crates/aether-core",
     "crates/aether-http",
+    "crates/aether-ical",
     "crates/aether-index",
     "crates/aether-island-sdk",
     "crates/aether-json",
@@ -45,10 +53,9 @@ default-members = [
     "crates/aether-sensors",
     "crates/aether-shell-core",
     "crates/aether-shell-rt",
-    "crates/aether-theme",
     "crates/aether-text",
+    "crates/aether-theme",
     "crates/aether-tz",
-    "crates/aether-ical",
     "crates/aether-ui",
     "crates/aether-widget-sdk",
     "crates/aether-zip",
@@ -62,6 +69,7 @@ default-members = [
     "apps/aether-surfaces",
     "apps/aether-ui-demo",
     "apps/aether-utilities",
+    "tests/suite",
 ]
 resolver = "2"
 
@@ -70,157 +78,7 @@ version = "0.8.0-dev"
 edition = "2021"
 license = "Apache-2.0"
 
-[package]
-name = "aether-rs"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-publish = false
-description = "AetherRS: lightweight modular Windows desktop ecosystem written in Rust (Shell, Aether Island, File Manager, Task Manager, Photos, Search, and native apps)"
-
-[dependencies]
-aether-core = { path = "crates/aether-core" }
-aether-http = { path = "crates/aether-http" }
-aether-index = { path = "crates/aether-index" }
-aether-island-sdk = { path = "crates/aether-island-sdk" }
-aether-json = { path = "crates/aether-json" }
-aether-ocr = { path = "crates/aether-ocr" }
-aether-pack = { path = "crates/aether-pack" }
-aether-schema = { path = "crates/aether-schema" }
-aether-sensors = { path = "crates/aether-sensors" }
-aether-shell-core = { path = "crates/aether-shell-core" }
-aether-theme = { path = "crates/aether-theme" }
-aether-ui = { path = "crates/aether-ui" }
-aether-text = { path = "crates/aether-text" }
-aether-tz = { path = "crates/aether-tz" }
-aether-ical = { path = "crates/aether-ical" }
-aether-widget-sdk = { path = "crates/aether-widget-sdk" }
-aether-zip = { path = "crates/aether-zip" }
-windows = { version = "0.61", features = [
-    "ApplicationModel",
-    "ApplicationModel_Core",
-    "Management_Deployment",
-    "Data_Pdf",
-    "Devices_Bluetooth",
-    "Devices_Enumeration",
-    "Devices_Geolocation",
-    "Devices_Radios",
-    "Networking_Connectivity",
-    "Networking_NetworkOperators",
-    "UI",
-    "UI_Notifications",
-    "UI_Notifications_Management",
-    "Foundation",
-    "Foundation_Collections",
-    "Foundation_Numerics",
-    "Media",
-    "Media_Control",
-    "Media_MediaProperties",
-    "Media_Ocr",
-    "Media_Transcoding",
-    "Globalization",
-    "Graphics",
-    "Graphics_Imaging",
-    "Storage",
-    "Storage_Streams",
-    "System",
-    "System_UserProfile",
-    "Win32_Devices_DeviceAndDriverInstallation",
-    "Win32_Devices_Display",
-    "Win32_Devices_FunctionDiscovery",
-    "Win32_Devices_HumanInterfaceDevice",
-    "Win32_Devices_ImageAcquisition",
-    "Win32_Devices_Properties",
-    "Win32_Graphics_Direct3D",
-    "Win32_Graphics_Direct3D_Fxc",
-    "Win32_Graphics_Direct3D11",
-    "Win32_Graphics_Dxgi",
-    "Win32_Graphics_Dxgi_Common",
-    "Win32_NetworkManagement_Ndis",
-    "Win32_Networking_WinSock",
-    "Win32_Networking_NetworkListManager",
-    "Win32_Storage_Packaging_Appx",
-    "Win32_System_Com_StructuredStorage",
-    "Win32_System_Console",
-    "Win32_System_Diagnostics_Debug",
-    "Win32_System_Environment",
-    "Win32_System_IO",
-    "Win32_System_Ioctl",
-    "Win32_System_JobObjects",
-    "Win32_System_Kernel",
-    "Win32_System_ProcessStatus",
-    "Win32_System_RemoteDesktop",
-    "Win32_System_Services",
-    "Win32_System_Shutdown",
-    "Win32_System_StationsAndDesktops",
-    "Win32_System_TaskScheduler",
-    "Win32_System_Time",
-    "Win32_System_EventLog",
-    "Win32_System_WindowsProgramming",
-    "Win32_System_Wmi",
-    "Win32_UI_Accessibility",
-    "Win32_UI_Input",
-    "Win32_UI_Magnification",
-    "Win32_UI_TextServices",
-    "Win32_Foundation",
-    "Win32_Globalization",
-    "Win32_Graphics_Direct2D",
-    "Win32_Graphics_Direct2D_Common",
-    "Win32_Graphics_DirectWrite",
-    "Win32_Graphics_Dwm",
-    "Win32_Graphics_Gdi",
-    "Win32_Graphics_Imaging",
-    "Win32_Media_Audio",
-    "Win32_Media_MediaFoundation",
-    "Win32_Media_Audio_Endpoints",
-    "Win32_NetworkManagement_IpHelper",
-    "Win32_NetworkManagement_WiFi",
-    "Win32_Networking_WinHttp",
-    "Win32_Security_Cryptography",
-    "Win32_Security",
-    "Win32_Storage_EnhancedStorage",
-    "Win32_Storage_FileSystem",
-    "Win32_Storage_Xps",
-    "Win32_System_Com",
-    "Win32_System_DataExchange",
-    "Win32_System_RestartManager",
-    "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_LibraryLoader",
-    "Win32_System_Memory",
-    "Win32_System_Pipes",
-    "Win32_System_Ole",
-    "Win32_System_Performance",
-    "Win32_System_Power",
-    "Win32_System_Registry",
-    "Win32_System_SystemInformation",
-    "Win32_System_Search",
-    "Win32_System_Search_Common",
-    "Win32_System_SystemServices",
-    "Win32_System_Threading",
-    "Win32_System_UpdateAgent",
-    "Win32_System_Variant",
-    "Win32_System_WinRT",
-    "Win32_UI_Controls",
-    "Win32_UI_Controls_Dialogs",
-    "Win32_UI_HiDpi",
-    "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_Shell",
-    "Win32_UI_Shell_Common",
-    "Win32_UI_Shell_PropertiesSystem",
-    "Win32_UI_WindowsAndMessaging",
-] }
-windows-core = "0.61"
-# Asynchronous operations and lists used by the winget interface (src/updates); same versions as inside windows 0.61.3.
-windows-future = "0.2"
-windows-collections = "0.2"
-# Vector2/Matrix3x2 for the Direct2D API (the same version that windows 0.61.3 depends on).
-windows-numerics = "0.2"
-
-[build-dependencies]
-aether-build = { path = "crates/aether-build" }
-
-# Test builds: file and line in a backtrace, nothing more. Every test is a program of its own that holds all of
-# AetherRS; with full debug data and incremental copies target\debug grew to 150 GB.
+# Test builds: line tables only for small target/debug footprint while preserving readable backtraces.
 [profile.dev]
 debug = "line-tables-only"
 

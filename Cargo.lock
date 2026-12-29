@@ -69,6 +69,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "aether-integration-tests"
+version = "0.8.0-dev"
+dependencies = [
+ "aether-build",
+ "aether-cli",
+ "aether-core",
+ "aether-files",
+ "aether-ical",
+ "aether-index",
+ "aether-island-sdk",
+ "aether-json",
+ "aether-pack",
+ "aether-schema",
+ "aether-sensors",
+ "aether-settings",
+ "aether-shell",
+ "aether-shell-core",
+ "aether-shell-rt",
+ "aether-studio",
+ "aether-surfaces",
+ "aether-theme",
+ "aether-tz",
+ "aether-ui",
+ "aether-utilities",
+ "aether-widget-sdk",
+ "aether-zip",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "aether-island-ctl"
 version = "0.8.0-dev"
 dependencies = [
@@ -97,35 +128,6 @@ version = "0.8.0-dev"
 dependencies = [
  "aether-core",
  "aether-zip",
-]
-
-[[package]]
-name = "aether-rs"
-version = "0.8.0-dev"
-dependencies = [
- "aether-build",
- "aether-core",
- "aether-http",
- "aether-ical",
- "aether-index",
- "aether-island-sdk",
- "aether-json",
- "aether-ocr",
- "aether-pack",
- "aether-schema",
- "aether-sensors",
- "aether-shell-core",
- "aether-text",
- "aether-theme",
- "aether-tz",
- "aether-ui",
- "aether-widget-sdk",
- "aether-zip",
- "windows",
- "windows-collections",
- "windows-core",
- "windows-future",
- "windows-numerics",
 ]
 
 [[package]]

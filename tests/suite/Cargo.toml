@@ -1,0 +1,54 @@
+[package]
+name = "aether-integration-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Dev-only unified integration test suite across AetherRS Layer 0/1/2 crates"
+
+[lib]
+name = "aether_rs"
+path = "src/lib.rs"
+
+[[test]]
+name = "suite"
+path = "main.rs"
+
+[dependencies]
+aether-cli = { path = "../../apps/aether-cli" }
+aether-core = { path = "../../crates/aether-core" }
+aether-files = { path = "../../apps/aether-files" }
+aether-ical = { path = "../../crates/aether-ical" }
+aether-index = { path = "../../crates/aether-index" }
+aether-island-sdk = { path = "../../crates/aether-island-sdk" }
+aether-json = { path = "../../crates/aether-json" }
+aether-pack = { path = "../../crates/aether-pack" }
+aether-schema = { path = "../../crates/aether-schema" }
+aether-sensors = { path = "../../crates/aether-sensors" }
+aether-settings = { path = "../../apps/aether-settings" }
+aether-shell = { path = "../../apps/aether-shell" }
+aether-shell-core = { path = "../../crates/aether-shell-core" }
+aether-shell-rt = { path = "../../crates/aether-shell-rt" }
+aether-studio = { path = "../../apps/aether-studio" }
+aether-surfaces = { path = "../../apps/aether-surfaces" }
+aether-theme = { path = "../../crates/aether-theme" }
+aether-tz = { path = "../../crates/aether-tz" }
+aether-ui = { path = "../../crates/aether-ui" }
+aether-utilities = { path = "../../apps/aether-utilities" }
+aether-widget-sdk = { path = "../../crates/aether-widget-sdk" }
+aether-zip = { path = "../../crates/aether-zip" }
+
+[dev-dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.61"
+
+[build-dependencies]
+aether-build = { path = "../../crates/aether-build" }

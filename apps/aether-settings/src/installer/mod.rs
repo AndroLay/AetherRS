@@ -1681,7 +1681,7 @@ mod payload_tests {
     /// Every shipped program of the project is in the installer; `aether.exe` was once forgotten.
     #[test]
     fn installer_holds_every_program() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut found = 0usize;
         if let Ok(rd) = std::fs::read_dir(root.join("src/bin")) {
             for e in rd.flatten() {

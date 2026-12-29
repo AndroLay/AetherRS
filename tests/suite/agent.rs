@@ -1,7 +1,8 @@
 //! Agent interface: JSON, command line, MCP answers, setting values and folder takeover rules.
 //! `cargo test --test agent`. The live takeover test is ignored: it opens a real Windows folder window.
 use aether_rs::aether_settings::model::{pages, Kind};
-use aether_rs::agent::actions::{absolute, quoted, stored_value, Place};
+use aether_rs::aether_settings::rpc_handlers::stored_value;
+use aether_rs::agent::actions::{absolute, quoted, Place};
 use aether_rs::agent::apps::{self, compact, from_words, perform, Risk, ACTIONS};
 use aether_rs::agent::cli::{parse_args, show};
 use aether_rs::agent::json::Json;

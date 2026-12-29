@@ -447,7 +447,7 @@ mod tests {
     use super::*;
 
     fn all() -> Places {
-        let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("data/cities.txt");
+        let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/cities.txt");
         Places::parse(std::fs::read_to_string(f).unwrap()).unwrap()
     }
 

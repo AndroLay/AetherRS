@@ -18,24 +18,27 @@ $root = Split-Path -Parent $PSScriptRoot
 
 # Catalog of standalone downloadable AetherRS modules.
 $catalog = [ordered]@{
-    "shell"      = @{ Name = "AetherRS-Shell";      Pkg = "aether-rs";               Bins = @("aethershell", "aetherboot", "aetherguard", "aethergov"); Desc = "Desktop taskbar, dock, Start, Notch, widgets, and Resource Governor" }
-    "island"     = @{ Name = "AetherRS-Island";     Pkg = "aether-rs";               Bins = @("aetherisland"); Desc = "Standalone Aether Island floating Activity Hub & Privacy HUD (works with stock Windows taskbar)" }
-    "widgets"    = @{ Name = "AetherRS-Widgets";    Pkg = "aether-rs";               Bins = @("aetherwidgets"); Desc = "Standalone Desktop Widgets host (7 built-in widgets + SDK pipe, works with stock Windows taskbar)" }
-    "settings"   = @{ Name = "AetherRS-Settings";   Pkg = "aether-rs";               Bins = @("aethersettings"); Desc = "Unified settings hub for AetherRS modules" }
-    "files"      = @{ Name = "AetherRS-Files";      Pkg = "aether-rs";               Bins = @("aetherfiles", "aethercopy"); Desc = "Multi-tab File Manager + embedded ConPTY terminal + Copy dialog" }
-    "taskmgr"    = @{ Name = "AetherRS-TaskMgr";    Pkg = "aether-rs";               Bins = @("aethertaskmgr"); Desc = "Lightweight native Task Manager (CPU, GPU, RAM, Processes, Startup, Services)" }
-    "photos"     = @{ Name = "AetherRS-Photos";     Pkg = "aether-rs";               Bins = @("aetherphotos"); Desc = "Low-RAM Direct2D Photo Viewer with filmstrip & lossless rotation" }
-    "search"     = @{ Name = "AetherRS-Search";     Pkg = "aether-rs";               Bins = @("aethersearch"); Desc = "Instant MFT/file search with category filters" }
-    "media"      = @{ Name = "AetherRS-Media";      Pkg = "aether-rs";               Bins = @("aethermedia"); Desc = "Lightweight native audio/video player" }
-    "cleanup"    = @{ Name = "AetherRS-Cleanup";    Pkg = "aether-rs";               Bins = @("aethercleanup"); Desc = "Disk Cleanup & Storage analyzer" }
-    "notepad"    = @{ Name = "AetherRS-Notepad";    Pkg = "aether-rs";               Bins = @("aethernotepad"); Desc = "Multi-tab Notepad" }
-    "calc"       = @{ Name = "AetherRS-Calc";       Pkg = "aether-rs";               Bins = @("aethercalc"); Desc = "Standard & scientific Calculator" }
-    "clock"      = @{ Name = "AetherRS-Clock";      Pkg = "aether-rs";               Bins = @("aetherclock"); Desc = "World Clock, Timer, Stopwatch, and Alarm" }
-    "snip"       = @{ Name = "AetherRS-Snip";       Pkg = "aether-rs";               Bins = @("aethersnip"); Desc = "Screenshot & annotation editor" }
-    "volmixer"   = @{ Name = "AetherRS-VolMixer";   Pkg = "aether-rs";               Bins = @("aethervolmixer"); Desc = "Per-app Volume Mixer" }
-    "admin"      = @{ Name = "AetherRS-Admin";      Pkg = "aether-rs";               Bins = @("aetheradmin"); Desc = "System & MMC tools (Services, Events, Registry, Devices, Disks)" }
-    "recorder"   = @{ Name = "AetherRS-SoundRecorder"; Pkg = "aether-rs";            Bins = @("aetherrecorder"); Desc = "Sound Recorder" }
-    "camera"     = @{ Name = "AetherRS-Camera";     Pkg = "aether-rs";               Bins = @("aethercam"); Desc = "Native Media Foundation Camera" }
+    "shell"      = @{ Name = "AetherRS-Shell";      Pkg = "aether-shell";     Bins = @("aethershell", "aetherboot", "aetherguard", "aethergov"); Desc = "Desktop taskbar, dock, Start, Notch, widgets, and Resource Governor" }
+    "island"     = @{ Name = "AetherRS-Island";     Pkg = "aether-surfaces";  Bins = @("aetherisland"); Desc = "Standalone Aether Island floating Activity Hub & Privacy HUD (works with stock Windows taskbar)" }
+    "widgets"    = @{ Name = "AetherRS-Widgets";    Pkg = "aether-surfaces";  Bins = @("aetherwidgets"); Desc = "Standalone Desktop Widgets host (built-in widgets + SDK pipe, works with stock Windows taskbar)" }
+    "wall"       = @{ Name = "AetherRS-Wall";       Pkg = "aether-surfaces";  Bins = @("aetherwall"); Desc = "Live Wallpaper engine with pause-when-covered and lossless PNG stills" }
+    "settings"   = @{ Name = "AetherRS-Settings";   Pkg = "aether-settings";  Bins = @("aethersettings"); Desc = "Unified settings hub for AetherRS modules" }
+    "files"      = @{ Name = "AetherRS-Files";      Pkg = "aether-files";     Bins = @("aetherfiles"); Desc = "Multi-tab File Manager + embedded ConPTY terminal" }
+    "taskmgr"    = @{ Name = "AetherRS-TaskMgr";    Pkg = "aether-utilities"; Bins = @("aethertaskmgr"); Desc = "Lightweight native Task Manager (CPU, GPU, RAM, Processes, Startup, Services)" }
+    "photos"     = @{ Name = "AetherRS-Photos";     Pkg = "aether-studio";    Bins = @("aetherphotos"); Desc = "Low-RAM Direct2D Photo Viewer with filmstrip & lossless rotation" }
+    "search"     = @{ Name = "AetherRS-Search";     Pkg = "aether-utilities"; Bins = @("aethersearch"); Desc = "Instant MFT/file search with category filters" }
+    "media"      = @{ Name = "AetherRS-Media";      Pkg = "aether-studio";    Bins = @("aethermedia"); Desc = "Lightweight native audio/video player" }
+    "cleanup"    = @{ Name = "AetherRS-Cleanup";    Pkg = "aether-utilities"; Bins = @("aethercleanup"); Desc = "Disk Cleanup & Storage analyzer" }
+    "notepad"    = @{ Name = "AetherRS-Notepad";    Pkg = "aether-studio";    Bins = @("aethernotepad"); Desc = "Multi-tab Notepad" }
+    "calc"       = @{ Name = "AetherRS-Calc";       Pkg = "aether-utilities"; Bins = @("aethercalc"); Desc = "Standard & scientific Calculator" }
+    "clock"      = @{ Name = "AetherRS-Clock";      Pkg = "aether-utilities"; Bins = @("aetherclock"); Desc = "World Clock, Timer, Stopwatch, and Alarm" }
+    "snip"       = @{ Name = "AetherRS-Snip";       Pkg = "aether-studio";    Bins = @("aethersnip"); Desc = "Screenshot & annotation editor" }
+    "volmixer"   = @{ Name = "AetherRS-VolMixer";   Pkg = "aether-utilities"; Bins = @("aethervolmixer"); Desc = "Per-app Volume Mixer" }
+    "admin"      = @{ Name = "AetherRS-Admin";      Pkg = "aether-settings";  Bins = @("aetheradmin"); Desc = "System & MMC tools (Services, Events, Registry, Devices, Disks)" }
+    "recorder"   = @{ Name = "AetherRS-SoundRecorder"; Pkg = "aether-utilities"; Bins = @("aetherrecorder"); Desc = "Sound Recorder" }
+    "camera"     = @{ Name = "AetherRS-Camera";     Pkg = "aether-utilities"; Bins = @("aethercam"); Desc = "Native Media Foundation Camera" }
+    "store"      = @{ Name = "AetherRS-Store";      Pkg = "aether-store";     Bins = @("aetherstore"); Desc = "Declarative AetherRS Store & Add-on Manager" }
+    "cli"        = @{ Name = "AetherRS-CLI";        Pkg = "aether-cli";       Bins = @("aether"); Desc = "Headless CLI & MCP server for automation" }
     "island-ctl" = @{ Name = "AetherRS-Island-CTL"; Pkg = "aether-island-ctl"; Bins = @("aether-island-ctl"); Desc = "CLI bridge to publish builds, Git, Docker, and AI agent activities to Aether Island" }
 }
 

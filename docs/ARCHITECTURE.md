@@ -52,42 +52,57 @@ flowchart TB
 
 ## The parts
 
-The code is a [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html): building blocks at the bottom,
-programs on top. An arrow means "uses". Building blocks never use a program, so each can be understood and tested alone.
+The repository is a pure [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html) (zero monolith code in the root) organized into a strict **3-Layer Architecture**:
+
+- **Layer 0 (`crates/aether-core`)**: low-level Win32, Direct2D/GDI canvas, DPI/HiDPI, animation scheduler, INI/registry, i18n, crash hooks, and COM/process helpers.
+- **Layer 1 (`crates/aether-*`)**: focused domain libraries — pure zero-Win32 `aether-schema`, `aether-index` (`AEPCIX02` Deflate index), `aether-shell-core` (IPC, Named Pipes, policies, `AetherEvent` dispatcher, headless RPC), `aether-shell-rt` (shared surface runtime for Notch/Widgets without Taskbar/Start/QS), `aether-ui`, `aether-sensors`, `aether-zip`, `aether-pack`, `aether-ocr`, `aether-http`, `aether-json`, `aether-text`, `aether-theme`, `aether-tz`, `aether-ical`, `aether-build`, and zero-dep SDKs (`aether-island-sdk`, `aether-widget-sdk`).
+- **Layer 2 (`apps/aether-*`)**: 10 independent app/cluster crates with **zero cross-cluster imports** and fast isolated compilation (`cargo check -p <cluster>`). Only `apps/aether-files` uses `panic = "unwind"` (for COM shell-extension guards); all other 27 production binaries compile with `panic = "abort"` (`release-abort` profile).
 
 ```mermaid
 flowchart BT
-    subgraph Blocks["Building blocks: crates/"]
+    Core["<b>Layer 0: crates/aether-core</b><br/>Win32, Canvas, DPI, Anim, INI, i18n"]
+    subgraph L1["Layer 1: Shared Domain Crates (crates/)"]
         direction LR
-        Theme["<b>aether-theme</b><br/>colors from the wallpaper"]
-        Tz["<b>aether-tz</b><br/>time zones"]
-        Ical["<b>aether-ical</b><br/>calendars"]
-        Text["<b>aether-text</b><br/>text editing, Markdown"]
-        ISdk["<b>aether-island-sdk</b><br/>cards in the notch"]
-        WSdk["<b>aether-widget-sdk</b><br/>widgets"]
+        Schema["<b>aether-schema</b><br/>(zero Win32)"]
+        Index["<b>aether-index</b><br/>(AEPCIX02 Deflate)"]
+        ShellCore["<b>aether-shell-core</b><br/>IPC, RPC, Events, Policies"]
+        ShellRt["<b>aether-shell-rt</b><br/>Notch & Widgets Runtime"]
+        Ui["<b>aether-ui</b><br/>Shared Widget Kit"]
+        Sdks["<b>aether-zip / pack / theme / text / SDKs</b>"]
     end
-    Core["<b>aether-core</b><br/>windows, drawing, languages, animation"]
-    Lib["<b>src/</b><br/>desktop and apps"]
-    Ctl["<b>aether-island-ctl</b><br/>command line"]
-    Exe["27 small programs"]
+    subgraph L2["Layer 2: 10 Independent App Clusters (apps/)"]
+        direction LR
+        Shell["<b>aether-shell</b><br/>shell, boot, guard, gov"]
+        Surfaces["<b>aether-surfaces</b><br/>island, widgets, wall"]
+        Files["<b>aether-files</b><br/>(unwind-isolated)"]
+        Settings["<b>aether-settings</b><br/>settings, admin, setup"]
+        Studio["<b>aether-studio</b><br/>photos, media, notepad, snip"]
+        Utils["<b>aether-utilities</b><br/>taskmgr, calc, clock, search, ..."]
+        Store["<b>aether-store / cli / island-ctl</b>"]
+    end
 
-    Core --> Theme
-    Lib --> Core
-    Lib --> Blocks
-    Ctl --> ISdk
-    Exe --> Lib
+    L1 --> Core
+    L2 --> L1
+    L2 --> Core
 ```
 
-| Folder | What is in it |
-| :--- | :--- |
-| `crates/aether-core` | What every window needs: drawing, sharp text at any scaling, colors, languages, animation, logs |
-| `crates/aether-*` | Seven small libraries without any dependency (8 crates total including `aether-core`). You can use them in your own projects |
-| `src/shell` | The desktop: taskbar, Start, notch, widgets, notifications, shortcuts |
-| `src/files`, `src/notepad`, ... | One folder for each app |
-| `src/bin` | The start of each program, a few lines each |
-| `src/installer` | The installer |
-| `lang` | One text file for each language |
-| `tests` | Tests of the parts together. Most tests are beside the code they test |
+| Folder | Layer | What is in it |
+| :--- | :--- | :--- |
+| `crates/aether-core` | Layer 0 | Shared Win32/D2D/GDI canvas, crisp HiDPI text, animation beat, INI/registry, i18n, crash/log |
+| `crates/aether-schema` | Layer 1 | Pure zero-Win32 parsers, layouts, rules, `AetherEvent` schema, widget catalog, logo geometry |
+| `crates/aether-index` | Layer 1 | MFT/USN file index (`AEPCIX02` Deflate compression) and live search ranking |
+| `crates/aether-shell-core` | Layer 1 | Hardened Named Pipe IPC, headless RPC bridge, OS policies, Quick Settings ops, `AetherEvent` dispatcher |
+| `crates/aether-shell-rt` | Layer 1 | Standalone-safe surface runtime (`core_c1`, Notch, Widgets) shared by `aether-surfaces` and `aether-shell` |
+| `crates/aether-ui` & SDKs | Layer 1 | Borderless Mica window chrome, ScrollArea, ThemeTokens, `aether-zip`, `aether-pack`, `aether-theme`, `aether-text`, `aether-tz`, `aether-ical`, `aether-island-sdk`, `aether-widget-sdk` |
+| `apps/aether-shell` | Layer 2 | `aethershell`, `aetherboot`, `aetherguard` (Watchdog Safe Mode), `aethergov` |
+| `apps/aether-surfaces` | Layer 2 | Standalone `aetherisland`, `aetherwidgets`, and `aetherwall` (lossless PNG still + pause-when-covered) |
+| `apps/aether-files` | Layer 2 | `aetherfiles` (isolated `panic = "unwind"` for third-party COM shell extensions) |
+| `apps/aether-settings` | Layer 2 | `aethersettings`, `aetheradmin`, `aethersetup` (`AETHPKG2` installer + deploy backup rotation) |
+| `apps/aether-studio` | Layer 2 | `aetherphotos`, `aethermedia`, `aethernotepad`, `aethersnip` |
+| `apps/aether-utilities` | Layer 2 | `aethertaskmgr`, `aethercleanup`, `aethertools`, `aethercalc`, `aetherclock`, `aethercopy`, `aetherrecorder`, `aethersearch`, `aethercam`, `aethervolmixer` |
+| `apps/aether-store`, `aether-cli`, `aether-island-ctl` | Layer 2 | Declarative Store v2, headless CLI/MCP (`aether`), and Island CLI bridge |
+| `lang/` | Assets | Localization files (7 languages) |
+| `tests/suite/` | Dev-only | Unified integration test crate (`aether-integration-tests`), never linked into production binaries |
 
 ## Workflows
 

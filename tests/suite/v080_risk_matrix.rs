@@ -72,7 +72,7 @@ fn risk_1_bundle_names_and_corrupt_parsers_safe() {
     assert!(aether_json::Json::parse("").is_err());
 
     // All 6 translation files (+ built-in English = 7 languages) are valid UTF-8, non-empty, and free of mojibake.
-    let lang_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("lang");
+    let lang_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lang");
     let entries: Vec<_> = std::fs::read_dir(&lang_dir)
         .expect("read lang dir")
         .filter_map(|e| e.ok())

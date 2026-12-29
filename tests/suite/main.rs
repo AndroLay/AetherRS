@@ -1,4 +1,4 @@
-//! Unified integration test harness (consolidates 60 test suites into 1 binary
+//! Unified integration test harness (consolidates 60 test suites into 1 dev-only binary
 //! to cut link time and target/debug/deps disk growth by ~85-90%).
 
 mod addons;

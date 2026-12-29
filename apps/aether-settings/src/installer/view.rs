@@ -712,7 +712,7 @@ mod tests {
         const K: i32 = 2;
         let (w, h) = (W as i32 * K, H as i32 * K);
         let f = sky::factory().unwrap();
-        for (code, text) in [("en", None), ("de", Some(include_str!("../../lang/de.txt"))), ("ru", Some(include_str!("../../lang/ru.txt"))), ("id", Some(include_str!("../../lang/id.txt")))] {
+        for (code, text) in [("en", None), ("de", Some(include_str!("../../../../lang/de.txt"))), ("ru", Some(include_str!("../../../../lang/ru.txt"))), ("id", Some(include_str!("../../../../lang/id.txt")))] {
             crate::lang::set(text);
             let (dc_rt, rt) = sky::on_dc(&f, true).unwrap();
             unsafe {
@@ -783,8 +783,8 @@ mod tests {
         all.extend([r"C:\Windows\x", r"\\server\x"].map(|d| super::super::plan::folder(std::path::Path::new(d)).unwrap_err().to_string()));
         assert!(all.len() > 60, "{}", all.len());
         for (code, text) in [
-            ("de", include_str!("../../lang/de.txt")), ("es", include_str!("../../lang/es.txt")), ("id", include_str!("../../lang/id.txt")),
-            ("pt-BR", include_str!("../../lang/pt-BR.txt")), ("ru", include_str!("../../lang/ru.txt")), ("zh-CN", include_str!("../../lang/zh-CN.txt")),
+            ("de", include_str!("../../../../lang/de.txt")), ("es", include_str!("../../../../lang/es.txt")), ("id", include_str!("../../../../lang/id.txt")),
+            ("pt-BR", include_str!("../../../../lang/pt-BR.txt")), ("ru", include_str!("../../../../lang/ru.txt")), ("zh-CN", include_str!("../../../../lang/zh-CN.txt")),
         ] {
             for t in all.iter().filter(|t| !t.is_empty()) {
                 assert!(text.lines().any(|l| l.starts_with(&format!("{t} = "))), "{code}: {t}");

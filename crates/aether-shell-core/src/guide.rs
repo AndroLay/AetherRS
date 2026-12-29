@@ -782,6 +782,6 @@ mod tests {
             assert!((1..=4).contains(&g.how.len()) && !g.trouble.is_empty(), "{}", g.id);
             assert_eq!(ALL.iter().filter(|x| x.id == g.id).count(), 1);
         }
-        assert_eq!(include_str!("../docs/GUIDE.md").replace('\r', ""), markdown(), "run: aether guide > docs/GUIDE.md");
+        assert_eq!(include_str!("../../../docs/GUIDE.md").replace('\r', ""), markdown(), "run: aether guide > docs/GUIDE.md");
     }
 }

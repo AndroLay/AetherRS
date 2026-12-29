@@ -22,6 +22,7 @@ aether-widget-sdk = { path = "../../crates/aether-widget-sdk" }
 aether-zip = { path = "../../crates/aether-zip" }
 windows = { version = "0.61", features = [
     "ApplicationModel",
+    "ApplicationModel_Core",
     "Devices_Radios",
     "Foundation",
     "Foundation_Collections",
