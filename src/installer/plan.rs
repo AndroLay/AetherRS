@@ -24,6 +24,11 @@ const fn app(exes: &'static [&'static str], key: &'static str, name: &'static st
     Program { exes, switch: ("apps", key), name, about, group: 3, explorer_dep: false }
 }
 
+/// Tier 3 Optional Extras (frozen utilities, unchecked by default on fresh install).
+const fn extra(exes: &'static [&'static str], key: &'static str, name: &'static str, about: &'static str) -> Program {
+    Program { exes, switch: ("apps", key), name, about, group: 4, explorer_dep: false }
+}
+
 pub const PROGRAMS: [Program; 19] = [
     Program { exes: &["aetherisland.exe", "aether-island-ctl.exe"], switch: ("shell", "notch"), name: "Aether Island", about: "Music and quick news at the top of the screen", group: 0, explorer_dep: false },
     Program { exes: &["aetherwidgets.exe"], switch: ("shell", "widgets"), name: "Widgets", about: "Weather, calendar and more on the desktop", group: 1, explorer_dep: false },
@@ -34,17 +39,17 @@ pub const PROGRAMS: [Program; 19] = [
     app(&["aetheradmin.exe"], "admin", "System Tools", "Services, events, registry, devices, and disks"),
     app(&["aethercleanup.exe"], "cleanup", "Disk Cleanup", "Free up storage space"),
     app(&["aethernotepad.exe"], "notepad", "Notepad", "Text and code in tabs"),
-    app(&["aethercalc.exe"], "calc", "Calculator", "Standard, scientific, programmer, and units"),
+    extra(&["aethercalc.exe"], "calc", "Calculator", "Standard, scientific, programmer, and units"),
     app(&["aetherclock.exe"], "clock", "Clock", "Timers, alarms, stopwatch, and focus"),
     app(&["aethersnip.exe"], "snip", "Snipping Tool", "Take and mark up screenshots"),
     app(&["aetherphotos.exe"], "photos", "Photos", "View and crop pictures"),
     app(&["aethermedia.exe"], "media", "Media Player", "Music and videos"),
-    app(&["aethercam.exe"], "camera", "Camera", "Take photos and videos"),
-    app(&["aetherrecorder.exe"], "recorder", "Sound Recorder", "Record and play voice notes"),
+    extra(&["aethercam.exe"], "camera", "Camera", "Take photos and videos"),
+    extra(&["aetherrecorder.exe"], "recorder", "Sound Recorder", "Record and play voice notes"),
     app(&["aethervolmixer.exe"], "volmixer", "Volume Mixer", "Set the volume of each app"),
-    app(&["aethertools.exe"], "tools", "Daily Tools", "PDF files, scanning, backup, and QR codes"),
+    extra(&["aethertools.exe"], "tools", "Daily Tools", "PDF files, scanning, backup, and QR codes"),
     // Its switch only says that it is there; whether something moves is set under Background, and off at first.
-    app(&["aetherwall.exe"], "livewall", "Live wallpaper", "A video or a calm scene behind the icons"),
+    extra(&["aetherwall.exe"], "livewall", "Live wallpaper", "A video or a calm scene behind the icons"),
 ];
 
 /// A value in settings.ini that can be chosen before AetherRS starts for the first time.
@@ -160,9 +165,15 @@ impl Plan {
     fn read(dir: &Path, ini: &IniStore) -> Self {
         let mut p = Self::default();
         for (i, a) in PROGRAMS.iter().enumerate() {
-            // Left out on purpose: switched off and not there. A part that is new in this version comes along.
             let off = ini.get(a.switch.0, a.switch.1).is_some_and(|v| v.trim() == "0");
-            if off && !a.exes.iter().any(|e| dir.join(e).is_file()) {
+            let present = a.exes.iter().any(|e| dir.join(e).is_file());
+            if a.group == 4 {
+                // Tier 3 Optional Extras: preserve installed extras on upgrade; otherwise stay unchecked.
+                if present && !off {
+                    p.mods.set(i, true);
+                }
+            } else if off && !present {
+                // Left out on purpose: switched off and not there. A part that is new in this version comes along.
                 p.mods.set(i, false);
             }
         }
@@ -251,9 +262,11 @@ impl Plan {
         let before = Self::read(dir, &ini);
         for (i, a) in PROGRAMS.iter().enumerate() {
             if !self.mods.has(i) {
-                let _ = ini.set(a.switch.0, a.switch.1, "0");
-                for e in a.exes {
-                    put_away(&dir.join(e));
+                if before.mods.has(i) || a.exes.iter().any(|e| dir.join(e).is_file()) {
+                    let _ = ini.set(a.switch.0, a.switch.1, "0");
+                    for e in a.exes {
+                        put_away(&dir.join(e));
+                    }
                 }
             } else if self.mods.woken(i) || !before.mods.has(i) {
                 let _ = ini.set(a.switch.0, a.switch.1, "1");

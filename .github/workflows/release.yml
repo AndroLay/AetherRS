@@ -47,19 +47,22 @@ jobs:
           cargo clippy --workspace --all-targets -- -A clippy::all -D clippy::correctness -D clippy::suspicious
           powershell -ExecutionPolicy Bypass -File .\scripts\dev.ps1 i18n-check
 
-      - name: Build all release binaries
+      - name: Build all release binaries (panic=abort + unwind aetherfiles)
         shell: pwsh
         env:
           # AetherRS as Google knows it, for signing in to Google Calendar. Empty = everybody uses an own one.
           AETHER_GOOGLE_CLIENT_ID: ${{ secrets.AETHER_GOOGLE_CLIENT_ID }}
           AETHER_GOOGLE_CLIENT_SECRET: ${{ secrets.AETHER_GOOGLE_CLIENT_SECRET }}
-        run: cargo build --workspace --bins --release
+        run: |
+          cargo build --workspace --exclude aether-files --bins --profile release-abort
+          cargo build -p aether-files --bins --release
 
       - name: Pack standalone AetherRS-Setup.exe, AetherRS-Portable.zip & SHA256SUMS
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path install | Out-Null
-          Get-ChildItem -Path target/release -Filter 'aether*.exe' | Where-Object { $_.Name -ne 'aether-ui-demo.exe' } | Copy-Item -Force -Destination install/
+          Get-ChildItem -Path target/release-abort -Filter 'aether*.exe' | Where-Object { $_.Name -ne 'aether-ui-demo.exe' -and $_.Name -ne 'aetherfiles.exe' } | Copy-Item -Force -Destination install/
+          Copy-Item -Force target/release/aetherfiles.exe install/
           Copy-Item -Force LICENSE, NOTICE, THIRD_PARTY_NOTICES.txt install/
           Copy-Item -Recurse -Force lang install/
           Copy-Item -Recurse -Force data install/
@@ -67,7 +70,7 @@ jobs:
           # Build standalone AetherRS-Portable.zip (zero-install, run any AetherRS app directly).
           $portDir = 'install/portable_stage'
           New-Item -ItemType Directory -Force -Path $portDir | Out-Null
-          Get-ChildItem -Path target/release -Filter 'aether*.exe' | Where-Object { $_.Name -ne 'aether-ui-demo.exe' } | Copy-Item -Force -Destination $portDir/
+          Get-ChildItem -Path install -Filter 'aether*.exe' | Where-Object { $_.Name -ne 'aether-ui-demo.exe' -and $_.Name -ne 'AetherRS-Setup.exe' } | Copy-Item -Force -Destination $portDir/
           Copy-Item -Force LICENSE, NOTICE, THIRD_PARTY_NOTICES.txt $portDir/
           Copy-Item -Recurse -Force lang $portDir/
           Copy-Item -Recurse -Force data $portDir/

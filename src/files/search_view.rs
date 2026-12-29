@@ -24,7 +24,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, TrackMouseEvent, TME
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::cleanup::scan::fmt_bytes;
+use aether_core::fmt::fmt_bytes;
 use crate::files::chrome;
 use crate::files::popup::{show_animated_menu, FmMenuItem};
 use crate::files::state::FmWin;

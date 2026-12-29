@@ -13,6 +13,7 @@ members = [
     "crates/aether-ui",
     "crates/aether-widget-sdk",
     "crates/aether-zip",
+    "apps/aether-files",
     "apps/aether-island-ctl",
     "apps/aether-store",
     "apps/aether-ui-demo",
@@ -31,6 +32,7 @@ default-members = [
     "crates/aether-ui",
     "crates/aether-widget-sdk",
     "crates/aether-zip",
+    "apps/aether-files",
     "apps/aether-island-ctl",
     "apps/aether-store",
     "apps/aether-ui-demo",
@@ -147,6 +149,7 @@ windows = { version = "0.61", features = [
     "Win32_Security",
     "Win32_Storage_EnhancedStorage",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_RestartManager",
@@ -167,6 +170,7 @@ windows = { version = "0.61", features = [
     "Win32_System_Variant",
     "Win32_System_WinRT",
     "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
@@ -181,6 +185,9 @@ windows-collections = "0.2"
 # Vector2/Matrix3x2 for the Direct2D API (the same version that windows 0.61.3 depends on).
 windows-numerics = "0.2"
 
+[build-dependencies]
+aether-build = { path = "crates/aether-build" }
+
 # Test builds: file and line in a backtrace, nothing more. Every test is a program of its own that holds all of
 # AetherRS; with full debug data and incremental copies target\debug grew to 150 GB.
 [profile.dev]
@@ -191,8 +198,13 @@ opt-level = 2
 debug = 0
 
 [profile.release]
-# Optimize release binary size while keeping unwind support.
+# Optimize release binary size while keeping unwind support (required by `apps/aether-files`).
 opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+[profile.release-abort]
+# Strip `.pdata`/`.xdata` unwind tables (~2.5-3.5 MB saved across the 27 non-aetherfiles binaries).
+inherits = "release"
+panic = "abort"

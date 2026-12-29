@@ -10,6 +10,55 @@ mod write;
 pub use read::{extract, extract_entries, is_plain, list_entries, list_folder, mutate_zip, single_root_dir, ZipEntryInfo, ZipMutation};
 pub use write::create;
 
+/// Compress a raw byte slice using raw Deflate (`flate2` + `zlib-rs`).
+pub fn deflate_bytes(raw: &[u8]) -> std::io::Result<Vec<u8>> {
+    use std::io::Write;
+    let mut enc = flate2::write::DeflateEncoder::new(Vec::with_capacity(raw.len() / 2), flate2::Compression::default());
+    enc.write_all(raw)?;
+    enc.finish()
+}
+
+/// Decompress a raw Deflate stream with strict zip-bomb and exact-size enforcement on actual output bytes.
+pub fn inflate_bytes_bounded(
+    compressed: &[u8],
+    expected_raw: u64,
+    max_bytes: u64,
+    max_ratio: u64,
+    bomb_floor: u64,
+) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    if expected_raw > max_bytes {
+        return Err(format!("decompressed size {expected_raw} exceeds {max_bytes} byte limit"));
+    }
+    let comp_len = compressed.len() as u64;
+    if expected_raw > bomb_floor && expected_raw > comp_len.saturating_mul(max_ratio) {
+        return Err(format!("deflate ratio exceeds {max_ratio}x safety ceiling"));
+    }
+    let cap = (expected_raw as usize).min(max_bytes as usize);
+    let mut out = Vec::with_capacity(cap);
+    let mut dec = flate2::read::DeflateDecoder::new(compressed);
+    let mut buf = [0u8; 65_536];
+    let mut total: u64 = 0;
+    loop {
+        let n = dec.read(&mut buf).map_err(|e| format!("deflate stream error: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        total = total.saturating_add(n as u64);
+        if total > max_bytes || total > expected_raw {
+            return Err("decompressed stream exceeded declared/maximum size (possible zip-bomb)".into());
+        }
+        if total > bomb_floor && total > comp_len.saturating_mul(max_ratio) {
+            return Err(format!("actual deflate stream exceeded {max_ratio}x safety ceiling"));
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+    if total != expected_raw {
+        return Err(format!("truncated deflate stream: expected {expected_raw} bytes, got {total}"));
+    }
+    Ok(out)
+}
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 

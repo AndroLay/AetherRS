@@ -19,11 +19,15 @@ use crate::wide::{pcw, to_wide_z};
 use view::Page;
 
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\AetherRS";
-const BUNDLE_MAGIC: &[u8; 8] = b"AETHPKG1";
+const BUNDLE_MAGIC_V1: &[u8; 8] = b"AETHPKG1";
+const BUNDLE_MAGIC_V2: &[u8; 8] = b"AETHPKG2";
 const FOOTER_LEN: usize = 24;
 /// Hard ceiling per embedded bundle file (64 MB) and installer stub (16 MB) to prevent OOM on corrupt bundles.
 const MAX_ENTRY_SIZE: u64 = 64 * 1024 * 1024;
 const MAX_STUB_SIZE: u64 = 16 * 1024 * 1024;
+/// Zip-bomb protection on compressed `AETHPKG2` entries (minimum size floor + maximum expansion ratio).
+const BOMB_SIZE_FLOOR: u64 = 64 * 1024;
+const MAX_BOMB_RATIO: u64 = 40;
 
 /// Standard IEEE CRC-32 update (polynomial `0xEDB8_8320`, zero external crates).
 fn crc32_update(mut crc: u32, data: &[u8]) -> u32 {
@@ -70,7 +74,12 @@ fn is_safe_bundle_name(name: &str) -> bool {
 pub struct BundleEntry {
     pub name: String,
     pub offset: u64,
+    /// Uncompressed size in bytes.
     pub size: u64,
+    /// Stored bytes in the bundle (`== size` when uncompressed).
+    pub comp_size: u64,
+    /// `0` = raw stored, `1` = raw Deflate (`AETHPKG2`).
+    pub method: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -79,7 +88,7 @@ pub struct EmbeddedBundle {
     pub entries: Vec<BundleEntry>,
 }
 
-/// Inspect a PE `.exe` for an appended `AETHPKG1` standalone payload bundle.
+/// Inspect a PE `.exe` for an appended `AETHPKG2` (Deflate) or legacy `AETHPKG1` (raw) payload bundle.
 pub fn read_embedded_bundle(exe_path: &Path) -> Option<EmbeddedBundle> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(exe_path).ok()?;
@@ -90,9 +99,11 @@ pub fn read_embedded_bundle(exe_path: &Path) -> Option<EmbeddedBundle> {
     f.seek(SeekFrom::End(-(FOOTER_LEN as i64))).ok()?;
     let mut foot = [0u8; FOOTER_LEN];
     f.read_exact(&mut foot).ok()?;
-    if &foot[16..24] != BUNDLE_MAGIC {
-        return None;
-    }
+    let is_v2 = match &foot[16..24] {
+        m if m == BUNDLE_MAGIC_V2 => true,
+        m if m == BUNDLE_MAGIC_V1 => false,
+        _ => return None,
+    };
     let start_off = u64::from_le_bytes(foot[0..8].try_into().ok()?);
     let count = u32::from_le_bytes(foot[8..12].try_into().ok()?) as usize;
     let stored_crc = u32::from_le_bytes(foot[12..16].try_into().ok()?);
@@ -131,25 +142,44 @@ pub fn read_embedded_bundle(exe_path: &Path) -> Option<EmbeddedBundle> {
         if !is_safe_bundle_name(&name) {
             return None;
         }
-        let mut sz_b = [0u8; 8];
-        f.read_exact(&mut sz_b).ok()?;
-        let size = u64::from_le_bytes(sz_b);
-        if size > MAX_ENTRY_SIZE {
-            return None;
-        }
-        cur = cur.checked_add(2 + nlen as u64 + 8)?;
+        let (size, comp_size, method, hdr_extra) = if is_v2 {
+            let mut hdr = [0u8; 17];
+            f.read_exact(&mut hdr).ok()?;
+            let orig = u64::from_le_bytes(hdr[0..8].try_into().ok()?);
+            let comp = u64::from_le_bytes(hdr[8..16].try_into().ok()?);
+            let m = hdr[16];
+            if m > 1 || orig > MAX_ENTRY_SIZE || comp > MAX_ENTRY_SIZE {
+                return None;
+            }
+            if m == 0 && orig != comp {
+                return None;
+            }
+            if m == 1 && orig > BOMB_SIZE_FLOOR && orig > comp.saturating_mul(MAX_BOMB_RATIO) {
+                return None;
+            }
+            (orig, comp, m, 17u64)
+        } else {
+            let mut sz_b = [0u8; 8];
+            f.read_exact(&mut sz_b).ok()?;
+            let sz = u64::from_le_bytes(sz_b);
+            if sz > MAX_ENTRY_SIZE {
+                return None;
+            }
+            (sz, sz, 0u8, 8u64)
+        };
+        cur = cur.checked_add(2 + nlen as u64 + hdr_extra)?;
         let data_off = cur;
-        cur = cur.checked_add(size)?;
+        cur = cur.checked_add(comp_size)?;
         if cur > payload_end {
             return None;
         }
         f.seek(SeekFrom::Start(cur)).ok()?;
-        entries.push(BundleEntry { name, offset: data_off, size });
+        entries.push(BundleEntry { name, offset: data_off, size, comp_size, method });
     }
     Some(EmbeddedBundle { stub_size: start_off, entries })
 }
 
-/// Pack `stub_exe` + all available payload binaries in `src_dir` into a single standalone `.exe`.
+/// Pack `stub_exe` + all available payload binaries in `src_dir` into a single Deflate-compressed `AETHPKG2` `.exe`.
 pub fn pack_bundle(stub_exe: &Path, src_dir: &Path, out_exe: &Path) -> Result<usize, String> {
     use std::io::Write;
     let stub_raw = std::fs::read(stub_exe).map_err(|e| format!("Failed to read stub {}: {e}", stub_exe.display()))?;
@@ -174,21 +204,33 @@ pub fn pack_bundle(stub_exe: &Path, src_dir: &Path, out_exe: &Path) -> Result<us
         if !p.is_file() {
             continue;
         }
-        let data = std::fs::read(&p).map_err(|e| format!("Failed to read {name}: {e}"))?;
-        if (data.len() as u64) > MAX_ENTRY_SIZE {
+        let raw = std::fs::read(&p).map_err(|e| format!("Failed to read {name}: {e}"))?;
+        if (raw.len() as u64) > MAX_ENTRY_SIZE {
             return Err(format!("Payload {name} exceeds {} MB limit", MAX_ENTRY_SIZE / (1024 * 1024)));
         }
+        let deflated = aether_zip::deflate_bytes(&raw).map_err(|e| format!("Failed to compress {name}: {e}"))?;
+        let (method, payload): (u8, &[u8]) = if deflated.len() < raw.len() {
+            (1, &deflated)
+        } else {
+            (0, &raw)
+        };
         let nb = name.as_bytes();
         let nlen_b = (nb.len() as u16).to_le_bytes();
-        let sz_b = (data.len() as u64).to_le_bytes();
+        let orig_b = (raw.len() as u64).to_le_bytes();
+        let comp_b = (payload.len() as u64).to_le_bytes();
+        let m_b = [method];
         crc = crc32_update(crc, &nlen_b);
         crc = crc32_update(crc, nb);
-        crc = crc32_update(crc, &sz_b);
-        crc = crc32_update(crc, &data);
+        crc = crc32_update(crc, &orig_b);
+        crc = crc32_update(crc, &comp_b);
+        crc = crc32_update(crc, &m_b);
+        crc = crc32_update(crc, payload);
         out.write_all(&nlen_b).map_err(|e| e.to_string())?;
         out.write_all(nb).map_err(|e| e.to_string())?;
-        out.write_all(&sz_b).map_err(|e| e.to_string())?;
-        out.write_all(&data).map_err(|e| e.to_string())?;
+        out.write_all(&orig_b).map_err(|e| e.to_string())?;
+        out.write_all(&comp_b).map_err(|e| e.to_string())?;
+        out.write_all(&m_b).map_err(|e| e.to_string())?;
+        out.write_all(payload).map_err(|e| e.to_string())?;
         count += 1;
     }
     if count == 0 {
@@ -198,7 +240,7 @@ pub fn pack_bundle(stub_exe: &Path, src_dir: &Path, out_exe: &Path) -> Result<us
     out.write_all(&start_off.to_le_bytes()).map_err(|e| e.to_string())?;
     out.write_all(&count.to_le_bytes()).map_err(|e| e.to_string())?;
     out.write_all(&checksum.to_le_bytes()).map_err(|e| e.to_string())?;
-    out.write_all(BUNDLE_MAGIC).map_err(|e| e.to_string())?;
+    out.write_all(BUNDLE_MAGIC_V2).map_err(|e| e.to_string())?;
     out.flush().map_err(|e| e.to_string())?;
     Ok(count as usize)
 }
@@ -281,12 +323,25 @@ fn find_source_dir() -> PathBuf {
 }
 
 /// Which parts of `plan::PROGRAMS` are installed. Everything else belongs to the core and always is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Tier 3 Optional Extras (`group == 4`) default to unchecked on fresh installs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InstallModules {
     /// One bit per part that is left out.
     out: u32,
     /// Parts switched on by hand.
     woken: u32,
+}
+
+impl Default for InstallModules {
+    fn default() -> Self {
+        let mut out = 0u32;
+        for (i, p) in plan::PROGRAMS.iter().enumerate() {
+            if p.group == 4 {
+                out |= 1 << i;
+            }
+        }
+        Self { out, woken: 0 }
+    }
 }
 
 impl InstallModules {
@@ -496,17 +551,36 @@ pub fn perform_install_progress(
                     backed_up = true;
                 }
                 let step = (|| -> Result<(), String> {
-                    if !is_safe_bundle_name(&ent.name) || ent.size > MAX_ENTRY_SIZE {
+                    if !is_safe_bundle_name(&ent.name) || ent.size > MAX_ENTRY_SIZE || ent.comp_size > MAX_ENTRY_SIZE {
                         return Err(format!("Rejected invalid bundle entry: {}", ent.name));
                     }
                     src_f.seek(SeekFrom::Start(ent.offset)).map_err(|e| e.to_string())?;
                     make_parent(&dst);
                     let mut out_f = std::fs::File::create(&dst)
                         .map_err(|e| format!("Failed to write {}: {e}", ent.name))?;
-                    let copied_n = std::io::copy(&mut (&mut src_f).take(ent.size), &mut out_f)
-                        .map_err(|e| format!("Failed to extract {}: {e}", ent.name))?;
-                    if copied_n != ent.size {
-                        return Err(format!("Truncated bundle entry {}", ent.name));
+                    if ent.method == 1 {
+                        use std::io::Write;
+                        let mut comp = vec![0u8; ent.comp_size as usize];
+                        src_f
+                            .read_exact(&mut comp)
+                            .map_err(|e| format!("Failed to read compressed {}: {e}", ent.name))?;
+                        let raw = aether_zip::inflate_bytes_bounded(
+                            &comp,
+                            ent.size,
+                            MAX_ENTRY_SIZE,
+                            MAX_BOMB_RATIO,
+                            BOMB_SIZE_FLOOR,
+                        )
+                        .map_err(|e| format!("Failed to decompress {}: {e}", ent.name))?;
+                        out_f
+                            .write_all(&raw)
+                            .map_err(|e| format!("Failed to write {}: {e}", ent.name))?;
+                    } else {
+                        let copied_n = std::io::copy(&mut (&mut src_f).take(ent.size), &mut out_f)
+                            .map_err(|e| format!("Failed to extract {}: {e}", ent.name))?;
+                        if copied_n != ent.size {
+                            return Err(format!("Truncated bundle entry {}", ent.name));
+                        }
                     }
                     Ok(())
                 })();

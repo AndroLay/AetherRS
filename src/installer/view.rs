@@ -97,7 +97,7 @@ pub enum Hit {
     Pick(u8),
 }
 
-pub const SWITCHES: u8 = 6;
+pub const SWITCHES: u8 = 7;
 /// Every switch there is: the simple page, the parts, the settings, and four of the first tab.
 pub const KNOBS: usize = SWITCHES as usize + PROGRAMS.len() + SETTINGS.len() + 4;
 
@@ -162,8 +162,8 @@ impl State {
 
     pub fn on(&self, i: u8) -> bool {
         match i {
-            0..=3 => self.plan.mods.group(i),
-            4 => self.plan.with_windows,
+            0..=4 => self.plan.mods.group(i),
+            5 => self.plan.with_windows,
             _ => self.plan.restore_point,
         }
     }
@@ -171,8 +171,8 @@ impl State {
     pub fn flip(&mut self, i: u8) {
         let on = !self.on(i);
         match i {
-            0..=3 => self.plan.mods.set_group(i, on),
-            4 => self.plan.with_windows = on,
+            0..=4 => self.plan.mods.set_group(i, on),
+            5 => self.plan.with_windows = on,
             _ => self.plan.restore_point = on,
         }
     }
@@ -517,12 +517,13 @@ impl View {
     }
 
     fn options(&self, st: &State, top: f32, a: f32, show: bool) -> f32 {
-        const ROW: f32 = 47.0;
+        const ROW: f32 = 44.0;
         const ROWS: [(&str, &str); SWITCHES as usize] = [
             ("Aether Island", "Music and quick news at the top of the screen"),
             ("Widgets", "Weather, calendar and more on the desktop"),
             ("File Explorer", "Tabs, tags and a fast search"),
-            ("Apps", "Photos, Notepad, Calculator and more"),
+            ("Apps", "Photos, Media Player, Notepad, Task Manager and more"),
+            ("Optional Extras", "Camera, Recorder, Calculator, Daily Tools, Live wallpaper"),
             ("Start with Windows", "AetherRS is there as soon as you sign in"),
             ("Restore point", "A way back for the whole PC. Windows asks first"),
         ];
@@ -542,7 +543,7 @@ impl View {
         }
         for (i, (name, about)) in ROWS.iter().enumerate() {
             let n = i as u8;
-            if i == 4 {
+            if i == 5 {
                 if show {
                     self.lines(&[(X, y + 5.0), (X + COL, y + 5.0)], 1.0, WHITE, 0.12 * a);
                 }

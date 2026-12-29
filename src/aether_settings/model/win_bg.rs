@@ -299,20 +299,8 @@ pub fn pick_program(owner: windows::Win32::Foundation::HWND) -> Option<String> {
 
 /// Windows' color dialog. `now` and the result are RRGGBB.
 pub fn pick_color(owner: windows::Win32::Foundation::HWND, now: &str) -> Option<String> {
-    use windows_sys::Win32::UI::Controls::Dialogs::{ChooseColorW, CC_ANYCOLOR, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW};
     let c = u32::from_str_radix(now.trim(), 16).unwrap_or(0x3B82F6);
-    let swap = |c: u32| (c & 0xFF) << 16 | c & 0xFF00 | c >> 16 & 0xFF; // RRGGBB <-> BBGGRR
-    let mut own = [0x00FF_FFFFu32; 16];
-    // SAFETY: all zeros is a valid CHOOSECOLORW; it and `own` live for the call.
-    unsafe {
-        let mut cc: CHOOSECOLORW = std::mem::zeroed();
-        cc.lStructSize = std::mem::size_of::<CHOOSECOLORW>() as u32;
-        cc.hwndOwner = owner.0;
-        cc.rgbResult = swap(c);
-        cc.lpCustColors = own.as_mut_ptr();
-        cc.Flags = CC_ANYCOLOR | CC_FULLOPEN | CC_RGBINIT;
-        (ChooseColorW(&mut cc) != 0).then(|| format!("{:06X}", swap(cc.rgbResult)))
-    }
+    aether_core::dialogs::pick_color(owner, c, None).map(|rgb| format!("{rgb:06X}"))
 }
 
 pub(super) fn base64_encode(data: &[u8]) -> String {

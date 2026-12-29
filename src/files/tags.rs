@@ -857,28 +857,7 @@ thread_local! {
 }
 
 fn pick_custom_color(owner: HWND, initial_rgb: u32) -> Option<u32> {
-    use windows_sys::Win32::UI::Controls::Dialogs::{ChooseColorW, CC_ANYCOLOR, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW};
-    let swap = |c: u32| ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF);
-    let mut custom = [0x00FF_FFFFu32; 16];
-    for (i, &c) in TAG_PALETTE.iter().enumerate().take(16) {
-        custom[i] = swap(c);
-    }
-    let mut cc = CHOOSECOLORW {
-        lStructSize: std::mem::size_of::<CHOOSECOLORW>() as u32,
-        hwndOwner: owner.0,
-        hInstance: std::ptr::null_mut(),
-        rgbResult: swap(initial_rgb),
-        lpCustColors: custom.as_mut_ptr(),
-        Flags: CC_FULLOPEN | CC_RGBINIT | CC_ANYCOLOR,
-        lCustData: 0,
-        lpfnHook: None,
-        lpTemplateName: std::ptr::null(),
-    };
-    if unsafe { ChooseColorW(&mut cc) } != 0 {
-        Some(swap(cc.rgbResult) & 0x00FF_FFFF)
-    } else {
-        None
-    }
+    aether_core::dialogs::pick_color(owner, initial_rgb, Some(&TAG_PALETTE))
 }
 
 fn refresh_owner_after_tag_change(owner: HWND) {

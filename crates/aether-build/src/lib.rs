@@ -91,24 +91,76 @@ pub fn embed_rc(bin: Option<&str>, rc_path: &Path, meta: &BuildMeta) {
     });
 
     let work_dir = rc_path.parent().unwrap_or_else(|| Path::new("."));
-    let build_rs = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into())).join("build.rs");
-    if !is_fresh(&obj, &[build_rs, rc_path.to_path_buf()]) {
-        fs::write(&dyn_rc, stamped).expect("aether-build: failed to write stamped .rc");
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into()));
+    let mut inputs = vec![
+        manifest_dir.join("build.rs"),
+        manifest_dir.join("Cargo.toml"),
+        rc_path.to_path_buf(),
+    ];
+    for line in raw.lines() {
+        let tr = line.trim();
+        if tr.starts_with("//") {
+            continue;
+        }
+        if tr.contains(" ICON ") || tr.contains(" 24 ") {
+            if let (Some(s), Some(e)) = (tr.find('"'), tr.rfind('"')) {
+                if e > s + 1 {
+                    let dep = work_dir.join(&tr[s + 1..e]);
+                    println!("cargo:rerun-if-changed={}", dep.display());
+                    inputs.push(dep);
+                }
+            }
+        }
+    }
+    let content_same = fs::read_to_string(&dyn_rc).ok().as_deref() == Some(stamped.as_str());
+    if !content_same || !is_fresh(&obj, &inputs) {
+        if !content_same {
+            fs::write(&dyn_rc, &stamped).expect("aether-build: failed to write stamped .rc");
+        }
         compile_rc(&dyn_rc, &obj, work_dir, is_msvc);
     }
     emit_link_arg(bin, &obj);
 }
 
-/// Generate and embed a standard `VERSIONINFO` + icon + optional DPI/ComCtl6 manifest resource.
-pub fn embed_version_manifest(
+/// Compile a raw `.rc` file as-is (e.g., manifest-only `aethershell.rc`) and optionally link it into tests.
+pub fn embed_raw_rc(bin: Option<&str>, rc_path: &Path, extra_deps: &[&Path], also_tests: bool) {
+    println!("cargo:rerun-if-changed={}", rc_path.display());
+    for d in extra_deps {
+        println!("cargo:rerun-if-changed={}", d.display());
+    }
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
+    let stem = bin.unwrap_or_else(|| rc_path.file_stem().and_then(|s| s.to_str()).unwrap_or("app"));
+    let is_msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    let obj = out_dir.join(if is_msvc {
+        format!("{stem}_raw.res")
+    } else {
+        format!("{stem}_raw.o")
+    });
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into()));
+    let mut deps = vec![manifest_dir.join("build.rs"), rc_path.to_path_buf()];
+    deps.extend(extra_deps.iter().map(|p| p.to_path_buf()));
+    let work_dir = rc_path.parent().unwrap_or_else(|| Path::new("."));
+    if !is_fresh(&obj, &deps) {
+        compile_rc(rc_path, &obj, work_dir, is_msvc);
+    }
+    emit_link_arg(bin, &obj);
+    if also_tests {
+        println!("cargo:rustc-link-arg-tests={}", obj.display());
+    }
+}
+
+/// Generate and embed a standard `VERSIONINFO` + optional icon + optional DPI/ComCtl6 manifest resource.
+pub fn embed_version_manifest_opt(
     bin: Option<&str>,
     original_exe: &str,
     description: &str,
-    icon: &Path,
+    icon: Option<&Path>,
     manifest: Option<&Path>,
     meta: &BuildMeta,
 ) {
-    println!("cargo:rerun-if-changed={}", icon.display());
+    if let Some(ic) = icon {
+        println!("cargo:rerun-if-changed={}", ic.display());
+    }
     if let Some(m) = manifest {
         println!("cargo:rerun-if-changed={}", m.display());
     }
@@ -122,34 +174,57 @@ pub fn embed_version_manifest(
         format!("{stem}_ver.o")
     });
 
-    let build_rs = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into())).join("build.rs");
-    let mut deps = vec![build_rs, icon.to_path_buf()];
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into()));
+    let mut deps = vec![manifest_dir.join("build.rs"), manifest_dir.join("Cargo.toml")];
+    if let Some(ic) = icon {
+        deps.push(ic.to_path_buf());
+    }
     if let Some(m) = manifest {
         deps.push(m.to_path_buf());
     }
-    if !is_fresh(&obj, &deps) {
-        let icon_s = icon.display().to_string().replace('\\', "/");
-        let manifest_line = manifest
-            .map(|m| format!("1 24 \"{}\"\n", m.display().to_string().replace('\\', "/")))
-            .unwrap_or_default();
-        let text = format!(
-            "1 ICON \"{icon_s}\"\n{manifest_line}1 VERSIONINFO\n\
-             FILEVERSION {}\nPRODUCTVERSION {}\nFILEOS 0x40004\nFILETYPE 0x1\n\
-             BEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n    BLOCK \"040904B0\"\n    BEGIN\n\
-                   VALUE \"FileDescription\", \"{description}\"\n\
-                   VALUE \"ProductName\", \"AetherRS\"\n\
-                   VALUE \"CompanyName\", \"AetherRS\"\n\
-                   VALUE \"FileVersion\", \"{}\"\n\
-                   VALUE \"ProductVersion\", \"{}\"\n\
-                   VALUE \"OriginalFilename\", \"{original_exe}\"\n\
-             \x20   END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n    VALUE \"Translation\", 0x409, 1200\n  END\nEND\n",
-            meta.ver_comma, meta.ver_comma, meta.ver_dot, meta.ver_dot
-        );
-        fs::write(&rc_file, text).expect("aether-build: failed to write generated .rc");
-        let work_dir = icon.parent().unwrap_or_else(|| Path::new("."));
+    let icon_line = icon
+        .map(|ic| format!("1 ICON \"{}\"\n", ic.display().to_string().replace('\\', "/")))
+        .unwrap_or_default();
+    let manifest_line = manifest
+        .map(|m| format!("1 24 \"{}\"\n", m.display().to_string().replace('\\', "/")))
+        .unwrap_or_default();
+    let text = format!(
+        "{icon_line}{manifest_line}1 VERSIONINFO\n\
+         FILEVERSION {}\nPRODUCTVERSION {}\nFILEOS 0x40004\nFILETYPE 0x1\n\
+         BEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n    BLOCK \"040904B0\"\n    BEGIN\n\
+               VALUE \"FileDescription\", \"{description}\"\n\
+               VALUE \"ProductName\", \"AetherRS\"\n\
+               VALUE \"CompanyName\", \"AetherRS\"\n\
+               VALUE \"FileVersion\", \"{}\"\n\
+               VALUE \"ProductVersion\", \"{}\"\n\
+               VALUE \"OriginalFilename\", \"{original_exe}\"\n\
+         \x20   END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n    VALUE \"Translation\", 0x409, 1200\n  END\nEND\n",
+        meta.ver_comma, meta.ver_comma, meta.ver_dot, meta.ver_dot
+    );
+    let content_same = fs::read_to_string(&rc_file).ok().as_deref() == Some(text.as_str());
+    if !content_same || !is_fresh(&obj, &deps) {
+        if !content_same {
+            fs::write(&rc_file, &text).expect("aether-build: failed to write generated .rc");
+        }
+        let work_dir = icon
+            .and_then(|p| p.parent())
+            .or_else(|| manifest.and_then(|p| p.parent()))
+            .unwrap_or_else(|| Path::new("."));
         compile_rc(&rc_file, &obj, work_dir, is_msvc);
     }
     emit_link_arg(bin, &obj);
+}
+
+/// Generate and embed a standard `VERSIONINFO` + icon + optional DPI/ComCtl6 manifest resource.
+pub fn embed_version_manifest(
+    bin: Option<&str>,
+    original_exe: &str,
+    description: &str,
+    icon: &Path,
+    manifest: Option<&Path>,
+    meta: &BuildMeta,
+) {
+    embed_version_manifest_opt(bin, original_exe, description, Some(icon), manifest, meta);
 }
 
 fn stamp_version(raw: &str, meta: &BuildMeta) -> String {

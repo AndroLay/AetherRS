@@ -397,45 +397,59 @@ pub struct PrintJob {
 impl Drop for PrintJob {
     fn drop(&mut self) {
         // SAFETY: the DC came from PrintDlgW and belongs to this job alone.
-        unsafe { windows_sys::Win32::Graphics::Gdi::DeleteDC(self.dc as _) };
+        let _ = unsafe { windows::Win32::Graphics::Gdi::DeleteDC(windows::Win32::Graphics::Gdi::HDC(self.dc as *mut _)) };
     }
 }
 
 /// Ask for a printer. None = the user changed their mind.
 pub fn ask_printer(owner: HWND, pages: u32) -> Option<PrintJob> {
-    use windows_sys::Win32::UI::Controls::Dialogs::{PrintDlgW, PD_NOSELECTION, PD_PAGENUMS, PD_RETURNDC, PD_USEDEVMODECOPIESANDCOLLATE, PRINTDLGW};
+    use windows::Win32::Foundation::GlobalFree;
+    use windows::Win32::UI::Controls::Dialogs::{
+        PrintDlgW, PD_NOSELECTION, PD_PAGENUMS, PD_RETURNDC, PD_USEDEVMODECOPIESANDCOLLATE, PRINTDLGW,
+    };
     // SAFETY: a plain structure; its two handles are given back.
     unsafe {
         let mut d: PRINTDLGW = std::mem::zeroed();
         d.lStructSize = std::mem::size_of::<PRINTDLGW>() as u32;
-        d.hwndOwner = owner.0;
+        d.hwndOwner = owner;
         d.Flags = PD_RETURNDC | PD_NOSELECTION | PD_USEDEVMODECOPIESANDCOLLATE;
         d.nCopies = 1;
         let last = pages.min(u32::from(u16::MAX)) as u16;
         (d.nMinPage, d.nMaxPage, d.nFromPage, d.nToPage) = (1, last, 1, last);
-        let ok = PrintDlgW(&mut d) != 0 && !d.hDC.is_null();
-        windows_sys::Win32::Foundation::GlobalFree(d.hDevMode);
-        windows_sys::Win32::Foundation::GlobalFree(d.hDevNames);
-        let some = d.Flags & PD_PAGENUMS != 0;
-        ok.then(|| PrintJob { dc: d.hDC as isize, pages: some.then_some((u32::from(d.nFromPage), u32::from(d.nToPage))) })
+        let ok = PrintDlgW(&mut d).as_bool() && !d.hDC.is_invalid();
+        if !d.hDevMode.is_invalid() {
+            let _ = GlobalFree(Some(d.hDevMode));
+        }
+        if !d.hDevNames.is_invalid() {
+            let _ = GlobalFree(Some(d.hDevNames));
+        }
+        let some = (d.Flags.0 & PD_PAGENUMS.0) != 0;
+        ok.then(|| PrintJob { dc: d.hDC.0 as isize, pages: some.then_some((u32::from(d.nFromPage), u32::from(d.nToPage))) })
     }
 }
 
 /// Print pages as large as the paper allows, turned when they lie the other way. `page(number from 0, width in pixels)`.
 pub fn print_pages(job: PrintJob, title: &str, count: u32, page: impl Fn(u32, u32) -> Result<BgraImage, String>) -> Result<(), String> {
-    use windows_sys::Win32::Graphics::Gdi::{
-        GetDeviceCaps, SetStretchBltMode, StretchDIBits as Stretch, BITMAPINFO as Info, BITMAPINFOHEADER as Head, BI_RGB as RGB, DIB_RGB_COLORS as COLORS, HALFTONE, HORZRES, SRCCOPY as COPY,
-        VERTRES,
+    use windows::core::PCWSTR;
+    use windows::Win32::Graphics::Gdi::{
+        GetDeviceCaps, SetStretchBltMode, StretchDIBits as Stretch, BITMAPINFO as Info, BITMAPINFOHEADER as Head, BI_RGB as RGB,
+        DIB_RGB_COLORS as COLORS, HALFTONE, HDC, HORZRES, SRCCOPY as COPY, VERTRES,
     };
-    use windows_sys::Win32::Storage::Xps::{AbortDoc, EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};
-    let dc = job.dc as windows_sys::Win32::Graphics::Gdi::HDC;
+    use windows::Win32::Storage::Xps::{AbortDoc, EndDoc, EndPage, StartDocW, StartPage, DOCINFOW};
+    let dc = HDC(job.dc as *mut _);
     let (from, to) = job.pages.unwrap_or((1, count));
     let name = to_wide_z(title);
     // SAFETY: the DC of a printer that lives as long as `job`; every picture holds w*h pixels.
     unsafe {
-        let (pw, ph) = (GetDeviceCaps(dc, HORZRES as i32).max(1), GetDeviceCaps(dc, VERTRES as i32).max(1));
+        let (pw, ph) = (GetDeviceCaps(Some(dc), HORZRES).max(1), GetDeviceCaps(Some(dc), VERTRES).max(1));
         SetStretchBltMode(dc, HALFTONE);
-        let di = DOCINFOW { cbSize: std::mem::size_of::<DOCINFOW>() as i32, lpszDocName: name.as_ptr(), lpszOutput: null(), lpszDatatype: null(), fwType: 0 };
+        let di = DOCINFOW {
+            cbSize: std::mem::size_of::<DOCINFOW>() as i32,
+            lpszDocName: PCWSTR(name.as_ptr()),
+            lpszOutput: PCWSTR::null(),
+            lpszDatatype: PCWSTR::null(),
+            fwType: 0,
+        };
         if StartDocW(dc, &di) <= 0 {
             return Err("Windows could not start printing".into());
         }
@@ -451,10 +465,10 @@ pub fn print_pages(job: PrintJob, title: &str, count: u32, page: impl Fn(u32, u3
             let k = (pw as f64 / im.w.max(1) as f64).min(ph as f64 / im.h.max(1) as f64);
             let (w, h) = (((im.w as f64 * k) as i32).clamp(1, pw), ((im.h as f64 * k) as i32).clamp(1, ph));
             let bi = Info {
-                bmiHeader: Head { biSize: std::mem::size_of::<Head>() as u32, biWidth: im.w as i32, biHeight: -(im.h as i32), biPlanes: 1, biBitCount: 32, biCompression: RGB, ..std::mem::zeroed() },
+                bmiHeader: Head { biSize: std::mem::size_of::<Head>() as u32, biWidth: im.w as i32, biHeight: -(im.h as i32), biPlanes: 1, biBitCount: 32, biCompression: RGB.0, ..std::mem::zeroed() },
                 bmiColors: [std::mem::zeroed()],
             };
-            let ok = StartPage(dc) > 0 && Stretch(dc, (pw - w) / 2, (ph - h) / 2, w, h, 0, 0, im.w as i32, im.h as i32, im.px.as_ptr().cast(), &bi, COLORS, COPY) != 0 && EndPage(dc) > 0;
+            let ok = StartPage(dc) > 0 && Stretch(dc, (pw - w) / 2, (ph - h) / 2, w, h, 0, 0, im.w as i32, im.h as i32, Some(im.px.as_ptr().cast()), &bi, COLORS, COPY) != 0 && EndPage(dc) > 0;
             if !ok {
                 AbortDoc(dc);
                 return Err("The printer stopped. Look at its queue in Windows".into());

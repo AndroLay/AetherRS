@@ -190,10 +190,9 @@ pub fn run_standalone_island() -> i32 {
     if full_shell_running() {
         return 0;
     }
-    let mtx = unsafe { CreateMutexW(None, false, w!("AetherRSIslandStandalone")) }.ok();
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+    let Some(_single) = aether_core::instance::SingleInstance::acquire("AetherRSIslandStandalone") else {
         return 0;
-    }
+    };
     if !init_d2d_runtime() {
         return 1;
     }
@@ -243,9 +242,7 @@ pub fn run_standalone_island() -> i32 {
             DispatchMessageW(&msg);
         }
     }
-    if let Some(m) = mtx {
-        let _ = unsafe { CloseHandle(m) };
-    }
+    drop(_single);
     0
 }
 
@@ -374,16 +371,24 @@ pub fn run_standalone_widgets() -> i32 {
         super::overlay::selftest_windows();
         return 0;
     }
-    // The self-test runs on a desktop of its own, next to the running shell.
-    let memtest = cfg!(debug_assertions) && args.iter().any(|a| a == "--memtest");
-    let selftest = memtest || (cfg!(debug_assertions) && args.iter().any(|a| a == "--selftest"));
+    // The self-test runs on a desktop of its own, next to the running shell (debug builds only).
+    #[cfg(debug_assertions)]
+    let memtest = args.iter().any(|a| a == "--memtest");
+    #[cfg(debug_assertions)]
+    let selftest = memtest || args.iter().any(|a| a == "--selftest");
+    #[cfg(not(debug_assertions))]
+    let selftest = false;
     if !selftest && full_shell_running() {
         return 0;
     }
-    let mtx = unsafe { CreateMutexW(None, false, w!("AetherRSWidgetsStandalone")) }.ok();
-    if !selftest && unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        return 0;
-    }
+    let _single = if selftest {
+        None
+    } else {
+        match aether_core::instance::SingleInstance::acquire("AetherRSWidgetsStandalone") {
+            Some(g) => Some(g),
+            None => return 0,
+        }
+    };
     if !init_d2d_runtime() {
         return 1;
     }
@@ -459,9 +464,7 @@ pub fn run_standalone_widgets() -> i32 {
             DispatchMessageW(&msg);
         }
     }
-    if let Some(m) = mtx {
-        let _ = unsafe { CloseHandle(m) };
-    }
+    drop(_single);
     0
 }
 

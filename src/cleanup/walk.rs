@@ -98,8 +98,7 @@ pub fn pool<T: Send, S: Send>(todo: Vec<T>, state: &(dyn Fn() -> S + Sync), work
                             }
                         });
                         let Some(t) = next else { return st };
-                        // One folder that goes wrong must not leave the others waiting.
-                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(t, &mut st, &mut mine)));
+                        work(t, &mut st, &mut mine);
                         if mine.len() > 1 {
                             let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
                             if q.0.len() < threads {

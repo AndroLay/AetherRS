@@ -626,10 +626,16 @@ pub fn edit_event(day: (i32, u8, u8), event: Option<CalEvent>) {
         }
     };
     let started = std::thread::Builder::new().name("aether-event".into()).spawn(move || {
+        struct ResetOpen;
+        impl Drop for ResetOpen {
+            fn drop(&mut self) {
+                OPEN.store(false, Ordering::Release);
+            }
+        }
+        let _guard = ResetOpen;
         // SAFETY: only this thread.
         unsafe { windows::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
-        OPEN.store(false, Ordering::Release);
+        run();
     });
     if started.is_err() {
         OPEN.store(false, Ordering::Release);

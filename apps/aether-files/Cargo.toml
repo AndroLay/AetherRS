@@ -1,0 +1,17 @@
+[package]
+name = "aether-files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "AetherRS File Explorer (isolated unwind-safe binary for third-party COM preview handlers)"
+
+[[bin]]
+name = "aetherfiles"
+path = "src/main.rs"
+
+[dependencies]
+aether-rs = { path = "../.." }
+
+[build-dependencies]
+aether-build = { path = "../../crates/aether-build" }

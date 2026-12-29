@@ -131,6 +131,52 @@ pub fn restore_window(h: HWND, key: &str) -> bool {
     }
 }
 
+/// Unified `WM_NCHITTEST` helper for borderless resizable windows.
+///
+/// Returns resize border codes (`HTLEFT`..`HTBOTTOMRIGHT`) within `resize_px` of window edges
+/// when not maximized, `HTCAPTION` inside the top drag strip (`caption_h`) outside
+/// `caption_right_exclude` (e.g., caption buttons), and `HTCLIENT` everywhere else.
+pub fn borderless_hittest(
+    h: HWND,
+    lp: LPARAM,
+    resize_px: i32,
+    caption_h: i32,
+    caption_right_exclude: i32,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::LRESULT;
+    let x = (lp.0 & 0xFFFF) as i16 as i32;
+    let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
+    let mut r = RECT::default();
+    if unsafe { GetWindowRect(h, &mut r) }.is_err() {
+        return LRESULT(HTCLIENT as isize);
+    }
+    let zoomed = unsafe { IsZoomed(h) }.as_bool();
+    if !zoomed && resize_px > 0 {
+        let on_l = x < r.left + resize_px;
+        let on_r = x >= r.right - resize_px;
+        let on_t = y < r.top + resize_px;
+        let on_b = y >= r.bottom - resize_px;
+        let hit = match (on_l, on_r, on_t, on_b) {
+            (true, _, true, _) => HTTOPLEFT,
+            (_, true, true, _) => HTTOPRIGHT,
+            (true, _, _, true) => HTBOTTOMLEFT,
+            (_, true, _, true) => HTBOTTOMRIGHT,
+            (true, _, _, _) => HTLEFT,
+            (_, true, _, _) => HTRIGHT,
+            (_, _, true, _) => HTTOP,
+            (_, _, _, true) => HTBOTTOM,
+            _ => 0,
+        };
+        if hit != 0 {
+            return LRESULT(hit as isize);
+        }
+    }
+    if y >= r.top && y < r.top + caption_h && x < r.right - caption_right_exclude {
+        return LRESULT(HTCAPTION as isize);
+    }
+    LRESULT(HTCLIENT as isize)
+}
+
 /// Show a new top-level window already painted, with Windows' normal opening animation. Use instead of
 /// `ShowWindow(h, SW_SHOW)` for the first show of an app window.
 ///
