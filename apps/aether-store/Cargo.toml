@@ -12,12 +12,13 @@ path = "src/main.rs"
 
 [dependencies]
 aether-core = { path = "../../crates/aether-core" }
+aether-http = { path = "../../crates/aether-http" }
+aether-json = { path = "../../crates/aether-json" }
 aether-pack = { path = "../../crates/aether-pack" }
 aether-ui = { path = "../../crates/aether-ui" }
 aether-zip = { path = "../../crates/aether-zip" }
 windows = { version = "0.61", features = [
     "Win32_Foundation",
-    "Win32_Networking_WinHttp",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }

@@ -2251,12 +2251,47 @@ pub fn download_and_launch_update(tag: &str, silent: bool) -> Result<String, Str
     let from = format!("https://github.com/AndroLay/AetherRS/releases/download/{clean_tag}");
     let dst = std::env::temp_dir().join(format!("AetherRS-Update-{clean_tag}.exe"));
     let sums = dst.with_extension("sha256");
+    let sig_file = dst.with_extension("sig");
     fetch(&format!("{from}/AetherRS-Setup.exe"), &dst)?;
-    let list = fetch(&format!("{from}/SHA256SUMS.txt"), &sums).and_then(|()| std::fs::read_to_string(&sums).map_err(|e| e.to_string()));
+    let list_bytes = fetch(&format!("{from}/SHA256SUMS.txt"), &sums)
+        .and_then(|()| std::fs::read(&sums).map_err(|e| e.to_string()));
     let _ = std::fs::remove_file(&sums);
+    let list = list_bytes
+        .as_ref()
+        .ok()
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .map(str::to_string);
+
+    // Optional/enforced Windows CNG ECDSA P-256 signature verification (`SHA256SUMS.sig`) + anti-downgrade.
+    let sig_raw = fetch(&format!("{from}/SHA256SUMS.sig"), &sig_file)
+        .and_then(|()| std::fs::read_to_string(&sig_file).map_err(|e| e.to_string()));
+    let _ = std::fs::remove_file(&sig_file);
+    if let Ok(sig_txt) = sig_raw {
+        let env = aether_core::crypto::SigEnvelope::parse(&sig_txt).map_err(|e| {
+            let _ = std::fs::remove_file(&dst);
+            format!("Invalid release signature envelope for {clean_tag}: {e}")
+        })?;
+        let ini = crate::ini::IniStore::new();
+        let min_ts = ini
+            .get("updates", "last_published_at")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(0);
+        if aether_core::crypto::has_embedded_keys() {
+            let payload = list_bytes.as_deref().unwrap_or(&[]);
+            aether_core::crypto::verify_envelope(&env, payload, min_ts, &[]).map_err(|e| {
+                let _ = std::fs::remove_file(&dst);
+                format!("Rejected untrusted AetherRS {clean_tag} release signature: {e}")
+            })?;
+            let _ = ini.set("updates", "last_published_at", &env.published_at.to_string());
+        }
+    } else if aether_core::crypto::has_embedded_keys() {
+        let _ = std::fs::remove_file(&dst);
+        return Err(format!("Missing required CNG signature SHA256SUMS.sig for AetherRS {clean_tag}"));
+    }
+
     // Half a file, or one that is not what was released, is never started.
     let file = std::fs::read(&dst).unwrap_or_default();
-    let whole = file.len() > 256 * 1024 && list.is_ok_and(|l| is_listed(&l, "AetherRS-Setup.exe", &file));
+    let whole = file.len() > 256 * 1024 && list.is_some_and(|l| is_listed(&l, "AetherRS-Setup.exe", &file));
     if !whole {
         let _ = std::fs::remove_file(&dst);
         return Err(format!("The download of AetherRS {clean_tag} doesn't match its checksum"));

@@ -1,0 +1,7 @@
+[package]
+name = "aether-json"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Zero-dependency JSON parser and serializer shared across AetherRS apps and CLI"

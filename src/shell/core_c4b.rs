@@ -161,6 +161,10 @@ pub fn on_timer(id: i32) {
             PEEK.set(false);
             apply_pills(false);
         }
+        super::state::T_LOOK_ROLLBACK => {
+            kill_timer(super::state::T_LOOK_ROLLBACK);
+            restore_pending_look_rollback();
+        }
         super::state::T_LOOK => super::core_c4::look_now(),
         super::state::T_WA_REFIT => super::core_c3::refit_after_appbar(),
         T_FGPOLL => {
@@ -240,6 +244,53 @@ pub fn on_timer(id: i32) {
         }
         _ => {}
     }
+}
+
+/// Auto-revert unconfirmed Store Look preview after 15 seconds (strictly Look appearance keys only).
+fn restore_pending_look_rollback() {
+    const LOOK_KEYS: &[(&str, &str)] = &[
+        ("shell", "theme"),
+        ("shell", "mode"),
+        ("shell", "barzoom"),
+        ("shell", "notch"),
+        ("shell", "notchshape"),
+        ("shell", "notchstyle"),
+        ("shell", "accent"),
+        ("shell", "tbcolormode"),
+        ("shell", "tbcolor"),
+        ("shell", "iconframe"),
+        ("shell", "corners"),
+        ("shell", "glass"),
+        ("shell", "animpreset"),
+    ];
+    let store_dir = crate::ini::install_dir().join("store");
+    let flag = store_dir.join("pending_look_rollback.flag");
+    let snap_path = store_dir.join("last_known_look.ini");
+    if !flag.is_file() || !snap_path.is_file() {
+        return;
+    }
+    let _ = std::fs::remove_file(&flag);
+    let snap = crate::ini::IniStore::from_path(snap_path);
+    let cur = crate::ini::IniStore::new();
+    for &(sec, key) in LOOK_KEYS {
+        if let Some(v) = snap.get(sec, key) {
+            if !v.is_empty() {
+                let _ = cur.set(sec, key, &v);
+            }
+        }
+    }
+    let msg = WM_AETHER_SETTINGS.get();
+    if msg != 0 {
+        let _ = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(windows::Win32::UI::WindowsAndMessaging::HWND_BROADCAST),
+                msg,
+                WPARAM(0),
+                LPARAM(0),
+            )
+        };
+    }
+    super::popups::message("Reverted to previous look", 0xE7A7, false, 2400);
 }
 
 // ---------------------------------------------------------------- Windows key
@@ -1103,6 +1154,19 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             apply_wallpaper_surface_tint();
             invalidate_pills(true, true);
             super::notch::notch_invalidate();
+            return LRESULT(1);
+        }
+        if wp.0 == 0x5242 {
+            // Store live Look preview started: arm 15-second auto-rollback timer in Shell.
+            set_timer(super::state::T_LOOK_ROLLBACK, 15_000);
+            super::popups::message("Previewing look — reverts in 15s unless kept", 0xE790, false, 3000);
+            // Fall through so normal settings reload applies the previewed look immediately.
+        }
+        if wp.0 == 0x4B50 {
+            // User confirmed Keep on Look preview: disarm 15-second rollback timer.
+            kill_timer(super::state::T_LOOK_ROLLBACK);
+            let pending = crate::ini::install_dir().join("store").join("pending_look_rollback.flag");
+            let _ = std::fs::remove_file(pending);
             return LRESULT(1);
         }
         if wp.0 == 0x5747 {

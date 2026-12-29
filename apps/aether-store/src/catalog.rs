@@ -1,17 +1,13 @@
-//! Store v2 catalog model, built-in curated packs, and native WinHttp GitHub catalog sync.
+//! Store v2 catalog model, built-in curated packs, and CNG-verified WinHttp GitHub catalog sync.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
-use aether_core::wide::{pcw, to_wide_z};
-use windows::core::PCWSTR;
-use windows::Win32::Networking::WinHttp::{
-    WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
-    WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-    WinHttpSendRequest, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD,
-    WINHTTP_FLAG_SECURE, WINHTTP_QUERY_ETAG, WINHTTP_QUERY_FLAG_NUMBER,
-    WINHTTP_QUERY_STATUS_CODE,
-};
+use aether_core::crypto::{has_embedded_keys, verify_envelope, SigEnvelope};
+use aether_core::ini::IniStore;
+use aether_http::{https_get, GetResult};
+use aether_json::Json;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum StoreNav {
@@ -583,134 +579,205 @@ pub fn builtin_packs() -> Vec<StorePack> {
     ]
 }
 
-/// Perform a conditional (`If-None-Match` ETag) native WinHttp fetch of the official
-/// GitHub catalog (`AndroLay/aetherrs-catalog`) AND `revoked.json`, caching locally for offline-first use.
-pub fn fetch_github_catalog() -> (SyncStatus, RevokedList) {
+/// Result of syncing `catalog.json` + `revoked.json` (with CNG signature & anti-downgrade checks).
+#[derive(Clone, Debug)]
+pub struct CatalogSyncResult {
+    pub status: SyncStatus,
+    pub revoked: RevokedList,
+    pub online_packs: Vec<StorePack>,
+    /// Map of `pack.id` -> `(download_url, expected_sha256)` for remote `.aetherpack` bundles.
+    pub remote_sources: HashMap<String, (String, Option<String>)>,
+}
+
+fn parse_nav_str(s: &str) -> StoreNav {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "theme" | "global" | "global-theme" | "themes" => StoreNav::GlobalThemes,
+        "icon" | "icons" | "icon-theme" => StoreNav::IconThemes,
+        "cursor" | "cursors" | "cursor-theme" => StoreNav::CursorThemes,
+        "widget" | "widgets" => StoreNav::DesktopWidgets,
+        "notch" | "island" | "notch-style" => StoreNav::NotchStyles,
+        "setup" | "setups" | "community-setup" => StoreNav::CommunitySetups,
+        _ => StoreNav::GlobalThemes,
+    }
+}
+
+fn parse_hex_rgb(hex: &str) -> (u8, u8, u8) {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() == 6 {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&h[0..2], 16),
+            u8::from_str_radix(&h[2..4], 16),
+            u8::from_str_radix(&h[4..6], 16),
+        ) {
+            return (r, g, b);
+        }
+    }
+    (139, 92, 246)
+}
+
+/// Parse real online packs from verified `catalog.json` via zero-dependency `aether-json`.
+pub fn parse_catalog_json(raw: &str) -> (Vec<StorePack>, HashMap<String, (String, Option<String>)>) {
+    let mut packs = Vec::new();
+    let mut remotes = HashMap::new();
+    let Ok(doc) = Json::parse(raw) else {
+        return (packs, remotes);
+    };
+    let Some(arr) = doc.get("packs").and_then(Json::as_array) else {
+        return (packs, remotes);
+    };
+    for item in arr.iter().take(256) {
+        let Some(id) = item.get_str("id").filter(|s| !s.trim().is_empty()) else {
+            continue;
+        };
+        let name = item.get_str("name").unwrap_or(id).to_string();
+        let nav = parse_nav_str(item.get_str("category").unwrap_or("theme"));
+        let creator = item.get_str("creator").unwrap_or("@community").to_string();
+        let verified = item.get_bool("verified").unwrap_or(false);
+        let version = item.get_str("version").unwrap_or("1.0.0").to_string();
+        let size_label = item.get_str("size").unwrap_or("Pack").to_string();
+        let license = item.get_str("license").unwrap_or("Apache-2.0").to_string();
+        let rating = item.get_f64("rating").unwrap_or(4.8) as f32;
+        let review_count = item.get_u64("reviews").unwrap_or(0) as u32;
+        let installs_label = item.get_str("installs").unwrap_or("Community").to_string();
+        let summary = item.get_str("summary").unwrap_or("Verified declarative AetherRS pack.").to_string();
+        let accent = parse_hex_rgb(item.get_str("accent").unwrap_or("#8B5CF6"));
+        let dark_preview = item.get_bool("dark").unwrap_or(true);
+        let tags: Vec<String> = item
+            .get("tags")
+            .and_then(Json::as_array)
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        let mut apply_ini = Vec::new();
+        if let Some(ini_obj) = item.get("ini").and_then(Json::as_object) {
+            for (k, v) in ini_obj {
+                if let (Some((sec, key)), Some(val)) = (k.split_once('.'), v.as_str()) {
+                    apply_ini.push((sec.to_string(), key.to_string(), val.to_string()));
+                }
+            }
+        }
+        if let Some(url) = item.get_str("download_url") {
+            if url.starts_with("https://github.com/AndroLay/")
+                || url.starts_with("https://raw.githubusercontent.com/AndroLay/")
+            {
+                let sha = item.get_str("sha256").map(|s| s.trim().to_ascii_lowercase());
+                remotes.insert(id.to_string(), (url.to_string(), sha));
+            }
+        }
+        packs.push(StorePack {
+            id: id.to_string(),
+            name,
+            nav,
+            creator,
+            verified,
+            version,
+            size_label,
+            license,
+            rating,
+            review_count,
+            installs_label,
+            summary,
+            accent,
+            dark_preview,
+            is_builtin: false,
+            spotlight: false,
+            tags,
+            palette: vec![(22, 22, 34), accent],
+            components: vec!["Declarative .aetherpack (0 executables)".into()],
+            changelog: item.get_str("changelog").unwrap_or("Online catalog release.").to_string(),
+            apply_ini,
+            widget_id: item.get_str("widget_id").map(str::to_string),
+            discussion_id: item.get_u64("discussion_id"),
+            reviews: vec![],
+        });
+    }
+    (packs, remotes)
+}
+
+/// Perform conditional (`If-None-Match` ETag) WinHttp fetch of the official GitHub catalog
+/// (`catalog.json` + `.sig`) and `revoked.json` (+ `.sig`), verifying CNG signatures + anti-downgrade
+/// with automatic offline-first cache fallback.
+pub fn fetch_github_catalog() -> CatalogSyncResult {
     let cache_dir = store_root().join("cache");
     let _ = fs::create_dir_all(&cache_dir);
-    let status = fetch_github_file(
-        "/AndroLay/aetherrs-catalog/main/catalog.json",
-        &cache_dir.join("catalog.json"),
-        &cache_dir.join("catalog.etag"),
-    );
+    let catalog_file = cache_dir.join("catalog.json");
     let revoked_file = cache_dir.join("revoked.json");
-    let _ = fetch_github_file(
+
+    let status = fetch_signed_github_file(
+        "/AndroLay/aetherrs-catalog/main/catalog.json",
+        "/AndroLay/aetherrs-catalog/main/catalog.json.sig",
+        &catalog_file,
+        &cache_dir.join("catalog.etag"),
+        "catalog_published_at",
+    );
+    let _ = fetch_signed_github_file(
         "/AndroLay/aetherrs-catalog/main/revoked.json",
+        "/AndroLay/aetherrs-catalog/main/revoked.json.sig",
         &revoked_file,
         &cache_dir.join("revoked.etag"),
+        "revoked_published_at",
     );
+
     let revoked = fs::read_to_string(&revoked_file)
         .ok()
         .map(|raw| RevokedList::parse(&raw))
         .unwrap_or_default();
-    (status, revoked)
+    let (online_packs, remote_sources) = fs::read_to_string(&catalog_file)
+        .ok()
+        .map(|raw| parse_catalog_json(&raw))
+        .unwrap_or_default();
+
+    CatalogSyncResult {
+        status,
+        revoked,
+        online_packs,
+        remote_sources,
+    }
 }
 
-fn fetch_github_file(url_path: &str, json_file: &std::path::Path, etag_file: &std::path::Path) -> SyncStatus {
+fn fetch_signed_github_file(
+    url_path: &str,
+    sig_path: &str,
+    json_file: &std::path::Path,
+    etag_file: &std::path::Path,
+    ts_key: &str,
+) -> SyncStatus {
+    let ua = concat!("AetherRS-Store/", env!("CARGO_PKG_VERSION"));
     let prev_etag = fs::read_to_string(etag_file).ok().map(|s| s.trim().to_string());
-
-    let ua = to_wide_z(concat!("AetherRS-Store/", env!("CARGO_PKG_VERSION")));
-    let host = to_wide_z("raw.githubusercontent.com");
-    let path = to_wide_z(url_path);
-    let verb = to_wide_z("GET");
-
-    // SAFETY: WinHttp handles are strictly paired with `WinHttpCloseHandle` before returning.
-    unsafe {
-        let session = WinHttpOpen(
-            pcw(&ua),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        );
-        if session.is_null() {
-            return SyncStatus::OfflineLocal;
-        }
-        let _ = WinHttpSetTimeouts(session, 5_000, 5_000, 10_000, 15_000);
-        let conn = WinHttpConnect(session, pcw(&host), 443, 0);
-        if conn.is_null() {
-            let _ = WinHttpCloseHandle(session);
-            return SyncStatus::OfflineLocal;
-        }
-        let req = WinHttpOpenRequest(
-            conn,
-            pcw(&verb),
-            pcw(&path),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            std::ptr::null(),
-            WINHTTP_FLAG_SECURE,
-        );
-        if req.is_null() {
-            let _ = WinHttpCloseHandle(conn);
-            let _ = WinHttpCloseHandle(session);
-            return SyncStatus::OfflineLocal;
-        }
-        if let Some(et) = prev_etag.as_deref().filter(|s| !s.is_empty()) {
-            let hdr = to_wide_z(&format!("If-None-Match: {et}\r\n"));
-            let _ = WinHttpAddRequestHeaders(req, &hdr[..hdr.len() - 1], WINHTTP_ADDREQ_FLAG_ADD);
-        }
-        let sent = WinHttpSendRequest(req, None, None, 0, 0, 0).is_ok()
-            && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok();
-        let mut status = SyncStatus::OfflineLocal;
-        if sent {
-            let mut code = 0u32;
-            let mut len = std::mem::size_of::<u32>() as u32;
-            if WinHttpQueryHeaders(
-                req,
-                WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                PCWSTR::null(),
-                Some((&mut code as *mut u32).cast()),
-                &mut len,
-                std::ptr::null_mut(),
-            )
-            .is_ok()
-            {
-                if code == 304 && json_file.is_file() {
-                    status = SyncStatus::Synced;
-                } else if code == 200 {
-                    let mut body = Vec::new();
-                    let mut avail = 0u32;
-                    while WinHttpQueryDataAvailable(req, &mut avail).is_ok() && avail > 0 {
-                        let chunk = (avail as usize).min(64 * 1024);
-                        if body.len() + chunk > 2 * 1024 * 1024 {
-                            break;
-                        }
-                        let mut buf = vec![0u8; chunk];
-                        let mut read = 0u32;
-                        if WinHttpReadData(req, buf.as_mut_ptr().cast(), chunk as u32, &mut read).is_err()
-                            || read == 0
-                        {
-                            break;
-                        }
-                        body.extend_from_slice(&buf[..read as usize]);
+    match https_get(ua, "raw.githubusercontent.com", 443, url_path, prev_etag.as_deref(), &[], 2 * 1024 * 1024) {
+        Ok(GetResult::NotModified) if json_file.is_file() => SyncStatus::Synced,
+        Ok(GetResult::Ok { body, etag }) if !body.is_empty() => {
+            let sig_opt = match https_get(ua, "raw.githubusercontent.com", 443, sig_path, None, &[], 4096) {
+                Ok(GetResult::Ok { body: sb, .. }) => String::from_utf8(sb).ok(),
+                _ => None,
+            };
+            if let Some(sig_txt) = sig_opt {
+                let Ok(env) = SigEnvelope::parse(&sig_txt) else {
+                    return SyncStatus::OfflineLocal;
+                };
+                if has_embedded_keys() {
+                    let ini = IniStore::new();
+                    let min_ts = ini
+                        .get("store", ts_key)
+                        .and_then(|v| v.trim().parse::<u64>().ok())
+                        .unwrap_or(0);
+                    if verify_envelope(&env, &body, min_ts, &[]).is_err() {
+                        return SyncStatus::OfflineLocal;
                     }
-                    if !body.is_empty() && fs::write(json_file, &body).is_ok() {
-                        status = SyncStatus::Synced;
-                        let mut et_buf = [0u16; 128];
-                        let mut et_len = (et_buf.len() * 2) as u32;
-                        if WinHttpQueryHeaders(
-                            req,
-                            WINHTTP_QUERY_ETAG,
-                            PCWSTR::null(),
-                            Some(et_buf.as_mut_ptr().cast()),
-                            &mut et_len,
-                            std::ptr::null_mut(),
-                        )
-                        .is_ok()
-                        {
-                            let n = (et_len as usize / 2).min(et_buf.len());
-                            let et_str = String::from_utf16_lossy(&et_buf[..n]).trim_matches('\0').to_string();
-                            let _ = fs::write(etag_file, et_str);
-                        }
-                    }
+                    let _ = ini.set("store", ts_key, &env.published_at.to_string());
                 }
+            } else if has_embedded_keys() {
+                return SyncStatus::OfflineLocal;
+            }
+            if fs::write(json_file, &body).is_ok() {
+                if let Some(et) = etag {
+                    let _ = fs::write(etag_file, et);
+                }
+                SyncStatus::Synced
+            } else {
+                SyncStatus::OfflineLocal
             }
         }
-        let _ = WinHttpCloseHandle(req);
-        let _ = WinHttpCloseHandle(conn);
-        let _ = WinHttpCloseHandle(session);
-        status
+        _ => SyncStatus::OfflineLocal,
     }
 }
 

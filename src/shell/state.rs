@@ -112,6 +112,8 @@ pub const T_APPIDX_POLL: i32 = 25;
 pub const T_WGSEC: i32 = 27;
 /// One look at the window in front, a moment after it moved (`core_c4::look_now`).
 pub const T_LOOK: i32 = 31;
+/// 15-second safety rollback timer for live Store look previews (`WPARAM 0x5242` arms, `0x4B50` keeps).
+pub const T_LOOK_ROLLBACK: i32 = 33;
 /// One-shot work-area window refit after Side-by-Side `SHAppBarMessage(ABM_SETPOS)` commits on Explorer's thread.
 pub const T_WA_REFIT: i32 = 32;
 

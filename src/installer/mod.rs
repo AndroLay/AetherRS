@@ -694,13 +694,43 @@ pub fn perform_install_progress(
     ))
 }
 
-/// Launch a zero-modification Try-Out session from `%TEMP%\AetherRS-TryOut`:
-/// extracts core binaries without writing any registry keys, Startup entries, or Start Menu shortcuts.
-pub fn perform_tryout(src_dir: &Path, dry_run: bool) -> Result<String, String> {
+/// Read and (when `AETHPKG2` compressed) safely inflate a single bundle entry with zip-bomb bounds.
+fn read_bundle_entry(src_f: &mut std::fs::File, ent: &BundleEntry) -> Result<Vec<u8>, String> {
     use std::io::{Read, Seek, SeekFrom};
-    let tmp = std::env::temp_dir().join("AetherRS-TryOut");
-    let tryout_exes = ["aethershell.exe", "aethersettings.exe", "aetherfiles.exe"];
+    if !is_safe_bundle_name(&ent.name) || ent.size > MAX_ENTRY_SIZE || ent.comp_size > MAX_ENTRY_SIZE {
+        return Err(format!("Rejected invalid bundle entry: {}", ent.name));
+    }
+    src_f.seek(SeekFrom::Start(ent.offset)).map_err(|e| e.to_string())?;
+    let mut raw_bytes = vec![0u8; ent.comp_size as usize];
+    src_f
+        .read_exact(&mut raw_bytes)
+        .map_err(|e| format!("Failed to read {}: {e}", ent.name))?;
+    if ent.method == 1 {
+        aether_zip::inflate_bytes_bounded(
+            &raw_bytes,
+            ent.size,
+            MAX_ENTRY_SIZE,
+            MAX_BOMB_RATIO,
+            BOMB_SIZE_FLOOR,
+        )
+        .map_err(|e| format!("Failed to decompress {}: {e}", ent.name))
+    } else {
+        Ok(raw_bytes)
+    }
+}
+
+/// Launch a zero-modification Try-Out session from `%TEMP%\AetherRS-Try-<pid>`:
+/// extracts core binaries without writing any registry keys, Startup entries, or Start Menu shortcuts.
+/// When `timeout_minutes` is `Some(m)` (1..=120), waits for the session or timeout and cleans up `%TEMP%`.
+pub fn perform_tryout(src_dir: &Path, dry_run: bool) -> Result<String, String> {
+    perform_tryout_timed(src_dir, dry_run, None)
+}
+
+pub fn perform_tryout_timed(src_dir: &Path, dry_run: bool, timeout_minutes: Option<u32>) -> Result<String, String> {
+    let tmp = std::env::temp_dir().join(format!("AetherRS-Try-{}", std::process::id()));
+    let tryout_exes = ["aethershell.exe", "aethersettings.exe", "aetherfiles.exe", "aetherstore.exe"];
     if !dry_run {
+        let _ = std::fs::remove_dir_all(&tmp);
         let _ = std::fs::create_dir_all(&tmp);
     }
     let self_exe = std::env::current_exe().ok();
@@ -713,10 +743,9 @@ pub fn perform_tryout(src_dir: &Path, dry_run: bool) -> Result<String, String> {
                 continue;
             }
             if !dry_run {
-                src_f.seek(SeekFrom::Start(ent.offset)).map_err(|e| e.to_string())?;
-                let mut buf = vec![0u8; ent.size as usize];
-                src_f.read_exact(&mut buf).map_err(|e| format!("Failed to extract {}: {e}", ent.name))?;
-                let _ = std::fs::write(tmp.join(&ent.name), &buf);
+                let buf = read_bundle_entry(&mut src_f, ent)?;
+                std::fs::write(tmp.join(&ent.name), &buf)
+                    .map_err(|e| format!("Failed to write {}: {e}", ent.name))?;
             }
             extracted += 1;
         }
@@ -735,14 +764,28 @@ pub fn perform_tryout(src_dir: &Path, dry_run: bool) -> Result<String, String> {
         return Err("No binaries available for Try-Out mode.".into());
     }
     if !dry_run {
-        // Seed non-destructive settings.ini in %TEMP%\AetherRS-TryOut (alongside Explorer, never replaces shell).
+        // Seed non-destructive settings.ini in %TEMP%\AetherRS-Try-<pid> (alongside Explorer, never replaces shell).
         let ini = tmp.join("settings.ini");
         if !ini.is_file() {
-            let _ = std::fs::write(&ini, "[shell]\r\ntheme=system\r\nglass=1\r\nmode=1\r\nshell_mode=alongside\r\n");
+            let _ = std::fs::write(&ini, "[shell]\r\ntheme=system\r\nglass=1\r\nmode=1\r\nshell_mode=sidebyside\r\n");
         }
         let shell = tmp.join("aethershell.exe");
         if shell.is_file() {
-            let _ = std::process::Command::new(&shell).current_dir(&tmp).spawn();
+            if let Ok(mut child) = std::process::Command::new(&shell).current_dir(&tmp).spawn() {
+                if let Some(mins) = timeout_minutes {
+                    let limit = std::time::Duration::from_secs(u64::from(mins.clamp(1, 120)) * 60);
+                    let start = std::time::Instant::now();
+                    while start.elapsed() < limit {
+                        if let Ok(Some(_)) = child.try_wait() {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = std::fs::remove_dir_all(&tmp);
+                }
+            }
         }
     }
     let tag = if dry_run { "Dry-run Try-Out ready" } else { "Try-Out launched" };
@@ -1036,6 +1079,7 @@ pub fn run() -> i32 {
     let mut silent = false;
     let mut uninstall = false;
     let mut tryout = false;
+    let mut try_minutes: Option<u32> = None;
     let mut dry_run = false;
     let mut enable_startup = false;
     let mut preview = None;
@@ -1048,13 +1092,28 @@ pub fn run() -> i32 {
     let mut keep_win_widgets = false;
     // For setting up many PCs the same way: everything the advanced page offers.
     let (mut without, mut set, mut alongside, mut apps_only, mut no_shortcut, mut restore_point) = (Vec::new(), Vec::new(), false, false, false, false);
-    for a in std::env::args().skip(1) {
+    let cli_args: Vec<String> = std::env::args().skip(1).collect();
+    let mut ai = 0usize;
+    while ai < cli_args.len() {
+        let a = cli_args[ai].as_str();
+        ai += 1;
         if a.eq_ignore_ascii_case("--silent") {
             silent = true;
         } else if a.eq_ignore_ascii_case("--uninstall") {
             uninstall = true;
         } else if a.eq_ignore_ascii_case("--tryout") {
             tryout = true;
+        } else if a.eq_ignore_ascii_case("--try") {
+            tryout = true;
+            silent = true;
+            if let Some(next_m) = cli_args.get(ai).and_then(|s| s.parse::<u32>().ok()) {
+                try_minutes = Some(next_m.clamp(1, 120));
+                ai += 1;
+            }
+        } else if let Some(m) = a.strip_prefix("--try=") {
+            tryout = true;
+            silent = true;
+            try_minutes = m.trim().parse::<u32>().ok().map(|v| v.clamp(1, 120));
         } else if a.eq_ignore_ascii_case("--dry-run") {
             dry_run = true;
         } else if a.eq_ignore_ascii_case("--startup") {
@@ -1149,7 +1208,7 @@ pub fn run() -> i32 {
         return 2;
     }
     if tryout && silent {
-        return if perform_tryout(&src_dir, dry_run).is_ok() { 0 } else { 1 };
+        return if perform_tryout_timed(&src_dir, dry_run, try_minutes).is_ok() { 0 } else { 1 };
     }
     if silent {
         let res = if uninstall {
@@ -1212,13 +1271,11 @@ fn sizes(src_dir: &Path) -> Vec<(String, u64)> {
 
 /// The languages in the installer itself, or next to it when it holds nothing. English is first.
 fn languages(src_dir: &Path) -> Vec<Language> {
-    use std::io::{Read, Seek, SeekFrom};
     let mut files: Vec<(String, String)> = Vec::new();
     let exe = std::env::current_exe().unwrap_or_default();
     if let (Some(bundle), Ok(mut f)) = (read_embedded_bundle(&exe), std::fs::File::open(&exe)) {
         for e in bundle.entries.iter().filter(|e| e.name.starts_with("lang\\") && e.size < 4 << 20) {
-            let mut b = vec![0u8; e.size as usize];
-            if f.seek(SeekFrom::Start(e.offset)).is_ok() && f.read_exact(&mut b).is_ok() {
+            if let Ok(b) = read_bundle_entry(&mut f, e) {
                 files.push((e.name.clone(), String::from_utf8_lossy(&b).into_owned()));
             }
         }

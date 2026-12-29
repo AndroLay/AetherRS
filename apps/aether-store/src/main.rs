@@ -53,23 +53,32 @@ struct StoreApp {
     live_preview_active: bool,
     sync_status: Arc<Mutex<SyncStatus>>,
     revoked: Arc<Mutex<RevokedList>>,
+    online_inbox: Arc<Mutex<Option<(Vec<StorePack>, std::collections::HashMap<String, (String, Option<String>)>)>>>,
+    remote_sources: std::collections::HashMap<String, (String, Option<String>)>,
 }
 
 impl StoreApp {
     fn new() -> Self {
         let sync_status = Arc::new(Mutex::new(SyncStatus::Checking));
         let revoked = Arc::new(Mutex::new(load_cached_revoked()));
+        let online_inbox = Arc::new(Mutex::new(None));
         let sync_bg = Arc::clone(&sync_status);
         let rev_bg = Arc::clone(&revoked);
+        let inbox_bg = Arc::clone(&online_inbox);
         let _ = thread::Builder::new()
             .name("store-catalog-sync".into())
             .spawn(move || {
-                let (res, rev_list) = fetch_github_catalog();
+                let res = fetch_github_catalog();
                 if let Ok(mut guard) = sync_bg.lock() {
-                    *guard = res;
+                    *guard = res.status;
                 }
                 if let Ok(mut rguard) = rev_bg.lock() {
-                    *rguard = rev_list;
+                    *rguard = res.revoked;
+                }
+                if !res.online_packs.is_empty() {
+                    if let Ok(mut ig) = inbox_bg.lock() {
+                        *ig = Some((res.online_packs, res.remote_sources));
+                    }
                 }
             });
 
@@ -100,6 +109,20 @@ impl StoreApp {
             live_preview_active: false,
             sync_status,
             revoked,
+            online_inbox,
+            remote_sources: std::collections::HashMap::new(),
+        }
+    }
+
+    fn merge_online_catalog(&mut self) {
+        let incoming = self.online_inbox.lock().ok().and_then(|mut g| g.take());
+        if let Some((online_packs, remotes)) = incoming {
+            for p in online_packs {
+                if !self.packs.iter().any(|existing| existing.id == p.id) {
+                    self.packs.push(p);
+                }
+            }
+            self.remote_sources.extend(remotes);
         }
     }
 
@@ -201,10 +224,24 @@ impl StoreApp {
                 self.scroll.jump_y(0.0);
             }
             StoreHit::InstallApply(idx) => {
-                if let Some(p) = self.packs.get(idx) {
+                self.merge_online_catalog();
+                if let Some(p) = self.packs.get(idx).cloned() {
                     let rev = self.revoked_snapshot();
                     self.live_preview_active = false;
-                    self.status_toast = Some(install_and_apply(p, false, &rev));
+                    if let Some((url, sha)) = self.remote_sources.get(&p.id).cloned() {
+                        match ops::download_and_install_remote_pack(&url, sha.as_deref(), &rev) {
+                            Ok(dl_msg) => {
+                                self.status_toast = Some(if !p.apply_ini.is_empty() {
+                                    install_and_apply(&p, false, &rev)
+                                } else {
+                                    dl_msg
+                                });
+                            }
+                            Err(e) => self.status_toast = Some(e),
+                        }
+                    } else {
+                        self.status_toast = Some(install_and_apply(&p, false, &rev));
+                    }
                 }
             }
             StoreHit::LivePreview(idx) => {
@@ -482,6 +519,7 @@ impl AetherApp for StoreApp {
     }
 
     fn on_paint(&mut self, dc: &DrawCtx, ctx: &WindowCtx) {
+        self.merge_online_catalog();
         let th = &ctx.theme;
         dc.draw_indigo_mica_bg(Rect::new(0.0, 0.0, ctx.size.w, ctx.size.h), th);
 

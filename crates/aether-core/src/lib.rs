@@ -9,9 +9,11 @@
 
 pub mod anim;
 pub mod app_frame;
+pub mod base64;
 pub mod canvas;
 pub mod com;
 pub mod corners;
+pub mod crypto;
 pub mod diag;
 pub mod dialogs;
 pub mod glyphs;

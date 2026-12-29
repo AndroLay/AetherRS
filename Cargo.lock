@@ -24,6 +24,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aether-http"
+version = "0.8.0-dev"
+dependencies = [
+ "aether-core",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "aether-ical"
 version = "0.8.0-dev"
 
@@ -36,6 +45,10 @@ dependencies = [
 
 [[package]]
 name = "aether-island-sdk"
+version = "0.8.0-dev"
+
+[[package]]
+name = "aether-json"
 version = "0.8.0-dev"
 
 [[package]]
@@ -60,8 +73,10 @@ version = "0.8.0-dev"
 dependencies = [
  "aether-build",
  "aether-core",
+ "aether-http",
  "aether-ical",
  "aether-island-sdk",
+ "aether-json",
  "aether-ocr",
  "aether-pack",
  "aether-text",
@@ -84,6 +99,8 @@ version = "0.8.0-dev"
 dependencies = [
  "aether-build",
  "aether-core",
+ "aether-http",
+ "aether-json",
  "aether-pack",
  "aether-ui",
  "aether-zip",

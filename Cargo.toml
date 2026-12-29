@@ -3,7 +3,9 @@ members = [
     ".",
     "crates/aether-build",
     "crates/aether-core",
+    "crates/aether-http",
     "crates/aether-island-sdk",
+    "crates/aether-json",
     "crates/aether-ocr",
     "crates/aether-pack",
     "crates/aether-theme",
@@ -22,7 +24,9 @@ default-members = [
     ".",
     "crates/aether-build",
     "crates/aether-core",
+    "crates/aether-http",
     "crates/aether-island-sdk",
+    "crates/aether-json",
     "crates/aether-ocr",
     "crates/aether-pack",
     "crates/aether-theme",
@@ -54,7 +58,9 @@ description = "AetherRS: lightweight modular Windows desktop ecosystem written i
 
 [dependencies]
 aether-core = { path = "crates/aether-core" }
+aether-http = { path = "crates/aether-http" }
 aether-island-sdk = { path = "crates/aether-island-sdk" }
+aether-json = { path = "crates/aether-json" }
 aether-ocr = { path = "crates/aether-ocr" }
 aether-pack = { path = "crates/aether-pack" }
 aether-theme = { path = "crates/aether-theme" }

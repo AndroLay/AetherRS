@@ -154,7 +154,9 @@ pub fn restore_setup_backup() -> Result<String, String> {
     Ok(format!("Restored {restored} setup file(s) live across AetherRS."))
 }
 
-const ROLLBACK_KEYS: &[(&str, &str)] = &[
+/// Strict Look appearance key whitelist — strictly separated from full Profile Backup (`PROFILE_FILES`).
+/// Only these visual keys are touched by Store Look preview/apply and 15-second Shell rollback.
+const LOOK_KEYS: &[(&str, &str)] = &[
     ("shell", "theme"),
     ("shell", "mode"),
     ("shell", "barzoom"),
@@ -165,6 +167,9 @@ const ROLLBACK_KEYS: &[(&str, &str)] = &[
     ("shell", "tbcolormode"),
     ("shell", "tbcolor"),
     ("shell", "iconframe"),
+    ("shell", "corners"),
+    ("shell", "glass"),
+    ("shell", "animpreset"),
 ];
 
 pub fn pack_dir(pack: &StorePack) -> PathBuf {
@@ -177,36 +182,74 @@ pub fn is_installed(pack: &StorePack) -> bool {
 }
 
 pub fn rollback_path() -> PathBuf {
-    store_root().join("last_known_setup.ini")
+    store_root().join("last_known_look.ini")
 }
 
-/// Snapshot current active shell appearance before applying any new pack (1-click rollback).
+fn pending_rollback_flag() -> PathBuf {
+    store_root().join("pending_look_rollback.flag")
+}
+
+/// Snapshot current active shell Look appearance before applying any new pack (1-click + 15s Shell rollback).
 pub fn save_rollback_snapshot() {
     let cur = IniStore::new();
     let snap = IniStore::from_path(rollback_path());
-    for &(sec, key) in ROLLBACK_KEYS {
+    for &(sec, key) in LOOK_KEYS {
         let val = cur.get(sec, key).unwrap_or_default();
         let _ = snap.set(sec, key, &val);
     }
 }
 
-/// Restore the previously snapshotted setup in 1 click and reload AetherRS Shell live.
+/// Restore the previously snapshotted Look in 1 click, disarm Shell timer, and reload live.
 pub fn revert_previous_look() -> Result<String, String> {
     let path = rollback_path();
     if !path.is_file() {
-        return Err("No previous setup snapshot found yet.".into());
+        return Err("No previous desktop look snapshot found yet.".into());
     }
+    let _ = fs::remove_file(pending_rollback_flag());
     let snap = IniStore::from_path(path);
     let cur = IniStore::new();
-    for &(sec, key) in ROLLBACK_KEYS {
+    for &(sec, key) in LOOK_KEYS {
         if let Some(v) = snap.get(sec, key) {
             if !v.is_empty() {
                 let _ = cur.set(sec, key, &v);
             }
         }
     }
+    notify_shell_code(0x4B50);
     notify_shell_reload(false);
     Ok("Reverted to your previous desktop look.".into())
+}
+
+/// Download a remote `.aetherpack` from the allowlisted catalog origin, verify SHA-256 + revocation
+/// + declarative `aether-pack` limits, and install atomically.
+pub fn download_and_install_remote_pack(
+    url: &str,
+    expected_sha256: Option<&str>,
+    revoked: &RevokedList,
+) -> Result<String, String> {
+    if !(url.starts_with("https://github.com/AndroLay/")
+        || url.starts_with("https://raw.githubusercontent.com/AndroLay/"))
+    {
+        return Err("Blocked pack download URL outside AndroLay allowlist.".into());
+    }
+    let ua = concat!("AetherRS-Store/", env!("CARGO_PKG_VERSION"));
+    let body = match aether_http::https_get_url(ua, url, None, 16 * 1024 * 1024)? {
+        aether_http::GetResult::Ok { body, .. } if !body.is_empty() => body,
+        aether_http::GetResult::HttpStatus(c) => return Err(format!("Pack download failed (HTTP {c}).")),
+        _ => return Err("Pack download returned empty body.".into()),
+    };
+    let tmp = std::env::temp_dir().join(format!("aether-pack-dl-{}.aetherpack", std::process::id()));
+    fs::write(&tmp, &body).map_err(|e| format!("Failed to stage downloaded pack: {e}"))?;
+    if let Some(exp) = expected_sha256.filter(|s| s.len() == 64) {
+        let got = hash_file(HashAlg::Sha256, &tmp).unwrap_or_default();
+        if !got.eq_ignore_ascii_case(exp) {
+            let _ = fs::remove_file(&tmp);
+            return Err("Rejected pack: downloaded SHA-256 does not match signed catalog.".into());
+        }
+    }
+    let res = install_local_aetherpack(&tmp, revoked);
+    let _ = fs::remove_file(&tmp);
+    res
 }
 
 fn toml_escape(s: &str) -> String {
@@ -282,13 +325,20 @@ pub fn install_and_apply(pack: &StorePack, is_preview: bool, revoked: &RevokedLi
     }
     let ini = IniStore::new();
     for (sec, key, val) in &pack.apply_ini {
-        let _ = ini.set(sec, key, val);
+        // Enforce strict Look key whitelist so packs never touch security/account/system keys.
+        if LOOK_KEYS.iter().any(|&(s, k)| s.eq_ignore_ascii_case(sec) && k.eq_ignore_ascii_case(key)) {
+            let _ = ini.set(sec, key, val);
+        }
     }
     if !pack.apply_ini.is_empty() {
-        notify_shell_reload(false);
         if is_preview {
-            return format!("Live previewing '{}' — click Keep or Revert anytime.", pack.name);
+            let _ = fs::write(pending_rollback_flag(), b"1");
+            notify_shell_code(0x5242);
+            return format!("Live previewing '{}' — auto-reverts in 15s unless you click Keep.", pack.name);
         }
+        let _ = fs::remove_file(pending_rollback_flag());
+        notify_shell_code(0x4B50);
+        notify_shell_reload(false);
         return format!("Applied '{}' live across AetherRS.", pack.name);
     }
     if pack.widget_id.is_some() {
@@ -296,6 +346,30 @@ pub fn install_and_apply(pack: &StorePack, is_preview: bool, revoked: &RevokedLi
         return format!("Opened Desktop Studio — drag '{}' onto your desktop.", pack.name);
     }
     format!("Installed '{}' locally.", pack.name)
+}
+
+/// Send a specific `WPARAM` control code on `AetherRS.SettingsChanged` to `AetherRSShellMsg`.
+pub fn notify_shell_code(code: usize) {
+    let msg = settings_msg();
+    if msg == 0 {
+        return;
+    }
+    // SAFETY: read-only FindWindow + async PostMessageW.
+    unsafe {
+        let mut h = FindWindowW(w!("AetherRSShellMsg"), PCWSTR::null()).unwrap_or_default();
+        if h.0.is_null() {
+            h = FindWindowExW(
+                Some(HWND(-3isize as *mut std::ffi::c_void)),
+                None,
+                w!("AetherRSShellMsg"),
+                PCWSTR::null(),
+            )
+            .unwrap_or_default();
+        }
+        if !h.0.is_null() {
+            let _ = PostMessageW(Some(h), msg, WPARAM(code), LPARAM(0));
+        }
+    }
 }
 
 /// Broadcast `AetherRS.SettingsChanged` to Shell (and all open `aether-ui` apps).

@@ -277,6 +277,107 @@ pub fn main() -> i32 {
             }
         };
     }
+    if cmd == "keygen" {
+        return match aether_core::crypto::generate_p256_keypair() {
+            Ok(kp) => {
+                say("# Windows CNG ECDSA P-256 keypair (zero OpenSSL)");
+                say(&format!("PUBKEY_XY_HEX={}", kp.pub_xy_hex));
+                say(&format!("PRIVKEY_BLOB_B64={}", kp.priv_blob_b64));
+                0
+            }
+            Err(e) => {
+                eprintln!("aether keygen: {e}");
+                1
+            }
+        };
+    }
+    if cmd == "sign" {
+        let (Some(file_p), Some(key_p)) = (all.get(1), all.get(2)) else {
+            eprintln!("usage: aether sign <file> <privkey_b64_file> [key_id]");
+            return 2;
+        };
+        let key_id = all.get(3).map(String::as_str).unwrap_or("k1");
+        let payload = match std::fs::read(file_p) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("aether sign: failed to read {file_p}: {e}");
+                return 1;
+            }
+        };
+        let priv_b64 = match std::fs::read_to_string(key_p) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("aether sign: failed to read {key_p}: {e}");
+                return 1;
+            }
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        return match aether_core::crypto::sign_envelope(key_id, now, priv_b64.trim(), &payload) {
+            Ok(env) => {
+                let sig_path = format!("{file_p}.sig");
+                if let Err(e) = std::fs::write(&sig_path, env.format()) {
+                    eprintln!("aether sign: failed to write {sig_path}: {e}");
+                    return 1;
+                }
+                say(&format!("Signed {file_p} -> {sig_path} (key_id={key_id}, published_at={now})"));
+                0
+            }
+            Err(e) => {
+                eprintln!("aether sign: {e}");
+                1
+            }
+        };
+    }
+    if cmd == "verify" {
+        let (Some(file_p), Some(sig_p)) = (all.get(1), all.get(2)) else {
+            eprintln!("usage: aether verify <file> <sig_file> [pubkey_xy_hex]");
+            return 2;
+        };
+        let payload = match std::fs::read(file_p) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("aether verify: failed to read {file_p}: {e}");
+                return 1;
+            }
+        };
+        let sig_txt = match std::fs::read_to_string(sig_p) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("aether verify: failed to read {sig_p}: {e}");
+                return 1;
+            }
+        };
+        let env = match aether_core::crypto::SigEnvelope::parse(&sig_txt) {
+            Ok(e) => e,
+            Err(e) => {
+                eprintln!("aether verify: {e}");
+                return 1;
+            }
+        };
+        let mut extra = Vec::new();
+        if let Some(hex) = all.get(3) {
+            match aether_core::crypto::decode_hex_64(hex) {
+                Ok(pk) => extra.push((env.key_id.as_str(), pk)),
+                Err(e) => {
+                    eprintln!("aether verify: {e}");
+                    return 2;
+                }
+            }
+        }
+        return match aether_core::crypto::verify_envelope(&env, &payload, 0, &extra) {
+            Ok(()) => {
+                say(&format!("OK · verified {file_p} (key_id={}, published_at={})", env.key_id, env.published_at));
+                0
+            }
+            Err(e) => {
+                eprintln!("FAILED · {e}");
+                1
+            }
+        };
+    }
     if cmd == "profile" {
         let json = all[1..].iter().any(|x| x == "--json");
         let words: Vec<&str> = all[1..].iter().filter(|x| !x.starts_with("--")).map(String::as_str).collect();
