@@ -326,6 +326,11 @@ pub fn load_settings() {
     super::state::BAR_HIDE_TOP.set(ini_int("shell", "topbarhide", 0).clamp(0, 3));
     super::state::BAR_HIDE_DELAY.set(ini_int("shell", "barhidedelay", 500).clamp(100, 2000) as u64);
     super::state::TOP_BAR_HIDE_DELAY.set(ini_int("shell", "topbarhidedelay", 500).clamp(100, 2000) as u64);
+    super::state::BAR_SHOW_DELAY.set(ini_int("shell", "barshowdelay", 0).clamp(0, 1000) as u64);
+    super::state::TOP_BAR_SHOW_DELAY.set(ini_int("shell", "topbarshowdelay", 0).clamp(0, 1000) as u64);
+    super::state::BAR_EDGE_ACT.set(ini_int("shell", "baredge", 1) != 0);
+    super::state::TOP_BAR_EDGE_ACT.set(ini_int("shell", "topbaredge", 1) != 0);
+    super::state::BAR_ICON_SIZE.set(ini_int("shell", "bariconsize", 100).clamp(70, 150));
     super::state::BAR_STAT.set(ini_int("shell", "barstat", 0) == 1);
     super::state::BAR_WEATHER.set(ini_int("shell", "barweather", 0) == 1);
     super::state::BAR_TASKVIEW.set(ini_int("shell", "taskview", 1) != 0);

@@ -383,8 +383,10 @@ pub static BAR_ON: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(u32::MAX));
 pub static BAR_ROUND: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(crate::bar_plan::ROUND));
 /// `[shell] bar2`: the second taskbar. 0 off, 1 top, 2 left, 3 right, 4 bottom.
 pub static BAR2: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-/// `[shell] barsize`, `barlen`, `baralign`: thickness and length in percent, and the side it is on.
+/// `[shell] barsize`, `bariconsize`, `barlen`, `baralign`: thickness, base icon size, length in percent, and the side it is on.
 pub static BAR_SIZE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
+/// `[shell] bariconsize`: independent Dock/taskbar base icon size percentage (70..=150, default 100).
+pub static BAR_ICON_SIZE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
 /// `[shell] topsize`: height of the bar at the top in percent, when there is a dock below.
 pub static TOP_SIZE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
 /// `[shell] segspace`: room between the groups of the segmented taskbar. `[shell] barspace`: more room for each thing on
@@ -428,6 +430,14 @@ pub static BAR_HIDE_TOP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static BAR_HIDE_DELAY: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(500));
 /// `[shell] topbarhidedelay`: hide delay in ms for Top Bar in `Top bar and dock` (100..=2000, default 500).
 pub static TOP_BAR_HIDE_DELAY: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(500));
+/// `[shell] barshowdelay`: edge-reveal show delay in ms for main taskbar / Dock (0..=1000, default 0).
+pub static BAR_SHOW_DELAY: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+/// `[shell] topbarshowdelay`: edge-reveal show delay in ms for Top Bar in `Top bar and dock` (0..=1000, default 0).
+pub static TOP_BAR_SHOW_DELAY: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+/// `[shell] baredge`: enable 2px screen-edge reveal strip for main taskbar / Dock (default true).
+pub static BAR_EDGE_ACT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
+/// `[shell] topbaredge`: enable 2px top-edge reveal strip for Top Bar in `Top bar and dock` (default true).
+pub static TOP_BAR_EDGE_ACT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static APP_LABELS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static WIDGETS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static WIN_KEY: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(true);

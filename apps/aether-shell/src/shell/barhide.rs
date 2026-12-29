@@ -45,11 +45,13 @@ struct SlotState {
     last: u64,
     /// Attention reveal deadline (ms).
     until: u64,
+    /// Timestamp when the pointer first touched this slot's edge strip (for `show_delay > 0`).
+    edge_since: u64,
 }
 
 impl SlotState {
     const fn new() -> Self {
-        Self { at: 0.0, hide: false, raised: false, last: 0, until: 0 }
+        Self { at: 0.0, hide: false, raised: false, last: 0, until: 0, edge_since: 0 }
     }
 }
 
@@ -104,6 +106,24 @@ fn delay_for_slot(slot: usize) -> u64 {
         super::state::TOP_BAR_HIDE_DELAY.get().clamp(100, 2000)
     } else {
         super::state::BAR_HIDE_DELAY.get().clamp(100, 2000)
+    }
+}
+
+#[inline]
+fn show_delay_for_slot(slot: usize) -> u64 {
+    if slot == 1 {
+        super::state::TOP_BAR_SHOW_DELAY.get().clamp(0, 1000)
+    } else {
+        super::state::BAR_SHOW_DELAY.get().clamp(0, 1000)
+    }
+}
+
+#[inline]
+fn edge_act_for_slot(slot: usize) -> bool {
+    if slot == 1 {
+        super::state::TOP_BAR_EDGE_ACT.get()
+    } else {
+        super::state::BAR_EDGE_ACT.get()
     }
 }
 
@@ -374,6 +394,9 @@ fn lines_wanted() -> Vec<(RECT, usize)> {
     }
     let st = SLOTS.get();
     let slot_needs_line = |slot: usize| -> bool {
+        if !edge_act_for_slot(slot) {
+            return false;
+        }
         let m = mode_for_slot(slot);
         match m {
             VIS_AUTOHIDE | VIS_DODGE => st[slot].hide,
@@ -487,7 +510,22 @@ unsafe extern "system" fn line_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                 .iter()
                 .find(|(hw, _)| *hw == h)
                 .map_or(0, |(_, sl)| *sl);
-            wake_slot(slot);
+            let show_ms = show_delay_for_slot(slot);
+            if show_ms == 0 {
+                wake_slot(slot);
+            } else {
+                let now = GetTickCount64();
+                let mut st = SLOTS.get();
+                if st[slot].edge_since == 0 {
+                    st[slot].edge_since = now;
+                    SLOTS.set(st);
+                    timer(50);
+                } else if now.saturating_sub(st[slot].edge_since) >= show_ms {
+                    st[slot].edge_since = 0;
+                    SLOTS.set(st);
+                    wake_slot(slot);
+                }
+            }
             LRESULT(0)
         }
         _ => DefWindowProcW(h, m, wp, lp),
@@ -701,6 +739,22 @@ pub fn think() {
         }
         let near = mouse_near(&parts, sl);
         let attn = now < st[sl].until;
+        // Handle pending edge-reveal show delay if pointer is resting on the edge strip.
+        if st[sl].edge_since != 0 {
+            let show_ms = show_delay_for_slot(sl);
+            if near && now.saturating_sub(st[sl].edge_since) >= show_ms {
+                st[sl].edge_since = 0;
+                SLOTS.set(st);
+                wake_slot(sl);
+                need_poll_200 = true;
+                continue;
+            } else if near {
+                need_poll_200 = true;
+            } else {
+                st[sl].edge_since = 0;
+                SLOTS.set(st);
+            }
+        }
         match m {
             VIS_AUTOHIDE => {
                 st[sl].raised = false;

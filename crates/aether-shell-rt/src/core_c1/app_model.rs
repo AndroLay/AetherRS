@@ -79,7 +79,7 @@ pub static APPS: SyncCell<RefCell<Vec<App>>> = SyncCell::new(RefCell::new(Vec::n
 /// Notepad's icon for "Create new note".
 pub static NOTE_ICON: SyncCell<RefCell<Icon>> = SyncCell::new(RefCell::new(Icon::new()));
 
-/// The icon size (px, scaled for DPI): small, dock (32), or normal.
+/// The icon size (px, scaled for DPI): small, dock (32), or normal, scaled by `BAR_SIZE` and independent `BAR_ICON_SIZE`.
 pub fn icon_size() -> i32 {
     let base = if SMALL.get() {
         ICON_PX_SM
@@ -90,7 +90,9 @@ pub fn icon_size() -> i32 {
     } else {
         ICON_PX
     };
-    s(base as f32 * super::state::BAR_SIZE.get() as f32 / 100.0)
+    let bar_k = super::state::BAR_SIZE.get().clamp(80, 140) as f32 / 100.0;
+    let icon_k = super::state::BAR_ICON_SIZE.get().clamp(70, 150) as f32 / 100.0;
+    s((base as f32 * bar_k * icon_k).clamp(16.0, 64.0))
 }
 
 /// Margin of a tile (scaled for DPI).

@@ -581,17 +581,19 @@ pub fn theme_items() -> Vec<Item> {
     v
 }
 
-/// Interactive per-component Global Theme confirmation dialog (O4, Section 4.2).
+/// Interactive per-component Global Theme confirmation modal (modern borderless glass UI matching AetherRS Store).
 /// Lets the user choose which of the 10 personalization categories to apply without overwriting unchecked overrides.
 fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collections::HashSet<&'static str>> {
     use std::cell::RefCell;
     use std::collections::HashSet;
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-    use windows::Win32::Graphics::Gdi::{GetStockObject, DEFAULT_GUI_FONT, HBRUSH, COLOR_WINDOW};
-    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::HiDpi::GetDpiForSystem;
-    use windows::Win32::UI::WindowsAndMessaging::*;
+    use crate::aether_settings::canvas::{accent, tint, Canvas, Color, Font, Rect as CR};
     use crate::wide::{pcw, to_wide_z};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, VK_ESCAPE, VK_RETURN};
+    use windows::Win32::UI::WindowsAndMessaging::*;
 
     if store.get("themes", "askbar").as_deref() == Some("0") {
         let chosen: HashSet<&'static str> = PARTS
@@ -602,55 +604,382 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
         return Some(chosen);
     }
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Hit {
+        Close,
+        Check(usize),
+        SelectAll,
+        ColorsOnly,
+        SelectNone,
+        Cancel,
+        Apply,
+    }
+
     struct DlgState {
+        name: String,
+        about: String,
+        is_light_theme: bool,
+        swatches: [Color; 4],
         done: bool,
         accepted: bool,
         checks: [bool; 10],
-        boxes: [HWND; 10],
+        included: [bool; 10],
+        labels: [String; 10],
+        hover: Option<Hit>,
+        hits: Vec<(CR, Hit)>,
+        dark: bool,
+        scale: f32,
     }
+
     thread_local! {
         static DLG: RefCell<Option<DlgState>> = const { RefCell::new(None) };
     }
-    const ID_APPLY: usize = 1001;
-    const ID_CANCEL: usize = 1002;
-    const ID_CHK0: usize = 2000;
+
+    fn in_rect(r: CR, x: f32, y: f32) -> bool {
+        x >= r.left && x < r.right && y >= r.top && y < r.bottom
+    }
+
+    fn parse_hex_color(s: &str) -> Option<Color> {
+        let clean = s.trim().trim_start_matches('#');
+        if clean.len() == 6 {
+            let v = u32::from_str_radix(clean, 16).ok()?;
+            return Some(Color {
+                r: ((v >> 16) & 0xFF) as f32 / 255.0,
+                g: ((v >> 8) & 0xFF) as f32 / 255.0,
+                b: (v & 0xFF) as f32 / 255.0,
+                a: 1.0,
+            });
+        }
+        None
+    }
+
+    fn paint_dlg(h: HWND) {
+        let mut ps = PAINTSTRUCT::default();
+        let mut rc = RECT::default();
+        let dc = unsafe { BeginPaint(h, &mut ps) };
+        let _ = unsafe { GetClientRect(h, &mut rc) };
+        let (pw, ph) = ((rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1));
+
+        DLG.with(|cell| {
+            let mut g = cell.borrow_mut();
+            let Some(st) = g.as_mut() else { return };
+            let k = st.scale.max(0.5);
+            let (w, ht) = (pw as f32 / k, ph as f32 / k);
+            let Some(c) = Canvas::new(pw, ph, k) else { return };
+
+            let dark = st.dark;
+            c.backdrop(dark);
+            let acc = accent(dark);
+            let on_acc = if 0.299 * acc.r + 0.587 * acc.g + 0.114 * acc.b > 0.60 {
+                Color { r: 0.07, g: 0.08, b: 0.11, a: 1.0 }
+            } else {
+                Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+            };
+            let ink = |a: f32| {
+                if dark {
+                    Color { r: 1.0, g: 1.0, b: 1.0, a }
+                } else {
+                    Color { r: 0.08, g: 0.09, b: 0.13, a }
+                }
+            };
+            let card = tint(dark, 0.055);
+            let card_hov = tint(dark, 0.095);
+            let card_sel = Color {
+                r: card.r * 0.80 + acc.r * 0.20,
+                g: card.g * 0.80 + acc.g * 0.20,
+                b: card.b * 0.80 + acc.b * 0.20,
+                a: 1.0,
+            };
+            let border = ink(if dark { 0.12 } else { 0.11 });
+
+            // Subtle outer frame stroke
+            c.stroke(CR { left: 0.5, top: 0.5, right: w - 0.5, bottom: ht - 0.5 }, 10.0, border, 1.0);
+
+            let f_title = Font::new("Segoe UI Variable Display", 19.0, 600, false, k);
+            let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, k);
+            let f_card = Font::new("Segoe UI Variable Text", 12.5, 600, false, k);
+            let f_sm = Font::new("Segoe UI Variable Text", 10.5, 400, false, k);
+            let f_pill = Font::new("Segoe UI Variable Text", 11.0, 600, true, k);
+            let f_btn = Font::new("Segoe UI Variable Text", 12.5, 600, true, k);
+            let f_chk = Font::new("Segoe Fluent Icons", 10.0, 600, true, k);
+            let f_cap = Font::new("Segoe Fluent Icons", 10.0, 400, true, k);
+
+            let pad = 22.0f32;
+            let mut hits: Vec<(CR, Hit)> = Vec::with_capacity(24);
+            let tr = crate::lang::tr;
+
+            // Top-right close button (classic red hover #C42B1C + white X)
+            let close_r = CR { left: w - 46.0, top: 0.0, right: w, bottom: 36.0 };
+            let close_hot = st.hover == Some(Hit::Close);
+            if close_hot {
+                c.fill(close_r, 0.0, Color { r: 196.0 / 255.0, g: 43.0 / 255.0, b: 28.0 / 255.0, a: 1.0 });
+            }
+            c.text(
+                "\u{E8BB}",
+                &f_cap,
+                close_r,
+                if close_hot { Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 } } else { ink(0.75) },
+            );
+            hits.push((close_r, Hit::Close));
+
+            // Hero header card (Store v2 aesthetic)
+            let hero_r = CR { left: pad, top: 20.0, right: w - pad, bottom: 108.0 };
+            c.fill(hero_r, 14.0, card);
+            c.stroke(hero_r, 14.0, Color { a: 0.35, ..acc }, 1.0);
+
+            // Live 4-swatch palette strip on the left of the hero card
+            let sw_box = CR { left: hero_r.left + 14.0, top: hero_r.top + 14.0, right: hero_r.left + 74.0, bottom: hero_r.bottom - 14.0 };
+            c.fill(sw_box, 10.0, st.swatches[0]);
+            c.stroke(sw_box, 10.0, border, 1.0);
+            let pill_y = sw_box.bottom - 15.0;
+            c.fill(CR { left: sw_box.left + 8.0, top: pill_y, right: sw_box.right - 8.0, bottom: sw_box.bottom - 5.0 }, 4.0, st.swatches[1]);
+            c.circle(sw_box.left + 18.0, sw_box.top + 20.0, 7.0, st.swatches[2]);
+            c.circle(sw_box.left + 38.0, sw_box.top + 20.0, 7.0, st.swatches[3]);
+
+            let hx = sw_box.right + 16.0;
+            let hr = hero_r.right - 16.0;
+            let heading = tr("Apply {}?").replace("{}", &st.name);
+            c.text(&heading, &f_title, CR { left: hx, top: hero_r.top + 12.0, right: hr - 72.0, bottom: hero_r.top + 40.0 }, ink(0.97));
+            let mode_badge = if st.is_light_theme { "Light" } else { "Dark / Adaptive" };
+            let mbw = (c.text_w(mode_badge, &f_pill) + 16.0).min(110.0);
+            let mbr = CR { left: hr - mbw, top: hero_r.top + 16.0, right: hr, bottom: hero_r.top + 36.0 };
+            c.fill(mbr, 10.0, Color { a: if dark { 0.22 } else { 0.14 }, ..acc });
+            c.text(mode_badge, &f_pill, mbr, acc);
+
+            let sub_txt = if st.about.is_empty() {
+                tr("Choose which components to update. Unchecked items keep your current settings.").into_owned()
+            } else {
+                st.about.clone()
+            };
+            c.text(&sub_txt, &f_sub, CR { left: hx, top: hero_r.top + 44.0, right: hr, bottom: hero_r.bottom - 10.0 }, ink(0.68));
+
+            // Quick-select toolbar row
+            let bar_y = hero_r.bottom + 14.0;
+            c.text(&tr("Components to apply"), &f_card, CR { left: pad + 2.0, top: bar_y, right: pad + 220.0, bottom: bar_y + 26.0 }, ink(0.90));
+            let mut qx = w - pad;
+            for (lbl, hit) in [
+                ("None", Hit::SelectNone),
+                ("Colors & bar", Hit::ColorsOnly),
+                ("Select all", Hit::SelectAll),
+            ] {
+                let bw = c.text_w(lbl, &f_pill) + 20.0;
+                let br = CR { left: qx - bw, top: bar_y, right: qx, bottom: bar_y + 26.0 };
+                let hot = st.hover == Some(hit);
+                c.fill(br, 13.0, if hot { card_hov } else { card });
+                c.stroke(br, 13.0, if hot { Color { a: 0.7, ..acc } } else { border }, 1.0);
+                c.text(lbl, &f_pill, br, ink(if hot { 0.98 } else { 0.80 }));
+                hits.push((br, hit));
+                qx = br.left - 8.0;
+            }
+
+            // 2-column grid of 10 modern check-cards (5 rows x 2 columns)
+            let grid_top = bar_y + 34.0;
+            let col_gap = 10.0f32;
+            let row_gap = 8.0f32;
+            let cw = (w - pad * 2.0 - col_gap) * 0.5;
+            let ch = 44.0f32;
+            for i in 0..PARTS.len().min(10) {
+                let col = (i % 2) as f32;
+                let row = (i / 2) as f32;
+                let cx = pad + col * (cw + col_gap);
+                let cy = grid_top + row * (ch + row_gap);
+                let rr = CR { left: cx, top: cy, right: cx + cw, bottom: cy + ch };
+                let inc = st.included[i];
+                let on = inc && st.checks[i];
+                let hot = inc && st.hover == Some(Hit::Check(i));
+                let bg = if !inc {
+                    tint(dark, 0.028)
+                } else if on {
+                    card_sel
+                } else if hot {
+                    card_hov
+                } else {
+                    card
+                };
+                let bd = if on {
+                    Color { a: 0.82, ..acc }
+                } else if hot {
+                    ink(0.24)
+                } else {
+                    border
+                };
+                c.fill(rr, 10.0, bg);
+                c.stroke(rr, 10.0, bd, if on { 1.3 } else { 1.0 });
+
+                // Left circular check badge
+                let bx = rr.left + 19.0;
+                let by = (rr.top + rr.bottom) * 0.5;
+                if on {
+                    c.circle(bx, by, 8.5, acc);
+                    c.text("\u{E73E}", &f_chk, CR { left: bx - 8.5, top: by - 8.5, right: bx + 8.5, bottom: by + 8.5 }, on_acc);
+                } else {
+                    c.stroke(CR { left: bx - 8.0, top: by - 8.0, right: bx + 8.0, bottom: by + 8.0 }, 8.0, ink(if inc { 0.32 } else { 0.16 }), 1.2);
+                }
+
+                let tx = rr.left + 36.0;
+                if inc {
+                    c.text(&st.labels[i], &f_card, CR { left: tx, top: rr.top, right: rr.right - 10.0, bottom: rr.bottom }, ink(0.94));
+                    hits.push((rr, Hit::Check(i)));
+                } else {
+                    c.text(&st.labels[i], &f_card, CR { left: tx, top: rr.top + 4.0, right: rr.right - 10.0, bottom: rr.top + 24.0 }, ink(0.42));
+                    c.text("Kept as-is", &f_sm, CR { left: tx, top: rr.top + 23.0, right: rr.right - 10.0, bottom: rr.bottom - 3.0 }, ink(0.36));
+                }
+            }
+
+            // Honest 1-line summary + Footer bar
+            let selected_n = (0..PARTS.len().min(10)).filter(|&i| st.included[i] && st.checks[i]).count();
+            let included_n = (0..PARTS.len().min(10)).filter(|&i| st.included[i]).count();
+            let foot_y = ht - 68.0;
+            c.line(pad, foot_y - 10.0, w - pad, foot_y - 10.0, border, 1.0);
+            let sum = format!("Applies {selected_n} of {included_n} components \u{00B7} Previous look backed up");
+            c.text(&sum, &f_sm, CR { left: pad, top: foot_y + 8.0, right: w - pad - 230.0, bottom: foot_y + 38.0 }, ink(0.64));
+
+            // Apply (accent primary) & Cancel (secondary)
+            let apply_r = CR { left: w - pad - 122.0, top: foot_y + 6.0, right: w - pad, bottom: foot_y + 42.0 };
+            let cancel_r = CR { left: apply_r.left - 10.0 - 94.0, top: foot_y + 6.0, right: apply_r.left - 10.0, bottom: foot_y + 42.0 };
+
+            let c_hot = st.hover == Some(Hit::Cancel);
+            c.fill(cancel_r, 9.0, if c_hot { card_hov } else { card });
+            c.stroke(cancel_r, 9.0, border, 1.0);
+            c.text(&tr("Cancel"), &f_btn, cancel_r, ink(0.88));
+            hits.push((cancel_r, Hit::Cancel));
+
+            let can_apply = selected_n > 0;
+            let a_hot = can_apply && st.hover == Some(Hit::Apply);
+            let a_bg = if !can_apply {
+                tint(dark, 0.06)
+            } else if a_hot {
+                Color { r: (acc.r * 1.08).min(1.0), g: (acc.g * 1.08).min(1.0), b: (acc.b * 1.08).min(1.0), a: 1.0 }
+            } else {
+                acc
+            };
+            c.fill(apply_r, 9.0, a_bg);
+            c.text(&tr("Apply theme"), &f_btn, apply_r, if can_apply { on_acc } else { ink(0.38) });
+            if can_apply {
+                hits.push((apply_r, Hit::Apply));
+            }
+
+            st.hits = hits;
+            c.blit(dc);
+        });
+        let _ = unsafe { EndPaint(h, &ps) };
+    }
 
     unsafe extern "system" fn dlg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match m {
-            WM_COMMAND => {
-                let id = wp.0 & 0xFFFF;
-                if id == ID_APPLY {
-                    DLG.with(|d| {
-                        if let Some(st) = d.borrow_mut().as_mut() {
-                            for i in 0..PARTS.len().min(10) {
-                                let checked = SendMessageW(st.boxes[i], 0x00F0, None, None).0 != 0; // BM_GETCHECK
-                                st.checks[i] = checked;
+            WM_PAINT => {
+                paint_dlg(h);
+                return LRESULT(0);
+            }
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_NCHITTEST => {
+                let mut pt = windows::Win32::Foundation::POINT {
+                    x: (lp.0 & 0xFFFF) as i16 as i32,
+                    y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32,
+                };
+                let _ = windows::Win32::Graphics::Gdi::ScreenToClient(h, &mut pt);
+                let drag = DLG.with(|cell| {
+                    let g = cell.borrow();
+                    let Some(st) = g.as_ref() else { return false };
+                    let (x, y) = (pt.x as f32 / st.scale.max(0.5), pt.y as f32 / st.scale.max(0.5));
+                    y < 36.0 && !st.hits.iter().any(|(r, _)| in_rect(*r, x, y))
+                });
+                if drag {
+                    return LRESULT(HTCAPTION as isize);
+                }
+                return LRESULT(HTCLIENT as isize);
+            }
+            WM_MOUSEMOVE => {
+                let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+                let changed = DLG.with(|cell| {
+                    let mut g = cell.borrow_mut();
+                    let Some(st) = g.as_mut() else { return false };
+                    let (x, y) = (px / st.scale.max(0.5), py / st.scale.max(0.5));
+                    let next = st.hits.iter().rev().find(|(r, _)| in_rect(*r, x, y)).map(|(_, ht)| *ht);
+                    if st.hover != next {
+                        st.hover = next;
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if changed {
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN => {
+                let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+                let mut close = false;
+                DLG.with(|cell| {
+                    let mut g = cell.borrow_mut();
+                    let Some(st) = g.as_mut() else { return };
+                    let (x, y) = (px / st.scale.max(0.5), py / st.scale.max(0.5));
+                    let hit = st.hits.iter().rev().find(|(r, _)| in_rect(*r, x, y)).map(|(_, ht)| *ht);
+                    match hit {
+                        Some(Hit::Check(i)) if i < 10 && st.included[i] => {
+                            st.checks[i] = !st.checks[i];
+                        }
+                        Some(Hit::SelectAll) => {
+                            for i in 0..10 {
+                                st.checks[i] = st.included[i];
                             }
+                        }
+                        Some(Hit::ColorsOnly) => {
+                            for (i, (k, _, _)) in PARTS.iter().take(10).enumerate() {
+                                st.checks[i] = st.included[i] && matches!(*k, "p_colors" | "p_taskbar" | "p_animations");
+                            }
+                        }
+                        Some(Hit::SelectNone) => {
+                            st.checks = [false; 10];
+                        }
+                        Some(Hit::Apply) => {
                             st.accepted = true;
                             st.done = true;
+                            close = true;
                         }
-                    });
+                        Some(Hit::Cancel | Hit::Close) => {
+                            st.accepted = false;
+                            st.done = true;
+                            close = true;
+                        }
+                        _ => {}
+                    }
+                });
+                if close {
+                    let _ = DestroyWindow(h);
+                } else {
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+                return LRESULT(0);
+            }
+            WM_KEYDOWN => {
+                let vk = wp.0 as u16;
+                if vk == VK_ESCAPE.0 {
+                    DLG.with(|d| if let Some(st) = d.borrow_mut().as_mut() { st.accepted = false; st.done = true; });
                     let _ = DestroyWindow(h);
                     return LRESULT(0);
                 }
-                if id == ID_CANCEL || id == 2 {
-                    DLG.with(|d| {
-                        if let Some(st) = d.borrow_mut().as_mut() {
-                            st.accepted = false;
-                            st.done = true;
+                if vk == VK_RETURN.0 {
+                    let ok = DLG.with(|d| {
+                        let mut g = d.borrow_mut();
+                        if let Some(st) = g.as_mut() {
+                            if (0..10).any(|i| st.included[i] && st.checks[i]) {
+                                st.accepted = true;
+                                st.done = true;
+                                return true;
+                            }
                         }
+                        false
                     });
-                    let _ = DestroyWindow(h);
+                    if ok {
+                        let _ = DestroyWindow(h);
+                    }
                     return LRESULT(0);
                 }
             }
             WM_CLOSE => {
-                DLG.with(|d| {
-                    if let Some(st) = d.borrow_mut().as_mut() {
-                        st.accepted = false;
-                        st.done = true;
-                    }
-                });
+                DLG.with(|d| if let Some(st) = d.borrow_mut().as_mut() { st.accepted = false; st.done = true; });
                 let _ = DestroyWindow(h);
                 return LRESULT(0);
             }
@@ -660,16 +989,50 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
     }
 
     let mut init_checks = [false; 10];
-    for (i, (k, _, _)) in PARTS.iter().take(10).enumerate() {
-        let included = theme_includes_part(th, k);
+    let mut init_inc = [false; 10];
+    let tr = crate::lang::tr;
+    let mut labels: [String; 10] = std::array::from_fn(|_| String::new());
+    for (i, (k, label, _)) in PARTS.iter().take(10).enumerate() {
+        let inc = theme_includes_part(th, k);
         let pref_on = store.get("themes", k).as_deref() != Some("0");
-        init_checks[i] = included && pref_on;
+        init_inc[i] = inc;
+        init_checks[i] = inc && pref_on;
+        labels[i] = tr(label).into_owned();
     }
 
-    let cls = to_wide_z("AetherRSGlobalThemeDlg");
-    let tr = crate::lang::tr;
+    let is_light_theme = th.values.iter().any(|(s, k, v)| *s == "shell" && *k == "theme" && v == "light");
+    let dark = crate::app_frame::want_dark();
+    let acc_default = accent(dark);
+    let sw_acc = th
+        .values
+        .iter()
+        .find(|(s, k, _)| *s == "shell" && *k == "accent")
+        .and_then(|(_, _, v)| parse_hex_color(v))
+        .unwrap_or(acc_default);
+    let sw_bar = th
+        .values
+        .iter()
+        .find(|(s, k, _)| *s == "shell" && *k == "tbcolor")
+        .and_then(|(_, _, v)| parse_hex_color(v))
+        .unwrap_or(if is_light_theme {
+            Color { r: 0.92, g: 0.94, b: 0.98, a: 1.0 }
+        } else {
+            Color { r: 0.14, g: 0.16, b: 0.24, a: 1.0 }
+        });
+    let sw_bg = if is_light_theme {
+        Color { r: 0.94, g: 0.96, b: 0.99, a: 1.0 }
+    } else {
+        Color { r: 0.08, g: 0.09, b: 0.14, a: 1.0 }
+    };
+    let sw_sub = Color {
+        r: sw_acc.r * 0.65 + 0.35,
+        g: sw_acc.g * 0.65 + 0.35,
+        b: sw_acc.b * 0.65 + 0.35,
+        a: 1.0,
+    };
+
+    let cls = to_wide_z("AetherRSGlobalThemeGlassDlg");
     let title = to_wide_z(&tr("Apply {}?").replace("{}", &th.name));
-    // SAFETY: modal dialog window created, pumped, and destroyed on this UI thread.
     unsafe {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let wc = WNDCLASSEXW {
@@ -677,26 +1040,33 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
             lpfnWndProc: Some(dlg_proc),
             hInstance: hinst.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            hbrBackground: HBRUSH((COLOR_WINDOW.0 + 1) as *mut _),
             lpszClassName: pcw(&cls),
             ..Default::default()
         };
         RegisterClassExW(&wc);
-        let dpi = GetDpiForSystem().max(96) as i32;
-        let sc = |v: i32| v * dpi / 96;
-        let (ww, wh) = (sc(460), sc(430));
+        let owner = GetActiveWindow();
+        let dpi = if !owner.0.is_null() {
+            GetDpiForWindow(owner).max(96) as f32
+        } else {
+            GetDpiForSystem().max(96) as f32
+        };
+        let scale = dpi / 96.0;
+        let (ww, wh) = ((560.0 * scale).round() as i32, (494.0 * scale).round() as i32);
         let mut work = RECT::default();
-        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&raw mut work).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
-        let x = work.left + ((work.right - work.left) - ww).max(0) / 2;
-        let y = work.top + ((work.bottom - work.top) - wh).max(0) / 2;
-        let owner = windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow();
+        if !owner.0.is_null() && GetWindowRect(owner, &mut work).is_ok() {
+            // Center over Settings window.
+        } else {
+            let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some((&raw mut work).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        }
+        let x = work.left + ((work.right - work.left) - ww) / 2;
+        let y = work.top + ((work.bottom - work.top) - wh) / 2;
         let Ok(h) = CreateWindowExW(
-            WS_EX_DLGMODALFRAME | WS_EX_TOPMOST,
+            WS_EX_TOPMOST,
             pcw(&cls),
             pcw(&title),
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-            x,
-            y,
+            WS_POPUP | WS_CLIPCHILDREN | WS_VISIBLE,
+            x.max(24),
+            y.max(24),
             ww,
             wh,
             (!owner.0.is_null()).then_some(owner),
@@ -706,101 +1076,32 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
         ) else {
             return None;
         };
-        let font = GetStockObject(DEFAULT_GUI_FONT);
-        let static_cls = to_wide_z("STATIC");
-        let btn_cls = to_wide_z("BUTTON");
-        let intro = to_wide_z(&tr("Select which personalization components to change. Unchecked categories keep your current settings and overrides:"));
-        if let Ok(lbl) = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            pcw(&static_cls),
-            pcw(&intro),
-            WS_CHILD | WS_VISIBLE,
-            sc(16),
-            sc(14),
-            ww - sc(48),
-            sc(34),
-            Some(h),
-            None,
-            Some(hinst.into()),
-            None,
-        ) {
-            SendMessageW(lbl, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
-        }
-        let mut boxes = [HWND::default(); 10];
-        for (i, (k, label, _)) in PARTS.iter().take(10).enumerate() {
-            let inc = theme_includes_part(th, k);
-            let txt = if inc {
-                tr(label).into_owned()
-            } else {
-                format!("{} ({})", tr(label), tr("not included — current kept"))
-            };
-            let wt = to_wide_z(&txt);
-            if let Ok(cb) = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                pcw(&btn_cls),
-                pcw(&wt),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | 0x0000_0003), // BS_AUTOCHECKBOX
-                sc(20),
-                sc(56 + i as i32 * 28),
-                ww - sc(56),
-                sc(24),
-                Some(h),
-                Some(HMENU((ID_CHK0 + i) as *mut _)),
-                Some(hinst.into()),
-                None,
-            ) {
-                SendMessageW(cb, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
-                SendMessageW(cb, 0x00F1, Some(WPARAM(usize::from(init_checks[i]))), None); // BM_SETCHECK
-                if !inc {
-                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(cb, false);
-                }
-                boxes[i] = cb;
-            }
-        }
-        let apply_t = to_wide_z(&tr("Apply"));
-        let cancel_t = to_wide_z(&tr("Cancel"));
-        if let Ok(b1) = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            pcw(&btn_cls),
-            pcw(&apply_t),
-            WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | 0x0000_0001), // BS_DEFPUSHBUTTON
-            ww - sc(212),
-            wh - sc(82),
-            sc(88),
-            sc(30),
-            Some(h),
-            Some(HMENU(ID_APPLY as *mut _)),
-            Some(hinst.into()),
-            None,
-        ) {
-            SendMessageW(b1, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
-        }
-        if let Ok(b2) = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            pcw(&btn_cls),
-            pcw(&cancel_t),
-            WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0),
-            ww - sc(116),
-            wh - sc(82),
-            sc(88),
-            sc(30),
-            Some(h),
-            Some(HMENU(ID_CANCEL as *mut _)),
-            Some(hinst.into()),
-            None,
-        ) {
-            SendMessageW(b2, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
-        }
-        DLG.with(|d| *d.borrow_mut() = Some(DlgState { done: false, accepted: false, checks: init_checks, boxes }));
+        crate::app_frame::apply_frame(h, dark, false);
+        DLG.with(|d| {
+            *d.borrow_mut() = Some(DlgState {
+                name: th.name.clone(),
+                about: th.about.clone(),
+                is_light_theme,
+                swatches: [sw_bg, sw_bar, sw_acc, sw_sub],
+                done: false,
+                accepted: false,
+                checks: init_checks,
+                included: init_inc,
+                labels,
+                hover: None,
+                hits: Vec::new(),
+                dark,
+                scale,
+            });
+        });
+        let _ = InvalidateRect(Some(h), None, false);
         let mut msg = MSG::default();
         while !DLG.with(|d| d.borrow().as_ref().is_none_or(|s| s.done)) {
             if !GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 break;
             }
-            if !IsDialogMessageW(h, &msg).as_bool() {
-                let _ = TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
     }
     let res = DLG.with(|d| d.borrow_mut().take())?;
@@ -809,7 +1110,7 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
     }
     let mut chosen = HashSet::new();
     for (i, (k, _, _)) in PARTS.iter().take(10).enumerate() {
-        if res.checks[i] {
+        if res.included[i] && res.checks[i] {
             chosen.insert(*k);
         }
     }

@@ -796,6 +796,7 @@ pub fn run_action(a: Act) -> String {
                         let st = Store::new();
                         for (k, v) in [
                             ("barzoom", "1"),
+                            ("bariconsize", "100"),
                             ("barzoom_max", "160"),
                             ("barzoom_radius", "26"),
                             ("barzoom_curve", "0"),

@@ -40,25 +40,9 @@ const RULES: &[(&str, Show)] = &[
     ])),
 ];
 
-/// Which rows of a page wait behind "More settings". Empty = the page is short enough as it is. `usable`: the setting a
-/// row depends on is on.
-pub fn waiting(pg: &Page, usable: impl Fn(&Item) -> bool) -> Vec<usize> {
-    let Some((_, rule)) = RULES.iter().find(|r| r.0 == pg.id) else { return Vec::new() };
-    let first = |it: &Item| {
-        // What the user made or installed is never hidden.
-        if matches!(it.kind, Kind::Action(Act::ApplyTheme(_) | Act::RuleRemove(_) | Act::WindowsAppRemove(_) | Act::NeverSlowRemove(_) | Act::UpdInfo | Act::Tell)) {
-            return true;
-        }
-        match rule {
-            Only(l) => l.contains(&it.title),
-            Except(l) => !l.contains(&it.title),
-        }
-    };
-    if pg.items.iter().filter(|i| !first(i)).count() <= 2 {
-        return Vec::new();
-    }
-    // A row that would do nothing now comes to the front as soon as it does.
-    (0..pg.items.len()).filter(|&i| !first(&pg.items[i]) || !usable(&pg.items[i])).collect()
+/// Every Settings page displays all controls directly (no hidden "More settings" fold).
+pub fn waiting(_pg: &Page, _usable: impl Fn(&Item) -> bool) -> Vec<usize> {
+    Vec::new()
 }
 
 /// `[shell] advanced`: everything is shown at once, on every page.

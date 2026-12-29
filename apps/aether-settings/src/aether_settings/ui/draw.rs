@@ -161,7 +161,7 @@ impl App {
                 Hit::Close => one = one.named("Close"),
                 Hit::NavToggle => one = one.named("Toggle navigation"),
                 Hit::Bar | Hit::DropClose | Hit::NavClose | Hit::CrumbClose | Hit::Toast => continue,
-                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::CrumbOverflow | Hit::Update | Hit::More | Hit::Reset | Hit::Step(_) | Hit::Help | Hit::Status | Hit::StageScene(_) => {}
+                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::CrumbOverflow | Hit::Update | Hit::Studio | Hit::AppMgrOpt(..) | Hit::More | Hit::Reset | Hit::Step(_) | Hit::Help | Hit::Status | Hit::StageScene(_) => {}
                 Hit::NumStep(_, dir) => one = one.named(if dir < 0 { "Decrease value" } else { "Increase value" }),
                 Hit::NumEdit(_) => one = one.named("Edit numeric value"),
                 Hit::NumReset(_) => one = one.named("Reset to default"),
@@ -441,7 +441,7 @@ impl App {
             }
             self.push_hit(Hit::Status, r);
         } else {
-            self.draw_state(rf(12.0, h - 66.0, nw - 12.0, h - 12.0));
+            self.draw_state(rf(12.0, h - 74.0, nw - 12.0, h - 12.0));
         }
     }
 
@@ -451,22 +451,33 @@ impl App {
         let k = self.heat(Hit::Status);
         self.fill(r, 13.0, mix(p.card, p.card_hot, k));
         self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 12.5, mix(p.line, alpha(p.accent, 0.55), k), 1.0);
-        let (cx, cy) = (r.left + 25.0, (r.top + r.bottom) * 0.5);
+        let (cx, cy_top) = (r.left + 21.0, r.top + 22.0);
         let on = self.ease((CARD, 0, 0), f32::from(self.shell_ok), 6.0);
         let c = mix(p.faint, p.ok, on);
         if let Some(cv) = &self.cv {
-            // A light that breathes as long as the sky moves, too.
             let breath = self.hero.as_ref().map_or(0.5, |m| 0.5 + 0.5 * (m.moment.time * 1.9).sin()) * on;
-            cv.circle(cx, cy, 12.5, alpha(c, 0.10 + 0.07 * breath));
-            cv.circle(cx, cy, 8.0, alpha(c, 0.18 + 0.10 * breath));
-            cv.circle(cx, cy, 4.5, c);
-            cv.circle(cx - 1.2, cy - 1.4, 1.5, D2D1_COLOR_F { a: 0.55 * on, ..p.on_accent });
+            cv.circle(cx, cy_top, 10.5, alpha(c, 0.10 + 0.06 * breath));
+            cv.circle(cx, cy_top, 7.0, alpha(c, 0.18 + 0.08 * breath));
+            cv.circle(cx, cy_top, 4.2, c);
+            cv.circle(cx - 1.1, cy_top - 1.2, 1.3, D2D1_COLOR_F { a: 0.55 * on, ..p.on_accent });
         }
-        self.text(if self.shell_ok { "Running" } else { "Not running" }, &self.fonts.group, rf(r.left + 47.0, cy - 19.0, r.right - 24.0, cy + 1.0), p.text);
-        let ver = crate::version::display_short();
-        let about = if self.shell_ok { format!("{} MB · {ver}", self.mem) } else { ver };
-        self.text(&about, &self.fonts.small, rf(r.left + 47.0, cy, r.right - 12.0, cy + 18.0), p.sub);
-        self.text("\u{E76C}", &self.fonts.cap, rf(r.right - 28.0 + 3.0 * k, r.top, r.right - 10.0 + 3.0 * k, r.bottom), alpha(p.sub, k));
+        // Top row: "Running" on the left, separated RAM pill flush on the right.
+        let ram_pill_left = if self.shell_ok {
+            let ram_s = format!("{} MB", self.mem);
+            let rw = self.text_w(&ram_s, &self.fonts.small) + 16.0;
+            let pr = rf((r.right - 10.0 - rw).max(r.left + 96.0), r.top + 11.0, r.right - 10.0, r.top + 31.0);
+            self.fill(pr, 9.0, alpha(p.ok, if self.dark { 0.16 } else { 0.13 }));
+            self.stroke(pr, 9.0, alpha(p.ok, 0.32), 1.0);
+            self.text(&ram_s, &self.fonts.small, rf(pr.left + 8.0, pr.top, pr.right - 4.0, pr.bottom), if self.dark { rgb(110, 231, 160) } else { rgb(20, 128, 68) });
+            pr.left - 8.0
+        } else {
+            r.right - 12.0
+        };
+        self.text(if self.shell_ok { "Running" } else { "Not running" }, &self.fonts.group, rf(r.left + 36.0, r.top + 11.0, ram_pill_left, r.top + 31.0), p.text);
+        // Bottom row: clean, clearly readable version directly underneath.
+        let ver = format!("AetherRS {}", crate::version::display_short());
+        self.text(&ver, &self.fonts.small, rf(r.left + 36.0, r.top + 35.0, r.right - 22.0, r.bottom - 8.0), p.sub);
+        self.text("\u{E76C}", &self.fonts.cap, rf(r.right - 24.0 + 3.0 * k, r.top + 34.0, r.right - 8.0 + 3.0 * k, r.bottom - 8.0), alpha(p.sub, k));
         self.push_hit(Hit::Status, r);
     }
 
@@ -496,24 +507,16 @@ impl App {
             let pg = &self.pages[self.page];
             if self.setting_up() { (self.step.title(), self.step.about().to_string()) } else { (pg.title, pg.subtitle.to_string()) }
         };
+        // Consistent, clear top-right Guide pill aligned cleanly with the header bar on every page.
+        let guide_w = (self.text_w("Guide", &self.fonts.small) + 42.0).clamp(76.0, 124.0);
         if !self.at_home() {
-            // Single-line interactive hierarchical breadcrumb with `...` overflow dropdown (Part H1).
-            let mut x = match self.up() {
-                Some(up) => {
-                    let r = rf(x0, 38.0, x0 + 34.0, 72.0);
-                    let k = self.heat(Hit::Link(up));
-                    self.fill(r, 17.0, mix(p.btn, p.btn_hot, k));
-                    self.text("\u{E76B}", &self.fonts.icon_s, rf(r.left + 9.0 - 1.5 * k, r.top, r.right, r.bottom), p.text);
-                    self.push_hit(Hit::Link(up), r);
-                    r.right + 12.0
-                }
-                None => x0 + 2.0,
-            };
+            // Single-line interactive hierarchical breadcrumb with balanced chevron spacing (no circular back button).
+            let mut x = x0 + 2.0;
             let chain = self.breadcrumb_chain();
-            let max_end = (x1 - 44.0).max(x + 120.0);
+            let max_end = (x1 - guide_w - 16.0).max(x + 120.0);
             let mut hidden_ancestors: Vec<usize> = Vec::new();
             if chain.len() > 1 && !self.setting_up() {
-                let chev_w = 18.0;
+                let chev_w = 24.0;
                 let widths: Vec<f32> = chain.iter().map(|&pi| self.text_w(self.pages[pi].title, &self.fonts.title)).collect();
                 let mut total: f32 = widths.iter().sum::<f32>() + (chain.len() - 1) as f32 * chev_w;
                 let avail = max_end - x;
@@ -533,43 +536,50 @@ impl App {
                     self.text("\u{2026}", &self.fonts.group, rf(dr.left + 8.0, dr.top, dr.right, dr.bottom), p.text);
                     self.push_hit(Hit::CrumbOverflow, dr);
                     self.crumb_at.set(dr);
-                    x = dr.right + 2.0;
-                    self.text("\u{E76C}", &self.fonts.icon_s, rf(x + 3.0, 40.0, x + chev_w, 70.0), p.sub);
+                    x = dr.right;
+                    self.text("\u{E76C}", &self.fonts.cap, rf(x, 38.0, x + chev_w, 72.0), alpha(p.sub, 0.72));
                     x += chev_w;
                 }
                 for (k_i, &pi) in chain.iter().enumerate().skip(start) {
                     let is_last = k_i + 1 == chain.len();
                     let seg_title = self.pages[pi].title;
                     let tw = widths[k_i].min((max_end - x).max(40.0));
-                    let sr = rf(x, 34.0, (x + tw + 6.0).min(max_end), 76.0);
+                    let sr = rf(x, 34.0, (x + tw + 4.0).min(max_end), 76.0);
                     if is_last {
                         self.text(seg_title, &self.fonts.title, sr, p.text);
                     } else {
                         let hk = self.heat(Hit::Link(pi));
+                        let pill_r = rf(sr.left - 6.0, 39.0, sr.right + 4.0, 71.0);
                         if hk > 0.01 {
-                            self.fill(rf(sr.left - 4.0, 40.0, sr.right, 70.0), 7.0, alpha(p.btn_hot, hk * 0.8));
+                            self.fill(pill_r, 8.0, alpha(p.btn_hot, hk * 0.85));
                         }
                         self.text(seg_title, &self.fonts.title, sr, mix(p.sub, p.text, hk));
-                        self.push_hit(Hit::Link(pi), rf(sr.left - 4.0, 40.0, sr.right, 70.0));
+                        self.push_hit(Hit::Link(pi), pill_r);
                     }
                     x = sr.right;
                     if !is_last && x + chev_w < max_end {
-                        self.text("\u{E76C}", &self.fonts.icon_s, rf(x + 3.0, 40.0, x + chev_w, 70.0), p.sub);
+                        self.text("\u{E76C}", &self.fonts.cap, rf(x, 38.0, x + chev_w, 72.0), alpha(p.sub, 0.72));
                         x += chev_w;
                     }
                 }
             } else {
                 self.text(title, &self.fonts.title, rf(x, 34.0, max_end, 76.0), p.text);
-                x = (x + self.text_w(title, &self.fonts.title) + 6.0).min(max_end);
             }
             *self.crumb_hidden.borrow_mut() = hidden_ancestors;
-            let l = (x + 8.0).min(x1 - 32.0);
-            let r = rf(l, 42.0, l + 30.0, 72.0);
+            self.text(&sub, &self.fonts.body, rf(x0 + 2.0, 77.0, x1, 101.0), p.sub);
+        }
+        if !self.setting_up() {
+            let gr = rf(x1 - guide_w, 40.0, x1, 70.0);
             let k = self.heat(Hit::Help);
-            self.fill(r, 15.0, alpha(p.btn_hot, k));
-            self.text("\u{E897}", &self.fonts.icon_s, r, mix(p.faint, p.text, k));
-            self.push_hit(Hit::Help, r);
-            self.text(&sub, &self.fonts.body, rf(x0 + 3.0, 77.0, x1, 101.0), p.sub);
+            let active = self.guide_open;
+            let bg = if active { alpha(p.accent, if self.dark { 0.24 } else { 0.16 }) } else { mix(p.card, p.btn_hot, k) };
+            let bd = if active { alpha(p.accent, 0.75) } else { mix(p.line, alpha(p.accent, 0.65), k) };
+            let fg = if active { p.accent } else { mix(p.sub, p.text, 0.35 + 0.65 * k) };
+            self.fill(gr, 15.0, bg);
+            self.stroke(rf(gr.left + 0.5, gr.top + 0.5, gr.right - 0.5, gr.bottom - 0.5), 14.5, bd, 1.0);
+            self.text("\u{E897}", &self.fonts.icon_s, rf(gr.left + 10.0, gr.top, gr.left + 28.0, gr.bottom), if active { p.accent } else { mix(p.accent, p.text, 0.25 * (1.0 - k)) });
+            self.text("Guide", &self.fonts.small, rf(gr.left + 30.0, gr.top, gr.right - 8.0, gr.bottom), fg);
+            self.push_hit(Hit::Help, gr);
         }
         let top0 = self.top0();
 
@@ -670,6 +680,8 @@ impl App {
             }
             match entry {
                 Entry::Hero => self.draw_hero(x0, x1, y),
+                Entry::AppMgrBar => self.draw_app_mgr_bar(x0, x1, y),
+                Entry::AppTableHead => self.draw_app_table_head(x0, x1, y),
                 Entry::Stage => {
                     let r = rf(x0, y, x1, y + STAGE_H);
                     let seen = self.looked_at();
@@ -684,10 +696,16 @@ impl App {
                 Entry::Head(t) => self.text(t, &self.fonts.group, rf(x0 + 4.0, y + self.heights[e] - 30.0, x1, y + self.heights[e] - 4.0), p.text),
                 Entry::Row(pi, ii) => {
                     if e > 0 && self.on_card(e) && self.on_card(e - 1) {
+                        let is_installed_tbl = self.pages[*pi].id == "installed" && !self.searching() && matches!(self.item(*pi, *ii).kind, Kind::Action(model::Act::Uninstall(_)));
                         let theme = matches!(self.item(*pi, *ii).kind, Kind::Action(model::Act::ApplyTheme(_)));
-                        self.line(x0 + if theme { LOOK_W + 30.0 } else { 56.0 }, y, x1 - 1.0, y, p.line, 1.0);
+                        let line_x = if is_installed_tbl { x0 + 16.0 } else if theme { x0 + LOOK_W + 30.0 } else { x0 + 56.0 };
+                        self.line(line_x, y, x1 - 1.0, y, p.line, 1.0);
                     }
-                    self.draw_row(e, *pi, *ii, x0, x1, y);
+                    if self.pages[*pi].id == "installed" && !self.searching() && matches!(self.item(*pi, *ii).kind, Kind::Action(model::Act::Uninstall(_))) {
+                        self.draw_installed_table_row(e, *pi, *ii, x0, x1, y);
+                    } else {
+                        self.draw_row(e, *pi, *ii, x0, x1, y);
+                    }
                 }
                 Entry::More(n, open) => self.draw_more(*n, *open, x0, x1, y),
                 Entry::Reset => self.draw_reset(x0, x1, y),
@@ -699,7 +717,11 @@ impl App {
 
     /// Rows that sit on a shared card (everything except the mode cards on Home).
     fn on_card(&self, e: usize) -> bool {
-        matches!(self.entries.get(e), Some(Entry::Row(p, i)) if !matches!(self.item(*p, *i).kind, Kind::SmartPreset))
+        match self.entries.get(e) {
+            Some(Entry::AppTableHead) => true,
+            Some(Entry::Row(p, i)) => !matches!(self.item(*p, *i).kind, Kind::SmartPreset),
+            _ => false,
+        }
     }
 
     /// Home: a greeting and how AetherRS is doing, on the sky.
@@ -729,9 +751,8 @@ impl App {
         self.text(hello, &self.fonts.big, rf(x, y + 48.0, x1, y + 94.0), p.text);
         self.text(first, &self.fonts.body, rf(x + 1.0, y + 97.0, x1, y + 119.0), p.text);
         self.text(&second, &self.fonts.body, rf(x + 1.0, y + 119.0, x1, y + 141.0), p.sub);
-        let look = self.pages.iter().position(|pg| pg.id == "appearance").unwrap_or(0);
         let mut l = x;
-        for (hit, label) in [(Hit::Update, "Check for updates"), (Hit::Link(look), "Change the look")] {
+        for (hit, label) in [(Hit::Update, "Check for updates"), (Hit::Studio, "Customize desktop")] {
             let r = rf(l, y + 157.0, l + self.text_w(label, &self.fonts.pill) + 42.0, y + 195.0);
             let hot = self.heat(hit);
             if hit == Hit::Update {
@@ -748,6 +769,152 @@ impl App {
             self.push_hit(hit, r);
             l = r.right + 10.0;
         }
+    }
+
+    /// Compact 4-column Aether App Manager toolbar directly above Installed applications.
+    fn draw_app_mgr_bar(&self, x0: f32, x1: f32, y: f32) {
+        let p = self.pal;
+        let r = rf(x0, y, x1, y + 72.0);
+        self.fill(r, 14.0, p.card);
+        self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 13.5, p.line, 1.0);
+        let cur_sort = self.store.get("installed", "sort").unwrap_or_else(|| "name".into());
+        let cur_drive = self.store.get("installed", "drive").unwrap_or_else(|| "all".into());
+        let cur_cat = self.store.get("installed", "cat").unwrap_or_else(|| "all".into());
+        let total_w = (r.right - r.left - 24.0).max(240.0);
+        // 4 clean proportional columns: Sort (26%), Drive (26%), Category (26%), Install WinGet (22%).
+        let widths = [total_w * 0.26, total_w * 0.26, total_w * 0.26, total_w * 0.22];
+        let mut cx = r.left + 12.0;
+
+        let draw_col = |col: u8, title: &str, opts: &[(&str, &str)], active: &str, x: f32, cw: f32| {
+            self.text(title, &self.fonts.small, rf(x + 4.0, r.top + 8.0, x + cw - 4.0, r.top + 24.0), p.sub);
+            let n = opts.len().max(1) as f32;
+            let track = rf(x + 2.0, r.top + 28.0, x + cw - 10.0, r.top + 60.0);
+            self.fill(track, 9.0, p.field);
+            self.stroke(track, 9.0, p.line, 1.0);
+            let bw = ((track.right - track.left - 4.0) / n).max(20.0);
+            for (oi, &(val, lbl)) in opts.iter().enumerate() {
+                let br = rf(track.left + 2.0 + oi as f32 * bw, track.top + 2.0, track.left + 2.0 + (oi + 1) as f32 * bw, track.bottom - 2.0);
+                let hit = Hit::AppMgrOpt(col, oi as u8);
+                let on = active.eq_ignore_ascii_case(val);
+                let k = self.heat(hit);
+                if on {
+                    self.glow(br, 7.0, 1.0);
+                } else if k > 0.01 {
+                    self.fill(br, 7.0, alpha(p.btn_hot, k));
+                }
+                self.text(lbl, &self.fonts.pill, br, if on { p.on_accent } else { mix(p.sub, p.text, 0.4 + 0.6 * k) });
+                self.push_hit(hit, br);
+            }
+        };
+
+        draw_col(0, "Sort by", &[("name", "Name"), ("size", "Size"), ("new", "Date")], &cur_sort, cx, widths[0]);
+        cx += widths[0];
+        self.line(cx - 4.0, r.top + 14.0, cx - 4.0, r.bottom - 14.0, p.line, 1.0);
+        draw_col(1, "Drive", &[("all", "All"), ("C:", "C:"), ("D:", "D:"), ("E:", "E:")], &cur_drive, cx, widths[1]);
+        cx += widths[1];
+        self.line(cx - 4.0, r.top + 14.0, cx - 4.0, r.bottom - 14.0, p.line, 1.0);
+        draw_col(2, "Category", &[("all", "All"), ("win32", "Win32"), ("msix", "Store")], &cur_cat, cx, widths[2]);
+        cx += widths[2];
+        self.line(cx - 4.0, r.top + 14.0, cx - 4.0, r.bottom - 14.0, p.line, 1.0);
+
+        // Column 4: Install package (WinGet)
+        self.text("Package", &self.fonts.small, rf(cx + 4.0, r.top + 8.0, r.right - 12.0, r.top + 24.0), p.sub);
+        let br = rf(cx + 2.0, r.top + 28.0, r.right - 12.0, r.top + 60.0);
+        let hit = Hit::AppMgrOpt(3, 0);
+        let k = self.heat(hit);
+        self.fill(br, 9.0, mix(alpha(p.accent, if self.dark { 0.22 } else { 0.14 }), alpha(p.accent, 0.34), k));
+        self.stroke(br, 9.0, alpha(p.accent, 0.55 + 0.35 * k), 1.0);
+        self.text("+ Install (WinGet)", &self.fonts.pill, br, p.accent);
+        self.push_hit(hit, br);
+    }
+
+    /// Column header bar inside the Installed applications table card.
+    fn draw_app_table_head(&self, x0: f32, x1: f32, y: f32) {
+        let p = self.pal;
+        let r = rf(x0 + 1.0, y + 1.0, x1 - 1.0, y + 32.0);
+        self.fill(r, 0.0, alpha(p.field, if self.dark { 0.55 } else { 0.65 }));
+        let (c_name, c_ver, c_size, c_drv, c_type, c_act) = Self::installed_cols(x0, x1);
+        self.text("Application", &self.fonts.small, rf(c_name.0, y, c_name.1, y + 32.0), p.sub);
+        self.text("Version", &self.fonts.small, rf(c_ver.0, y, c_ver.1, y + 32.0), p.sub);
+        self.text("Size", &self.fonts.small, rf(c_size.0, y, c_size.1, y + 32.0), p.sub);
+        self.text("Drive", &self.fonts.small, rf(c_drv.0, y, c_drv.1, y + 32.0), p.sub);
+        self.text("Type", &self.fonts.small, rf(c_type.0, y, c_type.1, y + 32.0), p.sub);
+        self.text("Action", &self.fonts.small, rf(c_act.0, y, c_act.1, y + 32.0), p.sub);
+        self.line(x0 + 1.0, y + 31.5, x1 - 1.0, y + 31.5, p.line, 1.0);
+    }
+
+    fn installed_cols(x0: f32, x1: f32) -> ((f32, f32), (f32, f32), (f32, f32), (f32, f32), (f32, f32), (f32, f32)) {
+        let act_w = 96.0;
+        let type_w = 72.0;
+        let drv_w = 56.0;
+        let size_w = 98.0;
+        let ver_w = 104.0;
+        let right = x1 - 16.0;
+        let c_act = (right - act_w, right);
+        let c_type = (c_act.0 - 8.0 - type_w, c_act.0 - 8.0);
+        let c_drv = (c_type.0 - 8.0 - drv_w, c_type.0 - 8.0);
+        let c_size = (c_drv.0 - 8.0 - size_w, c_drv.0 - 8.0);
+        let c_ver = (c_size.0 - 8.0 - ver_w, c_size.0 - 8.0);
+        let c_name = (x0 + 18.0, (c_ver.0 - 12.0).max(x0 + 120.0));
+        (c_name, c_ver, c_size, c_drv, c_type, c_act)
+    }
+
+    /// Table-formatted installed application row aligned cleanly with `draw_app_table_head`.
+    fn draw_installed_table_row(&self, e: usize, p_idx: usize, i_idx: usize, x0: f32, x1: f32, y: f32) {
+        let p = self.pal;
+        let it = self.item(p_idx, i_idx);
+        let rh = self.heights[e];
+        let hot = matches!(self.hot, Some(Hit::Row(j)) if j == e);
+        let warm = self.ease((ROW, e, 0), f32::from(hot), 18.0);
+        self.fill(rf(x0 + 4.0, y + 3.0, x1 - 4.0, y + rh - 3.0), 9.0, alpha(p.hover, warm));
+        self.push_hit(Hit::Row(e), rf(x0, y, x1, y + rh));
+
+        let (c_name, c_ver, c_size, c_drv, c_type, c_act) = Self::installed_cols(x0, x1);
+        let cy = y + rh * 0.5;
+        let app_meta = crate::updates::installed::list()
+            .and_then(|l| l.iter().find(|a| a.name == it.title).cloned());
+
+        // Col 1: Icon + App Name + Publisher
+        self.row_icon(it, c_name.0, cy, true);
+        let tx0 = c_name.0 + 38.0;
+        let _raw = crate::lang::raw();
+        let publisher = app_meta.as_ref().map(|a| a.maker.as_str()).filter(|s| !s.is_empty());
+        if let Some(pub_s) = publisher {
+            self.text(it.title, &self.fonts.group, rf(tx0, y + 8.0, c_name.1, y + 28.0), p.text);
+            self.text(pub_s, &self.fonts.small, rf(tx0, y + 28.0, c_name.1, y + 46.0), p.sub);
+        } else {
+            self.text(it.title, &self.fonts.group, rf(tx0, y, c_name.1, y + rh), p.text);
+        }
+        drop(_raw);
+
+        if let Some(a) = app_meta {
+            let ver = if a.version.is_empty() { "\u{2014}" } else { a.version.as_str() };
+            self.text(ver, &self.fonts.small, rf(c_ver.0, y, c_ver.1, y + rh), p.sub);
+            let sz = match (a.size_kind, a.size) {
+                (crate::updates::installed::SizeKind::Estimated, k) if k > 0 && k < 1024 => format!("~{k} KB"),
+                (crate::updates::installed::SizeKind::Estimated, k) if k >= 1024 && k < 1024 * 1024 => format!("~{} MB", (k + 512) / 1024),
+                (crate::updates::installed::SizeKind::Estimated, k) if k >= 1024 * 1024 => format!("~{:.1} GB", f64::from(k) / 1_048_576.0),
+                _ => "\u{2014}".into(),
+            };
+            self.text(&sz, &self.fonts.small, rf(c_size.0, y, c_size.1, y + rh), p.sub);
+            let drv = if a.drive.is_empty() { "\u{2014}" } else { a.drive.as_str() };
+            let dr_r = rf(c_drv.0, cy - 11.0, c_drv.0 + 38.0, cy + 11.0);
+            self.fill(dr_r, 6.0, alpha(p.field, 0.9));
+            self.text(drv, &self.fonts.small, rf(dr_r.left + 6.0, dr_r.top, dr_r.right - 2.0, dr_r.bottom), p.text);
+
+            let is_msix = a.is_packaged();
+            let tp_lbl = if is_msix { "Store" } else { "Win32" };
+            let tp_c = if is_msix { p.accent } else { p.sub };
+            let tp_r = rf(c_type.0, cy - 11.0, c_type.0 + 54.0, cy + 11.0);
+            self.fill(tp_r, 6.0, alpha(tp_c, if self.dark { 0.16 } else { 0.12 }));
+            self.text(tp_lbl, &self.fonts.small, rf(tp_r.left + 8.0, tp_r.top, tp_r.right - 2.0, tp_r.bottom), tp_c);
+        }
+
+        // Col 6: Uninstall button
+        let br = rf(c_act.0 + 6.0, cy - 15.0, c_act.1, cy + 15.0);
+        self.fill(br, 8.0, mix(p.btn, p.btn_hot, warm));
+        self.stroke(rf(br.left + 0.5, br.top + 0.5, br.right - 0.5, br.bottom - 0.5), 7.5, p.line, 1.0);
+        self.text("Uninstall", &self.fonts.pill, br, p.text);
     }
 
     fn val(&self, key: &str, def: &str) -> String {
@@ -999,7 +1166,9 @@ impl App {
         let bar = alpha(base, a);
         // What stands on the bar has to stand out from it.
         let on_bar = if base.r * 0.3 + base.g * 0.6 + base.b * 0.1 > 0.55 && a > 0.35 { dark_ui } else if a > 0.35 { light_ui } else { ink };
-        let icon = if on("small", "0") { 18.0 } else { 23.0 } * (self.val("barsize", "100").parse::<f32>().unwrap_or(100.0) / 100.0).clamp(0.8, 1.4);
+        let bar_k = (self.val("barsize", "100").parse::<f32>().unwrap_or(100.0) / 100.0).clamp(0.8, 1.4);
+        let icon_k = (self.val("bariconsize", "100").parse::<f32>().unwrap_or(100.0) / 100.0).clamp(0.7, 1.5);
+        let icon = (if on("small", "0") { 18.0 } else { 23.0 } * bar_k * icon_k).clamp(14.0, 34.0);
         if matches!(page, "themes" | "notch") {
             self.draw_pops(r, ui, ink, accent, push);
         }

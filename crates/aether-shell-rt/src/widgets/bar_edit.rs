@@ -50,7 +50,23 @@ pub(crate) fn bar_setup() -> Setup {
         spread: (super::state::SEG_SPACE.get(), super::state::BAR_SPACE.get()),
         top: super::state::TOP_SIZE.get(),
         hide: super::hooks::bar_hide_get(),
+        hide_delay: super::state::BAR_HIDE_DELAY.get() as i32,
+        show_delay: super::state::BAR_SHOW_DELAY.get() as i32,
+        edge_act: super::state::BAR_EDGE_ACT.get(),
+        top_hide: super::state::BAR_HIDE_TOP.get(),
+        top_hide_delay: super::state::TOP_BAR_HIDE_DELAY.get() as i32,
+        top_show_delay: super::state::TOP_BAR_SHOW_DELAY.get() as i32,
+        top_edge_act: super::state::TOP_BAR_EDGE_ACT.get(),
+        icon_size: super::state::BAR_ICON_SIZE.get(),
         zoom: super::state::BAR_ZOOM.get(),
+        zoom_max: super::state::BAR_ZOOM_MAX.get(),
+        zoom_radius: super::state::BAR_ZOOM_RADIUS.get(),
+        zoom_curve: super::state::BAR_ZOOM_CURVE.get(),
+        zoom_speed: super::state::BAR_ZOOM_SPEED.get(),
+        zoom_lift: super::state::BAR_ZOOM_LIFT.get(),
+        zoom_neighbor: super::state::BAR_ZOOM_NEIGHBOR.get(),
+        zoom_len: super::state::BAR_ZOOM_LEN.get(),
+        zoom_sens: super::state::BAR_ZOOM_SENS.get(),
     }
 }
 
@@ -124,17 +140,40 @@ pub(crate) fn bar_use(b: &Setup) {
         super::state::TOP_SIZE.set(b.top);
         super::state::SEG_SPACE.set(b.spread.0);
         super::state::BAR_SPACE.set(b.spread.1);
-        super::hooks::bar_hide_set(b.hide);
+        super::hooks::bar_hide_set(b.hide.clamp(0, 3));
+        super::state::BAR_HIDE_DELAY.set(b.hide_delay.clamp(100, 2000) as u64);
+        super::state::BAR_SHOW_DELAY.set(b.show_delay.clamp(0, 1000) as u64);
+        super::state::BAR_EDGE_ACT.set(b.edge_act);
+        super::state::BAR_HIDE_TOP.set(b.top_hide.clamp(0, 3));
+        super::state::TOP_BAR_HIDE_DELAY.set(b.top_hide_delay.clamp(100, 2000) as u64);
+        super::state::TOP_BAR_SHOW_DELAY.set(b.top_show_delay.clamp(0, 1000) as u64);
+        super::state::TOP_BAR_EDGE_ACT.set(b.top_edge_act);
+        super::state::BAR_ICON_SIZE.set(b.icon_size.clamp(70, 150));
         super::state::BAR_ROUND.set(b.round);
         super::state::BAR_ZOOM.set(b.zoom.clamp(0, 2));
+        super::state::BAR_ZOOM_MAX.set(b.zoom_max.clamp(110, 200));
+        super::state::BAR_ZOOM_RADIUS.set(b.zoom_radius.clamp(15, 40));
+        super::state::BAR_ZOOM_CURVE.set(b.zoom_curve.clamp(0, 2));
+        super::state::BAR_ZOOM_SPEED.set(b.zoom_speed.clamp(50, 200));
+        super::state::BAR_ZOOM_LIFT.set(b.zoom_lift.clamp(0, 24));
+        super::state::BAR_ZOOM_NEIGHBOR.set(b.zoom_neighbor.clamp(20, 100));
+        super::state::BAR_ZOOM_LEN.set(b.zoom_len.clamp(0, 1));
+        super::state::BAR_ZOOM_SENS.set(b.zoom_sens.clamp(50, 150));
         if b.mode != now.mode {
             set_mode(b.mode);
         }
-        if b.size != now.size || b.mode != now.mode {
+        if b.size != now.size || b.icon_size != now.icon_size || b.mode != now.mode {
             reload_icons(); // the pictures are read again at the new size
         }
         bar_glide();
-        if b.size != now.size || b.edge != now.edge || b.second != now.second || b.top != now.top || b.hide != now.hide {
+        if b.size != now.size
+            || b.icon_size != now.icon_size
+            || b.edge != now.edge
+            || b.second != now.second
+            || b.top != now.top
+            || b.hide != now.hide
+            || b.top_hide != now.top_hide
+        {
             app_bar_set_pos();
         }
         GLOW_DIRTY.set(true);
@@ -160,7 +199,15 @@ fn bar_save(b: &Setup) {
     put("barorder", bar_plan::write_order(&b.order), "");
     put("barsize", b.size.to_string(), "100");
     put("topsize", b.top.to_string(), "100");
-    put("barhide", b.hide.to_string(), "0");
+    put("barhide", b.hide.clamp(0, 3).to_string(), "0");
+    put("barhidedelay", b.hide_delay.clamp(100, 2000).to_string(), "500");
+    put("barshowdelay", b.show_delay.clamp(0, 1000).to_string(), "0");
+    put("baredge", bit(b.edge_act), "1");
+    put("topbarhide", b.top_hide.clamp(0, 3).to_string(), "0");
+    put("topbarhidedelay", b.top_hide_delay.clamp(100, 2000).to_string(), "500");
+    put("topbarshowdelay", b.top_show_delay.clamp(0, 1000).to_string(), "0");
+    put("topbaredge", bit(b.top_edge_act), "1");
+    put("bariconsize", b.icon_size.clamp(70, 150).to_string(), "100");
     put("segspace", b.spread.0.to_string(), "8");
     put("barspace", b.spread.1.to_string(), "0");
     put("barlen", b.len.to_string(), "0");
@@ -170,6 +217,14 @@ fn bar_save(b: &Setup) {
     put("bar2", b.second.to_string(), "0");
     put("iconsleft", bit(b.icons_left), "0");
     put("barzoom", b.zoom.clamp(0, 2).to_string(), "1");
+    put("barzoom_max", b.zoom_max.clamp(110, 200).to_string(), "160");
+    put("barzoom_radius", b.zoom_radius.clamp(15, 40).to_string(), "26");
+    put("barzoom_curve", b.zoom_curve.clamp(0, 2).to_string(), "0");
+    put("barzoom_speed", b.zoom_speed.clamp(50, 200).to_string(), "100");
+    put("barzoom_lift", b.zoom_lift.clamp(0, 24).to_string(), "10");
+    put("barzoom_neighbor", b.zoom_neighbor.clamp(20, 100).to_string(), "100");
+    put("barzoom_len", b.zoom_len.clamp(0, 1).to_string(), "1");
+    put("barzoom_sens", b.zoom_sens.clamp(50, 150).to_string(), "100");
 }
 
 fn bar_part_of(it: &Item) -> Option<Part> {
@@ -804,6 +859,22 @@ pub(crate) fn bar_reset() {
     b.order = bar_plan::default_order();
     b.on = bar_plan::PARTS.iter().filter(|i| i.on).fold(0, |a, i| a | i.part.bit());
     (b.size, b.len, b.align, b.icons_left, b.second, b.round, b.top, b.hide, b.zoom) = (100, 0, 0, false, 0, bar_plan::ROUND, 100, 0, 1);
+    b.hide_delay = 500;
+    b.show_delay = 0;
+    b.edge_act = true;
+    b.top_hide = 0;
+    b.top_hide_delay = 500;
+    b.top_show_delay = 0;
+    b.top_edge_act = true;
+    b.icon_size = 100;
+    b.zoom_max = 160;
+    b.zoom_radius = 26;
+    b.zoom_curve = 0;
+    b.zoom_speed = 100;
+    b.zoom_lift = 10;
+    b.zoom_neighbor = 100;
+    b.zoom_len = 1;
+    b.zoom_sens = 100;
     if b == bar_setup() {
         return;
     }

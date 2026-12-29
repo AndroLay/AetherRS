@@ -124,6 +124,10 @@ enum Hit {
     Link(usize),
     /// "Check for updates" on Home.
     Update,
+    /// "Customize desktop" on Home (launches Desktop Studio).
+    Studio,
+    /// Compact 4-column Aether App Manager toolbar pill (`col`: 0=Sort, 1=Drive, 2=Category, 3=WinGet Install; `opt`: option index).
+    AppMgrOpt(u8, u8),
     /// Something in a list of networks or devices: row of the page, and line * 8 + part.
     Near(usize, usize),
     More,
@@ -159,6 +163,10 @@ const BAR: u8 = 9;
 enum Entry {
     Hero,
     Stage,
+    /// Compact 4-column Aether App Manager toolbar directly above Installed applications.
+    AppMgrBar,
+    /// Crisp table column header row for Installed applications (`Application | Version | Size | Drive | Type | Action`).
+    AppTableHead,
     Head(String),
     Row(usize, usize),
     /// "More settings": the number of rows that wait, and whether they are shown.

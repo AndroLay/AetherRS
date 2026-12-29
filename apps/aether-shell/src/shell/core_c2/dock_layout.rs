@@ -299,7 +299,8 @@ pub fn slot_w() -> f32 {
     } else {
         SLOT
     };
-    sf(v as f32 * bar_scale())
+    let icon_k = (super::state::BAR_ICON_SIZE.get().clamp(70, 150) as f32 / 100.0).max(0.85);
+    sf(v as f32 * bar_scale() * (0.35 + 0.65 * icon_k))
 }
 
 pub fn tray_w() -> f32 {

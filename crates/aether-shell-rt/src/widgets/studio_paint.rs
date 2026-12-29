@@ -700,11 +700,8 @@ fn studio_paint(
         let list_top = ry;
         let list_bot = rp.bottom - 86.0;
         let view_h = (list_bot - list_top).max(80.0);
-        let content_h = 468.0f32;
-        let max_sc = (content_h - view_h).max(0.0);
         let scroll = if let Ok(mut st) = STUDIO.try_borrow_mut() {
-            st.right_max = max_sc;
-            st.right_scroll = aether_core::clamp_f32_safe(st.right_scroll, 0.0, max_sc);
+            st.right_scroll = aether_core::clamp_f32_safe(st.right_scroll, 0.0, st.right_max.max(0.0));
             st.right_scroll
         } else {
             0.0
@@ -712,7 +709,39 @@ fn studio_paint(
 
         c.set_clip(Some(CR { left: rp.left + 4.0, top: list_top, right: rp.right - 4.0, bottom: list_bot }));
         let mut y = list_top - scroll;
-        let iw = rx1 - rx0 - 4.0;
+        let iw = rx1 - rx0 - 8.0;
+
+        // Helper for crisp interactive stop sliders inside Panel Properties (live direct preview on taskbar/dock).
+        let draw_slider = |y: &mut f32,
+                           hits: &mut Vec<(CR, StudioHit)>,
+                           title: &str,
+                           val_label: &str,
+                           cur: i32,
+                           min_v: i32,
+                           max_v: i32,
+                           stops: &[i32],
+                           mk_hit: &dyn Fn(i32) -> StudioHit| {
+            c.text(&crate::lang::tr(title), &f_sec, CR { left: rx0, top: *y, right: rx1 - 62.0, bottom: *y + 16.0 }, ink(0.68));
+            c.text(val_label, &f_sec, CR { left: rx1 - 58.0, top: *y, right: rx1 - 6.0, bottom: *y + 16.0 }, acc_a(1.0));
+            *y += 20.0;
+            let tr_y = *y + 9.0;
+            let span = (max_v - min_v).max(1) as f32;
+            let frac = ((cur - min_v) as f32 / span).clamp(0.0, 1.0);
+            c.fill(CR { left: rx0, top: tr_y - 2.5, right: rx0 + iw, bottom: tr_y + 2.5 }, 2.5, chip_bg);
+            c.fill(CR { left: rx0, top: tr_y - 2.5, right: rx0 + (iw * frac).max(6.0), bottom: tr_y + 2.5 }, 2.5, acc_a(0.95));
+            let kx = rx0 + iw * frac;
+            c.circle(kx, tr_y, 7.0, acc_a(1.0));
+            c.circle(kx, tr_y, 3.5, Color { r: 1.0, g: 1.0, b: 1.0, a: ease });
+            let n = stops.len().max(1) as f32;
+            let sw = iw / n;
+            for (si, &sv) in stops.iter().enumerate() {
+                let sr = CR { left: rx0 + si as f32 * sw, top: *y - 2.0, right: rx0 + (si + 1) as f32 * sw, bottom: *y + 20.0 };
+                if sr.bottom > list_top && sr.top < list_bot {
+                    hits.push((sr, mk_hit(sv)));
+                }
+            }
+            *y += 30.0;
+        };
 
         // 1. Visual Position Icon Cards (Top | Bottom | Left | Right)
         c.text(&crate::lang::tr("Position"), &f_sec, CR { left: rx0, top: y, right: rx1, bottom: y + 16.0 }, ink(0.68));
@@ -787,22 +816,89 @@ fn studio_paint(
             ("Right", b.align == 2, StudioHit::BarAlign(2)),
         ]);
 
-        // 4. Visibility (Always | Auto-hide | Dodge | Cover)
-        draw_seg(&mut y, &mut hits, "Visibility", &[
+        // 4. Visibility (Always | Auto-hide | Dodge | Cover) + conditional delays & edge toggle
+        draw_seg(&mut y, &mut hits, if b.mode == 3 { "Dock visibility" } else { "Visibility" }, &[
             ("Always", b.hide == 0, StudioHit::BarHide(0)),
             ("Auto-hide", b.hide == 1, StudioHit::BarHide(1)),
             ("Dodge", b.hide == 2, StudioHit::BarHide(2)),
             ("Cover", b.hide == 3, StudioHit::BarHide(3)),
         ]);
+        if b.hide != 0 {
+            let hd_lbl = format!("{}ms", b.hide_delay);
+            draw_slider(&mut y, &mut hits, "Hide delay", &hd_lbl, b.hide_delay, 100, 2000, &[100, 300, 500, 800, 1200, 2000], &StudioHit::BarHideDelayVal);
+            let sd_lbl = format!("{}ms", b.show_delay);
+            draw_slider(&mut y, &mut hits, "Show delay", &sd_lbl, b.show_delay, 0, 1000, &[0, 100, 250, 500, 750, 1000], &StudioHit::BarShowDelayVal);
+            draw_seg(&mut y, &mut hits, "Edge activation", &[
+                ("Off", !b.edge_act, StudioHit::BarEdgeActToggle),
+                ("On", b.edge_act, StudioHit::BarEdgeActToggle),
+            ]);
+        }
 
-        // 5. Dock Magnification (Off | Subtle | macOS)
+        // 4b. Independent Top Bar section when in Split (`Top bar and dock`) mode
+        if b.mode == 3 {
+            draw_seg(&mut y, &mut hits, "Top bar visibility", &[
+                ("Always", b.top_hide == 0, StudioHit::BarTopHide(0)),
+                ("Auto-hide", b.top_hide == 1, StudioHit::BarTopHide(1)),
+                ("Dodge", b.top_hide == 2, StudioHit::BarTopHide(2)),
+                ("Cover", b.top_hide == 3, StudioHit::BarTopHide(3)),
+            ]);
+            if b.top_hide != 0 {
+                let thd_lbl = format!("{}ms", b.top_hide_delay);
+                draw_slider(&mut y, &mut hits, "Top bar hide delay", &thd_lbl, b.top_hide_delay, 100, 2000, &[100, 300, 500, 800, 1200, 2000], &StudioHit::BarTopHideDelayVal);
+                draw_seg(&mut y, &mut hits, "Top bar edge activation", &[
+                    ("Off", !b.top_edge_act, StudioHit::BarTopEdgeActToggle),
+                    ("On", b.top_edge_act, StudioHit::BarTopEdgeActToggle),
+                ]);
+            }
+        }
+
+        // 5. Base Icon Size (independent Dock/taskbar icon scale — live preview!)
+        let ic_lbl = format!("{}%", b.icon_size);
+        draw_slider(&mut y, &mut hits, "Base icon size", &ic_lbl, b.icon_size, 70, 150, &[70, 85, 100, 115, 130, 150], &StudioHit::BarIconSizeVal);
+
+        // 6. Dock Magnification (Off | Subtle | macOS) + full contextual tuning controls
         draw_seg(&mut y, &mut hits, "Dock magnification", &[
             ("Off", b.zoom == 0, StudioHit::BarZoom(0)),
             ("Subtle", b.zoom == 1, StudioHit::BarZoom(1)),
             ("macOS", b.zoom == 2, StudioHit::BarZoom(2)),
         ]);
+        if b.zoom > 0 {
+            let max_lbl = format!("{}%", b.zoom_max);
+            draw_slider(&mut y, &mut hits, "Max magnification", &max_lbl, b.zoom_max, 110, 200, &[115, 130, 145, 160, 180, 200], &StudioHit::BarZoomMaxVal);
+            let lift_lbl = format!("{}px", b.zoom_lift);
+            draw_slider(&mut y, &mut hits, "Vertical lift", &lift_lbl, b.zoom_lift, 0, 24, &[0, 5, 10, 14, 19, 24], &StudioHit::BarZoomLiftVal);
+            let spd_lbl = format!("{}%", b.zoom_speed);
+            draw_slider(&mut y, &mut hits, "Animation speed", &spd_lbl, b.zoom_speed, 50, 200, &[50, 80, 100, 130, 165, 200], &StudioHit::BarZoomSpeedVal);
+            if b.zoom == 2 {
+                draw_seg(&mut y, &mut hits, "Dock length", &[
+                    ("Fixed", b.zoom_len == 0, StudioHit::BarZoomLen(0)),
+                    ("Dynamic", b.zoom_len != 0, StudioHit::BarZoomLen(1)),
+                ]);
+                let rad_lbl = format!("{:.1}", b.zoom_radius as f32 / 10.0);
+                draw_slider(&mut y, &mut hits, "Magnification radius", &rad_lbl, b.zoom_radius, 15, 40, &[15, 20, 26, 30, 35, 40], &StudioHit::BarZoomRadiusVal);
+                draw_seg(&mut y, &mut hits, "Magnification curve", &[
+                    ("Smooth", b.zoom_curve == 0, StudioHit::BarZoomCurve(0)),
+                    ("Gaussian", b.zoom_curve == 1, StudioHit::BarZoomCurve(1)),
+                    ("Linear", b.zoom_curve == 2, StudioHit::BarZoomCurve(2)),
+                ]);
+                let nb_lbl = format!("{}%", b.zoom_neighbor);
+                draw_slider(&mut y, &mut hits, "Neighbor scaling", &nb_lbl, b.zoom_neighbor, 20, 100, &[20, 40, 60, 80, 100], &StudioHit::BarZoomNeighborVal);
+                let sns_lbl = format!("{}%", b.zoom_sens);
+                draw_slider(&mut y, &mut hits, "Hover sensitivity", &sns_lbl, b.zoom_sens, 50, 150, &[50, 75, 100, 125, 150], &StudioHit::BarZoomSensVal);
+            }
+            let zrst_r = CR { left: rx0, top: y, right: rx0 + iw, bottom: y + 28.0 };
+            c.fill(zrst_r, 8.0, if is_hov(&StudioHit::BarZoomReset) { chip_hov } else { chip_bg });
+            c.stroke(zrst_r, 8.0, border_c, 1.0);
+            let ztxt = crate::lang::tr("Reset magnification");
+            let ztw = c.text_w(&ztxt, &f_sm);
+            c.text(&ztxt, &f_sm, CR { left: zrst_r.left + ((zrst_r.right - zrst_r.left) - ztw).max(4.0) * 0.5, top: zrst_r.top, right: zrst_r.right - 4.0, bottom: zrst_r.bottom }, ink(0.84));
+            if zrst_r.bottom > list_top && zrst_r.top < list_bot {
+                hits.push((zrst_r, StudioHit::BarZoomReset));
+            }
+            y += 38.0;
+        }
 
-        // 6. Taskbar Battery Icon Style (Classic+% | Inside | Icon)
+        // 7. Taskbar Battery Icon Style (Classic+% | Inside | Icon)
         let cur_bat_s = super::state::BAT_STYLE.get();
         draw_seg(&mut y, &mut hits, "Battery icon style", &[
             ("Classic+%", cur_bat_s == 0, StudioHit::BarBatStyle(0)),
@@ -810,52 +906,30 @@ fn studio_paint(
             ("Icon", cur_bat_s == 2, StudioHit::BarBatStyle(2)),
         ]);
 
-        // 7. Interactive Slider: Panel Height / Size (80%..130%)
-        {
-            c.text(&crate::lang::tr("Panel size"), &f_sec, CR { left: rx0, top: y, right: rx1 - 52.0, bottom: y + 16.0 }, ink(0.68));
-            let val_s = format!("{}%", b.size);
-            c.text(&val_s, &f_sec, CR { left: rx1 - 46.0, top: y, right: rx1 - 4.0, bottom: y + 16.0 }, acc_a(1.0));
-            y += 20.0;
-            let tr_y = y + 9.0;
-            let frac = ((b.size - 80) as f32 / 50.0).clamp(0.0, 1.0);
-            c.fill(CR { left: rx0, top: tr_y - 2.5, right: rx0 + iw, bottom: tr_y + 2.5 }, 2.5, chip_bg);
-            c.fill(CR { left: rx0, top: tr_y - 2.5, right: rx0 + (iw * frac).max(6.0), bottom: tr_y + 2.5 }, 2.5, acc_a(0.95));
-            let kx = rx0 + iw * frac;
-            c.circle(kx, tr_y, 7.0, acc_a(1.0));
-            c.circle(kx, tr_y, 3.5, Color { r: 1.0, g: 1.0, b: 1.0, a: ease });
-            // 6 clickable stop zones along track for instant smooth value selection
-            for step_i in 0..=5 {
-                let sw = iw / 6.0;
-                let sr = CR { left: rx0 + step_i as f32 * sw, top: y - 2.0, right: rx0 + (step_i + 1) as f32 * sw, bottom: y + 20.0 };
-                if sr.bottom > list_top && sr.top < list_bot {
-                    hits.push((sr, StudioHit::BarSizeVal(80 + step_i * 10)));
-                }
-            }
-            y += 30.0;
-        }
+        // 8. Interactive Slider: Panel Height / Size (80%..130%)
+        let sz_lbl = format!("{}%", b.size);
+        draw_slider(&mut y, &mut hits, "Panel size", &sz_lbl, b.size, 80, 130, &[80, 90, 100, 110, 120, 130], &StudioHit::BarSizeVal);
 
-        // 8. Interactive Slider: Corner Radius (0%..100%)
-        {
-            c.text(&crate::lang::tr("Corner radius"), &f_sec, CR { left: rx0, top: y, right: rx1 - 52.0, bottom: y + 16.0 }, ink(0.68));
-            let val_s = format!("{}%", b.round);
-            c.text(&val_s, &f_sec, CR { left: rx1 - 46.0, top: y, right: rx1 - 4.0, bottom: y + 16.0 }, acc_a(1.0));
-            y += 20.0;
-            let tr_y = y + 9.0;
-            let frac = (b.round as f32 / 100.0).clamp(0.0, 1.0);
-            c.fill(CR { left: rx0, top: tr_y - 2.5, right: rx0 + iw, bottom: tr_y + 2.5 }, 2.5, chip_bg);
-            c.fill(CR { left: rx0, top: tr_y - 2.5, right: rx0 + (iw * frac).max(6.0), bottom: tr_y + 2.5 }, 2.5, acc_a(0.95));
-            let kx = rx0 + iw * frac;
-            c.circle(kx, tr_y, 7.0, acc_a(1.0));
-            c.circle(kx, tr_y, 3.5, Color { r: 1.0, g: 1.0, b: 1.0, a: ease });
-            for step_i in 0..=5 {
-                let sw = iw / 6.0;
-                let sr = CR { left: rx0 + step_i as f32 * sw, top: y - 2.0, right: rx0 + (step_i + 1) as f32 * sw, bottom: y + 20.0 };
-                if sr.bottom > list_top && sr.top < list_bot {
-                    hits.push((sr, StudioHit::BarRoundVal(step_i * 20)));
-                }
+        // 9. Interactive Slider: Corner Radius (0%..100%)
+        let rd_lbl = format!("{}%", b.round);
+        draw_slider(&mut y, &mut hits, "Corner radius", &rd_lbl, b.round, 0, 100, &[0, 20, 40, 60, 80, 100], &StudioHit::BarRoundVal);
+
+        let content_h = (y + scroll - list_top + 8.0).max(0.0);
+        let max_sc = (content_h - view_h).max(0.0);
+        if let Ok(mut st) = STUDIO.try_borrow_mut() {
+            st.right_max = max_sc;
+            if st.right_scroll > max_sc {
+                st.right_scroll = max_sc;
             }
         }
         c.set_clip(None);
+
+        // Slim scroll indicator inside right inspector when content overflows.
+        if max_sc > 1.0 {
+            let th = ((view_h / content_h.max(1.0)) * view_h).clamp(24.0, view_h);
+            let ty = list_top + (view_h - th) * (scroll / max_sc).clamp(0.0, 1.0);
+            c.fill(CR { left: rp.right - 7.0, top: ty, right: rp.right - 3.5, bottom: ty + th }, 1.8, ink(0.32));
+        }
 
         // Bottom 2 stacked action buttons (matching contoh edit desktop.jpeg)
         let add_r = CR { left: rx0, top: rp.bottom - 78.0, right: rx1, bottom: rp.bottom - 48.0 };

@@ -269,13 +269,16 @@ pub fn settings_reload() -> bool {
     }
     let only_bar = diff == SettingsDiff::BarOnly;
     let (old_mode, old_small, old_theme, old_light) = (MODE.get(), SMALL.get(), THEME_PREF.get(), LIGHT.get());
-    let (old_bar_top, old_bar_side, old_bar_hide, old_bar_hide_top, old_bar_zoom, old_bar_zoom_len) = (
+    let (old_bar_top, old_bar_side, old_bar_hide, old_bar_hide_top, old_bar_zoom, old_bar_zoom_len, old_bar_icon_sz, old_edge, old_top_edge) = (
         super::state::BAR_TOP.get(),
         super::state::BAR_SIDE.get(),
         super::barhide::BAR_HIDE.get(),
         super::state::BAR_HIDE_TOP.get(),
         super::state::BAR_ZOOM.get(),
         super::state::BAR_ZOOM_LEN.get(),
+        super::state::BAR_ICON_SIZE.get(),
+        super::state::BAR_EDGE_ACT.get(),
+        super::state::TOP_BAR_EDGE_ACT.get(),
     );
     let old_glass = GLASS.get();
     let old_icon = icon_size();
@@ -293,6 +296,9 @@ pub fn settings_reload() -> bool {
         || super::state::BAR_HIDE_TOP.get() != old_bar_hide_top
         || super::state::BAR_ZOOM.get() != old_bar_zoom
         || super::state::BAR_ZOOM_LEN.get() != old_bar_zoom_len
+        || super::state::BAR_ICON_SIZE.get() != old_bar_icon_sz
+        || super::state::BAR_EDGE_ACT.get() != old_edge
+        || super::state::TOP_BAR_EDGE_ACT.get() != old_top_edge
         || SMALL.get() != old_small;
     if GLASS.get() != old_glass {
         mica_reload_wallpaper_if_changed(true, false);

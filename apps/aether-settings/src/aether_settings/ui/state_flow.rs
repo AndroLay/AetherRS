@@ -642,31 +642,26 @@ impl App {
             }
             if pg.id == "home" {
                 out.push(Entry::Hero);
+            } else if pg.id == "installed" {
+                out.push(Entry::AppMgrBar);
             } else if STAGED.contains(&pg.id) {
                 out.push(Entry::Stage);
             }
-            let all = self.store.get("shell", "advanced").is_some_and(|v| v.trim() == "1");
-            let wait = if all { Vec::new() } else { model::simple::waiting(pg, |it| self.store.req_ok(it)) };
-            let mut rows = |out: &mut Vec<Entry>, later: bool| {
-                last.clear();
-                for (i, it) in pg.items.iter().enumerate().filter(|(i, _)| wait.contains(i) == later) {
-                    if !it.group.is_empty() && it.group != last {
-                        last = it.group.to_string();
-                        out.push(Entry::Head(last.clone()));
+            let mut last = String::new();
+            let mut added_table_head = false;
+            for (i, it) in pg.items.iter().enumerate() {
+                if pg.id == "installed" && it.group == "Aether App Manager" {
+                    continue;
+                }
+                if !it.group.is_empty() && it.group != last {
+                    last = it.group.to_string();
+                    out.push(Entry::Head(last.clone()));
+                    if pg.id == "installed" && last == "Installed applications" && !added_table_head {
+                        out.push(Entry::AppTableHead);
+                        added_table_head = true;
                     }
-                    out.push(Entry::Row(self.page, i));
                 }
-            };
-            rows(&mut out, false);
-            if !wait.is_empty() {
-                let open = self.more.contains(pg.id);
-                out.push(Entry::More(wait.len(), open));
-                if open {
-                    rows(&mut out, true);
-                }
-            }
-            if pg.items.iter().any(Item::resettable) {
-                out.push(Entry::Reset);
+                out.push(Entry::Row(self.page, i));
             }
         }
         out
@@ -683,8 +678,13 @@ impl App {
             let (h, after) = match e {
                 Entry::Hero => (HERO_H - 14.0, 0.0),
                 Entry::Stage => (STAGE_H, if pg_starts_plain { 14.0 } else { 0.0 }),
-                // The first heading sits right under the page title.
-                Entry::Head(_) => (if n == 0 { HEAD_H - 12.0 } else { HEAD_H }, 0.0),
+                Entry::AppMgrBar => (76.0, 0.0),
+                Entry::AppTableHead => (32.0, 0.0),
+                // The first heading sits right under the page title; on Installed apps keep it tight right below AppMgrBar.
+                Entry::Head(t) => {
+                    let tight = n == 0 || (t == "Installed applications" && matches!(self.entries.get(n.saturating_sub(1)), Some(Entry::AppMgrBar)));
+                    (if tight { HEAD_H - 14.0 } else { HEAD_H }, 0.0)
+                }
                 Entry::Row(p, i) => {
                     let it = &self.pages[*p].items[*i];
                     match (&it.kind, it.look) {
@@ -693,6 +693,7 @@ impl App {
                         (Kind::AccountHero, _) => (116.0, 0.0),
                         (_, Look::SwitchTiles) => (ROW_H + TILE_H + 42.0, 0.0),
                         (Kind::Action(model::Act::ApplyTheme(_)), _) => (LOOK_H, 0.0),
+                        (Kind::Action(model::Act::Uninstall(_)), _) if self.pages[*p].id == "installed" && !self.searching() => (54.0, 0.0),
                         (k @ (Kind::Gallery | Kind::Videos), _) => (ROW_H + self.shelf(k).len().div_ceil(model::gallery::ACROSS) as f32 * (PIC_H + PIC_GAP) + 8.0, 0.0),
                         (k, _) if nearby::in_list(k) && self.near_page() => (self.near.height(k), 0.0),
                         _ => (ROW_H, 0.0),
@@ -1617,6 +1618,7 @@ impl App {
             model::Act::Parity("reset_dock_mag") => {
                 for (k, v) in [
                     ("barzoom", "1"),
+                    ("bariconsize", "100"),
                     ("barzoom_max", "160"),
                     ("barzoom_radius", "26"),
                     ("barzoom_curve", "0"),
@@ -2083,6 +2085,8 @@ impl App {
             Hit::Opt(e, o) => (e, 100 + o),
             Hit::Search => (0, 6),
             Hit::Update => (0, 7),
+            Hit::Studio => (0, 19),
+            Hit::AppMgrOpt(c, o) => (c as usize, 2030 + o as usize),
             Hit::Reset => (0, 8),
             Hit::More => (0, 15),
             Hit::Step(n) => (n, 17),
@@ -3369,6 +3373,46 @@ impl App {
                 let of = |e: &Entry| matches!(e, Entry::Row(p, i) if matches!(self.item(*p, *i).kind, Kind::Action(model::Act::CheckUpdates)));
                 if let Some(e) = self.entries.iter().position(of) {
                     self.activate(e, None);
+                }
+            }
+            Some(Hit::Studio) => {
+                let msg = model::run_action(model::Act::ArrangeTaskbar);
+                if !msg.is_empty() {
+                    let ok = !msg.starts_with("Could not ") && !msg.starts_with("Turn on the AetherRS desktop");
+                    self.set_status(msg, ok);
+                }
+            }
+            Some(Hit::AppMgrOpt(col, opt)) => {
+                match col {
+                    0 => {
+                        let vals = ["name", "size", "new"];
+                        if let Some(&v) = vals.get(opt as usize) {
+                            let _ = self.store.set("installed", "sort", Some(v));
+                            self.installed_changed();
+                            self.kick_anim();
+                        }
+                    }
+                    1 => {
+                        let vals = ["all", "C:", "D:", "E:"];
+                        if let Some(&v) = vals.get(opt as usize) {
+                            let _ = self.store.set("installed", "drive", Some(v));
+                            self.installed_changed();
+                            self.kick_anim();
+                        }
+                    }
+                    2 => {
+                        let vals = ["all", "win32", "msix"];
+                        if let Some(&v) = vals.get(opt as usize) {
+                            let _ = self.store.set("installed", "cat", Some(v));
+                            self.installed_changed();
+                            self.kick_anim();
+                        }
+                    }
+                    3 => {
+                        self.own(model::Act::InstallAppWinget);
+                        self.installed_changed();
+                    }
+                    _ => {}
                 }
             }
             // The window buttons act when the button is released.

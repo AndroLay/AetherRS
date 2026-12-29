@@ -477,9 +477,81 @@ fn studio_click(h: HWND, hit: StudioHit) {
         }
         StudioHit::BarHide(hide) => {
             let mut b = bar_setup();
-            if b.hide != hide {
+            let v = hide.clamp(0, 3);
+            if b.hide != v {
                 wg_remember();
-                b.hide = hide.clamp(0, 2);
+                b.hide = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarHideDelayVal(ms) => {
+            let mut b = bar_setup();
+            let v = ms.clamp(100, 2000);
+            if b.hide_delay != v {
+                wg_remember();
+                b.hide_delay = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarShowDelayVal(ms) => {
+            let mut b = bar_setup();
+            let v = ms.clamp(0, 1000);
+            if b.show_delay != v {
+                wg_remember();
+                b.show_delay = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarEdgeActToggle => {
+            let mut b = bar_setup();
+            wg_remember();
+            b.edge_act = !b.edge_act;
+            bar_use(&b);
+            stage_changed();
+            studio_repaint();
+        }
+        StudioHit::BarTopHide(hide) => {
+            let mut b = bar_setup();
+            let v = hide.clamp(0, 3);
+            if b.top_hide != v {
+                wg_remember();
+                b.top_hide = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarTopHideDelayVal(ms) => {
+            let mut b = bar_setup();
+            let v = ms.clamp(100, 2000);
+            if b.top_hide_delay != v {
+                wg_remember();
+                b.top_hide_delay = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarTopEdgeActToggle => {
+            let mut b = bar_setup();
+            wg_remember();
+            b.top_edge_act = !b.top_edge_act;
+            bar_use(&b);
+            stage_changed();
+            studio_repaint();
+        }
+        StudioHit::BarIconSizeVal(pct) => {
+            let mut b = bar_setup();
+            let v = pct.clamp(70, 150);
+            if b.icon_size != v {
+                wg_remember();
+                b.icon_size = v;
                 bar_use(&b);
                 stage_changed();
                 studio_repaint();
@@ -487,13 +559,120 @@ fn studio_click(h: HWND, hit: StudioHit) {
         }
         StudioHit::BarZoom(zoom) => {
             let mut b = bar_setup();
-            if b.zoom != zoom {
+            let v = zoom.clamp(0, 2);
+            if b.zoom != v {
                 wg_remember();
-                b.zoom = zoom.clamp(0, 2);
+                b.zoom = v;
                 bar_use(&b);
                 stage_changed();
                 studio_repaint();
             }
+        }
+        StudioHit::BarZoomMaxVal(pct) => {
+            let mut b = bar_setup();
+            let v = pct.clamp(110, 200);
+            if b.zoom_max != v {
+                wg_remember();
+                b.zoom_max = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarZoomLiftVal(px) => {
+            let mut b = bar_setup();
+            let v = px.clamp(0, 24);
+            if b.zoom_lift != v {
+                wg_remember();
+                b.zoom_lift = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarZoomSpeedVal(pct) => {
+            let mut b = bar_setup();
+            let v = pct.clamp(50, 200);
+            if b.zoom_speed != v {
+                wg_remember();
+                b.zoom_speed = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarZoomLen(len) => {
+            let mut b = bar_setup();
+            let v = len.clamp(0, 1);
+            if b.zoom_len != v {
+                wg_remember();
+                b.zoom_len = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarZoomRadiusVal(rad) => {
+            let mut b = bar_setup();
+            let v = rad.clamp(15, 40);
+            if b.zoom_radius != v {
+                wg_remember();
+                b.zoom_radius = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarZoomCurve(cv) => {
+            let mut b = bar_setup();
+            let v = cv.clamp(0, 2);
+            if b.zoom_curve != v {
+                wg_remember();
+                b.zoom_curve = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarZoomNeighborVal(pct) => {
+            let mut b = bar_setup();
+            let v = pct.clamp(20, 100);
+            if b.zoom_neighbor != v {
+                wg_remember();
+                b.zoom_neighbor = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarZoomSensVal(pct) => {
+            let mut b = bar_setup();
+            let v = pct.clamp(50, 150);
+            if b.zoom_sens != v {
+                wg_remember();
+                b.zoom_sens = v;
+                bar_use(&b);
+                stage_changed();
+                studio_repaint();
+            }
+        }
+        StudioHit::BarZoomReset => {
+            let mut b = bar_setup();
+            wg_remember();
+            b.icon_size = 100;
+            b.zoom = 1;
+            b.zoom_max = 160;
+            b.zoom_radius = 26;
+            b.zoom_curve = 0;
+            b.zoom_speed = 100;
+            b.zoom_lift = 10;
+            b.zoom_neighbor = 100;
+            b.zoom_len = 1;
+            b.zoom_sens = 100;
+            bar_use(&b);
+            *GAL_NOTE.borrow_mut() = "Dock magnification restored to defaults".into();
+            stage_changed();
+            studio_repaint();
         }
         StudioHit::BarBatStyle(bs) => {
             let v = bs.clamp(0, 2);

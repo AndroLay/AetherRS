@@ -881,7 +881,6 @@ fn all_pages() -> Vec<Page> {
                 live(LiveSwitch::Startup, "Start with Windows", "Run AetherRS automatically when you sign in").i('\u{E7E8}').g("Essentials"),
                 act(Act::OpenPage("setup"), "Set up AetherRS", "Choose how it looks step by step, and get apps for this PC").i('\u{E771}').g("Help"),
                 act(Act::OpenPage("guide"), "New here?", "The guide shows how things are done").i('\u{E897}').g("Help"),
-                super::simple::everything().g("Help"),
                 t("shell", "autoupdate", "Automatic updates", "Download and install new versions when they come out", true)
                     .i('\u{E895}')
                     .g("Updates & backup"),
@@ -1148,6 +1147,12 @@ fn all_pages() -> Vec<Page> {
                 item("shell", "barhidedelay", "Hide delay", "Milliseconds before the taskbar hides or drops behind windows after interaction ends", Kind::Slider { def: 500, min: 100, max: 2000, unit: "ms" })
                     .i('\u{E823}')
                     .req("shell", "barhide", "!0", "0"),
+                item("shell", "barshowdelay", "Show delay", "Milliseconds the pointer rests on the screen edge before revealing the taskbar (0 is instant)", Kind::Slider { def: 0, min: 0, max: 1000, unit: "ms" })
+                    .i('\u{E916}')
+                    .req("shell", "barhide", "!0", "0"),
+                t("shell", "baredge", "Edge activation", "Reveal or raise the taskbar when the pointer touches its screen edge", true)
+                    .i('\u{E74A}')
+                    .req("shell", "barhide", "!0", "0"),
                 item("shell", "topbarhide", "Top bar visibility", "Independent visibility mode for the Top bar (preserved when switching taskbar styles)", Kind::Choice {
                     def: "0",
                     opts: &[("0", "Always visible"), ("1", "Auto hide"), ("2", "Dodge windows"), ("3", "Windows can cover")],
@@ -1156,6 +1161,12 @@ fn all_pages() -> Vec<Page> {
                 .req("shell", "mode", "3", "1"),
                 item("shell", "topbarhidedelay", "Top bar hide delay", "Milliseconds before the Top bar hides after interaction ends", Kind::Slider { def: 500, min: 100, max: 2000, unit: "ms" })
                     .i('\u{E823}')
+                    .req("shell", "mode", "3", "1"),
+                item("shell", "topbarshowdelay", "Top bar show delay", "Milliseconds the pointer rests on the top edge before revealing the Top bar", Kind::Slider { def: 0, min: 0, max: 1000, unit: "ms" })
+                    .i('\u{E916}')
+                    .req("shell", "mode", "3", "1"),
+                t("shell", "topbaredge", "Top bar edge activation", "Reveal or raise the Top bar when the pointer touches the top screen edge", true)
+                    .i('\u{E74A}')
                     .req("shell", "mode", "3", "1"),
                 item("shell", "barsize", "Thickness", "Also makes the app icons larger or smaller", Kind::Slider { def: 100, min: 80, max: 140, unit: "%" }).i('\u{E740}'),
                 item("shell", "segspace", "Space between the groups", "In the segmented style", Kind::Slider { def: 8, min: 0, max: 48, unit: "" }).i('\u{E8AB}').req("shell", "mode", "0", "1"),
@@ -1186,6 +1197,9 @@ fn all_pages() -> Vec<Page> {
                 })
                 .i('\u{E8A3}')
                 .g("Dock magnification"),
+                item("shell", "bariconsize", "Base icon size", "Adjust Dock and taskbar icon size independently of bar thickness", Kind::Slider { def: 100, min: 70, max: 150, unit: "%" })
+                    .i('\u{E740}')
+                    .g("Dock magnification"),
                 item("shell", "barzoom_max", "Maximum magnification", "Peak icon scale under the pointer (Subtle clamps safely up to 145%)", Kind::Slider { def: 160, min: 110, max: 200, unit: "%" })
                     .i('\u{E71E}')
                     .g("Dock magnification")
@@ -3011,6 +3025,28 @@ pub fn installed_items() -> Vec<Item> {
         act(Act::InstallAppWinget, "Install an app (WinGet)", "Install a verified package by WinGet ID (for example Mozilla.Firefox or 7zip.7zip)")
             .i('\u{E896}')
             .g("Aether App Manager"),
+    ];
+    match list() {
+        None => v.push(act(Act::InstalledCheck, if looking() { "Looking for apps\u{2026}" } else { "Show installed apps" }, "").i('\u{E71D}').g("Installed applications")),
+        Some(l) => {
+            let by = match store.get("installed", "sort").as_deref() {
+                Some("size") => Order::Size,
+                Some("new") => Order::Newest,
+                _ => Order::Name,
+            };
+            let filtered = sorted(filter_apps(l, &drive_filter, &cat_filter), by);
+            if filtered.is_empty() {
+                v.push(act(Act::Tell, "No applications match the active filter", "Switch Filter by drive or App category back to All").i('\u{E721}').g("Installed applications"));
+            } else {
+                v.extend(filtered.iter().map(|a| {
+                    act(Act::Uninstall(keep(&a.name)), keep(&a.name), keep(&a.about()))
+                        .i('\u{ECAA}')
+                        .g("Installed applications")
+                }));
+            }
+        }
+    }
+    v.extend([
         act(Act::OpenPage("default_apps"), "Default apps", "View and manage default apps by file extension, protocol, and web browser")
             .i('\u{E7AC}')
             .g("Additional apps settings"),
@@ -3038,27 +3074,7 @@ pub fn installed_items() -> Vec<Item> {
         act(Act::LaunchTarget("ms-settings:appsfeatures"), "Open Windows Settings", "Open Windows 11 Settings > Apps > Installed apps")
             .i('\u{E8A7}')
             .g("Additional apps settings"),
-    ];
-    match list() {
-        None => v.push(act(Act::InstalledCheck, if looking() { "Looking for apps\u{2026}" } else { "Show installed apps" }, "").i('\u{E71D}').g("Installed applications")),
-        Some(l) => {
-            let by = match store.get("installed", "sort").as_deref() {
-                Some("size") => Order::Size,
-                Some("new") => Order::Newest,
-                _ => Order::Name,
-            };
-            let filtered = sorted(filter_apps(l, &drive_filter, &cat_filter), by);
-            if filtered.is_empty() {
-                v.push(act(Act::Tell, "No applications match the active filter", "Switch Filter by drive or App category back to All").i('\u{E721}').g("Installed applications"));
-            } else {
-                v.extend(filtered.iter().map(|a| {
-                    act(Act::Uninstall(keep(&a.name)), keep(&a.name), keep(&a.about()))
-                        .i('\u{ECAA}')
-                        .g("Installed applications")
-                }));
-            }
-        }
-    }
+    ]);
     v
 }
 

@@ -176,10 +176,42 @@ pub struct Setup {
     pub spread: (i32, i32),
     /// `topsize`: height of the bar at the top in percent, when there is a dock below.
     pub top: i32,
-    /// `barhide`: 0 always there, 1 hides itself, 2 only behind a window.
+    /// `barhide`: 0 always visible, 1 auto hide, 2 dodge windows, 3 windows can cover.
     pub hide: i32,
-    /// `barzoom`: 0 Off, 1 Subtle, 2 macOS Wave magnification.
+    /// `barhidedelay`: hide delay in ms (100..=2000).
+    pub hide_delay: i32,
+    /// `barshowdelay`: edge-reveal show delay in ms (0..=1000).
+    pub show_delay: i32,
+    /// `baredge`: enable 2px edge-activation reveal strip for main bar/dock.
+    pub edge_act: bool,
+    /// `topbarhide`: independent Top bar visibility mode in Split (`Top bar and dock`) mode (0..=3).
+    pub top_hide: i32,
+    /// `topbarhidedelay`: independent Top bar hide delay in ms (100..=2000).
+    pub top_hide_delay: i32,
+    /// `topbarshowdelay`: independent Top bar show delay in ms (0..=1000).
+    pub top_show_delay: i32,
+    /// `topbaredge`: enable top edge-activation reveal strip for Top bar.
+    pub top_edge_act: bool,
+    /// `bariconsize`: independent Dock/taskbar base icon size percentage (70..=150).
+    pub icon_size: i32,
+    /// `barzoom`: 0 Off, 1 Subtle, 2 Full (macOS) magnification.
     pub zoom: i32,
+    /// `barzoom_max`: peak magnification scale percentage (110..=200).
+    pub zoom_max: i32,
+    /// `barzoom_radius`: neighbor influence radius in tenths of a slot (15..=40).
+    pub zoom_radius: i32,
+    /// `barzoom_curve`: 0 Smooth, 1 Gaussian, 2 Linear.
+    pub zoom_curve: i32,
+    /// `barzoom_speed`: animation speed percentage (50..=200).
+    pub zoom_speed: i32,
+    /// `barzoom_lift`: upward vertical lift in DIP (0..=24).
+    pub zoom_lift: i32,
+    /// `barzoom_neighbor`: neighbor scaling strength percentage (20..=100).
+    pub zoom_neighbor: i32,
+    /// `barzoom_len`: 0 Fixed dock length, 1 Dynamic dock length.
+    pub zoom_len: i32,
+    /// `barzoom_sens`: hover tracking sensitivity percentage (50..=150).
+    pub zoom_sens: i32,
 }
 
 /// Which edge the second taskbar gets (0 bottom, 1 top, 2 left, 3 right): the chosen one, or the next one that is free.
