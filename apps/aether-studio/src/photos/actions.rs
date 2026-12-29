@@ -214,7 +214,7 @@ pub fn copy(path: &str, img: Option<&Decoded>) -> bool {
 
 /// Copy the full path as text (with quotes when it contains spaces, like Explorer's "Copy as path").
 pub fn copy_path(h: HWND, path: &str) -> bool {
-    crate::files::extras::clip_set(h, &format!("\"{path}\""))
+    crate::dialogs::clip_set_text(h, &format!("\"{path}\""))
 }
 
 /// Pure native Undo Delete: locate `original_path` inside `<drive>:\$Recycle.Bin\<SID>\$I*`

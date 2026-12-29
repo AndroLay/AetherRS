@@ -395,7 +395,7 @@ fn follow(h: HWND, first: Ask) {
             Ask::Show(p) => return show(&p),
             Ask::Copy(s) => {
                 // SAFETY: our own window; the text lives for the call.
-                unsafe { crate::notepad::win::clip_set(h.0, &s) };
+                aether_core::dialogs::clip_set_text(h, &s);
                 return;
             }
             Ask::Save(name, s) => {

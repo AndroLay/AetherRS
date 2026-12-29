@@ -150,9 +150,9 @@ pub fn render_svg_to_png(svg_bytes: &[u8], px: u32) -> Option<Vec<u8>> {
         for chunk in raw.chunks_exact(4) {
             px_u32.push(u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
         }
-        let img = crate::tools::img::BgraImage { px: px_u32, w: side, h: side };
+        let img = crate::img::BgraImage { px: px_u32, w: side, h: side };
         let tmp = std::env::temp_dir().join(format!("aether-svg-{}-{}.png", std::process::id(), side));
-        let ok = crate::tools::img::encode_png_file(&tmp, &img).is_ok();
+        let ok = crate::img::encode_png_file(&tmp, &img).is_ok();
         let bytes = if ok { std::fs::read(&tmp).ok() } else { None };
         let _ = std::fs::remove_file(&tmp);
         bytes.filter(|b| crate::themepack::is_icon(b))

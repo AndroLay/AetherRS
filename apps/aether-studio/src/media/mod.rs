@@ -7,9 +7,9 @@
 
 pub mod dialogs;
 mod draw;
-pub mod engine;
+pub use aether_shell_core::media_engine as engine;
 pub mod extras;
-pub mod meta;
+pub use aether_shell_core::media_meta as meta;
 pub mod recent;
 mod render;
 mod smtc;

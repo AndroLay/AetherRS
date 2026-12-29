@@ -69,17 +69,22 @@ pub mod tools {
     pub use aether_shell_core::img;
     pub use aether_shell_core::qr;
 }
+// `aether-studio` (notepad, photos, media, snip) detached in Langkah 3!
+pub use aether_shell_core::icon_convert;
+pub mod media {
+    pub use aether_schema::{AUDIO_EXTS as AUDIO, VIDEO_EXTS as VIDEO};
+    pub use aether_shell_core::media_engine as engine;
+    pub use aether_shell_core::media_meta as meta;
+}
+pub mod snip {
+    pub use aether_core::pe_info::screenshot_dir;
+}
 
 pub mod agent;
-pub mod icon_convert;
 pub mod shell;
 pub mod files;
 pub mod form;
 pub mod aether_settings;
-pub mod photos;
-pub mod media;
-pub mod notepad;
-pub mod snip;
 pub mod livewall;
 pub mod admin;
 pub mod updates;

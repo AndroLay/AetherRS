@@ -186,7 +186,17 @@ name = "aether-studio"
 version = "0.8.0-dev"
 dependencies = [
  "aether-build",
- "aether-rs",
+ "aether-core",
+ "aether-island-sdk",
+ "aether-ocr",
+ "aether-schema",
+ "aether-shell-core",
+ "aether-text",
+ "aether-theme",
+ "aether-ui",
+ "windows",
+ "windows-core",
+ "windows-numerics",
 ]
 
 [[package]]

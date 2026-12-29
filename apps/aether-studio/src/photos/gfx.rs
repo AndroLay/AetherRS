@@ -439,7 +439,7 @@ pub fn paint(v: &mut View, hdc: HDC) {
             let tw = v.gfx.text_w(msg, false) + 38.0 * s;
             let mx = cw * 0.5;
             let r = rect(mx - tw / 2.0, ch - 62.0 * s, mx + tw / 2.0, ch - 24.0 * s);
-            let acc = crate::aether_settings::ui::accent(v.dark);
+            let acc = crate::canvas::accent(v.dark);
             p.fill(r, 8.0 * s, if v.hot == Some(Hit::UndoDelete) { acc } else { pl.float });
             p.text(msg, &f.center, r, if v.hot == Some(Hit::UndoDelete) { gray(1.0) } else { pl.text });
             v.hits.push((r, Hit::UndoDelete));
@@ -526,7 +526,7 @@ pub fn paint(v: &mut View, hdc: HDC) {
         let bw = 120.0 * s;
         let mx = (area.left + area.right) / 2.0;
         let b = rect(mx - bw / 2.0, cy + 20.0 * s, mx + bw / 2.0, cy + 52.0 * s);
-        let acc = crate::aether_settings::ui::accent(v.dark);
+        let acc = crate::canvas::accent(v.dark);
         let hot = v.hot == Some(Hit::Open);
         p.fill(b, 4.0 * s, if hot { rgba(acc.r * 0.9, acc.g * 0.9, acc.b * 0.9, 1.0) } else { acc });
         p.text("Open file", &f.center, b, if v.dark { gray(0.0) } else { gray(1.0) });
@@ -634,7 +634,7 @@ pub fn paint(v: &mut View, hdc: HDC) {
                 let px = (mx_c - pw * 0.5).clamp(area.left + 8.0 * s, (area.right - pw - 8.0 * s).max(area.left + 8.0 * s));
                 let py = (cr.top - ph - 10.0 * s).max(area.top + 8.0 * s);
                 let pr = rect(px, py, px + pw, py + ph);
-                let acc = crate::aether_settings::ui::accent(v.dark);
+                let acc = crate::canvas::accent(v.dark);
                 let pill_bg = if detected.is_some_and(|r| r.exact) { acc } else { pl.float };
                 let pill_fg = if detected.is_some_and(|r| r.exact) { gray(1.0) } else { pl.text };
                 p.fill(pr, ph * 0.5, pill_bg);
@@ -752,7 +752,7 @@ fn filmstrip(p: &P, pl: &Pal, v: &mut View, width: f32, ch: f32) {
     let total_w = (end - start) as f32 * step - gap;
     let mut x = ((width - total_w) * 0.5).max(12.0 * s);
     let y = top + (FILM_H * s - th) * 0.5;
-    let acc = crate::aether_settings::ui::accent(v.dark);
+    let acc = crate::canvas::accent(v.dark);
 
     for i in start..end {
         let r = rect(x, y, x + tw, y + th);
@@ -960,7 +960,7 @@ impl Gfx {
 fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
     let s = v.scale;
     let bar_h = BAR * s;
-    let acc = crate::aether_settings::ui::accent(v.dark);
+    let acc = crate::canvas::accent(v.dark);
     let on_acc = if v.dark { gray(0.0) } else { gray(1.0) };
     let filtered = v.filtered_gallery_indices();
 
@@ -1585,7 +1585,7 @@ fn paint_compare_view(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
 /// Top toolbar for built-in Windows 11 Photos-style Image Editor.
 fn paint_editor_toolbar(p: &P, pl: &Pal, v: &mut View, cw: f32) {
     let s = v.scale;
-    let acc = crate::aether_settings::ui::accent(v.dark);
+    let acc = crate::canvas::accent(v.dark);
     let on_acc = if v.dark { gray(0.05) } else { gray(1.0) };
     let top = 7.0 * s;
     let bot = (BAR - 7.0) * s;
@@ -1648,7 +1648,7 @@ fn paint_editor_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
     let s = v.scale;
     let top = BAR * s;
     let l = cw - EDIT_PANEL_W * s;
-    let acc = crate::aether_settings::ui::accent(v.dark);
+    let acc = crate::canvas::accent(v.dark);
     let panel_vp = rect(l + 1.0, top, cw, ch);
 
     p.fill(rect(l, top, cw, ch), 0.0, pl.bar);

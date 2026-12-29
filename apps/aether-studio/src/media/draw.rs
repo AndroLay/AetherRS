@@ -167,7 +167,7 @@ fn bar(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, h: f32, video: bool, dark: b
         pen.fill(rect(0.0, top, w, h), 0.0, pl.bar);
         pen.fill(rect(0.0, top, w, top + 1.0), 0.0, pl.line);
     }
-    let acc = crate::aether_settings::ui::accent(dark);
+    let acc = crate::canvas::accent(dark);
     let on_acc = if dark { gray(0.0) } else { gray(1.0) };
     let has = !p.queue.is_empty();
     let dur = p.duration();
@@ -292,7 +292,7 @@ fn bar(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, h: f32, video: bool, dark: b
 /// and a visual 16:9 card grid with async video/audio thumbnails and folder location labels.
 fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
     let s = p.scale;
-    let acc = crate::aether_settings::ui::accent(p.dark);
+    let acc = crate::canvas::accent(p.dark);
     let on_acc = if p.dark { gray(0.05) } else { gray(1.0) };
     let cw = area.right - area.left;
     let ch = area.bottom - area.top;
@@ -781,7 +781,7 @@ fn queue_panel(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, bottom: f32, dark: b
         pen.text("The queue is empty.", &pen.f.center, rect(qx, list.top + 20.0 * s, w, list.top + 44.0 * s), pl.dim);
         return;
     }
-    let acc = crate::aether_settings::ui::accent(dark);
+    let acc = crate::canvas::accent(dark);
     let rh = ROW * s;
     let first = ((p.queue_scroll / rh).floor() as usize).min(n);
     let visible = ((list.bottom - list.top) / rh).ceil() as usize + 1;
@@ -848,7 +848,7 @@ fn library_panel(p: &mut Player, pen: &Pen, pl: &Pal, w: f32, bottom: f32, dark:
         pen.text("No media found in Music or Videos.", &pen.f.center, rect(qx, list.top + 20.0 * s, w, list.top + 44.0 * s), pl.dim);
         return;
     }
-    let acc = crate::aether_settings::ui::accent(dark);
+    let acc = crate::canvas::accent(dark);
     let rh = ROW * s;
     let first = ((p.lib_scroll / rh).floor() as usize).min(n);
     let visible = ((list.bottom - list.top) / rh).ceil() as usize + 1;

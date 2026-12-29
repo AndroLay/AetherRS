@@ -1,8 +1,8 @@
-#![windows_subsystem = "windows"]
+﻿#![windows_subsystem = "windows"]
 
 fn main() {
-    aether_rs::crash::install_crash_hook("aethernotepad");
-    aether_rs::text_edit::install();
-    aether_rs::lang::start();
-    std::process::exit(aether_rs::notepad::run());
+    aether_studio::crash::install_crash_hook("aethernotepad");
+    aether_studio::text_edit::install();
+    aether_studio::lang::start();
+    std::process::exit(aether_studio::notepad::run());
 }

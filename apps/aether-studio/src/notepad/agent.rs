@@ -1,6 +1,6 @@
 //! What AI agents and scripts can ask of Notepad (crate::agent).
 
-use crate::agent::json::Json;
+use crate::agent_json::Json;
 use crate::notepad::app::{App, Tab};
 
 impl App {
