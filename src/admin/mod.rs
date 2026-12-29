@@ -545,7 +545,7 @@ fn begin(h: HWND, hit: Hit) {
         (Hit::Original, Some(Page::Control)) => control::open_classic(),
         (Hit::Original, Some(Page::System)) => control::open_sys32("msinfo32.exe"),
         (Hit::OpenTools, _) => {
-            let exe = crate::aether_settings::model::install_dir().join("aetheradmin.exe");
+            let exe = aether_core::ini::install_dir().join("aetheradmin.exe");
             std::process::Command::new(exe).arg("--page=system").spawn().map(|_| ()).map_err(|_| "Windows could not open this tool.")
         }
         _ => return,

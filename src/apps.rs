@@ -207,7 +207,7 @@ const LAUNCHABLE_APPS: &[(&str, &str, &str, Option<&str>)] = &[
 ];
 
 pub fn exe_path(app: &App) -> PathBuf {
-    crate::aether_settings::model::install_dir().join(app.exe)
+    aether_core::ini::install_dir().join(app.exe)
 }
 
 /// Open a text file in AetherRS Notepad. False when it isn't there.
@@ -536,13 +536,13 @@ pub fn icon_exe_for_entry(target: &str, exe_hint: &str, name_hint: Option<&str>)
 
     for leaf in [leaf_lower(&target_low), leaf_lower(&exe_low)] {
         if leaf == "aethersettings.exe" {
-            let p = crate::aether_settings::model::install_dir().join("aethersettings.exe");
+            let p = aether_core::ini::install_dir().join("aethersettings.exe");
             if p.is_file() {
                 return Some(p);
             }
         } else if leaf == "aetherfiles.exe" {
             if files_own() {
-                let p = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
+                let p = aether_core::ini::install_dir().join("aetherfiles.exe");
                 if p.is_file() {
                     return Some(p);
                 }
@@ -568,7 +568,7 @@ pub fn icon_exe_for_entry(target: &str, exe_hint: &str, name_hint: Option<&str>)
         BuiltinTarget::App(app) if replaces_windows(app) => exe_path(app),
         BuiltinTarget::Admin(_) if replaces_windows(&ADMIN) => exe_path(&ADMIN),
         BuiltinTarget::Explorer if files_replace_mode() => {
-            crate::aether_settings::model::install_dir().join("aetherfiles.exe")
+            aether_core::ini::install_dir().join("aetherfiles.exe")
         }
         _ => return None,
     };
@@ -593,14 +593,14 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
 
     // Direct AetherRS binary launches (from Start Search Side-by-side entries, Settings, dock, etc.)
     if leaf == "aethersettings.exe" {
-        let p = crate::aether_settings::model::install_dir().join("aethersettings.exe");
+        let p = aether_core::ini::install_dir().join("aethersettings.exe");
         if p.is_file() {
             return start(&mut std::process::Command::new(p));
         }
     }
     if leaf == "aetherfiles.exe" {
         if files_own() {
-            let p = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
+            let p = aether_core::ini::install_dir().join("aetherfiles.exe");
             if p.is_file() {
                 let mut cmd = std::process::Command::new(p);
                 if let Some(a) = args {
@@ -674,7 +674,7 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
         BuiltinTarget::Admin(page) if replaces_windows(&ADMIN) => start(std::process::Command::new(exe_path(&ADMIN))
             .arg(format!("--page={page}"))),
         BuiltinTarget::Explorer if files_replace_mode() => {
-            let p = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
+            let p = aether_core::ini::install_dir().join("aetherfiles.exe");
             if p.is_file() {
                 start(&mut std::process::Command::new(p))
             } else {
@@ -700,7 +700,7 @@ pub fn open_builtin_by_name(display_name: &str) -> bool {
         BuiltinTarget::Admin(page) if replaces_windows(&ADMIN) => start(std::process::Command::new(exe_path(&ADMIN))
             .arg(format!("--page={page}"))),
         BuiltinTarget::Explorer if files_replace_mode() => {
-            let p = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
+            let p = aether_core::ini::install_dir().join("aetherfiles.exe");
             if p.is_file() {
                 start(&mut std::process::Command::new(p))
             } else {
@@ -972,7 +972,7 @@ pub fn forget_all() {
 /// Make the registry & Apps-only Start Menu shortcuts match the settings (register switched-on apps,
 /// remove the others). Cheap when nothing changed: stamped in `HKCU\Software\AetherRS\AppsRegistered`.
 pub fn sync() {
-    let dir = crate::aether_settings::model::install_dir();
+    let dir = aether_core::ini::install_dir();
     let apps_only = apps_only_mode();
     let all_state: Vec<String> = ALL_APPS
         .iter()

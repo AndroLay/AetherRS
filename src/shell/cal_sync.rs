@@ -282,29 +282,33 @@ fn merge_into_store(
     }
 }
 
-/// Load the events of the last sync from disk (fast, no network).
-pub fn load_cached() {
-    let dir = data_dir_path();
-    let feed_path = calendars_file_path();
+/// Load the events of the last sync from disk inside `dir` (fast, no network, no global shell state).
+pub fn load_cached_in(dir: &std::path::Path) {
+    let feed_path = dir.join("calendars.txt");
     let feeds = read_feeds(&feed_path);
-    let oauth_accts: Vec<String> = super::cal_oauth::load_accounts(&dir)
+    let oauth_accts: Vec<String> = super::cal_oauth::load_accounts(dir)
         .into_iter()
         .map(|a| if a.email.is_empty() { a.provider.label().to_string() } else { a.email })
         .collect();
-    let providers = compute_providers(&dir, &feeds);
+    let providers = compute_providers(dir, &feeds);
     let cached_ics = if !feeds.is_empty() {
-        std::fs::read_to_string(cache_file_path()).ok().into_iter().collect::<Vec<_>>()
+        std::fs::read_to_string(dir.join("cal_cache.ics")).ok().into_iter().collect::<Vec<_>>()
     } else {
         Vec::new()
     };
     let cached_oauth = if !oauth_accts.is_empty() {
-        load_oauth_cache(&oauth_cache_file_path())
+        load_oauth_cache(&dir.join("cal_oauth_cache.tsv"))
     } else {
         Vec::new()
     };
     if !feeds.is_empty() || !oauth_accts.is_empty() {
         merge_into_store(&cached_ics, cached_oauth, feeds.len(), oauth_accts, providers);
     }
+}
+
+/// Load the events of the last sync from disk (fast, no network).
+pub fn load_cached() {
+    load_cached_in(&data_dir_path());
 }
 
 /// Load offline cached events immediately on startup, then trigger background sync.

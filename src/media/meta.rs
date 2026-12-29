@@ -33,13 +33,63 @@ pub fn ext_of(path: &str) -> String {
     Path::new(path).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
 
+/// Returns `true` if a directory name is a dev/VCS/cache/hidden/GUID folder that must never be
+/// scanned by the Media Library indexer (prevents `node_modules` / `.ts` TypeScript pollution).
+pub fn is_excluded_media_dir(name: &str) -> bool {
+    let low = name.trim().to_ascii_lowercase();
+    if low.is_empty() || low.starts_with('.') || low.starts_with('$') {
+        return true;
+    }
+    if low.starts_with('{') && low.ends_with('}') && low.len() >= 16 {
+        return true;
+    }
+    matches!(
+        low.as_str(),
+        "node_modules"
+            | "target"
+            | "dist"
+            | "build"
+            | "out"
+            | "vendor"
+            | "__pycache__"
+            | "venv"
+            | "appdata"
+            | "windows"
+            | "program files"
+            | "program files (x86)"
+            | "programdata"
+            | "system volume information"
+    )
+}
+
+/// Strictly distinguish real MPEG-TS transport streams from TypeScript `.ts` source files
+/// by verifying the `0x47` sync byte at packet offsets `0`, `188`, and `376`.
+pub fn is_valid_mpeg_ts(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = [0u8; 564];
+    let Ok(n) = f.read(&mut buf) else {
+        return false;
+    };
+    n >= 377 && buf[0] == 0x47 && buf[188] == 0x47 && buf[376] == 0x47
+}
+
 pub fn is_media(path: &str) -> bool {
     let e = ext_of(path);
+    if e == "ts" {
+        return is_valid_mpeg_ts(Path::new(path));
+    }
     AUDIO.contains(&e.as_str()) || VIDEO.contains(&e.as_str())
 }
 
 pub fn is_video_type(path: &str) -> bool {
-    VIDEO.contains(&ext_of(path).as_str())
+    let e = ext_of(path);
+    if e == "ts" {
+        return is_valid_mpeg_ts(Path::new(path));
+    }
+    VIDEO.contains(&e.as_str())
 }
 
 pub fn name_of(path: &str) -> &str {
@@ -72,12 +122,17 @@ pub fn folder_media(dir: &str) -> Vec<String> {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         let (mut files, mut dirs) = (Vec::new(), Vec::new());
         for e in rd.flatten() {
+            let fname = e.file_name().to_string_lossy().into_owned();
             let s = e.path().to_string_lossy().into_owned();
             if hidden(&s) {
                 continue;
             }
             match e.file_type() {
-                Ok(t) if t.is_dir() => dirs.push(s),
+                Ok(t) if t.is_dir() => {
+                    if !is_excluded_media_dir(&fname) {
+                        dirs.push(s);
+                    }
+                }
                 Ok(t) if t.is_file() && is_media(&s) => files.push(s),
                 _ => {}
             }

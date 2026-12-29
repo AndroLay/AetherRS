@@ -31,6 +31,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINF
 const EVERY: Duration = Duration::from_millis(450);
 /// Nobody at the PC: launches from elsewhere (a phone, a schedule) are rare.
 const EVERY_IDLE: Duration = Duration::from_millis(2_000);
+/// Relaxed polling cadence while running on laptop battery / Windows Battery Saver.
+const EVERY_BATTERY: Duration = Duration::from_millis(1_200);
+const EVERY_BATTERY_IDLE: Duration = Duration::from_millis(4_000);
 const IDLE_AFTER_MS: u32 = 120_000;
 /// An app that was helped twice in this time and never showed a window (a background task) is left alone.
 const QUIET: Duration = Duration::from_secs(10 * 60);
@@ -39,6 +42,12 @@ const QUIET: Duration = Duration::from_secs(10 * 60);
 const YOUNG: Duration = Duration::from_millis(2_500);
 
 static STARTED: AtomicBool = AtomicBool::new(false);
+static POWER_SAVER: AtomicBool = AtomicBool::new(false);
+
+/// Toggle relaxed battery-aware polling interval from the shell's power status handler.
+pub fn set_power_saver(on: bool) {
+    POWER_SAVER.store(on, Ordering::Relaxed);
+}
 
 /// Parts of Windows' own shell and helpers without a window of their own; none of them is an app someone opens.
 const NOT_APPS: &[&str] = &[
@@ -236,7 +245,15 @@ fn run() {
     let mut unseen: HashMap<String, usize> = HashMap::new();
     let mut last: Option<String> = None;
     loop {
-        std::thread::sleep(if idle_ms() > IDLE_AFTER_MS { EVERY_IDLE } else { EVERY });
+        let is_idle = idle_ms() > IDLE_AFTER_MS;
+        let delay = if POWER_SAVER.load(Ordering::Relaxed) {
+            if is_idle { EVERY_BATTERY_IDLE } else { EVERY_BATTERY }
+        } else if is_idle {
+            EVERY_IDLE
+        } else {
+            EVERY
+        };
+        std::thread::sleep(delay);
         let (click, any) = input_now();
         if click {
             clicked = Some(Instant::now());

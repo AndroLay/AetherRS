@@ -1,0 +1,10 @@
+[package]
+name = "aether-ui-demo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Dev-only mini-Storybook sandbox showcasing every aether-ui component, Dark/Light switch, accent presets, ScrollArea modes, and GlassMenu (0 KB in release installer)"
+
+[dependencies]
+aether-ui = { path = "../../crates/aether-ui" }

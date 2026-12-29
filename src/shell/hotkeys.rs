@@ -342,13 +342,15 @@ fn hk_activate_mgr_ctx(aumid: &str, arg: &str, proto: bool, ctx: CLSCTX) -> Resu
     }
 }
 
-/// Job body on the launcher thread: CoInitializeEx MTA, activation, then CoUninitialize.
+/// Job body on the launcher thread: CoInitializeEx MTA, activation, then CoUninitialize (only if init succeeded).
 pub(crate) fn hk_launch_job(job: &HkLaunchJob) -> bool {
-    // SAFETY: CoInitializeEx MTA is paired with CoUninitialize below, on this thread.
-    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    // SAFETY: CoInitializeEx MTA is paired with CoUninitialize below only when it succeeds, on this thread.
+    let com_own = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
     let ok = hk_activate(job);
-    // SAFETY: pairs with CoInitializeEx above.
-    unsafe { CoUninitialize() };
+    if com_own {
+        // SAFETY: pairs with successful CoInitializeEx above.
+        unsafe { CoUninitialize() };
+    }
     ok
 }
 

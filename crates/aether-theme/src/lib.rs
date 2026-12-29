@@ -73,7 +73,7 @@ pub fn dominant_wallpaper_rgb(px: &[u8], bg: (u8, u8, u8)) -> Option<(u8, u8, u8
     if total == 0 {
         return None;
     }
-    for p in px.chunks_exact(4) {
+    for p in px.as_chunks::<4>().0 {
         let inv = 255 - p[3] as u32;
         let r = (p[2] as u32 + (bg.0 as u32 * inv + 127) / 255).min(255) as u8;
         let g = (p[1] as u32 + (bg.1 as u32 * inv + 127) / 255).min(255) as u8;

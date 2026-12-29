@@ -45,6 +45,7 @@ pub mod media_calm;
 pub mod downloads;
 pub mod stophosts;
 pub mod diag;
+pub mod diag_bundle;
 pub mod lazy;
 pub mod vdfile;
 pub mod fm_logic;
@@ -78,8 +79,6 @@ pub mod notepad;
 pub mod calc;
 /// Clock (`aetherclock.exe`).
 pub mod clock;
-/// AetherRS Store (`aetherstore.exe` — KDE Plasma Discover-inspired local & preview store).
-pub mod store_app;
 /// Snipping Tool editor (`aethersnip.exe`).
 pub mod snip;
 /// Live wallpaper (`aetherwall.exe`).

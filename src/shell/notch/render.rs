@@ -152,32 +152,47 @@ fn nt_ring(cx: f32, cy: f32, r: f32, sw: f32, frac: f32, c: D2D1_COLOR_F) {
         };
         *NT_ROUND.borrow_mut() = made;
     }
-    let Some(d2d) = D2D.borrow().as_ref().cloned() else {
-        return;
-    };
-    let Ok(pg) = (unsafe { d2d.CreatePathGeometry() }) else {
-        return;
-    };
-    let Ok(sk) = (unsafe { pg.Open() }) else {
-        return;
-    };
-    let a0 = -std::f32::consts::FRAC_PI_2;
-    let a1 = a0 + frac * std::f32::consts::TAU;
-    let p0 = Vector2 { X: cx + r * a0.cos(), Y: cy + r * a0.sin() };
-    let p1 = Vector2 { X: cx + r * a1.cos(), Y: cy + r * a1.sin() };
-    let arc = D2D1_ARC_SEGMENT {
-        point: p1,
-        size: D2D_SIZE_F { width: r, height: r },
-        rotationAngle: 0.0,
-        sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-        arcSize: if frac > 0.5 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
-    };
-    unsafe {
-        sk.BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
-        sk.AddArc(&arc);
-        sk.EndFigure(D2D1_FIGURE_END_OPEN);
+    thread_local! {
+        static NT_ARC_CACHE: RefCell<Option<(i32, [i32; 4], ID2D1PathGeometry)>> = const { RefCell::new(None) };
     }
-    let _ = unsafe { sk.Close() };
+    let gen = RT_GEN.get();
+    let key = [
+        (cx * 4.0).round() as i32,
+        (cy * 4.0).round() as i32,
+        (r * 4.0).round() as i32,
+        (frac * 1000.0).round() as i32,
+    ];
+    let pg = NT_ARC_CACHE.with(|cell| -> Option<ID2D1PathGeometry> {
+        let mut guard = cell.borrow_mut();
+        if let Some((g, k, geo)) = guard.as_ref() {
+            if *g == gen && *k == key {
+                return Some(geo.clone());
+            }
+        }
+        let d2d = D2D.borrow().as_ref().cloned()?;
+        let pg = unsafe { d2d.CreatePathGeometry() }.ok()?;
+        let sk = unsafe { pg.Open() }.ok()?;
+        let a0 = -std::f32::consts::FRAC_PI_2;
+        let a1 = a0 + frac * std::f32::consts::TAU;
+        let p0 = Vector2 { X: cx + r * a0.cos(), Y: cy + r * a0.sin() };
+        let p1 = Vector2 { X: cx + r * a1.cos(), Y: cy + r * a1.sin() };
+        let arc = D2D1_ARC_SEGMENT {
+            point: p1,
+            size: D2D_SIZE_F { width: r, height: r },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            arcSize: if frac > 0.5 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+        };
+        unsafe {
+            sk.BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
+            sk.AddArc(&arc);
+            sk.EndFigure(D2D1_FIGURE_END_OPEN);
+        }
+        let _ = unsafe { sk.Close() };
+        *guard = Some((gen, key, pg.clone()));
+        Some(pg)
+    });
+    let Some(pg) = pg else { return };
     let rt_g = RT.borrow();
     let br_g = BR.borrow();
     let round_g = NT_ROUND.borrow();
@@ -256,23 +271,52 @@ fn nt_tone() -> D2D1_COLOR_F {
 }
 
 /// Fill a rounded rectangle with `c`, fading from alpha `a0` at the top left to `a1` at the bottom right.
+/// Reuses cached `ID2D1LinearGradientBrush` per `(RT_GEN, quantized color/alpha)` to avoid per-frame COM allocations.
 fn nt_tint(l: f32, t: f32, r: f32, b: f32, rad: f32, c: D2D1_COLOR_F, a0: f32, a1: f32) {
-    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
-    let stops = [
-        D2D1_GRADIENT_STOP { position: 0.0, color: D2D1_COLOR_F { a: a0, ..c } },
-        D2D1_GRADIENT_STOP { position: 1.0, color: D2D1_COLOR_F { a: a1, ..c } },
-    ];
-    // SAFETY: rt is valid and between BeginDraw and EndDraw; the arrays and structs live for the calls.
-    unsafe {
-        let Ok(sc) = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
-        let lp = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-            startPoint: Vector2 { X: l, Y: t },
-            endPoint: Vector2 { X: r, Y: b },
-        };
-        let Ok(br) = rt.CreateLinearGradientBrush(&lp, None, &sc) else { return };
-        let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad });
-        rt.FillRoundedRectangle(&rr, &br);
+    use std::collections::HashMap;
+    thread_local! {
+        static NT_TINT_CACHE: RefCell<(i32, HashMap<[u8; 5], ID2D1LinearGradientBrush>)> =
+            RefCell::new((0, HashMap::new()));
     }
+    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let key = [q(c.r), q(c.g), q(c.b), q(a0), q(a1)];
+    let gen = RT_GEN.get();
+    NT_TINT_CACHE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if guard.0 != gen {
+            guard.1.clear();
+            guard.0 = gen;
+        } else if guard.1.len() >= 32 && !guard.1.contains_key(&key) {
+            guard.1.clear();
+        }
+        if !guard.1.contains_key(&key) {
+            let stops = [
+                D2D1_GRADIENT_STOP { position: 0.0, color: D2D1_COLOR_F { a: a0, ..c } },
+                D2D1_GRADIENT_STOP { position: 1.0, color: D2D1_COLOR_F { a: a1, ..c } },
+            ];
+            let lp = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default();
+            // SAFETY: rt is valid; stops and lp live for the calls.
+            let created = unsafe {
+                rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                    .and_then(|sc| rt.CreateLinearGradientBrush(&lp, None, &sc))
+            };
+            if let Ok(br) = created {
+                guard.1.insert(key, br);
+            } else {
+                return;
+            }
+        }
+        if let Some(br) = guard.1.get(&key) {
+            // SAFETY: rt is valid and between BeginDraw and EndDraw; br belongs to current RT_GEN.
+            unsafe {
+                br.SetStartPoint(Vector2 { X: l, Y: t });
+                br.SetEndPoint(Vector2 { X: r, Y: b });
+                let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad });
+                rt.FillRoundedRectangle(&rr, br);
+            }
+        }
+    });
 }
 
 /// Round slider handle that grows a little while hot.

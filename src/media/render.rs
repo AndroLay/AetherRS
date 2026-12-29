@@ -155,6 +155,45 @@ impl Gpu {
         unsafe { self.dc.DrawBitmap(b, Some(&r), 1.0, how, None, None) };
     }
 
+    /// Read back the currently displayed video frame as tight BGRA pixels for `Copy frame`.
+    pub fn read_current_frame_bgra(&self) -> Option<(Vec<u8>, u32, u32)> {
+        let (tex, _, (w, h)) = self.frame.as_ref().filter(|_| self.framed)?;
+        if *w == 0 || *h == 0 {
+            return None;
+        }
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: *w,
+            Height: *h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            MiscFlags: 0,
+        };
+        unsafe {
+            let mut staging = None;
+            self.dev.CreateTexture2D(&desc, None, Some(&mut staging)).ok()?;
+            let staging = staging?;
+            let ctx = self.dev.GetImmediateContext().ok()?;
+            ctx.CopyResource(&staging, tex);
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).ok()?;
+            let row_bytes = (*w as usize) * 4;
+            let mut out = vec![0u8; row_bytes * (*h as usize)];
+            let src_ptr = mapped.pData as *const u8;
+            let pitch = mapped.RowPitch as usize;
+            for y in 0..(*h as usize) {
+                let src = std::slice::from_raw_parts(src_ptr.add(y * pitch), row_bytes);
+                out[y * row_bytes..(y + 1) * row_bytes].copy_from_slice(src);
+            }
+            ctx.Unmap(&staging, 0);
+            Some((out, *w, *h))
+        }
+    }
+
     pub fn ensure_fmts(&mut self, s: f32) {
         if self.fmts.is_some() && self.fmt_scale == s {
             return;

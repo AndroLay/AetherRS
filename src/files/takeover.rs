@@ -118,7 +118,7 @@ fn nobody_asked(folder: &str) -> bool {
 fn retire(pid: u32) {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE};
-    let cmd = crate::shell::core_c4::process_cmdline(pid).unwrap_or_default().to_lowercase();
+    let cmd = aether_core::proc::process_cmdline(pid).unwrap_or_default().to_lowercase();
     if !cmd.contains("explorer.exe") || !cmd.contains("/factory,") {
         return;
     }

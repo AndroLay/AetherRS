@@ -284,11 +284,10 @@ pub fn recycle(paths: &[String]) -> Outcome {
     if full.is_empty() {
         return Err("No files were given".to_string());
     }
-    // SAFETY: COM on this thread; paths are absolute and NUL-terminated. If Windows cannot use the Recycle Bin
-    // for an item, FOF_WANTNUKEWARNING makes it ask the user instead of deleting.
+    // SAFETY: COM on this thread; CoUninitialize runs only when CoInitializeEx succeeded, after COM objects drop.
     let r = unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        (|| -> windows::core::Result<bool> {
+        let com_own = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let res = (|| -> windows::core::Result<bool> {
             let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
             op.SetOperationFlags(FILEOPERATION_FLAGS(
                 FOF_ALLOWUNDO.0 | FOFX_RECYCLEONDELETE.0 | FOF_WANTNUKEWARNING.0 | FOF_NOCONFIRMATION.0 | FOF_SILENT.0 | FOF_NOERRORUI.0,
@@ -299,7 +298,11 @@ pub fn recycle(paths: &[String]) -> Outcome {
             }
             op.PerformOperations()?;
             Ok(op.GetAnyOperationsAborted()?.as_bool())
-        })()
+        })();
+        if com_own {
+            windows::Win32::System::Com::CoUninitialize();
+        }
+        res
     };
     let left: Vec<String> = full.iter().filter(|p| p.exists()).map(|p| p.to_string_lossy().into_owned()).collect();
     match r {

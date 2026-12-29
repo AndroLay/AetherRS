@@ -153,6 +153,7 @@ pub fn on_timer(id: i32) {
         }
         T_START_TRIM => {
             kill_timer(T_START_TRIM);
+            let _ = crate::log::cleanup_prev_binaries();
             deactivate_native_start_processes();
         }
         T_PEEK => {
@@ -167,7 +168,7 @@ pub fn on_timer(id: i32) {
             // SAFETY: no parameters.
             super::core_c4::watch_place(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() });
             super::wallapps::side_tick();
-            update_foreground(false);
+            update_foreground_poll();
             tray_check();
         }
         T_WALLPAPER => {
@@ -1356,26 +1357,17 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         windows::Win32::UI::WindowsAndMessaging::WM_COPYDATA if lp.0 != 0 => {
-            // "Open this target" from another AetherRS program (crate::shell_ipc). Handled after the sender
-            // returns (posted to ourselves), so a slow ShellExecute never blocks it.
-            let cds = &*(lp.0 as usize as *const windows::Win32::System::DataExchange::COPYDATASTRUCT);
-            if cds.dwData == crate::shell_ipc::OPEN_TAG && cds.cbData >= 4 && !cds.lpData.is_null() {
-                let n = (cds.cbData / 2) as usize;
-                let target = from_wide(std::slice::from_raw_parts(cds.lpData as *const u16, n));
-                if !target.trim().is_empty() {
-                    let raw = Box::into_raw(Box::new(target));
-                    if PostMessageW(Some(h), WM_W12_OPEN, WPARAM(0), LPARAM(raw as isize)).is_err() {
-                        drop(Box::from_raw(raw));
-                    }
-                    return LRESULT(1);
-                }
-            }
+            // Unauthenticated WM_COPYDATA (OPEN_TAG) is disabled; open requests now require the
+            // kernel-authenticated Named Pipe (`\\.\pipe\aether-open`, `GetNamedPipeClientProcessId`).
             return LRESULT(0);
         }
         WM_W12_OPEN => {
             if lp.0 != 0 {
                 // SAFETY: lp comes from Box::into_raw in the WM_COPYDATA handler above.
                 let target: String = *Box::from_raw(lp.0 as usize as *mut String);
+                if !crate::shell_ipc::is_allowed_open_target(&target) {
+                    return LRESULT(0);
+                }
                 log(&format!("open request from another AetherRS program: {}", target.chars().take(80).collect::<String>()));
                 match target.trim() {
                     "aether:switch-full-shell" => crate::shell::hotkeys::normal_switch_to_shell(),
@@ -1961,7 +1953,9 @@ pub fn w_win_main() -> i32 {
         Err(_) => return 1,
     };
     MSG.set(msg_hwnd);
-    let _ = crate::log::cleanup_prev_binaries();
+    // Start kernel-authenticated Named Pipe for open requests (`\\.\pipe\aether-open`).
+    crate::shell_ipc::start_open_pipe_server(msg_hwnd, WM_W12_OPEN);
+    // Old `.prev` cleanup is deferred to T_START_TRIM (5 s post-boot) so logon paint stays instant.
     let _ = unsafe { ChangeWindowMessageFilterEx(msg_hwnd, WM_CLOSE, MSGFLT_ALLOW, None) };
     let _ = unsafe { ChangeWindowMessageFilterEx(msg_hwnd, WM_SETMODE, MSGFLT_ALLOW, None) };
     let _ = unsafe { ChangeWindowMessageFilterEx(msg_hwnd, WM_PEEK, MSGFLT_ALLOW, None) };
@@ -2041,10 +2035,10 @@ pub fn w_win_main() -> i32 {
     // note icon, programs, clock, network, battery, USB, volume, menus.
     NOTE_ICON.borrow_mut().src = icon_from_parsing_name(NOTE_APP, icon_size());
     load_apps();
-    // Index of programs: Start Menu folder messages, the first scan and the regular scan (start.rs).
+    // Index of programs: Start Menu folder messages, initial scan deferred 150 ms after taskbar paints.
     st_idx_register_notify();
     super::app_watch::start();
-    st_idx_refresh_now();
+    set_timer(T_APPIDX_DEBOUNCE, 150);
     set_timer(T_APPIDX_POLL, APPIDX_POLL_MS);
     set_timer(T_FSSTART, 60_000);
     clock_update();

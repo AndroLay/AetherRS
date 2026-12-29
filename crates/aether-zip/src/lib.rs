@@ -135,7 +135,7 @@ mod tests {
         fs::write(from.join("photo.jpg"), bytes(300_000, 5, true)).unwrap();
         let zip = d.join("a.zip");
         let p = Progress::default();
-        let made = create(&zip, &d, &[from.clone()], 6, 480, &p).unwrap();
+        let made = create(&zip, &d, std::slice::from_ref(&from), 6, 480, &p).unwrap();
         assert_eq!((made.files, made.skipped.len(), p.part()), (11, 0, 1000));
         assert!(fs::metadata(&zip).unwrap().len() < made.bytes);
         let to = d.join("to");

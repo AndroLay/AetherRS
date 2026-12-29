@@ -649,7 +649,7 @@ fn app_windows() -> Vec<HWND> {
     let mut v: Vec<HWND> = Vec::new();
     // SAFETY: v outlives the synchronous enumeration.
     let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::EnumWindows(Some(each), LPARAM(&mut v as *mut _ as isize)) };
-    v.retain(|&h| crate::shell::core_c1::is_task_window(h));
+    v.retain(|&h| aether_core::proc::is_task_window(h));
     v
 }
 
@@ -860,8 +860,7 @@ fn tools_devices(q: &Json) -> Outcome {
 
 fn calendar_upcoming(q: &Json) -> Outcome {
     use crate::shell::cal_sync;
-    *crate::shell::state::DIR.borrow_mut() = crate::ini::install_dir().to_string_lossy().into_owned();
-    cal_sync::load_cached();
+    cal_sync::load_cached_in(&crate::ini::install_dir());
     let rows = cal_sync::upcoming_list(limit(q, 10))
         .into_iter()
         .map(|(e, _)| {
@@ -894,7 +893,7 @@ fn notes_add(q: &Json) -> Outcome {
     if n.is_empty() || n.chars().count() > 300 {
         return Err("A note has 1 to 300 characters".to_string());
     }
-    crate::shell::notch::note_append(&notes_file(), &n)?;
+    aether_core::proc::note_append(&notes_file(), &n)?;
     done("saved to the quick notes")
 }
 

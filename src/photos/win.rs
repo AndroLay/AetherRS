@@ -62,6 +62,7 @@ const C_FAV_FILTER: u32 = 32;
 const C_SORT_NAME: u32 = 33;
 const C_SORT_DATE: u32 = 34;
 const C_SORT_SIZE: u32 = 35;
+const C_OCR: u32 = 36;
 
 thread_local! {
     static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
@@ -182,6 +183,11 @@ fn hit_cmd(hit: Hit) -> u32 {
         | Hit::GalTileSize
         | Hit::GalRefresh
         | Hit::GalAddFolder
+        | Hit::GalCompare
+        | Hit::GalScrollbar
+        | Hit::CompareClose
+        | Hit::QuickLookClose
+        | Hit::UndoDelete
         | Hit::EditCancel
         | Hit::EditReset
         | Hit::EditSaveCopy
@@ -190,6 +196,7 @@ fn hit_cmd(hit: Hit) -> u32 {
         | Hit::EditRotate
         | Hit::EditFlipH
         | Hit::EditFlipV
+        | Hit::EditStripExif
         | Hit::EditCropPreset(_)
         | Hit::EditSlider(_)
         | Hit::EditSliderReset(_)
@@ -214,8 +221,58 @@ fn command(h: HWND, id: u32, at: Option<POINT>) {
             }
         }
         C_COPY => {
-            if let Some((p, d)) = current() {
+            let edit_req = with(|v| {
+                if !v.edit_mode || !v.edit_params.has_pixel_edits() {
+                    return None;
+                }
+                let p = v.path()?.to_string();
+                let d = v.shown()?.clone();
+                Some((p, d, v.edit_params.clone()))
+            })
+            .flatten();
+            if let Some((p, d, params)) = edit_req {
+                let px = super::edit::apply_edits_pbgra(&d.px, d.w, d.h, &params);
+                let edited = Decoded {
+                    path: p.clone(),
+                    w: d.w,
+                    h: d.h,
+                    px,
+                    src_w: d.src_w,
+                    src_h: d.src_h,
+                    orient: d.orient,
+                    frames: 1,
+                    anim: Vec::new(),
+                    thumb: Vec::new(),
+                    tw: 0,
+                    th: 0,
+                    err: None,
+                };
+                say(if actions::copy(&p, Some(&edited)) { "Copied edited image" } else { "Couldn't copy" });
+            } else if let Some((p, d)) = current() {
                 say(if actions::copy(&p, d.as_deref()) { "Copied" } else { "Couldn't copy" });
+            }
+        }
+        C_OCR => {
+            if let Some((_, Some(d))) = current() {
+                if !d.px.is_empty() && d.w > 0 && d.h > 0 {
+                    let argb: Vec<u32> = d
+                        .px
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]]))
+                        .collect();
+                    match aether_ocr::read(&argb, d.w, d.h) {
+                        Ok(words) if !words.is_empty() => {
+                            let text = aether_ocr::join(&words);
+                            if actions::copy_path(h, &text) {
+                                say("Copied recognized text (OCR)");
+                            }
+                        }
+                        Ok(_) => say("No text detected in image"),
+                        Err(e) => say(&e),
+                    }
+                }
             }
         }
         C_COPY_PATH => {
@@ -348,7 +405,10 @@ fn command(h: HWND, id: u32, at: Option<POINT>) {
             }
             match actions::delete(h, &p) {
                 Ok(true) => {
-                    with(|v| v.removed(&p));
+                    with(|v| {
+                        v.last_deleted = Some((p.clone(), Instant::now()));
+                        v.removed(&p);
+                    });
                 }
                 Ok(false) => {}
                 Err(e) => say(&e),
@@ -366,6 +426,24 @@ fn command(h: HWND, id: u32, at: Option<POINT>) {
             set_full(h, !on);
         }
         C_ESC => {
+            let handled_overlay = with(|v| {
+                if v.compare_mode {
+                    v.compare_mode = false;
+                    v.compare_paths.clear();
+                    v.redraw();
+                    return true;
+                }
+                if v.quick_look_idx.is_some() {
+                    v.quick_look_idx = None;
+                    v.redraw();
+                    return true;
+                }
+                false
+            })
+            .unwrap_or(false);
+            if handled_overlay {
+                return;
+            }
             let (edit, gal, crop, show, full) = with(|v| (v.edit_mode, v.gallery_mode, v.crop_mode, v.slideshow, v.full))
                 .unwrap_or((false, false, false, false, false));
             if edit {
@@ -639,6 +717,7 @@ fn menu(h: HWND, pt: POINT, more: bool) {
             sep();
         }
         add(C_COPY, "Copy\tCtrl+C", has);
+        add(C_OCR, "Copy text (OCR)\tCtrl+Shift+T", has);
         add(C_COPY_PATH, "Copy as path\tCtrl+Shift+C", has);
         sep();
         add(C_BACKGROUND, "Set as desktop background\tCtrl+B", shown);
@@ -723,6 +802,7 @@ fn key_cmd(vk: u16, ctrl: bool, shift: bool) -> Option<u32> {
                 C_COPY
             }
         }
+        VK_T if shift => C_OCR,
         VK_O => C_OPEN,
         VK_P => C_PRINT,
         VK_E => C_EDIT,
@@ -754,11 +834,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 if wp.0 as u32 == SIZE_MINIMIZED {
                     with(|v| {
                         v.bmp = None;
+                        v.edit_bmp = None;
+                        v.edit_filter_bmps.clear();
                         v.thumb_bmps.clear();
                         v.gfx.lost();
                         v.hide_timers();
                     });
                     crate::log::trim_heaps();
+                    windows::Win32::System::Com::CoFreeUnusedLibraries();
                     return LRESULT(0);
                 }
                 let (w, ht) = ((lp.0 & 0xFFFF) as u32, ((lp.0 >> 16) & 0xFFFF) as u32);
@@ -801,6 +884,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     let was_in = gfx::inside(&a, v.mouse.0 as f32, v.mouse.1 as f32);
                     let moved = v.mouse != (x, y);
                     v.mouse = (x, y);
+                    if v.gal_scroll_drag {
+                        let tr = v.gal_scroll_track;
+                        let span = (tr.bottom - tr.top).max(1.0);
+                        let frac = ((y as f32 - tr.top) / span).clamp(0.0, 1.0);
+                        v.gallery_scroll = frac * v.gallery_max_scroll;
+                        v.redraw();
+                        return;
+                    }
                     if let Some((key, sr, min_v, max_v)) = v.edit_drag_slider {
                         let tw = (sr.right - sr.left - 8.0 * v.scale).max(1.0);
                         let frac = ((x as f32 - (sr.left + 4.0 * v.scale)) / tw).clamp(0.0, 1.0);
@@ -913,13 +1004,27 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let _ = SetFocus(Some(h));
                 with(|v| {
                     if let Some(hit) = v.hit_at(x as f32, y as f32) {
+                        if hit == Hit::GalScrollbar {
+                            v.gal_scroll_drag = true;
+                            let tr = v.gal_scroll_track;
+                            let span = (tr.bottom - tr.top).max(1.0);
+                            let frac = ((y as f32 - tr.top) / span).clamp(0.0, 1.0);
+                            v.gallery_scroll = frac * v.gallery_max_scroll;
+                            SetCapture(h);
+                            v.redraw();
+                            return;
+                        }
                         if let Hit::EditSlider(key) = hit {
                             if let Some((sr, _)) = v.hits.iter().find(|(_, hh)| *hh == hit).copied() {
-                                let (min_v, max_v) = super::edit::ADJUST_ROWS
-                                    .iter()
-                                    .find(|r| r.0 == key)
-                                    .map(|r| (r.2, r.3))
-                                    .unwrap_or((0, 100));
+                                let (min_v, max_v) = if key == super::edit::AdjustKey::Straighten {
+                                    (-45, 45)
+                                } else {
+                                    super::edit::ADJUST_ROWS
+                                        .iter()
+                                        .find(|r| r.0 == key)
+                                        .map(|r| (r.2, r.3))
+                                        .unwrap_or((0, 100))
+                                };
                                 let tw = (sr.right - sr.left - 8.0 * v.scale).max(1.0);
                                 let frac = ((x as f32 - (sr.left + 4.0 * v.scale)) / tw).clamp(0.0, 1.0);
                                 let next_v = (min_v as f32 + frac * (max_v - min_v) as f32).round() as i32;
@@ -963,6 +1068,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 let click = with(|v| {
                     let was = v.pressed.take();
                     v.drag = None;
+                    v.gal_scroll_drag = false;
                     v.edit_drag_slider = None;
                     v.edit_crop_drag = None;
                     if let Some((a, b)) = v.crop_drag.take() {
@@ -997,8 +1103,62 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                             });
                         }
                         Hit::GalItem(gi) => {
-                            with(|v| v.open_from_gallery(gi));
+                            if held(VK_CONTROL) {
+                                with(|v| {
+                                    if let Some(pos) = v.gallery_selected.iter().position(|&x| x == gi) {
+                                        v.gallery_selected.remove(pos);
+                                    } else {
+                                        v.gallery_selected.push(gi);
+                                    }
+                                    v.redraw();
+                                });
+                            } else {
+                                with(|v| {
+                                    v.gallery_selected.clear();
+                                    v.open_from_gallery(gi);
+                                });
+                            }
                         }
+                        Hit::GalCompare => {
+                            with(|v| {
+                                if v.gallery_selected.len() == 2 {
+                                    let p0 = v.gallery_items.get(v.gallery_selected[0]).map(|x| x.path.clone());
+                                    let p1 = v.gallery_items.get(v.gallery_selected[1]).map(|x| x.path.clone());
+                                    if let (Some(a), Some(b)) = (p0, p1) {
+                                        v.compare_paths = vec![a, b];
+                                        v.compare_mode = true;
+                                        v.redraw();
+                                    }
+                                }
+                            });
+                        }
+                        Hit::CompareClose => {
+                            with(|v| {
+                                v.compare_mode = false;
+                                v.compare_paths.clear();
+                                v.redraw();
+                            });
+                        }
+                        Hit::QuickLookClose => {
+                            with(|v| {
+                                v.quick_look_idx = None;
+                                v.redraw();
+                            });
+                        }
+                        Hit::UndoDelete => {
+                            let path = with(|v| v.last_deleted.take().map(|(p, _)| p)).flatten();
+                            if let Some(p) = path {
+                                if actions::restore_from_recycle_bin(&p) {
+                                    with(|v| {
+                                        v.start_gallery_scan();
+                                        v.say("Restored photo from Recycle Bin");
+                                    });
+                                } else {
+                                    say("Could not restore from Recycle Bin");
+                                }
+                            }
+                        }
+                        Hit::GalScrollbar => {}
                         Hit::GalFav(gi) => {
                             with(|v| v.toggle_gallery_fav(gi));
                         }
@@ -1008,7 +1168,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                                 if actions::confirm_delete(h, super::img::name_of(&p)) {
                                     match actions::delete(h, &p) {
                                         Ok(true) => {
-                                            with(|v| v.removed(&p));
+                                            with(|v| {
+                                                v.last_deleted = Some((p.clone(), Instant::now()));
+                                                v.removed(&p);
+                                            });
                                         }
                                         Ok(false) => {}
                                         Err(e) => say(&e),
@@ -1021,7 +1184,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         }
                         Hit::GalFit => {
                             with(|v| {
-                                v.gallery_fit = !v.gallery_fit;
+                                v.gallery_view = (v.gallery_view + 1) % 3;
+                                v.gallery_fit = v.gallery_view == 1;
                                 v.redraw();
                             });
                         }
@@ -1074,6 +1238,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                         Hit::EditFlipV => {
                             with(|v| {
                                 v.edit_params.flip_v = !v.edit_params.flip_v;
+                                v.redraw();
+                            });
+                        }
+                        Hit::EditStripExif => {
+                            with(|v| {
+                                v.edit_params.strip_exif = !v.edit_params.strip_exif;
                                 v.redraw();
                             });
                         }
@@ -1260,6 +1430,69 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let vk = wp.0 as u16;
+                // Gallery Quick Look (`Space`) & Enter from Quick Look.
+                if m == WM_KEYDOWN && VIRTUAL_KEY(vk) == VK_SPACE {
+                    let handled = with(|v| {
+                        if !v.gallery_mode || v.compare_mode {
+                            return false;
+                        }
+                        if v.quick_look_idx.is_some() {
+                            v.quick_look_idx = None;
+                        } else if let Some(Hit::GalItem(gi)) = v.hot {
+                            v.quick_look_idx = Some(gi);
+                        } else if let Some(&gi) = v.gallery_selected.first() {
+                            v.quick_look_idx = Some(gi);
+                        }
+                        v.redraw();
+                        true
+                    })
+                    .unwrap_or(false);
+                    if handled {
+                        return LRESULT(0);
+                    }
+                }
+                if m == WM_KEYDOWN && VIRTUAL_KEY(vk) == VK_RETURN {
+                    let ql = with(|v| v.quick_look_idx.take()).flatten();
+                    if let Some(gi) = ql {
+                        with(|v| v.open_from_gallery(gi));
+                        return LRESULT(0);
+                    }
+                }
+                // `Ctrl+Z` Undo Delete from Recycle Bin when an undo toast is active.
+                if m == WM_KEYDOWN && held(VK_CONTROL) && VIRTUAL_KEY(vk) == VK_Z {
+                    let undo_path = with(|v| {
+                        let ok = v.last_deleted.as_ref().is_some_and(|(_, at)| at.elapsed().as_secs() < 6);
+                        if ok { v.last_deleted.take().map(|(p, _)| p) } else { None }
+                    })
+                    .flatten();
+                    if let Some(p) = undo_path {
+                        if actions::restore_from_recycle_bin(&p) {
+                            with(|v| {
+                                v.start_gallery_scan();
+                                v.say("Restored photo from Recycle Bin");
+                            });
+                        } else {
+                            say("Could not restore from Recycle Bin");
+                        }
+                        return LRESULT(0);
+                    }
+                }
+                if m == WM_KEYDOWN && VIRTUAL_KEY(vk) == VK_OEM_5 {
+                    let handled = with(|v| {
+                        if v.edit_mode {
+                            if !v.edit_compare_orig {
+                                v.edit_compare_orig = true;
+                                v.redraw();
+                            }
+                            return true;
+                        }
+                        false
+                    })
+                    .unwrap_or(false);
+                    if handled {
+                        return LRESULT(0);
+                    }
+                }
                 if m == WM_SYSKEYDOWN {
                     if VIRTUAL_KEY(vk) == VK_RETURN {
                         command(h, C_INFO, None);
@@ -1267,6 +1500,17 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     }
                 } else if let Some(c) = key_cmd(vk, held(VK_CONTROL), held(VK_SHIFT)) {
                     command(h, c, None);
+                    return LRESULT(0);
+                }
+            }
+            WM_KEYUP => {
+                if VIRTUAL_KEY(wp.0 as u16) == VK_OEM_5 {
+                    with(|v| {
+                        if v.edit_compare_orig {
+                            v.edit_compare_orig = false;
+                            v.redraw();
+                        }
+                    });
                     return LRESULT(0);
                 }
             }

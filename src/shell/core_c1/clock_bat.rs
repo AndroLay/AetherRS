@@ -4,6 +4,59 @@
 pub static BAT_ARMED: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
 
 
+/// Compute laptop power-saving tier:
+/// - `0`: AC power or desktop without battery (full user preset + normal polling)
+/// - `1`: running on battery (softens `Quality` -> `Performance`, relaxes background polling)
+/// - `2`: Windows Battery Saver (`SystemStatusFlag == 1`) or battery <= 20% (disables shell animations + relaxes polling)
+pub fn compute_power_saver_tier(has_battery: bool, charging: bool, battery_pct: i32, win_battery_saver: bool) -> u8 {
+    if !has_battery || charging {
+        return 0;
+    }
+    if win_battery_saver || (0..=20).contains(&battery_pct) {
+        2
+    } else {
+        1
+    }
+}
+
+/// Apply effective animation preset and background polling cadence without mutating `settings.ini`.
+pub fn apply_effective_power_policy() {
+    let tier = if super::state::AUTO_POWER_SAVER.get() {
+        super::state::POWER_SAVER_TIER.get()
+    } else {
+        0
+    };
+    let user_ap = super::state::USER_ANIM_PRESET.borrow().clone();
+    let user_ap_str = if user_ap.is_empty() { "performance" } else { user_ap.as_str() };
+    match tier {
+        0 => {
+            aether_core::anim::set_preset_str(user_ap_str);
+            super::uwp_watch::set_power_saver(false);
+            if !MSG.get().0.is_null() {
+                set_timer_loose(T_FGPOLL, 2000, 500);
+            }
+        }
+        1 => {
+            if user_ap_str.eq_ignore_ascii_case("off") || user_ap_str == "0" {
+                aether_core::anim::set_preset(aether_core::anim::AnimPreset::Off);
+            } else {
+                aether_core::anim::set_preset(aether_core::anim::AnimPreset::Performance);
+            }
+            super::uwp_watch::set_power_saver(true);
+            if !MSG.get().0.is_null() {
+                set_timer_loose(T_FGPOLL, 4000, 1000);
+            }
+        }
+        _ => {
+            aether_core::anim::set_preset(aether_core::anim::AnimPreset::Off);
+            super::uwp_watch::set_power_saver(true);
+            if !MSG.get().0.is_null() {
+                set_timer_loose(T_FGPOLL, 6000, 1500);
+            }
+        }
+    }
+}
+
 /// Reads the power state. True when something changed.
 pub fn battery_update() -> bool {
     let mut ps = SYSTEM_POWER_STATUS::default();
@@ -13,6 +66,9 @@ pub fn battery_update() -> bool {
     let has = (ps.BatteryFlag & 128) == 0 && ps.BatteryFlag != 255;
     let lvl: i32 = if ps.BatteryLifePercent == 255 { -1 } else { ps.BatteryLifePercent as i32 };
     let ch = ps.ACLineStatus == 1;
+    let win_saver = (ps.SystemStatusFlag & 1) != 0;
+    let new_tier = compute_power_saver_tier(has, ch, lvl, win_saver);
+    let prev_tier = super::state::POWER_SAVER_TIER.get();
     if has && lvl >= 0 {
         bat_hist_note(lvl, (ps.BatteryFlag & 8) != 0);
     }
@@ -24,12 +80,17 @@ pub fn battery_update() -> bool {
         armed = armed_before;
     }
     BAT_ARMED.set(armed);
-    let changed = has != HAS_BAT.get() || lvl != BAT.get() || ch != CHARGING.get();
+    let changed = has != HAS_BAT.get() || lvl != BAT.get() || ch != CHARGING.get() || new_tier != prev_tier;
     // the charger was plugged in or out (not on the first reading): the notch shows a short message
     let plug = has && HAS_BAT.get() && ch != CHARGING.get();
     HAS_BAT.set(has);
     BAT.set(lvl);
     CHARGING.set(ch);
+    super::state::POWER_SAVER_TIER.set(new_tier);
+    if new_tier != prev_tier {
+        apply_effective_power_policy();
+        log(&format!("power: laptop-aware tier {} -> {} (bat={lvl}%, ac={ch}, saver={win_saver})", prev_tier, new_tier));
+    }
     if plug {
         super::notch::notch_plug(ch, lvl);
     }

@@ -95,6 +95,7 @@ pub fn create_target() -> bool {
     START_BRUSH.replace(None);
     START_STOPS.replace(None);
     BR.replace(None);
+    BR2.replace(None);
     RT.replace(None);
     let Some(d2d) = D2D.borrow().as_ref().cloned() else { return false };
     let p = D2D1_RENDER_TARGET_PROPERTIES {
@@ -109,6 +110,7 @@ pub fn create_target() -> bool {
         rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         let c = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
         BR.replace(rt.CreateSolidColorBrush(&c, None).ok());
+        BR2.replace(rt.CreateSolidColorBrush(&c, None).ok());
         let st = [
             D2D1_GRADIENT_STOP { position: 0.0, color: rgba(64, 196, 255, 1.0) },
             D2D1_GRADIENT_STOP { position: 1.0, color: rgba(0, 92, 204, 1.0) },

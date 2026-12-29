@@ -1,0 +1,19 @@
+[pack]
+id = "midnight-indigo-starter"
+name = "Midnight Indigo Starter"
+version = "1.0.0"
+category = "global_theme"
+license = "Apache-2.0"
+min_aetherrs = "0.8.0"
+description = "Clean deep indigo-Mica theme pack template with violet accent and macOS-style dock geometry."
+tags = ["indigo", "dark", "minimal", "starter"]
+
+[author]
+name = "AetherRS Community"
+github = "AndroLay"
+verified = true
+
+[components]
+theme = "theme.ini"
+palette = ["#0D111C", "#161B2E", "#8B5CF6", "#E2E8F0"]
+summary = ["Deep Indigo Mica Shell", "Violet Adaptive Accent", "Floating Dock Style"]

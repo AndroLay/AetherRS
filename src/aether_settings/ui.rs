@@ -4087,18 +4087,24 @@ impl App {
         }
     }
 
-    /// Minimize, maximize, close.
+    /// Minimize, maximize, close — unified AetherRS hover palette (`-` amber-orange, `[]` green, `x` red).
     fn draw_buttons(&self, w: f32) {
         let p = self.pal;
         // SAFETY: valid window handle.
         let max = unsafe { IsZoomed(self.h) }.as_bool();
-        for (i, (hit, glyph)) in [(Hit::Min, "\u{E921}"), (Hit::Max, if max { "\u{E923}" } else { "\u{E922}" }), (Hit::Close, "\u{E8BB}")].into_iter().enumerate() {
+        for (i, (hit, glyph, accent_rgb)) in [
+            (Hit::Min, "\u{E921}", aether_ui::caption::MIN_HOVER_RGB),
+            (Hit::Max, if max { "\u{E923}" } else { "\u{E922}" }, aether_ui::caption::MAX_HOVER_RGB),
+            (Hit::Close, "\u{E8BB}", aether_ui::caption::CLOSE_HOVER_RGB),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let r = rf(w - 138.0 + 46.0 * i as f32, 0.0, w - 92.0 + 46.0 * i as f32, TITLE_H);
             let k = self.heat(hit);
-            let red = hit == Hit::Close;
-            self.fill(r, 0.0, if red { alpha(rgb(196, 43, 60), k) } else { alpha(p.btn, k) });
+            let hl = rgb(accent_rgb.0, accent_rgb.1, accent_rgb.2);
             let c = if self.active { p.text } else { p.faint };
-            self.text(glyph, &self.fonts.cap, r, if red { mix(c, p.on_accent, k) } else { mix(c, p.text, k) });
+            self.text(glyph, &self.fonts.cap, r, mix(c, hl, k));
             self.push_hit(hit, r);
         }
     }

@@ -69,6 +69,93 @@ static ST_QL_ITEMS: SyncCell<RefCell<Vec<QuickLinkItem>>> = SyncCell::new(RefCel
 static ST_FOLDERS: SyncCell<RefCell<Vec<PinFolder>>> = SyncCell::new(RefCell::new(Vec::new()));
 static ST_NOTES_CACHE: SyncCell<RefCell<Vec<String>>> = SyncCell::new(RefCell::new(Vec::new()));
 
+// Pinned app drag-and-drop reorder state (`0.8.0`).
+static ST_PIN_DRAG_AI: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+static ST_PIN_DRAG_ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static ST_PIN_DRAG_PT0: SyncCell<Cell<POINT>> = SyncCell::new(Cell::new(POINT { x: 0, y: 0 }));
+static ST_PIN_DRAG_CUR: SyncCell<Cell<POINT>> = SyncCell::new(Cell::new(POINT { x: 0, y: 0 }));
+static ST_PIN_DRAG_OVER: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+
+pub fn start_pin_drag_active() -> bool {
+    ST_PIN_DRAG_AI.get() >= 0
+}
+
+pub fn start_pin_drag_down(ai: i32, x: i32, y: i32) {
+    ST_PIN_DRAG_AI.set(ai);
+    ST_PIN_DRAG_ON.set(false);
+    ST_PIN_DRAG_PT0.set(POINT { x, y });
+    ST_PIN_DRAG_CUR.set(POINT { x, y });
+    ST_PIN_DRAG_OVER.set(-1);
+}
+
+pub fn start_pin_drag_move(x: i32, y: i32, hit_id: i32) -> bool {
+    let ai = ST_PIN_DRAG_AI.get();
+    if ai < 0 {
+        return false;
+    }
+    let p0 = ST_PIN_DRAG_PT0.get();
+    ST_PIN_DRAG_CUR.set(POINT { x, y });
+    if !ST_PIN_DRAG_ON.get() {
+        let thresh = s(6.0).max(5);
+        if (x - p0.x).abs() >= thresh || (y - p0.y).abs() >= thresh {
+            ST_PIN_DRAG_ON.set(true);
+        }
+    }
+    if ST_PIN_DRAG_ON.get() {
+        let over = if hit_id >= PAN_ID_START_PIN && hit_id < PAN_ID_START_PIN + MAXAPPS {
+            let candidate = hit_id - PAN_ID_START_PIN;
+            if candidate != ai { candidate } else { -1 }
+        } else {
+            -1
+        };
+        ST_PIN_DRAG_OVER.set(over);
+        return true;
+    }
+    false
+}
+
+/// Finish a Pinned drag; returns `true` when an actual drag happened (caller should NOT launch the app).
+pub fn start_pin_drag_up(hit_id: i32) -> bool {
+    let src_ai = ST_PIN_DRAG_AI.replace(-1);
+    let was_drag = ST_PIN_DRAG_ON.replace(false);
+    let last_over = ST_PIN_DRAG_OVER.replace(-1);
+    if !was_drag || src_ai < 0 {
+        return false;
+    }
+    let dst_ai = if hit_id >= PAN_ID_START_PIN && hit_id < PAN_ID_START_PIN + MAXAPPS {
+        hit_id - PAN_ID_START_PIN
+    } else {
+        last_over
+    };
+    if dst_ai >= 0 && dst_ai != src_ai {
+        let mut order: Vec<i32> = ST_PIN.borrow().clone();
+        if let (Some(from_i), Some(to_i)) = (
+            order.iter().position(|&x| x == src_ai),
+            order.iter().position(|&x| x == dst_ai),
+        ) {
+            let moved = order.remove(from_i);
+            order.insert(to_i, moved);
+            {
+                let mut apps = APPS.borrow_mut();
+                for (slot, &ai) in order.iter().enumerate() {
+                    if let Some(a) = apps.get_mut(ai as usize) {
+                        a.spin = (slot + 1) as i32;
+                    }
+                }
+            }
+            *ST_PIN.borrow_mut() = order;
+            save_apps();
+        }
+    }
+    true
+}
+
+pub fn start_pin_drag_cancel() {
+    ST_PIN_DRAG_AI.set(-1);
+    ST_PIN_DRAG_ON.set(false);
+    ST_PIN_DRAG_OVER.set(-1);
+}
+
 fn quick_links_path() -> String {
     format!("{}\\start-links.ini", DIR.borrow())
 }
@@ -182,24 +269,36 @@ fn load_pin_folders() {
         *ST_FOLDERS.borrow_mut() = out;
         return;
     }
-    // Seed one helpful "Development" folder automatically if dev tools exist on the machine.
-    let mut dev_items: Vec<String> = Vec::new();
+    // Seed Smart Auto-Categorized Pin Groups automatically when `start-folders.ini` does not exist yet.
+    let categories: &[(&str, &[&str])] = &[
+        ("Development", &["visual studio", "vscode", "code", "terminal", "powershell", "git", "command prompt", "docker", "rust", "cursor", "windsurf"]),
+        ("Internet", &["chrome", "edge", "firefox", "brave", "zen", "opera", "vivaldi", "arc", "discord", "telegram", "slack", "whatsapp"]),
+        ("Media", &["media player", "photos", "spotify", "vlc", "obs", "audacity", "gimp", "blender", "capcut", "davinci"]),
+        ("Office", &["word", "excel", "powerpoint", "onenote", "outlook", "libreoffice", "notion", "obsidian", "notepad"]),
+        ("Games", &["steam", "epic games", "xbox", "riot", "ea app", "ubisoft", "gog", "minecraft", "battle.net"]),
+    ];
     let idx = ST_IDX.borrow();
-    for kw in ["Visual Studio Code", "Terminal", "PowerShell", "Git", "Command Prompt", "Notepad"] {
-        if let Some(e) = idx.iter().find(|e| e.name.to_ascii_lowercase().contains(&kw.to_ascii_lowercase())) {
-            if !dev_items.iter().any(|x| x.eq_ignore_ascii_case(&e.name)) {
-                dev_items.push(e.name.clone());
+    let mut seeded = Vec::new();
+    for &(cat_name, kws) in categories {
+        let mut group_items: Vec<String> = Vec::new();
+        for kw in kws {
+            if let Some(e) = idx.iter().find(|e| e.name.to_ascii_lowercase().contains(kw)) {
+                if !group_items.iter().any(|x| x.eq_ignore_ascii_case(&e.name)) {
+                    group_items.push(e.name.clone());
+                }
+                if group_items.len() >= 4 {
+                    break;
+                }
             }
-            if dev_items.len() >= 4 {
+        }
+        if group_items.len() >= 2 {
+            seeded.push(PinFolder { name: cat_name.into(), items: group_items });
+            if seeded.len() >= 4 {
                 break;
             }
         }
     }
     drop(idx);
-    let mut seeded = Vec::new();
-    if dev_items.len() >= 2 {
-        seeded.push(PinFolder { name: "Development".into(), items: dev_items });
-    }
     *ST_FOLDERS.borrow_mut() = seeded;
 }
 
@@ -1487,17 +1586,34 @@ fn start_pin_cell(ai: i32, x0: f32, y0: f32, x1: f32, y1: f32, clip_t: f32, clip
         return;
     }
     let p = PALETTE.borrow();
+    let dragging_this = ST_PIN_DRAG_ON.get() && ST_PIN_DRAG_AI.get() == ai;
+    let drop_target = ST_PIN_DRAG_ON.get() && ST_PIN_DRAG_OVER.get() == ai;
     pan_hover(x0, y0.max(clip_t), x1, y1.min(clip_b), sf(12.0), PAN_ID_START_PIN + ai);
+    if drop_target {
+        fill_rr(x0, y0, x1, y1, sf(12.0), p.accent_soft, 1.0);
+        fill_rr(x0 + sf(1.0), y0 + sf(8.0), x0 + sf(4.5), y1 - sf(8.0), sf(2.0), p.accent, 1.0);
+    } else if dragging_this {
+        stroke_rr(x0 + sf(1.0), y0 + sf(1.0), x1 - sf(1.0), y1 - sf(1.0), sf(12.0), p.accent, 0.45, sf(1.2));
+    }
     let icon_sz = sf(34.0);
     let t = y0 + sf(10.0);
     let cx = (x0 + x1) * 0.5;
     let mut apps = APPS.borrow_mut();
     let app = &mut apps[ai as usize];
-    draw_icon_at(&mut app.icon, cx - icon_sz * 0.5, t, icon_sz, 1.0);
+    draw_icon_at(&mut app.icon, cx - icon_sz * 0.5, t, icon_sz, if dragging_this { 0.35 } else { 1.0 });
     if !app.wins.is_empty() {
         fill_rr(cx - sf(3.0), t + icon_sz + sf(3.0), cx + sf(3.0), t + icon_sz + sf(6.0), sf(1.5), p.accent, 1.0);
     }
-    text(&app.name, TF_XSC.borrow().as_ref(), x0 + sf(3.0), t + icon_sz + sf(8.0), x1 - sf(3.0), y1 - sf(4.0), p.text, 1.0);
+    text(
+        &app.name,
+        TF_XSC.borrow().as_ref(),
+        x0 + sf(3.0),
+        t + icon_sz + sf(8.0),
+        x1 - sf(3.0),
+        y1 - sf(4.0),
+        p.text,
+        if dragging_this { 0.4 } else { 1.0 },
+    );
 }
 
 /// Custom 2x2 Pin Folder tile with mini frosted 2x2 icon preview container.
@@ -2592,6 +2708,24 @@ fn start_unified_left_draw(m: f32, lx1: f32, list_top: f32, list_bottom: f32) {
         }
         let pin_rows = (max_tiles + pin_cols - 1) / pin_cols;
         cy += pin_rows as f32 * (cell_h + pin_gap) + sf(8.0);
+    }
+    // Floating translucent ghost tile while dragging a Pinned app to reorder.
+    if ST_PIN_DRAG_ON.get() {
+        let drag_ai = ST_PIN_DRAG_AI.get();
+        let cur = ST_PIN_DRAG_CUR.get();
+        let pm = sf(PAN_MARGIN as f32);
+        let gx = cur.x as f32 - pm - cell_w * 0.5;
+        let gy = cur.y as f32 - pm - cell_h * 0.5;
+        let gr = rf(gx, gy, gx + cell_w, gy + cell_h);
+        fill_rr(gr.left, gr.top, gr.right, gr.bottom, sf(12.0), p.chip_hover, 0.92);
+        stroke_rr(gr.left, gr.top, gr.right, gr.bottom, sf(12.0), p.accent, 0.95, sf(1.6));
+        let mut apps = APPS.borrow_mut();
+        if let Some(app) = apps.get_mut(drag_ai as usize) {
+            let icon_sz = sf(34.0);
+            let cx = (gr.left + gr.right) * 0.5;
+            draw_icon_at(&mut app.icon, cx - icon_sz * 0.5, gr.top + sf(10.0), icon_sz, 1.0);
+            text(&app.name, TF_XSC.borrow().as_ref(), gr.left + sf(3.0), gr.top + sf(52.0), gr.right - sf(3.0), gr.bottom - sf(4.0), p.text, 1.0);
+        }
     }
 
     // ------------------------------------------------------------------ 2. RECOMMENDED

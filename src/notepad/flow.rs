@@ -44,6 +44,14 @@ pub fn run(hwnd: HWND, first: Next) {
                 close_tab(hwnd, i);
                 Next::None
             }
+            Next::DetachTab { idx, sx, sy } => {
+                detach_tab(hwnd, idx, sx, sy);
+                Next::None
+            }
+            Next::AttachTab { idx, target, sx, sy } => {
+                attach_tab(hwnd, idx, target, sx, sy);
+                Next::None
+            }
             Next::Open(p) => {
                 open_path(hwnd, &p);
                 Next::None
@@ -393,6 +401,73 @@ fn close_window(hwnd: HWND) {
     }
     crate::app_frame::save_window(windows::Win32::Foundation::HWND(hwnd as *mut _), super::WINDOW_KEY, None);
     unsafe { DestroyWindow(hwnd) };
+}
+
+/// Detaches tab `idx` from `hwnd` into a brand-new Notepad window in the same process.
+fn detach_tab(hwnd: HWND, idx: usize, sx: i32, sy: i32) {
+    let taken = with(hwnd, |a| {
+        if a.tabs.len() <= 1 || idx >= a.tabs.len() {
+            return None;
+        }
+        let tab = a.tabs.remove(idx);
+        if a.active >= a.tabs.len() {
+            a.active = a.tabs.len().saturating_sub(1);
+        }
+        a.pcache = None;
+        a.relayout();
+        a.inval();
+        Some((tab, a.cfg.clone(), a.dir.clone()))
+    })
+    .flatten();
+    if let Some((tab, cfg, dir)) = taken {
+        let _ = super::spawn_window_with_tab(tab, cfg, dir, sx, sy);
+        sync(hwnd);
+    }
+}
+
+/// Moves tab `idx` from `src` directly into `target` Notepad window's tab bar in memory.
+fn attach_tab(src: HWND, idx: usize, target: HWND, sx: i32, sy: i32) {
+    if src == target || target.is_null() {
+        return;
+    }
+    let taken = with(src, |a| {
+        if idx >= a.tabs.len() {
+            return None;
+        }
+        let tab = a.tabs.remove(idx);
+        let empty = a.tabs.is_empty();
+        if !empty {
+            if a.active >= a.tabs.len() {
+                a.active = a.tabs.len().saturating_sub(1);
+            }
+            a.pcache = None;
+            a.relayout();
+            a.inval();
+        }
+        Some((tab, empty))
+    })
+    .flatten();
+    let Some((tab, src_empty)) = taken else { return };
+    let ins_idx = super::tab_insert_index_at(target, sx, sy);
+    let inserted = with(target, |a| {
+        let at = ins_idx.min(a.tabs.len());
+        a.tabs.insert(at, tab);
+        a.active = at;
+        a.pcache = None;
+        a.relayout();
+        a.inval();
+        true
+    })
+    .unwrap_or(false);
+    if inserted {
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(target) };
+        sync(target);
+        if src_empty {
+            unsafe { DestroyWindow(src) };
+        } else {
+            sync(src);
+        }
+    }
 }
 
 /// WM_CLOSE.

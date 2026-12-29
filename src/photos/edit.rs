@@ -29,6 +29,7 @@ pub enum AdjustKey {
     Tint,
     Vignette,
     FilterIntensity,
+    Straighten,
 }
 
 pub const ADJUST_ROWS: &[(AdjustKey, &str, i32, i32)] = &[
@@ -81,6 +82,10 @@ pub struct EditParams {
     pub rot: u32,
     pub flip_h: bool,
     pub flip_v: bool,
+    /// Free straighten angle in degrees (`-45..=45`).
+    pub straighten: i32,
+    /// Strip EXIF / GPS metadata on save (WIC re-encode writes clean pixels without GPS tags).
+    pub strip_exif: bool,
     pub crop_preset: usize,
     /// Normalized crop box `[left, top, right, bottom]` in `0.0..=1.0` of the displayed (rotated/flipped) image.
     pub crop_norm: [f32; 4],
@@ -103,6 +108,8 @@ impl Default for EditParams {
             rot: 0,
             flip_h: false,
             flip_v: false,
+            straighten: 0,
+            strip_exif: true,
             crop_preset: 0,
             crop_norm: [0.0, 0.0, 1.0, 1.0],
         }
@@ -120,6 +127,7 @@ impl EditParams {
             || self.warmth != 0
             || self.tint != 0
             || self.vignette != 0
+            || self.straighten != 0
             || (self.filter != 0 && self.filter_intensity > 0)
     }
 
@@ -146,6 +154,7 @@ impl EditParams {
             AdjustKey::Tint => self.tint,
             AdjustKey::Vignette => self.vignette,
             AdjustKey::FilterIntensity => self.filter_intensity,
+            AdjustKey::Straighten => self.straighten,
         }
     }
 
@@ -161,6 +170,7 @@ impl EditParams {
             AdjustKey::Tint => self.tint = val.clamp(-100, 100),
             AdjustKey::Vignette => self.vignette = val.clamp(0, 100),
             AdjustKey::FilterIntensity => self.filter_intensity = val.clamp(0, 100),
+            AdjustKey::Straighten => self.straighten = val.clamp(-45, 45),
         }
     }
 
@@ -187,6 +197,117 @@ impl EditParams {
             self.crop_norm = [0.0, m, 1.0, 1.0 - m];
         }
     }
+}
+
+/// Passive aspect-ratio readout for `Free` crop mode (strictly informational — zero magnetic snapping).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PassiveRatio {
+    pub label: &'static str,
+    pub exact: bool,
+}
+
+const PASSIVE_RATIOS: &[(&str, f32)] = &[
+    ("1:1", 1.0),
+    ("4:3", 4.0 / 3.0),
+    ("3:4", 3.0 / 4.0),
+    ("3:2", 3.0 / 2.0),
+    ("2:3", 2.0 / 3.0),
+    ("4:5", 4.0 / 5.0),
+    ("5:4", 5.0 / 4.0),
+    ("16:9", 16.0 / 9.0),
+    ("9:16", 9.0 / 16.0),
+    ("16:10", 16.0 / 10.0),
+    ("10:16", 10.0 / 16.0),
+    ("21:9", 21.0 / 9.0),
+];
+
+/// Zero-allocation passive aspect ratio detector (`<= 1.5%` shows `≈`, `<= 0.2%` or `±2 px` shows exact).
+pub fn detect_passive_ratio(crop_w: f32, crop_h: f32, orig_w: f32, orig_h: f32) -> Option<PassiveRatio> {
+    if crop_w < 8.0 || crop_h < 8.0 {
+        return None;
+    }
+    let ratio = crop_w / crop_h;
+    let mut best: Option<(f32, &'static str, bool)> = None;
+    for &(label, target) in PASSIVE_RATIOS {
+        let rel_err = (ratio - target).abs() / target;
+        let px_err = (crop_w - crop_h * target).abs();
+        if rel_err <= 0.015 || px_err <= 2.0 {
+            let exact = rel_err <= 0.002 || px_err <= 2.0;
+            if best.is_none_or(|b| rel_err < b.0) {
+                best = Some((rel_err, label, exact));
+            }
+        }
+    }
+    if orig_w >= 8.0 && orig_h >= 8.0 {
+        let orig_r = orig_w / orig_h;
+        let rel_err = (ratio - orig_r).abs() / orig_r;
+        let px_err = (crop_w - crop_h * orig_r).abs();
+        if (rel_err <= 0.015 || px_err <= 2.0) && best.is_none_or(|b| rel_err < b.0) {
+            let exact = rel_err <= 0.002 || px_err <= 2.0;
+            best = Some((rel_err, "Original", exact));
+        }
+    }
+    best.map(|(_, label, exact)| PassiveRatio { label, exact })
+}
+
+/// Downscale `src_pbgra` once to `~120 px` wide (`< 60 KB`) and render all 10 live real-photo filter thumbnails.
+pub fn generate_filter_previews(src_pbgra: &[u8], w: u32, h: u32) -> Vec<(Vec<u8>, u32, u32)> {
+    if w == 0 || h == 0 || src_pbgra.len() < (w as usize) * (h as usize) * 4 {
+        return Vec::new();
+    }
+    let tw = w.min(120).max(16);
+    let th = ((h as f32 * (tw as f32 / w as f32)).round() as u32).clamp(16, 120);
+    let mut mini = vec![0u8; (tw as usize) * (th as usize) * 4];
+    for y in 0..th {
+        let sy = ((y as u64 * h as u64) / th as u64).min(h as u64 - 1) as usize;
+        for x in 0..tw {
+            let sx = ((x as u64 * w as u64) / tw as u64).min(w as u64 - 1) as usize;
+            let si = (sy * w as usize + sx) * 4;
+            let di = (y as usize * tw as usize + x as usize) * 4;
+            mini[di..di + 4].copy_from_slice(&src_pbgra[si..si + 4]);
+        }
+    }
+    (0..FILTER_NAMES.len())
+        .map(|fi| {
+            if fi == 0 {
+                (mini.clone(), tw, th)
+            } else {
+                let p = EditParams { filter: fi, filter_intensity: 100, ..EditParams::default() };
+                (apply_edits_pbgra(&mini, tw, th, &p), tw, th)
+            }
+        })
+        .collect()
+}
+
+/// Extract up to `max_colors` distinct dominant RGB swatches from a premultiplied BGRA image
+/// for the Photos v2 Info Drawer palette.
+pub fn extract_dominant_palette(src_pbgra: &[u8], max_colors: usize) -> Vec<(u8, u8, u8)> {
+    let mut bins: [(u64, u64, u64, u64); 12] = [(0, 0, 0, 0); 12];
+    let total = src_pbgra.len() / 4;
+    let step = (total / 2048).max(1);
+    for i in (0..total).step_by(step) {
+        let px = &src_pbgra[i * 4..i * 4 + 4];
+        if px[3] < 32 {
+            continue;
+        }
+        let (b, g, r) = (px[0], px[1], px[2]);
+        let (h, s, _) = aether_theme::rgb_to_hsl(r, g, b);
+        if s < 0.14 {
+            continue;
+        }
+        let bin = ((h * 12.0).floor() as usize).min(11);
+        bins[bin].0 += 1;
+        bins[bin].1 += u64::from(r);
+        bins[bin].2 += u64::from(g);
+        bins[bin].3 += u64::from(b);
+    }
+    let mut ranked: Vec<(u64, (u8, u8, u8))> = bins
+        .iter()
+        .filter(|b| b.0 > 0)
+        .map(|b| (b.0, ((b.1 / b.0) as u8, (b.2 / b.0) as u8, (b.3 / b.0) as u8)))
+        .collect();
+    ranked.sort_by(|a, b| b.0.cmp(&a.0));
+    ranked.into_iter().take(max_colors.clamp(1, 8)).map(|(_, rgb)| rgb).collect()
 }
 
 /// Apply all color/light/filter/vignette edits to premultiplied BGRA pixels (`w * h * 4`).
@@ -395,6 +516,64 @@ pub fn apply_edits_pbgra(src: &[u8], w: u32, h: u32, p: &EditParams) -> Vec<u8> 
             out[idx + 1] = (g.clamp(0.0, 1.0) * scale_a + 0.5) as u8;
             out[idx + 2] = (r.clamp(0.0, 1.0) * scale_a + 0.5) as u8;
             out[idx + 3] = a_u8;
+        }
+    }
+    if p.straighten != 0 {
+        return rotate_straighten_pbgra(&out, w, h, p.straighten);
+    }
+    out
+}
+
+/// Bilinear straighten rotation (`-45..=45` deg) with auto-inscribed scale so corners stay filled.
+pub fn rotate_straighten_pbgra(src: &[u8], w: u32, h: u32, degrees: i32) -> Vec<u8> {
+    let deg = degrees.clamp(-45, 45);
+    if deg == 0 || w == 0 || h == 0 || src.len() < (w as usize) * (h as usize) * 4 {
+        return src.to_vec();
+    }
+    let rad = (deg as f32).to_radians();
+    let cos_a = rad.cos();
+    let sin_a = rad.sin();
+    let abs_sin = sin_a.abs();
+    let abs_cos = cos_a.abs();
+    let wf = w as f32;
+    let hf = h as f32;
+    // Inscribed zoom so no empty corner wedges appear while straightening.
+    let zoom = (abs_cos + abs_sin * (wf / hf).max(hf / wf)).max(1.0);
+    let inv_zoom = 1.0 / zoom;
+    let cx = wf * 0.5;
+    let cy = hf * 0.5;
+    let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
+    let max_x = (w - 1) as i32;
+    let max_y = (h - 1) as i32;
+
+    for y in 0..h {
+        let dy = (y as f32 + 0.5 - cy) * inv_zoom;
+        for x in 0..w {
+            let dx = (x as f32 + 0.5 - cx) * inv_zoom;
+            let sx = dx * cos_a + dy * sin_a + cx - 0.5;
+            let sy = -dx * sin_a + dy * cos_a + cy - 0.5;
+            let x0 = (sx.floor() as i32).clamp(0, max_x);
+            let y0 = (sy.floor() as i32).clamp(0, max_y);
+            let x1 = (x0 + 1).clamp(0, max_x);
+            let y1 = (y0 + 1).clamp(0, max_y);
+            let fx = (sx - sx.floor()).clamp(0.0, 1.0);
+            let fy = (sy - sy.floor()).clamp(0.0, 1.0);
+            let w00 = (1.0 - fx) * (1.0 - fy);
+            let w10 = fx * (1.0 - fy);
+            let w01 = (1.0 - fx) * fy;
+            let w11 = fx * fy;
+            let i00 = ((y0 as u32 * w + x0 as u32) * 4) as usize;
+            let i10 = ((y0 as u32 * w + x1 as u32) * 4) as usize;
+            let i01 = ((y1 as u32 * w + x0 as u32) * 4) as usize;
+            let i11 = ((y1 as u32 * w + x1 as u32) * 4) as usize;
+            let di = ((y * w + x) * 4) as usize;
+            for c in 0..4 {
+                let v = src[i00 + c] as f32 * w00
+                    + src[i10 + c] as f32 * w10
+                    + src[i01 + c] as f32 * w01
+                    + src[i11 + c] as f32 * w11;
+                out[di + c] = v.clamp(0.0, 255.0) as u8;
+            }
         }
     }
     out

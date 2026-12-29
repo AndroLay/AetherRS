@@ -10,6 +10,7 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=aethershell.rc");
     println!("cargo:rerun-if-changed=aethershell.manifest");
     for f in [
@@ -30,7 +31,6 @@ fn main() {
         "aethercam.rc", "aethercam.manifest",
         "aetherrecorder.rc", "aetherrecorder.manifest",
         "aethersetup.rc", "aethersetup.manifest",
-        "aetherstore.rc", "aetherstore.manifest",
     ] {
         println!("cargo:rerun-if-changed=assets/{f}");
     }
@@ -63,6 +63,7 @@ fn main() {
         })
     };
     let build_rs_path = manifest_dir.join("build.rs");
+    let cargo_toml_path = manifest_dir.join("Cargo.toml");
 
     // Run from the project folder so `1 24 "aethershell.manifest"` resolves (cached if up-to-date).
     if !is_fresh(&obj, &[build_rs_path.clone(), manifest_dir.join("aethershell.rc"), manifest_dir.join("aethershell.manifest")]) {
@@ -113,7 +114,13 @@ fn main() {
     let channel = env::var("AETHER_CHANNEL")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "preview".into());
+        .unwrap_or_else(|| {
+            if env::var("CARGO_PKG_VERSION").unwrap_or_default().contains("-dev") {
+                "dev".into()
+            } else {
+                "preview".into()
+            }
+        });
     println!("cargo:rustc-env=AETHER_BUILD_NUM={build_num}");
     println!("cargo:rustc-env=AETHER_GIT_SHA={git_sha}");
     println!("cargo:rustc-env=AETHER_BUILD_DATE={build_date}");
@@ -149,8 +156,25 @@ fn main() {
             + "\n";
         let dyn_rc = out_dir.join(format!("{bin}_dyn.rc"));
         let obj = out_dir.join(format!("{bin}_res.o"));
-        if !is_fresh(&obj, &[build_rs_path.clone(), assets_dir.join(rc_name)]) {
-            std::fs::write(&dyn_rc, stamped).expect("failed to write stamped rc");
+        let mut inputs = vec![build_rs_path.clone(), cargo_toml_path.clone(), assets_dir.join(rc_name)];
+        for line in raw.lines() {
+            let tr = line.trim();
+            if tr.starts_with("//") {
+                continue;
+            }
+            if tr.contains(" ICON ") || tr.contains(" 24 ") {
+                if let (Some(s), Some(e)) = (tr.find('"'), tr.rfind('"')) {
+                    if e > s + 1 {
+                        inputs.push(assets_dir.join(&tr[s + 1..e]));
+                    }
+                }
+            }
+        }
+        let content_same = std::fs::read_to_string(&dyn_rc).ok().as_deref() == Some(stamped.as_str());
+        if !content_same || !is_fresh(&obj, &inputs) {
+            if !content_same {
+                std::fs::write(&dyn_rc, &stamped).expect("failed to write stamped rc");
+            }
             let status = Command::new(&windres)
                 .current_dir(&assets_dir)
                 .args(["-O", "coff", "-i"])
@@ -185,7 +209,6 @@ fn main() {
         "aethercam",
         "aetherrecorder",
         "aethersetup",
-        "aetherstore",
     ] {
         compile_asset_rc(bin, &format!("{bin}.rc"));
     }
@@ -211,7 +234,12 @@ fn main() {
         } else {
             manifest_dir.join("assets").join("logo").join("aetherrs.ico")
         };
-        let icon = format!("1 ICON \"{}\"\n", ico.display().to_string().replace('\\', "/"));
+        // CLI `aether.exe` is headless and does not need a 47 KB multi-resolution icon resource.
+        let icon = if bin == "aether" {
+            String::new()
+        } else {
+            format!("1 ICON \"{}\"\n", ico.display().to_string().replace('\\', "/"))
+        };
         let manifest_path = manifest_dir.join("aethershell.manifest");
         let manifest_line = if bin == "aethershell" {
             String::new()
@@ -222,8 +250,11 @@ fn main() {
             "1 VERSIONINFO\nFILEVERSION {ver_comma}\nPRODUCTVERSION {ver_comma}\nFILEOS 0x40004\nFILETYPE 0x1\nBEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n    BLOCK \"040904B0\"\n    BEGIN\n      VALUE \"FileDescription\", \"{desc}\"\n      VALUE \"ProductName\", \"AetherRS\"\n      VALUE \"CompanyName\", \"AetherRS\"\n      VALUE \"FileVersion\", \"{ver_dot}\"\n      VALUE \"ProductVersion\", \"{ver_dot}\"\n      VALUE \"OriginalFilename\", \"{bin}.exe\"\n    END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n    VALUE \"Translation\", 0x409, 1200\n  END\nEND\n"
         );
         let o = out_dir.join(format!("{bin}_ver.o"));
-        if !is_fresh(&o, &[build_rs_path.clone(), ico.clone(), manifest_path]) {
-            std::fs::write(&rc, text).expect("failed to write the version rc");
+        let content_same = std::fs::read_to_string(&rc).ok().as_deref() == Some(text.as_str());
+        if !content_same || !is_fresh(&o, &[build_rs_path.clone(), cargo_toml_path.clone(), ico.clone(), manifest_path]) {
+            if !content_same {
+                std::fs::write(&rc, &text).expect("failed to write the version rc");
+            }
             let status = Command::new(&windres)
                 .args(["-O", "coff", "-i"])
                 .arg(&rc)

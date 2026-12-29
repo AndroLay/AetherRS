@@ -173,9 +173,9 @@ fn set_state(st: St) {
     set_host(h);
 }
 
-fn post(ev: usize, lp: isize) {
-    // SAFETY: plain values; the receiver owns any boxed pointer in lp.
-    let _ = unsafe { PostMessageW(Some(MSG.get()), WM_W12_UWPHOST, WPARAM(ev), LPARAM(lp)) };
+fn post(ev: usize, lp: isize) -> bool {
+    // SAFETY: plain values; the receiver owns any boxed pointer in lp only when PostMessageW succeeds.
+    unsafe { PostMessageW(Some(MSG.get()), WM_W12_UWPHOST, WPARAM(ev), LPARAM(lp)) }.is_ok()
 }
 
 fn take_queue() -> Vec<HkLaunchJob> {
@@ -723,8 +723,11 @@ fn launch_thread(job: HkLaunchJob) {
     }
     if !ok {
         log(&format!("UWP host: activation failed for {}", job.aumid));
-        let name = Box::new(job.orig.clone());
-        post(EV_LAUNCH_FAILED, Box::into_raw(name) as isize);
+        let raw = Box::into_raw(Box::new(job.orig.clone()));
+        if !post(EV_LAUNCH_FAILED, raw as isize) {
+            // SAFETY: PostMessageW failed so the receiver never took ownership of `raw`.
+            unsafe { drop(Box::from_raw(raw)) };
+        }
     }
     IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
 }

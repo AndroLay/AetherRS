@@ -108,7 +108,7 @@ pub fn app_window(class: &str) -> Option<HWND> {
         unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
         // tests only talk to the programs they started
         let own = crate::log::exe_dir().to_string_lossy().to_lowercase();
-        if !testing() || crate::shell::core_c4::process_cmdline(pid).is_some_and(|c| c.to_lowercase().contains(&own)) {
+        if !testing() || aether_core::proc::process_cmdline(pid).is_some_and(|c| c.to_lowercase().contains(&own)) {
             return Some(h);
         }
         after = Some(h);

@@ -205,9 +205,9 @@ fn unpack(f: &File, e: &Entry, path: &Path, t: &mut Tools, p: &Progress) -> Resu
             let (i, o) = ((t.z.total_in() - i) as usize, (t.z.total_out() - o) as usize);
             used += i;
             made += o as u64;
-            // More than the archive says: one of those files that fill the whole disk.
-            if made > e.size {
-                return Err(BAD);
+            // More than the archive says or exceeds safe inflation ratio: block zip bombs based on actual written bytes.
+            if made > e.size || (made > BOMB_SIZE_FLOOR && e.small > 0 && made / e.small > MAX_BOMB_RATIO) {
+                return Err(Error::Damaged("Suspicious compression ratio blocked (possible zip bomb)"));
             }
             crc.update(&t.to[..o]);
             out.write_all(&t.to[..o])?;
@@ -359,7 +359,7 @@ pub fn list_folder(zip: &Path, sub: &str) -> Result<Vec<ZipEntryInfo>, Error> {
         }
     }
     let mut out: Vec<ZipEntryInfo> = dirs.into_values().collect();
-    files.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+    files.sort_by_key(|a| a.name.to_ascii_lowercase());
     out.extend(files);
     Ok(out)
 }

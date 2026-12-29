@@ -1440,7 +1440,7 @@ pub fn st_search() {
         }
     }
     if !calc_hit && (mode == W12Q_CALC || normal) {
-        if let Some(conv) = crate::query::w12_unit_convert(rest) {
+        if let Some(conv) = crate::query::w12_spotlight_answer(rest) {
             *ST_CALC.borrow_mut() = st_clip_units(&conv, 63);
             st_add_hit(st_make_hit(ST_HIT_CALC, 0, 1120, -1, 0, -1));
         }

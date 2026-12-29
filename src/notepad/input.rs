@@ -519,6 +519,18 @@ impl App {
             if matches!(was, Drag::VScroll | Drag::PScroll) {
                 self.inval();
             }
+            if was == Drag::Tab && self.active < self.tabs.len() {
+                let mut pt = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+                unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt) };
+                if let Some(target) = crate::notepad::find_other_tabbar_at(self.hwnd, pt.x, pt.y) {
+                    return Next::AttachTab { idx: self.active, target, sx: pt.x, sy: pt.y };
+                }
+                let tear_dist = px(self.dpi, 36);
+                let torn = y < self.geo.title.t - tear_dist || y > self.geo.title.b + tear_dist;
+                if torn && self.tabs.len() > 1 {
+                    return Next::DetachTab { idx: self.active, sx: pt.x, sy: pt.y };
+                }
+            }
         }
         Next::None
     }
@@ -575,14 +587,19 @@ impl App {
             if delta == 0 {
                 return;
             }
-            // 3 visual lines per notch; small touchpad deltas still advance at least 1 line.
-            let lines = {
-                let scaled = (delta * 3) / 120;
-                if scaled == 0 { delta.signum() } else { scaled }
-            };
-            self.with_editor_mut(|cv, m, d| editor::scroll_by(cv, d, m, g.editor, -lines));
-            self.follow = false;
-            self.inval();
+            // Smooth sub-notch accumulator: 3 visual lines per 120-unit wheel notch, preserving
+            // fractional precision touchpad deltas cleanly without quantization jitter.
+            if (self.wheel_accum > 0 && delta < 0) || (self.wheel_accum < 0 && delta > 0) {
+                self.wheel_accum = 0;
+            }
+            self.wheel_accum += delta * 3;
+            let lines = self.wheel_accum / 120;
+            if lines != 0 {
+                self.wheel_accum -= lines * 120;
+                self.with_editor_mut(|cv, m, d| editor::scroll_by(cv, d, m, g.editor, -lines));
+                self.follow = false;
+                self.inval();
+            }
         }
     }
 

@@ -37,6 +37,10 @@ pub enum Next {
     Menu(u8),
     /// Close a tab (asks when needed).
     CloseTab(usize),
+    /// Tear off a tab into its own Notepad window in the same process (in-memory, zero data loss).
+    DetachTab { idx: usize, sx: i32, sy: i32 },
+    /// Re-attach a dragged tab into another live Notepad window's tab bar.
+    AttachTab { idx: usize, target: HWND, sx: i32, sy: i32 },
     /// Open a file (recent list).
     Open(PathBuf),
     /// Open notepad.ini in its default program.
@@ -113,6 +117,8 @@ pub struct App {
     pub scroll_pv: Option<crate::notepad::editor::ScrollBar>,
     /// Pointer Y offset inside the thumb when a scrollbar drag starts.
     pub scroll_grab: i32,
+    /// Sub-notch touchpad / wheel scroll accumulator for 1:1 smooth scrolling.
+    pub wheel_accum: i32,
     /// After Up or Down: where the caret is, and the x it keeps to.
     pub goal_x: Option<(aether_text::buffer::Pos, i32)>,
     /// The chosen section of Settings.
@@ -189,6 +195,7 @@ impl App {
             scroll_ed: None,
             scroll_pv: None,
             scroll_grab: 0,
+            wheel_accum: 0,
             goal_x: None,
             nav: 0,
             settings_open: false,

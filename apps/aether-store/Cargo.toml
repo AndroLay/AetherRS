@@ -1,0 +1,27 @@
+[package]
+name = "aether-store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "AetherRS Store v2 — native Direct2D Community Hub for declarative .aetherpack themes, icons, cursors, widgets, notch styles, and desktop setups"
+
+[[bin]]
+name = "aetherstore"
+path = "src/main.rs"
+
+[dependencies]
+aether-core = { path = "../../crates/aether-core" }
+aether-pack = { path = "../../crates/aether-pack" }
+aether-ui = { path = "../../crates/aether-ui" }
+aether-zip = { path = "../../crates/aether-zip" }
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinHttp",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.61"
+
+[build-dependencies]
+aether-build = { path = "../../crates/aether-build" }

@@ -43,7 +43,9 @@ jobs:
         shell: pwsh
         run: |
           cargo test --workspace --no-fail-fast --tests
+          cargo clippy --no-deps -p aether-build -p aether-ocr -p aether-pack -p aether-ui -p aether-ui-demo -p aether-store --all-targets -- -D warnings
           cargo clippy --workspace --all-targets -- -A clippy::all -D clippy::correctness -D clippy::suspicious
+          powershell -ExecutionPolicy Bypass -File .\scripts\dev.ps1 i18n-check
 
       - name: Build all release binaries
         shell: pwsh
@@ -53,25 +55,41 @@ jobs:
           AETHER_GOOGLE_CLIENT_SECRET: ${{ secrets.AETHER_GOOGLE_CLIENT_SECRET }}
         run: cargo build --workspace --bins --release
 
-      - name: Pack standalone AetherRS-Setup.exe & SHA256SUMS
+      - name: Pack standalone AetherRS-Setup.exe, AetherRS-Portable.zip & SHA256SUMS
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path install | Out-Null
-          Copy-Item -Force target/release/aether*.exe install/
+          Get-ChildItem -Path target/release -Filter 'aether*.exe' | Where-Object { $_.Name -ne 'aether-ui-demo.exe' } | Copy-Item -Force -Destination install/
           Copy-Item -Force LICENSE, NOTICE, THIRD_PARTY_NOTICES.txt install/
           Copy-Item -Recurse -Force lang install/
           Copy-Item -Recurse -Force data install/
-          powershell -ExecutionPolicy Bypass -File .\scripts\pack-installer.ps1
-          $hash = (Get-FileHash install\AetherRS-Setup.exe -Algorithm SHA256).Hash
-          "$($hash.ToLower())  AetherRS-Setup.exe`n" | Set-Content -NoNewline -Encoding ASCII install\SHA256SUMS.txt
-          Write-Host "AetherRS-Setup.exe SHA256: $hash"
 
-      # Lets anybody check that this file was built here from this commit: gh attestation verify AetherRS-Setup.exe -R AndroLay/AetherRS
-      - name: Sign where the installer comes from
+          # Build standalone AetherRS-Portable.zip (zero-install, run any AetherRS app directly).
+          $portDir = 'install/portable_stage'
+          New-Item -ItemType Directory -Force -Path $portDir | Out-Null
+          Get-ChildItem -Path target/release -Filter 'aether*.exe' | Where-Object { $_.Name -ne 'aether-ui-demo.exe' } | Copy-Item -Force -Destination $portDir/
+          Copy-Item -Force LICENSE, NOTICE, THIRD_PARTY_NOTICES.txt $portDir/
+          Copy-Item -Recurse -Force lang $portDir/
+          Copy-Item -Recurse -Force data $portDir/
+          "AetherRS Portable Edition`r`nRun any aether*.exe directly without modifying Windows or running an installer.`r`nEmergency Explorer restore shortcut: Ctrl+Alt+Shift+Backspace.`r`n" | Set-Content -Encoding UTF8 "$portDir/PORTABLE.txt"
+          Compress-Archive -Path "$portDir/*" -DestinationPath 'install/AetherRS-Portable.zip' -Force
+          Remove-Item -Recurse -Force $portDir
+
+          powershell -ExecutionPolicy Bypass -File .\scripts\pack-installer.ps1
+          $setupHash = (Get-FileHash install\AetherRS-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          $portHash  = (Get-FileHash install\AetherRS-Portable.zip -Algorithm SHA256).Hash.ToLower()
+          "$setupHash  AetherRS-Setup.exe`n$portHash  AetherRS-Portable.zip`n" | Set-Content -NoNewline -Encoding ASCII install\SHA256SUMS.txt
+          Write-Host "AetherRS-Setup.exe    SHA256: $setupHash"
+          Write-Host "AetherRS-Portable.zip SHA256: $portHash"
+
+      # Lets anybody check that these files were built here from this commit: gh attestation verify AetherRS-Setup.exe -R AndroLay/AetherRS
+      - name: Sign where the installer and portable archive come from
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: install/AetherRS-Setup.exe
+          subject-path: |
+            install/AetherRS-Setup.exe
+            install/AetherRS-Portable.zip
 
       - name: Find the text of the release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -90,4 +108,5 @@ jobs:
           draft: true
           files: |
             install/AetherRS-Setup.exe
+            install/AetherRS-Portable.zip
             install/SHA256SUMS.txt

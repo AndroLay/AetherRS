@@ -297,20 +297,32 @@ impl Canvas {
             all.clear();
         }
         let key = [p[0], p[1], p[2], p[3], q[0], q[1], q[2], q[3]];
-        let brush = all.entry(key).or_insert_with_key(|_| {
+        if !all.contains_key(&key) {
             let stops = [D2D1_GRADIENT_STOP { position: 0.0, color: a }, D2D1_GRADIENT_STOP { position: 1.0, color: b }];
             // SAFETY: own target.
-            unsafe {
+            let created = unsafe {
                 let s = self.rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP);
                 s.and_then(|s| self.rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(), None, &s))
+            };
+            match created {
+                Ok(brush) => {
+                    all.insert(key, brush);
+                }
+                Err(_) => {
+                    drop(all);
+                    // Safe fallback on device-lost (D2DERR_RECREATE_TARGET) so end() can recreate without panicking.
+                    self.fill(r, rad, a);
+                    return;
+                }
             }
-            .unwrap_or_else(|_| unreachable!("a gradient of two colours"))
-        });
-        // SAFETY: own target and brush.
-        unsafe {
-            brush.SetStartPoint(Vector2 { X: r.left, Y: 0.0 });
-            brush.SetEndPoint(Vector2 { X: r.right, Y: 0.0 });
-            self.rt.FillRoundedRectangle(&round(r, rad), &*brush);
+        }
+        if let Some(brush) = all.get(&key) {
+            // SAFETY: own target and brush.
+            unsafe {
+                brush.SetStartPoint(Vector2 { X: r.left, Y: 0.0 });
+                brush.SetEndPoint(Vector2 { X: r.right, Y: 0.0 });
+                self.rt.FillRoundedRectangle(&round(r, rad), brush);
+            }
         }
     }
 

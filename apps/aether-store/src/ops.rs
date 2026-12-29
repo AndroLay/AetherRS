@@ -1,0 +1,359 @@
+//! Pack installation, safe apply, 1-click rollback snapshot, and Shell/Explorer integration.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use aether_core::app_frame::settings_msg;
+use aether_core::diag::redact_sensitive;
+use aether_core::hash::{hash_file, HashAlg};
+use aether_core::ini::{install_dir, IniStore};
+use aether_core::wide::{pcw, to_wide_z};
+use aether_pack::{extract_validated_pack, ValidationLimits};
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, FindWindowW, PostMessageW, HWND_BROADCAST, SW_SHOWNORMAL,
+};
+
+use crate::catalog::{store_root, RevokedList, StorePack};
+
+const PROFILE_FILES: &[&str] = &["settings.ini", "widgets.ini", "file-tags.ini", "start-links.ini"];
+const SENSITIVE_KEYS: &[&str] = &[
+    "token", "secret", "password", "passwd", "email", "oauth", "cookie", "apikey", "api_key",
+    "credential", "refresh", "client_id", "private",
+];
+
+/// Honest 1-line pre-apply summary computed directly from the pack's declarative changes.
+pub fn describe_pack_changes(pack: &StorePack) -> String {
+    if !pack.apply_ini.is_empty() {
+        format!(
+            "Changes {} appearance setting(s) in settings.ini · 0 executables · 1-click Revert",
+            pack.apply_ini.len()
+        )
+    } else if pack.widget_id.is_some() {
+        "Adds 1 desktop widget in Desktop Studio · 0 executables · 1-click Revert".into()
+    } else {
+        "Installs declarative pack assets locally · 0 executables · 1-click Revert".into()
+    }
+}
+
+fn sanitize_ini(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') || t.starts_with(';') || t.starts_with('[') {
+            out.push_str(&redact_sensitive(line));
+            out.push('\n');
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let kl = k.trim().to_ascii_lowercase();
+            if SENSITIVE_KEYS.iter().any(|w| kl.contains(w)) {
+                out.push_str(k.trim());
+                out.push_str("=<REDACTED>\n");
+            } else {
+                out.push_str(k.trim());
+                out.push('=');
+                out.push_str(&redact_sensitive(v.trim()));
+                out.push('\n');
+            }
+        } else {
+            out.push_str(&redact_sensitive(line));
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn setup_backup_path() -> PathBuf {
+    if let Some(up) = std::env::var_os("USERPROFILE") {
+        let d = PathBuf::from(up).join("Desktop");
+        if d.is_dir() {
+            return d.join("AetherRS-Setup-Backup.aetherbackup");
+        }
+    }
+    store_root().join("AetherRS-Setup-Backup.aetherbackup")
+}
+
+/// Export AetherRS taskbar/theme/widget preferences to a secret-free `.aetherbackup` ZIP on Desktop.
+pub fn export_setup_backup() -> Result<String, String> {
+    let src = install_dir();
+    let out_zip = setup_backup_path();
+    let stage = std::env::temp_dir().join(format!("aether-store-bkp-exp-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&stage);
+    fs::create_dir_all(&stage).map_err(|e| format!("Backup staging failed: {e}"))?;
+    let mut count = 0usize;
+    for &name in PROFILE_FILES {
+        if let Ok(raw) = fs::read_to_string(src.join(name)) {
+            let data = if name == "settings.ini" { sanitize_ini(&raw) } else { raw };
+            if fs::write(stage.join(name), data).is_ok() {
+                count += 1;
+            }
+        }
+    }
+    if count == 0 {
+        let _ = fs::remove_dir_all(&stage);
+        return Err("No AetherRS setup files found to back up.".into());
+    }
+    let items: Vec<PathBuf> = fs::read_dir(&stage)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    let res = aether_zip::create(&out_zip, &stage, &items, 6, 128, &aether_zip::Progress::default())
+        .map_err(|e| format!("Failed to create setup backup: {e}"));
+    let _ = fs::remove_dir_all(&stage);
+    res?;
+    Ok(format!(
+        "Backed up {count} setup file(s) (0 secrets) to {}",
+        out_zip.file_name().unwrap_or_default().to_string_lossy()
+    ))
+}
+
+/// Restore the saved `.aetherbackup` ZIP (strict allowlist, pre-restore snapshot, live reload).
+pub fn restore_setup_backup() -> Result<String, String> {
+    let zip_path = setup_backup_path();
+    if !zip_path.is_file() {
+        return Err(format!(
+            "No backup found at {}. Click 'Backup Current Setup' first.",
+            zip_path.display()
+        ));
+    }
+    let stage = std::env::temp_dir().join(format!("aether-store-bkp-imp-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&stage);
+    fs::create_dir_all(&stage).map_err(|e| format!("Restore staging failed: {e}"))?;
+    if let Err(e) = aether_zip::extract(&zip_path, &stage, &aether_zip::Progress::default()) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(format!("Corrupted or unsafe backup archive: {e}"));
+    }
+    let dst = install_dir();
+    let _ = fs::create_dir_all(&dst);
+    let cur_ini = dst.join("settings.ini");
+    if cur_ini.is_file() {
+        let _ = fs::copy(&cur_ini, dst.join("settings.ini.pre-restore.bak"));
+    }
+    let mut restored = 0usize;
+    for &name in PROFILE_FILES {
+        let p = stage.join(name);
+        if p.is_file() && fs::metadata(&p).is_ok_and(|m| m.len() <= 2 * 1024 * 1024) {
+            if let Ok(raw) = fs::read_to_string(&p) {
+                let data = if name == "settings.ini" { sanitize_ini(&raw) } else { raw };
+                if fs::write(dst.join(name), data).is_ok() {
+                    restored += 1;
+                }
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&stage);
+    if restored == 0 {
+        return Err("Backup archive contained no recognized AetherRS setup files.".into());
+    }
+    notify_shell_reload(false);
+    Ok(format!("Restored {restored} setup file(s) live across AetherRS."))
+}
+
+const ROLLBACK_KEYS: &[(&str, &str)] = &[
+    ("shell", "theme"),
+    ("shell", "mode"),
+    ("shell", "barzoom"),
+    ("shell", "notch"),
+    ("shell", "notchshape"),
+    ("shell", "notchstyle"),
+    ("shell", "accent"),
+    ("shell", "tbcolormode"),
+    ("shell", "tbcolor"),
+    ("shell", "iconframe"),
+];
+
+pub fn pack_dir(pack: &StorePack) -> PathBuf {
+    store_root().join(pack.nav.folder()).join(&pack.id)
+}
+
+pub fn is_installed(pack: &StorePack) -> bool {
+    let dir = pack_dir(pack);
+    dir.join("manifest.toml").is_file() || dir.join("manifest.json").is_file()
+}
+
+pub fn rollback_path() -> PathBuf {
+    store_root().join("last_known_setup.ini")
+}
+
+/// Snapshot current active shell appearance before applying any new pack (1-click rollback).
+pub fn save_rollback_snapshot() {
+    let cur = IniStore::new();
+    let snap = IniStore::from_path(rollback_path());
+    for &(sec, key) in ROLLBACK_KEYS {
+        let val = cur.get(sec, key).unwrap_or_default();
+        let _ = snap.set(sec, key, &val);
+    }
+}
+
+/// Restore the previously snapshotted setup in 1 click and reload AetherRS Shell live.
+pub fn revert_previous_look() -> Result<String, String> {
+    let path = rollback_path();
+    if !path.is_file() {
+        return Err("No previous setup snapshot found yet.".into());
+    }
+    let snap = IniStore::from_path(path);
+    let cur = IniStore::new();
+    for &(sec, key) in ROLLBACK_KEYS {
+        if let Some(v) = snap.get(sec, key) {
+            if !v.is_empty() {
+                let _ = cur.set(sec, key, &v);
+            }
+        }
+    }
+    notify_shell_reload(false);
+    Ok("Reverted to your previous desktop look.".into())
+}
+
+fn toml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Install a declarative `.aetherpack` file from disk in a single atomic validation + extraction pass
+/// (checking revocation list by SHA-256 and pack ID; zero double-validation or TOCTOU window).
+pub fn install_local_aetherpack(path: &Path, revoked: &RevokedList) -> Result<String, String> {
+    let sha = hash_file(HashAlg::Sha256, path).ok();
+    if revoked.is_revoked("", sha.as_deref()) {
+        return Err("Blocked: this pack's SHA-256 is on the catalog security revocation list.".into());
+    }
+    let dest_parent = store_root().join("community");
+    let _ = fs::create_dir_all(&dest_parent);
+    let stage = dest_parent.join(format!(".stage-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&stage);
+    let validated = extract_validated_pack(path, &stage, None, ValidationLimits::default())
+        .map_err(|e| {
+            let _ = fs::remove_dir_all(&stage);
+            format!("Rejected unsafe pack: {e}")
+        })?;
+    if revoked.is_revoked(&validated.manifest.pack.id, sha.as_deref()) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(format!(
+            "Blocked: pack '{}' is revoked by the catalog security list.",
+            validated.manifest.pack.id
+        ));
+    }
+    let dest = dest_parent.join(&validated.manifest.pack.id);
+    if dest.exists() {
+        let _ = fs::remove_dir_all(&dest);
+    }
+    if let Err(e) = fs::rename(&stage, &dest) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(format!("Failed to finalize pack install: {e}"));
+    }
+    Ok(format!(
+        "Installed '{}' v{} (Safe · No Executable).",
+        validated.manifest.pack.name, validated.manifest.pack.version
+    ))
+}
+
+/// Apply a Store pack (checking revocation list and saving rollback snapshot first) and broadcast live reload.
+pub fn install_and_apply(pack: &StorePack, is_preview: bool, revoked: &RevokedList) -> String {
+    if revoked.is_revoked(&pack.id, None) {
+        return format!("Blocked: '{}' is on the catalog revocation list.", pack.name);
+    }
+    save_rollback_snapshot();
+    if !is_preview {
+        let dir = pack_dir(pack);
+        let _ = fs::create_dir_all(&dir);
+        let meta = format!(
+            "[pack]\nid = \"{}\"\nname = \"{}\"\nversion = \"{}\"\nlicense = \"{}\"\n",
+            toml_escape(&pack.id),
+            toml_escape(&pack.name),
+            toml_escape(&pack.version),
+            toml_escape(&pack.license),
+        );
+        let _ = fs::write(dir.join("manifest.toml"), meta);
+    }
+    let ini = IniStore::new();
+    for (sec, key, val) in &pack.apply_ini {
+        let _ = ini.set(sec, key, val);
+    }
+    if !pack.apply_ini.is_empty() {
+        notify_shell_reload(false);
+        if is_preview {
+            return format!("Live previewing '{}' — click Keep or Revert anytime.", pack.name);
+        }
+        return format!("Applied '{}' live across AetherRS.", pack.name);
+    }
+    if pack.widget_id.is_some() {
+        notify_shell_reload(true);
+        return format!("Opened Desktop Studio — drag '{}' onto your desktop.", pack.name);
+    }
+    format!("Installed '{}' locally.", pack.name)
+}
+
+/// Broadcast `AetherRS.SettingsChanged` to Shell (and all open `aether-ui` apps).
+pub fn notify_shell_reload(edit_desktop: bool) {
+    let msg = settings_msg();
+    if msg == 0 {
+        return;
+    }
+    // SAFETY: read-only FindWindow + async PostMessageW.
+    unsafe {
+        if edit_desktop {
+            let mut h = FindWindowW(w!("AetherRSShellMsg"), PCWSTR::null()).unwrap_or_default();
+            if h.0.is_null() {
+                h = FindWindowExW(
+                    Some(HWND(-3isize as *mut std::ffi::c_void)),
+                    None,
+                    w!("AetherRSShellMsg"),
+                    PCWSTR::null(),
+                )
+                .unwrap_or_default();
+            }
+            if !h.0.is_null() {
+                let _ = PostMessageW(Some(h), msg, WPARAM(0x5747), LPARAM(0));
+            }
+        } else {
+            let _ = PostMessageW(Some(HWND_BROADCAST), msg, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// Strictly allowlisted external browser navigation (`https://github.com/AndroLay/...` only).
+pub fn open_github_url(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://github.com/AndroLay/") {
+        return Err("Blocked external URL outside allowlist.".into());
+    }
+    let op = to_wide_z("open");
+    let target = to_wide_z(url);
+    // SAFETY: allowlisted https URL passed to ShellExecuteW.
+    unsafe {
+        ShellExecuteW(None, pcw(&op), pcw(&target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
+    Ok(())
+}
+
+pub fn open_store_folder() {
+    let dir = store_root();
+    let _ = fs::create_dir_all(&dir);
+    let fm = aether_core::log::exe_dir().join("aetherfiles.exe");
+    if fm.is_file() {
+        let _ = Command::new(fm).arg(&dir).spawn();
+    } else {
+        let _ = Command::new("explorer.exe").arg(&dir).spawn();
+    }
+}
+
+pub fn open_aether_settings() {
+    let exe = aether_core::log::exe_dir().join("aethersettings.exe");
+    if exe.is_file() {
+        let _ = Command::new(exe).spawn();
+    }
+}

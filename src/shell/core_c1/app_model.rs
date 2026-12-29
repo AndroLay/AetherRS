@@ -514,48 +514,7 @@ pub fn is_desktop_skin(class: &str) -> bool {
 
 /// Windows that belong on the taskbar.
 pub fn is_task_window(h: HWND) -> bool {
-    if !unsafe { IsWindowVisible(h) }.as_bool() {
-        return false;
-    }
-    let ex = unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32;
-    if (ex & WS_EX_APPWINDOW.0) == 0 {
-        if (ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0)) != 0 {
-            return false;
-        }
-        if matches!(unsafe { GetWindow(h, GW_OWNER) }, Ok(o) if !o.0.is_null()) {
-            return false;
-        }
-    }
-    let mut cloaked: u32 = 0;
-    // When DWM fails, `cloaked` stays 0.
-    let _ = unsafe {
-        DwmGetWindowAttribute(
-            h,
-            DWMWA_CLOAKED,
-            (&mut cloaked as *mut u32).cast(),
-            std::mem::size_of::<u32>() as u32,
-        )
-    };
-    if cloaked != 0 {
-        // A UWP frame (Calculator, Camera, Settings) that is suspended or minimized is cloaked by the app itself
-        // (DWM_CLOAKED_APP = 1) and still belongs here. Cloaked by the shell (2, another virtual desktop), INHERITED
-        // (4) and other combinations don't, and neither does any cloaked window that isn't UWP.
-        const DWM_CLOAKED_APP: u32 = 1;
-        let uwp_frame = window_class(h) == "ApplicationFrameWindow";
-        if !(uwp_frame && cloaked == DWM_CLOAKED_APP) {
-            return false;
-        }
-    }
-    if unsafe { GetWindowTextLengthW(h) } == 0 {
-        return false;
-    }
-    if is_our_window(h) || super::compat::button_hidden(h) {
-        return false;
-    }
-    !matches!(
-        window_class(h).as_str(),
-        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "RainmeterMeterWindow"
-    )
+    aether_core::proc::is_task_window(h) && !super::compat::button_hidden(h)
 }
 
 /// The window's class name (at most 63 characters).

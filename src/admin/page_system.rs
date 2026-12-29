@@ -146,7 +146,7 @@ impl Tool for Page {
             if let Some(t) = TOOLS.get(idx) {
                 let res = match t.kind {
                     ToolTarget::ControlStandalone => {
-                        let exe = crate::aether_settings::model::install_dir().join("aetheradmin.exe");
+                        let exe = aether_core::ini::install_dir().join("aetheradmin.exe");
                         std::process::Command::new(exe)
                             .args(["--page=control", "--standalone"])
                             .spawn()
@@ -154,7 +154,7 @@ impl Tool for Page {
                             .map_err(|_| "Windows could not open this tool.")
                     }
                     ToolTarget::Aether(exe_name, args) => {
-                        let exe = crate::aether_settings::model::install_dir().join(exe_name);
+                        let exe = aether_core::ini::install_dir().join(exe_name);
                         std::process::Command::new(exe)
                             .args(args)
                             .spawn()
@@ -166,7 +166,7 @@ impl Tool for Page {
                     ToolTarget::Registry => control::open_registry(),
                     ToolTarget::Environment => control::open_environment(),
                     ToolTarget::WakeDiag => {
-                        let aether = crate::aether_settings::model::install_dir().join("aether.exe");
+                        let aether = aether_core::ini::install_dir().join("aether.exe");
                         std::thread::spawn(move || {
                             use std::os::windows::process::CommandExt;
                             let out = std::process::Command::new(&aether)

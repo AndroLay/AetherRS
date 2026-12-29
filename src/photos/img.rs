@@ -617,6 +617,21 @@ pub fn month_from_unix(secs: u64) -> (u32, String) {
     (year * 100 + m, format!("{mname} {year}"))
 }
 
+/// Returns `true` if a folder name is hidden, a dev/cache directory, or a raw Windows GUID (`{...}`).
+pub fn is_hidden_or_guid_folder(name: &str) -> bool {
+    let low = name.trim().to_ascii_lowercase();
+    if low.is_empty() || low.starts_with('.') || low.starts_with('$') {
+        return true;
+    }
+    if low.starts_with('{') && low.ends_with('}') && low.len() >= 16 {
+        return true;
+    }
+    matches!(
+        low.as_str(),
+        "node_modules" | "appdata" | "target" | "dist" | "build" | "__pycache__" | "system volume information"
+    )
+}
+
 fn scan_dir_images(
     dir: &Path,
     depth: u8,
@@ -644,8 +659,8 @@ fn scan_dir_images(
         let path = entry.path();
         let path_str = path.to_string_lossy().into_owned();
         if ft.is_dir() {
-            let dname = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if dname.starts_with('.') || dname == "node_modules" || dname == "appdata" || hidden(&path_str) {
+            let dname = entry.file_name().to_string_lossy().into_owned();
+            if is_hidden_or_guid_folder(&dname) || hidden(&path_str) {
                 continue;
             }
             if depth < 2 {

@@ -30,37 +30,43 @@ struct Pal {
 }
 
 fn pal(dark: bool) -> Pal {
+    let live = aether_ui::ThemeTokens::load_live();
+    let th = if live.dark == dark {
+        live
+    } else {
+        aether_ui::ThemeTokens::from_mode_and_accent(dark, live.accent_rgb)
+    };
     if dark {
         Pal {
-            bg: gray(0.125),
-            bar: gray(0.16),
-            text: gray(1.0),
-            dim: gray(0.72),
-            off: gray(0.42),
-            hover: rgba(1.0, 1.0, 1.0, 0.08),
-            press: rgba(1.0, 1.0, 1.0, 0.05),
-            line: rgba(1.0, 1.0, 1.0, 0.08),
-            panel: gray(0.17),
-            tile: gray(0.2),
-            track: rgba(1.0, 1.0, 1.0, 0.32),
-            ring: gray(0.27),
-            float: rgba(0.17, 0.17, 0.17, 0.95),
+            bg: th.bg_bottom.to_d2d(),
+            bar: th.sidebar_bg.to_d2d(),
+            text: th.text_primary.to_d2d(),
+            dim: th.text_secondary.to_d2d(),
+            off: th.text_muted.to_d2d(),
+            hover: th.card_hover.to_d2d(),
+            press: th.pill_bg.to_d2d(),
+            line: th.sidebar_border.to_d2d(),
+            panel: th.card_bg.to_d2d(),
+            tile: rgba(0.11, 0.12, 0.19, 1.0),
+            track: rgba(1.0, 1.0, 1.0, 0.28),
+            ring: th.card_border.to_d2d(),
+            float: th.glass_bg.to_d2d(),
         }
     } else {
         Pal {
-            bg: gray(0.953),
-            bar: gray(0.985),
-            text: gray(0.1),
-            dim: gray(0.38),
-            off: gray(0.65),
-            hover: rgba(0.0, 0.0, 0.0, 0.06),
-            press: rgba(0.0, 0.0, 0.0, 0.04),
-            line: rgba(0.0, 0.0, 0.0, 0.08),
-            panel: gray(0.975),
-            tile: gray(0.9),
-            track: rgba(0.0, 0.0, 0.0, 0.3),
-            ring: gray(1.0),
-            float: rgba(0.99, 0.99, 0.99, 0.96),
+            bg: th.bg_bottom.to_d2d(),
+            bar: th.sidebar_bg.to_d2d(),
+            text: th.text_primary.to_d2d(),
+            dim: th.text_secondary.to_d2d(),
+            off: th.text_muted.to_d2d(),
+            hover: th.card_hover.to_d2d(),
+            press: th.pill_bg.to_d2d(),
+            line: th.sidebar_border.to_d2d(),
+            panel: th.card_bg.to_d2d(),
+            tile: rgba(0.90, 0.92, 0.97, 1.0),
+            track: rgba(0.0, 0.0, 0.0, 0.24),
+            ring: th.card_border.to_d2d(),
+            float: th.glass_bg.to_d2d(),
         }
     }
 }
@@ -315,10 +321,11 @@ fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
         pen.text(crate::lang::keep(&hdr_sub), &pen.f.small, rect(area.left + 16.0 * s, area.top + 27.0 * s, area.left + 440.0 * s, area.top + bar_h - 4.0 * s), pl.dim);
     }
 
-    // Top-right action buttons
+    // Top-right action buttons (leave clean room on far right for borderless caption buttons ─ □ ×).
     let btn_t = area.top + 9.0 * s;
     let btn_b = area.top + bar_h - 9.0 * s;
-    let mut rx = area.right - 14.0 * s;
+    let cap_reserve = if p.full { 14.0 * s } else { 150.0 * s };
+    let mut rx = area.right - cap_reserve;
 
     let ref_w = 34.0 * s;
     let ref_r = rect(rx - ref_w, btn_t, rx, btn_b);
@@ -434,9 +441,10 @@ fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
         }
         pen.unclip();
 
-        if p.lib_side_max_scroll > 1.0 {
-            let track_h = (side_vp_h - 12.0 * s).max(20.0);
-            let thumb_h = (track_h * side_vp_h / total_side_h.max(side_vp_h)).clamp(24.0 * s, track_h);
+        if p.lib_side_max_scroll > 1.0 && side_vp_h > 16.0 * s {
+            let track_h = (side_vp_h - 12.0 * s).max(1.0);
+            let min_thumb = (24.0 * s).min(track_h);
+            let thumb_h = (track_h * side_vp_h / total_side_h.max(side_vp_h)).clamp(min_thumb, track_h);
             let thumb_y = side_vp.top + 6.0 * s + (track_h - thumb_h) * (p.lib_side_scroll / p.lib_side_max_scroll);
             pen.fill(rect(side_vp.right - 5.0 * s, thumb_y, side_vp.right - 1.0 * s, thumb_y + thumb_h), 2.0 * s, pl.dim);
         }
@@ -467,6 +475,100 @@ fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
         pen.text("+ Add folder", &pen.f.center, b2, pl.text);
         p.hits.push((b2, Hit::LibAddFolder));
         p.lib_grid_max_scroll = 0.0;
+        return;
+    }
+
+    // Music & Audio tab: compact 46 DIP track rows with album art, folder subtitle, duration & + Queue.
+    if p.lib_tab == super::MediaTab::Music {
+        let row_h = 46.0 * s;
+        let gap_r = 4.0 * s;
+        let total_h = pad * 2.0 + items.len() as f32 * (row_h + gap_r);
+        let vp_h = (vp.bottom - vp.top).max(1.0);
+        p.lib_grid_max_scroll = (total_h - vp_h).max(0.0);
+        p.lib_scroll = p.lib_scroll.clamp(0.0, p.lib_grid_max_scroll);
+
+        let mut need_thumbs: Vec<String> = Vec::new();
+        let (mx, my) = p.mouse;
+        pen.clip(vp);
+        for (slot, (opt_li, path)) in items.iter().enumerate() {
+            let ry = vp.top + pad + slot as f32 * (row_h + gap_r) - p.lib_scroll;
+            let row_r = rect(vp.left + pad, ry, vp.right - pad - 10.0 * s, ry + row_h);
+            let in_prefetch = row_r.bottom >= vp.top - row_h * 4.0 && row_r.top <= vp.bottom + row_h * 4.0;
+            if in_prefetch && need_thumbs.len() < 24 {
+                if !p.lib_thumbs.contains_key(path)
+                    && !p.lib_thumbs_requested.contains(path)
+                    && !p.lib_thumbs_failed.contains(path)
+                {
+                    p.lib_thumbs_requested.insert(path.clone());
+                    need_thumbs.push(path.clone());
+                }
+            }
+            if row_r.bottom < vp.top || row_r.top > vp.bottom {
+                continue;
+            }
+            let hovered = mx >= row_r.left && mx < row_r.right && my >= row_r.top.max(vp.top) && my < row_r.bottom.min(vp.bottom);
+            let hit = if let Some(li) = opt_li { Hit::LibRow(*li) } else { Hit::Recent(slot) };
+            pen.fill(row_r, 7.0 * s, if hovered { pl.hover } else { pl.panel });
+
+            let art_s = 34.0 * s;
+            let art_r = rect(row_r.left + 8.0 * s, row_r.top + (row_h - art_s) * 0.5, row_r.left + 8.0 * s + art_s, row_r.top + (row_h + art_s) * 0.5);
+            pen.fill(art_r, 5.0 * s, pl.tile);
+            if let Some(tb) = p.lib_thumbs.get(path) {
+                pen.image(tb, art_r, true);
+            } else {
+                pen.glyph('\u{E8D6}', &pen.f.icon, art_r, acc);
+            }
+
+            let right_lim = row_r.right - 134.0 * s;
+            let name = meta::name_of(path).to_string();
+            let folder = std::path::Path::new(path)
+                .parent()
+                .and_then(|d| d.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let tags = p.tags.get(path).clone();
+            let sub = if !tags.artist.is_empty() {
+                tags.artist.clone()
+            } else if !folder.is_empty() {
+                folder
+            } else {
+                "Audio".into()
+            };
+            pen.text(crate::lang::keep(&name), &pen.f.text, rect(art_r.right + 12.0 * s, row_r.top + 5.0 * s, right_lim, row_r.top + 24.0 * s), pl.text);
+            pen.text(crate::lang::keep(&sub), &pen.f.small, rect(art_r.right + 12.0 * s, row_r.top + 23.0 * s, right_lim, row_r.bottom - 4.0 * s), pl.dim);
+
+            if tags.duration > 0.5 {
+                let ds = clock(tags.duration);
+                pen.text(&ds, &pen.f.small, rect(right_lim + 6.0 * s, row_r.top, row_r.right - 78.0 * s, row_r.bottom), pl.dim);
+            }
+
+            let vis_row = rect(row_r.left, row_r.top.max(vp.top), row_r.right, row_r.bottom.min(vp.bottom));
+            if vis_row.bottom > vis_row.top {
+                p.hits.push((vis_row, hit));
+            }
+            if let Some(li) = opt_li {
+                let add_r = rect(row_r.right - 72.0 * s, row_r.top + 10.0 * s, row_r.right - 8.0 * s, row_r.bottom - 10.0 * s);
+                let add_hot = p.hot == Some(Hit::LibAdd(*li));
+                pen.fill(add_r, 6.0 * s, if add_hot { acc } else if hovered { pl.bg } else { pl.tile });
+                pen.text("+ Queue", &pen.f.center, add_r, if add_hot { on_acc } else { pl.text });
+                let vis_add = rect(add_r.left, add_r.top.max(vp.top), add_r.right, add_r.bottom.min(vp.bottom));
+                if vis_add.bottom > vis_add.top {
+                    p.hits.push((vis_add, Hit::LibAdd(*li)));
+                }
+            }
+        }
+        pen.unclip();
+
+        if p.lib_grid_max_scroll > 1.0 && vp_h > 16.0 * s {
+            let track_h = (vp_h - 12.0 * s).max(1.0);
+            let min_thumb = (28.0 * s).min(track_h);
+            let thumb_h_s = (track_h * vp_h / total_h.max(vp_h)).clamp(min_thumb, track_h);
+            let thumb_y = vp.top + 6.0 * s + (track_h - thumb_h_s) * (p.lib_scroll / p.lib_grid_max_scroll);
+            pen.fill(rect(vp.right - 8.0 * s, thumb_y, vp.right - 3.0 * s, thumb_y + thumb_h_s), 2.5 * s, pl.dim);
+        }
+        if !need_thumbs.is_empty() {
+            super::extras::enqueue_thumbs(p.hwnd, need_thumbs);
+        }
         return;
     }
 
@@ -527,7 +629,7 @@ fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
             pen.glyph(if is_vid { '\u{E714}' } else { '\u{E8D6}' }, &pen.f.icon_huge, thumb_r, if is_vid { acc } else { pl.dim });
         }
 
-        // Format pill badge (top-left of thumbnail)
+        // Format pill badge (top-left) + Duration pill badge (bottom-right)
         let ext = std::path::Path::new(path)
             .extension()
             .and_then(|e| e.to_str())
@@ -537,6 +639,15 @@ fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
         let badge_r = rect(thumb_r.left + 8.0 * s, thumb_r.top + 8.0 * s, thumb_r.left + 8.0 * s + badge_w, thumb_r.top + 28.0 * s);
         pen.fill(badge_r, 5.0 * s, rgba(0.0, 0.0, 0.0, 0.65));
         pen.text(&ext, &pen.f.center, badge_r, gray(1.0));
+
+        let dur_sec = p.tags.get(path).duration;
+        if dur_sec > 0.5 {
+            let ds = clock(dur_sec);
+            let dw = (p.gpu.text_w(&ds, &pen.f.small) + 14.0 * s).clamp(38.0 * s, 72.0 * s);
+            let dr = rect(thumb_r.right - dw - 8.0 * s, thumb_r.bottom - 26.0 * s, thumb_r.right - 8.0 * s, thumb_r.bottom - 8.0 * s);
+            pen.fill(dr, 5.0 * s, rgba(0.0, 0.0, 0.0, 0.72));
+            pen.text(&ds, &pen.f.center, dr, gray(1.0));
+        }
 
         // Hover Play center overlay
         if hovered {
@@ -593,9 +704,10 @@ fn empty(p: &mut Player, pen: &Pen, pl: &Pal, area: D2D_RECT_F) {
     }
     pen.unclip();
 
-    if p.lib_grid_max_scroll > 1.0 {
-        let track_h = (vp_h - 12.0 * s).max(20.0);
-        let thumb_h_s = (track_h * vp_h / total_h.max(vp_h)).clamp(28.0 * s, track_h);
+    if p.lib_grid_max_scroll > 1.0 && vp_h > 16.0 * s {
+        let track_h = (vp_h - 12.0 * s).max(1.0);
+        let min_thumb = (28.0 * s).min(track_h);
+        let thumb_h_s = (track_h * vp_h / total_h.max(vp_h)).clamp(min_thumb, track_h);
         let thumb_y = vp.top + 6.0 * s + (track_h - thumb_h_s) * (p.lib_scroll / p.lib_grid_max_scroll);
         pen.fill(rect(vp.right - 8.0 * s, thumb_y, vp.right - 3.0 * s, thumb_y + thumb_h_s), 2.5 * s, pl.dim);
     }
@@ -826,13 +938,21 @@ pub fn paint(p: &mut Player) {
     } else if bar_on {
         if let Some(path) = p.current().map(str::to_string) {
             let title = p.tags.get(&path).title.clone();
-            pen.vgrad(rect(0.0, 0.0, w, 72.0 * s), rgba(0.0, 0.0, 0.0, 0.6), rgba(0.0, 0.0, 0.0, 0.0));
-            let back_r = rect(14.0 * s, 10.0 * s, 106.0 * s, 42.0 * s);
-            pen.fill(back_r, 6.0 * s, if p.hot == Some(Hit::BackToLibrary) { pl.hover } else { rgba(0.0, 0.0, 0.0, 0.42) });
-            pen.glyph('\u{E72B}', &pen.f.icon, rect(back_r.left + 6.0 * s, back_r.top, back_r.left + 28.0 * s, back_r.bottom), gray(1.0));
-            pen.text("Library", &pen.f.text, rect(back_r.left + 30.0 * s, back_r.top, back_r.right - 6.0 * s, back_r.bottom), gray(1.0));
+            pen.vgrad(rect(0.0, 0.0, w, 72.0 * s), rgba(0.0, 0.0, 0.0, 0.52), rgba(0.0, 0.0, 0.0, 0.0));
+            let back_r = rect(14.0 * s, 12.0 * s, 112.0 * s, 44.0 * s);
+            pen.fill(
+                back_r,
+                8.0 * s,
+                if p.hot == Some(Hit::BackToLibrary) {
+                    rgba(0.14, 0.16, 0.24, 0.84)
+                } else {
+                    rgba(0.08, 0.10, 0.16, 0.62)
+                },
+            );
+            pen.glyph('\u{E72B}', &pen.f.icon, rect(back_r.left + 8.0 * s, back_r.top, back_r.left + 30.0 * s, back_r.bottom), gray(1.0));
+            pen.text("Library", &pen.f.text, rect(back_r.left + 32.0 * s, back_r.top, back_r.right - 8.0 * s, back_r.bottom), gray(1.0));
             p.hits.push((back_r, Hit::BackToLibrary));
-            pen.text(crate::lang::keep(&title), &f.title, rect(120.0 * s, 12.0 * s, area.right - 20.0 * s, 40.0 * s), pl.text);
+            pen.text(crate::lang::keep(&title), &f.title, rect(126.0 * s, 14.0 * s, (area.right - 154.0 * s).max(160.0 * s), 42.0 * s), pl.text);
         }
     }
     if p.subs_on && !p.subs.is_empty() && !p.queue.is_empty() && !p.mini {
@@ -855,6 +975,57 @@ pub fn paint(p: &mut Player) {
     }
     if bar_on {
         bar(p, &pen, &pl, w, h, video, dark);
+    }
+    // Unified AetherRS Settings-style vector caption buttons (─ □ ×) from `aether-ui`:
+    // always drawn on top of Library/Audio/Video HUD (hidden 100% when video HUD fades).
+    if !p.full && (!video || bar_on || p.lib_open || p.queue_open) {
+        use aether_ui::caption::{
+            draw_caption_buttons_d2d, CaptionButton, CaptionRects, D2DCaptionStyle, CAPTION_TITLE_H,
+        };
+        use aether_ui::Color as UiColor;
+        use windows::core::Interface;
+        use windows::Win32::Graphics::Direct2D::ID2D1RenderTarget;
+
+        let cap_rects = CaptionRects::top_right(w, 0.0, CAPTION_TITLE_H * s, s);
+        let is_max = unsafe { windows::Win32::UI::WindowsAndMessaging::IsZoomed(p.hwnd) }.as_bool();
+        let over_video = video && !p.lib_open && !p.queue_open;
+        let hot = match p.hot {
+            Some(Hit::CapMin) => Some(CaptionButton::Min),
+            Some(Hit::CapMax) => Some(CaptionButton::Max),
+            Some(Hit::CapClose) => Some(CaptionButton::Close),
+            _ => None,
+        };
+        let fg = if over_video {
+            UiColor::rgb(255, 255, 255)
+        } else {
+            UiColor::new(pl.text.r, pl.text.g, pl.text.b, pl.text.a)
+        };
+        let hover_bg = if over_video {
+            UiColor::new(1.0, 1.0, 1.0, 0.14)
+        } else {
+            UiColor::new(pl.hover.r, pl.hover.g, pl.hover.b, pl.hover.a)
+        };
+        if let Ok(rt) = pen.dc.cast::<ID2D1RenderTarget>() {
+            draw_caption_buttons_d2d(
+                &rt,
+                pen.br,
+                cap_rects,
+                D2DCaptionStyle {
+                    scale: s,
+                    maximized: is_max,
+                    hot,
+                    active: true,
+                    opacity: 1.0,
+                    hover_bg,
+                    fg,
+                    fg_inactive: fg.with_alpha(0.6),
+                },
+            );
+        }
+        let to_d2d = |r: aether_ui::Rect| rect(r.x, r.y, r.right(), r.bottom());
+        p.hits.push((to_d2d(cap_rects.min), Hit::CapMin));
+        p.hits.push((to_d2d(cap_rects.max), Hit::CapMax));
+        p.hits.push((to_d2d(cap_rects.close), Hit::CapClose));
     }
     if let (Some(Hit::Seek), None) = (p.hot, p.drag) {
         let d = p.duration();

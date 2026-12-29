@@ -1855,6 +1855,47 @@ fn studio_align_selected(pos: u8) {
     studio_repaint();
 }
 
+/// Export the current Desktop Studio setup (`settings.ini` + `widgets.ini`) as a validated `.aetherpack`.
+fn studio_export_aetherpack() {
+    let data = std::path::PathBuf::from(DIR.borrow().as_str());
+    let dir = data.join("exports");
+    let _ = std::fs::create_dir_all(&dir);
+    let src_dir = dir.join("studio_stage_pack");
+    let _ = std::fs::remove_dir_all(&src_dir);
+    let _ = std::fs::create_dir_all(&src_dir);
+
+    let author = std::env::var("USERNAME").unwrap_or_else(|_| "Community".into());
+    let manifest = format!(
+        "[pack]\nid = \"my-desktop-setup\"\nname = \"My Desktop Setup\"\nversion = \"1.0.0\"\ncategory = \"community_setup\"\nlicense = \"Apache-2.0\"\nmin_aetherrs = \"{}\"\ndescription = \"Exported from AetherRS Desktop Studio\"\ntags = [\"desktop\", \"studio\"]\n\n[author]\nname = \"{}\"\ngithub = \"\"\nverified = false\n\n[components]\ntheme = \"settings.ini\"\nlayout = \"widgets.ini\"\n",
+        env!("CARGO_PKG_VERSION"),
+        author.replace('"', "")
+    );
+    let _ = std::fs::write(src_dir.join("manifest.toml"), manifest);
+    if let Ok(bytes) = std::fs::read(data.join("settings.ini")) {
+        let _ = std::fs::write(src_dir.join("settings.ini"), bytes);
+    }
+    if let Ok(bytes) = std::fs::read(data.join("widgets.ini")) {
+        let _ = std::fs::write(src_dir.join("widgets.ini"), bytes);
+    }
+    let out_file = std::env::var_os("USERPROFILE")
+        .map(|u| std::path::PathBuf::from(u).join("Desktop").join("MyAetherSetup.aetherpack"))
+        .unwrap_or_else(|| dir.join("MyAetherSetup.aetherpack"));
+    match aether_pack::export_pack(&src_dir, &out_file, aether_pack::ValidationLimits::default()) {
+        Ok(rep) => {
+            let _ = std::fs::remove_dir_all(&src_dir);
+            *GAL_NOTE.borrow_mut() = format!(
+                "Exported .aetherpack ({} files) to {}",
+                rep.validated.entry_count,
+                out_file.display()
+            );
+        }
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&src_dir);
+            *GAL_NOTE.borrow_mut() = format!("Export failed: {e}");
+        }
+    }
+}
+
 fn studio_layouts_menu(h: HWND) {
     let Ok(m) = (unsafe { CreatePopupMenu() }) else { return };
     sync_popup_menu_theme(!LIGHT.get());
@@ -1873,12 +1914,19 @@ fn studio_layouts_menu(h: HWND) {
         let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = crate::lang::AppendMenuW(m, MF_STRING, CMD_DESK_AUTOARRANGE as usize, w!("Auto-arrange"));
         let _ = crate::lang::AppendMenuW(m, if snap { MF_STRING | MF_CHECKED } else { MF_STRING }, CMD_DESK_SNAP as usize, w!("Snap to grid"));
+        let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = crate::lang::AppendMenuW(m, MF_STRING, 9002, w!("Export setup as .aetherpack"));
         let c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_TOPALIGN | TPM_RIGHTALIGN, pt.x, pt.y + 8, None, h, None).0;
         let _ = DestroyMenu(m);
         c
     };
     if cmd == 9001 {
         bar_reset();
+        studio_repaint();
+        return;
+    }
+    if cmd == 9002 {
+        studio_export_aetherpack();
         studio_repaint();
         return;
     }

@@ -200,6 +200,34 @@ static TV_DRAG_ITEM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 static TV_DRAG_ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static TV_DRAG_PT0: SyncCell<Cell<POINT>> = SyncCell::new(Cell::new(POINT { x: 0, y: 0 }));
 static TV_DRAG_CUR: SyncCell<Cell<POINT>> = SyncCell::new(Cell::new(POINT { x: 0, y: 0 }));
+/// Task View inline virtual desktop rename state (`-1` = inactive, `0..VD_COUNT` = active card).
+static TV_RENAME_IDX: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+static TV_RENAME_BUF: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
+
+fn tv_rename_start(desk_idx: i32) {
+    if desk_idx < 0 || desk_idx >= VD_COUNT.get() {
+        return;
+    }
+    let cur = super::tasks_ui::vd_name(desk_idx);
+    *TV_RENAME_BUF.borrow_mut() = cur;
+    TV_RENAME_IDX.set(desk_idx);
+    ov_render();
+}
+
+fn tv_rename_commit() {
+    let idx = TV_RENAME_IDX.replace(-1);
+    if idx >= 0 {
+        let val = TV_RENAME_BUF.borrow().clone();
+        super::tasks_ui::vd_set_name(idx, &val);
+        ov_render();
+    }
+}
+
+fn tv_rename_cancel() {
+    if TV_RENAME_IDX.replace(-1) >= 0 {
+        ov_render();
+    }
+}
 /// The state of Alt+Tab.
 static AT_STATE: SyncCell<Cell<W12AltTab>> = SyncCell::new(Cell::new(W12AltTab { state: 0, alt_vk: 0 }));
 
@@ -1046,22 +1074,45 @@ fn ov_render() {
                     ov_outline(&rr, sf(1.2));
                 }
 
-                let label = if desk_win_cnt > 0 {
-                    format!("Desktop {} \u{00B7} {}", k + 1, desk_win_cnt)
+                if TV_RENAME_IDX.get() == k as i32 {
+                    let bx_l = r.left as f32 + sf(8.0);
+                    let bx_t = r.bottom as f32 - sf(27.0);
+                    let bx_r = r.right as f32 - sf(8.0);
+                    let bx_b = r.bottom as f32 - sf(5.0);
+                    fill_rr(bx_l, bx_t, bx_r, bx_b, sf(5.0), if light { rgba(255, 255, 255, 0.96) } else { rgba(20, 24, 38, 0.96) }, 1.0);
+                    let rrb = ov_rr(bx_l + 0.5, bx_t + 0.5, bx_r - 0.5, bx_b - 0.5, sf(5.0));
+                    set_color(c.accent, 1.0);
+                    ov_outline(&rrb, sf(1.5));
+                    let edit_txt = format!("{}|", TV_RENAME_BUF.borrow());
+                    text(
+                        crate::lang::keep(&edit_txt),
+                        TF_S.borrow().as_ref(),
+                        bx_l + sf(6.0),
+                        bx_t,
+                        bx_r - sf(6.0),
+                        bx_b,
+                        c.text,
+                        1.0,
+                    );
                 } else {
-                    format!("Desktop {}", k + 1)
-                };
-                let tf_label = if is_cur { TF_SS.borrow() } else { TF_SC.borrow() };
-                text(
-                    &label,
-                    tf_label.as_ref(),
-                    r.left as f32 + sf(10.0),
-                    r.bottom as f32 - sf(28.0),
-                    r.right as f32 - if is_hot && cnt > 1 { sf(28.0) } else { sf(10.0) },
-                    r.bottom as f32 - sf(4.0),
-                    if is_cur { c.accent } else { c.text },
-                    1.0,
-                );
+                    let base_name = super::tasks_ui::vd_name(k as i32);
+                    let label = if desk_win_cnt > 0 {
+                        format!("{base_name} \u{00B7} {desk_win_cnt}")
+                    } else {
+                        base_name
+                    };
+                    let tf_label = if is_cur { TF_SS.borrow() } else { TF_SC.borrow() };
+                    text(
+                        &label,
+                        tf_label.as_ref(),
+                        r.left as f32 + sf(10.0),
+                        r.bottom as f32 - sf(28.0),
+                        r.right as f32 - if is_hot && cnt > 1 { sf(28.0) } else { sf(10.0) },
+                        r.bottom as f32 - sf(4.0),
+                        if is_cur { c.accent } else { c.text },
+                        1.0,
+                    );
+                }
                 if is_hot && cnt > 1 {
                     let xb_l = r.right as f32 - sf(25.0);
                     let xb_t = r.bottom as f32 - sf(25.0);
@@ -1311,6 +1362,7 @@ fn ov_close() {
     }
     SW_FADE_T0.set(None);
     TV_PHASE.set(0);
+    TV_RENAME_IDX.set(-1);
     TV_ANIM_T0.set(None);
     TV_ANIM_P.set(1.0);
     TV_CLOSE_ACTIVATE.set(None);
@@ -2889,7 +2941,14 @@ fn tv_menu(i: i32, pt: POINT) {
 fn ov_mouse(m: u32, x: i32, y: i32) {
     let (hi, ix) = ov_hit_item(x, y);
     let (hd, dx) = ov_hit_desk(x, y);
+    if m == WM_LBUTTONDBLCLK && OV_MODE.get() == OV_TV && hd >= 0 && hd < VD_COUNT.get() && !dx {
+        tv_rename_start(hd);
+        return;
+    }
     if m == WM_LBUTTONDOWN {
+        if OV_MODE.get() == OV_TV && TV_RENAME_IDX.get() >= 0 && hd != TV_RENAME_IDX.get() {
+            tv_rename_commit();
+        }
         if OV_MODE.get() == OV_TV && hi >= 0 && !ix {
             TV_DRAG_ITEM.set(hi);
             TV_DRAG_ON.set(false);
@@ -3015,16 +3074,61 @@ fn ov_mouse(m: u32, x: i32, y: i32) {
         ov_post_close(ov_item_h(hi));
         return;
     }
-    if m == WM_RBUTTONUP && OV_MODE.get() == OV_TV && hi >= 0 {
+    if m == WM_RBUTTONUP && OV_MODE.get() == OV_TV {
         let rc = OV_RC.get();
         let pt = POINT { x: x + rc.left, y: y + rc.top };
-        tv_menu(hi, pt);
+        if hi >= 0 {
+            tv_menu(hi, pt);
+        } else if hd >= 0 && hd < VD_COUNT.get() {
+            tv_desk_menu(hd, pt);
+        }
     }
 }
 
-/// keys in Task View's UI window (Esc, arrows, Tab, Enter, Space, Delete).
+/// Right-click menu on a Virtual Desktop card in Task View (Rename / Close).
+fn tv_desk_menu(desk_idx: i32, pt: POINT) {
+    let Ok(m) = (unsafe { CreatePopupMenu() }) else { return };
+    sync_popup_menu_theme(!LIGHT.get());
+    let cnt = VD_COUNT.get();
+    let cmd = unsafe {
+        let _ = crate::lang::AppendMenuW(m, MF_STRING, 1, w!("Rename desktop..."));
+        if cnt > 1 {
+            let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = crate::lang::AppendMenuW(m, MF_STRING, 2, w!("Close desktop"));
+        }
+        let c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, OV_UI.get(), None).0;
+        let _ = DestroyMenu(m);
+        c
+    };
+    if cmd == 1 {
+        tv_rename_start(desk_idx);
+    } else if cmd == 2 && cnt > 1 {
+        vd_close(desk_idx);
+        tv_relayout();
+    }
+}
+
+/// keys in Task View's UI window (Esc, arrows, Tab, Enter, Space, Delete, F2 inline rename).
 fn tv_key(vk: u16) {
     if OV_MODE.get() != OV_TV {
+        return;
+    }
+    if TV_RENAME_IDX.get() >= 0 {
+        if vk == VK_RETURN.0 {
+            tv_rename_commit();
+        } else if vk == VK_ESCAPE.0 {
+            tv_rename_cancel();
+        } else {
+            let mut buf = TV_RENAME_BUF.borrow_mut();
+            if crate::text_edit::key("tv-rename", &mut buf, vk, 48) {
+                drop(buf);
+                ov_render();
+            }
+        }
+        return;
+    }
+    if vk == VK_F2.0 {
+        tv_rename_start(VD_CUR.get());
         return;
     }
     if vk == VK_ESCAPE.0 {
@@ -3493,11 +3597,22 @@ unsafe extern "system" fn tk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             let _ = unsafe { ValidateRect(Some(h), None) };
             return LRESULT(0);
         }
-        WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP => {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MOUSEMOVE | WM_LBUTTONUP | WM_MBUTTONUP | WM_RBUTTONUP => {
             if h == OV_UI.get() {
                 let x = (lp.0 & 0xFFFF) as i16 as i32; // GET_X_LPARAM
                 let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32; // GET_Y_LPARAM
                 ov_mouse(m, x, y);
+            }
+            return LRESULT(0);
+        }
+        WM_CHAR => {
+            if h == OV_UI.get() && OV_MODE.get() == OV_TV && TV_RENAME_IDX.get() >= 0 {
+                let ch = wp.0 as u16;
+                let mut buf = TV_RENAME_BUF.borrow_mut();
+                if crate::text_edit::typed("tv-rename", &mut buf, ch, 48) {
+                    drop(buf);
+                    ov_render();
+                }
             }
             return LRESULT(0);
         }
@@ -3586,6 +3701,7 @@ fn tk_create() {
     // SAFETY: WNDCLASSEXW is plain data; zero means None/null for every pointer and handle.
     let mut wc: WNDCLASSEXW = unsafe { std::mem::zeroed() };
     wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
+    wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = Some(tk_proc);
     wc.hInstance = HI.get();
     wc.lpszClassName = w!("AetherRSTasks");

@@ -408,7 +408,10 @@ pub fn load_settings() {
         super::state::TB_CUSTOM_COLOR.set(v & 0x00FF_FFFF);
     }
     let ap = ini_string("shell", "animpreset", "performance", 16);
+    *super::state::USER_ANIM_PRESET.borrow_mut() = ap.clone();
+    super::state::AUTO_POWER_SAVER.set(ini_int("shell", "autopowersaver", 1) != 0);
     aether_core::anim::set_preset_str(&ap);
+    apply_effective_power_policy();
     aether_core::corners::set_str(&ini_string("shell", "corners", "", 8));
     crate::lang::follow(&ini_string("shell", "language", "en", 16));
     super::state::NOTCH_FS_VIDEO.set(ini_int("shell", "notchfsvideo", 1).clamp(0, 2) as u8);

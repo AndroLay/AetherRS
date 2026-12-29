@@ -164,7 +164,7 @@ pub fn set_via_uac(owner: windows::Win32::Foundation::HWND, disable: bool) -> Re
             Err("Could not update the Windows Widgets policy.".into())
         };
     }
-    let dir = crate::aether_settings::model::install_dir();
+    let dir = aether_core::ini::install_dir();
     let setup = dir.join("aethersetup.exe");
     let exe = if setup.is_file() {
         setup

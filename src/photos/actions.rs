@@ -217,6 +217,70 @@ pub fn copy_path(h: HWND, path: &str) -> bool {
     crate::files::extras::clip_set(h, &format!("\"{path}\""))
 }
 
+/// Pure native Undo Delete: locate `original_path` inside `<drive>:\$Recycle.Bin\<SID>\$I*`
+/// and move its paired `$R*` payload back to `original_path` instantaneously (0 ms, no PowerShell).
+pub fn restore_from_recycle_bin(original_path: &str) -> bool {
+    let target = std::path::Path::new(original_path);
+    if target.exists() {
+        return true;
+    }
+    let Some(prefix) = original_path.get(..2) else { return false };
+    let bin_root = std::path::PathBuf::from(format!("{prefix}\\$Recycle.Bin"));
+    let Ok(sids) = std::fs::read_dir(&bin_root) else { return false };
+    let needle = original_path.trim().to_ascii_lowercase();
+
+    let mut best: Option<(std::time::SystemTime, std::path::PathBuf, std::path::PathBuf)> = None;
+    for sid_entry in sids.flatten() {
+        let Ok(entries) = std::fs::read_dir(sid_entry.path()) else { continue };
+        for ent in entries.flatten() {
+            let fname = ent.file_name().to_string_lossy().into_owned();
+            if !fname.starts_with("$I") && !fname.starts_with("$i") {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(ent.path()) else { continue };
+            if bytes.len() < 28 {
+                continue;
+            }
+            let ver = u64::from_le_bytes(bytes[0..8].try_into().unwrap_or([0; 8]));
+            let raw_u16 = if ver == 2 && bytes.len() >= 30 {
+                let nchars = u32::from_le_bytes(bytes[24..28].try_into().unwrap_or([0; 4])) as usize;
+                let max_bytes = bytes.len().saturating_sub(28).min(nchars * 2);
+                &bytes[28..28 + max_bytes]
+            } else if ver == 1 {
+                &bytes[24..]
+            } else {
+                continue;
+            };
+            let words: Vec<u16> = raw_u16
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .take_while(|&w| w != 0)
+                .collect();
+            let orig = String::from_utf16_lossy(&words);
+            if orig.trim().to_ascii_lowercase() == needle {
+                let r_name = format!("$R{}", &fname[2..]);
+                let r_path = sid_entry.path().join(r_name);
+                if r_path.exists() {
+                    let mt = ent.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+                    if best.as_ref().is_none_or(|(bt, _, _)| mt >= *bt) {
+                        best = Some((mt, r_path, ent.path()));
+                    }
+                }
+            }
+        }
+    }
+    if let Some((_, r_path, i_path)) = best {
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if std::fs::rename(&r_path, target).is_ok() {
+            let _ = std::fs::remove_file(&i_path);
+            return true;
+        }
+    }
+    false
+}
+
 /// Formats Windows can show as a wallpaper directly; others are converted to PNG first.
 fn wallpaper_ready(path: &str) -> bool {
     matches!(super::img::ext_of(path).as_str(), "jpg" | "jpeg" | "jpe" | "jfif" | "png" | "bmp" | "dib" | "gif" | "tif" | "tiff")
@@ -306,24 +370,27 @@ pub fn set_lockscreen(path: &str, img: Option<&Decoded>) -> Result<(), String> {
     } else {
         return Err("The picture is still loading.".into());
     }
-    let escaped = out.replace('\'', "''");
-    let script = format!(
-        "[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]|Out-Null;\
-         [Windows.System.UserProfile.LockScreen,Windows.System.UserProfile,ContentType=WindowsRuntime]|Out-Null;\
-         $f=[Windows.Storage.StorageFile]::GetFileFromPathAsync('{escaped}').GetAwaiter().GetResult();\
-         [Windows.System.UserProfile.LockScreen]::SetImageFileAsync($f).GetAwaiter().GetResult()"
-    );
-    use std::os::windows::process::CommandExt;
-    let status = std::process::Command::new("powershell.exe")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-        .creation_flags(0x0800_0000)
-        .status()
-        .map_err(|e| e.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("Windows could not update the lock screen image.".into())
-    }
+    // Native WinRT LockScreen API on a clean MTA thread (zero powershell.exe spawn, STA-safe).
+    let path_for_winrt = out.clone();
+    std::thread::spawn(move || -> Result<(), String> {
+        use windows::Storage::StorageFile;
+        use windows::System::UserProfile::LockScreen;
+        use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
+        // SAFETY: paired with RoUninitialize below only when initialization succeeds on this thread.
+        let ro_own = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_ok();
+        let res = (|| -> windows::core::Result<()> {
+            let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(&path_for_winrt))?.get()?;
+            LockScreen::SetImageFileAsync(&file)?.get()?;
+            Ok(())
+        })();
+        if ro_own {
+            // SAFETY: pairs with successful RoInitialize above.
+            unsafe { RoUninitialize() };
+        }
+        res.map_err(|_| "Windows could not update the lock screen image.".to_string())
+    })
+    .join()
+    .map_err(|_| "Windows could not update the lock screen image.".to_string())?
 }
 
 /// Open the folder in File Explorer with the picture selected.
@@ -339,7 +406,7 @@ pub fn show_in_folder(path: &str) {
 
 pub fn open_with(h: HWND, path: &str) {
     // Prefer AetherRS's centered native Open With dialog (`aetherfiles.exe --openwith-pick <path>`).
-    let exe = crate::aether_settings::model::install_dir().join("aetherfiles.exe");
+    let exe = aether_core::ini::install_dir().join("aetherfiles.exe");
     if exe.is_file() && std::process::Command::new(&exe).args(["--openwith-pick", path]).spawn().is_ok() {
         return;
     }

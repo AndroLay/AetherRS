@@ -1,0 +1,7 @@
+[package]
+name = "aether-build"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Adaptive Windows resource (.rc / manifest / version) build helper supporting both GNU windres and MSVC rc.exe"

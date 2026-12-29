@@ -78,6 +78,8 @@ const C_NEXT_AUDIO: u32 = 33;
 const C_NORMAL: u32 = 34;
 const C_RESUME: u32 = 35;
 const C_CLEAR_RECENT: u32 = 36;
+const C_ALWAYS_TOP: u32 = 37;
+const C_COPY_FRAME: u32 = 38;
 const C_ASPECT_BASE: u32 = 120;
 /// Files opened lately.
 const C_RECENT: u32 = 500;
@@ -249,6 +251,59 @@ fn open_paths(paths: Vec<String>, append: bool) {
     }
 }
 
+/// Copy a tight top-down 32-bit BGRA frame buffer to the Windows clipboard as a `CF_DIB`.
+fn copy_bgra_to_clipboard(h: HWND, bgra: &[u8], w: u32, hh: u32) -> bool {
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
+    use windows::Win32::Graphics::Gdi::{BITMAPINFOHEADER, BI_RGB};
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    const CF_DIB: u32 = 8;
+    let (wu, hu) = (w as usize, hh as usize);
+    let row = wu.saturating_mul(4);
+    let img_bytes = row.saturating_mul(hu);
+    if img_bytes == 0 || bgra.len() < img_bytes {
+        return false;
+    }
+    let head = std::mem::size_of::<BITMAPINFOHEADER>();
+    unsafe {
+        let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, head + img_bytes) else { return false };
+        let dst = GlobalLock(mem) as *mut u8;
+        if dst.is_null() {
+            let _ = GlobalFree(Some(mem));
+            return false;
+        }
+        let bih = BITMAPINFOHEADER {
+            biSize: head as u32,
+            biWidth: w as i32,
+            biHeight: hh as i32, // bottom-up DIB
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            biSizeImage: img_bytes as u32,
+            ..Default::default()
+        };
+        std::ptr::copy_nonoverlapping(&bih as *const _ as *const u8, dst, head);
+        let out = std::slice::from_raw_parts_mut(dst.add(head), img_bytes);
+        for y in 0..hu {
+            let src_row = &bgra[y * row..(y + 1) * row];
+            let dst_row = &mut out[(hu - 1 - y) * row..(hu - y) * row];
+            dst_row.copy_from_slice(src_row);
+        }
+        let _ = GlobalUnlock(mem);
+        if OpenClipboard(Some(h)).is_err() {
+            let _ = GlobalFree(Some(mem));
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let ok = SetClipboardData(CF_DIB, Some(HANDLE(mem.0))).is_ok();
+        let _ = CloseClipboard();
+        if !ok {
+            let _ = GlobalFree(Some(mem));
+        }
+        ok
+    }
+}
+
 fn command(h: HWND, id: u32) {
     match id {
         C_OPEN_FILE => {
@@ -269,6 +324,24 @@ fn command(h: HWND, id: u32) {
         C_MINI => {
             let mini = with(|p| p.mini).unwrap_or(false);
             set_mini(h, !mini);
+        }
+        C_ALWAYS_TOP => {
+            let is_top = (unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0) != 0;
+            let after = if is_top { HWND_NOTOPMOST } else { HWND_TOPMOST };
+            let _ = unsafe { SetWindowPos(h, Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+            with(|p| p.say(if is_top { "Always on top: Off" } else { "Always on top: On" }));
+        }
+        C_COPY_FRAME => {
+            let frame = with(|p| p.gpu.read_current_frame_bgra()).flatten();
+            if let Some((bgra, w, hh)) = frame {
+                if copy_bgra_to_clipboard(h, &bgra, w, hh) {
+                    with(|p| p.say("Frame copied to clipboard"));
+                } else {
+                    with(|p| p.say("Could not copy frame"));
+                }
+            } else {
+                with(|p| p.say("No video frame available"));
+            }
         }
         C_LOAD_SUB => {
             if let Some(sub_path) = dialogs::open_subtitle(h) {
@@ -461,6 +534,16 @@ fn activate(h: HWND, hit: Hit) {
             });
         }
         Hit::QueueClear => command(h, C_CLEAR),
+        Hit::CapMin => {
+            let _ = unsafe { ShowWindow(h, SW_MINIMIZE) };
+        }
+        Hit::CapMax => {
+            let zoomed = unsafe { IsZoomed(h) }.as_bool();
+            let _ = unsafe { ShowWindow(h, if zoomed { SW_RESTORE } else { SW_MAXIMIZE }) };
+        }
+        Hit::CapClose => {
+            let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        }
         Hit::Row(i) => {
             with(|p| {
                 if i < p.queue.len() {
@@ -626,7 +709,12 @@ fn menu(h: HWND, pt: POINT, row: Option<usize>, more: bool) {
             add(m, C_PREV, "Previous\tCtrl+B", has, false);
             add(m, C_NEXT, "Next\tCtrl+F", has, false);
             sep(m);
-            add(m, C_FULL, if full { "Exit full screen\tF11" } else { "Full screen\tF11" }, true, false);
+            add(m, C_FULL, if full { "Exit full screen\tF" } else { "Full screen\tF" }, true, false);
+            let is_top = (GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
+            add(m, C_ALWAYS_TOP, "Always on top", true, is_top);
+            if with(|p| p.video_mode()).unwrap_or(false) {
+                add(m, C_COPY_FRAME, "Copy frame\tCtrl+Shift+C", true, false);
+            }
             if let Some(sm) = speed {
                 let _ = crate::lang::AppendMenuW(m, MF_POPUP | if has { MF_ENABLED } else { MF_GRAYED }, sm.0 as usize, w!("Speed"));
             }
@@ -738,6 +826,7 @@ fn key_cmd(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<u32> {
         VK_F if !ctrl => C_FULL,
         // The keys of mpv, for those who know them.
         VK_A if !ctrl => C_NEXT_AUDIO,
+        VK_C if ctrl && shift => C_COPY_FRAME,
         VK_C if !ctrl => C_ASPECT_CYCLE,
         VK_V if !ctrl => C_TOGGLE_SUB,
         VK_Q => C_CLOSE,
@@ -786,6 +875,60 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
     // SAFETY: called by the system on the UI thread for our window.
     unsafe {
         match m {
+            WM_NCCALCSIZE if wp.0 != 0 => {
+                if IsZoomed(h).as_bool() && !with(|p| p.full).unwrap_or(false) {
+                    let p = &mut *(lp.0 as *mut NCCALCSIZE_PARAMS);
+                    let dpi = GetDpiForWindow(h).max(96);
+                    let f = windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXFRAME, dpi)
+                        + windows::Win32::UI::HiDpi::GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    p.rgrc[0].left += f;
+                    p.rgrc[0].top += f;
+                    p.rgrc[0].right -= f;
+                    p.rgrc[0].bottom -= f;
+                }
+                return LRESULT(0);
+            }
+            WM_NCHITTEST => {
+                let (sx, sy) = mouse_xy(lp);
+                let mut pt = POINT { x: sx as i32, y: sy as i32 };
+                let _ = ScreenToClient(h, &mut pt);
+                let (x, y) = (pt.x as f32, pt.y as f32);
+                let (cw, ch, s, full, hit) = with(|p| {
+                    let (w, hh) = p.client();
+                    (w, hh, p.scale, p.full, p.hit_at(x, y))
+                })
+                .unwrap_or((0.0, 0.0, 1.0, false, None));
+                if !full && !IsZoomed(h).as_bool() {
+                    let b = 6.0 * s;
+                    let (l, r, t, bo) = (x < b, x >= cw - b, y < b, y >= ch - b);
+                    let ht = match (l, r, t, bo) {
+                        (true, _, true, _) => HTTOPLEFT,
+                        (_, true, true, _) => HTTOPRIGHT,
+                        (true, _, _, true) => HTBOTTOMLEFT,
+                        (_, true, _, true) => HTBOTTOMRIGHT,
+                        (true, ..) => HTLEFT,
+                        (_, true, ..) => HTRIGHT,
+                        (_, _, true, _) => HTTOP,
+                        (.., true) => HTBOTTOM,
+                        _ => 0,
+                    };
+                    if ht != 0 {
+                        return LRESULT(ht as isize);
+                    }
+                }
+                if !full && hit == Some(Hit::CapMax) {
+                    return LRESULT(HTMAXBUTTON as isize);
+                }
+                if !full && y < 44.0 * s && matches!(hit, None | Some(Hit::Content)) {
+                    return LRESULT(HTCAPTION as isize);
+                }
+                return LRESULT(HTCLIENT as isize);
+            }
+            WM_NCLBUTTONDOWN if wp.0 as u32 == HTMAXBUTTON => {
+                let zoomed = IsZoomed(h).as_bool();
+                let _ = ShowWindow(h, if zoomed { SW_RESTORE } else { SW_MAXIMIZE });
+                return LRESULT(0);
+            }
             WM_PAINT => {
                 with(draw::paint);
                 let _ = ValidateRect(Some(h), None);
@@ -1354,13 +1497,13 @@ pub fn run() -> i32 {
             let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut wa as *mut RECT as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
             let x = wa.left + ((wa.right - wa.left) - w).max(0) / 2;
             let y = wa.top + ((wa.bottom - wa.top) - hh).max(0) / 2;
-            let _ = SetWindowPos(h, None, x, y, w, hh, SWP_NOZORDER | SWP_NOACTIVATE);
+            let _ = SetWindowPos(h, None, x, y, w, hh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
             app_frame::show_first(h);
         } else {
+            let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
             let _ = ShowWindow(h, SW_SHOW);
         }
         DragAcceptFiles(h, true);
-        with(|p| p.timer(T_HIDE, 500));
         if !args.is_empty() {
             // Files Explorer hands to more processes right after this one belong to the same queue.
             LAST_COPY.with(|l| *l.borrow_mut() = Some(Instant::now()));

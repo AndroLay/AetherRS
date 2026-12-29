@@ -39,20 +39,139 @@ mod welcome;
 pub(crate) mod win;
 mod wnd;
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::Ordering;
 
-use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use app::{message, App, CARET_MS, TIMER_CARET};
+use app::{message, App, Tab, CARET_MS, TIMER_CARET};
 use gfx::px;
 use win::wide;
+
+thread_local! {
+    static WINDOWS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn register_window(hwnd: HWND) {
+    WINDOWS.with(|w| {
+        let mut list = w.borrow_mut();
+        if !list.contains(&hwnd) {
+            list.push(hwnd);
+        }
+    });
+}
+
+pub(crate) fn unregister_window(hwnd: HWND) -> usize {
+    WINDOWS.with(|w| {
+        let mut list = w.borrow_mut();
+        list.retain(|&h| h != hwnd);
+        list.len()
+    })
+}
+
+/// Find another live Notepad window in this single-process host whose tab bar contains screen `(sx, sy)`.
+pub(crate) fn find_other_tabbar_at(src: HWND, sx: i32, sy: i32) -> Option<HWND> {
+    let list: Vec<HWND> = WINDOWS.with(|w| w.borrow().clone());
+    for h in list {
+        if h == src || h.is_null() {
+            continue;
+        }
+        unsafe {
+            if IsWindowVisible(h) == 0 || IsIconic(h) != 0 {
+                continue;
+            }
+            let mut wr = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetWindowRect(h, &mut wr) == 0 {
+                continue;
+            }
+            let dpi = GetDpiForWindow(h).max(96);
+            let strip_h = px(dpi, 54);
+            if sx >= wr.left && sx <= wr.right && sy >= wr.top - px(dpi, 12) && sy <= wr.top + strip_h {
+                return Some(h);
+            }
+        }
+    }
+    None
+}
+
+/// Spawn a new Notepad window in the same lightweight process holding a torn-off `Tab` in memory
+/// (preserving Undo/Redo stack, unsaved edits, caret, and scroll with zero disk temp files).
+pub(crate) fn spawn_window_with_tab(tab: Tab, cfg: config::Config, dir: PathBuf, sx: i32, sy: i32) -> Option<HWND> {
+    unsafe {
+        let hinst = GetModuleHandleW(null());
+        let class = wide(CLASS);
+        let mut new_app = App::new(cfg, dir);
+        new_app.tabs.push(tab);
+        new_app.active = 0;
+        let ptr = Box::into_raw(Box::new(new_app));
+        let hwnd = CreateWindowExW(
+            WS_EX_ACCEPTFILES,
+            class.as_ptr(),
+            wide("Notepad").as_ptr(),
+            WS_OVERLAPPEDWINDOW,
+            sx - 180,
+            (sy - 20).max(0),
+            980,
+            660,
+            null_mut(),
+            null_mut(),
+            hinst,
+            ptr as *const c_void,
+        );
+        if hwnd.is_null() {
+            drop(Box::from_raw(ptr));
+            return None;
+        }
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            sx - px(dpi, 180),
+            (sy - px(dpi, 20)).max(0),
+            px(dpi, 980),
+            px(dpi, 660),
+            SWP_NOZORDER | SWP_FRAMECHANGED,
+        );
+        let h = windows::Win32::Foundation::HWND(hwnd as *mut c_void);
+        crate::app_frame::keep_on_screen(h);
+        flow::with(hwnd, |a| {
+            win::frame_style(hwnd, a.th.dark);
+            a.relayout();
+            a.inval();
+        });
+        SetTimer(hwnd, TIMER_CARET, CARET_MS, None);
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+        flow::sync(hwnd);
+        Some(hwnd)
+    }
+}
+
+/// Convert screen X to a target Notepad window's tab insertion index.
+pub(crate) fn tab_insert_index_at(target: HWND, sx: i32, sy: i32) -> usize {
+    let mut pt = POINT { x: sx, y: sy };
+    unsafe { ScreenToClient(target, &mut pt) };
+    flow::with(target, |a| {
+        for (r, h) in &a.hits {
+            if let gfx::Hit::Tab(i) = *h {
+                let mid = (r.l + r.r) / 2;
+                if pt.x < mid {
+                    return i;
+                }
+            }
+        }
+        a.tabs.len()
+    })
+    .unwrap_or(0)
+}
 
 const CLASS: &str = "AetherRSNotepad";
 /// Saved window position.

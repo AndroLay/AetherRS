@@ -210,7 +210,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     }
     match msg {
         WM_TRIG_ACTION => {
-            let dir = crate::aether_settings::model::install_dir();
+            let dir = aether_core::ini::install_dir();
             let exe = match wp.0 {
                 ACT_FILES => Some("aetherfiles.exe"),
                 ACT_SNIP => Some("aethersnip.exe"),
@@ -314,7 +314,7 @@ pub fn run() -> i32 {
     };
 
     // The live wallpaper is started by the shell otherwise.
-    let wall = crate::aether_settings::model::install_dir().join("aetherwall.exe");
+    let wall = aether_core::ini::install_dir().join("aetherwall.exe");
     if crate::aether_settings::model::Store::new().get("livewall", "on").as_deref() == Some("1") && wall.is_file() {
         let _ = std::process::Command::new(wall).spawn();
     }

@@ -582,16 +582,9 @@ pub fn note_clear_all(path: &std::path::Path) -> Result<(), String> {
     std::fs::write(path, b"\xEF\xBB\xBF").map_err(|e| e.to_string())
 }
 
-/// Add one line with the time to the quick notes file.
+/// Add one line with the time to the quick notes file (delegates to `aether_core::proc::note_append`).
 pub fn note_append(path: &std::path::Path, text: &str) -> Result<(), String> {
-    let st = nt_local_time();
-    let line = format!("{:04}-{:02}-{:02} {:02}.{:02}  {}\r\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, text);
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path).map_err(|e| e.to_string())?;
-    if f.metadata().is_ok_and(|m| m.len() == 0) {
-        // New file: BOM so Notepad reads UTF-8.
-        let _ = f.write_all(&[0xEF, 0xBB, 0xBF]);
-    }
-    f.write_all(line.as_bytes()).map_err(|e| e.to_string())
+    aether_core::proc::note_append(path, text)
 }
 
 fn nt_copy(s: &str) {

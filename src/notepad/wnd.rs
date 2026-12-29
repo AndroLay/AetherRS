@@ -38,6 +38,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 (*app).hwnd = hwnd;
                 (*app).dpi = GetDpiForWindow(hwnd).max(96);
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, app as isize);
+                super::register_window(hwnd);
             }
             DefWindowProcW(hwnd, msg, wp, lp)
         }
@@ -327,7 +328,9 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             KillTimer(hwnd, TIMER_CARET);
             KillTimer(hwnd, TIMER_AUTOSAVE);
             KillTimer(hwnd, TIMER_PREVIEW);
-            PostQuitMessage(0);
+            if super::unregister_window(hwnd) == 0 {
+                PostQuitMessage(0);
+            }
             0
         }
         _ => {

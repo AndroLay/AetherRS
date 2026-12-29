@@ -1,32 +1,44 @@
 [workspace]
 members = [
     ".",
+    "crates/aether-build",
     "crates/aether-core",
     "crates/aether-island-sdk",
+    "crates/aether-ocr",
+    "crates/aether-pack",
     "crates/aether-theme",
     "crates/aether-text",
     "crates/aether-tz",
     "crates/aether-ical",
+    "crates/aether-ui",
     "crates/aether-widget-sdk",
     "crates/aether-zip",
     "apps/aether-island-ctl",
+    "apps/aether-store",
+    "apps/aether-ui-demo",
 ]
 default-members = [
     ".",
+    "crates/aether-build",
     "crates/aether-core",
     "crates/aether-island-sdk",
+    "crates/aether-ocr",
+    "crates/aether-pack",
     "crates/aether-theme",
     "crates/aether-text",
     "crates/aether-tz",
     "crates/aether-ical",
+    "crates/aether-ui",
     "crates/aether-widget-sdk",
     "crates/aether-zip",
     "apps/aether-island-ctl",
+    "apps/aether-store",
+    "apps/aether-ui-demo",
 ]
 resolver = "2"
 
 [workspace.package]
-version = "0.7.1"
+version = "0.8.0-dev"
 edition = "2021"
 license = "Apache-2.0"
 
@@ -41,7 +53,10 @@ description = "AetherRS: lightweight modular Windows desktop ecosystem written i
 [dependencies]
 aether-core = { path = "crates/aether-core" }
 aether-island-sdk = { path = "crates/aether-island-sdk" }
+aether-ocr = { path = "crates/aether-ocr" }
+aether-pack = { path = "crates/aether-pack" }
 aether-theme = { path = "crates/aether-theme" }
+aether-ui = { path = "crates/aether-ui" }
 aether-text = { path = "crates/aether-text" }
 aether-tz = { path = "crates/aether-tz" }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_Controls_Dialogs", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Registry", "Win32_Graphics_Dwm", "Win32_UI_HiDpi", "Win32_System_Memory", "Win32_UI_Shell", "Win32_Storage_Xps"] } # Notepad
@@ -76,6 +91,7 @@ windows = { version = "0.61", features = [
     "Storage",
     "Storage_Streams",
     "System",
+    "System_UserProfile",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
     "Win32_Devices_FunctionDiscovery",
@@ -171,7 +187,8 @@ windows-numerics = "0.2"
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
-debug = false
+opt-level = 2
+debug = 0
 
 [profile.release]
 # Optimize release binary size while keeping unwind support.

@@ -146,8 +146,41 @@ pub fn ensure_oauth_config_file(dir: &Path) -> PathBuf {
     p
 }
 
+const DPAPI_SECRET_PREFIX: &str = "dpapi:";
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0F) as usize] as char);
+    }
+    out
+}
+
+fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    let b = s.as_bytes();
+    if (b.len() & 1) != 0 {
+        return None;
+    }
+    let val = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(b.len() / 2);
+    for pair in b.chunks_exact(2) {
+        out.push((val(pair[0])? << 4) | val(pair[1])?);
+    }
+    Some(out)
+}
+
 pub fn load_client_cfg(dir: &Path) -> OAuthClientCfg {
     let mut cfg = OAuthClientCfg::default();
+    let mut plaintext_in_login_ini = false;
     // Read from calendar-login.ini first, then fallback to [calendar] in settings.ini.
     for path in [oauth_config_path(dir), dir.join("settings.ini")] {
         let Ok(txt) = std::fs::read_to_string(&path) else {
@@ -179,13 +212,30 @@ pub fn load_client_cfg(dir: &Path) -> OAuthClientCfg {
             }
             match k.as_str() {
                 "google_client_id" if cfg.google_client_id.is_empty() => cfg.google_client_id = v,
-                "google_client_secret" if cfg.google_client_secret.is_empty() => cfg.google_client_secret = v,
+                "google_client_secret" if cfg.google_client_secret.is_empty() => {
+                    if let Some(hex) = v.strip_prefix(DPAPI_SECRET_PREFIX) {
+                        if let Some(plain) = hex_decode(hex)
+                            .and_then(|cipher| dpapi_unprotect(&cipher))
+                            .and_then(|raw| String::from_utf8(raw).ok())
+                        {
+                            cfg.google_client_secret = plain;
+                        }
+                    } else {
+                        cfg.google_client_secret = v;
+                        if !is_settings {
+                            plaintext_in_login_ini = true;
+                        }
+                    }
+                }
                 "ms_client_id" | "microsoft_client_id" | "outlook_client_id" if cfg.ms_client_id.is_empty() => {
                     cfg.ms_client_id = v
                 }
                 _ => {}
             }
         }
+    }
+    if plaintext_in_login_ini && !cfg.google_client_secret.is_empty() {
+        save_client_cfg(dir, &cfg);
     }
     if let ("", (Some(id), secret)) = (cfg.google_client_id.as_str(), (GOOGLE_CLIENT.0.filter(|i| !i.is_empty()), GOOGLE_CLIENT.1)) {
         (cfg.google_client_id, cfg.google_client_secret) = (id.trim().into(), secret.unwrap_or("").trim().into());
@@ -918,13 +968,22 @@ pub enum SignInResult {
 fn save_client_cfg(dir: &Path, cfg: &OAuthClientCfg) {
     let p = oauth_config_path(dir);
     let _ = std::fs::create_dir_all(dir);
+    let raw_secret = cfg.google_client_secret.trim();
+    let encoded_secret = if raw_secret.is_empty() {
+        String::new()
+    } else if let Some(cipher) = dpapi_protect(raw_secret.as_bytes()) {
+        format!("{DPAPI_SECRET_PREFIX}{}", hex_encode(&cipher))
+    } else {
+        crate::log::log("calendar oauth: DPAPI failed protecting google_client_secret; refusing plaintext write");
+        String::new()
+    };
     let content = format!(
         "# AetherRS Calendar Sign-in (Google Calendar & Microsoft Outlook / 365)\r\n\
          google_client_id={}\r\n\
          google_client_secret={}\r\n\
          ms_client_id={}\r\n",
         cfg.google_client_id.trim(),
-        cfg.google_client_secret.trim(),
+        encoded_secret,
         cfg.ms_client_id.trim(),
     );
     let _ = std::fs::write(&p, content);
@@ -1878,6 +1937,37 @@ mod tests {
         assert_ne!(enc, secret);
         let dec = dpapi_unprotect(&enc).expect("DPAPI unprotect");
         assert_eq!(dec, secret);
+    }
+
+    #[test]
+    fn client_secret_uses_dpapi_and_migrates_plaintext() {
+        let dir = std::env::temp_dir().join(format!("aether_cal_dpapi_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = OAuthClientCfg {
+            google_client_id: "123.apps.googleusercontent.com".into(),
+            google_client_secret: "GOCSPX-super-secret-value".into(),
+            ms_client_id: "ms-client-id".into(),
+        };
+        save_client_cfg(&dir, &cfg);
+        let on_disk = std::fs::read_to_string(oauth_config_path(&dir)).unwrap();
+        assert!(!on_disk.contains("GOCSPX-super-secret-value"), "secret must not be stored plaintext");
+        assert!(on_disk.contains("google_client_secret=dpapi:"), "secret must use dpapi: prefix");
+        let loaded = load_client_cfg(&dir);
+        assert_eq!(loaded.google_client_secret, "GOCSPX-super-secret-value");
+
+        std::fs::write(
+            oauth_config_path(&dir),
+            "google_client_id=123\r\ngoogle_client_secret=GOCSPX-legacy-plain\r\nms_client_id=\r\n",
+        )
+        .unwrap();
+        let migrated = load_client_cfg(&dir);
+        assert_eq!(migrated.google_client_secret, "GOCSPX-legacy-plain");
+        let after = std::fs::read_to_string(oauth_config_path(&dir)).unwrap();
+        assert!(!after.contains("GOCSPX-legacy-plain"));
+        assert!(after.contains("google_client_secret=dpapi:"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -918,6 +918,105 @@ pub fn vd_go(n: i32, focus: bool) {
     }
 }
 
+/// Custom virtual desktop names (empty = default `"Desktop N"`).
+static VD_NAMES: SyncCell<RefCell<[String; VD_MAX as usize]>> =
+    SyncCell::new(RefCell::new([const { String::new() }; VD_MAX as usize]));
+static VD_NAMES_LOADED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+
+fn vd_ensure_names_loaded() {
+    if VD_NAMES_LOADED.get() {
+        return;
+    }
+    VD_NAMES_LOADED.set(true);
+    let store = crate::ini::IniStore::new();
+    let mut names = VD_NAMES.borrow_mut();
+    for (k, slot) in names.iter_mut().enumerate() {
+        let key = format!("name_{k}");
+        if let Some(s) = store.get("vdesk", &key) {
+            if !s.trim().is_empty() {
+                *slot = s.trim().to_string();
+            }
+        }
+    }
+}
+
+/// Returns the display name of virtual desktop `index` (`"Desktop N"` when uncustomized).
+pub fn vd_name(index: i32) -> String {
+    vd_ensure_names_loaded();
+    let idx = index.clamp(0, VD_MAX.saturating_sub(1)) as usize;
+    let custom = VD_NAMES.borrow()[idx].clone();
+    if custom.is_empty() {
+        format!("Desktop {}", idx + 1)
+    } else {
+        custom
+    }
+}
+
+/// Rename virtual desktop `index`, persist to AetherRS INI, and sync to Windows 11 native Virtual Desktops registry.
+pub fn vd_set_name(index: i32, new_name: &str) {
+    vd_ensure_names_loaded();
+    let idx = index.clamp(0, VD_MAX.saturating_sub(1)) as usize;
+    let clean: String = new_name.trim().chars().take(48).collect();
+    VD_NAMES.borrow_mut()[idx] = clean.clone();
+    let key = format!("name_{idx}");
+    let _ = ini_write("vdesk", &key, &clean);
+    // Sync to Windows 11 native VirtualDesktops registry if a matching GUID exists in VirtualDesktopIDs.
+    sync_win11_vdesk_name(idx, &clean);
+}
+
+fn sync_win11_vdesk_name(idx: usize, name: &str) {
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+    unsafe {
+        let mut root = HKEY::default();
+        let sub = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops");
+        if RegOpenKeyExW(HKEY_CURRENT_USER, sub, Some(0), KEY_READ, &mut root).is_err() {
+            return;
+        }
+        let mut len = 0u32;
+        let _ = RegQueryValueExW(root, w!("VirtualDesktopIDs"), None, None, None, Some(&mut len));
+        let mut bytes = vec![0u8; len as usize];
+        let ok = len as usize >= (idx + 1) * 16
+            && RegQueryValueExW(root, w!("VirtualDesktopIDs"), None, None, Some(bytes.as_mut_ptr()), Some(&mut len)).is_ok();
+        let _ = RegCloseKey(root);
+        if !ok {
+            return;
+        }
+        let g = &bytes[idx * 16..(idx + 1) * 16];
+        let d1 = u32::from_le_bytes([g[0], g[1], g[2], g[3]]);
+        let d2 = u16::from_le_bytes([g[4], g[5]]);
+        let d3 = u16::from_le_bytes([g[6], g[7]]);
+        let guid_str = format!(
+            "{{{d1:08X}-{d2:04X}-{d3:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}}}",
+            g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]
+        );
+        let desk_path = to_wide_z(&format!(
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops\Desktops\{guid_str}"
+        ));
+        let mut dk = HKEY::default();
+        if RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            pcw(&desk_path),
+            Some(0),
+            None,
+            REG_OPTION_NON_VOLATILE,
+            KEY_WRITE,
+            None,
+            &mut dk,
+            None,
+        )
+        .is_ok()
+        {
+            let val = to_wide_z(name);
+            let raw = std::slice::from_raw_parts(val.as_ptr() as *const u8, val.len() * 2);
+            let _ = RegSetValueExW(dk, w!("Name"), Some(0), REG_SZ, Some(raw));
+            let _ = RegCloseKey(dk);
+        }
+    }
+}
+
 /// Adds a desktop on the right; `go` = go there at once.
 pub fn vd_new(go: bool) {
     let count = VD_COUNT.get();
@@ -1101,7 +1200,7 @@ pub fn vd_hud() {
             unsafe { rt.DrawRoundedRectangle(&rr, brush, 1.0, None::<&ID2D1StrokeStyle>) };
         }
     }
-    let label = format!("Desktop {}", VD_CUR.get() + 1);
+    let label = vd_name(VD_CUR.get());
     let ink = PALETTE.borrow().text;
     text(&label, TF_MEDC.borrow().as_ref(), 0.0, sf(8.0), fw, sf(36.0), ink, 1.0);
     let dot = sf(6.0);

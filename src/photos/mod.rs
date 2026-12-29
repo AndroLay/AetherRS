@@ -8,9 +8,9 @@
 
 pub mod geom;
 pub(crate) mod actions;
-pub(crate) mod edit;
+pub mod edit;
 mod gfx;
-mod img;
+pub mod img;
 pub(crate) mod save;
 mod win;
 
@@ -79,6 +79,11 @@ pub enum Hit {
     GalTileSize,
     GalRefresh,
     GalAddFolder,
+    GalCompare,
+    GalScrollbar,
+    CompareClose,
+    QuickLookClose,
+    UndoDelete,
     EditCancel,
     EditReset,
     EditSaveCopy,
@@ -87,6 +92,7 @@ pub enum Hit {
     EditRotate,
     EditFlipH,
     EditFlipV,
+    EditStripExif,
     EditCropPreset(usize),
     EditSlider(edit::AdjustKey),
     EditSliderReset(edit::AdjustKey),
@@ -200,6 +206,7 @@ pub struct View {
     pub crop_rect: Option<D2D_RECT_F>,
     pub info: bool,
     pub info_rows: Vec<(String, String)>,
+    pub info_palette: Vec<u32>,
     pub full: bool,
     pub slideshow: bool,
     /// Window minimized: the GIF and slideshow timers are stopped until it is restored.
@@ -229,6 +236,21 @@ pub struct View {
     pub gallery_side_scroll: f32,
     pub gallery_side_max_scroll: f32,
     pub gallery_fit: bool,
+    /// 0 = Crop (square), 1 = Fit (aspect letterbox), 2 = Justified (adaptive masonry rows).
+    pub gallery_view: u8,
+    /// Multi-select indices in Gallery (`Ctrl+Click`); when 2 items are selected, Compare Side-by-Side activates.
+    pub gallery_selected: Vec<usize>,
+    /// Side-by-side comparison mode for 2 selected Gallery photos.
+    pub compare_mode: bool,
+    pub compare_paths: Vec<String>,
+    /// Quick Look (`Space`) lightbox preview index in Gallery.
+    pub quick_look_idx: Option<usize>,
+    /// Gallery scrollbar track rect, active drag state, and topmost visible section month label (`Dec 2026`).
+    pub gal_scroll_track: D2D_RECT_F,
+    pub gal_scroll_drag: bool,
+    pub gal_scrubber_label: String,
+    /// Most recently deleted photo path + timestamp for interactive Undo Delete toast (`Ctrl+Z`).
+    pub last_deleted: Option<(String, Instant)>,
     pub gallery_tile_sz: u8, // 0=Small (128), 1=Medium (172), 2=Large (236)
     pub gallery_thumbs_requested: std::collections::HashSet<String>,
     pub gallery_thumbs_failed: std::collections::HashSet<String>,
@@ -239,6 +261,8 @@ pub struct View {
     pub edit_tab: edit::EditTab,
     pub edit_params: edit::EditParams,
     pub edit_bmp: Option<ID2D1Bitmap>,
+    pub edit_filter_bmps: Vec<Option<ID2D1Bitmap>>,
+    pub edit_compare_orig: bool,
     pub edit_dirty_bmp: bool,
     pub edit_drag_slider: Option<(edit::AdjustKey, D2D_RECT_F, i32, i32)>,
     pub edit_panel_scroll: f32,
@@ -273,6 +297,7 @@ impl View {
             crop_rect: None,
             info: crate::reg::our_dword("PhotosInfo") != 0,
             info_rows: Vec::new(),
+            info_palette: Vec::new(),
             full: false,
             slideshow: false,
             hidden_timers: false,
@@ -298,6 +323,15 @@ impl View {
             gallery_side_scroll: 0.0,
             gallery_side_max_scroll: 0.0,
             gallery_fit: false,
+            gallery_view: 0,
+            gallery_selected: Vec::new(),
+            compare_mode: false,
+            compare_paths: Vec::new(),
+            quick_look_idx: None,
+            gal_scroll_track: D2D_RECT_F::default(),
+            gal_scroll_drag: false,
+            gal_scrubber_label: String::new(),
+            last_deleted: None,
             gallery_tile_sz: 1,
             gallery_thumbs_requested: std::collections::HashSet::new(),
             gallery_thumbs_failed: std::collections::HashSet::new(),
@@ -307,6 +341,8 @@ impl View {
             edit_tab: edit::EditTab::Adjust,
             edit_params: edit::EditParams::default(),
             edit_bmp: None,
+            edit_filter_bmps: Vec::new(),
+            edit_compare_orig: false,
             edit_dirty_bmp: false,
             edit_drag_slider: None,
             edit_panel_scroll: 0.0,
@@ -341,6 +377,8 @@ impl View {
     pub fn exit_edit(&mut self) {
         self.edit_mode = false;
         self.edit_bmp = None;
+        self.edit_filter_bmps.clear();
+        self.edit_compare_orig = false;
         self.edit_dirty_bmp = false;
         self.edit_drag_slider = None;
         self.edit_crop_drag = None;
@@ -352,6 +390,17 @@ impl View {
     }
 
     pub fn rebuild_edit_bmp(&mut self) {
+        if self.edit_filter_bmps.is_empty() {
+            if let Some(d) = self.cur.clone() {
+                if !d.px.is_empty() && d.w > 0 && d.h > 0 {
+                    let thumbs = edit::generate_filter_previews(&d.px, d.w, d.h);
+                    self.edit_filter_bmps = thumbs
+                        .into_iter()
+                        .map(|(px, tw, th)| self.gfx.bitmap(&px, tw, th))
+                        .collect();
+                }
+            }
+        }
         if !self.edit_mode || (!self.edit_dirty_bmp && self.edit_bmp.is_some()) {
             return;
         }
@@ -845,8 +894,14 @@ impl View {
             Hit::GalAddFolder => "Add folder to gallery",
             Hit::GalFav(_) => "Toggle favorite",
             Hit::GalDel(_) => "Move to Recycle Bin",
+            Hit::GalCompare => "Compare 2 selected photos side-by-side",
+            Hit::UndoDelete => "Restore deleted photo from Recycle Bin (Ctrl+Z)",
+            Hit::EditStripExif => "Remove EXIF camera & GPS location metadata on save",
             Hit::GalTab(_)
             | Hit::GalItem(_)
+            | Hit::GalScrollbar
+            | Hit::CompareClose
+            | Hit::QuickLookClose
             | Hit::EditCancel
             | Hit::EditReset
             | Hit::EditSaveCopy
@@ -1111,6 +1166,16 @@ impl View {
             Some(p) => actions::file_info(p, dims),
             None => Vec::new(),
         };
+        self.info_palette = self
+            .shown()
+            .filter(|d| !d.px.is_empty() && d.w > 0 && d.h > 0)
+            .map(|d| {
+                edit::extract_dominant_palette(&d.px, 8)
+                    .into_iter()
+                    .map(|(r, g, b)| ((r as u32) << 16) | ((g as u32) << 8) | (b as u32))
+                    .collect()
+            })
+            .unwrap_or_default();
     }
 
     pub fn toggle_info(&mut self) {

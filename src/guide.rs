@@ -654,7 +654,7 @@ unsafe extern "system" fn tour_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 }
                 4 => {
                     let _ = DestroyWindow(h);
-                    let exe = crate::aether_settings::model::install_dir().join("aethersettings.exe");
+                    let exe = aether_core::ini::install_dir().join("aethersettings.exe");
                     let _ = std::process::Command::new(exe).arg("--page=guide").spawn();
                 }
                 d if d >= 100 => {

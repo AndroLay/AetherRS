@@ -76,9 +76,9 @@ fn playlist_keeps_urls_and_resolves_relative_paths() {
 #[test]
 fn bar_fades_after_idle_only_while_playing() {
     use aether_rs::media::{fade_due, FADE_AFTER_SECS};
-    assert_eq!(FADE_AFTER_SECS, 2.5);
-    assert!(!fade_due(2.4, true, false));
-    assert!(fade_due(2.5, true, false));
+    assert_eq!(FADE_AFTER_SECS, 1.5);
+    assert!(!fade_due(1.4, true, false));
+    assert!(fade_due(1.5, true, false));
     assert!(!fade_due(10.0, false, false), "paused video keeps its bar");
     assert!(!fade_due(10.0, true, true), "open popup or pointer over bar holds it");
 }

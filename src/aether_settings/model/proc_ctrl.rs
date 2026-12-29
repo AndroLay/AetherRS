@@ -2584,6 +2584,12 @@ fn process_memory_line(exe_name: &str) -> String {
 }
 
 fn export_diag_report(dir: &Path) -> String {
+    if let Ok(zip) = crate::diag_bundle::export_diagnostic_bundle(None) {
+        return format!(
+            "Saved privacy-safe diagnostic bundle to Desktop: {}",
+            zip.file_name().unwrap_or_default().to_string_lossy()
+        );
+    }
     let user = std::env::var("USERNAME").unwrap_or_default();
     let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
     let profile = std::env::var("USERPROFILE").unwrap_or_default();

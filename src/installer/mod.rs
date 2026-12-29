@@ -21,6 +21,50 @@ use view::Page;
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\AetherRS";
 const BUNDLE_MAGIC: &[u8; 8] = b"AETHPKG1";
 const FOOTER_LEN: usize = 24;
+/// Hard ceiling per embedded bundle file (64 MB) and installer stub (16 MB) to prevent OOM on corrupt bundles.
+const MAX_ENTRY_SIZE: u64 = 64 * 1024 * 1024;
+const MAX_STUB_SIZE: u64 = 16 * 1024 * 1024;
+
+/// Standard IEEE CRC-32 update (polynomial `0xEDB8_8320`, zero external crates).
+fn crc32_update(mut crc: u32, data: &[u8]) -> u32 {
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    crc
+}
+
+fn crc32_finalize(crc: u32) -> u32 {
+    let v = !crc;
+    // Reserve `0` for legacy v0 bundles written before checksum support.
+    if v == 0 { 1 } else { v }
+}
+
+/// Validate a bundle entry name against path traversal (`..`, `.`), absolute paths, drive prefixes,
+/// and control characters.
+fn is_safe_bundle_name(name: &str) -> bool {
+    use std::path::Component;
+    if name.is_empty()
+        || name.len() > 260
+        || name.starts_with('/')
+        || name.starts_with('\\')
+        || name.contains(':')
+        || name.chars().any(|c| c.is_control())
+    {
+        return false;
+    }
+    let mut has_component = false;
+    for comp in Path::new(name).components() {
+        match comp {
+            Component::Normal(seg) if !seg.is_empty() => has_component = true,
+            _ => return false,
+        }
+    }
+    has_component
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BundleEntry {
@@ -51,13 +95,29 @@ pub fn read_embedded_bundle(exe_path: &Path) -> Option<EmbeddedBundle> {
     }
     let start_off = u64::from_le_bytes(foot[0..8].try_into().ok()?);
     let count = u32::from_le_bytes(foot[8..12].try_into().ok()?) as usize;
-    if start_off >= total - FOOTER_LEN as u64 || count == 0 || count > 256 {
+    let stored_crc = u32::from_le_bytes(foot[12..16].try_into().ok()?);
+    let payload_end = total - FOOTER_LEN as u64;
+    if start_off >= payload_end || start_off > MAX_STUB_SIZE || count == 0 || count > 256 {
         return None;
+    }
+    if stored_crc != 0 {
+        f.seek(SeekFrom::Start(start_off)).ok()?;
+        let mut rem = payload_end - start_off;
+        let mut crc = 0xFFFF_FFFFu32;
+        let mut chunk = [0u8; 65_536];
+        while rem > 0 {
+            let want = (rem as usize).min(chunk.len());
+            f.read_exact(&mut chunk[..want]).ok()?;
+            crc = crc32_update(crc, &chunk[..want]);
+            rem -= want as u64;
+        }
+        if crc32_finalize(crc) != stored_crc {
+            return None;
+        }
     }
     f.seek(SeekFrom::Start(start_off)).ok()?;
     let mut entries = Vec::with_capacity(count);
     let mut cur = start_off;
-    let payload_end = total - FOOTER_LEN as u64;
     for _ in 0..count {
         let mut nlen_b = [0u8; 2];
         f.read_exact(&mut nlen_b).ok()?;
@@ -68,9 +128,15 @@ pub fn read_embedded_bundle(exe_path: &Path) -> Option<EmbeddedBundle> {
         let mut nb = vec![0u8; nlen];
         f.read_exact(&mut nb).ok()?;
         let name = String::from_utf8(nb).ok()?;
+        if !is_safe_bundle_name(&name) {
+            return None;
+        }
         let mut sz_b = [0u8; 8];
         f.read_exact(&mut sz_b).ok()?;
         let size = u64::from_le_bytes(sz_b);
+        if size > MAX_ENTRY_SIZE {
+            return None;
+        }
         cur = cur.checked_add(2 + nlen as u64 + 8)?;
         let data_off = cur;
         cur = cur.checked_add(size)?;
@@ -96,28 +162,42 @@ pub fn pack_bundle(stub_exe: &Path, src_dir: &Path, out_exe: &Path) -> Result<us
     out.write_all(&stub_raw[..stub_len]).map_err(|e| e.to_string())?;
     let start_off = stub_len as u64;
     let mut count = 0u32;
+    let mut crc = 0xFFFF_FFFFu32;
     for name in PAYLOAD_EXES {
         if name.eq_ignore_ascii_case("aethersetup.exe") {
             continue;
+        }
+        if !is_safe_bundle_name(name) {
+            return Err(format!("Refusing unsafe bundle entry name: {name}"));
         }
         let p = src_dir.join(name);
         if !p.is_file() {
             continue;
         }
         let data = std::fs::read(&p).map_err(|e| format!("Failed to read {name}: {e}"))?;
+        if (data.len() as u64) > MAX_ENTRY_SIZE {
+            return Err(format!("Payload {name} exceeds {} MB limit", MAX_ENTRY_SIZE / (1024 * 1024)));
+        }
         let nb = name.as_bytes();
-        out.write_all(&(nb.len() as u16).to_le_bytes()).map_err(|e| e.to_string())?;
+        let nlen_b = (nb.len() as u16).to_le_bytes();
+        let sz_b = (data.len() as u64).to_le_bytes();
+        crc = crc32_update(crc, &nlen_b);
+        crc = crc32_update(crc, nb);
+        crc = crc32_update(crc, &sz_b);
+        crc = crc32_update(crc, &data);
+        out.write_all(&nlen_b).map_err(|e| e.to_string())?;
         out.write_all(nb).map_err(|e| e.to_string())?;
-        out.write_all(&(data.len() as u64).to_le_bytes()).map_err(|e| e.to_string())?;
+        out.write_all(&sz_b).map_err(|e| e.to_string())?;
         out.write_all(&data).map_err(|e| e.to_string())?;
         count += 1;
     }
     if count == 0 {
         return Err(format!("No payload binaries found in {}", src_dir.display()));
     }
+    let checksum = crc32_finalize(crc);
     out.write_all(&start_off.to_le_bytes()).map_err(|e| e.to_string())?;
     out.write_all(&count.to_le_bytes()).map_err(|e| e.to_string())?;
-    out.write_all(&0u32.to_le_bytes()).map_err(|e| e.to_string())?;
+    out.write_all(&checksum.to_le_bytes()).map_err(|e| e.to_string())?;
     out.write_all(BUNDLE_MAGIC).map_err(|e| e.to_string())?;
     out.flush().map_err(|e| e.to_string())?;
     Ok(count as usize)
@@ -416,11 +496,18 @@ pub fn perform_install_progress(
                     backed_up = true;
                 }
                 let step = (|| -> Result<(), String> {
+                    if !is_safe_bundle_name(&ent.name) || ent.size > MAX_ENTRY_SIZE {
+                        return Err(format!("Rejected invalid bundle entry: {}", ent.name));
+                    }
                     src_f.seek(SeekFrom::Start(ent.offset)).map_err(|e| e.to_string())?;
-                    let mut buf = vec![0u8; ent.size as usize];
-                    src_f.read_exact(&mut buf).map_err(|e| format!("Failed to extract {}: {e}", ent.name))?;
                     make_parent(&dst);
-                    std::fs::write(&dst, &buf).map_err(|e| format!("Failed to write {}: {e}", ent.name))?;
+                    let mut out_f = std::fs::File::create(&dst)
+                        .map_err(|e| format!("Failed to write {}: {e}", ent.name))?;
+                    let copied_n = std::io::copy(&mut (&mut src_f).take(ent.size), &mut out_f)
+                        .map_err(|e| format!("Failed to extract {}: {e}", ent.name))?;
+                    if copied_n != ent.size {
+                        return Err(format!("Truncated bundle entry {}", ent.name));
+                    }
                     Ok(())
                 })();
                 if let Err(e) = step {
@@ -439,14 +526,21 @@ pub fn perform_install_progress(
         if !dry_run {
             let dst_setup = dst_dir.join("aethersetup.exe");
             let step = (|| -> Result<(), String> {
+                if bundle.stub_size > MAX_STUB_SIZE {
+                    return Err("Uninstaller stub exceeds size limit".into());
+                }
                 src_f.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
-                let mut stub = vec![0u8; bundle.stub_size as usize];
-                src_f.read_exact(&mut stub).map_err(|e| format!("Failed to extract uninstaller stub: {e}"))?;
                 if dst_setup != exe {
                     if let Some(bak) = backup_for_replace(dst_dir, &dst_setup, "aethersetup.exe") {
                         backups.push((dst_setup.clone(), bak));
                     }
-                    std::fs::write(&dst_setup, &stub).map_err(|e| format!("Failed to write aethersetup.exe: {e}"))?;
+                    let mut out_stub = std::fs::File::create(&dst_setup)
+                        .map_err(|e| format!("Failed to write aethersetup.exe: {e}"))?;
+                    let copied_n = std::io::copy(&mut (&mut src_f).take(bundle.stub_size), &mut out_stub)
+                        .map_err(|e| format!("Failed to extract uninstaller stub: {e}"))?;
+                    if copied_n != bundle.stub_size {
+                        return Err("Truncated uninstaller stub".into());
+                    }
                 }
                 Ok(())
             })();
@@ -1404,15 +1498,38 @@ mod tests {
 
 #[cfg(test)]
 mod payload_tests {
-    /// Every program of the project is in the installer; `aether.exe` was once forgotten.
+    /// Every shipped program of the project is in the installer; `aether.exe` was once forgotten.
     #[test]
     fn installer_holds_every_program() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        for dir in ["src/bin", "apps"] {
-            for e in std::fs::read_dir(root.join(dir)).unwrap().flatten() {
-                let exe = format!("{}.exe", e.path().file_stem().unwrap().to_string_lossy());
-                assert!(super::PAYLOAD_EXES.contains(&exe.as_str()), "{exe} is missing");
+        for e in std::fs::read_dir(root.join("src/bin")).unwrap().flatten() {
+            let exe = format!("{}.exe", e.path().file_stem().unwrap().to_string_lossy());
+            assert!(super::PAYLOAD_EXES.contains(&exe.as_str()), "{exe} is missing");
+        }
+        for e in std::fs::read_dir(root.join("apps")).unwrap().flatten() {
+            let dir_name = e.file_name().to_string_lossy().into_owned();
+            if dir_name == "aether-ui-demo" {
+                continue; // Dev-only UI Storybook sandbox (0 KB in release installer).
             }
+            let toml = std::fs::read_to_string(e.path().join("Cargo.toml")).unwrap_or_default();
+            // Prefer explicit `[[bin]] name = "..."` when present, otherwise folder name.
+            let mut in_bin = false;
+            let mut bin_name: Option<String> = None;
+            for raw in toml.lines() {
+                let line = raw.trim();
+                if line.starts_with('[') {
+                    in_bin = line == "[[bin]]";
+                } else if in_bin {
+                    if let Some(rest) = line.strip_prefix("name") {
+                        if let Some((_, val)) = rest.split_once('=') {
+                            bin_name = Some(val.trim().trim_matches('"').to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+            let exe = format!("{}.exe", bin_name.unwrap_or(dir_name));
+            assert!(super::PAYLOAD_EXES.contains(&exe.as_str()), "{exe} is missing");
         }
     }
 }

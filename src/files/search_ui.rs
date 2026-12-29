@@ -353,7 +353,7 @@ pub(crate) fn filter_menu(w: &mut FmWin, r: RECT) {
     let anchor = RECT { left: a.x, top: a.y, right: b.x, bottom: b.y };
     let Some(id) = show_animated_menu(w.h, w.dark, w.accent, anchor, items) else { return };
     if id == ID_FAST_WINDOW {
-        let exe = crate::aether_settings::model::install_dir().join("aethersearch.exe");
+        let exe = aether_core::ini::install_dir().join("aethersearch.exe");
         let mut cmd = std::process::Command::new(exe);
         cmd.arg("--pc");
         if !text.trim().is_empty() {

@@ -406,6 +406,421 @@ pub fn w12_unit_convert(q: &str) -> Option<String> {
     Some(format!("= {num} {dl}"))
 }
 
+// ---------------------------------------------------------------------------
+// Spotlight-Grade Instant Converter (`0.8.0`):
+// Base (hex/bin/dec), Percentage, Timezone, Currency (cached 1x/day WinHttp +
+// offline baseline), and physical Units — 0 ms on the UI thread.
+// ---------------------------------------------------------------------------
+
+/// Built-in offline USD-base currency fallback rates (overridden automatically
+/// whenever `%LOCALAPPDATA%\AetherRS\fx_cache.json` has fresher rates).
+const FX_FALLBACK: &[(&str, f64)] = &[
+    ("usd", 1.0),
+    ("idr", 16200.0),
+    ("eur", 0.92),
+    ("gbp", 0.79),
+    ("jpy", 155.0),
+    ("sgd", 1.34),
+    ("myr", 4.45),
+    ("aud", 1.54),
+    ("cad", 1.40),
+    ("chf", 0.88),
+    ("cny", 7.25),
+    ("hkd", 7.78),
+    ("krw", 1420.0),
+    ("twd", 32.5),
+    ("thb", 34.5),
+    ("php", 58.5),
+    ("vnd", 25400.0),
+    ("inr", 84.5),
+    ("sar", 3.75),
+    ("aed", 3.67),
+    ("brl", 5.80),
+    ("mxn", 20.1),
+    ("try", 34.5),
+    ("nzd", 1.69),
+];
+
+fn fx_cache_path() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("AetherRS")
+        .join("fx_cache.json")
+}
+
+/// Extract numeric rates from a lightweight JSON object (`"IDR": 16250.5` etc.) without external crates.
+fn parse_fx_rates_json(text: &str) -> Vec<(String, f64)> {
+    let mut out = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len() && bytes[end] != b'"' {
+                end += 1;
+            }
+            if end - start == 3 && bytes[start..end].iter().all(|b| b.is_ascii_alphabetic()) {
+                let code = text[start..end].to_ascii_lowercase();
+                let mut j = end + 1;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b':' {
+                    j += 1;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    let ns = j;
+                    while j < bytes.len()
+                        && (bytes[j].is_ascii_digit() || matches!(bytes[j], b'.' | b'-' | b'+' | b'e' | b'E'))
+                    {
+                        j += 1;
+                    }
+                    if j > ns {
+                        if let Ok(v) = text[ns..j].parse::<f64>() {
+                            if v.is_finite() && v > 0.0 && FX_FALLBACK.iter().any(|(k, _)| *k == code) {
+                                out.push((code, v));
+                            }
+                        }
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+            i = end + 1;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn fx_winhttp_get(host: &str, path: &str) -> Option<String> {
+    use windows::core::{PCWSTR, HSTRING};
+    use windows::Win32::Networking::WinHttp::{
+        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
+        WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+        WINHTTP_FLAG_SECURE,
+    };
+    unsafe {
+        let ua = HSTRING::from("AetherRS-FX/0.8");
+        let h_sess = WinHttpOpen(&ua, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+        if h_sess.is_null() {
+            return None;
+        }
+        let h_host = HSTRING::from(host);
+        let h_conn = WinHttpConnect(h_sess, &h_host, 443, 0);
+        if h_conn.is_null() {
+            let _ = WinHttpCloseHandle(h_sess);
+            return None;
+        }
+        let verb = HSTRING::from("GET");
+        let h_path = HSTRING::from(path);
+        let h_req = WinHttpOpenRequest(h_conn, &verb, &h_path, PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE);
+        if h_req.is_null() {
+            let _ = WinHttpCloseHandle(h_conn);
+            let _ = WinHttpCloseHandle(h_sess);
+            return None;
+        }
+        let ok = WinHttpSendRequest(h_req, None, None, 0, 0, 0).is_ok()
+            && WinHttpReceiveResponse(h_req, std::ptr::null_mut()).is_ok();
+        let mut buf = Vec::new();
+        if ok {
+            let mut chunk = [0u8; 4096];
+            loop {
+                let mut avail = 0u32;
+                if WinHttpQueryDataAvailable(h_req, &mut avail).is_err() || avail == 0 || buf.len() > 256 * 1024 {
+                    break;
+                }
+                let want = (avail as usize).min(chunk.len()) as u32;
+                let mut read = 0u32;
+                if WinHttpReadData(h_req, chunk.as_mut_ptr() as *mut _, want, &mut read).is_err() || read == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..read as usize]);
+            }
+        }
+        let _ = WinHttpCloseHandle(h_req);
+        let _ = WinHttpCloseHandle(h_conn);
+        let _ = WinHttpCloseHandle(h_sess);
+        ok.then(|| String::from_utf8_lossy(&buf).into_owned())
+    }
+}
+
+fn fx_load_rates() -> &'static Vec<(String, f64)> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::OnceLock;
+    static RATES: OnceLock<Vec<(String, f64)>> = OnceLock::new();
+    static FETCHED: AtomicBool = AtomicBool::new(false);
+
+    let rates = RATES.get_or_init(|| {
+        let p = fx_cache_path();
+        if let Ok(raw) = std::fs::read_to_string(&p) {
+            let parsed = parse_fx_rates_json(&raw);
+            if parsed.len() >= 8 {
+                return parsed;
+            }
+        }
+        FX_FALLBACK.iter().map(|(k, v)| ((*k).to_string(), *v)).collect()
+    });
+
+    // Trigger at most 1 non-blocking background refresh per day if cache is missing or >24h old.
+    if !FETCHED.swap(true, Ordering::Relaxed) {
+        let p = fx_cache_path();
+        let stale = std::fs::metadata(&p)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .map_or(true, |age| age.as_secs() >= 86_400);
+        if stale {
+            let _ = std::thread::Builder::new()
+                .name("aether-fx-sync".into())
+                .spawn(move || {
+                    if let Some(body) = fx_winhttp_get("open.er-api.com", "/v6/latest/USD") {
+                        if parse_fx_rates_json(&body).len() >= 8 {
+                            if let Some(par) = p.parent() {
+                                let _ = std::fs::create_dir_all(par);
+                            }
+                            let _ = std::fs::write(&p, body);
+                        }
+                    }
+                });
+        }
+    }
+    rates
+}
+
+fn fx_rate_for(code: &str) -> Option<f64> {
+    let low = code.to_ascii_lowercase();
+    let alias = match low.as_str() {
+        "$" | "us$" | "dollar" | "dollars" => "usd",
+        "rp" | "rupiah" => "idr",
+        "€" | "euro" | "euros" => "eur",
+        "£" | "pound" | "pounds" => "gbp",
+        "¥" | "yen" => "jpy",
+        "rm" | "ringgit" => "myr",
+        "s$" => "sgd",
+        other => other,
+    };
+    if let Some((_, v)) = fx_load_rates().iter().find(|(k, _)| k == alias) {
+        return Some(*v);
+    }
+    FX_FALLBACK.iter().find(|(k, _)| *k == alias).map(|(_, v)| *v)
+}
+
+fn fx_code_label(code: &str) -> &'static str {
+    match code.to_ascii_lowercase().as_str() {
+        "usd" | "$" | "us$" | "dollar" | "dollars" => "USD",
+        "idr" | "rp" | "rupiah" => "IDR",
+        "eur" | "€" | "euro" | "euros" => "EUR",
+        "gbp" | "£" | "pound" | "pounds" => "GBP",
+        "jpy" | "¥" | "yen" => "JPY",
+        "sgd" | "s$" => "SGD",
+        "myr" | "rm" | "ringgit" => "MYR",
+        "aud" => "AUD",
+        "cad" => "CAD",
+        "chf" => "CHF",
+        "cny" => "CNY",
+        "hkd" => "HKD",
+        "krw" => "KRW",
+        "twd" => "TWD",
+        "thb" => "THB",
+        "php" => "PHP",
+        "vnd" => "VND",
+        "inr" => "INR",
+        "sar" => "SAR",
+        "aed" => "AED",
+        "brl" => "BRL",
+        "mxn" => "MXN",
+        "try" => "TRY",
+        "nzd" => "NZD",
+        _ => "",
+    }
+}
+
+fn format_currency_amount(val: f64, code: &str) -> String {
+    let whole_only = matches!(code, "IDR" | "JPY" | "KRW" | "VND");
+    let abs = val.abs();
+    let sign = if val < 0.0 { "-" } else { "" };
+    if whole_only {
+        let int_s = format!("{}", abs.round() as u64);
+        format!("{sign}{}", group_thousands(&int_s))
+    } else {
+        let s = format!("{abs:.2}");
+        let (int_p, frac_p) = s.split_once('.').unwrap_or((&s, "00"));
+        format!("{sign}{}.{frac_p}", group_thousands(int_p))
+    }
+}
+
+fn group_thousands(digits: &str) -> String {
+    let n = digits.len();
+    if n <= 3 {
+        return digits.to_string();
+    }
+    let mut out = String::with_capacity(n + n / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (n - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn spotlight_base_convert(lower: &str) -> Option<String> {
+    let (lhs, rhs) = lower
+        .split_once(" to ")
+        .or_else(|| lower.split_once(" in "))
+        .or_else(|| lower.split_once(" -> "))?;
+    let lhs = lhs.trim();
+    let rhs = rhs.trim();
+    let val: u64 = if let Some(h) = lhs.strip_prefix("0x") {
+        u64::from_str_radix(h.replace('_', "").as_str(), 16).ok()?
+    } else if let Some(b) = lhs.strip_prefix("0b") {
+        u64::from_str_radix(b.replace('_', "").as_str(), 2).ok()?
+    } else if let Some(o) = lhs.strip_prefix("0o") {
+        u64::from_str_radix(o.replace('_', "").as_str(), 8).ok()?
+    } else {
+        lhs.replace('_', "").parse::<u64>().ok()?
+    };
+    match rhs {
+        "hex" | "hexadecimal" | "base16" => Some(format!("= 0x{val:X}")),
+        "bin" | "binary" | "base2" => Some(format!("= 0b{val:b}")),
+        "oct" | "octal" | "base8" => Some(format!("= 0o{val:o}")),
+        "dec" | "decimal" | "base10" => Some(format!("= {val}")),
+        _ => None,
+    }
+}
+
+fn spotlight_percent(lower: &str) -> Option<String> {
+    if let Some((pct_s, rest)) = lower.split_once("% of ") {
+        let p: f64 = pct_s.trim().replace(',', ".").parse().ok()?;
+        let base: f64 = rest.trim().replace(',', ".").parse().ok()?;
+        return Some(format!("= {}", format_g12(base * p / 100.0)));
+    }
+    if let Some((pct_s, rest)) = lower.split_once("% off ") {
+        let p: f64 = pct_s.trim().replace(',', ".").parse().ok()?;
+        let base: f64 = rest.trim().replace(',', ".").parse().ok()?;
+        return Some(format!("= {}", format_g12(base * (1.0 - p / 100.0))));
+    }
+    if let Some(body) = lower.strip_suffix('%') {
+        let body = body.trim();
+        if let Some((a, b)) = body.rsplit_once('+') {
+            let base: f64 = a.trim().replace(',', ".").parse().ok()?;
+            let pct: f64 = b.trim().replace(',', ".").parse().ok()?;
+            return Some(format!("= {}", format_g12(base * (1.0 + pct / 100.0))));
+        }
+        if let Some((a, b)) = body.rsplit_once('-') {
+            if !a.trim().is_empty() {
+                let base: f64 = a.trim().replace(',', ".").parse().ok()?;
+                let pct: f64 = b.trim().replace(',', ".").parse().ok()?;
+                return Some(format!("= {}", format_g12(base * (1.0 - pct / 100.0))));
+            }
+        }
+    }
+    None
+}
+
+fn tz_offset_minutes(zone: &str) -> Option<(i32, &'static str)> {
+    Some(match zone.trim() {
+        "utc" | "gmt" | "z" => (0, "UTC"),
+        "wib" | "jakarta" | "bangkok" => (420, "WIB"),
+        "wita" | "makassar" | "bali" | "sg" | "sgt" | "singapore" | "kl" | "myt" | "hkt" | "cst+8" => (480, "WITA/SGT"),
+        "wit" | "jayapura" | "jst" | "tokyo" | "kst" | "seoul" => (540, "JST/WIT"),
+        "ist" | "india" | "mumbai" | "delhi" => (330, "IST"),
+        "cet" | "berlin" | "paris" | "amsterdam" => (60, "CET"),
+        "cest" => (120, "CEST"),
+        "bst" | "london" => (60, "BST"),
+        "est" | "ny" | "nyc" | "new york" => (-300, "EST"),
+        "edt" => (-240, "EDT"),
+        "cst" | "chicago" => (-360, "CST"),
+        "mst" | "denver" => (-420, "MST"),
+        "pst" | "la" | "sf" | "seattle" => (-480, "PST"),
+        "pdt" => (-420, "PDT"),
+        "aest" | "sydney" | "melbourne" => (600, "AEST"),
+        _ => return None,
+    })
+}
+
+fn spotlight_timezone(lower: &str) -> Option<String> {
+    let (lhs, rhs) = lower
+        .split_once(" to ")
+        .or_else(|| lower.split_once(" in "))
+        .or_else(|| lower.split_once(" -> "))?;
+    let (time_tok, src_z) = lhs.trim().split_once(' ')?;
+    let (hh_s, mm_s) = time_tok.split_once(':')?;
+    let hh: i32 = hh_s.parse().ok()?;
+    let mm: i32 = mm_s.parse().ok()?;
+    if !(0..=23).contains(&hh) || !(0..=59).contains(&mm) {
+        return None;
+    }
+    let (src_off, _) = tz_offset_minutes(src_z)?;
+    let (dst_off, dst_lbl) = tz_offset_minutes(rhs)?;
+    let total = hh * 60 + mm - src_off + dst_off;
+    let day_delta = total.div_euclid(1440);
+    let mod_min = total.rem_euclid(1440);
+    let out_h = mod_min / 60;
+    let out_m = mod_min % 60;
+    let suffix = match day_delta {
+        0 => "",
+        1 => " (+1d)",
+        -1 => " (-1d)",
+        _ => "",
+    };
+    Some(format!("= {out_h:02}:{out_m:02} {dst_lbl}{suffix}"))
+}
+
+fn spotlight_currency(lower: &str) -> Option<String> {
+    let (lhs, rhs) = lower
+        .split_once(" to ")
+        .or_else(|| lower.split_once(" in "))
+        .or_else(|| lower.split_once(" -> "))?;
+    let lhs = lhs.trim();
+    let dst_u = rhs.trim();
+    let mut split_at = 0usize;
+    for (i, ch) in lhs.char_indices() {
+        if ch.is_ascii_digit() || matches!(ch, '.' | ',' | '+' | '-') && (i == 0 || split_at > 0) {
+            split_at = i + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if split_at == 0 {
+        return None;
+    }
+    let val: f64 = lhs[..split_at].replace(',', "").parse().ok()?;
+    if !val.is_finite() {
+        return None;
+    }
+    let src_u = lhs[split_at..].trim();
+    let src_r = fx_rate_for(src_u)?;
+    let dst_r = fx_rate_for(dst_u)?;
+    let dst_lbl = fx_code_label(dst_u);
+    if dst_lbl.is_empty() {
+        return None;
+    }
+    let converted = (val / src_r) * dst_r;
+    Some(format!("= {} {dst_lbl}", format_currency_amount(converted, dst_lbl)))
+}
+
+/// Unified 0 ms Spotlight answer engine for Start Search:
+/// handles Base (`255 to hex`), Percent (`15% of 2400`), Timezone (`14:00 utc to wib`),
+/// Currency (`100 usd to idr`, 1x/day background FX cache + offline fallback), and Units.
+pub fn w12_spotlight_answer(q: &str) -> Option<String> {
+    let raw = c_str(q).trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let lower = raw.to_ascii_lowercase();
+    spotlight_base_convert(&lower)
+        .or_else(|| spotlight_percent(&lower))
+        .or_else(|| spotlight_timezone(&lower))
+        .or_else(|| spotlight_currency(&lower))
+        .or_else(|| w12_unit_convert(raw))
+}
+
 /// True when the text has digits and operators and nothing but calculator characters; 'x' only between two numbers.
 pub fn w12_calc_looks_like(q: &str) -> bool {
     let q: Vec<char> = c_str(q).chars().collect();

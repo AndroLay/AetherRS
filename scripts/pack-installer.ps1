@@ -9,7 +9,9 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $relDir = Join-Path $repoRoot 'target\release'
 if (Test-Path $relDir) {
-    Get-ChildItem -Path $relDir -Filter '*.exe' | Where-Object { $_.Name -ne 'AetherRS-Setup.exe' } | ForEach-Object {
+    Get-ChildItem -Path $relDir -Filter '*.exe' | Where-Object {
+        $_.Name -ne 'AetherRS-Setup.exe' -and $_.Name -ne 'aether-ui-demo.exe'
+    } | ForEach-Object {
         $dst = Join-Path $SourceDir $_.Name
         if (-not (Test-Path $dst) -or $_.LastWriteTimeUtc -gt (Get-Item $dst).LastWriteTimeUtc -or $_.Length -ne (Get-Item $dst).Length) {
             Copy-Item -Force $_.FullName $dst

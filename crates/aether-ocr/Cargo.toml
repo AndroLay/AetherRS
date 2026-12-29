@@ -1,0 +1,18 @@
+[package]
+name = "aether-ocr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Isolated on-device Windows WinRT OCR engine shared by AetherRS Snip and Photos"
+
+[dependencies]
+windows = { version = "0.61", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+] }
+windows-core = "0.61"

@@ -94,20 +94,21 @@ pub fn history(limit: i32) -> Result<Vec<WinUpdateHistory>, String> {
     }
 }
 
-struct Com;
+struct Com(bool);
 
 impl Com {
     fn start() -> Self {
-        // SAFETY: paired with CoUninitialize in Drop, on the same thread.
-        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        Com
+        // SAFETY: paired with CoUninitialize in Drop only when this call succeeded, on the same thread.
+        Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
     }
 }
 
 impl Drop for Com {
     fn drop(&mut self) {
-        // SAFETY: pairs with start().
-        unsafe { CoUninitialize() };
+        if self.0 {
+            // SAFETY: pairs with successful CoInitializeEx in start().
+            unsafe { CoUninitialize() };
+        }
     }
 }
 

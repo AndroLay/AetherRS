@@ -191,7 +191,7 @@ pub fn command(open: Open) -> Option<(PathBuf, String)> {
         Open::Panel(cpl) => (sys.join("rundll32.exe"), format!("shell32.dll,Control_RunDLL {}", sys.join(cpl).display())),
         Open::Classic => (sys.join("rundll32.exe"), "shell32.dll,Control_RunDLL".to_string()),
         Open::PathTool(exe, args) => (resolve_on_path(exe).unwrap_or_else(|| PathBuf::from(exe)), args.to_string()),
-        Open::Aether(exe, args) => (crate::aether_settings::model::install_dir().join(exe), args.to_string()),
+        Open::Aether(exe, args) => (aether_core::ini::install_dir().join(exe), args.to_string()),
         Open::Page(_) => return None,
     })
 }
@@ -252,7 +252,7 @@ pub fn is_there(i: usize) -> bool {
     let list = THERE.get_or_init(|| {
         let sys = system32();
         let win = win_dir();
-        let inst = crate::aether_settings::model::install_dir();
+        let inst = aether_core::ini::install_dir();
         ITEMS
             .iter()
             .map(|it| match it.open {

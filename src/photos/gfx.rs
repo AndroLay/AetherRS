@@ -36,6 +36,9 @@ pub struct Fmts {
 pub struct Gfx {
     factory: ID2D1Factory,
     dw: IDWriteFactory,
+    /// Primary GPU-accelerated Direct2D window target (`120-144 Hz` smooth scrolling & zooming).
+    pub hw_rt: Option<ID2D1HwndRenderTarget>,
+    /// Automatic software fallback when `AETHER_SOFT=1` or hardware target creation fails.
     pub rt: Option<ID2D1DCRenderTarget>,
     mem_dc: HDC,
     dib: HBITMAP,
@@ -80,28 +83,21 @@ struct Pal {
 }
 
 fn pal(dark: bool) -> Pal {
-    if dark {
-        Pal {
-            bar: gray(0.125),
-            canvas: gray(0.098),
-            text: gray(1.0),
-            dim: gray(0.72),
-            hover: rgba(1.0, 1.0, 1.0, 0.08),
-            press: rgba(1.0, 1.0, 1.0, 0.05),
-            line: rgba(1.0, 1.0, 1.0, 0.09),
-            float: rgba(0.17, 0.17, 0.17, 0.92),
-        }
+    let live = aether_ui::ThemeTokens::load_live();
+    let th = if live.dark == dark {
+        live
     } else {
-        Pal {
-            bar: gray(0.953),
-            canvas: gray(0.976),
-            text: gray(0.1),
-            dim: gray(0.38),
-            hover: rgba(0.0, 0.0, 0.0, 0.06),
-            press: rgba(0.0, 0.0, 0.0, 0.04),
-            line: rgba(0.0, 0.0, 0.0, 0.08),
-            float: rgba(0.99, 0.99, 0.99, 0.94),
-        }
+        aether_ui::ThemeTokens::from_mode_and_accent(dark, live.accent_rgb)
+    };
+    Pal {
+        bar: th.sidebar_bg.to_d2d(),
+        canvas: th.bg_bottom.to_d2d(),
+        text: th.text_primary.to_d2d(),
+        dim: th.text_secondary.to_d2d(),
+        hover: th.card_hover.to_d2d(),
+        press: th.pill_bg.to_d2d(),
+        line: th.sidebar_border.to_d2d(),
+        float: th.glass_bg.to_d2d(),
     }
 }
 
@@ -132,6 +128,7 @@ impl Gfx {
             Some(Gfx {
                 factory,
                 dw,
+                hw_rt: None,
                 rt: None,
                 mem_dc: HDC::default(),
                 dib: HBITMAP::default(),
@@ -217,7 +214,8 @@ impl Gfx {
         })
     }
 
-    /// Create the lightweight software DCRenderTarget + DIB backbuffer (0 MB DXGI/D3D overhead, 100% crisp).
+    /// Create GPU Hardware `ID2D1HwndRenderTarget` first (with automatic software `DCRenderTarget`
+    /// fallback when `AETHER_SOFT=1` or GPU creation fails).
     pub fn ensure(&mut self, h: HWND, scale: f32) -> bool {
         if self.fmts.is_none() || self.fmt_scale != scale {
             self.fmts = self.make_fmts(scale).ok();
@@ -231,11 +229,41 @@ impl Gfx {
         if rc.right <= 1 || rc.bottom <= 1 {
             return false;
         }
+        let force_soft = std::env::var_os("AETHER_SOFT").is_some_and(|v| v == "1");
+        if !force_soft && self.hw_rt.is_none() && self.rt.is_none() {
+            let props = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                usage: D2D1_RENDER_TARGET_USAGE_NONE,
+                minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+            };
+            let hprops = D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                hwnd: h,
+                pixelSize: D2D_SIZE_U { width: rc.right as u32, height: rc.bottom as u32 },
+                presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+            };
+            if let Ok(hw) = unsafe { self.factory.CreateHwndRenderTarget(&props, &hprops) } {
+                self.hw_rt = Some(hw);
+                self.buf_w = rc.right;
+                self.buf_h = rc.bottom;
+            }
+        }
+        if let Some(hw) = &self.hw_rt {
+            if self.buf_w != rc.right || self.buf_h != rc.bottom {
+                let sz = D2D_SIZE_U { width: rc.right as u32, height: rc.bottom as u32 };
+                if unsafe { hw.Resize(&sz) }.is_ok() {
+                    self.buf_w = rc.right;
+                    self.buf_h = rc.bottom;
+                }
+            }
+            return self.fmts.is_some();
+        }
         if !self.ensure_dib(rc.right, rc.bottom) {
             return false;
         }
         if self.rt.is_none() {
-            // SAFETY: single-threaded software DCRenderTarget avoids ~110 MB GPU driver commit.
             unsafe {
                 let props = D2D1_RENDER_TARGET_PROPERTIES {
                     r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
@@ -255,11 +283,20 @@ impl Gfx {
 
     pub fn resize(&mut self, w: u32, h: u32) {
         if w > 1 && h > 1 {
-            let _ = self.ensure_dib(w as i32, h as i32);
+            if let Some(hw) = &self.hw_rt {
+                let sz = D2D_SIZE_U { width: w, height: h };
+                if unsafe { hw.Resize(&sz) }.is_ok() {
+                    self.buf_w = w as i32;
+                    self.buf_h = h as i32;
+                }
+            } else {
+                let _ = self.ensure_dib(w as i32, h as i32);
+            }
         }
     }
 
     pub fn lost(&mut self) {
+        self.hw_rt = None;
         self.rt = None;
         self.free_dib();
     }
@@ -276,14 +313,18 @@ impl Gfx {
         }
     }
 
-    /// Upload decoded pixels to the GPU.
+    /// Upload decoded pixels to the active Direct2D target (Hardware GPU or Software fallback).
     pub fn bitmap(&self, px: &[u8], w: u32, h: u32) -> Option<ID2D1Bitmap> {
-        let rt = self.rt.as_ref()?;
         let props = D2D1_BITMAP_PROPERTIES {
             pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
             dpiX: 96.0,
             dpiY: 96.0,
         };
+        if let Some(hw) = &self.hw_rt {
+            let rt: &ID2D1RenderTarget = hw;
+            return unsafe { rt.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(px.as_ptr() as *const _), w * 4, &props) }.ok();
+        }
+        let rt = self.rt.as_ref()?;
         // SAFETY: `px` holds h rows of w*4 bytes and lives for the call (the bitmap copies it).
         unsafe { rt.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(px.as_ptr() as *const _), w * 4, &props) }.ok()
     }
@@ -354,13 +395,24 @@ pub fn paint(v: &mut View, hdc: HDC) {
             }
         }
     }
-    let Some(rtw) = v.gfx.rt.clone() else { return };
-    let bind_rc = RECT { left: 0, top: 0, right: bw, bottom: bh };
-    // SAFETY: mem_dc holds our valid 32-bit DIB section of size bw x bh.
-    if unsafe { rtw.BindDC(mem_dc, &bind_rc) }.is_err() {
-        return;
+    let hw_clone = v.gfx.hw_rt.clone();
+    let dc_clone = v.gfx.rt.clone();
+    let is_hw = hw_clone.is_some();
+    if !is_hw {
+        let Some(ref rtw) = dc_clone else { return };
+        let bind_rc = RECT { left: 0, top: 0, right: bw, bottom: bh };
+        if unsafe { rtw.BindDC(mem_dc, &bind_rc) }.is_err() {
+            return;
+        }
     }
-    let rt: &ID2D1RenderTarget = &rtw;
+    let rt_storage: ID2D1RenderTarget = if let Some(hw) = hw_clone {
+        hw.into()
+    } else if let Some(dc) = dc_clone {
+        dc.into()
+    } else {
+        return;
+    };
+    let rt: &ID2D1RenderTarget = &rt_storage;
     let Some(fm) = v.gfx.fmts.clone() else { return };
     let f = &fm;
     // SAFETY: drawing on the UI thread between BeginDraw and EndDraw.
@@ -372,9 +424,26 @@ pub fn paint(v: &mut View, hdc: HDC) {
         rt.Clear(Some(&if shell { gray(0.0) } else { pl.canvas }));
     }
     if v.gallery_mode {
-        paint_gallery(&p, &pl, v, cw, ch);
-        // Short notice ("Added to Favorites") near the bottom.
-        if let Some(t) = v.toast_text() {
+        if v.compare_mode && v.compare_paths.len() == 2 {
+            paint_compare_view(&p, &pl, v, cw, ch);
+        } else {
+            paint_gallery(&p, &pl, v, cw, ch);
+            if let Some(q_gi) = v.quick_look_idx {
+                paint_quick_look(&p, &pl, v, q_gi, cw, ch);
+            }
+        }
+        // Interactive Undo Delete toast (for 6 seconds after deletion) or short notice.
+        let undo_active = v.last_deleted.as_ref().is_some_and(|(_, at)| at.elapsed().as_secs() < 6);
+        if undo_active {
+            let msg = "Deleted to Recycle Bin  \u{00B7}  Undo (Ctrl+Z)";
+            let tw = v.gfx.text_w(msg, false) + 38.0 * s;
+            let mx = cw * 0.5;
+            let r = rect(mx - tw / 2.0, ch - 62.0 * s, mx + tw / 2.0, ch - 24.0 * s);
+            let acc = crate::aether_settings::ui::accent(v.dark);
+            p.fill(r, 8.0 * s, if v.hot == Some(Hit::UndoDelete) { acc } else { pl.float });
+            p.text(msg, &f.center, r, if v.hot == Some(Hit::UndoDelete) { gray(1.0) } else { pl.text });
+            v.hits.push((r, Hit::UndoDelete));
+        } else if let Some(t) = v.toast_text() {
             let tw = v.gfx.text_w(&t, false) + 32.0 * s;
             let mx = cw * 0.5;
             let r = rect(mx - tw / 2.0, ch - 60.0 * s, mx + tw / 2.0, ch - 24.0 * s);
@@ -386,9 +455,11 @@ pub fn paint(v: &mut View, hdc: HDC) {
             if e.code().0 == D2DERR_RECREATE_TARGET {
                 v.gfx.lost();
                 v.bmp = None;
+                v.edit_bmp = None;
+                v.edit_filter_bmps.clear();
                 v.thumb_bmps.clear();
             }
-        } else if !hdc.0.is_null() {
+        } else if !is_hw && !hdc.0.is_null() {
             unsafe {
                 let _ = BitBlt(hdc, 0, 0, bw, bh, Some(mem_dc), 0, 0, SRCCOPY);
             }
@@ -398,8 +469,12 @@ pub fn paint(v: &mut View, hdc: HDC) {
     let area = v.area();
     v.layout_zoom();
 
-    // Picture.
-    let active_bmp = if v.edit_mode { v.edit_bmp.clone().or_else(|| v.bmp.clone()) } else { v.bmp.clone() };
+    // Picture (`Hold \` in Editor shows unedited original instantaneously).
+    let active_bmp = if v.edit_mode && !v.edit_compare_orig {
+        v.edit_bmp.clone().or_else(|| v.bmp.clone())
+    } else {
+        v.bmp.clone()
+    };
     if let (Some(bmp), Some(d)) = (active_bmp, v.cur.clone()) {
         let (q, flip) = v.turns();
         let fl = if flip { -1.0 } else { 1.0 };
@@ -426,7 +501,7 @@ pub fn paint(v: &mut View, hdc: HDC) {
         let (hw, hh) = (d.w as f32 / 2.0, d.h as f32 / 2.0);
         let dest = rect(-hw, -hh, hw, hh);
         let eff = v.zoom * d.src_w as f32 / d.w.max(1) as f32;
-        let mode = if eff >= 3.0 {
+        let mode = if eff >= 4.0 {
             D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR
         } else {
             D2D1_BITMAP_INTERPOLATION_MODE_LINEAR
@@ -539,6 +614,32 @@ pub fn paint(v: &mut View, hdc: HDC) {
             for hr in handles {
                 p.fill(hr, 1.5 * s, gray(1.0));
             }
+            // Photos v2 Passive Aspect Ratio Detector pill (strictly informational, zero snapping).
+            if let Some(d) = &v.cur {
+                let (orig_w, orig_h) = if (v.turns().0 % 2) == 1 {
+                    (d.src_h as f32, d.src_w as f32)
+                } else {
+                    (d.src_w as f32, d.src_h as f32)
+                };
+                let cw_px = ((c[2] - c[0]) * orig_w).round().max(1.0);
+                let ch_px = ((c[3] - c[1]) * orig_h).round().max(1.0);
+                let detected = super::edit::detect_passive_ratio(cw_px, ch_px, orig_w, orig_h);
+                let label = match detected {
+                    Some(r) if r.exact => format!("{} × {} px · {}", cw_px as u32, ch_px as u32, r.label),
+                    Some(r) => format!("{} × {} px · ≈ {}", cw_px as u32, ch_px as u32, r.label),
+                    None => format!("{} × {} px", cw_px as u32, ch_px as u32),
+                };
+                let pw = (v.gfx.text_w(&label, true) + 22.0 * s).max(110.0 * s);
+                let ph = 24.0 * s;
+                let px = (mx_c - pw * 0.5).clamp(area.left + 8.0 * s, (area.right - pw - 8.0 * s).max(area.left + 8.0 * s));
+                let py = (cr.top - ph - 10.0 * s).max(area.top + 8.0 * s);
+                let pr = rect(px, py, px + pw, py + ph);
+                let acc = crate::aether_settings::ui::accent(v.dark);
+                let pill_bg = if detected.is_some_and(|r| r.exact) { acc } else { pl.float };
+                let pill_fg = if detected.is_some_and(|r| r.exact) { gray(1.0) } else { pl.text };
+                p.fill(pr, ph * 0.5, pill_bg);
+                p.text(&label, &f.center, pr, pill_fg);
+            }
         }
     }
 
@@ -608,15 +709,17 @@ pub fn paint(v: &mut View, hdc: HDC) {
         }
     }
 
-    // SAFETY: end of the frame begun above, then blit crisp DIB to window DC.
+    // SAFETY: end of the frame begun above; blit only when running software DIB fallback.
     let res = unsafe { rt.EndDraw(None, None) };
     if let Err(e) = res {
         if e.code().0 == D2DERR_RECREATE_TARGET {
             v.gfx.lost();
             v.bmp = None;
+            v.edit_bmp = None;
+            v.edit_filter_bmps.clear();
             v.thumb_bmps.clear();
         }
-    } else if !hdc.0.is_null() {
+    } else if !is_hw && !hdc.0.is_null() {
         // SAFETY: hdc is valid from BeginPaint and mem_dc holds our DIB section.
         unsafe {
             let _ = BitBlt(hdc, 0, 0, bw, bh, Some(mem_dc), 0, 0, SRCCOPY);
@@ -822,6 +925,30 @@ fn info_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
         };
         y += hgt + 14.0 * s;
     }
+    if !v.info_palette.is_empty() && y + 48.0 * s < ch {
+        p.text("Dominant colors", &p.f.dim, rect(l + 20.0 * s, y, l + 20.0 * s + tw, y + 18.0 * s), pl.dim);
+        y += 22.0 * s;
+        let sw = 24.0 * s;
+        let gap = 7.0 * s;
+        for (i, &rgb) in v.info_palette.iter().take(8).enumerate() {
+            let sx = l + 20.0 * s + i as f32 * (sw + gap);
+            if sx + sw > cw - 12.0 * s {
+                break;
+            }
+            let c = rgba(
+                ((rgb >> 16) & 0xFF) as f32 / 255.0,
+                ((rgb >> 8) & 0xFF) as f32 / 255.0,
+                (rgb & 0xFF) as f32 / 255.0,
+                1.0,
+            );
+            let r = rect(sx, y, sx + sw, y + sw);
+            p.fill(r, 6.0 * s, c);
+            unsafe {
+                p.br.SetColor(&pl.line);
+                p.rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r, radiusX: 6.0 * s, radiusY: 6.0 * s }, &p.br, 1.0, None);
+            }
+        }
+    }
 }
 
 impl Gfx {
@@ -934,13 +1061,26 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
         rx = sz_r.left - 8.0 * s;
     }
 
-    let fit_lbl = if v.gallery_fit { "View: Fit" } else { "View: Crop" };
-    let fit_w = 82.0 * s;
+    let fit_lbl = match v.gallery_view {
+        1 => "View: Fit",
+        2 => "View: Justified",
+        _ => "View: Crop",
+    };
+    let fit_w = if v.gallery_view == 2 { 108.0 * s } else { 82.0 * s };
     if rx - fit_w > 180.0 * s {
         let fit_r = rect(rx - fit_w, top_y, rx, bot_y);
         p.fill(fit_r, 6.0 * s, if v.hot == Some(Hit::GalFit) { pl.hover } else { pl.canvas });
         p.text(fit_lbl, &p.f.center, fit_r, pl.text);
         v.hits.push((fit_r, Hit::GalFit));
+        rx = fit_r.left - 8.0 * s;
+    }
+
+    // Compare Side-by-Side CTA when exactly 2 photos are multi-selected (`Ctrl+Click`).
+    if v.gallery_selected.len() == 2 && rx - 116.0 * s > 180.0 * s {
+        let cmp_r = rect(rx - 116.0 * s, top_y, rx, bot_y);
+        p.fill(cmp_r, 6.0 * s, acc);
+        p.text("Compare (2)", &p.f.center, cmp_r, on_acc);
+        v.hits.push((cmp_r, Hit::GalCompare));
     }
 
     // Left sidebar (responsive & scrollable: shown when window width >= 620 DIPs).
@@ -1103,15 +1243,51 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
     let cols = ((grid_w + gap) / tile_target).floor().clamp(2.0, 9.0) as usize;
     let cell = ((grid_w - gap * (cols - 1) as f32) / cols as f32).floor().max(80.0 * s);
     let hdr_h = 30.0 * s;
+    let justified = v.gallery_view == 2;
 
-    // First pass: total height for scroll bounds.
+    // Precompute per-section item rectangles (either uniform square grid or Justified masonry via aether_ui).
+    let mut section_layouts: Vec<(String, Vec<(usize, D2D_RECT_F)>, f32)> = Vec::with_capacity(sections.len());
     let mut total_h = pad;
-    for (hdr, items) in &sections {
+    for (hdr, items) in sections {
         if !hdr.is_empty() {
             total_h += hdr_h;
         }
-        let rows = (items.len() + cols - 1) / cols;
-        total_h += rows as f32 * (cell + gap) + 10.0 * s;
+        let mut rects = Vec::with_capacity(items.len());
+        let sec_h = if justified {
+            let jitems: Vec<aether_ui::layout::JustifiedItem> = items
+                .iter()
+                .map(|&gi| {
+                    let path = &v.gallery_items[gi].path;
+                    v.thumb_bmps
+                        .get(path)
+                        .map(|tb| {
+                            let sz = unsafe { tb.GetSize() };
+                            aether_ui::layout::JustifiedItem {
+                                width: sz.width.max(1.0).round() as u32,
+                                height: sz.height.max(1.0).round() as u32,
+                            }
+                        })
+                        .unwrap_or(aether_ui::layout::JustifiedItem { width: 4, height: 3 })
+                })
+                .collect();
+            let (jrects, jh) = aether_ui::layout::layout_justified(&jitems, 0.0, 0.0, grid_w, tile_target * 0.95, gap);
+            for (&gi, jr) in items.iter().zip(jrects.into_iter()) {
+                rects.push((gi, rect(jr.rect.x, jr.rect.y, jr.rect.right(), jr.rect.bottom())));
+            }
+            jh + 10.0 * s
+        } else {
+            for (slot, &gi) in items.iter().enumerate() {
+                let r_idx = slot / cols;
+                let c_idx = slot % cols;
+                let tx = c_idx as f32 * (cell + gap);
+                let ty = r_idx as f32 * (cell + gap);
+                rects.push((gi, rect(tx, ty, tx + cell, ty + cell)));
+            }
+            let rows = (items.len() + cols - 1) / cols;
+            rows as f32 * (cell + gap) + 10.0 * s
+        };
+        total_h += sec_h;
+        section_layouts.push((hdr, rects, sec_h));
     }
     let vp_h = (vp.bottom - vp.top).max(1.0);
     v.gallery_max_scroll = (total_h - vp_h).max(0.0);
@@ -1126,7 +1302,11 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
     }
 
     let mut y = vp.top + pad - v.gallery_scroll;
-    for (hdr, items) in &sections {
+    let mut top_visible_hdr = String::new();
+    for (hdr, items, sec_h) in &section_layouts {
+        if !hdr.is_empty() && top_visible_hdr.is_empty() && y + *sec_h >= vp.top {
+            top_visible_hdr = hdr.clone();
+        }
         if !hdr.is_empty() {
             if y + hdr_h >= vp.top - 10.0 * s && y <= vp.bottom + 10.0 * s {
                 let title_hdr = format!("{hdr}  \u{00B7}  {}", items.len());
@@ -1134,12 +1314,8 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
             }
             y += hdr_h;
         }
-        for (slot, &gi) in items.iter().enumerate() {
-            let r_idx = slot / cols;
-            let c_idx = slot % cols;
-            let tx = vp.left + pad + c_idx as f32 * (cell + gap);
-            let ty = y + r_idx as f32 * (cell + gap);
-            let tr = rect(tx, ty, tx + cell, ty + cell);
+        for &(gi, rel) in items {
+            let tr = rect(vp.left + pad + rel.left, y + rel.top, vp.left + pad + rel.right, y + rel.bottom);
 
             let in_prefetch = tr.bottom >= vp.top - cell * 1.5 && tr.top <= vp.bottom + cell * 1.5;
             if in_prefetch && need_thumbs.len() < 40 {
@@ -1159,6 +1335,7 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
 
             let path = v.gallery_items[gi].path.clone();
             let is_fav = v.favorites.contains(&path.trim().to_ascii_lowercase());
+            let is_sel = v.gallery_selected.contains(&gi);
             let hovered_card = inside(&tr, mx, my) && my >= vp.top && my <= vp.bottom;
 
             // Card container.
@@ -1166,7 +1343,7 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
             if let Some(tb) = v.thumb_bmps.get(&path) {
                 let sz = unsafe { tb.GetSize() };
                 let (sw, sh) = (sz.width.max(1.0), sz.height.max(1.0));
-                if v.gallery_fit {
+                if v.gallery_view == 1 {
                     // Aspect-preserving Fit mode (uncropped preview inside tile).
                     let aw = (tr.right - tr.left - 8.0 * s).max(1.0);
                     let ah = (tr.bottom - tr.top - 8.0 * s).max(1.0);
@@ -1178,6 +1355,12 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
                     let dst = rect(dl, dt, dl + dw, dt + dh);
                     unsafe {
                         p.rt.DrawBitmap(tb, Some(&dst), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+                    }
+                } else if v.gallery_view == 2 {
+                    // Justified mode: tile already matches photo aspect ratio.
+                    let clip_r = rect(tr.left + 1.0, tr.top + 1.0, tr.right - 1.0, tr.bottom - 1.0);
+                    unsafe {
+                        p.rt.DrawBitmap(tb, Some(&clip_r), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
                     }
                 } else {
                     // Center-crop square (aspect fill) with sharp DPI-matched Fant thumbnail.
@@ -1194,17 +1377,25 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
                 p.glyph('\u{E91B}', tr, pl.dim);
             }
 
-            // Crisp hover border & bottom filename scrim.
-            if hovered_card {
+            // Crisp hover or multi-select border & checkmark badge.
+            if is_sel || hovered_card {
                 unsafe {
                     p.br.SetColor(&acc);
                     p.rt.DrawRoundedRectangle(
                         &D2D1_ROUNDED_RECT { rect: tr, radiusX: 8.0 * s, radiusY: 8.0 * s },
                         &p.br,
-                        2.0 * s,
+                        if is_sel { 2.8 * s } else { 2.0 * s },
                         None,
                     );
                 }
+            }
+            if is_sel {
+                let cb = 22.0 * s;
+                let cr = rect(tr.left + 7.0 * s, tr.top + 7.0 * s, tr.left + 7.0 * s + cb, tr.top + 7.0 * s + cb);
+                p.fill(cr, cb * 0.5, acc);
+                p.glyph('\u{E73E}', cr, on_acc);
+            }
+            if hovered_card {
                 let scrim = rect(tr.left, tr.bottom - 30.0 * s, tr.right, tr.bottom);
                 p.fill(scrim, 0.0, rgba(0.0, 0.0, 0.0, 0.58));
                 let fname = super::img::name_of(&path);
@@ -1252,24 +1443,133 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
                 }
             }
         }
-        let rows = (items.len() + cols - 1) / cols;
-        y += rows as f32 * (cell + gap) + 10.0 * s;
+        y += *sec_h;
     }
 
     unsafe {
         p.rt.PopAxisAlignedClip();
     }
 
-    // Scrollbar thumb when content overflows.
+    v.gal_scrubber_label = top_visible_hdr;
+    // ScrollArea::WithScrubberLabel: interactive 14 DIP hit-strip + floating date capsule (`Dec 2026`).
     if v.gallery_max_scroll > 1.0 {
         let track_h = (vp_h - 12.0 * s).max(20.0);
         let thumb_h = (track_h * vp_h / total_h.max(vp_h)).clamp(28.0 * s, track_h);
-        let thumb_y = vp.top + 6.0 * s + (track_h - thumb_h) * (v.gallery_scroll / v.gallery_max_scroll);
-        p.fill(rect(cw - 8.0 * s, thumb_y, cw - 3.0 * s, thumb_y + thumb_h), 2.5 * s, pl.dim);
+        let frac = (v.gallery_scroll / v.gallery_max_scroll).clamp(0.0, 1.0);
+        let thumb_y = vp.top + 6.0 * s + (track_h - thumb_h) * frac;
+        let hit_strip = rect(cw - 14.0 * s, vp.top + 6.0 * s, cw, vp.bottom - 6.0 * s);
+        v.gal_scroll_track = hit_strip;
+        let active_sb = v.gal_scroll_drag || v.hot == Some(Hit::GalScrollbar);
+        let thumb_w = if active_sb { 7.0 * s } else { 4.0 * s };
+        p.fill(
+            rect(cw - thumb_w - 3.0 * s, thumb_y, cw - 3.0 * s, thumb_y + thumb_h),
+            thumb_w * 0.5,
+            if active_sb { acc } else { pl.dim },
+        );
+        v.hits.push((hit_strip, Hit::GalScrollbar));
+        if active_sb && !v.gal_scrubber_label.is_empty() {
+            let lbl = v.gal_scrubber_label.clone();
+            let pw = (v.gfx.text_w(&lbl, true) + 22.0 * s).max(68.0 * s);
+            let ph = 26.0 * s;
+            let py = (thumb_y + (thumb_h - ph) * 0.5).clamp(vp.top + 8.0 * s, vp.bottom - ph - 8.0 * s);
+            let pr = rect(cw - 16.0 * s - pw, py, cw - 16.0 * s, py + ph);
+            p.fill(pr, ph * 0.5, pl.float);
+            unsafe {
+                p.br.SetColor(&acc);
+                p.rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: pr, radiusX: ph * 0.5, radiusY: ph * 0.5 }, &p.br, 1.2 * s, None);
+            }
+            p.text(&lbl, &p.f.center, pr, pl.text);
+        }
+    } else {
+        v.gal_scroll_track = D2D_RECT_F::default();
     }
 
     if !need_thumbs.is_empty() {
         super::img::enqueue_thumbs(v.h, need_thumbs);
+    }
+}
+
+/// Gallery Quick Look (`Space`) floating lightbox preview card.
+fn paint_quick_look(p: &P, pl: &Pal, v: &mut View, gi: usize, cw: f32, ch: f32) {
+    let Some(item) = v.gallery_items.get(gi).cloned() else { return };
+    let s = v.scale;
+    p.fill(rect(0.0, 0.0, cw, ch), 0.0, rgba(0.0, 0.0, 0.0, 0.72));
+    let card_w = (cw * 0.84).clamp(320.0 * s, 1120.0 * s);
+    let card_h = (ch * 0.84).clamp(240.0 * s, 820.0 * s);
+    let cr = rect((cw - card_w) * 0.5, (ch - card_h) * 0.5, (cw + card_w) * 0.5, (ch + card_h) * 0.5);
+    p.fill(cr, 12.0 * s, pl.bar);
+    let hdr_h = 44.0 * s;
+    let fname = super::img::name_of(&item.path);
+    p.text(fname, &p.f.title, rect(cr.left + 16.0 * s, cr.top, cr.right - 96.0 * s, cr.top + hdr_h), pl.text);
+    let close_r = rect(cr.right - 40.0 * s, cr.top + 6.0 * s, cr.right - 8.0 * s, cr.top + hdr_h - 6.0 * s);
+    if v.hot == Some(Hit::QuickLookClose) {
+        p.fill(close_r, 6.0 * s, pl.hover);
+    }
+    p.glyph('\u{E711}', close_r, pl.text);
+    v.hits.push((close_r, Hit::QuickLookClose));
+
+    let img_box = rect(cr.left + 16.0 * s, cr.top + hdr_h, cr.right - 16.0 * s, cr.bottom - 36.0 * s);
+    if let Some(tb) = v.thumb_bmps.get(&item.path) {
+        let sz = unsafe { tb.GetSize() };
+        let (sw, sh) = (sz.width.max(1.0), sz.height.max(1.0));
+        let k = ((img_box.right - img_box.left) / sw).min((img_box.bottom - img_box.top) / sh);
+        let (dw, dh) = (sw * k, sh * k);
+        let dst = rect(
+            img_box.left + ((img_box.right - img_box.left) - dw) * 0.5,
+            img_box.top + ((img_box.bottom - img_box.top) - dh) * 0.5,
+            img_box.left + ((img_box.right - img_box.left) + dw) * 0.5,
+            img_box.top + ((img_box.bottom - img_box.top) + dh) * 0.5,
+        );
+        unsafe { p.rt.DrawBitmap(tb, Some(&dst), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
+    }
+    p.text(
+        "Space / Esc to close  \u{00B7}  Enter to open full viewer",
+        &p.f.center,
+        rect(cr.left, cr.bottom - 32.0 * s, cr.right, cr.bottom - 6.0 * s),
+        pl.dim,
+    );
+}
+
+/// Side-by-Side 2-Photo Comparison view launched from Gallery multi-select (`Compare (2)`).
+fn paint_compare_view(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
+    let s = v.scale;
+    let bar_h = BAR * s;
+    p.fill(rect(0.0, 0.0, cw, bar_h), 0.0, pl.bar);
+    p.fill(rect(0.0, bar_h - 1.0, cw, bar_h), 0.0, pl.line);
+    p.text("Compare Side-by-Side", &p.f.title, rect(18.0 * s, 0.0, cw - 160.0 * s, bar_h), pl.text);
+    let back_r = rect(cw - 134.0 * s, 7.0 * s, cw - 14.0 * s, bar_h - 7.0 * s);
+    p.fill(back_r, 6.0 * s, if v.hot == Some(Hit::CompareClose) { pl.hover } else { pl.canvas });
+    p.text("Done (Esc)", &p.f.center, back_r, pl.text);
+    v.hits.push((back_r, Hit::CompareClose));
+
+    let mid = cw * 0.5;
+    p.fill(rect(mid - 0.5, bar_h, mid + 0.5, ch), 0.0, pl.line);
+    let paths = v.compare_paths.clone();
+    for (idx, path) in paths.iter().take(2).enumerate() {
+        let pane = if idx == 0 {
+            rect(16.0 * s, bar_h + 16.0 * s, mid - 16.0 * s, ch - 46.0 * s)
+        } else {
+            rect(mid + 16.0 * s, bar_h + 16.0 * s, cw - 16.0 * s, ch - 46.0 * s)
+        };
+        if let Some(tb) = v.thumb_bmps.get(path) {
+            let sz = unsafe { tb.GetSize() };
+            let (sw, sh) = (sz.width.max(1.0), sz.height.max(1.0));
+            let k = ((pane.right - pane.left) / sw).min((pane.bottom - pane.top) / sh);
+            let (dw, dh) = (sw * k, sh * k);
+            let dst = rect(
+                pane.left + ((pane.right - pane.left) - dw) * 0.5,
+                pane.top + ((pane.bottom - pane.top) - dh) * 0.5,
+                pane.left + ((pane.right - pane.left) + dw) * 0.5,
+                pane.top + ((pane.bottom - pane.top) + dh) * 0.5,
+            );
+            unsafe { p.rt.DrawBitmap(tb, Some(&dst), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None) };
+        }
+        p.text(
+            super::img::name_of(path),
+            &p.f.center,
+            rect(pane.left, ch - 38.0 * s, pane.right, ch - 8.0 * s),
+            pl.text,
+        );
     }
 }
 
@@ -1347,7 +1647,7 @@ fn paint_editor_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
 
     let vp_h = (ch - top).max(1.0);
     let total_h = match v.edit_tab {
-        super::edit::EditTab::Crop => 360.0 * s,
+        super::edit::EditTab::Crop => 520.0 * s,
         super::edit::EditTab::Adjust => 56.0 * s + super::edit::ADJUST_ROWS.len() as f32 * 58.0 * s + 24.0 * s,
         super::edit::EditTab::Filter => 56.0 * s + 5.0 * 66.0 * s + 84.0 * s,
     };
@@ -1409,10 +1709,54 @@ fn paint_editor_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
             }
             let rows = (super::edit::CROP_PRESETS.len() + 1) / 2;
             y += rows as f32 * (ph + 8.0 * s) + 14.0 * s;
+
+            // Straighten Dial (-45° .. +45°).
+            draw_editor_slider(
+                p,
+                pl,
+                v,
+                acc,
+                x0,
+                x1,
+                y,
+                top,
+                ch,
+                super::edit::AdjustKey::Straighten,
+                "Straighten (°)",
+                -45,
+                45,
+            );
+            y += 62.0 * s;
+
+            // Privacy toggle: Strip EXIF & GPS metadata on save.
+            let ex_r = rect(x0, y, x1, y + 34.0 * s);
+            let ex_on = v.edit_params.strip_exif;
+            p.fill(
+                ex_r,
+                7.0 * s,
+                if ex_on { rgba(acc.r, acc.g, acc.b, 0.20) } else if v.hot == Some(Hit::EditStripExif) { pl.hover } else { pl.canvas },
+            );
+            p.glyph(
+                if ex_on { '\u{E73E}' } else { '\u{E739}' },
+                rect(ex_r.left + 8.0 * s, ex_r.top, ex_r.left + 28.0 * s, ex_r.bottom),
+                if ex_on { acc } else { pl.dim },
+            );
             p.text(
-                "Tip: Drag any white edge or corner handle to crop vertically, horizontally, or diagonally, or drag inside to move.",
+                "Strip EXIF & GPS on save",
+                &p.f.text,
+                rect(ex_r.left + 32.0 * s, ex_r.top, ex_r.right - 8.0 * s, ex_r.bottom),
+                if ex_on { acc } else { pl.text },
+            );
+            let vr = rect(ex_r.left, ex_r.top.max(top), ex_r.right, ex_r.bottom.min(ch));
+            if vr.bottom > vr.top {
+                v.hits.push((vr, Hit::EditStripExif));
+            }
+            y += 42.0 * s;
+
+            p.text(
+                "Tip: Hold \\ to compare original. Drag any edge or corner handle to crop freely.",
                 &p.f.wrap,
-                rect(x0, y, x1, y + 60.0 * s),
+                rect(x0, y, x1, y + 48.0 * s),
                 pl.dim,
             );
         }
@@ -1450,15 +1794,21 @@ fn paint_editor_panel(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
                 let hit = Hit::EditFilter(idx);
                 let active = v.edit_params.filter == idx;
                 p.fill(fr, 7.0 * s, if active { rgba(acc.r, acc.g, acc.b, 0.20) } else if v.hot == Some(hit) { pl.hover } else { pl.canvas });
-                let sw = rect(fr.left + 8.0 * s, fr.top + 8.0 * s, fr.right - 8.0 * s, fr.top + 26.0 * s);
-                p.fill(sw, 4.0 * s, swatches[idx % swatches.len()]);
+                let sw = rect(fr.left + 6.0 * s, fr.top + 6.0 * s, fr.right - 6.0 * s, fr.top + 36.0 * s);
+                if let Some(Some(fbmp)) = v.edit_filter_bmps.get(idx) {
+                    unsafe {
+                        p.rt.DrawBitmap(fbmp, Some(&sw), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+                    }
+                } else {
+                    p.fill(sw, 4.0 * s, swatches[idx % swatches.len()]);
+                }
                 if active {
                     unsafe {
                         p.br.SetColor(&acc);
                         p.rt.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: fr, radiusX: 7.0 * s, radiusY: 7.0 * s }, &p.br, 1.8 * s, None);
                     }
                 }
-                p.text(name, &p.f.center, rect(fr.left + 4.0 * s, fr.top + 28.0 * s, fr.right - 4.0 * s, fr.bottom - 4.0 * s), if active { acc } else { pl.text });
+                p.text(name, &p.f.center, rect(fr.left + 4.0 * s, fr.top + 38.0 * s, fr.right - 4.0 * s, fr.bottom - 3.0 * s), if active { acc } else { pl.text });
                 let vr = rect(fr.left, fr.top.max(top), fr.right, fr.bottom.min(ch));
                 if vr.bottom > vr.top {
                     v.hits.push((vr, hit));

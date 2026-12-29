@@ -832,11 +832,13 @@ fn tick() -> u64 {
 }
 
 fn worker_main() {
-    // SAFETY: COM per thread; CoUninitialize is its pair.
-    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    // SAFETY: COM per thread; CoUninitialize is called only when CoInitializeEx succeeds.
+    let com_own = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
     run();
-    // SAFETY: the pair of CoInitializeEx.
-    unsafe { CoUninitialize() };
+    if com_own {
+        // SAFETY: pairs with successful CoInitializeEx above.
+        unsafe { CoUninitialize() };
+    }
     RUNNING.store(false, Ordering::SeqCst);
 }
 

@@ -455,6 +455,43 @@ static LIVE_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 static LIVE_MON: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
 static LIVE_AT: SyncCell<Cell<Option<std::time::Instant>>> = SyncCell::new(Cell::new(None));
 
+/// True when the foreground window belongs to a streaming, recording, or frame-benchmark studio
+/// (OBS Studio, Streamlabs, XSplit, RivaTuner/RTSS, PresentMon) so passive GDI captures pause cleanly.
+fn capture_tool_foreground() -> bool {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.0.is_null() {
+        return false;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
+    if pid == 0 {
+        return false;
+    }
+    let Ok(proc_h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return false;
+    };
+    let mut buf = [0u16; 260];
+    let mut len = buf.len() as u32;
+    let ok = unsafe {
+        QueryFullProcessImageNameW(proc_h, PROCESS_NAME_FORMAT(0), PWSTR(buf.as_mut_ptr()), &mut len).is_ok()
+    };
+    let _ = unsafe { CloseHandle(proc_h) };
+    if !ok {
+        return false;
+    }
+    let full = from_wide(&buf[..(len as usize).min(buf.len())]);
+    let name = full.rsplit('\\').next().unwrap_or("").to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "obs64.exe" | "obs32.exe" | "streamlabs obs.exe" | "xsplit.core.exe" | "rtss.exe" | "presentmon.exe"
+    )
+}
+
 /// Captures the actual opaque desktop + open application windows behind our `WS_EX_LAYERED`
 /// Start Menu / Taskbar / panels using `SRCCOPY` (without `CAPTUREBLT`, so layered shell windows
 /// are excluded automatically with zero flicker or self-feedback!).
@@ -463,6 +500,12 @@ pub fn live_glass_capture(force: bool) -> bool {
         return false;
     }
     if !force {
+        // Capture / Game Quiet Mode (`0.8.0`): never issue passive desktop BitBlt captures
+        // while a fullscreen game or active streaming/recording studio (OBS, Streamlabs, XSplit, RTSS)
+        // is in foreground so frame pacing stays at 0% interference.
+        if super::state::FULLSCREEN.get() || capture_tool_foreground() {
+            return LIVE_SRC.borrow().is_some();
+        }
         // Never stall hover magnification frames; refresh at most every 2000ms on normal taskbar redraws
         // (panels like Start Menu & Quick Settings pass force=true when opened).
         if super::state::DOCK_MAG_GAIN.get() > 0.01 {
@@ -1100,8 +1143,9 @@ pub fn text_pair(
     unsafe {
         let _ = l.SetFontSize(fb.GetFontSize(), rb);
         let _ = l.SetFontWeight(fb.GetFontWeight(), rb);
-        if let Ok(b2) = rt.CreateSolidColorBrush(&cb, None) {
-            let _ = l.SetDrawingEffect(&b2, rb);
+        if let Some(b2) = BR2.borrow().as_ref() {
+            b2.SetColor(&cb);
+            let _ = l.SetDrawingEffect(b2, rb);
         }
     }
     set_color(ca, 1.0);

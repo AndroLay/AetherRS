@@ -491,6 +491,7 @@ pub static DW: SyncCell<RefCell<Option<IDWriteFactory>>> = SyncCell::new(RefCell
 pub static WIC: SyncCell<RefCell<Option<IWICImagingFactory>>> = SyncCell::new(RefCell::new(None));
 pub static RT: SyncCell<RefCell<Option<ID2D1DCRenderTarget>>> = SyncCell::new(RefCell::new(None));
 pub static BR: SyncCell<RefCell<Option<ID2D1SolidColorBrush>>> = SyncCell::new(RefCell::new(None));
+pub static BR2: SyncCell<RefCell<Option<ID2D1SolidColorBrush>>> = SyncCell::new(RefCell::new(None));
 pub static START_BRUSH: SyncCell<RefCell<Option<ID2D1LinearGradientBrush>>> = SyncCell::new(RefCell::new(None));
 pub static RT_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(1));
 pub static TF_TITLE: SyncCell<RefCell<Option<IDWriteTextFormat>>> = SyncCell::new(RefCell::new(None));
@@ -541,6 +542,12 @@ pub static NET_NOTIFY: SyncCell<Cell<HANDLE>> = SyncCell::new(Cell::new(HANDLE(s
 pub static BAT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static CHARGING: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static HAS_BAT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+/// Active laptop power-saving tier: 0 = AC / desktop, 1 = on battery, 2 = Windows Battery Saver or battery <= 20%.
+pub static POWER_SAVER_TIER: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
+/// `[shell] autopowersaver`: automatically soften animations & background polling on battery/Battery Saver (default on).
+pub static AUTO_POWER_SAVER: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
+/// User's saved `[shell] animpreset` so automatic battery-saver overrides never clobber `settings.ini`.
+pub static USER_ANIM_PRESET: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 pub static TIME: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 pub static TZ: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 pub static TIME_TZ: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));

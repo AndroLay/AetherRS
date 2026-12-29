@@ -949,7 +949,40 @@ pub(crate) fn is_system_flyout(cls: &str) -> bool {
 
 /// Updates the focus, full-screen and flyout states, then the pills. Called from the WinEvent hook and the timer
 /// `T_REFRESH`.
+/// Snapshot of the last stable foreground window seen by `T_FGPOLL` so idle ticks skip
+/// redundant `window_class` allocations, DWM queries, and `apply_pills(false)` calls.
+static LAST_FGPOLL_STATE: SyncCell<Cell<(isize, i32, i32, i32, i32)>> = SyncCell::new(Cell::new((0, 0, 0, 0, 0)));
+
+/// Fast-path foreground check for `T_FGPOLL` (fallback alongside `SetWinEventHook`).
+pub fn update_foreground_poll() {
+    // SAFETY: only reads window state and moves stuck system dialogs when due.
+    unsafe { super::core_c4::sweep_dialogs_if_due() };
+    let fg = unsafe { GetForegroundWindow() };
+    if !POP_OPEN.get()
+        && !QUIET.get()
+        && !fg.0.is_null()
+        && fg == LAST_APP.get()
+        && unsafe { IsWindowVisible(fg) }.as_bool()
+        && !unsafe { IsIconic(fg) }.as_bool()
+    {
+        let mut wr = RECT::default();
+        if unsafe { GetWindowRect(fg, &mut wr) }.is_ok() {
+            let cur = (fg.0 as isize, wr.left, wr.top, wr.right, wr.bottom);
+            if cur == LAST_FGPOLL_STATE.get() {
+                return;
+            }
+            LAST_FGPOLL_STATE.set(cur);
+        }
+    } else {
+        LAST_FGPOLL_STATE.set((0, 0, 0, 0, 0));
+    }
+    update_foreground(false);
+}
+
 pub fn update_foreground(force: bool) {
+    if force {
+        LAST_FGPOLL_STATE.set((0, 0, 0, 0, 0));
+    }
     // SAFETY: GetForegroundWindow has no parameters.
     let fg = unsafe { GetForegroundWindow() };
     let has_fg = !fg.0.is_null();

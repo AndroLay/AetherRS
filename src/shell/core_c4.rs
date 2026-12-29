@@ -498,99 +498,8 @@ fn is_openwith_title(h: HWND) -> bool {
         || t.contains("microsoft store")
 }
 
-/// Command line of process `pid`.
-pub fn process_cmdline(pid: u32) -> Option<String> {
-    // SAFETY: the reader only opens the process for reading and closes its handle.
-    unsafe { read_process_cmdline(pid) }
-}
-
-/// Read another process's command line directly from its PEB (64-bit) using `NtQueryInformationProcess`
-/// + `ReadProcessMemory`. Fast (~0.2 ms), zero external processes.
-unsafe fn read_process_cmdline(pid: u32) -> Option<String> {
-    use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ};
-    #[repr(C)]
-    struct ProcessBasicInfo {
-        _reserved1: usize,
-        peb_base_address: usize,
-        _reserved2: [usize; 2],
-        _unique_pid: usize,
-        _reserved3: usize,
-    }
-    #[repr(C)]
-    struct UnicodeString {
-        length: u16,
-        max_length: u16,
-        _pad: u32,
-        buffer: usize,
-    }
-    #[link(name = "ntdll")]
-    extern "system" {
-        fn NtQueryInformationProcess(
-            handle: HANDLE,
-            info_class: u32,
-            info: *mut std::ffi::c_void,
-            info_len: u32,
-            ret_len: *mut u32,
-        ) -> i32;
-    }
-    let h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid).ok()?;
-    let mut pbi: ProcessBasicInfo = std::mem::zeroed();
-    let mut ret: u32 = 0;
-    let st = NtQueryInformationProcess(
-        h,
-        0, // ProcessBasicInformation
-        &mut pbi as *mut _ as *mut std::ffi::c_void,
-        std::mem::size_of::<ProcessBasicInfo>() as u32,
-        &mut ret,
-    );
-    if st != 0 || pbi.peb_base_address == 0 {
-        let _ = CloseHandle(h);
-        return None;
-    }
-    // 64-bit PEB: ProcessParameters pointer at offset 0x20; RTL_USER_PROCESS_PARAMETERS.CommandLine at offset 0x70.
-    let mut proc_params: usize = 0;
-    let ok1 = ReadProcessMemory(
-        h,
-        (pbi.peb_base_address + 0x20) as *const std::ffi::c_void,
-        &mut proc_params as *mut _ as *mut std::ffi::c_void,
-        std::mem::size_of::<usize>(),
-        None,
-    )
-    .is_ok();
-    if !ok1 || proc_params == 0 {
-        let _ = CloseHandle(h);
-        return None;
-    }
-    let mut cmd_us: UnicodeString = std::mem::zeroed();
-    let ok2 = ReadProcessMemory(
-        h,
-        (proc_params + 0x70) as *const std::ffi::c_void,
-        &mut cmd_us as *mut _ as *mut std::ffi::c_void,
-        std::mem::size_of::<UnicodeString>(),
-        None,
-    )
-    .is_ok();
-    if !ok2 || cmd_us.length == 0 || cmd_us.buffer == 0 {
-        let _ = CloseHandle(h);
-        return None;
-    }
-    let byte_len = (cmd_us.length as usize).min(4096);
-    let mut buf = vec![0u16; byte_len / 2];
-    let ok3 = ReadProcessMemory(
-        h,
-        cmd_us.buffer as *const std::ffi::c_void,
-        buf.as_mut_ptr() as *mut std::ffi::c_void,
-        buf.len() * 2,
-        None,
-    )
-    .is_ok();
-    let _ = CloseHandle(h);
-    if !ok3 {
-        return None;
-    }
-    Some(String::from_utf16_lossy(&buf))
-}
+/// Command line of process `pid` (re-exported from `aether_core::proc`).
+pub use aether_core::proc::process_cmdline;
 
 fn is_valid_openwith_target(s: &str) -> bool {
     let cleaned = s.trim().trim_matches('"');
@@ -653,7 +562,7 @@ unsafe fn hijack_broken_openwith(h: HWND) -> bool {
     if pid == 0 {
         return false;
     }
-    let target = read_process_cmdline(pid)
+    let target = process_cmdline(pid)
         .and_then(|cmd| extract_openwith_target(&cmd))
         .or_else(|| {
             super::hotkeys::recent_opened_file(8000).filter(|s| is_valid_openwith_target(s))
@@ -867,7 +776,7 @@ fn folder_window_wanted(h: HWND) -> bool {
     // SAFETY: pid is an output; the command line reader closes its handles.
     let cmd = unsafe {
         GetWindowThreadProcessId(h, Some(&mut pid));
-        read_process_cmdline(pid)
+        process_cmdline(pid)
     };
     cmd.is_some_and(|c| crate::files::takeover::has_arguments(&c))
 }

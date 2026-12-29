@@ -87,6 +87,9 @@ pub enum Hit {
     BackToLibrary,
     ResumeLast,
     QueueClear,
+    CapMin,
+    CapMax,
+    CapClose,
     Content,
 }
 
@@ -684,6 +687,9 @@ impl Player {
         self.keep_awake();
         if !on {
             self.bar_hidden = false;
+            self.kill(T_HIDE);
+        } else if self.wants_frames() {
+            self.timer(T_HIDE, 400);
         }
         self.redraw();
     }
@@ -908,9 +914,10 @@ impl Player {
         self.say(if r == 1.0 { "Normal speed".to_string() } else { format!("Speed {r}x") });
     }
 
-    /// Bar visible: always, except over a playing video when the mouse has been still for 3 seconds.
+    /// Bar visible: hidden completely in Library when nothing is loaded (`0:00`), and auto-hidden
+    /// over playing video after ~1.5s of cursor idle for 100% unobstructed playback.
     pub fn bar_visible(&self) -> bool {
-        !self.bar_hidden
+        !self.queue.is_empty() && !self.bar_hidden
     }
 
     pub fn poke(&mut self) {
@@ -919,10 +926,23 @@ impl Player {
             self.bar_hidden = false;
             self.redraw();
         }
+        if self.wants_frames() {
+            self.timer(T_HIDE, 400);
+        } else {
+            self.kill(T_HIDE);
+        }
     }
 
     /// Called by `T_HIDE`: fade the bar over a playing video after `FADE_AFTER_SECS` without mouse movement.
     pub fn hide_tick(&mut self) {
+        if !self.wants_frames() {
+            self.kill(T_HIDE);
+            if self.bar_hidden {
+                self.bar_hidden = false;
+                self.redraw();
+            }
+            return;
+        }
         let over_bar = {
             let (_, h) = self.client();
             self.mouse.1 >= h - BAR * self.scale && self.mouse.1 <= h
@@ -931,6 +951,9 @@ impl Player {
         let hide = fade_due(self.last_move.elapsed().as_secs_f32(), self.wants_frames(), held);
         if hide != self.bar_hidden {
             self.bar_hidden = hide;
+            if hide {
+                self.kill(T_HIDE);
+            }
             self.redraw();
         }
     }
@@ -1006,7 +1029,7 @@ fn queue_file() -> Option<PathBuf> {
 }
 
 /// Idle time before the bar fades while a video plays.
-pub const FADE_AFTER_SECS: f32 = 2.5;
+pub const FADE_AFTER_SECS: f32 = 1.5;
 
 /// True when the bar should fade: a video is playing, the pointer has been idle long enough,
 /// and no open popup, drag or pointer over the bar keeps it visible.

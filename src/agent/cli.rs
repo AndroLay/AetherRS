@@ -20,6 +20,8 @@ FOLDERS AND FILES
   aether hash <file> [--alg sha256|sha1|md5|all] [--expect <hex>]
                                                streaming Windows CNG checksum & verification
   aether wake                                  inspect what is keeping this PC awake (powercfg)
+  aether pack <init|check|export> <path>       create, validate, or export declarative .aetherpack bundles
+  aether diag                                  print a privacy-redacted diagnostic report for bug reports
 
 EVERY APP
   aether do                                    list what every app can do
@@ -38,7 +40,8 @@ AI AGENTS
   aether connect                               show how to connect Claude Code, Codex and Antigravity
   aether connect claude|codex|agy              connect one of them
   aether mcp                                   MCP tool server (started by the agent, not by you)
-  aether doctor [--repair]                     check (or repair after Windows Update) what works on this PC
+  aether doctor [--repair|--bundle [out.zip]]  check, repair, or export a privacy-safe diagnostic .zip bundle
+  aether profile <export|import> [file]        back up or restore AetherRS settings/widgets (zero secrets)
 
 Add --json for machine-readable output. Exit code 0 = done, 1 = failed, 2 = wrong use.
 ";
@@ -225,6 +228,12 @@ pub fn main() -> i32 {
     if cmd == "addon" {
         return run_addon_cli(&all[1..]);
     }
+    if cmd == "pack" {
+        return run_pack_cli(&all[1..]);
+    }
+    if cmd == "diag" {
+        return run_diag_cli(&all[1..]);
+    }
     if cmd == "locks" {
         return run_locks_cli(&all[1..]);
     }
@@ -239,6 +248,64 @@ pub fn main() -> i32 {
     }
     if cmd == "history" {
         return run_history_cli(&all[1..]);
+    }
+    if cmd == "doctor" && all[1..].iter().any(|x| x == "--bundle") {
+        let json = all[1..].iter().any(|x| x == "--json");
+        let out_arg = all[1..]
+            .iter()
+            .find(|x| !x.starts_with("--"))
+            .map(std::path::PathBuf::from);
+        return match crate::diag_bundle::export_diagnostic_bundle(out_arg.as_deref()) {
+            Ok(p) => {
+                if json {
+                    say(&Json::obj([
+                        ("ok", Json::Bool(true)),
+                        ("bundle", Json::Str(p.to_string_lossy().into_owned())),
+                    ])
+                    .to_string());
+                } else {
+                    say(&format!("Saved privacy-safe diagnostic bundle: {}", p.display()));
+                }
+                0
+            }
+            Err(e) => {
+                if json {
+                    say(&Json::obj([("ok", Json::Bool(false)), ("error", Json::Str(e.clone()))]).to_string());
+                }
+                eprintln!("aether doctor --bundle: {e}");
+                1
+            }
+        };
+    }
+    if cmd == "profile" {
+        let json = all[1..].iter().any(|x| x == "--json");
+        let words: Vec<&str> = all[1..].iter().filter(|x| !x.starts_with("--")).map(String::as_str).collect();
+        let res = match words.first().copied() {
+            Some("export") => crate::diag_bundle::export_profile_zip(words.get(1).map(std::path::Path::new))
+                .map(|p| format!("Saved profile backup: {}", p.display())),
+            Some("import") => match words.get(1) {
+                Some(p) => crate::diag_bundle::import_profile_zip(std::path::Path::new(p)),
+                None => Err("usage: aether profile import <file.aetherbackup>".into()),
+            },
+            _ => Err("usage: aether profile <export [out.aetherbackup] | import <file.aetherbackup>>".into()),
+        };
+        return match res {
+            Ok(msg) => {
+                if json {
+                    say(&Json::obj([("ok", Json::Bool(true)), ("message", Json::Str(msg))]).to_string());
+                } else {
+                    say(&msg);
+                }
+                0
+            }
+            Err(e) => {
+                if json {
+                    say(&Json::obj([("ok", Json::Bool(false)), ("error", Json::Str(e.clone()))]).to_string());
+                }
+                eprintln!("aether profile: {e}");
+                1
+            }
+        };
     }
     if cmd == "doctor" && all[1..].iter().any(|x| x == "--repair") {
         let json = all[1..].iter().any(|x| x == "--json");
@@ -712,6 +779,149 @@ fn run_hash_cli(args: &[String]) -> i32 {
         }
     }
     if matched == Some(false) { 1 } else { 0 }
+}
+
+/// `aether pack <init|check|export> ...` — declarative `.aetherpack` creator & security validator (`crates/aether-pack`).
+fn run_pack_cli(args: &[String]) -> i32 {
+    use aether_pack::{
+        export_pack, validate_pack, PackAuthor, PackCategory, PackCommunity, PackComponents,
+        PackManifest, PackMeta, PackPreviews, ValidationLimits,
+    };
+    let sub = args.first().map(String::as_str).unwrap_or("help");
+    match sub {
+        "init" => {
+            let Some(dir_s) = args.get(1) else {
+                eprintln!("usage: aether pack init <folder> [id]");
+                return 2;
+            };
+            let dir = std::path::Path::new(dir_s);
+            let id = args
+                .get(2)
+                .cloned()
+                .or_else(|| dir.file_name().map(|s| s.to_string_lossy().to_ascii_lowercase().replace(' ', "-")))
+                .unwrap_or_else(|| "my-aether-pack".into());
+            let _ = std::fs::create_dir_all(dir.join("previews"));
+            let m = PackManifest {
+                pack: PackMeta {
+                    id: id.clone(),
+                    name: format!("Custom Pack ({id})"),
+                    version: "1.0.0".into(),
+                    category: PackCategory::GlobalTheme,
+                    license: "Apache-2.0".into(),
+                    min_aetherrs: env!("CARGO_PKG_VERSION").into(),
+                    description: "Declarative AetherRS community pack (zero executable).".into(),
+                    tags: vec!["glass".into(), "community".into()],
+                },
+                author: PackAuthor {
+                    name: "Community Creator".into(),
+                    github: "your-github".into(),
+                    verified: false,
+                },
+                components: PackComponents {
+                    theme: Some("theme.ini".into()),
+                    layout: Some("layout.ini".into()),
+                    palette: vec!["#181826".into(), "#7C74F8".into(), "#38BDF8".into()],
+                    summary: vec!["Dock: Floating Dock".into(), "System Theme: Dark Indigo".into()],
+                },
+                previews: PackPreviews {
+                    desktop: Some("previews/desktop.png".into()),
+                    explorer: None,
+                    notch: None,
+                },
+                community: PackCommunity { discussion_id: None },
+            };
+            if let Err(e) = std::fs::write(dir.join("manifest.toml"), m.to_toml()) {
+                eprintln!("aether pack init: {e}");
+                return 1;
+            }
+            let _ = std::fs::write(dir.join("theme.ini"), "[shell]\ntheme=dark\naccent=7C74F8\n");
+            let _ = std::fs::write(dir.join("layout.ini"), "[shell]\nmode=1\nbarzoom=2\nnotchshape=0\n");
+            say(&format!("Initialized declarative pack template in {}", dir.display()));
+            0
+        }
+        "check" => {
+            let Some(file_s) = args.get(1) else {
+                eprintln!("usage: aether pack check <file.aetherpack> [--expect <sha256>]");
+                return 2;
+            };
+            let expect = args.windows(2).find(|w| w[0] == "--expect").map(|w| w[1].as_str());
+            match validate_pack(std::path::Path::new(file_s), expect, ValidationLimits::default()) {
+                Ok(v) => {
+                    say(&format!(
+                        "SAFE · id={} name=\"{}\" v{} category={} entries={} bytes={} sha256={}",
+                        v.manifest.pack.id,
+                        v.manifest.pack.name,
+                        v.manifest.pack.version,
+                        v.manifest.pack.category,
+                        v.entry_count,
+                        v.total_uncompressed_bytes,
+                        v.sha256
+                    ));
+                    0
+                }
+                Err(e) => {
+                    eprintln!("REJECTED: {e}");
+                    1
+                }
+            }
+        }
+        "export" => {
+            let (Some(src), Some(out)) = (args.get(1), args.get(2)) else {
+                eprintln!("usage: aether pack export <source_dir> <out.aetherpack>");
+                return 2;
+            };
+            match export_pack(std::path::Path::new(src), std::path::Path::new(out), ValidationLimits::default()) {
+                Ok(exp) => {
+                    say(&format!("Exported {} (sha256={})", exp.path.display(), exp.validated.sha256));
+                    0
+                }
+                Err(e) => {
+                    eprintln!("aether pack export: {e}");
+                    1
+                }
+            }
+        }
+        _ => {
+            say("usage: aether pack <init <dir> [id] | check <file.aetherpack> [--expect <sha256>] | export <dir> <out.aetherpack>>");
+            0
+        }
+    }
+}
+
+/// `aether diag [--json]` — privacy-redacted diagnostic report for bug reports.
+fn run_diag_cli(args: &[String]) -> i32 {
+    let json = args.iter().any(|a| a == "--json");
+    let ini = crate::ini::IniStore::new();
+    let mode = ini.get_or("shell", "shell_mode", "replace");
+    let theme = ini.get_or("shell", "theme", "dark");
+    let schema = ini.schema_version();
+    let crash_path = aether_core::log::exe_dir().join("logs").join("crash.log");
+    let crash_tail = std::fs::read_to_string(&crash_path)
+        .ok()
+        .map(|s| {
+            let lines: Vec<&str> = s.lines().rev().take(15).collect();
+            let joined = lines.into_iter().rev().collect::<Vec<_>>().join("\n");
+            aether_core::diag::redact_sensitive(&joined)
+        })
+        .unwrap_or_else(|| "none".into());
+    if json {
+        say(&Json::obj([
+            ("version", Json::Str(env!("CARGO_PKG_VERSION").into())),
+            ("schema_version", Json::Num(f64::from(schema))),
+            ("shell_mode", Json::Str(mode)),
+            ("theme", Json::Str(theme)),
+            ("crash_tail", Json::Str(crash_tail)),
+        ])
+        .to_string());
+    } else {
+        say("=== AetherRS Privacy-Redacted Diagnostic Report ===");
+        say(&format!("Version      : {}", env!("CARGO_PKG_VERSION")));
+        say(&format!("Config Schema: v{schema}"));
+        say(&format!("Shell Mode   : {mode}"));
+        say(&format!("Theme        : {theme}"));
+        say(&format!("Recent Crash : {crash_tail}"));
+    }
+    0
 }
 
 /// `aether history [--json]` — recent privacy-safe AetherRS user actions (`71-18` / `A10`).

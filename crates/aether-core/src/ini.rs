@@ -1,7 +1,84 @@
 //! Lightweight `settings.ini` reader/writer and install-directory resolver.
 //! Breaks the inverted dependency between foundational modules (`app_frame`, `apps`) and `aether_settings::model`.
+//! Uses a process-local `(mtime, size)` cache for fast reads and atomic NTFS replacement (`MoveFileExW`) for writes.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
+
+struct CachedIni {
+    mtime: Option<SystemTime>,
+    len: u64,
+    text: String,
+}
+
+static INI_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedIni>>> = OnceLock::new();
+
+fn ini_cache() -> &'static Mutex<HashMap<PathBuf, CachedIni>> {
+    INI_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn read_cached_text(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta.modified().ok();
+    let len = meta.len();
+    if let Ok(guard) = ini_cache().lock() {
+        if let Some(hit) = guard.get(path) {
+            if hit.mtime == mtime && hit.len == len {
+                return Some(hit.text.clone());
+            }
+        }
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    if let Ok(mut guard) = ini_cache().lock() {
+        if guard.len() > 16 {
+            guard.clear();
+        }
+        guard.insert(path.to_path_buf(), CachedIni { mtime, len, text: text.clone() });
+    }
+    Some(text)
+}
+
+fn atomic_write_file(path: &Path, content: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let pid = std::process::id();
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_name = format!(
+        "{}.{pid}.{seq}.tmp",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("settings.ini")
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+    {
+        let mut f = std::fs::File::create(&tmp_path)?;
+        f.write_all(content.as_bytes())?;
+        f.sync_data()?;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(existing: *const u16, new_name: *const u16, flags: u32) -> i32;
+    }
+    const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+
+    let src_w = crate::wide::to_wide_z(&tmp_path.to_string_lossy());
+    let dst_w = crate::wide::to_wide_z(&path.to_string_lossy());
+    // SAFETY: both pointers are NUL-terminated UTF-16 buffers alive for the duration of the call.
+    let ok = unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) };
+    if ok != 0 {
+        return Ok(());
+    }
+    let err = std::io::Error::last_os_error();
+    let _ = std::fs::remove_file(&tmp_path);
+    Err(err)
+}
 
 /// Locate the AetherRS installation directory (contains `settings.ini` or `aethershell.exe`,
 /// falling back to `%LOCALAPPDATA%\AetherRS` or the current executable's directory).
@@ -19,6 +96,9 @@ pub fn install_dir() -> PathBuf {
     own
 }
 
+/// Current `settings.ini` schema version (`1` = 0.7.x legacy/absent, `2` = 0.8.0+).
+pub const CONFIG_SCHEMA_VERSION: u32 = 2;
+
 /// Thin INI reader/writer backed by a local `settings.ini` file (zero Win32 PrivateProfile limits).
 #[derive(Clone, Debug)]
 pub struct IniStore {
@@ -34,9 +114,53 @@ impl IniStore {
         Self { path: path.into() }
     }
 
-    /// Read a key from `[section]` (case-insensitive section & key match).
+    /// Return the persisted schema version (`1` when upgrading from 0.7.x where `[meta]` did not exist).
+    pub fn schema_version(&self) -> u32 {
+        self.get("meta", "schema_version")
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(1)
+    }
+
+    /// Read a key with a guaranteed fallback default for backward-compatible upgrades.
+    pub fn get_or(&self, section: &str, key: &str, default: &str) -> String {
+        self.get(section, key)
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| default.to_string())
+    }
+
+    /// Read a boolean (`1`/`true`/`yes`/`on`) with a safe fallback default.
+    pub fn get_bool(&self, section: &str, key: &str, default: bool) -> bool {
+        match self.get(section, key).as_deref().map(str::trim) {
+            Some("1" | "true" | "TRUE" | "yes" | "on") => true,
+            Some("0" | "false" | "FALSE" | "no" | "off") => false,
+            _ => default,
+        }
+    }
+
+    /// Read an integer with a safe fallback default.
+    pub fn get_i32(&self, section: &str, key: &str, default: i32) -> i32 {
+        self.get(section, key)
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .unwrap_or(default)
+    }
+
+    /// Perform a lossless `0.7.1 -> 0.8.0` schema upgrade in-place without overwriting any user key.
+    /// Returns `Ok(true)` if the file was migrated, `Ok(false)` if already current or absent.
+    pub fn ensure_compatible_migration(&self) -> std::io::Result<bool> {
+        if !self.path.is_file() {
+            return Ok(false);
+        }
+        let cur = self.schema_version();
+        if cur >= CONFIG_SCHEMA_VERSION {
+            return Ok(false);
+        }
+        self.set("meta", "schema_version", &CONFIG_SCHEMA_VERSION.to_string())?;
+        Ok(true)
+    }
+
+    /// Read a key from `[section]` (case-insensitive section & key match), using the `(mtime, size)` cache.
     pub fn get(&self, section: &str, key: &str) -> Option<String> {
-        let raw_text = std::fs::read_to_string(&self.path).ok()?;
+        let raw_text = read_cached_text(&self.path)?;
         let text = raw_text.trim_start_matches('\u{FEFF}');
         let mut in_sec = false;
         for raw in text.lines() {
@@ -100,18 +224,19 @@ impl IniStore {
                 lines.push(format!("{key}={val}"));
             }
         }
-        if let Some(parent) = Path::new(&self.path).parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
         let body = lines.join("\r\n") + "\r\n";
-        let tmp = self.path.with_extension(format!("ini.tmp.{}", std::process::id()));
-        if std::fs::write(&tmp, &body).is_ok() {
-            if std::fs::rename(&tmp, &self.path).is_ok() {
-                return Ok(());
+        atomic_write_file(&self.path, &body)?;
+        if let Ok(mut guard) = ini_cache().lock() {
+            if let Ok(meta) = std::fs::metadata(&self.path) {
+                guard.insert(
+                    self.path.clone(),
+                    CachedIni { mtime: meta.modified().ok(), len: meta.len(), text: body },
+                );
+            } else {
+                guard.remove(&self.path);
             }
-            let _ = std::fs::remove_file(&tmp);
         }
-        std::fs::write(&self.path, body)
+        Ok(())
     }
 }
 

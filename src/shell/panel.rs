@@ -713,6 +713,10 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
                 panel_drag(x);
             }
             let hit = pan_hit_at(x, y);
+            if PANEL_OPEN.get() == PN_START && super::start_draw::start_pin_drag_move(x, y, hit) {
+                w12_invalidate(h, None, false);
+                return LRESULT(0);
+            }
             if hit != PAN_HOV.get() {
                 PAN_HOV.set(hit);
                 w12_invalidate(h, None, false);
@@ -751,6 +755,13 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             }
             PAN_DOWN.set(pan_hit_at(x, y));
             let down = PAN_DOWN.get();
+            if PANEL_OPEN.get() == PN_START
+                && down >= PAN_ID_START_PIN
+                && down < PAN_ID_START_PIN + MAXAPPS
+            {
+                super::start_draw::start_pin_drag_down(down - PAN_ID_START_PIN, x, y);
+                SetCapture(h);
+            }
             if down == PAN_ID_VOL_TRACK
                 || down == PAN_ID_BRI_TRACK
                 || super::qs_sub::is_drag_id(down)
@@ -795,6 +806,13 @@ pub unsafe extern "system" fn panel_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             let hit = pan_hit_at(x, y);
             let down = PAN_DOWN.get();
             PAN_DOWN.set(-1);
+            if PANEL_OPEN.get() == PN_START && super::start_draw::start_pin_drag_active() {
+                let _ = ReleaseCapture();
+                if super::start_draw::start_pin_drag_up(hit) {
+                    w12_invalidate(h, None, false);
+                    return LRESULT(0);
+                }
+            }
             if hit >= 0 && hit == down {
                 panel_activate(hit); // may close the panel
             }
