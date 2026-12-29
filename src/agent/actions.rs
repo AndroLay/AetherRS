@@ -1,8 +1,8 @@
 //! What agents can do. Every action returns JSON or a plain-language error.
 
-use crate::aether_settings::model::{self, Item, Kind};
 use crate::agent::json::Json;
 use crate::agent::link;
+use crate::agent::rpc;
 use crate::wide::{pcw, to_wide_z};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -248,9 +248,7 @@ pub fn open_app(name: &str, arg: Option<&str>) -> Outcome {
     let args = match (*key, arg.map(str::trim).filter(|a| !a.is_empty())) {
         (_, None) => String::new(),
         ("settings", Some(page)) => {
-            if !model::pages().iter().any(|p| p.id == page) {
-                return Err(format!("Settings has no page '{page}'. Pages: {}", model::pages().iter().map(|p| p.id).collect::<Vec<_>>().join(", ")));
-            }
+            let _ = rpc::call("aethersettings.exe", "settings.validate_page", &Json::obj([("page", page.into())]))?;
             format!("--page={page}")
         }
         ("files" | "notepad" | "photos" | "media", Some(p)) => {
@@ -334,11 +332,13 @@ pub fn notify(title: &str, text: &str, id: Option<&str>, progress: Option<i64>, 
 // ---------------------------------------------------------------- settings
 
 /// Settings an agent may read and change: plain switches, choices and sliders stored in settings.ini.
-fn editable(it: &Item) -> bool {
+fn editable(it: &crate::aether_settings::model::Item) -> bool {
+    use crate::aether_settings::model::Kind;
     !it.key.is_empty() && matches!(it.kind, Kind::Toggle { .. } | Kind::Choice { .. } | Kind::Slider { .. } | Kind::Place { .. })
 }
 
-fn allowed(it: &Item) -> String {
+fn allowed(it: &crate::aether_settings::model::Item) -> String {
+    use crate::aether_settings::model::Kind;
     match &it.kind {
         Kind::Toggle { .. } => "on, off".to_string(),
         Kind::Choice { opts, .. } => opts.iter().map(|o| o.0).collect::<Vec<_>>().join(", "),
@@ -348,7 +348,8 @@ fn allowed(it: &Item) -> String {
     }
 }
 
-fn current(st: &model::Store, it: &Item) -> Json {
+fn current(st: &crate::aether_settings::model::Store, it: &crate::aether_settings::model::Item) -> Json {
+    use crate::aether_settings::model::Kind;
     match &it.kind {
         Kind::Toggle { .. } => st.toggle(it).into(),
         Kind::Choice { def, .. } => st.get(it.sec, it.key).unwrap_or_else(|| def.to_string()).into(),
@@ -364,7 +365,8 @@ fn current(st: &model::Store, it: &Item) -> Json {
 }
 
 /// Check `value` for `it` and turn it into the stored text.
-pub fn stored_value(it: &Item, value: &str) -> Result<String, String> {
+pub fn stored_value(it: &crate::aether_settings::model::Item, value: &str) -> Result<String, String> {
+    use crate::aether_settings::model::Kind;
     let v = value.trim();
     let bad = || format!("'{value}' is not allowed for {}.{}. Allowed: {}", it.sec, it.key, allowed(it));
     match &it.kind {
@@ -394,7 +396,24 @@ pub fn stored_value(it: &Item, value: &str) -> Result<String, String> {
 }
 
 /// Settings whose name, title or description contains `find`; all when empty.
+/// Delegated to `aethersettings.exe --agent-rpc` so `aether.exe` does not link Settings schema.
 pub fn settings(find: &str) -> Outcome {
+    rpc::call("aethersettings.exe", "settings.find", &Json::obj([("find", find.into())]))
+}
+
+/// Change one setting; the running shell applies it at once.
+/// Delegated to `aethersettings.exe --agent-rpc`.
+pub fn change_setting(name: &str, value: &str) -> Outcome {
+    rpc::call(
+        "aethersettings.exe",
+        "settings.change",
+        &Json::obj([("name", name.into()), ("value", value.into())]),
+    )
+}
+
+/// In-process settings search (invoked by `aethersettings.exe --agent-rpc`).
+pub(crate) fn settings_local(find: &str) -> Outcome {
+    use crate::aether_settings::model;
     let st = model::Store::new();
     let f = find.trim().to_lowercase();
     let mut out = Vec::new();
@@ -417,8 +436,9 @@ pub fn settings(find: &str) -> Outcome {
     Ok(Json::Arr(out))
 }
 
-/// Change one setting; the running shell applies it at once.
-pub fn change_setting(name: &str, value: &str) -> Outcome {
+/// In-process setting change (invoked by `aethersettings.exe --agent-rpc`).
+pub(crate) fn change_setting_local(name: &str, value: &str) -> Outcome {
+    use crate::aether_settings::model;
     let st = model::Store::new();
     let pages = model::pages();
     let it = pages
@@ -442,9 +462,9 @@ pub fn change_setting(name: &str, value: &str) -> Outcome {
 pub fn doctor() -> Vec<(&'static str, bool, String)> {
     let dir = crate::log::exe_dir();
     let shell = crate::shell_ipc::shell_msg_window().is_some();
-    let explorer = crate::files::frame::process_running("explorer.exe");
+    let explorer = aether_core::proc::process_running("explorer.exe");
     let replace = crate::apps::files_replace_mode();
-    let catch = replace && model::Store::new().get("files", "catch").is_none_or(|v| v.trim() != "0");
+    let catch = replace && aether_core::ini::IniStore::new().get("files", "catch").is_none_or(|v| v.trim() != "0");
     let on_path = std::env::var_os("PATH")
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.to_string_lossy().trim_end_matches('\\').eq_ignore_ascii_case(&dir.to_string_lossy())));
     let link = match link::ask(&Json::obj([("cmd", "windows".into())])) {

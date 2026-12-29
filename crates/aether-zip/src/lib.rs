@@ -59,6 +59,79 @@ pub fn inflate_bytes_bounded(
     Ok(out)
 }
 
+/// Unpack an in-memory ZIP archive (Store or Deflate) with strict entry count and per-file size caps.
+/// Intended for small declarative bundles (`.aetheraddon`, `.aetherpack`, profile backups).
+pub fn unzip_bytes(zip: &[u8], max_entries: usize, max_file_bytes: u64) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let u16_at = |b: &[u8], i: usize| -> u16 { b.get(i..i + 2).map_or(0, |s| u16::from_le_bytes([s[0], s[1]])) };
+    let u32_at = |b: &[u8], i: usize| -> u32 {
+        b.get(i..i + 4)
+            .map_or(0, |s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    };
+    if zip.len() < 22 {
+        return Err("archive is too small to be a ZIP".into());
+    }
+    let tail_start = zip.len().saturating_sub(66_000);
+    let eocd = (tail_start..=zip.len() - 22)
+        .rev()
+        .find(|&i| u32_at(zip, i) == END)
+        .ok_or_else(|| "archive is not a valid ZIP (missing EOCD)".to_string())?;
+    let total_entries = u16_at(zip, eocd + 10) as usize;
+    let cd_size = u32_at(zip, eocd + 12) as usize;
+    let cd_off = u32_at(zip, eocd + 16) as usize;
+    if cd_off.checked_add(cd_size).is_none_or(|end| end > zip.len()) {
+        return Err("corrupt ZIP central directory".into());
+    }
+    let mut out = Vec::new();
+    let mut cur = cd_off;
+    let cd_end = cd_off + cd_size;
+    for _ in 0..total_entries {
+        if cur + 46 > cd_end || u32_at(zip, cur) != CENTRAL {
+            break;
+        }
+        let method = u16_at(zip, cur + 10);
+        let comp_sz = u32_at(zip, cur + 20) as usize;
+        let raw_sz = u32_at(zip, cur + 24) as u64;
+        let nl = u16_at(zip, cur + 28) as usize;
+        let xl = u16_at(zip, cur + 30) as usize;
+        let cl = u16_at(zip, cur + 32) as usize;
+        let lh_off = u32_at(zip, cur + 42) as usize;
+        let name_slice = zip.get(cur + 46..cur + 46 + nl).ok_or("corrupt ZIP entry name")?;
+        let name = std::str::from_utf8(name_slice)
+            .map_err(|_| "non-UTF8 ZIP entry name")?
+            .to_string();
+        cur = cur.saturating_add(46 + nl + xl + cl);
+        if name.ends_with('/') {
+            continue;
+        }
+        if out.len() >= max_entries {
+            return Err(format!("archive exceeds maximum of {max_entries} entries"));
+        }
+        if lh_off + 30 > zip.len() || u32_at(zip, lh_off) != LOCAL {
+            return Err(format!("corrupt local header for '{name}'"));
+        }
+        let lnl = u16_at(zip, lh_off + 26) as usize;
+        let lxl = u16_at(zip, lh_off + 28) as usize;
+        let data_start = lh_off.saturating_add(30 + lnl + lxl);
+        let data_end = data_start.saturating_add(comp_sz);
+        let comp = zip.get(data_start..data_end).ok_or_else(|| format!("truncated entry '{name}'"))?;
+        let data = match method {
+            0 => {
+                if comp.len() as u64 > max_file_bytes {
+                    return Err(format!("entry '{name}' exceeds size cap"));
+                }
+                comp.to_vec()
+            }
+            8 => inflate_bytes_bounded(comp, raw_sz, max_file_bytes, 100, 1024 * 1024)?,
+            other => return Err(format!("unsupported ZIP compression method {other} for '{name}'")),
+        };
+        out.push((name, data));
+    }
+    if out.is_empty() {
+        return Err("archive is empty or not a valid ZIP".into());
+    }
+    Ok(out)
+}
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 

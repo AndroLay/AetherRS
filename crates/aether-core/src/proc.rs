@@ -7,12 +7,17 @@
 use std::io::Write;
 use std::path::Path;
 
+use windows::core::PWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::{
-    GetCurrentProcessId, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
+    GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId,
@@ -191,4 +196,54 @@ pub fn note_append(path: &Path, text: &str) -> Result<(), String> {
         let _ = f.write_all(&[0xEF, 0xBB, 0xBF]);
     }
     f.write_all(line.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Returns `true` if a running process has an executable filename matching `exe` (case-insensitive).
+pub fn process_running(exe: &str) -> bool {
+    // SAFETY: process snapshot is created, iterated, and closed within this function.
+    let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return false;
+    };
+    let mut pe: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    pe.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    let mut found = false;
+    let mut ok = unsafe { Process32FirstW(snap, &mut pe) }.is_ok();
+    while ok {
+        if crate::wide::from_wide(&pe.szExeFile).eq_ignore_ascii_case(exe) {
+            found = true;
+            break;
+        }
+        ok = unsafe { Process32NextW(snap, &mut pe) }.is_ok();
+    }
+    let _ = unsafe { CloseHandle(snap) };
+    found
+}
+
+/// Full Win32 image path of process `pid`, or `None` if inaccessible/exited.
+pub fn program_path(pid: u32) -> Option<String> {
+    // SAFETY: handle is closed below; `len` starts at buffer capacity.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = vec![0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(h);
+        (ok && len > 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
+    }
+}
+
+/// Friendly display name of process `pid`: PE `FileDescription`, else file stem, else `"Process <pid>"`.
+pub fn program_name(pid: u32) -> String {
+    let Some(path) = program_path(pid) else {
+        return format!("Process {pid}");
+    };
+    crate::pe_info::version_field(&path, "FileDescription")
+        .map(|d| d.trim().to_string())
+        .filter(|d| !d.is_empty())
+        .or_else(|| {
+            std::path::Path::new(&path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| format!("Process {pid}"))
 }

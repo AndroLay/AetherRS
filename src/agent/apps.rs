@@ -1,10 +1,11 @@
 //! One table with everything agents can do in every app. The `aether` command, its help, the input checks and the
 //! MCP tools are all made from it. Most actions work without opening a window.
 
-use crate::agent::actions::{self, absolute, existing, notify, Outcome};
+use crate::agent::actions::{self, existing, notify, Outcome};
 use crate::agent::json::Json;
 use crate::agent::link;
-use std::path::{Path, PathBuf};
+use crate::agent::rpc;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use windows::core::Interface;
 use windows::Win32::Foundation::{HWND, RECT};
@@ -283,67 +284,11 @@ fn copy_start(q: &Json) -> Outcome {
     done("started; the user sees the progress")
 }
 
-/// The answer from the index. None: there is none yet, or it has nothing from that folder.
-fn search_index(query: &str, folder: Option<&Path>, n: usize) -> Option<Json> {
-    use crate::pcindex::{self, Sort};
-    let Some(index) = pcindex::current(false, false) else {
-        pcindex::build_aside();
-        return None;
-    };
-    let under = match folder {
-        Some(f) => vec![index.dir_of(f).filter(|&d| !index.is_closed(d))?],
-        None => Vec::new(),
-    };
-    let found = index.find(query, &|_, _| true, &under, Sort::Best, n, Instant::now() + Duration::from_secs(5));
-    if found.total == 0 && folder.is_some() {
-        return None; // the folder may hold caches the index leaves out
-    }
-    let rows = found
-        .items
-        .iter()
-        .map(|&it| {
-            let p = index.path(it);
-            // The file itself knows its size best.
-            let now = std::fs::symlink_metadata(&p).map_or(index.size(it), |m| m.len());
-            let is_dir = it.file == pcindex::NONE;
-            Json::obj([("path", p.to_string_lossy().into_owned().into()), ("size", if is_dir { "folder".into() } else { size(now) })])
-        })
-        .collect();
-    let mut out = vec![("matches".to_string(), Json::from(found.total as i64)), ("files".to_string(), Json::Arr(rows))];
-    if !found.complete {
-        out.insert(1, ("note".into(), "Time ran out; name a folder to search all of it".into()));
-    } else if found.total == 0 {
-        out.insert(1, ("note".into(), "Caches, package stores and the Windows folder are left out; name a folder to search them".into()));
-    }
-    Some(Json::Obj(out))
-}
-
 fn search_find(q: &Json) -> Outcome {
-    use crate::fastsearch;
-    let query = text(q, "query").unwrap_or("").trim();
-    if query.is_empty() {
+    if text(q, "query").unwrap_or("").trim().is_empty() {
         return Err("Words to look for are needed".to_string());
     }
-    let n = limit(q, 25);
-    let folder = text(q, "folder").map(existing).transpose()?;
-    if let Some(out) = search_index(query, folder.as_deref(), n) {
-        return Ok(out);
-    }
-    let whole = folder.is_none();
-    let roots = folder.map_or_else(fastsearch::pc_roots, |f| vec![f]);
-    let r = fastsearch::find_live(roots, query, n, Duration::from_secs(6), whole);
-    let rows = r
-        .hits
-        .into_iter()
-        .map(|(p, dir, s)| Json::obj([("path", p.into()), ("size", if dir { "folder".into() } else { size(s) })]))
-        .collect();
-    let mut out = vec![("matches".to_string(), Json::from(r.total as i64)), ("files".to_string(), Json::Arr(rows))];
-    if !r.complete {
-        out.insert(1, ("note".into(), "Time ran out; name a folder to search all of it".into()));
-    } else if r.skipped {
-        out.insert(1, ("note".into(), "Caches and build folders were left out; name a folder to include them".into()));
-    }
-    Ok(Json::Obj(out))
+    rpc::call("aethersearch.exe", "search.find", q)
 }
 
 // ---------------------------------------------------------------- notepad
@@ -398,11 +343,46 @@ fn calc_convert(q: &Json) -> Outcome {
 
 const CLOCK: &str = "AetherRSClock";
 
+fn parse_clock_time(s: &str) -> Option<(u16, u16)> {
+    let (h, m) = s.trim().split_once(':')?;
+    let (h, m) = (h.parse::<u16>().ok()?, m.parse::<u16>().ok()?);
+    (h < 24 && m < 60).then_some((h, m))
+}
+
+fn clock_saved_from_disk() -> (Vec<(String, u64)>, Vec<(String, String, bool)>) {
+    let mut timers = Vec::new();
+    let mut alarms = Vec::new();
+    let Some(base) = std::env::var_os("LOCALAPPDATA") else {
+        return (timers, alarms);
+    };
+    let path = PathBuf::from(base).join("AetherRS").join("Clock").join("state.ini");
+    let Ok(txt) = std::fs::read_to_string(path) else {
+        return (timers, alarms);
+    };
+    for line in txt.lines() {
+        let parts: Vec<&str> = line.split('|').collect();
+        match parts.first().copied() {
+            Some("T") if parts.len() >= 3 => {
+                if let Ok(secs) = parts[2].parse::<u64>() {
+                    timers.push((parts[1].to_string(), secs));
+                }
+            }
+            Some("A") if parts.len() >= 5 => {
+                if let (Ok(h), Ok(m)) = (parts[1].parse::<u16>(), parts[2].parse::<u16>()) {
+                    alarms.push((format!("{h:02}:{m:02}"), parts[4].to_string(), parts[3] != "0"));
+                }
+            }
+            _ => {}
+        }
+    }
+    (timers, alarms)
+}
+
 fn clock(cmd: &str, q: &Json) -> Outcome {
     if cmd == "timer" && !(1..=1440).contains(&int(q, "minutes").unwrap_or(0)) {
         return Err("A timer takes 1 to 1440 minutes".to_string());
     }
-    if cmd == "alarm" && text(q, "time").and_then(crate::clock::parse_time).is_none() {
+    if cmd == "alarm" && text(q, "time").and_then(parse_clock_time).is_none() {
         return Err("Give the time as 07:30 or 19:05".to_string());
     }
     ask_app(CLOCK, "Clock", "clock", &with_cmd(cmd, q), true)
@@ -412,7 +392,7 @@ fn clock_list(q: &Json) -> Outcome {
     if link::app_window(CLOCK).is_some() {
         return ask_app(CLOCK, "Clock", "clock", &with_cmd("list", q), false);
     }
-    let (timers, alarms) = crate::clock::saved();
+    let (timers, alarms) = clock_saved_from_disk();
     Ok(Json::obj([
         ("clock_open", false.into()),
         ("timers", Json::Arr(timers.into_iter().map(|(n, s)| Json::obj([("name", n.into()), ("seconds", (s as i64).into())])).collect())),
@@ -477,19 +457,7 @@ fn media(cmd: &str, seconds: Option<i64>) -> Outcome {
 }
 
 fn media_info(q: &Json) -> Outcome {
-    com();
-    let p = existing(text(q, "path").unwrap_or(""))?;
-    let p = p.to_string_lossy();
-    if !crate::media::meta::is_media(&p) {
-        return Err(format!("{p} is not a sound or video file"));
-    }
-    let t = crate::media::meta::read_tags(&p);
-    Ok(Json::obj([
-        ("title", t.title.into()),
-        ("artist", t.artist.into()),
-        ("album", t.album.into()),
-        ("length", crate::media::meta::clock(t.duration).into()),
-    ]))
+    rpc::call("aethermedia.exe", "media.info", q)
 }
 
 /// List, set or mute. `app` = part of an app's name; without it the whole PC.
@@ -530,7 +498,7 @@ fn volume(app: Option<&str>, percent: Option<i64>, mute: Option<bool>) -> Outcom
             let name = if s.IsSystemSoundsSession() == windows::Win32::Foundation::S_OK {
                 "System Sounds".to_string()
             } else {
-                crate::volmixer::program_name(s.GetProcessId().unwrap_or(0))
+                aether_core::proc::program_name(s.GetProcessId().unwrap_or(0))
             };
             if let Some(a) = &app {
                 if !name.to_lowercase().contains(a) {
@@ -562,78 +530,19 @@ fn volume(app: Option<&str>, percent: Option<i64>, mute: Option<bool>) -> Outcom
 // ---------------------------------------------------------------- pictures
 
 fn photos_info(q: &Json) -> Outcome {
-    com();
-    let p = existing(text(q, "path").unwrap_or(""))?;
-    let (w, h) = crate::photos::save::picture_size(&p).ok_or_else(|| format!("{} is not a picture Windows can read", p.display()))?;
-    let rows = crate::photos::actions::file_info(&p.to_string_lossy(), Some((w, h)));
-    Ok(Json::Obj(rows.into_iter().map(|(k, v)| (k.to_lowercase().replace(' ', "_"), v.replace(['\u{200E}', '\u{200F}'], "").into())).collect()))
-}
-
-/// A new file; never replaces one that exists.
-fn new_file(p: &str) -> Result<PathBuf, String> {
-    let to = absolute(p)?;
-    if to.exists() {
-        return Err(format!("{} exists already. Choose another name", to.display()));
-    }
-    if !to.parent().is_some_and(Path::is_dir) {
-        return Err(format!("The folder of {} does not exist", to.display()));
-    }
-    Ok(to)
+    rpc::call("aetherphotos.exe", "photos.info", q)
 }
 
 fn photos_export(q: &Json) -> Outcome {
-    com();
-    let from = existing(text(q, "path").unwrap_or(""))?;
-    let to = new_file(text(q, "to").unwrap_or(""))?;
-    let ext = to.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "bmp") {
-        return Err("The new file must end in .png, .jpg or .bmp".to_string());
-    }
-    let n = |k: &str| int(q, k).map(|v| v.clamp(-1, 100_000) as i32);
-    let (w, h) = crate::photos::save::export(&from, &to, n("width"), n("height"), n("turns").unwrap_or(0))?;
-    Ok(Json::obj([("path", to.to_string_lossy().into_owned().into()), ("width", (w as i64).into()), ("height", (h as i64).into())]))
+    rpc::call("aetherphotos.exe", "photos.export", q)
 }
 
 fn snip_capture(q: &Json) -> Outcome {
-    com();
-    let win = match int(q, "id") {
-        Some(id) => Some(window_by_id(id)?),
-        None => None,
-    };
-    let to = match text(q, "to") {
-        Some(p) => new_file(p)?,
-        None => {
-            // SAFETY: no parameters.
-            let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-            let name = format!("Agent {:04}-{:02}-{:02} {:02}{:02}{:02}.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-            let dir = PathBuf::from(crate::snip::capture_dir());
-            new_file(&dir.join(name).to_string_lossy())?
-        }
-    };
-    if to.extension().is_none_or(|e| !e.eq_ignore_ascii_case("png")) {
-        return Err("The new file must end in .png".to_string());
-    }
-    let (w, h) = crate::snip::capture_to(win, &to)?;
-    // always visible to the user
-    let what = if win.is_some() { "a window" } else { "the screen" };
-    let _ = notify("Screenshot taken", &format!("An AI agent captured {what}"), Some("aether-capture"), None, "AetherRS");
-    Ok(Json::obj([("path", to.to_string_lossy().into_owned().into()), ("width", (w as i64).into()), ("height", (h as i64).into())]))
+    rpc::call("aethersnip.exe", "snip.capture", q)
 }
 
 fn snip_text(q: &Json) -> Outcome {
-    com();
-    let file = text(q, "path").map(existing).transpose()?;
-    let win = match int(q, "id") {
-        Some(id) if file.is_none() => Some(window_by_id(id)?),
-        _ => None,
-    };
-    let found = crate::snip::read_text(win, file.as_deref())?;
-    if file.is_none() {
-        // always visible to the user
-        let what = if win.is_some() { "a window" } else { "the screen" };
-        let _ = notify("Text read", &format!("An AI agent read the text in {what}"), Some("aether-capture"), None, "AetherRS");
-    }
-    Ok(Json::obj([("text", found.into())]))
+    rpc::call("aethersnip.exe", "snip.text", q)
 }
 
 // ---------------------------------------------------------------- windows
@@ -653,7 +562,7 @@ fn app_windows() -> Vec<HWND> {
     v
 }
 
-fn window_by_id(id: i64) -> Result<HWND, String> {
+pub(crate) fn window_by_id(id: i64) -> Result<HWND, String> {
     app_windows().into_iter().find(|h| h.0 as i64 == id).ok_or_else(|| format!("There is no app window {id}. See windows.list"))
 }
 
@@ -680,7 +589,7 @@ fn windows_list() -> Outcome {
                 };
                 Json::obj([
                     ("id", (h.0 as i64).into()),
-                    ("app", crate::volmixer::program_name(pid).into()),
+                    ("app", aether_core::proc::program_name(pid).into()),
                     ("title", String::from_utf16_lossy(&buf[..n]).into()),
                     ("state", state.into()),
                 ])
@@ -741,92 +650,29 @@ fn windows_arrange(q: &Json) -> Outcome {
 
 // ---------------------------------------------------------------- task manager, cleanup, tools
 
-fn processes() -> crate::taskmgr::model::Model {
-    let mut m = crate::taskmgr::model::Model::new();
-    m.sample_for(false);
-    // processor use is the difference between two moments
-    std::thread::sleep(Duration::from_millis(400));
-    m.sample_for(false);
-    m
-}
-
-fn process_row(p: &crate::taskmgr::model::Proc) -> Json {
-    Json::obj([
-        ("pid", (p.pid as i64).into()),
-        ("name", p.name.as_str().into()),
-        ("cpu", Json::Num((p.cpu * 10.0).round() / 10.0)),
-        ("memory", size(p.mem)),
-        ("window", p.title.as_deref().unwrap_or("").into()),
-    ])
-}
-
 fn tasks_top(q: &Json) -> Outcome {
-    let m = processes();
-    let mut v: Vec<_> = m.procs.iter().filter(|p| p.pid > 4).collect();
-    match text(q, "by").unwrap_or("cpu") {
-        "cpu" => v.sort_by(|a, b| b.cpu.total_cmp(&a.cpu)),
-        "memory" => v.sort_by_key(|p| std::cmp::Reverse(p.mem)),
-        x => return Err(format!("'{x}' is not cpu or memory")),
-    }
-    Ok(Json::obj([
-        ("cpu", format!("{:.0}%", m.cpu).into()),
-        ("processes", Json::Arr(v.into_iter().take(limit(q, 10)).map(process_row).collect())),
-    ]))
+    rpc::call("aethertaskmgr.exe", "taskmanager.top", q)
 }
 
 fn tasks_find(q: &Json) -> Outcome {
-    let f = text(q, "name").unwrap_or("").to_lowercase();
-    let m = processes();
-    Ok(Json::Arr(m.procs.iter().filter(|p| p.name.to_lowercase().contains(&f)).take(50).map(process_row).collect()))
+    rpc::call("aethertaskmgr.exe", "taskmanager.find", q)
 }
 
 fn tasks_end(q: &Json) -> Outcome {
-    let pid = int(q, "pid").and_then(|p| u32::try_from(p).ok()).filter(|p| *p > 4).ok_or("That is not a program")?;
-    let path = crate::volmixer::program_path(pid).ok_or_else(|| format!("There is no program {pid} that can be ended"))?;
-    let low = path.to_lowercase();
-    let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()).to_lowercase();
-    if low.starts_with(&windir) {
-        return Err(format!("{path} belongs to Windows"));
-    }
-    if ["aethershell.exe", "aetherboot.exe", "aetherguard.exe"].iter().any(|n| low.ends_with(n)) {
-        return Err(format!("{path} is the desktop itself"));
-    }
-    crate::taskmgr::actions::terminate(pid)?;
-    Ok(Json::obj([("ended", path.into())]))
+    let _pid = int(q, "pid").and_then(|p| u32::try_from(p).ok()).filter(|p| *p > 4).ok_or("That is not a program")?;
+    rpc::call("aethertaskmgr.exe", "taskmanager.end", q)
 }
 
 fn cleanup_scan(q: &Json) -> Outcome {
-    let root = match text(q, "drive") {
-        Some(d) => format!("{}:\\", d.trim().chars().next().filter(char::is_ascii_alphabetic).ok_or("Give a drive such as C")?.to_ascii_uppercase()),
-        None => std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()) + "\\",
-    };
-    let cats = crate::cleanup::scan::scan_categories(&root, None);
-    let total: u64 = cats.iter().map(|c| c.bytes).sum();
-    let rows = cats.iter().filter(|c| c.bytes > 0).map(|c| Json::obj([("what", c.name.into()), ("size", size(c.bytes)), ("files", (c.files as i64).into())])).collect();
-    Ok(Json::obj([("could_be_freed", size(total)), ("parts", Json::Arr(rows))]))
+    rpc::call("aethercleanup.exe", "cleanup.scan", q)
 }
 
 fn tools_drives() -> Outcome {
-    let rows = crate::admin::data::list_volumes()
-        .into_iter()
-        .map(|v| Json::obj([("drive", v.root.into()), ("label", v.label.into()), ("kind", v.kind.into()), ("free", size(v.free)), ("total", size(v.total))]))
-        .collect();
-    Ok(Json::Arr(rows))
-}
-
-fn matches(find: &str, texts: &[&str]) -> bool {
-    let f = find.trim().to_lowercase();
-    f.is_empty() || texts.iter().any(|t| t.to_lowercase().contains(&f))
+    rpc::call("aetheradmin.exe", "tools.drives", &Json::Null)
 }
 
 fn tools_services(q: &Json) -> Outcome {
-    let f = text(q, "find").unwrap_or("");
-    let rows = crate::admin::data::list_services()
-        .into_iter()
-        .filter(|s| matches(f, &[&s.name, &s.display]))
-        .map(|s| Json::obj([("name", s.name.into()), ("title", s.display.into()), ("state", s.state.into())]))
-        .collect();
-    Ok(Json::Arr(rows))
+    rpc::call("aetheradmin.exe", "tools.services", q)
 }
 
 fn tools_events(q: &Json) -> Outcome {
@@ -834,37 +680,71 @@ fn tools_events(q: &Json) -> Outcome {
     if !["System", "Application"].iter().any(|l| l.eq_ignore_ascii_case(log)) {
         return Err("The log is System or Application".to_string());
     }
-    let rows = crate::admin::data::list_events(log, 400)
-        .into_iter()
-        .filter(|e| !e.level.eq_ignore_ascii_case("information") && !e.level.eq_ignore_ascii_case("info"))
-        .take(limit(q, 15))
-        .map(|e| {
-            let s: String = e.summary.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
-            Json::obj([("time", e.time_str.into()), ("level", e.level.into()), ("source", e.source.into()), ("id", (e.event_id as i64).into()), ("text", s.into())])
-        })
-        .collect();
-    Ok(Json::Arr(rows))
+    rpc::call("aetheradmin.exe", "tools.events", q)
 }
 
 fn tools_devices(q: &Json) -> Outcome {
-    let f = text(q, "find").unwrap_or("");
-    let rows = crate::admin::data::list_devices()
-        .into_iter()
-        .filter(|d| matches(f, &[&d.name, &d.class, &d.mfg]))
-        .map(|d| Json::obj([("class", d.class.into()), ("name", d.name.into()), ("maker", d.mfg.into())]))
-        .collect();
-    Ok(Json::Arr(rows))
+    rpc::call("aetheradmin.exe", "tools.devices", q)
 }
 
 // ---------------------------------------------------------------- calendar and notes
 
 fn calendar_upcoming(q: &Json) -> Outcome {
-    use crate::shell::cal_sync;
-    cal_sync::load_cached_in(&crate::ini::install_dir());
-    let rows = cal_sync::upcoming_list(limit(q, 10))
+    use aether_ical::{parse_ics, CalDate, CalEvent};
+    let dir = crate::ini::install_dir();
+    // SAFETY: reads local wall-clock time into a value struct.
+    let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let today = CalDate::new(st.wYear as i32, st.wMonth as u8, st.wDay as u8);
+    let tomorrow = today.add_days(1);
+    let now_min = st.wHour * 60 + st.wMinute;
+
+    let mut events: Vec<CalEvent> = Vec::new();
+    if let Ok(ics) = std::fs::read_to_string(dir.join("cal_cache.ics")) {
+        let mut tzi = windows::Win32::System::Time::TIME_ZONE_INFORMATION::default();
+        // SAFETY: reads OS timezone bias into value struct.
+        let id = unsafe { windows::Win32::System::Time::GetTimeZoneInformation(&mut tzi) };
+        let bias = tzi.Bias + if id == 2 { tzi.DaylightBias } else { tzi.StandardBias };
+        events.extend(parse_ics(&ics, -bias, today, tomorrow));
+    }
+    if let Ok(tsv) = std::fs::read_to_string(dir.join("cal_oauth_cache.tsv")) {
+        for line in tsv.lines() {
+            let p: Vec<&str> = line.split('\t').collect();
+            if p.len() < 10 {
+                continue;
+            }
+            let (Ok(y), Ok(m), Ok(d), Ok(sm), Ok(em)) = (
+                p[2].parse::<i32>(),
+                p[3].parse::<u8>(),
+                p[4].parse::<u8>(),
+                p[5].parse::<u16>(),
+                p[6].parse::<u16>(),
+            ) else {
+                continue;
+            };
+            events.push(CalEvent {
+                uid: p[0].to_string(),
+                title: p[1].to_string(),
+                date: CalDate::new(y, m, d),
+                start_min: sm,
+                end_min: em,
+                all_day: p[7] == "1",
+                location: p[8].to_string(),
+                meeting_url: if p[9].is_empty() { None } else { Some(p[9].to_string()) },
+            });
+        }
+    }
+    events.sort_by_key(|e| (e.date.year, e.date.month, e.date.day, !e.all_day, e.start_min));
+    let max = limit(q, 10);
+    let rows = events
         .into_iter()
-        .map(|(e, _)| {
-            let time = if e.all_day { "all day".to_string() } else { format!("{:02}:{:02}-{:02}:{:02}", e.start_min / 60, e.start_min % 60, e.end_min / 60, e.end_min % 60) };
+        .filter(|e| (e.date == today && (e.all_day || e.end_min > now_min)) || e.date == tomorrow)
+        .take(max)
+        .map(|e| {
+            let time = if e.all_day {
+                "all day".to_string()
+            } else {
+                format!("{:02}:{:02}-{:02}:{:02}", e.start_min / 60, e.start_min % 60, e.end_min / 60, e.end_min % 60)
+            };
             Json::obj([
                 ("date", format!("{:04}-{:02}-{:02}", e.date.year, e.date.month, e.date.day).into()),
                 ("time", time.into()),

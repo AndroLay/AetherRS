@@ -73,8 +73,8 @@ unsafe extern "system" fn answer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -
 
 /// Class of File Explorer's message window. Debug builds can use a separate one, so tests leave the real one alone.
 pub fn files_class() -> String {
-    let base = crate::files::state::CLASS_MSG;
-    if testing() { format!("{base}Test") } else { base.to_string() }
+    const BASE: &str = "AetherRSFilesMsg";
+    if testing() { format!("{BASE}Test") } else { BASE.to_string() }
 }
 
 pub fn testing() -> bool {

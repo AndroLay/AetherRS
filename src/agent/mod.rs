@@ -9,3 +9,4 @@ pub mod cli;
 pub mod json;
 pub mod link;
 pub mod mcp;
+pub mod rpc;

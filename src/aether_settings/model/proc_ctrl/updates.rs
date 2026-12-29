@@ -388,6 +388,10 @@ pub fn run_bg_command() -> Option<i32> {
             run_background_auto_update_sync();
             Some(0)
         }
+        "--bg-setup-if-new" => {
+            super::setup::open_if_new();
+            Some(0)
+        }
         "--bg-app-updates" => {
             if let Some((title, body)) = crate::updates::check_reminder_once() {
                 let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");

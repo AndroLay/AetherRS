@@ -1111,23 +1111,7 @@ pub(crate) fn explorer_process_running() -> bool {
 
 /// Whether a process named `exe` (case-insensitive) is running.
 pub fn process_running(exe: &str) -> bool {
-    // SAFETY: the process snapshot is created, read, and closed in this function.
-    let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
-        return false;
-    };
-    let mut pe: PROCESSENTRY32W = unsafe { zeroed() };
-    pe.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-    let mut found = false;
-    let mut ok = unsafe { Process32FirstW(snap, &mut pe) }.is_ok();
-    while ok {
-        if from_wide(&pe.szExeFile).eq_ignore_ascii_case(exe) {
-            found = true;
-            break;
-        }
-        ok = unsafe { Process32NextW(snap, &mut pe) }.is_ok();
-    }
-    let _ = unsafe { CloseHandle(snap) };
-    found
+    aether_core::proc::process_running(exe)
 }
 
 /// The browser failed to initialize, the path is opened via explorer.exe.

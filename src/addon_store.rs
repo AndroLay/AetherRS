@@ -971,21 +971,7 @@ pub fn apply_catalog_item(item: &CatalogItem) -> Result<String, String> {
 // ============================================================================
 
 fn read_zip_entries(zip: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let mut out = Vec::new();
-    for (name, unpack) in crate::files::content::unzip(zip) {
-        if out.len() >= 512 {
-            return Err("package contains too many files".into());
-        }
-        if name.ends_with('/') {
-            continue;
-        }
-        let data = unpack().ok_or_else(|| format!("failed to unpack '{name}'"))?;
-        out.push((name, data));
-    }
-    if out.is_empty() {
-        return Err("archive is empty or not a valid ZIP".into());
-    }
-    Ok(out)
+    aether_zip::unzip_bytes(zip, 512, 32 * 1024 * 1024)
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {

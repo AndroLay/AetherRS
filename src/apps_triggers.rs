@@ -49,7 +49,7 @@ static SETTINGS_MSG: AtomicU32 = AtomicU32::new(0);
 
 /// Whether the optional Apps-only trigger listener is enabled in `settings.ini` (`[apps] triggers`, default `1`).
 pub fn triggers_enabled() -> bool {
-    crate::aether_settings::model::Store::new()
+    aether_core::ini::IniStore::new()
         .get("apps", "triggers")
         .and_then(|v| v.trim().parse::<i32>().ok())
         .map(|n| n != 0)
@@ -187,7 +187,7 @@ unsafe extern "system" fn win_event_cb(
     if !crate::apps::files_replace_mode() {
         return;
     }
-    let catch = crate::aether_settings::model::Store::new()
+    let catch = aether_core::ini::IniStore::new()
         .get("files", "catch")
         .is_none_or(|v| v.trim() != "0");
     if !catch {
@@ -307,14 +307,24 @@ pub fn run() -> i32 {
     };
 
     // The live wallpaper is started by the shell otherwise.
-    let wall = aether_core::ini::install_dir().join("aetherwall.exe");
-    if crate::aether_settings::model::Store::new().get("livewall", "on").as_deref() == Some("1") && wall.is_file() {
+    let dir = aether_core::ini::install_dir();
+    let wall = dir.join("aetherwall.exe");
+    if aether_core::ini::IniStore::new().get("livewall", "on").as_deref() == Some("1") && wall.is_file() {
         let _ = std::process::Command::new(wall).spawn();
     }
 
-    // Keep GitHub update checks working in Apps-only mode without needing `aethershell`.
-    crate::aether_settings::model::spawn_background_auto_update();
-    crate::aether_settings::model::setup::open_if_new();
+    // Keep GitHub update checks & first-run onboarding working in Apps-only mode without linking `aether_settings`.
+    let settings_exe = dir.join("aethersettings.exe");
+    if settings_exe.is_file() {
+        let _ = std::process::Command::new(&settings_exe)
+            .arg("--bg-auto-update")
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+        let _ = std::process::Command::new(&settings_exe)
+            .arg("--bg-setup-if-new")
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
     trim_working_set_light();
 
     let mut msg = MSG::default();

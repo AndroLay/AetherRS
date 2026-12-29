@@ -220,7 +220,14 @@ pub fn main() -> i32 {
         return crate::pcindex::run_aside();
     }
     if cmd == "triggers" {
-        return crate::apps_triggers::run();
+        let exe = crate::log::exe_dir().join("aetherguard.exe");
+        return match std::process::Command::new(exe).arg("triggers").status() {
+            Ok(st) => st.code().unwrap_or(0),
+            Err(e) => {
+                eprintln!("aether triggers: failed to start aetherguard.exe: {e}");
+                1
+            }
+        };
     }
     if cmd == "taskmgr-ifeo" {
         return crate::apps_triggers::run_taskmgr_ifeo_admin(&all[1..]);
@@ -1044,18 +1051,29 @@ fn run_history_cli(args: &[String]) -> i32 {
 /// `aether privacy [--json]` — active camera and microphone usage from Windows ConsentStore (`71-8` / `D5`).
 fn run_privacy_cli(args: &[String]) -> i32 {
     let json = args.iter().any(|x| x == "--json");
-    let act = crate::aether_settings::model::privacy_activity::query_active_media();
-    if json {
-        say(&Json::obj([
-            ("ok", Json::Bool(true)),
-            ("camera", Json::strings(&act.camera_apps)),
-            ("microphone", Json::strings(&act.mic_apps)),
-        ])
-        .to_string());
-    } else {
-        say(&crate::aether_settings::model::privacy_activity::format_activity_summary(&act));
+    match crate::agent::rpc::call("aethersettings.exe", "privacy.query", &Json::Null) {
+        Ok(res) => {
+            if json {
+                say(&Json::obj([
+                    ("ok", Json::Bool(true)),
+                    ("camera", res.get("camera").clone()),
+                    ("microphone", res.get("microphone").clone()),
+                ])
+                .to_string());
+            } else {
+                say(res.get("summary").str().unwrap_or("No active camera or microphone access."));
+            }
+            0
+        }
+        Err(e) => {
+            if json {
+                say(&Json::obj([("ok", Json::Bool(false)), ("error", Json::Str(e.clone()))]).to_string());
+            } else {
+                eprintln!("aether privacy: {e}");
+            }
+            1
+        }
     }
-    0
 }
 
 /// `aether wake [--json]` — "What's Keeping My PC Awake?" diagnostics via `powercfg` (`D2` / `71-7`).
