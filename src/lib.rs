@@ -94,6 +94,5 @@ pub mod agent {
     pub use aether_shell_core::agent_link as link;
 }
 
-// `aether-settings` (aether_settings, updates, installer, admin) detached in Langkah 6!
-pub mod shell;
-pub mod livewall;
+// `aether-settings` detached in Langkah 6; `aether-surfaces` & `aether-shell` detached in Langkah 7!
+// Root `src/` now holds zero monolith code and will be retired into a pure `[workspace]` manifest in Langkah 8.

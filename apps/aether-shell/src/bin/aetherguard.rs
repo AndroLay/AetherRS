@@ -20,8 +20,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, ShowWindowAsync, SW_SHOWNA};
 
-use aether_rs::log::{exe_dir, timestamp};
-use aether_rs::wide::{pcw, to_wide_z};
+use aether_core::log::{exe_dir, timestamp};
+use aether_core::wide::{pcw, to_wide_z};
 
 /// Name of the mutex that allows only one guard.
 const MUTEX_NAME: &str = "AetherRSGuardSingleInstance";
@@ -49,11 +49,15 @@ fn parse_pid() -> u32 {
     digits.parse::<u32>().unwrap_or(0)
 }
 
-/// Runs `"<exe>" --guarded` with `dir` as its working folder. The thread handle is closed right away. `None` on
-/// failure.
-fn launch(exe: &str, dir: &str) -> Option<HANDLE> {
+/// Runs `"<exe>" --guarded` (plus `--safe-mode` on repeated crashes) with `dir` as its working folder.
+/// The thread handle is closed right away. `None` on failure.
+fn launch(exe: &str, dir: &str, safe_mode: bool) -> Option<HANDLE> {
     let app = to_wide_z(exe);
-    let mut cl = to_wide_z(&format!("\"{}\" --guarded", exe));
+    let mut cl = if safe_mode {
+        to_wide_z(&format!("\"{}\" --guarded --safe-mode", exe))
+    } else {
+        to_wide_z(&format!("\"{}\" --guarded", exe))
+    };
     let cwd = to_wide_z(dir);
     let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
     si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
@@ -82,12 +86,14 @@ fn launch(exe: &str, dir: &str) -> Option<HANDLE> {
 }
 
 /// Adds one line to `crash.log` in the program folder (UTF-8, CRLF).
-fn append_crash(dir: &Path, code: u32, restart_no: u32) {
+fn append_crash(dir: &Path, code: u32, restart_no: u32, safe_mode: bool) {
+    let mode = if safe_mode { " [safe-mode runtime override]" } else { "" };
     let line = format!(
-        "{} guard: shell exited, code=0x{:08X}, restart no. {}\r\n",
+        "{} guard: shell exited, code=0x{:08X}, restart no. {}{}\r\n",
         timestamp(),
         code,
-        restart_no
+        restart_no,
+        mode
     );
     if let Ok(mut f) = OpenOptions::new()
         .create(true)
@@ -110,10 +116,10 @@ fn show_tray(cls: &[u16]) {
 }
 
 fn main() {
-    aether_rs::crash::install_crash_hook("aetherguard");
+    aether_core::crash::install_crash_hook("aetherguard");
     // The shortcuts of the mode "Apps only": without the shell there is nothing else to guard.
     if std::env::args().nth(1).is_some_and(|a| a == "triggers") {
-        std::process::exit(aether_rs::apps_triggers::run());
+        std::process::exit(aether_shell_core::apps_triggers::run());
     }
     // Only one guard: leave without doing anything when another one runs.
     let mname = to_wide_z(MUTEX_NAME);
@@ -156,21 +162,24 @@ fn main() {
             break; // normal exit (e.g. "Exit AetherRS" in the menu): the guard stops too
         }
 
-        append_crash(&dir, code, restarts + 1);
-        show_tray(&tray_cls);
-
         let now = unsafe { GetTickCount64() };
         if now.saturating_sub(window_start) > u64::from(WINDOW_MS) {
             restarts = 0;
             window_start = unsafe { GetTickCount64() };
         }
         restarts += 1;
+        // v3.1 Watchdog Safe Mode contract: on repeated crash (>= 2 within 2 minutes), restart with
+        // temporary `--safe-mode` runtime override (external add-ons rejected, default Look override,
+        // zero mutation of permanent user config).
+        let use_safe_mode = restarts >= 2;
+        append_crash(&dir, code, restarts, use_safe_mode);
+        show_tray(&tray_cls);
         if restarts > MAX_RESTARTS {
             break; // give up; the Windows taskbar stays visible
         }
 
         std::thread::sleep(Duration::from_millis(RESTART_DELAY_MS));
-        match launch(&exe_s, &dir_s) {
+        match launch(&exe_s, &dir_s, use_safe_mode) {
             Some(h) => p = Some(h),
             None => break,
         }

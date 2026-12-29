@@ -178,8 +178,20 @@ version = "0.8.0-dev"
 dependencies = [
  "aether-build",
  "aether-core",
- "aether-rs",
+ "aether-ical",
+ "aether-index",
+ "aether-island-sdk",
+ "aether-schema",
+ "aether-sensors",
+ "aether-shell-core",
+ "aether-shell-rt",
+ "aether-theme",
+ "aether-tz",
+ "aether-ui",
+ "aether-widget-sdk",
  "windows",
+ "windows-core",
+ "windows-numerics",
 ]
 
 [[package]]
@@ -196,6 +208,26 @@ dependencies = [
  "aether-zip",
  "windows",
  "windows-core",
+]
+
+[[package]]
+name = "aether-shell-rt"
+version = "0.8.0-dev"
+dependencies = [
+ "aether-core",
+ "aether-ical",
+ "aether-island-sdk",
+ "aether-pack",
+ "aether-schema",
+ "aether-sensors",
+ "aether-shell-core",
+ "aether-theme",
+ "aether-tz",
+ "aether-ui",
+ "aether-widget-sdk",
+ "windows",
+ "windows-core",
+ "windows-numerics",
 ]
 
 [[package]]
@@ -237,7 +269,11 @@ name = "aether-surfaces"
 version = "0.8.0-dev"
 dependencies = [
  "aether-build",
- "aether-rs",
+ "aether-core",
+ "aether-shell-core",
+ "aether-shell-rt",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

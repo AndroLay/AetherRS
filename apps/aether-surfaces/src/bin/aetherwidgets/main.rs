@@ -2,8 +2,8 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
-    aether_rs::crash::install_crash_hook("aetherwidgets");
-    aether_rs::text_edit::install();
-    aether_rs::lang::start();
-    std::process::exit(aether_rs::shell::standalone::run_standalone_widgets());
+    aether_core::crash::install_crash_hook("aetherwidgets");
+    aether_core::text_edit::install();
+    aether_core::lang::start();
+    std::process::exit(aether_shell_rt::standalone::run_standalone_widgets());
 }

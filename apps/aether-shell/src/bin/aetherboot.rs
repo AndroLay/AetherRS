@@ -45,12 +45,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_BACK, VK_SHIFT,
 };
 
-use aether_rs::log::{boot_log_path, exe_dir, log};
-use aether_rs::reg::{self, OUR_KEY};
-use aether_rs::shell::state::WM_W12_TAKEOVER;
-use aether_rs::vdfile::w12_vd_parse_next;
-use aether_rs::watch::{answers, startup, startup_log, Seen, Startup, Watch, STARTUP_LOG_MS};
-use aether_rs::wide::{from_wide, pcw, to_wide_z};
+use aether_shell::log::{boot_log_path, exe_dir, log};
+use aether_shell::reg::{self, OUR_KEY};
+use aether_shell::shell::state::WM_W12_TAKEOVER;
+use aether_shell::vdfile::w12_vd_parse_next;
+use aether_shell::watch::{answers, startup, startup_log, Seen, Startup, Watch, STARTUP_LOG_MS};
+use aether_shell::wide::{from_wide, pcw, to_wide_z};
 
 /// Only used to read and write `Winlogon\Shell` in HKCU.
 const WINLOGON: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
@@ -456,7 +456,7 @@ fn start_explorer(why: &str) {
         return;
     }
     restore_hidden_windows();
-    aether_rs::handlers::give_back(); // also after a crash, when the shell could not do it itself
+    aether_shell::handlers::give_back(); // also after a crash, when the shell could not do it itself
     // The AetherRS UWP host can leave its hidden Explorer as the shell (switch to regular Windows). A second
     // explorer.exe would only open a File Explorer window.
     if explorer_is_shell() {
@@ -585,16 +585,16 @@ fn show_hidden_taskbar() {
 
 /// Windows is the desktop now: leave the way back, and ask what did not work when the user wanted to leave.
 fn windows_leads(ask: bool) {
-    aether_rs::lang::start();
-    aether_rs::to_windows::leave_shortcuts();
+    aether_shell::lang::start();
+    aether_shell::to_windows::leave_shortcuts();
     if ask {
-        aether_rs::to_windows::ask_why();
+        aether_shell::to_windows::ask_why();
     }
 }
 
 /// `--to-windows`: the running `aetherboot` brings Windows back. Without one, this process does it.
 fn to_windows() {
-    if aether_rs::to_windows::signal() {
+    if aether_shell::to_windows::signal() {
         return;
     }
     log("switch to Windows: no aetherboot is waiting; doing it here");
@@ -609,7 +609,7 @@ fn to_windows() {
 /// Ask the shell to close, which gives everything back it changed. A shell that does not answer is ended.
 fn ask_shell_to_leave() {
     let ready = find_window(SHELL_CLASS).is_some_and(answers);
-    if ready && aether_rs::shell_ipc::ask_shell_open("aether:switch-explorer") {
+    if ready && aether_shell::shell_ipc::ask_shell_open("aether:switch-explorer") {
         for _ in 0..60 {
             if find_window(SHELL_CLASS).is_none() {
                 return;
@@ -682,7 +682,7 @@ fn open_after_switch() -> Option<Opened> {
     let starts_with_ci =
         |p: &str| target.get(..p.len()).is_some_and(|s| s.eq_ignore_ascii_case(p));
     let app = starts_with_ci("ms-settings:") || starts_with_ci("shell:AppsFolder\\");
-    let folder = target.strip_prefix(aether_rs::to_windows::FOLDER);
+    let folder = target.strip_prefix(aether_shell::to_windows::FOLDER);
     let p = Path::new(&target);
     let program = p.is_absolute() && p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe") || e.eq_ignore_ascii_case("lnk"));
     if !app && !program && !folder.is_some_and(|f| f.is_empty() || Path::new(f).is_dir()) {
@@ -785,7 +785,7 @@ fn switch_from_explorer(keep: bool) -> bool {
     OLD_EXPLORER_PID.store(epid, std::sync::atomic::Ordering::Relaxed);
     // Dismiss cloaked/prelaunched UWP splash frames (e.g. SystemSettings) before Explorer tears
     // down its immersive shell and drops DWM_CLOAKED_SHELL.
-    aether_rs::uwp_cleanup::dismiss_cloaked_uwp_before_explorer_exit();
+    aether_shell::uwp_cleanup::dismiss_cloaked_uwp_before_explorer_exit();
     // AetherRS has a window of this class as well: only the one of Explorer is meant.
     if let Some(tray) = window_of(TRAY_CLASS, epid) {
         unsafe {
@@ -797,7 +797,7 @@ fn switch_from_explorer(keep: bool) -> bool {
     // process handle before checking explorer_is_shell() left the desktop blank and exposed.
     let mut gone = false;
     for _ in 0..250 {
-        aether_rs::uwp_cleanup::sweep_bare_uwp_splash_frames();
+        aether_shell::uwp_cleanup::sweep_bare_uwp_splash_frames();
         let exited = ep
             .map(|h| unsafe { WaitForSingleObject(h, 0) } == WAIT_OBJECT_0)
             .unwrap_or(false);
@@ -941,7 +941,7 @@ fn close_cabinet_windows() -> u32 {
 /// For the folder windows Windows opens by itself after this, see `files::takeover`.
 fn explorer_left() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    reg::set_string(OUR_KEY, aether_rs::files::takeover::EXPLORER_LEFT, &now.to_string());
+    reg::set_string(OUR_KEY, aether_shell::files::takeover::EXPLORER_LEFT, &now.to_string());
 }
 
 /// Clean-up after the switch. Explorer sometimes gives up the desktop but its process stays (hundreds of MB). After
@@ -1153,7 +1153,7 @@ fn listen_for_emergency() {
             if let Err(e) = RegisterHotKey(None, ID, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, u32::from(VK_BACK.0)) {
                 log(&format!("the emergency shortcut is not available: {e}"));
             }
-            let asked = CreateEventW(None, false, false, aether_rs::to_windows::EVENT).ok();
+            let asked = CreateEventW(None, false, false, aether_shell::to_windows::EVENT).ok();
             let list: Vec<HANDLE> = asked.into_iter().collect();
             let mut m = MSG::default();
             loop {
@@ -1284,7 +1284,7 @@ fn store_programs_at_startup() -> bool {
 }
 
 fn main() {
-    aether_rs::crash::install_crash_hook("aetherboot");
+    aether_shell::crash::install_crash_hook("aetherboot");
     if std::env::args_os().skip(1).any(|a| a == "--to-windows") {
         return to_windows();
     }
@@ -1318,7 +1318,7 @@ fn main() {
         .collect();
     let cmd = args.join(" ");
     let sw = cmd.contains("--switch");
-    del_value(OUR_KEY, aether_rs::addons::PAUSED);
+    del_value(OUR_KEY, aether_shell::addons::PAUSED);
     let mut early = false;
     // --login (Run in HKCU at sign-in): give Explorer time to start the Startup programs before AetherRS replaces it.
     if cmd.contains("--task") {
@@ -1357,7 +1357,7 @@ fn main() {
             ""
         }
     ));
-    aether_rs::to_windows::came_back(sw && !early && !cmd.contains("--login"));
+    aether_shell::to_windows::came_back(sw && !early && !cmd.contains("--login"));
     listen_for_emergency();
     let mut restarts: u32 = 0;
     let mut replaced = false;
@@ -1433,9 +1433,9 @@ fn main() {
         let _ = unsafe { CloseHandle(p) };
         // Windows starts Explorer when the desktop is gone. After a freeze or a crash the shell should be back first.
         // The installer has put a new version in place and asked the old one to end: no reason to wait either.
-        let new_version = reg::our_dword(aether_rs::NEW_VERSION) != 0;
+        let new_version = reg::our_dword(aether_shell::NEW_VERSION) != 0;
         if new_version {
-            del_value(OUR_KEY, aether_rs::NEW_VERSION);
+            del_value(OUR_KEY, aether_shell::NEW_VERSION);
             log("the new version takes over");
         } else if code == 0 {
             unsafe { Sleep(500) };
@@ -1503,7 +1503,7 @@ fn main() {
         if restarts == 2 {
             // Twice in a row: whatever other programs show rests, in case one of them is the reason.
             log("add-ons rest until the next sign-in");
-            reg::set_our_dword(aether_rs::addons::PAUSED, 1);
+            reg::set_our_dword(aether_shell::addons::PAUSED, 1);
         }
         if restarts > 3 {
             start_explorer("the shell crashed more than 3 times in 2 minutes");

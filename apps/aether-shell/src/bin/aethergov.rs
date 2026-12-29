@@ -33,9 +33,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindow, GW_OWNER, SW_HIDE,
 };
 
-use aether_rs::gov_logic::{never_list, GovernorConfig, GovernorProfile, Work, GB};
-use aether_rs::log::{exe_dir, timestamp};
-use aether_rs::procs;
+use aether_schema::gov_logic::{never_list, GovernorConfig, GovernorProfile, Work, GB};
+use aether_core::log::{exe_dir, timestamp};
+use aether_core::procs;
 
 // D3DKMT lives in gdi32.dll; the Wdk module is not enabled in Cargo.toml, so it is declared here.
 #[link(name = "gdi32")]
@@ -781,7 +781,7 @@ fn cmd_uninstall() {
 }
 
 fn main() {
-    aether_rs::crash::install_crash_hook("aethergov");
+    aether_core::crash::install_crash_hook("aethergov");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first().map(|s| s.as_str()).unwrap_or("status");
     let hidden = args.iter().any(|a| a == "--hidden" || a == "--tersembunyi" /* older sign-in tasks */);

@@ -210,9 +210,24 @@ pub fn allows(entry: Option<&str>, place: Place) -> bool {
     raw.split(',').any(|tok| tok.trim() == place.scope_id())
 }
 
-/// True when Safe Mode (`--safe-mode` CLI flag or `AddonsPaused` registry flag) disables all external add-ons (X10).
+static RUNTIME_SAFE_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Enables temporary Watchdog Safe Mode for this process session ONLY (never writes persistent
+/// registry or `settings.ini` configuration so the user's normal setup stays intact on next launch).
+pub fn enable_runtime_safe_mode() {
+    RUNTIME_SAFE_MODE.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// True when temporary session-only Safe Mode (`--safe-mode` / Watchdog recovery) is active.
+pub fn is_runtime_safe_mode() -> bool {
+    RUNTIME_SAFE_MODE.load(std::sync::atomic::Ordering::Relaxed)
+        || std::env::args().any(|a| a.eq_ignore_ascii_case("--safe-mode"))
+}
+
+/// True when Safe Mode (`--safe-mode` runtime flag or persistent `AddonsPaused` registry flag)
+/// disables all external add-ons (X10 / v3.1 Watchdog Safe Mode contract).
 pub fn is_safe_mode() -> bool {
-    std::env::args().any(|a| a.eq_ignore_ascii_case("--safe-mode")) || crate::reg::our_dword(PAUSED) != 0
+    is_runtime_safe_mode() || crate::reg::our_dword(PAUSED) != 0
 }
 
 /// Toggle persistent Safe Mode (pauses all external add-ons immediately with 0 background processes).
