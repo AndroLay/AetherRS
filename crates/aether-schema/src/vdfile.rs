@@ -10,7 +10,7 @@ fn at(s: &[u8], i: usize) -> u8 {
 /// (`false`): `*cur` stays. It fails without a hex digit, with more than 16 of them, without a space, without a pid
 /// digit, with a pid above 0xFFFFFFFF, or with anything else after the pid.
 pub fn w12_vd_parse_next(cur: &mut &[u8], hwnd: &mut u64, pid: &mut u32) -> bool {
-    let s: &[u8] = *cur;
+    let s: &[u8] = cur;
     let mut p = 0usize;
     let mut h: u64 = 0;
     let mut d: u64 = 0;

@@ -358,7 +358,7 @@ pub fn w12_fm_parse_args(cmd_line: Option<&str>, path: &mut [u16], mut select: O
     }
     // "/select,": note it, then skip the prefix and the spaces after it.
     if w12_fm_select_prefix(cmd.get(p..).unwrap_or(&[])) {
-        if let Some(s) = select.as_deref_mut() {
+        if let Some(s) = select {
             *s = true;
         }
         p += 8;

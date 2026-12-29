@@ -64,10 +64,8 @@ pub fn find(root: &Path, needle: &str, stop: &AtomicBool) -> Found {
             let a = m.file_attributes();
             if a & DIRECTORY != 0 {
                 // Links could lead in circles; .git holds packed data only.
-                if a & REPARSE == 0 || a & CLOUD_ONLY != 0 {
-                    if e.file_name() != ".git" {
-                        dirs.push_back(e.path());
-                    }
+                if (a & REPARSE == 0 || a & CLOUD_ONLY != 0) && e.file_name() != ".git" {
+                    dirs.push_back(e.path());
                 }
             } else if a & CLOUD_ONLY != 0 {
                 cloud += 1;
@@ -154,7 +152,12 @@ pub fn file_has(p: &Path, needle: &str) -> bool {
 /// `needle` must be lower case. False for binary data.
 pub fn text_has(b: &[u8], needle: &str) -> bool {
     let wide = |big: bool| {
-        let u: Vec<u16> = b[2..].chunks_exact(2).map(|c| if big { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) }).collect();
+        let u: Vec<u16> = b[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| if big { u16::from_be_bytes(c) } else { u16::from_le_bytes(c) })
+            .collect();
         String::from_utf16_lossy(&u).to_lowercase().contains(needle)
     };
     if b.starts_with(&[0xFF, 0xFE]) {

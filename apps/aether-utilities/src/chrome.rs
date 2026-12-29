@@ -2,7 +2,8 @@
 //!
 //! Shares the exact geometry and semantic hover colors from `aether_ui::caption`:
 //! - Close (`×`): classic Windows red hover box (`#C42B1C`) with white glyph.
-//! - Minimize (`—`) & Maximize/Restore (`□`/`❐`): icon-only emerald green (`#28C840`) on hover.
+//! - Minimize (`—`): amber-orange (`#FEBC2E`) & Maximize/Restore (`□`/`❐`): emerald green (`#28C840`)
+//!   over a classic translucent Windows hover highlight box.
 //! - Preserves native Windows 11 rounded corners, resize borders, and Snap Layouts (`HTMAXBUTTON`).
 
 use aether_ui::caption::{
@@ -273,6 +274,7 @@ pub fn draw_titlebar(
         (CaptionButton::Max, if max { "\u{E923}" } else { "\u{E922}" }, MAX_HOVER_RGB),
         (CaptionButton::Close, "\u{E8BB}", CLOSE_HOVER_RGB),
     ];
+    let soft_bg = if dark { rgb(255, 255, 255, 0.10) } else { rgb(0, 0, 0, 0.06) };
     for (i, (btn, gl, hr)) in btns.into_iter().enumerate() {
         let r = Rect {
             left: w - STRIP_W + i as f32 * CAPTION_BTN_W,
@@ -287,6 +289,9 @@ pub fn draw_titlebar(
             }
             c.text(gl, &f_cap, r, if is_hot { rgb(255, 255, 255, 1.0) } else { text });
         } else {
+            if is_hot {
+                c.fill(r, 0.0, soft_bg);
+            }
             let fg = if is_hot { rgb(hr.0, hr.1, hr.2, 1.0) } else { text };
             c.text(gl, &f_cap, r, fg);
         }

@@ -22,14 +22,15 @@ pub const CAPTION_BTN_W: f32 = 46.0;
 pub const CAPTION_TITLE_H: f32 = 38.0;
 /// Total reserved width on the top-right for all 3 caption buttons (`138.0` DIP).
 pub const CAPTION_STRIP_W: f32 = CAPTION_BTN_W * 3.0;
-/// Semantic hover accent colors: `-` and `[]` turn emerald green on hover (icon-only),
-/// while `x` uses the classic Windows red hover box (`#C42B1C`) with white glyph.
-pub const MIN_HOVER_RGB: (u8, u8, u8) = (40, 200, 64);
+/// Semantic hover accent colors: `-` amber-orange (`#FEBC2E`), `[]` emerald green (`#28C840`)
+/// over a classic translucent Windows hover highlight box, while `x` uses the classic Windows red
+/// hover box (`#C42B1C`) with white glyph.
+pub const MIN_HOVER_RGB: (u8, u8, u8) = (254, 188, 46);
 pub const MAX_HOVER_RGB: (u8, u8, u8) = (40, 200, 64);
 pub const CLOSE_HOVER_RGB: (u8, u8, u8) = (196, 43, 28);
 
 impl CaptionButton {
-    /// Hover accent color for each caption button (`-` green, `[]` green, `x` Windows red).
+    /// Hover accent color for each caption button (`-` amber-orange, `[]` green, `x` Windows red).
     pub const fn hover_rgb(self) -> (u8, u8, u8) {
         match self {
             Self::Min => MIN_HOVER_RGB,
@@ -119,8 +120,8 @@ impl D2DCaptionStyle {
 }
 
 /// Render unified vector caption buttons on an `aether-ui` [`DrawCtx`] (DIP).
-/// Close (`x`) uses classic Windows red hover box + white glyph; Minimize (`-`) and Maximize/Restore (`[]`)
-/// turn green on hover (icon-only).
+/// Close (`x`) uses classic Windows red hover box + white glyph; Minimize (`-`) turns amber-orange
+/// and Maximize/Restore (`[]`) turns green over a subtle translucent Windows white hover box.
 pub fn draw_caption_buttons(
     dc: &DrawCtx,
     rects: CaptionRects,
@@ -135,6 +136,11 @@ pub fn draw_caption_buttons(
         return;
     }
     let base_fg = if active { theme.text_secondary } else { theme.text_muted };
+    let soft_bg = if theme.dark {
+        Color::rgba(255, 255, 255, 0.10)
+    } else {
+        Color::rgba(0, 0, 0, 0.06)
+    };
     let draw_btn = |r: Rect, btn: CaptionButton| {
         let is_hot = hot == Some(btn);
         let fg = if is_hot && btn == CaptionButton::Close {
@@ -142,6 +148,7 @@ pub fn draw_caption_buttons(
             dc.fill_rect(r, Color::rgb(cr, cg, cb).with_alpha(op));
             Color::rgb(255, 255, 255).with_alpha(op)
         } else if is_hot {
+            dc.fill_rect(r, soft_bg.with_alpha(soft_bg.a * op));
             let (cr, cg, cb) = btn.hover_rgb();
             Color::rgb(cr, cg, cb).with_alpha(op)
         } else {
@@ -218,6 +225,10 @@ pub fn draw_caption_buttons_d2d(
                 rt.FillRectangle(&r.to_d2d(), brush);
                 Color::rgb(255, 255, 255).with_alpha(op).to_d2d()
             } else if is_hot {
+                let soft_a = style.hover_bg.a.clamp(0.06, 0.14) * op;
+                let bg = Color { a: soft_a, ..style.hover_bg }.to_d2d();
+                brush.SetColor(&bg);
+                rt.FillRectangle(&r.to_d2d(), brush);
                 let (cr, cg, cb) = btn.hover_rgb();
                 Color::rgb(cr, cg, cb).with_alpha(op).to_d2d()
             } else {

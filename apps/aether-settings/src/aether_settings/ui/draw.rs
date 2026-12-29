@@ -225,7 +225,8 @@ impl App {
         }
     }
 
-    /// Minimize & maximize/restore turn green on hover (icon-only); close uses classic Windows red hover box + white glyph.
+    /// Minimize turns amber-orange (`#FEBC2E`) and maximize/restore turns green (`#28C840`) over a
+    /// classic translucent Windows hover box; close uses classic Windows red hover box (`#C42B1C`) + white glyph.
     fn draw_buttons(&self, w: f32) {
         let p = self.pal;
         // SAFETY: valid window handle.
@@ -247,6 +248,10 @@ impl App {
                 }
                 self.text(glyph, &self.fonts.cap, r, mix(c, rgb(255, 255, 255), k));
             } else {
+                if k > 0.005 {
+                    let soft = if self.dark { alpha(rgb(255, 255, 255), 0.10 * k) } else { alpha(rgb(0, 0, 0), 0.06 * k) };
+                    self.fill(r, 0.0, soft);
+                }
                 let hl = rgb(accent_rgb.0, accent_rgb.1, accent_rgb.2);
                 self.text(glyph, &self.fonts.cap, r, mix(c, hl, k));
             }

@@ -204,6 +204,7 @@ pub fn w12_vd_index_after_close(idx: i32, n: i32) -> i32 {
 
 /// Size and place of the wallpaper on a monitor. `style`: 0 center (original size), 2 stretch, 6 fit, 10 fill,
 /// anything else fill. `img_w`/`img_h` < 1 count as 1 (no division by zero). Output: `dw`/`dh` size, `dx`/`dy` place.
+#[allow(clippy::too_many_arguments)]
 pub fn w12_wall_rect(
     style: i32,
     img_w: i32,
@@ -284,8 +285,8 @@ pub fn w12_flow_layout(
     let nr = loop {
         let mut nr = 0usize;
         let mut x = 0.0f32;
-        for i in 0..n {
-            let mut cw = th * aspect[i] + 2.0 * p.pad;
+        for (i, &asp) in aspect.iter().enumerate().take(n) {
+            let mut cw = th * asp + 2.0 * p.pad;
             if cw > max_w {
                 cw = max_w;
             }
@@ -301,9 +302,14 @@ pub fn w12_flow_layout(
         }
         let gaps = if nr > 0 { (nr - 1) as f32 } else { 0.0 };
         let h = nr as f32 * (p.header + th + 2.0 * p.pad) + gaps * p.gap;
-        // Guard against an endless loop: with th <= 0 or shrink >= 1 it would never get smaller. `!(x > 0)` and `!(x
-        // < 1)` also stop at NaN.
-        if h <= max_h || th < p.min_th || !(th > 0.0) || !(p.shrink < 1.0) {
+        // Guard against an endless loop: with th <= 0 or shrink >= 1 (or NaN) it would never shrink.
+        if h <= max_h
+            || th < p.min_th
+            || !th.is_finite()
+            || th <= 0.0
+            || !p.shrink.is_finite()
+            || p.shrink >= 1.0
+        {
             break nr;
         }
         th *= p.shrink;

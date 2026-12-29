@@ -98,21 +98,21 @@ fn peek(cur: &[u16]) -> u16 {
 /// Copies the next token (separated by spaces or tabs) to `tok` and adds a NUL. Fails when it is empty or doesn't fit
 /// (at most `tok.len() - 1` units). `cur` moves forward.
 pub fn w12_diag_next_token(cur: &mut &[u16], tok: &mut [u16]) -> bool {
-    while peek(*cur) != 0 && w12_diag_is_sep(peek(*cur)) {
-        let s: &[u16] = *cur;
+    while peek(cur) != 0 && w12_diag_is_sep(peek(cur)) {
+        let s: &[u16] = cur;
         *cur = &s[1..];
     }
-    if peek(*cur) == 0 || tok.len() < 2 {
+    if peek(cur) == 0 || tok.len() < 2 {
         return false;
     }
     let mut n = 0usize;
-    while peek(*cur) != 0 && !w12_diag_is_sep(peek(*cur)) {
+    while peek(cur) != 0 && !w12_diag_is_sep(peek(cur)) {
         if n + 1 >= tok.len() {
             return false;
         }
-        tok[n] = peek(*cur);
+        tok[n] = peek(cur);
         n += 1;
-        let s: &[u16] = *cur;
+        let s: &[u16] = cur;
         *cur = &s[1..];
     }
     tok[n] = 0;

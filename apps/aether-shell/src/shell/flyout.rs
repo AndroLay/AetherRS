@@ -1302,7 +1302,6 @@ fn bt_text_r(s: &str, f: Option<&IDWriteTextFormat>, r: f32, t: f32, b: f32, c: 
     text(s, f, r - w, t, r, b, c, 1.0);
 }
 
-/// Rounded card: fill, then border. calendar.rs uses it too.
 // `bt_card` moved to `super::shell_gfx_base`.
 
 /// Size of the Battery flyout.
@@ -1671,7 +1670,6 @@ fn wf_hit(l: f32, t: f32, r: f32, b: f32, id: i32) {
     PAN_N_HIT.set(n + 1);
 }
 
-/// Text centered horizontally at cx. calendar.rs uses it too.
 // `wf_text_c` moved to `super::shell_gfx_base`.
 
 /// Wi-Fi signal icon: dim full arcs, and arcs for the strength.

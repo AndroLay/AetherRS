@@ -1549,7 +1549,6 @@ pub fn dock_rim(w: f32, h: f32, rad: f32) {
     }
 }
 
-/// puts the shared DIB (`MEMDC`) on a layered window.
 // `layer_present` now lives in `super::pill_state` (re-exported above).
 
 /// draws one pill (bar, dock, top pill or widget) on its layered window.

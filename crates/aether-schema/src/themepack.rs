@@ -218,7 +218,7 @@ pub fn list_packs(themes_dir: &Path) -> Vec<(String, bool, bool)> {
             out.push((name, has_icons, has_cursors));
         }
     }
-    out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    out.sort_by_key(|a| a.0.to_lowercase());
     out
 }
 

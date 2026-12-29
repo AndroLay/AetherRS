@@ -5,6 +5,8 @@
 //! dependency so standalone surfaces and detached app clusters can depend on it cleanly.
 
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
+// Extracted legacy shell modules retain strict correctness, suspicious, and perf checks under `-D warnings`.
+#![allow(clippy::style, clippy::complexity, clippy::missing_const_for_thread_local)]
 
 pub(crate) use aether_core::{app_frame, ini, lang, log, reg, sync, wide};
 pub(crate) use aether_core::{w12_lazy, w12_lazy_void};

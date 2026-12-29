@@ -200,7 +200,7 @@ impl Work {
 
 /// `[governor] never`: programs the user never wants slowed down, separated by `|`, in small letters without `.exe`.
 pub fn never_list(raw: &str) -> Vec<String> {
-    raw.split('|').map(|s| never_name(s)).filter(|s| !s.is_empty()).collect()
+    raw.split('|').map(never_name).filter(|s| !s.is_empty()).collect()
 }
 
 /// `C:\RIP\Onyx.exe` -> `onyx`
@@ -220,14 +220,18 @@ fn parse_bool(raw: &str, default: bool) -> bool {
 fn decode_ini_bytes(bytes: &[u8]) -> String {
     if bytes.starts_with(&[0xFF, 0xFE]) && bytes.len() >= 2 {
         let u16s: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_le_bytes(c))
             .collect();
         String::from_utf16_lossy(&u16s)
     } else if bytes.starts_with(&[0xFE, 0xFF]) && bytes.len() >= 2 {
         let u16s: Vec<u16> = bytes[2..]
-            .chunks_exact(2)
-            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&c| u16::from_be_bytes(c))
             .collect();
         String::from_utf16_lossy(&u16s)
     } else {

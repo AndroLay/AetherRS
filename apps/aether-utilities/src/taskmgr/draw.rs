@@ -1318,6 +1318,9 @@ impl App {
                 self.cv_fill(r, 0.0, hcol);
                 self.cv_text(glyph, &self.fonts.cap, r, rgb(255, 255, 255));
             } else {
+                if hot {
+                    self.cv_fill(r, 0.0, if self.dark { alpha(rgb(255, 255, 255), 0.10) } else { alpha(rgb(0, 0, 0), 0.06) });
+                }
                 self.cv_text(glyph, &self.fonts.cap, r, if hot { hcol } else { tc });
             }
             self.push(hit, r);

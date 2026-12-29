@@ -1166,7 +1166,7 @@ pub fn add_network_printer_ip(ip: &str, name: &str) -> Result<String, String> {
     let safe_name = if name.trim().is_empty() {
         format!("Printer ({ip})")
     } else {
-        name.trim().replace('\'', "").replace('"', "")
+        name.trim().replace(['\'', '"'], "")
     };
     let host = if ip.contains(':') { format!("[{ip}]") } else { ip.to_string() };
     let ps = format!(

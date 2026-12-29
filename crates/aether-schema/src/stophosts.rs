@@ -68,7 +68,7 @@ pub fn w12_stop_index(name: &[u16]) -> i32 {
         return -1;
     }
     for (i, entry) in W12_STOP_NAME_TABLE.iter().enumerate() {
-        if w12_stop_equal_i(name, *entry) {
+        if w12_stop_equal_i(name, entry) {
             return i as i32;
         }
     }

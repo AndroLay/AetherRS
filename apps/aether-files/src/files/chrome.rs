@@ -1032,8 +1032,8 @@ pub(crate) fn blend(a: u32, b: u32, t: f32) -> u32 {
 }
 
 /// Draw the three window buttons on the top bar DIB (unified icon-only semantic hover:
-/// `-` amber-orange, `[]` green, `x` red — zero background box).
-fn paint_caption(h: HWND, dc: HDC, _dark: bool, p: &Pal, f: &Fonts) {
+/// `-` amber-orange, `[]` green over subtle Windows hover tint, `x` classic Windows red hover box + white glyph.
+fn paint_caption(h: HWND, dc: HDC, dark: bool, p: &Pal, f: &Fonts) {
     let Some(rects) = cap_rects(h) else { return };
     let (hot, press, a) = cap_with(h, |c| (c.hot, c.press, c.a));
     let active = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == h;
@@ -1045,6 +1045,8 @@ fn paint_caption(h: HWND, dc: HDC, _dark: bool, p: &Pal, f: &Fonts) {
         pack_rgb(aether_ui::caption::MAX_HOVER_RGB),
         pack_rgb(aether_ui::caption::CLOSE_HOVER_RGB),
     ];
+    let soft_target = if dark { 0xFFFFFF } else { 0x000000 };
+    let soft_strength = if dark { 0.10 } else { 0.06 };
     for (i, r) in rects.iter().enumerate() {
         let ht = [HTMINBUTTON, HTMAXBUTTON, HTCLOSE][i];
         let pressed = press == ht && hot == ht;
@@ -1054,12 +1056,14 @@ fn paint_caption(h: HWND, dc: HDC, _dark: bool, p: &Pal, f: &Fonts) {
             let fg = blend(glyph_base, 0xFFFFFF, k);
             (bg, fg)
         } else {
+            let k = if pressed { 1.0 } else { a[i] };
+            let bg = blend(p.tabrow, soft_target, soft_strength * k);
             let fg = if pressed {
                 blend(hover_cols[i], glyph_base, 0.22)
             } else {
                 blend(glyph_base, hover_cols[i], a[i])
             };
-            (p.tabrow, fg)
+            (bg, fg)
         };
         fill(dc, r, bg);
         let glyph = match i {

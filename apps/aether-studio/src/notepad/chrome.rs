@@ -177,18 +177,29 @@ pub fn paint_title(
         }
     }
 
-    // Unified caption buttons: Minimize & Maximize/Restore turn green on hover (icon-only);
-    // Close uses classic Windows red hover box (`#C42B1C`) + white `×`.
+    // Unified caption buttons: Minimize turns amber-orange (`#FEBC2E`) and Maximize/Restore turns
+    // green (`#28C840`) over a classic translucent Windows hover box; Close uses `#C42B1C` + white `×`.
     let mn = R::new(t.r - cap * 3, t.t, t.r - cap * 2, t.b);
     let mx = R::new(t.r - cap * 2, t.t, t.r - cap, t.b);
     let cl = R::new(t.r - cap, t.t, t.r, t.b);
     let ic = p(10);
-    let min_col = if hover == Some(Hit::Min) { 0x28C840 } else { th.text };
-    let max_col = if hover == Some(Hit::Max) { 0x28C840 } else { th.text };
+    let is_dark = ((th.title >> 16) & 0xFF) < 128;
+    let soft_hot = if is_dark { mix(th.title, 0xFFFFFF, 26) } else { mix(th.title, 0x000000, 15) };
+    let pack = |(r, g, b): (u8, u8, u8)| ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
+    let min_hot = hover == Some(Hit::Min);
+    let max_hot = hover == Some(Hit::Max);
     let cls_hot = hover == Some(Hit::Close);
+    if min_hot {
+        cx.cv.fill(mn, soft_hot);
+    }
+    if max_hot {
+        cx.cv.fill(mx, soft_hot);
+    }
     if cls_hot {
         cx.cv.fill(cl, CLOSE_HOT);
     }
+    let min_col = if min_hot { pack(aether_ui::caption::MIN_HOVER_RGB) } else { th.text };
+    let max_col = if max_hot { pack(aether_ui::caption::MAX_HOVER_RGB) } else { th.text };
     let cls_col = if cls_hot { 0xFFFFFF } else { th.text };
     icons::draw(&cx.cv, Kind::Min, sq(mn, ic), min_col);
     icons::draw(&cx.cv, if zoomed { Kind::Restore } else { Kind::Max }, sq(mx, ic), max_col);

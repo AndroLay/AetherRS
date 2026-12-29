@@ -314,8 +314,11 @@ pub const LEAGUES: &[(&str, &str, &str)] = &[
     ("nba", "NBA", "basketball/nba"),
 ];
 
+/// One market group: `(id, display_name, [(symbol, name)])`.
+pub type MarketGroup = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
+
 /// (id, name, [(symbol, name)])
-pub const MARKETS: &[(&str, &str, &[(&str, &str)])] = &[
+pub const MARKETS: &[MarketGroup] = &[
     ("indonesia", "Indonesia", &[
         ("^JKSE", "IDX Composite"), ("BBCA.JK", "Bank Central Asia"), ("BBRI.JK", "Bank Rakyat"), ("BMRI.JK", "Bank Mandiri"),
         ("TLKM.JK", "Telkom"), ("ASII.JK", "Astra"),

@@ -260,7 +260,7 @@ pub fn windows_terminal_profiles() -> Vec<String> {
     let Some(list_idx) = after_prof.find("\"list\"") else { return Vec::new() };
     let after_list = &after_prof[list_idx..];
     let Some(arr_start) = after_list.find('[') else { return Vec::new() };
-    let bytes = after_list[arr_start..].as_bytes();
+    let bytes = &after_list.as_bytes()[arr_start..];
 
     let mut out = Vec::new();
     let mut depth = 0i32;
