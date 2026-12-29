@@ -28,7 +28,16 @@ use super::core_c1::{
     kill_timer, load_settings, load_theme, media_event, media_tick_shared, net_init, net_update,
     rgba, set_timer, sf, volume_attach, PALETTE,
 };
-use super::core_c2::{layer_present, wg_scale, Pill, PILLS, WG_PILL};
+use super::pill_state::{layer_present, Pill, PILLS, WG_PILL};
+
+fn wg_scale(pi: i32) -> f32 {
+    let k = super::widgets::wg_slot_idx(pi);
+    if k < 0 {
+        1.0
+    } else {
+        super::state::WG_SCALE.get().get(k as usize).copied().unwrap_or(1.0)
+    }
+}
 use super::hooks;
 use super::state::{
     APPS_TXT, D2D, DIR, DPI, DW, HI, INI, LIGHT, MAXPILLS, MEMDC, MSG, MUTE, NOTCH_HUD, NOTCH_ON,

@@ -134,123 +134,7 @@ pub fn draw_net(cx: f32, cy: f32) {
     }
 }
 
-/// volume glyph for muted and percentage.
-pub fn vol_glyph() -> u16 {
-    let v = VOL.get();
-    if v < 0 || MUTE.get() {
-        return 0xE74F;
-    }
-    if v == 0 {
-        return 0xE992;
-    }
-    if v < 34 {
-        0xE993
-    } else if v < 67 {
-        0xE994
-    } else {
-        0xE995
-    }
-}
-
-/// the battery is drawn by hand (the font's glyph shows as a block in this Windows). `bw` = body width, (cx, cy) =
-/// center. Red at <= 15% when not charging; while charging, a bolt with a gap around it.
-pub fn draw_battery(cx: f32, cy: f32, bw: f32, ink: D2D1_COLOR_F, bg: D2D1_COLOR_F) {
-    let bw = bw.round();
-    let bh = (bw * 0.52).round();
-    let nub = if (bw * 0.08).round() < 2.0 { 2.0 } else { (bw * 0.08).round() };
-    let sw = if sf(1.0) < 1.0 { 1.0 } else { sf(1.0).round() };
-    let l = (cx - (bw + nub + 1.0) / 2.0).round();
-    let t = (cy - bh / 2.0).round();
-    let r = l + bw;
-    let b = t + bh;
-    let rad = (bh * 0.26).round();
-    let body = D2D1_ROUNDED_RECT {
-        rect: rf(l + sw / 2.0, t + sw / 2.0, r - sw / 2.0, b - sw / 2.0),
-        radiusX: rad,
-        radiusY: rad,
-    };
-    set_color(ink, 1.0);
-    {
-        let rt_g = RT.borrow();
-        let br_g = BR.borrow();
-        if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
-            let brush: &ID2D1Brush = br;
-            unsafe { rt.DrawRoundedRectangle(&body, brush, sw, None::<&ID2D1StrokeStyle>) };
-        }
-    }
-    fill_rr(r + 1.0, cy - (bh * 0.2).round(), r + 1.0 + nub, cy + (bh * 0.2).round(), nub * 0.5, ink, 1.0);
-    let bat = BAT.get();
-    let lv: i32 = if (0..=100).contains(&bat) { bat } else { 100 };
-    let charging = CHARGING.get();
-    let inset = sw + if bw >= sf(24.0) { sf(2.0) } else { sf(1.5) };
-    let x0 = l + inset;
-    let x1 = x0 + (r - inset - x0) * lv as f32 / 100.0;
-    // Semantic battery fill thresholds (Part F2): Red 0-20%, Amber 21-59%, Green 60-100% or charging.
-    let fill = if charging || lv >= 60 {
-        rgba(34, 197, 94, 1.0)
-    } else if lv <= 20 {
-        rgba(239, 68, 68, 1.0)
-    } else {
-        rgba(245, 158, 11, 1.0)
-    };
-    if x1 - x0 > 0.75 {
-        let fr = if rad > inset { rad - inset } else { 1.0 };
-        fill_rr(x0, t + inset, x1, b - inset, fr, fill, 1.0);
-    }
-    if !charging {
-        return;
-    }
-    // bolt: a 2 px gap in the background color, then filled in the ink color
-    let s = bh * 1.15;
-    let ox = cx - s * 0.36;
-    let oy = cy - s * 0.5;
-    const P: [[f32; 2]; 7] = [
-        [0.55, 0.0],
-        [0.08, 0.56],
-        [0.40, 0.56],
-        [0.30, 1.0],
-        [0.80, 0.42],
-        [0.48, 0.42],
-        [0.62, 0.0],
-    ];
-    let pt = |i: usize| Vec2 { X: ox + P[i][0] * s, Y: oy + P[i][1] * s };
-    let pg = {
-        let d = D2D.borrow();
-        let Some(f) = d.as_ref() else { return };
-        match unsafe { f.CreatePathGeometry() } {
-            Ok(p) => p,
-            Err(_) => return,
-        }
-    };
-    let Ok(sk) = (unsafe { pg.Open() }) else { return };
-    unsafe {
-        sk.BeginFigure(nv2!(pt(0)), D2D1_FIGURE_BEGIN_FILLED);
-        for i in 1..7 {
-            sk.AddLine(nv2!(pt(i)));
-        }
-        sk.EndFigure(D2D1_FIGURE_END_CLOSED);
-        let _ = sk.Close();
-    }
-    let geo: &ID2D1Geometry = &pg;
-    set_color(bg, 1.0);
-    {
-        let rt_g = RT.borrow();
-        let br_g = BR.borrow();
-        if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
-            let brush: &ID2D1Brush = br;
-            unsafe { rt.DrawGeometry(geo, brush, sf(2.0), None::<&ID2D1StrokeStyle>) };
-        }
-    }
-    set_color(ink, 1.0);
-    {
-        let rt_g = RT.borrow();
-        let br_g = BR.borrow();
-        if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
-            let brush: &ID2D1Brush = br;
-            unsafe { rt.FillGeometry(geo, brush, None::<&ID2D1Brush>) };
-        }
-    }
-}
+// `vol_glyph` and `draw_battery` moved to `super::shell_gfx_base`.
 
 /// Modern capsule battery style with bold percentage number directly inside the body (`BAT_STYLE = 1`).
 pub fn draw_battery_number_inside(cx: f32, cy: f32, bw: f32, ink: D2D1_COLOR_F, pct_v: i32) {
@@ -292,37 +176,7 @@ pub fn draw_battery_number_inside(cx: f32, cy: f32, bw: f32, ink: D2D1_COLOR_F, 
     text(&txt, TF_XSC.borrow().as_ref(), l, t - sf(0.5), r, b + sf(0.5), num_col, 1.0);
 }
 
-/// media cover in a rounded box. Without a bitmap: a dim box with the music glyph.
-pub fn draw_art(x: f32, y: f32, s: f32) {
-    let bmp = {
-        let mut m = MEDIA.borrow_mut();
-        icon_bitmap(&mut m.art)
-    };
-    let art_px = ART_PX.get();
-    let b = match bmp {
-        Some(b) if art_px != 0 => b,
-        _ => {
-            let c = if LIGHT.get() { rgba(0, 0, 0, 0.07) } else { rgba(255, 255, 255, 0.10) };
-            fill_rr(x, y, x + s, y + s, sf(12.0), c, 1.0);
-            let sub = PALETTE.borrow().sub;
-            let tf = TF_GLYPH_MD.borrow();
-            glyph(0xE8D6, tf.as_ref(), (x + s / 2.0).round(), (y + s / 2.0).round(), s, sub, 1.0);
-            return;
-        }
-    };
-    let rt_g = RT.borrow();
-    let Some(rt) = rt_g.as_ref() else { return };
-    let Ok(bb) = (unsafe { rt.CreateBitmapBrush(&b, None, None) }) else { return };
-    let k = s / art_px as f32;
-    let mx = Mat32 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: x, M32: y };
-    unsafe {
-        bb.SetTransform(&mx as *const Mat32 as *const _);
-        bb.SetInterpolationMode(D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-    }
-    let rr = D2D1_ROUNDED_RECT { rect: rf(x, y, x + s, y + s), radiusX: sf(12.0), radiusY: sf(12.0) };
-    let brush: &ID2D1Brush = &bb;
-    unsafe { rt.FillRoundedRectangle(&rr, brush) };
-}
+// `draw_art` moved to `super::shell_gfx_base`.
 
 /// draws a bitmap in (x, y)-(x+size, y+size), fully opaque.
 pub fn draw_bitmap_at(b: &ID2D1Bitmap, x: f32, y: f32, size: f32) {
@@ -756,54 +610,13 @@ pub fn mica_restore_wallpaper() {
     apply_wallpaper_surface_tint();
 }
 
-/// remembers where on the screen the window being drawn is.
-pub fn mica_begin(h: HWND, wr: &RECT) {
-    MICA_ORG.set(POINT {
-        x: wr.left,
-        y: wr.top,
-    });
-    unsafe {
-        let _ = SetPropW(h, w!("w12mx"), Some(prop_value(wr.left + 0x40000)));
-        let _ = SetPropW(h, w!("w12my"), Some(prop_value(wr.top + 0x40000)));
-    }
-}
-
-/// the window moved since it was drawn: draw it again.
-pub fn mica_moved(h: HWND, lp: LPARAM) {
-    if !GLASS_OK.get() || lp.0 == 0 {
-        return;
-    }
-    // During active widget drag/resize, `wg_apply` commits `render_pill` synchronously
-    // right after `SetWindowPos(..., SWP_NOREDRAW)` so we avoid redundant delayed repaints.
-    if matches!(WG_MODE.get(), 2 | 4) && WG_PILL.get() >= 0 {
-        if let Some(p) = PILLS.borrow().get(WG_PILL.get() as usize) {
-            if p.h == h {
-                return;
-            }
-        }
-    }
-    // SAFETY: lp of WM_WINDOWPOSCHANGED points to a WINDOWPOS that is valid while the message is handled.
-    let p = unsafe { &*(lp.0 as *const WINDOWPOS) };
-    if (p.flags.0 & SWP_NOMOVE.0) != 0 {
-        return;
-    }
-    let mx = unsafe { GetPropW(h, w!("w12mx")) };
-    if mx.0.is_null() {
-        return;
-    }
-    let my = unsafe { GetPropW(h, w!("w12my")) };
-    if (mx.0 as isize) != ((p.x + 0x40000) as isize)
-        || (my.0 as isize) != ((p.y + 0x40000) as isize)
-    {
-        w12_invalidate(h, None, false);
-    }
-}
+// `mica_begin`, `mica_moved` moved to `super::shell_gfx_base`.
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
 /// The widget being pressed or dragged; -1 = none.
-pub static WG_PILL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+pub use super::pill_state::{layer_present, WG_PILL};
 pub static DRAG_PILL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static DRAG_FROM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static DRAG_TO: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
@@ -826,69 +639,7 @@ fn rrect(l: f32, t: f32, r: f32, b: f32, rad: f32) -> D2D1_ROUNDED_RECT {
     super::core_c1::shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad })
 }
 
-/// the part after the last separator (`\`, `/`, `:`).
-pub fn path_file_part(p: &str) -> &str {
-    match p.rfind(['\\', '/', ':']) {
-        Some(i) => &p[i + 1..],
-        None => p,
-    }
-}
-
-/// fills a shape with the blurred wallpaper that lies behind it on the screen.
-pub fn mica_fill(l: f32, t: f32, r: f32, b: f32, rad: f32) -> bool {
-    let rad = aether_core::corners::round(r - l, b - t, rad, sf(1.0));
-    if !GLASS_OK.get() {
-        return false;
-    }
-    let Some(src) = MICA_SRC.borrow().as_ref().cloned() else { return false };
-    let Some(rt) = RT.borrow().as_ref().cloned() else { return false };
-    if MICA_GEN.get() != RT_GEN.get() || MICA_BR.borrow().is_none() {
-        MICA_BR.replace(None);
-        MICA_BMP.replace(None);
-        let Ok(bmp) = (unsafe { rt.CreateBitmapFromWicBitmap(&src, None) }) else { return false };
-        MICA_BMP.replace(Some(bmp.clone()));
-        let bp = D2D1_BITMAP_BRUSH_PROPERTIES {
-            extendModeX: D2D1_EXTEND_MODE_CLAMP,
-            extendModeY: D2D1_EXTEND_MODE_CLAMP,
-            interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-        };
-        let Ok(br) = (unsafe { rt.CreateBitmapBrush(&bmp, Some(&bp as *const _), None) }) else { return false };
-        MICA_BR.replace(Some(br));
-        MICA_GEN.set(RT_GEN.get());
-    }
-    let Some(br) = MICA_BR.borrow().as_ref().cloned() else { return false };
-    let mut m = Matrix3x2::default();
-    unsafe { rt.GetTransform(&mut m) };
-    if m.M11.abs() < 1e-4 || m.M22.abs() < 1e-4 {
-        return false;
-    }
-    // brush space -> world (B) -> device (M) has to be = bitmap pixel * K + monitor - window origin
-    let k = MICA_K as f32;
-    let mon = MICA_MON.get();
-    let org = MICA_ORG.get();
-    let bm = Matrix3x2 {
-        M11: k / m.M11,
-        M12: 0.0,
-        M21: 0.0,
-        M22: k / m.M22,
-        M31: ((mon.left - org.x) as f32 - m.M31) / m.M11,
-        M32: ((mon.top - org.y) as f32 - m.M32) / m.M22,
-    };
-    unsafe {
-        br.SetTransform(&bm);
-        if rad > 0.0 {
-            rt.FillRoundedRectangle(&rrect(l, t, r, b, rad), &br);
-        } else {
-            rt.FillRectangle(&rf(l, t, r, b), &br);
-        }
-    }
-    true
-}
-
-/// Cached linear gradient brushes for `surface()` dark glass sheen & rim (bound to `RT_GEN`).
-static SURF_BRUSHES: SyncCell<
-    RefCell<(i32, Option<ID2D1LinearGradientBrush>, Option<ID2D1LinearGradientBrush>)>,
-> = SyncCell::new(RefCell::new((-1, None, None)));
+// `path_file_part`, `mica_fill`, `SURF_BRUSHES` moved to `super::shell_gfx_base`.
 
 /// Whether the taskbar should paint the static wallpaper Mica bitmap beneath its tint.
 /// Automatically disables static wallpaper when Wallpaper Engine / live wallpapers are active (in Auto mode)
@@ -1064,59 +815,7 @@ pub fn surface_live(l: f32, t: f32, r: f32, b: f32, rad: f32, mut fill: D2D1_COL
     }
 }
 
-/// Mica glass (when on), the color layer and a 1 px border.
-pub fn surface(l: f32, t: f32, r: f32, b: f32, rad: f32, mut fill: D2D1_COLOR_F) {
-    if super::wallapps::wallapps_live_here() {
-        // The still picture is not what is on the screen: plain color, close to solid so that text stays readable.
-        fill.a = fill.a.max(0.94);
-    } else {
-        mica_fill(l, t, r, b, rad);
-    }
-    fill_rr(l, t, r, b, rad, fill, 1.0);
-    let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
-    let ed = rrect(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rr);
-    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
-    if GLASS_OK.get() && !LIGHT.get() {
-        let gen = RT_GEN.get();
-        let (sh_br, rim_br) = {
-            let mut cache = SURF_BRUSHES.borrow_mut();
-            if cache.0 != gen || cache.1.is_none() || cache.2.is_none() {
-                let sh = [gstop(0.0, rgba(255, 255, 255, 0.055)), gstop(1.0, rgba(255, 255, 255, 0.0))];
-                let rim = [gstop(0.0, rgba(255, 255, 255, 0.20)), gstop(1.0, rgba(255, 255, 255, 0.06))];
-                let p0 = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: v2(0.0, 0.0), endPoint: v2(0.0, 1.0) };
-                let b1 = unsafe {
-                    rt.CreateGradientStopCollection(&sh, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-                        .ok()
-                        .and_then(|sc| rt.CreateLinearGradientBrush(&p0, None, &sc).ok())
-                };
-                let b2 = unsafe {
-                    rt.CreateGradientStopCollection(&rim, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-                        .ok()
-                        .and_then(|sc| rt.CreateLinearGradientBrush(&p0, None, &sc).ok())
-                };
-                *cache = (gen, b1, b2);
-            }
-            (cache.1.clone(), cache.2.clone())
-        };
-        unsafe {
-            if let Some(lb) = sh_br {
-                lb.SetStartPoint(v2(l, t));
-                lb.SetEndPoint(v2(l, t + (b - t) * 0.55));
-                rt.FillRoundedRectangle(&rrect(l, t, r, b, rad), &lb);
-            }
-            if let Some(lb) = rim_br {
-                lb.SetStartPoint(v2(l, t));
-                lb.SetEndPoint(v2(l, b));
-                rt.DrawRoundedRectangle(&ed, &lb, 1.0, None::<&ID2D1StrokeStyle>);
-                return;
-            }
-        }
-    }
-    set_color(PALETTE.borrow().line, 1.0);
-    if let Some(br) = BR.borrow().as_ref() {
-        unsafe { rt.DrawRoundedRectangle(&ed, br, 1.0, None::<&ID2D1StrokeStyle>) };
-    }
-}
+// `surface` moved to `super::shell_gfx_base`.
 
 /// two texts of different sizes on one baseline ("21.41" large + "WIB" small).
 #[allow(clippy::too_many_arguments)]
@@ -1154,56 +853,7 @@ pub fn text_pair(
     }
 }
 
-/// name of the program that plays the media ("Spotify"), cut to `cch - 1` characters.
-pub fn media_source_name(cch: usize) -> String {
-    let s = from_wide(&MEDIA.borrow().src);
-    if s.is_empty() {
-        return String::new();
-    }
-    let ls = s.to_lowercase();
-    for a in APPS.borrow().iter() {
-        if (!a.aumid.is_empty() && a.aumid.to_lowercase() == ls)
-            || (!a.exe.is_empty() && path_file_part(&a.exe).to_lowercase() == ls)
-        {
-            return copy_wide(&a.name, cch);
-        }
-    }
-    // Common video and music sources whose AUMID can't be read by people (browsers use a short AUMID or a hash).
-    let known: &[(&str, &str)] = &[
-        ("msedge", "Microsoft Edge"),
-        ("chrome", "Google Chrome"),
-        ("308046b0af4a39cb", "Firefox"),
-        ("brave", "Brave"),
-        ("opera", "Opera"),
-        ("vlc", "VLC"),
-        ("microsoft.zunevideo", "Film & TV"),
-        ("microsoft.zunemusic", "Media Player"),
-        ("microsoft.media.player", "Media Player"),
-    ];
-    for (k, name) in known {
-        if ls == *k || ls.starts_with(&format!("{}_", k)) || ls.starts_with(&format!("{}.exe", k)) {
-            return copy_wide(name, cch);
-        }
-    }
-    if ls.contains("zen") && (ls.len() == 16 || ls.ends_with("zen.exe")) {
-        return copy_wide("Zen", cch);
-    }
-    let base = match s.rfind('!') {
-        Some(i) => &s[i + 1..],
-        None => path_file_part(&s),
-    };
-    let mut out = copy_wide(base, cch);
-    if let Some(d) = out.rfind('.') {
-        if out[d..].eq_ignore_ascii_case(".exe") {
-            out.truncate(d);
-        }
-    }
-    if let Some(c) = out.chars().next() {
-        let up: String = c.to_uppercase().collect();
-        out.replace_range(..c.len_utf8(), &up);
-    }
-    out
-}
+// `media_source_name` moved to `super::shell_gfx_base`.
 
 /// One item in a window that is `w` wide and `h` high. In a taskbar that stands, the item gets its own small area and
 /// draws there as if it began at 0.
@@ -1827,20 +1477,7 @@ pub fn dock_rim(w: f32, h: f32, rad: f32) {
 }
 
 /// puts the shared DIB (`MEMDC`) on a layered window.
-pub fn layer_present(h: HWND, wr: &RECT, alpha: u8) {
-    let src = POINT { x: 0, y: 0 };
-    let dst = POINT { x: wr.left, y: wr.top };
-    let sz = SIZE { cx: wr.right - wr.left, cy: wr.bottom - wr.top };
-    let bf = BLENDFUNCTION {
-        BlendOp: AC_SRC_OVER as u8,
-        BlendFlags: 0,
-        SourceConstantAlpha: alpha,
-        AlphaFormat: AC_SRC_ALPHA as u8,
-    };
-    unsafe {
-        let _ = UpdateLayeredWindow(h, None, Some(&dst), Some(&sz), Some(MEMDC.get()), Some(&src), COLORREF(0), Some(&bf), ULW_ALPHA);
-    }
-}
+// `layer_present` now lives in `super::pill_state` (re-exported above).
 
 /// draws one pill (bar, dock, top pill or widget) on its layered window.
 pub fn render_pill(h: HWND, pi: i32) {

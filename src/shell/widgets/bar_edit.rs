@@ -34,7 +34,7 @@ static BAR_DRAG: SyncCell<RefCell<Option<BarDrag>>> = SyncCell::new(RefCell::new
 static BAR_DOWN: SyncCell<Cell<(i32, POINT)>> = SyncCell::new(Cell::new((-1, POINT { x: 0, y: 0 })));
 
 /// The taskbar as it is now.
-fn bar_setup() -> Setup {
+pub(crate) fn bar_setup() -> Setup {
     let order = BAR_ORDER.borrow().clone();
     Setup {
         order: if order.is_empty() { bar_plan::default_order() } else { order },
@@ -110,7 +110,7 @@ fn bar_fits() -> bool {
 }
 
 /// Put another arrangement on the taskbar and keep it.
-fn bar_use(b: &Setup) {
+pub(crate) fn bar_use(b: &Setup) {
     let now = bar_setup();
     if now != *b {
         bar_take(b.order.clone(), b.on);
@@ -295,7 +295,7 @@ fn bar_remove(at: usize) {
 }
 
 /// Add a part, or take it off when it is there already.
-fn bar_card_click(p: Part) {
+pub(crate) fn bar_card_click(p: Part) {
     let mut b = bar_setup();
     if !p.spacer() && b.on & p.bit() != 0 {
         if let Some(at) = b.order.iter().position(|o| *o == p) {
@@ -329,7 +329,7 @@ fn bar_card_click(p: Part) {
     });
 }
 
-fn bar_drag_begin(part: Part, own: Option<usize>) {
+pub(crate) fn bar_drag_begin(part: Part, own: Option<usize>) {
     let was = bar_setup();
     let mut base = was.order.clone();
     // On the shelf a part that is there already is picked up from the taskbar.
@@ -482,7 +482,7 @@ fn bar_drag_to() {
 }
 
 /// What the shelf says while a part is held.
-fn bar_drag_note() -> Option<&'static str> {
+pub(crate) fn bar_drag_note() -> Option<&'static str> {
     BAR_DRAG.borrow().as_ref().map(|d| match (d.at, d.own, d.full) {
         (_, _, true) => "No room left on the taskbar",
         (Some(_), ..) => "Let go to keep it here",
@@ -492,7 +492,7 @@ fn bar_drag_note() -> Option<&'static str> {
 }
 
 /// The shelf got a mouse move. True = it belonged to the taskbar.
-fn bar_edit_move() -> bool {
+pub(crate) fn bar_edit_move() -> bool {
     if BAR_DRAG.borrow().is_some() {
         bar_drag_to();
         return true;
@@ -513,7 +513,7 @@ fn bar_edit_move() -> bool {
 }
 
 /// The mouse button was released, or the mouse was taken away (`dropped` = false). True = it belonged to the taskbar.
-fn bar_edit_up(dropped: bool) -> bool {
+pub(crate) fn bar_edit_up(dropped: bool) -> bool {
     let pressed = BAR_DOWN.replace((-1, POINT { x: 0, y: 0 })).0 >= 0;
     let Some(d) = BAR_DRAG.borrow_mut().take() else {
         if pressed && dropped {
@@ -614,7 +614,7 @@ pub fn bar_edit_menu(pi: i32, x: i32) -> bool {
 // ---------------------------------------------------------------- the shelf
 
 /// Parts on the shelf that fit what is typed.
-fn bar_cards() -> Vec<Part> {
+pub(crate) fn bar_cards() -> Vec<Part> {
     const ALL: [Part; 22] = [
         Part::Title, Part::Gap, Part::Line, Part::Music, Part::Event, Part::Timer, Part::Speed, Part::Stat, Part::Weather, Part::Bin, Part::Desktop, Part::Search, Part::Tasks,
         Part::Hidden, Part::Net, Part::Sound, Part::Battery, Part::Usb, Part::Printer, Part::Keyboard, Part::Bell, Part::Clock,
@@ -630,7 +630,7 @@ fn bar_cards() -> Vec<Part> {
 }
 
 /// The panel with size and shape, the cards, and how far the row can be scrolled.
-fn bar_shelf_layout(fw: f32) -> (Option<D2D_RECT_F>, Vec<D2D_RECT_F>, f32) {
+pub(crate) fn bar_shelf_layout(fw: f32) -> (Option<D2D_RECT_F>, Vec<D2D_RECT_F>, f32) {
     let v = gallery_view(fw);
     let (x0, top) = (v.left - GAL_POS.get().0, v.top + sf(8.0));
     let mut x = x0;
@@ -799,7 +799,7 @@ fn bar_on_second(order: &[Part]) -> bool {
     order.iter().skip_while(|p| **p != Part::Second).any(|p| *p != Part::Second && !p.spacer() && bar_on(*p))
 }
 
-fn bar_reset() {
+pub(crate) fn bar_reset() {
     let mut b = bar_setup();
     b.order = bar_plan::default_order();
     b.on = bar_plan::PARTS.iter().filter(|i| i.on).fold(0, |a, i| a | i.part.bit());

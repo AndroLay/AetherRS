@@ -265,7 +265,7 @@ pub fn studio_select_widget(id: &str) {
         stage_make_room(0);
     }
     if changed || opened {
-        invalidate_pills(false, true);
+        super::hooks::invalidate_pills(false, true);
         studio_repaint();
     }
 }

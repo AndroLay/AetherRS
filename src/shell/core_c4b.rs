@@ -890,7 +890,7 @@ pub fn shell_app_command(cmd: i32, dev: u32) -> bool {
         if app_cmd_skip_allowed() {
             media_cmd(0, src);
         } else {
-            super::core_c2::media_log(0, "appcommand (diblokir)");
+            super::shell_gfx_base::media_log(0, "appcommand (diblokir)");
         }
         true
     } else if c == APPCOMMAND_MEDIA_PLAY_PAUSE.0 {
@@ -900,7 +900,7 @@ pub fn shell_app_command(cmd: i32, dev: u32) -> bool {
         if app_cmd_skip_allowed() {
             media_cmd(2, src);
         } else {
-            super::core_c2::media_log(2, "appcommand (diblokir)");
+            super::shell_gfx_base::media_log(2, "appcommand (diblokir)");
         }
         true
     } else {
@@ -1755,21 +1755,7 @@ pub unsafe extern "system" fn glow_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
     DefWindowProcW(h, m, wp, lp)
 }
 
-/// Registers a window class. Fails silently, like `pill_class_register`.
-pub fn reg_class(name: PCWSTR, proc_: WNDPROC, style: WNDCLASS_STYLES, cursor: bool) {
-    let mut wc: WNDCLASSEXW = unsafe { std::mem::zeroed() };
-    wc.cbSize = std::mem::size_of::<WNDCLASSEXW>() as u32;
-    wc.style = style;
-    wc.lpfnWndProc = proc_;
-    wc.hInstance = HI.get();
-    wc.lpszClassName = name;
-    if cursor {
-        if let Ok(c) = unsafe { LoadCursorW(None, IDC_ARROW) } {
-            wc.hCursor = c;
-        }
-    }
-    let _ = unsafe { RegisterClassExW(&wc) };
-}
+// `reg_class` now lives in `super::shell_gfx_base` (re-exported via prelude).
 
 /// The message window of an AetherRS that is already running; null when there is none.
 pub fn find_msg_window() -> HWND {
@@ -1812,6 +1798,27 @@ fn register_full_shell_hooks() {
     });
     hooks::H_BAR_HIDE_GET.set(|| super::barhide::BAR_HIDE.get());
     hooks::H_BAR_HIDE_SET.set(|v| super::barhide::BAR_HIDE.set(v));
+    hooks::H_BAT_HIST_NOTE.set(super::flyout::bat_hist_note);
+    hooks::H_INVALIDATE_PILLS.set(super::core_c2::invalidate_pills);
+    hooks::H_MAIN_MENU.set(super::core_c3b::main_menu);
+    hooks::H_TRACK_MENU.set(super::core_c3::track_menu);
+    hooks::H_BAR_LIVE.set(super::widgets::bar_live);
+    hooks::H_TB_HOOKS.set(hooks::TaskbarHooks {
+        bar_on: super::core_c2::bar_on,
+        tray_w: super::core_c2::tray_w,
+        along: super::core_c2::along,
+        side_of: super::core_c2::side_of,
+        bar_side: super::core_c2::bar_side,
+        second_edge: super::core_c2::second_edge,
+        bar_part: super::core_c2::bar_part,
+        hit_item: super::core_c4::hit_item,
+        app_bar_set_pos: super::core_c3::app_bar_set_pos,
+        set_mode: super::core_c3b::set_mode,
+        start_anim: super::core_c2::start_anim,
+        tip_hide: super::core_c3::tip_hide,
+        draw_net: super::core_c2::draw_net,
+        draw_task_view: super::core_c2::draw_task_view,
+    });
     hooks::H_KBD_SHOWN.set(super::kbd::shown);
     hooks::H_BALLOON_CLICK.set(super::compat::balloon_click);
     hooks::H_PRINTER_CLICK.set(super::printer_tray::on_notif_click);

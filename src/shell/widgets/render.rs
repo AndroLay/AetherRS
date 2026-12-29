@@ -264,7 +264,7 @@ pub fn wg_set_edit_mode(on: bool) {
         bar_room();
         super::hooks::relayout(); // parts with nothing to show are only there while arranging
     }
-    invalidate_pills(true, true);
+    super::hooks::invalidate_pills(true, true);
 }
 
 /// Toggle Desktop Widget Edit Mode on/off.
@@ -1202,7 +1202,7 @@ pub fn wg_handle_desktop_cmd(cmd: i32) -> bool {
         _ => return false,
     }
     // A window may have changed hands without moving, so everything is drawn again.
-    invalidate_pills(false, true);
+    super::hooks::invalidate_pills(false, true);
     gallery_repaint();
     true
 }
@@ -1327,7 +1327,7 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
         let _ = crate::lang::AppendMenuW(m, MF_STRING, 5, w!("AetherRS menu"));
     }
 
-    let cmd = track_menu(m, h, pt, true);
+    let cmd = super::hooks::track_menu(m, h, pt, true);
     let _ = unsafe { DestroyMenu(m) };
 
     if wg_handle_desktop_cmd(cmd) {
@@ -1350,7 +1350,7 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
             widgets_save();
             super::hooks::relayout();
         }
-        5 => main_menu(h, pt, true),
+        5 => super::hooks::main_menu(h, pt, true),
         6 => {
             let _ = wg_set_enabled(&id, false);
         }

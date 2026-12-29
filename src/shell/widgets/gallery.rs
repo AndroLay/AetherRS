@@ -104,7 +104,7 @@ fn wg_use_board(b: Desk) {
     widgets_save();
     super::hooks::relayout();
     widgets_visibility();
-    invalidate_pills(false, true);
+    super::hooks::invalidate_pills(false, true);
     gallery_repaint();
 }
 

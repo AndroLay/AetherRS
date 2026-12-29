@@ -56,7 +56,7 @@ pub static MICA_MON: SyncCell<Cell<RECT>> =
 pub static MICA_ORG: SyncCell<Cell<POINT>> = SyncCell::new(Cell::new(POINT { x: 0, y: 0 }));
 
 /// a buffer of `n` zero bytes; `None` without memory.
-fn mica_alloc(n: usize) -> Option<Vec<u8>> {
+pub(crate) fn mica_alloc(n: usize) -> Option<Vec<u8>> {
     let mut v = Vec::new();
     v.try_reserve_exact(n).ok()?;
     v.resize(n, 0);
@@ -88,7 +88,7 @@ fn wtoi(s: &str) -> i32 {
 }
 
 /// separable box blur, two passes (horizontal, then vertical); indices are clamped at the edges.
-fn mica_blur(px: &mut [u8], w: i32, h: i32, r: i32) {
+pub(crate) fn mica_blur(px: &mut [u8], w: i32, h: i32, r: i32) {
     let (wu, hu) = (w as usize, h as usize);
     let Some(mut tmp) = mica_alloc(wu * hu * 4) else {
         return;

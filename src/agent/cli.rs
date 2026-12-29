@@ -213,11 +213,26 @@ pub fn main() -> i32 {
     }
     // For docs/GUIDE.md.
     if cmd == "guide" {
-        say(crate::guide::markdown().trim_end());
-        return 0;
+        return match crate::agent::rpc::call("aethersettings.exe", "guide.markdown", &Json::Null) {
+            Ok(v) => {
+                say(v.str().unwrap_or("").trim_end());
+                0
+            }
+            Err(e) => {
+                eprintln!("aether guide: {e}");
+                1
+            }
+        };
     }
     if cmd == "index" {
-        return crate::pcindex::run_aside();
+        let exe = crate::log::exe_dir().join("aethersearch.exe");
+        return match std::process::Command::new(exe).arg("--run-index").status() {
+            Ok(st) => st.code().unwrap_or(0),
+            Err(e) => {
+                eprintln!("aether index: failed to start aethersearch.exe: {e}");
+                1
+            }
+        };
     }
     if cmd == "triggers" {
         let exe = crate::log::exe_dir().join("aetherguard.exe");
@@ -424,30 +439,21 @@ pub fn main() -> i32 {
             eprintln!("usage: aether convert-icons <linux-icon-folder> [out.aetherpack]");
             return 2;
         };
-        let src_p = std::path::PathBuf::from(src);
-        let out_p = all
-            .get(2)
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| src_p.with_extension("aetherpack"));
-        match crate::icon_convert::convert_linux_icon_theme(&src_p, &out_p, None, None) {
+        let out_s = all.get(2).cloned().unwrap_or_default();
+        return match crate::agent::rpc::call(
+            "aetherphotos.exe",
+            "icons.convert",
+            &Json::obj([("src", src.as_str().into()), ("out", out_s.as_str().into())]),
+        ) {
             Ok(r) => {
-                say(&format!(
-                    "converted={} svg={} png={} name={} creator={} license={} out={}",
-                    r.icons_converted,
-                    r.svg_rendered,
-                    r.png_copied,
-                    r.name,
-                    r.creator,
-                    r.license,
-                    r.pack_path.display()
-                ));
-                return 0;
+                say(r.get("summary").str().unwrap_or("converted"));
+                0
             }
             Err(e) => {
                 eprintln!("aether convert-icons: {e}");
-                return 1;
+                1
             }
-        }
+        };
     }
     let a = match parse_args(&cmd, &all[1..]) {
         Ok(a) => a,

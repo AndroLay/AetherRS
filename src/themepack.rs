@@ -137,16 +137,11 @@ pub struct Pack {
 
 pub fn read(zip: &[u8]) -> Result<Pack, String> {
     let mut p = Pack::default();
-    let (mut all, mut n) = (0u64, 0usize);
-    for (name, unpack) in crate::files::content::unzip(zip) {
-        n += 1;
-        if n > MOST_FILES {
-            return Err("This theme has too many files".into());
-        }
-        if name.ends_with('/') {
-            continue;
-        }
-        let got = place(&name).and_then(|(s, file)| Some((s, file, unpack()?))).filter(|(s, file, b)| fine(*s, file, b));
+    let entries = aether_zip::unzip_bytes(zip, MOST_FILES, MOST_BYTES)
+        .map_err(|e| if e.contains("exceeds maximum") { "This theme has too many files".into() } else { e })?;
+    let mut all = 0u64;
+    for (name, b) in entries {
+        let got = place(&name).map(|(s, file)| (s, file, b)).filter(|(s, file, b)| fine(*s, file, b));
         let Some((sort, file, b)) = got else {
             p.left_out += 1;
             continue;

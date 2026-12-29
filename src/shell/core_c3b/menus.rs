@@ -464,25 +464,7 @@ pub fn shell_mode_configured() -> bool {
 // The shell can't change this: that would need PowerShell with aether-startup.ps1. The menu item is gray and only
 // shows the state.
 
-/// Synchronize Windows 11 immersive popup menu theme (dark rounded vs light rounded) via uxtheme ordinals 135/136.
-pub fn sync_popup_menu_theme(dark: bool) {
-    type SetPreferredAppModeFn = unsafe extern "system" fn(i32) -> i32;
-    type FlushMenuThemesFn = unsafe extern "system" fn();
-    unsafe {
-        let Ok(hmod) = windows::Win32::System::LibraryLoader::LoadLibraryW(w!("uxtheme.dll")) else {
-            return;
-        };
-        if let Some(p_set) = GetProcAddress(hmod, PCSTR(135usize as *const u8)) {
-            let f: SetPreferredAppModeFn = std::mem::transmute(p_set);
-            // 2 = ForceDark, 3 = ForceLight (matches AetherRS LIGHT/dark theme even if Windows theme differs).
-            let _ = f(if dark { 2 } else { 3 });
-        }
-        if let Some(p_flush) = GetProcAddress(hmod, PCSTR(136usize as *const u8)) {
-            let f: FlushMenuThemesFn = std::mem::transmute(p_flush);
-            f();
-        }
-    }
-}
+// `sync_popup_menu_theme` moved to `super::shell_gfx_base`.
 
 // ---------------------------------------------------------------- menu icons (Segoe MDL2 glyphs)
 /// Render a crisp 32-bit 16x16 Fluent glyph bitmap using the active theme's ink color (or explicit color).

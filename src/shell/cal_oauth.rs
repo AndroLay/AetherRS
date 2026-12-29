@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use aether_ical::{CalDate, CalEvent};
 use windows::core::{w, PCWSTR};
 
-use super::flyout::{
+use super::pill_state::{
     winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_query_headers, winhttp_read_data,
     winhttp_receive_response, winhttp_send_request, winhttp_set_timeouts,
 };

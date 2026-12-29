@@ -1,7 +1,7 @@
 ﻿// The notch's state and its pipe for messages from other programs.
 // Notch island: one layered window with per-pixel alpha; idle, peek, HUD, and open states.
 // Pomodoro uses a single one-shot timer; quick notes use notes.txt in the shell folder (UTF-8).
-use super::prelude::*;
+use super::base_prelude::*;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use windows::Win32::System::DataExchange::{

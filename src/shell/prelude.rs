@@ -26,6 +26,8 @@ pub use crate::vdfile::*;
 
 // The shell's modules.
 pub use super::state::*;
+pub use super::sys_metrics::*;
+pub use super::shell_gfx_base::*;
 pub use super::core_c1::*;
 pub use super::core_c2::*;
 pub use super::core_c3::*;

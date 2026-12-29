@@ -88,65 +88,9 @@ pub struct Mat32 {
     pub M32: f32,
 }
 
-/// Turns a local `Vec2` into the `windows_numerics::Vector2` that Direct2D wants (same layout, 8 bytes). Has to be
-/// called inside an `unsafe` block.
-macro_rules! nv2 {
-    ($v:expr) => {{
-        let v: Vec2 = $v;
-        windows_numerics::Vector2 { X: v.X, Y: v.Y }
-    }};
-}
-
 // ---- items and pills ----
 
-/// `ty`, because `type` is a Rust keyword.
-#[derive(Clone, Copy, Default)]
-pub struct Item {
-    pub ty: i32,
-    pub app: i32,
-    pub group: i32,
-    pub pill: i32,
-    pub x: f32,
-    pub w: f32,
-    pub hov: f32,
-    pub dx: f32,
-    pub act: f32,
-}
-
-#[derive(Clone, Copy, Default)]
-pub struct Pill {
-    pub h: HWND,
-    pub x: i32,
-    pub y: i32,
-    pub w: i32,
-    pub ht: i32,
-    pub want: bool,
-    pub shown: bool,
-    pub topped: bool,
-    pub applied: RECT,
-}
-
-/// Has MAXITEMS entries after `items_ensure()`; `NITEMS` says how many are in use.
-pub static ITEMS: SyncCell<RefCell<Vec<Item>>> = SyncCell::new(RefCell::new(Vec::new()));
-
-/// Has MAXPILLS entries after `pills_ensure()`.
-pub static PILLS: SyncCell<RefCell<Vec<Pill>>> = SyncCell::new(RefCell::new(Vec::new()));
-
-/// Makes sure that `ITEMS` has MAXITEMS entries. Call it before indexing `ITEMS`; calling it again does nothing.
-pub fn items_ensure() {
-    let mut v = ITEMS.borrow_mut();
-    if v.len() < MAXITEMS as usize {
-        v.resize(MAXITEMS as usize, Item::default());
-    }
-}
-
-/// Makes sure that `PILLS` has MAXPILLS entries. Call it before indexing `PILLS`; calling it again does nothing.
-pub fn pills_ensure() {
-    let mut v = PILLS.borrow_mut();
-    if v.len() < MAXPILLS as usize {
-        v.resize(MAXPILLS as usize, Pill::default());
-    }
-}
+pub use super::pill_state::{items_ensure, pills_ensure, Item, Pill, ITEMS, PILLS};
 
 // ---- media  ----
 
@@ -189,72 +133,7 @@ pub fn media_changed() {
     notch_media();
 }
 
-/// At most 60 lines per session; command 1 is not logged.
-pub(crate) fn media_log(cmd: i32, src: &str) {
-    if cmd == 1 || S_LINES.get() >= 60 {
-        return;
-    }
-    S_LINES.set(S_LINES.get() + 1);
-    // GetLocalTime is unsafe in Rust; it only reads the clock.
-    let t = unsafe { GetLocalTime() };
-    let line = format!(
-        "{:02}:{:02}:{:02}.{:03} media {} from {}{}",
-        t.wHour,
-        t.wMinute,
-        t.wSecond,
-        t.wMilliseconds,
-        if cmd == 0 { "previous" } else { "next" },
-        src,
-        if S_LINES.get() == 60 {
-            " (no more lines are logged)"
-        } else {
-            ""
-        }
-    );
-    log(&line);
-}
-
-/// cmd: 0 previous, 1 play/pause, 2 next. Commands are queued for the GSMTC worker (media_worker.rs). Play/pause
-/// flips on screen right away, so that the button feels quick; the real state follows with PlaybackInfoChanged.
-pub fn media_cmd(cmd: i32, src: &str) {
-    media_log(cmd, src);
-    if !MEDIA.borrow().has {
-        return;
-    }
-    let c = match cmd {
-        0 => media_worker::Cmd::Prev,
-        1 => media_worker::Cmd::Toggle,
-        _ => media_worker::Cmd::Next,
-    };
-    media_worker::send(c);
-    if cmd == 1 {
-        let flipped = {
-            let mut m = MEDIA.borrow_mut();
-            match m.status {
-                4 => {
-                    m.status = 5;
-                    true
-                }
-                5 => {
-                    m.status = 4;
-                    true
-                }
-                _ => false,
-            }
-        };
-        if flipped {
-            media_changed();
-        }
-    }
-}
-
-/// Seeks to `frac` (0..1) of the active session's timeline (done by the GSMTC worker).
-pub fn media_seek(frac: f32) {
-    if !MEDIA.borrow().has {
-        return;
-    }
-    media_worker::send(media_worker::Cmd::Seek(frac));
-}
+// `media_log`, `media_cmd`, `media_seek` moved to `super::shell_gfx_base`.
 
 // ---- widgets and dock size ----
 
@@ -446,15 +325,7 @@ pub static NSEP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static SEP_X: SyncCell<Cell<[f32; G_COUNT as usize]>> =
     SyncCell::new(Cell::new([0.0; G_COUNT as usize]));
 
-/// Mixes two colors linearly by `t`.
-pub fn mix_c(a: D2D1_COLOR_F, b: D2D1_COLOR_F, t: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F {
-        r: a.r + (b.r - a.r) * t,
-        g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t,
-        a: a.a + (b.a - a.a) * t,
-    }
-}
+// `mix_c` moved to `super::shell_gfx_base`.
 
 /// Does this program have the focus? An index outside the list doesn't.
 fn app_fg(i: i32) -> bool {

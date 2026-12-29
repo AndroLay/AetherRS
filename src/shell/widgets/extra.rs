@@ -111,7 +111,7 @@ impl Cx {
     }
 }
 
-fn col(hex: u32) -> D2D1_COLOR_F {
+pub(crate) fn col(hex: u32) -> D2D1_COLOR_F {
     rgb_to_d2d(hex, 1.0)
 }
 
@@ -120,11 +120,11 @@ fn fade(c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {
 }
 
 const RED: u32 = 0xFF453A;
-const ORANGE: u32 = 0xFF9F0A;
+pub(crate) const ORANGE: u32 = 0xFF9F0A;
 const GREEN: u32 = 0x30D158;
 const BLUE: u32 = 0x0A84FF;
-const TEAL: u32 = 0x40C8E0;
-const VIOLET: u32 = 0xBF5AF2;
+pub(crate) const TEAL: u32 = 0x40C8E0;
+pub(crate) const VIOLET: u32 = 0xBF5AF2;
 
 /// Rounded-cap stroke along `pts` (pixels); `close` fills the shape instead.
 fn path(pts: &[(f32, f32)], thick: f32, c: D2D1_COLOR_F, close: bool) {
@@ -182,7 +182,7 @@ fn arc(cx: f32, cy: f32, r: f32, from: f32, sweep: f32, thick: f32, c: D2D1_COLO
     path(&pts, thick, c, false);
 }
 
-fn disc(cx: f32, cy: f32, r: f32, c: D2D1_COLOR_F) {
+pub(crate) fn disc(cx: f32, cy: f32, r: f32, c: D2D1_COLOR_F) {
     fill_rr(cx - r, cy - r, cx + r, cy + r, r, c, 1.0);
 }
 
@@ -1115,7 +1115,7 @@ fn x_toggles(c: &mut Cx) {
 }
 
 /// Weather picture centred on (cx, cy); `r` is about half its size (pixels).
-fn sky_icon(cx: f32, cy: f32, r: f32, s: wl::Sky, day: bool) {
+pub(crate) fn sky_icon(cx: f32, cy: f32, r: f32, s: wl::Sky, day: bool) {
     let sun = |x: f32, y: f32, r: f32| {
         if day {
             for i in 0..8 {

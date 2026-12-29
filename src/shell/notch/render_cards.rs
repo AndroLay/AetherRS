@@ -242,7 +242,7 @@ fn nt_home_sys(l: f32, t: f32, r: f32, b: f32) {
     let step = (b - sf(8.0) - y0) / rows.len() as f32;
     for (i, (name, v)) in rows.iter().enumerate() {
         let y = y0 + i as f32 * step + (step - sf(26.0)) * 0.5;
-        let warm = crate::shell::widgets::TEMP.get();
+        let warm = super::hooks::widget_temp();
         let name = if i == 0 && warm >= 0.0 { format!("{}  {:.0} \u{b0}C", crate::lang::tr(name), warm) } else { (*name).to_string() };
         text(&name, TF_XS.borrow().as_ref(), l + pad, y, r - pad - sf(36.0), y + sf(16.0), p.sub, 1.0);
         let val = if *v >= 0.0 { format!("{}%", (v + 0.5) as i32) } else { "\u{2014}".to_string() };

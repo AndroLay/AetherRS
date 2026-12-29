@@ -101,10 +101,10 @@ pub fn taskbar_preview(dir: &str) {
         super::state::BAR_TOP.set(top);
         super::state::APP_LABELS.set(labels);
         NITEMS.set(0);
-        build_bottom();
-        place_bottom();
+        super::core_c2::build_bottom();
+        super::core_c2::place_bottom();
         {
-            let mut items = ITEMS.borrow_mut();
+            let mut items = super::core_c2::ITEMS.borrow_mut();
             for it in items.iter_mut() {
                 it.dx = it.x;
             }
@@ -116,10 +116,10 @@ pub fn taskbar_preview(dir: &str) {
             if !p.want {
                 continue;
             }
-            let h = if p.h.0.is_null() { create_pill(pi) } else { p.h };
+            let h = if p.h.0.is_null() { super::hooks::create_pill(pi) } else { p.h };
             PILLS.borrow_mut()[pi as usize].h = h;
             let _ = unsafe { SetWindowPos(h, None, p.x, p.y, p.w, p.ht, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW) };
-            render_pill(h, pi);
+            super::hooks::render_pill(h, pi);
             super::notch::preview_save(&dir.join(format!("{name}-{pi}.bmp")), p.w, p.ht);
             list.push_str(&format!("pill {name}-{pi} {} {} {} {}\n", p.x - mon.left, p.y - mon.top, p.w, p.ht));
             let _ = unsafe { ShowWindow(h, SW_HIDE) };
@@ -250,7 +250,7 @@ pub fn widgets_selftest(pump: &dyn Fn(u64)) -> bool {
     let _ = wg_handle_desktop_cmd(CMD_DESK_PRESET_POWER);
     pump(60);
     widgets_load();
-    relayout();
+    super::hooks::relayout();
     pump(100);
     check("layout survives a reload", shown().len() == n, String::new());
     ok

@@ -1,7 +1,7 @@
 ﻿// The core of the shell: ini, theme, palette, accent, DPI, timers, layered windows, Direct2D/DirectWrite helpers,
 // icons and the list of programs.
 
-use super::prelude::*;
+use super::base_prelude::*;
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -54,7 +54,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
-use super::flyout::bat_hist_note;
+use super::hooks::bat_hist_note;
 use super::state::{
     BR, DESK_LAYER, DPI, DW, FILES_OWN, GLASS, GLASS_OK, ICON_PX, ICON_PX_SM, INI, LIGHT,
     MEMDC, MICA_FULLSCREEN_SNAPSHOT, MODE, MODE_DOCK, MODE_SEGMENTED, MSG, NOTCH_HUD, NOTCH_ON,

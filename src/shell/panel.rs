@@ -4,11 +4,7 @@ use std::time::Instant;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 
-#[derive(Clone, Copy)]
-pub struct PanHitRec {
-    pub r: D2D_RECT_F,
-    pub id: i32,
-}
+pub use super::pill_state::PanHitRec;
 
 const PAN_HIT_EMPTY: PanHitRec = PanHitRec {
     r: D2D_RECT_F { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 },

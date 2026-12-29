@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, ULW_ALPHA,
 };
 
-use super::prelude::*;
+use super::base_prelude::*;
 
 const COLORS: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const FADE_MS: f32 = 260.0;

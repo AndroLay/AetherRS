@@ -7,7 +7,7 @@ use crate::widget_logic as wl;
 use std::sync::atomic::{AtomicU32, AtomicU64};
 
 #[derive(Clone, Default, PartialEq)]
-struct Weather {
+pub(crate) struct Weather {
     city: String,
     temp: f64,
     code: i64,
@@ -116,12 +116,12 @@ static EXTRA: Mutex<Extra> = Mutex::new(Extra {
     photo_none: false,
 });
 
-fn extra() -> std::sync::MutexGuard<'static, Extra> {
+pub(crate) fn extra() -> std::sync::MutexGuard<'static, Extra> {
     EXTRA.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Feed {
+pub(crate) enum Feed {
     Drives = 0,
     Bin = 1,
     Recents = 2,
@@ -165,7 +165,7 @@ impl Feed {
 }
 
 /// Start a refresh when the data is older than its interval. Returns at once.
-fn feed_want(f: Feed) {
+pub(crate) fn feed_want(f: Feed) {
     let now = tick_now();
     if now < FEED_DUE[f as usize].load(Ordering::Relaxed) {
         return;
@@ -223,7 +223,7 @@ fn feeds_deliver() {
             if f == Feed::Weather && super::state::BAR_WEATHER.get() {
                 bar_widget_repaint(super::state::IT_WEATHER);
             }
-            if f == Feed::Bin && bar_live(Part::Bin) {
+            if f == Feed::Bin && super::hooks::bar_live(crate::bar_plan::Part::Bin) {
                 bar_widget_repaint(IT_BIN);
             }
         }
@@ -297,7 +297,7 @@ fn load_recents() -> bool {
 }
 
 /// `[widgets] city`; None until one is chosen, so nothing is sent anywhere by default. With `auto`: the place found last.
-fn weather_city() -> Option<crate::places::Place> {
+pub(crate) fn weather_city() -> Option<crate::places::Place> {
     crate::places::resolve(&super::core_c1::ini_string("widgets", "city", "", 200))
 }
 
@@ -585,7 +585,7 @@ fn hist_push(i: usize, v: f32) {
     h[i].push(v);
 }
 
-fn hist(i: usize) -> Vec<f32> {
+pub(crate) fn hist(i: usize) -> Vec<f32> {
     HIST.borrow()[i].clone()
 }
 
@@ -620,7 +620,7 @@ pub fn widgets_on_sample() {
     hist_push(0, CPU.get().max(0.0));
     hist_push(1, RAM.get().max(0.0));
     hist_push(2, GPU.get().max(0.0));
-    if wg_visible("network") || bar_live(Part::Speed) {
+    if wg_visible("network") || super::hooks::bar_live(crate::bar_plan::Part::Speed) {
         net_sample();
     }
     for id in SAMPLED {
@@ -629,7 +629,7 @@ pub fn widgets_on_sample() {
     if super::state::BAR_STAT.get() {
         bar_widget_repaint(super::state::IT_STAT);
     }
-    if bar_live(Part::Speed) {
+    if super::hooks::bar_live(crate::bar_plan::Part::Speed) {
         bar_widget_repaint(IT_SPEED);
     }
 }
@@ -642,7 +642,7 @@ pub fn widgets_on_second() {
         invalidate_widget_by_id("flipclock");
     }
     invalidate_widget_by_id("timer");
-    if bar_live(Part::Timer) {
+    if super::hooks::bar_live(crate::bar_plan::Part::Timer) {
         bar_widget_repaint(IT_TIMER);
     }
 }

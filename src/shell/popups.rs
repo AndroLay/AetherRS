@@ -2,7 +2,8 @@
 //! those who like it the way of Windows, and for everybody without a notch. How both look belongs to a theme. The two
 //! windows only exist while something is shown.
 
-use super::prelude::*;
+use super::base_prelude::*;
+use super::notch::{nt_app_icon, nt_fs_policy, NtNotif, NT_BRI_GUID, NT_WND};
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering::Relaxed;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};

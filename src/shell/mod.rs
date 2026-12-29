@@ -1,7 +1,12 @@
 //! The desktop itself: taskbar, Start, panels, notch, widgets, Alt+Tab. One thread draws all of it (the message loop is in `core_c4b`).
 //! `prelude` gives every module the public names of all the others. See docs/ARCHITECTURE.md.
 pub mod state;
+pub mod pill_state;
+pub mod mica_base;
+pub mod sys_metrics;
+pub mod shell_gfx_base;
 pub mod hooks;
+pub mod base_prelude;
 pub mod prelude;
 pub mod core_c1;
 pub mod core_c2;

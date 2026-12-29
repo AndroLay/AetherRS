@@ -639,47 +639,7 @@ pub fn tip_show() {
     }
 }
 
-/// Holds `k1` and presses `k2`; with `k3`: holds k1+k2 and presses `k3` (e.g. Win+Ctrl+L). The input is marked with
-/// `W12_KBSIG`, so that the Windows key hook ignores it. 0 means "not used".
-pub fn send_keys(k1: u16, k2: u16, k3: u16) {
-    let mut inputs: Vec<INPUT> = Vec::with_capacity(6);
-    let mut key = |vk: u16, up: bool| {
-        let ext = vk == VK_LWIN.0 || (vk >= VK_VOLUME_MUTE.0 && vk <= VK_MEDIA_PLAY_PAUSE.0);
-        let mut flags: u32 = 0;
-        if up {
-            flags |= KEYEVENTF_KEYUP.0;
-        }
-        if ext {
-            flags |= KEYEVENTF_EXTENDEDKEY.0;
-        }
-        inputs.push(INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(vk),
-                    wScan: 0,
-                    dwFlags: KEYBD_EVENT_FLAGS(flags),
-                    time: 0,
-                    dwExtraInfo: W12_KBSIG,
-                },
-            },
-        });
-    };
-    key(k1, false);
-    if k2 != 0 && k3 != 0 {
-        key(k2, false);
-        key(k3, false);
-        key(k3, true);
-        key(k2, true);
-    } else if k2 != 0 {
-        key(k2, false);
-        key(k2, true);
-    }
-    key(k1, true);
-    unsafe {
-        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-    }
-}
+// `send_keys` moved to `super::shell_gfx_base`.
 
 /// Windows that were maximized when they were minimized from the dock. They come back with `SW_MAXIMIZE` instead of
 /// their normal size. An entry goes away when `activate_window` restores the window or on `EVENT_SYSTEM_MINIMIZEEND`.
@@ -807,34 +767,7 @@ pub fn click_app(ai: i32, new_instance: bool) {
     }
 }
 
-/// Focuses the program that plays the media (by AUMID or exe name); without one it sends a media command.
-pub fn focus_media_source() {
-    let src = nul_str(&MEDIA.borrow().src);
-    let target = {
-        let apps = APPS.borrow();
-        apps.iter()
-            .find(|a| {
-                if a.wins.is_empty() || src.is_empty() {
-                    return false;
-                }
-                let mut m = !a.aumid.is_empty() && a.aumid.eq_ignore_ascii_case(&src);
-                if !m && !a.exe.is_empty() {
-                    // the part after the last separator (`\`, `/`, `:`)
-                    let file = a.exe.rsplit(|c: char| c == '\\' || c == '/' || c == ':').next().unwrap_or("");
-                    m = file.eq_ignore_ascii_case(&src);
-                }
-                m
-            })
-            .map(|a| a.wins[0])
-    };
-    match target {
-        Some(h) => activate_window(h),
-        // The program's window isn't known to the dock (e.g. Spotify from the Store, in the tray): open it by its
-        // AUMID. Sending play/pause here would pause the song on a click on its cover.
-        None if !src.is_empty() => shell_open(&format!("shell:AppsFolder\\{}", src)),
-        None => media_cmd(1, "dock"),
-    }
-}
+// `focus_media_source` moved to `super::shell_gfx_base`.
 
 /// What a dock item does; `middle` = middle click (another instance).
 pub fn activate_item(idx: i32, middle: bool) {

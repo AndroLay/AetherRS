@@ -227,11 +227,21 @@ opt-level = 2
 debug = 0
 
 [profile.release]
-# Optimize release binary size while keeping unwind support (required by `apps/aether-files`).
-opt-level = "s"
-lto = "thin"
+# Optimize release binary size (`opt-level = "z"` + fat LTO across workspace crates) while keeping
+# unwind support (required by `apps/aether-files`). Hot compression crates keep `opt-level = 3`.
+opt-level = "z"
+lto = "fat"
 codegen-units = 1
 strip = true
+
+[profile.release.package.aether-zip]
+opt-level = 3
+
+[profile.release.package.flate2]
+opt-level = 3
+
+[profile.release.package.zlib-rs]
+opt-level = 3
 
 [profile.release-abort]
 # Strip `.pdata`/`.xdata` unwind tables (~2.5-3.5 MB saved across the 27 non-aetherfiles binaries).

@@ -13,11 +13,11 @@ use std::cell::Cell;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsIconic, PostMessageW, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOWNORMAL,
+    IsIconic, PostMessageW, SetForegroundWindow, ShowWindow, HMENU, SW_RESTORE, SW_SHOWNORMAL,
 };
 
 use super::core_c1::{s, set_timer};
@@ -212,6 +212,77 @@ pub(crate) static H_FOCUS_END_DUE: SyncCell<Cell<fn()>> = SyncCell::new(Cell::ne
 pub(crate) static H_WG_ON_SECOND: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
 pub(crate) static H_WG_SECOND_TIMER: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
 pub(crate) static H_WG_STAGE_WATCH: SyncCell<Cell<fn(u32, LPARAM)>> = SyncCell::new(Cell::new(noop_stage));
+pub(crate) static H_WG_TEMP: SyncCell<Cell<fn() -> f32>> = SyncCell::new(Cell::new(|| -1.0));
+pub(crate) static H_BAT_HIST_NOTE: SyncCell<Cell<fn(i32, bool)>> = SyncCell::new(Cell::new(|_, _| {}));
+pub(crate) static H_INVALIDATE_PILLS: SyncCell<Cell<fn(bool, bool)>> = SyncCell::new(Cell::new(standalone_invalidate_widget_pills));
+pub(crate) static H_MAIN_MENU: SyncCell<Cell<fn(HWND, POINT, bool)>> = SyncCell::new(Cell::new(|_, _, _| {}));
+pub(crate) static H_TRACK_MENU: SyncCell<Cell<fn(HMENU, HWND, POINT, bool) -> i32>> = SyncCell::new(Cell::new(standalone_track_menu));
+pub(crate) static H_BAR_LIVE: SyncCell<Cell<fn(crate::bar_plan::Part) -> bool>> = SyncCell::new(Cell::new(|_| false));
+
+/// Full-shell Taskbar layout/drawing callbacks used by `widgets/bar.rs` & `widgets/bar_edit.rs`.
+/// Standalone `aetherwidgets.exe` keeps the no-op default so it never links `core_c2`/`core_c3`.
+#[derive(Clone, Copy)]
+pub struct TaskbarHooks {
+    pub bar_on: fn(crate::bar_plan::Part) -> bool,
+    pub tray_w: fn() -> f32,
+    pub along: fn(i32, i32, i32) -> i32,
+    pub side_of: fn(i32) -> i32,
+    pub bar_side: fn() -> i32,
+    pub second_edge: fn() -> Option<i32>,
+    pub bar_part: fn(crate::bar_plan::Part, bool) -> Option<(i32, f32)>,
+    pub hit_item: fn(i32, i32) -> i32,
+    pub app_bar_set_pos: fn(),
+    pub set_mode: fn(i32),
+    pub start_anim: fn(),
+    pub tip_hide: fn(),
+    pub draw_net: fn(f32, f32),
+    pub draw_task_view: fn(f32, f32, f32),
+}
+
+const NOOP_TB_HOOKS: TaskbarHooks = TaskbarHooks {
+    bar_on: |_| false,
+    tray_w: || 32.0,
+    along: |_, x, _| x,
+    side_of: |_| 0,
+    bar_side: || 0,
+    second_edge: || None,
+    bar_part: |_, _| None,
+    hit_item: |_, _| -1,
+    app_bar_set_pos: || {},
+    set_mode: |_| {},
+    start_anim: || {},
+    tip_hide: || {},
+    draw_net: |_, _| {},
+    draw_task_view: |_, _, _| {},
+};
+
+pub(crate) static H_TB_HOOKS: SyncCell<Cell<TaskbarHooks>> = SyncCell::new(Cell::new(NOOP_TB_HOOKS));
+
+fn standalone_invalidate_widget_pills(_bottom: bool, top: bool) {
+    if !top {
+        return;
+    }
+    let pills = super::pill_state::PILLS.borrow();
+    for pi in (super::state::P_SYS as usize)..pills.len() {
+        let h = pills[pi].h;
+        if !h.0.is_null() {
+            super::core_c1::w12_invalidate(h, None, false);
+        }
+    }
+}
+
+fn standalone_track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i32 {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetForegroundWindow, TrackPopupMenuEx, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY,
+        TPM_RETURNCMD, TPM_RIGHTBUTTON, TPM_TOPALIGN,
+    };
+    let align = if from_top { TPM_TOPALIGN.0 } else { TPM_BOTTOMALIGN.0 };
+    let fl = TPM_RETURNCMD.0 | TPM_RIGHTBUTTON.0 | TPM_NONOTIFY.0 | TPM_LEFTALIGN.0 | align;
+    unsafe {
+        let _ = SetForegroundWindow(owner);
+        TrackPopupMenuEx(m, fl, pt.x, pt.y, owner, None).0
+    }
+}
 
 #[inline] pub fn shell_open(target: &str) { (H_SHELL_OPEN.get())(target); }
 #[inline] pub fn activate_window(h: HWND) { (H_ACTIVATE_WIN.get())(h); }
@@ -254,3 +325,10 @@ pub(crate) static H_WG_STAGE_WATCH: SyncCell<Cell<fn(u32, LPARAM)>> = SyncCell::
 #[inline] pub fn widgets_on_second() { (H_WG_ON_SECOND.get())(); }
 #[inline] pub fn widgets_second_timer() { (H_WG_SECOND_TIMER.get())(); }
 #[inline] pub fn widgets_stage_watch(m: u32, lp: LPARAM) { (H_WG_STAGE_WATCH.get())(m, lp); }
+#[inline] pub fn widget_temp() -> f32 { (H_WG_TEMP.get())() }
+#[inline] pub fn bat_hist_note(pct: i32, charging: bool) { (H_BAT_HIST_NOTE.get())(pct, charging); }
+#[inline] pub fn invalidate_pills(bottom: bool, top: bool) { (H_INVALIDATE_PILLS.get())(bottom, top); }
+#[inline] pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) { (H_MAIN_MENU.get())(owner, pt, from_top); }
+#[inline] pub fn track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i32 { (H_TRACK_MENU.get())(m, owner, pt, from_top) }
+#[inline] pub fn bar_live(p: crate::bar_plan::Part) -> bool { (H_BAR_LIVE.get())(p) }
+#[inline] pub fn tb() -> TaskbarHooks { H_TB_HOOKS.get() }

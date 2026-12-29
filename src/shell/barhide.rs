@@ -4,7 +4,7 @@
 //! runs until the mouse gets there. Windows leaves those two pixels free, so a maximized window neither covers the line
 //! nor looks like full screen.
 
-use super::prelude::*;
+use super::base_prelude::*;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
@@ -237,7 +237,7 @@ fn lines(show: bool) {
         // SAFETY: plain window calls on the UI thread.
         unsafe {
             if i >= l.len() {
-                super::core_c4b::reg_class(w!("AetherRSBarLine"), Some(line_proc), WNDCLASS_STYLES(0), true);
+                reg_class(w!("AetherRSBarLine"), Some(line_proc), WNDCLASS_STYLES(0), true);
                 let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
                 let Ok(h) = CreateWindowExW(ex, w!("AetherRSBarLine"), PCWSTR::null(), WS_POPUP, r.left, r.top, PX, PX, None, None, Some(HI.get()), None) else { break };
                 // Alpha 1: not visible, but the mouse still finds it.

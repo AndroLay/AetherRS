@@ -112,7 +112,7 @@ pub fn bar_app_tick() {
     }
 }
 
-fn bar_live(p: Part) -> bool {
+pub(crate) fn bar_live(p: Part) -> bool {
     BAR_ON.get() & p.bit() != 0 && bar_here()
 }
 

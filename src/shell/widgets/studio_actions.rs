@@ -51,7 +51,7 @@ fn studio_mutate_selected(f: impl FnOnce(&str, &mut aether_widget_sdk::WidgetPla
     };
     if changed {
         widgets_save();
-        relayout();
+        super::hooks::relayout();
         invalidate_widget_by_id(&id);
         stage_changed();
         studio_repaint();
@@ -80,7 +80,7 @@ fn studio_align_selected(pos: u8) {
         }
     }
     widgets_save();
-    relayout();
+    super::hooks::relayout();
     invalidate_widget_by_id(&id);
     stage_changed();
     studio_repaint();
@@ -499,8 +499,8 @@ fn studio_click(h: HWND, hit: StudioHit) {
             let v = bs.clamp(0, 2);
             super::state::BAT_STYLE.set(v);
             let _ = ini_write("shell", "batstyle", &v.to_string());
-            relayout();
-            invalidate_pills(true, false);
+            super::hooks::relayout();
+            super::hooks::invalidate_pills(true, false);
             stage_changed();
             studio_repaint();
         }

@@ -71,16 +71,11 @@ crate::w12_lazy!(G_WLAN, "wlanapi.dll", "WlanDisconnect", fn wlan_disconnect(han
 crate::w12_lazy!(G_WLAN, "wlanapi.dll", "WlanScan", fn wlan_scan(handle: HANDLE, guid: *const GUID, ssid: *const DOT11_SSID, raw: *const c_void, reserved: *const c_void) -> u32, ERROR_NOT_SUPPORTED.0);
 crate::w12_lazy_void!(G_WLAN, "wlanapi.dll", "WlanFreeMemory", fn wlan_free_memory(p: *const c_void));
 
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpOpen", pub(crate) fn winhttp_open(agent: PCWSTR, access: u32, proxy: PCWSTR, bypass: PCWSTR, flags: u32) -> *mut c_void, std::ptr::null_mut());
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpSetTimeouts", pub(crate) fn winhttp_set_timeouts(h: *mut c_void, resolve: i32, connect: i32, send: i32, recv: i32) -> i32, 0);
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpConnect", pub(crate) fn winhttp_connect(h: *mut c_void, server: PCWSTR, port: u16, reserved: u32) -> *mut c_void, std::ptr::null_mut());
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpOpenRequest", pub(crate) fn winhttp_open_request(h: *mut c_void, verb: PCWSTR, obj: PCWSTR, version: PCWSTR, referrer: PCWSTR, accept: *const PCWSTR, flags: u32) -> *mut c_void, std::ptr::null_mut());
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpSetOption", pub(crate) fn winhttp_set_option(h: *mut c_void, option: u32, buf: *const c_void, len: u32) -> i32, 0);
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpSendRequest", pub(crate) fn winhttp_send_request(h: *mut c_void, headers: PCWSTR, hlen: u32, opt: *const c_void, optlen: u32, total: u32, ctx: usize) -> i32, 0);
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpReceiveResponse", pub(crate) fn winhttp_receive_response(h: *mut c_void, reserved: *mut c_void) -> i32, 0);
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpQueryHeaders", pub(crate) fn winhttp_query_headers(h: *mut c_void, info: u32, name: PCWSTR, buf: *mut c_void, len: *mut u32, index: *mut u32) -> i32, 0);
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpReadData", pub(crate) fn winhttp_read_data(h: *mut c_void, buf: *mut c_void, n: u32, read: *mut u32) -> i32, 0);
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpCloseHandle", pub(crate) fn winhttp_close(h: *mut c_void) -> i32, 0);
+pub(crate) use super::pill_state::{
+    winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_query_headers,
+    winhttp_read_data, winhttp_receive_response, winhttp_send_request, winhttp_set_option,
+    winhttp_set_timeouts,
+};
 
 // ---------------------------------------------------------------- Wi-Fi state
 static WL_RES: SyncCell<RefCell<Option<WlRes>>> = SyncCell::new(RefCell::new(None)); // the last result (UI)
@@ -1308,15 +1303,7 @@ fn bt_text_r(s: &str, f: Option<&IDWriteTextFormat>, r: f32, t: f32, b: f32, c: 
 }
 
 /// Rounded card: fill, then border. calendar.rs uses it too.
-pub fn bt_card(l: f32, t: f32, r: f32, b: f32, rad: f32, fill: &D2D1_COLOR_F, line: &D2D1_COLOR_F, lw: f32) {
-    fill_rr(l, t, r, b, rad, *fill, 1.0);
-    let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT {
-        rect: rf(l + 0.5, t + 0.5, r - 0.5, b - 0.5),
-        radiusX: rad,
-        radiusY: rad,
-    });
-    bt_outline(&rr, *line, lw);
-}
+// `bt_card` moved to `super::shell_gfx_base`.
 
 /// Size of the Battery flyout.
 pub fn batt_measure(cw: &mut i32, ch: &mut i32) {
@@ -1685,10 +1672,7 @@ fn wf_hit(l: f32, t: f32, r: f32, b: f32, id: i32) {
 }
 
 /// Text centered horizontally at cx. calendar.rs uses it too.
-pub fn wf_text_c(s: &str, f: Option<&IDWriteTextFormat>, cx: f32, t: f32, b: f32, c: &D2D1_COLOR_F) {
-    let hw = (measure_text(s, f) + sf(2.0)) * 0.5;
-    text(s, f, cx - hw, t, cx + hw, b, *c, 1.0);
-}
+// `wf_text_c` moved to `super::shell_gfx_base`.
 
 /// Wi-Fi signal icon: dim full arcs, and arcs for the strength.
 fn wf_bars(cx: f32, cy: f32, sig: i32, c: D2D1_COLOR_F) {

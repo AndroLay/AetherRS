@@ -320,7 +320,7 @@ pub fn init_and_sync() {
 
 /// Fetch an HTTP/HTTPS iCal feed directly via WinHttp (zero `curl.exe` process spawn).
 fn fetch_ics_winhttp(url: &str) -> Option<String> {
-    use super::flyout::{
+    use super::pill_state::{
         winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_read_data,
         winhttp_receive_response, winhttp_send_request, winhttp_set_timeouts,
     };

@@ -171,6 +171,7 @@ pub fn handle_settings(op: &str, q: &Json) -> Outcome {
                 ("summary", summary.into()),
             ]))
         }
+        "guide.markdown" => Ok(crate::guide::markdown().into()),
         _ => Err(format!("unknown settings RPC op '{op}'")),
     }
 }
@@ -384,6 +385,28 @@ pub fn handle_photos(op: &str, q: &Json) -> Outcome {
                 ("width", (w as i64).into()),
                 ("height", (h as i64).into()),
             ]))
+        }
+        "icons.convert" => {
+            let src = text(q, "src").unwrap_or("");
+            let src_p = PathBuf::from(src);
+            let out_s = text(q, "out").unwrap_or("");
+            let out_p = if out_s.is_empty() {
+                src_p.with_extension("aetherpack")
+            } else {
+                PathBuf::from(out_s)
+            };
+            let r = crate::icon_convert::convert_linux_icon_theme(&src_p, &out_p, None, None)?;
+            let summary = format!(
+                "converted={} svg={} png={} name={} creator={} license={} out={}",
+                r.icons_converted,
+                r.svg_rendered,
+                r.png_copied,
+                r.name,
+                r.creator,
+                r.license,
+                r.pack_path.display()
+            );
+            Ok(Json::obj([("summary", summary.into())]))
         }
         _ => Err(format!("unknown photos RPC op '{op}'")),
     }

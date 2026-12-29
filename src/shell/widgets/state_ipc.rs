@@ -8,7 +8,24 @@
 //   corner radius, border, and custom/wallpaper-adaptive accent customization.
 // - Automatically pauses system sampling when covered by a foreground window (~0% idle CPU).
 
-use super::prelude::*;
+use super::base_prelude::*;
+
+#[inline] fn bar_on(p: crate::bar_plan::Part) -> bool { (super::hooks::tb().bar_on)(p) }
+#[inline] fn tray_w() -> f32 { (super::hooks::tb().tray_w)() }
+#[inline] fn along(pi: i32, x: i32, y: i32) -> i32 { (super::hooks::tb().along)(pi, x, y) }
+#[inline] fn side_of(pi: i32) -> i32 { (super::hooks::tb().side_of)(pi) }
+#[inline] fn bar_side() -> i32 { (super::hooks::tb().bar_side)() }
+#[inline] fn second_edge() -> Option<i32> { (super::hooks::tb().second_edge)() }
+#[inline] fn bar_part(p: crate::bar_plan::Part, ed: bool) -> Option<(i32, f32)> { (super::hooks::tb().bar_part)(p, ed) }
+#[inline] fn hit_item(pi: i32, x: i32) -> i32 { (super::hooks::tb().hit_item)(pi, x) }
+#[inline] fn app_bar_set_pos() { (super::hooks::tb().app_bar_set_pos)(); }
+#[inline] fn set_mode(m: i32) { (super::hooks::tb().set_mode)(m); }
+#[inline] fn start_anim() { (super::hooks::tb().start_anim)(); }
+#[inline] fn tip_hide() { (super::hooks::tb().tip_hide)(); }
+#[inline] fn draw_net(cx: f32, cy: f32) { (super::hooks::tb().draw_net)(cx, cy); }
+#[inline] fn draw_task_view(cx: f32, cy: f32, sz: f32) { (super::hooks::tb().draw_task_view)(cx, cy, sz); }
+#[inline] fn invalidate_pills(b: bool, t: bool) { super::hooks::invalidate_pills(b, t); }
+#[inline] fn relayout() { super::hooks::relayout(); }
 use aether_widget_sdk::{
     ActionItem, BoardConfig, LayoutPreset, Rect as SdkRect, RingMetric, WidgetBoard, WidgetCorners,
     WidgetEnvelope, WidgetNode, WidgetSize, WidgetSpec, WidgetStyle, WidgetSurface, NO_POS,
@@ -135,20 +152,24 @@ const ACCENT_PRESETS: &[(&str, Option<u32>)] = &[
     ("Cyan", Some(0x06B6D4)),
 ];
 
-// ---- System monitor sampling state ----
-pub static RAM: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
-pub static GPU: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
-pub static CPU_IDLE: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
-pub static CPU_TOTAL: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
-pub static PDH_Q: SyncCell<Cell<*mut c_void>> = SyncCell::new(Cell::new(std::ptr::null_mut()));
-pub static PDH_GPU: SyncCell<Cell<*mut c_void>> = SyncCell::new(Cell::new(std::ptr::null_mut()));
-static PDH_TEMP: SyncCell<Cell<*mut c_void>> = SyncCell::new(Cell::new(std::ptr::null_mut()));
-/// How warm the PC is, in degrees Celsius; below 0 = not known.
-pub static TEMP: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
-/// Some PCs report one number that never changes; it is only shown once it has moved.
-static TEMP_FIRST: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
-pub static PDH_FAILED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-static S_GPU_TICK: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
+// System monitor sampling state (`RAM`, `GPU`, `TEMP`, `sys_sample`, `sys_release`) now lives in `super::sys_metrics`.
+
+/// Widget slot index (`0..MAX_WIDGET_SLOTS`) for pill `pi`, or `-1` if not a desktop widget.
+#[inline]
+fn wg_idx(pi: i32) -> i32 {
+    wg_slot_idx(pi)
+}
+
+/// Scale factor for widget pill `pi` (`1.0` for non-widgets).
+#[inline]
+fn wg_scale(pi: i32) -> f32 {
+    let k = wg_slot_idx(pi);
+    if k < 0 {
+        1.0
+    } else {
+        WG_SCALE.get().get(k as usize).copied().unwrap_or(1.0)
+    }
+}
 
 // ---- Calendar widget interaction state ----
 pub static CAL_OFF: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
@@ -299,135 +320,7 @@ pub fn wg_is_locked() -> bool {
 // System sampling (CPU / RAM / GPU)
 // ============================================================================
 
-fn ft_u(f: FILETIME) -> u64 {
-    ((f.dwHighDateTime as u64) << 32) | (f.dwLowDateTime as u64)
-}
-
-pub(crate) fn sys_sample() {
-    let mut fi = FILETIME::default();
-    let mut fk = FILETIME::default();
-    let mut fu = FILETIME::default();
-    let got = unsafe {
-        GetSystemTimes(
-            Some(&mut fi as *mut FILETIME),
-            Some(&mut fk as *mut FILETIME),
-            Some(&mut fu as *mut FILETIME),
-        )
-    };
-    if got.is_ok() {
-        let idle = ft_u(fi);
-        let total = ft_u(fk).wrapping_add(ft_u(fu));
-        let prev_total = CPU_TOTAL.get();
-        if prev_total != 0 && total > prev_total {
-            let di = idle.wrapping_sub(CPU_IDLE.get()) as f64;
-            let dt = total.wrapping_sub(prev_total) as f64;
-            let v = 100.0 * (1.0 - di / dt);
-            CPU.set(v.clamp(0.0, 100.0) as f32);
-        }
-        CPU_IDLE.set(idle);
-        CPU_TOTAL.set(total);
-    }
-
-    let mut ms = MEMORYSTATUSEX {
-        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
-        ..Default::default()
-    };
-    if unsafe { GlobalMemoryStatusEx(&mut ms) }.is_ok() {
-        RAM.set(ms.dwMemoryLoad as f32);
-    }
-
-    if PDH_FAILED.get() {
-        return;
-    }
-    if PDH_Q.get().is_null() {
-        let mut q = PDH_HQUERY(std::ptr::null_mut());
-        let mut c = PDH_HCOUNTER(std::ptr::null_mut());
-        let path = to_wide_z(r"\GPU Engine(*engtype_3D)\Utilization Percentage");
-        let open_ok = unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut q) } == 0;
-        let add_ok = open_ok && unsafe { PdhAddEnglishCounterW(q, pcw(&path), 0, &mut c) } == 0;
-        if !add_ok {
-            PDH_FAILED.set(true);
-            if !q.0.is_null() {
-                let _ = unsafe { PdhCloseQuery(q) };
-            }
-            return;
-        }
-        PDH_Q.set(q.0);
-        PDH_GPU.set(c.0);
-        // Not every PC tells how warm it is; then there is simply no number.
-        let mut t = PDH_HCOUNTER(std::ptr::null_mut());
-        let zones = to_wide_z(r"\Thermal Zone Information(*)\Temperature");
-        // SAFETY: the query is open; the text ends with a zero.
-        PDH_TEMP.set(if unsafe { PdhAddEnglishCounterW(q, pcw(&zones), 0, &mut t) } == 0 { t.0 } else { std::ptr::null_mut() });
-        let _ = unsafe { PdhCollectQueryData(q) };
-        return;
-    }
-
-    let tick = S_GPU_TICK.get();
-    S_GPU_TICK.set(tick.wrapping_add(1));
-    if (tick & 1) != 0 {
-        return;
-    }
-    let q = PDH_HQUERY(PDH_Q.get());
-    let c = PDH_HCOUNTER(PDH_GPU.get());
-    let _ = unsafe { PdhCollectQueryData(q) };
-    if !PDH_TEMP.get().is_null() {
-        // In Kelvin; the warmest place counts.
-        let warm = pdh_values(PDH_HCOUNTER(PDH_TEMP.get())).into_iter().fold(0.0, f64::max) - 273.15;
-        if (5.0..=125.0).contains(&warm) {
-            let warm = warm as f32;
-            if TEMP_FIRST.get() < 0.0 {
-                TEMP_FIRST.set(warm);
-            }
-            if TEMP.get() >= 0.0 || (warm - TEMP_FIRST.get()).abs() > 0.5 {
-                TEMP.set(warm);
-            }
-        }
-    }
-    if let Some(sum) = Some(pdh_values(c)).filter(|v| !v.is_empty()).map(|v| v.iter().sum::<f64>()) {
-        GPU.set(sum.min(100.0) as f32);
-    }
-}
-
-/// Every value of a counter with several places, those that are valid.
-fn pdh_values(c: PDH_HCOUNTER) -> Vec<f64> {
-    let mut buf_size: u32 = 0;
-    let mut item_count: u32 = 0;
-    let st = unsafe {
-        PdhGetFormattedCounterArrayW(c, PDH_FMT_DOUBLE, &mut buf_size, &mut item_count, None)
-    };
-    if st != PDH_MORE_DATA || buf_size == 0 {
-        return Vec::new();
-    }
-    let mut buf: Vec<u64> = vec![0u64; (buf_size as usize).div_ceil(8)];
-    let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
-    let st = unsafe {
-        PdhGetFormattedCounterArrayW(
-            c,
-            PDH_FMT_DOUBLE,
-            &mut buf_size,
-            &mut item_count,
-            Some(items),
-        )
-    };
-    if st != 0 {
-        return Vec::new();
-    }
-    // SAFETY: Windows filled that many entries at the beginning of the buffer.
-    let list = unsafe { std::slice::from_raw_parts(items, item_count as usize) };
-    // SAFETY: the format asked for was a floating-point number.
-    list.iter().filter(|i| i.FmtValue.CStatus == 0).map(|i| unsafe { i.FmtValue.Anonymous.doubleValue }).collect()
-}
-
-pub(crate) fn sys_release() {
-    let q = PDH_Q.get();
-    if !q.is_null() {
-        let _ = unsafe { PdhCloseQuery(PDH_HQUERY(q)) };
-    }
-    PDH_Q.set(std::ptr::null_mut());
-    PDH_TEMP.set(std::ptr::null_mut());
-    CPU_TOTAL.set(0);
-}
+// `sys_sample`, `pdh_values`, `sys_release` moved to `super::sys_metrics`.
 
 fn widget_covered(p: &Pill) -> bool {
     if !DESK_LAYER.get() || !FG_VALID.get() {
@@ -453,6 +346,7 @@ pub fn register_widgets_hooks() {
     hooks::H_WG_ON_SECOND.set(widgets_on_second);
     hooks::H_WG_SECOND_TIMER.set(second_timer);
     hooks::H_WG_STAGE_WATCH.set(stage_watch);
+    hooks::H_WG_TEMP.set(|| TEMP.get());
 }
 
 /// Tick once a second only while something on screen moves every second.
@@ -460,7 +354,7 @@ pub(crate) fn second_timer() {
     static ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
     let want = wg_visible("analog")
         || flip_seconds_active()
-        || (super::hooks::focus_view().0 == 1 && (wg_visible("timer") || bar_live(Part::Timer)));
+        || (super::hooks::focus_view().0 == 1 && (wg_visible("timer") || super::hooks::bar_live(crate::bar_plan::Part::Timer)));
     if want != ON.replace(want) {
         if want {
             set_timer(T_WGSEC, 1000);
@@ -477,7 +371,7 @@ pub fn widgets_visibility() {
     if WIDGETS.get() {
         widgets_start_ipc();
     }
-    let on = SAMPLED.iter().any(|id| wg_visible(id)) || (super::state::BAR_STAT.get() || bar_live(Part::Speed)) && !FULLSCREEN.get();
+    let on = SAMPLED.iter().any(|id| wg_visible(id)) || (super::state::BAR_STAT.get() || super::hooks::bar_live(crate::bar_plan::Part::Speed)) && !FULLSCREEN.get();
     second_timer();
     if on && !SYS_TIMER.get() {
         SYS_TIMER.set(true);
@@ -569,7 +463,7 @@ pub fn widgets_on_status_tick() {
         invalidate_widget_by_id(id);
     }
     for f in [Feed::Drives, Feed::Bin, Feed::Recents, Feed::Photo, Feed::Weather] {
-        if wg_visible(f.widget()) || matches!(f, Feed::Weather) && super::state::BAR_WEATHER.get() || f == Feed::Bin && bar_live(Part::Bin) {
+        if wg_visible(f.widget()) || matches!(f, Feed::Weather) && super::state::BAR_WEATHER.get() || f == Feed::Bin && super::hooks::bar_live(crate::bar_plan::Part::Bin) {
             feed_want(f);
         }
     }
@@ -687,7 +581,7 @@ pub fn widgets_drop_switched_off() {
     if !gone.is_empty() {
         OWNERS.borrow_mut().retain(|o| !gone.contains(&o.0));
         EXTERNAL_SPECS.borrow_mut().retain(|e| !gone.contains(&e.id));
-        relayout();
+        super::hooks::relayout();
     }
 }
 
@@ -757,7 +651,7 @@ pub fn widgets_handle_ipc() {
     }
     if need_relayout {
         widgets_save();
-        relayout();
+        super::hooks::relayout();
     } else {
         for id in updated_ids {
             invalidate_widget_by_id(&id);
