@@ -19,8 +19,29 @@ use windows::Networking::NetworkOperators::{
 };
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
 
-use super::prelude::*;
-use super::qs_ops::{self, BtAuthKind, BtDevice};
+use crate::qs_ops::{self, BtAuthKind, BtDevice};
+
+fn async_status<T: Interface>(op: &T) -> i32 {
+    use std::ffi::c_void;
+    use windows::core::{IUnknown, GUID, HRESULT};
+    type QueryFn = unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT;
+    type StatusFn = unsafe extern "system" fn(*mut c_void, *mut i32) -> HRESULT;
+    const IID_IASYNCINFO: GUID = GUID::from_u128(0x00000036_0000_0000_c000_000000000046);
+    let mut info: *mut c_void = std::ptr::null_mut();
+    unsafe {
+        let vtbl = *(op.as_raw() as *const *const *const c_void);
+        let query: QueryFn = std::mem::transmute(*vtbl.add(0));
+        if query(op.as_raw(), &IID_IASYNCINFO, &mut info).is_err() || info.is_null() {
+            return 3;
+        }
+        let info = IUnknown::from_raw(info);
+        let ivtbl = *(info.as_raw() as *const *const *const c_void);
+        let get_status: StatusFn = std::mem::transmute(*ivtbl.add(7));
+        let mut status: i32 = 3;
+        let _ = get_status(info.as_raw(), &mut status);
+        status
+    }
+}
 
 /// Windows' newer interfaces need this once per thread.
 struct Ready;

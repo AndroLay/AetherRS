@@ -1851,6 +1851,16 @@ pub fn w_win_main() -> i32 {
             })
             .collect()
     });
+    aether_shell_core::qs_ops::set_panel_repaint_hook(|| {
+        let h = PAN.get();
+        if !h.0.is_null() {
+            w12_invalidate(h, None, false);
+            true
+        } else {
+            false
+        }
+    });
+    aether_shell_core::qs_ops::set_dnd_flush_hook(super::popups::flush_dnd_digest);
     // instance handle and crash filter.
     let hi = unsafe { GetModuleHandleW(PCWSTR::null()) }
         .map(|h| HINSTANCE(h.0))

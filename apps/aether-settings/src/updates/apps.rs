@@ -49,7 +49,7 @@ impl Drop for Com {
 /// the program that asks. The file is part of this program and is put there when it is missing or older.
 fn put_description() {
     const NAME: &str = "Microsoft.Management.Deployment.winmd";
-    static FILE: &[u8] = include_bytes!("../../assets/winget/Microsoft.Management.Deployment.winmd");
+    static FILE: &[u8] = include_bytes!("../../../../assets/winget/Microsoft.Management.Deployment.winmd");
     let path = crate::log::exe_dir().join(NAME);
     if std::fs::metadata(&path).is_ok_and(|m| m.len() == FILE.len() as u64) {
         return;

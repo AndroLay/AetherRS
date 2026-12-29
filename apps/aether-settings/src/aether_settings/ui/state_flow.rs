@@ -248,8 +248,8 @@ impl App {
             self.stroke(card_r, 12.0, p.line, 1.0);
         }
 
-        let h = crate::shell::qs_link::hotspot();
-        let busy = crate::shell::qs_link::hotspot_busy();
+        let h = crate::qs_link::hotspot();
+        let busy = crate::qs_link::hotspot_busy();
         let ssid_val = if self.hs_dirty { &self.hs_ssid } else if !h.name.is_empty() { &h.name } else { &self.hs_ssid };
         let pass_val = if self.hs_dirty { &self.hs_pass } else if !h.password.is_empty() { &h.password } else { &self.hs_pass };
         let band_val = if self.hs_dirty { self.hs_band } else { h.band };
@@ -759,7 +759,7 @@ impl App {
 
     /// Keys pressed while a shortcut is being chosen. true = used.
     fn record_keys(&mut self, vk: u16) -> bool {
-        use crate::shell::personal::{keys_allowed, keys_text};
+        use crate::personal_cfg::{keys_allowed, keys_text};
         let Some(e) = self.recording else { return false };
         let held = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
         if matches!(VIRTUAL_KEY(vk), VK_CONTROL | VK_MENU | VK_SHIFT | VK_LWIN | VK_RWIN) {
@@ -805,13 +805,13 @@ impl App {
             return true;
         }
         if value.is_some() {
-            if let Some(msg) = crate::shell::personal::shortcut_conflict(mods, u32::from(vk)) {
+            if let Some(msg) = crate::personal_cfg::shortcut_conflict(mods, u32::from(vk)) {
                 self.set_status(msg, false);
                 return true;
             }
         }
         let stored = norm_val.as_deref().filter(|s| !s.is_empty()).or(value.as_deref());
-        crate::shell::personal::shortcuts_set(key, stored);
+        crate::personal_cfg::shortcuts_set(key, stored);
         if self.store.set(sec, key, stored) {
             self.changed(&format!("{title}: {}", stored.unwrap_or("None")));
         }
@@ -820,7 +820,7 @@ impl App {
 
     /// Settings > Windows & shortcuts, and the accent color: rows that need a dialog or the list of rules.
     fn own(&mut self, a: model::Act) {
-        use crate::shell::personal::{rules_load, rules_save};
+        use crate::personal_cfg::{rules_load, rules_save};
         match a {
             model::Act::ConvertIconTheme => match model::themes::convert_icon_theme_dialog(self.h) {
                 Ok(msg) if !msg.is_empty() => {
@@ -1006,14 +1006,14 @@ impl App {
                 );
             }
             model::Act::KeysReset => {
-                for (id, _) in crate::shell::personal::ACTIONS {
+                for (id, _) in crate::personal_cfg::ACTIONS {
                     let _ = self.store.set("keys", id, None);
-                    crate::shell::personal::shortcuts_set(id, None);
+                    crate::personal_cfg::shortcuts_set(id, None);
                 }
-                for n in 1..=crate::shell::personal::APP_SLOTS {
+                for n in 1..=crate::personal_cfg::APP_SLOTS {
                     let k = format!("app{n}");
                     let _ = self.store.set("keys", &k, None);
-                    crate::shell::personal::shortcuts_set(&k, None);
+                    crate::personal_cfg::shortcuts_set(&k, None);
                 }
                 self.changed("All custom shortcuts reset to default");
             }
@@ -1038,7 +1038,7 @@ impl App {
                     }
                 } else if let Some(p) = model::pick_program(self.h) {
                     let link = p.to_ascii_lowercase().ends_with(".lnk");
-                    let p = if link { crate::shell::core_c1::shell_link_target(&p).unwrap_or_default() } else { p };
+                    let p = if link { crate::file_ops::shell_link_target(&p).unwrap_or_default() } else { p };
                     let n = crate::gov_logic::never_name(&p);
                     if !n.is_empty() && !v.contains(&n) {
                         v.push(n);
@@ -1150,7 +1150,7 @@ impl App {
                 }
             }
             model::Act::HotspotConfig => {
-                let h = crate::shell::qs_link::hotspot();
+                let h = crate::qs_link::hotspot();
                 let Some(ssid) = crate::app_frame::prompt_text(
                     self.h,
                     "Mobile Hotspot network name",
@@ -1167,7 +1167,7 @@ impl App {
                 ) else {
                     return;
                 };
-                crate::shell::qs_link::hotspot_name(ssid, pass);
+                crate::qs_link::hotspot_name(ssid, pass);
                 self.set_status("Updating Mobile Hotspot credentials\u{2026}".into(), true);
             }
             model::Act::ProxySetScript => {
@@ -2172,7 +2172,7 @@ impl App {
             }
             "network" | "net_wifi" | "net_wifi_known" | "net_ethernet" | "net_bluetooth" | "net_vpn" | "net_hotspot" | "net_proxy" => {
                 model::net_info::refresh_async(true);
-                crate::shell::qs_link::hotspot_refresh();
+                crate::qs_link::hotspot_refresh();
                 if let Some(pg) = self.pages.iter().position(|pg| pg.id == "net_wifi") {
                     self.pages[pg].items = model::wifi_page_items();
                 }
@@ -2999,7 +2999,7 @@ impl App {
     }
 
     fn sync_hotspot_draft(&mut self) {
-        let h = crate::shell::qs_link::hotspot();
+        let h = crate::qs_link::hotspot();
         let key = (h.name.clone(), h.password.clone(), h.band);
         if !self.hs_dirty || self.hs_synced != key {
             if !self.hs_dirty {
@@ -3024,7 +3024,7 @@ impl App {
         }
         self.hs_dirty = false;
         self.hs_field = 0;
-        crate::shell::qs_link::hotspot_configure(ssid, pass, Some(self.hs_band));
+        crate::qs_link::hotspot_configure(ssid, pass, Some(self.hs_band));
         self.set_status("Saving Mobile Hotspot configuration\u{2026}".into(), true);
     }
 
@@ -3288,7 +3288,7 @@ impl App {
             }
             Some(Hit::HotspotRefresh) => {
                 self.hs_dirty = false;
-                crate::shell::qs_link::hotspot_refresh();
+                crate::qs_link::hotspot_refresh();
                 self.set_status("Refreshing Mobile Hotspot status\u{2026}".into(), true);
             }
             Some(Hit::GuidePrev) => {

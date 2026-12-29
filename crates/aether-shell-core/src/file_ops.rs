@@ -278,3 +278,37 @@ pub fn enumerate_ext_handlers(ext_with_dot: &str) -> Vec<AssocHandlerInfo> {
     }
     out
 }
+
+/// True when a fullscreen game, D3D exclusive app, or presentation is active (quiet/deferral check).
+pub fn is_fullscreen_busy() -> bool {
+    use windows::Win32::UI::Shell::{
+        SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE,
+        QUNS_RUNNING_D3D_FULL_SCREEN,
+    };
+    unsafe {
+        matches!(
+            SHQueryUserNotificationState(),
+            Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+        )
+    }
+}
+
+/// Resolve a `.lnk` Windows shortcut to its target file path using `IShellLinkW`.
+pub fn shell_link_target(lnk_path: &str) -> Option<String> {
+    use windows::core::Interface;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ,
+    };
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink, SLGP_RAWPATH};
+    unsafe {
+        let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let pf: IPersistFile = sl.cast().ok()?;
+        let w = to_wide_z(lnk_path);
+        pf.Load(pcw(&w), STGM_READ).ok()?;
+        let mut out = [0u16; 1024];
+        sl.GetPath(&mut out, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32).ok()?;
+        let end = out.iter().position(|&c| c == 0).unwrap_or(out.len());
+        let s = String::from_utf16_lossy(&out[..end]);
+        (!s.is_empty()).then_some(s)
+    }
+}

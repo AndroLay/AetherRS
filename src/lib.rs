@@ -14,8 +14,8 @@ pub use aether_core::{w12_lazy, w12_lazy_void};
 // ---- Layer 1: `aether-schema` (pure zero-Win32) ----
 pub use aether_schema::{
     bar_plan, cal_logic, diag, dock_logic, downloads, events as schema_events, gesture_logic,
-    gov_logic, media_calm, nl_json, start_lists, stophosts, switcher_logic, tasks_logic,
-    themepack, ui_logic, vdfile, version, why, widget_logic,
+    gov_logic, kite as sky, media_calm, nl_json, start_lists, stophosts, switcher_logic,
+    tasks_logic, themepack, ui_logic, vdfile, version, why, widget_logic,
 };
 
 // ---- Layer 1: `aether-index` (zero-UI search & AEPCIX02 Deflate index) ----
@@ -23,10 +23,11 @@ pub use aether_index::{fm_logic, pcindex};
 
 // ---- Layer 1: `aether-shell-core` (OS services, shell IPC, policies, events, RPC) ----
 pub use aether_shell_core::{
-    addon_sandbox, addon_store, addons, apps, apps_triggers, battery, diag_bundle, events, focus,
-    gamebar, guide, handlers, logon_task, notif_db, picfile, places, printers, query,
-    rpc as shell_rpc, search, shell_ipc, terminal_shell, to_windows, tones, uwp_cleanup,
-    wall_library, watch, wifi, win_components, win_widgets_policy,
+    addon_sandbox, addon_store, addons, apps, apps_triggers, audio_outputs, battery, cal_oauth,
+    diag_bundle, events, focus, form, gamebar, guide, handlers, logon_task, notif_db, personal_cfg,
+    picfile, places, printers, qs_link, qs_ops, query, rpc as shell_rpc, search, shell_ipc,
+    terminal_shell, to_windows, tones, uwp_cleanup, wall_library, watch, wifi, win_components,
+    win_widgets_policy, NEW_VERSION,
 };
 
 // ---- Layer 1: Zero-dependency SDKs & data crates ----
@@ -93,11 +94,6 @@ pub mod agent {
     pub use aether_shell_core::agent_link as link;
 }
 
+// `aether-settings` (aether_settings, updates, installer, admin) detached in Langkah 6!
 pub mod shell;
-pub mod form;
-pub mod aether_settings;
 pub mod livewall;
-pub mod admin;
-pub mod updates;
-pub mod installer;
-pub mod sky;

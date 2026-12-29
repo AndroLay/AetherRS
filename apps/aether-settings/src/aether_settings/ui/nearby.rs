@@ -2,8 +2,8 @@
 //! the rest. A click opens a line where it stands: with the password box, the code to compare, or what else can be done.
 
 use super::*;
-use crate::shell::qs_ops::{self as bt, BtAuthKind, BtAuthPrompt, BtDevice, VpnEntry};
-use crate::shell::qs_sub;
+use crate::qs_ops::{self as bt, BtAuthKind, BtAuthPrompt, BtDevice, VpnEntry};
+use crate::audio_outputs as qs_sub;
 use crate::wifi::{self, Lock, Net};
 
 const LINE: f32 = 50.0;

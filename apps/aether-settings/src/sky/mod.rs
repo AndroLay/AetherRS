@@ -1,8 +1,6 @@
 //! The moving picture of AetherRS: its kite flies through the sky, at night or in the morning. The installer fills its
 //! window with it (the further it gets, the higher the kite flies), AetherRS Settings shows it at the top of Home.
 
-mod kite;
-
 use std::cell::RefCell;
 
 use windows::core::Result;
@@ -10,7 +8,7 @@ use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows_numerics::{Matrix3x2, Vector2};
 
-pub use kite::PANES;
+pub use aether_schema::kite::{Pane, PANES};
 
 /// The size the picture was composed for, and where the kite is in it. Everything is placed around the kite.
 const H: f32 = 560.0;

@@ -172,7 +172,7 @@ fn fetch(url: &str, dst: &std::path::Path) -> Result<(), String> {
 
 /// Does `SHA256SUMS.txt` name this file with exactly this content?
 fn is_listed(sums: &str, name: &str, file: &[u8]) -> bool {
-    let have: String = crate::shell::cal_oauth::sha256(file).iter().map(|b| format!("{b:02x}")).collect();
+    let have: String = crate::cal_oauth::sha256(file).iter().map(|b| format!("{b:02x}")).collect();
     sums.lines().filter_map(|l| l.split_once(char::is_whitespace)).any(|(h, n)| n.trim().trim_start_matches('*') == name && h.trim_start_matches('\u{FEFF}').eq_ignore_ascii_case(&have))
 }
 
@@ -358,7 +358,7 @@ pub fn run_background_auto_update_sync() {
         return;
     }
     // An update starts the desktop again: not in the middle of a game.
-    while crate::shell::game::playing() {
+    while crate::file_ops::is_fullscreen_busy() {
         std::thread::sleep(std::time::Duration::from_secs(120));
     }
     let _ = crate::reg::set_string(crate::reg::OUR_KEY, "LastAutoUpdateCheck", &now_secs.to_string());
@@ -756,7 +756,7 @@ fn bring_themes(all: &[(&str, &str)]) {
         } else if let Some(n) = name.strip_prefix(PACK) {
             let own = to.join(Path::new(n).file_stem().unwrap_or_default());
             let kept = to.join(".packs").join(n);
-            let bytes = crate::shell::slideshow::base64_decode(text.as_bytes()).filter(|_| !own.exists());
+            let bytes = aether_core::base64::decode(text).ok().filter(|_| !own.exists());
             // Read and checked like a pack somebody gives away.
             if let Some((b, pack)) = bytes.and_then(|b| crate::themepack::read(&b).ok().map(|p| (b, p))) {
                 let _ = std::fs::create_dir_all(to.join(".packs")).and_then(|()| std::fs::write(&kept, &b));
@@ -801,7 +801,7 @@ fn import_aether_backup(dir: &Path) -> String {
     }
     bring_themes(&all);
     if let Some((_, b64)) = all.iter().find(|f| f.0 == "start-button.png.b64") {
-        if let Some(bytes) = crate::shell::slideshow::base64_decode(b64.as_bytes()) {
+        if let Some(bytes) = aether_core::base64::decode(b64).ok() {
             const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
             if bytes.len() <= 2 * 1024 * 1024 && bytes.starts_with(PNG_MAGIC) {
                 let dst = dir.join(super::start_pic::FILE);
@@ -840,7 +840,7 @@ mod backup_tests {
             assert!(!super::part_ok(bad), "{bad}");
         }
         for b in [&b""[..], b"a", b"ab", b"abc", b"abcd"] {
-            assert_eq!(crate::shell::slideshow::base64_decode(super::super::win_bg::base64_encode(b).as_bytes()).unwrap(), b);
+            assert_eq!(aether_core::base64::decode(&super::super::win_bg::base64_encode(b)).unwrap(), b);
         }
     }
 }

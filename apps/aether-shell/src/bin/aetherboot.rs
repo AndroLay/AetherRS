@@ -1433,9 +1433,9 @@ fn main() {
         let _ = unsafe { CloseHandle(p) };
         // Windows starts Explorer when the desktop is gone. After a freeze or a crash the shell should be back first.
         // The installer has put a new version in place and asked the old one to end: no reason to wait either.
-        let new_version = reg::our_dword(aether_rs::installer::NEW_VERSION) != 0;
+        let new_version = reg::our_dword(aether_rs::NEW_VERSION) != 0;
         if new_version {
-            del_value(OUR_KEY, aether_rs::installer::NEW_VERSION);
+            del_value(OUR_KEY, aether_rs::NEW_VERSION);
             log("the new version takes over");
         } else if code == 0 {
             unsafe { Sleep(500) };

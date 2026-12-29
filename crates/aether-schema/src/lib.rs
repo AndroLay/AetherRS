@@ -9,6 +9,7 @@ pub mod downloads;
 pub mod events;
 pub mod gesture_logic;
 pub mod gov_logic;
+pub mod kite;
 pub mod media_calm;
 pub mod nl_json;
 pub mod shortcuts;
@@ -21,6 +22,7 @@ pub mod ui_logic;
 pub mod vdfile;
 pub mod version;
 pub mod why;
+pub mod widget_catalog;
 pub mod widget_logic;
 
 /// Canonical audio extensions supported by AetherRS Media Player and file-handler registration.

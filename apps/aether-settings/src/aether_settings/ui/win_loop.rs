@@ -1217,7 +1217,7 @@ pub fn run() -> i32 {
                 }
                 "network" => {
                     model::net_info::refresh_async(true);
-                    crate::shell::qs_link::hotspot_refresh();
+                    crate::qs_link::hotspot_refresh();
                 }
                 "about" => {
                     model::about_info::refresh_async(false);

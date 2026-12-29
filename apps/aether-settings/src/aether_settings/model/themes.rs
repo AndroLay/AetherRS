@@ -391,12 +391,12 @@ pub fn read(text: &str) -> Option<Theme> {
             "whole" => t.whole = v == "1",
             "widgets" if v.len() <= 90_000 => {
                 // Read and written again: only what a layout can say comes through.
-                t.widgets = crate::shell::slideshow::base64_decode(v.as_bytes())
+                t.widgets = aether_core::base64::decode(v).ok()
                     .and_then(|b| String::from_utf8(b).ok())
                     .map(|s| aether_widget_sdk::WidgetBoard::parse_ini(&s).format_ini());
             }
             "picture" if v.len() <= MOST_PICTURE / 3 * 4 + 4 => {
-                t.picture = crate::shell::slideshow::base64_decode(v.as_bytes()).and_then(|b| picture_kind(&b).map(|e| (e, b)));
+                t.picture = aether_core::base64::decode(v).ok().and_then(|b| picture_kind(&b).map(|e| (e, b)));
             }
             _ => {
                 let known = whole_look().find(|(s, n)| k.strip_prefix(s).and_then(|r| r.strip_prefix('.')) == Some(*n));

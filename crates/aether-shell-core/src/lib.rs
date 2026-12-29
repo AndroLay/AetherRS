@@ -6,7 +6,7 @@
 
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 
-pub(crate) use aether_core::{ini, lang, log, reg, sync, wide};
+pub(crate) use aether_core::{app_frame, ini, lang, log, reg, sync, wide};
 pub(crate) use aether_core::{w12_lazy, w12_lazy_void};
 pub(crate) use aether_schema::{themepack, why, widget_logic};
 
@@ -18,7 +18,9 @@ pub mod agent_link;
 pub mod app_icons;
 pub mod apps;
 pub mod apps_triggers;
+pub mod audio_outputs;
 pub mod battery;
+pub mod cal_oauth;
 pub mod calc_engine;
 pub mod calc_fx;
 pub mod cleanup_scan;
@@ -29,6 +31,7 @@ pub mod explorer_takeover;
 pub mod file_locks;
 pub mod file_ops;
 pub mod focus;
+pub mod form;
 pub mod fx_model;
 pub mod gamebar;
 pub mod guide;
@@ -39,11 +42,14 @@ pub mod logon_task;
 pub mod media_engine;
 pub mod media_meta;
 pub mod notif_db;
+pub mod personal_cfg;
 pub mod picfile;
 pub mod picker_watch;
 pub mod places;
 pub mod printers;
 pub mod qr;
+pub mod qs_link;
+pub mod qs_ops;
 pub mod query;
 pub mod rpc;
 pub mod search;
@@ -57,6 +63,9 @@ pub mod watch;
 pub mod wifi;
 pub mod win_components;
 pub mod win_widgets_policy;
+
+/// Registry value set by `aethersetup.exe` so `aetherboot.exe` hands off cleanly to a freshly installed shell.
+pub const NEW_VERSION: &str = "NewVersion";
 
 /// Stateless snapshot of active media playback (populated by `aether-sensors`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

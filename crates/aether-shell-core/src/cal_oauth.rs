@@ -14,14 +14,24 @@ use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use std::cell::Cell;
 use aether_ical::{CalDate, CalEvent};
 use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::HMODULE;
 
-use super::pill_state::{
-    winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_query_headers, winhttp_read_data,
-    winhttp_receive_response, winhttp_send_request, winhttp_set_timeouts,
-};
+use crate::sync::SyncCell;
 use crate::wide::{pcw, to_wide_z};
+
+static G_WINHTTP: SyncCell<Cell<HMODULE>> = SyncCell::new(Cell::new(HMODULE(std::ptr::null_mut())));
+crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpOpen", fn winhttp_open(agent: PCWSTR, access: u32, proxy: PCWSTR, bypass: PCWSTR, flags: u32) -> *mut c_void, std::ptr::null_mut());
+crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpSetTimeouts", fn winhttp_set_timeouts(h: *mut c_void, resolve: i32, connect: i32, send: i32, recv: i32) -> i32, 0);
+crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpConnect", fn winhttp_connect(h: *mut c_void, server: PCWSTR, port: u16, reserved: u32) -> *mut c_void, std::ptr::null_mut());
+crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpOpenRequest", fn winhttp_open_request(h: *mut c_void, verb: PCWSTR, obj: PCWSTR, version: PCWSTR, referrer: PCWSTR, accept: *const PCWSTR, flags: u32) -> *mut c_void, std::ptr::null_mut());
+crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpSendRequest", fn winhttp_send_request(h: *mut c_void, headers: PCWSTR, hlen: u32, opt: *const c_void, optlen: u32, total: u32, ctx: usize) -> i32, 0);
+crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpReceiveResponse", fn winhttp_receive_response(h: *mut c_void, reserved: *mut c_void) -> i32, 0);
+crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpQueryHeaders", fn winhttp_query_headers(h: *mut c_void, info: u32, name: PCWSTR, buf: *mut c_void, len: *mut u32, index: *mut u32) -> i32, 0);
+crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpReadData", fn winhttp_read_data(h: *mut c_void, buf: *mut c_void, n: u32, read: *mut u32) -> i32, 0);
+crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpCloseHandle", fn winhttp_close(h: *mut c_void) -> i32, 0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalProvider {
@@ -493,7 +503,7 @@ fn base64url_encode(data: &[u8]) -> String {
     out
 }
 
-pub(crate) fn sha256(input: &[u8]) -> [u8; 32] {
+pub fn sha256(input: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
         0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -1263,7 +1273,17 @@ pub fn run_browser_signin<F: Fn() -> bool>(dir: &Path, provider: CalProvider, ca
     } else {
         build_auth_url(provider, &client_id, &redirect_uri, &challenge, &state)
     };
-    super::hotkeys::shell_open(&initial_url);
+    let wu = to_wide_z(&initial_url);
+    let _ = unsafe {
+        windows::Win32::UI::Shell::ShellExecuteW(
+            None,
+            w!("open"),
+            pcw(&wu),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+        )
+    };
 
     // Wait up to 4 minutes for local connect form submission and/or OAuth redirect callback.
     let deadline = Instant::now() + Duration::from_secs(240);

@@ -33,8 +33,7 @@ pub mod start_ctx;
 pub mod flyout;
 pub mod livewall_host;
 pub mod qs;
-pub mod qs_ops;
-pub mod qs_link;
+pub use aether_shell_core::{cal_oauth, qs_link, qs_ops};
 pub mod qs_more;
 #[cfg(debug_assertions)]
 pub mod qs_preview;
@@ -59,7 +58,6 @@ pub mod tb_preview;
 pub mod panel;
 pub mod widgets;
 pub mod calendar;
-pub mod cal_oauth;
 pub mod cal_sync;
 pub mod game;
 pub mod popups;

@@ -9,20 +9,29 @@ description = "Layer 1 shell IPC, system policy/services, snapshots, RPC bridge,
 [dependencies]
 aether-core = { path = "../aether-core" }
 aether-http = { path = "../aether-http" }
+aether-ical = { path = "../aether-ical" }
 aether-index = { path = "../aether-index" }
 aether-json = { path = "../aether-json" }
 aether-schema = { path = "../aether-schema" }
 aether-theme = { path = "../aether-theme" }
 aether-zip = { path = "../aether-zip" }
 windows = { version = "0.61", features = [
+    "Devices_Bluetooth",
+    "Devices_Enumeration",
     "Devices_Geolocation",
+    "Foundation",
+    "Networking_Connectivity",
+    "Networking_NetworkOperators",
     "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Display",
+    "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
     "Win32_Media_MediaFoundation",
     "Win32_NetworkManagement_WiFi",
     "Win32_Networking_WinHttp",
@@ -34,6 +43,7 @@ windows = { version = "0.61", features = [
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_EventLog",
     "Win32_System_IO",
     "Win32_System_JobObjects",
@@ -41,6 +51,7 @@ windows = { version = "0.61", features = [
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_Pipes",
+    "Win32_System_Power",
     "Win32_System_Registry",
     "Win32_System_RestartManager",
     "Win32_System_SystemInformation",
@@ -49,6 +60,8 @@ windows = { version = "0.61", features = [
     "Win32_System_Threading",
     "Win32_System_Time",
     "Win32_System_Variant",
+    "Win32_System_WinRT",
+    "Win32_UI_Accessibility",
     "Win32_UI_Controls",
     "Win32_UI_Controls_Dialogs",
     "Win32_UI_HiDpi",

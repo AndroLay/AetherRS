@@ -7,7 +7,79 @@ publish = false
 description = "AetherRS Settings, System Tools, and Setup installer cluster (aethersettings, aetheradmin, aethersetup)"
 
 [dependencies]
-aether-rs = { path = "../.." }
+aether-core = { path = "../../crates/aether-core" }
+aether-http = { path = "../../crates/aether-http" }
+aether-ical = { path = "../../crates/aether-ical" }
+aether-index = { path = "../../crates/aether-index" }
+aether-island-sdk = { path = "../../crates/aether-island-sdk" }
+aether-pack = { path = "../../crates/aether-pack" }
+aether-schema = { path = "../../crates/aether-schema" }
+aether-shell-core = { path = "../../crates/aether-shell-core" }
+aether-theme = { path = "../../crates/aether-theme" }
+aether-tz = { path = "../../crates/aether-tz" }
+aether-ui = { path = "../../crates/aether-ui" }
+aether-widget-sdk = { path = "../../crates/aether-widget-sdk" }
+aether-zip = { path = "../../crates/aether-zip" }
+windows = { version = "0.61", features = [
+    "ApplicationModel",
+    "Devices_Radios",
+    "Foundation",
+    "Foundation_Collections",
+    "Management_Deployment",
+    "Networking_Connectivity",
+    "System",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Networking_NetworkListManager",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Power",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Services",
+    "Win32_System_Shutdown",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_System_UpdateAgent",
+    "Win32_System_Variant",
+    "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-collections = "0.2"
+windows-core = "0.61"
+windows-future = "0.2"
+windows-numerics = "0.2"
 
 [build-dependencies]
 aether-build = { path = "../../crates/aether-build" }

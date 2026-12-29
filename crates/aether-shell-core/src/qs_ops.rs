@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
-use windows::core::{GUID, PCWSTR};
+use windows::core::{w, GUID, PCWSTR};
 use windows::Win32::Devices::Display::{
     QueryDisplayConfig, SetDisplayConfig, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
     DISPLAYCONFIG_TOPOLOGY_CLONE, DISPLAYCONFIG_TOPOLOGY_EXTEND, DISPLAYCONFIG_TOPOLOGY_EXTERNAL,
@@ -26,7 +26,9 @@ use windows::Win32::Devices::Display::{
     SDC_APPLY, SDC_TOPOLOGY_CLONE, SDC_TOPOLOGY_EXTEND, SDC_TOPOLOGY_EXTERNAL,
     SDC_TOPOLOGY_INTERNAL,
 };
-use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, SYSTEMTIME};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_SUCCESS, HLOCAL, HWND, LocalFree, LPARAM, SYSTEMTIME, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{
     ChangeDisplaySettingsExW, EnumDisplaySettingsExW, CDS_UPDATEREGISTRY, DEVMODEW,
     DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY, DM_DISPLAYORIENTATION, DM_PELSWIDTH,
@@ -35,16 +37,66 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{eCapture, eConsole, IMMDeviceEnumerator, MMDeviceEnumerator};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+use windows::Win32::System::Power::{
+    PowerGetActiveScheme, PowerReadDCValueIndex, PowerSetActiveScheme, PowerWriteDCValueIndex,
+};
 use windows::Win32::UI::Accessibility::{
     HCF_HIGHCONTRASTON, HIGHCONTRASTW, SKF_STICKYKEYSON, STICKYKEYS,
 };
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SendMessageTimeoutW, SystemParametersInfoW, HWND_BROADCAST, SMTO_ABORTIFHUNG,
-    SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_GETHIGHCONTRAST, SPI_GETSTICKYKEYS,
-    SPI_SETHIGHCONTRAST, SPI_SETSTICKYKEYS, WM_SETTINGCHANGE,
+    FindWindowW, MessageBoxW, PostMessageW, SendMessageTimeoutW, SystemParametersInfoW,
+    HWND_BROADCAST, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_TOPMOST, MB_YESNO,
+    SMTO_ABORTIFHUNG, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_GETHIGHCONTRAST,
+    SPI_GETSTICKYKEYS, SPI_SETHIGHCONTRAST, SPI_SETSTICKYKEYS, SW_SHOWNORMAL, WM_CLOSE,
+    WM_SETTINGCHANGE,
 };
+use crate::wide::{pcw, to_wide_z};
+use crate::{log, reg};
 
-use super::prelude::*;
+const PWR_SUB_ES: GUID = GUID::from_u128(0xde830923_a562_41af_a086_e3a2c6bad2da);
+const PWR_ES_THRESH: GUID = GUID::from_u128(0xe69653ca_cf7f_4f05_aa73_cb833fa90ad4);
+
+static PANEL_REPAINT_HOOK: OnceLock<fn() -> bool> = OnceLock::new();
+static DND_FLUSH_HOOK: OnceLock<fn()> = OnceLock::new();
+
+/// Registered by `aethershell.exe` at startup so QS backend updates repaint the live Quick Settings panel.
+/// Returns `true` when the Quick Settings panel HWND is currently open.
+pub fn set_panel_repaint_hook(hook: fn() -> bool) {
+    let _ = PANEL_REPAINT_HOOK.set(hook);
+}
+
+/// Registered by `aethershell.exe` at startup to flush Do Not Disturb notification digests when DND turns off.
+pub fn set_dnd_flush_hook(hook: fn()) {
+    let _ = DND_FLUSH_HOOK.set(hook);
+}
+
+fn saver_from_power_cfg() -> u32 {
+    let mut sch: *mut GUID = std::ptr::null_mut();
+    unsafe {
+        if PowerGetActiveScheme(None, &mut sch) != ERROR_SUCCESS || sch.is_null() {
+            return 20;
+        }
+        let mut val: u32 = 20;
+        let _ = PowerReadDCValueIndex(None, Some(sch), Some(&PWR_SUB_ES), Some(&PWR_ES_THRESH), &mut val);
+        let _ = LocalFree(Some(HLOCAL(sch.cast())));
+        val
+    }
+}
+
+fn saver_set_power_cfg(percent: u32) -> bool {
+    let mut sch: *mut GUID = std::ptr::null_mut();
+    unsafe {
+        if PowerGetActiveScheme(None, &mut sch) != ERROR_SUCCESS || sch.is_null() {
+            return false;
+        }
+        let ok = PowerWriteDCValueIndex(None, sch, Some(&PWR_SUB_ES), Some(&PWR_ES_THRESH), percent.min(100))
+            == ERROR_SUCCESS.0
+            && PowerSetActiveScheme(None, Some(sch)) == ERROR_SUCCESS;
+        let _ = LocalFree(Some(HLOCAL(sch.cast())));
+        ok
+    }
+}
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -60,11 +112,17 @@ pub fn invalidate_panel() {
     let w = BT_WATCH.load(Ordering::SeqCst);
     if w != 0 {
         // SAFETY: a window that is gone makes the call fail.
-        let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(HWND(w as *mut _)), crate::wifi::WM_WIFI, WPARAM(0), LPARAM(0)) };
+        let _ = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(HWND(w as *mut _)),
+                crate::wifi::WM_WIFI,
+                WPARAM(0),
+                LPARAM(0),
+            )
+        };
     }
-    let h = PAN.get();
-    if !h.0.is_null() {
-        w12_invalidate(h, None, false);
+    if let Some(hook) = PANEL_REPAINT_HOOK.get() {
+        let _ = hook();
     }
 }
 
@@ -280,7 +338,7 @@ fn bt_status_lock() -> &'static Mutex<String> {
 /// All devices: the connected ones first, then those paired before, then what was only found nearby.
 pub fn bt_devices() -> Vec<BtDevice> {
     let mut out = bt_list_lock().lock().map(|g| g.clone()).unwrap_or_default();
-    for d in super::qs_link::le_devices() {
+    for d in crate::qs_link::le_devices() {
         // Many devices speak both ways and would be listed twice; what is known about them counts together.
         match out.iter_mut().find(|o| o.name.eq_ignore_ascii_case(&d.name)) {
             Some(o) if d.remembered && !o.remembered => *o = d,
@@ -301,7 +359,7 @@ pub fn bt_devices() -> Vec<BtDevice> {
 fn qs_panel_is_open() -> bool {
     let w = BT_WATCH.load(Ordering::SeqCst);
     // When BT_WATCH is set, Settings (aethersettings.exe) owns the list, not Quick Settings inline prompt.
-    w == 0 && !PAN.get().0.is_null()
+    w == 0 && PANEL_REPAINT_HOOK.get().is_some_and(|hook| hook())
 }
 
 /// Ask in the Quick Settings panel (or via a native Win32 dialog when pairing from Settings)
@@ -518,7 +576,7 @@ pub fn bt_refresh_fast() {
     if let Ok(mut g) = bt_list_lock().lock() {
         *g = list;
     }
-    super::qs_link::le_refresh();
+    crate::qs_link::le_refresh();
 }
 
 pub fn bt_start_scan() {
@@ -528,7 +586,7 @@ pub fn bt_start_scan() {
     set_bt_status("");
     let started = std::thread::Builder::new().name("qs-bt-scan".into()).spawn(|| {
         // Both kinds at the same time; Low Energy devices appear in the list as soon as they are heard.
-        let le = std::thread::Builder::new().name("qs-le-scan".into()).spawn(|| super::qs_link::le_search(Duration::from_secs(12)));
+        let le = std::thread::Builder::new().name("qs-le-scan".into()).spawn(|| crate::qs_link::le_search(Duration::from_secs(12)));
         let list = enum_bt_devices(true);
         if let Ok(mut g) = bt_list_lock().lock() {
             *g = list;
@@ -643,7 +701,7 @@ pub fn bt_toggle_or_pair(dev: BtDevice) {
     if !dev.le.is_empty() {
         set_bt_status(format!("Pairing with {name}..."));
         let _ = std::thread::Builder::new().name("qs-le-pair".into()).spawn(move || {
-            let r = super::qs_link::le_pair(&dev.le, &name);
+            let r = crate::qs_link::le_pair(&dev.le, &name);
             if let Ok(mut g) = bt_auth_sync().0.lock() {
                 g.prompt = None;
             }
@@ -666,7 +724,7 @@ pub fn bt_toggle_or_pair(dev: BtDevice) {
         let msg = if !dev.remembered {
             // Stage 1: Modern WinRT pairing (best for Xbox/DualSense/DualShock/Switch controllers,
             // headsets, keyboards, phones, and PIN/password devices on Windows 10/11).
-            let winrt_res = super::qs_link::classic_pair_by_address(dev.address, &name);
+            let winrt_res = crate::qs_link::classic_pair_by_address(dev.address, &name);
             let mut paired = winrt_res.is_ok();
             let mut last_err = winrt_res.err().unwrap_or_default();
 
@@ -766,7 +824,7 @@ pub fn bt_unpair(dev: BtDevice) {
     let name = dev.name.clone();
     set_bt_status(format!("Removing {name}..."));
     let _ = std::thread::Builder::new().name("qs-bt-rm".into()).spawn(move || {
-        let rc = if dev.le.is_empty() { unsafe { BluetoothRemoveDevice(&dev.address) } } else { u32::from(!super::qs_link::le_unpair(&dev.le)) };
+        let rc = if dev.le.is_empty() { unsafe { BluetoothRemoveDevice(&dev.address) } } else { u32::from(!crate::qs_link::le_unpair(&dev.le)) };
         std::thread::sleep(Duration::from_millis(250));
         bt_refresh_fast();
         BT_BUSY.store(false, Ordering::SeqCst);
@@ -1790,11 +1848,11 @@ pub fn set_mic_endpoint_mute(muted: bool) {
 
 /// Energy saver as in Windows: always while the PC runs on battery, or again only when the battery is low.
 pub fn apply_battery_saver(on: bool) -> bool {
-    super::flyout::saver_set_from(if on { 100 } else { 20 })
+    saver_set_power_cfg(if on { 100 } else { 20 })
 }
 
 pub fn battery_saver_on() -> bool {
-    super::flyout::saver_from() >= 100
+    saver_from_power_cfg() >= 100
 }
 
 pub fn dnd_is_on() -> bool {
@@ -1804,7 +1862,9 @@ pub fn dnd_is_on() -> bool {
 pub fn dnd_set(on: bool) {
     reg::set_dword(r"Software\AetherRS", "DoNotDisturb", u32::from(on));
     if !on {
-        super::popups::flush_dnd_digest();
+        if let Some(hook) = DND_FLUSH_HOOK.get() {
+            hook();
+        }
     }
 }
 

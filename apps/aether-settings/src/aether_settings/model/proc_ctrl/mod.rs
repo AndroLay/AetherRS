@@ -945,7 +945,7 @@ pub fn run_action(a: Act) -> String {
             }
         }
         Act::OpenCalendarOAuth => {
-            let cfg = crate::shell::cal_oauth::ensure_oauth_config_file(&dir);
+            let cfg = crate::cal_oauth::ensure_oauth_config_file(&dir);
             if !crate::apps::edit_text(&cfg.to_string_lossy()) {
                 open(&cfg.to_string_lossy());
             }
@@ -962,7 +962,7 @@ pub fn run_action(a: Act) -> String {
                 }
             }
             if !sent {
-                let _ = crate::shell::cal_oauth::remove_account(&dir, None);
+                let _ = crate::cal_oauth::remove_account(&dir, None);
             }
             "Signed out of your calendar accounts".into()
         }
@@ -1050,7 +1050,7 @@ pub fn run_action(a: Act) -> String {
         }
         Act::ApplyWidgetPreset(preset) => {
             let ini = dir.join("widgets.ini");
-            let all_ids = crate::shell::widgets::BUILTIN_IDS;
+            let all_ids = aether_schema::widget_catalog::BUILTIN_IDS;
             let mut board = match std::fs::read_to_string(&ini) {
                 Ok(text) => crate::widget_sdk::WidgetBoard::parse_ini(&text),
                 Err(_) => crate::widget_sdk::WidgetBoard::new(),
@@ -1070,7 +1070,7 @@ pub fn run_action(a: Act) -> String {
                 }
                 _ => {
                     board = crate::widget_sdk::WidgetBoard::new();
-                    for d in crate::shell::widgets::BUILTIN_WIDGETS {
+                    for d in aether_schema::widget_catalog::BUILTIN_WIDGETS {
                         board.ensure(d.id, d.default_enabled);
                     }
                     "Desktop widget layout reset to defaults"

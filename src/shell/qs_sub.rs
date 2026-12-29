@@ -373,59 +373,8 @@ pub fn on_char(ch: u16) -> bool {
     false
 }
 
-// ============================================================================
-// Core Audio Output Device Switcher (IPolicyConfig) + Per-App Volume Mixer
-// ============================================================================
-
-const CLSID_POLICY_CONFIG: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
-const IID_POLICY_CONFIG: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
-
-#[repr(C)]
-struct IPolicyConfigVtbl {
-    query_interface: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
-    add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
-    release: unsafe extern "system" fn(*mut c_void) -> u32,
-    _unused: [*const c_void; 10],
-    set_default_endpoint: unsafe extern "system" fn(*mut c_void, PCWSTR, ERole) -> HRESULT,
-}
-
-/// Where sound can come out: id, name, picture, and whether it is used now. For a thread with COM.
-pub fn outputs() -> Vec<(String, String, u16, bool)> {
-    let mut out = Vec::new();
-    // SAFETY: COM calls on this thread; every interface is released here.
-    unsafe {
-        let Ok(en): windows::core::Result<IMMDeviceEnumerator> = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) else { return out };
-        let now = en.GetDefaultAudioEndpoint(eRender, eConsole).ok().as_ref().map(dev_id_str).unwrap_or_default();
-        let Ok(all) = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return out };
-        for d in (0..all.GetCount().unwrap_or(0).min(16)).filter_map(|i| all.Item(i).ok()) {
-            let (id, name) = (dev_id_str(&d), dev_friendly_name(&d));
-            let (glyph, on) = (audio_glyph_for_name(&name), !id.is_empty() && id == now);
-            out.push((id, name, glyph, on));
-        }
-    }
-    out
-}
-
-pub fn set_default_audio_output(device_id: &str) -> bool {
-    unsafe {
-        let Ok(unk): windows::core::Result<windows::core::IUnknown> =
-            CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL)
-        else {
-            return false;
-        };
-        let mut ptr: *mut c_void = std::ptr::null_mut();
-        if unk.query(&IID_POLICY_CONFIG, &mut ptr).is_err() || ptr.is_null() {
-            return false;
-        }
-        let vtbl = &*(*(ptr as *const *const IPolicyConfigVtbl));
-        let wid = crate::wide::to_wide_z(device_id);
-        let r1 = (vtbl.set_default_endpoint)(ptr, PCWSTR(wid.as_ptr()), eConsole);
-        let _ = (vtbl.set_default_endpoint)(ptr, PCWSTR(wid.as_ptr()), eMultimedia);
-        let _ = (vtbl.set_default_endpoint)(ptr, PCWSTR(wid.as_ptr()), eCommunications);
-        (vtbl.release)(ptr);
-        r1.is_ok()
-    }
-}
+// Core Audio Output Device Switcher (`outputs`, `set_default_audio_output`) lives in `aether_shell_core::audio_outputs`.
+pub use aether_shell_core::audio_outputs::{outputs, set_default_audio_output};
 
 fn dev_friendly_name(dev: &IMMDevice) -> String {
     let Ok(ps) = (unsafe { dev.OpenPropertyStore(STGM_READ) }) else {

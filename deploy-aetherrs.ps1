@@ -13,7 +13,7 @@ param(
     [switch]$SkipBuild,
     [switch]$Shell,
     [string]$InstallDir = (Join-Path $PSScriptRoot 'install'),
-    [int]$KeepBackups = 2
+    [int]$KeepBackups = 1
 )
 
 $ErrorActionPreference = 'Stop'

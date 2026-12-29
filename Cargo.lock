@@ -135,6 +135,7 @@ dependencies = [
  "aether-build",
  "aether-json",
  "aether-tz",
+ "aether-widget-sdk",
  "aether-zip",
 ]
 
@@ -151,7 +152,24 @@ name = "aether-settings"
 version = "0.8.0-dev"
 dependencies = [
  "aether-build",
- "aether-rs",
+ "aether-core",
+ "aether-http",
+ "aether-ical",
+ "aether-index",
+ "aether-island-sdk",
+ "aether-pack",
+ "aether-schema",
+ "aether-shell-core",
+ "aether-theme",
+ "aether-tz",
+ "aether-ui",
+ "aether-widget-sdk",
+ "aether-zip",
+ "windows",
+ "windows-collections",
+ "windows-core",
+ "windows-future",
+ "windows-numerics",
 ]
 
 [[package]]
@@ -170,6 +188,7 @@ version = "0.8.0-dev"
 dependencies = [
  "aether-core",
  "aether-http",
+ "aether-ical",
  "aether-index",
  "aether-json",
  "aether-schema",

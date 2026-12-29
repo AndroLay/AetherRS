@@ -417,7 +417,7 @@ fn notify_inet_changed() {
 /// Generate a genuine ISO/IEC 18004 Wi-Fi QR code PNG from active Windows Mobile Hotspot credentials.
 /// Refuses to produce a placeholder when SSID or password is unavailable.
 pub fn generate_hotspot_qr_png() -> Result<PathBuf, String> {
-    let h = crate::shell::qs_link::hotspot();
+    let h = crate::qs_link::hotspot();
     if h.name.trim().is_empty() || h.password.trim().is_empty() {
         return Err("Mobile Hotspot credentials are not available yet. Enable or configure Mobile Hotspot first.".into());
     }
@@ -461,7 +461,7 @@ pub fn proxy_summary(s: &NetSnapshot) -> String {
 }
 
 pub fn hotspot_summary() -> String {
-    let h = crate::shell::qs_link::hotspot();
+    let h = crate::qs_link::hotspot();
     if !h.able && !h.on {
         return "Connect to the internet first to share your connection".into();
     }

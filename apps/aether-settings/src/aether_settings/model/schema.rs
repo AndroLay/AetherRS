@@ -2565,7 +2565,7 @@ const QUIET_TIMES: &[(&str, &str)] = &[
 ];
 
 pub fn window_items() -> Vec<Item> {
-    use crate::shell::personal::{rules_load, Place, ACTIONS, APP_SLOTS};
+    use crate::personal_cfg::{rules_load, Place, ACTIONS, APP_SLOTS};
     let mut v = vec![
         t("windows", "autotile", "Arrange windows automatically", "Every new window gets its place next to the others, without overlapping", false).i('\u{F0E2}').g("Windows"),
         item("windows", "tilelayout", "How they are arranged", "Drag a window onto another to swap the two", Kind::Choice {
@@ -2673,8 +2673,8 @@ pub fn window_items() -> Vec<Item> {
     } else {
         "Alongside mode (Windows Explorer handles some Win keys)"
     };
-    let custom = crate::shell::personal::all_custom_shortcuts();
-    let builtins: Vec<(&str, &str)> = crate::shell::personal::BUILTIN_SHORTCUTS
+    let custom = crate::personal_cfg::all_custom_shortcuts();
+    let builtins: Vec<(&str, &str)> = crate::personal_cfg::BUILTIN_SHORTCUTS
         .iter()
         .map(|&(k, title, _, _)| (k, title))
         .collect();
@@ -2701,7 +2701,7 @@ pub fn window_items() -> Vec<Item> {
             .i('\u{E946}')
             .g("Built-in AetherRS & Windows shortcuts"),
     );
-    for (keys, title, desc, _) in crate::shell::personal::BUILTIN_SHORTCUTS {
+    for (keys, title, desc, _) in crate::personal_cfg::BUILTIN_SHORTCUTS {
         v.push(
             act(Act::Tell, keep(&format!("{keys}  \u{2014}  {title}")), *desc)
                 .i('\u{E765}')

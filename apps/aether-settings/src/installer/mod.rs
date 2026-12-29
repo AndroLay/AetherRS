@@ -673,6 +673,7 @@ pub fn perform_install_progress(
             remove_or_defer(bak);
         }
         sweep_stale_prevs(dst_dir);
+        prune_deploy_backups(dst_dir, 1);
         on_progress(0.91, "Registering AetherRS in Windows Apps & Start Menu...");
         for old in RETIRED {
             let _ = std::fs::remove_file(dst_dir.join(old));
@@ -703,6 +704,42 @@ pub fn perform_install_progress(
         total_kb as f64 / 1024.0,
         dst_dir.display()
     ))
+}
+
+/// Auto-rotate `*-before-deploy-*.exe` rollback files so each binary keeps at most `keep_per_bin` newest copies.
+pub fn prune_deploy_backups(dir: &Path, keep_per_bin: usize) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut groups: std::collections::BTreeMap<String, Vec<(std::time::SystemTime, PathBuf)>> =
+        std::collections::BTreeMap::new();
+    for ent in rd.flatten() {
+        let path = ent.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let lower = name.to_ascii_lowercase();
+        if !lower.ends_with(".exe") {
+            continue;
+        }
+        let Some((prefix, _)) = lower.split_once("-before-deploy-") else {
+            continue;
+        };
+        let mtime = ent
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+        groups.entry(prefix.to_string()).or_default().push((mtime, path));
+    }
+    for files in groups.values_mut() {
+        files.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, old) in files.iter().skip(keep_per_bin) {
+            remove_or_defer(old);
+        }
+    }
 }
 
 /// Read and (when `AETHPKG2` compressed) safely inflate a single bundle entry with zip-bomb bounds.
@@ -1039,6 +1076,7 @@ pub fn perform_uninstall_progress(
             }
         }
         sweep_stale_prevs(dst_dir);
+        prune_deploy_backups(dst_dir, 1);
         on_progress(0.90, "Cleaning per-user registry & file associations...");
         let _ = std::fs::remove_file(&manifest);
         for d in ["lang", "data"] {
@@ -1507,7 +1545,7 @@ pub fn switched() -> bool {
 }
 
 /// Set for `aetherboot` while the running version is replaced.
-pub const NEW_VERSION: &str = "NewVersion";
+pub use aether_shell_core::NEW_VERSION;
 
 /// After an update: the desktop that is running is still the old one. Ends it and starts the new one; other programs
 /// stay open. Does nothing when AetherRS isn't running.
