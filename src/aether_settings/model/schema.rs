@@ -1760,11 +1760,11 @@ fn all_pages() -> Vec<Page> {
                 stop("CrossDeviceResume.exe", "Stop Resume from phone", "Continue phone apps on this PC").g("Save memory"),
                 stop("AppActions.exe", "Stop App actions", "Windows suggestions for files and pictures").g("Save memory"),
                 stop("SDXHelper.exe", "Stop the Office helper", "Background helper of Microsoft Office").g("Save memory"),
-                pc(PcSwitch::OptCopilot, "Turn off Windows Copilot (background)", "AI assistant in Windows; stops Copilot.exe and sets user policy without uninstalling it").i('\u{E99A}').g("Save memory"),
-                pc(PcSwitch::OptWidgetsHost, "Stop Windows Widgets background host", "Stops WidgetService.exe while AetherRS runs (use Settings > Widgets for full system policy)").i('\u{E737}').g("Save memory"),
-                pc(PcSwitch::OptPhoneLink, "Turn off Phone Link background", "Stops PhoneExperienceHost.exe and background launch without removing Phone Link").i('\u{E8EA}').g("Save memory"),
-                pc(PcSwitch::OptRecall, "Turn off Windows Recall snapshots", "Per-user policy for Windows AI snapshots on supported PCs (full device lock needs admin policy)").i('\u{E81C}').g("Save memory"),
-                pc(PcSwitch::OptBingSearch, "Turn off Windows Start web suggestions", "Stops Bing web suggestions and feed queries in Windows Search (reversible HKCU policy)").i('\u{E774}').g("Save memory"),
+                pc(PcSwitch::OptCopilot, "Turn off Windows Copilot (background)", crate::win_components::presence_note(crate::win_components::WinComp::Copilot)).i('\u{E99A}').g("Save memory"),
+                pc(PcSwitch::OptWidgetsHost, "Stop Windows Widgets background host", crate::win_components::presence_note(crate::win_components::WinComp::WidgetsHost)).i('\u{E737}').g("Save memory"),
+                pc(PcSwitch::OptPhoneLink, "Turn off Phone Link background", crate::win_components::presence_note(crate::win_components::WinComp::PhoneLink)).i('\u{E8EA}').g("Save memory"),
+                pc(PcSwitch::OptRecall, "Turn off Windows Recall snapshots", crate::win_components::presence_note(crate::win_components::WinComp::Recall)).i('\u{E81C}').g("Save memory"),
+                pc(PcSwitch::OptBingSearch, "Turn off Windows Start web suggestions", crate::win_components::presence_note(crate::win_components::WinComp::BingSearch)).i('\u{E774}').g("Save memory"),
                 act(Act::OpenInstallFolder, "AetherRS folder", "Open the folder AetherRS is installed in").i('\u{E838}').g("Troubleshooting"),
                 act(Act::OpenLog, "Log file", "Useful when reporting a problem").i('\u{E9F9}').g("Troubleshooting"),
                 act(Act::ExportDiagReport, "Create diagnostic report", "Saves a privacy-safe report to the Desktop (no personal names or files)").i('\u{E9D9}').g("Troubleshooting"),
@@ -2673,8 +2673,31 @@ pub fn window_items() -> Vec<Item> {
     } else {
         "Alongside mode (Windows Explorer handles some Win keys)"
     };
+    let custom = crate::shell::personal::all_custom_shortcuts();
+    let builtins: Vec<(&str, &str)> = crate::shell::personal::BUILTIN_SHORTCUTS
+        .iter()
+        .map(|&(k, title, _, _)| (k, title))
+        .collect();
+    let conflicts = aether_schema::shortcuts::detect_conflicts(&custom, &builtins);
+    let status_desc = if conflicts.is_empty() {
+        format!(
+            "{mode_tag}. {} custom shortcut(s) in shortcuts.ini — 0 conflicts detected.",
+            custom.len()
+        )
+    } else {
+        let preview: Vec<String> = conflicts
+            .iter()
+            .take(3)
+            .map(|c| format!("{} ({}): {}", c.action_id, c.chord, c.reason))
+            .collect();
+        format!(
+            "{mode_tag}. {} conflict(s) detected: {}",
+            conflicts.len(),
+            preview.join("; ")
+        )
+    };
     v.push(
-        act(Act::Tell, "Shortcut status (live)", keep(&format!("{mode_tag}. Custom shortcuts below are validated live against Windows and running apps.")))
+        act(Act::Tell, "Shortcut status (live)", keep(&status_desc))
             .i('\u{E946}')
             .g("Built-in AetherRS & Windows shortcuts"),
     );

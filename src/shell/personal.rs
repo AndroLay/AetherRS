@@ -82,6 +82,75 @@ pub fn shortcut_conflict(mods: u32, vk: u32) -> Option<String> {
     }
 }
 
+/// Centralized `shortcuts.ini` path inside the AetherRS install/data folder.
+pub fn shortcuts_file_path() -> PathBuf {
+    aether_core::ini::install_dir().join(aether_schema::shortcuts::SHORTCUTS_FILE)
+}
+
+/// Read a custom shortcut value from `shortcuts.ini` (`[keys]`), falling back transparently
+/// to `settings.ini` (`[keys]`) for seamless upgrades from 0.7.x.
+pub fn shortcuts_get(key: &str) -> String {
+    if let Ok(text) = std::fs::read_to_string(shortcuts_file_path()) {
+        let map = aether_schema::shortcuts::parse_shortcuts_ini(&text);
+        if let Some(v) = map.get(key) {
+            return v.clone();
+        }
+    }
+    ini_string("keys", key, "", 520)
+}
+
+/// Write or remove a custom shortcut entry in `shortcuts.ini` (atomic temp+rename).
+/// Keeps `[keys]` normalized so `shortcuts.ini` is the single source of truth.
+pub fn shortcuts_set(key: &str, value: Option<&str>) {
+    let path = shortcuts_file_path();
+    let mut map = std::fs::read_to_string(&path)
+        .ok()
+        .map(|t| aether_schema::shortcuts::parse_shortcuts_ini(&t))
+        .unwrap_or_default();
+    match value.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(v) => {
+            let stored = if key.ends_with("path") {
+                v.to_string()
+            } else {
+                let norm = aether_schema::shortcuts::normalize_chord(v);
+                if norm.is_empty() { v.to_string() } else { norm }
+            };
+            map.insert(key.to_string(), stored);
+        }
+        None => {
+            map.remove(key);
+        }
+    }
+    let out = aether_schema::shortcuts::format_shortcuts_ini(&map);
+    let tmp = path.with_extension("ini.tmp");
+    if std::fs::write(&tmp, out.as_bytes()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path).or_else(|_| {
+            let _ = std::fs::remove_file(&path);
+            std::fs::rename(&tmp, &path)
+        });
+    }
+}
+
+/// Collect all currently configured custom shortcuts `(action_id, chord)` from `shortcuts.ini`
+/// with fallback to `settings.ini`.
+pub fn all_custom_shortcuts() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for &(id, _) in ACTIONS {
+        let v = shortcuts_get(id);
+        if !v.trim().is_empty() {
+            out.push((id.to_string(), v));
+        }
+    }
+    for n in 1..=APP_SLOTS {
+        let id = format!("app{n}");
+        let v = shortcuts_get(&id);
+        if !v.trim().is_empty() {
+            out.push((id, v));
+        }
+    }
+    out
+}
+
 /// Programs with a shortcut of their own.
 pub const APP_SLOTS: usize = 5;
 
@@ -121,7 +190,7 @@ fn run(action: &str) {
             let _ = unsafe { windows::Win32::System::Shutdown::LockWorkStation() };
         }
         a if a.starts_with("app") => {
-            let path = ini_string("keys", &format!("{a}path"), "", 520);
+            let path = shortcuts_get(&format!("{a}path"));
             if !path.trim().is_empty() {
                 shell_open(path.trim());
             }
@@ -239,7 +308,7 @@ fn keys_start() {
     let mut on = Vec::new();
     let mut taken = Vec::new();
     for name in names {
-        let text = ini_string("keys", &name, "", 60);
+        let text = shortcuts_get(&name);
         let Some((mods, vk)) = keys_parse(&text).filter(|k| keys_allowed(k.0, k.1)) else { continue };
         let id = KEY_ID0 + on.len() as i32;
         // SAFETY: our own message window; the ids are not used elsewhere.

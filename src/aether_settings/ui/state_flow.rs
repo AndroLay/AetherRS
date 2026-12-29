@@ -784,9 +784,21 @@ impl App {
                 }
             }
         };
-        // The same keys can only do one thing.
-        let twin = value.as_ref().and_then(|v| {
-            self.pages.iter().flat_map(|p| &p.items).find(|o| matches!(o.kind, Kind::Keys) && o.key != key && self.store.get(o.sec, o.key).as_deref() == Some(v)).map(|o| o.title)
+        // The same keys can only do one thing (compare normalized chords).
+        let norm_val = value.as_ref().map(|v| aether_schema::shortcuts::normalize_chord(v));
+        let twin = norm_val.as_ref().and_then(|nv| {
+            self.pages
+                .iter()
+                .flat_map(|p| &p.items)
+                .find(|o| {
+                    matches!(o.kind, Kind::Keys)
+                        && o.key != key
+                        && self
+                            .store
+                            .get(o.sec, o.key)
+                            .is_some_and(|cur| aether_schema::shortcuts::normalize_chord(&cur).eq_ignore_ascii_case(nv))
+                })
+                .map(|o| o.title)
         });
         if let Some(o) = twin {
             self.set_status(format!("Already used for: {}", crate::lang::tr(o)), false);
@@ -798,8 +810,10 @@ impl App {
                 return true;
             }
         }
-        if self.store.set(sec, key, value.as_deref()) {
-            self.changed(&format!("{title}: {}", value.unwrap_or_else(|| "None".into())));
+        let stored = norm_val.as_deref().filter(|s| !s.is_empty()).or(value.as_deref());
+        crate::shell::personal::shortcuts_set(key, stored);
+        if self.store.set(sec, key, stored) {
+            self.changed(&format!("{title}: {}", stored.unwrap_or("None")));
         }
         true
     }
@@ -994,9 +1008,12 @@ impl App {
             model::Act::KeysReset => {
                 for (id, _) in crate::shell::personal::ACTIONS {
                     let _ = self.store.set("keys", id, None);
+                    crate::shell::personal::shortcuts_set(id, None);
                 }
                 for n in 1..=crate::shell::personal::APP_SLOTS {
-                    let _ = self.store.set("keys", &format!("app{n}"), None);
+                    let k = format!("app{n}");
+                    let _ = self.store.set("keys", &k, None);
+                    crate::shell::personal::shortcuts_set(&k, None);
                 }
                 self.changed("All custom shortcuts reset to default");
             }

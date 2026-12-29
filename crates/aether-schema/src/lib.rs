@@ -1,5 +1,7 @@
 //! Layer 1 (`aether-schema`): canonical `settings.ini` schema, Look vs Backup contracts,
-//! and shared strongly-typed configuration enums (zero dependencies).
+//! centralized shortcuts model, and shared strongly-typed configuration enums (zero dependencies).
+
+pub mod shortcuts;
 
 /// Current `settings.ini` schema version written on upgrades.
 pub const CONFIG_SCHEMA_VERSION: u32 = 2;

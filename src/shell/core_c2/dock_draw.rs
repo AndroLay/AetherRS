@@ -2011,9 +2011,61 @@ pub fn render_pill(h: HWND, pi: i32) {
         }
     }
     layer_present(h, &wr, if widget { wg_st.window_alpha() } else { 255 });
+    if !widget {
+        aether_core::uia::present(h, false, 0.0, 1.0, || taskbar_uia_items(pi, fw, fh));
+    }
     if pi < NBOTTOM {
         super::mirror::show(pi, &wr, 255);
     }
+}
+
+/// Exposes interactive taskbar pill buttons to Windows UI Automation (Narrator / NVDA).
+/// Zero cost while `!aether_core::uia::asked()`.
+fn taskbar_uia_items(pi: i32, fw: f32, fh: f32) -> Vec<aether_core::uia::Item> {
+    use aether_core::uia::{id_of, Item as UiaItem, Role};
+    let n = NITEMS.get().max(0) as usize;
+    let items = ITEMS.borrow();
+    let apps = APPS.borrow();
+    let side = super::core_c2::side_of(pi);
+    let mut out = Vec::new();
+    for (idx, it) in items.iter().take(n).enumerate() {
+        if it.pill != pi || it.w <= 1.0 {
+            continue;
+        }
+        let area = if side == 2 || side == 3 {
+            [0.0, it.x, fw, it.x + it.w]
+        } else {
+            [it.x, 0.0, it.x + it.w, fh]
+        };
+        let label: String = match it.ty {
+            IT_START => "Start".into(),
+            IT_SEARCH => "Search".into(),
+            IT_TASKVIEW => "Task View".into(),
+            IT_APP => apps
+                .get(it.app as usize)
+                .map(|a| {
+                    if a.name.is_empty() { "Application".to_string() } else { a.name.clone() }
+                })
+                .unwrap_or_else(|| "Application".into()),
+            IT_VOL => "Volume".into(),
+            IT_NET => "Network".into(),
+            IT_BAT => "Battery".into(),
+            IT_BELL => "Notifications".into(),
+            IT_CHEV => "System tray overflow".into(),
+            IT_USB => "Safely remove hardware".into(),
+            IT_CLOCK | IT_TCLOCK => {
+                let t = TIME.borrow();
+                if t.is_empty() { "Clock".into() } else { format!("Clock, {t}") }
+            }
+            IT_MEDIA_MAIN => "Now Playing".into(),
+            IT_MEDIA_PREV => "Previous track".into(),
+            IT_MEDIA_PLAY => "Play or pause".into(),
+            IT_MEDIA_NEXT => "Next track".into(),
+            _ => format!("Taskbar item {}", idx + 1),
+        };
+        out.push(UiaItem::new(id_of(&("tb", pi, idx, it.ty, it.app)), Role::Button, area).named(&label));
+    }
+    out
 }
 
 /// soft light behind the dock (a layered window that clicks pass through).

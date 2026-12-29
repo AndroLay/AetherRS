@@ -224,3 +224,131 @@ pub fn parse_snapshot_value(raw: &str) -> Option<u32> {
         raw.parse::<u32>().ok()
     }
 }
+
+/// Fast non-spawning check for whether a Windows AppX package directory prefix exists under
+/// `%LOCALAPPDATA%\Packages`.
+fn has_local_appx_prefix(prefix: &str) -> bool {
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return false;
+    };
+    let pkg_dir = std::path::PathBuf::from(local).join("Packages");
+    let Ok(rd) = std::fs::read_dir(pkg_dir) else {
+        return false;
+    };
+    let low = prefix.to_ascii_lowercase();
+    for ent in rd.flatten() {
+        if let Some(name) = ent.file_name().to_str() {
+            if name.to_ascii_lowercase().starts_with(&low) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Read Windows OS build number from HKLM without spawning any process.
+fn os_build_number() -> u32 {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let sub: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\0".encode_utf16().collect();
+    let val: Vec<u16> = "CurrentBuildNumber\0".encode_utf16().collect();
+    let mut buf = [0u16; 32];
+    let mut cb = (buf.len() * 2) as u32;
+    // SAFETY: fixed stack buffer; `cb` passes exact byte length.
+    let ok = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            PCWSTR(sub.as_ptr()),
+            PCWSTR(val.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut cb),
+        )
+    }
+    .is_ok();
+    if !ok {
+        return 0;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..len]).trim().parse::<u32>().unwrap_or(0)
+}
+
+/// Best-effort, zero-spawn detection of whether an optional Windows component is actually
+/// present on this OS build/PC (0.8.0 Batch F).
+pub fn is_present_on_os(c: WinComp) -> bool {
+    match c {
+        WinComp::Copilot => {
+            has_local_appx_prefix("Microsoft.Copilot_")
+                || has_local_appx_prefix("Microsoft.Windows.Copilot")
+                || reg::get_dword(
+                    r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+                    "ShowCopilotButton",
+                )
+                .is_some()
+        }
+        WinComp::WidgetsHost => {
+            has_local_appx_prefix("MicrosoftWindows.Client.WebExperience_")
+                || std::env::var_os("SystemRoot").is_some_and(|sr| {
+                    std::path::PathBuf::from(sr)
+                        .join("SystemApps")
+                        .join("MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy")
+                        .exists()
+                })
+        }
+        WinComp::PhoneLink => {
+            has_local_appx_prefix("Microsoft.YourPhone_")
+                || reg::get_dword(
+                    r"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications\Microsoft.YourPhone_8wekyb3d8bbwe",
+                    "Disabled",
+                )
+                .is_some()
+        }
+        WinComp::Recall => {
+            let build = os_build_number();
+            if build < 26100 {
+                return false;
+            }
+            let local_ai = std::env::var_os("LOCALAPPDATA")
+                .is_some_and(|l| std::path::PathBuf::from(l).join("CoreAIPlatform.00").exists());
+            let sys_ai = std::env::var_os("SystemRoot")
+                .is_some_and(|sr| std::path::PathBuf::from(sr).join("System32\\AIXHost.exe").exists());
+            local_ai || sys_ai
+        }
+        WinComp::BingSearch => true,
+    }
+}
+
+/// Honest, user-facing description note including real OS presence status.
+pub fn presence_note(c: WinComp) -> &'static str {
+    let present = is_present_on_os(c);
+    match (c, present) {
+        (WinComp::Copilot, true) => {
+            "Detected on this PC. Stops Copilot.exe and sets reversible HKCU policy without uninstalling it"
+        }
+        (WinComp::Copilot, false) => {
+            "Not detected on this PC. Enabling still keeps a reversible HKCU guard if Windows adds Copilot later"
+        }
+        (WinComp::WidgetsHost, true) => {
+            "Detected on this PC. Stops WidgetService.exe while AetherRS runs (reversible)"
+        }
+        (WinComp::WidgetsHost, false) => {
+            "Not detected on this PC. Enabling keeps WidgetService.exe on the stopHosts guard list"
+        }
+        (WinComp::PhoneLink, true) => {
+            "Detected on this PC. Stops PhoneExperienceHost.exe and background launch without uninstalling Phone Link"
+        }
+        (WinComp::PhoneLink, false) => {
+            "Not detected on this PC. Enabling keeps Phone Link background policy disabled if installed later"
+        }
+        (WinComp::Recall, true) => {
+            "Detected on this PC (24H2+ Windows AI). Sets reversible HKCU DisableAIDataAnalysis policy"
+        }
+        (WinComp::Recall, false) => {
+            "Not installed on this PC (requires Windows 11 24H2 Copilot+ PC). Toggle still writes HKCU policy guard"
+        }
+        (WinComp::BingSearch, _) => {
+            "Available on Windows 11. Stops Bing web suggestions and feed queries in Windows Search (reversible HKCU policy)"
+        }
+    }
+}
