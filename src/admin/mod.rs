@@ -531,9 +531,9 @@ fn say(h: HWND, s: &str) {
 /// A folder is opened, a file is shown in its folder.
 fn show(p: &std::path::Path) {
     if p.is_dir() {
-        let _ = crate::agent::actions::open_folder(&p.to_string_lossy(), crate::agent::actions::Place::Window, None);
+        let _ = aether_shell_core::file_ops::open_folder_window(&p);
     } else {
-        let _ = crate::agent::actions::reveal(&[p.to_string_lossy().into_owned()]);
+        let _ = aether_shell_core::file_ops::reveal_path(&p);
     }
 }
 

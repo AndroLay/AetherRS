@@ -269,7 +269,7 @@ pub fn menu(owner: windows::Win32::Foundation::HWND, of: Of, p: &Path) -> Option
             }
         }
         6 => {
-            let _ = crate::agent::actions::reveal(&[p.to_string_lossy().into_owned()]);
+            let _ = aether_shell_core::file_ops::reveal_path(&p);
             return None;
         }
         7 => l.remove(p),

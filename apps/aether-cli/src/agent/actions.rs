@@ -331,70 +331,6 @@ pub fn notify(title: &str, text: &str, id: Option<&str>, progress: Option<i64>, 
 
 // ---------------------------------------------------------------- settings
 
-/// Settings an agent may read and change: plain switches, choices and sliders stored in settings.ini.
-fn editable(it: &crate::aether_settings::model::Item) -> bool {
-    use crate::aether_settings::model::Kind;
-    !it.key.is_empty() && matches!(it.kind, Kind::Toggle { .. } | Kind::Choice { .. } | Kind::Slider { .. } | Kind::Place { .. })
-}
-
-fn allowed(it: &crate::aether_settings::model::Item) -> String {
-    use crate::aether_settings::model::Kind;
-    match &it.kind {
-        Kind::Toggle { .. } => "on, off".to_string(),
-        Kind::Choice { opts, .. } => opts.iter().map(|o| o.0).collect::<Vec<_>>().join(", "),
-        Kind::Slider { min, max, .. } => format!("{min} to {max}"),
-        Kind::Place { off, .. } => format!("the name of a city (with its region when needed), auto{}", if *off { ", off" } else { "" }),
-        _ => String::new(),
-    }
-}
-
-fn current(st: &crate::aether_settings::model::Store, it: &crate::aether_settings::model::Item) -> Json {
-    use crate::aether_settings::model::Kind;
-    match &it.kind {
-        Kind::Toggle { .. } => st.toggle(it).into(),
-        Kind::Choice { def, .. } => st.get(it.sec, it.key).unwrap_or_else(|| def.to_string()).into(),
-        Kind::Place { def, .. } => {
-            let v = st.get(it.sec, it.key).unwrap_or_else(|| def.to_string());
-            crate::places::Place::from_setting(&v).map_or(v, |p| p.name).into()
-        }
-        Kind::Slider { def, .. } => {
-            (st.get(it.sec, it.key).and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(*def as i64)).into()
-        }
-        _ => Json::Null,
-    }
-}
-
-/// Check `value` for `it` and turn it into the stored text.
-pub fn stored_value(it: &crate::aether_settings::model::Item, value: &str) -> Result<String, String> {
-    use crate::aether_settings::model::Kind;
-    let v = value.trim();
-    let bad = || format!("'{value}' is not allowed for {}.{}. Allowed: {}", it.sec, it.key, allowed(it));
-    match &it.kind {
-        Kind::Toggle { .. } => match v.to_lowercase().as_str() {
-            "on" | "1" | "true" | "yes" => Ok("1".to_string()),
-            "off" | "0" | "false" | "no" => Ok("0".to_string()),
-            _ => Err(bad()),
-        },
-        Kind::Choice { opts, .. } => opts
-            .iter()
-            .find(|o| o.0.eq_ignore_ascii_case(v) || o.1.eq_ignore_ascii_case(v))
-            .map(|o| o.0.to_string())
-            .ok_or_else(bad),
-        Kind::Place { off, .. } => match v.to_lowercase().as_str() {
-            "auto" | "automatic" => Ok(crate::places::AUTO.to_string()),
-            "" | "off" | "none" if *off => Ok(String::new()),
-            _ => {
-                let all = crate::places::Places::load().ok_or("The list of places is missing. Install AetherRS again")?;
-                all.search(v, &crate::places::country(), 1).first().map(|p| p.to_setting()).ok_or_else(|| format!("No place called '{value}' was found"))
-            }
-        },
-        Kind::Slider { min, max, .. } => {
-            v.parse::<i32>().ok().filter(|n| (*min..=*max).contains(n)).map(|n| n.to_string()).ok_or_else(bad)
-        }
-        _ => Err(bad()),
-    }
-}
-
 /// Settings whose name, title or description contains `find`; all when empty.
 /// Delegated to `aethersettings.exe --agent-rpc` so `aether.exe` does not link Settings schema.
 pub fn settings(find: &str) -> Outcome {
@@ -409,51 +345,6 @@ pub fn change_setting(name: &str, value: &str) -> Outcome {
         "settings.change",
         &Json::obj([("name", name.into()), ("value", value.into())]),
     )
-}
-
-/// In-process settings search (invoked by `aethersettings.exe --agent-rpc`).
-pub(crate) fn settings_local(find: &str) -> Outcome {
-    use crate::aether_settings::model;
-    let st = model::Store::new();
-    let f = find.trim().to_lowercase();
-    let mut out = Vec::new();
-    for page in model::pages() {
-        for it in page.items.iter().filter(|i| editable(i)) {
-            let name = format!("{}.{}", it.sec, it.key);
-            let text = format!("{name} {} {} {}", page.title, it.title, it.desc).to_lowercase();
-            if !f.split_whitespace().all(|w| text.contains(w)) {
-                continue;
-            }
-            out.push(Json::obj([
-                ("name", name.into()),
-                ("title", format!("{} > {}", page.title, it.title).into()),
-                ("about", it.desc.into()),
-                ("value", current(&st, it)),
-                ("allowed", allowed(it).into()),
-            ]));
-        }
-    }
-    Ok(Json::Arr(out))
-}
-
-/// In-process setting change (invoked by `aethersettings.exe --agent-rpc`).
-pub(crate) fn change_setting_local(name: &str, value: &str) -> Outcome {
-    use crate::aether_settings::model;
-    let st = model::Store::new();
-    let pages = model::pages();
-    let it = pages
-        .iter()
-        .flat_map(|p| p.items.iter())
-        .find(|i| editable(i) && format!("{}.{}", i.sec, i.key).eq_ignore_ascii_case(name.trim()))
-        .ok_or_else(|| format!("There is no setting '{name}'. List them first"))?;
-    let v = stored_value(it, value)?;
-    let before = current(&st, it);
-    if !st.set(it.sec, it.key, Some(&v)) {
-        return Err("The settings file could not be written".to_string());
-    }
-    st.clear_cache();
-    let live = model::notify_shell();
-    Ok(Json::obj([("name", name.trim().into()), ("before", before), ("now", current(&st, it)), ("applied", live.into())]))
 }
 
 // ---------------------------------------------------------------- check

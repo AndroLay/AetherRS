@@ -23,10 +23,10 @@ pub use aether_index::{fm_logic, pcindex};
 
 // ---- Layer 1: `aether-shell-core` (OS services, shell IPC, policies, events, RPC) ----
 pub use aether_shell_core::{
-    addon_sandbox, addon_store, addons, apps, battery, diag_bundle, events, focus, gamebar, guide,
-    handlers, logon_task, notif_db, picfile, places, printers, query, rpc as shell_rpc, search,
-    shell_ipc, terminal_shell, to_windows, tones, uwp_cleanup, wall_library, watch, wifi,
-    win_components, win_widgets_policy,
+    addon_sandbox, addon_store, addons, apps, apps_triggers, battery, diag_bundle, events, focus,
+    gamebar, guide, handlers, logon_task, notif_db, picfile, places, printers, query,
+    rpc as shell_rpc, search, shell_ipc, terminal_shell, to_windows, tones, uwp_cleanup,
+    wall_library, watch, wifi, win_components, win_widgets_policy,
 };
 
 // ---- Layer 1: Zero-dependency SDKs & data crates ----
@@ -87,7 +87,12 @@ pub mod files {
     pub use aether_shell_core::picker_watch as picker;
 }
 
-pub mod agent;
+// `aether-cli` (`aether.exe`) detached in Langkah 5!
+pub mod agent {
+    pub use aether_shell_core::agent_json as json;
+    pub use aether_shell_core::agent_link as link;
+}
+
 pub mod shell;
 pub mod form;
 pub mod aether_settings;
@@ -96,4 +101,3 @@ pub mod admin;
 pub mod updates;
 pub mod installer;
 pub mod sky;
-pub mod apps_triggers;

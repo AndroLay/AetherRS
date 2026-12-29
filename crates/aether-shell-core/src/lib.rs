@@ -17,6 +17,7 @@ pub mod agent_json;
 pub mod agent_link;
 pub mod app_icons;
 pub mod apps;
+pub mod apps_triggers;
 pub mod battery;
 pub mod calc_engine;
 pub mod calc_fx;

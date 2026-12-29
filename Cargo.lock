@@ -11,7 +11,14 @@ name = "aether-cli"
 version = "0.8.0-dev"
 dependencies = [
  "aether-build",
- "aether-rs",
+ "aether-core",
+ "aether-ical",
+ "aether-island-sdk",
+ "aether-pack",
+ "aether-schema",
+ "aether-shell-core",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

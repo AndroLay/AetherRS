@@ -1,7 +1,7 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
-    if let Some(code) = aether_rs::agent::rpc::serve(aether_rs::agent::rpc::handle_admin) {
+    if let Some(code) = aether_rs::shell_rpc::serve(aether_rs::aether_settings::rpc_handlers::handle_admin) {
         std::process::exit(code);
     }
     aether_rs::crash::install_crash_hook("aetheradmin");

@@ -196,7 +196,7 @@ unsafe extern "system" fn win_event_cb(
     let mut buf = [0u16; 32];
     let n = GetClassNameW(hwnd, &mut buf) as usize;
     if n == 13 && String::from_utf16_lossy(&buf[..n]) == "CabinetWClass" {
-        crate::files::takeover::watch(hwnd);
+        crate::explorer_takeover::watch(hwnd);
     }
 }
 

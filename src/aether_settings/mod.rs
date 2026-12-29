@@ -4,6 +4,7 @@
 
 pub use aether_core::canvas;
 pub mod model;
+pub mod rpc_handlers;
 mod gpu;
 mod scene;
 pub mod ui;
