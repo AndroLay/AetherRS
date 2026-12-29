@@ -284,11 +284,13 @@ pub fn register_widgets_hooks() {
     hooks::H_WG_TEMP.set(|| TEMP.get());
 }
 
-/// Tick once a second only while something on screen moves every second.
+/// Tick once a second only while something on screen moves every second (0% idle CPU when paused/idle).
 pub(crate) fn second_timer() {
     static ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+    let media_playing = MEDIA.borrow().status == 4;
     let want = wg_visible("analog")
         || flip_seconds_active()
+        || (media_playing && (wg_visible("media") || super::hooks::bar_live(crate::bar_plan::Part::Music)))
         || (super::hooks::focus_view().0 == 1 && (wg_visible("timer") || super::hooks::bar_live(crate::bar_plan::Part::Timer)));
     if want != ON.replace(want) {
         if want {

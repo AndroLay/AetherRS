@@ -32,7 +32,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::ExtractIconExW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use aether_ui::caption::CaptionButton;
 use crate::canvas::{Canvas, Color, Font, Rect};
+use crate::chrome;
 use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
 use crate::wide::{pcw, to_wide_z};
 
@@ -91,6 +93,7 @@ struct AppState {
     dragging: Option<(Hit, Rect)>,
     scroll: f32,
     hover: Option<usize>,
+    cap_hot: Option<CaptionButton>,
     hits: Vec<(Rect, Hit)>,
     tracking: bool,
     msg_settings: u32,
@@ -231,7 +234,13 @@ impl AppState {
     fn paint(&mut self, hdc: HDC) {
         let pw = (self.w * self.scale).round().max(1.0) as i32;
         let ph = (self.h * self.scale).round().max(1.0) as i32;
-        let Some(c) = Canvas::new(pw, ph, self.scale) else { return };
+        Canvas::with_cached(pw, ph, self.scale, |c| {
+            self.paint_inner(c);
+            c.blit_with(hdc, &self.hits);
+        });
+    }
+
+    fn paint_inner(&mut self, c: &Canvas) {
         c.set_mica(true);
         c.backdrop(self.dark);
         let mut hits: Vec<(Rect, Hit)> = Vec::new();
@@ -245,69 +254,81 @@ impl AppState {
         let btn_hov = if dark { rgba(255, 255, 255, 0.14) } else { rgba(238, 238, 244, 0.98) };
         let track = if dark { rgba(255, 255, 255, 0.14) } else { rgba(0, 0, 0, 0.14) };
 
-        let f_h1 = Font::new("Segoe UI Variable Display", 20.0, 600, false, self.scale);
+        let f_h1 = Font::new("Segoe UI Variable Display", 17.5, 600, false, self.scale);
         let f_sec = Font::new("Segoe UI Variable Text", 13.0, 600, false, self.scale);
         let f_body = Font::new("Segoe UI Variable Text", 13.0, 500, false, self.scale);
         let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
         let f_btn = Font::new("Segoe UI Variable Text", 12.0, 600, true, self.scale);
         let f_ico = Font::new("Segoe Fluent Icons", 15.0, 400, true, self.scale);
 
+        chrome::draw_titlebar(
+            c,
+            self.hwnd,
+            self.w,
+            self.scale,
+            dark,
+            self.accent,
+            Some("\u{E767}"),
+            "Volume Mixer",
+            self.cap_hot,
+        );
+
         let pad = 18.0;
-        c.text("Volume mixer", &f_h1, Rect { left: pad, top: 14.0, right: self.w - 180.0, bottom: 44.0 }, text);
+        let hdr_y = 44.0f32;
+        c.text("Output & apps", &f_h1, Rect { left: pad, top: hdr_y, right: self.w - 280.0, bottom: hdr_y + 28.0 }, text);
 
         // Refresh + Reset + Per-App Audio Routing buttons (`71-4`)
-        let ref_r = Rect { left: self.w - pad - 76.0, top: 16.0, right: self.w - pad, bottom: 42.0 };
-        let rst_r = Rect { left: ref_r.left - 82.0, top: 16.0, right: ref_r.left - 6.0, bottom: 42.0 };
-        let rte_r = Rect { left: rst_r.left - 104.0, top: 16.0, right: rst_r.left - 6.0, bottom: 42.0 };
+        let ref_r = Rect { left: self.w - pad - 76.0, top: hdr_y + 1.0, right: self.w - pad, bottom: hdr_y + 28.0 };
+        let rst_r = Rect { left: ref_r.left - 82.0, top: hdr_y + 1.0, right: ref_r.left - 6.0, bottom: hdr_y + 28.0 };
+        let rte_r = Rect { left: rst_r.left - 104.0, top: hdr_y + 1.0, right: rst_r.left - 6.0, bottom: hdr_y + 28.0 };
         for (r, lbl, h) in [
             (rte_r, "App routing", Hit::AudioRouting),
             (rst_r, "Reset all", Hit::ResetAll),
             (ref_r, "Refresh", Hit::Refresh),
         ] {
             let idx = hits.len();
-            c.fill(r, 6.0, if self.hover == Some(idx) { btn_hov } else { btn_bg });
-            c.stroke(r, 6.0, border, 1.0);
+            c.fill(r, 7.5, if self.hover == Some(idx) { btn_hov } else { btn_bg });
+            c.stroke(r, 7.5, border, 1.0);
             c.text(lbl, &f_btn, r, text);
             hits.push((r, h));
         }
 
         let draw_slider = |hits: &mut Vec<(Rect, Hit)>, sr: Rect, val: f32, muted: bool, hit: Hit| {
             let cy = (sr.top + sr.bottom) * 0.5;
-            c.fill(Rect { left: sr.left, top: cy - 2.5, right: sr.right, bottom: cy + 2.5 }, 2.5, track);
+            c.fill(Rect { left: sr.left, top: cy - 3.0, right: sr.right, bottom: cy + 3.0 }, 3.0, track);
             let fw = (sr.right - sr.left) * val.clamp(0.0, 1.0);
             let col = if muted { sub } else { self.accent };
             if fw > 1.0 {
-                c.fill(Rect { left: sr.left, top: cy - 2.5, right: sr.left + fw, bottom: cy + 2.5 }, 2.5, col);
+                c.fill(Rect { left: sr.left, top: cy - 3.0, right: sr.left + fw, bottom: cy + 3.0 }, 3.0, col);
             }
             let kx = sr.left + fw;
-            c.circle(kx, cy, 8.0, if dark { rgba(240, 240, 245, 1.0) } else { rgba(255, 255, 255, 1.0) });
+            c.circle(kx, cy, 10.5, Color { a: if muted { 0.10 } else { 0.18 }, ..col });
+            c.circle(kx, cy, 8.0, if dark { rgba(244, 246, 250, 1.0) } else { rgba(255, 255, 255, 1.0) });
             c.circle(kx, cy, 4.5, col);
             hits.push((sr, hit));
         };
 
         // Master output device card
-        let mr = Rect { left: pad, top: 54.0, right: self.w - pad, bottom: 142.0 };
-        c.fill(mr, 8.0, card);
-        c.stroke(mr, 8.0, border, 1.0);
-        c.text("System", &f_sec, Rect { left: mr.left + 14.0, top: mr.top + 10.0, right: mr.left + 120.0, bottom: mr.top + 28.0 }, text);
-        c.text(&self.device_name, &f_sub, Rect { left: mr.left + 14.0, top: mr.top + 28.0, right: mr.right - 80.0, bottom: mr.top + 46.0 }, sub);
+        let mr = Rect { left: pad, top: 82.0, right: self.w - pad, bottom: 174.0 };
+        chrome::draw_card(c, mr, 12.0, dark, card, border);
+        c.text("System", &f_sec, Rect { left: mr.left + 14.0, top: mr.top + 11.0, right: mr.left + 120.0, bottom: mr.top + 29.0 }, text);
+        c.text(&self.device_name, &f_sub, Rect { left: mr.left + 14.0, top: mr.top + 29.0, right: mr.right - 80.0, bottom: mr.top + 47.0 }, sub);
         let mpct = format!("{}%", (self.master_vol * 100.0).round() as i32);
         let mpw = c.text_w(&mpct, &f_sec) + 6.0;
-        c.text(&mpct, &f_sec, Rect { left: mr.right - 14.0 - mpw, top: mr.top + 57.0, right: mr.right - 14.0, bottom: mr.top + 77.0 }, text);
+        c.text(&mpct, &f_sec, Rect { left: mr.right - 14.0 - mpw, top: mr.top + 59.0, right: mr.right - 14.0, bottom: mr.top + 79.0 }, text);
 
-        let mm_r = Rect { left: mr.left + 14.0, top: mr.top + 53.0, right: mr.left + 44.0, bottom: mr.top + 81.0 };
+        let mm_r = Rect { left: mr.left + 14.0, top: mr.top + 55.0, right: mr.left + 44.0, bottom: mr.top + 83.0 };
         let mmi = hits.len();
-        c.fill(mm_r, 6.0, if self.hover == Some(mmi) { btn_hov } else { btn_bg });
+        c.fill(mm_r, 7.0, if self.hover == Some(mmi) { btn_hov } else { btn_bg });
         c.text(if self.master_muted { "\u{E74F}" } else { "\u{E767}" }, &f_ico, mm_r, if self.master_muted { rgba(224, 82, 82, 1.0) } else { text });
         hits.push((mm_r, Hit::MasterMute));
 
-        draw_slider(&mut hits, Rect { left: mr.left + 56.0, top: mr.top + 55.0, right: mr.right - 64.0, bottom: mr.top + 79.0 }, self.master_vol, self.master_muted, Hit::MasterSlider);
+        draw_slider(&mut hits, Rect { left: mr.left + 56.0, top: mr.top + 57.0, right: mr.right - 64.0, bottom: mr.top + 81.0 }, self.master_vol, self.master_muted, Hit::MasterSlider);
 
         // Apps section
-        c.text("Apps", &f_sec, Rect { left: pad, top: 154.0, right: self.w - pad, bottom: 176.0 }, sub);
-        let list_r = Rect { left: pad, top: 180.0, right: self.w - pad, bottom: self.h - 16.0 };
-        c.fill(list_r, 8.0, card);
-        c.stroke(list_r, 8.0, border, 1.0);
+        c.text("Apps", &f_sec, Rect { left: pad, top: 186.0, right: self.w - pad, bottom: 208.0 }, sub);
+        let list_r = Rect { left: pad, top: 212.0, right: self.w - pad, bottom: self.h - 16.0 };
+        chrome::draw_card(c, list_r, 12.0, dark, card, border);
         c.set_clip(Some(list_r));
 
         if self.sessions.is_empty() {
@@ -329,7 +350,7 @@ impl AppState {
 
                     let am_r = Rect { left: rr.left + 36.0, top: rr.top + 26.0, right: rr.left + 64.0, bottom: rr.top + 52.0 };
                     let ami = hits.len();
-                    c.fill(am_r, 5.0, if self.hover == Some(ami) { btn_hov } else { btn_bg });
+                    c.fill(am_r, 6.0, if self.hover == Some(ami) { btn_hov } else { btn_bg });
                     c.text(if s.muted { "\u{E74F}" } else { "\u{E767}" }, &f_ico, am_r, if s.muted { rgba(224, 82, 82, 1.0) } else { text });
                     hits.push((am_r, Hit::AppMute(i)));
 
@@ -341,7 +362,6 @@ impl AppState {
         c.set_clip(None);
 
         self.hits = hits;
-        c.blit_with(hdc, &self.hits);
     }
 
     fn hit_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -378,8 +398,36 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     }
 
     match msg {
+        WM_NCCALCSIZE | WM_NCHITTEST | WM_NCMOUSEMOVE | 0x02A2 | WM_NCLBUTTONDOWN => {
+            let mut handled = None;
+            STATE.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    handled = chrome::handle_nc_msg(
+                        h,
+                        msg,
+                        wp,
+                        lp,
+                        st.scale,
+                        st.w,
+                        st.h,
+                        0.0,
+                        st.w - chrome::STRIP_W,
+                        &mut st.cap_hot,
+                    );
+                } else if msg == WM_NCCALCSIZE {
+                    handled = Some(chrome::nc_calc_size(h, wp, lp));
+                }
+            });
+            if let Some(res) = handled {
+                return res;
+            }
+        }
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => {
+            if wp.0 as u32 == SIZE_MINIMIZED {
+                Canvas::release_cached_and_trim();
+                return LRESULT(0);
+            }
             let pw = (lp.0 & 0xFFFF) as u16 as f32;
             let ph = ((lp.0 >> 16) & 0xFFFF) as u16 as f32;
             STATE.with(|c| {
@@ -457,8 +505,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let _ = TrackMouseEvent(&mut tme);
                         st.tracking = true;
                     }
+                    let cap_changed = chrome::update_client_caption_hover(dx, dy, st.w, &mut st.cap_hot);
                     let hit = st.hit_at(dx, dy);
-                    if hit != st.hover {
+                    if hit != st.hover || cap_changed {
                         st.hover = hit;
                         let _ = InvalidateRect(Some(h), None, false);
                     }
@@ -471,6 +520,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
                     st.hover = None;
+                    st.cap_hot = None;
                     let _ = InvalidateRect(Some(h), None, false);
                 }
             });
@@ -480,7 +530,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let delta = ((wp.0 >> 16) as i16) as f32 / 120.0;
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                    let max_s = (st.sessions.len() as f32 * 64.0 - (st.h - 208.0)).max(0.0);
+                    let max_s = (st.sessions.len() as f32 * 64.0 - (st.h - 242.0)).max(0.0);
                     st.scroll = (st.scroll - delta * 40.0).clamp(0.0, max_s);
                     let _ = InvalidateRect(Some(h), None, false);
                 }
@@ -489,6 +539,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_LBUTTONDOWN => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            let cap_consumed = STATE.with(|c| {
+                c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| {
+                    chrome::handle_client_caption_click(h, px / st.scale, py / st.scale, st.w)
+                })
+            });
+            if cap_consumed {
+                return LRESULT(0);
+            }
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let (dx, dy) = (px / st.scale, py / st.scale);
@@ -631,6 +689,7 @@ pub fn run() -> i32 {
     let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
     unsafe {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        chrome::apply_borderless_frame(hwnd);
         let _ = SetTimer(Some(hwnd), TIMER_REFRESH, 1000, None);
     }
 
@@ -653,6 +712,7 @@ pub fn run() -> i32 {
         dragging: None,
         scroll: 0.0,
         hover: None,
+        cap_hot: None,
         hits: Vec::new(),
         tracking: false,
         msg_settings: settings_msg(),

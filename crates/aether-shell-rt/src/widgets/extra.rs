@@ -186,17 +186,23 @@ pub(crate) fn disc(cx: f32, cy: f32, r: f32, c: D2D1_COLOR_F) {
     fill_rr(cx - r, cy - r, cx + r, cy + r, r, c, 1.0);
 }
 
-/// Ring with a track; `v` runs 0..1.
+/// Ring with a track and soft accent halo; `v` runs 0..1.
 fn gauge(cx: f32, cy: f32, r: f32, v: f32, thick: f32, c: D2D1_COLOR_F) {
-    arc(cx, cy, r, 0.0, 360.0, thick, fade(c, 0.20));
+    arc(cx, cy, r, 0.0, 360.0, thick, fade(c, 0.16));
     if v > 0.004 {
-        arc(cx, cy, r, 0.0, 360.0 * v.min(1.0), thick, c);
+        let sweep = 360.0 * v.min(1.0);
+        arc(cx, cy, r, 0.0, sweep, thick + sf(2.5), fade(c, 0.16));
+        arc(cx, cy, r, 0.0, sweep, thick, c);
     }
 }
 
-/// Filled line graph inside `r` (pixels); `max` is the top of the scale.
+/// Filled line graph inside `r` (pixels) with subtle grid guides and live endpoint dot; `max` is the top of the scale.
 fn graph(r: [f32; 4], v: &[f32], max: f32, c: D2D1_COLOR_F) {
     let (w, h) = (r[2] - r[0], r[3] - r[1]);
+    for frac in [0.25f32, 0.5, 0.75] {
+        let gy = r[3] - h * frac;
+        fill_rr(r[0], gy, r[2], gy + 1.0, 0.0, fade(c, 0.10), 1.0);
+    }
     fill_rr(r[0], r[3] - 1.0, r[2], r[3], 0.0, fade(c, 0.25), 1.0);
     if v.len() < 2 {
         return;
@@ -208,8 +214,12 @@ fn graph(r: [f32; 4], v: &[f32], max: f32, c: D2D1_COLOR_F) {
     let mut area = line.clone();
     area.push((r[2], r[3]));
     area.push((x0, r[3]));
-    path(&area, 0.0, fade(c, 0.22), true);
-    path(&line, sf(1.8), c, false);
+    path(&area, 0.0, fade(c, 0.24), true);
+    path(&line, sf(2.0), c, false);
+    if let Some(&(lx, ly)) = line.last() {
+        disc(lx, ly, sf(4.2), fade(c, 0.26));
+        disc(lx, ly, sf(2.4), c);
+    }
 }
 
 fn wday(d: i32, long: bool) -> std::borrow::Cow<'static, str> {
@@ -242,10 +252,12 @@ fn clock_text(h: i32, m: i32) -> String {
     }
 }
 
-/// Clock face with hands. `sec` < 0 leaves the second hand out.
+/// Clock face with hands, subtle outer bezel, and depth shadow. `sec` < 0 leaves the second hand out.
 fn clock_face(cx: f32, cy: f32, r: f32, h: i32, m: i32, sec: i32, night: bool) {
     let (face, ink) = if night { (col(0x1C1C1E), col(0xF2F2F7)) } else { (col(0xFFFFFF), col(0x1C1C1E)) };
+    disc(cx, cy + sf(1.5), r + sf(1.0), rgba(0, 0, 0, if night { 0.28 } else { 0.12 }));
     disc(cx, cy, r, face);
+    arc(cx, cy, r - sf(0.8), 0.0, 360.0, sf(1.2), fade(ink, if night { 0.16 } else { 0.10 }));
     let small = r < sf(40.0);
     for i in 0..if small { 12 } else { 60 } {
         let big = small || i % 5 == 0;
@@ -336,7 +348,48 @@ fn x_clock(c: &mut Cx) {
     c.bg = Some("app:clock".into());
 }
 
-/// Lightweight split-flap Flip Clock widget (no 1-second timer unless `flip_seconds` is enabled).
+/// Self-terminating mechanical split-flap animation state (300ms burst on digit change -> 0% idle CPU between flips).
+#[derive(Clone, Copy)]
+struct FlipAnimState {
+    inited: bool,
+    prev: [i32; 3],
+    curr: [i32; 3],
+    t0: [u64; 3],
+    timer_id: usize,
+}
+
+impl FlipAnimState {
+    const fn new() -> Self {
+        Self { inited: false, prev: [0; 3], curr: [0; 3], t0: [0; 3], timer_id: 0 }
+    }
+}
+
+const FLIP_DUR_MS: f32 = 300.0;
+static FLIP_ANIM: SyncCell<Cell<FlipAnimState>> = SyncCell::new(Cell::new(FlipAnimState::new()));
+
+unsafe extern "system" fn flip_anim_tick(_: HWND, _: u32, id: usize, _: u32) {
+    let now = windows::Win32::System::SystemInformation::GetTickCount64();
+    let mut fa = FLIP_ANIM.get();
+    let active = fa.t0.iter().any(|&t| t != 0 && now.saturating_sub(t) < FLIP_DUR_MS as u64 + 20);
+    invalidate_widget_by_id("flipclock");
+    if !active || QUITTING.get() {
+        let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(None, id);
+        fa.timer_id = 0;
+        fa.t0 = [0; 3];
+        FLIP_ANIM.set(fa);
+    }
+}
+
+fn flip_kick_timer() {
+    let mut fa = FLIP_ANIM.get();
+    if fa.timer_id == 0 {
+        let id = unsafe { windows::Win32::UI::WindowsAndMessaging::SetTimer(None, 0, 16, Some(flip_anim_tick)) };
+        fa.timer_id = id;
+        FLIP_ANIM.set(fa);
+    }
+}
+
+/// Mechanical split-flap Flip Clock widget with smooth 300ms 3D fold animation on digit change (0% idle CPU between flips).
 fn x_flipclock(c: &mut Cx) {
     let t = unsafe { GetLocalTime() };
     let st = c.style;
@@ -350,11 +403,55 @@ fn x_flipclock(c: &mut Cx) {
         let h12 = if t.wHour % 12 == 0 { 12 } else { (t.wHour % 12) as i32 };
         (h12, if t.wHour < 12 { "AM" } else { "PM" })
     };
+    let nums = [h_num, t.wMinute as i32, t.wSecond as i32];
+    let now_ms = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+    let mut anim_p = [1.0f32; 3];
+    let mut old_nums = nums;
+
+    if !c.preview {
+        let mut fa = FLIP_ANIM.get();
+        if !fa.inited {
+            fa.inited = true;
+            fa.prev = nums;
+            fa.curr = nums;
+            fa.t0 = [0; 3];
+            FLIP_ANIM.set(fa);
+        } else {
+            let mut started = false;
+            let lim = if show_sec { 3 } else { 2 };
+            for i in 0..lim {
+                if nums[i] != fa.curr[i] {
+                    fa.prev[i] = fa.curr[i];
+                    fa.curr[i] = nums[i];
+                    fa.t0[i] = now_ms;
+                    started = true;
+                }
+                if fa.t0[i] != 0 {
+                    let el = now_ms.saturating_sub(fa.t0[i]) as f32;
+                    if el < FLIP_DUR_MS {
+                        let lin = (el / FLIP_DUR_MS).clamp(0.0, 1.0);
+                        // Smooth ease-in-out cubic for crisp physical flap momentum
+                        anim_p[i] = if lin < 0.5 { 4.0 * lin * lin * lin } else { 1.0 - (-2.0 * lin + 2.0).powi(3) * 0.5 };
+                        old_nums[i] = fa.prev[i];
+                    } else {
+                        fa.t0[i] = 0;
+                    }
+                }
+            }
+            if started && aether_core::anim::is_enabled() {
+                FLIP_ANIM.set(fa);
+                flip_kick_timer();
+            } else {
+                FLIP_ANIM.set(fa);
+            }
+        }
+    }
+
     let acc = c.accent();
     let (card_top, card_bot, digit_col, seam_col) = match st.flip_style {
-        1 => (col(0xF6F7FB), col(0xE8EBF2), c.style.text_rgb.map(col).unwrap_or_else(|| col(0x181B24)), rgba(0, 0, 0, 0.14)),
-        2 => (fade(acc, 0.88), fade(acc, 0.72), c.style.text_rgb.map(col).unwrap_or_else(|| col(0xFFFFFF)), rgba(0, 0, 0, 0.28)),
-        _ => (col(0x23262F), col(0x1A1D24), c.style.text_rgb.map(col).unwrap_or_else(|| col(0xF8FAFC)), rgba(0, 0, 0, 0.55)),
+        1 => (col(0xF6F7FB), col(0xE8EBF2), c.style.text_rgb.map(col).unwrap_or_else(|| col(0x181B24)), rgba(0, 0, 0, 0.16)),
+        2 => (fade(acc, 0.88), fade(acc, 0.72), c.style.text_rgb.map(col).unwrap_or_else(|| col(0xFFFFFF)), rgba(0, 0, 0, 0.30)),
+        _ => (col(0x252933), col(0x1B1E26), c.style.text_rgb.map(col).unwrap_or_else(|| col(0xF8FAFC)), rgba(0, 0, 0, 0.58)),
     };
     let n_cards: usize = if show_sec { 3 } else { 2 };
     let pad_x = 14.0;
@@ -364,22 +461,99 @@ fn x_flipclock(c: &mut Cx) {
     let ch = (hd - top_y - bot_reserve).max(68.0);
     let cw = (wd - pad_x * 2.0 - gap * (n_cards - 1) as f32) / n_cards as f32;
     let digit_dip = ((ch * 0.54).min(cw * 0.56)).clamp(24.0, 62.0);
-    let vals = [format!("{h_num:02}"), format!("{:02}", t.wMinute), format!("{:02}", t.wSecond)];
-    for (i, val) in vals.iter().take(n_cards).enumerate() {
+    let fmt_d = |v: i32| format!("{v:02}");
+
+    for i in 0..n_cards {
+        let new_s = fmt_d(nums[i]);
+        let old_s = fmt_d(old_nums[i]);
+        let p = if aether_core::anim::is_enabled() { anim_p[i] } else { 1.0 };
         let x0 = pad_x + i as f32 * (cw + gap);
         let mid_y = top_y + ch * 0.5;
         let r_px = sf(10.0);
-        // Soft drop shadow directly behind each mechanical flip tile (crisp over bright/busy wallpapers in Frameless mode)
+        let x0p = sf(x0);
+        let x1p = sf(x0 + cw);
+        let y0p = sf(top_y);
+        let y1p = sf(top_y + ch);
+        let myp = sf(mid_y);
+
+        // Soft drop shadow directly behind each mechanical flip tile
         if st.shadow {
-            fill_rr(sf(x0), sf(top_y + 3.0), sf(x0 + cw), sf(top_y + ch + 4.0), r_px, rgba(0, 0, 0, 0.34), 1.0);
+            fill_rr(x0p, sf(top_y + 3.0), x1p, sf(top_y + ch + 4.5), r_px, rgba(0, 0, 0, 0.36), 1.0);
         }
-        fill_rr(sf(x0), sf(top_y), sf(x0 + cw), sf(top_y + ch), r_px, card_bot, 1.0);
-        fill_rr(sf(x0), sf(top_y), sf(x0 + cw), sf(mid_y), r_px, card_top, 1.0);
-        fill_rr(sf(x0), sf(mid_y - 3.0), sf(x0 + cw), sf(mid_y), 0.0, card_top, 1.0);
-        c.t(val, digit_dip, BOLD, Al::C, [x0, top_y + 2.0, x0 + cw, top_y + ch - 2.0], digit_col);
-        fill_rr(sf(x0), sf(mid_y - 0.8), sf(x0 + cw), sf(mid_y + 0.8), 0.0, seam_col, 1.0);
-        fill_rr(sf(x0 + 2.0), sf(mid_y - 4.0), sf(x0 + 5.0), sf(mid_y + 4.0), sf(1.0), acc, 0.85);
-        fill_rr(sf(x0 + cw - 5.0), sf(mid_y - 4.0), sf(x0 + cw - 2.0), sf(mid_y + 4.0), sf(1.0), acc, 0.85);
+        // Static base halves: top always shows `new_s` (revealed as top flap folds), bottom shows `old_s` until p >= 0.5.
+        fill_rr(x0p, y0p, x1p, y1p, r_px, card_bot, 1.0);
+        fill_rr(x0p, y0p, x1p, myp, r_px, card_top, 1.0);
+        fill_rr(x0p, sf(mid_y - 3.0), x1p, myp, 0.0, card_top, 1.0);
+        // Subtle top bevel highlight rim
+        fill_rr(x0p + sf(6.0), y0p + sf(1.0), x1p - sf(6.0), y0p + sf(2.0), sf(0.5), rgba(255, 255, 255, if st.flip_style == 1 { 0.85 } else { 0.12 }), 1.0);
+
+        if p >= 0.999 {
+            c.t(&new_s, digit_dip, BOLD, Al::C, [x0, top_y + 2.0, x0 + cw, top_y + ch - 2.0], digit_col);
+        } else {
+            // Static top half = new digit; static bottom half = old digit
+            let draw_clipped = |clip_t: f32, clip_b: f32, txt: &str| {
+                let rt_opt = RT.borrow().clone();
+                if let Some(rt) = rt_opt {
+                    unsafe { rt.PushAxisAlignedClip(&rf(x0p, clip_t, x1p, clip_b), D2D1_ANTIALIAS_MODE_ALIASED) };
+                    c.t(txt, digit_dip, BOLD, Al::C, [x0, top_y + 2.0, x0 + cw, top_y + ch - 2.0], digit_col);
+                    unsafe { rt.PopAxisAlignedClip() };
+                }
+            };
+            draw_clipped(y0p, myp, &new_s);
+            draw_clipped(myp, y1p, &old_s);
+
+            // Dynamic folding flap via hardware Direct2D vertical scale transform anchored at `mid_y`
+            let rt_opt = RT.borrow().clone();
+            if let Some(rt) = rt_opt {
+                let mut prev_xf = windows_numerics::Matrix3x2::identity();
+                unsafe { rt.GetTransform(&mut prev_xf) };
+                if p < 0.5 {
+                    let sy = (1.0 - p * 2.0).max(0.04);
+                    let m = windows_numerics::Matrix3x2 {
+                        M11: 1.0, M12: 0.0,
+                        M21: 0.0, M22: sy,
+                        M31: 0.0, M32: myp * (1.0 - sy),
+                    };
+                    unsafe {
+                        rt.SetTransform(&(m * prev_xf));
+                        rt.PushAxisAlignedClip(&rf(x0p, y0p, x1p, myp), D2D1_ANTIALIAS_MODE_ALIASED);
+                    }
+                    fill_rr(x0p, y0p, x1p, myp, r_px, card_top, 1.0);
+                    fill_rr(x0p, sf(mid_y - 3.0), x1p, myp, 0.0, card_top, 1.0);
+                    c.t(&old_s, digit_dip, BOLD, Al::C, [x0, top_y + 2.0, x0 + cw, top_y + ch - 2.0], digit_col);
+                    fill_rr(x0p, y0p, x1p, myp, r_px, rgba(0, 0, 0, p * 0.65), 1.0);
+                    unsafe {
+                        rt.PopAxisAlignedClip();
+                        rt.SetTransform(&prev_xf);
+                    }
+                } else {
+                    let sy = ((p - 0.5) * 2.0).max(0.04);
+                    let m = windows_numerics::Matrix3x2 {
+                        M11: 1.0, M12: 0.0,
+                        M21: 0.0, M22: sy,
+                        M31: 0.0, M32: myp * (1.0 - sy),
+                    };
+                    // Cast soft shadow onto lower static half as the new flap lands
+                    fill_rr(x0p, myp, x1p, y1p, r_px, rgba(0, 0, 0, (1.0 - sy) * 0.28), 1.0);
+                    unsafe {
+                        rt.SetTransform(&(m * prev_xf));
+                        rt.PushAxisAlignedClip(&rf(x0p, myp, x1p, y1p), D2D1_ANTIALIAS_MODE_ALIASED);
+                    }
+                    fill_rr(x0p, y0p, x1p, y1p, r_px, card_bot, 1.0);
+                    c.t(&new_s, digit_dip, BOLD, Al::C, [x0, top_y + 2.0, x0 + cw, top_y + ch - 2.0], digit_col);
+                    fill_rr(x0p, myp, x1p, y1p, r_px, rgba(255, 255, 255, (1.0 - sy) * 0.14), 1.0);
+                    unsafe {
+                        rt.PopAxisAlignedClip();
+                        rt.SetTransform(&prev_xf);
+                    }
+                }
+            }
+        }
+
+        // Recessed mechanical split seam + dual accent hinge pins
+        fill_rr(x0p, sf(mid_y - 1.0), x1p, sf(mid_y + 1.0), 0.0, seam_col, 1.0);
+        fill_rr(sf(x0 + 2.5), sf(mid_y - 4.5), sf(x0 + 5.5), sf(mid_y + 4.5), sf(1.2), acc, 0.90);
+        fill_rr(sf(x0 + cw - 5.5), sf(mid_y - 4.5), sf(x0 + cw - 2.5), sf(mid_y + 4.5), sf(1.2), acc, 0.90);
         if i == 0 && !ampm.is_empty() {
             c.t(ampm, 9.5, BOLD, Al::L, [x0 + 7.0, top_y + 5.0, x0 + cw - 6.0, top_y + 18.0], acc);
         }
@@ -1476,23 +1650,48 @@ fn local_time(unix: i64) -> (i32, i32, String) {
 }
 
 fn x_notifs(c: &mut Cx) {
-    let list: Vec<(String, String)> = if c.preview {
-        [("Mail", "Design review moved to 14:00"), ("Messages", "See you at the station"), ("Calendar", "Dentist tomorrow")]
-            .map(|(a, b)| (a.to_string(), b.to_string()))
-            .to_vec()
+    let max_rows = (((c.h / sf(1.0)) - 38.0) / 38.0).floor().max(1.0) as usize;
+    let list: Vec<(String, String, String, usize)> = if c.preview {
+        [
+            ("WhatsApp", "3 messages · See you at 5!", "14:22", 3),
+            ("Mail", "Design review moved to 14:00", "13:10", 1),
+            ("Calendar", "Dentist appointment", "Tue, 29 Dec", 1),
+        ]
+        .map(|(a, b, w, cnt)| (a.to_string(), b.to_string(), w.to_string(), cnt))
+        .to_vec()
     } else {
-        super::notif_worker::recent_notifications().into_iter().take((((c.h / sf(1.0)) - 36.0) / 36.0).floor().max(1.0) as usize).map(|n| (n.app, if n.title.is_empty() { n.body } else { n.title })).collect()
+        // Group notifications by app on the desktop widget too, showing count + smart date (`Tue, 29 Dec`).
+        let mut grps: Vec<(String, String, String, usize)> = Vec::new();
+        for n in super::notif_worker::recent_notifications() {
+            let key = super::notif_worker::notif_group_key(&n);
+            if let Some(g) = grps.iter_mut().find(|g| g.0.eq_ignore_ascii_case(&key)) {
+                g.3 += 1;
+            } else {
+                let preview = if !n.title.is_empty() { n.title.clone() } else { n.body.clone() };
+                let when = super::notif_worker::format_notif_when(&n.time, n.tick_ms);
+                grps.push((key, preview, when, 1));
+            }
+        }
+        grps.into_iter().take(max_rows).collect()
     };
     let r = c.wd() - 14.0;
-    c.t("Notifications", 12.0, SEMI, Al::L, [16.0, 10.0, r, 27.0], c.pal.text);
+    let acc = c.accent();
+    c.t("Notifications", 12.0, SEMI, Al::L, [16.0, 10.0, r - 40.0, 27.0], c.pal.text);
+    if !list.is_empty() {
+        let total: usize = list.iter().map(|g| g.3).sum();
+        c.t(&total.to_string(), 10.5, BOLD, Al::R, [r - 40.0, 10.0, r, 27.0], acc);
+    }
     if list.is_empty() {
         c.t("You're all caught up", 12.0, REG, Al::L, [16.0, 62.0, r, 82.0], c.pal.sub);
     }
-    for (i, (app, title)) in list.iter().enumerate() {
-        let y = 33.0 + i as f32 * 36.0;
-        fill_rr(sf(12.0), sf(y), c.w - sf(12.0), sf(y + 32.0), sf(9.0), fade(c.pal.text, 0.07), 1.0);
-        c.t(app, 10.0, REG, Al::L, [21.0, y + 2.0, r - 8.0, y + 16.0], c.pal.sub);
-        c.t(title, 11.5, SEMI, Al::L, [21.0, y + 14.0, r - 8.0, y + 30.0], c.pal.text);
+    for (i, (app, title, when, cnt)) in list.iter().enumerate() {
+        let y = 33.0 + i as f32 * 38.0;
+        fill_rr(sf(12.0), sf(y), c.w - sf(12.0), sf(y + 34.0), sf(9.0), fade(c.pal.text, 0.065), 1.0);
+        fill_rr(sf(15.0), sf(y + 6.0), sf(17.5), sf(y + 28.0), sf(1.2), acc, 0.85);
+        let head = if *cnt > 1 { format!("{app} ({cnt})") } else { app.clone() };
+        c.t(&head, 10.0, SEMI, Al::L, [22.0, y + 2.0, r - 64.0, y + 16.0], acc);
+        c.t(when, 9.5, REG, Al::R, [r - 66.0, y + 2.0, r - 6.0, y + 16.0], c.pal.sub);
+        c.t(title, 11.5, SEMI, Al::L, [22.0, y + 15.0, r - 6.0, y + 32.0], c.pal.text);
     }
     c.bg = Some("wx:notifs".into());
 }

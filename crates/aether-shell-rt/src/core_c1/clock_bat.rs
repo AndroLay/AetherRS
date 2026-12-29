@@ -377,8 +377,10 @@ pub fn media_apply_shared() {
     if meta {
         super::hooks::relayout();
         super::hooks::notch_media();
+        super::hooks::widgets_second_timer();
     } else if tl {
         super::hooks::notch_invalidate();
+        super::hooks::widgets_on_second();
     }
 }
 

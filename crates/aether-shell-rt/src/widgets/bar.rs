@@ -51,6 +51,36 @@ fn bar_title_w(t: &str) -> f32 {
     measure_text(t, TF_XS.borrow().as_ref()).min(sf(BAR_TITLE)).ceil()
 }
 
+/// Live interpolated `(pos_s, dur_s, pos_ms_now, frac)` for the active GSMTC media session.
+pub(crate) fn media_live_timing() -> (i32, i32, i64, f32) {
+    let m = MEDIA.borrow();
+    let span = m.tl_end - m.tl_start;
+    let dur_s = if m.has && span > 10_000_000 { (span / 10_000_000) as i32 } else { 0 };
+    let mut ps = (m.tl_pos - m.tl_start) as f64 / 1e7;
+    if m.status == 4 && m.tl_upd > 0 {
+        let ft = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+        let now_ft = (((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64) as i64;
+        let el = (now_ft - m.tl_upd) as f64 / 1e7;
+        if el > 0.0 && el < 6.0 * 3600.0 {
+            ps += el;
+        }
+    }
+    let clamped_s = if dur_s > 0 { ps.clamp(0.0, dur_s as f64) } else { ps.max(0.0) };
+    let pos_ms_now = (clamped_s * 1000.0) as i64;
+    let pos_s = clamped_s as i32;
+    let frac = if dur_s > 0 { (clamped_s as f32 / dur_s as f32).clamp(0.0, 1.0) } else { 0.0 };
+    (pos_s, dur_s, pos_ms_now, frac)
+}
+
+fn bar_fmt_dur(sec: i32) -> String {
+    let s = sec.max(0);
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
 /// Item and width of the parts that change by themselves. While the desktop is being arranged they are always there,
 /// so they can be moved.
 pub fn bar_live_part(p: Part) -> Option<(i32, f32)> {
@@ -62,7 +92,19 @@ pub fn bar_live_part(p: Part) -> Option<(i32, f32)> {
         Part::Timer => Some((IT_TIMER, tray_w() + measure_text("88:88", TF_TRAY.borrow().as_ref()) + sf(8.0))),
         Part::Music => {
             let (title, _) = bar_song();
-            (editing || !title.is_empty()).then(|| (IT_MUSIC, tray_w() + if title.is_empty() { sf(56.0) } else { bar_title_w(&title) } + sf(8.0)))
+            if !editing && title.is_empty() {
+                return None;
+            }
+            let (_, dur_s, _, _) = media_live_timing();
+            let art_pad = sf(34.0);
+            let body_w = if title.is_empty() {
+                sf(68.0)
+            } else {
+                let tw = bar_title_w(&title).max(sf(96.0));
+                let extra = if dur_s > 0 { sf(56.0) } else { sf(14.0) };
+                (tw + extra).min(sf(208.0))
+            };
+            Some((IT_MUSIC, art_pad + body_w + sf(8.0)))
         }
         Part::Event => {
             if event.is_none() && !editing {
@@ -169,15 +211,54 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
         }
         IT_MUSIC => {
             let (title, artist) = bar_song();
-            mark(if title.is_empty() { 0xE8D6 } else if MEDIA.borrow().status == 4 { 0xE769 } else { 0xE768 });
-            let (l, r) = (x + ic + sf(1.0), x + w - sf(4.0));
+            let playing = MEDIA.borrow().status == 4;
+            let (pos_s, dur_s, _, frac) = media_live_timing();
             if title.is_empty() {
+                mark(0xE8D6);
+                let (l, r) = (x + ic + sf(1.0), x + w - sf(4.0));
                 text(&music, small().as_ref(), l, 0.0, r, h, pal.sub, 1.0);
-            } else if artist.is_empty() {
-                text(&title, small().as_ref(), l, cy - sf(7.0), r, cy + sf(7.0), pal.text, 1.0);
             } else {
-                text(&title, small().as_ref(), l, cy - sf(14.0), r, cy, pal.text, 1.0);
-                text(&artist, small().as_ref(), l, cy, r, cy + sf(14.0), pal.sub, 1.0);
+                // Crisp cached album art thumbnail + subtle playing status badge dot
+                let art_s = (h - sf(12.0)).clamp(sf(20.0), sf(28.0));
+                let ax = x + sf(5.0);
+                let ay = (cy - art_s * 0.5).round();
+                draw_art(ax, ay, art_s);
+                let dot_c = if playing { pal.accent } else { pal.sub };
+                let ring_c = if LIGHT.get() { rgba(245, 245, 248, 0.96) } else { rgba(22, 22, 28, 0.96) };
+                disc(ax + art_s - sf(2.0), ay + art_s - sf(2.0), sf(3.2), ring_c);
+                disc(ax + art_s - sf(2.0), ay + art_s - sf(2.0), sf(2.2), dot_c);
+
+                let l = ax + art_s + sf(7.0);
+                let r = x + w - sf(7.0);
+                let has_dur = dur_s > 0;
+                if has_dur {
+                    // Row 1: Track title (left) + elapsed / total time (right)
+                    let time_s = format!("{}/{}", bar_fmt_dur(pos_s), bar_fmt_dur(dur_s));
+                    let tw = measure_text(&time_s, small().as_ref()).min(sf(66.0));
+                    let title_r = (r - tw - sf(5.0)).max(l + sf(32.0));
+                    let top_r = (cy - sf(15.0)).max(sf(3.0));
+                    let mid_r = top_r + sf(13.0);
+                    text(&title, small().as_ref(), l, top_r, title_r, mid_r, pal.text, 1.0);
+                    text(&time_s, small().as_ref(), r - tw, top_r, r, mid_r, if playing { pal.accent_ink } else { pal.sub }, 0.92);
+
+                    // Row 2: Optional compact artist + sleek rounded duration progress bar
+                    let bar_y = (h - sf(8.0)).max(mid_r + sf(9.0));
+                    if !artist.is_empty() && bar_y - mid_r >= sf(11.0) {
+                        text(&artist, small().as_ref(), l, mid_r - sf(1.0), r, bar_y - sf(2.0), pal.sub, 0.85);
+                    }
+                    let bar_h = sf(3.0);
+                    fill_rr(l, bar_y, r, bar_y + bar_h, bar_h * 0.5, pal.track, 1.0);
+                    let fw = ((r - l) * frac).clamp(0.0, r - l);
+                    if fw > 1.0 {
+                        fill_rr(l, bar_y, l + fw, bar_y + bar_h, bar_h * 0.5, pal.accent, 1.0);
+                        disc(l + fw, bar_y + bar_h * 0.5, sf(2.4), pal.accent_ink);
+                    }
+                } else if artist.is_empty() {
+                    text(&title, small().as_ref(), l, cy - sf(7.0), r, cy + sf(7.0), pal.text, 1.0);
+                } else {
+                    text(&title, small().as_ref(), l, cy - sf(13.0), r, cy, pal.text, 1.0);
+                    text(&artist, small().as_ref(), l, cy, r, cy + sf(13.0), pal.sub, 1.0);
+                }
             }
         }
         IT_EVENT => {
@@ -322,7 +403,13 @@ pub fn bar_widget_tip(ty: i32) -> String {
         IT_TIMER => ["Start the focus timer", "Pause the focus timer", "Go on with the focus timer"][super::hooks::focus_view().0.clamp(0, 2) as usize].into(),
         IT_MUSIC => {
             let (title, artist) = bar_song();
-            if artist.is_empty() { title } else { format!("{title}\n{artist}") }
+            let (pos_s, dur_s, _, _) = media_live_timing();
+            let head = if artist.is_empty() { title } else { format!("{title} \u{2014} {artist}") };
+            if dur_s > 0 && !head.is_empty() {
+                format!("{head}\n{} / {} \u{00B7} Click to Play/Pause", bar_fmt_dur(pos_s), bar_fmt_dur(dur_s))
+            } else {
+                head
+            }
         }
         IT_EVENT => bar_event().map_or(String::new(), |(t, when)| format!("{t}\n{when}")),
         IT_BIN => match extra().bin {

@@ -148,6 +148,7 @@ struct App {
     /// Message above the red button, and whether it offers the microphone settings.
     note: Option<(String, bool)>,
     hover: Option<Hit>,
+    cap_hot: Option<aether_ui::caption::CaptionButton>,
     drag: bool,
     tracking: bool,
     ticking: bool,
@@ -379,7 +380,7 @@ impl App {
     }
 
     fn view_h(&self) -> f32 {
-        (self.ht - 56.0 - FOOT_H).max(ROW_H)
+        (self.ht - 82.0 - FOOT_H).max(ROW_H)
     }
 
     fn start_recording(&mut self) {
@@ -460,6 +461,17 @@ impl App {
         cv.set_mica(true);
         cv.backdrop(self.dark);
         let mut hits = Vec::new();
+        crate::chrome::draw_titlebar(
+            &cv,
+            self.h,
+            self.w,
+            self.scale,
+            self.dark,
+            self.accent(),
+            Some("\u{E720}"),
+            "Sound Recorder",
+            self.cap_hot,
+        );
         self.draw_list(&cv, &mut hits);
         self.draw_foot(&cv, &mut hits);
         if self.recording() {
@@ -504,8 +516,8 @@ impl App {
 
     fn draw_list(&self, c: &Canvas, hits: &mut Vec<(Rect, Hit)>) {
         let (text, sub) = self.ink();
-        c.text("Recordings", &self.fonts.title, rc(18.0, 14.0, LIST_W - 12.0, 46.0), text);
-        let (top, bot) = (56.0, 56.0 + self.view_h());
+        c.text("Recordings", &self.fonts.title, rc(18.0, 44.0, LIST_W - 12.0, 74.0), text);
+        let (top, bot) = (82.0, 82.0 + self.view_h());
         c.set_clip(Some(rc(0.0, top, LIST_W, bot)));
         for (i, it) in self.items.iter().enumerate() {
             let y = top + i as f32 * ROW_H - c.glide(1, self.scroll);
@@ -515,7 +527,7 @@ impl App {
             let r = rc(10.0, y + 2.0, LIST_W - 8.0, y + ROW_H - 2.0);
             let chosen = self.sel == Some(i) && !self.recording();
             if chosen || self.hover == Some(Hit::Row(i)) {
-                c.fill(r, 7.0, self.soft(if chosen { 0.10 } else { 0.05 }));
+                c.fill(r, 8.0, self.soft(if chosen { 0.10 } else { 0.05 }));
             }
             if chosen {
                 c.fill(rc(r.left + 1.0, y + 19.0, r.left + 4.0, y + ROW_H - 19.0), 1.5, self.accent());
@@ -530,7 +542,7 @@ impl App {
             hits.push((rc(r.left, r.top.max(top), r.right, r.bottom.min(bot)), Hit::Row(i)));
         }
         c.set_clip(None);
-        c.fill(rc(LIST_W, 0.0, LIST_W + 1.0, self.ht), 0.0, self.soft(0.08));
+        c.fill(rc(LIST_W, crate::chrome::TITLE_H, LIST_W + 1.0, self.ht), 0.0, self.soft(0.08));
     }
 
     fn draw_foot(&self, c: &Canvas, hits: &mut Vec<(Rect, Hit)>) {
@@ -606,9 +618,9 @@ impl App {
         };
         let red = rgba(226, 72, 64, 1.0);
         let live = rec.running() && !rec.paused() && !self.saving;
-        let mid = self.ht * 0.42;
-        c.text(state, &self.fonts.center, rc(l, 30.0, r, 50.0), if live { red } else { sub });
-        c.text(keep(&time_text(rec.seconds())), &self.fonts.clock, rc(l, 54.0, r, 112.0), text);
+        let mid = self.ht * 0.44;
+        c.text(state, &self.fonts.center, rc(l, 52.0, r, 72.0), if live { red } else { sub });
+        c.text(keep(&time_text(rec.seconds())), &self.fonts.clock, rc(l, 76.0, r, 134.0), text);
         let n = (((r - l) / 5.0) as usize).max(10);
         let mut bars = rec.tail(n);
         let empty = n - bars.len();
@@ -624,7 +636,7 @@ impl App {
     fn draw_player(&self, c: &Canvas, hits: &mut Vec<(Rect, Hit)>) {
         let (text, sub) = self.ink();
         let (l, r) = (LIST_W + 32.0, self.w - 32.0);
-        let mut top = 18.0;
+        let mut top = 46.0;
         if let Some((note, settings)) = &self.note {
             let b = rc(l, top, r, top + 40.0);
             c.fill(b, 7.0, rgba(216, 59, 52, if self.dark { 0.22 } else { 0.12 }));
@@ -913,6 +925,29 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         return LRESULT(0);
     }
     match m {
+        WM_NCCALCSIZE | WM_NCHITTEST | WM_NCMOUSEMOVE | 0x02A2 | WM_NCLBUTTONDOWN => {
+            let mut handled = None;
+            with(|a| {
+                handled = crate::chrome::handle_nc_msg(
+                    h,
+                    m,
+                    wp,
+                    lp,
+                    a.scale,
+                    a.w,
+                    a.ht,
+                    0.0,
+                    a.w - crate::chrome::STRIP_W,
+                    &mut a.cap_hot,
+                );
+            });
+            if handled.is_none() && m == WM_NCCALCSIZE {
+                handled = Some(crate::chrome::nc_calc_size(h, wp, lp));
+            }
+            if let Some(res) = handled {
+                return res;
+            }
+        }
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
@@ -980,8 +1015,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     a.at = ((x - l) / (r - l).max(1.0)).clamp(0.0, 1.0) as f64 * a.total();
                     a.redraw();
                 }
+                let cap_changed = crate::chrome::update_client_caption_hover(x, y, a.w, &mut a.cap_hot);
                 let hit = a.hits.iter().rev().find(|(r, _)| inside(r, x, y)).map(|(_, h)| *h);
-                if hit != a.hover {
+                if hit != a.hover || cap_changed {
                     a.hover = hit;
                     a.redraw();
                 }
@@ -992,12 +1028,17 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             with(|a| {
                 a.tracking = false;
                 a.hover = None;
+                a.cap_hot = None;
                 a.redraw();
             });
             return LRESULT(0);
         }
         WM_LBUTTONDOWN => {
             let (x, y) = at(lp);
+            let cap_consumed = with(|a| crate::chrome::handle_client_caption_click(h, x, y, a.w)).unwrap_or(false);
+            if cap_consumed {
+                return LRESULT(0);
+            }
             let hit = with(|a| a.hits.iter().rev().find(|(r, _)| inside(r, x, y)).map(|(_, h)| *h)).flatten();
             if hit == Some(Hit::Wave) {
                 with(|a| {
@@ -1104,6 +1145,7 @@ pub fn run() -> i32 {
         let dark = want_dark();
         apply_frame(h, dark, true);
         let _ = DwmExtendFrameIntoClientArea(h, &MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 });
+        crate::chrome::apply_borderless_frame(h);
         let scale = GetDpiForWindow(h).max(96) as f32 / 96.0;
         let mut cr = RECT::default();
         let _ = GetClientRect(h, &mut cr);
@@ -1141,6 +1183,7 @@ pub fn run() -> i32 {
                 mode: if test { 0 } else { (crate::reg::our_dword(REG_MODE) as usize).min(MODES.len() - 1) },
                 note: None,
                 hover: None,
+                cap_hot: None,
                 drag: false,
                 tracking: false,
                 ticking: false,

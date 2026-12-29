@@ -11,6 +11,7 @@ const REST: Color = Color { r: 0.18, g: 0.77, b: 0.50, a: 1.0 };
 struct Ui<'a> {
     c: &'a Canvas,
     f: &'a ClockFonts,
+    dark: bool,
     hover: Option<Hit>,
     edit: Option<Edit>,
     hits: Vec<(Rect, Hit)>,
@@ -39,8 +40,7 @@ impl Ui<'_> {
     }
 
     fn panel(&self, r: Rect) {
-        self.c.fill(r, 10.0, self.card);
-        self.c.stroke(r, 10.0, self.line, 1.0);
+        crate::chrome::draw_card(self.c, r, 12.0, self.dark, self.card, self.line);
     }
 
     fn button(&mut self, r: Rect, label: &str, strong: bool, h: Hit) {
@@ -180,6 +180,7 @@ impl AppState {
         let mut u = Ui {
             c: &cv,
             f: &self.fonts,
+            dark,
             hover: self.hover,
             edit: self.edit,
             hits: Vec::new(),
@@ -193,11 +194,23 @@ impl AppState {
             hot: if dark { white(0.15) } else { rgba(0, 0, 0, 0.10) },
         };
 
+        crate::chrome::draw_titlebar(
+            &cv,
+            self.hwnd,
+            self.w,
+            self.scale,
+            dark,
+            a,
+            Some("\u{E823}"),
+            "Clock",
+            self.cap_hot,
+        );
+
         for (i, p) in Page::ALL.into_iter().enumerate() {
-            let r = rect(10.0, 16.0 + i as f32 * 40.0, NAV - 20.0, 34.0);
+            let r = rect(10.0, 46.0 + i as f32 * 40.0, NAV - 20.0, 34.0);
             let on = self.page == p;
             if on || u.hover == Some(Hit::Nav(p)) {
-                u.c.fill(r, 6.0, if on { u.hot } else { u.btn });
+                u.c.fill(r, 8.0, if on { u.hot } else { u.btn });
             }
             if on {
                 u.c.fill(rect(r.left + 2.0, r.top + 9.0, 3.0, 16.0), 1.5, u.accent);
@@ -218,7 +231,7 @@ impl AppState {
         }
 
         let (left, right) = (NAV + 14.0, self.w - 20.0);
-        let mut y = 16.0;
+        let mut y = 46.0;
         if let Some(says) = &self.banner {
             let b = Rect { left, top: y, right, bottom: y + 44.0 };
             u.c.fill(b, 8.0, u.accent);

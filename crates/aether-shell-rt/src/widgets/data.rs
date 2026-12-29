@@ -634,12 +634,18 @@ pub fn widgets_on_sample() {
     }
 }
 
-/// `T_WGSEC`: widgets with a moving second hand or countdown.
+/// `T_WGSEC`: widgets with a moving second hand, active media playback timeline, or focus countdown.
 pub fn widgets_on_second() {
     super::hooks::focus_end_if_due(); // only matters where there is no notch
     invalidate_widget_by_id("analog");
     if flip_seconds_active() {
         invalidate_widget_by_id("flipclock");
+    }
+    if MEDIA.borrow().status == 4 {
+        invalidate_widget_by_id("media");
+        if super::hooks::bar_live(crate::bar_plan::Part::Music) {
+            bar_widget_repaint(IT_MUSIC);
+        }
     }
     invalidate_widget_by_id("timer");
     if super::hooks::bar_live(crate::bar_plan::Part::Timer) {

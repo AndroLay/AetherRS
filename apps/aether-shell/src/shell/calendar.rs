@@ -45,7 +45,9 @@ const PAN_ID_CAL_NOTIF_ROW: i32 = 600; // 600..619: single click expands wider, 
 const PAN_ID_CAL_NOTIF_SRC: i32 = 630; // 630..649: clickable app/source badge (opens source app directly)
 const PAN_ID_CAL_NOTIF_OPEN: i32 = 660; // 660..679: expanded card Open button
 const PAN_ID_CAL_NOTIF_COPY: i32 = 690; // 690..709: expanded card Copy button
-const PAN_ID_CAL_NOTIF_X: i32 = 720; // 720..739: Delete / dismiss button
+const PAN_ID_CAL_NOTIF_X: i32 = 720; // 720..739: Delete / dismiss single notification
+const PAN_ID_CAL_NOTIF_GRP: i32 = 750; // 750..769: toggle expand/collapse app group
+const PAN_ID_CAL_NOTIF_GRP_X: i32 = 780; // 780..799: clear entire app notification group
 
 /// Shared icon-only calendar provider tile (Google, Outlook, iCloud, Other apps) with a clean
 /// green checkmark dot when connected. Used by both Taskbar Calendar and Notch Calendar tab.
@@ -135,17 +137,21 @@ static CAL_EV_URLS: SyncCell<RefCell<[String; 3]>> =
 static CAL_NOTIF_SCROLL: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 static CAL_NOTIF_MAX_SCROLL: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 static CAL_NOTIF_EXPANDED: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+static CAL_NOTIF_OPEN_GRP: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 static CAL_NOTIF_LAST_CLICK: SyncCell<Cell<(u64, u64)>> = SyncCell::new(Cell::new((0, 0)));
 static CAL_NOTIF_COPIED: SyncCell<Cell<(u64, u64)>> = SyncCell::new(Cell::new((0, 0)));
 static CAL_NOTIF_VIS: SyncCell<RefCell<Vec<u64>>> = SyncCell::new(RefCell::new(Vec::new()));
+static CAL_NOTIF_GRPS: SyncCell<RefCell<Vec<String>>> = SyncCell::new(RefCell::new(Vec::new()));
 
 pub fn cal_on_close() {
     CAL_Y.set(0);
     CAL_NOTIF_SCROLL.set(0.0);
     CAL_NOTIF_MAX_SCROLL.set(0.0);
     CAL_NOTIF_EXPANDED.set(0);
+    CAL_NOTIF_OPEN_GRP.borrow_mut().clear();
     CAL_NOTIF_LAST_CLICK.set((0, 0));
     CAL_NOTIF_VIS.borrow_mut().clear();
+    CAL_NOTIF_GRPS.borrow_mut().clear();
 }
 
 pub fn cal_wheel(delta: i32) {
@@ -225,14 +231,14 @@ pub fn cal_measure(cw: &mut i32, ch: &mut i32) {
     if CAL_Y.get() == 0 {
         cal_today();
     }
-    let expanded = CAL_NOTIF_EXPANDED.get() != 0;
+    let expanded = CAL_NOTIF_EXPANDED.get() != 0 || !CAL_NOTIF_OPEN_GRP.borrow().is_empty();
     let notifs_len = super::notif_worker::recent_notifications().len();
     let notif_h_dip: i32 = if notifs_len == 0 {
         40 // compact single-row "✓ All caught up" pill
     } else if expanded {
-        248
+        290
     } else {
-        (notifs_len.min(3) as i32 * 52 + 12).clamp(64, 184)
+        (notifs_len.min(3) as i32 * 58 + 14).clamp(72, 200)
     };
     let (sy, sm, sd) = (CAL_SEL_Y.get(), CAL_SEL_M.get(), CAL_SEL_D.get());
     let ev_len = if super::cal_sync::feed_count() > 0 {
@@ -251,9 +257,23 @@ pub fn cal_measure(cw: &mut i32, ch: &mut i32) {
     *ch = s(want_h as f32).min(max_h);
 }
 
-fn cal_notif_card_h(n: &super::notif_worker::NotifRecord, expanded: bool, text_w: f32) -> f32 {
+fn cal_notif_card_h(n: &super::notif_worker::NotifRecord, expanded: bool, in_open_group: bool, text_w: f32) -> f32 {
     if !expanded {
-        return sf(46.0);
+        if in_open_group {
+            // Inside an expanded app group: show full title + up to 3 wrapped lines so messages are clearly readable.
+            let title_h = if n.title.is_empty() {
+                0.0
+            } else {
+                super::core_c1::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), text_w).clamp(sf(15.0), sf(32.0))
+            };
+            let body_h = if n.body.is_empty() {
+                0.0
+            } else {
+                super::core_c1::measure_text_wrap_h(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), text_w).clamp(sf(14.0), sf(48.0))
+            };
+            return (sf(20.0) + title_h + if body_h > 0.0 { body_h + sf(2.0) } else { 0.0 } + sf(8.0)).clamp(sf(52.0), sf(112.0));
+        }
+        return sf(50.0);
     }
     let title_h = if n.title.is_empty() {
         0.0
@@ -300,10 +320,11 @@ pub fn cal_draw(w: f32, h: f32) {
     };
     let cal_block_h = sf(354.0) + agenda_body_h;
     let notif_top = sf(40.0);
+    let has_open_grp = !CAL_NOTIF_OPEN_GRP.borrow().is_empty();
     let notif_bot = if notifs.is_empty() {
         notif_top + sf(38.0) // compact single-row "All caught up" pill
     } else {
-        let max_nb = if expanded_id != 0 { sf(288.0) } else { sf(220.0) };
+        let max_nb = if expanded_id != 0 || has_open_grp { sf(320.0) } else { sf(232.0) };
         (h - cal_block_h - sf(14.0)).clamp(notif_top + sf(56.0), max_nb)
     };
     let dy = notif_bot - sf(94.0);
@@ -335,9 +356,11 @@ pub fn cal_draw(w: f32, h: f32) {
     }
     bt_card(lx, notif_top, rx, notif_bot, sf(11.0), &c_chip, &c_line, 1.0);
     CAL_NOTIF_VIS.borrow_mut().clear();
+    CAL_NOTIF_GRPS.borrow_mut().clear();
     if notifs.is_empty() {
         CAL_NOTIF_SCROLL.set(0.0);
         CAL_NOTIF_MAX_SCROLL.set(0.0);
+        CAL_NOTIF_OPEN_GRP.borrow_mut().clear();
         let empty_msg = if dnd_on {
             "\u{2713} All caught up  \u{00B7}  Do not disturb is on"
         } else {
@@ -352,19 +375,63 @@ pub fn cal_draw(w: f32, h: f32) {
             &c_sub,
         );
     } else {
+        // Group notifications per app (newest group first, newest message first inside each group).
+        struct NotifGroup<'a> {
+            key: String,
+            nl_source: bool,
+            items: Vec<&'a super::notif_worker::NotifRecord>,
+        }
+        let mut groups: Vec<NotifGroup> = Vec::new();
+        for n in &notifs {
+            let key = super::notif_worker::notif_group_key(n);
+            if let Some(g) = groups.iter_mut().find(|g| g.key.eq_ignore_ascii_case(&key)) {
+                g.items.push(n);
+                g.nl_source |= n.nl_source;
+            } else {
+                groups.push(NotifGroup { key, nl_source: n.nl_source, items: vec![n] });
+            }
+        }
+        // Clear stale open-group state if that app no longer has >= 2 notifications.
+        {
+            let mut og = CAL_NOTIF_OPEN_GRP.borrow_mut();
+            if !og.is_empty() && !groups.iter().any(|g| g.items.len() >= 2 && g.key.eq_ignore_ascii_case(&og)) {
+                og.clear();
+            }
+        }
+        let open_grp = CAL_NOTIF_OPEN_GRP.borrow().clone();
+
         let vp_l = lx + sf(4.0);
         let vp_t = notif_top + sf(4.0);
         let vp_r = rx - sf(4.0);
         let vp_b = notif_bot - sf(4.0);
         let vp_h = (vp_b - vp_t).max(sf(40.0));
-        let gap = sf(4.0);
-        let text_w = (vp_r - vp_l - sf(30.0)).max(sf(120.0));
+        let gap = sf(5.0);
+        let text_w = (vp_r - vp_l - sf(42.0)).max(sf(120.0));
+        let grp_hdr_h = sf(30.0);
+        let grp_collapsed_h = sf(66.0);
 
-        let heights: Vec<f32> = notifs
+        let total_h: f32 = groups
             .iter()
-            .map(|n| cal_notif_card_h(n, n.id == CAL_NOTIF_EXPANDED.get(), text_w))
-            .collect();
-        let total_h: f32 = heights.iter().sum::<f32>() + gap * heights.len().saturating_sub(1) as f32;
+            .enumerate()
+            .map(|(gi, g)| {
+                let h_g = if g.items.len() == 1 {
+                    let n = g.items[0];
+                    cal_notif_card_h(n, n.id == CAL_NOTIF_EXPANDED.get(), false, text_w)
+                } else if g.key.eq_ignore_ascii_case(&open_grp) {
+                    let items_h: f32 = g
+                        .items
+                        .iter()
+                        .map(|n| cal_notif_card_h(n, n.id == CAL_NOTIF_EXPANDED.get(), true, text_w - sf(12.0)))
+                        .sum::<f32>()
+                        + sf(4.0) * g.items.len().saturating_sub(1) as f32;
+                    grp_hdr_h + sf(4.0) + items_h + sf(4.0)
+                } else {
+                    grp_collapsed_h
+                };
+                h_g + if gi + 1 < groups.len() { gap } else { 0.0 }
+            })
+            .sum();
+
         let max_scroll = (total_h - vp_h).max(0.0);
         CAL_NOTIF_MAX_SCROLL.set(max_scroll);
         let scroll = CAL_NOTIF_SCROLL.get().clamp(0.0, max_scroll);
@@ -388,20 +455,15 @@ pub fn cal_draw(w: f32, h: f32) {
         let (copied_id, copied_t) = CAL_NOTIF_COPIED.get();
         let mut cur_y = vp_t - scroll;
         let mut vis_ids: Vec<u64> = Vec::new();
+        let mut vis_grps: Vec<String> = Vec::new();
         let nl_accent = rgba(56, 189, 248, 1.0);
         let del_red = rgba(239, 68, 68, 1.0);
         let white = rgba(255, 255, 255, 1.0);
 
-        for (i, n) in notifs.iter().enumerate() {
-            let rh = heights[i];
-            let ry = cur_y;
+        let mut draw_single_card = |n: &super::notif_worker::NotifRecord, card_l: f32, ry: f32, rh: f32, in_grp: bool| {
             let row_b = ry + rh;
-            cur_y = row_b + gap;
-            if row_b <= vp_t || ry >= vp_b {
-                continue;
-            }
-            if vis_ids.len() >= CAL_NOTIF_VIS_MAX as usize {
-                break;
+            if row_b <= vp_t || ry >= vp_b || vis_ids.len() >= CAL_NOTIF_VIS_MAX as usize {
+                return;
             }
             let slot = vis_ids.len() as i32;
             vis_ids.push(n.id);
@@ -420,56 +482,70 @@ pub fn cal_draw(w: f32, h: f32) {
             };
             let when = super::notif_worker::format_notif_when(&n.time, n.tick_ms);
 
-            // Row surface & click target (registered FIRST so inner buttons registered after take priority!)
             if exp {
                 let card_bg = if LIGHT.get() { rgba(255, 255, 255, 0.72) } else { rgba(255, 255, 255, 0.065) };
-                bt_card(vp_l, ry, content_r, row_b, sf(9.0), &card_bg, &bar_col, 1.0);
+                bt_card(card_l, ry, content_r, row_b, sf(9.0), &card_bg, &bar_col, 1.0);
+            } else if in_grp {
+                let sub_bg = if LIGHT.get() { rgba(255, 255, 255, 0.50) } else { rgba(255, 255, 255, 0.04) };
+                bt_card(card_l, ry, content_r, row_b, sf(8.0), &sub_bg, &c_line, 0.85);
             }
             if hit_b > hit_t {
-                pan_hover(vp_l, hit_t, content_r, hit_b, sf(9.0), PAN_ID_CAL_NOTIF_ROW + slot);
+                pan_hover(card_l, hit_t, content_r, hit_b, sf(9.0), PAN_ID_CAL_NOTIF_ROW + slot);
             }
-            fill_rr(vp_l + sf(4.0), ry + sf(6.0), vp_l + sf(7.0), row_b - sf(6.0), sf(1.5), bar_col, 1.0);
+            fill_rr(card_l + sf(4.0), ry + sf(6.0), card_l + sf(6.5), row_b - sf(6.0), sf(1.2), bar_col, if in_grp { 0.72 } else { 1.0 });
 
-            // Top row: clickable App · Source pill + timestamp (+ quick × on collapsed)
             let x_sz = sf(20.0);
             let x_l = content_r - sf(4.0) - x_sz;
             let time_r = if exp { content_r - sf(8.0) } else { x_l - sf(4.0) };
-            let tw = super::core_c1::measure_text(&when, TF_XS.borrow().as_ref()).min(sf(88.0));
-            let badge_l = vp_l + sf(12.0);
-            let badge_max_r = (time_r - tw - sf(8.0)).max(badge_l + sf(48.0));
-            let badge_txt = format!("{app_src} \u{2197}");
-            let bw = (super::core_c1::measure_text(&badge_txt, TF_XS.borrow().as_ref()) + sf(10.0))
-                .min(badge_max_r - badge_l)
-                .max(sf(40.0));
+            let tw = super::core_c1::measure_text(&when, TF_XS.borrow().as_ref()).min(sf(96.0));
+            let badge_l = card_l + sf(11.0);
             let badge_t = ry + sf(4.0);
             let badge_b = badge_t + sf(18.0);
-            let badge_bg = D2D1_COLOR_F { r: bar_col.r, g: bar_col.g, b: bar_col.b, a: if LIGHT.get() { 0.14 } else { 0.18 } };
-            fill_rr(badge_l, badge_t, badge_l + bw, badge_b, sf(6.0), badge_bg, 1.0);
-            if badge_b > vp_t && badge_t < vp_b {
-                pan_hover(badge_l, badge_t.max(vp_t), badge_l + bw, badge_b.min(vp_b), sf(6.0), PAN_ID_CAL_NOTIF_SRC + slot);
+
+            if !in_grp {
+                let badge_max_r = (time_r - tw - sf(8.0)).max(badge_l + sf(48.0));
+                let badge_txt = format!("{app_src} \u{2197}");
+                let bw = (super::core_c1::measure_text(&badge_txt, TF_XS.borrow().as_ref()) + sf(10.0))
+                    .min(badge_max_r - badge_l)
+                    .max(sf(40.0));
+                let badge_bg = D2D1_COLOR_F { r: bar_col.r, g: bar_col.g, b: bar_col.b, a: if LIGHT.get() { 0.14 } else { 0.18 } };
+                fill_rr(badge_l, badge_t, badge_l + bw, badge_b, sf(6.0), badge_bg, 1.0);
+                if badge_b > vp_t && badge_t < vp_b {
+                    pan_hover(badge_l, badge_t.max(vp_t), badge_l + bw, badge_b.min(vp_b), sf(6.0), PAN_ID_CAL_NOTIF_SRC + slot);
+                }
+                text(&badge_txt, TF_XS.borrow().as_ref(), badge_l + sf(5.0), badge_t, badge_l + bw - sf(3.0), badge_b, bar_col, 1.0);
+                text(&when, TF_XS.borrow().as_ref(), time_r - tw, badge_t, time_r, badge_b, c_sub, 1.0);
+            } else {
+                // Inside an expanded group: show sender/title cleanly on top left and timestamp on top right + crisp ×
+                let top_lbl = if !n.title.is_empty() { n.title.as_str() } else { app_src.as_str() };
+                text(crate::lang::keep(top_lbl), TF_SS.borrow().as_ref(), badge_l, badge_t, (time_r - tw - sf(6.0)).max(badge_l + sf(40.0)), badge_b, c_text, 1.0);
+                text(&when, TF_XS.borrow().as_ref(), time_r - tw, badge_t, time_r, badge_b, c_sub, 1.0);
             }
-            text(&badge_txt, TF_XS.borrow().as_ref(), badge_l + sf(5.0), badge_t, badge_l + bw - sf(3.0), badge_b, bar_col, 1.0);
-            text(&when, TF_XS.borrow().as_ref(), time_r - tw, badge_t, time_r, badge_b, c_sub, 1.0);
 
             if !exp {
-                let x_t = ry + (rh - x_sz) * 0.5;
+                let x_t = ry + sf(4.0);
                 if x_t + x_sz > vp_t && x_t < vp_b {
                     pan_hover(x_l, x_t.max(vp_t), x_l + x_sz, (x_t + x_sz).min(vp_b), sf(6.0), PAN_ID_CAL_NOTIF_X + slot);
                 }
                 glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), x_l + x_sz * 0.5, x_t + x_sz * 0.5, sf(6.5), c_sub, 0.85);
-                let detail = if !n.title.is_empty() && !n.body.is_empty() {
-                    format!("{} \u{2014} {}", n.title, n.body)
-                } else if !n.title.is_empty() {
-                    n.title.clone()
+                if in_grp {
+                    let body_txt = if !n.body.is_empty() { n.body.as_str() } else { n.title.as_str() };
+                    super::core_c1::text_wrap(crate::lang::keep(body_txt), TF_XS.borrow().as_ref(), badge_l, badge_b + sf(2.0), content_r - sf(10.0), row_b - sf(4.0), c_sub, 1.0);
                 } else {
-                    n.body.clone()
-                };
-                text(&detail, TF_XS.borrow().as_ref(), badge_l, badge_b + sf(2.0), x_l - sf(6.0), row_b - sf(3.0), c_text, 1.0);
+                    let detail = if !n.title.is_empty() && !n.body.is_empty() {
+                        format!("{} \u{2014} {}", n.title, n.body)
+                    } else if !n.title.is_empty() {
+                        n.title.clone()
+                    } else {
+                        n.body.clone()
+                    };
+                    text(crate::lang::keep(&detail), TF_XS.borrow().as_ref(), badge_l, badge_b + sf(2.0), x_l - sf(6.0), row_b - sf(3.0), c_text, 1.0);
+                }
             } else {
                 // Expanded rich view: full multi-line title + body + Open / Copy / Delete action pills!
                 let mut ty = badge_b + sf(5.0);
                 let tr = content_r - sf(10.0);
-                if !n.title.is_empty() {
+                if !n.title.is_empty() && !in_grp {
                     let th = super::core_c1::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), tr - badge_l).clamp(sf(16.0), sf(42.0));
                     super::core_c1::text_wrap(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), badge_l, ty, tr, ty + th, c_text, 1.0);
                     ty += th + sf(3.0);
@@ -478,13 +554,11 @@ pub fn cal_draw(w: f32, h: f32) {
                     let bh = (row_b - sf(34.0) - ty).max(sf(15.0));
                     super::core_c1::text_wrap(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), badge_l, ty, tr, ty + bh, c_sub, 1.0);
                 }
-                // Action pills row at bottom of expanded card
                 let ab_b = row_b - sf(6.0);
                 let ab_t = ab_b - sf(22.0);
                 let mut ax = badge_l;
                 let btn_gap = sf(6.0);
 
-                // 1. Open pill (accent)
                 let open_w = sf(58.0);
                 fill_rr(ax, ab_t, ax + open_w, ab_b, sf(7.0), bar_col, 1.0);
                 if ab_b > vp_t && ab_t < vp_b {
@@ -493,7 +567,6 @@ pub fn cal_draw(w: f32, h: f32) {
                 wf_text_c("Open", TF_XS.borrow().as_ref(), ax + open_w * 0.5, ab_t, ab_b, &white);
                 ax += open_w + btn_gap;
 
-                // 2. Copy pill
                 let is_copied = copied_id == n.id && now_ms.saturating_sub(copied_t) < 1600;
                 let copy_lbl = if is_copied { "Copied" } else { "Copy" };
                 let copy_w = sf(58.0);
@@ -503,7 +576,6 @@ pub fn cal_draw(w: f32, h: f32) {
                 }
                 wf_text_c(copy_lbl, TF_XS.borrow().as_ref(), ax + copy_w * 0.5, ab_t, ab_b, if is_copied { &bar_col } else { &c_text });
 
-                // 3. Delete pill (right-aligned, crimson tint)
                 let del_w = sf(62.0);
                 let del_l = tr - del_w;
                 let del_bg = D2D1_COLOR_F { r: del_red.r, g: del_red.g, b: del_red.b, a: if LIGHT.get() { 0.12 } else { 0.18 } };
@@ -513,8 +585,121 @@ pub fn cal_draw(w: f32, h: f32) {
                 }
                 wf_text_c("Delete", TF_XS.borrow().as_ref(), del_l + del_w * 0.5, ab_t, ab_b, &del_red);
             }
+        };
+
+        for g in &groups {
+            if g.items.len() == 1 {
+                let n = g.items[0];
+                let rh = cal_notif_card_h(n, n.id == CAL_NOTIF_EXPANDED.get(), false, text_w);
+                draw_single_card(n, vp_l, cur_y, rh, false);
+                cur_y += rh + gap;
+            } else {
+                let is_open = g.key.eq_ignore_ascii_case(&open_grp);
+                let bar_col = if g.nl_source { nl_accent } else { c_accent };
+                let newest = g.items[0];
+                let when = super::notif_worker::format_notif_when(&newest.time, newest.tick_ms);
+                let gslot = if vis_grps.len() < CAL_NOTIF_VIS_MAX as usize {
+                    let s_i = vis_grps.len() as i32;
+                    vis_grps.push(g.key.clone());
+                    Some(s_i)
+                } else {
+                    None
+                };
+
+                if !is_open {
+                    // Collapsed App Group Card with subtle stacked-card deck layer + group × button
+                    let ry = cur_y;
+                    let row_b = ry + grp_collapsed_h;
+                    cur_y = row_b + gap;
+                    if row_b <= vp_t || ry >= vp_b {
+                        continue;
+                    }
+                    // Stacked paper hint underneath
+                    fill_rr(vp_l + sf(8.0), row_b - sf(4.0), content_r - sf(8.0), row_b, sf(5.0), c_line, 0.55);
+                    let card_b = row_b - sf(3.0);
+                    let grp_bg = if LIGHT.get() { rgba(255, 255, 255, 0.62) } else { rgba(255, 255, 255, 0.05) };
+                    bt_card(vp_l, ry, content_r, card_b, sf(9.0), &grp_bg, &c_line, 1.0);
+                    if let Some(gs) = gslot {
+                        pan_hover(vp_l, ry.max(vp_t), content_r, card_b.min(vp_b), sf(9.0), PAN_ID_CAL_NOTIF_GRP + gs);
+                    }
+                    fill_rr(vp_l + sf(4.0), ry + sf(6.0), vp_l + sf(7.0), card_b - sf(6.0), sf(1.5), bar_col, 1.0);
+
+                    // Top row: App badge + Count pill + timestamp + chevron + Group Clear ×
+                    let x_sz = sf(20.0);
+                    let x_l = content_r - sf(5.0) - x_sz;
+                    let x_t = ry + sf(5.0);
+                    let chev_l = x_l - sf(18.0);
+                    let time_r = chev_l - sf(4.0);
+                    let tw = super::core_c1::measure_text(&when, TF_XS.borrow().as_ref()).min(sf(92.0));
+                    let bl = vp_l + sf(12.0);
+                    let bt = ry + sf(5.0);
+                    let bb = bt + sf(18.0);
+                    let cnt_s = format!("{}", g.items.len());
+                    let cnt_w = (super::core_c1::measure_text(&cnt_s, TF_XS.borrow().as_ref()) + sf(12.0)).max(sf(20.0));
+                    let max_app_w = (time_r - tw - cnt_w - sf(14.0) - bl).max(sf(48.0));
+                    let app_w = (super::core_c1::measure_text(&g.key, TF_XS.borrow().as_ref()) + sf(10.0)).min(max_app_w);
+                    let badge_bg = D2D1_COLOR_F { r: bar_col.r, g: bar_col.g, b: bar_col.b, a: if LIGHT.get() { 0.14 } else { 0.19 } };
+                    fill_rr(bl, bt, bl + app_w, bb, sf(6.0), badge_bg, 1.0);
+                    text(crate::lang::keep(&g.key), TF_XS.borrow().as_ref(), bl + sf(5.0), bt, bl + app_w - sf(3.0), bb, bar_col, 1.0);
+                    let cl = bl + app_w + sf(5.0);
+                    fill_rr(cl, bt + sf(1.0), cl + cnt_w, bb - sf(1.0), sf(8.0), bar_col, 0.92);
+                    wf_text_c(&cnt_s, TF_XS.borrow().as_ref(), cl + cnt_w * 0.5, bt, bb, &white);
+                    text(&when, TF_XS.borrow().as_ref(), time_r - tw, bt, time_r, bb, c_sub, 1.0);
+                    glyph(0xE70D, TF_GLYPH_SM.borrow().as_ref(), chev_l + sf(8.0), (bt + bb) * 0.5, sf(6.5), c_sub, 0.85);
+                    if let Some(gs) = gslot {
+                        if x_t + x_sz > vp_t && x_t < vp_b {
+                            pan_hover(x_l, x_t.max(vp_t), x_l + x_sz, (x_t + x_sz).min(vp_b), sf(6.0), PAN_ID_CAL_NOTIF_GRP_X + gs);
+                        }
+                    }
+                    glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), x_l + x_sz * 0.5, x_t + x_sz * 0.5, sf(6.5), c_sub, 0.88);
+
+                    // Preview of latest message + "+N more" hint
+                    let preview = if !newest.title.is_empty() && !newest.body.is_empty() {
+                        format!("{} \u{2014} {}", newest.title, newest.body)
+                    } else if !newest.title.is_empty() {
+                        newest.title.clone()
+                    } else {
+                        newest.body.clone()
+                    };
+                    text(crate::lang::keep(&preview), TF_XS.borrow().as_ref(), bl, bb + sf(3.0), content_r - sf(10.0), bb + sf(20.0), c_text, 1.0);
+                    let more = format!("+{} more from {} \u{00B7} Click to expand", g.items.len() - 1, g.key);
+                    text(&more, TF_XS.borrow().as_ref(), bl, bb + sf(20.0), content_r - sf(10.0), card_b - sf(3.0), c_sub, 0.9);
+                } else {
+                    // Expanded App Group: sticky-style header with Group × + scrollable list of full messages each with its own ×!
+                    let hy = cur_y;
+                    let hb = hy + grp_hdr_h;
+                    if hb > vp_t && hy < vp_b {
+                        let hdr_bg = D2D1_COLOR_F { r: bar_col.r, g: bar_col.g, b: bar_col.b, a: if LIGHT.get() { 0.12 } else { 0.16 } };
+                        bt_card(vp_l, hy, content_r, hb, sf(8.0), &hdr_bg, &bar_col, 0.85);
+                        if let Some(gs) = gslot {
+                            pan_hover(vp_l, hy.max(vp_t), content_r, hb.min(vp_b), sf(8.0), PAN_ID_CAL_NOTIF_GRP + gs);
+                        }
+                        let x_sz = sf(20.0);
+                        let x_l = content_r - sf(5.0) - x_sz;
+                        let x_t = hy + (grp_hdr_h - x_sz) * 0.5;
+                        let chev_l = x_l - sf(18.0);
+                        let hdr_lbl = format!("{} ({})", g.key, g.items.len());
+                        text(crate::lang::keep(&hdr_lbl), TF_SS.borrow().as_ref(), vp_l + sf(10.0), hy, chev_l - sf(6.0), hb, bar_col, 1.0);
+                        glyph(0xE70E, TF_GLYPH_SM.borrow().as_ref(), chev_l + sf(8.0), (hy + hb) * 0.5, sf(6.5), bar_col, 0.9);
+                        if let Some(gs) = gslot {
+                            if x_t + x_sz > vp_t && x_t < vp_b {
+                                pan_hover(x_l, x_t.max(vp_t), x_l + x_sz, (x_t + x_sz).min(vp_b), sf(6.0), PAN_ID_CAL_NOTIF_GRP_X + gs);
+                            }
+                        }
+                        glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), x_l + x_sz * 0.5, x_t + x_sz * 0.5, sf(6.5), del_red, 0.92);
+                    }
+                    cur_y = hb + sf(4.0);
+                    for n in &g.items {
+                        let rh = cal_notif_card_h(n, n.id == CAL_NOTIF_EXPANDED.get(), true, text_w - sf(12.0));
+                        draw_single_card(n, vp_l + sf(8.0), cur_y, rh, true);
+                        cur_y += rh + sf(4.0);
+                    }
+                    cur_y += gap;
+                }
+            }
         }
         *CAL_NOTIF_VIS.borrow_mut() = vis_ids;
+        *CAL_NOTIF_GRPS.borrow_mut() = vis_grps;
 
         {
             let rt_g = RT.borrow();
@@ -786,10 +971,39 @@ pub fn cal_activate(id: i32) {
         super::cal_sync::sign_out_all();
     } else if id == PAN_ID_CAL_CLEAR_NOTIF {
         super::notif_worker::clear_notifications();
-        let was_exp = CAL_NOTIF_EXPANDED.get() != 0;
+        let was_exp = CAL_NOTIF_EXPANDED.get() != 0 || !CAL_NOTIF_OPEN_GRP.borrow().is_empty();
         CAL_NOTIF_EXPANDED.set(0);
+        CAL_NOTIF_OPEN_GRP.borrow_mut().clear();
         CAL_NOTIF_SCROLL.set(0.0);
         if was_exp {
+            super::panel::panel_resize_current();
+            return;
+        }
+    } else if (PAN_ID_CAL_NOTIF_GRP..PAN_ID_CAL_NOTIF_GRP + CAL_NOTIF_VIS_MAX).contains(&id) {
+        let slot = (id - PAN_ID_CAL_NOTIF_GRP) as usize;
+        if let Some(key) = CAL_NOTIF_GRPS.borrow().get(slot).cloned() {
+            let mut og = CAL_NOTIF_OPEN_GRP.borrow_mut();
+            if og.eq_ignore_ascii_case(&key) {
+                og.clear();
+            } else {
+                *og = key;
+            }
+            drop(og);
+            CAL_NOTIF_EXPANDED.set(0);
+            CAL_NOTIF_SCROLL.set(0.0);
+            super::panel::panel_resize_current();
+            return;
+        }
+    } else if (PAN_ID_CAL_NOTIF_GRP_X..PAN_ID_CAL_NOTIF_GRP_X + CAL_NOTIF_VIS_MAX).contains(&id) {
+        let slot = (id - PAN_ID_CAL_NOTIF_GRP_X) as usize;
+        if let Some(key) = CAL_NOTIF_GRPS.borrow().get(slot).cloned() {
+            super::notif_worker::dismiss_notification_group(&key);
+            let was_open = CAL_NOTIF_OPEN_GRP.borrow().eq_ignore_ascii_case(&key);
+            if was_open {
+                CAL_NOTIF_OPEN_GRP.borrow_mut().clear();
+            }
+            CAL_NOTIF_EXPANDED.set(0);
+            CAL_NOTIF_SCROLL.set(0.0);
             super::panel::panel_resize_current();
             return;
         }

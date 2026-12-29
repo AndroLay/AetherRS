@@ -354,6 +354,7 @@ struct AppState {
     /// First row shown in the lists (mouse wheel).
     top_row: usize,
     hover: Option<Hit>,
+    cap_hot: Option<aether_ui::caption::CaptionButton>,
     hits: Vec<(Rect, Hit)>,
     tracking: bool,
     persist_state: bool,
@@ -925,6 +926,29 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     let at = || (((lp.0 & 0xFFFF) as i16) as f32, (((lp.0 >> 16) & 0xFFFF) as i16) as f32);
 
     match msg {
+        WM_NCCALCSIZE | WM_NCHITTEST | WM_NCMOUSEMOVE | 0x02A2 | WM_NCLBUTTONDOWN => {
+            let mut handled = None;
+            with(|st| {
+                handled = crate::chrome::handle_nc_msg(
+                    h,
+                    msg,
+                    wp,
+                    lp,
+                    st.scale,
+                    st.w,
+                    st.h,
+                    0.0,
+                    st.w - crate::chrome::STRIP_W,
+                    &mut st.cap_hot,
+                );
+            });
+            if handled.is_none() && msg == WM_NCCALCSIZE {
+                handled = Some(crate::chrome::nc_calc_size(h, wp, lp));
+            }
+            if let Some(res) = handled {
+                return res;
+            }
+        }
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => {
             if wp.0 as u32 == SIZE_MINIMIZED {
@@ -1012,8 +1036,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     let _ = TrackMouseEvent(&mut tme);
                     st.tracking = true;
                 }
-                let hit = st.hit_at(px / st.scale, py / st.scale);
-                if hit != st.hover {
+                let (dx, dy) = (px / st.scale, py / st.scale);
+                let cap_changed = crate::chrome::update_client_caption_hover(dx, dy, st.w, &mut st.cap_hot);
+                let hit = st.hit_at(dx, dy);
+                if hit != st.hover || cap_changed {
                     st.hover = hit;
                     st.redraw();
                 }
@@ -1023,7 +1049,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSELEAVE => {
             with(|st| {
                 st.tracking = false;
-                if st.hover.take().is_some() {
+                let had_cap = st.cap_hot.take().is_some();
+                if st.hover.take().is_some() || had_cap {
                     st.redraw();
                 }
             });
@@ -1031,6 +1058,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_LBUTTONDOWN => {
             let (px, py) = at();
+            let cap_consumed = with(|st| {
+                crate::chrome::handle_client_caption_click(h, px / st.scale, py / st.scale, st.w)
+            })
+            .unwrap_or(false);
+            if cap_consumed {
+                return LRESULT(0);
+            }
             let q = with(|st| {
                 let hit = st.hit_at(px / st.scale, py / st.scale);
                 let q = st.click(hit);
@@ -1260,6 +1294,7 @@ fn new_state(hwnd: HWND, saved: Saved, scale: f32, size: (f32, f32)) -> Box<AppS
         ringing: None,
         top_row: 0,
         hover: None,
+        cap_hot: None,
         hits: Vec::new(),
         tracking: false,
         persist_state: false,
@@ -1343,6 +1378,7 @@ pub fn run() -> i32 {
     let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
     unsafe {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        crate::chrome::apply_borderless_frame(hwnd);
     }
 
     let mut cr = RECT::default();

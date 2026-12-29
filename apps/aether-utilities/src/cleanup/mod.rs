@@ -30,7 +30,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::{ExtractIconExW, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use aether_ui::caption::CaptionButton;
 use crate::canvas::{Canvas, Color, Font, Rect};
+use crate::chrome;
 use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
 use crate::wide::{pcw, to_wide_z};
 use scan::{CleanCategory, CleanReport, DriveInfo, StorageBucket};
@@ -140,6 +142,7 @@ struct AppState {
     status: String,
     scroll: f32,
     hover: Hit,
+    cap_hot: Option<CaptionButton>,
     hits: Vec<(Rect, Hit)>,
     scan_gen: u64,
     dry_run: bool,
@@ -469,7 +472,7 @@ impl AppState {
     }
 
     fn max_scroll(&self) -> f32 {
-        let list_h = (self.h - 240.0).max(120.0);
+        let list_h = (self.h - 280.0).max(120.0);
         let content_h = match self.tab {
             Tab::Cleanup => self.cats.len() as f32 * 60.0 + 48.0,
             Tab::Developer => self.dev_targets.len() as f32 * 62.0 + 54.0,
@@ -503,7 +506,7 @@ impl AppState {
         let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
         let btn_hov = if dark { rgba(255, 255, 255, 0.14) } else { rgba(242, 242, 246, 0.98) };
 
-        let f_h1 = Font::new("Segoe UI Variable Display", 20.0, 600, false, self.scale);
+        let f_h1 = Font::new("Segoe UI Variable Display", 17.5, 600, false, self.scale);
         let f_sec = Font::new("Segoe UI Variable Text", 13.0, 600, false, self.scale);
         let f_body = Font::new("Segoe UI Variable Text", 13.0, 500, false, self.scale);
         let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
@@ -518,14 +521,26 @@ impl AppState {
         } else {
             "Disk Cleanup & Storage"
         };
-        c.text(title_str, &f_h1, Rect { left: pad, top: 14.0, right: self.w - 180.0, bottom: 44.0 }, text);
+        chrome::draw_titlebar(
+            c,
+            self.hwnd,
+            self.w,
+            self.scale,
+            dark,
+            self.accent,
+            Some("\u{E74D}"),
+            title_str,
+            self.cap_hot,
+        );
 
-        // Drive selector pills on the top right.
+        // Subheader row + Drive selector pills cleanly below the borderless Mica title strip.
+        let hdr_y = 44.0f32;
+        c.text("Drives & Storage", &f_h1, Rect { left: pad, top: hdr_y, right: 240.0, bottom: hdr_y + 28.0 }, text);
         let mut dx = self.w - pad;
         for (i, d) in self.drives.iter().enumerate().rev() {
             let lbl = format!("{} {}", d.root.trim_end_matches('\\'), d.label);
-            let tw = c.text_w(&lbl, &f_sub).min(120.0) + 22.0;
-            let r = Rect { left: dx - tw, top: 16.0, right: dx, bottom: 42.0 };
+            let tw = c.text_w(&lbl, &f_sub).min(130.0) + 26.0;
+            let r = Rect { left: dx - tw, top: hdr_y + 1.0, right: dx, bottom: hdr_y + 28.0 };
             let active = i == self.drive_idx;
             let bg = if active {
                 self.accent
@@ -534,62 +549,83 @@ impl AppState {
             } else {
                 btn_bg
             };
-            c.fill(r, 6.0, bg);
+            c.fill(r, 13.5, bg);
             if !active {
-                c.stroke(r, 6.0, border, 1.0);
+                c.stroke(r, 13.5, border, 1.0);
             }
             c.text(&lbl, &f_btn, r, if active { rgba(255, 255, 255, 1.0) } else { text });
             self.hits.push((r, Hit::Drive(i)));
             dx -= tw + 8.0;
         }
 
-        // Drive capacity summary card.
-        let cap_r = Rect { left: pad, top: 52.0, right: self.w - pad, bottom: 112.0 };
-        c.fill(cap_r, 8.0, card);
-        c.stroke(cap_r, 8.0, border, 1.0);
+        // Drive capacity summary card (modern rounded glass card with specular rim & percentage pill).
+        let cap_r = Rect { left: pad, top: 82.0, right: self.w - pad, bottom: 148.0 };
+        chrome::draw_card(c, cap_r, 12.0, dark, card, border);
         if let Some(d) = self.drives.get(self.drive_idx) {
+            let frac = (d.used() as f64 / d.total.max(1) as f64).clamp(0.0, 1.0) as f32;
+            let bar_col = if frac > 0.90 {
+                rgba(224, 78, 78, 1.0)
+            } else if frac > 0.78 {
+                rgba(235, 168, 52, 1.0)
+            } else {
+                self.accent
+            };
+            let ico_r = Rect { left: cap_r.left + 14.0, top: cap_r.top + 11.0, right: cap_r.left + 34.0, bottom: cap_r.top + 31.0 };
+            c.fill(ico_r, 6.0, Color { a: if dark { 0.18 } else { 0.13 }, ..bar_col });
+            c.text("\u{EDA2}", &f_ico, ico_r, bar_col);
+
             let head = format!("{} ({})", d.label, d.root.trim_end_matches('\\'));
-            c.text(&head, &f_sec, Rect { left: cap_r.left + 14.0, top: cap_r.top + 10.0, right: cap_r.left + 320.0, bottom: cap_r.top + 30.0 }, text);
+            let hw = c.text_w(&head, &f_sec).min(240.0) + 4.0;
+            c.text(&head, &f_sec, Rect { left: ico_r.right + 10.0, top: cap_r.top + 11.0, right: ico_r.right + 10.0 + hw, bottom: cap_r.top + 31.0 }, text);
+
+            let pct_s = format!("{}% used", (frac * 100.0).round() as u32);
+            let pw = c.text_w(&pct_s, &f_sub) + 14.0;
+            let pr = Rect { left: ico_r.right + 18.0 + hw, top: cap_r.top + 12.0, right: ico_r.right + 18.0 + hw + pw, bottom: cap_r.top + 30.0 };
+            c.fill(pr, 9.0, Color { a: if dark { 0.22 } else { 0.14 }, ..bar_col });
+            c.text(&pct_s, &f_sub, Rect { left: pr.left + 7.0, top: pr.top + 1.0, right: pr.right - 4.0, bottom: pr.bottom }, bar_col);
+
             let stats = format!(
-                "{} used  /  {} free  of  {}",
+                "{} used  \u{b7}  {} free  of  {}",
                 scan::fmt_bytes(d.used()),
                 scan::fmt_bytes(d.free),
                 scan::fmt_bytes(d.total)
             );
             let sw = c.text_w(&stats, &f_sub) + 8.0;
-            c.text(&stats, &f_sub, Rect { left: cap_r.right - 14.0 - sw, top: cap_r.top + 12.0, right: cap_r.right - 14.0, bottom: cap_r.top + 30.0 }, sub);
+            c.text(&stats, &f_sub, Rect { left: cap_r.right - 14.0 - sw, top: cap_r.top + 13.0, right: cap_r.right - 14.0, bottom: cap_r.top + 31.0 }, sub);
 
-            let bar_r = Rect { left: cap_r.left + 14.0, top: cap_r.top + 38.0, right: cap_r.right - 14.0, bottom: cap_r.top + 48.0 };
-            c.fill(bar_r, 5.0, if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.08) });
-            let frac = (d.used() as f64 / d.total.max(1) as f64).clamp(0.0, 1.0) as f32;
+            let bar_r = Rect { left: cap_r.left + 14.0, top: cap_r.top + 43.0, right: cap_r.right - 14.0, bottom: cap_r.top + 54.0 };
+            c.fill(bar_r, 5.5, if dark { rgba(255, 255, 255, 0.085) } else { rgba(0, 0, 0, 0.075) });
             let fill_w = (bar_r.right - bar_r.left) * frac;
             if fill_w > 2.0 {
-                let bar_col = if frac > 0.90 { rgba(224, 78, 78, 1.0) } else { self.accent };
-                c.fill(Rect { left: bar_r.left, top: bar_r.top, right: bar_r.left + fill_w, bottom: bar_r.bottom }, 5.0, bar_col);
+                c.fill(Rect { left: bar_r.left, top: bar_r.top, right: bar_r.left + fill_w, bottom: bar_r.bottom }, 5.5, bar_col);
             }
         }
 
-        // Tabs: Disk Cleanup | Developer | Applications | Storage Usage | Disk map
-        let tab_y = 122.0f32;
-        // As wide as their words, which are longer in some languages.
-        let wide = |s: &str, least: f32| (c.text_w(s, &f_btn) + 20.0).max(least);
-        let mut left = pad;
-        for (t, label) in [
+        // Tabs: Disk Cleanup | Developer | Applications | Storage Usage | Disk map inside a subtle pill strip.
+        let tab_y = 158.0f32;
+        let wide = |s: &str, least: f32| (c.text_w(s, &f_btn) + 22.0).max(least);
+        let tabs = [
             (Tab::Cleanup, "Disk Cleanup"),
             (Tab::Developer, "Developer"),
             (Tab::Apps, "Applications"),
             (Tab::Storage, "Storage Usage"),
             (Tab::Map, "Disk map"),
-        ] {
-            let r = Rect { left, top: tab_y, right: left + wide(label, 78.0), bottom: tab_y + 32.0 };
+        ];
+        let tabs_total_w: f32 = tabs.iter().map(|(_, l)| wide(l, 78.0) + 4.0).sum::<f32>() + 4.0;
+        let strip_r = Rect { left: pad, top: tab_y - 2.0, right: (pad + tabs_total_w).min(self.w - pad - 108.0), bottom: tab_y + 34.0 };
+        c.fill(strip_r, 10.0, if dark { rgba(255, 255, 255, 0.04) } else { rgba(0, 0, 0, 0.04) });
+        c.stroke(strip_r, 10.0, border, 1.0);
+        let mut left = pad + 4.0;
+        for (t, label) in tabs {
+            let r = Rect { left, top: tab_y + 1.0, right: left + wide(label, 78.0), bottom: tab_y + 31.0 };
             left = r.right + 4.0;
             let active = self.tab == t;
             if active || self.hover == Hit::Tab(t) {
-                c.fill(r, 6.0, if active { btn_hov } else { row_hov });
+                c.fill(r, 7.5, if active { btn_hov } else { row_hov });
             }
             c.text(label, &f_btn, r, if active { text } else { sub });
             if active {
-                c.fill(Rect { left: r.left + 16.0, top: r.bottom - 3.0, right: r.right - 16.0, bottom: r.bottom }, 1.5, self.accent);
+                c.fill(Rect { left: r.left + 16.0, top: r.bottom - 2.5, right: r.right - 16.0, bottom: r.bottom }, 1.25, self.accent);
             }
             self.hits.push((r, Hit::Tab(t)));
         }
@@ -601,16 +637,15 @@ impl AppState {
             _ => self.scanning,
         };
         let rescan = if tab_busy { "Scanning..." } else { "Re-scan" };
-        let rescan_r = Rect { left: self.w - pad - wide(rescan, 80.0), top: tab_y, right: self.w - pad, bottom: tab_y + 30.0 };
-        c.fill(rescan_r, 6.0, if self.hover == Hit::Rescan { btn_hov } else { btn_bg });
-        c.stroke(rescan_r, 6.0, border, 1.0);
+        let rescan_r = Rect { left: self.w - pad - wide(rescan, 86.0), top: tab_y, right: self.w - pad, bottom: tab_y + 32.0 };
+        c.fill(rescan_r, 8.0, if self.hover == Hit::Rescan { btn_hov } else { btn_bg });
+        c.stroke(rescan_r, 8.0, border, 1.0);
         c.text(rescan, &f_btn, rescan_r, text);
         self.hits.push((rescan_r, Hit::Rescan));
 
         // Main scrollable content card.
-        let list_r = Rect { left: pad, top: 162.0, right: self.w - pad, bottom: self.h - 70.0 };
-        c.fill(list_r, 8.0, card);
-        c.stroke(list_r, 8.0, border, 1.0);
+        let list_r = Rect { left: pad, top: 202.0, right: self.w - pad, bottom: self.h - 70.0 };
+        chrome::draw_card(c, list_r, 12.0, dark, card, border);
         c.set_clip(Some(list_r));
 
         match self.tab {
@@ -957,7 +992,10 @@ impl AppState {
         } else {
             rgba(0, 0, 0, 0.08)
         };
-        c.fill(clean_r, 6.0, clean_bg);
+        c.fill(clean_r, 8.0, clean_bg);
+        if !can_clean {
+            c.stroke(clean_r, 8.0, border, 1.0);
+        }
         c.text(&clean_lbl, &f_btn, clean_r, if can_clean { rgba(255, 255, 255, 1.0) } else { sub });
         if can_clean && !self.confirm_open {
             self.hits.push((clean_r, Hit::CleanBtn));
@@ -986,8 +1024,14 @@ impl AppState {
             let mx = (self.w - mw) * 0.5;
             let my = (self.h - mh) * 0.5;
             let mr = Rect { left: mx, top: my, right: mx + mw, bottom: my + mh };
-            c.fill(mr, 10.0, if dark { crate::canvas::tint(true, 0.09) } else { rgba(250, 250, 252, 0.98) });
-            c.stroke(mr, 10.0, border, 1.2);
+            chrome::draw_card(
+                c,
+                mr,
+                14.0,
+                dark,
+                if dark { crate::canvas::tint(true, 0.09) } else { rgba(250, 250, 252, 0.98) },
+                border,
+            );
 
             c.text(
                 if self.dry_run { "Confirm Dry-Run Cleanup" } else { "Permanently delete these files?" },
@@ -1093,6 +1137,30 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     }
 
     match msg {
+        WM_NCCALCSIZE | WM_NCHITTEST | WM_NCMOUSEMOVE | 0x02A2 | WM_NCLBUTTONDOWN => {
+            let mut handled = None;
+            STATE.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    handled = chrome::handle_nc_msg(
+                        h,
+                        msg,
+                        wp,
+                        lp,
+                        st.scale,
+                        st.w,
+                        st.h,
+                        0.0,
+                        st.w - chrome::STRIP_W,
+                        &mut st.cap_hot,
+                    );
+                } else if msg == WM_NCCALCSIZE {
+                    handled = Some(chrome::nc_calc_size(h, wp, lp));
+                }
+            });
+            if let Some(res) = handled {
+                return res;
+            }
+        }
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => {
             if wp.0 as u32 == SIZE_MINIMIZED {
@@ -1307,8 +1375,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let _ = TrackMouseEvent(&mut tme);
                         st.tracking = true;
                     }
-                    let hit = st.hit_at(px / st.scale, py / st.scale);
-                    if hit != st.hover {
+                    let (dx, dy) = (px / st.scale, py / st.scale);
+                    let cap_changed = chrome::update_client_caption_hover(dx, dy, st.w, &mut st.cap_hot);
+                    let hit = st.hit_at(dx, dy);
+                    if hit != st.hover || cap_changed {
                         st.hover = hit;
                         let _ = InvalidateRect(Some(h), None, false);
                     }
@@ -1320,8 +1390,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
-                    if st.hover != Hit::None {
+                    if st.hover != Hit::None || st.cap_hot.is_some() {
                         st.hover = Hit::None;
+                        st.cap_hot = None;
                         let _ = InvalidateRect(Some(h), None, false);
                     }
                 }
@@ -1345,6 +1416,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_LBUTTONDOWN => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            let cap_consumed = STATE.with(|c| {
+                c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| {
+                    chrome::handle_client_caption_click(h, px / st.scale, py / st.scale, st.w)
+                })
+            });
+            if cap_consumed {
+                return LRESULT(0);
+            }
             let mut open_path: Option<PathBuf> = None;
             let mut reveal: Option<PathBuf> = None;
             let mut pick = false;
@@ -1690,6 +1769,7 @@ pub fn run() -> i32 {
     let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
     unsafe {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        chrome::apply_borderless_frame(hwnd);
     }
 
     let drives = scan::list_drives();
@@ -1724,6 +1804,7 @@ pub fn run() -> i32 {
         status: String::new(),
         scroll: 0.0,
         hover: Hit::None,
+        cap_hot: None,
         hits: Vec::new(),
         scan_gen: 0,
         dry_run,

@@ -202,6 +202,7 @@ struct AppState {
     selected: usize,
     scroll: f32,
     hover: Option<usize>,
+    cap_hot: Option<aether_ui::caption::CaptionButton>,
     hits: Vec<(Rect, Hit)>,
     tracking: bool,
     msg_settings: u32,
@@ -567,29 +568,42 @@ impl AppState {
 
         // Search input box frame (top y: 12..46)
         let pad = 14.0;
-        let sbox = Rect { left: pad, top: 12.0, right: self.w - 232.0, bottom: 46.0 };
-        c.fill(sbox, 6.0, edit_bg);
-        c.stroke(sbox, 6.0, border, 1.0);
-        c.fill(Rect { left: sbox.left + 3.0, top: sbox.bottom - 2.0, right: sbox.right - 3.0, bottom: sbox.bottom }, 1.0, self.accent);
+        crate::chrome::draw_titlebar(
+            c,
+            self.hwnd,
+            self.w,
+            self.scale,
+            dark,
+            self.accent,
+            Some("\u{E721}"),
+            "Fast File Search",
+            self.cap_hot,
+        );
 
-        let u_r = Rect { left: self.w - 222.0, top: 12.0, right: self.w - 164.0, bottom: 46.0 };
+        let top_off = 36.0f32;
+        let sbox = Rect { left: pad, top: 12.0 + top_off, right: self.w - 232.0, bottom: 46.0 + top_off };
+        c.fill(sbox, 8.0, edit_bg);
+        c.stroke(sbox, 8.0, border, 1.0);
+        c.fill(Rect { left: sbox.left + 6.0, top: sbox.bottom - 2.0, right: sbox.right - 6.0, bottom: sbox.bottom }, 1.0, self.accent);
+
+        let u_r = Rect { left: self.w - 222.0, top: 12.0 + top_off, right: self.w - 164.0, bottom: 46.0 + top_off };
         let ui = hits.len();
-        c.fill(u_r, 6.0, if !self.scope_drive { self.accent } else if self.hover == Some(ui) { btn_hov } else { btn_bg });
-        if self.scope_drive { c.stroke(u_r, 6.0, border, 1.0); }
+        c.fill(u_r, 8.0, if !self.scope_drive { self.accent } else if self.hover == Some(ui) { btn_hov } else { btn_bg });
+        if self.scope_drive { c.stroke(u_r, 8.0, border, 1.0); }
         c.text("User", &f_btn, u_r, if !self.scope_drive { rgba(255, 255, 255, 1.0) } else { text });
         hits.push((u_r, Hit::ScopeUser));
 
-        let d_r = Rect { left: self.w - 158.0, top: 12.0, right: self.w - 104.0, bottom: 46.0 };
+        let d_r = Rect { left: self.w - 158.0, top: 12.0 + top_off, right: self.w - 104.0, bottom: 46.0 + top_off };
         let di = hits.len();
-        c.fill(d_r, 6.0, if self.scope_drive { self.accent } else if self.hover == Some(di) { btn_hov } else { btn_bg });
-        if !self.scope_drive { c.stroke(d_r, 6.0, border, 1.0); }
+        c.fill(d_r, 8.0, if self.scope_drive { self.accent } else if self.hover == Some(di) { btn_hov } else { btn_bg });
+        if !self.scope_drive { c.stroke(d_r, 8.0, border, 1.0); }
         c.text("All PC", &f_btn, d_r, if self.scope_drive { rgba(255, 255, 255, 1.0) } else { text });
         hits.push((d_r, Hit::ScopeDrive));
 
-        let re_r = Rect { left: self.w - 98.0, top: 12.0, right: self.w - pad, bottom: 46.0 };
+        let re_r = Rect { left: self.w - 98.0, top: 12.0 + top_off, right: self.w - pad, bottom: 46.0 + top_off };
         let ri = hits.len();
-        c.fill(re_r, 6.0, if self.hover == Some(ri) { btn_hov } else { btn_bg });
-        c.stroke(re_r, 6.0, border, 1.0);
+        c.fill(re_r, 8.0, if self.hover == Some(ri) { btn_hov } else { btn_bg });
+        c.stroke(re_r, 8.0, border, 1.0);
         c.text("Re-index", &f_btn, re_r, text);
         hits.push((re_r, Hit::Reindex));
 
@@ -603,7 +617,7 @@ impl AppState {
                 CatFilter::Docs => 54.0,
                 _ => 60.0,
             };
-            let cr = Rect { left: px_cat, top: 54.0, right: px_cat + pw_cat, bottom: 78.0 };
+            let cr = Rect { left: px_cat, top: 54.0 + top_off, right: px_cat + pw_cat, bottom: 78.0 + top_off };
             let ci = hits.len();
             let active = self.cat == cat;
             c.fill(cr, 12.0, if active { self.accent } else if self.hover == Some(ci) { btn_hov } else { btn_bg });
@@ -622,7 +636,7 @@ impl AppState {
             crate::lang::tr("Filters").into_owned()
         };
         let adv_w = if active_n > 0 { 92.0 } else { 74.0 };
-        let adv_r = Rect { left: px_cat + 4.0, top: 54.0, right: px_cat + 4.0 + adv_w, bottom: 78.0 };
+        let adv_r = Rect { left: px_cat + 4.0, top: 54.0 + top_off, right: px_cat + 4.0 + adv_w, bottom: 78.0 + top_off };
         let ai = hits.len();
         let adv_on = self.adv_open || active_n > 0;
         c.fill(adv_r, 12.0, if self.adv_open { self.accent } else if self.hover == Some(ai) { btn_hov } else { btn_bg });
@@ -634,7 +648,7 @@ impl AppState {
         px_cat = adv_r.right + 6.0;
 
         if active_n > 0 {
-            let clr_r = Rect { left: px_cat, top: 54.0, right: px_cat + 96.0, bottom: 78.0 };
+            let clr_r = Rect { left: px_cat, top: 54.0 + top_off, right: px_cat + 96.0, bottom: 78.0 + top_off };
             let cli = hits.len();
             c.fill(clr_r, 12.0, if self.hover == Some(cli) { btn_hov } else { btn_bg });
             c.stroke(clr_r, 12.0, border, 1.0);
@@ -644,9 +658,8 @@ impl AppState {
 
         // Collapsible Advanced Search filter panel
         let list_top = if self.adv_open {
-            let panel = Rect { left: pad, top: 84.0, right: self.w - pad, bottom: 184.0 };
-            c.fill(panel, 8.0, card);
-            c.stroke(panel, 8.0, border, 1.0);
+            let panel = Rect { left: pad, top: 84.0 + top_off, right: self.w - pad, bottom: 184.0 + top_off };
+            crate::chrome::draw_card(c, panel, 12.0, dark, card, border);
 
             // Row 1: Extra Types
             let mut rx = panel.left + 10.0;
@@ -730,15 +743,14 @@ impl AppState {
                 c.text("Hidden only", &f_sub, hr, if self.only_hidden { rgba(255, 255, 255, 1.0) } else { text });
                 hits.push((hr, Hit::ToggleHidden));
             }
-            192.0
+            192.0 + top_off
         } else {
-            86.0
+            86.0 + top_off
         };
 
         // Results table
         let list_r = Rect { left: pad, top: list_top, right: self.w - pad, bottom: self.h - 32.0 };
-        c.fill(list_r, 8.0, card);
-        c.stroke(list_r, 8.0, border, 1.0);
+        crate::chrome::draw_card(c, list_r, 12.0, dark, card, border);
 
         // Sortable Column headers
         let col_arrow = |col: SortCol| -> &'static str {
@@ -870,6 +882,30 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     }
 
     match msg {
+        WM_NCCALCSIZE | WM_NCHITTEST | WM_NCMOUSEMOVE | 0x02A2 | WM_NCLBUTTONDOWN => {
+            let mut handled = None;
+            STATE.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    handled = crate::chrome::handle_nc_msg(
+                        h,
+                        msg,
+                        wp,
+                        lp,
+                        st.scale,
+                        st.w,
+                        st.h,
+                        0.0,
+                        st.w - crate::chrome::STRIP_W,
+                        &mut st.cap_hot,
+                    );
+                } else if msg == WM_NCCALCSIZE {
+                    handled = Some(crate::chrome::nc_calc_size(h, wp, lp));
+                }
+            });
+            if let Some(res) = handled {
+                return res;
+            }
+        }
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => {
             if wp.0 as u32 == SIZE_MINIMIZED {
@@ -887,7 +923,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     (
                         st.edit,
                         (24.0 * st.scale).round() as i32,
-                        (18.0 * st.scale).round() as i32,
+                        (54.0 * st.scale).round() as i32,
                         ((st.w - 266.0).max(80.0) * st.scale).round() as i32,
                         (22.0 * st.scale).round() as i32,
                     )
@@ -994,8 +1030,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let _ = TrackMouseEvent(&mut tme);
                         st.tracking = true;
                     }
-                    let hit = st.hit_at(px / st.scale, py / st.scale);
-                    if hit != st.hover {
+                    let (dx, dy) = (px / st.scale, py / st.scale);
+                    let cap_changed = crate::chrome::update_client_caption_hover(dx, dy, st.w, &mut st.cap_hot);
+                    let hit = st.hit_at(dx, dy);
+                    if hit != st.hover || cap_changed {
                         st.hover = hit;
                         let _ = InvalidateRect(Some(h), None, false);
                     }
@@ -1008,6 +1046,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
                     st.hover = None;
+                    st.cap_hot = None;
                     let _ = InvalidateRect(Some(h), None, false);
                 }
             });
@@ -1017,7 +1056,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let delta = ((wp.0 >> 16) as i16) as f32 / 120.0;
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                    let max_s = (st.matched.len() as f32 * 30.0 - (st.h - 130.0)).max(0.0);
+                    let max_s = (st.matched.len() as f32 * 30.0 - (st.h - 166.0)).max(0.0);
                     st.scroll = (st.scroll - delta * 60.0).clamp(0.0, max_s);
                     let _ = InvalidateRect(Some(h), None, false);
                 }
@@ -1026,6 +1065,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_LBUTTONDOWN => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            let cap_consumed = STATE.with(|c| {
+                c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| {
+                    crate::chrome::handle_client_caption_click(h, px / st.scale, py / st.scale, st.w)
+                })
+            });
+            if cap_consumed {
+                return LRESULT(0);
+            }
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     if let Some(idx) = st.hit_at(px / st.scale, py / st.scale) {
@@ -1239,7 +1286,10 @@ pub fn run() -> i32 {
     let dark = want_dark();
     apply_frame(hwnd, dark, true);
     let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
-    unsafe { let _ = DwmExtendFrameIntoClientArea(hwnd, &margins); }
+    unsafe {
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        crate::chrome::apply_borderless_frame(hwnd);
+    }
 
     let mut cr = RECT::default();
     unsafe { let _ = GetClientRect(hwnd, &mut cr); }
@@ -1254,7 +1304,7 @@ pub fn run() -> i32 {
             pcw(&empty),
             WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
             (24.0 * wdpi).round() as i32,
-            (18.0 * wdpi).round() as i32,
+            (54.0 * wdpi).round() as i32,
             (680.0 * wdpi).round() as i32,
             (22.0 * wdpi).round() as i32,
             Some(hwnd),
@@ -1341,6 +1391,7 @@ pub fn run() -> i32 {
             selected: 0,
             scroll: 0.0,
             hover: None,
+            cap_hot: None,
             hits: Vec::new(),
             tracking: false,
             msg_settings: settings_msg(),

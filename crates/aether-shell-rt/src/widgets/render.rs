@@ -119,7 +119,8 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
     };
 
     if st.shadow && st.surface != WidgetSurface::Transparent {
-        fill_rr(0.0, sf(2.0), fw, fh, rad, rgba(0, 0, 0, if LIGHT.get() { 0.08 } else { 0.24 }), 1.0);
+        fill_rr(sf(1.0), sf(3.0), fw - sf(1.0), fh + sf(1.0), rad, rgba(0, 0, 0, if LIGHT.get() { 0.09 } else { 0.28 }), 1.0);
+        fill_rr(0.0, sf(1.5), fw, fh, rad, rgba(0, 0, 0, if LIGHT.get() { 0.05 } else { 0.16 }), 1.0);
     }
 
     if let Some(bg_rgb) = st.bg_rgb {
@@ -219,6 +220,12 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
                 }
             }
         }
+    }
+    // Subtle top specular highlight rim across Glass/Tinted/Solid cards for cohesive v0.8.0 polish.
+    if st.surface != WidgetSurface::Transparent && st.border {
+        let spec_a = if LIGHT.get() { 0.55 } else { 0.12 };
+        let ins = (rad * 0.55).clamp(sf(8.0), (fw * 0.25).max(sf(8.0)));
+        fill_rr(ins, sf(1.0), fw - ins, sf(2.0), sf(0.5), rgba(255, 255, 255, spec_a), 1.0);
     }
     if wg_is_edit_mode() {
         let selected = wg_id_for_pill(pi).is_some_and(|id| STUDIO.borrow().selected.as_deref() == Some(id.as_str()));
@@ -598,7 +605,9 @@ fn draw_media_widget(slot: usize, style: WidgetStyle, w: f32, h: f32) {
         return;
     }
 
-    let art = sf(56.0);
+    let art = sf(58.0);
+    // Soft elevation behind album art + crisp specular rim
+    fill_rr(pad + sf(1.0), pad + sf(3.0), pad + art - sf(1.0), pad + art + sf(2.0), sf(10.0), rgba(0, 0, 0, if LIGHT.get() { 0.12 } else { 0.34 }), 1.0);
     draw_art(pad, pad, art);
     let tx = pad + art + sf(12.0);
     let tr = w - pad;
@@ -613,7 +622,7 @@ fn draw_media_widget(slot: usize, style: WidgetStyle, w: f32, h: f32) {
         "Now Playing".to_string()
     };
 
-    // Show synced lyric line if active, otherwise artist & source app
+    // Show synced lyric line if active, otherwise status badge + artist & source app
     let lyr_key = super::lyrics::key(&artist, &title);
     let lyr_line = if NOTCH_LYRICS.get() {
         super::lyrics::line(&lyr_key, pos_ms_now).filter(|l| !l.trim().is_empty())
@@ -621,28 +630,35 @@ fn draw_media_widget(slot: usize, style: WidgetStyle, w: f32, h: f32) {
         None
     };
 
-    text(&title, TF_SS.borrow().as_ref(), tx, pad + sf(2.0), tr, pad + sf(22.0), pal.text, 1.0);
-    text(&sub_base, TF_XS.borrow().as_ref(), tx, pad + sf(22.0), tr, pad + sf(38.0), pal.sub, 1.0);
+    text(&title, TF_SS.borrow().as_ref(), tx, pad + sf(1.0), tr, pad + sf(21.0), pal.text, 1.0);
+    // Live playing dot beside artist/source
+    let dot_col = if status == 4 { acc } else { pal.sub };
+    disc(tx + sf(3.5), pad + sf(30.0), sf(3.0), dot_col);
+    text(&sub_base, TF_XS.borrow().as_ref(), tx + sf(11.0), pad + sf(22.0), tr, pad + sf(38.0), pal.sub, 1.0);
     if let Some(ll) = lyr_line {
-        text(&ll, TF_XS.borrow().as_ref(), tx, pad + sf(39.0), tr, pad + sf(56.0), acc_ink, 1.0);
+        text(&ll, TF_XS.borrow().as_ref(), tx, pad + sf(40.0), tr, pad + sf(57.0), acc_ink, 1.0);
     }
 
-    // Timeline bar + elapsed/total duration (supports long h:mm:ss videos)
+    // Timeline bar + elapsed/total duration (1-second exact interpolation + glowing scrubber thumb)
     let py = pad + art + sf(16.0);
     if dur_s > 0 {
         let lw = sf(40.0);
         let a = wg_fmt_dur(pos_s);
         let z = wg_fmt_dur(dur_s);
-        text(&a, TF_XS.borrow().as_ref(), pad, py - sf(8.0), pad + lw, py + sf(8.0), pal.sub, 1.0);
+        text(&a, TF_XS.borrow().as_ref(), pad, py - sf(8.0), pad + lw, py + sf(8.0), if status == 4 { pal.text } else { pal.sub }, 0.92);
         text(&z, TF_XS.borrow().as_ref(), w - pad - lw, py - sf(8.0), w - pad, py + sf(8.0), pal.sub, 1.0);
         let bl = pad + lw + sf(4.0);
         let br = w - pad - lw - sf(4.0);
         let frac = (pos_s as f32 / dur_s as f32).clamp(0.0, 1.0);
-        fill_rr(bl, py - sf(2.0), br, py + sf(2.0), sf(2.0), pal.track, 1.0);
-        if frac > 0.005 {
-            fill_rr(bl, py - sf(2.0), bl + (br - bl) * frac, py + sf(2.0), sf(2.0), acc, 1.0);
+        fill_rr(bl, py - sf(2.2), br, py + sf(2.2), sf(2.2), pal.track, 1.0);
+        let fx = bl + (br - bl) * frac;
+        if frac > 0.004 {
+            fill_rr(bl, py - sf(2.2), fx, py + sf(2.2), sf(2.2), acc, 1.0);
         }
-        // 5 clickable seek segments along the timeline bar
+        // Crisp scrubber knob at current playback position
+        disc(fx, py, sf(5.2), D2D1_COLOR_F { a: 0.24, ..acc });
+        disc(fx, py, sf(3.4), acc_ink);
+        // 10 clickable seek segments along the timeline bar
         let segs = 10usize;
         let sw = (br - bl) / segs as f32;
         for i in 0..segs {
@@ -655,16 +671,19 @@ fn draw_media_widget(slot: usize, style: WidgetStyle, w: f32, h: f32) {
         }
     }
 
-    // Transport controls: Prev, Play/Pause, Next
+    // Transport controls: Prev, Play/Pause (with soft accent halo), Next
     let cy = h - pad - sf(18.0);
     let cx = w * 0.5;
     let acts = ["cmd:media_prev", "cmd:media_toggle", "cmd:media_next"];
     let gls = [0xE892u16, if status == 4 { 0xE769 } else { 0xE768 }, 0xE893];
     for i in 0..3usize {
-        let bx = cx + (i as f32 - 1.0) * sf(48.0);
-        let rad = if i == 1 { sf(17.0) } else { sf(14.0) };
+        let bx = cx + (i as f32 - 1.0) * sf(50.0);
+        let rad = if i == 1 { sf(17.5) } else { sf(14.5) };
+        if i == 1 {
+            disc(bx, cy, rad + sf(3.5), D2D1_COLOR_F { a: 0.20, ..acc });
+        }
         let fill = if i == 1 { acc } else { pal.chip_hover };
-        let fg = if i == 1 { pal.accent_ink } else { pal.text };
+        let fg = if i == 1 { rgba(255, 255, 255, 1.0) } else { pal.text };
         fill_rr(bx - rad, cy - rad, bx + rad, cy + rad, rad, fill, 0.96);
         glyph(gls[i], TF_GLYPH.borrow().as_ref(), bx, cy, sf(10.0), fg, 1.0);
         hits.push(ActionHit {
@@ -690,6 +709,13 @@ pub fn widget_draw(pi: i32, w: f32, h: f32) {
     let Some(id) = wg_id_for_pill(pi) else { return };
     let style = wg_style(pi);
     widget_draw_id(&id, slot, style, w, h);
+    // Subtle top specular highlight rim across Glass/Tinted/Solid cards for cohesive v0.8.0 polish.
+    if style.surface != WidgetSurface::Transparent && style.border {
+        let spec_a = if LIGHT.get() { 0.55 } else { 0.12 };
+        let rad = sf(style.corners.radius_dips());
+        let ins = (rad * 0.55).clamp(sf(8.0), (w * 0.25).max(sf(8.0)));
+        fill_rr(ins, sf(1.0), w - ins, sf(2.0), sf(0.5), rgba(255, 255, 255, spec_a), 1.0);
+    }
     if wg_is_edit_mode() {
         // Pictures and coloured cards cover the outline of the backdrop: draw it again on top.
         let pal = *PALETTE.borrow();

@@ -114,8 +114,17 @@ fn epoch_ms_to_stamp(epoch_ms: i64) -> String {
     filetime_to_stamp(ft_100ns)
 }
 
-/// Convert Windows FILETIME (100ns UTC ticks since 1601-01-01) into a crisp local timestamp
-/// (`"HH:MM"` if today, `"dd MMM HH:MM"` if from an earlier day).
+/// Format a local `SYSTEMTIME` from an earlier calendar day as `"Tue, 29 Dec"` (no noisy clock time).
+fn format_day_date(st: &windows::Win32::Foundation::SYSTEMTIME) -> String {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let dow = DAYS.get(st.wDayOfWeek as usize).copied().unwrap_or("Day");
+    let mon = MONTHS.get((st.wMonth as usize).saturating_sub(1)).copied().unwrap_or("");
+    format!("{dow}, {} {mon}", st.wDay)
+}
+
+/// Convert Windows FILETIME (100ns UTC ticks since 1601-01-01) into a crisp local timestamp:
+/// `"HH:MM"` if today, or `"Tue, 29 Dec"` if from an earlier calendar day.
 fn filetime_to_stamp(universal_100ns: i64) -> String {
     if universal_100ns <= 0 {
         let lt = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
@@ -136,20 +145,33 @@ fn filetime_to_stamp(universal_100ns: i64) -> String {
             if st.wYear == now.wYear && st.wMonth == now.wMonth && st.wDay == now.wDay {
                 return format!("{:02}:{:02}", st.wHour, st.wMinute);
             }
-            const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-            let mon = MONTHS.get((st.wMonth as usize).saturating_sub(1)).copied().unwrap_or("");
-            return format!("{:02} {} {:02}:{:02}", st.wDay, mon, st.wHour, st.wMinute);
+            return format_day_date(&st);
         }
     }
     format!("{:02}:{:02}", now.wHour, now.wMinute)
 }
 
-/// Format relative + clock timestamp for display (e.g. `"14:22 · now"`, `"14:18 · 4m"`, or `"14:22"`).
+/// Format relative + clock timestamp for display:
+/// - Older calendar days: `"Tue, 29 Dec"` (date only, no clock time)
+/// - Under 1 min: `"14:22 · now"`
+/// - Under 1 hour: `"14:18 · 4m"`
+/// - Earlier today: `"14:22"`
 pub fn format_notif_when(time: &str, tick_ms: u64) -> String {
+    // Already formatted as an earlier-day date (`"Tue, 29 Dec"`) — show date cleanly without clock time.
+    if time.contains(',') {
+        return time.to_string();
+    }
     if tick_ms == 0 {
         return time.to_string();
     }
     let secs = tick().saturating_sub(tick_ms) / 1000;
+    if secs >= 86_400 {
+        // Notification sat in memory past a full day: compute its local date cleanly (`"Tue, 29 Dec"`).
+        let now_ft = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+        let now_u = ((now_ft.dwHighDateTime as u64) << 32) | now_ft.dwLowDateTime as u64;
+        let past_u = now_u.saturating_sub(secs.saturating_mul(10_000_000));
+        return filetime_to_stamp(past_u as i64);
+    }
     if secs < 60 {
         if time.is_empty() { "now".into() } else { format!("{time} \u{00B7} now") }
     } else if secs < 3600 {
@@ -158,6 +180,14 @@ pub fn format_notif_when(time: &str, tick_ms: u64) -> String {
     } else {
         time.to_string()
     }
+}
+
+/// Stable display & grouping key for a notification (e.g. `"WhatsApp"`, `"Discord"`, `"NectarLink"`).
+pub fn notif_group_key(n: &NotifRecord) -> String {
+    if !n.app.trim().is_empty() {
+        return n.app.trim().to_string();
+    }
+    clean_source_label(&n.app, &n.aumid, &n.source)
 }
 
 /// Clean display label for a notification's source provider (`"NectarLink"`, `"Windows Security"`, etc.).
@@ -277,6 +307,39 @@ pub fn copy_notification_text(id: u64) -> bool {
         }
         let _ = CloseClipboard();
         ok
+    }
+}
+
+/// Dismiss every notification belonging to an app group (e.g. all WhatsApp notifications at once).
+pub fn dismiss_notification_group(group_key: &str) {
+    let mut keys = Vec::new();
+    let mut win_ids = Vec::new();
+    if let Ok(mut h) = HISTORY.lock() {
+        h.retain(|r| {
+            let same = notif_group_key(r).eq_ignore_ascii_case(group_key);
+            if same {
+                if !r.key.is_empty() {
+                    keys.push(r.key.clone());
+                }
+                if r.win_id != 0 {
+                    win_ids.push(r.win_id);
+                }
+            }
+            !same
+        });
+    }
+    if !keys.is_empty() {
+        if let Ok(mut dk) = DISMISSED_KEYS.lock() {
+            for k in keys {
+                dk.insert(k);
+            }
+        }
+    }
+    if !win_ids.is_empty() {
+        if let Ok(mut p) = PENDING_WIN_REMOVE.lock() {
+            p.extend(win_ids);
+        }
+        wake();
     }
 }
 

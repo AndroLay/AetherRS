@@ -33,7 +33,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use aether_ui::caption::CaptionButton;
 use crate::canvas::{Canvas, Color, Font, Rect};
+use crate::chrome;
 use crate::app_frame::{apply_frame, prompt_text, restore_window, save_window, settings_msg, want_dark};
 use crate::wide::{pcw, to_wide_z};
 use img::BgraImage;
@@ -138,6 +140,7 @@ struct AppState {
     /// Button that the keyboard is on.
     focus: Option<usize>,
     hover: Hit,
+    cap_hot: Option<CaptionButton>,
     hits: Vec<(Rect, Hit)>,
     tracking: bool,
     msg_settings: u32,
@@ -450,34 +453,48 @@ impl AppState {
         let f_ico = Font::new("Segoe Fluent Icons", 13.0, 400, true, self.scale);
 
         let pad = 18.0f32;
-        c.text("Daily Tools", &f_h1, Rect { left: pad, top: 12.0, right: 260.0, bottom: 42.0 }, text);
+        chrome::draw_titlebar(
+            c,
+            self.hwnd,
+            self.w,
+            self.scale,
+            dark,
+            self.accent,
+            Some("\u{E90F}"),
+            "Daily Tools",
+            self.cap_hot,
+        );
 
-        // Top tabs
+        // Top segmented pill tabs cleanly below the borderless Mica title strip.
         let wide = |s: &str, least: f32| (c.text_w(s, &f_btn) + 22.0).max(least);
-        let mut tx = pad;
-        let ty = 48.0;
-        for (tab, lbl) in [
+        let ty = 44.0;
+        let tabs = [
             (Tab::Pdf, "PDF"),
             (Tab::Scanner, "Scan"),
             (Tab::Backup, "Backup"),
             (Tab::Qr, "QR Code"),
-        ] {
-            let r = Rect { left: tx, top: ty, right: tx + wide(lbl, 96.0), bottom: ty + 32.0 };
+        ];
+        let tabs_w: f32 = tabs.iter().map(|(_, l)| wide(l, 96.0) + 6.0).sum::<f32>() + 2.0;
+        let strip_r = Rect { left: pad, top: ty - 2.0, right: (pad + tabs_w).min(self.w - pad), bottom: ty + 34.0 };
+        c.fill(strip_r, 10.0, if dark { rgba(255, 255, 255, 0.04) } else { rgba(0, 0, 0, 0.04) });
+        c.stroke(strip_r, 10.0, border, 1.0);
+        let mut tx = pad + 4.0;
+        for (tab, lbl) in tabs {
+            let r = Rect { left: tx, top: ty + 1.0, right: tx + wide(lbl, 96.0), bottom: ty + 31.0 };
             tx = r.right + 6.0;
             let active = self.tab == tab;
             if active || self.hover == Hit::Tab(tab) {
-                c.fill(r, 6.0, if active { btn_hov } else { row_hov });
+                c.fill(r, 7.5, if active { btn_hov } else { row_hov });
             }
             c.text(lbl, &f_btn, r, if active { text } else { sub });
             if active {
-                c.fill(Rect { left: r.left + 16.0, top: r.bottom - 3.0, right: r.right - 16.0, bottom: r.bottom }, 1.5, self.accent);
+                c.fill(Rect { left: r.left + 16.0, top: r.bottom - 2.5, right: r.right - 16.0, bottom: r.bottom }, 1.25, self.accent);
             }
             self.hits.push((r, Hit::Tab(tab)));
         }
 
         let main_r = Rect { left: pad, top: 88.0, right: self.w - pad, bottom: self.h - 36.0 };
-        c.fill(main_r, 8.0, card);
-        c.stroke(main_r, 8.0, border, 1.0);
+        chrome::draw_card(c, main_r, 12.0, dark, card, border);
 
         let hover = self.hover;
         let accent = self.accent;
@@ -491,9 +508,9 @@ impl AppState {
             } else {
                 btn_bg
             };
-            c.fill(r, 5.0, bg);
+            c.fill(r, 7.0, bg);
             if !primary {
-                c.stroke(r, 5.0, border, 1.0);
+                c.stroke(r, 7.0, border, 1.0);
             }
             c.text(lbl, &f_btn, r, if primary { rgba(255, 255, 255, 1.0) } else { text });
             hits.push((r, hit));
@@ -842,6 +859,30 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     }
 
     match msg {
+        WM_NCCALCSIZE | WM_NCHITTEST | WM_NCMOUSEMOVE | 0x02A2 | WM_NCLBUTTONDOWN => {
+            let mut handled = None;
+            STATE.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    handled = chrome::handle_nc_msg(
+                        h,
+                        msg,
+                        wp,
+                        lp,
+                        st.scale,
+                        st.w,
+                        st.h,
+                        0.0,
+                        st.w - chrome::STRIP_W,
+                        &mut st.cap_hot,
+                    );
+                } else if msg == WM_NCCALCSIZE {
+                    handled = Some(chrome::nc_calc_size(h, wp, lp));
+                }
+            });
+            if let Some(res) = handled {
+                return res;
+            }
+        }
         WM_ERASEBKGND => return LRESULT(1),
         WM_SIZE => {
             if wp.0 as u32 == SIZE_MINIMIZED {
@@ -915,8 +956,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let _ = TrackMouseEvent(&mut tme);
                         st.tracking = true;
                     }
-                    let hit = st.hit_at(px / st.scale, py / st.scale);
-                    if hit != st.hover {
+                    let (dx, dy) = (px / st.scale, py / st.scale);
+                    let cap_changed = chrome::update_client_caption_hover(dx, dy, st.w, &mut st.cap_hot);
+                    let hit = st.hit_at(dx, dy);
+                    if hit != st.hover || cap_changed {
                         st.hover = hit;
                         let _ = InvalidateRect(Some(h), None, false);
                     }
@@ -929,6 +972,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.tracking = false;
                     st.hover = Hit::None;
+                    st.cap_hot = None;
                     let _ = InvalidateRect(Some(h), None, false);
                 }
             });
@@ -957,6 +1001,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_LBUTTONDOWN => {
             let (px, py) = ((lp.0 & 0xFFFF) as i16 as f32, ((lp.0 >> 16) & 0xFFFF) as i16 as f32);
+            let cap_consumed = STATE.with(|c| {
+                c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).is_some_and(|st| {
+                    chrome::handle_client_caption_click(h, px / st.scale, py / st.scale, st.w)
+                })
+            });
+            if cap_consumed {
+                return LRESULT(0);
+            }
             let hit = STATE.with(|c| {
                 c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map_or(Hit::None, |st| st.hit_at(px / st.scale, py / st.scale))
             });
@@ -1616,6 +1668,7 @@ pub fn run() -> i32 {
     let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
     unsafe {
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        chrome::apply_borderless_frame(hwnd);
     }
 
     let mut cr = RECT::default();
@@ -1637,6 +1690,7 @@ pub fn run() -> i32 {
         scroll_most: 0.0,
         focus: None,
         hover: Hit::None,
+        cap_hot: None,
         hits: Vec::new(),
         tracking: false,
         msg_settings: settings_msg(),
