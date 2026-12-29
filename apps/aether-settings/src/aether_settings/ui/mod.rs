@@ -437,7 +437,11 @@ fn want_dark(store: &Store) -> bool {
 }
 
 fn make_fonts() -> Fonts {
-    let (ui, disp, ic) = (w!("Segoe UI Variable Text"), w!("Segoe UI Variable Display"), w!("Segoe Fluent Icons"));
+    let (ui, disp, ic) = (
+        w!("Segoe UI Variable Text"),
+        w!("Segoe UI Variable Display"),
+        aether_core::glyphs::icon_font_family_pcwstr(),
+    );
     let (n, sb) = (FW_NORMAL.0 as i32, FW_SEMIBOLD.0 as i32);
     Fonts {
         big: Font::new(disp, 33.0, sb, false),

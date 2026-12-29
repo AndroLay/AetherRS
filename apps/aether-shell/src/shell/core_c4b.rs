@@ -17,7 +17,7 @@ use windows::Win32::System::Registry::{
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::NetworkManagement::IpHelper::CancelMibChangeNotify2;
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64, GetWindowsDirectoryW};
-use windows::Win32::UI::Shell::{ShellExecuteW, ABN_POSCHANGED};
+use windows::Win32::UI::Shell::{ShellExecuteW, ABN_FULLSCREENAPP, ABN_POSCHANGED};
 use windows::Win32::System::Diagnostics::Debug::{
     SetUnhandledExceptionFilter, EXCEPTION_EXECUTE_HANDLER, EXCEPTION_POINTERS,
 };
@@ -1106,17 +1106,25 @@ fn shell_hook_msg(wp: WPARAM, lp: LPARAM) -> LRESULT {
             super::barhide::attention();
             invalidate_pills(true, false);
         }
+    } else if wp.0 == HSHELL_RUDEAPPACTIVATED_W12 {
+        // Windows kernel fullscreen signal (browsers, HTML5 video, games): update dock immediately
+        // instead of waiting for the 4s T_FGPOLL fallback, plus a 60ms settle check for animated transitions.
+        update_foreground(false);
+        super::core_c4::look_soon();
+        schedule_refresh();
     } else if [
         HSHELL_WINDOWCREATED as usize,
         HSHELL_WINDOWDESTROYED as usize,
         HSHELL_WINDOWACTIVATED as usize,
-        HSHELL_RUDEAPPACTIVATED_W12,
         HSHELL_WINDOWREPLACED as usize, // 13
         14,                             // HSHELL_WINDOWREPLACING
         16,                             // HSHELL_MONITORCHANGED
     ]
     .contains(&wp.0)
     {
+        if wp.0 == HSHELL_WINDOWACTIVATED as usize {
+            super::core_c4::look_soon();
+        }
         schedule_refresh();
     }
     LRESULT(0)
@@ -1263,6 +1271,9 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_APPBAR => {
             if wp.0 == ABN_POSCHANGED as usize {
                 app_bar_set_pos();
+            } else if wp.0 == ABN_FULLSCREENAPP as usize {
+                update_foreground(false);
+                super::core_c4::look_soon();
             }
             return LRESULT(0);
         }
@@ -2244,6 +2255,9 @@ pub fn w_win_main() -> i32 {
     refresh_windows();
     relayout();
     update_foreground(true);
+    // Attach location-change hook to the initial foreground window immediately so fullscreen transitions
+    // before the user switches windows don't wait for the first T_FGPOLL tick.
+    super::core_c4::watch_place(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() });
     notch_create();
     super::popups::reload();
     arm_clock();

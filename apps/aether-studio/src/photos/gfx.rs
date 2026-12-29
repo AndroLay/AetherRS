@@ -202,7 +202,7 @@ impl Gfx {
 
     fn make_fmts(&self, s: f32) -> windows::core::Result<Fmts> {
         let ui = w!("Segoe UI Variable Text");
-        let icons = w!("Segoe Fluent Icons");
+        let icons = aether_core::glyphs::icon_font_family_pcwstr();
         Ok(Fmts {
             text: format(&self.dw, ui, 14.0 * s, DWRITE_FONT_WEIGHT_NORMAL, false, false)?,
             dim: format(&self.dw, ui, 12.0 * s, DWRITE_FONT_WEIGHT_NORMAL, false, false)?,

@@ -200,7 +200,7 @@ impl Gpu {
         }
         let ui = w!("Segoe UI Variable Text");
         let disp = w!("Segoe UI Variable Display");
-        let ic = w!("Segoe Fluent Icons");
+        let ic = aether_core::glyphs::icon_font_family_pcwstr();
         let dw = &self.dw;
         let make = || -> windows::core::Result<Fmts> {
             Ok(Fmts {

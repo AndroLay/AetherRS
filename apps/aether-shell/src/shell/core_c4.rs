@@ -813,7 +813,7 @@ pub(crate) fn watch_place_end() {
 }
 
 /// Look at the window in front in a moment: while a window is dragged, a hundred events a second become a few looks.
-fn look_soon() {
+pub(crate) fn look_soon() {
     if !LOOK_WAITS.replace(true) {
         set_timer(super::state::T_LOOK, 60);
     }

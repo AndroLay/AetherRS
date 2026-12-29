@@ -535,8 +535,8 @@ pub fn icon_exe_for_entry(target: &str, exe_hint: &str, name_hint: Option<&str>)
     let name_low = name_hint.map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default();
 
     for leaf in [leaf_lower(&target_low), leaf_lower(&exe_low)] {
-        if leaf == "aethersettings.exe" {
-            let p = aether_core::ini::install_dir().join("aethersettings.exe");
+        if leaf == "aethersettings.exe" || leaf == "aetherstore.exe" || leaf == "aethertools.exe" {
+            let p = aether_core::ini::install_dir().join(leaf);
             if p.is_file() {
                 return Some(p);
             }
@@ -553,6 +553,11 @@ pub fn icon_exe_for_entry(target: &str, exe_hint: &str, name_hint: Option<&str>)
                 if p.is_file() {
                     return Some(p);
                 }
+            }
+        } else if leaf.starts_with("aether") && leaf.ends_with(".exe") {
+            let p = aether_core::ini::install_dir().join(leaf);
+            if p.is_file() {
+                return Some(p);
             }
         }
     }

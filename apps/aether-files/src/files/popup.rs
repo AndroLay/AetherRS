@@ -504,7 +504,7 @@ pub(crate) fn show_animated_menu(
 
     let font_ui = mk_font("Segoe UI Variable Text", 13, FW_NORMAL.0 as i32, dpi);
     let font_semi = mk_font("Segoe UI Variable Text", 13, FW_SEMIBOLD.0 as i32, dpi);
-    let font_ico = mk_font("Segoe Fluent Icons", 13, FW_NORMAL.0 as i32, dpi);
+    let font_ico = mk_font(aether_core::glyphs::icon_font_family(), 13, FW_NORMAL.0 as i32, dpi);
     let font_small = mk_font("Segoe UI Variable Text", 11, FW_NORMAL.0 as i32, dpi);
 
     // Measure width & lay out item rects

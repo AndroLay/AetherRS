@@ -6,9 +6,61 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::rc::Rc;
-use windows::core::{implement, w, IUnknown, Interface, Ref, Result, BOOL, HSTRING};
+use std::sync::OnceLock;
+use windows::core::{implement, w, IUnknown, Interface, Ref, Result, BOOL, HSTRING, PCWSTR};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::DirectWrite::*;
+
+static HAS_FLUENT_ICONS: OnceLock<bool> = OnceLock::new();
+
+/// True when the Windows 11 `"Segoe Fluent Icons"` font is installed in the system font collection.
+/// Cached once per process; returns `false` on stock Windows 10 so callers fall back cleanly to
+/// `"Segoe MDL2 Assets"` instead of rendering tofu boxes (`▯`).
+pub fn has_segoe_fluent_icons() -> bool {
+    *HAS_FLUENT_ICONS.get_or_init(|| {
+        // SAFETY: DirectWrite shared factory + system font collection lookup, read-only.
+        unsafe {
+            let Ok(factory): Result<IDWriteFactory> = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) else {
+                return false;
+            };
+            let mut coll: Option<IDWriteFontCollection> = None;
+            if factory.GetSystemFontCollection(&mut coll, false).is_err() {
+                return false;
+            }
+            let Some(coll) = coll else { return false };
+            let mut idx = 0u32;
+            let mut exists = BOOL(0);
+            coll.FindFamilyName(w!("Segoe Fluent Icons"), &mut idx, &mut exists).is_ok() && exists.as_bool()
+        }
+    })
+}
+
+/// Authoritative icon font family: `"Segoe Fluent Icons"` on Windows 11+, `"Segoe MDL2 Assets"` on Windows 10.
+pub fn icon_font_family() -> &'static str {
+    if has_segoe_fluent_icons() {
+        "Segoe Fluent Icons"
+    } else {
+        "Segoe MDL2 Assets"
+    }
+}
+
+/// Wide-string variant of [`icon_font_family`] for DirectWrite/GDI callers expecting `PCWSTR`.
+pub fn icon_font_family_pcwstr() -> PCWSTR {
+    if has_segoe_fluent_icons() {
+        w!("Segoe Fluent Icons")
+    } else {
+        w!("Segoe MDL2 Assets")
+    }
+}
+
+/// Resolves `"Segoe Fluent Icons"` to `"Segoe MDL2 Assets"` when Fluent Icons is absent (Windows 10).
+pub fn resolve_font_family(face: &str) -> &str {
+    if face.eq_ignore_ascii_case("Segoe Fluent Icons") {
+        icon_font_family()
+    } else {
+        face
+    }
+}
 
 /// The words as coverage, 0 to 255 for each pixel.
 pub struct Mask {

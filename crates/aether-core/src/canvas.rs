@@ -28,7 +28,8 @@ pub struct Font {
 
 impl Font {
     pub fn new(face: &str, size: f32, weight: i32, center: bool, scale: f32) -> Font {
-        Font { face: crate::glyphs::Face { name: face.into(), size: (size * scale * 100.0).round().max(100.0) as u32, weight }, center }
+        let resolved = crate::glyphs::resolve_font_family(face);
+        Font { face: crate::glyphs::Face { name: resolved.into(), size: (size * scale * 100.0).round().max(100.0) as u32, weight }, center }
     }
 }
 

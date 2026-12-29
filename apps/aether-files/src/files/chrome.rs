@@ -196,7 +196,8 @@ pub(crate) fn font(dpi: i32, pt: i32, face: &str) -> HFONT {
 }
 
 pub(crate) fn font_w(dpi: i32, pt: i32, face: &str, weight: i32) -> HFONT {
-    let name = to_wide_z(face);
+    let resolved = aether_core::glyphs::resolve_font_family(face);
+    let name = to_wide_z(resolved);
     unsafe {
         CreateFontW(
             -((pt as i64 * dpi as i64 + 36) / 72) as i32,
