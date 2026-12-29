@@ -1,0 +1,256 @@
+//! Runtime function-pointer dispatch & lean Win32 helpers decoupling standalone Ring 2 hosts
+//! (`aetherisland.exe`, `aetherwidgets.exe`) from the full desktop shell (`core_c2..c4b`,
+//! `start`, `qs`, `panel`, `hotkeys`, `overlay`, `snap`, `winx`).
+//!
+//! - `aethershell.exe` registers every full-shell hook in `core_c4b::w_win_main()` -> 100% identical behavior.
+//! - `aetherisland.exe` registers only Island hooks -> LTO strips Taskbar, Start, QS, Overlay, Snap, Widgets.
+//! - `aetherwidgets.exe` registers only Widgets hooks + lightweight widget pill renderer -> LTO strips Taskbar,
+//!   Start, QS, Overlay, Snap, Notch, Notification Worker, Media Worker.
+//!
+//! Strictly ZERO static imports of full-shell modules (`core_c2..c4b`, `hotkeys`, `qs`, `panel`, `notch`, `widgets`).
+
+use std::cell::Cell;
+
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    IsIconic, PostMessageW, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOWNORMAL,
+};
+
+use super::core_c1::{s, set_timer};
+use super::state::{
+    DIR, EP_VOL, FILES_OWN, MSG, MUTE, SHELL_MODE, SMALL, T_CLOCK, WM_W12_VOLKEY,
+};
+use crate::reg;
+use crate::sync::SyncCell;
+use crate::wide::{pcw, to_wide_z};
+
+// ---------------------------------------------------------------------------
+// Lean standalone-safe Win32 helpers (zero dependency on core_c2..c4b / qs / hotkeys)
+// ---------------------------------------------------------------------------
+
+/// True when Do Not Disturb is active (`HKCU\Software\AetherRS\DoNotDisturb != 0`).
+#[inline]
+pub fn dnd_is_on() -> bool {
+    reg::get_dword(r"Software\AetherRS", "DoNotDisturb").unwrap_or(0) != 0
+}
+
+/// Height of the slim upper bar in "Top bar and dock" mode.
+#[inline]
+pub fn slim_h() -> i32 {
+    s(if SMALL.get() { 32.0 } else { 38.0 } * (super::state::TOP_SIZE.get() as f32 / 100.0)).max(s(32.0))
+}
+
+/// High-contrast ink color (white or dark ink) over a colored accent fill.
+#[inline]
+pub fn on_accent(c: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    let lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    if lum > 0.52 {
+        D2D1_COLOR_F { r: 0.08, g: 0.09, b: 0.12, a: 1.0 }
+    } else {
+        D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    }
+}
+
+/// Flip master audio mute via the already-attached `IAudioEndpointVolume`.
+pub fn toggle_mute() {
+    let ep = EP_VOL.borrow().clone();
+    let Some(ep) = ep else { return };
+    let m = unsafe { ep.GetMute() }.map(|b| b.as_bool()).unwrap_or(false);
+    let _ = unsafe { ep.SetMute(!m, std::ptr::null()) };
+    MUTE.set(!m);
+}
+
+/// Queue a volume key command to the shell message window.
+#[inline]
+pub fn vol_key_post(cmd: u32) {
+    let _ = unsafe { PostMessageW(Some(MSG.get()), WM_W12_VOLKEY, WPARAM(cmd as usize), LPARAM(0)) };
+}
+
+/// Arm `T_CLOCK` to fire on the next second (if seconds shown) or next minute boundary.
+pub fn arm_clock() {
+    let st = unsafe { GetLocalTime() };
+    if super::state::CLOCK_SEC.get() {
+        let wait = (1000 - st.wMilliseconds as i32 + 25).max(50) as u32;
+        set_timer(T_CLOCK, wait);
+    } else {
+        let ms = st.wSecond as i32 * 1000 + st.wMilliseconds as i32;
+        set_timer(T_CLOCK, (60000 - ms + 30).max(50) as u32);
+    }
+}
+
+/// Launch a file, URI, or command cleanly on a background worker via `ShellExecuteW`.
+pub fn start_aside(target: &str, args: Option<String>, dir: Option<String>) {
+    let target = target.to_string();
+    let _ = std::thread::Builder::new()
+        .name("aether-launch".into())
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            let verb = to_wide_z("open");
+            let t = to_wide_z(&target);
+            let a = args.as_deref().map(to_wide_z);
+            let d = dir.as_deref().map(to_wide_z);
+            unsafe {
+                ShellExecuteW(
+                    None,
+                    pcw(&verb),
+                    pcw(&t),
+                    a.as_ref().map_or(PCWSTR::null(), |v| pcw(v)),
+                    d.as_ref().map_or(PCWSTR::null(), |v| pcw(v)),
+                    SW_SHOWNORMAL,
+                );
+            }
+        });
+}
+
+/// Open AetherRS Settings (or Windows Settings fallback if not installed).
+pub fn open_aether_settings(page: Option<&str>) {
+    let exe = format!("{}\\aethersettings.exe", DIR.borrow());
+    if std::path::Path::new(&exe).is_file() {
+        start_aside(&exe, page.map(str::to_string), None);
+    } else {
+        shell_open("ms-settings:taskbar");
+    }
+}
+
+/// Open `aetherfiles.exe` (when enabled) or `explorer.exe` for a folder path.
+pub fn open_folder_window(path: &str) {
+    let dir = DIR.borrow().clone();
+    let args = (!path.is_empty()).then(|| format!("\"{path}\""));
+    let own = format!("{dir}\\aetherfiles.exe");
+    if FILES_OWN.get() && std::path::Path::new(&own).is_file() {
+        start_aside(&own, args, Some(dir));
+    } else if !SHELL_MODE.get() {
+        start_aside("explorer.exe", args, None);
+    }
+}
+
+/// Lightweight fallback `shell_open` used by standalone hosts (full shell overrides with `hotkeys::shell_open`).
+fn default_shell_open(target: &str) {
+    start_aside(target, None, None);
+}
+
+/// Lightweight fallback `activate_window` used by standalone hosts (full shell overrides with `core_c3::activate_window`).
+fn default_activate_window(h: HWND) {
+    unsafe {
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(h);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Runtime dispatch hooks (set once at process startup; 0 overhead)
+// ---------------------------------------------------------------------------
+
+fn noop() {}
+fn noop_hwnd(_: i32) -> HWND { HWND(std::ptr::null_mut()) }
+fn noop_render(_: HWND, _: i32) {}
+fn noop_pair() -> (i32, i32) { (0, 0) }
+fn noop_bool() -> bool { false }
+fn noop_phase() -> crate::focus::Phase { crate::focus::Phase::Work }
+fn noop_i32() -> i32 { 0 }
+fn noop_i32_neg() -> i32 { -1 }
+fn noop_panel(_: i32, _: i32, _: i32) {}
+fn noop_toast(_: &str, _: u16) {}
+fn noop_str(_: &str) {}
+fn noop_app_menu(_: HWND, _: POINT, _: i32) {}
+fn noop_winx(_: Option<HWND>) {}
+fn noop_rad(_: i32, _: bool) -> bool { false }
+fn noop_set_i32(_: i32) {}
+fn noop_bat(_: i32) -> bool { false }
+fn noop_plug(_: bool, _: i32) {}
+fn noop_focus_view() -> (i32, i32, i32) { (0, 0, 0) }
+fn noop_stage(_: u32, _: LPARAM) {}
+fn noop_balloon(_: &str) -> Option<bool> { None }
+fn noop_printer(_: &str) -> bool { false }
+
+pub(crate) static H_SHELL_OPEN: SyncCell<Cell<fn(&str)>> = SyncCell::new(Cell::new(default_shell_open));
+pub(crate) static H_ACTIVATE_WIN: SyncCell<Cell<fn(HWND)>> = SyncCell::new(Cell::new(default_activate_window));
+pub(crate) static H_RELAYOUT: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
+pub(crate) static H_CREATE_PILL: SyncCell<Cell<fn(i32) -> HWND>> = SyncCell::new(Cell::new(noop_hwnd));
+pub(crate) static H_RENDER_PILL: SyncCell<Cell<fn(HWND, i32)>> = SyncCell::new(Cell::new(noop_render));
+pub(crate) static H_RESERVED: SyncCell<Cell<fn() -> (i32, i32)>> = SyncCell::new(Cell::new(noop_pair));
+pub(crate) static H_RESERVED_SIDES: SyncCell<Cell<fn() -> (i32, i32)>> = SyncCell::new(Cell::new(noop_pair));
+pub(crate) static H_BAR_H: SyncCell<Cell<fn() -> i32>> = SyncCell::new(Cell::new(noop_i32));
+pub(crate) static H_MICA_LOAD: SyncCell<Cell<fn() -> bool>> = SyncCell::new(Cell::new(noop_bool));
+pub(crate) static H_MEDIA_APPLY: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
+pub(crate) static H_PANEL_TOGGLE: SyncCell<Cell<fn(i32, i32, i32)>> = SyncCell::new(Cell::new(noop_panel));
+pub(crate) static H_HK_TOAST: SyncCell<Cell<fn(&str, u16)>> = SyncCell::new(Cell::new(noop_toast));
+pub(crate) static H_WALLAPPS_LIVE: SyncCell<Cell<fn() -> bool>> = SyncCell::new(Cell::new(noop_bool));
+pub(crate) static H_ACTION_RUN: SyncCell<Cell<fn(&str)>> = SyncCell::new(Cell::new(noop_str));
+pub(crate) static H_APP_MENU: SyncCell<Cell<fn(HWND, POINT, i32)>> = SyncCell::new(Cell::new(noop_app_menu));
+pub(crate) static H_WINX_MENU: SyncCell<Cell<fn(Option<HWND>)>> = SyncCell::new(Cell::new(noop_winx));
+pub(crate) static H_RAD_BT_GET: SyncCell<Cell<fn() -> i32>> = SyncCell::new(Cell::new(noop_i32_neg));
+pub(crate) static H_RAD_START: SyncCell<Cell<fn(i32, bool) -> bool>> = SyncCell::new(Cell::new(noop_rad));
+pub(crate) static H_TOGGLE_DARK: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
+pub(crate) static H_BAR_HIDE_GET: SyncCell<Cell<fn() -> i32>> = SyncCell::new(Cell::new(noop_i32));
+pub(crate) static H_BAR_HIDE_SET: SyncCell<Cell<fn(i32)>> = SyncCell::new(Cell::new(noop_set_i32));
+pub(crate) static H_KBD_SHOWN: SyncCell<Cell<fn() -> bool>> = SyncCell::new(Cell::new(noop_bool));
+pub(crate) static H_BALLOON_CLICK: SyncCell<Cell<fn(&str) -> Option<bool>>> = SyncCell::new(Cell::new(noop_balloon));
+pub(crate) static H_PRINTER_CLICK: SyncCell<Cell<fn(&str) -> bool>> = SyncCell::new(Cell::new(noop_printer));
+
+// Island hooks (registered by aethershell + aetherisland; no-op in aetherwidgets)
+pub(crate) static H_NOTCH_PAGES_LOAD: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
+pub(crate) static H_NOTCH_MEDIA: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
+pub(crate) static H_NOTCH_INVAL: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
+pub(crate) static H_NOTCH_BAT_ALERT: SyncCell<Cell<fn(i32) -> bool>> = SyncCell::new(Cell::new(noop_bat));
+pub(crate) static H_NOTCH_PLUG: SyncCell<Cell<fn(bool, i32)>> = SyncCell::new(Cell::new(noop_plug));
+pub(crate) static H_NOTCH_ENTER_EDIT: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
+pub(crate) static H_NOTCH_OPEN_NOTIFS: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
+pub(crate) static H_FOCUS_VIEW: SyncCell<Cell<fn() -> (i32, i32, i32)>> = SyncCell::new(Cell::new(noop_focus_view));
+pub(crate) static H_FOCUS_PHASE: SyncCell<Cell<fn() -> crate::focus::Phase>> = SyncCell::new(Cell::new(noop_phase));
+pub(crate) static H_FOCUS_TOGGLE: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
+pub(crate) static H_FOCUS_RESET: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
+pub(crate) static H_FOCUS_END_DUE: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
+
+// Widgets hooks (registered by aethershell + aetherwidgets; no-op in aetherisland)
+pub(crate) static H_WG_ON_SECOND: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
+pub(crate) static H_WG_SECOND_TIMER: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
+pub(crate) static H_WG_STAGE_WATCH: SyncCell<Cell<fn(u32, LPARAM)>> = SyncCell::new(Cell::new(noop_stage));
+
+#[inline] pub fn shell_open(target: &str) { (H_SHELL_OPEN.get())(target); }
+#[inline] pub fn activate_window(h: HWND) { (H_ACTIVATE_WIN.get())(h); }
+#[inline] pub fn relayout() { (H_RELAYOUT.get())(); }
+#[inline] pub fn create_pill(pi: i32) -> HWND { (H_CREATE_PILL.get())(pi) }
+#[inline] pub fn render_pill(h: HWND, pi: i32) { (H_RENDER_PILL.get())(h, pi); }
+#[inline] pub fn reserved() -> (i32, i32) { (H_RESERVED.get())() }
+#[inline] pub fn reserved_sides() -> (i32, i32) { (H_RESERVED_SIDES.get())() }
+#[inline] pub fn bar_h() -> i32 { (H_BAR_H.get())() }
+#[inline] pub fn mica_load() -> bool { (H_MICA_LOAD.get())() }
+#[inline] pub fn media_apply() { (H_MEDIA_APPLY.get())(); }
+#[inline] pub fn panel_toggle(kind: i32, x: i32, y: i32) { (H_PANEL_TOGGLE.get())(kind, x, y); }
+#[inline] pub fn hk_toast(msg: &str, glyph: u16) { (H_HK_TOAST.get())(msg, glyph); }
+#[inline] pub fn wallapps_live_here() -> bool { (H_WALLAPPS_LIVE.get())() }
+#[inline] pub fn action_run(cmd: &str) { (H_ACTION_RUN.get())(cmd); }
+#[inline] pub fn app_menu(h: HWND, pt: POINT, idx: i32) { (H_APP_MENU.get())(h, pt, idx); }
+#[inline] pub fn winx_menu(owner: Option<HWND>) { (H_WINX_MENU.get())(owner); }
+#[inline] pub fn rad_bt_get() -> i32 { (H_RAD_BT_GET.get())() }
+#[inline] pub fn rad_start(kind: i32, on: bool) -> bool { (H_RAD_START.get())(kind, on) }
+#[inline] pub fn toggle_dark() { (H_TOGGLE_DARK.get())(); }
+#[inline] pub fn bar_hide_get() -> i32 { (H_BAR_HIDE_GET.get())() }
+#[inline] pub fn bar_hide_set(v: i32) { (H_BAR_HIDE_SET.get())(v); }
+#[inline] pub fn kbd_shown() -> bool { (H_KBD_SHOWN.get())() }
+#[inline] pub fn balloon_click(aumid: &str) -> Option<bool> { (H_BALLOON_CLICK.get())(aumid) }
+#[inline] pub fn printer_click(aumid: &str) -> bool { (H_PRINTER_CLICK.get())(aumid) }
+
+#[inline] pub fn notch_pages_load() { (H_NOTCH_PAGES_LOAD.get())(); }
+#[inline] pub fn notch_media() { (H_NOTCH_MEDIA.get())(); }
+#[inline] pub fn notch_invalidate() { (H_NOTCH_INVAL.get())(); }
+#[inline] pub fn notch_battery_alert(lvl: i32) -> bool { (H_NOTCH_BAT_ALERT.get())(lvl) }
+#[inline] pub fn notch_plug(ch: bool, lvl: i32) { (H_NOTCH_PLUG.get())(ch, lvl); }
+#[inline] pub fn notch_enter_edit() { (H_NOTCH_ENTER_EDIT.get())(); }
+#[inline] pub fn notch_open_notifications() { (H_NOTCH_OPEN_NOTIFS.get())(); }
+#[inline] pub fn focus_view() -> (i32, i32, i32) { (H_FOCUS_VIEW.get())() }
+#[inline] pub fn focus_phase() -> crate::focus::Phase { (H_FOCUS_PHASE.get())() }
+#[inline] pub fn focus_toggle() { (H_FOCUS_TOGGLE.get())(); }
+#[inline] pub fn focus_reset() { (H_FOCUS_RESET.get())(); }
+#[inline] pub fn focus_end_if_due() { (H_FOCUS_END_DUE.get())(); }
+
+#[inline] pub fn widgets_on_second() { (H_WG_ON_SECOND.get())(); }
+#[inline] pub fn widgets_second_timer() { (H_WG_SECOND_TIMER.get())(); }
+#[inline] pub fn widgets_stage_watch(m: u32, lp: LPARAM) { (H_WG_STAGE_WATCH.get())(m, lp); }

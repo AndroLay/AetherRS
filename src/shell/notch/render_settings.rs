@@ -880,7 +880,7 @@ fn nt_arrange_menu(hit: i32, x: i32) -> bool {
         }
         4 => {
             nt_close(false);
-            super::core_c3b::open_aether_settings(Some("--page=notch"));
+            super::hooks::open_aether_settings(Some("--page=notch"));
             return true;
         }
         5 => {
@@ -1020,8 +1020,8 @@ fn notch_render() {
     // Below a taskbar at the top; the notch of "Top bar and dock" lies in that bar, as on a laptop.
     let shape_y = match (hangs, split) {
         (true, true) => mon.top as f32,
-        (true, false) => (mon.top + super::core_c2::reserved().0) as f32,
-        _ => (mon.top + super::core_c2::reserved().0) as f32 + top_off,
+        (true, false) => (mon.top + super::hooks::reserved().0) as f32,
+        _ => (mon.top + super::hooks::reserved().0) as f32 + top_off,
     };
     let x0 = (shape_x - m).floor() as i32;
     let y0 = (shape_y - m).floor() as i32;
@@ -1126,7 +1126,7 @@ fn notch_render() {
     };
     if hangs {
         nt_hanging(&rt, g.w, shell_h, if super::state::NOTCH_SHAPE.get() == 2 { sf(super::state::NOTCH_CORNERS.get() as f32) } else { g.rad.min(shell_h * 0.5) }, ear, bg_col, border_col);
-    } else if style == 1 || style == 2 || style == 4 || super::wallapps::wallapps_live_here() {
+    } else if style == 1 || style == 2 || style == 4 || super::hooks::wallapps_live_here() {
         // Skip static wallpaper Mica so transparent/solid/custom/live-wallpaper notch looks crisp and true.
         fill_rr(0.0, 0.0, g.w, shell_h, g.rad, bg_col, 1.0);
         let rr = if g.rad > 0.5 { g.rad - 0.5 } else { 0.0 };
@@ -1281,7 +1281,7 @@ fn nt_poll() {
     let caps_prev = NT_CAPS.get();
     NT_CAPS.set(caps);
     if caps_prev >= 0 && caps_prev != caps {
-        super::hotkeys::hk_toast(if caps == 1 { "Caps Lock on" } else { "Caps Lock off" }, 0xE765);
+        super::hooks::hk_toast(if caps == 1 { "Caps Lock on" } else { "Caps Lock off" }, 0xE765);
     }
     let mon = super::monitors::target_monitor().monitor;
     let near_top = pt.x >= mon.left && pt.x < mon.right && pt.y >= mon.top && pt.y < mon.top + s(120.0);
@@ -1369,11 +1369,11 @@ fn nt_act(id: i32) {
                         if !exe_name.is_empty() {
                             let p = crate::log::exe_dir().join(exe_name);
                             if p.is_file() {
-                                shell_open(&p.to_string_lossy());
+                                super::hooks::shell_open(&p.to_string_lossy());
                             }
                         }
                     } else {
-                        shell_open(&dl);
+                        super::hooks::shell_open(&dl);
                     }
                 }
             }
@@ -1427,7 +1427,7 @@ fn nt_act(id: i32) {
     if id == NI_NOTIF_CENTER {
         nt_close(false);
         let work = super::monitors::target_monitor().work;
-        super::panel::panel_toggle(PN_CAL, work.right - s(170.0), work.bottom);
+        super::hooks::panel_toggle(PN_CAL, work.right - s(170.0), work.bottom);
         return;
     }
     if (NI_NOTIF_ROW..NI_NOTIF_ROW + NT_NOTIF_VIS_MAX as i32).contains(&id) {
@@ -1661,7 +1661,7 @@ fn nt_act(id: i32) {
     }
     if id == NI_EDIT_ALL_SET {
         nt_close(false);
-        super::core_c3b::open_aether_settings(Some("--page=notch"));
+        super::hooks::open_aether_settings(Some("--page=notch"));
         return;
     }
     if (NI_EDIT_SHAPE..NI_EDIT_SHAPE + 3).contains(&id) {
@@ -1761,12 +1761,12 @@ fn nt_act(id: i32) {
     }
     if id == NI_EDIT_SOUND_OPEN {
         nt_close(false);
-        super::core_c3b::open_aether_settings(Some("--page=notifications"));
+        super::hooks::open_aether_settings(Some("--page=notifications"));
         return;
     }
     if id == NI_EDIT_NOTIF_OPEN {
         nt_close(false);
-        super::core_c3b::open_aether_settings(Some("--page=notifications"));
+        super::hooks::open_aether_settings(Some("--page=notifications"));
         return;
     }
     if id == NI_EDIT_GAP_DN || id == NI_EDIT_GAP_UP {
@@ -1947,16 +1947,16 @@ fn nt_act(id: i32) {
     }
     if id == NI_SET_NOTIF {
         nt_close(false);
-        shell_open("ms-settings:notifications");
+        super::hooks::shell_open("ms-settings:notifications");
         return;
     }
     if id == NI_NET || id == NI_BAT {
         nt_close(false);
-        shell_open(if id == NI_NET { "ms-settings:network-status" } else { "ms-settings:batterysaver" });
+        super::hooks::shell_open(if id == NI_NET { "ms-settings:network-status" } else { "ms-settings:batterysaver" });
         return;
     }
     if id == NI_MUTE {
-        qs_toggle_mute(); // the new value also arrives via WM_VOLCHG
+        super::hooks::toggle_mute(); // the new value also arrives via WM_VOLCHG
     } else if (NI_TAB..NI_TAB + 8).contains(&id) {
         let was_exp = NT_NOTIF_EXPANDED.get() != 0;
         NT_TAB.set(id - NI_TAB);
@@ -1987,13 +1987,13 @@ fn nt_act(id: i32) {
     } else if id == NI_CAL_FEEDS {
         let p = super::cal_sync::ensure_calendars_file();
         nt_close(false);
-        shell_open(&p.to_string_lossy());
+        super::hooks::shell_open(&p.to_string_lossy());
         return;
     } else if (NI_CAL_EV..NI_CAL_EV + 4).contains(&id) {
         let url = NT_CAL_URLS.borrow()[(id - NI_CAL_EV) as usize].clone();
         if !url.is_empty() {
             nt_close(false);
-            shell_open(&url);
+            super::hooks::shell_open(&url);
             return;
         }
     } else if id == NI_RING || id == NI_PMTOG || id == NI_PMGO {
@@ -2018,7 +2018,7 @@ fn nt_act(id: i32) {
             }
         }
         nt_close(false);
-        shell_open(&path.to_string_lossy());
+        super::hooks::shell_open(&path.to_string_lossy());
         return;
     } else if id == NI_NOTECLEAR {
         NT_NOTE_EDIT_IDX.set(-1);
@@ -2053,7 +2053,7 @@ fn nt_act(id: i32) {
         let _ = unsafe { SetForegroundWindow(NT_WND.get()) };
     } else if id == NI_SYS {
         nt_close(false);
-        shell_open("taskmgr.exe");
+        super::hooks::shell_open("taskmgr.exe");
         return;
     }
     nt_inval();
@@ -2305,7 +2305,7 @@ pub unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
     if m == WM_WINDOWPOSCHANGED {
         mica_moved(h, lp);
     }
-    super::widgets::stage_watch(m, lp);
+    super::hooks::widgets_stage_watch(m, lp);
     if m >= 0xC000 && m == crate::focus::changed_msg() {
         pm_news();
         return LRESULT(0);

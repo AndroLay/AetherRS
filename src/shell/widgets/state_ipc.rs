@@ -446,12 +446,21 @@ pub(crate) fn flip_seconds_active() -> bool {
     board.items.iter().any(|p| p.enabled && wg_kind(&p.id) == "flipclock" && p.style.flip_seconds)
 }
 
+/// Register Widgets hooks into `super::hooks` (called by `aethershell.exe` and `aetherwidgets.exe`;
+/// never called by `aetherisland.exe` so LTO strips the entire widgets module from Island).
+pub fn register_widgets_hooks() {
+    use super::hooks;
+    hooks::H_WG_ON_SECOND.set(widgets_on_second);
+    hooks::H_WG_SECOND_TIMER.set(second_timer);
+    hooks::H_WG_STAGE_WATCH.set(stage_watch);
+}
+
 /// Tick once a second only while something on screen moves every second.
 pub(crate) fn second_timer() {
     static ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
     let want = wg_visible("analog")
         || flip_seconds_active()
-        || (super::notch::focus_view().0 == 1 && (wg_visible("timer") || bar_live(Part::Timer)));
+        || (super::hooks::focus_view().0 == 1 && (wg_visible("timer") || bar_live(Part::Timer)));
     if want != ON.replace(want) {
         if want {
             set_timer(T_WGSEC, 1000);

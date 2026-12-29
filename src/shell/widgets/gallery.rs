@@ -102,7 +102,7 @@ fn wg_use_board(b: Desk) {
     }
     *BOARD.borrow_mut() = b.board;
     widgets_save();
-    relayout();
+    super::hooks::relayout();
     widgets_visibility();
     invalidate_pills(false, true);
     gallery_repaint();
@@ -563,7 +563,7 @@ fn wg_set_enabled(id: &str, on: bool) -> Result<(), &'static str> {
         save_settings();
     }
     widgets_save();
-    relayout();
+    super::hooks::relayout();
     widgets_visibility();
     if on {
         if let Some(f) = FEEDS.into_iter().find(|f| f.widget() == wg_kind(id)) {
@@ -629,7 +629,7 @@ fn wg_copy(id: &str) {
                 (p.x, p.y) = (NO_POS, NO_POS);
             }
             widgets_save();
-            relayout();
+            super::hooks::relayout();
             "Copy added".into()
         }
     };

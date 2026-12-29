@@ -336,8 +336,8 @@ pub fn focus_act(what: &str) {
 fn pm_news() {
     crate::focus::forget();
     pm_sync();
-    super::widgets::widgets_on_second();
-    super::widgets::second_timer();
+    super::hooks::widgets_on_second();
+    super::hooks::widgets_second_timer();
     notch_invalidate();
 }
 
@@ -808,13 +808,13 @@ fn nt_sound(what: &str) -> bool {
         return true;
     }
     LAST_SYS_TONE.store(now, Ordering::Relaxed);
-    !crate::shell::qs_ops::dnd_is_on() && crate::tones::desktop(&theme, what, ini_int("shell", "soundvol", 60).clamp(0, 100) as u32)
+    !super::hooks::dnd_is_on() && crate::tones::desktop(&theme, what, ini_int("shell", "soundvol", 60).clamp(0, 100) as u32)
 }
 
 fn play_notif_sound(app: &str, title: &str) {
     use super::core_c1::{ini_int, ini_string};
     use std::sync::atomic::{AtomicU64, Ordering};
-    if ini_int("shell", "notifsound", 1) == 0 || crate::shell::qs_ops::dnd_is_on() {
+    if ini_int("shell", "notifsound", 1) == 0 || super::hooks::dnd_is_on() {
         return;
     }
     // Never chime during the first 5 seconds after shell startup/restart.

@@ -163,7 +163,7 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
             }
         }
         IT_TIMER => {
-            let (st, left, _) = super::notch::focus_view();
+            let (st, left, _) = super::hooks::focus_view();
             mark(if st == 1 { 0xE769 } else { 0xE916 });
             text(&format!("{}:{:02}", left / 60, left % 60), TF_TRAY.borrow().as_ref(), x + ic, 0.0, x + w, h, if st == 1 { pal.accent_ink } else { pal.text }, 1.0);
         }
@@ -233,7 +233,7 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
                     text(&lbl, TF_XS.borrow().as_ref(), x + ic * 0.85, 0.0, x + w, h, pal.text, 1.0);
                 }
                 4 => {
-                    let (st, left, _) = super::notch::focus_view();
+                    let (st, left, _) = super::hooks::focus_view();
                     glyph(if st == 1 { 0xE769 } else { 0xE916 }, TF_GLYPH_SM.borrow().as_ref(), x + ic * 0.45, cy, sf(8.0), pal.accent_ink, 1.0);
                     text(&format!("{}:{:02}", left / 60, left % 60), TF_XS.borrow().as_ref(), x + ic * 0.85, 0.0, x + w, h, pal.text, 1.0);
                 }
@@ -284,7 +284,7 @@ pub fn bar_widget_draw_standing(ty: i32, x: f32, w: f32, h: f32) {
             }
         }
         IT_TIMER => {
-            let (st, left, _) = super::notch::focus_view();
+            let (st, left, _) = super::hooks::focus_view();
             mark(if st == 1 { 0xE769 } else { 0xE916 }, cy - sf(7.0));
             line(&format!("{}:{:02}", left / 60, left % 60), cy + sf(3.0), if st == 1 { pal.accent_ink } else { pal.text });
         }
@@ -319,7 +319,7 @@ pub fn bar_widget_tip(ty: i32) -> String {
     match ty {
         IT_STAT => format!("Processor {:.0}%, memory {:.0}%. Click for Task Manager", CPU.get().max(0.0), RAM.get().max(0.0)),
         IT_SPEED => "Download and upload right now. Click for network settings".into(),
-        IT_TIMER => ["Start the focus timer", "Pause the focus timer", "Go on with the focus timer"][super::notch::focus_view().0.clamp(0, 2) as usize].into(),
+        IT_TIMER => ["Start the focus timer", "Pause the focus timer", "Go on with the focus timer"][super::hooks::focus_view().0.clamp(0, 2) as usize].into(),
         IT_MUSIC => {
             let (title, artist) = bar_song();
             if artist.is_empty() { title } else { format!("{title}\n{artist}") }
@@ -344,7 +344,7 @@ pub fn bar_widget_tip(ty: i32) -> String {
                 2 => format!("Network: {}", hist(3).last().map_or("0 B/s".into(), |b| wl::speed_text(*b))),
                 3 => bar_event().map_or_else(|| "Calendar: No upcoming events".into(), |(t, w)| format!("{t} ({w})")),
                 4 => {
-                    let (_, left, _) = super::notch::focus_view();
+                    let (_, left, _) = super::hooks::focus_view();
                     format!("Focus timer: {}:{:02}", left / 60, left % 60)
                 }
                 _ => {
@@ -362,22 +362,22 @@ pub fn bar_widget_tip(ty: i32) -> String {
 pub fn bar_widget_click(ty: i32, ax: i32, ay: i32) {
     match ty {
         IT_STAT => crate::apps::launch_taskmgr(None),
-        IT_SPEED => shell_open("ms-settings:network"),
+        IT_SPEED => super::hooks::shell_open("ms-settings:network"),
         IT_TIMER => {
-            super::notch::focus_toggle();
+            super::hooks::focus_toggle();
             second_timer();
             bar_widget_repaint(IT_TIMER);
         }
         IT_MUSIC => media_cmd(1, "taskbar"),
-        IT_EVENT => super::panel::panel_toggle(PN_CAL, ax, ay),
-        IT_BIN => super::core_c3b::open_folder_window("shell:RecycleBinFolder"),
-        IT_DESKTOP => super::hotkeys::action_run("desktop"),
+        IT_EVENT => super::hooks::panel_toggle(PN_CAL, ax, ay),
+        IT_BIN => super::hooks::open_folder_window("shell:RecycleBinFolder"),
+        IT_DESKTOP => super::hooks::action_run("desktop"),
         super::state::IT_TITLE => {
             let app = APPS.borrow().iter().position(|a| a.fg);
             let h = PILLS.borrow().get(2).map(|p| p.h).unwrap_or_default();
             match app {
-                Some(i) if !h.0.is_null() => super::core_c3b::app_menu(h, POINT { x: ax, y: ay }, i as i32),
-                _ => super::winx::winx_menu(None),
+                Some(i) if !h.0.is_null() => super::hooks::app_menu(h, POINT { x: ax, y: ay }, i as i32),
+                _ => super::hooks::winx_menu(None),
             }
         }
         IT_WEATHER => {

@@ -331,7 +331,7 @@ fn launch_nectarlink() {
                     } else {
                         let _ = unsafe { ShowWindow(h, SW_SHOW) };
                     }
-                    super::core_c3::activate_window(h);
+                    super::hooks::activate_window(h);
                     return;
                 }
             }
@@ -343,12 +343,12 @@ fn launch_nectarlink() {
         if let Ok(root) = std::env::var(env_var) {
             let cand = format!("{root}\\Nectarlink\\nectarlink-desktop.exe");
             if std::path::Path::new(&cand).is_file() {
-                super::hotkeys::shell_open(&cand);
+                super::hooks::shell_open(&cand);
                 return;
             }
         }
     }
-    super::hotkeys::shell_open("shell:AppsFolder\\Nectarlink.Desktop!Nectarlink");
+    super::hooks::shell_open("shell:AppsFolder\\Nectarlink.Desktop!Nectarlink");
 }
 
 fn exe_stem_of_pid(pid: u32) -> Option<String> {
@@ -392,7 +392,7 @@ pub fn open_notification_app(app: &str, aumid: &str) -> bool {
 pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {
     // Windows Security shows its notifications under a name that can't be opened.
     if aumid.eq_ignore_ascii_case(super::defender_watch::AUMID) {
-        super::hotkeys::shell_open("ms-settings:windowsdefender");
+        super::hooks::shell_open("ms-settings:windowsdefender");
         return true;
     }
     if aumid == aether_core::pe_info::UPDATE_REMINDER_AUMID {
@@ -400,10 +400,10 @@ pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {
         return std::process::Command::new(exe).arg("--page=updates").spawn().is_ok();
     }
     if aumid.starts_with("AetherRS.Printer.") {
-        return super::printer_tray::on_notif_click(aumid);
+        return super::hooks::printer_click(aumid);
     }
     // Message of a tray icon: the program itself decides what a click does. When it is gone, look for it by name.
-    let aumid = match super::compat::balloon_click(aumid) {
+    let aumid = match super::hooks::balloon_click(aumid) {
         Some(true) => return true,
         Some(false) => "",
         None => aumid,
@@ -458,7 +458,7 @@ pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {
                     if unsafe { IsIconic(h) }.as_bool() {
                         let _ = unsafe { ShowWindow(h, SW_RESTORE) };
                     }
-                    super::core_c3::activate_window(h);
+                    super::hooks::activate_window(h);
                     return true;
                 }
             }
@@ -468,19 +468,19 @@ pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {
 
     // 2. Special Windows Security toast handler.
     if aumid_low.contains("securitycenter") || aumid_low.contains("defender") || app_low.contains("windows security") {
-        super::hotkeys::shell_open("windowsdefender:");
+        super::hooks::shell_open("windowsdefender:");
         return true;
     }
 
     // 3. Launch via AppsFolder AUMID if available.
     if !aumid.is_empty() {
-        super::hotkeys::shell_open(&format!("shell:AppsFolder\\{aumid}"));
+        super::hooks::shell_open(&format!("shell:AppsFolder\\{aumid}"));
         return true;
     }
 
     // 4. Fallback: try direct launch if app string looks like a path or URI.
     if !app.trim().is_empty() && (app.contains('\\') || app.contains(':')) {
-        super::hotkeys::shell_open(app.trim());
+        super::hooks::shell_open(app.trim());
         return true;
     }
     false

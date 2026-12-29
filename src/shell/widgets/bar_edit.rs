@@ -49,7 +49,7 @@ fn bar_setup() -> Setup {
         icons_left: ICONS_LEFT.get(),
         spread: (super::state::SEG_SPACE.get(), super::state::BAR_SPACE.get()),
         top: super::state::TOP_SIZE.get(),
-        hide: super::barhide::BAR_HIDE.get(),
+        hide: super::hooks::bar_hide_get(),
         zoom: super::state::BAR_ZOOM.get(),
     }
 }
@@ -72,7 +72,7 @@ fn bar_glide() {
     let key = |i: &Item| (i.ty, if i.ty == IT_APP { i.app } else { 0 });
     let list = || -> Vec<Item> { ITEMS.borrow().iter().take(NITEMS.get().max(0) as usize).filter(|i| (0..NBOTTOM).contains(&i.pill)).copied().collect() };
     let old: Vec<((i32, i32), i32, f32)> = list().iter().map(|i| (key(i), i.pill, left(i.pill) + i.dx)).collect();
-    relayout();
+    super::hooks::relayout();
     if !aether_core::anim::is_enabled() {
         return;
     }
@@ -124,7 +124,7 @@ fn bar_use(b: &Setup) {
         super::state::TOP_SIZE.set(b.top);
         super::state::SEG_SPACE.set(b.spread.0);
         super::state::BAR_SPACE.set(b.spread.1);
-        super::barhide::BAR_HIDE.set(b.hide);
+        super::hooks::bar_hide_set(b.hide);
         super::state::BAR_ROUND.set(b.round);
         super::state::BAR_ZOOM.set(b.zoom.clamp(0, 2));
         if b.mode != now.mode {
@@ -323,7 +323,7 @@ fn bar_card_click(p: Part) {
         Part::Battery if !HAS_BAT.get() => "Added. It appears when the PC has a battery",
         Part::Usb if USB_COUNT.get() <= 0 => "Added. It appears when a USB drive is connected",
         Part::Printer => "Added. It appears while something is printed",
-        Part::Keyboard if !super::kbd::shown() => "Added. It appears when there is more than one keyboard language",
+        Part::Keyboard if !super::hooks::kbd_shown() => "Added. It appears when there is more than one keyboard language",
         Part::Music | Part::Event => "Added. It is hidden while there is nothing to show",
         _ => "Added. Drag it on the taskbar to move it",
     });
@@ -975,7 +975,7 @@ pub fn wg_edit_taskbar() {
         WG_EDIT_MODE.set(true);
         bar_room();
         wg_shelf_show(true);
-        relayout(); // parts with nothing to show appear, so they can be moved
+        super::hooks::relayout(); // parts with nothing to show appear, so they can be moved
     }
     shelf_section(SEC_BAR);
     invalidate_pills(true, true);

@@ -271,7 +271,7 @@ fn nt_target(st: i32) -> NtGeo {
             g.rad = sf(5.0);
             if super::state::NOTCH_SHAPE.get() != 0 && MODE.get() == super::state::MODE_SPLIT {
                 // In the upper bar it is as high as the bar.
-                g.h = super::core_c2::slim_h() as f32 - sf(4.0);
+                g.h = super::hooks::slim_h() as f32 - sf(4.0);
                 g.rad = sf(9.0);
             }
             g.a = if nt_always() { 1.0 } else { 0.0 };

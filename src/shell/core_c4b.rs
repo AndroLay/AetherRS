@@ -1785,9 +1785,44 @@ fn hwnd_or_null(r: windows::core::Result<HWND>) -> HWND {
 // The entry point.
 // ---------------------------------------------------------------------------
 
+/// Register every full-shell runtime dispatch hook (called once at `aethershell.exe` startup).
+fn register_full_shell_hooks() {
+    use super::hooks;
+    hooks::H_SHELL_OPEN.set(super::hotkeys::shell_open);
+    hooks::H_ACTIVATE_WIN.set(super::core_c3::activate_window);
+    hooks::H_RELAYOUT.set(super::core_c2::relayout);
+    hooks::H_CREATE_PILL.set(super::core_c4::create_pill);
+    hooks::H_RENDER_PILL.set(super::core_c2::render_pill);
+    hooks::H_RESERVED.set(super::core_c2::reserved);
+    hooks::H_RESERVED_SIDES.set(super::core_c2::reserved_sides);
+    hooks::H_BAR_H.set(super::core_c2::bar_h);
+    hooks::H_MICA_LOAD.set(super::core_c2::mica_load);
+    hooks::H_MEDIA_APPLY.set(super::core_c2::media_apply);
+    hooks::H_PANEL_TOGGLE.set(super::panel::panel_toggle);
+    hooks::H_HK_TOAST.set(super::hotkeys::hk_toast);
+    hooks::H_WALLAPPS_LIVE.set(super::wallapps::wallapps_live_here);
+    hooks::H_ACTION_RUN.set(super::hotkeys::action_run);
+    hooks::H_APP_MENU.set(super::core_c3b::app_menu);
+    hooks::H_WINX_MENU.set(super::winx::winx_menu);
+    hooks::H_RAD_BT_GET.set(|| super::qs::RAD_BT.get());
+    hooks::H_RAD_START.set(super::qs::rad_start);
+    hooks::H_TOGGLE_DARK.set(|| {
+        super::qs::QS_DARK.set(super::theme_fade::dark_now().0);
+        super::qs::qs_toggle_dark();
+    });
+    hooks::H_BAR_HIDE_GET.set(|| super::barhide::BAR_HIDE.get());
+    hooks::H_BAR_HIDE_SET.set(|v| super::barhide::BAR_HIDE.set(v));
+    hooks::H_KBD_SHOWN.set(super::kbd::shown);
+    hooks::H_BALLOON_CLICK.set(super::compat::balloon_click);
+    hooks::H_PRINTER_CLICK.set(super::printer_tray::on_notif_click);
+    super::notch::register_island_hooks();
+    super::widgets::register_widgets_hooks();
+}
+
 /// The shell's entry point. The exit code: 0 = done, or the command was passed to a running instance; 1 = it couldn't
 /// start, or no shell is running (diag); 2 = invalid --diag-cycle arguments.
 pub fn w_win_main() -> i32 {
+    register_full_shell_hooks();
     // instance handle and crash filter.
     let hi = unsafe { GetModuleHandleW(PCWSTR::null()) }
         .map(|h| HINSTANCE(h.0))

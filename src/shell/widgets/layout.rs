@@ -161,7 +161,7 @@ fn write_atomic(path: &str, text: &str) -> std::io::Result<()> {
 /// Reload widget configuration when `AetherRS.SettingsChanged` fires.
 pub fn widgets_on_settings_reload() {
     widgets_load();
-    relayout();
+    super::hooks::relayout();
     // The weather city or the photo folder may be another one now.
     for f in [Feed::Weather, Feed::Photo, Feed::News, Feed::Stocks, Feed::Sports] {
         if wg_visible(f.widget()) {
@@ -222,12 +222,12 @@ fn wg_set_size(id: &str, size: u8) {
     if let Some(p) = BOARD.borrow_mut().get_mut(id) {
         p.size = size;
     }
-    relayout();
+    super::hooks::relayout();
     if wg_overlaps(id) {
         if let Some(p) = BOARD.borrow_mut().get_mut(id) {
             (p.x, p.y) = (NO_POS, NO_POS);
         }
-        relayout();
+        super::hooks::relayout();
     }
     widgets_save();
     invalidate_widget_by_id(id);
@@ -288,7 +288,7 @@ pub fn widgets_place(sw: i32, sh: i32) {
     }
     if !need_hwnd.is_empty() {
         for pi in need_hwnd {
-            let h = create_pill(pi);
+            let h = super::hooks::create_pill(pi);
             PILLS.borrow_mut()[pi as usize].h = h;
         }
         DESK_Z_DIRTY.set(true);

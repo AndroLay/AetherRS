@@ -123,7 +123,7 @@ pub fn card(n: NtNotif) {
     if hidden_now() {
         return;
     }
-    if super::qs_ops::dnd_is_on() {
+    if super::hooks::dnd_is_on() {
         DND_DIGEST_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         return;
     }
@@ -273,7 +273,7 @@ fn step(h: HWND) {
 /// The screen without the taskbars.
 fn room() -> RECT {
     let m = super::monitors::target_monitor().monitor;
-    let ((top, bottom), (left, right)) = (super::core_c2::reserved(), super::core_c2::reserved_sides());
+    let ((top, bottom), (left, right)) = (super::hooks::reserved(), super::hooks::reserved_sides());
     RECT { left: m.left + left, top: m.top + top, right: m.right - right, bottom: m.bottom - bottom }
 }
 
@@ -366,7 +366,7 @@ fn inks() -> (D2D1_COLOR_F, D2D1_COLOR_F, D2D1_COLOR_F, D2D1_COLOR_F) {
     if LOOK.get() != 2 {
         return (p.text, p.sub, p.accent_ink, p.accent);
     }
-    let c = super::widgets::on_accent(p.accent);
+    let c = super::hooks::on_accent(p.accent);
     (c, D2D1_COLOR_F { a: 0.78, ..c }, c, c)
 }
 

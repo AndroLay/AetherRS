@@ -371,7 +371,7 @@ pub fn load_settings() {
     NOTCH_COMPACT.set(ini_int("shell", "notchcompact", 0) != 0);
     super::state::NOTCH_SIZE.set(ini_int("shell", "notchsize", 90).clamp(70, 120));
     super::state::NOTCH_NOTE_ROW.set(ini_int("shell", "notchnote", 1) != 0);
-    super::notch::pages_load();
+    super::hooks::notch_pages_load();
     super::state::NOTCH_SHAPE.set(ini_int("shell", "notchshape", 0).clamp(0, 2));
     super::state::NOTCH_CORNERS.set(ini_int("shell", "notchcorners", 8).clamp(0, 32));
     super::state::NOTCH_WIDTH.set(ini_int("shell", "notchwidth", 100).clamp(75, 125));
@@ -468,7 +468,7 @@ pub fn save_settings() {
 /// Mica glass (unless a full-screen picture is used), palette, then accent.
 pub fn load_theme() {
     if !MICA_FULLSCREEN_SNAPSHOT.get() {
-        GLASS_OK.set(super::core_c2::mica_load());
+        GLASS_OK.set(super::hooks::mica_load());
     }
     let light = THEME_PREF.get() == 2 || (THEME_PREF.get() == 0 && windows_uses_light());
     LIGHT.set(light);

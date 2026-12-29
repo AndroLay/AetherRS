@@ -609,9 +609,9 @@ fn x_world(c: &mut Cx) {
 }
 
 fn x_timer(c: &mut Cx) {
-    let (st, left, total) = super::notch::focus_view();
+    let (st, left, total) = super::hooks::focus_view();
     let (cx, cy) = (c.w / 2.0, sf(64.0));
-    let phase = super::notch::focus_phase();
+    let phase = super::hooks::focus_phase();
     let tint = c.tint(if phase == crate::focus::Phase::Work { ORANGE } else { TEAL });
     let part = if st == 0 { 1.0 } else { left as f32 / total as f32 };
     gauge(cx, cy, sf(43.0), part, sf(6.5), if st == 2 { fade(tint, 0.6) } else { tint });
@@ -1089,16 +1089,16 @@ fn x_toggles(c: &mut Cx) {
     let onoff = |b: bool| if b { "On".to_string() } else { "Off".to_string() };
     let tiles: [(&str, u16, bool, String, u32, &str); 4] = [
         ("Wi-Fi", 0xE701, wifi, if wifi && !ssid.is_empty() { ssid } else { onoff(wifi) }, BLUE, "wx:tog:wifi"),
-        ("Bluetooth", 0xE702, super::qs::RAD_BT.get() == 1, onoff(super::qs::RAD_BT.get() == 1), BLUE, "wx:tog:bt"),
+        ("Bluetooth", 0xE702, super::hooks::rad_bt_get() == 1, onoff(super::hooks::rad_bt_get() == 1), BLUE, "wx:tog:bt"),
         ("Night light", 0xE708, super::nightlight::is_on(), onoff(super::nightlight::is_on()), ORANGE, "wx:tog:night"),
         ("Dark mode", 0xE793, dark_now(), onoff(dark_now()), VIOLET, "wx:tog:dark"),
     ];
     // The first look at the radios; the answer repaints the widget. Not again for a minute when there is none.
     static ASKED: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
     let now = tick_now();
-    if !c.preview && super::qs::RAD_BT.get() < 0 && now >= ASKED.get() {
+    if !c.preview && super::hooks::rad_bt_get() < 0 && now >= ASKED.get() {
         ASKED.set(now + 60_000);
-        super::qs::rad_start(0, false);
+        super::hooks::rad_start(0, false);
     }
     let (tw, th) = ((c.wd() - 36.0) / 2.0, 57.0);
     for (i, (name, g, on, sub, tint, act)) in tiles.into_iter().enumerate() {
@@ -1519,7 +1519,7 @@ fn edit_text(path: &str, first: &str) {
         let _ = std::fs::write(path, first);
     }
     if !crate::apps::edit_text(path) {
-        shell_open(path);
+        super::hooks::shell_open(path);
     }
 }
 
@@ -1527,30 +1527,30 @@ fn wx_action(a: &str) -> bool {
     use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Videos};
     let (verb, rest) = a.split_once(':').unwrap_or((a, ""));
     match verb {
-        "pm" => super::notch::focus_toggle(),
-        "pmreset" => super::notch::focus_reset(),
+        "pm" => super::hooks::focus_toggle(),
+        "pmreset" => super::hooks::focus_reset(),
         "vol" => {
             use windows::Win32::System::SystemServices::{APPCOMMAND_VOLUME_DOWN, APPCOMMAND_VOLUME_UP};
             let up = rest == "up";
             if FLY.get().0.is_null() {
                 send_keys(if up { 0xAF } else { 0xAE }, 0, 0); // standalone host: no shell to ask
             } else {
-                super::core_c4b::vol_key_post(if up { APPCOMMAND_VOLUME_UP.0 } else { APPCOMMAND_VOLUME_DOWN.0 });
+                super::hooks::vol_key_post(if up { APPCOMMAND_VOLUME_UP.0 } else { APPCOMMAND_VOLUME_DOWN.0 });
             }
         }
-        "mute" => super::qs::qs_toggle_mute(),
+        "mute" => super::hooks::toggle_mute(),
         "photo_next" => feed_refresh(Feed::Photo),
-        "open" => shell_open(rest),
+        "open" => super::hooks::shell_open(rest),
         "recent" => {
             let p = rest.parse::<usize>().ok().and_then(|i| extra().recents.get(i).cloned());
             if let Some((_, lnk)) = p {
-                shell_open(&lnk);
+                super::hooks::shell_open(&lnk);
             }
         }
-        "drive" => super::core_c3b::open_folder_window(&format!("{rest}\\")),
+        "drive" => super::hooks::open_folder_window(&format!("{rest}\\")),
         "folder" => match rest {
-            "This PC" => super::core_c3b::open_folder_window("shell:MyComputerFolder"),
-            "Recycle Bin" => super::core_c3b::open_folder_window("shell:RecycleBinFolder"),
+            "This PC" => super::hooks::open_folder_window("shell:MyComputerFolder"),
+            "Recycle Bin" => super::hooks::open_folder_window("shell:RecycleBinFolder"),
             _ => {
                 let id = match rest {
                     "Downloads" => &FOLDERID_Downloads,
@@ -1560,7 +1560,7 @@ fn wx_action(a: &str) -> bool {
                     "Videos" => &FOLDERID_Videos,
                     _ => &windows::Win32::UI::Shell::FOLDERID_Pictures,
                 };
-                super::core_c3b::open_folder_window(&known_folder(id));
+                super::hooks::open_folder_window(&known_folder(id));
             }
         },
         "todo" => {
@@ -1575,8 +1575,8 @@ fn wx_action(a: &str) -> bool {
         "todo_edit" => edit_text(&todo_path(), "# One task per line. Click a task on the desktop to tick it off.\r\n- [ ] My first task\r\n"),
         "sticky_edit" => edit_text(&sticky_path(), ""),
         "calendar" => run_or_panel_calendar(),
-        "notifs" => super::notch::notch_open_notifications(),
-        "weather_city" => open_aether_settings(Some("--page=widgets")),
+        "notifs" => super::hooks::notch_open_notifications(),
+        "weather_city" => super::hooks::open_aether_settings(Some("--page=widgets")),
         "weather_open" => feed_refresh(Feed::Weather),
         "online" => {
             for f in [Feed::News, Feed::Stocks, Feed::Sports] {
@@ -1587,22 +1587,21 @@ fn wx_action(a: &str) -> bool {
         }
         "web" => {
             if wl::web_link(rest) {
-                shell_open(rest);
+                super::hooks::shell_open(rest);
             }
         }
         "tog" => match rest {
             "wifi" => {
-                super::qs::rad_start(1, RAD_WIFI.get() != 1);
+                super::hooks::rad_start(1, RAD_WIFI.get() != 1);
             }
             "bt" => {
-                super::qs::rad_start(3, super::qs::RAD_BT.get() != 1);
+                super::hooks::rad_start(3, super::hooks::rad_bt_get() != 1);
             }
             "night" => {
                 super::nightlight::toggle();
             }
             "dark" => {
-                super::qs::QS_DARK.set(dark_now());
-                super::qs::qs_toggle_dark();
+                super::hooks::toggle_dark();
             }
             _ => return false,
         },
@@ -1615,7 +1614,7 @@ fn run_or_panel_calendar() {
     // The calendar panel belongs to the shell; the standalone widget host has none.
     if !FLY.get().0.is_null() {
         let mon = super::monitors::target_monitor().monitor;
-        super::panel::panel_toggle(PN_CAL, mon.right - s(180.0), mon.bottom - bar_h() - s(MARGIN_B as f32));
+        super::hooks::panel_toggle(PN_CAL, mon.right - s(180.0), mon.bottom - super::hooks::bar_h() - s(MARGIN_B as f32));
     } else {
         run_own("aetherclock.exe", None);
     }

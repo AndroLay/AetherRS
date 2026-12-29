@@ -575,7 +575,7 @@ fn nt_shelf_act(id: i32) -> bool {
         let path = NT_SHELF.borrow().get(idx).map(|i| i.path.clone());
         if let Some(p) = path {
             nt_close(false);
-            shell_open(&p);
+            super::hooks::shell_open(&p);
         }
         return true;
     }

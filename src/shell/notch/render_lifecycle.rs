@@ -71,6 +71,24 @@ pub fn notch_create() {
     aether_core::pe_info::wake_clock_alarms_if_any();
 }
 
+/// Register Island hooks into `super::hooks` (called by `aethershell.exe` and `aetherisland.exe`;
+/// never called by `aetherwidgets.exe` so LTO strips the entire notch module from Widgets).
+pub fn register_island_hooks() {
+    use super::hooks;
+    hooks::H_NOTCH_PAGES_LOAD.set(pages_load);
+    hooks::H_NOTCH_MEDIA.set(notch_media);
+    hooks::H_NOTCH_INVAL.set(notch_invalidate);
+    hooks::H_NOTCH_BAT_ALERT.set(notch_battery_alert);
+    hooks::H_NOTCH_PLUG.set(notch_plug);
+    hooks::H_NOTCH_ENTER_EDIT.set(notch_enter_edit);
+    hooks::H_NOTCH_OPEN_NOTIFS.set(notch_open_notifications);
+    hooks::H_FOCUS_VIEW.set(focus_view);
+    hooks::H_FOCUS_PHASE.set(focus_phase);
+    hooks::H_FOCUS_TOGGLE.set(focus_toggle);
+    hooks::H_FOCUS_RESET.set(focus_reset);
+    hooks::H_FOCUS_END_DUE.set(focus_end_if_due);
+}
+
 // Release the notch window and its system registrations.
 pub fn notch_destroy() {
     let h = NT_WND.get();

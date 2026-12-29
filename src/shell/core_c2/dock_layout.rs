@@ -175,98 +175,12 @@ pub fn media_clear() {
 /// Makes sure that the GSMTC worker (media_worker.rs) runs and takes over the snapshot that is there. T_MEDIA stops
 /// once the worker runs; when its thread couldn't start, T_MEDIA (3 s) tries again.
 pub fn media_tick() {
-    if media_worker::start(MSG.get()) {
-        kill_timer(T_MEDIA);
-    }
-    media_apply();
+    super::core_c1::media_tick_shared();
 }
 
-fn wide_into(s: &str, out: &mut [u16]) {
-    if out.is_empty() {
-        return;
-    }
-    let mut n = 0usize;
-    for c in s.encode_utf16() {
-        if n + 1 >= out.len() {
-            break;
-        }
-        out[n] = c;
-        n += 1;
-    }
-    out[n] = 0;
-}
-
-/// Takes over the GSMTC worker's snapshot into `MEDIA` (from WM_W12_MEDIAEV through `media_event`). A change of
-/// title, artist, state or cover: new layout + notch. Only the timeline: the notch is drawn again.
+/// Takes over the GSMTC worker's snapshot into `MEDIA` (from WM_W12_MEDIAEV through `media_event`).
 pub fn media_apply() {
-    let Some(sn) = media_worker::take() else {
-        return;
-    };
-    let mut meta = false;
-    let mut tl = false;
-    {
-        let mut m = MEDIA.borrow_mut();
-        if !sn.has {
-            if m.has {
-                m.has = false;
-                m.title[0] = 0;
-                m.artist[0] = 0;
-                m.src[0] = 0;
-                m.status = 0;
-                m.art_seq = 0;
-                icon_free(&mut m.art);
-                meta = true;
-            }
-        } else {
-            let mut t = [0u16; 200];
-            let mut a = [0u16; 200];
-            let mut src = [0u16; 256];
-            wide_into(&sn.title, &mut t);
-            wide_into(&sn.artist, &mut a);
-            wide_into(&sn.app, &mut src);
-            if !wstr_eq(&t, &m.title) || !wstr_eq(&a, &m.artist) || !wstr_eq(&src, &m.src) {
-                m.title = t;
-                m.artist = a;
-                m.src = src;
-                meta = true;
-            }
-            if m.status != sn.status || !m.has {
-                m.status = sn.status;
-                m.has = true;
-                meta = true;
-            }
-            if m.tl_start != sn.tl_start || m.tl_end != sn.tl_end || m.tl_pos != sn.tl_pos || m.tl_upd != sn.tl_upd {
-                m.tl_start = sn.tl_start;
-                m.tl_end = sn.tl_end;
-                m.tl_pos = sn.tl_pos;
-                m.tl_upd = sn.tl_upd;
-                tl = true;
-            }
-            m.can_prev = sn.can_prev;
-            m.can_next = sn.can_next;
-            m.can_seek = sn.can_seek;
-        }
-    }
-    if sn.has && sn.art_seq != MEDIA.borrow().art_seq {
-        ART_PX.set(s(64.0));
-        let src = if sn.art_seq == 0 {
-            None
-        } else {
-            media_worker::take_art(sn.art_seq).and_then(|b| decode_art_bytes(&b, ART_PX.get()))
-        };
-        {
-            let mut m = MEDIA.borrow_mut();
-            icon_free(&mut m.art);
-            m.art.src = src;
-            m.art_seq = sn.art_seq;
-        }
-        meta = true;
-    }
-    if meta {
-        media_changed();
-    } else if tl {
-        notch_invalidate();
-    }
+    super::core_c1::media_apply_shared();
 }
 
 /// The media changed: a new layout, and the notch.

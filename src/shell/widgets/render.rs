@@ -166,7 +166,7 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
                 }
             }
             WidgetSurface::Tinted => {
-                let live_wall = super::wallapps::wallapps_live_here();
+                let live_wall = super::hooks::wallapps_live_here();
                 if !live_wall {
                     mica_fill(0.0, 0.0, fw, fh, rad);
                 }
@@ -186,7 +186,7 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
                 }
             }
             WidgetSurface::Glass => {
-                if super::wallapps::wallapps_live_here() {
+                if super::hooks::wallapps_live_here() {
                     let mut fill = pal.veil;
                     fill.a = if LIGHT.get() { 0.72 } else { 0.66 };
                     fill_rr(0.0, 0.0, fw, fh, rad, fill, 1.0);
@@ -250,7 +250,7 @@ pub fn wg_set_edit_mode(on: bool) {
         if !WIDGETS.get() {
             WIDGETS.set(true);
             save_settings();
-            relayout();
+            super::hooks::relayout();
         }
         WG_EDIT_MODE.set(true);
         bar_room();
@@ -262,7 +262,7 @@ pub fn wg_set_edit_mode(on: bool) {
     }
     if bar_here() {
         bar_room();
-        relayout(); // parts with nothing to show are only there while arranging
+        super::hooks::relayout(); // parts with nothing to show are only there while arranging
     }
     invalidate_pills(true, true);
 }
@@ -759,7 +759,7 @@ fn open_notes_file() {
         );
     }
     if !crate::apps::edit_text(&path) {
-        shell_open(&path);
+        super::hooks::shell_open(&path);
     }
 }
 
@@ -769,7 +769,7 @@ fn open_widgets_ini_file() {
         widgets_save();
     }
     if !crate::apps::edit_text(&path) {
-        shell_open(&path);
+        super::hooks::shell_open(&path);
     }
 }
 
@@ -785,7 +785,7 @@ fn dispatch_action(action: &str) -> bool {
     if let Some(uri) = action.strip_prefix("open:") {
         let t = uri.trim();
         if crate::shell_ipc::is_safe_action_uri(t) {
-            shell_open(t);
+            super::hooks::shell_open(t);
             return true;
         }
         return false;
@@ -798,7 +798,7 @@ fn dispatch_action(action: &str) -> bool {
                 if std::path::Path::new(&exe).is_file() {
                     let _ = std::process::Command::new(exe).spawn();
                 } else {
-                    shell_open("explorer.exe");
+                    super::hooks::shell_open("explorer.exe");
                 }
             }
             "search" => {
@@ -808,7 +808,7 @@ fn dispatch_action(action: &str) -> bool {
                 }
             }
             "taskmgr" => crate::apps::launch_taskmgr(None),
-            "settings" => open_aether_settings(Some("--page=home")),
+            "settings" => super::hooks::open_aether_settings(Some("--page=home")),
             "snip" => {
                 let exe = format!("{dir}\\aethersnip.exe");
                 if std::path::Path::new(&exe).is_file() {
@@ -833,7 +833,7 @@ fn dispatch_action(action: &str) -> bool {
     match action {
         "cmd:cal_feeds" => {
             let p = super::cal_sync::ensure_calendars_file();
-            shell_open(&p.to_string_lossy());
+            super::hooks::shell_open(&p.to_string_lossy());
             true
         }
         "cmd:cal_sync" => {
@@ -905,7 +905,7 @@ pub fn widget_click(pi: i32, x: i32, y: i32) -> bool {
         } else {
             return false;
         }
-        relayout();
+        super::hooks::relayout();
         if let Some(h) = PILLS.borrow().get(pi as usize).map(|p| p.h) {
             w12_invalidate(h, None, false);
         }
@@ -988,7 +988,7 @@ fn wg_apply(pi: i32, x: i32, y: i32, sc: f32, resize: bool) {
     if let Some(slot) = PILLS.borrow_mut().get_mut(pi as usize) {
         slot.applied = RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.ht };
     }
-    super::core_c2::render_pill(p.h, pi);
+    super::hooks::render_pill(p.h, pi);
 }
 
 pub fn wg_down(h: HWND, pi: i32, x: i32, y: i32) {
@@ -1135,7 +1135,7 @@ pub fn wg_handle_desktop_cmd(cmd: i32) -> bool {
         CMD_DESK_TOGGLE_MASTER => {
             WIDGETS.set(!WIDGETS.get());
             save_settings();
-            relayout();
+            super::hooks::relayout();
         }
         CMD_DESK_SNAP => {
             let mut b = BOARD.borrow_mut();
@@ -1156,7 +1156,7 @@ pub fn wg_handle_desktop_cmd(cmd: i32) -> bool {
                 }
             }
             widgets_save();
-            relayout();
+            super::hooks::relayout();
         }
         CMD_DESK_ADD => {
             wg_set_edit_mode(true);
@@ -1170,28 +1170,28 @@ pub fn wg_handle_desktop_cmd(cmd: i32) -> bool {
             }
             *BOARD.borrow_mut() = fresh;
             widgets_save();
-            relayout();
+            super::hooks::relayout();
         }
         CMD_DESK_PRESET_MIN => {
             WIDGETS.set(true);
             BOARD.borrow_mut().apply_preset(LayoutPreset::Minimal, BUILTIN_IDS);
             widgets_save();
             save_settings();
-            relayout();
+            super::hooks::relayout();
         }
         CMD_DESK_PRESET_PROD => {
             WIDGETS.set(true);
             BOARD.borrow_mut().apply_preset(LayoutPreset::Productivity, BUILTIN_IDS);
             widgets_save();
             save_settings();
-            relayout();
+            super::hooks::relayout();
         }
         CMD_DESK_PRESET_POWER => {
             WIDGETS.set(true);
             BOARD.borrow_mut().apply_preset(LayoutPreset::Power, BUILTIN_IDS);
             widgets_save();
             save_settings();
-            relayout();
+            super::hooks::relayout();
         }
         c if c >= CMD_DESK_WIDGET_FIRST => {
             let idx = (c - CMD_DESK_WIDGET_FIRST) as usize;
@@ -1348,7 +1348,7 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
                 pl.y = NO_POS;
             }
             widgets_save();
-            relayout();
+            super::hooks::relayout();
         }
         5 => main_menu(h, pt, true),
         6 => {

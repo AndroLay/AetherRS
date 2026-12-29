@@ -487,7 +487,7 @@ pub fn look_finished() {
 fn show_file(p: &std::path::Path) {
     let files = crate::ini::install_dir().join("aetherfiles.exe");
     let dir = p.parent().map(|d| d.to_string_lossy().into_owned());
-    super::hotkeys::start_aside(&files.to_string_lossy(), Some(format!("/select,\"{}\"", p.display())), dir);
+    super::hooks::start_aside(&files.to_string_lossy(), Some(format!("/select,\"{}\"", p.display())), dir);
 }
 
 pub fn open_finished(i: usize, show: bool) {
@@ -496,7 +496,7 @@ pub fn open_finished(i: usize, show: bool) {
     if show {
         show_file(&p);
     } else {
-        super::hotkeys::shell_open(&p.to_string_lossy());
+        super::hooks::shell_open(&p.to_string_lossy());
     }
 }
 
@@ -504,7 +504,7 @@ pub fn show_running(i: usize) {
     let Some(r) = running().0.into_iter().nth(i) else { return };
     match folder().filter(|_| !r.file.is_empty()) {
         Some(d) => show_file(&d.join(&r.file)),
-        None if r.source == "Steam" => super::hotkeys::start_aside("steam://open/downloads", None, None),
+        None if r.source == "Steam" => super::hooks::start_aside("steam://open/downloads", None, None),
         None => {}
     }
 }
@@ -523,7 +523,7 @@ pub fn sample() {
 
 pub fn open_folder() {
     if let Some(d) = folder() {
-        super::core_c3b::open_folder_window(&d.to_string_lossy());
+        super::hooks::open_folder_window(&d.to_string_lossy());
     }
 }
 
@@ -535,15 +535,15 @@ pub fn ours(id: &str) -> bool {
 /// A button of the card. Starting programs never happens on the drawing thread.
 pub fn act(id: &str, what: &str) {
     if id == ID_STEAM {
-        super::hotkeys::start_aside(&format!("steam://rungameid/{}", GAME.load(Ordering::Relaxed)), None, None);
+        super::hooks::start_aside(&format!("steam://rungameid/{}", GAME.load(Ordering::Relaxed)), None, None);
         return;
     }
     let Some(p) = TARGET.lock().ok().and_then(|g| g.clone()) else { return };
     let dir = p.parent().map(|d| d.to_string_lossy().into_owned());
     if what == "open" {
-        super::hotkeys::shell_open(&p.to_string_lossy());
+        super::hooks::shell_open(&p.to_string_lossy());
     } else {
         let files = crate::ini::install_dir().join("aetherfiles.exe");
-        super::hotkeys::start_aside(&files.to_string_lossy(), Some(format!("/select,\"{}\"", p.display())), dir);
+        super::hooks::start_aside(&files.to_string_lossy(), Some(format!("/select,\"{}\"", p.display())), dir);
     }
 }

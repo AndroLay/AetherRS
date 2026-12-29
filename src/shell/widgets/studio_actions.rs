@@ -382,7 +382,7 @@ fn studio_click(h: HWND, hit: StudioHit) {
         }
         StudioHit::OpenWallpaper => {
             wg_set_edit_mode(false);
-            super::core_c3b::open_aether_settings(Some("--page=background"));
+            super::hooks::open_aether_settings(Some("--page=background"));
         }
         StudioHit::PropAccent(-1) => studio_mutate_selected(|_, pl| {
             pl.style.accent_rgb = None;
@@ -559,11 +559,11 @@ fn studio_click(h: HWND, hit: StudioHit) {
         }
         StudioHit::OpenGlobalTheme => {
             wg_set_edit_mode(false);
-            super::core_c3b::open_aether_settings(Some("--page=themes"));
+            super::hooks::open_aether_settings(Some("--page=themes"));
         }
         StudioHit::OpenNotchEdit => {
             wg_set_edit_mode(false);
-            super::notch::notch_enter_edit();
+            super::hooks::notch_enter_edit();
         }
         StudioHit::OpenStore => {
             wg_set_edit_mode(false);

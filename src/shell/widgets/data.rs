@@ -636,7 +636,7 @@ pub fn widgets_on_sample() {
 
 /// `T_WGSEC`: widgets with a moving second hand or countdown.
 pub fn widgets_on_second() {
-    super::notch::focus_end_if_due(); // only matters where there is no notch
+    super::hooks::focus_end_if_due(); // only matters where there is no notch
     invalidate_widget_by_id("analog");
     if flip_seconds_active() {
         invalidate_widget_by_id("flipclock");
