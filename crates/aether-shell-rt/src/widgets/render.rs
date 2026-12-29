@@ -855,7 +855,7 @@ fn dispatch_action(action: &str) -> bool {
             "cleanup" => run_own("aethercleanup.exe", None),
             "volmixer" => run_own("aethervolmixer.exe", None),
             "terminal" => {
-                let _ = crate::terminal_shell::open_external(None, "", false);
+                let _ = crate::terminal_shell::open_external(None, "");
             }
             _ => return false,
         }

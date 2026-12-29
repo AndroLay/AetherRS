@@ -1100,11 +1100,23 @@ fn shell_hook_msg(wp: WPARAM, lp: LPARAM) -> LRESULT {
     if wp.0 == HSHELL_FLASH_W12 {
         let target = lp.0;
         let mut flashed = false;
+        let mut known = false;
         for app in APPS.borrow_mut().iter_mut() {
-            if !app.fg && app.wins.iter().any(|w| w.0 as isize == target) {
-                app.flash = true;
-                flashed = true;
+            if app.wins.iter().any(|w| w.0 as isize == target) {
+                known = true;
+                app.flash |= !app.fg;
+                flashed |= !app.fg;
             }
+        }
+        // A window without a button asks for attention: Windows' question for administrator rights does when it can't
+        // come to the front. It gets its button now, and its next flash marks it.
+        let h = HWND(target as *mut c_void);
+        if !known && is_task_window(h) {
+            if aether_core::proc::is_admin_question(h) {
+                log("taskbar: the question for administrator rights is waiting behind other windows");
+                super::barhide::attention();
+            }
+            schedule_refresh();
         }
         // Called after the borrow_mut of APPS ended, to avoid a BorrowMutError.
         if flashed {
@@ -1550,8 +1562,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             return LRESULT(1);
         }
-        WM_W12_PRINTER_TOAST => {
-            super::printer_tray::deliver_toast(wp.0 != 0, lp);
+        WM_W12_TOAST => {
+            super::hotkeys::show_waiting_toasts();
             return LRESULT(0);
         }
         WM_W12_PRINTER_UPD => {

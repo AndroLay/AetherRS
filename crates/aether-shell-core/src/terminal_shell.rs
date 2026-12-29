@@ -3,8 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::HWND;
+use aether_core::proc::{start_as_admin, AdminStart, AdminTarget};
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, HWND};
 use windows::Win32::Storage::FileSystem::SearchPathW;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -520,7 +521,32 @@ pub fn selected_external_label() -> String {
 
 /// Open the user's configured default terminal in `cwd` (or user profile if empty).
 /// Falls back automatically if a previously selected terminal was uninstalled or moved.
-pub fn open_external(owner: Option<HWND>, cwd: &str, as_admin: bool) -> bool {
+pub fn open_external(owner: Option<HWND>, cwd: &str) -> bool {
+    launch_first(cwd, |exe, args, dir| {
+        let (exe, args_w, dir_w) = (to_wide_z(exe), to_wide_z(args), to_wide_z(dir));
+        let args_p = if args.is_empty() { PCWSTR::null() } else { pcw(&args_w) };
+        let dir_p = if dir.is_empty() { PCWSTR::null() } else { pcw(&dir_w) };
+        // SAFETY: the text lives until the call returns.
+        let r = unsafe { ShellExecuteW(owner, w!("open"), pcw(&exe), args_p, dir_p, SW_SHOWNORMAL) };
+        (r.0 as isize > 32).then_some(())
+    })
+    .is_some()
+}
+
+/// The same terminal as administrator, in the user's folder. A declined question ends it: the next terminal would
+/// only ask again. See `start_as_admin` for the thread and `owner`.
+pub fn open_external_as_admin(owner: HWND) -> AdminStart {
+    let mut last = AdminStart::Failed(ERROR_FILE_NOT_FOUND.0);
+    let done = launch_first("", |file, args, dir| {
+        last = start_as_admin(owner, AdminTarget::File { file, args, dir });
+        (!matches!(last, AdminStart::Failed(_))).then_some(last)
+    });
+    done.unwrap_or(last)
+}
+
+/// Offers `launch` (program, arguments, folder) one terminal after the other, the chosen one first, until it gives
+/// an answer.
+fn launch_first<R>(cwd: &str, mut launch: impl FnMut(&str, &str, &str) -> Option<R>) -> Option<R> {
     let dir = if !cwd.is_empty() && Path::new(cwd).is_dir() {
         cwd.to_string()
     } else {
@@ -548,10 +574,6 @@ pub fn open_external(owner: Option<HWND>, cwd: &str, as_admin: bool) -> bool {
         }
     }
 
-    let verb = to_wide_z(if as_admin { "runas" } else { "open" });
-    let dir_w = to_wide_z(&dir);
-    let dir_p = if dir.is_empty() { PCWSTR::null() } else { pcw(&dir_w) };
-
     for entry in order {
         if !Path::new(&entry.exe).is_file() && find_program(&entry.exe).is_none() {
             continue;
@@ -567,15 +589,12 @@ pub fn open_external(owner: Option<HWND>, cwd: &str, as_admin: bool) -> bool {
         } else {
             entry.args.clone()
         };
-        let exe_w = to_wide_z(&entry.exe);
-        let args_w = to_wide_z(&args);
-        let args_p = if args.is_empty() { PCWSTR::null() } else { pcw(&args_w) };
-        let r = unsafe { ShellExecuteW(owner, pcw(&verb), pcw(&exe_w), args_p, dir_p, SW_SHOWNORMAL) };
-        if (r.0 as isize) > 32 {
-            return true;
+        let done = launch(&entry.exe, &args, &dir);
+        if done.is_some() {
+            return done;
         }
     }
-    false
+    None
 }
 
 /// Resolve the built-in F4 ConPTY shell command for `[files] terminal`.

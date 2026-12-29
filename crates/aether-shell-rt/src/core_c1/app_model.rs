@@ -591,6 +591,10 @@ fn resolve_window(w: &mut WinInfo) {
         }
         let _ = unsafe { CloseHandle(hproc) };
     }
+    // The system's process keeps its path to itself; the button still needs a name and an icon.
+    if exe.is_empty() && aether_core::proc::is_admin_question(w.h) {
+        exe = format!("{}\\System32\\consent.exe", std::env::var("SystemRoot").unwrap_or_default());
+    }
     w.aumid = aumid;
     w.exe = lower(&exe);
     // A deploy renames a running aetherfiles to "aetherfiles-before-deploy-*.exe"; its windows still belong to the

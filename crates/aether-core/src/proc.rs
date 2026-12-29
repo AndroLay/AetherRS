@@ -21,7 +21,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId,
-    IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 /// Read another 64-bit process's command line directly from its PEB via
@@ -138,6 +138,9 @@ pub fn is_task_window(h: HWND) -> bool {
     // SAFETY: read-only window property queries.
     if !unsafe { IsWindowVisible(h) }.as_bool() {
         return false;
+    }
+    if unsafe { IsIconic(h) }.as_bool() && is_admin_question(h) {
+        return true;
     }
     let ex = unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32;
     if (ex & WS_EX_APPWINDOW.0) == 0 {
@@ -282,6 +285,90 @@ pub fn is_elevated() -> bool {
         let _ = CloseHandle(tok);
         ok && elev.TokenIsElevated != 0
     }
+}
+
+/// What came of asking Windows to start something as administrator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdminStart {
+    Started,
+    /// The question was declined, or nobody answered it for two minutes.
+    Cancelled,
+    /// Windows' error number.
+    Failed(u32),
+}
+
+/// What to start as administrator.
+pub enum AdminTarget<'a> {
+    /// A program or document with its arguments and folder; empty text means none.
+    File { file: &'a str, args: &'a str, dir: &'a str },
+    /// An item of the shell by its parsing name. Windows runs the item's own command, so that a shortcut keeps its
+    /// arguments.
+    Item(&'a str),
+}
+
+/// Ask Windows once to start `target` as administrator, without waiting for the program itself.
+///
+/// The call returns only when the question is answered: never call it on a thread that has windows to serve. `owner`
+/// should be in the foreground, otherwise Windows shows the question as a flashing button on the taskbar. COM has to
+/// be initialised as a single-threaded apartment for `Item`.
+pub fn start_as_admin(owner: HWND, target: AdminTarget) -> AdminStart {
+    use crate::wide::{pcw, to_wide_z};
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::Foundation::ERROR_CANCELLED;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{
+        SHParseDisplayName, ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC,
+        SHELLEXECUTEINFOW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let outcome = |r: windows::core::Result<()>| match r {
+        Ok(()) => AdminStart::Started,
+        Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => AdminStart::Cancelled,
+        // An HRESULT made of a Win32 error is shown as that error.
+        Err(e) => {
+            let code = e.code().0 as u32;
+            AdminStart::Failed(if code >> 16 == 0x8007 { code & 0xFFFF } else { code })
+        }
+    };
+    let mut si = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        hwnd: owner,
+        lpVerb: w!("runas"),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    match target {
+        AdminTarget::File { file, args, dir } => {
+            let (file, args_w, dir_w) = (to_wide_z(file), to_wide_z(args), to_wide_z(dir));
+            si.lpFile = pcw(&file);
+            si.lpParameters = if args.is_empty() { PCWSTR::null() } else { pcw(&args_w) };
+            si.lpDirectory = if dir.is_empty() { PCWSTR::null() } else { pcw(&dir_w) };
+            // SAFETY: the text lives until the call returns.
+            outcome(unsafe { ShellExecuteExW(&mut si) })
+        }
+        AdminTarget::Item(name) => {
+            let name = to_wide_z(name);
+            let mut pidl = std::ptr::null_mut();
+            // SAFETY: `pidl` is given back below; `si` uses it only during the call.
+            unsafe {
+                if let Err(e) = SHParseDisplayName(pcw(&name), None, &mut pidl, 0, None) {
+                    return outcome(Err(e));
+                }
+                si.fMask |= SEE_MASK_INVOKEIDLIST;
+                si.lpIDList = pidl.cast();
+                let r = outcome(ShellExecuteExW(&mut si));
+                CoTaskMemFree(Some(pidl.cast()));
+                r
+            }
+        }
+    }
+}
+
+/// The button Windows leaves on the taskbar when the question for administrator rights can't come to the front. Its
+/// process runs as the system, so the class name is all there is to go by.
+pub fn is_admin_question(h: HWND) -> bool {
+    window_class_name(h) == "$$$Secure UAP Dummy Window Class For Interim Dialog"
 }
 
 /// Launch `exe` once with Windows UAC (`runas`), preserving working directory and arguments, waiting for

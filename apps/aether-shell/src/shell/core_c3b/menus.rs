@@ -1017,11 +1017,7 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
             relayout();
         }
     } else if cmd == CMD_APP_ADMIN {
-        let wexe = to_wide_z(&snap.exe);
-        // SAFETY: wexe lives during the call; the verb "runas" shows the UAC question.
-        unsafe {
-            ShellExecuteW(None, w!("runas"), pcw(&wexe), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
-        }
+        crate::shell::elevate::file(&snap.exe, "");
     } else if cmd == CMD_APP_LOC {
         if let Some((dir, _)) = snap.exe.rsplit_once('\\') {
             open_folder_window(dir);

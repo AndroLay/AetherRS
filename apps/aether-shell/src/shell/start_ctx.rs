@@ -213,9 +213,9 @@ pub fn run(cmd: u32, app: &CtxApp, parsing: &str, sv: &ShellVerbs, invoke_shell:
         ID_ADMIN => {
             panel_close();
             if sv.runas != 0 {
-                invoke_shell(sv.runas);
+                super::elevate::item(parsing, &app.name, &app.exe);
             } else if !app.exe.is_empty() {
-                exec("runas", &app.exe, "");
+                super::elevate::file(&app.exe, "");
             }
         }
         ID_PIN_START | ID_PIN_TASK => {

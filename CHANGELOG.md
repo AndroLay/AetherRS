@@ -7,6 +7,8 @@ All notable changes to **AetherRS** are documented in this file.
 ### Improved & Fixed
 - Another program on the desktop can no longer make AetherRS free memory of its choosing: windows of AetherRS exchange numbers instead of pointers.
 - With two File Explorer windows, results always reach the window that asked for them.
+- *Run as administrator* from Start, the taskbar, `Win+X` and `Ctrl+Shift+Enter`: Windows' question comes to the front and the taskbar keeps working meanwhile. A question that waits in the background gets a taskbar button, a failure is reported, and declining no longer asks again for the next terminal.
+- `Ctrl+Shift+Enter` on a program found in Start runs it as administrator.
 - The shell no longer looks at the pointer seven times a second while the mouse rests.
 - The shell can be recorded with Windows' own tracing (`scripts/trace-wakeups.ps1`), without titles or file names.
 

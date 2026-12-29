@@ -42,6 +42,7 @@ pub mod snap;
 pub mod tiling;
 pub mod run_mode;
 pub mod winx;
+pub mod elevate;
 pub mod overlay;
 pub mod tasks_ui;
 pub mod tb_preview;

@@ -848,7 +848,7 @@ pub(crate) fn copy_path(w: &mut FmWin) {
 /// "Open in Terminal": launches the user's configured default terminal in the active folder.
 pub(crate) fn open_external_terminal(w: &mut FmWin) {
     let dir = cur_path(w);
-    if !crate::terminal_shell::open_external(Some(w.h), &dir, false) {
+    if !crate::terminal_shell::open_external(Some(w.h), &dir) {
         fm_status(w, "The terminal could not be opened", true);
     }
 }

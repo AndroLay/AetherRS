@@ -631,6 +631,7 @@ Shortcut = Ярлык
 Next desktop background = Следующий фон
 Choose wallpaper = Выбрать обои
 Open file location = Расположение файла
+Could not start as administrator: {} (error {}) = Не удалось запустить от имени администратора: {} (ошибка {})
 Run as administrator = Запуск от имени администратора
 Pin to Start = Закрепить на начальном экране
 Unpin from Start = Открепить от «Пуска»

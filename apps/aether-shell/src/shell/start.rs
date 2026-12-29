@@ -1585,6 +1585,12 @@ pub fn st_search() {
 // Opening results
 // ---------------------------------------------------------------------------
 
+/// Ctrl+Shift is held: what is opened now should run as administrator.
+fn admin_keys() -> bool {
+    // SAFETY: GetKeyState only reads the state of a modifier key.
+    unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 && GetKeyState(VK_SHIFT.0 as i32) < 0 }
+}
+
 /// Runs the command of a `Run:` query. Ctrl+Shift runs it as administrator.
 fn st_run_command(rest: &str) {
     let units: Vec<u16> = rest.encode_utf16().collect();
@@ -1619,30 +1625,28 @@ fn st_run_command(rest: &str) {
     if !args.is_empty() {
         args.push(0);
     }
-    // SAFETY: GetKeyState only reads the state of a modifier key.
-    let admin = unsafe {
-        (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0
-            && (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0
-    };
+    let admin = admin_keys();
     super::run_mode::run_history_push(rest);
     // Every string is copied before the panel closes.
     panel_close();
-    if !admin && SHELL_MODE.get() {
-        // Shell mode uses the native way (ActivateForProtocol/ActivateApplication), which needs no Explorer. When it
-        // doesn't apply, shell_open_with falls back to a normal ShellExecute. As administrator (runas) it is always
-        // ShellExecute.
+    if admin || SHELL_MODE.get() {
         let target = String::from_utf16_lossy(&file[..file.len() - 1]);
         let arg_s = (!args.is_empty()).then(|| String::from_utf16_lossy(&args[..args.len() - 1]));
-        super::hotkeys::shell_open_with(&target, arg_s.as_deref());
+        if admin {
+            super::elevate::file(&target, arg_s.as_deref().unwrap_or(""));
+        } else {
+            // Shell mode uses the native way (ActivateForProtocol/ActivateApplication), which needs no Explorer. When
+            // it doesn't apply, shell_open_with falls back to a normal ShellExecute.
+            super::hotkeys::shell_open_with(&target, arg_s.as_deref());
+        }
         return;
     }
-    let verb = to_wide_z(if admin { "runas" } else { "open" });
     let args_pw = if args.is_empty() { PCWSTR::null() } else { pcw(&args) };
     // SAFETY: ShellExecuteW gets strings with NUL that live during the call.
     unsafe {
         let _ = ShellExecuteW(
             Some(MSG.get()),
-            pcw(&verb),
+            w!("open"),
             pcw(&file),
             args_pw,
             PCWSTR::null(),
@@ -1738,9 +1742,12 @@ pub fn st_open_hit(k: i32) {
             let hit = ST_IDX.borrow().get(h.reference as usize).map(|e| (e.name.clone(), e.id.clone()));
             if let Some((name, id)) = hit {
                 let target = st_clip_units(&st_idx_target(&id), 599);
+                let admin = admin_keys();
                 used_note(&name);
                 panel_close();
-                if !crate::apps::open_builtin_by_name(&name) {
+                if admin {
+                    super::elevate::item(&target, &name, "");
+                } else if !crate::apps::open_builtin_by_name(&name) {
                     super::hotkeys::shell_open(&target);
                 }
             }

@@ -631,6 +631,7 @@ Shortcut = Pintasan
 Next desktop background = Latar desktop berikutnya
 Choose wallpaper = Pilih wallpaper
 Open file location = Buka lokasi file
+Could not start as administrator: {} (error {}) = Tidak bisa dijalankan sebagai administrator: {} (kesalahan {})
 Run as administrator = Jalankan sebagai administrator
 Pin to Start = Sematkan ke Start
 Unpin from Start = Lepas dari Start

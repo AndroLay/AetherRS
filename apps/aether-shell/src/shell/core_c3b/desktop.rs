@@ -344,6 +344,10 @@ pub fn hide_minimized_stub(h: HWND) {
         if !IsWindow(Some(h)).as_bool() || !IsIconic(h).as_bool() || !IsWindowVisible(h).as_bool() {
             return;
         }
+        // Never out of sight: without an answer it gives up after two minutes.
+        if aether_core::proc::is_admin_question(h) {
+            return;
+        }
         let mut r = RECT::default();
         if GetWindowRect(h, &mut r).is_err() {
             return;

@@ -37,6 +37,20 @@ pub fn hk_toast(msg: &str, glyph: u16) {
     }
 }
 
+static TOASTS: aether_core::sync::MsgQueue<(String, u16)> = aether_core::sync::MsgQueue::new();
+
+/// `hk_toast` from any thread.
+pub fn toast_from_thread(msg: String, glyph: u16) {
+    let _ = TOASTS.post(MSG.get(), WM_W12_TOAST, 0, (msg, glyph));
+}
+
+/// WM_W12_TOAST (UI thread).
+pub fn show_waiting_toasts() {
+    for (msg, glyph) in TOASTS.drain() {
+        hk_toast(&msg, glyph);
+    }
+}
+
 // ---------------------------------------------------------------- packaged apps without Explorer
 
 /// CLSID DesktopAppXActivator (in-proc twinui.appcore.dll). Same as kClsidDaxa in C.

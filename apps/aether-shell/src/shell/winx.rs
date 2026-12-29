@@ -43,11 +43,6 @@ fn winx_open(file: &str, verb: Option<&str>) -> isize {
     unsafe { ShellExecuteW(None, vp, pcw(&f), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL).0 as isize }
 }
 
-/// Open the user's configured default terminal (with UAC elevation when `verb == Some("runas")`).
-fn winx_terminal(verb: Option<&str>) {
-    let _ = crate::terminal_shell::open_external(None, "", verb == Some("runas"));
-}
-
 /// `WinXRun`.
 fn winx_run(cmd: i32) {
     if cmd > WX_PWR_BASE && cmd <= WX_PWR_BASE + 6 {
@@ -79,8 +74,10 @@ fn winx_run(cmd: i32) {
         WX_COMPMGMT => {
             winx_open("compmgmt.msc", None);
         }
-        WX_TERMINAL => winx_terminal(None),
-        WX_TERMINAL_ADMIN => winx_terminal(Some("runas")),
+        WX_TERMINAL => {
+            crate::terminal_shell::open_external(None, "");
+        }
+        WX_TERMINAL_ADMIN => super::elevate::terminal(),
         WX_TASKMGR => {
             crate::apps::launch_taskmgr(None);
         }

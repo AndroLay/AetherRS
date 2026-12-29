@@ -631,6 +631,7 @@ Shortcut = 快捷方式
 Next desktop background = 下一个桌面背景
 Choose wallpaper = 选择壁纸
 Open file location = 打开文件位置
+Could not start as administrator: {} (error {}) = 无法以管理员身份启动：{}（错误 {}）
 Run as administrator = 以管理员身份运行
 Pin to Start = 固定到“开始”
 Unpin from Start = 从“开始”取消固定

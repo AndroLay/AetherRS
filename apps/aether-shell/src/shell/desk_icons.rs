@@ -1414,7 +1414,7 @@ fn open_desktop_terminal() {
             .unwrap_or_default()
     };
     let dir_arg = if desktop_dir.is_empty() { ".".to_string() } else { desktop_dir };
-    let _ = crate::terminal_shell::open_external(None, &dir_arg, false);
+    let _ = crate::terminal_shell::open_external(None, &dir_arg);
 }
 
 /// Public helpers consumed by `desk_menu_ui` (Windows 11 Fluent Desktop Context Menu).

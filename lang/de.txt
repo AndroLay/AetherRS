@@ -631,6 +631,7 @@ Shortcut = Verknüpfung
 Next desktop background = Nächster Desktophintergrund
 Choose wallpaper = Hintergrund auswählen
 Open file location = Dateipfad öffnen
+Could not start as administrator: {} (error {}) = Konnte nicht als Administrator gestartet werden: {} (Fehler {})
 Run as administrator = Als Administrator ausführen
 Pin to Start = An „Start“ anheften
 Unpin from Start = Von „Start“ lösen

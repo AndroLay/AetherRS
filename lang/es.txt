@@ -631,6 +631,7 @@ Shortcut = Acceso directo
 Next desktop background = Fondo siguiente
 Choose wallpaper = Elegir fondo
 Open file location = Abrir ubicación del archivo
+Could not start as administrator: {} (error {}) = No se pudo iniciar como administrador: {} (error {})
 Run as administrator = Ejecutar como administrador
 Pin to Start = Anclar a Inicio
 Unpin from Start = Desanclar de Inicio
