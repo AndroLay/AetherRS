@@ -1,11 +1,11 @@
-#![windows_subsystem = "windows"]
+﻿#![windows_subsystem = "windows"]
 
 fn main() {
-    if let Some(code) = aether_rs::agent::rpc::serve(aether_rs::agent::rpc::handle_cleanup) {
+    if let Some(code) = aether_utilities::rpc::serve(aether_utilities::rpc_handlers::handle_cleanup) {
         std::process::exit(code);
     }
-    aether_rs::crash::install_crash_hook("aethercleanup");
-    aether_rs::text_edit::install();
-    aether_rs::lang::start();
-    std::process::exit(aether_rs::cleanup::run());
+    aether_utilities::crash::install_crash_hook("aethercleanup");
+    aether_utilities::text_edit::install();
+    aether_utilities::lang::start();
+    std::process::exit(aether_utilities::cleanup::run());
 }

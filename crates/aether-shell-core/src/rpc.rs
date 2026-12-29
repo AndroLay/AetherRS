@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 
-use aether_json::Json;
+use crate::agent_json::Json;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -28,7 +28,7 @@ pub fn call(exe_name: &str, op: &str, payload: &Json) -> Result<Json, String> {
         .map_err(|e| format!("could not start {exe_name}: {e}"))?;
 
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = writeln!(stdin, "{}", payload.to_string_compact());
+        let _ = writeln!(stdin, "{payload}");
     }
     let out = child
         .wait_with_output()
@@ -49,11 +49,13 @@ pub fn call(exe_name: &str, op: &str, payload: &Json) -> Result<Json, String> {
     }
     let env = Json::parse(line)
         .map_err(|e| format!("{exe_name} returned invalid JSON for '{op}': {e}"))?;
-    if let Some(err) = env.get_str("err") {
+    if let Some(err) = env.get("err").str() {
         return Err(err.to_string());
     }
-    if let Some(ok) = env.get("ok") {
-        return Ok(ok.clone());
+    if !env.get("ok").is_null()
+        || matches!(env, Json::Obj(ref o) if o.iter().any(|(k, _)| k == "ok"))
+    {
+        return Ok(env.get("ok").clone());
     }
     Err(format!("{exe_name} returned an unexpected envelope for '{op}'"))
 }
@@ -74,18 +76,21 @@ pub fn serve(handler: impl FnOnce(&str, &Json) -> Result<Json, String>) -> Optio
         match Json::parse(raw.trim()) {
             Ok(j) => j,
             Err(e) => {
-                let err_env = Json::Obj(vec![("err".into(), Json::Str(format!("invalid RPC input: {e}")))]);
-                let _ = writeln!(std::io::stdout(), "{}", err_env.to_string_compact());
+                let _ = writeln!(
+                    std::io::stdout(),
+                    "{}",
+                    Json::obj([("err", format!("invalid RPC input: {e}").into())])
+                );
                 let _ = std::io::stdout().flush();
                 return Some(1);
             }
         }
     };
     let (code, resp) = match handler(&op, &payload) {
-        Ok(val) => (0, Json::Obj(vec![("ok".into(), val)])),
-        Err(msg) => (1, Json::Obj(vec![("err".into(), Json::Str(msg))])),
+        Ok(val) => (0, Json::obj([("ok", val)])),
+        Err(msg) => (1, Json::obj([("err", msg.into())])),
     };
-    let _ = writeln!(std::io::stdout(), "{}", resp.to_string_compact());
+    let _ = writeln!(std::io::stdout(), "{resp}");
     let _ = std::io::stdout().flush();
     Some(code)
 }

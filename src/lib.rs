@@ -37,29 +37,52 @@ pub use aether_tz as tz;
 pub use aether_widget_sdk as widget_sdk;
 
 // ---- App modules (migrating to `apps/aether-*` in Langkah 2..7) ----
+// `aether-utilities` (taskmgr, cleanup, tools, calc, clock, copy_dlg, recorder, fastsearch, camera, volmixer)
+// detached in Langkah 2! Thin compat namespaces below re-export shared Layer 1 primitives for remaining root modules/tests.
+pub mod calc {
+    pub use aether_shell_core::calc_engine as engine;
+    pub use aether_shell_core::calc_fx as fx;
+}
+pub mod cleanup {
+    pub use aether_shell_core::cleanup_scan as scan;
+}
+pub mod copy_dlg {
+    pub use aether_shell_core::file_locks as problem;
+    pub use aether_shell_core::file_locks::undo_journal_path;
+}
+pub mod fastsearch {
+    pub use aether_index::live::{
+        filter_query_matches, filter_query_matches_with_size, find_live, fixed_drive_letters,
+        has_ext, match_token_core, pc_roots, Found,
+    };
+    pub use aether_index::query::{
+        contains_icase, fold_char, is_bulk, is_noise, name_relevance, split_query_tokens,
+    };
+}
+pub mod taskmgr {
+    pub use aether_shell_core::app_icons as icons;
+    pub mod model {
+        pub use aether_core::pe_info::version_field;
+    }
+}
+pub mod tools {
+    pub use aether_shell_core::img;
+    pub use aether_shell_core::qr;
+}
+
 pub mod agent;
 pub mod icon_convert;
 pub mod shell;
 pub mod files;
 pub mod form;
 pub mod aether_settings;
-pub mod taskmgr;
 pub mod photos;
 pub mod media;
-pub mod cleanup;
 pub mod notepad;
-pub mod calc;
-pub mod clock;
 pub mod snip;
 pub mod livewall;
-pub mod volmixer;
-pub mod copy_dlg;
 pub mod admin;
 pub mod updates;
-pub mod fastsearch;
-pub mod recorder;
-pub mod camera;
 pub mod installer;
 pub mod sky;
 pub mod apps_triggers;
-pub mod tools;

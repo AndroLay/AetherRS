@@ -1,8 +1,8 @@
-#![windows_subsystem = "windows"]
+﻿#![windows_subsystem = "windows"]
 
 fn main() {
-    aether_rs::crash::install_crash_hook("aethertools");
-    aether_rs::text_edit::install();
-    aether_rs::lang::start();
-    std::process::exit(aether_rs::tools::run());
+    aether_utilities::crash::install_crash_hook("aethertools");
+    aether_utilities::text_edit::install();
+    aether_utilities::lang::start();
+    std::process::exit(aether_utilities::tools::run());
 }

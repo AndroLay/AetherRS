@@ -232,7 +232,18 @@ name = "aether-utilities"
 version = "0.8.0-dev"
 dependencies = [
  "aether-build",
- "aether-rs",
+ "aether-core",
+ "aether-index",
+ "aether-island-sdk",
+ "aether-ocr",
+ "aether-schema",
+ "aether-sensors",
+ "aether-shell-core",
+ "aether-tz",
+ "aether-ui",
+ "aether-zip",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

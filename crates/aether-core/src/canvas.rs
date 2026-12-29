@@ -10,6 +10,11 @@ use windows::Win32::Graphics::Gdi::*;
 pub type Color = D2D1_COLOR_F;
 pub type Rect = D2D_RECT_F;
 
+#[inline]
+pub fn rgb(r: u8, g: u8, b: u8) -> Color {
+    Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }
+}
+
 thread_local! {
     /// Per-UI-thread cached DIB backbuffer for single-window apps.
     static CANVAS_CACHE: RefCell<Option<Canvas>> = const { RefCell::new(None) };
