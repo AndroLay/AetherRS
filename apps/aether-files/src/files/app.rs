@@ -559,22 +559,9 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                     let s = tab_pos(w, self.id).map(|p| crate::files::flat::banner(&w.tab[p])).unwrap_or_default();
                     fm_status(w, &s, false);
                 }
-            } else if !pidlfolder.is_null() {
-                // Reentrant COM callback while caller still holds RefMut<FmWin>: defer via PostMessageW.
-                let cloned = unsafe { ILClone(pidlfolder) };
-                if !cloned.is_null() {
-                    let ok = unsafe {
-                        windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                            Some(h),
-                            crate::files::state::MSG_NAV_COMPLETE,
-                            windows::Win32::Foundation::WPARAM(self.id as usize),
-                            windows::Win32::Foundation::LPARAM(cloned as isize),
-                        )
-                    };
-                    if ok.is_err() {
-                        free_pidl(cloned);
-                    }
-                }
+            } else if let Some(folder) = crate::files::wndproc::Folder::copy(pidlfolder) {
+                // The window state is in use further up the stack: the message comes when it is free again.
+                let _ = crate::files::wndproc::FOLDERS.post(h, crate::files::state::MSG_NAV_COMPLETE, self.id as usize, folder);
             }
         }
         Ok(())

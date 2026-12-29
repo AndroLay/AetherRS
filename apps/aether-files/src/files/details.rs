@@ -750,21 +750,21 @@ fn release_later(h: HWND, (handler, host): (Option<IPreviewHandler>, HWND)) {
         let _ = unsafe { ShowWindow(host, SW_HIDE) };
     }
     if let Some(p) = handler {
-        let raw = Box::into_raw(Box::new(p));
-        // SAFETY: the window procedure takes ownership; if posting fails it is taken back here.
-        unsafe {
-            if post(h, MSG_RELEASE, raw as isize).is_err() {
-                drop(Box::from_raw(raw));
-            }
-        }
+        let _ = UNLOADING.post(h, MSG_RELEASE, 0, Unloading(p));
     }
 }
+
+/// A preview that waits for `MSG_RELEASE`.
+struct Unloading(IPreviewHandler);
+// SAFETY: `release_later` and the window procedure run on the window's thread; no other thread touches it.
+unsafe impl Send for Unloading {}
+static UNLOADING: aether_core::sync::Mailbox<Unloading> = aether_core::sync::Mailbox::new();
 
 fn post(h: HWND, msg: u32, lp: isize) -> windows::core::Result<()> {
     unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(h), msg, WPARAM(0), LPARAM(lp)) }
 }
 
-/// lParam = Box<IPreviewHandler> to unload.
+/// Unload the preview that waits in `UNLOADING`.
 const MSG_RELEASE: u32 = 0x8000 + 0x33;
 /// Fit the preview to the pane; lParam 1 = also show it again.
 const MSG_FIT: u32 = 0x8000 + 0x34;
@@ -891,15 +891,7 @@ fn request(r: Request) {
                     q.remove(0)
                 };
                 let info = std::panic::catch_unwind(|| build_detail(&r.path, r.max_thumb, r.mode, r.allow_heavy)).ok().flatten();
-                let raw = Box::into_raw(Box::new(info));
-                // SAFETY: the window takes ownership; if it is gone the box is freed here.
-                unsafe {
-                    let h = HWND(r.h as *mut c_void);
-                    let sent = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(h), MSG_DETAIL, WPARAM(r.gen as usize), LPARAM(raw as isize));
-                    if sent.is_err() {
-                        drop(Box::from_raw(raw));
-                    }
-                }
+                let _ = LOADED.post_raw(r.h, MSG_DETAIL, r.gen as usize, Loaded(info));
             }
         });
     });
@@ -908,6 +900,12 @@ fn request(r: Request) {
     q.push(r);
     QUEUE.1.notify_one();
 }
+
+/// What the background thread read, on its way to the pane.
+struct Loaded(Option<Arc<DetailInfo>>);
+// SAFETY: the thread keeps no copy, and the bitmaps inside belong to the process, not to a thread.
+unsafe impl Send for Loaded {}
+static LOADED: aether_core::sync::Mailbox<Loaded> = aether_core::sync::Mailbox::new();
 
 /// The background thread finished: show the result unless something else was selected meanwhile.
 fn on_detail(h: HWND, gen: u32, info: Option<Arc<DetailInfo>>) {
@@ -1616,15 +1614,15 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     match msg {
         WM_ERASEBKGND => return LRESULT(1),
         MSG_DETAIL => {
-            // SAFETY: the pointer comes from Box::into_raw in `request`; ownership moves here.
-            let info = Box::from_raw(lp.0 as *mut Option<Arc<DetailInfo>>);
-            on_detail(h, wp.0 as u32, *info);
+            if let Some(Loaded(info)) = LOADED.take(h, lp) {
+                on_detail(h, wp.0 as u32, info);
+            }
             return LRESULT(0);
         }
         MSG_RELEASE => {
-            // SAFETY: the pointer comes from Box::into_raw in `release_later`; ownership moves here.
-            let p = Box::from_raw(lp.0 as *mut IPreviewHandler);
-            release((Some(*p), HWND::default()));
+            if let Some(Unloading(p)) = UNLOADING.take(h, lp) {
+                release((Some(p), HWND::default()));
+            }
             return LRESULT(0);
         }
         MSG_FIT => {

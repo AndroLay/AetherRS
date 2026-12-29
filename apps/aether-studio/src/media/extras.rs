@@ -21,6 +21,9 @@ use super::meta::{is_media, AUDIO, VIDEO};
 
 pub const WM_MEDIA_THUMB: u32 = WM_APP + 19;
 
+/// Pictures on their way to the window that asked.
+pub static MEDIA_THUMBS: aether_core::sync::Mailbox<MediaThumb> = aether_core::sync::Mailbox::new();
+
 pub struct MediaThumb {
     pub path: String,
     pub px: Vec<u8>,
@@ -155,12 +158,7 @@ fn thumb_worker() {
             Some((px, w, h)) => MediaThumb { path: req.path, px, w, h },
             None => MediaThumb { path: req.path, px: Vec::new(), w: 0, h: 0 },
         };
-        let p = Box::into_raw(Box::new(thumb));
-        unsafe {
-            if PostMessageW(Some(HWND(req.hwnd as *mut _)), WM_MEDIA_THUMB, WPARAM(0), LPARAM(p as isize)).is_err() {
-                drop(Box::from_raw(p));
-            }
-        }
+        let _ = MEDIA_THUMBS.post_raw(req.hwnd, WM_MEDIA_THUMB, 0, thumb);
     }
 }
 

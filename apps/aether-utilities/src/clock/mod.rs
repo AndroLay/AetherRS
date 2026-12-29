@@ -902,7 +902,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         return LRESULT(1);
     }
     if msg == MSG_AGENT {
-        crate::agent_link::run(lp, |q| with(|s| s.agent(q)).unwrap_or_else(|| Err("Clock is starting".to_string())));
+        crate::agent_link::run(h, lp, |q| with(|s| s.agent(q)).unwrap_or_else(|| Err("Clock is starting".to_string())));
         return LRESULT(0);
     }
     let (settings_m, focus_m) = with(|s| (s.msg_settings, s.msg_focus)).unwrap_or_default();

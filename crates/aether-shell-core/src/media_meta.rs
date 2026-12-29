@@ -274,6 +274,9 @@ pub fn clock(t: f64) -> String {
     }
 }
 
+/// Pictures on their way to the window that asked.
+pub static ARTS: aether_core::sync::Mailbox<Art> = aether_core::sync::Mailbox::new();
+
 pub struct Art {
     pub path: String,
     pub w: u32,
@@ -335,19 +338,16 @@ pub fn art(path: &str, size: i32) -> Option<Art> {
     }
 }
 
-/// Read album art on a worker thread and post it to `hwnd` as `WM_ART` (`LPARAM` 0 when there is none).
+/// Read album art on a worker thread and send it to `hwnd` through `ARTS` (without pixels when there is none).
 pub fn request_art(hwnd: HWND, path: String, size: i32) {
     let h = hwnd.0 as isize;
     std::thread::spawn(move || {
-        // SAFETY: COM for this worker only; the boxed result is owned by the receiver.
+        // SAFETY: COM for this worker only.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let a = if path.contains("://") { None } else { art(&path, size) };
             let a = a.unwrap_or(Art { path, w: 0, h: 0, px: Vec::new() });
-            let p = Box::into_raw(Box::new(a));
-            if PostMessageW(Some(HWND(h as *mut _)), WM_ART, WPARAM(0), LPARAM(p as isize)).is_err() {
-                drop(Box::from_raw(p));
-            }
+            let _ = ARTS.post_raw(h, WM_ART, 0, a);
             CoUninitialize();
         }
     });

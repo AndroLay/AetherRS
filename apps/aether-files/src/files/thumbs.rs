@@ -74,6 +74,9 @@ struct Req {
     size: i32,
     hwnd: isize,
 }
+/// Pictures on their way to the view that asked.
+static READY: aether_core::sync::Mailbox<Res> = aether_core::sync::Mailbox::new();
+
 struct Res {
     key: String,
     bmp: isize,
@@ -220,9 +223,10 @@ unsafe extern "system" fn subproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: 
                 }
             }
         }
-    } else if m == ready_msg() && lp.0 != 0 {
-        let res = Box::from_raw(lp.0 as *mut Res);
-        on_ready(h, *res);
+    } else if m == ready_msg() {
+        if let Some(res) = READY.take(h, lp) {
+            on_ready(h, res);
+        }
         return LRESULT(0);
     } else if m == WM_NCDESTROY {
         let _ = RemoveWindowSubclass(h, Some(subproc), SUBCLASS_ID);
@@ -481,14 +485,10 @@ fn worker() {
             v.pop().unwrap() // newest first: items visible after fast scrolling
         };
         let (bmp, w, h) = wic.as_ref().and_then(|f| make(f, &req.path, req.size)).unwrap_or((0, 0, 0));
-        let res = Box::into_raw(Box::new(Res { key: req.key, bmp, w, h }));
-        // SAFETY: view hwnd; if sending fails, resources are freed here.
-        unsafe {
-            if PostMessageW(Some(HWND(req.hwnd as *mut c_void)), ready_msg(), WPARAM(0), LPARAM(res as isize)).is_err() {
-                let r = Box::from_raw(res);
-                if r.bmp != 0 {
-                    let _ = DeleteObject(HGDIOBJ(r.bmp as *mut c_void));
-                }
+        if let Err(r) = READY.post_raw(req.hwnd, ready_msg(), 0, Res { key: req.key, bmp, w, h }) {
+            if r.bmp != 0 {
+                // SAFETY: made by `make`; the view that wanted it is gone.
+                let _ = unsafe { DeleteObject(HGDIOBJ(r.bmp as *mut c_void)) };
             }
         }
     }

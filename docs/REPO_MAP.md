@@ -65,7 +65,7 @@ cargo check --workspace --bins
 
 1. **Let go before you call.** Take what you need out of a `RefCell`, drop the borrow, and only then call Windows. Windows may
    send a message in the middle of the call.
-2. **No pointers in messages.** A pointer in `LPARAM` can come from any program. Use `aether_core::MsgQueue`.
+2. **No pointers in messages.** A pointer in `LPARAM` can come from any program. Use `aether_core::sync::Mailbox`.
 3. **Every new text** goes into all six files in `lang/`.
 4. **Sizes** have a limit, kept in `scripts/measure-budget.ps1`.
 5. `HKLM\...\Winlogon\Shell` is never changed, and there are no new programs that always run.

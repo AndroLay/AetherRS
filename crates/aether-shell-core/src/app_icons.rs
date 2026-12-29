@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use windows::core::PCWSTR;
 use windows::Win32::UI::WindowsAndMessaging::HICON;
 
-/// `lp`: a `Found`, from the finder's thread.
+/// An icon came; it waits in `FOUND`.
 pub const WM_FOUND: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 12;
+
+pub static FOUND: aether_core::sync::Mailbox<Found> = aether_core::sync::Mailbox::new();
 
 /// An icon on its way to the window. Icons belong to the program, not to the thread that made them.
 pub struct Found {
@@ -30,7 +32,6 @@ pub struct Finder(std::sync::mpsc::Sender<(String, String, Option<String>)>);
 
 impl Finder {
     pub fn new(h: windows::Win32::Foundation::HWND) -> Finder {
-        use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
         use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
         let (tx, rx) = std::sync::mpsc::channel::<(String, String, Option<String>)>();
         let to = h.0 as isize;
@@ -39,13 +40,9 @@ impl Finder {
             let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
             for (key, path, app) in rx {
                 let Some(icon) = find(&path, app.as_deref()) else { continue };
-                let f = Box::into_raw(Box::new(Found { key, icon: icon.0 as isize }));
-                // SAFETY: the window takes the box over; when it is gone, it is taken back here.
-                unsafe {
-                    if windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(HWND(to as *mut _)), WM_FOUND, WPARAM(0), LPARAM(f as isize)).is_err() {
-                        Box::from_raw(f).give_back();
-                        return;
-                    }
+                if let Err(f) = FOUND.post_raw(to, WM_FOUND, 0, Found { key, icon: icon.0 as isize }) {
+                    f.give_back();
+                    return;
                 }
             }
         });

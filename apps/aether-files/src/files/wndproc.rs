@@ -417,17 +417,41 @@ fn on_paint(h: HWND) -> LRESULT {
     LRESULT(0)
 }
 
+/// The folder a navigation ended in. It is freed with this value.
+pub(crate) struct Folder(isize);
+
+impl Folder {
+    /// A copy of `pidl`; None when it could not be copied.
+    pub fn copy(pidl: *const windows::Win32::UI::Shell::Common::ITEMIDLIST) -> Option<Folder> {
+        if pidl.is_null() {
+            return None;
+        }
+        // SAFETY: the caller hands over a valid item list; the copy belongs to this value.
+        let p = unsafe { windows::Win32::UI::Shell::ILClone(pidl) };
+        (!p.is_null()).then_some(Folder(p as isize))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        free_pidl(self.0 as *mut _);
+    }
+}
+
+/// Finished navigations on their way to the frame window (`MSG_NAV_COMPLETE`).
+pub(crate) static FOLDERS: aether_core::sync::Mailbox<Folder> = aether_core::sync::Mailbox::new();
+
 thread_local! {
-    /// Finished navigations (window, tab id, owned PIDL) that arrived while the window state was in use.
-    static NAV_WAITING: RefCell<Vec<(isize, i32, isize)>> = const { RefCell::new(Vec::new()) };
+    /// Finished navigations (window, tab id, folder) that arrived while the window state was in use.
+    static NAV_WAITING: RefCell<Vec<(isize, i32, Folder)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Update a tab after its navigation finished. False when the window state is in use.
-fn nav_complete(h: HWND, id: i32, pidl: *const windows::Win32::UI::Shell::Common::ITEMIDLIST) -> bool {
+fn nav_complete(h: HWND, id: i32, folder: &Folder) -> bool {
     fm_with_win(h, |w| {
         let pos = (0..w.tabs.n.max(0) as usize).find(|&i| i < W12FM_MAXTABS && w.tabs.id[i] == id);
         let flat = pos.is_some_and(|p| crate::files::flat::on_navigated(&w.tab[p]));
-        fm_tab_navigated(w, id, pidl);
+        fm_tab_navigated(w, id, folder.0 as *const _);
         if flat {
             let s = pos.map(|p| crate::files::flat::banner(&w.tab[p])).unwrap_or_default();
             crate::files::app::fm_status(w, &s, false);
@@ -436,18 +460,12 @@ fn nav_complete(h: HWND, id: i32, pidl: *const windows::Win32::UI::Shell::Common
     .is_some()
 }
 
-/// Status text from a background job: lParam = Box<(text, is an error)>.
+/// Status text from a background job; it waits in `NOTES` (text, is an error).
 const MSG_NOTE: u32 = 0x8000 + 0x35;
+static NOTES: aether_core::sync::Mailbox<(String, bool)> = aether_core::sync::Mailbox::new();
 
 pub(crate) fn post_note(frame: isize, text: String, error: bool) {
-    let raw = Box::into_raw(Box::new((text, error)));
-    // SAFETY: the window takes ownership; if it is gone the box is freed here.
-    unsafe {
-        let h = HWND(frame as *mut c_void);
-        if windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(h), MSG_NOTE, WPARAM(0), LPARAM(raw as isize)).is_err() {
-            drop(Box::from_raw(raw));
-        }
-    }
+    let _ = NOTES.post_raw(frame, MSG_NOTE, 0, (text, error));
 }
 
 /// WM_CTLCOLOREDIT: edit box text and background colors. None when the brush does not exist yet.
@@ -768,10 +786,8 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                     *v.borrow_mut() = rest;
                     mine
                 });
-                for (_, id, pidl) in mine {
-                    let pidl = pidl as *mut windows::Win32::UI::Shell::Common::ITEMIDLIST;
-                    nav_complete(h, id, pidl);
-                    free_pidl(pidl);
+                for (_, id, folder) in mine {
+                    nav_complete(h, id, &folder);
                 }
             }
             Some(LRESULT(0))
@@ -793,19 +809,16 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             Some(LRESULT(0))
         }
         MSG_NOTE => {
-            // SAFETY: the pointer comes from Box::into_raw in `post_note`.
-            let note = Box::from_raw(lp.0 as *mut (String, bool));
-            fm_with_win(h, |w| crate::files::app::fm_status(w, &note.0, note.1));
+            if let Some((text, error)) = NOTES.take(h, lp) {
+                fm_with_win(h, |w| crate::files::app::fm_status(w, &text, error));
+            }
             Some(LRESULT(0))
         }
         MSG_NAV_COMPLETE => {
-            let pidl = lp.0 as *mut windows::Win32::UI::Shell::Common::ITEMIDLIST;
-            if !pidl.is_null() {
-                if nav_complete(h, wp.0 as i32, pidl) {
-                    free_pidl(pidl);
-                } else {
+            if let Some(folder) = FOLDERS.take(h, lp) {
+                if !nav_complete(h, wp.0 as i32, &folder) {
                     // Still in use: keep it, or the tab would stay named "New tab".
-                    NAV_WAITING.with(|v| v.borrow_mut().push((h.0 as isize, wp.0 as i32, pidl as isize)));
+                    NAV_WAITING.with(|v| v.borrow_mut().push((h.0 as isize, wp.0 as i32, folder)));
                     SetTimer(Some(h), crate::files::state::FM_TIMER_REPAINT, 30, None);
                 }
             }
@@ -820,24 +833,17 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             Some(LRESULT(0))
         }
         crate::files::state::MSG_SEARCH_DONE => {
-            if fm_with_win(h, |w| crate::files::search_ui::on_read(w, lp)).is_none() {
-                crate::files::search_ui::drop_read(lp);
-            }
+            crate::files::search_ui::on_read(h, lp);
             Some(LRESULT(0))
         }
         crate::files::ops::MSG_SELSIZE => {
-            if fm_with_win(h, |w| crate::files::ops::on_msg(w, wp, lp)).is_none() {
-                // The window is gone: free the message payload.
-                crate::files::ops::drop_msg(lp);
-            }
+            crate::files::ops::on_msg(h, wp, lp);
             Some(LRESULT(0))
         }
         // Native "New" menu: icons and submenu contents from IContextMenu3 while the menu is open.
         0x0117 | 0x002B | 0x002C | 0x0120 => crate::files::extras::menu_msg(msg, wp, lp),
         crate::files::term::WM_FM_TERM_CWD => {
-            if lp.0 != 0 {
-                // SAFETY: the sender (term.rs osc_done) hands over a Box<String> via LPARAM.
-                let path: String = *unsafe { Box::from_raw(lp.0 as *mut String) };
+            if let Some(path) = crate::files::term::FOLDERS.take(h, lp) {
                 fm_with_win(h, |w| crate::files::extras::term_cwd(w, &path));
             }
             Some(LRESULT(0))
@@ -994,7 +1000,7 @@ pub unsafe extern "system" fn fm_msg_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         return on_copy_data(lp);
     }
     if msg == crate::files::control::MSG_ASK {
-        crate::files::control::run(lp);
+        crate::files::control::run(h, lp);
         return LRESULT(0);
     }
     DefWindowProcW(h, msg, wp, lp)

@@ -14,7 +14,7 @@ If `local/SESSION_STATE.md` exists on disk, read it first for local workspace st
 
 ## 2. Hard Engineering Rules
 1. **Install Directory:** Always use `aether_core::ini::install_dir()`.
-2. **IPC & Message Safety:** Use Named Pipes with `CurrentUserPipeSec` + `GetNamedPipeClientProcessId` for cross-process IPC. Never pass raw heap pointers (`Box::into_raw` / `Box::from_raw`) through `LPARAM` on discoverable Win32 windows — use `Mutex<VecDeque<T>>` + `PostMessageW(..., LPARAM(0))`.
+2. **IPC & Message Safety:** Use Named Pipes with `CurrentUserPipeSec` + `GetNamedPipeClientProcessId` for cross-process IPC. Never pass raw heap pointers (`Box::into_raw` / `Box::from_raw`) through `LPARAM` on discoverable Win32 windows — use `aether_core::sync::Mailbox`, which sends a number and keeps the value until that window takes it.
 3. **COM, Direct2D & Memory Safety:**
    - Pair `CoUninitialize()` / `RoUninitialize()` strictly with `is_ok()`.
    - Never call `.expect()` / `.unwrap()` in Direct2D render hot paths (`D2DERR_RECREATE_TARGET` must recover gracefully).

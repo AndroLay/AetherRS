@@ -691,13 +691,7 @@ impl Term {
         self.cwd_rep = path.clone();
         // this folder is now "known" to the terminal: File Explorer moving here does not type a cd back
         self.last_cd = path.clone();
-        let raw = Box::into_raw(Box::new(path));
-        // SAFETY: ownership moves to the receiver; if sending fails, it is freed here.
-        unsafe {
-            if PostMessageW(Some(self.frame), WM_FM_TERM_CWD, WPARAM(0), LPARAM(raw as isize)).is_err() {
-                drop(Box::from_raw(raw));
-            }
-        }
+        let _ = FOLDERS.post(self.frame, WM_FM_TERM_CWD, 0, path);
     }
 
     fn feed(&mut self, data: &[u8]) {
@@ -1185,6 +1179,10 @@ fn spawn(t: &mut Term, cmd: &str, cwd: &str) -> bool {
     }
 }
 
+/// Output of the shell, and the folder it moved to, on their way to the panel and the frame window.
+static OUTPUT: aether_core::sync::Mailbox<Vec<u8>> = aether_core::sync::Mailbox::new();
+pub(crate) static FOLDERS: aether_core::sync::Mailbox<String> = aether_core::sync::Mailbox::new();
+
 /// ConPTY output reader thread: chunks are sent to the panel window. Owns the read handle.
 fn reader(hwnd: isize, out: isize) {
     let h = HANDLE(out as *mut c_void);
@@ -1196,11 +1194,7 @@ fn reader(hwnd: isize, out: isize) {
         if !ok || n == 0 {
             break;
         }
-        let data = Box::new(buf[..n as usize].to_vec());
-        let p = Box::into_raw(data);
-        if unsafe { PostMessageW(Some(hw), WM_TERM_DATA, WPARAM(0), LPARAM(p as isize)) }.is_err() {
-            // SAFETY: the message could not be posted, ownership returns here.
-            drop(unsafe { Box::from_raw(p) });
+        if OUTPUT.post(hw, WM_TERM_DATA, 0, buf[..n as usize].to_vec()).is_err() {
             break;
         }
     }
@@ -1616,8 +1610,7 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
     }
     with_term(h, |t| match m {
         WM_TERM_DATA => {
-            if lp.0 != 0 {
-                let data = Box::from_raw(lp.0 as *mut Vec<u8>);
+            if let Some(data) = OUTPUT.take(h, lp) {
                 t.feed(&data);
                 // Always keep the viewport pinned to the latest output / typing prompt unless the user is actively dragging the scrollbar.
                 if t.sb_drag.is_none() {

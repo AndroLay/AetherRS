@@ -977,8 +977,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         super::icons::WM_FOUND => {
-            // SAFETY: made by the finder for this message and taken back once.
-            let f = unsafe { Box::from_raw(lp.0 as *mut super::icons::Found) };
+            let Some(f) = super::icons::FOUND.take(h, lp) else { return LRESULT(0) };
             if with_app(|a| a.icons.borrow_mut().insert(f.key.clone(), Some(f.icon()))).is_some() {
                 redraw(h);
             } else {

@@ -904,13 +904,12 @@ fn fs_search_once(v: &W12FxView, q: &str, cap: i32, gen: i32) {
         n = fs_rank_into(v, &mut tmp[..found]);
         n = n.min(cap.max(0) as usize);
     }
-    let res = fs_alloc_result();
-    if res.is_null() {
+    let res = FsAnswer(fs_alloc_result());
+    if res.0.is_null() {
         return;
     }
-    // SAFETY: res is a new, zeroed FsResult held only here until PostMessageW succeeds (then the UI owns it through
-    // LPARAM).
-    let r = unsafe { &mut *res };
+    // SAFETY: res is a new, zeroed FsResult held only here until it is posted.
+    let r = unsafe { &mut *res.0 };
     r.r#gen = gen;
     r.n = n as i32;
     fs_build_hits(v, &tmp[..n], r);
@@ -918,19 +917,24 @@ fn fs_search_once(v: &W12FxView, q: &str, cap: i32, gen: i32) {
         let _cs = fs_query_lock();
         FS_GEN.get() == gen
     };
-    let posted = if fresh {
-        // SAFETY: MSG is the shell's UI window; LPARAM holds the pointer made above.
-        let sent = unsafe {
-            PostMessageW(Some(MSG.get()), WM_W12_FXHITS, WPARAM(gen as usize), LPARAM(res as isize))
-        };
-        sent.is_ok()
-    } else {
-        false
-    };
-    if !posted {
-        fs_free_result(res);
+    if fresh {
+        let _ = FS_ANSWERS.post(MSG.get(), WM_W12_FXHITS, gen as usize, res);
     }
 }
+
+/// Results of one query. They are freed with this value.
+pub struct FsAnswer(*mut FsResult);
+// SAFETY: the only pointer to plain numbers; the search thread keeps none after sending it.
+unsafe impl Send for FsAnswer {}
+
+impl Drop for FsAnswer {
+    fn drop(&mut self) {
+        fs_free_result(self.0);
+    }
+}
+
+/// Results on their way from the search thread to the shell window.
+pub static FS_ANSWERS: aether_core::sync::Mailbox<FsAnswer> = aether_core::sync::Mailbox::new();
 
 /// The search thread: opens the index, switches to a new one when the builder is done, and answers the latest query.
 /// Ends when FS_QUIT is set (or the wait fails).
@@ -981,11 +985,7 @@ unsafe extern "system" fn fs_search_thread(_param: *mut c_void) -> u32 {
 
 /// The UI calls this on WM_W12_FXHITS. true when the results belong to the latest query and replaced FS_RES;
 /// otherwise they are freed.
-/// # Safety `res` has to come from fs_search_once (through the LPARAM of WM_W12_FXHITS) and must not have been freed.
-pub unsafe fn fs_accept_hits(gen: i32, res: *mut FsResult) -> bool {
-    if res.is_null() {
-        return false;
-    }
+pub fn fs_accept_hits(gen: i32, mut res: FsAnswer) -> bool {
     let fresh = if FS_RUNNING.get() {
         let _cs = fs_query_lock();
         FS_GEN.get() == gen
@@ -993,11 +993,10 @@ pub unsafe fn fs_accept_hits(gen: i32, res: *mut FsResult) -> bool {
         false
     };
     if !fresh {
-        fs_free_result(res);
         return false;
     }
     let old = FS_RES.get();
-    FS_RES.set(res);
+    FS_RES.set(std::mem::replace(&mut res.0, std::ptr::null_mut()));
     fs_free_result(old);
     true
 }

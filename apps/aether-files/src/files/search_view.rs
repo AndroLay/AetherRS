@@ -47,6 +47,9 @@ struct HitRow {
     tags: Vec<u32>,
 }
 
+/// Results on their way to the overlay that asked.
+static REPLIES: aether_core::sync::Mailbox<SearchReply> = aether_core::sync::Mailbox::new();
+
 struct SearchReply {
     gen: u32,
     rows: Vec<HitRow>,
@@ -205,12 +208,7 @@ pub(crate) fn start(w: &mut FmWin, root: &str, query: &str, scope_pc: bool) {
     let query_s = query.to_string();
     let _ = std::thread::Builder::new().name("search-fast".into()).spawn(move || {
         let reply = run_search(gen, &root_s, &query_s, scope_pc, sort_col, sort_asc);
-        let raw = Box::into_raw(Box::new(reply));
-        unsafe {
-            if PostMessageW(Some(HWND(hwnd_raw as *mut c_void)), MSG_RESULTS, WPARAM(0), LPARAM(raw as isize)).is_err() {
-                drop(Box::from_raw(raw));
-            }
-        }
+        let _ = REPLIES.post_raw(hwnd_raw, MSG_RESULTS, 0, reply);
     });
 }
 
@@ -816,7 +814,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_ERASEBKGND => return LRESULT(1),
         MSG_RESULTS => {
-            let reply = Box::from_raw(lp.0 as *mut SearchReply);
+            let Some(reply) = REPLIES.take(h, lp) else { return LRESULT(0) };
             let mut status_upd = None;
             let mut first_row = None;
             if let Some(cell) = page_of(h) {

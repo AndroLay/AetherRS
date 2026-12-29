@@ -116,29 +116,20 @@ pub fn app_window(class: &str) -> Option<HWND> {
     None
 }
 
+/// Requests on their way from `take` to `run`: the window that asked, and what it asked.
+static REQUESTS: aether_core::sync::Mailbox<(isize, String)> = aether_core::sync::Mailbox::new();
+
 /// Take a request inside WM_COPYDATA of window `h`; `msg` is posted to it and passed to `run` there, after the
 /// sender was released.
 pub fn take(h: HWND, wp: WPARAM, lp: LPARAM, msg: u32) -> bool {
     // SAFETY: called while WM_COPYDATA is handled.
     let Some(text) = (unsafe { received(lp, ASK_TAG) }) else { return false };
-    let raw = Box::into_raw(Box::new((wp.0 as isize, text)));
-    // SAFETY: the message carries ownership of the box; it is freed here when posting fails.
-    unsafe {
-        if PostMessageW(Some(h), msg, WPARAM(0), LPARAM(raw as isize)).is_err() {
-            drop(Box::from_raw(raw));
-            return false;
-        }
-    }
-    true
+    REQUESTS.post(h, msg, 0, (wp.0 as isize, text)).is_ok()
 }
 
-/// Handle a request posted by `take` and send the answer.
-pub fn run(lp: LPARAM, handle: impl FnOnce(&Json) -> Result<Json, String>) {
-    if lp.0 == 0 {
-        return;
-    }
-    // SAFETY: the pointer comes from `take`.
-    let (to, text) = *unsafe { Box::from_raw(lp.0 as *mut (isize, String)) };
+/// Handle a request that `take` posted to window `h` and send the answer.
+pub fn run(h: HWND, lp: LPARAM, handle: impl FnOnce(&Json) -> Result<Json, String>) {
+    let Some((to, text)) = REQUESTS.take(h, lp) else { return };
     let answer = match Json::parse(&text).and_then(|q| handle(&q)) {
         Ok(r) => Json::obj([("ok", true.into()), ("result", r)]),
         Err(e) => Json::obj([("ok", false.into()), ("error", e.into())]),

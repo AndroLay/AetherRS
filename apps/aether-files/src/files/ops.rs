@@ -1695,14 +1695,11 @@ pub(crate) fn sel_changed(w: &mut FmWin) {
     std::thread::spawn(move || measure(h, gen, paths));
 }
 
+/// Sizes on their way from `measure` to the frame window.
+static SIZES: aether_core::sync::Mailbox<SizeMsg> = aether_core::sync::Mailbox::new();
+
 fn post(h: isize, gen: u64, bytes: u64, done: bool, files: u64, dirs: u64, largest: Option<(String, u64)>) {
-    let m = Box::into_raw(Box::new(SizeMsg { bytes, done, files, dirs, largest }));
-    // SAFETY: the receiver (on_msg) takes over the Box; if sending fails, the Box is freed here.
-    unsafe {
-        if PostMessageW(Some(HWND(h as *mut _)), MSG_SELSIZE, WPARAM(gen as usize), LPARAM(m as isize)).is_err() {
-            drop(Box::from_raw(m));
-        }
-    }
+    let _ = SIZES.post_raw(h, MSG_SELSIZE, gen as usize, SizeMsg { bytes, done, files, dirs, largest });
 }
 
 /// Background thread: sum file sizes; symbolic links/junctions are not followed. Stops when the selection changes.
@@ -1770,12 +1767,13 @@ fn measure(h: isize, gen: u64, paths: Vec<PathBuf>) {
 }
 
 /// MSG_SELSIZE on the frame window.
-pub(crate) fn on_msg(w: &mut FmWin, wp: WPARAM, lp: LPARAM) {
-    if lp.0 == 0 {
-        return;
+pub(crate) fn on_msg(h: HWND, wp: WPARAM, lp: LPARAM) {
+    if let Some(m) = SIZES.take(h, lp) {
+        crate::files::app::fm_with_win(h, |w| show_size(w, wp, m));
     }
-    // SAFETY: the sender (post) hands over a Box<SizeMsg>.
-    let m = unsafe { Box::from_raw(lp.0 as *mut SizeMsg) };
+}
+
+fn show_size(w: &mut FmWin, wp: WPARAM, m: SizeMsg) {
     if wp.0 as u64 != GEN.load(Ordering::Relaxed) {
         return;
     }
@@ -1784,14 +1782,6 @@ pub(crate) fn on_msg(w: &mut FmWin, wp: WPARAM, lp: LPARAM) {
     // SAFETY: window owned by this thread.
     unsafe {
         let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false);
-    }
-}
-
-/// MSG_SELSIZE without a window: free the payload.
-pub(crate) fn drop_msg(lp: LPARAM) {
-    if lp.0 != 0 {
-        // SAFETY: Box<SizeMsg> payload from `post`.
-        drop(unsafe { Box::from_raw(lp.0 as *mut SizeMsg) });
     }
 }
 

@@ -19,7 +19,7 @@ $CoreMayUse = @('aether-theme')
 $MostOutsidePackages = 35
 # Old habits that only get fewer. Lower the number when you removed some; never raise it.
 $MostGlobals = 921
-$MostPointersInMessages = 19
+$MostPointersInMessages = 0
 
 $bad = [System.Collections.Generic.List[string]]::new()
 
@@ -60,7 +60,7 @@ foreach ($f in Get-ChildItem -Path 'apps', 'crates' -Recurse -Filter '*.rs') {
     $pointers += $isPointer.Matches($text).Count
 }
 if ($globals -gt $MostGlobals) { $bad.Add("$globals global cells, at most $MostGlobals. Keep new state inside its feature (docs/decisions/0001).") }
-if ($pointers -gt $MostPointersInMessages) { $bad.Add("$pointers pointers taken from a message, at most $MostPointersInMessages. Use aether_core::MsgQueue.") }
+if ($pointers -gt $MostPointersInMessages) { $bad.Add("$pointers pointers taken from a message, at most $MostPointersInMessages. Use aether_core::sync::Mailbox.") }
 
 # ---------------------------------------------------------------- the guides name files that exist
 $guides = @('AGENTS.md', 'CONTRIBUTING.md', '.github/CODEOWNERS') + @(Get-ChildItem 'docs' -Recurse -Filter '*.md' |

@@ -305,7 +305,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             LRESULT(0)
         }
         super::MSG_AGENT => {
-            crate::agent_link::run(lp, |q| {
+            crate::agent_link::run(hwnd, lp, |q| {
                 with(hwnd, |a| a.agent(q)).unwrap_or_else(|| Err("Notepad is busy".to_string()))
             });
             flow::sync(hwnd);

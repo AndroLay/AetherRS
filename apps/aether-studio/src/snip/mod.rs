@@ -51,6 +51,8 @@ use crate::wide::{pcw, to_wide_z};
 const CLASS: &str = "AetherRSSnip";
 /// The words of the picture are ready. wParam = which request, lParam = boxed `Result<Vec<Word>, String>`.
 const MSG_WORDS: u32 = WM_APP + 41;
+/// Words found in the picture, on their way to the window.
+static WORDS: aether_core::sync::Mailbox<Result<Vec<ocr::Word>, String>> = aether_core::sync::Mailbox::new();
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
     Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
@@ -608,15 +610,10 @@ impl AppState {
         std::thread::spawn(move || {
             // SAFETY: COM for this thread only, closed below.
             let com = unsafe { CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
-            let res = Box::into_raw(Box::new(ocr::read(&px, w, h)));
-            // SAFETY: the window takes the box over; when it is gone, the box is freed here.
-            unsafe {
-                if PostMessageW(Some(HWND(to as *mut c_void)), MSG_WORDS, WPARAM(req as usize), LPARAM(res as isize)).is_err() {
-                    drop(Box::from_raw(res));
-                }
-                if com.is_ok() {
-                    CoUninitialize();
-                }
+            let _ = WORDS.post_raw(to, MSG_WORDS, req as usize, ocr::read(&px, w, h));
+            if com.is_ok() {
+                // SAFETY: opened above on this thread.
+                unsafe { CoUninitialize() };
             }
         });
     }
@@ -1413,11 +1410,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
         }
         MSG_WORDS => {
-            // SAFETY: the box made by the reading thread; this message is its only owner.
-            let res = Box::from_raw(lp.0 as *mut Result<Vec<ocr::Word>, String>);
+            let Some(res) = WORDS.take(h, lp) else { return LRESULT(0) };
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                    st.words_ready(wp.0 as u32, *res);
+                    st.words_ready(wp.0 as u32, res);
                     let _ = InvalidateRect(Some(h), None, false);
                 }
             });

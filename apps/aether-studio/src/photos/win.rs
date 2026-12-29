@@ -878,13 +878,15 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 return LRESULT(0);
             }
             x if x == WM_DECODED => {
-                let d = Box::from_raw(lp.0 as *mut Decoded);
-                with(|v| v.decoded(*d));
+                if let Some(d) = super::img::DECODED.take(h, lp) {
+                    with(|v| v.decoded(d));
+                }
                 return LRESULT(0);
             }
             x if x == WM_GALLERY_SCANNED => {
-                let items = Box::from_raw(lp.0 as *mut Vec<GalleryItem>);
-                with(|v| v.set_gallery_items(*items));
+                if let Some(items) = super::img::SCANNED.take(h, lp) {
+                    with(|v| v.set_gallery_items(items));
+                }
                 return LRESULT(0);
             }
             WM_MOUSEMOVE => {

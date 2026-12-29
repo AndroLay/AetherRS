@@ -13,15 +13,15 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{ILFindLastID, ILFree, SHParseDisplayName, SVSI_DESELECTOTHERS, SVSI_ENSUREVISIBLE, SVSI_FOCUSED, SVSI_SELECT};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetTopWindow, GetWindow, IsIconic, PostMessageW, GW_HWNDNEXT, WM_APP, WM_CLOSE};
 
-/// Posted to the message window: `lp` = Box<(answer window, request)>.
+/// Posted to the message window: a request waits (`agent_link`).
 pub(crate) const MSG_ASK: u32 = WM_APP + 0x61;
 
 pub(crate) fn take(h: HWND, wp: WPARAM, lp: LPARAM) -> bool {
     link::take(h, wp, lp, MSG_ASK)
 }
 
-pub(crate) fn run(lp: LPARAM) {
-    link::run(lp, handle)
+pub(crate) fn run(h: HWND, lp: LPARAM) {
+    link::run(h, lp, handle)
 }
 
 const BUSY: &str = "File Explorer is busy (a menu or dialog may be open). Try again";

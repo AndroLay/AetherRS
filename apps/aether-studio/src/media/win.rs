@@ -1276,16 +1276,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 LRESULT(0)
             }
             x if x == WM_ART => {
-                if lp.0 != 0 {
-                    let a = Box::from_raw(lp.0 as *mut Art);
-                    with(|p| p.set_art(*a));
+                if let Some(a) = meta::ARTS.take(h, lp) {
+                    with(|p| p.set_art(a));
                 }
                 LRESULT(0)
             }
             x if x == super::extras::WM_MEDIA_THUMB => {
-                if lp.0 != 0 {
-                    let t = Box::from_raw(lp.0 as *mut super::extras::MediaThumb);
-                    with(|p| p.on_media_thumb(*t));
+                if let Some(t) = super::extras::MEDIA_THUMBS.take(h, lp) {
+                    with(|p| p.on_media_thumb(t));
                 }
                 LRESULT(0)
             }

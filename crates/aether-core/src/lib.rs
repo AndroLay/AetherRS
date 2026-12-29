@@ -44,11 +44,11 @@ pub mod sync {
     use std::ffi::c_void;
     use std::marker::PhantomData;
     use std::ops::Deref;
-    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
     use std::sync::Mutex;
 
     use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, WPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, HHOOK};
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, HHOOK};
 
     /// Thread-safe Win32 message payload queue that eliminates raw heap pointers in `LPARAM`
     /// (`Box::into_raw` / `Box::from_raw`). Senders push `T` and wake the UI thread with `LPARAM(0)`;
@@ -109,6 +109,77 @@ pub mod sync {
                 Err(e) => e.into_inner(),
             };
             q.drain(..).collect()
+        }
+    }
+
+    /// A value on its way to one window. The message carries only a number in `LPARAM`; the value waits here
+    /// until that window takes it. A message made up by another program finds nothing, and with several windows
+    /// in one process each gets its own values. `MsgQueue` has neither: it hands the oldest value to whoever asks.
+    pub struct Mailbox<T> {
+        next: AtomicUsize,
+        waiting: Mutex<VecDeque<(usize, isize, T)>>,
+    }
+
+    impl<T> Mailbox<T> {
+        #[allow(clippy::new_without_default)] // only ever a `static`
+        pub const fn new() -> Self {
+            Self { next: AtomicUsize::new(1), waiting: Mutex::new(VecDeque::new()) }
+        }
+
+        /// Send `val` with message `msg`. The value comes back when Windows does not take the message.
+        pub fn post(&self, hwnd: HWND, msg: u32, wp: usize, val: T) -> Result<(), T> {
+            let to = hwnd.0 as isize;
+            if to == 0 {
+                return Err(val);
+            }
+            self.forget_closed(to);
+            let ticket = self.next.fetch_add(1, Ordering::Relaxed);
+            self.lock().push_back((ticket, to, val));
+            // SAFETY: the message carries two numbers.
+            if unsafe { PostMessageW(Some(hwnd), msg, WPARAM(wp), LPARAM(ticket as isize)) }.is_ok() {
+                return Ok(());
+            }
+            self.remove(ticket, to).map_or(Ok(()), Err)
+        }
+
+        /// `post` for threads that keep the window as a number.
+        pub fn post_raw(&self, hwnd: isize, msg: u32, wp: usize, val: T) -> Result<(), T> {
+            self.post(HWND(hwnd as *mut c_void), msg, wp, val)
+        }
+
+        /// The value of the message that `hwnd` is handling. None when the message did not come from `post`.
+        pub fn take(&self, hwnd: HWND, lp: LPARAM) -> Option<T> {
+            self.remove(lp.0 as usize, hwnd.0 as isize)
+        }
+
+        fn remove(&self, ticket: usize, to: isize) -> Option<T> {
+            let mut w = self.lock();
+            let at = w.iter().position(|e| e.0 == ticket && e.1 == to)?;
+            w.remove(at).map(|e| e.2)
+        }
+
+        /// A window that closed before its messages came never takes them.
+        fn forget_closed(&self, except: isize) {
+            let mut gone = Vec::new();
+            {
+                let mut w = self.lock();
+                let mut i = 0;
+                while i < w.len() {
+                    let h = w[i].1;
+                    // SAFETY: only asks whether the window exists.
+                    if h != except && !unsafe { IsWindow(Some(HWND(h as *mut c_void))) }.as_bool() {
+                        gone.extend(w.remove(i));
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            // Dropped after the lock: a value may send messages of its own while it goes.
+            drop(gone);
+        }
+
+        fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<(usize, isize, T)>> {
+            self.waiting.lock().unwrap_or_else(|e| e.into_inner())
         }
     }
 

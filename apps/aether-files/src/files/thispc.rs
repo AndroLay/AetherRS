@@ -158,16 +158,18 @@ pub(crate) fn set_theme(frame: HWND, dark: bool, accent: COLORREF) {
     }
 }
 
+/// Lists on their way to the page that asked.
+static LISTS: aether_core::sync::Mailbox<Vec<Place>> = aether_core::sync::Mailbox::new();
+
 /// Read the drives on a worker thread: a sleeping disk or a missing network drive can take seconds.
 fn load(h: HWND) {
     let h = h.0 as isize;
     let _ = std::thread::Builder::new().name("this-pc".into()).spawn(move || {
-        // SAFETY: COM for this thread only; the window procedure takes the box back.
+        // SAFETY: COM for this thread only.
         unsafe {
             let com = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).is_ok();
-            let list = Box::into_raw(Box::new(sidebar::places()));
-            if PostMessageW(Some(HWND(h as *mut c_void)), MSG_ITEMS, WPARAM(0), LPARAM(list as isize)).is_err() {
-                free_icons(&Box::from_raw(list));
+            if let Err(list) = LISTS.post_raw(h, MSG_ITEMS, 0, sidebar::places()) {
+                free_icons(&list);
             }
             if com {
                 windows::Win32::System::Com::CoUninitialize();
@@ -421,7 +423,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         return DefWindowProcW(h, m, wp, lp);
     }
     if m == MSG_ITEMS {
-        let list = *Box::from_raw(lp.0 as *mut Vec<Place>);
+        let Some(list) = LISTS.take(h, lp) else { return LRESULT(0) };
         let old = std::mem::replace(&mut *cache(), list.clone());
         // Every page of this process that still shows the old icons gets the new list before they are freed.
         let mut at = HWND::default();

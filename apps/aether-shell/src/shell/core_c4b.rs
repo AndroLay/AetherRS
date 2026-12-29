@@ -1293,8 +1293,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_W12_FXHITS => {
-            // file search results; wp = generation, lp = FsResult* (filesearch.rs)
-            if unsafe { fs_accept_hits(wp.0 as i32, lp.0 as usize as *mut FsResult) } {
+            // file search results; wp = generation
+            if FS_ANSWERS.take(h, lp).is_some_and(|r| fs_accept_hits(wp.0 as i32, r)) {
                 ST_HITS_Q.borrow_mut().clear(); // make st_search work again
                 st_search();
                 if PANEL_OPEN.get() == PN_START

@@ -253,13 +253,7 @@ fn worker() {
                 None => failed(&req.path, "Windows Imaging Component is not available.".into()),
             }
         };
-        let p = Box::into_raw(Box::new(d));
-        // SAFETY: if the window is gone the result is freed here instead.
-        unsafe {
-            if PostMessageW(Some(HWND(req.hwnd as *mut _)), WM_DECODED, WPARAM(0), LPARAM(p as isize)).is_err() {
-                drop(Box::from_raw(p));
-            }
-        }
+        let _ = DECODED.post_raw(req.hwnd, WM_DECODED, 0, d);
     }
 }
 
@@ -740,17 +734,15 @@ pub fn scan_gallery_folders(extra_folders: &[String]) -> Vec<GalleryItem> {
     out
 }
 
-/// Asynchronously scan gallery folders on a background thread and post `WM_GALLERY_SCANNED` to `hwnd`.
+/// Read pictures and scanned folders on their way to the window that asked.
+pub static DECODED: aether_core::sync::Mailbox<Decoded> = aether_core::sync::Mailbox::new();
+pub static SCANNED: aether_core::sync::Mailbox<Vec<GalleryItem>> = aether_core::sync::Mailbox::new();
+
+/// Scan gallery folders on a background thread and send them to `hwnd` through `SCANNED`.
 pub fn scan_gallery_async(hwnd: HWND, extra_folders: Vec<String>) {
     let raw = hwnd.0 as isize;
     std::thread::spawn(move || {
         let items = scan_gallery_folders(&extra_folders);
-        let ptr = Box::into_raw(Box::new(items));
-        // SAFETY: window frees Box on WM_GALLERY_SCANNED; freed here if window already closed.
-        unsafe {
-            if PostMessageW(Some(HWND(raw as *mut _)), WM_GALLERY_SCANNED, WPARAM(0), LPARAM(ptr as isize)).is_err() {
-                drop(Box::from_raw(ptr));
-            }
-        }
+        let _ = SCANNED.post_raw(raw, WM_GALLERY_SCANNED, 0, items);
     });
 }

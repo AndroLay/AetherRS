@@ -150,6 +150,9 @@ pub fn fm_search_start(w: &mut FmWin, text: &str) {
 /// Our own reader at work for a `content:` search. Setting its flag ends it without a result.
 static READING: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 
+/// Results on their way to the window that asked.
+static READS: aether_core::sync::Mailbox<Read> = aether_core::sync::Mailbox::new();
+
 struct Read {
     text: String,
     root: String,
@@ -170,13 +173,7 @@ fn read_files(h: HWND, text: &str, root: &str, needle: String) -> bool {
     let (h, text, root) = (h.0 as isize, text.to_string(), root.to_string());
     let done = move || {
         let found = crate::files::content::find(std::path::Path::new(&root), &needle, &stop);
-        let read = Box::into_raw(Box::new(Read { text, root, found, stop }));
-        // SAFETY: the window procedure takes the box back; it is freed here when the window is gone.
-        unsafe {
-            if PostMessageW(Some(HWND(h as *mut _)), MSG_SEARCH_DONE, WPARAM(0), LPARAM(read as isize)).is_err() {
-                drop(Box::from_raw(read));
-            }
-        }
+        let _ = READS.post_raw(h, MSG_SEARCH_DONE, 0, Read { text, root, found, stop });
     };
     let ok = std::thread::Builder::new().name("search-files".into()).spawn(done).is_ok();
     if !ok {
@@ -186,9 +183,13 @@ fn read_files(h: HWND, text: &str, root: &str, needle: String) -> bool {
 }
 
 /// `MSG_SEARCH_DONE`: show what the reader found together with what Windows finds.
-pub(crate) fn on_read(w: &mut FmWin, lp: LPARAM) {
-    // SAFETY: made by `read_files`, delivered once.
-    let r = unsafe { Box::from_raw(lp.0 as *mut Read) };
+pub(crate) fn on_read(h: HWND, lp: LPARAM) {
+    if let Some(r) = READS.take(h, lp) {
+        crate::files::app::fm_with_win(h, |w| show_read(w, r));
+    }
+}
+
+fn show_read(w: &mut FmWin, r: Read) {
     if r.stop.load(Ordering::Relaxed) {
         return;
     }
@@ -201,12 +202,6 @@ pub(crate) fn on_read(w: &mut FmWin, lp: LPARAM) {
         (_, n) => format!("{n} files that are only in the cloud were not searched"),
     };
     fm_status(w, &note, false);
-}
-
-/// The window is gone: free the result.
-pub(crate) fn drop_read(lp: LPARAM) {
-    // SAFETY: made by `read_files`; `on_read` did not run for it.
-    drop(unsafe { Box::from_raw(lp.0 as *mut Read) });
 }
 
 fn show_results(w: &mut FmWin, text: &str, root: &str, paths: &[String]) {
