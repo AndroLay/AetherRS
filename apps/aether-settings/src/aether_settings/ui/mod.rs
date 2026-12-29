@@ -112,6 +112,8 @@ enum Hit {
     GuidePrev,
     GuideNext,
     GuideClose,
+    /// Interactive Taskbar Live Preview scenario pill (0=Empty, 1=Normal, 2=Max, 3=Snapped, 4=Edge, 5=Hover).
+    StageScene(u8),
     /// Dropdown button of an entry.
     Drop(usize),
     /// Option in the open dropdown.
@@ -265,6 +267,10 @@ struct App {
     /// Docked bottom Guide panel state (replaces floating popup guide).
     guide_open: bool,
     guide_step: usize,
+    /// Interactive Taskbar Live Preview state (zero permanent config writes).
+    stage_scene: u8,
+    stage_mouse: std::cell::Cell<Option<(f32, f32)>>,
+    stage_rect: std::cell::Cell<D2D_RECT_F>,
     status: String,
     status_ok: bool,
     /// The message is on screen, or coming; false = going.

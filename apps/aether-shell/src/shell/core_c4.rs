@@ -812,20 +812,49 @@ pub(crate) fn watch_place_end() {
     watch_place(HWND(std::ptr::null_mut()));
 }
 
-/// Look at the window in front in a moment: while a window is dragged, a hundred events a second become a few looks.
+/// Look at the window in front across a short self-terminating settle burst (60 ms -> 220 ms -> 480 ms).
+/// Instant transitions (Chromium, games, Media Player) react on beat 1 (60 ms); animated fullscreen fades
+/// (Firefox / Zen Browser `full-screen-api.transition-duration` ~200-400 ms) are caught on beat 2/3, then
+/// the timer stops completely (0% idle CPU).
 pub(crate) fn look_soon() {
-    if !LOOK_WAITS.replace(true) {
-        set_timer(super::state::T_LOOK, 60);
-    }
+    LOOK_STAGE.set(1);
+    set_timer(super::state::T_LOOK, 60);
 }
 
-static LOOK_WAITS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static LOOK_STAGE: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
 
 /// `T_LOOK`.
 pub(crate) fn look_now() {
+    let stage = LOOK_STAGE.get();
     kill_timer(super::state::T_LOOK);
-    LOOK_WAITS.set(false);
+    let fs_before = FULLSCREEN.get();
     update_foreground(false);
+    let fs_after = FULLSCREEN.get();
+    if stage == 1 && fs_before == fs_after {
+        LOOK_STAGE.set(2);
+        set_timer(super::state::T_LOOK, 180); // ~240 ms total (after Gecko 200 ms fade)
+    } else if stage == 2 && fs_before == fs_after {
+        LOOK_STAGE.set(3);
+        set_timer(super::state::T_LOOK, 240); // ~480 ms total (slow fade / transition window close)
+    } else {
+        LOOK_STAGE.set(0);
+    }
+}
+
+fn same_process_as_fg(h: HWND, fg: HWND) -> bool {
+    if h.0.is_null() || fg.0.is_null() {
+        return false;
+    }
+    if h == fg {
+        return true;
+    }
+    let (mut p1, mut p2) = (0u32, 0u32);
+    // SAFETY: plain thread/pid queries.
+    unsafe {
+        GetWindowThreadProcessId(h, Some(&mut p1));
+        GetWindowThreadProcessId(fg, Some(&mut p2));
+    }
+    p1 != 0 && p1 == p2
 }
 
 /// WinEvent hook for program windows, the Windows taskbar and the foreground.
@@ -876,6 +905,11 @@ pub unsafe extern "system" fn win_event_proc(
                 pills_hide_for();
                 super::personal::window_shown(h);
             }
+            // Browsers like Firefox/Zen show a transient fade overlay window on fullscreen enter/exit.
+            let fg = GetForegroundWindow();
+            if same_process_as_fg(h, fg) {
+                look_soon();
+            }
         }
         return;
     }
@@ -891,14 +925,25 @@ pub unsafe extern "system" fn win_event_proc(
             quiet_start(1000);
             schedule_refresh();
         }
+        if has_h && is_win && is_self {
+            let fg = GetForegroundWindow();
+            if same_process_as_fg(h, fg) {
+                look_soon();
+            }
+        }
         return;
     }
     if ev == EVENT_OBJECT_LOCATIONCHANGE {
-        if is_win && is_self && has_h && h == GetForegroundWindow() {
-            if super::personal::tiling_on() && super::tiling::restored(h) {
-                super::personal::tile_soon();
+        if is_win && is_self && has_h {
+            let fg = GetForegroundWindow();
+            if h == fg {
+                if super::personal::tiling_on() && super::tiling::restored(h) {
+                    super::personal::tile_soon();
+                }
+                look_soon();
+            } else if same_process_as_fg(h, fg) {
+                look_soon();
             }
-            look_soon();
         }
         return;
     }
@@ -975,7 +1020,8 @@ pub fn on_dpi(dpi: i32) {
 /// the item in pill `pi` at client x, or -1.
 pub fn hit_item(pi: i32, x: i32) -> i32 {
     let xf = x as f32;
-    if super::state::BAR_ZOOM.get() == 2 && super::core_c2::dock_mag_pad(pi).0 > 0 {
+    let (sp, hp) = super::core_c2::dock_mag_pad(pi);
+    if super::state::BAR_ZOOM.get() == 2 && (sp > 0 || hp > 0) {
         let (fw, fh) = PILLS.borrow().get(pi as usize).map_or((0.0, 0.0), |p| (p.w as f32, p.ht as f32));
         if let Some(ml) = super::core_c2::compute_mac_dock_layout(pi, fw, fh) {
             for &(idx, vx, vw, _) in &ml.items {

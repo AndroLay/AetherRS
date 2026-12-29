@@ -177,14 +177,19 @@ pub fn paint_title(
         }
     }
 
-    // Unified icon-only caption buttons (`-` amber-orange, `□`/`❐` green, `×` red, ZERO background box).
+    // Unified caption buttons: Minimize & Maximize/Restore turn green on hover (icon-only);
+    // Close uses classic Windows red hover box (`#C42B1C`) + white `×`.
     let mn = R::new(t.r - cap * 3, t.t, t.r - cap * 2, t.b);
     let mx = R::new(t.r - cap * 2, t.t, t.r - cap, t.b);
     let cl = R::new(t.r - cap, t.t, t.r, t.b);
     let ic = p(10);
-    let min_col = if hover == Some(Hit::Min) { 0xF5A623 } else { th.text };
+    let min_col = if hover == Some(Hit::Min) { 0x28C840 } else { th.text };
     let max_col = if hover == Some(Hit::Max) { 0x28C840 } else { th.text };
-    let cls_col = if hover == Some(Hit::Close) { 0xEF4444 } else { th.text };
+    let cls_hot = hover == Some(Hit::Close);
+    if cls_hot {
+        cx.cv.fill(cl, CLOSE_HOT);
+    }
+    let cls_col = if cls_hot { 0xFFFFFF } else { th.text };
     icons::draw(&cx.cv, Kind::Min, sq(mn, ic), min_col);
     icons::draw(&cx.cv, if zoomed { Kind::Restore } else { Kind::Max }, sq(mx, ic), max_col);
     icons::draw(&cx.cv, Kind::Close, sq(cl, ic), cls_col);

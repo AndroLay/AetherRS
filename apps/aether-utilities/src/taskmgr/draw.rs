@@ -1314,7 +1314,12 @@ impl App {
         {
             let r = rf(w - 46.0 * (3 - i) as f32, 0.0, w - 46.0 * (2 - i) as f32, TITLE_H);
             let hot = self.is_hot(&hit);
-            self.cv_text(glyph, &self.fonts.cap, r, if hot { hcol } else { tc });
+            if hit == Hit::Close && hot {
+                self.cv_fill(r, 0.0, hcol);
+                self.cv_text(glyph, &self.fonts.cap, r, rgb(255, 255, 255));
+            } else {
+                self.cv_text(glyph, &self.fonts.cap, r, if hot { hcol } else { tc });
+            }
             self.push(hit, r);
         }
     }

@@ -585,15 +585,16 @@ pub fn fly_layout() {
     FLY_N.set(n);
     FLY_COLS.set(cols);
     *FLY_MAP.borrow_mut() = map;
+    let keep_z = tray_menu_active();
     let _ = unsafe {
         SetWindowPos(
             FLY.get(),
-            Some(HWND_TOPMOST),
+            if keep_z { None } else { Some(HWND_TOPMOST) },
             x,
             top + FLY_SLIDE.get() as i32,
             w,
             h,
-            SWP_NOACTIVATE,
+            if keep_z { SWP_NOACTIVATE | SWP_NOZORDER } else { SWP_NOACTIVATE },
         )
     };
 }
@@ -613,15 +614,16 @@ fn fly_slide_step(dt: f32) -> bool {
     }
     FLY_SLIDE.set(slide);
     let r = FLY_RECT.get();
+    let keep_z = tray_menu_active();
     let _ = unsafe {
         SetWindowPos(
             FLY.get(),
-            Some(HWND_TOPMOST),
+            if keep_z { None } else { Some(HWND_TOPMOST) },
             r.left,
             r.top + slide as i32,
             0,
             0,
-            SWP_NOACTIVATE | SWP_NOSIZE,
+            if keep_z { SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER } else { SWP_NOACTIVATE | SWP_NOSIZE },
         )
     };
     slide > 0.0
@@ -638,6 +640,19 @@ pub fn flyout_close() {
     let _ = unsafe { ShowWindow(FLY.get(), SW_HIDE) };
     tip_hide();
     invalidate_pills(true, false);
+}
+
+/// True while a tray icon right-click menu or standard Win32 popup menu (`#32768`) is open.
+/// Prevents periodic timers (`T_FGPOLL` / `tray_check` / `fly_layout` / `apply_pills`) from raising
+/// the tray flyout or taskbar pills above the user's open context menu.
+pub fn tray_menu_active() -> bool {
+    if FLY_HOLD.get() != 0 {
+        return true;
+    }
+    unsafe {
+        FindWindowW(w!("#32768"), PCWSTR::null())
+            .is_ok_and(|m| IsWindowVisible(m).as_bool())
+    }
 }
 
 /// The process whose icon was right-clicked. While it is set, the flyout stays open under the program's menu.
@@ -1067,7 +1082,7 @@ pub fn tray_check() {
         }
     }
     let host = TRAY_HOST.get();
-    if !host.0.is_null() {
+    if !host.0.is_null() && !tray_menu_active() {
         let found = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.ok();
         if found != Some(host) {
             let _ = unsafe {

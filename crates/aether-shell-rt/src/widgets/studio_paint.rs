@@ -787,11 +787,12 @@ fn studio_paint(
             ("Right", b.align == 2, StudioHit::BarAlign(2)),
         ]);
 
-        // 4. Visibility (Always | Auto-hide | Dodge)
+        // 4. Visibility (Always | Auto-hide | Dodge | Cover)
         draw_seg(&mut y, &mut hits, "Visibility", &[
             ("Always", b.hide == 0, StudioHit::BarHide(0)),
             ("Auto-hide", b.hide == 1, StudioHit::BarHide(1)),
             ("Dodge", b.hide == 2, StudioHit::BarHide(2)),
+            ("Cover", b.hide == 3, StudioHit::BarHide(3)),
         ]);
 
         // 5. Dock Magnification (Off | Subtle | macOS)

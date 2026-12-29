@@ -1614,6 +1614,24 @@ impl App {
                 self.changed("Notch settings reset to defaults");
                 self.rebuild();
             }
+            model::Act::Parity("reset_dock_mag") => {
+                for (k, v) in [
+                    ("barzoom", "1"),
+                    ("barzoom_max", "160"),
+                    ("barzoom_radius", "26"),
+                    ("barzoom_curve", "0"),
+                    ("barzoom_speed", "100"),
+                    ("barzoom_lift", "10"),
+                    ("barzoom_neighbor", "100"),
+                    ("barzoom_len", "1"),
+                    ("barzoom_sens", "100"),
+                ] {
+                    let _ = self.store.set("shell", k, Some(v));
+                }
+                self.store.clear_cache();
+                self.changed("Dock magnification restored to defaults");
+                self.rebuild();
+            }
             model::Act::DefaultAppsPick(target) => {
                 if target.starts_with('.') {
                     match model::default_apps::show_default_app_picker(self.h, target) {
@@ -2083,6 +2101,7 @@ impl App {
             Hit::NumReset(e) => (e, 2004),
             Hit::HotspotField(f) => (f as usize, 2010),
             Hit::HotspotEye => (0, 2011),
+            Hit::StageScene(s) => (s as usize, 2020),
             Hit::HotspotBand(b) => (b as usize, 2012),
             Hit::HotspotSave => (0, 2013),
             Hit::HotspotRefresh => (0, 2014),
@@ -2477,7 +2496,7 @@ impl App {
                         return;
                     }
                     Kind::Action(a @ (model::Act::ApplyTheme(_) | model::Act::SaveTheme | model::Act::OpenTheme | model::Act::ExportThemePreset | model::Act::DuplicateThemePreset | model::Act::DeleteThemePreset | model::Act::RestorePrevTheme | model::Act::ResetThemeDefault)) => return self.theme(*a),
-                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::ToggleWinWidgets | model::Act::PrinterVendorApps | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::NotchResetDefault | model::Act::DefaultAppsPick(_) | model::Act::DefaultAppsCustomExt | model::Act::UpdHistoryRefresh | model::Act::UpdHistoryItem(_) | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::NetForgetProfile(_) | model::Act::EthEditIp | model::Act::EthEditDns | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy | model::Act::KeysReset | model::Act::AddonRemove(_) | model::Act::ConvertIconTheme | model::Act::StoreInstallCatalog(_) | model::Act::StoreInstallFile | model::Act::StoreUninstallPkg(_) | model::Act::StoreRollbackPkg(_) | model::Act::StoreReportPkg(_) | model::Act::RuleToggle(_) | model::Act::AddonSafeModeToggle | model::Act::AddonSandboxProbe)) => return self.own(*a),
+                    Kind::Action(a @ (model::Act::KeyApp(_) | model::Act::RuleRemove(_) | model::Act::WindowsAppRemove(_) | model::Act::NeverSlowAdd | model::Act::NeverSlowRemove(_) | model::Act::AccentPick | model::Act::NotchAccent | model::Act::NotchColor | model::Act::Uninstall(_) | model::Act::AddPrinterScan | model::Act::AddPrinterIp | model::Act::TaskMgrIfeo | model::Act::ToggleWinWidgets | model::Act::PrinterVendorApps | model::Act::PickDefaultTerminal | model::Act::AddCustomTerminal | model::Act::RemoveCustomTerminal | model::Act::StorageClean | model::Act::StorageOverview(1) | model::Act::NotifSoundPick | model::Act::NotifSoundReset | model::Act::NotchEditEnter | model::Act::NotchEditApply | model::Act::NotchEditCancel | model::Act::NotchPageReorder | model::Act::NotchPageRename | model::Act::NotchPageAdd | model::Act::NotchPageRemove | model::Act::NotchResetDefault | model::Act::Parity("reset_dock_mag") | model::Act::DefaultAppsPick(_) | model::Act::DefaultAppsCustomExt | model::Act::UpdHistoryRefresh | model::Act::UpdHistoryItem(_) | model::Act::InstallAppWinget | model::Act::NetForgetWifi | model::Act::NetForgetProfile(_) | model::Act::EthEditIp | model::Act::EthEditDns | model::Act::HotspotConfig | model::Act::ProxySetScript | model::Act::ProxySetManual | model::Act::ProxySetBypass | model::Act::AboutRenamePc | model::Act::AboutCopy | model::Act::KeysReset | model::Act::AddonRemove(_) | model::Act::ConvertIconTheme | model::Act::StoreInstallCatalog(_) | model::Act::StoreInstallFile | model::Act::StoreUninstallPkg(_) | model::Act::StoreRollbackPkg(_) | model::Act::StoreReportPkg(_) | model::Act::RuleToggle(_) | model::Act::AddonSafeModeToggle | model::Act::AddonSandboxProbe)) => return self.own(*a),
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Action(model::Act::ShowGuide(i)) => {
@@ -3309,6 +3328,10 @@ impl App {
             }
             Some(Hit::GuideClose) => {
                 self.guide_open = false;
+                self.kick_anim();
+            }
+            Some(Hit::StageScene(sc)) => {
+                self.stage_scene = sc;
                 self.kick_anim();
             }
             Some(Hit::Row(e)) => {

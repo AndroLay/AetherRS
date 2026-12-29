@@ -217,7 +217,7 @@ fn diff_settings() -> SettingsDiff {
             "night", "backg", "files", "start",
         ];
         let l = l.split('=').next().unwrap_or("").to_ascii_lowercase();
-        let light = ["[shell]bar", "[shell]notch", "[shell]clock", "[shell]tb", "[shell]iconsleft", "[shell]applabels", "[shell]alttab"].iter().any(|k| l.starts_with(k));
+        let light = ["[shell]bar", "[shell]topbar", "[shell]notch", "[shell]clock", "[shell]tb", "[shell]iconsleft", "[shell]applabels", "[shell]alttab"].iter().any(|k| l.starts_with(k));
         light || !HEAVY.iter().any(|h| l.contains(h))
     };
     let mut ini_any = false;
@@ -269,10 +269,13 @@ pub fn settings_reload() -> bool {
     }
     let only_bar = diff == SettingsDiff::BarOnly;
     let (old_mode, old_small, old_theme, old_light) = (MODE.get(), SMALL.get(), THEME_PREF.get(), LIGHT.get());
-    let (old_bar_top, old_bar_side, old_bar_hide) = (
+    let (old_bar_top, old_bar_side, old_bar_hide, old_bar_hide_top, old_bar_zoom, old_bar_zoom_len) = (
         super::state::BAR_TOP.get(),
         super::state::BAR_SIDE.get(),
         super::barhide::BAR_HIDE.get(),
+        super::state::BAR_HIDE_TOP.get(),
+        super::state::BAR_ZOOM.get(),
+        super::state::BAR_ZOOM_LEN.get(),
     );
     let old_glass = GLASS.get();
     let old_icon = icon_size();
@@ -287,6 +290,9 @@ pub fn settings_reload() -> bool {
         || super::state::BAR_TOP.get() != old_bar_top
         || super::state::BAR_SIDE.get() != old_bar_side
         || super::barhide::BAR_HIDE.get() != old_bar_hide
+        || super::state::BAR_HIDE_TOP.get() != old_bar_hide_top
+        || super::state::BAR_ZOOM.get() != old_bar_zoom
+        || super::state::BAR_ZOOM_LEN.get() != old_bar_zoom_len
         || SMALL.get() != old_small;
     if GLASS.get() != old_glass {
         mica_reload_wallpaper_if_changed(true, false);

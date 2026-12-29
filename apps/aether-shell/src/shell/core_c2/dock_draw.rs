@@ -879,7 +879,28 @@ pub fn draw_item(idx: i32, h: f32) {
     draw_item_at(idx, x, w, h);
 }
 
-/// Continuous macOS-style raised-cosine / parabolic Dock magnification wave curve.
+/// Normalized distance falloff weight in `[0.0, 1.0]` for `t = (dist / radius).clamp(0.0, 1.0)`.
+/// - `0`: Smooth (raised cosine bell curve, macOS-style)
+/// - `1`: Gaussian (smoothly tapered to 0 at `t = 1.0`)
+/// - `2`: Linear
+pub fn mag_curve_weight(t: f32, curve: i32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t >= 1.0 {
+        return 0.0;
+    }
+    match curve {
+        1 => {
+            // Gaussian normalized so w(0) = 1.0 and w(1) = 0.0 cleanly.
+            let raw = (-4.5 * t * t).exp();
+            let edge = (-4.5_f32).exp();
+            ((raw - edge) / (1.0 - edge)).clamp(0.0, 1.0)
+        }
+        2 => (1.0 - t).max(0.0),
+        _ => (std::f32::consts::FRAC_PI_2 * t).cos().powi(2),
+    }
+}
+
+/// Continuous macOS-style Dock magnification wave curve.
 /// Given `cursor_pos` along the icon strip, each icon's resting center in `centers`, the average
 /// `slot_w`, and peak `strength` (default `0.625` for macOS: active 32->52px, ±1 44px, ±2 36px),
 /// returns `(scale_boost, pos_shift)` using exact cumulative packing so neighboring icons glide
@@ -889,8 +910,10 @@ pub fn macos_dock_wave(cursor_pos: f32, centers: &[f32], slot_w: f32, strength: 
     if n == 0 || strength <= 0.001 || slot_w <= 1.0 {
         return vec![(0.0, 0.0); n];
     }
-    // Radius = 2.60 slots yields authentic macOS bell curve: d=0 -> 1.00*strength (+62.5%), d=1 -> ~0.60*strength, d=2 -> ~0.20*strength.
-    let radius = slot_w * 2.60;
+    let rad_slots = (super::state::BAR_ZOOM_RADIUS.get().clamp(15, 40) as f32) / 10.0;
+    let curve = super::state::BAR_ZOOM_CURVE.get();
+    let nb_k = (super::state::BAR_ZOOM_NEIGHBOR.get().clamp(20, 100) as f32) / 100.0;
+    let radius = slot_w * rad_slots;
     let mut boosts = vec![0.0f32; n];
     let mut extras = vec![0.0f32; n];
     let mut total_extra = 0.0f32;
@@ -898,7 +921,12 @@ pub fn macos_dock_wave(cursor_pos: f32, centers: &[f32], slot_w: f32, strength: 
         let d = (centers[i] - cursor_pos).abs();
         if d < radius {
             let t = (d / radius).clamp(0.0, 1.0);
-            let w = (std::f32::consts::FRAC_PI_2 * t).cos().powi(2);
+            let mut w = mag_curve_weight(t, curve);
+            // Neighbor scaling modulates icons beyond the immediate hovered slot while keeping center at full peak.
+            if d > slot_w * 0.45 {
+                let blend = ((d - slot_w * 0.45) / (slot_w * 0.55)).clamp(0.0, 1.0);
+                w *= 1.0 - blend * (1.0 - nb_k);
+            }
             boosts[i] = strength * w;
             // Full 105% of the icon's growth so adjacent icons never collide or overlap.
             extras[i] = slot_w * boosts[i] * 1.05;
@@ -957,6 +985,7 @@ pub fn compute_mac_dock_layout(pi: i32, fw: f32, fh: f32) -> Option<MacDockLayou
     drop(v);
     order.sort_by(|a, b| a.1.total_cmp(&b.1));
 
+    let zoom_mode = super::state::BAR_ZOOM.get();
     let gain = if super::state::DOCK_MAG_PILL.get() == pi {
         super::state::DOCK_MAG_GAIN.get().clamp(0.0, 1.0)
     } else {
@@ -965,13 +994,31 @@ pub fn compute_mac_dock_layout(pi: i32, fw: f32, fh: f32) -> Option<MacDockLayou
     let hx = super::state::DOCK_MAG_X.get();
     let ic = icon_size() as f32;
     let slot = if app_cnt > 0 { (app_w_sum / app_cnt as f32).max(sf(36.0)) } else { sf(44.0) };
-    let radius = slot * 2.65;
-    let peak = 0.625f32;
+    let max_pct = super::state::BAR_ZOOM_MAX.get().clamp(110, 200) as f32;
+    let rad_slots = (super::state::BAR_ZOOM_RADIUS.get().clamp(15, 40) as f32) / 10.0;
+    let curve = super::state::BAR_ZOOM_CURVE.get();
+    let nb_k = (super::state::BAR_ZOOM_NEIGHBOR.get().clamp(20, 100) as f32) / 100.0;
+    let dynamic_len = zoom_mode == 2 && super::state::BAR_ZOOM_LEN.get() != 0 && side_i > 0;
+    let radius = slot * rad_slots;
+    let peak = ((max_pct - 100.0) / 100.0).clamp(0.10, 1.0);
 
     let mut raw_boosts = vec![0.0f32; order.len()];
     let mut raw_extras = vec![0.0f32; order.len()];
     let mut raw_total = 0.0f32;
-    if gain > 0.002 && hx >= 0.0 {
+    if zoom_mode == 1 {
+        // Subtle: strictly single-icon magnification via render transform; zero neighbor scaling, zero dock length change.
+        let subtle_peak = ((max_pct.min(145.0) - 100.0) / 100.0).clamp(0.10, 0.45);
+        let items_ref = ITEMS.borrow();
+        for (k, &(idx, _, _, ty, app)) in order.iter().enumerate() {
+            if ty != IT_APP || super::core_c2::app_label(app).is_some() {
+                continue;
+            }
+            let hov = items_ref.get(idx as usize).map_or(0.0, |it| it.hov);
+            if hov > 0.004 {
+                raw_boosts[k] = subtle_peak * hov;
+            }
+        }
+    } else if zoom_mode == 2 && gain > 0.002 && hx >= 0.0 {
         for (k, &(_, dx, w, ty, app)) in order.iter().enumerate() {
             if ty != IT_APP || super::core_c2::app_label(app).is_some() {
                 continue;
@@ -980,23 +1027,34 @@ pub fn compute_mac_dock_layout(pi: i32, fw: f32, fh: f32) -> Option<MacDockLayou
             let d = (cx - hx).abs();
             if d < radius {
                 let t = (d / radius).clamp(0.0, 1.0);
-                let wave = (std::f32::consts::FRAC_PI_2 * t).cos().powi(2);
+                let mut wave = mag_curve_weight(t, curve);
+                if d > slot * 0.45 {
+                    let blend = ((d - slot * 0.45) / (slot * 0.55)).clamp(0.0, 1.0);
+                    wave *= 1.0 - blend * (1.0 - nb_k);
+                }
                 let b = peak * gain * wave;
                 raw_boosts[k] = b;
-                // Reserve full icon growth plus gentle breathing space so icons never touch or overlap.
-                let ew = (ic * b) + sf(6.0) * (b / peak);
-                raw_extras[k] = ew;
-                raw_total += ew;
+                if dynamic_len {
+                    // Reserve full icon growth plus gentle breathing space so icons never touch or overlap.
+                    let ew = (ic * b) + sf(6.0) * (b / peak.max(0.01));
+                    raw_extras[k] = ew;
+                    raw_total += ew;
+                }
             }
         }
     }
 
-    let max_avail = (side * 2.0 - sf(6.0)).max(0.0);
-    let pack_k = if raw_total > max_avail && raw_total > 0.01 { max_avail / raw_total } else { 1.0 };
-    let total_extra = raw_total * pack_k;
-
-    let bar_l = (side - total_extra * 0.5).clamp(1.0, fw * 0.45);
-    let bar_r = (fw - side + total_extra * 0.5).clamp(bar_l + 20.0, fw - 1.0);
+    let (pack_k, total_extra, bar_l, bar_r) = if dynamic_len {
+        let max_avail = (side * 2.0 - sf(6.0)).max(0.0);
+        let pk = if raw_total > max_avail && raw_total > 0.01 { max_avail / raw_total } else { 1.0 };
+        let te = raw_total * pk;
+        let bl = (side - te * 0.5).clamp(1.0, fw * 0.45);
+        let br = (fw - side + te * 0.5).clamp(bl + 20.0, fw - 1.0);
+        (pk, te, bl, br)
+    } else {
+        // Fixed Dock Length (Subtle or Full+Fixed): capsule footprint stays locked at exact resting width.
+        (1.0, 0.0, 0.0, fw)
+    };
 
     let mut sep_x = SEP_X.get();
     let nsep = NSEP.get().clamp(0, G_COUNT) as usize;
@@ -1036,16 +1094,18 @@ fn app_magnify_for(idx: i32, pill: i32, dock: bool) -> (f32, f32) {
     if SMALL.get() || pill >= NBOTTOM || zoom_mode == 0 {
         return (0.0, 0.0);
     }
-    // Mode 1 (Subtle): strictly single-icon enlargement (+25%), zero neighbor effect, zero displacement.
+    // Mode 1 (Subtle): strictly single-icon enlargement, zero neighbor effect, zero displacement.
     if zoom_mode == 1 {
         let hov = ITEMS.borrow().get(idx as usize).map_or(0.0, |i| i.hov);
         if hov <= 0.005 {
             return (0.0, 0.0);
         }
-        return (0.25 * hov, 0.0);
+        let max_pct = super::state::BAR_ZOOM_MAX.get().clamp(110, 145) as f32;
+        return (((max_pct - 100.0) / 100.0) * hov, 0.0);
     }
-    // Mode 2 (macOS Magnification): authentic parabolic bell-curve wave across neighbors.
-    let strength = if dock { 0.625 } else { 0.48 };
+    // Mode 2 (Full Magnification): configurable bell/gaussian/linear wave across neighbors.
+    let cfg_peak = ((super::state::BAR_ZOOM_MAX.get().clamp(110, 200) - 100) as f32) / 100.0;
+    let strength = if dock { cfg_peak } else { cfg_peak.min(0.48) };
     let n = NITEMS.get().max(0) as usize;
     let v = ITEMS.borrow();
     let mut app_indices = Vec::new();
@@ -1145,10 +1205,17 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
             } else if SETTLE_K.get() > 0.0 && it.app == SETTLE_APP.get() {
                 mag = mag.max(0.18 * SETTLE_K.get());
             }
+            let dynamic_len = super::state::BAR_ZOOM.get() == 2 && super::state::BAR_ZOOM_LEN.get() != 0;
+            let cfg_peak = ((super::state::BAR_ZOOM_MAX.get().clamp(110, 200) - 100) as f32) / 100.0;
             let max_s = if mac_boost.is_some() {
-                (ic * 1.70).min(w - sf(2.0)).max(ic)
+                if dynamic_len {
+                    (ic * (1.0 + cfg_peak)).min(w - sf(2.0)).max(ic)
+                } else {
+                    // Fixed Dock Length (Subtle or Full+Fixed): allow upward growth while capping width so icons never collide.
+                    (ic * (1.0 + cfg_peak)).min(w + sf(6.0)).max(ic)
+                }
             } else if dock && super::state::BAR_ZOOM.get() == 2 {
-                (h - sf(4.0)).max(ic * 1.625)
+                (h - sf(4.0)).max(ic * (1.0 + cfg_peak))
             } else {
                 (h - sf(6.0)).max(ic * 1.25)
             };
@@ -1156,14 +1223,16 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
             if pressed && !DRAG_ON.get() {
                 s -= sf(2.0);
             }
+            let lift_cfg = sf(super::state::BAR_ZOOM_LIFT.get().clamp(0, 24) as f32);
             let mut lift = if mac_boost.is_some() {
-                // Authentic macOS Dock baseline: bottom edge stays anchored near the dock floor while
-                // enlarged icons rise seamlessly upward into the transparent headroom above the capsule.
+                // Consistent bottom anchor: enlarged icon grows upward into transparent headroom above the capsule.
                 let grow = (s - ic).max(0.0);
-                if super::core_c2::bar_on_top() {
-                    -(grow * 0.56)
+                let norm = (mag / cfg_peak.max(0.15)).clamp(0.0, 1.0);
+                let out = grow * 0.52 + lift_cfg * 0.55 * norm;
+                if super::core_c2::bar_on_top() && MODE.get() != super::state::MODE_SPLIT {
+                    -out
                 } else {
-                    grow * 0.58 + sf(3.0) * (mag / 0.625).clamp(0.0, 1.0)
+                    out
                 }
             } else {
                 ((s - ic) * 0.62).min((cy - top_y - s * 0.5 - sf(2.0)).max(0.0))

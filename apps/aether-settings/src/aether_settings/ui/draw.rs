@@ -161,7 +161,7 @@ impl App {
                 Hit::Close => one = one.named("Close"),
                 Hit::NavToggle => one = one.named("Toggle navigation"),
                 Hit::Bar | Hit::DropClose | Hit::NavClose | Hit::CrumbClose | Hit::Toast => continue,
-                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::CrumbOverflow | Hit::Update | Hit::More | Hit::Reset | Hit::Step(_) | Hit::Help | Hit::Status => {}
+                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::CrumbOverflow | Hit::Update | Hit::More | Hit::Reset | Hit::Step(_) | Hit::Help | Hit::Status | Hit::StageScene(_) => {}
                 Hit::NumStep(_, dir) => one = one.named(if dir < 0 { "Decrease value" } else { "Increase value" }),
                 Hit::NumEdit(_) => one = one.named("Edit numeric value"),
                 Hit::NumReset(_) => one = one.named("Reset to default"),
@@ -225,7 +225,7 @@ impl App {
         }
     }
 
-    /// Minimize, maximize, close — unified AetherRS hover palette (`-` amber-orange, `[]` green, `x` red).
+    /// Minimize & maximize/restore turn green on hover (icon-only); close uses classic Windows red hover box + white glyph.
     fn draw_buttons(&self, w: f32) {
         let p = self.pal;
         // SAFETY: valid window handle.
@@ -240,9 +240,16 @@ impl App {
         {
             let r = rf(w - 138.0 + 46.0 * i as f32, 0.0, w - 92.0 + 46.0 * i as f32, TITLE_H);
             let k = self.heat(hit);
-            let hl = rgb(accent_rgb.0, accent_rgb.1, accent_rgb.2);
             let c = if self.active { p.text } else { p.faint };
-            self.text(glyph, &self.fonts.cap, r, mix(c, hl, k));
+            if hit == Hit::Close {
+                if k > 0.005 {
+                    self.fill(r, 0.0, alpha(rgb(accent_rgb.0, accent_rgb.1, accent_rgb.2), k));
+                }
+                self.text(glyph, &self.fonts.cap, r, mix(c, rgb(255, 255, 255), k));
+            } else {
+                let hl = rgb(accent_rgb.0, accent_rgb.1, accent_rgb.2);
+                self.text(glyph, &self.fonts.cap, r, mix(c, hl, k));
+            }
             self.push_hit(hit, r);
         }
     }
@@ -860,6 +867,81 @@ impl App {
             }
         }
         let page = self.pages[self.page].id;
+        if page == "dock" {
+            self.stage_rect.set(r);
+        }
+        // Interactive Taskbar Visibility & Magnification Live Preview for the "dock" page:
+        // Simulates 6 desktop scenarios (Empty, Normal, Maximized, Snapped, Edge, Hover) across all 4
+        // visibility modes (Always visible, Auto hide, Dodge windows, Windows can cover), independent
+        // Top bar & Dock visibility, and live Subtle/Full/Fixed/Dynamic Dock magnification under cursor.
+        let is_dock_page = page == "dock";
+        let scene = if is_dock_page { self.stage_scene } else { 0 };
+        let dock_vis_mode = self.val("barhide", "0").parse::<i32>().unwrap_or(0).clamp(0, 3);
+        let top_vis_mode = self.val("topbarhide", "0").parse::<i32>().unwrap_or(0).clamp(0, 3);
+        let mode_str = self.val("mode", "1");
+        let is_split = mode_str == "3";
+        let eval_vis = |vm: i32, overlaps: bool| -> (bool, bool) {
+            // Returns (visible_bar, raised_above_windows)
+            match vm {
+                1 => {
+                    // Auto hide: hidden on empty desktop & windows; shown on Edge (4) or Hover (5)
+                    let show = matches!(scene, 4 | 5);
+                    (show, show)
+                }
+                2 => {
+                    // Dodge windows: visible on Empty (0) & Normal non-overlapping (1); dodges on Max (2)/Snapped (3); shown on Edge (4)/Hover (5)
+                    let show = !overlaps || matches!(scene, 4 | 5);
+                    (show, show)
+                }
+                3 => {
+                    // Windows can cover: always visible; covered by overlapping windows unless Edge (4) or Hover (5) raises it
+                    let raised = !overlaps || matches!(scene, 4 | 5);
+                    (true, raised)
+                }
+                _ => (true, true), // Always visible
+            }
+        };
+        let win_overlaps_dock = matches!(scene, 2 | 3);
+        let win_overlaps_top = scene == 2;
+        let (dock_shown, dock_above) = if is_dock_page { eval_vis(dock_vis_mode, win_overlaps_dock) } else { (true, true) };
+        let (top_shown, top_above) = if is_dock_page && is_split { eval_vis(top_vis_mode, win_overlaps_top) } else { (true, true) };
+
+        let draw_sim_window = |above_bars: bool| {
+            if !is_dock_page || scene == 0 {
+                return;
+            }
+            let win_col = if dark { rgb(30, 32, 46) } else { rgb(250, 251, 255) };
+            let win_hdr = if dark { rgb(38, 41, 58) } else { rgb(238, 241, 248) };
+            let top_pad = if is_split && top_vis_mode == 0 { 30.0 } else { 0.0 };
+            let bot_pad = if dock_vis_mode == 0 { 44.0 } else { 0.0 };
+            let wr = match scene {
+                1 => rf(r.left + 42.0, r.top + 36.0, r.right - 140.0, r.bottom - 62.0), // Normal non-overlapping
+                2 => rf(r.left + 2.0, r.top + top_pad, r.right - 2.0, r.bottom - bot_pad), // Maximized
+                3 => rf(r.left + 2.0, r.top + top_pad, cx - 2.0, r.bottom - bot_pad), // Snapped left
+                4 | 5 => rf(r.left + 2.0, r.top + top_pad, r.right - 2.0, r.bottom - bot_pad), // Window under Edge/Hover reveal
+                _ => return,
+            };
+            let should_draw = if above_bars {
+                (dock_vis_mode == 3 && !dock_above) || (is_split && top_vis_mode == 3 && !top_above)
+            } else {
+                !((dock_vis_mode == 3 && !dock_above) || (is_split && top_vis_mode == 3 && !top_above))
+            };
+            if !should_draw {
+                return;
+            }
+            let rad = if scene == 1 { 8.0 } else { 4.0 };
+            self.fill(wr, rad, alpha(win_col, 0.94));
+            self.fill(rf(wr.left, wr.top, wr.right, (wr.top + 20.0).min(wr.bottom)), rad, alpha(win_hdr, 0.96));
+            self.stroke(rf(wr.left + 0.5, wr.top + 0.5, wr.right - 0.5, wr.bottom - 0.5), rad, alpha(ink, 0.16), 1.0);
+            for i in 0..3 {
+                self.circle(wr.right - 10.0 - i as f32 * 10.0, wr.top + 10.0, 2.2, alpha(ink, 0.45));
+            }
+            self.fill(rf(wr.left + 12.0, wr.top + 8.0, (wr.left + 68.0).min(wr.right - 40.0), wr.top + 12.0), 2.0, alpha(ink, 0.65));
+            self.fill(rf(wr.left + 14.0, wr.top + 32.0, (wr.left + 130.0).min(wr.right - 16.0), wr.top + 37.0), 2.5, alpha(ink, 0.28));
+            self.fill(rf(wr.left + 14.0, wr.top + 46.0, (wr.left + 96.0).min(wr.right - 16.0), wr.top + 51.0), 2.5, alpha(ink, 0.18));
+        };
+        draw_sim_window(false);
+
         if matches!(page, "appearance" | "themes") {
             let c = rf(r.right - 246.0, r.top + 30.0 + push, r.right - 30.0, r.top + push + if page == "themes" { 116.0 } else { 138.0 });
             if c.left > cx + 70.0 {
@@ -993,6 +1075,87 @@ impl App {
             return;
         }
         let (top, cy) = (bottom - high, bottom - high * 0.5);
+        // Live interactive Dock Magnification computation for the preview Dock (Zero config writes).
+        let zm = self.val("barzoom", "1").parse::<i32>().unwrap_or(1).clamp(0, 2);
+        let zm_max = self.val("barzoom_max", "160").parse::<f32>().unwrap_or(160.0).clamp(110.0, 200.0);
+        let zm_rad = self.val("barzoom_radius", "26").parse::<f32>().unwrap_or(26.0).clamp(15.0, 40.0) / 10.0;
+        let zm_curve = self.val("barzoom_curve", "0").parse::<i32>().unwrap_or(0).clamp(0, 2);
+        let zm_lift = self.val("barzoom_lift", "10").parse::<f32>().unwrap_or(10.0).clamp(0.0, 24.0);
+        let zm_nb = self.val("barzoom_neighbor", "100").parse::<f32>().unwrap_or(100.0).clamp(20.0, 100.0) / 100.0;
+        let zm_dyn = zm == 2 && self.val("barzoom_len", "1") != "0";
+
+        let base_x_apps = match mode.as_str() {
+            "0" => side(first + mid + last + if clock { 48.0 } else { 24.0 }) + first + 24.0,
+            "2" => cx - (first + mid) * 0.5 + first,
+            "3" => side(mid),
+            _ => side(first + mid + last) + first,
+        };
+        let dock_y_mid = if split { r.bottom - 12.0 - high * 0.5 } else { cy };
+        let mut mag_scales = [1.0f32; 5];
+        let mut mag_shifts = [0.0f32; 5];
+        let mut mag_extra_w = 0.0f32;
+        if is_dock_page && dock_shown && zm > 0 {
+            let ptr_x = if let Some((mx, my)) = self.stage_mouse.get() {
+                if (my - dock_y_mid).abs() <= high * 1.15 && mx >= base_x_apps - step * 0.6 && mx <= base_x_apps + mid + step * 0.6 {
+                    Some(mx)
+                } else {
+                    None
+                }
+            } else if scene == 5 {
+                Some(base_x_apps + step * 2.5)
+            } else {
+                None
+            };
+            if let Some(px) = ptr_x {
+                if zm == 1 {
+                    // Subtle: strictly single hovered icon, zero neighbor change, zero dock length change.
+                    let subtle_peak = ((zm_max.min(145.0) - 100.0) / 100.0).clamp(0.10, 0.45);
+                    let best = ((px - base_x_apps) / step).floor() as isize;
+                    if (0..5).contains(&best) {
+                        mag_scales[best as usize] = 1.0 + subtle_peak;
+                    }
+                } else {
+                    // Full magnification with live curve, radius, neighbor scaling, and Fixed/Dynamic length.
+                    let peak = ((zm_max - 100.0) / 100.0).clamp(0.10, 1.0);
+                    let radius = step * zm_rad;
+                    let mut extras = [0.0f32; 5];
+                    for i in 0..5 {
+                        let icx = base_x_apps + step * (i as f32 + 0.5);
+                        let d = (icx - px).abs();
+                        if d < radius {
+                            let t = (d / radius).clamp(0.0, 1.0);
+                            let mut w = match zm_curve {
+                                1 => {
+                                    let raw = (-4.5 * t * t).exp();
+                                    let edge = (-4.5_f32).exp();
+                                    ((raw - edge) / (1.0 - edge)).clamp(0.0, 1.0)
+                                }
+                                2 => (1.0 - t).max(0.0),
+                                _ => (std::f32::consts::FRAC_PI_2 * t).cos().powi(2),
+                            };
+                            if d > step * 0.45 {
+                                let blend = ((d - step * 0.45) / (step * 0.55)).clamp(0.0, 1.0);
+                                w *= 1.0 - blend * (1.0 - zm_nb);
+                            }
+                            let b = peak * w;
+                            mag_scales[i] = 1.0 + b;
+                            if zm_dyn {
+                                extras[i] = icon * b * 0.85;
+                                mag_extra_w += extras[i];
+                            }
+                        }
+                    }
+                    if zm_dyn && mag_extra_w > 0.1 {
+                        let mut acc = -mag_extra_w * 0.5;
+                        for i in 0..5 {
+                            mag_shifts[i] = acc + extras[i] * 0.5;
+                            acc += extras[i];
+                        }
+                    }
+                }
+            }
+        }
+
         let pill = |l: f32, w: f32| {
             let q = rf(l - 7.0, top, l + w + 7.0, bottom);
             self.fill(q, 12.0, bar);
@@ -1001,52 +1164,108 @@ impl App {
         // Where the three groups begin.
         let (x_start, x_apps, x_clock) = match mode.as_str() {
             "0" => {
-                let all = first + mid + last + if clock { 48.0 } else { 24.0 };
+                let all = first + mid + mag_extra_w + last + if clock { 48.0 } else { 24.0 };
                 let l = side(all);
-                pill(l, first);
-                pill(l + first + 24.0, mid);
-                if clock {
-                    pill(l + first + mid + 48.0, last);
+                if dock_shown {
+                    pill(l, first);
+                    pill(l + first + 24.0, mid + mag_extra_w);
+                    if clock {
+                        pill(l + first + mid + mag_extra_w + 48.0, last);
+                    }
                 }
-                (l, l + first + 24.0, l + first + mid + 48.0)
+                (l, l + first + 24.0 + mag_extra_w * 0.5, l + first + mid + mag_extra_w + 48.0)
             }
             "2" => {
-                self.fill(rf(r.left, if up { top - 16.0 } else { top }, r.right, if up { bottom } else { bottom + 16.0 }), 0.0, bar);
+                if dock_shown {
+                    self.fill(rf(r.left, if up { top - 16.0 } else { top }, r.right, if up { bottom } else { bottom + 16.0 }), 0.0, bar);
+                }
                 let l = cx - (first + mid) * 0.5;
                 (l, l + first, r.right - last - 16.0)
             }
             "3" => {
-                self.fill(rf(r.left, top - 16.0, r.right, bottom), 0.0, bar);
-                let l = side(mid);
-                let (t, b) = (r.bottom - 12.0 - high, r.bottom - 12.0);
-                self.fill(rf(l - 7.0, t, l + mid + 7.0, b), 12.0, bar);
-                self.stroke(rf(l - 6.5, t + 0.5, l + mid + 6.5, b - 0.5), 11.5, alpha(on_bar, 0.14), 1.0);
-                (r.left + 12.0, l, r.right - last - 16.0)
+                if top_shown {
+                    self.fill(rf(r.left, top - 16.0, r.right, bottom), 0.0, bar);
+                } else if is_dock_page {
+                    // Subtle 2px edge activation hint when Top Bar is hidden
+                    self.fill(rf(cx - 38.0, r.top + 2.0, cx + 38.0, r.top + 5.0), 1.5, alpha(accent, 0.75));
+                }
+                let l = side(mid + mag_extra_w);
+                if dock_shown {
+                    let (t, b) = (r.bottom - 12.0 - high, r.bottom - 12.0);
+                    self.fill(rf(l - 7.0, t, l + mid + mag_extra_w + 7.0, b), 12.0, bar);
+                    self.stroke(rf(l - 6.5, t + 0.5, l + mid + mag_extra_w + 6.5, b - 0.5), 11.5, alpha(on_bar, 0.14), 1.0);
+                } else if is_dock_page {
+                    self.fill(rf(cx - 38.0, r.bottom - 5.0, cx + 38.0, r.bottom - 2.0), 1.5, alpha(accent, 0.75));
+                }
+                (r.left + 12.0, l + mag_extra_w * 0.5, r.right - last - 16.0)
             }
             _ => {
-                let l = side(first + mid + last);
-                pill(l, first + mid + last);
-                (l, l + first, l + first + mid)
+                let l = side(first + mid + mag_extra_w + last);
+                if dock_shown {
+                    pill(l, first + mid + mag_extra_w + last);
+                } else if is_dock_page {
+                    self.fill(rf(cx - 38.0, r.bottom - 5.0, cx + 38.0, r.bottom - 2.0), 1.5, alpha(accent, 0.75));
+                }
+                (l, l + first + mag_extra_w * 0.5, l + first + mid + mag_extra_w)
             }
         };
-        let (sx, half) = (x_start + step * 0.5, icon * 0.43);
-        for (i, c) in [rgb(76, 206, 255), rgb(36, 178, 255), rgb(18, 150, 245), rgb(0, 120, 212)].into_iter().enumerate() {
-            let (dx, dy) = ((i % 2) as f32, (i / 2) as f32);
-            let (l, t) = (sx - half + dx * (half + 0.8), cy - half + dy * (half + 0.8));
-            self.fill(rf(l, t, l + half - 0.8, t + half - 0.8), 1.5, c);
-        }
-        if search {
-            self.text("\u{E721}", &self.fonts.icon_s, rf(x_start + step, top, x_start + step * 2.0, bottom), on_bar);
-        }
-        for (i, exe) in apps.into_iter().enumerate() {
-            let h = self.app_icon(exe, icon);
-            if !h.0.is_null() {
-                let ay = if split { r.bottom - 12.0 - high * 0.5 } else { cy };
-                cv.icon(h, x_apps + step * (i as f32 + 0.5) - icon * 0.5, ay - icon * 0.5, icon, 1.0);
+        let show_top_items = if split { top_shown } else { dock_shown };
+        if show_top_items {
+            let (sx, half) = (x_start + step * 0.5, icon * 0.43);
+            for (i, c) in [rgb(76, 206, 255), rgb(36, 178, 255), rgb(18, 150, 245), rgb(0, 120, 212)].into_iter().enumerate() {
+                let (dx, dy) = ((i % 2) as f32, (i / 2) as f32);
+                let (l, t) = (sx - half + dx * (half + 0.8), cy - half + dy * (half + 0.8));
+                self.fill(rf(l, t, l + half - 0.8, t + half - 0.8), 1.5, c);
+            }
+            if search {
+                self.text("\u{E721}", &self.fonts.icon_s, rf(x_start + step, top, x_start + step * 2.0, bottom), on_bar);
             }
         }
-        if clock {
+        if dock_shown {
+            for (i, exe) in apps.into_iter().enumerate() {
+                let h = self.app_icon(exe, icon);
+                if !h.0.is_null() {
+                    let sc = mag_scales[i];
+                    let isz = (icon * sc).min(icon * 1.85);
+                    let grow = (isz - icon).max(0.0);
+                    let lift_px = if sc > 1.005 { grow * 0.55 + (zm_lift * 0.45) * ((sc - 1.0) / 0.6).clamp(0.0, 1.0) } else { 0.0 };
+                    let ay = (if split { r.bottom - 12.0 - high * 0.5 } else { cy }) - lift_px;
+                    let ax = x_apps + step * (i as f32 + 0.5) + mag_shifts[i];
+                    cv.icon(h, ax - isz * 0.5, ay - isz * 0.5, isz, 1.0);
+                }
+            }
+        }
+        if clock && show_top_items {
             self.text(&time, &self.fonts.pill, rf(x_clock, top, x_clock + last, bottom), on_bar);
+        }
+        // In "Windows can cover" mode when unraised, draw the simulated window ABOVE the taskbar.
+        draw_sim_window(true);
+        // Interactive scenario pills on the "dock" page so users can preview every visibility & magnification mode live.
+        if is_dock_page {
+            let labels = ["Empty", "Normal", "Maximized", "Snapped", "Edge", "Hover"];
+            let py = r.top + 8.0;
+            let mut px = r.left + 10.0;
+            for (idx, lbl) in labels.iter().enumerate() {
+                let pw = self.text_w(lbl, &self.fonts.small) + 16.0;
+                let pr = rf(px, py, px + pw, py + 22.0);
+                let active = scene == idx as u8;
+                let hot = self.heat(Hit::StageScene(idx as u8));
+                let bg = if active {
+                    accent
+                } else {
+                    alpha(ui, 0.72 + 0.18 * hot)
+                };
+                let fg = if active { p.on_accent } else { ink };
+                self.fill(pr, 11.0, bg);
+                self.stroke(rf(pr.left + 0.5, pr.top + 0.5, pr.right - 0.5, pr.bottom - 0.5), 10.5, alpha(ink, 0.14), 1.0);
+                self.text(lbl, &self.fonts.small, rf(pr.left + 8.0, pr.top, pr.right - 4.0, pr.bottom), fg);
+                self.push_hit(Hit::StageScene(idx as u8), pr);
+                px += pw + 5.0;
+            }
+            if scene == 4 {
+                // Edge hover indicator dot at bottom edge
+                self.circle(cx, r.bottom - 4.0, 4.0, accent);
+            }
         }
         self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 13.5, p.line, 1.0);
     }

@@ -404,8 +404,30 @@ pub static BAR_START: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static BAR_START_PIC: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static ICONS_LEFT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 /// `[shell] applabels=1`: running apps show their name next to the icon.
-/// `[shell] barzoom`: how much an icon grows under the mouse. 0 not at all, 1 a little, 2 clearly.
+/// `[shell] barzoom`: 0 = Disabled, 1 = Subtle (single icon, fixed dock length), 2 = Full (macOS-style).
 pub static BAR_ZOOM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(1));
+/// `[shell] barzoom_max`: peak icon scale percentage (115..=200; default 160 for Full, clamped to <=145 for Subtle).
+pub static BAR_ZOOM_MAX: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(160));
+/// `[shell] barzoom_radius`: neighbor influence radius in tenths of a slot (15..=40 => 1.5..=4.0 slots, default 26).
+pub static BAR_ZOOM_RADIUS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(26));
+/// `[shell] barzoom_curve`: 0 = Smooth (raised cosine), 1 = Gaussian, 2 = Linear.
+pub static BAR_ZOOM_CURVE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+/// `[shell] barzoom_speed`: transition speed percentage (50..=200, default 100).
+pub static BAR_ZOOM_SPEED: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
+/// `[shell] barzoom_lift`: upward vertical lift in DIP at peak magnification (0..=24, default 10).
+pub static BAR_ZOOM_LIFT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(10));
+/// `[shell] barzoom_neighbor`: neighbor scaling strength in Full mode (20..=100%, default 100).
+pub static BAR_ZOOM_NEIGHBOR: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
+/// `[shell] barzoom_len`: 0 = Fixed Dock Length, 1 = Dynamic Dock Length (default 1 in Full mode).
+pub static BAR_ZOOM_LEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(1));
+/// `[shell] barzoom_sens`: hover cursor tracking sensitivity percentage (50..=150, default 100).
+pub static BAR_ZOOM_SENS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
+/// `[shell] topbarhide`: independent Top Bar visibility mode in `Top bar and dock` (0=Always, 1=AutoHide, 2=Dodge, 3=WindowsCanCover).
+pub static BAR_HIDE_TOP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+/// `[shell] barhidedelay`: hide delay in ms for main taskbar / Dock (100..=2000, default 500).
+pub static BAR_HIDE_DELAY: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(500));
+/// `[shell] topbarhidedelay`: hide delay in ms for Top Bar in `Top bar and dock` (100..=2000, default 500).
+pub static TOP_BAR_HIDE_DELAY: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(500));
 pub static APP_LABELS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static WIDGETS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static WIN_KEY: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(true);

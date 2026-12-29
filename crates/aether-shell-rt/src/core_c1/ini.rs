@@ -322,7 +322,10 @@ pub fn load_settings() {
     let edge = ini_int("shell", "barpos", 0);
     super::state::BAR_TOP.set(edge == 1);
     super::state::BAR_SIDE.set(if (2..=3).contains(&edge) { edge - 1 } else { 0 });
-    super::hooks::bar_hide_set(ini_int("shell", "barhide", 0).clamp(0, 2));
+    super::hooks::bar_hide_set(ini_int("shell", "barhide", 0).clamp(0, 3));
+    super::state::BAR_HIDE_TOP.set(ini_int("shell", "topbarhide", 0).clamp(0, 3));
+    super::state::BAR_HIDE_DELAY.set(ini_int("shell", "barhidedelay", 500).clamp(100, 2000) as u64);
+    super::state::TOP_BAR_HIDE_DELAY.set(ini_int("shell", "topbarhidedelay", 500).clamp(100, 2000) as u64);
     super::state::BAR_STAT.set(ini_int("shell", "barstat", 0) == 1);
     super::state::BAR_WEATHER.set(ini_int("shell", "barweather", 0) == 1);
     super::state::BAR_TASKVIEW.set(ini_int("shell", "taskview", 1) != 0);
@@ -332,6 +335,14 @@ pub fn load_settings() {
     super::state::BAR_START_PIC.set(ini_int("shell", "barstartpic", 0));
     super::state::ICONS_LEFT.set(ini_int("shell", "iconsleft", 0) == 1);
     super::state::BAR_ZOOM.set(ini_int("shell", "barzoom", 1).clamp(0, 2));
+    super::state::BAR_ZOOM_MAX.set(ini_int("shell", "barzoom_max", 160).clamp(110, 200));
+    super::state::BAR_ZOOM_RADIUS.set(ini_int("shell", "barzoom_radius", 26).clamp(15, 40));
+    super::state::BAR_ZOOM_CURVE.set(ini_int("shell", "barzoom_curve", 0).clamp(0, 2));
+    super::state::BAR_ZOOM_SPEED.set(ini_int("shell", "barzoom_speed", 100).clamp(50, 200));
+    super::state::BAR_ZOOM_LIFT.set(ini_int("shell", "barzoom_lift", 10).clamp(0, 24));
+    super::state::BAR_ZOOM_NEIGHBOR.set(ini_int("shell", "barzoom_neighbor", 100).clamp(20, 100));
+    super::state::BAR_ZOOM_LEN.set(ini_int("shell", "barzoom_len", 1).clamp(0, 1));
+    super::state::BAR_ZOOM_SENS.set(ini_int("shell", "barzoom_sens", 100).clamp(50, 150));
     super::state::APP_LABELS.set(ini_int("shell", "applabels", 0) == 1);
     SMALL.set(ini_int("shell", "small", 0) != 0);
     SEARCH.set(ini_int("shell", "search", 1) != 0);

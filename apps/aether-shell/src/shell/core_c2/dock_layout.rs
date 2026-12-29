@@ -38,7 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::BOOL;
 use windows::Win32::Foundation::LPARAM;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, ShowWindow, HWND_TOPMOST, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+    EnumWindows, GetForegroundWindow, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
 };
 use super::core_c1::{
     add_running_app, is_task_window, match_app, w12_invalidate, window_identity, WC,
@@ -1196,18 +1196,23 @@ pub fn apply_pills(repaint: bool) {
         if vis {
             let (dx, dy) = super::barhide::shift(i, &p);
             let r = RECT { left: p.x + dx, top: p.y + dy, right: p.x + dx + p.w, bottom: p.y + dy + p.ht };
-            if !p.shown || !rect_eq(&r, &p.applied) {
-                // Only goes to the top of the topmost band when it first appears. Later changes use SWP_NOZORDER, so
-                // that the pill doesn't jump over an open Quick Settings or flyout. The order of desktop layer pills
-                // is never changed here (`pills_to_desk` does that).
+            let below = super::barhide::cover_below(i);
+            let z_mismatch = (below && p.topped) || (!below && !p.topped && !desk_layer(i));
+            if !p.shown || !rect_eq(&r, &p.applied) || z_mismatch {
+                // Only goes to the top of the topmost band when it first appears (unless a tray context menu is
+                // open or the pill is in Windows Can Cover mode and currently unraised).
                 let mut fl = SWP_NOACTIVATE | SWP_SHOWWINDOW;
-                if p.topped || desk_layer(i) {
+                let keep_z = (p.topped && !below)
+                    || desk_layer(i)
+                    || (!below && super::core_c3::tray_menu_active());
+                if keep_z {
                     fl = fl | SWP_NOZORDER;
                 }
-                let _ = unsafe { SetWindowPos(p.h, Some(HWND_TOPMOST), r.left, r.top, p.w, p.ht, fl) };
+                let z_target = if below { HWND_NOTOPMOST } else { HWND_TOPMOST };
+                let _ = unsafe { SetWindowPos(p.h, Some(z_target), r.left, r.top, p.w, p.ht, fl) };
                 {
                     let mut pills = PILLS.borrow_mut();
-                    pills[iu].topped = true;
+                    pills[iu].topped = !below;
                     pills[iu].applied = r;
                 }
                 repaint = true;
@@ -1244,18 +1249,34 @@ pub fn invalidate_pills(bottom: bool, top: bool) {
 }
 
 /// Transparent `(side_pad_px, headroom_px)` reserved around a horizontal floating dock pill when
-/// macOS Magnification (`BAR_ZOOM == 2`) is active, so the capsule expands smoothly left/right and
-/// magnified icons rise cleanly above the dock edge without ever clipping or overlapping.
-/// Because layered pixels with `alpha == 0` are natively click-through, this adds zero hit-test interference.
+/// Dock Magnification (`BAR_ZOOM == 1` Subtle or `BAR_ZOOM == 2` Full) is active:
+/// - `BAR_ZOOM == 0` (Disabled): `(0, 0)`.
+/// - `BAR_ZOOM == 1` (Subtle): `(0, headroom)` — fixed dock length, upward headroom so single hovered icon never clips.
+/// - `BAR_ZOOM == 2` (Full) + `BAR_ZOOM_LEN == 0` (Fixed): `(0, headroom)` — fixed dock length, upward headroom.
+/// - `BAR_ZOOM == 2` (Full) + `BAR_ZOOM_LEN == 1` (Dynamic): `(side_pad, headroom)` — capsule expands smoothly left/right.
+/// Never applies to Top Bar (`pi == 2` in `MODE_SPLIT`) or vertical/small bars.
 pub fn dock_mag_pad(pi: i32) -> (i32, i32) {
-    if super::state::BAR_ZOOM.get() != 2 || SMALL.get() || pi < 0 || pi >= NBOTTOM || side_of(pi) != 0 {
+    let zm = super::state::BAR_ZOOM.get();
+    if zm == 0 || SMALL.get() || pi < 0 || pi >= NBOTTOM || side_of(pi) != 0 {
         return (0, 0);
     }
     let eligible = (pi == 0 && dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED);
     if !eligible {
         return (0, 0);
     }
-    (s(68.0), s(30.0))
+    let lift = super::state::BAR_ZOOM_LIFT.get().clamp(0, 24) as f32;
+    let max_pct = super::state::BAR_ZOOM_MAX.get().clamp(110, 200) as f32;
+    if zm == 1 {
+        let extra = ((max_pct.min(145.0) - 100.0) / 100.0 * 18.0 + lift * 0.65).clamp(10.0, 28.0);
+        return (0, s(extra));
+    }
+    let head = ((max_pct - 100.0) / 100.0 * 24.0 + lift * 0.9 + 10.0).clamp(18.0, 48.0);
+    let side = if super::state::BAR_ZOOM_LEN.get() != 0 {
+        ((max_pct - 100.0) / 60.0 * 68.0).clamp(48.0, 96.0)
+    } else {
+        0.0
+    };
+    (s(side), s(head))
 }
 
 fn apply_dock_mag_headroom() {

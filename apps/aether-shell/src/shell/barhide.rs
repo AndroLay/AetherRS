@@ -1,66 +1,185 @@
-//! The taskbar hides itself (`[shell] barhide`): 1 always, 2 while the active window is in its way.
+//! Taskbar & Top Bar visibility state machine (`[shell] barhide`, `[shell] topbarhide`):
+//! - `0` (**Always Visible**): reserves AppBar space, always topmost, never hides or dodges.
+//! - `1` (**Auto Hide**): hides even on an empty desktop; revealed by a 2px edge activation strip, hover, or popups.
+//! - `2` (**Dodge Windows**): stays visible on an empty desktop and whenever no visible window on the same monitor
+//!   overlaps the bar; smoothly dodges when any normal, maximized, snapped, tiled, or stacked window intersects it.
+//! - `3` (**Windows Can Cover**): does not reserve AppBar space, does not dodge or auto-hide; sits beneath normal
+//!   windows (`HWND_NOTOPMOST`) until edge activation / popup / shortcut temporarily lifts it to `HWND_TOPMOST`.
 //!
-//! While it is hidden, a line of two pixels at the edge of the screen, too faint to be seen, notices the mouse. So nothing
-//! runs until the mouse gets there. Windows leaves those two pixels free, so a maximized window neither covers the line
-//! nor looks like full screen.
+//! In `Top bar and dock` mode (`MODE_SPLIT`), Slot 0 drives the Dock (`barhide` / `barhidedelay`) and Slot 1 drives
+//! the Top Bar (`topbarhide` / `topbarhidedelay`) completely independently.
 
 use super::base_prelude::*;
-use windows::core::{w, PCWSTR};
+use crate::shell::core_c3b::DESK_INTERIM_CLASS_NAME;
+use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONULL};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Width of the line at the edge.
+/// Width of the invisible edge-activation strip in physical pixels.
 const PX: i32 = 2;
-/// How long the taskbar stays after the last reason for it, in ms.
-const STAYS: u64 = 500;
-/// How long it comes out for a program that wants attention.
+/// How long a hidden/covered taskbar stays raised when a program requests attention.
 const ATTENTION: u64 = 4000;
 const SLIDE: f32 = 150.0;
 
+pub const VIS_ALWAYS: i32 = 0;
+pub const VIS_AUTOHIDE: i32 = 1;
+pub const VIS_DODGE: i32 = 2;
+pub const VIS_COVER: i32 = 3;
+
+/// Main taskbar / Dock visibility mode (`0..=3`).
 pub static BAR_HIDE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-/// 0 = in its place, 1 = gone, and where it is going to.
-static AT: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
-static HIDE: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-static LAST: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
-static UNTIL: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+
+#[derive(Clone, Copy)]
+struct SlotState {
+    /// Slide progress: `0.0` = fully in place, `1.0` = fully hidden off-edge.
+    at: f32,
+    /// Target hidden state (used for `VIS_AUTOHIDE` & `VIS_DODGE`).
+    hide: bool,
+    /// Temporarily lifted to `HWND_TOPMOST` (used for `VIS_COVER`).
+    raised: bool,
+    /// Last timestamp (ms) the slot had an active reason to stay visible/raised.
+    last: u64,
+    /// Attention reveal deadline (ms).
+    until: u64,
+}
+
+impl SlotState {
+    const fn new() -> Self {
+        Self { at: 0.0, hide: false, raised: false, last: 0, until: 0 }
+    }
+}
+
+/// Slot 0 = main taskbar / Dock; Slot 1 = Top Bar (only active in `MODE_SPLIT`).
+static SLOTS: SyncCell<Cell<[SlotState; 2]>> = SyncCell::new(Cell::new([SlotState::new(), SlotState::new()]));
 static TICK: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
-/// The running timer and its interval.
+/// The running timer and its interval (ms).
 static TIMER: SyncCell<Cell<(usize, u32)>> = SyncCell::new(Cell::new((0, 0)));
-static LINES: SyncCell<RefCell<Vec<HWND>>> = SyncCell::new(RefCell::new(Vec::new()));
-/// Where they are.
-static LINES_AT: SyncCell<RefCell<Vec<RECT>>> = SyncCell::new(RefCell::new(Vec::new()));
+/// Active edge-activation strip windows and which slot (`0` or `1`) each wakes.
+static LINES: SyncCell<RefCell<Vec<(HWND, usize)>>> = SyncCell::new(RefCell::new(Vec::new()));
+static LINES_AT: SyncCell<RefCell<Vec<(RECT, usize)>>> = SyncCell::new(RefCell::new(Vec::new()));
 
+#[inline]
+fn is_split_mode() -> bool {
+    MODE.get() == super::state::MODE_SPLIT
+}
+
+#[inline]
+fn slot_of_pill(pi: i32) -> usize {
+    if is_split_mode() && pi == 2 { 1 } else { 0 }
+}
+
+/// Visibility mode (`0..=3`) active for pill `pi`.
+#[inline]
+pub fn mode_for_pill(pi: i32) -> i32 {
+    if pi < 0 || pi >= NBOTTOM {
+        return VIS_ALWAYS;
+    }
+    if is_split_mode() && pi == 2 {
+        super::state::BAR_HIDE_TOP.get().clamp(VIS_ALWAYS, VIS_COVER)
+    } else {
+        BAR_HIDE.get().clamp(VIS_ALWAYS, VIS_COVER)
+    }
+}
+
+#[inline]
+fn mode_for_slot(slot: usize) -> i32 {
+    if slot == 1 {
+        if is_split_mode() {
+            super::state::BAR_HIDE_TOP.get().clamp(VIS_ALWAYS, VIS_COVER)
+        } else {
+            VIS_ALWAYS
+        }
+    } else {
+        BAR_HIDE.get().clamp(VIS_ALWAYS, VIS_COVER)
+    }
+}
+
+#[inline]
+fn delay_for_slot(slot: usize) -> u64 {
+    if slot == 1 {
+        super::state::TOP_BAR_HIDE_DELAY.get().clamp(100, 2000)
+    } else {
+        super::state::BAR_HIDE_DELAY.get().clamp(100, 2000)
+    }
+}
+
+/// True when any active taskbar surface uses Auto Hide, Dodge Windows, or Windows Can Cover.
 pub fn on() -> bool {
-    BAR_HIDE.get() != 0
+    BAR_HIDE.get() != VIS_ALWAYS || (is_split_mode() && super::state::BAR_HIDE_TOP.get() != VIS_ALWAYS)
 }
 
-/// Screen space kept free for `kept` pixels of taskbar.
+/// True when pill `pi` is in `Windows Can Cover` mode and should currently stay beneath normal windows.
+pub fn cover_below(pi: i32) -> bool {
+    if pi < 0 || pi >= NBOTTOM || mode_for_pill(pi) != VIS_COVER {
+        return false;
+    }
+    let slot = slot_of_pill(pi);
+    !SLOTS.get()[slot].raised
+}
+
+/// Screen space kept free for `[bottom, top, left, right]` pixels of taskbar.
+/// In `Top bar and dock` mode, top and bottom edges respect their own visibility modes independently.
 pub fn space(kept: [i32; 4]) -> [i32; 4] {
-    if on() { kept.map(|k| k.min(PX)) } else { kept }
+    if is_split_mode() {
+        let mut out = kept;
+        if BAR_HIDE.get() != VIS_ALWAYS {
+            out[0] = out[0].min(PX);
+        }
+        if super::state::BAR_HIDE_TOP.get() != VIS_ALWAYS {
+            out[1] = out[1].min(PX);
+        }
+        if BAR_HIDE.get() != VIS_ALWAYS {
+            out[2] = out[2].min(PX);
+            out[3] = out[3].min(PX);
+        }
+        out
+    } else if BAR_HIDE.get() != VIS_ALWAYS {
+        kept.map(|k| k.min(PX))
+    } else {
+        kept
+    }
 }
 
-/// Neither in its place nor gone.
+/// Neither fully in place nor completely gone (any slot currently sliding).
 pub fn moving() -> bool {
-    AT.get() > 0.0
+    let st = SLOTS.get();
+    st[0].at > 0.0 || (is_split_mode() && st[1].at > 0.0)
 }
 
+/// True when pill `pi` has finished sliding off-screen.
 pub fn gone(pi: i32) -> bool {
-    pi < NBOTTOM && AT.get() >= 1.0
+    if pi < 0 || pi >= NBOTTOM {
+        return false;
+    }
+    let m = mode_for_pill(pi);
+    if m == VIS_ALWAYS || m == VIS_COVER {
+        return false;
+    }
+    SLOTS.get()[slot_of_pill(pi)].at >= 1.0
 }
 
-/// How far a part of the taskbar is from its place.
+/// Pixel displacement `(dx, dy)` for pill `pi` during slide-hide animation.
 pub fn shift(pi: i32, p: &Pill) -> (i32, i32) {
-    if pi >= NBOTTOM || AT.get() <= 0.0 {
+    if pi < 0 || pi >= NBOTTOM {
         return (0, 0);
     }
-    let m = super::monitors::target_monitor().monitor;
-    way(super::core_c2::edge_of(pi), [p.x, p.y, p.x + p.w, p.y + p.ht], [m.left, m.top, m.right, m.bottom], AT.get())
+    let m = mode_for_pill(pi);
+    if m == VIS_ALWAYS || m == VIS_COVER {
+        return (0, 0);
+    }
+    let at = SLOTS.get()[slot_of_pill(pi)].at;
+    if at <= 0.0 {
+        return (0, 0);
+    }
+    let mon = super::monitors::target_monitor().monitor;
+    way(super::core_c2::edge_of(pi), [p.x, p.y, p.x + p.w, p.y + p.ht], [mon.left, mon.top, mon.right, mon.bottom], at)
 }
 
-/// `edge`: 0 bottom, 1 top, 2 left, 3 right. At 1 the part is just outside the screen.
+/// `edge`: 0 bottom, 1 top, 2 left, 3 right. At `1.0` the part is just outside the screen.
 fn way(edge: i32, r: [i32; 4], m: [i32; 4], at: f32) -> (i32, i32) {
     let far = |d: i32| (d.max(0) as f32 * at).round() as i32;
     match edge {
@@ -71,84 +190,247 @@ fn way(edge: i32, r: [i32; 4], m: [i32; 4], at: f32) -> (i32, i32) {
     }
 }
 
-/// A program wants attention: the taskbar comes out for a moment.
+/// A program wants attention (or user pressed shortcut): reveal the main taskbar / dock briefly.
 pub fn attention() {
     if on() && !FULLSCREEN.get() {
-        // SAFETY: no parameters.
-        UNTIL.set(unsafe { GetTickCount64() } + ATTENTION);
+        let now = unsafe { GetTickCount64() };
+        let mut st = SLOTS.get();
+        st[0].until = now + ATTENTION;
+        if is_split_mode() && super::state::BAR_HIDE_TOP.get() != VIS_ALWAYS {
+            st[1].until = now + ATTENTION;
+        }
+        SLOTS.set(st);
         think();
     }
 }
 
-fn parts() -> Vec<Pill> {
-    PILLS.borrow().iter().take(NBOTTOM as usize).filter(|p| p.want && !p.h.0.is_null()).copied().collect()
+fn slot_parts(slot: usize) -> Vec<Pill> {
+    PILLS
+        .borrow()
+        .iter()
+        .enumerate()
+        .take(NBOTTOM as usize)
+        .filter(|&(i, p)| p.want && !p.h.0.is_null() && slot_of_pill(i as i32) == slot)
+        .map(|(_, &p)| p)
+        .collect()
 }
 
 fn meets(a: &RECT, b: &RECT) -> bool {
     a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
 
-/// One of our windows that lies above programs: panels, previews, and the taskbar itself. Not the desktop. A panel that
-/// was closed can still have the focus, but isn't visible.
-fn ours_on_top(h: HWND) -> bool {
-    // SAFETY: only reads; a window that is gone gives 0.
-    !h.0.is_null() && super::core_c1::is_our_window(h) && unsafe { IsWindowVisible(h).as_bool() && GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+/// True when any visible, non-minimized, non-cloaked, non-desktop top-level application window
+/// on `target_mon` overlaps at least one resting pill rectangle in `parts`.
+/// Windows on other monitors are explicitly ignored.
+fn any_window_overlaps_on_monitor(parts: &[Pill], target_mon: RECT) -> bool {
+    if parts.is_empty() {
+        return false;
+    }
+    struct Probe<'a> {
+        parts: &'a [Pill],
+        target_mon: RECT,
+        hit: bool,
+    }
+    unsafe extern "system" fn enum_cb(h: HWND, lp: LPARAM) -> BOOL {
+        let p = &mut *(lp.0 as *mut Probe<'_>);
+        if p.hit {
+            return BOOL(0);
+        }
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || is_our_window(h) {
+            return BOOL(1);
+        }
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        if (ex & WS_EX_TOOLWINDOW.0) != 0 && (ex & WS_EX_APPWINDOW.0) == 0 {
+            return BOOL(1);
+        }
+        // Skip cloaked UWP / other-virtual-desktop windows.
+        let mut cloaked: u32 = 0;
+        if DwmGetWindowAttribute(
+            h,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut u32 as *mut std::ffi::c_void,
+            size_of::<u32>() as u32,
+        )
+        .is_ok()
+            && cloaked != 0
+        {
+            return BOOL(1);
+        }
+        let mut cls_buf = [0u16; 48];
+        let n = GetClassNameW(h, &mut cls_buf).max(0) as usize;
+        let cls = String::from_utf16_lossy(&cls_buf[..n]);
+        if matches!(
+            cls.as_str(),
+            "Progman"
+                | "WorkerW"
+                | "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "Windows.UI.Core.CoreWindow"
+                | "ForegroundStaging"
+                | "tooltips_class32"
+        ) || cls == DESK_INTERIM_CLASS_NAME
+        {
+            return BOOL(1);
+        }
+        if super::wallapps::is_wallpaper_app_window(h) {
+            return BOOL(1);
+        }
+        // Monitor isolation: only windows on the taskbar's own monitor may trigger Dodge.
+        let hm = MonitorFromWindow(h, MONITOR_DEFAULTTONULL);
+        if hm.0.is_null() {
+            return BOOL(1);
+        }
+        let mut mi = windows::Win32::Graphics::Gdi::MONITORINFO {
+            cbSize: size_of::<windows::Win32::Graphics::Gdi::MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !windows::Win32::Graphics::Gdi::GetMonitorInfoW(hm, &mut mi).as_bool() || mi.rcMonitor != p.target_mon {
+            return BOOL(1);
+        }
+        let mut wr = RECT::default();
+        let dwm_ok = DwmGetWindowAttribute(
+            h,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut wr as *mut RECT as *mut std::ffi::c_void,
+            size_of::<RECT>() as u32,
+        )
+        .is_ok();
+        if !dwm_ok && GetWindowRect(h, &mut wr).is_err() {
+            return BOOL(1);
+        }
+        if wr.right <= wr.left || wr.bottom <= wr.top {
+            return BOOL(1);
+        }
+        for pill in p.parts {
+            let pr = RECT { left: pill.x, top: pill.y, right: pill.x + pill.w, bottom: pill.y + pill.ht };
+            if meets(&pr, &wr) {
+                p.hit = true;
+                return BOOL(0);
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut probe = Probe { parts, target_mon, hit: false };
+    // SAFETY: synchronous Win32 EnumWindows; `probe` lives for the entire call.
+    let _ = unsafe { EnumWindows(Some(enum_cb), LPARAM(&mut probe as *mut Probe<'_> as isize)) };
+    probe.hit
 }
 
-/// Something of the taskbar is in use.
+/// One of our windows that lies above programs: panels, previews, and the taskbar itself. Not the desktop.
+fn ours_on_top(h: HWND) -> bool {
+    !h.0.is_null()
+        && super::core_c1::is_our_window(h)
+        && unsafe { IsWindowVisible(h).as_bool() && GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+
+/// Something of the taskbar is actively in use (panel, menu, tray flyout, drag, edit mode).
 fn busy() -> bool {
-    if FULLSCREEN_START_PEEK.get() || PANEL_OPEN.get() >= 0 || FLY_OPEN.get() || POP_OPEN.get() || DRAG_ON.get() || START_CONTEXT_MENU_OPEN.get() || super::widgets::wg_is_edit_mode() {
+    if FULLSCREEN_START_PEEK.get()
+        || PANEL_OPEN.get() >= 0
+        || FLY_OPEN.get()
+        || POP_OPEN.get()
+        || DRAG_ON.get()
+        || START_CONTEXT_MENU_OPEN.get()
+        || super::core_c3::tray_menu_active()
+        || super::widgets::wg_is_edit_mode()
+    {
         return true;
     }
     let mut g = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
-    // SAFETY: g has its size set; the rest only reads.
     unsafe {
-        let menu = GetGUIThreadInfo(GetCurrentThreadId(), &mut g).is_ok() && (g.flags.0 & (GUI_INMENUMODE.0 | GUI_POPUPMENUMODE.0)) != 0;
+        let menu = GetGUIThreadInfo(GetCurrentThreadId(), &mut g).is_ok()
+            && (g.flags.0 & (GUI_INMENUMODE.0 | GUI_POPUPMENUMODE.0)) != 0;
         menu || ours_on_top(GetForegroundWindow())
     }
 }
 
-/// The mouse is on the taskbar, between it and the edge, or on something that belongs to it.
-fn mouse_near(parts: &[Pill]) -> bool {
+/// True when the mouse pointer is over or immediately adjacent to `parts`, or on one of this slot's edge strips.
+fn mouse_near(parts: &[Pill], slot: usize) -> bool {
     let mut pt = POINT::default();
-    // SAFETY: pt lives for the call.
     if unsafe { GetCursorPos(&mut pt) }.is_err() {
         return false;
     }
     let gap = s(super::state::MARGIN_B as f32) + s(4.0);
     let inside = |r: &RECT| pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom;
-    parts.iter().any(|p| inside(&RECT { left: p.x - gap, top: p.y - gap, right: p.x + p.w + gap, bottom: p.y + p.ht + gap }))
-        || lines_wanted().iter().any(inside)
-        // SAFETY: only asks which window is there.
+    parts.iter().any(|p| {
+        inside(&RECT { left: p.x - gap, top: p.y - gap, right: p.x + p.w + gap, bottom: p.y + p.ht + gap })
+    }) || lines_wanted()
+        .iter()
+        .any(|(r, sl)| *sl == slot && inside(r))
         || ours_on_top(unsafe { GetAncestor(WindowFromPoint(pt), GA_ROOT) })
 }
 
-/// The places of the lines: at each edge with a taskbar, on each screen that has one.
-fn lines_wanted() -> Vec<RECT> {
+/// Edge-activation strip rectangles `(rect, slot)` needed for currently hidden or coverable slots.
+fn lines_wanted() -> Vec<(RECT, usize)> {
+    if FULLSCREEN.get() && !FULLSCREEN_START_PEEK.get() {
+        return Vec::new();
+    }
     let kept = super::core_c2::all_reserved();
     let main = super::monitors::target_monitor().monitor;
     let mut screens = vec![main];
     if super::state::ALL_SCREENS.get() {
         screens.extend(super::monitors::enumerate_monitors().iter().map(|m| m.monitor).filter(|m| *m != main));
     }
-    screens
-        .iter()
-        .flat_map(|m| {
-            let all = [
-                RECT { top: m.bottom - PX, ..*m },
-                RECT { bottom: m.top + PX, ..*m },
-                RECT { right: m.left + PX, ..*m },
-                RECT { left: m.right - PX, ..*m },
-            ];
-            (0..4).filter(|i| kept[*i] > 0).map(move |i| all[i]).collect::<Vec<_>>()
-        })
-        .collect()
+    let st = SLOTS.get();
+    let slot_needs_line = |slot: usize| -> bool {
+        let m = mode_for_slot(slot);
+        match m {
+            VIS_AUTOHIDE | VIS_DODGE => st[slot].hide,
+            VIS_COVER => !st[slot].raised,
+            _ => false,
+        }
+    };
+    let mut out = Vec::new();
+    for m in &screens {
+        let all = [
+            RECT { top: m.bottom - PX, ..*m },
+            RECT { bottom: m.top + PX, ..*m },
+            RECT { right: m.left + PX, ..*m },
+            RECT { left: m.right - PX, ..*m },
+        ];
+        for edge in 0..4usize {
+            if kept[edge] <= 0 {
+                continue;
+            }
+            let slot = if is_split_mode() && edge == 1 { 1 } else { 0 };
+            if slot_needs_line(slot) {
+                out.push((all[edge], slot));
+            }
+        }
+    }
+    out
 }
 
-/// Lightweight OLE drop target on the hidden edge strip: reveals an auto-hidden taskbar as soon as
-/// the user drags files or objects to the screen edge without any background polling (U3).
+fn wake_slot(slot: usize) {
+    let now = unsafe { GetTickCount64() };
+    let mut st = SLOTS.get();
+    st[slot].last = now;
+    let m = mode_for_slot(slot);
+    if m == VIS_COVER {
+        if !st[slot].raised {
+            st[slot].raised = true;
+            SLOTS.set(st);
+            lines_sync();
+            super::core_c2::apply_pills(true);
+            timer(200);
+            return;
+        }
+        SLOTS.set(st);
+    } else {
+        SLOTS.set(st);
+        if st[slot].hide {
+            go_slot(slot, false);
+        }
+    }
+}
+
+/// Lightweight OLE drop target on the hidden edge strip: reveals an auto-hidden/dodged/covered taskbar
+/// as soon as the user drags files or objects to the screen edge without background polling (U3).
 #[windows::core::implement(windows::Win32::System::Ole::IDropTarget)]
-struct EdgeDropTarget;
+struct EdgeDropTarget {
+    slot: usize,
+}
 
 impl windows::Win32::System::Ole::IDropTarget_Impl for EdgeDropTarget_Impl {
     fn DragEnter(
@@ -158,13 +440,8 @@ impl windows::Win32::System::Ole::IDropTarget_Impl for EdgeDropTarget_Impl {
         _: &windows::Win32::Foundation::POINTL,
         pdweffect: *mut windows::Win32::System::Ole::DROPEFFECT,
     ) -> windows::core::Result<()> {
-        if HIDE.get() {
-            // SAFETY: GetTickCount64 has no preconditions.
-            LAST.set(unsafe { GetTickCount64() });
-            go(false);
-        }
+        wake_slot(self.slot);
         if !pdweffect.is_null() {
-            // SAFETY: caller provides valid writable pointer per IDropTarget contract.
             unsafe { *pdweffect = windows::Win32::System::Ole::DROPEFFECT_NONE };
         }
         Ok(())
@@ -176,10 +453,7 @@ impl windows::Win32::System::Ole::IDropTarget_Impl for EdgeDropTarget_Impl {
         _: &windows::Win32::Foundation::POINTL,
         pdweffect: *mut windows::Win32::System::Ole::DROPEFFECT,
     ) -> windows::core::Result<()> {
-        if HIDE.get() {
-            LAST.set(unsafe { GetTickCount64() });
-            go(false);
-        }
+        wake_slot(self.slot);
         if !pdweffect.is_null() {
             unsafe { *pdweffect = windows::Win32::System::Ole::DROPEFFECT_NONE };
         }
@@ -208,45 +482,69 @@ unsafe extern "system" fn line_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
     match m {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
-            if HIDE.get() {
-                LAST.set(GetTickCount64());
-                go(false);
-            }
+            let slot = LINES
+                .borrow()
+                .iter()
+                .find(|(hw, _)| *hw == h)
+                .map_or(0, |(_, sl)| *sl);
+            wake_slot(slot);
             LRESULT(0)
         }
         _ => DefWindowProcW(h, m, wp, lp),
     }
 }
 
-/// The lines are there exactly while the taskbar isn't.
-fn lines(show: bool) {
-    let want = if show { lines_wanted() } else { Vec::new() };
+/// Synchronize invisible 2px edge-activation strips to match currently hidden or coverable slots.
+fn lines_sync() {
+    let want = lines_wanted();
     if *LINES_AT.borrow() == want {
-        return; // asked twice a second
+        return;
     }
     LINES_AT.borrow_mut().clone_from(&want);
     let mut l = std::mem::take(&mut *LINES.borrow_mut());
-    for h in l.drain(want.len().min(l.len())..) {
-        // SAFETY: our own window; revoke drop target before destroying.
+    for (h, _) in l.drain(want.len().min(l.len())..) {
         unsafe {
             let _ = windows::Win32::System::Ole::RevokeDragDrop(h);
             let _ = DestroyWindow(h);
         }
     }
-    for (i, r) in want.iter().enumerate() {
-        // SAFETY: plain window calls on the UI thread.
+    for (i, &(r, slot)) in want.iter().enumerate() {
         unsafe {
             if i >= l.len() {
                 reg_class(w!("AetherRSBarLine"), Some(line_proc), WNDCLASS_STYLES(0), true);
                 let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
-                let Ok(h) = CreateWindowExW(ex, w!("AetherRSBarLine"), PCWSTR::null(), WS_POPUP, r.left, r.top, PX, PX, None, None, Some(HI.get()), None) else { break };
-                // Alpha 1: not visible, but the mouse still finds it.
+                let Ok(h) = CreateWindowExW(
+                    ex,
+                    w!("AetherRSBarLine"),
+                    PCWSTR::null(),
+                    WS_POPUP,
+                    r.left,
+                    r.top,
+                    PX,
+                    PX,
+                    None,
+                    None,
+                    Some(HI.get()),
+                    None,
+                ) else {
+                    break;
+                };
                 let _ = SetLayeredWindowAttributes(h, COLORREF(0), 1, LWA_ALPHA);
-                let dt: windows::Win32::System::Ole::IDropTarget = EdgeDropTarget.into();
+                let dt: windows::Win32::System::Ole::IDropTarget = EdgeDropTarget { slot }.into();
                 let _ = windows::Win32::System::Ole::RegisterDragDrop(h, &dt);
-                l.push(h);
+                l.push((h, slot));
+            } else {
+                l[i].1 = slot;
             }
-            let _ = SetWindowPos(l[i], Some(HWND_TOPMOST), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let _ = SetWindowPos(
+                l[i].0,
+                Some(HWND_TOPMOST),
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
         }
     }
     *LINES.borrow_mut() = l;
@@ -258,7 +556,6 @@ fn timer(ms: u32) {
     if old == ms {
         return;
     }
-    // SAFETY: a timer of this thread, ended by its own number.
     unsafe {
         if id != 0 {
             let _ = KillTimer(None, id);
@@ -268,27 +565,37 @@ fn timer(ms: u32) {
 }
 
 /// Nothing may lie beyond the edge, or the taskbar would slide over the next screen.
-fn may_slide() -> bool {
+fn may_slide(slot: usize) -> bool {
     let m = super::monitors::target_monitor().monitor;
     let kept = super::core_c2::all_reserved();
     let (x, y) = ((m.left + m.right) / 2, (m.top + m.bottom) / 2);
     let beyond = [(x, m.bottom + 1), (x, m.top - 2), (m.left - 2, y), (m.right + 1, y)];
-    // SAFETY: only asks which screen is there.
-    (0..4).all(|i| kept[i] == 0 || unsafe { MonitorFromPoint(POINT { x: beyond[i].0, y: beyond[i].1 }, MONITOR_DEFAULTTONULL) }.0.is_null())
+    (0..4).all(|edge| {
+        if kept[edge] == 0 {
+            return true;
+        }
+        let sl = if is_split_mode() && edge == 1 { 1 } else { 0 };
+        if sl != slot {
+            return true;
+        }
+        unsafe { MonitorFromPoint(POINT { x: beyond[edge].0, y: beyond[edge].1 }, MONITOR_DEFAULTTONULL) }.0.is_null()
+    })
 }
 
-fn go(hide: bool) {
-    if HIDE.replace(hide) == hide {
+fn go_slot(slot: usize, hide: bool) {
+    let mut st = SLOTS.get();
+    if st[slot].hide == hide {
         return;
     }
+    st[slot].hide = hide;
+    if !may_slide(slot) {
+        st[slot].at = if hide { 1.0 } else { 0.0 };
+    }
+    SLOTS.set(st);
     if !hide {
-        lines(false);
+        lines_sync();
     }
-    // SAFETY: no parameters.
     TICK.set(unsafe { GetTickCount64() });
-    if !may_slide() {
-        AT.set(if hide { 1.0 } else { 0.0 });
-    }
     timer(10);
 }
 
@@ -296,69 +603,186 @@ unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
     if QUITTING.get() {
         return timer(0);
     }
-    let to = if HIDE.get() { 1.0 } else { 0.0 };
     if TIMER.get().1 != 10 {
         return think();
     }
     let now = GetTickCount64();
     let step = (now.saturating_sub(TICK.replace(now)) as f32 / SLIDE).clamp(0.02, 1.0);
-    let was = AT.get();
-    let at = if to > was { (was + step).min(1.0) } else { (was - step).max(0.0) };
-    AT.set(at);
-    if at == to {
-        timer(0);
-        super::core_c2::apply_pills(true); // shows or hides the windows; asks think() what comes next
-        lines(HIDE.get() && !FULLSCREEN.get());
+    let mut st = SLOTS.get();
+    let mut any_moving = false;
+    let mut need_apply = false;
+    let slot_count = if is_split_mode() { 2 } else { 1 };
+    for sl in 0..slot_count {
+        let m = mode_for_slot(sl);
+        if m == VIS_ALWAYS || m == VIS_COVER {
+            st[sl].at = 0.0;
+            st[sl].hide = false;
+            continue;
+        }
+        let to = if st[sl].hide { 1.0 } else { 0.0 };
+        let was = st[sl].at;
+        let at = if to > was { (was + step).min(1.0) } else { (was - step).max(0.0) };
+        st[sl].at = at;
+        if was >= 1.0 && at < 1.0 {
+            need_apply = true; // pill re-entering from off-screen
+        }
+        if at != to {
+            any_moving = true;
+        } else if was != at {
+            need_apply = true; // pill reached destination
+        }
+    }
+    SLOTS.set(st);
+
+    if need_apply || !any_moving {
+        if !any_moving {
+            timer(0);
+        }
+        super::core_c2::apply_pills(true);
+        lines_sync();
         return;
     }
-    if was >= 1.0 {
-        super::core_c2::apply_pills(true); // they come back, still outside
-        return;
-    }
+
     for i in 0..NBOTTOM {
         let p = PILLS.borrow()[i as usize];
         if p.h.0.is_null() || !p.shown {
             continue;
         }
+        let m = mode_for_pill(i);
+        if m == VIS_ALWAYS || m == VIS_COVER {
+            continue;
+        }
         let (dx, dy) = shift(i, &p);
         let _ = SetWindowPos(p.h, None, p.x + dx, p.y + dy, 0, 0, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE);
-        PILLS.borrow_mut()[i as usize].applied = RECT { left: p.x + dx, top: p.y + dy, right: p.x + dx + p.w, bottom: p.y + dy + p.ht };
+        PILLS.borrow_mut()[i as usize].applied =
+            RECT { left: p.x + dx, top: p.y + dy, right: p.x + dx + p.w, bottom: p.y + dy + p.ht };
     }
 }
 
-/// Should the taskbar be there? Asked whenever it is put in its place, and while it is out.
+/// Re-evaluate visibility for Main/Dock (Slot 0) and—when in `Top bar and dock` mode—Top Bar (Slot 1).
 pub fn think() {
-    let parts = if on() { parts() } else { Vec::new() };
-    if parts.is_empty() {
-        if HIDE.replace(false) || moving() {
-            AT.set(0.0);
+    if !on() {
+        let mut st = SLOTS.get();
+        let changed = st[0].hide || st[0].at > 0.0 || st[0].raised || st[1].hide || st[1].at > 0.0 || st[1].raised;
+        if changed {
+            st[0] = SlotState::new();
+            st[1] = SlotState::new();
+            SLOTS.set(st);
         }
         timer(0);
-        return lines(false);
+        lines_sync();
+        return;
     }
     if FULLSCREEN.get() && !FULLSCREEN_START_PEEK.get() {
         if TIMER.get().1 != 10 {
             timer(0);
         }
-        return lines(false);
+        lines_sync();
+        return;
     }
-    // SAFETY: no parameters.
+
     let now = unsafe { GetTickCount64() };
-    let fg = FG_RECT.get();
-    let app = super::core_c3b::LAST_APP.get();
-    // SAFETY: only asks about a window; one that is gone is not visible.
-    let there = FG_VALID.get() && unsafe { IsWindowVisible(app).as_bool() && !IsIconic(app).as_bool() };
-    let free = BAR_HIDE.get() == 2 && !(there && parts.iter().any(|p| meets(&RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.ht }, &fg)));
-    // The mouse only counts while the taskbar is out: it comes out at the edge, not somewhere near it.
-    if free || now < UNTIL.get() || busy() || !HIDE.get() && mouse_near(&parts) {
-        LAST.set(now);
-        go(false);
-    } else if now.saturating_sub(LAST.get()) >= STAYS {
-        go(true);
+    let target_mon = super::monitors::target_monitor().monitor;
+    let is_busy = busy();
+    let slot_count = if is_split_mode() { 2 } else { 1 };
+    let mut need_poll_200 = false;
+    let mut cover_z_changed = false;
+
+    for sl in 0..slot_count {
+        let m = mode_for_slot(sl);
+        let parts = slot_parts(sl);
+        let mut st = SLOTS.get();
+        if parts.is_empty() || m == VIS_ALWAYS {
+            st[sl].hide = false;
+            st[sl].at = 0.0;
+            st[sl].raised = false;
+            SLOTS.set(st);
+            continue;
+        }
+        let near = mouse_near(&parts, sl);
+        let attn = now < st[sl].until;
+        match m {
+            VIS_AUTOHIDE => {
+                st[sl].raised = false;
+                if attn || is_busy || (!st[sl].hide && near) {
+                    st[sl].last = now;
+                    SLOTS.set(st);
+                    go_slot(sl, false);
+                    need_poll_200 = true;
+                } else {
+                    SLOTS.set(st);
+                    if now.saturating_sub(st[sl].last) >= delay_for_slot(sl) {
+                        go_slot(sl, true);
+                    } else {
+                        need_poll_200 = true;
+                    }
+                }
+            }
+            VIS_DODGE => {
+                st[sl].raised = false;
+                let obstructed = any_window_overlaps_on_monitor(&parts, target_mon);
+                let free = !obstructed;
+                if free || attn || is_busy || (!st[sl].hide && near) {
+                    st[sl].last = now;
+                    SLOTS.set(st);
+                    go_slot(sl, false);
+                    if !free {
+                        need_poll_200 = true;
+                    }
+                } else {
+                    SLOTS.set(st);
+                    if now.saturating_sub(st[sl].last) >= delay_for_slot(sl) {
+                        go_slot(sl, true);
+                    } else {
+                        need_poll_200 = true;
+                    }
+                }
+            }
+            VIS_COVER => {
+                // Never slides off-screen; toggles temporary topmost lift on edge hover / popup / attention.
+                st[sl].hide = false;
+                st[sl].at = 0.0;
+                let want_raised = attn || is_busy || (st[sl].raised && near);
+                if want_raised {
+                    st[sl].last = now;
+                    if !st[sl].raised {
+                        st[sl].raised = true;
+                        cover_z_changed = true;
+                    }
+                    need_poll_200 = true;
+                } else if st[sl].raised && now.saturating_sub(st[sl].last) >= delay_for_slot(sl) {
+                    st[sl].raised = false;
+                    cover_z_changed = true;
+                } else if st[sl].raised {
+                    need_poll_200 = true;
+                }
+                SLOTS.set(st);
+            }
+            _ => {}
+        }
     }
+
+    if !is_split_mode() {
+        let mut st = SLOTS.get();
+        st[1] = SlotState::new();
+        SLOTS.set(st);
+    }
+
     if TIMER.get().1 != 10 {
-        timer(if HIDE.get() || free { 0 } else { 200 });
-        lines(HIDE.get());
+        timer(if need_poll_200 { 200 } else { 0 });
+        lines_sync();
+    }
+    if cover_z_changed {
+        // Apply updated topmost / non-topmost Z-order cleanly without resizing any app window.
+        for i in 0..NBOTTOM {
+            let p = PILLS.borrow()[i as usize];
+            if p.h.0.is_null() || !p.shown || mode_for_pill(i) != VIS_COVER {
+                continue;
+            }
+            let z = if cover_below(i) { HWND_NOTOPMOST } else { HWND_TOPMOST };
+            let _ = unsafe { SetWindowPos(p.h, Some(z), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE) };
+            PILLS.borrow_mut()[i as usize].topped = !cover_below(i);
+        }
     }
 }
 
@@ -377,10 +801,26 @@ mod tests {
 
     #[test]
     fn only_two_pixels_stay_reserved() {
-        let was = BAR_HIDE.replace(1);
+        let was = BAR_HIDE.replace(VIS_AUTOHIDE);
         assert_eq!(space([56, 0, 0, 40]), [2, 0, 0, 2]);
-        BAR_HIDE.set(0);
+        BAR_HIDE.set(VIS_ALWAYS);
         assert_eq!(space([56, 0, 0, 40]), [56, 0, 0, 40]);
         BAR_HIDE.set(was);
+    }
+
+    #[test]
+    fn split_mode_reserves_top_and_dock_independently() {
+        let old_mode = MODE.replace(MODE_SPLIT);
+        let old_dock = BAR_HIDE.replace(VIS_AUTOHIDE);
+        let old_top = BAR_HIDE_TOP.replace(VIS_ALWAYS);
+        // Top Bar = Always Visible (keeps 36px), Dock = Auto Hide (shrinks to 2px).
+        assert_eq!(space([56, 36, 0, 0]), [2, 36, 0, 0]);
+        // Flip: Top Bar = Windows Can Cover (shrinks to 2px), Dock = Always Visible (keeps 56px).
+        BAR_HIDE.set(VIS_ALWAYS);
+        BAR_HIDE_TOP.set(VIS_COVER);
+        assert_eq!(space([56, 36, 0, 0]), [56, 2, 0, 0]);
+        MODE.set(old_mode);
+        BAR_HIDE.set(old_dock);
+        BAR_HIDE_TOP.set(old_top);
     }
 }

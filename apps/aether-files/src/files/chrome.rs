@@ -1048,12 +1048,20 @@ fn paint_caption(h: HWND, dc: HDC, _dark: bool, p: &Pal, f: &Fonts) {
     for (i, r) in rects.iter().enumerate() {
         let ht = [HTMINBUTTON, HTMAXBUTTON, HTCLOSE][i];
         let pressed = press == ht && hot == ht;
-        let fg = if pressed {
-            blend(hover_cols[i], glyph_base, 0.22)
+        let (bg, fg) = if i == 2 {
+            let k = if pressed { 1.0 } else { a[i] };
+            let bg = blend(p.tabrow, hover_cols[2], k);
+            let fg = blend(glyph_base, 0xFFFFFF, k);
+            (bg, fg)
         } else {
-            blend(glyph_base, hover_cols[i], a[i])
+            let fg = if pressed {
+                blend(hover_cols[i], glyph_base, 0.22)
+            } else {
+                blend(glyph_base, hover_cols[i], a[i])
+            };
+            (p.tabrow, fg)
         };
-        fill(dc, r, p.tabrow);
+        fill(dc, r, bg);
         let glyph = match i {
             0 => "\u{E921}",
             1 if zoomed => "\u{E923}",

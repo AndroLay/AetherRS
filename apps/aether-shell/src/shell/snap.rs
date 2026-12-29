@@ -1867,26 +1867,39 @@ pub fn snap_hover_tick() {
         return;
     }
 
-    // Fast reject: only probe HTMAXBUTTON when cursor sits inside the foreground window's top-right 160x56 px corner.
+    // Fast reject: only probe HTMAXBUTTON when cursor sits inside the foreground window's top-right
+    // caption band (uses DWM extended frame bounds & per-window DPI so maximized / high-DPI windows
+    // never lose their top border to invisible shadow frames).
     let fg = unsafe { GetForegroundWindow() };
     if fg.0.is_null() || !is_task_window(fg) || is_iconic(fg) {
         SNAP_FLY.borrow_mut().dwell_since = None;
         return;
     }
     let mut wr = RECT::default();
-    if unsafe { GetWindowRect(fg, &mut wr) }.is_err() {
+    let dwm_ok = unsafe {
+        windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
+            fg,
+            windows::Win32::Graphics::Dwm::DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut wr as *mut RECT as *mut std::ffi::c_void,
+            std::mem::size_of::<RECT>() as u32,
+        )
+    }
+    .is_ok();
+    if !dwm_ok && unsafe { GetWindowRect(fg, &mut wr) }.is_err() {
         return;
     }
-    let near_caption_right = pt.x >= wr.right - s(160.0)
-        && pt.x <= wr.right + s(4.0)
-        && pt.y >= wr.top - s(4.0)
-        && pt.y <= wr.top + s(56.0);
+    let win_dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(fg) };
+    let ws = if win_dpi >= 96 { win_dpi as f32 / 96.0 } else { (s(96.0) as f32) / 96.0 };
+    let near_caption_right = pt.x >= wr.right - (220.0 * ws).round() as i32
+        && pt.x <= wr.right + (8.0 * ws).round() as i32
+        && pt.y >= wr.top - (8.0 * ws).round() as i32
+        && pt.y <= wr.top + (72.0 * ws).round() as i32;
     if !near_caption_right {
         SNAP_FLY.borrow_mut().dwell_since = None;
         return;
     }
 
-    // Query WM_NCHITTEST safely with 25ms abort-if-hung timeout so frozen apps can never stall the shell.
+    // Query WM_NCHITTEST safely with 60ms abort-if-hung timeout so busy browsers/apps don't drop probes.
     let lp = LPARAM((((pt.y as u16 as u32) << 16) | (pt.x as u16 as u32)) as isize);
     let mut ht = 0usize;
     let ok = unsafe {
@@ -1896,11 +1909,15 @@ pub fn snap_hover_tick() {
             WPARAM(0),
             lp,
             SMTO_ABORTIFHUNG | SMTO_BLOCK,
-            25,
+            60,
             Some(&mut ht),
         )
     };
-    if ok.0 == 0 || ht != HTMAXBUTTON as usize {
+    if ok.0 == 0 {
+        // Transient timeout while the app is busy: keep existing dwell timer rather than resetting it.
+        return;
+    }
+    if ht != HTMAXBUTTON as usize {
         SNAP_FLY.borrow_mut().dwell_since = None;
         return;
     }
@@ -1908,9 +1925,8 @@ pub fn snap_hover_tick() {
     let now = std::time::Instant::now();
     let should_open = {
         let mut st = SNAP_FLY.borrow_mut();
-        let moved_far = (pt.x - st.last_cursor.x).abs() > s(12.0) || (pt.y - st.last_cursor.y).abs() > s(12.0);
         st.last_cursor = pt;
-        if st.dwell_hwnd != fg || moved_far || st.dwell_since.is_none() {
+        if st.dwell_hwnd != fg || st.dwell_since.is_none() {
             st.dwell_hwnd = fg;
             st.dwell_since = Some(now);
             false
@@ -1919,6 +1935,6 @@ pub fn snap_hover_tick() {
         }
     };
     if should_open {
-        snap_flyout_open(fg, POINT { x: pt.x, y: wr.top + s(32.0) }, false);
+        snap_flyout_open(fg, POINT { x: pt.x, y: wr.top + (34.0 * ws).round() as i32 }, false);
     }
 }

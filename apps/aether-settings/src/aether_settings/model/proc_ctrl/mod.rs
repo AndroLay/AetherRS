@@ -792,6 +792,24 @@ pub fn run_action(a: Act) -> String {
                             "AetherRS Store binary not found in install folder".into()
                         }
                     }
+                    "reset_dock_mag" => {
+                        let st = Store::new();
+                        for (k, v) in [
+                            ("barzoom", "1"),
+                            ("barzoom_max", "160"),
+                            ("barzoom_radius", "26"),
+                            ("barzoom_curve", "0"),
+                            ("barzoom_speed", "100"),
+                            ("barzoom_lift", "10"),
+                            ("barzoom_neighbor", "100"),
+                            ("barzoom_len", "1"),
+                            ("barzoom_sens", "100"),
+                        ] {
+                            let _ = st.set("shell", k, Some(v));
+                        }
+                        notify_shell();
+                        "Dock magnification restored to defaults".into()
+                    }
                     "hags" => wp::hags_status().into(),
                     "wu_active_hours" => format!("Active hours: {}", wp::wu_active_hours_summary()),
                     "wu_pause" => wp::wu_pause_summary(),

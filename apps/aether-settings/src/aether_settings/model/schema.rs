@@ -1140,11 +1140,23 @@ fn all_pages() -> Vec<Page> {
                     opts: &[("0", "Bottom"), ("1", "Top"), ("2", "Left"), ("3", "Right")],
                 })
                 .i('\u{E74A}'),
-                item("shell", "barhide", "Hide the taskbar", "It comes back when the mouse touches the edge of the screen", Kind::Choice {
+                item("shell", "barhide", "Visibility mode", "Always visible, Auto hide, Dodge windows (stays visible on empty desktop), or Windows can cover", Kind::Choice {
                     def: "0",
-                    opts: &[("0", "Never"), ("1", "Always"), ("2", "When a window is in the way")],
+                    opts: &[("0", "Always visible"), ("1", "Auto hide"), ("2", "Dodge windows"), ("3", "Windows can cover")],
                 })
                 .i('\u{E73F}'),
+                item("shell", "barhidedelay", "Hide delay", "Milliseconds before the taskbar hides or drops behind windows after interaction ends", Kind::Slider { def: 500, min: 100, max: 2000, unit: "ms" })
+                    .i('\u{E823}')
+                    .req("shell", "barhide", "!0", "0"),
+                item("shell", "topbarhide", "Top bar visibility", "Independent visibility mode for the Top bar (preserved when switching taskbar styles)", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Always visible"), ("1", "Auto hide"), ("2", "Dodge windows"), ("3", "Windows can cover")],
+                })
+                .i('\u{E73F}')
+                .req("shell", "mode", "3", "1"),
+                item("shell", "topbarhidedelay", "Top bar hide delay", "Milliseconds before the Top bar hides after interaction ends", Kind::Slider { def: 500, min: 100, max: 2000, unit: "ms" })
+                    .i('\u{E823}')
+                    .req("shell", "mode", "3", "1"),
                 item("shell", "barsize", "Thickness", "Also makes the app icons larger or smaller", Kind::Slider { def: 100, min: 80, max: 140, unit: "%" }).i('\u{E740}'),
                 item("shell", "segspace", "Space between the groups", "In the segmented style", Kind::Slider { def: 8, min: 0, max: 48, unit: "" }).i('\u{E8AB}').req("shell", "mode", "0", "1"),
                 item("shell", "barspace", "Space between things on the taskbar", "0 is as usual", Kind::Slider { def: 0, min: 0, max: 24, unit: "" }).i('\u{E8AB}'),
@@ -1168,11 +1180,54 @@ fn all_pages() -> Vec<Page> {
                     opts: &[("0", "Off"), ("1", "Top"), ("2", "Left"), ("3", "Right"), ("4", "Bottom")],
                 })
                 .i('\u{E90D}'),
-                item("shell", "barzoom", "Dock magnification", "Smooth macOS-style icon zoom when hovering the taskbar (also editable in Edit Desktop > Taskbar)", Kind::Choice {
+                item("shell", "barzoom", "Dock magnification", "Disabled, Subtle (single icon lift, fixed dock), or Full (macOS wave across neighbors)", Kind::Choice {
                     def: "1",
-                    opts: &[("0", "Off"), ("1", "Subtle"), ("2", "macOS Wave")],
+                    opts: &[("0", "Disabled"), ("1", "Subtle"), ("2", "Full (macOS)")],
                 })
-                .i('\u{E8A3}'),
+                .i('\u{E8A3}')
+                .g("Dock magnification"),
+                item("shell", "barzoom_max", "Maximum magnification", "Peak icon scale under the pointer (Subtle clamps safely up to 145%)", Kind::Slider { def: 160, min: 110, max: 200, unit: "%" })
+                    .i('\u{E71E}')
+                    .g("Dock magnification")
+                    .req("shell", "barzoom", "!0", "1"),
+                item("shell", "barzoom_lift", "Vertical lift", "How far magnified icons rise outward from the Dock edge", Kind::Slider { def: 10, min: 0, max: 24, unit: "px" })
+                    .i('\u{E74A}')
+                    .g("Dock magnification")
+                    .req("shell", "barzoom", "!0", "1"),
+                item("shell", "barzoom_speed", "Animation speed", "Transition responsiveness when hovering across Dock icons", Kind::Slider { def: 100, min: 50, max: 200, unit: "%" })
+                    .i('\u{E945}')
+                    .g("Dock magnification")
+                    .req("shell", "barzoom", "!0", "1"),
+                item("shell", "barzoom_len", "Dock length behavior", "Fixed keeps the Dock footprint constant; Dynamic expands smoothly like macOS", Kind::Choice {
+                    def: "1",
+                    opts: &[("0", "Fixed"), ("1", "Dynamic")],
+                })
+                .i('\u{E8AB}')
+                .g("Dock magnification")
+                .req("shell", "barzoom", "2", "1"),
+                item("shell", "barzoom_radius", "Magnification radius", "How many neighboring icon slots participate in the wave (in tenths of a slot)", Kind::Slider { def: 26, min: 15, max: 40, unit: "" })
+                    .i('\u{E809}')
+                    .g("Dock magnification")
+                    .req("shell", "barzoom", "2", "1"),
+                item("shell", "barzoom_curve", "Magnification curve", "Interpolation profile for neighboring icon falloff", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Smooth"), ("1", "Gaussian"), ("2", "Linear")],
+                })
+                .i('\u{E9D9}')
+                .g("Dock magnification")
+                .req("shell", "barzoom", "2", "1"),
+                item("shell", "barzoom_neighbor", "Neighbor scaling", "How strongly neighboring icons grow relative to the hovered icon", Kind::Slider { def: 100, min: 20, max: 100, unit: "%" })
+                    .i('\u{E740}')
+                    .g("Dock magnification")
+                    .req("shell", "barzoom", "2", "1"),
+                item("shell", "barzoom_sens", "Hover sensitivity", "Cursor tracking responsiveness along the Dock", Kind::Slider { def: 100, min: 50, max: 150, unit: "%" })
+                    .i('\u{E962}')
+                    .g("Dock magnification")
+                    .req("shell", "barzoom", "2", "1"),
+                act(Act::Parity("reset_dock_mag"), "Reset magnification to defaults", "Restore default Subtle/Full magnification scale, curve, lift, and Dock length")
+                    .i('\u{E777}')
+                    .g("Dock magnification")
+                    .req("shell", "barzoom", "!0", "1"),
                 t("shell", "volsound", "Volume change sound", "Play a soft tick when raising or lowering volume", true).i('\u{E767}'),
                 t("shell", "applabels", "App names", "Show the name of running apps next to their icon", false).i('\u{E8D2}'),
                 item("shell", "tbcolormode", "Color", "Match your wallpaper, stay neutral, or pick your own", Kind::Choice {

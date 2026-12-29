@@ -2280,7 +2280,7 @@ pub fn w_win_main() -> i32 {
     super::nightlight::init();
     super::livewall_host::sync();
     set_timer(T_TRIM, 4000);
-    super::core_c1::set_timer_loose(T_FGPOLL, 4_000, 1_000);
+    super::core_c1::set_timer_loose(T_FGPOLL, 2_000, 500);
     if SHELL_MODE.get() {
         super::core_c1::set_timer_loose(super::state::T_SNAP_HOVER, 140, 40);
     }

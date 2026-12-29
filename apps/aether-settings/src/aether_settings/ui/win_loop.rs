@@ -448,8 +448,19 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     return true;
                 }
                 let hot = a.hit(x, y);
-                let c = hot != a.hot;
+                let mut c = hot != a.hot;
                 a.hot = hot;
+                if a.pages.get(a.page).is_some_and(|p| p.id == "dock") {
+                    let sr = a.stage_rect.get();
+                    let in_stage = x >= sr.left && x <= sr.right && y >= sr.top && y <= sr.bottom && sr.right > sr.left;
+                    let next = if in_stage { Some((x, y)) } else { None };
+                    if a.stage_mouse.get() != next {
+                        a.stage_mouse.set(next);
+                        c = true;
+                    }
+                } else if a.stage_mouse.get().is_some() {
+                    a.stage_mouse.set(None);
+                }
                 c
             })
             .unwrap_or(false);
@@ -576,7 +587,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
         }
         0x02A3 => {
             // WM_MOUSELEAVE
-            with_app(|a| a.hot = None);
+            with_app(|a| {
+                a.hot = None;
+                a.stage_mouse.set(None);
+            });
             redraw(h);
             LRESULT(0)
         }
@@ -1153,6 +1167,9 @@ pub fn run() -> i32 {
                 hs_synced: (String::new(), String::new(), 0),
                 guide_open: false,
                 guide_step: 0,
+                stage_scene: 0,
+                stage_mouse: std::cell::Cell::new(None),
+                stage_rect: std::cell::Cell::new(D2D_RECT_F::default()),
                 status: String::new(),
                 status_ok: true,
                 toast_on: false,

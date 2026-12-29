@@ -949,9 +949,11 @@ pub(crate) fn is_system_flyout(cls: &str) -> bool {
 
 /// Updates the focus, full-screen and flyout states, then the pills. Called from the WinEvent hook and the timer
 /// `T_REFRESH`.
-/// Snapshot of the last stable foreground window seen by `T_FGPOLL` so idle ticks skip
-/// redundant `window_class` allocations, DWM queries, and `apply_pills(false)` calls.
-static LAST_FGPOLL_STATE: SyncCell<Cell<(isize, i32, i32, i32, i32)>> = SyncCell::new(Cell::new((0, 0, 0, 0, 0)));
+/// Snapshot of the last stable foreground window + fullscreen state seen by `T_FGPOLL` / `update_foreground`
+/// so idle ticks skip redundant `window_class` allocations, DWM queries, and `apply_pills(false)` calls,
+/// while NEVER going stale after a fullscreen enter/exit transition.
+static LAST_FGPOLL_STATE: SyncCell<Cell<(isize, i32, i32, i32, i32, bool)>> =
+    SyncCell::new(Cell::new((0, 0, 0, 0, 0, false)));
 
 /// Fast-path foreground check for `T_FGPOLL` (fallback alongside `SetWinEventHook`).
 pub fn update_foreground_poll() {
@@ -967,21 +969,21 @@ pub fn update_foreground_poll() {
     {
         let mut wr = RECT::default();
         if unsafe { GetWindowRect(fg, &mut wr) }.is_ok() {
-            let cur = (fg.0 as isize, wr.left, wr.top, wr.right, wr.bottom);
+            let cur = (fg.0 as isize, wr.left, wr.top, wr.right, wr.bottom, FULLSCREEN.get());
             if cur == LAST_FGPOLL_STATE.get() {
                 return;
             }
             LAST_FGPOLL_STATE.set(cur);
         }
     } else {
-        LAST_FGPOLL_STATE.set((0, 0, 0, 0, 0));
+        LAST_FGPOLL_STATE.set((0, 0, 0, 0, 0, false));
     }
     update_foreground(false);
 }
 
 pub fn update_foreground(force: bool) {
     if force {
-        LAST_FGPOLL_STATE.set((0, 0, 0, 0, 0));
+        LAST_FGPOLL_STATE.set((0, 0, 0, 0, 0, false));
     }
     // SAFETY: GetForegroundWindow has no parameters.
     let fg = unsafe { GetForegroundWindow() };
@@ -1037,6 +1039,7 @@ pub fn update_foreground(force: bool) {
     // `fs`: on the screen with the taskbar; `any_fs`: on any screen (the keyboard hook steps aside for games).
     let (mut any_fs, mut fs) = (false, false);
     let mut fr = RECT::default();
+    let mut raw_wr = RECT::default();
     if has_fg
         && unsafe { IsWindowVisible(fg) }.as_bool()
         && !unsafe { IsIconic(fg) }.as_bool()
@@ -1060,6 +1063,7 @@ pub fn update_foreground(force: bool) {
         valid = true;
         let mut wr = RECT::default();
         let _ = unsafe { GetWindowRect(fg, &mut wr) };
+        raw_wr = wr;
         // The frame of a maximized window reaches past the space it fills. When the taskbar hides itself, it would reach
         // past the screen and look like full screen.
         if super::barhide::on() && unsafe { IsZoomed(fg) }.as_bool() {
@@ -1108,6 +1112,11 @@ pub fn update_foreground(force: bool) {
     FG_VALID.set(valid);
     FG_RECT.set(fr);
     FULLSCREEN.set(fs);
+    if valid {
+        LAST_FGPOLL_STATE.set((fg.0 as isize, raw_wr.left, raw_wr.top, raw_wr.right, raw_wr.bottom, fs));
+    } else {
+        LAST_FGPOLL_STATE.set((0, 0, 0, 0, 0, false));
+    }
     super::game::look();
     // Game mode: the keyboard hook reads GAME_FS. With gamehook=0 (outside shell mode) the hook is removed during
     // full screen.

@@ -320,21 +320,25 @@ pub fn anim_step() {
         mark(&mut dirty, drag_pill);
     }
 
-    // Smooth 60fps envelope & cursor glide for authentic macOS Dock magnification.
+    // Smooth 60fps envelope & cursor glide for Full Dock magnification (both Fixed and Dynamic length).
     if super::state::BAR_ZOOM.get() == 2 {
         let hp = super::state::DOCK_HPILL.get();
         let hx = DOCK_HX.get();
-        let active = hp >= 0 && hp < NBOTTOM && hx >= 0.0 && super::core_c2::dock_mag_pad(hp).0 > 0;
+        let (side_p, head_p) = super::core_c2::dock_mag_pad(hp);
+        let active = hp >= 0 && hp < NBOTTOM && hx >= 0.0 && (side_p > 0 || head_p > 0);
         let cur_pill = if active {
             super::state::DOCK_MAG_PILL.set(hp);
             hp
         } else {
             super::state::DOCK_MAG_PILL.get()
         };
+        let speed_k = (super::state::BAR_ZOOM_SPEED.get().clamp(50, 200) as f32) / 100.0;
+        let sens_k = (super::state::BAR_ZOOM_SENS.get().clamp(50, 150) as f32) / 100.0;
         let target_g = if active { 1.0 } else { 0.0 };
         let g0 = super::state::DOCK_MAG_GAIN.get();
         let g1 = if anim {
-            let k = aether_core::anim::part_in(if active { 0.14 } else { 0.18 }, dt);
+            let tau = (if active { 0.14 } else { 0.18 }) / speed_k;
+            let k = aether_core::anim::part_in(tau, dt);
             let n = g0 + (target_g - g0) * k;
             if (target_g - n).abs() < 0.004 { target_g } else { n }
         } else {
@@ -347,7 +351,8 @@ pub fn anim_step() {
             let x1 = if !anim || x0 < 0.0 || g0 < 0.05 {
                 hx
             } else {
-                let k = aether_core::anim::part_in(0.08, dt);
+                let tau_x = (0.08 / (speed_k * sens_k)).clamp(0.025, 0.20);
+                let k = aether_core::anim::part_in(tau_x, dt);
                 let n = x0 + (hx - x0) * k;
                 if (hx - n).abs() < 0.4 { hx } else { n }
             };
