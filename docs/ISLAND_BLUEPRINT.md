@@ -1,6 +1,6 @@
 # Aether Island for Windows — Product & Technical Blueprint
 
-This specification defines how AetherRS evolves its native top-edge **Notch** (`src/shell/notch.rs`) into **Aether Island** — an original, system-level **Windows Floating Activity Hub** that stays **100% native Rust, ultra-lightweight (<15 MB RAM, ~0% idle CPU), and modular**.
+This specification defines how AetherRS evolves its native top-edge **Notch** (`crates/aether-shell-rt/src/notch`) into **Aether Island** — an original, system-level **Windows Floating Activity Hub** that stays **100% native Rust, ultra-lightweight (<15 MB RAM, ~0% idle CPU), and modular**.
 
 Designed from the ground up for Windows desktops and laptops, Aether Island integrates directly with Win32, Direct2D, WinRT, local Named Pipe IPC (`\\.\pipe\aether-island`), hardware telemetry, and developer/automation workflows.
 

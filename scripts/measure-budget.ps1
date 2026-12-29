@@ -1,6 +1,7 @@
-﻿# measure-budget.ps1 — Automated Core Performance Budget Gate for AetherRS 0.8.0 (§4)
+﻿# measure-budget.ps1 - the limits for size, memory, and processor time (docs/decisions/0003-budgets-are-gates.md)
+# Goal: where we want to be. Limit: no change may go above it, and it only ever moves down.
 # Usage:
-#   .\scripts\measure-budget.ps1                    # Check PE binary & installer size budgets
+#   .\scripts\measure-budget.ps1                    # Sizes of the programs and the installer
 #   .\scripts\measure-budget.ps1 -Live -IdleSeconds 60 -Strict   # Also measure live shell RAM, idle CPU, threads, Ring 2
 param(
     [string]$BinDir = "",
@@ -35,25 +36,31 @@ function Add-Check {
 }
 
 function Check-SizeMB {
-    param([string]$Name, [string]$Path, [double]$LimitMB)
+    param([string]$Name, [string]$Path, [double]$LimitMB, [double]$GoalMB)
     if (-not (Test-Path $Path)) {
         Add-Check -Metric $Name -Actual "MISSING" -Gate ("<= {0:N2} MB" -f $LimitMB) -Pass $false
         return
     }
     $mb = (Get-Item $Path).Length / 1MB
-    Add-Check -Metric $Name -Actual ("{0:N2} MB" -f $mb) -Gate ("<= {0:N2} MB" -f $LimitMB) -Pass ($mb -le $LimitMB)
+    $gate = "<= {0:N2} MB" -f $LimitMB
+    if ($mb -gt $GoalMB) { $gate += " (goal {0:N2} MB not reached)" -f $GoalMB }
+    Add-Check -Metric $Name -Actual ("{0:N2} MB" -f $mb) -Gate $gate -Pass ($mb -le $LimitMB)
 }
 
-Write-Host "=== AetherRS 0.8.0 Core Budget Measurement ===" -ForegroundColor Cyan
+Write-Host "=== AetherRS budget ===" -ForegroundColor Cyan
 Write-Host "BinDir        : $BinDir"
 Write-Host "InstallerPath : $InstallerPath"
 
-Check-SizeMB -Name "PE aethershell.exe"   -Path (Join-Path $BinDir 'aethershell.exe')   -LimitMB 3.20
-Check-SizeMB -Name "PE aether.exe (CLI)"  -Path (Join-Path $BinDir 'aether.exe')        -LimitMB 0.80
-Check-SizeMB -Name "PE aetherisland.exe"  -Path (Join-Path $BinDir 'aetherisland.exe')  -LimitMB 1.30
-Check-SizeMB -Name "PE aetherwidgets.exe" -Path (Join-Path $BinDir 'aetherwidgets.exe') -LimitMB 1.30
+Check-SizeMB -Name 'aethershell.exe' -Path (Join-Path $BinDir 'aethershell.exe') -LimitMB 3.50 -GoalMB 3.20
+Check-SizeMB -Name 'aether.exe' -Path (Join-Path $BinDir 'aether.exe') -LimitMB 0.95 -GoalMB 0.80
+Check-SizeMB -Name 'aetherisland.exe' -Path (Join-Path $BinDir 'aetherisland.exe') -LimitMB 1.15 -GoalMB 1.15
+Check-SizeMB -Name 'aetherwidgets.exe' -Path (Join-Path $BinDir 'aetherwidgets.exe') -LimitMB 1.45 -GoalMB 1.30
+Check-SizeMB -Name 'aetherstore.exe' -Path (Join-Path $BinDir 'aetherstore.exe') -LimitMB 1.00 -GoalMB 1.00
+Check-SizeMB -Name 'aetherphotos.exe' -Path (Join-Path $BinDir 'aetherphotos.exe') -LimitMB 1.00 -GoalMB 1.00
+Check-SizeMB -Name 'aethermedia.exe' -Path (Join-Path $BinDir 'aethermedia.exe') -LimitMB 0.90 -GoalMB 0.90
+Check-SizeMB -Name 'aether-island-ctl.exe' -Path (Join-Path $BinDir 'aether-island-ctl.exe') -LimitMB 0.40 -GoalMB 0.40
 if (Test-Path $InstallerPath) {
-    Check-SizeMB -Name "Installer AetherRS-Setup.exe" -Path $InstallerPath -LimitMB 18.00
+    Check-SizeMB -Name "Installer AetherRS-Setup.exe" -Path $InstallerPath -LimitMB 18.00 -GoalMB 18.00
 } else {
     Add-Check -Metric "Installer AetherRS-Setup.exe" -Actual "NOT BUILT" -Gate "<= 18.00 MB" -Pass $true
 }

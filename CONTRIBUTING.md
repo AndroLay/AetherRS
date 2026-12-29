@@ -39,7 +39,10 @@ cargo check --workspace --bins
 cargo test --workspace
 ```
 
-**Architecture rules for contributors:**
+Where everything is: [docs/REPO_MAP.md](docs/REPO_MAP.md). Why it is built like that, and how to suggest something else:
+[docs/decisions](docs/decisions/README.md).
+
+**Architecture rules for contributors** (`scripts/check-layers.ps1` checks most of them):
 - Keep `crates/aether-schema` 100% pure Rust (zero `windows` crate dependency).
 - Never import across Layer 2 `apps/aether-*` clusters; lift shared primitives to the appropriate Layer 0/1 crate in `crates/`.
 - Never add heavy external crates or WebView/Electron dependencies.

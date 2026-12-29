@@ -20,7 +20,7 @@ If `local/SESSION_STATE.md` exists on disk, read it first for local workspace st
    - Never call `.expect()` / `.unwrap()` in Direct2D render hot paths (`D2DERR_RECREATE_TARGET` must recover gracefully).
    - Never call `.clamp(const_min, dynamic_max)` where `dynamic_max` can be smaller than `const_min` — use `clamp_f32_safe` / `ScrollbarMetrics`.
    - Never call `SetProcessWorkingSetSize(-1, -1)`; use lazy GPU teardown + `trim_heaps()` + `CoFreeUnusedLibraries()`.
-   - Never edit generated `src/updates/winget_api.rs` manually.
+   - Never edit generated `apps/aether-settings/src/updates/winget_api.rs` manually.
 4. **File Size & Quality:** Soft target 600–800 LOC for new/refactored files; no global `#![allow(...)]` in new crates; new crates must pass `cargo clippy -p <crate> -- -D warnings`.
 5. **Version:** Always read `env!("CARGO_PKG_VERSION")` — never hardcode version strings.
 

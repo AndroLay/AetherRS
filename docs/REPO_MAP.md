@@ -1,50 +1,71 @@
-# AetherRS 5-Minute Contributor Repo Map
+# Where to find what
 
-Quick guide to find where each feature lives and how to verify changes locally without needing a VM.
+You want to change something and don't know where it is? This page answers that. How the parts work together is in
+[ARCHITECTURE.md](ARCHITECTURE.md), and why they are built like that in [decisions](decisions/README.md).
 
-## Workspace Layout
+## Which part is yours?
 
-- **`crates/` (8 internal crates, mostly zero-dependency):**
-  - `crates/aether-core`: shared UI/Win32 primitives (`canvas`, `lang`, `ini`, `reg`, `motion`, `corners`, `text_edit`, `uia`, `sync::SyncCell`).
-  - `crates/aether-theme`, `crates/aether-text`, `crates/aether-tz`, `crates/aether-ical`, `crates/aether-zip`, `crates/aether-island-sdk`, `crates/aether-widget-sdk`.
-- **`src/bin/`**: thin entrypoints for the 28 executables.
-- **`lang/`**: 6 synchronized translation files (`de.txt`, `es.txt`, `id.txt`, `pt-BR.txt`, `ru.txt`, `zh-CN.txt`, format `English = Translation`).
+| You want to work on | You need to know | Look at | Check with |
+| :--- | :--- | :--- | :--- |
+| A theme or a translation | One text file, no Rust | [THEMES.md](THEMES.md), [TRANSLATING.md](TRANSLATING.md) | `.\scripts\dev.ps1 i18n-check` |
+| An add-on | A line of text over a pipe, any language | [ADDONS.md](ADDONS.md) | `examples` there |
+| One app | Its folder in `apps/` | The table below | `cargo check -p <package>` |
+| The desktop | The feature's own files | The table below, [decision 1](decisions/0001-features-in-the-shell.md) | `cargo check -p aether-shell` |
+| Something that several programs share | The crate, and who uses it | `crates/` | `cargo check --workspace` |
+| The foundation or a message format | The rules of the whole project | [decisions](decisions/README.md) | Write a decision first |
 
-## Feature -> Source Path Map
+## The desktop
 
-| Area | Primary Files |
+| Part | Where |
 | :--- | :--- |
-| **Shell lifecycle & boot** | `src/bin/aetherboot.rs`, `src/watch.rs`, `src/to_windows.rs` |
-| **Taskbar, Dock & AppBar** | `src/shell/core_c2/`, `src/shell/core_c3/appbar.rs`, `src/shell/core_c3/tray_host.rs`, `src/shell/barhide.rs` |
-| **Start, Search & Hotkeys** | `src/shell/start.rs`, `src/shell/start_draw.rs`, `src/shell/hotkeys.rs`, `src/shell/core_c3b/desktop.rs`, `src/shell/core_c4b.rs` |
-| **Notch / Island & Downloads** | `src/shell/notch/`, `src/shell/island_host.rs`, `src/shell/downloads.rs` |
-| **Desktop Widgets & Calendar** | `src/shell/widgets/`, `src/shell/calendar.rs`, `src/shell/cal_sync.rs` |
-| **Clipboard History (`Win+V`)** | `src/shell/cliphist.rs`, `src/shell/cliphist_ui.rs` |
-| **File Explorer & Open With** | `src/files/` (`frame.rs`, `ctxmenu.rs`, `openwith.rs`, `details.rs`, `icon_pipeline.rs`, `picker.rs`, `archive.rs`, `ops.rs`) |
-| **Copy Dialog & Lock Inspector** | `src/copy_dlg/mod.rs`, `src/copy_dlg/problem.rs` |
-| **Settings & Themes** | `src/aether_settings/` (`ui.rs`, `model/schema.rs`, `model/themes.rs`, `model/proc_ctrl.rs`, `model/default_apps.rs`, `model/storage.rs`) |
-| **Add-ons & Store** | `src/store_app/`, `src/addons.rs`, `src/addon_store.rs`, `src/addon_sandbox.rs`, `src/icon_convert.rs` |
-| **System Tools & Companion Apps** | `src/admin/`, `src/taskmgr/`, `src/notepad/`, `src/cleanup/`, `src/tools/`, `src/calc/`, `src/clock/`, `src/photos/`, `src/media/`, `src/snip/`, `src/livewall/` |
-| **CLI & MCP Server** | `src/agent/` (`cli.rs`, `mcp.rs`, `actions.rs`, `apps.rs`) |
-| **Installer** | `src/installer/`, `scripts/pack-installer.ps1` |
+| Start, watching, and the way back to Windows | `apps/aether-shell/src/bin/aetherboot.rs`, `crates/aether-shell-core/src/watch.rs`, `crates/aether-shell-core/src/to_windows.rs` |
+| Windows, timers, and messages of the shell | `apps/aether-shell/src/shell/core_c4b.rs`, `apps/aether-shell/src/shell/core_c4.rs` |
+| Taskbar and dock: arranging and drawing | `apps/aether-shell/src/shell/core_c2` |
+| Taskbar: clicks, animation, room on the screen | `apps/aether-shell/src/shell/core_c3/appbar.rs`, `apps/aether-shell/src/shell/barhide.rs` |
+| Tray icons | `apps/aether-shell/src/shell/core_c3/tray_host.rs` |
+| Start and search | `apps/aether-shell/src/shell/start.rs`, `apps/aether-shell/src/shell/start_draw`, `apps/aether-shell/src/shell/filesearch.rs` |
+| Quick Settings | `apps/aether-shell/src/shell/qs.rs`, `apps/aether-shell/src/shell/qs_sub.rs`, `crates/aether-shell-core/src/qs_ops.rs` |
+| Shortcuts and window rules | `apps/aether-shell/src/shell/hotkeys.rs`, `apps/aether-shell/src/shell/personal.rs` |
+| Snapping and tiling | `apps/aether-shell/src/shell/snap.rs`, `apps/aether-shell/src/shell/tiling.rs` |
+| Alt+Tab and other views over everything | `apps/aether-shell/src/shell/overlay` |
+| Desktop icons | `apps/aether-shell/src/shell/desk_icons.rs`, `apps/aether-shell/src/shell/core_c3b` |
+| Clipboard history (`Win+V`) | `apps/aether-shell/src/shell/cliphist.rs`, `apps/aether-shell/src/shell/cliphist_ui.rs` |
+| Notch | `crates/aether-shell-rt/src/notch`, `crates/aether-shell-rt/src/island_host.rs` |
+| Widgets | `crates/aether-shell-rt/src/widgets` |
+| Notifications | `crates/aether-shell-rt/src/notif_worker.rs`, `crates/aether-shell-rt/src/popups.rs`, `apps/aether-shell/src/shell/calendar.rs` |
+| Music and covers | `crates/aether-shell-rt/src/media_worker.rs` |
+| Live wallpaper | `apps/aether-surfaces/src/livewall` |
 
-## Fast Local Verification Commands
+## The apps
+
+| App | Where |
+| :--- | :--- |
+| File Explorer, Open With | `apps/aether-files/src/files` |
+| Settings | `apps/aether-settings/src/aether_settings` (what is there: `model`, how it looks: `ui`) |
+| System Tools | `apps/aether-settings/src/admin` |
+| Installer | `apps/aether-settings/src/installer`, `scripts/pack-installer.ps1` |
+| Updates | `apps/aether-settings/src/updates` |
+| Notepad, Photos, Media Player, Snipping Tool | `apps/aether-studio/src` |
+| Task Manager, Clock, Calculator, Disk Cleanup, and other small tools | `apps/aether-utilities/src` |
+| Store | `apps/aether-store/src` |
+| Command line and AI agents | `apps/aether-cli/src/agent` |
+
+## The crates
+
+Layer 0 is `crates/aether-core`: windows, drawing, settings files, languages, logs, and messages between threads.
+Everything else in `crates/` is layer 1. Which package may use which is checked by `scripts/check-layers.ps1`.
+
+## Before you open a pull request
 
 ```powershell
-# 1. Core crate & translation completeness tests (< 5 s)
-cargo test -p aether-core --lib
-cargo test -p aether-zip -p aether-ical -p aether-widget-sdk
-
-# 2. Targeted integration tests
-cargo test -p aether-rs --test v071_p0 --test themes --test picker --test widget_logic
-
-# 3. CI Clippy correctness gate
-cargo clippy --workspace --all-targets -- -A clippy::all -D clippy::correctness -D clippy::suspicious
+.\scripts\check-layers.ps1          # who may use whom, a few seconds
+cargo check --workspace --bins
+.\scripts\dev.ps1 clippy-new
 ```
 
-## Guardrails for Every PR
-
-1. Never write to `HKLM\...\Winlogon\Shell` or add background daemons.
-2. Keep `aethershell.exe <= 5.0 MB` in release builds.
-3. Any new user-facing string in `installer/` or `lang/` must be added to all 6 `lang/*.txt` files (verified by `lang::tests::shipped_files_are_complete`).
-4. Follow **Extract -> Drop Borrow -> Call Win32** around `RefCell` in WndProc handlers to prevent reentrancy panics.
+1. **Let go before you call.** Take what you need out of a `RefCell`, drop the borrow, and only then call Windows. Windows may
+   send a message in the middle of the call.
+2. **No pointers in messages.** A pointer in `LPARAM` can come from any program. Use `aether_core::MsgQueue`.
+3. **Every new text** goes into all six files in `lang/`.
+4. **Sizes** have a limit, kept in `scripts/measure-budget.ps1`.
+5. `HKLM\...\Winlogon\Shell` is never changed, and there are no new programs that always run.

@@ -1,43 +1,36 @@
-# AetherRS Modular Monorepo Ownership
-# Contributors can adopt and maintain individual modules independently.
+# Who is asked for a review. The last line that matches counts.
+# You look after a part? Add your name to its line in a pull request.
 
-# Core workspace & build infrastructure
-/Cargo.toml
-/build.rs
-/scripts/
-/.github/
+*                               @AndroLay
 
-# Reusable zero-dependency crates
-/crates/aether-island-sdk/
-/crates/aether-theme/
-/crates/aether-tz/
-/crates/aether-ical/
-/crates/aether-widget-sdk/
-/apps/aether-island-ctl/
-/src/shell/notch.rs
-/docs/ISLAND_BLUEPRINT.md
+# The foundation: a change here reaches every program (see docs/decisions)
+/crates/aether-core/            @AndroLay
+/docs/decisions/                @AndroLay
+/scripts/                       @AndroLay
+/.github/                       @AndroLay
+/Cargo.toml                     @AndroLay
+/Cargo.lock                     @AndroLay
 
-# Desktop Shell & System Services
-/src/shell/
-/src/bin/aethershell/
-/src/bin/aetherboot.rs
-/src/bin/aethergov.rs
-/src/bin/aetherguard.rs
+# The desktop
+/apps/aether-shell/             @AndroLay
+/apps/aether-surfaces/          @AndroLay
+/crates/aether-shell-core/      @AndroLay
+/crates/aether-shell-rt/        @AndroLay
+/crates/aether-sensors/         @AndroLay
 
-# Standalone Native Apps
-/src/aether_settings/
-/src/files/
-/src/taskmgr/
-/src/photos/
-/src/fastsearch/
-/src/media/
-/src/cleanup/
-/src/notepad/
-/src/calc/
-/src/clock/
-/src/snip/
-/src/volmixer/
-/src/copy_dlg/
-/src/admin/
-/src/camera/
-/src/installer/
+# Apps
+/apps/aether-files/             @AndroLay
+/apps/aether-settings/          @AndroLay
+/apps/aether-studio/            @AndroLay
+/apps/aether-utilities/         @AndroLay
+/apps/aether-store/             @AndroLay
+/apps/aether-cli/               @AndroLay
+
+# What add-ons and themes build on
+/crates/aether-island-sdk/      @AndroLay
+/crates/aether-widget-sdk/      @AndroLay
+/crates/aether-pack/            @AndroLay
+/apps/aether-island-ctl/        @AndroLay
+
+# Translations
+/lang/                          @AndroLay

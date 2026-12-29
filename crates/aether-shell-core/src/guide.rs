@@ -754,7 +754,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _: usize
 
 /// `docs/GUIDE.md`.
 pub fn markdown() -> String {
-    let mut o = String::from("# Guide\n\nWhat each app of AetherRS is for and how it is used. In the apps themselves **F1** shows the same.\n\n<!-- Written by `aether guide`. Change src/guide.rs, not this file. -->\n");
+    let mut o = String::from("# Guide\n\nWhat each app of AetherRS is for and how it is used. In the apps themselves **F1** shows the same.\n\n<!-- Written by `aether guide`. Change crates/aether-shell-core/src/guide.rs, not this file. -->\n");
     o.push_str("\n## Three ways to use AetherRS\n\n| | What it does |\n|---|---|\n| **AetherRS only** | Replaces the Windows desktop. Uses the least memory. |\n| **Side by side** | AetherRS and the Windows desktop run together. |\n| **Apps only** | The Windows desktop and taskbar stay; you use the apps of AetherRS. |\n\nChoose one in Settings > Home. *Switch to Windows*, on the same page, brings the Windows desktop back, for now or from now on.\n");
     for g in ALL {
         o.push_str(&format!("\n## {}\n\n{}\n\n", g.name, g.what));

@@ -46,4 +46,4 @@ language is your own. Not finished yet? Send it anyway and say so: others can go
 
 The checks on GitHub look for missing lines, texts that appear twice, and lost `{}` parts. If you have Rust, you can run
 them yourself: `cargo test -p aether-core shipped_files`. For a new language, a maintainer adds the file to the installer
-(`PAYLOAD_EXES` in `src/installer/mod.rs`) and to the number in that check.
+(`PAYLOAD_EXES` in `apps/aether-settings/src/installer/mod.rs`) and to the number in that check.

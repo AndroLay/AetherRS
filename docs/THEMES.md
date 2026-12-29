@@ -78,7 +78,7 @@ the taskbar, widgets, and corners stay as they are. The clock format and live wa
 | `widgets` | Which widgets there are and where: `widgets.ini` as Base64. Never what they show |
 | `picture` | A wallpaper: a JPG or PNG as Base64, 20 MB at most |
 
-The full list is `LOOK` and `MORE_LOOK` in [`src/aether_settings/model/themes.rs`](../src/aether_settings/model/themes.rs).
+The full list is `LOOK` and `MORE_LOOK` in [`themes.rs`](../apps/aether-settings/src/aether_settings/model/themes.rs).
 
 ## A theme with its own icons and pointers
 

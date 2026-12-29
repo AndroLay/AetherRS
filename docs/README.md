@@ -16,6 +16,8 @@
 
 **Work on it**
 - [Contributing](../CONTRIBUTING.md)
+- [Where to find what](REPO_MAP.md)
 - [How the code is organized](ARCHITECTURE.md)
+- [Why it is built like that](decisions/README.md)
 - [The notch: ideas and message format](ISLAND_BLUEPRINT.md)
 - [Making a release](RELEASING.md)

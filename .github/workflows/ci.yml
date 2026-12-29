@@ -91,7 +91,7 @@ jobs:
         shell: pwsh
         run: |
           cargo build --profile release-abort --bin aethershell --bin aether --bin aether-island-ctl --bin aetherstore --bin aetherphotos --bin aethermedia --bin aetherisland --bin aetherwidgets
-          powershell -ExecutionPolicy Bypass -File .\scripts\measure-budget.ps1 -BinDir target\release-abort
+          powershell -ExecutionPolicy Bypass -File .\scripts\measure-budget.ps1 -BinDir target\release-abort -Strict
 
   msvc-compat:
     name: MSVC +crt-static Compatibility (New Crates & Store v2)
@@ -153,6 +153,10 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check who uses whom, and that the guides name files that exist
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File .\scripts\check-layers.ps1
 
       - name: Verify governance, UTF-8 hygiene, and i18n parity
         shell: pwsh

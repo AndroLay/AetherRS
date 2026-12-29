@@ -1,25 +1,29 @@
-## Summary
+## What is different now
 
-<!-- Describe what this PR changes and why. Link any related issue: Fixes #123 -->
+<!-- What changes for people, and why. A related issue: Fixes #123 -->
 
-## Affected Modules
+## Which part
 
-- [ ] `aethershell` (Desktop Shell / Taskbar / Dock / Notch)
-- [ ] `crates/aether-island-sdk` / `apps/aether-island-ctl`
-- [ ] `aethersettings`
-- [ ] `aetherfiles` / `aethercopy`
-- [ ] Standalone apps (`taskmgr`, `photos`, `search`, `media`, `cleanup`, `notepad`, `calc`, `clock`, `snip`, `volmixer`, `admin`, `camera`)
-- [ ] Installer / Scripts / Docs / CI
+- [ ] A theme, a translation, or documentation
+- [ ] One app: <!-- which one -->
+- [ ] The desktop: <!-- which feature, for example tray, dock, Start, notch -->
+- [ ] A shared crate: <!-- who uses it? -->
+- [ ] The foundation, a file format, or a message: <!-- link the page in docs/decisions -->
 
-## Visual Proof (for UI changes)
+## How it was tried
 
-<!-- Attach before/after screenshots if this PR modifies UI layout, icons, or colors. -->
+<!-- What you did by hand, and what you could not try. "Not tried with two monitors" is a good answer. -->
 
-## Performance & Safety Checklist
+<!-- For everything that can be seen: a picture before and after. -->
 
-- [ ] No Electron, WebView2, or heavy runtime dependencies added
-- [ ] Event-driven (no unnecessary background polling loops)
-- [ ] Respects adaptive wallpaper/system accent & Per-Monitor DPI v2 (if UI)
-- [ ] No third-party trademarked names/logos or unlicensed assets added
-- [ ] `cargo test --workspace` passes locally
-- [ ] `cargo check --workspace --bins` passes locally
+## What it costs
+
+<!-- Only for parts that always run (shell, notch, widgets): processor time and memory before and after, same PC. -->
+
+## Checked
+
+- [ ] `.\scripts\check-layers.ps1` and `cargo check --workspace --bins` pass
+- [ ] What is switched off has no window, timer, or thread
+- [ ] Works in light and dark, at 100 % and 150 %, and with the keyboard
+- [ ] New texts are in all files in `lang/`
+- [ ] It is my own work: no code, icons, or names from Windows or other projects

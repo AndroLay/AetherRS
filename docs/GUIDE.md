@@ -2,7 +2,7 @@
 
 What each app of AetherRS is for and how it is used. In the apps themselves **F1** shows the same.
 
-<!-- Written by `aether guide`. Change src/guide.rs, not this file. -->
+<!-- Written by `aether guide`. Change crates/aether-shell-core/src/guide.rs, not this file. -->
 
 ## Three ways to use AetherRS
 

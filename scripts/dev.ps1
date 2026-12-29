@@ -9,12 +9,13 @@
       ui-demo        Launch the aether-ui-demo Storybook sandbox
       i18n-check     Verify all lang/*.txt files have complete keys (no Rust compile needed)
       docs-sync      Verify governance files, UTF-8 hygiene, and i18n parity
-      size-check     Verify release binary size gates
+      size-check     Check the sizes of the built programs (measure-budget.ps1)
+      layers         Check who may use whom (check-layers.ps1, compiles nothing)
       clean-debug    Remove target\debug to reclaim disk space safely
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('check', 'test', 'clippy-new', 'ui-demo', 'i18n-check', 'docs-sync', 'size-check', 'clean-debug')]
+    [ValidateSet('check', 'test', 'clippy-new', 'ui-demo', 'i18n-check', 'docs-sync', 'size-check', 'layers', 'clean-debug')]
     [string]$Cmd = 'check',
     [int]$Jobs = 3
 )
@@ -95,32 +96,12 @@ switch ($Cmd) {
         if ($failed) { exit 1 }
     }
     'size-check' {
-        $gates = @{
-            'aethershell.exe'       = 5242880  # 5.0 MB
-            'aether-island-ctl.exe' = 409600   # 400 KB
-            'aetherstore.exe'       = 1048576  # 1.0 MB
-            'aetherphotos.exe'      = 1572864  # 1.5 MB
-            'aethermedia.exe'       = 1572864  # 1.5 MB
-        }
-        $failed = $false
-        foreach ($name in $gates.Keys) {
-            $p = Join-Path $Root "target\release\$name"
-            if (-not (Test-Path $p)) {
-                Write-Host "[SKIP] $name not built in target\release" -ForegroundColor DarkGray
-                continue
-            }
-            $sz = (Get-Item $p).Length
-            $lim = $gates[$name]
-            $mb = [math]::Round($sz / 1MB, 2)
-            $limMb = [math]::Round($lim / 1MB, 2)
-            if ($sz -gt $lim) {
-                $failed = $true
-                Write-Host "[FAIL] $name = $mb MB > $limMb MB" -ForegroundColor Red
-            } else {
-                Write-Host "[PASS] $name = $mb MB (limit $limMb MB)" -ForegroundColor Green
-            }
-        }
-        if ($failed) { exit 1 }
+        & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'measure-budget.ps1') -Strict
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+    'layers' {
+        & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'check-layers.ps1')
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     'clean-debug' {
         $dbg = Join-Path $Root 'target\debug'
