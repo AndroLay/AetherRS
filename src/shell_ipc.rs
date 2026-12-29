@@ -28,6 +28,13 @@ const BLOCKED_OPEN_EXTS: &[&str] = &[
     "pif", "com", "msi", "msp", "reg", "inf", "cpl",
 ];
 
+static OPEN_QUEUE: aether_core::sync::MsgQueue<String> = aether_core::sync::MsgQueue::new();
+
+/// Drains all kernel-authenticated open targets queued by the Named Pipe listener.
+pub fn drain_open_requests() -> Vec<String> {
+    OPEN_QUEUE.drain()
+}
+
 /// Strict allowlist for targets accepted over authenticated local IPC (`OPEN_PIPE_NAME`).
 /// Permits internal shell-switch commands, safe Windows/web URI schemes, existing local directories,
 /// and existing local non-script paths (rejecting UNC paths, relative/traversal paths, control chars,
@@ -173,13 +180,9 @@ pub fn start_open_pipe_server(msg_hwnd: HWND, open_msg: u32) {
                         if unsafe { ReadFile(pipe, Some(&mut buf), Some(&mut got), None) }.is_ok() && got > 0 {
                             if let Ok(target) = std::str::from_utf8(&buf[..got as usize]) {
                                 if is_allowed_open_target(target) {
-                                    let raw = Box::into_raw(Box::new(target.trim().to_string()));
-                                    let target_hwnd = HWND(hwnd_raw as *mut c_void);
-                                    if unsafe { PostMessageW(Some(target_hwnd), open_msg, WPARAM(0), LPARAM(raw as isize)) }.is_ok() {
-                                        accepted = true;
-                                    } else {
-                                        unsafe { drop(Box::from_raw(raw)) };
-                                    }
+                                    accepted = OPEN_QUEUE
+                                        .post_raw(hwnd_raw as isize, open_msg, 0, target.trim().to_string())
+                                        .is_ok();
                                 }
                             }
                         }

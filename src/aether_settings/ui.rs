@@ -3193,30 +3193,33 @@ impl App {
         let Some(Entry::Row(p, i)) = self.entries.get(e).cloned() else { return };
         match &self.item(p, i).kind {
             Kind::Choice { opts, .. } => {
+                if opts.is_empty() { return; }
                 let n = opts.len() as i32;
                 let cur = self.store.choice(self.item(p, i)) as i32;
-                let next = (cur + delta).clamp(0, n - 1) as usize;
+                let next = aether_core::clamp_i32_safe(cur + delta, 0, n - 1) as usize;
                 self.activate(e, Some(next));
             }
             Kind::LiveChoice { id, opts } => {
+                if opts.is_empty() { return; }
                 let n = opts.len() as i32;
                 let cur = model::live_choice_state(*id) as i32;
-                let next = (cur + delta).clamp(0, n - 1) as usize;
+                let next = aether_core::clamp_i32_safe(cur + delta, 0, n - 1) as usize;
                 self.activate(e, Some(next));
             }
             Kind::SmartModule(m) => {
                 let (_, mode) = model::module_state(&self.store, *m);
-                let next = (mode.as_index() as i32 + delta).clamp(0, 1) as usize;
+                let next = aether_core::clamp_i32_safe(mode.as_index() as i32 + delta, 0, 1) as usize;
                 self.activate(e, Some(next));
             }
             Kind::SmartPreset => {
+                if MODE_CARDS.is_empty() { return; }
                 let cur = model::smart_preset_state(&self.store) as i32;
-                let next = (cur + delta).clamp(0, (MODE_CARDS.len() - 1) as i32) as usize;
+                let next = aether_core::clamp_i32_safe(cur + delta, 0, (MODE_CARDS.len() - 1) as i32) as usize;
                 self.activate(e, Some(next));
             }
             Kind::Slider { min, max, .. } => {
                 let cur = self.store.slider(self.item(p, i));
-                let next = (cur + delta * 5).clamp(*min, *max) as usize;
+                let next = aether_core::clamp_i32_safe(cur + delta * 5, *min, *max) as usize;
                 self.activate(e, Some(next));
             }
             _ => {}

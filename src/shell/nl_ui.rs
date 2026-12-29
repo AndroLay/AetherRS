@@ -224,34 +224,22 @@ fn nl_api_fetch(devices: &mut NlJsonDeviceList) -> i32 {
     result
 }
 
-/// sends the result to the shell's window; the UI owns `raw` when it succeeds.
-fn nl_api_post(hwnd: isize, generation: u32, raw: *mut NlApiResult) -> bool {
-    unsafe {
-        PostMessageW(
-            Some(HWND(hwnd as *mut c_void)),
-            WM_W12_NLRESULT,
-            WPARAM(generation as usize),
-            LPARAM(raw as isize),
-        )
-    }
-    .is_ok()
-}
+static NL_RES_QUEUE: aether_core::sync::MsgQueue<(u32, NlApiResult)> =
+    aether_core::sync::MsgQueue::new();
 
-/// Frees an `NlApiResult` the UI never received.
-fn nl_api_free_result(raw: *mut NlApiResult) {
-    let mut result = unsafe { Box::from_raw(raw) };
-    nl_api_wipe(std::slice::from_mut(&mut result.devices));
-}
-
-/// works on a background thread and sends the result to the shell's window (MSG) with WM_W12_NLRESULT. `hwnd` is
-/// taken on the UI thread at the start.
+/// works on a background thread and sends the result to the shell's window (MSG) with `WM_W12_NLRESULT` (`LPARAM(0)`).
 fn nl_api_thread(generation: u32, hwnd: isize) {
     let mut devices = NlJsonDeviceList::default();
     let state = nl_api_fetch(&mut devices);
-    let raw = Box::into_raw(Box::new(NlApiResult { state, devices }));
-    let posted = hwnd != 0 && nl_api_post(hwnd, generation, raw);
-    if !posted {
-        nl_api_free_result(raw);
+    let res = NlApiResult { state, devices };
+    if hwnd == 0 {
+        let mut r = res;
+        nl_api_wipe(std::slice::from_mut(&mut r.devices));
+        NL_API_BUSY.store(0, Ordering::SeqCst);
+        return;
+    }
+    if let Err((_, mut unsent)) = NL_RES_QUEUE.post_raw(hwnd, WM_W12_NLRESULT, generation as usize, (generation, res)) {
+        nl_api_wipe(std::slice::from_mut(&mut unsent.devices));
         NL_API_BUSY.store(0, Ordering::SeqCst);
     }
 }
@@ -293,19 +281,17 @@ pub fn nl_api_close() {
     nl_api_clear_devices();
 }
 
-/// called by the window procedure (UI thread) on WM_W12_NLRESULT. `value` is the `*mut NlApiResult` from
-/// `nl_api_thread`. Safety: may only be received once, and only from there.
-pub unsafe fn nl_api_accept_result(generation: WPARAM, value: LPARAM) {
+/// called by the window procedure (UI thread) on `WM_W12_NLRESULT` (zero raw pointers in `LPARAM`).
+pub unsafe fn nl_api_accept_result(_generation: WPARAM, _value: LPARAM) {
     NL_API_BUSY.store(0, Ordering::SeqCst);
-    if value.0 == 0 {
-        return;
+    for (gen, mut result) in NL_RES_QUEUE.drain() {
+        let current = NL_API_GENERATION.load(Ordering::SeqCst);
+        if NL_API_OPEN.load(Ordering::SeqCst) != 0 && current == gen {
+            NL_API_STATE.set(result.state);
+            nl_api_clear_devices(); // wipe the old result before it is replaced
+            *NL_DEVICES.borrow_mut() = Some(result.devices);
+        } else {
+            nl_api_wipe(std::slice::from_mut(&mut result.devices));
+        }
     }
-    let mut result = unsafe { Box::from_raw(value.0 as *mut NlApiResult) };
-    let current = NL_API_GENERATION.load(Ordering::SeqCst);
-    if NL_API_OPEN.load(Ordering::SeqCst) != 0 && current == generation.0 as u32 {
-        NL_API_STATE.set(result.state);
-        nl_api_clear_devices(); // wipe the old result before it is replaced
-        *NL_DEVICES.borrow_mut() = Some(result.devices);
-    }
-    nl_api_wipe(std::slice::from_mut(&mut result.devices));
 }

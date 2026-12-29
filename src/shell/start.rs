@@ -572,32 +572,18 @@ fn st_idx_add_start_menu(out: &mut Vec<StIdxEntry>) {
     }
 }
 
+static ST_IDX_QUEUE: aether_core::sync::MsgQueue<StIdxBuild> = aether_core::sync::MsgQueue::new();
+
 /// The index's background thread: lists the programs, then sends a `StIdxBuild` to the main window with
 /// WM_W12_APPIDX.
 fn st_idx_thread(host: isize) {
-    // SAFETY: CoUninitialize only follows a CoInitializeEx that succeeded (S_OK or S_FALSE).
-    let co = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-    let uninit = co.is_ok();
+    let _com = aether_core::com::ComGuard::mta();
     let t0 = std::time::Instant::now();
     let v = st_idx_enumerate();
     let ms = t0.elapsed().as_millis() as u32;
-    if uninit {
-        // SAFETY: the pair of the CoInitializeEx above.
-        unsafe { CoUninitialize() };
-    }
-    let build = Box::into_raw(Box::new(StIdxBuild { v, ms }));
-    // SAFETY: host is the main window; LPARAM holds a StIdxBuild pointer that the receiver owns from then on.
-    let posted = unsafe {
-        PostMessageW(
-            Some(HWND(host as *mut c_void)),
-            WM_W12_APPIDX,
-            WPARAM(0),
-            LPARAM(build as isize),
-        )
-    };
-    if posted.is_err() {
-        // SAFETY: nobody received the pointer from Box::into_raw above; back into a Box, which frees it.
-        drop(unsafe { Box::from_raw(build) });
+    drop(_com);
+
+    if ST_IDX_QUEUE.post_raw(host, WM_W12_APPIDX, 0, StIdxBuild { v, ms }).is_err() {
         ST_IDX_DIRTY.store(true, AtomicOrdering::SeqCst);
         ST_IDX_BUSY.store(false, AtomicOrdering::SeqCst);
     }
@@ -701,18 +687,16 @@ pub fn st_idx_register_notify() {
     ST_NOTIFY_ON.store(true, AtomicOrdering::SeqCst);
 }
 
-/// Takes over the index from the background thread. Called on WM_W12_APPIDX (core_c4b).
-pub fn st_idx_install(lp: LPARAM) {
+/// Takes over the latest index from the background thread. Called on `WM_W12_APPIDX` (core_c4b).
+pub fn st_idx_install(_lp: LPARAM) {
     ST_IDX_BUSY.store(false, AtomicOrdering::SeqCst);
     // Changes that came during the listing aren't in it yet: plan another scan.
     if ST_IDX_DIRTY.load(AtomicOrdering::SeqCst) {
         set_timer(T_APPIDX_DEBOUNCE, APPIDX_DEBOUNCE_MS);
     }
-    if lp.0 == 0 {
+    let Some(StIdxBuild { v, ms }) = ST_IDX_QUEUE.drain().into_iter().last() else {
         return;
-    }
-    // SAFETY: lp holds the pointer from Box::into_raw in st_idx_thread; this message arrives only once.
-    let StIdxBuild { v, ms } = *unsafe { Box::from_raw(lp.0 as *mut StIdxBuild) };
+    };
     if v.is_empty() && ST_IDX_LOADED.get() {
         return;
     }

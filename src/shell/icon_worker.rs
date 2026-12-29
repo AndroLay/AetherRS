@@ -152,13 +152,11 @@ fn from_pack(what: &str, px: i32) -> Option<Found> {
     Some(Found::Pixels(w as i32, h as i32, buf))
 }
 
+static ICON_DONE_QUEUE: aether_core::sync::MsgQueue<Done> = aether_core::sync::MsgQueue::new();
+
 fn deliver(hwnd: isize, done: Done) {
-    let p = Box::into_raw(Box::new(done));
-    // SAFETY: the receiver takes the box back; when nobody gets the message it is freed here.
-    unsafe {
-        if PostMessageW(Some(HWND(hwnd as *mut _)), WM_W12_ICON, WPARAM(0), LPARAM(p as isize)).is_err() {
-            let _ = to_source(*Box::from_raw(p));
-        }
+    if let Err(unsent) = ICON_DONE_QUEUE.post_raw(hwnd, WM_W12_ICON, 0, done) {
+        let _ = to_source(unsent);
     }
 }
 
@@ -202,31 +200,28 @@ fn to_source(d: Done) -> Option<windows::Win32::Graphics::Imaging::IWICBitmapSou
     }
 }
 
-/// `WM_W12_ICON`: put the icon where it belongs and draw that again.
-pub fn icon_done(lp: LPARAM) {
-    if lp.0 == 0 {
-        return;
-    }
-    // SAFETY: made by `deliver`, and every message is handled once.
-    let done = unsafe { *Box::from_raw(lp.0 as *mut Done) };
-    let whose = done.whose.clone();
-    let px = done.px;
-    let src = to_source(done);
-    match whose {
-        Whose::Start(id, round) => {
-            super::start::start_icon_arrived(&id, round, src);
-        }
-        Whose::Switch(key) => super::overlay::sw_icon_done(&key, src),
-        Whose::App(aumid, launch, name, gen) => {
-            if !should_accept_app_icon(gen, app_icon_gen(), px, src_px()) {
-                return;
+/// `WM_W12_ICON`: put queued icons where they belong and draw again (zero raw pointers in `LPARAM`).
+pub fn icon_done(_lp: LPARAM) {
+    for done in ICON_DONE_QUEUE.drain() {
+        let whose = done.whose.clone();
+        let px = done.px;
+        let src = to_source(done);
+        match whose {
+            Whose::Start(id, round) => {
+                super::start::start_icon_arrived(&id, round, src);
             }
-            let Some(src) = src else { return }; // the old picture is better than none
-            for a in APPS.borrow_mut().iter_mut().filter(|a| a.aumid == aumid && a.launch == launch && a.name == name) {
-                icon_free(&mut a.icon);
-                a.icon.src = Some(src.clone());
+            Whose::Switch(key) => super::overlay::sw_icon_done(&key, src),
+            Whose::App(aumid, launch, name, gen) => {
+                if !should_accept_app_icon(gen, app_icon_gen(), px, src_px()) {
+                    continue;
+                }
+                let Some(src) = src else { continue }; // the old picture is better than none
+                for a in APPS.borrow_mut().iter_mut().filter(|a| a.aumid == aumid && a.launch == launch && a.name == name) {
+                    icon_free(&mut a.icon);
+                    a.icon.src = Some(src.clone());
+                }
+                invalidate_pills(true, false);
             }
-            invalidate_pills(true, false);
         }
     }
 }

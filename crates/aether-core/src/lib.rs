@@ -10,6 +10,7 @@
 pub mod anim;
 pub mod app_frame;
 pub mod canvas;
+pub mod com;
 pub mod corners;
 pub mod diag;
 pub mod glyphs;
@@ -21,18 +22,85 @@ pub mod log;
 pub mod motion;
 pub mod proc;
 pub mod reg;
+pub mod scroll_math;
 pub mod text_edit;
 pub mod uia;
 pub mod worker;
 
+pub use scroll_math::{clamp_f32_safe, clamp_i32_safe, ScrollbarMetrics};
+
 pub mod sync {
+    use std::collections::VecDeque;
     use std::ffi::c_void;
     use std::marker::PhantomData;
     use std::ops::Deref;
     use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, Ordering};
+    use std::sync::Mutex;
 
-    use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND};
-    use windows::Win32::UI::WindowsAndMessaging::HHOOK;
+    use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, HHOOK};
+
+    /// Thread-safe Win32 message payload queue that eliminates raw heap pointers in `LPARAM`
+    /// (`Box::into_raw` / `Box::from_raw`). Senders push `T` and wake the UI thread with `LPARAM(0)`;
+    /// receivers drain queued values safely even if external processes forge `WM_APP+N` messages.
+    pub struct MsgQueue<T>(Mutex<VecDeque<T>>);
+
+    impl<T> MsgQueue<T> {
+        pub const fn new() -> Self {
+            Self(Mutex::new(VecDeque::new()))
+        }
+
+        /// Enqueue `val` and wake `hwnd` with `PostMessageW(hwnd, msg, WPARAM(wp), LPARAM(0))`.
+        /// If `PostMessageW` fails, pops `val` back out and returns `Err(val)`.
+        pub fn post(&self, hwnd: HWND, msg: u32, wp: usize, val: T) -> Result<(), T> {
+            if hwnd.0.is_null() {
+                return Err(val);
+            }
+            {
+                let mut q = match self.0.lock() {
+                    Ok(g) => g,
+                    Err(e) => e.into_inner(),
+                };
+                q.push_back(val);
+            }
+            // SAFETY: sends only a zero LPARAM wake-up notification; payload lives safely in `Mutex`.
+            if unsafe { PostMessageW(Some(hwnd), msg, WPARAM(wp), LPARAM(0)) }.is_ok() {
+                Ok(())
+            } else {
+                let mut q = match self.0.lock() {
+                    Ok(g) => g,
+                    Err(e) => e.into_inner(),
+                };
+                match q.pop_back() {
+                    Some(v) => Err(v),
+                    None => Ok(()),
+                }
+            }
+        }
+
+        /// Convenience wrapper when the target HWND is stored as an `isize`.
+        pub fn post_raw(&self, hwnd_raw: isize, msg: u32, wp: usize, val: T) -> Result<(), T> {
+            self.post(HWND(hwnd_raw as *mut c_void), msg, wp, val)
+        }
+
+        /// Pop the oldest queued item.
+        pub fn pop(&self) -> Option<T> {
+            let mut q = match self.0.lock() {
+                Ok(g) => g,
+                Err(e) => e.into_inner(),
+            };
+            q.pop_front()
+        }
+
+        /// Drain all queued items in FIFO order.
+        pub fn drain(&self) -> Vec<T> {
+            let mut q = match self.0.lock() {
+                Ok(g) => g,
+                Err(e) => e.into_inner(),
+            };
+            q.drain(..).collect()
+        }
+    }
 
     #[cfg(debug_assertions)]
     static UI_THREAD_ID: AtomicU32 = AtomicU32::new(0);

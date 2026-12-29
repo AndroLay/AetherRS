@@ -265,20 +265,43 @@ fn stage_first(shown: &[(HWND, Shown)]) {
 fn stage_sync() {
     use windows::Win32::Graphics::Dwm::{DwmRegisterThumbnail, DwmUnregisterThumbnail};
     ST_PENDING.set(false);
-    let Some(mon) = STAGE.borrow().as_ref().map(|s| s.mon) else { return };
+    let Some((stage_h, mon, same_order)) = STAGE.try_borrow().ok().and_then(|st| {
+        st.as_ref().map(|s| (s.h, s.mon, s.shots.iter().map(|t| t.src).collect::<Vec<_>>()))
+    }) else {
+        return;
+    };
     let want = stage_sources(&mon);
     stage_first(&want);
-    {
-        let mut st = STAGE.borrow_mut();
-        let Some(s) = st.as_mut() else { return };
-        if want.len() != s.shots.len() || want.iter().zip(&s.shots).any(|(a, b)| a.0 != b.src) {
-            // Later ones lie on top of earlier ones: with another order all of them are made again.
-            for t in s.shots.drain(..) {
-                let _ = unsafe { DwmUnregisterThumbnail(t.thumb) };
+    if want.len() != same_order.len() || want.iter().zip(&same_order).any(|(a, b)| a.0 != *b) {
+        // Release STAGE borrow before calling DWM thumbnail APIs so re-entrant Win32 messages never panic.
+        let old_shots = if let Ok(mut st) = STAGE.try_borrow_mut() {
+            st.as_mut().map(|s| std::mem::take(&mut s.shots)).unwrap_or_default()
+        } else {
+            return;
+        };
+        for t in old_shots {
+            let _ = unsafe { DwmUnregisterThumbnail(t.thumb) };
+        }
+        let mut new_shots = Vec::with_capacity(want.len());
+        for (src, kind) in want {
+            if let Ok(thumb) = unsafe { DwmRegisterThumbnail(stage_h, src) } {
+                new_shots.push(Shot { src, thumb, kind });
             }
-            for (src, kind) in want {
-                if let Ok(thumb) = unsafe { DwmRegisterThumbnail(s.h, src) } {
-                    s.shots.push(Shot { src, thumb, kind });
+        }
+        if let Ok(mut st) = STAGE.try_borrow_mut() {
+            if let Some(s) = st.as_mut() {
+                if s.h == stage_h {
+                    s.shots = new_shots;
+                } else {
+                    drop(st);
+                    for t in new_shots {
+                        let _ = unsafe { DwmUnregisterThumbnail(t.thumb) };
+                    }
+                }
+            } else {
+                drop(st);
+                for t in new_shots {
+                    let _ = unsafe { DwmUnregisterThumbnail(t.thumb) };
                 }
             }
         }
@@ -371,10 +394,12 @@ fn stage_pass(pi: i32, msg: u32, wp: WPARAM, p: POINT) -> LRESULT {
 }
 
 unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let state = || STAGE.borrow().as_ref().map(|s| (s.on, s.held, s.leaving)).unwrap_or((-1, false, true));
+    let state = || STAGE.try_borrow().ok().and_then(|g| g.as_ref().map(|s| (s.on, s.held, s.leaving))).unwrap_or((-1, false, true));
     let put = |on: i32, held: bool| {
-        if let Some(s) = STAGE.borrow_mut().as_mut() {
-            (s.on, s.held) = (on, held);
+        if let Ok(mut g) = STAGE.try_borrow_mut() {
+            if let Some(s) = g.as_mut() {
+                (s.on, s.held) = (on, held);
+            }
         }
     };
     let pt = || POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
@@ -386,7 +411,7 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_TIMER => {
             let dt = ST_CLOCK.step();
             let (pose_done, leaving) = {
-                let mut st = STAGE.borrow_mut();
+                let Ok(mut st) = STAGE.try_borrow_mut() else { return LRESULT(0) };
                 let Some(s) = st.as_mut() else { return LRESULT(0) };
                 let part = aether_core::anim::part_in(0.22, dt);
                 let go = |a: f32, b: f32| a + (b - a) * part;
@@ -432,14 +457,15 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             }
             if !held {
                 let hit = studio_hit_at(cp.x, cp.y);
-                let hov_changed = {
-                    let mut st = STUDIO.borrow_mut();
+                let hov_changed = if let Ok(mut st) = STUDIO.try_borrow_mut() {
                     if st.hover != hit {
                         st.hover = hit.clone();
                         true
                     } else {
                         false
                     }
+                } else {
+                    false
                 };
                 if hov_changed {
                     studio_repaint();
@@ -470,7 +496,7 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             }
         }
         windows::Win32::UI::Controls::WM_MOUSELEAVE => {
-            if STUDIO.borrow_mut().hover.take().is_some() {
+            if STUDIO.try_borrow_mut().ok().and_then(|mut st| st.hover.take()).is_some() {
                 studio_repaint();
             }
             let (on, held, _) = state();

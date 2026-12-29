@@ -578,11 +578,12 @@ fn studio_paint(
         let gap = 8.0;
         let total_h = parts.len() as f32 * (card_h + gap);
         let max_sc = (total_h - view_h).max(0.0);
-        let scroll = {
-            let mut st = STUDIO.borrow_mut();
+        let scroll = if let Ok(mut st) = STUDIO.try_borrow_mut() {
             st.left_max = max_sc;
-            st.left_scroll = st.left_scroll.clamp(0.0, max_sc);
+            st.left_scroll = aether_core::clamp_f32_safe(st.left_scroll, 0.0, max_sc);
             st.left_scroll
+        } else {
+            0.0
         };
         c.set_clip(Some(CR { left: lp.left + 4.0, top: list_top, right: lp.right - 4.0, bottom: list_bot }));
         for (i, part) in parts.iter().enumerate() {
@@ -768,11 +769,12 @@ fn studio_paint(
         let rows_n = cards.len().div_ceil(cols);
         let total_h = rows_n as f32 * (card_h + gap);
         let max_sc = (total_h - view_h).max(0.0);
-        let scroll = {
-            let mut st = STUDIO.borrow_mut();
+        let scroll = if let Ok(mut st) = STUDIO.try_borrow_mut() {
             st.left_max = max_sc;
-            st.left_scroll = st.left_scroll.clamp(0.0, max_sc);
+            st.left_scroll = aether_core::clamp_f32_safe(st.left_scroll, 0.0, max_sc);
             st.left_scroll
+        } else {
+            0.0
         };
 
         c.set_clip(Some(CR { left: lp.left + 4.0, top: list_top, right: lp.right - 4.0, bottom: list_bot }));
@@ -1071,11 +1073,12 @@ fn studio_paint(
         let view_h = (list_bot - list_top).max(80.0);
         let content_h = 468.0f32;
         let max_sc = (content_h - view_h).max(0.0);
-        let scroll = {
-            let mut st = STUDIO.borrow_mut();
+        let scroll = if let Ok(mut st) = STUDIO.try_borrow_mut() {
             st.right_max = max_sc;
-            st.right_scroll = st.right_scroll.clamp(0.0, max_sc);
+            st.right_scroll = aether_core::clamp_f32_safe(st.right_scroll, 0.0, max_sc);
             st.right_scroll
+        } else {
+            0.0
         };
 
         c.set_clip(Some(CR { left: rp.left + 4.0, top: list_top, right: rp.right - 4.0, bottom: list_bot }));
@@ -1330,11 +1333,12 @@ fn studio_paint(
         let sizes = sizes_of(wg_kind(&id));
         let content_h = if sizes.is_empty() { 476.0 } else { 530.0 };
         let max_sc = (content_h - view_h).max(0.0);
-        let scroll = {
-            let mut sst = STUDIO.borrow_mut();
+        let scroll = if let Ok(mut sst) = STUDIO.try_borrow_mut() {
             sst.right_max = max_sc;
-            sst.right_scroll = sst.right_scroll.clamp(0.0, max_sc);
+            sst.right_scroll = aether_core::clamp_f32_safe(sst.right_scroll, 0.0, max_sc);
             sst.right_scroll
+        } else {
+            0.0
         };
 
         c.set_clip(Some(CR { left: rp.left + 4.0, top: list_top, right: rp.right - 4.0, bottom: list_bot }));

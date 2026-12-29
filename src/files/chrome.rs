@@ -1030,26 +1030,29 @@ pub(crate) fn blend(a: u32, b: u32, t: f32) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
-/// Draw the three window buttons on the top bar DIB.
-fn paint_caption(h: HWND, dc: HDC, dark: bool, p: &Pal, f: &Fonts) {
+/// Draw the three window buttons on the top bar DIB (unified icon-only semantic hover:
+/// `-` amber-orange, `[]` green, `x` red — zero background box).
+fn paint_caption(h: HWND, dc: HDC, _dark: bool, p: &Pal, f: &Fonts) {
     let Some(rects) = cap_rects(h) else { return };
     let (hot, press, a) = cap_with(h, |c| (c.hot, c.press, c.a));
     let active = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == h;
     let zoomed = unsafe { IsZoomed(h) }.as_bool();
-    let (hover_bg, press_bg) = if dark { (0x2D2D2D, 0x292929) } else { (0xE9E9E9, 0xEDEDED) };
     let glyph_base = if active { p.text } else { p.dim };
+    let pack_rgb = |(r, g, b): (u8, u8, u8)| ((r as u32) << 16) | ((g as u32) << 8) | (b as u32);
+    let hover_cols = [
+        pack_rgb(aether_ui::caption::MIN_HOVER_RGB),
+        pack_rgb(aether_ui::caption::MAX_HOVER_RGB),
+        pack_rgb(aether_ui::caption::CLOSE_HOVER_RGB),
+    ];
     for (i, r) in rects.iter().enumerate() {
         let ht = [HTMINBUTTON, HTMAXBUTTON, HTCLOSE][i];
         let pressed = press == ht && hot == ht;
-        let (bg, fg) = if i == 2 {
-            let target = if pressed { 0xC83C31 } else { 0xC42B1C };
-            (blend(p.tabrow, target, a[i]), blend(glyph_base, 0xFFFFFF, a[i]))
+        let fg = if pressed {
+            blend(hover_cols[i], glyph_base, 0.22)
         } else {
-            let target = if pressed { press_bg } else { hover_bg };
-            let fg = if pressed { blend(glyph_base, p.dim, 0.5) } else { glyph_base };
-            (blend(p.tabrow, target, a[i]), fg)
+            blend(glyph_base, hover_cols[i], a[i])
         };
-        fill(dc, r, bg);
+        fill(dc, r, p.tabrow);
         let glyph = match i {
             0 => "\u{E921}",
             1 if zoomed => "\u{E923}",

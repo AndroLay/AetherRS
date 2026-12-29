@@ -223,21 +223,21 @@ pub(crate) struct HkLaunchJob {
     pub(crate) proto: bool,
 }
 
-/// Send WM_W12_NEEDEXP to the shell window. LPARAM = raw Box<String>; the receiver must call
-/// `hk_need_explorer(*Box::from_raw(ptr))`.
+static NEEDEXP_QUEUE: aether_core::sync::MsgQueue<(usize, String)> = aether_core::sync::MsgQueue::new();
+
+/// Drain queued `WM_W12_NEEDEXP` requests on the UI thread (zero raw pointers in `LPARAM`).
+pub fn drain_needexp() -> Vec<(usize, String)> {
+    NEEDEXP_QUEUE.drain()
+}
+
+/// Send `WM_W12_NEEDEXP` to the shell window via safe `MsgQueue` (`LPARAM(0)`).
 fn hk_post_needexp(target: &str) {
     hk_post_needexp_kind(target, 0);
 }
 
 /// `kind` 0 = "switch to regular Windows" dialog, 1 = temporary Explorer without a dialog (hk_temp_explorer).
 fn hk_post_needexp_kind(target: &str, kind: usize) {
-    let raw = Box::into_raw(Box::new(target.to_string()));
-    // SAFETY: PostMessageW only copies the LPARAM value; ownership moves to the message receiver.
-    let posted = unsafe { PostMessageW(Some(MSG.get()), WM_W12_NEEDEXP, WPARAM(kind), LPARAM(raw as isize)) };
-    if posted.is_err() {
-        // SAFETY: the message failed to post, so raw never reached the receiver.
-        drop(unsafe { Box::from_raw(raw) });
-    }
+    let _ = NEEDEXP_QUEUE.post(MSG.get(), WM_W12_NEEDEXP, kind, (kind, target.to_string()));
 }
 
 /// Packaged app activation. true on success.

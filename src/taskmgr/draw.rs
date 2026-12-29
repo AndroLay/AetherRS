@@ -1302,21 +1302,20 @@ impl App {
             }
         }
         let zoomed = self.zoomed();
-        for (i, (hit, glyph)) in [(Hit::Min, "\u{E921}"), (Hit::Max, if zoomed { "\u{E923}" } else { "\u{E922}" }), (Hit::Close, "\u{E8BB}")].into_iter().enumerate() {
+        let (mr, mg, mb) = aether_ui::caption::MIN_HOVER_RGB;
+        let (xr, xg, xb) = aether_ui::caption::MAX_HOVER_RGB;
+        let (cr, cg, cb) = aether_ui::caption::CLOSE_HOVER_RGB;
+        for (i, (hit, glyph, hcol)) in [
+            (Hit::Min, "\u{E921}", rgb(mr, mg, mb)),
+            (Hit::Max, if zoomed { "\u{E923}" } else { "\u{E922}" }, rgb(xr, xg, xb)),
+            (Hit::Close, "\u{E8BB}", rgb(cr, cg, cb)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let r = rf(w - 46.0 * (3 - i) as f32, 0.0, w - 46.0 * (2 - i) as f32, TITLE_H);
             let hot = self.is_hot(&hit);
-            let close = hit == Hit::Close;
-            if hot {
-                let hcol = if close {
-                    rgb(196, 43, 28)
-                } else if self.dark {
-                    alpha(rgb(255, 255, 255), 0.07)
-                } else {
-                    alpha(rgb(0, 0, 0), 0.05)
-                };
-                self.cv_fill(r, 0.0, hcol);
-            }
-            self.cv_text(glyph, &self.fonts.cap, r, if hot && close { rgb(255, 255, 255) } else { tc });
+            self.cv_text(glyph, &self.fonts.cap, r, if hot { hcol } else { tc });
             self.push(hit, r);
         }
     }

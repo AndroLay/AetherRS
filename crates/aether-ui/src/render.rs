@@ -331,26 +331,40 @@ impl DrawCtx {
         if cache.len() > 256 {
             cache.clear();
         }
-        let brush = cache.entry(key).or_insert_with(|| {
+        if !cache.contains_key(&key) {
             let stops = [
                 D2D1_GRADIENT_STOP { position: 0.0, color: a.to_d2d() },
                 D2D1_GRADIENT_STOP { position: 1.0, color: b.to_d2d() },
             ];
-            // SAFETY: target-owned gradient brush.
-            unsafe {
-                let col = self
-                    .rt
-                    .CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-                    .expect("D2D gradient stop collection");
+            // SAFETY: target-owned gradient brush; fall back cleanly on device-lost without panicking.
+            let created = unsafe {
                 self.rt
-                    .CreateLinearGradientBrush(
-                        &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(),
-                        None,
-                        &col,
-                    )
-                    .expect("D2D linear gradient brush")
+                    .CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                    .ok()
+                    .and_then(|col| {
+                        self.rt
+                            .CreateLinearGradientBrush(
+                                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(),
+                                None,
+                                &col,
+                            )
+                            .ok()
+                    })
+            };
+            match created {
+                Some(b) => {
+                    cache.insert(key, b);
+                }
+                None => {
+                    drop(cache);
+                    self.fill_rounded(r, radius, a);
+                    return;
+                }
             }
-        });
+        }
+        let Some(brush) = cache.get(&key) else {
+            return;
+        };
         let rad = radius.min(r.w * 0.5).min(r.h * 0.5);
         // SAFETY: `brush` is borrowed from `cache` for the duration of the draw call.
         unsafe {

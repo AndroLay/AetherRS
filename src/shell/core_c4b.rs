@@ -1362,11 +1362,9 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_W12_OPEN => {
-            if lp.0 != 0 {
-                // SAFETY: lp comes from Box::into_raw in the WM_COPYDATA handler above.
-                let target: String = *Box::from_raw(lp.0 as usize as *mut String);
+            for target in crate::shell_ipc::drain_open_requests() {
                 if !crate::shell_ipc::is_allowed_open_target(&target) {
-                    return LRESULT(0);
+                    continue;
                 }
                 log(&format!("open request from another AetherRS program: {}", target.chars().take(80).collect::<String>()));
                 match target.trim() {
@@ -1382,10 +1380,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_W12_NEEDEXP => {
-            // lp is a raw Box<String> (hotkeys.rs). The receiver MUST take it over with Box::from_raw.
-            if lp.0 != 0 {
-                let s: String = *unsafe { Box::from_raw(lp.0 as usize as *mut String) };
-                if wp.0 == 1 {
+            for (kind, s) in crate::shell::hotkeys::drain_needexp() {
+                if kind == 1 {
                     crate::shell::hotkeys::hk_temp_explorer(s);
                 } else {
                     hk_need_explorer(s);
@@ -1953,6 +1949,7 @@ pub fn w_win_main() -> i32 {
         Err(_) => return 1,
     };
     MSG.set(msg_hwnd);
+    aether_core::sync::bind_ui_thread();
     // Start kernel-authenticated Named Pipe for open requests (`\\.\pipe\aether-open`).
     crate::shell_ipc::start_open_pipe_server(msg_hwnd, WM_W12_OPEN);
     // Old `.prev` cleanup is deferred to T_START_TRIM (5 s post-boot) so logon paint stays instant.

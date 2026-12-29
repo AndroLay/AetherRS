@@ -1454,24 +1454,31 @@ fn paint(t: &mut Term, dc: HDC) {
         }
         // Subtle interactive scrollbar when scrollback exists
         if t.alt.is_none() && !t.sb.is_empty() {
-            let total = t.sb.len() + t.rows;
+            let total = (t.sb.len() + t.rows) as i32;
             let track_t = top_y;
             let track_b = (hgt - pad).max(track_t + 24);
             let track_h = (track_b - track_t).max(1);
-            let thumb_h = ((track_h as f64 * (t.rows as f64 / total as f64)).round() as i32).clamp(24, track_h);
-            let frac = 1.0 - (t.view as f64 / t.sb.len().max(1) as f64);
-            let thumb_y = track_t + ((track_h - thumb_h) as f64 * frac).round() as i32;
-            let sb_r = RECT { left: w - 8, top: thumb_y, right: w - 2, bottom: thumb_y + thumb_h };
-            let sb_col = if t.sb_drag.is_some() {
-                if t.dark { 0x8BA8FF } else { 0x2563EB }
-            } else if t.dark {
-                0x4A5068
-            } else {
-                0xB4BCCB
-            };
-            let sbr = CreateSolidBrush(rgb(sb_col));
-            FillRect(mem, &sb_r, sbr);
-            let _ = DeleteObject(HGDIOBJ(sbr.0));
+            let scroll_pos = (t.sb.len().saturating_sub(t.view)) as i32;
+            if let Some((thumb_y, thumb_h)) = aether_core::ScrollbarMetrics::compute_i32(
+                track_t,
+                track_h,
+                t.rows as i32,
+                total,
+                scroll_pos,
+                24,
+            ) {
+                let sb_r = RECT { left: w - 8, top: thumb_y, right: w - 2, bottom: thumb_y + thumb_h };
+                let sb_col = if t.sb_drag.is_some() {
+                    if t.dark { 0x8BA8FF } else { 0x2563EB }
+                } else if t.dark {
+                    0x4A5068
+                } else {
+                    0xB4BCCB
+                };
+                let sbr = CreateSolidBrush(rgb(sb_col));
+                FillRect(mem, &sb_r, sbr);
+                let _ = DeleteObject(HGDIOBJ(sbr.0));
+            }
         }
         let _ = BitBlt(dc, 0, 0, w, hgt, Some(mem), 0, 0, SRCCOPY);
         SelectObject(mem, of);

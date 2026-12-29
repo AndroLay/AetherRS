@@ -332,13 +332,20 @@ pub fn on_notif_click(aumid: &str) -> bool {
     std::process::Command::new(exe).arg("--page=printers").spawn().is_ok()
 }
 
+static PRINTER_TOAST_QUEUE: aether_core::sync::MsgQueue<(bool, String)> =
+    aether_core::sync::MsgQueue::new();
+
+/// Enqueue a printer toast message safely from any thread (`LPARAM(0)`).
+#[allow(dead_code)]
+pub fn post_toast(warn: bool, msg: String) {
+    let _ = PRINTER_TOAST_QUEUE.post(MSG.get(), WM_W12_PRINTER_TOAST, usize::from(warn), (warn, msg));
+}
+
 /// UI-thread handler for `WM_W12_PRINTER_TOAST`.
-pub fn deliver_toast(warn: bool, lp: LPARAM) {
-    if lp.0 == 0 {
-        return;
+pub fn deliver_toast(_warn: bool, _lp: LPARAM) {
+    for (warn, msg) in PRINTER_TOAST_QUEUE.drain() {
+        super::hotkeys::hk_toast(&msg, if warn { 0xE7BA } else { 0xE749 });
     }
-    let msg = unsafe { *Box::from_raw(lp.0 as usize as *mut String) };
-    super::hotkeys::hk_toast(&msg, if warn { 0xE7BA } else { 0xE749 });
 }
 
 /// Left-click or right-click menu on the taskbar printer icon.

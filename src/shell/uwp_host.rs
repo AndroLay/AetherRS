@@ -238,6 +238,8 @@ pub fn uwp_host_last_had_window() -> bool {
     LAST_HAD_WINDOW.load(Ordering::Relaxed)
 }
 
+static LAUNCH_FAIL_QUEUE: aether_core::sync::MsgQueue<String> = aether_core::sync::MsgQueue::new();
+
 /// WM_W12_UWPHOST receiver (UI thread).
 pub fn uwp_host_on_message(wp: WPARAM, lp: LPARAM) {
     match wp.0 {
@@ -251,9 +253,7 @@ pub fn uwp_host_on_message(wp: WPARAM, lp: LPARAM) {
         EV_READY => on_ready(lp.0 as u32),
         EV_FAILED => on_start_failed(),
         EV_LAUNCH_FAILED => {
-            if lp.0 != 0 {
-                // SAFETY: lp comes from Box::into_raw in launch_thread; ownership moves here.
-                let target: String = *unsafe { Box::from_raw(lp.0 as usize as *mut String) };
+            for target in LAUNCH_FAIL_QUEUE.drain() {
                 crate::to_windows::offer(&target, &hk_target_name(&target), 0);
             }
         }
@@ -723,11 +723,7 @@ fn launch_thread(job: HkLaunchJob) {
     }
     if !ok {
         log(&format!("UWP host: activation failed for {}", job.aumid));
-        let raw = Box::into_raw(Box::new(job.orig.clone()));
-        if !post(EV_LAUNCH_FAILED, raw as isize) {
-            // SAFETY: PostMessageW failed so the receiver never took ownership of `raw`.
-            unsafe { drop(Box::from_raw(raw)) };
-        }
+        let _ = LAUNCH_FAIL_QUEUE.post(MSG.get(), WM_W12_UWPHOST, EV_LAUNCH_FAILED, job.orig.clone());
     }
     IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
 }

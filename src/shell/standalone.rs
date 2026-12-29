@@ -167,6 +167,7 @@ unsafe extern "system" fn island_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
 
 /// Entry point for standalone **`aetherisland.exe`** (works alongside stock Windows Explorer).
 pub fn run_standalone_island() -> i32 {
+    aether_core::sync::bind_ui_thread();
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a.eq_ignore_ascii_case("--exit")) {
         send_exit_to(ISLAND_CLS);
@@ -340,6 +341,7 @@ unsafe extern "system" fn widgets_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPAR
 
 /// Entry point for standalone **`aetherwidgets.exe`** (works alongside stock Windows Explorer).
 pub fn run_standalone_widgets() -> i32 {
+    aether_core::sync::bind_ui_thread();
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a.eq_ignore_ascii_case("--exit")) {
         send_exit_to(WIDGETS_CLS);

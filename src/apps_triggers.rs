@@ -240,14 +240,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 }
 
 fn trim_working_set_light() {
-    #[link(name = "psapi")]
-    extern "system" {
-        fn EmptyWorkingSet(h: windows::Win32::Foundation::HANDLE) -> i32;
-    }
-    // SAFETY: trims only our own tiny message-loop process.
-    unsafe {
-        let _ = EmptyWorkingSet(GetCurrentProcess());
-    }
+    aether_core::log::trim_heaps();
 }
 
 /// Entry point for `aetherguard.exe triggers`: sleeps on `GetMessageW`, zero polling, < 2 MB RAM.

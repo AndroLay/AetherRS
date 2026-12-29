@@ -35,6 +35,7 @@ use crate::app_frame::{self, apply_frame, menu_theme, want_dark};
 const CLASS: PCWSTR = w!("AetherRSMediaPlayer");
 const TITLE: PCWSTR = w!("Media Player");
 const REG_RECT: &str = "MediaWindow";
+const WM_NCMOUSELEAVE: u32 = 0x02A2;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// `WM_COPYDATA` id: a second launch hands its files to the running player.
 const COPY_FILES: usize = 0x4145_4D50;
@@ -923,6 +924,44 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     return LRESULT(HTCAPTION as isize);
                 }
                 return LRESULT(HTCLIENT as isize);
+            }
+            WM_NCMOUSEMOVE => {
+                let want = (wp.0 as u32 == HTMAXBUTTON).then_some(Hit::CapMax);
+                let changed = with(|p| {
+                    if p.hot != want {
+                        p.hot = want;
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+                if changed {
+                    with(draw::paint);
+                }
+                let mut tme = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE | TME_NONCLIENT,
+                    hwndTrack: h,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut tme);
+                DefWindowProcW(h, m, wp, lp)
+            }
+            WM_NCMOUSELEAVE => {
+                let changed = with(|p| {
+                    if p.hot == Some(Hit::CapMax) {
+                        p.hot = None;
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+                if changed {
+                    with(draw::paint);
+                }
+                LRESULT(0)
             }
             WM_NCLBUTTONDOWN if wp.0 as u32 == HTMAXBUTTON => {
                 let zoomed = IsZoomed(h).as_bool();

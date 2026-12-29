@@ -524,21 +524,19 @@ fn reset_ev(ev: HANDLE) {
     }
 }
 
-/// Sends the worker's result to the UI with WM_W12_WLAN. When PostMessageW succeeds, the UI owns the `WlRes` and
-/// releases the busy mark.
+static WL_RES_QUEUE: aether_core::sync::MsgQueue<WlRes> = aether_core::sync::MsgQueue::new();
+
+/// Sends the worker's result to the UI with `WM_W12_WLAN` via safe `MsgQueue` (`LPARAM(0)`).
 fn wl_post(h: HANDLE, g: Option<&GUID>, err: WIN32_ERROR, fin: bool) {
-    let mut r = Box::new(WlRes::new(err, fin));
+    let mut r = WlRes::new(err, fin);
     if err == ERROR_SUCCESS {
         if let Some(g) = g {
             wl_read(h, g, &mut r);
         }
     }
-    let p = Box::into_raw(r);
-    let posted = unsafe { PostMessageW(Some(MSG.get()), WM_W12_WLAN, WPARAM(0), LPARAM(p as isize)) };
-    if posted.is_ok() {
+    if WL_RES_QUEUE.post(MSG.get(), WM_W12_WLAN, 0, r).is_ok() {
         return;
     }
-    drop(unsafe { Box::from_raw(p) });
     if fin {
         WL_BUSY.store(0, Ordering::SeqCst); // the UI won't get the final result: release the mark here
     }
@@ -691,13 +689,11 @@ fn wl_start(cmd: i32, n: Option<&WlNet>) {
     wl_run(q);
 }
 
-/// Takes the worker's result from WM_W12_WLAN. `lp` = a `WlRes` pointer from Box::into_raw in wl_post; it is owned
-/// here.
-pub fn wifi_wlan_notify(lp: isize) {
-    if lp == 0 {
+/// Takes the worker's latest result from `WM_W12_WLAN` (zero raw pointers in `LPARAM`).
+pub fn wifi_wlan_notify(_lp: isize) {
+    let Some(r) = WL_RES_QUEUE.drain().into_iter().last() else {
         return;
-    }
-    let r: WlRes = *unsafe { Box::from_raw(lp as *mut WlRes) };
+    };
     let fin = r.fin;
     let r_con = r.con;
     let r_ssid = r.con_ssid.clone();

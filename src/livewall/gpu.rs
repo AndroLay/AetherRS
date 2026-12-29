@@ -134,14 +134,9 @@ impl Gpu {
         }
     }
 
-    /// Return freed pages to Windows after releasing the video decoder or tearing down surfaces.
+    /// Return freed heap memory without triggering Windows Memory Compression thrashing.
     pub fn trim_working_set() {
-        use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
-        use windows::Win32::System::Threading::GetCurrentProcess;
-        // SAFETY: trimming our own process working set is always safe.
-        unsafe {
-            let _ = K32EmptyWorkingSet(GetCurrentProcess());
-        }
+        aether_core::log::trim_heaps();
     }
 
     pub fn lost(&self) -> bool {

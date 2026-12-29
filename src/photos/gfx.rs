@@ -1179,11 +1179,15 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
             p.rt.PopAxisAlignedClip();
         }
 
-        if v.gallery_side_max_scroll > 1.0 {
-            let track_h = (side_vp_h - 12.0 * s).max(20.0);
-            let thumb_h = (track_h * side_vp_h / total_side_h.max(side_vp_h)).clamp(24.0 * s, track_h);
-            let thumb_y = bar_h + 6.0 * s + (track_h - thumb_h) * (v.gallery_side_scroll / v.gallery_side_max_scroll);
-            p.fill(rect(side_w - 6.0 * s, thumb_y, side_w - 2.0 * s, thumb_y + thumb_h), 2.0 * s, pl.dim);
+        if let Some(sb) = aether_core::ScrollbarMetrics::compute(
+            bar_h + 6.0 * s,
+            (side_vp_h - 12.0 * s).max(20.0),
+            side_vp_h,
+            total_side_h,
+            v.gallery_side_scroll,
+            24.0 * s,
+        ) {
+            p.fill(rect(side_w - 6.0 * s, sb.thumb_pos, side_w - 2.0 * s, sb.thumb_pos + sb.thumb_len), 2.0 * s, pl.dim);
         }
     }
 
@@ -1452,11 +1456,16 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
 
     v.gal_scrubber_label = top_visible_hdr;
     // ScrollArea::WithScrubberLabel: interactive 14 DIP hit-strip + floating date capsule (`Dec 2026`).
-    if v.gallery_max_scroll > 1.0 {
-        let track_h = (vp_h - 12.0 * s).max(20.0);
-        let thumb_h = (track_h * vp_h / total_h.max(vp_h)).clamp(28.0 * s, track_h);
-        let frac = (v.gallery_scroll / v.gallery_max_scroll).clamp(0.0, 1.0);
-        let thumb_y = vp.top + 6.0 * s + (track_h - thumb_h) * frac;
+    if let Some(sb) = aether_core::ScrollbarMetrics::compute(
+        vp.top + 6.0 * s,
+        (vp_h - 12.0 * s).max(20.0),
+        vp_h,
+        total_h,
+        v.gallery_scroll,
+        28.0 * s,
+    ) {
+        let thumb_y = sb.thumb_pos;
+        let thumb_h = sb.thumb_len;
         let hit_strip = rect(cw - 14.0 * s, vp.top + 6.0 * s, cw, vp.bottom - 6.0 * s);
         v.gal_scroll_track = hit_strip;
         let active_sb = v.gal_scroll_drag || v.hot == Some(Hit::GalScrollbar);
@@ -1471,7 +1480,7 @@ fn paint_gallery(p: &P, pl: &Pal, v: &mut View, cw: f32, ch: f32) {
             let lbl = v.gal_scrubber_label.clone();
             let pw = (v.gfx.text_w(&lbl, true) + 22.0 * s).max(68.0 * s);
             let ph = 26.0 * s;
-            let py = (thumb_y + (thumb_h - ph) * 0.5).clamp(vp.top + 8.0 * s, vp.bottom - ph - 8.0 * s);
+            let py = aether_core::clamp_f32_safe(thumb_y + (thumb_h - ph) * 0.5, vp.top + 8.0 * s, vp.bottom - ph - 8.0 * s);
             let pr = rect(cw - 16.0 * s - pw, py, cw - 16.0 * s, py + ph);
             p.fill(pr, ph * 0.5, pl.float);
             unsafe {

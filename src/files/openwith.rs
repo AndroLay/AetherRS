@@ -2840,12 +2840,15 @@ impl DlgState {
         let f_glyph = Font::new("Segoe Fluent Icons", 16.0, 400, true, self.scale);
         let f_small_glyph = Font::new("Segoe Fluent Icons", 12.0, 400, true, self.scale);
 
-        // Caption close button.
+        // Caption close button (unified icon-only semantic crimson hover, zero background box).
         let cr = self.close_rect();
-        if self.hover_btn == 1 {
-            c.fill(cr, 0.0, c_rgba(196, 43, 28, 1.0));
-        }
-        c.text("\u{E8BB}", &f_cap, cr, if self.hover_btn == 1 { white } else { text });
+        let (cr_r, cr_g, cr_b) = aether_ui::caption::CLOSE_HOVER_RGB;
+        c.text(
+            "\u{E8BB}",
+            &f_cap,
+            cr,
+            if self.hover_btn == 1 { c_rgba(cr_r, cr_g, cr_b, 1.0) } else { text },
+        );
 
         // Title and the file it is about.
         let tr = Rect { left: 24.0, top: 28.0, right: self.w_dip - 48.0, bottom: 58.0 };

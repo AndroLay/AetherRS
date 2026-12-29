@@ -661,10 +661,14 @@ fn paint(h: HWND, dc: HDC) {
         }
 
         // Slim vertical scrollbar thumb
-        if max_sy > 0 {
-            let track_h = (body_h - d(8)).max(d(20));
-            let thumb_h = ((track_h as f64 * (body_h as f64 / total_h as f64)).round() as i32).clamp(d(24), track_h);
-            let thumb_y = list_t + d(4) + ((track_h - thumb_h) as f64 * (p.scroll_y as f64 / max_sy as f64)).round() as i32;
+        if let Some((thumb_y, thumb_h)) = aether_core::ScrollbarMetrics::compute_i32(
+            list_t + d(4),
+            (body_h - d(8)).max(d(20)),
+            body_h,
+            total_h,
+            p.scroll_y,
+            d(24),
+        ) {
             let tw = d(4).max(3);
             chrome::round_fill(mem, &RECT { left: cw - d(4) - tw, top: thumb_y, right: cw - d(4), bottom: thumb_y + thumb_h }, tw / 2, pal.dim);
         }

@@ -1324,20 +1324,29 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
                 }
                 ty += line_h;
             }
-            if info.text_lines.len() > visible {
-                let track_h = (inner.bottom - inner.top - d(8)).max(d(16));
-                let thumb_h = ((track_h as f64 * (visible as f64 / info.text_lines.len() as f64)).round() as i32).clamp(d(14), track_h);
-                let max_sy = info.text_lines.len().saturating_sub(visible).max(1);
-                let thumb_y = inner.top + ((track_h - thumb_h) as f64 * (start as f64 / max_sy as f64)).round() as i32;
+            if let Some((thumb_y, thumb_h)) = aether_core::ScrollbarMetrics::compute_i32(
+                inner.top,
+                (inner.bottom - inner.top - d(8)).max(d(16)),
+                visible as i32,
+                info.text_lines.len() as i32,
+                start as i32,
+                d(14),
+            ) {
                 let tw = d(3).max(2);
                 chrome::round_fill(mem, &RECT { left: inner.right - tw, top: thumb_y, right: inner.right, bottom: thumb_y + thumb_h }, tw / 2, p.dim);
             }
             if max_sx > 0 {
-                let track_w = (text_r - text_l).max(d(20));
-                let thumb_w = ((track_w as f64 * (vis_cols as f64 / longest.max(1) as f64)).round() as i32).clamp(d(18), track_w);
-                let thumb_x = text_l + ((track_w - thumb_w) as f64 * (sx as f64 / max_sx as f64)).round() as i32;
-                let th = d(3).max(2);
-                chrome::round_fill(mem, &RECT { left: thumb_x, top: inner.bottom - th, right: thumb_x + thumb_w, bottom: inner.bottom }, th / 2, p.dim);
+                if let Some((thumb_x, thumb_w)) = aether_core::ScrollbarMetrics::compute_i32(
+                    text_l,
+                    (text_r - text_l).max(d(20)),
+                    vis_cols as i32,
+                    longest.max(1) as i32,
+                    sx as i32,
+                    d(18),
+                ) {
+                    let th = d(3).max(2);
+                    chrome::round_fill(mem, &RECT { left: thumb_x, top: inner.bottom - th, right: thumb_x + thumb_w, bottom: inner.bottom }, th / 2, p.dim);
+                }
             }
         } else if info.thumb.is_valid() && info.thumb_w > 0 && info.thumb_h > 0 {
             draw_bitmap(mem, (info.thumb.handle(), info.thumb_w, info.thumb_h, info.thumb_alpha), &inner);
@@ -1486,12 +1495,14 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
         chrome::text(mem, &RECT { left: il, top: cy + d(21), right: ir, bottom: cy + d(39) }, crate::lang::keep(&info.path), p.text, f.value, DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
     }
     // Slim scroll indicator inside the facts card when rows exceed vertical space.
-    if max_scroll > 0 {
-        let track_t = card_rc.top + d(6);
-        let track_h = (card_rc.bottom - card_rc.top - d(12)).max(d(16));
-        let thumb_h = ((track_h as f64 * (vis_count as f64 / total_rows as f64)).round() as i32).clamp(d(16), track_h);
-        let frac = st.facts_scroll as f64 / max_scroll as f64;
-        let thumb_y = track_t + ((track_h - thumb_h) as f64 * frac).round() as i32;
+    if let Some((thumb_y, thumb_h)) = aether_core::ScrollbarMetrics::compute_i32(
+        card_rc.top + d(6),
+        (card_rc.bottom - card_rc.top - d(12)).max(d(16)),
+        vis_count as i32,
+        total_rows as i32,
+        st.facts_scroll as i32,
+        d(16),
+    ) {
         let tw = d(3).max(2);
         chrome::round_fill(mem, &RECT { left: card_rc.right - d(5) - tw, top: thumb_y, right: card_rc.right - d(5), bottom: thumb_y + thumb_h }, tw / 2, p.dim);
     }
