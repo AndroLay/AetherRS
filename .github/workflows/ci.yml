@@ -46,6 +46,12 @@ jobs:
         run: |
           cargo test --no-fail-fast -p aether-build
           cargo test --no-fail-fast -p aether-core
+          cargo test --no-fail-fast -p aether-schema
+          cargo test --no-fail-fast -p aether-index
+          cargo test --no-fail-fast -p aether-shell-core
+          cargo test --no-fail-fast -p aether-sensors
+          cargo test --no-fail-fast -p aether-json
+          cargo test --no-fail-fast -p aether-http
           cargo test --no-fail-fast -p aether-ocr
           cargo test --no-fail-fast -p aether-pack
           cargo test --no-fail-fast -p aether-text
@@ -65,7 +71,7 @@ jobs:
       - name: Strict Clippy (-D warnings) on new 0.8.0 crates & apps
         shell: pwsh
         run: |
-          cargo clippy --no-deps -p aether-build -p aether-ocr -p aether-pack -p aether-ui -p aether-ui-demo -p aether-store --all-targets -- -D warnings
+          cargo clippy --no-deps -p aether-build -p aether-schema -p aether-index -p aether-shell-core -p aether-sensors -p aether-json -p aether-http -p aether-ocr -p aether-pack -p aether-ui -p aether-ui-demo -p aether-store --all-targets -- -D warnings
 
       - name: Run Clippy correctness & suspicious lints across workspace
         shell: pwsh
@@ -84,21 +90,8 @@ jobs:
         if: github.event_name == 'push'
         shell: pwsh
         run: |
-          cargo build --release --bin aethershell --bin aether-island-ctl --bin aetherstore --bin aetherphotos --bin aethermedia
-          $checks = @(
-            @{ name = 'aethershell.exe';       limit = 5242880; label = '5.0 MB' },
-            @{ name = 'aether-island-ctl.exe'; limit = 409600;  label = '400 KB' },
-            @{ name = 'aetherstore.exe';       limit = 1048576; label = '1.0 MB' },
-            @{ name = 'aetherphotos.exe';      limit = 1572864; label = '1.5 MB' },
-            @{ name = 'aethermedia.exe';       limit = 1572864; label = '1.5 MB' }
-          )
-          foreach ($c in $checks) {
-            $bytes = (Get-Item (Join-Path 'target/release' $c.name)).Length
-            Write-Host "$($c.name): $([math]::Round($bytes / 1KB, 1)) KB (limit $($c.label))"
-            if ($bytes -gt $c.limit) {
-              throw "$($c.name) exceeded release size gate $($c.label) ($bytes bytes)"
-            }
-          }
+          cargo build --profile release-abort --bin aethershell --bin aether --bin aether-island-ctl --bin aetherstore --bin aetherphotos --bin aethermedia --bin aetherisland --bin aetherwidgets
+          powershell -ExecutionPolicy Bypass -File .\scripts\measure-budget.ps1 -BinDir target\release-abort
 
   msvc-compat:
     name: MSVC +crt-static Compatibility (New Crates & Store v2)
@@ -122,11 +115,37 @@ jobs:
         env:
           RUSTFLAGS: "-C target-feature=+crt-static"
         run: |
-          cargo test -p aether-build -p aether-ocr -p aether-pack -p aether-ui
-          cargo build --release -p aether-store
-          $storeBytes = (Get-Item target/release/aetherstore.exe).Length
+          cargo test -p aether-build -p aether-schema -p aether-index -p aether-shell-core -p aether-sensors -p aether-json -p aether-http -p aether-ocr -p aether-pack -p aether-ui
+          cargo build --profile release-abort -p aether-store
+          $storeBytes = (Get-Item target/release-abort/aetherstore.exe).Length
           Write-Host "MSVC +crt-static aetherstore.exe: $([math]::Round($storeBytes / 1KB, 1)) KB"
           if ($storeBytes -gt 1048576) { throw "MSVC aetherstore.exe exceeded 1.0 MB ($storeBytes bytes)" }
+
+  arm64-native:
+    name: Native Windows 11 ARM64 (+crt-static)
+    runs-on: windows-11-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust ARM64 MSVC toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable-aarch64-pc-windows-msvc
+
+      - name: Cache Cargo artifacts (ARM64)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: arm64-v080
+
+      - name: Verify ARM64 modular crate tests & workspace compile
+        shell: pwsh
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          cargo test --no-fail-fast -p aether-build -p aether-schema -p aether-index -p aether-shell-core -p aether-sensors -p aether-json -p aether-http -p aether-pack -p aether-zip -p aether-ui
+          cargo check --workspace --bins
+          cargo build --profile release-abort -p aether-store -p aether-island-ctl
 
   repo-hygiene:
     name: Docs, License & Legal Hygiene
@@ -135,21 +154,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Verify required governance & license files
+      - name: Verify governance, UTF-8 hygiene, and i18n parity
         shell: pwsh
-        run: |
-          $required = @(
-            'LICENSE',
-            'NOTICE',
-            'THIRD_PARTY_NOTICES.txt',
-            'README.md',
-            'CONTRIBUTING.md',
-            'SECURITY.md',
-            'CODE_OF_CONDUCT.md',
-            'docs/ARCHITECTURE.md',
-            'docs/ISLAND_BLUEPRINT.md'
-          )
-          foreach ($f in $required) {
-            if (-not (Test-Path $f)) { throw "Missing required repository file: $f" }
-          }
-          Write-Host "All required governance and license files present."
+        run: powershell -ExecutionPolicy Bypass -File .\scripts\check-docs-sync.ps1

@@ -8,12 +8,13 @@
       clippy-new     Enforce `-D warnings` on all new 0.8.0 crates
       ui-demo        Launch the aether-ui-demo Storybook sandbox
       i18n-check     Verify all lang/*.txt files have complete keys (no Rust compile needed)
+      docs-sync      Verify governance files, UTF-8 hygiene, and i18n parity
       size-check     Verify release binary size gates
       clean-debug    Remove target\debug to reclaim disk space safely
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('check', 'test', 'clippy-new', 'ui-demo', 'i18n-check', 'size-check', 'clean-debug')]
+    [ValidateSet('check', 'test', 'clippy-new', 'ui-demo', 'i18n-check', 'docs-sync', 'size-check', 'clean-debug')]
     [string]$Cmd = 'check',
     [int]$Jobs = 3
 )
@@ -37,14 +38,20 @@ switch ($Cmd) {
         Invoke-Cargo @('test', '--workspace', '--no-fail-fast', '-j', "$Jobs")
     }
     'clippy-new' {
-        $crates = @('aether-build', 'aether-ocr', 'aether-pack')
-        foreach ($opt in @('aether-ui', 'aether-ui-demo', 'aether-store', 'aether-photos', 'aether-media')) {
-            if ((Test-Path "crates\$opt") -or (Test-Path "apps\$opt")) { $crates += $opt }
-        }
+        $crates = @(
+            'aether-build', 'aether-schema', 'aether-index', 'aether-shell-core',
+            'aether-sensors', 'aether-json', 'aether-http', 'aether-ocr', 'aether-pack',
+            'aether-ui', 'aether-ui-demo', 'aether-store'
+        )
+        $crates = $crates | Where-Object { (Test-Path "crates\$_") -or (Test-Path "apps\$_") }
         $argsList = @('clippy', '--no-deps', '-j', "$Jobs")
         foreach ($c in $crates) { $argsList += @('-p', $c) }
         $argsList += @('--all-targets', '--', '-D', 'warnings')
         Invoke-Cargo $argsList
+    }
+    'docs-sync' {
+        & powershell -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'check-docs-sync.ps1')
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     'ui-demo' {
         if (-not (Test-Path 'apps\aether-ui-demo')) {

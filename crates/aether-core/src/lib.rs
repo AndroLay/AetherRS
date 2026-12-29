@@ -188,6 +188,33 @@ pub mod sync {
         }
     }
 
+    #[cfg(all(test, debug_assertions))]
+    mod sync_tests {
+        use super::*;
+        use std::cell::Cell;
+
+        struct ResetUiTid;
+        impl Drop for ResetUiTid {
+            fn drop(&mut self) {
+                UI_THREAD_ID.store(0, Ordering::Release);
+            }
+        }
+
+        #[test]
+        fn sync_cell_panics_on_cross_thread_access_in_debug() {
+            static CELL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(42));
+            let _guard = ResetUiTid;
+            bind_ui_thread();
+            // Same thread access succeeds.
+            assert_eq!(CELL.get(), 42);
+            // Cross-thread access MUST panic under debug_assertions.
+            let handle = std::thread::spawn(|| {
+                let _ = CELL.get();
+            });
+            assert!(handle.join().is_err(), "expected SyncCell cross-thread access to panic in debug mode");
+        }
+    }
+
     /// Cross-thread `u32` cell with `.get()`/`.set()` API.
     pub struct AtomicU32Cell(AtomicU32);
 

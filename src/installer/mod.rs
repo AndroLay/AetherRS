@@ -49,7 +49,7 @@ fn crc32_finalize(crc: u32) -> u32 {
 
 /// Validate a bundle entry name against path traversal (`..`, `.`), absolute paths, drive prefixes,
 /// and control characters.
-fn is_safe_bundle_name(name: &str) -> bool {
+pub fn is_safe_bundle_name(name: &str) -> bool {
     use std::path::Component;
     if name.is_empty()
         || name.len() > 260

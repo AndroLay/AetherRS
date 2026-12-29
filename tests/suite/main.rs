@@ -59,6 +59,7 @@ mod v071_p0;
 mod v071_p1;
 mod v071_parsers;
 mod v080_foundation;
+mod v080_risk_matrix;
 mod watch;
 mod widget_layout;
 mod widget_logic;
