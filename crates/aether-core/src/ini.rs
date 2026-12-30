@@ -19,8 +19,33 @@ fn ini_cache() -> &'static Mutex<HashMap<PathBuf, CachedIni>> {
     INI_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// A file that can't be read right now still has the settings of a moment ago; only a missing one has none.
+fn last_known(path: &Path, why: &std::io::Error) -> Option<String> {
+    if why.kind() == std::io::ErrorKind::NotFound {
+        return None;
+    }
+    ini_cache().lock().ok()?.get(path).map(|hit| hit.text.clone())
+}
+
+/// Waits a little for a program that holds the file or is just replacing it.
+fn read_patiently(path: &Path) -> std::io::Result<Vec<u8>> {
+    let mut left = 10;
+    loop {
+        match std::fs::read(path) {
+            Err(e) if left > 0 && e.kind() != std::io::ErrorKind::NotFound => {
+                left -= 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            done => return done,
+        }
+    }
+}
+
 fn read_cached_text(path: &Path) -> Option<String> {
-    let meta = std::fs::metadata(path).ok()?;
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) => return last_known(path, &e),
+    };
     let mtime = meta.modified().ok();
     let len = meta.len();
     if let Ok(guard) = ini_cache().lock() {
@@ -30,7 +55,10 @@ fn read_cached_text(path: &Path) -> Option<String> {
             }
         }
     }
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = match read_patiently(path) {
+        Ok(b) => decode(&b),
+        Err(e) => return last_known(path, &e),
+    };
     if let Ok(mut guard) = ini_cache().lock() {
         if guard.len() > 16 {
             guard.clear();
@@ -40,7 +68,90 @@ fn read_cached_text(path: &Path) -> Option<String> {
     Some(text)
 }
 
-fn atomic_write_file(path: &Path, content: &str) -> std::io::Result<()> {
+/// One line of the file as text. Windows' own profile functions write in the system's ANSI code page, so a line that
+/// isn't UTF-8 is read that way.
+fn decode_line(line: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(line) {
+        return s.to_string();
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MultiByteToWideChar(page: u32, flags: u32, src: *const u8, n: i32, dst: *mut u16, cap: i32) -> i32;
+    }
+    const CP_ACP: u32 = 0;
+    // One byte never becomes more than one UTF-16 unit in an ANSI code page.
+    let mut buf = vec![0u16; line.len()];
+    let Ok(n) = i32::try_from(line.len()) else { return String::from_utf8_lossy(line).into_owned() };
+    // SAFETY: both buffers are alive for the call and `n` is the length of each.
+    let got = unsafe { MultiByteToWideChar(CP_ACP, 0, line.as_ptr(), n, buf.as_mut_ptr(), n) };
+    if got <= 0 {
+        return String::from_utf8_lossy(line).into_owned();
+    }
+    String::from_utf16_lossy(&buf[..got as usize])
+}
+
+/// The text of a file that was saved as "Unicode" (UTF-16 with its mark), as an editor may do.
+fn from_utf16_file(bytes: &[u8]) -> Option<String> {
+    let unit: fn([u8; 2]) -> u16 = match bytes {
+        [0xFF, 0xFE, ..] => u16::from_le_bytes,
+        [0xFE, 0xFF, ..] => u16::from_be_bytes,
+        _ => return None,
+    };
+    let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| unit([c[0], c[1]])).collect();
+    Some(String::from_utf16_lossy(&units))
+}
+
+/// The whole file as text, whichever program wrote it.
+fn decode(bytes: &[u8]) -> String {
+    if let Some(s) = from_utf16_file(bytes) {
+        return s;
+    }
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return s.to_string();
+    }
+    bytes.split(|&b| b == b'\n').map(decode_line).collect::<Vec<_>>().join("\n")
+}
+
+/// Held while one program changes the file, so that two of them can't undo each other's change. The file is in the
+/// temporary folder: the folder of settings.ini is watched, and an elevated program can open it as well.
+struct WriteLock(#[allow(dead_code)] Option<std::fs::File>);
+
+impl WriteLock {
+    fn take(path: &Path) -> Self {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        let name = path.to_string_lossy().to_lowercase();
+        let id = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        let lock = std::env::temp_dir().join(format!("aetherrs-{id:016x}.lock"));
+        for _ in 0..50 {
+            let got = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .share_mode(0)
+                .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+                .open(&lock);
+            match got {
+                Ok(f) => return Self(Some(f)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            }
+        }
+        Self(None) // a program that hangs must not stop the others from saving
+    }
+}
+
+/// The file before a change. Only a missing file counts as empty: treating any other failure as empty would write the
+/// file back with a single setting in it.
+fn read_for_update(path: &Path) -> std::io::Result<Vec<u8>> {
+    match read_patiently(path) {
+        Ok(b) => Ok(from_utf16_file(&b).map_or(b, String::into_bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+fn atomic_write_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(1);
@@ -57,7 +168,7 @@ fn atomic_write_file(path: &Path, content: &str) -> std::io::Result<()> {
     let tmp_path = path.with_file_name(tmp_name);
     {
         let mut f = std::fs::File::create(&tmp_path)?;
-        f.write_all(content.as_bytes())?;
+        f.write_all(content)?;
         f.sync_data()?;
     }
 
@@ -70,12 +181,20 @@ fn atomic_write_file(path: &Path, content: &str) -> std::io::Result<()> {
 
     let src_w = crate::wide::to_wide_z(&tmp_path.to_string_lossy());
     let dst_w = crate::wide::to_wide_z(&path.to_string_lossy());
-    // SAFETY: both pointers are NUL-terminated UTF-16 buffers alive for the duration of the call.
-    let ok = unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) };
-    if ok != 0 {
-        return Ok(());
-    }
-    let err = std::io::Error::last_os_error();
+    let mut left = 10;
+    let err = loop {
+        // SAFETY: both pointers are NUL-terminated UTF-16 buffers alive for the duration of the call.
+        let ok = unsafe { MoveFileExW(src_w.as_ptr(), dst_w.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) };
+        if ok != 0 {
+            return Ok(());
+        }
+        let err = std::io::Error::last_os_error();
+        if left == 0 {
+            break err;
+        }
+        left -= 1; // a virus scanner or a reader has the old file open
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
     let _ = std::fs::remove_file(&tmp_path);
     Err(err)
 }
@@ -183,54 +302,116 @@ impl IniStore {
         None
     }
 
-    /// Write or update `key=val` inside `[section]` while preserving other lines.
-    pub fn set(&self, section: &str, key: &str, val: &str) -> std::io::Result<()> {
-        let existing = std::fs::read_to_string(&self.path).unwrap_or_default();
-        let mut lines: Vec<String> = existing.lines().map(|l| l.to_string()).collect();
-        let mut sec_idx: Option<usize> = None;
-        let mut sec_end: usize = lines.len();
-        let mut in_sec = false;
-        let mut updated = false;
+    /// Like `get`, with the rules of Windows' profile functions: one pair of quotes around the value is dropped.
+    pub fn profile_string(&self, section: &str, key: &str) -> Option<String> {
+        let v = self.get(section, key)?;
+        let inner = ['"', '\''].iter().find_map(|&q| v.strip_prefix(q)?.strip_suffix(q));
+        Some(inner.map_or_else(|| v.clone(), str::to_string))
+    }
 
-        for i in 0..lines.len() {
-            let t = lines[i].trim();
+    /// The number a value starts with: 0 for other text, `default` for a missing or empty value.
+    pub fn profile_int(&self, section: &str, key: &str, default: i32) -> i32 {
+        let Some(v) = self.profile_string(section, key).filter(|v| !v.trim().is_empty()) else { return default };
+        let v = v.trim();
+        let (minus, digits) = match v.strip_prefix('-') {
+            Some(d) => (true, d),
+            None => (false, v.strip_prefix('+').unwrap_or(v)),
+        };
+        let n = digits
+            .bytes()
+            .take_while(u8::is_ascii_digit)
+            .fold(0i32, |n, b| n.wrapping_mul(10).wrapping_add(i32::from(b - b'0')));
+        if minus { n.wrapping_neg() } else { n }
+    }
+
+    /// Every `key=value` of `[section]`, in the order of the file.
+    pub fn entries(&self, section: &str) -> Vec<(String, String)> {
+        let Some(text) = read_cached_text(&self.path) else { return Vec::new() };
+        let mut in_sec = false;
+        let mut out = Vec::new();
+        for raw in text.trim_start_matches('\u{FEFF}').lines() {
+            let line = raw.trim();
+            if line.starts_with('[') && line.ends_with(']') {
+                in_sec = line[1..line.len() - 1].trim().eq_ignore_ascii_case(section);
+            } else if in_sec && !line.starts_with([';', '#']) {
+                if let Some((k, v)) = line.split_once('=') {
+                    out.push((k.trim().to_string(), v.trim().to_string()));
+                }
+            }
+        }
+        out
+    }
+
+    /// Write or update `key=val` inside `[section]`. Every other line keeps its bytes exactly as they were.
+    pub fn set(&self, section: &str, key: &str, val: &str) -> std::io::Result<()> {
+        self.change(section, key, Some(val))
+    }
+
+    /// Delete `key` from `[section]`; a key that isn't there is fine.
+    pub fn delete(&self, section: &str, key: &str) -> std::io::Result<()> {
+        self.change(section, key, None)
+    }
+
+    fn change(&self, section: &str, key: &str, val: Option<&str>) -> std::io::Result<()> {
+        let _lock = WriteLock::take(&self.path);
+        let existing = read_for_update(&self.path)?;
+        let mut lines: Vec<Vec<u8>> =
+            existing.split(|&b| b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l).to_vec()).collect();
+        if lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop(); // what follows the last line break
+        }
+
+        // The same places as `get` looks at: a section may be there twice, and the first line may begin with a BOM.
+        let mut in_sec = false;
+        let mut sec_end: Option<usize> = None; // where a new key goes: the end of the first such section
+        let mut found: Vec<usize> = Vec::new();
+        for (i, raw) in lines.iter().enumerate() {
+            let line = decode_line(raw);
+            let t = line.trim_start_matches('\u{FEFF}').trim();
             if t.starts_with('[') && t.ends_with(']') {
-                if in_sec {
-                    sec_end = i;
-                    break;
+                in_sec = t[1..t.len() - 1].trim().eq_ignore_ascii_case(section);
+                if in_sec && sec_end.is_none() {
+                    let len = lines[i + 1..].iter().take_while(|l| !l.trim_ascii_start().starts_with(b"[")).count();
+                    sec_end = Some(i + 1 + len);
                 }
-                if t[1..t.len() - 1].trim().eq_ignore_ascii_case(section) {
-                    in_sec = true;
-                    sec_idx = Some(i);
-                }
-            } else if in_sec {
-                if let Some((k, _)) = t.split_once('=') {
-                    if k.trim().eq_ignore_ascii_case(key) {
-                        lines[i] = format!("{key}={val}");
-                        updated = true;
-                        break;
+            } else if in_sec && t.split_once('=').is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(key)) {
+                found.push(i);
+            }
+        }
+
+        match val {
+            Some(val) => {
+                // A line break in a value would become a line of its own.
+                let new = format!("{key}={}", val.replace(['\r', '\n'], " ")).into_bytes();
+                match (found.first(), sec_end) {
+                    (Some(&i), _) if lines[i] == new => return Ok(()),
+                    (Some(&i), _) => lines[i] = new,
+                    (None, Some(end)) => lines.insert(end, new),
+                    (None, None) => {
+                        if lines.last().is_some_and(|l| !l.is_empty()) {
+                            lines.push(Vec::new());
+                        }
+                        lines.push(format!("[{section}]").into_bytes());
+                        lines.push(new);
                     }
                 }
             }
-        }
-        if !updated {
-            if sec_idx.is_some() {
-                lines.insert(sec_end, format!("{key}={val}"));
-            } else {
-                if !lines.is_empty() && !lines.last().unwrap().is_empty() {
-                    lines.push(String::new());
+            None if found.is_empty() => return Ok(()),
+            None => {
+                for i in found.into_iter().rev() {
+                    lines.remove(i);
                 }
-                lines.push(format!("[{section}]"));
-                lines.push(format!("{key}={val}"));
             }
         }
-        let body = lines.join("\r\n") + "\r\n";
+
+        let mut body = lines.join(&b"\r\n"[..]);
+        body.extend_from_slice(b"\r\n");
         atomic_write_file(&self.path, &body)?;
         if let Ok(mut guard) = ini_cache().lock() {
             if let Ok(meta) = std::fs::metadata(&self.path) {
                 guard.insert(
                     self.path.clone(),
-                    CachedIni { mtime: meta.modified().ok(), len: meta.len(), text: body },
+                    CachedIni { mtime: meta.modified().ok(), len: meta.len(), text: decode(&body) },
                 );
             } else {
                 guard.remove(&self.path);

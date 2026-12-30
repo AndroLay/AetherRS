@@ -64,25 +64,17 @@ pub(crate) fn zoom_set(w: &mut FmWin, t: f32) {
     fm_status(w, &label, false);
 }
 
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetPrivateProfileIntW(app: *const u16, key: *const u16, def: i32, file: *const u16) -> u32;
-    fn WritePrivateProfileStringW(app: *const u16, key: *const u16, val: *const u16, file: *const u16) -> i32;
-}
-
-fn ini_path() -> Vec<u16> {
+fn ini_store() -> crate::ini::IniStore {
     let ini = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("settings.ini")))
         .unwrap_or_else(|| std::path::PathBuf::from("settings.ini"));
-    crate::wide::to_wide_z(&ini.to_string_lossy())
+    crate::ini::IniStore::from_path(ini)
 }
 
 /// `[files] checkboxes=1` in settings.ini.
 pub(crate) fn checks_on() -> bool {
-    let (s, k, f) = (crate::wide::to_wide_z("files"), crate::wide::to_wide_z("checkboxes"), ini_path());
-    // SAFETY: all NUL-terminated strings live for the duration of the call.
-    unsafe { GetPrivateProfileIntW(s.as_ptr(), k.as_ptr(), 0, f.as_ptr()) != 0 }
+    ini_store().profile_int("files", "checkboxes", 0) != 0
 }
 
 /// FWF flags for new views.
@@ -104,16 +96,7 @@ pub(crate) fn apply_checks(fv: &IFolderView2, on: bool) {
 /// Ctrl+Shift+Space: selection mode (check boxes) for all tabs, saved.
 pub(crate) fn toggle_checks(w: &mut FmWin) {
     let on = !checks_on();
-    let (s, k, v, f) = (
-        crate::wide::to_wide_z("files"),
-        crate::wide::to_wide_z("checkboxes"),
-        crate::wide::to_wide_z(if on { "1" } else { "0" }),
-        ini_path(),
-    );
-    // SAFETY: all NUL-terminated strings live for the duration of the call.
-    unsafe {
-        let _ = WritePrivateProfileStringW(s.as_ptr(), k.as_ptr(), v.as_ptr(), f.as_ptr());
-    }
+    let _ = ini_store().set("files", "checkboxes", if on { "1" } else { "0" });
     for t in w.tab.iter() {
         if let Some(fv) = fm_current_view(t).and_then(|sv| sv.cast::<IFolderView2>().ok()) {
             apply_checks(&fv, on);

@@ -340,7 +340,9 @@ unsafe extern "system" fn clp_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     clp_repaint();
                 }
             } else if vk == VK_DELETE.0 {
-                if let Some(id) = CLP_ITEMS.borrow().get(CLP_SEL_IDX.get()).map(|e| e.id) {
+                // Taken out first: an `if let` would keep the list borrowed while it is filled again.
+                let id = CLP_ITEMS.borrow().get(CLP_SEL_IDX.get()).map(|e| e.id);
+                if let Some(id) = id {
                     ch_remove_id(id);
                     refresh_filtered();
                     clp_repaint();

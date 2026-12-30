@@ -115,59 +115,36 @@ use super::state::{
     T_MEDIA_FAST, WM_W12_MEDIAEV,
 };
 
-// ---------------------------------------------------------------- ini functions of kernel32
+// ---------------------------------------------------------------- settings.ini
 
-// The ini functions are declared here, with the same signatures as in windows 0.61.3.
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetPrivateProfileIntW(lp_app_name: *const u16, lp_key_name: *const u16, n_default: i32, lp_file_name: *const u16) -> u32;
-    fn GetPrivateProfileStringW(lp_app_name: *const u16, lp_key_name: *const u16, lp_default: *const u16, lp_returned_string: *mut u16, n_size: u32, lp_file_name: *const u16) -> u32;
-    fn WritePrivateProfileStringW(lp_app_name: *const u16, lp_key_name: *const u16, lp_string: *const u16, lp_file_name: *const u16) -> i32;
+// Not Windows' own profile functions: they write in the ANSI code page and turn other letters into "?".
+fn ini_store() -> aether_core::ini::IniStore {
+    aether_core::ini::IniStore::from_path(INI.borrow().as_str())
 }
 
 /// A number from settings.ini.
 pub fn ini_int(section: &str, key: &str, default: i32) -> i32 {
-    let file = to_wide_z(&INI.borrow());
-    let sec = to_wide_z(section);
-    let k = to_wide_z(key);
-    unsafe { GetPrivateProfileIntW(sec.as_ptr(), k.as_ptr(), default, file.as_ptr()) as i32 }
+    ini_store().profile_int(section, key, default)
 }
 
-/// The result is as long as the length given by the API.
+/// A text of at most `cap - 1` UTF-16 units.
 pub fn ini_string(section: &str, key: &str, default: &str, cap: usize) -> String {
-    let file = to_wide_z(&INI.borrow());
-    let sec = to_wide_z(section);
-    let k = to_wide_z(key);
-    let d = to_wide_z(default);
-    let mut buf = vec![0u16; cap];
-    let n = unsafe {
-        GetPrivateProfileStringW(
-            sec.as_ptr(),
-            k.as_ptr(),
-            d.as_ptr(),
-            buf.as_mut_ptr(),
-            cap as u32,
-            file.as_ptr(),
-        )
-    };
-    from_wide(&buf[..(n as usize).min(cap)])
+    let v = ini_store().profile_string(section, key).unwrap_or_else(|| default.to_string());
+    let most = cap.saturating_sub(1);
+    if v.len() <= most {
+        return v; // never more units than bytes
+    }
+    String::from_utf16_lossy(&v.encode_utf16().take(most).collect::<Vec<_>>())
 }
 
-/// `WritePrivateProfileStringW(section, key, value, g_ini)`.
+/// Saves a value.
 pub fn ini_write(section: &str, key: &str, value: &str) -> bool {
-    let file = to_wide_z(&INI.borrow());
-    let sec = to_wide_z(section);
-    let k = to_wide_z(key);
-    let v = to_wide_z(value);
-    unsafe { WritePrivateProfileStringW(sec.as_ptr(), k.as_ptr(), v.as_ptr(), file.as_ptr()) != 0 }
+    ini_store().set(section, key, value).is_ok()
 }
 
 /// Deletes a key.
 pub fn ini_delete(section: &str, key: &str) -> bool {
-    let file = to_wide_z(&INI.borrow());
-    let sec = to_wide_z(section);
-    let k = to_wide_z(key);
-    unsafe { WritePrivateProfileStringW(sec.as_ptr(), k.as_ptr(), std::ptr::null(), file.as_ptr()) != 0 }
+    ini_store().delete(section, key).is_ok()
 }
 
 // ---------------------------------------------------------------- state of this module

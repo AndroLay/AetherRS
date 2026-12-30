@@ -140,8 +140,8 @@ fn parse_tz_offset_min(val: &str) -> Option<i32> {
         b'-' => -1,
         _ => return None,
     };
-    let hh = v[1..3].parse::<i32>().ok()?;
-    let mm = v[3..5].parse::<i32>().ok()?;
+    let hh = v.get(1..3)?.parse::<i32>().ok()?;
+    let mm = v.get(3..5)?.parse::<i32>().ok()?;
     if hh > 14 || mm >= 60 {
         return None;
     }
@@ -169,9 +169,9 @@ fn parse_dt_tz(val: &str, utc_off_min: i32, src_tz_off_min: Option<i32>) -> Opti
     if v.len() < 8 {
         return None;
     }
-    let y = parse_4(&v[0..4])?;
-    let m = parse_2(&v[4..6])?;
-    let d = parse_2(&v[6..8])?;
+    let y = parse_4(v.get(0..4)?)?;
+    let m = parse_2(v.get(4..6)?)?;
+    let d = parse_2(v.get(6..8)?)?;
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return None;
     }
@@ -182,8 +182,8 @@ fn parse_dt_tz(val: &str, utc_off_min: i32, src_tz_off_min: Option<i32>) -> Opti
     if v.len() < 13 {
         return Some((date, 0, true));
     }
-    let hh = parse_2(&v[9..11])? as i32;
-    let mm = parse_2(&v[11..13])? as i32;
+    let hh = parse_2(v.get(9..11)?)? as i32;
+    let mm = parse_2(v.get(11..13)?)? as i32;
     let mut total_min = hh * 60 + mm;
     let mut day_delta = 0i64;
     let shift = if v.ends_with('Z') || v.ends_with('z') {

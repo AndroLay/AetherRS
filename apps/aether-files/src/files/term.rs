@@ -853,18 +853,7 @@ fn settings_ini_path() -> std::path::PathBuf {
 }
 
 fn save_terminal_pref(val: &str) {
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn WritePrivateProfileStringW(app: *const u16, key: *const u16, val: *const u16, file: *const u16) -> i32;
-    }
-    let p = settings_ini_path();
-    let app = to_wide_z("files");
-    let key = to_wide_z("terminal");
-    let v = to_wide_z(val);
-    let f = to_wide_z(&p.to_string_lossy());
-    unsafe {
-        let _ = WritePrivateProfileStringW(app.as_ptr(), key.as_ptr(), v.as_ptr(), f.as_ptr());
-    }
+    let _ = crate::ini::IniStore::from_path(settings_ini_path()).set("files", "terminal", val);
 }
 
 /// Shell command: `[files] terminal=` in settings.ini, then pwsh, Windows PowerShell, and CMD.

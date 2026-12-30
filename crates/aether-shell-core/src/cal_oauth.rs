@@ -1540,7 +1540,7 @@ fn parse_iso_datetime(s: &str, local_off_min: i32, assume_utc: bool) -> Option<(
     let d: u8 = s.get(8..10)?.parse().ok()?;
     let hh: i32 = s.get(11..13)?.parse().ok()?;
     let mm: i32 = s.get(14..16)?.parse().ok()?;
-    let tail = &s[16..];
+    let tail = s.get(16..)?;
 
     let src_off_min: Option<i32> = if tail.ends_with('Z') || tail.ends_with('z') {
         Some(0)
@@ -1550,7 +1550,7 @@ fn parse_iso_datetime(s: &str, local_off_min: i32, assume_utc: bool) -> Option<(
         let (th, tm) = if let Some((a, b)) = tz.split_once(':') {
             (a.parse::<i32>().ok()?, b.parse::<i32>().ok()?)
         } else if tz.len() >= 4 {
-            (tz[0..2].parse::<i32>().ok()?, tz[2..4].parse::<i32>().ok()?)
+            (tz.get(0..2)?.parse::<i32>().ok()?, tz.get(2..4)?.parse::<i32>().ok()?)
         } else {
             (0, 0)
         };

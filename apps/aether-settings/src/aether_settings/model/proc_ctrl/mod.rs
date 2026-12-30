@@ -15,12 +15,6 @@ use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY
     HWND_BROADCAST, HWND_MESSAGE, WM_CLOSE,
 };
 
-#[link(name = "kernel32")]
-extern "system" {
-    fn GetPrivateProfileStringW(app: *const u16, key: *const u16, def: *const u16, out: *mut u16, n: u32, file: *const u16) -> u32;
-    fn WritePrivateProfileStringW(app: *const u16, key: *const u16, val: *const u16, file: *const u16) -> i32;
-}
-
 use super::schema::*;
 use super::sys_actions::{open, quick_set, quick_state, set_power_plan, Quick};
 use super::win_bg::{advance_background_now, pick_and_set_slideshow_folder, pick_and_set_wallpaper, WIN_SLIDESHOW_KEY};
@@ -102,13 +96,7 @@ impl Store {
             self.cache.borrow_mut().insert(k_key, now.clone());
             return now;
         }
-        let (s, k, f) = (to_wide_z(sec), to_wide_z(key), to_wide_z(&self.ini.to_string_lossy()));
-        let marker = to_wide_z("\u{1}");
-        let mut buf = vec![0u16; 2048];
-        // SAFETY: all strings are NUL-terminated; buffer sized to n.
-        let n = unsafe { GetPrivateProfileStringW(s.as_ptr(), k.as_ptr(), marker.as_ptr(), buf.as_mut_ptr(), buf.len() as u32, f.as_ptr()) };
-        let v = String::from_utf16_lossy(&buf[..n as usize]);
-        let out = (v != "\u{1}").then_some(v);
+        let out = crate::ini::IniStore::from_path(&self.ini).profile_string(sec, key);
         self.cache.borrow_mut().insert(k_key, out.clone());
         out
     }
@@ -146,10 +134,12 @@ impl Store {
             self.cache.borrow_mut().insert((sec.to_ascii_lowercase(), key.to_ascii_lowercase()), super::windows::get(key));
             return ok;
         }
-        let (s, k, f) = (to_wide_z(sec), to_wide_z(key), to_wide_z(&self.ini.to_string_lossy()));
-        let v = val.map(to_wide_z);
-        // SAFETY: NUL-terminated strings; a null value deletes the key.
-        let ok = unsafe { WritePrivateProfileStringW(s.as_ptr(), k.as_ptr(), v.as_ref().map_or(std::ptr::null(), |x| x.as_ptr()), f.as_ptr()) != 0 };
+        let ini = crate::ini::IniStore::from_path(&self.ini);
+        let ok = match val {
+            Some(v) => ini.set(sec, key, v),
+            None => ini.delete(sec, key),
+        }
+        .is_ok();
         if ok {
             let k_key = (sec.to_ascii_lowercase(), key.to_ascii_lowercase());
             self.cache.borrow_mut().insert(k_key, val.map(str::to_string));

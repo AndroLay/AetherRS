@@ -981,7 +981,9 @@ pub fn cal_activate(id: i32) {
         }
     } else if (PAN_ID_CAL_NOTIF_GRP..PAN_ID_CAL_NOTIF_GRP + CAL_NOTIF_VIS_MAX).contains(&id) {
         let slot = (id - PAN_ID_CAL_NOTIF_GRP) as usize;
-        if let Some(key) = CAL_NOTIF_GRPS.borrow().get(slot).cloned() {
+        // Taken out first: an `if let` would keep the list borrowed while the panel draws itself again.
+        let key = CAL_NOTIF_GRPS.borrow().get(slot).cloned();
+        if let Some(key) = key {
             let mut og = CAL_NOTIF_OPEN_GRP.borrow_mut();
             if og.eq_ignore_ascii_case(&key) {
                 og.clear();
@@ -996,7 +998,9 @@ pub fn cal_activate(id: i32) {
         }
     } else if (PAN_ID_CAL_NOTIF_GRP_X..PAN_ID_CAL_NOTIF_GRP_X + CAL_NOTIF_VIS_MAX).contains(&id) {
         let slot = (id - PAN_ID_CAL_NOTIF_GRP_X) as usize;
-        if let Some(key) = CAL_NOTIF_GRPS.borrow().get(slot).cloned() {
+        // Taken out first: an `if let` would keep the list borrowed while the panel draws itself again.
+        let key = CAL_NOTIF_GRPS.borrow().get(slot).cloned();
+        if let Some(key) = key {
             super::notif_worker::dismiss_notification_group(&key);
             let was_open = CAL_NOTIF_OPEN_GRP.borrow().eq_ignore_ascii_case(&key);
             if was_open {

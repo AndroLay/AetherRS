@@ -25,12 +25,6 @@ const DEFAULTS: [(&str, &str); 2] =
 /// Index of the "Edit services..." command (relative to the menu id base).
 const EDIT: usize = 39;
 
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetPrivateProfileSectionW(app: *const u16, out: *mut u16, n: u32, file: *const u16) -> u32;
-    fn WritePrivateProfileStringW(app: *const u16, key: *const u16, val: *const u16, file: *const u16) -> i32;
-}
-
 fn ini() -> std::path::PathBuf {
     std::env::current_exe()
         .ok()
@@ -40,16 +34,9 @@ fn ini() -> std::path::PathBuf {
 
 /// (name, command) from `[services]`, or the built-in examples when empty.
 fn load() -> Vec<(String, String)> {
-    let f = crate::wide::to_wide_z(&ini().to_string_lossy());
-    let s = crate::wide::to_wide_z("services");
-    let mut buf = vec![0u16; 16 * 1024];
-    // SAFETY: buf is large enough; the function writes at most buf.len() units.
-    let n = unsafe { GetPrivateProfileSectionW(s.as_ptr(), buf.as_mut_ptr(), buf.len() as u32, f.as_ptr()) } as usize;
-    let mut out: Vec<(String, String)> = buf[..n.min(buf.len())]
-        .split(|&c| c == 0)
-        .map(String::from_utf16_lossy)
-        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with(';'))
-        .filter_map(|l| l.split_once('=').map(|(k, v)| (k.trim().to_string(), v.trim().to_string())))
+    let mut out: Vec<(String, String)> = crate::ini::IniStore::from_path(ini())
+        .entries("services")
+        .into_iter()
         .filter(|(k, v)| !k.is_empty() && !v.is_empty())
         .take(EDIT)
         .collect();
@@ -173,22 +160,14 @@ pub(crate) fn run(w: &mut FmWin, i: usize) {
 /// "Edit services...": write the built-in examples if the section is empty, then open settings.ini in Notepad.
 fn edit(w: &mut FmWin) {
     let path = ini();
-    let f = crate::wide::to_wide_z(&path.to_string_lossy());
-    let s = crate::wide::to_wide_z("services");
-    let mut buf = vec![0u16; 4];
-    // SAFETY: a small buf is enough to detect an empty section.
-    let n = unsafe { GetPrivateProfileSectionW(s.as_ptr(), buf.as_mut_ptr(), buf.len() as u32, f.as_ptr()) };
-    if n == 0 {
+    let st = crate::ini::IniStore::from_path(&path);
+    if st.entries("services").is_empty() {
         let help = (
             "; Petunjuk",
             "Name=command  (%F all selected items, %f first item, %d current folder; already quoted)",
         );
         for (k, v) in std::iter::once(help).chain(DEFAULTS.iter().copied()) {
-            let (k, v) = (crate::wide::to_wide_z(k), crate::wide::to_wide_z(v));
-            // SAFETY: local NUL-terminated strings (WritePrivateProfileString keeps the file encoding).
-            unsafe {
-                let _ = WritePrivateProfileStringW(s.as_ptr(), k.as_ptr(), v.as_ptr(), f.as_ptr());
-            }
+            let _ = st.set("services", k, v);
         }
     }
     let ok = shell_exec(w.h, "notepad.exe", &quote(&path.to_string_lossy()), "");

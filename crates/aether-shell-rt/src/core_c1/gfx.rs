@@ -635,7 +635,7 @@ pub fn icon_from_parsing_name(name: &str, size: i32) -> Option<IWICBitmapSource>
     if let Some(own) = super::hooks::pack_icon(name, size) {
         return Some(own);
     }
-    if name.len() >= 4 && name[name.len() - 4..].eq_ignore_ascii_case(".exe") {
+    if name.len().checked_sub(4).and_then(|at| name.get(at..)).is_some_and(|e| e.eq_ignore_ascii_case(".exe")) {
         if let Some(src) = icon_from_exe_file(name, size) {
             return Some(src);
         }
