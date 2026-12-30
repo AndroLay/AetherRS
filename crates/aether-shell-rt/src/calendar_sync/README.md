@@ -10,7 +10,8 @@ Fetches the calendars and answers questions about them. The calendar, the notch,
 | `remind.rs` | which reminders are due |
 | `files.rs` | `calendars.txt`, `cal_cache.ics` and `cal_oauth_cache.tsv` |
 | `sync.rs` | fetching, signing in and out |
-| `edit.rs` | the form for an event |
+| `edit.rs` | the form for an event of Google |
+| `own_form.rs` | the form for an event of AetherRS's own calendar |
 
 Signing in itself, the tokens and Google's and Microsoft's answers are in `aether-shell-core/src/cal_oauth.rs`.
 

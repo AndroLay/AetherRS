@@ -281,7 +281,6 @@ fn agenda(c: &Colors, (lx, rx): (f32, f32), dy: f32, foc_t: f32, lt: &SYSTEMTIME
         };
         date_text(&sel_st, "ddd, d MMM", 32)
     };
-    let edits = crate::shell::calendar_sync::can_edit();
     let ag_y0 = sf(378.0) + dy;
     let ag_y1 = sf(404.0) + dy;
     let ag_cy = (ag_y0 + ag_y1) * 0.5;
@@ -304,12 +303,10 @@ fn agenda(c: &Colors, (lx, rx): (f32, f32), dy: f32, foc_t: f32, lt: &SYSTEMTIME
         glyph(0xE895, TF_GLYPH_SM.borrow().as_ref(), sy_l + ico_s * 0.5, ag_cy, sf(7.0), c_glyph, 1.0);
         ax = sy_l - sf(4.0);
     }
-    if edits {
-        let add_l = ax - sf(46.0);
-        bt_card(add_l, ag_y0 + sf(2.0), ax, ag_y1 - sf(2.0), sf(8.0), &c_chip, &c_line, 1.0);
-        pan_hover(add_l, ag_y0 + sf(2.0), ax, ag_y1 - sf(2.0), sf(8.0), ID_NEW);
-        wf_text_c("+ Add", TF_XS.borrow().as_ref(), (add_l + ax) * 0.5, ag_y0, ag_y1, &c_accent);
-    }
+    let add_l = ax - sf(46.0);
+    bt_card(add_l, ag_y0 + sf(2.0), ax, ag_y1 - sf(2.0), sf(8.0), &c_chip, &c_line, 1.0);
+    pan_hover(add_l, ag_y0 + sf(2.0), ax, ag_y1 - sf(2.0), sf(8.0), ID_NEW);
+    wf_text_c("+ Add", TF_XS.borrow().as_ref(), (add_l + ax) * 0.5, ag_y0, ag_y1, &c_accent);
 
     let mut urls = [const { String::new() }; 3];
     if !events.is_empty() {
@@ -323,7 +320,7 @@ fn agenda(c: &Colors, (lx, rx): (f32, f32), dy: f32, foc_t: f32, lt: &SYSTEMTIME
                 break;
             }
             let has_join = ev.meeting_url.is_some();
-            let own = edits && ev.uid.starts_with("gcal:");
+            let own = crate::shell::calendar_sync::can_change(ev);
             if own {
                 pan_hover(lx + sf(4.0), ry, rx - sf(4.0), ry + row_h - sf(2.0), sf(8.0), ID_EDIT + idx as i32);
             }

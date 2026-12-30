@@ -1,17 +1,42 @@
-//! Making, changing and deleting an event: a form on its own thread.
+//! Making, changing and deleting an event: a form on its own thread. This one is for events of Google; `own_form.rs` has
+//! the one for AetherRS's own calendar.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use aether_ical::CalEvent;
+use aether_ical::{CalDate, CalEvent};
 use windows::Win32::Foundation::HWND;
 
 use super::files::data_dir_path;
+use super::store::is_own;
 use super::sync::sync_async;
-use super::{today_and_min, STORE};
+use super::{own_form, today_and_min, STORE};
 
-/// Whether events can be made and changed here.
-pub fn can_edit() -> bool {
+pub(super) const NOT_A_TIME: &str = "Type the day like 2026-12-24 and the time like 14:30";
+pub(super) const NO_TITLE: &str = "The event needs a title";
+
+fn google() -> bool {
     STORE.lock().is_ok_and(|s| s.providers.google && !s.accounts.is_empty())
+}
+
+/// Whether this event can be changed here. One from a link can only be read.
+pub fn can_change(e: &CalEvent) -> bool {
+    is_own(e) || e.uid.starts_with("gcal:") && google()
+}
+
+pub(super) fn tr(s: &str) -> String {
+    crate::lang::tr(s).into_owned()
+}
+
+/// Shows a sentence and waits until it is read.
+pub(super) fn say(s: &str) {
+    let (a, b) = (crate::wide::to_wide_z(&tr(s)), crate::wide::to_wide_z(&tr("Calendar")));
+    // SAFETY: both texts end with a zero and live for the call.
+    unsafe { crate::lang::MessageBoxW(None, crate::wide::pcw(&a), crate::wide::pcw(&b), Default::default()) };
+}
+
+/// Minutes as a time of day: "09:05".
+pub(super) fn clock(m: i64) -> String {
+    format!("{:02}:{:02}", m / 60 % 24, m % 60)
 }
 
 /// "9", "9:30", "9.30" or "21:30" as minutes.
@@ -47,20 +72,20 @@ pub fn edit_event(day: (i32, u8, u8), event: Option<CalEvent>) {
     }
     let dir = data_dir_path();
     let run = move || {
-        let tr = |s: &str| crate::lang::tr(s).into_owned();
         let none = HWND::default();
-        let say = |s: &str| {
-            let (a, b) = (crate::wide::to_wide_z(&tr(s)), crate::wide::to_wide_z(&tr("Calendar")));
-            // SAFETY: both texts end with a zero and live for the call.
-            unsafe { crate::lang::MessageBoxW(None, crate::wide::pcw(&a), crate::wide::pcw(&b), Default::default()) };
-        };
         let id = event.as_ref().and_then(|e| e.uid.strip_prefix("gcal:")).map(str::to_string);
         let (_, now) = today_and_min();
         // The next full hour.
-        let next = (now / 60 + 1).min(22) * 60;
-        let clock = |m: u16| format!("{:02}:{:02}", m / 60 % 24, m % 60);
+        let next = i64::from(now / 60 + 1).min(22) * 60;
+        let here = event.is_some() || !google() || match ask(none, &tr("New event"), &[], &["In AetherRS", "In Google Calendar"]) {
+            Some(a) => a.button == 0,
+            None => return,
+        };
+        if id.is_none() && here {
+            return own_form::edit(CalDate::new(day.0, day.1, day.2).to_epoch_days(), next, event.as_ref());
+        }
         let mut t = match &event {
-            Some(e) => [e.title.clone(), e.location.clone(), String::new(), clock(if e.all_day { next } else { e.start_min }), clock(if e.all_day { next + 60 } else { e.end_min })],
+            Some(e) => [e.title.clone(), e.location.clone(), String::new(), clock(if e.all_day { next } else { e.start_min.into() }), clock(if e.all_day { next + 60 } else { e.end_min.into() })],
             None => [String::new(), String::new(), String::new(), clock(next), clock(next + 60)],
         };
         t[2] = format!("{:04}-{:02}-{:02}", day.0, day.1, day.2);
@@ -92,11 +117,11 @@ pub fn edit_event(day: (i32, u8, u8), event: Option<CalEvent>) {
             } else {
                 let (date, from, to) = (day_typed(&t[2]), time_typed(&t[3]), time_typed(&t[4]));
                 let (Some(date), Some(start_min), Some(end_min)) = (date, from, to) else {
-                    say("Type the day like 2026-12-24 and the time like 14:30");
+                    say(NOT_A_TIME);
                     continue;
                 };
                 if t[0].trim().is_empty() {
-                    say("The event needs a title");
+                    say(NO_TITLE);
                     continue;
                 }
                 let times = id.is_none() || t[2..] != first.0[2..] || all_day != first.1;

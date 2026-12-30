@@ -12,6 +12,7 @@
 
 mod edit;
 mod files;
+mod own_form;
 mod remind;
 mod store;
 mod sync;
@@ -30,7 +31,7 @@ use crate::prefs::ini_int;
 use crate::ids::WM_W12_CALSYNC;
 
 pub use crate::cal_oauth::{CalProvider, ConnectedProviders};
-pub use edit::{can_edit, day_typed, edit_event, time_typed};
+pub use edit::{can_change, day_typed, edit_event, time_typed};
 pub use files::{calendars_file_path, ensure_calendars_file, ensure_oauth_config_file, CALENDARS_TEMPLATE};
 pub use store::{
     auth_status, events_for_day, feed_count, has_events_on, next_imminent, remind, save_looked, upcoming_list,

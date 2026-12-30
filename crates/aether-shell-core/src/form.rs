@@ -165,17 +165,23 @@ pub fn ask(owner: HWND, title: &str, rows: &[Row], buttons: &[&str]) -> Option<A
                     fields.push((e, *fixed));
                 }
                 Row::Boxes { all, one } => {
+                    // More than three stand two by two, so that the form fits a small screen.
+                    let beside = if all.len() > 3 { 2 } else { 1 };
+                    let room = wide / beside;
                     for (i, (label, on)) in all.iter().enumerate() {
                         let kind = if *one { BS_AUTORADIOBUTTON } else { BS_AUTOCHECKBOX } as u32 | WS_TABSTOP.0 | if i == 0 { WS_GROUP.0 } else { 0 };
                         let id = boxes.len();
-                        let b = make(w!("BUTTON"), "", kind, WINDOW_EX_STYLE(0), [left, y, px(18.0), px(22.0)], BOX + id, plain);
+                        let x = left + room * (i as i32 % beside);
+                        let b = make(w!("BUTTON"), "", kind, WINDOW_EX_STYLE(0), [x, y, px(18.0), px(22.0)], BOX + id, plain);
                         // SS_NOTIFY | SS_CENTERIMAGE
-                        make(w!("STATIC"), &tr(label), 0x100 | 0x200, WINDOW_EX_STYLE(0), [left + px(22.0), y, wide - px(22.0), px(22.0)], LABEL + id, plain);
+                        make(w!("STATIC"), &tr(label), 0x100 | 0x200, WINDOW_EX_STYLE(0), [x + px(22.0), y, room - px(22.0), px(22.0)], LABEL + id, plain);
                         if *on {
                             SendMessageW(b, BM_SETCHECK, Some(WPARAM(BST_CHECKED.0 as usize)), None);
                         }
                         boxes.push(b);
-                        y += px(25.0);
+                        if (i as i32 + 1) % beside == 0 || i + 1 == all.len() {
+                            y += px(25.0);
+                        }
                     }
                     y += px(8.0);
                 }
