@@ -491,7 +491,7 @@ mod tests {
         assert_eq!(PerfMode::Balanced.surface_size(mon4k, false), (1920, 1080));
         assert_eq!(PerfMode::GpuAccelerated.surface_size(mon4k, false), (3840, 2160));
         assert!(PerfMode::RamEfficient.effective_fps(60) <= 24);
-        assert_eq!(PerfMode::Balanced.effective_fps(60), 30);
+        assert_eq!(PerfMode::Balanced.effective_fps(60), 60, "only saving memory lowers what was chosen");
         assert_eq!(PerfMode::GpuAccelerated.effective_fps(60), 60);
         assert!(PerfMode::RamEfficient.low_latency_decode());
         assert!(!PerfMode::GpuAccelerated.low_latency_decode());
