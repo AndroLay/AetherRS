@@ -747,8 +747,8 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
             crate::shell::emoji_ui::emo_toggle(); // Win+. / Win+;
         }
         0x5A => super::snap::snap_layout_menu(), // Win+Z: Snap Layouts
-        0x50 => shell_open_qs_sub(crate::shell::qs_sub::SUB_PROJECT), // Win+P: Project
-        0x4B => shell_open_qs_sub(crate::shell::qs_sub::SUB_PROJECT),    // Win+K: Cast
+        0x50 => shell_open_qs_sub(crate::features::quick_settings::pages::SUB_PROJECT), // Win+P: Project
+        0x4B => shell_open_qs_sub(crate::features::quick_settings::pages::SUB_PROJECT),    // Win+K: Cast
         0x24 => {
             // Win+Home: minimize every window except the active one
             let fg = unsafe { GetForegroundWindow() };

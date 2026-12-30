@@ -1,6 +1,5 @@
 //! Quick Settings (QS) and the screen's brightness through WMI.
 
-use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Arc;
 
@@ -10,8 +9,8 @@ use windows::Win32::Devices::Display::{
 };
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Devices::Radios::{Radio, RadioState};
-use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator};
-use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
+use windows::Win32::Media::Audio::{eConsole, eRender};
+use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize, CLSCTX_INPROC_SERVER,
     COINIT_MULTITHREADED, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, STGM_READ,
@@ -20,7 +19,7 @@ use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
 use windows::Win32::System::Variant::{
-    VariantClear, VariantInit, VARIANT, VT_BSTR, VT_I2, VT_I4, VT_LPWSTR, VT_UI1,
+    VariantClear, VariantInit, VT_BSTR, VT_I2, VT_I4, VT_LPWSTR, VT_UI1,
 };
 use windows::Win32::System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED};
 use windows::core::{Interface, BSTR};
@@ -28,10 +27,9 @@ use windows::Win32::System::Wmi::{
     IEnumWbemClassObject, IWbemClassObject, IWbemContext, IWbemLocator, IWbemServices, WbemLocator,
     WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE, WBEM_S_NO_ERROR,
 };
-use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 
-use super::prelude::*;
-use super::qs_sub::{SUB_ACCESS, SUB_AIR, SUB_BT, SUB_DARK, SUB_DEVICES, SUB_DISPLAY, SUB_HOTSPOT, SUB_NEARBY, SUB_NIGHT, SUB_NONE, SUB_POWER, SUB_PRIVACY, SUB_PROJECT, SUB_VPN};
+use crate::shell::prelude::*;
+use super::pages::{SUB_ACCESS, SUB_AIR, SUB_BT, SUB_DARK, SUB_DEVICES, SUB_DISPLAY, SUB_HOTSPOT, SUB_NEARBY, SUB_NIGHT, SUB_NONE, SUB_POWER, SUB_PRIVACY, SUB_PROJECT, SUB_VPN};
 
 // Sizes in dip (before the DPI scale).
 const QS_W: i32 = 400;
@@ -150,11 +148,6 @@ static QS_EDIT_TILES: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 /// Scales dip to px (integers).
 fn sd(v: i32) -> i32 {
     s(v as f32)
-}
-
-/// Scales dip to px (floats).
-fn sdf(v: i32) -> f32 {
-    sf(v as f32)
 }
 
 fn qs_vp_top() -> i32 {
@@ -628,7 +621,7 @@ fn qs_bri_read() {
 }
 
 fn monitor_bri_key() -> String {
-    let m = super::monitors::target_monitor().monitor;
+    let m = crate::shell::monitors::target_monitor().monitor;
     format!("mon_{}x{}_{}_{}", m.right - m.left, m.bottom - m.top, m.left, m.top)
 }
 
@@ -756,21 +749,21 @@ pub(super) fn qs_toggle_airplane() {
 }
 
 fn qs_toggle_hotspot() {
-    let on = !super::qs_link::hotspot().on;
-    super::qs_link::hotspot_set(on);
+    let on = !crate::shell::qs_link::hotspot().on;
+    crate::shell::qs_link::hotspot_set(on);
     qs_show_toast(if on { "Mobile hotspot: Turning on..." } else { "Mobile hotspot: Turning off..." });
 }
 
 fn qs_toggle_dnd() {
-    let on = !super::qs_ops::dnd_is_on();
+    let on = !crate::shell::qs_ops::dnd_is_on();
     QS_DND.set(on);
-    super::qs_ops::dnd_set(on);
+    crate::shell::qs_ops::dnd_set(on);
     qs_show_toast(if on { "Do not disturb: On" } else { "Do not disturb: Off" });
 }
 
 pub(super) fn qs_toggle_saver() {
-    let on = !super::qs_ops::battery_saver_on();
-    if !super::qs_ops::apply_battery_saver(on) {
+    let on = !crate::shell::qs_ops::battery_saver_on();
+    if !crate::shell::qs_ops::apply_battery_saver(on) {
         return qs_show_toast("Battery saver could not be changed");
     }
     QS_SAVER.set(on);
@@ -780,7 +773,7 @@ pub(super) fn qs_toggle_saver() {
 /// Dark or light, for programs and for Windows itself.
 pub(crate) fn qs_toggle_dark() {
     let dark = !QS_DARK.get();
-    if super::theme_fade::set_dark(dark, dark) {
+    if crate::shell::theme_fade::set_dark(dark, dark) {
         QS_DARK.set(dark);
     }
 }
@@ -798,7 +791,7 @@ pub(crate) fn qs_toggle_mute() {
 
 /// Dragging a slider: `lx` in content coordinates (without the panel's margin); `pan_down` says which slider.
 pub fn qs_drag(lx: f32) {
-    if super::qs_sub::drag(lx) {
+    if super::pages::drag(lx) {
         return;
     }
     let (l, r) = (QS_TRK_L.get(), QS_TRK_R.get());
@@ -943,7 +936,7 @@ pub fn rad_start(kind: i32, on: bool) -> bool {
 fn radio_toast(was: i32, now: i32, name: &str, glyph: u16) {
     if (was == 0 || was == 1) && (now == 0 || now == 1) && was != now {
         let text = format!("{name}: {}", if now == 1 { "On" } else { "Off" });
-        super::hotkeys::hk_toast(&text, glyph);
+        crate::shell::hotkeys::hk_toast(&text, glyph);
     }
 }
 
@@ -992,7 +985,7 @@ fn qs_tile_act(d: &QsTileDef) {
         QK_MIC => {
             qs_toggle_consent(QS_MIC_SUB);
             let allowed = qs_consent_allowed(QS_MIC_SUB);
-            super::qs_ops::set_mic_endpoint_mute(!allowed);
+            crate::shell::qs_ops::set_mic_endpoint_mute(!allowed);
             qs_show_toast(if allowed { "Microphone: Active" } else { "Microphone: Muted & blocked" });
         }
         QK_LOC => {
@@ -1000,7 +993,7 @@ fn qs_tile_act(d: &QsTileDef) {
             qs_show_toast(if qs_consent_allowed(QS_LOC_SUB) { "Location access: Allowed" } else { "Location access: Blocked" });
         }
         QK_SUB => {
-            super::qs_sub::open(d.page);
+            super::pages::open(d.page);
         }
         QK_RADIO => {
             let known = if d.radio == 1 { RAD_WIFI.get() } else { RAD_BT.get() };
@@ -1035,13 +1028,13 @@ pub fn qs_tile_hold(id: i32) {
     match d.page {
         PAGE_WIFI => panel_area::ask(Ask::Open(PN_WIFI, None)),
         SUB_NONE => qs_tile_act(d),
-        page => super::qs_sub::open(page),
+        page => super::pages::open(page),
     }
 }
 
 /// A click on something in Quick Settings.
 pub fn qs_activate(id: i32) {
-    if super::qs_sub::activate(id) {
+    if super::pages::activate(id) {
         return;
     }
     if qs_is_tile(id) {
@@ -1065,15 +1058,15 @@ pub fn qs_activate(id: i32) {
         PAN_ID_QS_RESET => qs_reset_hidden(),
         PAN_ID_QS_SET => {
             QS_EDIT_TILES.set(false);
-            panel_area::close_then(|| super::core_c3b::open_aether_settings(None));
+            panel_area::close_then(|| crate::shell::core_c3b::open_aether_settings(None));
         }
         PAN_ID_QS_WINDOWS => {
             panel_area::close_then(crate::to_windows::ask);
         }
         PAN_ID_QS_AUDIO => {
-            super::qs_sub::open(super::qs_sub::SUB_AUDIO);
+            super::pages::open(super::pages::SUB_AUDIO);
         }
-        PAN_ID_BRI_ICON => super::qs_sub::open(SUB_DISPLAY),
+        PAN_ID_BRI_ICON => super::pages::open(SUB_DISPLAY),
         _ => {} // PAN_ID_VOL_TRACK and PAN_ID_BRI_TRACK: qs_drag has handled a click on the track
     }
 }
@@ -1113,16 +1106,16 @@ pub fn qs_measure(cw: &mut i32, ch: &mut i32) {
     QS_DARK.set(!windows_uses_light());
     let mut sps = SYSTEM_POWER_STATUS::default();
     let ok = unsafe { GetSystemPowerStatus(&mut sps) }.is_ok();
-    QS_SAVER.set(ok && (sps.SystemStatusFlag & 1) != 0 || super::qs_ops::battery_saver_on());
-    QS_DND.set(super::qs_ops::dnd_is_on());
+    QS_SAVER.set(ok && (sps.SystemStatusFlag & 1) != 0 || crate::shell::qs_ops::battery_saver_on());
+    QS_DND.set(crate::shell::qs_ops::dnd_is_on());
     qs_bri_read();
     qs_audio_name();
-    super::qs_sub::refresh_bt();
-    super::qs_ops::vpn_refresh();
-    super::qs_link::hotspot_refresh();
-    super::nightlight::follow_windows();
+    super::pages::refresh_bt();
+    crate::shell::qs_ops::vpn_refresh();
+    crate::shell::qs_link::hotspot_refresh();
+    crate::shell::nightlight::follow_windows();
     rad_start(0, false); // the radios are read in the background; the tiles change when the result arrives
-    let work = super::monitors::target_monitor().work;
+    let work = crate::shell::monitors::target_monitor().work;
     let lay = qs_vlayout(s(96.0), work.bottom - work.top, BRI_VAL.get() >= 0);
     QS_VP_H.set(lay.vp_h);
     *ch = lay.total_h;
@@ -1148,7 +1141,7 @@ static QS_SCROLL_CUR: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 static QS_SCROLL_T: SyncCell<Cell<Option<std::time::Instant>>> = SyncCell::new(Cell::new(None));
 
 pub fn qs_scroll_tick() -> bool {
-    if super::qs_sub::is_open() {
+    if super::pages::is_open() {
         return false;
     }
     let now = std::time::Instant::now();
@@ -1242,14 +1235,14 @@ fn qs_on(d: &QsTileDef) -> bool {
         QST_DARK => QS_DARK.get(),
         QST_SAVER => QS_SAVER.get(),
         QST_AIRPLANE => QS_AIRPLANE.get(),
-        QST_HOTSPOT => super::qs_link::hotspot().on,
+        QST_HOTSPOT => crate::shell::qs_link::hotspot().on,
         QST_NIGHT => qs_is_night_light_on(),
-        QST_DND => super::qs_ops::dnd_is_on(),
+        QST_DND => crate::shell::qs_ops::dnd_is_on(),
         QST_NEARBY => qs_is_nearby_on(),
         QST_MIC => qs_consent_allowed(QS_MIC_SUB),
         QST_LOC => qs_consent_allowed(QS_LOC_SUB),
         QST_CAST => qs_is_casting_active(),
-        QST_VPN => super::qs_ops::vpn_is_any_connected(),
+        QST_VPN => crate::shell::qs_ops::vpn_is_any_connected(),
         _ => false,
     }
 }
@@ -1494,7 +1487,7 @@ fn qs_tile(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) {
     }
     let dyn_lbl;
     let lbl = if d.st == QST_BT {
-        dyn_lbl = super::qs_sub::bt_tile_label(on);
+        dyn_lbl = super::pages::bt_tile_label(on);
         dyn_lbl.as_str()
     } else {
         d.label
@@ -1572,7 +1565,7 @@ fn qs_hero_pill(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) 
         }
     } else if d.st == QST_BT {
         if on {
-            let lbl = super::qs_sub::bt_tile_label(true);
+            let lbl = super::pages::bt_tile_label(true);
             if lbl.eq_ignore_ascii_case("Bluetooth") { "On".to_string() } else { lbl }
         } else {
             "Off".to_string()
@@ -1769,8 +1762,8 @@ fn qs_clip_pop() {
 
 /// Draws all of Quick Settings. Called from features/panel/contents.rs.
 pub fn qs_draw(w: f32, h: f32) {
-    if super::qs_sub::is_open() {
-        super::qs_sub::draw(w, h);
+    if super::pages::is_open() {
+        super::pages::draw(w, h);
         return;
     }
     let cw = (w + 0.5) as i32;

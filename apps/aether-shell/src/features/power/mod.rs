@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 
 use crate::shell::prelude::*;
-use crate::shell::qs_sub;
+use crate::features::quick_settings::pages;
 use crate::sync::SyncCell;
 use crate::wide::{pcw, to_wide_z};
 use state::{History, Modes, State};
@@ -132,13 +132,13 @@ pub fn activate(id: i32) {
         read_modes();
         w12_invalidate(PAN.get(), None, false);
     } else if id == ID_SET {
-        panel_area::quick_settings(qs_sub::SUB_POWER);
+        panel_area::quick_settings(pages::SUB_POWER);
     } else if id == ID_MORE {
         more_menu();
     } else if id >= ID_MODE && id < ID_MODE + 3 {
         // a custom plan: not changed from here
         if with(|s| s.modes.custom) || !plan::can_set_mode() {
-            return panel_area::quick_settings(qs_sub::SUB_POWER); // it says why there is nothing to choose
+            return panel_area::quick_settings(pages::SUB_POWER); // it says why there is nothing to choose
         }
         if plan::set_mode(id - ID_MODE) {
             read_modes();

@@ -122,8 +122,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                     }
                 }
                 3 => {
-                    let keep_sub = crate::shell::qs_sub::tick();
-                    let keep_qs = crate::shell::qs::qs_scroll_tick();
+                    let keep_sub = crate::features::quick_settings::pages::tick();
+                    let keep_qs = crate::features::quick_settings::frame::qs_scroll_tick();
                     if keep_sub || keep_qs {
                         view::render(h);
                     } else {
@@ -246,7 +246,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             }
             if down == PAN_ID_VOL_TRACK
                 || down == PAN_ID_BRI_TRACK
-                || crate::shell::qs_sub::is_drag_id(down)
+                || crate::features::quick_settings::pages::is_drag_id(down)
             {
                 PAN_DRAG.set(true);
                 SetCapture(h);

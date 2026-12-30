@@ -1,7 +1,7 @@
 //! Vertical layout checks for the Quick Settings panel: tiles, sliders and footer must not overlap,
 //! must stay inside the work area, and scrolling must reach the last tile row.
 //! Run with `cargo test --test qs_layout`. Pure geometry: no window or DirectWrite needed.
-use aether_rs::shell::qs::{qs_footer_rects, qs_vlayout, QsVLayout};
+use aether_rs::features::quick_settings::frame::{qs_footer_rects, qs_vlayout, QsVLayout};
 
 // 96 = 100%, 120 = 125%, 144 = 150%, 192 = 200%
 const DPIS: [i32; 4] = [96, 120, 144, 192];
@@ -73,7 +73,7 @@ fn grid_height_matches_four_rows_at_every_scale() {
 // Slider rows: label, track and percent text must not overlap and must fit the panel width.
 #[test]
 fn slider_track_sits_between_label_and_percent() {
-    use aether_rs::shell::qs::qs_slider_cols;
+    use aether_rs::features::quick_settings::frame::qs_slider_cols;
     // 340 and 420 logical px: narrow and wide panel content widths
     for dpi in DPIS {
         for w in [340, 420] {

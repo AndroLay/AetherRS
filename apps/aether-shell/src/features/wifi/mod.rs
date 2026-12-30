@@ -12,7 +12,8 @@ use std::cell::RefCell;
 use std::sync::atomic::Ordering;
 
 use crate::shell::prelude::*;
-use crate::shell::{hotkeys, qs_sub};
+use crate::features::quick_settings::pages;
+use crate::shell::hotkeys;
 use crate::sync::SyncCell;
 use state::{Cmd, Request, State};
 
@@ -113,7 +114,7 @@ pub fn activate(id: i32) {
         panel_area::own_settings("--page=network");
     } else if id == ID_PERM {
         // Windows only names the networks when apps may ask for the location.
-        panel_area::quick_settings(qs_sub::SUB_PRIVACY);
+        panel_area::quick_settings(pages::SUB_PRIVACY);
     } else if id == ID_MORE {
         panel_area::leave_for("ms-availablenetworks:");
     } else if id == ID_LOGIN {

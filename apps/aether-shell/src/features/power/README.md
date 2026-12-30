@@ -20,7 +20,7 @@ Windows. (`docs/decisions/0001-features-in-the-shell.md`)
 | --- | --- |
 | The panel (`features/panel/contents.rs`): `measure`, `draw`, `activate` | `measure` also reads the plan |
 | The battery timer (`aether-shell-rt/src/core_c1/clock_bat.rs`, through `hooks.rs`): `note` | the charge of this hour |
-| Quick Settings (`shell/qs_more.rs`): `mode`, `set_mode` | the same modes on its page |
+| Quick Settings (`features/quick_settings/more.rs`): `mode`, `set_mode` | the same modes on its page |
 
 ## Rules here
 

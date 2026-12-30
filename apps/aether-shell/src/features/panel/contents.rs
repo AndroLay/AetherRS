@@ -3,7 +3,8 @@
 
 use super::serve;
 use crate::features::{calendar, power, wifi};
-use crate::shell::{prelude::*, qs_sub};
+use crate::features::quick_settings::pages;
+use crate::shell::prelude::*;
 
 pub(super) fn draw(w: f32, h: f32) {
     match PANEL_OPEN.get() {
@@ -52,7 +53,7 @@ pub(super) fn leave(id: i32) {
             start_reset();
         }
         PN_QS => {
-            qs_sub::close();
+            pages::close();
             // release the WMI brightness connection: nothing keeps working while the panel is closed
             qs_release();
         }
@@ -69,13 +70,13 @@ pub(super) fn hold(id: i32) {
 
 /// A key for a page of Quick Settings. `false`: the page has no use for it.
 pub(super) fn page_key(key: u16) -> bool {
-    let used = PANEL_OPEN.get() == PN_QS && qs_sub::on_key(key);
+    let used = PANEL_OPEN.get() == PN_QS && pages::on_key(key);
     serve();
     used
 }
 
 pub(super) fn page_char(c: u16) -> bool {
-    let used = PANEL_OPEN.get() == PN_QS && qs_sub::on_char(c);
+    let used = PANEL_OPEN.get() == PN_QS && pages::on_char(c);
     serve();
     used
 }
@@ -84,7 +85,7 @@ pub(super) fn page_char(c: u16) -> bool {
 pub(super) fn wheel(delta: i32, y: i32) -> bool {
     match PANEL_OPEN.get() {
         PN_QS => {
-            if !qs_sub::on_wheel(delta) {
+            if !pages::on_wheel(delta) {
                 // above a slider: change its value; otherwise scroll the tiles
                 qs_wheel(delta, y);
             }

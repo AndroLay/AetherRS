@@ -907,7 +907,7 @@ pub fn shell_app_command(cmd: i32, dev: u32) -> bool {
         }
         true
     } else if c == APPCOMMAND_VOLUME_MUTE.0 {
-        super::qs::qs_toggle_mute();
+        crate::features::quick_settings::frame::qs_toggle_mute();
         true
     } else if c == APPCOMMAND_MEDIA_PREVIOUSTRACK.0 {
         if app_cmd_skip_allowed() {
@@ -1676,7 +1676,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                     // Transparency effects is announced the same way; load_theme above already reloads the glass.
                     mica_reload_wallpaper_if_changed(true, false);
                 }
-                super::qs::QS_DARK.set(!windows_uses_light());
+                crate::features::quick_settings::frame::QS_DARK.set(!windows_uses_light());
                 GLOW_DIRTY.set(true);
                 invalidate_pills(true, true);
                 if PANEL_OPEN.get() >= 0 {
@@ -1855,11 +1855,11 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         action_run: super::hotkeys::action_run,
         app_menu: super::core_c3b::app_menu,
         winx_menu: super::winx::winx_menu,
-        rad_bt_get: || super::qs::RAD_BT.get(),
-        rad_start: super::qs::rad_start,
+        rad_bt_get: || crate::features::quick_settings::frame::RAD_BT.get(),
+        rad_start: crate::features::quick_settings::frame::rad_start,
         toggle_dark: || {
-            super::qs::QS_DARK.set(super::theme_fade::dark_now().0);
-            super::qs::qs_toggle_dark();
+            crate::features::quick_settings::frame::QS_DARK.set(super::theme_fade::dark_now().0);
+            crate::features::quick_settings::frame::qs_toggle_dark();
         },
         bar_hide_get: || super::barhide::BAR_HIDE.get(),
         bar_hide_set: |v| super::barhide::BAR_HIDE.set(v),

@@ -13,30 +13,25 @@
 //! display: Windows gives that list to nobody but itself.
 
 use std::cell::{Cell, RefCell};
-use std::ffi::c_void;
 use std::time::Instant;
 
-use windows::core::{Interface, GUID, HRESULT, PCWSTR};
-use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::core::{Interface, PCWSTR};
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Brush, ID2D1StrokeStyle, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Media::Audio::{
-    eCommunications, eConsole, eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2,
-    IMMDevice, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
-    ERole,
+    eConsole, eRender, IAudioSessionControl2, IAudioSessionManager2,
+    IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
 };
-use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
-use windows::Win32::System::Variant::VT_LPWSTR;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_ESCAPE, VK_RETURN, VK_TAB};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_TAB};
 use windows_numerics::Vector2;
 
-use super::prelude::*;
-use super::qs_ops::{self, BtAuthKind, DisplaySummary, ProjectMode};
+use crate::shell::prelude::*;
+use crate::shell::qs_ops::{self, BtAuthKind, DisplaySummary, ProjectMode};
 use crate::sync::SyncCell;
 
 pub const SUB_NONE: i32 = 0;
@@ -49,7 +44,7 @@ pub const SUB_NIGHT: i32 = 6;
 pub const SUB_ACCESS: i32 = 7;
 pub const SUB_NEARBY: i32 = 8;
 pub const SUB_DEVICES: i32 = 9;
-// The pages from here on are in qs_more.rs.
+// The pages from here on are in `more.rs`.
 pub const SUB_DARK: i32 = 11;
 pub const SUB_AIR: i32 = 12;
 pub const SUB_HOTSPOT: i32 = 13;
@@ -144,7 +139,7 @@ pub fn close() {
     VPN_USER_BUF.borrow_mut().clear();
     VPN_PASS_BUF.borrow_mut().clear();
     qs_ops::bt_cancel_auth();
-    super::qs_more::closed();
+    super::more::closed();
 }
 
 /// Back to the beginning of the page: what comes next stands there.
@@ -161,13 +156,13 @@ pub fn open(sub: i32) {
     SUB_LAST_TICK.set(Some(Instant::now()));
     BT_PIN_BUF.borrow_mut().clear();
     *VPN_CRED_TARGET.borrow_mut() = None;
-    super::qs_more::opened(sub);
+    super::more::opened(sub);
     match sub {
         SUB_BT => {
             qs_ops::bt_refresh_fast();
             // Whoever opens this page looks for a device. But searching makes the sound of a connected headset stutter, so
             // then it waits for the button.
-            if super::qs::RAD_BT.get() == 1 && !qs_ops::bt_devices().iter().any(|d| d.connected) {
+            if super::frame::RAD_BT.get() == 1 && !qs_ops::bt_devices().iter().any(|d| d.connected) {
                 qs_ops::bt_start_scan();
             }
         }
@@ -279,7 +274,7 @@ pub fn on_key(vk: u16) -> bool {
         return false;
     }
     let sub = ACTIVE_SUB.get();
-    if super::qs_more::on_key(sub, vk) {
+    if super::more::on_key(sub, vk) {
         return true;
     }
     if sub == SUB_BT {
@@ -349,7 +344,7 @@ pub fn on_char(ch: u16) -> bool {
     let Some(c) = char::from_u32(ch as u32) else {
         return false;
     };
-    if super::qs_more::on_char(ch) {
+    if super::more::on_char(ch) {
         return true;
     }
     let sub = ACTIVE_SUB.get();
@@ -646,7 +641,7 @@ pub(super) fn draw_card(x0: f32, y0: f32, x1: f32, y1: f32, rad: f32, fill: D2D1
     let rt_g = RT.borrow();
     let br_g = BR.borrow();
     if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
-        let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT {
+        let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
             rect: rf(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5),
             radiusX: rad,
             radiusY: rad,
@@ -670,7 +665,7 @@ pub(super) fn draw_toggle(cx: f32, cy: f32, on: bool, id: i32) {
         let rt_g = RT.borrow();
         let br_g = BR.borrow();
         if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
-            let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT {
+            let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
                 rect: rf(x0 + 0.5, y0 + 0.5, x0 + tw - 0.5, y0 + th - 0.5),
                 radiusX: th * 0.5,
                 radiusY: th * 0.5,
@@ -784,7 +779,7 @@ pub fn draw(w: f32, h: f32) {
 
     let (title, subtitle, has_toggle, toggle_on): (&str, String, bool, bool) = match sub {
         SUB_BT => {
-            let bt_on = super::qs::RAD_BT.get() == 1;
+            let bt_on = super::frame::RAD_BT.get() == 1;
             let st = if qs_ops::bt_is_scanning() {
                 "Looking for devices nearby...".into()
             } else if !bt_on {
@@ -822,9 +817,9 @@ pub fn draw(w: f32, h: f32) {
             ("Display", sub_s, false, false)
         }
         SUB_NIGHT => {
-            let on = super::nightlight::is_on();
+            let on = crate::shell::nightlight::is_on();
             let sub_s = if on {
-                format!("On · {}K warm tint", super::nightlight::current_kelvin())
+                format!("On · {}K warm tint", crate::shell::nightlight::current_kelvin())
             } else {
                 "Off".into()
             };
@@ -842,7 +837,7 @@ pub fn draw(w: f32, h: f32) {
         }
         SUB_DEVICES => ("Devices", "Audio, Bluetooth & printers".into(), false, false),
         _ => {
-            let (t, s, on) = super::qs_more::header(sub);
+            let (t, s, on) = super::more::header(sub);
             (t, s, on.is_some(), on.unwrap_or(false))
         }
     };
@@ -900,12 +895,12 @@ pub fn draw(w: f32, h: f32) {
         SUB_DISPLAY => draw_display_body(lx, rx, &mut cy_pos),
         SUB_NIGHT => {
             draw_night_body(lx, rx, &mut cy_pos);
-            super::qs_more::night_schedule(lx, rx, &mut cy_pos, body_top, body_bot);
+            super::more::night_schedule(lx, rx, &mut cy_pos, body_top, body_bot);
         }
         SUB_ACCESS => draw_access_body(lx, rx, &mut cy_pos),
         SUB_NEARBY => draw_nearby_body(lx, rx, &mut cy_pos),
         SUB_DEVICES => draw_devices_body(lx, rx, &mut cy_pos),
-        _ => super::qs_more::draw(sub, lx, rx, &mut cy_pos, body_top, body_bot),
+        _ => super::more::draw(sub, lx, rx, &mut cy_pos, body_top, body_bot),
     }
 
     clip_pop();
@@ -926,7 +921,7 @@ pub fn draw(w: f32, h: f32) {
 
 fn draw_bt_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
     let pal = *PALETTE.borrow();
-    let bt_on = super::qs::RAD_BT.get() == 1;
+    let bt_on = super::frame::RAD_BT.get() == 1;
 
     // Inline Pairing / Auth Card (PIN / Passkey / Numeric Comparison)
     if let Some(prompt) = qs_ops::bt_auth_prompt() {
@@ -1193,7 +1188,7 @@ fn draw_audio_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
             // Draw real application executable icon on the top-left of the card (fallback to speaker glyph for System Sounds)
             let mut drew_ico = false;
             if !a.is_system && !a.exe_path.is_empty() {
-                if let Some(src) = super::filesearch::fs_icon(&a.exe_path, 0, s(20.0).max(16)) {
+                if let Some(src) = crate::shell::filesearch::fs_icon(&a.exe_path, 0, s(20.0).max(16)) {
                     if let Some(rt) = RT.borrow().as_ref() {
                         if let Ok(bmp) = unsafe { rt.CreateBitmapFromWicBitmap(&src, None) } {
                             let dst = rf(lx + sf(11.0), *y + sf(6.0), lx + sf(29.0), *y + sf(24.0));
@@ -1287,7 +1282,7 @@ fn draw_vpn_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
         *y = c1 + sf(12.0);
     }
 
-    if super::qs_more::vpn_form(lx, rx, y, vt, vb) {
+    if super::more::vpn_form(lx, rx, y, vt, vb) {
         return;
     }
     let list = qs_ops::vpn_entries();
@@ -1337,14 +1332,14 @@ fn draw_vpn_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
                     fill_rr(main_r + sf(2.0), cy - sf(14.0), mid - sf(2.0), cy + sf(14.0), sf(8.0), pal.hover, 1.0);
                 }
                 glyph(0xE8D7, TF_GLYPH_SM.borrow().as_ref(), (main_r + mid) * 0.5, cy, sf(9.0), pal.sub, 1.0);
-                if super::qs_more::vpn_bin(i, &v.name, mid, rx, ct, cb) {
+                if super::more::vpn_bin(i, &v.name, mid, rx, ct, cb) {
                     text("Click again to remove", TF_SUB.borrow().as_ref(), lx + sf(48.0), *y + sf(38.0), main_r, r1 + sf(4.0), pal.accent_ink, 1.0);
                 }
             }
         }
         *y += row_h;
     }
-    super::qs_more::vpn_add_button(lx, rx, y, vt, vb);
+    super::more::vpn_add_button(lx, rx, y, vt, vb);
 }
 
 fn draw_project_body(lx: f32, rx: f32, y: &mut f32) {
@@ -1441,8 +1436,8 @@ fn draw_display_body(lx: f32, rx: f32, y: &mut f32) {
 
 fn draw_night_body(lx: f32, rx: f32, y: &mut f32) {
     let pal = *PALETTE.borrow();
-    let on = super::nightlight::is_on();
-    let kelvin = super::nightlight::chosen_kelvin().clamp(1500, 6500);
+    let on = crate::shell::nightlight::is_on();
+    let kelvin = crate::shell::nightlight::chosen_kelvin().clamp(1500, 6500);
     // Warmth fraction: 0.0 = 6500K (cool), 1.0 = 1500K (warmest)
     let warmth = (6500.0 - kelvin as f32) / (6500.0 - 1500.0);
 
@@ -1591,16 +1586,16 @@ pub fn activate(id: i32) -> bool {
         }
         SUB_ID_SET => {
             let page = settings_page(sub);
-            panel_area::close_then(move || super::core_c3b::open_aether_settings(Some(&format!("--page={page}"))));
+            panel_area::close_then(move || crate::shell::core_c3b::open_aether_settings(Some(&format!("--page={page}"))));
         }
         SUB_ID_TOGGLE => {
             if sub == SUB_BT {
-                let on = super::qs::RAD_BT.get() == 1;
-                super::qs::rad_start(3, !on);
+                let on = super::frame::RAD_BT.get() == 1;
+                super::frame::rad_start(3, !on);
             } else if sub == SUB_NIGHT {
-                let _ = super::nightlight::toggle();
+                let _ = crate::shell::nightlight::toggle();
             } else {
-                super::qs_more::switch(sub);
+                super::more::switch(sub);
             }
             if !PAN.get().0.is_null() {
                 w12_invalidate(PAN.get(), None, false);
@@ -1651,7 +1646,7 @@ pub fn activate(id: i32) -> bool {
             return true;
         }
         851..=899 => {
-            super::qs_more::activate(sub, id);
+            super::more::activate(sub, id);
             return true;
         }
         _ => {}
@@ -1774,7 +1769,7 @@ pub fn drag(lx: f32) -> bool {
         if r > l {
             let warmth = ((lx - l) / (r - l)).clamp(0.0, 1.0);
             let k = (6500.0 - warmth * (6500.0 - 1500.0)).round() as u32;
-            super::nightlight::set_kelvin(k);
+            crate::shell::nightlight::set_kelvin(k);
             if !PAN.get().0.is_null() {
                 w12_invalidate(PAN.get(), None, false);
             }

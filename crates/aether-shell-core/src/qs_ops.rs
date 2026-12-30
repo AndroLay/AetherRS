@@ -1880,7 +1880,7 @@ pub fn nearby_set_level(level: u32) {
     );
 }
 
-/// Made-up devices for the pictures (qs_preview.rs).
+/// Made-up devices for the pictures (quick_settings/preview.rs).
 #[cfg(debug_assertions)]
 pub fn sample() {
     let d = |name: &str, connected, remembered, le: &str| BtDevice { address: 0, cod: 0, name: name.into(), connected, remembered, glyph: bt_glyph_for_class(0, name), le: le.into() };

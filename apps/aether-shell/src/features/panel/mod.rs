@@ -41,7 +41,7 @@ fn serve() {
                 let (anchor, bar) = with(|s| (s.anchor, s.bar));
                 panel_open(id, anchor, bar);
                 if let Some(page) = page {
-                    crate::shell::qs_sub::open(page);
+                    crate::features::quick_settings::pages::open(page);
                 }
             }
         }
@@ -51,7 +51,7 @@ fn serve() {
 /// One of Quick Settings' pages, when Quick Settings is open.
 pub fn show_page(page: i32) {
     if PANEL_OPEN.get() == PN_QS {
-        crate::shell::qs_sub::open(page);
+        crate::features::quick_settings::pages::open(page);
         serve();
     }
 }

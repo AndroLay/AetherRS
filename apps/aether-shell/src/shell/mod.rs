@@ -25,11 +25,6 @@ pub mod start;
 pub mod start_draw;
 pub mod start_ctx;
 pub mod livewall_host;
-pub mod qs;
-pub mod qs_more;
-#[cfg(debug_assertions)]
-pub mod qs_preview;
-pub mod qs_sub;
 pub mod hotkeys;
 pub mod shot_area;
 pub mod screen_rec;
