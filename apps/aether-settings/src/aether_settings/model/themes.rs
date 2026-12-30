@@ -57,8 +57,6 @@ pub const LOOK: &[(&str, &str)] = &[
     ("shell", "notchcolor"),
     ("shell", "notchaccent"),
     ("shell", "notchcompact"),
-    ("shell", "notchalways"),
-    ("shell", "notchhud"),
     ("shell", "widgets"),
     ("windows", "tilelayout"),
     ("windows", "tilegap"),
@@ -72,18 +70,6 @@ pub const LOOK: &[(&str, &str)] = &[
     ("shell", "barspace"),
     ("shell", "barzoom"),
     ("shell", "notchsize"),
-    ("shell", "notchnote"),
-    ("shell", "npage_home"),
-    ("shell", "npage_downloads"),
-    ("shell", "npage_shelf"),
-    ("shell", "npage_timer"),
-    ("shell", "npage_notes"),
-    ("shell", "npage_notifications"),
-    ("shell", "npage_calendar"),
-    ("shell", "ncard_clock"),
-    ("shell", "ncard_media"),
-    ("shell", "ncard_timer"),
-    ("shell", "ncard_system"),
     ("shell", "sounds"),
     ("shell", "barstart"),
     ("shell", "notchwidth"),
@@ -113,18 +99,17 @@ const MORE_LOOK: &[(&str, &str)] = &[
     ("shell", "bardesktop"),
     ("shell", "bartitle"),
     ("shell", "kbdlang"),
-    ("shell", "notchpages"),
-    ("shell", "notchcards"),
     ("shell", "iconpack"),
     ("shell", "cursorpack"),
     ("shell", "iconframe"),
-    ("shell", "notchmain"),
-    ("shell", "npage_custom"),
     ("shell", "uifont"),
     ("shell", "uifontscale"),
     ("shell", "splashstyle"),
     ("shell", "notchcurve"),
     ("shell", "notchthick"),
+    ("shell", "notchtop"),
+    ("shell", "notchfont"),
+    ("shell", "notchicons"),
 ];
 
 /// How many settings a theme had before 0.7: older files say nothing about the rest, so it stays as it is.
@@ -147,13 +132,14 @@ fn whole_look() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
     WHOLE.iter()
 }
 
-/// 10 independent personalization categories that compose a Global Theme (O3/O4).
+/// The independent personalization categories that compose a Global Theme (O3/O4).
 pub const PARTS: &[(&str, &str, &str)] = &[
     ("p_icons", "Icon Theme", "App, system, folder, and file icons (reversible presentation layer)"),
     ("p_cursors", "Cursor Theme", "Pointer styles across cursor states"),
     ("p_colors", "Color Scheme", "Dark or light mode, accent color, surfaces, borders, and File Explorer colors"),
     ("p_background", "Wallpaper Theme", "Desktop wallpaper, slideshow, and live wallpaper"),
-    (SHAPE, "Desktop & Shell Style", "Taskbar shape and colors, dock/top bar, notch, notifications, and Alt+Tab"),
+    (SHAPE, "Desktop & Shell Style", "Taskbar shape and colors, dock/top bar, notifications, and Alt+Tab"),
+    (NOTCH, "Notch", "Whether it is shown, its shape, size, and colors. Never its pages, or a notch you changed yourself"),
     ("p_desktop", "Widget Theme & Layout", "Desktop widgets, layout, and window tiling gaps"),
     ("p_typography", "Font & Typography Theme", "UI font family and scale for AetherRS surfaces"),
     ("p_sounds", "Sound Theme", "Notification and interaction audio feedback"),
@@ -163,9 +149,24 @@ pub const PARTS: &[(&str, &str, &str)] = &[
 
 /// The part of a theme most people have made their own already.
 const SHAPE: &str = "p_bar";
+const NOTCH: &str = "p_notch";
+
+/// What themes said about the notch before 0.8: its pages and cards, and what it does. That is the user's alone.
+fn no_longer(line: &str) -> bool {
+    let k = line.strip_prefix("shell.").unwrap_or_default();
+    k.starts_with("npage_") || k.starts_with("ncard_")
+        || matches!(k, "notchalways" | "notchhud" | "notchnote" | "notchpages" | "notchcards" | "notchmain")
+}
+
+/// Whether a theme may change this part when nobody is asked.
+fn wants(store: &Store, part: &str) -> bool {
+    let own = part == NOTCH && store.get("shell", aether_schema::notch_look::OWN).as_deref() == Some("1");
+    !own && store.get("themes", part).as_deref() != Some("0")
+}
 
 pub fn part_of(sec: &str, key: &str) -> &'static str {
     match (sec, key) {
+        ("shell", k) if k.starts_with("notch") => NOTCH,
         ("livewall", _) => "p_background",
         ("windows", _) | (_, "widgets") => "p_desktop",
         (_, "iconpack" | "iconframe") => "p_icons",
@@ -173,9 +174,9 @@ pub fn part_of(sec: &str, key: &str) -> &'static str {
         (_, "uifont" | "uifontscale") => "p_typography",
         (_, "sounds") => "p_sounds",
         (_, "splashstyle") => "p_splash",
-        (_, "glass" | "animpreset" | "corners" | "barcorners" | "alttabanim" | "notchanim" | "notchcorners") => "p_animations",
+        (_, "glass" | "animpreset" | "corners" | "barcorners" | "alttabanim") => "p_animations",
         (_, k) if k.starts_with("barzoom") => "p_animations",
-        ("files", _) | (_, "theme" | "accent" | "tbcolormode" | "tbcolor" | "tbopacity" | "notchcolor" | "notchaccent" | "notchopacity") => "p_colors",
+        ("files", _) | (_, "theme" | "accent" | "tbcolormode" | "tbcolor" | "tbopacity") => "p_colors",
         _ => SHAPE,
     }
 }
@@ -211,6 +212,8 @@ pub struct Theme {
     pub whole: bool,
     /// `widgets.ini`: which widgets there are, where, and how they look. Nothing they show.
     pub widgets: Option<String>,
+    /// The notch in it is one the user changed. Only for looks that are kept to go back to, never for others.
+    pub own: bool,
     /// The pack it wants, when that is not here, and the lines this version does not know.
     pub lost_pack: Option<String>,
     pub unknown: usize,
@@ -290,7 +293,7 @@ impl Look {
     }
 
     fn changes(&self, store: &Store, part: &str) -> bool {
-        self.back || store.get("themes", part).as_deref() != Some("0")
+        self.back || wants(store, part)
     }
 
     /// What this theme makes of a setting. None = it stays as it is now, Some(None) = its usual value.
@@ -320,8 +323,8 @@ pub fn look(i: usize) -> Option<std::sync::Arc<Look>> {
 
 /// Would the page of this setting offer `value`?
 pub fn fits(all: &[Page], sec: &str, key: &str, value: &str) -> bool {
-    if sec == "shell" && matches!(key, "barorder" | "notchpages" | "notchcards") {
-        // `bar_plan::read_order` and `notch::chosen` leave out names they do not know.
+    if sec == "shell" && key == "barorder" {
+        // `bar_plan::read_order` leaves out names it does not know.
         return value.len() <= 400 && value.bytes().all(|b| b.is_ascii_lowercase() || b == b',');
     }
     let Some(it) = all.iter().flat_map(|p| &p.items).find(|i| i.sec == sec && i.key == key) else {
@@ -367,10 +370,18 @@ fn clean(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).take(60).collect::<String>().trim().to_string()
 }
 
+/// The shapes of the notch have the names of 0.8 (`notch_look::shape_before_0_8`).
+const NEW_SHAPES: &str = "#shapes = 2\n";
+
 pub fn write(t: &Theme) -> String {
     let mut o = format!("{FIRST_LINE}\nname = {}\n", clean(&t.name));
+    // Lines with # are passed over by versions that don't know them.
+    o.push_str(NEW_SHAPES);
     if t.whole {
         o.push_str("whole = 1\n");
+    }
+    if t.own {
+        o.push_str("#own = 1\n");
     }
     for (s, k, v) in &t.values {
         o.push_str(&format!("{s}.{k} = {v}\n"));
@@ -395,6 +406,7 @@ pub fn read(text: &str) -> Option<Theme> {
     }
     let all = pages();
     let mut t = Theme::default();
+    let (mut old, mut shape) = (true, None);
     for l in lines {
         let Some((k, v)) = l.split_once('=') else { continue };
         let (k, v) = (k.trim(), v.trim());
@@ -406,6 +418,9 @@ pub fn read(text: &str) -> Option<Theme> {
                 None => t.lost_pack = Some(clean(v)).filter(|v| !v.is_empty()),
             },
             "whole" => t.whole = v == "1",
+            "#shapes" => old = false,
+            "#own" => t.own = v == "1",
+            "shell.notchshape" => shape = shape.or(Some(v)),
             "widgets" if v.len() <= 90_000 => {
                 // Read and written again: only what a layout can say comes through.
                 t.widgets = aether_core::base64::decode(v).ok()
@@ -421,10 +436,23 @@ pub fn read(text: &str) -> Option<Theme> {
                     if !t.values.iter().any(|x| x.0 == *s && x.1 == *n) {
                         t.values.push((s, n, v.to_string()));
                     }
-                } else if !k.starts_with('#') {
+                } else if !k.starts_with('#') && !no_longer(k) {
                     t.unknown += 1;
                 }
             }
+        }
+    }
+    if let Some(v) = shape {
+        let in_bar = t.values.iter().any(|x| x.1 == "mode" && x.2 == "3");
+        let new = aether_schema::notch_look::shape_before_0_8(v, in_bar).filter(|_| old || v == "2");
+        if let Some((_, false)) = new {
+            t.values.push(("shell", "notchcurve", "0".into()));
+        }
+        let v = new.map_or(v, |n| n.0);
+        if fits(&all, "shell", "notchshape", v) {
+            t.values.push(("shell", "notchshape", v.into()));
+        } else {
+            t.unknown += 1;
         }
     }
     Some(t)
@@ -442,7 +470,8 @@ pub(super) fn current(store: &Store, name: &str, picture: bool) -> Theme {
     let widgets = std::fs::read_to_string(widgets_file()).ok().map(|s| aether_widget_sdk::WidgetBoard::parse_ini(&s).format_ini());
     let picture = picture.then(super::win_bg::current_picture).flatten().and_then(|p| std::fs::read(p).ok()).and_then(|b| picture_kind(&b).map(|e| (e, b)));
     let pack = store.get("shell", "pack").filter(|p| !p.is_empty());
-    Theme { name: name.into(), values, picture, pack, whole: true, widgets, ..Default::default() }
+    let own = store.get("shell", aether_schema::notch_look::OWN).as_deref() == Some("1");
+    Theme { name: name.into(), values, picture, pack, whole: true, widgets, own, ..Default::default() }
 }
 
 /// A file name Windows accepts, made from any text.
@@ -599,7 +628,7 @@ pub fn theme_items() -> Vec<Item> {
 }
 
 /// Interactive per-component Global Theme confirmation modal (modern borderless glass UI matching AetherRS Store).
-/// Lets the user choose which of the 10 personalization categories to apply without overwriting unchecked overrides.
+/// Lets the user choose which of the personalization categories to apply without overwriting unchecked overrides.
 fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collections::HashSet<&'static str>> {
     use std::cell::RefCell;
     use std::collections::HashSet;
@@ -615,7 +644,7 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
     if store.get("themes", "askbar").as_deref() == Some("0") {
         let chosen: HashSet<&'static str> = PARTS
             .iter()
-            .filter(|(k, _, _)| store.get("themes", k).as_deref() != Some("0"))
+            .filter(|(k, _, _)| wants(store, k))
             .map(|(k, _, _)| *k)
             .collect();
         return Some(chosen);
@@ -639,9 +668,9 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
         swatches: [Color; 4],
         done: bool,
         accepted: bool,
-        checks: [bool; 10],
-        included: [bool; 10],
-        labels: [String; 10],
+        checks: [bool; PARTS.len()],
+        included: [bool; PARTS.len()],
+        labels: [String; PARTS.len()],
         hover: Option<Hit>,
         hits: Vec<(CR, Hit)>,
         dark: bool,
@@ -789,13 +818,13 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
                 qx = br.left - 8.0;
             }
 
-            // 2-column grid of 10 modern check-cards (5 rows x 2 columns)
+            // The check-cards in two columns
             let grid_top = bar_y + 34.0;
             let col_gap = 10.0f32;
             let row_gap = 8.0f32;
             let cw = (w - pad * 2.0 - col_gap) * 0.5;
             let ch = 44.0f32;
-            for i in 0..PARTS.len().min(10) {
+            for i in 0..PARTS.len() {
                 let col = (i % 2) as f32;
                 let row = (i / 2) as f32;
                 let cx = pad + col * (cw + col_gap);
@@ -844,8 +873,8 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
             }
 
             // Honest 1-line summary + Footer bar
-            let selected_n = (0..PARTS.len().min(10)).filter(|&i| st.included[i] && st.checks[i]).count();
-            let included_n = (0..PARTS.len().min(10)).filter(|&i| st.included[i]).count();
+            let selected_n = (0..PARTS.len()).filter(|&i| st.included[i] && st.checks[i]).count();
+            let included_n = (0..PARTS.len()).filter(|&i| st.included[i]).count();
             let foot_y = ht - 68.0;
             c.line(pad, foot_y - 10.0, w - pad, foot_y - 10.0, border, 1.0);
             let sum = format!("Applies {selected_n} of {included_n} components \u{00B7} Previous look backed up");
@@ -934,21 +963,21 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
                     let (x, y) = (px / st.scale.max(0.5), py / st.scale.max(0.5));
                     let hit = st.hits.iter().rev().find(|(r, _)| in_rect(*r, x, y)).map(|(_, ht)| *ht);
                     match hit {
-                        Some(Hit::Check(i)) if i < 10 && st.included[i] => {
+                        Some(Hit::Check(i)) if i < PARTS.len() && st.included[i] => {
                             st.checks[i] = !st.checks[i];
                         }
                         Some(Hit::SelectAll) => {
-                            for i in 0..10 {
+                            for i in 0..PARTS.len() {
                                 st.checks[i] = st.included[i];
                             }
                         }
                         Some(Hit::ColorsOnly) => {
-                            for (i, (k, _, _)) in PARTS.iter().take(10).enumerate() {
+                            for (i, (k, _, _)) in PARTS.iter().enumerate() {
                                 st.checks[i] = st.included[i] && matches!(*k, "p_colors" | "p_taskbar" | "p_animations");
                             }
                         }
                         Some(Hit::SelectNone) => {
-                            st.checks = [false; 10];
+                            st.checks = [false; PARTS.len()];
                         }
                         Some(Hit::Apply) => {
                             st.accepted = true;
@@ -981,7 +1010,7 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
                     let ok = DLG.with(|d| {
                         let mut g = d.borrow_mut();
                         if let Some(st) = g.as_mut() {
-                            if (0..10).any(|i| st.included[i] && st.checks[i]) {
+                            if (0..PARTS.len()).any(|i| st.included[i] && st.checks[i]) {
                                 st.accepted = true;
                                 st.done = true;
                                 return true;
@@ -1005,13 +1034,13 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
         DefWindowProcW(h, m, wp, lp)
     }
 
-    let mut init_checks = [false; 10];
-    let mut init_inc = [false; 10];
+    let mut init_checks = [false; PARTS.len()];
+    let mut init_inc = [false; PARTS.len()];
     let tr = crate::lang::tr;
-    let mut labels: [String; 10] = std::array::from_fn(|_| String::new());
-    for (i, (k, label, _)) in PARTS.iter().take(10).enumerate() {
+    let mut labels: [String; PARTS.len()] = std::array::from_fn(|_| String::new());
+    for (i, (k, label, _)) in PARTS.iter().enumerate() {
         let inc = theme_includes_part(th, k);
-        let pref_on = store.get("themes", k).as_deref() != Some("0");
+        let pref_on = wants(store, k);
         init_inc[i] = inc;
         init_checks[i] = inc && pref_on;
         labels[i] = tr(label).into_owned();
@@ -1068,7 +1097,7 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
             GetDpiForSystem().max(96) as f32
         };
         let scale = dpi / 96.0;
-        let (ww, wh) = ((560.0 * scale).round() as i32, (494.0 * scale).round() as i32);
+        let (ww, wh) = ((560.0 * scale).round() as i32, (546.0 * scale).round() as i32);
         let mut work = RECT::default();
         if !owner.0.is_null() && GetWindowRect(owner, &mut work).is_ok() {
             // Center over Settings window.
@@ -1126,7 +1155,7 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
         return None;
     }
     let mut chosen = HashSet::new();
-    for (i, (k, _, _)) in PARTS.iter().take(10).enumerate() {
+    for (i, (k, _, _)) in PARTS.iter().enumerate() {
         if res.included[i] && res.checks[i] {
             chosen.insert(*k);
         }
@@ -1138,7 +1167,7 @@ fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collect
 pub fn export_current_preset(store: &Store) -> Result<String, String> {
     let name = "AetherRS-Preset";
     let with_pic = store.get("themes", "picture").as_deref() == Some("1");
-    let th = current(store, name, with_pic);
+    let th = Theme { own: false, ..current(store, name, with_pic) };
     let out = super::proc_ctrl::backup_file_path_desktop(&format!("{name}.{EXTENSION}"));
     std::fs::write(&out, write(&th)).map_err(|e| format!("Could not export preset: {e}"))?;
     Ok(format!("Exported preset to Desktop: {}", out.file_name().unwrap_or_default().to_string_lossy()))
@@ -1165,6 +1194,7 @@ pub fn reset_to_default_look(store: &Store) -> Result<String, String> {
         let _ = store.set(s, k, None);
     }
     let _ = store.set("shell", "pack", None);
+    let _ = store.set("shell", aether_schema::notch_look::OWN, None);
     Ok("Personalization reset to defaults (previous look saved)".into())
 }
 
@@ -1240,6 +1270,10 @@ pub(super) fn put(store: &Store, th: &Theme, on: impl Fn(&str) -> bool) -> bool 
         if store.get(s, k).as_deref() != v {
             ok &= store.set(s, k, v);
         }
+    }
+    if on(NOTCH) && theme_includes_part(th, NOTCH) {
+        // A notch that was taken from a theme is nobody's own; one that comes back is what it was.
+        store.set("shell", aether_schema::notch_look::OWN, th.own.then_some("1"));
     }
     if on("p_icons") {
         store.set("shell", "pack", th.pack.as_deref());
@@ -1367,7 +1401,7 @@ pub fn use_named(store: &Store, name: &str) -> bool {
     let found = LIST.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(t, _)| t.name == name).cloned();
     let Some((listed, path)) = found else { return false };
     let Some(th) = path.map_or(Some(listed), |p| load(&p)) else { return false };
-    put(store, &th, |part| store.get("themes", part).as_deref() != Some("0"))
+    put(store, &th, |part| wants(store, part))
 }
 
 /// Use theme number `i` as a whole and without a question: while AetherRS is set up nothing is arranged yet, and
@@ -1413,6 +1447,7 @@ pub fn save_theme(store: &Store) -> Result<String, String> {
     let Some(p) = super::win_bg::theme_dialog(true, pack.is_some(), &folder()) else { return Ok(String::new()) };
     let name = clean(&p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
     let mut th = current(store, &name, store.get("themes", "picture").as_deref() == Some("1"));
+    th.own = false;
     let failed = |_| "The theme could not be saved there".to_string();
     let Some(from) = pack else {
         std::fs::write(&p, write(&th)).map_err(failed)?;

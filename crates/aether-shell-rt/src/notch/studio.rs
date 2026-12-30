@@ -329,7 +329,7 @@ pub(super) fn preset_load() {
         return;
     }
     let is = |(_, all): &(&str, &[(&str, &str)])| {
-        all.iter().all(|(k, v)| ini_store().get("shell", k).as_deref().map_or_else(|| look::first(k) == Some(*v), |now| now.trim() == *v))
+        all.iter().all(|(k, v)| ini_store().get("shell", k).as_deref().map_or_else(|| look::usual(k).as_deref() == Some(*v), |now| now.trim() == *v))
     };
     NOTCH.edit.preset.set(look::PRESETS.iter().position(is).map_or(-1, |i| i as i32));
 }
@@ -363,15 +363,20 @@ pub(super) fn step_begin() {
     steps.push(now);
 }
 
-/// Forgets it again when nothing was changed.
+/// Forgets it again when nothing was changed. A changed look is the user's own from now on; `Reset` makes it nobody's.
 pub(super) fn step_end() {
     if !NOTCH.edit.on.get() {
         return;
     }
     let now = kept();
-    let mut steps = NOTCH.edit.steps.borrow_mut();
-    if steps.last() == Some(&now) {
-        steps.pop();
+    let Some(was) = NOTCH.edit.steps.borrow().last().cloned() else { return };
+    if was == now {
+        NOTCH.edit.steps.borrow_mut().pop();
+        return;
+    }
+    let own = |((k, was), now): ((&&str, &Option<String>), &Option<String>)| now.is_some() && was != now && look::usual(k).is_some();
+    if look::KEYS.iter().zip(&was).zip(&now).any(own) && ini_store().get("shell", look::OWN).as_deref() != Some("1") {
+        let _ = ini_write("shell", look::OWN, "1");
     }
 }
 

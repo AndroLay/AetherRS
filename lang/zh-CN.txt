@@ -5405,3 +5405,5 @@ Curved top = 顶部弧线
 Thick = 粗
 Small curves where the notch begins, instead of straight corners = 刘海起始处为小弧线，而不是直角
 Of the notch while it isn't open = 刘海未展开时的厚度
+Taskbar shape and colors, dock/top bar, notifications, and Alt+Tab = 任务栏形状与颜色、Dock/顶栏、通知和 Alt+Tab
+Whether it is shown, its shape, size, and colors. Never its pages, or a notch you changed yourself = 是否显示及其形状、大小和颜色。绝不更改其页面或你自己改过的刘海

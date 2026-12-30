@@ -187,7 +187,7 @@ impl Store {
 
     pub fn set_toggle(&self, it: &Item, on: bool) -> bool {
         match it.kind {
-            Kind::Toggle { .. } => self.set(it.sec, it.key, Some(if on { "1" } else { "0" })),
+            Kind::Toggle { .. } => self.chosen(it, self.set(it.sec, it.key, Some(if on { "1" } else { "0" }))),
             Kind::ListMember { item } => {
                 let mut l = self.list(it);
                 l.retain(|x| !x.eq_ignore_ascii_case(item));
@@ -214,7 +214,7 @@ impl Store {
         let Kind::Choice { opts, .. } = &it.kind else { return false };
         let Some((v, _)) = opts.get(idx) else { return false };
         // Empty value = delete the key so the shell uses its automatic behavior.
-        self.set(it.sec, it.key, (!v.is_empty()).then_some(*v))
+        self.chosen(it, self.set(it.sec, it.key, (!v.is_empty()).then_some(*v)))
     }
 
     pub fn slider(&self, it: &Item) -> i32 {
@@ -228,7 +228,16 @@ impl Store {
     pub fn set_slider(&self, it: &Item, val: i32) -> bool {
         let Kind::Slider { min, max, .. } = &it.kind else { return false };
         let clamped = val.clamp(*min, *max).to_string();
-        self.set(it.sec, it.key, Some(&clamped))
+        self.chosen(it, self.set(it.sec, it.key, Some(&clamped)))
+    }
+
+    /// The user changed this row: the look of the notch is their own then (`notch_look::OWN`).
+    fn chosen(&self, it: &Item, ok: bool) -> bool {
+        use aether_schema::notch_look as look;
+        if ok && it.sec == "shell" && look::usual(it.key).is_some() && self.get("shell", look::OWN).as_deref() != Some("1") {
+            self.set_raw("shell", look::OWN, Some("1"));
+        }
+        ok
     }
 
     /// Whether the row's value differs from its default.

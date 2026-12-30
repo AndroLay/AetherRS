@@ -317,9 +317,12 @@ pub fn install_and_apply(pack: &StorePack, is_preview: bool, revoked: &RevokedLi
         // The straight taskbar has no shape of its own; a style is for a dock.
         let _ = ini.set("shell", "mode", "1");
     }
+    // A whole look leaves a notch alone that the user changed; a pack that is only about the notch was chosen for it.
+    use aether_schema::notch_look::{usual, OWN};
+    let own_notch = ini.get("shell", OWN).as_deref() == Some("1") && pack.apply_ini.iter().any(|i| i.1 == "theme");
     for (sec, key, val) in &pack.apply_ini {
         // Enforce strict Look key whitelist so packs never touch security/account/system keys.
-        if is_look_key(sec, key) {
+        if is_look_key(sec, key) && !(own_notch && (key == "notch" || usual(key).is_some())) {
             let _ = ini.set(sec, key, val);
         }
     }

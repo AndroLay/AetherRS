@@ -34,6 +34,21 @@ fn a_theme_changes_the_look_and_nothing_else() {
 }
 
 #[test]
+fn a_theme_from_before_keeps_its_notch() {
+    let of = |s: &str| {
+        let t = read(&format!("AetherRS theme 1\n{s}\n")).unwrap();
+        let v = |k: &str| t.values.iter().find(|x| x.1 == k).map(|x| x.2.clone());
+        (v("notchshape"), v("notchcurve"), t.unknown)
+    };
+    assert_eq!(of("shell.notchshape = 1\nshell.mode = 3"), (Some("3".into()), None, 0));
+    assert_eq!(of("shell.notchshape = 2\nshell.mode = 1"), (Some("1".into()), Some("0".into()), 0));
+    assert_eq!(of("#shapes = 2\nshell.notchshape = 1\nshell.mode = 3"), (Some("1".into()), None, 0));
+    // What it contains and does isn't a look any more, and that is nothing to warn about.
+    assert_eq!(of("shell.npage_notes = 0\nshell.notchhud = 0\nshell.notchpages = home"), (None, None, 0));
+    assert_eq!(of("shell.notchshape = 9"), (None, None, 1));
+}
+
+#[test]
 fn pictures_are_known_by_their_content() {
     assert_eq!(picture_kind(b"\x89PNG\r\n\x1a\n...."), Some("png"));
     assert_eq!(picture_kind(b"MZ\x90"), None);

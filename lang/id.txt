@@ -5405,3 +5405,5 @@ Curved top = Lengkung atas
 Thick = Tebal
 Small curves where the notch begins, instead of straight corners = Lengkung kecil di pangkal notch, bukan sudut lurus
 Of the notch while it isn't open = Tebal notch selama tidak dibuka
+Taskbar shape and colors, dock/top bar, notifications, and Alt+Tab = Bentuk dan warna taskbar, dock/bar atas, notifikasi, dan Alt+Tab
+Whether it is shown, its shape, size, and colors. Never its pages, or a notch you changed yourself = Apakah ditampilkan, bentuk, ukuran, dan warnanya. Tidak pernah halamannya, atau notch yang Anda ubah sendiri

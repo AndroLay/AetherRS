@@ -5405,3 +5405,5 @@ Curved top = Curva superior
 Thick = Grosso
 Small curves where the notch begins, instead of straight corners = Pequenas curvas onde o notch começa, em vez de cantos retos
 Of the notch while it isn't open = Do notch enquanto não está aberto
+Taskbar shape and colors, dock/top bar, notifications, and Alt+Tab = Forma e cores da barra de tarefas, dock/barra superior, notificações e Alt+Tab
+Whether it is shown, its shape, size, and colors. Never its pages, or a notch you changed yourself = Se é mostrado, sua forma, tamanho e cores. Nunca suas páginas nem um notch que você mesmo alterou

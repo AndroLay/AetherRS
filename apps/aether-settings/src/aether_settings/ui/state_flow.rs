@@ -1331,6 +1331,7 @@ impl App {
                     // A background of one's own also needs the style that uses it.
                     let ok = self.store.set("shell", key, Some(&c)) && (!ground || self.store.set("shell", "notchstyle", Some("4")));
                     if ok {
+                        let _ = self.store.set("shell", aether_schema::notch_look::OWN, Some("1"));
                         self.changed(&format!("Notch: {c}"));
                     }
                 }

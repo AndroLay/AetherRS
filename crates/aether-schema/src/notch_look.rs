@@ -179,10 +179,20 @@ const fn look_of(v: [&'static str; 10]) -> [(&'static str, &'static str); 10] {
     ]
 }
 
-/// What a key of a preset is when settings.ini doesn't say anything: the value of "Balanced".
-pub fn first(key: &str) -> Option<&'static str> {
-    PRESETS[0].1.iter().find(|p| p.0 == key).map(|p| p.1)
+const NUMS: [&Num; 10] = [&SIZE, &WIDTH, &HEIGHT, &TOP, &CORNERS, &PAD, &GAP, &OPACITY, &SHADOW, &TEXT];
+const PICKS: [&Pick; 9] = [&SHAPE, &ALIGN, &THICK, &STYLE, &BACKS, &ACCENTS, &BORDER, &MOTION, &ICONS];
+
+/// What a setting of the look is when nobody chose anything. `None` for everything else: what the notch contains and does.
+pub fn usual(key: &str) -> Option<String> {
+    if key == CURVE.key {
+        return Some(u8::from(CURVE.first).to_string());
+    }
+    let num = NUMS.iter().find(|n| n.key == key).map(|n| n.first.to_string());
+    num.or_else(|| PICKS.iter().find(|p| p.key == key).map(|p| p.first.to_string()))
 }
+
+/// 1 when the user changed the look of the notch. A theme then leaves it alone unless it is asked not to.
+pub const OWN: &str = "notchown";
 
 /// Before 0.8.0 shape 2 was an attached one without curves, and an attached one lay in the upper bar (`in_bar`) where there
 /// was one. What such a shape is called now, and whether it has curves; `None` when nothing changes.
@@ -235,6 +245,7 @@ pub const KEYS: &[&str] = &[
     "ncard_timer",
     "ncard_system",
     "notchnote",
+    OWN,
 ];
 
 // ---- how it behaves: the gear in the notch, "Notch" in Settings
@@ -275,10 +286,10 @@ mod tests {
 
     #[test]
     fn the_first_preset_is_how_the_notch_begins() {
-        for n in [&SIZE, &WIDTH, &HEIGHT, &PAD, &GAP, &CORNERS, &OPACITY, &SHADOW] {
-            assert_eq!(first(n.key), Some(n.first.to_string().as_str()), "{}", n.key);
+        for (key, v) in PRESETS[0].1 {
+            assert_eq!(usual(key).as_deref(), Some(*v), "{key}");
         }
-        assert_eq!((first(STYLE.key), first(BORDER.key)), (Some(STYLE.first), Some(BORDER.first)));
+        assert_eq!((usual("npage_home"), usual(OWN), usual(HOLD.key)), (None, None, None));
         for (name, all) in PRESETS {
             assert!(all.iter().all(|(k, _)| KEYS.contains(k)), "{name}");
         }

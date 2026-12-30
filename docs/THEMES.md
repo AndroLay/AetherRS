@@ -52,6 +52,9 @@ The first line has to be exactly this one. With the line `whole = 1` a theme des
 is missing gets its usual value. Without it, that is only true for the settings themes had before 0.7: the notch, what is on
 the taskbar, widgets, and corners stay as they are. The clock format and live wallpapers only change when a theme names them.
 
+A theme gives the notch its shape, size and colors, never its pages, its cards, or what it does. A notch that somebody
+changed by hand is left alone unless they tick *Notch* when they use the theme.
+
 | Setting | Values |
 | --- | --- |
 | `shell.theme` | `dark`, `light`, `system` |
@@ -72,7 +75,8 @@ the taskbar, widgets, and corners stay as they are. The clock format and live wa
 | `shell.bar2` | Second taskbar: `0` off, `1` top, `2` left, `3` right, `4` bottom |
 | `shell.barorder` | What is on the taskbar, in order: `start,search,tasks,apps,gap,clock` and so on |
 | `shell.notch`, `shell.widgets` | `1` or `0` |
-| `shell.notchshape` | `0` island, `1` notch, `2` rectangle |
+| `shell.notchshape` | `0` floating, `1` attached to the edge or the bar there, `3` in the upper bar. These are the names since 0.8: say so with the line `#shapes = 2` before it |
+| `shell.notchcurve`, `shell.notchthick` | Small curves where the notch begins (`1` or `0`); `0` slim, `1` medium, `2` thick |
 | `windows.tilegap`, `windows.tilelayout` | Windows that arrange themselves: `0`, `3`, `8`, `16`, and `grid`, `main`, `columns` |
 | `livewall.on`, `livewall.what` | Live wallpaper: `aurora`, `sky`, `waves`, or `video` (the user's own) |
 | `widgets` | Which widgets there are and where: `widgets.ini` as Base64. Never what they show |
