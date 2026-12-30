@@ -1,22 +1,18 @@
-// ---------------------------------------------------------------- downloads
-// Left: what is running, with its speed over the last minute. Right: the newest finished files and where they came from.
+//! The Downloads page.
 
-const NTT_DOWN: i32 = 6;
-const NI_DL_OPEN: i32 = 430; // 430..437: a finished file
-const NI_DL_SHOW: i32 = 440; // 440..447: its folder
-const NI_DL_RUN: i32 = 450; // 450..453: what is running, where it lands
-const NI_DL_FOLDER: i32 = 460;
-const NI_DL_DISMISS: i32 = 461; // 461..468: dismiss a finished file from the list
-const NI_DL_CLEAR: i32 = 469;
+use crate::base_prelude::*;
+use super::ids::{NI_DL_CLEAR, NI_DL_DISMISS, NI_DL_FOLDER, NI_DL_OPEN, NI_DL_RUN, NI_DL_SHOW};
+use super::open::nt_close;
+use super::parts::{nt_bar, nt_button, nt_card, nt_fit, nt_hover, nt_round_btn, nt_text_r};
 
-fn nt_down_tab(l: f32, t: f32, r: f32, b: f32) {
+pub(super) fn nt_down_tab(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     let mid = l + (r - l) * 0.47;
     let gap = sf(10.0);
     let pad = sf(14.0);
     nt_card(l, t, mid - gap * 0.5, b);
     nt_card(mid + gap * 0.5, t, r, b);
-    let (all, speeds) = super::shell_downloads::running();
+    let (all, speeds) = crate::shell_downloads::running();
     let (l0, r0) = (l + pad, mid - gap * 0.5 - pad);
     text("Now", TF_BS.borrow().as_ref(), l0, t + sf(9.0), r0, t + sf(29.0), p.text, 1.0);
     if all.is_empty() {
@@ -68,7 +64,7 @@ fn nt_down_tab(l: f32, t: f32, r: f32, b: f32) {
     let label = crate::lang::tr("Open the folder").into_owned();
     let bw = measure_text(&label, TF_XS.borrow().as_ref()) + sf(24.0);
     nt_button(r1 - bw, t + sf(8.0), r1, t + sf(32.0), &label, NI_DL_FOLDER, false);
-    let done = super::shell_downloads::finished();
+    let done = crate::shell_downloads::finished();
     if !done.is_empty() {
         let cl = crate::lang::tr("Clear").into_owned();
         let cw = measure_text(&cl, TF_XS.borrow().as_ref()) + sf(18.0);
@@ -111,8 +107,8 @@ fn nt_down_tab(l: f32, t: f32, r: f32, b: f32) {
 }
 
 /// A click on this page. False = the number belongs to something else.
-fn nt_down_act(id: i32) -> bool {
-    use super::shell_downloads as dl;
+pub(super) fn nt_down_act(id: i32) -> bool {
+    use crate::shell_downloads as dl;
     match id {
         NI_DL_DISMISS..=468 => {
             dl::dismiss_finished((id - NI_DL_DISMISS) as usize);
@@ -130,14 +126,4 @@ fn nt_down_act(id: i32) -> bool {
     }
     nt_close(false);
     true
-}
-
-/// Nothing is playing: the place of the music says so, and nothing else.
-fn nt_home_silent(l: f32, t: f32, r: f32, b: f32) {
-    let p = *PALETTE.borrow();
-    let (cx, cy) = ((l + r) * 0.5, (t + b) * 0.5 + sf(4.0));
-    fill_rr(cx - sf(26.0), cy - sf(48.0), cx + sf(26.0), cy + sf(4.0), sf(26.0), p.chip, 1.0);
-    glyph(0xE8D6, TF_GLYPH.borrow().as_ref(), cx, cy - sf(22.0), sf(16.0), p.sub, 1.0);
-    wf_text_c(&crate::lang::tr("Nothing playing"), TF_SS.borrow().as_ref(), cx, cy + sf(12.0), cy + sf(30.0), &p.text);
-    wf_text_c(&crate::lang::tr("Music and videos show up here"), TF_XS.borrow().as_ref(), cx, cy + sf(30.0), cy + sf(46.0), &p.sub);
 }

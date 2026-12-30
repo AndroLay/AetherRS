@@ -241,17 +241,8 @@ fn usb_notice(text: &str, warn: bool) {
     if crate::shell::notch::NT_WND.get().0.is_null() {
         return;
     }
-    // at most 95 characters.
-    *NT_MSG.borrow_mut() = text.chars().take(95).collect();
-    NT_MSG_WARN.set(warn);
-    // the charging glyph (NT_GLYPH_CHG) must not stay in a USB message
-    NT_MSG_GLYPH.set(0);
-    NT_HUD_KIND.set(HUD_MSG);
-    if NT_STATE.get() == NT_OPEN {
-        let _ = crate::shell::core_c1::w12_invalidate(crate::shell::notch::NT_WND.get(), None, false);
-    } else {
-        nt_show_temp(NT_HUD, 6000);
-    }
+    // no sign: the one for charging must not stay in a USB message
+    crate::shell::notch::notch_text(text, 0, warn, 6000);
 }
 
 /// Reads the drives again. arrival: a new drive is announced as "<label> connected" (shell mode only).

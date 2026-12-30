@@ -1,7 +1,22 @@
-// ---------------------------------------------------------------- drawing: open cards
+//! The cards of the Home page.
+
+use crate::base_prelude::*;
+use super::focus::{nt_focus_ring, pm, pm_left_of, pm_state};
+use super::hud::nt_vol_row;
+use super::ids::{
+    NI_ACT_BTN, NI_ACT_DISMISS, NI_ACT_OPEN, NI_FSKIP, NI_MEDIA, NI_PMSTOP, NI_PMTOG, NI_SEEK, NI_SYS,
+};
+use super::parts::{
+    nt_bar, nt_button, nt_card, nt_fit, nt_hit, nt_hover, nt_knob, nt_load_color, nt_round_btn, nt_sign,
+    nt_text_r, nt_wstr,
+};
+use super::song::{
+    nt_has_media, nt_lyric_line, nt_media_meta, nt_mmss, nt_timeline, nt_tint, nt_tone, nt_transport,
+};
+use super::state::{NOTCH, nt_local_time};
 
 // Media card: cover, title, timeline and buttons in the cover's colour. Without media: a clock with the date.
-fn nt_home_media(l: f32, t: f32, r: f32, b: f32) {
+pub(super) fn nt_home_media(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
     let pad = sf(14.0);
@@ -52,17 +67,17 @@ fn nt_home_media(l: f32, t: f32, r: f32, b: f32) {
     let (mut pos, mut dur) = (0i32, 0i32);
     let cy = (y + b) * 0.5 + sf(4.0);
     if nt_timeline(&mut pos, &mut dur) && dur > 0 {
-        let scrub = NT_SCRUB_FRAC.get();
-        let dragging = NT_DOWN.get() == NI_SEEK && scrub >= 0.0;
+        let scrub = NOTCH.song.scrub.get();
+        let dragging = NOTCH.down.get() == NI_SEEK && scrub >= 0.0;
         let frac = if dragging { scrub.clamp(0.0, 1.0) } else { (pos as f32 / dur as f32).clamp(0.0, 1.0) };
         let show_pos = if dragging { (frac * dur as f32).round() as i32 } else { pos };
         let (bl, br) = (l + pad, r - pad);
-        let hot = dragging || NT_HOV.get() == NI_SEEK;
+        let hot = dragging || NOTCH.hover.get() == NI_SEEK;
         nt_bar(bl, y, br, if hot { sf(5.0) } else { sf(4.0) }, frac, tone);
         if hot {
             nt_knob((bl + frac * (br - bl)).round(), y, hot, dragging, tone);
         }
-        NT_TL_BAR.set((bl, br, y));
+        NOTCH.song.bar.set((bl, br, y));
         nt_hit(bl - sf(6.0), y - sf(10.0), br + sf(6.0), y + sf(10.0), NI_SEEK);
         let fx = TF_XS.borrow();
         let ty = y + sf(8.0);
@@ -82,7 +97,7 @@ pub fn greeting(hour: u16) -> &'static str {
 }
 
 // The greeting: the time, the date and the next calendar event. It is always there and has nothing to do with music.
-fn nt_home_clock(l: f32, t: f32, r: f32, b: f32) {
+pub(super) fn nt_home_clock(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
     nt_tint(l, t, r, b, sf(16.0), p.accent, if LIGHT.get() { 0.16 } else { 0.26 }, 0.02);
@@ -95,7 +110,7 @@ fn nt_home_clock(l: f32, t: f32, r: f32, b: f32) {
     let date = nt_fit(&DATE.borrow(), TF_S.borrow().as_ref(), maxw);
     text(&date, TF_S.borrow().as_ref(), x, t + sf(84.0), r - pad, t + sf(104.0), p.sub, 1.0);
     let y = b - sf(36.0);
-    let (icon, line) = match super::calendar_sync::next_imminent() {
+    let (icon, line) = match crate::calendar_sync::next_imminent() {
         Some((ev, delta)) => (0xE787, format!("{} \u{00B7} {}", aether_ical::format_countdown(delta), ev.title)),
         None => (0xE787, crate::lang::tr("No events soon").into_owned()),
     };
@@ -105,10 +120,10 @@ fn nt_home_clock(l: f32, t: f32, r: f32, b: f32) {
 }
 
 // Activity sent by another app (Aether Island IPC). false = there is none.
-fn nt_home_activity(l: f32, t: f32, r: f32, b: f32) -> bool {
+pub(super) fn nt_home_activity(l: f32, t: f32, r: f32, b: f32) -> bool {
     let p = *PALETTE.borrow();
     let pad = sf(14.0);
-    let Some(act) = super::island_host::primary_activity() else { return false };
+    let Some(act) = crate::island_host::primary_activity() else { return false };
     let accent = act
         .accent_rgb
         .map(|(cr, cg, cb)| rgba(cr as i32, cg as i32, cb as i32, 1.0))
@@ -168,7 +183,7 @@ fn nt_home_activity(l: f32, t: f32, r: f32, b: f32) -> bool {
 }
 
 // Focus card: ring with the remaining time, two common lengths, and Start/Pause.
-fn nt_home_timer(l: f32, t: f32, r: f32, b: f32) {
+pub(super) fn nt_home_timer(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
     let pad = sf(12.0);
@@ -177,7 +192,7 @@ fn nt_home_timer(l: f32, t: f32, r: f32, b: f32) {
     let st = pm_state(&f);
     text(f.phase.label(), TF_BS.borrow().as_ref(), l + pad + sf(2.0), t + sf(10.0), r - pad, t + sf(30.0), p.text, 1.0);
     let mode = if st == 2 { crate::lang::tr("Paused").into_owned() } else { format!("{}/{}", f.round, f.rounds) };
-    let edit_rm = if NT_EDIT.get() { sf(24.0) } else { 0.0 };
+    let edit_rm = if NOTCH.edit.on.get() { sf(24.0) } else { 0.0 };
     nt_text_r(&mode, TF_XS.borrow().as_ref(), r - pad - sf(2.0) - edit_rm, t + sf(10.0), t + sf(30.0), p.accent_ink);
     let c1 = b - pad;
     let c0 = c1 - sf(28.0);
@@ -198,27 +213,8 @@ fn nt_home_timer(l: f32, t: f32, r: f32, b: f32) {
     nt_button(x, c0, r - pad, c1, go, NI_PMTOG, true);
 }
 
-/// The time left of a part as a ring; rests are green. A click starts or pauses.
-fn nt_focus_ring(f: &crate::focus::Focus, cx: f32, cy: f32, rad: f32, sw: f32) {
-    let p = *PALETTE.borrow();
-    let st = pm_state(f);
-    let frac = if st == 0 { 0.0 } else { pm_left_of(f) as f32 * 1000.0 / f.total_ms().max(1) as f32 };
-    let tone = if f.phase == crate::focus::Phase::Work { p.accent } else { rgba(46, 196, 128, 1.0) };
-    nt_ring(cx, cy, rad, sw, frac, if st == 2 { p.sub } else { tone });
-    nt_hit(cx - rad, cy - rad, cx + rad, cy + rad, NI_RING);
-}
-
-/// A small button with a sign instead of words.
-fn nt_sign(l: f32, t: f32, r: f32, b: f32, g: u16, id: i32) {
-    let p = *PALETTE.borrow();
-    let rad = (b - t) * 0.5;
-    fill_rr(l, t, r, b, rad, p.chip_hover, 1.0);
-    nt_hover(l, t, r, b, rad, id);
-    glyph(g, TF_GLYPH_SM.borrow().as_ref(), (l + r) * 0.5, (t + b) * 0.5, sf(8.0), p.text, 1.0);
-}
-
 // System card: processor, memory, graphics, and the battery when there is one. A click opens Task Manager.
-fn nt_home_sys(l: f32, t: f32, r: f32, b: f32) {
+pub(super) fn nt_home_sys(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
     nt_hover(l, t, r, b, sf(16.0), NI_SYS);
@@ -232,7 +228,7 @@ fn nt_home_sys(l: f32, t: f32, r: f32, b: f32) {
         "Ethernet"
     };
     // the network label shares the header row with the title: shorten it instead of overlapping
-    let edit_rm = if NT_EDIT.get() { sf(24.0) } else { 0.0 };
+    let edit_rm = if NOTCH.edit.on.get() { sf(24.0) } else { 0.0 };
     let net_max = (sys_net_label_max(l, r, pad, sf(68.0), sf(6.0)) - edit_rm).max(sf(24.0));
     let net = nt_fit(net, TF_XS.borrow().as_ref(), net_max);
     nt_text_r(&net, TF_XS.borrow().as_ref(), r - pad - edit_rm, t + sf(10.0), t + sf(30.0), p.sub);
@@ -246,7 +242,7 @@ fn nt_home_sys(l: f32, t: f32, r: f32, b: f32) {
     let step = (b - sf(8.0) - y0) / rows.len() as f32;
     for (i, (name, v)) in rows.iter().enumerate() {
         let y = y0 + i as f32 * step + (step - sf(26.0)) * 0.5;
-        let warm = super::hooks::widget_temp();
+        let warm = crate::hooks::widget_temp();
         let name = if i == 0 && warm >= 0.0 { format!("{}  {:.0} \u{b0}C", crate::lang::tr(name), warm) } else { (*name).to_string() };
         text(&name, TF_XS.borrow().as_ref(), l + pad, y, r - pad - sf(36.0), y + sf(16.0), p.sub, 1.0);
         let val = if *v >= 0.0 { format!("{}%", (v + 0.5) as i32) } else { "\u{2014}".to_string() };
@@ -264,174 +260,17 @@ fn nt_home_sys(l: f32, t: f32, r: f32, b: f32) {
     }
 }
 
-// Timer tab: large ring on the left; length, start and stop on the right.
-fn nt_timer_tab(l: f32, t: f32, r: f32, b: f32) {
-    use crate::focus::show_length;
-    let p = *PALETTE.borrow();
-    nt_card(l, t, r, b);
-    let pad = sf(18.0);
-    let rad = sf(84.0).min((b - t) * 0.5 - sf(24.0));
-    let cx = l + sf(126.0);
-    let cy = (t + b) * 0.5;
-    let f = pm();
-    let (st, left) = (pm_state(&f), pm_left_of(&f));
-    nt_focus_ring(&f, cx, cy, rad, sf(9.0));
-    wf_text_c(&nt_mmss(left), TF_HUGE.borrow().as_ref(), cx, cy - sf(32.0), cy + sf(16.0), &p.text);
-    wf_text_c(if st == 2 { "Paused" } else { f.phase.label() }, TF_S.borrow().as_ref(), cx, cy + sf(18.0), cy + sf(36.0), &p.sub);
-    let x0 = l + sf(252.0);
-    let x1 = r - pad;
-    let top = (t + b) * 0.5 - sf(114.0);
-    text("Focus session", TF_MED.borrow().as_ref(), x0, top, x1, top + sf(24.0), p.text, 1.0);
-    let info = if st == 1 {
-        let now = nt_local_time();
-        let end = (now.wHour as i32 * 60 + now.wMinute as i32 + (left + now.wSecond as i32) / 60) % (24 * 60);
-        format!("Round {} of {} until {:02}:{:02}", f.round, f.rounds, end / 60, end % 60)
-    } else {
-        format!("Round {} of {}", f.round, f.rounds)
-    };
-    text(&info, TF_S.borrow().as_ref(), x0, top + sf(24.0), x1, top + sf(42.0), p.sub, 1.0);
-    // The lengths: less, the value (click to type it), more.
-    let (h, gap) = (sf(28.0), sf(6.0));
-    let mut y = top + sf(50.0);
-    let rows = [("Focus", show_length(f.work)), ("Rest", show_length(f.rest)), ("Long rest", show_length(f.long)), ("Rounds", f.rounds.to_string())];
-    for (i, (label, value)) in rows.iter().enumerate() {
-        let i = i as i32;
-        let typed = i < 3 && NT_F_EDIT.get() == i;
-        let (m0, m1) = (x1 - sf(34.0) - gap - sf(76.0), x1 - sf(34.0) - gap);
-        text(label, TF_S.borrow().as_ref(), x0, y, m0 - sf(34.0) - gap - sf(4.0), y + h, p.text, 1.0);
-        nt_chip(m0 - gap - sf(34.0), y, m0 - gap, y + h, "\u{2212}", NI_FDOWN + i, false);
-        if typed {
-            nt_chip(m0, y, m1, y + h, &format!("{}|", NT_F_BUF.borrow()), NI_FVAL + i, true);
-        } else if i < 3 {
-            nt_chip(m0, y, m1, y + h, value, NI_FVAL + i, false);
-        } else {
-            wf_text_c(value, TF_XS.borrow().as_ref(), (m0 + m1) * 0.5, y, y + h, &p.text);
-        }
-        nt_chip(x1 - sf(34.0), y, x1, y + h, "+", NI_FUP + i, false);
-        y += h + gap;
-    }
-    let y = y + sf(6.0);
-    let go = ["Start", "Pause", "Resume"][st as usize];
-    let w = sf(44.0);
-    let end = if st == 0 { x1 - w - gap } else { x1 - 2.0 * (w + gap) };
-    nt_button(x0, y, end, y + sf(34.0), go, NI_PMGO, true);
-    nt_sign(end + gap, y, end + gap + w, y + sf(34.0), 0xE893, NI_FSKIP);
-    if st != 0 {
-        nt_sign(x1 - w, y, x1, y + sf(34.0), 0xE71A, NI_PMSTOP);
-    }
+/// Max width for the network label on the System card header, right of the "System" title.
+pub fn sys_net_label_max(l: f32, r: f32, pad: f32, title_w: f32, gap: f32) -> f32 {
+    (r - l - 2.0 * pad - title_w - gap).max(0.0)
 }
 
-const NI_NOTECOPY: i32 = 850;
-const NI_NOTEDEL: i32 = 860;
-const NI_NOTECLEAR: i32 = 870;
-
-// Notes tab: full CRUD — click a note to edit it in the input bar, Copy button, Delete (×) per note, Clear all, and Open in Notepad.
-fn nt_notes_tab(l: f32, t: f32, r: f32, b: f32) {
+/// Nothing is playing: the place of the music says so, and nothing else.
+fn nt_home_silent(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
-    nt_card(l, t, r, b);
-    let pad = sf(14.0);
-    let n = NT_N_NOTES.get();
-    text("Quick notes", TF_SS.borrow().as_ref(), l + pad, t + sf(10.0), r - sf(190.0), t + sf(30.0), p.sub, 1.0);
-    let lw = measure_text("Open file", TF_XS.borrow().as_ref());
-    let open_l = r - pad - lw - sf(12.0);
-    nt_hover(open_l, t + sf(8.0), r - pad + sf(4.0), t + sf(30.0), sf(10.0), NI_NOTEFILE);
-    nt_text_r("Open file", TF_XS.borrow().as_ref(), r - pad - sf(2.0), t + sf(8.0), t + sf(30.0), p.accent_ink);
-    if n > 0 {
-        let cw = measure_text("Clear all", TF_XS.borrow().as_ref());
-        let clr_r = open_l - sf(8.0);
-        let clr_l = clr_r - cw - sf(12.0);
-        nt_hover(clr_l, t + sf(8.0), clr_r, t + sf(30.0), sf(10.0), NI_NOTECLEAR);
-        nt_text_r("Clear all", TF_XS.borrow().as_ref(), clr_r - sf(4.0), t + sf(8.0), t + sf(30.0), p.sub);
-    }
-    if n == 0 {
-        wf_text_c("No notes yet. Type below and press Enter.", TF_S.borrow().as_ref(), (l + r) * 0.5, (t + b) * 0.5, (t + b) * 0.5 + sf(20.0), &p.sub);
-        return;
-    }
-    let copied = NT_COPIED.get() >= 0 && nt_tick64().wrapping_sub(NT_COPIED_T.get()) < 1600;
-    let edit_idx = NT_NOTE_EDIT_IDX.get();
-    for i in 0..n {
-        let y0 = t + sf(36.0) + i as f32 * sf(24.0);
-        let y1 = y0 + sf(23.0);
-        let cy = (y0 + y1) * 0.5;
-        let del_r = r - pad + sf(2.0);
-        let del_l = del_r - sf(22.0);
-        let cp_r = del_l - sf(4.0);
-        let cp_l = cp_r - sf(22.0);
-        let tm_r = cp_l - sf(6.0);
-        // Click note text: load into input bar to edit & update.
-        if edit_idx == i {
-            fill_rr(l + sf(6.0), y0, tm_r, y1, sf(7.0), p.accent_soft, 0.9);
-        }
-        nt_hover(l + sf(6.0), y0, tm_r, y1, sf(7.0), NI_NOTEROW + i);
-        let note = nt_wstr(&NT_NOTES.borrow()[i as usize]);
-        text(&note, TF_S.borrow().as_ref(), l + pad, y0, tm_r - sf(48.0), y1, p.text, 1.0);
-        if copied && NT_COPIED.get() == i {
-            nt_text_r("Copied", TF_XS.borrow().as_ref(), tm_r - sf(4.0), y0, y1, p.accent_ink);
-        } else if edit_idx == i {
-            nt_text_r("Editing", TF_XS.borrow().as_ref(), tm_r - sf(4.0), y0, y1, p.accent_ink);
-        } else {
-            let tm = nt_wstr(&NT_NOTE_T.borrow()[i as usize]);
-            nt_text_r(&tm, TF_XS.borrow().as_ref(), tm_r - sf(4.0), y0, y1, p.sub);
-        }
-        // Per-note Copy button
-        nt_hover(cp_l, y0 + sf(1.0), cp_r, y1 - sf(1.0), sf(6.0), NI_NOTECOPY + i);
-        glyph(0xE8C8, TF_GLYPH_SM.borrow().as_ref(), (cp_l + cp_r) * 0.5, cy, sf(6.5), p.sub, 1.0);
-        // Per-note Delete (×) button
-        nt_hover(del_l, y0 + sf(1.0), del_r, y1 - sf(1.0), sf(6.0), NI_NOTEDEL + i);
-        glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), (del_l + del_r) * 0.5, cy, sf(6.5), rgba(235, 92, 98, 0.95), 1.0);
-    }
+    let (cx, cy) = ((l + r) * 0.5, (t + b) * 0.5 + sf(4.0));
+    fill_rr(cx - sf(26.0), cy - sf(48.0), cx + sf(26.0), cy + sf(4.0), sf(26.0), p.chip, 1.0);
+    glyph(0xE8D6, TF_GLYPH.borrow().as_ref(), cx, cy - sf(22.0), sf(16.0), p.sub, 1.0);
+    wf_text_c(&crate::lang::tr("Nothing playing"), TF_SS.borrow().as_ref(), cx, cy + sf(12.0), cy + sf(30.0), &p.text);
+    wf_text_c(&crate::lang::tr("Music and videos show up here"), TF_XS.borrow().as_ref(), cx, cy + sf(30.0), cy + sf(46.0), &p.sub);
 }
-
-// Quick note row: the text being typed, caret, and Enter hint.
-fn nt_note_row(l: f32, t: f32, r: f32, b: f32) {
-    let p = *PALETTE.borrow();
-    bt_card(l, t, r, b, sf(12.0), &p.chip, &p.line, 1.0);
-    nt_hit(l, t, r, b, NI_NOTE);
-    let cy = (t + b) * 0.5;
-    let x0 = l + sf(34.0);
-    let x1 = r - sf(72.0);
-    glyph(0xE70F, TF_GLYPH_SM.borrow().as_ref(), l + sf(18.0), cy, sf(8.0), p.sub, 1.0);
-    let active = unsafe { GetForegroundWindow() } == NT_WND.get();
-    let mut caret = x0;
-    if NT_NOTE_LEN.get() != 0 {
-        let note = nt_wstr(&NT_NOTE.borrow()[..]);
-        let mw = measure_text(&note, TF_S.borrow().as_ref());
-        let (at, sel) = crate::text_edit::view("note", &note);
-        let w_of = |i: usize| measure_text(&note[..i], TF_S.borrow().as_ref());
-        // Long text: keep the cursor in view, with its tail as far right as it goes.
-        let tx = if mw > x1 - x0 - sf(4.0) { (x1 - sf(4.0) - mw).max(x0 - (w_of(at) - sf(12.0)).max(0.0)) } else { x0 };
-        let clip = rf(x0, t, x1, b);
-        {
-            let rt_g = RT.borrow();
-            if let Some(rt) = rt_g.as_ref() {
-                unsafe { rt.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
-            }
-        }
-        if !sel.is_empty() && active {
-            fill_rr(tx + w_of(sel.start), cy - sf(9.0), tx + w_of(sel.end), cy + sf(9.0), sf(3.0), p.accent, 0.4);
-        }
-        text(&note, TF_S.borrow().as_ref(), tx, t, tx + mw + sf(4.0), b, p.text, 1.0);
-        {
-            let rt_g = RT.borrow();
-            if let Some(rt) = rt_g.as_ref() {
-                unsafe { rt.PopAxisAlignedClip() };
-            }
-        }
-        caret = if sel.is_empty() { tx + w_of(at) + sf(1.0) } else { -1.0 };
-    } else {
-        let saved = nt_tick64().wrapping_sub(NT_SAVED.get()) < 1600;
-        let (msg, mc) = if saved {
-            ("Saved to notes.txt", p.accent_ink)
-        } else {
-            ("Quick note\u{2026}", p.sub2)
-        };
-        text(msg, TF_S.borrow().as_ref(), x0 + sf(3.0), t, x1, b, mc, 1.0);
-    }
-    if active && caret >= 0.0 {
-        fill_rr(caret, cy - sf(8.0), caret + sf(1.5), cy + sf(8.0), 0.0, p.accent_ink, 1.0);
-    }
-    bt_card(r - sf(60.0), cy - sf(10.0), r - sf(12.0), cy + sf(10.0), sf(6.0), &p.chip, &p.line, 1.0);
-    let enter_lbl = if NT_NOTE_EDIT_IDX.get() >= 0 { "Save" } else { "Enter" };
-    wf_text_c(enter_lbl, TF_XS.borrow().as_ref(), r - sf(36.0), cy - sf(10.0), cy + sf(10.0), &p.sub);
-}
-

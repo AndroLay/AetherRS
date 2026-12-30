@@ -1,12 +1,45 @@
-﻿//! Aether Island / Notch (modular 4-layer split: state_ipc, render, layout, shelf).
+//! The notch: a small window at the top that shows what is going on and opens into pages. See `README.md`.
+#![deny(dead_code, unused_imports, unused_variables)]
 
-include!("state_ipc.rs");
-include!("render_helpers.rs");
-include!("render_cards.rs");
-include!("render_settings.rs");
-include!("render_lifecycle.rs");
-include!("layout.rs");
-include!("shelf.rs");
-include!("downloads_tab.rs");
-include!("preview.rs");
+mod act;
+mod calendar;
+mod downloads_tab;
+mod edit;
+mod focus;
+mod home;
+mod hud;
+mod ids;
+mod keys;
+mod messages;
+mod notes;
+mod open;
+mod pages;
+mod parts;
+mod place;
+mod preview;
+mod render;
+mod settings_tab;
+mod shelf;
+mod shelf_drag;
+mod song;
+mod state;
+mod window;
 
+pub use crate::notifications::NtNotif;
+pub use edit::notch_enter_edit;
+pub use focus::{FOCUS_ID, focus_act, focus_end_if_due, focus_phase, focus_reset, focus_toggle, focus_view};
+pub use home::{greeting, sys_net_label_max};
+pub use hud::{notch_battery_alert, notch_plug, notch_power, notch_text, notch_volume};
+pub use messages::{notch_alert, notch_missing_app, notch_notify};
+pub use notes::note_append;
+pub use open::{notch_cfg_reset, notch_hotkey, notch_invalidate, notch_open_notifications, nt_show_temp};
+pub use pages::{PAGES, chosen, home_columns, reorder_slot};
+pub use place::{EdgeHold, EdgeSample, edge_rel, notch_follow_bars};
+pub use preview::{notch_preview, preview_save};
+pub use shelf_drag::DropHold;
+pub use song::{art_tone, notch_media};
+pub use state::{NT_STATE, NT_WND};
+pub use window::{NOTCH_CALLS, notch_create, notch_destroy, notch_ensure, notch_sync, notch_watchdog};
+pub(crate) use hud::NT_BRI_GUID;
+pub(crate) use messages::nt_app_icon;
+pub(crate) use window::nt_fs_policy;

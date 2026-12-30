@@ -1,0 +1,459 @@
+//! One picture of the notch.
+
+use crate::base_prelude::*;
+use super::calendar::nt_cal_tab;
+use super::downloads_tab::nt_down_tab;
+use super::edit::{NT_EDIT_GAP, NT_EDIT_STUDIO_H, nt_draw_edit_bar};
+use super::focus::{nt_timer_tab, pm, pm_state};
+use super::home::{nt_home_activity, nt_home_clock, nt_home_media, nt_home_sys, nt_home_timer};
+use super::hud::nt_status;
+use super::ids::{
+    NI_BODY, NI_EDIT, NI_EDIT_HIDE_CARD, NI_SET, NI_TAB, NTT_CAL, NTT_CUSTOM, NTT_DOWN, NTT_NOTIF, NTT_SHELF,
+};
+use super::messages::nt_notif_tab;
+use super::notes::{nt_note_row, nt_note_visible, nt_notes_tab};
+use super::pages::{
+    CARDS, PAGES, nt_cards, nt_columns, nt_content, nt_custom_tab, nt_k, nt_page_label, nt_pages,
+};
+use super::parts::{NotchAccent, nt_card, nt_hit, nt_hover, nt_text_r};
+use super::place::{notch_top, nt_cur, nt_hanging, nt_target};
+use super::settings_tab::nt_settings_tab;
+use super::shelf::nt_shelf_tab;
+use super::song::{nt_always, nt_has_media};
+use super::state::{NOTCH, NT_SHADOW, NT_STATE, NT_WND};
+
+const NT_GREETS: f32 = 780.0;
+static NT_LAYER_AUTO: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
+
+pub(super) fn nt_draw_open(w: f32, h: f32) {
+    let p = *PALETTE.borrow();
+    let pad = sf(crate::state::NOTCH_PAD.get().clamp(8, 24) as f32);
+    let gap = sf(crate::state::NOTCH_GAP.get().clamp(6, 20) as f32);
+    let t0 = pad;
+    let t1 = pad + sf(32.0);
+    let cy = (t0 + t1) * 0.5;
+    // the open tab shows its name; the others are icons
+    const TABS: [(i32, u16, &str); 8] = [
+        (NTT_HOME, 0xE80F, "Home"),
+        (NTT_DOWN, 0xE896, "Downloads"),
+        (NTT_SHELF, 0xE8B7, "Shelf"),
+        (NTT_TIMER, 0xE916, "Timer"),
+        (NTT_NOTES, 0xE70B, "Notes"),
+        (NTT_NOTIF, 0xEA8F, "Notifications"),
+        (NTT_CAL, 0xE787, "Calendar"),
+        (NTT_CUSTOM, 0xE734, "Custom"),
+    ];
+    let tab = NOTCH.tab.get();
+    let on_set = NOTCH.settings_open.get();
+    let on_edit = NOTCH.edit.on.get();
+    let shelf_n = NOTCH.shelf.items.borrow().len();
+    // badge follows the worker history, so dismissed items stop counting
+    let notif_n = crate::notifications::history_len();
+    let rad = sf(16.0);
+    let mut x = pad;
+    let mut tab_rects: Vec<(usize, (f32, f32))> = Vec::with_capacity(8);
+    for (tid, g, default_name) in nt_pages().into_iter().filter_map(|n| TABS.iter().find(|t| t.0 == n).copied()) {
+        let on = !on_set && tab == tid;
+        let label = nt_page_label(tid, default_name);
+        let badge = match tid {
+            NTT_SHELF if shelf_n > 99 => "99+".to_string(),
+            NTT_SHELF if shelf_n > 0 => shelf_n.to_string(),
+            _ => String::new(),
+        };
+        let mut tw = sf(34.0);
+        if on {
+            tw += measure_text(&label, TF_SS.borrow().as_ref()) + sf(8.0);
+        }
+        if !badge.is_empty() {
+            tw += measure_text(&badge, TF_XS.borrow().as_ref()) + sf(8.0);
+        }
+        if on {
+            fill_rr(x, t0, x + tw, t1, rad, p.accent_soft, 1.0);
+        } else if on_edit {
+            bt_card(x, t0, x + tw, t1, rad, &rgba(0, 0, 0, 0.0), &p.accent_line, 1.0);
+        }
+        nt_hover(x, t0, x + tw, t1, rad, NI_TAB + tid);
+        if let Some(pidx) = PAGES.iter().position(|(_, id)| *id == tid) {
+            tab_rects.push((pidx, (x, x + tw)));
+        }
+        let c = if on { p.accent_ink } else { p.sub };
+        glyph(g, TF_GLYPH_MD.borrow().as_ref(), x + sf(17.0), cy, sf(9.0), c, 1.0);
+        if on {
+            text(&label, TF_SS.borrow().as_ref(), x + sf(31.0), t0, x + tw, t1, p.text, 1.0);
+        }
+        if !badge.is_empty() {
+            nt_text_r(&badge, TF_XS.borrow().as_ref(), x + tw - sf(9.0), t0, t1, p.accent_ink);
+        } else if tid == NTT_NOTIF && notif_n > 0 && !on {
+            let dr = sf(3.0);
+            let (dx, dy) = (x + sf(23.0), t0 + sf(6.0));
+            fill_rr(dx, dy, dx + dr * 2.0, dy + dr * 2.0, dr, p.accent, 1.0);
+        }
+        x += tw + sf(4.0);
+    }
+    *NOTCH.edit.tab_rects.borrow_mut() = tab_rects.clone();
+    // Draw live drag drop-indicator on tabs during Edit Mode drag-and-drop
+    if on_edit && NOTCH.edit.dragging.get() && NOTCH.edit.drag_kind.get() == 1 {
+        let cx = NOTCH.edit.drag_x.get();
+        let drop_x = tab_rects
+            .iter()
+            .find(|(_, (l, r))| cx < (*l + *r) * 0.5)
+            .map(|(_, (l, _))| *l - sf(2.0))
+            .or_else(|| tab_rects.last().map(|(_, (_, r))| *r + sf(2.0)))
+            .unwrap_or(pad);
+        fill_rr(drop_x - sf(1.5), t0 + sf(2.0), drop_x + sf(1.5), t1 - sf(2.0), sf(1.5), p.accent, 1.0);
+    }
+    // right side: status, time, date, edit pencil, then the gear
+    let gs = sf(32.0);
+    let gl = w - pad - gs;
+    if on_set {
+        fill_rr(gl, t0, gl + gs, t1, rad, p.accent_soft, 1.0);
+    }
+    nt_hover(gl, t0, gl + gs, t1, rad, NI_SET);
+    glyph(0xE713, TF_GLYPH_MD.borrow().as_ref(), gl + gs * 0.5, cy, sf(9.0), if on_set { p.accent_ink } else { p.sub }, 1.0);
+    let el = gl - sf(4.0) - gs;
+    if on_edit {
+        fill_rr(el, t0, el + gs, t1, rad, p.accent_soft, 1.0);
+    }
+    nt_hover(el, t0, el + gs, t1, rad, NI_EDIT);
+    glyph(0xE70F, TF_GLYPH_MD.borrow().as_ref(), el + gs * 0.5, cy, sf(9.0), if on_edit { p.accent_ink } else { p.sub }, 1.0);
+    let mut rx = el - sf(10.0);
+    // the greeting on Home already shows the time and date
+    let mut cards = nt_cards();
+    if cards.len() == CARDS.len() && w < sf(NT_GREETS) {
+        cards.retain(|c| *c != 0); // a narrow screen
+    }
+    let greets = cards.contains(&0);
+    if on_set || tab != NTT_HOME || !greets {
+        let ds = DATE_SHORT.borrow().clone();
+        let tm = TIME.borrow().clone();
+        let dw = measure_text(&ds, TF_S.borrow().as_ref());
+        let tw = measure_text(&tm, TF_BS.borrow().as_ref());
+        if rx - dw - tw - sf(18.0) > x {
+            nt_text_r(&ds, TF_S.borrow().as_ref(), rx, t0, t1, p.sub);
+            nt_text_r(&tm, TF_BS.borrow().as_ref(), rx - dw - sf(8.0), t0, t1, p.text);
+            rx -= dw + tw + sf(24.0);
+        }
+    }
+    if rx - sf(110.0) > x {
+        // narrow screen: the status cluster is skipped
+        nt_status(rx, cy, TF_XS.borrow().as_ref(), p.panel, true);
+    }
+    let b0 = t1 + sf(10.0);
+    let note = nt_note_visible();
+    let studio_total = if on_edit { sf(NT_EDIT_GAP + NT_EDIT_STUDIO_H) } else { 0.0 };
+    let live_h = (h - studio_total).max(b0 + sf(80.0));
+    let b1 = if on_edit {
+        live_h - pad
+    } else if note {
+        h - pad - sf(34.0) - sf(10.0)
+    } else {
+        h - pad
+    };
+    if on_set {
+        nt_settings_tab(pad, b0, w - pad, b1);
+    } else if tab == NTT_HOME {
+        // While music has a card, a download or another activity takes the place of the idle timer.
+        let act = nt_has_media() && pm_state(&pm()) == 0 && crate::island_host::primary_activity().is_some();
+        let cols = nt_columns(&cards, w, pad, gap);
+        for (card, (l, r)) in cards.iter().zip(&cols) {
+            match card {
+                0 => nt_home_clock(*l, b0, *r, b1),
+                1 => nt_home_media(*l, b0, *r, b1),
+                2 => {
+                    if act {
+                        nt_card(*l, b0, *r, b1);
+                    }
+                    if !act || !nt_home_activity(*l, b0, *r, b1) {
+                        nt_home_timer(*l, b0, *r, b1);
+                    }
+                }
+                _ => nt_home_sys(*l, b0, *r, b1),
+            }
+            if on_edit {
+                bt_card(*l, b0, *r, b1, sf(16.0), &rgba(0, 0, 0, 0.0), &p.accent_line, 1.5);
+                // 6-dot drag handle top-left inside editable card (matching contoh edit notch.jpeg)
+                for rd in 0..3 {
+                    for cd in 0..2 {
+                        let dx = *l + sf(9.0) + cd as f32 * sf(3.5);
+                        let dy = b0 + sf(9.0) + rd as f32 * sf(3.5);
+                        fill_rr(dx, dy, dx + sf(1.8), dy + sf(1.8), sf(0.9), p.sub, 0.85);
+                    }
+                }
+                if cards.len() > 1 {
+                    // Crisp top-right circular dark × badge strictly inside card padding
+                    let xsz = sf(20.0);
+                    let xr = *r - sf(8.0);
+                    let xl = xr - xsz;
+                    let xt = b0 + sf(8.0);
+                    let xb = xt + xsz;
+                    bt_card(xl, xt, xr, xb, xsz * 0.5, &p.panel, &p.line, 1.0);
+                    nt_hover(xl, xt, xr, xb, xsz * 0.5, NI_EDIT_HIDE_CARD + *card as i32);
+                    wf_text_c("\u{00D7}", TF_XS.borrow().as_ref(), (xl + xr) * 0.5, xt, xb, &p.text);
+                }
+            }
+        }
+        // Draw live drag drop-indicator between cards during Edit Mode drag-and-drop
+        if on_edit && NOTCH.edit.dragging.get() && NOTCH.edit.drag_kind.get() == 2 {
+            let cx = NOTCH.edit.drag_x.get();
+            let drop_x = cols
+                .iter()
+                .find(|(l, r)| cx < (*l + *r) * 0.5)
+                .map(|(l, _)| *l - gap * 0.5)
+                .or_else(|| cols.last().map(|(_, r)| *r + sf(3.0)))
+                .unwrap_or(pad);
+            fill_rr(drop_x - sf(2.0), b0 + sf(6.0), drop_x + sf(2.0), b1 - sf(6.0), sf(2.0), p.accent, 1.0);
+        }
+        *NOTCH.columns.borrow_mut() = cards.into_iter().zip(cols).collect();
+    } else if tab == NTT_CUSTOM {
+        nt_custom_tab(w, pad, gap, b0, b1);
+    } else if tab == NTT_DOWN {
+        nt_down_tab(pad, b0, w - pad, b1);
+    } else if tab == NTT_SHELF {
+        nt_shelf_tab(pad, b0, w - pad, b1);
+    } else if tab == NTT_TIMER {
+        nt_timer_tab(pad, b0, w - pad, b1);
+    } else if tab == NTT_NOTIF {
+        nt_notif_tab(pad, b0, w - pad, b1);
+    } else if tab == NTT_CAL {
+        nt_cal_tab(pad, b0, w - pad, b1);
+    } else {
+        nt_notes_tab(pad, b0, w - pad, b1);
+    }
+    if on_edit {
+        let studio_t = (live_h + sf(NT_EDIT_GAP)).min(h - sf(140.0));
+        nt_draw_edit_bar(0.0, studio_t, w, h);
+    } else if note {
+        nt_note_row(pad, h - pad - sf(34.0), w - pad, h - pad);
+    }
+}
+
+// Draw the whole island: shadow, surface, then content (or a crossfade while animating).
+pub(super) fn notch_render() {
+    let h = NT_WND.get();
+    if h.0.is_null() {
+        return;
+    }
+    // SAFETY: h is not null; RemovePropW only removes a property marker owned by this window.
+    let _ = unsafe { RemovePropW(h, w!("w12p")) };
+    if !NOTCH.shown.get() {
+        return;
+    }
+    if NT_STATE.get() == NT_IDLE && !nt_always() && NOTCH.progress.get() >= 1.0 {
+        return; // hidden: clock/theme changes need no drawing
+    }
+    let Some(rt) = RT.borrow().as_ref().cloned() else {
+        return;
+    };
+    let _own = NotchAccent::begin();
+    let p = *PALETTE.borrow();
+    let g = nt_cur();
+    // A notch that hangs from the edge of the screen: round only at the bottom, with a small curve where it begins.
+    let hangs = crate::state::NOTCH_SHAPE.get() != 0;
+    let ear = if crate::state::NOTCH_SHAPE.get() == 1 { sf(9.0).min(g.h * 0.5) } else { 0.0 };
+    let m = (sf(NT_SHADOW) * g.e).max(ear); // shadow room, only while open
+    let mon = crate::monitors::target_monitor().monitor;
+    let sw = (mon.right - mon.left).max(640);
+    let align_margin = sf(16.0);
+    let shape_x = match crate::state::NOTCH_ALIGN.get() {
+        1 => mon.left as f32 + align_margin,
+        2 => (mon.right as f32 - g.w - align_margin).max(mon.left as f32 + align_margin),
+        _ => mon.left as f32 + (sw as f32 - g.w) * 0.5,
+    };
+    let shape_y = notch_top(&mon);
+    let x0 = (shape_x - m).floor() as i32;
+    let y0 = (shape_y - m).floor() as i32;
+    let sx = shape_x - x0 as f32;
+    let sy = shape_y - y0 as f32;
+    let ww = (sx + g.w + m).ceil() as i32 + 1;
+    let wh = (sy + g.h + m).ceil() as i32 + 1;
+    let wr = RECT { left: x0, top: y0, right: x0 + ww, bottom: y0 + wh };
+    ensure_mem(ww, wh);
+    let br = RECT { left: 0, top: 0, right: ww, bottom: wh };
+    // SAFETY: MEMDC was created by ensure_mem; br lives for the BindDC call.
+    let bind = unsafe { rt.BindDC(MEMDC.get(), &br) };
+    if bind.is_err() {
+        create_target();
+        *NOTCH.round_ends.borrow_mut() = None;
+        let _ = w12_invalidate(h, None, false);
+        return;
+    }
+    NOTCH.hits.set(0);
+    NOTCH.no_hit.set(false);
+    NOTCH.origin_x.set(sx);
+    NOTCH.origin_y.set(sy);
+    let o = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: sx, M32: sy };
+    let ident = Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 0.0, M32: 0.0 };
+    // SAFETY: rt is valid and bound to MEMDC; BeginDraw and EndDraw are paired below.
+    unsafe {
+        rt.BeginDraw();
+        rt.Clear(Some(&rgba(0, 0, 0, 0.0)));
+        rt.SetTransform(&o);
+    }
+    mica_begin(h, &wr);
+    let shadow_k = (crate::state::NOTCH_SHADOW.get().clamp(0, 100) as f32) / 100.0;
+    let k = nt_k();
+    let on_edit_open = NT_STATE.get() == NT_OPEN && NOTCH.edit.on.get();
+    // Draw live Notch shell ONLY for the upper live_h portion when Notch Edit Studio floats below it!
+    let shell_h = if on_edit_open {
+        (g.h - sf(NT_EDIT_GAP + NT_EDIT_STUDIO_H) * k).max(sf(160.0) * k)
+    } else {
+        g.h
+    };
+    if g.e > 0.01 && shadow_k > 0.01 {
+        // Outer-only shadow matching the exact active shape so Notch / Rectangle / Dynamic NEVER show
+        // a dark rounded Island capsule bleeding through behind a semi-transparent surface!
+        let n: i32 = if NOTCH.progress.get() < 1.0 { 3 } else { 6 };
+        if hangs {
+            let hang_rad = if crate::state::NOTCH_SHAPE.get() == 2 {
+                sf(crate::state::NOTCH_CORNERS.get() as f32)
+            } else {
+                g.rad.min(shell_h * 0.5)
+            };
+            let transparent = rgba(0, 0, 0, 0.0);
+            for i in 1..=n {
+                let sw = sf((i * 12 / n) as f32).max(1.5);
+                let mut sc = p.shadow;
+                sc.a *= (0.34 * shadow_k / n as f32 * g.e).clamp(0.0, 0.25);
+                // Stroke-only outer halo along the exact hanging notch/rectangle contour (zero inner bleed).
+                nt_hanging(&rt, g.w, shell_h + sf(1.0), hang_rad, ear, transparent, sc);
+                let _ = sw;
+            }
+        } else {
+            for i in 1..=n {
+                let e = sf((i * 12 / n) as f32);
+                let a = (0.38 * shadow_k / n as f32 * g.e).clamp(0.0, 0.28);
+                stroke_rr(-e * 0.5, -e * 0.3 + sf(2.5), g.w + e * 0.5, shell_h + e * 0.6 + sf(2.5), g.rad + e * 0.5, p.shadow, a, e.max(1.5));
+            }
+        }
+    }
+    let style = crate::state::NOTCH_STYLE.get();
+    let op_f = (crate::state::NOTCH_OPACITY.get() as f32 / 100.0).clamp(0.20, 1.0);
+    let mut bg_col = match style {
+        1 => {
+            let mut c = mix_c(p.veil, p.panel, g.e);
+            c.a = (op_f * 0.68).clamp(0.18, 0.85);
+            c
+        }
+        2 => {
+            let mut c = mix_c(p.veil, p.panel, g.e);
+            c.a = 1.0;
+            c
+        }
+        3 => {
+            let mut c = mix_c(p.panel, p.accent, 0.30);
+            c.a = op_f;
+            c
+        }
+        4 => {
+            let hex = crate::state::NOTCH_COLOR.get();
+            rgba(((hex >> 16) & 0xFF) as i32, ((hex >> 8) & 0xFF) as i32, (hex & 0xFF) as i32, op_f)
+        }
+        _ => {
+            let mut c = mix_c(p.veil, p.panel, g.e);
+            if op_f < 0.99 {
+                c.a = (c.a * op_f / 0.84).clamp(0.25, 1.0);
+            }
+            c
+        }
+    };
+    let border_col = match crate::state::NOTCH_BORDER.get() {
+        0 => rgba(0, 0, 0, 0.0),
+        2 => p.accent_line,
+        _ => p.line,
+    };
+    if hangs {
+        nt_hanging(&rt, g.w, shell_h, if crate::state::NOTCH_SHAPE.get() == 2 { sf(crate::state::NOTCH_CORNERS.get() as f32) } else { g.rad.min(shell_h * 0.5) }, ear, bg_col, border_col);
+    } else if style == 1 || style == 2 || style == 4 || crate::hooks::wallapps_live_here() {
+        // Skip static wallpaper Mica so transparent/solid/custom/live-wallpaper notch looks crisp and true.
+        fill_rr(0.0, 0.0, g.w, shell_h, g.rad, bg_col, 1.0);
+        let rr = if g.rad > 0.5 { g.rad - 0.5 } else { 0.0 };
+        bt_card(0.0, 0.0, g.w, shell_h, rr, &rgba(0, 0, 0, 0.0), &border_col, 1.0);
+    } else {
+        bg_col.a = bg_col.a.clamp(0.25, 1.0);
+        surface(0.0, 0.0, g.w, shell_h, g.rad, bg_col);
+        if crate::state::NOTCH_BORDER.get() == 2 {
+            let rr = if g.rad > 0.5 { g.rad - 0.5 } else { 0.0 };
+            bt_card(0.0, 0.0, g.w, shell_h, rr, &rgba(0, 0, 0, 0.0), &border_col, 1.0);
+        }
+    }
+    nt_hit(0.0, 0.0, g.w / k, g.h / k, NI_BODY);
+    if NOTCH.progress.get() >= 1.0 {
+        // SAFETY: the same target; set back right after.
+        unsafe { rt.SetTransform(&Matrix3x2 { M11: k, M22: k, ..o }) };
+        nt_content(NT_STATE.get(), g.w / k, g.h / k);
+        unsafe { rt.SetTransform(&o) };
+    } else {
+        // Animation: old content fades out in the first 35%, new content appears after; both are clipped to the island shape.
+        NOTCH.no_hit.set(true);
+        // Since Windows 8 PushLayer may be called without a layer object: D2D reuses its memory between frames. If rejected
+        // (EndDraw fails), NT_LAYER_AUTO is turned off and a layer is created per frame as before.
+        let ly: Option<ID2D1Layer> = if NT_LAYER_AUTO.get() {
+            None
+        } else {
+            let made = unsafe { rt.CreateLayer(None) };
+            made.ok()
+        };
+        let use_layer = NT_LAYER_AUTO.get() || ly.is_some();
+        let t = NOTCH.progress.get();
+        for pass in 0..2 {
+            let old = pass == 0;
+            if old && NOTCH.prev.get() == NT_STATE.get() {
+                continue;
+            }
+            let st = if old { NOTCH.prev.get() } else { NT_STATE.get() };
+            let mut op = if old {
+                1.0 - t / 0.35
+            } else if NOTCH.prev.get() == NT_STATE.get() {
+                1.0
+            } else {
+                (t - 0.35) / 0.65
+            };
+            if op <= 0.01 {
+                continue;
+            }
+            if op > 1.0 {
+                op = 1.0;
+            }
+            let sz = if old { nt_target(st) } else { NOTCH.target.get() };
+            if use_layer {
+                let lp = D2D1_LAYER_PARAMETERS {
+                    contentBounds: rf(0.0, 0.0, g.w, g.h),
+                    geometricMask: std::mem::ManuallyDrop::new(None),
+                    maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                    maskTransform: ident,
+                    opacity: op,
+                    opacityBrush: std::mem::ManuallyDrop::new(None),
+                    layerOptions: D2D1_LAYER_OPTIONS_NONE,
+                };
+                // SAFETY: lp lives for the call; ly None means D2D uses an internal layer.
+                unsafe { rt.PushLayer(&lp, ly.as_ref()) };
+            }
+            let rise = if old { 0.0 } else { -sf(8.0) * (1.0 - op) * (1.0 - op) };
+            let oc = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: sx + (g.w - sz.w) * 0.5, M32: sy + rise };
+            unsafe { rt.SetTransform(&oc) };
+            nt_content(st, sz.w / k, sz.h / k);
+            unsafe { rt.SetTransform(&o) };
+            if use_layer {
+                unsafe { rt.PopLayer() };
+            }
+        }
+        NOTCH.no_hit.set(false);
+    }
+    unsafe { rt.SetTransform(&ident) };
+    let hr = unsafe { rt.EndDraw(None, None) };
+    if let Err(e) = &hr {
+        if e.code() == D2DERR_RECREATE_TARGET {
+            create_target();
+            *NOTCH.round_ends.borrow_mut() = None;
+            let _ = w12_invalidate(h, None, false);
+            return;
+        }
+        if NOTCH.progress.get() < 1.0 && NT_LAYER_AUTO.get() {
+            NT_LAYER_AUTO.set(false);
+            let _ = w12_invalidate(h, None, false);
+            return;
+        }
+    }
+    let a = g.a.clamp(0.0, 1.0);
+    layer_present(h, &wr, (255.0 * a + 0.5) as u8);
+}

@@ -1,49 +1,50 @@
-// Notch Multi-File & App Drag-and-Drop Shelf (Drop Tray):
-// - Accepts multi-file/folder/app drops from anywhere via OLE IDropTarget (CF_HDROP)
-// - Auto-reveals at the top screen edge when dragging files (without interfering with Snap Layouts)
-// - Holds up to 64 items with smooth scrolling in a clean 2-column grid
-// - Supports native drag-out (SHDoDragDrop) for 1 item or Drag All (Copy & Move), plus Copy All / Cut-Move All clipboard actions.
-use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+//! The shelf: files kept for later, and its page.
+
 use std::path::Path;
-use windows::core::{implement, Error as WinError, BOOL};
-use windows::Win32::Foundation::{
-    DV_E_FORMATETC, E_NOTIMPL, E_POINTER, OLE_E_ADVISENOTSUPPORTED, POINTL, S_FALSE, S_OK,
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
-use windows::Win32::System::Com::{
-    IAdviseSink, IDataObject, IDataObject_Impl, IEnumFORMATETC, IEnumSTATDATA, DATADIR_GET, DVASPECT_CONTENT,
-    FORMATETC, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL,
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalUnlock};
+use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_MOVE};
+use crate::base_prelude::*;
+use super::ids::{
+    NI_SHELF_CLEAR, NI_SHELF_COPY_ALL, NI_SHELF_CUT_ALL, NI_SHELF_DEL, NI_SHELF_DRAG_ALL, NI_SHELF_ITEM,
 };
-use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
-use windows::Win32::System::Memory::GMEM_ZEROINIT;
-use windows::Win32::System::Ole::{
-    IDropSource, IDropTarget, IDropTarget_Impl, OleInitialize, RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop,
-    DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE,
-};
-use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
-use windows::Win32::UI::Shell::{
-    DragQueryFileW, ILFindLastID, ILFree, IShellFolder, SHBindToParent, SHDoDragDrop, SHParseDisplayName, DROPFILES,
-    HDROP,
-};
-use windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO, GUI_INMOVESIZE};
+use super::open::nt_close;
+use super::parts::{nt_card, nt_chip, nt_fit, nt_hover, nt_inval, nt_round_btn};
+use super::shelf_drag::{NT_CF_HDROP, nt_alloc_hdrop};
+use super::state::{NOTCH, NT_WND, nt_tick64};
 
-const NT_CF_HDROP: u16 = 15;
+pub(super) const NT_SHELF_MAX: usize = 64;
 
-fn nt_is_window_movesize() -> bool {
-    let mut gti = GUITHREADINFO {
-        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: gti is initialized with cbSize and lives for the call.
-    if unsafe { GetGUIThreadInfo(0, &mut gti) }.is_ok() {
-        (gti.flags.0 & GUI_INMOVESIZE.0) != 0
-    } else {
-        false
+#[derive(Clone)]
+pub(super) struct ShelfItem {
+    pub(super) path: String,
+    pub(super) name: String,
+    pub(super) meta: String,
+    pub(super) is_dir: bool,
+    pub(super) is_app: bool,
+}
+
+/// The shelf.
+pub(super) struct ShelfState {
+    pub(super) items: RefCell<Vec<ShelfItem>>,
+    pub(super) press: Cell<(i32, i32, i32)>,
+}
+
+impl ShelfState {
+    pub(super) const fn new() -> Self {
+        Self {
+            items: RefCell::new(Vec::new()),
+            press: Cell::new((-1, 0, 0)),
+        }
     }
 }
 
-fn nt_shelf_set_status(msg: &str) {
+static NT_SHELF_SCROLL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static NT_SHELF_STATUS: SyncCell<RefCell<(String, u64)>> = SyncCell::new(RefCell::new((String::new(), 0)));
+
+pub(super) fn nt_shelf_set_status(msg: &str) {
     *NT_SHELF_STATUS.borrow_mut() = (msg.to_string(), nt_tick64());
 }
 
@@ -83,8 +84,8 @@ fn nt_shelf_make_item(path: &str) -> Option<ShelfItem> {
     })
 }
 
-fn nt_shelf_add_paths(paths: &[String]) -> usize {
-    let mut list = NT_SHELF.borrow_mut();
+pub(super) fn nt_shelf_add_paths(paths: &[String]) -> usize {
+    let mut list = NOTCH.shelf.items.borrow_mut();
     let mut added = 0usize;
     for raw in paths {
         if list.len() >= NT_SHELF_MAX {
@@ -121,35 +122,6 @@ fn nt_shelf_item_glyph(item: &ShelfItem) -> u16 {
         "pdf" | "doc" | "docx" | "txt" | "md" | "rs" | "json" | "toml" => 0xE8A5,
         _ => 0xE8A5,
     }
-}
-
-fn nt_alloc_hdrop(paths: &[String]) -> Option<HGLOBAL> {
-    if paths.is_empty() {
-        return None;
-    }
-    let mut wide: Vec<u16> = Vec::new();
-    for p in paths {
-        wide.extend(p.encode_utf16());
-        wide.push(0);
-    }
-    wide.push(0); // double NUL terminator
-    let hdr_bytes = std::mem::size_of::<DROPFILES>();
-    let total_bytes = hdr_bytes + wide.len() * 2;
-    // SAFETY: GlobalAlloc allocates movable memory for CF_HDROP.
-    let g = unsafe { GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, total_bytes) }.ok()?;
-    let ptr = unsafe { GlobalLock(g) } as *mut u8;
-    if ptr.is_null() {
-        let _ = unsafe { GlobalFree(Some(g)) };
-        return None;
-    }
-    unsafe {
-        let df = ptr as *mut DROPFILES;
-        (*df).pFiles = hdr_bytes as u32;
-        (*df).fWide = BOOL(1);
-        std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, ptr.add(hdr_bytes), wide.len() * 2);
-        let _ = GlobalUnlock(g);
-    }
-    Some(g)
 }
 
 fn nt_shelf_clipboard(paths: &[String], cut_move: bool) -> bool {
@@ -189,8 +161,8 @@ fn nt_shelf_clipboard(paths: &[String], cut_move: bool) -> bool {
     true
 }
 
-fn nt_shelf_copy_one(idx: usize) {
-    let path = NT_SHELF.borrow().get(idx).map(|i| (i.path.clone(), i.name.clone()));
+pub(super) fn nt_shelf_copy_one(idx: usize) {
+    let path = NOTCH.shelf.items.borrow().get(idx).map(|i| (i.path.clone(), i.name.clone()));
     if let Some((p, name)) = path {
         if nt_shelf_clipboard(&[p], false) {
             nt_shelf_set_status(&format!("Copied \"{}\" \u{2014} Ctrl+V to paste", name));
@@ -198,323 +170,8 @@ fn nt_shelf_copy_one(idx: usize) {
     }
 }
 
-// Lightweight CF_HDROP IDataObject for cross-folder multi-file drag-out via SHDoDragDrop.
-#[implement(IDataObject)]
-struct ShelfDataObject {
-    paths: Vec<String>,
-}
-
-fn nt_is_hdrop_fmt(fmt: *const FORMATETC) -> bool {
-    if fmt.is_null() {
-        return false;
-    }
-    // SAFETY: caller provides a valid FORMATETC pointer.
-    let f = unsafe { &*fmt };
-    f.cfFormat == NT_CF_HDROP
-        && (f.dwAspect & DVASPECT_CONTENT.0) != 0
-        && (f.tymed & TYMED_HGLOBAL.0 as u32) != 0
-}
-
-impl IDataObject_Impl for ShelfDataObject_Impl {
-    fn GetData(&self, pformatetcin: *const FORMATETC) -> windows_core::Result<STGMEDIUM> {
-        if !nt_is_hdrop_fmt(pformatetcin) {
-            return Err(WinError::from(DV_E_FORMATETC));
-        }
-        let g = nt_alloc_hdrop(&self.paths).ok_or_else(|| WinError::from(DV_E_FORMATETC))?;
-        Ok(STGMEDIUM {
-            tymed: TYMED_HGLOBAL.0 as u32,
-            u: STGMEDIUM_0 { hGlobal: g },
-            pUnkForRelease: std::mem::ManuallyDrop::new(None),
-        })
-    }
-
-    fn GetDataHere(&self, _pformatetc: *const FORMATETC, _pmedium: *mut STGMEDIUM) -> windows_core::Result<()> {
-        Err(WinError::from(E_NOTIMPL))
-    }
-
-    fn QueryGetData(&self, pformatetc: *const FORMATETC) -> windows_core::HRESULT {
-        if nt_is_hdrop_fmt(pformatetc) { S_OK } else { DV_E_FORMATETC }
-    }
-
-    fn GetCanonicalFormatEtc(
-        &self,
-        _pformatectin: *const FORMATETC,
-        pformatetcout: *mut FORMATETC,
-    ) -> windows_core::HRESULT {
-        if pformatetcout.is_null() {
-            return E_POINTER;
-        }
-        // SAFETY: pformatetcout was checked for null.
-        unsafe { (*pformatetcout).ptd = std::ptr::null_mut() };
-        S_FALSE
-    }
-
-    fn SetData(
-        &self,
-        _pformatetc: *const FORMATETC,
-        _pmedium: *const STGMEDIUM,
-        _frelease: BOOL,
-    ) -> windows_core::Result<()> {
-        Err(WinError::from(E_NOTIMPL))
-    }
-
-    fn EnumFormatEtc(&self, dwdirection: u32) -> windows_core::Result<IEnumFORMATETC> {
-        if dwdirection != DATADIR_GET.0 as u32 {
-            return Err(WinError::from(E_NOTIMPL));
-        }
-        let fmt = [FORMATETC {
-            cfFormat: NT_CF_HDROP,
-            ptd: std::ptr::null_mut(),
-            dwAspect: DVASPECT_CONTENT.0,
-            lindex: -1,
-            tymed: TYMED_HGLOBAL.0 as u32,
-        }];
-        // SAFETY: fmt slice lives for the call.
-        unsafe { windows::Win32::UI::Shell::SHCreateStdEnumFmtEtc(&fmt) }
-    }
-
-    fn DAdvise(
-        &self,
-        _pformatetc: *const FORMATETC,
-        _advf: u32,
-        _padvsink: windows_core::Ref<'_, IAdviseSink>,
-    ) -> windows_core::Result<u32> {
-        Err(WinError::from(OLE_E_ADVISENOTSUPPORTED))
-    }
-
-    fn DUnadvise(&self, _dwconnection: u32) -> windows_core::Result<()> {
-        Err(WinError::from(OLE_E_ADVISENOTSUPPORTED))
-    }
-
-    fn EnumDAdvise(&self) -> windows_core::Result<IEnumSTATDATA> {
-        Err(WinError::from(OLE_E_ADVISENOTSUPPORTED))
-    }
-}
-
-fn nt_build_data_object(h: HWND, paths: &[String]) -> Option<IDataObject> {
-    if paths.is_empty() {
-        return None;
-    }
-    // Fast native Shell IDataObject (includes shell drag thumbnail) when all items share one parent folder.
-    let first_parent = Path::new(&paths[0]).parent().map(|p| p.to_string_lossy().to_ascii_lowercase());
-    let same_parent = first_parent.is_some()
-        && paths
-            .iter()
-            .all(|p| Path::new(p).parent().map(|pp| pp.to_string_lossy().to_ascii_lowercase()) == first_parent);
-    if same_parent {
-        let mut abs_pidls: Vec<*mut ITEMIDLIST> = Vec::with_capacity(paths.len());
-        let mut ok = true;
-        for p in paths {
-            let w = to_wide_z(p);
-            let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
-            let res = unsafe { SHParseDisplayName(PCWSTR(w.as_ptr()), None, &mut pidl, 0, None) };
-            if res.is_ok() && !pidl.is_null() {
-                abs_pidls.push(pidl);
-            } else {
-                ok = false;
-                break;
-            }
-        }
-        let built = if ok && !abs_pidls.is_empty() {
-            let parent: Option<IShellFolder> = unsafe { SHBindToParent(abs_pidls[0], None) }.ok();
-            parent.and_then(|sf| {
-                let children: Vec<*const ITEMIDLIST> =
-                    abs_pidls.iter().map(|&p| unsafe { ILFindLastID(p) } as *const ITEMIDLIST).collect();
-                unsafe { sf.GetUIObjectOf::<IDataObject>(h, &children, None) }.ok()
-            })
-        } else {
-            None
-        };
-        for p in abs_pidls {
-            unsafe { ILFree(Some(p)) };
-        }
-        if let Some(d) = built {
-            return Some(d);
-        }
-    }
-    // Fallback for multi-folder collections: clean CF_HDROP IDataObject supporting arbitrary paths together.
-    Some(ShelfDataObject { paths: paths.to_vec() }.into())
-}
-
-fn nt_shelf_start_drag(h: HWND, hit_id: i32) {
-    let paths: Vec<String> = if hit_id == NI_SHELF_DRAG_ALL {
-        NT_SHELF.borrow().iter().map(|i| i.path.clone()).collect()
-    } else if (NI_SHELF_ITEM..NI_SHELF_ITEM + NT_SHELF_MAX as i32).contains(&hit_id) {
-        let idx = (hit_id - NI_SHELF_ITEM) as usize;
-        NT_SHELF.borrow().get(idx).map(|i| vec![i.path.clone()]).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    if paths.is_empty() {
-        return;
-    }
-    let Some(data) = nt_build_data_object(h, &paths) else {
-        return;
-    };
-    // Prevent WM_ACTIVATE from closing while SHDoDragDrop runs a modal drag loop.
-    NT_DROP_HOVER.set(true);
-    let eff = unsafe {
-        SHDoDragDrop(
-            Some(h),
-            &data,
-            None::<&IDropSource>,
-            DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK,
-        )
-    };
-    NT_DROP_HOVER.set(false);
-    if let Ok(done_eff) = eff {
-        if done_eff == DROPEFFECT_MOVE {
-            let mut list = NT_SHELF.borrow_mut();
-            list.retain(|it| Path::new(&it.path).exists());
-            nt_shelf_set_status("Moved to destination");
-        } else if done_eff == DROPEFFECT_COPY {
-            nt_shelf_set_status("Copied to destination");
-        }
-    }
-    nt_inval();
-}
-
-// ---------------------------------------------------------------- OLE IDropTarget (Drag-IN to Notch Shelf)
-
-fn nt_data_has_hdrop(data: &IDataObject) -> bool {
-    let fmt = FORMATETC {
-        cfFormat: NT_CF_HDROP,
-        ptd: std::ptr::null_mut(),
-        dwAspect: DVASPECT_CONTENT.0,
-        lindex: -1,
-        tymed: TYMED_HGLOBAL.0 as u32,
-    };
-    // SAFETY: fmt is valid for the call.
-    unsafe { data.QueryGetData(&fmt) == S_OK }
-}
-
-fn nt_extract_hdrop_paths(data: &IDataObject) -> Vec<String> {
-    let fmt = FORMATETC {
-        cfFormat: NT_CF_HDROP,
-        ptd: std::ptr::null_mut(),
-        dwAspect: DVASPECT_CONTENT.0,
-        lindex: -1,
-        tymed: TYMED_HGLOBAL.0 as u32,
-    };
-    let Ok(mut stg) = (unsafe { data.GetData(&fmt) }) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    unsafe {
-        if (stg.tymed & TYMED_HGLOBAL.0 as u32) != 0 {
-            let hdrop = HDROP(stg.u.hGlobal.0);
-            let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, None);
-            for i in 0..count.min(NT_SHELF_MAX as u32) {
-                let len = DragQueryFileW(hdrop, i, None);
-                if len > 0 {
-                    let mut buf = vec![0u16; len as usize + 1];
-                    let got = DragQueryFileW(hdrop, i, Some(&mut buf));
-                    if got > 0 {
-                        out.push(String::from_utf16_lossy(&buf[..got as usize]));
-                    }
-                }
-            }
-        }
-        ReleaseStgMedium(&mut stg);
-    }
-    out
-}
-
-#[implement(IDropTarget)]
-struct NotchDropTarget;
-
-impl IDropTarget_Impl for NotchDropTarget_Impl {
-    fn DragEnter(
-        &self,
-        pdataobj: windows_core::Ref<'_, IDataObject>,
-        _grfkeystate: MODIFIERKEYS_FLAGS,
-        _pt: &POINTL,
-        pdweffect: *mut DROPEFFECT,
-    ) -> windows_core::Result<()> {
-        let accepts = pdataobj.ok().ok().map(nt_data_has_hdrop).unwrap_or(false);
-        if !pdweffect.is_null() {
-            // SAFETY: pdweffect is provided by OLE.
-            unsafe { *pdweffect = if accepts { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
-        }
-        if accepts {
-            NT_DROP_HOVER.set(true);
-            nt_open_for_drop();
-        }
-        Ok(())
-    }
-
-    fn DragOver(
-        &self,
-        _grfkeystate: MODIFIERKEYS_FLAGS,
-        _pt: &POINTL,
-        pdweffect: *mut DROPEFFECT,
-    ) -> windows_core::Result<()> {
-        if !pdweffect.is_null() {
-            // SAFETY: pdweffect is provided by OLE.
-            unsafe { *pdweffect = if NT_DROP_HOVER.get() { DROPEFFECT_COPY } else { DROPEFFECT_NONE } };
-        }
-        Ok(())
-    }
-
-    fn DragLeave(&self) -> windows_core::Result<()> {
-        NT_DROP_HOVER.set(false);
-        NT_DROP_PEEK.set(false);
-        nt_inval();
-        Ok(())
-    }
-
-    fn Drop(
-        &self,
-        pdataobj: windows_core::Ref<'_, IDataObject>,
-        _grfkeystate: MODIFIERKEYS_FLAGS,
-        _pt: &POINTL,
-        pdweffect: *mut DROPEFFECT,
-    ) -> windows_core::Result<()> {
-        let paths = pdataobj.ok().ok().map(nt_extract_hdrop_paths).unwrap_or_default();
-        NT_DROP_HOVER.set(false);
-        NT_DROP_PEEK.set(false);
-        if !pdweffect.is_null() {
-            // SAFETY: pdweffect is provided by OLE.
-            unsafe { *pdweffect = if paths.is_empty() { DROPEFFECT_NONE } else { DROPEFFECT_COPY } };
-        }
-        if !paths.is_empty() {
-            let added = nt_shelf_add_paths(&paths);
-            let total = NT_SHELF.borrow().len();
-            if added > 0 {
-                nt_shelf_set_status(&format!("Added {} item(s) \u{00B7} {} total held", added, total));
-            } else {
-                nt_shelf_set_status("Item(s) already in Shelf");
-            }
-            nt_open(NTT_SHELF);
-        } else {
-            nt_inval();
-        }
-        Ok(())
-    }
-}
-
-fn nt_shelf_register_drop(h: HWND) {
-    // SAFETY: OleInitialize and RegisterDragDrop on our own notch window.
-    unsafe {
-        let _ = OleInitialize(None);
-        let dt: IDropTarget = NotchDropTarget.into();
-        if RegisterDragDrop(h, &dt).is_ok() {
-            *NT_DROP_TARGET.borrow_mut() = Some(dt);
-        }
-    }
-}
-
-fn nt_shelf_unregister_drop(h: HWND) {
-    if NT_DROP_TARGET.borrow_mut().take().is_some() {
-        // SAFETY: RevokeDragDrop matches the successful RegisterDragDrop call.
-        let _ = unsafe { RevokeDragDrop(h) };
-    }
-}
-
-// ---------------------------------------------------------------- Shelf UI & actions
-
-fn nt_shelf_wheel(delta: i32) {
-    let total = NT_SHELF.borrow().len() as i32;
+pub(super) fn nt_shelf_wheel(delta: i32) {
+    let total = NOTCH.shelf.items.borrow().len() as i32;
     let rows = (total + 1) / 2;
     let max_scroll = (rows - 3).max(0);
     if max_scroll == 0 {
@@ -529,16 +186,16 @@ fn nt_shelf_wheel(delta: i32) {
     }
 }
 
-fn nt_shelf_act(id: i32) -> bool {
+pub(super) fn nt_shelf_act(id: i32) -> bool {
     if id == NI_SHELF_CLEAR {
-        NT_SHELF.borrow_mut().clear();
+        NOTCH.shelf.items.borrow_mut().clear();
         NT_SHELF_SCROLL.set(0);
         nt_shelf_set_status("Shelf cleared");
         nt_inval();
         return true;
     }
     if id == NI_SHELF_COPY_ALL {
-        let paths: Vec<String> = NT_SHELF.borrow().iter().map(|i| i.path.clone()).collect();
+        let paths: Vec<String> = NOTCH.shelf.items.borrow().iter().map(|i| i.path.clone()).collect();
         if nt_shelf_clipboard(&paths, false) {
             nt_shelf_set_status(&format!("Copied {} item(s) \u{2014} Ctrl+V to paste", paths.len()));
         }
@@ -546,7 +203,7 @@ fn nt_shelf_act(id: i32) -> bool {
         return true;
     }
     if id == NI_SHELF_CUT_ALL {
-        let paths: Vec<String> = NT_SHELF.borrow().iter().map(|i| i.path.clone()).collect();
+        let paths: Vec<String> = NOTCH.shelf.items.borrow().iter().map(|i| i.path.clone()).collect();
         if nt_shelf_clipboard(&paths, true) {
             nt_shelf_set_status(&format!("Cut {} item(s) \u{2014} Ctrl+V to move", paths.len()));
         }
@@ -561,7 +218,7 @@ fn nt_shelf_act(id: i32) -> bool {
     }
     if (NI_SHELF_DEL..NI_SHELF_DEL + NT_SHELF_MAX as i32).contains(&id) {
         let idx = (id - NI_SHELF_DEL) as usize;
-        let mut list = NT_SHELF.borrow_mut();
+        let mut list = NOTCH.shelf.items.borrow_mut();
         if idx < list.len() {
             list.remove(idx);
             let rows = (list.len() as i32 + 1) / 2;
@@ -574,21 +231,21 @@ fn nt_shelf_act(id: i32) -> bool {
     }
     if (NI_SHELF_ITEM..NI_SHELF_ITEM + NT_SHELF_MAX as i32).contains(&id) {
         let idx = (id - NI_SHELF_ITEM) as usize;
-        let path = NT_SHELF.borrow().get(idx).map(|i| i.path.clone());
+        let path = NOTCH.shelf.items.borrow().get(idx).map(|i| i.path.clone());
         if let Some(p) = path {
             nt_close(false);
-            super::hooks::shell_open(&p);
+            crate::hooks::shell_open(&p);
         }
         return true;
     }
     false
 }
 
-fn nt_shelf_tab(l: f32, t: f32, r: f32, b: f32) {
+pub(super) fn nt_shelf_tab(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
     let pad = sf(12.0);
-    let items: Vec<ShelfItem> = NT_SHELF.borrow().clone();
+    let items: Vec<ShelfItem> = NOTCH.shelf.items.borrow().clone();
     let count = items.len();
 
     // Header row: status/title on left, compact action chips on right
@@ -627,7 +284,7 @@ fn nt_shelf_tab(l: f32, t: f32, r: f32, b: f32) {
     let body_t = t + sf(38.0);
     let body_b = b - pad;
 
-    if NT_DROP_HOVER.get() {
+    if NOTCH.drop.hover.get() {
         bt_card(l + pad, body_t, r - pad, body_b, sf(14.0), &p.accent_soft, &p.accent_line, 1.0);
         let cx = (l + r) * 0.5;
         let cy = (body_t + body_b) * 0.5;

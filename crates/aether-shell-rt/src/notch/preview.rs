@@ -1,6 +1,13 @@
-// ---------------------------------------------------------------- offscreen preview (debug builds only)
-// `aetherisland.exe --preview <dir>` draws every notch view into <dir>\*.bmp with sample data.
-// Nothing is shown on screen: the layered window is created but never made visible.
+//! A picture of the notch without a window, for checking a build (`--notch-preview`, debug builds).
+
+use crate::base_prelude::*;
+use crate::notifications::NtNotif;
+use super::focus::pm_sync;
+use super::ids::{NI_TAB, NTT_CAL, NTT_DOWN, NTT_NOTIF, NTT_SHELF};
+use super::messages::nt_set_msg;
+use super::place::nt_target;
+use super::render::notch_render;
+use super::state::{NOTCH, NT_SHADOW, NT_STATE, NT_WND};
 
 /// Save the shared DIB (premultiplied BGRA) over a soft gradient as a 32-bit BMP.
 #[cfg(debug_assertions)]
@@ -81,7 +88,7 @@ pub fn notch_preview(dir: &str, light: bool) {
         return;
     };
     NT_WND.set(h);
-    NT_SHOWN.set(true);
+    NOTCH.shown.set(true);
     NOTCH_LYRICS.set(false);
     let set_media = |on: bool| {
         let mut m = MEDIA.borrow_mut();
@@ -109,17 +116,17 @@ pub fn notch_preview(dir: &str, light: bool) {
     CPU.set(23.0);
     RAM.set(61.0);
     GPU.set(8.0);
-    NT_BRI.set(70);
+    NOTCH.hud.brightness.set(70);
     let tag = if light { "l" } else { "d" };
     let shoot = |name: &str, st: i32| {
         NT_STATE.set(st);
-        NT_PREV.set(st);
-        NT_T.set(1.0);
-        NT_TO.set(nt_target(st));
+        NOTCH.prev.set(st);
+        NOTCH.progress.set(1.0);
+        NOTCH.target.set(nt_target(st));
         notch_render();
         // same frame size as notch_render: the shape plus room for the shadow
         let g = nt_target(st);
-        let ear = if super::state::NOTCH_SHAPE.get() == 1 { sf(9.0).min(g.h * 0.5) } else { 0.0 };
+        let ear = if crate::state::NOTCH_SHAPE.get() == 1 { sf(9.0).min(g.h * 0.5) } else { 0.0 };
         let m = (sf(NT_SHADOW) * g.e).max(ear);
         let (w, hh) = ((g.w + 2.0 * m).ceil() as i32 + 1, (g.h + 2.0 * m).ceil() as i32 + 1);
         preview_save(&dir.join(format!("{tag}-{name}.bmp")), w, hh);
@@ -128,48 +135,48 @@ pub fn notch_preview(dir: &str, light: bool) {
     shoot("peek-clock", NT_PEEK);
     set_media(true);
     shoot("peek-media", NT_PEEK);
-    NT_DROP_PEEK.set(true);
+    NOTCH.drop.peek.set(true);
     shoot("peek-drop", NT_PEEK);
-    NT_DROP_PEEK.set(false);
-    NT_HUD_KIND.set(HUD_VOL);
+    NOTCH.drop.peek.set(false);
+    NOTCH.hud.kind.set(HUD_VOL);
     shoot("hud-volume", NT_HUD);
-    NT_HUD_KIND.set(HUD_MSG);
+    NOTCH.hud.kind.set(HUD_MSG);
     nt_set_msg("Caps Lock on");
-    NT_MSG_GLYPH.set(0xE765);
+    NOTCH.msg.glyph.set(0xE765);
     shoot("hud-message", NT_HUD);
-    *NT_NOTIF_CUR.borrow_mut() = Some(NtNotif {
+    *NOTCH.msg.current.borrow_mut() = Some(NtNotif {
         app: "Mail".into(),
         title: "Design review moved to 14:00".into(),
         body: "The room changed too: it is now on the second floor, next to the library.".into(),
         time: "now".into(),
         ..Default::default()
     });
-    NT_HUD_KIND.set(HUD_NOTIF);
+    NOTCH.hud.kind.set(HUD_NOTIF);
     shoot("hud-notification", NT_HUD);
-    NT_HOV.set(NI_TAB + NTT_TIMER);
-    *PM_SHOWN.borrow_mut() = Some(crate::focus::Focus::default());
+    NOTCH.hover.set(NI_TAB + NTT_TIMER);
+    *NOTCH.focus.shown.borrow_mut() = Some(crate::focus::Focus::default());
     for (name, tab) in [("home", NTT_HOME), ("shelf", NTT_SHELF), ("timer", NTT_TIMER), ("notes", NTT_NOTES), ("notif", NTT_NOTIF), ("calendar", NTT_CAL)] {
-        NT_TAB.set(tab);
+        NOTCH.tab.set(tab);
         shoot(&format!("open-{name}"), NT_OPEN);
-        NT_HOV.set(-1);
+        NOTCH.hover.set(-1);
     }
-    NT_TAB.set(NTT_HOME);
+    NOTCH.tab.set(NTT_HOME);
     set_media(false);
     shoot("open-home-quiet", NT_OPEN);
-    super::shell_downloads::sample();
-    NT_TAB.set(NTT_DOWN);
+    crate::shell_downloads::sample();
+    NOTCH.tab.set(NTT_DOWN);
     shoot("open-downloads", NT_OPEN);
-    NT_TAB.set(NTT_HOME);
+    NOTCH.tab.set(NTT_HOME);
     for shape in [1, 2] {
-        super::state::NOTCH_SHAPE.set(shape);
+        crate::state::NOTCH_SHAPE.set(shape);
         shoot(&format!("shape{shape}-home"), NT_OPEN);
         shoot(&format!("shape{shape}-peek"), NT_PEEK);
     }
-    super::state::NOTCH_SHAPE.set(0);
+    crate::state::NOTCH_SHAPE.set(0);
     use aether_island_sdk::{Activity, ActivityState};
     let n = crate::downloads::Now { count: 1, size: 412 << 20, speed: 11.4e6, ..Default::default() };
     let act = Activity::new("aether.downloads", "Downloads", "Annual report with all pictures 2026.pdf").subtitle(crate::downloads::line(&n, Some(0.43)));
-    super::island_host::publish(Some(act.clone().progress(0.43).action("show", "Show in folder")), None);
+    crate::island_host::publish(Some(act.clone().progress(0.43).action("show", "Show in folder")), None);
     shoot("dl-peek", NT_PEEK);
     shoot("dl-home", NT_OPEN);
     set_media(true);
@@ -177,39 +184,39 @@ pub fn notch_preview(dir: &str, light: bool) {
     shoot("dl-home-music", NT_OPEN);
     set_media(false);
     let done = act.state(ActivityState::Completed).subtitle("Download finished").action("open", "Open").action("show", "Show in folder");
-    super::island_host::publish(Some(done), None);
+    crate::island_host::publish(Some(done), None);
     shoot("dl-home-done", NT_OPEN);
-    super::island_host::retract("aether.downloads");
+    crate::island_host::retract("aether.downloads");
     nt_set_msg("Downloaded: Annual report with all pictures 2026.pdf");
-    NT_MSG_GLYPH.set(0xE896);
-    NT_HUD_KIND.set(HUD_MSG);
+    NOTCH.msg.glyph.set(0xE896);
+    NOTCH.hud.kind.set(HUD_MSG);
     shoot("dl-hud", NT_HUD);
-    NT_SET.set(true);
+    NOTCH.settings_open.set(true);
     for sec in 0..4 {
-        NT_SET_SEC.set(sec);
+        NOTCH.settings.section.set(sec);
         shoot(&format!("open-settings{sec}"), NT_OPEN);
     }
-    NT_SET.set(false);
+    NOTCH.settings_open.set(false);
     HAS_BAT.set(true);
     BAT.set(84);
     let part = crate::focus::Focus { run: crate::focus::Run::Paused((17 * 60 + 42) * 1000), round: 2, ..Default::default() };
-    *PM_SHOWN.borrow_mut() = Some(part.clone());
+    *NOTCH.focus.shown.borrow_mut() = Some(part.clone());
     set_media(true);
     shoot("open-home-battery", NT_OPEN);
-    NT_TAB.set(NTT_TIMER);
+    NOTCH.tab.set(NTT_TIMER);
     shoot("open-timer-paused", NT_OPEN);
     let rest = crate::focus::Focus { phase: crate::focus::Phase::Rest, run: crate::focus::Run::Until(crate::focus::now_ms() + 192_000), ..part };
-    *PM_SHOWN.borrow_mut() = Some(rest.clone());
-    NT_F_EDIT.set(1);
-    *NT_F_BUF.borrow_mut() = "7:30".into();
+    *NOTCH.focus.shown.borrow_mut() = Some(rest.clone());
+    NOTCH.focus.editing.set(1);
+    *NOTCH.focus.typed.borrow_mut() = "7:30".into();
     shoot("open-timer-rest", NT_OPEN);
-    NT_F_EDIT.set(-1);
+    NOTCH.focus.editing.set(-1);
     set_media(false);
     pm_sync();
     shoot("focus-peek", NT_PEEK);
     nt_set_msg(&crate::focus::news(&rest));
-    NT_MSG_GLYPH.set(0);
-    NT_HUD_KIND.set(HUD_MSG);
+    NOTCH.msg.glyph.set(0);
+    NOTCH.hud.kind.set(HUD_MSG);
     shoot("focus-hud", NT_HUD);
     let _ = unsafe { DestroyWindow(h) };
 }
