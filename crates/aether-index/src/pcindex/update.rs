@@ -36,7 +36,7 @@ impl Index {
         self.files.extend(l.files.iter().map(|f| File { end: text + f.end, size: f.size }));
     }
 
-    fn shrink(&mut self) {
+    pub(super) fn shrink(&mut self) {
         self.dirs.shrink_to_fit();
         self.files.shrink_to_fit();
         self.pool.shrink_to_fit();

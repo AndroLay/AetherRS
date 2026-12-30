@@ -110,8 +110,9 @@ impl Places {
 /// Fills in how well the name fits, on the scale the programs and settings of Start have. `match_len` stays 0 when no word is in the
 /// name itself.
 fn score(query: &Query, mut row: FileRow, changed: SystemTime) -> FileRow {
+    let typed: Vec<&str> = query.words().iter().map(|w| w.as_str()).collect();
     let mut words = W12SearchQuery::default();
-    w12_search_make_query(&query.words().join(" "), &mut words);
+    w12_search_make_query(&typed.join(" "), &mut words);
     let units: Vec<u16> = row.name.encode_utf16().collect();
     let (mut pos, mut len) = (-1, 0);
     let fit = w12_search_score(&fold_name(&units), &[], Some(&words), Some(&mut pos), Some(&mut len));

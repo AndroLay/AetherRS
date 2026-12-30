@@ -7,6 +7,7 @@ What somebody types is taken apart once. After that, every name is compared with
 | `query.rs` | Cuts the text into words and filters: spaces, `"quotes"`, `-not`, `date:this week` |
 | `filter.rs` | One filter, such as `ext:pdf` or `size:>10mb`, and whether a file fits it |
 | `kind.rs` | Pictures, documents, programs and so on, told from the ending of a name |
+| `word.rs` | One word, and how it is found quickly in a great many names |
 | `score.rs` | Which of two names fits better |
 
 A search goes through four steps: take the text apart (`Query::parse`), collect candidates, check them (`Query::passes`), and score

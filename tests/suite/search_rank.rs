@@ -1,7 +1,7 @@
 //! File search matching (`aether_index::search`) with realistic names. Pure: no index, no disk.
 //! Run with `cargo test --test search_rank`.
 
-use aether_index::query::{contains_icase, name_relevance};
+use aether_index::query::name_relevance;
 use aether_index::search::{Passed, Query};
 use aether_rs::search::{
     w12_search_build_fields, w12_search_fuzzy, w12_search_make_query, w12_search_score, w12_usage_boost, W12SearchQuery,
@@ -14,7 +14,7 @@ fn hit(name: &str, dir: &str, query: &str) -> bool {
 
 fn hit_with_size(name: &str, dir: &str, size: u64, query: &str) -> bool {
     let q = Query::parse(query);
-    q.words().iter().all(|w| contains_icase(name, w) || contains_icase(dir, w))
+    q.words().iter().all(|w| w.is_in(name) || w.is_in(dir))
         && q.passes(name, false, size, || dir.into(), || false) == Passed::Yes
 }
 

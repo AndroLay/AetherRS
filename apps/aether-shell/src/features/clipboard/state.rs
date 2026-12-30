@@ -3,6 +3,8 @@
 
 use std::rc::Rc;
 
+use aether_index::search::Word;
+
 /// Most entries kept that are not pinned.
 pub const MOST_ENTRIES: usize = 30;
 pub const MOST_PINNED: usize = 12;
@@ -330,13 +332,13 @@ impl Clipboard {
         if !p.open {
             return;
         }
-        let word = p.query.trim().to_lowercase();
+        let word = Word::new(p.query.trim());
         p.shown.clear();
         for pinned in [true, false] {
             let matching = self.entries.iter().filter(|e| {
                 e.pinned == pinned
                     && p.filter.takes(e)
-                    && (word.is_empty() || aether_index::query::contains_icase(&e.clip.text, &word))
+                    && word.is_in(&e.clip.text)
             });
             p.shown.extend(matching.map(|e| e.clip.id));
         }

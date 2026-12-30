@@ -93,7 +93,10 @@ pub(crate) fn with<R>(s: &str, f: impl FnOnce(&str) -> R) -> R {
     room.clear();
     s.chars().for_each(|c| push(c, &mut room));
     let r = f(&room);
-    ROOM.set(room);
+    // A long text, such as one from the clipboard, doesn't stay in memory.
+    if room.capacity() <= 1 << 16 {
+        ROOM.set(room);
+    }
     r
 }
 

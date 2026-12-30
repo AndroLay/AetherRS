@@ -11,6 +11,7 @@ starts, the change journal of Windows tells which folders changed, and only thos
 | `update.rs` | Makes the list and brings it up to date |
 | `disk.rs` | Saves and loads it; a damaged file is refused |
 | `find.rs` | Finds names in it: candidates, check, score, keep the best |
+| `plain.rs` | Names with letters outside plain Latin, once more in the form they are compared in |
 | `tags.rs` | The tags of File Explorer, only read here |
 | `store.rs` | The one list of this PC, who holds it in memory, and the small program that makes it |
 

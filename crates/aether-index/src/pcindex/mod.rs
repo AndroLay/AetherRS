@@ -7,6 +7,7 @@
 mod disk;
 mod find;
 mod journal;
+mod plain;
 mod read;
 mod store;
 mod tags;
@@ -72,6 +73,7 @@ pub struct Index {
     files: Vec<File>,
     /// All names. For each folder: its own name, then the names of its files.
     pool: String,
+    plain: plain::Plain,
 }
 
 /// A search result: a file in a folder, or (`file` = NONE) the folder itself.

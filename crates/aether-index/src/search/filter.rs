@@ -4,8 +4,7 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use super::kind::CatFilter;
-use crate::fold::fold;
-use crate::query::contains_folded;
+use super::word::Word;
 
 /// A filter, or the opposite of one (`-ext:pdf`).
 #[derive(Debug, PartialEq)]
@@ -23,9 +22,9 @@ pub(super) enum Want {
     /// Bytes, both ends included. Folders have no size and never fit.
     Size(u64, u64),
     /// In a folder with this in its path.
-    Folder(String),
+    Folder(Word),
     /// In the name or in the path. For words with signs that make them no plain word.
-    Text(String),
+    Text(Word),
     /// One of these paths, in small letters.
     Tagged(HashSet<String>),
     /// Changed (or made) at most this many seconds ago.
@@ -53,13 +52,13 @@ impl Want {
     /// `text` without the minus sign, in small letters.
     pub fn parse(text: &str) -> Want {
         let value = |names: &[&str]| names.iter().find_map(|n| text.strip_prefix(n));
-        let some = |s: String, want: fn(String) -> Want| if s.is_empty() { Want::Nothing } else { want(s) };
+        let word = |t: &str, want: fn(Word) -> Want| Some(Word::new(t)).filter(|w| !w.as_str().is_empty()).map_or(Want::Nothing, want);
         if let Some(v) = value(&["*.", "ext:"]) {
             let ends: Vec<String> =
                 v.trim_start_matches('.').split(',').filter(|e| !e.is_empty()).map(|e| e.trim_start_matches('.').to_string()).collect();
             if ends.is_empty() { Want::Nothing } else { Want::Ext(ends) }
         } else if let Some(v) = value(&["folder:", "in:"]) {
-            some(fold(v).into_owned(), Want::Folder)
+            word(v, Want::Folder)
         } else if let Some(v) = value(&["type:", "is:", "kind:"]) {
             kind(v)
         } else if let Some(v) = value(&["size:"]) {
@@ -69,9 +68,9 @@ impl Want {
         } else if let Some(v) = value(&["created:"]) {
             age(v).map_or(Want::Nothing, |secs| Want::Age { made: true, secs })
         } else if let Some(v) = value(&["content:"]) {
-            some(v.trim().to_string(), Want::Content)
+            Some(v.trim()).filter(|v| !v.is_empty()).map_or(Want::Nothing, |v| Want::Content(v.to_string()))
         } else {
-            some(fold(text).into_owned(), Want::Text)
+            word(text, Want::Text)
         }
     }
 }
@@ -95,8 +94,8 @@ impl Filter {
                 Want::File => !is_dir,
                 Want::Kind(kind) => kind.matches(name, is_dir),
                 Want::Size(from, to) => !is_dir && (*from..=*to).contains(&size),
-                Want::Folder(part) => contains_folded(dir, part),
-                Want::Text(part) => contains_folded(name, part) || contains_folded(dir, part),
+                Want::Folder(part) => part.is_in(dir),
+                Want::Text(part) => part.is_in(name) || part.is_in(dir),
                 Want::Tagged(paths) => paths.contains(&path().to_string_lossy().to_ascii_lowercase()),
                 Want::Age { made, secs } => is_younger(&path(), *made, *secs),
                 Want::Hidden(want) => is_hidden(&path()) == *want,
@@ -204,7 +203,7 @@ mod tests {
             assert_eq!(Want::parse(text), Want::Nothing, "{text}");
         }
         assert_eq!(Want::parse("ext:.jpg,png"), Want::Ext(vec!["jpg".into(), "png".into()]));
-        assert_eq!(Want::parse("in:Éte"), Want::Folder("ete".into()));
-        assert_eq!(Want::parse(r"c:\users"), Want::Text(r"c:\users".into()));
+        assert_eq!(Want::parse("in:Éte"), Want::Folder(Word::new("ete")));
+        assert_eq!(Want::parse(r"c:\users"), Want::Text(Word::new(r"c:\users")));
     }
 }

@@ -11,43 +11,6 @@ pub mod search;
 pub mod query {
     use crate::fold::{fold, with};
 
-    /// Is the word in the name? Capitals and accents make no difference.
-    pub fn contains_icase(haystack: &str, needle: &str) -> bool {
-        contains_folded(haystack, &fold(needle))
-    }
-
-    /// The same for a word that `fold` has been through.
-    pub(crate) fn contains_folded(haystack: &str, needle: &str) -> bool {
-        if !haystack.is_ascii() {
-            return with(haystack, |h| h.contains(needle));
-        }
-        // Folding a plain name gives a plain name, so it can't have a letter from another script.
-        if !needle.is_ascii() {
-            return false;
-        }
-        let hb = haystack.as_bytes();
-        let nb = needle.as_bytes();
-        if nb.is_empty() {
-            return true;
-        }
-        if nb.len() > hb.len() {
-            return false;
-        }
-        let first = nb[0];
-        let limit = hb.len() - nb.len();
-        for i in 0..=limit {
-            if hb[i].to_ascii_lowercase() == first
-                && hb[i..i + nb.len()]
-                    .iter()
-                    .zip(nb.iter())
-                    .all(|(a, b)| a.to_ascii_lowercase() == *b)
-            {
-                return true;
-            }
-        }
-        false
-    }
-
     /// Result rank for a file name against the main query word (lower is better). Both are compared as `fold` gives them.
     pub fn name_relevance(name: &str, needle: &str) -> u8 {
         if needle.is_empty() {

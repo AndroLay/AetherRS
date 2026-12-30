@@ -64,6 +64,7 @@ impl Index {
                 dirs: read_raw(&mut dec, dirs as usize)?,
                 files: read_raw(&mut dec, files as usize)?,
                 pool: String::new(),
+                plain: Default::default(),
             };
             let mut text = vec![0u8; pool as usize];
             dec.read_exact(&mut text).ok()?;
@@ -78,6 +79,7 @@ impl Index {
                 dirs: read_raw(&mut f, dirs as usize)?,
                 files: read_raw(&mut f, files as usize)?,
                 pool: String::new(),
+                plain: Default::default(),
             };
             let mut text = vec![0u8; pool as usize];
             f.read_exact(&mut text).ok()?;

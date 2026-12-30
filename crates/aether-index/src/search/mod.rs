@@ -6,7 +6,9 @@ mod filter;
 mod kind;
 mod query;
 mod score;
+mod word;
 
 pub use kind::{CatFilter, has_ext};
 pub use query::{Passed, Query, filters_in};
 pub(crate) use score::rank;
+pub use word::Word;

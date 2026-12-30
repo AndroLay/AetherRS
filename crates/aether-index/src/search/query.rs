@@ -4,8 +4,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use super::filter::{Cost, Filter, Want};
-use crate::fold::fold;
-use crate::query::contains_folded;
+use super::word::Word;
 
 /// More words than this are not looked at.
 const MAX_WORDS: usize = 32;
@@ -13,8 +12,8 @@ const MAX_WORDS: usize = 32;
 /// What to look for, ready to compare with names.
 #[derive(Debug, Default)]
 pub struct Query {
-    /// Each has to be in the name or in the name of a folder above it. In the form `fold` gives.
-    words: Vec<String>,
+    /// Each has to be in the name or in the name of a folder above it.
+    words: Vec<Word>,
     /// The cheap ones first.
     filters: Vec<Filter>,
 }
@@ -41,7 +40,7 @@ impl Query {
             }
             if body.len() == part.len() && !body.contains([':', '*', '\\', '/']) {
                 if out.words.len() < MAX_WORDS {
-                    out.words.push(fold(body).into_owned());
+                    out.words.push(Word::new(body));
                 }
                 continue;
             }
@@ -69,24 +68,23 @@ impl Query {
         self.words.is_empty() && self.filters.is_empty()
     }
 
-    pub fn words(&self) -> &[String] {
+    pub fn words(&self) -> &[Word] {
         &self.words
     }
 
     /// Which words are in the text, one bit each. Those in `known` are not looked for again.
     pub(crate) fn words_in(&self, text: &str, known: u64) -> u64 {
-        let mut out = 0;
-        for (i, w) in self.words.iter().enumerate() {
-            if known & (1 << i) == 0 && contains_folded(text, w) {
-                out |= 1 << i;
-            }
-        }
-        out
+        self.words.iter().enumerate().filter(|(i, w)| known & (1 << i) == 0 && w.is_in(text)).fold(0, |all, (i, _)| all | 1 << i)
     }
 
     /// Does the text have all words that are not in `known`?
     pub(crate) fn has_words(&self, text: &str, known: u64) -> bool {
-        self.words.iter().enumerate().all(|(i, w)| known & (1 << i) != 0 || contains_folded(text, w))
+        self.words.iter().enumerate().all(|(i, w)| known & (1 << i) != 0 || w.is_in(text))
+    }
+
+    /// `has_words` for text that is plain or went through `fold`.
+    pub(crate) fn has_words_folded(&self, text: &str, known: u64) -> bool {
+        self.words.iter().enumerate().all(|(i, w)| known & (1 << i) != 0 || w.is_in_folded(text))
     }
 
     /// Does the file fit all filters? The words are not looked at. `dir` gives the path of its folder and is only asked when a
@@ -192,7 +190,7 @@ mod tests {
     #[test]
     fn words_and_filters_are_told_apart() {
         let q = Query::parse("Résumé ext:PDF scope:pc -draft size:>1mb content:tax in:Work");
-        assert_eq!(q.words(), ["resume"]);
+        assert_eq!(q.words(), [Word::new("resume")]);
         let cost: Vec<Cost> = q.filters.iter().map(Filter::cost).collect();
         assert_eq!(cost, [Cost::Name, Cost::Name, Cost::Path, Cost::Path, Cost::Read], "cheap ones first");
         assert!(Query::parse("  - scope:pc hidden:maybe").is_empty());

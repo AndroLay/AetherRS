@@ -201,3 +201,46 @@ fn a_short_list_is_the_start_of_the_long_one() {
         }
     }
 }
+
+/// How long one letter takes, with names made up on the spot, so that numbers from different PCs can be compared:
+/// `cargo test -p aether-index --release -- --ignored typing_times --nocapture`.
+#[test]
+#[ignore = "takes minutes and needs a quiet PC"]
+fn typing_times() {
+    const TYPED: [&str; 8] = ["laporan 2025", "report ext:pdf", "привет", "日本", "zzqqxx", "x", "data lap 10", "backup size:>4kb"];
+    let mb = |bytes: usize| bytes as f64 / (1 << 20) as f64;
+    for files in [100_000, 1_000_000, 4_000_000] {
+        let mut d = Dice(files as u64);
+        // `index` gives 8.5 files per folder on average.
+        let mut i = index(&mut d, files * 2 / 17);
+        i.shrink();
+        let ram = i.dirs.len() * size_of::<Dir>() + i.files.len() * size_of::<File>() + i.pool.len();
+        let file = std::env::temp_dir().join(format!("aether-typing-{}.idx", std::process::id()));
+        let t = Instant::now();
+        i.save(&file).unwrap();
+        let (saved, size) = (t.elapsed(), std::fs::metadata(&file).unwrap().len() as usize);
+        let t = Instant::now();
+        let i = Index::load(&file).unwrap();
+        println!("\n{} files, {} folders: {:.0} MB in memory, {:.0} MB on disk, save {saved:?}, load {:?}", i.files.len(), i.dirs.len(), mb(ram), mb(size), t.elapsed());
+        let _ = std::fs::remove_file(&file);
+        let t = Instant::now();
+        i.names_of(0);
+        println!("copies of names outside plain Latin: {:?}", t.elapsed());
+        let mut all = Vec::new();
+        for text in TYPED {
+            let mut mine = Vec::new();
+            for end in text.char_indices().map(|(at, c)| at + c.len_utf8()) {
+                for _ in 0..5 {
+                    let t = Instant::now();
+                    let h = i.find(&Ask::new(&Query::parse(&text[..end]), 600, Instant::now() + Duration::from_secs(60)));
+                    mine.push((t.elapsed(), h.total));
+                }
+            }
+            let slowest = mine.iter().max().unwrap();
+            println!("  {text:<18} slowest letter {:>9.2?} ({} found)", slowest.0, slowest.1);
+            all.extend(mine.into_iter().map(|m| m.0));
+        }
+        all.sort();
+        println!("  p50 {:.2?}, p95 {:.2?} (goal at 1 million: p95 16 ms)", all[all.len() / 2], all[all.len() * 95 / 100]);
+    }
+}
