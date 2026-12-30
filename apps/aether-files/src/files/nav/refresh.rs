@@ -15,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON, ICON_SMALL, Se
 use windows::core::{Interface, PCWSTR};
 
 use crate::files::panes::{pane_on, pane_store};
-use crate::files::search_ui::fm_update_cue;
+use crate::files::search::start::fm_update_cue;
 use crate::files::state::FmWin;
 use crate::files::view::options::{MAX, MIN, view2};
 use crate::files::win::{

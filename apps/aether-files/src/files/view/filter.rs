@@ -1,5 +1,5 @@
 //! Dolphin-style filter bar: typing in the search box filters the active folder immediately
-//! (no index, no folder change). Enter still runs a deep search (search_ui.rs).
+//! (no index, no folder change). Enter still runs a deep search (search/start.rs).
 //!
 //! How it works: the filter is set via IFolderFilterSite::SetFilter and then
 //! the view is re-enumerated; IFolderFilter::ShouldShow filters each item. No file dialog mode and

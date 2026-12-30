@@ -1,39 +1,22 @@
-//! Search in the open folder and everything below it (Enter in the search box).
-//!
-//! Results are a Windows search folder with a query condition: Windows walks the files itself
-//! (with its index where there is one), results arrive while it works, and the list keeps its menus, columns,
-//! sorting and preview. The query is Windows' own search syntax, so `kind:picture`, `size:>10MB`, `date:today`
-//! and `content:word` work too; the magnifier menu writes the common ones. For `content:` our own reader
-//! (content.rs) adds the file types Windows cannot look into.
-//! (Until 2026-12-22 results came from our own index through IExplorerBrowser::FillFromObject, which fails here.)
+//! What is typed in the search box becomes a search: of names in our index, or of Windows where that knows more.
 
-use aether_core::few::SortFew;
 use windows::core::{w, HSTRING, PCWSTR};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
-use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IEnumUnknown, CLSCTX_ALL};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::SetWindowTextW;
+use windows::Win32::System::Com::{CoCreateInstance, IEnumUnknown, CLSCTX_ALL};
 use windows::Win32::System::Search::Common::{COP_EQUAL, CT_AND_CONDITION, CT_OR_CONDITION};
 use windows::Win32::System::Search::{
     CONDITION_CREATION_DEFAULT, ConditionFactory, ICondition, IConditionFactory2,
     IQueryParser, IQueryParserManager, IQuerySolution, QueryParserManager, SQRO_DONT_SPLIT_WORDS,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
-use windows::Win32::UI::Shell::{
-    ISearchFolderItemFactory, IShellItem, IShellItemArray, SHCreateItemFromParsingName, SHCreateShellItemArrayFromShellItem,
-    SearchFolderItemFactory,
-};
-use windows::Win32::UI::WindowsAndMessaging::SetWindowTextW;
-
+use crate::files::search::flat;
+use crate::files::state::FmWin;
 use crate::files::win::{fm_active, fm_status};
-use crate::files::flat;
-use crate::files::menus::popup::{FmMenuItem, show_animated_menu};
-use crate::files::state::{FmWin, MSG_SEARCH_DONE};
 use crate::wide::from_wide;
+use crate::files::search::content::{read_files, show_results, stop_reading};
 
-fn set_text(h: HWND, s: &str) {
+pub(crate) fn set_text(h: HWND, s: &str) {
     let w = HSTRING::from(s);
     // SAFETY: w is NUL-terminated and lives for the call.
     let _ = unsafe { SetWindowTextW(h, PCWSTR(w.as_ptr())) };
@@ -60,7 +43,7 @@ fn condition(text: &str) -> Option<ICondition> {
 }
 
 /// `text`, or one of the files our own reader found that also passes the other filters in `text`.
-fn condition_with(text: &str, paths: &[String]) -> Option<ICondition> {
+pub(crate) fn condition_with(text: &str, paths: &[String]) -> Option<ICondition> {
     let whole = condition(text)?;
     if paths.is_empty() {
         return Some(whole);
@@ -84,22 +67,6 @@ fn condition_with(text: &str, paths: &[String]) -> Option<ICondition> {
             ours = f.CreateCompoundFromArray(CT_AND_CONDITION, &[Some(ours), Some(condition(&rest)?)], CONDITION_CREATION_DEFAULT).ok()?;
         }
         any(&[Some(whole), Some(ours)])
-    }
-}
-
-/// A search folder over `root`. Free the PIDL with CoTaskMemFree.
-fn results_folder(text: &str, root: &str, paths: &[String]) -> Option<*mut ITEMIDLIST> {
-    let c = condition_with(text, paths)?;
-    // SAFETY: COM as above; GetIDList hands over ownership of the PIDL.
-    unsafe {
-        let f: ISearchFolderItemFactory = CoCreateInstance(&SearchFolderItemFactory, None, CLSCTX_ALL).ok()?;
-        f.SetDisplayName(&HSTRING::from(format!("Results for {text}"))).ok()?;
-        let root: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(root), None).ok()?;
-        let scope: IShellItemArray = SHCreateShellItemArrayFromShellItem(&root).ok()?;
-        f.SetScope(&scope).ok()?;
-        f.SetCondition(&c).ok()?;
-        let _ = f.SetVisibleColumns(&flat::columns());
-        f.GetIDList().ok().filter(|p| !p.is_null())
     }
 }
 
@@ -135,10 +102,10 @@ pub fn fm_search_start(w: &mut FmWin, text: &str) {
         let scope_pc = root.starts_with("::")
             || root.starts_with("shell:")
             || text.to_ascii_lowercase().contains("scope:pc");
-        crate::files::search_view::start(w, &root, text, scope_pc);
+        crate::files::search::results::start(w, &root, text, scope_pc);
         return;
     }
-    crate::files::search_view::close(w);
+    crate::files::search::results::close(w);
     if let Some((needle, _)) = crate::files::content::split_query(text) {
         if std::path::Path::new(&root).is_dir() && read_files(w.h, text, &root, needle) {
             fm_status(w, "Looking inside the files\u{2026} Esc to stop", false);
@@ -146,85 +113,6 @@ pub fn fm_search_start(w: &mut FmWin, text: &str) {
         }
     }
     show_results(w, text, &root, &[]);
-}
-
-/// Our own reader at work for a `content:` search. Setting its flag ends it without a result.
-static READING: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
-
-/// Results on their way to the window that asked.
-static READS: aether_core::sync::Mailbox<Read> = aether_core::sync::Mailbox::new();
-
-struct Read {
-    text: String,
-    root: String,
-    found: crate::files::content::Found,
-    stop: Arc<AtomicBool>,
-}
-
-/// True when a reader was still busy.
-pub(crate) fn stop_reading() -> bool {
-    let old = READING.lock().unwrap_or_else(|e| e.into_inner()).take();
-    old.map(|f| f.store(true, Ordering::Relaxed)).is_some()
-}
-
-/// Read the files on a worker thread; `MSG_SEARCH_DONE` brings the result. False when it could not start.
-fn read_files(h: HWND, text: &str, root: &str, needle: String) -> bool {
-    let stop = Arc::new(AtomicBool::new(false));
-    *READING.lock().unwrap_or_else(|e| e.into_inner()) = Some(stop.clone());
-    let (h, text, root) = (h.0 as isize, text.to_string(), root.to_string());
-    let done = move || {
-        let found = crate::files::content::find(std::path::Path::new(&root), &needle, &stop);
-        let _ = READS.post_raw(h, MSG_SEARCH_DONE, 0, Read { text, root, found, stop });
-    };
-    let ok = std::thread::Builder::new().name("search-files".into()).spawn(done).is_ok();
-    if !ok {
-        stop_reading();
-    }
-    ok
-}
-
-/// `MSG_SEARCH_DONE`: show what the reader found together with what Windows finds.
-pub(crate) fn on_read(h: HWND, lp: LPARAM) {
-    if let Some(r) = READS.take(h, lp) {
-        crate::files::win::fm_with_win(h, |w| show_read(w, r));
-    }
-}
-
-fn show_read(w: &mut FmWin, r: Read) {
-    if r.stop.load(Ordering::Relaxed) {
-        return;
-    }
-    stop_reading();
-    show_results(w, &r.text, &r.root, &r.found.paths);
-    if r.found.more {
-        return fm_status(w, "Many files match; not all of them are shown. Add more words to narrow it down", false);
-    }
-    let cloud = match r.found.cloud {
-        0 => None,
-        1 => Some("1 file that is only in the cloud was not searched".to_string()),
-        n => Some(format!("{n} files that are only in the cloud were not searched")),
-    };
-    let big = match r.found.big {
-        0 => None,
-        1 => Some("1 document larger than 32 MB was not searched".to_string()),
-        n => Some(format!("{n} documents larger than 32 MB were not searched")),
-    };
-    let notes: Vec<String> = [cloud, big].into_iter().flatten().map(|n| crate::lang::tr(&n).into_owned()).collect();
-    if !notes.is_empty() {
-        fm_status(w, &notes.join(" \u{b7} "), false);
-    }
-}
-
-fn show_results(w: &mut FmWin, text: &str, root: &str, paths: &[String]) {
-    let Some(pidl) = results_folder(text, root, paths) else {
-        fm_status(w, "This search is not valid. Check the filters in the search box", true);
-        return;
-    };
-    if !flat::go(w, pidl, root, text) {
-        fm_status(w, "The search could not be started", true);
-    }
-    // SAFETY: the browser copied the PIDL.
-    unsafe { CoTaskMemFree(Some(pidl as *const _)) };
 }
 
 /// Esc: empty the box and go back from the results to the folder.
@@ -235,7 +123,7 @@ pub fn fm_search_cancel(w: &mut FmWin) {
     if !w.search.0.is_null() {
         set_text(w.search, "");
     }
-    let closed_fast = crate::files::search_view::close(w);
+    let closed_fast = crate::files::search::results::close(w);
     if !closed_fast && !flat::leave(w) {
         fm_status(w, "", false);
     }
@@ -265,145 +153,12 @@ pub fn fm_update_cue(w: &mut FmWin) {
     crate::files::edits::set_hint(w.search, &cue);
 }
 
-/// (menu id, icon, label, search filter). A filter replaces an earlier one with the same keyword.
-const FILTERS: &[(usize, &str, &str, &str)] = &[
-    (1, "\u{EB9F}", "Pictures", "kind:picture"),
-    (2, "\u{E714}", "Videos", "kind:video"),
-    (3, "\u{E8D6}", "Music", "kind:music"),
-    (4, "\u{E8A5}", "Documents", "kind:document"),
-    (5, "\u{E8B7}", "Folders", "kind:folder"),
-    (6, "\u{F012}", "Archives", "kind:archive"),
-    (7, "\u{E943}", "Code", "kind:code"),
-    (11, "\u{E787}", "Today", "date:today"),
-    (12, "", "This week", "date:this week"),
-    (13, "", "This month", "date:this month"),
-    (14, "", "This year", "date:this year"),
-    (20, "\u{E9A6}", "Over 1 MB", "size:>1MB"),
-    (21, "", "Over 10 MB", "size:>10MB"),
-    (22, "", "Over 100 MB", "size:>100MB"),
-    (23, "", "Over 1 GB", "size:>1GB"),
-    (29, "\u{E7F4}", "Search This PC", "scope:pc"),
-    (30, "\u{ED1A}", "Hidden files only", "hidden:only"),
-];
-const ID_CONTENT: usize = 31;
-const ID_CLEAR: usize = 32;
-const ID_FAST_WINDOW: usize = 33;
-const ID_TAG_BASE: usize = 100;
-
-/// Split search text into the words typed and the filters the menu knows.
-fn split_filters(text: &str) -> (String, Vec<&'static str>) {
-    let mut rest = format!(" {} ", text.trim());
-    let mut on = Vec::new();
-    // Longest first, so "size:>100MB" is not read as "size:>10MB" plus leftovers.
-    let mut all: Vec<&'static str> = FILTERS.iter().map(|f| f.3).collect();
-    all.sort_few_by_key(|f| std::cmp::Reverse(f.len()));
-    for f in all {
-        let pat = format!(" {f} ");
-        if let Some(i) = rest.to_ascii_lowercase().find(&pat.to_ascii_lowercase()) {
-            rest.replace_range(i..i + pat.len(), " ");
-            on.push(f);
-        }
-    }
-    (rest.trim().to_string(), on)
-}
-
-/// Search text after choosing `pick` in the menu: choosing the active filter again removes it.
-pub fn toggle_filter(text: &str, pick: &str) -> String {
-    let (words, on) = split_filters(text);
-    let kind = pick.split(':').next().unwrap_or("");
-    let mut out: Vec<String> = Vec::new();
-    if !words.is_empty() {
-        out.push(words);
-    }
-    out.extend(on.iter().filter(|f| !f.starts_with(&format!("{kind}:"))).map(|f| f.to_string()));
-    if !on.contains(&pick) {
-        out.push(pick.to_string());
-    }
-    out.join(" ")
-}
-
-/// Magnifier menu: filter by scope, type, date, size, tags, or look inside files.
-pub(crate) fn filter_menu(w: &mut FmWin, r: RECT) {
-    let text = crate::files::win::fm_window_text(w.search);
-    let (words, on) = split_filters(&text);
-    let in_files = words.to_ascii_lowercase().starts_with("content:");
-    let tags = crate::files::tags::list_tags();
-    let mut items = Vec::new();
-    items.push(FmMenuItem::header("Scope"));
-    items.push(FmMenuItem::action(29, "\u{E7F4}", "Search This PC", "", on.contains(&"scope:pc"), true));
-    items.push(FmMenuItem::action(ID_FAST_WINDOW, "\u{E721}", "Open Fast Search window", "", false, true));
-    for (head, range) in [("Type", 1..=7), ("Date modified", 11..=14), ("Size", 20..=23)] {
-        items.push(FmMenuItem::header(head));
-        for &(id, glyph, label, f) in FILTERS.iter().filter(|x| range.contains(&x.0)) {
-            items.push(FmMenuItem::action(id, glyph, label, "", on.contains(&f), true));
-        }
-    }
-    if !tags.is_empty() {
-        items.push(FmMenuItem::header("Tags"));
-        let low = text.to_ascii_lowercase();
-        for (i, t) in tags.iter().take(8).enumerate() {
-            let tok = format!("tag:{}", t.name.to_ascii_lowercase());
-            items.push(FmMenuItem::action(ID_TAG_BASE + i, "\u{E8EC}", &t.name, "", low.contains(&tok), true));
-        }
-    }
-    items.push(FmMenuItem::sep());
-    items.push(FmMenuItem::action(30, "\u{ED1A}", "Hidden files only", "", on.contains(&"hidden:only"), true));
-    items.push(FmMenuItem::action(ID_CONTENT, "\u{E8E4}", "Search inside files", "", in_files, !words.is_empty()));
-    items.push(FmMenuItem::action(ID_CLEAR, "\u{E711}", "Clear search", "Esc", false, !text.is_empty()));
-    let (mut a, mut b) = (POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom });
-    // SAFETY: w.h is our window.
-    unsafe {
-        let _ = ClientToScreen(w.h, &mut a);
-        let _ = ClientToScreen(w.h, &mut b);
-    }
-    let anchor = RECT { left: a.x, top: a.y, right: b.x, bottom: b.y };
-    let Some(id) = show_animated_menu(w.h, w.dark, w.accent, anchor, items) else { return };
-    if id == ID_FAST_WINDOW {
-        let exe = aether_core::ini::install_dir().join("aethersearch.exe");
-        let mut cmd = std::process::Command::new(exe);
-        cmd.arg("--pc");
-        if !text.trim().is_empty() {
-            cmd.arg(format!("--query={}", text.trim()));
-        }
-        let _ = cmd.spawn();
-        return;
-    }
-    if id >= ID_TAG_BASE && id < ID_TAG_BASE + tags.len() {
-        let tag_name = &tags[id - ID_TAG_BASE].name;
-        let tok = if tag_name.contains(' ') { format!("tag:\"{tag_name}\"") } else { format!("tag:{tag_name}") };
-        let next = toggle_filter(&text, &tok);
-        if next.trim().is_empty() {
-            return fm_search_cancel(w);
-        }
-        set_text(w.search, &next);
-        fm_search_start(w, &next);
-        return;
-    }
-    let next = match id {
-        ID_CLEAR => return fm_search_cancel(w),
-        ID_CONTENT if in_files => text.replacen("content:", "", 1).replace('"', ""),
-        ID_CONTENT => {
-            let mut s = format!("content:\"{}\"", words.replace('"', ""));
-            for f in on {
-                s.push(' ');
-                s.push_str(f);
-            }
-            s
-        }
-        _ => match FILTERS.iter().find(|f| f.0 == id) {
-            Some(f) => toggle_filter(&text, f.3),
-            None => return,
-        },
-    };
-    if next.trim().is_empty() {
-        return fm_search_cancel(w);
-    }
-    set_text(w.search, &next);
-    fm_search_start(w, &next);
-}
-
 #[cfg(test)]
 mod tests {
+    use crate::files::search::content::results_folder;
+    use std::sync::atomic::AtomicBool;
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::IShellItem;
     use super::*;
     use windows::Win32::UI::Shell::{BHID_EnumItems, IEnumShellItems, SHCreateItemFromIDList, SIGDN_FILESYSPATH};
 

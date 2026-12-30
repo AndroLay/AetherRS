@@ -28,9 +28,11 @@ use crate::files::layout::fm_layout;
 use crate::files::nav::events::{fm_tab_navigated, fm_tab_navigation_failed, Folder, FOLDERS};
 use crate::files::nav::tabs::fm_tab_destroy;
 use crate::files::win::{dpi_of, fm_count, fm_hinstance, fm_rgb, fm_win_rc, fm_with_win};
-use crate::files::bar::{fm_init_bar, fm_mouse, fm_paint};
+use crate::files::bar::{fm_mouse, fm_paint};
+use crate::files::window::theme::fm_init_bar;
 use crate::files::nav::refresh::fm_refresh_selection;
-use crate::files::frame::{fm_bind_hwnd, fm_open_from_command_line, fm_take_by_hwnd};
+use crate::files::window::run::fm_open_from_command_line;
+use crate::files::frames::open::{fm_bind_hwnd, fm_take_by_hwnd};
 use crate::files::state::{
     COPY_TAG, FM_TIMER_SEL, MSG_NAV_COMPLETE, MSG_NAV_FAILED,
 };
@@ -162,10 +164,10 @@ thread_local! {
 fn nav_complete(h: HWND, id: i32, folder: &Folder) -> bool {
     fm_with_win(h, |w| {
         let pos = (0..w.tabs.n.max(0) as usize).find(|&i| i < W12FM_MAXTABS && w.tabs.id[i] == id);
-        let flat = pos.is_some_and(|p| crate::files::flat::on_navigated(&w.tab[p]));
+        let flat = pos.is_some_and(|p| crate::files::search::flat::on_navigated(&w.tab[p]));
         fm_tab_navigated(w, id, folder.0 as *const _);
         if flat {
-            let s = pos.map(|p| crate::files::flat::banner(&w.tab[p])).unwrap_or_default();
+            let s = pos.map(|p| crate::files::search::flat::banner(&w.tab[p])).unwrap_or_default();
             crate::files::win::fm_status(w, &s, false);
         }
     })
@@ -251,9 +253,9 @@ fn on_destroy(h: HWND) -> LRESULT {
         // Choosing a file for another app must not replace the tabs of the real File Explorer.
         if crate::files::win::is_dialog() {
             crate::files::picker::frame_closed();
-        } else if !crate::files::frame::SEPARATE.load(std::sync::atomic::Ordering::Relaxed) {
+        } else if !crate::files::frames::open::SEPARATE.load(std::sync::atomic::Ordering::Relaxed) {
             crate::files::nav::session::save_session(&paths);
-            crate::app_frame::save_window(h, crate::files::frame::PLACE_KEY, w.ops.full);
+            crate::app_frame::save_window(h, crate::files::frames::open::PLACE_KEY, w.ops.full);
         }
         for t in w.tab.iter_mut().take(n) {
             fm_tab_destroy(t);
@@ -504,10 +506,10 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             match action {
                 crate::files::state::FmMouseAction::None => {}
                 crate::files::state::FmMouseAction::LiveDetach { idx, grab_x, grab_y, sx, sy } => {
-                    crate::files::frame::fm_live_detach_tab(h, idx, grab_x, grab_y, sx, sy);
+                    crate::files::frames::tabs::fm_live_detach_tab(h, idx, grab_x, grab_y, sx, sy);
                 }
                 crate::files::state::FmMouseAction::LiveAttach { idx, target, grab_x, grab_y, sx, sy } => {
-                    crate::files::frame::fm_live_attach_tab(h, idx, target, grab_x, grab_y, sx, sy);
+                    crate::files::frames::tabs::fm_live_attach_tab(h, idx, target, grab_x, grab_y, sx, sy);
                 }
             }
             Some(LRESULT(0))
@@ -537,7 +539,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             Some(LRESULT(0))
         }
         crate::files::state::MSG_SEARCH_DONE => {
-            crate::files::search_ui::on_read(h, lp);
+            crate::files::search::content::on_read(h, lp);
             Some(LRESULT(0))
         }
         crate::files::status::MSG_SELSIZE => {
@@ -580,11 +582,11 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                     Some(LRESULT(1))
                 }
                 3 => {
-                    crate::files::frame::fm_command(w, crate::fm_logic::W12FA_REFRESH, -1);
+                    crate::files::window::keys::fm_command(w, crate::fm_logic::W12FA_REFRESH, -1);
                     Some(LRESULT(1))
                 }
                 5 => {
-                    crate::files::frame::fm_command(w, crate::fm_logic::W12FA_FOCUS_SEARCH, -1);
+                    crate::files::window::keys::fm_command(w, crate::fm_logic::W12FA_FOCUS_SEARCH, -1);
                     Some(LRESULT(1))
                 }
                 7 => {
@@ -636,7 +638,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                 }
             }
             fm_with_win(h, |w| {
-                crate::files::bar::fm_refresh_theme(w);
+                crate::files::window::theme::fm_refresh_theme(w);
                 let _ = InvalidateRect(Some(h), None, false);
             });
             None
@@ -658,7 +660,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             if settings_msg != 0 && msg == settings_msg {
                 crate::files::tags::reload_highlight_setting();
                 fm_with_win(h, |w| {
-                    crate::files::bar::fm_refresh_theme(w);
+                    crate::files::window::theme::fm_refresh_theme(w);
                     let _ = InvalidateRect(Some(h), None, false);
                 });
                 Some(LRESULT(0))

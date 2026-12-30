@@ -91,7 +91,7 @@ fn percent_decode_utf8(s: &str) -> String {
 /// FmNavigateTo: translate the address text into a PIDL, then open it in the active tab.
 /// `select` = select the last item after going up to the parent (/select,).
 pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
-    crate::files::search_view::close(w);
+    crate::files::search::results::close(w);
     if let Some(tag) = text.trim().strip_prefix(crate::files::tags::TAG_URI_PREFIX) {
         // A tag opens as a virtual folder of shortcuts (Tags › <tag>); an empty tag opens the Tags root.
         let tag = tag.trim().trim_end_matches('/');
@@ -293,7 +293,7 @@ pub(crate) fn fm_hist_record(t: &mut FmTab, pidl: *const ITEMIDLIST) {
 }
 
 pub(crate) fn fm_hist_go(w: &mut FmWin, dir: i32) {
-    if dir < 0 && crate::files::search_view::close(w) {
+    if dir < 0 && crate::files::search::results::close(w) {
         return;
     }
     let id = usize::try_from(w.tabs.active)

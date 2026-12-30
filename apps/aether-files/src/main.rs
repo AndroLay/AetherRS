@@ -8,5 +8,5 @@ fn main() {
     aether_files::crash::install_crash_hook("aetherfiles");
     aether_files::text_edit::install();
     aether_files::lang::start();
-    std::process::exit(aether_files::files::frame::fm_main());
+    std::process::exit(aether_files::files::window::run::fm_main());
 }

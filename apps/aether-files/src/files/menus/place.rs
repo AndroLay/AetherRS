@@ -8,12 +8,11 @@ use windows::Win32::UI::Shell::{CMF_EXTENDEDVERBS, CMF_NORMAL};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use crate::files::tags;
-use crate::files::menus::popup::{FmMenuItem, show_animated_menu};
+use crate::files::popup::{FmMenuItem, show_animated_menu};
 use crate::files::nav::browse;
 use crate::files::places::sidebar;
-use crate::files::places::drop::shell_item;
 use crate::files::state::Node;
-use crate::files::win::fm_with_win;
+use crate::files::win::{fm_with_win, shell_item};
 
 /// Every command Windows and installed apps offer for the item.
 fn classic_menu(owner: HWND, frame: HWND, n: &Node, at: POINT) {
@@ -78,7 +77,7 @@ pub(crate) fn sidebar_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
         1 => browse::navigate_node(frame, n.path, n.pidl, false),
         2 => browse::navigate_node(frame, n.path, n.pidl, true),
         3 => {
-            crate::files::frame::fm_open(dir.as_deref(), false);
+            crate::files::frames::open::fm_open(dir.as_deref(), false);
         }
         4 => sidebar::toggle_row(h, n.index),
         5 => {

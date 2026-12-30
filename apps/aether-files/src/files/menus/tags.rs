@@ -2,13 +2,13 @@
 
 use windows::Win32::Foundation::RECT;
 
-use crate::files::menus::popup::screen_pt;
+use crate::files::popup::screen_pt;
 use crate::files::state::FmWin;
 use crate::files::win::selected_paths;
 
 /// Top-toolbar Tags dropdown menu (synced 100% with sidebar Tags and `%LOCALAPPDATA%\AetherRS\file-tags.ini`).
 pub(crate) fn tags_menu(w: &mut FmWin, anchor: RECT) {
-    use crate::files::menus::popup::{FmMenuItem, show_animated_menu};
+    use crate::files::popup::{FmMenuItem, show_animated_menu};
     let all_tags = crate::files::tags::list_tags();
     let sel = selected_paths(w);
     let mut items = Vec::new();

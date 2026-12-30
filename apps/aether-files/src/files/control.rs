@@ -181,7 +181,7 @@ fn open(q: &Json) -> Result<Json, String> {
         .ok_or(BUSY)??;
         h
     } else {
-        crate::files::frame::fm_open(Some(path), sel).ok_or_else(|| format!("File Explorer could not open {path}"))?
+        crate::files::frames::open::fm_open(Some(path), sel).ok_or_else(|| format!("File Explorer could not open {path}"))?
     };
     Ok(Json::obj([("window", (h.0 as i64).into()), ("path", folder.into()), ("reused", false.into())]))
 }

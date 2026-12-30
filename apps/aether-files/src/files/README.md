@@ -13,14 +13,15 @@ A part may use the parts above it, never the ones below. `scripts/check-layers.p
 | `asks` | what a part asks of the window that holds it (see below) |
 | `chrome`, `edits`, `status`, `panes`, `popup` | drawing the frame, the two text boxes, the text at the bottom, the menus of our own |
 | `view/` | how the files are shown: icons, order, columns, filter |
-| `tags`, `term`, `term_focus`, `picker`, `details` | tags, the terminal, standing in for a dialog of another program, the details |
-| `sidebar`, `thispc`, `navdrop` | places, This PC, and dropping files on them |
-| `search_ui`, `search_view`, `flat` | the search box, the results, and all files of the folders below |
+| `tags`, `tag_manager`, `term`, `term_focus`, `picker`, `details`, `quick_look` | tags, the terminal, standing in for a dialog of another program, the details, a quick look at a file |
+| `places/` | the places at the left, This PC, and dropping files on them |
+| `search/` | the search box, the results, and all files of the folders below |
 | `layout` | where everything stands |
-| `nav/` | opening folders, and the tabs |
-| `ops`, `props` | delete, undo, new, rename, copy, rating |
-| `extras`, `ctxmenu`, `bar` | menus, their commands, and the mouse on the toolbar |
-| `frame`, `wndproc` | windows, keys, messages, and the start |
+| `nav/` | opening folders, the tabs, the second pane |
+| `ops/`, `props` | delete, undo, new, rename, copy, rating |
+| `commands`, `menus/`, `bar` | what can be done with files, the menus that offer it, and the mouse on the toolbar |
+| `frames/` | more than one window, and tabs that go from one to another |
+| `window/` | the start, messages, and keys |
 
 ## Asking instead of calling
 

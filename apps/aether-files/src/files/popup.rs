@@ -1,6 +1,6 @@
 //! Modern Windows 11 Fluent animated popup menu for File Explorer top command bar
 //! (`New`, `Sort`, `View`, `More`, and `Tags`).
-//! Matches the dark/light rounded Mica aesthetic of `ctxmenu.rs` with smooth ease-out slide + fade animation.
+//! Matches the dark/light rounded Mica aesthetic of `menus/modern.rs` with smooth ease-out slide + fade animation.
 
 use std::cell::RefCell;
 

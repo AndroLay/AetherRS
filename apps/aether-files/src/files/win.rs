@@ -25,6 +25,9 @@ use crate::fm_logic::W12FM_MAXTABS;
 use crate::wide::{from_wide, pcw, to_wide_z};
 use windows::Win32::System::Com::CoTaskMemAlloc;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::System::Com::IBindCtx;
+use windows::Win32::UI::Shell::{SHCreateItemFromIDList, SHCreateItemFromParsingName};
+use windows::core::HSTRING;
 
 /// Replacement for MulDiv(a, b, c) with the same rounding for positive values. Does not need the WindowsProgramming feature.
 pub(crate) fn mul_div(a: i32, b: i32, c: i32) -> i32 {
@@ -507,4 +510,20 @@ pub(crate) fn ask_enter_folder_ex(frame: HWND, sv: &IShellView, require_selected
 
 pub(crate) fn ask_enter_folder(frame: HWND, sv: &IShellView) -> bool {
     ask_enter_folder_ex(frame, sv, true)
+}
+
+pub(crate) fn shell_item(path: Option<&str>, pidl: Option<&[u8]>) -> Option<IShellItem> {
+    // SAFETY: the PIDL copy is freed after the item is created.
+    unsafe {
+        if let Some(b) = pidl {
+            let p = bytes_to_cotask_pidl(b);
+            if p.is_null() {
+                return None;
+            }
+            let it = SHCreateItemFromIDList(p).ok();
+            CoTaskMemFree(Some(p as *const c_void));
+            return it;
+        }
+        SHCreateItemFromParsingName(&HSTRING::from(path?), None::<&IBindCtx>).ok()
+    }
 }

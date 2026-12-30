@@ -9,7 +9,7 @@ use crate::files::win::{fm_status, fm_tab_path};
 
 /// Tab context menu, like Windows 11 Explorer (plus reopen closed tab).
 pub(crate) fn fm_tab_menu(w: &mut FmWin, index: i32, x: i32, y: i32) {
-    use crate::files::menus::popup::{FmMenuItem, show_animated_menu};
+    use crate::files::popup::{FmMenuItem, show_animated_menu};
     let n = w.tabs.n;
     let path = fm_tab_path(w, index);
     let has_closed = crate::files::nav::tabs::can_reopen();
@@ -37,7 +37,7 @@ pub(crate) fn fm_tab_menu(w: &mut FmWin, index: i32, x: i32, y: i32) {
         }
         3 => {
             if let Some(p) = path {
-                if crate::files::frame::fm_open(Some(&p), false).is_some() {
+                if crate::files::frames::open::fm_open(Some(&p), false).is_some() {
                     // The new window is open: the original tab is closed (this may close this window if it was the last tab).
                     fm_close_tab(w, index);
                     return;

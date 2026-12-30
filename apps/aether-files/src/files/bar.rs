@@ -1,48 +1,35 @@
 //! The title bar with tabs, the command bar, history, sorting and shell verbs.
 //! Deviation: GetPrivateProfileStringW via kernel32 FFI (the Win32_System_WindowsProgramming feature is now enabled, the declaration stays local).
 
-use std::ffi::c_void;
 
-use windows::core::{BOOL, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, LPARAM, POINT, RECT};
-use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
-};
+use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush,
-    DeleteObject, InvalidateRect, HDC, HGDIOBJ, };
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{
-    TTTOOLINFOW, TTF_SUBCLASS, TTM_ADDTOOLW, TTS_ALWAYSTIP, TTS_NOPREFIX,
-    TOOLTIPS_CLASSW, WM_MOUSELEAVE,
-};
+    InvalidateRect, HDC, };
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    SendMessageW, CreateWindowExW, SetTimer, CW_USEDEFAULT, WINDOW_STYLE,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WS_EX_TOPMOST, WS_POPUP,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE,
 };
 
 use crate::files::nav::browse::{fm_hist_go, fm_nav_up};
-use crate::files::nav::refresh::{fm_nav_refresh, fm_refresh_chrome, fm_refresh_selection};
+use crate::files::nav::refresh::{fm_nav_refresh, fm_refresh_selection};
 use crate::files::nav::tabs::{
     fm_activate_tab, fm_close_tab, fm_move_tab, fm_new_tab, fm_new_tab_at, fm_no_hit,
     fm_start_tab_anim,
 };
-use crate::files::win::{fm_active, fm_rgb};
+use crate::files::win::fm_active;
 use crate::files::state::{
     FmHit, FmWin, FM_HIT_ADDR, FM_HIT_CHEV, FM_HIT_CMD, FM_HIT_CRUMB, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_NAV, FM_HIT_NONE, FM_HIT_VIEWBTN, FM_HIT_ZOOM, FM_HIT_FIND,
-    FM_HIT_PLUS, FM_HIT_TAB, FM_HIT_TABCLOSE, FM_TIMER_SEL, FM_TOOL_ID,
+    FM_HIT_PLUS, FM_HIT_TAB, FM_HIT_TABCLOSE,
     };
 use crate::fm_logic::{
-    w12_fm_palette_for,
     w12_fm_cmd_enabled, w12_hist_can_back, w12_hist_can_forward, w12_tabs_move, W12FC_COPY, W12FC_COUNT, W12FC_CUT, W12FC_DELETE,
     W12FC_NEWFOLDER, W12FC_PASTE, W12FC_RENAME, W12FC_SORT, W12FC_VIEW,
 };
 use crate::files::chrome;
 use crate::wide::to_wide;
-use crate::files::view::theme::{fm_dark_shell, read_fm_dark};
 use crate::files::nav::browse;
 use crate::files::commands::fm_run_verb;
 use crate::files::menus::tab::fm_tab_menu;
@@ -53,160 +40,6 @@ use crate::files::menus::view::{fm_apply_view, fm_sort_menu, fm_view_menu};
 // ---- part 2: action, paint, and mouse functions ----
 
 // ---- tab context menu ----
-
-/// Refresh File Explorer dark/light theme and wallpaper-adaptive accent live (on wallpaper or settings changes).
-pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
-    let st = crate::ini::IniStore::new();
-    aether_core::anim::set_preset_str(&st.get("shell", "animpreset").unwrap_or_default());
-    aether_core::corners::set_str(&st.get("shell", "corners").unwrap_or_default());
-    let lang_changed = crate::lang::start();
-    let prev_dark = w.dark;
-    w.dark = read_fm_dark(&st);
-    chrome::DARK.store(w.dark, std::sync::atomic::Ordering::Relaxed);
-    w.pal = w12_fm_palette_for(w.dark);
-    if !w.edit_brush.0.is_null() {
-        let _ = unsafe { DeleteObject(HGDIOBJ(w.edit_brush.0)) };
-    }
-    w.edit_brush = unsafe { CreateSolidBrush(fm_rgb(chrome::box_color(w.dark))) };
-    fm_dark_shell(w);
-    if !w.term.0.is_null() {
-        crate::files::term::term_set_dark(w.term, w.dark);
-    }
-    let (r, g, b) = crate::app_frame::adaptive_accent(w.dark);
-    w.accent = COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16));
-    crate::files::places::sidebar::set_theme(w.sidebar, w.dark, w.accent);
-    crate::files::details::set_theme(w.details_pane, w.dark, w.accent);
-    crate::files::search_view::set_theme(w.h, w.dark, w.accent);
-    crate::files::places::this_pc::set_theme(w.h, w.dark, w.accent);
-    let dark_attr = BOOL(w.dark as i32);
-    let corner: u32 = if aether_core::corners::part() == 0 { 1 } else { 0 };
-    let cap = chrome::caption_color(w.dark);
-    let cap_ref = fm_rgb(cap);
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            w.h,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            &dark_attr as *const BOOL as *const c_void,
-            std::mem::size_of::<BOOL>() as u32,
-        );
-        let _ = DwmSetWindowAttribute(
-            w.h,
-            DWMWA_CAPTION_COLOR,
-            &cap_ref as *const COLORREF as *const c_void,
-            std::mem::size_of::<COLORREF>() as u32,
-        );
-        let _ = DwmSetWindowAttribute(
-            w.h,
-            windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE,
-            &corner as *const u32 as *const c_void,
-            std::mem::size_of::<u32>() as u32,
-        );
-    }
-    if w.dark != prev_dark {
-        crate::files::nav::tabs::fm_recreate_views_for_theme(w);
-        let _ = unsafe { InvalidateRect(Some(w.h), None, true) };
-    }
-    if lang_changed {
-        fm_refresh_chrome(w);
-    }
-}
-
-/// Theme, colors, Mica, edit brush, a single-tool tooltip, and the selection status timer.
-/// Called from WM_CREATE after the address box is created.
-pub(crate) fn fm_init_bar(w: &mut FmWin) {
-    let st = crate::ini::IniStore::new();
-    w.dark = read_fm_dark(&st);
-    chrome::DARK.store(w.dark, std::sync::atomic::Ordering::Relaxed);
-    w.pal = w12_fm_palette_for(w.dark);
-    if !w.term.0.is_null() {
-        crate::files::term::term_set_dark(w.term, w.dark);
-    }
-
-    // Adaptive accent harmonized with desktop wallpaper / Windows accent (same palette engine as Taskbar & Settings).
-    let (r, g, b) = crate::app_frame::adaptive_accent(w.dark);
-    w.accent = COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16));
-
-    // DWM attribute failures are ignored, same as C.
-    let dark_attr = BOOL(w.dark as i32);
-    // Without Mica: the tab row is drawn in a solid color; the window button area uses the same title bar color.
-    let backdrop: i32 = 1; // DWMSBT_NONE
-    let cap = chrome::caption_color(w.dark);
-    let cap_ref = fm_rgb(cap);
-    unsafe {
-        let _ = DwmSetWindowAttribute(
-            w.h,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            &dark_attr as *const BOOL as *const c_void,
-            std::mem::size_of::<BOOL>() as u32,
-        );
-        let _ = DwmSetWindowAttribute(
-            w.h,
-            DWMWA_CAPTION_COLOR,
-            &cap_ref as *const COLORREF as *const c_void,
-            std::mem::size_of::<COLORREF>() as u32,
-        );
-        let _ = DwmSetWindowAttribute(
-            w.h,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            &backdrop as *const i32 as *const c_void,
-            std::mem::size_of::<i32>() as u32,
-        );
-    }
-
-    if !w.edit_brush.0.is_null() {
-        let _ = unsafe { DeleteObject(HGDIOBJ(w.edit_brush.0)) };
-    }
-    w.edit_brush = unsafe { CreateSolidBrush(fm_rgb(chrome::box_color(w.dark))) };
-    fm_dark_shell(w);
-
-    // One tooltip tool for the whole bar. The text is set by fm_update_tip when the cursor moves.
-    let hinst = unsafe { GetModuleHandleW(PCWSTR::null()) }.ok().map(|m| HINSTANCE(m.0));
-    w.tip = unsafe {
-        CreateWindowExW(
-            WS_EX_TOPMOST,
-            TOOLTIPS_CLASSW,
-            PCWSTR::null(),
-            WS_POPUP | WINDOW_STYLE(TTS_ALWAYSTIP | TTS_NOPREFIX),
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            Some(w.h),
-            None,
-            hinst,
-            None,
-        )
-    }
-    .unwrap_or_default();
-    if !w.tip.0.is_null() {
-        let mut empty_text = [0u16; 1];
-        let ti = TTTOOLINFOW {
-            cbSize: std::mem::size_of::<TTTOOLINFOW>() as u32,
-            uFlags: TTF_SUBCLASS,
-            hwnd: w.h,
-            uId: FM_TOOL_ID,
-            rect: RECT {
-                left: 0,
-                top: 0,
-                right: 32767,
-                bottom: 32767,
-            },
-            lpszText: PWSTR(empty_text.as_mut_ptr()),
-            ..Default::default()
-        };
-        unsafe {
-            SendMessageW(w.tip, TTM_ADDTOOLW, None, Some(LPARAM(&ti as *const TTTOOLINFOW as isize)));
-        }
-    }
-
-    w.sidebar = crate::files::places::sidebar::create(w.h, w.dark, w.accent);
-    crate::files::places::drop::register(w.h, false);
-    w.details_pane = crate::files::details::create(w.h, w.dark, w.accent);
-
-    unsafe {
-        SetTimer(Some(w.h), FM_TIMER_SEL, 300, None);
-    }
-}
 
 /// Draw the bar (chrome.rs, Windows 11 File Explorer style).
 pub(crate) fn fm_paint(w: &mut FmWin, dc: HDC) {
@@ -343,7 +176,7 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) -> crate::files::sta
                             w.tab_drag = Some(td);
                             // Phase 3: live magnetic re-attach when cursor enters another Files window's tab bar!
                             if !td.is_guarded() {
-                                if let Some(target) = crate::files::frame::fm_find_other_tabbar_at(w.h, pt.x, pt.y) {
+                                if let Some(target) = crate::files::frames::tabs::fm_find_other_tabbar_at(w.h, pt.x, pt.y) {
                                     return FmMouseAction::LiveAttach {
                                         idx: 0,
                                         target,
@@ -495,7 +328,7 @@ fn fm_lbutton_up(w: &mut FmWin, x: i32, y: i32) {
         FM_HIT_TERMBTN => crate::files::nav::terminal::term_toggle(w),
         FM_HIT_FIND => {
             let r = chrome::find_rect(&chrome::geo(w));
-            crate::files::search_ui::filter_menu(w, r);
+            crate::files::search::filters::filter_menu(w, r);
         }
         FM_HIT_ADDR => {
             chrome::addr_edit(w, true);

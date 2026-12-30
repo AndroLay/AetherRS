@@ -23,7 +23,7 @@ use crate::wide::{pcw, to_wide_z};
 /// Sort column menu; the choice is applied to the active folder right away (FmBarCommand SORT).
 /// 2026-11-24: like Windows 11 Explorer, plus Ascending/Descending and a "Group by" submenu (IFolderView2::SetGroupBy).
 pub(crate) fn fm_sort_menu(w: &mut FmWin) {
-    use crate::files::menus::popup::{FmMenuItem, show_animated_menu};
+    use crate::files::popup::{FmMenuItem, show_animated_menu};
     let Some(t) = fm_active(w) else { return };
     let sort = t.sort;
     let fv = fm_folder_view(t);
@@ -90,7 +90,7 @@ pub(crate) fn fm_sort_menu(w: &mut FmWin) {
 /// View mode menu (FmBarCommand VIEW) using smooth animated Win11 Fluent popup.
 pub(crate) fn fm_view_menu(w: &mut FmWin) {
     use crate::files::menus::view::{ADV_CHECK, ADV_COMPACT, ADV_EXT, ADV_HIDDEN, adv_on};
-    use crate::files::menus::popup::{FmMenuItem, show_animated_menu};
+    use crate::files::popup::{FmMenuItem, show_animated_menu};
     use windows::Win32::UI::Shell::{FVM_CONTENT, FVM_SMALLICON};
     const MODES: [(&str, &str, FOLDERVIEWMODE, i32); 8] = [
         ("Extra large icons", "\u{E80A}", FVM_ICON, 256),

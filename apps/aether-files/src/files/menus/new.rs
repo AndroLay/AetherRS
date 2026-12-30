@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Interface, PCSTR};
 
-use crate::files::menus::popup::screen_pt;
+use crate::files::popup::screen_pt;
 use crate::files::state::FmWin;
 use crate::files::win::{cur_path, fm_active, fm_current_view, fm_status};
 
@@ -89,7 +89,7 @@ pub(crate) fn new_menu(w: &mut FmWin, anchor: RECT) {
     };
     let mut done = false;
     if let Some(target) = target {
-        use crate::files::menus::popup::{FmMenuItem, show_animated_menu};
+        use crate::files::popup::{FmMenuItem, show_animated_menu};
         use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuItemID, GetMenuStringW, MF_BYPOSITION};
         let mut items = Vec::new();
         let count = unsafe { GetMenuItemCount(Some(target)) };

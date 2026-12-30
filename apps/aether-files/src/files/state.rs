@@ -55,14 +55,14 @@ pub struct FmTab {
     pub searching: bool,
     /// Small icon index in the system image list (-1 when not set yet).
     pub icon: i32,
-    /// Folder view state when opened (viewstate.rs); saved on leaving only if it changed.
+    /// Folder view state when opened (view/memory.rs); saved on leaving only if it changed.
     pub vs_init: String,
     /// Saved state for the destination folder, applied in OnViewCreated.
     pub vs_pending: Option<String>,
     /// Name column widened so the Details columns fill the view width: last width set and the extra added.
     pub fill_w: i32,
     pub fill_extra: i32,
-    /// Dolphin-style filter text (filter.rs), shared with this tab's ExplorerBrowser site.
+    /// Dolphin-style filter text (view/filter.rs), shared with this tab's ExplorerBrowser site.
     pub filter: FilterText,
 }
 
@@ -79,7 +79,7 @@ pub const FM_HIT_VIEWBTN: i32 = 8;
 pub const FM_HIT_SPLIT: i32 = 9;
 pub const FM_HIT_TERMBTN: i32 = 10;
 pub const FM_HIT_CHEV: i32 = 11;
-/// Icon size zoom slider in the status bar (viewopts.rs).
+/// Icon size zoom slider in the status bar (view/options.rs).
 pub const FM_HIT_ZOOM: i32 = 12;
 /// Magnifier in the search box (filter menu).
 pub const FM_HIT_FIND: i32 = 13;
@@ -165,9 +165,9 @@ pub struct FmWin {
     pub split_drag: bool,
     /// Breadcrumb chevrons (segment index, box) for the subfolder dropdown.
     pub chev_rects: Vec<(i32, windows::Win32::Foundation::RECT)>,
-    /// Split view (split.rs): left and right tab ids, (-1, -1) when off.
+    /// Split view (nav/split.rs): left and right tab ids, (-1, -1) when off.
     pub split: (i32, i32),
-    /// Dolphin-style file operations (ops.rs): batch rename, selection size.
+    /// Dolphin-style file operations (ops): batch rename, selection size.
     pub ops: OpsState,
     /// Native Dolphin-style left sidebar (Places + Disks with thin usage bars) & user-resized width (DIP).
     pub sidebar: HWND,
@@ -232,11 +232,11 @@ pub(crate) fn pidl_to_path(pidl: *const windows::Win32::UI::Shell::Common::ITEMI
 }
 
 /// Per-tab site state shared with the ExplorerBrowser site object: the filter text and
-/// "hide the navigation tree" (second pane of the split view, split.rs).
+/// "hide the navigation tree" (second pane of the split view, nav/split.rs).
 pub struct SiteState {
     pub(crate) text: Mutex<String>,
     pub no_nav: AtomicBool,
-    /// The tab is showing the flat view (flat.rs) / navigation to it is in progress.
+    /// The tab is showing the flat view (search/flat.rs) / navigation to it is in progress.
     pub flat: AtomicBool,
     pub flat_pending: AtomicBool,
     /// Folder the results came from, and the search text (empty for the flat view).
@@ -263,7 +263,7 @@ pub struct OpsState {
     pub(crate) meta: Option<String>,
     /// (folder, time, text) of the last drive free space.
     pub(crate) free: Option<(String, Instant, Option<String>)>,
-    /// Window placement before full screen (F11, viewopts.rs).
+    /// Window placement before full screen (F11, view/options.rs).
     pub full: Option<windows::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT>,
 }
 

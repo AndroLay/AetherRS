@@ -1,6 +1,6 @@
 //! File Explorer search text.
 
-use aether_rs::files::search_ui::toggle_filter;
+use aether_rs::files::search::filters::toggle_filter;
 
 #[test]
 fn a_filter_replaces_the_same_kind_and_toggles_off() {

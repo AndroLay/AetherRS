@@ -1,6 +1,6 @@
 //! Fast in-tab Search Results & Advanced Filter Bar for AetherRS File Explorer.
 //!
-//! Covers the active folder view (just like `thispc.rs`) when running whole-PC (`Search This PC`),
+//! Covers the active folder view (just like `this_pc.rs`) when running whole-PC (`Search This PC`),
 //! whole-drive, tag-filtered, or advanced index searches so results arrive in milliseconds via
 //! `aether_index::pcindex` (USN-journal-updated) without stalling on unindexed Windows Search crawls.
 
@@ -26,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use aether_core::background::{Background, Stop};
 use aether_core::fmt::fmt_bytes;
 use crate::files::chrome;
-use crate::files::menus::popup::{FmMenuItem, show_animated_menu};
+use crate::files::popup::{FmMenuItem, show_animated_menu};
 use crate::files::state::FmWin;
 use crate::pcindex::{self, Ask, Sort};
 use aether_index::fold::natural_cmp;
@@ -947,12 +947,12 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let _ = windows::Win32::Graphics::Gdi::ScreenToClient(frame, &mut tl);
                         let _ = windows::Win32::Graphics::Gdi::ScreenToClient(frame, &mut br);
                         let r = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
-                        crate::files::win::fm_with_win(frame, |w| crate::files::search_ui::filter_menu(w, r));
+                        crate::files::win::fm_with_win(frame, |w| crate::files::search::filters::filter_menu(w, r));
                     }
                     3 => {
                         crate::files::win::fm_with_win(frame, |w| {
                             if q.trim().is_empty() {
-                                crate::files::search_ui::fm_search_cancel(w);
+                                crate::files::search::start::fm_search_cancel(w);
                             } else {
                                 let qw = to_wide_z(&q);
                                 let _ = SetWindowTextW(w.search, pcw(&qw));
@@ -961,7 +961,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         });
                     }
                     4 => {
-                        crate::files::win::fm_with_win(frame, crate::files::search_ui::fm_search_cancel);
+                        crate::files::win::fm_with_win(frame, crate::files::search::start::fm_search_cancel);
                     }
                     _ => {}
                 }
@@ -1059,7 +1059,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             if let Some((frame, kind, row)) = act {
                 match kind {
-                    1 => { crate::files::win::fm_with_win(frame, crate::files::search_ui::fm_search_cancel); }
+                    1 => { crate::files::win::fm_with_win(frame, crate::files::search::start::fm_search_cancel); }
                     2 => if let Some(r) = row { open_row(frame, &r, false); },
                     _ => {}
                 }

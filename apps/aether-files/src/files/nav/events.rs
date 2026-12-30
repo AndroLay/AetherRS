@@ -55,7 +55,7 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                     let saved = crate::files::view::filter::take_keep(&t.filter)
                         .or_else(|| crate::files::view::memory::key_of_pidl(pidlfolder).and_then(|k| crate::files::view::memory::load(&k)));
                     let mode = if t.filter.flat_pending.load(std::sync::atomic::Ordering::Relaxed) {
-                        // Flat view (flat.rs): the search folder picks Content mode when left automatic.
+                        // Flat view (search/flat.rs): the search folder picks Content mode when left automatic.
                         FVM_DETAILS.0 as u32
                     } else {
                         saved
@@ -121,13 +121,13 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
         if let Some(rc) = fm_win_rc(h) {
             if let Ok(mut guard) = rc.try_borrow_mut() {
                 let w = &mut *guard;
-                let flat = tab_pos(w, self.id).is_some_and(|pos| crate::files::flat::on_navigated(&w.tab[pos]));
+                let flat = tab_pos(w, self.id).is_some_and(|pos| crate::files::search::flat::on_navigated(&w.tab[pos]));
                 fm_tab_navigated(w, self.id, pidlfolder);
                 if let Some(sv) = tab_pos(w, self.id).and_then(|pos| fm_current_view(&w.tab[pos])) {
                     crate::files::asks::view_ready(&sv, h);
                 }
                 if flat {
-                    let s = tab_pos(w, self.id).map(|p| crate::files::flat::banner(&w.tab[p])).unwrap_or_default();
+                    let s = tab_pos(w, self.id).map(|p| crate::files::search::flat::banner(&w.tab[p])).unwrap_or_default();
                     fm_status(w, &s, false);
                 }
             } else if let Some(folder) = crate::files::nav::events::Folder::copy(pidlfolder) {

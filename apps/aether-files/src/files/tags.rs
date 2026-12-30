@@ -315,7 +315,7 @@ pub fn add_custom_tag(tag: &str, path: &Path) -> bool {
 // `%LOCALAPPDATA%\AetherRS\Tags\<tag>` holds one shortcut per tagged item, rebuilt from file-tags.ini each
 // time the tag is opened. The built-in view shows it like any folder (sort, group, preview, details, Open,
 // Open file location) while the files themselves stay where they are. Deleting a shortcut there removes the
-// tag from that file. (IExplorerBrowser::FillFromObject returns E_FAIL on this host, see flat.rs.)
+// tag from that file. (IExplorerBrowser::FillFromObject returns E_FAIL on this host, see search/flat.rs.)
 
 pub fn tags_root() -> PathBuf {
     data_dir().join("Tags")

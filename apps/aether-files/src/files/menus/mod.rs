@@ -8,7 +8,6 @@ pub(crate) mod modern;
 pub(crate) mod more;
 pub(crate) mod new;
 pub(crate) mod place;
-pub mod popup;
 pub(crate) mod tab;
 pub(crate) mod tags;
 pub(crate) mod view;

@@ -256,7 +256,7 @@ fn load_shell_children(parent_bytes: &[u8], is_this_pc: bool) -> Vec<TreeNode> {
     out
 }
 
-/// Everything in This PC with a large icon, for its own page (thispc.rs). Can take seconds.
+/// Everything in This PC with a large icon, for its own page (this_pc.rs). Can take seconds.
 pub(crate) fn places() -> Vec<crate::files::places::this_pc::Place> {
     // SAFETY: the PIDL is copied, then freed.
     let pc = unsafe {

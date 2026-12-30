@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::time::Instant;
 
-use windows::core::{implement, Ref, Result, HSTRING};
+use windows::core::{implement, Ref, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, POINTL, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IBindCtx, IDataObject, CLSCTX_INPROC_SERVER};
@@ -15,15 +15,14 @@ use windows::Win32::System::Ole::{
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{
-    BHID_SFUIObject, CLSID_DragDropHelper, IDropTargetHelper, IShellItem, IShellItemArray,
-    SHCreateItemFromIDList, SHCreateItemFromParsingName, SHCreateShellItemArrayFromDataObject, SIGDN_FILESYSPATH,
+    BHID_SFUIObject, CLSID_DragDropHelper, IDropTargetHelper, IShellItemArray, SHCreateShellItemArrayFromDataObject, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, SendMessageW, WM_MOUSEWHEEL,
 };
 
-use crate::files::win::{dpi_of, fm_with_win, px};
-use crate::files::{tags, win};
+use crate::files::win::{dpi_of, fm_with_win, px, shell_item};
+use crate::files::tags;
 use crate::files::places::sidebar;
 use crate::files::state::{FM_HIT_CRUMB, FM_HIT_TAB, FM_HIT_TABCLOSE};
 
@@ -85,22 +84,6 @@ pub(crate) fn new_target(h: HWND, is_sidebar: bool) -> IDropTarget {
 pub(crate) fn revoke(h: HWND) {
     // SAFETY: harmless when the window was never registered.
     let _ = unsafe { RevokeDragDrop(h) };
-}
-
-pub(crate) fn shell_item(path: Option<&str>, pidl: Option<&[u8]>) -> Option<IShellItem> {
-    // SAFETY: the PIDL copy is freed after the item is created.
-    unsafe {
-        if let Some(b) = pidl {
-            let p = win::bytes_to_cotask_pidl(b);
-            if p.is_null() {
-                return None;
-            }
-            let it = SHCreateItemFromIDList(p).ok();
-            CoTaskMemFree(Some(p as *const c_void));
-            return it;
-        }
-        SHCreateItemFromParsingName(&HSTRING::from(path?), None::<&IBindCtx>).ok()
-    }
 }
 
 /// File paths in a drag.

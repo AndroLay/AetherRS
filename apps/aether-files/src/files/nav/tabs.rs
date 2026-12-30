@@ -208,7 +208,7 @@ pub(crate) fn fm_move_tab(w: &mut FmWin, from: i32, to: i32) {
 }
 
 pub(crate) fn fm_activate_tab(w: &mut FmWin) {
-    crate::files::search_view::close(w);
+    crate::files::search::results::close(w);
     fm_layout(w);
     fm_refresh_chrome(w);
     fm_apply_sort(w);

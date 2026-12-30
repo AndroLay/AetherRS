@@ -6,7 +6,7 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{Interface, PCWSTR};
 
 use crate::files::commands::{copy_path, select_all};
-use crate::files::menus::popup::screen_pt;
+use crate::files::popup::screen_pt;
 use crate::files::nav::terminal::term_toggle;
 use crate::files::state::FmWin;
 use crate::files::win::{cur_path, fm_active, fm_current_view, fm_status, in_recycle_bin, selected_paths};
@@ -66,8 +66,8 @@ fn compress_zip(w: &mut FmWin) {
     crate::files::archive::compress(crate::files::archive::Kind::Zip, paths, move |t, bad| crate::files::status::post_note(frame, t, bad));
 }
 
-fn recycle_items(has_sel: bool) -> Vec<crate::files::menus::popup::FmMenuItem> {
-    use crate::files::menus::popup::FmMenuItem;
+fn recycle_items(has_sel: bool) -> Vec<crate::files::popup::FmMenuItem> {
+    use crate::files::popup::FmMenuItem;
     vec![
         FmMenuItem::action(60, "\u{E7A7}", "Restore the selected items", "", false, has_sel),
         FmMenuItem::action(61, "\u{E777}", "Restore all items", "", false, true),
@@ -103,7 +103,7 @@ pub(crate) fn recycle_menu(w: &mut FmWin, anchor: RECT) {
     let items = recycle_items(w.has_sel);
     let pt0 = screen_pt(w.h, anchor.left, anchor.top);
     let pt1 = screen_pt(w.h, anchor.right, anchor.bottom);
-    if let Some(id) = crate::files::menus::popup::show_animated_menu(
+    if let Some(id) = crate::files::popup::show_animated_menu(
         w.h,
         w.dark,
         w.accent,
@@ -122,7 +122,7 @@ pub(crate) fn ask_guide(h: HWND) {
 }
 
 pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
-    use crate::files::menus::popup::{FmMenuItem, show_animated_menu};
+    use crate::files::popup::{FmMenuItem, show_animated_menu};
     let has_sel = w.has_sel;
     let fs = !cur_path(w).is_empty();
     let sel = if has_sel { selected_paths(w) } else { Vec::new() };
@@ -186,7 +186,7 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
     };
     match id {
         1 => crate::files::places::pins::toggle_pin(w),
-        47 => crate::files::flat::start(w),
+        47 => crate::files::search::flat::start(w),
         48 => crate::files::nav::split::toggle(w),
         49 => crate::files::ops::create::duplicate(w),
         50 => crate::files::view::options::toggle_fullscreen(w),
