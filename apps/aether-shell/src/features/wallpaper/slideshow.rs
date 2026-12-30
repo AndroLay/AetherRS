@@ -149,19 +149,6 @@ pub fn slideshow_next() {
     start(true);
 }
 
-/// One picture was chosen on the AetherRS desktop menu. Windows then switches the background type to
-/// "Picture" (from slideshow, solid color, or Spotlight); the slideshow stops before the desktop repaints. UI thread.
-pub fn slideshow_choose_picture() {
-    if reg::get_dword(WALLPAPERS_KEY, "BackgroundType").is_some_and(|t| t != 0) {
-        reg::set_dword(WALLPAPERS_KEY, "BackgroundType", 0);
-    }
-    GEN.fetch_add(1, Ordering::SeqCst); // drop a worker result that is still on its way
-    *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    // SAFETY: KillTimer on our own message window.
-    let _ = unsafe { KillTimer(Some(MSG.get()), TIMER_ID) };
-    note("off (a picture was chosen)");
-}
-
 /// Worker result on the UI thread: schedule the next step and repaint when the picture changed.
 pub fn slideshow_on_message(wp: WPARAM, lp: LPARAM) {
     let m = MSG.get();
@@ -178,7 +165,7 @@ pub fn slideshow_on_message(wp: WPARAM, lp: LPARAM) {
         let shown = slideshow_current();
         let name = shown.as_deref().map_or("the Windows wallpaper", |p| p.rsplit('\\').next().unwrap_or(p));
         log(&format!("slideshow: desktop shows {name}"));
-        desk_wall_load();
+        crate::features::wallpaper::picture::desk_wall_load();
         mica_reload_wallpaper_if_changed(true, true);
     }
 }

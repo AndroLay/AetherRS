@@ -5,6 +5,7 @@ program such as Wallpaper Engine or Lively.
 
 | File | What it does |
 | --- | --- |
+| `picture.rs` | the picture itself: which file, how it lies on the screens, and decoding it on a thread of its own |
 | `slideshow.rs` | runs the slideshow and Spotlight that are set in Windows, which stop without Explorer |
 | `live.rs` | starts and stops `aetherwall.exe`, our own live wallpaper |
 | `choice.rs` | the last choice wins: a picture chosen in Windows ends a live wallpaper, a live one chosen later comes back |
@@ -13,7 +14,7 @@ program such as Wallpaper Engine or Lively.
 | `stack.rs` | the order at the bottom of the screen: icons, live wallpaper, shell window |
 | `programs.rs` | AetherRS runs beside Explorer: which wallpaper programs run, and where their picture is |
 
-Drawing the picture itself is done with the desktop (`shell/tasks_ui.rs`), and the glass reads `slideshow_current`.
+`desktop::window::desk_wall_apply` puts the finished picture on the desktop, and the glass reads `slideshow_current`.
 
 ## Who calls what
 

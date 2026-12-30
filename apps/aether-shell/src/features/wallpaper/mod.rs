@@ -3,6 +3,7 @@
 pub mod choice;
 pub mod host;
 pub mod live;
+pub mod picture;
 pub mod programs;
 pub mod slideshow;
 pub mod stack;

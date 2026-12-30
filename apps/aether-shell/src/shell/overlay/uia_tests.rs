@@ -399,7 +399,12 @@ unsafe extern "system" fn tk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             return LRESULT(0);
         }
         WM_W12_WALL => {
-            desk_wall_apply(wp, HBITMAP(lp.0 as *mut std::ffi::c_void));
+            crate::features::desktop::window::desk_wall_apply(
+                wp,
+                HBITMAP(lp.0 as *mut std::ffi::c_void),
+                // The UWP host may drop the old desktop window now.
+                crate::features::windows_compat::store_host::desk_painted,
+            );
             return LRESULT(0);
         }
         WM_W12_TASK => {
@@ -485,7 +490,7 @@ pub fn tasks_start() {
     tk_create();
     vd_recover();
     vd_scan();
-    desk_wall_load();
+    crate::features::wallpaper::picture::desk_wall_load();
     crate::features::snap::gestures::gest_start(); // touchpad gestures: nothing happens with [gestures] enabled=0 or without a touchpad
 }
 
@@ -507,7 +512,7 @@ pub fn tasks_stop() {
     VD_COUNT.set(1);
     VD_CUR.set(0);
     vd_save(); // without hidden entries the file vdesk-hidden is deleted
-    WALL_GEN.fetch_add(1, Ordering::SeqCst); // a wallpaper that arrives late is ignored (desk_wall_apply)
+    WALL_GEN.fetch_add(1, Ordering::SeqCst); // a wallpaper that arrives late is ignored (`desk_wall_apply`)
     AT_STATE.set(W12AltTab::default());
     let hud = HUD.get();
     if !hud.0.is_null() {

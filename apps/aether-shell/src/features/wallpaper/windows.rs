@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::stack::reordering;
 use super::programs::{side_live, WALLPAPER_EXES};
 
-/// The desktop sits above a live wallpaper: its wallpaper renders see-through (tasks_ui desk_wall_read).
+/// The desktop sits above a live wallpaper: its wallpaper renders see-through (desktop::window::desk_wall_read).
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn set_active(on: bool) {

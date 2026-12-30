@@ -377,7 +377,7 @@ pub fn settings_reload() -> bool {
         invalidate_pills(true, true);
     } else {
         crate::features::wallpaper::slideshow::slideshow_refresh();
-        desk_wall_load();
+        crate::features::wallpaper::picture::desk_wall_load();
         mica_reload_wallpaper_if_changed(true, true);
         super::calendar_sync::sync_async();
     }

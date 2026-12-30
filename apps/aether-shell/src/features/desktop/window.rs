@@ -83,7 +83,7 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_SETTINGCHANGE => {
             if wp.0 == SPI_SETDESKWALLPAPER.0 as usize {
-                desk_wall_load();
+                crate::features::wallpaper::picture::desk_wall_load();
                 let _ = unsafe { InvalidateRect(Some(h), None, true) };
             } else if wp.0 == SPI_SETWORKAREA.0 as usize {
                 // The work area changed (AetherRS's bar): arrange the icons again.
@@ -95,7 +95,7 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             crate::features::snap::tiling::tile_soon();
             desk_fit();
             super::draw::desk_icons_dirty();
-            desk_wall_load();
+            crate::features::wallpaper::picture::desk_wall_load();
             let _ = unsafe { InvalidateRect(Some(h), None, true) };
         }
         WM_CLOSE => return LRESULT(0), // Alt+F4 on the desktop: the desktop must not close
@@ -229,7 +229,7 @@ pub fn desk_move_to_live_worker() -> Option<HWND> {
     super::icons::desk_icons_clear();
     DESK.set(new);
     super::icons::desk_icons_reload();
-    desk_wall_load();
+    crate::features::wallpaper::picture::desk_wall_load();
     DESK_Z_DIRTY.set(true);
     Some(old)
 }
@@ -244,7 +244,7 @@ pub fn desk_move_to_new(shell_class: bool) -> Option<HWND> {
     super::icons::desk_icons_clear();
     DESK.set(new);
     super::icons::desk_icons_reload();
-    desk_wall_load();
+    crate::features::wallpaper::picture::desk_wall_load();
     DESK_Z_DIRTY.set(true);
     Some(old)
 }
@@ -255,6 +255,73 @@ pub fn desk_move_to(win: HWND) {
     super::icons::desk_icons_clear();
     DESK.set(win);
     super::icons::desk_icons_reload();
-    desk_wall_load();
+    crate::features::wallpaper::picture::desk_wall_load();
     DESK_Z_DIRTY.set(true);
+}
+
+/// Puts the background thread's result on the desktop when its generation is still the latest.
+/// `painted` is told right after the window shows it, before anything else is drawn.
+pub fn desk_wall_apply(wp: WPARAM, b: HBITMAP, painted: fn()) {
+    let desk = DESK.get();
+    let gen_ok = (wp.0 as u32 as i32) == WALL_GEN.load(std::sync::atomic::Ordering::SeqCst);
+    if !b.0.is_null() && gen_ok && !desk.0.is_null() {
+        unsafe {
+            let mut bm = BITMAP::default();
+            GetObjectW(
+                HGDIOBJ(b.0),
+                std::mem::size_of::<BITMAP>() as i32,
+                Some(&mut bm as *mut BITMAP as *mut std::ffi::c_void),
+            );
+            let dc = CreateCompatibleDC(None);
+            let old = SelectObject(dc, HGDIOBJ(b.0));
+            let dst = POINT {
+                x: GetSystemMetrics(SM_XVIRTUALSCREEN),
+                y: GetSystemMetrics(SM_YVIRTUALSCREEN),
+            };
+            let sz = SIZE { cx: bm.bmWidth, cy: bm.bmHeight };
+            let src = POINT { x: 0, y: 0 };
+            let bf = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            let _ = UpdateLayeredWindow(
+                desk,
+                None,
+                Some(&dst),
+                Some(&sz),
+                Some(dc),
+                Some(&src),
+                COLORREF(0),
+                Some(&bf),
+                ULW_ALPHA,
+            );
+            SelectObject(dc, old);
+            let _ = DeleteDC(dc);
+            let _ = SetWindowPos(
+                desk,
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        crate::features::wallpaper::picture::first_shown();
+        // Keep desktop widgets strictly above the newly painted desktop & live wallpaper layer!
+        if DESK_Z_DIRTY.get() || crate::features::wallpaper::windows::wallapps_active() {
+            pills_to_desk(Some(desk));
+        }
+        painted();
+        super::layer::cover_end();
+        super::draw::desk_icons_dirty(); // also for a new desktop window
+    }
+    if !b.0.is_null() {
+        unsafe {
+            let _ = DeleteObject(HGDIOBJ(b.0));
+        }
+    }
+    trim_soon();
 }

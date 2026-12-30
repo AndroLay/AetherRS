@@ -296,7 +296,7 @@ pub(super) fn poll() {
 
 /// An app window arrived: the desktop moves to an interim window that renders see-through above it.
 pub(super) fn enter_live() {
-    crate::shell::tasks_ui::remember_static_wallpaper();
+    crate::features::wallpaper::picture::remember_static_wallpaper();
     set_active(true);
     match DESKTOP.get().and_then(|d| (d.0)()) {
         Some(shell) => {

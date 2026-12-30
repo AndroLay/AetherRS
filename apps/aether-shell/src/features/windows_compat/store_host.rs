@@ -254,7 +254,7 @@ pub fn on_message(wp: WPARAM, lp: LPARAM) {
     }
 }
 
-/// The new desktop window shows its wallpaper (tasks_ui desk_wall_apply).
+/// The new desktop window shows its wallpaper (`desktop::window::desk_wall_apply`).
 pub fn desk_painted() {
     match host().st {
         St::Releasing => release_and_start(),
