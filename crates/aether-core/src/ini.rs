@@ -199,6 +199,31 @@ fn atomic_write_file(path: &Path, content: &[u8]) -> std::io::Result<()> {
     Err(err)
 }
 
+/// The text of a small file, whichever program wrote it. None = there is no such file; an error = it is there but can't
+/// be read now, so nothing may be written over it.
+pub fn read_text(path: &Path) -> std::io::Result<Option<String>> {
+    match read_patiently(path) {
+        Ok(b) => Ok(Some(decode(&b).trim_start_matches('\u{FEFF}').to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Write a small file whole: another program sees the old or the new one, never a part.
+pub fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
+    atomic_write_file(path, text.as_bytes())
+}
+
+/// Change a small text file. `f` gets what is in it (empty when it isn't there yet) and gives the new text, or None to
+/// leave it alone. A file that can't be read is not touched.
+pub fn change_text(path: &Path, f: impl FnOnce(&str) -> Option<String>) -> std::io::Result<()> {
+    let _lock = WriteLock::take(path);
+    match f(&read_text(path)?.unwrap_or_default()) {
+        Some(new) => write_text(path, &new),
+        None => Ok(()),
+    }
+}
+
 /// Locate the AetherRS installation directory (contains `settings.ini` or `aethershell.exe`,
 /// falling back to `%LOCALAPPDATA%\AetherRS` or the current executable's directory).
 pub fn install_dir() -> PathBuf {
@@ -430,6 +455,24 @@ impl Default for IniStore {
 #[cfg(test)]
 mod tests {
     use super::IniStore;
+
+    #[test]
+    fn text_files_survive_other_editors_and_locks() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let p = std::env::temp_dir().join(format!("aether_core_text_{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(super::read_text(&p).unwrap(), None);
+        // "Unicode" as older editors save it.
+        let utf16: Vec<u8> = [0xFEFFu16].into_iter().chain("caf\u{e9}\r\n".encode_utf16()).flat_map(u16::to_le_bytes).collect();
+        std::fs::write(&p, utf16).unwrap();
+        super::change_text(&p, |t| Some(format!("{t}second\r\n"))).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "caf\u{e9}\r\nsecond\r\n");
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&p).unwrap();
+        assert!(super::change_text(&p, |_| Some("lost".into())).is_err());
+        drop(held);
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "caf\u{e9}\r\nsecond\r\n");
+        let _ = std::fs::remove_file(&p);
+    }
 
     #[test]
     fn ini_store_reads_and_updates_in_place() {

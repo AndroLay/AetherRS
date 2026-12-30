@@ -1021,6 +1021,14 @@ fn retake() {
     start_timer();
 }
 
+/// The desktop could not become the shell window when AetherRS started: tried again until the other one is gone.
+pub fn claim_shell_window_later() {
+    let mut h = host();
+    h.shell_pending = now();
+    set_host(h);
+    start_timer();
+}
+
 /// SetShellWindow succeeds only after Explorer's desktop is gone: retried every tick for up to 20 s.
 fn shell_pending_tick() {
     let mut h = host();
@@ -1033,7 +1041,9 @@ fn shell_pending_tick() {
         set_host(h);
         arrange_hide_minimized();
         super::compat_desktop::publish(desk);
-        super::compat_immersive::publish();
+        if super::prelude::ini_int("shell", "uwphost", 1) != 0 {
+            super::compat_immersive::publish();
+        }
         log("UWP host: AetherRS desktop is the shell window again");
         return;
     }

@@ -3,6 +3,8 @@
 // - Auto-reveals at the top screen edge when dragging files (without interfering with Snap Layouts)
 // - Holds up to 64 items with smooth scrolling in a clean 2-column grid
 // - Supports native drag-out (SHDoDragDrop) for 1 item or Drag All (Copy & Move), plus Copy All / Cut-Move All clipboard actions.
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use std::path::Path;
 use windows::core::{implement, Error as WinError, BOOL};
 use windows::Win32::Foundation::{

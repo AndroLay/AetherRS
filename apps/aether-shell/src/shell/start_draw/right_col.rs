@@ -288,6 +288,7 @@ fn start_hub_files_body(l: f32, t: f32, r: f32, b: f32, inn: f32) {
 
     let items = ST_QL_ITEMS.borrow().clone();
     let mut y = t;
+    let mut shown = 0;
     let row_h = sf(38.0);
     let row_gap = sf(4.0);
     if items.is_empty() {
@@ -301,7 +302,8 @@ fn start_hub_files_body(l: f32, t: f32, r: f32, b: f32, inn: f32) {
             p.sub,
         );
     } else {
-        for (i, it) in items.iter().take(12).enumerate() {
+        // 16 have an id for clicking.
+        for (i, it) in items.iter().take(16).enumerate() {
             if y + row_h > b1t - sf(8.0) {
                 break;
             }
@@ -318,6 +320,7 @@ fn start_hub_files_body(l: f32, t: f32, r: f32, b: f32, inn: f32) {
                 text("\u{00D7}", TF_SC.borrow().as_ref(), del_x0, y + sf(6.0), cx1, y + row_h - sf(6.0), p.sub, 1.0);
             }
             y += row_h + row_gap;
+            shown = i + 1;
         }
     }
 
@@ -327,7 +330,9 @@ fn start_hub_files_body(l: f32, t: f32, r: f32, b: f32, inn: f32) {
     text("+ Add shortcut", TF_SSC.borrow().as_ref(), cx0, b1t, cx1, b1b, p.text, 1.0);
 
     pan_hover(cx0, b2t, cx1, b2b, sf(14.0), PAN_ID_START_QL_EDIT);
-    text("Edit shortcuts file", TF_SC.borrow().as_ref(), cx0, b2t, cx1, b2b, p.sub, 1.0);
+    let more = items.len() - shown;
+    let edit = if more > 0 { format!("Edit shortcuts file ({more} more)") } else { "Edit shortcuts file".to_string() };
+    text(&edit, TF_SC.borrow().as_ref(), cx0, b2t, cx1, b2b, p.sub, 1.0);
 }
 
 // ---------------------------------------------------------------------------
@@ -1320,7 +1325,7 @@ fn start_unified_left_draw(m: f32, lx1: f32, list_top: f32, list_bottom: f32) {
 // ---------------------------------------------------------------------------
 
 pub fn start_draw(w: f32, h: f32) {
-    start_build_lists();
+    crate::log::timed("lists", start_build_lists);
     let m = sf(20.0);
     let top = sf(18.0);
     let col_gap = sf(18.0);
@@ -1399,7 +1404,7 @@ pub fn start_draw(w: f32, h: f32) {
         fill_rr(m + sf(10.0), y, lx1 - sf(10.0), y + 1.0, 0.0, p.sep, 1.0);
         y += sf(8.0);
         st_res_row(n_hits, m, y, lx1, y + sf(40.0), false);
-        st_preview(px0, top, px1, body_bot);
+        crate::log::timed("preview", || st_preview(px0, top, px1, body_bot));
         start_footer(w, m, foot_t);
         if ST_POWER.get() != 0 {
             start_power_menu(w, h, m, foot_t);
@@ -1409,11 +1414,11 @@ pub fn start_draw(w: f32, h: f32) {
 
     // Unified Scrollable Left Column (Pinned + Pin Folders -> Recommended -> All)
     let list_top = top + search_h + sf(12.0);
-    start_unified_left_draw(m, lx1, list_top, body_bot);
+    crate::log::timed("apps", || start_unified_left_draw(m, lx1, list_top, body_bot));
 
     // Sticky Collapsible Right Hub
     if show_side {
-        start_right_hub(px0, top, px1, body_bot);
+        crate::log::timed("hub", || start_right_hub(px0, top, px1, body_bot));
     }
 
     // Bottom Footer Bar

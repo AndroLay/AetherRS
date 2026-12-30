@@ -376,49 +376,7 @@ pub fn on_char(ch: u16) -> bool {
 
 // Core Audio Output Device Switcher (`outputs`, `set_default_audio_output`) lives in `aether_shell_core::audio_outputs`.
 pub use aether_shell_core::audio_outputs::{outputs, set_default_audio_output};
-
-fn dev_friendly_name(dev: &IMMDevice) -> String {
-    let Ok(ps) = (unsafe { dev.OpenPropertyStore(STGM_READ) }) else {
-        return "Audio device".into();
-    };
-    let mut out = String::new();
-    if let Ok(mut v) = unsafe { ps.GetValue(&PKEY_Device_FriendlyName) } {
-        unsafe {
-            let p = v.Anonymous.Anonymous.Anonymous.pwszVal.0;
-            if v.Anonymous.Anonymous.vt.0 == VT_LPWSTR.0 && !p.is_null() {
-                let mut len = 0usize;
-                while len < 127 && *p.add(len) != 0 {
-                    len += 1;
-                }
-                out = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
-            }
-            let _ = PropVariantClear(&mut v);
-        }
-    }
-    if out.is_empty() { "Audio device".into() } else { out }
-}
-
-fn dev_id_str(dev: &IMMDevice) -> String {
-    unsafe {
-        let Ok(p) = dev.GetId() else { return String::new() };
-        let s = p.to_string().unwrap_or_default();
-        CoTaskMemFree(Some(p.0 as *const c_void));
-        s
-    }
-}
-
-fn audio_glyph_for_name(name: &str) -> u16 {
-    let low = name.to_ascii_lowercase();
-    if low.contains("headphone") || low.contains("headset") || low.contains("earbud") || low.contains("buds") || low.contains("airpod") {
-        0xE7F6
-    } else if low.contains("hdmi") || low.contains("display") || low.contains("monitor") || low.contains("nvidia") || low.contains("amd") {
-        0xE7F4
-    } else if low.contains("bluetooth") {
-        0xE702
-    } else {
-        0xE7F5
-    }
-}
+use aether_shell_core::audio_outputs::{audio_glyph_for_name, dev_friendly_name, dev_id_str};
 
 fn exe_friendly_name(exe_path: &str) -> Option<String> {
     use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};

@@ -178,11 +178,21 @@ pub(crate) fn on_timer(w: &mut FmWin) {
     }
     let term_had_focus = crate::files::extras::term_has_focus(w);
     let term_h = w.term;
-    let mut ws = WATCHES.borrow_mut();
-    let Some(x) = ws.iter_mut().find(|x| x.h == h) else { return };
-    let now = list(&x.dir);
-    let (Some(old), Some(new)) = (x.snap.as_ref(), now.as_ref()) else {
-        x.snap = now;
+    // The list is taken out while the view changes: Refresh and SetFocus run other handlers of this window.
+    let (dir, was) = {
+        let mut ws = WATCHES.borrow_mut();
+        let Some(x) = ws.iter_mut().find(|x| x.h == h) else { return };
+        (x.dir.clone(), x.snap.take())
+    };
+    let now = list(&dir);
+    let keep = |snap| {
+        // Another folder may have been opened meanwhile.
+        if let Some(x) = WATCHES.borrow_mut().iter_mut().find(|x| x.h == h && x.dir == dir) {
+            x.snap = snap;
+        }
+    };
+    let (Some(old), Some(new)) = (was.as_ref(), now.as_ref()) else {
+        keep(now);
         if term_had_focus {
             crate::files::extras::term_hold_focus(h, term_h, 600);
         }
@@ -204,7 +214,7 @@ pub(crate) fn on_timer(w: &mut FmWin) {
         .map(|(_, (orig, _))| orig)
         .collect();
     if removed.is_empty() && added.is_empty() {
-        return;
+        return keep(now);
     }
     let ok = removed.len() + added.len() <= MAX_INCR && unsafe { apply_incr(&sv, &removed, &added) };
     if !ok {
@@ -216,8 +226,7 @@ pub(crate) fn on_timer(w: &mut FmWin) {
             let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(term_h)) };
         }
     }
-    x.snap = now;
-    drop(ws);
+    keep(now);
     crate::files::viewstate::fill_soon(h);
 }
 

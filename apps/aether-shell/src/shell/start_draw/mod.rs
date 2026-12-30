@@ -184,39 +184,38 @@ fn guess_ql_glyph(target: &str) -> u16 {
     }
 }
 
-fn load_quick_links() {
-    let path = quick_links_path();
-    let items = if let Ok(text) = std::fs::read_to_string(&path) {
-        let mut parsed = Vec::new();
-        for raw in text.lines() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') || line.starts_with(';') || line.starts_with('[') {
-                continue;
-            }
-            let mut parts = line.splitn(3, '|');
-            let label = parts.next().unwrap_or("").trim();
-            let target = parts.next().unwrap_or("").trim();
-            if label.is_empty() || target.is_empty() {
-                continue;
-            }
-            let glyph = parts
-                .next()
-                .and_then(|g| u16::from_str_radix(g.trim().trim_start_matches("0x"), 16).ok())
-                .unwrap_or_else(|| guess_ql_glyph(target));
-            parsed.push(QuickLinkItem {
-                label: label.to_string(),
-                target: target.to_string(),
-                glyph,
-            });
-            if parsed.len() >= 12 {
-                break;
-            }
+/// False when the file is there but can't be read: the list stays as it was, and nothing may be saved over the file.
+fn load_quick_links() -> bool {
+    let items = match aether_core::ini::read_text(std::path::Path::new(&quick_links_path())) {
+        Ok(Some(text)) => text.lines().filter_map(quick_link_of).collect(),
+        Ok(None) => default_quick_links(),
+        Err(e) => {
+            log(&format!("start: the shortcuts can't be read now: {e}"));
+            return false;
         }
-        parsed
-    } else {
-        default_quick_links()
     };
     *ST_QL_ITEMS.borrow_mut() = items;
+    true
+}
+
+fn quick_link_of(line: &str) -> Option<QuickLinkItem> {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with(['#', ';', '[']) {
+        return None;
+    }
+    let mut parts = line.splitn(3, '|').map(str::trim);
+    let (label, target) = (parts.next()?, parts.next()?);
+    if label.is_empty() || target.is_empty() {
+        return None;
+    }
+    let glyph = parts.next().and_then(|g| u16::from_str_radix(g.trim_start_matches("0x"), 16).ok()).unwrap_or_else(|| guess_ql_glyph(target));
+    Some(QuickLinkItem { label: label.to_string(), target: target.to_string(), glyph })
+}
+
+/// A list of Start could not be read or written: said to the person, because the change is not there.
+fn list_not_saved(what: &str) {
+    log(&format!("start: not saved: {what}"));
+    super::popups::message("Not saved: the file is in use. Please try again", 0xE7BA, true, 4000);
 }
 
 fn save_quick_links(items: &[QuickLinkItem]) {
@@ -227,12 +226,24 @@ fn save_quick_links(items: &[QuickLinkItem]) {
     for it in items {
         out.push_str(&format!("{}|{}|{:04X}\r\n", it.label, it.target, it.glyph));
     }
-    let _ = std::fs::write(quick_links_path(), out);
+    if let Err(e) = aether_core::ini::write_text(std::path::Path::new(&quick_links_path()), &out) {
+        list_not_saved(&format!("shortcuts: {e}"));
+    }
 }
 
-fn load_pin_folders() {
-    let path = pin_folders_path();
-    if let Ok(text) = std::fs::read_to_string(&path) {
+/// As many groups, and apps in a group, as can be clicked.
+const GROUP_MAX: usize = 32;
+
+/// False: see `load_quick_links`.
+fn load_pin_folders() -> bool {
+    let text = match aether_core::ini::read_text(std::path::Path::new(&pin_folders_path())) {
+        Ok(t) => t,
+        Err(e) => {
+            log(&format!("start: the groups can't be read now: {e}"));
+            return false;
+        }
+    };
+    if let Some(text) = text {
         let mut out = Vec::new();
         for raw in text.lines() {
             let line = raw.trim();
@@ -248,16 +259,12 @@ fn load_pin_folders() {
                     .split(';')
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty())
-                    .take(16)
                     .collect();
                 out.push(PinFolder { name: name.to_string(), items });
-                if out.len() >= 16 {
-                    break;
-                }
             }
         }
         *ST_FOLDERS.borrow_mut() = out;
-        return;
+        return true;
     }
     // Seed Smart Auto-Categorized Pin Groups automatically when `start-folders.ini` does not exist yet.
     let categories: &[(&str, &[&str])] = &[
@@ -290,6 +297,7 @@ fn load_pin_folders() {
     }
     drop(idx);
     *ST_FOLDERS.borrow_mut() = seeded;
+    true
 }
 
 fn save_pin_folders(folders: &[PinFolder]) {
@@ -297,7 +305,9 @@ fn save_pin_folders(folders: &[PinFolder]) {
     for f in folders {
         out.push_str(&format!("{}|{}\r\n", f.name, f.items.join(";")));
     }
-    let _ = std::fs::write(pin_folders_path(), out);
+    if let Err(e) = aether_core::ini::write_text(std::path::Path::new(&pin_folders_path()), &out) {
+        list_not_saved(&format!("groups: {e}"));
+    }
 }
 
 fn load_notes_cache() {
@@ -326,14 +336,9 @@ fn add_note_interactive() {
     if note.is_empty() {
         return;
     }
-    let path = notes_path();
-    let mut existing = std::fs::read_to_string(&path).unwrap_or_default();
-    if !existing.is_empty() && !existing.ends_with('\n') {
-        existing.push('\n');
+    if let Err(e) = aether_core::proc::note_append(std::path::Path::new(&notes_path()), &note) {
+        list_not_saved(&format!("note: {e}"));
     }
-    existing.push_str(&note);
-    existing.push('\n');
-    let _ = std::fs::write(&path, existing);
     load_notes_cache();
 }
 
@@ -364,8 +369,14 @@ fn create_folder_interactive() {
         .split(',')
         .map(|s| s.trim().replace(['|', ';'], ""))
         .filter(|s| !s.is_empty())
-        .take(16)
+        .take(GROUP_MAX)
         .collect();
+    if !load_pin_folders() {
+        return list_not_saved("groups");
+    }
+    if ST_FOLDERS.borrow().len() >= GROUP_MAX {
+        return super::popups::message("There is room for 32 groups. Remove one first", 0xE7BA, false, 4000);
+    }
     let mut folders = ST_FOLDERS.borrow().clone();
     folders.push(PinFolder { name, items });
     save_pin_folders(&folders);
@@ -416,6 +427,9 @@ fn add_item_to_open_folder_interactive() {
     }
     let mut folders = ST_FOLDERS.borrow().clone();
     if let Some(f) = folders.get_mut(fi as usize) {
+        if f.items.len() >= GROUP_MAX {
+            return super::popups::message("This group is full: 32 apps", 0xE7BA, false, 4000);
+        }
         if !f.items.iter().any(|x| x.eq_ignore_ascii_case(&app_name)) {
             f.items.push(app_name);
             save_pin_folders(&folders);
@@ -576,10 +590,10 @@ fn add_quick_link_interactive() {
     if target.is_empty() {
         return;
     }
-    let mut items = ST_QL_ITEMS.borrow().clone();
-    if items.is_empty() && !std::path::Path::new(&quick_links_path()).is_file() {
-        items = default_quick_links();
+    if !load_quick_links() {
+        return list_not_saved("shortcuts");
     }
+    let mut items = ST_QL_ITEMS.borrow().clone();
     items.push(QuickLinkItem {
         glyph: guess_ql_glyph(&target),
         label,

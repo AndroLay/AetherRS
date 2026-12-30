@@ -22,18 +22,15 @@ const GEST_MAXDEV: usize = 4;
 const GEST_MAXLINK: usize = 10;
 const GEST_BUF_QWORDS: usize = 512; // 4096 bytes; RAWINPUT is read through a pointer and needs 8-byte alignment
 
-// The gesture thread's state. Only used on that thread.
-static GEST_DEVS: SyncCell<RefCell<Vec<GestDev>>> = SyncCell::new(RefCell::new(Vec::new()));
-static GEST_BUF: SyncCell<RefCell<Vec<u64>>> = SyncCell::new(RefCell::new(Vec::new()));
-static GEST_G: SyncCell<RefCell<W12Gest>> = SyncCell::new(RefCell::new(W12Gest {
-    fingers: 0,
-    mode: 0,
-    x0: 0.0,
-    y0: 0.0,
-    last_step_x: 0.0,
-}));
-// Window handle, thread and thread id.
-static GEST_HWND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
+thread_local! {
+    // The gesture thread's state. Every thread would get its own, so no other one can reach it by mistake.
+    static GEST_DEVS: RefCell<Vec<GestDev>> = const { RefCell::new(Vec::new()) };
+    static GEST_BUF: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    static GEST_G: RefCell<W12Gest> = const { RefCell::new(NO_GESTURE) };
+    static GEST_HWND: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+}
+const NO_GESTURE: W12Gest = W12Gest { fingers: 0, mode: 0, x0: 0.0, y0: 0.0, last_step_x: 0.0 };
+// The thread and its id, used on the UI thread.
 static GEST_THR: SyncCell<Cell<HANDLE>> = SyncCell::new(Cell::new(HANDLE(std::ptr::null_mut())));
 static GEST_TID: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0));
 
@@ -209,12 +206,11 @@ fn gest_dev_for(devs: &mut Vec<GestDev>, hd: HANDLE) -> Option<usize> {
 /// A device was removed (GIDC_REMOVAL): free its entry.
 fn gest_forget(hd: HANDLE) {
     let key = hd.0 as isize;
-    let mut devs = GEST_DEVS.borrow_mut();
-    for d in devs.iter_mut() {
-        if d.dev == key {
+    GEST_DEVS.with_borrow_mut(|devs| {
+        for d in devs.iter_mut().filter(|d| d.dev == key) {
             *d = GestDev::empty();
         }
-    }
+    });
 }
 
 /// The contacts of this report: slots whose X, Y and buttons (Tip Switch, Confidence) can be read.
@@ -316,7 +312,7 @@ fn gest_frame(d: &mut GestDev) {
             let _ = KillTimer(Some(GEST_HWND.get()), GEST_TMR_LIFT);
         }
     }
-    let ev = w12_gest_feed(&mut *GEST_G.borrow_mut(), &W12_GEST_DEFAULT, fingers, cx, cy);
+    let ev = GEST_G.with_borrow_mut(|g| w12_gest_feed(g, &W12_GEST_DEFAULT, fingers, cx, cy));
     gest_post(ev);
 }
 
@@ -339,9 +335,12 @@ fn gest_report(d: &mut GestDev, mut rep: Vec<u8>) {
 
 /// WM_INPUT: only HID reports of a touchpad are handled.
 fn gest_input(hr: HRAWINPUT) {
+    GEST_BUF.with_borrow_mut(|buf| GEST_DEVS.with_borrow_mut(|devs| gest_read(hr, buf, devs)));
+}
+
+fn gest_read(hr: HRAWINPUT, buf: &mut Vec<u64>, devs: &mut Vec<GestDev>) {
     // header + dwSizeHid + dwCount; bRawData starts at this offset
     let hdr = (std::mem::size_of::<RAWINPUTHEADER>() + 2 * std::mem::size_of::<u32>()) as u32;
-    let mut buf = GEST_BUF.borrow_mut();
     if buf.len() != GEST_BUF_QWORDS {
         buf.resize(GEST_BUF_QWORDS, 0);
     }
@@ -374,8 +373,7 @@ fn gest_input(hr: HRAWINPUT) {
     if sz == 0 || cnt == 0 || (sz as u64) * (cnt as u64) > (got - hdr) as u64 {
         return;
     }
-    let mut devs = GEST_DEVS.borrow_mut();
-    let idx = match gest_dev_for(&mut devs, dev) {
+    let idx = match gest_dev_for(devs, dev) {
         Some(i) => i,
         None => return,
     };
@@ -396,7 +394,7 @@ unsafe extern "system" fn gest_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             unsafe {
                 let _ = KillTimer(Some(h), GEST_TMR_LIFT);
             }
-            gest_post(w12_gest_lift(&mut *GEST_G.borrow_mut()));
+            gest_post(GEST_G.with_borrow_mut(w12_gest_lift));
             return LRESULT(0);
         }
         WM_INPUT_DEVICE_CHANGE => {
@@ -486,14 +484,8 @@ unsafe extern "system" fn gest_thread(param: *mut c_void) -> u32 {
         let _ = unsafe { DestroyWindow(hw) };
     }
     GEST_HWND.set(HWND(std::ptr::null_mut()));
-    GEST_DEVS.borrow_mut().clear();
-    *GEST_G.borrow_mut() = W12Gest {
-        fingers: 0,
-        mode: 0,
-        x0: 0.0,
-        y0: 0.0,
-        last_step_x: 0.0,
-    };
+    GEST_DEVS.with_borrow_mut(Vec::clear);
+    GEST_G.set(NO_GESTURE);
     0
 }
 

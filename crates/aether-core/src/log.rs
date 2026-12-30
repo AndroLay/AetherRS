@@ -77,6 +77,11 @@ pub fn timed<R>(what: &str, step: impl FnOnce() -> R) -> R {
     r
 }
 
+/// The slow steps so far, for a line of one's own. The line about the stall does not repeat them.
+pub fn slow_steps() -> String {
+    SLOW.with(|s| std::mem::take(&mut *s.borrow_mut()))
+}
+
 /// A window message took long enough to be felt. Written at most once every five seconds, so a slow disk
 /// cannot fill the log.
 pub fn note_stall(took: std::time::Duration, hwnd: windows::Win32::Foundation::HWND, msg: u32, wparam: usize) {

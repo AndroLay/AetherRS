@@ -16,9 +16,10 @@ use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Pr
 use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_SAM_FLAGS};
 use windows::Win32::System::Threading::{GetExitCodeProcess, GetProcessId, WaitForSingleObject};
 use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
-use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, SW_SHOWNORMAL};
 
 use super::island_host;
+use super::state::MSG;
 use crate::wide::{pcw, to_wide_z};
 
 /// A window that opens, for a program whose icon can't be read.
@@ -144,7 +145,14 @@ pub fn run(path: &str) -> bool {
     });
     let file = to_wide_z(path.trim().trim_matches('"'));
     let dir = Path::new(path.trim().trim_matches('"')).parent().map(|d| to_wide_z(&d.to_string_lossy()));
+    let owner = MSG.get();
+    if setup {
+        // Setups ask for permission. Windows shows that question in front only for a program that is in front itself.
+        // SAFETY: the shell's own window; Windows may refuse, then nothing changes.
+        let _ = unsafe { SetForegroundWindow(owner) };
+    }
     let mut sei = SHELLEXECUTEINFOW {
+        hwnd: owner,
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOASYNC | SEE_MASK_NOCLOSEPROCESS,
         lpFile: pcw(&file),

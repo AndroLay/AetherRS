@@ -2613,7 +2613,7 @@ pub unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM
             // the click position (window coordinates) is used by NI_SEEK in nt_act to compute the seek fraction
             NT_CLICK_X.set(mx as f32);
             if hit >= 0 && hit == down {
-                nt_act(hit);
+                crate::log::timed(&format!("notch action {hit}"), || nt_act(hit));
             }
             nt_inval();
             return LRESULT(0);

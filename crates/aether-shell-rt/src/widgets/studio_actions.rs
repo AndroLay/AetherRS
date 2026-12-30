@@ -396,7 +396,9 @@ fn studio_click(h: HWND, hit: StudioHit) {
         }
         StudioHit::Layouts => studio_layouts_menu(h),
         StudioHit::Cancel => {
-            if let Some(b) = HISTORY.borrow().cancel() {
+            // Taken out first: the board that comes back changes the widgets and the taskbar.
+            let before = HISTORY.borrow().cancel();
+            if let Some(b) = before {
                 wg_use_board(b);
             }
             wg_set_edit_mode(false);

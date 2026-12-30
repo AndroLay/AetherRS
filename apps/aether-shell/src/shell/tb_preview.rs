@@ -325,12 +325,14 @@ fn pt_in(r: &RECT, x: i32, y: i32) -> bool {
 /// Asks the window of a card to close. The card goes at once; `T_PREV_FIT` looks a moment later what is left, because
 /// the window may take a while or ask whether to save.
 fn close_card(h: HWND, idx: usize, target: HWND) {
+    if !super::other_windows::close(target) {
+        return;
+    }
     let gone = PREV.borrow_mut().as_mut().filter(|st| idx < st.cards.len()).map(|st| st.cards.remove(idx));
     unsafe {
         if let Some(c) = gone.filter(|c| c.thumb != 0) {
             let _ = DwmUnregisterThumbnail(c.thumb);
         }
-        let _ = PostMessageW(Some(target), WM_CLOSE, WPARAM(0), LPARAM(0));
         SetTimer(Some(h), T_PREV_FIT, 220, None);
         let _ = InvalidateRect(Some(h), None, false);
     }

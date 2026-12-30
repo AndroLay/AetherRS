@@ -1006,16 +1006,17 @@ fn append_ics_feed(dir: &Path, raw_url: &str) -> Result<String, &'static str> {
     }
     let feeds_path = dir.join("calendars.txt");
     let _ = std::fs::create_dir_all(dir);
-    let existing = std::fs::read_to_string(&feeds_path).unwrap_or_default();
-    if !existing.lines().any(|l| l.trim().eq_ignore_ascii_case(url)) {
-        let mut next = existing;
-        if !next.is_empty() && !next.ends_with('\n') {
-            next.push_str("\r\n");
+    aether_core::ini::change_text(&feeds_path, |old| {
+        if old.lines().any(|l| l.trim().eq_ignore_ascii_case(url)) {
+            return None;
         }
-        next.push_str(url);
-        next.push_str("\r\n");
-        let _ = std::fs::write(&feeds_path, next);
-    }
+        let gap = if old.is_empty() || old.ends_with('\n') { "" } else { "\r\n" };
+        Some(format!("{old}{gap}{url}\r\n"))
+    })
+    .map_err(|e| {
+        crate::log::log(&format!("calendar: the address was not saved: {e}"));
+        "The address could not be saved. Please try again."
+    })?;
     Ok(url.to_string())
 }
 

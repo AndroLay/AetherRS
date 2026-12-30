@@ -7,20 +7,22 @@
 //! - Icon and cell sizes follow the DPI and the system's metrics; sharp icons from IShellItemImageFactory
 //!   (premultiplied alpha), the shortcut arrow from the stock icon, the system's icon title font, and transparent
 //!   highlights for hover and selection.
-//! - The original shell menu for each icon (IContextMenu3: Open with, Send to, etc.), multiple selection (Ctrl/Shift,
+//! - The menu of each icon with the entries of Windows and other programs (`foreign_menu`), multiple selection (Ctrl/Shift,
 //!   selection box), keyboard (Enter, Delete, F2, F5, arrows, Ctrl+A/C/X/V, Alt+Enter, menu key), renaming in place,
 //!   dragging out (SHDoDragDrop) and dropping on the desktop or an icon (IDropTarget passed on).
 //! - Updates through SHChangeNotifyRegister (shell messages; an own ReadDirectoryChangesW once leaked requests and
 //!   froze the PC). Icons are arranged automatically.
 
+use super::foreign_menu::NoMenu;
 use super::hotkeys::shell_open;
 use super::prelude::*;
+use aether_shell_core::menu_link::What;
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::path::PathBuf;
 use std::time::Instant;
-use windows::core::{implement, PCSTR, PSTR};
+use windows::core::{implement, PCSTR};
 use windows::Win32::Foundation::POINTL;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IDataObject, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
@@ -34,7 +36,7 @@ use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::{
     CLSID_DragDropHelper, CLSID_NewMenu, DefSubclassProc, IContextMenu, IContextMenu2, IContextMenu3,
     IDropTargetHelper, IEnumIDList, IShellExtInit, IShellFolder, IShellItem, IShellItemImageFactory, ILClone,
-    ILFree, RemoveWindowSubclass, SHBindToParent, SHChangeNotifyDeregister, SHChangeNotifyEntry,
+    ILFree, ILGetSize, RemoveWindowSubclass, SHBindToParent, SHChangeNotifyDeregister, SHChangeNotifyEntry,
     SHChangeNotifyRegister, SHCreateItemFromIDList, SHDoDragDrop, SHEmptyRecycleBinW, SHGetDesktopFolder,
     SHGetKnownFolderIDList, SHGetKnownFolderPath, SHGetPathFromIDListW, SHGetStockIconInfo, SHParseDisplayName,
     SetWindowSubclass, StrCmpLogicalW, StrRetToStrW, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX,
@@ -53,8 +55,6 @@ pub const WM_DESK_NOTIFY: u32 = WM_APP + 0x3D1;
 /// The desktop window's timer: reloads a little after a message (joins several changes).
 pub const T_DESK_RELOAD: usize = 0xD35C;
 /// Ids of the shell menu's commands (idCmdFirst..idCmdLast).
-const CM_FIRST: u32 = 1;
-const CM_LAST: u32 = 0x7FFF;
 /// Menu ids for "New" on the desktop background (CLSID_NewMenu).
 const NEW_FIRST: u32 = 0x1000;
 const NEW_LAST: u32 = 0x1FFF;
@@ -74,14 +74,12 @@ const SHCONTF_FOLDERS: u32 = 0x20;
 const SHCONTF_NONFOLDERS: u32 = 0x40;
 // CMF_* and CMIC_MASK_*
 const CMF_NORMAL: u32 = 0;
-const CMF_DEFAULTONLY: u32 = 0x1;
 const CMF_CANRENAME: u32 = 0x10;
 const CMF_EXTENDEDVERBS: u32 = 0x100;
 const CMIC_MASK_UNICODE: u32 = 0x4000;
 const CMIC_MASK_SHIFT_DOWN: u32 = 0x1000_0000;
 const CMIC_MASK_CONTROL_DOWN: u32 = 0x4000_0000;
 const CMIC_MASK_PTINVOKE: u32 = 0x2000_0000;
-const GCS_VERBW: u32 = 4;
 // SHCNE_*
 const SHCNE_CREATE: i32 = 0x2;
 const SHCNE_MKDIR: i32 = 0x8;
@@ -298,6 +296,17 @@ pub fn desk_set_icon_size(px: i32) {
     desk_icons_reload();
 }
 
+/// Says once that some items have no icon, not again at every change on the desktop.
+fn tell_left_out(n: usize) {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if SAID.swap(n > 0, std::sync::atomic::Ordering::Relaxed) || n == 0 {
+        return;
+    }
+    log(&format!("desk: {n} items have no icon, the limit is {MAX_ICONS}"));
+    let text = crate::lang::tr("The desktop has room for 400 icons. {} more are in the Desktop folder").replace("{}", &n.to_string());
+    super::hotkeys::toast_from_thread(text, 0xE7BA);
+}
+
 /// Lists the Desktop's items by Explorer's rules. Gives (label, path, pidl owned by the caller, attributes).
 fn enumerate() -> Vec<(String, String, *mut ITEMIDLIST, u32)> {
     let mut out = Vec::new();
@@ -310,6 +319,7 @@ fn enumerate() -> Vec<(String, String, *mut ITEMIDLIST, u32)> {
     // SAFETY: the shell fills in en; the owner HWND may be null.
     let hr = unsafe { sf.EnumObjects(desk_hwnd(), SHCONTF_FOLDERS | SHCONTF_NONFOLDERS, &mut en) };
     let Some(en) = en.filter(|_| hr.is_ok()) else { return out };
+    let mut left_out = 0;
     loop {
         let mut one: [*mut ITEMIDLIST; 1] = [std::ptr::null_mut()];
         let mut got = 0u32;
@@ -326,6 +336,7 @@ fn enumerate() -> Vec<(String, String, *mut ITEMIDLIST, u32)> {
             dirs.contains(&parent)
         };
         if !keep || out.len() >= MAX_ICONS {
+            left_out += usize::from(keep);
             // SAFETY: the pidl is ours and no longer used.
             unsafe { ILFree(Some(pidl)) };
             continue;
@@ -339,6 +350,7 @@ fn enumerate() -> Vec<(String, String, *mut ITEMIDLIST, u32)> {
         let label = display_name(&sf, pidl, SHGDN_NORMAL);
         out.push((label, path, pidl, attrs));
     }
+    tell_left_out(left_out);
     // System icons first (like Explorer), then by name.
     out.sort_by(|a, b| {
         let va = a.1.starts_with("::");
@@ -1159,80 +1171,43 @@ fn invoke_id(cm: &IContextMenu, id: usize, pt: Option<POINT>) -> bool {
     unsafe { cm.InvokeCommand(&ici as *const CMINVOKECOMMANDINFOEX as *const CMINVOKECOMMANDINFO) }.is_ok()
 }
 
-fn invoke_verb(cm: &IContextMenu, verb: &str) -> bool {
-    let a: Vec<u8> = verb.bytes().chain(std::iter::once(0)).collect();
-    let w = to_wide_z(verb);
-    let mut ici: CMINVOKECOMMANDINFOEX = unsafe { zeroed() };
-    ici.cbSize = size_of::<CMINVOKECOMMANDINFOEX>() as u32;
-    ici.fMask = CMIC_MASK_UNICODE | key_mods();
-    ici.hwnd = desk_hwnd();
-    ici.lpVerb = PCSTR(a.as_ptr());
-    ici.lpVerbW = pcw(&w);
-    ici.nShow = SW_SHOWNORMAL.0;
-    // SAFETY: a and w live during the call.
-    unsafe { cm.InvokeCommand(&ici as *const CMINVOKECOMMANDINFOEX as *const CMINVOKECOMMANDINFO) }.is_ok()
+/// The selected icons for the menu helper.
+fn selected_items() -> Option<What> {
+    let pidls = selected_pidls();
+    (!pidls.0.is_empty()).then(|| What::Items(pidls.0.iter().map(|p| pidl_bytes(*p)).collect()))
 }
 
-fn command_verb(cm: &IContextMenu, id: usize) -> String {
-    let mut buf = [0u16; 80];
-    // SAFETY: a buffer of 80 wide characters; GCS_VERBW writes a wide string.
-    let ok = unsafe { cm.GetCommandString(id, GCS_VERBW, None, PSTR(buf.as_mut_ptr() as *mut u8), 80) }.is_ok();
-    if !ok {
-        return String::new();
-    }
-    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..n]).to_lowercase()
-}
-
-fn selection_menu(sf: &IShellFolder, pidls: &Pidls) -> Option<IContextMenu> {
-    // SAFETY: a child pidl of the Desktop that lives during the call.
-    unsafe { sf.GetUIObjectOf::<IContextMenu>(desk_hwnd(), &pidls.arr(), None) }.ok()
+fn pidl_bytes(p: *const ITEMIDLIST) -> Vec<u8> {
+    // SAFETY: a valid id list; ILGetSize counts its bytes with the two zeros at the end.
+    unsafe { std::slice::from_raw_parts(p.cast::<u8>(), ILGetSize(Some(p)) as usize) }.to_vec()
 }
 
 /// Runs a verb on the selection (delete, copy, cut, properties) without showing a menu.
 fn verb_on_selection(verb: &str) {
-    let pidls = selected_pidls();
-    if pidls.0.is_empty() {
-        return;
-    }
-    let Some(sf) = desktop_folder() else { return };
-    let Some(cm) = selection_menu(&sf, &pidls) else { return };
-    // SAFETY: a temporary menu for QueryContextMenu (some handlers need it before InvokeCommand).
-    unsafe {
-        if let Ok(hm) = CreatePopupMenu() {
-            let _ = cm.QueryContextMenu(hm, 0, CM_FIRST, CM_LAST, CMF_NORMAL);
-            let ok = invoke_verb(&cm, verb);
-            let _ = DestroyMenu(hm);
-            if !ok {
-                log(&format!("desk: verb {verb} failed"));
-            }
-        }
+    if let Some(what) = selected_items() {
+        super::foreign_menu::verb(what, verb);
     }
 }
 
-/// The right-click menu of the selected icons: the original shell menu. "Rename" and "Open" for folders are handled
-/// here.
+/// The right-click menu of the selected icons: what Windows and other programs offer. "Rename" and "Open" are handled
+/// here, everything else by the menu helper.
 fn item_menu(pt: POINT, extended: bool) {
-    let pidls = selected_pidls();
-    if pidls.0.is_empty() {
-        return;
-    }
-    let Some(sf) = desktop_folder() else { return };
-    let Some(cm) = selection_menu(&sf, &pidls) else { return };
-    let Ok(hm) = (unsafe { CreatePopupMenu() }) else { return };
+    let Some(what) = selected_items() else { return };
     let flags = CMF_NORMAL | CMF_CANRENAME | if extended { CMF_EXTENDEDVERBS } else { 0 };
-    // SAFETY: hm is a new menu; ids CM_FIRST..CM_LAST.
-    if unsafe { cm.QueryContextMenu(hm, 0, CM_FIRST, CM_LAST, flags) }.is_err() {
-        let _ = unsafe { DestroyMenu(hm) };
-        return;
-    }
-    let cmd = track_shell_menu(hm, pt, Some(cm.clone()));
+    let asked = super::foreign_menu::ask(what, flags);
+    let (_open, entries) = match asked.wait(std::time::Duration::from_secs(8)) {
+        Ok(menu) => menu,
+        Err(NoMenu::Replaced) => return,
+        Err(NoMenu::Failed) => return super::hotkeys::hk_toast("The menu could not be opened. Please try again", 0xE7BA),
+    };
+    // SAFETY: a new menu, destroyed below.
+    let Ok(hm) = (unsafe { CreatePopupMenu() }) else { return };
+    super::foreign_menu::fill(hm, &entries);
+    let cmd = track_shell_menu(hm, pt, None);
     let _ = unsafe { DestroyMenu(hm) };
-    if cmd < CM_FIRST as i32 || cmd > CM_LAST as i32 {
-        return;
-    }
-    let id = (cmd as u32 - CM_FIRST) as usize;
-    let verb = command_verb(&cm, id);
+    let Ok(id @ 1..) = u32::try_from(cmd) else { return };
+    // The commands of a submenu came later; none of them is handled here.
+    let verb = entries.iter().find(|e| e.id == id).map(|e| e.verb.clone()).unwrap_or_default();
     let sel = selected_indices();
     match verb.as_str() {
         "rename" => {
@@ -1258,14 +1233,10 @@ fn item_menu(pt: POINT, extended: bool) {
             {
                 return;
             }
-            if !invoke_id(&cm, id, Some(pt)) {
-                log(&format!("desk: menu command {id} ({verb}) failed"));
-            }
+            super::foreign_menu::run(id, pt);
         }
         _ => {
-            if !invoke_id(&cm, id, Some(pt)) {
-                log(&format!("desk: menu command {id} ({verb}) failed"));
-            }
+            super::foreign_menu::run(id, pt);
         }
     }
 }
@@ -1293,17 +1264,7 @@ fn can_paste() -> bool {
 }
 
 fn paste(verb: &str) {
-    let Some(cm) = desktop_item_ui::<IContextMenu>() else { return };
-    // SAFETY: a temporary menu for QueryContextMenu.
-    unsafe {
-        if let Ok(hm) = CreatePopupMenu() {
-            let _ = cm.QueryContextMenu(hm, 0, CM_FIRST, CM_LAST, CMF_NORMAL);
-            if !invoke_verb(&cm, verb) {
-                log(&format!("desk: {verb} failed"));
-            }
-            let _ = DestroyMenu(hm);
-        }
-    }
+    super::foreign_menu::verb(What::Desktop, verb);
 }
 
 /// The "New" menu (CLSID_NewMenu) for the user's Desktop folder.
@@ -1746,24 +1707,9 @@ fn open_icon(i: usize) {
         shell_open(&path);
     } else {
         // A virtual item that isn't a folder (e.g. Control Panel): the default verb of its shell menu.
-        let single = {
-            let st = DESK_STATE.borrow();
-            // SAFETY: Pidls owns the copy.
-            Pidls(vec![unsafe { ILClone(st.icons[i].pidl) }])
-        };
-        let Some(sf) = desktop_folder() else { return };
-        let Some(cm) = selection_menu(&sf, &single) else { return };
-        // SAFETY: a temporary menu.
-        unsafe {
-            if let Ok(hm) = CreatePopupMenu() {
-                if cm.QueryContextMenu(hm, 0, CM_FIRST, CM_LAST, CMF_DEFAULTONLY).is_ok() {
-                    let def = GetMenuDefaultItem(hm, 0, GET_MENU_DEFAULT_ITEM_FLAGS(0));
-                    if def != u32::MAX && def >= CM_FIRST {
-                        invoke_id(&cm, (def - CM_FIRST) as usize, None);
-                    }
-                }
-                let _ = DestroyMenu(hm);
-            }
+        let item = DESK_STATE.borrow().icons.get(i).filter(|i| !i.pidl.is_null()).map(|i| pidl_bytes(i.pidl));
+        if let Some(item) = item {
+            super::foreign_menu::verb(What::Items(vec![item]), "");
         }
     }
 }
@@ -2471,6 +2417,9 @@ fn on_key(vk: u32) -> bool {
 /// The desktop window's messages this module handles (mouse, keyboard, menu, rename, changes). `None` = pass on to
 /// desk_proc/DefWindowProc.
 pub fn desk_icons_on_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    if super::foreign_menu::on_message(m, wp) {
+        return Some(LRESULT(0));
+    }
     if let Some(r) = menu_msg(m, wp, lp) {
         return Some(r);
     }

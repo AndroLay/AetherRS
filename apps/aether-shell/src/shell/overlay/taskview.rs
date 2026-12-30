@@ -248,8 +248,8 @@ fn sw_close_member(i: i32, k: i32) {
     let Some(it) = OV_ITEMS.borrow().get(i.max(0) as usize).copied() else { return };
     let k = k.max(0) as usize;
     let h = if it.gn > 0 { it.gh[k.min(it.gn as usize - 1)] } else { it.h };
-    unsafe {
-        let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+    if !super::other_windows::close(h) {
+        return;
     }
     super::snap::snap_on_window_closed(h);
     // Release the thumbnails of the cards concerned, then remove `h` from its own card and from its snap group.
@@ -394,8 +394,10 @@ fn ov_item_h(i: i32) -> HWND {
 
 /// Asks a card's window to close and plans a new layout of Task View (350 ms).
 fn ov_post_close(h: HWND) {
+    if !super::other_windows::close(h) {
+        return;
+    }
     unsafe {
-        let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
         SetTimer(Some(TK_MSG.get()), TKT_TVREBUILD as usize, 350, None);
     }
 }

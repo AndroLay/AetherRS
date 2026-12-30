@@ -4,12 +4,6 @@
 use super::base_prelude::*;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
-use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard, SetClipboardData,
-};
-// GlobalFree lives in Win32::Foundation (already in the prelude), not System::Memory.
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Power::{
     HPOWERNOTIFY, POWERBROADCAST_SETTING, RegisterPowerSettingNotification, UnregisterPowerSettingNotification,
@@ -529,6 +523,8 @@ fn nt_note_save() -> bool {
         note_append(&nt_note_path(), &text).is_ok()
     };
     if !ok {
+        // The text stays in the box, and saving again changes the same note.
+        NT_NOTE_EDIT_IDX.set(edit_idx);
         return false;
     }
     NT_NOTE.borrow_mut()[0] = 0;
@@ -538,43 +534,33 @@ fn nt_note_save() -> bool {
     true
 }
 
+/// The notes without empty lines, changed by `f`, as the whole file again.
+fn change_notes(path: &std::path::Path, f: impl FnOnce(&mut Vec<String>)) -> Result<(), String> {
+    aether_core::ini::change_text(path, |text| {
+        let mut lines: Vec<String> = text.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect();
+        f(&mut lines);
+        Some(lines.iter().fold(String::from("\u{FEFF}"), |out, l| out + l + "\r\n"))
+    })
+    .map_err(|e| e.to_string())
+}
+
 /// Delete the `recent_idx`-th newest non-empty line (0 = newest) from `notes.txt`.
 pub fn note_delete_recent(path: &std::path::Path, recent_idx: usize) -> Result<(), String> {
-    let raw = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let body = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
-    let mut lines: Vec<String> = body.lines().filter(|l| !l.trim().is_empty()).map(|s| s.to_string()).collect();
-    if recent_idx >= lines.len() {
-        return Ok(());
-    }
-    let target = lines.len() - 1 - recent_idx;
-    lines.remove(target);
-    let mut out = String::from("\u{FEFF}");
-    for l in lines {
-        out.push_str(&l);
-        out.push_str("\r\n");
-    }
-    std::fs::write(path, out.as_bytes()).map_err(|e| e.to_string())
+    change_notes(path, |lines| {
+        if let Some(at) = lines.len().checked_sub(recent_idx + 1) {
+            lines.remove(at);
+        }
+    })
 }
 
 /// Replace the `recent_idx`-th newest non-empty line in `notes.txt` with `new_text`.
 pub fn note_update_recent(path: &std::path::Path, recent_idx: usize, new_text: &str) -> Result<(), String> {
-    let raw = std::fs::read_to_string(path).unwrap_or_default();
-    let body = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
-    let mut lines: Vec<String> = body.lines().filter(|l| !l.trim().is_empty()).map(|s| s.to_string()).collect();
     let st = nt_local_time();
     let fresh = format!("{:04}-{:02}-{:02} {:02}.{:02}  {}", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, new_text);
-    if recent_idx < lines.len() {
-        let target = lines.len() - 1 - recent_idx;
-        lines[target] = fresh;
-    } else {
-        lines.push(fresh);
-    }
-    let mut out = String::from("\u{FEFF}");
-    for l in lines {
-        out.push_str(&l);
-        out.push_str("\r\n");
-    }
-    std::fs::write(path, out.as_bytes()).map_err(|e| e.to_string())
+    change_notes(path, |lines| match lines.len().checked_sub(recent_idx + 1) {
+        Some(at) => lines[at] = fresh,
+        None => lines.push(fresh),
+    })
 }
 
 /// Clear all saved quick notes cleanly (keeps a valid UTF-8 BOM file).
@@ -588,28 +574,7 @@ pub fn note_append(path: &std::path::Path, text: &str) -> Result<(), String> {
 }
 
 fn nt_copy(s: &str) {
-    let wide = to_wide_z(s); // with the NUL
-    let bytes = wide.len() * 2;
-    let wnd = NT_WND.get();
-    // SAFETY: clipboard and global memory. After SetClipboardData succeeds, the system owns the memory.
-    unsafe {
-        if OpenClipboard(Some(wnd)).is_err() {
-            return;
-        }
-        let _ = EmptyClipboard();
-        if let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
-            let p = GlobalLock(g);
-            let locked = !p.is_null();
-            if locked {
-                std::ptr::copy_nonoverlapping(wide.as_ptr() as *const u8, p as *mut u8, bytes);
-                let _ = GlobalUnlock(g);
-            }
-            if !locked || SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(g.0))).is_err() {
-                let _ = GlobalFree(Some(g));
-            }
-        }
-        let _ = CloseClipboard();
-    }
+    let _ = aether_core::clipboard::set_text(NT_WND.get(), s);
 }
 
 // ---------------------------------------------------------------- media: track position (GSMTC timeline)

@@ -4,7 +4,6 @@
 //! command lines, identify taskbar-eligible windows, and append quick notes without pulling in
 //! shell global state or UI modules.
 
-use std::io::Write;
 use std::path::Path;
 
 use windows::core::PWSTR;
@@ -20,7 +19,7 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId,
+    GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId,
     IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
@@ -181,24 +180,74 @@ pub fn is_task_window(h: HWND) -> bool {
     )
 }
 
-/// Append one timestamped line to the shared quick-notes file (`notes.txt`), writing a UTF-8 BOM
-/// when creating a new empty file so Notepad detects UTF-8 reliably.
+/// Add one line with the time to the shared quick-notes file (`notes.txt`). It begins with a BOM, so that every editor
+/// reads it as UTF-8.
 pub fn note_append(path: &Path, text: &str) -> Result<(), String> {
     // SAFETY: reads local system time into a value struct.
     let st = unsafe { GetLocalTime() };
-    let line = format!(
-        "{:04}-{:02}-{:02} {:02}.{:02}  {}\r\n",
-        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, text
-    );
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|e| e.to_string())?;
-    if f.metadata().is_ok_and(|m| m.len() == 0) {
-        let _ = f.write_all(&[0xEF, 0xBB, 0xBF]);
+    crate::ini::change_text(path, |old| {
+        let gap = if old.is_empty() || old.ends_with('\n') { "" } else { "\r\n" };
+        Some(format!(
+            "\u{FEFF}{old}{gap}{:04}-{:02}-{:02} {:02}.{:02}  {text}\r\n",
+            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute
+        ))
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Program and arguments of a command line as Windows keeps them. A program without quotes may have spaces in its path.
+pub fn split_command(line: &str) -> (String, String) {
+    let s = line.trim();
+    if let Some((exe, rest)) = s.strip_prefix('"').and_then(|r| r.split_once('"')) {
+        return (exe.to_string(), rest.trim().to_string());
     }
-    f.write_all(line.as_bytes()).map_err(|e| e.to_string())
+    let low = s.to_ascii_lowercase();
+    let end = low.match_indices(".exe").map(|m| m.0 + 4).find(|&e| low[e..].is_empty() || low[e..].starts_with([' ', ',', '"']));
+    let (exe, rest) = end.map_or_else(|| s.split_once(' ').unwrap_or((s, "")), |e| s.split_at(e));
+    (exe.to_string(), rest.trim().to_string())
+}
+
+/// The error number of a start that the person stopped: the question for permission was declined.
+pub const CANCELLED: u32 = 1223;
+
+/// Open a program or document the way Windows does it, without its error messages: the number says what went wrong.
+/// Empty `args` and `dir` mean none.
+pub fn open(owner: HWND, file: &str, args: &str, dir: &str) -> Result<(), u32> {
+    use crate::wide::{pcw, to_wide_z};
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let (file, args_w, dir_w) = (to_wide_z(file), to_wide_z(args), to_wide_z(dir));
+    let mut si = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        hwnd: owner,
+        lpFile: pcw(&file),
+        lpParameters: if args.is_empty() { PCWSTR::null() } else { pcw(&args_w) },
+        lpDirectory: if dir.is_empty() { PCWSTR::null() } else { pcw(&dir_w) },
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    // SAFETY: the text lives until the call returns.
+    unsafe { ShellExecuteExW(&mut si) }.map_err(|e| win32_code(&e))
+}
+
+/// An HRESULT made of a Win32 error is given as that error.
+fn win32_code(e: &windows::core::Error) -> u32 {
+    let code = e.code().0 as u32;
+    if code >> 16 == 0x8007 { code & 0xFFFF } else { code }
+}
+
+/// The window of this program that is in front, or none. Windows shows its question for permission in front only when
+/// it belongs to such a window.
+fn own_front_window() -> HWND {
+    let mut pid = 0;
+    // SAFETY: plain window calls; the id is written to a local.
+    unsafe {
+        let h = GetForegroundWindow();
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid == std::process::id() { h } else { HWND::default() }
+    }
 }
 
 /// Returns `true` if a running process has an executable filename matching `exe` (case-insensitive).
@@ -324,11 +373,7 @@ pub fn start_as_admin(owner: HWND, target: AdminTarget) -> AdminStart {
     let outcome = |r: windows::core::Result<()>| match r {
         Ok(()) => AdminStart::Started,
         Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => AdminStart::Cancelled,
-        // An HRESULT made of a Win32 error is shown as that error.
-        Err(e) => {
-            let code = e.code().0 as u32;
-            AdminStart::Failed(if code >> 16 == 0x8007 { code & 0xFFFF } else { code })
-        }
+        Err(e) => AdminStart::Failed(win32_code(&e)),
     };
     let mut si = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -392,7 +437,7 @@ pub fn run_elevated(
     let hwnd = if !owner.0.is_null() && unsafe { IsWindow(Some(owner)) }.as_bool() {
         owner
     } else {
-        HWND::default()
+        own_front_window()
     };
     let mut si = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,

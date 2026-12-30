@@ -828,10 +828,10 @@ fn vd_hide(d: i32, only: Option<HWND>) {
                 continue;
             }
         }
-        unsafe {
-            let _ = ShowWindowAsync(e.h, SW_HIDE);
-        }
-        VD.borrow_mut()[i].hid = true;
+        // Refused for a window of an administrator: it stays on the screen and must not count as hidden.
+        // SAFETY: a window that is gone only gives false.
+        let hid = unsafe { ShowWindowAsync(e.h, SW_HIDE) }.as_bool();
+        VD.borrow_mut()[i].hid = hid;
     }
 }
 

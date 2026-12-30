@@ -1531,18 +1531,6 @@ pub fn create_pill(idx: i32) -> HWND {
     h
 }
 
-/// sets T_CLOCK exactly to the next second (when seconds are shown) or minute.
-pub fn arm_clock() {
-    let st = unsafe { GetLocalTime() };
-    if super::state::look_on(crate::bar_fields::Look::ClockSec) {
-        let wait = (1000 - st.wMilliseconds as i32 + 25).max(50) as u32;
-        set_timer(T_CLOCK, wait);
-    } else {
-        let ms = st.wSecond as i32 * 1000 + st.wMilliseconds as i32;
-        set_timer(T_CLOCK, (60000 - ms + 30).max(50) as u32);
-    }
-}
-
 /// Release genuinely freed heap segments back to Windows without forcing active pages into
 /// Windows Memory Compression (`SetProcessWorkingSetSize(-1, -1)` causes severe compression/hard-fault
 /// thrashing on Windows 10/11).

@@ -295,7 +295,9 @@ pub fn on_fullscreen(full: bool) {
         return;
     }
     let hide = full && !CORNER_ALLOW_FS.get();
-    for &(h, _) in CORNER_WND.borrow().iter() {
+    // Copied: ShowWindow runs the windows' own code before it returns.
+    let corners: Vec<HWND> = CORNER_WND.borrow().iter().map(|c| c.0).collect();
+    for h in corners {
         if !h.0.is_null() {
             // SAFETY: our own window.
             let _ = unsafe { ShowWindow(h, if hide { SW_HIDE } else { SW_SHOWNOACTIVATE }) };

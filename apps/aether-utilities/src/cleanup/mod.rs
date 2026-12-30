@@ -1090,31 +1090,22 @@ impl AppState {
 }
 
 fn launch_uninstall(hwnd: HWND, cmd: &str) {
-    let trimmed = cmd.trim();
-    if trimmed.is_empty() {
+    let (exe, args) = aether_core::proc::split_command(cmd);
+    if exe.is_empty() {
         return;
     }
-    let (exe, args) = if let Some(rest) = trimmed.strip_prefix('"') {
-        if let Some(end) = rest.find('"') {
-            (&rest[..end], rest[end + 1..].trim())
-        } else {
-            (rest, "")
-        }
-    } else if let Some(sp) = trimmed.find(' ') {
-        (&trimmed[..sp], trimmed[sp + 1..].trim())
-    } else {
-        (trimmed, "")
-    };
-    let ew = to_wide_z(exe);
-    let aw = to_wide_z(args);
-    let params = if args.is_empty() { PCWSTR::null() } else { pcw(&aw) };
-    let r = unsafe { ShellExecuteW(Some(hwnd), PCWSTR::null(), pcw(&ew), params, PCWSTR::null(), SW_SHOWNORMAL) };
-    if r.0 as usize <= 32 {
-        let cw = to_wide_z(&format!("/C {trimmed}"));
-        unsafe {
-            ShellExecuteW(Some(hwnd), PCWSTR::null(), windows::core::w!("cmd.exe"), pcw(&cw), PCWSTR::null(), SW_HIDE);
-        }
+    let Err(code) = aether_core::proc::open(hwnd, &exe, &args, "") else { return };
+    if code == aether_core::proc::CANCELLED {
+        return;
     }
+    crate::log::log(&format!("cleanup: the uninstaller did not start, error {code}"));
+    let text = match code {
+        2 | 3 => crate::lang::tr("The uninstaller of this app is missing. Remove the app in Windows Settings, under Installed apps.").into_owned(),
+        _ => crate::lang::tr("The uninstaller could not be started (error {})").replace("{}", &code.to_string()),
+    };
+    let (a, b) = (to_wide_z(&text), to_wide_z(&crate::lang::tr("Applications")));
+    // SAFETY: both texts end with a zero and live until the message is closed.
+    unsafe { crate::lang::MessageBoxW(Some(hwnd), pcw(&a), pcw(&b), MB_OK | MB_ICONWARNING) };
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

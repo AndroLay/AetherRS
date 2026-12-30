@@ -208,7 +208,7 @@ pub fn track_menu_ex(m: HMENU, owner: HWND, pt: POINT, fl: u32) -> i32 {
 pub fn track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i32 {
     let align = if from_top { TPM_TOPALIGN.0 } else { TPM_BOTTOMALIGN.0 };
     let fl = TPM_RETURNCMD.0 | TPM_RIGHTBUTTON.0 | TPM_NONOTIFY.0 | TPM_LEFTALIGN.0 | align;
-    track_menu_ex(m, owner, pt, fl)
+    crate::log::timed("menu", || track_menu_ex(m, owner, pt, fl))
 }
 
 /// A wide string up to its first NUL.
@@ -651,6 +651,9 @@ static DOCK_MIN_ZOOMED: SyncCell<RefCell<Vec<HWND>>> = SyncCell::new(RefCell::ne
 
 /// Minimizes a window from the dock. A maximized one is remembered first, so that it comes back maximized.
 pub fn minimize_dock_window(h: HWND) {
+    if !super::other_windows::show(h, SW_MINIMIZE) {
+        return;
+    }
     unsafe {
         if IsZoomed(h).as_bool() {
             let mut v = DOCK_MIN_ZOOMED.borrow_mut();
@@ -660,7 +663,6 @@ pub fn minimize_dock_window(h: HWND) {
             }
             v.push(h);
         }
-        let _ = ShowWindowAsync(h, SW_MINIMIZE);
     }
 }
 
@@ -740,8 +742,7 @@ pub fn click_app(ai: i32, new_instance: bool) {
     if new_instance && !wins.is_empty() {
         let mode = ini_string("shell", "tb_midclick", "new", 16);
         if mode.eq_ignore_ascii_case("close") {
-            // SAFETY: WM_CLOSE asks the app window to close gracefully.
-            unsafe { let _ = PostMessageW(Some(wins[0]), WM_CLOSE, WPARAM(0), LPARAM(0)); }
+            super::other_windows::close(wins[0]);
             return;
         }
         if mode.eq_ignore_ascii_case("minimize") {
@@ -791,7 +792,7 @@ pub fn activate_item(idx: i32, middle: bool) {
     let (ax, ay) = super::core_c2::item_anchor(&it, &p);
     let (ax, ay) = (ax + ox, ay + oy);
     super::core_c2::OPEN_FROM.set(Some(super::core_c2::edge_of(it.pill)).filter(|e| *e >= 0));
-    match it.ty {
+    crate::log::timed(&format!("item {}", it.ty), || match it.ty {
         IT_APP => click_app(it.app, middle),
         IT_NOTE => {
             quiet_start(1000);
@@ -827,7 +828,7 @@ pub fn activate_item(idx: i32, middle: bool) {
         IT_MEDIA_PLAY => media_cmd(1, "dock"),
         IT_MEDIA_NEXT => media_cmd(2, "dock"),
         _ => {}
-    }
+    });
     super::core_c2::OPEN_FROM.set(None); // only for what this click has opened
 }
 

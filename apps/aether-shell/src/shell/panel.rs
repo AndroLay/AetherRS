@@ -280,7 +280,7 @@ pub fn panel_render(h: HWND) {
         rt.SetTransform(&origin);
     }
     // Live behind-window Acrylic glass: blurs the actual windows behind Start Menu / Quick Settings!
-    mica_begin(h, &wr);
+    crate::log::timed("glass", || mica_begin(h, &wr));
     pan_shadow(cw, ch, rad);
     let pal = *PALETTE.borrow();
     super::core_c2::surface_live(0.0, 0.0, cw, ch, rad, pal.panel);
@@ -288,7 +288,7 @@ pub fn panel_render(h: HWND) {
     unsafe {
         rt.SetTransform(&ident);
     }
-    let hr = unsafe { rt.EndDraw(None, None) };
+    let hr = crate::log::timed("EndDraw", || unsafe { rt.EndDraw(None, None) });
     if let Err(e) = hr {
         if e.code() == D2DERR_RECREATE_TARGET {
             create_target();
@@ -299,11 +299,11 @@ pub fn panel_render(h: HWND) {
     let up = pan_rise();
     let at = RECT { top: wr.top + up, bottom: wr.bottom + up, ..wr };
     PAN_UP.set(up);
-    layer_present(h, &at, (255.0 * pan_ease()) as u8);
+    crate::log::timed("show", || layer_present(h, &at, (255.0 * pan_ease()) as u8));
     aether_core::uia::present(h, false, 0.0, 1.0, || panel_uia_items(fm));
     let ms = begun.elapsed().as_millis();
     if ms > 40 {
-        log(&format!("panel {}: one picture took {ms} ms ({ww} x {wh})", PANEL_OPEN.get()));
+        log(&format!("panel {}: one picture took {ms} ms ({ww} x {wh}){}", PANEL_OPEN.get(), crate::log::slow_steps()));
     }
 }
 

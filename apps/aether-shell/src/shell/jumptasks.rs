@@ -7,7 +7,7 @@ use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IPersistStream, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-use windows::Win32::UI::Shell::{IShellLinkW, SHCreateMemStream, SHLoadIndirectString, ShellExecuteW, ShellLink};
+use windows::Win32::UI::Shell::{IShellLinkW, SHCreateMemStream, SHLoadIndirectString, ShellLink};
 
 #[derive(Clone)]
 pub struct Task {
@@ -15,11 +15,15 @@ pub struct Task {
     file: String,
     args: String,
     dir: String,
+    /// The app asks for administrator rights with this one, such as "Run ISE as Administrator".
+    admin: bool,
 }
 
 const MOST: usize = 10;
 /// How every shortcut begins: its size and its class.
 const BEGINS: [u8; 20] = [0x4C, 0, 0, 0, 1, 0x14, 2, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46];
+/// In the flags after the class: "Run as administrator" is ticked.
+const RUN_AS_ADMIN: u32 = 0x2000;
 
 /// The name of the file: a checksum (CRC-64) of the id in capitals.
 fn file_name(aumid: &str) -> String {
@@ -41,6 +45,17 @@ fn places(b: &[u8]) -> Vec<usize> {
         at += i + BEGINS.len();
     }
     out
+}
+
+fn wants_admin(b: &[u8]) -> bool {
+    b.get(20..24).is_some_and(|f| u32::from_le_bytes([f[0], f[1], f[2], f[3]]) & RUN_AS_ADMIN != 0)
+}
+
+/// Leaves out what only repeats the menu's own "Run as administrator" for the program `exe`.
+pub fn without_own_admin(mut tasks: Vec<Task>, exe: &str) -> Vec<Task> {
+    let own = crate::lang::tr("Run as administrator").to_lowercase();
+    tasks.retain(|t| !(t.admin && t.args.is_empty() && (t.file.eq_ignore_ascii_case(exe) || t.name.to_lowercase() == own)));
+    tasks
 }
 
 /// UI thread, when a menu opens.
@@ -73,19 +88,34 @@ fn read(b: &[u8]) -> Option<Task> {
             SHLoadIndirectString(pcw(&to_wide_z(&name)), &mut own, None).ok()?;
             name = text(&own);
         }
-        let (mut file, mut args, mut dir) = ([0u16; 600], [0u16; 1200], [0u16; 600]);
+        // As long as a shortcut can hold: a command cut in the middle would do something else.
+        let (mut file, mut args, mut dir) = ([0u16; 1024], vec![0u16; 32 * 1024], [0u16; 1024]);
         link.GetPath(&mut file, std::ptr::null_mut(), 0).ok()?;
         let _ = link.GetArguments(&mut args);
         let _ = link.GetWorkingDirectory(&mut dir);
-        let t = Task { name: name.trim().chars().take(80).collect(), file: text(&file), args: text(&args), dir: text(&dir) };
+        let t = Task { name: name.trim().chars().take(80).collect(), file: text(&file), args: text(&args), dir: text(&dir), admin: wants_admin(b) };
         (!t.name.is_empty() && !t.file.is_empty()).then_some(t)
     }
 }
 
+/// Says that a click did not open what it should.
+pub fn not_opened(name: &str, code: u32) {
+    if code == aether_core::proc::CANCELLED {
+        return;
+    }
+    log(&format!("menu: not opened, error {code}"));
+    // The message has room for 95 characters.
+    let name: String = name.chars().take(40).collect();
+    super::popups::message(&format!("Could not open {name}"), 0xE7BA, true, 4000);
+}
+
 pub fn run(t: &Task) {
-    let (f, a, d) = (to_wide_z(&t.file), to_wide_z(&t.args), to_wide_z(&t.dir));
-    // SAFETY: all texts end with a zero and live for the call.
-    unsafe { ShellExecuteW(None, PCWSTR::null(), pcw(&f), pcw(&a), if t.dir.is_empty() { PCWSTR::null() } else { pcw(&d) }, SW_SHOWNORMAL) };
+    if t.admin {
+        return super::elevate::task(&t.name, &t.file, &t.args, &t.dir);
+    }
+    if let Err(code) = aether_core::proc::open(MSG.get(), &t.file, &t.args, &t.dir) {
+        not_opened(&t.name, code);
+    }
 }
 
 #[cfg(test)]

@@ -9,6 +9,8 @@ use std::path::PathBuf;
 pub enum Open {
     /// A program in `System32` and its arguments.
     Tool(&'static str, &'static str),
+    /// A program in `System32` that only works as administrator: Windows asks for permission first.
+    Admin(&'static str, &'static str),
     /// A program in `%SystemRoot%` (e.g. `regedit.exe`) and its arguments.
     WinDir(&'static str, &'static str),
     /// A tool that runs inside Windows' Management Console (`mmc.exe`).
@@ -142,8 +144,8 @@ pub const ITEMS: &[Item] = &[
     item(7, "Windows Subsystem for Linux", "\u{E756}", Open::Tool("wsl.exe", ""), "wsl linux ubuntu bash"),
     item(7, "Hyper-V Manager", "\u{E977}", Open::Console("virtmgmt.msc"), "virtmgmt hyper-v virtual machine vm pro"),
     item(7, "Windows Sandbox", "\u{E977}", Open::Tool("WindowsSandbox.exe", ""), "sandbox isolated desktop vm pro"),
-    item(7, "System File Checker (SFC)", "\u{E756}", Open::Tool("cmd.exe", "/k echo Run as Administrator: sfc /scannow && sfc /?"), "sfc scannow integrity repair"),
-    item(7, "DISM Image Servicing", "\u{E756}", Open::Tool("cmd.exe", "/k echo Run as Administrator: dism /Online /Cleanup-Image /CheckHealth && dism /?"), "dism image repair servicing"),
+    item(7, "System File Checker (SFC)", "\u{E756}", Open::Admin("cmd.exe", "/k sfc /scannow"), "sfc scannow integrity repair"),
+    item(7, "DISM Image Servicing", "\u{E756}", Open::Admin("cmd.exe", "/k dism /Online /Cleanup-Image /ScanHealth"), "dism image repair servicing"),
     item(7, "Character Map", "\u{E8C1}", Open::Tool("charmap.exe", ""), "charmap unicode symbols special characters"),
     item(7, "On-Screen Keyboard", "\u{E765}", Open::Tool("osk.exe", ""), "osk touch keyboard"),
     item(7, "ClearType Text Tuner", "\u{E8D2}", Open::Tool("cttune.exe", ""), "cttune cleartype font sharp"),
@@ -185,7 +187,7 @@ fn resolve_on_path(exe: &str) -> Option<PathBuf> {
 pub fn command(open: Open) -> Option<(PathBuf, String)> {
     let sys = system32();
     Some(match open {
-        Open::Tool(exe, args) => (sys.join(exe), args.to_string()),
+        Open::Tool(exe, args) | Open::Admin(exe, args) => (sys.join(exe), args.to_string()),
         Open::WinDir(exe, args) => (win_dir().join(exe), args.to_string()),
         Open::Console(msc) => (sys.join("mmc.exe"), format!("\"{}\"", sys.join(msc).display())),
         Open::Panel(cpl) => (sys.join("rundll32.exe"), format!("shell32.dll,Control_RunDLL {}", sys.join(cpl).display())),
@@ -200,12 +202,16 @@ const FAILED: &str = "Windows could not open this tool.";
 const EDITION_MISSING: &str = "This tool is not installed on this Windows edition (Pro or optional feature required).";
 
 fn start(file: &str, args: &str) -> Result<(), &'static str> {
-    use windows::core::{w, PCWSTR};
+    start_as(windows::core::w!("open"), file, args)
+}
+
+fn start_as(verb: windows::core::PCWSTR, file: &str, args: &str) -> Result<(), &'static str> {
+    use windows::core::PCWSTR;
     use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let (f, a) = (crate::wide::to_wide_z(file), crate::wide::to_wide_z(args));
     let args = if args.is_empty() { PCWSTR::null() } else { crate::wide::pcw(&a) };
     // SAFETY: both strings outlive the call. Windows prompts for UAC automatically when the tool manifest requires it.
-    let r = unsafe { ShellExecuteW(None, w!("open"), crate::wide::pcw(&f), args, PCWSTR::null(), SW_SHOWNORMAL) };
+    let r = unsafe { ShellExecuteW(None, verb, crate::wide::pcw(&f), args, PCWSTR::null(), SW_SHOWNORMAL) };
     // 5 = ERROR_ACCESS_DENIED (user cancelled UAC): not a crash/failure.
     if r.0 as isize > 32 || r.0 as isize == 5 { Ok(()) } else { Err(FAILED) }
 }
@@ -221,6 +227,9 @@ pub fn open(i: usize) -> Result<(), &'static str> {
         return if crate::shell_ipc::ask_shell_open(&uri) { Ok(()) } else { start(&uri, "") };
     }
     let (exe, args) = command(what).ok_or(FAILED)?;
+    if let Open::Admin(..) = what {
+        return start_as(windows::core::w!("runas"), &exe.to_string_lossy(), &args);
+    }
     start(&exe.to_string_lossy(), &args)
 }
 
@@ -256,7 +265,7 @@ pub fn is_there(i: usize) -> bool {
         ITEMS
             .iter()
             .map(|it| match it.open {
-                Open::Tool(f, _) | Open::Console(f) => sys.join(f).is_file(),
+                Open::Tool(f, _) | Open::Admin(f, _) | Open::Console(f) => sys.join(f).is_file(),
                 Open::WinDir(f, _) => win.join(f).is_file(),
                 Open::Panel(f) => f.split(',').next().is_none_or(|cpl| sys.join(cpl).is_file()),
                 Open::PathTool(f, _) => resolve_on_path(f).is_some(),
