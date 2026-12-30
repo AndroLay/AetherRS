@@ -4,10 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "AetherRS lightweight native utilities cluster (search, clock, volmixer, taskmgr, cleanup, copy, calc, cam, recorder, tools)"
+description = "AetherRS lightweight native utilities cluster (search, calendar, clock, volmixer, taskmgr, cleanup, copy, calc, cam, recorder, tools)"
 
 [dependencies]
 aether-core = { path = "../../crates/aether-core" }
+aether-ical = { path = "../../crates/aether-ical" }
 aether-index = { path = "../../crates/aether-index" }
 aether-island-sdk = { path = "../../crates/aether-island-sdk" }
 aether-ocr = { path = "../../crates/aether-ocr" }

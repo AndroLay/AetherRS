@@ -1,0 +1,115 @@
+//! The month: six weeks at most, with bars for what takes several days.
+
+use aether_core::lang::tr;
+use aether_ical::CalDate;
+use aether_ui::{FontSpec, Rect, TextAlign};
+
+use super::data::Shown;
+use super::layout::bars;
+use super::paint::{Hit, Painter, SMALL_MIDDLE};
+use super::when::{self, Form};
+use super::App;
+
+const HEAD: f32 = 28.0;
+const LANE: f32 = 21.0;
+/// Above the first line of a day, for its number.
+const NUMBER: f32 = 29.0;
+
+/// First day and number of weeks in the picture of a month.
+pub fn weeks(month: i64, week_start: u8) -> (i64, i64) {
+    let first = when::week_of(month, week_start);
+    (first, (when::month_of(month, 1) - first + 6) / 7)
+}
+
+/// What is written on a bar or a line.
+pub fn label(app: &App, t: &Shown) -> String {
+    let title = app.title(t.of);
+    if t.whole_days() { title } else { format!("{title} · {}", when::time(t.start)) }
+}
+
+pub fn draw(p: &mut Painter, app: &App, r: Rect) {
+    let th = p.th;
+    let (first, weeks) = weeks(app.day_month(), app.week_start);
+    let next = when::month_of(app.day_month(), 1);
+    let wide = r.w / 7.0;
+    for i in 0..7 {
+        p.text(&when::date(first + i, Form::Weekday), Rect::new(r.x + wide * i as f32, r.y, wide, HEAD), SMALL_MIDDLE, th.text_secondary);
+    }
+    let high = (r.h - HEAD) / weeks as f32;
+    let lanes = ((high - NUMBER - 2.0) / LANE).floor().clamp(0.0, 40.0) as u8;
+    for week in 0..weeks {
+        let y = r.y + HEAD + high * week as f32;
+        let begin = first + week * 7;
+        for i in 0..7 {
+            let day = begin + i;
+            let cell = Rect::new(r.x + wide * i as f32, y, wide, high);
+            let hot = p.hit(cell, Hit::Day(day));
+            let inside = (app.day_month()..next).contains(&day);
+            if day == app.today {
+                p.dc.fill_rect(cell, th.accent_soft);
+            } else if hot {
+                p.dc.fill_rect(cell, th.pill_bg);
+            } else if aether_ical::weekday(day) > 4 {
+                p.dc.fill_rect(cell, th.pill_bg.with_alpha(0.03));
+            }
+            if day == app.day {
+                p.dc.stroke_rounded(Rect::new(cell.x + 1.5, cell.y + 1.5, cell.w - 3.0, cell.h - 3.0), 6.0, th.accent.with_alpha(0.7), 1.2);
+            }
+            let number = CalDate::from_epoch_days(day).day.to_string();
+            let spot = Rect::new(cell.right() - 32.0, y + 3.0, 26.0, 24.0);
+            if day == app.today {
+                p.dc.fill_circle(spot.center_x(), spot.center_y(), 12.0, th.accent);
+                p.text(&number, spot, SMALL_MIDDLE, th.accent_ink);
+                p.text(&tr("Today"), Rect::new(cell.x + 9.0, spot.y, wide - 44.0, spot.h), FontSpec::caption(), th.accent);
+            } else {
+                p.text(&number, spot, SMALL_MIDDLE, if inside { th.text_primary } else { th.text_muted.with_alpha(0.55) });
+            }
+        }
+        let (all, more) = bars(&app.times, begin, 7, lanes);
+        for b in &all {
+            let t = &app.times[b.of];
+            let (left, right) = (if b.before { 0.0 } else { 4.0 }, if b.after { 0.0 } else { 4.0 });
+            let x = r.x + wide * f32::from(b.from) + left;
+            let bar = Rect::new(x, y + NUMBER + LANE * f32::from(b.lane), wide * f32::from(b.to - b.from + 1) - left - right, LANE - 3.0);
+            event(p, app, bar, b.of, t.whole_days() || b.to > b.from);
+        }
+        for (i, n) in more.iter().enumerate().filter(|(_, n)| **n > 0) {
+            let line = Rect::new(r.x + wide * i as f32 + 4.0, y + NUMBER + LANE * f32::from(lanes.saturating_sub(1)), wide - 8.0, LANE - 3.0);
+            let hot = p.hit(line, Hit::More(begin + i as i64));
+            p.dc.fill_rounded(line, 5.0, if hot { th.pill_hover } else { th.pill_bg });
+            p.text(&tr(&format!("+{n} more")), line, SMALL_MIDDLE, th.text_secondary);
+        }
+        p.dc.draw_line(r.x, y, r.right(), y, th.sidebar_border, 1.0);
+    }
+    for i in 1..7 {
+        let x = r.x + wide * i as f32;
+        p.dc.draw_line(x, r.y + HEAD, x, r.bottom(), th.sidebar_border, 1.0);
+    }
+}
+
+/// A bar or a line with the name of an event. `strong`: a full surface.
+pub fn event(p: &mut Painter, app: &App, r: Rect, of: usize, strong: bool) {
+    let Some(t) = app.times.get(of) else { return };
+    let hot = p.hit(r, Hit::Event(of));
+    let (surface, line) = p.colors(app.data.color(t.of), strong || hot);
+    p.dc.fill_rounded(r, 5.0, surface);
+    if !strong {
+        p.dc.fill_rounded(Rect::new(r.x, r.y + 2.0, 3.0, r.h - 4.0), 1.5, line);
+    }
+    p.text(&label(app, t), Rect::new(r.x + 8.0, r.y, r.w - 12.0, r.h), FontSpec::small().aligned(TextAlign::Left), p.th.text_primary);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn as_many_weeks_as_the_month_touches() {
+        let month = |y, m| CalDate::new(y, m, 1).to_epoch_days();
+        // December 2026 begins on a Tuesday, February 2027 on a Monday with 28 days, August 2027 on a Sunday.
+        assert_eq!(weeks(month(2026, 12), 0), (month(2026, 12) - 1, 5));
+        assert_eq!(weeks(month(2027, 2), 0), (month(2027, 2), 4));
+        assert_eq!(weeks(month(2027, 8), 0).1, 6);
+        assert_eq!(weeks(month(2027, 8), 6).1, 5);
+    }
+}

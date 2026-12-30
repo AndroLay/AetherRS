@@ -15,6 +15,7 @@ pub use aether_shell_core::{
 };
 
 pub mod calc;
+pub mod calendar;
 pub mod camera;
 pub mod chrome;
 pub mod cleanup;

@@ -1,10 +1,10 @@
 """The AetherRS logo and app icons, drawn as vector shapes. Original artwork.
 
 Writes assets/logo/aetherrs.ico, aetherrs-<size>.png, assets/icons/*.ico, the vector sources assets/icons/svg/*.svg and
-src/sky/kite.rs, the logo as shapes for the moving picture in the installer and in Settings.
+crates/aether-schema/src/kite.rs, the logo as shapes for the moving picture in the installer and in Settings.
 
     python -m pip install pillow shapely
-    python scripts/icons/make.py [--sheet sheet.png]
+    python scripts/icons/make.py [--only aethercalendar] [--sheet sheet.png]
 
 The pictures are rendered by Microsoft Edge without a window, so this runs on Windows only. The programs themselves only
 use the finished .ico files; building AetherRS needs neither Python nor Edge.
@@ -136,6 +136,17 @@ def clock(small=False):
         for a in range(0,360,90): r=math.radians(a); s.add(ln(f'M{128+66*math.sin(r):.1f} {128-66*math.cos(r):.1f}L{128+72*math.sin(r):.1f} {128-72*math.cos(r):.1f}',8,'#6B52E0',.75))
     w=15 if not small else 26
     s.add(ln('M128 128L128 80' if not small else 'M128 134V84',w,'#2A1690')+ln('M128 128L162 148' if not small else 'M128 134L164 150',w,'#2A1690')+ci(128,128 if not small else 134,12 if not small else 0,f'fill="{s.warm(116,116,140,140)}"')); return s
+def calendar(small=False):
+    s=Icon('cal',small)
+    s.base(rr(22,30,212,204,50,f'fill="{s.g2("#5EDBC0","#0B6E8F")}"'))
+    page=rr(44,88,168,124,26) if not small else rr(40,92,176,120,24)
+    s.glass(page,rr(22,30,212,204,50),('#FFFFFF',.95,'#D3F3F0',.74),(44,88,212,212),'#02343F')
+    for x in (84,172): s.add(ln(f'M{x} 20V54',18 if not small else 28,'#FFFFFF',.96))
+    if not small:
+        for x,y in ((84,128),(128,128),(172,128),(84,172),(172,172)): s.add(rr(x-13,y-13,26,26,9,'fill="#0E7C93" fill-opacity=".78"'))
+        s.add(rr(110,154,36,36,12,f'fill="{s.warm(110,154,146,190)}"'))
+    else: s.add(rr(96,122,64,60,18,f'fill="{s.warm(96,122,160,182)}"'))
+    return s
 def cam(small=False):
     s=Icon('cam',small)
     s.base(pa('M88 40 H168 C176 40 182 44 186 50 L196 66 H208 C224 66 238 80 238 96 V188 C238 204 224 218 208 218 H48 C32 218 18 204 18 188 V96 C18 80 32 66 48 66 H60 L70 50 C74 44 80 40 88 40Z',f'fill="{s.g2("#5FD3E8","#0C5C9E")}"'))
@@ -231,7 +242,7 @@ def setup(small=False):
     s.base(pa('M20 152 C20 140 28 132 40 132 H70 C80 132 86 138 90 146 C96 160 110 168 128 168 C146 168 160 160 166 146 C170 138 176 132 186 132 H216 C228 132 236 140 236 152 V200 C236 220 222 234 202 234 H54 C34 234 20 220 20 200Z',f'fill="{s.g2("#6F43F2","#2A12A0",(20,130,236,236))}"'))
     s.add(rr(*((160,194,46,16,8) if not small else (140,186,68,26,13)),f'fill="{s.warm(160,194,206,210)}"')); return s
 
-ALL=dict(aetherrs=logo,aetherfiles=files,aethertaskmgr=taskmgr,aethernotepad=notepad,aethercalc=calc,aetherclock=clock,aethersnip=snip,aethercam=cam,aetherrecorder=recorder,aethersearch=search,aetherphotos=photos,aethermedia=media,aethervolmixer=volmixer,aethercleanup=cleanup,aethercopy=copy,aetheradmin=admin,aethersetup=setup)
+ALL=dict(aetherrs=logo,aetherfiles=files,aethertaskmgr=taskmgr,aethernotepad=notepad,aethercalc=calc,aethercalendar=calendar,aetherclock=clock,aethersnip=snip,aethercam=cam,aetherrecorder=recorder,aethersearch=search,aetherphotos=photos,aethermedia=media,aethervolmixer=volmixer,aethercleanup=cleanup,aethercopy=copy,aetheradmin=admin,aethersetup=setup)
 
 # ---- output
 def kite_rs():
@@ -245,7 +256,7 @@ def kite_rs():
         b=p[n].bounds; pts=list(p[n].simplify(.05).exterior.coords)[:-1]; o+=['    Pane {','        outline: &[']
         o+=['            '+' '.join(f'({f(x)}, {f(y)}),' for x,y in pts[i:i+8]) for i in range(0,len(pts),8)]
         o+=['        ],',f'        from: ({f(b[0])}, {f(b[1])}),',f'        to: ({f(b[2])}, {f(b[3])}),',f'        colors: (0x{C[n][0][1:]}, 0x{C[n][1][1:]}),','    },']
-    with open(os.path.join(ROOT,'src','sky','kite.rs'),'w',encoding='utf-8',newline='\n') as out: out.write('\n'.join(o+['];','']))
+    with open(os.path.join(ROOT,'crates','aether-schema','src','kite.rs'),'w',encoding='utf-8',newline='\n') as out: out.write('\n'.join(o+['];','']))
 def render(svgs,cell=768,cols=6):
     """Each drawing as a transparent picture of `cell` pixels."""
     edge=next((e for e in EDGE if os.path.isfile(e)),None) or sys.exit('Microsoft Edge was not found')
@@ -257,8 +268,9 @@ def render(svgs,cell=768,cols=6):
         im=Image.open(shot).convert('RGBA'); im.load()
     return [im.crop((i%cols*cell,i//cols*cell,(i%cols+1)*cell,(i//cols+1)*cell)) for i in range(len(svgs))]
 def main():
-    kite_rs()
-    names=list(ALL); n=len(names); svg=[ALL[k](s).svg() for s in (False,True) for k in names]; im=render(svg)
+    only=sys.argv[sys.argv.index('--only')+1].split(',') if '--only' in sys.argv else None
+    if not only: kite_rs()
+    names=only or list(ALL); n=len(names); svg=[ALL[k](s).svg() for s in (False,True) for k in names]; im=render(svg)
     at=lambda i,s: im[i+(n if s<=24 else 0)].resize((s,s),Image.LANCZOS)
     logos,icons=os.path.join(ROOT,'assets','logo'),os.path.join(ROOT,'assets','icons'); src=os.path.join(icons,'svg'); os.makedirs(src,exist_ok=True)
     for i,k in enumerate(names):
@@ -268,7 +280,7 @@ def main():
         head,data,off=struct.pack('<HHH',0,1,len(parts)),b'',6+16*len(parts)
         for s,b in parts: head+=struct.pack('<BBBBHHII',s%256,s%256,0,0,1,32,len(b),off+len(data)); data+=b
         open(os.path.join(logos if k=='aetherrs' else icons,k+'.ico'),'wb').write(head+data)
-    for s in (16,32,48,256): at(0,s).save(os.path.join(logos,f'aetherrs-{s}.png'),optimize=True)
+    for s in (16,32,48,256) if not only else (): at(0,s).save(os.path.join(logos,f'aetherrs-{s}.png'),optimize=True)
     if '--sheet' in sys.argv:
         sheet=Image.new('RGBA',(6*300,3*230),(32,33,38,255))
         for i in range(n):

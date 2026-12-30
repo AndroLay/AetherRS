@@ -1,0 +1,36 @@
+# Aether Calendar
+
+`aethercalendar.exe`: events and calendars on this PC, without an account. It runs only while its window is open.
+Reminders, and fetching calendars from links, are the work of the shell (`aether-shell-rt/src/calendar_sync`).
+
+| File | What it does |
+| --- | --- |
+| `mod.rs` | The state of the window, what each button does, and how the window reacts |
+| `data.rs` | The events and calendars as they are now, and which of them fall on some days |
+| `layout.rs` | Where events stand, as numbers: bars, blocks side by side, free time. Knows no window |
+| `when.rs` | Days, weeks and months, and how Windows writes a date or a time |
+| `paint.rs` | What every part draws with, and the list of everything that can be used (`Hit`) |
+| `month.rs`, `hours.rs` | The month, and a day or a week hour by hour |
+| `side.rs`, `top.rs` | The panel on the left; the title, the buttons and the line "Event deleted" |
+| `form.rs` | The small windows: an event, a calendar, the list of a day |
+| `keys.rs` | Everything the mouse can do, from the keyboard |
+
+## Where the data is
+
+- `Agenda` in `aether-shell-core/src/agenda` reads and writes the person's own events and calendars. The clock panel of the
+  shell uses the same code, so a form means the same in both.
+- `cal_cache.ics` holds what the shell fetched from links. The app only reads it, on a thread of its own.
+- After a change `say_changed` tells the other windows of AetherRS, and they read again.
+
+## Rules
+
+- Whatever can be used is given to `Painter::hit` while it is drawn. Mouse, Tab and screen readers all use that list.
+- A `Shown` or a `Hit::Event` is a number in the present list. After reading again it means something else:
+  `App::again` and `App::other_events` take care of it.
+- Texts of the person never go through `tr`.
+- One timer at most: for the next minute, or for the end of the line at the bottom. None while the window is minimized.
+
+## From outside
+
+`--day=2026-12-31` shows a day, `--new` begins with a new event. When the window is open already, it gets the same as the
+message `AetherRS.CalendarShow`: twice the day since 1970, and one more for a new event.
