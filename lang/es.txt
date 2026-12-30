@@ -5428,3 +5428,5 @@ Left vertical dock & calm focus = Dock vertical a la izquierda y enfoque tranqui
 A plate for each group = Una placa por grupo
 Top bar in groups = Barra superior en grupos
 What stands together gets a plate of its own, and the wallpaper is between them = Lo que está junto tiene su propia placa y entre ellas se ve el fondo
+Width of the field = Ancho del campo
+Only while open = Solo si están abiertas

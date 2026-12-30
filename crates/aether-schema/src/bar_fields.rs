@@ -79,6 +79,8 @@ pub enum Look {
     MarkSide,
     DockSide,
     TopGroups,
+    SearchLen,
+    Pinned,
     TitleLen,
 }
 
@@ -163,7 +165,7 @@ const VISIBLE: Kind = Kind::Choice(&["Always visible", "Auto hide", "Dodge windo
 const PERCENT: Kind = range(SIZES.0, SIZES.1, 1, "%");
 
 /// The order here is the order on the screen.
-pub static FIELDS: [Field; 71] = [
+pub static FIELDS: [Field; 73] = [
     own("mode", "Kind", At::Place, Kind::Choice(&["Segmented", "Dock", "Classic", "Top bar and dock"]), 1, |b| b.mode, |b, v| b.mode = v),
     own("barpos", "Edge of the screen", At::Place, Kind::Choice(&["Bottom", "Top", "Left", "Right"]), 0, |b| b.edge, |b, v| b.edge = v),
     look(Look::DockSide, "dockside", "Edge of the dock", At::Place, Kind::Choice(&["Bottom", "Left", "Right"]), 0),
@@ -206,9 +208,11 @@ pub static FIELDS: [Field; 71] = [
     own("topbarhidedelay", "Hide after", At::TopBar, range(100, 2000, 50, "ms"), 500, |b| b.top_hide_delay, |b, v| b.top_hide_delay = v),
     own("topbarshowdelay", "Show after", At::TopBar, range(0, 1000, 50, "ms"), 0, |b| b.top_show_delay, |b, v| b.top_show_delay = v),
     own("topbaredge", "Edge brings it back", At::TopBar, Kind::Switch, 1, |b| b.top_edge_act as i32, |b, v| b.top_edge_act = v != 0),
+    look(Look::Pinned, "barpins", "Pinned apps", At::Part(Part::Apps), Kind::Choice(&["Always", "Only while open"]), 0),
     look(Look::Labels, "applabels", "Names next to the icons", At::Part(Part::Apps), Kind::Switch, 0),
     look(Look::LabelLen, "labelwidth", "Longest name", At::Part(Part::Apps), range(60, 260, 2, ""), 132),
     look(Look::Search, "searchform", "Search", At::Part(Part::Search), Kind::Choice(&["Icon", "Field"]), 0),
+    look(Look::SearchLen, "searchwidth", "Width of the field", At::Part(Part::Search), range(120, 420, 4, ""), 168),
     look(Look::GapLen, "gapwidth", "Width", At::Part(Part::Gap), range(6, 80, 1, ""), 18),
     look(Look::SongArt, "musicart", "Cover", At::Part(Part::Music), Kind::Switch, 1),
     look(Look::SongArtist, "musicartist", "Artist", At::Part(Part::Music), Kind::Switch, 1),
@@ -338,6 +342,7 @@ impl Field {
             "barzoom_speed" | "barzoom_sens" => b.zoom != 0,
             "barhidedelay" | "barshowdelay" | "baredge" => b.hide != 0,
             "topbarhidedelay" | "topbarshowdelay" | "topbaredge" => b.top_hide != 0,
+            "searchwidth" => l(Look::Search) == 1,
             "labelwidth" => l(Look::Labels) != 0,
             "clockdate" => l(Look::ClockDay) != 0,
             _ => true,

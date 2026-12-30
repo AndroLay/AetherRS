@@ -285,7 +285,9 @@ pub(crate) fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, 
             let (l, r, half) = (x + sf(4.0), x + w - sf(4.0), sf(17.0).min(h * 0.5 - sf(4.0)));
             fill_rr(l, cy - half, r, cy + half, half, pal.text, if it.hov > 0.01 { 0.13 } else { 0.08 });
             glyph(0xE721, TF_GLYPH.borrow().as_ref(), l + sf(17.0), cy, sf(14.0), pal.glyph, 1.0);
-            text("Search", TF_TRAY.borrow().as_ref(), l + sf(33.0), cy - half, r - sf(8.0), cy + half, pal.sub, 1.0);
+            // A long field has room to say what it finds.
+            let hint = if r - l >= sf(250.0) { "Search apps, files and settings" } else { "Search" };
+            text(hint, TF_TRAY.borrow().as_ref(), l + sf(33.0), cy - half, r - sf(8.0), cy + half, pal.sub, 1.0);
         }
         IT_SEARCH => glyph(0xE721, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
         // These two grow with the app icons.

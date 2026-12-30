@@ -86,9 +86,10 @@ fn build_apps(slot: f32) {
         _ => crate::features::bar_place::dock_look() && aether_shell_rt::prefs::ini_int("shell", "dockrun", 1) != 0,
     };
     let napps = apps_count();
+    let resting = look(Look::Pinned) == 0; // pinned apps that are not open
     for i in 0..napps {
         let (pin, nw) = app_pin_nw(i);
-        if pin >= 0 || (nw > 0 && !split) {
+        if pin >= 0 && (resting || nw > 0) || (nw > 0 && !split) {
             add_item(IT_APP, i, G_LEFT, app_w(i, slot));
         }
     }
@@ -133,7 +134,7 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
     Some(match p {
         Part::Apps | Part::Second => return None,
         Part::Start => (IT_START, slot),
-        Part::Search if search_field() => (IT_SEARCH, sf(168.0)),
+        Part::Search if search_field() => (IT_SEARCH, sf(look(Look::SearchLen) as f32)),
         Part::Search => (IT_SEARCH, slot),
         Part::Tasks => (IT_TASKVIEW, slot),
         Part::Gap => (aether_shell_rt::bar::IT_GAP, sf(look(Look::GapLen) as f32)),

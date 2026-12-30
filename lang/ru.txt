@@ -5428,3 +5428,5 @@ Left vertical dock & calm focus = Вертикальный док слева и 
 A plate for each group = Подложка для каждой группы
 Top bar in groups = Верхняя панель группами
 What stands together gets a plate of its own, and the wallpaper is between them = То, что стоит рядом, получает свою подложку, а между ними видны обои
+Width of the field = Ширина поля
+Only while open = Только открытые

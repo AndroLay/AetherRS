@@ -83,8 +83,9 @@ pub fn refresh_windows() {
     let _ = unsafe { EnumWindows(Some(enum_win), LPARAM(fg.0 as isize)) };
     {
         let apps = APPS.borrow();
+        let come_and_go = aether_shell_rt::prefs::look(crate::bar_fields::Look::Pinned) != 0; // pinned ones, too
         for i in 0..before.min(apps.len()) {
-            if apps[i].pin < 0 && was_running[i] != !apps[i].wins.is_empty() {
+            if (apps[i].pin < 0 || come_and_go) && was_running[i] != !apps[i].wins.is_empty() {
                 LAYOUT_DIRTY.set(true);
             }
         }
