@@ -854,7 +854,7 @@ pub const STORE_CATALOG: &[CatalogItem] = &[
         kind: AddonKind::Data,
         author: "AetherRS",
         license: "Apache-2.0",
-        summary: "Luminous top bar, floating dock with a wave, and light frosted glass.",
+        summary: "Top bar, floating dock & airy glass",
         target: "Aether Mist",
     },
     CatalogItem {

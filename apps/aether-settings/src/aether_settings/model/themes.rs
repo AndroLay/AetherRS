@@ -243,12 +243,6 @@ fn built_in() -> Vec<Theme> {
             ("shell", "corners", "75"), ("shell", "tbopacity", "72"), ("shell", "notchshape", "0"),
             ("shell", "notchstyle", "0"), ("shell", "barzoom", "2"), ("files", "surface", "mica"),
         ]),
-        th("Aether Mist", "Crisp luminous top bar and a floating dock with a smooth wave", &[
-            ("shell", "theme", "light"), ("shell", "accent", "2563EB"), ("shell", "mode", "3"),
-            ("shell", "barcorners", "88"), ("shell", "corners", "80"), ("shell", "tbopacity", "58"),
-            ("shell", "notchshape", "3"), ("shell", "notchstyle", "0"), ("shell", "notchopacity", "82"),
-            ("shell", "barzoom", "2"), ("shell", "iconframe", "1"), ("files", "surface", "glass"), ("files", "opacity", "86"),
-        ]),
         th("Midnight Obsidian", "Deep high-contrast dark surfaces with indigo accents and floating dock", &[
             ("shell", "theme", "dark"), ("shell", "accent", "818CF8"), ("shell", "mode", "1"),
             ("shell", "barcorners", "85"), ("shell", "corners", "80"), ("shell", "tbcolormode", "2"),
@@ -1436,7 +1430,8 @@ pub fn use_named(store: &Store, name: &str) -> bool {
     refresh();
     let found = LIST.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(t, _)| t.name == name).cloned();
     let Some((listed, path)) = found else { return false };
-    let Some(th) = path.map_or(Some(listed), |p| load(&p)) else { return false };
+    // Nothing is kept to go back to here, so a desktop that comes with AetherRS must not put away anybody's widgets.
+    let Some(th) = path.map_or(Some(Theme { widgets: None, ..listed }), |p| load(&p)) else { return false };
     put(store, &th, |part| wants(store, part))
 }
 

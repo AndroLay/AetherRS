@@ -5409,3 +5409,4 @@ Taskbar shape and colors, dock/top bar, notifications, and Alt+Tab = Forma e cor
 Whether it is shown, its shape, size, and colors. Never its pages, or a notch you changed yourself = Se é mostrado, sua forma, tamanho e cores. Nunca suas páginas nem um notch que você mesmo alterou
 Rest the pointer on the top edge to open the notch = Deixe o ponteiro na borda superior para abrir o notch
 Full bottom taskbar & balanced cards = Barra de tarefas completa embaixo e cartões equilibrados
+Top bar, floating dock & airy glass = Barra superior, dock flutuante e vidro leve

@@ -5409,3 +5409,4 @@ Taskbar shape and colors, dock/top bar, notifications, and Alt+Tab = Bentuk dan 
 Whether it is shown, its shape, size, and colors. Never its pages, or a notch you changed yourself = Apakah ditampilkan, bentuk, ukuran, dan warnanya. Tidak pernah halamannya, atau notch yang Anda ubah sendiri
 Rest the pointer on the top edge to open the notch = Diamkan pointer di tepi atas layar untuk membuka notch
 Full bottom taskbar & balanced cards = Taskbar penuh di bawah & kartu yang seimbang
+Top bar, floating dock & airy glass = Bar atas, dock melayang & kaca yang lapang

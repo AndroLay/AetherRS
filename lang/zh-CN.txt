@@ -5409,3 +5409,4 @@ Taskbar shape and colors, dock/top bar, notifications, and Alt+Tab = 任务栏�
 Whether it is shown, its shape, size, and colors. Never its pages, or a notch you changed yourself = 是否显示及其形状、大小和颜色。绝不更改其页面或你自己改过的刘海
 Rest the pointer on the top edge to open the notch = 将指针停在屏幕顶部边缘即可打开刘海
 Full bottom taskbar & balanced cards = 底部完整任务栏与均衡卡片
+Top bar, floating dock & airy glass = 顶部栏、悬浮程序坞与轻盈玻璃

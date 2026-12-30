@@ -14,7 +14,9 @@ pub struct Preset {
     pub widgets: &'static [(&'static str, &'static str, &'static str)],
 }
 
-pub const PRESETS: &[Preset] = &[Preset {
+pub const PRESETS: &[Preset] = &[HORIZON, MIST];
+
+const HORIZON: Preset = Preset {
     name: "Aether Horizon",
     about: "Full bottom taskbar & balanced cards",
     values: &[
@@ -42,7 +44,34 @@ pub const PRESETS: &[Preset] = &[Preset {
         ("network", "right bottom 24 102", "design=1"),
         ("mini", "right bottom 24 24", "design=1 hide_idle=1"),
     ],
-}];
+};
+
+const MIST: Preset = Preset {
+    name: "Aether Mist",
+    about: "Top bar, floating dock & airy glass",
+    values: &[
+        ("shell", "theme", "system"),
+        ("shell", "accent", "2563EB"),
+        ("shell", "mode", "3"),
+        ("shell", "barcorners", "88"),
+        ("shell", "corners", "80"),
+        ("shell", "tbopacity", "58"),
+        ("shell", "barzoom", "2"),
+        ("shell", "barmark", "1"),
+        ("shell", "barweather", "1"),
+        ("shell", "notchshape", "3"),
+        ("shell", "notchopacity", "82"),
+        ("files", "surface", "glass"),
+        ("files", "opacity", "86"),
+    ],
+    widgets: &[
+        ("today", "left top 24 20", "design=1 surface=transparent border=0 shadow=0"),
+        ("calendar", "right top 24 20", "design=1"),
+        ("system", "left top 24 186", "design=1 surface=transparent border=0 shadow=0"),
+        ("todo", "right bottom 24 102", "size=medium"),
+        ("mini", "right bottom 24 24", "design=1 hide_idle=1"),
+    ],
+};
 
 pub fn preset(name: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.name.eq_ignore_ascii_case(name))
