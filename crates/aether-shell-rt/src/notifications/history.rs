@@ -170,8 +170,8 @@ pub(super) fn history_saver() {
     let mut last = 0u64;
     loop {
         std::thread::sleep(HISTORY_SAVE_EVERY);
-        let (recs, mut dismissed): (Vec<NotifRecord>, Vec<String>) =
-            with(|s| (s.history.iter().cloned().collect(), s.dismissed.snapshot().into_iter().collect()));
+        let (recs, mut dismissed): (_, Vec<String>) =
+            with(|s| (s.history.clone(), s.dismissed.snapshot().into_iter().collect()));
         dismissed.sort();
         let text = history_encode(&recs, &dismissed);
         let now = number(&text);

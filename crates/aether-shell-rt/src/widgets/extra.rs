@@ -1662,8 +1662,8 @@ fn x_notifs(c: &mut Cx) {
     } else {
         // Group notifications by app on the desktop widget too, showing count + smart date (`Tue, 29 Dec`).
         let mut grps: Vec<(String, String, String, usize)> = Vec::new();
-        for n in super::notifications::recent_notifications() {
-            let key = super::notifications::notif_group_key(&n);
+        for n in super::notifications::recent_notifications().iter() {
+            let key = super::notifications::notif_group_key(n);
             if let Some(g) = grps.iter_mut().find(|g| g.0.eq_ignore_ascii_case(&key)) {
                 g.3 += 1;
             } else {

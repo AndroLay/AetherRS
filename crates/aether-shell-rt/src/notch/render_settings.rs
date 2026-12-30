@@ -1456,7 +1456,7 @@ fn nt_act(id: i32) {
             NT_NOTIF_LAST_CLICK.set((nid, now));
             if prev_id == nid && now.saturating_sub(prev_t) <= dbl_ms {
                 NT_NOTIF_LAST_CLICK.set((0, 0));
-                if let Some(n) = super::notifications::recent_notifications().into_iter().find(|r| r.id == nid) {
+                if let Some(n) = super::notifications::find_notification(nid) {
                     nt_open_notif_source(&n.app, &n.aumid, &n.source);
                     return;
                 }
@@ -1475,7 +1475,7 @@ fn nt_act(id: i32) {
     if (NI_NOTIF_SRC..NI_NOTIF_SRC + NT_NOTIF_VIS_MAX as i32).contains(&id) {
         let slot = (id - NI_NOTIF_SRC) as usize;
         let nid = NT_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
-        if let Some(n) = super::notifications::recent_notifications().into_iter().find(|r| r.id == nid) {
+        if let Some(n) = super::notifications::find_notification(nid) {
             nt_open_notif_source(&n.app, &n.aumid, &n.source);
         }
         return;
@@ -1483,7 +1483,7 @@ fn nt_act(id: i32) {
     if (NI_NOTIF_OPEN..NI_NOTIF_OPEN + NT_NOTIF_VIS_MAX as i32).contains(&id) {
         let slot = (id - NI_NOTIF_OPEN) as usize;
         let nid = NT_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
-        if let Some(n) = super::notifications::recent_notifications().into_iter().find(|r| r.id == nid) {
+        if let Some(n) = super::notifications::find_notification(nid) {
             nt_open_notif_source(&n.app, &n.aumid, &n.source);
         }
         return;

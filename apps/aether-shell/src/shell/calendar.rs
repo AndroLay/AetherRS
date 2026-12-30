@@ -232,7 +232,7 @@ pub fn cal_measure(cw: &mut i32, ch: &mut i32) {
         cal_today();
     }
     let expanded = CAL_NOTIF_EXPANDED.get() != 0 || !CAL_NOTIF_OPEN_GRP.borrow().is_empty();
-    let notifs_len = super::notifications::recent_notifications().len();
+    let notifs_len = super::notifications::history_len();
     let notif_h_dip: i32 = if notifs_len == 0 {
         40 // compact single-row "✓ All caught up" pill
     } else if expanded {
@@ -382,7 +382,7 @@ pub fn cal_draw(w: f32, h: f32) {
             items: Vec<&'a super::notifications::NotifRecord>,
         }
         let mut groups: Vec<NotifGroup> = Vec::new();
-        for n in &notifs {
+        for n in notifs.iter() {
             let key = super::notifications::notif_group_key(n);
             if let Some(g) = groups.iter_mut().find(|g| g.key.eq_ignore_ascii_case(&key)) {
                 g.items.push(n);
@@ -1022,7 +1022,7 @@ pub fn cal_activate(id: i32) {
             if prev_id == nid && now.saturating_sub(prev_t) <= dbl_ms {
                 // Double-click: open notification's source app immediately!
                 CAL_NOTIF_LAST_CLICK.set((0, 0));
-                if let Some(n) = super::notifications::recent_notifications().into_iter().find(|r| r.id == nid) {
+                if let Some(n) = super::notifications::find_notification(nid) {
                     super::panel::panel_close();
                     if !super::notifications::open_notification_source(&n.app, &n.aumid, &n.source) {
                 super::notch::notch_missing_app(&n.app);
@@ -1040,7 +1040,7 @@ pub fn cal_activate(id: i32) {
     } else if (PAN_ID_CAL_NOTIF_SRC..PAN_ID_CAL_NOTIF_SRC + CAL_NOTIF_VIS_MAX).contains(&id) {
         let slot = (id - PAN_ID_CAL_NOTIF_SRC) as usize;
         let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
-        if let Some(n) = super::notifications::recent_notifications().into_iter().find(|r| r.id == nid) {
+        if let Some(n) = super::notifications::find_notification(nid) {
             super::panel::panel_close();
             if !super::notifications::open_notification_source(&n.app, &n.aumid, &n.source) {
                 super::notch::notch_missing_app(&n.app);
@@ -1050,7 +1050,7 @@ pub fn cal_activate(id: i32) {
     } else if (PAN_ID_CAL_NOTIF_OPEN..PAN_ID_CAL_NOTIF_OPEN + CAL_NOTIF_VIS_MAX).contains(&id) {
         let slot = (id - PAN_ID_CAL_NOTIF_OPEN) as usize;
         let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
-        if let Some(n) = super::notifications::recent_notifications().into_iter().find(|r| r.id == nid) {
+        if let Some(n) = super::notifications::find_notification(nid) {
             super::panel::panel_close();
             if !super::notifications::open_notification_source(&n.app, &n.aumid, &n.source) {
                 super::notch::notch_missing_app(&n.app);

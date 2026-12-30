@@ -1175,7 +1175,7 @@ fn nt_notif_tab(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
     let pad = sf(12.0);
-    let cnt = super::notifications::recent_notifications().len();
+    let cnt = super::notifications::history_len();
     let hdr = if cnt > 0 { format!("Notifications ({cnt})") } else { "Notifications".to_string() };
     text(&hdr, TF_SS.borrow().as_ref(), l + pad, t + pad, r - pad - sf(156.0), t + pad + sf(18.0), p.text, 1.0);
     nt_button(r - pad - sf(150.0), t + sf(8.0), r - pad - sf(78.0), t + sf(32.0), "Clear", NI_NOTIF_CLEAR, false);

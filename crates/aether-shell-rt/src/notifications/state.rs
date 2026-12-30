@@ -2,6 +2,7 @@
 //! person has put away.
 
 use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
 
 use super::labels::{clean_source_label, notif_group_key};
 use super::{wake, with};
@@ -75,8 +76,8 @@ impl DismissedKeys {
 #[derive(Default)]
 pub(super) struct State {
     pub queue: VecDeque<NtNotif>,
-    /// Newest first.
-    pub history: VecDeque<NotifRecord>,
+    /// Newest first. Shared with whoever draws it, and only copied when it changes while someone still looks.
+    pub history: Arc<Vec<NotifRecord>>,
     pub dismissed: DismissedKeys,
     /// Numbers of Windows for toasts that must leave its list too.
     pub to_remove: Vec<u32>,
@@ -115,7 +116,7 @@ impl State {
 
     /// Forgets what this program showed before.
     pub fn forget_program(&mut self, aumid: &str) {
-        self.history.retain(|r| !r.aumid.eq_ignore_ascii_case(aumid));
+        Arc::make_mut(&mut self.history).retain(|r| !r.aumid.eq_ignore_ascii_case(aumid));
         self.queue.retain(|n| !n.aumid.eq_ignore_ascii_case(aumid));
     }
 
@@ -150,7 +151,9 @@ impl State {
                 continue;
             }
             let id = self.new_id();
-            self.history.push_front(NotifRecord {
+            let history = Arc::make_mut(&mut self.history);
+            history.truncate(MAX_HISTORY - 1);
+            history.insert(0, NotifRecord {
                 id,
                 win_id: 0,
                 app: n.app.clone(),
@@ -163,7 +166,6 @@ impl State {
                 tick_ms: n.t,
                 nl_source: nl,
             });
-            self.history.truncate(MAX_HISTORY);
             new.push(n);
         }
         new
@@ -190,7 +192,7 @@ impl State {
     fn seed(&mut self, win_id: u32, n: NtNotif, nl_source: bool) {
         if self.history.len() < MAX_HISTORY {
             let id = self.new_id();
-            self.history.push_back(NotifRecord {
+            Arc::make_mut(&mut self.history).push(NotifRecord {
                 id,
                 win_id,
                 app: n.app,
@@ -210,7 +212,7 @@ impl State {
     pub fn restore(&mut self, records: Vec<NotifRecord>, dismissed: Vec<String>) {
         for mut r in records {
             r.id = self.new_id();
-            self.history.push_back(r);
+            Arc::make_mut(&mut self.history).push(r);
         }
         for k in dismissed {
             self.dismissed.insert(k);
@@ -221,7 +223,7 @@ impl State {
     pub fn put_away(&mut self, matches: impl Fn(&NotifRecord) -> bool) -> bool {
         let State { history, dismissed, to_remove, .. } = self;
         let before = to_remove.len();
-        history.retain(|r| {
+        Arc::make_mut(history).retain(|r| {
             let gone = matches(r);
             if gone {
                 dismissed.insert(r.key.clone());
@@ -235,9 +237,14 @@ impl State {
     }
 }
 
-/// Return recent notifications (newest first) shared between Taskbar Notification Center and Notch.
-pub fn recent_notifications() -> Vec<NotifRecord> {
-    with(|s| s.history.iter().cloned().collect())
+/// Return recent notifications (newest first) shared between Taskbar Notification Center and Notch. No copy is made.
+pub fn recent_notifications() -> Arc<Vec<NotifRecord>> {
+    with(|s| s.history.clone())
+}
+
+/// One notification of the history.
+pub fn find_notification(id: u64) -> Option<NotifRecord> {
+    with(|s| s.history.iter().find(|r| r.id == id).cloned())
 }
 
 /// Number of history entries, without cloning them (used by per-frame drawing).
@@ -254,8 +261,7 @@ pub fn dismiss_notification(id: u64) {
 
 /// Copy a notification's readable summary (`App (Source)\nTitle\nBody`) to the Windows clipboard.
 pub fn copy_notification_text(id: u64) -> bool {
-    let rec = with(|s| s.history.iter().find(|r| r.id == id).cloned());
-    let Some(r) = rec else {
+    let Some(r) = find_notification(id) else {
         return false;
     };
     let mut lines: Vec<String> = Vec::new();
@@ -385,7 +391,7 @@ mod tests {
         let mut old = State::default();
         old.seed_toast(1, toast("a", "x", 0));
         let mut s = State::default();
-        s.restore(old.history.into(), vec!["gone".into()]);
+        s.restore(old.history.to_vec(), vec!["gone".into()]);
         assert_eq!(s.history[0].id, 1);
         assert!(s.dismissed.contains("gone"));
     }
