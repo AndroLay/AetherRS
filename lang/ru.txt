@@ -5415,3 +5415,5 @@ Dots = Точки
 Button for a new desktop = Кнопка нового рабочего стола
 Added. It appears when AetherRS is the desktop = Добавлено. Появляется, когда AetherRS — рабочий стол
 Desktop {} of {}. Click a number or scroll to change it = Рабочий стол {} из {}. Нажмите номер или прокрутите, чтобы сменить
+Distance of the top bar from the edge = Расстояние верхней панели от края
+0 fills the screen from side to side = 0 — на всю ширину экрана

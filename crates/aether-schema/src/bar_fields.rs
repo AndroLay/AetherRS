@@ -75,6 +75,7 @@ pub enum Look {
     Corner,
     DeskForm,
     DeskAdd,
+    TopGap,
     TitleLen,
 }
 
@@ -159,7 +160,7 @@ const VISIBLE: Kind = Kind::Choice(&["Always visible", "Auto hide", "Dodge windo
 const PERCENT: Kind = range(SIZES.0, SIZES.1, 1, "%");
 
 /// The order here is the order on the screen.
-pub static FIELDS: [Field; 67] = [
+pub static FIELDS: [Field; 68] = [
     own("mode", "Kind", At::Place, Kind::Choice(&["Segmented", "Dock", "Classic", "Top bar and dock"]), 1, |b| b.mode, |b, v| b.mode = v),
     own("barpos", "Edge of the screen", At::Place, Kind::Choice(&["Bottom", "Top", "Left", "Right"]), 0, |b| b.edge, |b, v| b.edge = v),
     own("baralign", "Side", At::Place, Kind::Choice(&["Middle", "Left", "Right"]), 0, |b| b.align, |b, v| b.align = v),
@@ -194,6 +195,7 @@ pub static FIELDS: [Field; 67] = [
     own("barshowdelay", "Show after", At::Hide, range(0, 1000, 50, "ms"), 0, |b| b.show_delay, |b, v| b.show_delay = v),
     own("baredge", "Edge brings it back", At::Hide, Kind::Switch, 1, |b| b.edge_act as i32, |b, v| b.edge_act = v != 0),
     own("topsize", "Height", At::TopBar, PERCENT, 100, |b| b.top, |b, v| b.top = v),
+    look(Look::TopGap, "topgap", "Distance from the edge", At::TopBar, range(0, 24, 1, ""), 0),
     own("topbarhide", "Visibility", At::TopBar, VISIBLE, 0, |b| b.top_hide, |b, v| b.top_hide = v),
     own("topbarhidedelay", "Hide after", At::TopBar, range(100, 2000, 50, "ms"), 500, |b| b.top_hide_delay, |b, v| b.top_hide_delay = v),
     own("topbarshowdelay", "Show after", At::TopBar, range(0, 1000, 50, "ms"), 0, |b| b.top_show_delay, |b, v| b.top_show_delay = v),

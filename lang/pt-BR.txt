@@ -5415,3 +5415,5 @@ Dots = Pontos
 Button for a new desktop = Botão para nova área de trabalho
 Added. It appears when AetherRS is the desktop = Adicionado. Aparece quando o AetherRS é a área de trabalho
 Desktop {} of {}. Click a number or scroll to change it = Área de trabalho {} de {}. Clique em um número ou role para mudar
+Distance of the top bar from the edge = Distância da barra superior até a borda
+0 fills the screen from side to side = 0 preenche a tela de ponta a ponta

@@ -80,6 +80,7 @@ pub const LOOK: &[(&str, &str)] = &[
     ("shell", "notchborder"),
     ("shell", "notchshadow"),
     ("shell", "notchanim"),
+    ("shell", "topgap"),
 ];
 
 /// Also part of a look, but without a row of their own in Settings: they are changed on the taskbar, in the notch, or via pickers.

@@ -5415,3 +5415,5 @@ Dots = Puntos
 Button for a new desktop = Botón para un escritorio nuevo
 Added. It appears when AetherRS is the desktop = Añadido. Aparece cuando AetherRS es el escritorio
 Desktop {} of {}. Click a number or scroll to change it = Escritorio {} de {}. Haz clic en un número o desplázate para cambiar
+Distance of the top bar from the edge = Distancia de la barra superior al borde
+0 fills the screen from side to side = 0 ocupa la pantalla de lado a lado

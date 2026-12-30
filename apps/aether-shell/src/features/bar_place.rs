@@ -138,7 +138,8 @@ fn margin_more() -> i32 {
 pub fn main_reserved() -> [i32; 4] {
     let floating = bar_h() + s(MARGIN_B as f32) + s(aether_shell_rt::bar::RESERVE_GAP as f32) + margin_more();
     if MODE.get() == aether_shell_rt::bar::MODE_SPLIT {
-        return [floating, slim_h(), 0, 0];
+        let gap = top_gap();
+        return [floating, slim_h() + if gap > 0 { gap + s(aether_shell_rt::bar::RESERVE_GAP as f32) } else { 0 }, 0, 0];
     }
     let mut out = [0; 4];
     out[main_edge() as usize] = if MODE.get() == MODE_CLASSIC { bar_h() } else { floating };
@@ -163,6 +164,11 @@ pub fn reserved_sides() -> (i32, i32) {
 /// Height of the slim upper bar of "Top bar and dock".
 pub fn slim_h() -> i32 {
     s(if SMALL.get() { 32.0 } else { 38.0 } * (aether_shell_rt::prefs::TOP_SIZE.get() as f32 / 100.0)).max(s(32.0))
+}
+
+/// How far the upper bar of "Top bar and dock" is from the edges of the screen. 0 = it fills them from side to side.
+pub fn top_gap() -> i32 {
+    s(look(Look::TopGap) as f32)
 }
 
 /// Screen space kept free for the taskbar: (at the top, at the bottom).

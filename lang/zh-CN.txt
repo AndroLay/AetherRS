@@ -5415,3 +5415,5 @@ Dots = 圆点
 Button for a new desktop = 新建桌面按钮
 Added. It appears when AetherRS is the desktop = 已添加。当 AetherRS 作为桌面时显示
 Desktop {} of {}. Click a number or scroll to change it = 桌面 {}/{}。点击数字或滚动切换
+Distance of the top bar from the edge = 顶部栏与边缘的距离
+0 fills the screen from side to side = 0 表示从左到右铺满屏幕

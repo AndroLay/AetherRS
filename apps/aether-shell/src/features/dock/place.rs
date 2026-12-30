@@ -294,13 +294,14 @@ fn place_bar(mon: RECT, up: bool) {
     if split {
         // The slim bar: the app in front on the left, the tray and the clock on the right. Start, search, and task view
         // stay with the apps in the dock.
+        let gap = crate::features::bar_place::top_gap();
         {
             let mut pills = PILLS.borrow_mut();
             let p = &mut pills[2];
-            (p.x, p.y, p.w, p.ht, p.want) = (mx, mon.top, sw, crate::features::bar_place::slim_h(), true);
+            (p.x, p.y, p.w, p.ht, p.want) = (mx + gap, mon.top + gap, sw - 2 * gap, crate::features::bar_place::slim_h(), true);
         }
         place_group(aether_shell_rt::bar::G_TITLE, 2, sf(8.0));
-        place_group(G_TRAY, 2, sw as f32 - sf(8.0) - gw[G_TRAY as usize]);
+        place_group(G_TRAY, 2, (sw - 2 * gap) as f32 - sf(8.0) - gw[G_TRAY as usize]);
         has[G_TRAY as usize] = false; // it is placed
         if !has.contains(&true) {
             return;

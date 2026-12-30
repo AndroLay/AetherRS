@@ -105,6 +105,11 @@ pub(super) fn nt_ear(h: f32) -> f32 {
 fn nt_place(st: i32) -> (f32, f32) {
     let hangs = crate::prefs::NOTCH_SHAPE.get() != 0;
     let bar = crate::hooks::reserved().0;
+    let gap = crate::prefs::look(crate::bar_fields::Look::TopGap);
+    if in_bar() && gap > 0 && st != NT_OPEN {
+        // The bar floats, so what lies in it is round on all sides: half of the 4 it is lower, above it.
+        return (s(gap as f32 + 2.0) as f32, 1.0);
+    }
     let y = if in_bar() {
         0
     } else {
