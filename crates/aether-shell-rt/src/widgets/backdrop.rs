@@ -7,6 +7,7 @@ use crate::prelude::*;
 use crate::theme::{LIGHT, PALETTE, Palette};
 use crate::win::sf;
 use super::board::{wg_id_for_pill, wg_style};
+use super::kit::rim;
 use super::moving::wg_is_edit_mode;
 use super::nodes::draw_ellipse_br;
 use super::state::WG;
@@ -123,11 +124,7 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
         };
         fill_rr(0.0, 0.0, fw, fh, rad, rgb_to_d2d(bg_rgb, a), 1.0);
         if st.border {
-            if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
-                set_color(border_col, 1.0);
-                let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
-                unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
-            }
+            rim(fw, fh, rad, border_col, 1.0);
         }
     } else {
         match st.surface {
@@ -138,22 +135,14 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
                         let hover_bg = if LIGHT.get() { rgba(255, 255, 255, 0.18) } else { rgba(255, 255, 255, 0.06) };
                         fill_rr(0.0, 0.0, fw, fh, rad, hover_bg, 1.0);
                     }
-                    if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
-                        set_color(border_col, if st.border { 0.85 } else { 0.65 });
-                        let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
-                        unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
-                    }
+                    rim(fw, fh, rad, border_col, if st.border { 0.85 } else { 0.65 });
                 }
             }
             WidgetSurface::Solid => {
                 let fill = if LIGHT.get() { rgba(248, 249, 252, 0.96) } else { rgba(24, 26, 32, 0.96) };
                 fill_rr(0.0, 0.0, fw, fh, rad, fill, 1.0);
                 if st.border {
-                    if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
-                        set_color(border_col, 1.0);
-                        let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
-                        unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
-                    }
+                    rim(fw, fh, rad, border_col, 1.0);
                 }
             }
             WidgetSurface::Tinted => {
@@ -169,11 +158,7 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
                 let tint_a = if LIGHT.get() { 0.14 } else { 0.16 };
                 fill_rr(0.0, 0.0, fw, fh, rad, D2D1_COLOR_F { r: acc.r, g: acc.g, b: acc.b, a: tint_a }, 1.0);
                 if st.border {
-                    if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
-                        set_color(border_col, 1.0);
-                        let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
-                        unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
-                    }
+                    rim(fw, fh, rad, border_col, 1.0);
                 }
             }
             WidgetSurface::Glass => {
@@ -182,18 +167,14 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
                     fill.a = if LIGHT.get() { 0.72 } else { 0.66 };
                     fill_rr(0.0, 0.0, fw, fh, rad, fill, 1.0);
                     if st.border {
-                        if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
-                            let rim = if st.border_rgb.is_some() || st.accent_rgb.is_some() {
-                                border_col
-                            } else if LIGHT.get() {
-                                rgba(0, 0, 0, 0.14)
-                            } else {
-                                rgba(255, 255, 255, 0.22)
-                            };
-                            set_color(rim, 1.0);
-                            let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
-                            unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
-                        }
+                        let edge = if st.border_rgb.is_some() || st.accent_rgb.is_some() {
+                            border_col
+                        } else if LIGHT.get() {
+                            rgba(0, 0, 0, 0.14)
+                        } else {
+                            rgba(255, 255, 255, 0.22)
+                        };
+                        rim(fw, fh, rad, edge, 1.0);
                     }
                 } else if st.border && st.border_rgb.is_none() && st.accent_rgb.is_none() {
                     surface(0.0, 0.0, fw, fh, rad, pal.veil);
@@ -201,11 +182,7 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
                     mica_fill(0.0, 0.0, fw, fh, rad);
                     fill_rr(0.0, 0.0, fw, fh, rad, pal.veil, 1.0);
                     if st.border {
-                        if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
-                            set_color(border_col, 1.0);
-                            let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
-                            unsafe { rt.DrawRoundedRectangle(&wg_rrect(0.5, 0.5, fw - 0.5, fh - 0.5, rr), br, 1.0, None::<&ID2D1StrokeStyle>) };
-                        }
+                        rim(fw, fh, rad, border_col, 1.0);
                     }
                 }
             }

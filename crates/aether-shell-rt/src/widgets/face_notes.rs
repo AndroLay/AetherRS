@@ -1,9 +1,9 @@
 //! Notes, tasks and the sticky note.
 
 use aether_shell_core::agenda::Task;
-use crate::drawing::{TF_GLYPH_SM, fill_rr, glyph, rf, text_wrap};
+use crate::drawing::{TF_GLYPH_SM, glyph, rf, text_wrap};
 use crate::win::sf;
-use super::kit::{Al, BOLD, Cx, ORANGE, REG, SEMI, arc, col, disc, fade, wf};
+use super::kit::{Al, BOLD, Cx, ORANGE, REG, SEMI, arc, col, disc, fade, hairline, wf};
 use super::texts::{cached_sticky, cached_tasks, read_notes_lines};
 
 pub(super) fn x_notes(c: &mut Cx) {
@@ -18,7 +18,7 @@ pub(super) fn x_notes(c: &mut Cx) {
         let y = 38.0 + i as f32 * 28.0;
         c.t(l, 12.5, if i == 0 { SEMI } else { REG }, Al::L, [16.0, y, r, y + 26.0], c.pal.text);
         if i + 1 < lines.len().min(rows) {
-            fill_rr(sf(16.0), sf(y + 27.0), c.w - sf(16.0), sf(y + 27.0) + 1.0, 0.0, fade(c.pal.text, 0.10), 1.0);
+            hairline(sf(16.0), sf(y + 27.0), c.w - sf(16.0), fade(c.pal.text, 0.10));
         }
     }
     c.bg = Some("cmd:edit_notes".into());

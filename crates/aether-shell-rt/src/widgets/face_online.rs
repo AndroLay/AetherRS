@@ -8,7 +8,7 @@ use crate::win::sf;
 use super::face_clock::{clock_text, local_time, unix_now, wday};
 use super::face_controls::dark_now;
 use super::feeds::{Feed, Game, Quote, Weather, extra, feed_want};
-use super::kit::{Al, BOLD, Cx, GREEN, RED, REG, SEMI, THIN, col, disc, fade, path, spark, wf};
+use super::kit::{Al, BOLD, Cx, GREEN, RED, REG, SEMI, THIN, col, disc, fade, hairline, path, spark, wf};
 use super::online::{online_source, weather_auto, weather_city};
 
 /// Weather picture centred on (cx, cy); `r` is about half its size (pixels).
@@ -133,7 +133,7 @@ pub(super) fn x_weather(c: &mut Cx) {
     }
     if c.h > sf(250.0) {
         // Large: the same days as rows with their whole range.
-        fill_rr(sf(16.0), sf(146.0), sf(r), sf(146.0) + 1.0, 0.0, fade(ink, 0.25), 1.0);
+        hairline(sf(16.0), sf(146.0), sf(r), fade(ink, 0.25));
         let lo = w.days.iter().map(|d| d.2).fold(f64::MAX, f64::min);
         let hi = w.days.iter().map(|d| d.3).fold(f64::MIN, f64::max).max(lo + 1.0);
         for (i, (wd, code, a, b)) in w.days.iter().take(5).enumerate() {

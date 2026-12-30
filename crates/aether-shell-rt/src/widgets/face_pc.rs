@@ -8,7 +8,7 @@ use crate::sys_metrics::{CPU, GPU, RAM};
 use crate::win::sf;
 use super::feeds::{Feed, extra, feed_want, tick_now};
 use super::kit::{Al, BLUE, BOLD, Cx, GREEN, ORANGE, RED, REG, SEMI, TEAL, VIOLET, col, disc, fade, gauge, graph};
-use super::samples::{HIST_LEN, hist};
+use super::samples::{Track, hist};
 
 /// Developer Information widget (OS build, live CPU/RAM, uptime, quick developer tools).
 pub(super) fn x_devinfo(c: &mut Cx) {
@@ -70,7 +70,7 @@ pub(super) fn x_load(c: &mut Cx, which: usize, name: &str, now: f32, tint: u32) 
     c.t(&shown, 32.0, SEMI, Al::L, [14.0, 27.0, r, 67.0], c.pal.text);
     let mut v = hist(which);
     if c.preview && v.len() < 8 {
-        v = (0..HIST_LEN).map(|i| 34.0 + 22.0 * (i as f32 * 0.42).sin() + 9.0 * (i as f32 * 1.3).cos()).collect();
+        v = Track::made(|i| 34.0 + 22.0 * (i * 0.42).sin() + 9.0 * (i * 1.3).cos());
     }
     graph([sf(15.0), sf(76.0), c.w - sf(15.0), c.h - sf(15.0)], &v, 100.0, k);
     c.bg = Some("app:taskmgr".into());
@@ -78,7 +78,7 @@ pub(super) fn x_load(c: &mut Cx, which: usize, name: &str, now: f32, tint: u32) 
 
 /// Small network card: both speeds, one above the other.
 fn x_network_small(c: &mut Cx) {
-    let last = |v: Vec<f32>, demo: f32| v.last().copied().or(c.preview.then_some(demo)).map_or("…".to_string(), wl::speed_text);
+    let last = |v: Track, demo: f32| v.last().copied().or(c.preview.then_some(demo)).map_or("…".to_string(), wl::speed_text);
     c.t("Network", 12.0, SEMI, Al::L, [15.0, 12.0, 136.0, 29.0], c.pal.text);
     for (i, (v, g, tint, lab)) in [(last(hist(3), 9.0e5), 0xE74Bu16, TEAL, "Download"), (last(hist(4), 2.0e5), 0xE74A, VIOLET, "Upload")].into_iter().enumerate() {
         let y = 40.0 + i as f32 * 48.0;
@@ -96,8 +96,8 @@ pub(super) fn x_network(c: &mut Cx) {
     }
     let (mut rx, mut tx) = (hist(3), hist(4));
     if c.preview && rx.len() < 8 {
-        rx = (0..HIST_LEN).map(|i| 9.0e5 + 6.0e5 * (i as f32 * 0.35).sin()).collect();
-        tx = (0..HIST_LEN).map(|i| 2.2e5 + 1.2e5 * (i as f32 * 0.5).cos()).collect();
+        rx = Track::made(|i| 9.0e5 + 6.0e5 * (i * 0.35).sin());
+        tx = Track::made(|i| 2.2e5 + 1.2e5 * (i * 0.5).cos());
     }
     let r = c.wd() - 16.0;
     let mid = c.wd() / 2.0;

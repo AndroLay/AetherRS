@@ -2,13 +2,12 @@
 
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT, DWRITE_TEXT_ALIGNMENT_TRAILING};
 use aether_widget_sdk::WidgetStyle;
-use crate::drawing::{BR, D2D, RT, fill_rr, make_format, round_ends, set_color, text};
+use crate::drawing::{BR, D2D, RT, fill_rr, make_format, round_ends, set_color, stroke_rr, text};
 use crate::prelude::*;
 use crate::theme::Palette;
 use crate::win::sf;
 use super::act::ActionHit;
 use super::backdrop::{rgb_to_d2d, wg_rrect};
-use super::samples::HIST_LEN;
 
 pub(super) const THIN: i32 = 300;
 pub(super) const REG: i32 = 400;
@@ -192,30 +191,46 @@ pub(super) fn gauge(cx: f32, cy: f32, r: f32, v: f32, thick: f32, c: D2D1_COLOR_
     }
 }
 
+/// A line one screen pixel high at `y`, on whole pixels, so that it is sharp at every display scale.
+pub(super) fn hairline(l: f32, y: f32, r: f32, c: D2D1_COLOR_F) {
+    let y = y.round();
+    fill_rr(l, y, r, y + 1.0, 0.0, c, 1.0);
+}
+
+/// The one-pixel edge around a card of `w` x `h`, on whole pixels.
+pub(super) fn rim(w: f32, h: f32, rad: f32, c: D2D1_COLOR_F, mul: f32) {
+    stroke_rr(0.5, 0.5, w - 0.5, h - 0.5, (rad - 0.5).max(0.0), c, mul, 1.0);
+}
+
+/// How many values a graph shows.
+const GRAPH_LEN: usize = 48;
+
 /// Filled line graph inside `r` (pixels) with subtle grid guides and live endpoint dot; `max` is the top of the scale.
 pub(super) fn graph(r: [f32; 4], v: &[f32], max: f32, c: D2D1_COLOR_F) {
     let (w, h) = (r[2] - r[0], r[3] - r[1]);
     for frac in [0.25f32, 0.5, 0.75] {
-        let gy = r[3] - h * frac;
-        fill_rr(r[0], gy, r[2], gy + 1.0, 0.0, fade(c, 0.10), 1.0);
+        hairline(r[0], r[3] - h * frac, r[2], fade(c, 0.10));
     }
-    fill_rr(r[0], r[3] - 1.0, r[2], r[3], 0.0, fade(c, 0.25), 1.0);
-    if v.len() < 2 {
+    hairline(r[0], r[3] - 1.0, r[2], fade(c, 0.25));
+    let v = &v[v.len().saturating_sub(GRAPH_LEN)..];
+    let n = v.len();
+    if n < 2 {
         return;
     }
-    let step = w / (HIST_LEN - 1) as f32;
-    let x0 = r[2] - step * (v.len() - 1) as f32;
-    let line: Vec<(f32, f32)> =
-        v.iter().enumerate().map(|(i, y)| (x0 + step * i as f32, r[3] - h * (y / max.max(0.001)).clamp(0.0, 1.0))).collect();
-    let mut area = line.clone();
-    area.push((r[2], r[3]));
-    area.push((x0, r[3]));
-    path(&area, 0.0, fade(c, 0.24), true);
-    path(&line, sf(2.0), c, false);
-    if let Some(&(lx, ly)) = line.last() {
-        disc(lx, ly, sf(4.2), fade(c, 0.26));
-        disc(lx, ly, sf(2.4), c);
+    let step = w / (GRAPH_LEN - 1) as f32;
+    let x0 = r[2] - step * (n - 1) as f32;
+    // The line, then the two corners below it that close the area.
+    let mut pts = [(0.0f32, 0.0f32); GRAPH_LEN + 2];
+    for (i, (p, y)) in pts.iter_mut().zip(v).enumerate() {
+        *p = (x0 + step * i as f32, r[3] - h * (y / max.max(0.001)).clamp(0.0, 1.0));
     }
+    pts[n] = (r[2], r[3]);
+    pts[n + 1] = (x0, r[3]);
+    path(&pts[..n + 2], 0.0, fade(c, 0.24), true);
+    path(&pts[..n], sf(2.0), c, false);
+    let (lx, ly) = pts[n - 1];
+    disc(lx, ly, sf(4.2), fade(c, 0.26));
+    disc(lx, ly, sf(2.4), c);
 }
 
 /// A line over its own range, filling the box.
