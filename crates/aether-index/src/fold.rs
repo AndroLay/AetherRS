@@ -47,7 +47,8 @@ fn plain(c: char) -> char {
     }
 }
 
-fn push(c: char, out: &mut String) {
+/// Add a letter in the form for comparing.
+pub(crate) fn push(c: char, out: &mut String) {
     if c.is_ascii() {
         return out.push(c.to_ascii_lowercase());
     }

@@ -10,7 +10,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-/// Larger files are skipped, as are results beyond `MAX_HITS`.
+use crate::fold::fold;
+use crate::search::Word;
+use crate::text::{Looking, pieces};
+
+/// Larger documents are skipped, because they are unpacked in memory. Plain text can have any size. Results beyond `MAX_HITS` are
+/// skipped too.
 const MAX_FILE: u64 = 32 << 20;
 pub const MAX_HITS: usize = 500;
 /// Upper limit for the unpacked text of one document part.
@@ -43,7 +48,7 @@ pub struct Found {
     pub paths: Vec<String>,
     /// Files left alone because they are only in the cloud.
     pub cloud: usize,
-    /// Files left alone because they are larger than `MAX_FILE`.
+    /// Documents left alone because they are larger than `MAX_FILE`.
     pub big: usize,
     /// More than `MAX_HITS` files matched.
     pub more: bool,
@@ -51,7 +56,7 @@ pub struct Found {
 
 /// Every file below `root` whose text contains `needle`, ignoring case. Blocks: call it from a worker thread.
 pub fn find(root: &Path, needle: &str, stop: &AtomicBool) -> Found {
-    let needle = needle.to_lowercase();
+    let words = &[Word::new(needle)];
     let root = &long_path(root);
     let mut files: Vec<PathBuf> = Vec::new();
     let (mut cloud, mut big) = (0, 0);
@@ -72,7 +77,7 @@ pub fn find(root: &Path, needle: &str, stop: &AtomicBool) -> Found {
             } else if a & CLOUD_ONLY != 0 {
                 cloud += 1;
             } else if m.len() > 0 && !known_binary(&e.path()) {
-                if m.len() <= MAX_FILE { files.push(e.path()) } else { big += 1 }
+                if m.len() <= MAX_FILE || document(&ext_of(&e.path())).is_none() { files.push(e.path()) } else { big += 1 }
             }
         }
     }
@@ -85,7 +90,7 @@ pub fn find(root: &Path, needle: &str, stop: &AtomicBool) -> Found {
             s.spawn(|| {
                 while !stop.load(Ordering::Relaxed) && !full.load(Ordering::Relaxed) {
                     let Some(p) = files.get(next.fetch_add(1, Ordering::Relaxed)) else { return };
-                    if file_has(p, &needle) {
+                    if file_has(p, words, &|| stop.load(Ordering::Relaxed) || full.load(Ordering::Relaxed)) == Some(true) {
                         let mut h = hits.lock().unwrap_or_else(|e| e.into_inner());
                         if h.len() == MAX_HITS {
                             full.store(true, Ordering::Relaxed);
@@ -126,56 +131,56 @@ pub fn known_binary(p: &Path) -> bool {
     !e.is_empty() && SKIP.contains(&format!(" {e} "))
 }
 
-pub fn file_has(p: &Path, needle: &str) -> bool {
-    if known_binary(p) {
-        return false;
-    }
-    if let Ok(md) = std::fs::metadata(p) {
-        use std::os::windows::fs::MetadataExt;
-        if md.is_dir() || md.len() == 0 || md.len() > MAX_FILE || (md.file_attributes() & CLOUD_ONLY) != 0 {
-            return false;
-        }
-    }
-    let e = ext_of(p);
-    let parts: fn(&str) -> bool = match e.as_str() {
+/// The parts of a document that hold its text. None: it is no document, but perhaps plain text.
+fn document(ext: &str) -> Option<fn(&str) -> bool> {
+    Some(match ext {
         "docx" | "docm" | "dotx" => |n| n.starts_with("word/") && n.ends_with(".xml") && !n.contains("/theme/") && !n.contains("tyles"),
         "xlsx" | "xlsm" => |n| n == "xl/sharedStrings.xml" || n.starts_with("xl/worksheets/sheet"),
         "pptx" | "pptm" => |n| n.starts_with("ppt/slides/slide") || n.starts_with("ppt/notesSlides/notes"),
         "odt" | "ods" | "odp" => |n| n == "content.xml",
         "epub" => |n| n.ends_with(".xhtml") || n.ends_with(".html") || n.ends_with(".htm"),
-        _ => return std::fs::read(p).is_ok_and(|b| text_has(&b, needle)),
-    };
-    let Ok(b) = std::fs::read(p) else { return false };
-    zip_entries(&b).iter().filter(|z| parts(&z.name)).any(|z| {
-        z.unpack(&b).is_some_and(|x| xml_text(&String::from_utf8_lossy(&x)).to_lowercase().contains(needle))
+        _ => return None,
     })
 }
 
-/// `needle` must be lower case. False for binary data.
-pub fn text_has(b: &[u8], needle: &str) -> bool {
-    let wide = |big: bool| {
-        let u: Vec<u16> = b[2..]
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&c| if big { u16::from_be_bytes(c) } else { u16::from_le_bytes(c) })
-            .collect();
-        String::from_utf16_lossy(&u).to_lowercase().contains(needle)
+/// Does the file have all these words in its text? None: `stop` said so before that was clear.
+pub fn file_has(p: &Path, words: &[Word], stop: &dyn Fn() -> bool) -> Option<bool> {
+    let mut looking = Looking::new(words);
+    let longest = looking.longest();
+    read_text(p, longest, stop, &mut |text| {
+        looking.look(text);
+        !looking.found_all()
+    })?;
+    Some(looking.found_all())
+}
+
+/// Give the text of a file to `each`, piece by piece, until it doesn't want more. A file that is only in the cloud isn't opened. False:
+/// there may be text in it that couldn't be read. None: `stop` said so.
+fn read_text(p: &Path, longest: usize, stop: &dyn Fn() -> bool, each: &mut dyn FnMut(&str) -> bool) -> Option<bool> {
+    let about = std::fs::metadata(p).ok().filter(|m| !m.is_dir() && m.len() > 0 && m.file_attributes() & CLOUD_ONLY == 0);
+    let Some(about) = about.filter(|_| !known_binary(p)) else { return Some(false) };
+    let Some(parts) = document(&ext_of(p)) else {
+        return std::fs::File::open(p).map_or(Some(false), |file| pieces(file, longest, stop, each));
     };
-    if b.starts_with(&[0xFF, 0xFE]) {
-        return wide(false);
+    if about.len() > MAX_FILE {
+        return Some(false);
     }
-    if b.starts_with(&[0xFE, 0xFF]) {
-        return wide(true);
+    let Ok(b) = std::fs::read(p) else { return Some(false) };
+    let entries = zip_entries(&b);
+    let mut whole = !entries.is_empty();
+    for z in entries.iter().filter(|z| parts(&z.name)) {
+        if stop() {
+            return None;
+        }
+        let Some(x) = z.unpack(&b) else {
+            whole = false;
+            continue;
+        };
+        if !each(&fold(&xml_text(&String::from_utf8_lossy(&x)))) {
+            break;
+        }
     }
-    if b[..b.len().min(8192)].contains(&0) {
-        return false;
-    }
-    match std::str::from_utf8(b) {
-        Ok(s) => s.to_lowercase().contains(needle),
-        // Older files in a Windows code page: Western letters match, which covers nearly all of them.
-        Err(_) => b.iter().map(|&c| c as char).collect::<String>().to_lowercase().contains(needle),
-    }
+    Some(whole)
 }
 
 /// The text of a document part: tags removed, paragraphs and cells kept apart.
@@ -416,9 +421,6 @@ mod tests {
     fn document_text() {
         assert_eq!(xml_text("<w:p><w:r><w:t>ze</w:t></w:r><w:r><w:t>bra &amp; co</w:t></w:r></w:p>").trim(), "zebra & co");
         assert_eq!(xml_text("a &#233; &#x41; &bogus; b"), "a é A &bogus; b");
-        assert!(text_has(b"\xFF\xFEZ\0e\0b\0", "zeb"));
-        assert!(!text_has(b"ze\0bra zebra", "zebra"));
-        assert!(text_has("Crème BRÛLÉE".as_bytes(), "brûlée"));
     }
 
     #[test]

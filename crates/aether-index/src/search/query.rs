@@ -57,7 +57,15 @@ impl Query {
             } else {
                 Want::parse(body)
             };
-            out.filters.push(Filter { not, want });
+            // A file is read once, however many words are looked for in it.
+            let words = out.filters.iter_mut().find_map(|f| match &mut f.want {
+                Want::Content(words) if !f.not && !not => Some(words),
+                _ => None,
+            });
+            match (words, want) {
+                (Some(words), Want::Content(more)) => words.extend(more),
+                (_, want) => out.filters.push(Filter { not, want }),
+            }
         }
         out.filters.sort_by_key(Filter::cost);
         out
@@ -91,7 +99,7 @@ impl Query {
     /// filter needs it, `late` only before one that asks the disk.
     pub fn passes<'a>(&self, name: &str, about: About, dir: impl FnOnce() -> Cow<'a, str>, late: impl Fn() -> bool) -> Passed {
         let cheap = self.filters.partition_point(|f| f.cost() == Cost::Name);
-        if !self.filters[..cheap].iter().all(|f| f.fits(name, "", &about)) {
+        if !self.filters[..cheap].iter().all(|f| f.fits(name, "", &about, &late) == Some(true)) {
             return Passed::No;
         }
         if cheap == self.filters.len() {
@@ -102,8 +110,10 @@ impl Query {
             if f.cost() >= Cost::Disk && !f.is_known(&about) && late() {
                 return Passed::Late;
             }
-            if !f.fits(name, &dir, &about) {
-                return Passed::No;
+            match f.fits(name, &dir, &about, &late) {
+                Some(true) => {}
+                Some(false) => return Passed::No,
+                None => return Passed::Late,
             }
         }
         Passed::Yes
@@ -170,6 +180,14 @@ mod tests {
 
     fn cut(text: &str) -> Vec<String> {
         parts(text).into_iter().map(|p| p.1).collect()
+    }
+
+    #[test]
+    fn words_in_the_text_are_looked_for_together() {
+        let q = Query::parse("content:tax -content:draft content:\"two words\"");
+        let wants: Vec<_> = q.filters.iter().map(|f| (f.not, &f.want)).collect();
+        let words = |w: &[&str]| Want::Content(w.iter().map(|w| Word::new(w)).collect());
+        assert_eq!(wants, [(false, &words(&["tax", "two words"])), (true, &words(&["draft"]))]);
     }
 
     #[test]

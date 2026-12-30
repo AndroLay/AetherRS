@@ -7,6 +7,7 @@ pub mod fold;
 pub mod live;
 pub mod pcindex;
 pub mod search;
+mod text;
 
 pub mod query {
     /// Folders that only add noise: version control, packages, Windows' own stores.

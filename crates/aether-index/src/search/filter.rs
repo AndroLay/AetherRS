@@ -39,7 +39,8 @@ pub(super) enum Want {
     /// Changed (or made) at most this many seconds ago.
     Age { made: bool, secs: u64 },
     Hidden(bool),
-    Content(String),
+    /// All of these words are in the text of the file.
+    Content(Vec<Word>),
     /// A value that means nothing.
     Nothing,
 }
@@ -77,7 +78,7 @@ impl Want {
         } else if let Some(v) = value(&["created:"]) {
             age(v).map_or(Want::Nothing, |secs| Want::Age { made: true, secs })
         } else if let Some(v) = value(&["content:"]) {
-            Some(v.trim()).filter(|v| !v.is_empty()).map_or(Want::Nothing, |v| Want::Content(v.to_string()))
+            Some(v.trim()).filter(|v| !v.is_empty()).map_or(Want::Nothing, |v| Want::Content(vec![Word::new(v)]))
         } else {
             word(text, Want::Text)
         }
@@ -99,28 +100,28 @@ impl Filter {
         matches!(self.want, Want::Age { made: false, .. }) && about.changed.is_some()
     }
 
-    /// `dir` is only looked at from `Cost::Path` on.
-    pub fn fits(&self, name: &str, dir: &str, about: &About) -> bool {
+    /// `dir` is only looked at from `Cost::Path` on. None: the file was being read when it got too late.
+    pub fn fits(&self, name: &str, dir: &str, about: &About, late: &dyn Fn() -> bool) -> Option<bool> {
         let (is_dir, size) = (about.is_dir, about.size);
         let path = || Path::new(dir).join(name);
-        self.not
-            != match &self.want {
-                Want::Ext(ends) => name.rsplit_once('.').is_some_and(|(_, end)| ends.iter().any(|e| end.eq_ignore_ascii_case(e))),
-                Want::File => !is_dir,
-                Want::Kind(kind) => kind.matches(name, is_dir),
-                Want::Size(from, to) => !is_dir && (*from..=*to).contains(&size),
-                Want::Folder(part) => part.is_in(dir),
-                Want::Text(part) => part.is_in(name) || part.is_in(dir),
-                Want::Tagged(paths) => paths.contains(&path().to_string_lossy().to_ascii_lowercase()),
-                Want::Age { made, secs } => match about.changed.filter(|_| !made) {
-                    // A time in the future counts as now.
-                    Some(changed) => u64::from(now().saturating_sub(changed)) * 60 <= *secs,
-                    None => is_younger(&path(), *made, *secs),
-                },
-                Want::Hidden(want) => is_hidden(&path()) == *want,
-                Want::Content(part) => !is_dir && crate::content::file_has(&path(), part),
-                Want::Nothing => false,
-            }
+        let fits = match &self.want {
+            Want::Ext(ends) => name.rsplit_once('.').is_some_and(|(_, end)| ends.iter().any(|e| end.eq_ignore_ascii_case(e))),
+            Want::File => !is_dir,
+            Want::Kind(kind) => kind.matches(name, is_dir),
+            Want::Size(from, to) => !is_dir && (*from..=*to).contains(&size),
+            Want::Folder(part) => part.is_in(dir),
+            Want::Text(part) => part.is_in(name) || part.is_in(dir),
+            Want::Tagged(paths) => paths.contains(&path().to_string_lossy().to_ascii_lowercase()),
+            Want::Age { made, secs } => match about.changed.filter(|_| !made) {
+                // A time in the future counts as now.
+                Some(changed) => u64::from(now().saturating_sub(changed)) * 60 <= *secs,
+                None => is_younger(&path(), *made, *secs),
+            },
+            Want::Hidden(want) => is_hidden(&path()) == *want,
+            Want::Content(words) => !is_dir && crate::content::file_has(&path(), words, late)?,
+            Want::Nothing => false,
+        };
+        Some(self.not != fits)
     }
 }
 
@@ -226,7 +227,7 @@ mod tests {
     #[test]
     fn a_known_date_is_not_asked_for() {
         let filter = Filter { not: false, want: Want::parse("modified:today") };
-        let fits = |changed| filter.fits("not there.txt", r"C:\nowhere", &About { changed, ..Default::default() });
+        let fits = |changed| filter.fits("not there.txt", r"C:\nowhere", &About { changed, ..Default::default() }, &|| false).unwrap();
         assert!(fits(Some(now())) && fits(Some(now() + 90)) && fits(Some(now() - 23 * 60)));
         assert!(!fits(Some(now() - 25 * 60)));
         assert!(!fits(None), "there is no such file on the disk");

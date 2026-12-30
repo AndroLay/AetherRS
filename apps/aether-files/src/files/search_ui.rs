@@ -206,8 +206,8 @@ fn show_read(w: &mut FmWin, r: Read) {
     };
     let big = match r.found.big {
         0 => None,
-        1 => Some("1 file larger than 32 MB was not searched".to_string()),
-        n => Some(format!("{n} files larger than 32 MB were not searched")),
+        1 => Some("1 document larger than 32 MB was not searched".to_string()),
+        n => Some(format!("{n} documents larger than 32 MB were not searched")),
     };
     let notes: Vec<String> = [cloud, big].into_iter().flatten().map(|n| crate::lang::tr(&n).into_owned()).collect();
     if !notes.is_empty() {
