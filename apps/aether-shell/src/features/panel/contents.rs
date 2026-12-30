@@ -40,6 +40,26 @@ pub(super) fn activate(id: i32) {
     serve();
 }
 
+/// The content lets go of everything it holds: the panel closes, or another content takes its place.
+pub(super) fn leave(id: i32) {
+    match id {
+        PN_START => {
+            FULLSCREEN_START_PEEK.set(false);
+            kill_timer(T_NL);
+            kill_timer(T_NL_ICON);
+            nl_api_close();
+            start_reset();
+        }
+        PN_QS => {
+            qs_sub::close();
+            // release the WMI brightness connection: nothing keeps working while the panel is closed
+            qs_release();
+        }
+        PN_CAL => calendar::cal_on_close(),
+        _ => {}
+    }
+}
+
 /// A tile of Quick Settings was held down.
 pub(super) fn hold(id: i32) {
     qs_tile_hold(id);

@@ -110,21 +110,7 @@ pub fn panel_close() {
     }
     boost_set(false);
     sub_anim_stop();
-    if was == PN_START {
-        FULLSCREEN_START_PEEK.set(false);
-        kill_timer(T_NL);
-        kill_timer(T_NL_ICON);
-        nl_api_close();
-        start_reset();
-    }
-    // release the WMI brightness connection: nothing keeps working while the panel is closed
-    if was == PN_QS {
-        crate::shell::qs_sub::close();
-        qs_release();
-    }
-    if was == PN_CAL {
-        crate::shell::calendar::cal_on_close();
-    }
+    contents::leave(was);
     if restore_fullscreen_mica {
         mica_restore_wallpaper();
     }
@@ -165,7 +151,10 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
         }
     }
     // has to come before apply_pills: TopBlocked reads PANEL_OPEN
-    PANEL_OPEN.set(id);
+    let was = PANEL_OPEN.replace(id);
+    if was != id {
+        contents::leave(was);
+    }
     let from = crate::shell::core_c2::OPEN_FROM.take().unwrap_or_else(crate::shell::core_c2::main_edge);
     with(|s| s.open(anchor_x, bar_top, from, aether_core::anim::is_enabled(), Instant::now()));
     PAN_HOV.set(-1);
