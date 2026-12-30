@@ -301,6 +301,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             }
             return LRESULT(0);
         }
+        WM_CAPTURECHANGED if lp.0 != h.0 as isize => {
+            // Taken by something else while a slider or an edge was dragged: the next move must not change it any more.
+            // When the window let go itself, both are over already.
+            with(|s| s.resize = None);
+            if PAN_DRAG.replace(false) {
+                if PANEL_OPEN.get() == PN_QS {
+                    qs_drag_end();
+                }
+                panel_area::release();
+                w12_invalidate(h, None, false);
+            }
+            return LRESULT(0);
+        }
         WM_MOUSEWHEEL => {
             let delta = wheel_delta(wp);
             // screen coordinates become client coordinates

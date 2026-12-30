@@ -97,6 +97,7 @@ pub fn panel_close() {
     PAN_HOV.set(-1);
     panel_area::release();
     PAN_DRAG.set(false);
+    with(|s| s.resize = None);
     let pan = PAN.get();
     if !pan.0.is_null() {
         unsafe {
@@ -131,8 +132,6 @@ pub fn panel_close() {
     release_mem();
     // the panel's memory pages are given back 3 seconds later
     trim_soon();
-    if close_fullscreen_peek {
-    }
     // the top pills come back when nothing covers them any more
     apply_pills(false);
 }
