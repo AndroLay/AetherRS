@@ -26,9 +26,13 @@ pub(super) struct NtGeo {
     pub(super) rad: f32,
     pub(super) e: f32,
     pub(super) a: f32,
+    /// How far below the edge of the screen.
+    pub(super) y: f32,
+    /// 0: a hanging shape is part of the edge above it. 1: it has left it and is round at the top as well.
+    pub(super) loose: f32,
 }
 
-pub(super) const NT_GEO_ZERO: NtGeo = NtGeo { w: 0.0, h: 0.0, rad: 0.0, e: 0.0, a: 0.0 };
+pub(super) const NT_GEO_ZERO: NtGeo = NtGeo { w: 0.0, h: 0.0, rad: 0.0, e: 0.0, a: 0.0, y: 0.0, loose: 0.0 };
 // Notch state used by other files.
 pub static NT_STATE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(NT_IDLE));
 /// What more than one part of the notch needs. Each page declares its own part in its own file.

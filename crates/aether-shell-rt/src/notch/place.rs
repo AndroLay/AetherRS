@@ -21,6 +21,8 @@ use super::window::notch_ensure;
 
 /// Width of the open notch, and from which width on the greeting has a place of its own.
 const NT_OPEN_W: f32 = 880.0;
+/// Room between the bar and the open notch.
+const BELOW_BAR: f32 = 7.0;
 static NT_DROP_HOLD: SyncCell<Cell<DropHold>> = SyncCell::new(Cell::new(DropHold { dragging: false, since: None }));
 static NT_FROM: SyncCell<Cell<NtGeo>> = SyncCell::new(Cell::new(NT_GEO_ZERO));
 static NT_T0: SyncCell<Cell<i64>> = SyncCell::new(Cell::new(0));
@@ -28,11 +30,15 @@ static NT_GROW: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 // Last Caps Lock state (0 off, 1 on, -1 not read yet): message only on change.
 static NT_CAPS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 
-/// The shape of a notch that is part of the upper edge of the screen.
-pub(super) fn nt_hanging(rt: &ID2D1DCRenderTarget, w: f32, h: f32, rad: f32, ear: f32, fill: D2D1_COLOR_F, line: D2D1_COLOR_F) {
-    use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_OPEN, D2D_SIZE_F};
+/// The shape of a notch that is part of the upper edge of the screen. On its way down the curve where it begins turns
+/// into round corners (`loose`, see `NtGeo`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn nt_hanging(rt: &ID2D1DCRenderTarget, w: f32, h: f32, rad: f32, ear: f32, loose: f32, fill: D2D1_COLOR_F, line: D2D1_COLOR_F) {
+    use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D_SIZE_F};
     use windows::Win32::Graphics::Direct2D::{D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE};
     let rad = aether_core::corners::round(w, h, rad, sf(1.0));
+    let top = rad * if ear > 0.0 { (loose * 2.0 - 1.0).max(0.0) } else { loose };
+    let ear = ear * (1.0 - loose * 2.0).max(0.0);
     let v = |x: f32, y: f32| Vector2 { X: x, Y: y };
     let arc = |x: f32, y: f32, r: f32, cw: bool| D2D1_ARC_SEGMENT {
         point: v(x, y),
@@ -46,9 +52,11 @@ pub(super) fn nt_hanging(rt: &ID2D1DCRenderTarget, w: f32, h: f32, rad: f32, ear
         let Ok(f) = rt.GetFactory() else { return };
         let Ok(path) = f.CreatePathGeometry() else { return };
         let Ok(sink) = path.Open() else { return };
-        sink.BeginFigure(v(-ear, 0.0), D2D1_FIGURE_BEGIN_FILLED);
+        sink.BeginFigure(v(top - ear, 0.0), D2D1_FIGURE_BEGIN_FILLED);
         if ear > 0.0 {
             sink.AddArc(&arc(0.0, ear, ear, true));
+        } else if top > 0.0 {
+            sink.AddArc(&arc(0.0, top, top, false));
         }
         sink.AddLine(v(0.0, h - rad));
         if rad > 0.0 {
@@ -58,11 +66,13 @@ pub(super) fn nt_hanging(rt: &ID2D1DCRenderTarget, w: f32, h: f32, rad: f32, ear
         if rad > 0.0 {
             sink.AddArc(&arc(w, h - rad, rad, false));
         }
-        sink.AddLine(v(w, ear));
+        sink.AddLine(v(w, ear + top));
         if ear > 0.0 {
             sink.AddArc(&arc(w + ear, 0.0, ear, true));
+        } else if top > 0.0 {
+            sink.AddArc(&arc(w - top, 0.0, top, false));
         }
-        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        sink.EndFigure(if loose > 0.0 { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
         if sink.Close().is_err() {
             return;
         }
@@ -76,13 +86,24 @@ pub(super) fn nt_hanging(rt: &ID2D1DCRenderTarget, w: f32, h: f32, rad: f32, ear
 }
 
 /// Where the notch begins: below a taskbar at the top; the notch of "Top bar and dock" lies in that bar, as on a laptop.
-pub(super) fn notch_top(mon: &RECT) -> f32 {
+/// Open, it lies below the bar for every shape, so that the bar stays in reach. Gives `y` and `loose` of `NtGeo`.
+fn nt_place(st: i32) -> (f32, f32) {
     let hangs = crate::prefs::NOTCH_SHAPE.get() != 0;
-    if hangs && MODE.get() == crate::bar::MODE_SPLIT {
-        return mon.top as f32;
+    let bar = crate::hooks::reserved().0;
+    let y = if hangs && MODE.get() == crate::bar::MODE_SPLIT {
+        0
+    } else {
+        bar + if hangs { 0 } else { s(crate::prefs::NOTCH_TOP_OFFSET.get().clamp(0, 24) as f32) }
+    };
+    if st != NT_OPEN || bar <= 0 {
+        return (y as f32, 0.0);
     }
-    let off = if hangs { 0 } else { s(crate::prefs::NOTCH_TOP_OFFSET.get().clamp(0, 24) as f32) };
-    (mon.top + crate::hooks::reserved().0 + off) as f32
+    (y.max(bar + s(BELOW_BAR)) as f32, if hangs { 1.0 } else { 0.0 })
+}
+
+/// True when the notch belongs somewhere else than where it is going to or stands.
+pub(super) fn nt_misplaced() -> bool {
+    (nt_place(NT_STATE.get()).0 - NOTCH.target.get().y).abs() > 0.5
 }
 
 /// The taskbars were arranged: a notch that is on screen goes along. Its place is worked out only when it is drawn.
@@ -93,7 +114,8 @@ pub fn notch_follow_bars() {
     if h.0.is_null() || !unsafe { IsWindowVisible(h).as_bool() && GetWindowRect(h, &mut r).is_ok() } {
         return;
     }
-    if (r.top as f32 + NOTCH.origin_y.get() - notch_top(&crate::monitors::target_monitor().monitor)).abs() > 0.5 {
+    let top = crate::monitors::target_monitor().monitor.top as f32;
+    if nt_misplaced() || (r.top as f32 + NOTCH.origin_y.get() - top - nt_cur().y).abs() > 0.5 {
         notch_invalidate();
     }
 }
@@ -261,7 +283,8 @@ impl EdgeHold {
 }
 
 pub(super) fn nt_target(st: i32) -> NtGeo {
-    let mut g = NtGeo { w: 0.0, h: 0.0, rad: 0.0, e: 0.0, a: 1.0 };
+    let (y, loose) = nt_place(st);
+    let mut g = NtGeo { a: 1.0, y, loose, ..NT_GEO_ZERO };
     match st {
         NT_IDLE => {
             // hidden: a thin fading line; notchalways=1: the line stays visible
@@ -337,7 +360,7 @@ pub(super) fn nt_target(st: i32) -> NtGeo {
             let live_base_h = (if notif_exp { 392.0 } else if low { 276.0 } else { 320.0 }) * h_scale;
             let live_h = live_base_h.clamp(220.0, 440.0);
             let edit_extra = if NOTCH.edit.on.get() { NT_EDIT_GAP + NT_EDIT_STUDIO_H } else { 0.0 };
-            let mon_h = ((mon.bottom - mon.top).max(600) as f32 / sf(1.0).max(0.5)) - 48.0;
+            let mon_h = ((mon.bottom - mon.top).max(600) as f32 / sf(1.0).max(0.5)) - 48.0 - if loose > 0.0 { y / sf(1.0) } else { 0.0 };
             let want_h = sf((live_h + edit_extra).min(mon_h).max(220.0));
             let sw = sw / nt_k();
             g.w = if sw < want_w { sw.floor() } else { want_w };
@@ -388,6 +411,8 @@ pub(super) fn nt_cur() -> NtGeo {
         rad: f.rad + (t.rad - f.rad) * k,
         e: f.e + (t.e - f.e) * kc,
         a: f.a + (t.a - f.a) * kc,
+        y: f.y + (t.y - f.y) * kc,
+        loose: f.loose + (t.loose - f.loose) * kc,
     }
 }
 
@@ -413,7 +438,12 @@ pub(super) fn nt_go(st: i32) {
     crate::media_worker::set_tl_hot(st == NT_PEEK || st == NT_OPEN);
     let to = nt_target(st);
     NOTCH.target.set(to);
-    let from = NT_FROM.get();
+    let mut from = NT_FROM.get();
+    if from.a <= 0.0 {
+        // Nobody saw it where it was; the bars may have been arranged since.
+        (from.y, from.loose) = nt_place(NT_IDLE);
+        NT_FROM.set(from);
+    }
     NT_GROW.set(to.w * to.h > from.w * from.h + 1.0);
     let wnd = NT_WND.get();
     // SAFETY: GetCapture and ReleaseCapture only read and release this thread's mouse capture.

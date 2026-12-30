@@ -9,7 +9,7 @@ use crate::win::w12_invalidate;
 use super::ids::{NTT_NOTIF, NTT_SHELF};
 use super::notes::nt_notes_load;
 use super::pages::nt_main_tab;
-use super::place::{nt_go, nt_target};
+use super::place::{nt_go, nt_misplaced, nt_target};
 use super::song::{nt_live_on, nt_viz_sync};
 use super::state::{NOTCH, NT_STATE, NT_WND, nt_alive};
 use super::window::notch_create;
@@ -62,7 +62,7 @@ pub fn notch_invalidate() {
     if NOTCH.progress.get() >= 1.0 {
         let t = nt_target(NT_STATE.get());
         let to = NOTCH.target.get();
-        if (t.w - to.w).abs() > 0.5 || (t.h - to.h).abs() > 0.5 {
+        if (t.w - to.w).abs() > 0.5 || (t.h - to.h).abs() > 0.5 || nt_misplaced() {
             nt_go(NT_STATE.get());
             return;
         }

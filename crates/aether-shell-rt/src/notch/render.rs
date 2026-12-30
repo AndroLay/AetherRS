@@ -24,7 +24,7 @@ use super::messages::nt_notif_tab;
 use super::notes::{nt_note_row, nt_note_visible, nt_notes_tab};
 use super::pages::{CARDS, PAGES, nt_cards, nt_columns, nt_content, nt_custom_tab, nt_k, nt_page_label, nt_pages};
 use super::parts::{NotchAccent, nt_card, nt_hit, nt_hover, nt_text_r};
-use super::place::{notch_top, nt_cur, nt_hanging, nt_target};
+use super::place::{nt_cur, nt_hanging, nt_target};
 use super::settings_tab::nt_settings_tab;
 use super::shelf::nt_shelf_tab;
 use super::song::{nt_always, nt_has_media};
@@ -267,7 +267,7 @@ pub(super) fn notch_render() {
         2 => (mon.right as f32 - g.w - align_margin).max(mon.left as f32 + align_margin),
         _ => mon.left as f32 + (sw as f32 - g.w) * 0.5,
     };
-    let shape_y = notch_top(&mon);
+    let shape_y = mon.top as f32 + g.y;
     let x0 = (shape_x - m).floor() as i32;
     let y0 = (shape_y - m).floor() as i32;
     let sx = shape_x - x0 as f32;
@@ -322,7 +322,7 @@ pub(super) fn notch_render() {
                 let mut sc = p.shadow;
                 sc.a *= (0.34 * shadow_k / n as f32 * g.e).clamp(0.0, 0.25);
                 // Stroke-only outer halo along the exact hanging notch/rectangle contour (zero inner bleed).
-                nt_hanging(&rt, g.w, shell_h + sf(1.0), hang_rad, ear, transparent, sc);
+                nt_hanging(&rt, g.w, shell_h + sf(1.0), hang_rad, ear, g.loose, transparent, sc);
                 let _ = sw;
             }
         } else {
@@ -369,7 +369,7 @@ pub(super) fn notch_render() {
         _ => p.line,
     };
     if hangs {
-        nt_hanging(&rt, g.w, shell_h, if crate::prefs::NOTCH_SHAPE.get() == 2 { sf(crate::prefs::NOTCH_CORNERS.get() as f32) } else { g.rad.min(shell_h * 0.5) }, ear, bg_col, border_col);
+        nt_hanging(&rt, g.w, shell_h, if crate::prefs::NOTCH_SHAPE.get() == 2 { sf(crate::prefs::NOTCH_CORNERS.get() as f32) } else { g.rad.min(shell_h * 0.5) }, ear, g.loose, bg_col, border_col);
     } else if style == 1 || style == 2 || style == 4 || crate::hooks::wallapps_live_here() {
         // Skip static wallpaper Mica so transparent/solid/custom/live-wallpaper notch looks crisp and true.
         fill_rr(0.0, 0.0, g.w, shell_h, g.rad, bg_col, 1.0);

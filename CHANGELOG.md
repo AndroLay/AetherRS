@@ -192,6 +192,7 @@ All notable changes to **AetherRS** are documented in this file.
 ### Fixed
 - **Programs installed or removed through Windows are noticed at once**, apps from the Store too. Pins of removed programs go by themselves, and a pin follows a program that moves with an update.
 - **Notifications, reminders and the song on the taskbar also work without the notch.** With the notch off, notifications of other programs were not shown at all.
+- **The open notch no longer covers the top bar.** It glides to a place just below it, so the clock and the tray stay in reach.
 - **Without the notch** a focus session also ends with a message and its sound, and `Win+Alt+N` and a click on the notification widget open the list behind the clock.
 - **The notch can be turned on and off without a restart**, and without it notifications, volume, and messages have a place of their own.
 - **The glass follows the wallpaper that is really there**, also beside the Windows desktop and per screen. Live wallpapers are recognized by where they are, not by the name of their program. Start, Quick Settings, and other panels no longer show a covered picture.
