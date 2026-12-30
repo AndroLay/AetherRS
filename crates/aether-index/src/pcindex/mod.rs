@@ -7,6 +7,7 @@
 mod disk;
 mod find;
 mod journal;
+mod order;
 mod plain;
 mod read;
 mod store;
@@ -78,6 +79,7 @@ pub struct Index {
     pool: String,
     plain: plain::Plain,
     trail: trail::Trail,
+    ends: order::Ends,
 }
 
 /// A search result: a file in a folder, or (`file` = NONE) the folder itself.
@@ -225,14 +227,13 @@ impl Index {
             (want == r || want.starts_with(&format!("{r}\\"))).then_some((i as u32, r.len()))
         })?;
         for part in want[root..].split('\\').filter(|p| !p.is_empty()) {
-            // Children always come after their parent.
-            at = (at as usize + 1..self.dirs.len()).find(|&i| self.dirs[i].parent == at && self.dir_name(&self.dirs[i]).to_lowercase() == part)? as u32;
+            at = self.folders_in(at).find(|&i| self.dir_name(&self.dirs[i as usize]).to_lowercase() == part)?;
         }
         Some(at)
     }
 
     /// Only the folder itself is listed, not what is in it (or it is empty).
     pub fn is_closed(&self, dir: u32) -> bool {
-        self.dirs.get(dir as usize).is_none_or(|d| d.count == 0 && !self.dirs[dir as usize + 1..].iter().any(|k| k.parent == dir))
+        self.dirs.get(dir as usize).is_none_or(|d| d.count == 0 && self.below(dir).len() == 1)
     }
 }

@@ -8,6 +8,7 @@ use aether_core::wide::{pcw, to_wide_z};
 use windows::Win32::Storage::FileSystem::{GetFileAttributesExW, GetFileExInfoStandard, WIN32_FILE_ATTRIBUTE_DATA};
 
 use super::journal::{journal_since, mark};
+use super::order::{GONE, depth_first};
 use super::read::{Listing, OLD, bulk_name, ft, list, long, spread, threads, walk};
 use super::{BULK, Dir, Drive, File, Index, NONE, join, letter, root_path};
 
@@ -18,9 +19,13 @@ impl Index {
         let drives = roots.iter().map(|r| mark(letter(r))).collect();
         let start = roots.iter().map(|r| (NONE, r.clone(), 0, root_path(r))).collect();
         let nodes = walk(start, threads(low));
+        let parents: Vec<u32> = nodes.iter().map(|n| n.parent).collect();
         let mut out = Index { drives, ..Default::default() };
-        for n in &nodes {
-            out.push(n.parent, &n.name, n.flags, &n.listing);
+        let mut to = vec![NONE; nodes.len()];
+        for i in depth_first(&parents) {
+            let n = &nodes[i as usize];
+            to[i as usize] = out.dirs.len() as u32;
+            out.push(if n.parent == NONE { NONE } else { to[n.parent as usize] }, &n.name, n.flags, &n.listing);
         }
         out.shrink();
         out
@@ -148,37 +153,37 @@ impl Index {
         out.dirs.reserve(self.dirs.len() + nodes.len());
         out.files.reserve(self.files.len());
         out.pool.reserve(self.pool.len() + (1 << 16));
-        let mut to = vec![NONE; self.dirs.len()];
-        for (i, d) in self.dirs.iter().enumerate() {
-            if drop.contains(&(i as u32)) || (d.parent != NONE && to[d.parent as usize] == NONE) {
-                continue;
-            }
-            to[i] = out.dirs.len() as u32;
-            let parent = if d.parent == NONE { NONE } else { to[d.parent as usize] };
-            let name = self.dir_name(d);
-            match fresh.get(&(i as u32)) {
-                Some(Some(l)) => out.push(parent, name, d.flags, l),
-                _ => out.copy(self, d, parent, name),
-            }
-        }
-        let mut new_id = vec![NONE; nodes.len()];
-        for (i, n) in nodes.iter().enumerate() {
-            let parent = match n.parent {
+        // The new folders are counted on after the old ones.
+        let known = self.dirs.len() as u32;
+        let old = self.dirs.iter().enumerate().map(|(i, d)| if drop.contains(&(i as u32)) { GONE } else { d.parent });
+        let new = nodes.iter().map(|n| match n.parent {
+            NONE => NONE,
+            p if p & OLD != 0 => p & !OLD,
+            p => known + p,
+        });
+        let parents: Vec<u32> = old.chain(new).collect();
+        let mut to = vec![NONE; parents.len()];
+        for i in depth_first(&parents) {
+            let parent = match parents[i as usize] {
                 NONE => NONE,
-                p if p & OLD != 0 => to[(p & !OLD) as usize],
-                p => new_id[p as usize],
+                p => to[p as usize],
             };
-            if n.parent != NONE && parent == NONE {
+            to[i as usize] = out.dirs.len() as u32;
+            let Some(d) = self.dirs.get(i as usize) else {
+                let n = &nodes[(i - known) as usize];
+                out.push(parent, &n.name, n.flags, &n.listing);
                 continue;
+            };
+            match fresh.get(&i) {
+                Some(Some(l)) => out.push(parent, self.dir_name(d), d.flags, l),
+                _ => out.copy(self, d, parent, self.dir_name(d)),
             }
-            new_id[i] = out.dirs.len() as u32;
-            out.push(parent, &n.name, n.flags, &n.listing);
         }
         Some((out, look.len() + nodes.len()))
     }
 
     /// Take a folder over unchanged.
-    fn copy(&mut self, from: &Index, d: &Dir, parent: u32, name: &str) {
+    pub(super) fn copy(&mut self, from: &Index, d: &Dir, parent: u32, name: &str) {
         let at = self.pool.len() as u32;
         self.pool.push_str(name);
         let first = self.files.len() as u32;

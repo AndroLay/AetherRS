@@ -64,7 +64,7 @@ impl Index {
                 dirs: read_raw(&mut dec, dirs as usize)?,
                 files: read_raw(&mut dec, files as usize)?,
                 pool: String::new(),
-                plain: Default::default(), trail: Default::default(),
+                ..Default::default()
             };
             let mut text = vec![0u8; pool as usize];
             dec.read_exact(&mut text).ok()?;
@@ -79,7 +79,7 @@ impl Index {
                 dirs: read_raw(&mut f, dirs as usize)?,
                 files: read_raw(&mut f, files as usize)?,
                 pool: String::new(),
-                plain: Default::default(), trail: Default::default(),
+                ..Default::default()
             };
             let mut text = vec![0u8; pool as usize];
             f.read_exact(&mut text).ok()?;
@@ -89,6 +89,7 @@ impl Index {
         if !out.sound() {
             return None;
         }
+        let out = out.in_order();
         // Auto-upgrade legacy uncompressed `AEPCIX01` (~68 MB) to `AEPCIX02` Deflate (~15 MB) on first read.
         if !compressed {
             let _ = out.save(path);

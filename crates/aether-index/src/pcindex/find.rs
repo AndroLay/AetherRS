@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::cmp::Ordering;
+use std::ops::Range;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Instant;
@@ -17,8 +18,6 @@ use crate::search::{Close, Passed, behind, good, rank};
 const PART: usize = 512;
 /// With fewer good names than this, those that come close are added.
 const FEW: usize = 5;
-/// In `known`: the folder is one of those to look in, or inside one.
-const IN: u64 = 1 << 63;
 /// In `known`: how deep the folder is, from here on.
 const DEEP: u32 = 40;
 
@@ -34,8 +33,10 @@ struct Search<'a> {
     ask: &'a Ask<'a>,
     /// Look for names that only come close.
     close: Option<Close<'a>>,
-    /// For each folder, which words its path already has (one bit per word), and `IN`.
+    /// For each folder, which words its path already has (one bit per word), and how deep it is. Only for `ranges` and what is above.
     known: Vec<u64>,
+    /// Where to look.
+    ranges: &'a [Range<u32>],
     /// For each folder, its place in a list ordered by path. Only for `Sort::Path`.
     places: Vec<u32>,
     late: AtomicBool,
@@ -46,13 +47,20 @@ struct Search<'a> {
 impl Index {
     pub fn find(&self, ask: &Ask) -> Hits {
         let places = if matches!(ask.sort, Sort::Path(_)) { self.folder_order() } else { Vec::new() };
-        let new = |close, known, places| Search { index: self, ask, close, known, places, late: AtomicBool::new(false), open: Folders::none(self.dirs.len()) };
+        let ranges = self.ranges(ask.under);
+        let new = |close, known, places| Search { index: self, ask, close, ranges: &ranges, known, places, late: AtomicBool::new(false), open: Folders::none(self.dirs.len()) };
         let words = ask.query.words();
         let before = self.trail.open(words);
-        let s = new(None, self.known(ask), places);
+        let s = new(None, self.known(ask, &ranges), places);
         let (mut v, mut total, mut whole) = s.gather(|i| before.as_ref().is_none_or(|b| b.has(i)));
         let mut late = s.late.into_inner();
         if whole && !words.is_empty() {
+            // Nobody has looked at the folders between the ranges.
+            let mut from = 0;
+            for r in ranges.iter().chain([&(self.dirs.len() as u32..0)]) {
+                (from..r.start).for_each(|i| s.open.add(i as usize));
+                from = r.end;
+            }
             self.trail.keep(words, s.open);
         }
         let exact = total;
@@ -71,22 +79,26 @@ impl Index {
         Hits { items: items(v), total, only_close: false, complete: whole && !late }
     }
 
-    fn known(&self, ask: &Ask) -> Vec<u64> {
+    fn known(&self, ask: &Ask, ranges: &[Range<u32>]) -> Vec<u64> {
         let mut known = vec![0u64; self.dirs.len()];
-        for (i, d) in self.dirs.iter().enumerate() {
-            // Children always come after their parent.
-            let mut has = if d.parent != NONE {
-                let above = known[d.parent as usize];
-                above + if deep(above) < 255 { 1 << DEEP } else { 0 }
-            } else if ask.under.is_empty() {
-                IN
-            } else {
-                0
-            };
-            if ask.under.contains(&(i as u32)) {
-                has |= IN;
+        for r in ranges {
+            let mut above = Vec::new();
+            let mut at = self.dirs.get(r.start as usize).map_or(NONE, |d| d.parent);
+            while at != NONE {
+                above.push(at);
+                at = self.dirs[at as usize].parent;
             }
-            known[i] = has | ask.query.words_in(self.dir_name(d), has);
+            // Every folder comes after the one it is in.
+            for i in above.into_iter().rev().chain(r.clone()) {
+                let d = &self.dirs[i as usize];
+                let has = if d.parent == NONE {
+                    0
+                } else {
+                    let above = known[d.parent as usize];
+                    above + if deep(above) < 255 { 1 << DEEP } else { 0 }
+                };
+                known[i as usize] = has | ask.query.words_in(self.dir_name(d), has);
+            }
         }
         known
     }
@@ -132,16 +144,18 @@ impl Search<'_> {
     /// Looks through the folders that `may` have something. Gives the best names in order, the number of all, and whether it was not
     /// stopped.
     fn gather(&self, may: impl Fn(usize) -> bool + Sync) -> (Vec<Hit>, usize, bool) {
-        let folders = self.index.dirs.len();
+        let part = |i: u32| i / PART as u32;
+        let parts: Vec<Range<u32>> = self.ranges.iter().filter(|r| !r.is_empty()).flat_map(|r| {
+            (part(r.start)..=part(r.end - 1)).map(|p| r.start.max(p * PART as u32)..r.end.min((p + 1) * PART as u32))
+        }).collect();
         let cut = AtomicBool::new(false);
         let best = Mutex::new((Vec::<Hit>::new(), 0usize));
-        spread(folders.div_ceil(PART), threads(false), |p| {
+        spread(parts.len(), threads(false), |p| {
             if (self.ask.stopped)() {
                 return cut.store(true, Relaxed);
             }
             let mut mine = Vec::new();
-            let part = (p * PART..((p + 1) * PART).min(folders)).filter(|&i| may(i));
-            let total: usize = part.map(|i| self.folder(i as u32, &mut mine)).sum();
+            let total: usize = parts[p].clone().filter(|&i| may(i as usize)).map(|i| self.folder(i, &mut mine)).sum();
             if total > 0 {
                 self.keep_first(&mut mine);
                 let mut g = best.lock().unwrap_or_else(|e| e.into_inner());
@@ -190,7 +204,7 @@ impl Search<'_> {
         let index = self.index;
         let known = self.known[i as usize];
         let d = &index.dirs[i as usize];
-        if known & IN == 0 || (self.ask.skip_bulk && d.flags & BULK != 0) {
+        if self.ask.skip_bulk && d.flags & BULK != 0 {
             self.open.add(i as usize);
             return 0;
         }

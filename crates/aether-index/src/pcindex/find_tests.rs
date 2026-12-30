@@ -59,7 +59,7 @@ fn index(d: &mut Dice, folders: usize) -> Index {
         out.push(parent, &own, flags, &l);
     }
     assert!(out.sound());
-    out
+    out.in_order()
 }
 
 /// What somebody may type: a piece of a name that exists, in any case, or a word that may not.

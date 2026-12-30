@@ -223,7 +223,7 @@ fn index() -> Index {
         paths.push(path);
     }
     assert!(out.sound());
-    out
+    out.in_order()
 }
 
 /// The mean of 1 / place, and the part of the searches that has the file among the first ten.
