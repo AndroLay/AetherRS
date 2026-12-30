@@ -14,7 +14,7 @@ pub struct Preset {
     pub widgets: &'static [(&'static str, &'static str, &'static str)],
 }
 
-pub const PRESETS: &[Preset] = &[HORIZON, MIST];
+pub const PRESETS: &[Preset] = &[HORIZON, MIST, STRATOS];
 
 const HORIZON: Preset = Preset {
     name: "Aether Horizon",
@@ -70,6 +70,39 @@ const MIST: Preset = Preset {
         ("system", "left top 24 186", "design=1 surface=transparent border=0 shadow=0"),
         ("todo", "right bottom 24 102", "size=medium"),
         ("mini", "right bottom 24 24", "design=1 hide_idle=1"),
+    ],
+};
+
+const STRATOS: Preset = Preset {
+    name: "Aether Stratos",
+    about: "Dual floating panels & live telemetry",
+    values: &[
+        ("shell", "theme", "system"),
+        ("shell", "accent", "0EA5E9"),
+        ("shell", "mode", "3"),
+        ("shell", "topgap", "8"),
+        ("shell", "bardist", "8"),
+        ("shell", "barcorners", "56"),
+        ("shell", "corners", "60"),
+        ("shell", "tbopacity", "76"),
+        ("shell", "barframe", "2"),
+        ("shell", "barzoom", "0"),
+        ("shell", "barmark", "2"),
+        ("shell", "barmarkside", "1"),
+        ("shell", "bardesks", "1"),
+        ("shell", "barspeed", "1"),
+        ("shell", "notchshape", "3"),
+        ("files", "surface", "mica"),
+    ],
+    widgets: &[
+        ("clock", "center top 0 20", "design=1 surface=transparent border=0 shadow=0"),
+        ("cpu", "left top 24 20", "design=1"),
+        ("calendar", "right top 24 20", "design=1"),
+        ("network", "left top 24 182", "design=1"),
+        ("toggles", "right bottom 24 24", ""),
+        ("memory", "left top 24 344", "size=small"),
+        ("storage", "left top 190 344", "size=small"),
+        ("mini", "center top 0 190", "design=1 hide_idle=1"),
     ],
 };
 

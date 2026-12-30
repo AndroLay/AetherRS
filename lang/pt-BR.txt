@@ -5419,3 +5419,4 @@ Distance of the top bar from the edge = Distância da barra superior até a bord
 0 fills the screen from side to side = 0 preenche a tela de ponta a ponta
 Side of the mark = Lado da marca
 Opposite = Oposto
+Dual floating panels & live telemetry = Dois painéis flutuantes e medições ao vivo

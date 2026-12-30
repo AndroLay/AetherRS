@@ -7,6 +7,7 @@ All notable changes to **AetherRS** are documented in this file.
 ### Added
 - **Aether Horizon**, a whole desktop to choose under *Settings > Themes* or in the Store: a full taskbar with a search field, a large clock, and cards for the PC, your day and your music. Your own widgets are kept and come back with *Previous look*; no wallpaper is changed.
 - **Aether Mist** is a whole desktop now too: a bar at the top, a floating dock that grows under the pointer, a large date, thin lines for the PC, and the month. It follows day and night.
+- **Aether Stratos**, a new desktop: a bar at the top and a dock that both float, the virtual desktops and the network speed always in view, and cards for every core of the processor, the network, memory and storage.
 - **A floating top bar**: in *Top bar and dock* the upper bar can keep away from the edges of the screen, with round corners like the dock. *Settings > Taskbar > Distance of the top bar from the edge*; 0 is as before.
 - The **mark of running apps** can stand on the other side of the icons, above them for a dock at the bottom. *Edit Desktop > Dock > Side of the mark*.
 - **Virtual desktops on the taskbar**: a number or a dot for each. Click one, turn the wheel over them, or press + for a new one. Off by default; you find it in *Edit Desktop* with the other parts of the taskbar.

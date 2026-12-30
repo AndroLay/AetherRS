@@ -5419,3 +5419,4 @@ Distance of the top bar from the edge = Jarak bilah atas dari tepi
 0 fills the screen from side to side = 0 memenuhi layar dari sisi ke sisi
 Side of the mark = Sisi tanda
 Opposite = Sebaliknya
+Dual floating panels & live telemetry = Dua panel melayang & data PC langsung

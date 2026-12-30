@@ -5419,3 +5419,4 @@ Distance of the top bar from the edge = 顶部栏与边缘的距离
 0 fills the screen from side to side = 0 表示从左到右铺满屏幕
 Side of the mark = 标记位置
 Opposite = 对侧
+Dual floating panels & live telemetry = 双悬浮面板与实时数据

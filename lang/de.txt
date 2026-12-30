@@ -5419,3 +5419,4 @@ Distance of the top bar from the edge = Abstand der oberen Leiste vom Rand
 0 fills the screen from side to side = 0 füllt den Bildschirm von Rand zu Rand
 Side of the mark = Seite der Markierung
 Opposite = Gegenüber
+Dual floating panels & live telemetry = Zwei schwebende Leisten & Live-Messwerte

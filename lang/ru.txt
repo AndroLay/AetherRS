@@ -5419,3 +5419,4 @@ Distance of the top bar from the edge = Расстояние верхней па
 0 fills the screen from side to side = 0 — на всю ширину экрана
 Side of the mark = Сторона метки
 Opposite = Противоположная
+Dual floating panels & live telemetry = Две парящие панели и живые показатели
