@@ -190,7 +190,7 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
     }
     crate::files::extras::term_layout(w);
     // Details columns adapt to the new width (deferred so it does not repeat while dragging a resize)
-    crate::files::viewstate::fill_soon(w.h);
+    crate::files::view::memory::fill_soon(w.h);
 }
 
 // ---- title, address, and icon  ----
@@ -273,10 +273,10 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                 if let Some(pos) = tab_pos(w, self.id) {
                     let t = &mut w.tab[pos];
                     // The Dolphin-style filter applies to this folder only: changing folders clears the filter.
-                    if crate::files::filter::active(t)
+                    if crate::files::view::filter::active(t)
                         && (t.cur.is_null() || !unsafe { windows::Win32::UI::Shell::ILIsEqual(t.cur, pidlfolder) }.as_bool())
                     {
-                        crate::files::filter::clear_silent(t);
+                        crate::files::view::filter::clear_silent(t);
                         if pos as i32 == w.tabs.active {
                             let e = crate::wide::to_wide_z("");
                             let _ = unsafe { SetWindowTextW(w.search, crate::wide::pcw(&e)) };
@@ -284,17 +284,17 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                         }
                     }
                     let t = &mut w.tab[pos];
-                    crate::files::viewstate::save(t);
-                    let saved = crate::files::filter::take_keep(&t.filter)
-                        .or_else(|| crate::files::viewstate::key_of_pidl(pidlfolder).and_then(|k| crate::files::viewstate::load(&k)));
+                    crate::files::view::memory::save(t);
+                    let saved = crate::files::view::filter::take_keep(&t.filter)
+                        .or_else(|| crate::files::view::memory::key_of_pidl(pidlfolder).and_then(|k| crate::files::view::memory::load(&k)));
                     let mode = if t.filter.flat_pending.load(std::sync::atomic::Ordering::Relaxed) {
                         // Flat view (flat.rs): the search folder picks Content mode when left automatic.
                         FVM_DETAILS.0 as u32
                     } else {
                         saved
                             .as_deref()
-                            .and_then(crate::files::viewstate::saved_mode)
-                            .unwrap_or(crate::files::viewstate::FVM_AUTO_U32)
+                            .and_then(crate::files::view::memory::saved_mode)
+                            .unwrap_or(crate::files::view::memory::FVM_AUTO_U32)
                     };
                     t.vs_pending = saved;
                     let eb_opt = t.eb.clone();
@@ -302,7 +302,7 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                     if let Some(eb) = eb_opt {
                         let fs = FOLDERSETTINGS {
                             ViewMode: mode,
-                            fFlags: crate::files::viewstate::FWF_NOHEADERINALLVIEWS_U32 | crate::files::viewopts::checks_flag(),
+                            fFlags: crate::files::view::memory::FWF_NOHEADERINALLVIEWS_U32 | crate::files::view::options::checks_flag(),
                         };
                         let _ = unsafe { eb.SetFolderSettings(&fs) };
                     }
@@ -320,15 +320,15 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
             })
             .flatten();
             if let Some(s) = pending_vs {
-                crate::files::viewstate::apply(sv, &s);
+                crate::files::view::memory::apply(sv, &s);
             }
             // FOLDERSETTINGS.fFlags is ignored by IExplorerBrowser for the header; set it directly on the view
             // so column headers only appear in Details (like Explorer).
             if let Ok(fv2) = sv.cast::<windows::Win32::UI::Shell::IFolderView2>() {
-                let f = crate::files::viewstate::FWF_NOHEADERINALLVIEWS_U32;
+                let f = crate::files::view::memory::FWF_NOHEADERINALLVIEWS_U32;
                 let _ = unsafe { fv2.SetCurrentFolderFlags(f, f) };
                 // Check box selection mode (Ctrl+Shift+Space / AetherRS Settings).
-                crate::files::viewopts::apply_checks(&fv2, crate::files::viewopts::checks_on());
+                crate::files::view::options::apply_checks(&fv2, crate::files::view::options::checks_on());
             }
             crate::files::ctxmenu::attach(sv, h);
             let is_active_tab = fm_with_win(h, |w| {
@@ -419,7 +419,7 @@ pub(crate) fn fm_tab_empty() -> FmTab {
         vs_pending: None,
         fill_w: -1,
         fill_extra: 0,
-        filter: crate::files::filter::new_text(),
+        filter: crate::files::view::filter::new_text(),
     }
 }
 
@@ -476,9 +476,9 @@ pub(crate) fn fm_tab_init(w: &mut FmWin, pos: usize) -> bool {
     // FVM_AUTO: the folder picks its type's default view (This PC = drive tiles, Pictures = icons), like Explorer.
     // FVM_DETAILS used to be forced for every folder.
     let fs = FOLDERSETTINGS {
-        ViewMode: crate::files::viewstate::FVM_AUTO_U32,
+        ViewMode: crate::files::view::memory::FVM_AUTO_U32,
         // Column headers only in the Details view, like Explorer (they used to show in icon views too).
-        fFlags: crate::files::viewstate::FWF_NOHEADERINALLVIEWS_U32,
+        fFlags: crate::files::view::memory::FWF_NOHEADERINALLVIEWS_U32,
     };
     // 2026-11-19: FVO_VISTALAYOUT (SysListView32, for pictures of our own) was tried and then removed: the user found it
     // ugly. The view is back to the built-in Windows 11 DirectUI ItemsView.
@@ -539,7 +539,7 @@ pub(crate) fn fm_tab_reparent_to(tab: &mut FmTab, dst_hwnd: HWND, new_tab_id: i3
 
 /// FmTabDestroy: Unadvise and Destroy the IExplorerBrowser, free the PIDL, then clear the tab.
 pub(crate) fn fm_tab_destroy(t: &mut FmTab) {
-    crate::files::viewstate::save(t); // this tab's last folder view
+    crate::files::view::memory::save(t); // this tab's last folder view
     if let Some(eb) = t.eb.take() {
         if t.cookie != 0 {
             let _ = unsafe { eb.Unadvise(t.cookie) };
@@ -564,7 +564,7 @@ pub(crate) fn fm_browse(t: &mut FmTab, pidl: *const ITEMIDLIST) -> bool {
         return false;
     };
     // The name filter belongs to the folder being left.
-    crate::files::filter::clear_silent(t);
+    crate::files::view::filter::clear_silent(t);
     unsafe { eb.BrowseToIDList(pidl, SBSP_ABSOLUTE).is_ok() }
 }
 
@@ -646,12 +646,12 @@ pub(crate) fn fm_tab_navigated(w: &mut FmWin, id: i32, pidl: *const ITEMIDLIST) 
     // The sort order is no longer forced per tab (fm_apply_sort): each folder uses its own order.
     {
         let t = &mut w.tab[pos];
-        t.vs_init = fm_current_view(t).and_then(|sv| crate::files::viewstate::capture(&sv)).unwrap_or_default();
+        t.vs_init = fm_current_view(t).and_then(|sv| crate::files::view::memory::capture(&sv)).unwrap_or_default();
         t.fill_w = -1;
         t.fill_extra = 0;
     }
     if active {
-        crate::files::viewstate::fill_soon(w.h);
+        crate::files::view::memory::fill_soon(w.h);
         fm_refresh_chrome(w);
         if let Some(th) = crate::files::extras::term_held_hwnd(w.h) {
             unsafe {

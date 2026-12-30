@@ -4,8 +4,8 @@
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
-use windows::core::{Interface, BOOL, GUID, PCSTR, PCWSTR, PSTR, PWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, POINT, PROPERTYKEY, RECT};
+use windows::core::{Interface, BOOL, PCSTR, PCWSTR, PSTR, PWSTR};
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, LPARAM, POINT, PROPERTYKEY, RECT};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
 };
@@ -13,10 +13,9 @@ use windows::Win32::Graphics::Gdi::{
     ClientToScreen, CreateSolidBrush,
     DeleteObject, InvalidateRect, HDC, HGDIOBJ, };
 use windows::Win32::System::Com::IBindCtx;
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
-    SetWindowTheme, TTTOOLINFOW, TTF_SUBCLASS, TTM_ADDTOOLW, TTS_ALWAYSTIP, TTS_NOPREFIX,
+    TTTOOLINFOW, TTF_SUBCLASS, TTM_ADDTOOLW, TTS_ALWAYSTIP, TTS_NOPREFIX,
     TOOLTIPS_CLASSW, WM_MOUSELEAVE,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -26,7 +25,7 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     FOLDERID_Profile, ILClone, ILRemoveLastID, IContextMenu, IFolderView, IFolderView2, IShellView, BHID_SFUIObject,
     CMF_NORMAL, CMINVOKECOMMANDINFO, FVM_DETAILS, FVM_ICON, FVM_LIST, FVM_TILE, GCS_VERBW, SBSP_ABSOLUTE,
-    SHGetKnownFolderIDList, SHGetValueW, SORTCOLUMN, SORT_ASCENDING, SORT_DESCENDING, SVGIO_BACKGROUND,
+    SHGetKnownFolderIDList, SVGIO_BACKGROUND,
     SVGIO_SELECTION, SVGIO_ALLVIEW, FOLDERVIEWMODE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -46,13 +45,16 @@ use crate::files::state::{
     FM_HIT_PLUS, FM_HIT_TAB, FM_HIT_TABCLOSE, FM_HISTMAX, FM_TIMER_SEL, FM_TOOL_ID, HOME_ADDRESS, SORT_LABEL,
     };
 use crate::fm_logic::{
-    w12_fm_palette_for, w12_fm_theme_is_dark,
+    w12_fm_palette_for,
     w12_fm_cmd_enabled, w12_fm_sort_next, w12_hist_back, w12_hist_can_back, w12_hist_can_forward, w12_hist_forward,
     w12_hist_push, w12_tabs_add, w12_tabs_close, w12_tabs_move, W12FC_COPY, W12FC_COUNT, W12FC_CUT, W12FC_DELETE,
     W12FC_NEWFOLDER, W12FC_PASTE, W12FC_RENAME, W12FC_SORT, W12FC_VIEW,
 };
 use crate::files::chrome;
-use crate::wide::{pcw, to_wide, to_wide_z};
+use crate::wide::to_wide;
+use crate::files::view::mode::apply_folder_view_mode;
+use crate::files::view::sort::{fm_apply_sort, fm_sort_key};
+use crate::files::view::theme::{fm_dark_shell, read_fm_dark};
 
 // ---- utilities ----
 
@@ -118,7 +120,7 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
     // Sync native Dolphin-style sidebar active path and right-side Details & Live Preview pane.
     let cur_dir = crate::files::win::cur_path(w);
     if !cur_dir.is_empty() {
-        crate::files::viewstate::record_recent_location(&cur_dir);
+        crate::files::view::memory::record_recent_location(&cur_dir);
     }
     let side_dir = if !cur_dir.is_empty() {
         cur_dir
@@ -142,7 +144,7 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
     };
     let title = fm_active(w).map(|t| crate::wide::from_wide(&t.title)).unwrap_or_default();
     crate::files::details::set_place(w.details_pane, &title, &side_dir);
-    let note = if n_sel > 1 { crate::files::ops::sel_label(w).unwrap_or_default() } else { String::new() };
+    let note = if n_sel > 1 { crate::files::status::sel_label(w).unwrap_or_default() } else { String::new() };
     crate::files::details::set_note(w.details_pane, &note);
     // Nothing selected: the pane describes the open folder itself.
     let shown = sel_path.or_else(|| {
@@ -153,7 +155,7 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
         (n_sel == 0 && on_disk).then(|| side_dir.clone())
     });
     crate::files::details::update(w.details_pane, shown.as_deref(), n_sel, n_all, false);
-    crate::files::ops::sel_changed(w);
+    crate::files::status::sel_changed(w);
 }
 
 pub(crate) fn fm_hist_record(t: &mut FmTab, pidl: *const ITEMIDLIST) {
@@ -176,32 +178,6 @@ pub(crate) fn fm_hist_record(t: &mut FmTab, pidl: *const ITEMIDLIST) {
         // C uses ILCloneFull; crate 0.61 only provides ILClone (a full clone). Null when pidl is null.
         *slot = if pidl.is_null() { null_mut() } else { unsafe { ILClone(pidl) } };
     }
-}
-
-pub(crate) fn fm_apply_sort(w: &mut FmWin) {
-    let Some(t) = fm_active(w) else { return };
-    if t.sort.col < 0 {
-        return;
-    }
-    let Some(fv) = fm_folder_view(t) else { return };
-    let sc = SORTCOLUMN {
-        propkey: fm_sort_key(t.sort.col),
-        direction: if t.sort.desc { SORT_DESCENDING } else { SORT_ASCENDING },
-    };
-    let _ = unsafe { fv.SetSortColumns(&[sc]) };
-}
-
-/// Sort column property keys: 0 name, 1 date modified, 2 size, 3 type.
-/// GUIDs and pids from propkey.h are written locally because the EnhancedStorage feature is not enabled in Cargo.toml.
-fn fm_sort_key(col: i32) -> PROPERTYKEY {
-    let fmtid = GUID::from_u128(0xb725f130_47ef_101a_a5f1_02608c9eebac);
-    let pid = match col {
-        1 => 14, // PKEY_DateModified
-        2 => 12, // PKEY_Size
-        3 => 4,  // PKEY_ItemTypeText
-        _ => 10, // PKEY_ItemNameDisplay
-    };
-    PROPERTYKEY { fmtid, pid }
 }
 
 pub(crate) fn fm_hist_go(w: &mut FmWin, dir: i32) {
@@ -679,137 +655,6 @@ fn fold_ascii(c: u16) -> u16 {
     }
 }
 
-/// Helper: read active dark-mode flag from `%LOCALAPPDATA%\AetherRS\settings.ini` (`[shell] theme`)
-/// falling back to Windows `AppsUseLightTheme` (which matches ExplorerBrowser / uxtheme).
-fn read_fm_dark(st: &crate::ini::IniStore) -> bool {
-    let theme_s = st.get("shell", "theme").unwrap_or_default();
-    let theme_arg = if theme_s.is_empty() { None } else { Some(theme_s.as_str()) };
-    let mut apps_light: u32 = 1;
-    let mut sz: u32 = std::mem::size_of::<u32>() as u32;
-    let sub = to_wide_z(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let val = to_wide_z("AppsUseLightTheme");
-    let _ = unsafe {
-        SHGetValueW(
-            HKEY_CURRENT_USER,
-            pcw(&sub),
-            pcw(&val),
-            None,
-            Some(&mut apps_light as *mut u32 as *mut c_void),
-            Some(&mut sz as *mut u32),
-        )
-    };
-    w12_fm_theme_is_dark(theme_arg, apps_light != 0)
-}
-
-/// Dark/light mode for embedded ExplorerBrowser views via uxtheme.
-/// CRITICAL: Never call `SetWindowTheme(..., "DarkMode_Explorer", None)` on `DirectUIHWND` (`UIItemsView`),
-/// `SHELLDLL_DefView`, or `ExplorerBrowserControl` — doing so strips Windows 11's native `ItemsView` /
-/// `DarkMode_ItemsView` theme class, destroying blue click/arrow selection highlights and turning drag
-/// marquee selection black (V37). Only apply `AllowDarkModeForWindow` to the container hierarchy and
-/// limit `SetWindowTheme("DarkMode_Explorer")` strictly to `ScrollBar` / `SysListView32` children.
-pub(crate) fn apply_view_theme(view_hwnd: HWND, dark: bool) {
-    if view_hwnd.0.is_null() {
-        return;
-    }
-    let dll = to_wide_z("uxtheme.dll");
-    let ux = unsafe { GetModuleHandleW(pcw(&dll)) }.ok();
-    let allow: Option<unsafe extern "system" fn(HWND, BOOL) -> BOOL> = ux.and_then(|m| {
-        unsafe { GetProcAddress(m, PCSTR(133usize as *const u8)) }.map(|f| unsafe { std::mem::transmute(f) })
-    });
-    if let Some(f) = allow {
-        if let Ok(parent) = unsafe { windows::Win32::UI::WindowsAndMessaging::GetParent(view_hwnd) } {
-            if !parent.0.is_null() {
-                let _ = unsafe { f(parent, BOOL(dark as i32)) };
-            }
-        }
-        let _ = unsafe { f(view_hwnd, BOOL(dark as i32)) };
-    }
-    struct ChildCtx {
-        dark: bool,
-        allow: Option<unsafe extern "system" fn(HWND, BOOL) -> BOOL>,
-    }
-    let ctx = ChildCtx { dark, allow };
-    unsafe extern "system" fn enum_children(child: HWND, lp: windows::Win32::Foundation::LPARAM) -> BOOL {
-        const LVM_SETBKCOLOR: u32 = 0x1001;
-        const LVM_SETTEXTCOLOR: u32 = 0x1024;
-        const LVM_SETTEXTBKCOLOR: u32 = 0x1026;
-        const WM_THEMECHANGED: u32 = 0x031A;
-        const WM_SETTINGCHANGE: u32 = 0x001A;
-        let ctx = &*(lp.0 as *const ChildCtx);
-        if let Some(f) = ctx.allow {
-            let _ = f(child, BOOL(ctx.dark as i32));
-        }
-        let mut cls_buf = [0u16; 64];
-        let n = windows::Win32::UI::WindowsAndMessaging::GetClassNameW(child, &mut cls_buf).max(0) as usize;
-        let cls = crate::wide::from_wide(&cls_buf[..n.min(cls_buf.len())]);
-        if cls.eq_ignore_ascii_case("ScrollBar") || cls.eq_ignore_ascii_case("SysListView32") {
-            let theme_w = to_wide_z(if ctx.dark { "DarkMode_Explorer" } else { "Explorer" });
-            let _ = SetWindowTheme(child, pcw(&theme_w), PCWSTR::null());
-            if cls.eq_ignore_ascii_case("SysListView32") {
-                // Guarantee crisp white text on dark background in dark mode, and crisp dark text on light background in light mode.
-                let (bg, fg) = if ctx.dark { (0x0019_1919isize, 0x00F5_F5F7isize) } else { (0x00FF_FFFFisize, 0x001F_1C1Bisize) };
-                let _ = SendMessageW(child, LVM_SETBKCOLOR, None, Some(windows::Win32::Foundation::LPARAM(bg)));
-                let _ = SendMessageW(child, LVM_SETTEXTBKCOLOR, None, Some(windows::Win32::Foundation::LPARAM(bg)));
-                let _ = SendMessageW(child, LVM_SETTEXTCOLOR, None, Some(windows::Win32::Foundation::LPARAM(fg)));
-            }
-        } else if cls.eq_ignore_ascii_case("DirectUIHWND") || cls.eq_ignore_ascii_case("SHELLDLL_DefView") {
-            // Notify native DirectUI ItemsView of the updated immersive dark/light theme without stripping ItemsView class.
-            let imm = to_wide_z("ImmersiveColorSet");
-            let _ = SendMessageW(child, WM_SETTINGCHANGE, None, Some(windows::Win32::Foundation::LPARAM(imm.as_ptr() as isize)));
-            let _ = SendMessageW(child, WM_THEMECHANGED, None, None);
-        }
-        BOOL(1)
-    }
-    let _ = unsafe {
-        windows::Win32::UI::WindowsAndMessaging::EnumChildWindows(
-            Some(view_hwnd),
-            Some(enum_children),
-            windows::Win32::Foundation::LPARAM(&ctx as *const ChildCtx as isize),
-        )
-    };
-}
-
-fn fm_dark_shell(w: &FmWin) {
-    let dll = to_wide_z("uxtheme.dll");
-    let ux = match unsafe { LoadLibraryW(pcw(&dll)) } {
-        Ok(m) => m,
-        Err(_) => return,
-    };
-    // MAKEINTRESOURCEA(n): ordinal 135 = SetPreferredAppMode, 104 = RefreshImmersiveColorPolicyState,
-    // 133 = AllowDarkModeForWindow, 136 = FlushMenuThemes.
-    let set_pref = unsafe { GetProcAddress(ux, PCSTR(135usize as *const u8)) };
-    let refresh_pol = unsafe { GetProcAddress(ux, PCSTR(104usize as *const u8)) };
-    let allow = unsafe { GetProcAddress(ux, PCSTR(133usize as *const u8)) };
-    let flush = unsafe { GetProcAddress(ux, PCSTR(136usize as *const u8)) };
-    if let Some(f) = set_pref {
-        // ForceDark (2) / ForceLight (3) so ExplorerBrowser matches AetherRS even when Windows AppsUseLightTheme differs.
-        let f: unsafe extern "system" fn(i32) -> i32 = unsafe { std::mem::transmute(f) };
-        let _ = unsafe { f(if w.dark { 2 } else { 3 }) };
-    }
-    if let Some(f) = refresh_pol {
-        let f: unsafe extern "system" fn() = unsafe { std::mem::transmute(f) };
-        unsafe { f() };
-    }
-    if let Some(f) = allow {
-        let f: unsafe extern "system" fn(HWND, BOOL) -> BOOL = unsafe { std::mem::transmute(f) };
-        let _ = unsafe { f(w.h, BOOL(w.dark as i32)) };
-    }
-    if let Some(f) = flush {
-        let f: unsafe extern "system" fn() = unsafe { std::mem::transmute(f) };
-        unsafe { f() };
-    }
-    let edit_theme = to_wide_z(if w.dark { "DarkMode_CFD" } else { "" });
-    for eh in [w.addr, w.search] {
-        if !eh.0.is_null() {
-            if let Some(f) = allow {
-                let f: unsafe extern "system" fn(HWND, BOOL) -> BOOL = unsafe { std::mem::transmute(f) };
-                let _ = unsafe { f(eh, BOOL(w.dark as i32)) };
-            }
-            let _ = unsafe { SetWindowTheme(eh, pcw(&edit_theme), PCWSTR::null()) };
-        }
-    }
-}
-
 /// Refresh File Explorer dark/light theme and wallpaper-adaptive accent live (on wallpaper or settings changes).
 pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
     let st = crate::ini::IniStore::new();
@@ -1051,7 +896,7 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) -> crate::files::sta
             }
             if w.press.kind == FM_HIT_ZOOM {
                 let t = chrome::zoom_t_at(w, x);
-                crate::files::viewopts::zoom_set(w, t);
+                crate::files::view::options::zoom_set(w, t);
             }
             if w.press.kind == FM_HIT_TAB {
                 if let Some(mut td) = w.tab_drag {
@@ -1176,7 +1021,7 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) -> crate::files::sta
             fm_press_hit(w, hit, x, y);
             if hit.kind == FM_HIT_ZOOM {
                 let t = chrome::zoom_t_at(w, x);
-                crate::files::viewopts::zoom_set(w, t);
+                crate::files::view::options::zoom_set(w, t);
             }
         }
         WM_LBUTTONDBLCLK => {
@@ -1504,7 +1349,7 @@ fn fm_view_menu(w: &mut FmWin) {
             w.view_mode = m.0;
             w.view_icon_sz = sz;
             fm_refresh_selection(w);
-            crate::files::viewstate::fill_soon(w.h);
+            crate::files::view::memory::fill_soon(w.h);
             let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false) };
         }
         220 => crate::files::extras::toggle_adv(w, ADV_COMPACT),
@@ -1512,36 +1357,6 @@ fn fm_view_menu(w: &mut FmWin) {
         233 => crate::files::extras::toggle_adv(w, ADV_EXT),
         234 => crate::files::extras::toggle_adv(w, ADV_HIDDEN),
         _ => {}
-    }
-}
-
-/// Apply an `IFolderView2` view mode & logical icon size reliably across all Windows 10/11 folder types.
-/// Note: `IFolderView2::SetViewModeAndIconSize` expects 96-DPI logical icon sizes (Windows scales by DPI internally).
-pub(crate) fn apply_folder_view_mode(fv: &IFolderView2, mode: FOLDERVIEWMODE, logical_px: i32) {
-    use windows::Win32::UI::Shell::FVM_SMALLICON;
-    unsafe {
-        if mode == FVM_ICON {
-            let sz = logical_px.clamp(32, 256);
-            if fv.SetViewModeAndIconSize(FVM_ICON, sz).is_err() {
-                let _ = fv.SetCurrentViewMode(FVM_ICON.0 as u32);
-                let _ = fv.SetViewModeAndIconSize(FVM_ICON, sz);
-            }
-        } else if mode == FVM_SMALLICON {
-            // DefView accepts FVM_SMALLICON with 16 (not -1 on some shells); verify and fall back cleanly.
-            let ok = fv.SetViewModeAndIconSize(FVM_SMALLICON, 16).is_ok();
-            let mut got_m = FOLDERVIEWMODE(0);
-            let mut got_sz = 0i32;
-            let _ = fv.GetViewModeAndIconSize(&mut got_m, &mut got_sz);
-            if !ok || (got_m != FVM_SMALLICON && got_sz > 24) {
-                let _ = fv.SetCurrentViewMode(FVM_SMALLICON.0 as u32);
-                let _ = fv.SetViewModeAndIconSize(FVM_SMALLICON, 16);
-            }
-        } else {
-            // Details, List, Tiles, Content: `-1` selects the mode's native icon size (`0` fails with E_INVALIDARG).
-            if fv.SetViewModeAndIconSize(mode, -1).is_err() {
-                let _ = fv.SetCurrentViewMode(mode.0 as u32);
-            }
-        }
     }
 }
 
@@ -1563,7 +1378,7 @@ fn fm_apply_view(w: &mut FmWin, mode: i32) {
     };
     apply_folder_view_mode(&fv, vm, size);
     fm_refresh_selection(w);
-    crate::files::viewstate::fill_soon(w.h);
+    crate::files::view::memory::fill_soon(w.h);
     let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false) };
 }
 
@@ -1593,7 +1408,7 @@ pub(crate) fn fm_nav_up(w: &mut FmWin) {
 pub(crate) fn fm_nav_refresh(w: &mut FmWin) {
     let cur_dir = crate::files::win::cur_path(w);
     if !cur_dir.is_empty() {
-        crate::files::viewstate::record_recent_location(&cur_dir);
+        crate::files::view::memory::record_recent_location(&cur_dir);
     }
     if !cur_dir.is_empty() {
     }

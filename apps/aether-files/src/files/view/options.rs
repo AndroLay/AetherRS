@@ -45,12 +45,12 @@ pub(crate) fn zoom_set(w: &mut FmWin, t: f32) {
         let _ = fv.GetViewModeAndIconSize(&mut vm, &mut cur);
         if size <= 24 {
             if vm != FVM_SMALLICON {
-                crate::files::bar::apply_folder_view_mode(&fv, FVM_SMALLICON, 16);
+                crate::files::view::mode::apply_folder_view_mode(&fv, FVM_SMALLICON, 16);
             }
         } else {
             let eff = size.clamp(32, 256);
             if vm != FVM_ICON || cur != eff {
-                crate::files::bar::apply_folder_view_mode(&fv, FVM_ICON, eff);
+                crate::files::view::mode::apply_folder_view_mode(&fv, FVM_ICON, eff);
             }
         }
         let _ = InvalidateRect(Some(w.h), None, false);

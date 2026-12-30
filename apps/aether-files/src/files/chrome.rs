@@ -1825,7 +1825,7 @@ fn paint_status(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts, zoom: f32, free
     let mut s = format!("{n_all} item{}", if n_all == 1 { "" } else { "s" });
     if w.n_sel > 0 {
         s.push_str(&format!("  ·  {} selected", w.n_sel));
-        if let Some(sz) = crate::files::ops::sel_label(w) {
+        if let Some(sz) = crate::files::status::sel_label(w) {
             s.push_str("  ·  ");
             s.push_str(&sz);
         }
@@ -1944,8 +1944,8 @@ pub(crate) fn paint(w: &mut FmWin, dc: HDC, enabled_nav: [bool; 4]) {
         }
         let _ = BitBlt(dc, 0, 0, g.cw, g.bar_h, Some(mem), 0, 0, SRCCOPY);
     }
-    let zoom = crate::files::viewopts::zoom_pos(w);
-    let free = crate::files::ops::free_label(w);
+    let zoom = crate::files::view::options::zoom_pos(w);
+    let free = crate::files::status::free_label(w);
     paint_status(w, dc, &g, &p, &f, zoom, free);
     // Terminal panel splitter: status background + a thin line on top (like the Explorer pane edge).
     if g.term_top > g.split_top {

@@ -93,7 +93,7 @@ pub(crate) fn on_close(w: &mut FmWin, index: i32) {
 fn restore_nav(t: &mut crate::files::state::FmTab) {
     use std::sync::atomic::Ordering;
     if t.filter.no_nav.swap(false, Ordering::Relaxed) {
-        crate::files::filter::reload(t);
+        crate::files::view::filter::reload(t);
     }
 }
 
@@ -121,7 +121,7 @@ pub(crate) fn route_mouse(msg: &MSG) {
         }
         w.tabs.active = other as i32;
         crate::files::app::fm_refresh_chrome(w);
-        crate::files::bar::fm_apply_sort(w);
+        crate::files::view::sort::fm_apply_sort(w);
         unsafe {
             let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false);
         }
@@ -133,7 +133,7 @@ pub(crate) fn switch_pane(w: &mut FmWin) -> bool {
     let Some((lp, rp)) = visible_pair(w) else { return false };
     w.tabs.active = if w.tabs.active as usize == lp { rp } else { lp } as i32;
     crate::files::app::fm_refresh_chrome(w);
-    crate::files::bar::fm_apply_sort(w);
+    crate::files::view::sort::fm_apply_sort(w);
     if let Some(t) = fm_active(w) {
         crate::files::app::fm_focus_view(t);
     }

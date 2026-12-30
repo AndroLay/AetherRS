@@ -12,13 +12,13 @@ use std::path::{Path, PathBuf};
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::System::Com::StructuredStorage::{
-    InitPropVariantFromStringVector, PropVariantClear, PropVariantToStringAlloc, PropVariantToUInt32WithDefault, PROPVARIANT,
+    InitPropVariantFromStringVector, PropVariantClear, PROPVARIANT,
 };
-use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreFromParsingName, GPS_READWRITE, GPS_DEFAULT};
 
 use crate::files::win::fm_status;
 use crate::files::state::FmWin;
+use crate::files::status::read_meta;
 
 pub(crate) fn store(p: &Path, write: bool) -> Option<IPropertyStore> {
     // SAFETY: absolute path; no bind context.
@@ -33,7 +33,7 @@ pub(crate) fn store(p: &Path, write: bool) -> Option<IPropertyStore> {
 }
 
 /// Stars (1–5) from a System.Rating value (1, 25, 50, 75, 99), like Explorer.
-fn stars_of(v: u32) -> u32 {
+pub(crate) fn stars_of(v: u32) -> u32 {
     match v {
         0 => 0,
         1..=12 => 1,
@@ -71,7 +71,7 @@ fn report(w: &mut FmWin, what: &str, ok: usize, bad: usize) {
         (o, b) => format!("{what} applied to {o} file(s) · {b} not supported"),
     };
     fm_status(w, &msg, ok == 0);
-    crate::files::ops::meta_invalidate(w);
+    crate::files::status::meta_invalidate(w);
 }
 
 /// Alt+0..5.
@@ -92,32 +92,6 @@ pub(crate) fn set_rating(w: &mut FmWin, stars: u32) {
     report(w, &what, ok, bad);
 }
 
-/// Read (star rating, tag text "a; b") of one file.
-pub(crate) fn read_meta(p: &Path) -> (u32, String) {
-    let Some(s) = store(p, false) else { return (0, String::new()) };
-    let mut stars = 0;
-    let mut tags = String::new();
-    // SAFETY: the PROPVARIANT is cleared after reading; the string is freed with CoTaskMemFree.
-    unsafe {
-        if let Some(k) = key("System.Rating") {
-            if let Ok(mut v) = s.GetValue(&k) {
-                stars = stars_of(PropVariantToUInt32WithDefault(&v, 0));
-                let _ = PropVariantClear(&mut v);
-            }
-        }
-        if let Some(k) = key("System.Keywords") {
-            if let Ok(mut v) = s.GetValue(&k) {
-                if let Ok(p) = PropVariantToStringAlloc(&v) {
-                    tags = p.to_string().unwrap_or_default();
-                    CoTaskMemFree(Some(p.0 as *const _));
-                }
-                let _ = PropVariantClear(&mut v);
-            }
-        }
-    }
-    (stars, tags)
-}
-
 /// Ctrl+Shift+K: open the tag input in the address box, prefilled with the first file's tags.
 pub(crate) fn tags_begin(w: &mut FmWin) {
     let paths: Vec<PathBuf> = crate::files::win::selected(w).into_iter().filter(|p| !p.is_dir()).collect();
@@ -127,7 +101,7 @@ pub(crate) fn tags_begin(w: &mut FmWin) {
     }
     let current = read_meta(&paths[0]).1;
     let n = paths.len();
-    crate::files::ops::prompt_begin(w, crate::files::ops::Prompt::Tags(paths), &current);
+    crate::files::ops::prompt_begin(w, crate::files::state::Prompt::Tags(paths), &current);
     fm_status(w, &format!("Tags for {n} file(s) · separate with ; · empty = clear · Enter to apply · Esc to cancel"), false);
 }
 
@@ -153,20 +127,4 @@ pub(crate) fn tags_apply(w: &mut FmWin, paths: Vec<PathBuf>, text: &str) {
     }
     let what = if tags.is_empty() { "Clear tags".to_string() } else { format!("Tags \"{}\"", text.trim()) };
     report(w, &what, ok, bad);
-}
-
-/// Rating/tag text for the status bar (one selected file).
-pub(crate) fn meta_label(p: &Path) -> Option<String> {
-    if p.is_dir() {
-        return None;
-    }
-    let (stars, tags) = read_meta(p);
-    let mut parts = Vec::new();
-    if stars > 0 {
-        parts.push(format!("{}{}", "★".repeat(stars as usize), "☆".repeat(5 - stars as usize)));
-    }
-    if !tags.is_empty() {
-        parts.push(format!("tag: {tags}"));
-    }
-    (!parts.is_empty()).then(|| parts.join("  ·  "))
 }

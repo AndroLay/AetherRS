@@ -681,7 +681,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     if vk == 0x7A && plain {
-        crate::files::viewopts::toggle_fullscreen(w);
+        crate::files::view::options::toggle_fullscreen(w);
         return true;
     }
     if vk == 0xC0 && ctrl && !alt && !shift {
@@ -755,7 +755,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     if vk == 0x20 && ctrl && shift && !alt && !in_text {
-        crate::files::viewopts::toggle_checks(w);
+        crate::files::view::options::toggle_checks(w);
         return true;
     }
     // Del / Shift+Del outside Recycle Bin goes through tracked IFileOperation so Ctrl+Z restores cleanly.

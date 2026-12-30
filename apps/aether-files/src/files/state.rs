@@ -63,7 +63,7 @@ pub struct FmTab {
     pub fill_w: i32,
     pub fill_extra: i32,
     /// Dolphin-style filter text (filter.rs), shared with this tab's ExplorerBrowser site.
-    pub filter: crate::files::filter::FilterText,
+    pub filter: FilterText,
 }
 
 pub const FM_HIT_NONE: i32 = 0;
@@ -95,6 +95,10 @@ pub struct FmHit {
 pub use aether_ui::tab_strip::{
     TabDragPhase as FmTabDragPhase, TabDragState as FmTabDrag, TabStripConfig,
 };
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
 #[derive(Clone, Copy)]
 pub enum FmMouseAction {
@@ -164,7 +168,7 @@ pub struct FmWin {
     /// Split view (split.rs): left and right tab ids, (-1, -1) when off.
     pub split: (i32, i32),
     /// Dolphin-style file operations (ops.rs): batch rename, selection size.
-    pub ops: crate::files::ops::OpsState,
+    pub ops: OpsState,
     /// Native Dolphin-style left sidebar (Places + Disks with thin usage bars) & user-resized width (DIP).
     pub sidebar: HWND,
     pub sidebar_w: i32,
@@ -225,4 +229,46 @@ pub(crate) fn pidl_to_path(pidl: *const windows::Win32::UI::Shell::Common::ITEMI
     }
     let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     Some(String::from_utf16_lossy(&buf[..n]))
+}
+
+/// Per-tab site state shared with the ExplorerBrowser site object: the filter text and
+/// "hide the navigation tree" (second pane of the split view, split.rs).
+pub struct SiteState {
+    pub(crate) text: Mutex<String>,
+    pub no_nav: AtomicBool,
+    /// The tab is showing the flat view (flat.rs) / navigation to it is in progress.
+    pub flat: AtomicBool,
+    pub flat_pending: AtomicBool,
+    /// Folder the results came from, and the search text (empty for the flat view).
+    pub root: Mutex<String>,
+    pub query: Mutex<String>,
+    /// View state kept when the same folder is reloaded (reload).
+    pub(crate) keep: Mutex<Option<String>>,
+}
+
+pub type FilterText = Arc<SiteState>;
+
+/// Per-window operation state.
+#[derive(Default)]
+pub struct OpsState {
+    /// Address box input waiting for Enter (batch rename / tags).
+    pub(crate) prompt: Option<Prompt>,
+    /// Fingerprint of the last selection (so the size is not recomputed without a change).
+    pub(crate) sel_key: u64,
+    /// (bytes, finished?, files, folders) for the current selection.
+    pub sel_size: Option<(u64, bool, u64, u64)>,
+    /// Largest file in a multi-file selection (`71-11` / `B6`).
+    pub sel_largest: Option<(String, u64)>,
+    /// Rating/tags of the single selected file (props.rs).
+    pub(crate) meta: Option<String>,
+    /// (folder, time, text) of the last drive free space.
+    pub(crate) free: Option<(String, Instant, Option<String>)>,
+    /// Window placement before full screen (F11, viewopts.rs).
+    pub full: Option<windows::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT>,
+}
+
+/// Address box input waiting for Enter.
+pub(crate) enum Prompt {
+    Rename(Vec<PathBuf>),
+    Tags(Vec<PathBuf>),
 }

@@ -45,11 +45,11 @@ pub(crate) fn go(w: &mut FmWin, pidl: *const windows::Win32::UI::Shell::Common::
     // The instant filter may still be waiting for the text just typed; it must not hide the results.
     // SAFETY: timer owned by the frame window.
     let _ = unsafe {
-        windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(w.h), crate::files::filter::FM_TIMER_FILTER)
+        windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(w.h), crate::files::view::filter::FM_TIMER_FILTER)
     };
     let Some(t) = fm_active(w) else { return false };
     let Some(eb) = t.eb.clone() else { return false };
-    crate::files::filter::clear_silent(t);
+    crate::files::view::filter::clear_silent(t);
     for (slot, v) in [(&t.filter.root, root), (&t.filter.query, query)] {
         if let Ok(mut s) = slot.lock() {
             *s = v.to_string();

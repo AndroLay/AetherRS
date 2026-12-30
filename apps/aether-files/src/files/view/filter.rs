@@ -21,24 +21,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use crate::files::win::{fm_active, fm_current_view, fm_status};
-use crate::files::state::{FmTab, FmWin};
-
-/// Per-tab site state shared with the ExplorerBrowser site object: the filter text and
-/// "hide the navigation tree" (second pane of the split view, split.rs).
-pub struct SiteState {
-    text: Mutex<String>,
-    pub no_nav: AtomicBool,
-    /// The tab is showing the flat view (flat.rs) / navigation to it is in progress.
-    pub flat: AtomicBool,
-    pub flat_pending: AtomicBool,
-    /// Folder the results came from, and the search text (empty for the flat view).
-    pub root: Mutex<String>,
-    pub query: Mutex<String>,
-    /// View state kept when the same folder is reloaded (reload).
-    keep: Mutex<Option<String>>,
-}
-
-pub type FilterText = Arc<SiteState>;
+use crate::files::state::{FilterText, FmTab, FmWin, SiteState};
 
 pub(crate) const FM_TIMER_FILTER: usize = 0xF17;
 
@@ -143,7 +126,7 @@ pub(crate) fn matches(pat: &str, name: &str) -> bool {
 /// Reload the tab's folder without adding history (the new view asks for the pane state again).
 pub(crate) fn reload(t: &mut FmTab) {
     // View mode, icon size, and sort order stay the same after the reload.
-    let state = fm_current_view(t).and_then(|sv| crate::files::viewstate::capture(&sv));
+    let state = fm_current_view(t).and_then(|sv| crate::files::view::memory::capture(&sv));
     if let Ok(mut k) = t.filter.keep.lock() {
         *k = state;
     }

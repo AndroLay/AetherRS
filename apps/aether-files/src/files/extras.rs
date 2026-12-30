@@ -973,7 +973,7 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
         47 => crate::files::flat::start(w),
         48 => crate::files::split::toggle(w),
         49 => crate::files::ops::duplicate(w),
-        50 => crate::files::viewopts::toggle_fullscreen(w),
+        50 => crate::files::view::options::toggle_fullscreen(w),
         59 => ask_guide(w.h),
         51 => {
             w.tags_bar = !w.tags_bar;

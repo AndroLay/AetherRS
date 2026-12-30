@@ -227,7 +227,7 @@ pub(crate) fn on_timer(w: &mut FmWin) {
         }
     }
     keep(now);
-    crate::files::viewstate::fill_soon(h);
+    crate::files::view::memory::fill_soon(h);
 }
 
 /// Remove `removed` (lowercase names) and insert `added` (original names) into the view. False when the interface is missing.

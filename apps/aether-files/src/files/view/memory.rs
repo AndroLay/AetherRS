@@ -145,7 +145,7 @@ pub(crate) fn apply(sv: &IShellView, s: &str) {
     }
     let (Ok(vm), Ok(size)) = (parts[1].parse::<i32>(), parts[2].parse::<i32>()) else { return };
     let eff_size = if size <= 0 { -1 } else { size };
-    crate::files::bar::apply_folder_view_mode(&fv, FOLDERVIEWMODE(vm), eff_size);
+    crate::files::view::mode::apply_folder_view_mode(&fv, FOLDERVIEWMODE(vm), eff_size);
     for p in &parts[3..] {
         if let Some(g) = p.strip_prefix("g:") {
             if let Some((k, a)) = g.rsplit_once(',') {

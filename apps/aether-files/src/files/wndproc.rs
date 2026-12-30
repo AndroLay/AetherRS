@@ -608,18 +608,18 @@ fn on_timer(h: HWND, wp: WPARAM) -> LRESULT {
         }
         return LRESULT(0);
     }
-    if wp.0 == crate::files::viewstate::FM_TIMER_FILL {
-        let _ = unsafe { KillTimer(Some(h), crate::files::viewstate::FM_TIMER_FILL) };
+    if wp.0 == crate::files::view::memory::FM_TIMER_FILL {
+        let _ = unsafe { KillTimer(Some(h), crate::files::view::memory::FM_TIMER_FILL) };
         fm_with_win(h, |w| {
             if let Some(t) = crate::files::win::fm_active(w) {
-                crate::files::viewstate::fill_columns(t);
+                crate::files::view::memory::fill_columns(t);
             }
         });
         return LRESULT(0);
     }
-    if wp.0 == crate::files::filter::FM_TIMER_FILTER {
-        if fm_with_win(h, |w| crate::files::filter::on_timer(w)).is_none() && fm_win_rc(h).is_none() {
-            let _ = unsafe { KillTimer(Some(h), crate::files::filter::FM_TIMER_FILTER) };
+    if wp.0 == crate::files::view::filter::FM_TIMER_FILTER {
+        if fm_with_win(h, |w| crate::files::view::filter::on_timer(w)).is_none() && fm_win_rc(h).is_none() {
+            let _ = unsafe { KillTimer(Some(h), crate::files::view::filter::FM_TIMER_FILTER) };
         }
         return LRESULT(0);
     }
@@ -645,7 +645,7 @@ fn on_command(h: HWND, wp: WPARAM) {
     let code = ((wp.0 >> 16) & 0xFFFF) as u32;
     if id == 102 && code == 0x0300 {
         // Search box EN_CHANGE: Dolphin-style instant filter.
-        crate::files::filter::on_edit_change(h);
+        crate::files::view::filter::on_edit_change(h);
         return;
     }
     fm_with_win(h, |w| {
@@ -835,8 +835,8 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             crate::files::search_ui::on_read(h, lp);
             Some(LRESULT(0))
         }
-        crate::files::ops::MSG_SELSIZE => {
-            crate::files::ops::on_msg(h, wp, lp);
+        crate::files::status::MSG_SELSIZE => {
+            crate::files::status::on_msg(h, wp, lp);
             Some(LRESULT(0))
         }
         // Native "New" menu: icons and submenu contents from IContextMenu3 while the menu is open.

@@ -108,7 +108,7 @@ pub(crate) fn attach(sv: &IShellView, frame_hwnd: HWND) {
     }
     attach_item_children(view_hwnd, frame_hwnd);
     let dark = crate::files::chrome::DARK.load(std::sync::atomic::Ordering::Relaxed);
-    crate::files::bar::apply_view_theme(view_hwnd, dark);
+    crate::files::view::theme::apply_view_theme(view_hwnd, dark);
 }
 
 /// The one folder that is selected (or focused when `require_selected == false`).
