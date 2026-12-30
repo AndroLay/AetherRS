@@ -279,6 +279,7 @@ pub fn run_standalone_island() -> i32 {
             DispatchMessageW(&msg);
         }
     }
+    super::notifications::save_now();
     drop(_single);
     0
 }

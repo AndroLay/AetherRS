@@ -81,6 +81,8 @@ pub(super) struct State {
     pub dismissed: DismissedKeys,
     /// Numbers of Windows for toasts that must leave its list too.
     pub to_remove: Vec<u32>,
+    /// The file does not have the last change yet.
+    pub unsaved: bool,
     last_id: u64,
 }
 
@@ -116,7 +118,9 @@ impl State {
 
     /// Forgets what this program showed before.
     pub fn forget_program(&mut self, aumid: &str) {
+        let before = self.history.len();
         Arc::make_mut(&mut self.history).retain(|r| !r.aumid.eq_ignore_ascii_case(aumid));
+        self.unsaved |= self.history.len() < before;
         self.queue.retain(|n| !n.aumid.eq_ignore_ascii_case(aumid));
     }
 
@@ -166,6 +170,7 @@ impl State {
                 tick_ms: n.t,
                 nl_source: nl,
             });
+            self.unsaved = true;
             new.push(n);
         }
         new
@@ -192,6 +197,7 @@ impl State {
     fn seed(&mut self, win_id: u32, n: NtNotif, nl_source: bool) {
         if self.history.len() < MAX_HISTORY {
             let id = self.new_id();
+            self.unsaved = true;
             Arc::make_mut(&mut self.history).push(NotifRecord {
                 id,
                 win_id,
@@ -221,11 +227,12 @@ impl State {
 
     /// Takes the matching notifications out and remembers that they were put away.
     pub fn put_away(&mut self, matches: impl Fn(&NotifRecord) -> bool) -> bool {
-        let State { history, dismissed, to_remove, .. } = self;
+        let State { history, dismissed, to_remove, unsaved, .. } = self;
         let before = to_remove.len();
         Arc::make_mut(history).retain(|r| {
             let gone = matches(r);
             if gone {
+                *unsaved = true;
                 dismissed.insert(r.key.clone());
                 if r.win_id != 0 {
                     to_remove.push(r.win_id);
@@ -384,6 +391,24 @@ mod tests {
         s.forget_program("Setup");
         assert!(s.history.is_empty() && s.queue.is_empty());
         assert!(!s.dismissed.contains("setupa0"));
+    }
+
+    #[test]
+    fn only_a_real_change_asks_for_saving() {
+        let mut s = State::default();
+        s.restore(vec![], vec!["gone".into()]);
+        s.put_away(|_| true);
+        s.forget_program("a");
+        assert!(!s.unsaved, "nothing changed");
+        s.push(toast("a", "x", 1));
+        assert!(!s.unsaved, "waiting ones are not in the file");
+        s.take_new("");
+        assert!(std::mem::take(&mut s.unsaved));
+        s.push(toast("a", "x", 1));
+        s.take_new("");
+        assert!(!s.unsaved, "the same one again");
+        s.put_away(|_| true);
+        assert!(s.unsaved);
     }
 
     #[test]

@@ -18,7 +18,7 @@ mod worker;
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
@@ -30,7 +30,7 @@ use crate::notch::notch_notify;
 use crate::state::WM_W12_NOTIF;
 
 pub use banners::restore_banners;
-pub use history::{history_encode, history_parse, history_write_atomic, HistoryFile};
+pub use history::{history_encode, history_parse, history_write_atomic, save_now, HistoryFile};
 pub use labels::{clean_source_label, format_notif_when, notif_group_key};
 pub use open::{open_notification_app, open_notification_source};
 pub use state::*;
@@ -40,7 +40,24 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
 
 /// The only way to the data. Never call Windows, `wake` or `post` in here.
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
-    f(&mut STATE.lock().unwrap_or_else(|e| e.into_inner()))
+    let mut s = lock();
+    let r = f(&mut s);
+    if s.unsaved {
+        CHANGED.notify_one();
+    }
+    r
+}
+
+fn lock() -> MutexGuard<'static, State> {
+    STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Wakes the thread that saves the history.
+static CHANGED: Condvar = Condvar::new();
+
+/// Sleeps until the file misses a change; costs nothing until then.
+fn wait_for_change() {
+    drop(CHANGED.wait_while(lock(), |s| !s.unsaved));
 }
 
 static RUNNING: AtomicBool = AtomicBool::new(false);

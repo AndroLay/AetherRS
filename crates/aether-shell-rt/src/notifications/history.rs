@@ -1,12 +1,14 @@
 //! The file next to settings.ini that keeps the notifications and what was put away over a restart.
 
+use std::sync::Mutex;
+
 use super::state::*;
 use super::with;
 
 /// Next to settings.ini.
 const HISTORY_FILE: &str = "notif_history.txt";
 const HISTORY_MAGIC: &str = "AETHERNOTIF 1";
-const HISTORY_SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(3);
+const HISTORY_SAVE_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Bodies longer than this are cut on save, so one huge toast cannot bloat the file.
 const HISTORY_BODY_MAX: usize = 400;
@@ -156,27 +158,27 @@ pub(super) fn history_load() {
     with(|s| s.restore(file.records, file.dismissed));
 }
 
-/// Background saver: checks every few seconds and writes only when the encoded text changed.
-/// Runs off the UI thread; locks are held only while copying the data.
+/// Thread `notif-history`: sleeps until something changed, waits a moment so that a burst is written once, and saves.
 pub(super) fn history_saver() {
-    let path = history_path();
-    // Only a number of what was written last, not a second copy of it.
-    let number = |t: &str| {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        t.hash(&mut h);
-        h.finish()
-    };
-    let mut last = 0u64;
     loop {
-        std::thread::sleep(HISTORY_SAVE_EVERY);
-        let (recs, mut dismissed): (_, Vec<String>) =
-            with(|s| (s.history.clone(), s.dismissed.snapshot().into_iter().collect()));
-        dismissed.sort();
-        let text = history_encode(&recs, &dismissed);
-        let now = number(&text);
-        if now != last && history_write_atomic(&path, &text).is_ok() {
-            last = now;
-        }
+        super::wait_for_change();
+        std::thread::sleep(HISTORY_SAVE_AFTER);
+        save_now();
+    }
+}
+
+/// Writes the history when the file misses a change. Also called when the program ends.
+pub fn save_now() {
+    // One at a time: the end of the program waits for a save that is under way.
+    static SAVING: Mutex<()> = Mutex::new(());
+    let _one = SAVING.lock();
+    let Some((recs, dismissed)) = with(|s| std::mem::take(&mut s.unsaved).then(|| (s.history.clone(), s.dismissed.snapshot())))
+    else {
+        return;
+    };
+    let mut dismissed: Vec<String> = dismissed.into_iter().collect();
+    dismissed.sort();
+    if history_write_atomic(&history_path(), &history_encode(&recs, &dismissed)).is_err() {
+        with(|s| s.unsaved = true); // tried again after the pause
     }
 }

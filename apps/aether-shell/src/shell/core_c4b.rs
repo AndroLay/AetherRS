@@ -1008,6 +1008,7 @@ pub fn shutdown_app() {
         restore_native_taskbar();
     }
     resume_native_start_processes();
+    super::notifications::save_now();
     notch_destroy();
     super::popups::end();
     // Taken out first: a window that goes sends messages, and their handlers look at PILLS.

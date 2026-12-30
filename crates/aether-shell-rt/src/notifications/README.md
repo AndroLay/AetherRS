@@ -37,6 +37,7 @@ sequenceDiagram
 - Alarms and calls keep the banner of Windows.
 - At most 32 waiting, 50 in the history, 512 that were put away, 400 characters of text in the file, 512 KB of file.
 - The same notification is not shown twice: same key, same text of the same program, or the same title within 20 seconds.
+- The thread that saves sleeps until something changed. `save_now` writes what is left when the program ends.
 - `start` may be called again. There is one thread that reads, one that saves, and one subscription to the log of
   Windows Security.
 - Only the UI thread touches cards and the notch. A thread puts something in the queue and posts `WM_W12_NOTIF`.
