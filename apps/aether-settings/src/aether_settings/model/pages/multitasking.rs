@@ -74,8 +74,8 @@ pub fn window_items() -> Vec<Item> {
     if rules.is_empty() {
         v.push(act(Act::Tell, "Give an app its own place", "Right-click an app on the taskbar and choose Always open like this").i('\u{E73F}').g("Apps with their own place"));
     }
-    for (i, t) in aether_shell_core::to_windows::always_list().iter().enumerate() {
-        let name = keep(aether_shell_core::to_windows::always_name(t).as_str());
+    for (i, t) in aether_shell_core::takeover::to_windows::always_list().iter().enumerate() {
+        let name = keep(aether_shell_core::takeover::to_windows::always_name(t).as_str());
         v.push(act(Act::WindowsAppRemove(i), name, "Opens with the Windows desktop; AetherRS comes back when you close it").i('\u{E7F4}').g("Apps that need the Windows desktop"));
     }
     for (i, r) in rules.iter().enumerate() {

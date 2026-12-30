@@ -4,7 +4,7 @@ use aether_rs::aether_settings::model::report::sanitize_diag_line;
 use aether_shell_core::places::parse_nominatim_place;
 use aether_rs::stophosts::{w12_stop_allowed, w12_stop_parse, W12STOP_COUNT};
 use aether_rs::updates::windows_update::format_ole_date;
-use aether_shell_core::win_components::parse_snapshot_value;
+use aether_shell_core::takeover::win_components::parse_snapshot_value;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()

@@ -6,7 +6,7 @@ use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::System::Com::StructuredStorage::{InitPropVariantFromStringVector, PROPVARIANT, PropVariantClear};
 use windows::core::{HSTRING, PCWSTR};
 
-use aether_shell_core::media_meta::key;
+use aether_shell_core::media::media_meta::key;
 use crate::files::props::{read_meta, store};
 use crate::files::state::FmWin;
 use crate::files::win::fm_status;

@@ -1,7 +1,7 @@
 //! Settings pages that change Windows itself: power, privacy, Wi-Fi. Nothing here writes to Windows.
 
 use aether_rs::aether_settings::model::{allowed, has_battery, pages, power_index, Kind, LiveChoiceId, PowerValue, BUTTON_OPTS, IDLE_OPTS};
-use aether_shell_core::wifi::*;
+use aether_shell_core::devices::wifi::*;
 
 fn net(name: &str, lock: Lock) -> Net {
     Net { name: name.into(), ssid: name.as_bytes().to_vec(), signal: 50, lock, profile: String::new(), connected: false }

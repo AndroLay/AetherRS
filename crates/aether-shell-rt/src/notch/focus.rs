@@ -139,7 +139,7 @@ pub(super) fn pm_news() {
 pub fn focus_end_if_due() {
     if aether_shell_core::focus::current().due(aether_shell_core::focus::now_ms()) {
         if let Some(f) = aether_shell_core::focus::finish_if_due() {
-            aether_shell_core::tones::once();
+            aether_shell_core::media::tones::once();
             nt_pm_done(&f);
         }
     }

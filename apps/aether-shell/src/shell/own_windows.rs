@@ -50,7 +50,7 @@ pub(super) fn make_message_window(hi: HINSTANCE) -> Option<HWND> {
     aether_core::sync::bind_ui_thread();
     aether_core::trace::start();
     // Start kernel-authenticated Named Pipe for open requests (`\\.\pipe\aether-open`).
-    aether_shell_core::shell_ipc::start_open_pipe_server(msg_hwnd, WM_W12_OPEN);
+    aether_shell_core::links::shell_ipc::start_open_pipe_server(msg_hwnd, WM_W12_OPEN);
     // Old `.prev` cleanup is deferred to T_START_TRIM (5 s post-boot) so logon paint stays instant.
     let _ = unsafe { ChangeWindowMessageFilterEx(msg_hwnd, WM_CLOSE, MSGFLT_ALLOW, None) };
     let _ = unsafe { ChangeWindowMessageFilterEx(msg_hwnd, WM_SETMODE, MSGFLT_ALLOW, None) };

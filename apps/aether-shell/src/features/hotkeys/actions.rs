@@ -210,7 +210,7 @@ pub(super) fn run_def(def: HkDef) {
         }
         HK_GAMEBAR => crate::shell::open::packaged::game_bar(),
         HK_GAME_REC => {
-            if matches!(aether_shell_core::gamebar::detect(), aether_shell_core::gamebar::Status::Installed(_)) && aether_shell_core::gamebar::is_enabled() {
+            if matches!(aether_shell_core::programs::gamebar::detect(), aether_shell_core::programs::gamebar::Status::Installed(_)) && aether_shell_core::programs::gamebar::is_enabled() {
                 crate::shell::open::packaged::game_bar();
             } else {
                 crate::shell::open::shell_open("aetherrecorder.exe");
@@ -218,7 +218,7 @@ pub(super) fn run_def(def: HkDef) {
             }
         }
         HK_GAME_SHOT => {
-            if matches!(aether_shell_core::gamebar::detect(), aether_shell_core::gamebar::Status::Installed(_)) && aether_shell_core::gamebar::is_enabled() {
+            if matches!(aether_shell_core::programs::gamebar::detect(), aether_shell_core::programs::gamebar::Status::Installed(_)) && aether_shell_core::programs::gamebar::is_enabled() {
                 crate::shell::open::packaged::game_bar();
             } else {
                 crate::features::capture::screen::hk_screenshot_window();

@@ -91,7 +91,7 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         AddPrinterIp => "Add by IP",
         WindowsAddPrinter | OpenDevicesDrivers => "Open",
         AddMiniPaper(_) => "Add size",
-        TaskMgrIfeo => if aether_shell_core::apps_triggers::taskmgr_ifeo_enabled() { "Restore" } else { "Enable" },
+        TaskMgrIfeo => if aether_shell_core::takeover::apps_triggers::taskmgr_ifeo_enabled() { "Restore" } else { "Enable" },
         ToggleWinWidgets => match crate::win_widgets_policy::state() {
             crate::win_widgets_policy::PolicyState::ManagedByOrg(_) => "Managed",
             crate::win_widgets_policy::PolicyState::TurnedOffByAether => "Turn on",
@@ -107,16 +107,16 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         RuleToggle(_) => "Toggle",
         AddonSafeModeToggle => if aether_shell_core::addons::is_safe_mode() { "Resume" } else { "Pause all" },
         AddonSandboxProbe => "Check",
-        GameBarToggle => if aether_shell_core::gamebar::is_enabled() { "Disable" } else { "Enable" },
+        GameBarToggle => if aether_shell_core::programs::gamebar::is_enabled() { "Disable" } else { "Enable" },
         GameBarAction => {
-            if aether_shell_core::gamebar::is_repairing() {
+            if aether_shell_core::programs::gamebar::is_repairing() {
                 return None;
             }
-            match aether_shell_core::gamebar::cached() {
-                aether_shell_core::gamebar::Status::Installed(_) if aether_shell_core::gamebar::is_enabled() => "Open",
-                aether_shell_core::gamebar::Status::Installed(_) => "Enable",
-                aether_shell_core::gamebar::Status::NeedsRegistration(_) => "Repair",
-                aether_shell_core::gamebar::Status::NotInstalled => "Get from Store",
+            match aether_shell_core::programs::gamebar::cached() {
+                aether_shell_core::programs::gamebar::Status::Installed(_) if aether_shell_core::programs::gamebar::is_enabled() => "Open",
+                aether_shell_core::programs::gamebar::Status::Installed(_) => "Enable",
+                aether_shell_core::programs::gamebar::Status::NeedsRegistration(_) => "Repair",
+                aether_shell_core::programs::gamebar::Status::NotInstalled => "Get from Store",
             }
         }
         _ => return None,
@@ -681,7 +681,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 T_LIVE => {
                     let changed = with_app(|a| {
                         let mut dirty = false;
-                        if let Some((msg, ok)) = aether_shell_core::gamebar::take_done() {
+                        if let Some((msg, ok)) = aether_shell_core::programs::gamebar::take_done() {
                             a.set_status(msg, ok);
                             dirty = true;
                         }
@@ -715,13 +715,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                             }
                             "performance" => {
                                 static LAST_PERF_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                                aether_shell_core::gamebar::refresh_async();
+                                aether_shell_core::programs::gamebar::refresh_async();
                                 model::perf_stats::refresh_async();
                                 let pv = model::perf_stats::version();
                                 if LAST_PERF_VER.swap(pv, std::sync::atomic::Ordering::Relaxed) != pv {
                                     dirty = true;
                                 }
-                                dirty |= aether_shell_core::gamebar::is_repairing();
+                                dirty |= aether_shell_core::programs::gamebar::is_repairing();
                             }
                             "about" => {
                                 static LAST_ABOUT_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -787,7 +787,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             }
             LRESULT(1)
         }
-        aether_shell_core::wifi::WM_WIFI => {
+        aether_shell_core::devices::wifi::WM_WIFI => {
             with_app(|a| a.wifi_changed());
             redraw(h);
             LRESULT(0)
@@ -1203,7 +1203,7 @@ pub fn run() -> i32 {
             app.background_opened();
             match app.pages[app.page].id {
                 "performance" => {
-                    aether_shell_core::gamebar::refresh_async();
+                    aether_shell_core::programs::gamebar::refresh_async();
                     model::perf_stats::refresh_async();
                 }
                 "notch_edit" => model::notch_editor::begin_edit(&app.store),
@@ -1250,7 +1250,7 @@ pub fn run() -> i32 {
         }
         if wifi {
             // Once the window has its size: a new size closes open lists.
-            let _ = PostMessageW(Some(h), aether_shell_core::wifi::WM_WIFI, WPARAM(1), LPARAM(0));
+            let _ = PostMessageW(Some(h), aether_shell_core::devices::wifi::WM_WIFI, WPARAM(1), LPARAM(0));
         }
         run_window();
         // Window state and settings are already persisted in WM_CLOSE / on change. When no in-process

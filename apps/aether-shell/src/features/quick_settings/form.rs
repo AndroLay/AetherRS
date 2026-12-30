@@ -1,7 +1,7 @@
 //! Text that is typed on a page: a new VPN, or the name and password of the hotspot.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_TAB};
-use aether_shell_core::secret::wipe;
+use aether_shell_core::quick::secret::wipe;
 use aether_shell_rt::drawing::{TF_S, text};
 use aether_shell_rt::theme::PALETTE;
 use aether_shell_rt::win::sf;

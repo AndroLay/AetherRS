@@ -281,7 +281,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_W12_TASKMGR => {
-            aether_shell_core::apps::launch_taskmgr(None);
+            aether_shell_core::programs::apps::launch_taskmgr(None);
             return LRESULT(0);
         }
         WM_W12_DIAG => {
@@ -325,8 +325,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
 
 /// Programs of AetherRS ask the shell to open something (`shell_ipc`).
 fn open_requests() -> LRESULT {
-    for target in aether_shell_core::shell_ipc::drain_open_requests() {
-        if !aether_shell_core::shell_ipc::is_allowed_open_target(&target) {
+    for target in aether_shell_core::links::shell_ipc::drain_open_requests() {
+        if !aether_shell_core::links::shell_ipc::is_allowed_open_target(&target) {
             continue;
         }
         log(&format!("open request from another AetherRS program: {}", target.chars().take(80).collect::<String>()));

@@ -1,6 +1,6 @@
 # AetherRS Stage 2 Add-on Containment & AppContainer Research (`X5`, `X11–X13`)
 
-This document honestly records what Windows AppContainer isolation can and cannot guarantee for third-party program add-ons (`"kind": "program"`), based on direct Win32 API verification in `crates/aether-shell-core/src/addon_sandbox.rs`.
+This document honestly records what Windows AppContainer isolation can and cannot guarantee for third-party program add-ons (`"kind": "program"`), based on direct Win32 API verification in `crates/aether-shell-core/src/addons/addon_sandbox.rs`.
 
 ## 1. Verified Windows Mechanism (`userenv.dll` + Job Objects)
 

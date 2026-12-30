@@ -13,7 +13,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::core::PCSTR;
-use aether_shell_core::menu_link::What;
+use aether_shell_core::links::menu_link::What;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::session::{DIR, SHELL_MODE};
 use crate::shell::foreign_menu::NoMenu;
@@ -278,7 +278,7 @@ pub(super) fn open_desktop_terminal() {
             .unwrap_or_default()
     };
     let dir_arg = if desktop_dir.is_empty() { ".".to_string() } else { desktop_dir };
-    let _ = aether_shell_core::terminal_shell::open_external(None, &dir_arg);
+    let _ = aether_shell_core::programs::terminal_shell::open_external(None, &dir_arg);
 }
 
 /// Empties the Recycle Bin. Flags 0: Windows shows its own question and progress.

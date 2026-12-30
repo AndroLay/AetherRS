@@ -1,7 +1,7 @@
 //! `aetherfiles.exe --menu-host`: the helper for the menu entries of other programs, used by the shell and by File
 //! Explorer's own windows. It loads them, tells the shell
 //! what they are called and runs the one that was chosen. When one of them crashes, only this process ends, and the shell
-//! starts a new one with the next menu. The language of the two: `aether_shell_core::menu_link`.
+//! starts a new one with the next menu. The language of the two: `aether_shell_core::links::menu_link`.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use aether_core::log::log;
 use aether_core::wide::{pcw, to_wide_z};
-use aether_shell_core::menu_link::{self as link, Ask, Entry, Picture, What};
+use aether_shell_core::links::menu_link as link;
+use aether_shell_core::links::menu_link::{Ask, Entry, Picture, What};
 use windows::core::{w, Interface, BOOL, PCSTR, PCWSTR, PSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;

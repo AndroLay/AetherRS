@@ -212,7 +212,7 @@ fn tell_windows() {
 pub fn sync(desktop: bool) {
     let exe = crate::log::exe_dir().join("aetherfiles.exe");
     let catch = aether_core::ini::IniStore::new().get("files", "catch").is_none_or(|v| v.trim() != "0");
-    let want = (desktop || crate::apps::apps_only_mode()) && catch && exe.is_file() && crate::apps::files_replace_mode();
+    let want = (desktop || crate::programs::apps::apps_only_mode()) && catch && exe.is_file() && crate::programs::apps::files_replace_mode();
     let h = Handlers::default();
     let exe_s = exe.to_string_lossy();
     let mut changed = if want { h.take(&exe_s) } else { h.give_back_folders() };

@@ -55,7 +55,7 @@ fn fetch(url: &str, dst: &std::path::Path) -> Result<(), String> {
 
 /// Does `SHA256SUMS.txt` name this file with exactly this content?
 fn is_listed(sums: &str, name: &str, file: &[u8]) -> bool {
-    let have: String = aether_shell_core::cal_oauth::sha256(file).iter().map(|b| format!("{b:02x}")).collect();
+    let have: String = aether_shell_core::agenda::cal_oauth::sha256(file).iter().map(|b| format!("{b:02x}")).collect();
     sums.lines().filter_map(|l| l.split_once(char::is_whitespace)).any(|(h, n)| n.trim().trim_start_matches('*') == name && h.trim_start_matches('\u{FEFF}').eq_ignore_ascii_case(&have))
 }
 
@@ -243,7 +243,7 @@ pub fn update_in_background() {
         return;
     }
     // An update starts the desktop again: not in the middle of a game.
-    while aether_shell_core::file_ops::is_fullscreen_busy() {
+    while aether_shell_core::files::file_ops::is_fullscreen_busy() {
         std::thread::sleep(std::time::Duration::from_secs(120));
     }
     let _ = crate::reg::set_string(crate::reg::OUR_KEY, "LastAutoUpdateCheck", &now_secs.to_string());
@@ -251,7 +251,7 @@ pub fn update_in_background() {
         return;
     };
     if crate::version::is_newer_than_current(&latest_tag) {
-        if aether_shell_core::printers::has_active_print_jobs() {
+        if aether_shell_core::devices::printers::has_active_print_jobs() {
             crate::log::log("auto-update deferred: active print job in progress");
             return;
         }
@@ -290,7 +290,7 @@ mod update_tests {
     /// A setup of the usual size and the list that names it.
     fn released() -> (Vec<u8>, String) {
         let setup = vec![7u8; LEAST_SETUP + 1];
-        let sum: String = aether_shell_core::cal_oauth::sha256(&setup).iter().map(|b| format!("{b:02x}")).collect();
+        let sum: String = aether_shell_core::agenda::cal_oauth::sha256(&setup).iter().map(|b| format!("{b:02x}")).collect();
         (setup, format!("{sum}  AetherRS-Setup.exe\n"))
     }
 

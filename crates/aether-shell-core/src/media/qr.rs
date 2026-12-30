@@ -8,7 +8,7 @@
 //!   Reed-Solomon error correction (Berlekamp-Massey + Chien + Forney) -> Numeric/Alphanumeric/Byte parser.
 
 use aether_core::few::SortFew;
-use crate::img::BgraImage;
+use crate::media::img::BgraImage;
 
 // ---- GF(256) arithmetic (primitive polynomial x^8 + x^4 + x^3 + x^2 + 1 = 0x11D) ----
 

@@ -1,6 +1,6 @@
 //! Photos file actions: open, delete, copy, set as background, show in folder, open with, print, and file info.
 
-use aether_shell_core::media_meta::key;
+use aether_shell_core::media::media_meta::key;
 use std::mem::ManuallyDrop;
 
 use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};

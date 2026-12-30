@@ -554,7 +554,7 @@ pub fn list_devices_filtered(include_disconnected: bool) -> Vec<DeviceRow> {
             driver_signature_note(&inf_name, &provider)
         };
         let lookup_key = format!("{mfg} {provider} {name} {hardware_id}");
-        let official_url = aether_shell_core::printers::official_maker_url(&lookup_key);
+        let official_url = aether_shell_core::devices::printers::official_maker_url(&lookup_key);
         out.push(DeviceRow {
             instance_id,
             class: if class.is_empty() { "Other devices".into() } else { class },

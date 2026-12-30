@@ -40,7 +40,7 @@ static BUSY: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Programs that are started here. Everything else goes the usual way.
 pub fn is_program(path: &str) -> bool {
     let p = path.trim().trim_matches('"').to_ascii_lowercase();
-    aether_shell_core::apps::is_disk_path(&p) && (p.ends_with(".exe") || p.ends_with(".msi"))
+    aether_shell_core::programs::apps::is_disk_path(&p) && (p.ends_with(".exe") || p.ends_with(".msi"))
 }
 
 /// Does the name say that it installs something?
@@ -197,8 +197,8 @@ pub fn run(path: &str) -> bool {
         if ended(proc, 0) && unsafe { GetExitCodeProcess(proc, &mut code) }.is_ok() {
             if let Some(why) = crate::why::ended(code) {
                 crate::log::log(&format!("start failed: code {}", crate::why::number(code)));
-                if aether_shell_core::to_windows::may_help(code) && aether_shell_core::to_windows::possible() {
-                    aether_shell_core::to_windows::offer(path.trim().trim_matches('"'), &name_of(path), code);
+                if aether_shell_core::takeover::to_windows::may_help(code) && aether_shell_core::takeover::to_windows::possible() {
+                    aether_shell_core::takeover::to_windows::offer(path.trim().trim_matches('"'), &name_of(path), code);
                 } else {
                     explain("{} could not be opened", &name_of(path), why, code);
                 }

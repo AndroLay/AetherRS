@@ -1,6 +1,6 @@
 //! Which icons are selected, and as what the shell knows them.
 
-use aether_shell_core::menu_link::What;
+use aether_shell_core::links::menu_link::What;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{ILClone, ILFree, ILGetSize};
 use super::state::{state, state_mut};

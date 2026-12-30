@@ -102,7 +102,7 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
             let wf = format!("{}\\aetherfiles.exe", DIR.borrow());
             let wwf = to_wide_z(&wf);
             // SAFETY: wwf ends with a NUL and lives during the call.
-            if aether_shell_core::apps::files_replace_mode()
+            if aether_shell_core::programs::apps::files_replace_mode()
                 && unsafe { GetFileAttributesW(pcw(&wwf)) } != INVALID_FILE_ATTRIBUTES
             {
                 a.launch = copy_wide(&wf, 600);
@@ -112,7 +112,7 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
                 a.exe = copy_wide(&format!("{}\\explorer.exe", windows_directory()), MAX_PATH);
             }
         }
-        if let Some(repl) = aether_shell_core::apps::icon_exe_for_entry(&a.launch, &a.exe, Some(&a.name)) {
+        if let Some(repl) = aether_shell_core::programs::apps::icon_exe_for_entry(&a.launch, &a.exe, Some(&a.name)) {
             if let Some(src) = icon_from_exe_file(&repl.to_string_lossy(), src_px()) {
                 a.icon.src = Some(src);
             }
@@ -144,7 +144,7 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
     // A pin that is a path to explorer.exe (or a shortcut to it) is treated like Explorer's AUMID while AetherRS
     // replaces it.
     let explorer = lower(&format!("{}\\explorer.exe", windows_directory()));
-    if a.exe == explorer && aether_shell_core::apps::files_replace_mode() {
+    if a.exe == explorer && aether_shell_core::programs::apps::files_replace_mode() {
         let wf = format!("{}\\aetherfiles.exe", DIR.borrow());
         let wwf = to_wide_z(&wf);
         // SAFETY: wwf ends with a NUL and lives during the call.
@@ -155,7 +155,7 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
             a.name = copy_wide("File Explorer", 128);
         }
     }
-    if let Some(repl) = aether_shell_core::apps::icon_exe_for_entry(&a.launch, &a.exe, Some(&a.name)) {
+    if let Some(repl) = aether_shell_core::programs::apps::icon_exe_for_entry(&a.launch, &a.exe, Some(&a.name)) {
         if let Some(src) = icon_from_exe_file(&repl.to_string_lossy(), src_px()) {
             a.icon.src = Some(src);
         }

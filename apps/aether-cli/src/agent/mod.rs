@@ -6,7 +6,7 @@
 pub mod actions;
 pub mod apps;
 pub mod cli;
-pub use aether_shell_core::agent_json as json;
-pub use aether_shell_core::agent_link as link;
+pub use aether_shell_core::links::agent_json as json;
+pub use aether_shell_core::links::agent_link as link;
 pub mod mcp;
 pub mod rpc;

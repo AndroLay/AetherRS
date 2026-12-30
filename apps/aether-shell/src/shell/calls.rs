@@ -94,10 +94,10 @@ pub(super) fn install() {
             ..Default::default()
         });
     });
-    aether_shell_core::printers::set_bt_devices_hook(|| {
+    aether_shell_core::devices::printers::set_bt_devices_hook(|| {
         super::qs_ops::bt_devices()
             .into_iter()
-            .map(|d| aether_shell_core::printers::BtDeviceLite {
+            .map(|d| aether_shell_core::devices::printers::BtDeviceLite {
                 name: d.name,
                 address: d.address,
                 cod: d.cod,

@@ -353,9 +353,9 @@ pub fn change_setting(name: &str, value: &str) -> Outcome {
 /// What works on this PC, for `aether doctor`: (what, fine, detail).
 pub fn doctor() -> Vec<(&'static str, bool, String)> {
     let dir = crate::log::exe_dir();
-    let shell = aether_shell_core::shell_ipc::shell_msg_window().is_some();
+    let shell = aether_shell_core::links::shell_ipc::shell_msg_window().is_some();
     let explorer = aether_core::proc::process_running("explorer.exe");
-    let replace = aether_shell_core::apps::files_replace_mode();
+    let replace = aether_shell_core::programs::apps::files_replace_mode();
     let catch = replace && aether_core::ini::IniStore::new().get("files", "catch").is_none_or(|v| v.trim() != "0");
     let on_path = std::env::var_os("PATH")
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.to_string_lossy().trim_end_matches('\\').eq_ignore_ascii_case(&dir.to_string_lossy())));

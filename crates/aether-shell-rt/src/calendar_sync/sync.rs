@@ -16,7 +16,7 @@ static SIGNING_IN: AtomicBool = AtomicBool::new(false);
 
 fn compute_providers(dir: &std::path::Path, feeds: &[String]) -> ConnectedProviders {
     let mut cp = ConnectedProviders::default();
-    for a in aether_shell_core::cal_oauth::load_accounts(dir) {
+    for a in aether_shell_core::agenda::cal_oauth::load_accounts(dir) {
         match a.provider {
             CalProvider::Google => cp.google = true,
             CalProvider::Microsoft => cp.outlook = true,
@@ -25,7 +25,7 @@ fn compute_providers(dir: &std::path::Path, feeds: &[String]) -> ConnectedProvid
         }
     }
     for f in feeds {
-        match aether_shell_core::cal_oauth::classify_feed_provider(f) {
+        match aether_shell_core::agenda::cal_oauth::classify_feed_provider(f) {
             CalProvider::Google => cp.google = true,
             CalProvider::Microsoft => cp.outlook = true,
             CalProvider::ICloud => cp.icloud = true,
@@ -39,7 +39,7 @@ fn compute_providers(dir: &std::path::Path, feeds: &[String]) -> ConnectedProvid
 pub fn load_cached_in(dir: &std::path::Path) {
     let feed_path = dir.join("calendars.txt");
     let feeds = read_feeds(&feed_path);
-    let oauth_accts: Vec<String> = aether_shell_core::cal_oauth::load_accounts(dir)
+    let oauth_accts: Vec<String> = aether_shell_core::agenda::cal_oauth::load_accounts(dir)
         .into_iter()
         .map(|a| if a.email.is_empty() { a.provider.label().to_string() } else { a.email })
         .collect();
@@ -214,7 +214,7 @@ pub fn sync_async() {
     let dir = data_dir_path();
     let feed_path = calendars_file_path();
     let feeds = read_feeds(&feed_path);
-    let oauth_present = !aether_shell_core::cal_oauth::load_accounts(&dir).is_empty();
+    let oauth_present = !aether_shell_core::agenda::cal_oauth::load_accounts(&dir).is_empty();
     let hwnd = MSG.get().0 as usize;
     if feeds.is_empty() && !oauth_present {
         if let Ok(mut s) = STORE.lock() {
@@ -255,7 +255,7 @@ pub fn sync_async() {
             }
         }
         let (oauth_events, oauth_labels, whole) =
-            aether_shell_core::cal_oauth::fetch_all_oauth_events(&dir, win_a, win_b, off);
+            aether_shell_core::agenda::cal_oauth::fetch_all_oauth_events(&dir, win_a, win_b, off);
         if whole {
             let last_word = ACCOUNT_CACHE.lock();
             // Also when nothing is left: the last event was deleted.
@@ -307,26 +307,26 @@ pub fn sign_in_async(provider: CalProvider) {
 
     let started = aether_core::background::aside("aether-caloauth", move || {
         let mut do_sync = false;
-        let res = aether_shell_core::cal_oauth::run_browser_signin(&dir, provider, || {
+        let res = aether_shell_core::agenda::cal_oauth::run_browser_signin(&dir, provider, || {
             SIGNIN_GEN.load(Ordering::Acquire) != my_gen
         });
         if SIGNIN_GEN.load(Ordering::Acquire) != my_gen {
             return;
         }
         match res {
-            aether_shell_core::cal_oauth::SignInResult::Ok(acct) => {
+            aether_shell_core::agenda::cal_oauth::SignInResult::Ok(acct) => {
                 if let Ok(mut s) = STORE.lock() {
                     s.auth_status = format!("Connected: {}", acct.email);
                 }
                 do_sync = true;
             }
-            aether_shell_core::cal_oauth::SignInResult::IcsConnected(_) => {
+            aether_shell_core::agenda::cal_oauth::SignInResult::IcsConnected(_) => {
                 if let Ok(mut s) = STORE.lock() {
                     s.auth_status = format!("{} calendar connected!", provider.label());
                 }
                 do_sync = true;
             }
-            aether_shell_core::cal_oauth::SignInResult::Err(msg) => {
+            aether_shell_core::agenda::cal_oauth::SignInResult::Err(msg) => {
                 if let Ok(mut s) = STORE.lock() {
                     s.auth_status = format!("{} sign-in: {}", provider.label(), msg);
                 }
@@ -357,7 +357,7 @@ pub fn sign_out_all() {
         s.signed_out += 1;
         s.auth_status = "Signed out of calendar accounts".to_string();
     }
-    let _ = aether_shell_core::cal_oauth::remove_account(&dir, None);
+    let _ = aether_shell_core::agenda::cal_oauth::remove_account(&dir, None);
     {
         let _last_word = ACCOUNT_CACHE.lock();
         let _ = std::fs::remove_file(oauth_cache_file_path());

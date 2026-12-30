@@ -27,7 +27,7 @@ use aether_island_sdk::{
 };
 use crate::ids::WM_W12_ISLAND;
 use crate::pipe_server::{Pipe, PipeServer};
-use aether_shell_core::shell_ipc::is_safe_action_uri;
+use aether_shell_core::links::shell_ipc::is_safe_action_uri;
 use crate::wide::{pcw, to_wide_z};
 use crate::win::MSG;
 

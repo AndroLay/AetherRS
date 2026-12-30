@@ -1,7 +1,7 @@
 //! Opening folders and unknown files (src/handlers.rs), tried under a key of its own that no program reads.
 
 use aether_rs::reg;
-use aether_shell_core::handlers::Handlers;
+use aether_shell_core::takeover::handlers::Handlers;
 
 const EXE: &str = r"C:\Some folder\AetherRS\aetherfiles.exe";
 
@@ -76,7 +76,7 @@ fn a_moved_aetherrs_is_updated() {
 
 #[test]
 fn no_app_takes_what_windows_runs() {
-    use aether_shell_core::apps::{APPS, WINDOWS_RUNS};
+    use aether_shell_core::programs::apps::{APPS, WINDOWS_RUNS};
     for a in APPS {
         for (_, e) in a.exts() {
             assert!(!WINDOWS_RUNS.contains(&e.to_ascii_lowercase().as_str()), "{} registers for .{e}", a.name);

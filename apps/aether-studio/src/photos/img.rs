@@ -3,8 +3,8 @@
 //! The UI thread asks for a list of paths (current picture first, then neighbors to prefetch). The worker
 //! decodes them one by one into premultiplied BGRA and posts each result back as `WM_DECODED`.
 
-pub use aether_shell_core::media_meta::logical_cmp;
-use aether_shell_core::media_meta::hidden;
+pub use aether_shell_core::media::media_meta::logical_cmp;
+use aether_shell_core::media::media_meta::hidden;
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -292,7 +292,7 @@ fn decode(f: &IWICImagingFactory, path: &str, thumb_only: bool) -> Decoded {
 
 unsafe fn decode_into(f: &IWICImagingFactory, path: &str, thumb_only: bool, d: &mut Decoded) -> windows::core::Result<()> {
     unsafe {
-        let dec = aether_shell_core::picfile::decoder(&f, std::path::Path::new(path))?;
+        let dec = aether_shell_core::media::picfile::decoder(&f, std::path::Path::new(path))?;
         d.frames = dec.GetFrameCount().unwrap_or(1);
         let frame = dec.GetFrame(0)?;
         let (mut sw, mut sh) = (0u32, 0u32);

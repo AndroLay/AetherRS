@@ -4,9 +4,9 @@
 use super::*;
 use aether_shell_core::qs_ops as bt;
 use aether_shell_core::qs_ops::{BtAuthKind, BtAuthPrompt, BtDevice, VpnEntry};
-use aether_shell_core::audio_outputs as qs_sub;
-use aether_shell_core::wifi;
-use aether_shell_core::wifi::{Lock, Net};
+use aether_shell_core::devices::audio_outputs as qs_sub;
+use aether_shell_core::devices::wifi;
+use aether_shell_core::devices::wifi::{Lock, Net};
 
 const LINE: f32 = 50.0;
 const HEAD: f32 = 34.0;
@@ -35,10 +35,10 @@ pub(super) enum What {
     Vpn(VpnEntry),
     /// Id, name, picture, and whether sound comes out of it now.
     Out(String, String, u16, bool),
-    /// Installed Windows printer (`aether_shell_core::printers`).
-    Printer(aether_shell_core::printers::PrinterInfo),
+    /// Installed Windows printer (`aether_shell_core::devices::printers`).
+    Printer(aether_shell_core::devices::printers::PrinterInfo),
     /// Discovered USB / Wi-Fi / Bluetooth / 3D printer.
-    PrinterFound(aether_shell_core::printers::DiscoveredPrinter),
+    PrinterFound(aether_shell_core::devices::printers::DiscoveredPrinter),
     /// The first line of a list of folders, and one of them. With the key of the list (`folders.rs`).
     AddFolder(&'static str),
     Folder(&'static str, String),
@@ -224,14 +224,14 @@ impl Near {
 
 type Out = (String, String, u16, bool);
 static OUTS: std::sync::Mutex<Vec<Out>> = std::sync::Mutex::new(Vec::new());
-static PRINTERS: std::sync::Mutex<Vec<aether_shell_core::printers::PrinterInfo>> = std::sync::Mutex::new(Vec::new());
-static FOUND_PRINTERS: std::sync::Mutex<Vec<aether_shell_core::printers::DiscoveredPrinter>> = std::sync::Mutex::new(Vec::new());
+static PRINTERS: std::sync::Mutex<Vec<aether_shell_core::devices::printers::PrinterInfo>> = std::sync::Mutex::new(Vec::new());
+static FOUND_PRINTERS: std::sync::Mutex<Vec<aether_shell_core::devices::printers::DiscoveredPrinter>> = std::sync::Mutex::new(Vec::new());
 static PRINTER_SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PRINTER_SCANNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn refresh_printers_bg() {
     let _ = std::thread::Builder::new().name("printers-list".into()).spawn(|| {
-        let list = aether_shell_core::printers::list_printers();
+        let list = aether_shell_core::devices::printers::list_printers();
         if let Ok(mut g) = PRINTERS.lock() {
             *g = list;
         }
@@ -245,10 +245,10 @@ fn scan_printers_bg() {
     }
     bt::invalidate_panel();
     let _ = std::thread::Builder::new().name("printers-scan".into()).spawn(|| {
-        aether_shell_core::printers::set_bt_devices_hook(|| {
+        aether_shell_core::devices::printers::set_bt_devices_hook(|| {
             bt::bt_devices()
                 .into_iter()
-                .map(|d| aether_shell_core::printers::BtDeviceLite {
+                .map(|d| aether_shell_core::devices::printers::BtDeviceLite {
                     name: d.name,
                     address: d.address,
                     cod: d.cod,
@@ -257,7 +257,7 @@ fn scan_printers_bg() {
                 })
                 .collect()
         });
-        let found = aether_shell_core::printers::discover_all();
+        let found = aether_shell_core::devices::printers::discover_all();
         if let Ok(mut g) = FOUND_PRINTERS.lock() {
             *g = found;
         }
@@ -543,13 +543,13 @@ impl App {
             }
             (What::Printer(p), MAIN) => {
                 if !p.is_default {
-                    match aether_shell_core::printers::set_default(&p.name) {
+                    match aether_shell_core::devices::printers::set_default(&p.name) {
                         Ok(()) => self.set_status(format!("Default printer: {}", p.name), true),
                         Err(e) => self.set_status(e, false),
                     }
                     refresh_printers_bg();
                 } else {
-                    match aether_shell_core::printers::open_preferences(&p.name) {
+                    match aether_shell_core::devices::printers::open_preferences(&p.name) {
                         Ok(()) => self.set_status(format!("Opened preferences: {}", p.name), true),
                         Err(e) => self.set_status(e, false),
                     }
@@ -557,7 +557,7 @@ impl App {
                 self.near_open(String::new());
             }
             (What::Printer(p), SECOND) => {
-                match aether_shell_core::printers::print_test_page(&p.name) {
+                match aether_shell_core::devices::printers::print_test_page(&p.name) {
                     Ok(()) => self.set_status(format!("Sent test page to {}", p.name), true),
                     Err(e) => self.set_status(e, false),
                 }
@@ -566,7 +566,7 @@ impl App {
             }
             (What::Printer(p), THIRD) => {
                 let want_pause = !p.is_paused;
-                match aether_shell_core::printers::pause_printer(&p.name, want_pause) {
+                match aether_shell_core::devices::printers::pause_printer(&p.name, want_pause) {
                     Ok(()) => self.set_status(
                         format!("{}: {}", if want_pause { "Paused" } else { "Resumed" }, p.name),
                         true,
@@ -578,18 +578,18 @@ impl App {
             }
             (What::Printer(p), FOURTH) => {
                 if p.jobs > 0 {
-                    match aether_shell_core::printers::purge_printer(&p.name) {
+                    match aether_shell_core::devices::printers::purge_printer(&p.name) {
                         Ok(()) => self.set_status(format!("Cleared print queue: {}", p.name), true),
                         Err(e) => self.set_status(e, false),
                     }
                     refresh_printers_bg();
                 } else if p.is_default {
-                    match aether_shell_core::printers::open_properties(&p.name) {
+                    match aether_shell_core::devices::printers::open_properties(&p.name) {
                         Ok(()) => self.set_status(format!("Opened properties: {}", p.name), true),
                         Err(e) => self.set_status(e, false),
                     }
                 } else {
-                    match aether_shell_core::printers::open_preferences(&p.name) {
+                    match aether_shell_core::devices::printers::open_preferences(&p.name) {
                         Ok(()) => self.set_status(format!("Opened preferences: {}", p.name), true),
                         Err(e) => self.set_status(e, false),
                     }
@@ -598,20 +598,20 @@ impl App {
             }
             (What::PrinterFound(d), MAIN) => {
                 match d.kind {
-                    aether_shell_core::printers::ConnKind::WifiNetwork => {
+                    aether_shell_core::devices::printers::ConnKind::WifiNetwork => {
                         let ip = d.address.clone();
                         let name = d.name.clone();
                         self.set_status(format!("Adding {name}…"), true);
                         let _ = std::thread::Builder::new().name("printer-add-ip".into()).spawn(move || {
-                            let _ = aether_shell_core::printers::add_network_printer_ip(&ip, &name);
-                            let list = aether_shell_core::printers::list_printers();
+                            let _ = aether_shell_core::devices::printers::add_network_printer_ip(&ip, &name);
+                            let list = aether_shell_core::devices::printers::list_printers();
                             if let Ok(mut g) = PRINTERS.lock() {
                                 *g = list;
                             }
                             bt::invalidate_panel();
                         });
                     }
-                    aether_shell_core::printers::ConnKind::Usb => {
+                    aether_shell_core::devices::printers::ConnKind::Usb => {
                         if d.note.contains("Needs a driver") {
                             let said = model::run_action(model::Act::OpenDevicesDrivers);
                             self.set_status(said, true);
@@ -620,10 +620,10 @@ impl App {
                             self.set_status(said, true);
                         }
                     }
-                    aether_shell_core::printers::ConnKind::ThreeDUsb => {
+                    aether_shell_core::devices::printers::ConnKind::ThreeDUsb => {
                         if d.address.starts_with("https://") {
                             let _ = model::run_action(model::Act::LaunchTarget(
-                                aether_shell_core::printers::official_maker_url(&d.name).unwrap_or("https://learn.microsoft.com/en-us/windows-hardware/drivers/"),
+                                aether_shell_core::devices::printers::official_maker_url(&d.name).unwrap_or("https://learn.microsoft.com/en-us/windows-hardware/drivers/"),
                             ));
                             self.set_status(format!("Opened official driver page for {}", d.name), true);
                         } else {
@@ -631,7 +631,7 @@ impl App {
                             self.set_status(said, true);
                         }
                     }
-                    aether_shell_core::printers::ConnKind::Bluetooth => {
+                    aether_shell_core::devices::printers::ConnKind::Bluetooth => {
                         if let Some(p) = self.pages.iter().position(|pg| pg.id == "network") {
                             self.set_page(p);
                             return;
@@ -743,10 +743,10 @@ impl App {
                 What::PrinterFound(d) => {
                     let sub = format!("{} · {}", d.kind.label(), d.note);
                     let glyph = match d.kind {
-                        aether_shell_core::printers::ConnKind::Usb => "\u{E88E}",
-                        aether_shell_core::printers::ConnKind::WifiNetwork => "\u{E701}",
-                        aether_shell_core::printers::ConnKind::Bluetooth => "\u{E702}",
-                        aether_shell_core::printers::ConnKind::ThreeDUsb => "\u{F158}",
+                        aether_shell_core::devices::printers::ConnKind::Usb => "\u{E88E}",
+                        aether_shell_core::devices::printers::ConnKind::WifiNetwork => "\u{E701}",
+                        aether_shell_core::devices::printers::ConnKind::Bluetooth => "\u{E702}",
+                        aether_shell_core::devices::printers::ConnKind::ThreeDUsb => "\u{F158}",
                     };
                     (d.name.clone(), sub, false, glyph.into())
                 }
@@ -861,11 +861,11 @@ impl App {
             }
             What::PrinterFound(d) => {
                 let main = match d.kind {
-                    aether_shell_core::printers::ConnKind::WifiNetwork => "Add printer",
-                    aether_shell_core::printers::ConnKind::Usb if d.note.contains("Needs a driver") => "Install driver",
-                    aether_shell_core::printers::ConnKind::Usb => "Windows setup",
-                    aether_shell_core::printers::ConnKind::ThreeDUsb => "Official driver",
-                    aether_shell_core::printers::ConnKind::Bluetooth => "Pair in Bluetooth",
+                    aether_shell_core::devices::printers::ConnKind::WifiNetwork => "Add printer",
+                    aether_shell_core::devices::printers::ConnKind::Usb if d.note.contains("Needs a driver") => "Install driver",
+                    aether_shell_core::devices::printers::ConnKind::Usb => "Windows setup",
+                    aether_shell_core::devices::printers::ConnKind::ThreeDUsb => "Official driver",
+                    aether_shell_core::devices::printers::ConnKind::Bluetooth => "Pair in Bluetooth",
                 };
                 two(main, Some("Devices & drivers"), !d.mobile_only);
             }

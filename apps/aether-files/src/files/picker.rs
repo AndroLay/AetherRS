@@ -9,8 +9,9 @@
 use aether_core::few::SortFew;
 use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::wide::{from_wide, pcw, to_wide_z};
-use aether_shell_core::picker_watch::{
-    dialog_open, find_child, float_boxes, hw, kind_of, reveal, save_edit_in, Kind, ID_ADDRESS, ID_FILE_NAME, ID_FOLDER_NAME,
+use aether_shell_core::files::picker_watch::{
+    dialog_open, find_child, float_boxes, hw, ID_ADDRESS, ID_FILE_NAME, ID_FOLDER_NAME, Kind, kind_of, reveal,
+    save_edit_in,
 };
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -194,7 +195,7 @@ pub fn type_exts(s: &str) -> Vec<String> {
     }
     let mut out = Vec::new();
     if has(&["image", "picture", "photo", "gambar", "bild"]) {
-        out.extend(aether_shell_core::apps::PHOTOS.types.iter().flat_map(|t| own(t.exts)));
+        out.extend(aether_shell_core::programs::apps::PHOTOS.types.iter().flat_map(|t| own(t.exts)));
         out.extend(own(&["svg", "ico", "tif", "tiff", "avif", "heic"]));
     }
     if has(&["video", "movie"]) {

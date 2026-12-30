@@ -270,8 +270,8 @@ impl App {
         self.fill(qr_r, 10.0, if have_creds { rgb(255, 255, 255) } else { p.btn });
         self.stroke(qr_r, 10.0, p.line, 1.0);
         if have_creds {
-            let payload = aether_shell_core::qr::wifi_payload(qr_ssid, qr_pass, false);
-            if let Ok(mat) = aether_shell_core::qr::encode_qr(&payload) {
+            let payload = aether_shell_core::media::qr::wifi_payload(qr_ssid, qr_pass, false);
+            if let Ok(mat) = aether_shell_core::media::qr::encode_qr(&payload) {
                 let quiet = 3.0f32;
                 let total_m = mat.size as f32 + quiet * 2.0;
                 let cell = (qr_box_s - 10.0) / total_m;
@@ -502,7 +502,7 @@ impl App {
                 (100, line("Install them all", "One after the other. You can go on working, and stop each of them")),
                 (101, line("I choose myself", "They are listed here, each with a button")),
             ];
-            if aether_shell_core::to_windows::dialog(&title, &text, &buttons, None).0 == 100 {
+            if aether_shell_core::takeover::to_windows::dialog(&title, &text, &buttons, None).0 == 100 {
                 bundle::get(&rows);
                 self.set_status("Your apps are being installed".into(), true);
             }
@@ -522,7 +522,7 @@ impl App {
             if offer.is_some() {
                 buttons.push((101, tr("Read the terms first").into_owned()));
             }
-            let (pressed, same) = aether_shell_core::to_windows::dialog(&title, &text, &buttons, Some(&tr("The same for the other apps in this list")));
+            let (pressed, same) = aether_shell_core::takeover::to_windows::dialog(&title, &text, &buttons, Some(&tr("The same for the other apps in this list")));
             match pressed {
                 100 => {
                     self.terms_ok = same;
@@ -565,7 +565,7 @@ impl App {
             Act::SpaceDelete => {
                 let others: Vec<String> = spaces::names().into_iter().filter(|n| Some(n) != here.as_ref()).collect();
                 let buttons: Vec<(i32, String)> = others.iter().enumerate().map(|(i, n)| (100 + i as i32, n.clone())).collect();
-                let pressed = aether_shell_core::to_windows::dialog(&tr("Which workspace shall be deleted?"), &tr("Its look, widgets, and list of apps are gone then. Your files and the apps themselves stay."), &buttons, None).0;
+                let pressed = aether_shell_core::takeover::to_windows::dialog(&tr("Which workspace shall be deleted?"), &tr("Its look, widgets, and list of apps are gone then. Your files and the apps themselves stay."), &buttons, None).0;
                 match others.get(usize::try_from(pressed - 100).unwrap_or(usize::MAX)) {
                     Some(n) if spaces::delete(&self.store, n) => Ok(format!("Deleted: {n}")),
                     Some(_) => Err("The workspace could not be deleted".into()),
@@ -840,8 +840,8 @@ impl App {
                 self.rebuild();
             }
             model::Act::StoreInstallCatalog(i) => {
-                if let Some(item) = aether_shell_core::addon_store::STORE_CATALOG.get(i) {
-                    match aether_shell_core::addon_store::apply_catalog_item(item) {
+                if let Some(item) = aether_shell_core::addons::addon_store::STORE_CATALOG.get(i) {
+                    match aether_shell_core::addons::addon_store::apply_catalog_item(item) {
                         Ok(res) if res.starts_with("theme:") => {
                             let name = &res["theme:".len()..];
                             match model::themes::apply_theme_by_name(&self.store, name) {
@@ -895,7 +895,7 @@ impl App {
                 if let Some(path) = picked {
                     match std::fs::read(&path) {
                         Ok(bytes) => {
-                            match aether_shell_core::addon_store::install_package_into(&bytes, &aether_shell_core::addon_store::addons_root(), false) {
+                            match aether_shell_core::addons::addon_store::install_package_into(&bytes, &aether_shell_core::addons::addon_store::addons_root(), false) {
                                 Ok(m) => {
                                     self.changed(&format!("Installed {} v{} ({})", m.name, m.version, m.kind.label()));
                                     if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
@@ -911,10 +911,10 @@ impl App {
                 }
             }
             model::Act::StoreUninstallPkg(i) => {
-                let root = aether_shell_core::addon_store::addons_root();
-                let list = aether_shell_core::addon_store::list_installed_in(&root);
+                let root = aether_shell_core::addons::addon_store::addons_root();
+                let list = aether_shell_core::addons::addon_store::list_installed_in(&root);
                 if let Some((m, _)) = list.get(i) {
-                    match aether_shell_core::addon_store::uninstall_addon_in(&m.id, &root) {
+                    match aether_shell_core::addons::addon_store::uninstall_addon_in(&m.id, &root) {
                         Ok(()) => {
                             self.changed(&format!("Uninstalled {}", m.name));
                             if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
@@ -927,10 +927,10 @@ impl App {
                 }
             }
             model::Act::StoreRollbackPkg(i) => {
-                let root = aether_shell_core::addon_store::addons_root();
-                let list = aether_shell_core::addon_store::list_installed_in(&root);
+                let root = aether_shell_core::addons::addon_store::addons_root();
+                let list = aether_shell_core::addons::addon_store::list_installed_in(&root);
                 if let Some((m, _)) = list.get(i) {
-                    match aether_shell_core::addon_store::rollback_addon_in(&m.id, &root) {
+                    match aether_shell_core::addons::addon_store::rollback_addon_in(&m.id, &root) {
                         Ok(prev) => {
                             self.changed(&format!("Rolled back {} to v{}", prev.name, prev.version));
                             if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
@@ -943,10 +943,10 @@ impl App {
                 }
             }
             model::Act::StoreReportPkg(i) => {
-                let root = aether_shell_core::addon_store::addons_root();
-                let list = aether_shell_core::addon_store::list_installed_in(&root);
+                let root = aether_shell_core::addons::addon_store::addons_root();
+                let list = aether_shell_core::addons::addon_store::list_installed_in(&root);
                 if let Some((m, _)) = list.get(i) {
-                    let url = aether_shell_core::addon_store::report_issue_url(&m.id, &m.version);
+                    let url = aether_shell_core::addons::addon_store::report_issue_url(&m.id, &m.version);
                     let wurl = crate::wide::to_wide_z(&url);
                     unsafe {
                         let _ = windows::Win32::UI::Shell::ShellExecuteW(
@@ -962,10 +962,10 @@ impl App {
                 }
             }
             model::Act::RuleToggle(i) => {
-                let path = aether_shell_core::addon_store::rules_path();
-                let rules = aether_shell_core::addon_store::load_rules(&path);
+                let path = aether_shell_core::addons::addon_store::rules_path();
+                let rules = aether_shell_core::addons::addon_store::load_rules(&path);
                 if let Some(r) = rules.get(i) {
-                    if let Some(on) = aether_shell_core::addon_store::toggle_rule(&r.id) {
+                    if let Some(on) = aether_shell_core::addons::addon_store::toggle_rule(&r.id) {
                         self.changed(&format!("{}: {}", r.name, if on { "Active" } else { "Off" }));
                         if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
                             self.pages[pg].items = model::addon_items();
@@ -988,7 +988,7 @@ impl App {
                 self.rebuild();
             }
             model::Act::AddonSandboxProbe => {
-                let p = aether_shell_core::addon_sandbox::probe_appcontainer();
+                let p = aether_shell_core::addons::addon_sandbox::probe_appcontainer();
                 self.set_status(
                     format!(
                         "AppContainer sandbox: {} ({})",
@@ -1031,7 +1031,7 @@ impl App {
                     }
                 } else if let Some(p) = model::pick_program(self.h) {
                     let link = p.to_ascii_lowercase().ends_with(".lnk");
-                    let p = if link { aether_shell_core::file_ops::shell_link_target(&p).unwrap_or_default() } else { p };
+                    let p = if link { aether_shell_core::files::file_ops::shell_link_target(&p).unwrap_or_default() } else { p };
                     let n = crate::gov_logic::never_name(&p);
                     if !n.is_empty() && !v.contains(&n) {
                         v.push(n);
@@ -1048,9 +1048,9 @@ impl App {
                 self.rebuild();
             }
             model::Act::WindowsAppRemove(i) => {
-                if let Some(t) = aether_shell_core::to_windows::always_list().get(i) {
-                    if aether_shell_core::to_windows::set_always(t, false) {
-                        self.changed(&format!("Removed: {}", aether_shell_core::to_windows::always_name(t)));
+                if let Some(t) = aether_shell_core::takeover::to_windows::always_list().get(i) {
+                    if aether_shell_core::takeover::to_windows::set_always(t, false) {
+                        self.changed(&format!("Removed: {}", aether_shell_core::takeover::to_windows::always_name(t)));
                     }
                 }
                 if let Some(p) = self.pages.iter().position(|p| p.id == "windows") {
@@ -1351,7 +1351,7 @@ impl App {
                 ) {
                     let ip = ip.trim().to_string();
                     if !ip.is_empty() {
-                        match aether_shell_core::printers::add_network_printer_ip(&ip, "") {
+                        match aether_shell_core::devices::printers::add_network_printer_ip(&ip, "") {
                             Ok(msg) => {
                                 self.refresh_printers_now();
                                 self.set_status(msg, true);
@@ -1378,8 +1378,8 @@ impl App {
                 }
             }
             model::Act::PrinterVendorApps => {
-                let apps = aether_shell_core::printers::detect_vendor_apps();
-                let prev = aether_shell_core::printers::list_previous_printers();
+                let apps = aether_shell_core::devices::printers::detect_vendor_apps();
+                let prev = aether_shell_core::devices::printers::list_previous_printers();
                 if apps.is_empty() && prev.is_empty() {
                     self.set_status("No printer vendor apps (Epson, HP, Canon, Brother) or disconnected printers detected".into(), true);
                 } else if !apps.is_empty() {
@@ -1424,13 +1424,13 @@ impl App {
             }
             model::Act::TaskMgrIfeo => {
                 let dir = model::install_dir();
-                let said = aether_shell_core::apps_triggers::toggle_taskmgr_ifeo_with_uac(self.h, &dir);
+                let said = aether_shell_core::takeover::apps_triggers::toggle_taskmgr_ifeo_with_uac(self.h, &dir);
                 let ok = !said.starts_with("Cancelled") && !said.starts_with("Administrator permission was");
                 self.set_status(said, ok);
             }
             model::Act::PickDefaultTerminal => {
-                let list = aether_shell_core::terminal_shell::detect_all();
-                let cur = aether_shell_core::terminal_shell::selected_external_id();
+                let list = aether_shell_core::programs::terminal_shell::detect_all();
+                let cur = aether_shell_core::programs::terminal_shell::selected_external_id();
                 let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
                 let auto_w = crate::wide::to_wide_z(&crate::lang::tr("Automatic"));
                 let auto_f = if cur.is_empty() { MF_STRING | MF_CHECKED } else { MF_STRING };
@@ -1448,7 +1448,7 @@ impl App {
                 let _ = unsafe { DestroyMenu(menu) };
                 if cmd.0 == 1 {
                     let _ = self.store.set("files", "ext_terminal", None);
-                    self.changed(&format!("Default terminal: {}", aether_shell_core::terminal_shell::selected_external_label()));
+                    self.changed(&format!("Default terminal: {}", aether_shell_core::programs::terminal_shell::selected_external_label()));
                 } else if cmd.0 >= 2 {
                     if let Some(t) = list.get((cmd.0 - 2) as usize) {
                         let _ = self.store.set("files", "ext_terminal", Some(&t.id));
@@ -1476,7 +1476,7 @@ impl App {
                             "",
                         )
                         .unwrap_or_default();
-                        match aether_shell_core::terminal_shell::add_custom_terminal(&name, &exe, &args) {
+                        match aether_shell_core::programs::terminal_shell::add_custom_terminal(&name, &exe, &args) {
                             Ok(id) => {
                                 let _ = self.store.set("files", "ext_terminal", Some(&id));
                                 self.changed(&format!("Default terminal: {}", name.trim()));
@@ -1653,7 +1653,7 @@ impl App {
                         Err(e) => self.set_status(e, false),
                     }
                 } else {
-                    if !aether_shell_core::shell_ipc::ask_shell_open("ms-settings:defaultapps") {
+                    if !aether_shell_core::links::shell_ipc::ask_shell_open("ms-settings:defaultapps") {
                         let wuri = crate::wide::to_wide_z("ms-settings:defaultapps");
                         unsafe {
                             let _ = windows::Win32::UI::Shell::ShellExecuteW(
@@ -1741,7 +1741,7 @@ impl App {
                     }
                 }
                 if let Some(path) = picked {
-                    let valid = std::fs::read(&path).ok().and_then(|b| aether_shell_core::tones::quieter(b, 100)).is_some();
+                    let valid = std::fs::read(&path).ok().and_then(|b| aether_shell_core::media::tones::quieter(b, 100)).is_some();
                     if !valid {
                         self.set_status("Could not read WAV file (only valid PCM WAV files are supported).".into(), false);
                         return;
@@ -1753,7 +1753,7 @@ impl App {
                 }
             }
             model::Act::NotifSoundReset => {
-                aether_shell_core::tones::stop();
+                aether_shell_core::media::tones::stop();
                 let _ = self.store.set("shell", "notifsound", Some("1"));
                 let _ = self.store.set("shell", "soundvol", Some("60"));
                 let _ = self.store.set("shell", "sounds", Some("windows"));
@@ -1772,7 +1772,7 @@ impl App {
                     self.set_status("Scan storage and select at least one cleanup category first.".into(), false);
                     return;
                 };
-                let est = aether_shell_core::cleanup_scan::fmt_bytes(bytes);
+                let est = aether_shell_core::files::cleanup_scan::fmt_bytes(bytes);
                 let ask = format!(
                     "Clean {cnt} selected categories (~{est} across {files} files)?\n\n{summary}\n\nPersonal documents, photos, and application configurations are never deleted. Files currently in use will be skipped safely."
                 );
@@ -1795,7 +1795,7 @@ impl App {
                 }
             }
             model::Act::RemoveCustomTerminal => {
-                let custom = aether_shell_core::terminal_shell::load_custom_terminals();
+                let custom = aether_shell_core::programs::terminal_shell::load_custom_terminals();
                 if custom.is_empty() {
                     self.set_status("No custom terminals have been added yet.".into(), false);
                     return;
@@ -1813,8 +1813,8 @@ impl App {
                 let _ = unsafe { DestroyMenu(menu) };
                 if cmd.0 >= 1 {
                     if let Some(t) = custom.get((cmd.0 - 1) as usize) {
-                        if aether_shell_core::terminal_shell::remove_custom_terminal(&t.label) {
-                            if aether_shell_core::terminal_shell::selected_external_id().eq_ignore_ascii_case(&t.id) {
+                        if aether_shell_core::programs::terminal_shell::remove_custom_terminal(&t.label) {
+                            if aether_shell_core::programs::terminal_shell::selected_external_id().eq_ignore_ascii_case(&t.id) {
                                 let _ = self.store.set("files", "ext_terminal", None);
                             }
                             self.changed(&format!("Removed custom terminal: {}", t.label));
@@ -2179,7 +2179,7 @@ impl App {
             "themes" => self.themes_opened(),
             "background" => self.background_opened(),
             "performance" => {
-                aether_shell_core::gamebar::refresh_async();
+                aether_shell_core::programs::gamebar::refresh_async();
                 model::perf_stats::refresh_async();
             }
             "notch_edit" => model::notch_editor::begin_edit(&self.store),
@@ -2306,7 +2306,7 @@ impl App {
         }
         model::sync_apps_only_runtime(&self.store);
         self.shell_ok = model::notify_shell();
-        let msg = if self.shell_ok || aether_shell_core::apps::apps_only_mode() {
+        let msg = if self.shell_ok || aether_shell_core::programs::apps::apps_only_mode() {
             crate::lang::tr(what).into_owned()
         } else {
             format!("{}. {}", crate::lang::tr(what), crate::lang::tr("Takes effect when AetherRS is running"))
@@ -2377,7 +2377,7 @@ impl App {
                             Ok(None)
                         } else if self.store.set_toggle(it, on) {
                             match it.sec {
-                                "apps" => aether_shell_core::apps::sync(),
+                                "apps" => aether_shell_core::programs::apps::sync(),
                                 // Another list of names is needed.
                                 "search" => crate::pcindex::build_aside(),
                                 _ => {}
@@ -2639,8 +2639,8 @@ impl App {
 
     /// `WM_WIFI`: other networks, or an attempt to join has ended.
     fn wifi_changed(&mut self) {
-        use aether_shell_core::wifi::Outcome::*;
-        match aether_shell_core::wifi::take_outcome() {
+        use aether_shell_core::devices::wifi::Outcome::*;
+        match aether_shell_core::devices::wifi::take_outcome() {
             Some(Connected(n)) => self.set_status(format!("Connected: {n}"), true),
             Some(WrongPassword(n)) => self.set_status(format!("Wrong password: {n}"), false),
             Some(Failed(n)) => self.set_status(format!("Could not connect: {n}"), false),
@@ -2746,7 +2746,7 @@ impl App {
         self.reset_armed = false;
         let n = self.store.reset_page(&self.pages[self.page]);
         if self.pages[self.page].id == "apps" {
-            aether_shell_core::apps::sync();
+            aether_shell_core::programs::apps::sync();
         }
         self.changed(&format!("{title} was reset ({n} changed)"));
     }

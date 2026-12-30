@@ -132,7 +132,7 @@ pub fn apps_in_backup(p: &Path) -> Option<String> {
 /// The backup on the desktop, or the one the user points at.
 pub fn choose_backup(owner: windows::Win32::Foundation::HWND) -> Option<PathBuf> {
     let usual = backup_file_path();
-    if usual.is_file() { Some(usual) } else { aether_shell_core::img::open_file_dialog(owner, "AetherRS backup", "*.aether") }
+    if usual.is_file() { Some(usual) } else { aether_shell_core::media::img::open_file_dialog(owner, "AetherRS backup", "*.aether") }
 }
 
 /// The files in a backup. Nothing is given back when any part of it is not as it should be.

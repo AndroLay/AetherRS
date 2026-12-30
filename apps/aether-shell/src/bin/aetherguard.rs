@@ -119,7 +119,7 @@ fn main() {
     aether_core::crash::install_crash_hook("aetherguard");
     // The shortcuts of the mode "Apps only": without the shell there is nothing else to guard.
     if std::env::args().nth(1).is_some_and(|a| a == "triggers") {
-        std::process::exit(aether_shell_core::apps_triggers::run());
+        std::process::exit(aether_shell_core::takeover::apps_triggers::run());
     }
     // Only one guard: leave without doing anything when another one runs.
     let mname = to_wide_z(MUTEX_NAME);
@@ -175,7 +175,7 @@ fn main() {
         append_crash(&dir, code, restarts, use_safe_mode);
         show_tray(&tray_cls);
         if restarts > MAX_RESTARTS {
-            aether_shell_core::screen_tint::neutral_after_shell();
+            aether_shell_core::devices::screen_tint::neutral_after_shell();
             break; // give up; the Windows taskbar stays visible
         }
 
@@ -183,7 +183,7 @@ fn main() {
         match launch(&exe_s, &dir_s, use_safe_mode) {
             Some(h) => p = Some(h),
             None => {
-                aether_shell_core::screen_tint::neutral_after_shell();
+                aether_shell_core::devices::screen_tint::neutral_after_shell();
                 break;
             }
         }

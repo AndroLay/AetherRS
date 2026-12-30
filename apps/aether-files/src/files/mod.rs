@@ -15,7 +15,7 @@ pub(crate) mod services;
 pub mod openwith;
 pub mod picker;
 pub(crate) mod control;
-pub use aether_shell_core::explorer_takeover as takeover;
+pub use aether_shell_core::takeover::explorer_takeover as takeover;
 pub(crate) mod archive;
 pub(crate) mod asks;
 pub mod details;

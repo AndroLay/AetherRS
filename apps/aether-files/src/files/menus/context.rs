@@ -373,7 +373,7 @@ pub(crate) fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp:
             }
             if let Some(what) = foreign::all(&psia) {
                 crate::files::ops::undo::mark_shell_op();
-                aether_shell_core::foreign_menu::verb(what, "open");
+                aether_shell_core::links::foreign_menu::verb(what, "open");
             }
             true
         }
@@ -550,14 +550,14 @@ pub(crate) fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp:
             if let Some(p) = first_path {
                 let owner_raw = frame_hwnd.0 as isize;
                 std::thread::spawn(move || {
-                    aether_shell_core::file_locks::show_locks_dialog(HWND(owner_raw as *mut c_void), &p);
+                    aether_shell_core::files::file_locks::show_locks_dialog(HWND(owner_raw as *mut c_void), &p);
                 });
             }
             true
         }
         ModAction::Properties => {
             if let Some(what) = foreign::all(&psia) {
-                aether_shell_core::foreign_menu::verb(what, "properties");
+                aether_shell_core::links::foreign_menu::verb(what, "properties");
             }
             true
         }

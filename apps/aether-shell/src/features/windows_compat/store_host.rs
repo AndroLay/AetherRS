@@ -249,7 +249,7 @@ pub fn on_message(wp: WPARAM, lp: LPARAM) {
         EV_FAILED => on_start_failed(),
         EV_LAUNCH_FAILED => {
             for target in LAUNCH_FAIL_QUEUE.drain() {
-                aether_shell_core::to_windows::offer(&target, &crate::shell::open::explorer::hk_target_name(&target), 0);
+                aether_shell_core::takeover::to_windows::offer(&target, &crate::shell::open::explorer::hk_target_name(&target), 0);
             }
         }
         _ => {}
@@ -676,7 +676,7 @@ fn on_start_failed() {
 /// Jobs that could not be launched because Explorer did not start: tell the user.
 fn on_failed_jobs() {
     for job in take_queue() {
-        aether_shell_core::to_windows::offer(&job.orig, &crate::shell::open::explorer::hk_target_name(&job.orig), 0);
+        aether_shell_core::takeover::to_windows::offer(&job.orig, &crate::shell::open::explorer::hk_target_name(&job.orig), 0);
     }
 }
 
@@ -865,7 +865,7 @@ fn close_cabinet_windows(pid: u32) {
         let mut owner: u32 = 0;
         // SAFETY: owner is an output parameter.
         unsafe { GetWindowThreadProcessId(h, Some(&mut owner)) };
-        if owner == pid && !aether_shell_core::explorer_takeover::handling(h) {
+        if owner == pid && !aether_shell_core::takeover::explorer_takeover::handling(h) {
             // SAFETY: WM_CLOSE without pointer parameters.
             let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }
@@ -887,7 +887,7 @@ fn tick() {
         }
         St::Ready => ready_tick(h, t),
         St::Stopping => {
-            aether_shell_core::uwp_cleanup::sweep_bare_uwp_splash_frames();
+            aether_shell_core::takeover::uwp_cleanup::sweep_bare_uwp_splash_frames();
             let exited = proc_exited(h.proc);
             if exited || explorer_shell_pid().is_none() {
                 // The desktop is free as soon as Explorer's shell window is gone, even while the process
@@ -971,7 +971,7 @@ fn stop() {
     log("UWP host: no Windows app open; asking the hidden Explorer to exit");
     set_state(St::Stopping);
     // Dismiss any cloaked/prelaunched UWP splash frames before Explorer drops DWM_CLOAKED_SHELL.
-    aether_shell_core::uwp_cleanup::dismiss_cloaked_uwp_before_explorer_exit();
+    aether_shell_core::takeover::uwp_cleanup::dismiss_cloaked_uwp_before_explorer_exit();
     if tray.0.is_null() {
         let h = host();
         // SAFETY: proc has PROCESS_TERMINATE.
@@ -1147,7 +1147,7 @@ fn close_foreign_cabinets() {
         let mut owner: u32 = 0;
         // SAFETY: owner is an output parameter.
         unsafe { GetWindowThreadProcessId(h, Some(&mut owner)) };
-        if process_name(owner).eq_ignore_ascii_case("explorer.exe") && !aether_shell_core::explorer_takeover::handling(h) {
+        if process_name(owner).eq_ignore_ascii_case("explorer.exe") && !aether_shell_core::takeover::explorer_takeover::handling(h) {
             // SAFETY: WM_CLOSE without pointer parameters.
             let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         }

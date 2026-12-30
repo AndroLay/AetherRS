@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
-use aether_shell_core::screen_tint;
+use aether_shell_core::devices::screen_tint;
 use windows::Win32::UI::Magnification::{MagInitialize, MagSetFullscreenColorEffect, MAGCOLOREFFECT};
 
 use super::state::{kelvin_rgb, strength_to_kelvin, Tint};

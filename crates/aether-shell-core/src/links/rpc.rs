@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 
-use crate::agent_json::Json;
+use crate::links::agent_json::Json;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 

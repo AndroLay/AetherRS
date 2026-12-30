@@ -2,6 +2,7 @@
 //!
 //! The shell and Aether Calendar both read and write here. `README.md` in this folder says how they stay out of each other's way.
 
+pub mod cal_oauth;
 mod calendars;
 pub mod draft;
 mod events;

@@ -2,7 +2,7 @@
 
 use crate::aether_settings::model::store::notify_shell;
 use crate::aether_settings::model::kinds::LiveChoiceId;
-use aether_shell_core::wall_library::same;
+use aether_shell_core::media::wall_library::same;
 use std::path::{Path, PathBuf};
 pub(crate) const WIN_WALLPAPERS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers";
 pub(crate) const WIN_SLIDESHOW_KEY: &str = r"Control Panel\Personalization\Desktop Slideshow";

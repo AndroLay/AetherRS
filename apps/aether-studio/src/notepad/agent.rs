@@ -1,6 +1,6 @@
 //! What AI agents and scripts can ask of Notepad (crate::agent).
 
-use aether_shell_core::agent_json::Json;
+use aether_shell_core::links::agent_json::Json;
 use crate::notepad::app::{App, Tab};
 
 impl App {

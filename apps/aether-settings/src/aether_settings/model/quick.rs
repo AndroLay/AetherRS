@@ -51,11 +51,11 @@ pub fn pc_switch(s: PcSwitch) -> bool {
         MonoAudio => q::acc_mono_audio_on(),
         Captions => q::live_captions_on(),
         AutoClock => super::clock::automatic(),
-        OptCopilot => aether_shell_core::win_components::is_disabled(aether_shell_core::win_components::WinComp::Copilot),
-        OptWidgetsHost => aether_shell_core::win_components::is_disabled(aether_shell_core::win_components::WinComp::WidgetsHost),
-        OptPhoneLink => aether_shell_core::win_components::is_disabled(aether_shell_core::win_components::WinComp::PhoneLink),
-        OptRecall => aether_shell_core::win_components::is_disabled(aether_shell_core::win_components::WinComp::Recall),
-        OptBingSearch => aether_shell_core::win_components::is_disabled(aether_shell_core::win_components::WinComp::BingSearch),
+        OptCopilot => aether_shell_core::takeover::win_components::is_disabled(aether_shell_core::takeover::win_components::WinComp::Copilot),
+        OptWidgetsHost => aether_shell_core::takeover::win_components::is_disabled(aether_shell_core::takeover::win_components::WinComp::WidgetsHost),
+        OptPhoneLink => aether_shell_core::takeover::win_components::is_disabled(aether_shell_core::takeover::win_components::WinComp::PhoneLink),
+        OptRecall => aether_shell_core::takeover::win_components::is_disabled(aether_shell_core::takeover::win_components::WinComp::Recall),
+        OptBingSearch => aether_shell_core::takeover::win_components::is_disabled(aether_shell_core::takeover::win_components::WinComp::BingSearch),
         DynamicLock => super::win_parity::dynamic_lock_on(),
         GameMode => super::win_parity::game_mode_on(),
         GameBar => super::win_parity::game_bar_on(),
@@ -159,27 +159,27 @@ pub fn set_pc_switch(s: PcSwitch, on: bool) -> Option<&'static str> {
             }
         }
         OptCopilot => {
-            if !aether_shell_core::win_components::set_disabled(aether_shell_core::win_components::WinComp::Copilot, on) || pc_switch(s) != on {
+            if !aether_shell_core::takeover::win_components::set_disabled(aether_shell_core::takeover::win_components::WinComp::Copilot, on) || pc_switch(s) != on {
                 return Some("Could not update Windows Copilot background setting.");
             }
         }
         OptWidgetsHost => {
-            if !aether_shell_core::win_components::set_disabled(aether_shell_core::win_components::WinComp::WidgetsHost, on) || pc_switch(s) != on {
+            if !aether_shell_core::takeover::win_components::set_disabled(aether_shell_core::takeover::win_components::WinComp::WidgetsHost, on) || pc_switch(s) != on {
                 return Some("Could not update Windows Widgets host setting.");
             }
         }
         OptPhoneLink => {
-            if !aether_shell_core::win_components::set_disabled(aether_shell_core::win_components::WinComp::PhoneLink, on) || pc_switch(s) != on {
+            if !aether_shell_core::takeover::win_components::set_disabled(aether_shell_core::takeover::win_components::WinComp::PhoneLink, on) || pc_switch(s) != on {
                 return Some("Could not update Phone Link background setting.");
             }
         }
         OptRecall => {
-            if !aether_shell_core::win_components::set_disabled(aether_shell_core::win_components::WinComp::Recall, on) || pc_switch(s) != on {
+            if !aether_shell_core::takeover::win_components::set_disabled(aether_shell_core::takeover::win_components::WinComp::Recall, on) || pc_switch(s) != on {
                 return Some("Not changed: Windows Recall policy requires administrator permission");
             }
         }
         OptBingSearch => {
-            if !aether_shell_core::win_components::set_disabled(aether_shell_core::win_components::WinComp::BingSearch, on) || pc_switch(s) != on {
+            if !aether_shell_core::takeover::win_components::set_disabled(aether_shell_core::takeover::win_components::WinComp::BingSearch, on) || pc_switch(s) != on {
                 return Some("Could not update Windows Search web suggestions policy.");
             }
         }

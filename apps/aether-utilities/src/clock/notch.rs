@@ -28,7 +28,7 @@ pub struct Link {
 
 /// The number and the button in a line from the notch: {"id":"aetherclock:7","action_id":"stop"}
 pub fn read_answer(line: &str) -> Option<(usize, u32)> {
-    let j = aether_shell_core::agent_json::Json::parse(line.trim()).ok()?;
+    let j = aether_shell_core::links::agent_json::Json::parse(line.trim()).ok()?;
     let id = j.get("id").str()?.strip_prefix(PREFIX)?.parse().ok()?;
     let what = match j.get("action_id").str()? {
         "toggle" => TOGGLE,

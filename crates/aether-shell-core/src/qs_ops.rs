@@ -51,7 +51,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETSTICKYKEYS, SPI_SETHIGHCONTRAST, SPI_SETSTICKYKEYS, WM_CLOSE,
     WM_SETTINGCHANGE,
 };
-use crate::secret::Secret;
+use crate::quick::secret::Secret;
 use crate::wide::{pcw, to_wide_z};
 use crate::reg;
 
@@ -116,7 +116,7 @@ pub fn invalidate_panel() {
         let _ = unsafe {
             windows::Win32::UI::WindowsAndMessaging::PostMessageW(
                 Some(HWND(w as *mut _)),
-                crate::wifi::WM_WIFI,
+                crate::devices::wifi::WM_WIFI,
                 WPARAM(0),
                 LPARAM(0),
             )

@@ -118,7 +118,7 @@ pub(crate) fn sidebar_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
                 let owner_raw = frame.0 as isize;
                 let path_buf = std::path::PathBuf::from(d);
                 std::thread::spawn(move || {
-                    aether_shell_core::file_locks::show_locks_dialog(
+                    aether_shell_core::files::file_locks::show_locks_dialog(
                         HWND(owner_raw as *mut c_void),
                         &path_buf,
                     );
@@ -131,7 +131,7 @@ pub(crate) fn sidebar_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
         }
         10 => {
             if let Some(what) = shell_item(n.path.as_deref(), n.pidl.as_deref()).and_then(|it| crate::files::foreign::one(&it)) {
-                aether_shell_core::foreign_menu::verb(what, "properties");
+                aether_shell_core::links::foreign_menu::verb(what, "properties");
             }
         }
         11 => classic_menu(h, frame, &n, pt),

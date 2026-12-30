@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use aether_shell_core::agent_json::Json;
+use aether_shell_core::links::agent_json::Json;
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::UI::WindowsAndMessaging::EnumWindows;
 
@@ -108,7 +108,7 @@ pub fn handle_photos(op: &str, q: &Json) -> Outcome {
             } else {
                 PathBuf::from(out_s)
             };
-            let r = aether_shell_core::icon_convert::convert_linux_icon_theme(&src_p, &out_p, None, None)?;
+            let r = aether_shell_core::media::icon_convert::convert_linux_icon_theme(&src_p, &out_p, None, None)?;
             let summary = format!(
                 "converted={} svg={} png={} name={} creator={} license={} out={}",
                 r.icons_converted,
@@ -132,15 +132,15 @@ pub fn handle_media(op: &str, q: &Json) -> Outcome {
         "media.info" => {
             let p = existing(text(q, "path").unwrap_or(""))?;
             let p = p.to_string_lossy();
-            if !aether_shell_core::media_meta::is_media(&p) {
+            if !aether_shell_core::media::media_meta::is_media(&p) {
                 return Err(format!("{p} is not a sound or video file"));
             }
-            let t = aether_shell_core::media_meta::read_tags(&p);
+            let t = aether_shell_core::media::media_meta::read_tags(&p);
             Ok(Json::obj([
                 ("title", t.title.into()),
                 ("artist", t.artist.into()),
                 ("album", t.album.into()),
-                ("length", aether_shell_core::media_meta::clock(t.duration).into()),
+                ("length", aether_shell_core::media::media_meta::clock(t.duration).into()),
             ]))
         }
         _ => Err(format!("unknown media RPC op '{op}'")),

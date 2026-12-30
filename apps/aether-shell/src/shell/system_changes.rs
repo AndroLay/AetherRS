@@ -89,7 +89,7 @@ pub(super) fn device(wp: WPARAM, lp: LPARAM) -> LRESULT {
             LAST_DEV_SND.store(now, Ordering::Relaxed);
             let theme = ini_string("shell", "sounds", "windows", 16);
             let sv = ini_int("shell", "soundvol", 60).clamp(0, 100) as u32;
-            aether_shell_core::tones::play_event(&theme, if ev == DBT_DEVICEARRIVAL { "in" } else { "out" }, sv);
+            aether_shell_core::media::tones::play_event(&theme, if ev == DBT_DEVICEARRIVAL { "in" } else { "out" }, sv);
         }
     }
     if had != (USB_COUNT.get() > 0) {

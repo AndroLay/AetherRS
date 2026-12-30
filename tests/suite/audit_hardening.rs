@@ -17,7 +17,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 
 #[test]
 fn open_target_allowlist_blocks_dangerous_schemes_and_unc() {
-    use aether_shell_core::shell_ipc::is_allowed_open_target;
+    use aether_shell_core::links::shell_ipc::is_allowed_open_target;
 
     assert!(is_allowed_open_target("aether:switch-full-shell"));
     assert!(is_allowed_open_target("aether:switch-explorer"));

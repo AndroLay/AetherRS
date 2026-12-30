@@ -298,7 +298,7 @@ pub fn fm_main() -> i32 {
     }
 
     let frame_cls = to_wide_z(CLASS_FRAME);
-    let msg_cls = to_wide_z(&aether_shell_core::agent_link::files_class());
+    let msg_cls = to_wide_z(&aether_shell_core::links::agent_link::files_class());
     let mutex_name = to_wide_z(MUTEX_NAME);
     let empty = to_wide_z("");
 
@@ -383,7 +383,7 @@ pub fn fm_main() -> i32 {
     }
     // SAFETY: the message class name is already registered; the buffer lives for the call.
     // The picker has none, so folders opened meanwhile still go to the real File Explorer.
-    let msg_wnd = if own_process && !aether_shell_core::agent_link::testing() { None } else { unsafe {
+    let msg_wnd = if own_process && !aether_shell_core::links::agent_link::testing() { None } else { unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             pcw(&msg_cls),

@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use crate::aether_settings::model::store::{install_dir, notify_shell, Store};
-use aether_shell_core::img::{BgraImage, decode_file_bgra, encode_png_file, open_file_dialog};
+use aether_shell_core::media::img::{BgraImage, decode_file_bgra, encode_png_file, open_file_dialog};
 
 /// Beside `settings.ini`.
 pub const FILE: &str = "start-button.png";
@@ -43,7 +43,7 @@ fn read(p: &Path) -> Option<BgraImage> {
             return None;
         }
         let svg = std::fs::read(p).ok()?;
-        let png = aether_shell_core::icon_convert::render_svg_to_png(&svg, SIDE)?;
+        let png = aether_shell_core::media::icon_convert::render_svg_to_png(&svg, SIDE)?;
         let tmp = std::env::temp_dir().join(format!("aether-start-svg-{}.png", std::process::id()));
         let ok = std::fs::write(&tmp, &png).is_ok();
         let img = if ok { decode_file_bgra(&tmp).ok() } else { None };

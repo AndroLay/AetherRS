@@ -1,7 +1,7 @@
 //! The VPN page: the connections, signing in to one, adding one, and removing one.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_TAB};
-use aether_shell_core::secret::Secret;
+use aether_shell_core::quick::secret::Secret;
 use aether_shell_rt::drawing::{TF_BS, TF_GLYPH, TF_GLYPH_SM, TF_S, TF_SUB, fill_rr, glyph, text};
 use aether_shell_rt::theme::PALETTE;
 use aether_shell_rt::win::sf;

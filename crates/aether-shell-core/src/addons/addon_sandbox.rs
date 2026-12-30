@@ -145,7 +145,7 @@ pub struct ExternalSurfaceDesc {
 
 impl ExternalSurfaceDesc {
     pub fn validated(addon_id: &str, surface_id: &str, width: u16, height: u16, fps: u8) -> Option<Self> {
-        if !crate::addon_store::valid_addon_id(addon_id) || surface_id.is_empty() || surface_id.len() > 48 {
+        if !crate::addons::addon_store::valid_addon_id(addon_id) || surface_id.is_empty() || surface_id.len() > 48 {
             return None;
         }
         Some(Self {

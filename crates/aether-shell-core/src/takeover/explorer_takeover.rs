@@ -205,10 +205,10 @@ fn show(folder: &str, files: &[String]) -> Result<(), String> {
     // Folders like Fonts list things that are no files ("System Bold"): then the folder alone has to do.
     let files: Vec<String> = files.iter().filter(|f| std::path::Path::new(f).exists()).cloned().collect();
     if files.is_empty() {
-        if !crate::file_ops::open_folder_window(std::path::Path::new(folder)) {
+        if !crate::files::file_ops::open_folder_window(std::path::Path::new(folder)) {
             return Err(format!("could not open folder {folder}"));
         }
-    } else if !crate::file_ops::reveal_path(std::path::Path::new(&files[0])) {
+    } else if !crate::files::file_ops::reveal_path(std::path::Path::new(&files[0])) {
         return Err(format!("could not reveal {}", files[0]));
     }
     log("folder takeover: a folder opened by another program is shown in AetherRS File Explorer");

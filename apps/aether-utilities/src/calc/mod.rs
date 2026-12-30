@@ -3,8 +3,8 @@
 //! Standard, Scientific, Graphing, Programmer, Date Calculation, and all 13 Windows Converters,
 //! plus Copy/Paste (Ctrl+C/V + toolbar + context menu) and clickable inline-editable readout.
 
-pub use aether_shell_core::calc_engine as engine;
-pub use aether_shell_core::calc_fx as fx;
+pub use aether_shell_core::calc::calc_engine as engine;
+pub use aether_shell_core::calc::calc_fx as fx;
 pub mod keys;
 
 use std::cell::RefCell;

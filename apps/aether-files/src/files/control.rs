@@ -1,8 +1,8 @@
 //! File Explorer side of the agent interface (crate::agent): lists windows and selections, opens folders,
 //! selects files. Requests come from programs of the same signed-in user.
 
-use aether_shell_core::agent_json::Json;
-use aether_shell_core::agent_link as link;
+use aether_shell_core::links::agent_json::Json;
+use aether_shell_core::links::agent_link as link;
 use crate::files::nav::browse::fm_navigate_to;
 use crate::files::win::{fm_active, fm_current_view, fm_focus, fm_tab_path, fm_with_win};
 use crate::files::nav::tabs::{fm_activate_tab, fm_close_tab, fm_new_tab_at};

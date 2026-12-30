@@ -8,7 +8,7 @@ use aether_core::few::SortFew;
 use std::path::{Path, PathBuf};
 
 use crate::aether_settings::model::store::{notify_shell, Store};
-use aether_shell_core::wall_library::{Library, MOST as MOST_OWN, Of, same};
+use aether_shell_core::media::wall_library::{Library, MOST as MOST_OWN, Of, same};
 use crate::aether_settings::model::win_bg::recent;
 
 /// Pictures in one line, and the most lines.
@@ -73,7 +73,7 @@ pub fn group_opts() -> &'static [(&'static str, &'static str)] {
     use crate::aether_settings::model::kinds::keep;
     type Kept = (Option<std::time::SystemTime>, &'static [(&'static str, &'static str)]);
     static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
-    let at = std::fs::metadata(aether_shell_core::wall_library::file(Of::Pictures)).and_then(|m| m.modified()).ok();
+    let at = std::fs::metadata(aether_shell_core::media::wall_library::file(Of::Pictures)).and_then(|m| m.modified()).ok();
     let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, v)) = k.filter(|(t, _)| *t == at) {
         return v;
@@ -163,9 +163,9 @@ pub fn add(of: Of) -> String {
     let owner = windows::Win32::Foundation::HWND::default();
     let (name, spec) = match of {
         Of::Pictures => ("Pictures", "*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.jxr;*.heic;*.heif;*.webp;*.avif".to_string()),
-        Of::Videos => ("Videos", aether_shell_core::media_meta::VIDEO.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";")),
+        Of::Videos => ("Videos", aether_shell_core::media::media_meta::VIDEO.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";")),
     };
-    let new: Vec<PathBuf> = aether_shell_core::img::open_multi_files_dialog(owner, &crate::lang::tr(name), &spec);
+    let new: Vec<PathBuf> = aether_shell_core::media::img::open_multi_files_dialog(owner, &crate::lang::tr(name), &spec);
     if new.is_empty() {
         return "Nothing was added".into();
     }
@@ -212,7 +212,7 @@ pub fn menu(owner: windows::Win32::Foundation::HWND, of: Of, p: &Path) -> Option
     let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let groups: Vec<(String, String)> = match of {
         Of::Pictures => l.groups.iter().map(|g| (g.clone(), g.clone())).collect(),
-        Of::Videos => aether_shell_core::wall_library::PARTS.iter().map(|(k, t, _)| (k.to_string(), crate::lang::tr(t).into_owned())).collect(),
+        Of::Videos => aether_shell_core::media::wall_library::PARTS.iter().map(|(k, t, _)| (k.to_string(), crate::lang::tr(t).into_owned())).collect(),
     };
     let here = own.as_ref().map(|o| o.group.clone()).unwrap_or_default();
     let gone = !p.is_file();
@@ -273,7 +273,7 @@ pub fn menu(owner: windows::Win32::Foundation::HWND, of: Of, p: &Path) -> Option
             l.rename(&here, &new);
             // The page goes on showing the same group.
             if shown_group().eq_ignore_ascii_case(&here) {
-                Store::new().set("background", "group", Some(aether_shell_core::wall_library::clean(&new).as_str()));
+                Store::new().set("background", "group", Some(aether_shell_core::media::wall_library::clean(&new).as_str()));
             }
         }
         5 => {
@@ -283,7 +283,7 @@ pub fn menu(owner: windows::Win32::Foundation::HWND, of: Of, p: &Path) -> Option
             }
         }
         6 => {
-            let _ = aether_shell_core::file_ops::reveal_path(&p);
+            let _ = aether_shell_core::files::file_ops::reveal_path(&p);
             return None;
         }
         7 => {
@@ -297,8 +297,8 @@ pub fn menu(owner: windows::Win32::Foundation::HWND, of: Of, p: &Path) -> Option
             }
         }
         8 => {
-            let spec = aether_shell_core::media_meta::VIDEO.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";");
-            let new = aether_shell_core::img::open_file_dialog(owner, &crate::lang::tr("Videos"), &spec)?;
+            let spec = aether_shell_core::media::media_meta::VIDEO.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";");
+            let new = aether_shell_core::media::img::open_file_dialog(owner, &crate::lang::tr("Videos"), &spec)?;
             l.moved(p, &new);
             if video_in_use(p) {
                 l.save(of);

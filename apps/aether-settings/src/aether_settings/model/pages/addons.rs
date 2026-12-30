@@ -17,7 +17,7 @@ pub(crate) fn page_addons() -> Page {
 /// Rows of Add-ons: master toggle, grouped built-in modules with clear purpose/permissions/resources,
 /// and connected external IPC programs with placement permissions & Remove button.
 pub fn addon_items() -> Vec<Item> {
-    use aether_shell_core::addon_store;
+    use aether_shell_core::addons::addon_store;
     let safe_on = aether_shell_core::addons::is_safe_mode();
     let store = crate::aether_settings::model::store::Store::new();
     let cur_icons = store.get("shell", "iconpack").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Windows / Theme default".into());

@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use crate::prefs::ini_int;
 use crate::ids::WM_W12_CALSYNC;
 
-pub use aether_shell_core::cal_oauth::{CalProvider, ConnectedProviders};
+pub use aether_shell_core::agenda::cal_oauth::{CalProvider, ConnectedProviders};
 pub use edit::{can_change, day_typed, edit_event, time_typed};
 pub use files::{calendars_file_path, ensure_calendars_file, ensure_oauth_config_file, CALENDARS_TEMPLATE};
 pub use store::{

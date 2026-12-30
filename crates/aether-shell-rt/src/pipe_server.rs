@@ -12,7 +12,7 @@ use windows::Win32::System::Pipes::{
 
 use aether_core::background::{Background, Stop};
 
-use aether_shell_core::shell_ipc::{CLIENT_MS, CurrentUserPipeSec, read_client};
+use aether_shell_core::links::shell_ipc::{CLIENT_MS, CurrentUserPipeSec, read_client};
 use crate::wide::to_wide_z;
 
 /// How a pipe is set up.

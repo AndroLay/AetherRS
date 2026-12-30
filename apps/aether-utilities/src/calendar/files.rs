@@ -10,7 +10,7 @@ use aether_core::lang::tr;
 use aether_core::local_time::{ahead, now};
 use aether_ical::Entry;
 use aether_shell_core::agenda::{new_id, Calendar, LINKED};
-use aether_shell_core::img::{open_multi_files_dialog, save_file_dialog};
+use aether_shell_core::media::img::{open_multi_files_dialog, save_file_dialog};
 use aether_ui::{ButtonKind, FontSpec, Rect, Size};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};

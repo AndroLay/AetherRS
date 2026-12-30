@@ -6,10 +6,10 @@
 
 pub mod backup;
 use aether_core::few::SortFew;
-pub use aether_shell_core::img;
+pub use aether_shell_core::media::img;
 pub mod pdf;
 pub mod pdfcopy;
-pub use aether_shell_core::qr;
+pub use aether_shell_core::media::qr;
 pub mod scanner;
 
 use std::cell::RefCell;
@@ -1459,7 +1459,7 @@ fn handle_click(h: HWND, hit: Hit) {
         Hit::BkOpenDest => {
             let dest = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).and_then(|s| s.bk_progress.as_ref().map(|p| p.destination.clone())));
             if let Some(p) = dest {
-                let _ = aether_shell_core::file_ops::open_folder_window(&p);
+                let _ = aether_shell_core::files::file_ops::open_folder_window(&p);
             }
         }
         Hit::QrEditText => {

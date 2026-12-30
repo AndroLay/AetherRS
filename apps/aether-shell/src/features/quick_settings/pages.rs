@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
-use aether_shell_core::secret::Secret;
+use aether_shell_core::quick::secret::Secret;
 use aether_shell_rt::drawing::{RT, TF_BS, TF_GLYPH_SM, TF_SUB, fill_rr, glyph, rf, text};
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::theme::PALETTE;

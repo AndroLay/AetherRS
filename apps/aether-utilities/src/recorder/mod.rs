@@ -802,13 +802,13 @@ fn act(h: HWND, hit: Hit) {
         }
         Hit::MicSettings => {
             let uri = "ms-settings:privacy-microphone";
-            if !aether_shell_core::shell_ipc::ask_shell_open(uri) {
+            if !aether_shell_core::links::shell_ipc::ask_shell_open(uri) {
                 open(uri);
             }
         }
         Hit::Folder => {
             if let Some(dir) = with(|a| a.spare.as_ref().filter(|_| a.in_spare).unwrap_or(&a.dir).to_string_lossy().into_owned()) {
-                if !aether_shell_core::shell_ipc::ask_shell_open(&dir) {
+                if !aether_shell_core::links::shell_ipc::ask_shell_open(&dir) {
                     open(&dir);
                 }
             }
@@ -867,7 +867,7 @@ fn delete(h: HWND) {
         a.items.get(i + 1).or_else(|| i.checked_sub(1).and_then(|i| a.items.get(i))).map(|i| i.path.clone())
     })
     .flatten();
-    let gone = matches!(aether_shell_core::file_ops::recycle_paths(h, &[it.path.to_string_lossy().into_owned()], true), Ok(true));
+    let gone = matches!(aether_shell_core::files::file_ops::recycle_paths(h, &[it.path.to_string_lossy().into_owned()], true), Ok(true));
     with(|a| {
         a.refresh(if gone { next } else { Some(it.path.clone()) });
         a.redraw();

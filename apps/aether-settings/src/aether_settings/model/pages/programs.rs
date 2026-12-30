@@ -8,18 +8,18 @@ fn file_terminal_opts() -> &'static [(&'static str, &'static str)] {
     static OPTS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
     OPTS.get_or_init(|| {
         let mut v = vec![("", "Automatic")];
-        if aether_shell_core::terminal_shell::nushell_path().is_some() {
+        if aether_shell_core::programs::terminal_shell::nushell_path().is_some() {
             v.push(("nu", "Nushell"));
         }
-        if aether_shell_core::terminal_shell::pwsh_path().is_some() {
+        if aether_shell_core::programs::terminal_shell::pwsh_path().is_some() {
             v.push(("pwsh", "PowerShell 7"));
         }
         v.push(("powershell", "Windows PowerShell"));
         v.push(("cmd", "CMD"));
-        if aether_shell_core::terminal_shell::git_bash_path().is_some() {
+        if aether_shell_core::programs::terminal_shell::git_bash_path().is_some() {
             v.push(("gitbash", "Git Bash"));
         }
-        if aether_shell_core::terminal_shell::wsl_path().is_some() {
+        if aether_shell_core::programs::terminal_shell::wsl_path().is_some() {
             v.push(("wsl", "WSL"));
         }
         v

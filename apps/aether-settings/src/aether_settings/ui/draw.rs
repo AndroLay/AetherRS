@@ -737,7 +737,7 @@ impl App {
         let (first, second) = match (self.shell_ok, model::smart_preset_state(&self.store)) {
             (false, 2) => (
                 "AetherRS apps are active on the Windows desktop",
-                if aether_shell_core::apps_triggers::is_running() {
+                if aether_shell_core::takeover::apps_triggers::is_running() {
                     "Desktop, taskbar, and Start stay Windows · triggers active (< 2 MB)".to_string()
                 } else {
                     "Desktop, taskbar, and Start stay Windows · zero background shell".to_string()
@@ -1658,7 +1658,7 @@ impl App {
                 p.rsplit('\\').next().filter(|n| !n.is_empty()).map_or_else(|| it.desc.to_string(), str::to_string)
             }
             Kind::Action(model::Act::LaunchTarget("ms-settings:display")) => model::display_text(),
-            Kind::Action(model::Act::LaunchTarget("ms-settings:batterysaver-usagedetails")) => aether_shell_core::battery::health().map(|h| h.text()).unwrap_or_default(),
+            Kind::Action(model::Act::LaunchTarget("ms-settings:batterysaver-usagedetails")) => aether_shell_core::devices::battery::health().map(|h| h.text()).unwrap_or_default(),
             Kind::LiveChoice { id: model::LiveChoiceId::PowerPlan, .. } => {
                 model::battery_text().map_or_else(|| it.desc.to_string(), |b| format!("Battery: {b}"))
             }
@@ -1675,25 +1675,25 @@ impl App {
             }
             Kind::Action(model::Act::GetApp(i)) => crate::updates::bundle::text(i),
             Kind::Action(model::Act::GameBarAction) => {
-                if aether_shell_core::gamebar::is_repairing() {
+                if aether_shell_core::programs::gamebar::is_repairing() {
                     "Registering Game Bar for this account\u{2026}".into()
                 } else {
-                    match aether_shell_core::gamebar::cached() {
-                        aether_shell_core::gamebar::Status::Installed(_) if aether_shell_core::gamebar::is_enabled() => {
+                    match aether_shell_core::programs::gamebar::cached() {
+                        aether_shell_core::programs::gamebar::Status::Installed(_) if aether_shell_core::programs::gamebar::is_enabled() => {
                             "Ready \u{2014} press Win+G to open the overlay".into()
                         }
-                        aether_shell_core::gamebar::Status::Installed(_) => {
+                        aether_shell_core::programs::gamebar::Status::Installed(_) => {
                             "Installed, currently disabled \u{2014} click Enable to turn on Win+G".into()
                         }
-                        aether_shell_core::gamebar::Status::NeedsRegistration(_) => {
+                        aether_shell_core::programs::gamebar::Status::NeedsRegistration(_) => {
                             "Installed on this PC, but not registered for this account".into()
                         }
-                        aether_shell_core::gamebar::Status::NotInstalled => "Not installed \u{2014} get it from Microsoft Store".into(),
+                        aether_shell_core::programs::gamebar::Status::NotInstalled => "Not installed \u{2014} get it from Microsoft Store".into(),
                     }
                 }
             }
             Kind::Action(model::Act::GameBarToggle) => {
-                if aether_shell_core::gamebar::is_enabled() {
+                if aether_shell_core::programs::gamebar::is_enabled() {
                     "Enabled \u{2014} Win+G and Game Bar capture are allowed".into()
                 } else {
                     "Disabled \u{2014} Game Bar is turned off in Windows settings".into()
@@ -1889,7 +1889,7 @@ impl App {
             Kind::Action(model::Act::StorageClean) => model::storage::clean_button_text(),
             Kind::Action(model::Act::StorageToggle(id)) => model::storage::category_row_text(id),
             Kind::Action(model::Act::TaskMgrIfeo) => {
-                if aether_shell_core::apps_triggers::taskmgr_ifeo_enabled() {
+                if aether_shell_core::takeover::apps_triggers::taskmgr_ifeo_enabled() {
                     "Active — Ctrl+Shift+Esc opens AetherRS Task Manager (click to restore Windows)".into()
                 } else {
                     it.desc.to_string()
@@ -2239,13 +2239,13 @@ impl App {
     }
 
     /// The picture or video at this place, for the right mouse button.
-    fn shelf_at(&self, x: f32, y: f32) -> Option<(aether_shell_core::wall_library::Of, std::path::PathBuf)> {
+    fn shelf_at(&self, x: f32, y: f32) -> Option<(aether_shell_core::media::wall_library::Of, std::path::PathBuf)> {
         let Some(Hit::Opt(e, o)) = self.hit(x, y) else { return None };
         let Some(Entry::Row(p, i)) = self.entries.get(e) else { return None };
         let kind = &self.item(*p, *i).kind;
         let of = match kind {
-            Kind::Gallery => aether_shell_core::wall_library::Of::Pictures,
-            Kind::Videos => aether_shell_core::wall_library::Of::Videos,
+            Kind::Gallery => aether_shell_core::media::wall_library::Of::Pictures,
+            Kind::Videos => aether_shell_core::media::wall_library::Of::Videos,
             _ => return None,
         };
         Some((of, self.shelf(kind).get(o)?.clone()))

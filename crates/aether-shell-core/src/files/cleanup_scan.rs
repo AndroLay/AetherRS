@@ -10,7 +10,7 @@ use windows::Win32::UI::Shell::{
     SHERB_NOSOUND, SHQUERYRBINFO,
 };
 
-use crate::cleanup_walk as walk;
+use crate::files::cleanup_walk as walk;
 use walk::Entry;
 use crate::wide::{pcw, to_wide_z};
 

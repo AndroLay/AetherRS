@@ -139,7 +139,7 @@ pub fn activate(id: i32) {
             panel_area::close_then(|| crate::shell::open::open_aether_settings(None));
         }
         PAN_ID_QS_WINDOWS => {
-            panel_area::close_then(aether_shell_core::to_windows::ask);
+            panel_area::close_then(aether_shell_core::takeover::to_windows::ask);
         }
         PAN_ID_QS_AUDIO => {
             pages::open(pages::SUB_AUDIO);

@@ -92,7 +92,7 @@ fn process_memory_line(exe_name: &str) -> String {
 }
 
 pub(crate) fn export_diag_report(dir: &Path) -> String {
-    if let Ok(zip) = aether_shell_core::diag_bundle::export_diagnostic_bundle(None) {
+    if let Ok(zip) = aether_shell_core::takeover::diag_bundle::export_diagnostic_bundle(None) {
         return format!(
             "Saved privacy-safe diagnostic bundle to Desktop: {}",
             zip.file_name().unwrap_or_default().to_string_lossy()
@@ -123,7 +123,7 @@ pub(crate) fn export_diag_report(dir: &Path) -> String {
     let (sh_run, exp_run, _, _) = live_status_signature();
     report.push_str(&format!("Shell running: {sh_run} | Explorer running: {exp_run}\n"));
     report.push_str(&format!("Windows Widgets policy: {:?}\n", crate::win_widgets_policy::state()));
-    report.push_str(&format!("Game Bar enabled: {}\n", aether_shell_core::gamebar::is_enabled()));
+    report.push_str(&format!("Game Bar enabled: {}\n", aether_shell_core::programs::gamebar::is_enabled()));
     report.push_str(&format!("stopHosts: {stop_hosts}\n\n"));
     report.push_str("Memory snapshot (U2)\n--------------------\n");
     report.push_str(&format!("{}\n", process_memory_line("aethershell.exe")));

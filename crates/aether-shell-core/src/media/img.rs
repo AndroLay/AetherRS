@@ -77,7 +77,7 @@ unsafe fn frame_to_bgra(f: &IWICImagingFactory, frame: &IWICBitmapFrameDecode) -
 /// Decode any Windows-supported image file (PNG, JPG, BMP, TIFF, GIF, WebP) to BGRA.
 pub fn decode_file_bgra(path: &Path) -> Result<BgraImage, String> {
     let f = wic_factory()?;
-    let dec = crate::picfile::decoder(&f, path).map_err(|e| format!("Could not open image: {e}"))?;
+    let dec = crate::media::picfile::decoder(&f, path).map_err(|e| format!("Could not open image: {e}"))?;
     unsafe {
         // An icon file holds the same picture in several sizes, often the smallest first.
         let mut best = (0, 0);

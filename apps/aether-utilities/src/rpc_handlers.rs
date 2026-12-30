@@ -5,7 +5,7 @@ use aether_core::few::SortFew;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use aether_shell_core::agent_json::Json;
+use aether_shell_core::links::agent_json::Json;
 
 pub type Outcome = Result<Json, String>;
 
@@ -126,7 +126,7 @@ pub fn handle_cleanup(op: &str, q: &Json) -> Outcome {
                 ),
                 None => std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()) + "\\",
             };
-            let cats = aether_shell_core::cleanup_scan::scan_categories(&root, None);
+            let cats = aether_shell_core::files::cleanup_scan::scan_categories(&root, None);
             let total: u64 = cats.iter().map(|c| c.bytes).sum();
             let rows = cats
                 .iter()

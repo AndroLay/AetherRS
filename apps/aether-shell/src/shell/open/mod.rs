@@ -72,7 +72,7 @@ pub(crate) fn shell_exec(verb: Option<&str>, file: &str, params: Option<&str>, d
 /// Shell mode (ShellModeOpen): true when the target is handled (launched or offered a switch).
 /// false = a normal ShellExecute.
 fn shell_mode_open(target: &str, args: Option<&str>) -> bool {
-    if args.is_none() && aether_shell_core::to_windows::always(target) {
+    if args.is_none() && aether_shell_core::takeover::to_windows::always(target) {
         log("this program always opens with the Windows desktop");
         explorer::hk_temp_explorer(target.trim().trim_matches('"').to_string());
         return true;
@@ -87,7 +87,7 @@ fn shell_mode_open(target: &str, args: Option<&str>) -> bool {
         if arg.is_empty() {
             // Standalone AetherRS Control Panel app; falls back to Windows' own Control Panel via rundll32
             // (never merged into File Explorer).
-            if !aether_shell_core::apps::open_control_panel() {
+            if !aether_shell_core::programs::apps::open_control_panel() {
                 let _ = aether_core::pe_info::open_classic_control_panel();
             }
             return true;
@@ -107,7 +107,7 @@ fn shell_mode_open(target: &str, args: Option<&str>) -> bool {
         packaged::hk_launch_packaged(aumid, args.unwrap_or(""), target);
         return true;
     }
-    if aether_shell_core::gamebar::is_gamebar_uri(target) {
+    if aether_shell_core::programs::gamebar::is_gamebar_uri(target) {
         packaged::game_bar();
         return true;
     }
@@ -122,7 +122,7 @@ fn shell_mode_open(target: &str, args: Option<&str>) -> bool {
         let alt = if ini_int("shell", "uwphost", 1) == 0 { packaged::hk_settings_alt(&target[12..]) } else { None };
         match alt {
             Some((file, alt_args)) => {
-                if !aether_shell_core::apps::open_builtin(file, alt_args) {
+                if !aether_shell_core::programs::apps::open_builtin(file, alt_args) {
                     shell_exec(None, file, alt_args, None);
                 }
             }
@@ -233,7 +233,7 @@ pub fn shell_open_with(target: &str, args: Option<&str>) {
     }
     // Files are looked at and started on a worker: a sleeping disk, a network folder or a slow virus scan must not
     // hold the taskbar. What isn't a plain document comes back through `open_rest_deliver`.
-    if args.is_none() && aether_shell_core::apps::is_disk_path(target) {
+    if args.is_none() && aether_shell_core::programs::apps::is_disk_path(target) {
         let t = target.to_string();
         let msg = MSG.get().0 as isize;
         launch_thread(move || {
@@ -342,7 +342,7 @@ fn shell_exec_wait(file: &str, params: Option<&str>, dir: Option<&str>, quiet: b
 /// Everything `shell_open_with` does for targets that are not documents. UI thread.
 fn open_rest(target: &str, args: Option<&str>) {
     // Built-in Windows apps replaced by switched-on AetherRS apps (Task Manager, Disk Cleanup, Notepad, Calculator, Clock).
-    if aether_shell_core::apps::open_builtin(target, args) {
+    if aether_shell_core::programs::apps::open_builtin(target, args) {
         return;
     }
     // The "File Explorer" entry from AppsFolder (Start, search, all apps list) always opens

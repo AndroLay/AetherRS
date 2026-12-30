@@ -16,7 +16,7 @@ pub fn start() {
     DESK.set(desk);
     window::desk_make_shell(desk);
     // Catch any bare UWP splash frame left exposed after Explorer released the shell window.
-    aether_shell_core::uwp_cleanup::sweep_bare_uwp_splash_frames();
+    aether_shell_core::takeover::uwp_cleanup::sweep_bare_uwp_splash_frames();
     minimized::arrange_hide_minimized();
     // Explorer runs Windows' background slideshow; without it AetherRS runs it for its own desktop.
     wallpaper::slideshow::slideshow_start();
@@ -83,7 +83,7 @@ pub(super) fn takeover_step(step: usize) -> isize {
             crate::features::dock::room::app_bar_register();
             crate::features::dock::programs::refresh_windows();
             crate::features::dock::place::relayout();
-            aether_core::background::aside("handlers", || aether_shell_core::handlers::sync(true));
+            aether_core::background::aside("handlers", || aether_shell_core::takeover::handlers::sync(true));
             log("takeover: AetherRS is the desktop now, the taskbar stayed open");
         }
         3 => {

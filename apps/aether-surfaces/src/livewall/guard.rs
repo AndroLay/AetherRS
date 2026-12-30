@@ -32,10 +32,10 @@ pub fn write_still(w: u32, h: u32, px: &[u8]) {
         .take((w as usize) * (h as usize))
         .map(|c| u32::from_le_bytes([c[0], c[1], c[2], 0xFF]))
         .collect();
-    let img = aether_shell_core::img::BgraImage { px: words, w, h };
+    let img = aether_shell_core::media::img::BgraImage { px: words, w, h };
     let dst = file();
     let tmp = dst.with_extension("png.new");
-    let ok = aether_shell_core::img::encode_png_file(&tmp, &img).is_ok()
+    let ok = aether_shell_core::media::img::encode_png_file(&tmp, &img).is_ok()
         && std::fs::rename(&tmp, &dst)
             .or_else(|_| {
                 let _ = std::fs::remove_file(&dst);
@@ -62,7 +62,7 @@ pub fn paint(h: HWND) {
         let dc = BeginPaint(h, &mut ps);
         let mut to = RECT::default();
         let _ = GetClientRect(h, &mut to);
-        if let Ok(img) = aether_shell_core::img::decode_file_bgra(&path) {
+        if let Ok(img) = aether_shell_core::media::img::decode_file_bgra(&path) {
             let (l, t, r, e) = rest::fill(img.w, img.h, to.right.max(0) as u32, to.bottom.max(0) as u32);
             let (fw, fh) = (img.w as f32, img.h as f32);
             let src_x = (l * fw) as i32;
@@ -189,7 +189,7 @@ struct Calendar {
 
 impl Calendar {
     fn now() -> &'static str {
-        aether_shell_core::wall_library::part_at(hour() as u32)
+        aether_shell_core::media::wall_library::part_at(hour() as u32)
     }
 
     fn turn(&mut self) -> bool {
@@ -202,7 +202,7 @@ impl Calendar {
             return false;
         }
         (self.since, self.part) = (Instant::now(), part);
-        aether_shell_core::wall_library::next_video().is_some()
+        aether_shell_core::media::wall_library::next_video().is_some()
     }
 }
 
@@ -226,9 +226,9 @@ pub fn run() -> windows::core::Result<i32> {
     let mut without_shell: Option<Instant> = None;
     let mut calendar = Calendar { since: Instant::now(), part: Calendar::now() };
     let me = std::env::current_exe().map_err(|_| windows::core::Error::empty())?;
-    let apps_only = aether_shell_core::apps::apps_only_mode();
+    let apps_only = aether_shell_core::programs::apps::apps_only_mode();
     {
-        let mut used: Vec<PathBuf> = aether_shell_core::wall_library::Library::load(aether_shell_core::wall_library::Of::Videos).all.into_iter().map(|o| o.path).collect();
+        let mut used: Vec<PathBuf> = aether_shell_core::media::wall_library::Library::load(aether_shell_core::media::wall_library::Of::Videos).all.into_iter().map(|o| o.path).collect();
         used.push(PathBuf::from(&wish.chosen));
         fit::tidy(&used, wish.perf.fit_target(main_screen()));
     }

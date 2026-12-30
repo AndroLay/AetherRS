@@ -1,5 +1,5 @@
 //! The menu entries that Windows and other programs offer for files. They are loaded and run in the menu helper
-//! (`aether_shell_core::foreign_menu`), so a faulty one can't end the File Explorer window (docs/decisions/0002).
+//! (`aether_shell_core::links::foreign_menu`), so a faulty one can't end the File Explorer window (docs/decisions/0002).
 
 use std::cell::Cell;
 use std::ffi::c_void;
@@ -11,8 +11,9 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{ILGetSize, IShellItem, IShellItemArray, SHGetIDListFromObject};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use aether_shell_core::foreign_menu::{self, NoMenu};
-use aether_shell_core::menu_link::{Entry, What};
+use aether_shell_core::links::foreign_menu;
+use aether_shell_core::links::foreign_menu::NoMenu;
+use aether_shell_core::links::menu_link::{Entry, What};
 
 use crate::files::win::{fm_status, fm_with_win};
 use crate::wide::{pcw, to_wide_z};

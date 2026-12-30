@@ -115,7 +115,7 @@ pub fn startup_off() {
     if let Some(v) = reg::get_string(RUN_KEY, RUN_VAL).filter(|v| !v.trim().is_empty()) {
         reg::set_string(OUR_KEY, STARTUP_BEFORE, &v);
     }
-    crate::logon_task::remove();
+    crate::takeover::logon_task::remove();
     let _ = reg::delete_value(RUN_KEY, RUN_VAL);
 }
 
@@ -125,7 +125,7 @@ pub fn came_back(by_hand: bool) {
     let Some(v) = reg::get_string(OUR_KEY, STARTUP_BEFORE).filter(|_| by_hand) else { return };
     let _ = reg::delete_value(OUR_KEY, STARTUP_BEFORE);
     if reg::get_string(RUN_KEY, RUN_VAL).is_none() && reg::set_string(RUN_KEY, RUN_VAL, &v) {
-        if let Err(e) = crate::logon_task::create(&exe_dir()) {
+        if let Err(e) = crate::takeover::logon_task::create(&exe_dir()) {
             log(&format!("sign-in task: {e}; AetherRS starts with the other startup programs"));
         }
     }
@@ -275,7 +275,7 @@ fn switch_dialog() {
         startup_off();
     }
     // N5: Only ask once about optional Windows components if the user actually turned any off via AetherRS.
-    if crate::win_components::any_modified_by_aether() {
+    if crate::takeover::win_components::any_modified_by_aether() {
         let (rc, _) = dialog(
             &tr("Restore optional Windows components?"),
             &tr("You turned off optional Windows components (such as Copilot, Phone Link, or Start web suggestions) in Save memory. Do you want to restore them to their original Windows state now?"),
@@ -286,7 +286,7 @@ fn switch_dialog() {
             None,
         );
         if rc == 200 {
-            crate::win_components::restore_all_to_original();
+            crate::takeover::win_components::restore_all_to_original();
         }
     }
     log(&format!("switch to Windows: asked for, {}", if b == 101 { "from now on" } else { "for now" }));
@@ -317,7 +317,7 @@ fn app_dialog(target: &str, name: &str, code: u32) {
     if keep {
         set_always(target, true);
     }
-    if !crate::shell_ipc::ask_shell_open(&format!("aether:windows-for={target}")) {
+    if !crate::links::shell_ipc::ask_shell_open(&format!("aether:windows-for={target}")) {
         log("open with the Windows desktop: the shell did not answer");
     }
 }

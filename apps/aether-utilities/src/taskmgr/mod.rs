@@ -3,7 +3,7 @@
 //! (`[apps] taskmgr=1`); Start, Win+X, and Ctrl+Shift+Esc in the shell open this version when enabled.
 
 pub mod sys;
-pub use aether_shell_core::app_icons as icons;
+pub use aether_shell_core::programs::app_icons as icons;
 pub mod model;
 pub mod users;
 pub mod actions;

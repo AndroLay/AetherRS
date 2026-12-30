@@ -58,7 +58,7 @@ fn shell_display_name(target: &str) -> Option<String> {
 
 /// Display name for a launch target in messages ("Windows Settings", "Camera", ...).
 pub(crate) fn hk_target_name(target: &str) -> String {
-    if aether_shell_core::gamebar::is_gamebar_uri(target) {
+    if aether_shell_core::programs::gamebar::is_gamebar_uri(target) {
         "Xbox Game Bar".to_string()
     } else if target.get(..12).map_or(false, |p| p.eq_ignore_ascii_case("ms-settings:")) {
         if target.get(12..).map_or(false, |p| p.eq_ignore_ascii_case("windowsdefender")) {
@@ -74,13 +74,13 @@ pub(crate) fn hk_target_name(target: &str) -> String {
 /// An app could not be opened here: offer the Windows desktop for it. The WM_W12_NEEDEXP receiver calls this with the
 /// String unpacked from the Box (LPARAM contract).
 pub fn hk_need_explorer(target: String) {
-    aether_shell_core::to_windows::offer(&target, &hk_target_name(&target), 0);
+    aether_shell_core::takeover::to_windows::offer(&target, &hk_target_name(&target), 0);
 }
 
 /// The Windows version of one of our own apps, or None when Windows has none.
 pub fn windows_version(exe: &str) -> Option<&'static str> {
     Some(match exe.rsplit(['\\', '/']).next()?.to_ascii_lowercase().as_str() {
-        "aetherfiles.exe" => aether_shell_core::to_windows::FOLDER,
+        "aetherfiles.exe" => aether_shell_core::takeover::to_windows::FOLDER,
         "aethernotepad.exe" => "shell:AppsFolder\\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App",
         "aethercalc.exe" => "shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
         "aetherclock.exe" => "shell:AppsFolder\\Microsoft.WindowsAlarms_8wekyb3d8bbwe!App",
@@ -100,7 +100,7 @@ pub fn windows_version(exe: &str) -> Option<&'static str> {
 /// Open the Windows version of one of our own apps, past everything that would turn it around to ours again.
 pub fn open_windows_version(exe: &str) {
     let Some(t) = windows_version(exe) else { return };
-    if t == aether_shell_core::to_windows::FOLDER {
+    if t == aether_shell_core::takeover::to_windows::FOLDER {
         // File Explorer needs the Windows desktop; AetherRS comes back when its windows are closed.
         if SHELL_MODE.get() {
             hk_temp_explorer(t.to_string());

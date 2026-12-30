@@ -47,7 +47,7 @@ pub fn recycle_paths(owner: HWND, paths: &[String], confirm: bool) -> Result<boo
 /// Open a folder in AetherRS File Explorer (if enabled/installed) or fallback to `ShellExecuteW`.
 pub fn open_folder_window(path: &Path) -> bool {
     let ps = path.to_string_lossy();
-    if crate::apps::files_own() {
+    if crate::programs::apps::files_own() {
         let exe = aether_core::log::exe_dir().join("aetherfiles.exe");
         if exe.is_file() && std::process::Command::new(&exe).arg(path).spawn().is_ok() {
             return true;
@@ -62,7 +62,7 @@ pub fn open_folder_window(path: &Path) -> bool {
 
 /// Reveal a file or folder in File Explorer (selecting the item when possible).
 pub fn reveal_path(path: &Path) -> bool {
-    if crate::apps::files_own() {
+    if crate::programs::apps::files_own() {
         let exe = aether_core::log::exe_dir().join("aetherfiles.exe");
         if exe.is_file()
             && std::process::Command::new(&exe)
@@ -98,10 +98,10 @@ pub fn activate_file_smart(owner: HWND, path: &Path) -> bool {
     ) {
         return false;
     }
-    if crate::apps::open_file(&path.to_string_lossy()) {
+    if crate::programs::apps::open_file(&path.to_string_lossy()) {
         return true;
     }
-    if crate::printers::is_3d_model_ext(&ext) && crate::printers::open_in_slicer(path, None) {
+    if crate::devices::printers::is_3d_model_ext(&ext) && crate::devices::printers::open_in_slicer(path, None) {
         return true;
     }
     let pw = to_wide_z(&path.to_string_lossy());
@@ -205,8 +205,8 @@ pub fn enumerate_ext_handlers(ext_with_dot: &str) -> Vec<AssocHandlerInfo> {
     let mut out = Vec::new();
     let mut seen = Vec::<String>::new();
     let raw_ext = ext.trim_start_matches('.');
-    if crate::printers::is_3d_model_ext(raw_ext) {
-        for s in crate::printers::installed_slicers() {
+    if crate::devices::printers::is_3d_model_ext(raw_ext) {
+        for s in crate::devices::printers::installed_slicers() {
             let exe_str = s.exe.to_string_lossy().into_owned();
             let key = s.name.to_ascii_lowercase();
             if !seen.contains(&key) {

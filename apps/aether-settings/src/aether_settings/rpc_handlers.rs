@@ -1,6 +1,6 @@
 //! Headless `--agent-rpc` handlers served by `aethersettings.exe` and `aetheradmin.exe`.
 
-use aether_shell_core::agent_json::Json;
+use aether_shell_core::links::agent_json::Json;
 
 pub type Outcome = Result<Json, String>;
 

@@ -625,7 +625,7 @@ impl CalcEngine {
             conv_kind: ConvKind::Length,
             conv_from: 4, // Meters
             conv_to: 5,   // Kilometers
-            fx_rates: crate::calc_fx::REFERENCE_USD_PER_UNIT,
+            fx_rates: crate::calc::calc_fx::REFERENCE_USD_PER_UNIT,
             date_add_mode: false,
             date_from: today,
             date_to: today,

@@ -7,7 +7,7 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::core::{PCWSTR, PWSTR};
-use aether_shell_core::menu_link::Entry;
+use aether_shell_core::links::menu_link::Entry;
 use aether_shell_rt::bar::PAN;
 use aether_shell_rt::hooks::panel_close;
 use aether_shell_rt::icons::icon_free;
@@ -94,7 +94,7 @@ pub(super) fn take_own_verbs(entries: &mut Vec<Entry>, is_file: bool) -> ShellVe
         }
         false
     });
-    aether_shell_core::menu_link::tidy_lines(entries);
+    aether_shell_core::links::menu_link::tidy_lines(entries);
     sv
 }
 

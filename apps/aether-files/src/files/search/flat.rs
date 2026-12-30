@@ -7,7 +7,7 @@
 //! item limit and the context menu/preview/columns stay built-in. (IExplorerBrowser::FillFromObject was tried
 //! first on 2026-11-26 and always returned E_FAIL on this host.)
 
-use aether_shell_core::media_meta::key;
+use aether_shell_core::media::media_meta::key;
 use std::sync::atomic::Ordering;
 
 use windows::core::HSTRING;

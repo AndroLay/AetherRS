@@ -2,7 +2,7 @@
 //! Win11 Mica transfer progress window with live throughput graph (`area_grad`),
 //! Pause/Resume, Cancel, ETA, items remaining, and expandable details.
 
-pub use aether_shell_core::file_locks as problem;
+pub use aether_shell_core::files::file_locks as problem;
 
 pub use problem::{describe, Answer, Ask, Problem, Question};
 

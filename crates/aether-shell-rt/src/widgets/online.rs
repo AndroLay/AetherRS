@@ -49,7 +49,7 @@ pub(super) fn load_weather(auto: bool, city: Option<aether_shell_core::places::P
 }
 
 fn parse_weather(text: &str, city: &str) -> Option<Weather> {
-    let j = aether_shell_core::agent_json::Json::parse(text).ok()?;
+    let j = aether_shell_core::links::agent_json::Json::parse(text).ok()?;
     let cur = j.get("current");
     let daily = j.get("daily");
     let col = |k: &str| daily.get(k).arr().to_vec();
@@ -99,7 +99,7 @@ pub(super) fn load_stocks(set: &str) -> bool {
 }
 
 fn parse_quote(text: &str, sym: &str, name: &str) -> Option<Quote> {
-    let j = aether_shell_core::agent_json::Json::parse(text).ok()?;
+    let j = aether_shell_core::links::agent_json::Json::parse(text).ok()?;
     let r = j.get("chart").get("result").arr().first()?;
     let m = r.get("meta");
     let price = m.get("regularMarketPrice").num()?;
@@ -125,7 +125,7 @@ pub(super) fn load_sports(id: &str) -> bool {
 
 /// Games being played first, then the next ones, then results. Results older than two weeks are left out.
 fn parse_games(text: &str, now: i64) -> Option<Vec<Game>> {
-    let j = aether_shell_core::agent_json::Json::parse(text).ok()?;
+    let j = aether_shell_core::links::agent_json::Json::parse(text).ok()?;
     if j.get("events").is_null() {
         return None;
     }

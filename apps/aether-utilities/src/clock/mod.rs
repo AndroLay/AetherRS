@@ -26,7 +26,7 @@ use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, w
 use aether_shell_core::focus;
 use aether_shell_core::focus::Phase;
 use aether_shell_core::places::{Place, Places};
-use aether_shell_core::tones;
+use aether_shell_core::media::tones;
 use crate::wide::{pcw, to_wide_z};
 
 pub mod edit;
@@ -409,8 +409,8 @@ impl AppState {
     }
 
     /// What agents can ask: `list`, `timer` (starts at once) or `alarm`.
-    fn agent(&mut self, q: &aether_shell_core::agent_json::Json) -> Result<aether_shell_core::agent_json::Json, String> {
-        use aether_shell_core::agent_json::Json;
+    fn agent(&mut self, q: &aether_shell_core::links::agent_json::Json) -> Result<aether_shell_core::links::agent_json::Json, String> {
+        use aether_shell_core::links::agent_json::Json;
         let name = q.get("name").str().map(|n| n.trim().chars().take(60).collect::<String>()).filter(|n| !n.is_empty());
         match q.get("cmd").str().unwrap_or("") {
             "list" => {}
@@ -899,11 +899,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     if STATE.with(|c| c.try_borrow().is_err()) {
         return crate::app_frame::busy_message(h, msg, wp, lp);
     }
-    if msg == WM_COPYDATA && aether_shell_core::agent_link::take(h, wp, lp, MSG_AGENT) {
+    if msg == WM_COPYDATA && aether_shell_core::links::agent_link::take(h, wp, lp, MSG_AGENT) {
         return LRESULT(1);
     }
     if msg == MSG_AGENT {
-        aether_shell_core::agent_link::run(h, lp, |q| with(|s| s.agent(q)).unwrap_or_else(|| Err("Clock is starting".to_string())));
+        aether_shell_core::links::agent_link::run(h, lp, |q| with(|s| s.agent(q)).unwrap_or_else(|| Err("Clock is starting".to_string())));
         return LRESULT(0);
     }
     let (settings_m, focus_m) = with(|s| (s.msg_settings, s.msg_focus)).unwrap_or_default();

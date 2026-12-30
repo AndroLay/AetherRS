@@ -224,7 +224,7 @@ pub fn open(i: usize) -> Result<(), &'static str> {
     let what = ITEMS.get(i).ok_or(FAILED)?.open;
     if let Open::Page(p) = what {
         let uri = if p == "windowsdefender" { "windowsdefender:".to_string() } else { format!("ms-settings:{p}") };
-        return if aether_shell_core::shell_ipc::ask_shell_open(&uri) { Ok(()) } else { start(&uri, "") };
+        return if aether_shell_core::links::shell_ipc::ask_shell_open(&uri) { Ok(()) } else { start(&uri, "") };
     }
     let (exe, args) = command(what).ok_or(FAILED)?;
     if let Open::Admin(..) = what {

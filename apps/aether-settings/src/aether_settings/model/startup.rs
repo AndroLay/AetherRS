@@ -14,7 +14,7 @@ pub(crate) fn start_aether_side_by_side(dir: &Path) -> String {
     if !shell_exe.is_file() {
         return format!("aethershell.exe not found in {}", dir.display());
     }
-    aether_shell_core::to_windows::came_back(true);
+    aether_shell_core::takeover::to_windows::came_back(true);
     sync_startup_if_enabled();
 
     // If currently in Full Shell mode (Explorer stopped), restore Windows Explorer AND wait for
@@ -67,7 +67,7 @@ pub(crate) fn startup_enabled() -> bool {
 
 pub(crate) fn set_startup_enabled(enable: bool, dir: &Path) -> String {
     if !enable {
-        aether_shell_core::logon_task::remove(); // without the Run entry it would do nothing anyway
+        aether_shell_core::takeover::logon_task::remove(); // without the Run entry it would do nothing anyway
         crate::reg::delete_value(RUN_KEY, "AetherRSTriggers");
         if crate::reg::delete_value(RUN_KEY, RUN_VAL) {
             return "AetherRS no longer starts when you sign in".into();
@@ -77,8 +77,8 @@ pub(crate) fn set_startup_enabled(enable: bool, dir: &Path) -> String {
     let store = Store::new();
     if store.get("shell", "shell_mode").is_some_and(|v| v.trim().eq_ignore_ascii_case("appsonly")) {
         crate::reg::delete_value(RUN_KEY, RUN_VAL);
-        aether_shell_core::logon_task::remove();
-        aether_shell_core::apps_triggers::sync(dir, true);
+        aether_shell_core::takeover::logon_task::remove();
+        aether_shell_core::takeover::apps_triggers::sync(dir, true);
         return "Apps-only triggers start when you sign in".into();
     }
     let full = ModuleMode::from_ini(store.get("shell", "shell_mode").as_deref()) == ModuleMode::Replace;
@@ -88,7 +88,7 @@ pub(crate) fn set_startup_enabled(enable: bool, dir: &Path) -> String {
     }
     let cmd = startup_command_for(dir, full);
     if crate::reg::set_string(RUN_KEY, RUN_VAL, &cmd) {
-        if let Err(e) = aether_shell_core::logon_task::create(dir) {
+        if let Err(e) = aether_shell_core::takeover::logon_task::create(dir) {
             crate::log::log(&format!("sign-in task: {e}; AetherRS starts with the other startup programs"));
         }
         if full {
@@ -108,7 +108,7 @@ pub(crate) fn start_aether_shell(dir: &Path) -> String {
     if (shell_running() || is_process_running("aethershell.exe")) && !is_explorer_shell() {
         return "AetherRS is running already".into();
     }
-    aether_shell_core::to_windows::came_back(true);
+    aether_shell_core::takeover::to_windows::came_back(true);
     sync_startup_if_enabled();
 
     // Seed lightweight Windows background host trimming on first run (honors explicit user edits).

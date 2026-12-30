@@ -2,7 +2,7 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
-    if let Some(code) = aether_shell_core::rpc::serve(aether_utilities::rpc_handlers::handle_taskmgr) {
+    if let Some(code) = aether_shell_core::links::rpc::serve(aether_utilities::rpc_handlers::handle_taskmgr) {
         std::process::exit(code);
     }
     aether_utilities::crash::install_crash_hook("aethertaskmgr");

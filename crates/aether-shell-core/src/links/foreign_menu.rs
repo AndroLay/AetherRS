@@ -18,7 +18,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_C
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::log::log;
-use crate::menu_link::{self as link, Ask, Entry, Picture, What};
+use crate::links::menu_link as link;
+use crate::links::menu_link::{Ask, Entry, Picture, What};
 use crate::wide::{pcw, to_wide_z};
 
 type Answer = (u64, Option<Vec<Entry>>);

@@ -524,7 +524,7 @@ impl AppState {
                 let _ = std::process::Command::new(files_exe).arg(dir).spawn();
                 return;
             }
-        } else if p.is_file() && aether_shell_core::file_ops::activate_file_smart(self.hwnd, &p) {
+        } else if p.is_file() && aether_shell_core::files::file_ops::activate_file_smart(self.hwnd, &p) {
             return;
         }
         let pw = to_wide_z(&p.to_string_lossy());

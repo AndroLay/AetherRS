@@ -2,7 +2,7 @@
 //! the asking process. File Explorer copies the request, returns at once and does the work afterwards, so a slow
 //! folder never blocks either side.
 
-use crate::agent_json::Json;
+use crate::links::agent_json::Json;
 use crate::wide::{pcw, to_wide_z};
 use std::cell::RefCell;
 use std::ffi::c_void;

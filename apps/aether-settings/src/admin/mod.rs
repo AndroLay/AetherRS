@@ -524,9 +524,9 @@ fn say(h: HWND, s: &str) {
 /// A folder is opened, a file is shown in its folder.
 fn show(p: &std::path::Path) {
     if p.is_dir() {
-        let _ = aether_shell_core::file_ops::open_folder_window(&p);
+        let _ = aether_shell_core::files::file_ops::open_folder_window(&p);
     } else {
-        let _ = aether_shell_core::file_ops::reveal_path(&p);
+        let _ = aether_shell_core::files::file_ops::reveal_path(&p);
     }
 }
 

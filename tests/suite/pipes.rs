@@ -1,6 +1,6 @@
 //! Programs that send widgets and notch activities (src/shell_ipc.rs): one that stays silent must not block the others.
 
-use aether_shell_core::shell_ipc::{CurrentUserPipeSec, read_client};
+use aether_shell_core::links::shell_ipc::{CurrentUserPipeSec, read_client};
 use std::io::Write;
 use std::time::{Duration, Instant};
 use windows::core::PCWSTR;

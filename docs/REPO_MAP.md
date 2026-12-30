@@ -18,7 +18,7 @@ You want to change something and don't know where it is? This page answers that.
 
 | Part | Where |
 | :--- | :--- |
-| Start, watching, and the way back to Windows | `apps/aether-shell/src/bin/aetherboot.rs`, `crates/aether-shell-core/src/watch.rs`, `crates/aether-shell-core/src/to_windows.rs` |
+| Start, watching, and the way back to Windows | `apps/aether-shell/src/bin/aetherboot.rs`, `crates/aether-shell-core/src/takeover/watch.rs`, `crates/aether-shell-core/src/takeover/to_windows.rs` |
 | The shell starts and ends | `apps/aether-shell/src/shell/run.rs`; its windows: `apps/aether-shell/src/shell/own_windows.rs` |
 | Messages and timers of the shell | `apps/aether-shell/src/shell/messages.rs`, `apps/aether-shell/src/shell/system_changes.rs`, `apps/aether-shell/src/shell/timers.rs` |
 | Taskbar and dock: items, drawing, clicks, menus, hiding, room on the screen | `apps/aether-shell/src/features/dock/` |
@@ -42,7 +42,7 @@ You want to change something and don't know where it is? This page answers that.
 | Clipboard history (`Win+V`) | `apps/aether-shell/src/features/clipboard/` |
 | Emoji panel (`Win+.`) | `apps/aether-shell/src/features/emoji/` |
 | Screenshots and screen recording | `apps/aether-shell/src/features/capture/` |
-| Printer icon, new USB devices | `apps/aether-shell/src/features/printers.rs`, `crates/aether-shell-core/src/printers.rs` |
+| Printer icon, new USB devices | `apps/aether-shell/src/features/printers.rs`, `crates/aether-shell-core/src/devices/printers.rs` |
 | `--diag-cycle`, hourly use of memory in boot.log | `apps/aether-shell/src/features/diagnosis.rs` |
 | Pictures of windows above the taskbar | `apps/aether-shell/src/features/taskbar_preview/` |
 | Battery panel | `apps/aether-shell/src/features/power/` |

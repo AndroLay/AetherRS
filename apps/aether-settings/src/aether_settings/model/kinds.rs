@@ -217,7 +217,7 @@ pub enum Kind {
     SmartPreset,
     /// A place anywhere in the world, chosen by searching (`places.rs`). `off`: "Off" is a choice.
     Place { def: &'static str, off: bool },
-    /// The Wi-Fi networks around, to join one (`aether_shell_core::wifi`).
+    /// The Wi-Fi networks around, to join one (`aether_shell_core::devices::wifi`).
     WifiList,
     /// The Bluetooth devices around, to connect or pair them (`shell::qs_ops`).
     BtList,
@@ -225,9 +225,9 @@ pub enum Kind {
     VpnList,
     /// Speakers and headphones, to choose where sound comes out.
     OutList,
-    /// Installed local and network printers with status, queue actions, and test page (`aether_shell_core::printers`).
+    /// Installed local and network printers with status, queue actions, and test page (`aether_shell_core::devices::printers`).
     PrinterList,
-    /// Discovered USB, Wi-Fi/LAN, Bluetooth, and 3D printers from a unified scan (`aether_shell_core::printers`).
+    /// Discovered USB, Wi-Fi/LAN, Bluetooth, and 3D printers from a unified scan (`aether_shell_core::devices::printers`).
     PrinterFoundList,
     /// Folders for the search, kept in `[search]` under this key (`ui/folders.rs`).
     Folders(&'static str),

@@ -146,7 +146,7 @@ fn risk_2_cng_ecdsa_p256_valid_and_negative_vectors() {
 
 #[test]
 fn risk_3_ipc_open_target_allowlist() {
-    use aether_shell_core::shell_ipc::is_allowed_open_target;
+    use aether_shell_core::links::shell_ipc::is_allowed_open_target;
 
     // Allowed safe targets
     assert!(is_allowed_open_target("aether:switch-full-shell"));
@@ -221,7 +221,7 @@ fn risk_5_shortcuts_and_win_components_invariants() {
     assert_eq!(c[0].action_id, "b");
 
     // Snapshot parser helper handles missing sentinel & DWORD values cleanly.
-    assert_eq!(aether_shell_core::win_components::parse_snapshot_value("missing"), None);
-    assert_eq!(aether_shell_core::win_components::parse_snapshot_value("1"), Some(1));
-    assert_eq!(aether_shell_core::win_components::parse_snapshot_value("0"), Some(0));
+    assert_eq!(aether_shell_core::takeover::win_components::parse_snapshot_value("missing"), None);
+    assert_eq!(aether_shell_core::takeover::win_components::parse_snapshot_value("1"), Some(1));
+    assert_eq!(aether_shell_core::takeover::win_components::parse_snapshot_value("0"), Some(0));
 }

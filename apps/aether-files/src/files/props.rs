@@ -6,7 +6,7 @@
 //! - Alt+0..5: rating 0 (clear) to 5 stars.
 //! - Ctrl+Shift+K: tags via the address box (separated by `;`), Enter applies, Esc cancels.
 
-pub(crate) use aether_shell_core::media_meta::key;
+pub(crate) use aether_shell_core::media::media_meta::key;
 use std::path::Path;
 
 use windows::core::HSTRING;

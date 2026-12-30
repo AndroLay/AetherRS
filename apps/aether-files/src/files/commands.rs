@@ -27,8 +27,8 @@ fn try_aethercopy_paste(w: &mut FmWin) -> bool {
     use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
     use windows::Win32::UI::Shell::{DragQueryFileW, SHGetPathFromIDListW, HDROP};
 
-    let copy_exe = if aether_shell_core::apps::enabled(&aether_shell_core::apps::COPY_DLG) {
-        aether_shell_core::apps::exe_path(&aether_shell_core::apps::COPY_DLG)
+    let copy_exe = if aether_shell_core::programs::apps::enabled(&aether_shell_core::programs::apps::COPY_DLG) {
+        aether_shell_core::programs::apps::exe_path(&aether_shell_core::programs::apps::COPY_DLG)
     } else {
         let local = crate::log::exe_dir().join("aethercopy.exe");
         if local.is_file() {
@@ -147,7 +147,7 @@ pub(crate) fn fm_run_verb(w: &mut FmWin, background: bool, verb: &[u16]) {
             if verb_s != "properties" {
                 crate::files::ops::undo::mark_shell_op();
             }
-            if aether_shell_core::foreign_menu::verb(what, &verb_s) {
+            if aether_shell_core::links::foreign_menu::verb(what, &verb_s) {
                 fm_status(w, "", false);
                 return;
             }

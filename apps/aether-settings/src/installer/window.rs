@@ -287,7 +287,7 @@ impl App {
                     let task = !dry && super::first_steps(&dst, plan.with_windows && !plan.apps_only(), plan.restore_point, plan.disable_win_widgets, true, owner);
                     let done = super::perform_install_progress(&src, &dst, dry, plan.mods, part);
                     if done.is_err() && task && !again {
-                        aether_shell_core::logon_task::remove();
+                        aether_shell_core::takeover::logon_task::remove();
                     }
                     done.map(|_| {
                         if !dry {
@@ -412,7 +412,7 @@ impl App {
             "These AetherRS apps are still open: {}.\n\nSave your work first. AetherRS will ask them to close before removing itself.",
         )
         .replace("{}", &names.join(", "));
-        let (btn, _) = aether_shell_core::to_windows::dialog(
+        let (btn, _) = aether_shell_core::takeover::to_windows::dialog(
             &crate::lang::tr("Close open AetherRS apps?"),
             &text,
             &[(100, crate::lang::tr("Close apps and remove").into_owned())],

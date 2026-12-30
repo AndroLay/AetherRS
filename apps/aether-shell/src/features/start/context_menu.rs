@@ -3,7 +3,7 @@
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::Shell::{CMF_EXTENDEDVERBS, CMF_NORMAL};
-use aether_shell_core::menu_link::What;
+use aether_shell_core::links::menu_link::What;
 use aether_shell_rt::bar::{PAN, PANEL_OPEN, PN_START};
 use aether_shell_rt::hooks::panel_close;
 use aether_shell_rt::prelude::*;

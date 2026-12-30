@@ -222,7 +222,7 @@ fn take_cotask_pwstr(p: PWSTR) -> String {
 
 fn load_image_wic(path: &Path) -> Option<ImageBuf> {
     let f: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
-    let dec = aether_shell_core::picfile::decoder(&f, path).ok()?;
+    let dec = aether_shell_core::media::picfile::decoder(&f, path).ok()?;
     let frame = unsafe { dec.GetFrame(0) }.ok()?;
     let (mut w, mut h) = (0u32, 0u32);
     unsafe { frame.GetSize(&mut w, &mut h) }.ok()?;

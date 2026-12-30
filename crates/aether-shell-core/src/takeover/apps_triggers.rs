@@ -84,7 +84,7 @@ pub fn stop() {
 
 /// Synchronize the optional Apps-only trigger process and its per-user Run entry with current settings.
 pub fn sync(dir: &Path, startup_with_windows: bool) {
-    let want = crate::apps::apps_only_mode() && triggers_enabled();
+    let want = crate::programs::apps::apps_only_mode() && triggers_enabled();
     if !want {
         stop();
         crate::reg::delete_value(RUN_KEY, RUN_VAL);
@@ -143,15 +143,15 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
         let win_down = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0
             || (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0;
         let shift_down = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
-        let act = if vk == b'E' as u32 && win_down && !shift_down && crate::apps::files_replace_mode() {
+        let act = if vk == b'E' as u32 && win_down && !shift_down && crate::programs::apps::files_replace_mode() {
             ACT_FILES
         } else if ((vk == 0x2C /* VK_SNAPSHOT */ && !win_down) || (vk == b'S' as u32 && win_down && shift_down))
-            && crate::apps::replaces_windows(&crate::apps::SNIP)
+            && crate::programs::apps::replaces_windows(&crate::programs::apps::SNIP)
         {
             ACT_SNIP
-        } else if vk == b'F' as u32 && win_down && shift_down && crate::apps::replaces_windows(&crate::apps::SEARCH) {
+        } else if vk == b'F' as u32 && win_down && shift_down && crate::programs::apps::replaces_windows(&crate::programs::apps::SEARCH) {
             ACT_SEARCH
-        } else if vk == 0xB7 /* VK_LAUNCH_APP2 (Calculator key) */ && crate::apps::replaces_windows(&crate::apps::CALC) {
+        } else if vk == 0xB7 /* VK_LAUNCH_APP2 (Calculator key) */ && crate::programs::apps::replaces_windows(&crate::programs::apps::CALC) {
             ACT_CALC
         } else {
             0
@@ -184,7 +184,7 @@ unsafe extern "system" fn win_event_cb(
     if event != EVENT_OBJECT_SHOW || id_obj != OBJID_WINDOW.0 || id_child != 0 || hwnd.0.is_null() {
         return;
     }
-    if !crate::apps::files_replace_mode() {
+    if !crate::programs::apps::files_replace_mode() {
         return;
     }
     let catch = aether_core::ini::IniStore::new()
@@ -196,14 +196,14 @@ unsafe extern "system" fn win_event_cb(
     let mut buf = [0u16; 32];
     let n = GetClassNameW(hwnd, &mut buf) as usize;
     if n == 13 && String::from_utf16_lossy(&buf[..n]) == "CabinetWClass" {
-        crate::explorer_takeover::watch(hwnd);
+        crate::takeover::explorer_takeover::watch(hwnd);
     }
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let sm = SETTINGS_MSG.load(Ordering::Relaxed);
     if sm != 0 && msg == sm {
-        if !crate::apps::apps_only_mode() || !triggers_enabled() {
+        if !crate::programs::apps::apps_only_mode() || !triggers_enabled() {
             let _ = DestroyWindow(h);
         }
         return LRESULT(0);
@@ -245,7 +245,7 @@ fn trim_working_set_light() {
 
 /// Entry point for `aetherguard.exe triggers`: sleeps on `GetMessageW`, zero polling, < 2 MB RAM.
 pub fn run() -> i32 {
-    if !crate::apps::apps_only_mode() || !triggers_enabled() {
+    if !crate::programs::apps::apps_only_mode() || !triggers_enabled() {
         return 0;
     }
     let mtx_w = to_wide_z(MUTEX_NAME);

@@ -239,19 +239,19 @@ impl Plan {
         self.write(dir);
         if self.apps_only() {
             crate::reg::delete_value(RUN, "AetherRS");
-            aether_shell_core::logon_task::remove();
-            aether_shell_core::apps::sync();
-            aether_shell_core::handlers::sync(false);
-            aether_shell_core::apps_triggers::sync(dir, self.with_windows);
+            aether_shell_core::takeover::logon_task::remove();
+            aether_shell_core::programs::apps::sync();
+            aether_shell_core::takeover::handlers::sync(false);
+            aether_shell_core::takeover::apps_triggers::sync(dir, self.with_windows);
         } else {
-            aether_shell_core::apps_triggers::remove_all();
+            aether_shell_core::takeover::apps_triggers::remove_all();
             if self.with_windows {
                 super::start_with_windows(dir, self.full_shell());
             } else if self.started {
                 crate::reg::delete_value(RUN, "AetherRS");
-                aether_shell_core::logon_task::remove();
+                aether_shell_core::takeover::logon_task::remove();
             }
-            aether_shell_core::apps::sync();
+            aether_shell_core::programs::apps::sync();
         }
         if !self.shortcut {
             super::remove_start_menu_shortcuts();

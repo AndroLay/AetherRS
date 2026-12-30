@@ -6,6 +6,9 @@
 //! So there is no permission for files or the internet to give: through AetherRS a program gets neither. What can be
 //! chosen is where it may appear.
 
+pub mod addon_sandbox;
+pub mod addon_store;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

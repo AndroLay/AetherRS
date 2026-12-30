@@ -187,7 +187,7 @@ pub(super) fn open_quick_links_editor() {
         save_quick_links(if items.is_empty() { &defaults } else { &items });
     }
     panel_close();
-    if !aether_shell_core::apps::edit_text(&path) {
+    if !aether_shell_core::programs::apps::edit_text(&path) {
         crate::shell::open::shell_open(&path);
     }
 }

@@ -7,9 +7,9 @@ pub mod devclean;
 pub mod disk;
 pub mod growth;
 pub mod map;
-pub use aether_shell_core::cleanup_scan as scan;
+pub use aether_shell_core::files::cleanup_scan as scan;
 pub mod twins;
-use aether_shell_core::cleanup_walk as walk;
+use aether_shell_core::files::cleanup_walk as walk;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -457,7 +457,7 @@ impl AppState {
             Hit::MapShow => {
                 if let Some(r) = &self.map {
                     let target = map::path(r, &self.map_way);
-                    if target.is_file() && aether_shell_core::file_ops::activate_file_smart(HWND::default(), &target) {
+                    if target.is_file() && aether_shell_core::files::file_ops::activate_file_smart(HWND::default(), &target) {
                         // Opened via universal activator.
                     } else {
                         let p = to_wide_z(&target.to_string_lossy());
@@ -1551,7 +1551,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }
             }
             if let Some(p) = reveal {
-                let _ = aether_shell_core::file_ops::reveal_path(&p);
+                let _ = aether_shell_core::files::file_ops::reveal_path(&p);
             }
             if let Some(q) = ask {
                 let (a, b) = (to_wide_z(&crate::lang::tr(&q)), to_wide_z(&crate::lang::tr("Disk Cleanup")));

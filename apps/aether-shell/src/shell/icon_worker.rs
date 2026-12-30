@@ -132,7 +132,7 @@ fn work(job: Job) -> Done {
     let found = job.from.iter().find_map(|f| match f {
         Place::Pack(keys) => keys.iter().filter(|k| !k.is_empty()).find_map(|k| from_pack(k, job.px)),
         Place::Ours(target, exe, name) => {
-            aether_shell_core::apps::icon_exe_for_entry(target, exe, Some(name)).and_then(|p| from_exe(&p.to_string_lossy(), job.px))
+            aether_shell_core::programs::apps::icon_exe_for_entry(target, exe, Some(name)).and_then(|p| from_exe(&p.to_string_lossy(), job.px))
         }
         Place::Exe(p) => from_exe(p, job.px),
         Place::Name(n) => {

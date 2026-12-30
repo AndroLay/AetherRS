@@ -304,7 +304,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             LRESULT(0)
         }
         super::MSG_AGENT => {
-            aether_shell_core::agent_link::run(hwnd, lp, |q| {
+            aether_shell_core::links::agent_link::run(hwnd, lp, |q| {
                 with(hwnd, |a| a.agent(q)).unwrap_or_else(|| Err("Notepad is busy".to_string()))
             });
             flow::sync(hwnd);
@@ -316,7 +316,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             LRESULT(1)
         }
         WM_COPYDATA => {
-            if aether_shell_core::agent_link::take(hwnd, wp, lp, super::MSG_AGENT) {
+            if aether_shell_core::links::agent_link::take(hwnd, wp, lp, super::MSG_AGENT) {
                 return LRESULT(1);
             }
             let cds = &*(lp.0 as *const COPYDATASTRUCT);

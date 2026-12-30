@@ -282,11 +282,11 @@ pub fn st_search() {
                 // Explicit "AetherRS ..." entries only appear in Side-by-side mode (no duplicates in AetherRS-only, hidden when Off).
                 if st.name.starts_with("AetherRS ")
                     && st.uri.ends_with(".exe")
-                    && !aether_shell_core::apps::show_side_by_side_entry(st.uri)
+                    && !aether_shell_core::programs::apps::show_side_by_side_entry(st.uri)
                 {
                     continue;
                 }
-                if st.uri == "aethersearch.exe" && !aether_shell_core::apps::enabled(&aether_shell_core::apps::SEARCH) {
+                if st.uri == "aethersearch.exe" && !aether_shell_core::programs::apps::enabled(&aether_shell_core::programs::apps::SEARCH) {
                     continue;
                 }
                 let exact_cmd = st.uri.eq_ignore_ascii_case(&q_trim)
@@ -320,11 +320,11 @@ pub fn st_search() {
                     let Some(st) = ST_SETTINGS.get(i) else { continue };
                     if st.name.starts_with("AetherRS ")
                         && st.uri.ends_with(".exe")
-                        && !aether_shell_core::apps::show_side_by_side_entry(st.uri)
+                        && !aether_shell_core::programs::apps::show_side_by_side_entry(st.uri)
                     {
                         continue;
                     }
-                    if st.uri == "aethersearch.exe" && !aether_shell_core::apps::enabled(&aether_shell_core::apps::SEARCH) {
+                    if st.uri == "aethersearch.exe" && !aether_shell_core::programs::apps::enabled(&aether_shell_core::programs::apps::SEARCH) {
                         continue;
                     }
                     let sc = aether_shell_core::search::w12_search_fuzzy(&f.lower, &wq);

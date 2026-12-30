@@ -570,7 +570,7 @@ fn launch_command_template(owner: HWND, template: &str, file_path: &Path) -> boo
     };
     let resolved_exe = if Path::new(&exe).is_file() {
         exe
-    } else if let Some(found) = aether_shell_core::terminal_shell::find_program(&exe) {
+    } else if let Some(found) = aether_shell_core::programs::terminal_shell::find_program(&exe) {
         found
     } else {
         return false;
@@ -833,13 +833,13 @@ pub fn activate_file(owner: HWND, file_path: &Path) -> bool {
     if open_with_user_default(owner, file_path) {
         return true;
     }
-    if should_aether_handle_open(file_path) && aether_shell_core::apps::open_file(&file_path.to_string_lossy()) {
+    if should_aether_handle_open(file_path) && aether_shell_core::programs::apps::open_file(&file_path.to_string_lossy()) {
         return true;
     }
     if launch_default_windows_handler(owner, file_path) {
         return true;
     }
-    if aether_shell_core::printers::is_3d_model_ext(&ext) && aether_shell_core::printers::open_in_slicer(file_path, None) {
+    if aether_shell_core::devices::printers::is_3d_model_ext(&ext) && aether_shell_core::devices::printers::open_in_slicer(file_path, None) {
         return true;
     }
     let pdo = data_object_for_path(file_path);
@@ -1111,7 +1111,7 @@ fn extract_exe_from_command(cmd: &str) -> Option<String> {
     if p.is_file() && expanded.to_ascii_lowercase().ends_with(".exe") {
         return Some(expanded);
     }
-    if let Some(found) = aether_shell_core::terminal_shell::find_program(&expanded) {
+    if let Some(found) = aether_shell_core::programs::terminal_shell::find_program(&expanded) {
         return Some(found);
     }
     None
@@ -1451,10 +1451,10 @@ fn append_registry_ext_apps(ext: &str, rec: &mut Vec<AssocApp>, other: &mut Vec<
     // Supplemental fallback for well-known built-in / portable desktop apps (including PerceivedType matches)
     let ext_low = ext.trim_start_matches('.').to_ascii_lowercase();
     let is_img = perceived.as_deref() == Some("image")
-        || aether_shell_core::apps::PHOTOS.exts().any(|(_, e)| e == ext_low)
+        || aether_shell_core::programs::apps::PHOTOS.exts().any(|(_, e)| e == ext_low)
         || matches!(ext_low.as_str(), "svg" | "psd" | "psb" | "eps" | "ai" | "tga" | "dds" | "exr" | "hdr" | "qoi");
     let is_txt = perceived.as_deref() == Some("text")
-        || aether_shell_core::apps::NOTEPAD.exts().any(|(_, e)| e == ext_low)
+        || aether_shell_core::programs::apps::NOTEPAD.exts().any(|(_, e)| e == ext_low)
         || matches!(
             ext_low.as_str(),
             "prn" | "dif" | "slk" | "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "html" | "htm" | "css"
@@ -1485,13 +1485,13 @@ fn append_registry_ext_apps(ext: &str, rec: &mut Vec<AssocApp>, other: &mut Vec<
         ("firefox.exe", is_web),
     ];
     for (bin, is_rec) in builtin_candidates {
-        if let Some(p) = aether_shell_core::terminal_shell::find_program(bin) {
+        if let Some(p) = aether_shell_core::programs::terminal_shell::find_program(bin) {
             push_exe_candidate(p, is_rec, rec, other, seen);
         }
     }
     if is_vid {
         for bin in ["vlc.exe", "mpv.exe"] {
-            if let Some(p) = aether_shell_core::terminal_shell::find_program(bin) {
+            if let Some(p) = aether_shell_core::programs::terminal_shell::find_program(bin) {
                 push_exe_candidate(p, true, rec, other, seen);
             }
         }
@@ -1499,14 +1499,14 @@ fn append_registry_ext_apps(ext: &str, rec: &mut Vec<AssocApp>, other: &mut Vec<
 }
 
 /// Whether AetherRS built-in app `exe` directly supports `cur_ext` (single source of truth
-/// synced with `aether_shell_core::apps` + `crate::media`).
+/// synced with `aether_shell_core::programs::apps` + `crate::media`).
 fn aether_app_supports_ext(exe: &str, cur_ext: &str) -> bool {
     if cur_ext.is_empty() {
         return false;
     }
     match exe {
         "aethernotepad.exe" => {
-            aether_shell_core::apps::NOTEPAD.exts().any(|(_, e)| e == cur_ext)
+            aether_shell_core::programs::apps::NOTEPAD.exts().any(|(_, e)| e == cur_ext)
                 || matches!(
                     cur_ext,
                     "prn" | "dif" | "slk" | "html" | "htm" | "css" | "js" | "ts" | "tsx" | "jsx"
@@ -1514,7 +1514,7 @@ fn aether_app_supports_ext(exe: &str, cur_ext: &str) -> bool {
                         | "ps1" | "bat" | "cmd" | "sh" | "nu" | "env" | "svg"
                 )
         }
-        "aetherphotos.exe" => aether_shell_core::apps::PHOTOS.exts().any(|(_, e)| e == cur_ext),
+        "aetherphotos.exe" => aether_shell_core::programs::apps::PHOTOS.exts().any(|(_, e)| e == cur_ext),
         "aethermedia.exe" => {
             crate::media::AUDIO.contains(&cur_ext)
                 || crate::media::VIDEO.contains(&cur_ext)
@@ -1659,8 +1659,8 @@ pub fn enumerate_handlers(file_path: &Path) -> Vec<AssocApp> {
     let mut seen: Vec<String> = Vec::new();
 
     if let Some(raw_ext) = file_path.extension().and_then(|e| e.to_str()) {
-        if aether_shell_core::printers::is_3d_model_ext(raw_ext) {
-            for s in aether_shell_core::printers::installed_slicers() {
+        if aether_shell_core::devices::printers::is_3d_model_ext(raw_ext) {
+            for s in aether_shell_core::devices::printers::installed_slicers() {
                 let exe_str = s.exe.to_string_lossy().into_owned();
                 let key = s.name.to_ascii_lowercase();
                 if !seen.contains(&key) {
@@ -1705,8 +1705,8 @@ pub fn quick_submenu_apps(file_path: &Path) -> Vec<AssocApp> {
     let mut other: Vec<AssocApp> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
 
-    if aether_shell_core::printers::is_3d_model_ext(raw_ext) {
-        for s in aether_shell_core::printers::installed_slicers() {
+    if aether_shell_core::devices::printers::is_3d_model_ext(raw_ext) {
+        for s in aether_shell_core::devices::printers::installed_slicers() {
             let exe_str = s.exe.to_string_lossy().into_owned();
             let key = s.name.to_ascii_lowercase();
             if !seen.contains(&key) {

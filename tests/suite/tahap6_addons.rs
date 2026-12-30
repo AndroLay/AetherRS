@@ -1,10 +1,10 @@
 //! Integration & unit tests for Tahap 6: Store & Add-ons (`X1–X13`, `P4`).
 
-use aether_shell_core::addon_sandbox::{
+use aether_shell_core::addons::addon_sandbox::{
     allow_desktop_control, ExternalSurfaceDesc, is_protected_surface, probe_appcontainer, should_use_replacement,
     SURFACE_FALLBACK_TIMEOUT_MS,
 };
-use aether_shell_core::addon_store::{
+use aether_shell_core::addons::addon_store::{
     AddonKind, check_file_policy, evaluate_rules, install_package_into, list_installed_in, pack_directory,
     rollback_addon_in, Rule, RuleAction, safe_zip_path, scaffold_addon, STORE_CATALOG, SystemSnapshot, Trigger,
     uninstall_addon_in, validate_package,

@@ -965,7 +965,7 @@ fn open_privacy_settings() {
 /// Open a capture in the default (or AetherRS) app for its type.
 fn open_capture(p: &PathBuf) {
     let s = p.to_string_lossy().into_owned();
-    if aether_shell_core::apps::open_file(&s) {
+    if aether_shell_core::programs::apps::open_file(&s) {
         return;
     }
     let file = HSTRING::from(s);
@@ -1016,7 +1016,7 @@ fn settings_menu(h: HWND, at: POINT) {
         M_ROLL => {
             let dir = camera_roll_dir();
             let _ = std::fs::create_dir_all(&dir);
-            if !aether_shell_core::shell_ipc::ask_shell_open(&dir.to_string_lossy()) {
+            if !aether_shell_core::links::shell_ipc::ask_shell_open(&dir.to_string_lossy()) {
                 open_capture(&dir);
             }
         }

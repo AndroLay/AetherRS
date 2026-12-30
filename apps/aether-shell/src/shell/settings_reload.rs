@@ -390,6 +390,6 @@ pub(super) fn message(wp: WPARAM, lp: LPARAM) -> LRESULT {
     super::island_host::drop_switched_off();
     super::widgets::widgets_drop_switched_off();
     let desktop = SHELL_MODE.get();
-    aether_core::background::aside("handlers", move || aether_shell_core::handlers::sync(desktop));
+    aether_core::background::aside("handlers", move || aether_shell_core::takeover::handlers::sync(desktop));
     return LRESULT(1);
 }

@@ -361,7 +361,7 @@ pub fn show_side_by_side_entry(exe: &str) -> bool {
 /// virus scan of a new file, a sleeping disk), and the taskbar must not wait. Other programs may end right after, so
 /// there it is done at once.
 fn start(cmd: &mut std::process::Command) -> bool {
-    if crate::shell_ipc::shell_msg_window().is_none() {
+    if crate::links::shell_ipc::shell_msg_window().is_none() {
         return cmd.spawn().is_ok();
     }
     let mut own = std::process::Command::new(cmd.get_program());

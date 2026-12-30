@@ -268,7 +268,7 @@ fn optical_icon_crop_and_dock_wave_and_studio_layout() {
 fn default_apps_override_format_parity_and_volume_tick_and_gallery_month() {
     use aether_rs::aether_settings::model::default_apps::parse_aether_override;
     use aether_rs::photos::month_from_unix;
-    use aether_shell_core::tones::volume_tick_wav;
+    use aether_shell_core::media::tones::volume_tick_wav;
 
     // Canonical openwith.rs format: exe_path|ui_name|aumid|cmd_template
     let (name, target) = parse_aether_override(r"C:\Program Files\Markpad\markpad.exe|Markpad").unwrap();
