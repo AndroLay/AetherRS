@@ -132,6 +132,24 @@ const BEGINNINGS: &[(&str, &str)] = &[
     ("旅行", "日本\\旅行計画.docx"),
 ];
 
+/// With a slip of the fingers, or only the first letters of the words.
+const COME_CLOSE: &[(&str, &str)] = &[
+    ("lkb", "Documents\\Laporan Keuangan Bulanan.xlsx"),
+    ("lkt", "Documents\\Laporan Keuangan Tahunan 2025.xlsx"),
+    ("lapkeu", "Documents\\Laporan Keuangan Bulanan.xlsx"),
+    ("oc", "Work\\Org chart.vsdx"),
+    ("mrd", "Work\\MyReportDraft.docx"),
+    ("budegt", "Desktop\\Budget 2025.xlsx"),
+    ("pasport", "Documents\\Passport scan.pdf"),
+    ("walpaper", "Pictures\\Wallpaper mountains.jpg"),
+    ("quaterly report", "Work\\Quarterly report Q3.pptx"),
+    ("curiculum", "Documents\\Curriculum Vitae.pdf"),
+    ("brithday", "Videos\\Birthday party.mp4"),
+    ("weathersevice", "src\\weatherService.ts"),
+    ("shoping list", "Desktop\\Shopping list.txt"),
+    ("recepi", "Documents\\Recipe apple pie.docx"),
+];
+
 /// Several words, in the order of the name, in another order, or partly the name of a folder.
 const SEVERAL_WORDS: &[(&str, &str)] = &[
     ("laporan keuangan", "Documents\\Laporan Keuangan Bulanan.xlsx"),
@@ -212,7 +230,7 @@ fn index() -> Index {
 fn quality(i: &Index, asked: &[(&str, &str)], missed: &mut Vec<String>) -> (f64, f64) {
     let (mut mean, mut first_ten) = (0.0, 0.0);
     for (typed, wanted) in asked {
-        let h = i.find(&Ask::new(&Query::parse(typed), 200, Instant::now() + Duration::from_secs(60)));
+        let h = i.find(&Ask { close: true, ..Ask::new(&Query::parse(typed), 200, Instant::now() + Duration::from_secs(60)) });
         let place = h.items.iter().position(|&it| i.path(it).to_string_lossy().ends_with(wanted)).map(|p| p + 1);
         if place != Some(1) {
             missed.push(format!("{typed:?}: {wanted} is {}", place.map_or("missing".into(), |p| format!("number {p}"))));
@@ -229,6 +247,7 @@ fn quality_of_the_order() {
     let mut missed = Vec::new();
     let groups = BTreeMap::from([
         ("beginnings", BEGINNINGS),
+        ("come close", COME_CLOSE),
         ("filters and pieces", FILTERS_AND_PIECES),
         ("later words", LATER_WORDS),
         ("several words", SEVERAL_WORDS),

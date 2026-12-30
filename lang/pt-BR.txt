@@ -5241,6 +5241,7 @@ Keep Awake could not be turned on = Não foi possível manter o PC acordado
 Many files match; not all of them are shown. Add more words to narrow it down = Muitos arquivos correspondem e nem todos são mostrados. Adicione mais palavras para refinar
 1 file larger than 32 MB was not searched = 1 arquivo com mais de 32 MB não foi pesquisado
 {} files larger than 32 MB were not searched = {} arquivos com mais de 32 MB não foram pesquisados
+Nothing has exactly this name. These come close = Nada tem exatamente este nome. Estes são parecidos
 Time ran out, so some results may be missing = O tempo acabou; podem faltar resultados
 Time ran out, so some results may be missing. Add more words or open a smaller folder = O tempo acabou; podem faltar resultados. Adicione mais palavras ou abra uma pasta menor
 More than 4 million files: some are not in the index = Mais de 4 milhões de arquivos: alguns não estão no índice

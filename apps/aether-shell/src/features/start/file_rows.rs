@@ -79,7 +79,7 @@ impl Places {
             Some(index) => {
                 let find = |under: &[u32]| {
                     let until = Instant::now() + Duration::from_secs(1);
-                    let hits = index.find(&Ask { under, skip_bulk: under.is_empty(), stopped, ..Ask::new(&query, CANDIDATES, until) });
+                    let hits = index.find(&Ask { under, skip_bulk: under.is_empty(), close: true, stopped, ..Ask::new(&query, CANDIDATES, until) });
                     hits.items.iter().map(|&it| (index.path(it).to_string_lossy().into_owned(), it.file == NONE)).collect()
                 };
                 let own: Vec<u32> = self.own.iter().filter_map(|p| index.dir_of(Path::new(p))).collect();

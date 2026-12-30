@@ -105,6 +105,8 @@ pub struct Ask<'a> {
     pub under: &'a [u32],
     /// Leave out caches, packages, build output and programs, instead of listing them last.
     pub skip_bulk: bool,
+    /// With only a few good names, add those that come close: a slip of the fingers, or the first letters of the words.
+    pub close: bool,
     pub sort: Sort,
     /// So many are given back; all are counted.
     pub limit: usize,
@@ -117,13 +119,18 @@ pub struct Ask<'a> {
 impl<'a> Ask<'a> {
     /// The best ones from everywhere.
     pub fn new(query: &'a Query, limit: usize, until: Instant) -> Self {
-        Ask { query, keep: &|_, _| true, under: &[], skip_bulk: false, sort: Sort::Best, limit, until, stopped: &|| false }
+        Ask { query, keep: &|_, _| true, under: &[], skip_bulk: false, close: false, sort: Sort::Best, limit, until, stopped: &|| false }
     }
 }
+
+/// What to say above a list with `only_close`.
+pub const ONLY_CLOSE: &str = "Nothing has exactly this name. These come close";
 
 pub struct Hits {
     pub items: Vec<Item>,
     pub total: usize,
+    /// Nothing has the words. These names only come close.
+    pub only_close: bool,
     /// false = the search was stopped, or the time ran out (only filters such as `modified:` look at the files themselves).
     pub complete: bool,
 }

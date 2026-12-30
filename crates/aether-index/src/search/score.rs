@@ -7,14 +7,23 @@ use crate::fold::with;
 const START: u32 = 1;
 const WORD: u32 = 2;
 const MIDDLE: u32 = 3;
-const ABOVE: u32 = 4;
+pub(super) const ABOVE: u32 = 4;
 
 /// Lower is better, and 0 is the name itself, with or without what comes after its last dot. Every word counts. Words that stand next
 /// to each other in the name as they were typed count a little more. `bulk`: in a folder of caches, packages or programs.
 pub fn rank(name: &str, words: &[Word], bulk: bool) -> u32 {
-    let step = MIDDLE * words.len() as u32 + 1;
     let fit = if words.is_empty() { START } else { with(name, |folded| fit(name, folded, words)) };
-    fit + if bulk { step } else { 0 }
+    fit + if bulk { behind(words) } else { 0 }
+}
+
+/// The added rank of a name in a folder of caches, packages or programs.
+pub fn behind(words: &[Word]) -> u32 {
+    MIDDLE * words.len() as u32 + 1
+}
+
+/// Is this the rank of a name where every word starts a word of the name?
+pub fn good(rank: u32, words: &[Word]) -> bool {
+    rank <= WORD * words.len() as u32
 }
 
 /// Does a word start at `at` in `name`? After a space, a dash and the like, where digits and letters meet, and where a

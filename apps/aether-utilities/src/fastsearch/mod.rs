@@ -193,6 +193,8 @@ struct AppState {
     hidden_hits: usize,
     /// The time ran out before every file was looked at.
     late: bool,
+    /// Nothing has the words; the names in the list only come close.
+    only_close: bool,
     total_indexed: usize,
     index_done: bool,
     index_ms: u64,
@@ -449,6 +451,7 @@ impl AppState {
         // Best ones first, then cut; report how many were left out.
         self.hidden_hits = answer.hits.total - answer.hits.items.len();
         self.late = !answer.hits.complete;
+        self.only_close = answer.hits.only_close;
         self.matched = answer.hits.items;
         if self.selected >= self.matched.len() {
             self.selected = 0;
@@ -825,6 +828,8 @@ impl AppState {
         };
         let st_txt = if self.index_done && self.late {
             format!("{} \u{b7} {}", crate::lang::tr("Time ran out, so some results may be missing"), crate::lang::tr(&st_txt))
+        } else if self.index_done && self.only_close {
+            format!("{} \u{b7} {}", crate::lang::tr(aether_index::pcindex::ONLY_CLOSE), crate::lang::tr(&st_txt))
         } else if self.index_done && self.index.is_full() {
             format!("{} \u{b7} {}", crate::lang::tr("More than 4 million files: some are not in the index"), crate::lang::tr(&st_txt))
         } else {
@@ -1401,6 +1406,7 @@ pub fn run() -> i32 {
             looked: Instant::now(),
             hidden_hits: 0,
             late: false,
+            only_close: false,
             total_indexed: 0,
             index_done: false,
             index_ms: 0,

@@ -8,6 +8,7 @@ What somebody types is taken apart once. After that, every name is compared with
 | `filter.rs` | One filter, such as `ext:pdf` or `size:>10mb`, and whether a file fits it |
 | `kind.rs` | Pictures, documents, programs and so on, told from the ending of a name |
 | `word.rs` | One word, and how it is found quickly in a great many names |
+| `close.rs` | Names that only come close: a slip of the fingers, or the first letters of the words |
 | `score.rs` | Which of two names fits better, and where the words of a name start |
 
 A search goes through four steps: take the text apart (`Query::parse`), collect candidates, check them (`Query::passes`), and score

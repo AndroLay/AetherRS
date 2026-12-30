@@ -333,7 +333,7 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
             let has_content = clean_q.to_ascii_lowercase().contains("content:");
             let budget = Duration::from_millis(if has_content { 3000 } else { 1500 });
             let query = Query::parse(&clean_q);
-            let found = idx.find(&Ask { under: &under, sort, stopped: &stopped, ..Ask::new(&query, RESULT_LIMIT, Instant::now() + budget) });
+            let found = idx.find(&Ask { under: &under, close: true, sort, stopped: &stopped, ..Ask::new(&query, RESULT_LIMIT, Instant::now() + budget) });
             if stopped() {
                 return None;
             }
@@ -356,7 +356,13 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
                 total: found.total,
                 elapsed_ms: t0.elapsed().as_millis() as u64,
                 used_index: true,
-                note: if !found.complete { Some(TOO_LATE) } else { idx.is_full().then_some(TOO_MANY) },
+                note: if !found.complete {
+                    Some(TOO_LATE)
+                } else if found.only_close {
+                    Some(aether_index::pcindex::ONLY_CLOSE)
+                } else {
+                    idx.is_full().then_some(TOO_MANY)
+                },
             });
         }
     }

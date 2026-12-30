@@ -11,10 +11,12 @@ use super::read::{spread, threads};
 use super::trail::Folders;
 use super::{Ask, BULK, Hits, Index, Item, NONE, Sort, unpack_size};
 use crate::fold::natural_cmp;
-use crate::search::{Passed, rank};
+use crate::search::{Close, Passed, behind, good, rank};
 
 /// So many folders are looked at in one go. A multiple of 64.
 const PART: usize = 512;
+/// With fewer good names than this, those that come close are added.
+const FEW: usize = 5;
 /// In `known`: the folder is one of those to look in, or inside one.
 const IN: u64 = 1 << 63;
 /// In `known`: how deep the folder is, from here on.
@@ -30,6 +32,8 @@ struct Hit {
 struct Search<'a> {
     index: &'a Index,
     ask: &'a Ask<'a>,
+    /// Look for names that only come close.
+    close: Option<Close<'a>>,
     /// For each folder, which words its path already has (one bit per word), and `IN`.
     known: Vec<u64>,
     /// For each folder, its place in a list ordered by path. Only for `Sort::Path`.
@@ -42,38 +46,29 @@ struct Search<'a> {
 impl Index {
     pub fn find(&self, ask: &Ask) -> Hits {
         let places = if matches!(ask.sort, Sort::Path(_)) { self.folder_order() } else { Vec::new() };
-        let s = Search { index: self, ask, known: self.known(ask), places, late: AtomicBool::new(false), open: Folders::none(self.dirs.len()) };
+        let new = |close, known, places| Search { index: self, ask, close, known, places, late: AtomicBool::new(false), open: Folders::none(self.dirs.len()) };
         let words = ask.query.words();
         let before = self.trail.open(words);
-        let cut = AtomicBool::new(false);
-        let best = Mutex::new((Vec::<Hit>::new(), 0usize));
-        spread(self.dirs.len().div_ceil(PART), threads(false), |p| {
-            if (ask.stopped)() {
-                return cut.store(true, Relaxed);
-            }
-            let mut mine = Vec::new();
-            let part = (p * PART..((p + 1) * PART).min(self.dirs.len())).filter(|&i| before.as_ref().is_none_or(|b| b.has(i)));
-            let total: usize = part.map(|i| s.folder(i as u32, &mut mine)).sum();
-            if total > 0 {
-                s.keep_first(&mut mine);
-                let mut g = best.lock().unwrap_or_else(|e| e.into_inner());
-                g.1 += total;
-                g.0.append(&mut mine);
-                // Only what can still be among the first is kept, however many there are.
-                if g.0.len() >= ask.limit.max(1024) * 4 {
-                    s.keep_first(&mut g.0);
-                }
-            }
-        });
-        let (mut v, total) = best.into_inner().unwrap_or_else(|e| e.into_inner());
-        s.keep_first(&mut v);
-        v.sort_unstable_by(|a, b| s.order(a, b));
-        v.truncate(ask.limit);
-        let whole = !cut.into_inner();
+        let s = new(None, self.known(ask), places);
+        let (mut v, mut total, mut whole) = s.gather(|i| before.as_ref().is_none_or(|b| b.has(i)));
+        let mut late = s.late.into_inner();
         if whole && !words.is_empty() {
             self.trail.keep(words, s.open);
         }
-        Hits { items: v.into_iter().map(|h| h.item).collect(), total, complete: whole && !s.late.into_inner() }
+        let exact = total;
+        // In another order than the best first, names that only come close would stand between the others.
+        let enough = if ask.sort == Sort::Best { v.iter().filter(|h| good(h.rank, words)).count() >= FEW } else { total > 0 };
+        if ask.close && whole && !enough {
+            if let Some(close) = Close::new(ask.query) {
+                let s = new(Some(close), s.known, s.places);
+                let (more, n, all) = s.gather(|_| true);
+                v.extend(more);
+                (total, whole, late) = (total + n, all, late | s.late.load(Relaxed));
+                s.finish(&mut v);
+                return Hits { items: items(v), total, only_close: exact == 0 && total > 0, complete: whole && !late };
+            }
+        }
+        Hits { items: items(v), total, only_close: false, complete: whole && !late }
     }
 
     fn known(&self, ask: &Ask) -> Vec<u64> {
@@ -120,11 +115,76 @@ impl Index {
     }
 }
 
+/// Of two names that fit equally well the shorter one comes first, and one that is not hidden deep in folders.
+fn hit(item: Item, name: &str, rank: u32, above: u64) -> Hit {
+    Hit { rank, len: name.chars().count() as u32 + 2 * deep(above), item }
+}
+
 fn deep(known: u64) -> u32 {
     (known >> DEEP) as u32 & 255
 }
 
+fn items(v: Vec<Hit>) -> Vec<Item> {
+    v.into_iter().map(|h| h.item).collect()
+}
+
 impl Search<'_> {
+    /// Looks through the folders that `may` have something. Gives the best names in order, the number of all, and whether it was not
+    /// stopped.
+    fn gather(&self, may: impl Fn(usize) -> bool + Sync) -> (Vec<Hit>, usize, bool) {
+        let folders = self.index.dirs.len();
+        let cut = AtomicBool::new(false);
+        let best = Mutex::new((Vec::<Hit>::new(), 0usize));
+        spread(folders.div_ceil(PART), threads(false), |p| {
+            if (self.ask.stopped)() {
+                return cut.store(true, Relaxed);
+            }
+            let mut mine = Vec::new();
+            let part = (p * PART..((p + 1) * PART).min(folders)).filter(|&i| may(i));
+            let total: usize = part.map(|i| self.folder(i as u32, &mut mine)).sum();
+            if total > 0 {
+                self.keep_first(&mut mine);
+                let mut g = best.lock().unwrap_or_else(|e| e.into_inner());
+                g.1 += total;
+                g.0.append(&mut mine);
+                // Only what can still be among the first is kept, however many there are.
+                if g.0.len() >= self.ask.limit.max(1024) * 4 {
+                    self.keep_first(&mut g.0);
+                }
+            }
+        });
+        let (mut v, total) = best.into_inner().unwrap_or_else(|e| e.into_inner());
+        self.finish(&mut v);
+        (v, total, !cut.into_inner())
+    }
+
+    fn finish(&self, v: &mut Vec<Hit>) {
+        self.keep_first(v);
+        v.sort_unstable_by(|a, b| self.order(a, b));
+        v.truncate(self.ask.limit);
+    }
+
+    /// Can a name in this folder fit? One look at all of them together.
+    fn may_have(&self, dir: u32, known: u64) -> bool {
+        let names = self.index.names_of(dir);
+        match &self.close {
+            None => self.ask.query.has_words_folded(names, known),
+            Some(close) => close.maybe(names, known),
+        }
+    }
+
+    /// The rank of a name whose folder is `above` and has the `flags`. None: it doesn't have the words, or for names that come
+    /// close: it has them, and was found before.
+    fn rank(&self, name: &str, flags: u32, above: u64) -> Option<u32> {
+        let (query, bulk) = (self.ask.query, flags & BULK != 0);
+        let has = query.has_words(name, above);
+        match &self.close {
+            None => has.then(|| if self.ask.sort == Sort::Best { rank(name, query.words(), bulk) } else { 0 }),
+            Some(_) if has => None,
+            Some(close) => close.rank(name, above).map(|r| r + if bulk { behind(query.words()) } else { 0 }),
+        }
+    }
+
     /// Add what fits in one folder, and give the number of it. The folder itself counts as one of the names.
     fn folder(&self, i: u32, out: &mut Vec<Hit>) -> usize {
         let index = self.index;
@@ -135,7 +195,7 @@ impl Search<'_> {
             return 0;
         }
         // Most folders have none of the words anywhere: one look at all their names together settles that.
-        if !self.ask.query.has_words_folded(index.names_of(i), known) {
+        if !self.may_have(i, known) {
             return 0;
         }
         let before = out.len();
@@ -145,10 +205,10 @@ impl Search<'_> {
             let it = Item { dir: i, file: NONE };
             let above = || Cow::Owned(index.folder(it));
             let known = self.known[d.parent as usize];
-            if self.ask.query.has_words(index.dir_name(d), known) {
+            if let Some(rank) = self.rank(index.dir_name(d), d.flags, known) {
                 open = true;
                 if self.fits(it, index.dir_name(d), 0, above) {
-                    out.push(self.score(it, index.dir_name(d), d.flags, known));
+                    out.push(hit(it, index.dir_name(d), rank, known));
                 }
             }
         }
@@ -156,13 +216,11 @@ impl Search<'_> {
         for file in d.first..d.first + d.count {
             let it = Item { dir: i, file };
             let name = index.file_name(d, file);
-            if !self.ask.query.has_words(name, known) {
-                continue;
-            }
+            let Some(rank) = self.rank(name, d.flags, known) else { continue };
             open = true;
             let here = || Cow::Borrowed(path.get_or_init(|| index.dir_path(i)).as_str());
             if self.fits(it, name, unpack_size(index.files[file as usize].size), here) {
-                out.push(self.score(it, name, d.flags, known));
+                out.push(hit(it, name, rank, known));
             }
         }
         if open {
@@ -185,12 +243,6 @@ impl Search<'_> {
                 false
             }
         }
-    }
-
-    /// Of two names that fit equally well the shorter one comes first, and one that is not hidden deep in folders.
-    fn score(&self, item: Item, name: &str, flags: u32, above: u64) -> Hit {
-        let rank = if self.ask.sort == Sort::Best { rank(name, self.ask.query.words(), flags & BULK != 0) } else { 0 };
-        Hit { rank, len: name.chars().count() as u32 + 2 * deep(above), item }
     }
 
     /// The order of the list. Two different items are never equal, so the list stays the same from search to search.

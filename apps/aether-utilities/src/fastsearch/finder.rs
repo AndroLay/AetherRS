@@ -57,6 +57,7 @@ pub(super) fn start(window: HWND, q: Question) -> Option<Background> {
         let ask = Ask {
             keep: &|name, is_dir| q.cat.matches(name, is_dir),
             under: &under,
+            close: true,
             sort: q.sort,
             stopped: &|| stop.asked(),
             ..Ask::new(&query, SHOW_LIMIT, Instant::now() + q.budget)

@@ -5241,6 +5241,7 @@ Keep Awake could not be turned on = Tetap terjaga tidak bisa diaktifkan
 Many files match; not all of them are shown. Add more words to narrow it down = Banyak file yang cocok, tidak semuanya ditampilkan. Tambah kata untuk mempersempit
 1 file larger than 32 MB was not searched = 1 file yang lebih besar dari 32 MB tidak dicari
 {} files larger than 32 MB were not searched = {} file yang lebih besar dari 32 MB tidak dicari
+Nothing has exactly this name. These come close = Tidak ada yang namanya persis seperti ini. Yang berikut mirip
 Time ran out, so some results may be missing = Waktu habis, jadi sebagian hasil mungkin tidak ada
 Time ran out, so some results may be missing. Add more words or open a smaller folder = Waktu habis, jadi sebagian hasil mungkin tidak ada. Tambah kata atau buka folder yang lebih kecil
 More than 4 million files: some are not in the index = Lebih dari 4 juta file: sebagian tidak ada di indeks
