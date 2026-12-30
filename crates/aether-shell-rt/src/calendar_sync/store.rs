@@ -11,15 +11,68 @@ pub(super) struct Store {
     pub providers: ConnectedProviders,
     pub auth_status: String,
     pub alerted: Vec<String>,
+    /// A sync is running.
+    pub syncing: bool,
+    /// Somebody asked for a sync while one was running.
+    pub sync_again: bool,
+    /// Goes up with every signing out. What was fetched under an older number belongs to accounts that are gone.
+    pub signed_out: u64,
 }
 
-pub(super) fn merge_into_store(
+/// What a sync found.
+pub(super) struct Found {
+    pub events: Vec<CalEvent>,
+    pub sources: usize,
+    pub accounts: Vec<String>,
+    pub providers: ConnectedProviders,
+}
+
+impl Store {
+    /// A sync wants to start. The number it has to hand in with its result, or `None`: one is running, and runs once more.
+    pub fn begin(&mut self) -> Option<u64> {
+        if self.syncing {
+            self.sync_again = true;
+            return None;
+        }
+        self.syncing = true;
+        self.sync_again = false;
+        Some(self.signed_out)
+    }
+
+    /// The sync is over. True: it has to run once more.
+    pub fn end(&mut self) -> bool {
+        self.syncing = false;
+        std::mem::take(&mut self.sync_again)
+    }
+
+    /// There is nothing to fetch. A sync that is still running looks once more, so that its result doesn't stay.
+    pub fn no_sources(&mut self) {
+        self.sync_again = self.syncing;
+        self.events.clear();
+        self.feed_count = 0;
+        self.accounts.clear();
+        self.providers = ConnectedProviders::default();
+    }
+
+    /// Puts a result in, unless somebody signed out since it was asked for.
+    pub fn put(&mut self, number: u64, found: Found) {
+        if number == self.signed_out {
+            self.events = found.events;
+            self.feed_count = found.sources;
+            self.accounts = found.accounts;
+            self.providers = found.providers;
+        }
+    }
+}
+
+/// The events of all sources in order, each once. Reads whole calendars: never call it while `STORE` is locked.
+pub(super) fn merged(
     ics_blobs: &[String],
     extra_events: Vec<CalEvent>,
     ics_count: usize,
     accounts: Vec<String>,
     providers: ConnectedProviders,
-) {
+) -> Found {
     let (today, _) = today_and_min();
     let win_a = today.add_days(-31);
     let win_b = today.add_days(62);
@@ -36,13 +89,7 @@ pub(super) fn merge_into_store(
             .then_with(|| a.title.cmp(&b.title))
     });
     merged.dedup_by(|a, b| a.date == b.date && a.start_min == b.start_min && a.title == b.title);
-    let total_sources = ics_count + accounts.len();
-    if let Ok(mut s) = STORE.lock() {
-        s.events = merged;
-        s.feed_count = total_sources;
-        s.accounts = accounts;
-        s.providers = providers;
-    }
+    Found { events: merged, sources: ics_count + accounts.len(), accounts, providers }
 }
 
 pub fn connected_providers() -> ConnectedProviders {
@@ -151,4 +198,51 @@ pub fn poll_notch_reminder() -> Option<String> {
         format_countdown(delta)
     };
     Some(format!("{} \u{00B7} {}", prefix, title))
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+
+    fn store() -> Store {
+        Store {
+            events: Vec::new(),
+            feed_count: 0,
+            accounts: Vec::new(),
+            providers: ConnectedProviders::default(),
+            auth_status: String::new(),
+            alerted: Vec::new(),
+            syncing: false,
+            sync_again: false,
+            signed_out: 0,
+        }
+    }
+
+    fn found(account: &str) -> Found {
+        Found { events: Vec::new(), sources: 1, accounts: vec![account.into()], providers: ConnectedProviders::default() }
+    }
+
+    #[test]
+    fn a_request_during_a_sync_makes_it_run_once_more() {
+        let mut s = store();
+        assert_eq!(s.begin(), Some(0));
+        assert_eq!((s.begin(), s.begin()), (None, None));
+        assert!(s.end());
+        assert_eq!(s.begin(), Some(0));
+        assert!(!s.end());
+    }
+
+    #[test]
+    fn what_was_fetched_before_signing_out_is_thrown_away() {
+        let mut s = store();
+        let old = s.begin().unwrap();
+        s.signed_out += 1;
+        s.no_sources();
+        s.put(old, found("a"));
+        assert!(s.accounts.is_empty() && s.feed_count == 0);
+        assert!(s.end());
+        let new = s.begin().unwrap();
+        s.put(new, found("b"));
+        assert_eq!(s.accounts, ["b"]);
+    }
 }

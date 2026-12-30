@@ -430,7 +430,21 @@ pub fn save_accounts(dir: &Path, accounts: &[OAuthAccount]) -> bool {
     std::fs::write(&p, cipher).is_ok()
 }
 
+/// Held while the list of accounts is read, changed and written.
+static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Keeps a renewed token. An account that was signed out meanwhile stays signed out.
+fn keep_renewed(dir: &Path, acct: &OAuthAccount) {
+    let _one = CHANGING.lock();
+    let mut list = load_accounts(dir);
+    if let Some(slot) = list.iter_mut().find(|a| a.provider == acct.provider && a.email == acct.email) {
+        *slot = acct.clone();
+        let _ = save_accounts(dir, &list);
+    }
+}
+
 pub fn upsert_account(dir: &Path, acct: OAuthAccount) -> Vec<OAuthAccount> {
+    let _one = CHANGING.lock();
     let mut list = load_accounts(dir);
     if let Some(slot) = list.iter_mut().find(|a| a.provider == acct.provider) {
         *slot = acct;
@@ -442,6 +456,7 @@ pub fn upsert_account(dir: &Path, acct: OAuthAccount) -> Vec<OAuthAccount> {
 }
 
 pub fn remove_account(dir: &Path, provider: Option<CalProvider>) -> Vec<OAuthAccount> {
+    let _one = CHANGING.lock();
     let mut list = load_accounts(dir);
     match provider {
         Some(p) => list.retain(|a| a.provider != p),
@@ -1520,7 +1535,7 @@ fn ensure_fresh_token(dir: &Path, acct: &mut OAuthAccount) -> bool {
     }
     let expires_in = json_get_u64(&resp, "expires_in").unwrap_or(3600);
     acct.expires_at = now_unix().saturating_add(expires_in);
-    let _ = upsert_account(dir, acct.clone());
+    keep_renewed(dir, acct);
     true
 }
 
@@ -1958,6 +1973,27 @@ mod tests {
         assert_ne!(enc, secret);
         let dec = dpapi_unprotect(&enc).expect("DPAPI unprotect");
         assert_eq!(dec, secret);
+    }
+
+    #[test]
+    fn a_renewed_token_does_not_bring_a_signed_out_account_back() {
+        let dir = std::env::temp_dir().join(format!("aether-cal-renew-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let mut a = OAuthAccount {
+            provider: CalProvider::Google,
+            email: "a@example.com".into(),
+            access_token: "old".into(),
+            refresh_token: "r".into(),
+            expires_at: 1,
+        };
+        upsert_account(&dir, a.clone());
+        a.access_token = "new".into();
+        keep_renewed(&dir, &a);
+        assert_eq!(load_accounts(&dir)[0].access_token, "new");
+        remove_account(&dir, None);
+        keep_renewed(&dir, &a);
+        assert!(load_accounts(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

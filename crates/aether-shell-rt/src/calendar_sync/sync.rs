@@ -6,10 +6,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use crate::state::MSG;
 
 use super::files::*;
-use super::store::merge_into_store;
-use super::{current_utc_offset_min, load_settings, notify_cal_ui, today_and_min, CalProvider, ConnectedProviders, STORE};
+use super::store::merged;
+use super::{current_utc_offset_min, load_settings, notify_cal_ui, today_and_min, CalProvider, ConnectedProviders, ACCOUNT_CACHE, STORE};
 
-static SYNCING: AtomicBool = AtomicBool::new(false);
 static SIGNIN_GEN: AtomicU64 = AtomicU64::new(0);
 static SIGNING_IN: AtomicBool = AtomicBool::new(false);
 
@@ -54,7 +53,11 @@ pub fn load_cached_in(dir: &std::path::Path) {
         Vec::new()
     };
     if !feeds.is_empty() || !oauth_accts.is_empty() {
-        merge_into_store(&cached_ics, cached_oauth, feeds.len(), oauth_accts, providers);
+        let found = merged(&cached_ics, cached_oauth, feeds.len(), oauth_accts, providers);
+        if let Ok(mut s) = STORE.lock() {
+            let now = s.signed_out;
+            s.put(now, found);
+        }
     }
 }
 
@@ -169,17 +172,14 @@ pub fn sync_async() {
     let hwnd = MSG.get().0 as usize;
     if feeds.is_empty() && !oauth_present {
         if let Ok(mut s) = STORE.lock() {
-            s.events.clear();
-            s.feed_count = 0;
-            s.accounts.clear();
-            s.providers = ConnectedProviders::default();
+            s.no_sources();
         }
         notify_cal_ui(hwnd);
         return;
     }
-    if SYNCING.swap(true, Ordering::AcqRel) {
+    let Some(number) = STORE.lock().ok().and_then(|mut s| s.begin()) else {
         return;
-    }
+    };
     let cache_path = cache_file_path();
     let oauth_cache_path = oauth_cache_file_path();
     let (today, _) = today_and_min();
@@ -187,7 +187,7 @@ pub fn sync_async() {
     let win_b = today.add_days(62);
     let off = current_utc_offset_min();
 
-    let _ = std::thread::Builder::new().name("aether-calsync".into()).spawn(move || {
+    let started = std::thread::Builder::new().name("aether-calsync".into()).spawn(move || {
         let mut blobs = Vec::new();
         for src in &feeds {
             if src.starts_with("https://") || src.starts_with("http://") {
@@ -208,8 +208,11 @@ pub fn sync_async() {
         let (oauth_events, oauth_labels, whole) =
             crate::cal_oauth::fetch_all_oauth_events(&dir, win_a, win_b, off);
         if whole {
-            // Also when nothing is left: the last event was deleted.
-            save_oauth_cache(&oauth_cache_path, &oauth_events);
+            let _last_word = ACCOUNT_CACHE.lock();
+            if STORE.lock().is_ok_and(|s| s.signed_out == number) {
+                // Also when nothing is left: the last event was deleted.
+                save_oauth_cache(&oauth_cache_path, &oauth_events);
+            }
         }
         let use_oauth = if !whole && oauth_events.is_empty() {
             load_oauth_cache(&oauth_cache_path)
@@ -222,10 +225,21 @@ pub fn sync_async() {
             blobs
         };
         let providers = compute_providers(&dir, &feeds);
-        merge_into_store(&use_ics, use_oauth, feeds.len(), oauth_labels, providers);
-        SYNCING.store(false, Ordering::Release);
+        let found = merged(&use_ics, use_oauth, feeds.len(), oauth_labels, providers);
+        let again = STORE.lock().is_ok_and(|mut s| {
+            s.put(number, found);
+            s.end()
+        });
         notify_cal_ui(hwnd);
+        if again {
+            sync_async();
+        }
     });
+    if started.is_err() {
+        if let Ok(mut s) = STORE.lock() {
+            s.end();
+        }
+    }
 }
 
 /// Interactive browser OAuth 2.0 + PKCE sign-in for Google Calendar or Microsoft Outlook.
@@ -240,7 +254,7 @@ pub fn sign_in_async(provider: CalProvider) {
     }
     notify_cal_ui(hwnd);
 
-    let _ = std::thread::Builder::new().name("aether-caloauth".into()).spawn(move || {
+    let started = std::thread::Builder::new().name("aether-caloauth".into()).spawn(move || {
         let mut do_sync = false;
         let res = crate::cal_oauth::run_browser_signin(&dir, provider, || {
             SIGNIN_GEN.load(Ordering::Acquire) != my_gen
@@ -275,15 +289,27 @@ pub fn sign_in_async(provider: CalProvider) {
             sync_async();
         }
     });
+    if started.is_err() {
+        SIGNING_IN.store(false, Ordering::Release);
+        if let Ok(mut s) = STORE.lock() {
+            s.auth_status.clear();
+        }
+        notify_cal_ui(hwnd);
+    }
 }
 
 /// Sign out all connected Google/Microsoft OAuth calendar accounts and clear cached OAuth events.
 pub fn sign_out_all() {
     let dir = data_dir_path();
-    let _ = crate::cal_oauth::remove_account(&dir, None);
-    let _ = std::fs::remove_file(oauth_cache_file_path());
+    // The number first: a sync that is running now may not write the cache any more.
     if let Ok(mut s) = STORE.lock() {
+        s.signed_out += 1;
         s.auth_status = "Signed out of calendar accounts".to_string();
+    }
+    let _ = crate::cal_oauth::remove_account(&dir, None);
+    {
+        let _last_word = ACCOUNT_CACHE.lock();
+        let _ = std::fs::remove_file(oauth_cache_file_path());
     }
     sync_async();
 }

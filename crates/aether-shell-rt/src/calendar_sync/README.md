@@ -17,6 +17,8 @@ Signing in itself, the tokens and Google's and Microsoft's answers are in `aethe
 
 - Nothing is fetched on the UI thread. When a thread is done it posts `WM_W12_CALSYNC`, which the shell **and**
   `standalone.rs` handle.
+- Signing out has the last word: it raises `signed_out`, and what was fetched under an older number is thrown away
+  before the cache is written. A request during a sync makes it run once more.
 - The lock is held only to read or to put in the result, never while fetching or while a message is posted.
 - Without a network the last events stay, from the cache.
 - A token or a private calendar address never gets into a log.

@@ -50,7 +50,12 @@ static STORE: Mutex<Store> = Mutex::new(Store {
     },
     auth_status: String::new(),
     alerted: Vec::new(),
+    syncing: false,
+    sync_again: false,
+    signed_out: 0,
 });
+/// Held while the cache of the accounts is written or deleted, so that signing out has the last word.
+static ACCOUNT_CACHE: Mutex<()> = Mutex::new(());
 static ALERTS_ON: AtomicBool = AtomicBool::new(true);
 
 /// Reload `[calendar] notchalerts` setting from `settings.ini`.
