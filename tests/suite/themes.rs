@@ -49,6 +49,26 @@ fn a_theme_from_before_keeps_its_notch() {
 }
 
 #[test]
+fn a_preset_only_says_what_a_look_can_say() {
+    let all = pages();
+    for p in aether_schema::presets::PRESETS {
+        for (sec, key, value) in p.values {
+            assert!(fits(&all, sec, key, value), "{}: {sec}.{key} = {value}", p.name);
+        }
+        // Everything in it comes through the file it is shared as.
+        let t = Theme {
+            name: p.name.into(),
+            values: p.values.iter().map(|v| (v.0, v.1, v.2.to_string())).collect(),
+            widgets: Some(p.board(true)),
+            ..Default::default()
+        };
+        let read = read(&write(&t)).unwrap();
+        assert_eq!((read.values.len(), read.unknown), (p.values.len(), 0), "{}", p.name);
+        assert!(read.widgets.is_some());
+    }
+}
+
+#[test]
 fn pictures_are_known_by_their_content() {
     assert_eq!(picture_kind(b"\x89PNG\r\n\x1a\n...."), Some("png"));
     assert_eq!(picture_kind(b"MZ\x90"), None);

@@ -203,6 +203,15 @@ impl StoreApp {
             .collect()
     }
 
+    /// Uses a pack, for good or as a preview that ends by itself.
+    fn use_pack(&mut self, p: &StorePack, preview: bool) {
+        let rev = self.revoked_snapshot();
+        let whole = ops::try_whole_look(p, preview, &rev);
+        // For a whole look the shell asks, so there is nothing to keep or to end here.
+        self.live_preview_active = preview && whole.is_none() && !rev.is_revoked(&p.id, None);
+        self.status_toast = Some(whole.unwrap_or_else(|| install_and_apply(p, preview, &rev)));
+    }
+
     fn handle_hit(&mut self, hit: StoreHit, x: f32, y: f32) {
         match hit {
             StoreHit::Back => {
@@ -235,20 +244,13 @@ impl StoreApp {
                             Err(e) => self.status_toast = Some(e),
                         }
                     } else {
-                        self.status_toast = Some(install_and_apply(&p, false, &rev));
+                        self.use_pack(&p, false);
                     }
                 }
             }
             StoreHit::LivePreview(idx) => {
-                if let Some(p) = self.packs.get(idx) {
-                    let rev = self.revoked_snapshot();
-                    if rev.is_revoked(&p.id, None) {
-                        self.live_preview_active = false;
-                        self.status_toast = Some(install_and_apply(p, true, &rev));
-                    } else {
-                        self.live_preview_active = true;
-                        self.status_toast = Some(install_and_apply(p, true, &rev));
-                    }
+                if let Some(p) = self.packs.get(idx).cloned() {
+                    self.use_pack(&p, true);
                 }
             }
             StoreHit::Bookmark(idx) => {

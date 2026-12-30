@@ -311,9 +311,45 @@ fn dock_packs() -> Vec<StorePack> {
 }
 
 pub fn builtin_packs() -> Vec<StorePack> {
-    let mut all = own_packs();
+    let mut all = desktop_packs();
+    all.extend(own_packs());
     all.extend(dock_packs());
     all
+}
+
+/// The desktops that come with AetherRS. What is in them stands in one place, `aether_schema::presets`.
+fn desktop_packs() -> Vec<StorePack> {
+    let made = |p: &aether_schema::presets::Preset| {
+        let value = |key: &str| p.values.iter().find(|v| v.1 == key).map(|v| v.2);
+        let hex = |s: &str| u32::from_str_radix(s, 16).ok().map(|n| ((n >> 16) as u8, (n >> 8) as u8, n as u8));
+        StorePack {
+            id: p.name.to_lowercase().replace(' ', "-"),
+            name: p.name.into(),
+            nav: StoreNav::GlobalThemes,
+            creator: "AetherRS".into(),
+            verified: true,
+            version: "1.0.0".into(),
+            size_label: "1 KB".into(),
+            license: "Apache-2.0".into(),
+            summary: p.about.into(),
+            accent: value("accent").and_then(hex).unwrap_or((124, 116, 248)),
+            dark_preview: value("theme") != Some("light"),
+            is_builtin: true,
+            spotlight: false,
+            tags: vec!["Desktop".into(), "Widgets".into()],
+            palette: vec![],
+            components: vec![
+                "Taskbar, notch and colors".into(),
+                format!("{} desktop widgets", p.widgets.len()),
+                "Your wallpaper stays".into(),
+            ],
+            changelog: "First version.".into(),
+            apply_ini: p.values.iter().map(|v| (v.0.into(), v.1.into(), v.2.into())).collect(),
+            widget_id: None,
+            discussion_id: None,
+        }
+    };
+    aether_schema::presets::PRESETS.iter().map(made).collect()
 }
 
 fn own_packs() -> Vec<StorePack> {

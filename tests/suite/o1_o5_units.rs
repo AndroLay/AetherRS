@@ -67,8 +67,8 @@ fn o2_installer_size_and_compatibility_classification() {
 }
 
 #[test]
-fn o3_o4_ten_independent_personalization_categories() {
-    assert_eq!(PARTS.len(), 10, "10 component categories compose the Global Theme (11 total)");
+fn o3_o4_eleven_independent_personalization_categories() {
+    assert_eq!(PARTS.len(), 11);
     assert_eq!(part_of("shell", "iconpack"), "p_icons");
     assert_eq!(part_of("shell", "cursorpack"), "p_cursors");
     assert_eq!(part_of("shell", "theme"), "p_colors");

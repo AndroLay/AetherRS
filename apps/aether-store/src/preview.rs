@@ -115,15 +115,19 @@ fn draw_desktop_scene(dc: &DrawCtx, pack: &StorePack, r: Rect, accent: Color) {
         Color::rgba(252, 253, 255, 0.78)
     };
     let border = Color::rgba(255, 255, 255, if pack.dark_preview { 0.16 } else { 0.42 });
+    let value = |key: &str| pack.apply_ini.iter().find(|i| i.1 == key).map_or("", |i| i.2.as_str());
+    let (classic, top_bar) = (value("mode") == "2", value("mode") == "3");
+    if top_bar {
+        dc.fill_rect(Rect::new(r.x, r.y, r.w, (r.h * 0.06).clamp(5.0, 11.0)), glass);
+    }
 
     // The notch as a pill
     let nw = (r.w * 0.22).clamp(26.0, 74.0);
     let nh = (r.h * 0.075).clamp(6.0, 14.0);
-    dc.fill_rounded(
-        Rect::new(r.center_x() - nw * 0.5, r.y + 5.0, nw, nh),
-        nh * 0.5,
-        Color::rgba(10, 12, 20, 0.90),
-    );
+    if value("notch") != "0" {
+        let y = if top_bar { 0.0 } else { 5.0 };
+        dc.fill_rounded(Rect::new(r.center_x() - nw * 0.5, r.y + y, nw, nh), nh * 0.5, Color::rgba(10, 12, 20, 0.90));
+    }
 
     // Mini Flip Clock widget on top-right
     let cw = (r.w * 0.21).clamp(24.0, 68.0);
@@ -138,12 +142,17 @@ fn draw_desktop_scene(dc: &DrawCtx, pack: &StorePack, r: Rect, accent: Color) {
         if pack.dark_preview { Color::rgb(242, 245, 255) } else { Color::rgb(24, 28, 42) },
     );
 
-    // Floating dock at bottom center
+    // Floating dock at bottom center, or a taskbar from edge to edge
     let dw = (r.w * 0.56).clamp(64.0, 210.0);
     let dh = (r.h * 0.14).clamp(12.0, 26.0);
-    let dock = Rect::new(r.center_x() - dw * 0.5, r.bottom() - dh - 7.0, dw, dh);
-    dc.fill_rounded(dock, dh * 0.42, glass);
-    dc.stroke_rounded(dock, dh * 0.42, border, 1.0);
+    let dock = if classic {
+        Rect::new(r.x, r.bottom() - dh, r.w, dh)
+    } else {
+        Rect::new(r.center_x() - dw * 0.5, r.bottom() - dh - 7.0, dw, dh)
+    };
+    let round = if classic { 0.0 } else { dh * 0.42 };
+    dc.fill_rounded(dock, round, glass);
+    dc.stroke_rounded(dock, round, border, 1.0);
 
     let icons = [
         accent,

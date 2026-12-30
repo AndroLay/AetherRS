@@ -82,6 +82,12 @@ changed by hand is left alone unless they tick *Notch* when they use the theme.
 | `widgets` | Which widgets there are and where: `widgets.ini` as Base64. Never what they show |
 | `picture` | A wallpaper: a JPG or PNG as Base64, 20 MB at most |
 
+How one part of the taskbar is drawn (`shell.searchform`, `shell.batstyle`, `shell.statform` and the others with a part in
+[`bar_fields.rs`](../crates/aether-schema/src/bar_fields.rs)) only changes when a theme names it.
+
+The desktops that come with AetherRS are themes too. They stand in [`presets.rs`](../crates/aether-schema/src/presets.rs) as
+plain data; a new one is an entry in that list.
+
 The full list is `LOOK` and `MORE_LOOK` in [`themes.rs`](../apps/aether-settings/src/aether_settings/model/themes.rs).
 
 ## A style for the dock only

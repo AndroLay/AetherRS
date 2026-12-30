@@ -836,6 +836,17 @@ pub struct CatalogItem {
 /// Curated offline-first Store catalog (all Apache-2.0 / MIT data-only packs — zero third-party copyrighted assets).
 pub const STORE_CATALOG: &[CatalogItem] = &[
     CatalogItem {
+        id: "aether.aether-horizon",
+        name: "Aether Horizon",
+        version: "1.0.0",
+        category: AddonCategory::GlobalTheme,
+        kind: AddonKind::Data,
+        author: "AetherRS",
+        license: "Apache-2.0",
+        summary: "Full bottom taskbar & balanced cards",
+        target: "Aether Horizon",
+    },
+    CatalogItem {
         id: "aether.aether-mist",
         name: "Aether Mist",
         version: "1.0.0",

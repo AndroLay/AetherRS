@@ -399,6 +399,14 @@ pub fn run_bg_command() -> Option<i32> {
             let ok = !name.is_empty() && super::themes::use_named(&Store::new(), name);
             Some(if ok { 0 } else { 1 })
         }
+        "--bg-look" => {
+            let name = args.get(1).map(String::as_str).unwrap_or("");
+            Some(match super::themes::try_included(&Store::new(), name) {
+                Some(Ok(())) => 0,
+                Some(Err(_)) => 1,
+                None => 2,
+            })
+        }
         "--bg-theme-back" => {
             let ok = super::themes::go_back(&Store::new());
             Some(if ok { 0 } else { 1 })

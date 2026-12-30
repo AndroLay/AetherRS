@@ -1,0 +1,103 @@
+//! The desktops that come with AetherRS: ways to arrange the same parts. A preset is only data, the settings it chooses
+//! and the widgets it puts on the desktop, so everything in it can also be chosen by hand, saved and given to others.
+//! Settings and the Store use this one list. Pure data without a window.
+
+/// Settings a preset does not name get their usual value. A preset leaves alone what is a habit and not a look: the Start
+/// sign, the format of the time, on which screens the taskbar is.
+pub struct Preset {
+    pub name: &'static str,
+    pub about: &'static str,
+    /// Section, key and value in settings.ini.
+    pub values: &'static [(&'static str, &'static str, &'static str)],
+    /// The widget, where it stands (`at=` in widgets.ini) and the rest of its lines, separated by spaces. The first ones
+    /// come first when a screen has no room for all.
+    pub widgets: &'static [(&'static str, &'static str, &'static str)],
+}
+
+pub const PRESETS: &[Preset] = &[Preset {
+    name: "Aether Horizon",
+    about: "Full bottom taskbar & balanced cards",
+    values: &[
+        ("shell", "theme", "system"),
+        ("shell", "mode", "2"),
+        ("shell", "searchform", "1"),
+        ("shell", "barweather", "1"),
+        ("shell", "bardesktop", "1"),
+        ("shell", "desktopform", "1"),
+        ("shell", "barmark", "2"),
+        ("shell", "tbopacity", "80"),
+        ("shell", "barzoom", "0"),
+        ("shell", "corners", "60"),
+        ("shell", "notchshape", "0"),
+        ("files", "surface", "mica"),
+    ],
+    widgets: &[
+        ("clock", "left top 24 20", "design=1 weather=1 surface=transparent border=0 shadow=0"),
+        ("agenda", "right top 24 20", ""),
+        ("cpu", "left bottom 24 190", "size=small"),
+        ("memory", "left bottom 190 190", "size=small"),
+        ("storage", "left bottom 24 24", "size=small"),
+        ("batteryring", "left bottom 190 24", ""),
+        ("todo", "right top 24 250", "size=medium"),
+        ("network", "right bottom 24 102", "design=1"),
+        ("mini", "right bottom 24 24", "design=1 hide_idle=1"),
+    ],
+}];
+
+pub fn preset(name: &str) -> Option<&'static Preset> {
+    PRESETS.iter().find(|p| p.name.eq_ignore_ascii_case(name))
+}
+
+impl Preset {
+    /// Its widgets as `widgets.ini`. A PC without a battery gets the graphics card in the place of the battery.
+    pub fn board(&self, battery: bool) -> String {
+        // These two are there unless the file says otherwise.
+        let mut out: String = ["system", "calendar"]
+            .iter()
+            .filter(|id| !self.widgets.iter().any(|w| w.0 == **id))
+            .map(|id| format!("[widget:{id}]\nenabled=0\n"))
+            .collect();
+        for &(id, at, more) in self.widgets {
+            let (id, more) = if id == "batteryring" && !battery { ("gpu", "size=small") } else { (id, more) };
+            out += &format!("[widget:{id}]\nenabled=1\nat={at}\n");
+            for line in more.split_whitespace() {
+                out += line;
+                out.push('\n');
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widget_catalog::BUILTIN_IDS;
+    use aether_widget_sdk::WidgetBoard;
+
+    #[test]
+    fn every_widget_of_a_preset_is_known_and_has_its_place() {
+        for p in PRESETS {
+            for battery in [true, false] {
+                let board = WidgetBoard::parse_ini(&p.board(battery));
+                let on: Vec<_> = board.items.iter().filter(|w| w.enabled).collect();
+                assert_eq!(on.len(), p.widgets.len(), "{}", p.name);
+                for w in on {
+                    assert!(BUILTIN_IDS.contains(&w.id.as_str()) && w.gives_way(), "{}: {}", p.name, w.id);
+                }
+                // Nothing in it that the file does not know: it reads the same after it was written.
+                assert_eq!(WidgetBoard::parse_ini(&board.format_ini()).items, board.items);
+            }
+        }
+    }
+
+    #[test]
+    fn a_preset_chooses_each_setting_once_and_no_habit() {
+        for p in PRESETS {
+            for (n, v) in p.values.iter().enumerate() {
+                assert!(!p.values[..n].iter().any(|o| (o.0, o.1) == (v.0, v.1)), "{}: {}", p.name, v.1);
+                assert!(!["barstart", "clockfmt", "clockdate", "clocksec", "allscreens"].contains(&v.1), "{}: {}", p.name, v.1);
+            }
+        }
+    }
+}

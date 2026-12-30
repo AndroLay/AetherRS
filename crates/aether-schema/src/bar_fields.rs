@@ -225,6 +225,14 @@ pub static FIELDS: [Field; 65] = [
     look(Look::TitleLen, "titlewidth", "Longest", At::Part(Part::Title), range(80, 420, 2, ""), 260),
 ];
 
+impl Field {
+    /// How one part of the taskbar is drawn. In a look these count only when it names them: files made before they
+    /// belonged to a look know nothing about them. How the clock tells the time is a habit.
+    pub fn of_part(&self) -> bool {
+        matches!(self.at, At::Part(_)) && !matches!(self.key, "clockfmt" | "clocksec" | "clockdate" | "clocktz")
+    }
+}
+
 pub fn field(key: &str) -> Option<&'static Field> {
     FIELDS.iter().find(|f| f.key == key)
 }

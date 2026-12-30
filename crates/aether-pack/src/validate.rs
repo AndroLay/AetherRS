@@ -414,8 +414,8 @@ mod tests {
     fn sample_manifest() -> PackManifest {
         PackManifest {
             pack: PackMeta {
-                id: "aether-glass-aurora".into(),
-                name: "Aether Glass Aurora".into(),
+                id: "aether-glass".into(),
+                name: "Aether Glass".into(),
                 version: "1.2.0".into(),
                 category: PackCategory::GlobalTheme,
                 license: "Apache-2.0".into(),
@@ -481,7 +481,7 @@ mod tests {
 
         let pack_file = dir.join("aurora.aetherpack");
         let exp = export_pack(&src, &pack_file, ValidationLimits::default()).unwrap();
-        assert_eq!(exp.validated.manifest.pack.id, "aether-glass-aurora");
+        assert_eq!(exp.validated.manifest.pack.id, "aether-glass");
 
         // Reject checksum mismatch
         let bad = validate_pack(&pack_file, Some("0000"), ValidationLimits::default());

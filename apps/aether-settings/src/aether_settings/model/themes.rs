@@ -118,11 +118,16 @@ const FIRST_LOOK: usize = 24;
 /// Habits rather than looks. A theme that does not name them leaves them alone.
 const HABITS: &[&str] = &["clockfmt", "clockdate", "clocksec", "allscreens", "on", "what", "barstart"];
 
+/// Is this left as it is by a theme that does not name it?
+fn only_named(key: &str) -> bool {
+    HABITS.contains(&key) || aether_schema::bar_fields::field(key).is_some_and(|f| f.of_part())
+}
+
 fn whole_look() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    /// With what a dock style decides, so a saved look keeps the shape of the dock too.
+    /// With what a dock style decides and how each part of the taskbar is drawn, so a saved look keeps that too.
     static WHOLE: std::sync::LazyLock<Vec<(&str, &str)>> = std::sync::LazyLock::new(|| {
         let mut all: Vec<_> = LOOK.iter().chain(MORE_LOOK).copied().collect();
-        for f in aether_schema::bar_fields::FIELDS.iter().filter(|f| f.style) {
+        for f in aether_schema::bar_fields::FIELDS.iter().filter(|f| f.style || f.of_part()) {
             if !all.contains(&("shell", f.key)) {
                 all.push(("shell", f.key));
             }
@@ -219,16 +224,20 @@ pub struct Theme {
     pub unknown: usize,
 }
 
-/// Curated 5 signature built-in Global Themes. A setting that isn't listed gets its clean default.
+/// The looks that come with AetherRS: the desktops of `aether_schema::presets`, and others that leave the widgets alone.
+/// A setting that isn't listed gets its usual value, so nothing of one look is left in the next.
 fn built_in() -> Vec<Theme> {
-    let th = |name: &str, about: &str, v: &[(&'static str, &'static str, &str)]| Theme {
-        name: name.into(),
-        about: about.into(),
-        values: v.iter().map(|(s, k, v)| (*s, *k, v.to_string())).collect(),
-        whole: true,
-        ..Default::default()
+    use aether_schema::{bar_fields, presets::PRESETS};
+    let th = |name: &str, about: &str, v: &[(&'static str, &'static str, &str)]| {
+        let mut values: Vec<_> = v.iter().map(|(s, k, v)| (*s, *k, v.to_string())).collect();
+        for f in bar_fields::FIELDS.iter().filter(|f| f.of_part() && !v.iter().any(|x| x.1 == f.key)) {
+            values.push(("shell", f.key, f.write(f.usual)));
+        }
+        Theme { name: name.into(), about: about.into(), values, whole: true, ..Default::default() }
     };
-    vec![
+    let battery = super::power::has_battery();
+    let mut all: Vec<_> = PRESETS.iter().map(|p| Theme { widgets: Some(p.board(battery)), ..th(p.name, p.about, p.values) }).collect();
+    all.extend([
         th("Aether Glass", "Signature AetherRS look — balanced floating dock, smooth glass, and adaptive notch", &[
             ("shell", "theme", "system"), ("shell", "mode", "1"), ("shell", "barcorners", "75"),
             ("shell", "corners", "75"), ("shell", "tbopacity", "72"), ("shell", "notchshape", "0"),
@@ -260,7 +269,8 @@ fn built_in() -> Vec<Theme> {
             ("shell", "notchstyle", "0"), ("shell", "notchopacity", "86"), ("shell", "iconframe", "1"),
             ("files", "surface", "mica"),
         ]),
-    ]
+    ]);
+    all
 }
 
 /// A theme as the small desktop in Settings shows it, without using it.
@@ -303,7 +313,7 @@ impl Look {
             return None;
         }
         let v = self.values.iter().find(|x| x.0 == sec && x.1 == key).map(|x| x.2.as_str());
-        if v.is_none() && (!self.whole && at >= FIRST_LOOK || HABITS.contains(&key)) {
+        if v.is_none() && (!self.whole && at >= FIRST_LOOK || only_named(key)) {
             return None; // the same rule as `put`
         }
         Some(v)
@@ -328,7 +338,7 @@ pub fn fits(all: &[Page], sec: &str, key: &str, value: &str) -> bool {
         return value.len() <= 400 && value.bytes().all(|b| b.is_ascii_lowercase() || b == b',');
     }
     let Some(it) = all.iter().flat_map(|p| &p.items).find(|i| i.sec == sec && i.key == key) else {
-        if let Some(f) = aether_schema::bar_fields::field(key).filter(|f| sec == "shell" && f.style) {
+        if let Some(f) = aether_schema::bar_fields::field(key).filter(|f| sec == "shell" && (f.style || f.of_part())) {
             return f.write(f.read(value)) == value;
         }
         return sec == "shell" && matches!(value, "0" | "1") && crate::bar_plan::PARTS.iter().any(|p| !p.key.is_empty() && p.key == key);
@@ -343,7 +353,9 @@ pub fn fits(all: &[Page], sec: &str, key: &str, value: &str) -> bool {
 
 /// The value a setting has when nobody chose one.
 fn usual(all: &[Page], sec: &str, key: &str) -> Option<String> {
-    let it = all.iter().flat_map(|p| &p.items).find(|i| i.sec == sec && i.key == key)?;
+    let Some(it) = all.iter().flat_map(|p| &p.items).find(|i| i.sec == sec && i.key == key) else {
+        return aether_schema::bar_fields::field(key).filter(|_| sec == "shell").map(|f| f.write(f.usual));
+    };
     Some(match &it.kind {
         Kind::Toggle { def } => u8::from(*def).to_string(),
         Kind::Choice { def, .. } => def.to_string(),
@@ -464,10 +476,15 @@ pub(super) fn current(store: &Store, name: &str, picture: bool) -> Theme {
     let value = |s: &str, k: &str| {
         let v = store.get(s, k).filter(|v| fits(&all, s, k, v));
         // What a theme would leave alone has to be named.
-        if v.is_none() && HABITS.contains(&k) { usual(&all, s, k) } else { v }
+        if v.is_none() && only_named(k) { usual(&all, s, k) } else { v }
     };
     let values = whole_look().filter_map(|(s, k)| value(s, k).map(|v| (*s, *k, v))).collect();
-    let widgets = std::fs::read_to_string(widgets_file()).ok().map(|s| aether_widget_sdk::WidgetBoard::parse_ini(&s).format_ini());
+    let widgets = match std::fs::read_to_string(widgets_file()) {
+        Ok(s) => Some(aether_widget_sdk::WidgetBoard::parse_ini(&s).format_ini()),
+        // Nobody arranged any yet: going back to this look has to say so, or those of the next one would stay.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+        Err(_) => None,
+    };
     let picture = picture.then(super::win_bg::current_picture).flatten().and_then(|p| std::fs::read(p).ok()).and_then(|b| picture_kind(&b).map(|e| (e, b)));
     let pack = store.get("shell", "pack").filter(|p| !p.is_empty());
     let own = store.get("shell", aether_schema::notch_look::OWN).as_deref() == Some("1");
@@ -1239,21 +1256,35 @@ pub fn apply_theme(store: &Store, i: usize) -> Result<String, String> {
         }
     };
     let on = |part: &str| back || selected.as_ref().is_some_and(|s| s.contains(part));
+    change_to(store, &th, path.is_some(), on)?;
+    Ok(format!("Theme: {}", th.name))
+}
+
+/// Uses a look and keeps the one of now as "Previous look". `ask`: the shell asks afterwards whether it can stay; it
+/// always does so for a whole other desktop.
+fn change_to(store: &Store, th: &Theme, ask: bool, on: impl Fn(&str) -> bool) -> Result<(), String> {
     let before = current(store, PREVIOUS, th.picture.is_some() && on("p_background"));
     let _ = std::fs::create_dir_all(folder());
     if std::fs::write(folder().join(format!("{PREVIOUS}.{EXTENSION}")), write(&before)).is_err() {
         return Err("The look of now could not be kept, so nothing was changed".into());
     }
-    if path.is_some() {
-        // Somebody else's look, or an old one: the shell asks whether to keep it, and goes back by itself.
+    if ask || aether_schema::presets::preset(&th.name).is_some() {
+        // Somebody else's look, an old one, or a whole other desktop: the shell asks whether to keep it, and goes back by itself.
         crate::reg::set_our_dword(TRIAL, 1);
     }
-    if !put(store, &th, on) {
+    if !put(store, th, on) {
         crate::reg::delete_value(crate::reg::OUR_KEY, TRIAL);
         put(store, &before, |_| true);
         return Err(format!("Could not write {}", store.ini.display()));
     }
-    Ok(format!("Theme: {}", th.name))
+    Ok(())
+}
+
+/// Use a look that comes with AetherRS because somebody chose it in the Store. The parts are those ticked in Settings.
+/// None = there is no look of that name.
+pub fn try_included(store: &Store, name: &str) -> Option<Result<(), String>> {
+    let th = built_in().into_iter().find(|t| t.name.eq_ignore_ascii_case(name))?;
+    Some(change_to(store, &th, true, |part| wants(store, part)))
 }
 
 /// Writes a look, all in one go; the shell reads it once afterwards, so nothing is half changed. `on`: which parts.
@@ -1263,7 +1294,7 @@ pub(super) fn put(store: &Store, th: &Theme, on: impl Fn(&str) -> bool) -> bool 
         let v = th.values.iter().find(|x| x.0 == *s && x.1 == *k).map(|x| x.2.as_str());
         // Its own picture is to be seen, not a live wallpaper above it.
         let v = if *s == "livewall" && *k == "on" && th.picture.is_some() { Some("0") } else { v };
-        let silent = v.is_none() && (!th.whole && i >= FIRST_LOOK || HABITS.contains(k));
+        let silent = v.is_none() && (!th.whole && i >= FIRST_LOOK || only_named(k));
         if silent || !on(part_of(s, k)) {
             continue;
         }
@@ -1282,7 +1313,12 @@ pub(super) fn put(store: &Store, th: &Theme, on: impl Fn(&str) -> bool) -> bool 
         store.set("shell", "cursorpack", th.pack.as_deref());
     }
     if let Some(w) = th.widgets.as_ref().filter(|_| on("p_desktop")) {
-        ok &= std::fs::write(widgets_file(), w).is_ok();
+        // How widgets are moved (the grid, the lock) is a habit and stays as it is.
+        let mut board = aether_widget_sdk::WidgetBoard::parse_ini(w);
+        if let Ok(now) = std::fs::read_to_string(widgets_file()) {
+            board.config = aether_widget_sdk::WidgetBoard::parse_ini(&now).config;
+        }
+        ok &= std::fs::write(widgets_file(), board.format_ini()).is_ok();
     }
     if on("p_background") {
         use_picture_of(th);

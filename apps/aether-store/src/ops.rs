@@ -166,8 +166,43 @@ fn pending_rollback_flag() -> PathBuf {
     store_root().join("pending_look_rollback.flag")
 }
 
+/// Set while the look to go back to is the one Settings keeps ("Previous look"), with the widgets.
+fn kept_by_settings() -> PathBuf {
+    store_root().join("look_kept_by_settings.flag")
+}
+
+/// Runs Settings without a window and waits for it.
+fn settings(args: &[&str]) -> Option<i32> {
+    use std::os::windows::process::CommandExt;
+    let exe = aether_core::log::exe_dir().join("aethersettings.exe");
+    Command::new(exe).args(args).creation_flags(0x0800_0000).status().ok()?.code()
+}
+
+/// A whole look that comes with AetherRS is used by Settings, which has the complete list: nothing of the look before is
+/// left, the widgets change with it, and the shell asks whether to keep it. None = this is something else.
+pub fn try_whole_look(pack: &StorePack, is_preview: bool, revoked: &RevokedList) -> Option<String> {
+    let whole = pack.is_builtin && pack.apply_ini.iter().any(|i| i.1 == "theme");
+    if !whole || revoked.is_revoked(&pack.id, None) {
+        return None;
+    }
+    match settings(&["--bg-look", &pack.name])? {
+        0 => {}
+        1 => return Some("The look of now could not be kept, so nothing was changed".into()),
+        _ => return None,
+    }
+    if !is_preview {
+        note_installed(pack);
+    }
+    let _ = fs::remove_file(rollback_path());
+    let _ = fs::remove_file(pending_rollback_flag());
+    let _ = fs::write(kept_by_settings(), b"1");
+    notify_shell_reload(false);
+    Some(format!("'{}' is on. Say in the question on your screen whether to keep it.", pack.name))
+}
+
 /// Snapshot current active shell Look appearance before applying any new pack (1-click + 15s Shell rollback).
 pub fn save_rollback_snapshot() {
+    let _ = fs::remove_file(kept_by_settings());
     let cur = IniStore::new();
     let snap = IniStore::from_path(rollback_path());
     for (sec, key) in look_keys() {
@@ -179,6 +214,14 @@ pub fn save_rollback_snapshot() {
 /// Restore the previously snapshotted Look in 1 click, disarm Shell timer, and reload live.
 pub fn revert_previous_look() -> Result<String, String> {
     let path = rollback_path();
+    if kept_by_settings().is_file() {
+        if settings(&["--bg-theme-back"]) != Some(0) {
+            return Err("Could not go back. Use \"Restore previous look\" in Settings > Themes.".into());
+        }
+        let _ = fs::remove_file(kept_by_settings());
+        notify_shell_reload(false);
+        return Ok("Reverted to your previous desktop look.".into());
+    }
     if !path.is_file() {
         return Err("No previous desktop look snapshot found yet.".into());
     }
@@ -294,6 +337,19 @@ pub fn install_local_aetherpack(path: &Path, revoked: &RevokedList) -> Result<St
     ))
 }
 
+fn note_installed(pack: &StorePack) {
+    let dir = pack_dir(pack);
+    let _ = fs::create_dir_all(&dir);
+    let meta = format!(
+        "[pack]\nid = \"{}\"\nname = \"{}\"\nversion = \"{}\"\nlicense = \"{}\"\n",
+        toml_escape(&pack.id),
+        toml_escape(&pack.name),
+        toml_escape(&pack.version),
+        toml_escape(&pack.license),
+    );
+    let _ = fs::write(dir.join("manifest.toml"), meta);
+}
+
 /// Apply a Store pack (checking revocation list and saving rollback snapshot first) and broadcast live reload.
 pub fn install_and_apply(pack: &StorePack, is_preview: bool, revoked: &RevokedList) -> String {
     if revoked.is_revoked(&pack.id, None) {
@@ -301,16 +357,7 @@ pub fn install_and_apply(pack: &StorePack, is_preview: bool, revoked: &RevokedLi
     }
     save_rollback_snapshot();
     if !is_preview {
-        let dir = pack_dir(pack);
-        let _ = fs::create_dir_all(&dir);
-        let meta = format!(
-            "[pack]\nid = \"{}\"\nname = \"{}\"\nversion = \"{}\"\nlicense = \"{}\"\n",
-            toml_escape(&pack.id),
-            toml_escape(&pack.name),
-            toml_escape(&pack.version),
-            toml_escape(&pack.license),
-        );
-        let _ = fs::write(dir.join("manifest.toml"), meta);
+        note_installed(pack);
     }
     let ini = IniStore::new();
     if pack.nav == StoreNav::DockStyles && ini.get("shell", "mode").as_deref() == Some("2") {
