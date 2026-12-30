@@ -15,11 +15,12 @@ use crate::sys_metrics::{SYS_TIMER, sys_sample};
 use crate::volume::{EP_VOL, VOL};
 use crate::win::{HI, MSG, sf};
 use super::act::nt_act;
+use super::choices::{is_slider, slide};
 use super::edit::{notch_enter_edit, nt_arrange_menu};
 use super::focus::{focus_end_if_due, focus_phase, focus_reset, focus_toggle, focus_view, pm_news, pm_running, pm_sync};
 use super::hud::{NT_BRI_GUID, notch_battery_alert, notch_plug, nt_vol_drag, nt_vol_set};
 use super::ids::{
-    NI_BODY, NI_EDIT, NI_EDIT_NOTE, NI_NOTE, NI_SEEK, NI_SHELF_DRAG_ALL, NI_SHELF_ITEM, NI_TAB, NI_VOLTRK,
+    NI_BODY, NI_EDIT, NI_NOTE, NI_SEEK, NI_SHELF_DRAG_ALL, NI_SHELF_ITEM, NI_TAB, NI_VOLTRK,
     NTT_NOTIF, NTT_SHELF,
 };
 use super::keys::{nt_char, nt_key};
@@ -31,6 +32,7 @@ use super::place::{EdgeHold, nt_boost_set, nt_go, nt_idle_apply, nt_poll, nt_pol
 use super::render::notch_render;
 use super::shelf::{NT_SHELF_MAX, nt_shelf_copy_one, nt_shelf_wheel};
 use super::shelf_drag::{nt_shelf_register_drop, nt_shelf_start_drag, nt_shelf_unregister_drop};
+use super::studio;
 use super::song::{
     notch_media, nt_always, nt_can_hover, nt_live_on, nt_live_sync, nt_seek_drag, nt_viz_sync, nt_viz_tick,
 };
@@ -210,6 +212,9 @@ unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                     return LRESULT(0);
                 }
             }
+            if NOTCH.edit.on.get() && NOTCH.hover.get() >= NI_EDIT {
+                return LRESULT(0);
+            }
             // volume 2% per notch over the visible island; peek/HUD turns into the volume HUD
             if NT_STATE.get() == NT_IDLE || EP_VOL.borrow().is_none() || VOL.get() < 0 {
                 return LRESULT(0);
@@ -234,6 +239,9 @@ unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                 NOTCH.down.set(-1);
                 NOTCH.song.scrub.set(-1.0);
                 nt_inval();
+            } else if is_slider(down) {
+                NOTCH.down.set(-1);
+                studio::step_end();
             }
             NOTCH.shelf.press.set((-1, 0, 0));
             return LRESULT(0);
@@ -249,6 +257,10 @@ unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             }
             if NOTCH.down.get() == NI_SEEK && captured {
                 nt_seek_drag(mx, false); // drag-and-drop timeline scrubbing
+                return LRESULT(0);
+            }
+            if captured && is_slider(NOTCH.down.get()) {
+                slide(NOTCH.down.get(), mx);
                 return LRESULT(0);
             }
             if NOTCH.edit.drag_kind.get() != 0 && (wp.0 & 0x0001) != 0 {
@@ -328,7 +340,9 @@ unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             let hit = nt_hit_at(mx, my);
             NOTCH.down.set(hit);
             if hit < 0 && NT_STATE.get() == NT_OPEN {
-                nt_close(true); // shadow outside the shape
+                if !NOTCH.edit.on.get() {
+                    nt_close(true); // shadow outside the shape
+                }
                 return LRESULT(0);
             }
             if hit == NI_VOLTRK {
@@ -344,6 +358,13 @@ unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                 nt_seek_drag(mx, false);
                 return LRESULT(0);
             }
+            if is_slider(hit) {
+                // SAFETY: as above.
+                let _ = unsafe { SetCapture(h) };
+                studio::step_begin();
+                slide(hit, mx);
+                return LRESULT(0);
+            }
             if NOTCH.edit.on.get() && NT_STATE.get() == NT_OPEN && !NOTCH.settings_open.get() {
                 let lx = nt_local(mx as f32);
                 if (NI_TAB..NI_TAB + 8).contains(&hit) {
@@ -354,7 +375,7 @@ unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                         NOTCH.edit.drag_x.set(lx);
                         NOTCH.edit.dragging.set(false);
                     }
-                } else if NOTCH.tab.get() == NTT_HOME && !(NI_EDIT..=NI_EDIT_NOTE).contains(&hit) {
+                } else if NOTCH.tab.get() == NTT_HOME && hit < NI_EDIT {
                     if let Some((cidx, _)) = NOTCH.columns.borrow().iter().find(|(_, (l, r))| lx >= *l && lx < *r).copied() {
                         NOTCH.edit.drag_kind.set(2);
                         NT_DRAG_ITEM.set(cidx);
@@ -391,6 +412,7 @@ unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                 let cx = nt_local(mx as f32);
                 NOTCH.edit.drag_kind.set(0);
                 NOTCH.edit.dragging.set(false);
+                studio::step_begin();
                 if kind == 1 {
                     let mut v = crate::prefs::NOTCH_PAGES.borrow().clone();
                     if let Some(from) = v.iter().position(|&x| x == item) {
@@ -422,11 +444,21 @@ unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                         }
                     }
                 }
+                studio::step_end();
                 nt_refit();
                 nt_inval();
                 return LRESULT(0);
             }
             NOTCH.edit.drag_kind.set(0);
+            if is_slider(down) {
+                // SAFETY: as above.
+                if unsafe { GetCapture() } == h {
+                    let _ = unsafe { ReleaseCapture() };
+                }
+                studio::step_end();
+                nt_inval();
+                return LRESULT(0);
+            }
             if down == NI_VOLTRK {
                 // SAFETY: GetCapture and ReleaseCapture only manage the mouse capture.
                 if unsafe { GetCapture() } == h {

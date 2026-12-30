@@ -189,8 +189,7 @@ pub(super) fn nt_home_timer(l: f32, t: f32, r: f32, b: f32) {
     let st = pm_state(&f);
     text(f.phase.label(), TF_BS.borrow().as_ref(), l + pad + sf(2.0), t + sf(10.0), r - pad, t + sf(30.0), p.text, 1.0);
     let mode = if st == 2 { crate::lang::tr("Paused").into_owned() } else { format!("{}/{}", f.round, f.rounds) };
-    let edit_rm = if NOTCH.edit.on.get() { sf(24.0) } else { 0.0 };
-    nt_text_r(&mode, TF_XS.borrow().as_ref(), r - pad - sf(2.0) - edit_rm, t + sf(10.0), t + sf(30.0), p.accent_ink);
+    nt_text_r(&mode, TF_XS.borrow().as_ref(), r - pad - sf(2.0), t + sf(10.0), t + sf(30.0), p.accent_ink);
     let c1 = b - pad;
     let c0 = c1 - sf(28.0);
     let rad = sf(50.0).min((c0 - t - sf(48.0)) * 0.5);
@@ -225,10 +224,9 @@ pub(super) fn nt_home_sys(l: f32, t: f32, r: f32, b: f32) {
         "Ethernet"
     };
     // the network label shares the header row with the title: shorten it instead of overlapping
-    let edit_rm = if NOTCH.edit.on.get() { sf(24.0) } else { 0.0 };
-    let net_max = (sys_net_label_max(l, r, pad, sf(68.0), sf(6.0)) - edit_rm).max(sf(24.0));
+    let net_max = sys_net_label_max(l, r, pad, sf(68.0), sf(6.0)).max(sf(24.0));
     let net = nt_fit(net, TF_XS.borrow().as_ref(), net_max);
-    nt_text_r(&net, TF_XS.borrow().as_ref(), r - pad - edit_rm, t + sf(10.0), t + sf(30.0), p.sub);
+    nt_text_r(&net, TF_XS.borrow().as_ref(), r - pad, t + sf(10.0), t + sf(30.0), p.sub);
 
     let bat = HAS_BAT.get() && BAT.get() >= 0;
     let mut rows = vec![("CPU", CPU.get()), ("Memory", RAM.get()), ("GPU", GPU.get())];

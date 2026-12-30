@@ -51,6 +51,8 @@ pub(super) struct Notch {
     pub(super) target: Cell<NtGeo>,
     pub(super) progress: Cell<f32>,
     pub(super) hits: Cell<i32>,
+    /// How what is drawn now lies in the notch, `(x, y, scale)`: only the panel for arranging has a place of its own.
+    pub(super) hit_space: Cell<(f32, f32, f32)>,
     pub(super) hover: Cell<i32>,
     pub(super) down: Cell<i32>,
     pub(super) origin_x: Cell<f32>,
@@ -90,6 +92,7 @@ impl Notch {
             target: Cell::new(NT_GEO_ZERO),
             progress: Cell::new(1.0),
             hits: Cell::new(0),
+            hit_space: Cell::new((0.0, 0.0, 1.0)),
             hover: Cell::new(-1),
             down: Cell::new(-1),
             origin_x: Cell::new(0.0),

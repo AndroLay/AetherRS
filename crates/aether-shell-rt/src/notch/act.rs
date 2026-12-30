@@ -61,7 +61,7 @@ pub(super) fn nt_act(id: i32) {
         }
         return;
     }
-    if super::messages::act(id) || super::choices::act(id) || super::edit::act(id) || super::settings_tab::act(id) {
+    if super::messages::act(id) || super::studio::undoable(|| super::choices::act(id)) || super::edit::act(id) || super::settings_tab::act(id) {
         return;
     }
     if id == NI_ACT_DISMISS {
@@ -113,7 +113,7 @@ pub(super) fn nt_act(id: i32) {
     if id == NI_SET {
         NOTCH.settings_open.set(!NOTCH.settings_open.get());
         if NOTCH.settings_open.get() {
-            NOTCH.edit.on.set(false);
+            super::studio::leave();
         }
         nt_refit();
         nt_inval();

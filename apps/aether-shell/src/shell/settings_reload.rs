@@ -238,7 +238,6 @@ pub fn settings_reload() -> bool {
     if crate::features::wallpaper::host::allowed() != old_apps {
         crate::features::wallpaper::host::wallapps_settings_changed();
     }
-    super::notch::notch_cfg_reset();
     if NOTCH_ON.get() != old_notch {
         // Themes with and without a notch follow each other without a restart.
         if NOTCH_ON.get() {

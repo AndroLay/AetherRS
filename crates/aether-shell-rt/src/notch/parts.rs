@@ -21,6 +21,8 @@ static NT_HIT: SyncCell<RefCell<[PanHitRec; NT_MAXHIT as usize]>> =
 // ---------------------------------------------------------------- drawing: helpers
 // Record a new hit area.
 pub(super) fn nt_hit(l: f32, t: f32, r: f32, b: f32, id: i32) {
+    let (dx, dy, k) = NOTCH.hit_space.get();
+    let (l, t, r, b) = (dx + l * k, dy + t * k, dx + r * k, dy + b * k);
     let n = NOTCH.hits.get();
     if NOTCH.no_hit.get() || n >= NT_MAXHIT {
         return;
@@ -68,6 +70,12 @@ pub(super) fn nt_local(x: f32) -> f32 {
     (x - NOTCH.origin_x.get()) / nt_k()
 }
 
+/// Where the thing `id` was drawn last, in the same measure as `nt_local`.
+pub(super) fn nt_hit_rect(id: i32) -> Option<D2D_RECT_F> {
+    let hits = NT_HIT.borrow();
+    hits[..NOTCH.hits.get().max(0) as usize].iter().rev().find(|h| h.id == id).map(|h| h.r)
+}
+
 // Id of the last (topmost) hit area under point (x, y) in window coordinates; -1 when none.
 pub(super) fn nt_hit_at(x: i32, y: i32) -> i32 {
     let (lx, ly) = (nt_local(x as f32), (y as f32 - NOTCH.origin_y.get()) / nt_k());
@@ -113,7 +121,7 @@ pub(super) fn nt_button(l: f32, t: f32, r: f32, b: f32, s: &str, id: i32, accent
         bt_card(l, t, r, b, rad, &p.chip, &p.line, 1.0);
     }
     nt_hover(l, t, r, b, rad, id);
-    let c = if accent { rgba(255, 255, 255, 1.0) } else { p.text };
+    let c = if accent { crate::hooks::on_accent(p.accent) } else { p.text };
     let label = nt_fit(s, TF_SS.borrow().as_ref(), (r - l - sf(8.0)).max(sf(8.0)));
     wf_text_c(&label, TF_SS.borrow().as_ref(), (l + r) * 0.5, t, b, &c);
 }

@@ -6,7 +6,7 @@ use crate::volume::VOL;
 use super::act::nt_act;
 use super::focus::{focus_char, focus_typed_done};
 use super::hud::nt_vol_set;
-use super::ids::{NI_EDIT_RENAME, NTT_DOWN};
+use super::ids::{NI_EDIT_DONE, NI_EDIT_RENAME, NTT_DOWN};
 use super::notes::{NOTE_MAX, nt_note_edit, nt_note_save, nt_notes_load};
 use super::open::nt_close;
 use super::pages::{nt_pages, nt_refit};
@@ -39,14 +39,15 @@ pub(super) fn nt_key(vk: VIRTUAL_KEY) {
     }
     if vk == VK_ESCAPE {
         if NOTCH.edit.on.get() {
-            NOTCH.edit.on.set(false);
-            NOTCH.edit.drag_kind.set(0);
-            NOTCH.edit.dragging.set(false);
-            nt_refit();
-            nt_inval();
+            nt_act(NI_EDIT_DONE);
             return;
         }
         nt_close(true);
+        return;
+    }
+    // SAFETY: a question about the keyboard.
+    if NOTCH.edit.on.get() && vk == VK_Z && unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0 {
+        super::studio::undo();
         return;
     }
     if vk == VK_UP || vk == VK_DOWN {

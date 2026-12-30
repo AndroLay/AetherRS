@@ -10,7 +10,7 @@ pub struct Num {
     pub first: i32,
     pub min: i32,
     pub max: i32,
-    /// How much one press on minus or plus changes it.
+    /// A slider moves in steps of this.
     pub step: i32,
     pub unit: &'static str,
 }
@@ -21,9 +21,13 @@ impl Num {
         v.clamp(self.min, self.max)
     }
 
-    /// One press further, up or down.
-    pub fn next(&self, v: i32, up: bool) -> i32 {
-        self.fit(v + if up { self.step } else { -self.step })
+    /// The value at `part` (0 to 1) of a slider: whole steps, and the ends exactly.
+    pub fn at(&self, part: f32) -> i32 {
+        if part >= 0.99 {
+            return self.max;
+        }
+        let v = part.max(0.0) * (self.max - self.min) as f32 / self.step as f32;
+        self.fit(self.min + v.round() as i32 * self.step)
     }
 }
 
@@ -147,6 +151,34 @@ pub const PAGES: [(&str, &str); 8] = [
 /// Cards of the main page, in the order they have at first: `ncard_<name>`, and what they are called.
 pub const CARDS: [(&str, &str); 4] = [("clock", "Greeting and time"), ("media", "Music"), ("timer", "Focus timer"), ("system", "System")];
 
+/// Ready-made looks; each sets the same keys, so that one leaves nothing of another behind.
+pub const PRESETS: [(&str, &[(&str, &str)]); 4] = [
+    ("Balanced", &look_of(["90", "100", "100", "12", "10", "8", "0", "84", "1", "100"])),
+    ("Compact", &look_of(["80", "85", "90", "10", "8", "8", "0", "84", "1", "60"])),
+    ("Airy", &look_of(["95", "110", "105", "18", "14", "18", "1", "60", "0", "60"])),
+    ("Bold", &look_of(["100", "100", "100", "14", "10", "4", "2", "100", "2", "100"])),
+];
+
+const fn look_of(v: [&'static str; 10]) -> [(&'static str, &'static str); 10] {
+    [
+        (SIZE.key, v[0]),
+        (WIDTH.key, v[1]),
+        (HEIGHT.key, v[2]),
+        (PAD.key, v[3]),
+        (GAP.key, v[4]),
+        (CORNERS.key, v[5]),
+        (STYLE.key, v[6]),
+        (OPACITY.key, v[7]),
+        (BORDER.key, v[8]),
+        (SHADOW.key, v[9]),
+    ]
+}
+
+/// What a key of a preset is when settings.ini doesn't say anything: the value of "Balanced".
+pub fn first(key: &str) -> Option<&'static str> {
+    PRESETS[0].1.iter().find(|p| p.0 == key).map(|p| p.1)
+}
+
 /// Everything that arranging the notch can change. Reset, Undo and Cancel work with this list.
 pub const KEYS: &[&str] = &[
     "notchshape",
@@ -217,10 +249,21 @@ mod tests {
         assert_eq!(BORDER.fit(-4), 1);
         assert_eq!(ALIGN.at(0), 1, "the middle one is the center");
         assert_eq!(HOLD.at(700), 1, "a rest time of one's own shows as Normal");
-        assert_eq!(SIZE.next(118, true), 120);
-        assert_eq!(SIZE.next(70, false), 70);
+        assert_eq!((SIZE.at(-0.5), SIZE.at(0.5), SIZE.at(1.0)), (70, 95, 120));
+        assert_eq!((GAP.at(0.03), GAP.at(0.99)), (6, 20));
         assert_eq!(rgb("#0a0B10"), Some(0x0A0B10));
         assert_eq!(rgb(""), None);
+    }
+
+    #[test]
+    fn the_first_preset_is_how_the_notch_begins() {
+        for n in [&SIZE, &WIDTH, &HEIGHT, &PAD, &GAP, &CORNERS, &OPACITY, &SHADOW] {
+            assert_eq!(first(n.key), Some(n.first.to_string().as_str()), "{}", n.key);
+        }
+        assert_eq!((first(STYLE.key), first(BORDER.key)), (Some(STYLE.first), Some(BORDER.first)));
+        for (name, all) in PRESETS {
+            assert!(all.iter().all(|(k, _)| KEYS.contains(k)), "{name}");
+        }
     }
 
     #[test]

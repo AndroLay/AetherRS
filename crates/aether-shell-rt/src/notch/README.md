@@ -14,7 +14,8 @@ that rests on it opens its pages. It is one layered window with per-pixel alpha,
 | `song.rs`, `calendar.rs`, `focus.rs`, `notes.rs`, `downloads_tab.rs`, `shelf.rs`, `settings_tab.rs` | a page each |
 | `messages.rs` | messages of programs: showing one, its sound, the page with all of them |
 | `choices.rs` | the controls for what can be chosen: names, limits and first values are in `aether_schema::notch_look` |
-| `edit.rs` | arranging pages and cards, and changing the look, in the notch itself |
+| `edit.rs` | arranging pages and cards in the notch itself |
+| `studio.rs` | the panel below it while arranging: rows for the look, sliders, Undo, Cancel, Reset. It has its own place in the window (`hit_space`) |
 | `open.rs`, `act.rs`, `keys.rs` | opening and closing; what a click does; typing |
 | `shelf_drag.rs` | dragging files in and out |
 | `preview.rs` | a picture without a window, to check a build (`--notch-preview`, debug builds) |

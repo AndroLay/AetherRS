@@ -8,14 +8,15 @@ use crate::drawing::{
     mix_c, rf, rgba, stroke_rr, text,
 };
 use crate::mica::{mica_begin, surface};
-use crate::notch::state::{NTT_HOME, NTT_NOTES, NTT_TIMER, NT_IDLE, NT_OPEN};
+use crate::notch::state::{NTT_HOME, NTT_NOTES, NTT_TIMER, NT_IDLE};
 use crate::prefs::look_on;
 use crate::prelude::*;
 use crate::theme::PALETTE;
 use crate::win::{sf, w12_invalidate};
 use super::calendar::nt_cal_tab;
 use super::downloads_tab::nt_down_tab;
-use super::edit::{NT_EDIT_GAP, NT_EDIT_LANE, NT_EDIT_STUDIO_H, nt_draw_edit_bar, nt_draw_lane, nt_draw_note_edit};
+use super::edit::{NT_EDIT_LANE, nt_draw_lane, nt_draw_note_edit};
+use super::studio;
 use super::focus::{nt_timer_tab, pm, pm_state};
 use super::home::{nt_home_activity, nt_home_clock, nt_home_media, nt_home_sys, nt_home_timer};
 use super::hud::nt_status;
@@ -153,14 +154,8 @@ pub(super) fn nt_draw_open(w: f32, h: f32) {
     }
     let b0 = t1 + sf(10.0);
     let note = nt_note_visible();
-    let studio_total = if on_edit { sf(NT_EDIT_GAP + NT_EDIT_STUDIO_H) } else { 0.0 };
-    let live_h = (h - studio_total).max(b0 + sf(80.0));
     let arranged = on_edit && !on_set && tab == NTT_HOME;
-    let b1 = if arranged {
-        live_h - pad - sf(34.0) - sf(10.0)
-    } else if on_edit {
-        live_h - pad
-    } else if note {
+    let b1 = if arranged || note {
         h - pad - sf(34.0) - sf(10.0)
     } else {
         h - pad
@@ -204,7 +199,7 @@ pub(super) fn nt_draw_open(w: f32, h: f32) {
         }
         *NOTCH.columns.borrow_mut() = cards.into_iter().zip(cols).collect();
         if arranged {
-            nt_draw_note_edit(pad, live_h - pad - sf(34.0), w - pad, live_h - pad);
+            nt_draw_note_edit(pad, h - pad - sf(34.0), w - pad, h - pad);
         }
     } else if tab == NTT_CUSTOM {
         nt_custom_tab(w, pad, gap, b0, b1);
@@ -221,10 +216,7 @@ pub(super) fn nt_draw_open(w: f32, h: f32) {
     } else {
         nt_notes_tab(pad, b0, w - pad, b1);
     }
-    if on_edit {
-        let studio_t = (live_h + sf(NT_EDIT_GAP)).min(h - sf(140.0));
-        nt_draw_edit_bar(0.0, studio_t, w, h);
-    } else if note {
+    if note {
         nt_note_row(pad, h - pad - sf(34.0), w - pad, h - pad);
     }
 }
@@ -294,12 +286,18 @@ pub(super) fn notch_render() {
     };
     let shape_x = left_of(g.w);
     let shape_y = mon.top as f32 + g.y;
-    let x0 = (shape_x - m).floor() as i32;
+    // While arranging the window reaches over the panel as well.
+    let panel = studio::open().then(|| {
+        let r = studio::place(&mon, NOTCH.target.get().y, g.y + g.h);
+        rf(r.left + mon.left as f32, r.top + mon.top as f32, r.right + mon.left as f32, r.bottom + mon.top as f32)
+    });
+    let pm = sf(12.0); // room for its shadow
+    let x0 = panel.map_or(shape_x - m, |r| (shape_x - m).min(r.left - pm)).floor() as i32;
     let y0 = (shape_y - m).floor() as i32;
     let sx = shape_x - x0 as f32;
     let sy = shape_y - y0 as f32;
-    let ww = (sx + g.w + m).ceil() as i32 + 1;
-    let wh = (sy + g.h + m).ceil() as i32 + 1;
+    let ww = panel.map_or(sx + g.w + m, |r| (sx + g.w + m).max(r.right + pm - x0 as f32)).ceil() as i32 + 1;
+    let wh = panel.map_or(sy + g.h + m, |r| (sy + g.h + m).max(r.bottom + pm - y0 as f32)).ceil() as i32 + 1;
     let wr = RECT { left: x0, top: y0, right: x0 + ww, bottom: y0 + wh };
     ensure_mem(ww, wh);
     let br = RECT { left: 0, top: 0, right: ww, bottom: wh };
@@ -325,13 +323,6 @@ pub(super) fn notch_render() {
     mica_begin(h, &wr);
     let shadow_k = (crate::prefs::NOTCH_SHADOW.get().clamp(0, 100) as f32) / 100.0;
     let k = nt_k();
-    let on_edit_open = NT_STATE.get() == NT_OPEN && NOTCH.edit.on.get();
-    // Draw live Notch shell ONLY for the upper live_h portion when Notch Edit Studio floats below it!
-    let shell_h = if on_edit_open {
-        (g.h - sf(NT_EDIT_GAP + NT_EDIT_STUDIO_H) * k).max(sf(160.0) * k)
-    } else {
-        g.h
-    };
     if g.e > 0.01 && shadow_k > 0.01 {
         // Outer-only shadow matching the exact active shape so Notch / Rectangle / Dynamic NEVER show
         // a dark rounded Island capsule bleeding through behind a semi-transparent surface!
@@ -340,7 +331,7 @@ pub(super) fn notch_render() {
             let hang_rad = if crate::prefs::NOTCH_SHAPE.get() == 2 {
                 sf(crate::prefs::NOTCH_CORNERS.get() as f32)
             } else {
-                g.rad.min(shell_h * 0.5)
+                g.rad.min(g.h * 0.5)
             };
             let transparent = rgba(0, 0, 0, 0.0);
             for i in 1..=n {
@@ -348,14 +339,14 @@ pub(super) fn notch_render() {
                 let mut sc = p.shadow;
                 sc.a *= (0.34 * shadow_k / n as f32 * g.e).clamp(0.0, 0.25);
                 // Stroke-only outer halo along the exact hanging notch/rectangle contour (zero inner bleed).
-                nt_hanging(&rt, g.w, shell_h + sf(1.0), hang_rad, ear, g.loose, transparent, sc);
+                nt_hanging(&rt, g.w, g.h + sf(1.0), hang_rad, ear, g.loose, transparent, sc);
                 let _ = sw;
             }
         } else {
             for i in 1..=n {
                 let e = sf((i * 12 / n) as f32);
                 let a = (0.38 * shadow_k / n as f32 * g.e).clamp(0.0, 0.28);
-                stroke_rr(-e * 0.5, -e * 0.3 + sf(2.5), g.w + e * 0.5, shell_h + e * 0.6 + sf(2.5), g.rad + e * 0.5, p.shadow, a, e.max(1.5));
+                stroke_rr(-e * 0.5, -e * 0.3 + sf(2.5), g.w + e * 0.5, g.h + e * 0.6 + sf(2.5), g.rad + e * 0.5, p.shadow, a, e.max(1.5));
             }
         }
     }
@@ -403,18 +394,18 @@ pub(super) fn notch_render() {
         _ => p.line,
     };
     if hangs {
-        nt_hanging(&rt, g.w, shell_h, if crate::prefs::NOTCH_SHAPE.get() == 2 { sf(crate::prefs::NOTCH_CORNERS.get() as f32) } else { g.rad.min(shell_h * 0.5) }, ear, g.loose, bg_col, border_col);
+        nt_hanging(&rt, g.w, g.h, if crate::prefs::NOTCH_SHAPE.get() == 2 { sf(crate::prefs::NOTCH_CORNERS.get() as f32) } else { g.rad.min(g.h * 0.5) }, ear, g.loose, bg_col, border_col);
     } else if style == 1 || style == 2 || style == 4 || crate::hooks::wallapps_live_here() {
         // Skip static wallpaper Mica so transparent/solid/custom/live-wallpaper notch looks crisp and true.
-        fill_rr(0.0, 0.0, g.w, shell_h, g.rad, bg_col, 1.0);
+        fill_rr(0.0, 0.0, g.w, g.h, g.rad, bg_col, 1.0);
         let rr = if g.rad > 0.5 { g.rad - 0.5 } else { 0.0 };
-        bt_card(0.0, 0.0, g.w, shell_h, rr, &rgba(0, 0, 0, 0.0), &border_col, 1.0);
+        bt_card(0.0, 0.0, g.w, g.h, rr, &rgba(0, 0, 0, 0.0), &border_col, 1.0);
     } else {
         bg_col.a = bg_col.a.clamp(0.25, 1.0);
-        surface(0.0, 0.0, g.w, shell_h, g.rad, bg_col);
+        surface(0.0, 0.0, g.w, g.h, g.rad, bg_col);
         if crate::prefs::NOTCH_BORDER.get() == 2 {
             let rr = if g.rad > 0.5 { g.rad - 0.5 } else { 0.0 };
-            bt_card(0.0, 0.0, g.w, shell_h, rr, &rgba(0, 0, 0, 0.0), &border_col, 1.0);
+            bt_card(0.0, 0.0, g.w, g.h, rr, &rgba(0, 0, 0, 0.0), &border_col, 1.0);
         }
     }
     nt_hit(0.0, 0.0, g.w / k, g.h / k, NI_BODY);
@@ -479,6 +470,14 @@ pub(super) fn notch_render() {
             }
         }
         NOTCH.no_hit.set(false);
+    }
+    if let Some(r) = panel {
+        let (px, py) = (r.left - x0 as f32, r.top - y0 as f32);
+        // SAFETY: the same target; set back right after.
+        unsafe { rt.SetTransform(&Matrix3x2 { M31: px, M32: py, ..ident }) };
+        NOTCH.hit_space.set(((px - sx) / k, (py - sy) / k, 1.0 / k));
+        studio::draw(r.right - r.left, r.bottom - r.top);
+        NOTCH.hit_space.set((0.0, 0.0, 1.0));
     }
     unsafe { rt.SetTransform(&ident) };
     let hr = unsafe { rt.EndDraw(None, None) };

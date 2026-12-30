@@ -25,6 +25,7 @@ ids! {
     // Always there.
     NI_TAB = 10, 8;
     NI_BODY = 70;
+    NI_NOTHING = 98; // something that can't be used now
     NI_SET = 94; // gear button: open/close the notch Settings panel
 
     // Songs.
@@ -110,16 +111,20 @@ ids! {
     NI_EDIT_RESET = 602;
     NI_EDIT_MAIN = 616; // set active page as Main Page
     NI_EDIT_RENAME = 617; // start/commit inline rename of active page
-    NI_EDIT_CUSTOM_ADD = 618; // add/toggle custom page
     NI_EDIT_PAGE = 620, 8; // enable/disable page by PAGES index
     NI_EDIT_CARD = 640, 4; // toggle/restore card by CARDS index
     NI_EDIT_HIDE_CARD = 650, 4; // hide a card directly on the Notch
     NI_EDIT_NOTE = 655; // the line for a quick note on the main page, on or off
-    NI_EDIT_TAB = 660, 4; // Layout & Cards | Appearance | Type & Motion | Sound & Alerts
+    NI_EDIT_FINE = 656; // the sliders
+    NI_EDIT_UNDO = 657;
+    NI_EDIT_CANCEL = 658;
+    NI_EDIT_PANEL = 659; // the panel itself: a click there does nothing
+    NI_EDIT_TAB = 660, 3; // Layout & Cards | Appearance | Type & Motion
+    NI_EDIT_PRESET = 670, 4;
     NI_EDIT_ALL_SET = 665; // Open full Settings > Personalisation > Notch
 
     // Numbers and choices of `notch_look`, see `choices`.
-    NI_NUM = 1000, 320;
+    NI_NUM = 1000, 10; // a slider each
     NI_PICK = 1400, 176;
     NI_FLAG = 1600, 9;
 }

@@ -47,10 +47,6 @@ pub fn notch_hotkey() {
     }
 }
 
-/// Forget the cached notchnotif/notchonly so they are re-read from settings.ini (AetherRS Settings).
-pub fn notch_cfg_reset() {
-}
-
 // Redraw; when the content size changes (e.g. the equalizer appears), the island animates to the new size.
 pub fn notch_invalidate() {
     let wnd = NT_WND.get();
@@ -152,10 +148,7 @@ pub(super) fn nt_close(restore_focus: bool) {
         return;
     }
     if NT_STATE.get() == NT_OPEN {
-        NOTCH.edit.on.set(false);
-        NOTCH.edit.drag_kind.set(0);
-        NOTCH.edit.dragging.set(false);
-        NOTCH.edit.rename.set(-1);
+        super::studio::leave();
         NOTCH.msg.expanded.set(0);
         NOTCH.msg.scroll.set(0.0);
         let _ = unsafe { KillTimer(Some(wnd), 3) };

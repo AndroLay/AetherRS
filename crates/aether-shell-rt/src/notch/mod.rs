@@ -25,6 +25,7 @@ mod shelf;
 mod shelf_drag;
 mod song;
 mod state;
+mod studio;
 mod window;
 
 pub use crate::notifications::NtNotif;
@@ -34,7 +35,7 @@ pub use home::sys_net_label_max;
 pub use hud::{notch_battery_alert, notch_plug, notch_power, notch_text, notch_volume};
 pub use messages::{notch_alert, notch_missing_app, notch_notify};
 pub use notes::note_append;
-pub use open::{notch_cfg_reset, notch_hotkey, notch_invalidate, notch_open_notifications, nt_show_temp};
+pub use open::{notch_hotkey, notch_invalidate, notch_open_notifications, nt_show_temp};
 pub use pages::{PAGES, chosen, home_columns, reorder_slot};
 pub use place::{EdgeHold, EdgeSample, edge_rel, notch_follow_bars};
 #[cfg(debug_assertions)]
