@@ -8,6 +8,7 @@ mod disk;
 mod find;
 mod journal;
 mod map;
+pub(crate) mod marks;
 mod order;
 mod plain;
 mod read;
@@ -170,6 +171,13 @@ fn unpack_size(n: u32) -> u64 {
 /// A FILETIME in minutes: enough for a filter that asks for days, in half the room.
 fn minutes(date: u64) -> u32 {
     (date / 600_000_000) as u32
+}
+
+/// Minutes since 1601, as they are in the list.
+pub(crate) fn now() -> u32 {
+    const TO_1970: u64 = 11_644_473_600 / 60;
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    (since.as_secs() / 60 + TO_1970) as u32
 }
 
 fn letter(root: &str) -> char {

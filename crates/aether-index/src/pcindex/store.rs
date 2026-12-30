@@ -8,62 +8,71 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use aether_core::wide::{pcw, to_wide_z};
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::core::Owned;
 
-use super::Index;
+use super::{Index, marks};
 
-fn place() -> Option<PathBuf> {
+const NAME: &str = "names";
+
+pub(super) fn place() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("AetherRS"))
 }
 
-/// The number in `names-7.idx`. Before 0.8.0 there was only `names.idx`.
-pub(super) fn number(name: &str) -> Option<u64> {
-    match name.strip_prefix("names")?.strip_suffix(".idx")? {
+/// The number in `names-7.idx`, for the name "names". Before 0.8.0 there was only `names.idx`.
+pub(super) fn number(file: &str, name: &str) -> Option<u64> {
+    match file.strip_prefix(name)?.strip_suffix(".idx")? {
         "" => Some(0),
         n => n.strip_prefix('-')?.parse().ok(),
     }
 }
 
-/// All lists in the folder, the newest first.
-pub(super) fn lists(dir: &Path) -> Vec<(u64, PathBuf)> {
+/// All files of this name in the folder, the newest first.
+pub(super) fn lists(dir: &Path, name: &str) -> Vec<(u64, PathBuf)> {
     let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
-    let mut out: Vec<_> = files.filter_map(|f| Some((number(f.file_name().to_str()?)?, f.path()))).collect();
+    let mut out: Vec<_> = files.filter_map(|f| Some((number(f.file_name().to_str()?, name)?, f.path()))).collect();
     out.sort_unstable_by(|a, b| b.cmp(a));
     out
 }
 
-/// The newest list that can be read. The others are deleted, except those another program still has open.
-pub(super) fn newest(dir: &Path) -> Option<Index> {
-    let lists = lists(dir);
-    let (at, index) = lists.iter().enumerate().find_map(|(at, (_, path))| Some((at, Index::load(path)?)))?;
+/// The newest one that can be read. The others are deleted, except those another program still has open.
+pub(super) fn newest<T>(dir: &Path, name: &str, load: fn(&Path) -> Option<T>) -> Option<T> {
+    let lists = lists(dir, name);
+    let (at, newest) = lists.iter().enumerate().find_map(|(at, (_, path))| Some((at, load(path)?)))?;
     // The one before `at` can be a newer list than this, written a moment ago and not yet readable: only the older ones go.
     for (_, path) in &lists[at + 1..] {
         let _ = std::fs::remove_file(path);
     }
-    Some(index)
+    Some(newest)
+}
+
+/// Where the next one goes.
+pub(super) fn next(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}-{}.idx", lists(dir, name).first().map_or(1, |(n, _)| n + 1)))
 }
 
 /// Write a list as the newest one, and go on with what is on disk instead of what is in memory.
 pub(super) fn keep(dir: &Path, index: Index) -> Index {
-    let next = lists(dir).first().map_or(1, |(n, _)| n + 1);
-    let path = dir.join(format!("names-{next}.idx"));
+    let path = next(dir, NAME);
     index.save(&path).ok().and_then(|_| Index::load(&path)).unwrap_or(index)
 }
 
 /// The list as it was last written, without a look at what changed since.
 pub fn saved() -> Option<Index> {
-    newest(&place()?)
+    newest(&place()?, NAME, Index::load)
 }
 
 /// When the list was last written. None: there is none.
 pub fn written() -> Option<SystemTime> {
-    let (_, path) = lists(&place()?).into_iter().next()?;
+    let (_, path) = lists(&place()?, NAME).into_iter().next()?;
     std::fs::metadata(path).ok()?.modified().ok()
 }
 
 /// Delete everything that was kept here.
 pub fn forget() {
     let Some(dir) = place() else { return };
-    for (_, path) in lists(&dir) {
+    for (_, path) in [lists(&dir, NAME), lists(&dir, marks::NAME)].concat() {
         let _ = std::fs::remove_file(path);
     }
     let _ = std::fs::remove_dir(dir); // only when nothing else is in it
@@ -157,6 +166,7 @@ pub fn cached_current() -> Option<Arc<Index>> {
 /// The search is closed: free the memory.
 pub fn release_cache() {
     *cached() = None;
+    marks::release();
 }
 
 /// Make or update the index in a small program of its own, with low priority: no memory stays behind here.
@@ -167,19 +177,29 @@ pub fn build_aside() {
     let _ = std::process::Command::new(exe).arg("index").creation_flags(0x0800_0000 | 0x0000_4000).spawn();
 }
 
-/// `aether index`: only one at a time.
-pub fn run_aside() -> i32 {
-    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
-    let name = to_wide_z("AetherRS-NameIndex");
-    // SAFETY: a named mutex held until this program ends.
-    let held = unsafe { windows::Win32::System::Threading::CreateMutexW(None, true, pcw(&name)) };
-    // SAFETY: directly after the call above.
-    if held.is_err() || unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        return 0;
+/// Only one program at a time does this work, as long as the answer is kept. None: another one does it.
+pub(super) fn alone(work: &str) -> Option<Owned<HANDLE>> {
+    let name = to_wide_z(work);
+    // SAFETY: a named mutex, closed when it is dropped; the last error belongs to the call before.
+    unsafe {
+        let held = Owned::new(CreateMutexW(None, true, pcw(&name)).ok()?);
+        (GetLastError() != ERROR_ALREADY_EXISTS).then_some(held)
     }
-    let Some(dir) = place() else { return 1 };
+}
+
+/// `aether index`: the names, and then what is in the files of the folders that were chosen for it.
+pub fn run_aside() -> i32 {
+    match names() {
+        Some(index) => marks::renew(&index),
+        None => return 0,
+    }
+    0
+}
+
+fn names() -> Option<Index> {
+    let (_alone, dir) = (alone("AetherRS-NameIndex")?, place()?);
     let t = Instant::now();
-    let index = match newest(&dir) {
+    let index = match newest(&dir, NAME, Index::load) {
         None => rebuild(true),
         Some(old) => match old.refresh(&roots(), true) {
             Some(new) if is_worth_it(&new) => keep(&dir, new),
@@ -188,5 +208,5 @@ pub fn run_aside() -> i32 {
         },
     };
     println!("{} files and folders, {} ms", index.len(), t.elapsed().as_millis());
-    0
+    Some(index)
 }

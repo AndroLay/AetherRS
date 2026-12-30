@@ -14,6 +14,7 @@ are read again.
 | `disk.rs` | Saves and loads it; a damaged file is refused |
 | `map.rs` | Numbers and names that are in memory or in a file mapped into it |
 | `find.rs` | Finds names in it: candidates, check, score, keep the best |
+| `marks.rs` | What is in the files of chosen folders, so that `content:` opens fewer of them. Off unless somebody chooses a folder |
 | `trail.rs` | Remembers which folders have nothing with the words, so that the next letter looks only at the others |
 | `plain.rs` | Names with letters outside plain Latin, once more in the form they are compared in |
 | `tags.rs` | The tags of File Explorer, only read here |

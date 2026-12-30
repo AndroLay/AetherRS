@@ -71,6 +71,8 @@ impl Drop for Map {
 pub(super) unsafe trait Plain: Copy {}
 // SAFETY: one byte.
 unsafe impl Plain for u8 {}
+// SAFETY: as above.
+unsafe impl Plain for u64 {}
 
 /// A list of such numbers.
 #[derive(Debug)]

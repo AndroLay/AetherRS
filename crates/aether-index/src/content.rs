@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use crate::fold::fold;
+use crate::pcindex::marks;
 use crate::search::Word;
 use crate::text::{Looking, pieces};
 
@@ -145,6 +146,9 @@ fn document(ext: &str) -> Option<fn(&str) -> bool> {
 
 /// Does the file have all these words in its text? None: `stop` said so before that was clear.
 pub fn file_has(p: &Path, words: &[Word], stop: &dyn Fn() -> bool) -> Option<bool> {
+    if !marks::can_have(p, words) {
+        return Some(false);
+    }
     let mut looking = Looking::new(words);
     let longest = looking.longest();
     read_text(p, longest, stop, &mut |text| {
@@ -156,7 +160,7 @@ pub fn file_has(p: &Path, words: &[Word], stop: &dyn Fn() -> bool) -> Option<boo
 
 /// Give the text of a file to `each`, piece by piece, until it doesn't want more. A file that is only in the cloud isn't opened. False:
 /// there may be text in it that couldn't be read. None: `stop` said so.
-fn read_text(p: &Path, longest: usize, stop: &dyn Fn() -> bool, each: &mut dyn FnMut(&str) -> bool) -> Option<bool> {
+pub(crate) fn read_text(p: &Path, longest: usize, stop: &dyn Fn() -> bool, each: &mut dyn FnMut(&str) -> bool) -> Option<bool> {
     let about = std::fs::metadata(p).ok().filter(|m| !m.is_dir() && m.len() > 0 && m.file_attributes() & CLOUD_ONLY == 0);
     let Some(about) = about.filter(|_| !known_binary(p)) else { return Some(false) };
     let Some(parts) = document(&ext_of(p)) else {

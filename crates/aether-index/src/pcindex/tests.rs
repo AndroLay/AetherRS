@@ -185,16 +185,16 @@ fn changes_are_put_on_top_of_a_saved_list() {
     let new = store::keep(&kept, new);
     assert_eq!((all(&new), new.changed()), (want, 0));
     drop(old);
-    assert_eq!(store::lists(&kept).first().map(|l| l.0), Some(2));
+    assert_eq!(store::lists(&kept, "names").first().map(|l| l.0), Some(2));
     // A damaged newest list doesn't hide the one before it.
     std::fs::write(kept.join("names-3.idx"), b"AEPCIX03").unwrap();
-    assert_eq!(all(&store::newest(&kept).unwrap()), all(&new));
+    assert_eq!(all(&store::newest(&kept, "names", Index::load).unwrap()), all(&new));
 }
 
 #[test]
 fn lists_are_numbered() {
     for (name, want) in [("names.idx", Some(0)), ("names-12.idx", Some(12)), ("names-.idx", None), ("names-1.tmp4", None), ("search.idx", None)] {
-        assert_eq!(store::number(name), want, "{name}");
+        assert_eq!(store::number(name, "names"), want, "{name}");
     }
 }
 

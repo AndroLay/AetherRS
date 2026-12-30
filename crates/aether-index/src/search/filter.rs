@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::kind::CatFilter;
 use super::word::Word;
+use crate::pcindex::now;
 
 /// What a list of files already knows about one of them.
 #[derive(Clone, Copy, Default)]
@@ -184,13 +185,6 @@ fn is_younger(path: &Path, made: bool, secs: u64) -> bool {
     let Ok(when) = (if made { about.created() } else { about.modified() }) else { return false };
     // A time in the future counts as now.
     std::time::SystemTime::now().duration_since(when).map_or(true, |age| age.as_secs() <= secs)
-}
-
-/// Minutes since 1601, as in `About`.
-fn now() -> u32 {
-    const TO_1970: u64 = 11_644_473_600 / 60;
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    (since.as_secs() / 60 + TO_1970) as u32
 }
 
 fn is_hidden(path: &Path) -> bool {
