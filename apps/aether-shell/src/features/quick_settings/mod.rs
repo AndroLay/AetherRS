@@ -6,9 +6,11 @@ pub mod layout;
 mod levels;
 mod more;
 pub mod pages;
+mod parts;
 #[cfg(debug_assertions)]
 pub mod preview;
 pub mod radio;
+mod sound;
 mod state;
 mod tiles;
 mod view;
@@ -46,6 +48,12 @@ static STATE: SyncCell<RefCell<State>> = SyncCell::new(RefCell::new(State::NEW))
 /// The only way to the data. `f` calls nothing that can send a message, and nothing that draws.
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     f(&mut STATE.borrow_mut())
+}
+
+fn repaint() {
+    if !PAN.get().0.is_null() {
+        w12_invalidate(PAN.get(), None, false);
+    }
 }
 
 /// A short message over the header.

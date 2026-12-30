@@ -3,7 +3,8 @@
 
 use crate::shell::prelude::*;
 use super::tiles::*;
-use super::{radio, with};
+use super::parts::*;
+use super::{radio, repaint, with};
 use super::pages::*;
 use crate::shell::{nightlight, qs_link, qs_ops, theme_fade};
 use crate::features::power;
@@ -58,12 +59,6 @@ fn wipe(s: &mut String) {
     unsafe { s.as_bytes_mut() }.fill(0);
     std::hint::black_box(&s);
     s.clear();
-}
-
-fn repaint() {
-    if !PAN.get().0.is_null() {
-        w12_invalidate(PAN.get(), None, false);
-    }
 }
 
 /// Title, line below it, and the switch in the header if there is one.

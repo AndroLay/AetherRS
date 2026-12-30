@@ -2,6 +2,8 @@
 
 use super::brightness::Brightness;
 use super::pages::SUB_NONE;
+use super::sound::Sound;
+use std::rc::Rc;
 use std::time::Instant;
 
 /// How long a page slides in.
@@ -61,6 +63,9 @@ pub struct State {
     pub track: (f32, f32),
     pub vol_row: (f32, f32),
     pub bri_row: (f32, f32),
+    /// The sound page: its lists, and left and right of the programs' sliders.
+    pub sound: Option<Rc<Sound>>,
+    pub app_bar: (f32, f32),
     /// Small steps of a touchpad above a slider, until they make a whole one.
     wheel: i32,
     toast: String,
@@ -91,6 +96,8 @@ impl State {
         track: (0.0, 0.0),
         vol_row: (0.0, 0.0),
         bri_row: (0.0, 0.0),
+        sound: None,
+        app_bar: (0.0, 0.0),
         wheel: 0,
         toast: String::new(),
         toast_until: 0,
