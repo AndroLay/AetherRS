@@ -8,5 +8,5 @@ mod query;
 mod score;
 
 pub use kind::{CatFilter, has_ext};
-pub use query::{Passed, Query};
+pub use query::{Passed, Query, filters_in};
 pub(crate) use score::rank;

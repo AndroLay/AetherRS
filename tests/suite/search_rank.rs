@@ -1,14 +1,21 @@
-//! File search matching (`fastsearch`) with realistic names. Pure: no index, no disk.
+//! File search matching (`aether_index::search`) with realistic names. Pure: no index, no disk.
 //! Run with `cargo test --test search_rank`.
 
-use aether_rs::fastsearch::{filter_query_matches, filter_query_matches_with_size, name_relevance};
+use aether_index::query::{contains_icase, name_relevance};
+use aether_index::search::{Passed, Query};
 use aether_rs::search::{
     w12_search_build_fields, w12_search_fuzzy, w12_search_make_query, w12_search_score, w12_usage_boost, W12SearchQuery,
 };
 
-/// Matches `name` in folder `dir` for `query`, with the same lowercasing the window applies.
+/// Is `name` in folder `dir` found with `query`?
 fn hit(name: &str, dir: &str, query: &str) -> bool {
-    filter_query_matches(&name.to_lowercase(), &dir.to_lowercase(), &query.to_lowercase())
+    hit_with_size(name, dir, 0, query)
+}
+
+fn hit_with_size(name: &str, dir: &str, size: u64, query: &str) -> bool {
+    let q = Query::parse(query);
+    q.words().iter().all(|w| contains_icase(name, w) || contains_icase(dir, w))
+        && q.passes(name, false, size, || dir.into(), || false) == Passed::Yes
 }
 
 #[test]
@@ -63,8 +70,8 @@ fn typos_are_not_matched() {
 
 #[test]
 fn empty_query_matches_everything() {
-    assert!(filter_query_matches("anything", "dir", ""));
-    assert!(filter_query_matches("anything", "dir", "   "));
+    assert!(hit("anything", "dir", ""));
+    assert!(hit("anything", "dir", "   "));
 }
 
 #[test]
@@ -75,6 +82,8 @@ fn negative_and_extension_operators() {
     assert!(!hit("a.pdfx", r"C:\", "*.pdf"));
     assert!(hit("main.rs", r"C:\", "ext:rs,toml"));
     assert!(!hit("main.md", r"C:\", "ext:rs,toml"));
+    assert!(hit("main.rs", r"C:\proj\src", "*.rs proj"));
+    assert!(hit("cargo.toml", r"C:\proj", "toml"));
 }
 
 #[test]
@@ -85,8 +94,8 @@ fn quoted_phrase_keeps_word_order() {
 
 #[test]
 fn size_operator_uses_stored_size() {
-    assert!(filter_query_matches_with_size("disk.iso", r"C:\", 2 * 1024 * 1024 * 1024, "size:>1gb"));
-    assert!(!filter_query_matches_with_size("note.txt", r"C:\", 512, "size:>1mb"));
+    assert!(hit_with_size("disk.iso", r"C:\", 2 * 1024 * 1024 * 1024, "size:>1gb"));
+    assert!(!hit_with_size("note.txt", r"C:\", 512, "size:>1mb"));
 }
 
 /// Start-menu score (`search.rs`) of an app or setting name for `query`; 0 means no match.

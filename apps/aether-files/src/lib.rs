@@ -17,10 +17,6 @@ pub mod copy_dlg {
     pub use aether_shell_core::file_locks as problem;
     pub use aether_shell_core::file_locks::undo_journal_path;
 }
-pub mod fastsearch {
-    pub use aether_index::live::{find_live, pc_roots};
-    pub use aether_index::query::split_query_tokens;
-}
 pub mod media {
     pub use aether_schema::{AUDIO_EXTS as AUDIO, VIDEO_EXTS as VIDEO};
 }

@@ -10,7 +10,6 @@ use std::time::Instant;
 use super::read::{spread, threads};
 use super::{Ask, BULK, Hits, Index, Item, NONE, Sort, unpack_size};
 use crate::fold::natural_cmp;
-use crate::query::contains_folded;
 use crate::search::{Passed, rank};
 
 /// So many folders are looked at in one go.
@@ -75,7 +74,7 @@ impl Index {
             if ask.under.contains(&(i as u32)) {
                 has |= IN;
             }
-            known[i] = has | words_in(self.dir_name(d), ask.query.words(), has);
+            known[i] = has | ask.query.words_in(self.dir_name(d), has);
         }
         known
     }
@@ -104,25 +103,10 @@ impl Index {
     }
 }
 
-/// Which words are in the text, one bit each. Those in `known` are not looked for again.
-fn words_in(text: &str, words: &[String], known: u64) -> u64 {
-    let mut out = 0;
-    for (i, w) in words.iter().enumerate() {
-        if known & (1 << i) == 0 && contains_folded(text, w) {
-            out |= 1 << i;
-        }
-    }
-    out
-}
-
-fn has_all(text: &str, words: &[String], known: u64) -> bool {
-    words.iter().enumerate().all(|(i, w)| known & (1 << i) != 0 || contains_folded(text, w))
-}
-
 impl Search<'_> {
     /// Add what fits in one folder, and give the number of it. The folder itself counts as one of the names.
     fn folder(&self, i: u32, out: &mut Vec<Hit>) -> usize {
-        let (index, words) = (self.index, self.ask.query.words());
+        let index = self.index;
         let known = self.known[i as usize];
         if known & IN == 0 {
             return 0;
@@ -130,7 +114,7 @@ impl Search<'_> {
         let d = &index.dirs[i as usize];
         // Most folders have none of the words anywhere: one look at all their names together settles that.
         let end = if d.count == 0 { d.name + d.len } else { index.files[(d.first + d.count) as usize - 1].end };
-        if !has_all(&index.pool[d.name as usize..end as usize], words, known) {
+        if !self.ask.query.has_words(&index.pool[d.name as usize..end as usize], known) {
             return 0;
         }
         let before = out.len();
@@ -157,7 +141,7 @@ impl Search<'_> {
     /// Does the name have the words its path doesn't have, and does the file fit the filters?
     fn fits<'p>(&self, it: Item, name: &str, known: u64, size: u64, dir: impl FnOnce() -> Cow<'p, str>) -> bool {
         let (ask, is_dir) = (self.ask, it.file == NONE);
-        if !has_all(name, ask.query.words(), known) || !(ask.keep)(name, is_dir) {
+        if !ask.query.has_words(name, known) || !(ask.keep)(name, is_dir) {
             return false;
         }
         match ask.query.passes(name, is_dir, size, dir, || Instant::now() > ask.until) {

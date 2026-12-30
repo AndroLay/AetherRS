@@ -31,6 +31,7 @@ All notable changes to **AetherRS** are documented in this file.
 - Right-clicking and dragging on the desktop work while a live wallpaper runs.
 - The notch returns to its place when the taskbar has been at the top, left or right and moves back.
 - A pinned program that is being moved in Start no longer sticks to the pointer when something else takes over the mouse.
+- Searching in File Explorer works the same while the list of file names is still being made and in folders outside it: `tag:`, `content:`, `created:`, `hidden:` and `date:this week` count there too.
 - The buttons of the calendar in the notch do what they say. Previous, next, today and the events used to change the notch's colour, opacity or style.
 - *More options* is always there in the right-click menu of apps in Start.
 - **Search** in File Explorer, Start and Fast Search finds names in any case and with or without accents, in Russian, Greek and other alphabets too, ranks them the same way, and says when results may be missing.

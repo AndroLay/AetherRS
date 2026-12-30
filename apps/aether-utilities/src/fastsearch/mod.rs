@@ -49,7 +49,7 @@ fn accent_color() -> Color {
 }
 
 use aether_index::pcindex::Ask;
-use aether_index::search::{CatFilter, Query};
+use aether_index::search::{CatFilter, Query, has_ext};
 const CAT_PRIMARY: [CatFilter; 5] = [CatFilter::All, CatFilter::Folders, CatFilter::Apps, CatFilter::Docs, CatFilter::Media];
 const CAT_EXTRA: [CatFilter; 5] = [CatFilter::Pictures, CatFilter::Videos, CatFilter::Audio, CatFilter::Archives, CatFilter::Code];
 
@@ -114,14 +114,6 @@ impl SizeFilter {
         }
     }
 }
-
-/// Shared search folding, case-insensitive match, token splitting, relevance ranking, and live search (`aether-index`).
-pub use aether_index::query::name_relevance;
-pub use aether_index::search::has_ext;
-pub use aether_index::live::{
-    filter_query_matches, filter_query_matches_with_size, find_live,
-    match_token_core, pc_roots, Found,
-};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum SortCol {
@@ -1423,19 +1415,4 @@ pub fn run() -> i32 {
     }
     STATE.with(|c| *c.borrow_mut() = None);
     0
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn power_user_search_operators_work() {
-        assert!(filter_query_matches_with_size("main.rs", r"D:\Dev\AetherRS\src", 4096, "ext:rs folder:src"));
-        assert!(!filter_query_matches_with_size("main.rs", r"D:\Dev\AetherRS\docs", 4096, "ext:rs folder:src"));
-        assert!(filter_query_matches_with_size("video.mp4", r"C:\Users\Me\Videos", 25 * 1024 * 1024, "size:>10mb *.mp4"));
-        assert!(!filter_query_matches_with_size("clip.mp4", r"C:\Users\Me\Videos", 5 * 1024 * 1024, "size:>10mb *.mp4"));
-        assert!(filter_query_matches_with_size("note.txt", r"C:\Users\Me\Documents", 200 * 1024, "size:<500kb"));
-        assert!(!filter_query_matches_with_size("note.txt", r"C:\Users\Me\Documents", 200 * 1024, "size:>notanumber"));
-    }
 }

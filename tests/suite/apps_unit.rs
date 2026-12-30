@@ -150,13 +150,8 @@ fn media_subtitles_and_m3u_playlists() {
 }
 
 #[test]
-fn fastsearch_query_matcher_and_installer_bundle_roundtrip() {
-    use aether_rs::fastsearch::filter_query_matches;
+fn installer_bundle_roundtrip() {
     use aether_rs::installer::{pack_bundle, read_embedded_bundle};
-
-    assert!(filter_query_matches("main.rs", "c:\\proj\\src", "*.rs proj"));
-    assert!(!filter_query_matches("main.txt", "c:\\proj\\src", "*.rs"));
-    assert!(filter_query_matches("cargo.toml", "c:\\proj", "toml"));
 
     let sb = std::env::temp_dir().join(format!("aetherrs_pkg_unit_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&sb);

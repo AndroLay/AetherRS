@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -27,8 +28,9 @@ use crate::files::chrome;
 use crate::files::popup::{show_animated_menu, FmMenuItem};
 use crate::files::state::FmWin;
 use crate::pcindex::{self, Ask, Sort};
-use aether_index::search::Query;
 use aether_index::fold::natural_cmp;
+use aether_index::live;
+use aether_index::search::{Query, filters_in};
 use crate::wide::{pcw, to_wide, to_wide_z};
 
 const CLASS: PCWSTR = w!("AetherRSFilesSearchView");
@@ -75,7 +77,8 @@ enum SortCol {
 enum Hit {
     ToggleScope,
     AddFilter,
-    RemoveChip(String),
+    /// Where the filter is in the text of the search.
+    RemoveFilter(Range<usize>),
     ClearAll,
     Sort(SortCol),
     Row(usize),
@@ -354,11 +357,11 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
     // Fallback when index does not exist yet or folder is unindexed (closed cache/network/removable):
     // parallel multi-threaded disk scan with bounded time budget.
     let roots = if scope_pc || root.starts_with("::") || root.is_empty() {
-        crate::fastsearch::pc_roots()
+        live::pc_roots()
     } else {
         vec![PathBuf::from(root)]
     };
-    let found = crate::fastsearch::find_live(roots, &clean_q, RESULT_LIMIT, Duration::from_millis(1800), true);
+    let found = live::find_live(roots, &clean_q, RESULT_LIMIT, Duration::from_millis(1800), true);
     let mut rows: Vec<HitRow> = found
         .hits
         .into_iter()
@@ -393,52 +396,10 @@ fn sort_rows(rows: &mut [HitRow], col: SortCol, asc: bool) {
     }
 }
 
-/// Extract active structured filter chips from the query string for display in the filter bar.
-fn parse_chips(query: &str) -> Vec<String> {
-    let mut chips = Vec::new();
-    let norm = query
-        .replace("date:this week", "date:this_week")
-        .replace("date:this month", "date:this_month")
-        .replace("date:this year", "date:this_year");
-    for tok in crate::fastsearch::split_query_tokens(&norm) {
-        let low = tok.to_ascii_lowercase();
-        if low.starts_with("scope:") {
-            continue;
-        }
-        if low.starts_with("kind:")
-            || low.starts_with("type:")
-            || low.starts_with("date:")
-            || low.starts_with("modified:")
-            || low.starts_with("created:")
-            || low.starts_with("size:")
-            || low.starts_with("ext:")
-            || low.starts_with("*.")
-            || low.starts_with("tag:")
-            || low.starts_with("content:")
-            || low.starts_with("hidden:")
-            || low.starts_with("in:")
-            || low.starts_with("folder:")
-        {
-            chips.push(tok.replace('_', " "));
-        }
-    }
-    chips
-}
-
-fn remove_chip_from_query(query: &str, chip: &str) -> String {
-    let norm_chip = chip.to_ascii_lowercase();
-    let low = query.to_ascii_lowercase();
-    if let Some(pos) = low.find(&norm_chip) {
-        let mut out = String::with_capacity(query.len());
-        out.push_str(query[..pos].trim_end());
-        let after = query[pos + chip.len()..].trim_start();
-        if !out.is_empty() && !after.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(after);
-        return out.trim().to_string();
-    }
-    query.to_string()
+/// The search without one of its filters.
+fn without_filter(query: &str, filter: Range<usize>) -> String {
+    let (before, after) = (query.get(..filter.start).unwrap_or(query).trim_end(), query.get(filter.end..).unwrap_or("").trim_start());
+    format!("{before} {after}").trim().to_string()
 }
 
 fn ensure_icon(h: HWND, p: &mut Page, full_path: &str, is_dir: bool, size: u64, mtime: u64) -> i32 {
@@ -527,9 +488,8 @@ fn paint(h: HWND, dc: HDC) {
     let right_limit = cw - d(12) - st_w - clr_w - d(10);
 
     // Active filter chips (click to remove)
-    let chips = parse_chips(&p.query);
-    for chip in chips {
-        let lbl = format!("{chip} \u{00D7}");
+    for (place, filter) in filters_in(&p.query) {
+        let lbl = format!("{} \u{00D7}", filter.replace('_', " "));
         let w_c = chrome::text_width(mem, &to_wide(&lbl), f_sub) + d(18);
         if x + w_c > right_limit {
             break;
@@ -539,7 +499,7 @@ fn paint(h: HWND, dc: HDC) {
         let bg = chrome::blend(pal.tabrow, acc, if p.hot == Some(ci) { 0.34 } else { 0.20 });
         chrome::round_fill(mem, &cr, d(11), bg);
         chrome::text(mem, &cr, crate::lang::keep(&lbl), pal.text, f_sub, mid);
-        hits.push((cr, Hit::RemoveChip(chip)));
+        hits.push((cr, Hit::RemoveFilter(place)));
         x = cr.right + d(5);
     }
 
@@ -939,8 +899,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             Hit::AddFilter => {
                                 action = Some((p.frame, 2u8, String::new(), String::new(), false, rect));
                             }
-                            Hit::RemoveChip(ch) => {
-                                let next_q = remove_chip_from_query(&p.query, &ch);
+                            Hit::RemoveFilter(place) => {
+                                let next_q = without_filter(&p.query, place);
                                 action = Some((p.frame, 3u8, p.root.clone(), next_q, p.scope_pc, rect));
                             }
                             Hit::ClearAll => {

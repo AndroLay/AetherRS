@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use super::filter::{Cost, Filter, Want};
 use crate::fold::fold;
+use crate::query::contains_folded;
 
 /// More words than this are not looked at.
 const MAX_WORDS: usize = 32;
@@ -72,6 +73,22 @@ impl Query {
         &self.words
     }
 
+    /// Which words are in the text, one bit each. Those in `known` are not looked for again.
+    pub(crate) fn words_in(&self, text: &str, known: u64) -> u64 {
+        let mut out = 0;
+        for (i, w) in self.words.iter().enumerate() {
+            if known & (1 << i) == 0 && contains_folded(text, w) {
+                out |= 1 << i;
+            }
+        }
+        out
+    }
+
+    /// Does the text have all words that are not in `known`?
+    pub(crate) fn has_words(&self, text: &str, known: u64) -> bool {
+        self.words.iter().enumerate().all(|(i, w)| known & (1 << i) != 0 || contains_folded(text, w))
+    }
+
     /// Does the file fit all filters? The words are not looked at. `dir` gives the path of its folder and is only asked when a
     /// filter needs it, `late` only before one that asks the disk.
     pub fn passes<'a>(&self, name: &str, is_dir: bool, size: u64, dir: impl FnOnce() -> Cow<'a, str>, late: impl Fn() -> bool) -> Passed {
@@ -93,6 +110,18 @@ impl Query {
         }
         Passed::Yes
     }
+}
+
+/// The filters in a text and where each is, to show them on their own and to take one out again.
+pub fn filters_in(text: &str) -> Vec<(Range<usize>, String)> {
+    const NAMES: [&str; 13] =
+        ["ext", "folder", "in", "type", "is", "kind", "size", "modified", "date", "created", "content", "tag", "hidden"];
+    let known = |part: &str| {
+        let body = part.trim_start_matches(['-', '!']);
+        let name = body.split(':').next().unwrap_or("");
+        body.starts_with("*.") || (name.len() < body.len() && NAMES.contains(&name))
+    };
+    parts(text).into_iter().filter(|(_, part)| known(&part.to_lowercase())).collect()
 }
 
 /// The parts of a search and where each is in the text. Spaces divide, except inside quotes and in "date:this week".
@@ -168,6 +197,30 @@ mod tests {
         assert_eq!(cost, [Cost::Name, Cost::Name, Cost::Path, Cost::Path, Cost::Read], "cheap ones first");
         assert!(Query::parse("  - scope:pc hidden:maybe").is_empty());
         assert_eq!(Query::parse(&"a ".repeat(99)).words().len(), MAX_WORDS);
+    }
+
+    #[test]
+    fn filters_can_be_shown_and_taken_out() {
+        let text = "beach -ext:png date:this week \"in:My files\" scope:pc 12:30";
+        let found = filters_in(text);
+        let shown: Vec<&str> = found.iter().map(|f| f.1.as_str()).collect();
+        assert_eq!(shown, ["-ext:png", "date:this week", "in:My files"]);
+        let mut left = text.to_string();
+        left.replace_range(found[1].0.clone(), "");
+        assert_eq!(cut(&left), ["beach", "-ext:png", "in:My files", "scope:pc", "12:30"]);
+    }
+
+    #[test]
+    fn filters_look_at_name_folder_and_size() {
+        let fits = |name: &str, dir: &'static str, size: u64, q: &str| {
+            Query::parse(q).passes(name, false, size, || Cow::Borrowed(dir), || false) == Passed::Yes
+        };
+        assert!(fits("main.rs", r"D:\Dev\AetherRS\src", 4096, "ext:rs folder:src"));
+        assert!(!fits("main.rs", r"D:\Dev\AetherRS\docs", 4096, "ext:rs folder:src"));
+        assert!(fits("video.mp4", r"C:\Users\Me\Videos", 25 << 20, "size:>10mb *.mp4"));
+        assert!(!fits("clip.mp4", r"C:\Users\Me\Videos", 5 << 20, "size:>10mb *.mp4"));
+        assert!(fits("note.txt", r"C:\Users\Me\Documents", 200 << 10, "size:<500kb"));
+        assert!(!fits("note.txt", r"C:\Users\Me\Documents", 200 << 10, "size:>notanumber"));
     }
 
     #[test]

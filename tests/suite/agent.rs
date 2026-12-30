@@ -203,7 +203,7 @@ fn arguments_for_programs_are_quoted() {
 
 #[test]
 fn live_search_finds_new_files() {
-    use aether_rs::fastsearch::find_live;
+    use aether_index::live::find_live;
     let d = std::env::temp_dir().join(format!("aether-find-{}", std::process::id()));
     std::fs::create_dir_all(d.join("sub")).unwrap();
     std::fs::create_dir_all(d.join("target")).unwrap();

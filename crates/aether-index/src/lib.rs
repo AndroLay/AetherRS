@@ -48,33 +48,6 @@ pub mod query {
         false
     }
 
-    /// Split query into whitespace tokens while keeping `"quoted phrases"` intact.
-    pub fn split_query_tokens(q: &str) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut cur = String::new();
-        let mut in_q = false;
-        for ch in q.chars() {
-            match ch {
-                '"' => {
-                    in_q = !in_q;
-                    if !in_q && !cur.is_empty() {
-                        out.push(std::mem::take(&mut cur));
-                    }
-                }
-                c if c.is_whitespace() && !in_q => {
-                    if !cur.is_empty() {
-                        out.push(std::mem::take(&mut cur));
-                    }
-                }
-                c => cur.push(c),
-            }
-        }
-        if !cur.is_empty() {
-            out.push(cur);
-        }
-        out
-    }
-
     /// Result rank for a file name against the main query word (lower is better). Both are compared as `fold` gives them.
     pub fn name_relevance(name: &str, needle: &str) -> u8 {
         if needle.is_empty() {
