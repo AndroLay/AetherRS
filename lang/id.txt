@@ -5430,3 +5430,4 @@ Top bar in groups = Bilah atas berkelompok
 What stands together gets a plate of its own, and the wallpaper is between them = Yang berdampingan punya alas sendiri, dan di antaranya terlihat wallpaper
 Width of the field = Lebar kolom
 Only while open = Hanya saat terbuka
+Thin accent = Aksen tipis

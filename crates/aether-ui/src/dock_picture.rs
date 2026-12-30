@@ -120,6 +120,7 @@ pub fn dock_picture(c: &impl Ground, r: Rect, look: &DockLook, accent: Color, da
         1 => None,
         3 => Some(Color { r: 1.0, g: 1.0, b: 1.0, a: 0.75 * a }),
         4 => Some(Color { a: 0.95 * a, ..accent }),
+        5 => Some(Color { a: 0.7 * a, ..accent }),
         _ => Some(Color { r: 1.0, g: 1.0, b: 1.0, a: if look.frame == 2 { 0.38 } else { 0.2 } * a }),
     };
     let plate = |q: Rect, rad: f32| {

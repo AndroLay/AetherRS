@@ -148,6 +148,8 @@ pub mod frame {
     pub const THIN: i32 = 2;
     pub const BRIGHT: i32 = 3;
     pub const ACCENT: i32 = 4;
+    /// The same, as thin as the screen allows.
+    pub const ACCENT_THIN: i32 = 5;
 }
 
 /// How a running app is marked.
@@ -180,7 +182,7 @@ pub static FIELDS: [Field; 73] = [
     styled(look(Look::Dist, "bardist", "Distance from the edge", At::Size, range(0, 32, 1, ""), 12)),
     styled(look(Look::Shape, "barshape", "Shape", At::Look, Kind::Choice(&["Capsule", "Shelf", "Line", "Tiles", "Clear"]), shape::CAPSULE)),
     styled(own("barcorners", "Corners", At::Look, range(0, 100, 1, "%"), ROUND, |b| b.round, |b, v| b.round = v)),
-    styled(look(Look::Frame, "barframe", "Frame", At::Look, Kind::Choice(&["Theme", "None", "Thin", "Bright", "Accent"]), frame::THEME)),
+    styled(look(Look::Frame, "barframe", "Frame", At::Look, Kind::Choice(&["Theme", "None", "Thin", "Bright", "Accent", "Thin accent"]), frame::THEME)),
     styled(look(Look::Mark, "barmark", "Running apps", At::Look, Kind::Choice(&["Dot and line", "Dot", "Line", "Wide line", "Dot per window", "Light", "No mark"]), mark::DOT_LINE)),
     styled(look(Look::MarkSide, "barmarkside", "Side of the mark", At::Look, Kind::Choice(&["Usual", "Opposite"]), 0)),
     styled(look(Look::Glow, "barglow", "Light behind the dock", At::Look, Kind::Switch, 1)),

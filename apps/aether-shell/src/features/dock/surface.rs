@@ -116,6 +116,7 @@ fn bar_frame(rt: &ID2D1DCRenderTarget, l: f32, t: f32, r: f32, b: f32, rad: f32)
         frame::NONE => return,
         frame::BRIGHT => (if LIGHT.get() { rgba(0, 0, 0, 0.38) } else { rgba(255, 255, 255, 0.5) }, sf(1.2)),
         frame::ACCENT => (pal.accent, sf(1.6)),
+        frame::ACCENT_THIN => (pal.accent, 1.0),
         _ => (pal.line, 1.0),
     };
     let q = w / 2.0;

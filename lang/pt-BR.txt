@@ -5430,3 +5430,4 @@ Top bar in groups = Barra superior em grupos
 What stands together gets a plate of its own, and the wallpaper is between them = O que fica junto ganha uma placa própria, com o papel de parede entre elas
 Width of the field = Largura do campo
 Only while open = Só enquanto abertos
+Thin accent = Destaque fino

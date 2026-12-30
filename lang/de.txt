@@ -5430,3 +5430,4 @@ Top bar in groups = Obere Leiste in Gruppen
 What stands together gets a plate of its own, and the wallpaper is between them = Was zusammensteht, bekommt eine eigene Fläche, dazwischen ist das Hintergrundbild
 Width of the field = Breite des Felds
 Only while open = Nur wenn geöffnet
+Thin accent = Dünner Akzent
