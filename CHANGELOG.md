@@ -19,6 +19,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **Three shapes for the notch**: *Inline* lies in the upper bar, *Attached* hangs below it, *Floating* stands on its own. With or without curves at the top, and slim, medium or thick. After an update your notch looks as before
 - **Arranging the notch has a panel that stays where it is**: rows with names, four presets, and sliders under *Fine-tune*. *Undo* (or Ctrl+Z) takes back one change, *Cancel* all of them
 - **In the notch, the pencil changes how it looks and the gear how it behaves**; nothing is in both any more. The sliders take every value instead of five, and *Try it* plays the notification sound you chose.
 - **Widgets without a card are readable on every wallpaper**: each one takes light or dark text after the part of the picture behind it, with a soft shadow where that is not enough. A text color you chose stays, and now also counts for music and for widgets of other programs.

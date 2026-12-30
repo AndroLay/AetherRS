@@ -187,7 +187,8 @@ pub(super) fn nt_columns(cards: &[usize], w: f32, pad: f32, gap: f32) -> Vec<(f3
 pub(super) fn nt_refit() {
     if NT_STATE.get() == NT_OPEN {
         let (a, b) = (nt_target(NT_OPEN), NOTCH.target.get());
-        if (a.h - b.h).abs() > 0.5 || (a.w - b.w).abs() > 0.5 {
+        let other = |x: f32, y: f32| (x - y).abs() > 0.5;
+        if other(a.h, b.h) || other(a.w, b.w) || other(a.y, b.y) || other(a.rad, b.rad) || a.loose != b.loose {
             nt_go(NT_OPEN);
         }
     }

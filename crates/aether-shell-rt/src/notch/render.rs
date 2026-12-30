@@ -27,7 +27,7 @@ use super::messages::nt_notif_tab;
 use super::notes::{nt_note_row, nt_note_visible, nt_notes_tab};
 use super::pages::{CARDS, PAGES, nt_cards, nt_columns, nt_content, nt_custom_tab, nt_k, nt_page_label, nt_pages};
 use super::parts::{NotchAccent, nt_card, nt_hit, nt_hover, nt_text_r};
-use super::place::{nt_cur, nt_hanging, nt_target};
+use super::place::{nt_cur, nt_ear, nt_hanging, nt_target};
 use super::settings_tab::nt_settings_tab;
 use super::shelf::nt_shelf_tab;
 use super::song::{nt_always, nt_has_media};
@@ -274,7 +274,8 @@ pub(super) fn notch_render() {
     let g = nt_cur();
     // A notch that hangs from the edge of the screen: round only at the bottom, with a small curve where it begins.
     let hangs = crate::prefs::NOTCH_SHAPE.get() != 0;
-    let ear = if crate::prefs::NOTCH_SHAPE.get() == 1 { sf(9.0).min(g.h * 0.5) } else { 0.0 };
+    let ear = nt_ear(g.h);
+    let hang_rad = if ear > 0.0 { g.rad.min(g.h * 0.5) } else { sf(crate::prefs::NOTCH_CORNERS.get() as f32) };
     let m = (sf(NT_SHADOW) * g.e).max(ear); // shadow room, only while open
     let mon = crate::monitors::target_monitor().monitor;
     let sw = (mon.right - mon.left).max(640);
@@ -328,11 +329,6 @@ pub(super) fn notch_render() {
         // a dark rounded Island capsule bleeding through behind a semi-transparent surface!
         let n: i32 = if NOTCH.progress.get() < 1.0 { 3 } else { 6 };
         if hangs {
-            let hang_rad = if crate::prefs::NOTCH_SHAPE.get() == 2 {
-                sf(crate::prefs::NOTCH_CORNERS.get() as f32)
-            } else {
-                g.rad.min(g.h * 0.5)
-            };
             let transparent = rgba(0, 0, 0, 0.0);
             for i in 1..=n {
                 let sw = sf((i * 12 / n) as f32).max(1.5);
@@ -394,7 +390,7 @@ pub(super) fn notch_render() {
         _ => p.line,
     };
     if hangs {
-        nt_hanging(&rt, g.w, g.h, if crate::prefs::NOTCH_SHAPE.get() == 2 { sf(crate::prefs::NOTCH_CORNERS.get() as f32) } else { g.rad.min(g.h * 0.5) }, ear, g.loose, bg_col, border_col);
+        nt_hanging(&rt, g.w, g.h, hang_rad, ear, g.loose, bg_col, border_col);
     } else if style == 1 || style == 2 || style == 4 || crate::hooks::wallapps_live_here() {
         // Skip static wallpaper Mica so transparent/solid/custom/live-wallpaper notch looks crisp and true.
         fill_rr(0.0, 0.0, g.w, g.h, g.rad, bg_col, 1.0);

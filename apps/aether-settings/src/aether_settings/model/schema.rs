@@ -1427,6 +1427,8 @@ fn all_pages() -> Vec<Page> {
                 act(Act::NotchEditEnter, "Edit Notch", "Change it on the screen itself, and drag its pages and cards").i('\u{E70F}').g("On the screen"),
                 act(Act::NotchPreview, "Show the notch", "Opens or closes it, to see what changes").i('\u{E890}').g("On the screen"),
                 notch(notch_pick(&notch_look::SHAPE, "How it sits at the top of the screen")).i('\u{E744}').g("Shape and place"),
+                notch_flag(&notch_look::CURVE, "Small curves where the notch begins, instead of straight corners").i('\u{E744}').g("Shape and place").req("shell", "notchshape", "!0", "0"),
+                notch_pick(&notch_look::THICK, "Of the notch while it isn't open").i('\u{E8E3}').g("Shape and place").req("shell", "notchshape", "!3", "0"),
                 notch(notch_pick(&notch_look::ALIGN, "Where along the top edge")).i('\u{E8E4}').g("Shape and place"),
                 notch(notch_num(&notch_look::SIZE, "Of everything in the notch")).i('\u{E740}').g("Shape and place"),
                 notch(notch_num(&notch_look::WIDTH, "Of the open notch")).i('\u{E76F}').g("Shape and place"),

@@ -16,11 +16,13 @@ pub(super) struct SettingsState {
     pub(super) section: Cell<i32>,
     /// Which switches are on, one bit each, in the order of `choices`.
     pub(super) flags: Cell<u16>,
+    /// 0 to 2, how much higher the small shapes are.
+    pub(super) thick: Cell<i32>,
 }
 
 impl SettingsState {
     pub(super) const fn new() -> Self {
-        Self { section: Cell::new(0), flags: Cell::new(0) }
+        Self { section: Cell::new(0), flags: Cell::new(0), thick: Cell::new(0) }
     }
 }
 

@@ -30,6 +30,15 @@ pub fn notch_load() {
     NOTCH_COMPACT.set(notch_flag(&notch_look::COMPACT));
     crate::prefs::NOTCH_SIZE.set(notch_num(&notch_look::SIZE));
     crate::prefs::NOTCH_NOTE_ROW.set(notch_flag(&notch_look::NOTE));
+    // An older theme or backup may still bring the shape that has another name now.
+    let shape = ini_string("shell", notch_look::SHAPE.key, "", 8);
+    if shape.trim() == "2" {
+        let split = ini_int("shell", "mode", MODE_DOCK) == crate::bar::MODE_SPLIT;
+        if let Some((to, curve)) = notch_look::shape_before_0_8(&shape, split) {
+            let _ = crate::prefs::ini_write("shell", notch_look::SHAPE.key, to);
+            let _ = crate::prefs::ini_write("shell", notch_look::CURVE.key, if curve { "1" } else { "0" });
+        }
+    }
     crate::hooks::notch_pages_load();
     crate::prefs::NOTCH_SHAPE.set(notch_pick(&notch_look::SHAPE));
     crate::prefs::NOTCH_CORNERS.set(notch_num(&notch_look::CORNERS));

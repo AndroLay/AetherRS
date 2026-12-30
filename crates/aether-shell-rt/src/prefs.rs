@@ -132,7 +132,7 @@ pub static NOTCH_ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static ALT_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static ALT_ANIM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// [shell] notchhold: ms the pointer must rest on the top edge before the notch opens; 0 = never (Win+Alt+N only).
-pub static NOTCH_HOLD: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(500));
+pub static NOTCH_HOLD: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(300));
 pub static NOTCH_HUD: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 // [shell] notchlive: the media view stays while something plays
 pub static NOTCH_LIVE: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
@@ -147,8 +147,7 @@ pub static NOTCH_MEDIA_TEMP: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(fals
 // while something plays.
 pub static NOTCH_COMPACT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 /// Notch appearance: 0=Default(theme), 1=Transparent, 2=Solid, 3=Accent, 4=Custom color.
-/// `[shell] notchshape`: 0 = an island below the edge, 1 = hangs from the edge as on a laptop, 2 = the same with nearly
-/// square corners.
+/// `[shell] notchshape`: 0 = an island below the edge, 1 = hangs from the edge or the bar there, 3 = lies in the upper bar.
 pub static NOTCH_SHAPE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// `[shell] notchsize` in percent.
 pub static NOTCH_SIZE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(90));

@@ -372,7 +372,7 @@ fn own_packs() -> Vec<StorePack> {
                 "System Theme: Luminous Light",
             ]),
             changelog: "First version.".into(),
-            apply_ini: ini(&[("shell", "theme", "light"), ("shell", "mode", "3"), ("shell", "barzoom", "2"), ("shell", "notchshape", "1"), ("shell", "accent", "2563EB")]),
+            apply_ini: ini(&[("shell", "theme", "light"), ("shell", "mode", "3"), ("shell", "barzoom", "2"), ("shell", "notchshape", "3"), ("shell", "accent", "2563EB")]),
             widget_id: None,
             discussion_id: None,
         },

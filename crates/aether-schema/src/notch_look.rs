@@ -82,7 +82,12 @@ const fn flag(key: &'static str, name: &'static str, first: bool) -> Flag {
 
 // ---- how it looks: the pencil in the notch, "Notch look" in Settings
 
-pub const SHAPE: Pick = pick("notchshape", "Shape", "0", &[("0", "Floating"), ("1", "Attached"), ("2", "Flat")]);
+/// Attached hangs from the upper edge, or from the bar there; Inline lies in the upper bar.
+pub const SHAPE: Pick = pick("notchshape", "Shape", "0", &[("3", "Inline"), ("1", "Attached"), ("0", "Floating")]);
+/// The small curves with which a notch that isn't floating begins. Without them it has the corners of `CORNERS`.
+pub const CURVE: Flag = flag("notchcurve", "Curved top", true);
+/// Of what is seen while the notch isn't open. An inline one is as high as its bar.
+pub const THICK: Pick = pick("notchthick", "Thickness", "0", &[("0", "Slim"), ("1", "Medium"), ("2", "Thick")]);
 pub const ALIGN: Pick = pick("notchalign", "Alignment", "0", &[("1", "Left"), ("0", "Center"), ("2", "Right")]);
 pub const SIZE: Num = num("notchsize", "Size", 90, 70, 120, 5, "%");
 pub const WIDTH: Num = num("notchwidth", "Width", 100, 75, 125, 5, "%");
@@ -179,9 +184,22 @@ pub fn first(key: &str) -> Option<&'static str> {
     PRESETS[0].1.iter().find(|p| p.0 == key).map(|p| p.1)
 }
 
+/// Before 0.8.0 shape 2 was an attached one without curves, and an attached one lay in the upper bar (`in_bar`) where there
+/// was one. What such a shape is called now, and whether it has curves; `None` when nothing changes.
+pub fn shape_before_0_8(shape: &str, in_bar: bool) -> Option<(&'static str, bool)> {
+    match (shape.trim(), in_bar) {
+        ("1", true) => Some(("3", true)),
+        ("2", true) => Some(("3", false)),
+        ("2", false) => Some(("1", false)),
+        _ => None,
+    }
+}
+
 /// Everything that arranging the notch can change. Reset, Undo and Cancel work with this list.
 pub const KEYS: &[&str] = &[
     "notchshape",
+    "notchcurve",
+    "notchthick",
     "notchsize",
     "notchwidth",
     "notchheight",
@@ -224,7 +242,7 @@ pub const KEYS: &[&str] = &[
 pub const ALWAYS: Flag = flag("notchalways", "Always visible", false);
 /// Rest time of the pointer on the top edge in ms; 0 = the edge doesn't open it.
 pub const HOLD: Pick =
-    pick("notchhold", "Open from the top edge", "500", &[("250", "Quick"), ("500", "Normal"), ("1000", "Slow"), ("0", "Never")]);
+    pick("notchhold", "Open from the top edge", "300", &[("250", "Quick"), ("300", "Short"), ("500", "Normal"), ("1000", "Slow"), ("0", "Never")]);
 pub const HUD: Flag = flag("notchhud", "Volume, brightness, and battery", true);
 pub const LIVE: Flag = flag("notchlive", "Show media by itself", false);
 pub const BRIEF: Flag = flag("notchmedtemp", "Only for a moment", false);

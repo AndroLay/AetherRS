@@ -11,7 +11,7 @@ use crate::prefs::{ini_delete, ini_store, ini_write};
 use crate::prelude::*;
 use crate::theme::PALETTE;
 use crate::win::sf;
-use super::choices::{nt_choice, nt_colors, nt_slider};
+use super::choices::{flag_id, is_on, nt_choice, nt_colors, nt_slider};
 use super::ids::{
     NI_EDIT_ALL_SET, NI_EDIT_CANCEL, NI_EDIT_CARD, NI_EDIT_DONE, NI_EDIT_FINE, NI_EDIT_MAIN, NI_EDIT_PAGE,
     NI_EDIT_PANEL, NI_EDIT_PRESET, NI_EDIT_RENAME, NI_EDIT_RESET, NI_EDIT_TAB, NI_EDIT_UNDO, NI_NOTHING, NTT_CUSTOM,
@@ -36,7 +36,7 @@ const USUAL: f32 = 310.0;
 const LOW: f32 = 600.0;
 const SHORT: f32 = 720.0;
 /// Rows of each page, and the rows of sliders behind "Fine-tune".
-const ROWS: [(i32, i32); 3] = [(6, 3), (4, 2), (3, 0)];
+const ROWS: [(i32, i32); 3] = [(7, 3), (4, 2), (3, 0)];
 const TABS: [&str; 3] = ["Layout & Cards", "Appearance", "Type & Motion"];
 /// So many steps back.
 const MOST_STEPS: usize = 60;
@@ -188,6 +188,13 @@ fn layout_rows(x: f32, t: f32, r: f32) -> f32 {
     let (mut y, end) = (t, x + sf(330.0));
     label("Shape", y);
     nt_choice(x, y, end, y + sf(ROW), &look::SHAPE, NOTCH_SHAPE.get());
+    if NOTCH_SHAPE.get() != 0 {
+        let on = is_on(&look::CURVE);
+        pills(end + sf(12.0), y, r, &[(shown(look::CURVE.name, on), flag_id(&look::CURVE), on)]);
+    }
+    y += sf(step());
+    label(look::THICK.name, y);
+    nt_choice(x, y, end, y + sf(ROW), &look::THICK, NOTCH.settings.thick.get());
     y += sf(step());
     label("Align", y);
     nt_choice(x, y, end, y + sf(ROW), &look::ALIGN, NOTCH_ALIGN.get());

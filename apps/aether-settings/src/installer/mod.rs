@@ -857,6 +857,27 @@ fn keep_start_sign(ini: &crate::ini::IniStore, update: bool) {
     let _ = ini.set("setup", "startsign", "1");
 }
 
+/// The notch of whoever had AetherRS before looks and opens as it did: its shapes have other names since 0.8, and a new
+/// one opens sooner. Asked once.
+fn keep_notch(ini: &crate::ini::IniStore, update: bool) {
+    use aether_schema::notch_look as look;
+    if ini.get("setup", "notch").is_some() {
+        return;
+    }
+    if update {
+        let in_bar = ini.get("shell", "mode").as_deref().map(str::trim) == Some("3");
+        let shape = ini.get("shell", look::SHAPE.key).unwrap_or_default();
+        if let Some((to, curve)) = look::shape_before_0_8(&shape, in_bar) {
+            let _ = ini.set("shell", look::SHAPE.key, to);
+            let _ = ini.set("shell", look::CURVE.key, if curve { "1" } else { "0" });
+        }
+        if ini.get("shell", look::HOLD.key).is_none() {
+            let _ = ini.set("shell", look::HOLD.key, "500");
+        }
+    }
+    let _ = ini.set("setup", "notch", "1");
+}
+
 /// Seed out-of-the-box Windows Personalization & Desktop Widget sync defaults on fresh installs
 /// without overwriting existing user `settings.ini` or `widgets.ini` files during upgrades.
 fn seed_synced_defaults(dst_dir: &Path) {
@@ -890,7 +911,9 @@ grid=16\r\n\
 locked=0\r\n";
         let _ = std::fs::write(&settings_ini, default_settings);
     }
-    keep_start_sign(&crate::ini::IniStore::from_path(settings_ini), update);
+    let ini = crate::ini::IniStore::from_path(settings_ini);
+    keep_start_sign(&ini, update);
+    keep_notch(&ini, update);
 
     // Seed widgets.ini on fresh install using the zero-dep aether-widget-sdk board engine.
     let widgets_ini = dst_dir.join("widgets.ini");
@@ -1661,6 +1684,27 @@ mod tests {
         std::fs::write(&file, "[shell]\r\n").unwrap();
         keep_start_sign(&ini, false);
         assert_eq!(sign(), None);
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn an_update_keeps_how_the_notch_looks() {
+        let file = std::env::temp_dir().join(format!("aether-notch-shape-{}.ini", std::process::id()));
+        let ini = crate::ini::IniStore::from_path(file.clone());
+        let now = |key: &str| ini.get("shell", key);
+        std::fs::write(&file, "[shell]\r\nmode=3\r\nnotchshape=1\r\n").unwrap();
+        keep_notch(&ini, true);
+        assert_eq!((now("notchshape").as_deref(), now("notchcurve").as_deref(), now("notchhold").as_deref()), (Some("3"), Some("1"), Some("500")));
+        // Attached was chosen later: another update leaves it.
+        let _ = ini.set("shell", "notchshape", "1");
+        keep_notch(&ini, true);
+        assert_eq!(now("notchshape").as_deref(), Some("1"));
+        std::fs::write(&file, "[shell]\r\nmode=1\r\nnotchshape=2\r\nnotchhold=0\r\n").unwrap();
+        keep_notch(&ini, true);
+        assert_eq!((now("notchshape").as_deref(), now("notchcurve").as_deref(), now("notchhold").as_deref()), (Some("1"), Some("0"), Some("0")));
+        std::fs::write(&file, "[shell]\r\nmode=1\r\n").unwrap();
+        keep_notch(&ini, false);
+        assert_eq!((now("notchshape"), now("notchhold")), (None, None));
         let _ = std::fs::remove_file(&file);
     }
 

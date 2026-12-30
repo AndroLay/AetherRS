@@ -125,8 +125,8 @@ ids! {
 
     // Numbers and choices of `notch_look`, see `choices`.
     NI_NUM = 1000, 10; // a slider each
-    NI_PICK = 1400, 176;
-    NI_FLAG = 1600, 9;
+    NI_PICK = 1400, 192;
+    NI_FLAG = 1600, 10;
 }
 
 // Pages. `NTT_HOME` and the first ones are in `crate::state`.

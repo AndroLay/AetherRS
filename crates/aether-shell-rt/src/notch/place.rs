@@ -7,6 +7,8 @@ use crate::notch::state::{HUD_MSG, HUD_NOTIF, NTT_HOME, NT_ANIM_MS, NT_GROW_MS, 
 use crate::prefs::MODE;
 use crate::prelude::*;
 use crate::win::{DPI, s, sf, trim_soon};
+use aether_schema::notch_look as look;
+use super::choices::is_on;
 use super::edit::NT_EDIT_LANE;
 use super::ids::NTT_NOTIF;
 use super::messages::nt_msg_string;
@@ -29,6 +31,9 @@ static NT_T0: SyncCell<Cell<i64>> = SyncCell::new(Cell::new(0));
 static NT_GROW: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 // Last Caps Lock state (0 off, 1 on, -1 not read yet): message only on change.
 static NT_CAPS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+
+/// `[shell] notchshape` for a notch in the upper bar.
+const INLINE: i32 = 3;
 
 /// The shape of a notch that is part of the upper edge of the screen. On its way down the curve where it begins turns
 /// into round corners (`loose`, see `NtGeo`).
@@ -85,12 +90,22 @@ pub(super) fn nt_hanging(rt: &ID2D1DCRenderTarget, w: f32, h: f32, rad: f32, ear
     }
 }
 
-/// Where the notch begins: below a taskbar at the top; the notch of "Top bar and dock" lies in that bar, as on a laptop.
+/// The notch lies in the upper bar of "Top bar and dock".
+fn in_bar() -> bool {
+    crate::prefs::NOTCH_SHAPE.get() == INLINE && MODE.get() == crate::bar::MODE_SPLIT
+}
+
+/// The curves where a notch that hangs begins.
+pub(super) fn nt_ear(h: f32) -> f32 {
+    if crate::prefs::NOTCH_SHAPE.get() != 0 && is_on(&look::CURVE) { sf(9.0).min(h * 0.5) } else { 0.0 }
+}
+
+/// Where the notch begins: below a taskbar at the top; an inline one lies in the bar of "Top bar and dock", as on a laptop.
 /// Open, it lies below the bar for every shape, so that the bar stays in reach. Gives `y` and `loose` of `NtGeo`.
 fn nt_place(st: i32) -> (f32, f32) {
     let hangs = crate::prefs::NOTCH_SHAPE.get() != 0;
     let bar = crate::hooks::reserved().0;
-    let y = if hangs && MODE.get() == crate::bar::MODE_SPLIT {
+    let y = if in_bar() {
         0
     } else {
         bar + if hangs { 0 } else { s(crate::prefs::NOTCH_TOP_OFFSET.get().clamp(0, 24) as f32) }
@@ -285,16 +300,24 @@ impl EdgeHold {
 pub(super) fn nt_target(st: i32) -> NtGeo {
     let (y, loose) = nt_place(st);
     let mut g = NtGeo { a: 1.0, y, loose, ..NT_GEO_ZERO };
+    let thick = NOTCH.settings.thick.get() as f32;
     match st {
         NT_IDLE => {
             // hidden: a thin fading line; notchalways=1: the line stays visible
             g.w = sf(160.0);
             g.h = sf(10.0);
             g.rad = sf(5.0);
-            if crate::prefs::NOTCH_SHAPE.get() != 0 && MODE.get() == crate::bar::MODE_SPLIT {
+            let shape = crate::prefs::NOTCH_SHAPE.get();
+            if in_bar() {
                 // In the upper bar it is as high as the bar.
                 g.h = crate::hooks::slim_h() as f32 - sf(4.0);
                 g.rad = sf(9.0);
+            } else if shape == INLINE {
+                // No bar to lie in: only a thin line.
+                (g.h, g.rad) = (sf(5.0), sf(2.5));
+            } else {
+                g.h += sf(4.0) * thick;
+                g.rad = g.h * 0.5;
             }
             g.a = if nt_always() { 1.0 } else { 0.0 };
         }
@@ -372,7 +395,7 @@ pub(super) fn nt_target(st: i32) -> NtGeo {
             g.w = if sw < want_w { sw.floor() } else { want_w };
             g.h = want_h;
             let custom_rad = crate::prefs::NOTCH_CORNERS.get();
-            g.rad = if crate::prefs::NOTCH_SHAPE.get() == 2 {
+            g.rad = if crate::prefs::NOTCH_SHAPE.get() != 0 && !is_on(&look::CURVE) {
                 sf(custom_rad as f32)
             } else {
                 sf((26.0 * (custom_rad.clamp(0, 32) as f32 / 16.0).clamp(0.35, 1.4)).clamp(6.0, 36.0))
@@ -380,6 +403,12 @@ pub(super) fn nt_target(st: i32) -> NtGeo {
             g.e = 1.0;
         }
         _ => {}
+    }
+    if matches!(st, NT_PEEK | NT_HUD) && crate::prefs::NOTCH_SHAPE.get() != INLINE {
+        // Half as high ends are round in every thickness.
+        let round = g.rad >= g.h * 0.5 - 0.5;
+        g.h += sf(6.0) * thick;
+        g.rad = if round { g.h * 0.5 } else { g.rad };
     }
     if st != NT_IDLE {
         let k = nt_k();

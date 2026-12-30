@@ -13,7 +13,7 @@ use crate::win::{HI, sf};
 use super::focus::pm_sync;
 use super::ids::{NI_TAB, NTT_CAL, NTT_DOWN, NTT_NOTIF, NTT_SHELF};
 use super::messages::nt_set_msg;
-use super::place::nt_target;
+use super::place::{nt_ear, nt_target};
 use super::render::notch_render;
 use super::state::{NOTCH, NT_SHADOW, NT_STATE, NT_WND};
 
@@ -134,7 +134,7 @@ pub fn notch_preview(dir: &str, light: bool) {
         notch_render();
         // same frame size as notch_render: the shape plus room for the shadow
         let g = nt_target(st);
-        let ear = if crate::prefs::NOTCH_SHAPE.get() == 1 { sf(9.0).min(g.h * 0.5) } else { 0.0 };
+        let ear = nt_ear(g.h);
         let m = (sf(NT_SHADOW) * g.e).max(ear);
         let (w, hh) = ((g.w + 2.0 * m).ceil() as i32 + 1, (g.h + 2.0 * m).ceil() as i32 + 1);
         preview_save(&dir.join(format!("{tag}-{name}.bmp")), w, hh);
@@ -175,7 +175,7 @@ pub fn notch_preview(dir: &str, light: bool) {
     NOTCH.tab.set(NTT_DOWN);
     shoot("open-downloads", NT_OPEN);
     NOTCH.tab.set(NTT_HOME);
-    for shape in [1, 2] {
+    for shape in [1, 3] {
         crate::prefs::NOTCH_SHAPE.set(shape);
         shoot(&format!("shape{shape}-home"), NT_OPEN);
         shoot(&format!("shape{shape}-peek"), NT_PEEK);

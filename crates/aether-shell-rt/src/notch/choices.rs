@@ -19,13 +19,13 @@ static NUMS: [&Num; 10] = [
     &look::SIZE, &look::WIDTH, &look::HEIGHT, &look::TOP, &look::CORNERS, &look::PAD, &look::GAP, &look::OPACITY,
     &look::SHADOW, &look::TEXT,
 ];
-static PICKS: [&Pick; 11] = [
+static PICKS: [&Pick; 12] = [
     &look::SHAPE, &look::ALIGN, &look::STYLE, &look::BORDER, &look::MOTION, &look::ICONS, &look::BACKS, &look::ACCENTS,
-    &look::HOLD, &look::VIDEO, &look::GAME,
+    &look::HOLD, &look::VIDEO, &look::GAME, &look::THICK,
 ];
-static FLAGS: [&Flag; 9] = [
+static FLAGS: [&Flag; 10] = [
     &look::ALWAYS, &look::HUD, &look::LIVE, &look::BRIEF, &look::LYRICS, &look::ALERTS, &look::ONLY, &look::SOUND,
-    &look::NOTE,
+    &look::NOTE, &look::CURVE,
 ];
 const PER_PICK: i32 = 16;
 
@@ -45,15 +45,20 @@ fn flag_at(f: &'static Flag) -> usize {
 pub(super) fn flags_load() {
     super::studio::preset_load();
     NOTCH.settings.flags.set(FLAGS.iter().enumerate().fold(0, |all, (i, f)| all | (notch_flag(f) as u16) << i));
+    NOTCH.settings.thick.set(crate::prefs::notch_pick(&look::THICK));
 }
 
 pub(super) fn is_on(f: &'static Flag) -> bool {
     NOTCH.settings.flags.get() >> flag_at(f) & 1 != 0
 }
 
+pub(super) fn flag_id(f: &'static Flag) -> i32 {
+    NI_FLAG + flag_at(f) as i32
+}
+
 /// The switch of `f`, its right edge at `r`. Without `can` it is drawn as off and does nothing.
 pub(super) fn nt_flag(r: f32, cy: f32, f: &'static Flag, can: bool) {
-    nt_switch(r, cy, can && is_on(f), if can { NI_FLAG + flag_at(f) as i32 } else { NI_NOTHING });
+    nt_switch(r, cy, can && is_on(f), if can { flag_id(f) } else { NI_NOTHING });
 }
 
 /// All choices next to each other.
@@ -144,11 +149,11 @@ pub(super) fn act(id: i32) -> bool {
         return false;
     }
     changed();
-    if id == NI_FLAG + flag_at(&look::ALERTS) as i32 || id == NI_FLAG + flag_at(&look::ONLY) as i32 {
+    if id == flag_id(&look::ALERTS) || id == flag_id(&look::ONLY) {
         crate::notifications::apply_settings();
-    } else if id == NI_FLAG + flag_at(&look::LYRICS) as i32 && is_on(&look::LYRICS) {
+    } else if id == flag_id(&look::LYRICS) && is_on(&look::LYRICS) {
         nt_lyr_want();
-    } else if id == NI_FLAG + flag_at(&look::ALWAYS) as i32 {
+    } else if id == flag_id(&look::ALWAYS) {
         nt_idle_apply();
     } else if id >= NI_FLAG {
         nt_live_sync();

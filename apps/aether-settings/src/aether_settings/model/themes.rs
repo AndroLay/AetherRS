@@ -123,6 +123,8 @@ const MORE_LOOK: &[(&str, &str)] = &[
     ("shell", "uifont"),
     ("shell", "uifontscale"),
     ("shell", "splashstyle"),
+    ("shell", "notchcurve"),
+    ("shell", "notchthick"),
 ];
 
 /// How many settings a theme had before 0.7: older files say nothing about the rest, so it stays as it is.
@@ -232,7 +234,7 @@ fn built_in() -> Vec<Theme> {
         th("Aether Mist", "Crisp luminous top bar and a floating dock with a smooth wave", &[
             ("shell", "theme", "light"), ("shell", "accent", "2563EB"), ("shell", "mode", "3"),
             ("shell", "barcorners", "88"), ("shell", "corners", "80"), ("shell", "tbopacity", "58"),
-            ("shell", "notchshape", "1"), ("shell", "notchstyle", "0"), ("shell", "notchopacity", "82"),
+            ("shell", "notchshape", "3"), ("shell", "notchstyle", "0"), ("shell", "notchopacity", "82"),
             ("shell", "barzoom", "2"), ("shell", "iconframe", "1"), ("files", "surface", "glass"), ("files", "opacity", "86"),
         ]),
         th("Midnight Obsidian", "Deep high-contrast dark surfaces with indigo accents and floating dock", &[
