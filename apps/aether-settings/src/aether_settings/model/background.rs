@@ -18,7 +18,7 @@ pub fn run_bg_command() -> Option<i32> {
             Some(0)
         }
         "--bg-app-updates" => {
-            if let Some((title, body)) = crate::updates::check_reminder_once() {
+            if let Some((title, body)) = crate::updates::reminder::check_reminder_once() {
                 let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
                 crate::reg::set_string(
                     crate::reg::OUR_KEY,

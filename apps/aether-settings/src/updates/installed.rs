@@ -219,7 +219,7 @@ pub fn look() {
         all.extend(packages());
         *LIST.lock().unwrap_or_else(|e| e.into_inner()) = Some(all.clone());
         LOOKING.store(false, Ordering::Relaxed);
-        super::tell();
+        crate::updates::state::tell();
         for (i, a) in all.iter().enumerate() {
             let known = ICONS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|m| m.contains_key(&a.name.to_lowercase()));
             if known {
@@ -232,10 +232,10 @@ pub fn look() {
                 m.entry(plain(&a.name)).or_insert(h.0 as isize);
             }
             if i % 12 == 11 {
-                super::tell();
+                crate::updates::state::tell();
             }
         }
-        super::tell();
+        crate::updates::state::tell();
     });
 }
 

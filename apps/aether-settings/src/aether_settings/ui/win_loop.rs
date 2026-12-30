@@ -4,21 +4,21 @@ fn action_label(a: model::Act) -> Option<&'static str> {
     Some(match a {
         CheckUpdates => "Check now",
         UpdWindowsCheck => {
-            return crate::updates::with(|s| match &s.win_step {
+            return crate::updates::state::with(|s| match &s.win_step {
                 Some(_) if s.win_paused => Some("Resume"),
                 Some(w) => w.can_pause.then_some("Pause"),
                 None => Some("Check now"),
             })
         }
         UpdAppsCheck => {
-            return crate::updates::with(|s| if !s.busy() { Some("Check now") } else { (!s.pausable().is_empty()).then_some("Pause") })
+            return crate::updates::state::with(|s| if !s.busy() { Some("Check now") } else { (!s.pausable().is_empty()).then_some("Pause") })
         }
         UpdWindowsInstall => "Install",
         UpdRestart => "Restart",
         UpdAppsAll => "Update all",
         UpdApp(i) => {
-            use crate::updates::Step;
-            return crate::updates::with(|s| {
+            use crate::updates::kinds::Step;
+            return crate::updates::state::with(|s| {
                 let id = s.app_list.get(i).map(|a| a.id.clone()).unwrap_or_default();
                 match s.step(&id) {
                     Some(Step::Working(w)) => w.can_pause.then_some("Pause"),
@@ -31,7 +31,9 @@ fn action_label(a: model::Act) -> Option<&'static str> {
             });
         }
         GetApp(i) => {
-            use crate::updates::{bundle, with, Step};
+            use crate::updates::bundle;
+            use crate::updates::kinds::Step;
+            use crate::updates::state::with;
             if bundle::done(i) {
                 return None;
             }
@@ -126,7 +128,7 @@ const CANCEL: usize = 90;
 
 /// What that X does, while there is something to cancel.
 fn cancel_of(a: model::Act) -> Option<model::Act> {
-    crate::updates::with(|s| match a {
+    crate::updates::state::with(|s| match a {
         model::Act::UpdApp(i) => s.app_list.get(i).is_some_and(|a| s.can_cancel(&a.id)).then_some(model::Act::UpdCancel(i)),
         model::Act::GetApp(i) => crate::updates::bundle::at(i).is_some_and(|a| s.can_cancel(&a.0)).then_some(model::Act::GetCancel(i)),
         model::Act::UpdAppsCheck => (s.busy() && !s.pausable().is_empty()).then_some(model::Act::UpdCancelAll),
@@ -136,7 +138,8 @@ fn cancel_of(a: model::Act) -> Option<model::Act> {
 
 /// How far the update of this row is (0..1), and whether it is paused.
 fn update_part(it: &Item) -> Option<(f32, bool)> {
-    use crate::updates::{with, Step};
+    use crate::updates::kinds::Step;
+    use crate::updates::state::with;
     let Kind::Action(a) = it.kind else { return None };
     let of = |s: Option<&Step>| match s {
         Some(Step::Working(w)) => w.part.map(|p| (p as f32 / 1000.0, false)),
@@ -159,7 +162,7 @@ fn show_on_taskbar(h: HWND) {
     thread_local! {
         static BAR: RefCell<(Option<ITaskbarList3>, Option<(u64, bool)>)> = const { RefCell::new((None, None)) };
     }
-    let now = crate::updates::with(|s| s.overall()).map(|(p, paused)| ((p * 100.0).round() as u64, paused));
+    let now = crate::updates::state::with(|s| s.overall()).map(|(p, paused)| ((p * 100.0).round() as u64, paused));
     BAR.with(|b| {
         let mut b = b.borrow_mut();
         if b.1 == now {
@@ -770,15 +773,15 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 });
                 redraw(h);
             }
-            if cds.dwData == crate::updates::COPY_PROGRESS && !cds.lpData.is_null() {
+            if cds.dwData == crate::updates::system::COPY_PROGRESS && !cds.lpData.is_null() {
                 let units = std::slice::from_raw_parts(cds.lpData as *const u16, (cds.cbData as usize / 2).min(4000));
-                crate::updates::on_progress(&String::from_utf16_lossy(units));
+                crate::updates::system::on_progress(&String::from_utf16_lossy(units));
                 show_on_taskbar(h);
                 redraw(h);
             }
-            if cds.dwData == crate::updates::COPY_APP_PROGRESS && !cds.lpData.is_null() {
+            if cds.dwData == crate::updates::elevated::COPY_APP_PROGRESS && !cds.lpData.is_null() {
                 let units = std::slice::from_raw_parts(cds.lpData as *const u16, (cds.cbData as usize / 2).min(4000));
-                crate::updates::on_app_progress(&String::from_utf16_lossy(units));
+                crate::updates::elevated::on_app_progress(&String::from_utf16_lossy(units));
                 show_on_taskbar(h);
                 redraw(h);
             }
@@ -794,7 +797,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             redraw(h);
             LRESULT(0)
         }
-        crate::updates::WM_UPDATES => {
+        crate::updates::state::WM_UPDATES => {
             with_app(|a| {
                 a.updates_changed();
                 a.installed_changed();
@@ -1017,18 +1020,18 @@ fn page_id(id: &str) -> &str {
 pub fn run() -> i32 {
     #[cfg(debug_assertions)]
     if std::env::args().any(|a| a == "--demo-updates") {
-        crate::updates::demo();
+        crate::updates::demo::demo();
     }
     let _ = crate::log::cleanup_prev_binaries();
     crate::profile::settle();
     let want = std::env::args().find_map(|a| a.strip_prefix("--page=").map(str::to_string));
-    let mut args = std::env::args().skip_while(|a| a != crate::updates::ARG_INSTALL);
+    let mut args = std::env::args().skip_while(|a| a != crate::updates::system::ARG_INSTALL);
     if args.next().is_some() {
-        return crate::updates::run_install(args.next().and_then(|a| a.parse().ok()).unwrap_or(0));
+        return crate::updates::system::run_install(args.next().and_then(|a| a.parse().ok()).unwrap_or(0));
     }
-    let mut args = std::env::args().skip_while(|a| a != crate::updates::ARG_INSTALL_APP);
+    let mut args = std::env::args().skip_while(|a| a != crate::updates::elevated::ARG_INSTALL_APP);
     if args.next().is_some() {
-        return crate::updates::run_install_app(&args.collect::<Vec<_>>());
+        return crate::updates::programs::run_install_app(&args.collect::<Vec<_>>());
     }
     let mut args = std::env::args().skip_while(|a| a != model::clock::ARG_ADMIN);
     if args.next().is_some() {
@@ -1225,7 +1228,7 @@ pub fn run() -> i32 {
             }
             app.rebuild();
             app.sky_clock();
-            crate::updates::set_window(h);
+            crate::updates::state::set_window(h);
             app.updates_opened();
             app.near_opened();
             *a.borrow_mut() = Some(app);
@@ -1253,7 +1256,7 @@ pub fn run() -> i32 {
         // Window state and settings are already persisted in WM_CLOSE / on change. When no in-process
         // download or disk cleanup is running, terminate directly so software-rendered D3D11/WARP
         // teardown on GPU-less PCs does not stall exit for 4-6 seconds (R3).
-        let busy = crate::updates::with(|s| s.busy()) || model::storage::snapshot().cleaning;
+        let busy = crate::updates::state::with(|s| s.busy()) || model::storage::snapshot().cleaning;
         if !busy {
             let _ = windows::Win32::System::Threading::TerminateProcess(
                 windows::Win32::System::Threading::GetCurrentProcess(),

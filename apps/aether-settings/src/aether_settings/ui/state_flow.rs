@@ -474,7 +474,9 @@ impl App {
 
     /// Install an app after its terms were shown, or the apps of another PC.
     fn get_app(&mut self, a: model::Act) {
-        use crate::updates::{bundle, with, Step as Now};
+        use crate::updates::bundle;
+        use crate::updates::kinds::Step as Now;
+        use crate::updates::state::with;
         let tr = crate::lang::tr;
         let line = |a: &str, b: &str| format!("{}\n{}", tr(a), tr(b));
         let model::Act::GetApp(i) = a else {
@@ -1693,11 +1695,11 @@ impl App {
                 }
             }
             model::Act::UpdHistoryRefresh => {
-                crate::updates::refresh_history();
+                crate::updates::system::refresh_history();
                 self.set_status("Refreshing Windows Update history\u{2026}".into(), true);
             }
             model::Act::UpdHistoryItem(idx) => {
-                let info = crate::updates::with(|s| s.win_history.get(idx).cloned());
+                let info = crate::updates::state::with(|s| s.win_history.get(idx).cloned());
                 if let Some(h) = info {
                     let details = format!(
                         "{}\n\nDate: {}\nStatus: {}",
@@ -1900,13 +1902,16 @@ impl App {
             crate::updates::installed::look();
         }
         if self.pages[self.page].id == "update_history" {
-            crate::updates::load_history();
+            crate::updates::system::load_history();
             if let Some(p) = self.pages.iter().position(|p| p.id == "update_history") {
                 self.pages[p].items = model::update_history_items();
             }
         }
         if self.pages[self.page].id == "updates" {
-            use crate::updates::{check_apps, check_windows, with, Phase};
+            use crate::updates::programs::check_apps;
+            use crate::updates::kinds::Phase;
+            use crate::updates::state::with;
+            use crate::updates::system::check_windows;
             let (apps, win) = with(|s| (s.apps == Phase::Idle, s.win == Phase::Idle && s.win_result.is_none()));
             if apps {
                 check_apps();

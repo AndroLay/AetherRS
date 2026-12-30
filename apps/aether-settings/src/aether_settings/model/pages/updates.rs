@@ -29,9 +29,9 @@ pub(crate) fn page_update_history() -> Page {
 /// Rows of the Updates page for what is known right now. Texts that change while something runs come from `row_desc`.
 pub fn update_items() -> Vec<Item> {
     use crate::updates;
-    updates::load_history();
+    updates::system::load_history();
     let restart = updates::pending::ready();
-    updates::with(|s| {
+    updates::state::with(|s| {
         let mut v = vec![act(Act::UpdWindowsCheck, "Windows Update", "Security, feature and driver updates").i('\u{E895}').g("Windows")];
         if restart {
             v.push(act(Act::UpdRestart, "Restart to finish", "Windows installs the update while the PC restarts").i('\u{E777}').g("Windows"));
@@ -77,8 +77,8 @@ pub fn update_items() -> Vec<Item> {
 /// Rows of the dedicated `Updates > Update history` subpage: full chronological Windows Update history with dates, status, and details.
 pub fn update_history_items() -> Vec<Item> {
     use crate::updates;
-    updates::load_history();
-    updates::with(|s| {
+    updates::system::load_history();
+    updates::state::with(|s| {
         let mut v = vec![
             act(
                 Act::UpdHistoryRefresh,
@@ -111,9 +111,9 @@ pub fn update_history_items() -> Vec<Item> {
             );
             return v;
         }
-        let mut quality: Vec<(usize, &crate::updates::windows_update::WinUpdateHistory)> = Vec::new();
-        let mut drivers: Vec<(usize, &crate::updates::windows_update::WinUpdateHistory)> = Vec::new();
-        let mut defs: Vec<(usize, &crate::updates::windows_update::WinUpdateHistory)> = Vec::new();
+        let mut quality: Vec<(usize, &crate::updates::kinds::WinUpdateHistory)> = Vec::new();
+        let mut drivers: Vec<(usize, &crate::updates::kinds::WinUpdateHistory)> = Vec::new();
+        let mut defs: Vec<(usize, &crate::updates::kinds::WinUpdateHistory)> = Vec::new();
         for (i, h) in s.win_history.iter().enumerate() {
             let low = h.title.to_ascii_lowercase();
             if low.contains("driver") || low.contains(" - system - ") || low.contains(" - net - ") || low.contains(" - display - ") {

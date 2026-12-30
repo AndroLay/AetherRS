@@ -2,7 +2,8 @@
 //! rights; downloading and installing does, so that part runs in a second copy of Settings after Windows asked for
 //! permission. The update service, its schedule and its settings stay as they are.
 
-use super::{download_text, Report, Step, Work};
+use crate::updates::kinds::{Installed, Step, WinUpdate, WinUpdateHistory, Work};
+use crate::updates::texts::download_text;
 use windows::core::{IUnknown, Ref, BSTR};
 use windows::Win32::Foundation::{VARIANT_FALSE, VARIANT_TRUE};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
@@ -18,22 +19,6 @@ use windows::Win32::System::UpdateAgent::{
 const APP_ID: &str = "AetherRS";
 /// Neither installed nor hidden by the user.
 const WANTED: &str = "IsInstalled=0 and IsHidden=0";
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct WinUpdate {
-    pub title: String,
-    pub downloaded: bool,
-    /// Windows offers it under "Optional updates" and does not install it by itself.
-    pub optional: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct WinUpdateHistory {
-    pub title: String,
-    pub date: String,
-    pub status: String,
-    pub failed: bool,
-}
 
 /// Format an OLE Automation `DATE` (days since 1899-12-30) as `"YYYY-MM-DD"`.
 pub fn format_ole_date(ole_days: f64) -> String {
@@ -162,16 +147,6 @@ pub fn check() -> Result<Vec<WinUpdate>, String> {
             })
             .collect())
     }
-}
-
-/// What the installing copy reports: finished updates, failed ones, and whether a restart is needed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Installed {
-    pub done: u32,
-    pub failed: u32,
-    pub restart: bool,
-    /// Settings was closed while it was paused.
-    pub stopped: bool,
 }
 
 /// What the installing copy needs from outside.
@@ -375,6 +350,46 @@ pub fn install(hooks: &Hooks) -> Result<Installed, String> {
         }
     }
     Ok(out)
+}
+
+/// What the installing copy tells: the whole installation, and the update it works on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Report {
+    pub all: Work,
+    pub one: Option<(String, Step)>,
+}
+
+pub(crate) const SEP: char = '\u{1F}';
+
+impl Report {
+    pub fn write(&self) -> String {
+        let part = |p: Option<u16>| p.map_or(String::new(), |p| p.to_string());
+        let mut v = vec![self.all.text.clone(), part(self.all.part), u8::from(self.all.can_pause).to_string()];
+        if let Some((title, s)) = &self.one {
+            v.push(title.clone());
+            v.extend(match s {
+                Step::Working(w) => ["w".into(), part(w.part), w.text.clone()],
+                Step::Paused(p) => ["p".into(), part(*p), String::new()],
+                Step::Done { restart } => ["d".into(), String::new(), u8::from(*restart).to_string()],
+                Step::Failed(e) => ["f".into(), String::new(), e.clone()],
+            });
+        }
+        v.join(&SEP.to_string())
+    }
+
+    pub fn read(line: &str) -> Report {
+        let v: Vec<&str> = line.split(SEP).collect();
+        let get = |i: usize| v.get(i).copied().unwrap_or("");
+        let part = |i: usize| get(i).parse::<u16>().ok().map(|p| p.min(1000));
+        let step = match get(4) {
+            "w" => Some(Step::Working(Work { text: get(6).into(), part: part(5), can_pause: false })),
+            "p" => Some(Step::Paused(part(5))),
+            "d" => Some(Step::Done { restart: get(6) == "1" }),
+            "f" => Some(Step::Failed(get(6).into())),
+            _ => None,
+        };
+        Report { all: Work { text: get(0).into(), part: part(1), can_pause: get(2) == "1" }, one: step.map(|s| (get(3).to_string(), s)) }
+    }
 }
 
 #[cfg(test)]

@@ -4,7 +4,11 @@
 
 use std::sync::Mutex;
 
-use super::{apps, fetch, with, Step, Stop, Work};
+use crate::updates::kinds::{Step, Work};
+use crate::updates::state::with;
+use super::{apps, fetch};
+use super::fetch::Stop;
+use crate::updates::kinds;
 
 /// One app of the list. `known`: how its name begins among the installed programs.
 pub struct Offer {
@@ -105,7 +109,7 @@ pub fn text(i: usize) -> String {
     let Some((id, _)) = at(i) else { return String::new() };
     match with(|s| s.step(&id).cloned()) {
         Some(Step::Working(w)) => w.text,
-        Some(Step::Paused(p)) => super::paused_text(p),
+        Some(Step::Paused(p)) => crate::updates::texts::paused_text(p),
         Some(Step::Done { restart: true }) => "Installed. Restart the PC to finish.".into(),
         Some(Step::Done { .. }) => "Installed".into(),
         Some(Step::Failed(e)) => e,
@@ -128,8 +132,8 @@ pub fn get(rows: &[usize]) {
     if list.is_empty() {
         return;
     }
-    super::tell();
-    super::worker("app-install", move || {
+    crate::updates::state::tell();
+    crate::updates::state::worker("app-install", move || {
         // A second request waits for the first.
         static ONE: Mutex<()> = Mutex::new(());
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -140,17 +144,17 @@ pub fn get(rows: &[usize]) {
                     crate::log::log(&format!("app install: {id}: {e}"));
                 }
                 with(|s| s.finish(id, &out));
-                super::tell();
+                crate::updates::state::tell();
             }
         }
         super::installed::look();
     });
 }
 
-fn one(id: &str) -> apps::Outcome {
+fn one(id: &str) -> kinds::Outcome {
     let say = |w: Work| {
         if with(|s| s.progress(id, w)) {
-            super::tell();
+            crate::updates::state::tell();
         }
     };
     let wish = || with(|s| s.wish(id));
@@ -162,10 +166,10 @@ fn one(id: &str) -> apps::Outcome {
         };
         let mut part = |have: u64, all: u64, speed: f64| {
             let p = if all == 0 { 0 } else { (have as f64 / all as f64 * 1000.0) as u16 };
-            say(Work { text: super::speed_text(p, all, speed), part: Some(p), can_pause: true });
+            say(Work { text: crate::updates::texts::speed_text(p, all, speed), part: Some(p), can_pause: true });
         };
         match fetch::get(id, &version, "", &wish, &mut part) {
-            fetch::Got::Stopped(s) => return Ok(apps::End::Stopped(s)),
+            fetch::Got::Stopped(s) => return Ok(kinds::End::Stopped(s)),
             fetch::Got::Leave(why) => crate::log::log(&format!("app install: {id} is left to the package manager: {why}")),
             fetch::Got::Ready => {}
         }
@@ -173,7 +177,7 @@ fn one(id: &str) -> apps::Outcome {
     let _one = apps::INSTALLS.lock().unwrap_or_else(|e| e.into_inner());
     // From here on it can't be stopped any more: half an installation would be worse.
     if let Some(s) = wish() {
-        return Ok(apps::End::Stopped(s));
+        return Ok(kinds::End::Stopped(s));
     }
     say(Work::from("Installing\u{2026}"));
     let Some(code) = fetch::install(id, store) else {
@@ -183,12 +187,12 @@ fn one(id: &str) -> apps::Outcome {
 }
 
 /// What the end of `winget install` means.
-fn result(code: u32) -> apps::Outcome {
+fn result(code: u32) -> kinds::Outcome {
     Err(match code {
         // Also when it was here already.
-        0 | 0x8A15_010D | 0x8A15_0061 | 0x8A15_002B => return Ok(apps::End::Done { restart: false }),
-        0x8A15_0109 => return Ok(apps::End::Done { restart: true }),
-        0x8A15_010C | 0x8007_04C7 => return Ok(apps::End::Stopped(Stop::Cancel)),
+        0 | 0x8A15_010D | 0x8A15_0061 | 0x8A15_002B => return Ok(kinds::End::Done { restart: false }),
+        0x8A15_0109 => return Ok(kinds::End::Done { restart: true }),
+        0x8A15_010C | 0x8007_04C7 => return Ok(kinds::End::Stopped(Stop::Cancel)),
         0x8A15_0101 | 0x8A15_0103 => "The app is open. Close it and try again.".into(),
         0x8A15_0102 => "Another installation is running. Try again when it is done.".into(),
         0x8A15_0105 => "There is not enough room on the disk.".into(),
@@ -240,7 +244,7 @@ pub fn said() -> Option<(String, bool)> {
 
 /// Does `work` beside the window and shows what it says.
 pub fn beside(work: impl FnOnce() -> (String, bool) + Send + 'static) {
-    super::worker("beside", move || {
+    crate::updates::state::worker("beside", move || {
         let s = work();
         *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(s);
     });
@@ -267,8 +271,8 @@ mod tests {
 
     #[test]
     fn a_no_to_windows_is_no_failure() {
-        assert_eq!(result(0x8A15_010C), Ok(apps::End::Stopped(Stop::Cancel)));
+        assert_eq!(result(0x8A15_010C), Ok(kinds::End::Stopped(Stop::Cancel)));
         assert!(result(0x8A15_0107).is_err() && result(5).is_err());
-        assert_eq!(result(0), Ok(apps::End::Done { restart: false }));
+        assert_eq!(result(0), Ok(kinds::End::Done { restart: false }));
     }
 }

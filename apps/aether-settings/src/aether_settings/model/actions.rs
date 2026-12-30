@@ -150,23 +150,23 @@ pub fn run_action(a: Act) -> String {
         Act::GovApplyNow => gov_apply_now(&dir),
         Act::GovRestore => gov_restore_now(&dir),
         Act::CheckUpdates => check_aether_updates(),
-        Act::UpdWindowsCheck if crate::updates::with(|s| s.win_step.is_some()) => {
-            let on = crate::updates::with(|s| !s.win_paused);
-            crate::updates::pause_windows(on);
+        Act::UpdWindowsCheck if crate::updates::state::with(|s| s.win_step.is_some()) => {
+            let on = crate::updates::state::with(|s| !s.win_paused);
+            crate::updates::system::pause_windows(on);
             if on { "Pausing Windows updates".into() } else { "Windows updates continue".into() }
         }
-        Act::UpdAppsCheck if crate::updates::with(|s| s.busy()) => {
-            crate::updates::pause_apps(&crate::updates::with(|s| s.pausable()));
+        Act::UpdAppsCheck if crate::updates::state::with(|s| s.busy()) => {
+            crate::updates::programs::pause_apps(&crate::updates::state::with(|s| s.pausable()));
             "Pausing app updates".into()
         }
         Act::UpdWindowsCheck => {
-            crate::updates::check_windows();
+            crate::updates::system::check_windows();
             "Asking Windows Update".into()
         }
         Act::UpdWindowsInstall => {
             // SAFETY: finds our own window; it receives the progress.
             let h = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() };
-            crate::updates::install_windows(h);
+            crate::updates::system::install_windows(h);
             "Installing Windows updates".into()
         }
         Act::UpdRestart => {
@@ -180,22 +180,22 @@ pub fn run_action(a: Act) -> String {
         }
         Act::UpdInfo => String::new(),
         Act::UpdAppsCheck => {
-            crate::updates::check_apps();
+            crate::updates::programs::check_apps();
             "Checking your apps".into()
         }
         Act::UpdAppsAll => {
-            let ids = crate::updates::with(|s| s.open_ids());
-            crate::updates::update_apps(ids);
+            let ids = crate::updates::state::with(|s| s.open_ids());
+            crate::updates::programs::update_apps(ids);
             "Updating your apps".into()
         }
         Act::UpdApp(i) => {
-            let Some(a) = crate::updates::with(|s| s.app_list.get(i).cloned()) else { return String::new() };
-            if crate::updates::with(|s| s.can_pause(&a.id)) {
-                crate::updates::pause_apps(&[a.id]);
+            let Some(a) = crate::updates::state::with(|s| s.app_list.get(i).cloned()) else { return String::new() };
+            if crate::updates::state::with(|s| s.can_pause(&a.id)) {
+                crate::updates::programs::pause_apps(&[a.id]);
                 return format!("Pausing {}", a.name);
             }
-            if crate::updates::with(|s| s.can_close(&a.id)) {
-                crate::updates::close_and_retry(a.id);
+            if crate::updates::state::with(|s| s.can_close(&a.id)) {
+                crate::updates::programs::close_and_retry(a.id);
                 return format!("Closing {}", a.name);
             }
             // V12: detect if the target app is currently running BEFORE starting the update,
@@ -222,7 +222,7 @@ pub fn run_action(a: Act) -> String {
                 };
                 if ans == IDYES {
                     crate::log::log(&format!("app update: user chose safe close + update for {}", a.id));
-                    crate::updates::close_and_retry(a.id);
+                    crate::updates::programs::close_and_retry(a.id);
                     return format!("Closing {} to update\u{2026}", a.name);
                 } else if ans != IDNO {
                     crate::log::log(&format!("app update: user deferred update for running app {}", a.id));
@@ -230,13 +230,13 @@ pub fn run_action(a: Act) -> String {
                 }
             }
             crate::log::log(&format!("app update: starting update for {} ({} -> {})", a.id, a.from, a.to));
-            crate::updates::update_apps(vec![a.id]);
+            crate::updates::programs::update_apps(vec![a.id]);
             format!("Updating {}", a.name)
         }
         Act::GetApp(i) => {
             let Some((id, name)) = crate::updates::bundle::at(i) else { return String::new() };
-            if crate::updates::with(|s| s.can_pause(&id)) {
-                crate::updates::pause_apps(&[id]);
+            if crate::updates::state::with(|s| s.can_pause(&id)) {
+                crate::updates::programs::pause_apps(&[id]);
                 return format!("Pausing {name}");
             }
             crate::updates::bundle::get(&[i]);
@@ -244,17 +244,17 @@ pub fn run_action(a: Act) -> String {
         }
         Act::GetCancel(i) => {
             let Some((id, name)) = crate::updates::bundle::at(i) else { return String::new() };
-            crate::updates::cancel_apps(&[id]);
+            crate::updates::programs::cancel_apps(&[id]);
             format!("Cancelled: {name}")
         }
         Act::ShowGuide(_) | Act::OldApps | Act::SpaceGo(_) | Act::SpaceReady(_) | Act::SpaceNew | Act::SpaceName | Act::SpaceDelete | Act::SpaceApp | Act::SpaceAppRemove(_) | Act::SpaceOpens => String::new(), // the window does it
         Act::UpdCancel(i) => {
-            let Some(a) = crate::updates::with(|s| s.app_list.get(i).cloned()) else { return String::new() };
-            crate::updates::cancel_apps(&[a.id]);
+            let Some(a) = crate::updates::state::with(|s| s.app_list.get(i).cloned()) else { return String::new() };
+            crate::updates::programs::cancel_apps(&[a.id]);
             format!("Cancelled: {}", a.name)
         }
         Act::UpdCancelAll => {
-            crate::updates::cancel_apps(&crate::updates::with(|s| s.pausable()));
+            crate::updates::programs::cancel_apps(&crate::updates::state::with(|s| s.pausable()));
             "App updates cancelled".into()
         }
         Act::ThemeFolder => {

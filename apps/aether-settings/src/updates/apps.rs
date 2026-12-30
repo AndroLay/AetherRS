@@ -4,7 +4,7 @@
 use aether_core::few::SortFew;
 use super::winget_api::Microsoft::Management::Deployment as wg;
 use super::fetch::{self, Got, Stop};
-use super::Work;
+use crate::updates::kinds::{AppUpdate, End, Outcome, winget_exit_outcome, Work};
 use std::sync::{mpsc, Arc, Mutex};
 use windows::core::{Interface, GUID};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED};
@@ -13,19 +13,6 @@ const CLSID_MANAGER: GUID = GUID::from_u128(0xc53a4f16_787e_42a4_b304_29effb4bf5
 const CLSID_FIND: GUID = GUID::from_u128(0x572ded96_9c60_4526_8f92_ee7d91d38c1a);
 const CLSID_COMPOSITE: GUID = GUID::from_u128(0x526534b8_7e46_47c8_8416_b1685c327d37);
 const CLSID_INSTALL: GUID = GUID::from_u128(0x1095f097_eb96_453b_b4e6_1613637f3b14);
-
-/// A program with a newer version.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct AppUpdate {
-    pub id: String,
-    pub name: String,
-    pub from: String,
-    pub to: String,
-    /// Comes from the Microsoft Store.
-    pub store: bool,
-    /// "user" or "machine" when winget knows how it is installed.
-    pub scope: String,
-}
 
 /// COM for the length of one job on a worker thread.
 struct Com(bool);
@@ -170,7 +157,7 @@ pub fn progress(state: i32, download: f64, size: u64, install: f64) -> Work {
     let work = |text: String, part: Option<u16>, can_pause: bool| Work { text, part, can_pause };
     match state {
         0 => work("Waiting…".into(), None, true),
-        1 => work(super::download_text(part(download), size), Some(part(download)), true),
+        1 => work(crate::updates::texts::download_text(part(download), size), Some(part(download)), true),
         // An installer that is stopped halfway could leave a broken app behind.
         2 if install > 0.0 && install < 1.0 => work(format!("Installing, {}%", (install * 100.0).round() as u32), Some(part(install)), false),
         2 => work("Installing…".into(), None, false),
@@ -194,28 +181,6 @@ pub fn needs_elevation(status: wg::InstallResultStatus, hr: u32, code: u32) -> b
         return true;
     }
     status == wg::InstallResultStatus::InstallError && matches!(code, 5 | 740 | 1925)
-}
-
-/// Interpret a `winget upgrade` / elevated helper exit code honestly (never claim success on non-zero errors).
-pub fn winget_exit_outcome(code: u32) -> Outcome {
-    match code {
-        0 | 0x8A15_002B | 0x8A15_010D | 0x8A15_0061 => Ok(End::Done { restart: false }),
-        3010 | 0x8A15_0109 => Ok(End::Done { restart: true }),
-        1223 | 1602 | 0x8007_04C7 | 0x8A15_010C => Err("Cancelled".into()),
-        0x8A15_0101 | 0x8A15_0103 | 0x8A15_0044 | 0x8A15_0045 | 0x8007_3D02 => {
-            Err("The app is open. Close it and try again.".into())
-        }
-        1618 | 0x8A15_0102 => Err("Another installation is running. Try again when it is done.".into()),
-        1603 => Err("The installation could not finish. Close the app or restart, then try again.".into()),
-        0x8A15_0105 => Err("There is not enough room on the disk.".into()),
-        0x8A15_0107 | 0x8A15_0008 => Err("The download failed. Check your internet connection.".into()),
-        0x8A15_010A => Err("Restart the PC first, then try again.".into()),
-        0x8A15_010F => Err("Blocked by a rule on this PC".into()),
-        5 | 740 | 1925 | 0x8007_3D28 | 0x8007_0005 | 0x8007_02E4 => {
-            Err("Administrator permission is required to update this app.".into())
-        }
-        c => Err(format!("The update failed (exit code 0x{c:08X})")),
-    }
 }
 
 /// Reason in plain words. `code` = the installer's own exit code, 0 when there is none.
@@ -458,15 +423,6 @@ pub fn close_gracefully(app: &AppUpdate) -> bool {
     false
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum End {
-    /// `restart`: the PC must restart to finish.
-    Done { restart: bool },
-    Stopped(Stop),
-}
-
-pub type Outcome = Result<End, String>;
-
 /// How `upgrade` asks and tells. It works on two threads, so all of them can be called from both.
 pub struct Hooks<'a, S> {
     /// Does the turn of this app still count?
@@ -498,7 +454,7 @@ pub fn upgrade(apps: &[AppUpdate], h: &Hooks<impl Fn(&str, Work) + Copy + Send +
                     }
                     let mut say = |have: u64, all: u64, speed: f64| {
                         let part = if all == 0 { 0 } else { (have as f64 / all as f64 * 1000.0) as u16 };
-                        (h.say)(&a.id, Work { text: super::speed_text(part, all, speed), part: Some(part), can_pause: true });
+                        (h.say)(&a.id, Work { text: crate::updates::texts::speed_text(part, all, speed), part: Some(part), can_pause: true });
                     };
                     let got = fetch::get(&a.id, &a.to, &a.scope, &|| (h.wish)(&a.id), &mut say);
                     if let Got::Stopped(s) = got {
@@ -599,7 +555,7 @@ fn upgrade_one(m: &wg::PackageManager, p: &wg::CatalogPackage, a: &AppUpdate, he
             a.id, status
         ));
         say(&a.id, Work { text: "Waiting for administrator permission\u{2026}".into(), part: None, can_pause: false });
-        return super::run_elevated_app_upgrade(a);
+        return crate::updates::elevated::run_elevated_app_upgrade(a);
     }
     Err(why_failed(status, hr, code))
 }
@@ -653,7 +609,9 @@ pub(crate) fn upgrade_elevated_direct(
 
 #[cfg(test)]
 mod elevation_tests {
-    use super::{needs_elevation, winget_exit_outcome, End};
+    use crate::updates::kinds::End;
+    use crate::updates::kinds::winget_exit_outcome;
+    use super::needs_elevation;
     use super::wg::InstallResultStatus as S;
 
     #[test]

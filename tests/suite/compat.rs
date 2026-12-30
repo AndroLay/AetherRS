@@ -3,7 +3,10 @@
 
 use aether_rs::features::windows_compat::taskbar_api::*;
 use aether_rs::features::windows_compat::store_watch::needs_explorer;
-use aether_rs::updates::{self, apps, Phase, State, Step, Work};
+use aether_rs::updates;
+use aether_rs::updates::apps;
+use aether_rs::updates::kinds::{Phase, Step, Work};
+use aether_rs::updates::state::State;
 
 #[test]
 fn progress_values_and_states() {
@@ -83,8 +86,8 @@ fn new_processes_are_looked_at_until_they_settle() {
     assert!(!asked_for(ms(300), 0, true), "not over a game");
 }
 
-fn app(id: &str, name: &str) -> apps::AppUpdate {
-    apps::AppUpdate { id: id.into(), name: name.into(), from: "1.0".into(), to: "2.0".into(), store: false, scope: String::new() }
+fn app(id: &str, name: &str) -> updates::kinds::AppUpdate {
+    updates::kinds::AppUpdate { id: id.into(), name: name.into(), from: "1.0".into(), to: "2.0".into(), store: false, scope: String::new() }
 }
 
 #[test]
@@ -98,19 +101,19 @@ fn store_ids() {
 #[test]
 fn app_rows_follow_the_work() {
     let mut s = State { apps: Phase::Known, app_list: vec![app("A.A", "Alpha"), app("B.B", "Beta")], ..Default::default() };
-    assert_eq!(updates::apps_text(&s), "2 apps can be updated");
-    assert_eq!(updates::app_text(&s, &s.app_list[0]), "1.0 \u{2192} 2.0");
+    assert_eq!(updates::texts::apps_text(&s), "2 apps can be updated");
+    assert_eq!(updates::texts::app_text(&s, &s.app_list[0]), "1.0 \u{2192} 2.0");
     s.set_step("A.A", Step::Working("Downloading, 40%".into()));
     assert!(s.busy());
     assert_eq!(s.open_ids(), ["B.B"]);
-    assert_eq!(updates::app_text(&s, &s.app_list[0]), "Downloading, 40%");
+    assert_eq!(updates::texts::app_text(&s, &s.app_list[0]), "Downloading, 40%");
     s.set_step("A.A", Step::Done { restart: false });
     s.set_step("B.B", Step::Failed("The download failed.".into()));
     assert!(!s.busy());
     // A failed update can be tried again, a finished one is not offered again.
     assert_eq!(s.open_ids(), ["B.B"]);
     s.set_step("B.B", Step::Done { restart: true });
-    assert_eq!(updates::apps_text(&s), "Your apps are up to date");
+    assert_eq!(updates::texts::apps_text(&s), "Your apps are up to date");
 }
 
 #[test]
@@ -126,12 +129,12 @@ fn progress_lines() {
 }
 
 fn loading(part: u16) -> Work {
-    Work { text: updates::download_text(part, 0), part: Some(part), can_pause: true }
+    Work { text: updates::texts::download_text(part, 0), part: Some(part), can_pause: true }
 }
 
 #[test]
 fn an_app_update_pauses_and_goes_on() {
-    use apps::End;
+    use updates::kinds::End;
     use updates::fetch::Stop;
     let wait = || Step::Working(Work { can_pause: true, ..Work::from("Waiting…") });
     let mut s = State { apps: Phase::Known, app_list: vec![app("A", "Alpha"), app("B", "Beta")], ..Default::default() };
@@ -145,7 +148,7 @@ fn an_app_update_pauses_and_goes_on() {
     assert!(s.wish("A") == Some(Stop::Pause) && s.busy() && !s.can_pause("A"));
     assert!(!s.progress("A", loading(440)), "a late report changes nothing");
     s.finish("A", &Ok(End::Stopped(Stop::Pause)));
-    assert_eq!(updates::app_text(&s, &s.app_list[0]), "Paused at 43%");
+    assert_eq!(updates::texts::app_text(&s, &s.app_list[0]), "Paused at 43%");
     // Its turn is over, and both can go on.
     assert!(!s.begin("B") && !s.busy() && s.overall().is_none());
     assert_eq!(s.open_ids(), ["A", "B"]);
@@ -157,7 +160,7 @@ fn an_app_update_pauses_and_goes_on() {
 
 #[test]
 fn an_app_update_is_cancelled() {
-    use apps::End;
+    use updates::kinds::End;
     use updates::fetch::Stop;
     let mut s = State { apps: Phase::Known, app_list: vec![app("A", "Alpha"), app("B", "Beta"), app("C", "Gamma")], ..Default::default() };
     for id in ["A", "B"] {
@@ -198,9 +201,9 @@ fn one_app_downloads_while_another_is_installed() {
 
 #[test]
 fn a_download_shows_its_speed() {
-    assert_eq!(updates::speed_text(430, 187 << 20, 8.5 * 1_048_576.0), "Downloading, 43% of 187 MB at 8.5 MB/s");
-    assert_eq!(updates::speed_text(10, 3 << 30, 300.0 * 1024.0), "Downloading, 1% of 3.0 GB at 300 KB/s");
-    assert_eq!(updates::speed_text(430, 187 << 20, 0.0), "Downloading, 43% of 187 MB");
+    assert_eq!(updates::texts::speed_text(430, 187 << 20, 8.5 * 1_048_576.0), "Downloading, 43% of 187 MB at 8.5 MB/s");
+    assert_eq!(updates::texts::speed_text(10, 3 << 30, 300.0 * 1024.0), "Downloading, 1% of 3.0 GB at 300 KB/s");
+    assert_eq!(updates::texts::speed_text(430, 187 << 20, 0.0), "Downloading, 43% of 187 MB");
 }
 
 #[test]
@@ -219,7 +222,7 @@ fn a_pause_that_comes_too_late_does_no_harm() {
 
 #[test]
 fn reports_of_the_installing_copy_arrive_whole() {
-    use updates::{windows_update::overall, Report};
+    use updates::windows_update::{overall, Report};
     let all = Work { text: "Downloading (2 of 3)".into(), part: Some(433), can_pause: true };
     let plain = |w: Work| Step::Working(Work { can_pause: false, ..w });
     for step in [plain(loading(600)), Step::Paused(Some(600)), Step::Done { restart: true }, Step::Failed("No".into())] {
@@ -235,11 +238,11 @@ fn reports_of_the_installing_copy_arrive_whole() {
 fn windows_update_lines() {
     let mut s = State::default();
     s.win = Phase::Known;
-    assert_eq!(updates::win_text(&s, false), "Windows is up to date");
-    assert_eq!(updates::win_text(&s, true), "Restart the PC to finish an update");
+    assert_eq!(updates::texts::win_text(&s, false), "Windows is up to date");
+    assert_eq!(updates::texts::win_text(&s, true), "Restart the PC to finish an update");
     s.win_step = Some("Downloading (1 of 2): KB1".into());
-    assert_eq!(updates::win_text(&s, true), "Downloading (1 of 2): KB1");
-    let done = |done, failed, restart| updates::installed_text(&Ok(updates::windows_update::Installed { done, failed, restart, stopped: false }));
+    assert_eq!(updates::texts::win_text(&s, true), "Downloading (1 of 2): KB1");
+    let done = |done, failed, restart| updates::texts::installed_text(&Ok(updates::kinds::Installed { done, failed, restart, stopped: false }));
     assert_eq!(done(0, 0, false), "There was nothing to install");
     assert_eq!(done(2, 1, true), "2 updates installed. 1 update failed. Restart the PC to finish.");
     assert_eq!(done(0, 1, false), "1 update failed.");
@@ -248,12 +251,12 @@ fn windows_update_lines() {
 #[test]
 fn reminder_once_a_day() {
     let day = 24 * 3600;
-    assert!(updates::reminder_due(10 * day, 0));
-    assert!(!updates::reminder_due(10 * day, 10 * day - 60));
-    assert!(updates::reminder_due(10 * day, 11 * day)); // the clock was set back
-    assert!(updates::reminder_text(&[]).is_none());
+    assert!(updates::reminder::reminder_due(10 * day, 0));
+    assert!(!updates::reminder::reminder_due(10 * day, 10 * day - 60));
+    assert!(updates::reminder::reminder_due(10 * day, 11 * day)); // the clock was set back
+    assert!(updates::reminder::reminder_text(&[]).is_none());
     let list = [app("A", "Alpha"), app("B", "Beta"), app("C", "Gamma")];
-    assert_eq!(updates::reminder_text(&list).unwrap().1, "Alpha, Beta and 1 more");
+    assert_eq!(updates::reminder::reminder_text(&list).unwrap().1, "Alpha, Beta and 1 more");
 }
 
 #[test]

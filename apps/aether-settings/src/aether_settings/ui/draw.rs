@@ -1666,12 +1666,12 @@ impl App {
             Kind::LiveToggle(sw) if model::locked(sw) => "Your organization or this PC's administrator decides this".to_string(),
             Kind::Action(model::Act::UpdWindowsCheck) => {
                 let restart = crate::updates::pending::ready();
-                crate::updates::with(|s| crate::updates::win_text(s, restart))
+                crate::updates::state::with(|s| crate::updates::texts::win_text(s, restart))
             }
-            Kind::Action(model::Act::UpdInfo) => crate::updates::with(|s| crate::updates::win_item_text(s, it.title, it.desc)),
-            Kind::Action(model::Act::UpdAppsCheck) => crate::updates::with(|s| crate::updates::apps_text(s)),
+            Kind::Action(model::Act::UpdInfo) => crate::updates::state::with(|s| crate::updates::texts::win_item_text(s, it.title, it.desc)),
+            Kind::Action(model::Act::UpdAppsCheck) => crate::updates::state::with(|s| crate::updates::texts::apps_text(s)),
             Kind::Action(model::Act::UpdApp(i)) => {
-                crate::updates::with(|s| s.app_list.get(i).map(|a| crate::updates::app_text(s, a)).unwrap_or_default())
+                crate::updates::state::with(|s| s.app_list.get(i).map(|a| crate::updates::texts::app_text(s, a)).unwrap_or_default())
             }
             Kind::Action(model::Act::GetApp(i)) => crate::updates::bundle::text(i),
             Kind::Action(model::Act::GameBarAction) => {
