@@ -12,9 +12,9 @@ use crate::search::{
     w12_search_top_add, w12_search_top_sort,
 };
 use super::commands::{PALETTE_CMDS, is_command};
-use super::file_search::{FS_RES, FsResult, fs_query};
+use super::file_search;
 use super::settings_pages::{ST_SETTINGS, st_settings_ensure};
-use super::state::{FS_GEN, FS_RUNNING, START, ST_HITS_Q, ST_Q_LEN};
+use super::state::{START, ST_HITS_Q, ST_Q_LEN};
 use super::usage::used_boost;
 
 /// What was typed and what was found.
@@ -64,8 +64,7 @@ struct StAppSearchFields {
 static ST_HITS_FS_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 static ST_CMD_TEXT: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 static ST_FS_SENT_Q: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
-static ST_FS_SENT_CAP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-static ST_FS_SENT_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+static ST_FS_SENT_CAP: SyncCell<Cell<usize>> = SyncCell::new(Cell::new(0));
 static ST_APP_SEARCH: SyncCell<RefCell<Vec<StAppSearchFields>>> = SyncCell::new(RefCell::new(Vec::new()));
 
 /// Makes the programs' search fields again when a name changed. The names are copied, so that `APPS` isn't borrowed
@@ -92,17 +91,6 @@ fn st_app_search_ensure() {
                 *slot = StAppSearchFields::default();
             }
         }
-    }
-}
-
-/// The last file results, or None when there are none yet.
-pub(super) fn st_fs_result() -> Option<&'static FsResult> {
-    let p = FS_RES.get();
-    if p.is_null() {
-        None
-    } else {
-        // SAFETY: filesearch owns the pointer; it is only read briefly on the UI thread and the result is copied.
-        Some(unsafe { &*p })
     }
 }
 
@@ -135,10 +123,7 @@ pub(super) fn st_hit_name(h: &StHit) -> String {
             .get(h.reference as usize)
             .map(|st| st.name.to_string())
             .unwrap_or_default(),
-        ST_HIT_FILE => st_fs_result()
-            .filter(|r| h.reference >= 0 && h.reference < r.n)
-            .map(|r| st_wide_to_string(&r.name[h.reference as usize]))
-            .unwrap_or_default(),
+        ST_HIT_FILE => file_search::row(h.reference).map(|r| r.name).unwrap_or_default(),
         ST_HIT_CALC => START.found.sum.borrow().clone(),
         ST_HIT_CMD => {
             if h.reference > 0 {
@@ -203,12 +188,11 @@ pub fn st_search() {
         ST_HITS_Q.borrow_mut().clear();
         ST_FS_SENT_Q.borrow_mut().clear();
         ST_FS_SENT_CAP.set(0);
-        ST_FS_SENT_GEN.set(-1);
         return;
     }
     // Nothing changed since the last search: skip it.
     if START.found.round.get() == START.index_round.get()
-        && ST_HITS_FS_GEN.get() == FS_GEN.get()
+        && ST_HITS_FS_GEN.get() == file_search::round()
         && *ST_HITS_Q.borrow() == query
     {
         return;
@@ -404,40 +388,21 @@ pub fn st_search() {
 
     // Files: only ask again when the query's key changed.
     if mode == W12Q_NORMAL || mode == W12Q_FILES {
-        let cap: i32 = if mode == W12Q_FILES { 20 } else { 8 };
+        let cap = if mode == W12Q_FILES { 20 } else { 8 };
         if rest.is_empty() {
             ST_FS_SENT_Q.borrow_mut().clear();
             ST_FS_SENT_CAP.set(0);
-            ST_FS_SENT_GEN.set(-1);
-        } else if !FS_RUNNING.get()
-            || ST_FS_SENT_GEN.get() != FS_GEN.get()
-            || ST_FS_SENT_CAP.get() != cap
-            || ST_FS_SENT_Q.borrow().as_str() != rest
-        {
-            fs_query(rest, cap);
-            if FS_RUNNING.get() {
-                *ST_FS_SENT_Q.borrow_mut() = st_clip_units(rest, START_MAXQ as usize);
+        } else {
+            if ST_FS_SENT_CAP.get() != cap || ST_FS_SENT_Q.borrow().as_str() != rest {
+                file_search::ask(rest, cap);
+                *ST_FS_SENT_Q.borrow_mut() = rest.to_string();
                 ST_FS_SENT_CAP.set(cap);
-                ST_FS_SENT_GEN.set(FS_GEN.get());
             }
-        }
-        // File results only count when they belong to this query's generation.
-        if !rest.is_empty() {
-            if let Some(fs) = st_fs_result() {
-                if fs.r#gen == FS_GEN.get() {
-                    for i in 0..fs.n.clamp(0, 20) {
-                        let h = fs.hit[i as usize];
-                        st_add_hit(st_make_hit(
-                            ST_HIT_FILE,
-                            i,
-                            h.score,
-                            h.match_pos,
-                            h.match_len,
-                            100000 + i,
-                        ));
-                    }
+            file_search::with_rows(|rows| {
+                for (i, r) in (0..).zip(rows) {
+                    st_add_hit(st_make_hit(ST_HIT_FILE, i, r.score, r.match_pos, r.match_len, 100000 + i));
                 }
-            }
+            });
         }
     }
 
@@ -448,7 +413,7 @@ pub fn st_search() {
             w12_search_top_sort(&mut hits[..n]);
         }
     }
-    ST_HITS_FS_GEN.set(FS_GEN.get());
+    ST_HITS_FS_GEN.set(file_search::round());
     if START.found.selected.get() > START.found.count.get() {
         START.found.selected.set(START.found.count.get());
     }

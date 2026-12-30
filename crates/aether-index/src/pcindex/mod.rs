@@ -21,7 +21,7 @@ use std::time::Instant;
 
 use crate::search::Query;
 
-pub use store::{build_aside, cached_current, current, file, release_cache, run_aside};
+pub use store::{build_aside, cached_current, current, file, last_known, release_cache, run_aside};
 pub use tags::list_tag_names;
 pub(crate) use tags::tagged_paths;
 
@@ -97,6 +97,8 @@ pub struct Ask<'a> {
     pub keep: &'a (dyn Fn(&str, bool) -> bool + Sync),
     /// Only in these folders. Empty = everywhere.
     pub under: &'a [u32],
+    /// Leave out caches, packages, build output and programs, instead of listing them last.
+    pub skip_bulk: bool,
     pub sort: Sort,
     /// So many are given back; all are counted.
     pub limit: usize,
@@ -107,7 +109,7 @@ pub struct Ask<'a> {
 impl<'a> Ask<'a> {
     /// The best ones from everywhere.
     pub fn new(query: &'a Query, limit: usize, until: Instant) -> Self {
-        Ask { query, keep: &|_, _| true, under: &[], sort: Sort::Best, limit, until }
+        Ask { query, keep: &|_, _| true, under: &[], skip_bulk: false, sort: Sort::Best, limit, until }
     }
 }
 

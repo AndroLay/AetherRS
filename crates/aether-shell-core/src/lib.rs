@@ -34,7 +34,6 @@ pub mod file_ops;
 pub mod focus;
 pub mod foreign_menu;
 pub mod form;
-pub mod fx_model;
 pub mod gamebar;
 pub mod guide;
 pub mod handlers;

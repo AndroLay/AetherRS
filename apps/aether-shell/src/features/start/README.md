@@ -11,7 +11,9 @@ files, and the power menu. It is one page of the panel window (`features/panel`)
 | `index.rs`, `pins_watch.rs` | the programs of this PC, read on a thread; programs that come and go |
 | `all_apps.rs`, `scroll.rs` | the list of all programs with its filters; smooth scrolling |
 | `results.rs` | what is typed becomes results |
-| `settings_pages.rs`, `commands.rs`, `file_search.rs` | what the search finds besides programs: settings, commands, files |
+| `settings_pages.rs`, `commands.rs` | what the search finds besides programs and files: settings, commands |
+| `file_search.rs` | files: a thread answers what is typed and ends a minute after the last letter |
+| `file_rows.rs`, `file_icons.rs` | which files are shown and in which order; their icons |
 | `usage.rs` | how often and when a program was opened, for the order of results. Only on this PC |
 | `run_mode.rs` | commands after `>`, with the ones of before and Tab |
 | `open.rs` | a click or Enter |
@@ -28,6 +30,7 @@ The rules without a window are in `aether-schema` (`start_lists.rs`) and `aether
 
 - **Nothing slow on the UI thread.** Programs, files, icons and the names in `%PATH%` are read on threads; Start draws what
   is there and again when an answer comes. An answer from an earlier question is thrown away (the `round` numbers).
+- The list of file names is the one all of AetherRS uses (`aether_index::pcindex`). It is in memory only while somebody searches.
 - Do not read files or the registry while drawing.
 - Copy what is needed out of `START` before a call that can send a message.
 - The dock never calls Start. It says `start_lists_changed` in the hook table; Start may use the dock's pins and jump

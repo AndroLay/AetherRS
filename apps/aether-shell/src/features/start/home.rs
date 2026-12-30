@@ -8,7 +8,7 @@ use aether_shell_rt::programs::APPS;
 use aether_shell_rt::win::s;
 use crate::start_lists::w12_start_build_pin_indices;
 use super::all_apps::st_all_apps_invalidate;
-use super::file_search::fs_icon_free_all;
+use super::file_icons::fs_icon_free_all;
 use super::folders::load_pin_folders;
 use super::icons::start_icons_slim;
 use super::index::st_idx_refresh;

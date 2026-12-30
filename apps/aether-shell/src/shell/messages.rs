@@ -19,7 +19,7 @@ use aether_shell_rt::theme::load_accent_colors;
 use aether_shell_rt::win::{set_timer, w12_invalidate};
 use crate::features::windows_compat;
 use crate::features::start::{
-    FS_ANSWERS, ST_ALL_APPS_MODE, ST_HITS_Q, ST_Q_LEN, fs_accept_hits, st_idx_install, st_idx_notify_changed, st_search,
+    FS_ANSWERS, ST_ALL_APPS_MODE, ST_HITS_Q, ST_Q_LEN, accept_files, st_idx_install, st_idx_notify_changed, st_search,
 };
 use crate::features::wallpaper::settings_watch::wall_watch_arm;
 use super::run::shutdown_app;
@@ -79,8 +79,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_W12_FXHITS => {
-            // file search results; wp = generation
-            if FS_ANSWERS.take(h, lp).is_some_and(|r| fs_accept_hits(wp.0 as i32, r)) {
+            // files for what is typed in Start
+            if FS_ANSWERS.take(h, lp).is_some_and(accept_files) {
                 ST_HITS_Q.borrow_mut().clear(); // make st_search work again
                 st_search();
                 if PANEL_OPEN.get() == PN_START

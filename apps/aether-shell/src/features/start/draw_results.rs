@@ -12,11 +12,12 @@ use crate::features::panel_area::pan_hover;
 use crate::features::panel_area::ids::{PAN_ID_START_FILES, PAN_ID_START_OPEN, PAN_ID_START_Q_CLEAR, PAN_ID_START_RES};
 use crate::query::{W12Q_FILES, W12Q_NORMAL, w12_query_classify};
 use super::draw::{pt2, st_text_wrap_c};
-use super::file_search::fs_indexing;
+use super::file_rows::FileKind;
+use super::file_search;
 use super::icons::st_hit_icon_draw;
 use super::keys::st_query_text;
 use super::results::{
-    START_MAXQ, ST_HIT_APP_LIST, ST_HIT_CALC, ST_HIT_CMD, ST_HIT_FILE, ST_HIT_SETTING, StHit, st_fs_result, st_hit_name,
+    START_MAXQ, ST_HIT_APP_LIST, ST_HIT_CALC, ST_HIT_CMD, ST_HIT_FILE, ST_HIT_SETTING, StHit, st_hit_name,
 };
 use super::settings_pages::st_setting_is_app;
 use super::state::{START, ST_Q_LEN};
@@ -60,7 +61,7 @@ fn st_web_indexing() -> bool {
     let q = from_wide(&START.found.query.borrow()[..]);
     let mut rest: &str = "";
     let mode = w12_query_classify(&q, Some(&mut rest));
-    if (mode != W12Q_NORMAL && mode != W12Q_FILES) || rest.is_empty() || !fs_indexing() {
+    if (mode != W12Q_NORMAL && mode != W12Q_FILES) || rest.is_empty() || !file_search::indexing() {
         return false;
     }
     let n = START.found.count.get().max(0) as usize;
@@ -83,23 +84,14 @@ fn st_hit_kind(hh: &StHit) -> String {
         return "Command \u{00B7} Ctrl+Shift+Enter as admin".to_string();
     }
     if hh.kind == ST_HIT_FILE {
-        if let Some(fs) = st_fs_result() {
-            if hh.reference >= 0 && hh.reference < fs.n {
-                let idx = hh.reference as usize;
-                let f = fs.flags[idx];
-                let mut out = String::from(if f & crate::files::model::W12FX_DIR != 0 {
-                    "Folder"
-                } else if f & crate::files::model::W12FX_RECENT != 0 {
-                    "Recent"
-                } else {
-                    "File"
-                });
-                let p = &fs.path[idx];
-                let end = p.iter().position(|&c| c == 0).unwrap_or(p.len());
-                let path = String::from_utf16_lossy(&p[..end]);
-                st_append_parent(&mut out, &path);
-                return out;
-            }
+        if let Some(r) = file_search::row(hh.reference) {
+            let mut out = String::from(match r.kind {
+                FileKind::Folder => "Folder",
+                FileKind::Recent => "Recent",
+                FileKind::File => "File",
+            });
+            st_append_parent(&mut out, &r.path);
+            return out;
         }
     }
     if hh.kind == ST_HIT_APP_LIST {

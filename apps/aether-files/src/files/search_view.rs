@@ -316,7 +316,7 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
     let clean_q = query.replace("scope:pc", "").trim().to_string();
 
     // Fast path: USN-journal-refreshed PC index (typically 15–60 ms across all fixed drives).
-    if let Some(idx) = pcindex::cached_current(false) {
+    if let Some(idx) = pcindex::cached_current() {
         let mut under = Vec::new();
         let mut can_use_idx = true;
         if !scope_pc && !root.starts_with("::") && !root.is_empty() {

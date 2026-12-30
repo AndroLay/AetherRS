@@ -17,6 +17,6 @@ starts, the change journal of Windows tells which folders changed, and only thos
 Rules:
 
 - Children always come after their parent in `dirs`; `sound` checks it after loading. Much of the code depends on it.
-- Whoever calls `cached_current` also calls `release_cache` when the search closes.
+- Whoever calls `last_known` or `cached_current` also calls `release_cache` when the search closes.
 - `find_tests.rs` compares the quick search with a slow one that only follows the rules. Whatever makes the search quicker has to
   give the same list.

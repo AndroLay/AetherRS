@@ -1,5 +1,5 @@
 //! The file manager (aetherfiles).
-//! Submodules: state, model (file index), app (layout, tabs, navigation), bar, search_ui, frame (windows and message loop), wndproc.
+//! Submodules: state, app (layout, tabs, navigation), bar, search_ui, frame (windows and message loop), wndproc.
 
 pub mod app;
 pub mod bar;
@@ -9,7 +9,6 @@ pub(crate) mod foreign;
 pub(crate) mod patience;
 pub mod frame;
 pub mod icon_pipeline;
-pub use aether_shell_core::fx_model as model;
 pub use aether_index::content;
 pub mod search_ui;
 pub(crate) mod search_view;

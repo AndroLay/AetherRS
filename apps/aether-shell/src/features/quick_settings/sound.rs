@@ -382,7 +382,7 @@ pub fn draw(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
             // Draw real application executable icon on the top-left of the card (fallback to speaker glyph for System Sounds)
             let mut drew_ico = false;
             if !a.is_system && !a.exe_path.is_empty() {
-                if let Some(src) = crate::features::start::fs_icon(&a.exe_path, 0, s(20.0).max(16)) {
+                if let Some(src) = crate::features::start::fs_icon(&a.exe_path, crate::features::start::FileKind::File, s(20.0).max(16)) {
                     if let Some(rt) = RT.borrow().as_ref() {
                         if let Ok(bmp) = unsafe { rt.CreateBitmapFromWicBitmap(&src, None) } {
                             let dst = rf(lx + sf(11.0), *y + sf(6.0), lx + sf(29.0), *y + sf(24.0));

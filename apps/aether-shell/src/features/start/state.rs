@@ -87,10 +87,6 @@ impl Start {
 /// There is one Start. Only the UI thread uses it.
 pub(super) static START: SyncCell<Start> = SyncCell::new(Start::new());
 
-pub(super) const FS_MAXHITS: i32 = 20;
-pub(super) const FS_PATH: i32 = 1024;
-pub(super) static FS_GEN: crate::sync::AtomicI32Cell = crate::sync::AtomicI32Cell::new(0);
-pub(super) static FS_RUNNING: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(false);
 pub static ST_ALL_APPS_MODE: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static ST_HITS_Q: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 pub static ST_Q_LEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));

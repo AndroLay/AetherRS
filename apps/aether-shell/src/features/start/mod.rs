@@ -6,6 +6,8 @@ mod commands;
 mod context_menu;
 mod draw;
 mod draw_results;
+mod file_icons;
+mod file_rows;
 mod file_search;
 mod folders;
 mod home;
@@ -30,7 +32,9 @@ mod usage;
 
 pub use context_menu::{start_context_menu, start_context_menu_message};
 pub use draw::start_draw;
-pub use file_search::{FS_ANSWERS, FsAnswer, fs_accept_hits, fs_icon, fs_icon_free_all, fs_stop};
+pub use file_icons::{fs_icon, fs_icon_free_all};
+pub use file_rows::FileKind;
+pub use file_search::{FS_ANSWERS, accept as accept_files, stop as stop_file_search};
 pub use home::{lists_changed, start_measure, start_reset};
 pub use icons::{start_icon_arrived, start_icons_invalidate, start_trim_icons};
 pub use index::{

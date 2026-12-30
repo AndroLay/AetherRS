@@ -9,7 +9,7 @@ pub use aether_core::{
 pub use aether_index::{content, fm_logic, pcindex};
 pub use aether_schema::widget_logic;
 pub use aether_shell_core::{
-    agent_json, agent_link, apps, explorer_takeover, file_locks, file_ops, fx_model, guide,
+    agent_json, agent_link, apps, explorer_takeover, file_locks, file_ops, guide,
     printers, search, shell_ipc, terminal_shell,
 };
 

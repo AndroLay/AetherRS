@@ -298,20 +298,6 @@ pub fn w12_search_backspace(text: &mut [u16], length: usize, control_down: bool)
     cut
 }
 
-/// Copies up to `n` units from `src` to `dst`, adds a NUL and turns them into lower case. The length is limited to
-/// `dst.len() - 1`, so there is always room for the NUL.
-pub fn w12_search_lower_into(src: &str, dst: &mut [u16], n: i32) {
-    if dst.is_empty() {
-        return;
-    }
-    let units = units_until_nul(src, n.max(0) as usize);
-    let len = units.len().min(dst.len() - 1);
-    dst[..len].copy_from_slice(&units[..len]);
-    dst[len] = 0;
-    // SAFETY: CharLowerBuffW only reads and writes inside the slice.
-    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::CharLowerBuffW(&mut dst[..len]) };
-}
-
 /// Letters that differ between `a` and `b`: inserted, missing, wrong, or two swapped neighbours. Stops above `max`.
 fn typos(a: &[u16], b: &[u16], max: usize) -> usize {
     if a.len().abs_diff(b.len()) > max {

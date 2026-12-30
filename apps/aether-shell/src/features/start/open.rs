@@ -38,9 +38,10 @@ use super::power::start_power_do;
 use super::quick_links::{
     add_quick_link_interactive, expand_env_str, open_quick_link, open_quick_links_editor, remove_quick_link,
 };
+use super::file_search;
 use super::results::{
     START_HITS, START_MAXQ, ST_HIT_APP_LIST, ST_HIT_CALC, ST_HIT_CMD, ST_HIT_FILE, ST_HIT_SETTING, StHit, st_clip_units,
-    st_fs_result, st_query_string, st_wide_to_string,
+    st_query_string,
 };
 use super::scroll::all_scroll_to;
 use super::settings_pages::ST_SETTINGS;
@@ -49,14 +50,8 @@ use super::usage::used_note;
 
 /// Opens a file or folder from the results.
 fn st_open_file_hit(idx: i32) {
-    let Some(fs) = st_fs_result() else {
-        return;
-    };
-    if idx < 0 || idx >= fs.n {
-        return;
-    }
     // Copy first: pan_uri closes the panel.
-    let path = st_wide_to_string(&fs.path[idx as usize]);
+    let Some(path) = file_search::row(idx).map(|r| r.path) else { return };
     let wide = to_wide_z(&path);
     // SAFETY: GetFileAttributesW only reads the attributes for a string with NUL.
     let attr = unsafe { GetFileAttributesW(pcw(&wide)) };

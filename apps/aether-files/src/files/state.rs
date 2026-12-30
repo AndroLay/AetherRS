@@ -1,6 +1,5 @@
 //! The state of the file manager.
-//! Functions live in app.rs, bar.rs, search_ui.rs. fm_logic types from P3, W12FxView from model.rs.
-//! Names in this file are used by F2 and F3. Do not rename without coordination.
+//! Functions live in app.rs, bar.rs, search_ui.rs. The types of the lists are in `aether_index::fm_logic`.
 
 use std::cell::RefCell;
 

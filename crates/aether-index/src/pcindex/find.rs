@@ -112,6 +112,9 @@ impl Search<'_> {
             return 0;
         }
         let d = &index.dirs[i as usize];
+        if self.ask.skip_bulk && d.flags & BULK != 0 {
+            return 0;
+        }
         // Most folders have none of the words anywhere: one look at all their names together settles that.
         let end = if d.count == 0 { d.name + d.len } else { index.files[(d.first + d.count) as usize - 1].end };
         if !self.ask.query.has_words(&index.pool[d.name as usize..end as usize], known) {

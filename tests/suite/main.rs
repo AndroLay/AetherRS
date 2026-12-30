@@ -15,7 +15,6 @@ mod desk_layer;
 mod diag_logic;
 mod disk_map;
 mod dock_logic;
-mod files;
 mod files_search;
 mod fm_logic;
 mod gallery;

@@ -9,12 +9,12 @@ use aether_shell_rt::programs::APPS;
 use aether_shell_rt::theme::PALETTE;
 use aether_shell_rt::win::{s, w12_invalidate};
 use super::all_apps::StAllAppRef;
-use super::file_search::fs_icon;
+use super::file_icons::fs_icon;
+use super::file_search;
 use super::folders::resolve_folder_item;
 use super::index::{st_exe_icon, st_idx_target};
 use super::results::{
-    ST_HIT_APP_INDEX, ST_HIT_APP_LIST, ST_HIT_CALC, ST_HIT_CMD, ST_HIT_FILE, ST_HIT_SETTING, StHit, st_fs_result,
-    st_wide_to_string,
+    ST_HIT_APP_INDEX, ST_HIT_APP_LIST, ST_HIT_CALC, ST_HIT_CMD, ST_HIT_FILE, ST_HIT_SETTING, StHit,
 };
 use super::scroll::all_apps_anim_active;
 use super::settings_pages::ST_SETTINGS;
@@ -126,16 +126,7 @@ fn st_hit_icon_with<R>(h: &StHit, px: i32, f: impl FnOnce(&mut Icon) -> R) -> R 
             }
         }
         ST_HIT_FILE => {
-            // File results are read briefly and let go; the &'static of st_fs_result isn't held during f.
-            let src = match st_fs_result() {
-                Some(fs) if h.reference >= 0 && h.reference < fs.n => {
-                    let i = h.reference as usize;
-                    let path = st_wide_to_string(&fs.path[i]);
-                    fs_icon(&path, fs.flags[i], px)
-                }
-                _ => None,
-            };
-            if let Some(src) = src {
+            if let Some(src) = file_search::row(h.reference).and_then(|r| fs_icon(&r.path, r.kind, px)) {
                 let mut tmp = Icon::new();
                 tmp.src = Some(src);
                 return f(&mut tmp);

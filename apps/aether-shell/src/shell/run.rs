@@ -38,7 +38,7 @@ use aether_shell_rt::volume::{DEV_ENUM, volume_attach, volume_detach};
 use aether_shell_rt::widgets::widgets_load;
 use aether_shell_rt::win::{DPI, HI, MSG, kill_timer, set_timer};
 use aether_shell_rt::window_identity::{PFN_GET_APP_USER_MODEL_ID, PfnGetAppUserModelId};
-use crate::features::start::{APPIDX_POLL_MS, fs_stop, st_idx_register_notify};
+use crate::features::start::{APPIDX_POLL_MS, st_idx_register_notify};
 use crate::features::wallpaper::settings_watch::{wall_watch_arm, wall_watch_stop};
 use super::hooks::arm_clock;
 use super::own_windows::destroy_win;
@@ -72,7 +72,7 @@ pub fn shutdown_app() {
     kill_timer(T_WALLPAPER);
     wall_watch_stop();
     kill_timer(T_FSSTART);
-    fs_stop(); // stop the file index's threads before the windows go
+    crate::features::start::stop_file_search();
     kill_timer(T_SYSW);
     kill_timer(T_NL);
     kill_timer(T_NL_ICON);
@@ -311,7 +311,6 @@ fn start_timers() {
     }
     aether_shell_rt::win::set_timer_loose(T_WALLPAPER, 60_000, 10_000);
     wall_watch_arm();
-    // File search index starts lazily on first Start Search query (`fs_query`) to keep idle RAM & threads lean.
 }
 
 /// Passes messages on until the shell ends.

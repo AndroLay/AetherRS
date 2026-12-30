@@ -26,7 +26,6 @@ pub use aether_shell_core::{
 pub mod files {
     pub use aether_index::content;
     pub use aether_shell_core::explorer_takeover as takeover;
-    pub use aether_shell_core::fx_model as model;
     pub use aether_shell_core::picker_watch as picker;
 }
 

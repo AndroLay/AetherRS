@@ -19,7 +19,7 @@ use super::all_apps::{st_all_app_parsing_name, st_all_len};
 use super::app_menu::{ctx_app, menu_build, menu_run, take_own_verbs};
 use super::home_keys::HOME_REC_MAX;
 use super::index::st_idx_target;
-use super::results::{ST_HIT_APP_INDEX, ST_HIT_APP_LIST, ST_HIT_FILE, StHit, st_fs_result, st_wide_to_string};
+use super::results::{ST_HIT_APP_INDEX, ST_HIT_APP_LIST, ST_HIT_FILE, StHit};
 use super::state::{START, ST_ALL_APPS_MODE, ST_Q_LEN};
 
 /// Menu messages passed on by Start's window procedure. True when handled.
@@ -85,19 +85,7 @@ fn start_context_parsing_name(hit: i32) -> Option<String> {
     }
     let sh: StHit = *START.found.hits.borrow().get(r.index as usize)?;
     match sh.kind {
-        ST_HIT_FILE => {
-            // The full path of a file from the file search.
-            let fs = st_fs_result()?;
-            if sh.reference < 0 || sh.reference >= fs.n {
-                return None;
-            }
-            let path = st_wide_to_string(&fs.path[sh.reference as usize]);
-            if path.is_empty() {
-                None
-            } else {
-                Some(path)
-            }
-        }
+        ST_HIT_FILE => super::file_search::row(sh.reference).map(|r| r.path),
         ST_HIT_APP_INDEX => {
             let ix = sh.reference;
             let id = {

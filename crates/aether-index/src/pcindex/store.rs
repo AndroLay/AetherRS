@@ -12,81 +12,78 @@ pub fn file() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("AetherRS").join("names.idx"))
 }
 
+fn roots() -> Vec<String> {
+    crate::live::fixed_drive_letters().iter().map(|l| format!("{l}:")).collect()
+}
+
+/// Bring it up to date. None = nothing changed. Writes the file when that is worth it: a handful of folders isn't, they are simply
+/// looked at again next time.
+fn renew(old: &Index, low: bool) -> Option<Index> {
+    let (new, changes) = old.refresh(&roots(), low)?;
+    if let Some(path) = file() {
+        let age = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).map_or(0, |d| d.as_secs());
+        if changes >= 200 || age > 1800 {
+            let _ = new.save(&path);
+        }
+    }
+    Some(new)
+}
+
 /// The up-to-date index of all fixed drives. Reads the whole PC when there is none yet and `build` is set.
 pub fn current(build: bool, low: bool) -> Option<Index> {
     let path = file()?;
-    let roots: Vec<String> = crate::live::fixed_drive_letters().iter().map(|l| format!("{l}:")).collect();
     let Some(old) = Index::load(&path) else {
         if !build {
             return None;
         }
-        let i = Index::build(&roots, low);
+        let i = Index::build(&roots(), low);
         let _ = i.save(&path);
         return Some(i);
     };
-    match old.refresh(&roots, low) {
-        None => Some(old),
-        Some((new, changes)) => {
-            // Writing it all for a handful of folders isn't worth it: they are simply looked at again next time.
-            let age = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).map_or(0, |d| d.as_secs());
-            if changes >= 200 || age > 1800 {
-                let _ = new.save(&path);
-            }
-            Some(new)
-        }
-    }
+    let new = renew(&old, low);
+    Some(new.unwrap_or(old))
 }
 
-/// Shared in-memory snapshot for File Explorer fast searches, refreshed incrementally via the
-/// NTFS USN journal and automatically released on cancel/idle so idle RAM stays near zero.
-static CACHED_INDEX: Mutex<Option<(Arc<Index>, Instant)>> = Mutex::new(None);
+/// The index one program keeps in memory while somebody searches, and when it was last brought up to date.
+/// `release_cache` lets it go.
+struct Cached {
+    index: Arc<Index>,
+    looked: Option<Instant>,
+}
 
-/// Return an up-to-date `Arc<Index>` quickly without re-reading the index file on every keystroke.
-/// If no index exists on disk yet and `allow_build` is false, spawns `build_aside()` and returns `None`
-/// so the caller can run an immediate parallel live search without stalling.
-pub fn cached_current(allow_build: bool) -> Option<Arc<Index>> {
-    let roots: Vec<String> = crate::live::fixed_drive_letters().iter().map(|l| format!("{l}:")).collect();
-    let prev = {
-        let g = CACHED_INDEX.lock().unwrap_or_else(|e| e.into_inner());
-        g.clone()
-    };
-    if let Some((idx, checked_at)) = prev {
-        if checked_at.elapsed().as_secs() < 3 {
-            return Some(idx);
-        }
-        let refreshed = match idx.refresh(&roots, false) {
-            Some((new_idx, changes)) => {
-                if let Some(p) = file() {
-                    if changes >= 200 {
-                        let _ = new_idx.save(&p);
-                    }
-                }
-                Arc::new(new_idx)
-            }
-            None => idx,
-        };
-        if let Ok(mut g) = CACHED_INDEX.lock() {
-            *g = Some((Arc::clone(&refreshed), Instant::now()));
-        }
-        return Some(refreshed);
+static CACHED: Mutex<Option<Cached>> = Mutex::new(None);
+
+/// The index as it is in memory or on disk, without a look at what changed since. Quick enough for the first letter.
+pub fn last_known() -> Option<Arc<Index>> {
+    let mut g = CACHED.lock().unwrap_or_else(|e| e.into_inner());
+    if g.is_none() {
+        *g = Some(Cached { index: Arc::new(Index::load(&file()?)?), looked: None });
     }
-    let loaded = current(allow_build, false);
-    if loaded.is_none() && !allow_build {
+    g.as_ref().map(|c| c.index.clone())
+}
+
+/// The up-to-date index, without reading the file again for every letter. While there is none, a program of its own makes
+/// one and the answer is None, so that the caller can search the disk itself.
+pub fn cached_current() -> Option<Arc<Index>> {
+    let Some(index) = last_known() else {
         build_aside();
         return None;
+    };
+    let fresh = |c: &Cached| c.looked.is_some_and(|t| t.elapsed().as_secs() < 3);
+    if CACHED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(fresh) {
+        return Some(index);
     }
-    let arc = Arc::new(loaded?);
-    if let Ok(mut g) = CACHED_INDEX.lock() {
-        *g = Some((Arc::clone(&arc), Instant::now()));
+    let index = renew(&index, false).map_or(index, Arc::new);
+    // Let go meanwhile: then it stays gone.
+    if let Some(c) = CACHED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        *c = Cached { index: index.clone(), looked: Some(Instant::now()) };
     }
-    Some(arc)
+    Some(index)
 }
 
-/// Free the cached in-memory index snapshot once search closes.
+/// The search is closed: free the memory.
 pub fn release_cache() {
-    if let Ok(mut g) = CACHED_INDEX.lock() {
-        *g = None;
-    }
+    *CACHED.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// Make or update the index in a small program of its own, with low priority: no memory stays behind here.
