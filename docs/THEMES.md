@@ -113,6 +113,7 @@ barzoom_max=170
 | `barshape` | `0` capsule, `1` shelf, `2` line, `3` tiles, `4` clear |
 | `barframe` | `0` as the theme, `1` none, `2` thin, `3` bright, `4` accent color |
 | `barmark` | Running apps: `0` dot and line, `1` dot, `2` line, `3` wide line, `4` a dot per window, `5` light, `6` nothing |
+| `barmarkside` | Side of that mark: `0` usual, `1` opposite (toward the desktop for a dock at the bottom) |
 | `barcorners`, `barglow` | Rounding, and light behind the dock (`1` or `0`) |
 | `tbstyle`, `tbopacity`, `tbcolormode`, `tbcolor` | What shines through and the color |
 | `barzoom` and `barzoom_*` | Magnification: `0` off, `1` subtle, `2` full, and its details |

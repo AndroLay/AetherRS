@@ -5417,3 +5417,5 @@ Added. It appears when AetherRS is the desktop = Ditambahkan. Muncul saat Aether
 Desktop {} of {}. Click a number or scroll to change it = Desktop {} dari {}. Klik angka atau gulir untuk berpindah
 Distance of the top bar from the edge = Jarak bilah atas dari tepi
 0 fills the screen from side to side = 0 memenuhi layar dari sisi ke sisi
+Side of the mark = Sisi tanda
+Opposite = Sebaliknya

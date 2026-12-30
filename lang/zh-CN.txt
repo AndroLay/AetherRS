@@ -5417,3 +5417,5 @@ Added. It appears when AetherRS is the desktop = 已添加。当 AetherRS 作为
 Desktop {} of {}. Click a number or scroll to change it = 桌面 {}/{}。点击数字或滚动切换
 Distance of the top bar from the edge = 顶部栏与边缘的距离
 0 fills the screen from side to side = 0 表示从左到右铺满屏幕
+Side of the mark = 标记位置
+Opposite = 对侧

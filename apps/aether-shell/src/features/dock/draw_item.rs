@@ -253,17 +253,25 @@ pub(crate) fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, 
             let by = bot_y - sf(if dock { 5.0 } else { 4.0 });
             let bar = nw > 0 && crate::features::windows_compat::taskbar_api::draw_button_extras(&wins, cx, cy - sf(1.0) - lift, s, by);
             if nw > 0 && !bar {
+                // On the side of the desktop an icon that grows covers its mark, so the mark goes meanwhile.
+                let other = look(Look::MarkSide) == 1;
+                let seen = if other && edge != 1 { (1.0 - grown / sf(4.0)).clamp(0.0, 1.0) } else { 1.0 };
                 if stands {
                     // At the edge of the screen, along the taskbar
                     let e = sf(if dock { 5.0 } else { 3.0 });
-                    let (at, left) = if edge == 2 { (x + e, true) } else { (x + w - e, false) };
+                    let left = (edge == 2) != other;
+                    let at = if left { x + e } else { x + w - e };
                     draw_mark(cy, w, it.act, nw, |a, b, d, r, c, o| {
                         let (l, r_) = if left { (at, at + d) } else { (at - d, at) };
-                        fill_rr(l, a, r_, b, r, c, o);
+                        fill_rr(l, a, r_, b, r, c, o * seen);
                     });
                     return;
                 }
-                draw_mark(cx, w, it.act, nw, |a, b, d, r, c, o| fill_rr(a, by - d, b, by, r, c, o));
+                let up = top_y + bot_y - by;
+                draw_mark(cx, w, it.act, nw, |a, b, d, r, c, o| {
+                    let (t, u) = if other { (up, up + d) } else { (by - d, by) };
+                    fill_rr(a, t, b, u, r, c, o * seen);
+                });
             }
         }
         IT_NOTE => {

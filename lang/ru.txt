@@ -5417,3 +5417,5 @@ Added. It appears when AetherRS is the desktop = Добавлено. Появл�
 Desktop {} of {}. Click a number or scroll to change it = Рабочий стол {} из {}. Нажмите номер или прокрутите, чтобы сменить
 Distance of the top bar from the edge = Расстояние верхней панели от края
 0 fills the screen from side to side = 0 — на всю ширину экрана
+Side of the mark = Сторона метки
+Opposite = Противоположная

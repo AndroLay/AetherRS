@@ -44,6 +44,8 @@ pub struct DockLook {
     pub frame: i32,
     /// 0 dot and line, 1 dot, 2 line, 3 wide line, 4 dot per window, 5 light, 6 none.
     pub mark: i32,
+    /// The mark is on the side of the desktop.
+    pub mark_up: bool,
     /// Percent.
     pub corners: i32,
     pub opacity: i32,
@@ -64,6 +66,7 @@ impl DockLook {
             shape: v("barshape"),
             frame: v("barframe"),
             mark: v("barmark"),
+            mark_up: v("barmarkside") == 1,
             corners: v("barcorners"),
             // 3 = nothing shows through.
             opacity: if v("tbstyle") == 3 { 100 } else { v("tbopacity") },
@@ -146,7 +149,8 @@ pub fn dock_picture(c: &impl Ground, r: Rect, look: &DockLook, accent: Color, da
             let m = q.left + s / 2.0;
             let under = base - 1.2 * u;
             let dot = |at: f32, wide: f32, high: f32, o: f32| {
-                c.fill(Rect { left: at - wide / 2.0, top: under - high, right: at + wide / 2.0, bottom: under }, high / 2.0, Color { a: o * a, ..accent });
+                let foot = if look.mark_up { base - thick + 1.2 * u + high } else { under };
+                c.fill(Rect { left: at - wide / 2.0, top: foot - high, right: at + wide / 2.0, bottom: foot }, high / 2.0, Color { a: o * a, ..accent });
             };
             match look.mark {
                 6 => {}

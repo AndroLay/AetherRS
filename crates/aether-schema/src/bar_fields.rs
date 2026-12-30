@@ -76,6 +76,7 @@ pub enum Look {
     DeskForm,
     DeskAdd,
     TopGap,
+    MarkSide,
     TitleLen,
 }
 
@@ -160,7 +161,7 @@ const VISIBLE: Kind = Kind::Choice(&["Always visible", "Auto hide", "Dodge windo
 const PERCENT: Kind = range(SIZES.0, SIZES.1, 1, "%");
 
 /// The order here is the order on the screen.
-pub static FIELDS: [Field; 68] = [
+pub static FIELDS: [Field; 69] = [
     own("mode", "Kind", At::Place, Kind::Choice(&["Segmented", "Dock", "Classic", "Top bar and dock"]), 1, |b| b.mode, |b, v| b.mode = v),
     own("barpos", "Edge of the screen", At::Place, Kind::Choice(&["Bottom", "Top", "Left", "Right"]), 0, |b| b.edge, |b, v| b.edge = v),
     own("baralign", "Side", At::Place, Kind::Choice(&["Middle", "Left", "Right"]), 0, |b| b.align, |b, v| b.align = v),
@@ -176,6 +177,7 @@ pub static FIELDS: [Field; 68] = [
     styled(own("barcorners", "Corners", At::Look, range(0, 100, 1, "%"), ROUND, |b| b.round, |b, v| b.round = v)),
     styled(look(Look::Frame, "barframe", "Frame", At::Look, Kind::Choice(&["Theme", "None", "Thin", "Bright", "Accent"]), frame::THEME)),
     styled(look(Look::Mark, "barmark", "Running apps", At::Look, Kind::Choice(&["Dot and line", "Dot", "Line", "Wide line", "Dot per window", "Light", "No mark"]), mark::DOT_LINE)),
+    styled(look(Look::MarkSide, "barmarkside", "Side of the mark", At::Look, Kind::Choice(&["Usual", "Opposite"]), 0)),
     styled(look(Look::Glow, "barglow", "Light behind the dock", At::Look, Kind::Switch, 1)),
     styled(look(Look::Behind, "tbstyle", "What shows through", At::Surface, Kind::Choice(&["Automatic", "Live screen", "Wallpaper only", "Nothing (solid)"]), 0)),
     styled(look(Look::Opacity, "tbopacity", "Opacity", At::Surface, range(0, 100, 1, "%"), 70)),
@@ -323,6 +325,7 @@ impl Field {
             "barglow" => !matches!(b.mode, CLASSIC | SEGMENTED),
             "iconsleft" => b.mode == CLASSIC,
             "segspace" => b.mode == SEGMENTED,
+            "barmarkside" => l(Look::Mark) != mark::NONE,
             "tbopacity" => l(Look::Behind) != 3,
             "tbcolor" => l(Look::Tint) == 2,
             "barzoom_max" => b.zoom != 0,

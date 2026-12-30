@@ -5417,3 +5417,5 @@ Added. It appears when AetherRS is the desktop = Hinzugefügt. Erscheint, wenn A
 Desktop {} of {}. Click a number or scroll to change it = Desktop {} von {}. Zum Wechseln auf eine Zahl klicken oder scrollen
 Distance of the top bar from the edge = Abstand der oberen Leiste vom Rand
 0 fills the screen from side to side = 0 füllt den Bildschirm von Rand zu Rand
+Side of the mark = Seite der Markierung
+Opposite = Gegenüber

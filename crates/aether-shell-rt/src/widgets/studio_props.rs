@@ -563,7 +563,7 @@ fn studio_styles(rows: &mut Rows, b: &Setup) {
 /// Options that belong to a part but are kept with the whole taskbar.
 pub(super) fn part_more(p: Part) -> &'static [&'static str] {
     match p {
-        Part::Apps => &["bariconsize", "barmark"],
+        Part::Apps => &["bariconsize", "barmark", "barmarkside"],
         _ => &[],
     }
 }
