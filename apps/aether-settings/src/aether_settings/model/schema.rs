@@ -1302,7 +1302,7 @@ fn all_pages() -> Vec<Page> {
                 t("shell", "small", "Small icons", "Fit more on the taskbar", false).i('\u{E73F}').g("Items"),
                 item("shell", "batstyle", "Battery icon style", "Choose how battery level appears on the taskbar", Kind::Choice {
                     def: "0",
-                    opts: &[("0", "Classic + %"), ("1", "Number inside"), ("2", "Icon only")],
+                    opts: &[("0", "Icon and percent"), ("1", "Percent inside"), ("2", "Icon only"), ("3", "Percent only")],
                 })
                 .i('\u{E83F}')
                 .g("Items"),

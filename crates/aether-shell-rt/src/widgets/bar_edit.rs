@@ -33,6 +33,9 @@ static BAR_DRAG: SyncCell<RefCell<Option<BarDrag>>> = SyncCell::new(RefCell::new
 /// A part was pressed on the taskbar: place in the order and mouse position. -1 = none.
 static BAR_DOWN: SyncCell<Cell<(i32, POINT)>> = SyncCell::new(Cell::new((-1, POINT { x: 0, y: 0 })));
 
+/// How the taskbar was when a slider was taken. While it is held, what is slow or moves other windows waits.
+static BAR_HELD: SyncCell<Cell<Option<Setup>>> = SyncCell::new(Cell::new(None));
+
 /// The taskbar as it is now.
 pub(crate) fn bar_setup() -> Setup {
     let order = BAR_ORDER.borrow().clone();
@@ -67,6 +70,7 @@ pub(crate) fn bar_setup() -> Setup {
         zoom_neighbor: super::state::BAR_ZOOM_NEIGHBOR.get(),
         zoom_len: super::state::BAR_ZOOM_LEN.get(),
         zoom_sens: super::state::BAR_ZOOM_SENS.get(),
+        looks: super::state::looks_now(),
     }
 }
 
@@ -122,14 +126,45 @@ fn bar_fits() -> bool {
         }
         *e = i.x + i.w;
     }
-    pills.iter().take(NBOTTOM as usize).zip(end).enumerate().filter(|(_, (p, _))| p.want).all(|(n, (p, e))| p.x >= mon.left && p.x + p.w <= mon.right && p.y >= mon.top && p.y + p.ht <= mon.bottom && e <= along(n as i32, p.w, p.ht) as f32 + 1.0)
+    pills.iter().take(NBOTTOM as usize).zip(end).enumerate().filter(|(_, (p, _))| p.want).all(|(n, (p, e))| {
+        // Only the bar one sees: the room for magnified icons around it may reach over the edge.
+        let r = (super::hooks::H_TB_HOOKS.get().bar_rect)(n as i32, p);
+        r.left >= mon.left && r.right <= mon.right && r.top >= mon.top && r.bottom <= mon.bottom && e <= along(n as i32, p.w, p.ht) as f32 + 1.0
+    })
 }
 
 /// Put another arrangement on the taskbar and keep it.
 pub(crate) fn bar_use(b: &Setup) {
+    bar_show(b);
+    bar_save(b);
+}
+
+/// Something changed that decides how much of the screen the taskbar takes.
+fn bar_takes_more(b: &Setup, was: &Setup) -> bool {
+    let of = |b: &Setup| (b.size, b.icon_size, b.edge, b.second, b.top, b.hide, b.top_hide, b.looks.get(Look::Dist));
+    of(b) != of(was)
+}
+
+/// What had to wait while a slider was held.
+fn bar_settle(was: &Setup) {
+    let now = bar_setup();
+    let icon = |b: &Setup| (b.size, b.icon_size, b.zoom, b.zoom_max);
+    if icon(&now) != icon(was) {
+        reload_icons();
+    }
+    if bar_takes_more(&now, was) {
+        app_bar_set_pos();
+        widgets_visibility();
+    }
+    invalidate_pills(true, true);
+}
+
+/// Put it on the taskbar without writing it down: a slider passes many values on the way to the one that stays.
+fn bar_show(b: &Setup) {
     let now = bar_setup();
     if now != *b {
         let icons = src_px();
+        let held = STUDIO.try_borrow().is_ok_and(|s| s.slide.is_some());
         bar_take(b.order.clone(), b.on);
         BAR_LEN.set(b.len);
         BAR_ALIGN.set(b.align);
@@ -141,40 +176,38 @@ pub(crate) fn bar_use(b: &Setup) {
         super::state::TOP_SIZE.set(b.top);
         super::state::SEG_SPACE.set(b.spread.0);
         super::state::BAR_SPACE.set(b.spread.1);
-        super::hooks::bar_hide_set(b.hide.clamp(0, 3));
-        super::state::BAR_HIDE_DELAY.set(b.hide_delay.clamp(100, 2000) as u64);
-        super::state::BAR_SHOW_DELAY.set(b.show_delay.clamp(0, 1000) as u64);
+        super::hooks::bar_hide_set(b.hide);
+        super::state::BAR_HIDE_DELAY.set(b.hide_delay.max(0) as u64);
+        super::state::BAR_SHOW_DELAY.set(b.show_delay.max(0) as u64);
         super::state::BAR_EDGE_ACT.set(b.edge_act);
-        super::state::BAR_HIDE_TOP.set(b.top_hide.clamp(0, 3));
-        super::state::TOP_BAR_HIDE_DELAY.set(b.top_hide_delay.clamp(100, 2000) as u64);
-        super::state::TOP_BAR_SHOW_DELAY.set(b.top_show_delay.clamp(0, 1000) as u64);
+        super::state::BAR_HIDE_TOP.set(b.top_hide);
+        super::state::TOP_BAR_HIDE_DELAY.set(b.top_hide_delay.max(0) as u64);
+        super::state::TOP_BAR_SHOW_DELAY.set(b.top_show_delay.max(0) as u64);
         super::state::TOP_BAR_EDGE_ACT.set(b.top_edge_act);
-        super::state::BAR_ICON_SIZE.set(b.icon_size.clamp(70, 150));
+        super::state::BAR_ICON_SIZE.set(b.icon_size);
         super::state::BAR_ROUND.set(b.round);
-        super::state::BAR_ZOOM.set(b.zoom.clamp(0, 2));
-        super::state::BAR_ZOOM_MAX.set(b.zoom_max.clamp(110, 200));
-        super::state::BAR_ZOOM_RADIUS.set(b.zoom_radius.clamp(15, 40));
-        super::state::BAR_ZOOM_CURVE.set(b.zoom_curve.clamp(0, 2));
-        super::state::BAR_ZOOM_SPEED.set(b.zoom_speed.clamp(50, 200));
-        super::state::BAR_ZOOM_LIFT.set(b.zoom_lift.clamp(0, 24));
-        super::state::BAR_ZOOM_NEIGHBOR.set(b.zoom_neighbor.clamp(20, 100));
-        super::state::BAR_ZOOM_LEN.set(b.zoom_len.clamp(0, 1));
-        super::state::BAR_ZOOM_SENS.set(b.zoom_sens.clamp(50, 150));
+        super::state::BAR_ZOOM.set(b.zoom);
+        super::state::BAR_ZOOM_MAX.set(b.zoom_max);
+        super::state::BAR_ZOOM_RADIUS.set(b.zoom_radius);
+        super::state::BAR_ZOOM_CURVE.set(b.zoom_curve);
+        super::state::BAR_ZOOM_SPEED.set(b.zoom_speed);
+        super::state::BAR_ZOOM_LIFT.set(b.zoom_lift);
+        super::state::BAR_ZOOM_NEIGHBOR.set(b.zoom_neighbor);
+        super::state::BAR_ZOOM_LEN.set(b.zoom_len);
+        super::state::BAR_ZOOM_SENS.set(b.zoom_sens);
+        super::state::looks_use(&b.looks);
+        if b.looks != now.looks {
+            clock_update(); // its text depends on them
+            super::hooks::arm_clock();
+        }
         if b.mode != now.mode {
             set_mode(b.mode);
         }
-        if src_px() != icons {
+        if src_px() != icons && !held {
             reload_icons(); // the pictures are read again at the new size
         }
         bar_glide();
-        if b.size != now.size
-            || b.icon_size != now.icon_size
-            || b.edge != now.edge
-            || b.second != now.second
-            || b.top != now.top
-            || b.hide != now.hide
-            || b.top_hide != now.top_hide
-        {
+        if !held && bar_takes_more(b, &now) {
             app_bar_set_pos();
         }
         GLOW_DIRTY.set(true);
@@ -183,7 +216,6 @@ pub(crate) fn bar_use(b: &Setup) {
         // The shelf stands above the taskbar, which may be somewhere else now.
         wg_gallery_show(!shelf_folded());
     }
-    bar_save(b);
 }
 
 /// Only what differs from the file is written.
@@ -198,34 +230,9 @@ fn bar_save(b: &Setup) {
         put(i.key, bit(b.on & i.part.bit() != 0), &bit(i.on));
     }
     put("barorder", bar_plan::write_order(&b.order), "");
-    put("barsize", b.size.to_string(), "100");
-    put("topsize", b.top.to_string(), "100");
-    put("barhide", b.hide.clamp(0, 3).to_string(), "0");
-    put("barhidedelay", b.hide_delay.clamp(100, 2000).to_string(), "500");
-    put("barshowdelay", b.show_delay.clamp(0, 1000).to_string(), "0");
-    put("baredge", bit(b.edge_act), "1");
-    put("topbarhide", b.top_hide.clamp(0, 3).to_string(), "0");
-    put("topbarhidedelay", b.top_hide_delay.clamp(100, 2000).to_string(), "500");
-    put("topbarshowdelay", b.top_show_delay.clamp(0, 1000).to_string(), "0");
-    put("topbaredge", bit(b.top_edge_act), "1");
-    put("bariconsize", b.icon_size.clamp(70, 150).to_string(), "100");
-    put("segspace", b.spread.0.to_string(), "8");
-    put("barspace", b.spread.1.to_string(), "0");
-    put("barlen", b.len.to_string(), "0");
-    put("baralign", b.align.to_string(), "0");
-    put("barpos", b.edge.to_string(), "0");
-    put("barcorners", b.round.to_string(), &bar_plan::ROUND.to_string());
-    put("bar2", b.second.to_string(), "0");
-    put("iconsleft", bit(b.icons_left), "0");
-    put("barzoom", b.zoom.clamp(0, 2).to_string(), "1");
-    put("barzoom_max", b.zoom_max.clamp(110, 200).to_string(), "160");
-    put("barzoom_radius", b.zoom_radius.clamp(15, 40).to_string(), "26");
-    put("barzoom_curve", b.zoom_curve.clamp(0, 2).to_string(), "0");
-    put("barzoom_speed", b.zoom_speed.clamp(50, 200).to_string(), "100");
-    put("barzoom_lift", b.zoom_lift.clamp(0, 24).to_string(), "0");
-    put("barzoom_neighbor", b.zoom_neighbor.clamp(20, 100).to_string(), "100");
-    put("barzoom_len", b.zoom_len.clamp(0, 1).to_string(), "1");
-    put("barzoom_sens", b.zoom_sens.clamp(50, 150).to_string(), "100");
+    for f in &FIELDS {
+        put(f.key, f.write(f.get(b)), &f.write(f.usual));
+    }
 }
 
 fn bar_part_of(it: &Item) -> Option<Part> {
@@ -289,8 +296,13 @@ pub fn bar_edit_overlay(pi: i32, fw: f32, fh: f32) {
     let Some(rt) = RT.borrow().clone() else { return };
     let Some(br) = BR.borrow().clone() else { return };
     for (n, it) in items.iter().enumerate().filter(|(_, i)| i.pill == pi) {
-        let Some(part) = bar_part_of(it) else { continue };
-        let mine = held.is_some() && bar_place_of(it) == held;
+        // The apps have no frame of their own; they get one when their options are open.
+        let part = bar_part_of(it).unwrap_or(Part::Apps);
+        let chosen = stage_on() && GAL_CAT.get() == SEC_BAR && STUDIO.try_borrow().is_ok_and(|s| s.right_open && s.focus == Focus::Part(part));
+        if part == Part::Apps && !chosen {
+            continue;
+        }
+        let mine = chosen || held.is_some() && bar_place_of(it) == held;
         let stands = side_of(pi) != 0;
         let (l, t, r, b) = if stands { (sf(4.0), it.dx + 1.5, fw - sf(4.0), it.dx + it.w - 1.5) } else { (it.dx + 1.5, sf(4.0), it.dx + it.w - 1.5, fh - sf(4.0)) };
         if mine || part == Part::Gap {
@@ -856,26 +868,9 @@ fn bar_on_second(order: &[Part]) -> bool {
 }
 
 pub(crate) fn bar_reset() {
-    let mut b = bar_setup();
-    b.order = bar_plan::default_order();
-    b.on = bar_plan::PARTS.iter().filter(|i| i.on).fold(0, |a, i| a | i.part.bit());
-    (b.size, b.len, b.align, b.icons_left, b.second, b.round, b.top, b.hide, b.zoom) = (100, 0, 0, false, 0, bar_plan::ROUND, 100, 0, 1);
-    b.hide_delay = 500;
-    b.show_delay = 0;
-    b.edge_act = true;
-    b.top_hide = 0;
-    b.top_hide_delay = 500;
-    b.top_show_delay = 0;
-    b.top_edge_act = true;
-    b.icon_size = 100;
-    b.zoom_max = 160;
-    b.zoom_radius = 26;
-    b.zoom_curve = 0;
-    b.zoom_speed = 100;
-    b.zoom_lift = 0;
-    b.zoom_neighbor = 100;
-    b.zoom_len = 1;
-    b.zoom_sens = 100;
+    // The kind of taskbar and its edge stay: they say where it is, not how it was changed.
+    let now = bar_setup();
+    let b = Setup { mode: now.mode, edge: now.edge, ..Setup::usual() };
     if b == bar_setup() {
         return;
     }

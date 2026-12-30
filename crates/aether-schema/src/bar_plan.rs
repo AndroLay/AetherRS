@@ -212,6 +212,8 @@ pub struct Setup {
     pub zoom_len: i32,
     /// `barzoom_sens`: hover tracking sensitivity percentage (50..=150).
     pub zoom_sens: i32,
+    /// Everything that only changes how the parts are drawn (`bar_fields::Look`).
+    pub looks: crate::bar_fields::Looks,
 }
 
 /// Which edge the second taskbar gets (0 bottom, 1 top, 2 left, 3 right): the chosen one, or the next one that is free.

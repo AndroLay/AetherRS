@@ -40,24 +40,6 @@ fn studio_scroll_at(x_px: i32, y_px: i32, delta_dip: f32) -> bool {
     false
 }
 
-/// Apply a property mutation to the currently selected desktop widget cleanly with Undo support.
-fn studio_mutate_selected(f: impl FnOnce(&str, &mut aether_widget_sdk::WidgetPlacement) -> bool) {
-    let Some(id) = studio_ensure_selected() else { return };
-    wg_remember();
-    let changed = {
-        let mut b = BOARD.borrow_mut();
-        let pl = b.ensure(&id, true);
-        f(&id, pl)
-    };
-    if changed {
-        widgets_save();
-        super::hooks::relayout();
-        invalidate_widget_by_id(&id);
-        stage_changed();
-        studio_repaint();
-    }
-}
-
 fn studio_align_selected(pos: u8) {
     let Some(id) = studio_ensure_selected() else { return };
     let Some(slot) = SLOT_IDS.borrow().iter().position(|s| s.as_deref() == Some(id.as_str())) else { return };
@@ -86,45 +68,237 @@ fn studio_align_selected(pos: u8) {
     studio_repaint();
 }
 
-/// Export the current Desktop Studio setup (`settings.ini` + `widgets.ini`) as a validated `.aetherpack`.
+/// Writes files as a package that can be sent to somebody or put in the Store; returns where it is.
+fn studio_pack(id: &str, name: &str, category: &str, about: &str, files: &[(&str, Vec<u8>)]) -> Result<std::path::PathBuf, String> {
+    let dir = std::path::PathBuf::from(DIR.borrow().as_str()).join("exports");
+    let from = dir.join("studio_stage_pack");
+    let _ = std::fs::remove_dir_all(&from);
+    std::fs::create_dir_all(&from).map_err(|e| e.to_string())?;
+    let plain = |t: &str| t.replace(['"', '\\', '\n', '\r'], "");
+    let author = plain(&std::env::var("USERNAME").unwrap_or_else(|_| "Community".into()));
+    let manifest = format!(
+        "[pack]\nid = \"{}\"\nname = \"{}\"\nversion = \"1.0.0\"\ncategory = \"{category}\"\nlicense = \"Apache-2.0\"\nmin_aetherrs = \"{}\"\ndescription = \"{}\"\ntags = [\"community\", \"setup\"]\n\n[author]\nname = \"{author}\"\ngithub = \"\"\n\n[components]\nsummary = [{}]\n",
+        plain(id),
+        plain(name),
+        env!("CARGO_PKG_VERSION"),
+        plain(about),
+        files.iter().map(|f| format!("\"{}\"", f.0)).collect::<Vec<_>>().join(", "),
+    );
+    let done = (|| {
+        std::fs::write(from.join("manifest.toml"), manifest).map_err(|e| e.to_string())?;
+        for (file, bytes) in files {
+            std::fs::write(from.join(file), bytes).map_err(|e| e.to_string())?;
+        }
+        let desk = std::env::var_os("USERPROFILE").map(|u| std::path::PathBuf::from(u).join("Desktop")).filter(|d| d.is_dir());
+        let out = desk.unwrap_or(dir).join(format!("{id}.aetherpack"));
+        aether_pack::export_pack(&from, &out, aether_pack::ValidationLimits::default()).map_err(|e| e.to_string())?;
+        Ok(out)
+    })();
+    let _ = std::fs::remove_dir_all(&from);
+    done
+}
+
+/// The widgets and the settings of this desktop as a package.
 fn studio_export_aetherpack() {
     let data = std::path::PathBuf::from(DIR.borrow().as_str());
-    let dir = data.join("exports");
-    let _ = std::fs::create_dir_all(&dir);
-    let src_dir = dir.join("studio_stage_pack");
-    let _ = std::fs::remove_dir_all(&src_dir);
-    let _ = std::fs::create_dir_all(&src_dir);
+    let files: Vec<(&str, Vec<u8>)> = ["settings.ini", "widgets.ini"].into_iter().filter_map(|f| std::fs::read(data.join(f)).ok().map(|b| (f, b))).collect();
+    studio_say_pack(studio_pack("MyAetherSetup", "My Desktop Setup", "community_setup", "Exported from Edit Desktop", &files));
+}
 
-    let author = std::env::var("USERNAME").unwrap_or_else(|_| "Community".into());
-    let manifest = format!(
-        "[pack]\nid = \"my-desktop-setup\"\nname = \"My Desktop Setup\"\nversion = \"1.0.0\"\ncategory = \"community_setup\"\nlicense = \"Apache-2.0\"\nmin_aetherrs = \"{}\"\ndescription = \"Exported from AetherRS Desktop Studio\"\ntags = [\"desktop\", \"studio\"]\n\n[author]\nname = \"{}\"\ngithub = \"\"\nverified = false\n\n[components]\ntheme = \"settings.ini\"\nlayout = \"widgets.ini\"\n",
-        env!("CARGO_PKG_VERSION"),
-        author.replace('"', "")
-    );
-    let _ = std::fs::write(src_dir.join("manifest.toml"), manifest);
-    if let Ok(bytes) = std::fs::read(data.join("settings.ini")) {
-        let _ = std::fs::write(src_dir.join("settings.ini"), bytes);
-    }
-    if let Ok(bytes) = std::fs::read(data.join("widgets.ini")) {
-        let _ = std::fs::write(src_dir.join("widgets.ini"), bytes);
-    }
-    let out_file = std::env::var_os("USERPROFILE")
-        .map(|u| std::path::PathBuf::from(u).join("Desktop").join("MyAetherSetup.aetherpack"))
-        .unwrap_or_else(|| dir.join("MyAetherSetup.aetherpack"));
-    match aether_pack::export_pack(&src_dir, &out_file, aether_pack::ValidationLimits::default()) {
-        Ok(rep) => {
-            let _ = std::fs::remove_dir_all(&src_dir);
-            *GAL_NOTE.borrow_mut() = format!(
-                "Exported .aetherpack ({} files) to {}",
-                rep.validated.entry_count,
-                out_file.display()
-            );
-        }
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&src_dir);
-            *GAL_NOTE.borrow_mut() = format!("Export failed: {e}");
+fn studio_say_pack(done: Result<std::path::PathBuf, String>) {
+    *GAL_NOTE.borrow_mut() = match done {
+        Ok(p) => crate::lang::tr(&format!("Saved as {}", p.display())).into_owned(),
+        Err(e) => crate::lang::tr(&format!("It could not be saved: {e}")).into_owned(),
+    };
+}
+
+/// Built-in dock styles, those of the user, and those from the Store. Only read when the Studio opens or a style is
+/// added; a file that is no dock style is passed over.
+fn studio_styles_load() -> Vec<StyleCard> {
+    const MOST: usize = 80;
+    let mut out: Vec<StyleCard> = dock_style::built_in().into_iter().map(|style| StyleCard { style, own: None }).collect();
+    let store = std::path::PathBuf::from(DIR.borrow().as_str()).join("store");
+    for (sub, mine) in [("dock", true), ("community", false)] {
+        let mut dirs: Vec<_> = std::fs::read_dir(store.join(sub)).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        dirs.sort();
+        for dir in dirs {
+            let file = dir.join(dock_style::FILE);
+            if out.len() >= MOST || !std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= dock_style::LARGEST as u64) {
+                continue;
+            }
+            let id = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            if let Some(style) = std::fs::read(&file).ok().and_then(|b| dock_style::parse(&id, &String::from_utf8_lossy(&b)).ok()) {
+                out.push(StyleCard { style, own: mine.then_some(dir) });
+            }
         }
     }
+    out
+}
+
+fn studio_styles_again() {
+    let list = studio_styles_load();
+    if let Ok(mut st) = STUDIO.try_borrow_mut() {
+        (st.styles, st.forget) = (list, None);
+    }
+}
+
+fn studio_style_use(i: usize) {
+    let Some(style) = STUDIO.borrow().styles.get(i).map(|c| c.style.clone()) else { return };
+    let mut b = bar_setup();
+    style.apply(&mut b);
+    if b == bar_setup() {
+        return;
+    }
+    wg_remember();
+    if studio_try_bar(&b) {
+        bar_save(&bar_setup());
+        bar_note("Style applied. Undo brings yours back");
+    }
+}
+
+/// Keeps the look of the taskbar under the name that was typed.
+fn studio_style_keep() {
+    let Some(name) = STUDIO.borrow().naming.clone() else { return };
+    if name.trim().is_empty() {
+        return bar_note("Type a name first");
+    }
+    let mut style = dock_style::from_setup(&bar_setup(), &name);
+    if style.values.is_empty() {
+        STUDIO.borrow_mut().naming = None;
+        return bar_note("The taskbar looks as usual, so there is nothing to save");
+    }
+    style.by = std::env::var("USERNAME").unwrap_or_default();
+    let dir = std::path::PathBuf::from(DIR.borrow().as_str()).join("store").join("dock").join(style.folder());
+    let done = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(dock_style::FILE), dock_style::write(&style)));
+    if done.is_err() {
+        return bar_note("The style could not be saved");
+    }
+    STUDIO.borrow_mut().naming = None;
+    studio_styles_again();
+    bar_note("Style saved");
+}
+
+/// Takes a style of the user away: the first click asks, the second one does it.
+fn studio_style_forget(i: usize) {
+    let (dir, sure) = {
+        let mut st = STUDIO.borrow_mut();
+        let Some(dir) = st.styles.get(i).and_then(|c| c.own.clone()) else { return };
+        let sure = st.forget == Some(i);
+        st.forget = Some(i);
+        (dir, sure)
+    };
+    if !sure {
+        return bar_note("Click the bin again to delete this style for good");
+    }
+    // Only the file we wrote; the folder goes with it when nothing else is in there.
+    let gone = std::fs::remove_file(dir.join(dock_style::FILE)).is_ok();
+    let _ = std::fs::remove_dir(&dir);
+    studio_styles_again();
+    bar_note(if gone { "Style deleted" } else { "The style could not be deleted" });
+}
+
+fn studio_style_share() {
+    let b = bar_setup();
+    let known = STUDIO.borrow().styles.iter().find(|c| c.style.worn(&b)).map(|c| c.style.clone());
+    let style = known.unwrap_or_else(|| dock_style::from_setup(&b, "My dock"));
+    let text = dock_style::write(&style).into_bytes();
+    studio_say_pack(studio_pack(&style.folder(), &style.name, "dock_style", "A dock style", &[(dock_style::FILE, text)]));
+}
+
+/// One place to the left or right among what can be seen on the same taskbar.
+fn studio_part_move(p: Part, by: i32) {
+    let mut b = bar_setup();
+    let Some(at) = b.order.iter().position(|o| *o == p) else { return };
+    let second = b.order.iter().position(|o| *o == Part::Second).is_some_and(|s| s < at);
+    let shown = bar_shown(None, second, None);
+    let to = shown.iter().position(|o| o.1 == at).and_then(|n| n.checked_add_signed(by as isize)).and_then(|n| shown.get(n)).map(|o| o.1);
+    let Some(to) = to else { return };
+    b.order.remove(at);
+    b.order.insert(to.min(b.order.len()), p);
+    wg_remember();
+    if studio_try_bar(&b) {
+        bar_save(&bar_setup());
+        bar_note("Moved");
+    }
+}
+
+/// The options of a part as they were at first.
+fn studio_part_reset(p: Part) {
+    let mut b = bar_setup();
+    for f in FIELDS.iter().filter(|f| f.at == At::Part(p) || part_more(p).contains(&f.key)) {
+        f.set(&mut b, f.usual);
+    }
+    if b != bar_setup() {
+        wg_remember();
+        if studio_try_bar(&b) {
+            bar_save(&bar_setup());
+        }
+    }
+}
+
+/// The mouse holds a slider or the edge of a panel. True = the move belonged to it.
+fn studio_held_move(x_px: i32) -> bool {
+    let (slide, grip) = {
+        let st = STUDIO.borrow();
+        (st.slide, st.grip)
+    };
+    let x = x_px as f32 / sf(1.0).max(0.5);
+    if let Some((key, left, right)) = slide {
+        if let Some(v) = studio_slide_at(key, left, right, x).filter(|v| *v != studio_value(key)) {
+            studio_put(key, v, false);
+        }
+        return true;
+    }
+    let (Some(left), Some(mon)) = (grip, STAGE.borrow().as_ref().map(|s| s.mon)) else { return false };
+    let w = (mon.right - mon.left) as f32 / sf(1.0).max(0.5);
+    let wide = (if left { x - 6.0 } else { w - 6.0 - x }).clamp(SIDE_LEAST, studio_side_most(w));
+    STUDIO.borrow_mut().side[!left as usize] = wide.round();
+    stage_follow();
+    true
+}
+
+/// The mouse let go of it: what was only shown is written now.
+fn studio_held_end() -> bool {
+    let (slide, grip) = {
+        let mut st = STUDIO.borrow_mut();
+        (st.slide.take(), st.grip.take())
+    };
+    if let Some((key, ..)) = slide {
+        if let Some(was) = BAR_HELD.take() {
+            bar_settle(&was);
+        }
+        studio_put(key, studio_value(key), true);
+    }
+    if let Some(left) = grip {
+        let wide = STUDIO.borrow().side[!left as usize] as i32;
+        ini_write("shell", if left { "studioleft" } else { "studioright" }, &wide.to_string());
+        studio_repaint();
+    }
+    slide.is_some() || grip.is_some()
+}
+
+/// A press on something that is held and not just clicked. True = it was.
+fn studio_held_begin(h: HWND, hit: &StudioHit, x_px: i32) -> bool {
+    match hit {
+        StudioHit::Slide(key) => {
+            let track = STUDIO.borrow().hits.iter().rev().find(|(_, o)| o == hit).map(|(r, _)| *r);
+            let Some(r) = track else { return true };
+            wg_remember();
+            STUDIO.borrow_mut().slide = Some((key, r.left, r.right));
+            BAR_HELD.set(Some(bar_setup()));
+            // SAFETY: our own window on this thread.
+            unsafe { SetCapture(h) };
+            studio_held_move(x_px);
+        }
+        StudioHit::Grip(left) => {
+            STUDIO.borrow_mut().grip = Some(*left);
+            // SAFETY: as above.
+            unsafe { SetCapture(h) };
+        }
+        _ => return false,
+    }
+    studio_repaint();
+    true
 }
 
 fn studio_layouts_menu(h: HWND) {
@@ -182,6 +356,7 @@ fn studio_click(h: HWND, hit: StudioHit) {
             drop(st);
             if GAL_CAT.get() == SEC_BAR {
                 GAL_CAT.set(0);
+                GAL_FIND.borrow_mut().clear();
                 let _ = studio_ensure_selected();
                 stage_retitle();
             }
@@ -199,6 +374,7 @@ fn studio_click(h: HWND, hit: StudioHit) {
             drop(st);
             if GAL_CAT.get() != SEC_BAR {
                 GAL_CAT.set(SEC_BAR);
+                GAL_FIND.borrow_mut().clear();
                 stage_retitle();
             }
             if opened {
@@ -241,16 +417,7 @@ fn studio_click(h: HWND, hit: StudioHit) {
                 match wg_add(&c.id, None) {
                     Err(e) => *GAL_NOTE.borrow_mut() = e.to_string(),
                     Ok(id) => {
-                        if wg_kind(&id) == "flipclock" {
-                            let mut b = BOARD.borrow_mut();
-                            let pl = b.ensure(&id, true);
-                            pl.style.surface = WidgetSurface::Transparent;
-                            pl.style.border = false;
-                            pl.style.shadow = true;
-                            drop(b);
-                            widgets_save();
-                            invalidate_widget_by_id(&id);
-                        }
+                        widget_dress(&id);
                         studio_select_widget(&id);
                         *GAL_NOTE.borrow_mut() = if wg_overlaps(&id) {
                             format!("{} added on top: drag to place", c.title)
@@ -266,9 +433,12 @@ fn studio_click(h: HWND, hit: StudioHit) {
         }
         StudioHit::BarPart(idx) => {
             if let Some(&p) = bar_cards().get(idx) {
-                bar_card_click(p);
-                stage_changed();
-                studio_repaint();
+                // What is there already is not taken off by a click that wants to change it.
+                if p.spacer() || bar_setup().on & p.bit() == 0 {
+                    bar_card_click(p);
+                    stage_changed();
+                }
+                studio_focus(Focus::Part(p));
             }
         }
         StudioHit::SelPrev | StudioHit::SelNext => {
@@ -284,70 +454,71 @@ fn studio_click(h: HWND, hit: StudioHit) {
                 studio_select_widget(&active[next]);
             }
         }
-        StudioHit::PropSurface(v) => studio_mutate_selected(|_, pl| {
-            match v {
-                1 => { pl.style.surface = WidgetSurface::Tinted; }
-                2 => { pl.style.surface = WidgetSurface::Solid; }
-                3 => { pl.style.surface = WidgetSurface::Transparent; pl.style.border = false; }
-                4 => { pl.style.surface = WidgetSurface::Transparent; pl.style.border = true; }
-                _ => { pl.style.surface = WidgetSurface::Glass; }
-            }
-            true
-        }),
-        StudioHit::PropCorner(v) => studio_mutate_selected(|_, pl| {
-            pl.style.corners = match v {
-                0 => WidgetCorners::Sharp,
-                2 => WidgetCorners::Soft,
-                _ => WidgetCorners::Rounded,
-            };
-            true
-        }),
-        StudioHit::PropCardSize(sz) => {
-            if let Some(id) = studio_ensure_selected() {
+        StudioHit::Set(key, v) => {
+            wg_remember();
+            studio_put(key, v, true);
+        }
+        StudioHit::Step(key, by) => {
+            let Some(Kind::Range { min, max, step, .. }) = studio_kind(key) else { return };
+            wg_remember();
+            studio_put(key, (studio_value(key) + by * step.max(1)).clamp(min, max), true);
+        }
+        StudioHit::Pick(key) => {
+            let now = u32::try_from(studio_value(key)).unwrap_or(STUDIO_SWATCHES[0]);
+            if let Some(rgb) = aether_core::dialogs::pick_color(h, now, None) {
                 wg_remember();
-                wg_set_size(&id, sz);
-                stage_changed();
-                studio_repaint();
+                studio_put(key, (rgb & 0xFF_FFFF) as i32, true);
             }
         }
-        StudioHit::PropScaleDelta(d) => studio_mutate_selected(|_, pl| {
-            let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
-            let step = if shift { 0.10 } else { 0.05 };
-            pl.scale = WidgetBoard::clamp_scale(pl.scale + d as f32 * step);
-            true
-        }),
-        StudioHit::PropScalePreset(pct) => studio_mutate_selected(|_, pl| {
-            pl.scale = WidgetBoard::clamp_scale(pct as f32 / 100.0);
-            true
-        }),
-        StudioHit::PropOpacity(op) => studio_mutate_selected(|_, pl| {
-            pl.style.opacity = op;
-            true
-        }),
-        StudioHit::PropOpacityDelta(d) => studio_mutate_selected(|_, pl| {
-            let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
-            let step = if shift { 10 } else { 5 };
-            let cur = pl.style.clamped_opacity() as i32;
-            pl.style.opacity = (cur + d * step).clamp(0, 100) as u8;
-            true
-        }),
-        StudioHit::PropFontDelta(d) => studio_mutate_selected(|_, pl| {
-            let cur = pl.style.font_scale.clamp(80, 135) as i32;
-            pl.style.font_scale = (cur + d * 5).clamp(80, 135) as u8;
-            true
-        }),
-        StudioHit::PropFlip24h => studio_mutate_selected(|_, pl| {
-            pl.style.flip_24h = !pl.style.flip_24h;
-            true
-        }),
-        StudioHit::PropFlipSeconds => studio_mutate_selected(|_, pl| {
-            pl.style.flip_seconds = !pl.style.flip_seconds;
-            true
-        }),
-        StudioHit::PropFlipDate => studio_mutate_selected(|_, pl| {
-            pl.style.flip_date = !pl.style.flip_date;
-            true
-        }),
+        StudioHit::Slide(_) | StudioHit::Grip(_) => {} // held, not clicked
+        StudioHit::Focus(f) => studio_focus(f),
+        StudioHit::Tab(t) => {
+            {
+                let mut st = STUDIO.borrow_mut();
+                (st.tab, st.right_scroll, st.naming, st.forget) = (t, 0.0, None, None);
+            }
+            studio_repaint();
+        }
+        StudioHit::PartToggle(p) => {
+            bar_card_click(p);
+            if p.spacer() || bar_setup().on & p.bit() != 0 {
+                studio_focus(Focus::Part(p));
+            }
+            stage_changed();
+            studio_repaint();
+        }
+        StudioHit::PartMove(p, by) => {
+            studio_part_move(p, by);
+            stage_changed();
+            studio_repaint();
+        }
+        StudioHit::PartReset(p) => {
+            studio_part_reset(p);
+            stage_changed();
+            studio_repaint();
+        }
+        StudioHit::Style(i) => {
+            STUDIO.borrow_mut().forget = None;
+            studio_style_use(i);
+            stage_changed();
+            studio_repaint();
+        }
+        StudioHit::StyleForget(i) => studio_style_forget(i),
+        StudioHit::StyleNaming(on) => {
+            STUDIO.borrow_mut().naming = on.then(String::new);
+            let _ = unsafe { SetForegroundWindow(h) };
+            studio_repaint();
+        }
+        StudioHit::StyleKeep => studio_style_keep(),
+        StudioHit::StyleShare => {
+            studio_style_share();
+            studio_repaint();
+        }
+        StudioHit::StyleStore => {
+            let exe = crate::log::exe_dir().join("aetherstore.exe");
+            wg_set_edit_mode(false);
+            let _ = std::process::Command::new(exe).arg("--tab=dock").spawn();
+        }
         StudioHit::ToggleLeftDrawer => {
             {
                 let mut st = STUDIO.borrow_mut();
@@ -384,37 +555,6 @@ fn studio_click(h: HWND, hit: StudioHit) {
             wg_set_edit_mode(false);
             super::hooks::open_aether_settings(Some("--page=background"));
         }
-        StudioHit::PropAccent(-1) => studio_mutate_selected(|_, pl| {
-            pl.style.accent_rgb = None;
-            true
-        }),
-        StudioHit::PropAccent(99) => {
-            let cur = studio_ensure_selected()
-                .and_then(|id| BOARD.borrow().get(&id).and_then(|p| p.style.accent_rgb))
-                .unwrap_or(0x3B82F6);
-            if let Some(rgb) = aether_core::dialogs::pick_color(h, cur, None) {
-                studio_mutate_selected(|_, pl| {
-                    pl.style.accent_rgb = Some(rgb & 0x00FF_FFFF);
-                    true
-                });
-            }
-        }
-        StudioHit::PropAccent(i) => {
-            if let Some(&rgb) = STUDIO_SWATCHES.get(i as usize) {
-                studio_mutate_selected(|_, pl| {
-                    pl.style.accent_rgb = Some(rgb);
-                    true
-                });
-            }
-        }
-        StudioHit::PropBorder => studio_mutate_selected(|_, pl| {
-            pl.style.border = !pl.style.border;
-            true
-        }),
-        StudioHit::PropShadow => studio_mutate_selected(|_, pl| {
-            pl.style.shadow = !pl.style.shadow;
-            true
-        }),
         StudioHit::PropAlign(pos) => studio_align_selected(pos),
         StudioHit::PropDuplicate => {
             if let Some(id) = studio_ensure_selected() {
@@ -424,14 +564,20 @@ fn studio_click(h: HWND, hit: StudioHit) {
                 studio_repaint();
             }
         }
-        StudioHit::PropReset => studio_mutate_selected(|_, pl| {
-            pl.scale = 1.0;
-            pl.size = 0;
-            pl.style = WidgetStyle::default();
-            pl.x = NO_POS;
-            pl.y = NO_POS;
-            true
-        }),
+        StudioHit::PropReset => {
+            let Some(id) = studio_ensure_selected() else { return };
+            wg_remember();
+            {
+                let mut b = BOARD.borrow_mut();
+                let pl = b.ensure(&id, true);
+                (pl.scale, pl.size, pl.style) = (1.0, 0, widget_first_style(&id));
+            }
+            widgets_save();
+            super::hooks::relayout();
+            invalidate_widget_by_id(&id);
+            stage_changed();
+            studio_repaint();
+        }
         StudioHit::PropRemove => {
             if let Some(id) = studio_ensure_selected() {
                 wg_remove(&id);
@@ -440,288 +586,10 @@ fn studio_click(h: HWND, hit: StudioHit) {
                 studio_repaint();
             }
         }
-        StudioHit::BarStep(step_id) => {
-            bar_step(step_id);
-            stage_changed();
-            studio_repaint();
-        }
-        StudioHit::BarEdge(edge) => {
-            let mut b = bar_setup();
-            if b.edge != edge {
-                wg_remember();
-                b.edge = edge.clamp(0, 3);
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarMode(mode) => {
-            let mut b = bar_setup();
-            if b.mode != mode {
-                wg_remember();
-                b.mode = mode.clamp(0, 3);
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarAlign(align) => {
-            let mut b = bar_setup();
-            if b.align != align {
-                wg_remember();
-                b.align = align.clamp(0, 2);
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarHide(hide) => {
-            let mut b = bar_setup();
-            let v = hide.clamp(0, 3);
-            if b.hide != v {
-                wg_remember();
-                b.hide = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarHideDelayVal(ms) => {
-            let mut b = bar_setup();
-            let v = ms.clamp(100, 2000);
-            if b.hide_delay != v {
-                wg_remember();
-                b.hide_delay = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarShowDelayVal(ms) => {
-            let mut b = bar_setup();
-            let v = ms.clamp(0, 1000);
-            if b.show_delay != v {
-                wg_remember();
-                b.show_delay = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarEdgeActToggle => {
-            let mut b = bar_setup();
-            wg_remember();
-            b.edge_act = !b.edge_act;
-            bar_use(&b);
-            stage_changed();
-            studio_repaint();
-        }
-        StudioHit::BarTopHide(hide) => {
-            let mut b = bar_setup();
-            let v = hide.clamp(0, 3);
-            if b.top_hide != v {
-                wg_remember();
-                b.top_hide = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarTopHideDelayVal(ms) => {
-            let mut b = bar_setup();
-            let v = ms.clamp(100, 2000);
-            if b.top_hide_delay != v {
-                wg_remember();
-                b.top_hide_delay = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarTopEdgeActToggle => {
-            let mut b = bar_setup();
-            wg_remember();
-            b.top_edge_act = !b.top_edge_act;
-            bar_use(&b);
-            stage_changed();
-            studio_repaint();
-        }
-        StudioHit::BarIconSizeVal(pct) => {
-            let mut b = bar_setup();
-            let v = pct.clamp(70, 150);
-            if b.icon_size != v {
-                wg_remember();
-                b.icon_size = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarZoom(zoom) => {
-            let mut b = bar_setup();
-            let v = zoom.clamp(0, 2);
-            if b.zoom != v {
-                wg_remember();
-                b.zoom = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarZoomMaxVal(pct) => {
-            let mut b = bar_setup();
-            let v = pct.clamp(110, 200);
-            if b.zoom_max != v {
-                wg_remember();
-                b.zoom_max = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarZoomLiftVal(px) => {
-            let mut b = bar_setup();
-            let v = px.clamp(0, 24);
-            if b.zoom_lift != v {
-                wg_remember();
-                b.zoom_lift = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarZoomSpeedVal(pct) => {
-            let mut b = bar_setup();
-            let v = pct.clamp(50, 200);
-            if b.zoom_speed != v {
-                wg_remember();
-                b.zoom_speed = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarZoomLen(len) => {
-            let mut b = bar_setup();
-            let v = len.clamp(0, 1);
-            if b.zoom_len != v {
-                wg_remember();
-                b.zoom_len = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarZoomRadiusVal(rad) => {
-            let mut b = bar_setup();
-            let v = rad.clamp(15, 40);
-            if b.zoom_radius != v {
-                wg_remember();
-                b.zoom_radius = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarZoomCurve(cv) => {
-            let mut b = bar_setup();
-            let v = cv.clamp(0, 2);
-            if b.zoom_curve != v {
-                wg_remember();
-                b.zoom_curve = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarZoomNeighborVal(pct) => {
-            let mut b = bar_setup();
-            let v = pct.clamp(20, 100);
-            if b.zoom_neighbor != v {
-                wg_remember();
-                b.zoom_neighbor = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarZoomSensVal(pct) => {
-            let mut b = bar_setup();
-            let v = pct.clamp(50, 150);
-            if b.zoom_sens != v {
-                wg_remember();
-                b.zoom_sens = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarZoomReset => {
-            let mut b = bar_setup();
-            wg_remember();
-            b.icon_size = 100;
-            b.zoom = 1;
-            b.zoom_max = 160;
-            b.zoom_radius = 26;
-            b.zoom_curve = 0;
-            b.zoom_speed = 100;
-            b.zoom_lift = 0;
-            b.zoom_neighbor = 100;
-            b.zoom_len = 1;
-            b.zoom_sens = 100;
-            bar_use(&b);
-            *GAL_NOTE.borrow_mut() = "Dock magnification restored to defaults".into();
-            stage_changed();
-            studio_repaint();
-        }
-        StudioHit::BarBatStyle(bs) => {
-            let v = bs.clamp(0, 2);
-            super::state::BAT_STYLE.set(v);
-            let _ = ini_write("shell", "batstyle", &v.to_string());
-            super::hooks::relayout();
-            super::hooks::invalidate_pills(true, false);
-            stage_changed();
-            studio_repaint();
-        }
-        StudioHit::BarSizeVal(sz) => {
-            let mut b = bar_setup();
-            let v = sz.clamp(bar_plan::SIZES.0, bar_plan::SIZES.1);
-            if b.size != v {
-                wg_remember();
-                b.size = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::BarRoundVal(rd) => {
-            let mut b = bar_setup();
-            let v = rd.clamp(0, 100);
-            if b.round != v {
-                wg_remember();
-                b.round = v;
-                bar_use(&b);
-                stage_changed();
-                studio_repaint();
-            }
-        }
         StudioHit::BarReset => {
             bar_reset();
             stage_changed();
             studio_repaint();
-        }
-        StudioHit::StageAddSpacer => {
-            if let Some(&p) = bar_cards().iter().find(|p| p.spacer()) {
-                bar_card_click(p);
-                stage_changed();
-                studio_repaint();
-            }
-        }
-        StudioHit::QuickTheme(rgb) => {
-            studio_mutate_selected(|_, pl| {
-                pl.style.accent_rgb = Some(rgb);
-                true
-            });
         }
         StudioHit::QuickPreset(cmd) => {
             wg_remember();
@@ -753,7 +621,18 @@ fn studio_click(h: HWND, hit: StudioHit) {
     }
 }
 
-/// Begin dragging a widget card from the Left Panel directly onto the live Center Desktop!
+/// A widget that was just added gets the look it had in the library.
+fn widget_dress(id: &str) {
+    let style = widget_first_style(id);
+    if style == WidgetStyle::default() {
+        return;
+    }
+    BOARD.borrow_mut().ensure(id, true).style = style;
+    widgets_save();
+    invalidate_widget_by_id(id);
+}
+
+/// A card of the library is dragged onto the desktop.
 fn studio_drag_begin(card_idx: usize) {
     if GAL_CAT.get() == SEC_BAR {
         if let Some(&p) = bar_cards().get(card_idx) {
@@ -772,16 +651,7 @@ fn studio_drag_begin(card_idx: usize) {
             return;
         }
     };
-    if wg_kind(&id) == "flipclock" {
-        let mut b = BOARD.borrow_mut();
-        let pl = b.ensure(&id, true);
-        pl.style.surface = WidgetSurface::Transparent;
-        pl.style.border = false;
-        pl.style.shadow = true;
-        drop(b);
-        widgets_save();
-        invalidate_widget_by_id(&id);
-    }
+    widget_dress(&id);
     studio_select_widget(&id);
     let Some(slot) = SLOT_IDS.borrow().iter().position(|s| s.as_deref() == Some(id.as_str())) else { return };
     let pi = wg_slot_to_pill(slot);

@@ -643,7 +643,8 @@ pub fn widgets_on_second() {
     }
     if MEDIA.borrow().status == 4 {
         invalidate_widget_by_id("media");
-        if super::hooks::bar_live(crate::bar_plan::Part::Music) {
+        // Without time and line nothing on it moves.
+        if super::hooks::bar_live(crate::bar_plan::Part::Music) && (look_on(Look::SongTime) || look_on(Look::SongLine)) {
             bar_widget_repaint(IT_MUSIC);
         }
     }

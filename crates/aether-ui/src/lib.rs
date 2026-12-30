@@ -13,6 +13,7 @@
 pub mod caption;
 #[cfg(feature = "controls")]
 pub mod controls;
+pub mod dock_picture;
 pub mod icons;
 pub mod layout;
 pub mod render;

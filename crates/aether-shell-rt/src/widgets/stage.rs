@@ -7,9 +7,6 @@
 
 const WG_STAGE_CLS: PCWSTR = w!("AetherRSEditStage");
 const WM_STAGE_SYNC: u32 = WM_APP + 0x61;
-/// Room above the picture, for the title.
-const ST_HEAD: f32 = 62.0;
-const ST_GAP: f32 = 22.0;
 /// How well the part that is not being edited can be seen.
 const ST_FAINT: u8 = 105;
 
@@ -134,6 +131,16 @@ fn stage_make_room(shelf: i32) {
     ST_CLOCK.start();
     stage_boost_set(true);
     aether_core::anim::beat(h, 1);
+}
+
+/// The desktop follows the edge of a panel that is being dragged, without gliding after it.
+fn stage_follow() {
+    if let Some(s) = STAGE.borrow_mut().as_mut().filter(|s| !s.leaving) {
+        s.to = stage_pose(&s.mon, 0);
+        s.now = s.to;
+    }
+    stage_update_thumbs();
+    studio_repaint();
 }
 
 fn stage_show(show: bool) {
@@ -360,14 +367,15 @@ fn stage_paint(h: HWND) {
     use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
     let mut ps = PAINTSTRUCT::default();
     let hdc = unsafe { BeginPaint(h, &mut ps) };
-    let pose = STAGE.borrow().as_ref().map(|s| (s.now, s.to, s.mon, s.leaving));
+    let pose = STAGE.borrow().as_ref().map(|s| (s.now, s.mon, s.leaving));
     let mut rc = RECT::default();
     let _ = unsafe { GetClientRect(h, &mut rc) };
     let k = sf(1.0).max(0.5);
-    if let Some((now, to, mon, leaving)) = pose {
+    if let Some((now, mon, leaving)) = pose {
         let _ = Canvas::with_cached(rc.right, rc.bottom, k, |c| {
-            studio_paint(c, rc.right as f32 / k, rc.bottom as f32 / k, k, now, to, mon, leaving);
-            c.blit(hdc);
+            studio_paint(c, rc.right as f32 / k, rc.bottom as f32 / k, k, now, mon, leaving);
+            // Screen readers hear about what can be used.
+            c.blit_with(hdc, &STUDIO.borrow().hits);
         });
     }
     let _ = unsafe { EndPaint(h, &ps) };
@@ -446,6 +454,9 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 return LRESULT(0);
             }
             let cp = pt();
+            if studio_held_move(cp.x) {
+                return LRESULT(0);
+            }
             let down_card = STUDIO.borrow().down_card;
             if let Some((card_idx, from)) = down_card {
                 if (cp.x - from.x).abs() > s(6.0) || (cp.y - from.y).abs() > s(6.0) {
@@ -517,6 +528,7 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
                         STUDIO.borrow_mut().down_card = Some((idx, cp));
                         unsafe { SetCapture(h) };
                     }
+                    other if studio_held_begin(h, &other, cp.x) => {}
                     other => studio_click(h, other),
                 }
                 return LRESULT(0);
@@ -532,6 +544,9 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             }
             if pi >= NBOTTOM {
                 studio_select_pill(pi);
+            } else if pi >= 0 {
+                let q = PILLS.borrow().get(pi as usize).map_or((0, 0), |q| (q.x, q.y));
+                studio_focus_at(pi, p.x - q.0, p.y - q.1);
             }
             put(pi, true);
             stage_pass(pi, msg, wp, p);
@@ -549,7 +564,13 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 studio_repaint();
                 return LRESULT(0);
             }
-            if let Some((idx, _)) = STUDIO.borrow_mut().down_card.take() {
+            if studio_held_end() {
+                let _ = unsafe { ReleaseCapture() };
+                return LRESULT(0);
+            }
+            // Taken out first: the click changes the Studio and would find it borrowed.
+            let card = STUDIO.borrow_mut().down_card.take();
+            if let Some((idx, _)) = card {
                 let _ = unsafe { ReleaseCapture() };
                 let hit = if GAL_CAT.get() == SEC_BAR { StudioHit::BarPart(idx) } else { StudioHit::LeftCard(idx) };
                 studio_click(h, hit);
@@ -586,18 +607,31 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         WM_CHAR => {
             if let Some(ch) = char::from_u32(wp.0 as u32) {
-                if !ch.is_control() && GAL_CAT.get() != SEC_BAR && GAL_FIND.borrow().chars().count() < 40 {
+                if STUDIO.borrow().naming.is_some() {
+                    if let Some(name) = STUDIO.borrow_mut().naming.as_mut().filter(|n| !ch.is_control() && n.chars().count() < 40) {
+                        name.push(ch);
+                    }
+                    studio_repaint();
+                } else if !ch.is_control() && STUDIO.borrow().left_open && GAL_FIND.borrow().chars().count() < 40 {
                     shelf_find(|f| f.push(ch));
                 }
             }
         }
         WM_KEYDOWN => match wp.0 as u16 {
+            0x0D if STUDIO.borrow().naming.is_some() => studio_style_keep(),
+            0x1B if STUDIO.borrow().naming.is_some() => studio_click(h, StudioHit::StyleNaming(false)),
+            0x08 if STUDIO.borrow().naming.is_some() => {
+                if let Some(name) = STUDIO.borrow_mut().naming.as_mut() {
+                    name.pop();
+                }
+                studio_repaint();
+            }
             0x1B if SH_DRAG.get() >= 0 || BAR_DRAG.borrow().is_some() => {
                 let _ = unsafe { ReleaseCapture() };
             }
             0x1B if !GAL_FIND.borrow().is_empty() => shelf_find(String::clear),
             0x1B => wg_set_edit_mode(false),
-            0x08 if GAL_CAT.get() != SEC_BAR => shelf_find(|f| {
+            0x08 => shelf_find(|f| {
                 f.pop();
             }),
             0x2E if GAL_CAT.get() != SEC_BAR && GAL_FIND.borrow().is_empty() => {
@@ -608,6 +642,7 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             _ => {}
         },
         WM_CAPTURECHANGED => {
+            studio_held_end();
             bar_edit_up(false);
             if SH_DRAG.get() >= 0 {
                 shelf_drag_end(false);
@@ -626,8 +661,9 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             let mut scr = POINT::default();
             let _ = unsafe { GetCursorPos(&mut scr) };
             let _ = unsafe { ScreenToClient(h, &mut scr) };
-            if !held && studio_hit_at(scr.x, scr.y).is_some() {
-                if let Ok(c) = unsafe { LoadCursorW(None, IDC_HAND) } {
+            let over = if held { None } else { studio_hit_at(scr.x, scr.y) };
+            if let Some(over) = over {
+                if let Ok(c) = unsafe { LoadCursorW(None, if matches!(over, StudioHit::Grip(_)) { IDC_SIZEWE } else { IDC_HAND }) } {
                     unsafe { SetCursor(Some(c)) };
                 }
                 return LRESULT(1);

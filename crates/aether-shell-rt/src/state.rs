@@ -438,7 +438,6 @@ pub static TOP_BAR_SHOW_DELAY: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0))
 pub static BAR_EDGE_ACT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 /// `[shell] topbaredge`: enable 2px top-edge reveal strip for Top Bar in `Top bar and dock` (default true).
 pub static TOP_BAR_EDGE_ACT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
-pub static APP_LABELS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static WIDGETS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static WIN_KEY: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(true);
 pub static GLASS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
@@ -497,16 +496,6 @@ pub static NOTCH_MAIN_PAGE: SyncCell<RefCell<String>> = SyncCell::new(RefCell::n
 pub static NOTCH_CUSTOM_CARDS: SyncCell<RefCell<Vec<usize>>> = SyncCell::new(RefCell::new(Vec::new()));
 /// Uniform fallback icon frame for apps not in the active icon pack (0=Off, 1=Soft squircle, 2=Rounded tile, 3=Circle).
 pub static ICON_FRAME: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-/// Taskbar transparency mode: 0=Auto(Mica / Live with Wallpaper Engine), 1=Live Screen Transparent, 2=Static Wallpaper Mica, 3=Solid.
-pub static TB_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-/// Taskbar battery icon style: 0 = Classic + %, 1 = Number inside, 2 = Icon only.
-pub static BAT_STYLE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-/// Taskbar opacity percentage (0..=100).
-pub static TB_OPACITY: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(70));
-/// Taskbar color mode: 0=Adaptive (wallpaper tint), 1=Neutral theme, 2=Custom solid color.
-pub static TB_COLOR_MODE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-/// Taskbar custom RGB color (0xRRGGBB).
-pub static TB_CUSTOM_COLOR: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(0x12162E));
 // The notch during full screen: [shell] notchfsvideo / notchfsgame. 0 = hidden (do not disturb), 1 = notifications &
 // status (volume, brightness, battery), 2 = also media and the pointer zone.
 pub static NOTCH_FS_VIDEO: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(1));
@@ -589,14 +578,6 @@ pub static TZ: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::ne
 pub static TIME_TZ: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 pub static DATE: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 pub static DATE_SHORT: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
-/// `[shell] clockfmt`: 0 = System (Windows), 1 = 24-hour, 2 = 12-hour.
-pub static CLOCK_FMT: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
-/// `[shell] clocksec`: true = show seconds in taskbar & desktop clock.
-pub static CLOCK_SEC: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-/// `[shell] clocktz`: 0 = Auto (Smart global), 1 = UTC offset, 2 = Hidden.
-pub static CLOCK_TZ: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
-/// `[shell] clockdate`: 0 = System (Windows locale), 1 = Short numeric, 2 = ISO (YYYY-MM-DD).
-pub static CLOCK_DATE: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
 
 // ---- Global C1: media (WinRT via crate windows::Media::Control) ----
 pub static ART_PX: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
@@ -738,3 +719,43 @@ pub const G_SECOND: i32 = 6;
 pub const G_TITLE: i32 = 7;
 pub const P_SECOND: i32 = 3;
 
+// ---------------------------------------------------------------- how the taskbar and its parts look
+
+use crate::bar_fields::{usual_looks, Look, Looks, FIELDS, LOOKS};
+
+/// Everything in `bar_fields::Look`, in one list. Filled by `load_settings` before anything is drawn.
+static LOOK_NOW: [std::sync::atomic::AtomicI32; LOOKS] = [const { std::sync::atomic::AtomicI32::new(0) }; LOOKS];
+
+pub fn look(l: Look) -> i32 {
+    LOOK_NOW[l as usize].load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Is this switch on?
+pub fn look_on(l: Look) -> bool {
+    look(l) != 0
+}
+
+pub fn look_set(l: Look, v: i32) {
+    LOOK_NOW[l as usize].store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn looks_now() -> Looks {
+    Looks(std::array::from_fn(|i| LOOK_NOW[i].load(std::sync::atomic::Ordering::Relaxed)))
+}
+
+pub fn looks_use(to: &Looks) {
+    for (slot, v) in LOOK_NOW.iter().zip(to.0) {
+        slot.store(v, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// From settings.ini.
+pub fn looks_load() {
+    let mut out = usual_looks();
+    for f in &FIELDS {
+        if let Some(l) = f.as_look() {
+            out.set(l, f.read(&super::core_c1::ini_string("shell", f.key, "", 16)));
+        }
+    }
+    looks_use(&out);
+}

@@ -77,7 +77,7 @@ pub fn draw_discover_page(
             let rw = (hero.right() - rx - 18.0).max(160.0);
             dc.draw_text("COMMUNITY SPOTLIGHT", Rect::new(rx, hero.y + 18.0, rw, 16.0), FontSpec::caption(), th.accent);
             dc.draw_text(&p.name, Rect::new(rx, hero.y + 38.0, rw, 30.0), FontSpec::hero(), th.text_primary);
-            let meta = format!("{}  ·  ★ {:.1}  ·  {}", p.creator, p.rating, p.installs_label);
+            let meta = format!("{}  ·  {}{}", p.creator, stars(p), p.installs_label);
             dc.draw_text(&meta, Rect::new(rx, hero.y + 68.0, rw, 20.0), FontSpec::small(), th.text_secondary);
             dc.draw_text(&p.summary, Rect::new(rx, hero.y + 92.0, rw, 44.0), FontSpec::small().wrapped(), th.text_secondary);
 
@@ -169,7 +169,7 @@ pub fn draw_discover_page(
                 let prev = Rect::new(r.x + 10.0, r.y + 10.0, r.w - 20.0, 118.0);
                 draw_pack_preview(dc, p, PreviewSlide::Desktop, prev, 8.0, None);
                 dc.draw_text(&p.name, Rect::new(r.x + 12.0, prev.bottom() + 8.0, r.w - 24.0, 20.0), FontSpec::body_semi(), th.text_primary);
-                let sub = format!("{} · ★ {:.1} · {}", p.creator, p.rating, p.installs_label);
+                let sub = format!("{} · {}{}", p.creator, stars(p), p.installs_label);
                 dc.draw_text(&sub, Rect::new(r.x + 12.0, prev.bottom() + 27.0, r.w - 24.0, 16.0), FontSpec::small(), th.text_muted);
                 dc.draw_text(&p.summary, Rect::new(r.x + 12.0, prev.bottom() + 45.0, r.w - 24.0, 32.0), FontSpec::small().wrapped(), th.text_secondary);
                 let foot = if is_installed(p) {
@@ -285,13 +285,12 @@ pub fn draw_detail_page(
     };
     dc.draw_text(&creator_line, Rect::new(rx, hero.y + 46.0, rw, 18.0), FontSpec::small(), th.accent);
     let meta = format!(
-        "{} · v{} · {} · {} · ★ {:.1} ({})",
+        "{} · v{} · {} · {}{}",
         pack.nav.label(),
         pack.version,
         pack.size_label,
         pack.license,
-        pack.rating,
-        pack.review_count
+        if pack.review_count > 0 { format!(" · ★ {:.1} ({})", pack.rating, pack.review_count) } else { String::new() }
     );
     dc.draw_text(&meta, Rect::new(rx, hero.y + 66.0, rw, 18.0), FontSpec::small(), th.text_muted);
     dc.draw_text(&pack.summary, Rect::new(rx, hero.y + 92.0, rw, 54.0), FontSpec::body().wrapped(), th.text_secondary);
@@ -396,7 +395,11 @@ pub fn draw_detail_page(
     draw_card(dc, th, right_card, false, false);
     dc.draw_text("Community Reviews", Rect::new(right_card.x + 18.0, right_card.y + 14.0, col_w - 36.0, 24.0), FontSpec::heading(), th.text_primary);
     dc.draw_text(
-        &format!("★ {:.1}  ·  {} reviews on GitHub Discussions", pack.rating, pack.review_count),
+        &if pack.review_count > 0 {
+            format!("★ {:.1}  ·  {} reviews on GitHub Discussions", pack.rating, pack.review_count)
+        } else {
+            "No reviews yet".into()
+        },
         Rect::new(right_card.x + 18.0, right_card.y + 40.0, col_w - 36.0, 18.0),
         FontSpec::small(),
         th.text_secondary,
@@ -432,4 +435,9 @@ pub fn draw_detail_page(
     y += lower_h + 24.0;
     let content_h = (y + scroll_y - area.y).max(area.h);
     (content_h, hits)
+}
+
+/// The rating in a line of facts; nothing while nobody has rated it.
+fn stars(p: &StorePack) -> String {
+    if p.review_count > 0 { format!("★ {:.1} · ", p.rating) } else { String::new() }
 }

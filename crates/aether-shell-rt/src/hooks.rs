@@ -73,7 +73,7 @@ pub fn vol_key_post(cmd: u32) {
 /// Arm `T_CLOCK` to fire on the next second (if seconds shown) or next minute boundary.
 pub fn arm_clock() {
     let st = unsafe { GetLocalTime() };
-    if super::state::CLOCK_SEC.get() {
+    if super::state::look_on(crate::bar_fields::Look::ClockSec) {
         let wait = (1000 - st.wMilliseconds as i32 + 25).max(50) as u32;
         set_timer(T_CLOCK, wait);
     } else {
@@ -265,6 +265,10 @@ pub struct TaskbarHooks {
     pub tip_hide: fn(),
     pub draw_net: fn(f32, f32),
     pub draw_task_view: fn(f32, f32, f32),
+    /// The visible part of a taskbar window on the screen.
+    pub bar_rect: fn(i32, &super::pill_state::Pill) -> windows::Win32::Foundation::RECT,
+    /// Draws one part by itself, as it looks on the taskbar: (part, x, width, height).
+    pub draw_part: fn(crate::bar_plan::Part, f32, f32, f32),
 }
 
 const NOOP_TB_HOOKS: TaskbarHooks = TaskbarHooks {
@@ -282,6 +286,8 @@ const NOOP_TB_HOOKS: TaskbarHooks = TaskbarHooks {
     tip_hide: || {},
     draw_net: |_, _| {},
     draw_task_view: |_, _, _| {},
+    bar_rect: |_, p| windows::Win32::Foundation::RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.ht },
+    draw_part: |_, _, _, _| {},
 };
 
 pub static H_TB_HOOKS: SyncCell<Cell<TaskbarHooks>> = SyncCell::new(Cell::new(NOOP_TB_HOOKS));

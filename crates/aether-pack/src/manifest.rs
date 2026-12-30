@@ -10,6 +10,8 @@ pub enum PackCategory {
     CursorTheme,
     WidgetPack,
     NotchStyle,
+    /// A `dock.ini` (`aether_schema::dock_style`).
+    DockStyle,
     CommunitySetup,
 }
 
@@ -21,6 +23,7 @@ impl PackCategory {
             Self::CursorTheme => "cursor_theme",
             Self::WidgetPack => "widget_pack",
             Self::NotchStyle => "notch_style",
+            Self::DockStyle => "dock_style",
             Self::CommunitySetup => "community_setup",
         }
     }
@@ -32,6 +35,7 @@ impl PackCategory {
             "cursor_theme" | "cursor-theme" | "cursors" => Some(Self::CursorTheme),
             "widget_pack" | "widget-pack" | "widgets" => Some(Self::WidgetPack),
             "notch_style" | "notch-style" | "notch" => Some(Self::NotchStyle),
+            "dock_style" | "dock-style" | "dock" => Some(Self::DockStyle),
             "community_setup" | "community-setup" | "setup" => Some(Self::CommunitySetup),
             _ => None,
         }

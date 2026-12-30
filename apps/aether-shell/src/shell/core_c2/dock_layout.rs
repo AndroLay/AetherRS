@@ -1,5 +1,7 @@
 ﻿// The taskbar's model and layout: media, items and pills.
 
+use crate::bar_fields::{frame, mark, shape, Look};
+use super::state::{look, look_on};
 use super::prelude::*;
 
 use std::cell::{Cell, RefCell};
@@ -237,9 +239,20 @@ pub fn item_anchor(it: &Item, p: &Pill) -> (i32, i32) {
     }
 }
 
+/// Room between a floating taskbar and the edge of the screen. The groups of the segmented one stand a third closer.
+pub fn bar_margin() -> i32 {
+    let d = look(Look::Dist);
+    s((if dock_look() { d } else { d * 2 / 3 }) as f32)
+}
+
+/// How much more (or less) room that is than usual.
+fn margin_more() -> i32 {
+    bar_margin() - s(if dock_look() { 12.0 } else { MARGIN_B as f32 })
+}
+
 /// Screen space the first taskbar takes at each edge: bottom, top, left, right.
 pub fn main_reserved() -> [i32; 4] {
-    let floating = bar_h() + s(MARGIN_B as f32) + s(super::state::RESERVE_GAP as f32);
+    let floating = bar_h() + s(MARGIN_B as f32) + s(super::state::RESERVE_GAP as f32) + margin_more();
     if MODE.get() == super::state::MODE_SPLIT {
         return [floating, slim_h(), 0, 0];
     }
@@ -252,7 +265,7 @@ pub fn main_reserved() -> [i32; 4] {
 pub fn all_reserved() -> [i32; 4] {
     let mut out = main_reserved();
     if let Some(e) = second_edge() {
-        out[e as usize] += second_h() + s(MARGIN_B as f32) + s(super::state::RESERVE_GAP as f32);
+        out[e as usize] += second_h() + s((look(Look::Dist) * 2 / 3) as f32) + s(super::state::RESERVE_GAP as f32);
     }
     out
 }
@@ -381,12 +394,9 @@ fn squeeze_apps(room: f32) {
     }
 }
 
-/// Longest name shown next to an icon.
-const LABEL_MAX: f32 = 132.0;
-
 /// Name to show next to the icon of app `i`: only when names are on and the app is running.
 pub fn app_label(i: i32) -> Option<String> {
-    if !super::state::APP_LABELS.get() || bar_side() != 0 {
+    if !look_on(Look::Labels) || bar_side() != 0 {
         return None;
     }
     APPS.borrow().get(i as usize).filter(|a| !a.wins.is_empty() && !a.name.is_empty()).map(|a| a.name.clone())
@@ -396,7 +406,7 @@ pub fn app_label(i: i32) -> Option<String> {
 fn app_w(i: i32, slot: f32) -> f32 {
     app_label(i).map_or(slot, |n| {
         let _own = crate::lang::raw(); // names of programs are not translated
-        (slot + measure_text(&n, TF_TRAY.borrow().as_ref()).min(sf(LABEL_MAX)) + sf(8.0)).ceil()
+        (slot + measure_text(&n, TF_TRAY.borrow().as_ref()).min(sf(look(Look::LabelLen) as f32)) + sf(8.0)).ceil()
     })
 }
 
@@ -445,8 +455,15 @@ pub fn bar_part(p: Part, stands: bool) -> Option<(i32, f32)> {
     }
     // Standing, `w` is how tall it is: a picture with one line below it, or a few short lines.
     let one = tray_w().max(sf(26.0));
+    let two = |only: bool| if only { sf(26.0) } else { sf(40.0) };
     Some((ty, match p {
-        Part::Clock | Part::Battery | Part::Weather | Part::Timer | Part::Speed => sf(40.0),
+        Part::Search => slot_w(),
+        Part::Sound => two(!look_on(Look::VolPercent)).max(one),
+        Part::Battery => two(look(Look::Battery) != 0),
+        Part::Clock => two(!look_on(Look::ClockDay)),
+        Part::Stat if look(Look::StatWhich) != 0 => sf(34.0),
+        Part::Speed => two(look(Look::Speed) != 0),
+        Part::Weather | Part::Timer => sf(40.0),
         Part::Stat => sf(58.0),
         Part::Music | Part::Event => one,
         Part::Hidden => sf(26.0),
@@ -460,11 +477,12 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
     Some(match p {
         Part::Apps | Part::Second => return None,
         Part::Start => (IT_START, slot),
+        Part::Search if search_field() => (IT_SEARCH, sf(168.0)),
         Part::Search => (IT_SEARCH, slot),
         Part::Tasks => (IT_TASKVIEW, slot),
-        Part::Gap => (super::state::IT_GAP, sf(18.0)),
+        Part::Gap => (super::state::IT_GAP, sf(look(Look::GapLen) as f32)),
         Part::Line => (super::state::IT_LINE, sf(13.0)),
-        Part::Stat => (super::state::IT_STAT, small("100%") + small("RAM") + sf(24.0)),
+        Part::Stat => (super::state::IT_STAT, if look(Look::StatForm) == 1 { small("RAM") + sf(58.0) } else { small("100%") + small("RAM") + sf(24.0) }),
         Part::Weather => (super::state::IT_WEATHER, tray_w() + measure_text("-38\u{B0}", TF_TRAY.borrow().as_ref()) + sf(8.0)),
         Part::Hidden => (IT_CHEV, sf(if SMALL.get() { 24.0 } else { 28.0 })),
         Part::Keyboard => {
@@ -474,14 +492,16 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
             (super::state::IT_KBD, measure_text("WWW", TF_XS.borrow().as_ref()) + sf(12.0))
         }
         Part::Net => (IT_NET, net_slot_w()),
+        Part::Sound if look_on(Look::VolPercent) => (IT_VOL, tray_w() + measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(4.0)),
         Part::Sound => (IT_VOL, tray_w()),
         Part::Battery => {
             if !HAS_BAT.get() {
                 return None;
             }
-            let w = match super::state::BAT_STYLE.get() {
+            let w = match look(Look::Battery) {
                 1 => sf(38.0), // Number inside capsule
                 2 => tray_w(), // Icon only
+                3 => measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(14.0), // Percent only
                 _ => tray_w() + measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(6.0), // Classic + %
             };
             (IT_BAT, w)
@@ -502,18 +522,26 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
         Part::Clock => {
             // Two lines: "21.41 WIB" / "Thu, 5 Nov"
             let tw = measure_text(TIME_TZ.borrow().as_str(), TF_SS.borrow().as_ref());
-            let dw = measure_text(DATE_SHORT.borrow().as_str(), TF_XS.borrow().as_ref());
+            let dw = if look_on(Look::ClockDay) { measure_text(DATE_SHORT.borrow().as_str(), TF_XS.borrow().as_ref()) } else { 0.0 };
             (IT_TCLOCK, tw.max(dw) + sf(20.0))
         }
         Part::Bin => (super::state::IT_BIN, tray_w() + sf(2.0)),
-        Part::Desktop => (super::state::IT_DESKTOP, tray_w()),
+        Part::Desktop => (super::state::IT_DESKTOP, if look(Look::Corner) == 1 { sf(14.0) } else { tray_w() }),
         Part::Title => (super::state::IT_TITLE, super::widgets::bar_app_w()),
         Part::Music | Part::Event | Part::Timer | Part::Speed => return super::widgets::bar_live_part(p),
     })
 }
 
+/// Is search a field to type in and not only its sign? A taskbar that stands has no room for it.
+pub fn search_field() -> bool {
+    look(Look::Search) == 1 && bar_side() == 0 && !SMALL.get()
+}
+
 /// Day and time on one line, as the upper bar of "Top bar and dock" shows them.
 pub fn slim_clock() -> String {
+    if !look_on(Look::ClockDay) {
+        return TIME_TZ.borrow().clone();
+    }
     format!("{}   {}", DATE_SHORT.borrow(), TIME_TZ.borrow())
 }
 fn slim_clock_w() -> f32 {
@@ -634,6 +662,7 @@ fn place_second(mon: RECT) {
     let pad = sf(8.0);
     let end = place_group(super::state::G_SECOND, super::state::P_SECOND, pad);
     let (h, m) = (second_h(), s(MARGIN_B as f32));
+    let off = s((look(Look::Dist) * 2 / 3) as f32); // from its edge
     let room = if edge >= 2 { mon.bottom - mon.top } else { mon.right - mon.left } - 2 * m;
     let mut end = end;
     if end + pad > room as f32 {
@@ -654,13 +683,13 @@ fn place_second(mon: RECT) {
     let p = &mut pills[super::state::P_SECOND as usize];
     (p.w, p.ht) = if edge >= 2 { (h, len) } else { (len, h) };
     p.x = match edge {
-        2 => mon.left + m,
-        3 => mon.right - m - h,
+        2 => mon.left + off,
+        3 => mon.right - off - h,
         _ => mon.left + (mon.right - mon.left - len) / 2,
     };
     p.y = match edge {
-        0 => mon.bottom - m - h,
-        1 => mon.top + m,
+        0 => mon.bottom - off - h,
+        1 => mon.top + off,
         _ => mon.top + (mon.bottom - mon.top - len) / 2,
     };
     p.want = true;
@@ -683,7 +712,7 @@ fn place_bar(mon: RECT, up: bool) {
     let mode = MODE.get();
     let h = bar_h();
     let split = mode == super::state::MODE_SPLIT;
-    let margin = s(if dock_look() { 12.0 } else { MARGIN_B as f32 });
+    let margin = bar_margin();
     let y = if up && !split { mon.top + margin } else { my_bot - margin - h };
     let pad = sf(if dock_look() { 10.0 } else { PILL_PAD as f32 });
     let gap = sf(GAP as f32);

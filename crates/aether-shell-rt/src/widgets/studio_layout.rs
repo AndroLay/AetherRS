@@ -1,10 +1,6 @@
 // ============================================================================
-// 3-Panel Desktop Customization Studio rendered inside `AetherRSEditStage`:
-//   - Top Studio Bar: Widgets | Taskbar mode switch, live status, Undo/Redo/Layouts/Cancel/Done
-//   - Left Panel: Searchable, categorized, scrollable Widgets or Taskbar Parts (click or drag to desktop)
-//   - Center-Bottom Live Desktop Stage: Real DWM preview with live selection highlight, drag & resize
-//   - Right Panel: Live Properties Inspector for the selected widget or taskbar (incl. Magnification)
-// All panels animate smoothly in/out via `ST_CLOCK` synchronized with the desktop zoom animation.
+// Edit Desktop as one screen ("the Studio"): the library at the left, the live desktop in the middle, the properties of
+// what was clicked at the right. Here is where everything lies, and what the Studio remembers while it is open.
 // ============================================================================
 
 /// Pure geometric layout of the 3-Panel Studio (in logical DIPs relative to monitor origin).
@@ -17,67 +13,60 @@ pub struct StudioLayout {
     pub footer: aether_core::canvas::Rect,
 }
 
-/// Compute non-overlapping Studio layout in logical DIPs for a monitor of size `(w, h)` (full 3-panel form).
-pub fn studio_compute_layout(w: f32, h: f32) -> StudioLayout {
-    studio_compute_layout_ex(w, h, true, true, false, false)
+const SIDE_LEAST: f32 = 232.0;
+
+/// Width of a side panel when nobody has chosen another: roomy, but the desktop stays the largest thing.
+fn studio_side_usual(w: f32) -> f32 {
+    (w * 0.2).clamp(252.0, 384.0)
 }
 
-/// Dynamic Collapsible Canvas-First layout (Studio v2): when Left Library Drawer is closed,
-/// the Live Desktop Preview expands to ~72–90% of window width cleanly.
-pub fn studio_compute_layout_ex(
-    w: f32,
-    h: f32,
-    left_open: bool,
-    right_open: bool,
-    presets_open: bool,
-    bottom_collapsed: bool,
-) -> StudioLayout {
+/// A panel may be made as wide as this; both together leave the desktop almost half of the screen.
+fn studio_side_most(w: f32) -> f32 {
+    (w * 0.27).clamp(SIDE_LEAST + 20.0, 560.0)
+}
+
+/// With both panels open, at their usual width.
+pub fn studio_compute_layout(w: f32, h: f32) -> StudioLayout {
+    let side = studio_side_usual(w);
+    studio_compute_layout_ex(w, h, Some(side), Some(side), false, false)
+}
+
+/// `left` and `right` = how wide the panels are; `None` = closed, and the desktop gets the room.
+pub fn studio_compute_layout_ex(w: f32, h: f32, left: Option<f32>, right: Option<f32>, presets_open: bool, bottom_collapsed: bool) -> StudioLayout {
     use aether_core::canvas::Rect as CR;
-    let margin = 12.0f32;
-    let top_h = 48.0f32;
-    let dock_h = if bottom_collapsed {
-        36.0f32
-    } else if presets_open {
-        118.0f32
-    } else {
-        48.0f32
-    };
-    let side_w = if w >= 1440.0 {
-        304.0
-    } else if w >= 1200.0 {
-        272.0
-    } else {
-        (w * 0.235).clamp(216.0, 254.0)
-    };
-    let panel_top = top_h + 10.0;
-    let panel_bot = (h - margin).max(panel_top + 120.0);
-    let left = if left_open {
-        CR { left: margin, top: panel_top, right: margin + side_w, bottom: panel_bot }
-    } else {
-        CR { left: margin, top: panel_top, right: margin, bottom: panel_bot }
-    };
-    let right = if right_open {
-        CR { left: w - margin - side_w, top: panel_top, right: w - margin, bottom: panel_bot }
-    } else {
-        CR { left: w - margin, top: panel_top, right: w - margin, bottom: panel_bot }
-    };
-    let stage_l = if left_open { left.right + 14.0 } else { margin + 12.0 };
-    let stage_r = (if right_open { right.left - 14.0 } else { w - margin - 12.0 }).max(stage_l + 140.0);
-    let footer_t = (h - dock_h - 10.0).max(panel_top + 110.0);
-    let stage_box = CR { left: stage_l, top: panel_top + 4.0, right: stage_r, bottom: footer_t - 8.0 };
-    let footer = CR { left: stage_l, top: footer_t, right: stage_r, bottom: h - 10.0 };
+    let (edge, top_h) = (6.0f32, 48.0f32);
+    let foot_h = if bottom_collapsed { 22.0 } else if presets_open { 130.0 } else { 40.0 };
+    let (top, bottom) = (top_h + edge, (h - edge).max(top_h + 126.0));
+    let l = CR { left: edge, top, right: edge + left.unwrap_or(0.0), bottom };
+    let r = CR { left: w - edge - right.unwrap_or(0.0), top, right: w - edge, bottom };
+    let from = l.right + if left.is_some() { 14.0 } else { 10.0 };
+    let to = (r.left - if right.is_some() { 14.0 } else { 10.0 }).max(from + 140.0);
+    let foot = (bottom - foot_h).max(top + 110.0);
     StudioLayout {
         top: CR { left: 0.0, top: 0.0, right: w, bottom: top_h },
-        left,
-        right,
-        stage_box,
-        footer,
+        left: l,
+        right: r,
+        stage_box: CR { left: from, top: top + 4.0, right: to, bottom: foot - 8.0 },
+        footer: CR { left: from, top: foot, right: to, bottom },
     }
 }
 
+/// Width of the panels as the user has them.
+fn studio_sides(w: f32) -> [f32; 2] {
+    STUDIO.borrow().side.map(|own| if own > 0.0 { own.clamp(SIDE_LEAST, studio_side_most(w)) } else { studio_side_usual(w) })
+}
+
 fn studio_layout_now(w: f32, h: f32) -> StudioLayout {
+    let [left, right] = studio_sides(w);
     let st = STUDIO.borrow();
-    studio_compute_layout_ex(w, h, st.left_open, st.right_open, st.presets_open, st.bottom_collapsed)
+    studio_compute_layout_ex(w, h, st.left_open.then_some(left), st.right_open.then_some(right), st.presets_open, st.bottom_collapsed)
+}
+
+/// Where the panels are when they are open, for sliding them in and out.
+fn studio_layout_full(w: f32, h: f32) -> StudioLayout {
+    let [left, right] = studio_sides(w);
+    let st = STUDIO.borrow();
+    studio_compute_layout_ex(w, h, Some(left), Some(right), st.presets_open, st.bottom_collapsed)
 }
 
 /// Pure computation of the top-anchored live desktop pose `(left_px, top_px, scale)` for the 3-panel layout.
@@ -88,7 +77,7 @@ pub fn studio_stage_pose(mon: &RECT, dpi_scale: f32) -> (f32, f32, f32) {
     studio_pose_for_layout(mon, k_dpi, lay)
 }
 
-/// Live Collapsible Canvas-First pose used by Desktop Studio v2 (expands to 72–90% width when Left Drawer is closed).
+/// The same with the panels as they are now.
 pub fn studio_stage_pose_live(mon: &RECT, dpi_scale: f32) -> (f32, f32, f32) {
     let k_dpi = dpi_scale.max(0.5);
     let (mw, mh) = ((mon.right - mon.left) as f32, (mon.bottom - mon.top) as f32);
@@ -102,17 +91,16 @@ fn studio_pose_for_layout(mon: &RECT, k_dpi: f32, lay: StudioLayout) -> (f32, f3
     let by = lay.stage_box.top * k_dpi;
     let bw = (lay.stage_box.right - lay.stage_box.left).max(120.0) * k_dpi;
     let bh = (lay.stage_box.bottom - lay.stage_box.top).max(90.0) * k_dpi;
-    let scale = (bw / mw.max(1.0)).min((bh - 62.0 * k_dpi).max(60.0) / mh.max(1.0)).clamp(0.24, 0.90);
+    let scale = (bw / mw.max(1.0)).min((bh - 16.0 * k_dpi).max(60.0) / mh.max(1.0)).clamp(0.24, 0.92);
     let pw = mw * scale;
     let ph = mh * scale;
     let ox = mon.left as f32 + bx + (bw - pw) * 0.5;
-    // Leave clean room above (26 DIPs) for LIVE DESKTOP PREVIEW pill and below (36 DIPs) for the floating action toolbar.
-    let top_pad = 26.0 * k_dpi;
-    let extra = (bh - 62.0 * k_dpi - ph).max(0.0);
-    let oy = mon.top as f32 + by + top_pad + extra * 0.45;
+    // A little room for the frame; what is left over goes half above and half below.
+    let oy = mon.top as f32 + by + ((bh - ph) * 0.5).max(4.0 * k_dpi);
     (ox, oy, scale)
 }
 
+/// What a click does.
 #[derive(Clone, Debug, PartialEq)]
 enum StudioHit {
     ModeWidgets,
@@ -124,66 +112,48 @@ enum StudioHit {
     Done,
     Search,
     Cat(usize),
+    /// Place in the library.
     LeftCard(usize),
     BarPart(usize),
     SelPrev,
     SelNext,
-    PropSurface(u8),
-    PropCorner(u8),
-    PropCardSize(u8),
-    PropScaleDelta(i32),
-    PropScalePreset(u16),
-    PropOpacity(u8),
-    PropOpacityDelta(i32),
-    PropFontDelta(i32),
-    PropFlip24h,
-    PropFlipSeconds,
-    PropFlipDate,
     ToggleLeftDrawer,
     ToggleRightDrawer,
     TogglePresetsPopover,
     ToggleBottomDock,
-    OpenWallpaper,
-    PropAccent(i32), // -1 = Auto, 0..N = swatch, 99 = Custom picker
-    PropBorder,
-    PropShadow,
-    PropAlign(u8), // 0=TL, 1=TC, 2=TR, 3=BL, 4=BC, 5=BR, 6=Auto
-    PropDuplicate,
-    PropReset,
-    PropRemove,
-    BarStep(i32),
-    BarEdge(i32),
-    BarMode(i32),
-    BarAlign(i32),
-    BarHide(i32),
-    BarHideDelayVal(i32),
-    BarShowDelayVal(i32),
-    BarEdgeActToggle,
-    BarTopHide(i32),
-    BarTopHideDelayVal(i32),
-    BarTopEdgeActToggle,
-    BarIconSizeVal(i32),
-    BarZoom(i32),
-    BarZoomMaxVal(i32),
-    BarZoomLiftVal(i32),
-    BarZoomSpeedVal(i32),
-    BarZoomLen(i32),
-    BarZoomRadiusVal(i32),
-    BarZoomCurve(i32),
-    BarZoomNeighborVal(i32),
-    BarZoomSensVal(i32),
-    BarZoomReset,
-    BarBatStyle(i32),
-    BarSizeVal(i32),
-    BarRoundVal(i32),
-    BarReset,
-    StageAddSpacer,
-    QuickPreset(i32),
-    QuickTheme(u32),
     ToggleSnapGrid,
+    OpenWallpaper,
     OpenGlobalTheme,
     OpenNotchEdit,
     OpenStore,
+    QuickPreset(i32),
+    /// The edge of the left (true) or right panel, to make it wider.
+    Grip(bool),
+    /// An option gets a value; the names are those in `bar_fields` and `WIDGET_FIELDS`.
+    Set(&'static str, i32),
+    /// One step up or down.
+    Step(&'static str, i32),
+    /// Its slider is held.
+    Slide(&'static str),
+    /// Any color.
+    Pick(&'static str),
+    /// 0 to 5: a corner or the middle of an edge; 6: any free place.
+    PropAlign(u8),
+    PropDuplicate,
+    PropReset,
+    PropRemove,
+    Focus(Focus),
+    Tab(u8),
+    PartToggle(Part),
+    PartMove(Part, i32),
+    PartReset(Part),
+    BarReset,
+    Style(usize),
+    StyleForget(usize),
+    StyleNaming(bool),
+    StyleKeep,
+    StyleShare,
+    StyleStore,
 }
 
 struct StudioState {
@@ -195,12 +165,25 @@ struct StudioState {
     hover: Option<StudioHit>,
     down_card: Option<(usize, POINT)>,
     hits: Vec<(aether_core::canvas::Rect, StudioHit)>,
-    /// Collapsible Canvas-First Studio v2 drawer flags.
+    /// What on the taskbar the properties belong to, and which page of them.
+    focus: Focus,
+    tab: u8,
+    /// A slider that is held: its option, and where its track begins and ends (DIP).
+    slide: Option<(&'static str, f32, f32)>,
+    /// The edge of a panel that is held: the left one?
+    grip: Option<bool>,
+    /// Width of the left and right panel; 0 = as usual.
+    side: [f32; 2],
+    styles: Vec<StyleCard>,
+    /// A name for a new style is being typed.
+    naming: Option<String>,
+    /// This style goes away at the next click on the same sign.
+    forget: Option<usize>,
     left_open: bool,
     right_open: bool,
     presets_open: bool,
     bottom_collapsed: bool,
-    /// Independent smooth 0..1 animations so toggling Library/Inspector never flickers or closes Edit Desktop!
+    /// 0..1 while things slide in and out.
     open_anim: f32,
     left_anim: f32,
     right_anim: f32,
@@ -217,7 +200,15 @@ impl StudioState {
             hover: None,
             down_card: None,
             hits: Vec::new(),
-            left_open: false, // Default: Expanded Canvas Mode (Live Desktop Preview 72–90% width)
+            focus: Focus::Bar,
+            tab: 0,
+            slide: None,
+            grip: None,
+            side: [0.0; 2],
+            styles: Vec::new(),
+            naming: None,
+            forget: None,
+            left_open: false, // the desktop is the largest thing at first
             right_open: true,
             presets_open: false,
             bottom_collapsed: false,
@@ -286,6 +277,39 @@ pub fn studio_select_widget(id: &str) {
     }
 }
 
+/// Show the properties of the taskbar or of one part of it.
+fn studio_focus(f: Focus) {
+    let opened = {
+        let mut st = STUDIO.borrow_mut();
+        if st.focus != f {
+            (st.focus, st.right_scroll) = (f, 0.0);
+        }
+        (st.naming, st.forget) = (None, None);
+        !std::mem::replace(&mut st.right_open, true)
+    };
+    if opened {
+        stage_make_room(0);
+    }
+    invalidate_pills(true, false); // the frame around the chosen part
+    studio_repaint();
+}
+
+/// The taskbar was pressed at this point of its window `pi`: its part, or the whole when there is nothing.
+fn studio_focus_at(pi: i32, x: i32, y: i32) {
+    let hit = hit_item(pi, along(pi, x, y));
+    let it = ITEMS.borrow().get(hit.max(0) as usize).copied().filter(|_| hit >= 0);
+    let wide = PILLS.borrow().get(pi.max(0) as usize).map_or(0, |p| p.w) as f32;
+    let Some(it) = it else {
+        // In "Top bar and dock" the third group is the bar at the top.
+        return studio_focus(if MODE.get() == MODE_SPLIT && pi == 2 { Focus::Top } else { Focus::Bar });
+    };
+    match bar_part_of(&it) {
+        Some(p) if !p.stays() && in_rf(&bar_x_rect(&it, wide), x, y) => {} // it is taken off
+        Some(p) => studio_focus(Focus::Part(p)),
+        None => studio_focus(Focus::Part(Part::Apps)),
+    }
+}
+
 /// Select the widget belonging to pill index `pi` (when clicked or dragged on the live desktop).
 pub fn studio_select_pill(pi: i32) {
     if let Some(id) = wg_id_for_pill(pi) {
@@ -295,7 +319,12 @@ pub fn studio_select_pill(pi: i32) {
 
 fn studio_reset_state() {
     let anim = aether_core::anim::is_enabled();
+    let side = ["studioleft", "studioright"].map(|k| ini_int("shell", k, 0) as f32);
+    let styles = studio_styles_load();
     let mut st = STUDIO.borrow_mut();
+    (st.side, st.styles) = (side, styles);
+    (st.focus, st.tab, st.slide, st.grip) = (Focus::Bar, 0, None, None);
+    (st.naming, st.forget) = (None, None);
     st.left_scroll = 0.0;
     st.right_scroll = 0.0;
     st.hover = None;

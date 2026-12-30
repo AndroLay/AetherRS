@@ -371,7 +371,7 @@ fn mouse_near(parts: &[Pill], slot: usize) -> bool {
     if unsafe { GetCursorPos(&mut pt) }.is_err() {
         return false;
     }
-    let gap = s(super::state::MARGIN_B as f32) + s(4.0);
+    let gap = super::core_c2::bar_margin().max(s(super::state::MARGIN_B as f32)) + s(4.0);
     let inside = |r: &RECT| pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom;
     parts.iter().any(|p| {
         inside(&RECT { left: p.x - gap, top: p.y - gap, right: p.x + p.w + gap, bottom: p.y + p.ht + gap })

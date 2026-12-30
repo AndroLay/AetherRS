@@ -4,7 +4,14 @@ All notable changes to **AetherRS** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Dock styles**: nine built-in ones, chosen by picture in *Edit Desktop* or in the Store (*Dock Styles*). Save your own, share it as an `.aetherpack`, or install one from a file; a style can only set how the dock looks.
+- **Edit Desktop** shows the settings of what you click: the dock, the top bar, one part of the taskbar, or one widget. The battery can show its percentage inside, beside, or alone; music has its cover, artist, time, progress line, buttons and longest length; clock, search, weather, speed and others have their own.
+- The library shows real pictures of widgets and taskbar parts in their true proportions, and both side panels can be made wider or narrower.
+- Themes saved with *Save my look* keep the shape and magnification of the dock too.
+
 ### Improved & Fixed
+- Going back from a look that was only tried removes the settings it added, instead of leaving them.
 - Another program on the desktop can no longer make AetherRS free memory of its choosing: windows of AetherRS exchange numbers instead of pointers.
 - With two File Explorer windows, results always reach the window that asked for them.
 - *Run as administrator* from Start, the taskbar, `Win+X` and `Ctrl+Shift+Enter`: Windows' question comes to the front and the taskbar keeps working meanwhile. A question that waits in the background gets a taskbar button, a failure is reported, and declining no longer asks again for the next terminal.

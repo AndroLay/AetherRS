@@ -131,7 +131,17 @@ const FIRST_LOOK: usize = 24;
 const HABITS: &[&str] = &["clockfmt", "clockdate", "clocksec", "allscreens", "on", "what"];
 
 fn whole_look() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    LOOK.iter().chain(MORE_LOOK)
+    /// With what a dock style decides, so a saved look keeps the shape of the dock too.
+    static WHOLE: std::sync::LazyLock<Vec<(&str, &str)>> = std::sync::LazyLock::new(|| {
+        let mut all: Vec<_> = LOOK.iter().chain(MORE_LOOK).copied().collect();
+        for f in aether_schema::bar_fields::FIELDS.iter().filter(|f| f.style) {
+            if !all.contains(&("shell", f.key)) {
+                all.push(("shell", f.key));
+            }
+        }
+        all
+    });
+    WHOLE.iter()
 }
 
 /// 10 independent personalization categories that compose a Global Theme (O3/O4).
@@ -160,7 +170,8 @@ pub fn part_of(sec: &str, key: &str) -> &'static str {
         (_, "uifont" | "uifontscale") => "p_typography",
         (_, "sounds") => "p_sounds",
         (_, "splashstyle") => "p_splash",
-        (_, "glass" | "animpreset" | "corners" | "barcorners" | "alttabanim" | "notchanim" | "notchcorners" | "barzoom") => "p_animations",
+        (_, "glass" | "animpreset" | "corners" | "barcorners" | "alttabanim" | "notchanim" | "notchcorners") => "p_animations",
+        (_, k) if k.starts_with("barzoom") => "p_animations",
         ("files", _) | (_, "theme" | "accent" | "tbcolormode" | "tbcolor" | "tbopacity" | "notchcolor" | "notchaccent" | "notchopacity") => "p_colors",
         _ => SHAPE,
     }
@@ -311,6 +322,9 @@ pub fn fits(all: &[Page], sec: &str, key: &str, value: &str) -> bool {
         return value.len() <= 400 && value.bytes().all(|b| b.is_ascii_lowercase() || b == b',');
     }
     let Some(it) = all.iter().flat_map(|p| &p.items).find(|i| i.sec == sec && i.key == key) else {
+        if let Some(f) = aether_schema::bar_fields::field(key).filter(|f| sec == "shell" && f.style) {
+            return f.write(f.read(value)) == value;
+        }
         return sec == "shell" && matches!(value, "0" | "1") && crate::bar_plan::PARTS.iter().any(|p| !p.key.is_empty() && p.key == key);
     };
     match &it.kind {

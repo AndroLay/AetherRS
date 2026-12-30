@@ -9,7 +9,7 @@ use aether_core::diag::redact_sensitive;
 use aether_core::hash::{hash_file, HashAlg};
 use aether_core::ini::{install_dir, IniStore};
 use aether_core::wide::{pcw, to_wide_z};
-use aether_pack::{extract_validated_pack, ValidationLimits};
+use aether_pack::{extract_validated_pack, PackCategory, ValidationLimits};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -17,9 +17,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, PostMessageW, HWND_BROADCAST, SW_SHOWNORMAL,
 };
 
-use crate::catalog::{store_root, RevokedList, StorePack};
+use crate::catalog::{store_root, RevokedList, StoreNav, StorePack};
 
-use aether_schema::{is_look_key, is_sensitive_key, LOOK_KEYS, PROFILE_FILES};
+use aether_schema::{dock_style, is_look_key, is_sensitive_key, look_keys, PROFILE_FILES};
 
 /// Honest 1-line pre-apply summary computed directly from the pack's declarative changes.
 pub fn describe_pack_changes(pack: &StorePack) -> String {
@@ -170,7 +170,7 @@ fn pending_rollback_flag() -> PathBuf {
 pub fn save_rollback_snapshot() {
     let cur = IniStore::new();
     let snap = IniStore::from_path(rollback_path());
-    for &(sec, key) in LOOK_KEYS {
+    for (sec, key) in look_keys() {
         let val = cur.get(sec, key).unwrap_or_default();
         let _ = snap.set(sec, key, &val);
     }
@@ -185,11 +185,11 @@ pub fn revert_previous_look() -> Result<String, String> {
     let _ = fs::remove_file(pending_rollback_flag());
     let snap = IniStore::from_path(path);
     let cur = IniStore::new();
-    for &(sec, key) in LOOK_KEYS {
-        if let Some(v) = snap.get(sec, key) {
-            if !v.is_empty() {
-                let _ = cur.set(sec, key, &v);
-            }
+    for (sec, key) in look_keys() {
+        match snap.get(sec, key) {
+            Some(v) if !v.is_empty() => drop(cur.set(sec, key, &v)),
+            Some(_) => drop(cur.delete(sec, key)), // it was not in the file then
+            None => {}
         }
     }
     notify_shell_code(0x4B50);
@@ -268,6 +268,15 @@ pub fn install_local_aetherpack(path: &Path, revoked: &RevokedList) -> Result<St
             validated.manifest.pack.id
         ));
     }
+    let is_dock = validated.manifest.pack.category == PackCategory::DockStyle;
+    if is_dock {
+        // Read with the list of allowed settings before anything of it is kept.
+        let read = fs::read(stage.join(dock_style::FILE)).map_err(|_| "This package has no dock.ini");
+        if let Err(e) = read.and_then(|b| dock_style::parse(&validated.manifest.pack.id, &String::from_utf8_lossy(&b))) {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(e.into());
+        }
+    }
     let dest = dest_parent.join(&validated.manifest.pack.id);
     if dest.exists() {
         let _ = fs::remove_dir_all(&dest);
@@ -275,6 +284,9 @@ pub fn install_local_aetherpack(path: &Path, revoked: &RevokedList) -> Result<St
     if let Err(e) = fs::rename(&stage, &dest) {
         let _ = fs::remove_dir_all(&stage);
         return Err(format!("Failed to finalize pack install: {e}"));
+    }
+    if is_dock {
+        return Ok(format!("'{}' is installed. Choose it under Style in Edit Desktop.", validated.manifest.pack.name));
     }
     Ok(format!(
         "Installed '{}' v{} (Safe · No Executable).",
@@ -301,6 +313,10 @@ pub fn install_and_apply(pack: &StorePack, is_preview: bool, revoked: &RevokedLi
         let _ = fs::write(dir.join("manifest.toml"), meta);
     }
     let ini = IniStore::new();
+    if pack.nav == StoreNav::DockStyles && ini.get("shell", "mode").as_deref() == Some("2") {
+        // The straight taskbar has no shape of its own; a style is for a dock.
+        let _ = ini.set("shell", "mode", "1");
+    }
     for (sec, key, val) in &pack.apply_ini {
         // Enforce strict Look key whitelist so packs never touch security/account/system keys.
         if is_look_key(sec, key) {

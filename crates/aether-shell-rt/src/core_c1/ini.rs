@@ -325,14 +325,10 @@ pub fn load_settings() {
     super::state::BAR_ZOOM_NEIGHBOR.set(ini_int("shell", "barzoom_neighbor", 100).clamp(20, 100));
     super::state::BAR_ZOOM_LEN.set(ini_int("shell", "barzoom_len", 1).clamp(0, 1));
     super::state::BAR_ZOOM_SENS.set(ini_int("shell", "barzoom_sens", 100).clamp(50, 150));
-    super::state::APP_LABELS.set(ini_int("shell", "applabels", 0) == 1);
+    super::state::looks_load();
     SMALL.set(ini_int("shell", "small", 0) != 0);
     SEARCH.set(ini_int("shell", "search", 1) != 0);
     TRAY_CLOCK.set(ini_int("shell", "trayclock", 1) != 0);
-    super::state::CLOCK_FMT.set(ini_int("shell", "clockfmt", 0).clamp(0, 2) as u8);
-    super::state::CLOCK_SEC.set(ini_int("shell", "clocksec", 0) != 0);
-    super::state::CLOCK_TZ.set(ini_int("shell", "clocktz", 0).clamp(0, 2) as u8);
-    super::state::CLOCK_DATE.set(ini_int("shell", "clockdate", 0).clamp(0, 2) as u8);
     WIDGETS.set(ini_int("shell", "widgets", 1) != 0);
     WIN_KEY.set(ini_int("shell", "winkey", 1) != 0);
     GAME_HOOK.set(ini_int("shell", "gamehook", 1) != 0); // only read, not written by save_settings
@@ -389,14 +385,6 @@ pub fn load_settings() {
     let nc_hex = ini_string("shell", "notchcolor", "141828", 16);
     if let Ok(v) = u32::from_str_radix(nc_hex.trim().trim_start_matches('#'), 16) {
         super::state::NOTCH_COLOR.set(v & 0x00FF_FFFF);
-    }
-    super::state::TB_STYLE.set(ini_int("shell", "tbstyle", 0).clamp(0, 3));
-    super::state::BAT_STYLE.set(ini_int("shell", "batstyle", 0).clamp(0, 2));
-    super::state::TB_OPACITY.set(ini_int("shell", "tbopacity", 70).clamp(0, 100));
-    super::state::TB_COLOR_MODE.set(ini_int("shell", "tbcolormode", 0).clamp(0, 2));
-    let tc_hex = ini_string("shell", "tbcolor", "12162E", 16);
-    if let Ok(v) = u32::from_str_radix(tc_hex.trim().trim_start_matches('#'), 16) {
-        super::state::TB_CUSTOM_COLOR.set(v & 0x00FF_FFFF);
     }
     let ap = ini_string("shell", "animpreset", "performance", 16);
     *super::state::USER_ANIM_PRESET.borrow_mut() = ap.clone();

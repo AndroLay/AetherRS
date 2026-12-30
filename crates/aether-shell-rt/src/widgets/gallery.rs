@@ -123,12 +123,9 @@ fn wg_undo(redo: bool) {
 struct GalCard {
     id: String,
     title: String,
-    desc: String,
     on: bool,
     /// Base size of the widget (px).
     size: (f32, f32),
-    /// Two columns wide.
-    wide: bool,
     cat: Option<Cat>,
 }
 
@@ -144,10 +141,8 @@ fn gallery_cards() -> Vec<GalCard> {
             GalCard {
                 id: d.id.into(),
                 title: d.label.into(),
-                desc: d.desc.into(),
                 on: board.get(d.id).map_or(d.default_enabled, |p| p.enabled) || board.items.iter().any(|p| p.enabled && wg_kind(&p.id) == d.id),
                 size: (w, h),
-                wide: w > sf(200.0),
                 cat: Some(d.cat),
             }
         })
@@ -157,10 +152,8 @@ fn gallery_cards() -> Vec<GalCard> {
         out.push(GalCard {
             id: sp.id.clone(),
             title: sp.title.clone(),
-            desc: "From another app".into(),
             on: board.get(&sp.id).is_none_or(|p| p.enabled),
             size: (sf(w as f32), sf(h as f32)),
-            wide: w > 200,
             cat: None,
         });
     }
@@ -1103,6 +1096,7 @@ fn wg_shelf_show(show: bool) {
         return;
     }
     stage_show(false);
+    studio_pictures_free();
     SH_DRAG.set(-1);
     bar_edit_up(false);
     wg_guides_free();

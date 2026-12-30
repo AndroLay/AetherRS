@@ -166,11 +166,12 @@ fn win_time_fmt() -> (bool, &'static str) {
 /// Clock, time zone and date, from the Windows locale and AetherRS Settings. Written to TIME, TZ, TIME_TZ, DATE and
 /// DATE_SHORT.
 pub fn clock_update() {
+    use crate::bar_fields::Look;
     let st = unsafe { GetLocalTime() };
-    let fmt_mode = super::state::CLOCK_FMT.get();
-    let show_sec = super::state::CLOCK_SEC.get();
-    let tz_mode = super::state::CLOCK_TZ.get();
-    let date_mode = super::state::CLOCK_DATE.get();
+    let fmt_mode = super::state::look(Look::ClockForm) as u8;
+    let show_sec = super::state::look_on(Look::ClockSec);
+    let tz_mode = super::state::look(Look::ClockZone) as u8;
+    let date_mode = super::state::look(Look::ClockDate) as u8;
 
     let (win_24h, win_sep) = if fmt_mode == 0 { win_time_fmt() } else { (true, ":") };
     let time = crate::ui_logic::w12_format_time(

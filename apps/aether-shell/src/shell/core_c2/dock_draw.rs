@@ -651,7 +651,7 @@ fn rrect(l: f32, t: f32, r: f32, b: f32, rad: f32) -> D2D1_ROUNDED_RECT {
 /// Automatically disables static wallpaper when Wallpaper Engine / live wallpapers are active (in Auto mode)
 /// or when user selects Live Screen Transparent or Solid.
 pub fn taskbar_wants_static_mica() -> bool {
-    match super::state::TB_STYLE.get() {
+    match look(Look::Behind) {
         0 => !super::wallapps::wallapps_live_here(), // Auto: static Mica normally, true transparent over live wallpaper
         1 => false,                               // Live screen transparent (shows windows & live wallpapers behind)
         2 => true,                                // Always static wallpaper Mica
@@ -660,22 +660,22 @@ pub fn taskbar_wants_static_mica() -> bool {
 }
 
 /// Compute the taskbar surface fill color & alpha from user's Taskbar Appearance settings
-/// (`TB_STYLE`, `TB_OPACITY`, `TB_COLOR_MODE`, `TB_CUSTOM_COLOR`).
+/// (`Look::Behind`, `Opacity`, `Tint`, `Color`).
 pub fn taskbar_backdrop_fill() -> D2D1_COLOR_F {
     let pal = *PALETTE.borrow();
-    let style = super::state::TB_STYLE.get();
-    let mut base = match super::state::TB_COLOR_MODE.get() {
+    let style = look(Look::Behind);
+    let mut base = match look(Look::Tint) {
         1 => THEME_VEIL_BASE.get(), // Neutral (no wallpaper tint)
         2 => {
-            let hex = super::state::TB_CUSTOM_COLOR.get();
-            rgba(((hex >> 16) & 0xFF) as i32, ((hex >> 8) & 0xFF) as i32, (hex & 0xFF) as i32, 1.0)
+            let hex = look(Look::Color);
+            rgba((hex >> 16) & 0xFF, (hex >> 8) & 0xFF, hex & 0xFF, 1.0)
         }
         _ => pal.veil, // Adaptive wallpaper tint
     };
     let alpha = if style == 3 {
         1.0
     } else {
-        (super::state::TB_OPACITY.get() as f32 / 100.0).clamp(0.0, 1.0)
+        (look(Look::Opacity) as f32 / 100.0).clamp(0.0, 1.0)
     };
     base.a = alpha;
     base
@@ -684,7 +684,7 @@ pub fn taskbar_backdrop_fill() -> D2D1_COLOR_F {
 /// Render a taskbar pill / segment surface respecting Live Screen Acrylic / Static Wallpaper / Solid + Opacity + Color Mode.
 pub fn surface_taskbar(l: f32, t: f32, r: f32, b: f32, rad: f32) {
     let fill = taskbar_backdrop_fill();
-    let style = super::state::TB_STYLE.get();
+    let style = look(Look::Behind);
     if style == 0 && !super::wallapps::wallapps_live_here() {
         live_glass_capture(false);
         live_glass_fill(l, t, r, b, rad);
@@ -698,8 +698,11 @@ pub fn surface_taskbar(l: f32, t: f32, r: f32, b: f32, rad: f32) {
     let ed = rrect(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rr);
     let inner_ed = rrect(l + 1.5, t + 1.5, r - 1.5, b - 1.5, (rad - 1.5).max(0.0));
     let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+    if look(Look::Frame) != frame::THEME {
+        return bar_frame(&rt, l, t, r, b, rad);
+    }
     let is_seg = MODE.get() == MODE_SEGMENTED;
-    if (GLASS_OK.get() || super::state::TB_STYLE.get() == 1 || super::wallapps::wallapps_active()) && !LIGHT.get() {
+    if (GLASS_OK.get() || look(Look::Behind) == 1 || super::wallapps::wallapps_active()) && !LIGHT.get() {
         let gen = RT_GEN.get();
         let (sh_br, rim_br) = {
             let mut cache = SURF_BRUSHES.borrow_mut();
@@ -762,6 +765,87 @@ pub fn surface_taskbar(l: f32, t: f32, r: f32, b: f32, rad: f32) {
     set_color(PALETTE.borrow().line, 1.0);
     if let Some(br) = BR.borrow().as_ref() {
         unsafe { rt.DrawRoundedRectangle(&ed, br, 1.0, None::<&ID2D1StrokeStyle>) };
+    }
+}
+
+/// The chosen edge of the taskbar.
+fn bar_frame(rt: &ID2D1DCRenderTarget, l: f32, t: f32, r: f32, b: f32, rad: f32) {
+    let pal = *PALETTE.borrow();
+    let (c, w) = match look(Look::Frame) {
+        frame::NONE => return,
+        frame::BRIGHT => (if LIGHT.get() { rgba(0, 0, 0, 0.38) } else { rgba(255, 255, 255, 0.5) }, sf(1.2)),
+        frame::ACCENT => (pal.accent, sf(1.6)),
+        _ => (pal.line, 1.0),
+    };
+    let q = w / 2.0;
+    set_color(c, 1.0);
+    if let Some(br) = BR.borrow().as_ref() {
+        // SAFETY: the target is drawing.
+        unsafe { rt.DrawRoundedRectangle(&rrect(l + q, t + q, r - q, b - q, (rad - q).max(0.0)), br, w, None::<&ID2D1StrokeStyle>) };
+    }
+}
+
+/// The taskbar behind its things, in the chosen shape. `bar` = the visible bar, `items` = what lies on it: kind, place
+/// and length along it.
+fn bar_shape(pi: i32, bar: D2D_RECT_F, rad: f32, items: &[(i32, f32, f32)]) {
+    let kind = look(Look::Shape);
+    if kind == shape::CAPSULE {
+        return surface_taskbar(bar.left, bar.top, bar.right, bar.bottom, rad);
+    }
+    // Where nothing at all is painted, a click would go to the window below.
+    fill_rr(bar.left, bar.top, bar.right, bar.bottom, 0.0, rgba(0, 0, 0, 0.012), 1.0);
+    let edge = super::core_c2::edge_of(pi);
+    let lies = edge < 2;
+    // The part of the bar at the edge of the screen, `d` thick.
+    let at_edge = |d: f32| match edge {
+        1 => rf(bar.left, bar.top, bar.right, bar.top + d),
+        2 => rf(bar.left, bar.top, bar.left + d, bar.bottom),
+        3 => rf(bar.right - d, bar.top, bar.right, bar.bottom),
+        _ => rf(bar.left, bar.bottom - d, bar.right, bar.bottom),
+    };
+    let thick = if lies { bar.bottom - bar.top } else { bar.right - bar.left };
+    let round = super::state::BAR_ROUND.get() as f32 / 100.0;
+    match kind {
+        shape::SHELF => {
+            let d = (thick * 0.42).round();
+            let r = at_edge(d);
+            surface_taskbar(r.left, r.top, r.right, r.bottom, (d * 0.5 * round).round());
+        }
+        shape::LINE => {
+            let d = sf(3.0);
+            let r = at_edge(d);
+            fill_rr(r.left, r.top, r.right, r.bottom, d / 2.0, PALETTE.borrow().accent, 0.9);
+        }
+        _ => {}
+    }
+    // Every app gets a plate of its own in "Tiles". What has words on it always gets one, or they couldn't be read on
+    // the wallpaper; neighbors share it.
+    let words = |ty: i32| match ty {
+        IT_APP | IT_START | IT_TASKVIEW | super::state::IT_GAP | super::state::IT_LINE => false,
+        IT_SEARCH => super::core_c2::search_field(),
+        _ => true,
+    };
+    let mut plates: Vec<(f32, f32, bool)> = Vec::new();
+    for &(ty, at, len) in items {
+        let w = words(ty);
+        if !w && (kind != shape::TILES || matches!(ty, super::state::IT_GAP | super::state::IT_LINE)) {
+            continue;
+        }
+        match plates.last_mut() {
+            Some(p) if w && p.2 && at - p.1 < sf(20.0) => p.1 = at + len,
+            _ => plates.push((at, at + len, w)),
+        }
+    }
+    let (out, gap) = (sf(4.0).min(thick * 0.1), sf(1.5));
+    let rad = ((thick - 2.0 * out) * 0.5 * round).round();
+    for (a, b, w) in plates {
+        // Beside each other they need a gap; one with words gets a little more room at its ends.
+        let (a, b) = if w && kind != shape::TILES { (a - sf(2.0), b + sf(2.0)) } else { (a + gap, b - gap) };
+        if lies {
+            surface_taskbar(a, bar.top + out, b, bar.bottom - out, rad.min((b - a) * 0.5));
+        } else {
+            surface_taskbar(bar.left + out, a, bar.right - out, b, rad.min((b - a) * 0.5));
+        }
     }
 }
 
@@ -898,7 +982,8 @@ pub struct MacDockLayout {
 fn grows(it: &Item) -> bool {
     match it.ty {
         IT_APP => super::core_c2::app_label(it.app).is_none(),
-        IT_START | IT_SEARCH | IT_TASKVIEW => true,
+        IT_SEARCH => !super::core_c2::search_field(),
+        IT_START | IT_TASKVIEW => true,
         _ => false,
     }
 }
@@ -1010,6 +1095,23 @@ impl Drop for Larger {
         // SAFETY: the same target, still drawing.
         unsafe { self.0.SetTransform(&self.1) };
     }
+}
+
+/// One part by itself, for its picture in edit mode. It borrows a place behind the items that are in use.
+pub fn draw_part_alone(p: Part, x: f32, w: f32, h: f32) {
+    let Some((ty, _)) = super::core_c2::bar_part(p, false) else { return };
+    items_ensure();
+    let at = NITEMS.get().max(0);
+    if at >= super::state::MAXITEMS {
+        return;
+    }
+    // Shown as it is on the taskbar that lies at the bottom, wherever the real one is.
+    let own = Item { ty, app: -1, group: -1, pill: super::state::P_SECOND, x, w, hov: 0.0, dx: x, act: 0.0 };
+    let old = std::mem::replace(&mut ITEMS.borrow_mut()[at as usize], own);
+    let edge = super::state::BAR2.replace(0);
+    draw_item_at_ex(at, x, w, 0.0, h, None);
+    super::state::BAR2.set(edge);
+    ITEMS.borrow_mut()[at as usize] = old;
 }
 
 fn draw_item_at(idx: i32, x: f32, w: f32, h: f32) {
@@ -1124,17 +1226,17 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
             let by = bot_y - sf(if dock { 5.0 } else { 4.0 });
             let bar = nw > 0 && super::compat::draw_button_extras(&wins, cx, cy - sf(1.0) - lift, s, by);
             if nw > 0 && !bar {
-                // the dot of a running program; it widens into an accent line when its window has the focus
-                let iw = sf(5.0) + (sf(14.0) - sf(5.0)) * it.act;
-                let ih = sf(5.0) - sf(1.5) * it.act;
                 if stands {
                     // At the edge of the screen, along the taskbar
                     let e = sf(if dock { 5.0 } else { 3.0 });
-                    let l = if super::core_c2::bar_side() == 1 { x + e } else { x + w - e - ih };
-                    fill_rr(l, cy - iw / 2.0, l + ih, cy + iw / 2.0, ih / 2.0, mix_c(pal.dot, pal.accent, it.act), 1.0);
+                    let (at, left) = if edge == 2 { (x + e, true) } else { (x + w - e, false) };
+                    draw_mark(cy, w, it.act, nw, |a, b, d, r, c, o| {
+                        let (l, r_) = if left { (at, at + d) } else { (at - d, at) };
+                        fill_rr(l, a, r_, b, r, c, o);
+                    });
                     return;
                 }
-                fill_rr(cx - iw / 2.0, by - ih, cx + iw / 2.0, by, ih / 2.0, mix_c(pal.dot, pal.accent, it.act), 1.0);
+                draw_mark(cx, w, it.act, nw, |a, b, d, r, c, o| fill_rr(a, by - d, b, by, r, c, o));
             }
         }
         IT_NOTE => {
@@ -1144,18 +1246,35 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
             text(NOTE_T1, TF_TITLE.borrow().as_ref(), tx, cy - sf(17.0), x + w - sf(2.0), cy + sf(1.0), pal.text, 1.0);
             text(NOTE_T2, TF_SUB.borrow().as_ref(), tx, cy - sf(1.0), x + w - sf(2.0), cy + sf(15.0), pal.sub, 1.0);
         }
+        IT_SEARCH if !stands && super::core_c2::search_field() => {
+            let (l, r, half) = (x + sf(4.0), x + w - sf(4.0), sf(17.0).min(h * 0.5 - sf(4.0)));
+            fill_rr(l, cy - half, r, cy + half, half, pal.text, if it.hov > 0.01 { 0.13 } else { 0.08 });
+            glyph(0xE721, TF_GLYPH.borrow().as_ref(), l + sf(17.0), cy, sf(14.0), pal.glyph, 1.0);
+            text("Search", TF_TRAY.borrow().as_ref(), l + sf(33.0), cy - half, r - sf(8.0), cy + half, pal.sub, 1.0);
+        }
         IT_SEARCH => glyph(0xE721, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
         // These two grow with the app icons.
         IT_START => draw_start_logo(cx, cy, if small { sf(17.0) } else { sf(22.0) } * super::core_c2::bar_scale()),
         IT_TASKVIEW => draw_task_view(cx, cy, if small { sf(16.0) } else { sf(19.0) } * super::core_c2::bar_scale()),
         IT_NET => draw_net(cx, cy),
+        IT_VOL if look_on(Look::VolPercent) => {
+            let pct = format!("{}%", if MUTE.get() { 0 } else { VOL.get().max(0) });
+            if stands {
+                glyph(vol_glyph(), TF_GLYPH.borrow().as_ref(), cx, cy - sf(7.0), sf(16.0), pal.glyph, 1.0);
+                under(&pct, x, w, cy, pal.text);
+            } else {
+                glyph(vol_glyph(), TF_GLYPH.borrow().as_ref(), (x + tray_w() / 2.0).round(), cy, sf(16.0), pal.glyph, 1.0);
+                text(&pct, TF_TRAY.borrow().as_ref(), x + tray_w() - sf(4.0), top_y, x + w, bot_y, pal.text, 1.0);
+            }
+        }
         IT_VOL => glyph(vol_glyph(), TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
         IT_BAT if stands => {
             let bg_c = if LIGHT.get() { rgba(251, 250, 254, 1.0) } else { rgba(18, 22, 50, 1.0) };
             let pct_v = if BAT.get() < 0 { 100 } else { BAT.get() };
-            match super::state::BAT_STYLE.get() {
+            match look(Look::Battery) {
                 1 => draw_battery_number_inside(cx, cy, sf(26.0), pal.glyph, pct_v),
                 2 => draw_battery(cx, cy, sf(19.0), pal.glyph, bg_c),
+                3 => middle(&format!("{pct_v}%"), TF_XS.borrow().as_ref(), x, w, cy - sf(8.0), cy + sf(8.0), pal.text),
                 _ => {
                     draw_battery(cx, cy - sf(7.0), sf(19.0), pal.glyph, bg_c);
                     under(&format!("{pct_v}%"), x, w, cy, pal.text);
@@ -1165,9 +1284,10 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
         IT_BAT => {
             let bg_c = if LIGHT.get() { rgba(251, 250, 254, 1.0) } else { rgba(18, 22, 50, 1.0) };
             let pct_v = if BAT.get() < 0 { 100 } else { BAT.get() };
-            match super::state::BAT_STYLE.get() {
+            match look(Look::Battery) {
                 1 => draw_battery_number_inside(cx, cy, sf(26.0), pal.glyph, pct_v),
                 2 => draw_battery(cx, cy, sf(19.0), pal.glyph, bg_c),
+                3 => middle(&format!("{pct_v}%"), TF_TRAY.borrow().as_ref(), x, w, top_y, bot_y, pal.text),
                 _ => {
                     draw_battery((x + tray_w() / 2.0).round(), cy, sf(19.0), pal.glyph, bg_c);
                     let pct = format!("{pct_v}%");
@@ -1178,6 +1298,9 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
         IT_TCLOCK if stands => {
             // "21.41" / "5 Nov": without the time zone and the day of the week there is room for both.
             let date = DATE_SHORT.borrow().clone();
+            if !look_on(Look::ClockDay) {
+                return middle(&TIME.borrow(), TF_SS.borrow().as_ref(), x, w, cy - sf(9.0), cy + sf(9.0), pal.text);
+            }
             middle(&TIME.borrow(), TF_SS.borrow().as_ref(), x, w, cy - sf(17.0), cy + sf(1.0), pal.text);
             let day = date.split_once(", ").map_or(date.as_str(), |d| d.1);
             under(day, x, w, cy, pal.sub);
@@ -1188,6 +1311,9 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
                 let t = super::core_c2::slim_clock();
                 text(&t, TF_SS.borrow().as_ref(), x + sf(10.0), cy - sf(10.0), x + w, cy + sf(10.0), pal.text, 1.0);
                 return;
+            }
+            if !look_on(Look::ClockDay) {
+                return text(&TIME_TZ.borrow(), TF_SS.borrow().as_ref(), x + sf(10.0), top_y, x + w, bot_y, pal.text, 1.0);
             }
             // clock on two lines: "21.41 WIB" / "Thu, 5 Nov"
             text(&TIME_TZ.borrow(), TF_SS.borrow().as_ref(), x + sf(10.0), cy - sf(17.0), x + w, cy + sf(1.0), pal.text, 1.0);
@@ -1303,6 +1429,37 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
             glyph(g, TF_GLYPH_MD.borrow().as_ref(), cx, cy, sf(14.0), rgba(255, 255, 255, 1.0), 1.0);
         }
         _ => {}
+    }
+}
+
+/// The mark of a running program around `mid`: `act` = how far it is in front, `nw` = its windows. `put` paints from
+/// one place to another along the taskbar: (from, to, thickness, roundness, color, opacity).
+fn draw_mark(mid: f32, w: f32, act: f32, nw: usize, put: impl Fn(f32, f32, f32, f32, D2D1_COLOR_F, f32)) {
+    let pal = *PALETTE.borrow();
+    let c = mix_c(pal.dot, pal.accent, act);
+    let line = |len: f32, d: f32| put(mid - len / 2.0, mid + len / 2.0, d, d / 2.0, c, 1.0);
+    match look(Look::Mark) {
+        mark::NONE => {}
+        mark::DOT => line(sf(4.5), sf(4.5)),
+        mark::LINE => line(sf(10.0) + sf(8.0) * act, sf(3.0)),
+        mark::WIDE => line((w - sf(12.0)).max(sf(10.0)), sf(2.5)),
+        mark::PER_WINDOW => {
+            let (n, d, step) = (nw.min(4), sf(4.0), sf(6.5));
+            let from = mid - (n as f32 - 1.0) * step / 2.0;
+            for i in 0..n {
+                let at = from + i as f32 * step;
+                put(at - d / 2.0, at + d / 2.0, d, d / 2.0, c, 1.0);
+            }
+        }
+        mark::LIGHT => {
+            // A few soft layers look like light and cost no brush.
+            for (len, d, o) in [(26.0f32, 7.0f32, 0.12f32), (18.0, 5.0, 0.22), (10.0, 3.0, 0.85)] {
+                let half = sf(len) * (0.75 + 0.25 * act) / 2.0;
+                put(mid - half, mid + half, sf(d), sf(d) / 2.0, c, o * (0.6 + 0.4 * act));
+            }
+        }
+        // a dot that widens into an accent line when its window has the focus
+        _ => line(sf(5.0) + sf(9.0) * act, sf(5.0) - sf(1.5) * act),
     }
 }
 
@@ -1458,7 +1615,7 @@ pub fn render_pill(h: HWND, pi: i32) {
     let pal = *PALETTE.borrow();
     if classic {
         let tb_fill = taskbar_backdrop_fill();
-        if super::state::TB_STYLE.get() == 0 && !super::wallapps::wallapps_live_here() {
+        if look(Look::Behind) == 0 && !super::wallapps::wallapps_live_here() {
             live_glass_capture(false);
             live_glass_fill(0.0, 0.0, fw, fh, 0.0);
         } else if taskbar_wants_static_mica() {
@@ -1477,9 +1634,18 @@ pub fn render_pill(h: HWND, pi: i32) {
     } else if widget {
         super::widgets::widget_draw_backdrop(pi, fw, fh, rad, WG_HOVER.get() == pi || WG_PILL.get() == pi);
     } else if let Some(ref ml) = mac_lay {
-        surface_taskbar(ml.bar.left, ml.bar.top, ml.bar.right, ml.bar.bottom, rad);
+        let on_it: Vec<(i32, f32, f32)> = {
+            let v = ITEMS.borrow();
+            ml.items.iter().filter_map(|(i, g)| v.get(*i as usize).map(|it| (it.ty, g.at, g.len))).collect()
+        };
+        bar_shape(pi, ml.bar, rad, &on_it);
     } else if pi < NBOTTOM {
-        surface_taskbar(0.0, 0.0, fw, fh, rad);
+        let mut on_it: Vec<(i32, f32, f32)> = {
+            let v = ITEMS.borrow();
+            v.iter().take(NITEMS.get().max(0) as usize).filter(|i| i.pill == pi).map(|i| (i.ty, i.dx, i.w)).collect()
+        };
+        on_it.sort_by(|a, b| a.1.total_cmp(&b.1));
+        bar_shape(pi, rf(0.0, 0.0, fw, fh), rad, &on_it);
     } else {
         surface(0.0, 0.0, fw, fh, rad, pal.veil);
     }
@@ -1568,6 +1734,7 @@ pub fn render_pill(h: HWND, pi: i32) {
             && super::state::DOCK_HPILL.get() == pi
             && DOCK_HX.get() >= 0.0
             && super::core_c2::side_of(pi) == 0
+            && look(Look::Shape) == shape::CAPSULE
         {
             dock_rim(fw, fh, rad);
         }
@@ -1645,7 +1812,8 @@ pub fn glow_update() {
     }
     pills_ensure();
     let d = PILLS.borrow()[0];
-    let vis = super::core_c2::dock_look() && !d.h.0.is_null() && d.shown && !FULLSCREEN.get() && !super::barhide::moving();
+    // Without a bar in one piece there is nothing the light could shine around.
+    let vis = super::core_c2::dock_look() && look_on(Look::Glow) && look(Look::Shape) == shape::CAPSULE && !d.h.0.is_null() && d.shown && !FULLSCREEN.get() && !super::barhide::moving();
     if !vis {
         if unsafe { IsWindowVisible(glow) }.as_bool() {
             unsafe {

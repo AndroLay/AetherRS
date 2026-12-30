@@ -8,6 +8,8 @@ use aether_core::crypto::{has_embedded_keys, verify_envelope, SigEnvelope};
 use aether_core::ini::IniStore;
 use aether_http::{https_get, GetResult};
 use aether_json::Json;
+use aether_schema::bar_fields::FIELDS;
+use aether_schema::dock_style::{self, DockStyle};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum StoreNav {
@@ -17,18 +19,20 @@ pub enum StoreNav {
     CursorThemes,
     DesktopWidgets,
     NotchStyles,
+    DockStyles,
     CommunitySetups,
     Installed,
 }
 
 impl StoreNav {
-    pub const ALL: [StoreNav; 8] = [
+    pub const ALL: [StoreNav; 9] = [
         Self::Discover,
         Self::GlobalThemes,
         Self::IconThemes,
         Self::CursorThemes,
         Self::DesktopWidgets,
         Self::NotchStyles,
+        Self::DockStyles,
         Self::CommunitySetups,
         Self::Installed,
     ];
@@ -41,6 +45,7 @@ impl StoreNav {
             Self::CursorThemes => "Cursor Themes",
             Self::DesktopWidgets => "Desktop Widgets",
             Self::NotchStyles => "Notch Styles",
+            Self::DockStyles => "Dock Styles",
             Self::CommunitySetups => "Community Setups",
             Self::Installed => "Installed",
         }
@@ -53,6 +58,8 @@ impl StoreNav {
             Self::CursorThemes => "cursors",
             Self::DesktopWidgets => "widgets",
             Self::NotchStyles => "notch",
+            // Edit Desktop looks here for the styles that were downloaded.
+            Self::DockStyles => "community",
             Self::CommunitySetups => "setups",
             _ => "packages",
         }
@@ -263,7 +270,60 @@ pub fn store_root() -> PathBuf {
     base.join("AetherRS").join("store")
 }
 
+/// Every setting that a dock style decides, so nothing is left over from the one before.
+fn dock_ini(style: &DockStyle) -> Vec<(String, String, String)> {
+    FIELDS.iter().filter(|f| f.style).map(|f| ("shell".into(), f.key.into(), f.write(dock_style::value(style, f.key)))).collect()
+}
+
+/// The dock styles that come with AetherRS.
+fn dock_packs() -> Vec<StorePack> {
+    let about = |id: &str| match id {
+        "aether" => "The dock as it is at first: calm glass that grows a little under the pointer.",
+        "drift" => "Light glass and icons that rise far out of the dock.",
+        "ledge" => "Icons stand on a low shelf at the very edge.",
+        "horizon" => "No dock at all, only a line that the icons stand on.",
+        "tiles" => "Every app has a plate of its own.",
+        "bare" => "Nothing but the icons on the wallpaper.",
+        "slate" => "Solid, low, and still. Easy on slow PCs.",
+        "ember" => "Warm dark red with a frame in the accent color.",
+        _ => "Small and almost clear.",
+    };
+    let made = |s: DockStyle| StorePack {
+        id: format!("dock-{}", s.id),
+        nav: StoreNav::DockStyles,
+        creator: "@AndroLay".into(),
+        verified: true,
+        version: "1.0.0".into(),
+        size_label: "1 KB".into(),
+        license: "Apache-2.0".into(),
+        rating: 0.0,
+        review_count: 0,
+        installs_label: "Built in".into(),
+        summary: about(&s.id).into(),
+        accent: (124, 116, 248),
+        dark_preview: true,
+        is_builtin: true,
+        spotlight: false,
+        tags: vec!["Dock".into()],
+        palette: vec![],
+        components: vec!["Dock style (settings only)".into()],
+        changelog: "First version.".into(),
+        apply_ini: dock_ini(&s),
+        widget_id: None,
+        discussion_id: None,
+        reviews: vec![],
+        name: s.name,
+    };
+    dock_style::built_in().into_iter().map(made).collect()
+}
+
 pub fn builtin_packs() -> Vec<StorePack> {
+    let mut all = own_packs();
+    all.extend(dock_packs());
+    all
+}
+
+fn own_packs() -> Vec<StorePack> {
     let ini = |pairs: &[(&str, &str, &str)]| -> Vec<(String, String, String)> {
         pairs.iter().map(|(s, k, v)| ((*s).into(), (*k).into(), (*v).into())).collect()
     };
@@ -589,13 +649,14 @@ pub struct CatalogSyncResult {
     pub remote_sources: HashMap<String, (String, Option<String>)>,
 }
 
-fn parse_nav_str(s: &str) -> StoreNav {
+pub fn parse_nav_str(s: &str) -> StoreNav {
     match s.trim().to_ascii_lowercase().as_str() {
         "theme" | "global" | "global-theme" | "themes" => StoreNav::GlobalThemes,
         "icon" | "icons" | "icon-theme" => StoreNav::IconThemes,
         "cursor" | "cursors" | "cursor-theme" => StoreNav::CursorThemes,
         "widget" | "widgets" => StoreNav::DesktopWidgets,
         "notch" | "island" | "notch-style" => StoreNav::NotchStyles,
+        "dock" | "dock-style" | "dock_style" => StoreNav::DockStyles,
         "setup" | "setups" | "community-setup" => StoreNav::CommunitySetups,
         _ => StoreNav::GlobalThemes,
     }
@@ -659,6 +720,11 @@ pub fn parse_catalog_json(raw: &str) -> ParsedCatalog {
                     apply_ini.push((sec.to_string(), key.to_string(), val.to_string()));
                 }
             }
+        }
+        if nav == StoreNav::DockStyles {
+            // The same check as for a file: only settings of the dock, only values that make sense.
+            let lines: String = apply_ini.iter().map(|(_, k, v)| format!("{k}={}\n", v.replace(['\r', '\n'], " "))).collect();
+            apply_ini = dock_style::parse(id, &format!("[dock]\n{lines}name={}\n", name.replace(['\r', '\n'], " "))).map(|s| dock_ini(&s)).unwrap_or_default();
         }
         if let Some(url) = item.get_str("download_url") {
             if url.starts_with("https://github.com/AndroLay/")

@@ -1,10 +1,12 @@
 //! Layer 1 (`aether-schema`): canonical `settings.ini` schema, Look vs Backup contracts,
 //! centralized shortcuts model, and shared strongly-typed configuration enums (zero dependencies).
 
+pub mod bar_fields;
 pub mod bar_plan;
 pub mod cal_logic;
 pub mod diag;
 pub mod dock_logic;
+pub mod dock_style;
 pub mod dock_wave;
 pub mod downloads;
 pub mod events;
@@ -206,11 +208,15 @@ pub fn format_notch_page_names(map: &std::collections::HashMap<String, String>) 
         .join("|")
 }
 
+/// Everything that is a look: `LOOK_KEYS` and what a dock style may set.
+pub fn look_keys() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let dock = bar_fields::FIELDS.iter().filter(|f| f.style).map(|f| ("shell", f.key));
+    LOOK_KEYS.iter().copied().chain(dock.filter(|d| !LOOK_KEYS.contains(d)))
+}
+
 /// Returns true if `(section, key)` is permitted inside declarative Store Look packs.
 pub fn is_look_key(section: &str, key: &str) -> bool {
-    LOOK_KEYS
-        .iter()
-        .any(|&(s, k)| s.eq_ignore_ascii_case(section) && k.eq_ignore_ascii_case(key))
+    look_keys().any(|(s, k)| s.eq_ignore_ascii_case(section) && k.eq_ignore_ascii_case(key))
 }
 
 /// Returns true if an INI key name looks sensitive and must be redacted.

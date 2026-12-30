@@ -3,23 +3,21 @@
 // one, and a part that is switched off reads nothing.
 // ============================================================================
 
+use crate::bar_fields::{Look, FIELDS};
 use crate::bar_plan::{self, Part, Setup};
+use super::state::{look, look_on};
 
-/// Active face index of the Adaptive Taskbar Smart Widget Slot (Smart Stack).
+/// Faces (`Look::Face`) of the Adaptive Taskbar Smart Widget Slot (Smart Stack).
 /// 0=Weather, 1=CPU/RAM, 2=Network Speed, 3=Next Event, 4=Focus Timer, 5=Now Playing.
 /// Active-face-only efficiency: only the currently displayed face reads/fetches data (0% work for inactive faces).
-static SMART_STACK_FACE: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
-const SMART_STACK_FACES: u8 = 6;
+const SMART_STACK_FACES: i32 = 6;
 
 pub fn smart_stack_cycle(delta: i8) {
-    let cur = SMART_STACK_FACE.get() as i8;
-    let next = (cur + delta).rem_euclid(SMART_STACK_FACES as i8) as u8;
-    SMART_STACK_FACE.set(next);
+    let next = (look(Look::Face) + i32::from(delta)).rem_euclid(SMART_STACK_FACES);
+    super::state::look_set(Look::Face, next);
+    ini_write("shell", "stackface", &next.to_string()); // it is still there tomorrow
     bar_widget_repaint(IT_WEATHER);
 }
-
-/// Longest title of a song or an event on the taskbar.
-const BAR_TITLE: f32 = 128.0;
 
 /// Repaint the part of the taskbar that holds this item.
 fn bar_widget_repaint(ty: i32) {
@@ -48,7 +46,7 @@ fn bar_event() -> Option<(String, String)> {
 }
 
 fn bar_title_w(t: &str) -> f32 {
-    measure_text(t, TF_XS.borrow().as_ref()).min(sf(BAR_TITLE)).ceil()
+    measure_text(t, TF_XS.borrow().as_ref()).min(sf(look(Look::EventLen) as f32)).ceil()
 }
 
 /// Live interpolated `(pos_s, dur_s, pos_ms_now, frac)` for the active GSMTC media session.
@@ -98,35 +96,59 @@ pub fn bar_live_part(p: Part) -> Option<(i32, f32)> {
             if title.is_empty() {
                 return Some((IT_MUSIC, tray_w() + sf(64.0)));
             }
-            let has_art = media_has_art();
+            let has_art = media_has_art() && look_on(Look::SongArt);
             let left_pad = if has_art { sf(38.0) } else { sf(10.0) };
+            let most = sf(look(Look::SongLen) as f32);
             let (pos_s, dur_s, _, _) = media_live_timing();
-            let title_w = measure_text(&title, TF_XS.borrow().as_ref()).min(sf(172.0)).ceil();
-            let sub_s = if !artist.is_empty() { artist } else { media_source_name(24) };
+            let title_w = measure_text(&title, TF_XS.borrow().as_ref()).min(most - sf(14.0)).ceil();
+            let sub_s = if !look_on(Look::SongArtist) { String::new() } else if !artist.is_empty() { artist } else { media_source_name(24) };
             let sub_w = if sub_s.is_empty() {
                 0.0
             } else {
                 measure_text(&sub_s, TF_XS.borrow().as_ref()).min(sf(96.0)).ceil()
             };
-            let time_w = if dur_s > 0 {
+            let timed = dur_s > 0 && look_on(Look::SongTime);
+            let time_w = if timed {
                 let ts = format!("{} / {}", bar_fmt_dur(pos_s), bar_fmt_dur(dur_s));
                 measure_text(&ts, TF_XS.borrow().as_ref()).ceil() + if sub_w > 0.0 { sf(10.0) } else { 0.0 }
             } else {
                 0.0
             };
-            let row2_w = (sub_w + time_w).min(sf(182.0));
-            let body_w = title_w.max(row2_w).clamp(sf(116.0), sf(186.0));
-            Some((IT_MUSIC, left_pad + body_w + sf(10.0)))
+            let row2_w = (sub_w + time_w).min(most - sf(4.0));
+            let least = sf(if timed { 116.0 } else { 48.0 }).min(most);
+            let body_w = title_w.max(row2_w).clamp(least, most);
+            Some((IT_MUSIC, left_pad + body_w + sf(10.0) + song_keys_w()))
         }
         Part::Event => {
             if event.is_none() && !editing {
                 return None;
             }
-            let w = event.map_or(sf(56.0), |(t, when)| bar_title_w(&t).max(bar_title_w(&when)));
+            let w = event.map_or(sf(56.0), |(t, when)| if look_on(Look::EventWhen) { bar_title_w(&t).max(bar_title_w(&when)) } else { bar_title_w(&t) });
             Some((IT_EVENT, tray_w() + w + sf(8.0)))
         }
         _ => None,
     }
+}
+
+/// One of the three buttons beside a song.
+const SONG_KEY: f32 = 24.0;
+
+/// Room for previous, play, and next at the right of the song.
+fn song_keys_w() -> f32 {
+    if look_on(Look::SongKeys) { sf(SONG_KEY * 3.0 + 4.0) } else { 0.0 }
+}
+
+/// Which button of the song is under the mouse: previous, play, next. `mid` = the middle of the part on the screen.
+fn song_key_at(mid: i32) -> Option<i32> {
+    if !look_on(Look::SongKeys) || bar_side() != 0 || bar_song().0.is_empty() {
+        return None;
+    }
+    let w = ITEMS.borrow().iter().take(NITEMS.get().max(0) as usize).find(|i| i.ty == IT_MUSIC).map(|i| i.w)?;
+    let mut c = POINT::default();
+    // SAFETY: a local value.
+    unsafe { GetCursorPos(&mut c) }.ok()?;
+    let x = (c.x - mid) as f32 + w / 2.0 - (w - song_keys_w());
+    (x >= 0.0).then(|| ((x / sf(SONG_KEY)) as i32).min(2))
 }
 
 /// Name of the app in front; on the empty desktop that is the desktop itself.
@@ -149,7 +171,7 @@ fn bar_app() -> String {
 pub fn bar_app_w() -> f32 {
     let name = bar_app();
     let _own = crate::lang::raw();
-    measure_text(&name, TF_SS.borrow().as_ref()).min(sf(260.0)).ceil() + sf(22.0)
+    measure_text(&name, TF_SS.borrow().as_ref()).min(sf(look(Look::TitleLen) as f32)).ceil() + sf(22.0)
 }
 
 /// Another app is in front.
@@ -189,6 +211,26 @@ fn bar_event_tick() {
     }
 }
 
+/// Processor and memory, or only the chosen one: name, percent, and the top of its row. `d` = height of a row.
+fn stat_rows(cy: f32, d: f32) -> Vec<(&'static str, f32, f32)> {
+    let all = [("CPU", CPU.get()), ("RAM", RAM.get())];
+    match look(Look::StatWhich) {
+        n @ 1..=2 => vec![(all[n as usize - 1].0, all[n as usize - 1].1, cy - sf(d / 2.0))],
+        _ => vec![(all[0].0, all[0].1, cy - sf(d)), (all[1].0, all[1].1, cy)],
+    }
+}
+
+/// The same for down and up: which history, sign, color, and the top of its row.
+fn speed_rows(cy: f32, d: f32) -> Vec<(usize, u16, u32, f32)> {
+    let (down, up) = ((3, 0xE74B, TEAL), (4, 0xE74A, VIOLET));
+    let one = |r: (usize, u16, u32), top: f32| (r.0, r.1, r.2, top);
+    match look(Look::Speed) {
+        1 => vec![one(down, cy - sf(d / 2.0))],
+        2 => vec![one(up, cy - sf(d / 2.0))],
+        _ => vec![one(down, cy - sf(d)), one(up, cy)],
+    }
+}
+
 pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
     let pal = *PALETTE.borrow();
     let (music, clear) = (crate::lang::tr("Music"), crate::lang::tr("All clear"));
@@ -200,9 +242,18 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
     match ty {
         IT_STAT => {
             let (l, r) = (x + sf(8.0), x + w - sf(8.0));
-            for (name, v, top) in [("CPU", CPU.get(), cy - sf(14.0)), ("RAM", RAM.get(), cy)] {
+            for (name, v, top) in stat_rows(cy, 14.0) {
                 let hot = v >= 90.0;
                 text(name, small().as_ref(), l, top, r, top + sf(14.0), pal.sub, 1.0);
+                if look(Look::StatForm) == 1 {
+                    let (from, y, d) = (l + measure_text("RAM", small().as_ref()) + sf(6.0), top + sf(8.0), sf(4.0));
+                    fill_rr(from, y - d / 2.0, r, y + d / 2.0, d / 2.0, pal.track, 1.0);
+                    let to = from + (r - from) * (v / 100.0).clamp(0.0, 1.0);
+                    if to > from + 1.0 {
+                        fill_rr(from, y - d / 2.0, to.max(from + d), y + d / 2.0, d / 2.0, if hot { col(ORANGE) } else { pal.accent }, 1.0);
+                    }
+                    continue;
+                }
                 let t = if v < 0.0 { "\u{2013}".to_string() } else { format!("{v:.0}%") };
                 let tw = measure_text(&t, small().as_ref());
                 text(&t, small().as_ref(), r - tw - 1.0, top, r + sf(2.0), top + sf(14.0), if hot { col(ORANGE) } else { pal.text }, 1.0);
@@ -210,7 +261,7 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
         }
         IT_SPEED => {
             let gx = x + ic * 0.35 + sf(2.0);
-            for (n, g, tint, top) in [(3usize, 0xE74Bu16, TEAL, cy - sf(14.0)), (4, 0xE74A, VIOLET, cy)] {
+            for (n, g, tint, top) in speed_rows(cy, 14.0) {
                 let t = hist(n).last().map_or("\u{2013}".to_string(), |b| wl::speed_text(*b));
                 glyph(g, TF_GLYPH_SM.borrow().as_ref(), gx, top + sf(7.0), sf(6.0), col(tint), 1.0);
                 text(&t, small().as_ref(), x + ic * 0.7 + sf(3.0), top, x + w, top + sf(14.0), pal.text, 1.0);
@@ -230,8 +281,7 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
                 let (l, r) = (x + ic + sf(1.0), x + w - sf(4.0));
                 text(&music, small().as_ref(), l, 0.0, r, h, pal.sub, 1.0);
             } else {
-                let has_art = media_has_art();
-                let l = if has_art {
+                let l = if media_has_art() && look_on(Look::SongArt) {
                     let art_s = (h - sf(14.0)).clamp(sf(22.0), sf(28.0));
                     let ax = x + sf(6.0);
                     let ay = (cy - art_s * 0.5).round();
@@ -240,16 +290,31 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
                 } else {
                     x + sf(10.0)
                 };
-                let r = x + w - sf(10.0);
-                let sub_s = if !artist.is_empty() { artist } else { media_source_name(28) };
-                let has_dur = dur_s > 0;
+                let r = x + w - sf(10.0) - song_keys_w();
+                if look_on(Look::SongKeys) {
+                    for (i, g) in [0xE892u16, if playing { 0xE769 } else { 0xE768 }, 0xE893].into_iter().enumerate() {
+                        let kx = x + w - song_keys_w() + sf(SONG_KEY) * (i as f32 + 0.5);
+                        glyph(g, TF_GLYPH_SM.borrow().as_ref(), kx.round(), cy, sf(9.0), pal.glyph, 1.0);
+                    }
+                }
+                let sub_s = if !look_on(Look::SongArtist) { String::new() } else if !artist.is_empty() { artist } else { media_source_name(28) };
+                let line = dur_s > 0 && look_on(Look::SongLine);
+                let has_dur = dur_s > 0 && look_on(Look::SongTime);
+                let hairline = |bar_y: f32| {
+                    let bar_h = sf(2.2);
+                    fill_rr(l, bar_y, r, bar_y + bar_h, bar_h * 0.5, pal.track, 0.65);
+                    let fw = ((r - l) * frac).clamp(0.0, r - l);
+                    if fw > 1.0 {
+                        fill_rr(l, bar_y, l + fw, bar_y + bar_h, bar_h * 0.5, pal.accent, if playing { 0.95 } else { 0.55 });
+                    }
+                };
 
                 if has_dur || !sub_s.is_empty() {
                     // Clean, airy 2-row composition:
                     // Row 1: full-width Track Title (never clipped by duration text)
                     // Row 2: Artist/Source on left + "1:24 / 3:45" cleanly right-aligned
                     // Bottom edge: subtle 2.2px integrated hairline progress bar
-                    let y_mid = if has_dur { cy - sf(1.0) } else { cy };
+                    let y_mid = if line { cy - sf(1.0) } else { cy };
                     text(&title, small().as_ref(), l, y_mid - sf(13.5), r, y_mid + sf(0.5), pal.text, 1.0);
 
                     let row2_t = y_mid + sf(0.5);
@@ -271,26 +336,18 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
                         if !sub_s.is_empty() && sub_r > l + sf(22.0) {
                             text(&sub_s, small().as_ref(), l, row2_t, sub_r, row2_b, pal.sub, 0.85);
                         }
-                        let bar_h = sf(2.2);
-                        let bar_y = (h - sf(4.5)).max(row2_b + sf(0.5));
-                        fill_rr(l, bar_y, r, bar_y + bar_h, bar_h * 0.5, pal.track, 0.65);
-                        let fw = ((r - l) * frac).clamp(0.0, r - l);
-                        if fw > 1.0 {
-                            fill_rr(
-                                l,
-                                bar_y,
-                                l + fw,
-                                bar_y + bar_h,
-                                bar_h * 0.5,
-                                pal.accent,
-                                if playing { 0.95 } else { 0.55 },
-                            );
-                        }
                     } else {
                         text(&sub_s, small().as_ref(), l, row2_t, r, row2_b, pal.sub, 0.88);
                     }
+                    if line {
+                        hairline((h - sf(4.5)).max(row2_b + sf(0.5)));
+                    }
                 } else {
-                    text(&title, small().as_ref(), l, cy - sf(7.0), r, cy + sf(7.0), pal.text, 1.0);
+                    let up = if line { sf(3.0) } else { 0.0 };
+                    text(&title, small().as_ref(), l, cy - sf(7.0) - up, r, cy + sf(7.0) - up, pal.text, 1.0);
+                    if line {
+                        hairline(cy + sf(8.0));
+                    }
                 }
             }
         }
@@ -298,6 +355,7 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
             mark(0xE787);
             let (l, r) = (x + ic + sf(1.0), x + w - sf(4.0));
             match event {
+                Some((title, _)) if !look_on(Look::EventWhen) => text(&title, small().as_ref(), l, cy - sf(7.0), r, cy + sf(7.0), pal.text, 1.0),
                 Some((title, when)) => {
                     text(&title, small().as_ref(), l, cy - sf(14.0), r, cy, pal.text, 1.0);
                     text(&when, small().as_ref(), l, cy, r, cy + sf(14.0), pal.accent_ink, 1.0);
@@ -308,10 +366,19 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
         IT_BIN => {
             feed_want(Feed::Bin);
             mark(0xE74D);
-            if extra().bin.is_some_and(|(n, _)| n > 0) {
+            let n = extra().bin.map_or(0, |b| b.0);
+            if n > 0 && look_on(Look::BinCount) {
+                let t = if n > 99 { "99+".to_string() } else { n.to_string() };
+                let tw = measure_text(&t, small().as_ref());
+                let (l, half) = ((x + ic / 2.0).round() + sf(1.0), sf(6.5));
+                let r = l + (tw + sf(7.0)).max(half * 2.0);
+                fill_rr(l, cy + sf(1.0), r, cy + sf(1.0) + half * 2.0, half, pal.accent, 1.0);
+                text(&t, small().as_ref(), (l + r - tw) / 2.0, cy + sf(0.5), r, cy + sf(1.0) + half * 2.0, on_accent(pal.accent), 1.0);
+            } else if n > 0 {
                 disc((x + ic / 2.0).round() + sf(7.0), cy + sf(6.0), sf(2.5), pal.accent);
             }
         }
+        IT_DESKTOP if look(Look::Corner) == 1 => fill_rr((x + w / 2.0).round(), h * 0.24, (x + w / 2.0).round() + sf(1.5).max(1.0), h * 0.76, 0.0, pal.glyph, 0.55),
         IT_DESKTOP => mark(0xE7F4),
         super::state::IT_TITLE => {
             let name = bar_app();
@@ -319,7 +386,7 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
         }
         IT_WEATHER => {
             // Adaptive Taskbar Smart Widget Slot (Smart Stack) — renders only the active face (0% idle work for others).
-            let face = SMART_STACK_FACE.get() % SMART_STACK_FACES;
+            let face = look(Look::Face);
             match face {
                 0 => match bar_weather() {
                     Some(d) => {
@@ -358,6 +425,9 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
                     text(&lbl, TF_XS.borrow().as_ref(), x + ic * 0.85, 0.0, x + w, h, pal.text, 1.0);
                 }
             }
+            if !look_on(Look::FaceDots) {
+                return;
+            }
             // Subtle stack position micro-dots along the bottom edge
             let dot_gap = sf(4.5);
             let total_dw = dot_gap * (SMART_STACK_FACES - 1) as f32;
@@ -384,14 +454,14 @@ pub fn bar_widget_draw_standing(ty: i32, x: f32, w: f32, h: f32) {
     let mark = |g: u16, y: f32| glyph(g, TF_GLYPH.borrow().as_ref(), cx, y, sf(16.0), pal.glyph, 1.0);
     match ty {
         IT_STAT => {
-            for (name, v, top) in [("CPU", CPU.get(), cy - sf(28.0)), ("RAM", RAM.get(), cy)] {
+            for (name, v, top) in stat_rows(cy, 28.0) {
                 line(name, top, pal.sub);
                 let t = if v < 0.0 { "\u{2013}".to_string() } else { format!("{v:.0}%") };
                 line(&t, top + sf(13.0), if v >= 90.0 { col(ORANGE) } else { pal.text });
             }
         }
         IT_SPEED => {
-            for (n, tint, top) in [(3usize, TEAL, cy - sf(14.0)), (4, VIOLET, cy)] {
+            for (n, _, tint, top) in speed_rows(cy, 14.0) {
                 // "1.2M": the unit without its end, the color says which way.
                 let t = hist(n).last().map_or("\u{2013}".to_string(), |b| wl::speed_text(*b).replace(" MB/s", "M").replace(" KB/s", "K").replace(" B/s", ""));
                 line(&t, top, mix_c(col(tint), pal.text, 0.35));
@@ -454,7 +524,7 @@ pub fn bar_widget_tip(ty: i32) -> String {
         IT_DESKTOP => "Show the desktop".into(),
         super::state::IT_TITLE => "Windows and commands of this app".into(),
         IT_WEATHER => {
-            let face = SMART_STACK_FACE.get() % SMART_STACK_FACES;
+            let face = look(Look::Face);
             let detail = match face {
                 0 => match bar_weather() {
                     Some(w) => format!("{}: {:.0}\u{B0}, {}", w.city, w.temp, crate::lang::tr(wl::sky_text(w.code))),
@@ -488,7 +558,7 @@ pub fn bar_widget_click(ty: i32, ax: i32, ay: i32) {
             second_timer();
             bar_widget_repaint(IT_TIMER);
         }
-        IT_MUSIC => media_cmd(1, "taskbar"),
+        IT_MUSIC => media_cmd(song_key_at(ax).unwrap_or(1), "taskbar"),
         IT_EVENT => super::hooks::panel_toggle(PN_CAL, ax, ay),
         IT_BIN => super::hooks::open_folder_window("shell:RecycleBinFolder"),
         IT_DESKTOP => super::hooks::action_run("desktop"),

@@ -58,7 +58,7 @@ pub fn on_timer(id: i32) {
             clock_update();
             arm_clock();
             let cur_len = (TIME_TZ.borrow().len(), DATE_SHORT.borrow().len(), TIME.borrow().len());
-            if !super::state::CLOCK_SEC.get() || cur_len != prev_len {
+            if !super::state::look_on(crate::bar_fields::Look::ClockSec) || cur_len != prev_len {
                 relayout();
             } else {
                 // Seconds tick with unchanged string width: repaint clock surfaces with zero relayout cost.
@@ -262,11 +262,12 @@ fn restore_pending_look_rollback() {
     let _ = std::fs::remove_file(&flag);
     let snap = crate::ini::IniStore::from_path(snap_path);
     let cur = crate::ini::IniStore::new();
-    for &(sec, key) in aether_schema::LOOK_KEYS {
-        if let Some(v) = snap.get(sec, key) {
-            if !v.is_empty() {
-                let _ = cur.set(sec, key, &v);
-            }
+    for (sec, key) in aether_schema::look_keys() {
+        // Noted without a value = it was not in the file. Left as it is, it would keep the look that was only tried.
+        match snap.get(sec, key) {
+            Some(v) if !v.is_empty() => drop(cur.set(sec, key, &v)),
+            Some(_) => drop(cur.delete(sec, key)),
+            None => {}
         }
     }
     let msg = WM_AETHER_SETTINGS.get();
@@ -1845,6 +1846,8 @@ fn register_full_shell_hooks() {
         tip_hide: super::core_c3::tip_hide,
         draw_net: super::core_c2::draw_net,
         draw_task_view: super::core_c2::draw_task_view,
+        bar_rect: super::core_c2::pill_bar_rect,
+        draw_part: super::core_c2::draw_part_alone,
     });
     hooks::H_KBD_SHOWN.set(super::kbd::shown);
     hooks::H_BALLOON_CLICK.set(super::compat::balloon_click);

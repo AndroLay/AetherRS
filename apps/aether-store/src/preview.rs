@@ -1,8 +1,9 @@
 //! Realistic miniature Desktop, Explorer, and Notch previews for Store v2 cards & detail slides.
 
+use aether_ui::dock_picture::{dock_picture, DockLook};
 use aether_ui::{Color, DrawCtx, FontSpec, Rect, TextAlign, ThemeTokens};
 
-use crate::catalog::StorePack;
+use crate::catalog::{StoreNav, StorePack};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PreviewSlide {
@@ -73,6 +74,7 @@ pub fn draw_pack_preview(
         );
 
         match slide {
+            PreviewSlide::Desktop if pack.nav == StoreNav::DockStyles => draw_dock_scene(dc, pack, r, accent),
             PreviewSlide::Desktop => draw_desktop_scene(dc, pack, r, accent),
             PreviewSlide::Explorer => draw_explorer_scene(dc, pack, r, accent),
             PreviewSlide::Notch => draw_notch_scene(dc, pack, r, accent),
@@ -91,6 +93,19 @@ pub fn draw_pack_preview(
             );
         }
     });
+}
+
+/// The dock with the settings of this package.
+fn draw_dock_scene(dc: &DrawCtx, pack: &StorePack, r: Rect, accent: Color) {
+    use aether_core::canvas::{Color as Ink, Rect as Area};
+    use aether_schema::bar_fields::field;
+    let value = |key: &str| {
+        let own = pack.apply_ini.iter().find(|i| i.1 == key).map(|i| i.2.as_str());
+        field(key).map_or(0, |f| own.map_or(f.usual, |v| f.read(v)))
+    };
+    let area = Area { left: r.x, top: r.y, right: r.right(), bottom: r.bottom() };
+    let accent = Ink { r: accent.r, g: accent.g, b: accent.b, a: 1.0 };
+    dock_picture(dc, area, &DockLook::read(value), accent, pack.dark_preview, 1.0);
 }
 
 fn draw_desktop_scene(dc: &DrawCtx, pack: &StorePack, r: Rect, accent: Color) {

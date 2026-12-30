@@ -80,6 +80,38 @@ the taskbar, widgets, and corners stay as they are. The clock format and live wa
 
 The full list is `LOOK` and `MORE_LOOK` in [`themes.rs`](../apps/aether-settings/src/aether_settings/model/themes.rs).
 
+## A style for the dock only
+
+A dock style changes how the dock looks, never where it is or what is on it. Choose, save, and share one under **Style**
+when you click the dock in **Edit Desktop**. It is one small file, `dock.ini`:
+
+```
+[dock]
+name=Ledge at night
+by=Your name
+barshape=1
+barframe=2
+barcorners=30
+barzoom=2
+barzoom_max=170
+```
+
+| Setting | Values |
+| --- | --- |
+| `barsize`, `bariconsize` | Thickness and size of the icons in percent |
+| `barspace`, `bardist` | Space between things and distance from the edge |
+| `barshape` | `0` capsule, `1` shelf, `2` line, `3` tiles, `4` clear |
+| `barframe` | `0` as the theme, `1` none, `2` thin, `3` bright, `4` accent color |
+| `barmark` | Running apps: `0` dot and line, `1` dot, `2` line, `3` wide line, `4` a dot per window, `5` light, `6` nothing |
+| `barcorners`, `barglow` | Rounding, and light behind the dock (`1` or `0`) |
+| `tbstyle`, `tbopacity`, `tbcolormode`, `tbcolor` | What shines through and the color |
+| `barzoom` and `barzoom_*` | Magnification: `0` off, `1` subtle, `2` full, and its details |
+
+What is missing gets its usual value. Unknown settings are ignored and numbers that are too large are cut, so a style from
+somebody else can do nothing but change the dock. To pass it on, use **Share as a file**: it makes an `.aetherpack` with the
+category `dock_style` that others open with **Install** in the Store. All settings are in
+[`bar_fields.rs`](../crates/aether-schema/src/bar_fields.rs), marked `styled`.
+
 ## A theme with its own icons and pointers
 
 A **theme pack** is a ZIP file with the ending `.aetherpack`. It looks like this:

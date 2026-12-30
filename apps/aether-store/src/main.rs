@@ -95,7 +95,8 @@ impl StoreApp {
 
         Self {
             packs: builtin_packs(),
-            nav: StoreNav::Discover,
+            // `--tab=dock` from Edit Desktop.
+            nav: std::env::args().skip(1).find_map(|a| a.strip_prefix("--tab=").map(crate::catalog::parse_nav_str)).unwrap_or(StoreNav::Discover),
             filter: FilterTag::Trending,
             selected_pack: None,
             slide: PreviewSlide::Desktop,
@@ -196,6 +197,7 @@ impl StoreApp {
                     StoreNav::CursorThemes => IconId::Cursor,
                     StoreNav::DesktopWidgets => IconId::Grid,
                     StoreNav::NotchStyles => IconId::Notch,
+                    StoreNav::DockStyles => IconId::Grid,
                     StoreNav::CommunitySetups => IconId::Users,
                     StoreNav::Installed => IconId::Check,
                 },
@@ -642,6 +644,6 @@ fn main() {
     cfg.width = 1160;
     cfg.height = 760;
     cfg.min_width = 760;
-    cfg.min_height = 520;
+    cfg.min_height = 560;
     let _ = run_window(cfg, StoreApp::new());
 }
