@@ -118,7 +118,8 @@ pub(super) fn nt_sound(what: &str) -> bool {
     !crate::hooks::dnd_is_on() && crate::tones::desktop(&theme, what, ini_int("shell", "soundvol", 60).clamp(0, 100) as u32)
 }
 
-fn play_notif_sound(app: &str, title: &str) {
+/// `own`: it does not come from Windows, so nothing has made a sound for it yet.
+fn play_notif_sound(app: &str, title: &str, own: bool) {
     use crate::prefs::{ini_int, ini_string};
     use std::sync::atomic::{AtomicU64, Ordering};
     if ini_int("shell", "notifsound", 1) == 0 || crate::hooks::dnd_is_on() {
@@ -156,6 +157,9 @@ fn play_notif_sound(app: &str, title: &str) {
     // When using the native Windows sound scheme with default notification sound, let Windows play
     // each notification's own sound (or remain silent for silent toasts) without a duplicate synthetic chime.
     if (choice == "default" || choice == "windows") && theme == "windows" {
+        if own {
+            crate::tones::windows_reminder();
+        }
         return;
     }
     let custom = ini_string("shell", "notifsound_custom", "", 520);
@@ -171,13 +175,17 @@ fn nt_notif_show(n: NtNotif) {
 
 /// New Windows notification. Goes into history; plays notification chime; shown as a card in the island.
 pub fn notch_notify(n: NtNotif) {
-    play_notif_sound(&n.app, &n.title);
+    match &n.reminder {
+        Some(_) => play_notif_sound("calendar", "", true),
+        None => play_notif_sound(&n.app, &n.title, false),
+    }
     notch_show_notif(n);
 }
 
 /// Shows a notification card without the chime, for in-island messages such as a missing app.
 fn notch_show_notif(n: NtNotif) {
-    if crate::popups::cards() || !NOTCH_ON.get() || NT_WND.get().0.is_null() || !NOTCH.shown.get() {
+    // A reminder has buttons, and only a card has room for them.
+    if n.reminder.is_some() || crate::popups::cards() || !NOTCH_ON.get() || NT_WND.get().0.is_null() || !NOTCH.shown.get() {
         return crate::popups::card(n);
     }
     let st = NT_STATE.get();
@@ -548,14 +556,8 @@ pub(super) fn nt_open_notif_source(app: &str, aumid: &str, source: &str) {
 pub fn notch_missing_app(app: &str) {
     notch_show_notif(NtNotif {
         app: app.trim().to_string(),
-        source: String::new(),
         title: "This app is no longer installed".to_string(),
-        body: String::new(),
-        aumid: String::new(),
-        key: String::new(),
-        time: String::new(),
-        t: 0,
-        win_id: 0,
+        ..Default::default()
     });
 }
 

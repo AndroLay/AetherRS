@@ -50,9 +50,19 @@ pub(super) enum Which {
     Cards,
 }
 
-/// Card under the mouse and whether it is over its cross; -1 = none.
-pub(super) type Hit = (i32, bool);
-pub(super) const NO_HIT: Hit = (-1, false);
+/// What a click on a card does.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Part {
+    Open,
+    Cross,
+    /// The two buttons of a reminder.
+    Snooze,
+    Done,
+}
+
+/// Card under the mouse and which part of it; -1 = none.
+pub(super) type Hit = (i32, Part);
+pub(super) const NO_HIT: Hit = (-1, Part::Open);
 
 pub(super) struct State {
     pub set: Settings,

@@ -234,8 +234,17 @@ unsafe extern "system" fn popup_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
             if m == WM_LBUTTONUP && hit.0 >= 0 {
                 let c = with(|s| s.click(hit.0 as usize));
                 place_cards();
-                if let Some(c) = c.filter(|_| !hit.1) {
-                    let _ = crate::notifications::open_notification_source(&c.n.app, &c.n.aumid, &c.n.source);
+                match (c, hit.1) {
+                    (None, _) | (_, Part::Cross) => {}
+                    (Some(c), Part::Open) => {
+                        let _ = crate::notifications::open_notification_source(&c.n.app, &c.n.aumid, &c.n.source);
+                    }
+                    (Some(c), what) => {
+                        if let Some(r) = c.n.reminder.as_deref().filter(|_| what == Part::Snooze) {
+                            (r.later)(r.what.clone());
+                        }
+                        crate::notifications::forget_reminder(&c.n.key);
+                    }
                 }
                 return LRESULT(0);
             }

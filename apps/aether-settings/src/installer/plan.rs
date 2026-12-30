@@ -110,7 +110,7 @@ pub const SETTINGS: [Setting; 13] = [
     on(3, "shell", "notchonly", "Hide Windows banners", "Show notifications only in the notch"),
     on(3, "shell", "notchdownloads", "Show downloads", "Progress of browsers, Steam, and other apps, and a button to open the file when it is done"),
     on(3, "shell", "notchlyrics", "Synced lyrics", "Get lyrics from LRCLIB while music plays"),
-    on(3, "calendar", "notchalerts", "Meeting reminders", "The notch lets you know 10 minutes before an event"),
+    on(3, "calendar", "notchalerts", "Meeting reminders", "A card 10 minutes before an event and when it begins, with Snooze and Done"),
     on(3, "shell", "uwphost", "Open Windows apps", "Lets Settings, Store, and other Windows apps run without Explorer"),
 ];
 

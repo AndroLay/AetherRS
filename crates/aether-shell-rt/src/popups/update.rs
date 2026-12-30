@@ -9,6 +9,8 @@ const MOST: usize = 3;
 const MOST_WAITING: usize = 6;
 /// How long a card stays at least after the mouse has left.
 const READ_ON_MS: u64 = 2_000;
+/// A reminder wants an answer, so it stays longer.
+const REMINDER_MS: u64 = 60_000;
 
 impl State {
     /// A new card. `false`: there is no room, so it waits or is dropped, and the window stays as it is.
@@ -24,7 +26,8 @@ impl State {
     }
 
     fn add(&mut self, n: NtNotif, now: u64) {
-        self.list.push(Card { n: Rc::new(n), until: now + self.set.stay_ms });
+        let stay = if n.reminder.is_some() { self.set.stay_ms.max(REMINDER_MS) } else { self.set.stay_ms };
+        self.list.push(Card { n: Rc::new(n), until: now + stay });
     }
 
     /// The next ones take the free places.
@@ -143,8 +146,8 @@ mod tests {
     fn a_card_under_the_mouse_stays_and_then_two_seconds_more() {
         let mut s = three();
         assert_eq!(s.next_end(), Some(Some(6_000)));
-        assert!(s.hover((1, false), 5_000));
-        assert!(!s.hover((1, false), 5_500), "nothing new to draw");
+        assert!(s.hover((1, Part::Open), 5_000));
+        assert!(!s.hover((1, Part::Open), 5_500), "nothing new to draw");
         assert_eq!(s.next_end(), Some(None));
         assert!(s.hover(NO_HIT, 9_000));
         assert_eq!(s.next_end(), Some(Some(11_000)));

@@ -23,6 +23,10 @@ Signing in itself, the tokens and Google's and Microsoft's answers are in `aethe
 - The lock is held only to read or to put in the result, never while fetching or while a message is posted.
 - Without a network the last events stay, from the cache.
 - A token or a private calendar address never gets into a log.
-- Reminders come 10 minutes before and at the start, once each. `remind.rs` looks at all that fell due since the last
-  look, so sleep, a restart or two events at the same time lose none. `CalendarLooked` in the registry keeps the last
-  look over a restart; it is written after a reminder and at the end, not every minute.
+- The events of AetherRS's own calendar come from `aether-shell-core/src/agenda`. Their `uid` begins with `local:`.
+  Neither a sync nor signing out takes them away.
+- Reminders of a link come 10 minutes before and at the start, those of an own event when the person wants them, once
+  each. `remind.rs` looks at all that fell due since the last look, so sleep, a restart or two events at the same time
+  lose none. While the PC is locked, the screen is off or a program fills the screen, they wait.
+- `CalendarLooked` in the registry keeps the last look over a restart; it is written after a reminder and at the end, not
+  every minute. Snoozed reminders are in `snoozed.json`.

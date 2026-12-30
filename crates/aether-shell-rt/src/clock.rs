@@ -74,6 +74,20 @@ pub(super) fn win_time_fmt() -> (bool, &'static str) {
     }
 }
 
+/// A time of day as the clock shows it, without seconds. `at` in minutes; whole days are left out.
+pub fn time_text(at: i64) -> String {
+    let fmt_mode = crate::prefs::look(crate::bar_fields::Look::ClockForm) as u8;
+    let (win_24h, win_sep) = if fmt_mode == 0 { win_time_fmt() } else { (true, ":") };
+    let minute = at.rem_euclid(1440) as u16;
+    crate::ui_logic::w12_format_time(minute / 60, minute % 60, 0, fmt_mode, false, win_24h, win_sep)
+}
+
+/// "Thu, 31 Dec", in the language of the date.
+pub fn short_day(year: i32, month: u8, day: u8) -> Option<String> {
+    let st = SYSTEMTIME { wYear: year as u16, wMonth: month.into(), wDay: day.into(), ..Default::default() };
+    date_text(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), &st, windows::core::w!("ddd, d MMM"), 48)
+}
+
 /// Clock, time zone and date, from the Windows locale and AetherRS Settings. Written to TIME, TZ, TIME_TZ, DATE and
 /// DATE_SHORT.
 pub fn clock_update() {

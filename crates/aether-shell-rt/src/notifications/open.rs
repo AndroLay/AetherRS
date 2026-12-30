@@ -46,6 +46,9 @@ pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {
         let exe = crate::log::exe_dir().join("aethersettings.exe");
         return std::process::Command::new(exe).arg("--page=updates").spawn().is_ok();
     }
+    if aumid == aether_shell_core::agenda::AUMID {
+        return true;
+    }
     if aumid.starts_with("AetherRS.Printer.") {
         return hooks::printer_click(aumid);
     }

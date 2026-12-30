@@ -15,6 +15,7 @@ pub(crate) use aether_schema::{themepack, why, widget_logic};
 pub mod addon_sandbox;
 pub mod addon_store;
 pub mod addons;
+pub mod agenda;
 pub mod agent_json;
 pub mod agent_link;
 pub mod app_icons;

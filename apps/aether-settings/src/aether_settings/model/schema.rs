@@ -1574,7 +1574,7 @@ fn all_pages() -> Vec<Page> {
                 // act(Act::CalSignInMicrosoft, "Outlook and Microsoft 365", "Sign in with your browser").i('\u{E715}').g("Accounts"),
                 act(Act::OpenCalendarFeeds, "Other calendars", "Add iCloud, Nextcloud, or any .ics link").i('\u{E71B}').g("Accounts"),
                 // act(Act::CalSignOut, "Sign out", "Remove saved Google and Microsoft sign-ins from this PC").i('\u{F3B1}').g("Accounts"),
-                t("calendar", "notchalerts", "Meeting reminders", "The notch lets you know 10 minutes before an event", true).i('\u{EA8F}').g("Events"),
+                t("calendar", "notchalerts", "Meeting reminders", "A card 10 minutes before an event and when it begins, with Snooze and Done", true).i('\u{EA8F}').g("Events"),
                 act(Act::SyncCalendars, "Sync now", "Get the latest events from all calendars").i('\u{E895}').g("Events"),
                 // act(Act::OpenCalendarOAuth, "Sign-in app IDs", "Use your own Google or Microsoft client ID").i('\u{E8D7}').g("Advanced"),
             ],

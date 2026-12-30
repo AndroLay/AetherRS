@@ -66,7 +66,7 @@ pub fn write(entries: &[Entry], now: i64) -> String {
             line("X-AETHER-FOCUS:1".into());
         }
         for minutes in &e.reminders {
-            ["BEGIN:VALARM".into(), "ACTION:DISPLAY".into(), format!("DESCRIPTION:{}", escaped(&e.title)), format!("TRIGGER:-PT{minutes}M"), "END:VALARM".into()].into_iter().for_each(&mut line);
+            ["BEGIN:VALARM".into(), "ACTION:DISPLAY".into(), format!("DESCRIPTION:{}", escaped(&e.title)), format!("TRIGGER:{}PT{}M", if *minutes > 0 { "-" } else { "" }, minutes.abs()), "END:VALARM".into()].into_iter().for_each(&mut line);
         }
         line("END:VEVENT".into());
     }
@@ -97,7 +97,7 @@ mod tests {
             focus: true,
             ..Default::default()
         };
-        let two = Entry { uid: "b".into(), title: "Holiday".into(), start, minutes: 3 * 1440, all_day: true, rule: Some(Rule::new(Freq::Yearly)), ..Default::default() };
+        let two = Entry { uid: "b".into(), title: "Holiday".into(), start, minutes: 3 * 1440, all_day: true, rule: Some(Rule::new(Freq::Yearly)), reminders: vec![-540, 900], ..Default::default() };
         let text = write(&[one.clone(), two.clone()], start);
         assert!(text.split("\r\n").all(|l| l.len() <= 75));
         assert_eq!(read(&text), [one, two]);

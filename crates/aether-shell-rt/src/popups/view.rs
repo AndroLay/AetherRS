@@ -19,6 +19,8 @@ use super::state::*;
 const EDGE: f32 = 14.0;
 const GAP: f32 = 10.0;
 const WIDE: f32 = 360.0;
+/// The row of buttons of a reminder, with the room below it.
+const BUTTONS: f32 = 42.0;
 
 /// The screen without the taskbars.
 fn room() -> RECT {
@@ -52,7 +54,7 @@ fn body_high(n: &NtNotif) -> f32 {
 }
 
 fn card_high(n: &NtNotif) -> f32 {
-    (sf(58.0) + body_high(n)).max(sf(66.0))
+    (sf(58.0) + body_high(n)).max(sf(66.0)) + if n.reminder.is_some() { sf(BUTTONS) } else { 0.0 }
 }
 
 /// Top and height of every card inside the window; the newest is next to the edge of the screen.
@@ -172,6 +174,14 @@ fn cross(top: f32, w: f32) -> (f32, f32, f32) {
     (w - sf(EDGE) - sf(8.0) - size, top + sf(8.0), size)
 }
 
+/// Left, top, right and bottom of the two buttons of a reminder whose card ends at `b`.
+fn buttons(b: f32, w: f32) -> [(Part, &'static str, (f32, f32, f32, f32)); 2] {
+    let (l, r, gap) = (sf(EDGE) + sf(14.0), w - sf(EDGE) - sf(14.0), sf(8.0));
+    let half = (r - l - gap) * 0.5;
+    let (top, end) = (b - sf(BUTTONS), b - sf(12.0));
+    [(Part::Snooze, "Snooze 10 min", (l, top, l + half, end)), (Part::Done, "Done", (r - half, top, r, end))]
+}
+
 pub(super) fn draw_cards(w: f32) {
     let (list, hot, set) = with(|s| (s.list.clone(), s.hot, s.set));
     let (ink, sub, sign, _) = inks(set.look);
@@ -181,12 +191,12 @@ pub(super) fn draw_cards(w: f32) {
         let (l, r) = (e, w - e);
         back(set.look, l, t, r, t + h, sf(14.0));
         let here = hot.0 == i as i32;
-        if here && !hot.1 {
+        if here && hot.1 == Part::Open {
             fill_rr(l, t, r, t + h, sf(14.0), PALETTE.borrow().hover, 0.6);
         }
         if !nt_app_icon(&c.n.aumid, l + sf(14.0), t + sf(16.0), sf(32.0)) {
             fill_rr(l + sf(14.0), t + sf(16.0), l + sf(46.0), t + sf(48.0), sf(10.0), D2D1_COLOR_F { a: 0.16, ..sign }, 1.0);
-            glyph(0xEA8F, TF_GLYPH.borrow().as_ref(), l + sf(30.0), t + sf(32.0), sf(10.0), sign, 1.0);
+            glyph(if c.n.reminder.is_some() { 0xE787 } else { 0xEA8F }, TF_GLYPH.borrow().as_ref(), l + sf(30.0), t + sf(32.0), sf(10.0), sign, 1.0);
         }
         let (x, end) = (l + sf(60.0), r - sf(40.0));
         let from = crate::notifications::clean_source_label(&c.n.app, &c.n.aumid, &c.n.source);
@@ -199,9 +209,16 @@ pub(super) fn draw_cards(w: f32) {
             let high = body_high(&c.n);
             text_wrap(crate::lang::keep(&c.n.body), TF_XS.borrow().as_ref(), x, t + sf(47.0), end, t + sf(47.0) + high, sub, 1.0);
         }
+        if c.n.reminder.is_some() {
+            for (part, label, (bl, bt, br, bb)) in buttons(t + h, w) {
+                let a = if hot == (i as i32, part) { 0.18 } else { 0.09 };
+                fill_rr(bl, bt, br, bb, sf(8.0), D2D1_COLOR_F { a, ..ink }, 1.0);
+                text_mid(&crate::lang::tr(label), (bl + br) * 0.5, bt, bb, ink);
+            }
+        }
         if here {
             let (cx, cy, size) = cross(t, w);
-            if hot.1 {
+            if hot.1 == Part::Cross {
                 fill_rr(cx, cy, cx + size, cy + size, sf(7.0), D2D1_COLOR_F { a: 0.14, ..ink }, 1.0);
             }
             glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), cx + size * 0.5, cy + size * 0.5, sf(7.0), ink, 1.0);
@@ -216,7 +233,12 @@ pub(super) fn under(lp: LPARAM, w: f32) -> Hit {
     for (i, (t, h)) in rows(&list, place).0.into_iter().enumerate() {
         if x >= sf(EDGE) && x < w - sf(EDGE) && y >= t && y < t + h {
             let (cx, cy, size) = cross(t, w);
-            return (i as i32, x >= cx && x < cx + size && y >= cy && y < cy + size);
+            let inside = |(l, t, r, b): (f32, f32, f32, f32)| x >= l && x < r && y >= t && y < b;
+            if inside((cx, cy, cx + size, cy + size)) {
+                return (i as i32, Part::Cross);
+            }
+            let button = list[i].n.reminder.as_ref().and_then(|_| buttons(t + h, w).into_iter().find(|b| inside(b.2)));
+            return (i as i32, button.map_or(Part::Open, |b| b.0));
         }
     }
     NO_HIT

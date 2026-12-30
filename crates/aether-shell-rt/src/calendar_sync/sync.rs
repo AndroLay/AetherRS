@@ -67,10 +67,43 @@ pub fn load_cached() {
     load_cached_in(&data_dir_path());
 }
 
+/// Reads AetherRS's own calendar again.
+fn read_own() {
+    use aether_shell_core::agenda::Agenda;
+    use super::store::OWN;
+    let entries = match Agenda::here().events() {
+        Ok(all) => all,
+        Err(e) => return crate::log::log(&format!("calendar: the events can't be read: {e}")),
+    };
+    let (today, _) = today_and_min();
+    // More ahead than from links: these don't come new every quarter of an hour, and somebody who plans the summer wants to see it.
+    let (a, b) = (today.add_days(-31), today.add_days(400));
+    let (mut events, mut reminders) = (Vec::new(), Vec::new());
+    for mut e in entries {
+        e.uid.insert_str(0, OWN);
+        events.extend(aether_ical::events_of(&e, &aether_core::local_time::ahead, a, b));
+        reminders.push((e.uid, e.reminders));
+    }
+    if let Ok(mut s) = STORE.lock() {
+        s.own_day = today.to_epoch_days();
+        s.put_own(events, reminders);
+    }
+}
+
+/// Somebody changed AetherRS's own calendar, or a new day has begun.
+pub fn own_changed() {
+    let hwnd = MSG.get().0 as usize;
+    aether_core::background::aside("aether-agenda", move || {
+        read_own();
+        notify_cal_ui(hwnd);
+    });
+}
+
 /// Load offline cached events immediately on startup, then trigger background sync.
 pub fn init_and_sync() {
     load_settings();
     super::store::load_looked();
+    read_own();
     load_cached();
     sync_async();
 }

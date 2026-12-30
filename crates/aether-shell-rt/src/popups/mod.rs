@@ -59,6 +59,11 @@ fn hidden_now() -> bool {
     FULLSCREEN.get() && nt_fs_policy() == 0 || QUITTING.get()
 }
 
+/// Whether a card would be seen now. Reminders wait until it is.
+pub fn may_show() -> bool {
+    !hidden_now()
+}
+
 /// Notifications that came while Do Not Disturb was on.
 static DND_DIGEST_COUNT: AtomicU32 = AtomicU32::new(0);
 

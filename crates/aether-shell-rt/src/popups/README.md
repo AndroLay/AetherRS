@@ -15,6 +15,7 @@ them, so they live here.
 ## What must stay as it is
 
 - Three cards at once, six more wait. A card stays `notifsecs` long, and two seconds more after the mouse has left it.
+  A reminder of the calendar has the buttons Snooze and Done, stays a minute, and is always a card, also with a notch.
 - One window for the cards and one for the display. They are made when something comes and destroyed when it has gone, so
   nothing is held and no timer runs in between.
 - `T_MOVE` runs only while a window comes or goes (170 ms).

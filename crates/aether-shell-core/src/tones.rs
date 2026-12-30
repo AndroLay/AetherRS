@@ -233,6 +233,13 @@ pub fn play_notification(choice: &str, custom_wav: &str, theme: &str, cat: &str,
     }
 }
 
+/// The sound that Windows has for reminders. Nothing, if the person has taken it away.
+pub fn windows_reminder() {
+    use windows::Win32::Media::Audio::SND_ALIAS;
+    // SAFETY: a fixed name of Windows.
+    let _ = unsafe { PlaySoundW(windows::core::w!("Notification.Reminder"), None, SND_ALIAS | SND_NODEFAULT | SND_ASYNC) };
+}
+
 /// Plays a sound of the desktop: "note", "in" and "out" for the charger, "low" for the battery. false = the theme has
 /// none, so the caller may use the one of Windows.
 pub fn desktop(theme: &str, what: &str, volume: u32) -> bool {

@@ -1,33 +1,28 @@
-//! Which reminders are due. All that fell due since the last look, not those of this very minute: the PC may have slept, or have been off.
+//! Which reminders are due. All that fell due since the last look, not those of this very minute: the PC may have slept,
+//! or have been off.
 //!
 //! Times are minutes since 1970 as the clock of this PC shows them.
 
 use aether_ical::CalEvent;
+use aether_shell_core::agenda::Reminder;
 
-/// Minutes before an event from a link.
-const BEFORE: [i64; 2] = [10, 0];
+use super::store::OWN;
+
 /// What ended longer ago than this is no longer worth a word.
 const TOO_LATE: i64 = 1440;
 /// So many are remembered as told, in case the clock is set back.
 const TOLD: usize = 256;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Due {
-    pub title: String,
-    pub start: i64,
-    /// The reminder that fell due, in minutes before `start`.
-    pub before: i64,
-}
-
-#[derive(Default)]
 pub(super) struct Reminders {
     /// Up to here everything has been told. None: this is the first look.
     looked: Option<i64>,
     told: Vec<u64>,
+    /// Those that shall come once more.
+    pub later: Vec<Reminder>,
 }
 
 impl Reminders {
-    pub const NEW: Reminders = Reminders { looked: None, told: Vec::new() };
+    pub const NEW: Reminders = Reminders { looked: None, told: Vec::new(), later: Vec::new() };
 
     /// Go on where the shell ended the last time.
     pub fn go_on_from(&mut self, looked: i64) {
@@ -38,40 +33,37 @@ impl Reminders {
         self.looked
     }
 
-    /// What has to be told now: the nearest event, and how many others there are.
-    pub fn due(&mut self, events: &[CalEvent], now: i64) -> Option<(Due, usize)> {
-        let mut all = self.all_due(events, now);
-        let others = all.len().checked_sub(1)?;
-        Some((all.swap_remove(0), others))
-    }
-
-    /// The nearest first. The clock can tick every second, so a minute that was looked at costs nothing.
-    fn all_due(&mut self, events: &[CalEvent], now: i64) -> Vec<Due> {
+    /// What has to be told now, the nearest first. `before` gives the reminders of an event, in minutes before it begins.
+    /// The clock can tick every second, so a minute that was looked at costs nothing.
+    pub fn due<'a>(&mut self, events: &[CalEvent], now: i64, before: impl Fn(&CalEvent) -> &'a [i32]) -> Vec<Reminder> {
         let last = self.looked.unwrap_or(now - 1).min(now);
         if last == now {
             return Vec::new();
         }
         self.looked = Some(now);
-        let mut due: Vec<Due> = Vec::new();
-        for e in events.iter().filter(|e| !e.all_day && e.part == 0) {
+        let mut due: Vec<Reminder> = Vec::new();
+        for e in events.iter().filter(|e| e.part == 0) {
             let day = e.date.to_epoch_days() * 1440;
             let (start, end) = (day + i64::from(e.start_min), day + i64::from(e.end_min));
             // Only the last one: "in 10 minutes" says nothing any more when it has begun.
-            let Some(before) = BEFORE.into_iter().filter(|b| (last + 1..=now).contains(&(start - b))).min() else { continue };
-            if end + TOO_LATE < now || !self.tell(e, start, before) {
-                continue;
-            }
-            due.push(Due { title: e.title.clone(), start, before });
+            let at = before(e).iter().map(|b| start - i64::from(*b)).filter(|at| (last + 1..=now).contains(at)).max();
+            let Some(at) = at.filter(|at| end + TOO_LATE >= now && self.tell(e, start, *at)) else { continue };
+            due.push(Reminder { uid: e.uid.clone(), title: e.title.clone(), place: e.location.clone(), start, end, all_day: e.all_day, at });
         }
-        due.sort_by_key(|d| (d.start < now, (d.start - now).abs()));
+        let gone = |r: &Reminder| r.uid.starts_with(OWN) && !events.iter().any(|e| e.uid == r.uid);
+        let (again, later) = std::mem::take(&mut self.later).into_iter().partition(|r| r.at <= now);
+        self.later = later;
+        let again: Vec<Reminder> = again;
+        due.extend(again.into_iter().filter(|r| !gone(r) && r.end + TOO_LATE >= now));
+        due.sort_by_key(|r| (r.start < now, (r.start - now).abs()));
         due
     }
 
     /// Not told yet? From now on it is.
-    fn tell(&mut self, e: &CalEvent, start: i64, before: i64) -> bool {
+    fn tell(&mut self, e: &CalEvent, start: i64, at: i64) -> bool {
         use std::hash::{Hash, Hasher};
         let mut key = std::hash::DefaultHasher::new();
-        (&e.uid, start, before).hash(&mut key);
+        (&e.uid, start, at).hash(&mut key);
         let key = key.finish();
         if self.told.contains(&key) {
             return false;
@@ -109,8 +101,9 @@ mod tests {
         DAY.to_epoch_days() * 1440 + minute
     }
 
+    /// Title, and how many minutes before the event it was due.
     fn told(r: &mut Reminders, events: &[CalEvent], minute: i64) -> Vec<(String, i64)> {
-        r.all_due(events, at(minute)).into_iter().map(|d| (d.title, d.before)).collect()
+        r.due(events, at(minute), |_| &[10, 0]).into_iter().map(|d| (d.title, d.start - d.at)).collect()
     }
 
     #[test]
@@ -137,14 +130,26 @@ mod tests {
     }
 
     #[test]
-    fn after_a_long_time_the_others_are_counted() {
+    fn what_is_over_for_days_is_not_told() {
         let events: Vec<CalEvent> = (0..20).map(|i| event(&i.to_string(), i * 60)).collect();
+        let long_ago = || {
+            let mut r = Reminders::NEW;
+            r.go_on_from(at(-10_000));
+            r
+        };
+        assert_eq!(told(&mut long_ago(), &events, 1200).len(), 20);
+        assert!(told(&mut long_ago(), &events, 4 * 1440).is_empty());
+    }
+
+    #[test]
+    fn a_snoozed_reminder_comes_once_more_unless_its_event_is_gone() {
+        let events = [event("local:a", 600)];
         let mut r = Reminders::NEW;
-        r.go_on_from(at(-10_000));
-        let (first, others) = r.due(&events, at(1200)).unwrap();
-        assert_eq!((first.title.as_str(), others), ("19", 19));
-        let mut late = Reminders::NEW;
-        late.go_on_from(at(-10_000));
-        assert!(late.due(&events, at(4 * 1440)).is_none(), "over for days");
+        let mut first = r.due(&events, at(600), |_| &[0]).remove(0);
+        first.at = at(610);
+        r.later = vec![first.clone(), Reminder { uid: "local:gone".into(), ..first.clone() }];
+        assert!(told(&mut r, &events, 609).is_empty() && r.later.len() == 2);
+        assert_eq!(r.due(&events, at(611), |_| &[]), [first]);
+        assert!(r.later.is_empty() && told(&mut r, &events, 612).is_empty());
     }
 }

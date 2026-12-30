@@ -20,8 +20,8 @@ pub struct Entry {
     pub rule: Option<Rule>,
     /// Days on which it does not happen after all, in days since 1970.
     pub except: Vec<i64>,
-    /// So many minutes before.
-    pub reminders: Vec<u32>,
+    /// So many minutes before it begins. Below zero: after, as nine o'clock on a day that has no hours.
+    pub reminders: Vec<i32>,
     /// The calendar it belongs to. Empty: the first one.
     pub calendar: String,
     /// Time to work on something without being disturbed.

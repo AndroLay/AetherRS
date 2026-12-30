@@ -87,11 +87,7 @@ pub fn measure(cw: &mut i32, ch: &mut i32) {
     } else {
         (notifs_len.min(3) as i32 * 58 + 14).clamp(72, 200)
     };
-    let ev_len = if crate::shell::calendar_sync::feed_count() > 0 {
-        crate::shell::calendar_sync::events_for_day(sy, sm as u8, sd as u8).len()
-    } else {
-        0
-    };
+    let ev_len = crate::shell::calendar_sync::events_for_day(sy, sm as u8, sd as u8).len();
     let agenda_h_dip: i32 = if ev_len == 0 {
         32 // compact 1-line "Today's agenda · No events today" row
     } else {
@@ -126,11 +122,7 @@ pub fn draw(w: f32, h: f32) {
     });
     let (sy, sm, sd) = selected;
     let feeds = crate::shell::calendar_sync::feed_count();
-    let events = if feeds > 0 {
-        crate::shell::calendar_sync::events_for_day(sy, sm as u8, sd as u8)
-    } else {
-        Vec::new()
-    };
+    let events = crate::shell::calendar_sync::events_for_day(sy, sm as u8, sd as u8);
     let agenda_body_h = if events.is_empty() {
         0.0
     } else {

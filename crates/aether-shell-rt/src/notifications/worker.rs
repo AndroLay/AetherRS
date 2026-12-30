@@ -306,9 +306,8 @@ pub(super) fn read(un: &UserNotification) -> Option<NtNotif> {
         title: title.chars().take(160).collect(),
         body: body.chars().take(480).collect(),
         aumid,
-        key: String::new(),
         time,
         t: tick(),
-        win_id: 0,
+        ..Default::default()
     })
 }

@@ -244,9 +244,9 @@ fn entry_of(block: &Block, zones: &Zones) -> Option<Entry> {
     };
     let alarm = |b: &Block| {
         let line = b.get("TRIGGER").filter(|l| l.param("RELATED").is_none_or(|r| !r.eq_ignore_ascii_case("END")))?;
-        duration(line.value).filter(|m| *m <= 0).and_then(|m| u32::try_from(-m).ok())
+        duration(line.value).and_then(|m| i32::try_from(-m).ok())
     };
-    let mut reminders: Vec<u32> = block.inside.iter().filter(|b| b.name.eq_ignore_ascii_case("VALARM")).filter_map(alarm).collect();
+    let mut reminders: Vec<i32> = block.inside.iter().filter(|b| b.name.eq_ignore_ascii_case("VALARM")).filter_map(alarm).collect();
     reminders.sort_unstable();
     reminders.dedup();
     let dates = block.all("EXDATE").flat_map(|l| l.value.split(',').map(move |value| Line { value, ..*l }));

@@ -33,7 +33,7 @@ pub use crate::cal_oauth::{CalProvider, ConnectedProviders};
 pub use edit::{can_edit, day_typed, edit_event, time_typed};
 pub use files::{calendars_file_path, ensure_calendars_file, ensure_oauth_config_file, CALENDARS_TEMPLATE};
 pub use store::{
-    auth_status, events_for_day, feed_count, has_events_on, due_reminder, next_imminent, save_looked, upcoming_list,
+    auth_status, events_for_day, feed_count, has_events_on, next_imminent, remind, save_looked, upcoming_list,
 };
 pub use sync::{init_and_sync, load_cached, load_cached_in, sign_in_async, sign_out_all, sync_async};
 use store::Store;
@@ -41,6 +41,8 @@ use store::Store;
 /// Private to this folder. Held only to read or to put in a result, never while fetching.
 static STORE: Mutex<Store> = Mutex::new(Store {
     events: Vec::new(),
+    own: Vec::new(),
+    own_day: 0,
     feed_count: 0,
     accounts: Vec::new(),
     providers: ConnectedProviders {

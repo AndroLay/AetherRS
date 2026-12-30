@@ -120,9 +120,7 @@ pub fn start(msg: HWND) {
 /// UI thread (WM_W12_NOTIF): passes queued notifications to the notch and adds them to the Notification Center's
 /// history.
 pub fn deliver() {
-    // SAFETY: only reads the clock.
-    let lt = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    let now = format!("{:02}:{:02}", lt.wHour, lt.wMinute);
+    let now = hour();
     let new = with(|s| s.take_new(&now));
     if !ENABLED.load(Ordering::SeqCst) {
         return; // turned off in Settings: they are in the Notification Center, without a card
@@ -130,6 +128,25 @@ pub fn deliver() {
     for n in new {
         notch_notify(n);
     }
+}
+
+fn hour() -> String {
+    // SAFETY: only reads the clock.
+    let lt = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{:02}:{:02}", lt.wHour, lt.wMinute)
+}
+
+/// UI thread: a reminder of the calendar. It has a setting of its own, so it also comes when other notifications are off,
+/// and it takes the place of an earlier one of the same event.
+pub fn remind(n: NtNotif) {
+    let now = hour();
+    with(|s| s.replace(&n, &now));
+    notch_notify(NtNotif { time: now, ..n });
+}
+
+/// A reminder that is done with goes out of the list.
+pub fn forget_reminder(key: &str) {
+    with(|s| s.forget_key(key));
 }
 
 /// Whether a toast of this app has arrived within the last `within`.

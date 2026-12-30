@@ -19,6 +19,15 @@ pub struct NtNotif {
     pub t: u64,
     /// The number of the toast in Windows' list, 0 when it did not come from there.
     pub win_id: u32,
+    /// Set when this is a reminder of an event: it comes as a card with buttons.
+    pub reminder: Option<Box<Snooze>>,
+}
+
+/// What the button "Snooze" does. The calendar gives it along, so that the cards need not know the calendar.
+#[derive(Clone)]
+pub struct Snooze {
+    pub what: aether_shell_core::agenda::Reminder,
+    pub later: fn(aether_shell_core::agenda::Reminder),
 }
 
 /// Rich notification entry retained in the shared Notification Center & Notch history (RAM-only, max 50).
@@ -155,26 +164,42 @@ impl State {
             if dup {
                 continue;
             }
-            let id = self.new_id();
-            let history = Arc::make_mut(&mut self.history);
-            history.truncate(MAX_HISTORY - 1);
-            history.insert(0, NotifRecord {
-                id,
-                win_id: n.win_id,
-                app: n.app.clone(),
-                source: clean_source_label(&n.app, &n.aumid, &n.source),
-                title: n.title.clone(),
-                body: n.body.clone(),
-                aumid: n.aumid.clone(),
-                key: n.key.clone(),
-                time: if n.time.is_empty() { now.to_string() } else { n.time.clone() },
-                tick_ms: n.t,
-                nl_source: nl,
-            });
-            self.unsaved = true;
+            self.write_down(&n, now, nl);
             new.push(n);
         }
         new
+    }
+
+    fn write_down(&mut self, n: &NtNotif, now: &str, nl_source: bool) {
+        let id = self.new_id();
+        let history = Arc::make_mut(&mut self.history);
+        history.truncate(MAX_HISTORY - 1);
+        history.insert(0, NotifRecord {
+            id,
+            win_id: n.win_id,
+            app: n.app.clone(),
+            source: clean_source_label(&n.app, &n.aumid, &n.source),
+            title: n.title.clone(),
+            body: n.body.clone(),
+            aumid: n.aumid.clone(),
+            key: n.key.clone(),
+            time: if n.time.is_empty() { now.to_string() } else { n.time.clone() },
+            tick_ms: n.t,
+            nl_source,
+        });
+        self.unsaved = true;
+    }
+
+    /// Into the list, in the place of an older one with the same key.
+    pub fn replace(&mut self, n: &NtNotif, now: &str) {
+        self.forget_key(&n.key);
+        self.write_down(n, now, false);
+    }
+
+    pub fn forget_key(&mut self, key: &str) {
+        let before = self.history.len();
+        Arc::make_mut(&mut self.history).retain(|r| r.key != key);
+        self.unsaved |= self.history.len() < before;
     }
 
     /// A toast that was already in Windows' list at the start: into the history, without a card. One that the file
