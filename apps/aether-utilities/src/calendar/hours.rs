@@ -4,6 +4,7 @@ use aether_core::lang::tr;
 use aether_ical::CalDate;
 use aether_ui::{FontSpec, IconId, Rect, TextAlign};
 
+use super::drag::What;
 use super::layout::{bars, blocks, free, Block};
 use super::month::event;
 use super::paint::{Hit, Painter, View, SMALL_MIDDLE};
@@ -66,13 +67,24 @@ impl Places {
         self.hours.y + ABOVE - app.scroll.offset_y + app.hour * minute as f32 / 60.0
     }
 
+    /// The minute at this height, also outside of the picture.
+    pub fn minute(&self, app: &App, y: f32) -> f32 {
+        (y - self.hours.y - ABOVE + app.scroll.offset_y) * 60.0 / app.hour
+    }
+
+    /// The day at a point among the events for whole days.
+    pub fn day_above(&self, x: f32, y: f32) -> Option<i64> {
+        let column = ((x - self.hours.x - GUTTER) / self.column).floor();
+        (self.whole.contains(x, y) && (0.0..f32::from(self.days)).contains(&column)).then_some(self.first + column as i64)
+    }
+
     /// The day and the minute at a point between the hours.
     pub fn at(&self, app: &App, x: f32, y: f32) -> Option<(i64, f32)> {
         let column = ((x - self.hours.x - GUTTER) / self.column).floor();
         if !self.hours.contains(x, y) || column < 0.0 || column >= f32::from(self.days) {
             return None;
         }
-        Some((self.first + column as i64, (y - self.hours.y - ABOVE + app.scroll.offset_y) * 60.0 / app.hour))
+        Some((self.first + column as i64, self.minute(app, y)))
     }
 }
 
@@ -176,20 +188,41 @@ fn block(p: &mut Painter, app: &App, at: &Places, column: usize, b: &Block) {
     // What is under it doesn't shine through.
     p.dc.fill_rounded(r, 6.0, th.bg_bottom);
     let (surface, line) = p.colors(app.data.color(t.of), hot);
-    p.dc.fill_rounded(r, 6.0, surface);
+    let task = app.data.task(t.of);
+    let done = task.is_some_and(|t| t.done);
+    // What is being moved is only a shadow of itself in its old place.
+    let moving = app.drag.as_ref().is_some_and(|d| d.on && matches!(d.what, What::Move(i) | What::End(i) if i == b.of));
+    p.dc.fill_rounded(r, 6.0, if moving || done { surface.with_alpha(surface.a * 0.45) } else { surface });
     p.dc.fill_rounded(Rect::new(r.x, r.y + 2.0, 3.0, r.h - 4.0), 1.5, line);
+    let ink = if done || moving { th.text_muted } else { th.text_primary };
+    // The circle of a task stands beside the first line.
+    let mut left = 10.0;
+    if task.is_some() {
+        let circle = Rect::new(r.x + 3.0, r.y, 25.0, r.h.min(24.0));
+        let hot = p.hit(circle, Hit::Done(b.of));
+        p.tick(circle.center_x(), circle.center_y(), 7.0_f32.min(circle.h * 0.4), done, hot);
+        left = 30.0;
+    }
+    // The lower edge makes it longer.
+    let ends_here = t.end <= (at.first + column as i64 + 1) * 1440;
+    if r.h >= 30.0 && ends_here && app.movable(t) {
+        let edge = Rect::new(r.x, r.bottom() - 6.0, r.w, 6.0);
+        if p.hit(edge, Hit::End(b.of)) {
+            p.dc.fill_rounded(Rect::new(r.center_x() - 14.0, r.bottom() - 4.0, 28.0, 2.5), 1.2, line);
+        }
+    }
     let dc = p.dc;
     dc.clipped(r, || {
-        let (x, w) = (r.x + 10.0, r.w - 14.0);
+        let (x, w) = (r.x + left, r.w - left - 4.0);
         let hours = format!("{} – {}", when::time(t.start), when::time(t.end));
         if r.h < 34.0 {
             let text = if at.days == 1 { format!("{}   {hours}", app.title(t.of)) } else { app.title(t.of) };
-            p.text(&text, Rect::new(x, r.y, w, r.h.min(24.0)), FontSpec::small(), th.text_primary);
+            p.text(&text, Rect::new(x, r.y, w, r.h.min(24.0)), FontSpec::small(), ink);
             return;
         }
-        p.text(&app.title(t.of), Rect::new(x, r.y + 3.0, w, 18.0), FontSpec::body_semi(), th.text_primary);
+        p.text(&app.title(t.of), Rect::new(x, r.y + 3.0, w, 18.0), FontSpec::body_semi(), ink);
         p.text(&hours, Rect::new(x, r.y + 20.0, w, 15.0), FontSpec::small(), th.text_secondary);
-        let place = app.data.events.get(t.of).map_or("", |e| if e.entry.place.is_empty() { &e.entry.notes } else { &e.entry.place });
+        let place = app.data.event(t.of).map_or("", |e| if e.entry.place.is_empty() { &e.entry.notes } else { &e.entry.place });
         if let Some(line) = place.lines().next().filter(|_| r.h >= 54.0) {
             p.text(line, Rect::new(x, r.y + 36.0, w, 15.0), FontSpec::small(), th.text_muted);
         }
@@ -211,7 +244,29 @@ fn pause(p: &mut Painter, app: &App, at: &Places, day: i64, from: i64, until: i6
     }
 }
 
-fn dashes(p: &Painter, r: Rect, c: aether_ui::Color) {
+/// Where something that is dragged would go.
+pub fn zone(p: &Painter, app: &App, r: Rect, start: i64, end: i64, label: &str) {
+    let at = places(app, r);
+    p.dc.clipped(at.hours, || {
+        let mut label = Some(label);
+        for column in 0..usize::from(at.days) {
+            let zero = (at.first + column as i64) * 1440;
+            let (from, to) = ((start - zero).max(0), (end - zero).min(1440));
+            if from >= to {
+                continue;
+            }
+            let y = at.y(app, from);
+            let r = Rect::new(at.x(column) + 3.0, y + 1.0, at.column - 6.0, (at.y(app, to) - y - 2.0).max(17.0));
+            p.dc.fill_rounded(r, 6.0, p.th.accent.with_alpha(0.22));
+            dashes(p, r, p.th.accent);
+            if let Some(text) = label.take() {
+                p.text(text, Rect::new(r.x + 8.0, r.y, r.w - 12.0, r.h.min(20.0)), FontSpec::small(), p.th.text_primary);
+            }
+        }
+    });
+}
+
+pub fn dashes(p: &Painter, r: Rect, c: aether_ui::Color) {
     const STEP: f32 = 7.0;
     for i in 0..(r.w / STEP) as i32 {
         let x = r.x + STEP * i as f32;

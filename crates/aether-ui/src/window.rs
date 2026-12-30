@@ -17,7 +17,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TME_NONCLIENT,
+    GetCapture, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TME_NONCLIENT,
     TRACKMOUSEEVENT, VK_CONTROL, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -26,13 +26,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, PostQuitMessage, RegisterClassExW, SetCursor, SetTimer, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT,
     GWLP_USERDATA, HTCAPTION, HTCLIENT, HTMAXBUTTON, HTTOP, IDC_ARROW, IDC_HAND, IDC_IBEAM,
-    IDC_SIZEWE, MINMAXINFO, MSG, NCCALCSIZE_PARAMS, SIZE_MINIMIZED, SM_CXPADDEDBORDER,
+    IDC_SIZENS, IDC_SIZEWE, SC_KEYMENU, MINMAXINFO, MSG, NCCALCSIZE_PARAMS, SIZE_MINIMIZED, SM_CXPADDEDBORDER,
     SM_CXSIZEFRAME, SM_CYSIZEFRAME, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SW_MAXIMIZE,
     SW_MINIMIZE, SW_RESTORE, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
     WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
     WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR,
-    WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_CLIPCHILDREN,
+    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_CLIPCHILDREN,
     WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
 };
 
@@ -63,6 +63,7 @@ pub enum CursorKind {
     Hand,
     Beam,
     ResizeH,
+    ResizeV,
 }
 
 /// Window creation parameters.
@@ -460,6 +461,9 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
 
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        // Alt while something is dragged is for the app. It would open the menu of the window when it goes up.
+        // SAFETY: only asks who has the mouse.
+        WM_SYSCOMMAND if (wp.0 & 0xFFF0) as u32 == SC_KEYMENU && unsafe { GetCapture() } == hwnd => LRESULT(0),
         WM_GETMINMAXINFO => {
             // SAFETY: Win32 guarantees `lp` points to a valid `MINMAXINFO`.
             let mmi = unsafe { &mut *(lp.0 as *mut MINMAXINFO) };
@@ -617,6 +621,7 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
                 CursorKind::Hand => IDC_HAND,
                 CursorKind::Beam => IDC_IBEAM,
                 CursorKind::ResizeH => IDC_SIZEWE,
+                CursorKind::ResizeV => IDC_SIZENS,
             };
             let _ = unsafe { SetCursor(LoadCursorW(None, idc).ok()) };
             LRESULT(1)

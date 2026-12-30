@@ -12,11 +12,19 @@ use super::{notch_alerts_enabled, today_and_min, ConnectedProviders, STORE};
 /// In front of the `uid` of an event from AetherRS's own calendar. The others come from links and accounts.
 pub(super) const OWN: &str = "local:";
 
+/// What the shell has to know about an own event besides its times.
+pub(super) struct Own {
+    pub uid: String,
+    /// Its reminders, in minutes before it begins.
+    pub before: Vec<i32>,
+    /// The focus timer runs during it.
+    pub focus: bool,
+}
+
 pub(super) struct Store {
     /// All of them in order, each day of an event for itself.
     pub events: Vec<CalEvent>,
-    /// The reminders of the own events, with their `uid`.
-    pub own: Vec<(String, Vec<i32>)>,
+    pub own: Vec<Own>,
     /// The day on which the own events were read, in days since 1970.
     pub own_day: i64,
     pub feed_count: usize,
@@ -80,11 +88,11 @@ impl Store {
     }
 
     /// The events of AetherRS's own calendar. Those from links and accounts stay as they are.
-    pub fn put_own(&mut self, events: Vec<CalEvent>, reminders: Vec<(String, Vec<i32>)>) {
+    pub fn put_own(&mut self, events: Vec<CalEvent>, own: Vec<Own>) {
         self.events.retain(|e| !is_own(e));
         self.events.extend(events);
         in_order(&mut self.events);
-        self.own = reminders;
+        self.own = own;
     }
 }
 
@@ -196,15 +204,25 @@ pub fn remind() {
         return;
     }
     let now = now_here();
-    let (due, snoozed, day_changed) = {
+    let (due, snoozed, day_changed, focus) = {
         let Some(mut s) = STORE.lock().ok().filter(|s| s.reminders.looked() != Some(now)) else { return };
         let s = &mut *s;
         let (own, waiting) = (&s.own, s.reminders.later.len());
+        let focus = s.reminders.focus(focus_time(own, &s.events, now), now, || crate::focus::current().run != crate::focus::Run::Idle);
         let due = s.reminders.due(&s.events, now, |e| before(own, e));
         let snoozed = (s.reminders.later.len() != waiting).then(|| s.reminders.later.clone());
         let today = now.div_euclid(1440);
-        (due, snoozed, std::mem::replace(&mut s.own_day, today) != today)
+        (due, snoozed, std::mem::replace(&mut s.own_day, today) != today, focus)
     };
+    if let Some(begin) = focus {
+        // The notch, the widget and Clock hear of it as if somebody had pressed the button.
+        crate::focus::change(|f| {
+            f.stop();
+            if begin {
+                f.toggle(crate::focus::now_ms());
+            }
+        });
+    }
     if let Some(all) = snoozed {
         keep_snoozed(&all);
     }
@@ -224,14 +242,27 @@ pub fn remind() {
     }
 }
 
+/// The focus time in the calendar that it is now, from and until. Of two at once, the one that began later.
+fn focus_time(own: &[Own], events: &[CalEvent], now: i64) -> Option<(i64, i64)> {
+    if !own.iter().any(|o| o.focus) {
+        return None;
+    }
+    let focus = events.iter().filter(|e| !e.all_day && own.iter().any(|o| o.focus && o.uid == e.uid));
+    let times = focus.map(|e| {
+        let day = e.date.to_epoch_days() * 1440;
+        (day + i64::from(e.start_min), day + i64::from(e.end_min))
+    });
+    times.filter(|(start, end)| *start <= now && now < *end).max()
+}
+
 /// Cards after a long time away. The rest is only counted.
 const AT_ONCE: usize = 5;
 const SNOOZE: i64 = 10;
 
 /// The reminders of an event, in minutes before it begins. One from a link has the usual two.
-fn before<'a>(own: &'a [(String, Vec<i32>)], e: &CalEvent) -> &'a [i32] {
-    match own.iter().find(|(uid, _)| *uid == e.uid) {
-        Some((_, all)) => all,
+fn before<'a>(own: &'a [Own], e: &CalEvent) -> &'a [i32] {
+    match own.iter().find(|o| o.uid == e.uid) {
+        Some(o) => &o.before,
         None if e.all_day || e.uid.starts_with(OWN) => &[],
         None => &[10, 0],
     }
@@ -346,10 +377,13 @@ mod sync_tests {
         };
         let uids = |s: &Store| s.events.iter().map(|e| e.uid.clone()).collect::<Vec<_>>();
         let mut s = store();
-        s.put_own(vec![event("local:b", 60)], vec![("local:b".into(), vec![5])]);
+        s.put_own(vec![event("local:b", 60)], vec![Own { uid: "local:b".into(), before: vec![5], focus: true }]);
         s.put(0, Found { events: vec![event("c", 90), event("a", 30)], ..found("x") });
         assert_eq!(uids(&s), ["a", "local:b", "c"]);
         assert_eq!((before(&s.own, &s.events[0]), before(&s.own, &s.events[1])), (&[10, 0][..], &[5][..]));
+        let now = CalDate::new(2026, 12, 31).to_epoch_days() * 1440;
+        assert_eq!(focus_time(&s.own, &s.events, now + 59), None);
+        assert_eq!(focus_time(&s.own, &s.events, now + 60), Some((now + 60, now + 1440)));
         s.put_own(vec![event("local:d", 0)], Vec::new());
         assert_eq!(uids(&s), ["local:d", "a", "c"]);
         s.no_sources();

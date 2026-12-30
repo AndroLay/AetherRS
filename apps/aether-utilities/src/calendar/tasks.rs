@@ -2,12 +2,14 @@
 //! small window of one task.
 
 use aether_core::lang::tr;
+use aether_shell_core::agenda::draft::{clock, time_typed};
 use aether_shell_core::agenda::{new_id, say_changed, Agenda, List, Task};
 use aether_ui::widgets::draw_toggle;
-use aether_ui::{ButtonKind, Color, Effect, FontSpec, IconId, Rect, ScrollArea, ScrollMode, Size, TextAlign, WindowCtx};
+use aether_ui::{ButtonKind, Color, Effect, FontSpec, Rect, ScrollArea, ScrollMode, Size, TextAlign, WindowCtx};
 
-use super::form::{buttons, frame, head, middle, Over, Typing, LENGTHS};
-use super::paint::{Hit, Painter, SMALL_MIDDLE};
+use super::data::Of;
+use super::form::{below, buttons, frame, head, kinds, meet, middle, opener, Over, Typing, LENGTHS};
+use super::paint::{Hit, Kind, Painter, SMALL_MIDDLE};
 use super::{side, top, when, App, Effects, Undo};
 
 pub const WIDE: f32 = 292.0;
@@ -20,6 +22,7 @@ const CALENDAR: f32 = 560.0;
 pub const ADD: u16 = 7;
 pub const TASK: u16 = 8;
 pub const TAGS: u16 = 9;
+pub const WHEN: u16 = 10;
 
 const ROW: f32 = 50.0;
 const SOON: f32 = 38.0;
@@ -46,12 +49,39 @@ pub struct TaskForm {
     pub first: Task,
     /// As they are typed.
     pub tags: String,
+    pub from: String,
+    /// The month that is shown while a day is chosen.
+    pub days: Option<i64>,
+    /// It isn't in the list yet.
+    pub new: bool,
     pub error: Option<&'static str>,
 }
 
 impl TaskForm {
     fn new(task: Task) -> Self {
-        Self { tags: task.tags.join(" "), first: task.clone(), draft: task, error: None }
+        let from = task.start.map_or_else(String::new, |s| clock(s.rem_euclid(1440)));
+        Self { tags: task.tags.join(" "), from, days: None, new: false, first: task.clone(), draft: task, error: None }
+    }
+
+    /// The day it is planned for.
+    fn day(&self) -> i64 {
+        self.draft.start.unwrap_or(0).div_euclid(1440)
+    }
+
+    /// False: it isn't planned.
+    pub fn move_day(&mut self, by: i64) -> bool {
+        let Some(start) = &mut self.draft.start else { return false };
+        *start += by * 1440;
+        self.days = self.days.map(|_| when::month_of(self.day(), 0));
+        true
+    }
+
+    /// The small month on top of the form.
+    fn days_at(&self, size: Size) -> Option<Rect> {
+        self.days.map(|_| {
+            let at = form_places(size);
+            below(at.day, at.window, 232.0, side::SMALL_HIGH + 16.0)
+        })
     }
 
     pub fn typed(&mut self, id: u16, text: String) {
@@ -61,6 +91,12 @@ impl TaskForm {
             TAGS => {
                 self.draft.tags = tags(&text);
                 self.tags = text;
+            }
+            WHEN => {
+                if let Some(m) = time_typed(&text) {
+                    self.draft.start = Some(self.day() * 1440 + i64::from(m).min(1439));
+                }
+                self.from = text;
             }
             _ => {}
         }
@@ -189,7 +225,7 @@ pub fn draw(p: &mut Painter, app: &App, size: Size) {
         for (n, i) in of.iter().enumerate() {
             let r = Rect::new(at.tasks.x, at.tasks.y + ROW * n as f32 - app.panel.scroll.offset_y, at.tasks.w, ROW - 6.0);
             if r.bottom() > at.tasks.y && r.y < at.tasks.bottom() {
-                task(p, *i, &app.data.tasks[*i], r);
+                task(p, *i, &app.data.tasks[*i], app.today, r);
             }
         }
     });
@@ -212,7 +248,7 @@ fn lists(p: &mut Painter, r: Rect, now: List, count: impl Fn(List) -> usize) {
     }
 }
 
-fn task(p: &mut Painter, i: usize, t: &Task, r: Rect) {
+fn task(p: &mut Painter, i: usize, t: &Task, today: i64, r: Rect) {
     let th = p.th;
     let hot = p.hit(r, Hit::Task(i));
     let tick = Rect::new(r.x, r.y, 36.0, r.h);
@@ -220,12 +256,7 @@ fn task(p: &mut Painter, i: usize, t: &Task, r: Rect) {
     p.dc.fill_rounded(r, 8.0, if hot { th.card_hover } else { th.card_bg });
     p.dc.stroke_rounded(r, 8.0, th.card_border, 1.0);
     let (cx, cy) = (tick.center_x(), tick.center_y());
-    if t.done {
-        p.dc.fill_circle(cx, cy, 9.0, th.accent);
-        p.dc.draw_icon(IconId::Check, Rect::new(cx - 5.0, cy - 5.0, 10.0, 10.0), th.accent_ink);
-    } else {
-        p.dc.stroke_circle(cx, cy, 8.5, if hot_tick { th.accent } else { th.text_muted }, 1.5);
-    }
+    p.tick(cx, cy, 9.0, t.done, hot_tick);
     let line = Rect::new(tick.right() + 2.0, r.y + 4.0, r.right() - tick.right() - 10.0, 19.0);
     let ink = if t.done { th.text_muted } else { th.text_primary };
     p.text(&t.title, line, FontSpec::body(), ink);
@@ -245,6 +276,12 @@ fn task(p: &mut Painter, i: usize, t: &Task, r: Rect) {
         x += wide + 4.0;
     };
     badge(&when::long(t.minutes.into()), th.pill_bg, th.text_secondary);
+    if let Some(start) = t.start {
+        let day = start.div_euclid(1440);
+        let hour = when::time(start);
+        let text = if day == today { hour } else { format!("{} {hour}", when::date(day, when::Form::DayMonth)) };
+        badge(&text, th.accent_soft.with_alpha(0.8), th.text_primary);
+    }
     if t.high {
         badge(&tr("High"), th.danger.with_alpha(0.18), th.danger);
     }
@@ -275,20 +312,35 @@ fn soon(p: &mut Painter, app: &App, at: &Places) {
 
 // ---- the small window of a task
 
-/// Window, title, lists, lengths, tags, important, buttons.
-fn form_places(size: Size) -> [Rect; 7] {
-    let w = middle(size, 440.0, 314.0);
-    let (x, wide) = (w.x + 22.0, w.w - 44.0);
-    let line = |i: usize| w.y + 56.0 + 46.0 * i as f32;
-    [
-        w,
-        Rect::new(x, line(0), wide, 36.0),
-        Rect::new(x, line(1), wide, 34.0),
-        Rect::new(x, line(2), wide, 30.0),
-        Rect::new(x, line(3), wide * 0.55, 36.0),
-        Rect::new(x + wide * 0.55 + 14.0, line(3), wide * 0.45 - 14.0, 36.0),
-        Rect::new(x, w.bottom() - 52.0, wide, 34.0),
-    ]
+struct FormPlaces {
+    window: Rect,
+    title: Rect,
+    list: Rect,
+    length: Rect,
+    planned: Rect,
+    day: Rect,
+    from: Rect,
+    tags: Rect,
+    high: Rect,
+    end: Rect,
+}
+
+fn form_places(size: Size) -> FormPlaces {
+    let window = middle(size, 460.0, 360.0);
+    let (x, wide) = (window.x + 22.0, window.w - 44.0);
+    let line = |i: usize, from: f32, part: f32, high: f32| Rect::new(x + wide * from, window.y + 56.0 + 46.0 * i as f32, wide * part, high);
+    FormPlaces {
+        window,
+        title: line(0, 0.0, 1.0, 36.0),
+        list: line(1, 0.0, 1.0, 34.0),
+        length: line(2, 0.0, 1.0, 30.0),
+        planned: line(3, 0.0, 0.34, 36.0),
+        day: line(3, 0.36, 0.42, 36.0),
+        from: line(3, 0.8, 0.2, 36.0),
+        tags: line(4, 0.0, 0.55, 36.0),
+        high: line(4, 0.58, 0.42, 36.0),
+        end: Rect::new(x, window.bottom() - 52.0, wide, 34.0),
+    }
 }
 
 fn add_line(app: &App, r: Rect) -> Typing<'_> {
@@ -299,37 +351,74 @@ fn add_line(app: &App, r: Rect) -> Typing<'_> {
 pub fn typing(app: &App, size: Size) -> Vec<Typing<'_>> {
     match &app.over {
         Over::Task(f) => {
-            let [_, title, _, _, tags, ..] = form_places(size);
-            vec![(TASK, title, &f.draft.title, "Title", false), (TAGS, tags, &f.tags, "Tags", false)]
+            let covered = f.days_at(size);
+            let mut all = typing_in(f, &form_places(size));
+            all.retain(|t| !covered.is_some_and(|c| meet(c, t.1)));
+            all
         }
         Over::None if app.tasks_open(size) => vec![add_line(app, places(app, size).add)],
         _ => Vec::new(),
     }
 }
 
+fn typing_in<'a>(f: &'a TaskForm, at: &FormPlaces) -> Vec<Typing<'a>> {
+    let mut all: Vec<Typing> = vec![(TASK, at.title, &f.draft.title, "Title", false), (TAGS, at.tags, &f.tags, "Tags", false)];
+    if f.draft.start.is_some() {
+        all.push((WHEN, at.from, &f.from, "From", false));
+    }
+    all
+}
+
 pub fn form(p: &mut Painter, app: &App, f: &TaskForm, size: Size, all: Rect) {
     let th = p.th;
-    let [window, title, list, length, tags, high, end] = form_places(size);
-    p.cover(true);
+    let at = form_places(size);
+    let FormPlaces { window, list, length, planned, high, end, .. } = at;
+    p.cover(f.days.is_none());
     p.window(window, all, true);
-    head(p, window, &tr("Edit task"));
-    frame(p, app, (TASK, title, &f.draft.title, "Title", false));
+    if f.new {
+        head(p, window, "");
+        kinds(p, window, Kind::Task, &[Kind::Event, Kind::Focus, Kind::Task]);
+    } else {
+        head(p, window, &tr("Edit task"));
+    }
+    typing_in(f, &at).into_iter().for_each(|t| frame(p, app, t));
     lists(p, list, f.draft.list, |_| 0);
     let one = length.w / LENGTHS.len() as f32;
     for (i, m) in LENGTHS.into_iter().enumerate() {
         let r = Rect::new(length.x + one * i as f32 + 2.0, length.y, one - 4.0, length.h);
         p.choice(r, &when::long(m), m == i64::from(f.draft.minutes), Hit::Length(i));
     }
-    frame(p, app, (TAGS, tags, &f.tags, "Tags", false));
+    let hot = p.hit(planned, Hit::Planned);
+    draw_toggle(p.dc, th, Rect::new(planned.x, planned.y, 40.0, planned.h), f.draft.start.is_some(), hot);
+    p.text(&tr("Planned"), Rect::new(planned.x + 50.0, planned.y, planned.w - 50.0, planned.h), FontSpec::body(), th.text_primary);
+    if f.draft.start.is_some() {
+        opener(p, at.day, None, None, &when::date(f.day(), when::Form::Short), Hit::PickDay);
+    }
     let hot = p.hit(high, Hit::High);
     draw_toggle(p.dc, th, Rect::new(high.x, high.y, 40.0, high.h), f.draft.high, hot);
     p.text(&tr("Important"), Rect::new(high.x + 50.0, high.y, high.w - 50.0, high.h), FontSpec::body(), th.text_primary);
     if let Some(why) = f.error {
         p.text(&tr(why), Rect::new(end.x, end.y - 24.0, end.w, 20.0), FontSpec::small(), th.danger);
     }
-    let wide = (p.dc.measure_text_width(&tr("Delete"), FontSpec::body_semi()) + 32.0).max(80.0);
-    p.button(Rect::new(end.x, end.y, wide, end.h), "Delete", None, ButtonKind::Secondary, Hit::Delete);
+    if !f.new {
+        let wide = (p.dc.measure_text_width(&tr("Delete"), FontSpec::body_semi()) + 32.0).max(80.0);
+        p.button(Rect::new(end.x, end.y, wide, end.h), "Delete", None, ButtonKind::Secondary, Hit::Delete);
+    }
     buttons(p, end, &[("Cancel", ButtonKind::Secondary, Hit::Close), ("Save", ButtonKind::Primary, Hit::Save)]);
+    if let (Some(month), Some(r)) = (f.days, f.days_at(size)) {
+        p.cover(true);
+        p.window(r, all, false);
+        let small = side::Small {
+            month,
+            today: app.today,
+            chosen: f.day(),
+            week_start: app.week_start,
+            before: Hit::MonthBefore,
+            after: Hit::MonthAfter,
+            day: Hit::Pick,
+        };
+        side::small_month(p, r.x + 8.0, r.y + 8.0, r.w - 16.0, &small);
+    }
 }
 
 // ---- using
@@ -349,7 +438,7 @@ impl App {
     }
 
     /// `said`: empty when what happened can be seen anyway. False: it could not be written.
-    fn change_tasks(&mut self, undo: Option<Undo>, said: &str, f: impl FnOnce(&mut Vec<Task>)) -> bool {
+    pub(super) fn change_tasks(&mut self, undo: Option<Undo>, said: &str, f: impl FnOnce(&mut Vec<Task>)) -> bool {
         match Agenda::here().change_tasks(f) {
             Ok(()) => {
                 if !said.is_empty() {
@@ -357,6 +446,7 @@ impl App {
                     self.say(said);
                 }
                 self.read_tasks();
+                self.again();
                 say_changed();
                 true
             }
@@ -371,6 +461,10 @@ impl App {
 
     pub(super) fn undo_tasks(&mut self, old: Vec<(usize, Task)>) {
         self.change_tasks(None, "Undone", |all| put_back(all, old));
+    }
+
+    pub(super) fn drop_task(&mut self, id: &str) {
+        self.change_tasks(None, "Undone", |all| all.retain(|t| t.id != id));
     }
 
     /// The panel comes, and the keyboard goes to "Add a task".
@@ -396,11 +490,56 @@ impl App {
         self.change_tasks(None, "", |all| all.iter_mut().filter(|t| t.id == id).for_each(|t| t.done = !t.done));
     }
 
-    fn open_task(&mut self, i: usize, fx: &mut Effects) {
-        let Some(t) = self.data.tasks.get(i) else { return };
-        self.over = Over::Task(Box::new(TaskForm::new(t.clone())));
+    /// Ticks a planned task among the times shown. False: it isn't one.
+    pub(super) fn tick_time(&mut self, i: usize) -> bool {
+        let Some((n, start)) = self.times.get(i).and_then(|t| if let Of::Task(n) = t.of { Some((n, t.start)) } else { None }) else { return false };
+        let Some(id) = self.data.tasks.get(n).map(|t| t.id.clone()) else { return false };
+        self.tick_task(n);
+        self.see(&id, start);
+        true
+    }
+
+    /// Something new becomes a task, or an event again. What was typed stays.
+    fn change_kind(&mut self, kind: Kind, fx: &mut Effects) {
+        let here = self.day * 1440 + self.next_hour();
+        match (kind, &mut self.over) {
+            (Kind::Task, Over::Form(f)) => {
+                let d = &f.draft;
+                let start = if d.all_day { d.day * 1440 + here.rem_euclid(1440) } else { d.day * 1440 + d.from };
+                let list = if d.day <= self.today { List::Today } else { List::Inbox };
+                let minutes = if d.all_day { 30 } else { d.minutes().clamp(1, 1440) as u16 };
+                let mut form = TaskForm::new(Task { id: new_id(), title: d.title.clone(), list, minutes, start: Some(start), ..Default::default() });
+                form.new = true;
+                form.first.title.clear();
+                self.task_form(form, fx);
+            }
+            (_, Over::Form(f)) => {
+                f.draft.focus = kind == Kind::Focus;
+                f.draft.all_day &= !f.draft.focus;
+            }
+            (Kind::Event | Kind::Focus, Over::Task(f)) => {
+                let start = f.draft.start.unwrap_or(here);
+                let (title, minutes) = (std::mem::take(&mut f.draft.title), f.draft.minutes);
+                self.new_event(start.div_euclid(1440), start.rem_euclid(1440), minutes.into(), fx);
+                if let Over::Form(f) = &mut self.over {
+                    f.draft.title = title;
+                    f.draft.focus = kind == Kind::Focus;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn task_form(&mut self, form: TaskForm, fx: &mut Effects) {
+        self.over = Over::Task(Box::new(form));
         self.focus = Some(Hit::Field(TASK));
         fx.push(Effect::Focus(Some(TASK)));
+    }
+
+    pub(super) fn open_task(&mut self, i: usize, fx: &mut Effects) {
+        let Some(t) = self.data.tasks.get(i) else { return };
+        let form = TaskForm::new(t.clone());
+        self.task_form(form, fx);
     }
 
     pub(super) fn save_task(&mut self, fx: &mut Effects) {
@@ -408,6 +547,19 @@ impl App {
         f.draft.title = f.draft.title.trim().to_string();
         if f.draft.title.is_empty() {
             f.error = Some("The task needs a title");
+            return;
+        }
+        if f.draft.start.is_some() && time_typed(&f.from).is_none() {
+            f.error = Some("Type the time like 14:30");
+            return;
+        }
+        if f.new {
+            let task = f.draft.clone();
+            let day = task.start.map(|s| s.div_euclid(1440));
+            if self.change_tasks(Some(Undo::DropTask(task.id.clone())), "Saved", |all| all.insert(0, task)) {
+                self.close(fx);
+                day.into_iter().for_each(|day| self.go(day));
+            }
             return;
         }
         let (new, old) = (f.draft.clone(), f.first.clone());
@@ -460,7 +612,24 @@ impl App {
 
     /// What belongs to tasks. False: it was for something else.
     pub(super) fn act_on_tasks(&mut self, hit: Hit, ctx: &WindowCtx, fx: &mut Effects) -> bool {
+        let here = self.day * 1440 + self.next_hour();
         match (hit, &mut self.over) {
+            (Hit::Planned, Over::Task(f)) => {
+                f.draft.start = if f.draft.start.is_some() { None } else { Some(here) };
+                f.from = f.draft.start.map_or_else(String::new, |s| clock(s.rem_euclid(1440)));
+                fx.push(Effect::FillField(WHEN));
+            }
+            (Hit::PickDay, Over::Task(f)) => f.days = Some(when::month_of(f.day(), 0)),
+            (Hit::Pick(day), Over::Task(f)) => {
+                f.move_day(day - f.day());
+                f.days = None;
+                self.focus = Some(Hit::PickDay);
+            }
+            (Hit::MonthBefore | Hit::MonthAfter, Over::Task(f)) => {
+                f.days = f.days.map(|m| when::month_of(m, if hit == Hit::MonthAfter { 1 } else { -1 }));
+            }
+            (Hit::Kind(kind), _) => self.change_kind(kind, fx),
+            (Hit::Done(i), _) => return self.tick_time(i),
             (Hit::List(list), Over::Task(f)) => f.draft.list = list,
             (Hit::Length(i), Over::Task(f)) => f.draft.minutes = LENGTHS[i] as u16,
             (Hit::High, Over::Task(f)) => f.draft.high = !f.draft.high,
@@ -522,6 +691,17 @@ mod tests {
     }
 
     #[test]
+    fn the_time_of_a_planned_task() {
+        let mut f = TaskForm::new(Task { start: Some(20_000 * 1440 + 545), ..Default::default() });
+        assert_eq!(f.from, "09:05");
+        f.typed(WHEN, "14:30".into());
+        f.days = Some(when::month_of(20_000, 0));
+        assert!(f.move_day(31));
+        assert_eq!((f.draft.start, f.days), (Some(20_031 * 1440 + 870), Some(when::month_of(20_031, 0))));
+        assert!(!TaskForm::new(Task::default()).move_day(1));
+    }
+
+    #[test]
     fn tags_as_they_are_typed() {
         assert_eq!(tags("dev, #home dev  "), ["dev", "home"]);
         assert!(tags(" # ,").is_empty());
@@ -530,9 +710,11 @@ mod tests {
     #[test]
     fn the_form_fits() {
         for size in [Size::new(1180.0, 760.0), Size::new(720.0, 480.0)] {
-            let [w, rest @ ..] = form_places(size);
-            assert!(rest.iter().all(|r| r.x >= w.x && r.right() <= w.right() && r.bottom() <= w.bottom()), "{size:?}");
-            assert!(rest[4].bottom() + 24.0 <= rest[5].y, "{size:?}");
+            let at = form_places(size);
+            let w = at.window;
+            let rest = [at.title, at.list, at.length, at.planned, at.day, at.from, at.tags, at.high, at.end];
+            assert!(rest.iter().all(|r| r.x >= w.x && r.right() <= w.right() + 0.01 && r.bottom() <= w.bottom()), "{size:?}");
+            assert!(at.high.bottom() + 24.0 <= at.end.y && at.day.right() < at.from.x, "{size:?}");
         }
     }
 }

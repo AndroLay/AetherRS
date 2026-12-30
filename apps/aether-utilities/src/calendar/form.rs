@@ -9,7 +9,8 @@ use aether_ui::widgets::draw_toggle;
 use aether_ui::{ButtonKind, Color, Field, FontSpec, IconId, Rect, Size, ThemeTokens};
 
 use super::data::Shown;
-use super::paint::{ground, Hit, Painter};
+use super::drag::{self, Moved};
+use super::paint::{ground, Hit, Kind, Painter};
 use super::side::{small_month, Small, SMALL_HIGH};
 use super::when::{self, Form as As};
 use super::tasks::{self, TaskForm};
@@ -77,6 +78,8 @@ pub enum Over {
     Form(Box<EventForm>),
     Calendar(CalendarForm),
     Task(Box<TaskForm>),
+    /// One time of a series was put somewhere else.
+    Moved(Box<Moved>),
 }
 
 impl EventForm {
@@ -116,10 +119,7 @@ impl EventForm {
 
     /// It takes so long from its beginning on.
     pub fn last(&mut self, minutes: i64) {
-        let end = self.draft.from + minutes;
-        // An hour late in the evening ends on the next day without saying so.
-        self.draft.last = self.draft.day + if minutes < 1440 { 0 } else { end / 1440 };
-        self.draft.until = end % 1440;
+        self.draft.lasts(minutes);
         self.until = clock(self.draft.until);
     }
 
@@ -189,7 +189,13 @@ fn inner(r: Rect, lines: bool) -> Rect {
     if lines { Rect::new(r.x + 10.0, r.y + 8.0, r.w - 14.0, r.h - 14.0) } else { Rect::new(r.x + 10.0, r.y + 4.0, r.w - 18.0, r.h - 8.0) }
 }
 
-fn meet(a: Rect, b: Rect) -> bool {
+/// A list or a month that belongs to a button: under it, or above it when there is no room.
+pub fn below(r: Rect, window: Rect, w: f32, h: f32) -> Rect {
+    let y = if r.bottom() + 4.0 + h > window.bottom() + 24.0 { (r.y - 4.0 - h).max(4.0) } else { r.bottom() + 4.0 };
+    Rect::new(r.x.min(window.right() - w - 8.0), y, w, h)
+}
+
+pub fn meet(a: Rect, b: Rect) -> bool {
     a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
 
@@ -210,10 +216,7 @@ impl EventForm {
 
     /// The rectangle of what stands on top.
     fn open_at(&self, at: &Places, app: &App) -> Option<Rect> {
-        let below = |r: Rect, w: f32, h: f32| {
-            let y = if r.bottom() + 4.0 + h > at.window.bottom() + 24.0 { (r.y - 4.0 - h).max(4.0) } else { r.bottom() + 4.0 };
-            Rect::new(r.x.min(at.window.right() - w - 8.0), y, w, h)
-        };
+        let below = |r: Rect, w: f32, h: f32| below(r, at.window, w, h);
         Some(match self.open? {
             Open::Days { last, .. } => below(if last { at.last } else { at.day }, 232.0, SMALL_HIGH + 16.0),
             Open::List(what) => {
@@ -294,7 +297,7 @@ pub fn frame(p: &mut Painter, app: &App, (id, r, text, hint, lines): Typing) {
 }
 
 /// A button that opens something, with an icon in front and a small arrow behind.
-fn opener(p: &mut Painter, r: Rect, icon: Option<IconId>, color: Option<u32>, text: &str, hit: Hit) {
+pub fn opener(p: &mut Painter, r: Rect, icon: Option<IconId>, color: Option<u32>, text: &str, hit: Hit) {
     let hot = p.hit(r, hit);
     let th = p.th;
     p.dc.fill_rounded(r, th.radius_control, if hot { th.card_hover } else { th.card_bg });
@@ -329,6 +332,21 @@ pub fn head(p: &mut Painter, window: Rect, title: &str) {
     p.button(Rect::new(window.right() - 46.0, window.y + 14.0, 28.0, 28.0), "", Some(IconId::Close), ButtonKind::Ghost, Hit::Close);
 }
 
+/// What it shall be, where the title of the window would stand.
+pub fn kinds(p: &mut Painter, window: Rect, now: Kind, all: &[Kind]) {
+    let mut x = window.x + 22.0;
+    for kind in all {
+        let label = tr(match kind {
+            Kind::Event => "Event",
+            Kind::Task => "Task",
+            Kind::Focus => "Focus time",
+        });
+        let wide = p.dc.measure_text_width(&label, FontSpec::small()) + 28.0;
+        p.choice(Rect::new(x, window.y + 15.0, wide, 27.0), &label, *kind == now, Hit::Kind(*kind));
+        x += wide + 6.0;
+    }
+}
+
 /// Whatever stands in front of the calendar.
 pub fn draw(p: &mut Painter, app: &App, size: Size) {
     let all = Rect::new(0.0, 0.0, size.w, size.h);
@@ -339,6 +357,7 @@ pub fn draw(p: &mut Painter, app: &App, size: Size) {
         Over::Day(day, near) => day_list(p, app, *day, *near, size, all),
         Over::Event(t) => details(p, app, t, size, all),
         Over::Task(f) => tasks::form(p, app, f, size, all),
+        Over::Moved(m) => drag::question(p, m, size, all),
     }
 }
 
@@ -347,7 +366,10 @@ fn event_form(p: &mut Painter, app: &App, f: &EventForm, size: Size, all: Rect) 
     let th = p.th;
     p.cover(f.open.is_none());
     p.window(at.window, all, true);
-    head(p, at.window, &tr(if f.old.is_some() { "Event" } else { "New event" }));
+    head(p, at.window, "");
+    let all_kinds = [Kind::Event, Kind::Focus, Kind::Task];
+    // One that is there already can't become a task.
+    kinds(p, at.window, if f.draft.focus { Kind::Focus } else { Kind::Event }, if f.old.is_some() { &all_kinds[..2] } else { &all_kinds });
     let typing = f.typing(&at);
     let mut typing = typing.into_iter();
     let title = typing.next();
@@ -397,8 +419,9 @@ fn event_form(p: &mut Painter, app: &App, f: &EventForm, size: Size, all: Rect) 
             at.end.x
         };
         let right = buttons(p, at.end, &[("Cancel", ButtonKind::Secondary, Hit::Close), ("Save", ButtonKind::Primary, Hit::Save)]);
-        if let Some(e) = f.error {
-            p.text(&tr(e), Rect::new(left, at.end.y, right - left, at.end.h), FontSpec::small(), th.danger);
+        let note = f.error.map(|e| (e, th.danger)).or(d.focus.then_some(("Starts the focus timer", th.text_muted)));
+        if let Some((text, ink)) = note {
+            p.text(&tr(text), Rect::new(left, at.end.y, right - left, at.end.h), FontSpec::small(), ink);
         }
     }
 
@@ -508,7 +531,7 @@ fn hours(t: &Shown) -> String {
 }
 
 fn details(p: &mut Painter, app: &App, t: &Shown, size: Size, all: Rect) {
-    let Some(e) = app.data.events.get(t.of) else { return };
+    let Some(e) = app.data.event(t.of) else { return };
     let window = middle(size, 420.0, if e.entry.notes.is_empty() { 220.0 } else { 340.0 });
     p.cover(true);
     p.window(window, all, true);

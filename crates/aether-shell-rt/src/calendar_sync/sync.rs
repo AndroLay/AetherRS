@@ -70,7 +70,7 @@ pub fn load_cached() {
 /// Reads AetherRS's own calendar again.
 fn read_own() {
     use aether_shell_core::agenda::Agenda;
-    use super::store::OWN;
+    use super::store::{Own, OWN};
     let entries = match Agenda::here().events() {
         Ok(all) => all,
         Err(e) => return crate::log::log(&format!("calendar: the events can't be read: {e}")),
@@ -78,15 +78,15 @@ fn read_own() {
     let (today, _) = today_and_min();
     // More ahead than from links: these don't come new every quarter of an hour, and somebody who plans the summer wants to see it.
     let (a, b) = (today.add_days(-31), today.add_days(400));
-    let (mut events, mut reminders) = (Vec::new(), Vec::new());
+    let (mut events, mut own) = (Vec::new(), Vec::new());
     for mut e in entries {
         e.uid.insert_str(0, OWN);
         events.extend(aether_ical::events_of(&e, &aether_core::local_time::ahead, a, b));
-        reminders.push((e.uid, e.reminders));
+        own.push(Own { uid: e.uid, before: e.reminders, focus: e.focus });
     }
     if let Ok(mut s) = STORE.lock() {
         s.own_day = today.to_epoch_days();
-        s.put_own(events, reminders);
+        s.put_own(events, own);
     }
 }
 

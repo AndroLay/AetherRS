@@ -96,7 +96,15 @@ pub fn event(p: &mut Painter, app: &App, r: Rect, of: usize, strong: bool) {
     if !strong {
         p.dc.fill_rounded(Rect::new(r.x, r.y + 2.0, 3.0, r.h - 4.0), 1.5, line);
     }
-    p.text(&label(app, t), Rect::new(r.x + 8.0, r.y, r.w - 12.0, r.h), FontSpec::small().aligned(TextAlign::Left), p.th.text_primary);
+    let mut x = r.x + 8.0;
+    let mut ink = p.th.text_primary;
+    if let Some(done) = app.data.task(t.of).map(|t| t.done) {
+        let hot = p.hit(Rect::new(r.x, r.y, 20.0, r.h), Hit::Done(of));
+        p.tick(r.x + 12.0, r.center_y(), 5.5, done, hot);
+        x += 13.0;
+        ink = if done { p.th.text_muted } else { ink };
+    }
+    p.text(&label(app, t), Rect::new(x, r.y, r.right() - 4.0 - x, r.h), FontSpec::small().aligned(TextAlign::Left), ink);
 }
 
 #[cfg(test)]

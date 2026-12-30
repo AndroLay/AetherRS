@@ -95,6 +95,13 @@ impl Draft {
         if long <= 0 && self.last == self.day { long + 1440 } else { long }
     }
 
+    /// It takes so long from its beginning on. An hour late in the evening ends on the next day without saying so.
+    pub fn lasts(&mut self, minutes: i64) {
+        let end = self.from + minutes;
+        self.last = self.day + if minutes < 1440 { 0 } else { end / 1440 };
+        self.until = end % 1440;
+    }
+
     /// Another day, and the last one goes along.
     pub fn move_to(&mut self, day: i64) {
         (self.last, self.day) = (self.last + day - self.day, day);
@@ -165,6 +172,15 @@ mod tests {
     use super::*;
 
     const DAY: i64 = 20_818;
+
+    #[test]
+    fn how_long_it_lasts() {
+        let mut d = Draft::new(DAY, 1410);
+        for (minutes, last, until) in [(60, DAY, 30), (1440, DAY + 1, 1410), (1500, DAY + 2, 30)] {
+            d.lasts(minutes);
+            assert_eq!((d.last, d.until, d.minutes()), (last, until, minutes));
+        }
+    }
 
     fn typed(title: &str) -> Draft {
         Draft { title: title.into(), ..Draft::new(DAY, 600) }

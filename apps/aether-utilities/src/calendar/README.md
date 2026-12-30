@@ -6,15 +6,16 @@ Reminders, and fetching calendars from links, are the work of the shell (`aether
 | File | What it does |
 | --- | --- |
 | `mod.rs` | The state of the window, what each button does, and how the window reacts |
-| `data.rs` | The events and calendars as they are now, and which of them fall on some days |
+| `mouse.rs`, `keys.rs` | Clicks and the wheel; everything the mouse can do, from the keyboard |
+| `drag.rs` | A task put onto its time, an event moved or made longer, and the question for a series |
+| `data.rs` | The events, calendars and tasks as they are now, and which of them fall on some days |
 | `layout.rs` | Where events stand, as numbers: bars, blocks side by side, free time. Knows no window |
 | `when.rs` | Days, weeks and months, and how Windows writes a date or a time |
 | `paint.rs` | What every part draws with, and the list of everything that can be used (`Hit`) |
 | `month.rs`, `hours.rs` | The month, and a day or a week hour by hour |
 | `side.rs`, `top.rs` | The panel on the left; the title, the buttons and the line "Event deleted" |
 | `tasks.rs` | The panel on the right with the tasks and tomorrow, and the small window of a task |
-| `form.rs` | The small windows: an event, a calendar, the list of a day |
-| `keys.rs` | Everything the mouse can do, from the keyboard |
+| `form.rs` | The small windows: an event or a focus time, a calendar, the list of a day |
 
 ## Where the data is
 
@@ -26,8 +27,12 @@ Reminders, and fetching calendars from links, are the work of the shell (`aether
 ## Rules
 
 - Whatever can be used is given to `Painter::hit` while it is drawn. Mouse, Tab and screen readers all use that list.
-- A `Shown` or a `Hit::Event` is a number in the present list. After reading again it means something else:
+- A `Shown`, `Hit::Event`, `Hit::End` or `Hit::Done` is a number in the present list. After reading again it means something else:
   `App::again` and `App::other_events` take care of it.
+- What can be dragged is used when the button goes up, everything else when it goes down (`App::take`).
+- One time of a series that moves alone becomes an event of its own, and its old day goes into `except`.
+- A focus time is an event with `focus`. The shell starts and stops the one focus timer for it
+  (`calendar_sync/remind.rs`); nothing counts here.
 - Texts of the person never go through `tr`.
 - One timer at most: for the next minute, or for the end of the line at the bottom. None while the window is minimized.
 

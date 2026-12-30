@@ -10,6 +10,8 @@ All notable changes to **AetherRS** are documented in this file.
 - The library shows real pictures of widgets and taskbar parts in their true proportions, and both side panels can be made wider or narrower.
 - Themes saved with *Save my look* keep the shape and magnification of the dock too.
 - **Tasks in Aether Calendar**: lists for today, for what is not sorted yet and for later. Type a line like `Call Sam 15m #home !high` and press Enter. The desktop widget "To Do" shows the same list; what was in its `todo.txt` is taken over, and the file stays where it is.
+- **Drag to plan** in Aether Calendar: put a task onto its time in the day or the week, move events, and pull their lower edge to make them longer, in steps of 15 minutes (hold `Alt` for any minute). `Ctrl` with the arrow keys does the same. Of a repeated event, you choose whether one time or all of them move, and everything can be undone.
+- **Focus time** in Aether Calendar: an event that starts the focus timer when it begins and stops it when it ends.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed

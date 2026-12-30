@@ -130,11 +130,12 @@ pub fn snap(minute: f32) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calendar::data::Of;
 
     const D: i64 = 20_000;
 
     fn at(day: i64, from: i64, minutes: i64) -> Shown {
-        Shown { of: 0, start: (D + day) * 1440 + from, end: (D + day) * 1440 + from + minutes, day: D + day, all_day: false }
+        Shown { of: Of::Event(0), start: (D + day) * 1440 + from, end: (D + day) * 1440 + from + minutes, day: D + day, all_day: false }
     }
 
     fn whole(day: i64, days: i64) -> Shown {

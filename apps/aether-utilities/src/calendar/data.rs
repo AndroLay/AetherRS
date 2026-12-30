@@ -12,11 +12,17 @@ pub struct Event {
     pub linked: bool,
 }
 
-/// One time that an event happens, in minutes since 1970.
+/// Which of `Data::events` or `Data::tasks`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Of {
+    Event(usize),
+    Task(usize),
+}
+
+/// One time that an event happens or a task is planned, in minutes since 1970.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown {
-    /// Which of `Data::events`.
-    pub of: usize,
+    pub of: Of,
     pub start: i64,
     pub end: i64,
     /// As in `aether_ical::Time`.
@@ -73,7 +79,14 @@ impl Data {
         for (of, e) in self.events.iter().enumerate() {
             if self.calendar(e).is_some_and(|c| c.shown) {
                 let times = e.entry.times(a, b, &ahead);
-                out.extend(times.into_iter().map(|t| Shown { of, start: t.start, end: t.end, day: t.day, all_day: e.entry.all_day }));
+                out.extend(times.into_iter().map(|t| Shown { of: Of::Event(of), start: t.start, end: t.end, day: t.day, all_day: e.entry.all_day }));
+            }
+        }
+        for (of, t) in self.tasks.iter().enumerate() {
+            let Some(start) = t.start else { continue };
+            let t = Shown { of: Of::Task(of), start, end: start + i64::from(t.minutes), day: start.div_euclid(1440), all_day: false };
+            if t.first_day() <= to && t.last_day() >= from {
+                out.push(t);
             }
         }
         out.sort_by_key(|t| (t.start, std::cmp::Reverse(t.end), t.of));
@@ -86,8 +99,20 @@ impl Data {
         self.calendars.iter().find(|c| c.id == id).or(self.calendars.first())
     }
 
-    pub fn color(&self, of: usize) -> u32 {
-        self.events.get(of).and_then(|e| self.calendar(e)).map_or(0x7D_86A8, |c| c.color)
+    pub fn event(&self, of: Of) -> Option<&Event> {
+        if let Of::Event(i) = of { self.events.get(i) } else { None }
+    }
+
+    pub fn task(&self, of: Of) -> Option<&Task> {
+        if let Of::Task(i) = of { self.tasks.get(i) } else { None }
+    }
+
+    pub fn color(&self, of: Of) -> u32 {
+        let calendar = match of {
+            Of::Event(i) => self.events.get(i).and_then(|e| self.calendar(e)),
+            Of::Task(i) => self.tasks.get(i).and_then(|t| self.calendars.iter().find(|c| c.id == t.calendar).or(self.calendars.first())),
+        };
+        calendar.map_or(0x7D_86A8, |c| c.color)
     }
 
     pub fn has_linked(&self) -> bool {
@@ -139,7 +164,7 @@ mod tests {
     fn hidden_calendars_and_lost_ones() {
         let mut d = data();
         let t = d.times(20_000, 20_001);
-        assert_eq!(t.iter().map(|t| t.of).collect::<Vec<_>>(), [0, 2]);
+        assert_eq!(t.iter().map(|t| t.of).collect::<Vec<_>>(), [Of::Event(0), Of::Event(2)]);
         // It ends at midnight, so the next day has nothing of it.
         assert_eq!((t[1].first_day(), t[1].last_day()), (20_000, 20_000));
         d.put_linked(vec![Entry { start: 20_001 * 1440, minutes: 30, ..Default::default() }]);
@@ -147,6 +172,16 @@ mod tests {
         assert_eq!(d.times(20_000, 20_001).len(), 3);
         d.put_linked(Vec::new());
         assert_eq!(d.events.len(), 3);
+    }
+
+    #[test]
+    fn planned_tasks_stand_among_the_events() {
+        let mut d = data();
+        d.tasks = vec![Task { minutes: 45, ..Default::default() }, Task { minutes: 45, start: Some(20_000 * 1440 + 620), ..Default::default() }];
+        let of: Vec<Of> = d.times(20_000, 20_000).iter().map(|t| t.of).collect();
+        assert_eq!(of, [Of::Event(0), Of::Task(1), Of::Event(2)]);
+        assert!(d.times(20_002, 20_003).is_empty());
+        assert_eq!(d.color(Of::Task(1)), 0x10_2030);
     }
 
     #[test]

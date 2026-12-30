@@ -36,6 +36,7 @@ impl App {
         fx.push(Effect::Redraw);
         match key {
             vk::TAB => self.tab(shift, fx),
+            vk::ESCAPE if self.drag.take().is_some() => fx.push(Effect::Capture(false)),
             vk::ESCAPE => self.escape(fx),
             vk::ENTER if ctrl => self.save(fx),
             vk::ENTER | vk::SPACE => self.enter(key, ctx, fx),
@@ -45,6 +46,7 @@ impl App {
             vk::UP | vk::DOWN if matches!(self.focus, Some(Hit::Task(_))) => self.walk(if key == vk::UP { -1 } else { 1 }),
             vk::PAGE_UP => self.step(-1),
             vk::PAGE_DOWN => self.step(1),
+            _ if ctrl && arrow(key).is_some_and(|(by, down)| self.push(by, down, shift)) => self.keyboard = true,
             _ if ctrl => match key as u8 {
                 b'N' => self.act(Hit::NewEvent, ctx, fx),
                 b'Z' => self.take_back(),
@@ -76,6 +78,13 @@ impl App {
     /// Arrows in a list or a small month. True: it was for them.
     fn in_form(&mut self, key: u16) -> bool {
         let Some((by, down)) = arrow(key) else { return false };
+        if let Over::Task(f) = &mut self.over {
+            let on_day = matches!(self.focus, Some(Hit::PickDay));
+            return match f.days {
+                Some(_) => f.move_day(if down { by * 7 } else { by }),
+                None => on_day && !down && f.move_day(by),
+            };
+        }
         let Over::Form(f) = &mut self.over else { return false };
         match f.open {
             Some(Open::List(what)) => {
@@ -106,7 +115,7 @@ impl App {
     fn tab(&mut self, back: bool, fx: &mut Effects) {
         let mut all: Vec<Hit> = Vec::new();
         for (_, h) in &self.hits[self.layer.min(self.hits.len())..] {
-            if !matches!(h, Hit::Outside | Hit::SmallDay(_) | Hit::Day(_) | Hit::OfYear(_) | Hit::Pick(_) | Hit::Tick(_)) && !all.contains(h) {
+            if !matches!(h, Hit::Outside | Hit::SmallDay(_) | Hit::Day(_) | Hit::OfYear(_) | Hit::Pick(_) | Hit::Tick(_) | Hit::Done(_) | Hit::End(_)) && !all.contains(h) {
                 all.push(*h);
             }
         }
@@ -135,6 +144,10 @@ impl App {
                 });
             }
             Over::Form(f) if f.which => f.which = false,
+            Over::Task(f) if f.days.is_some() => {
+                f.days = None;
+                self.focus = Some(Hit::PickDay);
+            }
             Over::None => {
                 (self.focus, self.said, self.undo) = (None, None, None);
                 fx.push(Effect::Focus(None));
@@ -152,6 +165,17 @@ impl App {
                     self.focus = Some(if last { Hit::PickLastDay } else { Hit::PickDay });
                     return;
                 }
+            }
+        }
+        if let Over::Task(f) = &mut self.over {
+            if !matches!(self.focus, Some(Hit::MonthBefore | Hit::MonthAfter)) && f.days.take().is_some() {
+                self.focus = Some(Hit::PickDay);
+                return;
+            }
+        }
+        if let (Some(Hit::Event(i)), vk::SPACE, Over::None) = (self.focus, key, &self.over) {
+            if self.tick_time(i) {
+                return;
             }
         }
         match self.focus {
@@ -173,6 +197,10 @@ impl App {
             return self.delete_task(&id, fx);
         }
         let Some(Hit::Event(i)) = self.focus else { return };
+        let task = self.times.get(i).and_then(|t| self.data.task(t.of)).map(|t| t.id.clone());
+        if let Some(id) = task {
+            return self.delete_task(&id, fx);
+        }
         self.open_event(i, fx);
         if let Over::Form(f) = &mut self.over {
             if f.old.as_ref().is_some_and(|e| e.rule.is_some()) {

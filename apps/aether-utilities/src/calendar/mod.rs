@@ -2,11 +2,13 @@
 //! `aether_shell_core::agenda`, which the shell reads too. `README.md` says what is where.
 
 mod data;
+mod drag;
 mod form;
 mod hours;
 mod keys;
 mod layout;
 mod month;
+mod mouse;
 mod paint;
 mod side;
 mod tasks;
@@ -22,7 +24,7 @@ use aether_core::uia::{id_of, Item, Role};
 use aether_core::wide::{pcw, to_wide_z};
 use aether_ical::{CalDate, Entry};
 use aether_shell_core::agenda::{changed_message, new_id, say_changed, Agenda, Calendar, Draft, Task, LINKED};
-use aether_ui::{field, run_window, AetherApp, CursorKind, DrawCtx, Effect, Field, MouseBtn, Rect, ScrollArea, ScrollMode, UiEvent, WindowConfig, WindowCtx};
+use aether_ui::{field, run_window, AetherApp, DrawCtx, Effect, Field, MouseBtn, Rect, ScrollArea, ScrollMode, UiEvent, WindowConfig, WindowCtx};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -30,9 +32,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, IsIconic, PostMessageW, RegisterWindowMessageW, SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOWNORMAL, WM_APP,
 };
 
-use data::{Data, Fill, Shown};
+use data::{Data, Fill, Of, Shown};
 use form::{CalendarForm, EventForm, Open, Over, What};
-use paint::{Hit, Painter, View};
+use paint::{Hit, Kind, Painter, View};
 
 const CLASS: &str = "AetherRSCalendar";
 /// The thread has read what came from links.
@@ -46,8 +48,11 @@ const ROLL: f32 = 96.0;
 enum Undo {
     Put(Box<Entry>),
     Drop(String),
+    /// A series, and the event that was made of one of its times.
+    Single(Box<Entry>, String),
     /// Tasks, and where they were in the list.
     Tasks(Vec<(usize, Task)>),
+    DropTask(String),
 }
 
 pub struct App {
@@ -67,6 +72,7 @@ pub struct App {
     panel: tasks::Panel,
     year: Vec<Fill>,
     over: Over,
+    drag: Option<drag::Drag>,
     undo: Option<Undo>,
     said: Option<(String, Instant)>,
     scroll: ScrollArea,
@@ -112,6 +118,7 @@ impl App {
             panel: tasks::Panel::new(),
             year: Vec::new(),
             over: Over::None,
+            drag: None,
             undo: None,
             said: None,
             scroll: ScrollArea::new(ScrollMode::OverlayAutoHide),
@@ -140,11 +147,12 @@ impl App {
         when::month_of(self.day, 0)
     }
 
-    fn title(&self, of: usize) -> String {
-        match self.data.events.get(of) {
-            Some(e) if !e.entry.title.is_empty() => e.entry.title.clone(),
-            _ => tr("No title").into_owned(),
-        }
+    fn title(&self, of: Of) -> String {
+        let title = match of {
+            Of::Event(i) => self.data.events.get(i).map(|e| &e.entry.title),
+            Of::Task(i) => self.data.tasks.get(i).map(|t| &t.title),
+        };
+        title.filter(|t| !t.is_empty()).cloned().unwrap_or_else(|| tr("No title").into_owned())
     }
 
     fn calendar_name(&self, i: usize) -> String {
@@ -223,7 +231,8 @@ impl App {
         self.soon = self.data.times(self.today + 1, self.today + 1);
         self.soon.truncate(2);
         // The numbers of the events are others now. Until the next picture nothing may be taken for another one.
-        self.hits.iter_mut().filter(|(_, h)| matches!(h, Hit::Event(_) | Hit::Soon(_))).for_each(|(r, _)| *r = Rect::default());
+        self.drag = None;
+        self.hits.iter_mut().filter(|(_, h)| matches!(h, Hit::Event(_) | Hit::End(_) | Hit::Done(_) | Hit::Soon(_))).for_each(|(r, _)| *r = Rect::default());
         if matches!(self.focus, Some(Hit::Event(_) | Hit::Soon(_))) {
             self.focus = None;
         }
@@ -290,9 +299,13 @@ impl App {
         self.open(form, fx);
     }
 
-    /// The next full hour, or nine o'clock on another day.
+    /// The next full hour, or nine o'clock on another day than today.
+    fn hour_on(&self, day: i64) -> i64 {
+        if day == self.today { (self.minute / 60 + 1).min(23) * 60 } else { 540 }
+    }
+
     fn next_hour(&self) -> i64 {
-        if self.day == self.today { (self.minute / 60 + 1).min(23) * 60 } else { 540 }
+        self.hour_on(self.day)
     }
 
     fn open(&mut self, form: EventForm, fx: &mut Effects) {
@@ -314,7 +327,10 @@ impl App {
     }
 
     fn open_time(&mut self, t: Shown, fx: &mut Effects) {
-        let Some(e) = self.data.events.get(t.of) else { return };
+        if let Of::Task(i) = t.of {
+            return self.open_task(i, fx);
+        }
+        let Some(e) = self.data.event(t.of) else { return };
         if e.linked {
             self.over = Over::Event(t);
             self.focus = Some(Hit::Close);
@@ -406,7 +422,16 @@ impl App {
             Some(Undo::Drop(uid)) => {
                 self.write(None, "Undone", |a| a.delete_event(&uid));
             }
+            Some(Undo::Single(old, uid)) => {
+                self.write(None, "Undone", |a| {
+                    a.change_events(|all| {
+                        all.retain(|e| e.uid != uid);
+                        all.iter_mut().filter(|e| e.uid == old.uid).for_each(|e| *e = (*old).clone());
+                    })
+                });
+            }
             Some(Undo::Tasks(old)) => self.undo_tasks(old),
+            Some(Undo::DropTask(id)) => self.drop_task(&id),
             None => {}
         }
     }
@@ -465,7 +490,7 @@ impl App {
                 self.over = Over::Calendar(CalendarForm { id: None, name: String::new(), color, sure: false, error: None });
                 self.name(fx);
             }
-            Hit::Event(i) => self.open_event(i, fx),
+            Hit::Event(i) | Hit::End(i) => self.open_event(i, fx),
             Hit::More(day) => {
                 let near = self.hits.iter().find(|(_, h)| *h == hit).map_or(Rect::default(), |(r, _)| *r);
                 // The hours show only their own days.
@@ -484,7 +509,7 @@ impl App {
             Hit::Close => self.close(fx),
             Hit::OpenLink => {
                 let Over::Event(t) = &self.over else { return };
-                let link = self.data.events.get(t.of).and_then(|e| form::link(&e.entry));
+                let link = self.data.event(t.of).and_then(|e| form::link(&e.entry));
                 if let Some(link) = link {
                     // SAFETY: a web address (`form::link`) goes to the browser; the text lives for the call.
                     unsafe { ShellExecuteW(Some(ctx.hwnd), w!("open"), &HSTRING::from(link.as_str()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
@@ -507,6 +532,12 @@ impl App {
             Hit::Color(i) => {
                 if let Over::Calendar(c) = &mut self.over {
                     c.color = form::COLORS[i];
+                }
+            }
+            Hit::Choose(i) if matches!(self.over, Over::Moved(_)) => {
+                if let Over::Moved(m) = std::mem::replace(&mut self.over, Over::None) {
+                    self.focus = None;
+                    self.put_event(&m, i == 1);
                 }
             }
             _ => self.act_in_form(hit, fx),
@@ -538,7 +569,10 @@ impl App {
                     self.focus = Some(if last { Hit::PickLastDay } else { Hit::PickDay });
                 }
             }
-            Hit::AllDay => f.draft.all_day = !f.draft.all_day,
+            Hit::AllDay => {
+                f.draft.all_day = !f.draft.all_day;
+                f.draft.focus &= !f.draft.all_day;
+            }
             Hit::Remind(i) => f.draft.remind[i] = !f.draft.remind[i],
             Hit::Open(what) => {
                 f.open = Some(Open::List(what));
@@ -566,6 +600,7 @@ impl App {
         match &mut self.over {
             Over::Form(f) if f.open.is_some() => f.open = None,
             Over::Form(f) if f.which => f.which = false,
+            Over::Task(f) if f.days.is_some() => f.days = None,
             Over::Form(f) if f.draft != f.first => {}
             Over::Task(f) if f.draft != f.first => {}
             Over::Calendar(_) => {}
@@ -603,118 +638,6 @@ impl App {
         let line = self.said.as_ref().map(|(_, until)| until.saturating_duration_since(Instant::now()).as_millis() as u32 + 20);
         fx.push(Effect::Later(line.unwrap_or(u32::MAX).min(when::next_minute())));
     }
-
-    // ---- mouse
-
-    fn under(&self, x: f32, y: f32) -> Option<Hit> {
-        self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, h)| *h)
-    }
-
-    fn hours(&self) -> bool {
-        self.view != View::Month && matches!(self.over, Over::None)
-    }
-
-    fn moved(&mut self, x: f32, y: f32, fx: &mut Effects) {
-        self.pointer = (x, y);
-        let hours = self.hours() && self.scroll.on_pointer_move(x, y);
-        let tasks = matches!(self.over, Over::None) && self.panel.scroll.on_pointer_move(x, y);
-        if hours || tasks {
-            fx.push(Effect::Animate(true));
-            fx.push(Effect::Redraw);
-        }
-        let hot = self.under(x, y);
-        if hot != self.hot {
-            self.hot = hot;
-            fx.push(Effect::Redraw);
-        }
-        fx.push(Effect::SetCursor(match hot {
-            None | Some(Hit::Outside | Hit::Day(_)) => CursorKind::Arrow,
-            Some(Hit::Field(_)) => CursorKind::Beam,
-            Some(_) => CursorKind::Hand,
-        }));
-    }
-
-    fn pressed(&mut self, x: f32, y: f32, ctx: &WindowCtx, fx: &mut Effects) {
-        if self.keyboard {
-            self.keyboard = false;
-            fx.push(Effect::Redraw);
-        }
-        if matches!(self.over, Over::None) && (self.hours() && self.scroll.on_pointer_down(x, y) || self.panel.scroll.on_pointer_down(x, y)) {
-            fx.extend([Effect::Capture(true), Effect::Animate(true)]);
-            return;
-        }
-        self.pressed = self.under(x, y);
-        if !matches!(self.pressed, Some(Hit::Field(_))) {
-            fx.push(Effect::Focus(None));
-            if matches!(self.focus, Some(Hit::Field(_))) {
-                self.focus = None;
-                fx.push(Effect::Redraw);
-            }
-        }
-        if let Some(hit) = self.pressed {
-            self.act(hit, ctx, fx);
-        } else if let Some((day, _)) = self.hour_at(x, y, ctx) {
-            self.go(day);
-            fx.push(Effect::Redraw);
-        }
-    }
-
-    fn hour_at(&self, x: f32, y: f32, ctx: &WindowCtx) -> Option<(i64, f32)> {
-        if self.hours() { hours::places(self, self.body(ctx)).at(self, x, y) } else { None }
-    }
-
-    fn double(&mut self, x: f32, y: f32, ctx: &WindowCtx, fx: &mut Effects) {
-        match self.under(x, y).filter(|h| self.pressed == Some(*h)) {
-            Some(Hit::Day(day)) if matches!(self.over, Over::None) => {
-                self.go(day);
-                self.new_event(day, self.next_hour(), 60, fx);
-            }
-            None if self.pressed.is_none() => {
-                if let Some((day, minute)) = self.hour_at(x, y, ctx) {
-                    // The quarter it was clicked in, not the nearest one.
-                    let from = layout::snap(minute - 7.0).min(1425);
-                    self.new_event(day, from, 60, fx);
-                }
-            }
-            // The second of two quick clicks on a button.
-            Some(hit @ (Hit::Previous | Hit::Next | Hit::MonthBefore | Hit::MonthAfter | Hit::Remind(_) | Hit::AllDay)) => self.act(hit, ctx, fx),
-            _ => {}
-        }
-        fx.push(Effect::Redraw);
-    }
-
-    fn wheel(&mut self, x: f32, y: f32, delta: f32, ctrl: bool, fx: &mut Effects) {
-        if matches!(self.over, Over::None) && self.panel.scroll.viewport.contains(x, y) {
-            if self.panel.scroll.wheel_y(-delta * ROLL) {
-                fx.push(Effect::Animate(true));
-            }
-            return;
-        }
-        if !self.hours() {
-            // One turn, one month. A touchpad sends many small parts of a turn.
-            if matches!(self.over, Over::None) {
-                self.turned = if self.turned * delta < 0.0 { delta } else { self.turned + delta };
-                if self.turned.abs() >= 1.0 {
-                    self.step(if self.turned < 0.0 { 1 } else { -1 });
-                    self.turned = 0.0;
-                    fx.push(Effect::Redraw);
-                }
-            }
-            return;
-        }
-        if ctrl {
-            let old = self.hour;
-            self.hour = (old + delta * 8.0).clamp(hours::SMALLEST_HOUR, hours::LARGEST_HOUR);
-            // What is under the mouse stays there.
-            let above = y - self.scroll.viewport.y;
-            let to = (self.scroll.offset_y + above) * self.hour / old - above;
-            self.scroll.set_bounds(self.scroll.viewport, hours::high(self));
-            self.scroll.jump_y(to);
-            fx.push(Effect::Redraw);
-        } else if self.scroll.wheel_y(-delta * ROLL) {
-            fx.push(Effect::Animate(true));
-        }
-    }
 }
 
 impl AetherApp for App {
@@ -733,13 +656,16 @@ impl AetherApp for App {
                 }
                 fx.push(Effect::Redraw);
             }
-            UiEvent::PointerMove { x, y, .. } => self.moved(x, y, fx),
-            UiEvent::PointerLeave => self.moved(-1.0, -1.0, fx),
+            UiEvent::PointerMove { x, y, .. } => self.moved(x, y, ctx, fx),
+            UiEvent::PointerLeave if self.drag.is_some() => {}
+            UiEvent::PointerLeave => self.moved(-1.0, -1.0, ctx, fx),
             UiEvent::PointerDown { x, y, btn: MouseBtn::Left, .. } => self.pressed(x, y, ctx, fx),
-            UiEvent::PointerUp { .. } => {
+            UiEvent::PointerUp { btn: MouseBtn::Left, .. } => {
+                fx.push(Effect::Capture(false));
                 if self.scroll.on_pointer_up() | self.panel.scroll.on_pointer_up() {
-                    fx.extend([Effect::Capture(false), Effect::Animate(true)]);
+                    fx.push(Effect::Animate(true));
                 }
+                self.let_go(ctx, fx);
             }
             UiEvent::DoubleClick { x, y } => self.double(x, y, ctx, fx),
             UiEvent::Wheel { x, y, delta, horizontal: false, ctrl, .. } => self.wheel(x, y, delta, ctrl, fx),
@@ -764,7 +690,7 @@ impl AetherApp for App {
                 fx.push(Effect::Redraw);
             }
             UiEvent::Tick(dt) => {
-                let more = self.scroll.step(dt) | self.panel.scroll.step(dt);
+                let more = self.scroll.step(dt) | self.panel.scroll.step(dt) | self.drag_on(dt, ctx);
                 fx.extend([Effect::Animate(more), Effect::Redraw]);
             }
             UiEvent::Later => self.tick(fx),
@@ -807,7 +733,7 @@ impl AetherApp for App {
             _ => {}
         }
         // Something was said, or the minute is over.
-        if matches!(ev, UiEvent::Later | UiEvent::PointerDown { .. } | UiEvent::KeyDown { .. }) {
+        if matches!(ev, UiEvent::Later | UiEvent::PointerDown { .. } | UiEvent::PointerUp { .. } | UiEvent::KeyDown { .. }) {
             self.wake(fx);
         }
     }
@@ -827,7 +753,8 @@ impl AetherApp for App {
                 self.scroll.jump_y(top.max(0.0) * self.hour / 60.0);
             }
         }
-        let mut p = Painter::new(dc, &ctx.theme, self.pointer, !matches!(self.over, Over::None));
+        let covered = !matches!(self.over, Over::None) || self.drag.as_ref().is_some_and(|d| d.on);
+        let mut p = Painter::new(dc, &ctx.theme, self.pointer, covered);
         dc.draw_indigo_mica_bg(Rect::new(0.0, 0.0, ctx.size.w, ctx.size.h), &ctx.theme);
         if body.x > 0.0 {
             side::draw(&mut p, self, Rect::new(0.0, top::STRIP, side::WIDE, ctx.size.h - top::STRIP));
@@ -840,6 +767,7 @@ impl AetherApp for App {
         }
         top::toast(&mut p, self, ctx.size);
         form::draw(&mut p, self, ctx.size);
+        drag::draw(&p, self, body, ctx.size);
         if self.keyboard && !matches!(self.focus, Some(Hit::Field(_))) {
             p.ring(self.focus);
         }
@@ -860,6 +788,10 @@ impl AetherApp for App {
             (Hit::Remind(i), Over::Form(f)) => Role::Switch(f.draft.remind[i]),
             (Hit::Color(i), Over::Calendar(c)) => Role::Choice(form::COLORS[i] == c.color),
             (Hit::Tasks, _) => Role::Switch(self.tasks_open(ctx.size)),
+            (Hit::Done(i), _) => Role::Switch(self.times.get(i).and_then(|t| self.data.task(t.of)).is_some_and(|t| t.done)),
+            (Hit::Planned, Over::Task(f)) => Role::Switch(f.draft.start.is_some()),
+            (Hit::Kind(k), Over::Form(f)) => Role::Choice((k == Kind::Focus) == f.draft.focus && k != Kind::Task),
+            (Hit::Kind(k), Over::Task(_)) => Role::Choice(k == Kind::Task),
             (Hit::Tick(i), _) => Role::Switch(self.data.tasks.get(i).is_some_and(|t| t.done)),
             (Hit::List(list), Over::Task(f)) => Role::Choice(list == f.draft.list),
             (Hit::List(list), _) => Role::Choice(list == self.panel.list),
@@ -868,10 +800,15 @@ impl AetherApp for App {
             _ => Role::Button,
         };
         // Text fields speak for themselves.
-        let all = self.hits[self.layer.min(self.hits.len())..].iter().filter(|(_, h)| !matches!(h, Hit::Field(_) | Hit::Outside));
+        let all = self.hits[self.layer.min(self.hits.len())..].iter().filter(|(_, h)| !matches!(h, Hit::Field(_) | Hit::Outside | Hit::End(_)));
         all.map(|(r, h)| {
             let mut item = Item::new(id_of(h), role(*h), [r.x, r.y, r.right(), r.bottom()]).named(&h.name());
-            if let Some(t) = if let Hit::Tick(i) = h { self.data.tasks.get(*i) } else { None } {
+            let task = match h {
+                Hit::Tick(i) => self.data.tasks.get(*i),
+                Hit::Done(i) => self.times.get(*i).and_then(|t| self.data.task(t.of)),
+                _ => None,
+            };
+            if let Some(t) = task {
                 item.name.clone_from(&t.title);
             }
             item.focused = self.focus == Some(*h);

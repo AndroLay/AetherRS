@@ -17,6 +17,14 @@ pub enum View {
     Month,
 }
 
+/// What can be made in the window for something new.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Event,
+    Task,
+    Focus,
+}
+
 /// Something in the window that can be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
@@ -40,6 +48,10 @@ pub enum Hit {
     Day(i64),
     /// Which of the times shown.
     Event(usize),
+    /// Its lower edge, to make it longer or shorter.
+    End(usize),
+    /// The circle of a task among the times shown.
+    Done(usize),
     More(i64),
     OpenDay(i64),
     /// Free time on a day, from and until.
@@ -73,6 +85,10 @@ pub enum Hit {
     Soon(usize),
     Length(usize),
     High,
+    /// It has a time, or not.
+    Planned,
+    /// What a new one shall be.
+    Kind(Kind),
 }
 
 impl Hit {
@@ -89,6 +105,7 @@ impl Hit {
             Hit::Close | Hit::Outside => "Close",
             Hit::Color(_) => "Color",
             Hit::Tasks => "Tasks",
+            Hit::Planned => "Planned",
             _ => "",
         })
     }
@@ -156,6 +173,17 @@ impl<'a> Painter<'a> {
         let (back, ink) = if on { (th.accent, th.accent_ink) } else { (if hot { th.pill_hover } else { th.pill_bg }, th.text_secondary) };
         self.dc.fill_rounded(r, th.radius_control.min(r.h * 0.5), back);
         self.text(label, r, SMALL_MIDDLE, ink);
+    }
+
+    /// The circle in front of a task.
+    pub fn tick(&self, x: f32, y: f32, radius: f32, done: bool, hot: bool) {
+        let th = self.th;
+        if done {
+            self.dc.fill_circle(x, y, radius, th.accent);
+            self.dc.draw_icon(IconId::Check, Rect::new(x - radius * 0.55, y - radius * 0.55, radius * 1.1, radius * 1.1), th.accent_ink);
+        } else {
+            self.dc.stroke_circle(x, y, radius - 0.5, if hot { th.accent } else { th.text_muted }, 1.5);
+        }
     }
 
     /// Where the keyboard is.

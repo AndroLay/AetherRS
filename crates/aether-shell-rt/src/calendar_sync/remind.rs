@@ -19,10 +19,12 @@ pub(super) struct Reminders {
     told: Vec<u64>,
     /// Those that shall come once more.
     pub later: Vec<Reminder>,
+    /// The focus timer ends with the focus time it is now.
+    in_focus: bool,
 }
 
 impl Reminders {
-    pub const NEW: Reminders = Reminders { looked: None, told: Vec::new(), later: Vec::new() };
+    pub const NEW: Reminders = Reminders { looked: None, told: Vec::new(), later: Vec::new(), in_focus: false };
 
     /// Go on where the shell ended the last time.
     pub fn go_on_from(&mut self, looked: i64) {
@@ -31,6 +33,19 @@ impl Reminders {
 
     pub fn looked(&self) -> Option<i64> {
         self.looked
+    }
+
+    /// What the focus times in the calendar ask of the focus timer: true = begin, false = stop. `time` is the one it is
+    /// now, `runs` whether the timer runs or is paused. A timer that somebody started or stopped meanwhile stays as it
+    /// is, but one that runs in a focus time ends with it. Has to be asked before `due`.
+    pub fn focus(&mut self, time: Option<(i64, i64)>, now: i64, runs: impl Fn() -> bool) -> Option<bool> {
+        let Some((start, _)) = time else {
+            return (std::mem::take(&mut self.in_focus) && runs()).then_some(false);
+        };
+        let begins = start > self.looked.unwrap_or(now - 1);
+        let runs = runs();
+        self.in_focus |= runs || begins;
+        (begins && !runs).then_some(true)
     }
 
     /// What has to be told now, the nearest first. `before` gives the reminders of an event, in minutes before it begins.
@@ -115,6 +130,26 @@ mod tests {
         assert!(told(&mut r, &events, 590).is_empty(), "the same minute again");
         assert!((591..600).all(|m| told(&mut r, &events, m).is_empty()));
         assert_eq!(told(&mut r, &events, 600).len(), 2);
+    }
+
+    #[test]
+    fn the_focus_timer_goes_with_the_calendar() {
+        let mut r = Reminders::NEW;
+        let mut at = |now: i64, runs: bool| {
+            let what = r.focus((600..660).contains(&now).then_some((600, 660)), now, || runs);
+            r.due(&[], now, |_| &[]);
+            what
+        };
+        assert_eq!((at(599, false), at(600, false), at(601, true)), (None, Some(true), None));
+        // Stopped by hand: it stays off, and nothing is left to stop.
+        assert_eq!((at(602, false), at(659, false), at(660, false)), (None, None, None));
+
+        let mut r = Reminders::NEW;
+        r.go_on_from(500);
+        // The PC slept at the beginning. At the end, the timer that still runs is stopped.
+        assert_eq!(r.focus(Some((600, 660)), 610, || false), Some(true));
+        assert_eq!(r.focus(None, 660, || true), Some(false));
+        assert_eq!(r.focus(None, 661, || true), None, "one that was started afterwards");
     }
 
     #[test]
