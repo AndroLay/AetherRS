@@ -365,7 +365,7 @@ pub fn settings_reload() -> bool {
     invalidate_pills(true, true);
     if PANEL_OPEN.get() >= 0 && !PAN.get().0.is_null() {
         if PANEL_OPEN.get() == PN_CAL {
-            super::calendar::cal_today();
+            crate::features::calendar::show_today();
         }
         let _ = w12_invalidate(PAN.get(), None, false);
     }

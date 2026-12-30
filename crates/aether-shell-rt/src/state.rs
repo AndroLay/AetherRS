@@ -238,9 +238,6 @@ pub const PAN_ID_BATT_SET: i32 = 401;
 pub const PAN_ID_BATT_MORE: i32 = 402;
 pub const PAN_ID_BATT_MODE: i32 = 403;
 pub const PAN_ID_BATT_THRESH: i32 = 406;
-pub const PAN_ID_CAL_PREV: i32 = 500;
-pub const PAN_ID_CAL_NEXT: i32 = 501;
-pub const PAN_ID_CAL_TODAY: i32 = 502;
 pub const PAN_ID_START_Q: i32 = 900;
 /// Shown while a Windows update waits for a restart.
 pub const PAN_ID_START_UPD_RESTART: i32 = 960;

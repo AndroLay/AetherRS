@@ -2,7 +2,8 @@
 //! After everything that the person did, `serve` does what the content asked for.
 
 use super::serve;
-use crate::shell::{calendar, prelude::*, qs_sub};
+use crate::features::calendar;
+use crate::shell::{prelude::*, qs_sub};
 
 pub(super) fn draw(w: f32, h: f32) {
     match PANEL_OPEN.get() {
@@ -10,7 +11,7 @@ pub(super) fn draw(w: f32, h: f32) {
         PN_QS => qs_draw(w, h),
         PN_WIFI => wifi_draw(w, h),
         PN_BATT => batt_draw(w, h),
-        PN_CAL => cal_draw(w, h),
+        PN_CAL => calendar::draw(w, h),
         _ => {}
     }
 }
@@ -23,7 +24,7 @@ pub(super) fn measure(id: i32, cw: &mut i32, ch: &mut i32) {
         PN_QS => qs_measure(cw, ch),
         PN_WIFI => wifi_measure(cw, ch),
         PN_BATT => batt_measure(cw, ch),
-        PN_CAL => cal_measure(cw, ch),
+        PN_CAL => calendar::measure(cw, ch),
         _ => {}
     }
 }
@@ -34,7 +35,7 @@ pub(super) fn activate(id: i32) {
         PN_QS => qs_activate(id),
         PN_WIFI => wifi_activate(id),
         PN_BATT => batt_activate(id),
-        PN_CAL => cal_activate(id),
+        PN_CAL => calendar::activate(id),
         _ => {}
     }
     serve();
@@ -55,7 +56,7 @@ pub(super) fn leave(id: i32) {
             // release the WMI brightness connection: nothing keeps working while the panel is closed
             qs_release();
         }
-        PN_CAL => calendar::cal_on_close(),
+        PN_CAL => calendar::reset(),
         _ => {}
     }
 }
@@ -94,7 +95,7 @@ pub(super) fn wheel(delta: i32, y: i32) -> bool {
             start_wheel(delta);
             return false; // it asks for its picture itself
         }
-        PN_CAL => calendar::cal_wheel(delta),
+        PN_CAL => calendar::wheel(delta),
         _ => return false,
     }
     serve();

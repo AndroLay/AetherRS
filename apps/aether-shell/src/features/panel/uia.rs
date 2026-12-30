@@ -1,6 +1,6 @@
 //! What a screen reader is told about the open panel.
 
-use crate::features::panel_area;
+use crate::features::{calendar, panel_area};
 use crate::shell::prelude::*;
 
 /// Exposes Start Menu, Quick Settings, and Calendar interactive hit regions to UI Automation.
@@ -54,9 +54,9 @@ pub(super) fn items(fm: f32) -> Vec<aether_core::uia::Item> {
             }
         } else if kind == PN_CAL {
             match h.id {
-                PAN_ID_CAL_PREV => (Role::Button, "Previous month".into()),
-                PAN_ID_CAL_NEXT => (Role::Button, "Next month".into()),
-                PAN_ID_CAL_TODAY => (Role::Button, "Today".into()),
+                calendar::ID_PREV => (Role::Button, "Previous month".into()),
+                calendar::ID_NEXT => (Role::Button, "Next month".into()),
+                calendar::ID_TODAY => (Role::Button, "Today".into()),
                 _ => (Role::Button, format!("Calendar item {}", idx + 1)),
             }
         } else {

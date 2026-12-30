@@ -45,7 +45,7 @@ pub fn clock_refresh_now() {
     relayout();
     invalidate_pills(true, true);
     if PANEL_OPEN.get() == PN_CAL && !PAN.get().0.is_null() {
-        super::calendar::cal_today();
+        crate::features::calendar::show_today();
         invalidate_pan();
     }
     notch_invalidate();
@@ -81,7 +81,7 @@ pub fn on_timer(id: i32) {
                 invalidate_pills(true, false);
             }
             if PANEL_OPEN.get() == PN_CAL && !PAN.get().0.is_null() && cur_len.1 != prev_len.1 {
-                super::calendar::cal_today();
+                crate::features::calendar::show_today();
                 invalidate_pan();
             }
             super::nightlight::tick_schedule();

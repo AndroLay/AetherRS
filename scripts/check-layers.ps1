@@ -21,7 +21,7 @@ $Pure = @('aether-build', 'aether-ical', 'aether-island-sdk', 'aether-json', 'ae
 $CoreMayUse = @('aether-theme')
 $MostOutsidePackages = 35
 # Old habits that only get fewer. Lower the number when you removed some; never raise it.
-$MostGlobals = 802
+$MostGlobals = 788
 $MostPointersInMessages = 0
 # "if let ... = CELL.borrow()... {" keeps the borrow for the whole block. When something in there needs the same data,
 # the program ends. Each of these was looked at; write new ones with "let x = CELL.borrow()...;" in a line of its own.
@@ -30,7 +30,7 @@ $MostLongBorrows = 196
 $MostPublicStatics = 399
 # Two parts that call each other can only be understood, tested and moved together.
 $MostTwoWayPairs = [ordered]@{
-    'apps/aether-shell/src/shell'                    = 55
+    'apps/aether-shell/src/shell'                    = 54
     'crates/aether-shell-rt/src'                     = 8
     'crates/aether-shell-core/src'                   = 1
     'apps/aether-files/src/files'                    = 49

@@ -3,7 +3,7 @@
 //! LOCALE_IFIRSTDAYOFWEEK), leap years, the year change and the marker after midnight.
 //! Run with `cargo test --test calendar_layout`.
 use aether_rs::cal_logic::{w12_days_in_month, w12_month_grid, W12Day};
-use aether_rs::shell::calendar::cal_is_today;
+use aether_rs::features::calendar::is_today;
 
 const MON_FIRST: i32 = 0;
 const SUN_FIRST: i32 = 6;
@@ -100,11 +100,11 @@ fn today_marker_only_on_in_month_cell() {
     let mut g = [W12Day::default(); 42];
     w12_month_grid(2026, 12, MON_FIRST, &mut g);
     let today = (2026, 12, 23);
-    let hits = g.iter().filter(|d| cal_is_today(d, today)).count();
+    let hits = g.iter().filter(|d| is_today(d, today)).count();
     assert_eq!(hits, 1);
     // A leading cell from November with the same day number is not today.
     let nov = W12Day { y: 2026, m: 11, d: 23, in_month: false };
-    assert!(!cal_is_today(&nov, today));
+    assert!(!is_today(&nov, today));
 }
 
 #[test]
@@ -117,9 +117,9 @@ fn today_marker_moves_after_midnight() {
 
     let dec31 = dec.iter().find(|d| d.in_month && d.d == 31).unwrap();
     let jan1 = jan.iter().find(|d| d.in_month && d.d == 1).unwrap();
-    assert!(cal_is_today(dec31, (2026, 12, 31)));
-    assert!(!cal_is_today(dec31, (2027, 1, 1)));
-    assert!(cal_is_today(jan1, (2027, 1, 1)));
+    assert!(is_today(dec31, (2026, 12, 31)));
+    assert!(!is_today(dec31, (2027, 1, 1)));
+    assert!(is_today(jan1, (2027, 1, 1)));
     // Dec 31 can appear as a leading cell of the January grid; it never gets the marker.
-    assert!(!cal_is_today(&W12Day { y: 2026, m: 12, d: 31, in_month: false }, (2027, 1, 1)));
+    assert!(!is_today(&W12Day { y: 2026, m: 12, d: 31, in_month: false }, (2027, 1, 1)));
 }

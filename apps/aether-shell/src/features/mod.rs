@@ -2,6 +2,7 @@
 //! How a feature is built: `docs/decisions/0001-features-in-the-shell.md`.
 #![deny(dead_code, unused_imports, unused_variables)]
 
+pub mod calendar;
 pub mod clipboard;
 pub mod panel;
 pub mod panel_area;

@@ -46,7 +46,6 @@ pub(crate) use aether_shell_core::foreign_menu;
 pub mod other_windows;
 pub mod overlay;
 pub mod tasks_ui;
-pub mod calendar;
 pub mod game;
 pub mod app_watch;
 pub mod daynight;
