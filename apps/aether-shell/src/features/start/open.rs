@@ -22,7 +22,7 @@ use crate::features::panel_area::ids::{
     PAN_ID_START_SLEEP, PAN_ID_START_UPD_OFF, PAN_ID_START_UPD_RESTART, PAN_ID_START_USER, PAN_ID_START_VIEW_MODE,
     PAN_ID_START_WINDOWS, PAN_ID_START_YES,
 };
-use crate::query::{w12_query_classify, w12_url_encode};
+use super::query::{w12_query_classify, w12_url_encode};
 use super::pan_uri;
 use super::all_apps::{filtered_all_indices, st_all_app_open, st_all_len, toggle_pin_all_row};
 use super::commands::{PALETTE_CMDS, admin_keys, place_typed, run_palette_cmd, st_run_command};

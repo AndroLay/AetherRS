@@ -13,8 +13,7 @@ pub use aether_shell_core::{
     addon_sandbox, addon_store, addons, apps, apps_triggers, audio_outputs, battery, cal_oauth,
     diag_bundle, file_ops, form, gamebar, guide, handlers, icon_convert, logon_task, personal_cfg,
     picfile, places, printers, qs_link, qs_ops, rpc as shell_rpc, shell_ipc, terminal_shell,
-    to_windows, tones, wall_library, wifi, win_components, win_widgets_policy,
-};
+    to_windows, tones, wall_library, wifi, win_components, };
 pub use aether_widget_sdk as widget_sdk;
 
 pub mod cleanup {
@@ -46,3 +45,4 @@ pub mod installer;
 pub(crate) mod os;
 pub mod sky;
 pub mod updates;
+pub mod win_widgets_policy;

@@ -44,17 +44,14 @@ pub mod logon_task;
 pub mod media_engine;
 pub mod media_meta;
 pub mod menu_link;
-pub mod notif_db;
 pub mod personal_cfg;
 pub mod picfile;
 pub mod picker_watch;
-pub mod pipe_server;
 pub mod places;
 pub mod printers;
 pub mod qr;
 pub mod qs_link;
 pub mod qs_ops;
-pub mod query;
 pub mod rpc;
 pub mod screen_tint;
 pub mod search;
@@ -68,7 +65,6 @@ pub mod wall_library;
 pub mod watch;
 pub mod wifi;
 pub mod win_components;
-pub mod win_widgets_policy;
 
 /// Registry value set by `aethersetup.exe` so `aetherboot.exe` hands off cleanly to a freshly installed shell.
 pub const NEW_VERSION: &str = "NewVersion";

@@ -16,10 +16,10 @@ pub use aether_schema::{
 };
 pub use aether_shell_core::{
     addon_sandbox, addon_store, addons, apps, apps_triggers, audio_outputs, battery, cal_oauth,
-    diag_bundle, focus, form, gamebar, guide, handlers, logon_task, notif_db, personal_cfg,
-    picfile, places, printers, qs_link, qs_ops, query, rpc as shell_rpc, search, shell_ipc,
+    diag_bundle, focus, form, gamebar, guide, handlers, logon_task, personal_cfg,
+    picfile, places, printers, qs_link, qs_ops, rpc as shell_rpc, search, shell_ipc,
     terminal_shell, to_windows, tones, uwp_cleanup, wall_library, watch, wifi, win_components,
-    win_widgets_policy, NEW_VERSION,
+    NEW_VERSION,
 };
 pub use aether_cli::agent;
 pub use aether_files::files;

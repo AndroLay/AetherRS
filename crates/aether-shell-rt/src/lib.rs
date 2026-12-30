@@ -21,8 +21,8 @@ pub use aether_schema::{
     widget_logic,
 };
 pub use aether_shell_core::{
-    addons, apps, cal_oauth, focus, form, notif_db, places, qs_link, qs_ops, query, search,
-    pipe_server, shell_ipc, terminal_shell, to_windows, tones,
+    addons, apps, cal_oauth, focus, form, places, qs_link, qs_ops, search,
+    shell_ipc, terminal_shell, to_windows, tones,
 };
 
 pub mod away;
@@ -45,6 +45,7 @@ pub mod nightlight;
 pub mod notch;
 pub mod notifications;
 pub mod paths;
+pub mod pipe_server;
 pub mod popups;
 pub mod prefs;
 pub mod prelude;

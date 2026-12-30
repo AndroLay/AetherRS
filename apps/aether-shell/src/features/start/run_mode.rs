@@ -5,7 +5,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use aether_core::few::SortFew;
 use aether_shell_rt::prelude::*;
-use crate::query::{W12Q_CMD, w12_query_classify};
+use super::query::{W12Q_CMD, w12_query_classify};
 use super::results::START_MAXQ;
 use super::state::{START, ST_Q_LEN};
 

@@ -3,7 +3,7 @@
 use aether_shell_rt::bar::MAXAPPS;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::programs::APPS;
-use crate::query::{
+use super::query::{
     W12Q_CALC, W12Q_CMD, W12Q_FILES, W12Q_NORMAL, w12_calc_eval, w12_calc_format, w12_calc_looks_like,
     w12_query_classify,
 };
@@ -357,7 +357,7 @@ pub fn st_search() {
         }
     }
     if !calc_hit && (mode == W12Q_CALC || normal) {
-        if let Some(conv) = crate::query::w12_spotlight_answer(rest) {
+        if let Some(conv) = super::query::w12_spotlight_answer(rest) {
             *START.found.sum.borrow_mut() = st_clip_units(&conv, 63);
             st_add_hit(st_make_hit(ST_HIT_CALC, 0, 1120, -1, 0, -1));
         }

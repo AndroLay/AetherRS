@@ -1,5 +1,6 @@
 //! The Start menu. See `README.md`.
 
+pub mod query;
 mod all_apps;
 mod app_menu;
 mod commands;

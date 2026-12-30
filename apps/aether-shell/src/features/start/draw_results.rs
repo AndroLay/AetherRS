@@ -10,7 +10,7 @@ use aether_shell_rt::theme::PALETTE;
 use aether_shell_rt::win::sf;
 use crate::features::panel_area::pan_hover;
 use crate::features::panel_area::ids::{PAN_ID_START_FILES, PAN_ID_START_OPEN, PAN_ID_START_Q_CLEAR, PAN_ID_START_RES};
-use crate::query::{W12Q_FILES, W12Q_NORMAL, w12_query_classify};
+use super::query::{W12Q_FILES, W12Q_NORMAL, w12_query_classify};
 use super::draw::{pt2, st_text_wrap_c};
 use super::file_rows::FileKind;
 use super::file_search;

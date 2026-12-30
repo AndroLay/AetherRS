@@ -108,7 +108,7 @@ fn smart_address_bar_handles_home_uri_and_trash() {
 
 #[test]
 fn smart_unit_converter_handles_valid_and_incompatible_units() {
-    use aether_rs::query::w12_unit_convert;
+    use aether_rs::features::start::query::w12_unit_convert;
     let lb = w12_unit_convert("150 kg to lb").unwrap();
     assert!((lb.starts_with("= 330.") || lb.starts_with("= 330,")) && lb.ends_with(" lb"), "got {lb}");
     assert_eq!(w12_unit_convert("25 C to F").unwrap(), "= 77 °F");

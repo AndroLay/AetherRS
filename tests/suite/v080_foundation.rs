@@ -128,7 +128,7 @@ fn ini_071_to_080_backward_compatible_migration() {
 
 #[test]
 fn spotlight_converter_handles_base_percent_timezone_currency_and_units() {
-    use aether_rs::query::w12_spotlight_answer;
+    use aether_rs::features::start::query::w12_spotlight_answer;
 
     // Base / Programmer
     assert_eq!(w12_spotlight_answer("255 to hex").as_deref(), Some("= 0xFF"));

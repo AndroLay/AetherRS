@@ -7,6 +7,7 @@
 //! original values are kept in `HKCU\Software\AetherRS\BannerBackup` (2 = there was none) and restored with
 //! `notchonly=0`. Alarms and calls are left alone, so that none is missed.
 
+mod db;
 mod banners;
 mod defender;
 mod history;

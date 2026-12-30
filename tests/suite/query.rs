@@ -1,6 +1,6 @@
 //! Tests of the Start menu's query tools, without registry, files or processes.
 
-use aether_rs::query::{
+use aether_rs::features::start::query::{
     w12_calc_eval, w12_calc_format, w12_calc_looks_like, w12_query_classify, w12_url_encode,
     W12Q_CALC, W12Q_CMD, W12Q_FILES, W12Q_NORMAL, W12Q_WEB,
 };

@@ -86,8 +86,8 @@ fn run() {
     let mut last_read: u64;
     let mut idle_wakes = 0u32;
     // Without the event every write to the database would mean a full read, and a full read writes to it again.
-    let probe = if tok.is_some() { None } else { crate::notif_db::ToastProbe::open_system() };
-    let mut last_stamp: Option<crate::notif_db::Stamp> = None;
+    let probe = if tok.is_some() { None } else { super::db::ToastProbe::open_system() };
+    let mut last_stamp: Option<super::db::Stamp> = None;
     let mut last_full = 0u64;
     let mut again = false;
     loop {
