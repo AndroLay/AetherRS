@@ -11,6 +11,8 @@ All notable changes to **AetherRS** are documented in this file.
 - Themes saved with *Save my look* keep the shape and magnification of the dock too.
 
 ### Improved & Fixed
+- Closing a window from the taskbar preview fits the other pictures again, and can no longer end the shell. A middle click on a picture closes its window too.
+- Opening Night Light while its window is minimized can no longer end the shell.
 - Going back from a look that was only tried removes the settings it added, instead of leaving them.
 - Another program on the desktop can no longer make AetherRS free memory of its choosing: windows of AetherRS exchange numbers instead of pointers.
 - With two File Explorer windows, results always reach the window that asked for them.

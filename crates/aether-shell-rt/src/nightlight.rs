@@ -940,7 +940,9 @@ unsafe extern "system" fn dlg_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 
 /// Open (or focus) the native Night Light settings window.
 pub fn open_settings() {
-    if let Some(existing) = DLG.borrow().as_ref().map(|s| s.hwnd) {
+    // On its own line: restoring the window sends it WM_SIZE, which changes `DLG`.
+    let open = DLG.borrow().as_ref().map(|s| s.hwnd);
+    if let Some(existing) = open {
         if !existing.0.is_null() && unsafe { IsWindow(Some(existing)) }.as_bool() {
             unsafe {
                 if IsIconic(existing).as_bool() {

@@ -590,7 +590,9 @@ pub fn tip_show() {
     }
     // Live DWM window preview cards on taskbar hover for running apps (`71-19` / `Desktop.md §3.1`).
     if it.ty == IT_APP && ini_int("shell", "tb_previews", 1) != 0 {
-        if let Some(p) = PILLS.borrow().get(it.pill as usize).copied() {
+        // On its own line: showing the preview sends messages to the taskbar, which may need `PILLS`.
+        let pill = PILLS.borrow().get(it.pill as usize).copied();
+        if let Some(p) = pill {
             let ax = p.x + (it.x + it.w / 2.0) as i32;
             let below = it.pill >= P_CLOCK || p.y < super::monitors::target_monitor().monitor.top + s(180.0);
             let ay = if below { p.y + p.ht } else { p.y };

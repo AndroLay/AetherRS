@@ -315,7 +315,8 @@ pub fn on_key(vk: u16) -> bool {
             return true;
         }
         if vk == VK_RETURN.0 {
-            if let Some(target) = VPN_CRED_TARGET.borrow_mut().take() {
+            let target = VPN_CRED_TARGET.borrow_mut().take();
+            if let Some(target) = target {
                 let u = VPN_USER_BUF.borrow().clone();
                 let p = VPN_PASS_BUF.borrow().clone();
                 VPN_PASS_BUF.borrow_mut().clear();
@@ -1678,7 +1679,8 @@ pub fn activate(id: i32) -> bool {
             return true;
         }
         SUB_ID_VPN_LOGIN_OK => {
-            if let Some(target) = VPN_CRED_TARGET.borrow_mut().take() {
+            let target = VPN_CRED_TARGET.borrow_mut().take();
+            if let Some(target) = target {
                 let u = VPN_USER_BUF.borrow().clone();
                 let p = VPN_PASS_BUF.borrow().clone();
                 VPN_PASS_BUF.borrow_mut().clear();

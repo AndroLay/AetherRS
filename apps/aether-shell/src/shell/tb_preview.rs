@@ -12,6 +12,7 @@ use windows::Win32::Graphics::Dwm::{
 
 const PREV_CLS: PCWSTR = w!("AetherRSTaskPreview");
 const T_PREV_LEAVE: usize = 0x7B01;
+const T_PREV_FIT: usize = 0x7B02;
 const MAX_VISIBLE: usize = 4;
 const MAX_TRACKED: usize = 20;
 const LEAVE_GRACE_MS: u32 = 340;
@@ -321,10 +322,39 @@ fn pt_in(r: &RECT, x: i32, y: i32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
 
+/// Asks the window of a card to close. The card goes at once; `T_PREV_FIT` looks a moment later what is left, because
+/// the window may take a while or ask whether to save.
+fn close_card(h: HWND, idx: usize, target: HWND) {
+    let gone = PREV.borrow_mut().as_mut().filter(|st| idx < st.cards.len()).map(|st| st.cards.remove(idx));
+    unsafe {
+        if let Some(c) = gone.filter(|c| c.thumb != 0) {
+            let _ = DwmUnregisterThumbnail(c.thumb);
+        }
+        let _ = PostMessageW(Some(target), WM_CLOSE, WPARAM(0), LPARAM(0));
+        SetTimer(Some(h), T_PREV_FIT, 220, None);
+        let _ = InvalidateRect(Some(h), None, false);
+    }
+}
+
+/// Lays the cards out again. What is needed is copied first: `hide` and `show_for_app` take `PREV` themselves.
+fn fit_again() {
+    let at = PREV.borrow().as_ref().map(|st| (st.app_idx, st.anchor_x, st.anchor_y, st.below));
+    let inside = cursor_inside();
+    hide();
+    if let Some((app_idx, ax, ay, below)) = at.filter(|_| inside) {
+        let _ = show_for_app(app_idx, ax, ay, below);
+    }
+}
+
 unsafe extern "system" fn prev_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match m {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => LRESULT(1),
+        WM_TIMER if wp.0 == T_PREV_FIT => {
+            let _ = KillTimer(Some(h), T_PREV_FIT);
+            fit_again();
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == T_PREV_LEAVE => {
             // Auto-hide smoothly when cursor left both the taskbar icon and the preview popup.
             if !cursor_inside() && HOT.get() < 0 {
@@ -409,6 +439,16 @@ unsafe extern "system" fn prev_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             schedule_hide();
             LRESULT(0)
         }
+        // Middle click closes the window, as on a tab.
+        WM_MBUTTONUP => {
+            let x = (lp.0 & 0xFFFF) as i16 as i32;
+            let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
+            let hit = PREV.borrow().as_ref().and_then(|st| st.cards.iter().position(|c| pt_in(&c.card_r, x, y)).map(|i| (i, st.cards[i].src)));
+            if let Some((idx, target)) = hit {
+                close_card(h, idx, target);
+            }
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
             let x = (lp.0 & 0xFFFF) as i16 as i32;
             let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
@@ -442,33 +482,7 @@ unsafe extern "system" fn prev_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             });
             if let Some((idx, target, close)) = action {
                 if close {
-                    let _ = PostMessageW(Some(target), WM_CLOSE, WPARAM(0), LPARAM(0));
-                    let remaining = {
-                        let mut b = PREV.borrow_mut();
-                        if let Some(st) = b.as_mut() {
-                            if idx < st.cards.len() {
-                                let gone = st.cards.remove(idx);
-                                if gone.thumb != 0 {
-                                    let _ = DwmUnregisterThumbnail(gone.thumb);
-                                }
-                            }
-                            st.cards.len()
-                        } else {
-                            0
-                        }
-                    };
-                    if remaining == 0 {
-                        hide();
-                    } else {
-                        // Re-layout remaining cards cleanly so the user can close or pick another window.
-                        if let Some((app_idx, ax, ay, below)) = PREV.borrow().as_ref().map(|st| (st.app_idx, st.anchor_x, st.anchor_y, st.below)) {
-                            let still: Vec<HWND> = PREV.borrow().as_ref().map(|st| st.cards.iter().map(|c| c.src).collect()).unwrap_or_default();
-                            hide();
-                            if !still.is_empty() {
-                                let _ = show_for_app(app_idx, ax, ay, below);
-                            }
-                        }
-                    }
+                    close_card(h, idx, target);
                 } else {
                     hide();
                     activate_window(target);
