@@ -3,8 +3,8 @@
   <h1>AetherRS</h1>
   <p><strong>A lightweight, deeply customizable desktop ecosystem for Windows — written in Rust.</strong></p>
   <p>
-    Bringing together the familiarity and compatibility of <strong>Windows</strong>, the customization power of <strong>KDE Plasma</strong>,
-    the interaction polish of <strong>macOS</strong>, and a native <strong>Rust + Win32 + Direct2D</strong> performance-first architecture.
+    Bringing together the familiarity and compatibility of <strong>Windows</strong>, deep <strong>customization</strong>,
+    polished <strong>interactions</strong>, and a native <strong>Rust + Win32 + Direct2D</strong> performance-first architecture.
   </p>
 
   <p>
@@ -27,7 +27,7 @@
 
   <picture>
     <source srcset="docs/media/hero.webp" type="image/webp">
-    <img src="docs/media/hero.jpg" alt="AetherRS 0.7.1 desktop: floating dock with macOS magnification, live Acrylic glass Start menu, and desktop widgets" width="960" />
+    <img src="docs/media/hero.jpg" alt="AetherRS 0.7.1 desktop: floating dock with magnification, live Acrylic glass Start menu, and desktop widgets" width="960" />
   </picture>
 </div>
 
@@ -42,8 +42,8 @@
 Modern Windows ships a heavy web-backed desktop stack across Explorer, Widgets, Search, and Start. **AetherRS** gives you a cohesive, native Rust alternative for the parts you look at and interact with all day — without sacrificing Windows compatibility or forcing you into an all-or-nothing lock-in.
 
 - **Native & Lightweight:** Written in pure Rust against Win32, Direct2D, DirectWrite, and WIC — no Electron, no Chromium, no WebView2 in the shell. The entire desktop shell runs in **~25 MB** private RAM with **0.0% idle GPU** usage.
-- **KDE-Class Customization:** Drag desktop widgets, rearrange taskbar parts with visual previews, pick curated Global Themes, tune live behind-window Acrylic glass, and manage themes/packs in **Desktop Studio v2** and **AetherRS Store (Preview)**.
-- **macOS-Grade Interaction Polish:** Smooth sinusoidal **macOS Dock Magnification**, true **Live Behind-Window Acrylic Glass**, Dynamic Island / Notch for media, calendar & quick notes, and crisp 120fps-aware animations.
+- **Deep Customization:** Drag desktop widgets, rearrange taskbar parts with visual previews, pick curated Global Themes, tune live behind-window Acrylic glass, and manage themes/packs in **Desktop Studio v2** and **AetherRS Store (Preview)**.
+- **Interaction Polish:** Smooth sinusoidal **Dock Magnification**, true **Live Behind-Window Acrylic Glass**, Aether Island / Notch for media, calendar & quick notes, and crisp 120fps-aware animations.
 - **Windows-First Compatibility & Safety:** Zero Windows system files are modified. Microsoft Store / UWP apps that need Explorer automatically launch it quietly in the background. A built-in watchdog (`aetherboot`) recovers automatically on crashes, and `Ctrl+Alt+Shift+Backspace` always restores Windows Explorer immediately.
 - **Privacy by Default:** Offline-first, zero telemetry, zero ads, no mandatory account. Your searches, notes, clipboard history, and files stay strictly on your machine.
 
@@ -57,15 +57,15 @@ Every clip below was recorded directly on Windows 11 x64 running **AetherRS 0.7.
 <tr>
 <td width="40%" valign="middle">
 
-### Live Acrylic Taskbar & macOS Magnification
+### Live Acrylic Taskbar & Dock Magnification
 
-Choose a **Floating Dock**, **Classic Full Bar**, **Segmented Bar**, or **Top Bar + Dock** on any screen edge. Enable **macOS-style dock magnification** with smooth parabolic hover waves and real-time **Live Behind-Window Acrylic Glass** that refracts open windows behind the bar.
+Choose a **Floating Dock**, **Classic Full Bar**, **Segmented Bar**, or **Top Bar + Dock** on any screen edge. Enable **dock magnification** with smooth parabolic hover waves and real-time **Live Behind-Window Acrylic Glass** that refracts open windows behind the bar.
 
 </td>
 <td width="60%">
   <picture>
     <source srcset="docs/media/taskbar.webp" type="image/webp">
-    <img src="docs/media/taskbar.jpg" alt="Floating dock with smooth macOS magnification and live behind-window Acrylic glass" width="100%" />
+    <img src="docs/media/taskbar.jpg" alt="Floating dock with smooth magnification and live behind-window Acrylic glass" width="100%" />
   </picture>
 </td>
 </tr>
@@ -108,7 +108,7 @@ Press **Win** and start typing. Start searches apps, Settings pages, local files
 <tr>
 <td width="40%" valign="middle">
 
-### Adaptive Notch / Dynamic Island
+### Adaptive Notch / Aether Island
 
 A compact, unobtrusive hub at the top edge of your display for **Media & Lyrics**, **Calendar**, **Quick Notes**, **Focus Timer**, **Downloads**, **Notifications**, and **Live Activities** (scriptable via `aether-island-ctl`). Supports pill, edge-attached hanging notch, or completely off with native corner notification cards.
 
@@ -190,7 +190,7 @@ Lightweight native video & audio player featuring a Photos-style **Media Library
 
 ### AetherRS Store *(Preview · In Development)*
 
-Inspired by KDE Plasma's *Get New* ecosystem, **AetherRS Store** lets you browse curated **Global Themes**, **Icon Themes**, **Cursor Themes**, **Desktop Widgets**, and **Notch Styles** with 3-slide previews, local package installation, File Explorer browsing, and an inline **Bug Reporter**. *(Online catalog sync is currently in development; local packs & built-in themes work today.)*
+**AetherRS Store** lets you browse curated **Global Themes**, **Icon Themes**, **Cursor Themes**, **Desktop Widgets**, and **Notch Styles** with 3-slide previews, local package installation, File Explorer browsing, and an inline **Bug Reporter**. *(Online catalog sync is currently in development; local packs & built-in themes work today.)*
 
 </td>
 <td width="60%">
@@ -274,7 +274,7 @@ AetherRS is modular — pick the full suite or only the tools you want in the in
 
 | Category | Applications | Highlights |
 | :--- | :--- | :--- |
-| **Desktop & Shell** | `aethershell.exe`, `aetherboot.exe`, `aetherwall.exe` | Floating Dock / Classic Bar, macOS Magnification, Live Acrylic Glass, Start Menu, Notch / Island, Quick Settings, Desktop Studio v2, Workspaces, Clipboard History (`Win+V`), Emoji Picker (`Win+.`), Live Wallpaper (scenes & video with auto game-pause), crash watchdog. |
+| **Desktop & Shell** | `aethershell.exe`, `aetherboot.exe`, `aetherwall.exe` | Floating Dock / Classic Bar, Dock Magnification, Live Acrylic Glass, Start Menu, Notch / Island, Quick Settings, Desktop Studio v2, Workspaces, Clipboard History (`Win+V`), Emoji Picker (`Win+.`), Live Wallpaper (scenes & video with auto game-pause), crash watchdog. |
 | **Core Productivity** | `aetherfiles.exe`, `aethernotepad.exe`, `aethersearch.exe`, `aethercopy.exe` | Tabbed File Explorer + tags + checksums + lock inspector + fast ZIP/ZST/XZ; Multi-tab Markdown Notepad; Instant PC Search; Smart Copy/Move conflict dialog. |
 | **Media & Creation** | `aetherphotos.exe`, `aethermedia.exe`, `aethersnip.exe`, `aethercam.exe`, `aetherrec.exe` | Photos Gallery + Windows 11-style Image Editor; Media Player Visual Library; Snipping Tool with OCR & screen recording; Camera; Sound Recorder. |
 | **System & Optimization** | `aethersettings.exe`, `aethertaskmgr.exe`, `aethercleanup.exe`, `aethergov.exe`, `aethervol.exe`, `aetheradmin.exe` | Unified Settings; Task Manager; Disk Cleanup & duplicate finder; Adaptive Resource Governor (EcoQoS + memory/GPU priority); Per-App Volume Mixer; System Tools (undoable Registry Editor, Services, Sleep/Wake diagnostics). |
