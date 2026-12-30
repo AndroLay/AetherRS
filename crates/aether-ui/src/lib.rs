@@ -14,6 +14,7 @@ pub mod caption;
 #[cfg(feature = "controls")]
 pub mod controls;
 pub mod dock_picture;
+pub mod field;
 pub mod icons;
 pub mod layout;
 pub mod render;
@@ -33,6 +34,7 @@ pub use controls::{
     draw_badge, draw_dialog_frame, draw_dropdown_trigger, draw_list_row, draw_section_header,
     draw_toggle, BadgeTone, ControlStyle,
 };
+pub use field::Field;
 pub use icons::IconId;
 pub use layout::{GridLayout, HStack, Insets, JustifiedItem, JustifiedRect, Rect, Size, VStack};
 pub use render::{Color, DrawCtx, FontSpec, TextAlign, UiSurface};

@@ -263,6 +263,17 @@ thread_local! {
     static VOICES: std::cell::RefCell<std::collections::HashMap<isize, Voice>> = std::cell::RefCell::default();
 }
 
+/// Gives one of Windows' own edit boxes a name, when no words stand beside it that Windows could find.
+pub fn name_box(h: HWND, name: &str) {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    let name = crate::wide::to_wide_z(name);
+    // SAFETY: a service of Windows on a thread with COM; the name ends with a zero.
+    unsafe {
+        let Ok(all) = CoCreateInstance::<_, IAccPropServices>(&CAccPropServices, None, CLSCTX_INPROC_SERVER) else { return };
+        let _ = all.SetHwndPropStr(h, windows::Win32::UI::WindowsAndMessaging::OBJID_CLIENT.0 as u32, 0, Name_Property_GUID, crate::wide::pcw(&name));
+    }
+}
+
 /// What is on the picture of a window now. The first call lets the window answer screen readers from then on.
 /// `own`: the window acts on `WM_USE` itself. Otherwise using something is a click in its middle.
 pub fn present(h: HWND, own: bool, split: f32, scale: f32, items: impl FnOnce() -> Vec<Item>) {

@@ -39,6 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::caption::{
     draw_caption_buttons, CaptionButton, CaptionRects, CAPTION_TITLE_H,
 };
+use crate::field::{self, Field, Heard};
 use crate::layout::Size;
 use crate::render::{DrawCtx, UiSurface, D2DERR_RECREATE_TARGET};
 use crate::theme::ThemeTokens;
@@ -47,6 +48,7 @@ const WM_NCMOUSELEAVE: u32 = 0x02A2;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x0320;
 const TIMER_ANIM: usize = 1;
+const TIMER_ONCE: usize = 2;
 const TITLE_H: f32 = CAPTION_TITLE_H;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,6 +106,16 @@ pub enum UiEvent {
     ThemeChanged,
     /// Animation tick (`dt_secs`). Only fires while `Effect::Animate(true)` is active.
     Tick(f32),
+    /// The time of `Effect::Later` has come.
+    Later,
+    /// Somebody wrote in a field: `field::text` has what is in it now.
+    FieldChanged(u16),
+    /// The keyboard went into a field, with the mouse or with Tab.
+    FieldEntered(u16),
+    /// The window is small in the taskbar now, or shown again. Nothing is drawn in between.
+    Hidden(bool),
+    /// A message with a name (`RegisterWindowMessageW`) from another program, and its number.
+    Told { message: u32, number: usize },
     /// Custom `WM_APP + offset` wake-up posted by an `aether_core::worker::AsyncWorker`.
     WorkerWake(u32),
 }
@@ -115,6 +127,12 @@ pub enum Effect {
     Animate(bool),
     Capture(bool),
     SetCursor(CursorKind),
+    /// `UiEvent::Later` comes once after so many milliseconds. 0 = not any more.
+    Later(u32),
+    /// The keyboard goes to this field; none: to the window itself.
+    Focus(Option<u16>),
+    /// Put the text from `AetherApp::fields` into this field again.
+    FillField(u16),
     Minimize,
     ToggleMaximize,
     Close,
@@ -143,6 +161,14 @@ pub trait AetherApp: 'static {
     fn caption_opacity(&self) -> f32 {
         1.0
     }
+    /// The text fields that are there now. Asked after every event.
+    fn fields(&self, _ctx: &WindowCtx) -> Vec<Field> {
+        Vec::new()
+    }
+    /// What can be used in the picture, for screen readers. Only asked while one runs. Using it is a click in its middle.
+    fn spoken(&self, _ctx: &WindowCtx) -> Vec<aether_core::uia::Item> {
+        Vec::new()
+    }
 }
 
 struct WindowHost<H: AetherApp> {
@@ -156,10 +182,18 @@ struct WindowHost<H: AetherApp> {
     caption_hot: Option<CaptionButton>,
     animating: bool,
     last_tick: Instant,
+    hidden: bool,
     settings_msg: u32,
 }
 
 impl<H: AetherApp> WindowHost<H> {
+    fn tell(&mut self, hwnd: HWND, ev: UiEvent) {
+        let ctx = self.ctx(hwnd);
+        let mut effects = Vec::new();
+        self.app.on_event(&ctx, ev, &mut effects);
+        self.apply_effects(hwnd, &effects);
+    }
+
     fn ctx(&self, hwnd: HWND) -> WindowCtx {
         // SAFETY: read-only window state query.
         let maximized = unsafe { IsZoomed(hwnd) }.as_bool();
@@ -185,6 +219,8 @@ impl<H: AetherApp> WindowHost<H> {
 
     fn apply_effects(&mut self, hwnd: HWND, effects: &[Effect]) {
         let mut need_redraw = false;
+        let fields = self.app.fields(&self.ctx(hwnd));
+        field::arrange(hwnd, self.scale, self.theme.dark, &fields);
         for &ef in effects {
             match ef {
                 Effect::Redraw => need_redraw = true,
@@ -208,6 +244,16 @@ impl<H: AetherApp> WindowHost<H> {
                     }
                 },
                 Effect::SetCursor(c) => self.cursor = c,
+                Effect::Later(0) => {
+                    // SAFETY: a timer of our own window.
+                    let _ = unsafe { KillTimer(Some(hwnd), TIMER_ONCE) };
+                }
+                Effect::Later(ms) => {
+                    // SAFETY: a timer of our own window.
+                    unsafe { SetTimer(Some(hwnd), TIMER_ONCE, ms, None) };
+                }
+                Effect::Focus(id) => field::focus(hwnd, id),
+                Effect::FillField(id) => field::fill(id, &fields),
                 Effect::Minimize => {
                     // SAFETY: window owned by UI thread.
                     let _ = unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
@@ -231,6 +277,8 @@ impl<H: AetherApp> WindowHost<H> {
 
 /// Create and run a borderless indigo-Mica `AetherWindow` message loop until closed.
 pub fn run_window<H: AetherApp>(cfg: WindowConfig, app: H) -> Result<(), String> {
+    // Text fields tell screen readers their names over COM.
+    let _com = aether_core::com::ComGuard::sta();
     let surface = UiSurface::new_for_app(&cfg.class_name)
         .ok_or_else(|| "failed to initialize Direct2D".to_string())?;
     let theme = ThemeTokens::load_live();
@@ -295,6 +343,7 @@ pub fn run_window<H: AetherApp>(cfg: WindowConfig, app: H) -> Result<(), String>
             caption_hot: None,
             animating: false,
             last_tick: Instant::now(),
+            hidden: false,
             settings_msg: settings_msg(),
         });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(host) as isize);
@@ -364,12 +413,24 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
     wp: WPARAM,
     lp: LPARAM,
 ) -> LRESULT {
+    let heard = field::hear(msg, wp, lp);
+    match heard {
+        Heard::Answer(r) => return r,
+        // SAFETY: only passes the message on.
+        Heard::Busy => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+        _ => {}
+    }
     // SAFETY: `GWLP_USERDATA` holds our `Box<WindowHost<H>>` from creation until `WM_DESTROY`.
     let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut WindowHost<H>;
     if ptr.is_null() {
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
     }
     let host = unsafe { &mut *ptr };
+    if let Heard::Changed(id) | Heard::Entered(id) = heard {
+        let ev = if matches!(heard, Heard::Changed(_)) { UiEvent::FieldChanged(id) } else { UiEvent::FieldEntered(id) };
+        host.tell(hwnd, ev);
+        return LRESULT(0);
+    }
 
     if msg == host.settings_msg
         || msg == WM_SETTINGCHANGE
@@ -381,6 +442,11 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
         let mut effects = vec![Effect::Redraw];
         host.app.on_event(&ctx, UiEvent::ThemeChanged, &mut effects);
         host.apply_effects(hwnd, &effects);
+        return LRESULT(0);
+    }
+
+    if (0xC000..=0xFFFF).contains(&msg) {
+        host.tell(hwnd, UiEvent::Told { message: msg, number: wp.0 });
         return LRESULT(0);
     }
 
@@ -494,7 +560,12 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
                 if host.animating {
                     host.apply_effects(hwnd, &[Effect::Animate(false)]);
                 }
+                host.hidden = true;
+                host.tell(hwnd, UiEvent::Hidden(true));
                 return LRESULT(0);
+            }
+            if std::mem::take(&mut host.hidden) {
+                host.tell(hwnd, UiEvent::Hidden(false));
             }
             let w_px = (lp.0 & 0xFFFF) as u32;
             let h_px = ((lp.0 >> 16) & 0xFFFF) as u32;
@@ -521,6 +592,7 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
                 let cap_op = host.app.caption_opacity();
                 let cap_rects = host.caption_rects();
                 if let Some(dc) = host.surface.ensure_hwnd(hwnd, w_px, h_px, host.scale) {
+                    aether_core::uia::begin();
                     dc.begin_frame();
                     host.app.on_paint(dc, &ctx);
                     draw_caption_buttons_raw(dc, &ctx, cap_rects, cap_hot, cap_op);
@@ -535,6 +607,8 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
                 }
             }
             let _ = unsafe { EndPaint(hwnd, &ps) };
+            let ctx = host.ctx(hwnd);
+            aether_core::uia::present(hwnd, false, 0.0, host.scale, || host.app.spoken(&ctx));
             LRESULT(0)
         }
         WM_SETCURSOR if (lp.0 & 0xFFFF) as u32 == HTCLIENT => {
@@ -684,6 +758,11 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
             host.apply_effects(hwnd, &effects);
             LRESULT(0)
         }
+        WM_TIMER if wp.0 == TIMER_ONCE => {
+            let _ = unsafe { KillTimer(Some(hwnd), TIMER_ONCE) };
+            host.tell(hwnd, UiEvent::Later);
+            LRESULT(0)
+        }
         WM_CLOSE => {
             if let Some(key) = &host.cfg.persist_key {
                 save_window(hwnd, key, None);
@@ -697,6 +776,7 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
             unsafe {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 drop(Box::from_raw(ptr));
+                field::end_all();
                 PostQuitMessage(0);
             }
             LRESULT(0)

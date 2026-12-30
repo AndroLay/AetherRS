@@ -507,6 +507,7 @@ impl DrawCtx {
         if text.is_empty() || c.a <= 0.0 || r.w <= 1.0 || r.h <= 1.0 {
             return;
         }
+        aether_core::uia::wrote(text, [r.x, r.y, r.right(), r.bottom()]);
         let now = self.frame.get();
         let qw = r.w.round() as i32;
         let qh = r.h.round() as i32;
