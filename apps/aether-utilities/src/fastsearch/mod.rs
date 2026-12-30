@@ -1,5 +1,5 @@
 //! AetherRS Fast File Search (`aethersearch.exe`).
-//! Searches the names of all files as you type, from the index in `pcindex.rs`.
+//! Searches the names of all files as you type, from the index in `aether_index::pcindex`.
 
 use std::cell::RefCell;
 use std::ffi::c_void;

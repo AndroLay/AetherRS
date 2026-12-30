@@ -2,7 +2,7 @@
 //!
 //! Covers the active folder view (just like `thispc.rs`) when running whole-PC (`Search This PC`),
 //! whole-drive, tag-filtered, or advanced index searches so results arrive in milliseconds via
-//! `pcindex.rs` (USN-journal-updated) without stalling on unindexed Windows Search crawls.
+//! `aether_index::pcindex` (USN-journal-updated) without stalling on unindexed Windows Search crawls.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
