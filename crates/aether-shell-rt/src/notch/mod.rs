@@ -3,6 +3,7 @@
 
 mod act;
 mod calendar;
+mod choices;
 mod downloads_tab;
 mod edit;
 mod focus;

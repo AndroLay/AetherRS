@@ -6,57 +6,8 @@ use std::sync::Mutex;
 
 use super::Store;
 
-/// All `[shell]` keys managed by the Notch Visual Editor.
-pub const NOTCH_KEYS: &[&str] = &[
-    "notch",
-    "notchshape",
-    "notchsize",
-    "notchwidth",
-    "notchheight",
-    "notchalign",
-    "notchtop",
-    "notchcorners",
-    "notchpad",
-    "notchgap",
-    "notchstyle",
-    "notchcolor",
-    "notchaccent",
-    "notchopacity",
-    "notchborder",
-    "notchshadow",
-    "notchanim",
-    "notchfont",
-    "notchicons",
-    "notchpages",
-    "notchpage_names",
-    "notchmain",
-    "notchcards",
-    "notchcustom_cards",
-    "npage_home",
-    "npage_downloads",
-    "npage_shelf",
-    "npage_timer",
-    "npage_notes",
-    "npage_notifications",
-    "npage_calendar",
-    "npage_custom",
-    "ncard_clock",
-    "ncard_media",
-    "ncard_timer",
-    "ncard_system",
-    "notchnote",
-];
-
-pub const PAGE_IDS: &[(&str, &str)] = &[
-    ("home", "Main page"),
-    ("downloads", "Downloads"),
-    ("shelf", "Shelf"),
-    ("timer", "Timer"),
-    ("notes", "Notes"),
-    ("notifications", "Notifications"),
-    ("calendar", "Calendar"),
-    ("custom", "Custom"),
-];
+/// The keys and the pages are written down once, for the notch itself too.
+pub use aether_schema::notch_look::{KEYS as NOTCH_KEYS, PAGES as PAGE_IDS};
 
 static SNAPSHOT: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
 
@@ -87,9 +38,6 @@ pub fn apply_edit() {
 /// Reset all Notch style, geometry, widget, and page settings to clean built-in defaults.
 pub fn reset_defaults(store: &Store) {
     for &k in NOTCH_KEYS {
-        if k == "notch" {
-            continue;
-        }
         let _ = store.set("shell", k, None);
     }
 }
@@ -120,7 +68,7 @@ pub fn page_order(store: &Store) -> Vec<String> {
             order.push(p.to_string());
         }
     }
-    for &(id, _) in PAGE_IDS {
+    for (id, _) in PAGE_IDS {
         if !order.iter().any(|x| x == id) {
             order.push(id.to_string());
         }

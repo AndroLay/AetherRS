@@ -105,6 +105,7 @@ pub(super) fn pages_load() {
         cc = vec![0, 3];
     }
     *crate::prefs::NOTCH_CUSTOM_CARDS.borrow_mut() = cc;
+    super::choices::flags_load();
 }
 
 /// Resolve which page opens first when the user opens the Notch (honors `[shell] notchmain`).

@@ -19,6 +19,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **In the notch, the pencil changes how it looks and the gear how it behaves**; nothing is in both any more. The sliders take every value instead of five, and *Try it* plays the notification sound you chose.
 - **Widgets without a card are readable on every wallpaper**: each one takes light or dark text after the part of the picture behind it, with a soft shadow where that is not enough. A text color you chose stays, and now also counts for music and for widgets of other programs.
 - **Widgets keep their corner**: one you move keeps its distance to the edges or the middle of the screen when the resolution, the scale or the taskbar changes, and returns to a second screen that was unplugged.
 - The Monthly Calendar on the desktop marks the new day at midnight.

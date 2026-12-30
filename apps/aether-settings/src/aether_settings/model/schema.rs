@@ -1,6 +1,7 @@
 ﻿//! Pure AetherRS Settings UI schema (pages, items, actions, search matching).
 
 use super::quick::{PcChoice, PcSwitch};
+use aether_schema::notch_look;
 
 /// Live single On/Off switch backed by real Windows/process state (never split into separate Enable/Disable buttons).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -662,11 +663,23 @@ fn smart(m: ModuleId, title: &'static str, desc: &'static str) -> Item {
     item(sec, key, title, desc, Kind::SmartModule(m))
 }
 
+/// The choices for the notch: what they are called and may be is written once, for the notch itself too.
+fn notch_num(n: &'static notch_look::Num, desc: &'static str) -> Item {
+    item("shell", n.key, n.name, desc, Kind::Slider { def: n.first, min: n.min, max: n.max, unit: n.unit })
+}
+
+fn notch_pick(p: &'static notch_look::Pick, desc: &'static str) -> Item {
+    item("shell", p.key, p.name, desc, Kind::Choice { def: p.first, opts: p.opts })
+}
+
+fn notch_flag(f: &'static notch_look::Flag, desc: &'static str) -> Item {
+    item("shell", f.key, f.name, desc, Kind::Toggle { def: f.first })
+}
+
 fn stop(name: &'static str, title: &'static str, desc: &'static str) -> Item {
     item("shell", "stopHosts", title, desc, Kind::ListMember { item: name })
 }
 
-const FS_OPTS: &[(&str, &str)] = &[("0", "Hide everything"), ("1", "Status only"), ("2", "Status and media")];
 /// News, markets and sports stay off until something is chosen.
 const NEWS_OPTS: [(&str, &str); crate::widget_logic::NEWS.len() + 1] = {
     let mut out = [("", "Off"); crate::widget_logic::NEWS.len() + 1];
@@ -1331,7 +1344,7 @@ fn all_pages() -> Vec<Page> {
                 act(Act::NotchEditEnter, "Edit Notch / Island", "Enter Notch Edit Mode with live preview, geometry, border, shadow, animation, and page manager").i('\u{E70F}').g("Visual editor"),
                 act(Act::NotchPreview, "Live preview on screen", "Open or toggle the live Notch preview without overwriting saved settings").i('\u{E890}').g("Visual editor"),
                 t("shell", "notch", "Notch", "Show the notch at the top of the screen", true).i('\u{E8BD}').g("General"),
-                t("shell", "notchhud", "Volume, brightness, and battery", "Show it for a moment when they change", true).i('\u{E767}').g("General"),
+                notch_flag(&notch_look::HUD, "Show it for a moment when they change").i('\u{E767}').g("General"),
                 item("shell", "hudstyle", "How volume and brightness look", "In the notch, or in a place of their own. Without a notch they always have their own", Kind::Choice {
                     def: "0",
                     opts: &[("0", "In the notch"), ("1", "Bar"), ("2", "Upright, at the side"), ("3", "Large square")],
@@ -1339,42 +1352,30 @@ fn all_pages() -> Vec<Page> {
                 .i('\u{E9E9}')
                 .g("General")
                 .req("shell", "notchhud", "1", "1"),
-                notch(item("shell", "notchhold", "Open from the top edge", "Touch the very top of the screen, in the middle, and hold still. Win+Alt+N always works", Kind::Choice {
-                    def: "500",
-                    opts: &[("250", "Quick"), ("500", "Normal"), ("1000", "Slow"), ("0", "Never")],
-                }))
+                notch(notch_pick(&notch_look::HOLD, "Touch the very top of the screen, in the middle, and hold still. Win+Alt+N always works"))
                 .i('\u{E8A7}')
                 .g("General"),
-                notch(t("shell", "notchalways", "Always visible", "Keep the notch line on screen instead of hiding it", false)).i('\u{E7B3}').g("General"),
-                notch(item("shell", "notchsize", "Size", "Of everything in the notch", Kind::Slider { def: 90, min: 70, max: 120, unit: "%" })).i('\u{E740}').g("Look"),
-                notch(item("shell", "notchshape", "Shape", "An island floats below the edge, a notch hangs from it", Kind::Choice {
-                    def: "0",
-                    opts: &[("0", "Island"), ("1", "Notch"), ("2", "Rectangle")],
-                }))
+                notch(notch_flag(&notch_look::ALWAYS, "Keep the notch line on screen instead of hiding it")).i('\u{E7B3}').g("General"),
+                notch(notch_num(&notch_look::SIZE, "Of everything in the notch")).i('\u{E740}').g("Look"),
+                notch(notch_pick(&notch_look::SHAPE, "An island floats below the edge, a notch hangs from it"))
                 .i('\u{E744}')
                 .g("Look"),
-                item("shell", "notchcorners", "Corners of the rectangle", "0 is square", Kind::Slider { def: 8, min: 0, max: 24, unit: "" }).i('\u{E8D7}').g("Look").req("shell", "notchshape", "2", "0"),
-                notch(item("shell", "notchaccent", "Accent color of the notch", "For progress, buttons, and signs. Empty follows AetherRS", Kind::Choice { def: "", opts: ACCENTS }))
+                notch_num(&notch_look::CORNERS, "0 is square").i('\u{E8D7}').g("Look").req("shell", "notchshape", "2", "0"),
+                notch(notch_pick(&notch_look::ACCENTS, "For progress, buttons, and signs. Empty follows AetherRS"))
                     .look(Look::Swatches)
                     .i('\u{E790}')
                     .g("Look"),
                 act(Act::NotchAccent, "Own accent color for the notch", "Any color you like").i('\u{E790}').g("Look"),
                 act(Act::NotchColor, "Own background color for the notch", "Any color you like").i('\u{E790}').g("Look"),
-                notch(item("shell", "notchstyle", "Background", "How the notch background looks", Kind::Choice {
-                    def: "0",
-                    opts: &[("0", "Default"), ("1", "Transparent"), ("2", "Solid"), ("3", "Accent color"), ("4", "Custom color")],
-                }))
+                notch(notch_pick(&notch_look::STYLE, "How the notch background looks"))
                 .i('\u{E790}')
                 .g("Look"),
-                item("shell", "notchcolor", "Custom color", "Used when the background is set to Custom color", Kind::Choice {
-                    def: "141828",
-                    opts: &[("141828", "Midnight"), ("080A10", "Pitch black"), ("1E293B", "Slate"), ("1E1B4B", "Indigo"), ("F4F6FC", "Frost")],
-                })
+                notch_pick(&notch_look::BACKS, "Used when the background is set to Custom color")
                 .look(Look::Swatches)
                 .i('\u{E771}')
                 .g("Look")
                 .req("shell", "notchstyle", "4", "0"),
-                notch(item("shell", "notchopacity", "Opacity", "Lower is more see-through", Kind::Slider { def: 84, min: 20, max: 100, unit: "%" }))
+                notch(notch_num(&notch_look::OPACITY, "Lower is more see-through"))
                     .i('\u{EB42}')
                     .g("Look"),
                 notch(t("shell", "npage_home", "Main page", "Right-click a page in the notch to move it. The first one opens first", true)).i('\u{E80F}').g("Pages"),
@@ -1388,12 +1389,12 @@ fn all_pages() -> Vec<Page> {
                 notch(t("shell", "ncard_media", "Music", "", true)).i('\u{E8D6}').g("On the main page"),
                 notch(t("shell", "ncard_timer", "Focus timer", "", true)).i('\u{E916}').g("On the main page"),
                 notch(t("shell", "ncard_system", "System", "Processor, memory, network, and volume", true)).i('\u{E950}').g("On the main page"),
-                notch(t("shell", "notchnote", "Quick note", "A line to write something down", true)).i('\u{E70B}').g("On the main page"),
-                notch(t("shell", "notchlive", "Show media by itself", "Off: music only appears when you open the notch", false)).i('\u{E8D6}').g("Media"),
-                notch(t("shell", "notchmedtemp", "Only for a moment", "Show media when the track changes, then hide it", false)).i('\u{E916}').g("Media").req("shell", "notchlive", "1", "0"),
-                notch(t("shell", "notchcompact", "Compact media", "Hide the track title", false)).i('\u{E73F}').g("Media"),
-                notch(t("shell", "notchlyrics", "Synced lyrics", "Get lyrics from LRCLIB while music plays", true)).i('\u{E90B}').g("Media"),
-                t("shell", "notchnotif", "Show notifications", "What apps tell you appears for a moment", true).i('\u{EA8F}').g("Notifications"),
+                notch(notch_flag(&notch_look::NOTE, "A line to write something down")).i('\u{E70B}').g("On the main page"),
+                notch(notch_flag(&notch_look::LIVE, "Off: music only appears when you open the notch")).i('\u{E8D6}').g("Media"),
+                notch(notch_flag(&notch_look::BRIEF, "Show media when the track changes, then hide it")).i('\u{E916}').g("Media").req("shell", "notchlive", "1", "0"),
+                notch(notch_flag(&notch_look::COMPACT, "Hide the track title")).i('\u{E73F}').g("Media"),
+                notch(notch_flag(&notch_look::LYRICS, "Get lyrics from LRCLIB while music plays")).i('\u{E90B}').g("Media"),
+                notch_flag(&notch_look::ALERTS, "What apps tell you appears for a moment").i('\u{EA8F}').g("Notifications"),
                 item("shell", "notifstyle", "How notifications look", "In the notch, or as cards at the edge of the screen like in Windows. Without a notch they are always cards", Kind::Choice {
                     def: "0",
                     opts: &[("0", "In the notch"), ("1", "Cards")],
@@ -1421,7 +1422,7 @@ fn all_pages() -> Vec<Page> {
                 })
                 .i('\u{EB42}')
                 .g("Notifications"),
-                t("shell", "notifsound", "Notification sounds", "Turn off to mute all notification alert sounds", true).i('\u{E767}').g("Notification sounds"),
+                notch_flag(&notch_look::SOUND, "Turn off to mute all notification alert sounds").i('\u{E767}').g("Notification sounds"),
                 item("shell", "soundvol", "Notification volume", "Adjust alert loudness (0–100%) without changing system volume", Kind::Slider { def: 60, min: 0, max: 100, unit: "%" }).i('\u{E995}').g("Notification sounds").req("shell", "notifsound", "1", "1"),
                 item("shell", "sounds", "Sound theme", "Default chime style for notifications, charger, and low battery", Kind::Choice { def: "windows", opts: &crate::tones::THEMES }).i('\u{E767}').g("Notification sounds").req("shell", "notifsound", "1", "1"),
                 item("shell", "notifsound_general", "General notifications", "Sound for standard desktop alerts", Kind::Choice { def: "default", opts: &crate::tones::NOTIF_SOUNDS }).i('\u{EA8F}').g("Notification sounds").req("shell", "notifsound", "1", "1"),
@@ -1436,15 +1437,15 @@ fn all_pages() -> Vec<Page> {
                 item("shell", "quietfrom", "From", "", Kind::Choice { def: "22:00", opts: QUIET_TIMES }).i('\u{E823}').g("Notifications").req("shell", "quiet", "1", "0"),
                 item("shell", "quietto", "Until", "", Kind::Choice { def: "07:00", opts: QUIET_TIMES }).i('\u{E823}').g("Notifications").req("shell", "quiet", "1", "0"),
                 t("shell", "quietgame", "Do not disturb during games", "While a game fills the screen", false).i('\u{E7FC}').g("Notifications"),
-                notch(t("shell", "notchdownloads", "Show downloads", "Progress of browsers, Steam, and other apps, and a button to open the file when it is done", true)).i('\u{E896}').g("Notifications"),
-                t("shell", "notchonly", "Hide Windows banners", "AetherRS shows them already, so they do not appear twice", true)
+                notch(notch_flag(&notch_look::DOWNLOADS, "Progress of browsers, Steam, and other apps, and a button to open the file when it is done")).i('\u{E896}').g("Notifications"),
+                notch_flag(&notch_look::ONLY, "AetherRS shows them already, so they do not appear twice")
                     .i('\u{E7ED}')
                     .g("Notifications")
                     .req("shell", "notchnotif", "1", "1"),
-                notch(item("shell", "notchfsvideo", "During full-screen video", "What the notch may still show", Kind::Choice { def: "1", opts: FS_OPTS }))
+                notch(notch_pick(&notch_look::VIDEO, "What the notch may still show"))
                     .i('\u{E714}')
                     .g("Full screen"),
-                notch(item("shell", "notchfsgame", "During full-screen games", "What the notch may still show", Kind::Choice { def: "1", opts: FS_OPTS }))
+                notch(notch_pick(&notch_look::GAME, "What the notch may still show"))
                     .i('\u{E7FC}')
                     .g("Full screen"),
             ],
@@ -1460,59 +1461,41 @@ fn all_pages() -> Vec<Page> {
                 act(Act::NotchPreview, "Live preview on screen", "Show or hide the live Notch preview while editing").i('\u{E890}').g("Edit session"),
                 act(Act::NotchEditApply, "Apply & save changes", "Commit your current Notch layout and style changes").i('\u{E73E}').g("Edit session"),
                 act(Act::NotchEditCancel, "Cancel & restore previous config", "Discard all preview changes and restore your active Notch configuration").i('\u{E711}').g("Edit session"),
-                notch(item("shell", "notchshape", "Shape", "Island floats below the edge, Notch hangs from it, Rectangle uses custom corners", Kind::Choice {
-                    def: "0",
-                    opts: &[("0", "Island"), ("1", "Notch"), ("2", "Rectangle")],
-                }))
+                notch(notch_pick(&notch_look::SHAPE, "Island floats below the edge, Notch hangs from it, Rectangle uses custom corners"))
                 .i('\u{E744}')
                 .g("Geometry & placement"),
-                notch(item("shell", "notchsize", "Overall scale", "Scales all content inside the notch", Kind::Slider { def: 90, min: 70, max: 120, unit: "%" })).i('\u{E740}').g("Geometry & placement"),
-                notch(item("shell", "notchwidth", "Width", "Horizontal width of the expanded notch", Kind::Slider { def: 100, min: 75, max: 125, unit: "%" })).i('\u{E76F}').g("Geometry & placement"),
-                notch(item("shell", "notchheight", "Height", "Vertical height of the expanded notch", Kind::Slider { def: 100, min: 80, max: 130, unit: "%" })).i('\u{E74A}').g("Geometry & placement"),
-                notch(item("shell", "notchalign", "Alignment", "Horizontal anchor along the top edge", Kind::Choice {
-                    def: "0",
-                    opts: &[("0", "Center"), ("1", "Left"), ("2", "Right")],
-                }))
+                notch(notch_num(&notch_look::SIZE, "Scales all content inside the notch")).i('\u{E740}').g("Geometry & placement"),
+                notch(notch_num(&notch_look::WIDTH, "Horizontal width of the expanded notch")).i('\u{E76F}').g("Geometry & placement"),
+                notch(notch_num(&notch_look::HEIGHT, "Vertical height of the expanded notch")).i('\u{E74A}').g("Geometry & placement"),
+                notch(notch_pick(&notch_look::ALIGN, "Horizontal anchor along the top edge"))
                 .i('\u{E8E4}')
                 .g("Geometry & placement"),
-                notch(item("shell", "notchtop", "Top margin", "Vertical offset from the top screen edge (Island shape)", Kind::Slider { def: 8, min: 0, max: 24, unit: " px" })).i('\u{E74A}').g("Geometry & placement"),
-                notch(item("shell", "notchcorners", "Corner radius", "0 is square, higher values are rounder", Kind::Slider { def: 16, min: 0, max: 32, unit: " px" })).i('\u{E8D7}').g("Geometry & placement"),
-                notch(item("shell", "notchpad", "Padding", "Inner padding around notch cards", Kind::Slider { def: 12, min: 8, max: 24, unit: " px" })).i('\u{E8AB}').g("Geometry & placement"),
-                notch(item("shell", "notchgap", "Spacing", "Gap between cards inside the notch", Kind::Slider { def: 10, min: 6, max: 20, unit: " px" })).i('\u{E8AB}').g("Geometry & placement"),
-                notch(item("shell", "notchstyle", "Background", "How the notch surface looks", Kind::Choice {
-                    def: "0",
-                    opts: &[("0", "Default"), ("1", "Transparent"), ("2", "Solid"), ("3", "Accent color"), ("4", "Custom color")],
-                }))
+                notch(notch_num(&notch_look::TOP, "Vertical offset from the top screen edge (Island shape)")).i('\u{E74A}').g("Geometry & placement"),
+                notch(notch_num(&notch_look::CORNERS, "0 is square, higher values are rounder")).i('\u{E8D7}').g("Geometry & placement"),
+                notch(notch_num(&notch_look::PAD, "Inner padding around notch cards")).i('\u{E8AB}').g("Geometry & placement"),
+                notch(notch_num(&notch_look::GAP, "Gap between cards inside the notch")).i('\u{E8AB}').g("Geometry & placement"),
+                notch(notch_pick(&notch_look::STYLE, "How the notch surface looks"))
                 .i('\u{E790}')
                 .g("Surface, border & motion"),
                 act(Act::NotchColor, "Custom background color", "Pick any color for the notch background").i('\u{E790}').g("Surface, border & motion"),
                 act(Act::NotchAccent, "Custom accent color", "Pick any accent color for notch buttons and progress").i('\u{EF3C}').g("Surface, border & motion"),
-                notch(item("shell", "notchopacity", "Transparency / opacity", "Lower is more see-through", Kind::Slider { def: 84, min: 20, max: 100, unit: "%" })).i('\u{EB42}').g("Surface, border & motion"),
-                notch(item("shell", "notchborder", "Border", "Outline drawn around the notch edge", Kind::Choice {
-                    def: "1",
-                    opts: &[("0", "Off"), ("1", "Subtle"), ("2", "Accent")],
-                }))
+                notch(notch_num(&notch_look::OPACITY, "Lower is more see-through")).i('\u{EB42}').g("Surface, border & motion"),
+                notch(notch_pick(&notch_look::BORDER, "Outline drawn around the notch edge"))
                 .i('\u{E8D7}')
                 .g("Surface, border & motion"),
-                notch(item("shell", "notchshadow", "Shadow strength", "Depth shadow behind the expanded notch", Kind::Slider { def: 100, min: 0, max: 100, unit: "%" })).i('\u{E706}').g("Surface, border & motion"),
-                notch(item("shell", "notchanim", "Animation style", "Motion feel when expanding or collapsing", Kind::Choice {
-                    def: "0",
-                    opts: &[("0", "Spring"), ("1", "Smooth"), ("2", "Fast"), ("3", "None")],
-                }))
+                notch(notch_num(&notch_look::SHADOW, "Depth shadow behind the expanded notch")).i('\u{E706}').g("Surface, border & motion"),
+                notch(notch_pick(&notch_look::MOTION, "Motion feel when expanding or collapsing"))
                 .i('\u{E8B1}')
                 .g("Surface, border & motion"),
-                notch(item("shell", "notchfont", "Typography scale", "Text size scaling inside notch cards", Kind::Slider { def: 100, min: 85, max: 115, unit: "%" })).i('\u{E8D2}').g("Typography & icons"),
-                notch(item("shell", "notchicons", "Icon size", "Icon density inside the notch bar and cards", Kind::Choice {
-                    def: "0",
-                    opts: &[("0", "Default"), ("1", "Compact"), ("2", "Large")],
-                }))
+                notch(notch_num(&notch_look::TEXT, "Text size scaling inside notch cards")).i('\u{E8D2}').g("Typography & icons"),
+                notch(notch_pick(&notch_look::ICONS, "Icon density inside the notch bar and cards"))
                 .i('\u{E8A3}')
                 .g("Typography & icons"),
                 notch(t("shell", "ncard_clock", "Clock & greeting widget", "Show time and greeting on the main page", true)).i('\u{E823}').g("Widget placement"),
                 notch(t("shell", "ncard_media", "Music widget", "Show media playback and lyrics", true)).i('\u{E8D6}').g("Widget placement"),
                 notch(t("shell", "ncard_timer", "Focus timer widget", "Show Pomodoro focus timer card", true)).i('\u{E916}').g("Widget placement"),
                 notch(t("shell", "ncard_system", "System widget", "Show CPU, RAM, network, and volume controls", true)).i('\u{E950}').g("Widget placement"),
-                notch(t("shell", "notchnote", "Quick note bar", "Show single-line quick note input", true)).i('\u{E70B}').g("Widget placement"),
+                notch(notch_flag(&notch_look::NOTE, "Show single-line quick note input")).i('\u{E70B}').g("Widget placement"),
                 notch(t("shell", "npage_home", "Main page", "Show the primary overview page in the Notch tab bar", true)).i('\u{E80F}').g("Notch pages"),
                 notch(t("shell", "npage_downloads", "Downloads page", "Show live download cards and recent downloaded files", true)).i('\u{E896}').g("Notch pages"),
                 notch(t("shell", "npage_notifications", "Notifications page", "Show recent Windows & AetherRS notifications", true)).i('\u{EA8F}').g("Notch pages"),

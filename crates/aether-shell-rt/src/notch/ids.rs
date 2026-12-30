@@ -48,16 +48,12 @@ ids! {
     NI_FUP = 410, 4; // more
     NI_FVAL = 420, 3; // type the length
 
-    // State of the PC. The chips are on the settings page too.
+    // State of the PC.
     NI_SYS = 60;
     NI_NET = 61;
     NI_BAT = 62;
     NI_MUTE = 63;
     NI_VOLTRK = 64;
-    NI_SYS_MEDIA = 65; // "Media" chip on the System card: enable/disable the media island
-    NI_SYS_ALWAYS = 66; // "Auto-hide"/"Always show" chip on the System card: notchalways
-    NI_SYS_LYR = 67; // "Lyrics" chip in the notch Settings panel: notchlyrics
-    NI_SYS_MEDTEMP = 68; // "Keep"/"Temporary" chip in the notch Settings panel: notchmedtemp
 
     // Notes.
     NI_NOTE = 40;
@@ -104,30 +100,14 @@ ids! {
 
     // The settings page.
     NI_SET_NOTIF = 95; // Settings panel: open Windows Notification settings
+    NI_ST_CHIME = 96; // hear the notification sound
+    NI_ST_SOUNDS = 97; // its page in Settings
     NI_ST_SEC = 100, 4; // section navigation
-    NI_ST_HUD = 104; // notchhud: volume, brightness, battery, status messages
-    NI_ST_NOTIF = 105; // notchnotif: app notifications through the notch
-    NI_ST_ONLY = 106; // notchonly: hide Windows banners
-    NI_ST_FSV = 110, 3; // notchfsvideo 0/1/2
-    NI_ST_FSG = 113, 3; // notchfsgame 0/1/2
-    NI_ST_HOLD = 135, 4; // notchhold
-    NI_ST_STYLE = 500, 5; // notchstyle 0..4
-    NI_ST_OP = 510, 5; // notchopacity 40/60/75/84/100
-    NI_ST_COL = 520, 5; // notchcolor 5 presets
 
     // Arranging.
     NI_EDIT = 600; // start or stop arranging
     NI_EDIT_DONE = 601;
     NI_EDIT_RESET = 602;
-    NI_EDIT_SZ_DN = 603;
-    NI_EDIT_SZ_UP = 604;
-    NI_EDIT_W_DN = 605;
-    NI_EDIT_W_UP = 606;
-    NI_EDIT_H_DN = 607;
-    NI_EDIT_H_UP = 608;
-    NI_EDIT_GAP_DN = 609;
-    NI_EDIT_GAP_UP = 610;
-    NI_EDIT_ALIGN = 612, 3; // Left, Center, Right
     NI_EDIT_MAIN = 616; // set active page as Main Page
     NI_EDIT_RENAME = 617; // start/commit inline rename of active page
     NI_EDIT_CUSTOM_ADD = 618; // add/toggle custom page
@@ -137,22 +117,11 @@ ids! {
     NI_EDIT_NOTE = 655; // the line for a quick note on the main page, on or off
     NI_EDIT_TAB = 660, 4; // Layout & Cards | Appearance | Type & Motion | Sound & Alerts
     NI_EDIT_ALL_SET = 665; // Open full Settings > Personalisation > Notch
-    NI_EDIT_SHAPE = 670, 3; // Floating | Attached | Flat Top
-    NI_EDIT_PAD_DN = 674;
-    NI_EDIT_PAD_UP = 675;
-    NI_EDIT_RAD_DN = 676;
-    NI_EDIT_RAD_UP = 677;
-    NI_EDIT_BORDER = 680, 3; // Off | Subtle | Accent
-    NI_EDIT_SHADOW = 684, 3; // 0% | 50% | 100%
-    NI_EDIT_ANIM = 688, 4; // Spring | Smooth | Fast | Off
-    NI_EDIT_SOUND_TEST = 694;
-    NI_EDIT_SOUND_OPEN = 695;
-    NI_EDIT_NOTIF_OPEN = 696;
-    NI_EDIT_RAD_SL = 710, 6; // 8, 12, 16, 22, 28, 32 px
-    NI_EDIT_PAD_SL = 716, 5; // 8, 12, 14, 18, 22 px
-    NI_EDIT_GAP_SL = 722, 5; // 6, 9, 12, 16, 20 px
-    NI_EDIT_SHAD_SL = 728, 5; // 0, 25, 50, 75, 100 %
-    NI_EDIT_ACC_SL = 734, 7; // automatic, then the six colours
+
+    // Numbers and choices of `notch_look`, see `choices`.
+    NI_NUM = 1000, 320;
+    NI_PICK = 1400, 176;
+    NI_FLAG = 1600, 9;
 }
 
 // Pages. `NTT_HOME` and the first ones are in `crate::state`.

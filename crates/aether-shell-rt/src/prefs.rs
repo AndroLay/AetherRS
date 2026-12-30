@@ -15,6 +15,19 @@ pub fn ini_int(section: &str, key: &str, default: i32) -> i32 {
     ini_store().profile_int(section, key, default)
 }
 
+/// What is chosen for the notch, inside the limits written down in `aether_schema::notch_look`.
+pub fn notch_num(n: &aether_schema::notch_look::Num) -> i32 {
+    n.fit(ini_int("shell", n.key, n.first))
+}
+
+pub fn notch_pick(p: &aether_schema::notch_look::Pick) -> i32 {
+    p.fit(ini_int("shell", p.key, p.start()))
+}
+
+pub fn notch_flag(f: &aether_schema::notch_look::Flag) -> bool {
+    ini_int("shell", f.key, f.first as i32) != 0
+}
+
 /// A text of at most `cap - 1` UTF-16 units.
 pub fn ini_string(section: &str, key: &str, default: &str, cap: usize) -> String {
     let v = ini_store().profile_string(section, key).unwrap_or_else(|| default.to_string());

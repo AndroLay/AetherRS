@@ -49,8 +49,6 @@ pub fn notch_hotkey() {
 
 /// Forget the cached notchnotif/notchonly so they are re-read from settings.ini (AetherRS Settings).
 pub fn notch_cfg_reset() {
-    NOTCH.settings.notif.set(-1);
-    NOTCH.settings.only.set(-1);
 }
 
 // Redraw; when the content size changes (e.g. the equalizer appears), the island animates to the new size.

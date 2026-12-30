@@ -2,8 +2,8 @@
 
 use crate::bar::PN_CAL;
 use crate::drawing::{
-    RT, TF_BS, TF_GLYPH, TF_GLYPH_LG, TF_GLYPH_SM, TF_S, TF_SS, TF_XS, bt_card, fill_rr, glyph, measure_text, rf, rgba,
-    text, wf_text_c,
+    RT, TF_BS, TF_GLYPH, TF_GLYPH_LG, TF_GLYPH_SM, TF_S, TF_SS, TF_XS, bt_card, fill_rr, glyph, measure_text, rf,
+    rgba, text, wf_text_c,
 };
 use crate::icons::{Icon, draw_icon_at, icon_free, icon_from_exe_file, icon_from_parsing_name};
 use crate::notch::state::{HUD_MSG, HUD_NOTIF, NT_HUD, NT_OPEN};
@@ -120,7 +120,7 @@ pub(super) fn nt_sound(what: &str) -> bool {
 
 /// `own`: it does not come from Windows, so nothing has made a sound for it yet.
 fn play_notif_sound(app: &str, title: &str, own: bool) {
-    use crate::prefs::{ini_int, ini_string};
+    use crate::prefs::ini_int;
     use std::sync::atomic::{AtomicU64, Ordering};
     if ini_int("shell", "notifsound", 1) == 0 || crate::hooks::dnd_is_on() {
         return;
@@ -145,6 +145,12 @@ fn play_notif_sound(app: &str, title: &str, own: bool) {
         return;
     }
     LAST_CHIME.store(now, Ordering::Relaxed);
+    chime(app, title, own);
+}
+
+/// The sound a notification of this app makes, as chosen in Settings.
+pub(super) fn chime(app: &str, title: &str, own: bool) {
+    use crate::prefs::{ini_int, ini_string};
     let cat = crate::tones::classify_notif_category(app, title);
     let key = match cat {
         "msg" => "notifsound_msg",

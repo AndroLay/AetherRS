@@ -3,7 +3,6 @@
 use std::io::Write;
 use crate::media::{focus_media_source, media_cmd, media_seek};
 use crate::notch::state::{HUD_MSG, NTT_HOME, NTT_NOTES, NTT_TIMER, NT_HUD, NT_OPEN};
-use crate::prefs::{NOTCH_ALWAYS, NOTCH_LIVE, NOTCH_LYRICS, NOTCH_MEDIA_TEMP, ini_write};
 use crate::prelude::*;
 use super::downloads_tab::nt_down_act;
 use super::focus::{focus_act, focus_step, focus_typed_done, pm_toggle};
@@ -11,15 +10,14 @@ use super::ids::{
     NI_ACT_BTN, NI_ACT_DISMISS, NI_ACT_OPEN, NI_BAT, NI_BODY, NI_CAL_EV, NI_CAL_FEEDS, NI_CAL_NEXT, NI_CAL_PREV,
     NI_CAL_SYNC, NI_CAL_TODAY, NI_FDOWN, NI_FSKIP, NI_FUP, NI_FVAL, NI_MEDIA, NI_MUTE, NI_NET, NI_NEXT, NI_NOTECLEAR,
     NI_NOTECOPY, NI_NOTEDEL, NI_NOTEFILE, NI_NOTEROW, NI_PMGO, NI_PMSTOP, NI_PMTOG, NI_PREV, NI_RING, NI_SEEK, NI_SET,
-    NI_SYS, NI_SYS_ALWAYS, NI_SYS_LYR, NI_SYS_MEDIA, NI_SYS_MEDTEMP, NI_TAB, NTT_CAL, NTT_DOWN, NTT_NOTIF,
+    NI_SYS, NI_TAB, NTT_CAL, NTT_DOWN, NTT_NOTIF,
 };
 use super::notes::{note_clear_all, note_delete_recent, nt_copy, nt_note_path, nt_notes_load};
 use super::open::{nt_close, nt_open};
 use super::pages::{PAGES, nt_refit};
 use super::parts::{nt_inval, nt_local, nt_wstr};
-use super::place::{nt_go, nt_idle_apply};
+use super::place::nt_go;
 use super::shelf::nt_shelf_act;
-use super::song::{nt_live_sync, nt_lyr_want};
 use super::state::{NOTCH, NT_STATE, NT_WND, nt_tick64};
 
 // Click on a notch element: open, media, tab, timer, notes, network/battery, and more.
@@ -63,7 +61,7 @@ pub(super) fn nt_act(id: i32) {
         }
         return;
     }
-    if super::messages::act(id) || super::edit::act(id) || super::settings_tab::act(id) {
+    if super::messages::act(id) || super::choices::act(id) || super::edit::act(id) || super::settings_tab::act(id) {
         return;
     }
     if id == NI_ACT_DISMISS {
@@ -109,44 +107,6 @@ pub(super) fn nt_act(id: i32) {
         if br > bl {
             media_seek((nt_local(NOTCH.click_x.get()) - bl) / (br - bl));
         }
-        nt_inval();
-        return;
-    }
-    if id == NI_SYS_MEDIA {
-        // "Media" chip on the System card: turns the media island on or off, saved to the ini
-        let on = !NOTCH_LIVE.get();
-        NOTCH_LIVE.set(on);
-        let _ = ini_write("shell", "notchlive", if on { "1" } else { "0" });
-        nt_live_sync();
-        nt_inval();
-        return;
-    }
-    if id == NI_SYS_LYR {
-        // "Lyrics" chip: saved to [shell] notchlyrics; when enabled, lyrics for the active song are requested
-        let on = !NOTCH_LYRICS.get();
-        NOTCH_LYRICS.set(on);
-        let _ = ini_write("shell", "notchlyrics", if on { "1" } else { "0" });
-        if on {
-            nt_lyr_want();
-        }
-        nt_inval();
-        return;
-    }
-    if id == NI_SYS_MEDTEMP {
-        // "Keep"/"Temporary" chip: saved to [shell] notchmedtemp
-        let on = !NOTCH_MEDIA_TEMP.get();
-        NOTCH_MEDIA_TEMP.set(on);
-        let _ = ini_write("shell", "notchmedtemp", if on { "1" } else { "0" });
-        nt_live_sync();
-        nt_inval();
-        return;
-    }
-    if id == NI_SYS_ALWAYS {
-        // "Auto-hide"/"Always show" chip: saved to [shell] notchalways
-        let on = !NOTCH_ALWAYS.get();
-        NOTCH_ALWAYS.set(on);
-        let _ = ini_write("shell", "notchalways", if on { "1" } else { "0" });
-        nt_idle_apply();
         nt_inval();
         return;
     }
