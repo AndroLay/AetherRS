@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Layer 1 shell IPC, system policy/services, snapshots, RPC bridge, and AetherEvent dispatcher (zero global SyncCell, zero aether-ui)"
+description = "Layer 1 shell IPC, system policy/services, snapshots, and RPC bridge (zero global SyncCell, zero aether-ui)"
 
 [dependencies]
 aether-core = { path = "../aether-core" }

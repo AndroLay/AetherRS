@@ -1,5 +1,5 @@
 //! Layer 1 (`aether-shell-core`): pure shell snapshot types, DPI/monitor geometry, shell IPC,
-//! Windows system policy/services, headless RPC bridge, and deterministic `AetherEvent` dispatcher.
+//! Windows system policy/services, and the headless RPC bridge.
 //!
 //! Strictly contains ZERO global `SyncCell` shell-UI state, ZERO Taskbar/Start/QS UI, and ZERO `aether-ui`
 //! dependency so standalone surfaces and detached app clusters can depend on it cleanly.
@@ -28,7 +28,6 @@ pub mod calc_fx;
 pub mod cleanup_scan;
 pub mod cleanup_walk;
 pub mod diag_bundle;
-pub mod events;
 pub mod explorer_takeover;
 pub mod file_locks;
 pub mod file_ops;

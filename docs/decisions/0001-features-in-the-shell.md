@@ -43,7 +43,8 @@ By then nothing is borrowed any more, so a message that arrives in the middle ca
 
 Rules:
 
-1. A feature changes only its own state. Others ask it through functions, or hear about it through `AetherEvent`.
+1. A feature changes only its own state. Others ask it through functions. What several features must hear about,
+   such as new settings, `shell/` passes on to each of them, in an order that can be read there.
 2. A feature that is switched off has no window, no timer, no thread, and no hook.
 3. Moving the pointer and drawing a frame read the state directly. The list of effects is for things that happen, not for
    every frame.

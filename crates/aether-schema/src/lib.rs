@@ -9,7 +9,6 @@ pub mod dock_logic;
 pub mod dock_style;
 pub mod dock_wave;
 pub mod downloads;
-pub mod events;
 pub mod gesture_logic;
 pub mod gov_logic;
 pub mod kite;

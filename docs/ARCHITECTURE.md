@@ -55,7 +55,7 @@ flowchart TB
 The repository is a pure [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html) (zero monolith code in the root) organized into a strict **3-Layer Architecture**:
 
 - **Layer 0 (`crates/aether-core`)**: low-level Win32, Direct2D/GDI canvas, DPI/HiDPI, animation scheduler, INI/registry, i18n, crash hooks, and COM/process helpers.
-- **Layer 1 (`crates/aether-*`)**: focused domain libraries — pure zero-Win32 `aether-schema`, `aether-index` (`AEPCIX02` Deflate index), `aether-shell-core` (IPC, Named Pipes, policies, `AetherEvent` dispatcher, headless RPC), `aether-shell-rt` (shared surface runtime for Notch/Widgets without Taskbar/Start/QS), `aether-ui`, `aether-sensors`, `aether-zip`, `aether-pack`, `aether-ocr`, `aether-http`, `aether-json`, `aether-text`, `aether-theme`, `aether-tz`, `aether-ical`, `aether-build`, and zero-dep SDKs (`aether-island-sdk`, `aether-widget-sdk`).
+- **Layer 1 (`crates/aether-*`)**: focused domain libraries — pure zero-Win32 `aether-schema`, `aether-index` (`AEPCIX02` Deflate index), `aether-shell-core` (IPC, Named Pipes, policies, headless RPC), `aether-shell-rt` (shared surface runtime for Notch/Widgets without Taskbar/Start/QS), `aether-ui`, `aether-sensors`, `aether-zip`, `aether-pack`, `aether-ocr`, `aether-http`, `aether-json`, `aether-text`, `aether-theme`, `aether-tz`, `aether-ical`, `aether-build`, and zero-dep SDKs (`aether-island-sdk`, `aether-widget-sdk`).
 - **Layer 2 (`apps/aether-*`)**: 10 independent app/cluster crates with **zero cross-cluster imports** and fast isolated compilation (`cargo check -p <cluster>`). Only `apps/aether-files` uses `panic = "unwind"` (so that a mistake in reading one file does not close the window); all other 27 production binaries compile with `panic = "abort"` (`release-abort` profile).
 
 ```mermaid
@@ -89,9 +89,9 @@ flowchart BT
 | Folder | Layer | What is in it |
 | :--- | :--- | :--- |
 | `crates/aether-core` | Layer 0 | Shared Win32/D2D/GDI canvas, crisp HiDPI text, animation beat, INI/registry, i18n, crash/log |
-| `crates/aether-schema` | Layer 1 | Pure zero-Win32 parsers, layouts, rules, `AetherEvent` schema, widget catalog, logo geometry |
+| `crates/aether-schema` | Layer 1 | Pure zero-Win32 parsers, layouts, rules, widget catalog, logo geometry |
 | `crates/aether-index` | Layer 1 | MFT/USN file index (`AEPCIX02` Deflate compression) and live search ranking |
-| `crates/aether-shell-core` | Layer 1 | Hardened Named Pipe IPC, headless RPC bridge, OS policies, Quick Settings ops, `AetherEvent` dispatcher |
+| `crates/aether-shell-core` | Layer 1 | Hardened Named Pipe IPC, headless RPC bridge, OS policies, Quick Settings ops |
 | `crates/aether-shell-rt` | Layer 1 | Standalone-safe surface runtime (settings, drawing, Mica, Notch, Widgets) shared by `aether-surfaces` and `aether-shell` |
 | `crates/aether-ui` & SDKs | Layer 1 | Borderless Mica window chrome, ScrollArea, ThemeTokens, `aether-zip`, `aether-pack`, `aether-theme`, `aether-text`, `aether-tz`, `aether-ical`, `aether-island-sdk`, `aether-widget-sdk` |
 | `apps/aether-shell` | Layer 2 | `aethershell`, `aetherboot`, `aetherguard` (Watchdog Safe Mode), `aethergov` |
