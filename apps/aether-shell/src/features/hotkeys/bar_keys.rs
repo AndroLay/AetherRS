@@ -70,7 +70,7 @@ pub(super) fn hk_dock(n: i32, how: i32) {
             _ => return,
         }
     };
-    let (mid, side) = ((item_x + item_w / 2.0) as i32, crate::features::bar_place::bar_side());
+    let (mid, side) = ((item_x + item_w / 2.0) as i32, crate::features::bar_place::side_of(pill_i));
     let pt = if side == 0 {
         POINT { x: pill.x + mid, y: pill.y }
     } else {

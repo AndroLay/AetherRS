@@ -90,7 +90,7 @@ pub fn render_pill(h: HWND, pi: i32) {
         }
         let line = if !LIGHT.get() { rgba(255, 255, 255, 0.14) } else { pal.line };
         let ly = if crate::features::bar_place::bar_on_top() { fh - 1.0 } else { 0.0 }; // the line faces the desktop
-        match crate::features::bar_place::bar_side() {
+        match crate::features::bar_place::side_of(pi) {
             0 => fill_rr(0.0, ly, fw, ly + 1.0, 0.0, line, 1.0),
             1 => fill_rr(fw - 1.0, 0.0, fw, fh, 0.0, line, 1.0),
             _ => fill_rr(0.0, 0.0, 1.0, fh, 0.0, line, 1.0),
@@ -187,7 +187,7 @@ pub fn render_pill(h: HWND, pi: i32) {
             let sep = super::place::SEP_X.get();
             for s in 0..super::place::NSEP.get() {
                 let sx = sep[s as usize].round();
-                if crate::features::bar_place::bar_side() != 0 {
+                if crate::features::bar_place::side_of(pi) != 0 {
                     fill_rr((fw * 0.24).round(), sx, (fw * 0.76).round(), sx + 1.0, 0.0, pal.sep, 1.0);
                     continue;
                 }

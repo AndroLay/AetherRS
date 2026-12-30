@@ -13,6 +13,7 @@ use aether_shell_rt::session::QUITTING;
 use aether_shell_rt::widgets::widgets_place;
 use aether_shell_rt::win::{s, sf};
 use crate::bar_fields::Look;
+use crate::features::bar_place::split;
 use crate::features::dock::state::{DRAG_CAND, DRAG_ITEM, DRAG_ON, PILL_PAD};
 use crate::sync::SyncCell;
 
@@ -65,16 +66,33 @@ fn place_bottom() {
     let mon = crate::shell::monitors::target_monitor().monitor;
     let side = crate::features::bar_place::bar_side();
     if side == 0 {
-        place_bar(mon, crate::features::bar_place::bar_on_top());
-        place_second(mon);
-        return;
+        place_bar(mon, crate::features::bar_place::bar_on_top() && !split());
+    } else {
+        // Standing is lying on a screen that is turned: the left side is its top.
+        place_bar(RECT { left: mon.top, top: mon.left, right: mon.bottom, bottom: mon.right }, side == 1);
+        for p in PILLS.borrow_mut().iter_mut().take(NBOTTOM as usize).filter(|p| p.want) {
+            (p.x, p.y, p.w, p.ht) = (p.y, p.x, p.ht, p.w);
+        }
     }
-    // Standing is lying on a screen that is turned: the left side is its top.
-    place_bar(RECT { left: mon.top, top: mon.left, right: mon.bottom, bottom: mon.right }, side == 1);
-    for p in PILLS.borrow_mut().iter_mut().take(NBOTTOM as usize).filter(|p| p.want) {
-        (p.x, p.y, p.w, p.ht) = (p.y, p.x, p.ht, p.w);
+    if split() {
+        place_upper(mon);
     }
     place_second(mon);
+}
+
+/// The upper bar of "Top bar and dock": the app in front on the left, the tray and the clock on the right. Start, search,
+/// and task view stay with the apps in the dock.
+fn place_upper(mon: RECT) {
+    let gap = crate::features::bar_place::top_gap();
+    let w = (mon.right - mon.left).max(320) - 2 * gap;
+    {
+        let mut pills = PILLS.borrow_mut();
+        let p = &mut pills[2];
+        (p.x, p.y, p.w, p.ht, p.want) = (mon.left + gap, mon.top + gap, w, crate::features::bar_place::slim_h(), true);
+    }
+    place_group(aether_shell_rt::bar::G_TITLE, 2, sf(8.0));
+    let tray: f32 = ITEMS.borrow().iter().take(NITEMS.get().max(0) as usize).filter(|i| i.group == G_TRAY).map(|i| i.w).sum();
+    place_group(G_TRAY, 2, w as f32 - sf(8.0) - tray);
 }
 
 /// The second taskbar: a capsule in the middle of its edge, as long as what is on it.
@@ -132,9 +150,9 @@ fn place_bar(mon: RECT, up: bool) {
     let my_bot = mon.bottom;
     let mode = MODE.get();
     let h = crate::features::bar_place::bar_h();
-    let split = mode == aether_shell_rt::bar::MODE_SPLIT;
+    let split = split();
     let margin = crate::features::bar_place::bar_margin();
-    let y = if up && !split { mon.top + margin } else { my_bot - margin - h };
+    let y = if up { mon.top + margin } else { my_bot - margin - h };
     let pad = sf(if crate::features::bar_place::dock_look() { 10.0 } else { PILL_PAD as f32 });
     let gc = G_COUNT as usize;
     // Lines, edges, and gaps between the groups take a little more.
@@ -292,17 +310,7 @@ fn place_bar(mon: RECT, up: bool) {
         return;
     }
     if split {
-        // The slim bar: the app in front on the left, the tray and the clock on the right. Start, search, and task view
-        // stay with the apps in the dock.
-        let gap = crate::features::bar_place::top_gap();
-        {
-            let mut pills = PILLS.borrow_mut();
-            let p = &mut pills[2];
-            (p.x, p.y, p.w, p.ht, p.want) = (mx + gap, mon.top + gap, sw - 2 * gap, crate::features::bar_place::slim_h(), true);
-        }
-        place_group(aether_shell_rt::bar::G_TITLE, 2, sf(8.0));
-        place_group(G_TRAY, 2, (sw - 2 * gap) as f32 - sf(8.0) - gw[G_TRAY as usize]);
-        has[G_TRAY as usize] = false; // it is placed
+        has[G_TRAY as usize] = false; // it stands on the upper bar
         if !has.contains(&true) {
             return;
         }

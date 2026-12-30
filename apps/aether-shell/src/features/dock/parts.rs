@@ -223,13 +223,18 @@ pub fn build_bottom() {
                 group = aether_shell_rt::bar::G_SECOND;
             }
         } else if crate::features::bar_place::bar_on(p) {
-            let stands = if group == aether_shell_rt::bar::G_SECOND { crate::features::bar_place::side_of(aether_shell_rt::bar::P_SECOND) } else { crate::features::bar_place::bar_side() } != 0;
+            let split = crate::features::bar_place::split();
+            let group = if p == Part::Title || split && p.beside_title() && group != aether_shell_rt::bar::G_SECOND { aether_shell_rt::bar::G_TITLE } else { group };
+            let on = match group {
+                aether_shell_rt::bar::G_SECOND => aether_shell_rt::bar::P_SECOND,
+                G_TRAY | aether_shell_rt::bar::G_TITLE if split => 2,
+                _ => 0,
+            };
+            let stands = crate::features::bar_place::side_of(on) != 0;
             if let Some((ty, mut w)) = bar_part(p, stands) {
-                if group == G_TRAY && p == Part::Clock && MODE.get() == aether_shell_rt::bar::MODE_SPLIT {
+                if group == G_TRAY && p == Part::Clock && split {
                     w = slim_clock_w();
                 }
-                let upper_left = p == Part::Title || p.beside_title() && group != aether_shell_rt::bar::G_SECOND && MODE.get() == aether_shell_rt::bar::MODE_SPLIT;
-                let group = if upper_left { aether_shell_rt::bar::G_TITLE } else { group };
                 add_item(ty, if p.spacer() { n as i32 } else { -1 }, group, w);
             }
         }

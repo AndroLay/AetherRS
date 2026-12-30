@@ -427,10 +427,15 @@ pub(super) fn bar_drag_begin(part: Part, own: Option<usize>) {
     bar_drag_to();
 }
 
+/// The window whose length counts there. The two of "Top bar and dock" are arranged apart.
+fn bar_measured(second: bool, upper: Option<bool>) -> i32 {
+    if second { P_SECOND } else if upper == Some(true) { 2 } else { 0 }
+}
+
 /// Middle of every other part on the first or second taskbar, with its place in the order without the dragged one, from
 /// left to right.
 pub(super) fn bar_shown(at: Option<usize>, second: bool, upper: Option<bool>) -> Vec<(f32, usize)> {
-    let main = if second { P_SECOND } else { 0 };
+    let main = bar_measured(second, upper);
     let mon = crate::monitors::target_monitor().monitor;
     let pills = PILLS.borrow();
     let middle = (along(main, mon.left, mon.top) + along(main, mon.right, mon.bottom)) as f32 / 2.0;
@@ -514,7 +519,7 @@ fn bar_drag_to() {
             // The left end of the upper bar has an order of its own.
             shown.retain(|o| base.get(o.1).is_some_and(|p| p.beside_title() == part.beside_title()));
         }
-        let n = bar_plan::landing(&shown, along(if second { P_SECOND } else { 0 }, c.x, c.y) as f32);
+        let n = bar_plan::landing(&shown, along(bar_measured(second, upper), c.x, c.y) as f32);
         Some(if second { n.clamp((mark + 1).min(base.len()), base.len()) } else { n.min(mark) })
     } else if part.stays() {
         at // it can only be moved

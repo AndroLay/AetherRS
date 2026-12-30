@@ -15,7 +15,7 @@ use crate::session::DESK;
 use crate::sys_metrics::{CPU, RAM};
 use crate::theme::PALETTE;
 use crate::win::{sf, w12_invalidate};
-use super::calls::{bar_on, bar_side, relayout, tray_w};
+use super::calls::{bar_on, relayout, side_of, tray_w};
 use super::face_online::sky_icon;
 use super::feeds::{Feed, Weather, extra, feed_want};
 use super::kit::{ORANGE, TEAL, VIOLET, col, disc};
@@ -158,10 +158,10 @@ fn song_keys_w() -> f32 {
 
 /// Which button of the song is under the mouse: previous, play, next. `mid` = the middle of the part on the screen.
 fn song_key_at(mid: i32) -> Option<i32> {
-    if !look_on(Look::SongKeys) || bar_side() != 0 || bar_song().0.is_empty() {
+    if !look_on(Look::SongKeys) || bar_song().0.is_empty() {
         return None;
     }
-    let w = ITEMS.borrow().iter().take(NITEMS.get().max(0) as usize).find(|i| i.ty == IT_MUSIC).map(|i| i.w)?;
+    let w = ITEMS.borrow().iter().take(NITEMS.get().max(0) as usize).find(|i| i.ty == IT_MUSIC && side_of(i.pill) == 0).map(|i| i.w)?;
     let mut c = POINT::default();
     // SAFETY: a local value.
     unsafe { GetCursorPos(&mut c) }.ok()?;

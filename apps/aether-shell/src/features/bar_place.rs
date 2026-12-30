@@ -34,9 +34,14 @@ pub fn dock_look() -> bool {
     matches!(MODE.get(), MODE_DOCK | aether_shell_rt::bar::MODE_SPLIT)
 }
 
+/// "Top bar and dock": two bars, and part 2 is the upper one.
+pub fn split() -> bool {
+    MODE.get() == aether_shell_rt::bar::MODE_SPLIT
+}
+
 /// Are Start and the tray at the top of the screen? Panels then open downward.
 pub fn bar_on_top() -> bool {
-    aether_shell_rt::prefs::BAR_TOP.get() && bar_side() == 0 && MODE.get() != aether_shell_rt::bar::MODE_SPLIT || MODE.get() == aether_shell_rt::bar::MODE_SPLIT
+    split() || aether_shell_rt::prefs::BAR_TOP.get() && bar_side() == 0
 }
 
 /// Does the taskbar stand at the left (1) or right (2) side of the screen? 0 = it lies at the top or bottom.
@@ -49,9 +54,9 @@ pub fn bar_side() -> i32 {
 pub fn edge_of(pi: i32) -> i32 {
     match pi {
         aether_shell_rt::bar::P_SECOND => second_edge().unwrap_or(1),
-        2 if MODE.get() == aether_shell_rt::bar::MODE_SPLIT => 1,
+        2 if split() => 1,
         0..NBOTTOM if bar_side() != 0 => bar_side() + 1,
-        0..NBOTTOM => (bar_on_top() && MODE.get() != aether_shell_rt::bar::MODE_SPLIT) as i32,
+        0..NBOTTOM => (bar_on_top() && !split()) as i32,
         _ => -1,
     }
 }

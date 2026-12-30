@@ -283,9 +283,9 @@ fn tell_bar_place(m: &BarMessage) -> isize {
         d.rc = bar_rect();
         // ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM
         d.edge = match bar_side() {
+            _ if bar_on_top() => 1,
             1 => 0,
             2 => 2,
-            _ if bar_on_top() => 1,
             _ => 3,
         };
         std::ptr::write_unaligned(p, d);
@@ -304,14 +304,14 @@ fn bar_rect() -> RECT {
         (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), ok.is_ok())
     };
     let [_, over, left, right] = main_reserved();
+    if bar_on_top() {
+        return RECT { left: 0, top: 0, right: sw, bottom: over };
+    }
     if left > 0 {
         return RECT { left: 0, top: 0, right: left, bottom: sh };
     }
     if right > 0 {
         return RECT { left: sw - right, top: 0, right: sw, bottom: sh };
-    }
-    if bar_on_top() {
-        return RECT { left: 0, top: 0, right: sw, bottom: over };
     }
     let top = if ok && wa.bottom > 0 && wa.bottom < sh { wa.bottom } else { sh - s(48.0) };
     RECT { left: 0, top, right: sw, bottom: sh }
