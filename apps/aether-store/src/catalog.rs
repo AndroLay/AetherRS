@@ -323,8 +323,8 @@ fn own_packs() -> Vec<StorePack> {
     let strs = |xs: &[&str]| -> Vec<String> { xs.iter().map(|s| (*s).into()).collect() };
     vec![
         StorePack {
-            id: "aether-glass-aurora".into(),
-            name: "Aether Glass Aurora".into(),
+            id: "aether-glass".into(),
+            name: "Aether Glass".into(),
             nav: StoreNav::GlobalThemes,
             creator: "AetherRS".into(),
             verified: true,
@@ -565,14 +565,14 @@ fn own_packs() -> Vec<StorePack> {
             version: "1.0.0".into(),
             size_label: "1 KB".into(),
             license: "Apache-2.0".into(),
-            summary: "Full 1-click setup combining Aether Glass Aurora, Floating Dock, Flip Clock, and Compact Notch.".into(),
+            summary: "Full 1-click setup combining Aether Glass, Floating Dock, Flip Clock, and Compact Notch.".into(),
             accent: (139, 92, 246),
             dark_preview: true,
             is_builtin: true,
             spotlight: false,
             tags: strs(&["1-Click Setup", "Dock + Widgets", "Dark Indigo"]),
             palette: vec![(24, 24, 38), (139, 92, 246), (56, 189, 248), (74, 212, 146)],
-            components: strs(&["Global Theme: Aether Glass Aurora", "Taskbar: Floating Dock", "Notch: Dynamic Pill", "Widgets: Flip Clock + System Rings"]),
+            components: strs(&["Global Theme: Aether Glass", "Taskbar: Floating Dock", "Notch: Dynamic Pill", "Widgets: Flip Clock + System Rings"]),
             changelog: "First version.".into(),
             apply_ini: ini(&[("shell", "theme", "dark"), ("shell", "mode", "1"), ("shell", "barzoom", "1"), ("shell", "notch", "1"), ("shell", "notchshape", "0"), ("shell", "accent", "8B5CF6")]),
             widget_id: None,
@@ -805,6 +805,6 @@ mod tests {
         assert!(rl.is_revoked("bad-theme-id", None));
         assert!(rl.is_revoked("COMPROMISED-PACK", None));
         assert!(rl.is_revoked("other", Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")));
-        assert!(!rl.is_revoked("aether-glass-aurora", None));
+        assert!(!rl.is_revoked("aether-glass", None));
     }
 }

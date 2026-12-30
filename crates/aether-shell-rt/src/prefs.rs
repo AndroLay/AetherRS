@@ -79,7 +79,7 @@ pub static BAR_START: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static BAR_START_PIC: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static ICONS_LEFT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 /// `[shell] applabels=1`: running apps show their name next to the icon.
-/// `[shell] barzoom`: 0 = Disabled, 1 = Subtle (single icon, fixed dock length), 2 = Full (macOS-style).
+/// `[shell] barzoom`: 0 = Disabled, 1 = Subtle (single icon, fixed dock length), 2 = Full (a wave).
 pub static BAR_ZOOM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(1));
 /// `[shell] barzoom_max`: peak icon scale percentage (115..=200; default 160 for Full, clamped to <=145 for Subtle).
 pub static BAR_ZOOM_MAX: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(160));

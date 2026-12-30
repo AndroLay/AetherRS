@@ -194,7 +194,7 @@ pub struct Setup {
     pub top_edge_act: bool,
     /// `bariconsize`: independent Dock/taskbar base icon size percentage (70..=150).
     pub icon_size: i32,
-    /// `barzoom`: 0 Off, 1 Subtle, 2 Full (macOS) magnification.
+    /// `barzoom`: 0 Off, 1 Subtle, 2 Full magnification.
     pub zoom: i32,
     /// `barzoom_max`: peak magnification scale percentage (110..=200).
     pub zoom_max: i32,

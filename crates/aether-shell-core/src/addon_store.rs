@@ -12,7 +12,7 @@ use aether_core::few::SortFew;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// Supported KDE-Plasma-style Store categories.
+/// Categories of the Store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddonCategory {
     GlobalTheme,
@@ -816,7 +816,7 @@ pub fn toggle_rule(rule_id: &str) -> Option<bool> {
 }
 
 // ============================================================================
-// X6 / P4: Offline-First KDE-Plasma-Style Store Catalog
+// X6 / P4: Store catalog that works offline
 // ============================================================================
 
 #[derive(Clone, Debug)]
@@ -836,48 +836,48 @@ pub struct CatalogItem {
 /// Curated offline-first Store catalog (all Apache-2.0 / MIT data-only packs — zero third-party copyrighted assets).
 pub const STORE_CATALOG: &[CatalogItem] = &[
     CatalogItem {
-        id: "aether.breeze-glass",
-        name: "Breeze Glass",
+        id: "aether.aether-mist",
+        name: "Aether Mist",
         version: "1.0.0",
         category: AddonCategory::GlobalTheme,
         kind: AddonKind::Data,
         author: "AetherRS",
         license: "Apache-2.0",
-        summary: "Frosted translucent glass, centered floating dock, balanced rounded corners, and calm cyan accent.",
-        target: "Breeze Glass",
+        summary: "Luminous top bar, floating dock with a wave, and light frosted glass.",
+        target: "Aether Mist",
     },
     CatalogItem {
-        id: "aether.velvet-dusk",
-        name: "Velvet Dusk",
+        id: "aether.midnight-obsidian",
+        name: "Midnight Obsidian",
         version: "1.0.0",
         category: AddonCategory::GlobalTheme,
         kind: AddonKind::Data,
         author: "AetherRS",
         license: "Apache-2.0",
-        summary: "Warm dark twilight palette with deep violet accent, subtle notch bar, and smooth desktop typography.",
-        target: "Velvet Dusk",
+        summary: "Deep dark surfaces with indigo accents and a floating dock.",
+        target: "Midnight Obsidian",
     },
     CatalogItem {
-        id: "aether.nordic-mist",
-        name: "Nordic Mist",
+        id: "aether.nordic-calm",
+        name: "Nordic Calm",
         version: "1.0.0",
         category: AddonCategory::GlobalTheme,
         kind: AddonKind::Data,
         author: "AetherRS",
         license: "Apache-2.0",
-        summary: "Low-glare cool slate theme crafted for long coding sessions and crisp readability.",
-        target: "Nordic Mist",
+        summary: "Low-glare cool slate with sky-blue accents for long sessions.",
+        target: "Nordic Calm",
     },
     CatalogItem {
-        id: "aether.neon-pulse",
-        name: "Neon Pulse",
+        id: "aether.familiar-classic",
+        name: "Familiar Classic",
         version: "1.0.0",
         category: AddonCategory::GlobalTheme,
         kind: AddonKind::Data,
         author: "AetherRS",
         license: "Apache-2.0",
-        summary: "High-contrast midnight glass with vibrant electric highlights and modern floating top bar.",
-        target: "Neon Pulse",
+        summary: "Classic bottom taskbar without a notch.",
+        target: "Familiar Classic",
     },
     CatalogItem {
         id: "aether.squircle-icons",

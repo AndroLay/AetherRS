@@ -30,6 +30,25 @@ foreach ($target in (@('README.md') + (Get-ChildItem 'lang\*.txt' | ForEach-Obje
     }
 }
 
+# Names of other companies and projects don't belong in what people read: documents, translations, and texts in the code.
+# A line that needs one says "names-ok" and why, or stands in the list of files where it is a plain fact.
+$names = [regex]'(?i)mac ?os|dynamic island|\bkde\b|plasma|\bgnome\b|hyprland|breeze glass|familiar windows'
+$facts = @('CONTRIBUTING.md', 'THIRD_PARTY_NOTICES.txt', 'docs/THEMES.md', 'docs/releases/v0.7.0.md')
+$found = foreach ($f in (git ls-files '*.md' '*.toml' 'lang/*.txt' '*.rs')) {
+    if ($facts -contains $f) { continue }
+    $n = 0
+    foreach ($line in [System.IO.File]::ReadLines((Join-Path $Root $f))) {
+        $n++
+        if (-not $names.IsMatch($line) -or $line.Contains('names-ok')) { continue }
+        # Icon files in Linux themes, programs that can be installed, and saying that AetherRS belongs to none of them.
+        if ($line -match 'org\.(kde|gnome)\.' -or $line -cmatch '"KDE\.(Krita|Kdenlive)"' -or $line -match 'not affiliated') { continue }
+        # In code only what stands in quotes can be seen.
+        if ($f -like '*.rs' -and $line -notmatch ('"[^"]*(' + ($names.ToString() -replace '^\(\?i\)') + ')')) { continue }
+        "  ${f}:$n  $($line.Trim())"
+    }
+}
+if ($found) { throw "Names of others in texts people read:`n$($found -join "`n")" }
+
 # Enforce 6 translation files (+ built-in English = 7 languages) & full key parity via dev.ps1
 $langFiles = Get-ChildItem 'lang\*.txt'
 if ($langFiles.Count -lt 6) {

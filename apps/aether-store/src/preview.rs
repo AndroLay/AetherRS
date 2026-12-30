@@ -116,7 +116,7 @@ fn draw_desktop_scene(dc: &DrawCtx, pack: &StorePack, r: Rect, accent: Color) {
     };
     let border = Color::rgba(255, 255, 255, if pack.dark_preview { 0.16 } else { 0.42 });
 
-    // Top notch / dynamic island pill
+    // The notch as a pill
     let nw = (r.w * 0.22).clamp(26.0, 74.0);
     let nh = (r.h * 0.075).clamp(6.0, 14.0);
     dc.fill_rounded(
@@ -138,7 +138,7 @@ fn draw_desktop_scene(dc: &DrawCtx, pack: &StorePack, r: Rect, accent: Color) {
         if pack.dark_preview { Color::rgb(242, 245, 255) } else { Color::rgb(24, 28, 42) },
     );
 
-    // Floating macOS-style dock at bottom center
+    // Floating dock at bottom center
     let dw = (r.w * 0.56).clamp(64.0, 210.0);
     let dh = (r.h * 0.14).clamp(12.0, 26.0);
     let dock = Rect::new(r.center_x() - dw * 0.5, r.bottom() - dh - 7.0, dw, dh);

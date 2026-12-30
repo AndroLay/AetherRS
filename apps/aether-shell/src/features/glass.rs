@@ -116,7 +116,7 @@ pub fn live_glass_capture(force: bool) -> bool {
     for p in px.chunks_exact_mut(4) {
         p[3] = 255;
     }
-    // Smooth 2-pass blur for true Acrylic / macOS Vibrancy frost behind Start Menu & Taskbar.
+    // Smooth 2-pass blur for the frosted glass behind Start Menu & Taskbar.
     mica_blur(&mut px, tw, th, 3);
     mica_blur(&mut px, tw, th, 2);
     let Ok(captured) = (unsafe {

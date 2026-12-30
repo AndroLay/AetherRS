@@ -70,7 +70,7 @@ pub fn min_anim_step() {
         min_anim_stop();
         return;
     }
-    // Speeds up like the "scale" effect of macOS.
+    // Slow at first, then faster and faster.
     let e = t * t * (1.6 - 0.6 * t);
     let from = ANIM_FROM.get();
     let to = ANIM_TO.get();

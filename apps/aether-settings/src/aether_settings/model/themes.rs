@@ -229,7 +229,7 @@ fn built_in() -> Vec<Theme> {
             ("shell", "corners", "75"), ("shell", "tbopacity", "72"), ("shell", "notchshape", "0"),
             ("shell", "notchstyle", "0"), ("shell", "barzoom", "2"), ("files", "surface", "mica"),
         ]),
-        th("macOS Frost", "Crisp luminous top bar + floating dock with smooth macOS magnification", &[
+        th("Aether Mist", "Crisp luminous top bar and a floating dock with a smooth wave", &[
             ("shell", "theme", "light"), ("shell", "accent", "2563EB"), ("shell", "mode", "3"),
             ("shell", "barcorners", "88"), ("shell", "corners", "80"), ("shell", "tbopacity", "58"),
             ("shell", "notchshape", "1"), ("shell", "notchstyle", "0"), ("shell", "notchopacity", "82"),
@@ -241,7 +241,7 @@ fn built_in() -> Vec<Theme> {
             ("shell", "tbcolor", "111424"), ("shell", "tbopacity", "86"), ("shell", "notchstyle", "3"),
             ("shell", "notchopacity", "88"), ("shell", "barzoom", "1"), ("files", "surface", "mica"),
         ]),
-        th("Familiar Windows", "Classic bottom taskbar without notch — crisp, fast, and instantly familiar", &[
+        th("Familiar Classic", "Classic bottom taskbar without notch — crisp, fast, and instantly familiar", &[
             ("shell", "theme", "system"), ("shell", "mode", "2"), ("shell", "barpos", "0"),
             ("shell", "iconsleft", "0"), ("shell", "tbopacity", "84"), ("shell", "corners", "60"),
             ("shell", "notch", "0"), ("shell", "widgets", "0"), ("shell", "alttab", "0"),
@@ -1171,7 +1171,8 @@ pub fn apply_theme_by_name(store: &Store, name: &str) -> Result<String, String> 
     refresh();
     let idx = {
         let list = LIST.lock().unwrap_or_else(|e| e.into_inner());
-        list.iter().position(|(th, _)| th.name.eq_ignore_ascii_case(name))
+        let named = |name: &str| list.iter().position(|(th, _)| th.name.eq_ignore_ascii_case(name));
+        named(name).or_else(|| named(crate::themepack::name_now(name)?))
     };
     match idx {
         Some(i) => apply_theme(store, i),

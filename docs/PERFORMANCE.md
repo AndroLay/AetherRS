@@ -16,7 +16,7 @@ Every number in this document was measured directly on real Windows 11 x64 syste
 
 | Component / Workload | Measured Private RAM | Measured CPU / GPU / Latency | Environment | Notes |
 | --- | :---: | :---: | --- | --- |
-| **Desktop shell idle (`aethershell.exe`)** | **19.0 – 25.6 MB** *(clean VM)*<br>**25 – 50 MB** *(active laptop)* | **0.94% of 1 core** *(VM software D2D)*<br>**~0.4 – 0.6%** *(GPU laptop)*<br>**0.0% GPU idle** | VMware Win11 `1440×900` & Physical Laptop | Includes Floating Dock + macOS Magnification, Live Behind-Window Acrylic Glass (2s non-forced capture throttle), Start Menu, Notch, Quick Settings, Widgets, Notification Worker. |
+| **Desktop shell idle (`aethershell.exe`)** | **19.0 – 25.6 MB** *(clean VM)*<br>**25 – 50 MB** *(active laptop)* | **0.94% of 1 core** *(VM software D2D)*<br>**~0.4 – 0.6%** *(GPU laptop)*<br>**0.0% GPU idle** | VMware Win11 `1440×900` & Physical Laptop | Includes Floating Dock + Magnification, Live Behind-Window Acrylic Glass (2s non-forced capture throttle), Start Menu, Notch, Quick Settings, Widgets, Notification Worker. |
 | **Notepad (`aethernotepad.exe`)** | **2.43 MB** *(16.3 MB WS)* | **`0.00%` CPU idle** (`dCPU_5s = 0.000s`)<br>**`0.0%` GPU idle** | VMware Win11 `1440×900` (`v0.7.1`) | Caret blink timer (`TIMER_CARET`) now pauses automatically on `WM_ACTIVATE(WA_INACTIVE)` and `WM_SIZE(SIZE_MINIMIZED)` (down from ~1.56–3.45% continuous background CPU in 0.7.1). |
 | **Resource Governor (`aethergov.exe`)** | **1.7 MB** *(2.9 MB WS)* | **~0.12% CPU avg** over 25h uptime<br>**0.0% GPU** | Physical Laptop (`v0.7.1`) | Adaptive sleep doubles polling interval when system RAM is comfortable (`tier == 0`). |
 | **File Explorer (`aetherfiles.exe`)** | **16.3 MB** *(120-file `.exe`/`.msi` folder)* | 500 warm LRU icon lookups **< 100 ms** (100% cache hit), **0.0% idle CPU/GPU** | VMware Win11 & `o1_o5_units` benchmark | Async 2-worker COM-STA icon pipeline + `FileIconInit(TRUE)` + bounded LRU (`<= 2048` entries). |
@@ -51,4 +51,3 @@ Every number in this document was measured directly on real Windows 11 x64 syste
 - **Microsoft Store / UWP apps:** Some Store apps require Windows Explorer's immersive shell (`windows_compat/store_host.rs`). AetherRS launches Explorer quietly on demand and releases it when those apps close.
 - **AetherRS Store & Add-ons:** When closed, Store uses **0 processes, 0 MB RAM, 0% CPU**. Installed themes and Stage 1 add-ons are data-only manifests with zero background execution.
 - **GPU-dependent workloads:** 4K hardware video decode, 120–144 Hz refresh pacing, and Game Bar capture depend on physical GPU hardware and are not representative on software-rendered VMs.
-

@@ -470,7 +470,7 @@ pub enum Act {
     AddonRemove(usize),
     /// Convert a local Linux SVG/PNG icon theme folder into an installable `.aetherpack`.
     ConvertIconTheme,
-    /// KDE-Plasma-style Store & Add-ons (`X4`, `X6`, `X9`, `X10`, `X5`).
+    /// Store & Add-ons (`X4`, `X6`, `X9`, `X10`, `X5`).
     StoreInstallCatalog(usize),
     StoreInstallFile,
     StoreUninstallPkg(usize),
@@ -1175,9 +1175,9 @@ fn all_pages() -> Vec<Page> {
                     opts: &[("0", "Off"), ("1", "Top"), ("2", "Left"), ("3", "Right"), ("4", "Bottom")],
                 })
                 .i('\u{E90D}'),
-                item("shell", "barzoom", "Dock magnification", "Disabled, Subtle (single icon lift, fixed dock), or Full (macOS wave across neighbors)", Kind::Choice {
+                item("shell", "barzoom", "Dock magnification", "Disabled, Subtle (single icon lift, fixed dock), or Full (a wave across the neighbors)", Kind::Choice {
                     def: "1",
-                    opts: &[("0", "Disabled"), ("1", "Subtle"), ("2", "Full (macOS)")],
+                    opts: &[("0", "Disabled"), ("1", "Subtle"), ("2", "Full")],
                 })
                 .i('\u{E8A3}')
                 .g("Dock magnification"),
@@ -1196,7 +1196,7 @@ fn all_pages() -> Vec<Page> {
                     .i('\u{E945}')
                     .g("Dock magnification")
                     .req("shell", "barzoom", "!0", "1"),
-                item("shell", "barzoom_len", "Dock length behavior", "Fixed keeps the Dock footprint constant; Dynamic expands smoothly like macOS", Kind::Choice {
+                item("shell", "barzoom_len", "Dock length behavior", "Fixed keeps the Dock footprint constant; Dynamic grows smoothly with the wave", Kind::Choice {
                     def: "1",
                     opts: &[("0", "Fixed"), ("1", "Dynamic")],
                 })

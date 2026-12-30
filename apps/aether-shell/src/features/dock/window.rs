@@ -86,7 +86,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             if (pi == 0 && crate::features::bar_place::dock_look())
                 || (pi < NBOTTOM && (MODE.get() == MODE_SEGMENTED || aether_shell_rt::prefs::BAR_ZOOM.get() > 0))
             {
-                // Track live cursor coordinate along the taskbar for rim shine & macOS wave magnification.
+                // Track live cursor coordinate along the taskbar for rim shine and the wave.
                 let nx = crate::features::bar_place::along(pi, lp_x(lp), lp_y(lp)) as f32;
                 let hx = DOCK_HX.get();
                 let hp = crate::features::dock::state::DOCK_HPILL.get();

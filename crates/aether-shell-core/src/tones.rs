@@ -77,7 +77,7 @@ fn notes(tone: &str) -> Option<(f32, Vec<Note>)> {
     })
 }
 
-/// Build a short, soft pitch-scaled volume tick WAV (macOS/Fluent pop style) for volume up/down feedback.
+/// Build a short, soft pitch-scaled volume tick WAV for volume up/down feedback.
 pub fn volume_tick_wav(vol_pct: i32, sound_vol: u32) -> Option<Vec<u8>> {
     if sound_vol == 0 || vol_pct <= 0 {
         return None;

@@ -434,6 +434,18 @@ pub fn folder_of(themes: &Path, name: &str) -> Option<PathBuf> {
     plain.then(|| themes.join(name)).filter(|p| p.join(LOOK_FILE).is_file())
 }
 
+/// Themes and Store packs that had another name before 0.8, for lists and links that still use it.
+pub fn name_now(old: &str) -> Option<&'static str> {
+    // names-ok: the old names have to be here, and only here.
+    const OLD: [(&str, &str); 4] = [
+        ("macOS Frost", "Aether Mist"),       // names-ok
+        ("theme-macos-frost", "Aether Mist"), // names-ok
+        ("macos-frost", "Aether Mist"),       // names-ok
+        ("Familiar Windows", "Familiar Classic"), // names-ok
+    ];
+    OLD.iter().find(|(o, _)| o.eq_ignore_ascii_case(old)).map(|(_, new)| *new)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

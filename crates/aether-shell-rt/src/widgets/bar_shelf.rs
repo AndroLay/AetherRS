@@ -127,7 +127,7 @@ fn bar_rows() -> [(&'static str, String); BAR_ROWS] {
         .into()),
         ("Corners", if classic { String::new() } else if b.round == 0 { "Square".into() } else { own(b.round) }),
         ("Hide", ["Never", "Always", "When covered"][b.hide.clamp(0, 2) as usize].into()),
-        ("Magnification", ["Off", "Subtle", "macOS Wave"][b.zoom.clamp(0, 2) as usize].into()),
+        ("Magnification", ["Off", "Subtle", "Wave"][b.zoom.clamp(0, 2) as usize].into()),
         // The last place: what matters most in this style.
         match b.mode {
             MODE_SPLIT => ("Top bar", own(b.top)),
