@@ -5420,3 +5420,6 @@ Distance of the top bar from the edge = Расстояние верхней па
 Side of the mark = Сторона метки
 Opposite = Противоположная
 Dual floating panels & live telemetry = Две парящие панели и живые показатели
+Edge of the dock = Край дока
+Position of the dock = Положение дока
+Which edge the dock is at while a bar is at the top = У какого края находится док, когда сверху есть панель

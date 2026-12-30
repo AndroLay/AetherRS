@@ -1135,7 +1135,14 @@ fn all_pages() -> Vec<Page> {
                     def: "0",
                     opts: &[("0", "Bottom"), ("1", "Top"), ("2", "Left"), ("3", "Right")],
                 })
-                .i('\u{E74A}'),
+                .i('\u{E74A}')
+                .req("shell", "mode", "!3", "1"),
+                item("shell", "dockside", "Position of the dock", "Which edge the dock is at while a bar is at the top", Kind::Choice {
+                    def: "0",
+                    opts: &[("0", "Bottom"), ("1", "Left"), ("2", "Right")],
+                })
+                .i('\u{E74A}')
+                .req("shell", "mode", "3", "1"),
                 item("shell", "barhide", "Visibility mode", "Always visible, Auto hide, Dodge windows (stays visible on empty desktop), or Windows can cover", Kind::Choice {
                     def: "0",
                     opts: &[("0", "Always visible"), ("1", "Auto hide"), ("2", "Dodge windows"), ("3", "Windows can cover")],

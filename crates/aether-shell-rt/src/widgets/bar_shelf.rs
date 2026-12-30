@@ -1,5 +1,6 @@
 //! The page of the shelf with the parts of the taskbar and its settings.
 
+use crate::bar_fields::Look;
 use crate::bar::{MODE_CLASSIC, MODE_SEGMENTED, MODE_SPLIT};
 use crate::bar_plan::{self, Part, Setup};
 use crate::battery::HAS_BAT;
@@ -103,6 +104,15 @@ pub(super) fn bar_shelf_layout(fw: f32) -> (Option<D2D_RECT_F>, Vec<D2D_RECT_F>,
     (panel, rects, (all - (v.right - v.left)).max(0.0))
 }
 
+/// The edge that can be chosen: that of the taskbar, or of the dock below an upper bar.
+fn edge_shown(b: &Setup) -> usize {
+    match (b.mode, b.looks.get(Look::DockSide)) {
+        (MODE_SPLIT, 0) => 0,
+        (MODE_SPLIT, side) => side.clamp(1, 2) as usize + 1,
+        _ => b.edge.clamp(0, 3) as usize,
+    }
+}
+
 /// Rows of the panel: name and value. The value is empty when it makes no difference in this style.
 fn bar_rows() -> [(&'static str, String); BAR_ROWS] {
     let b = bar_setup();
@@ -110,7 +120,7 @@ fn bar_rows() -> [(&'static str, String); BAR_ROWS] {
     let own = |n: i32| crate::lang::keep(&format!("{n}%")).to_string();
     [
         ("Style", ["Segmented", "Dock", "Classic", "Top bar and dock"][b.mode.clamp(0, 3) as usize].into()),
-        ("Edge", if b.mode == MODE_SPLIT { String::new() } else { ["Bottom", "Top", "Left", "Right"][b.edge.clamp(0, 3) as usize].into() }),
+        ("Edge", ["Bottom", "Top", "Left", "Right"][edge_shown(&b)].into()),
         ("Side", match (if classic { b.icons_left as i32 } else { b.align }, bar_side() != 0) {
             (1, false) => "Left",
             (1, true) => "Top",
@@ -197,7 +207,12 @@ pub(super) fn bar_step(hit: i32) {
     match (hit - T_BAR_STEP) / 2 {
         0 => b.mode = (b.mode + d).rem_euclid(4),
         // Around the screen: bottom, left, top, right.
-        1 if b.mode != MODE_SPLIT => {
+        1 if b.mode == MODE_SPLIT => {
+            // Around the screen without the top: left, bottom, right.
+            let at = [1, 0, 2][b.looks.get(Look::DockSide).clamp(0, 2) as usize];
+            b.looks.set(Look::DockSide, [1, 0, 2][(at + d).rem_euclid(3) as usize]);
+        }
+        1 => {
             const ROUND: [i32; 4] = [0, 2, 1, 3];
             let at = ROUND.iter().position(|e| *e == b.edge).unwrap_or(0) as i32;
             b.edge = ROUND[(at + d).rem_euclid(4) as usize];
@@ -216,7 +231,8 @@ pub(super) fn bar_step(hit: i32) {
         }
         5 => {
             // Off, then every edge the first taskbar leaves free. `bar2` counts top, left, right, bottom.
-            let taken: &[i32] = if b.mode == MODE_SPLIT { &[4, 1] } else { &[[4, 1, 2, 3][b.edge.clamp(0, 3) as usize]] };
+            let main = [4, 1, 2, 3][edge_shown(&b)];
+            let taken = [main, if b.mode == MODE_SPLIT { 1 } else { main }];
             let free: Vec<i32> = [0, 1, 2, 4, 3].into_iter().filter(|e| !taken.contains(e)).collect();
             let now = second_edge().map_or(0, |e| [4, 1, 2, 3][e.clamp(0, 3) as usize]);
             let at = free.iter().position(|e| *e == now).unwrap_or(0) as i32;
@@ -254,7 +270,8 @@ fn bar_on_second(order: &[Part]) -> bool {
 pub(super) fn bar_reset() {
     // The kind of taskbar and its edge stay: they say where it is, not how it was changed.
     let now = bar_setup();
-    let b = Setup { mode: now.mode, edge: now.edge, ..Setup::usual() };
+    let mut b = Setup { mode: now.mode, edge: now.edge, ..Setup::usual() };
+    b.looks.set(Look::DockSide, now.looks.get(Look::DockSide));
     if b == bar_setup() {
         return;
     }
@@ -284,7 +301,7 @@ fn bar_sketch(x: f32, y: f32, i: usize, pal: &Palette) {
         _ => (0.2, 0.8),
     };
     let split = b.mode == MODE_SPLIT;
-    let edge = if split { 0 } else { b.edge };
+    let edge = edge_shown(&b) as i32;
     let main = |a: f32| {
         if split {
             box_(0.0, 0.0, w, bar * 0.8, pal.accent, a);

@@ -77,6 +77,7 @@ pub enum Look {
     DeskAdd,
     TopGap,
     MarkSide,
+    DockSide,
     TitleLen,
 }
 
@@ -161,9 +162,10 @@ const VISIBLE: Kind = Kind::Choice(&["Always visible", "Auto hide", "Dodge windo
 const PERCENT: Kind = range(SIZES.0, SIZES.1, 1, "%");
 
 /// The order here is the order on the screen.
-pub static FIELDS: [Field; 69] = [
+pub static FIELDS: [Field; 70] = [
     own("mode", "Kind", At::Place, Kind::Choice(&["Segmented", "Dock", "Classic", "Top bar and dock"]), 1, |b| b.mode, |b, v| b.mode = v),
     own("barpos", "Edge of the screen", At::Place, Kind::Choice(&["Bottom", "Top", "Left", "Right"]), 0, |b| b.edge, |b, v| b.edge = v),
+    look(Look::DockSide, "dockside", "Edge of the dock", At::Place, Kind::Choice(&["Bottom", "Left", "Right"]), 0),
     own("baralign", "Side", At::Place, Kind::Choice(&["Middle", "Left", "Right"]), 0, |b| b.align, |b, v| b.align = v),
     own("bar2", "Second taskbar", At::Place, Kind::Choice(&["Off", "Top", "Left", "Right", "Bottom"]), 0, |b| b.second, |b, v| b.second = v),
     own("iconsleft", "Icons on the left", At::Place, Kind::Switch, 0, |b| b.icons_left as i32, |b, v| b.icons_left = v != 0),
@@ -320,6 +322,7 @@ impl Field {
         let l = |l: Look| b.looks.get(l);
         match self.key {
             "barpos" => b.mode != SPLIT,
+            "dockside" => b.mode == SPLIT,
             "baralign" | "barlen" | "bardist" | "barshape" | "barframe" => b.mode != CLASSIC,
             "barcorners" => b.mode != CLASSIC && !matches!(l(Look::Shape), shape::LINE | shape::CLEAR),
             "barglow" => !matches!(b.mode, CLASSIC | SEGMENTED),

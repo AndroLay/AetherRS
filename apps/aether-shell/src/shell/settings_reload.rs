@@ -199,7 +199,7 @@ pub fn settings_reload() -> bool {
     let (old_mode, old_small, old_theme, old_light) = (MODE.get(), SMALL.get(), THEME_PREF.get(), LIGHT.get());
     let (old_bar_top, old_bar_side, old_bar_hide, old_bar_hide_top, old_bar_zoom, old_bar_zoom_len, old_bar_icon_sz, old_edge, old_top_edge) = (
         aether_shell_rt::prefs::BAR_TOP.get(),
-        aether_shell_rt::prefs::BAR_SIDE.get(),
+        crate::features::bar_place::bar_side(),
         crate::features::dock::hide::BAR_HIDE.get(),
         aether_shell_rt::prefs::BAR_HIDE_TOP.get(),
         aether_shell_rt::prefs::BAR_ZOOM.get(),
@@ -219,7 +219,7 @@ pub fn settings_reload() -> bool {
     let lang_changed = crate::lang::version() != old_lang;
     let bar_geometry_changed = MODE.get() != old_mode
         || aether_shell_rt::prefs::BAR_TOP.get() != old_bar_top
-        || aether_shell_rt::prefs::BAR_SIDE.get() != old_bar_side
+        || crate::features::bar_place::bar_side() != old_bar_side
         || crate::features::dock::hide::BAR_HIDE.get() != old_bar_hide
         || aether_shell_rt::prefs::BAR_HIDE_TOP.get() != old_bar_hide_top
         || aether_shell_rt::prefs::BAR_ZOOM.get() != old_bar_zoom

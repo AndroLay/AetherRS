@@ -1021,7 +1021,7 @@ impl App {
         // A taskbar at the top moves the notch and the widgets down.
         let push = if self.val("mode", "1") == "3" || on("barpos", "0") { if self.val("mode", "1") == "1" || self.val("mode", "1") == "0" { 56.0 } else { 40.0 } } else { 0.0 };
         if on("widgets", "1") {
-            let aside = if self.val("barpos", "0") == "2" && self.val("mode", "1") != "3" { 52.0 } else { 0.0 };
+            let aside = if self.bar_stands() == 1 { 52.0 } else { 0.0 };
             let c = rf(r.left + 18.0 + aside, r.top + 18.0 + push, r.left + 138.0 + aside, r.top + 82.0 + push);
             self.fill(c, 12.0, alpha(ui, 0.74));
             self.text(&time, &self.fonts.title, rf(c.left + 14.0, c.top + 4.0, c.right, c.top + 42.0), ink);
@@ -1194,13 +1194,19 @@ impl App {
             (_, "2") => r.bottom,
             _ => r.bottom - 12.0,
         };
-        let stands = match self.val("barpos", "0").as_str() {
-            "2" => 1,
-            "3" => 2,
-            _ => 0,
-        };
-        if stands != 0 && !split {
-            // At the side: everything in one column.
+        let stands = self.bar_stands();
+        if stands != 0 {
+            // At the side: everything in one column. With an upper bar, the clock is there.
+            let whole = r;
+            let mut r = r;
+            if split {
+                r.top += high;
+                self.fill(rf(r.left, whole.top, r.right, r.top), 0.0, bar);
+                if clock {
+                    self.text(&time, &self.fonts.pill, rf(r.right - last - 16.0, whole.top, r.right - 16.0, r.top), on_bar);
+                }
+            }
+            let clock = clock && !split;
             let n = 1 + search as usize + apps.len() + clock as usize;
             let step = step.min((r.bottom - r.top - 24.0) / n as f32);
             let icon = icon.min(step - 6.0);
@@ -1240,6 +1246,7 @@ impl App {
             if clock {
                 self.text(&time, &self.fonts.pill, rf(l, row(n - 1) - 12.0, l + high, row(n - 1) + 12.0), on_bar);
             }
+            let r = whole;
             self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 13.5, p.line, 1.0);
             return;
         }
@@ -1436,6 +1443,16 @@ impl App {
         (s[..cut].to_string(), Some(s[cut + 1..].to_string()))
     }
 
+    /// Does the taskbar (or the dock below an upper bar) stand at the left (1) or right (2) side?
+    fn bar_stands(&self) -> i32 {
+        let split = self.val("mode", "1") == "3";
+        match (split, self.val(if split { "dockside" } else { "barpos" }, "0").as_str()) {
+            (true, "1") | (false, "2") => 1,
+            (true, "2") | (false, "3") => 2,
+            _ => 0,
+        }
+    }
+
     /// A notification and the volume on the small desktop, where the settings put them outside the notch.
     fn draw_pops(&self, r: D2D_RECT_F, ui: D2D1_COLOR_F, ink: D2D1_COLOR_F, accent: D2D1_COLOR_F, push: f32) {
         let on = |key: &str, def: &str| self.val(key, def) == "1";
@@ -1448,14 +1465,14 @@ impl App {
             }
             _ => (alpha(ui, 0.78), ink, accent),
         };
-        let side = self.val("barpos", "0");
+        let side = self.bar_stands();
         // The room between the taskbars.
-        let low = if matches!(side.as_str(), "1" | "2" | "3") && self.val("mode", "1") != "3" { 10.0 } else { 58.0 };
+        let low = if side != 0 || on("barpos", "0") && self.val("mode", "1") != "3" { 10.0 } else { 58.0 };
         let (top, bottom) = (r.top + push + 10.0, r.bottom - low);
         if on("notchnotif", "1") && (on("notifstyle", "0") || !notch) {
             let at = self.val("notifpos", "0");
             let (w, h) = (136.0, 36.0);
-            let l = if matches!(at.as_str(), "2" | "3") { r.left + 14.0 + if side == "2" { 46.0 } else { 0.0 } } else { r.right - 14.0 - w - if side == "3" { 46.0 } else { 0.0 } };
+            let l = if matches!(at.as_str(), "2" | "3") { r.left + 14.0 + if side == 1 { 46.0 } else { 0.0 } } else { r.right - 14.0 - w - if side == 2 { 46.0 } else { 0.0 } };
             let t = if matches!(at.as_str(), "1" | "3") { top } else { bottom - h };
             self.fill(rf(l, t, l + w, t + h), 9.0, back);
             self.stroke(rf(l + 0.5, t + 0.5, l + w - 0.5, t + h - 0.5), 8.5, alpha(ink, 0.12), 1.0);
@@ -1471,7 +1488,7 @@ impl App {
         let track = alpha(ink, 0.2);
         match hud.as_str() {
             "2" => {
-                let (l, m) = (r.right - 40.0 - if side == "3" { 46.0 } else { 0.0 }, (top + bottom) * 0.5 - 14.0);
+                let (l, m) = (r.right - 40.0 - if side == 2 { 46.0 } else { 0.0 }, (top + bottom) * 0.5 - 14.0);
                 self.fill(rf(l, m - 34.0, l + 20.0, m + 34.0), 10.0, back);
                 self.fill(rf(l + 8.0, m - 25.0, l + 12.0, m + 25.0), 2.0, track);
                 self.fill(rf(l + 8.0, m - 5.0, l + 12.0, m + 25.0), 2.0, fill);

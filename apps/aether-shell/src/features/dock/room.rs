@@ -1,6 +1,6 @@
 //! The room the taskbar keeps free on the screen: an app bar beside Explorer, the work area as the shell.
 
-use windows::Win32::UI::Shell::{ABE_BOTTOM, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
+use windows::Win32::UI::Shell::{ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
 use aether_shell_rt::ids::WM_APPBAR;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::session::{AB_REG, QUITTING, SHELL_MODE, explorer_up};
@@ -21,10 +21,11 @@ static AB_LAST_EDGE: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(u32::MAX));
 static AB_IN_SETPOS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 /// Dedicated visible-but-transparent (alpha=0, click-through) AppBar proxy windows so Windows 11's
 /// `explorer.exe` AppBar manager always sees `IsWindowVisible(h) == TRUE` and matching `GetWindowRect(h)`
-/// for BOTH primary (top/bottom/left/right) and secondary (bottom dock in Split mode) AppBars.
+/// for BOTH primary (top/bottom/left/right) and secondary (the dock in Split mode) AppBars.
 static AB_MAIN_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 static AB_EXTRA_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
-static AB_EXTRA_REG: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+/// The edge `AB_EXTRA_WND` is registered at.
+static AB_EXTRA_REG: SyncCell<Cell<Option<u32>>> = SyncCell::new(Cell::new(None));
 static AB_EXTRA_LAST_RC: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
 /// Work area recorded right before the last forced AppBar change, so `refit_after_appbar()` compares
 /// against the real previous work area instead of `tmon.monitor` (which otherwise remapped centered
@@ -127,7 +128,7 @@ fn app_bar_extra_ensure() -> HWND {
 
 fn app_bar_extra_remove() {
     let h = AB_EXTRA_WND.get();
-    if AB_EXTRA_REG.get() && !h.0.is_null() {
+    if AB_EXTRA_REG.get().is_some() && !h.0.is_null() {
         let mut ab = APPBARDATA {
             cbSize: std::mem::size_of::<APPBARDATA>() as u32,
             hWnd: h,
@@ -135,21 +136,32 @@ fn app_bar_extra_remove() {
         };
         crate::features::explorer_bar::explorer_appbar_msg(ABM_REMOVE, &mut ab);
     }
-    AB_EXTRA_REG.set(false);
+    AB_EXTRA_REG.set(None);
     AB_EXTRA_LAST_RC.set(RECT::default());
 }
 
-fn app_bar_extra_set_bottom(mon: RECT, reserve: i32, force: bool) -> bool {
-    if reserve <= 0 {
-        let was = AB_EXTRA_REG.get();
+/// Takes the second registration back. True when there was one.
+fn app_bar_extra_end() -> bool {
+    let was = AB_EXTRA_REG.get().is_some();
+    if was {
         app_bar_extra_remove();
-        return was;
+    }
+    was
+}
+
+/// Keeps `reserve` pixels free for the dock at its edge, beside the upper bar. True when something changed.
+fn app_bar_extra_set(mon: RECT, edge: u32, reserve: i32, force: bool) -> bool {
+    if reserve <= 0 {
+        return app_bar_extra_end();
+    }
+    if AB_EXTRA_REG.get().is_some_and(|e| e != edge) {
+        app_bar_extra_remove(); // the same as for the first one: another edge is another registration
     }
     let h = app_bar_extra_ensure();
     if h.0.is_null() {
         return false;
     }
-    if !AB_EXTRA_REG.get() {
+    if AB_EXTRA_REG.get().is_none() {
         let mut ab = APPBARDATA {
             cbSize: std::mem::size_of::<APPBARDATA>() as u32,
             hWnd: h,
@@ -158,7 +170,7 @@ fn app_bar_extra_set_bottom(mon: RECT, reserve: i32, force: bool) -> bool {
         if crate::features::explorer_bar::explorer_appbar_msg(ABM_NEW, &mut ab) == 0 {
             return false;
         }
-        AB_EXTRA_REG.set(true);
+        AB_EXTRA_REG.set(Some(edge));
         AB_EXTRA_LAST_RC.set(RECT::default());
     }
     if force {
@@ -168,20 +180,30 @@ fn app_bar_extra_set_bottom(mon: RECT, reserve: i32, force: bool) -> bool {
     let mut ab = APPBARDATA {
         cbSize: std::mem::size_of::<APPBARDATA>() as u32,
         hWnd: h,
-        uEdge: ABE_BOTTOM,
-        rc: RECT { left: mon.left, top: sh - reserve, right: mon.right, bottom: sh },
+        uEdge: edge,
+        rc: match edge {
+            ABE_LEFT => RECT { right: mon.left + reserve, ..mon },
+            ABE_RIGHT => RECT { left: mon.right - reserve, ..mon },
+            _ => RECT { top: sh - reserve, ..mon },
+        },
         ..Default::default()
     };
     crate::features::explorer_bar::explorer_appbar_msg(ABM_QUERYPOS, &mut ab);
-    let (want_top, want_bottom) = crate::ui_logic::w12_appbar_bottom_span(sh, ab.rc.bottom, reserve);
-    let want = RECT { left: mon.left, top: want_top, right: mon.right, bottom: want_bottom };
+    let want = match edge {
+        ABE_LEFT => RECT { right: ab.rc.left + reserve, ..ab.rc },
+        ABE_RIGHT => RECT { left: ab.rc.right - reserve, ..ab.rc },
+        _ => {
+            let (top, bottom) = crate::ui_logic::w12_appbar_bottom_span(sh, ab.rc.bottom, reserve);
+            RECT { top, bottom, ..mon }
+        }
+    };
     if !unsafe { EqualRect(&AB_EXTRA_LAST_RC.get(), &want) }.as_bool() {
         ab.rc = want;
         crate::features::explorer_bar::explorer_appbar_msg(ABM_SETPOS, &mut ab);
         AB_EXTRA_LAST_RC.set(want);
         crate::log::log(&format!(
-            "AppBar extra: SETPOS bottom top={} bottom={} (result {}..{})",
-            want.top, want.bottom, ab.rc.top, ab.rc.bottom
+            "AppBar extra: SETPOS edge={} x={}..{} y={}..{}",
+            edge, want.left, want.right, want.top, want.bottom
         ));
         return true;
     }
@@ -311,16 +333,9 @@ fn app_bar_set_pos_ex(force: bool) {
     }
     let [bottom_res, over, left, right] = super::hide::space(crate::features::bar_place::main_reserved());
     let mut updated = false;
-    if left + right > 0 {
-        if AB_EXTRA_REG.get() {
-            app_bar_extra_remove();
-            updated = true;
-        }
-        let edge = if left > 0 {
-            windows::Win32::UI::Shell::ABE_LEFT
-        } else {
-            windows::Win32::UI::Shell::ABE_RIGHT
-        };
+    if left + right > 0 && !crate::features::bar_place::bar_on_top() {
+        updated |= app_bar_extra_end();
+        let edge = if left > 0 { ABE_LEFT } else { ABE_RIGHT };
         app_bar_ensure_edge(edge);
         let mut ab = APPBARDATA {
             cbSize: std::mem::size_of::<APPBARDATA>() as u32,
@@ -348,7 +363,7 @@ fn app_bar_set_pos_ex(force: bool) {
         }
     } else if crate::features::bar_place::bar_on_top() {
         // Reserve the top bar on `AB_MAIN_WND`; when "Top bar and dock" (`MODE_SPLIT`) is active, also
-        // reserve the bottom dock via `AB_EXTRA_WND` so BOTH edges stay clear of windows.
+        // reserve the dock via `AB_EXTRA_WND` so BOTH edges stay clear of windows.
         let top_edge = windows::Win32::UI::Shell::ABE_TOP;
         app_bar_ensure_edge(top_edge);
         let mut ab = APPBARDATA {
@@ -370,19 +385,14 @@ fn app_bar_set_pos_ex(force: bool) {
                 rc.top, rc.bottom, ab.rc.top, ab.rc.bottom
             ));
         }
-        if bottom_res > 0 {
-            if app_bar_extra_set_bottom(mon, bottom_res, force) {
-                updated = true;
-            }
-        } else if AB_EXTRA_REG.get() {
-            app_bar_extra_remove();
-            updated = true;
-        }
+        let (edge, reserve) = match (left, right) {
+            (1.., _) => (ABE_LEFT, left),
+            (_, 1..) => (ABE_RIGHT, right),
+            _ => (ABE_BOTTOM, bottom_res),
+        };
+        updated |= app_bar_extra_set(mon, edge, reserve, force);
     } else {
-        if AB_EXTRA_REG.get() {
-            app_bar_extra_remove();
-            updated = true;
-        }
+        updated |= app_bar_extra_end();
         app_bar_ensure_edge(ABE_BOTTOM);
         let sh = mon.bottom;
         let reserve = reserve_h();

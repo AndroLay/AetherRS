@@ -45,9 +45,9 @@ pub fn bar_on_top() -> bool {
 }
 
 /// Does the taskbar stand at the left (1) or right (2) side of the screen? 0 = it lies at the top or bottom.
-/// "Top bar and dock" always lies.
+/// With "Top bar and dock" that is the dock; its upper bar always lies.
 pub fn bar_side() -> i32 {
-    if MODE.get() == aether_shell_rt::bar::MODE_SPLIT { 0 } else { aether_shell_rt::prefs::BAR_SIDE.get() }
+    if split() { look(Look::DockSide) } else { aether_shell_rt::prefs::BAR_SIDE.get() }
 }
 
 /// The edge of the screen this part of the taskbar is at: 0 bottom, 1 top, 2 left, 3 right. -1 = it is no taskbar.
@@ -81,14 +81,14 @@ pub fn side_of(pi: i32) -> i32 {
 
 /// The edge from which panels open that no button asked for.
 fn main_edge() -> i32 {
-    if bar_side() != 0 { bar_side() + 1 } else { bar_on_top() as i32 }
+    if bar_side() != 0 && !split() { bar_side() + 1 } else { bar_on_top() as i32 }
 }
 
 /// The edge of the second taskbar, when there is one. It is there while something is on it, and while it is arranged.
 pub fn second_edge() -> Option<i32> {
-    let split = [0, 1];
+    let split = [edge_of(0), 1];
     let main = [main_edge()];
-    let edge = crate::bar_plan::second_edge(aether_shell_rt::prefs::BAR2.get(), if MODE.get() == aether_shell_rt::bar::MODE_SPLIT { &split } else { &main })?;
+    let edge = crate::bar_plan::second_edge(aether_shell_rt::prefs::BAR2.get(), if self::split() { &split } else { &main })?;
     let used = crate::shell::widgets::wg_is_edit_mode() || {
         let order = aether_shell_rt::prefs::BAR_ORDER.borrow();
         order.iter().skip_while(|p| **p != Part::Second).any(|p| *p != Part::Second && !p.spacer() && bar_on(*p))
@@ -142,11 +142,13 @@ fn margin_more() -> i32 {
 /// Screen space the first taskbar takes at each edge: bottom, top, left, right.
 pub fn main_reserved() -> [i32; 4] {
     let floating = bar_h() + s(MARGIN_B as f32) + s(aether_shell_rt::bar::RESERVE_GAP as f32) + margin_more();
-    if MODE.get() == aether_shell_rt::bar::MODE_SPLIT {
-        let gap = top_gap();
-        return [floating, slim_h() + if gap > 0 { gap + s(aether_shell_rt::bar::RESERVE_GAP as f32) } else { 0 }, 0, 0];
-    }
     let mut out = [0; 4];
+    if split() {
+        let gap = top_gap();
+        out[1] = slim_h() + if gap > 0 { gap + s(aether_shell_rt::bar::RESERVE_GAP as f32) } else { 0 };
+        out[edge_of(0) as usize] = floating;
+        return out;
+    }
     out[main_edge() as usize] = if MODE.get() == MODE_CLASSIC { bar_h() } else { floating };
     out
 }

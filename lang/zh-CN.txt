@@ -5420,3 +5420,6 @@ Distance of the top bar from the edge = 顶部栏与边缘的距离
 Side of the mark = 标记位置
 Opposite = 对侧
 Dual floating panels & live telemetry = 双悬浮面板与实时数据
+Edge of the dock = 程序坞所在边缘
+Position of the dock = 程序坞位置
+Which edge the dock is at while a bar is at the top = 顶部有栏时，程序坞位于哪一侧

@@ -5420,3 +5420,6 @@ Distance of the top bar from the edge = Jarak bilah atas dari tepi
 Side of the mark = Sisi tanda
 Opposite = Sebaliknya
 Dual floating panels & live telemetry = Dua panel melayang & data PC langsung
+Edge of the dock = Tepi dock
+Position of the dock = Posisi dock
+Which edge the dock is at while a bar is at the top = Di tepi mana dock berada saat ada bilah di atas

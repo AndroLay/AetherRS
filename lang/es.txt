@@ -5420,3 +5420,6 @@ Distance of the top bar from the edge = Distancia de la barra superior al borde
 Side of the mark = Lado de la marca
 Opposite = Opuesto
 Dual floating panels & live telemetry = Dos paneles flotantes y medidores en vivo
+Edge of the dock = Borde del dock
+Position of the dock = Posición del dock
+Which edge the dock is at while a bar is at the top = En qué borde está el dock cuando hay una barra arriba

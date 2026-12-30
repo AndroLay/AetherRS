@@ -385,11 +385,14 @@ impl Rows<'_, '_> {
             pen.c.fill(s, 4.0, pen.chip_hot);
             let ink = if on { pen.acc(1.0) } else { pen.ink(0.7) };
             let part = |l: f32, t: f32, w: f32, h: f32| pen.c.fill(studio_box(s.left + l, s.top + t, w, h), 1.5, ink);
+            if f.key == "dockside" {
+                part(0.0, 0.0, 50.0, 3.0);
+            }
             match (f.key, i) {
-                ("barpos", 0) => part(11.0, 26.0, 28.0, 3.5),
+                ("barpos" | "dockside", 0) => part(11.0, 26.0, 28.0, 3.5),
                 ("barpos", 1) => part(11.0, 2.5, 28.0, 3.5),
-                ("barpos", 2) => part(2.5, 6.0, 3.5, 20.0),
-                ("barpos", _) => part(44.0, 6.0, 3.5, 20.0),
+                ("barpos", 2) | ("dockside", 1) => part(2.5, 6.0, 3.5, 20.0),
+                ("barpos" | "dockside", _) => part(44.0, 6.0, 3.5, 20.0),
                 (_, 0) => {
                     part(3.0, 26.0, 8.0, 3.5);
                     part(14.0, 26.0, 22.0, 3.5);
@@ -493,7 +496,7 @@ fn studio_props_bar(pen: &Pen, r: CR) {
         }
         1 => {
             for f in FIELDS.iter().filter(|f| f.at == At::Place) {
-                if matches!(f.key, "mode" | "barpos") { rows.screens(f, &b) } else { rows.field(f, &b) }
+                if matches!(f.key, "mode" | "barpos" | "dockside") { rows.screens(f, &b) } else { rows.field(f, &b) }
             }
             rows.fields(At::Size, &b);
             if b.mode == MODE_SPLIT {

@@ -65,11 +65,13 @@ fn place_group(g: i32, pill: i32, start: f32) -> f32 {
 fn place_bottom() {
     let mon = crate::shell::monitors::target_monitor().monitor;
     let side = crate::features::bar_place::bar_side();
+    // A dock at the side begins below the upper bar.
+    let above = if split() { crate::features::bar_place::main_reserved()[1] } else { 0 };
     if side == 0 {
         place_bar(mon, crate::features::bar_place::bar_on_top() && !split());
     } else {
         // Standing is lying on a screen that is turned: the left side is its top.
-        place_bar(RECT { left: mon.top, top: mon.left, right: mon.bottom, bottom: mon.right }, side == 1);
+        place_bar(RECT { left: mon.top + above, top: mon.left, right: mon.bottom, bottom: mon.right }, side == 1);
         for p in PILLS.borrow_mut().iter_mut().take(NBOTTOM as usize).filter(|p| p.want) {
             (p.x, p.y, p.w, p.ht) = (p.y, p.x, p.ht, p.w);
         }

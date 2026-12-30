@@ -179,7 +179,7 @@ pub(super) fn bar_use(b: &Setup) {
 
 /// Something changed that decides how much of the screen the taskbar takes.
 fn bar_takes_more(b: &Setup, was: &Setup) -> bool {
-    let of = |b: &Setup| (b.size, b.icon_size, b.edge, b.second, b.top, b.hide, b.top_hide, b.looks.get(Look::Dist));
+    let of = |b: &Setup| (b.size, b.icon_size, b.edge, b.second, b.top, b.hide, b.top_hide, [Look::Dist, Look::TopGap, Look::DockSide].map(|l| b.looks.get(l)));
     of(b) != of(was)
 }
 
