@@ -21,7 +21,6 @@ unsafe extern "system" {
 }
 
 const SYSTEM_PROCESS_INFORMATION: u32 = 5;
-const SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION: u32 = 8;
 const STATUS_INFO_LENGTH_MISMATCH: i32 = 0xC000_0004u32 as i32;
 
 /// x64 SYSTEM_PROCESS_INFORMATION layout (without the trailing thread array).
@@ -166,30 +165,7 @@ pub fn system_times_full() -> (u64, u64, u64) {
     (iv, kv.saturating_sub(iv), kv + uv)
 }
 
-/// Per logical processor: (idle, total) so far, in 100 ns.
-pub fn core_times(n: usize) -> Vec<(u64, u64)> {
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    struct Sppi {
-        idle: i64,
-        kernel: i64,
-        user: i64,
-        _dpc: i64,
-        _int: i64,
-        _int_count: u32,
-        _pad: u32,
-    }
-    let mut v = vec![Sppi::default(); n.max(1)];
-    let mut need = 0u32;
-    let len = (v.len() * std::mem::size_of::<Sppi>()) as u32;
-    // SAFETY: local array with the length passed.
-    let st = unsafe { NtQuerySystemInformation(SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION, v.as_mut_ptr() as _, len, &mut need) };
-    if st < 0 {
-        return Vec::new();
-    }
-    // Kernel time already includes idle.
-    v.iter().map(|p| (p.idle as u64, (p.kernel + p.user) as u64)).collect()
-}
+pub use aether_core::procs::core_times;
 
 pub fn logical_cpus() -> usize {
     let mut si = SYSTEM_INFO::default();
