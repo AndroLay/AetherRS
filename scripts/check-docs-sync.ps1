@@ -33,7 +33,7 @@ foreach ($target in (@('README.md') + (Get-ChildItem 'lang\*.txt' | ForEach-Obje
 # Names of other companies and projects don't belong in what people read: documents, translations, and texts in the code.
 # A line that needs one says "names-ok" and why, or stands in the list of files where it is a plain fact.
 $names = [regex]'(?i)mac ?os|dynamic island|\bkde\b|plasma|\bgnome\b|hyprland|breeze glass|familiar windows'
-$facts = @('CONTRIBUTING.md', 'THIRD_PARTY_NOTICES.txt', 'docs/THEMES.md', 'docs/releases/v0.7.0.md')
+$facts = @('CONTRIBUTING.md', 'THIRD_PARTY_NOTICES.txt', 'docs/THEMES.md', 'docs/releases/v0.7.0.md', 'docs/releases/v0.7.1.md')
 $found = foreach ($f in (git ls-files '*.md' '*.toml' 'lang/*.txt' '*.rs')) {
     if ($facts -contains $f) { continue }
     $n = 0

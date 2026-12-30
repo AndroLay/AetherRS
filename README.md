@@ -3,8 +3,8 @@
   <h1>AetherRS</h1>
   <p><strong>A lightweight, deeply customizable desktop ecosystem for Windows — written in Rust.</strong></p>
   <p>
-    The familiar way of working on <strong>Windows</strong>, <strong>customization</strong> down to the smallest part, and smooth interaction,
-    on a native <strong>Rust + Win32 + Direct2D</strong> performance-first architecture.
+    Bringing together the familiarity and compatibility of <strong>Windows</strong>, deep <strong>customization</strong>,
+    polished <strong>interactions</strong>, and a native <strong>Rust + Win32 + Direct2D</strong> performance-first architecture.
   </p>
 
   <p>
@@ -43,7 +43,7 @@ Modern Windows ships a heavy web-backed desktop stack across Explorer, Widgets, 
 
 - **Native & Lightweight:** Written in pure Rust against Win32, Direct2D, DirectWrite, and WIC — no Electron, no Chromium, no WebView2 in the shell. The entire desktop shell runs in **~25 MB** private RAM with **0.0% idle GPU** usage.
 - **Deep Customization:** Drag desktop widgets, rearrange taskbar parts with visual previews, pick curated Global Themes, tune live behind-window Acrylic glass, and manage themes/packs in **Desktop Studio v2** and **AetherRS Store (Preview)**.
-- **Polished Interaction:** Smooth sinusoidal **Dock Magnification**, true **Live Behind-Window Acrylic Glass**, a notch for media, calendar & quick notes, and crisp 120fps-aware animations.
+- **Interaction Polish:** Smooth sinusoidal **Dock Magnification**, true **Live Behind-Window Acrylic Glass**, Aether Island / Notch for media, calendar & quick notes, and crisp 120fps-aware animations.
 - **Windows-First Compatibility & Safety:** Zero Windows system files are modified. Microsoft Store / UWP apps that need Explorer automatically launch it quietly in the background. A built-in watchdog (`aetherboot`) recovers automatically on crashes, and `Ctrl+Alt+Shift+Backspace` always restores Windows Explorer immediately.
 - **Privacy by Default:** Offline-first, zero telemetry, zero ads, no mandatory account. Your searches, notes, clipboard history, and files stay strictly on your machine.
 
@@ -57,7 +57,7 @@ Every clip below was recorded directly on Windows 11 x64 running **AetherRS 0.7.
 <tr>
 <td width="40%" valign="middle">
 
-### Live Acrylic Taskbar & Magnification
+### Live Acrylic Taskbar & Dock Magnification
 
 Choose a **Floating Dock**, **Classic Full Bar**, **Segmented Bar**, or **Top Bar + Dock** on any screen edge. Enable **dock magnification** with smooth parabolic hover waves and real-time **Live Behind-Window Acrylic Glass** that refracts open windows behind the bar.
 
@@ -108,7 +108,7 @@ Press **Win** and start typing. Start searches apps, Settings pages, local files
 <tr>
 <td width="40%" valign="middle">
 
-### Adaptive Notch
+### Adaptive Notch / Aether Island
 
 A compact, unobtrusive hub at the top edge of your display for **Media & Lyrics**, **Calendar**, **Quick Notes**, **Focus Timer**, **Downloads**, **Notifications**, and **Live Activities** (scriptable via `aether-island-ctl`). Supports pill, edge-attached hanging notch, or completely off with native corner notification cards.
 
@@ -274,7 +274,7 @@ AetherRS is modular — pick the full suite or only the tools you want in the in
 
 | Category | Applications | Highlights |
 | :--- | :--- | :--- |
-| **Desktop & Shell** | `aethershell.exe`, `aetherboot.exe`, `aetherwall.exe` | Floating Dock / Classic Bar, Magnification, Live Acrylic Glass, Start Menu, Notch / Island, Quick Settings, Desktop Studio v2, Workspaces, Clipboard History (`Win+V`), Emoji Picker (`Win+.`), Live Wallpaper (scenes & video with auto game-pause), crash watchdog. |
+| **Desktop & Shell** | `aethershell.exe`, `aetherboot.exe`, `aetherwall.exe` | Floating Dock / Classic Bar, Dock Magnification, Live Acrylic Glass, Start Menu, Notch / Island, Quick Settings, Desktop Studio v2, Workspaces, Clipboard History (`Win+V`), Emoji Picker (`Win+.`), Live Wallpaper (scenes & video with auto game-pause), crash watchdog. |
 | **Core Productivity** | `aetherfiles.exe`, `aethernotepad.exe`, `aethersearch.exe`, `aethercopy.exe` | Tabbed File Explorer + tags + checksums + lock inspector + fast ZIP/ZST/XZ; Multi-tab Markdown Notepad; Instant PC Search; Smart Copy/Move conflict dialog. |
 | **Media & Creation** | `aetherphotos.exe`, `aethermedia.exe`, `aethersnip.exe`, `aethercam.exe`, `aetherrec.exe` | Photos Gallery + Windows 11-style Image Editor; Media Player Visual Library; Snipping Tool with OCR & screen recording; Camera; Sound Recorder. |
 | **System & Optimization** | `aethersettings.exe`, `aethertaskmgr.exe`, `aethercleanup.exe`, `aethergov.exe`, `aethervol.exe`, `aetheradmin.exe` | Unified Settings; Task Manager; Disk Cleanup & duplicate finder; Adaptive Resource Governor (EcoQoS + memory/GPU priority); Per-App Volume Mixer; System Tools (undoable Registry Editor, Services, Sleep/Wake diagnostics). |
