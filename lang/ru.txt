@@ -5343,3 +5343,4 @@ Hide without music = Скрывать без музыки
 Song title = Название песни
 Busiest Apps = Самые активные приложения
 What uses the processor and memory most = Что больше всего занимает процессор и память
+Good night = Доброй ночи

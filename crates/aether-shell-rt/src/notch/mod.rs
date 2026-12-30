@@ -29,7 +29,7 @@ mod window;
 pub use crate::notifications::NtNotif;
 pub use edit::notch_enter_edit;
 pub use focus::{FOCUS_ID, focus_act, focus_beat, focus_end_if_due, focus_heard, focus_phase, focus_reset, focus_toggle, focus_view};
-pub use home::{greeting, sys_net_label_max};
+pub use home::sys_net_label_max;
 pub use hud::{notch_battery_alert, notch_plug, notch_power, notch_text, notch_volume};
 pub use messages::{notch_alert, notch_missing_app, notch_notify};
 pub use notes::note_append;

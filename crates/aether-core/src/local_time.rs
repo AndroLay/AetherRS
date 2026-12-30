@@ -29,9 +29,26 @@ pub fn ahead(utc: i64) -> i32 {
     if done.is_ok() { ((here - ticks) / TICKS) as i32 } else { 0 }
 }
 
+/// What to say at this hour. The notch and Settings greet with the same words.
+pub fn greeting(hour: u16) -> &'static str {
+    match hour {
+        0..=3 => "Good night",
+        4..=10 => "Good morning",
+        11..=17 => "Good afternoon",
+        _ => "Good evening",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_hour_has_its_greeting() {
+        for (hour, says) in [(0, "night"), (3, "night"), (4, "morning"), (10, "morning"), (11, "afternoon"), (17, "afternoon"), (18, "evening"), (23, "evening")] {
+            assert_eq!(greeting(hour), format!("Good {says}"), "{hour}");
+        }
+    }
 
     #[test]
     fn the_clock_here_is_never_far_from_utc() {

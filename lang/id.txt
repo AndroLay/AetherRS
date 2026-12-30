@@ -5343,3 +5343,4 @@ Hide without music = Sembunyikan saat tidak ada musik
 Song title = Judul lagu
 Busiest Apps = Aplikasi Tersibuk
 What uses the processor and memory most = Yang paling banyak memakai prosesor dan memori
+Good night = Selamat malam

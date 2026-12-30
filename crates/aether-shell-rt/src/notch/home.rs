@@ -93,15 +93,6 @@ pub(super) fn nt_home_media(l: f32, t: f32, r: f32, b: f32) {
     nt_transport((l + r) * 0.5, cy + sf(6.0), sf(19.0), sf(15.0), sf(46.0), tone);
 }
 
-/// Greeting for the clock card.
-pub fn greeting(hour: u16) -> &'static str {
-    match hour {
-        5..=10 => "Good morning",
-        11..=16 => "Good afternoon",
-        _ => "Good evening",
-    }
-}
-
 // The greeting: the time, the date and the next calendar event. It is always there and has nothing to do with music.
 pub(super) fn nt_home_clock(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
@@ -110,7 +101,7 @@ pub(super) fn nt_home_clock(l: f32, t: f32, r: f32, b: f32) {
     let pad = sf(16.0);
     let x = l + pad;
     let maxw = r - pad - x;
-    text(greeting(nt_local_time().wHour), TF_SS.borrow().as_ref(), x, t + sf(16.0), r - pad, t + sf(34.0), p.accent_ink, 1.0);
+    text(aether_core::local_time::greeting(nt_local_time().wHour), TF_SS.borrow().as_ref(), x, t + sf(16.0), r - pad, t + sf(34.0), p.accent_ink, 1.0);
     let time = nt_fit(&TIME.borrow(), TF_HUGE.borrow().as_ref(), maxw);
     text(&time, TF_HUGE.borrow().as_ref(), x, t + sf(34.0), r - pad + sf(6.0), t + sf(84.0), p.text, 1.0);
     let date = nt_fit(&DATE.borrow(), TF_S.borrow().as_ref(), maxw);

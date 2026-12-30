@@ -5343,3 +5343,4 @@ Hide without music = 无音乐时隐藏
 Song title = 歌曲标题
 Busiest Apps = 最忙的应用
 What uses the processor and memory most = 占用处理器和内存最多的程序
+Good night = 夜深了

@@ -733,11 +733,7 @@ impl App {
         let p = self.pal;
         // SAFETY: only reads the clock.
         let hour = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour;
-        let hello = match hour {
-            5..=10 => "Good morning",
-            11..=17 => "Good afternoon",
-            _ => "Good evening",
-        };
+        let hello = aether_core::local_time::greeting(hour);
         let (first, second) = match (self.shell_ok, model::smart_preset_state(&self.store)) {
             (false, 2) => (
                 "AetherRS apps are active on the Windows desktop",

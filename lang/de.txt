@@ -5343,3 +5343,4 @@ Hide without music = Ohne Musik ausblenden
 Song title = Songtitel
 Busiest Apps = Aktivste Apps
 What uses the processor and memory most = Was Prozessor und Speicher am meisten nutzt
+Good night = Gute Nacht

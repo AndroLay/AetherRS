@@ -1,6 +1,6 @@
 //! Layout checks for the open notch Home tab and the System card chips.
 //! Run with `cargo test --test notch_layout`. Pure geometry: no window or DirectWrite needed.
-use aether_rs::shell::notch::{art_tone, edge_rel, greeting, home_columns, sys_net_label_max, DropHold, EdgeHold, EdgeSample};
+use aether_rs::shell::notch::{art_tone, edge_rel, home_columns, sys_net_label_max, DropHold, EdgeHold, EdgeSample};
 
 const SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
 // Logical panel widths: the open panel is 660 wide, narrower on small screens.
@@ -162,7 +162,7 @@ fn dropping_needs_a_drag_that_started_elsewhere() {
     assert!(h.step(d(400, 0)));
 }
 
-// ---- cover colour and greeting
+// ---- cover colour
 
 fn cover(c: [u8; 3], other: [u8; 3]) -> Vec<u8> {
     (0..64 * 64).flat_map(|i| if i % 4 == 0 { [c[0], c[1], c[2], 255] } else { [other[0], other[1], other[2], 255] }).collect()
@@ -179,12 +179,4 @@ fn cover_colour_follows_the_colourful_part() {
 fn grey_or_empty_covers_have_no_colour() {
     assert_eq!(art_tone(&cover([90, 90, 90], [200, 200, 200])), None);
     assert_eq!(art_tone(&[]), None);
-}
-
-#[test]
-fn greeting_covers_the_whole_day() {
-    assert_eq!(greeting(6), "Good morning");
-    assert_eq!(greeting(13), "Good afternoon");
-    assert_eq!(greeting(20), "Good evening");
-    assert_eq!(greeting(2), "Good evening");
 }
