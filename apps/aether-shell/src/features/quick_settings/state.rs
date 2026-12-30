@@ -66,6 +66,8 @@ pub struct State {
     /// The sound page: its lists, and left and right of the programs' sliders.
     pub sound: Option<Rc<Sound>>,
     pub app_bar: (f32, f32),
+    /// The PIN that is being typed for a new Bluetooth device.
+    pub pin: String,
     /// Small steps of a touchpad above a slider, until they make a whole one.
     wheel: i32,
     toast: String,
@@ -98,6 +100,7 @@ impl State {
         bri_row: (0.0, 0.0),
         sound: None,
         app_bar: (0.0, 0.0),
+        pin: String::new(),
         wheel: 0,
         toast: String::new(),
         toast_until: 0,

@@ -4,7 +4,7 @@ use windows::Win32::System::SystemInformation::GetTickCount64;
 
 use super::layout::*;
 use super::tiles::*;
-use super::{pages, with};
+use super::{bluetooth, pages, with};
 use crate::shell::prelude::*;
 
 /// One slider: icon (can be clicked when `icon_id` >= 0), label, track and percentage.
@@ -246,7 +246,7 @@ fn qs_tile(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) {
     }
     let dyn_lbl;
     let lbl = if d.st == QST_BT {
-        dyn_lbl = pages::bt_tile_label(on);
+        dyn_lbl = bluetooth::tile_label(on);
         dyn_lbl.as_str()
     } else {
         d.label
@@ -324,7 +324,7 @@ fn qs_hero_pill(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) 
         }
     } else if d.st == QST_BT {
         if on {
-            let lbl = pages::bt_tile_label(true);
+            let lbl = bluetooth::tile_label(true);
             if lbl.eq_ignore_ascii_case("Bluetooth") { "On".to_string() } else { lbl }
         } else {
             "Off".to_string()

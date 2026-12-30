@@ -18,12 +18,12 @@ use std::time::Instant;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_TAB};
 
 use crate::shell::prelude::*;
-use crate::shell::qs_ops::{self, BtAuthKind, DisplaySummary, ProjectMode};
+use crate::shell::qs_ops::{self, DisplaySummary, ProjectMode};
 use crate::sync::SyncCell;
 
 use super::state::{slide_ms, State};
 use super::parts::*;
-use super::{radio, sound, with};
+use super::{bluetooth, radio, sound, with};
 
 pub const SUB_NONE: i32 = 0;
 pub const SUB_BT: i32 = 1;
@@ -72,7 +72,6 @@ static NIGHT_BAR_L: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 static NIGHT_BAR_R: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 
 // Inline text input state (Bluetooth PIN/Passkey & VPN Username/Password)
-static BT_PIN_BUF: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 static VPN_CRED_TARGET: SyncCell<RefCell<Option<String>>> = SyncCell::new(RefCell::new(None));
 static VPN_USER_BUF: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 static VPN_PASS_BUF: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
@@ -94,7 +93,7 @@ pub fn is_open() -> bool {
 
 pub fn close() {
     with(State::close_page);
-    BT_PIN_BUF.borrow_mut().clear();
+    with(|s| s.pin.clear());
     *VPN_CRED_TARGET.borrow_mut() = None;
     VPN_USER_BUF.borrow_mut().clear();
     VPN_PASS_BUF.borrow_mut().clear();
@@ -109,18 +108,11 @@ pub(super) fn qs_sub_top() {
 
 pub fn open(sub: i32) {
     with(|s| s.open_page(sub, Instant::now()));
-    BT_PIN_BUF.borrow_mut().clear();
+    with(|s| s.pin.clear());
     *VPN_CRED_TARGET.borrow_mut() = None;
     super::more::opened(sub);
     match sub {
-        SUB_BT => {
-            qs_ops::bt_refresh_fast();
-            // Whoever opens this page looks for a device. But searching makes the sound of a connected headset stutter, so
-            // then it waits for the button.
-            if radio::bluetooth() == 1 && !qs_ops::bt_devices().iter().any(|d| d.connected) {
-                qs_ops::bt_start_scan();
-            }
-        }
+        SUB_BT => bluetooth::opened(),
         SUB_AUDIO => sound::refresh(),
         SUB_VPN => qs_ops::vpn_refresh(),
         SUB_PROJECT => PROJ_MODE.set(qs_ops::project_current_mode() as i32),
@@ -156,24 +148,6 @@ pub fn is_drag_id(id: i32) -> bool {
     id == SUB_ID_NIGHT_SLIDER || (SUB_ID_AUD_VOL_BASE..SUB_ID_AUD_VOL_BASE + 16).contains(&id)
 }
 
-pub fn refresh_bt() {
-    qs_ops::bt_refresh_fast();
-}
-
-/// Live label for the main Bluetooth Quick Settings tile.
-pub fn bt_tile_label(bt_on: bool) -> String {
-    if !bt_on {
-        return "Bluetooth".into();
-    }
-    let devs = qs_ops::bt_devices();
-    let conn: Vec<_> = devs.iter().filter(|d| d.connected).collect();
-    match conn.len() {
-        0 => "Not connected".into(),
-        1 => conn[0].name.clone(),
-        n => format!("{n} connected"),
-    }
-}
-
 pub fn on_wheel(delta: i32) -> bool {
     if !is_open() {
         return false;
@@ -187,7 +161,7 @@ pub fn on_wheel(delta: i32) -> bool {
 
 /// Handle keyboard input for inline Bluetooth PIN/Passkey & VPN Login fields.
 /// These boxes show their cursor at the end only, so keys that would move it are left out.
-fn text_key(vk: u16) -> bool {
+pub(super) fn text_key(vk: u16) -> bool {
     !matches!(vk, 0x23..=0x27)
 }
 
@@ -200,27 +174,8 @@ pub fn on_key(vk: u16) -> bool {
         return true;
     }
     if sub == SUB_BT {
-        if let Some(prompt) = qs_ops::bt_auth_prompt() {
-            if vk == VK_ESCAPE.0 {
-                BT_PIN_BUF.borrow_mut().clear();
-                qs_ops::bt_cancel_auth();
-                return true;
-            }
-            if vk == VK_RETURN.0 {
-                let pin = BT_PIN_BUF.borrow().clone();
-                BT_PIN_BUF.borrow_mut().clear();
-                qs_ops::bt_submit_auth(pin);
-                return true;
-            }
-            if matches!(prompt.kind, BtAuthKind::LegacyPin | BtAuthKind::PasskeyInput) && text_key(vk) {
-                let mut b = BT_PIN_BUF.borrow_mut();
-                if crate::text_edit::key_secret("bt-pin", &mut b, vk, 16) {
-                    if prompt.kind == BtAuthKind::PasskeyInput {
-                        b.retain(|c| c.is_ascii_digit());
-                    }
-                    return true;
-                }
-            }
+        if bluetooth::key(vk) {
+            return true;
         }
     } else if sub == SUB_VPN && VPN_CRED_TARGET.borrow().is_some() {
         if vk == VK_ESCAPE.0 {
@@ -271,15 +226,7 @@ pub fn on_char(ch: u16) -> bool {
     }
     let sub = page();
     if sub == SUB_BT {
-        if let Some(prompt) = qs_ops::bt_auth_prompt() {
-            if matches!(prompt.kind, BtAuthKind::LegacyPin | BtAuthKind::PasskeyInput) {
-                if prompt.kind == BtAuthKind::PasskeyInput && !c.is_ascii_digit() {
-                    return true;
-                }
-                crate::text_edit::typed_secret("bt-pin", &mut BT_PIN_BUF.borrow_mut(), ch, 16);
-                return true;
-            }
-        }
+        return bluetooth::typed(ch, c);
     } else if sub == SUB_VPN && VPN_CRED_TARGET.borrow().is_some() {
         if VPN_FOCUS_PASS.get() {
             crate::text_edit::typed_secret("vpn-pass", &mut VPN_PASS_BUF.borrow_mut(), ch, 64);
@@ -333,21 +280,8 @@ pub fn draw(w: f32, h: f32) {
 
     let (title, subtitle, has_toggle, toggle_on): (&str, String, bool, bool) = match sub {
         SUB_BT => {
-            let bt_on = radio::bluetooth() == 1;
-            let st = if qs_ops::bt_is_scanning() {
-                "Looking for devices nearby...".into()
-            } else if !bt_on {
-                "Bluetooth is turned off".into()
-            } else {
-                let s = qs_ops::bt_status_text();
-                if !s.is_empty() {
-                    s
-                } else {
-                    let c = qs_ops::bt_devices().iter().filter(|d| d.connected).count();
-                    if c > 0 { format!("{c} connected") } else { "No device is connected".into() }
-                }
-            };
-            ("Bluetooth", st, true, bt_on)
+            let (st, on) = bluetooth::header();
+            ("Bluetooth", st, true, on)
         }
         SUB_AUDIO => ("Sound & Volume Mixer", "Output devices & app volume".into(), false, false),
         SUB_VPN => {
@@ -443,7 +377,7 @@ pub fn draw(w: f32, h: f32) {
     let mut cy_pos = body_top - at;
 
     match sub {
-        SUB_BT => draw_bt_body(lx, rx, &mut cy_pos, body_top, body_bot),
+        SUB_BT => bluetooth::draw(lx, rx, &mut cy_pos, body_top, body_bot),
         SUB_AUDIO => sound::draw(lx, rx, &mut cy_pos, body_top, body_bot),
         SUB_VPN => draw_vpn_body(lx, rx, &mut cy_pos, body_top, body_bot),
         SUB_PROJECT => draw_project_body(lx, rx, &mut cy_pos),
@@ -470,204 +404,6 @@ pub fn draw(w: f32, h: f32) {
         let th = (vh * vh / total).max(sf(28.0));
         let ty = body_top + (vh - th) * (at / most as f32).clamp(0.0, 1.0);
         fill_rr(w - sf(8.0), ty, w - sf(5.0), ty + th, sf(1.5), pal.sub2, 0.8);
-    }
-}
-
-fn draw_bt_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
-    let pal = *PALETTE.borrow();
-    let bt_on = radio::bluetooth() == 1;
-
-    // Inline Pairing / Auth Card (PIN / Passkey / Numeric Comparison)
-    if let Some(prompt) = qs_ops::bt_auth_prompt() {
-        let needs_input = matches!(prompt.kind, BtAuthKind::LegacyPin | BtAuthKind::PasskeyInput);
-        let ch = if needs_input { sf(128.0) } else { sf(116.0) };
-        let c1 = *y + ch;
-        draw_card(lx, *y, rx, c1, sf(12.0), pal.chip, pal.accent);
-        text(
-            &format!("Pair {}", prompt.device_name),
-            TF_BS.borrow().as_ref(),
-            lx + sf(14.0),
-            *y + sf(10.0),
-            rx - sf(14.0),
-            *y + sf(30.0),
-            pal.text,
-            1.0,
-        );
-
-        let desc = match prompt.kind {
-            BtAuthKind::LegacyPin => "Enter PIN / password for this device:",
-            BtAuthKind::PasskeyInput => "Enter numeric passkey for this device:",
-            BtAuthKind::NumericCompare => "Confirm this code matches on the device:",
-            BtAuthKind::PasskeyDisplay => "Type this passkey on the device:",
-        };
-        text(desc, TF_SUB.borrow().as_ref(), lx + sf(14.0), *y + sf(30.0), rx - sf(14.0), *y + sf(48.0), pal.sub, 1.0);
-
-        if needs_input {
-            let bx0 = lx + sf(14.0);
-            let bx1 = rx - sf(14.0);
-            let by0 = *y + sf(52.0);
-            let by1 = by0 + sf(30.0);
-            draw_card(bx0, by0, bx1, by1, sf(8.0), pal.track, pal.accent);
-            let pin = BT_PIN_BUF.borrow().clone();
-            let shown = if pin.is_empty() { "Type PIN and press Enter...".to_string() } else { format!("{pin}|") };
-            text(
-                &shown,
-                TF_S.borrow().as_ref(),
-                bx0 + sf(10.0),
-                by0,
-                bx1 - sf(10.0),
-                by1,
-                if pin.is_empty() { pal.sub } else { pal.text },
-                1.0,
-            );
-        } else if let Some(code) = &prompt.code {
-            text(
-                code,
-                TF_T2.borrow().as_ref(),
-                lx + sf(14.0),
-                *y + sf(50.0),
-                rx - sf(14.0),
-                *y + sf(78.0),
-                pal.accent_ink,
-                1.0,
-            );
-        }
-
-        let btn_y0 = c1 - sf(38.0);
-        let btn_y1 = c1 - sf(10.0);
-        let mid = (lx + rx) * 0.5;
-        if prompt.kind != BtAuthKind::PasskeyDisplay {
-            draw_pill_btn(lx + sf(14.0), btn_y0, mid - sf(4.0), btn_y1, "Pair", true, SUB_ID_BT_AUTH_OK);
-            draw_pill_btn(mid + sf(4.0), btn_y0, rx - sf(14.0), btn_y1, "Cancel", false, SUB_ID_BT_AUTH_CANCEL);
-        } else {
-            draw_pill_btn(lx + sf(14.0), btn_y0, rx - sf(14.0), btn_y1, "Cancel", false, SUB_ID_BT_AUTH_CANCEL);
-        }
-        *y = c1 + sf(12.0);
-    }
-
-    if !bt_on {
-        draw_card(lx, *y, rx, *y + sf(64.0), sf(12.0), pal.chip, pal.line);
-        glyph(0xE702, TF_GLYPH.borrow().as_ref(), lx + sf(26.0), *y + sf(32.0), sf(13.0), pal.sub, 1.0);
-        text("Bluetooth is off", TF_BS.borrow().as_ref(), lx + sf(50.0), *y + sf(12.0), rx - sf(14.0), *y + sf(32.0), pal.text, 1.0);
-        text("Turn on Bluetooth to connect or pair devices", TF_SUB.borrow().as_ref(), lx + sf(50.0), *y + sf(32.0), rx - sf(14.0), *y + sf(52.0), pal.sub, 1.0);
-        return;
-    }
-
-    let devs = qs_ops::bt_devices();
-    if devs.is_empty() {
-        draw_card(lx, *y, rx, *y + sf(66.0), sf(12.0), pal.chip, pal.line);
-        text(if qs_ops::bt_is_scanning() { "Looking for devices..." } else { "No Bluetooth devices found" }, TF_BS.borrow().as_ref(), lx + sf(14.0), *y + sf(12.0), rx - sf(14.0), *y + sf(32.0), pal.text, 1.0);
-        text("Put the device in pairing mode. The arrow above looks again", TF_SUB.borrow().as_ref(), lx + sf(14.0), *y + sf(33.0), rx - sf(14.0), *y + sf(54.0), pal.sub, 1.0);
-        return;
-    }
-
-    let mut group = usize::MAX;
-    for (i, d) in devs.iter().take(15).enumerate() {
-        let g = if d.connected { 0 } else if d.remembered { 1 } else { 2 };
-        if g != group {
-            if group != usize::MAX {
-                *y += sf(6.0);
-            }
-            group = g;
-            let name = ["Connected", "Paired devices", "New devices nearby"][g];
-            text(name, TF_SUB.borrow().as_ref(), lx + sf(2.0), *y, rx, *y + sf(16.0), pal.sub, 1.0);
-            *y += sf(20.0);
-        }
-        let id = SUB_ID_BT_BASE + i as i32;
-        let rm_id = SUB_ID_BT_RM_BASE + i as i32;
-        let row_h = if d.connected { sf(64.0) } else { sf(54.0) };
-        let r1 = *y + row_h - sf(6.0);
-        let cy = (*y + r1) * 0.5;
-        let disc_w = sf(80.0);
-        let main_r = if d.connected {
-            rx - disc_w - sf(10.0)
-        } else if d.remembered {
-            rx - sf(34.0)
-        } else {
-            rx
-        };
-
-        if r1 > vt && *y < vb {
-            if d.connected {
-                draw_card(lx, *y, rx, r1, sf(12.0), pal.chip, pal.accent);
-            } else if d.remembered {
-                draw_card(lx, *y, rx, r1, sf(11.0), pal.chip, pal.sep);
-            } else {
-                glyph(0xE710, TF_GLYPH_SM.borrow().as_ref(), rx - sf(18.0), cy, sf(8.5), pal.accent_ink, 1.0);
-            }
-            let ct = (*y).max(vt);
-            let cb = r1.min(vb);
-            if cb > ct && !d.connected {
-                pan_hit(lx, ct, main_r, cb, id);
-                if pan_down() == id {
-                    fill_rr(lx, *y, main_r, r1, sf(11.0), pal.press, 1.0);
-                } else if PAN_HOV.get() == id {
-                    fill_rr(lx, *y, main_r, r1, sf(11.0), pal.hover, 1.0);
-                }
-            }
-
-            glyph(
-                d.glyph,
-                TF_GLYPH.borrow().as_ref(),
-                lx + sf(24.0),
-                cy,
-                sf(12.0),
-                if d.connected { pal.accent_ink } else { pal.glyph },
-                1.0,
-            );
-            let name_top = if d.connected { *y + sf(10.0) } else { *y + sf(6.0) };
-            let fmt = if d.connected { TF_BS.borrow() } else { TF_S.borrow() };
-            text(crate::lang::keep(&d.name), fmt.as_ref(), lx + sf(48.0), name_top, main_r - sf(6.0), name_top + sf(20.0), pal.text, 1.0);
-
-            if d.connected {
-                let green = rgba(52, 211, 153, 1.0);
-                fill_rr(lx + sf(48.0), name_top + sf(24.0), lx + sf(54.0), name_top + sf(30.0), sf(3.0), green, 1.0);
-                text("Connected", TF_XS.borrow().as_ref(), lx + sf(60.0), name_top + sf(19.0), main_r - sf(6.0), r1 - sf(4.0), green, 1.0);
-                // Explicit right-side Disconnect pill button (matching conoth bagian quick settings.jpeg)
-                if cb > ct {
-                    let dx0 = rx - disc_w - sf(8.0);
-                    let dx1 = rx - sf(8.0);
-                    let dy0 = cy - sf(14.0);
-                    let dy1 = cy + sf(14.0);
-                    fill_rr(dx0, dy0, dx1, dy1, sf(8.0), pal.chip_hover, 1.0);
-                    stroke_rr(dx0, dy0, dx1, dy1, sf(8.0), pal.sep, 0.9, sf(1.0));
-                    pan_hover(dx0, dy0.max(vt), dx1, dy1.min(vb), sf(8.0), id);
-                    text("Disconnect", TF_XSC.borrow().as_ref(), dx0, dy0, dx1, dy1, pal.text, 1.0);
-                }
-            } else {
-                let st_s = match (d.remembered, d.le.is_empty()) {
-                    (true, true) => "Not connected \u{00B7} Click to connect",
-                    (true, false) => "Not connected \u{00B7} Auto-connects when nearby",
-                    _ => "Click to pair",
-                };
-                text(
-                    st_s,
-                    TF_SUB.borrow().as_ref(),
-                    lx + sf(48.0),
-                    name_top + sf(19.0),
-                    main_r - sf(8.0),
-                    r1 - sf(4.0),
-                    pal.sub,
-                    1.0,
-                );
-                if d.remembered && cb > ct {
-                    pan_hit(main_r, ct, rx, cb, rm_id);
-                    if PAN_HOV.get() == rm_id || pan_down() == rm_id {
-                        fill_rr(main_r + sf(2.0), cy - sf(14.0), rx - sf(6.0), cy + sf(14.0), sf(8.0), pal.hover, 1.0);
-                    }
-                    glyph(
-                        0xE712, // More / Remove device
-                        TF_GLYPH_SM.borrow().as_ref(),
-                        (main_r + rx - sf(4.0)) * 0.5,
-                        cy,
-                        sf(8.5),
-                        pal.sub,
-                        1.0,
-                    );
-                }
-            }
-        }
-        *y += row_h;
     }
 }
 
@@ -1022,8 +758,7 @@ pub fn activate(id: i32) -> bool {
         }
         SUB_ID_TOGGLE => {
             if sub == SUB_BT {
-                let on = radio::bluetooth() == 1;
-                radio::start(3, !on);
+                radio::start(3, radio::bluetooth() != 1);
             } else if sub == SUB_NIGHT {
                 let _ = crate::shell::nightlight::toggle();
             } else {
@@ -1032,21 +767,6 @@ pub fn activate(id: i32) -> bool {
             if !PAN.get().0.is_null() {
                 w12_invalidate(PAN.get(), None, false);
             }
-            return true;
-        }
-        SUB_ID_BT_SCAN => {
-            qs_ops::bt_start_scan();
-            return true;
-        }
-        SUB_ID_BT_AUTH_OK => {
-            let pin = BT_PIN_BUF.borrow().clone();
-            BT_PIN_BUF.borrow_mut().clear();
-            qs_ops::bt_submit_auth(pin);
-            return true;
-        }
-        SUB_ID_BT_AUTH_CANCEL => {
-            BT_PIN_BUF.borrow_mut().clear();
-            qs_ops::bt_cancel_auth();
             return true;
         }
         SUB_ID_CAST_CONNECT => {
@@ -1084,23 +804,7 @@ pub fn activate(id: i32) -> bool {
         _ => {}
     }
 
-    if (SUB_ID_BT_BASE..SUB_ID_BT_BASE + 15).contains(&id) {
-        let idx = (id - SUB_ID_BT_BASE) as usize;
-        if let Some(dev) = qs_ops::bt_devices().get(idx).cloned() {
-            qs_ops::bt_toggle_or_pair(dev);
-        }
-        return true;
-    }
-
-    if (SUB_ID_BT_RM_BASE..SUB_ID_BT_RM_BASE + 15).contains(&id) {
-        let idx = (id - SUB_ID_BT_RM_BASE) as usize;
-        if let Some(dev) = qs_ops::bt_devices().get(idx).cloned() {
-            qs_ops::bt_unpair(dev);
-        }
-        return true;
-    }
-
-    if sound::activate(id) {
+    if bluetooth::activate(id) || sound::activate(id) {
         return true;
     }
 

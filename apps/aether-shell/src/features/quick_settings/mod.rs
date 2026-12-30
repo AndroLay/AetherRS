@@ -1,6 +1,7 @@
 //! Quick Settings: the switches, brightness and volume, and a page for everything that has more to choose.
 //! `README.md` in this folder says what it owns.
 
+mod bluetooth;
 mod brightness;
 pub mod layout;
 mod levels;
@@ -176,7 +177,7 @@ pub fn measure(cw: &mut i32, ch: &mut i32) {
     brightness::read();
     let out = output_name();
     with(|s| s.out = out);
-    pages::refresh_bt();
+    crate::shell::qs_ops::bt_refresh_fast();
     crate::shell::qs_ops::vpn_refresh();
     crate::shell::qs_link::hotspot_refresh();
     crate::shell::nightlight::follow_windows();

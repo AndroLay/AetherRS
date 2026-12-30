@@ -14,8 +14,9 @@ opens Windows' Settings, except connecting a wireless display: Windows gives tha
 | `brightness.rs` | the brightness of the screen (WMI) and its thread |
 | `radio.rs` | Wi-Fi and Bluetooth on and off |
 | `parts.rs` | what the pages are drawn with: card, switch, slider, button |
+| `bluetooth.rs` | the Bluetooth page: devices, pairing, searching |
 | `sound.rs` | the sound page: devices, and the volume of every program |
-| `pages.rs` | the pages: Bluetooth, VPN, projecting, display, Night Light, accessibility, nearby, devices |
+| `pages.rs` | the pages: VPN, projecting, display, Night Light, accessibility, nearby, devices |
 | `more.rs` | more pages: colours, airplane mode, hotspot, power, privacy, and adding a VPN |
 | `preview.rs` | pictures with made-up data (debug builds only) |
 
