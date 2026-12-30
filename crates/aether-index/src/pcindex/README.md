@@ -10,7 +10,7 @@ starts, the change journal of Windows tells which folders changed, and only thos
 | `journal.rs` | Which folders changed since the last look |
 | `update.rs` | Makes the list and brings it up to date |
 | `disk.rs` | Saves and loads it; a damaged file is refused |
-| `find.rs` | Finds names in it |
+| `find.rs` | Finds names in it: candidates, check, score, keep the best |
 | `tags.rs` | The tags of File Explorer, only read here |
 | `store.rs` | The one list of this PC, who holds it in memory, and the small program that makes it |
 
@@ -18,3 +18,5 @@ Rules:
 
 - Children always come after their parent in `dirs`; `sound` checks it after loading. Much of the code depends on it.
 - Whoever calls `cached_current` also calls `release_cache` when the search closes.
+- `find_tests.rs` compares the quick search with a slow one that only follows the rules. Whatever makes the search quicker has to
+  give the same list.

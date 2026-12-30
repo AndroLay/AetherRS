@@ -1,0 +1,187 @@
+//! Takes apart what somebody typed: words, "quoted phrases", -exceptions and filters.
+
+use std::borrow::Cow;
+use std::ops::Range;
+
+use super::filter::{Cost, Filter, Want};
+use crate::fold::fold;
+
+/// More words than this are not looked at.
+const MAX_WORDS: usize = 32;
+
+/// What to look for, ready to compare with names.
+#[derive(Debug, Default)]
+pub struct Query {
+    /// Each has to be in the name or in the name of a folder above it. In the form `fold` gives.
+    words: Vec<String>,
+    /// The cheap ones first.
+    filters: Vec<Filter>,
+}
+
+/// The answer of the filters.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Passed {
+    Yes,
+    No,
+    /// The time was up before a filter that asks the disk.
+    Late,
+}
+
+impl Query {
+    pub fn parse(text: &str) -> Query {
+        let mut out = Query::default();
+        for (_, part) in parts(text) {
+            let part = part.to_lowercase();
+            let body = part.trim_start_matches(['-', '!']);
+            let not = (part.len() - body.len()) % 2 == 1;
+            // Where to look is decided by the window, not here.
+            if body.is_empty() || body.starts_with("scope:") {
+                continue;
+            }
+            if body.len() == part.len() && !body.contains([':', '*', '\\', '/']) {
+                if out.words.len() < MAX_WORDS {
+                    out.words.push(fold(body).into_owned());
+                }
+                continue;
+            }
+            let tag = body.strip_prefix("tag:").map(str::trim).filter(|t| !t.is_empty());
+            let want = if let Some(tag) = tag {
+                Want::Tagged(crate::pcindex::tagged_paths(tag))
+            } else if let Some(v) = body.strip_prefix("hidden:") {
+                match v {
+                    "only" | "yes" | "true" | "1" => Want::Hidden(true),
+                    "no" | "false" | "0" => Want::Hidden(false),
+                    // Still being typed: fits everything.
+                    _ => continue,
+                }
+            } else {
+                Want::parse(body)
+            };
+            out.filters.push(Filter { not, want });
+        }
+        out.filters.sort_by_key(Filter::cost);
+        out
+    }
+
+    /// Nothing to look for: every name fits.
+    pub fn is_empty(&self) -> bool {
+        self.words.is_empty() && self.filters.is_empty()
+    }
+
+    pub fn words(&self) -> &[String] {
+        &self.words
+    }
+
+    /// Does the file fit all filters? The words are not looked at. `dir` gives the path of its folder and is only asked when a
+    /// filter needs it, `late` only before one that asks the disk.
+    pub fn passes<'a>(&self, name: &str, is_dir: bool, size: u64, dir: impl FnOnce() -> Cow<'a, str>, late: impl Fn() -> bool) -> Passed {
+        let cheap = self.filters.partition_point(|f| f.cost() == Cost::Name);
+        if !self.filters[..cheap].iter().all(|f| f.fits(name, "", is_dir, size)) {
+            return Passed::No;
+        }
+        if cheap == self.filters.len() {
+            return Passed::Yes;
+        }
+        let dir = dir();
+        for f in &self.filters[cheap..] {
+            if f.cost() >= Cost::Disk && late() {
+                return Passed::Late;
+            }
+            if !f.fits(name, &dir, is_dir, size) {
+                return Passed::No;
+            }
+        }
+        Passed::Yes
+    }
+}
+
+/// The parts of a search and where each is in the text. Spaces divide, except inside quotes and in "date:this week".
+fn parts(text: &str) -> Vec<(Range<usize>, String)> {
+    let mut out: Vec<(Range<usize>, String)> = Vec::new();
+    let mut part = String::new();
+    let mut from = None;
+    let mut quoted = false;
+    for (at, c) in text.char_indices() {
+        let end = if c == '"' {
+            from.get_or_insert(at);
+            quoted = !quoted;
+            (!quoted).then_some(at + 1)
+        } else if c.is_whitespace() && !quoted {
+            Some(at)
+        } else {
+            from.get_or_insert(at);
+            part.push(c);
+            None
+        };
+        if let Some(end) = end {
+            let start = from.take().unwrap_or(end);
+            if !part.is_empty() {
+                out.push((start..end, std::mem::take(&mut part)));
+            }
+        }
+    }
+    if !part.is_empty() {
+        out.push((from.unwrap_or(0)..text.len(), part));
+    }
+    let is = |s: &str, all: &[&str]| all.iter().any(|a| s.eq_ignore_ascii_case(a));
+    let mut i = 1;
+    while i < out.len() {
+        let open = out[i - 1].1.trim_start_matches(['-', '!']);
+        if is(open, &["date:this", "modified:this", "created:this"]) && is(&out[i].1, &["week", "month", "year"]) {
+            let (place, word) = out.remove(i);
+            out[i - 1].0.end = place.end;
+            out[i - 1].1 = format!("{} {word}", out[i - 1].1);
+        }
+        i += 1;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cut(text: &str) -> Vec<String> {
+        parts(text).into_iter().map(|p| p.1).collect()
+    }
+
+    #[test]
+    fn text_is_cut_into_parts() {
+        assert_eq!(cut("  report  2025 "), ["report", "2025"]);
+        assert_eq!(cut("\"two words\" tag:\"My trip\" -\"old one\""), ["two words", "tag:My trip", "-old one"]);
+        assert_eq!(cut("beach date:this week jpg"), ["beach", "date:this week", "jpg"]);
+        assert_eq!(cut("Modified:This Month"), ["Modified:This Month"]);
+        assert_eq!(cut("this week"), ["this", "week"]);
+        assert_eq!(cut("\"not closed"), ["not closed"]);
+        assert!(cut(" \"\" ").is_empty());
+        for (place, part) in parts("a \"b c\" date:this year é ü") {
+            let shown = &"a \"b c\" date:this year é ü"[place];
+            assert_eq!(shown.trim_matches('"'), part);
+        }
+    }
+
+    #[test]
+    fn words_and_filters_are_told_apart() {
+        let q = Query::parse("Résumé ext:PDF scope:pc -draft size:>1mb content:tax in:Work");
+        assert_eq!(q.words(), ["resume"]);
+        let cost: Vec<Cost> = q.filters.iter().map(Filter::cost).collect();
+        assert_eq!(cost, [Cost::Name, Cost::Name, Cost::Path, Cost::Path, Cost::Read], "cheap ones first");
+        assert!(Query::parse("  - scope:pc hidden:maybe").is_empty());
+        assert_eq!(Query::parse(&"a ".repeat(99)).words().len(), MAX_WORDS);
+    }
+
+    #[test]
+    fn filters_answer_without_asking_too_much() {
+        let pass = |q: &str, late: bool| {
+            Query::parse(q).passes("photo.jpg", false, 5000, || Cow::Borrowed(r"C:\Trips\Bali"), move || late)
+        };
+        assert_eq!(pass("photo type:picture in:bali size:4kb..5kb", false), Passed::Yes);
+        assert_eq!(pass("-ext:jpg", false), Passed::No);
+        assert_eq!(pass("size:>many", false), Passed::No);
+        assert_eq!(pass("-in:rome", false), Passed::Yes);
+        assert_eq!(pass("in:rome modified:today", true), Passed::No, "the folder settles it, however late it is");
+        assert_eq!(pass("in:bali modified:today", true), Passed::Late);
+        let never = |_: ()| -> Cow<'static, str> { panic!("the folder isn't needed") };
+        assert_eq!(Query::parse("ext:png in:x").passes("a.jpg", false, 0, || never(()), || false), Passed::No);
+    }
+}

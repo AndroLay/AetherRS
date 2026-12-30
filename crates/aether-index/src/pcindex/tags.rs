@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Read-only lookup of lowercase file paths tagged with `want` (case-insensitive) from
 /// `%LOCALAPPDATA%\AetherRS\file-tags.ini` without depending on `apps/aether-files`.
-pub(super) fn read_tagged_paths_icase(want: &str) -> HashSet<String> {
+pub(crate) fn tagged_paths(want: &str) -> HashSet<String> {
     let mut out = HashSet::new();
     let dir = std::env::var_os("LOCALAPPDATA")
         .map(|d| PathBuf::from(d).join("AetherRS"))

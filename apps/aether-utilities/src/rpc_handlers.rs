@@ -182,7 +182,8 @@ pub fn handle_search(op: &str, q: &Json) -> Outcome {
 }
 
 fn search_index_local(query: &str, folder: Option<&Path>, n: usize) -> Option<Json> {
-    use aether_index::pcindex::{self, Sort};
+    use aether_index::pcindex::{self, Ask};
+    use aether_index::search::Query;
     let Some(index) = pcindex::current(false, false) else {
         pcindex::build_aside();
         return None;
@@ -191,7 +192,8 @@ fn search_index_local(query: &str, folder: Option<&Path>, n: usize) -> Option<Js
         Some(f) => vec![index.dir_of(f).filter(|&d| !index.is_closed(d))?],
         None => Vec::new(),
     };
-    let found = index.find(query, &|_, _| true, &under, Sort::Best, n, Instant::now() + Duration::from_secs(5));
+    let query = Query::parse(query);
+    let found = index.find(&Ask { under: &under, ..Ask::new(&query, n, Instant::now() + Duration::from_secs(5)) });
     if found.total == 0 && folder.is_some() {
         return None;
     }

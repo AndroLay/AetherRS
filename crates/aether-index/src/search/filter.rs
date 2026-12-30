@@ -1,0 +1,210 @@
+//! One filter of a search: `ext:pdf`, `size:>10mb`, `in:photos`, `modified:today` and the like.
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use super::kind::CatFilter;
+use crate::fold::fold;
+use crate::query::contains_folded;
+
+/// A filter, or the opposite of one (`-ext:pdf`).
+#[derive(Debug, PartialEq)]
+pub(super) struct Filter {
+    pub not: bool,
+    pub want: Want,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Want {
+    /// One of these endings, without the dot.
+    Ext(Vec<String>),
+    File,
+    Kind(CatFilter),
+    /// Bytes, both ends included. Folders have no size and never fit.
+    Size(u64, u64),
+    /// In a folder with this in its path.
+    Folder(String),
+    /// In the name or in the path. For words with signs that make them no plain word.
+    Text(String),
+    /// One of these paths, in small letters.
+    Tagged(HashSet<String>),
+    /// Changed (or made) at most this many seconds ago.
+    Age { made: bool, secs: u64 },
+    Hidden(bool),
+    Content(String),
+    /// A value that means nothing.
+    Nothing,
+}
+
+/// How much work a filter is. They are asked in this order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) enum Cost {
+    /// The name and the size are enough.
+    Name,
+    /// The path of the folder is needed.
+    Path,
+    /// Windows has to be asked about the file.
+    Disk,
+    /// The file has to be read.
+    Read,
+}
+
+impl Want {
+    /// `text` without the minus sign, in small letters.
+    pub fn parse(text: &str) -> Want {
+        let value = |names: &[&str]| names.iter().find_map(|n| text.strip_prefix(n));
+        let some = |s: String, want: fn(String) -> Want| if s.is_empty() { Want::Nothing } else { want(s) };
+        if let Some(v) = value(&["*.", "ext:"]) {
+            let ends: Vec<String> =
+                v.trim_start_matches('.').split(',').filter(|e| !e.is_empty()).map(|e| e.trim_start_matches('.').to_string()).collect();
+            if ends.is_empty() { Want::Nothing } else { Want::Ext(ends) }
+        } else if let Some(v) = value(&["folder:", "in:"]) {
+            some(fold(v).into_owned(), Want::Folder)
+        } else if let Some(v) = value(&["type:", "is:", "kind:"]) {
+            kind(v)
+        } else if let Some(v) = value(&["size:"]) {
+            size(v).map_or(Want::Nothing, |(from, to)| Want::Size(from, to))
+        } else if let Some(v) = value(&["modified:", "date:"]) {
+            age(v).map_or(Want::Nothing, |secs| Want::Age { made: false, secs })
+        } else if let Some(v) = value(&["created:"]) {
+            age(v).map_or(Want::Nothing, |secs| Want::Age { made: true, secs })
+        } else if let Some(v) = value(&["content:"]) {
+            some(v.trim().to_string(), Want::Content)
+        } else {
+            some(fold(text).into_owned(), Want::Text)
+        }
+    }
+}
+
+impl Filter {
+    pub fn cost(&self) -> Cost {
+        match self.want {
+            Want::Ext(_) | Want::File | Want::Kind(_) | Want::Size(..) | Want::Nothing => Cost::Name,
+            Want::Folder(_) | Want::Text(_) | Want::Tagged(_) => Cost::Path,
+            Want::Age { .. } | Want::Hidden(_) => Cost::Disk,
+            Want::Content(_) => Cost::Read,
+        }
+    }
+
+    /// `dir` is only looked at from `Cost::Path` on.
+    pub fn fits(&self, name: &str, dir: &str, is_dir: bool, size: u64) -> bool {
+        let path = || Path::new(dir).join(name);
+        self.not
+            != match &self.want {
+                Want::Ext(ends) => name.rsplit_once('.').is_some_and(|(_, end)| ends.iter().any(|e| end.eq_ignore_ascii_case(e))),
+                Want::File => !is_dir,
+                Want::Kind(kind) => kind.matches(name, is_dir),
+                Want::Size(from, to) => !is_dir && (*from..=*to).contains(&size),
+                Want::Folder(part) => contains_folded(dir, part),
+                Want::Text(part) => contains_folded(name, part) || contains_folded(dir, part),
+                Want::Tagged(paths) => paths.contains(&path().to_string_lossy().to_ascii_lowercase()),
+                Want::Age { made, secs } => is_younger(&path(), *made, *secs),
+                Want::Hidden(want) => is_hidden(&path()) == *want,
+                Want::Content(part) => !is_dir && crate::content::file_has(&path(), part),
+                Want::Nothing => false,
+            }
+    }
+}
+
+fn kind(value: &str) -> Want {
+    Want::Kind(match value {
+        "file" => return Want::File,
+        "folder" | "dir" => CatFilter::Folders,
+        "picture" | "pictures" | "photo" | "image" => CatFilter::Pictures,
+        "video" | "videos" => CatFilter::Videos,
+        "music" | "audio" => CatFilter::Audio,
+        "document" | "documents" | "doc" | "docs" => CatFilter::Docs,
+        "archive" | "archives" | "zip" => CatFilter::Archives,
+        "code" | "source" => CatFilter::Code,
+        "app" | "apps" | "program" => CatFilter::Apps,
+        "media" => CatFilter::Media,
+        _ => return Want::Nothing,
+    })
+}
+
+/// Seconds.
+fn age(value: &str) -> Option<u64> {
+    let days = match value {
+        "today" | "1d" => 1,
+        "week" | "this week" | "this_week" | "7d" => 7,
+        "month" | "this month" | "this_month" | "30d" => 30,
+        "year" | "this year" | "this_year" | "365d" => 365,
+        _ => return None,
+    };
+    Some(days * 86_400)
+}
+
+/// "10mb", "500kb", "2gb", "1024b" or "4096" as bytes.
+fn bytes(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let ends = [("gb", 30), ("g", 30), ("mb", 20), ("m", 20), ("kb", 10), ("k", 10), ("b", 0), ("", 0)];
+    let (number, shift) = ends.iter().find_map(|(end, shift)| Some((text.strip_suffix(end)?, shift)))?;
+    number.trim().parse::<u64>().ok()?.checked_mul(1 << shift)
+}
+
+/// `>10mb`, `<=2gb`, `1mb..5mb`, `..5mb` or an exact size, as the smallest and the largest that fit.
+fn size(text: &str) -> Option<(u64, u64)> {
+    let end = |t: &str, open: u64| if t.trim().is_empty() { Some(open) } else { bytes(t) };
+    if let Some((from, to)) = text.split_once("..") {
+        Some((end(from, 0)?, end(to, u64::MAX)?))
+    } else if let Some(v) = text.strip_prefix(">=") {
+        Some((bytes(v)?, u64::MAX))
+    } else if let Some(v) = text.strip_prefix("<=") {
+        Some((0, bytes(v)?))
+    } else if let Some(v) = text.strip_prefix('>') {
+        Some((bytes(v)?.checked_add(1)?, u64::MAX))
+    } else if let Some(v) = text.strip_prefix('<') {
+        Some((0, bytes(v)?.checked_sub(1)?))
+    } else {
+        bytes(text).map(|v| (v, v))
+    }
+}
+
+fn is_younger(path: &Path, made: bool, secs: u64) -> bool {
+    let Ok(about) = std::fs::metadata(path) else { return false };
+    let Ok(when) = (if made { about.created() } else { about.modified() }) else { return false };
+    // A time in the future counts as now.
+    std::time::SystemTime::now().duration_since(when).map_or(true, |age| age.as_secs() <= secs)
+}
+
+fn is_hidden(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    std::fs::metadata(path).is_ok_and(|m| m.file_attributes() & 0x2 != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_become_a_range() {
+        const MB: u64 = 1 << 20;
+        for (text, want) in [
+            (">10mb", Some((10 * MB + 1, u64::MAX))),
+            (">=10m", Some((10 * MB, u64::MAX))),
+            ("<500kb", Some((0, 500 * 1024 - 1))),
+            ("<=2gb", Some((0, 2 << 30))),
+            ("1mb..5mb", Some((MB, 5 * MB))),
+            ("..5mb", Some((0, 5 * MB))),
+            ("1mb..", Some((MB, u64::MAX))),
+            ("4096", Some((4096, 4096))),
+            ("12 b", Some((12, 12))),
+            ("<0", None),
+            (">many", None),
+            ("", None),
+            ("99999999999gb", None),
+        ] {
+            assert_eq!(size(text), want, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_value_that_means_nothing_fits_nothing() {
+        for text in ["ext:", "*.", "in:", "type:spoon", "size:>many", "modified:soon", "created:", "content:"] {
+            assert_eq!(Want::parse(text), Want::Nothing, "{text}");
+        }
+        assert_eq!(Want::parse("ext:.jpg,png"), Want::Ext(vec!["jpg".into(), "png".into()]));
+        assert_eq!(Want::parse("in:Éte"), Want::Folder("ete".into()));
+        assert_eq!(Want::parse(r"c:\users"), Want::Text(r"c:\users".into()));
+    }
+}

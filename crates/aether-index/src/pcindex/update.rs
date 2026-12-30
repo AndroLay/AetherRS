@@ -26,7 +26,7 @@ impl Index {
         out
     }
 
-    fn push(&mut self, parent: u32, name: &str, flags: u32, l: &Listing) {
+    pub(super) fn push(&mut self, parent: u32, name: &str, flags: u32, l: &Listing) {
         let at = self.pool.len() as u32;
         self.pool.push_str(name);
         let text = self.pool.len() as u32;

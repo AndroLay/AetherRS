@@ -26,7 +26,8 @@ use aether_core::fmt::fmt_bytes;
 use crate::files::chrome;
 use crate::files::popup::{show_animated_menu, FmMenuItem};
 use crate::files::state::FmWin;
-use crate::pcindex::{self, Sort};
+use crate::pcindex::{self, Ask, Sort};
+use aether_index::search::Query;
 use aether_index::fold::natural_cmp;
 use crate::wide::{pcw, to_wide, to_wide_z};
 
@@ -324,7 +325,8 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
         if can_use_idx {
             let has_content = clean_q.to_ascii_lowercase().contains("content:");
             let budget = Duration::from_millis(if has_content { 3000 } else { 1500 });
-            let found = idx.find(&clean_q, &|_, _| true, &under, sort, RESULT_LIMIT, Instant::now() + budget);
+            let query = Query::parse(&clean_q);
+            let found = idx.find(&Ask { under: &under, sort, ..Ask::new(&query, RESULT_LIMIT, Instant::now() + budget) });
             let rows: Vec<HitRow> = found
                 .items
                 .into_iter()

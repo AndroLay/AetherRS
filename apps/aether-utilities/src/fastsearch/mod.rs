@@ -48,7 +48,8 @@ fn accent_color() -> Color {
     rgba(r, g, b, 1.0)
 }
 
-use aether_index::live::CatFilter;
+use aether_index::pcindex::Ask;
+use aether_index::search::{CatFilter, Query};
 const CAT_PRIMARY: [CatFilter; 5] = [CatFilter::All, CatFilter::Folders, CatFilter::Apps, CatFilter::Docs, CatFilter::Media];
 const CAT_EXTRA: [CatFilter; 5] = [CatFilter::Pictures, CatFilter::Videos, CatFilter::Audio, CatFilter::Archives, CatFilter::Code];
 
@@ -116,8 +117,9 @@ impl SizeFilter {
 
 /// Shared search folding, case-insensitive match, token splitting, relevance ranking, and live search (`aether-index`).
 pub use aether_index::query::name_relevance;
+pub use aether_index::search::has_ext;
 pub use aether_index::live::{
-    filter_query_matches, filter_query_matches_with_size, find_live, has_ext,
+    filter_query_matches, filter_query_matches_with_size, find_live,
     match_token_core, pc_roots, Found,
 };
 
@@ -435,7 +437,8 @@ impl AppState {
         let cat = self.cat;
         let eff_q = self.effective_query();
         let until = Instant::now() + std::time::Duration::from_millis(if self.search_content { 2500 } else { 1500 });
-        let found = self.index.find(&eff_q, &|n, d| cat.matches(n, d), &under, sort, SHOW_LIMIT, until);
+        let query = Query::parse(&eff_q);
+        let found = self.index.find(&Ask { keep: &|n, d| cat.matches(n, d), under: &under, sort, ..Ask::new(&query, SHOW_LIMIT, until) });
         // Best ones first, then cut; report how many were left out.
         self.hidden_hits = found.total - found.items.len();
         self.late = !found.complete;

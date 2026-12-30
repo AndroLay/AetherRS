@@ -27,14 +27,14 @@ fn setup(name: &str) -> (Tmp, Vec<String>) {
 }
 
 fn find(i: &Index, q: &str) -> Vec<String> {
-    let h = i.find(q, &|_, _| true, &[], Sort::Best, 50, Instant::now() + Duration::from_secs(5));
+    let h = i.find(&Ask::new(&Query::parse(q), 50, Instant::now() + Duration::from_secs(5)));
     assert_eq!(h.total, h.items.len());
     h.items.iter().map(|&it| i.name(it).to_string()).collect()
 }
 
 /// Every path the index has, sorted.
 fn all(i: &Index) -> Vec<String> {
-    let h = i.find("", &|_, _| true, &[], Sort::Best, 10_000, Instant::now());
+    let h = i.find(&Ask::new(&Query::default(), 10_000, Instant::now()));
     let mut v: Vec<String> = h.items.iter().map(|&it| format!("{} {}", i.path(it).display(), i.size(it))).collect();
     v.sort();
     v
@@ -57,7 +57,12 @@ fn finds_by_name_path_and_kind() {
     assert_eq!(find(&i, "\"2025 bali\" type:file"), ["beach.jpg"]);
     assert_eq!(find(&i, "ext:txt modified:today"), ["Beach list.txt"]);
     let photos = i.dir_of(&Path::new(&roots[0]).join("PHOTOS")).unwrap();
-    let h = i.find("e", &|_, d| !d, &[photos], Sort::Size(false), 10, Instant::now());
+    let h = i.find(&Ask {
+        keep: &|_, d| !d,
+        under: &[photos],
+        sort: Sort::Size(false),
+        ..Ask::new(&Query::parse("e"), 10, Instant::now())
+    });
     assert_eq!(h.items.iter().map(|&x| i.name(x)).collect::<Vec<_>>(), ["beach.jpg", "Beach list.txt"]);
     assert_eq!(i.dir_of(Path::new("Q:\\none")), None);
 }
@@ -148,7 +153,7 @@ fn pc_times() {
         let i = r.map_or(i, |r| r.0);
         for q in ["aether", "invoice", "report 2025", "ext:pdf", "size:>1gb", "zzqqxx"] {
             let t = Instant::now();
-            let h = i.find(q, &|_, _| true, &[], Sort::Best, 25, Instant::now() + Duration::from_secs(5));
+            let h = i.find(&Ask::new(&Query::parse(q), 25, Instant::now() + Duration::from_secs(5)));
             println!("  {q:<12} {} ms, {} found", ms(t), h.total);
         }
     }

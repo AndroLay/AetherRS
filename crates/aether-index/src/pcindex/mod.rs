@@ -11,13 +11,19 @@ mod read;
 mod store;
 mod tags;
 #[cfg(test)]
+mod find_tests;
+#[cfg(test)]
 mod tests;
 mod update;
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use crate::search::Query;
 
 pub use store::{build_aside, cached_current, current, file, release_cache, run_aside};
 pub use tags::list_tag_names;
+pub(crate) use tags::tagged_paths;
 
 pub const NONE: u32 = u32::MAX;
 /// Reading stops here. The folders being read at that moment still finish, so an index can have a few more.
@@ -84,10 +90,31 @@ pub enum Sort {
     Size(bool),
 }
 
+/// What to find, and where.
+pub struct Ask<'a> {
+    pub query: &'a Query,
+    /// Narrows by name; the second value tells whether it is a folder.
+    pub keep: &'a (dyn Fn(&str, bool) -> bool + Sync),
+    /// Only in these folders. Empty = everywhere.
+    pub under: &'a [u32],
+    pub sort: Sort,
+    /// So many are given back; all are counted.
+    pub limit: usize,
+    /// Filters that have to ask the disk stop then.
+    pub until: Instant,
+}
+
+impl<'a> Ask<'a> {
+    /// The best ones from everywhere.
+    pub fn new(query: &'a Query, limit: usize, until: Instant) -> Self {
+        Ask { query, keep: &|_, _| true, under: &[], sort: Sort::Best, limit, until }
+    }
+}
+
 pub struct Hits {
     pub items: Vec<Item>,
     pub total: usize,
-    /// false = the time ran out (only `modified:` has to look at the files themselves).
+    /// false = the time ran out (only filters such as `modified:` look at the files themselves).
     pub complete: bool,
 }
 

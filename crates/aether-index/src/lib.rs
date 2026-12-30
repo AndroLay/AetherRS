@@ -6,23 +6,27 @@ pub mod fm_logic;
 pub mod fold;
 pub mod live;
 pub mod pcindex;
+pub mod search;
 
 pub mod query {
     use crate::fold::{fold, with};
 
     /// Is the word in the name? Capitals and accents make no difference.
-    pub fn contains_icase(haystack: &str, needle_low: &str) -> bool {
-        if !(haystack.is_ascii() && needle_low.is_ascii()) {
-            let needle = fold(needle_low);
-            return if !haystack.is_ascii() {
-                with(haystack, |h| h.contains(&*needle))
-            } else {
-                // "café" finds "cafe" too.
-                needle.is_ascii() && contains_icase(haystack, &needle)
-            };
+    pub fn contains_icase(haystack: &str, needle: &str) -> bool {
+        contains_folded(haystack, &fold(needle))
+    }
+
+    /// The same for a word that `fold` has been through.
+    pub(crate) fn contains_folded(haystack: &str, needle: &str) -> bool {
+        if !haystack.is_ascii() {
+            return with(haystack, |h| h.contains(needle));
+        }
+        // Folding a plain name gives a plain name, so it can't have a letter from another script.
+        if !needle.is_ascii() {
+            return false;
         }
         let hb = haystack.as_bytes();
-        let nb = needle_low.as_bytes();
+        let nb = needle.as_bytes();
         if nb.is_empty() {
             return true;
         }
