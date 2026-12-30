@@ -2,6 +2,8 @@
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_TAB};
 
+use aether_shell_core::secret::Secret;
+
 use super::form::{self, field, two, Text};
 use super::pages::*;
 use super::parts::*;
@@ -17,24 +19,30 @@ pub const L2TP: usize = 2;
 const MOST: usize = 64;
 
 /// Name and password for a connection that asks for them.
-#[derive(Clone)]
 pub struct Login {
     /// The connection; `None` = nothing is asked for. The name stays, for a second try.
     pub target: Option<String>,
     user: String,
-    pass: String,
+    pass: Secret,
     in_pass: bool,
 }
 
 impl Login {
-    pub const NEW: Login = Login { target: None, user: String::new(), pass: String::new(), in_pass: false };
+    pub const NEW: Login = Login { target: None, user: String::new(), pass: Secret::NEW, in_pass: false };
+
+    /// Nothing is asked for any more: the password goes, the name stays.
+    pub fn end(&mut self) {
+        self.target = None;
+        self.pass = Secret::NEW;
+    }
 }
 
 pub fn draw(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
     let pal = *PALETTE.borrow();
 
     // Optional inline Username / Password login card
-    if let Login { target: Some(target), user: u_txt, pass, in_pass: focus_pass } = with(|s| s.login.clone()) {
+    let login = with(|s| s.login.target.clone().map(|t| (t, s.login.user.clone(), s.login.pass.dots(), s.login.in_pass)));
+    if let Some((target, u_txt, dots, focus_pass)) = login {
         let ch = sf(154.0);
         let c1 = *y + ch;
         draw_card(lx, *y, rx, c1, sf(12.0), pal.chip, pal.accent);
@@ -53,15 +61,14 @@ pub fn draw(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
         let p1 = p0 + sf(28.0);
         draw_card(bx0, p0, bx1, p1, sf(8.0), pal.track, if focus_pass { pal.accent } else { pal.line });
         pan_hit(bx0, p0, bx1, p1, SUB_ID_VPN_PASS_BOX);
-        let p_len = pass.chars().count();
-        let p_show = if p_len == 0 {
+        let p_show = if dots.is_empty() {
             "Password".to_string()
         } else if focus_pass {
-            format!("{}|", "•".repeat(p_len))
+            format!("{dots}|")
         } else {
-            "•".repeat(p_len)
+            dots.clone()
         };
-        text(&p_show, TF_S.borrow().as_ref(), bx0 + sf(10.0), p0, bx1 - sf(10.0), p1, if p_len == 0 { pal.sub } else { pal.text }, 1.0);
+        text(&p_show, TF_S.borrow().as_ref(), bx0 + sf(10.0), p0, bx1 - sf(10.0), p1, if dots.is_empty() { pal.sub } else { pal.text }, 1.0);
 
         let by0 = c1 - sf(38.0);
         let by1 = c1 - sf(10.0);
@@ -174,7 +181,7 @@ fn bin(i: usize, name: &str, x0: f32, x1: f32, y0: f32, y1: f32) -> bool {
 }
 
 /// Adds the connection. `false` = something is missing, and the form stays open.
-pub fn save(f: Text) -> bool {
+pub fn save(f: &Text) -> bool {
     let (name, server) = (f[0].trim().to_string(), f[1].trim().to_string());
     if name.is_empty() || server.is_empty() {
         with(|s| s.form.at = usize::from(!name.is_empty()));
@@ -186,21 +193,25 @@ pub fn save(f: Text) -> bool {
         qs_ops::vpn_say("There is already a VPN with this name");
         return false;
     }
-    qs_ops::vpn_add(qs_ops::VpnNew { name, server, kind: TUNNELS[with(|s| s.form.tunnel)].1, user: f[2].trim().into(), password: f[3].clone(), key: f[4].clone() });
+    qs_ops::vpn_add(qs_ops::VpnNew { name, server, kind: TUNNELS[with(|s| s.form.tunnel)].1, user: f[2].trim().into(), password: f[3].clone().into(), key: f[4].clone().into() });
     true
 }
 
 /// Changes the name or the password outside of the state: a paste asks the clipboard, and that can send messages.
 fn edit(f: impl FnOnce(bool, &mut String) -> bool) -> bool {
-    let Some((secret, mut text)) = with(|s| {
-        let l = &mut s.login;
-        l.target.as_ref()?;
-        Some((l.in_pass, std::mem::take(if l.in_pass { &mut l.pass } else { &mut l.user })))
-    }) else {
+    let (open, secret) = with(|s| (s.login.target.is_some(), s.login.in_pass));
+    if !open {
         return false;
-    };
-    let used = f(secret, &mut text);
-    with(|s| *(if secret { &mut s.login.pass } else { &mut s.login.user }) = text);
+    }
+    if secret {
+        let mut pass = with(|s| std::mem::take(&mut s.login.pass));
+        let used = f(true, pass.edit());
+        with(|s| s.login.pass = pass);
+        return used;
+    }
+    let mut user = with(|s| std::mem::take(&mut s.login.user));
+    let used = f(false, &mut user);
+    with(|s| s.login.user = user);
     used
 }
 
@@ -217,7 +228,7 @@ pub fn key(vk: u16) -> bool {
         return false;
     }
     if vk == VK_ESCAPE.0 {
-        with(|s| s.login.target = None);
+        with(|s| s.login.end());
     } else if vk == VK_TAB.0 {
         with(|s| s.login.in_pass = !s.login.in_pass);
     } else if vk == VK_RETURN.0 {
@@ -247,10 +258,7 @@ pub fn activate(id: i32) -> bool {
         SUB_ID_VPN_USER_BOX => go(false),
         SUB_ID_VPN_PASS_BOX => go(true),
         SUB_ID_VPN_LOGIN_OK => connect(),
-        SUB_ID_VPN_LOGIN_CANCEL => with(|s| {
-            s.login.target = None;
-            s.login.pass.clear();
-        }),
+        SUB_ID_VPN_LOGIN_CANCEL => with(|s| s.login.end()),
         _ if (SUB_ID_VPN_BASE..SUB_ID_VPN_BASE + 15).contains(&id) => {
             if let Some(v) = entry(SUB_ID_VPN_BASE) {
                 qs_ops::vpn_toggle(v.name, v.connected, None, None);
@@ -258,7 +266,7 @@ pub fn activate(id: i32) -> bool {
         }
         _ if (SUB_ID_VPN_CRED_BASE..SUB_ID_VPN_CRED_BASE + 15).contains(&id) => {
             if let Some(v) = entry(SUB_ID_VPN_CRED_BASE) {
-                with(|s| (s.login.target, s.login.in_pass) = (Some(v.name), false));
+                with(|s| (s.login.target, s.login.in_pass, s.login.pass) = (Some(v.name), false, Secret::with_room(4 * MOST)));
             }
         }
         ADD => {

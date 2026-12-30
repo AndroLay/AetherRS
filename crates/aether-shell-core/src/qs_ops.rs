@@ -51,6 +51,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETSTICKYKEYS, SPI_SETHIGHCONTRAST, SPI_SETSTICKYKEYS, SW_SHOWNORMAL, WM_CLOSE,
     WM_SETTINGCHANGE,
 };
+use crate::secret::Secret;
 use crate::wide::{pcw, to_wide_z};
 use crate::{log, reg};
 
@@ -309,7 +310,7 @@ pub struct BtAuthPrompt {
 
 struct BtAuthSync {
     prompt: Option<BtAuthPrompt>,
-    reply: Option<Result<String, ()>>,
+    reply: Option<Result<Secret, ()>>,
 }
 
 static BT_AUTH_SYNC: OnceLock<(Mutex<BtAuthSync>, Condvar)> = OnceLock::new();
@@ -364,7 +365,7 @@ fn qs_panel_is_open() -> bool {
 
 /// Ask in the Quick Settings panel (or via a native Win32 dialog when pairing from Settings)
 /// and wait for the answer; `None` = canceled or timed out.
-pub fn bt_ask(device: &str, kind: BtAuthKind, code: Option<String>) -> Option<String> {
+pub fn bt_ask(device: &str, kind: BtAuthKind, code: Option<String>) -> Option<Secret> {
     if !qs_panel_is_open() {
         let owner = HWND(BT_WATCH.load(Ordering::SeqCst) as *mut c_void);
         return match kind {
@@ -382,21 +383,23 @@ pub fn bt_ask(device: &str, kind: BtAuthKind, code: Option<String>) -> Option<St
                         MB_YESNO | MB_ICONQUESTION | MB_TOPMOST,
                     )
                 };
-                (res == IDYES).then(String::new)
+                (res == IDYES).then(Secret::default)
             }
             BtAuthKind::LegacyPin => crate::app_frame::prompt_text(
                 owner,
                 "Bluetooth Pairing",
                 &format!("Enter PIN / password for {device} (common defaults: 0000 or 1234):"),
                 "",
-            ),
+            )
+            .map(Secret::from),
             BtAuthKind::PasskeyInput => crate::app_frame::prompt_text(
                 owner,
                 "Bluetooth Pairing",
                 &format!("Enter the numeric passkey shown on {device}:"),
                 "",
-            ),
-            BtAuthKind::PasskeyDisplay => Some(String::new()),
+            )
+            .map(Secret::from),
+            BtAuthKind::PasskeyDisplay => Some(Secret::default()),
         };
     }
     let (lk, cv) = bt_auth_sync();
@@ -455,7 +458,7 @@ pub fn bt_auth_prompt() -> Option<BtAuthPrompt> {
     bt_auth_sync().0.lock().ok().and_then(|g| g.prompt.clone())
 }
 
-pub fn bt_submit_auth(pin_or_passkey: String) {
+pub fn bt_submit_auth(pin_or_passkey: Secret) {
     let (lk, cv) = bt_auth_sync();
     if let Ok(mut g) = lk.lock() {
         g.reply = Some(Ok(pin_or_passkey));
@@ -947,8 +950,8 @@ pub struct VpnNew {
     pub server: String,
     pub kind: &'static str,
     pub user: String,
-    pub password: String,
-    pub key: String,
+    pub password: Secret,
+    pub key: Secret,
 }
 
 /// Make a connection for this user. Windows' own command does it, so its Settings know the connection as well.
@@ -966,7 +969,7 @@ pub fn vpn_add(new: VpnNew) {
             .env("AE_NAME", &new.name)
             .env("AE_SERVER", &new.server)
             .env("AE_KIND", new.kind)
-            .env("AE_KEY", if new.kind == "L2tp" { new.key.as_str() } else { "" })
+            .env("AE_KEY", if new.kind == "L2tp" { &*new.key } else { "" })
             .output();
         vpn_refresh();
         let said = match out {
@@ -1058,7 +1061,7 @@ pub fn vpn_refresh() {
     }
 }
 
-pub fn vpn_toggle(name: String, disconnect: bool, user: Option<String>, pass: Option<String>) {
+pub fn vpn_toggle(name: String, disconnect: bool, user: Option<String>, pass: Option<Secret>) {
     if VPN_BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -1077,6 +1080,8 @@ pub fn vpn_toggle(name: String, disconnect: bool, user: Option<String>, pass: Op
                 vpn_credentials(&book, &name, u, p);
             }
         }
+        // Connecting can take a minute; the password isn't needed for that any more.
+        drop(pass);
         let mut cmd = Command::new("rasdial.exe");
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.arg(&name);

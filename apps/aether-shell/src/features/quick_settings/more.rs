@@ -184,8 +184,8 @@ pub fn night_schedule(l: f32, r: f32, y: &mut f32, t: f32, b: f32) {
 }
 
 /// Saves name and password of the hotspot.
-pub fn hotspot_save([name, password, ..]: form::Text) -> bool {
-    qs_link::hotspot_name(name, password);
+pub fn hotspot_save([name, password, ..]: &form::Text) -> bool {
+    qs_link::hotspot_name(name.clone(), password.clone());
     true
 }
 

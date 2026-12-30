@@ -1,5 +1,7 @@
 //! What Quick Settings remembers while it is open, without Windows.
 
+use aether_shell_core::secret::Secret;
+
 use super::brightness::Brightness;
 use super::form::Form;
 use super::pages::SUB_NONE;
@@ -69,7 +71,7 @@ pub struct State {
     pub sound: Option<Rc<Sound>>,
     pub app_bar: (f32, f32),
     /// The PIN that is being typed for a new Bluetooth device.
-    pub pin: String,
+    pub pin: Secret,
     /// Signing in to a VPN.
     pub login: Login,
     /// The form that is open on a page.
@@ -110,7 +112,7 @@ impl State {
         bri_row: (0.0, 0.0),
         sound: None,
         app_bar: (0.0, 0.0),
-        pin: String::new(),
+        pin: Secret::NEW,
         login: Login::NEW,
         form: Form::NEW,
         sure: String::new(),

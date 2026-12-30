@@ -219,7 +219,7 @@ fn pair_device_info(dev: &DeviceInformation, name: &str) -> Result<(), String> {
                 }
             }
             DevicePairingKinds::ProvidePin => match qs_ops::bt_ask(&who, BtAuthKind::LegacyPin, None) {
-                Some(pin) => a.AcceptWithPin(&HSTRING::from(pin)),
+                Some(pin) => a.AcceptWithPin(&HSTRING::from(&*pin)),
                 None => Ok(()),
             },
             DevicePairingKinds::ConfirmOnly => a.Accept(),

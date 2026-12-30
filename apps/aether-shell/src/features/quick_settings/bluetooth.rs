@@ -89,7 +89,7 @@ pub fn draw(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
             let by0 = *y + sf(52.0);
             let by1 = by0 + sf(30.0);
             draw_card(bx0, by0, bx1, by1, sf(8.0), pal.track, pal.accent);
-            let pin = with(|s| s.pin.clone());
+            let pin = with(|s| String::from(&*s.pin));
             let shown = if pin.is_empty() { "Type PIN and press Enter...".to_string() } else { format!("{pin}|") };
             text(
                 &shown,
@@ -255,12 +255,12 @@ pub fn draw(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
 /// Changes the PIN outside of the state: a paste asks the clipboard, and that can send messages.
 fn edit(f: impl FnOnce(&mut String)) {
     let mut pin = with(|s| std::mem::take(&mut s.pin));
-    f(&mut pin);
+    f(pin.edit());
     with(|s| s.pin = pin);
 }
 
 fn give_up() {
-    with(|s| s.pin.clear());
+    drop(with(|s| std::mem::take(&mut s.pin)));
     qs_ops::bt_cancel_auth();
 }
 

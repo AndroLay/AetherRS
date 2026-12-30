@@ -21,6 +21,8 @@ use crate::shell::prelude::*;
 use crate::shell::qs_ops::{self, DisplaySummary, ProjectMode};
 use crate::sync::SyncCell;
 
+use aether_shell_core::secret::Secret;
+
 use super::state::{slide_ms, State};
 use super::parts::*;
 use super::vpn::Login;
@@ -91,7 +93,7 @@ pub fn is_open() -> bool {
 pub fn close() {
     with(State::close_page);
     with(|s| {
-        s.pin.clear();
+        s.pin = Secret::NEW;
         s.login = Login::NEW;
     });
     qs_ops::bt_cancel_auth();
@@ -101,8 +103,8 @@ pub fn close() {
 pub fn open(sub: i32) {
     with(|s| s.open_page(sub, Instant::now()));
     with(|s| {
-        s.pin.clear();
-        s.login.target = None;
+        s.pin = Secret::NEW;
+        s.login.end();
     });
     super::more::opened(sub);
     match sub {

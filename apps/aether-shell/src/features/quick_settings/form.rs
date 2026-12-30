@@ -2,6 +2,8 @@
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_TAB};
 
+use aether_shell_core::secret::wipe;
+
 use super::pages::*;
 use super::parts::*;
 use super::{more, repaint, vpn, with};
@@ -50,13 +52,6 @@ impl Form {
     }
 }
 
-pub fn wipe(s: &mut String) {
-    // SAFETY: zeros are valid text, and the length stays the same.
-    unsafe { s.as_bytes_mut() }.fill(0);
-    std::hint::black_box(&s);
-    s.clear();
-}
-
 pub fn is_open() -> bool {
     with(|s| s.form.text.is_some())
 }
@@ -71,13 +66,14 @@ pub fn open(text: Text) {
 
 pub fn field(a: &At, y: &mut f32, i: usize, hint: &str, secret: bool) {
     let pal = *PALETTE.borrow();
-    let s = with(|s| s.form.text.as_ref().map(|f| f[i].clone())).unwrap_or_default();
+    // Drawing gets the dots of a password, never a copy of it.
+    let dots = |t: &String| "\u{2022}".repeat(t.chars().count());
+    let s = with(|s| s.form.text.as_ref().map(|f| if secret { dots(&f[i]) } else { f[i].clone() })).unwrap_or_default();
     let here = with(|s| s.form.at) == i;
     let b = *y + sf(30.0);
     draw_card(a.l, *y, a.r, b, sf(8.0), pal.track, if here { pal.accent } else { pal.line });
     hit(a, a.l, *y, a.r, b, FIELD + i as i32);
-    let shown = if secret { "\u{2022}".repeat(s.chars().count()) } else { s.clone() };
-    let line = if s.is_empty() && !here { hint.to_string() } else if here { format!("{shown}|") } else { shown };
+    let line = if s.is_empty() && !here { hint.to_string() } else if here { format!("{s}|") } else { s.clone() };
     let r = if s.is_empty() || !here { a.r } else { a.r - sf(90.0) };
     let ink = if s.is_empty() && !here { pal.sub } else { pal.text };
     if s.is_empty() && !here {
@@ -105,9 +101,12 @@ fn order(sub: i32) -> &'static [usize] {
 }
 
 fn save(sub: i32) {
-    let Some(f) = with(|s| s.form.text.clone()) else { return };
-    if if sub == SUB_HOTSPOT { more::hotspot_save(f) } else { vpn::save(f) } {
+    let Some(mut f) = with(|s| s.form.text.take()) else { return };
+    if if sub == SUB_HOTSPOT { more::hotspot_save(&f) } else { vpn::save(&f) } {
+        f.iter_mut().for_each(wipe);
         more::closed();
+    } else {
+        with(|s| s.form.text = Some(f));
     }
 }
 
@@ -205,12 +204,5 @@ mod tests {
         assert!(f.text.is_none());
         f.start(Default::default());
         assert!(f.at == 0 && f.text.as_ref().is_some_and(|t| t.iter().all(String::is_empty)));
-    }
-
-    #[test]
-    fn wiping_empties_the_text() {
-        let mut s = String::from("pässword");
-        wipe(&mut s);
-        assert!(s.is_empty());
     }
 }

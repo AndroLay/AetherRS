@@ -58,6 +58,7 @@ pub mod query;
 pub mod rpc;
 pub mod screen_tint;
 pub mod search;
+pub mod secret;
 pub mod shell_ipc;
 pub mod terminal_shell;
 pub mod to_windows;

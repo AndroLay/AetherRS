@@ -514,7 +514,7 @@ impl App {
             }
             (What::Ask(a), MAIN) => {
                 let code = if wants_code(&a) { std::mem::take(&mut self.near.q) } else { a.code.unwrap_or_default() };
-                bt::bt_submit_auth(code);
+                bt::bt_submit_auth(code.into());
                 self.near_open(String::new());
             }
             (What::Ask(_), SECOND) => {
