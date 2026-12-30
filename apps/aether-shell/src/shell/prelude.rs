@@ -37,7 +37,6 @@ pub use super::core_c4b::*;
 pub use super::notch::*;
 pub use super::start::*;
 pub use super::start_draw::*;
-pub use crate::features::quick_settings::frame::*;
 pub use super::hotkeys::*;
 pub use super::snap::*;
 pub use super::winx::*;

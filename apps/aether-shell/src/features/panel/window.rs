@@ -6,6 +6,7 @@ use super::state::{edges_at, Resize, BOTTOM, LEFT, RIGHT, TOP};
 use super::view::{self, margin};
 use super::{contents, panel_close, sub_anim_stop, with};
 use crate::features::panel_area::{self, pan_hit_at};
+use crate::features::quick_settings;
 use crate::shell::prelude::*;
 
 pub fn register_class() {
@@ -45,7 +46,7 @@ fn start_resize_apply(h: HWND) {
 
 fn drag(x: i32) {
     if PANEL_OPEN.get() == PN_QS {
-        qs_drag((x - margin()) as f32);
+        quick_settings::drag((x - margin()) as f32);
     }
 }
 
@@ -117,14 +118,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 // it
                 2 => {
                     let _ = KillTimer(Some(h), 2);
-                    if PANEL_OPEN.get() == PN_QS && qs_is_tile(panel_area::pan_down()) {
+                    if PANEL_OPEN.get() == PN_QS && quick_settings::is_tile(panel_area::pan_down()) {
                         contents::hold(panel_area::release()); // closes the panel
                     }
                 }
                 3 => {
-                    let keep_sub = crate::features::quick_settings::pages::tick();
-                    let keep_qs = crate::features::quick_settings::frame::qs_scroll_tick();
-                    if keep_sub || keep_qs {
+                    if quick_settings::tick() {
                         view::render(h);
                     } else {
                         sub_anim_stop();
@@ -246,13 +245,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             }
             if down == PAN_ID_VOL_TRACK
                 || down == PAN_ID_BRI_TRACK
-                || crate::features::quick_settings::pages::is_drag_id(down)
+                || quick_settings::pages::is_drag_id(down)
             {
                 PAN_DRAG.set(true);
                 SetCapture(h);
                 drag(x);
             }
-            if PANEL_OPEN.get() == PN_QS && qs_is_tile(down) {
+            if PANEL_OPEN.get() == PN_QS && quick_settings::is_tile(down) {
                 // ~350ms hold opens Quick Settings sub-page in-place (Part F1).
                 SetTimer(Some(h), 2, 350, None);
             }
@@ -281,7 +280,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 PAN_DRAG.set(false);
                 let _ = ReleaseCapture();
                 if PANEL_OPEN.get() == PN_QS {
-                    qs_drag_end();
+                    quick_settings::drag_end();
                 }
             }
             let hit = pan_hit_at(x, y);
@@ -307,7 +306,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             with(|s| s.resize = None);
             if PAN_DRAG.replace(false) {
                 if PANEL_OPEN.get() == PN_QS {
-                    qs_drag_end();
+                    quick_settings::drag_end();
                 }
                 panel_area::release();
                 w12_invalidate(h, None, false);
@@ -325,7 +324,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             return LRESULT(0);
         }
         WM_W12_BRI => {
-            qs_bri_notify(wp, lp);
+            quick_settings::brightness_arrived(wp, lp);
             return LRESULT(0);
         }
         WM_SETCURSOR => {

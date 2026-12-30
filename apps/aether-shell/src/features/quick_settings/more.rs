@@ -2,9 +2,9 @@
 //! microphone and location, the schedule of night light, and adding a VPN. Drawn like the pages in `pages.rs`.
 
 use crate::shell::prelude::*;
-use super::frame::{qs_consent_allowed, qs_toggle_consent, QS_LOC_SUB, QS_MIC_SUB};
+use super::tiles::*;
+use super::{radio, with};
 use super::pages::*;
-use super::frame;
 use crate::shell::{nightlight, qs_link, qs_ops, theme_fade};
 use crate::features::power;
 use crate::sync::SyncCell;
@@ -79,7 +79,7 @@ pub fn header(sub: i32) -> (&'static str, String, Option<bool>) {
             ("Dark mode", s.into(), Some(apps && system))
         }
         SUB_AIR => {
-            let on = frame::QS_AIRPLANE.get();
+            let on = with(|s| s.airplane);
             ("Airplane mode", if on { "Wi-Fi and Bluetooth are off" } else { "Off" }.into(), Some(on))
         }
         SUB_HOTSPOT => {
@@ -110,8 +110,8 @@ pub fn header(sub: i32) -> (&'static str, String, Option<bool>) {
 /// The switch in the header.
 pub fn switch(sub: i32) {
     match sub {
-        SUB_DARK => frame::qs_toggle_dark(),
-        SUB_AIR => frame::qs_toggle_airplane(),
+        SUB_DARK => qs_toggle_dark(),
+        SUB_AIR => qs_toggle_airplane(),
         SUB_HOTSPOT => qs_link::hotspot_set(!qs_link::hotspot().on),
         _ => {}
     }
@@ -235,7 +235,7 @@ pub fn draw(sub: i32, l: f32, r: f32, y: &mut f32, t: f32, b: f32) {
         }
         SUB_AIR => {
             row(&a, y, 0xE701, "Wi-Fi", "", RAD_WIFI.get() == 1, ROW);
-            row(&a, y, 0xE702, "Bluetooth", "", frame::RAD_BT.get() == 1, ROW + 1);
+            row(&a, y, 0xE702, "Bluetooth", "", radio::bluetooth() == 1, ROW + 1);
             note(&a, y, "Both can be switched on again while airplane mode stays on.");
         }
         SUB_HOTSPOT => hotspot(&a, y),
@@ -393,9 +393,9 @@ pub fn activate(sub: i32, id: i32) {
                 _ => {}
             }
         }
-        (SUB_AIR, ROW) => drop(frame::rad_start(1, RAD_WIFI.get() != 1)),
-        (SUB_AIR, _) => drop(frame::rad_start(3, frame::RAD_BT.get() != 1)),
-        (SUB_POWER, ROW) => frame::qs_toggle_saver(),
+        (SUB_AIR, ROW) => drop(radio::start(1, RAD_WIFI.get() != 1)),
+        (SUB_AIR, _) => drop(radio::start(3, radio::bluetooth() != 1)),
+        (SUB_POWER, ROW) => qs_toggle_saver(),
         (SUB_POWER, PICK..=862) => {
             let _ = power::set_mode(id - PICK);
             POWER.set(power::mode());

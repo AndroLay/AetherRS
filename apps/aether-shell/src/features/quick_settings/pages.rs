@@ -34,6 +34,9 @@ use crate::shell::prelude::*;
 use crate::shell::qs_ops::{self, BtAuthKind, DisplaySummary, ProjectMode};
 use crate::sync::SyncCell;
 
+use super::state::{slide_ms, State};
+use super::{radio, with};
+
 pub const SUB_NONE: i32 = 0;
 pub const SUB_BT: i32 = 1;
 pub const SUB_AUDIO: i32 = 2;
@@ -77,14 +80,6 @@ pub const SUB_ID_NEARBY_BASE: i32 = 843; // 843..845
 pub const SUB_ID_VPN_USER_BOX: i32 = 846;
 pub const SUB_ID_VPN_PASS_BOX: i32 = 847;
 
-static ACTIVE_SUB: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(SUB_NONE));
-static SUB_SCROLL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-/// How far the page can be scrolled; known once it was drawn.
-static SUB_MOST: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-static SUB_SCROLL_CUR: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
-static SUB_ANIM_T0: SyncCell<Cell<Option<Instant>>> = SyncCell::new(Cell::new(None));
-static SUB_LAST_TICK: SyncCell<Cell<Option<Instant>>> = SyncCell::new(Cell::new(None));
-const SUB_ANIM_MS: f32 = 175.0;
 static APP_BAR_L: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 static APP_BAR_R: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 static NIGHT_BAR_L: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
@@ -124,16 +119,16 @@ static DISP_INFO: SyncCell<RefCell<Option<DisplaySummary>>> = SyncCell::new(RefC
 static PROJ_MODE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 static PRINTERS: SyncCell<RefCell<Vec<String>>> = SyncCell::new(RefCell::new(Vec::new()));
 
+fn page() -> i32 {
+    with(|s| s.page)
+}
+
 pub fn is_open() -> bool {
-    ACTIVE_SUB.get() != SUB_NONE
+    page() != SUB_NONE
 }
 
 pub fn close() {
-    ACTIVE_SUB.set(SUB_NONE);
-    SUB_SCROLL.set(0);
-    SUB_SCROLL_CUR.set(0.0);
-    SUB_ANIM_T0.set(None);
-    SUB_LAST_TICK.set(None);
+    with(State::close_page);
     BT_PIN_BUF.borrow_mut().clear();
     *VPN_CRED_TARGET.borrow_mut() = None;
     VPN_USER_BUF.borrow_mut().clear();
@@ -144,16 +139,11 @@ pub fn close() {
 
 /// Back to the beginning of the page: what comes next stands there.
 pub(super) fn qs_sub_top() {
-    SUB_SCROLL.set(0);
-    SUB_SCROLL_CUR.set(0.0);
+    with(|s| s.page_scroll.top());
 }
 
 pub fn open(sub: i32) {
-    ACTIVE_SUB.set(sub);
-    SUB_SCROLL.set(0);
-    SUB_SCROLL_CUR.set(0.0);
-    SUB_ANIM_T0.set(Some(Instant::now()));
-    SUB_LAST_TICK.set(Some(Instant::now()));
+    with(|s| s.open_page(sub, Instant::now()));
     BT_PIN_BUF.borrow_mut().clear();
     *VPN_CRED_TARGET.borrow_mut() = None;
     super::more::opened(sub);
@@ -162,7 +152,7 @@ pub fn open(sub: i32) {
             qs_ops::bt_refresh_fast();
             // Whoever opens this page looks for a device. But searching makes the sound of a connected headset stutter, so
             // then it waits for the button.
-            if super::frame::RAD_BT.get() == 1 && !qs_ops::bt_devices().iter().any(|d| d.connected) {
+            if radio::bluetooth() == 1 && !qs_ops::bt_devices().iter().any(|d| d.connected) {
                 qs_ops::bt_start_scan();
             }
         }
@@ -186,42 +176,11 @@ pub fn open(sub: i32) {
 /// The page alone, without asking Windows for anything.
 #[cfg(debug_assertions)]
 pub fn sample_open(sub: i32) {
-    ACTIVE_SUB.set(sub);
-    SUB_ANIM_T0.set(None);
-    qs_sub_top();
+    with(|s| {
+        s.close_page();
+        s.page = sub;
+    });
     *DISP_INFO.borrow_mut() = Some(DisplaySummary { width: 1920, height: 1200, hz: 144, orientation: 0, avail_hz: vec![60, 90, 120, 144] });
-}
-
-/// Advances sub-panel slide-in & smooth scroll; returns true while animation is still active.
-pub fn tick() -> bool {
-    if !is_open() {
-        return false;
-    }
-    let now = Instant::now();
-    let dt = SUB_LAST_TICK
-        .get()
-        .map(|p| now.duration_since(p).as_secs_f32())
-        .unwrap_or(0.008);
-    SUB_LAST_TICK.set(Some(now));
-
-    let mut active = false;
-    let dur = aether_core::anim::scale_ms(SUB_ANIM_MS);
-    if let Some(t0) = SUB_ANIM_T0.get() {
-        if dur > 0.0 && now.duration_since(t0).as_secs_f32() * 1000.0 < dur {
-            active = true;
-        } else {
-            SUB_ANIM_T0.set(None);
-        }
-    }
-    let tgt = SUB_SCROLL.get() as f32;
-    let cur = SUB_SCROLL_CUR.get();
-    if (tgt - cur).abs() > 0.35 {
-        SUB_SCROLL_CUR.set(aether_core::anim::exp_smooth(cur, tgt, 20.0, dt));
-        active = true;
-    } else if (tgt - cur).abs() > 0.0 {
-        SUB_SCROLL_CUR.set(tgt);
-    }
-    active
 }
 
 pub fn is_sub_id(id: i32) -> bool {
@@ -255,9 +214,7 @@ pub fn on_wheel(delta: i32) -> bool {
         return false;
     }
     let step = (delta as f32 / WHEEL_DELTA as f32 * sf(48.0)).round() as i32;
-    let ns = (SUB_SCROLL.get() - step).clamp(0, SUB_MOST.get());
-    SUB_SCROLL.set(ns);
-    SUB_LAST_TICK.set(Some(Instant::now()));
+    with(|s| s.page_wheel(step, Instant::now()));
     panel_area::ask(Ask::Animate);
     PAN_HOV.set(-1);
     true
@@ -273,7 +230,7 @@ pub fn on_key(vk: u16) -> bool {
     if !is_open() {
         return false;
     }
-    let sub = ACTIVE_SUB.get();
+    let sub = page();
     if super::more::on_key(sub, vk) {
         return true;
     }
@@ -347,7 +304,7 @@ pub fn on_char(ch: u16) -> bool {
     if super::more::on_char(ch) {
         return true;
     }
-    let sub = ACTIVE_SUB.get();
+    let sub = page();
     if sub == SUB_BT {
         if let Some(prompt) = qs_ops::bt_auth_prompt() {
             if matches!(prompt.kind, BtAuthKind::LegacyPin | BtAuthKind::PasskeyInput) {
@@ -746,27 +703,19 @@ fn clip_pop() {
 // ============================================================================
 
 pub fn draw(w: f32, h: f32) {
-    let sub = ACTIVE_SUB.get();
+    let sub = page();
     if sub == SUB_NONE {
         return;
     }
     let pal = *PALETTE.borrow();
-    let dur = aether_core::anim::scale_ms(SUB_ANIM_MS);
-    let slide_x = if dur > 0.0 {
-        if let Some(t0) = SUB_ANIM_T0.get() {
-            let p = (Instant::now().duration_since(t0).as_secs_f32() * 1000.0 / dur).clamp(0.0, 1.0);
-            let e = if aether_core::anim::is_quality() {
-                aether_core::anim::ease_out_back(p, 0.35)
-            } else {
-                aether_core::anim::ease_out_cubic(p)
-            };
-            (1.0 - e) * sf(26.0)
+    let slide_x = with(|s| s.slid(Instant::now(), slide_ms())).map_or(0.0, |p| {
+        let e = if aether_core::anim::is_quality() {
+            aether_core::anim::ease_out_back(p, 0.35)
         } else {
-            0.0
-        }
-    } else {
-        0.0
-    };
+            aether_core::anim::ease_out_cubic(p)
+        };
+        (1.0 - e) * sf(26.0)
+    });
     let lx = sf(16.0) + slide_x;
     let rx = w - sf(16.0) + slide_x;
     let mut y = sf(14.0);
@@ -779,7 +728,7 @@ pub fn draw(w: f32, h: f32) {
 
     let (title, subtitle, has_toggle, toggle_on): (&str, String, bool, bool) = match sub {
         SUB_BT => {
-            let bt_on = super::frame::RAD_BT.get() == 1;
+            let bt_on = radio::bluetooth() == 1;
             let st = if qs_ops::bt_is_scanning() {
                 "Looking for devices nearby...".into()
             } else if !bt_on {
@@ -885,7 +834,8 @@ pub fn draw(w: f32, h: f32) {
 
     // ── Body (clipped & scrollable) ──────────────────────────────────────────
     clip_push(rf(0.0, body_top, w, body_bot));
-    let mut cy_pos = body_top - SUB_SCROLL_CUR.get();
+    let at = with(|s| s.page_scroll.at);
+    let mut cy_pos = body_top - at;
 
     match sub {
         SUB_BT => draw_bt_body(lx, rx, &mut cy_pos, body_top, body_bot),
@@ -905,23 +855,22 @@ pub fn draw(w: f32, h: f32) {
 
     clip_pop();
 
-    let most = (cy_pos + SUB_SCROLL_CUR.get() - body_bot).max(0.0) as i32;
-    SUB_MOST.set(most);
-    if SUB_SCROLL.get() > most {
-        SUB_SCROLL.set(most); // the page has become shorter
-        SUB_SCROLL_CUR.set(SUB_SCROLL_CUR.get().min(most as f32));
-    }
+    let most = (cy_pos + at - body_bot).max(0.0) as i32;
+    let at = with(|s| {
+        s.page_fits(most);
+        s.page_scroll.at
+    });
     if most > 0 {
         let (vh, total) = (body_bot - body_top, body_bot - body_top + most as f32);
         let th = (vh * vh / total).max(sf(28.0));
-        let ty = body_top + (vh - th) * (SUB_SCROLL_CUR.get() / most as f32).clamp(0.0, 1.0);
+        let ty = body_top + (vh - th) * (at / most as f32).clamp(0.0, 1.0);
         fill_rr(w - sf(8.0), ty, w - sf(5.0), ty + th, sf(1.5), pal.sub2, 0.8);
     }
 }
 
 fn draw_bt_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
     let pal = *PALETTE.borrow();
-    let bt_on = super::frame::RAD_BT.get() == 1;
+    let bt_on = radio::bluetooth() == 1;
 
     // Inline Pairing / Auth Card (PIN / Passkey / Numeric Comparison)
     if let Some(prompt) = qs_ops::bt_auth_prompt() {
@@ -1575,7 +1524,7 @@ pub fn activate(id: i32) -> bool {
     if !is_open() || !is_sub_id(id) {
         return false;
     }
-    let sub = ACTIVE_SUB.get();
+    let sub = page();
     match id {
         SUB_ID_BACK => {
             close();
@@ -1590,8 +1539,8 @@ pub fn activate(id: i32) -> bool {
         }
         SUB_ID_TOGGLE => {
             if sub == SUB_BT {
-                let on = super::frame::RAD_BT.get() == 1;
-                super::frame::rad_start(3, !on);
+                let on = radio::bluetooth() == 1;
+                radio::start(3, !on);
             } else if sub == SUB_NIGHT {
                 let _ = crate::shell::nightlight::toggle();
             } else {

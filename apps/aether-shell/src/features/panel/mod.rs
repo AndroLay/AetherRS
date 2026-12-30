@@ -161,7 +161,6 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
     panel_area::release();
     panel_area::forget_asks();
     PAN_DRAG.set(false);
-    QS_SCROLL.set(0);
     let mut cw = 0;
     let mut ch = 0;
     contents::measure(id, &mut cw, &mut ch);

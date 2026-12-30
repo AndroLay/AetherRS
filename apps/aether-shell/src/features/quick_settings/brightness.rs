@@ -1,0 +1,426 @@
+//! The brightness of the screen through WMI. A thread sets it, and only while the panel is open.
+
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::Arc;
+
+use windows::core::BSTR;
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize, CLSCTX_INPROC_SERVER,
+    COINIT_MULTITHREADED, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
+};
+use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
+use windows::Win32::System::Variant::{VariantClear, VariantInit, VT_BSTR, VT_I2, VT_I4, VT_UI1};
+use windows::Win32::System::Wmi::{
+    IEnumWbemClassObject, IWbemClassObject, IWbemContext, IWbemLocator, IWbemServices, WbemLocator,
+    WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE, WBEM_S_NO_ERROR,
+};
+
+use super::with;
+use crate::shell::prelude::*;
+
+/// What the slider shows, and the thread that makes the screen follow.
+pub struct Brightness {
+    /// 0..100; -1 = the screen can't be dimmed, or the panel is closed.
+    pub value: i32,
+    job: Option<Arc<BriJob>>,
+    /// The number of the newest thread; answers of an older one are left out.
+    gen: i32,
+}
+
+impl Brightness {
+    pub const NEW: Brightness = Brightness { value: -1, job: None, gen: 0 };
+
+    /// What thread `gen` has read from the screen. `false` = nobody waits for it any more.
+    fn heard(&mut self, gen: i32, value: i32) -> bool {
+        let ours = self.job.is_some() && self.gen == gen;
+        if ours {
+            self.value = value;
+        }
+        ours
+    }
+
+    /// The panel closes. Gives the thread, which has to be told.
+    fn end(&mut self) -> Option<Arc<BriJob>> {
+        self.value = -1;
+        self.job.take()
+    }
+}
+
+/// The brightness worker, shared by UI and thread through an Arc; the wake handle is closed with the last one.
+struct BriJob {
+    wake: HANDLE,
+    notify: HWND,
+    gen: i32,
+    target: AtomicI32,
+    stop: AtomicBool,
+    drag: AtomicBool,
+}
+
+// SAFETY: HANDLE and HWND are only used through Win32 calls; everything else is atomic.
+unsafe impl Send for BriJob {}
+unsafe impl Sync for BriJob {}
+
+impl Drop for BriJob {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.wake) };
+    }
+}
+
+impl BriJob {
+    fn wake(&self) {
+        // SAFETY: the handle is open as long as the job is there.
+        let _ = unsafe { SetEvent(self.wake) };
+    }
+}
+
+/// What the worker needs for WmiSetBrightness, used again each time.
+struct BriSetter {
+    path: Option<BSTR>,
+    input: Option<IWbemClassObject>,
+}
+
+/// A WMI connection to ROOT\WMI.
+fn bri_connect() -> Option<IWbemServices> {
+    let loc: IWbemLocator =
+        unsafe { CoCreateInstance(&WbemLocator, None::<&IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
+    let svc = unsafe {
+        loc.ConnectServer(
+            &BSTR::from("ROOT\\WMI"),
+            &BSTR::new(),
+            &BSTR::new(),
+            &BSTR::new(),
+            0,
+            &BSTR::new(),
+            None::<&IWbemContext>,
+        )
+    }
+    .ok()?;
+    // RPC_C_AUTHN_WINNT (10) and RPC_C_AUTHZ_NONE (0) as numbers; the feature Win32_System_Rpc isn't enabled.
+    let _ = unsafe {
+        CoSetProxyBlanket(
+            &svc,
+            10,
+            0,
+            PCWSTR::null(),
+            RPC_C_AUTHN_LEVEL_CALL,
+            RPC_C_IMP_LEVEL_IMPERSONATE,
+            None,
+            EOAC_NONE,
+        )
+    };
+    Some(svc)
+}
+
+/// The first object of a WQL query; None when there is none or on failure.
+fn bri_first(svc: &IWbemServices, wql: &str) -> Option<IWbemClassObject> {
+    let lang = BSTR::from("WQL");
+    let q = BSTR::from(wql);
+    let en: IEnumWbemClassObject = unsafe {
+        svc.ExecQuery(
+            &lang,
+            &q,
+            WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY,
+            None::<&IWbemContext>,
+        )
+    }
+    .ok()?;
+    let mut arr: [Option<IWbemClassObject>; 1] = [None];
+    let mut got: u32 = 0;
+    let hr = unsafe { en.Next(800, &mut arr, &mut got as *mut u32) };
+    if hr.0 == WBEM_S_NO_ERROR.0 && got == 1 {
+        arr[0].take()
+    } else {
+        None
+    }
+}
+
+/// The real brightness, 0..100; -1 when it isn't supported.
+fn bri_get(svc: &IWbemServices) -> i32 {
+    let Some(o) = bri_first(svc, "SELECT CurrentBrightness FROM WmiMonitorBrightness WHERE Active=TRUE") else {
+        return -1;
+    };
+    let mut v = unsafe { VariantInit() };
+    let mut r = -1;
+    if unsafe { o.Get(w!("CurrentBrightness"), 0, &mut v, None, None) }.is_ok() {
+        let vt = unsafe { v.Anonymous.Anonymous.vt };
+        r = if vt == VT_UI1 {
+            unsafe { v.Anonymous.Anonymous.Anonymous.bVal as i32 }
+        } else if vt == VT_I4 {
+            unsafe { v.Anonymous.Anonymous.Anonymous.lVal }
+        } else if vt == VT_I2 {
+            unsafe { v.Anonymous.Anonymous.Anonymous.iVal as i32 }
+        } else {
+            -1
+        };
+    }
+    let _ = unsafe { VariantClear(&mut v) };
+    r.min(100)
+}
+
+/// The instance path of WmiMonitorBrightnessMethods.
+fn bri_path(svc: &IWbemServices) -> Option<BSTR> {
+    let o = bri_first(svc, "SELECT * FROM WmiMonitorBrightnessMethods WHERE Active=TRUE")?;
+    let mut p = unsafe { VariantInit() };
+    let mut out = None;
+    if unsafe { o.Get(w!("__PATH"), 0, &mut p, None, None) }.is_ok()
+        && unsafe { p.Anonymous.Anonymous.vt } == VT_BSTR
+    {
+        let b = unsafe { (*p.Anonymous.Anonymous.Anonymous.bstrVal).clone() };
+        if b.len() > 0 {
+            out = Some(b);
+        }
+    }
+    let _ = unsafe { VariantClear(&mut p) };
+    out
+}
+
+/// The parameter object of WmiSetBrightness, from SpawnInstance.
+fn bri_input(svc: &IWbemServices) -> Option<IWbemClassObject> {
+    let cn = BSTR::from("WmiMonitorBrightnessMethods");
+    let mut cls: Option<IWbemClassObject> = None;
+    unsafe {
+        svc.GetObject(
+            &cn,
+            WBEM_GENERIC_FLAG_TYPE(0),
+            None::<&IWbemContext>,
+            Some(&mut cls as *mut Option<IWbemClassObject>),
+            None,
+        )
+    }
+    .ok()?;
+    let cls = cls?;
+    let mut def: Option<IWbemClassObject> = None;
+    unsafe {
+        cls.GetMethod(
+            w!("WmiSetBrightness"),
+            0,
+            &mut def as *mut Option<IWbemClassObject>,
+            std::ptr::null_mut(),
+        )
+    }
+    .ok()?;
+    let def = def?;
+    unsafe { def.SpawnInstance(0).ok() }
+}
+
+/// Sets the brightness (0..100) through WMI.
+fn bri_set(svc: &IWbemServices, st: &mut BriSetter, v: i32) -> bool {
+    let v = v.clamp(0, 100);
+    if st.path.is_none() {
+        st.path = bri_path(svc);
+    }
+    if st.input.is_none() {
+        st.input = bri_input(svc);
+    }
+    let (Some(path), Some(inp)) = (st.path.as_ref(), st.input.as_ref()) else {
+        return false;
+    };
+    let mut a = unsafe { VariantInit() };
+    unsafe {
+        // A union field in ManuallyDrop needs an explicit deref.
+        (*a.Anonymous.Anonymous).vt = VT_I4;
+        (*a.Anonymous.Anonymous).Anonymous.lVal = 0; // Timeout 0: takes effect at once
+    }
+    let mut b = unsafe { VariantInit() };
+    unsafe {
+        (*b.Anonymous.Anonymous).vt = VT_UI1;
+        (*b.Anonymous.Anonymous).Anonymous.bVal = v as u8;
+    }
+    let _ = unsafe { inp.Put(w!("Timeout"), 0, &a, 0) };
+    let _ = unsafe { inp.Put(w!("Brightness"), 0, &b, 0) };
+    let mn = BSTR::from("WmiSetBrightness");
+    unsafe {
+        svc.ExecMethod(
+            path,
+            &mn,
+            WBEM_GENERIC_FLAG_TYPE(0),
+            None::<&IWbemContext>,
+            inp,
+            None,
+            None,
+        )
+        .is_ok()
+    }
+}
+
+/// The worker's loop: follows the target with an ease-out, then reads the real value every second.
+fn bri_run(svc: &IWbemServices, j: &BriJob) {
+    // Declared after svc, so that st is released first.
+    let mut st = BriSetter { path: None, input: None };
+    let mut cur = bri_get(svc);
+    let mut last_set = unsafe { GetTickCount64() };
+    while cur >= 0 {
+        let t = j.target.load(Ordering::SeqCst);
+        if j.stop.load(Ordering::SeqCst) {
+            // The final value is always set before stopping.
+            if t >= 0 && t != cur {
+                bri_set(svc, &mut st, t);
+            }
+            break;
+        }
+        if t >= 0 && t != cur {
+            // Ease-out: half of the remaining distance per step (at least 2 points).
+            let d = t - cur;
+            let a = d.abs();
+            let m = if a <= 2 { a } else { (a / 2).max(2) };
+            let nv = if d < 0 { cur - m } else { cur + m };
+            // It failed: don't keep trying; the next reading corrects the value.
+            cur = if bri_set(svc, &mut st, nv) { nv } else { t };
+            last_set = unsafe { GetTickCount64() };
+            let _ = unsafe { WaitForSingleObject(j.wake, 12) };
+            continue;
+        }
+        let _ = unsafe { WaitForSingleObject(j.wake, 1000) };
+        let now = unsafe { GetTickCount64() };
+        if j.stop.load(Ordering::SeqCst)
+            || j.drag.load(Ordering::SeqCst)
+            || now.saturating_sub(last_set) < 600
+        {
+            continue;
+        }
+        let t0 = j.target.load(Ordering::SeqCst);
+        if t0 >= 0 && t0 != cur {
+            continue; // a new request came in: do that first
+        }
+        let r = bri_get(svc);
+        if r >= 0
+            && r != cur
+            && j.target
+                .compare_exchange(t0, -1, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+        {
+            cur = r;
+            if !j.stop.load(Ordering::SeqCst) {
+                let _ = unsafe {
+                    PostMessageW(Some(j.notify), WM_W12_BRI, WPARAM(r as usize), LPARAM(j.gen as isize))
+                };
+            }
+        }
+    }
+}
+
+/// The worker thread's entry; the Arc is released at the end.
+fn bri_thread(job: Arc<BriJob>) {
+    if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok() {
+        if let Some(svc) = bri_connect() {
+            bri_run(&svc, &job);
+        }
+        unsafe { CoUninitialize() };
+    }
+}
+
+/// Starts the thread when there is none and the screen can be dimmed.
+fn start() {
+    if with(|s| s.bri.job.is_some() || s.bri.value < 0) || PAN.get().0.is_null() {
+        return;
+    }
+    let wake = match unsafe { CreateEventW(None, false, false, PCWSTR::null()) } {
+        Ok(h) => h,
+        Err(_) => return,
+    };
+    let gen = with(|s| {
+        s.bri.gen += 1;
+        s.bri.gen
+    });
+    let job = Arc::new(BriJob {
+        wake,
+        notify: PAN.get(),
+        gen,
+        target: AtomicI32::new(-1),
+        stop: AtomicBool::new(false),
+        drag: AtomicBool::new(false),
+    });
+    let worker = Arc::clone(&job);
+    // The thread couldn't start: closure and Arc go away, and BriJob closes the wake handle.
+    if std::thread::Builder::new().name("w12-bri".into()).spawn(move || bri_thread(worker)).is_err() {
+        return;
+    }
+    with(|s| s.bri.job = Some(job));
+}
+
+/// The panel opens: reads the brightness and prepares the thread.
+pub fn read() {
+    with(|s| s.bri.value = -1);
+    let Some(svc) = bri_connect() else {
+        return;
+    };
+    let now = bri_get(&svc);
+    with(|s| s.bri.value = now);
+    start();
+}
+
+fn monitor_bri_key() -> String {
+    let m = crate::shell::monitors::target_monitor().monitor;
+    format!("mon_{}x{}_{}_{}", m.right - m.left, m.bottom - m.top, m.left, m.top)
+}
+
+/// A request from the UI: the screen shows it at once, the thread follows,
+/// and remembers the level per monitor in `[display_bri]` (`71-18` / `D6`).
+pub fn set(v: i32) {
+    if with(|s| s.bri.value) < 0 {
+        return;
+    }
+    let nv = v.clamp(0, 100);
+    with(|s| s.bri.value = nv);
+    let store = aether_core::ini::IniStore::new();
+    let _ = store.set("display_bri", &monitor_bri_key(), &nv.to_string());
+    start();
+    if let Some(job) = with(|s| s.bri.job.clone()) {
+        job.target.store(nv, Ordering::SeqCst);
+        job.wake();
+    }
+}
+
+/// While the slider is dragged, the thread doesn't read the value back; it does after a pause.
+pub fn dragged(on: bool) {
+    if let Some(job) = with(|s| s.bri.job.clone()) {
+        job.drag.store(on, Ordering::SeqCst);
+        if !on {
+            job.wake();
+        }
+    }
+}
+
+/// The real value from the thread (WM_W12_BRI); ignored during a drag.
+pub fn arrived(wp: WPARAM, lp: LPARAM) {
+    if PANEL_OPEN.get() != PN_QS || PAN_DRAG.get() {
+        return;
+    }
+    if with(|s| s.bri.heard(lp.0 as i32, wp.0 as i32)) {
+        w12_invalidate(PAN.get(), None, false);
+    }
+}
+
+/// Stops the thread when Quick Settings closes; the UI doesn't wait. The last value still reaches the screen.
+pub fn end() {
+    if let Some(job) = with(|s| s.bri.end()) {
+        job.stop.store(true, Ordering::SeqCst);
+        job.wake();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(gen: i32) -> Arc<BriJob> {
+        let none = || AtomicBool::new(false);
+        Arc::new(BriJob { wake: HANDLE::default(), notify: HWND::default(), gen, target: AtomicI32::new(-1), stop: none(), drag: none() })
+    }
+
+    #[test]
+    fn an_answer_of_an_older_thread_is_left_out() {
+        let mut b = Brightness { value: 40, job: Some(job(2)), gen: 2 };
+        assert!(!b.heard(1, 90) && b.value == 40);
+        assert!(b.heard(2, 55) && b.value == 55);
+    }
+
+    #[test]
+    fn after_the_panel_has_closed_nothing_changes_any_more() {
+        let mut b = Brightness { value: 40, job: Some(job(1)), gen: 1 };
+        assert!(b.end().is_some());
+        assert!(!b.heard(1, 90) && b.value == -1);
+        assert!(b.end().is_none());
+    }
+}

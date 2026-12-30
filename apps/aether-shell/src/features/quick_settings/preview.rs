@@ -2,16 +2,17 @@
 //! Nothing is shown on the screen, nothing is switched, and Windows is not asked for anything.
 
 use crate::shell::prelude::*;
-use super::{frame, pages};
+use super::{pages, view};
 use crate::shell::qs_ops;
 
 pub fn draw_all(dir: &str, light: bool) {
     let dir = std::path::Path::new(dir);
     let _ = std::fs::create_dir_all(dir);
     let Some(rt) = RT.borrow().clone() else { return };
-    (VOL.set(62), HAS_BAT.set(true), BAT.set(84), RAD_WIFI.set(1), frame::RAD_BT.set(1));
+    (VOL.set(62), HAS_BAT.set(true), BAT.set(84), RAD_WIFI.set(1));
+    super::with(|s| s.bluetooth = 1);
     qs_ops::sample();
-    let (w, h) = frame::sample_size();
+    let (w, h) = super::sample_size();
     let shoot = |name: &str| {
         ensure_mem(w, h);
         let br = RECT { left: 0, top: 0, right: w, bottom: h };
@@ -24,7 +25,7 @@ pub fn draw_all(dir: &str, light: bool) {
             rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
         }
         fill_rr(0.0, 0.0, w as f32, h as f32, sf(14.0), if light { rgba(243, 244, 248, 1.0) } else { rgba(32, 35, 46, 1.0) }, 1.0);
-        frame::qs_draw(w as f32, h as f32);
+        view::draw(w as f32, h as f32);
         let _ = unsafe { rt.EndDraw(None, None) };
         crate::shell::notch::preview_save(&dir.join(format!("{}-{name}.bmp", if light { "l" } else { "d" })), w, h);
     };

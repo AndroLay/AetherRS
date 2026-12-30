@@ -5,7 +5,14 @@ opens Windows' Settings, except connecting a wireless display: Windows gives tha
 
 | File | What it holds |
 | --- | --- |
-| `frame.rs` | the first page: tiles, sliders, the row below, short messages, radios |
+| `mod.rs` | what others may call: opening, closing, a click, the clock; short messages |
+| `state.rs` | everything that is remembered, without Windows, with tests |
+| `layout.rs` | the sizes of the first page |
+| `tiles.rs` | the tiles: which there are, which are hidden, what each does |
+| `view.rs` | the drawing of the first page |
+| `levels.rs` | the sliders for volume and brightness: dragging and the wheel |
+| `brightness.rs` | the brightness of the screen (WMI) and its thread |
+| `radio.rs` | Wi-Fi and Bluetooth on and off |
 | `pages.rs` | the pages: Bluetooth, sound, VPN, projecting, display, Night Light, accessibility, nearby, devices |
 | `more.rs` | more pages: colours, airplane mode, hotspot, power, privacy, and adding a VPN |
 | `preview.rs` | pictures with made-up data (debug builds only) |

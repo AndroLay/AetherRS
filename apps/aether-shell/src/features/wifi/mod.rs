@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::sync::atomic::Ordering;
 
 use crate::shell::prelude::*;
-use crate::features::quick_settings::pages;
+use crate::features::quick_settings::{pages, radio};
 use crate::shell::hotkeys;
 use crate::sync::SyncCell;
 use state::{Cmd, Request, State};
@@ -99,7 +99,7 @@ pub fn measure(cw: &mut i32, ch: &mut i32) {
         s.scroll = 0;
         s.failed.clear();
     });
-    rad_start(0, false); // read the radio's state for the switch
+    radio::start(0, false); // read the radio's state for the switch
     ask(Cmd::Scan);
 }
 
@@ -130,7 +130,7 @@ pub fn activate(id: i32) {
             return;
         }
         let rs = radio();
-        rad_start(1, !(rs == 1 || (rs < 0 && NET.get() == NET_WIFI)));
+        radio::start(1, !(rs == 1 || (rs < 0 && NET.get() == NET_WIFI)));
     } else if let Some(n) = with(|s| s.net(id - ID_NET)) {
         if n.saved {
             run(with(|s| s.join(&n, worker::busy())));

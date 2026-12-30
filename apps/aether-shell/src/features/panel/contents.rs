@@ -3,13 +3,13 @@
 
 use super::serve;
 use crate::features::{calendar, power, wifi};
-use crate::features::quick_settings::pages;
+use crate::features::quick_settings::{self, pages};
 use crate::shell::prelude::*;
 
 pub(super) fn draw(w: f32, h: f32) {
     match PANEL_OPEN.get() {
         PN_START => start_draw(w, h),
-        PN_QS => qs_draw(w, h),
+        PN_QS => quick_settings::draw(w, h),
         PN_WIFI => wifi::draw(w, h),
         PN_BATT => power::draw(w, h),
         PN_CAL => calendar::draw(w, h),
@@ -22,7 +22,7 @@ pub(super) fn measure(id: i32, cw: &mut i32, ch: &mut i32) {
     *ch = 0;
     match id {
         PN_START => start_measure(cw, ch),
-        PN_QS => qs_measure(cw, ch),
+        PN_QS => quick_settings::measure(cw, ch),
         PN_WIFI => wifi::measure(cw, ch),
         PN_BATT => power::measure(cw, ch),
         PN_CAL => calendar::measure(cw, ch),
@@ -33,7 +33,7 @@ pub(super) fn measure(id: i32, cw: &mut i32, ch: &mut i32) {
 pub(super) fn activate(id: i32) {
     match PANEL_OPEN.get() {
         PN_START => start_activate(id),
-        PN_QS => qs_activate(id),
+        PN_QS => quick_settings::activate(id),
         PN_WIFI => wifi::activate(id),
         PN_BATT => power::activate(id),
         PN_CAL => calendar::activate(id),
@@ -53,9 +53,7 @@ pub(super) fn leave(id: i32) {
             start_reset();
         }
         PN_QS => {
-            pages::close();
-            // release the WMI brightness connection: nothing keeps working while the panel is closed
-            qs_release();
+            quick_settings::leave();
         }
         PN_CAL => calendar::reset(),
         _ => {}
@@ -64,7 +62,7 @@ pub(super) fn leave(id: i32) {
 
 /// A tile of Quick Settings was held down.
 pub(super) fn hold(id: i32) {
-    qs_tile_hold(id);
+    quick_settings::hold(id);
     serve();
 }
 
@@ -87,7 +85,7 @@ pub(super) fn wheel(delta: i32, y: i32) -> bool {
         PN_QS => {
             if !pages::on_wheel(delta) {
                 // above a slider: change its value; otherwise scroll the tiles
-                qs_wheel(delta, y);
+                quick_settings::wheel(delta, y);
             }
         }
         // scroll the list of networks

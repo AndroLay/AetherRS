@@ -650,7 +650,6 @@ pub static START_CONTEXT_MENU_OPEN: SyncCell<Cell<bool>> = SyncCell::new(Cell::n
 pub static PAN_N_HIT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static PAN_HOV: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static PAN_DRAG: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-pub static QS_SCROLL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static RAD_WIFI: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 /// Used across threads, so an AtomicI32 and not a SyncCell.
 pub static RAD_BUSY: AtomicI32 = AtomicI32::new(0);
