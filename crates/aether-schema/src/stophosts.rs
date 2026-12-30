@@ -140,8 +140,7 @@ pub fn w12_stop_decide(s: &mut W12StopState, idx: i32, now_ms: u64) -> i32 {
     }
     let mut keep = [0u64; W12STOP_LIMIT];
     let mut n = 0usize;
-    for k in 0..s.used[i].min(W12STOP_LIMIT) {
-        let t = s.at[i][k];
+    for &t in &s.at[i][..s.used[i].min(W12STOP_LIMIT)] {
         if now_ms >= t && now_ms - t < W12STOP_WINDOW_MS {
             keep[n] = t;
             n += 1;

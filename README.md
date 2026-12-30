@@ -352,10 +352,11 @@ Get-FileHash AetherRS-Setup-0.7.1.exe -Algorithm SHA256
 </details>
 
 ### Option 2: Build from Source
-Requires [Rust](https://rustup.rs) (`x86_64-pc-windows-gnu` toolchain) and `windres` from [MSYS2](https://www.msys2.org).
+Requires [Rust](https://rustup.rs) (`x86_64-pc-windows-msvc` toolchain) and the
+[Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with the C++ tools and a Windows SDK.
+Any terminal will do.
 
 ```powershell
-$env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
 cargo test --workspace                           # Run all unit & integration tests
 cargo build --workspace --bins --release         # Build every binary
 .\scripts\pack-installer.ps1                     # Bundle standalone AetherRS-Setup.exe

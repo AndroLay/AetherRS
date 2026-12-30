@@ -76,7 +76,6 @@ try {
     if (-not $SkipBuild) {
         'Building (cargo build --release -j 2 --bins) ...'
         New-Item -ItemType Directory -Force -Path $src | Out-Null
-        $env:Path = 'C:\msys64\ucrt64\bin;' + $env:Path
         $cargoLog = Join-Path $env:TEMP 'w12_release_build.log'
         Push-Location $proj
         try {

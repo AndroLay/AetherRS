@@ -92,7 +92,10 @@ debug = 0
 opt-level = "z"
 lto = "fat"
 codegen-units = 1
-strip = true
+# With MSVC the names and line numbers go into a .pdb next to the program, not into the program itself. It turns the
+# `rva=` of crash.log into a line of code; scripts/save-symbols.ps1 keeps it for every release.
+debug = "line-tables-only"
+strip = "none"
 
 [profile.release.package.aether-zip]
 opt-level = 3

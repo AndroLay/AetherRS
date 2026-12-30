@@ -19,7 +19,6 @@ $zipPath = "$stageDir.zip"
 $sumPath = Join-Path $dist "SHA256SUMS-v$Version.txt"
 
 if ($Build) {
-    $env:Path = 'C:\msys64\ucrt64\bin;' + $env:Path
     Push-Location $proj
     try {
         cmd /c 'cargo build --release --bins -j 2'

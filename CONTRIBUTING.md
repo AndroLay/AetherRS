@@ -17,9 +17,9 @@ Found a security problem? Please report it [privately](SECURITY.md), not as an i
 
 ## With Rust
 
-You need Windows 10/11 (x64) and [Rust](https://rustup.rs) — either the default `x86_64-pc-windows-msvc` toolchain
-(Visual Studio Build Tools with `rc.exe` / `llvm-rc`) or `x86_64-pc-windows-gnu` with `windres` from
-[MSYS2](https://www.msys2.org) (`pacman -S mingw-w64-ucrt-x86_64-gcc`).
+You need Windows 10/11 (x64) and [Rust](https://rustup.rs) with its default `x86_64-pc-windows-msvc` toolchain, and the
+Visual Studio Build Tools with the C++ tools and a Windows SDK. Releases are built with this toolchain. The build scripts
+also know `x86_64-pc-windows-gnu` (with `windres` from [MSYS2](https://www.msys2.org)), but nobody checks that one anymore.
 
 Because AetherRS uses a pure 3-Layer Cargo workspace (`crates/*` + 10 independent `apps/aether-*` clusters), you only
 need to check or run the single cluster you are working on:

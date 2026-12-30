@@ -26,7 +26,41 @@ For maintainers. AetherRS is in beta: versions are `0.x.y` until it has proved i
    ```
 
 6. GitHub builds the installer and prepares the release **as a draft**. Download it, install it on a clean virtual
-   machine, compare the checksum, and only then press **Publish**.
-7. `packaging/`: the new version, address, and checksum for winget and Scoop.
+   machine, compare the checksum.
+7. **Sign it, then publish.** `.\scripts\sign-release.ps1 -Tag v0.x.y -Key <your key file>` adds `SHA256SUMS.sig` to the
+   draft. Only then press **Publish**. See "The key for updates".
+8. **Keep the symbols.** Download `symbols-x64` and `symbols-arm64` from the same run into `local/symbols/`, because GitHub
+   deletes them after 90 days: `gh run download <run> -p "symbols-*" -D local/symbols`. Never attach them to the release.
+9. `packaging/`: the new version, address, and checksum for winget and Scoop.
+
+## The key for updates
+
+An installed AetherRS takes an update only when the maintainer has signed it, so a stolen GitHub account is not enough
+to send people something else. GitHub never sees the private key.
+
+Once:
+
+1. `.\scripts\sign-release.ps1 -NewKey <file outside the project>`, for example on a USB stick. It prints the public key.
+2. Make a second key the same way and keep it somewhere else. It is for the day the first one is lost.
+3. On GitHub, under Settings > Secrets and variables > Actions > Variables: `AETHER_PUBKEY_K1_HEX` and
+   `AETHER_PUBKEY_K2_HEX` with the two public keys.
+
+**From the first release that was built with these variables, every release needs `SHA256SUMS.sig`.** Without it the
+installed programs refuse the update. The same is true for the lists the Store reads from GitHub: each needs a `.sig` next
+to it, made with `aether sign <file> <key file>`. If both keys are lost, people have to install the next version by hand.
+
+## Reading a crash
+
+`crash.log` names the place of a crash as `rva=0x1A3F40`. The symbols of that very build turn it into a function and a line:
+unpack them, then open the program from the same folder in WinDbg.
+
+```powershell
+windbgx -z aethershell.exe -y .
+```
+
+- An address: `.lines -e; ln aethershell+0x1A3F40`
+- A frozen shell: open `logs\frozen.dmp` instead of the program, then `~*k`
+
+`scripts/pack-installer.ps1` keeps the symbols of installers made on your own PC in `local/symbols/`.
 
 A published release is never changed. Something is wrong with it? Make the next one.

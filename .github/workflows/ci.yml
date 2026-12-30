@@ -21,21 +21,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Add MSYS2 / MinGW windres to PATH
-        shell: pwsh
-        run: |
-          foreach ($p in @('C:\msys64\ucrt64\bin', 'C:\msys64\mingw64\bin', 'C:\mingw64\bin')) {
-            if (Test-Path (Join-Path $p 'windres.exe')) {
-              Add-Content -Path $env:GITHUB_PATH -Value $p
-              break
-            }
-          }
-
-      - name: Install Rust GNU toolchain
+      - name: Install Rust MSVC toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          # The compiler everything was tried with. Its programs need nothing that a new Windows doesn't have.
-          toolchain: 1.99.1-x86_64-pc-windows-gnu
+          # The compiler everything was tried with. .cargo/config.toml puts the C runtime into the programs.
+          toolchain: 1.101.0-x86_64-pc-windows-msvc
           components: clippy
 
       - name: Cache Cargo artifacts
@@ -92,34 +82,6 @@ jobs:
         run: |
           cargo build --profile release-abort --bin aethershell --bin aether --bin aether-island-ctl --bin aetherstore --bin aetherphotos --bin aethermedia --bin aetherisland --bin aetherwidgets
           powershell -ExecutionPolicy Bypass -File .\scripts\measure-budget.ps1 -BinDir target\release-abort -Strict
-
-  msvc-compat:
-    name: MSVC +crt-static Compatibility (New Crates & Store v2)
-    runs-on: windows-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Rust MSVC toolchain
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: stable-x86_64-pc-windows-msvc
-
-      - name: Cache Cargo artifacts (MSVC)
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: msvc-v080
-
-      - name: Build & test modular crates + Store v2 with +crt-static
-        shell: pwsh
-        env:
-          RUSTFLAGS: "-C target-feature=+crt-static"
-        run: |
-          cargo test -p aether-build -p aether-schema -p aether-index -p aether-shell-core -p aether-sensors -p aether-json -p aether-http -p aether-ocr -p aether-pack -p aether-ui
-          cargo build --profile release-abort -p aether-store
-          $storeBytes = (Get-Item target/release-abort/aetherstore.exe).Length
-          Write-Host "MSVC +crt-static aetherstore.exe: $([math]::Round($storeBytes / 1KB, 1)) KB"
-          if ($storeBytes -gt 1048576) { throw "MSVC aetherstore.exe exceeded 1.0 MB ($storeBytes bytes)" }
 
   arm64-native:
     name: Native Windows 11 ARM64 (+crt-static)

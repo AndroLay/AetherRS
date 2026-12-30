@@ -41,6 +41,8 @@ PARTS OF THE PROGRAMS
    Unicode, Inc., https://www.unicode.org/license.txt
    Full list: COPYRIGHT-library.html of the Rust toolchain.
 
+Only in programs built with the GNU toolchain (the releases up to 0.7.1):
+
 6. Parts of mingw-w64 (runtime and winpthreads). Texts below.
    https://www.mingw-w64.org
 

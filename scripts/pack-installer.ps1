@@ -35,4 +35,6 @@ if ($p.ExitCode -ne 0) {
 
 $fi = Get-Item $OutExe
 $h = (Get-FileHash $OutExe -Algorithm SHA256).Hash.Substring(0, 16)
+# A missing .pdb must not stop a local installer; the release job fails without the symbols.
+try { & (Join-Path $PSScriptRoot 'save-symbols.ps1') } catch { Write-Warning "The symbols were not kept: $_" }
 Write-Host ("Packed standalone installer: {0} ({1:N2} MB) SHA256={2}" -f $fi.FullName, ($fi.Length / 1MB), $h)
