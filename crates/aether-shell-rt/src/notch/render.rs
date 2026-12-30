@@ -1,6 +1,7 @@
 //! One picture of the notch.
 
-use crate::bar::layer_present;
+use crate::bar::{IT_CLOCK, IT_TCLOCK, layer_present, seen_on_top};
+use crate::bar_fields::Look;
 use crate::clock::{DATE_SHORT, TIME};
 use crate::drawing::{
     MEMDC, RT, TF_BS, TF_GLYPH_MD, TF_S, TF_SS, TF_XS, bt_card, create_target, ensure_mem, fill_rr, glyph, measure_text,
@@ -8,6 +9,7 @@ use crate::drawing::{
 };
 use crate::mica::{mica_begin, surface};
 use crate::notch::state::{NTT_HOME, NTT_NOTES, NTT_TIMER, NT_IDLE, NT_OPEN};
+use crate::prefs::look_on;
 use crate::prelude::*;
 use crate::theme::PALETTE;
 use crate::win::{sf, w12_invalidate};
@@ -131,9 +133,12 @@ pub(super) fn nt_draw_open(w: f32, h: f32) {
         cards.retain(|c| *c != 0); // a narrow screen
     }
     let greets = cards.contains(&0);
-    if on_set || tab != NTT_HOME || !greets {
+    // and a bar right above needs no second clock below it
+    let mon = crate::monitors::target_monitor().monitor;
+    let clock = seen_on_top(&mon, &[IT_TCLOCK, IT_CLOCK]);
+    if (on_set || tab != NTT_HOME || !greets) && !(clock && look_on(Look::ClockDay)) {
         let ds = DATE_SHORT.borrow().clone();
-        let tm = TIME.borrow().clone();
+        let tm = if clock { String::new() } else { TIME.borrow().clone() };
         let dw = measure_text(&ds, TF_S.borrow().as_ref());
         let tw = measure_text(&tm, TF_BS.borrow().as_ref());
         if rx - dw - tw - sf(18.0) > x {
@@ -144,7 +149,7 @@ pub(super) fn nt_draw_open(w: f32, h: f32) {
     }
     if rx - sf(110.0) > x {
         // narrow screen: the status cluster is skipped
-        nt_status(rx, cy, TF_XS.borrow().as_ref(), p.panel, true);
+        nt_status(rx, cy, TF_XS.borrow().as_ref(), p.panel, Some(&mon));
     }
     let b0 = t1 + sf(10.0);
     let note = nt_note_visible();

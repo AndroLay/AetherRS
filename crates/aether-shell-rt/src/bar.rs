@@ -174,6 +174,19 @@ pub fn pills_ensure() {
     }
 }
 
+/// Can one of these items be seen right now on a bar at the upper edge of this screen? A bar that is hidden or may lie
+/// under windows doesn't count.
+pub fn seen_on_top(mon: &RECT, types: &[i32]) -> bool {
+    let low = mon.top + (mon.bottom - mon.top) / 4;
+    let up_there = |pill: i32| {
+        PILLS.borrow().get(pill as usize).is_some_and(|p| {
+            let r = p.applied;
+            p.shown && p.topped && r.top >= mon.top && r.bottom <= low && r.left >= mon.left && r.right <= mon.right
+        })
+    };
+    ITEMS.borrow().iter().take(NITEMS.get().max(0) as usize).any(|i| types.contains(&i.ty) && up_there(i.pill))
+}
+
 /// Presents `MEMDC` onto layered window `h` at screen rect `wr` with overall `alpha`.
 pub fn layer_present(h: HWND, wr: &RECT, alpha: u8) {
     let src = POINT { x: 0, y: 0 };

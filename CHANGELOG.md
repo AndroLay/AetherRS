@@ -193,6 +193,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Programs installed or removed through Windows are noticed at once**, apps from the Store too. Pins of removed programs go by themselves, and a pin follows a program that moves with an update.
 - **Notifications, reminders and the song on the taskbar also work without the notch.** With the notch off, notifications of other programs were not shown at all.
 - **The open notch no longer covers the top bar.** It glides to a place just below it, so the clock and the tray stay in reach.
+- **The open notch doesn't repeat the top bar.** Time, date, battery, and network are left out of its head while the bar on the same screen shows them.
 - **The greeting fits the hour**: "Good night" after midnight, "Good morning" from four. The notch and Settings now say the same.
 - **Without the notch** a focus session also ends with a message and its sound, and `Win+Alt+N` and a click on the notification widget open the list behind the clock.
 - **The notch can be turned on and off without a restart**, and without it notifications, volume, and messages have a place of their own.

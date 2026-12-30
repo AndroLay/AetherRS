@@ -1,7 +1,7 @@
 //! What the closed notch shows: a song, the state of the PC, volume, brightness, the charger.
 
 use windows::Win32::System::Power::POWERBROADCAST_SETTING;
-use crate::bar::{PANEL_OPEN, PN_QS};
+use crate::bar::{IT_BAT, IT_NET, PANEL_OPEN, PN_QS, seen_on_top};
 use crate::battery::{BAT, CHARGING, HAS_BAT, draw_battery};
 use crate::clock::{DATE_SHORT, TIME};
 use crate::drawing::{
@@ -76,11 +76,14 @@ fn nt_draw_privacy_dots(mut rx: f32, cy: f32) -> f32 {
     rx - sf(4.0)
 }
 
-// Network and battery status right-aligned at rx; returns the cluster's left x.
-pub(super) fn nt_status(rx: f32, cy: f32, tf: Option<&IDWriteTextFormat>, bg: D2D1_COLOR_F, hit: bool) -> f32 {
+/// Network and battery status right-aligned at rx; returns the cluster's left x. With a screen it can be clicked, and
+/// leaves out what a bar at the top of that screen shows already.
+pub(super) fn nt_status(rx: f32, cy: f32, tf: Option<&IDWriteTextFormat>, bg: D2D1_COLOR_F, open_on: Option<&RECT>) -> f32 {
+    let hit = open_on.is_some();
+    let there = |ty: i32| open_on.is_some_and(|mon| seen_on_top(mon, &[ty]));
     let p = *PALETTE.borrow();
     let mut rx = rx;
-    if HAS_BAT.get() && BAT.get() >= 0 {
+    if HAS_BAT.get() && BAT.get() >= 0 && !there(IT_BAT) {
         let b = format!("{}%", BAT.get());
         let tw = measure_text(&b, tf);
         let l = rx - tw - sf(30.0);
@@ -92,6 +95,9 @@ pub(super) fn nt_status(rx: f32, cy: f32, tf: Option<&IDWriteTextFormat>, bg: D2
         nt_text_r(&b, tf, rx, cy - sf(10.0), cy + sf(10.0), c);
         draw_battery(rx - tw - sf(15.0), cy, sf(17.0), p.glyph, bg);
         rx = l - sf(10.0);
+    }
+    if there(IT_NET) {
+        return nt_draw_privacy_dots(rx, cy);
     }
     if hit {
         nt_hover(rx - sf(26.0), cy - sf(13.0), rx, cy + sf(13.0), sf(13.0), NI_NET);
@@ -243,7 +249,7 @@ pub(super) fn nt_draw_peek(w: f32, h: f32) {
             };
             let fitted = nt_fit(&line, TF_S.borrow().as_ref(), (right_lim - x).max(sf(24.0)));
             text(crate::lang::keep(&fitted), TF_S.borrow().as_ref(), x, 0.0, right_lim, h, p.text, 1.0);
-            nt_status(w - sf(18.0), cy, TF_S.borrow().as_ref(), p.veil, false);
+            nt_status(w - sf(18.0), cy, TF_S.borrow().as_ref(), p.veil, None);
             return;
         }
         if crate::calendar_sync::notch_alerts_enabled() {
@@ -254,13 +260,13 @@ pub(super) fn nt_draw_peek(w: f32, h: f32) {
                 let line = format!("{} \u{00B7} {}", aether_ical::format_countdown(delta), ev.title);
                 let fitted = nt_fit(&line, TF_S.borrow().as_ref(), (right_lim - x).max(sf(24.0)));
                 text(crate::lang::keep(&fitted), TF_S.borrow().as_ref(), x, 0.0, right_lim, h, p.text, 1.0);
-                nt_status(w - sf(18.0), cy, TF_S.borrow().as_ref(), p.veil, false);
+                nt_status(w - sf(18.0), cy, TF_S.borrow().as_ref(), p.veil, None);
                 return;
             }
         }
         let ds = DATE_SHORT.borrow().clone();
         text(&ds, TF_S.borrow().as_ref(), x, 0.0, right_lim, h, p.sub, 1.0);
-        nt_status(w - sf(18.0), cy, TF_S.borrow().as_ref(), p.veil, false);
+        nt_status(w - sf(18.0), cy, TF_S.borrow().as_ref(), p.veil, None);
         return;
     }
     let tone = nt_tone();
