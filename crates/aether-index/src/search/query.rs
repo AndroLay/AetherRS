@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
+use aether_core::few::SortFew;
 use super::filter::{About, Cost, Filter, Want};
 use super::keys::meant;
 use super::word::Word;
@@ -68,7 +69,7 @@ impl Query {
                 (_, want) => out.filters.push(Filter { not, want }),
             }
         }
-        out.filters.sort_by_key(Filter::cost);
+        out.filters.sort_few_by_key(Filter::cost);
         out
     }
 

@@ -1,6 +1,7 @@
 //! Something in a calendar as it is kept: once, with its rule, not once for every day.
 
 use crate::date::CalDate;
+use crate::in_order;
 use crate::rule::{Rule, Until};
 use crate::zone::{Local, Zone};
 
@@ -62,8 +63,7 @@ impl Entry {
                 out.push(Time { start, end, day });
             }
         }
-        out.sort_unstable();
-        out
+        in_order(out)
     }
 
     /// The same, but with the clock of this PC. For one that is kept here from now on.

@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use aether_core::few::SortFew;
 use aether_ical::{CalDate, CalEvent, Entry};
 
 pub const ACCOUNTS: &str = "cal_oauth_cache.tsv";
@@ -84,7 +85,7 @@ pub fn load_accounts(path: &Path) -> Vec<CalEvent> {
 
 /// The file has a line for every day of an event. Here it is one event again.
 fn joined(mut lines: Vec<CalEvent>) -> Vec<Entry> {
-    lines.sort_by(|a, b| (&a.uid, a.date.to_epoch_days(), a.start_min).cmp(&(&b.uid, b.date.to_epoch_days(), b.start_min)));
+    lines.sort_few_by(|a, b| (&a.uid, a.date.to_epoch_days(), a.start_min).cmp(&(&b.uid, b.date.to_epoch_days(), b.start_min)));
     let mut out: Vec<Entry> = Vec::new();
     for e in lines {
         let day = e.date.to_epoch_days() * 1440;

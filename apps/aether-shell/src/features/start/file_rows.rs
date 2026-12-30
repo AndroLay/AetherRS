@@ -8,6 +8,7 @@ use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
+use aether_core::few::SortFew;
 use aether_index::live::find_live;
 use aether_index::pcindex::{Ask, Index, NONE};
 use aether_index::search::Query;
@@ -153,7 +154,7 @@ fn in_order(mut rows: Vec<FileRow>, mut recent: Vec<FileRow>, limit: usize) -> V
     }
     recent.retain(|o| !rows.iter().any(|r| r.kind == FileKind::File && same(o, r)));
     rows.append(&mut recent);
-    rows.sort_by_key(|r| std::cmp::Reverse(r.score));
+    rows.sort_few_by_key(|r| std::cmp::Reverse(r.score));
     rows.truncate(limit);
     rows
 }

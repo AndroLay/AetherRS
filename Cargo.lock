@@ -213,7 +213,6 @@ dependencies = [
  "aether-core",
  "aether-ical",
  "aether-island-sdk",
- "aether-pack",
  "aether-schema",
  "aether-sensors",
  "aether-shell-core",

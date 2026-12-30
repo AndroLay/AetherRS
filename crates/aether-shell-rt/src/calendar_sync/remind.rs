@@ -3,6 +3,7 @@
 //!
 //! Times are minutes since 1970 as the clock of this PC shows them.
 
+use aether_core::few::SortFew;
 use aether_ical::CalEvent;
 use aether_shell_core::agenda::Reminder;
 
@@ -70,7 +71,7 @@ impl Reminders {
         self.later = later;
         let again: Vec<Reminder> = again;
         due.extend(again.into_iter().filter(|r| !gone(r) && r.end + TOO_LATE >= now));
-        due.sort_by_key(|r| (r.start < now, (r.start - now).abs()));
+        due.sort_few_by_key(|r| (r.start < now, (r.start - now).abs()));
         due
     }
 

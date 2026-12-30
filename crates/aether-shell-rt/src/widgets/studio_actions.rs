@@ -1,5 +1,7 @@
 //! Edit Desktop: what a click does, styles, packages, dragging.
 
+use std::os::windows::process::CommandExt;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use aether_core::few::SortFew;
 use aether_widget_sdk::NO_POS;
 use crate::bar::{PILLS, WG_MODE, WG_PILL};
@@ -108,7 +110,8 @@ fn studio_align_selected(pos: u8) {
 
 /// Writes files as a package that can be sent to somebody or put in the Store; returns where it is.
 fn studio_pack(id: &str, name: &str, category: &str, about: &str, files: &[(&str, Vec<u8>)]) -> Result<std::path::PathBuf, String> {
-    let dir = std::path::PathBuf::from(DIR.borrow().as_str()).join("exports");
+    let home = std::path::PathBuf::from(DIR.borrow().as_str());
+    let dir = home.join("exports");
     let from = dir.join("studio_stage_pack");
     let _ = std::fs::remove_dir_all(&from);
     std::fs::create_dir_all(&from).map_err(|e| e.to_string())?;
@@ -129,7 +132,17 @@ fn studio_pack(id: &str, name: &str, category: &str, about: &str, files: &[(&str
         }
         let desk = std::env::var_os("USERPROFILE").map(|u| std::path::PathBuf::from(u).join("Desktop")).filter(|d| d.is_dir());
         let out = desk.unwrap_or(dir).join(format!("{id}.aetherpack"));
-        aether_pack::export_pack(&from, &out, aether_pack::ValidationLimits::default()).map_err(|e| e.to_string())?;
+        // The same command that creators use. It checks the finished package too, and the shell doesn't have to carry
+        // the code for packages.
+        let made = std::process::Command::new(home.join("aether.exe"))
+            .args(["pack", "export"])
+            .args([&from, &out])
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !made.status.success() {
+            return Err(String::from_utf8_lossy(&made.stderr).trim().trim_start_matches("aether pack export: ").to_string());
+        }
         Ok(out)
     })();
     let _ = std::fs::remove_dir_all(&from);

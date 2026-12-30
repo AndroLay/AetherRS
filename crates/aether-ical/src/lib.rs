@@ -74,6 +74,21 @@ pub fn extract_meeting_url(text: &str) -> Option<String> {
     fallback
 }
 
+/// Every one once, in order. For short lists; the sort of the standard library would be copied into the program again for
+/// each type.
+fn in_order<T: Ord>(from: impl IntoIterator<Item = T>) -> Vec<T> {
+    let mut out = Vec::new();
+    for new in from {
+        // Most lists come nearly in order, so this is where it goes.
+        if out.last().is_none_or(|last| *last < new) {
+            out.push(new);
+        } else if let Err(at) = out.binary_search(&new) {
+            out.insert(at, new);
+        }
+    }
+    out
+}
+
 /// The events of an `.ics` file from `from` to `to`, one for each day.
 pub fn parse_ics(raw: &str, local: Local, from: CalDate, to: CalDate) -> Vec<CalEvent> {
     let mut out: Vec<CalEvent> = read(raw).iter().flat_map(|e| events_of(e, local, from, to)).collect();

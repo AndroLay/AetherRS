@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::date::{CalDate, days_in_month};
 use crate::entry::Entry;
+use crate::in_order;
 use crate::rule::Rule;
 use crate::zone::{Change, Zone};
 
@@ -246,9 +247,7 @@ fn entry_of(block: &Block, zones: &Zones) -> Option<Entry> {
         let line = b.get("TRIGGER").filter(|l| l.param("RELATED").is_none_or(|r| !r.eq_ignore_ascii_case("END")))?;
         duration(line.value).and_then(|m| i32::try_from(-m).ok())
     };
-    let mut reminders: Vec<i32> = block.inside.iter().filter(|b| b.name.eq_ignore_ascii_case("VALARM")).filter_map(alarm).collect();
-    reminders.sort_unstable();
-    reminders.dedup();
+    let reminders = in_order(block.inside.iter().filter(|b| b.name.eq_ignore_ascii_case("VALARM")).filter_map(alarm));
     let dates = block.all("EXDATE").flat_map(|l| l.value.split(',').map(move |value| Line { value, ..*l }));
     let except = dates.filter_map(|l| when(l, zones)).map(|t| day_in(&zone, t)).collect();
     Some(Entry {

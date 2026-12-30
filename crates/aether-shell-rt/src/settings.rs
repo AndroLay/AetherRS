@@ -91,8 +91,10 @@ pub fn load_settings() {
     crate::prefs::NOTCH_ICON_STYLE.set(ini_int("shell", "notchicons", 0).clamp(0, 2));
     {
         let raw_names = ini_string("shell", "notchpage_names", "", 512);
-        *crate::prefs::NOTCH_PAGE_NAMES.borrow_mut() =
-            aether_schema::parse_notch_page_names(&raw_names).into_iter().collect();
+        let names = aether_schema::parse_notch_page_names(&raw_names);
+        crate::prefs::NOTCH_PAGE_NAMES.borrow_mut().clear();
+        // Not `collect`: that sorts all of them first, for a handful of names.
+        crate::prefs::NOTCH_PAGE_NAMES.borrow_mut().extend(names);
     }
     *crate::prefs::NOTCH_MAIN_PAGE.borrow_mut() = ini_string("shell", "notchmain", "home", 32).trim().to_string();
     crate::prefs::ICON_FRAME.set(ini_int("shell", "iconframe", 0).clamp(0, 3));

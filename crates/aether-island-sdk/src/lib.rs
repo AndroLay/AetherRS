@@ -562,7 +562,7 @@ impl ActivityManager {
 
     fn sort(&mut self) {
         // Higher priority first; Urgent WaitingApproval wins ties; newest update breaks ties.
-        self.entries.sort_by(|a, b| {
+        let order = |a: &ManagedEntry, b: &ManagedEntry| {
             b.activity
                 .priority
                 .cmp(&a.activity.priority)
@@ -572,7 +572,15 @@ impl ActivityManager {
                     bw.cmp(&aw)
                 })
                 .then_with(|| b.updated_ms.cmp(&a.updated_ms))
-        });
+        };
+        // There are never more than a few, and nearly always only one of them moves.
+        for i in 1..self.entries.len() {
+            let mut at = i;
+            while at > 0 && order(&self.entries[at], &self.entries[at - 1]).is_lt() {
+                self.entries.swap(at, at - 1);
+                at -= 1;
+            }
+        }
     }
 }
 

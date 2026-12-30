@@ -32,11 +32,12 @@ impl Word {
     pub fn new(text: &str) -> Word {
         let text = fold(text).into_owned();
         let bytes = text.as_bytes();
-        let mut best: Vec<usize> = (0..bytes.len()).collect();
-        best.sort_by_key(|&i| std::cmp::Reverse(rarity(bytes[i])));
+        // Backwards, because of two that are equally rare `max_by_key` takes the last one.
+        let rarest = |but: Option<usize>| (0..bytes.len()).rev().filter(|&i| Some(i) != but).max_by_key(|&i| rarity(bytes[i]));
         let probe = |i: usize| Probe { at: i, byte: bytes[i], small: if bytes[i].is_ascii_lowercase() { 0x20 } else { 0 } };
-        let first = best.first().map(|&i| probe(i)).unwrap_or_default();
-        let second = best.get(1).map_or(first, |&i| probe(i));
+        let best = rarest(None);
+        let first = best.map(probe).unwrap_or_default();
+        let second = rarest(best).map_or(first, probe);
         Word { text, probes: [first, second] }
     }
 

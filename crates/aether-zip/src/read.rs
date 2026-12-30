@@ -1,4 +1,4 @@
-use crate::{threads, Done, Error, Progress, CENTRAL, END, END64, FIND64, LOCAL};
+use crate::{by_name, threads, Done, Error, Progress, CENTRAL, END, END64, FIND64, LOCAL};
 use flate2::{Crc, Decompress, FlushDecompress, Status};
 use std::fs::File;
 use std::io::Write;
@@ -235,14 +235,14 @@ pub fn extract(zip: &Path, to: &Path, p: &Progress) -> Result<Done, Error> {
     let mut done = Done { skipped: entries.iter().filter(|e| e.to.is_none()).map(|e| PathBuf::from(&e.name)).collect(), ..Default::default() };
     std::fs::create_dir_all(to)?;
     let mut dirs: Vec<PathBuf> = entries.iter().filter_map(|e| e.to.as_ref().map(|t| if e.dir { to.join(t) } else { to.join(t).parent().unwrap_or(to).to_path_buf() })).collect();
-    dirs.sort_unstable();
+    by_name(&mut dirs);
     dirs.dedup();
     for d in &dirs {
         std::fs::create_dir_all(d)?;
     }
     let mut files: Vec<&Entry> = entries.iter().filter(|e| !e.dir && e.to.is_some()).collect();
     // The largest first, so that no thread is left alone with one at the end.
-    files.sort_by_key(|e| std::cmp::Reverse(e.small));
+    files.sort_unstable_by_key(|e| std::cmp::Reverse(e.small));
     let (next, failed) = (AtomicUsize::new(0), Mutex::new(None::<Error>));
     std::thread::scope(|s| {
         for _ in 0..threads().min(files.len()) {

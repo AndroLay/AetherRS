@@ -194,6 +194,11 @@ pub struct Done {
     pub skipped: Vec<PathBuf>,
 }
 
+/// In the order of their names. One function for all: each `sort_unstable` with an order of its own is 3 KB of program.
+fn by_name(paths: &mut [PathBuf]) {
+    paths.sort_unstable();
+}
+
 fn threads() -> usize {
     std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 32)
 }

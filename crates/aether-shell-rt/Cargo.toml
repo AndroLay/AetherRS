@@ -10,7 +10,6 @@ description = "Layer 1 shared desktop surface runtime (settings, drawing, Mica, 
 aether-core = { path = "../aether-core" }
 aether-ical = { path = "../aether-ical" }
 aether-island-sdk = { path = "../aether-island-sdk" }
-aether-pack = { path = "../aether-pack" }
 aether-schema = { path = "../aether-schema" }
 aether-sensors = { path = "../aether-sensors" }
 aether-shell-core = { path = "../aether-shell-core" }

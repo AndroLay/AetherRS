@@ -1,6 +1,7 @@
 //! Which programs use the processor and the memory most, for the widget "Busiest Apps". Looked up together with the
 //! other values (`T_SYSW`), and only while the widget can be seen.
 
+use aether_core::few::SortFew;
 use crate::prelude::*;
 use super::feeds::tick_now;
 
@@ -91,8 +92,8 @@ impl Busy {
             a.cpu = if known { (a.time as f64 * 100.0 / (gone * 10_000 * cores.max(1)) as f64).min(100.0) as f32 } else { -1.0 };
         }
         // Tenths, so that the order doesn't jump about while nothing much happens.
-        self.apps.sort_unstable_by_key(|a| std::cmp::Reverse(((a.cpu * 10.0) as i32, a.memory)));
-        self.now.sort_unstable_by_key(|s| s.0);
+        self.apps.sort_few_by_key(|a| std::cmp::Reverse(((a.cpu * 10.0) as i32, a.memory)));
+        self.now.sort_few_by_key(|s| s.0);
         std::mem::swap(&mut self.before, &mut self.now);
         self.now.clear();
         self.at = now;

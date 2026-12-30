@@ -1,6 +1,7 @@
 //! How often something comes back (`RRULE`), and on which days.
 
 use crate::date::{CalDate, days_in_month, weekday};
+use crate::in_order;
 
 /// So many periods are looked at, at most: 55 years of days. A calendar from the internet can ask for anything.
 const MOST: i64 = 20_000;
@@ -133,7 +134,7 @@ impl Rule {
         .max(0);
         let (mut out, mut seen) = (Vec::new(), 0);
         for step in (begin..begin + MOST).map(|period| period * self.every) {
-            let (begins, mut days) = match self.freq {
+            let (begins, days) = match self.freq {
                 Freq::Daily => (start + step, self.day(start + step)),
                 Freq::Weekly => (week + 7 * step, self.week(week + 7 * step, weekday(start))),
                 Freq::Monthly => {
@@ -151,9 +152,7 @@ impl Rule {
             if begins > last {
                 break;
             }
-            days.sort_unstable();
-            days.dedup();
-            for day in self.at_places(days).into_iter().filter(|&d| d >= start) {
+            for day in self.at_places(in_order(days)).into_iter().filter(|&d| d >= start) {
                 seen += 1;
                 if day > last || self.count.is_some_and(|count| seen > count) {
                     return out;
@@ -211,13 +210,10 @@ impl Rule {
             return days;
         }
         let len = days.len() as i64;
-        let mut out: Vec<i64> = self.places.iter().filter_map(|&p| {
+        in_order(self.places.iter().filter_map(|&p| {
             let at = if p > 0 { i64::from(p) - 1 } else { len + i64::from(p) };
             days.get(usize::try_from(at).ok()?).copied()
-        }).collect();
-        out.sort_unstable();
-        out.dedup();
-        out
+        }))
     }
 }
 

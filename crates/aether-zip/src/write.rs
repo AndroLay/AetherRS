@@ -1,4 +1,4 @@
-use crate::{threads, Done, Error, Progress, CENTRAL, END, END64, FIND64, LOCAL};
+use crate::{by_name, threads, Done, Error, Progress, CENTRAL, END, END64, FIND64, LOCAL};
 use flate2::{Compress, Compression, Crc, FlushCompress, Status};
 use std::collections::HashMap;
 use std::fs::File;
@@ -76,8 +76,8 @@ fn walk(base: &Path, items: &[PathBuf], skipped: &mut Vec<PathBuf>) -> Vec<Entry
             match std::fs::read_dir(&p) {
                 Ok(l) => {
                     let mut l: Vec<PathBuf> = l.flatten().map(|e| e.path()).collect();
-                    l.sort_unstable_by(|a, b| b.cmp(a));
-                    todo.extend(l);
+                    by_name(&mut l);
+                    todo.extend(l.into_iter().rev());
                 }
                 Err(_) => skipped.push(p.clone()),
             }
