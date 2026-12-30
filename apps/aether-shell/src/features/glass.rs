@@ -13,8 +13,6 @@ use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 use crate::shell::core_c1::{fill_rr, rf, rgba, set_color, PALETTE};
 use crate::shell::state::{BR, LIGHT, RT, RT_GEN, WIC};
 use windows::Win32::Graphics::Imaging::GUID_WICPixelFormat32bppPBGRA;
-// `Vec2` and `Mat32` have the same fields and order as `windows_numerics::Vector2` and `Matrix3x2`. Vectors are
-// converted for the Direct2D API with `nv2!` (transmute; the compiler checks the size), matrices with a pointer cast.
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap, ID2D1StrokeStyle, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
 };

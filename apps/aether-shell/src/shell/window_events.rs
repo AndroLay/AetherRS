@@ -97,7 +97,7 @@ fn pills_hide_for() {
             let _ = ShowWindow(h, SW_HIDE);
         }
     }
-    quiet_start(2500);
+    crate::features::dock::clicks::quiet_start(2500);
 }
 
 /// A Windows File Explorer window another program asked for, while AetherRS File Explorer replaces it. Windows a
@@ -205,7 +205,7 @@ pub unsafe extern "system" fn win_event_proc(
     let is_self = (child as u32) == CHILDID_SELF;
     let is_win = obj == OBJID_WINDOW.0;
     if ev == EVENT_SYSTEM_MINIMIZESTART && is_win && has_h {
-        min_anim_start(h);
+        crate::features::dock::minimize::min_anim_start(h);
         crate::features::desktop::minimized::hide_minimized_stub(h);
         crate::features::snap::tiling::tile_soon();
     }
@@ -253,7 +253,7 @@ pub unsafe extern "system" fn win_event_proc(
         if has_h && is_win && is_self && is_known_app_window(h) {
             crate::features::snap::groups::snap_on_window_closed(h);
             crate::features::snap::rules::window_gone(h);
-            quiet_start(1000);
+            crate::features::dock::clicks::quiet_start(1000);
             crate::shell::foreground::schedule_refresh();
         }
         if has_h && is_win && is_self {

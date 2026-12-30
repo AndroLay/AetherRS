@@ -83,11 +83,11 @@ pub fn update_foreground(force: bool) {
     // SAFETY: only reads window state and moves stuck system dialogs.
     unsafe { crate::shell::stuck_dialogs::sweep_dialogs_if_due() };
     if has_fg && is_our_window(fg) {
-        crate::shell::barhide::think(); // the last program may have been minimized or closed
+        crate::features::dock::hide::think(); // the last program may have been minimized or closed
         // a dock flyout set POP_OPEN; the system popup is closed already
         if POP_OPEN.get() {
             POP_OPEN.set(false);
-            apply_pills(false);
+            crate::features::dock::pills::apply_pills(false);
         }
         return;
     }
@@ -106,7 +106,7 @@ pub fn update_foreground(force: bool) {
         // Start, Search, Quick Settings, Task View: the top pills are hidden while they are open.
         if !POP_OPEN.get() {
             POP_OPEN.set(true);
-            apply_pills(false);
+            crate::features::dock::pills::apply_pills(false);
         }
         return;
     }
@@ -141,7 +141,7 @@ pub fn update_foreground(force: bool) {
         raw_wr = wr;
         // The frame of a maximized window reaches past the space it fills. When the taskbar hides itself, it would reach
         // past the screen and look like full screen.
-        if crate::shell::barhide::on() && unsafe { IsZoomed(fg) }.as_bool() {
+        if crate::features::dock::hide::on() && unsafe { IsZoomed(fg) }.as_bool() {
             wr = fr;
         }
         // SAFETY: mi.cbSize is set before GetMonitorInfoW.
@@ -181,7 +181,7 @@ pub fn update_foreground(force: bool) {
     let kind_same = kind == crate::shell::state::FS_KIND.get();
     crate::shell::state::FS_KIND.set(kind);
     if !force && !pop_was && kind_same && valid == FG_VALID.get() && fs == FULLSCREEN.get() && (!valid || same_rect) {
-        apply_pills(false); // the focus is the same, but a dock flyout may just have closed
+        crate::features::dock::pills::apply_pills(false); // the focus is the same, but a dock flyout may just have closed
         return;
     }
     FG_VALID.set(valid);
@@ -211,7 +211,7 @@ pub fn update_foreground(force: bool) {
         // Heaps only: pushing the pages out (`SetProcessWorkingSetSize`) makes Windows compress and read them back.
         crate::log::trim_heaps();
     }
-    apply_pills(false);
+    crate::features::dock::pills::apply_pills(false);
 }
 
 /// Processes whose full screen counts as video. `[shell] notchvideoapps` adds exe names (separated by commas, without
@@ -281,3 +281,6 @@ fn fs_kind_uncached(h: HWND) -> u8 {
 pub fn schedule_refresh() {
     set_timer(T_REFRESH, 60);
 }
+
+/// The program window that was active last.
+static LAST_APP: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));

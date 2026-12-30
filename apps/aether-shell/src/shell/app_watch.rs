@@ -164,7 +164,7 @@ pub fn sort_out(list: &[StIdxEntry]) {
         save_apps();
         start_lists_invalidate();
         reload_icons();
-        relayout();
+        crate::features::dock::place::relayout();
     }
     if look_again {
         set_timer(super::state::T_APPIDX_DEBOUNCE, GONE_MS as u32 + 2_000);

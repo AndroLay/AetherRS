@@ -42,8 +42,8 @@ use windows::core::PCSTR;
 pub fn clock_refresh_now() {
     clock_update();
     arm_clock();
-    relayout();
-    invalidate_pills(true, true);
+    crate::features::dock::place::relayout();
+    crate::features::dock::pills::invalidate_pills(true, true);
     if PANEL_OPEN.get() == PN_CAL && !PAN.get().0.is_null() {
         crate::features::calendar::show_today();
         invalidate_pan();
@@ -75,10 +75,10 @@ pub fn on_timer(id: i32) {
             arm_clock();
             let cur_len = (TIME_TZ.borrow().len(), DATE_SHORT.borrow().len(), TIME.borrow().len());
             if !super::state::look_on(crate::bar_fields::Look::ClockSec) || cur_len != prev_len {
-                relayout();
+                crate::features::dock::place::relayout();
             } else {
                 // Seconds tick with unchanged string width: repaint clock surfaces with zero relayout cost.
-                invalidate_pills(true, false);
+                crate::features::dock::pills::invalidate_pills(true, false);
             }
             if PANEL_OPEN.get() == PN_CAL && !PAN.get().0.is_null() && cur_len.1 != prev_len.1 {
                 crate::features::calendar::show_today();
@@ -110,13 +110,13 @@ pub fn on_timer(id: i32) {
             volume_attach();
             ch = ch || v != VOL.get() || mu != MUTE.get();
             if had != HAS_BAT.get() || (was_net == NET_BOTH) != (NET.get() == NET_BOTH) {
-                relayout();
+                crate::features::dock::place::relayout();
             } else if ch {
-                invalidate_pills(true, false);
+                crate::features::dock::pills::invalidate_pills(true, false);
             }
             if ch {
-                tip_refresh(IT_BAT, false);
-                tip_refresh(IT_NET, false);
+                crate::features::dock::tooltip::tip_refresh(IT_BAT, false);
+                crate::features::dock::tooltip::tip_refresh(IT_NET, false);
             }
             if PANEL_OPEN.get() >= 0 && !PAN.get().0.is_null() && (ch || PANEL_OPEN.get() == PN_BATT) {
                 let _ = w12_invalidate(PAN.get(), None, false);
@@ -177,7 +177,7 @@ pub fn on_timer(id: i32) {
         T_PEEK => {
             kill_timer(T_PEEK);
             PEEK.set(false);
-            apply_pills(false);
+            crate::features::dock::pills::apply_pills(false);
         }
         super::state::T_LOOK_ROLLBACK => {
             kill_timer(super::state::T_LOOK_ROLLBACK);
@@ -187,7 +187,7 @@ pub fn on_timer(id: i32) {
             crate::features::snap::hover::snap_hover_tick();
         }
         super::state::T_LOOK => crate::shell::window_events::look_now(),
-        super::state::T_WA_REFIT => super::core_c3::refit_after_appbar(),
+        super::state::T_WA_REFIT => crate::features::dock::room::refit_after_appbar(),
         T_FGPOLL => {
             // Windows tells about changes itself; this is only for what was missed.
             // SAFETY: no parameters.
@@ -199,14 +199,14 @@ pub fn on_timer(id: i32) {
             crate::features::tray::check();
         }
         T_WALLPAPER => {
-            mica_reload_wallpaper_if_changed(false, true);
+            crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(false, true);
         }
         T_FSSTART => {
             kill_timer(T_FSSTART);
             crate::features::game::index_file_names();
         }
         T_DIAG => crate::features::diagnosis::tick(),
-        T_MINANIM => min_anim_step(),
+        T_MINANIM => crate::features::dock::minimize::min_anim_step(),
         T_QUIET => {
             kill_timer(T_QUIET);
             QUIET.set(false); // end of the quiet time: read the real focus again
@@ -225,11 +225,11 @@ pub fn on_timer(id: i32) {
                 kill_timer(T_MEDIA);
                 MEDIA_WANT.set(true);
             }
-            media_tick();
+            crate::features::dock::media::media_tick();
         }
         T_MEDIA_FAST => {
             kill_timer(T_MEDIA_FAST);
-            media_tick();
+            crate::features::dock::media::media_tick();
         }
         T_NETCHK => {
             kill_timer(T_NETCHK);
@@ -243,10 +243,10 @@ pub fn on_timer(id: i32) {
         T_APPIDX_POLL => st_idx_refresh_now(),
         T_REFRESH => {
             kill_timer(T_REFRESH);
-            crate::log::timed("window list", refresh_windows);
+            crate::log::timed("window list", crate::features::dock::programs::refresh_windows);
         }
-        T_ANIM => anim_step(),
-        T_TIP => tip_show(),
+        T_ANIM => crate::features::dock::anim::anim_step(),
+        T_TIP => crate::features::dock::tooltip::tip_show(),
         T_SYSW => super::widgets::widgets_on_sample(),
         T_WGSEC => super::widgets::widgets_on_second(),
         T_NL => {
@@ -323,21 +323,21 @@ fn takeover_step(step: usize) -> isize {
                 log("takeover: Explorer's desktop is still there; staying beside it");
                 return 0;
             }
-            super::core_c3::forget_explorer_taskbar();
+            crate::features::dock::room::forget_explorer_taskbar();
             SHELL_MODE.set(true);
             NOTCH_HUD.set(true);
             super::shell_mode::start();
             crate::shell::keyboard_hook::kb_hook_start();
-            app_bar_register();
-            refresh_windows();
-            relayout();
+            crate::features::dock::room::app_bar_register();
+            crate::features::dock::programs::refresh_windows();
+            crate::features::dock::place::relayout();
             std::thread::spawn(|| crate::handlers::sync(true));
             log("takeover: AetherRS is the desktop now, the taskbar stayed open");
         }
         3 => {
             crate::features::desktop::layer::cover_end();
             crate::features::explorer_bar::hide_native_taskbar();
-            app_bar_register();
+            crate::features::dock::room::app_bar_register();
         }
         _ => return 0,
     }
@@ -371,14 +371,14 @@ pub fn start_from_key(shortcut: i32) {
         if MICA_FULLSCREEN_SNAPSHOT.get() {
             crate::features::glass::mica_restore_wallpaper();
         }
-        let _ = mica_reload_wallpaper_if_changed(false, false); // when the game can't be captured, the current wallpaper is used
+        let _ = crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(false, false); // when the game can't be captured, the current wallpaper is used
         MICA_FULLSCREEN_SNAPSHOT.set(crate::features::glass::mica_capture_fullscreen()); // one sample before AetherRS appears above a game
         FULLSCREEN_START_PEEK.set(true);
-        apply_pills(true);
+        crate::features::dock::pills::apply_pills(true);
     }
     let start_idx = ITEMS.borrow().iter().position(|it| it.ty == IT_START);
     if let Some(i) = start_idx {
-        activate_item(i as i32, false);
+        crate::features::dock::clicks::activate_item(i as i32, false);
         if search && PANEL_OPEN.get() == PN_START {
             start_reset();
             invalidate_pan();
@@ -386,7 +386,7 @@ pub fn start_from_key(shortcut: i32) {
         if FULLSCREEN_START_PEEK.get() && PANEL_OPEN.get() != PN_START {
             FULLSCREEN_START_PEEK.set(false);
             crate::features::glass::mica_restore_wallpaper();
-            apply_pills(false);
+            crate::features::dock::pills::apply_pills(false);
         }
         return;
     }
@@ -643,7 +643,7 @@ pub fn shutdown_app() {
     if !msg.0.is_null() {
         let _ = unsafe { DeregisterShellHookWindow(msg) };
     }
-    app_bar_remove();
+    crate::features::dock::room::app_bar_remove();
     if SHELL_MODE.get() {
         crate::handlers::give_back();
         super::shell_mode::stop(); // aetherboot starts explorer.exe when the user closed AetherRS
@@ -666,7 +666,7 @@ pub fn shutdown_app() {
     destroy_win(&GLOW);
     crate::features::tray::close_host(); // the programs go back to Explorer's tray
     destroy_win(&FLY);
-    min_anim_stop();
+    crate::features::dock::minimize::min_anim_stop();
     destroy_win(&ANIM_WND);
     crate::features::tray::forget_icons();
     volume_detach();
@@ -676,7 +676,7 @@ pub fn shutdown_app() {
         let _ = unsafe { CancelMibChangeNotify2(nn) };
         NET_NOTIFY.set(HANDLE(std::ptr::null_mut()));
     }
-    media_clear(); // also removes the events of each session (media_unhook)
+    crate::features::dock::media::media_clear(); // also removes the events of each session (media_unhook)
     if MGR_HOOKED.get() {
         if let Some(m) = MGR.borrow().as_ref() {
             let _ = m.RemoveCurrentSessionChanged(TOK_SESSION.get());
@@ -778,14 +778,14 @@ fn shell_hook_msg(wp: WPARAM, lp: LPARAM) -> LRESULT {
         if !known && is_task_window(h) {
             if aether_core::proc::is_admin_question(h) {
                 log("taskbar: the question for administrator rights is waiting behind other windows");
-                super::barhide::attention();
+                crate::features::dock::hide::attention();
             }
             crate::shell::foreground::schedule_refresh();
         }
         // Called after the borrow_mut of APPS ended, to avoid a BorrowMutError.
         if flashed {
-            super::barhide::attention();
-            invalidate_pills(true, false);
+            crate::features::dock::hide::attention();
+            crate::features::dock::pills::invalidate_pills(true, false);
         }
     } else if wp.0 == HSHELL_RUDEAPPACTIVATED_W12 {
         // Windows kernel fullscreen signal (browsers, HTML5 video, games): update dock immediately
@@ -831,7 +831,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             // The colors are loaded already. Everything again took up to two seconds, whenever a hidden Explorer started.
             GLOW_DIRTY.set(true);
             apply_wallpaper_surface_tint();
-            invalidate_pills(true, true);
+            crate::features::dock::pills::invalidate_pills(true, true);
             super::notch::notch_invalidate();
             return LRESULT(1);
         }
@@ -898,7 +898,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         let ring2_on = NOTCH_ON.get() || WIDGETS.get();
         if ring2_on {
             set_timer(T_MEDIA, 3000);
-            media_tick();
+            crate::features::dock::media::media_tick();
             super::calendar_sync::init_and_sync();
         } else {
             kill_timer(T_MEDIA);
@@ -941,17 +941,17 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             };
         }
         crate::features::explorer_bar::hide_native_taskbar();
-        app_bar_register();
+        crate::features::dock::room::app_bar_register();
         let _ = unsafe { RegisterShellHookWindow(MSG.get()) };
         DESK_Z_DIRTY.set(true); // a new desktop: put the widgets right above it again
-        relayout();
+        crate::features::dock::place::relayout();
         return LRESULT(0);
     }
 
     match m {
         WM_APPBAR => {
             if wp.0 == ABN_POSCHANGED as usize {
-                app_bar_set_pos();
+                crate::features::dock::room::app_bar_set_pos();
             } else if wp.0 == ABN_FULLSCREENAPP as usize {
                 crate::shell::foreground::update_foreground(false);
                 crate::shell::window_events::look_soon();
@@ -1007,7 +1007,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_W12_MEDIAEV => {
             // the media's session, state or title changed
             media_event();
-            invalidate_pills(false, true);
+            crate::features::dock::pills::invalidate_pills(false, true);
             return LRESULT(0);
         }
         WM_W12_NOTIF => {
@@ -1023,11 +1023,11 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_W12_LYRIC => {
             // the lyrics of this song have arrived (lyrics.rs): draw the notch and the Now Playing widget again
             super::notch::notch_invalidate();
-            invalidate_pills(false, true);
+            crate::features::dock::pills::invalidate_pills(false, true);
             return LRESULT(0);
         }
         super::state::WM_W12_GLASS => {
-            mica_reload_wallpaper_if_changed(true, true);
+            crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(true, true);
             return LRESULT(0);
         }
         WM_W12_CALSYNC => {
@@ -1071,11 +1071,11 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             let new_vol = lp.0 as i32;
             MUTE.set(new_mute);
             VOL.set(new_vol);
-            invalidate_pills(true, false);
+            crate::features::dock::pills::invalidate_pills(true, false);
             if PANEL_OPEN.get() >= 0 {
                 invalidate_pan();
             }
-            tip_refresh(IT_VOL, VOL_WHEEL.replace(false));
+            crate::features::dock::tooltip::tip_refresh(IT_VOL, VOL_WHEEL.replace(false));
             super::widgets::widgets_on_volume();
             notch_volume(pv, pm); // the volume shown in the notch (or popup HUD when notch is off)
             if pv >= 0 && (new_vol != pv || (pm && !new_mute)) && !new_mute && new_vol > 0 && !super::qs_ops::dnd_is_on() {
@@ -1153,9 +1153,9 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             if net_update() {
                 crate::features::net_watch::on_change(was);
                 if (was == NET_BOTH) != (NET.get() == NET_BOTH) {
-                    relayout();
+                    crate::features::dock::place::relayout();
                 } else {
-                    invalidate_pills(true, false);
+                    crate::features::dock::pills::invalidate_pills(true, false);
                 }
                 if PANEL_OPEN.get() >= 0 {
                     invalidate_pan();
@@ -1178,8 +1178,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 crate::features::explorer_bar::hide_native_taskbar();
                 clock_update();
                 arm_clock();
-                relayout();
-                app_bar_set_pos_force();
+                crate::features::dock::place::relayout();
+                crate::features::dock::room::app_bar_set_pos_force();
                 crate::shell::foreground::update_foreground(true);
                 super::nightlight::reapply();
                 super::notch::notch_ensure();
@@ -1187,9 +1187,9 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 let had = HAS_BAT.get();
                 if battery_update() {
                     if had != HAS_BAT.get() {
-                        relayout();
+                        crate::features::dock::place::relayout();
                     } else {
-                        invalidate_pills(true, false);
+                        crate::features::dock::pills::invalidate_pills(true, false);
                     }
                 }
             } else if ev == PBT_POWERSETTINGCHANGE {
@@ -1227,9 +1227,9 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 }
             }
             if had != (USB_COUNT.get() > 0) {
-                relayout();
+                crate::features::dock::place::relayout();
             } else {
-                invalidate_pills(true, false);
+                crate::features::dock::pills::invalidate_pills(true, false);
             }
             return LRESULT(1);
         }
@@ -1245,8 +1245,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             if crate::features::printers::on_update(wp) {
                 return LRESULT(0);
             }
-            relayout();
-            invalidate_pills(true, false);
+            crate::features::dock::place::relayout();
+            crate::features::dock::pills::invalidate_pills(true, false);
             return LRESULT(0);
         }
         WM_DISPLAYCHANGE => {
@@ -1254,12 +1254,12 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             DESK_Z_DIRTY.set(true);
             crate::features::desktop::minimized::sweep_minimized_stubs();
             super::nightlight::reapply();
-            relayout();
-            app_bar_set_pos_force();
+            crate::features::dock::place::relayout();
+            crate::features::dock::room::app_bar_set_pos_force();
             if MICA_FULLSCREEN_SNAPSHOT.get() {
                 crate::features::glass::mica_restore_wallpaper();
             } else {
-                mica_reload_wallpaper_if_changed(true, false);
+                crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(true, false);
             }
             crate::shell::foreground::update_foreground(true);
             super::notch::notch_ensure();
@@ -1299,10 +1299,10 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 DESK_Z_DIRTY.set(true); // new wallpaper window may sit above the widget pills
                 crate::features::wallpaper::choice::picture_changed();
                 crate::features::wallpaper::slideshow::slideshow_refresh(); // picture chosen or background type changed
-                mica_reload_wallpaper_if_changed(true, true);
+                crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(true, true);
                 load_accent_colors();
                 GLOW_DIRTY.set(true);
-                invalidate_pills(true, true);
+                crate::features::dock::pills::invalidate_pills(true, true);
                 if PANEL_OPEN.get() >= 0 {
                     invalidate_pan();
                 }
@@ -1314,11 +1314,11 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 } else {
                     load_accent_colors(); // the accent still follows Windows when the theme is fixed
                     // Transparency effects is announced the same way; load_theme above already reloads the glass.
-                    mica_reload_wallpaper_if_changed(true, false);
+                    crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(true, false);
                 }
                 crate::features::quick_settings::note_dark(!windows_uses_light());
                 GLOW_DIRTY.set(true);
-                invalidate_pills(true, true);
+                crate::features::dock::pills::invalidate_pills(true, true);
                 if PANEL_OPEN.get() >= 0 {
                     invalidate_pan(); // an open panel kept its old colors until the mouse moved
                 }
@@ -1329,7 +1329,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_DWMCOLORIZATIONCOLORCHANGED => {
             load_accent_colors();
             GLOW_DIRTY.set(true);
-            invalidate_pills(true, true);
+            crate::features::dock::pills::invalidate_pills(true, true);
             if PANEL_OPEN.get() >= 0 {
                 invalidate_pan();
             }
@@ -1338,7 +1338,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_PEEK => {
             PEEK.set(true);
-            apply_pills(true);
+            crate::features::dock::pills::apply_pills(true);
             set_timer(T_PEEK, 5000);
             return LRESULT(0);
         }
@@ -1367,7 +1367,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             // ask again first, then load again
             wall_watch_arm();
             crate::features::wallpaper::slideshow::slideshow_refresh();
-            mica_reload_wallpaper_if_changed(false, true);
+            crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(false, true);
             return LRESULT(0);
         }
         WM_SETMODE => {
@@ -1480,19 +1480,19 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
     shell: super::hooks::ShellCalls {
         shell_open: crate::shell::open::shell_open,
         activate_window: crate::shell::other_windows::activate_window,
-        relayout: super::core_c2::relayout,
-        create_pill: super::core_c4::create_pill,
-        render_pill: super::core_c2::render_pill,
+        relayout: crate::features::dock::place::relayout,
+        create_pill: crate::features::dock::pills::create_pill,
+        render_pill: crate::features::dock::render::render_pill,
         reserved: crate::features::bar_place::reserved,
         reserved_sides: crate::features::bar_place::reserved_sides,
         bar_h: crate::features::bar_place::bar_h,
-        mica_load: super::core_c2::mica_load,
-        media_apply: super::core_c2::media_apply,
+        mica_load: crate::shell::mica_base::mica_load,
+        media_apply: crate::features::dock::media::media_apply,
         panel_toggle: panel_toggle,
         hk_toast: crate::shell::toast::hk_toast,
         wallapps_live_here: crate::features::wallpaper::programs::wallapps_live_here,
         action_run: super::hotkeys::action_run,
-        app_menu: super::core_c3b::app_menu,
+        app_menu: crate::features::dock::menus::app_menu,
         winx_menu: crate::features::winx::menu,
         rad_bt_get: crate::features::quick_settings::radio::bluetooth,
         rad_start: crate::features::quick_settings::radio::start,
@@ -1500,8 +1500,8 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
             crate::features::quick_settings::note_dark(super::theme_fade::dark_now().0);
             crate::features::quick_settings::toggle_dark();
         },
-        bar_hide_get: || super::barhide::BAR_HIDE.get(),
-        bar_hide_set: |v| super::barhide::BAR_HIDE.set(v),
+        bar_hide_get: || crate::features::dock::hide::BAR_HIDE.get(),
+        bar_hide_set: |v| crate::features::dock::hide::BAR_HIDE.set(v),
         kbd_shown: crate::features::kbd::shown,
         balloon_click: windows_compat::taskbar_api::balloon_click,
         printer_click: crate::features::printers::on_notif_click,
@@ -1520,11 +1520,11 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         desk_menu_close: crate::features::desktop::menu::desk_menu_close,
         slideshow_current: crate::features::wallpaper::slideshow::slideshow_current,
         bat_hist_note: crate::features::power::note,
-        invalidate_pills: super::core_c2::invalidate_pills,
-        apply_pills: super::core_c2::apply_pills,
-        refresh_windows: super::core_c2::refresh_windows,
-        explorer_changed: |up| if up { super::core_c3::app_bar_register_new_explorer() } else { super::core_c3::app_bar_after_explorer() },
-        main_menu: super::core_c3b::main_menu,
+        invalidate_pills: crate::features::dock::pills::invalidate_pills,
+        apply_pills: crate::features::dock::pills::apply_pills,
+        refresh_windows: crate::features::dock::programs::refresh_windows,
+        explorer_changed: |up| if up { crate::features::dock::room::app_bar_register_new_explorer() } else { crate::features::dock::room::app_bar_after_explorer() },
+        main_menu: crate::features::dock::menus::main_menu,
         track_menu: crate::shell::menu::track_menu,
         bar_live: super::widgets::bar_live,
     },
@@ -1535,16 +1535,16 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         side_of: crate::features::bar_place::side_of,
         bar_side: crate::features::bar_place::bar_side,
         second_edge: crate::features::bar_place::second_edge,
-        bar_part: super::core_c2::bar_part,
-        hit_item: super::core_c4::hit_item,
-        app_bar_set_pos: super::core_c3::app_bar_set_pos,
+        bar_part: crate::features::dock::parts::bar_part,
+        hit_item: crate::features::dock::clicks::hit_item,
+        app_bar_set_pos: crate::features::dock::room::app_bar_set_pos,
         set_mode: crate::shell::settings_reload::set_mode,
-        start_anim: super::core_c2::start_anim,
-        tip_hide: super::core_c3::tip_hide,
-        draw_net: super::core_c2::draw_net,
-        draw_task_view: super::core_c2::draw_task_view,
+        start_anim: crate::features::dock::anim::start_anim,
+        tip_hide: crate::features::dock::tooltip::tip_hide,
+        draw_net: crate::features::dock::icons::draw_net,
+        draw_task_view: crate::features::dock::icons::draw_task_view,
         bar_rect: crate::features::bar_place::pill_bar_rect,
-        draw_part: super::core_c2::draw_part_alone,
+        draw_part: crate::features::dock::draw_item::draw_part_alone,
     },
     notch: super::notch::NOTCH_CALLS,
     widgets: super::widgets::WIDGET_CALLS,
@@ -1788,7 +1788,7 @@ pub fn w_win_main() -> i32 {
     crate::features::tray::register_classes();
     crate::features::clipboard::register_class();
     crate::features::taskbar_preview::register_class();
-    reg_class(w!("AetherRSShellAnim"), Some(anim_wnd_proc), WNDCLASS_STYLES(0), true);
+    reg_class(w!("AetherRSShellAnim"), Some(crate::features::dock::minimize::anim_wnd_proc), WNDCLASS_STYLES(0), true);
     reg_class(w!("AetherRSShellGlow"), Some(glow_proc), WNDCLASS_STYLES(0), true);
     crate::features::panel::register_class();
 
@@ -1863,7 +1863,7 @@ pub fn w_win_main() -> i32 {
     // the pills. PILLS[i].h is set here, not in create_pill.
     pills_ensure();
     let set_pill = |idx: i32| {
-        let h = create_pill(idx);
+        let h = crate::features::dock::pills::create_pill(idx);
         PILLS.borrow_mut()[idx as usize].h = h;
     };
     for i in 0..NBOTTOM {
@@ -1910,7 +1910,7 @@ pub fn w_win_main() -> i32 {
     crate::features::usb::refresh(false);
     crate::features::printers::start(msg_hwnd);
     volume_attach();
-    menu_icons();
+    crate::features::dock::menus::menu_icons();
 
     // SAFETY: our own window; the shell hook messages come to `msg_proc`.
     let _ = unsafe { RegisterShellHookWindow(msg_hwnd) };
@@ -1926,7 +1926,7 @@ pub fn w_win_main() -> i32 {
     } else {
         crate::features::explorer_bar::hide_native_taskbar();
     }
-    app_bar_register();
+    crate::features::dock::room::app_bar_register();
     FLY.set(crate::features::tray::create_flyout());
     ANIM_WND.set(hwnd_or_null(unsafe {
         CreateWindowExW(
@@ -1945,8 +1945,8 @@ pub fn w_win_main() -> i32 {
         )
     }));
     crate::features::tray::create_host();
-    refresh_windows();
-    relayout();
+    crate::features::dock::programs::refresh_windows();
+    crate::features::dock::place::relayout();
     crate::shell::foreground::update_foreground(true);
     // Attach location-change hook to the initial foreground window immediately so fullscreen transitions
     // before the user switches windows don't wait for the first T_FGPOLL tick.
@@ -1961,7 +1961,7 @@ pub fn w_win_main() -> i32 {
     super::core_c1::set_timer_loose(T_STATUS, 15_000, 3_000);
     if ring2_on {
         set_timer(T_MEDIA, 3000);
-        media_tick();
+        crate::features::dock::media::media_tick();
     }
     crate::features::net_watch::start();
     if NOTCH_ON.get() {

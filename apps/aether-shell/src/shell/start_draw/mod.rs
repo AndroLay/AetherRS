@@ -896,7 +896,7 @@ mod home_nav_tests {
 
 /// Fills Pinned, Recent and the search results.
 fn start_build_lists() {
-    let napps = apps_count();
+    let napps = crate::features::dock::parts::apps_count();
     if START_LAST_N.get() != napps {
         START_LAST_N.set(napps);
         start_lists_invalidate();
@@ -928,11 +928,11 @@ fn start_build_lists() {
 
 /// Closes the panel, then starts program `ai`.
 pub fn start_pick(ai: i32) {
-    if ai < 0 || ai >= apps_count() {
+    if ai < 0 || ai >= crate::features::dock::parts::apps_count() {
         return;
     }
     panel_close();
-    click_app(ai, false);
+    crate::features::dock::clicks::click_app(ai, false);
 }
 
 /// Runs a command of the power menu.

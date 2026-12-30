@@ -8,7 +8,7 @@
 //!
 //! 1. Releasing: the AetherRS desktop moves to an interim window (same look, not the shell window). Once that
 //!    window shows the wallpaper, the old shell window is destroyed and explorer.exe starts. Its taskbar starts
-//!    auto-hidden and is hidden as soon as it appears (core_c4 `win_event_proc`); its desktop stays below ours.
+//!    auto-hidden and is hidden as soon as it appears (`shell/window_events.rs`); its desktop stays below ours.
 //!    Before it starts, AetherRS frees the taskman slot and closes its own "Shell_TrayWnd" (both would stop
 //!    Explorer's immersive shell from finishing app activation or finding its taskbar). AetherRS hotkeys, the
 //!    keyboard hook, and the dock keep working; the tray keeps its icons, and changes reach it after Explorer leaves.

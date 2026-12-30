@@ -1,7 +1,7 @@
 //! Lean standalone-safe pill window state, `UpdateLayeredWindow` presenter, and lazy WinHTTP FFI.
 //!
-//! Extracted from `core_c2` and `flyout` so standalone `aetherisland.exe` and `aetherwidgets.exe`
-//! never statically import Taskbar (`core_c2`) or Quick Settings/Flyouts (`flyout`).
+//! Extracted from the dock and `flyout` so standalone `aetherisland.exe` and `aetherwidgets.exe`
+//! never statically import the dock or Quick Settings/Flyouts (`flyout`).
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;

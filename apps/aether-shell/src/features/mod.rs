@@ -10,6 +10,7 @@ pub mod clipboard;
 pub mod crash_watch;
 pub mod desktop;
 pub mod diagnosis;
+pub mod dock;
 pub mod emoji;
 pub mod explorer_bar;
 pub mod game;

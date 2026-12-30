@@ -15,7 +15,6 @@ use crate::features::windows_compat::taskbar_api::{
     app_name_of, balloon_show, band_create, notify_state, BalloonFrom, MSG_NOTIFY_STATE,
 };
 use crate::features::bar_place::{bar_on_top, bar_side, item_rect, main_reserved};
-use crate::shell::core_c3::nul_str;
 use crate::features::explorer_bar::{set_our_host, tray_wnd};
 use crate::shell::prelude::*;
 
@@ -164,7 +163,7 @@ fn icon_message(msg: u32, data: &[u8], explorer_has_it: bool) {
         version: n.version,
         callback: has(NIF_MESSAGE.0, 0).then_some(n.callback),
         picture: has(NIF_ICON.0, 0).then_some(n.hicon),
-        tip: has(NIF_TIP.0, 0).then(|| nul_str(&n.tip[..tip_len])),
+        tip: has(NIF_TIP.0, 0).then(|| from_wide(&n.tip[..tip_len])),
         hidden: (has(NIF_STATE.0, offset_of!(NotifyIcon, info)) && n.state_mask & NIS_HIDDEN.0 != 0)
             .then_some(n.state & NIS_HIDDEN.0 != 0),
     };
@@ -184,7 +183,7 @@ fn show_balloon(n: &NotifyIcon, guid: Option<u128>) {
         Some(BalloonFrom { hwnd: i.hwnd as isize, pid: i.pid, uid: i.uid, msg: i.callback, version: i.version })
     });
     if let Some(from) = from {
-        balloon_show(from, &app_name_of(from.pid), &nul_str(&n.info_title), &nul_str(&n.info));
+        balloon_show(from, &app_name_of(from.pid), &from_wide(&n.info_title), &from_wide(&n.info));
     }
 }
 

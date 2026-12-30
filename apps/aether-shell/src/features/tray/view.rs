@@ -3,7 +3,7 @@
 use windows::Win32::UI::Controls::{TTM_GETBUBBLESIZE, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW, TTTOOLINFOW};
 
 use crate::features::look::icon_tile::draw_icon_tile;
-use crate::shell::core_c3::make_lparam;
+use crate::shell::points::make_lparam;
 use crate::shell::hooks::tb;
 use crate::shell::prelude::*;
 use crate::wide::to_wide_z;

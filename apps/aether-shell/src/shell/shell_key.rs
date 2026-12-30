@@ -185,10 +185,10 @@ fn dock_number(n: i32) {
     let pick = w12_dock_pick(wins.len() as i32, cur);
     if pick == W12DK_LAUNCH {
         // Without a window: the same as a click on the dock.
-        click_app(ai, false);
+        crate::features::dock::clicks::click_app(ai, false);
         return;
     }
-    quiet_start(1000);
+    crate::features::dock::clicks::quiet_start(1000);
     if pick == W12DK_MINIMIZE {
         if let Some(&first) = wins.first() {
             crate::shell::other_windows::minimize_dock_window(first);

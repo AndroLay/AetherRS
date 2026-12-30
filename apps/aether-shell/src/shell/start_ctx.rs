@@ -44,7 +44,7 @@ pub struct CtxApp {
     /// A Store app (its AUMID contains '!').
     pub packaged: bool,
     pub is_file: bool,
-    tasks: Vec<super::jumptasks::Task>,
+    tasks: Vec<crate::features::dock::jump_tasks::Task>,
 }
 
 impl CtxApp {
@@ -54,14 +54,14 @@ impl CtxApp {
 }
 
 pub fn ctx_app(parsing: &str, file_hit: bool) -> CtxApp {
-    let ident = ident_from_parsing(parsing);
+    let ident = crate::features::dock::pins::ident_from_parsing(parsing);
     let packaged = ident.contains('!') && !ident.contains('\\');
     let mut name = String::new();
     let mut exe = String::new();
     if file_hit {
         exe = parsing.to_string();
         name = parsing.rsplit('\\').next().unwrap_or(parsing).to_string();
-    } else if let Some(i) = app_index_by_ident(&ident) {
+    } else if let Some(i) = crate::features::dock::pins::app_index_by_ident(&ident) {
         let apps = APPS.borrow();
         name = apps[i].name.clone();
         exe = apps[i].exe.clone();
@@ -73,8 +73,8 @@ pub fn ctx_app(parsing: &str, file_hit: bool) -> CtxApp {
     if exe.is_empty() && (ident.contains('\\') || ident.contains('/')) {
         exe = ident.clone();
     }
-    let tasks = if file_hit { Vec::new() } else { super::jumptasks::without_own_admin(super::jumptasks::of(&ident), &exe) };
-    jump_list_load(if file_hit { "" } else { &ident });
+    let tasks = if file_hit { Vec::new() } else { crate::features::dock::jump_tasks::without_own_admin(crate::features::dock::jump_tasks::of(&ident), &exe) };
+    crate::features::dock::jump_list::jump_list_load(if file_hit { "" } else { &ident });
     CtxApp { ident, name, exe, packaged, is_file: file_hit, tasks }
 }
 
@@ -139,17 +139,17 @@ pub fn build_menu(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HMENU>) {
         }
     }
     sep(m);
-    if !app.tasks.is_empty() || !JL_NAMES.borrow().is_empty() {
+    if !app.tasks.is_empty() || !crate::features::dock::jump_list::JL_NAMES.borrow().is_empty() {
         // Names of the app and of files: never translated, and "&" is no shortcut key.
         let _own = crate::lang::raw();
         for (i, t) in app.tasks.iter().enumerate() {
             add(m, ID_TASK + i as u32, &t.name.replace('&', "&&"), true);
         }
-        if !JL_NAMES.borrow().is_empty() {
+        if !crate::features::dock::jump_list::JL_NAMES.borrow().is_empty() {
             if !app.tasks.is_empty() {
                 sep(m);
             }
-            for (i, n) in JL_NAMES.borrow().iter().enumerate() {
+            for (i, n) in crate::features::dock::jump_list::JL_NAMES.borrow().iter().enumerate() {
                 add(m, ID_RECENT + i as u32, &n.replace('&', "&&"), true);
             }
         }
@@ -164,7 +164,7 @@ pub fn build_menu(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HMENU>) {
     } else {
         add(m, ID_ADMIN, "Run as administrator", app.can_admin(sv));
         sep(m);
-        let (in_start, in_task) = ident_pin_state(&app.ident);
+        let (in_start, in_task) = crate::features::dock::pins::ident_pin_state(&app.ident);
         add(m, ID_PIN_START, if in_start { "Unpin from Start" } else { "Pin to Start" }, true);
         add(m, ID_PIN_TASK, if in_task { "Unpin from taskbar" } else { "Pin to taskbar" }, true);
         sep(m);
@@ -198,13 +198,13 @@ pub fn run(cmd: u32, app: &CtxApp, parsing: &str, sv: &ShellVerbs, invoke_shell:
     match cmd {
         c if (ID_TASK..ID_TASK + app.tasks.len() as u32).contains(&c) => {
             panel_close();
-            super::jumptasks::run(&app.tasks[(c - ID_TASK) as usize]);
+            crate::features::dock::jump_tasks::run(&app.tasks[(c - ID_TASK) as usize]);
         }
         c if (ID_RECENT..ID_RECENT + 0x100).contains(&c) => {
-            let item = JL_ITEMS.borrow().get((c - ID_RECENT) as usize).cloned();
+            let item = crate::features::dock::jump_list::JL_ITEMS.borrow().get((c - ID_RECENT) as usize).cloned();
             panel_close();
             if let Some(i) = item {
-                jump_list_open(MSG.get(), &i);
+                crate::features::dock::jump_list::jump_list_open(MSG.get(), &i);
             }
         }
         ID_OPEN => {
@@ -223,9 +223,9 @@ pub fn run(cmd: u32, app: &CtxApp, parsing: &str, sv: &ShellVerbs, invoke_shell:
         }
         ID_PIN_START | ID_PIN_TASK => {
             if cmd == ID_PIN_START {
-                start_pin_toggle_ident(&app.ident);
+                crate::features::dock::pins::start_pin_toggle_ident(&app.ident);
             } else {
-                taskbar_pin_toggle_ident(&app.ident);
+                crate::features::dock::pins::taskbar_pin_toggle_ident(&app.ident);
             }
             if !PAN.get().0.is_null() {
                 let _ = w12_invalidate(PAN.get(), None, false);
@@ -371,4 +371,3 @@ fn find_uninstall(name: &str, exe: &str) -> Option<String> {
     }
     prefix_hit
 }
-

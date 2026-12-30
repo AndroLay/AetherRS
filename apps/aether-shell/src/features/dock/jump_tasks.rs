@@ -1,13 +1,13 @@
 //! What an app offers in its jump list besides recent files: "New InPrivate window", the friends of Steam, and so on.
 //! Windows keeps them for each app in a file named after its id: a few numbers, then one shortcut after the other.
 
-use super::prelude::*;
 use std::ffi::c_void;
 use windows::Win32::Foundation::PROPERTYKEY;
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IPersistStream, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistStream};
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
-use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{IShellLinkW, SHCreateMemStream, SHLoadIndirectString, ShellLink};
+use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+use crate::shell::prelude::*;
 
 #[derive(Clone)]
 pub struct Task {
@@ -106,12 +106,12 @@ pub fn not_opened(name: &str, code: u32) {
     log(&format!("menu: not opened, error {code}"));
     // The message has room for 95 characters.
     let name: String = name.chars().take(40).collect();
-    super::popups::message(&format!("Could not open {name}"), 0xE7BA, true, 4000);
+    crate::shell::popups::message(&format!("Could not open {name}"), 0xE7BA, true, 4000);
 }
 
 pub fn run(t: &Task) {
     if t.admin {
-        return super::elevate::task(&t.name, &t.file, &t.args, &t.dir);
+        return crate::shell::elevate::task(&t.name, &t.file, &t.args, &t.dir);
     }
     if let Err(code) = aether_core::proc::open(MSG.get(), &t.file, &t.args, &t.dir) {
         not_opened(&t.name, code);

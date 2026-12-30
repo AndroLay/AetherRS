@@ -178,7 +178,7 @@ pub(super) fn tv_close(activate: Option<HWND>) {
     tv_anim_kick();
 }
 
-/// opens or closes Task View (from core_c3 on Win+Tab, or a gesture).
+/// opens or closes Task View (on Win+Tab, or a gesture).
 pub fn tv_toggle() {
     if !SHELL_MODE.get() || TK_MSG.get().0.is_null() {
         return;

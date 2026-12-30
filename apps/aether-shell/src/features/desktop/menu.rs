@@ -882,7 +882,7 @@ fn execute_act(act: DeskAct) {
         DeskAct::ChooseWallpaper => crate::shell::open::open_aether_settings(Some("--page=background")),
         DeskAct::EmptyRecycleBin => super::commands::desk_recycle_empty(),
         DeskAct::WindowsPersonalize => crate::shell::open::shell_open("ms-settings:personalization"),
-        DeskAct::AetherTaskbarMenu => main_menu(MSG.get(), pt, false),
+        DeskAct::AetherTaskbarMenu => crate::shell::hooks::main_menu(MSG.get(), pt, false),
     }
 }
 

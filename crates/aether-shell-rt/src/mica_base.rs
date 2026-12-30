@@ -1,7 +1,7 @@
 //! Standalone-safe wallpaper Mica sampling and glass backdrop generator.
 //!
-//! Hosted outside `core_c2` so `notch`, `popups`, and `widgets` get live blurred-wallpaper
-//! glass without statically importing Taskbar (`core_c2`) code.
+//! Hosted outside the dock so `notch`, `popups`, and `widgets` get live blurred-wallpaper
+//! glass without statically importing its code.
 
 use super::base_prelude::*;
 use windows::Win32::Graphics::Imaging::{

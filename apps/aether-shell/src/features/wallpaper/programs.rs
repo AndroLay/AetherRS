@@ -186,7 +186,7 @@ pub fn wallapps_live_here() -> bool {
         return false;
     }
     let at = LIVE_AT.lock().unwrap_or_else(|e| e.into_inner());
-    let p = crate::shell::core_c2::MICA_ORG.get();
+    let p = crate::shell::mica_base::MICA_ORG.get();
     // A little inside the window: shadows reach over the edge of the screen.
     let (x, y) = (p.x + 48, p.y + 24);
     at.is_empty() || at.iter().any(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
@@ -251,7 +251,7 @@ pub fn side_tick() {
             }
         } else {
             log("side by side: live wallpaper gone");
-            let _ = crate::shell::core_c4::mica_reload_wallpaper_if_changed(true, true);
+            let _ = crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(true, true);
         }
         DESK_Z_DIRTY.set(true);
         crate::shell::hooks::invalidate_pills(true, true);

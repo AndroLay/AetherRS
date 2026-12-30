@@ -10,12 +10,7 @@ pub use aether_shell_rt::{
 };
 
 pub mod prelude;
-pub mod core_c2;
-pub mod core_c3;
-pub mod core_c3b;
-pub mod core_c4;
 pub mod core_c4b;
-mod jumptasks;
 pub mod start;
 pub mod start_draw;
 pub mod start_ctx;
@@ -28,8 +23,6 @@ pub mod other_windows;
 pub mod app_watch;
 pub mod filesearch;
 pub mod icon_worker;
-pub mod barhide;
-pub mod mirror;
 pub mod menu;
 pub mod open;
 pub mod toast;
@@ -40,3 +33,4 @@ pub mod foreground;
 pub mod keyboard_hook;
 pub mod stuck_dialogs;
 pub mod window_events;
+pub mod points;

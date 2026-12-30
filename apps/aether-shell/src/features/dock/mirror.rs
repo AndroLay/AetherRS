@@ -4,11 +4,11 @@
 //! per screen. Nothing is drawn or measured twice. Clicks there do the same as on the real one, and panels open on the
 //! screen that was clicked. Moving icons around works on the real one only.
 
-use super::prelude::*;
-use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::BLENDFUNCTION;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{PCWSTR, w};
+use crate::shell::prelude::*;
 
 #[derive(Clone, Copy)]
 struct Copy1 {
@@ -28,7 +28,7 @@ pub fn anchor_offset() -> (i32, i32) {
 }
 
 fn wanted() -> bool {
-    super::state::ALL_SCREENS.get()
+    crate::shell::state::ALL_SCREENS.get()
 }
 
 /// The other screens may still have the space kept free from before: true until it was given back once.
@@ -59,10 +59,10 @@ unsafe extern "system" fn copy_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_LBUTTONUP | WM_MBUTTONUP => {
             let x = (lp.0 & 0xFFFF) as i16 as i32;
             let y = (lp.0 >> 16) as i16 as i32;
-            let hit = hit_item(c.pi, crate::features::bar_place::along(c.pi, x, y));
-            if hit >= 0 && !super::widgets::wg_is_edit_mode() {
+            let hit = super::clicks::hit_item(c.pi, crate::features::bar_place::along(c.pi, x, y));
+            if hit >= 0 && !crate::shell::widgets::wg_is_edit_mode() {
                 OFFSET.set((c.dx, c.dy));
-                activate_item(hit, m == WM_MBUTTONUP);
+                super::clicks::activate_item(hit, m == WM_MBUTTONUP);
                 OFFSET.set((0, 0));
             }
             LRESULT(0)
@@ -84,9 +84,9 @@ pub fn arrange() {
     let mut old = std::mem::take(&mut *ALL.borrow_mut());
     let mut new = Vec::new();
     if wanted() && !QUITTING.get() {
-        let main = super::monitors::target_monitor().monitor;
+        let main = crate::shell::monitors::target_monitor().monitor;
         let side = |r: &RECT| [r.left, r.top, r.right, r.bottom];
-        for m in super::monitors::enumerate_monitors().iter().filter(|m| m.monitor != main) {
+        for m in crate::shell::monitors::enumerate_monitors().iter().filter(|m| m.monitor != main) {
             for pi in 0..NBOTTOM {
                 let p = PILLS.borrow()[pi as usize];
                 if p.h.0.is_null() || !p.want || !p.shown {
@@ -144,34 +144,29 @@ pub fn show(pi: i32, wr: &RECT, alpha: u8) {
     }
 }
 
-/// Keep maximized and restored windows on the other screens off the taskbar, or give them the whole screen again.
-pub fn work_areas(reserve: bool) {
-    work_areas_ex(reserve, false);
-}
-
 pub fn work_areas_ex(reserve: bool, force: bool) {
     if !wanted() && !KEPT_FREE.get() {
         return;
     }
     KEPT_FREE.set(wanted());
-    let main = super::monitors::target_monitor().monitor;
-    let [bottom, top, left, right] = if reserve && wanted() { super::barhide::space(crate::features::bar_place::all_reserved()) } else { [0; 4] };
-    for m in super::monitors::enumerate_monitors().iter().filter(|m| m.monitor != main) {
+    let main = crate::shell::monitors::target_monitor().monitor;
+    let [bottom, top, left, right] = if reserve && wanted() { super::hide::space(crate::features::bar_place::all_reserved()) } else { [0; 4] };
+    for m in crate::shell::monitors::enumerate_monitors().iter().filter(|m| m.monitor != main) {
         let mut r = m.monitor;
         r.top += top;
         r.bottom -= bottom;
         r.left += left;
         r.right -= right;
         if r != m.work {
-            let snap = super::core_c3::snapshot_monitor_windows(m.monitor);
+            let snap = super::fit::snapshot_monitor_windows(m.monitor);
             // SAFETY: r lives for the call; Windows applies it to the screen it lies on.
             let ok = unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, Some((&raw mut r).cast()), SPIF_SENDCHANGE) }.is_ok();
             if ok {
-                super::core_c3::apply_monitor_windows(&snap, m.work, r, force || reserve);
+                super::fit::apply_monitor_windows(&snap, m.work, r, force || reserve);
             }
         } else if force && reserve && wanted() {
-            let snap = super::core_c3::snapshot_monitor_windows(m.monitor);
-            super::core_c3::apply_monitor_windows(&snap, m.work, r, true);
+            let snap = super::fit::snapshot_monitor_windows(m.monitor);
+            super::fit::apply_monitor_windows(&snap, m.work, r, true);
         }
     }
 }

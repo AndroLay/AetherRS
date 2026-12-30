@@ -9,9 +9,9 @@ pub fn set_mode(m: i32) {
     MODE.set(m);
     save_settings();
     crate::features::explorer_bar::hide_native_taskbar();
-    relayout();
-    app_bar_register();
-    app_bar_set_pos_force();
+    crate::features::dock::place::relayout();
+    crate::features::dock::room::app_bar_register();
+    crate::features::dock::room::app_bar_set_pos_force();
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -172,7 +172,7 @@ pub fn settings_reload() -> bool {
         SettingsDiff::Unchanged => return false,
         SettingsDiff::WidgetsOnly => {
             crate::log::timed("widgets", crate::shell::widgets::widgets_load);
-            invalidate_pills(true, true);
+            crate::features::dock::pills::invalidate_pills(true, true);
             return true;
         }
         SettingsDiff::CalendarsOnly => {
@@ -190,7 +190,7 @@ pub fn settings_reload() -> bool {
     let (old_bar_top, old_bar_side, old_bar_hide, old_bar_hide_top, old_bar_zoom, old_bar_zoom_len, old_bar_icon_sz, old_edge, old_top_edge) = (
         crate::shell::state::BAR_TOP.get(),
         crate::shell::state::BAR_SIDE.get(),
-        crate::shell::barhide::BAR_HIDE.get(),
+        crate::features::dock::hide::BAR_HIDE.get(),
         crate::shell::state::BAR_HIDE_TOP.get(),
         crate::shell::state::BAR_ZOOM.get(),
         crate::shell::state::BAR_ZOOM_LEN.get(),
@@ -210,7 +210,7 @@ pub fn settings_reload() -> bool {
     let bar_geometry_changed = MODE.get() != old_mode
         || crate::shell::state::BAR_TOP.get() != old_bar_top
         || crate::shell::state::BAR_SIDE.get() != old_bar_side
-        || crate::shell::barhide::BAR_HIDE.get() != old_bar_hide
+        || crate::features::dock::hide::BAR_HIDE.get() != old_bar_hide
         || crate::shell::state::BAR_HIDE_TOP.get() != old_bar_hide_top
         || crate::shell::state::BAR_ZOOM.get() != old_bar_zoom
         || crate::shell::state::BAR_ZOOM_LEN.get() != old_bar_zoom_len
@@ -220,7 +220,7 @@ pub fn settings_reload() -> bool {
         || crate::shell::state::TOP_BAR_EDGE_ACT.get() != old_top_edge
         || SMALL.get() != old_small;
     if GLASS.get() != old_glass {
-        mica_reload_wallpaper_if_changed(true, false);
+        crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(true, false);
     }
     if crate::features::wallpaper::slideshow::wall_sync() && !old_sync {
         crate::features::wallpaper::slideshow::slideshow_refresh(); // brings the Windows wallpaper up to date
@@ -254,7 +254,7 @@ pub fn settings_reload() -> bool {
     if !only_bar || THEME_PREF.get() != old_theme || lang_changed {
         load_theme();
         if LIGHT.get() != old_light || THEME_PREF.get() != old_theme || lang_changed {
-            menu_icons();
+            crate::features::dock::menus::menu_icons();
         }
     }
     load_accent_colors();
@@ -273,12 +273,12 @@ pub fn settings_reload() -> bool {
     arm_clock();
     crate::log::timed("widgets", crate::shell::widgets::widgets_load);
     GLOW_DIRTY.set(true);
-    crate::log::timed("layout", relayout);
+    crate::log::timed("layout", crate::features::dock::place::relayout);
     if bar_geometry_changed {
-        app_bar_register();
+        crate::features::dock::room::app_bar_register();
     }
-    app_bar_set_pos_force();
-    invalidate_pills(true, true);
+    crate::features::dock::room::app_bar_set_pos_force();
+    crate::features::dock::pills::invalidate_pills(true, true);
     if PANEL_OPEN.get() >= 0 && !PAN.get().0.is_null() {
         if PANEL_OPEN.get() == PN_CAL {
             crate::features::calendar::show_today();
@@ -290,11 +290,11 @@ pub fn settings_reload() -> bool {
     }
     if only_bar {
         apply_wallpaper_surface_tint();
-        invalidate_pills(true, true);
+        crate::features::dock::pills::invalidate_pills(true, true);
     } else {
         crate::features::wallpaper::slideshow::slideshow_refresh();
         crate::features::wallpaper::picture::desk_wall_load();
-        mica_reload_wallpaper_if_changed(true, true);
+        crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(true, true);
         crate::shell::calendar_sync::sync_async();
     }
     crate::shell::notch::notch_ensure();

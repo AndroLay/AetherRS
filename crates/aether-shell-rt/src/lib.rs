@@ -3,7 +3,7 @@
 //! `apps/aether-surfaces` (`aetherisland.exe`, `aetherwidgets.exe`) and full `apps/aether-shell`
 //! (`aethershell.exe`).
 //!
-//! Strictly excludes Taskbar (`core_c2..c4b`), Start Menu (`start*`), Quick Settings (`qs*`, `flyout`),
+//! Strictly excludes Taskbar (`features::dock`), Start Menu (`start*`), Quick Settings (`qs*`, `flyout`),
 //! Alt-Tab/Task View (`features/switcher`), Screen Recorder, Emoji, Snap, and Hotkeys.
 
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]

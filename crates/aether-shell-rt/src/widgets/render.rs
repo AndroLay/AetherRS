@@ -105,7 +105,7 @@ fn ring_colored(cx: f32, cy: f32, r: f32, v: f32, stroke_col: D2D1_COLOR_F) {
     }
 }
 
-/// Draw the customizable card backdrop for widget pill `pi` (called from `render_pill` in `core_c2.rs`).
+/// Draw the customizable card backdrop for widget pill `pi` (called from `render_pill` in `dock/render.rs`).
 pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) {
     let pal = *PALETTE.borrow();
     let st = wg_style(pi);
@@ -701,7 +701,7 @@ fn draw_media_widget(slot: usize, style: WidgetStyle, w: f32, h: f32) {
     SLOT_HITS.borrow_mut()[slot] = hits;
 }
 
-/// Draw widget contents inside base (unscaled) coordinates. Called from `render_pill` (`core_c2.rs`).
+/// Draw widget contents inside base (unscaled) coordinates. Called from `render_pill` (`dock/render.rs`).
 pub fn widget_draw(pi: i32, w: f32, h: f32) {
     let k = wg_slot_idx(pi);
     if k < 0 {

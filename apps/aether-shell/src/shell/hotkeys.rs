@@ -42,11 +42,11 @@ fn hk_dock(n: i32, how: i32) {
         };
         (it.app, it.pill, it.x, it.w)
     };
-    if ai < 0 || ai >= apps_count() {
+    if ai < 0 || ai >= crate::features::dock::parts::apps_count() {
         return;
     }
     if how == 0 {
-        click_app(ai, true);
+        crate::features::dock::clicks::click_app(ai, true);
         return;
     }
     if how == 1 {
@@ -55,14 +55,14 @@ fn hk_dock(n: i32, how: i32) {
             None => return,
         };
         if wins.is_empty() {
-            click_app(ai, false);
+            crate::features::dock::clicks::click_app(ai, false);
             return;
         }
         // SAFETY: GetForegroundWindow does not read our memory.
         let fg = unsafe { GetForegroundWindow() };
         let cur = wins.iter().rposition(|&w| w == fg).map_or(-1i64, |c| c as i64);
         let next = if cur < 0 { 0 } else { (cur as usize + 1) % wins.len() };
-        quiet_start(1000);
+        crate::features::dock::clicks::quiet_start(1000);
         crate::shell::other_windows::activate_window(wins[next]);
         return;
     }
@@ -82,7 +82,7 @@ fn hk_dock(n: i32, how: i32) {
     } else {
         POINT { x: if side == 1 { pill.x + pill.w } else { pill.x }, y: pill.y + mid }
     };
-    app_menu(pill.h, pt, ai);
+    crate::features::dock::menus::app_menu(pill.h, pt, ai);
 }
 
 /// Win+T / Win+Shift+T (dir +1 / -1): move between dock apps that have windows, in dock order (HkCycleDock).
@@ -97,7 +97,7 @@ fn hk_cycle_dock(dir: i32) {
         let items = ITEMS.borrow();
         let apps = APPS.borrow();
         for it in items.iter().take(count) {
-            if it.ty != IT_APP || it.app < 0 || it.app >= apps_count() {
+            if it.ty != IT_APP || it.app < 0 || it.app >= crate::features::dock::parts::apps_count() {
                 continue;
             }
             let Some(a) = apps.get(it.app as usize) else {
@@ -126,7 +126,7 @@ fn hk_cycle_dock(dir: i32) {
         }
         Some(c) => ((c as i64 + dir as i64 + n as i64) % n as i64) as usize,
     };
-    quiet_start(1000);
+    crate::features::dock::clicks::quiet_start(1000);
     crate::shell::other_windows::activate_window(list[next][0]);
 }
 
@@ -143,7 +143,7 @@ fn hk_item(ty: i32) -> bool {
     };
     match found {
         Some(i) => {
-            activate_item(i as i32, false);
+            crate::features::dock::clicks::activate_item(i as i32, false);
             true
         }
         None => false,

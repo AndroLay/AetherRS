@@ -348,7 +348,7 @@ fn leave_live() {
         let _ = unsafe { DestroyWindow(hw(live)) };
     }
     // Restore static wallpaper backdrop, Mica tint, and desktop widget Z-order cleanly.
-    let _ = crate::shell::core_c4::mica_reload_wallpaper_if_changed(true, true);
+    let _ = crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(true, true);
     super::pills::pills_to_desk(None);
     crate::shell::hooks::apply_pills(false);
     crate::shell::hooks::invalidate_pills(true, true);

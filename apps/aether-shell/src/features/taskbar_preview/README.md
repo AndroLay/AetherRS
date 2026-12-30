@@ -18,7 +18,7 @@ It has the shape of [decision 1](../../../../../docs/decisions/0001-features-in-
 
 | From | What happens |
 | --- | --- |
-| The taskbar (`core_c3/appbar.rs`): `show_for_app` | opens, or changes to another program; `false` = there is nothing to show, so the name is shown |
+| The taskbar (`dock/tooltip.rs`): `show_for_app` | opens, or changes to another program; `false` = there is nothing to show, so the name is shown |
 | The taskbar: `icon_left` | starts `T_LEAVE` unless the pointer is on its way to the window |
 | `T_LEAVE`, every 340 ms while the window is there | closes when the pointer is neither inside, nor on the way, nor on a button |
 | `T_FIT`, once, 220 ms after a window was asked to close | lays out what is left, or closes |

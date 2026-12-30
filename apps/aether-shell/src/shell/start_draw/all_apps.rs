@@ -248,8 +248,8 @@ fn is_all_row_pinned(all_idx: i32) -> bool {
     let Some(parsing) = st_all_app_parsing_name(all_idx) else {
         return false;
     };
-    let ident = ident_from_parsing(&parsing);
-    let (in_start, _) = ident_pin_state(&ident);
+    let ident = crate::features::dock::pins::ident_from_parsing(&parsing);
+    let (in_start, _) = crate::features::dock::pins::ident_pin_state(&ident);
     in_start
 }
 
@@ -257,8 +257,8 @@ fn toggle_pin_all_row(all_idx: i32) {
     let Some(parsing) = st_all_app_parsing_name(all_idx) else {
         return;
     };
-    let ident = ident_from_parsing(&parsing);
-    start_pin_toggle_ident(&ident);
+    let ident = crate::features::dock::pins::ident_from_parsing(&parsing);
+    crate::features::dock::pins::start_pin_toggle_ident(&ident);
     start_lists_invalidate();
     if !PAN.get().0.is_null() {
         let _ = w12_invalidate(PAN.get(), None, false);
@@ -630,4 +630,3 @@ fn start_row(ai: i32, id: i32, x0: f32, y0: f32, x1: f32, y1: f32, clip_t: f32, 
     text(&app.name, TF_S.borrow().as_ref(), x0 + sf(46.0), y0 + sf(7.0), x1 - sf(8.0), y0 + sf(25.0), p.text, 1.0);
     text(&sub, TF_SUB.borrow().as_ref(), x0 + sf(46.0), y0 + sf(25.0), x1 - sf(8.0), y1 - sf(5.0), p.sub, 1.0);
 }
-

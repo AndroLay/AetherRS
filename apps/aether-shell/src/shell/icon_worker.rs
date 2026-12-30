@@ -220,7 +220,7 @@ pub fn icon_done(_lp: LPARAM) {
                     icon_free(&mut a.icon);
                     a.icon.src = Some(src.clone());
                 }
-                invalidate_pills(true, false);
+                crate::features::dock::pills::invalidate_pills(true, false);
             }
         }
     }

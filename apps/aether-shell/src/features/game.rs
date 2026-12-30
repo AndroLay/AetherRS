@@ -1,5 +1,5 @@
 //! While a game has the screen, work of the shell that can wait does wait, and is done once afterwards. What the shell
-//! draws and the priorities of other programs are looked after elsewhere (`core_c3b::desktop`, `aethergov`).
+//! draws and the priorities of other programs are looked after elsewhere (`shell::foreground`, `aethergov`).
 
 use crate::shell::prelude::*;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};

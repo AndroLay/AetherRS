@@ -1,7 +1,7 @@
 //! Pure geometry checks for V3 work-area & window refit on theme switch, bar edge change,
 //! auto-hide toggle, DPI/resolution change, multi-monitor, and fullscreen preservation.
 
-use aether_rs::shell::core_c3::{is_fullscreen_rect, is_fullscreen_window, refit_maximized_rect, refit_restored_frame};
+use aether_rs::features::dock::fit::{is_fullscreen_rect, is_fullscreen_window, refit_maximized_rect, refit_restored_frame};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::WindowsAndMessaging::{WS_OVERLAPPEDWINDOW, WS_POPUP};
 

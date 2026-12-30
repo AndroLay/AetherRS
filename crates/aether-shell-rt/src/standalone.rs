@@ -285,7 +285,7 @@ pub fn run_standalone_island() -> i32 {
 }
 
 /// Lightweight standalone widget pill renderer (used ONLY by `aetherwidgets.exe` so it never links
-/// `core_c2`/`core_c4` Taskbar code). Draws widget backdrop, scaled Direct2D content, and Edit Mode handles.
+/// the dock). Draws widget backdrop, scaled Direct2D content, and Edit Mode handles.
 fn standalone_render_widget_pill(h: HWND, pi: i32) {
     unsafe { let _ = RemovePropW(h, w!("w12p")); }
     let mut wr = RECT::default();

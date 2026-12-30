@@ -13,6 +13,7 @@ program such as Wallpaper Engine or Lively.
 | `windows.rs` | those windows, and which window belongs to a wallpaper program |
 | `stack.rs` | the order at the bottom of the screen: icons, live wallpaper, shell window |
 | `pills.rs` | keeps the widgets above all of that and below every program |
+| `glass_picture.rs` | the picture behind the glass, read again after a change |
 | `programs.rs` | AetherRS runs beside Explorer: which wallpaper programs run, and where their picture is |
 
 `desktop::window::desk_wall_apply` puts the finished picture on the desktop, and the glass reads `slideshow_current`.

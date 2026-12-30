@@ -1,5 +1,5 @@
 //! Runtime function-pointer dispatch & lean Win32 helpers decoupling standalone Ring 2 hosts
-//! (`aetherisland.exe`, `aetherwidgets.exe`) from the full desktop shell (`core_c2..c4b`,
+//! (`aetherisland.exe`, `aetherwidgets.exe`) from the full desktop shell (`features`, `core_c4b`,
 //! `start`, `qs`, `panel`, `hotkeys`, `overlay`, `snap`, `winx`).
 //!
 //! - `aethershell.exe` installs `core_c4b::SHELL_CALLS`: every call has a real function.
@@ -7,7 +7,7 @@
 //! - `aetherwidgets.exe` has only the widgets' calls and its own small pill renderer -> LTO strips Taskbar,
 //!   Start, QS, Overlay, Snap, Notch, Notification Worker, Media Worker.
 //!
-//! Strictly ZERO static imports of full-shell modules (`core_c2..c4b`, `hotkeys`, `qs`, `panel`, `notch`, `widgets`).
+//! Strictly ZERO static imports of full-shell modules (`features`, `core_c4b`, `hotkeys`, `qs`, `panel`, `notch`, `widgets`).
 
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -29,7 +29,7 @@ use crate::reg;
 use crate::wide::{pcw, to_wide_z};
 
 // ---------------------------------------------------------------------------
-// Lean standalone-safe Win32 helpers (zero dependency on core_c2..c4b / qs / hotkeys)
+// Lean standalone-safe Win32 helpers (zero dependency on the shell)
 // ---------------------------------------------------------------------------
 
 /// True when Do Not Disturb is active (`HKCU\Software\AetherRS\DoNotDisturb != 0`).
@@ -148,7 +148,7 @@ fn default_shell_open(target: &str) {
     start_aside(target, None, None);
 }
 
-/// Lightweight fallback `activate_window` used by standalone hosts (full shell overrides with `core_c3::activate_window`).
+/// Lightweight fallback `activate_window` used by standalone hosts (full shell overrides with `other_windows::activate_window`).
 fn default_activate_window(h: HWND) {
     unsafe {
         if IsIconic(h).as_bool() {
@@ -354,7 +354,7 @@ impl WidgetCalls {
 }
 
 /// Full-shell Taskbar layout/drawing callbacks used by `widgets/bar.rs` & `widgets/bar_edit.rs`.
-/// Standalone `aetherwidgets.exe` keeps the no-op default so it never links `core_c2`/`core_c3`.
+/// Standalone `aetherwidgets.exe` keeps the no-op default so it never links the dock.
 pub struct TaskbarHooks {
     pub bar_on: fn(crate::bar_plan::Part) -> bool,
     pub tray_w: fn() -> f32,

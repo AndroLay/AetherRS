@@ -170,7 +170,7 @@ fn act(comp: i32, open: bool) {
             if !open {
                 panel_close();
             } else if idx >= 0 {
-                activate_item(idx, false);
+                crate::features::dock::clicks::activate_item(idx, false);
             }
         }
         W12DIAG_QS => {
@@ -184,7 +184,7 @@ fn act(comp: i32, open: bool) {
             // opens or closes.
             let idx = index_of(IT_CHEV);
             if idx >= 0 {
-                activate_item(idx, false);
+                crate::features::dock::clicks::activate_item(idx, false);
             }
         }
         W12DIAG_TASKVIEW => crate::features::switcher::taskview::tv_toggle(),

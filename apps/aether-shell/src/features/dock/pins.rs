@@ -1,7 +1,10 @@
+//! Pinning programs to the taskbar and to Start.
+
+use crate::shell::prelude::*;
 
 /// The app in `APPS` with the same identity as `s`. With an AUMID that has to match (case ignored); without one, exe
 /// and launch have to match on an app that has no AUMID either.
-fn app_index_by_identity(s: &App) -> Option<usize> {
+pub(crate) fn app_index_by_identity(s: &App) -> Option<usize> {
     let apps = APPS.borrow();
     apps.iter().position(|a| {
         if !s.aumid.is_empty() {
@@ -38,7 +41,7 @@ pub fn toggle_pin(s: &App) {
     }
     save_apps();
     start_lists_invalidate();
-    relayout();
+    super::place::relayout();
 }
 
 /// The identity in apps.txt for a parsing name from Start (`shell:AppsFolder\<AUMID>` -> AUMID; a path stays a path).
@@ -115,8 +118,8 @@ pub fn start_pin_toggle_ident(ident: &str) {
     }
     save_apps();
     start_lists_invalidate();
-    super::start::st_all_apps_invalidate();
-    relayout();
+    crate::shell::start::st_all_apps_invalidate();
+    super::place::relayout();
 }
 
 fn no_room() {
@@ -148,8 +151,6 @@ pub fn taskbar_pin_toggle_ident(ident: &str) {
     APPS.borrow_mut().push(a);
     save_apps();
     start_lists_invalidate();
-    super::start::st_all_apps_invalidate();
-    relayout();
+    crate::shell::start::st_all_apps_invalidate();
+    super::place::relayout();
 }
-
-// ---------------------------------------------------------------- foreground, fullscreen, auto-hide Widgets Bar

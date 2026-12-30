@@ -1,7 +1,7 @@
 //! Standalone-safe Direct2D & Win32 drawing/media/menu leaf helpers shared by
-//! `notch`, `widgets`, `popups`, `flyout`, and `core_c2..c4b`.
+//! `notch`, `widgets`, `popups`, `flyout`, and the dock.
 //!
-//! Zero static dependency on `core_c2`, `core_c3`, `core_c4`, `flyout`, `start`, `qs`,
+//! Zero static dependency on the dock, `flyout`, `start`, `qs`,
 //! `overlay`, `widgets`, or `notch`.
 
 use std::cell::{Cell, RefCell};

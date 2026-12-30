@@ -1,5 +1,6 @@
 //! The window's procedure: which message goes to the window itself and which to the content, and Start's edges.
 
+use crate::shell::points::{lp_x, lp_y};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 
 use super::state::{edges_at, Resize, BOTTOM, LEFT, RIGHT, TOP};
@@ -48,15 +49,6 @@ fn drag(x: i32) {
     if PANEL_OPEN.get() == PN_QS {
         quick_settings::drag((x - margin()) as f32);
     }
-}
-
-/// lParam/wParam are taken apart by hand (signed LOWORD/HIWORD).
-fn lp_x(lp: LPARAM) -> i32 {
-    (lp.0 & 0xFFFF) as u16 as i16 as i32
-}
-
-fn lp_y(lp: LPARAM) -> i32 {
-    ((lp.0 >> 16) & 0xFFFF) as u16 as i16 as i32
 }
 
 fn wheel_delta(wp: WPARAM) -> i32 {

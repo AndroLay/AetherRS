@@ -338,7 +338,7 @@ fn st_settings_ensure() {
 /// Makes the programs' search fields again when a name changed. The names are copied, so that `APPS` isn't borrowed
 /// meanwhile.
 pub fn st_app_search_ensure() {
-    let count = apps_count().clamp(0, MAXAPPS) as usize;
+    let count = crate::features::dock::parts::apps_count().clamp(0, MAXAPPS) as usize;
     let names: Vec<String> = APPS.borrow().iter().take(count).map(|a| a.name.clone()).collect();
     let slots = MAXAPPS as usize;
     let mut sf = ST_APP_SEARCH.borrow_mut();
@@ -783,7 +783,7 @@ pub fn st_first_lower(name: &str) -> char {
 /// Builds the list of all apps: the shell:AppsFolder index, then apps.txt without duplicates (case ignored), sorted
 /// by name. Skipped while the cached list is still right.
 pub fn st_all_apps_ensure() {
-    let napps = apps_count();
+    let napps = crate::features::dock::parts::apps_count();
     if ST_ALL_IDX_GEN.get() == ST_IDX_GEN.get() && ST_ALL_N_APPS.get() == napps {
         return;
     }
@@ -1310,7 +1310,7 @@ pub fn st_search() {
     let mode = w12_query_classify(&query, Some(&mut rest));
     let normal = mode == W12Q_NORMAL;
     ST_N_HITS.set(0);
-    let napps = apps_count();
+    let napps = crate::features::dock::parts::apps_count();
     let n_idx = ST_IDX.borrow().len() as i32;
 
     // Programs and settings only in NORMAL mode.
@@ -1823,7 +1823,7 @@ fn start_context_ref(hit: i32) -> W12StartContextRef {
         PAN_ID_START_PIN,
         PAN_ID_START_REC,
         PAN_ID_START_RES,
-        apps_count(),
+        crate::features::dock::parts::apps_count(),
         ST_N_HITS.get(),
     )
 }
@@ -1860,7 +1860,7 @@ fn start_context_parsing_name(hit: i32) -> Option<String> {
     }
     let r = start_context_ref(hit);
     if r.kind == W12_CTX_APP {
-        if r.index < 0 || r.index >= apps_count() {
+        if r.index < 0 || r.index >= crate::features::dock::parts::apps_count() {
             return None;
         }
         return start_app_parsing_name(r.index as usize);
@@ -1899,7 +1899,7 @@ fn start_context_parsing_name(hit: i32) -> Option<String> {
             }
         }
         ST_HIT_APP_LIST => {
-            if sh.reference < 0 || sh.reference >= apps_count() {
+            if sh.reference < 0 || sh.reference >= crate::features::dock::parts::apps_count() {
                 return None;
             }
             start_app_parsing_name(sh.reference as usize)
@@ -2184,7 +2184,7 @@ pub fn start_nl_icon_load() {
     ST_NL_ICON.borrow_mut().src = icon_from_parsing_name(&exe, s(28.0));
 }
 
-/// Marks Start's list to be built again. Called from core_c2 (relayout) and start_draw.rs.
+/// Marks Start's list to be built again. Called from the dock (relayout) and start_draw.rs.
 pub fn start_lists_invalidate() {
     ST_LISTS_READY.set(false);
     ST_HITS_GEN.set(-1);

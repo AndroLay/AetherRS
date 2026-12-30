@@ -18,7 +18,7 @@ pub fn start() {
     minimized::arrange_hide_minimized();
     // Explorer runs Windows' background slideshow; without it AetherRS runs it for its own desktop.
     wallpaper::slideshow::slideshow_start();
-    shell_work_area(true); // pub(crate) in core_c3.rs
+    crate::features::dock::room::shell_work_area(true);
     // Desktop icons after the work area is set: the layout uses SPI_GETWORKAREA (desktop/icons.rs).
     icons::desk_icons_reload();
     crate::features::switcher::window::tasks_start();

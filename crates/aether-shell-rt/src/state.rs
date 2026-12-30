@@ -44,7 +44,7 @@ pub const WM_W12_DIAG: u32 = WM_APP + 25;
 pub const WM_W12_NEEDEXP: u32 = WM_APP + 26;
 /// New Windows notifications wait in the notifications' queue.
 pub const WM_W12_NOTIF: u32 = WM_APP + 27;
-/// Volume keys or wheel: wp = APPCOMMAND_VOLUME_UP/DOWN/MUTE. Sent by the keyboard hook (core_c4b.rs), which swallows
+/// Volume keys or wheel: wp = APPCOMMAND_VOLUME_UP/DOWN/MUTE. Sent by the keyboard hook (`keyboard_hook.rs`), which swallows
 /// the key, so Windows' own volume display doesn't appear.
 pub const WM_W12_VOLKEY: u32 = WM_APP + 28;
 /// The lyrics of this song have arrived (lyrics.rs); the UI only has to draw the notch again.
@@ -112,7 +112,7 @@ pub const T_APPIDX_DEBOUNCE: i32 = 23;
 pub const T_APPIDX_POLL: i32 = 25;
 /// Desktop widgets that move every second (second hand, running focus timer).
 pub const T_WGSEC: i32 = 27;
-/// One look at the window in front, a moment after it moved (`core_c4::look_now`).
+/// One look at the window in front, a moment after it moved (`window_events::look_now`).
 pub const T_LOOK: i32 = 31;
 /// 15-second safety rollback timer for live Store look previews (`WPARAM 0x5242` arms, `0x4B50` keeps).
 pub const T_LOOK_ROLLBACK: i32 = 33;
@@ -376,7 +376,7 @@ pub static NOTCH_CORNERS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(8));
 pub static NOTCH_ACCENT: SyncCell<Cell<u32>> = SyncCell::new(Cell::new(u32::MAX));
 pub static BAR_LEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static BAR_ALIGN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-/// `[shell] allscreens`: the taskbar is on every screen (mirror.rs).
+/// `[shell] allscreens`: the taskbar is on every screen (`dock/mirror.rs`).
 pub static ALL_SCREENS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 /// `[shell] barstart`: what Start shows, 0 = four panes, 1 = the logo of AetherRS, 2 = a picture of the user.
 pub static BAR_START: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));

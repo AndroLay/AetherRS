@@ -1,6 +1,6 @@
 //! The taskbar on every screen (src/shell/mirror.rs): where it goes on a screen of another size.
 
-use aether_rs::shell::mirror::place_on;
+use aether_rs::features::dock::mirror::place_on;
 
 const MAIN: [i32; 4] = [0, 0, 1920, 1200];
 

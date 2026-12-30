@@ -166,7 +166,7 @@ pub fn slideshow_on_message(wp: WPARAM, lp: LPARAM) {
         let name = shown.as_deref().map_or("the Windows wallpaper", |p| p.rsplit('\\').next().unwrap_or(p));
         log(&format!("slideshow: desktop shows {name}"));
         super::picture::desk_wall_load();
-        mica_reload_wallpaper_if_changed(true, true);
+        crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(true, true);
     }
 }
 

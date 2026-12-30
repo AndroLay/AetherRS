@@ -10,8 +10,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GetClassNameW, GetWindow, GetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOP,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST,
 };
-// `Vec2` and `Mat32` have the same fields and order as `windows_numerics::Vector2` and `Matrix3x2`. Vectors are
-// converted for the Direct2D API with `nv2!` (transmute; the compiler checks the size), matrices with a pointer cast.
 
 /// Is `h` the window of a top pill (`P_TOP..MAXPILLS`)?
 pub fn is_top_pill_wnd(h: HWND) -> bool {

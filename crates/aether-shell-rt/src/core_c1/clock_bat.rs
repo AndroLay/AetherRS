@@ -306,7 +306,7 @@ fn wide_into_buf(s: &str, out: &mut [u16]) {
 }
 
 /// Shared GSMTC snapshot applier used by both `aethershell.exe` and standalone `aetherisland.exe`
-/// without pulling `core_c2` (Taskbar) into Island.
+/// without pulling the dock into Island.
 pub fn media_apply_shared() {
     let Some(sn) = super::media_worker::take() else {
         return;

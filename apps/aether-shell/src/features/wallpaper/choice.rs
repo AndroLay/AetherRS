@@ -30,7 +30,7 @@ pub(super) fn ticks() -> u64 {
 
 pub(super) fn windows_picture() -> (String, u64, u64) {
     let path = crate::reg::get_string("Control Panel\\Desktop", "WallPaper").unwrap_or_default();
-    let (size, write) = crate::shell::core_c2::mica_wallpaper_stamp(&path);
+    let (size, write) = crate::shell::mica_base::mica_wallpaper_stamp(&path);
     (path, size, write)
 }
 

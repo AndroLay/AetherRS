@@ -9,26 +9,28 @@
 //! In `Top bar and dock` mode (`MODE_SPLIT`), Slot 0 drives the Dock (`barhide` / `barhidedelay`) and Slot 1 drives
 //! the Top Bar (`topbarhide` / `topbarhidedelay`) completely independently.
 
-use super::base_prelude::*;
-use crate::features::desktop::window::DESK_INTERIM_CLASS_NAME;
-use windows::core::{w, BOOL, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
-use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONULL};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint, MonitorFromWindow};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::BOOL;
+use crate::features::desktop::window::DESK_INTERIM_CLASS_NAME;
+use crate::shell::state;
+use crate::shell::base_prelude::*;
+use super::hide_edge::{lines_sync, mouse_near};
 
 /// Width of the invisible edge-activation strip in physical pixels.
-const PX: i32 = 2;
+pub(super) const PX: i32 = 2;
 /// How long a hidden/covered taskbar stays raised when a program requests attention.
 const ATTENTION: u64 = 4000;
 const SLIDE: f32 = 150.0;
 
-pub const VIS_ALWAYS: i32 = 0;
-pub const VIS_AUTOHIDE: i32 = 1;
-pub const VIS_DODGE: i32 = 2;
-pub const VIS_COVER: i32 = 3;
+const VIS_ALWAYS: i32 = 0;
+const VIS_AUTOHIDE: i32 = 1;
+const VIS_DODGE: i32 = 2;
+const VIS_COVER: i32 = 3;
 
 /// Main taskbar / Dock visibility mode (`0..=3`).
 pub static BAR_HIDE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
@@ -60,13 +62,9 @@ static SLOTS: SyncCell<Cell<[SlotState; 2]>> = SyncCell::new(Cell::new([SlotStat
 static TICK: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 /// The running timer and its interval (ms).
 static TIMER: SyncCell<Cell<(usize, u32)>> = SyncCell::new(Cell::new((0, 0)));
-/// Active edge-activation strip windows and which slot (`0` or `1`) each wakes.
-static LINES: SyncCell<RefCell<Vec<(HWND, usize)>>> = SyncCell::new(RefCell::new(Vec::new()));
-static LINES_AT: SyncCell<RefCell<Vec<(RECT, usize)>>> = SyncCell::new(RefCell::new(Vec::new()));
-
 #[inline]
-fn is_split_mode() -> bool {
-    MODE.get() == super::state::MODE_SPLIT
+pub(super) fn is_split_mode() -> bool {
+    MODE.get() == state::MODE_SPLIT
 }
 
 #[inline]
@@ -76,12 +74,12 @@ fn slot_of_pill(pi: i32) -> usize {
 
 /// Visibility mode (`0..=3`) active for pill `pi`.
 #[inline]
-pub fn mode_for_pill(pi: i32) -> i32 {
+fn mode_for_pill(pi: i32) -> i32 {
     if pi < 0 || pi >= NBOTTOM {
         return VIS_ALWAYS;
     }
     if is_split_mode() && pi == 2 {
-        super::state::BAR_HIDE_TOP.get().clamp(VIS_ALWAYS, VIS_COVER)
+        state::BAR_HIDE_TOP.get().clamp(VIS_ALWAYS, VIS_COVER)
     } else {
         BAR_HIDE.get().clamp(VIS_ALWAYS, VIS_COVER)
     }
@@ -91,7 +89,7 @@ pub fn mode_for_pill(pi: i32) -> i32 {
 fn mode_for_slot(slot: usize) -> i32 {
     if slot == 1 {
         if is_split_mode() {
-            super::state::BAR_HIDE_TOP.get().clamp(VIS_ALWAYS, VIS_COVER)
+            state::BAR_HIDE_TOP.get().clamp(VIS_ALWAYS, VIS_COVER)
         } else {
             VIS_ALWAYS
         }
@@ -103,33 +101,33 @@ fn mode_for_slot(slot: usize) -> i32 {
 #[inline]
 fn delay_for_slot(slot: usize) -> u64 {
     if slot == 1 {
-        super::state::TOP_BAR_HIDE_DELAY.get().clamp(100, 2000)
+        state::TOP_BAR_HIDE_DELAY.get().clamp(100, 2000)
     } else {
-        super::state::BAR_HIDE_DELAY.get().clamp(100, 2000)
+        state::BAR_HIDE_DELAY.get().clamp(100, 2000)
     }
 }
 
 #[inline]
 fn show_delay_for_slot(slot: usize) -> u64 {
     if slot == 1 {
-        super::state::TOP_BAR_SHOW_DELAY.get().clamp(0, 1000)
+        state::TOP_BAR_SHOW_DELAY.get().clamp(0, 1000)
     } else {
-        super::state::BAR_SHOW_DELAY.get().clamp(0, 1000)
+        state::BAR_SHOW_DELAY.get().clamp(0, 1000)
     }
 }
 
 #[inline]
 fn edge_act_for_slot(slot: usize) -> bool {
     if slot == 1 {
-        super::state::TOP_BAR_EDGE_ACT.get()
+        state::TOP_BAR_EDGE_ACT.get()
     } else {
-        super::state::BAR_EDGE_ACT.get()
+        state::BAR_EDGE_ACT.get()
     }
 }
 
 /// True when any active taskbar surface uses Auto Hide, Dodge Windows, or Windows Can Cover.
 pub fn on() -> bool {
-    BAR_HIDE.get() != VIS_ALWAYS || (is_split_mode() && super::state::BAR_HIDE_TOP.get() != VIS_ALWAYS)
+    BAR_HIDE.get() != VIS_ALWAYS || (is_split_mode() && state::BAR_HIDE_TOP.get() != VIS_ALWAYS)
 }
 
 /// True when pill `pi` is in `Windows Can Cover` mode and should currently stay beneath normal windows.
@@ -149,7 +147,7 @@ pub fn space(kept: [i32; 4]) -> [i32; 4] {
         if BAR_HIDE.get() != VIS_ALWAYS {
             out[0] = out[0].min(PX);
         }
-        if super::state::BAR_HIDE_TOP.get() != VIS_ALWAYS {
+        if state::BAR_HIDE_TOP.get() != VIS_ALWAYS {
             out[1] = out[1].min(PX);
         }
         if BAR_HIDE.get() != VIS_ALWAYS {
@@ -195,7 +193,7 @@ pub fn shift(pi: i32, p: &Pill) -> (i32, i32) {
     if at <= 0.0 {
         return (0, 0);
     }
-    let mon = super::monitors::target_monitor().monitor;
+    let mon = crate::shell::monitors::target_monitor().monitor;
     way(crate::features::bar_place::edge_of(pi), [p.x, p.y, p.x + p.w, p.y + p.ht], [mon.left, mon.top, mon.right, mon.bottom], at)
 }
 
@@ -216,7 +214,7 @@ pub fn attention() {
         let now = unsafe { GetTickCount64() };
         let mut st = SLOTS.get();
         st[0].until = now + ATTENTION;
-        if is_split_mode() && super::state::BAR_HIDE_TOP.get() != VIS_ALWAYS {
+        if is_split_mode() && state::BAR_HIDE_TOP.get() != VIS_ALWAYS {
             st[1].until = now + ATTENTION;
         }
         SLOTS.set(st);
@@ -288,7 +286,7 @@ fn any_window_overlaps_on_monitor(parts: &[Pill], target_mon: RECT) -> bool {
                 | "Windows.UI.Core.CoreWindow"
                 | "ForegroundStaging"
                 | "tooltips_class32"
-        ) || cls == crate::features::desktop::window::DESK_INTERIM_CLASS_NAME
+        ) || cls == DESK_INTERIM_CLASS_NAME
         {
             return BOOL(1);
         }
@@ -338,9 +336,9 @@ fn any_window_overlaps_on_monitor(parts: &[Pill], target_mon: RECT) -> bool {
 }
 
 /// One of our windows that lies above programs: panels, previews, and the taskbar itself. Not the desktop.
-fn ours_on_top(h: HWND) -> bool {
+pub(super) fn ours_on_top(h: HWND) -> bool {
     !h.0.is_null()
-        && super::core_c1::is_our_window(h)
+        && crate::shell::core_c1::is_our_window(h)
         && unsafe { IsWindowVisible(h).as_bool() && GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
 }
 
@@ -353,7 +351,7 @@ fn busy() -> bool {
         || DRAG_ON.get()
         || START_CONTEXT_MENU_OPEN.get()
         || crate::features::tray::menu_active()
-        || super::widgets::wg_is_edit_mode()
+        || crate::shell::widgets::wg_is_edit_mode()
     {
         return true;
     }
@@ -365,67 +363,40 @@ fn busy() -> bool {
     }
 }
 
-/// True when the mouse pointer is over or immediately adjacent to `parts`, or on one of this slot's edge strips.
-fn mouse_near(parts: &[Pill], slot: usize) -> bool {
-    let mut pt = POINT::default();
-    if unsafe { GetCursorPos(&mut pt) }.is_err() {
+/// The pointer is on the edge strip of this slot.
+pub(super) fn edge_touched(slot: usize) {
+    let show_ms = show_delay_for_slot(slot);
+    if show_ms == 0 {
+        wake_slot(slot);
+    } else {
+        let now = unsafe { GetTickCount64() };
+        let mut st = SLOTS.get();
+        if st[slot].edge_since == 0 {
+            st[slot].edge_since = now;
+            SLOTS.set(st);
+            timer(50);
+        } else if now.saturating_sub(st[slot].edge_since) >= show_ms {
+            st[slot].edge_since = 0;
+            SLOTS.set(st);
+            wake_slot(slot);
+        }
+    }
+}
+
+/// Whether this slot is out of the way, so that a strip on the edge has to bring it back.
+pub(super) fn needs_line(slot: usize) -> bool {
+    if !edge_act_for_slot(slot) {
         return false;
     }
-    let gap = crate::features::bar_place::bar_margin().max(s(super::state::MARGIN_B as f32)) + s(4.0);
-    let inside = |r: &RECT| pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom;
-    parts.iter().any(|p| {
-        inside(&RECT { left: p.x - gap, top: p.y - gap, right: p.x + p.w + gap, bottom: p.y + p.ht + gap })
-    }) || lines_wanted()
-        .iter()
-        .any(|(r, sl)| *sl == slot && inside(r))
-        || ours_on_top(unsafe { GetAncestor(WindowFromPoint(pt), GA_ROOT) })
-}
-
-/// Edge-activation strip rectangles `(rect, slot)` needed for currently hidden or coverable slots.
-fn lines_wanted() -> Vec<(RECT, usize)> {
-    if FULLSCREEN.get() && !FULLSCREEN_START_PEEK.get() {
-        return Vec::new();
-    }
-    let kept = crate::features::bar_place::all_reserved();
-    let main = super::monitors::target_monitor().monitor;
-    let mut screens = vec![main];
-    if super::state::ALL_SCREENS.get() {
-        screens.extend(super::monitors::enumerate_monitors().iter().map(|m| m.monitor).filter(|m| *m != main));
-    }
     let st = SLOTS.get();
-    let slot_needs_line = |slot: usize| -> bool {
-        if !edge_act_for_slot(slot) {
-            return false;
-        }
-        let m = mode_for_slot(slot);
-        match m {
-            VIS_AUTOHIDE | VIS_DODGE => st[slot].hide,
-            VIS_COVER => !st[slot].raised,
-            _ => false,
-        }
-    };
-    let mut out = Vec::new();
-    for m in &screens {
-        let all = [
-            RECT { top: m.bottom - PX, ..*m },
-            RECT { bottom: m.top + PX, ..*m },
-            RECT { right: m.left + PX, ..*m },
-            RECT { left: m.right - PX, ..*m },
-        ];
-        for edge in 0..4usize {
-            if kept[edge] <= 0 {
-                continue;
-            }
-            let slot = if is_split_mode() && edge == 1 { 1 } else { 0 };
-            if slot_needs_line(slot) {
-                out.push((all[edge], slot));
-            }
-        }
+    match mode_for_slot(slot) {
+        VIS_AUTOHIDE | VIS_DODGE => st[slot].hide,
+        VIS_COVER => !st[slot].raised,
+        _ => false,
     }
-    out
 }
 
-fn wake_slot(slot: usize) {
+pub(super) fn wake_slot(slot: usize) {
     let now = unsafe { GetTickCount64() };
     let mut st = SLOTS.get();
     st[slot].last = now;
@@ -435,7 +406,7 @@ fn wake_slot(slot: usize) {
             st[slot].raised = true;
             SLOTS.set(st);
             lines_sync();
-            super::core_c2::apply_pills(true);
+            super::pills::apply_pills(true);
             timer(200);
             return;
         }
@@ -446,147 +417,6 @@ fn wake_slot(slot: usize) {
             go_slot(slot, false);
         }
     }
-}
-
-/// Lightweight OLE drop target on the hidden edge strip: reveals an auto-hidden/dodged/covered taskbar
-/// as soon as the user drags files or objects to the screen edge without background polling (U3).
-#[windows::core::implement(windows::Win32::System::Ole::IDropTarget)]
-struct EdgeDropTarget {
-    slot: usize,
-}
-
-impl windows::Win32::System::Ole::IDropTarget_Impl for EdgeDropTarget_Impl {
-    fn DragEnter(
-        &self,
-        _: windows::core::Ref<'_, windows::Win32::System::Com::IDataObject>,
-        _: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
-        _: &windows::Win32::Foundation::POINTL,
-        pdweffect: *mut windows::Win32::System::Ole::DROPEFFECT,
-    ) -> windows::core::Result<()> {
-        wake_slot(self.slot);
-        if !pdweffect.is_null() {
-            unsafe { *pdweffect = windows::Win32::System::Ole::DROPEFFECT_NONE };
-        }
-        Ok(())
-    }
-
-    fn DragOver(
-        &self,
-        _: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
-        _: &windows::Win32::Foundation::POINTL,
-        pdweffect: *mut windows::Win32::System::Ole::DROPEFFECT,
-    ) -> windows::core::Result<()> {
-        wake_slot(self.slot);
-        if !pdweffect.is_null() {
-            unsafe { *pdweffect = windows::Win32::System::Ole::DROPEFFECT_NONE };
-        }
-        Ok(())
-    }
-
-    fn DragLeave(&self) -> windows::core::Result<()> {
-        Ok(())
-    }
-
-    fn Drop(
-        &self,
-        _: windows::core::Ref<'_, windows::Win32::System::Com::IDataObject>,
-        _: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
-        _: &windows::Win32::Foundation::POINTL,
-        pdweffect: *mut windows::Win32::System::Ole::DROPEFFECT,
-    ) -> windows::core::Result<()> {
-        if !pdweffect.is_null() {
-            unsafe { *pdweffect = windows::Win32::System::Ole::DROPEFFECT_NONE };
-        }
-        Ok(())
-    }
-}
-
-unsafe extern "system" fn line_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    match m {
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        WM_MOUSEMOVE => {
-            let slot = LINES
-                .borrow()
-                .iter()
-                .find(|(hw, _)| *hw == h)
-                .map_or(0, |(_, sl)| *sl);
-            let show_ms = show_delay_for_slot(slot);
-            if show_ms == 0 {
-                wake_slot(slot);
-            } else {
-                let now = GetTickCount64();
-                let mut st = SLOTS.get();
-                if st[slot].edge_since == 0 {
-                    st[slot].edge_since = now;
-                    SLOTS.set(st);
-                    timer(50);
-                } else if now.saturating_sub(st[slot].edge_since) >= show_ms {
-                    st[slot].edge_since = 0;
-                    SLOTS.set(st);
-                    wake_slot(slot);
-                }
-            }
-            LRESULT(0)
-        }
-        _ => DefWindowProcW(h, m, wp, lp),
-    }
-}
-
-/// Synchronize invisible 2px edge-activation strips to match currently hidden or coverable slots.
-fn lines_sync() {
-    let want = lines_wanted();
-    if *LINES_AT.borrow() == want {
-        return;
-    }
-    LINES_AT.borrow_mut().clone_from(&want);
-    let mut l = std::mem::take(&mut *LINES.borrow_mut());
-    for (h, _) in l.drain(want.len().min(l.len())..) {
-        unsafe {
-            let _ = windows::Win32::System::Ole::RevokeDragDrop(h);
-            let _ = DestroyWindow(h);
-        }
-    }
-    for (i, &(r, slot)) in want.iter().enumerate() {
-        unsafe {
-            if i >= l.len() {
-                reg_class(w!("AetherRSBarLine"), Some(line_proc), WNDCLASS_STYLES(0), true);
-                let ex = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED;
-                let Ok(h) = CreateWindowExW(
-                    ex,
-                    w!("AetherRSBarLine"),
-                    PCWSTR::null(),
-                    WS_POPUP,
-                    r.left,
-                    r.top,
-                    PX,
-                    PX,
-                    None,
-                    None,
-                    Some(HI.get()),
-                    None,
-                ) else {
-                    break;
-                };
-                let _ = SetLayeredWindowAttributes(h, COLORREF(0), 1, LWA_ALPHA);
-                let dt: windows::Win32::System::Ole::IDropTarget = EdgeDropTarget { slot }.into();
-                let _ = windows::Win32::System::Ole::RegisterDragDrop(h, &dt);
-                l.push((h, slot));
-            } else {
-                l[i].1 = slot;
-            }
-            let _ = SetWindowPos(
-                l[i].0,
-                Some(HWND_TOPMOST),
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-        }
-    }
-    *LINES.borrow_mut() = l;
-    crate::features::personal::corners::corners_up();
 }
 
 fn timer(ms: u32) {
@@ -604,7 +434,7 @@ fn timer(ms: u32) {
 
 /// Nothing may lie beyond the edge, or the taskbar would slide over the next screen.
 fn may_slide(slot: usize) -> bool {
-    let m = super::monitors::target_monitor().monitor;
+    let m = crate::shell::monitors::target_monitor().monitor;
     let kept = crate::features::bar_place::all_reserved();
     let (x, y) = ((m.left + m.right) / 2, (m.top + m.bottom) / 2);
     let beyond = [(x, m.bottom + 1), (x, m.top - 2), (m.left - 2, y), (m.right + 1, y)];
@@ -676,7 +506,7 @@ unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
         if !any_moving {
             timer(0);
         }
-        super::core_c2::apply_pills(true);
+        super::pills::apply_pills(true);
         lines_sync();
         return;
     }
@@ -720,7 +550,7 @@ pub fn think() {
     }
 
     let now = unsafe { GetTickCount64() };
-    let target_mon = super::monitors::target_monitor().monitor;
+    let target_mon = crate::shell::monitors::target_monitor().monitor;
     let is_busy = busy();
     let slot_count = if is_split_mode() { 2 } else { 1 };
     let mut need_poll_200 = false;

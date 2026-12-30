@@ -1,87 +1,46 @@
-﻿// The menus of the taskbar and its programs, modes, and reloading the settings. Nothing here writes
-// `Winlogon\Shell`; shell_mode_configured only reads it.
-
-use aether_core::few::SortFew;
-use super::prelude::*;
-use super::hooks::arm_clock;
+//! The menus of the taskbar and of a program on it.
 
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
-
-use windows::core::{BSTR, PCSTR};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
-use windows::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
-use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
-    COINIT_APARTMENTTHREADED,
-};
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
-use windows::Win32::System::TaskScheduler::ITaskService;
-use windows::Win32::System::Variant::VARIANT;
-use windows::Win32::UI::Accessibility::HWINEVENTHOOK;
-use windows::Win32::UI::Shell::Common::IObjectArray;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
-use windows::Win32::UI::Shell::{
-    ApplicationDocumentLists, IApplicationDocumentLists, IShellItem, SHGetIDListFromObject,
-    SHGetKnownFolderPath, ShellExecuteExW, ShellExecuteW, ADLT_RECENT, FOLDERID_Startup,
-    KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SHELLEXECUTEINFOW, SIGDN_NORMALDISPLAY,
-};
+use crate::shell::prelude::*;
 
 // ---------------------------------------------------------------- menu commands
-pub const CMD_SMALL: i32 = 100;
-pub const CMD_SEARCH: i32 = 101;
-pub const CMD_TRAYCLOCK: i32 = 102;
-pub const CMD_SEGMENTED: i32 = 103;
-pub const CMD_DOCK: i32 = 104;
-pub const CMD_CLASSIC: i32 = 105;
-pub const CMD_TASKMGR: i32 = 106;
-pub const CMD_TBSETTINGS: i32 = 107;
-pub const CMD_EXIT: i32 = 108;
-pub const CMD_AUTOSTART: i32 = 109;
-pub const CMD_SWITCH: i32 = 110;
-pub const CMD_SPLIT: i32 = 119;
-pub const CMD_APP_OPEN: i32 = 200;
-pub const CMD_APP_PIN: i32 = 201;
-pub const CMD_APP_CLOSE: i32 = 202;
-pub const CMD_APP_SPIN: i32 = 203;
-pub const CMD_APP_GROUP: i32 = 204;
-pub const CMD_APP_ADMIN: i32 = 205;
-pub const CMD_APP_LOC: i32 = 206;
-pub const CMD_APP_RULE: i32 = 207;
-pub const CMD_APP_TOP: i32 = 208;
+const CMD_SMALL: i32 = 100;
+const CMD_SEARCH: i32 = 101;
+const CMD_TRAYCLOCK: i32 = 102;
+const CMD_SEGMENTED: i32 = 103;
+const CMD_DOCK: i32 = 104;
+const CMD_CLASSIC: i32 = 105;
+const CMD_TASKMGR: i32 = 106;
+const CMD_TBSETTINGS: i32 = 107;
+const CMD_SWITCH: i32 = 110;
+const CMD_SPLIT: i32 = 119;
+const CMD_APP_OPEN: i32 = 200;
+const CMD_APP_PIN: i32 = 201;
+const CMD_APP_CLOSE: i32 = 202;
+const CMD_APP_SPIN: i32 = 203;
+const CMD_APP_GROUP: i32 = 204;
+const CMD_APP_ADMIN: i32 = 205;
+const CMD_APP_LOC: i32 = 206;
+const CMD_APP_RULE: i32 = 207;
+const CMD_APP_TOP: i32 = 208;
 const CMD_APP_WINDOWS: i32 = 219;
-pub const CMD_WIN0: i32 = 300;
-pub const CMD_RECENT0: i32 = 400;
+const CMD_WIN0: i32 = 300;
+const CMD_RECENT0: i32 = 400;
 const CMD_TASK0: i32 = 450;
 /// Workspaces, and the page they are arranged on.
 const CMD_SPACE0: i32 = 620;
 const CMD_SPACES: i32 = 640;
-pub const JL_MAX: u32 = 8;
 
 // ---------------------------------------------------------------- state
 /// Bitmaps of the menu icons. This module owns them; `menu_icons` frees them.
-pub static MENU_BMP: SyncCell<RefCell<[HBITMAP; 6]>> =
+static MENU_BMP: SyncCell<RefCell<[HBITMAP; 6]>> =
     SyncCell::new(RefCell::new([HBITMAP(std::ptr::null_mut()); 6]));
-/// Jump list items, in the same order as `JL_NAMES`.
-pub static JL_ITEMS: SyncCell<RefCell<Vec<IShellItem>>> = SyncCell::new(RefCell::new(Vec::new()));
-pub static JL_NAMES: SyncCell<RefCell<Vec<String>>> = SyncCell::new(RefCell::new(Vec::new()));
-/// The program window that was active last.
-pub static LAST_APP: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
-/// The DWM thumbnail of the animation, as isize (windows 0.61.3 has no HTHUMBNAIL).
-pub static ANIM_THUMB: SyncCell<Cell<isize>> = SyncCell::new(Cell::new(0));
-// ---------------------------------------------------------------- autostart (menu "Start with Windows")
-// The truth is in aether-startup.ps1 (a Startup shortcut or the sign-in task "\AetherRS"). The shell only reads the
-// state when the menu opens; it doesn't write it and runs no PowerShell.
-
-// The shell can't change this: that would need PowerShell with aether-startup.ps1. The menu item is gray and only
-// shows the state.
-
-// `sync_popup_menu_theme` moved to `super::shell_gfx_base`.
 
 // ---------------------------------------------------------------- menu icons (Segoe MDL2 glyphs)
 /// Render a crisp 32-bit 16x16 Fluent glyph bitmap using the active theme's ink color (or explicit color).
-pub fn glyph_bitmap_colored(g: u16, color: D2D1_COLOR_F) -> HBITMAP {
+fn glyph_bitmap_colored(g: u16, color: D2D1_COLOR_F) -> HBITMAP {
     let sz = s(16.0);
     let mut bi: BITMAPINFO = unsafe { zeroed() };
     bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
@@ -117,7 +76,7 @@ pub fn glyph_bitmap_colored(g: u16, color: D2D1_COLOR_F) -> HBITMAP {
 }
 
 /// A 32-bit bitmap of 16x16 with one glyph, in the color of the dark or light theme.
-pub fn glyph_bitmap(g: u16) -> HBITMAP {
+fn glyph_bitmap(g: u16) -> HBITMAP {
     let ink = if LIGHT.get() {
         rgba(32, 32, 32, 1.0)
     } else {
@@ -140,7 +99,7 @@ pub fn menu_icons() {
 }
 
 /// Puts a bitmap on a menu item (the result doesn't matter).
-pub fn set_item_bitmap(m: HMENU, id: u32, by_pos: bool, hb: HBITMAP) {
+fn set_item_bitmap(m: HMENU, id: u32, by_pos: bool, hb: HBITMAP) {
     let mut mi: MENUITEMINFOW = unsafe { zeroed() };
     mi.cbSize = size_of::<MENUITEMINFOW>() as u32;
     mi.fMask = MIIM_BITMAP;
@@ -192,8 +151,8 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     };
     let mode = MODE.get();
     // First, and the same for dock, bar, and top bar.
-    if !super::widgets::wg_is_edit_mode() {
-        let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, super::widgets::CMD_DESK_BAR as usize, w!("Edit the taskbar")) };
+    if !crate::shell::widgets::wg_is_edit_mode() {
+        let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, crate::shell::widgets::CMD_DESK_BAR as usize, w!("Edit the taskbar")) };
         let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     }
     let _ = unsafe {
@@ -218,7 +177,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     let _ = unsafe {
         crate::lang::AppendMenuW(
             sub,
-            menu_flags(MF_STRING, MF_CHECKED, mode == super::state::MODE_SPLIT),
+            menu_flags(MF_STRING, MF_CHECKED, mode == crate::shell::state::MODE_SPLIT),
             CMD_SPLIT as usize,
             w!("Top bar and dock"),
         )
@@ -244,17 +203,17 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         )
     };
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
-    let editing_wg = super::widgets::wg_is_edit_mode();
+    let editing_wg = crate::shell::widgets::wg_is_edit_mode();
     let edit_lbl = if editing_wg { w!("Done editing") } else { w!("Edit desktop") };
     let _ = unsafe {
         crate::lang::AppendMenuW(
             m,
             menu_flags(MF_STRING, MF_CHECKED, editing_wg),
-            super::widgets::WG_DESK_CMD_BASE as usize + 2, // CMD_DESK_LOCK -> wg_toggle_edit_mode
+            crate::shell::widgets::WG_DESK_CMD_BASE as usize + 2, // CMD_DESK_LOCK -> wg_toggle_edit_mode
             edit_lbl,
         )
     };
-    super::widgets::wg_append_desktop_menu(m);
+    crate::shell::widgets::wg_append_desktop_menu(m);
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     let spaces = append_spaces(m);
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, CMD_TASKMGR as usize, w!("Task Manager")) };
@@ -270,7 +229,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     set_item_bitmap(m, CMD_TBSETTINGS as u32, false, mb[4]);
     let cmd = crate::shell::menu::track_menu(m, owner, pt, from_top);
     let _ = unsafe { DestroyMenu(m) };
-    if super::widgets::wg_handle_desktop_cmd(cmd) {
+    if crate::shell::widgets::wg_handle_desktop_cmd(cmd) {
         return;
     }
     match cmd {
@@ -278,23 +237,23 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
             SMALL.set(!SMALL.get());
             save_settings();
             reload_icons();
-            relayout();
-            app_bar_set_pos(); // pub(crate) di core_c3.rs:1566
+            super::place::relayout();
+            super::room::app_bar_set_pos();
         }
         CMD_SEARCH => {
             SEARCH.set(!SEARCH.get());
             save_settings();
-            relayout();
+            super::place::relayout();
         }
         CMD_TRAYCLOCK => {
             TRAY_CLOCK.set(!TRAY_CLOCK.get());
             save_settings();
-            relayout();
+            super::place::relayout();
         }
         CMD_SEGMENTED => crate::shell::settings_reload::set_mode(MODE_SEGMENTED),
         CMD_DOCK => crate::shell::settings_reload::set_mode(MODE_DOCK),
         CMD_CLASSIC => crate::shell::settings_reload::set_mode(MODE_CLASSIC),
-        CMD_SPLIT => crate::shell::settings_reload::set_mode(super::state::MODE_SPLIT),
+        CMD_SPLIT => crate::shell::settings_reload::set_mode(crate::shell::state::MODE_SPLIT),
         CMD_TASKMGR => {
             crate::apps::launch_taskmgr(None);
         }
@@ -308,94 +267,6 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         }
         _ => {}
     }
-}
-
-// ---------------------------------------------------------------- jump list "Recent"
-// Recent documents from ApplicationDocumentLists for a dock program's AUMID. Read when the right-click menu opens and
-// released when it closes (jump_list_free at the end of app_menu).
-
-/// Releases the jump list items (dropping an `IShellItem` releases its COM reference).
-pub fn jump_list_free() {
-    JL_ITEMS.borrow_mut().clear();
-    JL_NAMES.borrow_mut().clear();
-}
-
-/// Loads up to `JL_MAX` recent documents of an AUMID. Empty without an AUMID or when COM fails.
-pub fn jump_list_load(aumid: &str) {
-    jump_list_free();
-    if aumid.is_empty() {
-        return;
-    }
-    let adl: IApplicationDocumentLists =
-        match unsafe { CoCreateInstance(&ApplicationDocumentLists, None::<&IUnknown>, CLSCTX_INPROC_SERVER) } {
-            Ok(v) => v,
-            Err(_) => return,
-        };
-    let wid = to_wide_z(aumid);
-    // SAFETY: wid ends with a NUL and lives during the call.
-    if unsafe { adl.SetAppID(pcw(&wid)) }.is_err() {
-        return;
-    }
-    let arr: IObjectArray = match unsafe { adl.GetList::<IObjectArray>(ADLT_RECENT, JL_MAX) } {
-        Ok(v) => v,
-        Err(_) => return,
-    };
-    let n = unsafe { arr.GetCount() }.unwrap_or(0);
-    let mut items = JL_ITEMS.borrow_mut();
-    let mut names = JL_NAMES.borrow_mut();
-    for i in 0..n {
-        if items.len() >= JL_MAX as usize {
-            break;
-        }
-        let it: IShellItem = match unsafe { arr.GetAt::<IShellItem>(i) } {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        // SAFETY: the COM string from GetDisplayName is freed with CoTaskMemFree below.
-        let Ok(p) = (unsafe { it.GetDisplayName(SIGDN_NORMALDISPLAY) }) else {
-            continue;
-        };
-        if p.0.is_null() {
-            continue;
-        }
-        // SAFETY: p.0 points to a string with NUL from COM.
-        let title = unsafe { from_pcwstr(p.0 as *const u16) };
-        names.push(copy_wide(&title, 260));
-        // SAFETY: p.0 comes from GetDisplayName and hasn't been freed.
-        unsafe { CoTaskMemFree(Some(p.0 as *const c_void)) };
-        items.push(it);
-    }
-}
-
-/// Opens a recent document through the item's PIDL (`SEE_MASK_IDLIST`). The item stays in `JL_ITEMS`.
-pub fn jump_list_open(owner: HWND, item: &IShellItem) {
-    // SAFETY: item lives during the call; pidl is freed below with CoTaskMemFree.
-    let pidl = match unsafe { SHGetIDListFromObject(item) } {
-        Ok(p) if !p.is_null() => p,
-        _ => return,
-    };
-    // SAFETY: SHELLEXECUTEINFOW is plain data; zero is a valid start.
-    let mut sei: SHELLEXECUTEINFOW = unsafe { zeroed() };
-    sei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
-    sei.fMask = SEE_MASK_IDLIST | SEE_MASK_FLAG_NO_UI;
-    sei.hwnd = owner;
-    sei.nShow = SW_SHOWNORMAL.0;
-    sei.lpIDList = pidl as *mut c_void;
-    // SAFETY: sei and pidl live during ShellExecuteExW.
-    let opened = unsafe { ShellExecuteExW(&mut sei) };
-    if let Err(e) = opened {
-        // SAFETY: item lives during the call; the string is freed right after it is read.
-        let name = unsafe {
-            item.GetDisplayName(SIGDN_NORMALDISPLAY).map(|p| {
-                let s = p.to_string().unwrap_or_default();
-                CoTaskMemFree(Some(p.0 as *const c_void));
-                s
-            })
-        };
-        crate::shell::jumptasks::not_opened(&name.unwrap_or_default(), (e.code().0 & 0xFFFF) as u32);
-    }
-    // SAFETY: pidl comes from SHGetIDListFromObject and is freed once, here.
-    unsafe { CoTaskMemFree(Some(pidl as *const c_void)) };
 }
 
 /// Adds a menu item with text made at run time. AppendMenuW copies the string.
@@ -458,8 +329,8 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
             aumid = copy_wide(&property_store_aumid(&ps), 256);
         }
     }
-    jump_list_load(&aumid);
-    let jl: Vec<String> = JL_NAMES.borrow().iter().cloned().collect();
+    super::jump_list::jump_list_load(&aumid);
+    let jl: Vec<String> = super::jump_list::JL_NAMES.borrow().iter().cloned().collect();
     let jl_n = jl.len();
     if jl_n > 0 {
         // SAFETY: a wide literal; a gray item (MF_GRAYED) without a command.
@@ -483,12 +354,12 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
         // SAFETY: a separator has no text.
         let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     }
-    let mut tasks = crate::shell::jumptasks::of(&aumid);
+    let mut tasks = super::jump_tasks::of(&aumid);
     let ident = if snap.aumid.is_empty() { snap.launch.clone() } else { snap.aumid.clone() };
     let packaged = snap.aumid.contains('!');
     let can_admin = if packaged { crate::shell::elevate::packaged_program(&snap.aumid).is_some() } else { !snap.exe.is_empty() };
     if can_admin {
-        tasks = crate::shell::jumptasks::without_own_admin(tasks, &snap.exe);
+        tasks = super::jump_tasks::without_own_admin(tasks, &snap.exe);
     }
     if !snap.launch.is_empty() {
         let title = if snap.name.is_empty() { "Open" } else { snap.name.as_str() };
@@ -537,21 +408,21 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
         append_text(m, MF_STRING, CMD_APP_CLOSE, label);
     }
     // A dock is nearly all icons: without this there was hardly a place to right-click for it.
-    if !super::widgets::wg_is_edit_mode() {
+    if !crate::shell::widgets::wg_is_edit_mode() {
         // SAFETY: a separator has no text.
         let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
-        append_text(m, MF_STRING, super::widgets::CMD_DESK_BAR, "Edit the taskbar");
+        append_text(m, MF_STRING, crate::shell::widgets::CMD_DESK_BAR, "Edit the taskbar");
     }
     let cmd = crate::shell::menu::track_menu(m, owner, pt, false);
     // SAFETY: m was made by CreatePopupMenu above and not destroyed yet.
     let _ = unsafe { DestroyMenu(m) };
-    if super::widgets::wg_handle_desktop_cmd(cmd) {
+    if crate::shell::widgets::wg_handle_desktop_cmd(cmd) {
         return;
     }
     if cmd >= CMD_RECENT0 && cmd < CMD_RECENT0 + jl_n as i32 {
-        let item = JL_ITEMS.borrow().get((cmd - CMD_RECENT0) as usize).cloned();
+        let item = super::jump_list::JL_ITEMS.borrow().get((cmd - CMD_RECENT0) as usize).cloned();
         if let Some(item) = item {
-            jump_list_open(owner, &item);
+            super::jump_list::jump_list_open(owner, &item);
         }
     } else if cmd >= CMD_WIN0 && cmd < CMD_WIN0 + nw as i32 {
         let hw = snap.wins[(cmd - CMD_WIN0) as usize];
@@ -560,12 +431,12 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
             crate::shell::other_windows::activate_window(hw);
         }
     } else if let Some(t) = usize::try_from(cmd - CMD_TASK0).ok().and_then(|i| tasks.get(i)) {
-        crate::shell::jumptasks::run(t);
+        super::jump_tasks::run(t);
     } else if cmd == CMD_APP_OPEN {
         crate::shell::open::launch_app(&snap.launch);
     } else if cmd == CMD_APP_CLOSE {
         for &hw in &snap.wins {
-            super::other_windows::close_by_menu(hw);
+            crate::shell::other_windows::close_by_menu(hw);
         }
     } else if cmd == CMD_APP_RULE {
         let on = crate::features::snap::rules::rule_toggle(&snap.exe, snap.wins.first().copied().unwrap_or_default());
@@ -580,11 +451,11 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
             crate::shell::open::explorer::hk_temp_explorer(t);
         }
     } else if cmd == CMD_APP_PIN {
-        toggle_pin(&snap);
+        super::pins::toggle_pin(&snap);
     } else if cmd == CMD_APP_SPIN {
-        start_pin_toggle_ident(&ident);
+        super::pins::start_pin_toggle_ident(&ident);
     } else if cmd == CMD_APP_GROUP {
-        if let Some(i) = app_index_by_identity(&snap) {
+        if let Some(i) = super::pins::app_index_by_identity(&snap) {
             {
                 let mut apps = APPS.borrow_mut();
                 if apps[i].pin >= 0 {
@@ -592,7 +463,7 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
                 }
             }
             save_apps();
-            relayout();
+            super::place::relayout();
         }
     } else if cmd == CMD_APP_ADMIN {
         if packaged {
@@ -605,7 +476,5 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
             crate::shell::open::open_folder_window(dir);
         }
     }
-    jump_list_free();
+    super::jump_list::jump_list_free();
 }
-
-
