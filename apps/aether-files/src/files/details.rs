@@ -12,10 +12,11 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::files::patience::limited;
 use windows::core::{Interface, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -635,6 +636,10 @@ fn read_text_lines(path: &Path) -> Vec<String> {
     s.lines().take(500).map(|l| l.replace('\t', "  ")).collect()
 }
 
+/// How long the viewer of a document may take to show it, and to change its size or go away. The window waits for it.
+const MOST_TO_SHOW: Duration = Duration::from_secs(5);
+const MOST_TO_CHANGE: Duration = Duration::from_secs(2);
+
 /// Host a native Windows `IPreviewHandler` (PDF, DOCX, XLSX, PPTX, RTF, HTML, SVG, etc.) inside `host`.
 fn attach_com_preview(host: HWND, path_str: &str, host_rc: RECT) -> Option<IPreviewHandler> {
     let path = Path::new(path_str);
@@ -662,8 +667,8 @@ fn attach_com_preview(host: HWND, path_str: &str, host_rc: RECT) -> Option<IPrev
         return None;
     }
     let clsid = unsafe { CLSIDFromString(PCWSTR(clsid_buf.as_ptr())) }.ok()?;
-    // ONLY CLSCTX_LOCAL_SERVER (isolated out-of-process prevhost.exe) so a buggy 3rd-party PDF/Office
-    // preview handler can NEVER crash aetherfiles.exe!
+    // Only as another process (Windows' prevhost.exe): when the viewer crashes, this window stays. `limited` covers a
+    // viewer that hangs.
     let handler: IPreviewHandler =
         unsafe { CoCreateInstance(&clsid, None, CLSCTX_LOCAL_SERVER) }.ok()?;
     let path_w = to_wide_z(path_str);
@@ -734,7 +739,10 @@ fn release((handler, host): (Option<IPreviewHandler>, HWND)) {
     // SAFETY: host is our child window or null; Unload has no preconditions.
     unsafe {
         if let Some(h) = handler {
-            let _ = h.Unload();
+            limited(MOST_TO_CHANGE, || {
+                let _ = h.Unload();
+                drop(h);
+            });
         }
         if !host.0.is_null() {
             let _ = ShowWindow(host, SW_HIDE);
@@ -781,7 +789,7 @@ fn fit_preview(h: HWND, show: bool) {
         if show {
             let _ = ShowWindow(host, SW_SHOW);
         }
-        let _ = prev.SetRect(&RECT { left: 0, top: 0, right: w, bottom: hh });
+        let _ = limited(MOST_TO_CHANGE, || prev.SetRect(&RECT { left: 0, top: 0, right: w, bottom: hh }));
     }
 }
 
@@ -873,32 +881,57 @@ struct Request {
 
 static QUEUE: (std::sync::Mutex<Vec<Request>>, std::sync::Condvar) = (std::sync::Mutex::new(Vec::new()), std::sync::Condvar::new());
 
+/// A thumbnail or a type name comes from the program that knows the file. When it takes longer than this, the next
+/// request gets a new thread, and the old one ends when its call returns.
+const MOST_TO_READ_MS: u64 = 10_000;
+static READER: AtomicU32 = AtomicU32::new(0);
+/// Since when the thread is at work (GetTickCount64); 0 = it waits.
+static READING_SINCE: AtomicU64 = AtomicU64::new(0);
+
 /// Load details on a background thread, so moving through big photos never stalls the window.
 /// A newer request of the same pane replaces one that has not started.
 fn request(r: Request) {
-    static WORKER: std::sync::Once = std::sync::Once::new();
-    WORKER.call_once(|| {
-        let _ = std::thread::Builder::new().name("details".into()).spawn(|| {
-            use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
-            // SAFETY: this thread lives as long as the process.
-            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            loop {
-                let r = {
-                    let mut q = QUEUE.0.lock().unwrap_or_else(|e| e.into_inner());
-                    while q.is_empty() {
-                        q = QUEUE.1.wait(q).unwrap_or_else(|e| e.into_inner());
-                    }
-                    q.remove(0)
-                };
-                let info = std::panic::catch_unwind(|| build_detail(&r.path, r.max_thumb, r.mode, r.allow_heavy)).ok().flatten();
-                let _ = LOADED.post_raw(r.h, MSG_DETAIL, r.gen as usize, Loaded(info));
-            }
-        });
-    });
+    let since = READING_SINCE.load(Ordering::Acquire);
+    let stuck = since != 0 && ticks().saturating_sub(since) > MOST_TO_READ_MS;
+    if stuck {
+        crate::log::log("files: reading the details of a file takes too long; going on without it");
+    }
+    if stuck || READER.load(Ordering::Acquire) == 0 {
+        let me = READER.fetch_add(1, Ordering::AcqRel) + 1;
+        READING_SINCE.store(0, Ordering::Release);
+        let _ = std::thread::Builder::new().name("details".into()).spawn(move || read(me));
+    }
     let mut q = QUEUE.0.lock().unwrap_or_else(|e| e.into_inner());
     q.retain(|x| x.h != r.h);
     q.push(r);
     QUEUE.1.notify_one();
+}
+
+fn ticks() -> u64 {
+    // SAFETY: no preconditions.
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }.max(1)
+}
+
+fn read(me: u32) {
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    // SAFETY: this thread lives as long as the process, except when it got stuck; then nothing of it is used any more.
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    while READER.load(Ordering::Acquire) == me {
+        let r = {
+            let mut q = QUEUE.0.lock().unwrap_or_else(|e| e.into_inner());
+            while q.is_empty() {
+                q = QUEUE.1.wait(q).unwrap_or_else(|e| e.into_inner());
+            }
+            q.remove(0)
+        };
+        READING_SINCE.store(ticks(), Ordering::Release);
+        // A mistake of ours in one file must not end the thread for all others.
+        let info = std::panic::catch_unwind(|| build_detail(&r.path, r.max_thumb, r.mode, r.allow_heavy)).ok().flatten();
+        if READER.load(Ordering::Acquire) == me {
+            READING_SINCE.store(0, Ordering::Release);
+        }
+        let _ = LOADED.post_raw(r.h, MSG_DETAIL, r.gen as usize, Loaded(info));
+    }
 }
 
 /// What the background thread read, on its way to the pane.
@@ -1665,7 +1698,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 };
                 if let Some((host, p)) = pending {
                     let hr = preview_host_rect(h);
-                    let prev_res = std::panic::catch_unwind(|| attach_com_preview(host, &p, hr)).ok().flatten();
+                    let prev_res = limited(MOST_TO_SHOW, || attach_com_preview(host, &p, hr));
                     if let Some(prev) = prev_res {
                         // Handler to let go of: an older one, or the new one when something else was selected
                         // while it was loading.

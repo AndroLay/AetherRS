@@ -1860,7 +1860,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         0x0002 /* WM_DESTROY */ => crate::files::navdrop::revoke(h),
         0x002B | 0x002C | 0x0117 | 0x0120 => {
-            if let Some(r) = crate::files::navdrop::menu_msg(msg, wp, lp) {
+            if let Some(r) = crate::files::foreign::menu_msg(msg, wp) {
                 return r;
             }
         }

@@ -63,7 +63,7 @@ pub(crate) enum Prompt {
 static GEN: AtomicU64 = AtomicU64::new(0);
 
 /// Active view selection in view order.
-fn selection(w: &mut FmWin) -> Option<IShellItemArray> {
+pub(crate) fn selection(w: &mut FmWin) -> Option<IShellItemArray> {
     let fv = fm_active(w).and_then(|t| fm_current_view(t)).and_then(|sv| sv.cast::<IFolderView2>().ok())?;
     // SAFETY: active view owned by the UI thread.
     unsafe { fv.Items::<IShellItemArray>(_SVGIO(SVGIO_SELECTION.0 | SVGIO_FLAG_VIEWORDER.0)) }.ok()
@@ -1351,6 +1351,54 @@ pub(crate) fn rename_begin(w: &mut FmWin) -> bool {
         rename_apply(w, &pattern);
     }
     true
+}
+
+/// Lets the person type a new name for the focused item, in its place.
+pub(crate) fn rename_focused(w: &mut FmWin) {
+    use windows::Win32::UI::Shell::SVSI_EDIT;
+    let Some(fv) = fm_active(w).and_then(|t| fm_current_view(t)).and_then(|sv| sv.cast::<IFolderView2>().ok()) else { return };
+    // SAFETY: active view owned by the UI thread.
+    unsafe {
+        if let Ok(i) = fv.GetFocusedItem() {
+            let _ = fv.SelectItem(i, SVSI_EDIT.0 as u32);
+        }
+    }
+}
+
+/// Puts the selected items on the clipboard, for Explorer and every other program.
+pub(crate) fn to_clipboard(w: &mut FmWin, cut: bool) -> bool {
+    use windows::Win32::System::Com::{IBindCtx, IDataObject, DVASPECT_CONTENT, FORMATETC, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL};
+    use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::Ole::OleSetClipboard;
+    use windows::Win32::UI::Shell::BHID_DataObject;
+    const COPY_OR_LINK: u32 = 5;
+    const MOVE: u32 = 2;
+    let Some(arr) = selection(w) else { return false };
+    // SAFETY: the block holds one u32, and the data object takes it over.
+    unsafe {
+        if arr.GetCount().unwrap_or(0) == 0 {
+            return false;
+        }
+        let Ok(data) = arr.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject) else { return false };
+        let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, 4) else { return false };
+        let p = GlobalLock(mem).cast::<u32>();
+        if p.is_null() {
+            return false;
+        }
+        p.write(if cut { MOVE } else { COPY_OR_LINK });
+        let _ = GlobalUnlock(mem);
+        let kind = FORMATETC {
+            cfFormat: RegisterClipboardFormatW(windows::core::w!("Preferred DropEffect")) as u16,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        };
+        let block = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: mem }, ..Default::default() };
+        // Without this a cut would become a copy.
+        data.SetData(&kind, &block, true).is_ok() && OleSetClipboard(&data).is_ok()
+    }
 }
 
 /// Use the address box as input `text` (all selected) for `p`.

@@ -59,18 +59,9 @@ use crate::fm_logic::{
 use crate::files::chrome;
 use crate::wide::{pcw, to_wide, to_wide_z};
 
-// ---- utilities (same as app.rs; private functions there, so copied here) ----
+// ---- utilities ----
 
-/// Replacement for MulDiv(a, b, c) with the same rounding for positive values.
-fn mul_div(a: i32, b: i32, c: i32) -> i32 {
-    if c == 0 {
-        return -1;
-    }
-    let p = a as i64 * b as i64;
-    let half = c as i64 / 2;
-    let r = if (p < 0) != (c < 0) { (p - half) / c as i64 } else { (p + half) / c as i64 };
-    r as i32
-}
+use crate::files::app::mul_div;
 
 /// Scales DIP to pixels.
 fn px(dip: i32, dpi: i32) -> i32 {
@@ -606,6 +597,36 @@ pub(crate) fn fm_run_verb(w: &mut FmWin, background: bool, verb: &[u16]) {
         let shift = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT.0 as i32) } < 0;
         crate::files::ops::delete_selection(w, shift);
         return;
+    }
+    let in_bin = crate::files::extras::in_recycle_bin(w);
+    if !background && !in_bin && matches!(verb_s.as_str(), "cut" | "copy") {
+        let ok = crate::files::ops::to_clipboard(w, verb_s == "cut");
+        fm_status(w, if ok { "" } else { "Select an item first" }, !ok);
+        return;
+    }
+    if !background && verb_s == "rename" {
+        if !crate::files::ops::rename_begin(w) {
+            crate::files::ops::rename_focused(w);
+        }
+        return;
+    }
+    // The menus of other programs stay outside. In the Recycle Bin there is only Windows' own, and sharing needs this
+    // window.
+    if !in_bin && verb_s != "Windows.ModernShare" {
+        let what = if background {
+            fm_active(w).and_then(|t| crate::files::foreign::inside(t.cur))
+        } else {
+            crate::files::ops::selection(w).and_then(|a| crate::files::foreign::all(&a))
+        };
+        if let Some(what) = what {
+            if verb_s != "properties" {
+                crate::files::ops::mark_shell_op();
+            }
+            if aether_shell_core::foreign_menu::verb(what, &verb_s) {
+                fm_status(w, "", false);
+                return;
+            }
+        }
     }
     // Non-mutating verbs (cut/copy/properties/undelete) must not invalidate newer entries on the undo stack.
     if !matches!(verb_s.to_ascii_lowercase().as_str(), "copy" | "cut" | "properties" | "undelete") {

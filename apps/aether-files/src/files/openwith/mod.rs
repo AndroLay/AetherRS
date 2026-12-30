@@ -52,8 +52,9 @@ use crate::app_frame::{apply_frame, want_dark};
 use crate::wide::{from_wide, pcw, to_wide_z};
 
 /// Menu command ID range reserved for our enriched "Open with" submenu (no overlap with shell CM).
-pub const OW_CMD_FIRST: u32 = 0x6000;
-pub const OW_CMD_CHOOSE: u32 = 0x7F00;
+/// Above the ids of the menu helper (`menu_link::LAST`), because both are in one menu.
+pub const OW_CMD_FIRST: u32 = 0x8000;
+pub const OW_CMD_CHOOSE: u32 = 0x9F00;
 
 /// One registered or discovered application that can open a file type.
 #[derive(Clone)]

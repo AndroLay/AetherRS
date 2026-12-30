@@ -15,7 +15,7 @@ use windows::Win32::System::Ole::{
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{
-    BHID_SFUIObject, CLSID_DragDropHelper, IContextMenu, IContextMenu3, IDropTargetHelper, IShellItem, IShellItemArray,
+    BHID_SFUIObject, CLSID_DragDropHelper, IDropTargetHelper, IShellItem, IShellItemArray,
     SHCreateItemFromIDList, SHCreateItemFromParsingName, SHCreateShellItemArrayFromDataObject, CMF_EXTENDEDVERBS,
     CMF_NORMAL, CMINVOKECOMMANDINFO, SIGDN_FILESYSPATH,
 };
@@ -192,7 +192,9 @@ impl Target_Impl {
                 shell_item(p.path.as_deref(), p.pidl.as_deref())
                     .and_then(|it| unsafe { it.BindToHandler::<_, IDropTarget>(None::<&IBindCtx>, &BHID_SFUIObject) }.ok())
             };
-            if let (Some(t), Some(d)) = (&target, self.data.borrow().as_ref()) {
+            // Copied: the target belongs to another program, and it may let messages through while it answers.
+            let data = self.data.borrow().clone();
+            if let (Some(t), Some(d)) = (&target, &data) {
                 if unsafe { t.DragEnter(d, keys, *pt, eff) }.is_err() {
                     unsafe { *eff = DROPEFFECT_NONE };
                 }
@@ -334,45 +336,11 @@ impl IDropTarget_Impl for Target_Impl {
 
 // ---- right-click menu ----
 
-thread_local! {
-    /// The classic menu being shown, which draws its own submenus.
-    static CLASSIC: RefCell<Option<IContextMenu3>> = const { RefCell::new(None) };
-}
-
-/// Messages the classic menu needs while it is open (sidebar window procedure).
-pub(crate) fn menu_msg(m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
-    // WM_DRAWITEM, WM_MEASUREITEM, WM_INITMENUPOPUP, WM_MENUCHAR
-    if !matches!(m, 0x002B | 0x002C | 0x0117 | 0x0120) {
-        return None;
-    }
-    let cm = CLASSIC.with(|c| c.borrow().clone())?;
-    let mut r = LRESULT(0);
-    unsafe { cm.HandleMenuMsg2(m, wp, lp, Some(&mut r)) }.ok().map(|_| r)
-}
-
 /// Every command Windows and installed apps offer for the item.
-fn classic_menu(owner: HWND, n: &Node, at: POINT) {
-    let Some(item) = shell_item(n.path.as_deref(), n.pidl.as_deref()) else { return };
-    // SAFETY: the menu is destroyed below; verbs are passed as command offsets.
-    unsafe {
-        let Ok(cm) = item.BindToHandler::<_, IContextMenu>(None::<&IBindCtx>, &BHID_SFUIObject) else { return };
-        let Ok(menu) = CreatePopupMenu() else { return };
-        if cm.QueryContextMenu(menu, 0, 1, 0x7FFF, CMF_NORMAL | CMF_EXTENDEDVERBS).is_ok() {
-            CLASSIC.with(|c| *c.borrow_mut() = cm.cast().ok());
-            let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, at.x, at.y, owner, None).0;
-            CLASSIC.with(|c| c.borrow_mut().take());
-            if id > 0 {
-                let ci = CMINVOKECOMMANDINFO {
-                    cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
-                    hwnd: owner,
-                    lpVerb: PCSTR((id - 1) as usize as *const u8),
-                    nShow: SW_SHOWNORMAL.0,
-                    ..Default::default()
-                };
-                let _ = cm.InvokeCommand(&ci);
-            }
-        }
-        let _ = DestroyMenu(menu);
+fn classic_menu(owner: HWND, frame: HWND, n: &Node, at: POINT) {
+    let what = shell_item(n.path.as_deref(), n.pidl.as_deref()).and_then(|it| crate::files::foreign::one(&it));
+    if let Some(what) = what {
+        crate::files::foreign::show(owner, frame, what, CMF_NORMAL | CMF_EXTENDEDVERBS, at, None, |_, _| false);
     }
 }
 
@@ -484,23 +452,11 @@ pub(crate) fn sidebar_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
             let _ = unsafe { windows::Win32::UI::Shell::SHEmptyRecycleBinW(Some(frame), None, 0) };
         }
         10 => {
-            if let Some(item) = shell_item(n.path.as_deref(), n.pidl.as_deref()) {
-                // SAFETY: the verb string is static.
-                unsafe {
-                    if let Ok(cm) = item.BindToHandler::<_, IContextMenu>(None::<&IBindCtx>, &BHID_SFUIObject) {
-                        let ci = CMINVOKECOMMANDINFO {
-                            cbSize: std::mem::size_of::<CMINVOKECOMMANDINFO>() as u32,
-                            hwnd: frame,
-                            lpVerb: windows::core::s!("properties"),
-                            nShow: SW_SHOWNORMAL.0,
-                            ..Default::default()
-                        };
-                        let _ = cm.InvokeCommand(&ci);
-                    }
-                }
+            if let Some(what) = shell_item(n.path.as_deref(), n.pidl.as_deref()).and_then(|it| crate::files::foreign::one(&it)) {
+                aether_shell_core::foreign_menu::verb(what, "properties");
             }
         }
-        11 => classic_menu(h, &n, pt),
+        11 => classic_menu(h, frame, &n, pt),
         12 | 13 => network_drive_dialog(frame, id == 12),
         _ => {}
     }

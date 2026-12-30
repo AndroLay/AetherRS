@@ -1184,6 +1184,9 @@ pub fn fm_main() -> i32 {
     // Per-user COM out-of-proc `Execute Unknown` (`OpenWith`) server for `AetherRS only` mode:
     // handles `ShellExecuteExW` fallthrough from ANY terminal (CMD, PowerShell, pwsh, Nushell, Git Bash)
     // or external app (Chrome, VS Code, Discord, etc.) with the exact IShellItemArray file path.
+    if first_arg.as_deref() == Some("--menu-host") {
+        return crate::files::menu_host::run();
+    }
     if first_arg.as_deref() == Some("--openwith-server") {
         return crate::files::openwith::run_execute_unknown_server();
     }

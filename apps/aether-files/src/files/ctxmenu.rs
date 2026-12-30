@@ -1,7 +1,7 @@
 //! Subclasses `SHELLDLL_DefView` inside `IExplorerBrowser` so right-clicking files or folders in
 //! Aether File Explorer displays a sleek Win11 Mica rounded context menu (matching our desktop
 //! context menu with quick Cut/Copy/Paste/Rename/Delete toolbar, Fluent icons, shortcut badges,
-//! and a "Show more options" item that opens the full native Windows `IContextMenu` with every
+//! and a "Show more options" item that opens the full Windows menu (`foreign.rs`) with every
 //! installed shell extension). Shift+Right-click jumps directly to the classic full menu.
 
 use std::cell::RefCell;
@@ -23,26 +23,22 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Com::{CoTaskMemFree, IBindCtx, IDataObject};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Ole::IObjectWithSite;
 use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::{
-    DefSubclassProc, IContextMenu, IContextMenu2, IContextMenu3, IFolderView2, IShellItem,
-    IShellView, RemoveWindowSubclass, SetWindowSubclass, BHID_DataObject, BHID_SFUIObject,
-    CMF_CANRENAME, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFOEX,
-    GCS_VERBW, SIGDN_FILESYSPATH, SVSI_EDIT,
+    DefSubclassProc, IFolderView2, IShellItem, IShellView, RemoveWindowSubclass, SetWindowSubclass, BHID_DataObject,
+    CMF_CANRENAME, CMF_EXTENDEDVERBS, CMF_NORMAL, SIGDN_FILESYSPATH, SVSI_EDIT,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use aether_core::canvas::{Canvas, Color, Font, Rect};
 
-const CMIC_MASK_UNICODE: u32 = 0x0000_4000;
-
 use crate::files::app::{fm_active, fm_current_view, fm_with_win};
-use crate::files::openwith::{self, OpenWithMenu, OW_CMD_CHOOSE, OW_CMD_FIRST};
+use crate::files::foreign;
+use crate::files::openwith::{self, OW_CMD_CHOOSE, OW_CMD_FIRST};
 use crate::wide::{from_wide, pcw, to_wide_z};
 
 const SUBCLASS_ID: usize = 0x5731_434D; // "W1CM"
@@ -82,19 +78,6 @@ unsafe extern "system" fn host_bg_subclass(
     }
     DefSubclassProc(h, msg, wp, lp)
 }
-const CM_FIRST: u32 = 1;
-const CM_LAST: u32 = 0x5FFF;
-
-struct ActiveCtx {
-    cm: IContextMenu,
-    ow_menu: Option<HMENU>,
-    ow_more: Option<HMENU>,
-}
-
-thread_local! {
-    static ACTIVE_CTX: RefCell<Option<ActiveCtx>> = const { RefCell::new(None) };
-}
-
 /// Attach `items_subclass` to `DirectUIHWND` / `SysListView32` children of `SHELLDLL_DefView`
 /// so double-clicking or pressing Enter on a file routes through `openwith::activate_file`
 /// and NEVER triggers Windows 11's broken UWP `OpenWith.exe` dialog.
@@ -327,27 +310,6 @@ fn class_name(h: HWND) -> String {
     from_wide(&buf[..n.min(buf.len())])
 }
 
-fn menu_text(menu: HMENU, pos: u32) -> String {
-    let mut buf = [0u16; 128];
-    let n = unsafe { GetMenuStringW(menu, pos, Some(&mut buf), MF_BYPOSITION) } as usize;
-    from_wide(&buf[..n.min(buf.len())])
-}
-
-fn command_verb(cm: &IContextMenu, id: u32) -> String {
-    if id < CM_FIRST || id > CM_LAST {
-        return String::new();
-    }
-    let mut buf = [0u16; 128];
-    let ok = unsafe {
-        cm.GetCommandString((id - CM_FIRST) as usize, GCS_VERBW, None, PSTR(buf.as_mut_ptr() as *mut u8), 128)
-    }
-    .is_ok();
-    if !ok {
-        return String::new();
-    }
-    from_wide(&buf).to_ascii_lowercase()
-}
-
 fn fs_path(it: &IShellItem) -> Option<PathBuf> {
     unsafe {
         let p = it.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
@@ -355,25 +317,6 @@ fn fs_path(it: &IShellItem) -> Option<PathBuf> {
         CoTaskMemFree(Some(p.0 as *const c_void));
         s.filter(|s| !s.is_empty()).map(PathBuf::from)
     }
-}
-
-fn find_openwith_slot(cm: &IContextMenu, menu: HMENU) -> Option<u32> {
-    let n = unsafe { GetMenuItemCount(Some(menu)) };
-    for i in 0..n {
-        let pos = i as u32;
-        let sub = unsafe { GetSubMenu(menu, i) };
-        let clean = menu_text(menu, pos).replace('&', "").trim().to_ascii_lowercase();
-        if clean == "open with" || clean == "open with..." || clean == "buka dengan" || clean == "buka dengan..." {
-            return Some(pos);
-        }
-        if sub.0.is_null() {
-            let id = unsafe { GetMenuItemID(menu, i) };
-            if id != u32::MAX && command_verb(cm, id) == "openas" {
-                return Some(pos);
-            }
-        }
-    }
-    None
 }
 
 // ============================================================================
@@ -1319,41 +1262,6 @@ fn run_modern_popup_with_sub(
     chosen
 }
 
-fn copy_text_clip(owner: HWND, text: &str) {
-    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-    let w = to_wide_z(text);
-    unsafe {
-        if OpenClipboard(Some(owner)).is_ok() {
-            let _ = EmptyClipboard();
-            if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2) {
-                let p = GlobalLock(hmem) as *mut u16;
-                if !p.is_null() {
-                    std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
-                    let _ = GlobalUnlock(hmem);
-                    let _ = SetClipboardData(13 /* CF_UNICODETEXT */, Some(windows::Win32::Foundation::HANDLE(hmem.0)));
-                }
-            }
-            let _ = CloseClipboard();
-        }
-    }
-}
-
-fn invoke_verb(cm: &IContextMenu, frame_hwnd: HWND, pt: POINT, verb: &str) {
-    let verb_a = std::ffi::CString::new(verb).unwrap_or_default();
-    let verb_w = to_wide_z(verb);
-    let mut ici: CMINVOKECOMMANDINFOEX = unsafe { std::mem::zeroed() };
-    ici.cbSize = std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32;
-    ici.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
-    ici.hwnd = frame_hwnd;
-    ici.lpVerb = PCSTR(verb_a.as_ptr() as *const u8);
-    ici.lpVerbW = pcw(&verb_w);
-    ici.nShow = SW_SHOWNORMAL.0;
-    ici.ptInvoke = pt;
-    crate::files::ops::mark_shell_op();
-    let _ = unsafe { cm.InvokeCommand(&ici as *const CMINVOKECOMMANDINFOEX as *const _) };
-}
-
 fn resolve_popup_pt(view_hwnd: HWND, fv2: &IFolderView2, lp: LPARAM) -> POINT {
     let mut pt = POINT { x: (lp.0 as i32) as i16 as i32, y: ((lp.0 as i32) >> 16) as i16 as i32 };
     if pt.x == -1 && pt.y == -1 {
@@ -1378,174 +1286,69 @@ fn resolve_popup_pt(view_hwnd: HWND, fv2: &IFolderView2, lp: LPARAM) -> POINT {
     pt
 }
 
-/// Show the classic full native Windows `IContextMenu` with every shell extension + upgraded "Open with".
-fn show_classic_selection_menu(
+/// Everything Windows and other programs offer for the selection, with our own "Open with". What File Explorer does
+/// itself comes back as an action.
+fn show_windows_menu(
     view_hwnd: HWND,
     frame_hwnd: HWND,
     dark: bool,
-    sv: &IShellView,
-    fv2: &IFolderView2,
     psia: &windows::Win32::UI::Shell::IShellItemArray,
     single_file: Option<&PathBuf>,
     pt: POINT,
-    shift: bool,
-) -> bool {
-    let Ok(cm) = (unsafe { psia.BindToHandler::<_, IContextMenu>(None::<&IBindCtx>, &BHID_SFUIObject) }) else {
-        return false;
-    };
-    let site = cm.cast::<IObjectWithSite>().ok();
-    if let Some(s) = site.as_ref() {
-        let _ = unsafe { s.SetSite(sv) };
-    }
-    let Ok(menu) = (unsafe { CreatePopupMenu() }) else {
-        if let Some(s) = site {
-            let _ = unsafe { s.SetSite(None::<&windows::core::IUnknown>) };
-        }
-        return false;
-    };
-
-    let mut flags = CMF_NORMAL | CMF_CANRENAME;
-    if shift {
-        flags |= CMF_EXTENDEDVERBS;
-    }
-    if unsafe { cm.QueryContextMenu(menu, 0, CM_FIRST, CM_LAST, flags) }.is_err() {
-        let _ = unsafe { DestroyMenu(menu) };
-        if let Some(s) = site {
-            let _ = unsafe { s.SetSite(None::<&windows::core::IUnknown>) };
-        }
-        return false;
-    }
-
-    let dpi = unsafe { GetDpiForWindow(frame_hwnd) }.max(96) as i32;
-    let icon_px = (16 * dpi) / 96;
-    let mut ow_opt: Option<OpenWithMenu> = None;
-    if let Some(fp) = single_file {
-        if let Some(ow) = openwith::build_submenu(fp, icon_px) {
-            let title = to_wide_z("Open wit&h");
-            if let Some(slot) = find_openwith_slot(&cm, menu) {
-                let _ = unsafe { DeleteMenu(menu, slot, MF_BYPOSITION) };
-                let _ = unsafe { InsertMenuW(menu, slot, MF_BYPOSITION | MF_POPUP, ow.menu.0 as usize, pcw(&title)) };
-            } else {
-                let pos = if unsafe { GetMenuItemCount(Some(menu)) } > 0 { 1 } else { 0 };
-                let _ = unsafe { InsertMenuW(menu, pos, MF_BYPOSITION | MF_POPUP, ow.menu.0 as usize, pcw(&title)) };
-            }
-            ow_opt = Some(ow);
-        }
-    }
-
+) -> ModAction {
+    let Some(what) = foreign::all(psia) else { return ModAction::None };
+    let icon_px = 16 * unsafe { GetDpiForWindow(frame_hwnd) }.max(96) as i32 / 96;
+    let mut ow = single_file.and_then(|f| openwith::build_submenu(f, icon_px));
     crate::app_frame::menu_theme(dark);
-    ACTIVE_CTX.with(|c| {
-        *c.borrow_mut() = Some(ActiveCtx {
-            cm: cm.clone(),
-            ow_menu: ow_opt.as_ref().map(|o| o.menu),
-            ow_more: ow_opt.as_ref().and_then(|o| o.more_menu),
-        });
-    });
-
-    let cmd = unsafe {
-        TrackPopupMenuEx(
-            menu,
-            (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_TOPALIGN).0,
-            pt.x,
-            pt.y,
-            view_hwnd,
-            None,
-        )
-    }
-    .0 as u32;
-
-    ACTIVE_CTX.with(|c| *c.borrow_mut() = None);
-
-    let data_obj = if cmd >= OW_CMD_FIRST {
-        unsafe { psia.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject) }.ok()
-    } else {
-        None
-    };
-
-    if cmd == OW_CMD_CHOOSE {
-        if let Some(fp) = single_file {
-            let _ = unsafe { DestroyMenu(menu) };
-            if let Some(mut ow) = ow_opt {
-                ow.cleanup_bitmaps();
+    let mut act = ModAction::None;
+    foreign::show(view_hwnd, frame_hwnd, what, CMF_NORMAL | CMF_CANRENAME | CMF_EXTENDEDVERBS, pt, ow.as_ref().map(|o| o.menu), |id, verb| {
+        if id >= OW_CMD_FIRST {
+            if id == OW_CMD_CHOOSE {
+                act = ModAction::OpenWith;
+            } else if let (Some(f), Some(app)) = (single_file, ow.as_ref().and_then(|o| o.handlers.get((id - OW_CMD_FIRST) as usize))) {
+                // SAFETY: the selection belongs to this thread.
+                let data = unsafe { psia.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject) }.ok();
+                let _ = openwith::invoke_handler(frame_hwnd, app, data.as_ref(), f);
             }
-            if let Some(s) = site {
-                let _ = unsafe { s.SetSite(None::<&windows::core::IUnknown>) };
-            }
-            openwith::show_dialog(frame_hwnd, fp, data_obj);
             return true;
         }
-    } else if cmd >= OW_CMD_FIRST && cmd < OW_CMD_CHOOSE {
-        let idx = (cmd - OW_CMD_FIRST) as usize;
-        if let (Some(fp), Some(ref ow)) = (single_file, &ow_opt) {
-            if let Some(app) = ow.handlers.get(idx) {
-                let _ = openwith::invoke_handler(frame_hwnd, app, data_obj.as_ref(), fp);
-            }
-        }
-    } else if cmd >= CM_FIRST && cmd <= CM_LAST {
-        let verb = command_verb(&cm, cmd);
-        if verb == "openas" {
-            if let Some(fp) = single_file {
-                let pdo = unsafe { psia.BindToHandler::<_, IDataObject>(None::<&IBindCtx>, &BHID_DataObject) }.ok();
-                let _ = unsafe { DestroyMenu(menu) };
-                if let Some(mut ow) = ow_opt {
-                    ow.cleanup_bitmaps();
-                }
-                if let Some(s) = site {
-                    let _ = unsafe { s.SetSite(None::<&windows::core::IUnknown>) };
-                }
-                openwith::show_dialog(frame_hwnd, fp, pdo);
-                return true;
-            }
-        } else if verb == "open" && single_file.is_some_and(|fp| openwith::activate_file(frame_hwnd, fp)) {
-            // Handled via unified activation.
-        } else if verb == "rename" {
-            if let Ok(fi) = unsafe { fv2.GetFocusedItem() } {
-                let _ = unsafe { fv2.SelectItem(fi, SVSI_EDIT.0 as u32) };
-            }
-        } else if verb == "delete" {
-            let handled = fm_with_win(frame_hwnd, |w| {
-                if crate::files::extras::in_recycle_bin(w) {
-                    false
-                } else {
-                    crate::files::ops::delete_selection(w, shift);
-                    true
-                }
-            })
-            .unwrap_or(false);
-            if !handled {
-                let mut ici: CMINVOKECOMMANDINFOEX = unsafe { std::mem::zeroed() };
-                ici.cbSize = std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32;
-                ici.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
-                ici.hwnd = frame_hwnd;
-                ici.lpVerb = PCSTR((cmd - CM_FIRST) as usize as *const u8);
-                ici.lpVerbW = PCWSTR((cmd - CM_FIRST) as usize as *const u16);
-                ici.nShow = SW_SHOWNORMAL.0;
-                ici.ptInvoke = pt;
-                crate::files::ops::mark_shell_op();
-                let _ = unsafe { cm.InvokeCommand(&ici as *const CMINVOKECOMMANDINFOEX as *const _) };
-            }
-        } else {
-            let mut ici: CMINVOKECOMMANDINFOEX = unsafe { std::mem::zeroed() };
-            ici.cbSize = std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32;
-            ici.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
-            ici.hwnd = frame_hwnd;
-            ici.lpVerb = PCSTR((cmd - CM_FIRST) as usize as *const u8);
-            ici.lpVerbW = PCWSTR((cmd - CM_FIRST) as usize as *const u16);
-            ici.nShow = SW_SHOWNORMAL.0;
-            ici.ptInvoke = pt;
-            if !matches!(verb.as_str(), "copy" | "cut" | "properties") {
-                crate::files::ops::mark_shell_op();
-            }
-            let _ = unsafe { cm.InvokeCommand(&ici as *const CMINVOKECOMMANDINFOEX as *const _) };
-        }
+        act = match verb {
+            "open" => ModAction::Open,
+            "openas" if single_file.is_some() => ModAction::OpenWith,
+            "cut" => ModAction::Cut,
+            "copy" => ModAction::Copy,
+            "rename" => ModAction::Rename,
+            "delete" => ModAction::Delete,
+            _ => return false,
+        };
+        true
+    });
+    if let Some(mut o) = ow.take() {
+        o.cleanup_bitmaps();
+        // SAFETY: `show` took it out of its menu, so it is still ours.
+        let _ = unsafe { DestroyMenu(o.menu) };
     }
+    act
+}
 
-    let _ = unsafe { DestroyMenu(menu) };
-    if let Some(mut ow) = ow_opt {
-        ow.cleanup_bitmaps();
-    }
-    if let Some(s) = site {
-        let _ = unsafe { s.SetSite(None::<&windows::core::IUnknown>) };
+/// The same for the empty space of a folder. False: this place has no folder on disk, and Windows shows its own menu.
+fn show_windows_background_menu(view_hwnd: HWND, frame_hwnd: HWND, dark: bool, pt: POINT) -> bool {
+    let folder = fm_with_win(frame_hwnd, |w| {
+        if crate::files::extras::cur_path(w).is_empty() {
+            return None;
+        }
+        fm_active(w).and_then(|t| foreign::inside(t.cur))
+    })
+    .flatten();
+    let Some(what) = folder else { return false };
+    crate::app_frame::menu_theme(dark);
+    let mut paste = false;
+    foreign::show(view_hwnd, frame_hwnd, what, CMF_NORMAL | CMF_EXTENDEDVERBS, pt, None, |_, verb| {
+        paste = verb == "paste";
+        paste
+    });
+    if paste {
+        fm_with_win(frame_hwnd, |w| crate::files::bar::fm_run_verb(w, true, &to_wide_z("paste")));
     }
     true
 }
@@ -1581,7 +1384,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
     // ── Background right-click (no items selected) ──────────────────────────
     if count == 0 {
         if shift {
-            return false; // Shift+right-click -> native DefView classic menu directly
+            return show_windows_background_menu(view_hwnd, frame_hwnd, dark, pt);
         }
         let rows = vec![
             ModRow { action: ModAction::NewFolder, glyph: "\u{E8F4}", label: "New folder", shortcut: "Ctrl+Shift+N", sep: false, has_submenu: false },
@@ -1622,7 +1425,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
                 return true;
             }
             ModAction::ShowMore => {
-                return false; // Let DefSubclassProc open full native background shell menu
+                return show_windows_background_menu(view_hwnd, frame_hwnd, dark, pt);
             }
             _ => return true,
         }
@@ -1642,92 +1445,95 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
         None
     };
 
-    if shift {
-        return show_classic_selection_menu(view_hwnd, frame_hwnd, dark, &sv, &fv2, &psia, single_file.as_ref(), pt, true);
-    }
-
-    let quick = vec![
-        QuickBtn { action: ModAction::Cut, glyph: "\u{E8C6}", label: "Cut" },
-        QuickBtn { action: ModAction::Copy, glyph: "\u{E8C8}", label: "Copy" },
-        QuickBtn { action: ModAction::Paste, glyph: "\u{E77F}", label: "Paste" },
-        QuickBtn { action: ModAction::Rename, glyph: "\u{E8AC}", label: "Rename" },
-        QuickBtn { action: ModAction::Delete, glyph: "\u{E74D}", label: "Delete" },
-    ];
-    let ow_apps = single_file
-        .as_ref()
-        .map(|fp| openwith::quick_submenu_apps(fp))
-        .unwrap_or_default();
-    let ow_has_sub = single_file
-        .as_ref()
-        .is_some_and(|fp| openwith::should_show_openwith_submenu(fp, &ow_apps));
-    let mut sub_items: Vec<SubMenuItem> = Vec::new();
-    if ow_has_sub {
-        let dpi = unsafe { GetDpiForWindow(frame_hwnd) }.max(96);
-        let icon_px = ((16 * dpi as i32) / 96).max(16);
-        for (idx, app) in ow_apps.iter().enumerate() {
+    let mut act = ModAction::ShowMore;
+    let mut ow_apps = Vec::new();
+    if !shift {
+        let quick = vec![
+            QuickBtn { action: ModAction::Cut, glyph: "\u{E8C6}", label: "Cut" },
+            QuickBtn { action: ModAction::Copy, glyph: "\u{E8C8}", label: "Copy" },
+            QuickBtn { action: ModAction::Paste, glyph: "\u{E77F}", label: "Paste" },
+            QuickBtn { action: ModAction::Rename, glyph: "\u{E8AC}", label: "Rename" },
+            QuickBtn { action: ModAction::Delete, glyph: "\u{E74D}", label: "Delete" },
+        ];
+        ow_apps = single_file
+            .as_ref()
+            .map(|fp| openwith::quick_submenu_apps(fp))
+            .unwrap_or_default();
+        let ow_has_sub = single_file
+            .as_ref()
+            .is_some_and(|fp| openwith::should_show_openwith_submenu(fp, &ow_apps));
+        let mut sub_items: Vec<SubMenuItem> = Vec::new();
+        if ow_has_sub {
+            let dpi = unsafe { GetDpiForWindow(frame_hwnd) }.max(96);
+            let icon_px = ((16 * dpi as i32) / 96).max(16);
+            for (idx, app) in ow_apps.iter().enumerate() {
+                sub_items.push(SubMenuItem {
+                    label: app.ui_name.clone(),
+                    icon: openwith::load_app_hicon(app, icon_px),
+                    action: ModAction::OpenWithApp(idx),
+                    sep: false,
+                });
+            }
+            sub_items.push(SubMenuItem { label: String::new(), icon: None, action: ModAction::None, sep: true });
             sub_items.push(SubMenuItem {
-                label: app.ui_name.clone(),
-                icon: openwith::load_app_hicon(app, icon_px),
-                action: ModAction::OpenWithApp(idx),
+                label: "Choose another app".into(),
+                icon: None,
+                action: ModAction::OpenWith,
                 sep: false,
             });
         }
-        sub_items.push(SubMenuItem { label: String::new(), icon: None, action: ModAction::None, sep: true });
-        sub_items.push(SubMenuItem {
-            label: "Choose another app".into(),
-            icon: None,
-            action: ModAction::OpenWith,
-            sep: false,
-        });
-    }
 
-    let mut rows = Vec::new();
-    rows.push(ModRow { action: ModAction::Open, glyph: "\u{E8E5}", label: "Open", shortcut: "Enter", sep: false, has_submenu: false });
-    if single_file.is_some() {
-        rows.push(ModRow {
-            action: ModAction::OpenWith,
-            glyph: "\u{E7AC}",
-            label: if ow_has_sub { "Open with" } else { "Open with..." },
-            shortcut: "",
-            sep: false,
-            has_submenu: ow_has_sub,
-        });
-        rows.push(ModRow { action: ModAction::QuickLook, glyph: "\u{E890}", label: "Quick Look", shortcut: "Space", sep: false, has_submenu: false });
-    }
-    if single_dir.is_some() {
-        rows.push(ModRow { action: ModAction::OpenNewTab, glyph: "\u{E737}", label: "Open in new tab", shortcut: "", sep: false, has_submenu: false });
-    }
-    if single_file.is_some() || single_dir.is_some() {
-        rows.push(ModRow { action: ModAction::TagFile, glyph: "\u{E8EC}", label: "Add / Remove tag...", shortcut: "", sep: false, has_submenu: false });
-        if single_file.as_ref().is_some_and(|p| archive::is_archive(p)) {
-            rows.push(ModRow { action: ModAction::Extract, glyph: "\u{E8DE}", label: "Extract here", shortcut: "", sep: false, has_submenu: false });
-            rows.push(ModRow { action: ModAction::ExtractTo, glyph: "\u{E8B7}", label: "Extract to...", shortcut: "", sep: false, has_submenu: false });
+        let mut rows = Vec::new();
+        rows.push(ModRow { action: ModAction::Open, glyph: "\u{E8E5}", label: "Open", shortcut: "Enter", sep: false, has_submenu: false });
+        if single_file.is_some() {
+            rows.push(ModRow {
+                action: ModAction::OpenWith,
+                glyph: "\u{E7AC}",
+                label: if ow_has_sub { "Open with" } else { "Open with..." },
+                shortcut: "",
+                sep: false,
+                has_submenu: ow_has_sub,
+            });
+            rows.push(ModRow { action: ModAction::QuickLook, glyph: "\u{E890}", label: "Quick Look", shortcut: "Space", sep: false, has_submenu: false });
         }
-    }
-    if count >= 2 {
-        rows.push(ModRow { action: ModAction::BatchRename, glyph: "\u{E8AC}", label: "Batch rename...", shortcut: "F2", sep: false, has_submenu: false });
-    }
-    if first_path.is_some() {
-        rows.push(ModRow { action: ModAction::Compress, glyph: "\u{F012}", label: "Compress...", shortcut: "", sep: false, has_submenu: false });
-    }
-    rows.push(ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true, has_submenu: false });
-    rows.push(ModRow { action: ModAction::CopyPath, glyph: "\u{E71B}", label: "Copy as path", shortcut: "Ctrl+Shift+C", sep: false, has_submenu: false });
-    if first_path.is_some() {
-        rows.push(ModRow { action: ModAction::CopyPathMore, glyph: "\u{E8C8}", label: "Copy path as...", shortcut: "", sep: false, has_submenu: false });
-        rows.push(ModRow { action: ModAction::CheckLocks, glyph: "\u{E72E}", label: "What's using this file?", shortcut: "", sep: false, has_submenu: false });
-    }
-    if single_file.is_some() {
-        rows.push(ModRow { action: ModAction::Checksum, glyph: "\u{E73E}", label: "Verify checksum (SHA-256)...", shortcut: "", sep: false, has_submenu: false });
-    }
-    if single_dir.is_some() {
-        rows.push(ModRow { action: ModAction::FolderSize, glyph: "\u{E9D9}", label: "Calculate folder size", shortcut: "", sep: false, has_submenu: false });
-    }
-    rows.push(ModRow { action: ModAction::OpenTerminal, glyph: "\u{E756}", label: "Open in Terminal", shortcut: "F4", sep: false, has_submenu: false });
-    rows.push(ModRow { action: ModAction::Properties, glyph: "\u{E946}", label: "Properties", shortcut: "Alt+Enter", sep: false, has_submenu: false });
-    rows.push(ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true, has_submenu: false });
-    rows.push(ModRow { action: ModAction::ShowMore, glyph: "\u{E712}", label: "Show more options", shortcut: "Shift+F10", sep: false, has_submenu: false });
+        if single_dir.is_some() {
+            rows.push(ModRow { action: ModAction::OpenNewTab, glyph: "\u{E737}", label: "Open in new tab", shortcut: "", sep: false, has_submenu: false });
+        }
+        if single_file.is_some() || single_dir.is_some() {
+            rows.push(ModRow { action: ModAction::TagFile, glyph: "\u{E8EC}", label: "Add / Remove tag...", shortcut: "", sep: false, has_submenu: false });
+            if single_file.as_ref().is_some_and(|p| archive::is_archive(p)) {
+                rows.push(ModRow { action: ModAction::Extract, glyph: "\u{E8DE}", label: "Extract here", shortcut: "", sep: false, has_submenu: false });
+                rows.push(ModRow { action: ModAction::ExtractTo, glyph: "\u{E8B7}", label: "Extract to...", shortcut: "", sep: false, has_submenu: false });
+            }
+        }
+        if count >= 2 {
+            rows.push(ModRow { action: ModAction::BatchRename, glyph: "\u{E8AC}", label: "Batch rename...", shortcut: "F2", sep: false, has_submenu: false });
+        }
+        if first_path.is_some() {
+            rows.push(ModRow { action: ModAction::Compress, glyph: "\u{F012}", label: "Compress...", shortcut: "", sep: false, has_submenu: false });
+        }
+        rows.push(ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true, has_submenu: false });
+        rows.push(ModRow { action: ModAction::CopyPath, glyph: "\u{E71B}", label: "Copy as path", shortcut: "Ctrl+Shift+C", sep: false, has_submenu: false });
+        if first_path.is_some() {
+            rows.push(ModRow { action: ModAction::CopyPathMore, glyph: "\u{E8C8}", label: "Copy path as...", shortcut: "", sep: false, has_submenu: false });
+            rows.push(ModRow { action: ModAction::CheckLocks, glyph: "\u{E72E}", label: "What's using this file?", shortcut: "", sep: false, has_submenu: false });
+        }
+        if single_file.is_some() {
+            rows.push(ModRow { action: ModAction::Checksum, glyph: "\u{E73E}", label: "Verify checksum (SHA-256)...", shortcut: "", sep: false, has_submenu: false });
+        }
+        if single_dir.is_some() {
+            rows.push(ModRow { action: ModAction::FolderSize, glyph: "\u{E9D9}", label: "Calculate folder size", shortcut: "", sep: false, has_submenu: false });
+        }
+        rows.push(ModRow { action: ModAction::OpenTerminal, glyph: "\u{E756}", label: "Open in Terminal", shortcut: "F4", sep: false, has_submenu: false });
+        rows.push(ModRow { action: ModAction::Properties, glyph: "\u{E946}", label: "Properties", shortcut: "Alt+Enter", sep: false, has_submenu: false });
+        rows.push(ModRow { action: ModAction::None, glyph: "", label: "", shortcut: "", sep: true, has_submenu: false });
+        rows.push(ModRow { action: ModAction::ShowMore, glyph: "\u{E712}", label: "Show more options", shortcut: "Shift+F10", sep: false, has_submenu: false });
 
-    let mut act = run_modern_popup_with_sub(frame_hwnd, pt, dark, quick, rows, sub_items);
+        act = run_modern_popup_with_sub(frame_hwnd, pt, dark, quick, rows, sub_items);
+    }
+    if act == ModAction::ShowMore {
+        act = show_windows_menu(view_hwnd, frame_hwnd, dark, &psia, single_file.as_ref(), pt);
+    }
     if act == ModAction::Compress {
         let row = |k, label| ModRow { action: ModAction::CompressAs(k), glyph: "\u{F012}", label, shortcut: "", sep: false, has_submenu: false };
         let mut ways = vec![
@@ -1778,9 +1584,6 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
             }
             true
         }
-        ModAction::ShowMore => {
-            show_classic_selection_menu(view_hwnd, frame_hwnd, dark, &sv, &fv2, &psia, single_file.as_ref(), pt, true)
-        }
         ModAction::Open => {
             if let Some(ref fp) = single_file {
                 if openwith::activate_file(frame_hwnd, fp) {
@@ -1793,8 +1596,9 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
             } else if ask_enter_folder(frame_hwnd, &sv) {
                 return true;
             }
-            if let Ok(cm) = unsafe { psia.BindToHandler::<_, IContextMenu>(None::<&IBindCtx>, &BHID_SFUIObject) } {
-                invoke_verb(&cm, frame_hwnd, pt, "open");
+            if let Some(what) = foreign::all(&psia) {
+                crate::files::ops::mark_shell_op();
+                aether_shell_core::foreign_menu::verb(what, "open");
             }
             true
         }
@@ -1894,7 +1698,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
                 }
             }
             if !paths.is_empty() {
-                copy_text_clip(frame_hwnd, &paths.join("\r\n"));
+                aether_core::clipboard::set_text(frame_hwnd, &paths.join("\r\n"));
             }
             true
         }
@@ -1945,7 +1749,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
                 }
             }
             if !lines.is_empty() {
-                copy_text_clip(frame_hwnd, &lines.join("\r\n"));
+                aether_core::clipboard::set_text(frame_hwnd, &lines.join("\r\n"));
             }
             true
         }
@@ -1977,8 +1781,8 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
             true
         }
         ModAction::Properties => {
-            if let Ok(cm) = unsafe { psia.BindToHandler::<_, IContextMenu>(None::<&IBindCtx>, &BHID_SFUIObject) } {
-                invoke_verb(&cm, frame_hwnd, pt, "properties");
+            if let Some(what) = foreign::all(&psia) {
+                aether_shell_core::foreign_menu::verb(what, "properties");
             }
             true
         }
@@ -2000,7 +1804,7 @@ fn show_checksum_dialog(owner: HWND, path: &std::path::Path) {
             // SAFETY: NUL-terminated UTF-16 strings; runs on its own worker thread.
             let res = unsafe { MessageBoxW(Some(owner), pcw(&bw), pcw(&title), MB_YESNO | MB_ICONINFORMATION) };
             if res == IDYES {
-                copy_text_clip(owner, &sha256);
+                aether_core::clipboard::set_text(owner, &sha256);
             }
         }
         Err(e) => {
@@ -2082,38 +1886,6 @@ fn format_bytes_human(bytes: u64) -> String {
     if u == 0 { format!("{bytes} B") } else { format!("{v:.2} {}", UNITS[u]) }
 }
 
-fn forward_menu_msg(m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
-    if !matches!(m, WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR) {
-        return None;
-    }
-    let (cm, skip) = ACTIVE_CTX.with(|c| {
-        let b = c.borrow();
-        let ctx = b.as_ref()?;
-        let hm = HMENU(wp.0 as *mut c_void);
-        let skip = m == WM_INITMENUPOPUP && (ctx.ow_menu == Some(hm) || ctx.ow_more == Some(hm));
-        Some((ctx.cm.clone(), skip))
-    })?;
-    if skip {
-        return Some(LRESULT(0));
-    }
-    if let Ok(cm3) = cm.cast::<IContextMenu3>() {
-        let mut r = LRESULT(0);
-        if unsafe { cm3.HandleMenuMsg2(m, wp, lp, Some(&mut r)) }.is_ok() {
-            return Some(r);
-        }
-        return None;
-    }
-    if m == WM_MENUCHAR {
-        return None;
-    }
-    if let Ok(cm2) = cm.cast::<IContextMenu2>() {
-        if unsafe { cm2.HandleMenuMsg(m, wp, lp) }.is_ok() {
-            return Some(LRESULT(if m == WM_INITMENUPOPUP { 0 } else { 1 }));
-        }
-    }
-    None
-}
-
 unsafe extern "system" fn defview_subclass(
     h: HWND,
     msg: u32,
@@ -2131,7 +1903,7 @@ unsafe extern "system" fn defview_subclass(
             return LRESULT(1);
         }
         WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR => {
-            if let Some(r) = forward_menu_msg(msg, wp, lp) {
+            if let Some(r) = foreign::menu_msg(msg, wp) {
                 return r;
             }
         }
