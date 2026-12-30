@@ -110,6 +110,11 @@ fn entry(key: &str) -> Option<&'static (&'static str, Place, i32)> {
     ALL.iter().find(|e| e.0 == key)
 }
 
+#[cfg(test)]
+pub(super) fn keys() -> impl Iterator<Item = &'static str> {
+    ALL.iter().map(|e| e.0)
+}
+
 /// What Windows has when nobody changed it.
 pub fn usual(key: &str) -> Option<i32> {
     entry(key).map(|e| e.2)
@@ -308,18 +313,5 @@ mod tests {
             assert!(!ALL[i + 1..].iter().any(|o| o.0 == *key), "{key} twice");
         }
         assert!(read("nothing").is_none() && !write("nothing", 1) && !set("mousespeed", Some("fast")));
-    }
-
-    /// Every row of the pages exists here, and the other way round.
-    #[test]
-    fn pages_and_table_agree() {
-        let pages = crate::aether_settings::model::schema::pages();
-        let rows: Vec<_> = pages.iter().flat_map(|p| &p.items).filter(|i| i.sec == SECTION).map(|i| i.key).collect();
-        for r in &rows {
-            assert!(entry(r).is_some(), "{r}");
-        }
-        for (key, ..) in ALL {
-            assert!(rows.contains(key), "{key} is on no page");
-        }
     }
 }

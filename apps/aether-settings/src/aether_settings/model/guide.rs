@@ -1,6 +1,6 @@
 //! The guide in Settings: how things are done, and the way to them.
 
-use super::schema::{act, Act, Item};
+use crate::aether_settings::model::kinds::{act, Act, Item};
 
 /// Settings > Guide: how things are done, and the way to them.
 pub fn guide_items() -> Vec<Item> {

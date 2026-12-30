@@ -8,8 +8,9 @@ use aether_core::few::SortFew;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use super::schema::{act, keep, Act, Item, LiveChoiceId};
-use super::{install_dir, themes, win_bg, Store};
+use crate::aether_settings::model::kinds::{act, Act, Item, keep, LiveChoiceId};
+use crate::aether_settings::model::store::{install_dir, Store};
+use super::{themes, win_bg};
 
 const MOST: usize = 12;
 const MOST_APPS: usize = 12;
@@ -24,7 +25,7 @@ pub const READY: &[(&str, &str, &str)] = &[
     ("Games", "Game", "Dark to begin with"),
 ];
 
-pub(super) fn folder() -> PathBuf {
+pub(crate) fn folder() -> PathBuf {
     install_dir().join("workspaces")
 }
 
@@ -73,7 +74,7 @@ fn save(th: &themes::Theme, name: &str) -> bool {
         return false;
     }
     let l = list_of(name);
-    let kind = super::live_choice_state(LiveChoiceId::BackgroundType).to_string();
+    let kind = super::win_bg::live_choice_state(LiveChoiceId::BackgroundType).to_string();
     l.set(SEC, "background", Some(&kind)) && l.set(SEC, "picture", win_bg::current_picture().as_deref())
 }
 
@@ -104,8 +105,8 @@ pub fn go(store: &Store, name: &str) -> Result<String, String> {
                 win_bg::use_picture(&p);
             }
         }
-        _ if kind != 0 && super::live_choice_state(LiveChoiceId::BackgroundType) != kind => {
-            super::set_live_choice(LiveChoiceId::BackgroundType, kind);
+        _ if kind != 0 && super::win_bg::live_choice_state(LiveChoiceId::BackgroundType) != kind => {
+            super::win_bg::set_live_choice(LiveChoiceId::BackgroundType, kind);
         }
         _ => {}
     }
@@ -113,8 +114,8 @@ pub fn go(store: &Store, name: &str) -> Result<String, String> {
         for p in apps(name) {
             let exe = p.rsplit('\\').next().unwrap_or_default().to_string();
             // An app that runs already does not get a second window.
-            if !(exe.to_ascii_lowercase().ends_with(".exe") && super::is_process_running(&exe)) {
-                super::open(&p);
+            if !(exe.to_ascii_lowercase().ends_with(".exe") && crate::aether_settings::model::processes::is_process_running(&exe)) {
+                super::sys_actions::open(&p);
             }
         }
     }

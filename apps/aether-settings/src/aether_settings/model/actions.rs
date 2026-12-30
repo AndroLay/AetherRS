@@ -1,369 +1,18 @@
-//! Process lifecycle, settings.ini Store, Smart RAM Presets, startup registration, and Settings action dispatcher.
+//! What each button does.
 
-use crate::wide::{from_wide, to_wide_z};
-use std::path::{Path, PathBuf};
-use windows::core::{w, BOOL, PCWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
-use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-};
-use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-};
-use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY,
-    EnumWindows, FindWindowExW, FindWindowW, GetWindowThreadProcessId, PostMessageW, RegisterWindowMessageW,
-    HWND_BROADCAST, HWND_MESSAGE, WM_CLOSE,
-};
 
-use super::schema::*;
-use super::sys_actions::{open, quick_set, quick_state, set_power_plan, Quick};
-use super::win_bg::{advance_background_now, pick_and_set_slideshow_folder, WIN_SLIDESHOW_KEY};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, RegisterWindowMessageW};
+use windows::core::{PCWSTR, w};
 
-const DEFAULT_STOP_HOSTS: &str =
-    "SearchHost.exe,StartMenuExperienceHost.exe,ShellExperienceHost.exe,ShellHost.exe,CrossDeviceResume.exe,AppActions.exe";
-pub fn install_dir() -> PathBuf {
-    let own = crate::log::exe_dir();
-    if own.join("settings.ini").is_file() || own.join("aethershell.exe").is_file() {
-        return own;
-    }
-    running_shell_dir().unwrap_or(own)
-}
-
-fn running_shell_dir() -> Option<PathBuf> {
-    // SAFETY: snapshot and process handles are closed; local buffer.
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
-        let mut pe = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
-        let mut found = None;
-        if Process32FirstW(snap, &mut pe).is_ok() {
-            loop {
-                if from_wide(&pe.szExeFile).eq_ignore_ascii_case("aethershell.exe") {
-                    if let Ok(hp) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pe.th32ProcessID) {
-                        let mut buf = [0u16; 1024];
-                        let mut n = buf.len() as u32;
-                        if QueryFullProcessImageNameW(hp, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok() {
-                            found = Path::new(&String::from_utf16_lossy(&buf[..n as usize])).parent().map(Path::to_path_buf);
-                        }
-                        let _ = CloseHandle(hp);
-                    }
-                    if found.is_some() {
-                        break;
-                    }
-                }
-                if Process32NextW(snap, &mut pe).is_err() {
-                    break;
-                }
-            }
-        }
-        let _ = CloseHandle(snap);
-        found
-    }
-}
-
-/// settings.ini access with an in-memory read cache so WM_PAINT never hits disk per frame,
-/// plus a 30-step session undo stack (`71-14` / `G5`, Ctrl+Z in Settings).
-pub struct Store {
-    pub ini: PathBuf,
-    cache: std::cell::RefCell<std::collections::HashMap<(String, String), Option<String>>>,
-    undo: std::cell::RefCell<Vec<(String, String, Option<String>)>>,
-}
-
-impl Store {
-    pub fn new() -> Self {
-        Store {
-            ini: install_dir().join("settings.ini"),
-            cache: std::cell::RefCell::new(std::collections::HashMap::new()),
-            undo: std::cell::RefCell::new(Vec::new()),
-        }
-    }
-
-    /// Another file of the same kind.
-    pub fn at(ini: PathBuf) -> Self {
-        Store { ini, cache: Default::default(), undo: Default::default() }
-    }
-
-    pub fn clear_cache(&self) {
-        self.cache.borrow_mut().clear();
-    }
-
-    pub fn get(&self, sec: &str, key: &str) -> Option<String> {
-        let k_key = (sec.to_ascii_lowercase(), key.to_ascii_lowercase());
-        if let Some(hit) = self.cache.borrow().get(&k_key) {
-            return hit.clone();
-        }
-        if sec == super::windows::SECTION {
-            let now = super::windows::get(key);
-            self.cache.borrow_mut().insert(k_key, now.clone());
-            return now;
-        }
-        let out = crate::ini::IniStore::from_path(&self.ini).profile_string(sec, key);
-        self.cache.borrow_mut().insert(k_key, out.clone());
-        out
-    }
-
-    pub fn set(&self, sec: &str, key: &str, val: Option<&str>) -> bool {
-        let prev = self.get(sec, key);
-        let ok = self.set_raw(sec, key, val);
-        if ok && prev.as_deref() != val {
-            let mut u = self.undo.borrow_mut();
-            if u.len() >= 30 {
-                u.remove(0);
-            }
-            u.push((sec.to_string(), key.to_string(), prev));
-        }
-        ok
-    }
-
-    /// Undo the most recent setting change in this session (`Ctrl+Z`, `71-14` / `G5`).
-    pub fn undo_last(&self) -> Option<(String, String, Option<String>)> {
-        let (sec, key, prev) = self.undo.borrow_mut().pop()?;
-        if self.set_raw(&sec, &key, prev.as_deref()) {
-            Some((sec, key, prev))
-        } else {
-            None
-        }
-    }
-
-    pub fn undo_depth(&self) -> usize {
-        self.undo.borrow().len()
-    }
-
-    fn set_raw(&self, sec: &str, key: &str, val: Option<&str>) -> bool {
-        if sec == super::windows::SECTION {
-            let ok = super::windows::set(key, val);
-            self.cache.borrow_mut().insert((sec.to_ascii_lowercase(), key.to_ascii_lowercase()), super::windows::get(key));
-            return ok;
-        }
-        let ini = crate::ini::IniStore::from_path(&self.ini);
-        let ok = match val {
-            Some(v) => ini.set(sec, key, v),
-            None => ini.delete(sec, key),
-        }
-        .is_ok();
-        if ok {
-            let k_key = (sec.to_ascii_lowercase(), key.to_ascii_lowercase());
-            self.cache.borrow_mut().insert(k_key, val.map(str::to_string));
-        }
-        ok
-    }
-
-    /// Whether the row's condition is met (no condition = always).
-    pub fn req_ok(&self, it: &Item) -> bool {
-        let Some(r) = it.req else { return true };
-        let v = self.get(r.sec, r.key).unwrap_or_else(|| r.def.to_string());
-        let v = v.trim();
-        // `!2` = anything but 2.
-        if let Some(not) = r.want.strip_prefix('!') {
-            return !v.eq_ignore_ascii_case(not);
-        }
-        // Toggle values: any non-zero number counts as "1".
-        if r.want == "1" || r.want == "0" {
-            if let Ok(n) = v.parse::<i32>() {
-                return (n != 0) == (r.want == "1");
-            }
-        }
-        v.eq_ignore_ascii_case(r.want)
-    }
-
-    pub fn toggle(&self, it: &Item) -> bool {
-        match it.kind {
-            Kind::Toggle { def } => match self.get(it.sec, it.key) {
-                Some(v) => v.trim().parse::<i32>().map(|n| n != 0).unwrap_or(def),
-                None => def,
-            },
-            Kind::ListMember { item } => self.list(it).iter().any(|x| x.eq_ignore_ascii_case(item)),
-            _ => false,
-        }
-    }
-
-    fn list(&self, it: &Item) -> Vec<String> {
-        self.get(it.sec, it.key)
-            .unwrap_or_default()
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect()
-    }
-
-    pub fn set_toggle(&self, it: &Item, on: bool) -> bool {
-        match it.kind {
-            Kind::Toggle { .. } => self.chosen(it, self.set(it.sec, it.key, Some(if on { "1" } else { "0" }))),
-            Kind::ListMember { item } => {
-                let mut l = self.list(it);
-                l.retain(|x| !x.eq_ignore_ascii_case(item));
-                if on {
-                    l.push(item.to_string());
-                }
-                self.set(it.sec, it.key, Some(&l.join(",")))
-            }
-            _ => false,
-        }
-    }
-
-    /// Index of the active option for `Choice` (unknown value = default).
-    pub fn choice(&self, it: &Item) -> usize {
-        let Kind::Choice { def, opts } = &it.kind else { return 0 };
-        let cur = self.get(it.sec, it.key).unwrap_or_else(|| def.to_string());
-        opts.iter()
-            .position(|(v, _)| v.eq_ignore_ascii_case(cur.trim()))
-            .or_else(|| opts.iter().position(|(v, _)| v == def))
-            .unwrap_or(0)
-    }
-
-    pub fn set_choice(&self, it: &Item, idx: usize) -> bool {
-        let Kind::Choice { opts, .. } = &it.kind else { return false };
-        let Some((v, _)) = opts.get(idx) else { return false };
-        // Empty value = delete the key so the shell uses its automatic behavior.
-        self.chosen(it, self.set(it.sec, it.key, (!v.is_empty()).then_some(*v)))
-    }
-
-    pub fn slider(&self, it: &Item) -> i32 {
-        let Kind::Slider { def, min, max, .. } = &it.kind else { return 0 };
-        self.get(it.sec, it.key)
-            .and_then(|v| v.trim().parse::<i32>().ok())
-            .unwrap_or(*def)
-            .clamp(*min, *max)
-    }
-
-    pub fn set_slider(&self, it: &Item, val: i32) -> bool {
-        let Kind::Slider { min, max, .. } = &it.kind else { return false };
-        let clamped = val.clamp(*min, *max).to_string();
-        self.chosen(it, self.set(it.sec, it.key, Some(&clamped)))
-    }
-
-    /// The user changed this row: the look of the notch is their own then (`notch_look::OWN`).
-    fn chosen(&self, it: &Item, ok: bool) -> bool {
-        use aether_schema::notch_look as look;
-        if ok && it.sec == "shell" && look::usual(it.key).is_some() && self.get("shell", look::OWN).as_deref() != Some("1") {
-            self.set_raw("shell", look::OWN, Some("1"));
-        }
-        ok
-    }
-
-    /// Whether the row's value differs from its default.
-    pub fn is_custom(&self, it: &Item) -> bool {
-        match &it.kind {
-            Kind::Toggle { def } => self.toggle(it) != *def,
-            Kind::Choice { def, opts } => opts.get(self.choice(it)).is_some_and(|(v, _)| v != def),
-            Kind::Slider { def, .. } => self.slider(it) != *def,
-            Kind::Keys => self.get(it.sec, it.key).is_some_and(|v| !v.trim().is_empty()),
-            Kind::Place { def, .. } => self.get(it.sec, it.key).unwrap_or_default().trim() != *def && self.get(it.sec, it.key).is_some(),
-            Kind::SmartModule(m @ (ModuleId::Files | ModuleId::App(_))) => {
-                let (on, mode) = module_state(self, *m);
-                !on || mode != ModuleMode::Replace
-            }
-            _ => false,
-        }
-    }
-
-    /// Reset all toggles, choices, sliders, and app/file smart modules on a page to default. Returns how many changed.
-    pub fn reset_page(&self, page: &Page) -> usize {
-        let mut n = 0;
-        for it in page.items.iter().filter(|i| i.resettable()) {
-            if self.is_custom(it) {
-                let ok = match &it.kind {
-                    Kind::Toggle { def } => self.set(it.sec, it.key, Some(if *def { "1" } else { "0" })),
-                    Kind::Keys => self.set(it.sec, it.key, None),
-                    Kind::Choice { def, .. } | Kind::Place { def, .. } => self.set(it.sec, it.key, (!def.is_empty()).then_some(*def)),
-                    Kind::Slider { def, .. } => {
-                        let s = def.to_string();
-                        self.set(it.sec, it.key, Some(&s))
-                    }
-                    Kind::SmartModule(ModuleId::Files) => {
-                        self.set("files", "own", Some("1")) && self.set("files", "mode", Some("replace"))
-                    }
-                    Kind::SmartModule(ModuleId::App(a)) => {
-                        let mk = format!("{}_mode", a.key());
-                        self.set("apps", a.key(), Some("1")) && self.set("apps", &mk, Some("replace"))
-                    }
-                    _ => false,
-                };
-                n += ok as usize;
-            }
-        }
-        n
-    }
-}
-
-/// The shell's message window (class `AetherRSShellMsg`), if the shell is running.
-fn shell_window() -> Option<HWND> {
-    // SAFETY: only looks up a window by class name.
-    unsafe {
-        // What is asked of it next may open a window, which should come to the front.
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
-        let h = FindWindowExW(Some(HWND_MESSAGE), None, w!("AetherRSShellMsg"), PCWSTR::null()).unwrap_or_default();
-        if !h.0.is_null() {
-            return Some(h);
-        }
-        let h = FindWindowW(w!("AetherRSShellMsg"), PCWSTR::null()).unwrap_or_default();
-        (!h.0.is_null()).then_some(h)
-    }
-}
-
-pub fn shell_running() -> bool {
-    shell_window().is_some()
-}
-
-/// Zero-snapshot check for `aethergov.exe` via its named mutex (O(1) kernel object lookup).
-pub fn governor_running() -> bool {
-    use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
-    let h = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, w!("Local\\AetherRS-ResourceGovernor-Running")) };
-    if let Ok(m) = h {
-        unsafe { let _ = CloseHandle(m); }
-        true
-    } else {
-        false
-    }
-}
-
-/// Compact live-state snapshot for zero-overhead UI auto-refresh on Home / Performance pages.
-/// Uses O(1) FindWindowW + OpenMutexW instead of CreateToolhelp32Snapshot.
-pub fn live_status_signature() -> (bool, bool, bool, bool) {
-    (
-        shell_running(),
-        is_explorer_shell(),
-        startup_enabled(),
-        governor_running(),
-    )
-}
-
-/// Broadcast `AetherRS.SettingsChanged` to the running shell, live wallpaper, and every open AetherRS app.
-/// Returns false when the shell itself is not running.
-pub fn notify_shell() -> bool {
-    let shell_ok = shell_window().is_some();
-    // SAFETY: static message name; PostMessageW does not wait.
-    let msg = unsafe { RegisterWindowMessageW(w!("AetherRS.SettingsChanged")) };
-    if msg != 0 {
-        // Every AetherRS top-level window (including AetherRSShellMsg and AetherRSWall) listens for this message.
-        // SAFETY: non-blocking broadcast of a registered message without pointers.
-        let _ = unsafe { PostMessageW(Some(HWND_BROADCAST), msg, WPARAM(0), LPARAM(0)) };
-    }
-    if !shell_ok {
-        sync_livewall_standalone();
-    }
-    shell_ok
-}
-
-/// Start `aetherwall.exe` directly when live wallpaper is switched on while the AetherRS desktop shell is off.
-fn sync_livewall_standalone() {
-    let store = Store::new();
-    let on = store.get("livewall", "on").is_some_and(|v| v.trim() == "1");
-    let allow = store.get("shell", "wallpaperapps").map_or(true, |v| v.trim() != "0");
-    if !on || !allow {
-        return;
-    }
-    // SAFETY: static class/title lookup.
-    let running = unsafe { FindWindowW(w!("AetherRSWall"), w!("AetherRS live wallpaper")) }
-        .ok()
-        .is_some_and(|h| !h.0.is_null());
-    if running {
-        return;
-    }
-    let exe = install_dir().join("aetherwall.exe");
-    if exe.is_file() {
-        let _ = std::process::Command::new(exe).current_dir(install_dir()).spawn();
-    }
-}
+use crate::aether_settings::model::backup::{export_aether_backup, import_aether_backup};
+use crate::aether_settings::model::kinds::Act;
+use crate::aether_settings::model::modules::{gov_apply_now, gov_restore_now};
+use crate::aether_settings::model::report::export_diag_report;
+use crate::aether_settings::model::self_update::check_aether_updates;
+use crate::aether_settings::model::store::{install_dir, notify_shell, shell_window, Store};
+use crate::aether_settings::model::sys_actions::{launch_target, open, set_power_plan};
+use crate::aether_settings::model::win_bg::{advance_background_now, pick_and_set_slideshow_folder};
 
 /// Run a button action. Returns a status message to display.
 pub fn run_action(a: Act) -> String {
@@ -412,7 +61,7 @@ pub fn run_action(a: Act) -> String {
             }
         }
         Act::ExportDiagReport => export_diag_report(&dir),
-        Act::DefaultAppsResetOverrides => super::default_apps::clear_aether_overrides(),
+        Act::DefaultAppsResetOverrides => crate::aether_settings::model::default_apps::clear_aether_overrides(),
         Act::DefaultAppsPick(target) => {
             open("ms-settings:defaultapps");
             format!("Opened Windows Default Apps for {target}")
@@ -490,19 +139,7 @@ pub fn run_action(a: Act) -> String {
             Err(e) => e,
         },
         Act::OpenPage(_) | Act::Tell => String::new(),
-        Act::LaunchTarget(target) => {
-            if target.ends_with(".exe") {
-                let exe = dir.join(target);
-                if exe.is_file() {
-                    let _ = std::process::Command::new(exe).spawn();
-                    return format!("Opened {target}");
-                }
-            }
-            if !crate::shell_ipc::ask_shell_open(target) {
-                open(target);
-            }
-            format!("Opened {target}")
-        }
+        Act::LaunchTarget(target) => launch_target(target),
         Act::SetPowerPlan(plan) => set_power_plan(plan),
         Act::InstalledCheck => {
             crate::updates::installed::look();
@@ -620,8 +257,8 @@ pub fn run_action(a: Act) -> String {
             "App updates cancelled".into()
         }
         Act::ThemeFolder => {
-            let _ = std::fs::create_dir_all(super::themes::folder());
-            open(&super::themes::folder().to_string_lossy());
+            let _ = std::fs::create_dir_all(crate::aether_settings::model::themes::folder());
+            open(&crate::aether_settings::model::themes::folder().to_string_lossy());
             "Opened the themes folder".into()
         }
         Act::KeyApp(_) | Act::RuleRemove(_) | Act::WindowsAppRemove(_) | Act::NeverSlowAdd | Act::NeverSlowRemove(_) | Act::AccentPick | Act::NotchAccent | Act::NotchColor | Act::AddPrinterScan | Act::AddPrinterIp | Act::TaskMgrIfeo | Act::ToggleWinWidgets | Act::PrinterVendorApps | Act::PickDefaultTerminal | Act::AddCustomTerminal | Act::RemoveCustomTerminal => String::new(), // also the window's work
@@ -655,18 +292,18 @@ pub fn run_action(a: Act) -> String {
                 _ => String::new(),
             }
         }
-        Act::StorageNextDrive => super::storage::next_drive(),
+        Act::StorageNextDrive => crate::aether_settings::model::storage::next_drive(),
         Act::StorageScan => {
-            super::storage::scan_async();
+            crate::aether_settings::model::storage::scan_async();
             "Scanning storage and cleanup categories\u{2026}".into()
         }
-        Act::StorageToggle(id) => match super::storage::toggle_category(id) {
+        Act::StorageToggle(id) => match crate::aether_settings::model::storage::toggle_category(id) {
             Some((name, true)) => format!("{name}: selected for cleanup"),
             Some((name, false)) => format!("{name}: skipped"),
             None => "Scan storage first to inspect this category".into(),
         },
         Act::StorageOverview(0) => {
-            super::storage::scan_async();
+            crate::aether_settings::model::storage::scan_async();
             "Refreshing storage category breakdown\u{2026}".into()
         }
         Act::StorageOverview(_)
@@ -703,18 +340,18 @@ pub fn run_action(a: Act) -> String {
         | Act::AddonSafeModeToggle
         | Act::AddonSandboxProbe => String::new(),
         Act::AboutField(_) => {
-            super::about_info::refresh_async(true);
-            super::net_info::refresh_async(true);
+            crate::aether_settings::model::about_info::refresh_async(true);
+            crate::aether_settings::model::net_info::refresh_async(true);
             "Refreshed device specifications".into()
         }
         Act::EthToggleProfile => {
-            let cur = super::net_info::snapshot().ethernet_private_profile;
-            super::net_info::set_active_profile_private(!cur)
+            let cur = crate::aether_settings::model::net_info::snapshot().ethernet_private_profile;
+            crate::aether_settings::model::net_info::set_active_profile_private(!cur)
         }
         Act::EthCopyProps => {
-            let s = super::net_info::snapshot();
-            let txt = super::net_info::ethernet_properties_copy(&s);
-            if super::about_info::copy_to_clipboard(&txt) {
+            let s = crate::aether_settings::model::net_info::snapshot();
+            let txt = crate::aether_settings::model::net_info::ethernet_properties_copy(&s);
+            if crate::aether_settings::model::about_info::copy_to_clipboard(&txt) {
                 "Copied Ethernet properties to clipboard".into()
             } else {
                 "Could not copy Ethernet properties".into()
@@ -725,7 +362,7 @@ pub fn run_action(a: Act) -> String {
             Err(e) => e.into(),
         },
         Act::Parity(key) => {
-            use super::win_parity as wp;
+            use crate::aether_settings::model::win_parity as wp;
             if let Some(cap) = key.strip_prefix("cap:") {
                 wp::toggle_consent(cap)
             } else {
@@ -826,11 +463,11 @@ pub fn run_action(a: Act) -> String {
         }
         Act::NetInfo(kind) => match kind {
             0 => {
-                super::net_info::refresh_async(true);
+                crate::aether_settings::model::net_info::refresh_async(true);
                 "Refreshing Wi-Fi status\u{2026}".into()
             }
             1 | 8 => {
-                super::net_info::refresh_async(true);
+                crate::aether_settings::model::net_info::refresh_async(true);
                 "Refreshing Ethernet properties\u{2026}".into()
             }
             2 => {
@@ -841,36 +478,36 @@ pub fn run_action(a: Act) -> String {
                 open("rasphone.exe");
                 "Opened Dial-up connections".into()
             }
-            5 => super::net_info::run_wifi_diagnostics(),
+            5 => crate::aether_settings::model::net_info::run_wifi_diagnostics(),
             6 => {
-                let s = super::net_info::snapshot();
-                let txt = super::net_info::quick_copy_summary(&s);
-                if super::about_info::copy_to_clipboard(&txt) {
+                let s = crate::aether_settings::model::net_info::snapshot();
+                let txt = crate::aether_settings::model::net_info::quick_copy_summary(&s);
+                if crate::aether_settings::model::about_info::copy_to_clipboard(&txt) {
                     "Copied network details to clipboard".into()
                 } else {
                     "Could not copy network details to clipboard".into()
                 }
             }
             7 => {
-                let act = super::privacy_activity::query_active_media();
-                super::privacy_activity::format_activity_summary(&act)
+                let act = crate::aether_settings::model::privacy_activity::query_active_media();
+                crate::aether_settings::model::privacy_activity::format_activity_summary(&act)
             }
             _ => {
-                super::net_info::refresh_async(true);
+                crate::aether_settings::model::net_info::refresh_async(true);
                 "Refreshed network configuration".into()
             }
         },
         Act::HotspotQr => "QR code is shown inline on Network & internet > Mobile hotspot".into(),
         Act::ProxyToggleAuto => {
-            let cur = super::net_info::snapshot().proxy_auto_detect;
-            super::net_info::set_proxy_auto_detect(!cur)
+            let cur = crate::aether_settings::model::net_info::snapshot().proxy_auto_detect;
+            crate::aether_settings::model::net_info::set_proxy_auto_detect(!cur)
         }
         Act::ProxyToggleManual => {
-            let cur = super::net_info::snapshot().proxy_manual_on;
-            super::net_info::set_proxy_manual(!cur, None, None)
+            let cur = crate::aether_settings::model::net_info::snapshot().proxy_manual_on;
+            crate::aether_settings::model::net_info::set_proxy_manual(!cur, None, None)
         }
         Act::NotchPreview => {
-            if super::notch_editor::trigger_live_preview() {
+            if crate::aether_settings::model::notch_editor::trigger_live_preview() {
                 "Toggled live Notch preview on screen".into()
             } else {
                 "Start AetherRS shell to see the live Notch preview on screen".into()
@@ -1030,9 +667,9 @@ pub fn run_action(a: Act) -> String {
             };
             if sent { "Drag things on the taskbar, then choose Done" } else { "Start AetherRS first to arrange the taskbar" }.into()
         }
-        Act::ClockSync => super::clock::sync_now(),
+        Act::ClockSync => crate::aether_settings::model::clock::sync_now(),
         // SAFETY: a question for our own active window.
-        Act::ClockSet => super::clock::set_by_hand(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() }),
+        Act::ClockSet => crate::aether_settings::model::clock::set_by_hand(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() }),
         Act::NightLight => match shell_window() {
             // SAFETY: a message to the desktop, which shows its own window.
             Some(h) if unsafe { PostMessageW(Some(h), RegisterWindowMessageW(w!("AetherRS.SettingsChanged")), WPARAM(0x5749), LPARAM(0)) }.is_ok() => String::new(),
@@ -1104,10 +741,10 @@ pub fn run_action(a: Act) -> String {
             let _ = notify_shell();
             msg.into()
         }
-        Act::StartPicture => super::start_pic::choose(),
-        Act::ChooseWallpaper => super::gallery::add(crate::wall_library::Of::Pictures),
+        Act::StartPicture => crate::aether_settings::model::start_pic::choose(),
+        Act::ChooseWallpaper => crate::aether_settings::model::gallery::add(crate::wall_library::Of::Pictures),
         Act::ChooseSlideshowFolder => pick_and_set_slideshow_folder(),
-        Act::ChooseLiveVideo => super::gallery::add(crate::wall_library::Of::Videos),
+        Act::ChooseLiveVideo => crate::aether_settings::model::gallery::add(crate::wall_library::Of::Videos),
         Act::NextVideo => match crate::wall_library::next_video() {
             Some(p) => {
                 let _ = notify_shell();
@@ -1156,5 +793,11 @@ pub fn run_action(a: Act) -> String {
     }
 }
 
-include!("runtime.rs");
-include!("updates.rs");
+/// True when this process can create a file in `folder` (Windows Security's Controlled folder
+/// access silently refuses writes from apps it doesn't trust).
+fn folder_writable(folder: &str) -> bool {
+    let probe = std::path::Path::new(folder).join(".aetherrs-write-check");
+    let ok = std::fs::write(&probe, b"").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
+}

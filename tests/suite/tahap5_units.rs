@@ -1,6 +1,6 @@
 //! Unit tests for Tahap 5 (V25, V26, U1) and N1–N5 (Save memory Opt-In).
 
-use aether_rs::aether_settings::model::proc_ctrl::sanitize_diag_line;
+use aether_rs::aether_settings::model::report::sanitize_diag_line;
 use aether_rs::places::parse_nominatim_place;
 use aether_rs::stophosts::{w12_stop_allowed, w12_stop_parse, W12STOP_COUNT};
 use aether_rs::updates::windows_update::format_ole_date;

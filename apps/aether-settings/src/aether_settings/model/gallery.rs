@@ -7,40 +7,15 @@
 use aether_core::few::SortFew;
 use std::path::{Path, PathBuf};
 
-use super::proc_ctrl::{notify_shell, Store};
-use super::win_bg::WIN_WALLPAPERS_KEY;
+use crate::aether_settings::model::store::{notify_shell, Store};
 use crate::wall_library::{same, Library, Of, MOST as MOST_OWN};
+use crate::aether_settings::model::win_bg::recent;
 
 /// Pictures in one line, and the most lines.
 pub const ACROSS: usize = 5;
 const MOST: usize = ACROSS * 4;
-const RECENT: usize = 5;
-
 fn is_picture(p: &Path) -> bool {
     p.extension().is_some_and(|e| ["jpg", "jpeg", "png", "bmp", "webp", "heic", "heif", "tif", "tiff", "gif", "jxr", "avif"].iter().any(|x| e.eq_ignore_ascii_case(x)))
-}
-
-fn recent() -> Vec<PathBuf> {
-    (0..RECENT)
-        .filter_map(|i| crate::reg::get_string(WIN_WALLPAPERS_KEY, &format!("BackgroundHistoryPath{i}")))
-        .map(PathBuf::from)
-        .collect()
-}
-
-/// The new picture first, the others behind it, each once, five at most.
-pub fn with_newest(old: &[PathBuf], new: &Path) -> Vec<PathBuf> {
-    let mut v = vec![new.to_path_buf()];
-    v.extend(old.iter().filter(|p| !same(p, new)).cloned());
-    v.truncate(RECENT);
-    v
-}
-
-/// A picture was chosen: remember it the way Windows Settings does.
-pub(super) fn remember(path: &str) {
-    for (i, p) in with_newest(&recent(), Path::new(path)).iter().enumerate() {
-        crate::reg::set_string(WIN_WALLPAPERS_KEY, &format!("BackgroundHistoryPath{i}"), &p.to_string_lossy());
-    }
-    crate::reg::set_string(WIN_WALLPAPERS_KEY, "CurrentWallpaperPath", path);
 }
 
 /// Pictures that come with Windows, one of each kind first: the folders hold several variants of one motif.
@@ -95,7 +70,7 @@ pub fn gallery() -> Vec<PathBuf> {
 
 /// Everything, no group, each group of the user, and the pictures of Windows.
 pub fn group_opts() -> &'static [(&'static str, &'static str)] {
-    use super::schema::keep;
+    use crate::aether_settings::model::kinds::keep;
     type Kept = (Option<std::time::SystemTime>, &'static [(&'static str, &'static str)]);
     static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
     let at = std::fs::metadata(crate::wall_library::file(Of::Pictures)).and_then(|m| m.modified()).ok();

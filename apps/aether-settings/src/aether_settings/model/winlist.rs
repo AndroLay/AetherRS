@@ -6,7 +6,7 @@
 //! and only when somebody searches or opens the page. After that a small file has them.
 
 use aether_core::few::SortFew;
-use super::schema::{act, keep, Act, Item};
+use crate::aether_settings::model::kinds::{act, Act, Item, keep};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -67,7 +67,7 @@ fn stamp() -> String {
 }
 
 fn file() -> PathBuf {
-    super::proc_ctrl::install_dir().join("windows-settings.txt")
+    crate::aether_settings::model::store::install_dir().join("windows-settings.txt")
 }
 
 /// Several versions of the list can lie there; the one with names of pages counts, the largest of them first.

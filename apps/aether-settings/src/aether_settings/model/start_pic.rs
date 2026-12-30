@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::{install_dir, notify_shell, Store};
+use crate::aether_settings::model::store::{install_dir, notify_shell, Store};
 use crate::tools::img::{decode_file_bgra, encode_png_file, open_file_dialog, BgraImage};
 
 /// Beside `settings.ini`.

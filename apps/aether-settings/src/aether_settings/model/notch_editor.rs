@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use super::Store;
+use crate::aether_settings::model::store::Store;
 
 /// The keys and the pages are written down once, for the notch itself too.
 pub use aether_schema::notch_look::{KEYS as NOTCH_KEYS, PAGES as PAGE_IDS};

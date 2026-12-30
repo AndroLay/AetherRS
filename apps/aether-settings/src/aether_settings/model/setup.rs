@@ -4,8 +4,8 @@
 
 use std::path::PathBuf;
 
-use super::schema::{act, keep, Act, Item, Page};
-use super::{install_dir, notify_shell, Store};
+use crate::aether_settings::model::kinds::{act, Act, Item, keep, Page};
+use crate::aether_settings::model::store::{install_dir, notify_shell, Store};
 use crate::updates::bundle;
 
 pub const PAGE: &str = "setup";
@@ -92,7 +92,7 @@ impl Step {
             for (i, it) in pages[p].items.iter().enumerate() {
                 let wanted = match *what {
                     // All looks, but not the one from before: "Undo everything" is there for that.
-                    "*" if *id == "themes" => matches!(it.kind, super::Kind::Action(Act::ApplyTheme(_))) && it.title != super::themes::PREVIOUS,
+                    "*" if *id == "themes" => matches!(it.kind, crate::aether_settings::model::kinds::Kind::Action(Act::ApplyTheme(_))) && it.title != super::themes::PREVIOUS,
                     "*" => true,
                     w => it.title == w || !it.key.is_empty() && it.key == w,
                 };
@@ -130,13 +130,13 @@ pub struct Before {
 impl Before {
     pub fn now(store: &Store) -> Self {
         let files = ["settings.ini", "widgets.ini"].map(|n| install_dir().join(n)).map(|p| (p.clone(), std::fs::read(p).ok())).into();
-        Self { files, mode: super::smart_preset_state(store), picture: super::win_bg::current_picture() }
+        Self { files, mode: crate::aether_settings::model::modules::smart_preset_state(store), picture: super::win_bg::current_picture() }
     }
 
     /// Everything as it was, except apps that were installed.
     pub fn bring_back(&self, store: &Store) -> bool {
-        if super::smart_preset_state(store) != self.mode {
-            super::apply_smart_preset(store, self.mode);
+        if crate::aether_settings::model::modules::smart_preset_state(store) != self.mode {
+            crate::aether_settings::model::modules::apply_smart_preset(store, self.mode);
         }
         let mut ok = true;
         for (p, was) in &self.files {

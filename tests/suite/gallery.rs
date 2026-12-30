@@ -1,6 +1,6 @@
 //! Settings > Background: which pictures are offered, and in which order. Nothing here changes the background.
 
-use aether_rs::aether_settings::model::{gallery::*, pages, Kind};
+use aether_rs::aether_settings::model::{gallery::*, pages, win_bg::with_newest, Kind};
 use std::path::{Path, PathBuf};
 
 #[test]

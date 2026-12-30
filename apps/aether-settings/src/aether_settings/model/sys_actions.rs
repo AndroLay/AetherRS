@@ -1,10 +1,12 @@
 ﻿//! System control actions: power plans, display metrics, master audio mute, wireless radios, and shell open.
 
-use super::schema::LiveSwitch;
+use crate::aether_settings::model::kinds::LiveSwitch;
 use crate::wide::{pcw, to_wide_z};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicU8, Ordering::SeqCst};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::HWND;
+use crate::aether_settings::model::backup::backup_file_path;
+use std::path::{Path, PathBuf};
 pub fn parse_active_power_plan(raw: &str) -> Option<String> {
     let start = raw.find('(')?;
     let end = raw[start + 1..].find(')')?;
@@ -24,7 +26,7 @@ pub fn battery_text() -> Option<String> {
     Some(format!("{}%, {ac}", sps.BatteryLifePercent))
 }
 
-pub(super) fn set_power_plan(plan: &str) -> String {
+pub(crate) fn set_power_plan(plan: &str) -> String {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let (guid, label) = match plan {
@@ -110,7 +112,7 @@ pub fn quick_state(sw: LiveSwitch) -> Option<Quick> {
 }
 
 /// Switch a radio or the speaker; the row shows the wish at once, then what Windows really did.
-pub(super) fn quick_set(sw: LiveSwitch, on: bool) -> String {
+pub(crate) fn quick_set(sw: LiveSwitch, on: bool) -> String {
     let Some(i) = quick_index(sw) else { return String::new() };
     let name = ["Wi-Fi", "Bluetooth", "Sound"][i];
     if QUICK[i].load(SeqCst) == Quick::Missing as u8 {
@@ -212,3 +214,22 @@ pub(crate) fn open(target: &str) {
     }
 }
 
+/// Starts a program of ours by its file name, or opens an address or a page of Windows.
+pub(crate) fn launch_target(target: &str) -> String {
+    if target.ends_with(".exe") {
+        let exe = crate::aether_settings::model::store::install_dir().join(target);
+        if exe.is_file() {
+            let _ = std::process::Command::new(exe).spawn();
+            return format!("Opened {target}");
+        }
+    }
+    if !crate::shell_ipc::ask_shell_open(target) {
+        open(target);
+    }
+    format!("Opened {target}")
+}
+
+/// Path inside the user's Desktop folder for exports/presets.
+pub fn backup_file_path_desktop(file_name: &str) -> PathBuf {
+    backup_file_path().parent().unwrap_or_else(|| Path::new(".")).join(file_name)
+}

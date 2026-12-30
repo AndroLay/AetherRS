@@ -1,9 +1,11 @@
 ﻿//! Two-way Windows Personalization synchronization (Wallpaper, Solid color, Slideshow, Fit mode).
 
-use super::proc_ctrl::notify_shell;
-use super::schema::{BG_FIT_OPTS, BG_INTERVAL_OPTS, BG_SOLID_OPTS, BG_TYPE_OPTS, POWER_PLAN_OPTS, LiveChoiceId};
-pub(super) const WIN_WALLPAPERS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers";
-pub(super) const WIN_SLIDESHOW_KEY: &str = r"Control Panel\Personalization\Desktop Slideshow";
+use crate::aether_settings::model::store::notify_shell;
+use crate::aether_settings::model::kinds::LiveChoiceId;
+use crate::wall_library::same;
+use std::path::{Path, PathBuf};
+pub(crate) const WIN_WALLPAPERS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers";
+pub(crate) const WIN_SLIDESHOW_KEY: &str = r"Control Panel\Personalization\Desktop Slideshow";
 const WIN_DESK_KEY: &str = r"Control Panel\Desktop";
 const WIN_COLORS_KEY: &str = r"Control Panel\Colors";
 
@@ -190,13 +192,13 @@ pub fn set_live_choice(id: LiveChoiceId, idx: usize) -> String {
 }
 
 /// Make `path` the desktop picture, in Windows and in AetherRS.
-pub(super) fn use_picture(path: &str) {
+pub(crate) fn use_picture(path: &str) {
     crate::reg::set_dword(WIN_WALLPAPERS_KEY, "BackgroundType", 0);
     crate::reg::set_string(WIN_DESK_KEY, "WallPaper", path);
     crate::reg::set_string(crate::reg::OUR_KEY, "LastWallpaper", path);
-    super::gallery::remember(path);
+    remember(path);
     // The last choice is the one that is seen: a video would go on playing in front of the picture, or behind it.
-    let st = super::proc_ctrl::Store::new();
+    let st = crate::aether_settings::model::store::Store::new();
     if st.get("livewall", "on").as_deref() == Some("1") {
         st.set("livewall", "on", Some("0"));
     }
@@ -205,13 +207,13 @@ pub(super) fn use_picture(path: &str) {
 }
 
 /// The desktop picture; `None` for a plain color, a slideshow, or Spotlight.
-pub(super) fn current_picture() -> Option<String> {
+pub(crate) fn current_picture() -> Option<String> {
     let kind = crate::reg::get_dword(WIN_WALLPAPERS_KEY, "BackgroundType").unwrap_or(0);
     crate::reg::get_string(WIN_DESK_KEY, "WallPaper").filter(|p| kind == 0 && std::path::Path::new(p).is_file())
 }
 
 /// Windows' file dialog for a theme; `None` when it was closed.
-pub(super) fn theme_dialog(save: bool, pack: bool, dir: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(crate) fn theme_dialog(save: bool, pack: bool, dir: &std::path::Path) -> Option<std::path::PathBuf> {
     use windows::core::w;
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
@@ -264,7 +266,7 @@ pub fn pick_color(owner: windows::Win32::Foundation::HWND, now: &str) -> Option<
     aether_core::dialogs::pick_color(owner, c, None).map(|rgb| format!("{rgb:06X}"))
 }
 
-pub(super) fn base64_encode(data: &[u8]) -> String {
+pub(crate) fn base64_encode(data: &[u8]) -> String {
     aether_core::base64::encode(data)
 }
 
@@ -292,7 +294,7 @@ fn encode_windows_slideshow_folder(folder: &str) -> Option<String> {
     Some(b64.chars().rev().collect())
 }
 
-pub(super) fn pick_and_set_slideshow_folder() -> String {
+pub(crate) fn pick_and_set_slideshow_folder() -> String {
     use windows::core::w;
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
@@ -335,7 +337,7 @@ pub(super) fn pick_and_set_slideshow_folder() -> String {
     format!("Slideshow folder: {name}")
 }
 
-pub(super) fn advance_background_now() -> String {
+pub(crate) fn advance_background_now() -> String {
     let t = crate::reg::get_dword(WIN_WALLPAPERS_KEY, "BackgroundType").unwrap_or(0);
     if t != 2 && t != 3 {
         return "Switch background to Slideshow or Spotlight first".into();
@@ -347,3 +349,55 @@ pub(super) fn advance_background_now() -> String {
         "Turn on the AetherRS desktop first".into()
     }
 }
+
+const RECENT: usize = 5;
+
+pub(crate) fn recent() -> Vec<PathBuf> {
+    (0..RECENT)
+        .filter_map(|i| crate::reg::get_string(WIN_WALLPAPERS_KEY, &format!("BackgroundHistoryPath{i}")))
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// The new picture first, the others behind it, each once, five at most.
+pub fn with_newest(old: &[PathBuf], new: &Path) -> Vec<PathBuf> {
+    let mut v = vec![new.to_path_buf()];
+    v.extend(old.iter().filter(|p| !same(p, new)).cloned());
+    v.truncate(RECENT);
+    v
+}
+
+/// A picture was chosen: remember it the way Windows Settings does.
+pub(crate) fn remember(path: &str) {
+    for (i, p) in with_newest(&recent(), Path::new(path)).iter().enumerate() {
+        crate::reg::set_string(WIN_WALLPAPERS_KEY, &format!("BackgroundHistoryPath{i}"), &p.to_string_lossy());
+    }
+    crate::reg::set_string(WIN_WALLPAPERS_KEY, "CurrentWallpaperPath", path);
+}
+
+pub(crate) const BG_TYPE_OPTS: &[(&str, &str)] = &[("0", "Picture"), ("1", "Solid color"), ("2", "Slideshow"), ("3", "Windows Spotlight")];
+pub(crate) const BG_FIT_OPTS: &[(&str, &str)] = &[("10", "Fill"), ("6", "Fit"), ("2", "Stretch"), ("-1", "Tile"), ("0", "Center"), ("22", "Span")];
+
+pub(crate) const BG_SOLID_OPTS: &[(&str, &str)] = &[
+    ("15 17 23", "Obsidian"),
+    ("19 34 56", "Midnight"),
+    ("30 41 59", "Slate"),
+    ("13 43 36", "Emerald"),
+    ("35 22 51", "Plum"),
+    ("48 18 28", "Crimson"),
+];
+
+pub(crate) const BG_INTERVAL_OPTS: &[(&str, &str)] = &[
+    ("60000", "1 minute"),
+    ("600000", "10 minutes"),
+    ("1800000", "30 minutes"),
+    ("3600000", "1 hour"),
+    ("21600000", "6 hours"),
+    ("86400000", "1 day"),
+];
+
+pub(crate) const POWER_PLAN_OPTS: &[(&str, &str)] = &[
+    ("a1841308-3541-4fab-bc81-f71556f20b4a", "Power saver"),
+    ("381b4222-f694-41f0-9685-ff5bb260df2e", "Balanced"),
+    ("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", "High performance"),
+];

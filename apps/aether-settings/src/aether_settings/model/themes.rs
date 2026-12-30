@@ -8,8 +8,9 @@ use aether_core::few::SortFew;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use super::proc_ctrl::{install_dir, Store};
-use super::schema::{act, pages, t, Act, Item, Kind, Page};
+use crate::aether_settings::model::store::{install_dir, Store};
+use crate::aether_settings::model::kinds::{act, Act, Item, Kind, Page, t};
+use crate::aether_settings::model::pages::sidebar::pages;
 
 /// Everything a theme may set.
 pub const LOOK: &[(&str, &str)] = &[
@@ -470,7 +471,7 @@ pub fn read(text: &str) -> Option<Theme> {
 }
 
 /// The look as it is now.
-pub(super) fn current(store: &Store, name: &str, picture: bool) -> Theme {
+pub(crate) fn current(store: &Store, name: &str, picture: bool) -> Theme {
     let all = pages();
     let value = |s: &str, k: &str| {
         let v = store.get(s, k).filter(|v| fits(&all, s, k, v));
@@ -570,14 +571,14 @@ pub fn theme_items() -> Vec<Item> {
     let list = LIST.lock().unwrap_or_else(|e| e.into_inner());
     let mut v = Vec::new();
     for (i, (th, own)) in list.iter().enumerate() {
-        v.push(act(Act::ApplyTheme(i), super::schema::keep(&th.name), super::schema::keep(&th.about)).i('\u{E771}').g(if own.is_some() { "Yours" } else { "Included" }));
+        v.push(act(Act::ApplyTheme(i), crate::aether_settings::model::kinds::keep(&th.name), crate::aether_settings::model::kinds::keep(&th.about)).i('\u{E771}').g(if own.is_some() { "Yours" } else { "Included" }));
     }
     // P1: independent icon pack & pointer pack pickers from installed .aetherpack folders
     let packs = crate::themepack::list_packs(&folder());
     let mut icon_opts: Vec<(&'static str, &'static str)> = vec![("", "Follow theme / Windows default"), ("none", "Windows default")];
     let mut cur_opts: Vec<(&'static str, &'static str)> = vec![("", "Follow theme / Windows default"), ("none", "Windows default")];
     for (name, has_i, has_c) in &packs {
-        let s = super::schema::keep(name);
+        let s = crate::aether_settings::model::kinds::keep(name);
         if *has_i {
             icon_opts.push((s, s));
         }
@@ -588,17 +589,17 @@ pub fn theme_items() -> Vec<Item> {
     let icon_slice: &'static [(&'static str, &'static str)] = Box::leak(icon_opts.into_boxed_slice());
     let cur_slice: &'static [(&'static str, &'static str)] = Box::leak(cur_opts.into_boxed_slice());
     v.push(
-        super::schema::item("shell", "iconpack", "Icon pack", "Use icons from any installed pack independently of your active theme", Kind::Choice { def: "", opts: icon_slice })
+        crate::aether_settings::model::kinds::item("shell", "iconpack", "Icon pack", "Use icons from any installed pack independently of your active theme", Kind::Choice { def: "", opts: icon_slice })
             .i('\u{E74C}')
             .g("Icons & pointers"),
     );
     v.push(
-        super::schema::item("shell", "cursorpack", "Pointer pack", "Use cursors from any installed pack independently of your active theme", Kind::Choice { def: "", opts: cur_slice })
+        crate::aether_settings::model::kinds::item("shell", "cursorpack", "Pointer pack", "Use cursors from any installed pack independently of your active theme", Kind::Choice { def: "", opts: cur_slice })
             .i('\u{E8B0}')
             .g("Icons & pointers"),
     );
     v.push(
-        super::schema::item("shell", "iconframe", "Uniform icon frame", "Wraps apps missing from an icon pack inside a cohesive frame", Kind::Choice {
+        crate::aether_settings::model::kinds::item("shell", "iconframe", "Uniform icon frame", "Wraps apps missing from an icon pack inside a cohesive frame", Kind::Choice {
             def: "0",
             opts: &[("0", "Off"), ("1", "Soft squircle"), ("2", "Rounded tile"), ("3", "Circle")],
         })
@@ -611,7 +612,7 @@ pub fn theme_items() -> Vec<Item> {
             .g("Icons & pointers"),
     );
     v.push(
-        super::schema::item("shell", "uifont", "UI font (AetherRS apps)", "Typography for AetherRS panels and surfaces without modifying Windows system fonts", Kind::Choice {
+        crate::aether_settings::model::kinds::item("shell", "uifont", "UI font (AetherRS apps)", "Typography for AetherRS panels and surfaces without modifying Windows system fonts", Kind::Choice {
             def: "",
             opts: &[("", "Segoe UI Variable (Default)"), ("Segoe UI", "Segoe UI"), ("Calibri", "Calibri"), ("Consolas", "Consolas (Monospace)")],
         })
@@ -619,7 +620,7 @@ pub fn theme_items() -> Vec<Item> {
         .g("Typography & startup"),
     );
     v.push(
-        super::schema::item("shell", "splashstyle", "Startup & splash appearance", "AetherRS desktop initialization transition (never modifies Windows boot/login)", Kind::Choice {
+        crate::aether_settings::model::kinds::item("shell", "splashstyle", "Startup & splash appearance", "AetherRS desktop initialization transition (never modifies Windows boot/login)", Kind::Choice {
             def: "calm",
             opts: &[("calm", "Calm fade"), ("minimal", "Minimal"), ("off", "Instant (Reduced motion)")],
         })
@@ -1184,7 +1185,7 @@ pub fn export_current_preset(store: &Store) -> Result<String, String> {
     let name = "AetherRS-Preset";
     let with_pic = store.get("themes", "picture").as_deref() == Some("1");
     let th = Theme { own: false, ..current(store, name, with_pic) };
-    let out = super::proc_ctrl::backup_file_path_desktop(&format!("{name}.{EXTENSION}"));
+    let out = crate::aether_settings::model::sys_actions::backup_file_path_desktop(&format!("{name}.{EXTENSION}"));
     std::fs::write(&out, write(&th)).map_err(|e| format!("Could not export preset: {e}"))?;
     Ok(format!("Exported preset to Desktop: {}", out.file_name().unwrap_or_default().to_string_lossy()))
 }
@@ -1287,7 +1288,7 @@ pub fn try_included(store: &Store, name: &str) -> Option<Result<(), String>> {
 }
 
 /// Writes a look, all in one go; the shell reads it once afterwards, so nothing is half changed. `on`: which parts.
-pub(super) fn put(store: &Store, th: &Theme, on: impl Fn(&str) -> bool) -> bool {
+pub(crate) fn put(store: &Store, th: &Theme, on: impl Fn(&str) -> bool) -> bool {
     let mut ok = true;
     for (i, (s, k)) in whole_look().enumerate() {
         let v = th.values.iter().find(|x| x.0 == *s && x.1 == *k).map(|x| x.2.as_str());
@@ -1375,7 +1376,7 @@ fn ask_about_missing(th: &Theme) -> bool {
         }
         102 => {
             if let Some(url) = source_url {
-                let _ = super::proc_ctrl::run_action(Act::LaunchTarget(super::schema::keep(&url)));
+                let _ = super::sys_actions::launch_target(&url);
                 false
             } else {
                 open_theme().ok().flatten().is_some()
@@ -1423,7 +1424,7 @@ pub fn name_opts() -> &'static [(&'static str, &'static str)] {
     if let Some((_, v)) = k.filter(|(t, _)| *t == at) {
         return v;
     }
-    let v: Vec<_> = names().iter().map(|n| super::schema::keep(n)).map(|n| (n, n)).collect();
+    let v: Vec<_> = names().iter().map(|n| crate::aether_settings::model::kinds::keep(n)).map(|n| (n, n)).collect();
     let v: &'static [(&str, &str)] = Box::leak(v.into_boxed_slice());
     *k = Some((at, v));
     v
@@ -1451,7 +1452,7 @@ pub fn use_whole(store: &Store, i: usize) -> Result<String, String> {
 
 /// The colors of a theme that comes with AetherRS on top of another look: for a workspace that shall feel different, with
 /// the taskbar and widgets where they were.
-pub(super) fn take_colors(th: &mut Theme, from: &str) {
+pub(crate) fn take_colors(th: &mut Theme, from: &str) {
     let Some(t) = built_in().into_iter().find(|t| t.name == from) else { return };
     let color = |s: &str, k: &str| matches!(part_of(s, k), "p_colors" | "p_barlook");
     th.values.retain(|v| !color(v.0, v.1));

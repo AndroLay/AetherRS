@@ -3,7 +3,7 @@
 //! Windows keeps them in `CapabilityAccessManager\\ConsentStore\\<name>`, value `Value` = Allow or Deny, and asks there on
 //! every access. `NonPackaged` below it is the switch for ordinary desktop programs.
 
-use super::schema::LiveSwitch;
+use crate::aether_settings::model::kinds::LiveSwitch;
 
 const STORE: &str = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore";
 const ADS: &str = r"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo";
