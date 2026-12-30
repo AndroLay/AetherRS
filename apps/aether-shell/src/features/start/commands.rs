@@ -50,7 +50,7 @@ fn set_keep_awake_minutes(mins: u32) {
     }
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     // The wish belongs to the thread that makes it, so the same one has to take it back.
-    let started = std::thread::Builder::new().name("keep-awake".into()).stack_size(64 * 1024).spawn(move || {
+    let started = aether_core::background::aside("keep-awake", move || {
         // SAFETY: a wish of this thread; it ends with the second call.
         if unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) }.0 == 0 {
             log("keep awake: Windows refused");
@@ -60,7 +60,7 @@ fn set_keep_awake_minutes(mins: u32) {
         unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
         log("keep awake: over, the PC may sleep again");
     });
-    if started.is_err() {
+    if !started {
         return crate::shell::popups::message("Keep Awake could not be turned on", 0xE7BA, true, 4000);
     }
     *now = Some(tx);
@@ -160,15 +160,13 @@ fn ensure_path_exe_cache_bg() {
         return;
     }
     #[cfg(not(test))]
-    let _ = std::thread::Builder::new()
-        .name("aether-path-cache".into())
-        .spawn(|| {
-            let set = build_path_exe_set();
-            let lock = PATH_EXE_SET.get_or_init(|| std::sync::Mutex::new(None));
-            if let Ok(mut g) = lock.lock() {
-                *g = Some(set);
-            }
-        });
+    aether_core::background::aside("aether-path-cache", || {
+        let set = build_path_exe_set();
+        let lock = PATH_EXE_SET.get_or_init(|| std::sync::Mutex::new(None));
+        if let Ok(mut g) = lock.lock() {
+            *g = Some(set);
+        }
+    });
 }
 
 /// Instant fallback while the one-time background `%PATH%` index warms up (~15 ms on first open).

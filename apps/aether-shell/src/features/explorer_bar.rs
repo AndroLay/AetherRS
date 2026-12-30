@@ -98,10 +98,13 @@ pub fn disable_async(h: HWND) {
         return; // disabled already, or tried again by the next check
     }
     let raw = h.0 as isize;
-    std::thread::spawn(move || {
+    let started = aether_core::background::aside("disable-explorer-bar", move || {
         let _ = unsafe { EnableWindow(HWND(raw as *mut c_void), false) };
         BUSY.store(false, Ordering::Release);
     });
+    if !started {
+        BUSY.store(false, Ordering::Release);
+    }
 }
 
 /// Hide the native Windows taskbar strictly in-memory (`EnableWindow(false)` + `SW_HIDE` + show hook)

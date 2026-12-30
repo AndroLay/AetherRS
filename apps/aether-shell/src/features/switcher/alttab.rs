@@ -426,7 +426,7 @@ pub(super) fn sw_commit(alt_vk: usize) {
             sw_restack(target, &group[1..]);
             let t = target.0 as isize;
             let rest: Vec<isize> = group[1..].iter().map(|g| g.0 as isize).collect();
-            std::thread::spawn(move || {
+            aether_core::background::aside("switch-order", move || {
                 for ms in [60u64, 180, 400] {
                     std::thread::sleep(std::time::Duration::from_millis(ms));
                     let th = HWND(t as *mut std::ffi::c_void);

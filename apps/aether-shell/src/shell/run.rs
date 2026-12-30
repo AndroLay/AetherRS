@@ -157,7 +157,7 @@ pub fn w_win_main() -> i32 {
     crate::envs::refresh();
     load_settings();
     // Keep the AetherRS apps' file-handler registration in step with settings.ini (no-op when unchanged).
-    std::thread::spawn(move || {
+    aether_core::background::aside("handlers", move || {
         crate::apps::sync();
         crate::handlers::sync(shell_mode);
     });

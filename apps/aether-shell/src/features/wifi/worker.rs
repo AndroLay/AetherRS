@@ -181,7 +181,7 @@ pub(super) fn busy() -> bool {
 /// Starts the thread. `false`: there is none, so nothing will arrive.
 pub(super) fn start(q: Request) -> bool {
     BUSY.store(1, Ordering::SeqCst);
-    let started = std::thread::Builder::new().name("w12-wlan".into()).spawn(move || work(q)).is_ok();
+    let started = aether_core::background::aside("w12-wlan", move || work(q));
     if !started {
         BUSY.store(0, Ordering::SeqCst);
     }

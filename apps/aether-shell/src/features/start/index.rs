@@ -303,10 +303,8 @@ fn st_idx_spawn() -> bool {
     // The listing starts now: a change after this marks the index as old again.
     ST_IDX_DIRTY.store(false, AtomicOrdering::SeqCst);
     let host = MSG.get().0 as isize;
-    let spawned = std::thread::Builder::new()
-        .name("w12-appidx".into())
-        .spawn(move || st_idx_thread(host));
-    if spawned.is_err() {
+    let spawned = aether_core::background::aside("w12-appidx", move || st_idx_thread(host));
+    if !spawned {
         ST_IDX_DIRTY.store(true, AtomicOrdering::SeqCst);
         ST_IDX_BUSY.store(false, AtomicOrdering::SeqCst);
         return false;

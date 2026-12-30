@@ -101,7 +101,7 @@ pub fn slideshow_after_explorer() {
 /// (interval, shuffle, folders).
 pub fn slideshow_start() {
     slideshow_refresh();
-    let _ = std::thread::Builder::new().name("slideshow-watch".into()).spawn(watch_settings);
+    aether_core::background::aside("slideshow-watch", watch_settings);
 }
 
 fn watch_settings() {
@@ -179,7 +179,7 @@ fn start(advance: bool) {
         return; // Explorer is the shell and runs Windows' own slideshow
     }
     let gen = GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
-    let _ = std::thread::Builder::new().name("slideshow".into()).spawn(move || work(gen, advance));
+    aether_core::background::aside("slideshow", move || work(gen, advance));
 }
 
 fn work(gen: u32, advance: bool) {

@@ -185,7 +185,7 @@ pub fn sync_async() {
     let win_b = today.add_days(62);
     let off = current_utc_offset_min();
 
-    let started = std::thread::Builder::new().name("aether-calsync".into()).spawn(move || {
+    let started = aether_core::background::aside("aether-calsync", move || {
         let mut blobs = Vec::new();
         for src in &feeds {
             if src.starts_with("https://") || src.starts_with("http://") {
@@ -233,7 +233,7 @@ pub fn sync_async() {
             sync_async();
         }
     });
-    if started.is_err() {
+    if !started {
         if let Ok(mut s) = STORE.lock() {
             s.end();
         }
@@ -252,7 +252,7 @@ pub fn sign_in_async(provider: CalProvider) {
     }
     notify_cal_ui(hwnd);
 
-    let started = std::thread::Builder::new().name("aether-caloauth".into()).spawn(move || {
+    let started = aether_core::background::aside("aether-caloauth", move || {
         let mut do_sync = false;
         let res = crate::cal_oauth::run_browser_signin(&dir, provider, || {
             SIGNIN_GEN.load(Ordering::Acquire) != my_gen
@@ -287,7 +287,7 @@ pub fn sign_in_async(provider: CalProvider) {
             sync_async();
         }
     });
-    if started.is_err() {
+    if !started {
         SIGNING_IN.store(false, Ordering::Release);
         if let Ok(mut s) = STORE.lock() {
             s.auth_status.clear();

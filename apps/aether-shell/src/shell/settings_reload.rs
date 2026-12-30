@@ -402,6 +402,6 @@ pub(super) fn message(wp: WPARAM, lp: LPARAM) -> LRESULT {
     super::island_host::drop_switched_off();
     super::widgets::widgets_drop_switched_off();
     let desktop = SHELL_MODE.get();
-    std::thread::spawn(move || crate::handlers::sync(desktop));
+    aether_core::background::aside("handlers", move || crate::handlers::sync(desktop));
     return LRESULT(1);
 }

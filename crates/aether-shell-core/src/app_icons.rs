@@ -36,7 +36,7 @@ impl Finder {
         use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
         let (tx, rx) = std::sync::mpsc::channel::<(String, String, Option<String>)>();
         let to = h.0 as isize;
-        let _ = std::thread::Builder::new().name("icons".into()).spawn(move || {
+        aether_core::background::aside("icons", move || {
             // SAFETY: the shell needs COM on the thread that asks; it ends with the thread.
             let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
             for (key, path, app) in rx {

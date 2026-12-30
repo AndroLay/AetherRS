@@ -189,7 +189,7 @@ pub(super) fn feed_want(f: Feed) {
         Feed::News | Feed::Stocks | Feed::Sports => online_source(f),
         _ => String::new(),
     };
-    let spawned = std::thread::Builder::new().name("widget-data".into()).stack_size(512 * 1024).spawn(move || {
+    let spawned = aether_core::background::aside("widget-data", move || {
         let com = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) }.is_ok();
         let changed = match f {
             Feed::Drives => load_drives(),
@@ -210,7 +210,7 @@ pub(super) fn feed_want(f: Feed) {
             let _ = unsafe { PostMessageW(Some(MSG.get()), WM_W12_WIDGET_IPC, WPARAM(1), LPARAM(0)) };
         }
     });
-    if spawned.is_err() {
+    if !spawned {
         FEED_BUSY.fetch_and(!bit, Ordering::SeqCst);
     }
 }

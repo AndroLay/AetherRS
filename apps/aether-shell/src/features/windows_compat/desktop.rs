@@ -260,7 +260,7 @@ pub fn publish(desk: HWND) {
     }
     let raw = desk.0 as isize;
     let (tx, rx) = std::sync::mpsc::channel();
-    let spawned = std::thread::Builder::new().name("w12-desktop-com".into()).stack_size(512 * 1024).spawn(move || {
+    let spawned = aether_core::background::aside("w12-desktop-com", move || {
         // SAFETY: creates this thread's message queue before the id is published.
         unsafe {
             let mut m = MSG::default();
@@ -277,7 +277,7 @@ pub fn publish(desk: HWND) {
         }
         let _ = THREAD.compare_exchange(unsafe { GetCurrentThreadId() }, 0, Ordering::SeqCst, Ordering::SeqCst);
     });
-    if spawned.is_ok() {
+    if spawned {
         // Only waits for the thread to exist, not for COM.
         if let Ok(id) = rx.recv() {
             THREAD.store(id, Ordering::SeqCst);

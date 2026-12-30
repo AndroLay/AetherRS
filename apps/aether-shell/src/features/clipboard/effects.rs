@@ -85,7 +85,7 @@ pub fn paste_plain() {
 }
 
 fn on_thread(work: impl FnOnce() + Send + 'static) {
-    if std::thread::Builder::new().name("paste".into()).stack_size(256 * 1024).spawn(work).is_err() {
+    if !aether_core::background::aside("paste", work) {
         log("clipboard: no thread to paste with");
     }
 }

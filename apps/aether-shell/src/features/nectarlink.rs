@@ -315,8 +315,8 @@ pub fn refresh() {
     let generation = GENERATION.load(Ordering::SeqCst);
     let hwnd = MSG.get().0 as isize;
     // The thread runs on its own.
-    let spawned = std::thread::Builder::new().spawn(move || thread(generation, hwnd));
-    if spawned.is_err() {
+    let spawned = aether_core::background::aside("nectarlink", move || thread(generation, hwnd));
+    if !spawned {
         BUSY.store(0, Ordering::SeqCst);
     }
 }

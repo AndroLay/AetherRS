@@ -535,7 +535,7 @@ pub fn snap_drag_end(w: HWND) {
             snap_to_frac(drag_h, work, frac);
             // Guard against Windows's own top-edge drag-maximize firing immediately after MOVESIZEEND.
             let raw = drag_h.0 as isize;
-            std::thread::spawn(move || {
+            aether_core::background::aside("snap-settle", move || {
                 std::thread::sleep(std::time::Duration::from_millis(40));
                 let hw = HWND(raw as *mut c_void);
                 if unsafe { IsWindow(Some(hw)) }.as_bool() && is_zoomed(hw) {

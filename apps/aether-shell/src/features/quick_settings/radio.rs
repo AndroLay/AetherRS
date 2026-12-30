@@ -96,10 +96,7 @@ pub fn start(kind: i32, on: bool) -> bool {
     if RAD_BUSY.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst).is_err() {
         return false;
     }
-    let spawned = std::thread::Builder::new()
-        .name("w12-radio".into())
-        .spawn(move || rad_thread(kind, on))
-        .is_ok();
+    let spawned = aether_core::background::aside("w12-radio", move || rad_thread(kind, on));
     if !spawned {
         RAD_BUSY.store(0, Ordering::SeqCst);
         return false;

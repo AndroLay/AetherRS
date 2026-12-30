@@ -43,7 +43,7 @@ pub fn begin() {
     let ask = || {
         // SAFETY: no arguments.
         ASKING.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
-        let _ = std::thread::Builder::new().name("look-count".into()).stack_size(128 * 1024).spawn(count);
+        aether_core::background::aside("look-count", count);
         let t = crate::lang::tr;
         let (text, title) = (to_wide_z(&text(SECONDS)), to_wide_z(&t("Keep this look?")));
         let kind = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND;
@@ -58,7 +58,7 @@ pub fn begin() {
         }
         crate::log::log(&format!("look: kept: {keep}"));
     };
-    if std::thread::Builder::new().name("look-trial".into()).stack_size(256 * 1024).spawn(ask).is_err() {
+    if !aether_core::background::aside("look-trial", ask) {
         OPEN.store(false, Ordering::SeqCst);
     }
 }

@@ -337,7 +337,7 @@ fn start() {
     });
     let worker = Arc::clone(&job);
     // The thread couldn't start: closure and Arc go away, and BriJob closes the wake handle.
-    if std::thread::Builder::new().name("w12-bri".into()).spawn(move || bri_thread(worker)).is_err() {
+    if !aether_core::background::aside("w12-bri", move || bri_thread(worker)) {
         return;
     }
     with(|s| s.bri.job = Some(job));

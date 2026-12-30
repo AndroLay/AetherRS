@@ -225,7 +225,7 @@ pub fn start() {
     if STARTED.swap(true, Ordering::SeqCst) {
         return;
     }
-    let _ = std::thread::Builder::new().name("w12-appwatch".into()).stack_size(256 * 1024).spawn(run);
+    aether_core::background::aside("w12-appwatch", run);
 }
 
 fn run() {

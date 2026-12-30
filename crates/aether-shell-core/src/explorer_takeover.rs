@@ -63,7 +63,7 @@ pub fn watch(h: HWND) {
             retire(pid);
         }
     };
-    if std::thread::Builder::new().name("folder-takeover".into()).spawn(work).is_err() {
+    if !aether_core::background::aside("folder-takeover", work) {
         busy().retain(|&x| x != raw);
     }
 }

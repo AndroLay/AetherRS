@@ -142,7 +142,7 @@ pub fn run(path: &str) -> bool {
     let setup = is_setup(&name_of(path));
     let before = if setup { programs() } else { BTreeMap::new() };
     let (p, k2) = (path.to_string(), k.clone());
-    let _ = std::thread::Builder::new().name("starting".into()).stack_size(128 * 1024).spawn(move || {
+    aether_core::background::aside("starting", move || {
         std::thread::sleep(QUIET);
         if busy(|b| b.contains(&k2)) {
             island_host::publish(Some(card(&p, ActivityState::Thinking, "Opening\u{2026}").transient_ms(30_000)), Some((about(&p, format!("Opening: {}", title_of(&p))), GLYPH, false, 4000)));
@@ -247,7 +247,7 @@ pub fn run(path: &str) -> bool {
 fn explain(title: &'static str, name: &str, (what, help): crate::why::Why, code: u32) {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST};
     let title = title.replace("{}", name);
-    let _ = std::thread::Builder::new().name("explain".into()).stack_size(256 * 1024).spawn(move || {
+    aether_core::background::aside("explain", move || {
         let t = crate::lang::tr;
         let text = format!("{}\n\n{}\n\n{}", t(what), t(help), t(&format!("Error code: {}", crate::why::number(code))));
         let (text, title) = (to_wide_z(&text), to_wide_z(&t(&title)));

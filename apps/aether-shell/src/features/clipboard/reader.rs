@@ -34,7 +34,7 @@ pub(super) fn start(round: u32) -> bool {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
     };
-    std::thread::Builder::new().name("clipboard".into()).stack_size(256 * 1024).spawn(work).is_ok()
+    aether_core::background::aside("clipboard", work)
 }
 
 fn read() -> Option<Found> {

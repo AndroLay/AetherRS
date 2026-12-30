@@ -575,18 +575,16 @@ fn fx_load_rates() -> &'static Vec<(String, f64)> {
             .and_then(|t| t.elapsed().ok())
             .map_or(true, |age| age.as_secs() >= 86_400);
         if stale {
-            let _ = std::thread::Builder::new()
-                .name("aether-fx-sync".into())
-                .spawn(move || {
-                    if let Some(body) = fx_winhttp_get("open.er-api.com", "/v6/latest/USD") {
-                        if parse_fx_rates_json(&body).len() >= 8 {
-                            if let Some(par) = p.parent() {
-                                let _ = std::fs::create_dir_all(par);
-                            }
-                            let _ = std::fs::write(&p, body);
+            aether_core::background::aside("aether-fx-sync", move || {
+                if let Some(body) = fx_winhttp_get("open.er-api.com", "/v6/latest/USD") {
+                    if parse_fx_rates_json(&body).len() >= 8 {
+                        if let Some(par) = p.parent() {
+                            let _ = std::fs::create_dir_all(par);
                         }
+                        let _ = std::fs::write(&p, body);
                     }
-                });
+                }
+            });
         }
     }
     rates

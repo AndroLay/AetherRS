@@ -365,14 +365,11 @@ fn start(cmd: &mut std::process::Command) -> bool {
     }
     let mut own = std::process::Command::new(cmd.get_program());
     own.args(cmd.get_args());
-    std::thread::Builder::new()
-        .name("launch".into())
-        .spawn(move || {
-            if let Err(e) = own.spawn() {
-                crate::log::log(&format!("{:?} could not be started: {e}", own.get_program()));
-            }
-        })
-        .is_ok()
+    aether_core::background::aside("launch", move || {
+        if let Err(e) = own.spawn() {
+            crate::log::log(&format!("{:?} could not be started: {e}", own.get_program()));
+        }
+    })
 }
 
 enum BuiltinTarget {

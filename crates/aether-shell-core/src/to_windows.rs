@@ -59,13 +59,17 @@ pub fn signal() -> bool {
 
 /// Show the question "Switch to Windows".
 pub fn ask() {
-    let _ = std::thread::Builder::new().name("to-windows".into()).spawn(|| run("aethersettings.exe", &["--to-windows".into()]));
+    aether_core::background::aside("to-windows", || {
+        run("aethersettings.exe", &["--to-windows".into()]);
+    });
 }
 
 /// A program did not work here (`code` = how it ended, 0 = unknown): offer to open it with the Windows desktop.
 pub fn offer(target: &str, name: &str, code: u32) {
     let args = [format!("--windows-for={target}"), format!("--name={name}"), format!("--code={code}")];
-    let _ = std::thread::Builder::new().name("to-windows".into()).spawn(move || run("aethersettings.exe", &args));
+    aether_core::background::aside("to-windows", move || {
+        run("aethersettings.exe", &args);
+    });
 }
 
 /// Can the Windows desktop help a program that ended like this? Missing or damaged parts stay missing there.

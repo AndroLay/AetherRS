@@ -142,7 +142,7 @@ pub fn want(artist: &str, title: &str, dur_s: i32) {
     }
     let hwnd = MSG.get().0 as usize;
     let (artist, title) = (artist.to_string(), title.to_string());
-    let _ = std::thread::Builder::new().name("w12-lyrics".into()).spawn(move || {
+    aether_core::background::aside("w12-lyrics", move || {
         let lines = fetch(&artist, &title, dur_s);
         if let Ok(mut c) = CUR.lock() {
             if let Some(l) = c.as_mut() {

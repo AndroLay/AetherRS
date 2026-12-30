@@ -96,7 +96,7 @@ pub fn start(msg_wnd: HWND) {
     if !WATCH_STARTED.swap(true, Ordering::SeqCst) {
         let hwnd_raw = msg_wnd.0 as isize;
         let shell_mode = SHELL_MODE.get();
-        let _ = std::thread::Builder::new().name("aether-usb-seed".into()).spawn(move || {
+        aether_core::background::aside("aether-usb-seed", move || {
             if shell_mode {
                 let baseline: HashSet<String> = crate::printers::scan_present_usb_notables()
                     .into_iter()
@@ -137,7 +137,7 @@ fn stay_awake_for_printing() {
     if crate::printers::working().is_none() || SLEEP_HELD.swap(true, Ordering::SeqCst) {
         return;
     }
-    let started = std::thread::Builder::new().name("aether-print-awake".into()).spawn(|| {
+    let started = aether_core::background::aside("aether-print-awake", || {
         // SAFETY: a wish of this thread; it ends with the second call.
         unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) };
         crate::log::log("print: the PC stays awake while it prints");
@@ -157,7 +157,7 @@ fn stay_awake_for_printing() {
         SLEEP_HELD.store(false, Ordering::SeqCst);
         crate::log::log("print: the PC may sleep again");
     });
-    if started.is_err() {
+    if !started {
         SLEEP_HELD.store(false, Ordering::SeqCst);
     }
 }
@@ -217,7 +217,7 @@ pub fn on_device_change(ev: u32, lp: LPARAM) {
         }
     }
     let msg_hwnd = MSG.get().0 as isize;
-    let _ = std::thread::Builder::new().name("aether-dev-arrive".into()).spawn(move || {
+    aether_core::background::aside("aether-dev-arrive", move || {
         // Brief settle so Windows finishes creating the DevNode before we query its status.
         std::thread::sleep(std::time::Duration::from_millis(600));
         let now_list = crate::printers::scan_present_usb_notables();
@@ -360,7 +360,7 @@ pub fn menu(ax: i32, ay: i32, right_click: bool) {
         return;
     }
     let asked = std::time::Instant::now();
-    let started = std::thread::Builder::new().name("aether-print-menu".into()).spawn(move || {
+    let started = aether_core::background::aside("aether-print-menu", move || {
         let printers = crate::printers::list_printers();
         let jobs = if right_click {
             Vec::new()
@@ -372,7 +372,7 @@ pub fn menu(ax: i32, ay: i32, right_click: bool) {
         let _ = MENU_DATA.post(MSG.get(), WM_W12_PRINTER_UPD, MENU_READY, data);
         MENU_BUSY.store(false, Ordering::SeqCst);
     });
-    if started.is_err() {
+    if !started {
         MENU_BUSY.store(false, Ordering::SeqCst);
     }
 }
@@ -396,7 +396,7 @@ pub fn on_update(wp: WPARAM) -> bool {
 /// A command to a printer, away from the UI thread.
 fn printer_do(work: impl FnOnce() -> Result<(), String> + Send + 'static) {
     let msg = MSG.get().0 as isize;
-    let _ = std::thread::Builder::new().name("aether-print-do".into()).spawn(move || {
+    aether_core::background::aside("aether-print-do", move || {
         if let Err(e) = work() {
             log(&format!("printer: refused: {e}"));
             crate::shell::toast::toast_from_thread(crate::lang::tr("The printer did not accept this").into_owned(), 0xE749);

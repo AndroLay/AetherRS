@@ -167,7 +167,7 @@ pub fn refresh_async() {
     if !should_spawn {
         return;
     }
-    let _ = std::thread::Builder::new().name("aether-gamebar-check".into()).spawn(|| {
+    aether_core::background::aside("aether-gamebar-check", || {
         let st = detect();
         let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
         s.cached = Some(st);
@@ -196,7 +196,7 @@ pub fn start_repair(manifest: Option<PathBuf>) -> bool {
         s.repairing = true;
         s.done = None;
     }
-    let spawned = std::thread::Builder::new().name("aether-gamebar-repair".into()).spawn(move || {
+    let spawned = aether_core::background::aside("aether-gamebar-repair", move || {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -249,7 +249,7 @@ pub fn start_repair(manifest: Option<PathBuf>) -> bool {
         s.repairing = false;
         s.done = Some(note);
     });
-    if spawned.is_err() {
+    if !spawned {
         let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
         s.repairing = false;
         return false;

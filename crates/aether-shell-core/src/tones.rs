@@ -240,7 +240,7 @@ pub fn desktop(theme: &str, what: &str, volume: u32) -> bool {
     if notes(&name).is_none() {
         return false;
     }
-    let _ = std::thread::Builder::new().name("tone".into()).spawn(move || {
+    aether_core::background::aside("tone", move || {
         if let Some(b) = wave(&name, volume) {
             play(&b, SND_SYNC);
         }
@@ -336,7 +336,7 @@ fn play(b: &[u8], how: SND_FLAGS) {
 /// The chosen tone once, without waiting for it.
 pub fn once() {
     let (tone, v) = (chosen(), volume());
-    let _ = std::thread::Builder::new().name("tone".into()).spawn(move || {
+    aether_core::background::aside("tone", move || {
         if let Some(b) = sound(&tone, v) {
             play(&b, SND_SYNC);
         }

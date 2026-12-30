@@ -344,7 +344,7 @@ pub fn art(path: &str, size: i32) -> Option<Art> {
 /// Read album art on a worker thread and send it to `hwnd` through `ARTS` (without pixels when there is none).
 pub fn request_art(hwnd: HWND, path: String, size: i32) {
     let h = hwnd.0 as isize;
-    std::thread::spawn(move || {
+    aether_core::background::aside("song-cover", move || {
         // SAFETY: COM for this worker only.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);

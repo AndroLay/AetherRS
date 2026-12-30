@@ -99,25 +99,22 @@ pub fn on_away(m: u32, wp: WPARAM, lp: LPARAM) -> Option<bool> {
 /// Launch a file, URI, or command cleanly on a background worker via `ShellExecuteW`.
 pub fn start_aside(target: &str, args: Option<String>, dir: Option<String>) {
     let target = target.to_string();
-    let _ = std::thread::Builder::new()
-        .name("aether-launch".into())
-        .stack_size(128 * 1024)
-        .spawn(move || {
-            let verb = to_wide_z("open");
-            let t = to_wide_z(&target);
-            let a = args.as_deref().map(to_wide_z);
-            let d = dir.as_deref().map(to_wide_z);
-            unsafe {
-                ShellExecuteW(
-                    None,
-                    pcw(&verb),
-                    pcw(&t),
-                    a.as_ref().map_or(PCWSTR::null(), |v| pcw(v)),
-                    d.as_ref().map_or(PCWSTR::null(), |v| pcw(v)),
-                    SW_SHOWNORMAL,
-                );
-            }
-        });
+    aether_core::background::aside("aether-launch", move || {
+        let verb = to_wide_z("open");
+        let t = to_wide_z(&target);
+        let a = args.as_deref().map(to_wide_z);
+        let d = dir.as_deref().map(to_wide_z);
+        unsafe {
+            ShellExecuteW(
+                None,
+                pcw(&verb),
+                pcw(&t),
+                a.as_ref().map_or(PCWSTR::null(), |v| pcw(v)),
+                d.as_ref().map_or(PCWSTR::null(), |v| pcw(v)),
+                SW_SHOWNORMAL,
+            );
+        }
+    });
 }
 
 /// Open AetherRS Settings (or Windows Settings fallback if not installed).

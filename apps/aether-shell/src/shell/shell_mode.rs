@@ -83,7 +83,7 @@ pub(super) fn takeover_step(step: usize) -> isize {
             crate::features::dock::room::app_bar_register();
             crate::features::dock::programs::refresh_windows();
             crate::features::dock::place::relayout();
-            std::thread::spawn(|| crate::handlers::sync(true));
+            aether_core::background::aside("handlers", || crate::handlers::sync(true));
             log("takeover: AetherRS is the desktop now, the taskbar stayed open");
         }
         3 => {

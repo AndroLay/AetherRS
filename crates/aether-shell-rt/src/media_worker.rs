@@ -125,11 +125,8 @@ pub fn start(msg: HWND) -> bool {
             }
         }
     }
-    let spawned = std::thread::Builder::new()
-        .name("w12-media".into())
-        .stack_size(512 * 1024)
-        .spawn(worker_main);
-    if spawned.is_err() {
+    let spawned = aether_core::background::aside("w12-media", worker_main);
+    if !spawned {
         mlog("media: the worker thread could not be created");
         RUNNING.store(false, Ordering::SeqCst);
         return false;

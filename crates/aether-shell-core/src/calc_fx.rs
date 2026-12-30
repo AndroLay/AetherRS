@@ -174,7 +174,7 @@ fn save_cached(usd_per_unit: &[f64; 12], updated: &str, epoch: u64, source: &str
 /// Start a non-blocking background fetch and post `done_msg` to `hwnd` when finished.
 pub fn fetch_async(hwnd: HWND, done_msg: u32) {
     let target = hwnd.0 as isize;
-    let _ = std::thread::Builder::new().name("calc-fx".into()).spawn(move || {
+    aether_core::background::aside("calc-fx", move || {
         let result = fetch_blocking();
         if let Ok(mut slot) = PENDING.lock() {
             *slot = Some(result);

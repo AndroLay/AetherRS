@@ -386,35 +386,32 @@ fn spawn_pid_lease_watcher(pid: u32) {
     if pid == 0 || pid == std::process::id() {
         return;
     }
-    let _ = std::thread::Builder::new()
-        .name(format!("aether-lease-{pid}"))
-        .stack_size(128 * 1024)
-        .spawn(move || {
-            let Ok(h) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else {
-                return;
-            };
-            unsafe {
-                let _ = WaitForSingleObject(h, INFINITE);
-                let _ = CloseHandle(h);
+    aether_core::background::aside(&format!("aether-lease-{pid}"), move || {
+        let Ok(h) = (unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid) }) else {
+            return;
+        };
+        unsafe {
+            let _ = WaitForSingleObject(h, INFINITE);
+            let _ = CloseHandle(h);
+        }
+        let removed = with_state(|st| {
+            let stale: Vec<String> = st
+                .leases
+                .iter()
+                .filter(|&(_, &p)| p == pid)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in &stale {
+                st.leases.remove(id);
+                st.mgr.dismiss(id);
             }
-            let removed = with_state(|st| {
-                let stale: Vec<String> = st
-                    .leases
-                    .iter()
-                    .filter(|&(_, &p)| p == pid)
-                    .map(|(id, _)| id.clone())
-                    .collect();
-                for id in &stale {
-                    st.leases.remove(id);
-                    st.mgr.dismiss(id);
-                }
-                !stale.is_empty()
-            })
-            .unwrap_or(false);
-            if removed {
-                post_ui_update();
-            }
-        });
+            !stale.is_empty()
+        })
+        .unwrap_or(false);
+        if removed {
+            post_ui_update();
+        }
+    });
 }
 
 fn ingest_line(line: &str, client_pid: u32) {

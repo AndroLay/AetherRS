@@ -125,73 +125,70 @@ pub fn start_open_pipe_server(msg_hwnd: HWND, open_msg: u32) {
         return;
     }
     let hwnd_raw = msg_hwnd.0 as usize;
-    let _ = std::thread::Builder::new()
-        .name("w12-open-ipc".into())
-        .stack_size(128 * 1024)
-        .spawn(move || {
-            use windows::Win32::Foundation::{CloseHandle, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE};
-            use windows::Win32::Storage::FileSystem::{FlushFileBuffers, ReadFile, WriteFile, PIPE_ACCESS_DUPLEX};
-            use windows::Win32::System::Pipes::{
-                ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
-                PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE, PIPE_WAIT,
+    aether_core::background::aside("w12-open-ipc", move || {
+        use windows::Win32::Foundation::{CloseHandle, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE};
+        use windows::Win32::Storage::FileSystem::{FlushFileBuffers, ReadFile, WriteFile, PIPE_ACCESS_DUPLEX};
+        use windows::Win32::System::Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
+            PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE, PIPE_WAIT,
+        };
+
+        let pipe_w = to_wide_z(OPEN_PIPE_NAME);
+        let sec = CurrentUserPipeSec::build();
+        let sa_ptr = sec.as_ref().map(|s| s.as_ptr());
+
+        loop {
+            // SAFETY: valid NUL-terminated pipe name and optional current-user SECURITY_ATTRIBUTES.
+            let pipe = unsafe {
+                CreateNamedPipeW(
+                    PCWSTR(pipe_w.as_ptr()),
+                    PIPE_ACCESS_DUPLEX,
+                    PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                    4,
+                    256,
+                    MAX_OPEN_BYTES,
+                    0,
+                    sa_ptr,
+                )
             };
-
-            let pipe_w = to_wide_z(OPEN_PIPE_NAME);
-            let sec = CurrentUserPipeSec::build();
-            let sa_ptr = sec.as_ref().map(|s| s.as_ptr());
-
-            loop {
-                // SAFETY: valid NUL-terminated pipe name and optional current-user SECURITY_ATTRIBUTES.
-                let pipe = unsafe {
-                    CreateNamedPipeW(
-                        PCWSTR(pipe_w.as_ptr()),
-                        PIPE_ACCESS_DUPLEX,
-                        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                        4,
-                        256,
-                        MAX_OPEN_BYTES,
-                        0,
-                        sa_ptr,
-                    )
-                };
-                if pipe == INVALID_HANDLE_VALUE || pipe.0.is_null() {
-                    std::thread::sleep(std::time::Duration::from_millis(500));
-                    continue;
-                }
-                // SAFETY: blocks at 0% CPU until a client connects.
-                let connected = match unsafe { ConnectNamedPipe(pipe, None) } {
-                    Ok(()) => true,
-                    Err(e) => e.code() == ERROR_PIPE_CONNECTED.to_hresult(),
-                };
-                if connected {
-                    let mut client_pid: u32 = 0;
-                    // SAFETY: kernel-verified client PID on the connected pipe handle (unspoofable).
-                    let pid_ok = unsafe { GetNamedPipeClientProcessId(pipe, &mut client_pid) }.is_ok();
-                    let mut accepted = false;
-                    if pid_ok && is_same_install_sender(client_pid) {
-                        let mut buf = vec![0u8; MAX_OPEN_BYTES as usize];
-                        let mut got: u32 = 0;
-                        if unsafe { ReadFile(pipe, Some(&mut buf), Some(&mut got), None) }.is_ok() && got > 0 {
-                            if let Ok(target) = std::str::from_utf8(&buf[..got as usize]) {
-                                if is_allowed_open_target(target) {
-                                    accepted = OPEN_QUEUE
-                                        .post_raw(hwnd_raw as isize, open_msg, 0, target.trim().to_string())
-                                        .is_ok();
-                                }
+            if pipe == INVALID_HANDLE_VALUE || pipe.0.is_null() {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                continue;
+            }
+            // SAFETY: blocks at 0% CPU until a client connects.
+            let connected = match unsafe { ConnectNamedPipe(pipe, None) } {
+                Ok(()) => true,
+                Err(e) => e.code() == ERROR_PIPE_CONNECTED.to_hresult(),
+            };
+            if connected {
+                let mut client_pid: u32 = 0;
+                // SAFETY: kernel-verified client PID on the connected pipe handle (unspoofable).
+                let pid_ok = unsafe { GetNamedPipeClientProcessId(pipe, &mut client_pid) }.is_ok();
+                let mut accepted = false;
+                if pid_ok && is_same_install_sender(client_pid) {
+                    let mut buf = vec![0u8; MAX_OPEN_BYTES as usize];
+                    let mut got: u32 = 0;
+                    if unsafe { ReadFile(pipe, Some(&mut buf), Some(&mut got), None) }.is_ok() && got > 0 {
+                        if let Ok(target) = std::str::from_utf8(&buf[..got as usize]) {
+                            if is_allowed_open_target(target) {
+                                accepted = OPEN_QUEUE
+                                    .post_raw(hwnd_raw as isize, open_msg, 0, target.trim().to_string())
+                                    .is_ok();
                             }
                         }
-                    } else {
-                        crate::log::log("open pipe rejected: caller PID is not an AetherRS binary in this install dir");
                     }
-                    let reply: &[u8] = if accepted { b"OK" } else { b"NO" };
-                    let mut written = 0u32;
-                    let _ = unsafe { WriteFile(pipe, Some(reply), Some(&mut written), None) };
-                    let _ = unsafe { FlushFileBuffers(pipe) };
-                    let _ = unsafe { DisconnectNamedPipe(pipe) };
+                } else {
+                    crate::log::log("open pipe rejected: caller PID is not an AetherRS binary in this install dir");
                 }
-                let _ = unsafe { CloseHandle(pipe) };
+                let reply: &[u8] = if accepted { b"OK" } else { b"NO" };
+                let mut written = 0u32;
+                let _ = unsafe { WriteFile(pipe, Some(reply), Some(&mut written), None) };
+                let _ = unsafe { FlushFileBuffers(pipe) };
+                let _ = unsafe { DisconnectNamedPipe(pipe) };
             }
-        });
+            let _ = unsafe { CloseHandle(pipe) };
+        }
+    });
 }
 
 /// The shell's message window ("AetherRSShellMsg"), if the shell runs.

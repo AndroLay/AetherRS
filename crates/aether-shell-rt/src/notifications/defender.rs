@@ -76,7 +76,7 @@ fn tell(w: Warning) {
         }
         *g = Some((w.clone(), std::time::Instant::now()));
     }
-    let _ = std::thread::Builder::new().name("defender-tell".into()).spawn(move || {
+    aether_core::background::aside("defender-tell", move || {
         std::thread::sleep(WAIT);
         if super::heard_from(AUMID, WAIT * 2) {
             return;

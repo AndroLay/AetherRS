@@ -107,7 +107,7 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                 && ak(0x12) >= 0
                 && crate::apps::replaces_windows(&crate::apps::TASKMGR)
             {
-                let _ = std::thread::spawn(|| crate::apps::launch_taskmgr(None));
+                aether_core::background::aside("task-manager", || crate::apps::launch_taskmgr(None));
                 return LRESULT(1);
             }
 

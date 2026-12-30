@@ -134,7 +134,7 @@ pub fn look(changed: bool) {
         // SAFETY: tells our own programs to read the settings again.
         let _ = unsafe { PostMessageW(Some(HWND_BROADCAST), crate::app_frame::settings_msg(), WPARAM(0), LPARAM(0)) };
     };
-    if std::thread::Builder::new().name("day-night".into()).stack_size(512 * 1024).spawn(work).is_err() {
+    if !aether_core::background::aside("day-night", work) {
         BUSY.store(false, SeqCst);
     }
 }

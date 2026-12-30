@@ -583,7 +583,7 @@ fn release_and_start() {
     h.st = St::Starting;
     h.since = now();
     set_host(h);
-    let _ = std::thread::Builder::new().name("w12-uwphost-wait".into()).spawn(wait_ready);
+    aether_core::background::aside("w12-uwphost-wait", wait_ready);
 }
 
 /// Waiter thread: Explorer holds the shell window and its immersive shell answers (or 30 s pass).
@@ -683,8 +683,8 @@ fn on_failed_jobs() {
 fn launch_queued() {
     for job in take_queue() {
         IN_FLIGHT.fetch_add(1, Ordering::SeqCst);
-        let spawned = std::thread::Builder::new().name("w12-uwphost-launch".into()).spawn(move || launch_thread(job));
-        if spawned.is_err() {
+        let spawned = aether_core::background::aside("w12-uwphost-launch", move || launch_thread(job));
+        if !spawned {
             IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
         }
     }
@@ -1095,7 +1095,7 @@ fn finish_retake() {
 /// then exits by itself.
 fn spawn_replacement_cleanup() {
     CLEAN_UNTIL.store(now() + 41_000, Ordering::Relaxed);
-    let _ = std::thread::Builder::new().name("w12-uwphost-clean".into()).spawn(|| {
+    aether_core::background::aside("w12-uwphost-clean", || {
         for _ in 0..40 {
             std::thread::sleep(std::time::Duration::from_millis(1000));
             close_foreign_cabinets();
@@ -1106,7 +1106,7 @@ fn spawn_replacement_cleanup() {
 /// Explorer released the desktop but its process is still alive: end it after 20 s unless it exits (or holds
 /// the shell again), like aetherboot's explorer_cleanup.
 fn spawn_linger_cleanup(pid: u32) {
-    let _ = std::thread::Builder::new().name("w12-uwphost-linger".into()).spawn(move || {
+    aether_core::background::aside("w12-uwphost-linger", move || {
         let p = open_explorer(pid);
         if p.0.is_null() {
             return;

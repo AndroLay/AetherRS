@@ -109,7 +109,7 @@ pub fn edit_event(day: (i32, u8, u8), event: Option<CalEvent>) {
             }
         }
     };
-    let started = std::thread::Builder::new().name("aether-event".into()).spawn(move || {
+    let started = aether_core::background::aside("aether-event", move || {
         struct ResetOpen;
         impl Drop for ResetOpen {
             fn drop(&mut self) {
@@ -121,7 +121,7 @@ pub fn edit_event(day: (i32, u8, u8), event: Option<CalEvent>) {
         unsafe { windows::Win32::UI::HiDpi::SetThreadDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         run();
     });
-    if started.is_err() {
+    if !started {
         OPEN.store(false, Ordering::Release);
     }
 }

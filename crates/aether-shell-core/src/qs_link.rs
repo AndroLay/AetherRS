@@ -71,7 +71,7 @@ fn wait<T: Interface>(op: &T, most: Duration) -> bool {
 }
 
 fn beside(name: &str, work: impl FnOnce() + Send + 'static) -> bool {
-    std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(work).is_ok()
+    aether_core::background::aside(name, work)
 }
 
 // ---------------------------------------------------------------- Bluetooth Low Energy

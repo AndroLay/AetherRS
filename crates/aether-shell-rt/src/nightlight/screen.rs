@@ -67,7 +67,7 @@ pub fn fade(enabled: bool, strength: i32) {
     if ms <= 0.0 {
         return put_tint(to, turn);
     }
-    let started = std::thread::Builder::new().name("nightlight".into()).stack_size(128 * 1024).spawn(move || {
+    let started = aether_core::background::aside("nightlight", move || {
         let from = *SHOWN.lock().unwrap_or_else(|e| e.into_inner());
         let t0 = std::time::Instant::now();
         loop {
@@ -81,7 +81,7 @@ pub fn fade(enabled: bool, strength: i32) {
             std::thread::sleep(std::time::Duration::from_millis(16));
         }
     });
-    if started.is_err() {
+    if !started {
         put_tint(to, turn);
     }
 }

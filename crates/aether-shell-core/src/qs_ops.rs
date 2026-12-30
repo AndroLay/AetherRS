@@ -421,7 +421,7 @@ pub fn bt_show_code(device: &str, code: Option<String>) {
         let dev = device.to_string();
         let c = code.unwrap_or_default();
         let owner_raw = BT_WATCH.load(Ordering::SeqCst);
-        std::thread::spawn(move || {
+        aether_core::background::aside("bt-passkey", move || {
             let owner = HWND(owner_raw as *mut c_void);
             let title = to_wide_z("Bluetooth Pairing Passkey");
             let body = to_wide_z(&format!("Type this passkey on {dev} and press Enter:\n\n{c}"));
@@ -583,7 +583,7 @@ pub fn bt_start_scan() {
         return;
     }
     set_bt_status("");
-    let started = std::thread::Builder::new().name("qs-bt-scan".into()).spawn(|| {
+    let started = aether_core::background::aside("qs-bt-scan", || {
         // Both kinds at the same time; Low Energy devices appear in the list as soon as they are heard.
         let le = std::thread::Builder::new().name("qs-le-scan".into()).spawn(|| crate::qs_link::le_search(Duration::from_secs(12)));
         let list = enum_bt_devices(true);
@@ -597,7 +597,7 @@ pub fn bt_start_scan() {
         BT_SCANNING.store(false, Ordering::SeqCst);
         invalidate_panel();
     });
-    if started.is_err() {
+    if !started {
         BT_SCANNING.store(false, Ordering::SeqCst);
     }
 }
@@ -699,7 +699,7 @@ pub fn bt_toggle_or_pair(dev: BtDevice) {
     let name = dev.name.clone();
     if !dev.le.is_empty() {
         set_bt_status(format!("Pairing with {name}..."));
-        let _ = std::thread::Builder::new().name("qs-le-pair".into()).spawn(move || {
+        aether_core::background::aside("qs-le-pair", move || {
             let r = crate::qs_link::le_pair(&dev.le, &name);
             if let Ok(mut g) = bt_auth_sync().0.lock() {
                 g.prompt = None;
@@ -718,7 +718,7 @@ pub fn bt_toggle_or_pair(dev: BtDevice) {
         set_bt_status(format!("Connecting to {name}..."));
     }
 
-    let _ = std::thread::Builder::new().name("qs-bt-act".into()).spawn(move || {
+    aether_core::background::aside("qs-bt-act", move || {
         let mut info = make_bt_info(&dev);
         let msg = if !dev.remembered {
             // Stage 1: Modern WinRT pairing (best for Xbox/DualSense/DualShock/Switch controllers,
@@ -822,7 +822,7 @@ pub fn bt_unpair(dev: BtDevice) {
     }
     let name = dev.name.clone();
     set_bt_status(format!("Removing {name}..."));
-    let _ = std::thread::Builder::new().name("qs-bt-rm".into()).spawn(move || {
+    aether_core::background::aside("qs-bt-rm", move || {
         let rc = if dev.le.is_empty() { unsafe { BluetoothRemoveDevice(&dev.address) } } else { u32::from(!crate::qs_link::le_unpair(&dev.le)) };
         std::thread::sleep(Duration::from_millis(250));
         bt_refresh_fast();
@@ -952,7 +952,7 @@ pub fn vpn_add(new: VpnNew) {
         return;
     }
     vpn_say(format!("Adding {}...", new.name));
-    let started = std::thread::Builder::new().name("qs-vpn-add".into()).spawn(move || {
+    let started = aether_core::background::aside("qs-vpn-add", move || {
         // The texts go along as variables, so nothing in them can be taken for a command.
         const DO: &str = "$ErrorActionPreference='Stop'; $a=@{Name=$env:AE_NAME;ServerAddress=$env:AE_SERVER;TunnelType=$env:AE_KIND;RememberCredential=$true;Force=$true}; if($env:AE_KEY){$a.L2tpPsk=$env:AE_KEY}; try{Add-VpnConnection @a -WarningAction SilentlyContinue}catch{[Console]::Out.Write($_.Exception.Message);exit 1}";
         let out = Command::new("powershell.exe")
@@ -982,7 +982,7 @@ pub fn vpn_add(new: VpnNew) {
         VPN_BUSY.store(false, Ordering::SeqCst);
         vpn_say(said);
     });
-    if started.is_err() {
+    if !started {
         VPN_BUSY.store(false, Ordering::SeqCst);
     }
 }
@@ -1065,7 +1065,7 @@ pub fn vpn_toggle(name: String, disconnect: bool, user: Option<String>, pass: Op
         };
     }
     invalidate_panel();
-    let _ = std::thread::Builder::new().name("qs-vpn".into()).spawn(move || {
+    aether_core::background::aside("qs-vpn", move || {
         let book = vpn_entries().into_iter().find(|v| v.name == name).map(|v| v.book).unwrap_or_default();
         if let (false, Some(u), Some(p)) = (disconnect, &user, &pass) {
             if !u.is_empty() {

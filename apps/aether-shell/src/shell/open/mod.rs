@@ -261,7 +261,7 @@ pub fn open_rest_deliver() {
 /// Run `f` on its own thread with COM, for calls into the shell that can take long.
 pub(crate) fn launch_thread(f: impl FnOnce() + Send + 'static) {
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
-    let _ = std::thread::Builder::new().name("launch".into()).spawn(move || {
+    aether_core::background::aside("launch", move || {
         // SAFETY: COM is balanced on this thread.
         let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
         f();

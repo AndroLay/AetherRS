@@ -10,7 +10,7 @@ pub(super) fn open_setup_if_new() {
     if crate::reg::our_dword("SetupPending") == 0 {
         return;
     }
-    let _ = std::thread::Builder::new().name("first-setup".into()).stack_size(128 * 1024).spawn(|| {
+    aether_core::background::aside("first-setup", || {
         std::thread::sleep(Duration::from_secs(4));
         while unsafe { FindWindowW(w!("AetherRSSetup"), PCWSTR::null()) }.is_ok_and(|h| !h.0.is_null()) {
             std::thread::sleep(Duration::from_secs(2));
@@ -28,7 +28,7 @@ pub(super) fn open_setup_if_new() {
 /// does not link the Windows Package Manager / winget client.
 pub(super) fn spawn_bg_app_update_reminder() {
     use std::os::windows::process::CommandExt;
-    let _ = std::thread::Builder::new().name("app-reminder".into()).stack_size(192 * 1024).spawn(|| {
+    aether_core::background::aside("app-reminder", || {
         std::thread::sleep(Duration::from_secs(5 * 60));
         loop {
             let enabled = aether_core::ini::IniStore::new()
@@ -78,7 +78,7 @@ pub(super) fn spawn_bg_app_update_reminder() {
 /// stays lean and does not link the Settings model or updater client.
 pub fn spawn_bg_auto_update() {
     use std::os::windows::process::CommandExt;
-    let _ = std::thread::Builder::new().name("bg-upd".into()).stack_size(128 * 1024).spawn(|| {
+    aether_core::background::aside("bg-upd", || {
         std::thread::sleep(std::time::Duration::from_secs(18));
         let enabled = crate::ini::IniStore::new()
             .get("shell", "autoupdate")

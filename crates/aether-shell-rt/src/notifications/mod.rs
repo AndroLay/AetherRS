@@ -90,7 +90,7 @@ pub fn start(msg: HWND) {
     HWND_MSG.store(msg.0 as isize, Ordering::SeqCst);
     if !HIST_STARTED.swap(true, Ordering::SeqCst) {
         history::history_load();
-        let _ = std::thread::Builder::new().name("notif-history".into()).stack_size(256 * 1024).spawn(history::history_saver);
+        aether_core::background::aside("notif-history", history::history_saver);
     }
     let on = crate::prefs::ini_int("shell", "notchnotif", 1) != 0;
     // Without a notch they come as cards (`popups`), so Windows' own banners are not needed either.
@@ -116,10 +116,9 @@ pub fn start(msg: HWND) {
             WAKE.store(h.0 as isize, Ordering::SeqCst);
         }
     }
-    let _ = std::thread::Builder::new()
-        .name("w12-notif".into())
-        .stack_size(512 * 1024)
-        .spawn(worker::worker_main);
+    if !aether_core::background::aside("w12-notif", worker::worker_main) {
+        RUNNING.store(false, Ordering::SeqCst);
+    }
 }
 
 /// UI thread (WM_W12_NOTIF): passes queued notifications to the notch and adds them to the Notification Center's

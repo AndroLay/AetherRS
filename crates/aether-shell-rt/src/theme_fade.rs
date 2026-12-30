@@ -42,7 +42,7 @@ pub fn set_dark(apps: bool, system: bool) -> bool {
     let (tx, rx) = std::sync::mpsc::channel::<bool>();
     let (told, heard) = std::sync::mpsc::channel::<()>();
     if covered {
-        let started = std::thread::Builder::new().name("theme-fade".into()).stack_size(256 * 1024).spawn(move || {
+        let started = aether_core::background::aside("theme-fade", move || {
             let cover = if game_in_front() { None } else { Cover::new() };
             let _ = tx.send(true);
             if let Some(c) = cover {
@@ -55,7 +55,7 @@ pub fn set_dark(apps: bool, system: bool) -> bool {
             }
             RUNNING.store(false, Ordering::SeqCst);
         });
-        if started.is_err() {
+        if !started {
             RUNNING.store(false, Ordering::SeqCst);
         } else {
             let _ = rx.recv_timeout(Duration::from_millis(250));
@@ -63,7 +63,7 @@ pub fn set_dark(apps: bool, system: bool) -> bool {
     }
     let ok = reg::set_dword(COLORS, "AppsUseLightTheme", u32::from(!apps)) && reg::set_dword(COLORS, "SystemUsesLightTheme", u32::from(!system));
     // Telling every window can take a while when one of them hangs; the taskbar must not wait for that.
-    let _ = std::thread::Builder::new().name("theme-tell".into()).stack_size(128 * 1024).spawn(move || {
+    aether_core::background::aside("theme-tell", move || {
         tell("ImmersiveColorSet");
         std::thread::sleep(REPAINT);
         let _ = told.send(());
@@ -78,7 +78,7 @@ pub fn transparency() -> bool {
 
 pub fn set_transparency(on: bool) {
     if reg::set_dword(COLORS, "EnableTransparency", u32::from(on)) {
-        let _ = std::thread::Builder::new().name("theme-tell".into()).stack_size(128 * 1024).spawn(|| tell("ImmersiveColorSet"));
+        aether_core::background::aside("theme-tell", || tell("ImmersiveColorSet"));
     }
 }
 

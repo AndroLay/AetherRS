@@ -448,7 +448,7 @@ pub fn desk_wall_load() {
     // the new value = the old one + 1.
     job.gen = WALL_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
     // When the thread can't start, the closure and its job are dropped.
-    let _ = std::thread::Builder::new().spawn(move || wall_thread(job));
+    aether_core::background::aside("wallpaper", move || wall_thread(job));
 }
 
 /// The first picture is on the screen: from now on pictures are made in the background, without hurry.

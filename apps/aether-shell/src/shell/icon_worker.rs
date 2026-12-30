@@ -89,7 +89,7 @@ pub fn ask(whose: Whose, from: Vec<Place>, px: i32) {
         }
     }
     let (tx, rx) = channel::<Job>();
-    let started = std::thread::Builder::new().name("icons".into()).spawn(move || {
+    let started = aether_core::background::aside("icons", move || {
         // SAFETY: balanced below; the thread uses only its own objects.
         let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
         loop {
@@ -117,7 +117,7 @@ pub fn ask(whose: Whose, from: Vec<Place>, px: i32) {
             unsafe { CoUninitialize() };
         }
     });
-    if started.is_ok() && tx.send(job).is_ok() {
+    if started && tx.send(job).is_ok() {
         *line = Some(tx);
     }
 }

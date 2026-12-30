@@ -389,10 +389,8 @@ fn tick(h: HWND) {
             });
             if let Some((area, stop, discard, sound, mic)) = begun {
                 let bar = h.0 as isize;
-                let spawned = std::thread::Builder::new()
-                    .name("aether-screen-rec".into())
-                    .spawn(move || worker(area, stop, discard, bar, sound, mic));
-                if spawned.is_err() {
+                let spawned = aether_core::background::aside("aether-screen-rec", move || worker(area, stop, discard, bar, sound, mic));
+                if !spawned {
                     let _ = unsafe { DestroyWindow(h) };
                     crate::shell::toast::hk_toast("Couldn't start the recording", 0xE783);
                     return;

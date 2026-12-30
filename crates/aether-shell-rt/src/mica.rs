@@ -525,7 +525,7 @@ pub fn mica_ahead(done: u32) -> bool {
                 let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(HWND(to as *mut _)), done, WPARAM(0), LPARAM(0));
             }
         };
-        if std::thread::Builder::new().name("wallpaper-glass".into()).spawn(run).is_err() {
+        if !aether_core::background::aside("wallpaper-glass", run) {
             BUSY.store(false, Ordering::Release);
             return true;
         }

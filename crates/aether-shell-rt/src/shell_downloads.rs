@@ -480,7 +480,7 @@ fn age(t: std::time::SystemTime) -> String {
 
 /// Read the newest finished files in the background; the notch is drawn again when they are known.
 pub fn look_finished() {
-    let _ = std::thread::Builder::new().name("downloads-done".into()).spawn(|| {
+    aether_core::background::aside("downloads-done", || {
         let Some(dir) = folder() else { return };
         let Ok(rd) = std::fs::read_dir(&dir) else { return };
         let dismissed: BTreeSet<String> = DISMISSED.lock().map(|g| g.clone()).unwrap_or_default();

@@ -33,7 +33,7 @@ pub fn watch_programs() {
     let msg = MSG.get().0 as isize;
     crate::nl_json::probe_installed();
     ONCE.call_once(|| {
-        let _ = std::thread::Builder::new().name("app-list".into()).stack_size(128 * 1024).spawn(move || watch_places(msg));
+        aether_core::background::aside("app-list", move || watch_places(msg));
     });
 }
 

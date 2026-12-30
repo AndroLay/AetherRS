@@ -144,7 +144,7 @@ pub fn watch(h: HWND) {
     {
         return;
     }
-    std::thread::spawn(move || {
+    let started = aether_core::background::aside("dialog-watch", move || {
         let h = hw(raw);
         for _ in 0..50 {
             if kind_of(h).is_some() {
@@ -158,6 +158,9 @@ pub fn watch(h: HWND) {
         }
         let _ = WATCHED.compare_exchange(raw, 0, Ordering::Relaxed, Ordering::Relaxed);
     });
+    if !started {
+        WATCHED.store(0, Ordering::Relaxed);
+    }
 }
 
 fn take_over(h: HWND) {

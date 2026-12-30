@@ -130,7 +130,7 @@ pub fn looking() -> bool {
 /// Something short in the background, and the list again a moment later.
 fn act(h: HWND, f: impl FnOnce(&Wlan) + Send + 'static) {
     WND.store(h.0 as isize, Ordering::SeqCst);
-    let _ = std::thread::Builder::new().name("wifi-act".into()).spawn(move || {
+    aether_core::background::aside("wifi-act", move || {
         if let Ok(w) = open() {
             f(&w);
             std::thread::sleep(Duration::from_millis(700));
@@ -355,7 +355,7 @@ pub fn look(h: HWND) {
         }
         BUSY.store(false, Ordering::SeqCst);
     };
-    if std::thread::Builder::new().name("wifi-look".into()).spawn(work).is_err() {
+    if !aether_core::background::aside("wifi-look", work) {
         BUSY.store(false, Ordering::SeqCst);
     }
 }
@@ -396,7 +396,7 @@ pub fn join(h: HWND, net: Net, password: String) {
         });
         tell();
     };
-    if std::thread::Builder::new().name("wifi-join".into()).spawn(work).is_err() {
+    if !aether_core::background::aside("wifi-join", work) {
         shared(|s| s.joining = None);
     }
 }

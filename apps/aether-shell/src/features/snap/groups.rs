@@ -287,7 +287,7 @@ pub fn snap_on_window_closed(closed: HWND) {
     crate::shell::other_windows::activate_window(primary);
     // Async safety net: Windows may finish cross-process focus transfer ~40ms after destroy; re-assert sibling Z-order once.
     let surv_raw: Vec<isize> = survivors.iter().map(|x| x.0 as isize).collect();
-    std::thread::spawn(move || {
+    aether_core::background::aside("snap-order", move || {
         std::thread::sleep(std::time::Duration::from_millis(55));
         let p = HWND(surv_raw[0] as *mut c_void);
         if !unsafe { IsWindow(Some(p)) }.as_bool() || is_iconic(p) {

@@ -773,33 +773,30 @@ pub fn detect_vendor_apps() -> Vec<(String, PathBuf)> {
 
 /// Event-driven waiter on the local print spooler (zero polling!). Calls `on_change` whenever a printer or job changes.
 pub fn watch_spooler(on_change: impl Fn() + Send + 'static) {
-    let _ = std::thread::Builder::new()
-        .name("aether-spool-watch".into())
-        .stack_size(256 * 1024)
-        .spawn(move || {
-            use windows::Win32::Foundation::{WAIT_OBJECT_0};
-            use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
-            let Some(h) = open_printer(None, false) else { return };
-            // SAFETY: local print server handle, closed when `h` drops.
-            let ch = unsafe { FindFirstPrinterChangeNotification(h.0, PRINTER_CHANGE_WATCH_ALL, 0, std::ptr::null_mut()) };
-            if ch.is_null() || ch as isize == -1 {
-                return;
+    aether_core::background::aside("aether-spool-watch", move || {
+        use windows::Win32::Foundation::{WAIT_OBJECT_0};
+        use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+        let Some(h) = open_printer(None, false) else { return };
+        // SAFETY: local print server handle, closed when `h` drops.
+        let ch = unsafe { FindFirstPrinterChangeNotification(h.0, PRINTER_CHANGE_WATCH_ALL, 0, std::ptr::null_mut()) };
+        if ch.is_null() || ch as isize == -1 {
+            return;
+        }
+        loop {
+            let wait = unsafe { WaitForSingleObject(HANDLE(ch), INFINITE) };
+            if wait != WAIT_OBJECT_0 {
+                break;
             }
-            loop {
-                let wait = unsafe { WaitForSingleObject(HANDLE(ch), INFINITE) };
-                if wait != WAIT_OBJECT_0 {
-                    break;
-                }
-                let mut changed = 0u32;
-                let ok = unsafe { FindNextPrinterChangeNotification(ch, &mut changed, std::ptr::null_mut(), std::ptr::null_mut()) };
-                on_change();
-                if ok == 0 {
-                    break;
-                }
+            let mut changed = 0u32;
+            let ok = unsafe { FindNextPrinterChangeNotification(ch, &mut changed, std::ptr::null_mut(), std::ptr::null_mut()) };
+            on_change();
+            if ok == 0 {
+                break;
             }
-            // SAFETY: closes change notification handle.
-            unsafe { FindClosePrinterChangeNotification(ch) };
-        });
+        }
+        // SAFETY: closes change notification handle.
+        unsafe { FindClosePrinterChangeNotification(ch) };
+    });
 }
 
 // ---- 3D Printers (USB-serial bridges) & Slicer Recognition ----

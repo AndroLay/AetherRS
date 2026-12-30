@@ -47,6 +47,6 @@ pub fn look() {
 /// Bring the list of file names up to date in a program of its own. Start's own index opens with the first search.
 pub fn index_file_names() {
     if !later(FILE_NAMES) {
-        let _ = std::thread::Builder::new().name("launch".into()).spawn(crate::pcindex::build_aside);
+        aether_core::background::aside("launch", crate::pcindex::build_aside);
     }
 }
