@@ -1,14 +1,15 @@
-//! Designs with one large thing in them: the time, with the week under it.
+//! Designs with one large thing in them: the time with the week under it, the day with the month under it.
 
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use crate::widget_logic as wl;
 use crate::drawing::{fill_rr, measure_number, rf};
 use crate::prelude::*;
 use crate::win::sf;
-use super::face_calendar::civil_from_days;
+use super::face_calendar::{cal_month, civil_from_days, month_arrows, month_days};
 use super::face_clock::{month, time_parts, wday, wday_letter};
 use super::face_online::weather_corner;
 use super::kit::{Al, BOLD, Cx, REG, SEMI, col, wf};
+use super::state::WG;
 
 /// A mark that stands out, and the colour of what is written on it: the chosen accent, otherwise the colour of the text
 /// itself. So it can be told apart on any wallpaper.
@@ -61,6 +62,40 @@ pub(super) fn x_clock_big(c: &mut Cx) {
     }
     c.hit(rf(0.0, sf(103.0), c.w, c.h), "wx:calendar");
     c.bg = Some("app:clock".into());
+}
+
+/// Today: the day as large as it goes, the month, and what comes next.
+pub(super) fn x_today_big(c: &mut Cx) {
+    let t = unsafe { GetLocalTime() };
+    let r = c.wd() - 8.0;
+    c.t(&wday(t.wDayOfWeek as i32, true).to_uppercase(), 11.5, SEMI, Al::L, [14.0, 9.0, r, 26.0], c.pal.sub);
+    c.t(&t.wDay.to_string(), 88.0, BOLD, Al::L, [9.0, 14.0, r + 8.0, 112.0], c.pal.text);
+    c.t(&month(t.wMonth as i32).to_uppercase(), 15.0, SEMI, Al::L, [14.0, 106.0, r, 126.0], c.pal.text);
+    if let Some((e, _)) = crate::calendar_sync::upcoming_list(1).into_iter().find(|(_, today)| *today) {
+        let line = format!("{}  {}", e.time_label(), e.title);
+        c.t(crate::lang::keep(&line), 11.0, REG, Al::L, [14.0, 126.0, r, 143.0], c.pal.sub);
+    }
+    c.bg = Some("wx:calendar".into());
+}
+
+/// The month with today's day large above it. In another month its name takes that place.
+pub(super) fn x_month_big(c: &mut Cx) {
+    let t = unsafe { GetLocalTime() };
+    let (y, m) = cal_month();
+    let r = c.wd() - 16.0;
+    month_arrows(c, r);
+    WG.month.head.set(rf(sf(12.0), sf(6.0), c.w - sf(80.0), sf(82.0)));
+    if (y, m) == (t.wYear as i32, t.wMonth as i32) {
+        let day = t.wDay.to_string();
+        c.t(&day, 66.0, BOLD, Al::L, [11.0, 4.0, 130.0, 82.0], c.pal.text);
+        let x = 11.0 + measure_number(&day, wf(66.0 * c.fscale, BOLD, Al::L).as_ref()) / sf(1.0) + 11.0;
+        c.t(&month(m).to_uppercase(), 16.0, SEMI, Al::L, [x, 26.0, r, 47.0], c.pal.text);
+        c.t(&format!("{}, {y}", wday(t.wDayOfWeek as i32, true)), 12.0, REG, Al::L, [x, 46.0, r, 64.0], c.pal.sub);
+    } else {
+        c.t(&month(m), 30.0, BOLD, Al::L, [15.0, 14.0, r - 60.0, 54.0], c.pal.text);
+        c.t(&y.to_string(), 13.0, REG, Al::L, [16.0, 54.0, r, 73.0], c.pal.sub);
+    }
+    month_days(c, (y, m), 86.0, badge(c));
 }
 
 #[cfg(test)]

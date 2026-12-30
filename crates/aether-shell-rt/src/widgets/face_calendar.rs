@@ -45,7 +45,8 @@ impl MonthState {
     }
 }
 
-fn cal_month() -> (i32, i32) {
+/// The month that is shown: this one, or another after a click on the arrows.
+pub(super) fn cal_month() -> (i32, i32) {
     let st = unsafe { GetLocalTime() };
     let t = st.wYear as i32 * 12 + (st.wMonth as i32 - 1) + WG.month.offset.get();
     (t.div_euclid(12), t.rem_euclid(12) + 1)
@@ -89,32 +90,43 @@ pub(super) fn cal_rows() -> i32 {
 pub(super) fn x_month(c: &mut Cx) {
     let (y, m) = cal_month();
     let r = c.wd() - 16.0;
+    month_arrows(c, r);
     c.t(&month(m as i32), 15.0, BOLD, Al::L, [18.0, 11.0, 160.0, 35.0], c.accent());
     let mw = measure_text(&month(m as i32), wf(15.0, BOLD, Al::L).as_ref()) / sf(1.0);
     c.t(&y.to_string(), 15.0, REG, Al::L, [18.0 + mw + 6.0, 11.0, r - 64.0, 35.0], c.pal.sub);
     WG.month.head.set(rf(sf(16.0), sf(8.0), c.w - sf(80.0), sf(38.0)));
+    month_days(c, (y, m), 42.0, (c.accent(), col(0xFFFFFF)));
+}
+
+/// The arrows to the month before and after, at the upper right; `r` = the right edge (DIP).
+pub(super) fn month_arrows(c: &Cx, r: f32) {
     for (cell, l, g) in [(&WG.month.prev, r - 54.0, 0xE76Bu16), (&WG.month.next, r - 24.0, 0xE76C)] {
         cell.set(rf(sf(l), sf(10.0), sf(l + 26.0), sf(36.0)));
         glyph(g, TF_GLYPH_SM.borrow().as_ref(), sf(l + 13.0), sf(23.0), sf(9.0), c.pal.sub, 1.0);
     }
+}
+
+/// The days of a month from `top` (DIP) down: a line of letters, then rows of 26. `mark` = the disc on today and the
+/// colour on it.
+pub(super) fn month_days(c: &Cx, (y, m): (i32, i32), top: f32, mark: (D2D1_COLOR_F, D2D1_COLOR_F)) {
     let cw = (c.wd() - 24.0) / 7.0;
     for i in 0..7 {
         let cx = 12.0 + cw * (i as f32 + 0.5);
-        c.t(&wday_letter(i), 10.5, SEMI, Al::C, [cx - 16.0, 42.0, cx + 16.0, 60.0], c.pal.sub);
+        c.t(&wday_letter(i), 10.5, SEMI, Al::C, [cx - 16.0, top, cx + 16.0, top + 18.0], c.pal.sub);
     }
     let now = unsafe { GetLocalTime() };
     let first = first_dow(y, m);
     for d in 1..=days_in(y, m) {
         let cell = first + d - 1;
         let (row, dow) = (cell / 7, cell % 7);
-        let (cx, cy) = (12.0 + cw * (dow as f32 + 0.5), 64.0 + row as f32 * 26.0 + 13.0);
+        let (cx, cy) = (12.0 + cw * (dow as f32 + 0.5), top + 22.0 + row as f32 * 26.0 + 13.0);
         let today = (now.wYear as i32, now.wMonth as i32, now.wDay as i32) == (y, m, d);
         if today {
-            disc(sf(cx), sf(cy), sf(12.0), c.accent());
+            disc(sf(cx), sf(cy), sf(12.0), mark.0);
         } else if crate::calendar_sync::has_events_on(y, m as u8, d as u8) {
             disc(sf(cx), sf(cy + 11.0), sf(1.7), c.tint(BLUE));
         }
-        let ink = if today { col(0xFFFFFF) } else if dow == 0 || dow == 6 { c.pal.sub } else { c.pal.text };
+        let ink = if today { mark.1 } else if dow == 0 || dow == 6 { c.pal.sub } else { c.pal.text };
         c.t(&d.to_string(), 12.0, if today { BOLD } else { REG }, Al::C, [cx - 16.0, cy - 11.0, cx + 16.0, cy + 11.0], ink);
     }
 }

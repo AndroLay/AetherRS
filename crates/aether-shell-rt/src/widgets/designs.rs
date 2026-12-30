@@ -1,6 +1,7 @@
 //! Which designs a widget has. The first is the one it always had; the others are chosen in Edit Desktop or its menu.
 
-use super::face_big::x_clock_big;
+use super::face_big::{x_clock_big, x_month_big, x_today_big};
+use super::face_calendar::cal_rows;
 use super::history::wg_kind;
 use super::kit::Cx;
 
@@ -8,6 +9,7 @@ use super::kit::Cx;
 pub(super) fn designs_of(id: &str) -> &'static [&'static str] {
     match wg_kind(id) {
         "clock" => &["Classic", "Large time"],
+        "today" | "calendar" => &["Classic", "Large date"],
         _ => &[],
     }
 }
@@ -16,6 +18,8 @@ pub(super) fn designs_of(id: &str) -> &'static [&'static str] {
 pub(super) fn design_size(id: &str, design: u8) -> Option<(f32, f32)> {
     Some(match (wg_kind(id), design) {
         ("clock", 1) => (316.0, 158.0),
+        ("today", 1) => (150.0, 150.0),
+        ("calendar", 1) => (300.0, 120.0 + cal_rows() as f32 * 26.0),
         _ => return None,
     })
 }
@@ -24,6 +28,8 @@ pub(super) fn design_size(id: &str, design: u8) -> Option<(f32, f32)> {
 pub(super) fn draw_design(id: &str, c: &mut Cx) -> bool {
     match (id, c.style.design) {
         ("clock", 1) => x_clock_big(c),
+        ("today", 1) => x_today_big(c),
+        ("calendar", 1) => x_month_big(c),
         _ => return false,
     }
     true
