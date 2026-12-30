@@ -2,7 +2,7 @@
 
 use crate::bar::PanHitRec;
 use crate::drawing::{
-    BR, D2D, RT, RT_GEN, TF_GLYPH_SM, TF_SS, TF_XS, bt_card, fill_rr, glyph, measure_text, rf, rgba, set_color, text,
+    BR, D2D, RT, RT_GEN, TF_GLYPH_SM, TF_SS, TF_XS, bt_card, fill_rr, glyph, measure_text, rf, rgba, round_ends, set_color, text,
     wf_text_c,
 };
 use crate::notch::state::NT_MAXHIT;
@@ -155,23 +155,6 @@ pub(super) fn nt_ring(cx: f32, cy: f32, r: f32, sw: f32, frac: f32, c: D2D1_COLO
         nt_draw_ellipse(&e, sw);
         return;
     }
-    let need_style = NOTCH.round_ends.borrow().is_none();
-    if need_style {
-        let sp = D2D1_STROKE_STYLE_PROPERTIES {
-            startCap: D2D1_CAP_STYLE_ROUND,
-            endCap: D2D1_CAP_STYLE_ROUND,
-            dashCap: D2D1_CAP_STYLE_ROUND,
-            lineJoin: D2D1_LINE_JOIN_ROUND,
-            miterLimit: 10.0,
-            dashStyle: D2D1_DASH_STYLE_SOLID,
-            dashOffset: 0.0,
-        };
-        let made = match D2D.borrow().as_ref() {
-            Some(d2d) => unsafe { d2d.CreateStrokeStyle(&sp, None::<&[f32]>) }.ok(),
-            None => None,
-        };
-        *NOTCH.round_ends.borrow_mut() = made;
-    }
     thread_local! {
         static NT_ARC_CACHE: RefCell<Option<(i32, [i32; 4], ID2D1PathGeometry)>> = const { RefCell::new(None) };
     }
@@ -215,7 +198,7 @@ pub(super) fn nt_ring(cx: f32, cy: f32, r: f32, sw: f32, frac: f32, c: D2D1_COLO
     let Some(pg) = pg else { return };
     let rt_g = RT.borrow();
     let br_g = BR.borrow();
-    let round_g = NOTCH.round_ends.borrow();
+    let round_g = round_ends();
     if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
         let brush: &ID2D1Brush = br;
         let geo: &ID2D1Geometry = &pg;

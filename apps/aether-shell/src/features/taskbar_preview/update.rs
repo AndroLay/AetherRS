@@ -106,7 +106,7 @@ impl Preview {
 mod tests {
     use windows::Win32::Foundation::{POINT, RECT};
 
-    use super::super::state::{front_first, preview_layout, MAX_VISIBLE};
+    use super::super::state::{front_first, preview_layout, Sizes, MAX_VISIBLE};
     use super::*;
 
     const AT: Anchor = Anchor { app: 3, x: 500, y: 1000, below: false };
@@ -115,12 +115,18 @@ mod tests {
         HWND(k as *mut _)
     }
 
-    /// A preview of `count` windows with the numbers 1, 2, ... Cards are 200 x 140, 8 apart, 10 from the edge.
+    /// Cards are 8 apart and 10 from the edge.
+    fn sizes(scale: f32) -> Sizes {
+        let s = |v: f32| (v * scale).round() as i32;
+        Sizes::new(s(200.0), s)
+    }
+
+    /// A preview of `count` windows with the numbers 1, 2, ...
     fn shown(count: usize, offset: usize) -> Preview {
         let all_wins: Vec<HWND> = (1..=count).map(win).collect();
-        let (w, h, rects) = preview_layout(count, 200, 140, 10, 8, 20);
+        let (w, h, rects) = preview_layout(count, &sizes(1.0));
         let cards = all_wins.iter().skip(offset).zip(rects);
-        let cards = cards.map(|(&src, (card_r, close_r))| Card { src, thumb: 7, title: String::new(), card_r, close_r }).collect();
+        let cards = cards.map(|(&src, (card_r, close_r))| Card { src, thumb: 7, title: String::new(), card_r, close_r, picture: RECT::default() }).collect();
         let nav = |l| if count > MAX_VISIBLE { RECT { left: l, top: h, right: l + 44, bottom: h + 20 } } else { RECT::default() };
         let (nav_l, nav_r) = (nav(10), nav(w - 54));
         Preview { open: Some(Open { window: win(99), anchor: AT, all_wins, offset, nav_l, nav_r, cards, hot: None, tracking: false }) }
@@ -133,6 +139,21 @@ mod tests {
         assert!(matches!(&todo[..], [Effect::Close { cards, .. }, Effect::Activate(w)] if cards.len() == 2 && *w == win(2)));
         // What Windows still sends to the window finds nothing.
         assert!(p.click(300, 100).is_empty() && p.close().is_empty() && p.moved(1, 1) == Moved::default());
+    }
+
+    #[test]
+    fn the_x_is_in_the_middle_of_the_head_at_every_scale() {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 3.0] {
+            let z = sizes(scale);
+            let (_, _, rects) = preview_layout(1, &z);
+            let (card, x) = rects[0];
+            let (above, below) = (x.top - card.top, card.top + z.head - x.bottom);
+            assert!((above - below).abs() <= 1 && x.right - x.left == x.bottom - x.top, "{scale}");
+            assert_eq!(card.right - x.right, z.edge);
+            let p = z.picture(&card);
+            assert_eq!((p.left - card.left, card.right - p.right, card.bottom - p.bottom), (z.edge, z.edge, z.edge));
+            assert!(p.top >= x.bottom, "{scale}");
+        }
     }
 
     #[test]

@@ -53,7 +53,6 @@ pub(super) struct Notch {
     pub(super) origin_y: Cell<f32>,
     pub(super) started_at: Cell<u64>,
     pub(super) seconds: Cell<u32>,
-    pub(super) round_ends: RefCell<Option<ID2D1StrokeStyle>>,
     /// X of the last click (window coordinates) for seeking on the progress bar (NI_SEEK).
     pub(super) click_x: Cell<f32>,
     /// The cards on the main page and where they stand, for the right mouse button.
@@ -93,7 +92,6 @@ impl Notch {
             origin_y: Cell::new(0.0),
             started_at: Cell::new(0),
             seconds: Cell::new(0),
-            round_ends: RefCell::new(None),
             click_x: Cell::new(0.0),
             columns: RefCell::new(Vec::new()),
             full_screen: Cell::new(0),

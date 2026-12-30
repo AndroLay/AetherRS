@@ -604,7 +604,6 @@ pub fn notch_destroy() {
         let _ = unsafe { DestroyWindow(h) };
     }
     NT_WND.set(HWND(std::ptr::null_mut()));
-    *NOTCH.round_ends.borrow_mut() = None;
 }
 
 /// Zero-cost periodic liveness check (every 10 s): only acts if the notch window was lost or polling stopped.

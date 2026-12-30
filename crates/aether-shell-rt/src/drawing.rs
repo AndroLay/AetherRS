@@ -227,6 +227,41 @@ pub fn stroke_rr(l: f32, t: f32, r: f32, b: f32, rad: f32, c: D2D1_COLOR_F, mul:
     }
 }
 
+/// Lines with round ends and corners. Made once: it belongs to `D2D`, not to a target.
+pub fn round_ends() -> Option<ID2D1StrokeStyle> {
+    thread_local! {
+        static STYLE: RefCell<Option<ID2D1StrokeStyle>> = const { RefCell::new(None) };
+    }
+    STYLE.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if kept.is_none() {
+            let look = D2D1_STROKE_STYLE_PROPERTIES {
+                startCap: D2D1_CAP_STYLE_ROUND,
+                endCap: D2D1_CAP_STYLE_ROUND,
+                dashCap: D2D1_CAP_STYLE_ROUND,
+                lineJoin: D2D1_LINE_JOIN_ROUND,
+                miterLimit: 10.0,
+                dashStyle: D2D1_DASH_STYLE_SOLID,
+                dashOffset: 0.0,
+            };
+            // SAFETY: `look` lives during the call.
+            *kept = D2D.borrow().as_ref().and_then(|f| unsafe { f.CreateStrokeStyle(&look, None) }.ok());
+        }
+        kept.clone()
+    })
+}
+
+/// A line with round ends.
+pub fn line_round(x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: D2D1_COLOR_F) {
+    set_color(c, 1.0);
+    let style = round_ends();
+    let (rt_g, br_g) = (RT.borrow(), BR.borrow());
+    if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
+        // SAFETY: drawing into the current target, between BeginDraw and EndDraw.
+        unsafe { rt.DrawLine(v2(x0, y0), v2(x1, y1), br, w, style.as_ref()) };
+    }
+}
+
 /// text with `DrawText` (CLIP, NATURAL). Skipped when the string or format is empty.
 #[allow(clippy::too_many_arguments)]
 pub fn text(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F, mul: f32) {

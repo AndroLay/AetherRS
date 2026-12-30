@@ -13,7 +13,7 @@ use aether_shell_rt::programs::APPS;
 use aether_shell_rt::win::{HI, reg_class, s};
 use crate::shell::other_windows;
 use super::{view, with};
-use super::state::{Anchor, Card, MAX_TRACKED, MAX_VISIBLE, Open, front_first, preview_layout};
+use super::state::{Anchor, Card, MAX_TRACKED, MAX_VISIBLE, Open, Sizes, front_first, preview_layout};
 use super::update::Effect;
 
 const CLASS: PCWSTR = w!("AetherRSTaskPreview");
@@ -129,18 +129,14 @@ fn show(anchor: Anchor, req_off: usize) -> bool {
 
     let mon = crate::shell::monitors::target_monitor().monitor;
     let mon_w = (mon.right - mon.left).max(s(240.0));
-    let pad = s(10.0);
-    let gap = s(8.0);
-    let close_sz = s(20.0);
-    let head_h = s(26.0);
     let has_scroll = all_wins.len() > MAX_VISIBLE;
     let nav_h = if has_scroll { s(26.0) } else { 0 };
     let vis_wins: Vec<HWND> = all_wins.iter().copied().skip(scroll_off).take(MAX_VISIBLE).collect();
     let n_cards = vis_wins.len().clamp(1, MAX_VISIBLE) as i32;
-    let max_card_w = ((mon_w - s(20.0) - pad * 2 - (n_cards - 1) * gap) / n_cards).clamp(s(120.0), s(212.0));
-    let card_w = s(212.0).min(max_card_w);
-    let card_h = s(144.0);
-    let (tw, base_th, rects) = preview_layout(vis_wins.len(), card_w, card_h, pad, gap, close_sz);
+    let mut sizes = Sizes::new(0, s);
+    let pad = sizes.pad;
+    sizes.card_w = ((mon_w - s(20.0) - pad * 2 - (n_cards - 1) * sizes.gap) / n_cards).clamp(s(120.0), s(212.0));
+    let (tw, base_th, rects) = preview_layout(vis_wins.len(), &sizes);
     let th = base_th + nav_h;
 
     let min_x = mon.left + s(6.0);
@@ -186,14 +182,10 @@ fn show(anchor: Anchor, req_off: usize) -> bool {
     let mut cards = Vec::with_capacity(vis_wins.len());
     for (&w, (card_r, close_r)) in vis_wins.iter().zip(rects.into_iter()) {
         let thumb = unsafe { DwmRegisterThumbnail(hwnd, w) }.unwrap_or(0);
+        let mut picture = RECT::default();
         if thumb != 0 {
-            let dest_area = RECT {
-                left: card_r.left + s(6.0),
-                top: card_r.top + head_h + s(2.0),
-                right: card_r.right - s(6.0),
-                bottom: card_r.bottom - s(6.0),
-            };
-            let dst = fit_thumb_rect(thumb, dest_area);
+            let dst = fit_thumb_rect(thumb, sizes.picture(&card_r));
+            picture = dst;
             let props = DWM_THUMBNAIL_PROPERTIES {
                 dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
                 rcDestination: dst,
@@ -210,6 +202,7 @@ fn show(anchor: Anchor, req_off: usize) -> bool {
             title: win_title(w),
             card_r,
             close_r,
+            picture,
         });
     }
 

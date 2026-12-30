@@ -13,6 +13,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- Pictures of windows above the taskbar show the icon of the program, and the X stands exactly in the middle of its button at every screen scaling.
 - The Start button shows the logo of AetherRS on new installations. The other sign is a grid of nine dots now; whoever had AetherRS before keeps it until they choose. Themes leave the Start button alone.
 - Some built-in themes have new names: *Aether Mist* and *Familiar Classic*. Your look stays the same, and links to the old names still work.
 - The themes in *Settings > Store & Add-ons* can be used again; four of them led nowhere.

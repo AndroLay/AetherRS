@@ -180,13 +180,13 @@ fn bluetooth_pairing_api_loads_from_bthprops_never_error_127() {
 #[test]
 fn taskbar_preview_layout_photos_sort_and_action_history() {
     use aether_rs::photos::{sort_photo_list, SortMode};
-    use aether_rs::features::taskbar_preview::preview_layout;
+    use aether_rs::features::taskbar_preview::{preview_layout, Sizes};
 
     // Part E3 / 71-19: Taskbar live preview caps visible DWM cards at 4 (scrollable up to 20 windows) and keeps close inside each card.
-    let (tw, th, rects) = preview_layout(8, 200, 140, 10, 8, 20);
+    let (tw, th, rects) = preview_layout(8, &Sizes::new(200, |v| v as i32));
     assert_eq!(rects.len(), 4);
     assert_eq!(tw, 10 * 2 + 4 * 200 + 3 * 8);
-    assert_eq!(th, 10 * 2 + 140);
+    assert_eq!(th, 10 * 2 + 150);
     for (card, close) in &rects {
         assert!(close.left >= card.left && close.right <= card.right);
         assert!(close.top >= card.top && close.bottom <= card.bottom);

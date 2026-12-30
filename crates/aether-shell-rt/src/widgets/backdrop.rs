@@ -1,7 +1,7 @@
 //! What is below a widget: glass, colour, border, shadow.
 
 use aether_widget_sdk::{WidgetStyle, WidgetSurface};
-use crate::drawing::{BR, D2D, RT, fill_rr, rf, rgba, set_color};
+use crate::drawing::{BR, D2D, RT, fill_rr, rf, rgba, round_ends, set_color};
 use crate::mica::{mica_fill, surface};
 use crate::prelude::*;
 use crate::theme::{LIGHT, PALETTE, Palette};
@@ -83,23 +83,7 @@ pub(super) fn ring_colored(cx: f32, cy: f32, r: f32, v: f32, stroke_col: D2D1_CO
         let _ = sk.Close();
     }
 
-    let props = D2D1_STROKE_STYLE_PROPERTIES {
-        startCap: D2D1_CAP_STYLE_ROUND,
-        endCap: D2D1_CAP_STYLE_ROUND,
-        dashCap: D2D1_CAP_STYLE_ROUND,
-        lineJoin: D2D1_LINE_JOIN_ROUND,
-        miterLimit: 10.0,
-        dashStyle: D2D1_DASH_STYLE_SOLID,
-        dashOffset: 0.0,
-    };
-    let ss = {
-        let d = D2D.borrow();
-        let Some(f) = d.as_ref() else { return };
-        match unsafe { f.CreateStrokeStyle(&props, None) } {
-            Ok(s) => s,
-            Err(_) => return,
-        }
-    };
+    let Some(ss) = round_ends() else { return };
 
     set_color(stroke_col, 1.0);
     let rt_g = RT.borrow();

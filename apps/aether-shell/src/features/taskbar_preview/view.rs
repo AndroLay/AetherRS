@@ -1,10 +1,12 @@
 //! Draws the cards.
 
-use aether_shell_rt::drawing::{MEMDC, RT, TF_S, TF_SC, TF_XS, TF_XSC, create_target, ensure_mem, fill_rr, rgba, text};
+use aether_shell_rt::drawing::{MEMDC, RT, TF_SC, TF_XS, TF_XSC, create_target, ensure_mem, fill_rr, line_round, rgba, stroke_rr, text};
+use aether_shell_rt::icons::draw_icon_at_ok;
 use aether_shell_rt::mica::{mica_begin, surface};
 use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
 use aether_shell_rt::theme::PALETTE;
-use aether_shell_rt::win::{s, sf};
+use aether_shell_rt::win::sf;
 use super::with;
 use super::state::{Hit, MAX_VISIBLE, Open};
 
@@ -54,7 +56,6 @@ pub(super) fn paint(h: HWND) {
 
 fn cards(o: &Open) {
     let p = *PALETTE.borrow();
-    let head_h = sf(26.0);
     for (i, c) in o.cards.iter().enumerate() {
         let hot = matches!(o.hot, Some(Hit::Card(k) | Hit::Close(k)) if k == i);
         let bg = if hot { p.hover } else { p.chip };
@@ -67,16 +68,19 @@ fn cards(o: &Open) {
             bg,
             if hot { 0.85 } else { 0.55 },
         );
-        text(
-            &c.title,
-            TF_XS.borrow().as_ref(),
-            (c.card_r.left + s(8.0)) as f32,
-            (c.card_r.top + s(3.0)) as f32,
-            (c.close_r.left - s(4.0)) as f32,
-            c.card_r.top as f32 + head_h,
-            p.text,
-            1.0,
-        );
+        // The icon, the title and the X have the same middle.
+        let mid = (c.close_r.top + c.close_r.bottom) as f32 * 0.5;
+        let mut x = c.card_r.left as f32 + sf(8.0);
+        let drawn = APPS.borrow_mut().get_mut(o.anchor.app as usize).is_some_and(|a| draw_icon_at_ok(&mut a.icon, x, mid - sf(8.0), sf(16.0), 1.0));
+        if drawn {
+            x += sf(16.0 + 6.0);
+        }
+        text(&c.title, TF_XS.borrow().as_ref(), x, mid - sf(12.0), c.close_r.left as f32 - sf(8.0), mid + sf(12.0), p.text, 1.0);
+        let r = &c.picture;
+        if r.right > r.left {
+            // Around the live picture: Windows covers whatever is drawn inside it.
+            stroke_rr(r.left as f32 - 0.5, r.top as f32 - 0.5, r.right as f32 + 0.5, r.bottom as f32 + 0.5, 0.0, p.text, 0.14, 1.0);
+        }
         let x_hot = o.hot == Some(Hit::Close(i));
         if x_hot {
             fill_rr(
@@ -89,16 +93,10 @@ fn cards(o: &Open) {
                 1.0,
             );
         }
-        text(
-            "\u{00D7}",
-            TF_S.borrow().as_ref(),
-            c.close_r.left as f32,
-            c.close_r.top as f32 - sf(1.0),
-            c.close_r.right as f32,
-            c.close_r.bottom as f32,
-            if x_hot { rgba(255, 255, 255, 1.0) } else { p.sub },
-            1.0,
-        );
+        let ink = if x_hot { rgba(255, 255, 255, 1.0) } else { p.sub };
+        let (cx, d) = ((c.close_r.left + c.close_r.right) as f32 * 0.5, sf(4.25));
+        line_round(cx - d, mid - d, cx + d, mid + d, sf(1.5), ink);
+        line_round(cx - d, mid + d, cx + d, mid - d, sf(1.5), ink);
     }
     if o.scrolls() {
         let can_l = o.offset > 0;

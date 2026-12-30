@@ -43,6 +43,8 @@ pub struct Card {
     pub title: String,
     pub card_r: RECT,
     pub close_r: RECT,
+    /// Where the live picture is, empty without one.
+    pub picture: RECT,
 }
 
 /// What is under the pointer.
@@ -116,8 +118,36 @@ pub fn front_first(wins: &mut [HWND], front: HWND) {
     }
 }
 
-/// Pure layout helper computing card and close-button rects for `count` preview cards (`71-19` / Part E3).
-pub fn preview_layout(count: usize, card_w: i32, card_h: i32, pad: i32, gap: i32, close_sz: i32) -> (i32, i32, Vec<(RECT, RECT)>) {
+/// Sizes of the parts, in pixels.
+#[derive(Clone, Copy)]
+pub struct Sizes {
+    pub card_w: i32,
+    pub card_h: i32,
+    /// Around all cards, and between two of them.
+    pub pad: i32,
+    pub gap: i32,
+    /// The strip with the title and the X.
+    pub head: i32,
+    pub close: i32,
+    /// From the edge of a card to the X, and to the picture on three sides.
+    pub edge: i32,
+}
+
+impl Sizes {
+    /// `s` turns DIP into pixels.
+    pub fn new(card_w: i32, s: impl Fn(f32) -> i32) -> Self {
+        Self { card_w, card_h: s(150.0), pad: s(10.0), gap: s(8.0), head: s(32.0), close: s(24.0), edge: s(8.0) }
+    }
+
+    /// The place for the picture in a card.
+    pub fn picture(&self, card: &RECT) -> RECT {
+        RECT { left: card.left + self.edge, top: card.top + self.head, right: card.right - self.edge, bottom: card.bottom - self.edge }
+    }
+}
+
+/// The whole width and height, and the card and the X of every window that has a card.
+pub fn preview_layout(count: usize, z: &Sizes) -> (i32, i32, Vec<(RECT, RECT)>) {
+    let Sizes { card_w, card_h, pad, gap, head, close, edge } = *z;
     let n = count.clamp(1, MAX_VISIBLE) as i32;
     let total_w = pad * 2 + n * card_w + (n - 1) * gap;
     let total_h = pad * 2 + card_h;
@@ -127,10 +157,10 @@ pub fn preview_layout(count: usize, card_w: i32, card_h: i32, pad: i32, gap: i32
         let t = pad;
         let card_r = RECT { left: l, top: t, right: l + card_w, bottom: t + card_h };
         let close_r = RECT {
-            left: card_r.right - close_sz - 6,
-            top: card_r.top + 4,
-            right: card_r.right - 6,
-            bottom: card_r.top + 4 + close_sz,
+            left: card_r.right - edge - close,
+            top: card_r.top + (head - close) / 2,
+            right: card_r.right - edge,
+            bottom: card_r.top + (head - close) / 2 + close,
         };
         rects.push((card_r, close_r));
     }

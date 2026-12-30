@@ -25,7 +25,7 @@ $MostGlobals = 529
 $MostPointersInMessages = 0
 # "if let ... = CELL.borrow()... {" keeps the borrow for the whole block. When something in there needs the same data,
 # the program ends. Each of these was looked at; write new ones with "let x = CELL.borrow()...;" in a line of its own.
-$MostLongBorrows = 184
+$MostLongBorrows = 183
 # Data that any other file can change directly.
 $MostPublicStatics = 309
 # Two parts that call each other can only be understood, tested and moved together.

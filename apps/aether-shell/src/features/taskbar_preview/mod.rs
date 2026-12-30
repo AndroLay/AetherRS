@@ -10,7 +10,7 @@ use std::cell::RefCell;
 
 use crate::sync::SyncCell;
 
-pub use state::preview_layout;
+pub use state::{preview_layout, Sizes};
 pub use window::{icon_left, register_class, show_for_app};
 
 static PREVIEW: SyncCell<RefCell<state::Preview>> = SyncCell::new(RefCell::new(state::Preview { open: None }));

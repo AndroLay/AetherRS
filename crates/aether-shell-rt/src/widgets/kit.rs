@@ -2,7 +2,7 @@
 
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT, DWRITE_TEXT_ALIGNMENT_TRAILING};
 use aether_widget_sdk::WidgetStyle;
-use crate::drawing::{BR, D2D, RT, fill_rr, make_format, set_color, text};
+use crate::drawing::{BR, D2D, RT, fill_rr, make_format, round_ends, set_color, text};
 use crate::prelude::*;
 use crate::theme::Palette;
 use crate::win::sf;
@@ -150,26 +150,17 @@ pub(super) fn path(pts: &[(f32, f32)], thick: f32, c: D2D1_COLOR_F, close: bool)
         }
         k.EndFigure(if close { windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
         let _ = k.Close();
-        stroke_or_fill(&f, &g, thick, c, close);
+        stroke_or_fill(&g, thick, c, close);
     }
 }
 
-unsafe fn stroke_or_fill(f: &ID2D1Factory, g: &windows::Win32::Graphics::Direct2D::ID2D1PathGeometry, thick: f32, c: D2D1_COLOR_F, fill: bool) {
-    let props = D2D1_STROKE_STYLE_PROPERTIES {
-        startCap: D2D1_CAP_STYLE_ROUND,
-        endCap: D2D1_CAP_STYLE_ROUND,
-        dashCap: D2D1_CAP_STYLE_ROUND,
-        lineJoin: D2D1_LINE_JOIN_ROUND,
-        miterLimit: 10.0,
-        dashStyle: D2D1_DASH_STYLE_SOLID,
-        dashOffset: 0.0,
-    };
+unsafe fn stroke_or_fill(g: &windows::Win32::Graphics::Direct2D::ID2D1PathGeometry, thick: f32, c: D2D1_COLOR_F, fill: bool) {
     set_color(c, 1.0);
     let (rt, br) = (RT.borrow().as_ref().cloned(), BR.borrow().as_ref().cloned());
     if let (Some(rt), Some(br)) = (rt, br) {
         if fill {
             rt.FillGeometry(g, &br, None::<&ID2D1Brush>);
-        } else if let Ok(ss) = f.CreateStrokeStyle(&props, None) {
+        } else if let Some(ss) = round_ends() {
             rt.DrawGeometry(g, &br, thick, &ss);
         }
     }

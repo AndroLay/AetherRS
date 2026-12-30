@@ -281,7 +281,6 @@ pub(super) fn notch_render() {
     let bind = unsafe { rt.BindDC(MEMDC.get(), &br) };
     if bind.is_err() {
         create_target();
-        *NOTCH.round_ends.borrow_mut() = None;
         let _ = w12_invalidate(h, None, false);
         return;
     }
@@ -452,7 +451,6 @@ pub(super) fn notch_render() {
     if let Err(e) = &hr {
         if e.code() == D2DERR_RECREATE_TARGET {
             create_target();
-            *NOTCH.round_ends.borrow_mut() = None;
             let _ = w12_invalidate(h, None, false);
             return;
         }
