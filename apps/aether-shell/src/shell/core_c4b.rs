@@ -87,7 +87,7 @@ pub fn on_timer(id: i32) {
             }
             super::nightlight::tick_schedule();
             crate::features::quiet::look();
-            super::diag_ui::usage_tick();
+            crate::features::diagnosis::usage_tick();
             if let Some(msg) = super::calendar_sync::poll_notch_reminder() {
                 super::notch::notch_alert(&msg, 0xE787, false, 6000);
             }
@@ -208,7 +208,7 @@ pub fn on_timer(id: i32) {
             kill_timer(T_FSSTART);
             crate::features::game::index_file_names();
         }
-        T_DIAG => diag_tick(),
+        T_DIAG => crate::features::diagnosis::tick(),
         T_MINANIM => min_anim_step(),
         T_QUIET => {
             kill_timer(T_QUIET);
@@ -1721,7 +1721,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_W12_DIAG => {
-            diag_start(wp.0 as i32, lp.0 as i32);
+            crate::features::diagnosis::start(wp.0 as i32, lp.0 as i32);
             return LRESULT(0);
         }
         WM_W12_WALLCHG => {

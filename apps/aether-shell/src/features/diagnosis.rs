@@ -1,18 +1,18 @@
 //! The `--diag-cycle <component> <N>` command: opens and closes one component N times with the timer T_DIAG (300 ms
 //! per step) and logs handles, GDI, USER and private memory before and after.
-use super::prelude::*;
+use crate::shell::prelude::*;
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetGuiResources, GetProcessHandleCount, GR_GDIOBJECTS, GR_USEROBJECTS,
 };
 
 // The state of a run.
-static DIAG_RUN: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-static DIAG_COMP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-static DIAG_N: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-static DIAG_STEP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-static DIAG_MISS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-static DIAG_A: SyncCell<Cell<W12DiagSample>> = SyncCell::new(Cell::new(W12DiagSample {
+static RUN: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+static COMP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static TIMES: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static STEP: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static MISS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+static BEFORE: SyncCell<Cell<W12DiagSample>> = SyncCell::new(Cell::new(W12DiagSample {
     handles: 0,
     gdi: 0,
     user: 0,
@@ -20,7 +20,7 @@ static DIAG_A: SyncCell<Cell<W12DiagSample>> = SyncCell::new(Cell::new(W12DiagSa
 }));
 
 /// Measures the handles, GDI objects, USER objects and private memory of this process.
-fn diag_measure() -> W12DiagSample {
+fn measure() -> W12DiagSample {
     let hp = unsafe { GetCurrentProcess() };
     let mut h: u32 = 0;
     let handles_ok = unsafe { GetProcessHandleCount(hp, &mut h) }.is_ok();
@@ -70,7 +70,7 @@ pub(crate) fn usage_tick() {
     }
     let cpu = [t[2], t[3]].iter().map(|f| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64).sum::<u64>() / 10_000;
     if last != 0 {
-        let m = diag_measure();
+        let m = measure();
         let part = 100.0 * cpu.saturating_sub(LAST_CPU.load(Relaxed)) as f64 / (now - last) as f64;
         let mb = |b: usize| b as f64 / 1_048_576.0;
         let (used, taken) = aether_core::log::heap_use();
@@ -89,7 +89,7 @@ pub(crate) fn usage_tick() {
 }
 
 /// Writes a line "diag <component> <text>".
-fn diag_note(comp: i32, text: &str) {
+fn note(comp: i32, text: &str) {
     let mut row = [0u16; 160];
     let n = w12_diag_format_note(&mut row, comp, Some(text));
     if n > 0 {
@@ -98,7 +98,7 @@ fn diag_note(comp: i32, text: &str) {
 }
 
 /// The first item of type `ty`, or -1.
-fn diag_index_of(ty: i32) -> i32 {
+fn index_of(ty: i32) -> i32 {
     let n = NITEMS.get().max(0) as usize;
     let items = ITEMS.borrow();
     for (i, item) in items.iter().take(n).enumerate() {
@@ -110,8 +110,8 @@ fn diag_index_of(ty: i32) -> i32 {
 }
 
 /// Is there such an item, with a valid pill that is visible?
-fn diag_item_shown(ty: i32) -> bool {
-    let i = diag_index_of(ty);
+fn item_shown(ty: i32) -> bool {
+    let i = index_of(ty);
     if i < 0 {
         return false;
     }
@@ -130,20 +130,20 @@ fn diag_item_shown(ty: i32) -> bool {
 }
 
 /// Can this component be opened now?
-fn diag_available(comp: i32) -> bool {
+fn available(comp: i32) -> bool {
     match comp {
         W12DIAG_START => true,
-        W12DIAG_PANEL => diag_item_shown(IT_NET),
+        W12DIAG_PANEL => item_shown(IT_NET),
         // shell_open_qs opens also when IT_VOL isn't visible (bottom right corner).
         W12DIAG_QS => true,
-        W12DIAG_FLYOUT => !FLY.get().0.is_null() && diag_item_shown(IT_CHEV),
+        W12DIAG_FLYOUT => !FLY.get().0.is_null() && item_shown(IT_CHEV),
         W12DIAG_TASKVIEW => SHELL_MODE.get() && !TK_MSG.get().0.is_null(),
         _ => false,
     }
 }
 
 /// Is this component open?
-fn diag_is_open(comp: i32) -> bool {
+fn is_open(comp: i32) -> bool {
     match comp {
         W12DIAG_START => PANEL_OPEN.get() == PN_START,
         W12DIAG_PANEL => PANEL_OPEN.get() == PN_WIFI,
@@ -156,7 +156,7 @@ fn diag_is_open(comp: i32) -> bool {
 
 /// Opens or closes the way a user does. Flyouts and Task View are toggles; the caller only calls this when the state
 /// differs.
-fn diag_act(comp: i32, open: bool) {
+fn act(comp: i32, open: bool) {
     match comp {
         W12DIAG_START => {
             if open {
@@ -166,7 +166,7 @@ fn diag_act(comp: i32, open: bool) {
             }
         }
         W12DIAG_PANEL => {
-            let idx = diag_index_of(IT_NET);
+            let idx = index_of(IT_NET);
             if !open {
                 panel_close();
             } else if idx >= 0 {
@@ -182,7 +182,7 @@ fn diag_act(comp: i32, open: bool) {
         }
         W12DIAG_FLYOUT => {
             // opens or closes.
-            let idx = diag_index_of(IT_CHEV);
+            let idx = index_of(IT_CHEV);
             if idx >= 0 {
                 activate_item(idx, false);
             }
@@ -192,74 +192,74 @@ fn diag_act(comp: i32, open: bool) {
     }
 }
 
-/// From WM_W12_DIAG (wp = component, lp = N). Only prepares; `diag_tick` does the steps.
-pub fn diag_start(comp: i32, n: i32) {
+/// From WM_W12_DIAG (wp = component, lp = N). Only prepares; `tick` does the steps.
+pub fn start(comp: i32, n: i32) {
     if comp < 0 || (comp as usize) >= W12DIAG_COUNT || !(1..=100).contains(&n) {
         return;
     }
-    if DIAG_RUN.get() {
-        diag_note(comp, "skipped: diag is running already");
+    if RUN.get() {
+        note(comp, "skipped: diag is running already");
         return;
     }
-    if !diag_available(comp) {
-        diag_note(comp, "not available");
+    if !available(comp) {
+        note(comp, "not available");
         return;
     }
-    if diag_is_open(comp) {
-        diag_note(comp, "skipped: already open");
+    if is_open(comp) {
+        note(comp, "skipped: already open");
         return;
     }
     if comp != W12DIAG_FLYOUT && comp != W12DIAG_TASKVIEW && PANEL_OPEN.get() >= 0 {
-        diag_note(comp, "skipped: another panel is open");
+        note(comp, "skipped: another panel is open");
         return;
     }
-    DIAG_COMP.set(comp);
-    DIAG_N.set(n);
-    DIAG_STEP.set(0);
-    DIAG_MISS.set(0);
-    DIAG_RUN.set(true);
-    DIAG_A.set(diag_measure());
+    COMP.set(comp);
+    TIMES.set(n);
+    STEP.set(0);
+    MISS.set(0);
+    RUN.set(true);
+    BEFORE.set(measure());
     unsafe { SetTimer(Some(MSG.get()), T_DIAG as usize, 300, None) };
 }
 
 /// From WM_TIMER with T_DIAG. Step s = 0..2N: even = open, odd = close, step 2N = the last close. Every step also
-/// checks that the one before worked; states that don't match are counted in DIAG_MISS. Step 2N+1 measures and logs.
-pub fn diag_tick() {
-    if !DIAG_RUN.get() {
+/// checks that the one before worked; states that don't match are counted in MISS. Step 2N+1 measures and logs.
+pub fn tick() {
+    if !RUN.get() {
         unsafe {
             let _ = KillTimer(Some(MSG.get()), T_DIAG as usize);
         }
         return;
     }
-    let comp = DIAG_COMP.get();
-    let n = DIAG_N.get();
+    let comp = COMP.get();
+    let n = TIMES.get();
     let last = 2 * n;
-    let s = DIAG_STEP.get();
+    let s = STEP.get();
     if s > 0 {
         let prev_want = (s - 1) < last && (s - 1) % 2 == 0;
-        if diag_is_open(comp) != prev_want {
-            DIAG_MISS.set(DIAG_MISS.get() + 1);
+        if is_open(comp) != prev_want {
+            MISS.set(MISS.get() + 1);
         }
     }
     if s <= last {
         let want = s < last && s % 2 == 0;
-        if diag_is_open(comp) != want {
-            diag_act(comp, want);
+        if is_open(comp) != want {
+            act(comp, want);
         }
-        DIAG_STEP.set(s + 1);
+        STEP.set(s + 1);
         return;
     }
-    let after = diag_measure();
+    let after = measure();
     let mut row = [0u16; 160];
-    let units = w12_diag_format_row(&mut row, comp, n, &DIAG_A.get(), &after);
+    let units = w12_diag_format_row(&mut row, comp, n, &BEFORE.get(), &after);
     if units > 0 {
         log(&from_wide(&row[..units as usize]));
     }
-    let miss = DIAG_MISS.get();
+    let miss = MISS.get();
     if miss > 0 {
-        diag_note(comp, &format!("{} of {} status checks did not match", miss, last + 1));
+        note(comp, &format!("{} of {} status checks did not match", miss, last + 1));
     }
-    DIAG_RUN.set(false);
+    RUN.set(false);
     unsafe {
         let _ = KillTimer(Some(MSG.get()), T_DIAG as usize);
     }
