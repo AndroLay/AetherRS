@@ -63,6 +63,13 @@ pub fn start_pin_drag_move(x: i32, y: i32, hit_id: i32) -> bool {
     false
 }
 
+/// The mouse was taken away in the middle of it: nothing is moved. `true` = there was a drag to end.
+pub fn start_pin_drag_cancel() -> bool {
+    START.drag.on.set(false);
+    START.drag.over.set(-1);
+    START.drag.app.replace(-1) >= 0
+}
+
 /// Finish a Pinned drag; returns `true` when an actual drag happened (caller should NOT launch the app).
 pub fn start_pin_drag_up(hit_id: i32) -> bool {
     let src_ai = START.drag.app.replace(-1);

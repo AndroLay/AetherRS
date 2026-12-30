@@ -30,6 +30,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Live wallpaper**: a newly chosen video or picture always replaces the last one, the first and later screens run from one player, playback is paced by the screen instead of a timer, and Settings says why it stands still. A video that is gone is marked *File not found* and can be located again.
 - Right-clicking and dragging on the desktop work while a live wallpaper runs.
 - The notch returns to its place when the taskbar has been at the top, left or right and moves back.
+- A pinned program that is being moved in Start no longer sticks to the pointer when something else takes over the mouse.
 - The buttons of the calendar in the notch do what they say. Previous, next, today and the events used to change the notch's colour, opacity or style.
 - *More options* is always there in the right-click menu of apps in Start.
 - **Search** in File Explorer, Start and Fast Search finds names in any case and with or without accents, in Russian, Greek and other alphabets too, ranks them the same way, and says when results may be missing.

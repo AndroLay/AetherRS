@@ -40,7 +40,7 @@ pub use index::{
 pub use keys::{start_char, start_key};
 pub use open::start_activate;
 pub use phone::start_nl_icon_load;
-pub use pin_drag::{start_pin_drag_active, start_pin_drag_down, start_pin_drag_move, start_pin_drag_up};
+pub use pin_drag::{start_pin_drag_active, start_pin_drag_cancel, start_pin_drag_down, start_pin_drag_move, start_pin_drag_up};
 pub use pins_watch::watch_programs;
 pub use power::{power_entries, start_power_do};
 pub use results::st_search;

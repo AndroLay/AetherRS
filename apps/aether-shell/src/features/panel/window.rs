@@ -284,8 +284,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             let hit = pan_hit_at(x, y);
             let down = panel_area::release();
             if PANEL_OPEN.get() == PN_START && crate::features::start::start_pin_drag_active() {
+                // First the drop: letting go of the mouse sends WM_CAPTURECHANGED, which ends a drag without one.
+                let dropped = crate::features::start::start_pin_drag_up(hit);
                 let _ = ReleaseCapture();
-                if crate::features::start::start_pin_drag_up(hit) {
+                if dropped {
                     w12_invalidate(h, None, false);
                     return LRESULT(0);
                 }
@@ -299,9 +301,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             return LRESULT(0);
         }
         WM_CAPTURECHANGED if lp.0 != h.0 as isize => {
-            // Taken by something else while a slider or an edge was dragged: the next move must not change it any more.
-            // When the window let go itself, both are over already.
+            // Taken by something else while a slider, an edge or a pin was dragged: the next move must not change it any more.
+            // When the window let go itself, all of them are over already.
             with(|s| s.resize = None);
+            if crate::features::start::start_pin_drag_cancel() {
+                w12_invalidate(h, None, false);
+            }
             if PAN_DRAG.replace(false) {
                 if PANEL_OPEN.get() == PN_QS {
                     quick_settings::drag_end();
