@@ -19,6 +19,7 @@ mod face_big;
 mod face_calendar;
 mod face_clock;
 mod face_controls;
+mod face_cores;
 mod face_files;
 mod face_lines;
 mod face_notes;

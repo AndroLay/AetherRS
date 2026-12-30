@@ -129,6 +129,7 @@ pub fn widgets_on_sample() {
     if wg_visible("topapps") {
         busy_sample(&WG.busy);
     }
+    super::face_cores::cores_sample();
     for id in SAMPLED {
         invalidate_widget_by_id(id);
     }

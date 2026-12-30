@@ -8,6 +8,7 @@ use super::bar_desks::DesksState;
 use super::bar_edit::BarEditState;
 use super::busy::Busy;
 use super::face_calendar::MonthState;
+use super::face_cores::Cores;
 use super::history::Desk;
 use super::kit::Blends;
 use super::moving::MovingState;
@@ -37,6 +38,7 @@ pub(super) struct Widgets {
     pub(super) studio: RefCell<StudioState>,
     pub(super) blends: RefCell<Blends>,
     pub(super) busy: RefCell<Busy>,
+    pub(super) cores: RefCell<Cores>,
     pub(super) bar: BarEditState,
     pub(super) desks: DesksState,
     pub(super) month: MonthState,
@@ -63,6 +65,7 @@ impl Widgets {
             studio: RefCell::new(StudioState::new()),
             blends: RefCell::new(Blends::NEW),
             busy: RefCell::new(Busy::NEW),
+            cores: RefCell::new(Cores::NEW),
             bar: BarEditState::new(),
             desks: DesksState::new(),
             month: MonthState::new(),
