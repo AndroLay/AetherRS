@@ -254,7 +254,7 @@ pub fn side_tick() {
             let _ = crate::shell::core_c4::mica_reload_wallpaper_if_changed(true, true);
         }
         DESK_Z_DIRTY.set(true);
-        invalidate_pills(true, true);
+        crate::shell::hooks::invalidate_pills(true, true);
         crate::shell::notch::notch_invalidate();
     }
 }

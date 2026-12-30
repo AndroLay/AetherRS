@@ -80,7 +80,7 @@ pub fn reload_only() -> bool {
 pub fn reload() {
     if reload_only() {
         reload_icons();
-        invalidate_pills(true, true);
+        crate::shell::hooks::invalidate_pills(true, true);
     }
 }
 

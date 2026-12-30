@@ -886,11 +886,11 @@ pub unsafe extern "system" fn win_event_proc(
             }
             let cls = class_of(h);
             if h == TRAY_WND.get()
-                || h == tray_wnd()
+                || h == crate::features::explorer_bar::tray_wnd()
                 || cls == "Shell_TrayWnd"
                 || cls == "Shell_SecondaryTrayWnd"
             {
-                super::core_c3::disable_async(h);
+                crate::features::explorer_bar::disable_async(h);
                 let _ = ShowWindowAsync(h, SW_HIDE);
                 return;
             }

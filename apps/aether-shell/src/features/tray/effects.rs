@@ -1,15 +1,14 @@
 //! Carries out what `update.rs` asked for, and the work around it that needs Windows. The state is never in use while
 //! Windows is called.
 
-use crate::shell::core_c2::{apply_pills, invalidate_pills, start_anim};
+use crate::shell::hooks::{apply_pills, invalidate_pills, tb};
 use crate::features::bar_place::{opening_edge, reserved};
-use crate::shell::core_c3::tip_hide;
 use crate::shell::monitors::target_monitor;
 use crate::shell::prelude::*;
 
 use super::state::{From, TrayIcon};
 use super::update::{Effect, Screen, Sizes};
-use super::{flyout, host, view, with};
+use super::{flyout, view, with};
 
 pub(super) fn window_of(icon: u32) -> HWND {
     HWND(icon as usize as *mut _)
@@ -39,7 +38,7 @@ pub(super) fn run(todo: Vec<Effect>) {
             Effect::HideFlyout => {
                 // SAFETY: our own window.
                 let _ = unsafe { ShowWindow(FLY.get(), SW_HIDE) };
-                tip_hide();
+                (tb().tip_hide)();
                 invalidate_pills(true, false);
             }
             Effect::StopWatchingMenu => flyout::stop_watching_menu(),
@@ -109,7 +108,7 @@ fn show() {
     let _ = w12_invalidate(fly, None, false);
     invalidate_pills(true, false);
     apply_pills(false);
-    start_anim();
+    (tb().start_anim)();
 }
 
 /// True while the menu of a tray icon or any classic menu (`#32768`) is open. Until then nothing of ours is raised
@@ -120,7 +119,7 @@ pub fn menu_active() -> bool {
 
 /// Now and then: our tray window stays above Explorer's, and icons of ended programs go.
 pub fn check() {
-    let ours = host::window();
+    let ours = crate::features::explorer_bar::our_host();
     if !ours.0.is_null() && !menu_active() {
         // SAFETY: looks for a window, then moves our own to the top.
         let first = unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.ok();

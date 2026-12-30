@@ -237,7 +237,7 @@ pub(super) fn poll() {
     let ids: Vec<isize> = kids.iter().map(|k| k.0).collect();
     let picture = enabled && picture_first(&ids);
     if enabled && set_live_at(kids.iter().map(|k| k.1).collect()) {
-        invalidate_pills(true, true);
+        crate::shell::hooks::invalidate_pills(true, true);
         crate::shell::notch::notch_invalidate();
     }
     let want = enabled && !attached.is_empty() && !picture;
@@ -274,8 +274,8 @@ pub(super) fn poll() {
         if needs_repair {
             // Re-establish the full desktop stack: [Apps] > [Widgets] > [live] > [Wallpaper Engine tops] > [Progman].
             super::pills::pills_to_desk(Some(live_h));
-            apply_pills(false);
-            invalidate_pills(false, true);
+            crate::shell::hooks::apply_pills(false);
+            crate::shell::hooks::invalidate_pills(false, true);
             log_z_diagnostics(if z_touched { "enter_live" } else { "repair" }, live_h);
         } else {
             wallapps_keep_below(live_h);
@@ -307,8 +307,8 @@ pub(super) fn enter_live() {
             drop(s);
             // Keep desktop widgets cleanly above the live wallpaper layer!
             super::pills::pills_to_desk(Some(live));
-            apply_pills(false);
-            invalidate_pills(true, true);
+            crate::shell::hooks::apply_pills(false);
+            crate::shell::hooks::invalidate_pills(true, true);
             log("wallpaper apps: live wallpaper attached under WorkerW overlay (widgets preserved)");
         }
         None => set_active(false),
@@ -350,8 +350,8 @@ fn leave_live() {
     // Restore static wallpaper backdrop, Mica tint, and desktop widget Z-order cleanly.
     let _ = crate::shell::core_c4::mica_reload_wallpaper_if_changed(true, true);
     super::pills::pills_to_desk(None);
-    apply_pills(false);
-    invalidate_pills(true, true);
+    crate::shell::hooks::apply_pills(false);
+    crate::shell::hooks::invalidate_pills(true, true);
     log("wallpaper apps: live wallpaper stopped; restored static wallpaper & widgets on shell desktop");
 }
 

@@ -126,7 +126,7 @@ pub(super) fn render(h: HWND) {
     crate::log::timed("glass", || mica_begin(h, &wr));
     shadow(cw, ch, rad);
     let pal = *PALETTE.borrow();
-    crate::shell::core_c2::surface_live(0.0, 0.0, cw, ch, rad, pal.panel);
+    crate::features::glass::surface_live(0.0, 0.0, cw, ch, rad, pal.panel);
     contents::draw(cw, ch);
     unsafe {
         rt.SetTransform(&ident);

@@ -34,6 +34,8 @@ You want to change something and don't know where it is? This page answers that.
 | Alt+Tab, Task View, virtual desktops | `apps/aether-shell/src/features/switcher/` |
 | Desktop, its icons and menu | `apps/aether-shell/src/features/desktop/` |
 | Look: icon pack, day and night | `apps/aether-shell/src/features/look/` |
+| Glass of the taskbar and panels | `apps/aether-shell/src/features/glass.rs` |
+| Hiding the taskbar of Windows | `apps/aether-shell/src/features/explorer_bar.rs` |
 | What Windows Explorer does for other programs | `apps/aether-shell/src/features/windows_compat/`, `docs/COMPATIBILITY.md` |
 | Clipboard history (`Win+V`) | `apps/aether-shell/src/features/clipboard/` |
 | Emoji panel (`Win+.`) | `apps/aether-shell/src/features/emoji/` |

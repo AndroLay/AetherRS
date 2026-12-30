@@ -2,8 +2,9 @@
 
 use windows::Win32::UI::Controls::{TTM_GETBUBBLESIZE, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW, TTTOOLINFOW};
 
-use crate::shell::core_c2::draw_icon_tile;
-use crate::shell::core_c3::{make_lparam, tip_hide};
+use crate::features::look::icon_tile::draw_icon_tile;
+use crate::shell::core_c3::make_lparam;
+use crate::shell::hooks::tb;
 use crate::shell::prelude::*;
 use crate::wide::to_wide_z;
 
@@ -100,7 +101,7 @@ pub(super) fn show_tip(k: usize) {
     let (msg, cx, top) = with(|t| (t.in_cell(k).map(|i| i.tip.clone()).unwrap_or_default(), t.flyout.center(k).0, t.flyout.rect.top));
     let tip = TIP.get();
     if tip.0.is_null() || msg.is_empty() {
-        tip_hide();
+        (tb().tip_hide)();
         return;
     }
     let mut wtext = to_wide_z(&msg);

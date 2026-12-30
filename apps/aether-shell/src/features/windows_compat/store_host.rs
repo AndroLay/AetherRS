@@ -41,7 +41,6 @@ use windows::Win32::System::Threading::{
     WaitForSingleObject, PROCESS_ACCESS_RIGHTS, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_NAME_FORMAT,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, STARTUPINFOW,
 };
-use windows::Win32::UI::Accessibility::{UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, EnumWindows, FindWindowExW, GetClassNameW, GetShellWindow, GetWindowThreadProcessId, IsWindowVisible, KillTimer, PostMessageW,
     SetTimer, WM_CLOSE, WM_USER,
@@ -280,7 +279,7 @@ pub fn on_exit() {
     let h = host();
     match h.st {
         St::Starting | St::Ready | St::Stopping => {
-            restore_native_taskbar();
+            crate::features::explorer_bar::restore_native_taskbar();
             reg::delete_value(reg::OUR_KEY, SAVED_TASKBAR);
             log("UWP host: AetherRS exits while the hidden Explorer holds the shell; its taskbar is restored");
         }
@@ -298,7 +297,7 @@ pub fn detach_to_windows() -> bool {
         return false;
     }
     stop_timer();
-    restore_native_taskbar();
+    crate::features::explorer_bar::restore_native_taskbar();
     reg::delete_value(reg::OUR_KEY, SAVED_TASKBAR);
     set_host(HOST0);
     set_explorer_up(false);
@@ -643,11 +642,11 @@ fn on_ready(pid: u32) {
     set_host(h);
     // Explorer's taskbar is hidden on its TaskbarCreated broadcast and on every show (win_event_proc);
     // repeated here in case the broadcast arrived before Explorer finished.
-    hide_native_taskbar();
+    crate::features::explorer_bar::hide_native_taskbar();
     // Explorer now owns the work area: register the AetherRS bar with it so maximized apps leave it free.
     // Not left to the TaskbarCreated handler, which skips the broadcast when the tray's check has already cached
     // Explorer's new taskbar.
-    app_bar_register_new_explorer();
+    crate::shell::hooks::explorer_changed(true);
     close_cabinet_windows(pid);
     log(&format!("UWP host: Explorer (pid {pid}) is ready as the hidden shell"));
     launch_queued();
@@ -963,7 +962,7 @@ fn ready_tick(mut h: Host, t: u64) {
 }
 
 fn stop() {
-    let tray = tray_wnd();
+    let tray = crate::features::explorer_bar::tray_wnd();
     LAST_HAD_WINDOW.store(host().seen, Ordering::Relaxed);
     DIALOG_UNTIL.store(0, Ordering::Release);
     log("UWP host: no Windows app open; asking the hidden Explorer to exit");
@@ -1050,21 +1049,14 @@ fn shell_pending_tick() {
 /// Undo the Explorer-side changes once it has left.
 fn after_explorer() {
     set_explorer_up(false);
-    let hook: HWINEVENTHOOK = TRAY_HK_SHOW.get();
-    if !hook.0.is_null() {
-        // SAFETY: hook was set by hide_native_taskbar.
-        let _ = unsafe { UnhookWinEvent(hook) };
-        TRAY_HK_SHOW.set(HWINEVENTHOOK(std::ptr::null_mut()));
-    }
-    TRAY_PID.set(0);
-    TRAY_WND.set(HWND(std::ptr::null_mut()));
+    crate::features::explorer_bar::forget();
     restore_taskbar_settings();
     if host().orig_ours {
         ORIG_AUTO_HIDE.set(-1);
         let _ = ini_delete("state", "OrigAutoHide");
     }
-    app_bar_after_explorer();
-    if crate::features::tray::host_window().0.is_null() && !QUITTING.get() {
+    crate::shell::hooks::explorer_changed(false);
+    if crate::features::explorer_bar::our_host().0.is_null() && !QUITTING.get() {
         // Also sets T_TRAYSYNC.
         crate::features::tray::create_host();
     }

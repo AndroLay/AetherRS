@@ -198,7 +198,7 @@ pub fn on_timer(id: i32) {
             crate::features::wallpaper::programs::side_tick();
             update_foreground_poll();
             crate::features::snap::hover::snap_hover_recheck();
-            keep_windows_bars_hidden();
+            crate::features::explorer_bar::keep_windows_bars_hidden();
             crate::features::tray::check();
         }
         T_WALLPAPER => {
@@ -625,7 +625,7 @@ fn takeover_step(step: usize) -> isize {
     match step {
         1 => {
             crate::features::desktop::layer::cover_begin();
-            super::core_c3::give_auto_hide_back(super::core_c3::tray_wnd());
+            crate::features::explorer_bar::give_auto_hide_back(crate::features::explorer_bar::tray_wnd());
         }
         2 => {
             // SAFETY: a plain question to Windows. While Explorer's desktop is there, this must not begin.
@@ -646,7 +646,7 @@ fn takeover_step(step: usize) -> isize {
         }
         3 => {
             crate::features::desktop::layer::cover_end();
-            hide_native_taskbar();
+            crate::features::explorer_bar::hide_native_taskbar();
             app_bar_register();
         }
         _ => return 0,
@@ -721,10 +721,10 @@ pub fn start_from_key(shortcut: i32) {
     }
     if FULLSCREEN.get() {
         if MICA_FULLSCREEN_SNAPSHOT.get() {
-            mica_restore_wallpaper();
+            crate::features::glass::mica_restore_wallpaper();
         }
         let _ = mica_reload_wallpaper_if_changed(false, false); // when the game can't be captured, the current wallpaper is used
-        MICA_FULLSCREEN_SNAPSHOT.set(mica_capture_fullscreen()); // one sample before AetherRS appears above a game
+        MICA_FULLSCREEN_SNAPSHOT.set(crate::features::glass::mica_capture_fullscreen()); // one sample before AetherRS appears above a game
         FULLSCREEN_START_PEEK.set(true);
         apply_pills(true);
     }
@@ -737,7 +737,7 @@ pub fn start_from_key(shortcut: i32) {
         }
         if FULLSCREEN_START_PEEK.get() && PANEL_OPEN.get() != PN_START {
             FULLSCREEN_START_PEEK.set(false);
-            mica_restore_wallpaper();
+            crate::features::glass::mica_restore_wallpaper();
             apply_pills(false);
         }
         return;
@@ -1007,7 +1007,7 @@ pub fn shutdown_app() {
         crate::handlers::give_back();
         super::shell_mode::stop(); // aetherboot starts explorer.exe when the user closed AetherRS
     } else {
-        restore_native_taskbar();
+        crate::features::explorer_bar::restore_native_taskbar();
     }
     resume_native_start_processes();
     super::notifications::save_now();
@@ -1280,13 +1280,13 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         // explorer was started again
         let old = TRAY_WND.get();
         TRAY_WND.set(HWND(std::ptr::null_mut()));
-        if !old.0.is_null() && tray_wnd() == old {
+        if !old.0.is_null() && crate::features::explorer_bar::tray_wnd() == old {
             // our own broadcast (for the tray icons): Explorer didn't change
             return LRESULT(0);
         }
         AB_REG.set(false);
         TRAY_PID.set(0);
-        let host = crate::features::tray::host_window();
+        let host = crate::features::explorer_bar::our_host();
         if !host.0.is_null() {
             let _ = unsafe {
                 SetWindowPos(
@@ -1300,7 +1300,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 )
             };
         }
-        hide_native_taskbar();
+        crate::features::explorer_bar::hide_native_taskbar();
         app_bar_register();
         let _ = unsafe { RegisterShellHookWindow(MSG.get()) };
         DESK_Z_DIRTY.set(true); // a new desktop: put the widgets right above it again
@@ -1437,7 +1437,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             tip_refresh(IT_VOL, VOL_WHEEL.replace(false));
             super::widgets::widgets_on_volume();
-            notch_volume(pv, pm); // the volume shown in the notch (or popup crate::features::switcher::desktop_hud::HUD when notch is off)
+            notch_volume(pv, pm); // the volume shown in the notch (or popup HUD when notch is off)
             if pv >= 0 && (new_vol != pv || (pm && !new_mute)) && !new_mute && new_vol > 0 && !super::qs_ops::dnd_is_on() {
                 if ini_int("shell", "volsound", 1) != 0 {
                     let theme = ini_string("shell", "sounds", "windows", 16);
@@ -1535,7 +1535,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 away_changed(away);
             }
             if ev == PBT_APMRESUMEAUTOMATIC || ev == PBT_APMRESUMESUSPEND {
-                hide_native_taskbar();
+                crate::features::explorer_bar::hide_native_taskbar();
                 deactivate_native_start_processes();
                 clock_update();
                 arm_clock();
@@ -1618,7 +1618,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             relayout();
             app_bar_set_pos_force();
             if MICA_FULLSCREEN_SNAPSHOT.get() {
-                mica_restore_wallpaper();
+                crate::features::glass::mica_restore_wallpaper();
             } else {
                 mica_reload_wallpaper_if_changed(true, false);
             }
@@ -1800,7 +1800,7 @@ pub unsafe extern "system" fn crash_filter(ep: *const EXCEPTION_POINTERS) -> i32
 unsafe fn crash_recover() {
     resume_native_start_processes();
     crate::features::tray::close_host();
-    let tray = tray_wnd();
+    let tray = crate::features::explorer_bar::tray_wnd();
     if !tray.0.is_null() {
         let _ = EnableWindow(tray, true);
         let _ = ShowWindowAsync(tray, SW_SHOWNA);
@@ -1883,6 +1883,9 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         slideshow_current: crate::features::wallpaper::slideshow::slideshow_current,
         bat_hist_note: crate::features::power::note,
         invalidate_pills: super::core_c2::invalidate_pills,
+        apply_pills: super::core_c2::apply_pills,
+        refresh_windows: super::core_c2::refresh_windows,
+        explorer_changed: |up| if up { super::core_c3::app_bar_register_new_explorer() } else { super::core_c3::app_bar_after_explorer() },
         main_menu: super::core_c3b::main_menu,
         track_menu: crate::shell::menu::track_menu,
         bar_live: super::widgets::bar_live,
@@ -2291,7 +2294,7 @@ pub fn w_win_main() -> i32 {
     if shell_mode {
         super::shell_mode::start();
     } else {
-        hide_native_taskbar();
+        crate::features::explorer_bar::hide_native_taskbar();
     }
     app_bar_register();
     FLY.set(crate::features::tray::create_flyout());

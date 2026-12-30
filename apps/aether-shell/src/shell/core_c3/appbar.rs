@@ -1,4 +1,4 @@
-﻿// The taskbar's behaviour: animation, tooltips, clicks, menus and the crate::features::bar_place::reserved screen edge.
+﻿// The taskbar's behaviour: animation, tooltips, clicks, menus and the reserved screen edge.
 use crate::features::windows_compat;
 use super::prelude::*;
 use crate::wide::to_wide_z;
@@ -592,185 +592,6 @@ pub fn activate_item(idx: i32, middle: bool) {
 // The Windows taskbar: auto-hide (it reserves no space), and its window is hidden in every mode. It comes back when
 // AetherRS ends normally; after a crash the crash filter and aetherguard show it again.
 
-/// WinEvent hook that notices the Windows taskbar appearing (EVENT_OBJECT_SHOW).
-pub static TRAY_HK_SHOW: SyncCell<Cell<HWINEVENTHOOK>> =
-    SyncCell::new(Cell::new(HWINEVENTHOOK(std::ptr::null_mut())));
-
-/// Every top-level window of `class`, in the order in which `FindWindowExW(NULL, w, class, NULL)` finds them.
-fn find_top_windows(class: &str) -> Vec<HWND> {
-    let cls = to_wide_z(class);
-    let mut out = Vec::new();
-    let mut after: Option<HWND> = None;
-    while let Ok(h) = unsafe { FindWindowExW(None, after, pcw(&cls), PCWSTR::null()) } {
-        if h.0.is_null() {
-            break;
-        }
-        out.push(h);
-        after = Some(h);
-    }
-    out
-}
-
-/// Explorer's taskbar (not ours), kept in `TRAY_WND`.
-pub fn tray_wnd() -> HWND {
-    let cur = TRAY_WND.get();
-    let alive = !cur.0.is_null() && unsafe { IsWindow(Some(cur)) }.as_bool();
-    if !alive || is_our_window(cur) {
-        TRAY_WND.set(HWND(std::ptr::null_mut()));
-        if let Some(w) = find_top_windows("Shell_TrayWnd").into_iter().find(|&w| !is_our_window(w)) {
-            TRAY_WND.set(w);
-        }
-    }
-    TRAY_WND.get()
-}
-
-fn new_appbar(tray: HWND) -> APPBARDATA {
-    APPBARDATA {
-        cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-        hWnd: tray,
-        ..Default::default()
-    }
-}
-
-/// Shows or hides the Windows taskbar.
-fn show_tray_windows(show: bool) {
-    let tray = tray_wnd();
-    let cmd = if show { SW_SHOWNA } else { SW_HIDE };
-    if !tray.0.is_null() {
-        let _ = unsafe { ShowWindowAsync(tray, cmd) };
-    }
-    for s in find_top_windows("Shell_SecondaryTrayWnd") {
-        let _ = unsafe { ShowWindowAsync(s, cmd) };
-    }
-}
-
-/// Remembers whether the Windows taskbar was on auto-hide.
-fn save_orig_auto_hide(v: bool) {
-    ORIG_AUTO_HIDE.set(if v { 1 } else { 0 });
-    ini_write("state", "OrigAutoHide", if v { "1" } else { "0" });
-}
-
-/// The taskbars of Windows stay hidden, on every screen.
-pub fn keep_windows_bars_hidden() {
-    let tray = tray_wnd();
-    if !tray.0.is_null() {
-        hide_windows_bar(tray);
-    }
-    let mut after: Option<HWND> = None;
-    // SAFETY: only looks for windows by class name.
-    while let Ok(w) = unsafe { FindWindowExW(None, after, w!("Shell_SecondaryTrayWnd"), PCWSTR::null()) } {
-        hide_windows_bar(w);
-        after = Some(w);
-    }
-}
-
-fn hide_windows_bar(h: HWND) {
-    disable_async(h);
-    // SAFETY: doesn't wait for Explorer.
-    unsafe {
-        if IsWindowVisible(h).as_bool() {
-            let _ = ShowWindowAsync(h, SW_HIDE);
-        }
-    }
-}
-
-/// Disable a window of Explorer. EnableWindow waits for Explorer to answer, which can take seconds while it is
-/// starting, so it runs on a thread of its own, one at a time.
-pub fn disable_async(h: HWND) {
-    use std::sync::atomic::AtomicBool;
-    static BUSY: AtomicBool = AtomicBool::new(false);
-    if !unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(h) }.as_bool()
-        || BUSY.swap(true, Ordering::AcqRel)
-    {
-        return; // disabled already, or tried again by the next check
-    }
-    let raw = h.0 as isize;
-    std::thread::spawn(move || {
-        let _ = unsafe { EnableWindow(HWND(raw as *mut c_void), false) };
-        BUSY.store(false, Ordering::Release);
-    });
-}
-
-/// Hide the native Windows taskbar strictly in-memory (`EnableWindow(false)` + `SW_HIDE` + show hook)
-/// WITHOUT modifying the user's Windows taskbar auto-hide setting (`StuckRects3` / `ABS_AUTOHIDE`).
-/// Works seamlessly with stock Windows defaults and leaves zero modified OS personalization if stopped
-/// or interrupted unexpectedly.
-pub fn hide_native_taskbar() {
-    // Ensure Windows never draws floating minimized window stubs in the bottom-left corner
-    // while the native taskbar is hidden (both full-shell and side-by-side Explorer modes).
-    crate::features::desktop::minimized::arrange_hide_minimized();
-    let tray = tray_wnd();
-    if tray.0.is_null() {
-        return;
-    }
-    disable_async(tray);
-    show_tray_windows(false);
-    for s in find_top_windows("Shell_SecondaryTrayWnd") {
-        disable_async(s);
-    }
-    let mut pid: u32 = 0;
-    unsafe { GetWindowThreadProcessId(tray, Some(&mut pid as *mut u32)) };
-    if pid != TRAY_PID.get() {
-        // Immediately re-hide if Explorer re-shows the tray window while AetherRS shell is active.
-        let old = TRAY_HK_SHOW.get();
-        if !old.0.is_null() {
-            let _ = unsafe { UnhookWinEvent(old) };
-        }
-        let hook = unsafe {
-            SetWinEventHook(
-                EVENT_OBJECT_SHOW,
-                EVENT_OBJECT_SHOW,
-                None,
-                Some(win_event_proc),
-                pid,
-                0,
-                WINEVENT_OUTOFCONTEXT,
-            )
-        };
-        TRAY_HK_SHOW.set(hook);
-        TRAY_PID.set(pid);
-    }
-}
-
-/// Gives the Windows taskbar back when AetherRS ends normally.
-pub fn restore_native_taskbar() {
-    let hook = TRAY_HK_SHOW.get();
-    if !hook.0.is_null() {
-        let _ = unsafe { UnhookWinEvent(hook) };
-        TRAY_HK_SHOW.set(HWINEVENTHOOK(std::ptr::null_mut()));
-        TRAY_PID.set(0);
-    }
-    let tray = tray_wnd();
-    if !tray.0.is_null() {
-        let _ = unsafe { EnableWindow(tray, true) };
-    }
-    for s in find_top_windows("Shell_SecondaryTrayWnd") {
-        let _ = unsafe { EnableWindow(s, true) };
-    }
-    show_tray_windows(true);
-    give_auto_hide_back(tray);
-    crate::features::desktop::minimized::restore_minimized_metrics();
-}
-
-/// Explorer's own setting for hiding its taskbar, as it was before AetherRS changed it.
-pub fn give_auto_hide_back(tray: HWND) {
-    let orig = ORIG_AUTO_HIDE.get();
-    if orig < 0 {
-        return;
-    }
-    // The original value is only deleted once the taskbar has it. Without a taskbar (Explorer isn't running yet) it
-    // stays, for the next restore.
-    if tray.0.is_null() {
-        return;
-    }
-    let mut ab = new_appbar(tray);
-    let flag: u32 = if orig != 0 { ABS_AUTOHIDE } else { ABS_ALWAYSONTOP };
-    ab.lParam = LPARAM(flag as isize);
-    explorer_appbar_msg(ABM_SETSTATE, &mut ab);
-    ORIG_AUTO_HIDE.set(-1);
-    let _ = ini_delete("state", "OrigAutoHide");
-}
-
 pub fn reserve_h() -> i32 {
     super::barhide::space(crate::features::bar_place::main_reserved())[0]
 }
@@ -1161,42 +982,6 @@ unsafe extern "system" fn appbar_proxy_proc(h: HWND, m: u32, wp: WPARAM, lp: LPA
     DefWindowProcW(h, m, wp, lp)
 }
 
-/// Send `SHAppBarMessage` directly to Windows Explorer's `Shell_TrayWnd`, temporarily lowering
-/// AetherRS's topmost `Shell_TrayWnd` (`features::tray`) below Explorer so `shell32.dll` resolves
-/// Explorer's real HWND & PID for `SHAllocShared` instead of routing back into our own window.
-fn explorer_appbar_msg(msg: u32, ab: &mut APPBARDATA) -> usize {
-    let host = crate::features::tray::host_window();
-    let lowered = !host.0.is_null() && !tray_wnd().0.is_null();
-    if lowered {
-        let _ = unsafe {
-            SetWindowPos(
-                host,
-                Some(HWND_BOTTOM),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            )
-        };
-    }
-    let res = unsafe { SHAppBarMessage(msg, ab) };
-    if lowered {
-        let _ = unsafe {
-            SetWindowPos(
-                host,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            )
-        };
-    }
-    res
-}
-
 fn app_bar_proxy_create() -> HWND {
     use std::sync::Once;
     use windows::Win32::UI::WindowsAndMessaging::{RegisterClassExW, WNDCLASSEXW};
@@ -1256,9 +1041,9 @@ fn app_bar_ensure_edge(edge: u32) {
             hWnd: h,
             ..Default::default()
         };
-        explorer_appbar_msg(ABM_REMOVE, &mut ab);
+        crate::features::explorer_bar::explorer_appbar_msg(ABM_REMOVE, &mut ab);
         ab.uCallbackMessage = WM_APPBAR;
-        let ok = explorer_appbar_msg(ABM_NEW, &mut ab) != 0;
+        let ok = crate::features::explorer_bar::explorer_appbar_msg(ABM_NEW, &mut ab) != 0;
         AB_REG.set(ok);
         AB_LAST_RC.set(RECT::default());
         crate::log::log(&format!("AppBar: edge switch {} -> {} ABM_NEW ok={}", prev, edge, ok));
@@ -1286,7 +1071,7 @@ fn app_bar_extra_remove() {
             hWnd: h,
             ..Default::default()
         };
-        explorer_appbar_msg(ABM_REMOVE, &mut ab);
+        crate::features::explorer_bar::explorer_appbar_msg(ABM_REMOVE, &mut ab);
     }
     AB_EXTRA_REG.set(false);
     AB_EXTRA_LAST_RC.set(RECT::default());
@@ -1308,7 +1093,7 @@ fn app_bar_extra_set_bottom(mon: RECT, reserve: i32, force: bool) -> bool {
             hWnd: h,
             ..Default::default()
         };
-        if explorer_appbar_msg(ABM_NEW, &mut ab) == 0 {
+        if crate::features::explorer_bar::explorer_appbar_msg(ABM_NEW, &mut ab) == 0 {
             return false;
         }
         AB_EXTRA_REG.set(true);
@@ -1325,12 +1110,12 @@ fn app_bar_extra_set_bottom(mon: RECT, reserve: i32, force: bool) -> bool {
         rc: RECT { left: mon.left, top: sh - reserve, right: mon.right, bottom: sh },
         ..Default::default()
     };
-    explorer_appbar_msg(ABM_QUERYPOS, &mut ab);
+    crate::features::explorer_bar::explorer_appbar_msg(ABM_QUERYPOS, &mut ab);
     let (want_top, want_bottom) = crate::ui_logic::w12_appbar_bottom_span(sh, ab.rc.bottom, reserve);
     let want = RECT { left: mon.left, top: want_top, right: mon.right, bottom: want_bottom };
     if !unsafe { EqualRect(&AB_EXTRA_LAST_RC.get(), &want) }.as_bool() {
         ab.rc = want;
-        explorer_appbar_msg(ABM_SETPOS, &mut ab);
+        crate::features::explorer_bar::explorer_appbar_msg(ABM_SETPOS, &mut ab);
         AB_EXTRA_LAST_RC.set(want);
         crate::log::log(&format!(
             "AppBar extra: SETPOS bottom top={} bottom={} (result {}..{})",
@@ -1487,7 +1272,7 @@ fn app_bar_set_pos_ex(force: bool) {
             },
             ..Default::default()
         };
-        explorer_appbar_msg(ABM_QUERYPOS, &mut ab);
+        crate::features::explorer_bar::explorer_appbar_msg(ABM_QUERYPOS, &mut ab);
         if left > 0 {
             ab.rc.right = ab.rc.left + left;
         } else {
@@ -1495,7 +1280,7 @@ fn app_bar_set_pos_ex(force: bool) {
         }
         let rc = ab.rc;
         if rc != AB_LAST_RC.get() {
-            explorer_appbar_msg(ABM_SETPOS, &mut ab);
+            crate::features::explorer_bar::explorer_appbar_msg(ABM_SETPOS, &mut ab);
             AB_LAST_RC.set(rc);
             updated = true;
         }
@@ -1511,11 +1296,11 @@ fn app_bar_set_pos_ex(force: bool) {
             rc: RECT { left: mon.left, top: mon.top, right: mon.right, bottom: mon.top + over },
             ..Default::default()
         };
-        explorer_appbar_msg(ABM_QUERYPOS, &mut ab);
+        crate::features::explorer_bar::explorer_appbar_msg(ABM_QUERYPOS, &mut ab);
         ab.rc.bottom = ab.rc.top + over;
         let rc = ab.rc;
         if !unsafe { EqualRect(&AB_LAST_RC.get(), &rc) }.as_bool() {
-            explorer_appbar_msg(ABM_SETPOS, &mut ab);
+            crate::features::explorer_bar::explorer_appbar_msg(ABM_SETPOS, &mut ab);
             AB_LAST_RC.set(rc);
             updated = true;
             crate::log::log(&format!(
@@ -1546,14 +1331,14 @@ fn app_bar_set_pos_ex(force: bool) {
             rc: RECT { left: mon.left, top: sh - reserve, right: mon.right, bottom: sh },
             ..Default::default()
         };
-        explorer_appbar_msg(ABM_QUERYPOS, &mut ab);
+        crate::features::explorer_bar::explorer_appbar_msg(ABM_QUERYPOS, &mut ab);
         let shift = (sh - ab.rc.bottom).max(0);
         let (want_top, want_bottom) = crate::ui_logic::w12_appbar_bottom_span(sh, ab.rc.bottom, reserve);
         let want = RECT { left: mon.left, top: want_top, right: mon.right, bottom: want_bottom };
         let last = AB_LAST_RC.get();
         if !unsafe { EqualRect(&last, &want) }.as_bool() {
             ab.rc = want;
-            explorer_appbar_msg(ABM_SETPOS, &mut ab);
+            crate::features::explorer_bar::explorer_appbar_msg(ABM_SETPOS, &mut ab);
             AB_LAST_RC.set(want);
             updated = true;
             crate::log::log(&format!(
@@ -1666,14 +1451,7 @@ pub fn app_bar_register_new_explorer() {
 
 /// Explorer has gone for good: what was arranged with its taskbar is void.
 pub fn forget_explorer_taskbar() {
-    let hook = TRAY_HK_SHOW.get();
-    if !hook.0.is_null() {
-        // SAFETY: our own hook, removed once.
-        let _ = unsafe { UnhookWinEvent(hook) };
-        TRAY_HK_SHOW.set(HWINEVENTHOOK(std::ptr::null_mut()));
-    }
-    TRAY_PID.set(0);
-    TRAY_WND.set(HWND(std::ptr::null_mut()));
+    crate::features::explorer_bar::forget();
     app_bar_extra_remove();
     AB_REG.set(false);
     AB_LAST_RC.set(RECT::default());
@@ -1698,7 +1476,7 @@ pub fn app_bar_register() {
             uCallbackMessage: WM_APPBAR,
             ..Default::default()
         };
-        let ok = explorer_appbar_msg(ABM_NEW, &mut ab) != 0;
+        let ok = crate::features::explorer_bar::explorer_appbar_msg(ABM_NEW, &mut ab) != 0;
         AB_REG.set(ok);
         AB_LAST_RC.set(RECT::default());
         AB_LAST_EDGE.set(u32::MAX);
@@ -1721,7 +1499,7 @@ pub fn app_bar_remove() {
             hWnd: h,
             ..Default::default()
         };
-        explorer_appbar_msg(ABM_REMOVE, &mut ab);
+        crate::features::explorer_bar::explorer_appbar_msg(ABM_REMOVE, &mut ab);
         AB_REG.set(false);
         AB_LAST_RC.set(RECT::default());
         AB_LAST_EDGE.set(u32::MAX);

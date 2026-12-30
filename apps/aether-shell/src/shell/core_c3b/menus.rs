@@ -92,7 +92,7 @@ pub static HK_WEV_LIFE: SyncCell<Cell<HWINEVENTHOOK>> =
 pub fn set_mode(m: i32) {
     MODE.set(m);
     save_settings();
-    hide_native_taskbar();
+    crate::features::explorer_bar::hide_native_taskbar();
     relayout();
     app_bar_register();
     app_bar_set_pos_force();
@@ -328,7 +328,7 @@ pub fn settings_reload() -> bool {
     crate::features::personal::reload();
     let pack_changed = crate::features::look::icon_pack::reload_only();
     if MODE.get() != old_mode {
-        hide_native_taskbar();
+        crate::features::explorer_bar::hide_native_taskbar();
     }
     if bar_geometry_changed && PANEL_OPEN.get() >= 0 {
         // Avoid leaving an open panel anchored to the previous taskbar edge/size after a theme switch.

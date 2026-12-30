@@ -236,6 +236,12 @@ pub struct ShellCalls {
     pub slideshow_current: fn() -> Option<String>,
     pub bat_hist_note: fn(i32, bool),
     pub invalidate_pills: fn(bool, bool),
+    /// Which parts of the taskbar and widgets are shown right now, looked at again. `true` = also their place.
+    pub apply_pills: fn(bool),
+    /// The windows of all programs are read again.
+    pub refresh_windows: fn(),
+    /// Explorer runs hidden beside the shell from now on (`true`), or has left.
+    pub explorer_changed: fn(bool),
     pub main_menu: fn(HWND, POINT, bool),
     pub track_menu: fn(HMENU, HWND, POINT, bool) -> i32,
     pub bar_live: fn(crate::bar_plan::Part) -> bool,
@@ -281,6 +287,9 @@ impl ShellCalls {
         slideshow_current: || None,
         bat_hist_note: |_, _| {},
         invalidate_pills: standalone_invalidate_widget_pills,
+        apply_pills: |_| {},
+        refresh_windows: || {},
+        explorer_changed: |_| {},
         main_menu: |_, _, _| {},
         track_menu: standalone_track_menu,
         bar_live: |_| false,
@@ -460,6 +469,9 @@ fn standalone_track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i3
 #[inline] pub fn widget_temp() -> f32 { (table().widgets.widget_temp)() }
 #[inline] pub fn widgets_visibility() { (table().widgets.widgets_visibility)(); }
 #[inline] pub fn bat_hist_note(pct: i32, charging: bool) { (table().shell.bat_hist_note)(pct, charging); }
+#[inline] pub fn apply_pills(place: bool) { (table().shell.apply_pills)(place); }
+#[inline] pub fn refresh_windows() { (table().shell.refresh_windows)(); }
+#[inline] pub fn explorer_changed(up: bool) { (table().shell.explorer_changed)(up); }
 #[inline] pub fn invalidate_pills(bottom: bool, top: bool) { (table().shell.invalidate_pills)(bottom, top); }
 #[inline] pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) { (table().shell.main_menu)(owner, pt, from_top); }
 #[inline] pub fn track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i32 { (table().shell.track_menu)(m, owner, pt, from_top) }

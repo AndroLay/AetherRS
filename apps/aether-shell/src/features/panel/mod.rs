@@ -112,14 +112,14 @@ pub fn panel_close() {
     sub_anim_stop();
     contents::leave(was);
     if restore_fullscreen_mica {
-        mica_restore_wallpaper();
+        crate::features::glass::mica_restore_wallpaper();
     }
     // the shared DIB had grown to the panel's size; the next drawing makes one for the dock again
     release_mem();
     // the panel's memory pages are given back 3 seconds later
     trim_soon();
     // the top pills come back when nothing covers them any more
-    apply_pills(false);
+    crate::shell::hooks::apply_pills(false);
 }
 
 pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
@@ -170,7 +170,7 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
     }
     let (wx, wy, ww, wh) = view::place(cw, ch);
     // Capture the real live windows behind the panel right before it becomes visible!
-    crate::shell::core_c2::live_glass_capture(true);
+    crate::features::glass::live_glass_capture(true);
     unsafe {
         let _ = SetWindowPos(pan, Some(HWND_TOPMOST), wx, wy, ww, wh, SWP_NOACTIVATE);
     }
@@ -206,7 +206,7 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
         }
     }
     // a panel is open: the top pills are hidden (TopBlocked)
-    apply_pills(false);
+    crate::shell::hooks::apply_pills(false);
 }
 
 /// Re-measure and smoothly reposition the currently open panel (e.g., when a notification expands wider).

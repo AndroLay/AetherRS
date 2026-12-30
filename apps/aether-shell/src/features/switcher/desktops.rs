@@ -297,7 +297,7 @@ pub fn vd_focus_now() {
             let _ = unsafe { SetForegroundWindow(desk) };
         }
     }
-    refresh_windows();
+    crate::shell::hooks::refresh_windows();
 }
 
 /// Goes to desktop `n`. `focus` = also focus a window there.

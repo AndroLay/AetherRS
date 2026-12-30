@@ -25,7 +25,7 @@ fn draw_own_start(cx: f32, cy: f32, s: f32) -> bool {
     if own.1.src.is_none() {
         return false;
     }
-    draw_icon_tile(&mut own.1, cx, cy, s.round() as i32);
+    crate::features::look::icon_tile::draw_icon_tile(&mut own.1, cx, cy, s.round() as i32);
     true
 }
 
@@ -178,124 +178,6 @@ pub fn draw_battery_number_inside(cx: f32, cy: f32, bw: f32, ink: D2D1_COLOR_F, 
 
 // `draw_art` moved to `super::shell_gfx_base`.
 
-/// draws a bitmap in (x, y)-(x+size, y+size), fully opaque.
-pub fn draw_bitmap_at(b: &ID2D1Bitmap, x: f32, y: f32, size: f32) {
-    let rc = rf(x, y, x + size, y + size);
-    let rt_g = RT.borrow();
-    if let Some(rt) = rt_g.as_ref() {
-        unsafe {
-            rt.DrawBitmap(
-                b,
-                Some(&rc as *const D2D_RECT_F),
-                1.0,
-                D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                None,
-            )
-        };
-    }
-}
-
-/// Fills `buf` (= `px[start..]`) scaled with Fant to `b` px and converted to PBGRA. False when a WIC step fails;
-/// `icon_tile` remembers that too.
-unsafe fn icon_tile_fill(
-    wic: &IWICImagingFactory,
-    src: &IWICBitmapSource,
-    b: i32,
-    n: i32,
-    buf: &mut [u8],
-) -> bool {
-    let Ok(sc) = wic.CreateBitmapScaler() else {
-        return false;
-    };
-    if sc.Initialize(src, b as u32, b as u32, WICBitmapInterpolationModeFant).is_err() {
-        return false;
-    }
-    let Ok(cv) = wic.CreateFormatConverter() else {
-        return false;
-    };
-    let init = cv.Initialize(
-        &*sc,
-        &GUID_WICPixelFormat32bppPBGRA,
-        WICBitmapDitherTypeNone,
-        None::<&IWICPalette>,
-        0.0,
-        WICBitmapPaletteTypeCustom,
-    );
-    if init.is_err() {
-        return false;
-    }
-    cv.CopyPixels(std::ptr::null(), (n * 4) as u32, buf).is_ok()
-}
-
-/// Drawn from the picture of the icon, `b` px large, with a frame of `tile_margin()` around it.
-fn tile_of(src: &IWICBitmapSource, b: i32) -> Option<ID2D1Bitmap> {
-    let wic_g = WIC.borrow();
-    let rt_g = RT.borrow();
-    let m = tile_margin();
-    let n = b + 2 * m;
-    let start = ((m as usize) * (n as usize) + m as usize) * 4;
-    let mut px = vec![0u8; (n as usize) * (n as usize) * 4];
-    // SAFETY: the buffer holds n x n pixels; b x b of them are written from `start` on.
-    if !unsafe { icon_tile_fill(wic_g.as_ref()?, src, b, n, &mut px[start..]) } {
-        return None;
-    }
-    d2d_bitmap_bgra(rt_g.as_ref()?, n as u32, n as u32, &px, (n * 4) as u32)
-}
-
-/// The tile of `b` px. Kept only when it could be made, so that a failure while the theme or the scale changes doesn't
-/// hide an icon for good.
-pub fn icon_tile(ic: &mut Icon, b: i32) -> Option<ID2D1Bitmap> {
-    if b < 8 {
-        return None;
-    }
-    if ic.tile.is_none() || ic.tile_gen != RT_GEN.get() || ic.tile_sz != b {
-        ic.tile = tile_of(ic.src.as_ref()?, b);
-        ic.tile_gen = RT_GEN.get();
-        ic.tile_sz = b;
-    }
-    ic.tile.clone()
-}
-
-/// An icon in the magnified dock: any size and place, not only whole pixels, or it would tremble. One large tile is
-/// scaled down for it; making a new one for every size would be the most expensive part of every picture.
-fn draw_icon_between(ic: &mut Icon, cx: f32, cy: f32, size: f32) {
-    let b = src_px();
-    if ic.big.is_none() || ic.big_gen != RT_GEN.get() || ic.big_sz != b {
-        ic.big = ic.src.as_ref().and_then(|s| tile_of(s, b));
-        ic.big_gen = RT_GEN.get();
-        ic.big_sz = b;
-    }
-    let Some(t) = ic.big.clone() else { return draw_icon_tile(ic, cx, cy, size.round() as i32) };
-    let whole = size * (b + 2 * tile_margin()) as f32 / b as f32;
-    draw_bitmap_at(&t, cx - whole * 0.5, cy - whole * 0.5, whole);
-}
-
-/// the original Windows icon, a body of `B` px centered at (cx, cy). Drawn 1:1 with its `TileMargin` when there is a
-/// tile, otherwise through `draw_icon_at`, and falls back to a neutral app glyph if no icon bitmap is available.
-pub fn draw_icon_tile(ic: &mut Icon, cx: f32, cy: f32, bb: i32) {
-    let mut b = bb;
-    if b < 8 {
-        b = 8;
-    }
-    if b > src_px() {
-        b = src_px();
-    }
-    let m = tile_margin();
-    let bx = (cx - b as f32 / 2.0).round();
-    let by = (cy - b as f32 / 2.0).round();
-    match icon_tile(ic, b) {
-        Some(tb) => draw_bitmap_at(&tb, bx - m as f32, by - m as f32, (b + 2 * m) as f32),
-        None => {
-            if !super::core_c1::draw_icon_at_ok(ic, bx, by, b as f32, 1.0) {
-                let pal = PALETTE.borrow();
-                let rad = (b as f32 * 0.24).max(4.0);
-                fill_rr(bx, by, bx + b as f32, by + b as f32, rad, pal.chip_hover, 0.95);
-                glyph(0xE71D, TF_GLYPH.borrow().as_ref(), cx, cy, (b as f32 * 0.55).max(8.0), pal.glyph, 0.9);
-            }
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Glass: full-screen picture and window position
 // ---------------------------------------------------------------------------
@@ -303,317 +185,6 @@ pub fn draw_icon_tile(ic: &mut Icon, cx: f32, cy: f32, bb: i32) {
 /// An integer for `SetPropW`; only a mark.
 fn prop_value(v: i32) -> HANDLE {
     HANDLE((v as isize) as *mut std::ffi::c_void)
-}
-
-/// Downscale factor for live behind-window Acrylic glass (1920x1080 -> 240x135 px, ~129 KB).
-const LIVE_K: i32 = 8;
-
-static LIVE_SRC: SyncCell<RefCell<Option<IWICBitmap>>> = SyncCell::new(RefCell::new(None));
-static LIVE_BMP: SyncCell<RefCell<Option<ID2D1Bitmap>>> = SyncCell::new(RefCell::new(None));
-static LIVE_BR: SyncCell<RefCell<Option<ID2D1BitmapBrush>>> = SyncCell::new(RefCell::new(None));
-static LIVE_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
-static LIVE_MON: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
-static LIVE_AT: SyncCell<Cell<Option<std::time::Instant>>> = SyncCell::new(Cell::new(None));
-
-/// True when the foreground window belongs to a streaming, recording, or frame-benchmark studio
-/// (OBS Studio, Streamlabs, XSplit, RivaTuner/RTSS, PresentMon) so passive GDI captures pause cleanly.
-fn capture_tool_foreground() -> bool {
-    use windows::core::PWSTR;
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-    let fg = unsafe { GetForegroundWindow() };
-    if fg.0.is_null() {
-        return false;
-    }
-    let mut pid = 0u32;
-    unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
-    if pid == 0 {
-        return false;
-    }
-    let Ok(proc_h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
-        return false;
-    };
-    let mut buf = [0u16; 260];
-    let mut len = buf.len() as u32;
-    let ok = unsafe {
-        QueryFullProcessImageNameW(proc_h, PROCESS_NAME_FORMAT(0), PWSTR(buf.as_mut_ptr()), &mut len).is_ok()
-    };
-    let _ = unsafe { CloseHandle(proc_h) };
-    if !ok {
-        return false;
-    }
-    let full = from_wide(&buf[..(len as usize).min(buf.len())]);
-    let name = full.rsplit('\\').next().unwrap_or("").to_ascii_lowercase();
-    matches!(
-        name.as_str(),
-        "obs64.exe" | "obs32.exe" | "streamlabs obs.exe" | "xsplit.core.exe" | "rtss.exe" | "presentmon.exe"
-    )
-}
-
-/// Captures the actual opaque desktop + open application windows behind our `WS_EX_LAYERED`
-/// Start Menu / Taskbar / panels using `SRCCOPY` (without `CAPTUREBLT`, so layered shell windows
-/// are excluded automatically with zero flicker or self-feedback!).
-pub fn live_glass_capture(force: bool) -> bool {
-    if !super::core_c1::glass_wanted() {
-        return false;
-    }
-    if !force {
-        // Capture / Game Quiet Mode (`0.8.0`): never issue passive desktop BitBlt captures
-        // while a fullscreen game or active streaming/recording studio (OBS, Streamlabs, XSplit, RTSS)
-        // is in foreground so frame pacing stays at 0% interference.
-        if super::state::FULLSCREEN.get() || capture_tool_foreground() {
-            return LIVE_SRC.borrow().is_some();
-        }
-        // Never stall hover magnification frames; refresh at most every 2000ms on normal taskbar redraws
-        // (panels like Start Menu & Quick Settings pass force=true when opened).
-        if super::state::DOCK_MAG_GAIN.get() > 0.01 {
-            return LIVE_SRC.borrow().is_some();
-        }
-        if let Some(prev) = LIVE_AT.get() {
-            if prev.elapsed().as_millis() < 2000 {
-                return LIVE_SRC.borrow().is_some();
-            }
-        }
-    }
-    let Some(wic) = WIC.borrow().as_ref().cloned() else {
-        return false;
-    };
-    let (vx, vy, mw, mh) = unsafe {
-        (
-            GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_XVIRTUALSCREEN),
-            GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_YVIRTUALSCREEN),
-            GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CXVIRTUALSCREEN),
-            GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CYVIRTUALSCREEN),
-        )
-    };
-    let (vx, vy, mw, mh) = if mw > 0 && mh > 0 {
-        (vx, vy, mw, mh)
-    } else {
-        unsafe { (0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
-    };
-    let tw = ((mw + LIVE_K - 1) / LIVE_K).clamp(16, 640);
-    let th = ((mh + LIVE_K - 1) / LIVE_K).clamp(16, 360);
-    let Some(mut px) = mica_grab_rect(vx, vy, mw, mh, tw, th, false) else {
-        return false;
-    };
-    for p in px.chunks_exact_mut(4) {
-        p[3] = 255;
-    }
-    // Smooth 2-pass blur for true Acrylic / macOS Vibrancy frost behind Start Menu & Taskbar.
-    mica_blur(&mut px, tw, th, 3);
-    mica_blur(&mut px, tw, th, 2);
-    let Ok(captured) = (unsafe {
-        wic.CreateBitmapFromMemory(tw as u32, th as u32, &GUID_WICPixelFormat32bppPBGRA, (tw * 4) as u32, &px)
-    }) else {
-        return false;
-    };
-    LIVE_BR.replace(None);
-    LIVE_BMP.replace(None);
-    LIVE_SRC.replace(Some(captured));
-    LIVE_GEN.set(-1);
-    LIVE_MON.set(RECT { left: vx, top: vy, right: vx + mw, bottom: vy + mh });
-    LIVE_AT.set(Some(std::time::Instant::now()));
-    true
-}
-
-/// Fills `(l, t, r, b)` with the blurred live behind-window backdrop; falls back to `mica_fill`.
-pub fn live_glass_fill(l: f32, t: f32, r: f32, b: f32, rad: f32) -> bool {
-    let rad = aether_core::corners::round(r - l, b - t, rad, sf(1.0));
-    if !super::core_c1::glass_wanted() {
-        return false;
-    }
-    let Some(src) = LIVE_SRC.borrow().as_ref().cloned() else {
-        return mica_fill(l, t, r, b, rad);
-    };
-    let Some(rt) = RT.borrow().as_ref().cloned() else {
-        return false;
-    };
-    if LIVE_GEN.get() != RT_GEN.get() || LIVE_BR.borrow().is_none() {
-        LIVE_BR.replace(None);
-        LIVE_BMP.replace(None);
-        let Ok(bmp) = (unsafe { rt.CreateBitmapFromWicBitmap(&src, None) }) else {
-            return mica_fill(l, t, r, b, rad);
-        };
-        LIVE_BMP.replace(Some(bmp.clone()));
-        let bp = D2D1_BITMAP_BRUSH_PROPERTIES {
-            extendModeX: D2D1_EXTEND_MODE_CLAMP,
-            extendModeY: D2D1_EXTEND_MODE_CLAMP,
-            interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-        };
-        let Ok(br) = (unsafe { rt.CreateBitmapBrush(&bmp, Some(&bp as *const _), None) }) else {
-            return mica_fill(l, t, r, b, rad);
-        };
-        LIVE_BR.replace(Some(br));
-        LIVE_GEN.set(RT_GEN.get());
-    }
-    let Some(br) = LIVE_BR.borrow().as_ref().cloned() else {
-        return mica_fill(l, t, r, b, rad);
-    };
-    let mut m = Matrix3x2::default();
-    unsafe { rt.GetTransform(&mut m) };
-    if m.M11.abs() < 1e-4 || m.M22.abs() < 1e-4 {
-        return false;
-    }
-    let mon = LIVE_MON.get();
-    let org = MICA_ORG.get();
-    let (mut sw, mut sh) = (1u32, 1u32);
-    let _ = unsafe { src.GetSize(&mut sw, &mut sh) };
-    let sx = (mon.right - mon.left).max(1) as f32 / sw.max(1) as f32;
-    let sy = (mon.bottom - mon.top).max(1) as f32 / sh.max(1) as f32;
-    let bm = Matrix3x2 {
-        M11: sx / m.M11,
-        M12: 0.0,
-        M21: 0.0,
-        M22: sy / m.M22,
-        M31: ((mon.left - org.x) as f32 - m.M31) / m.M11,
-        M32: ((mon.top - org.y) as f32 - m.M32) / m.M22,
-    };
-    unsafe {
-        br.SetTransform(&bm);
-        if rad > 0.0 {
-            rt.FillRoundedRectangle(&rrect(l, t, r, b, rad), &br);
-        } else {
-            rt.FillRectangle(&rf(l, t, r, b), &br);
-        }
-    }
-    true
-}
-
-/// Copies the pixels of a 32-bit DIB made by `StretchBlt` from the screen. `None` on failure.
-fn mica_grab(tw: i32, th: i32, mw: i32, mh: i32) -> Option<Vec<u8>> {
-    mica_grab_rect(0, 0, mw, mh, tw, th, true)
-}
-
-fn mica_grab_rect(sx: i32, sy: i32, sw: i32, sh: i32, tw: i32, th: i32, include_layered: bool) -> Option<Vec<u8>> {
-    unsafe {
-        let mut bi: BITMAPINFO = std::mem::zeroed();
-        bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-        bi.bmiHeader.biWidth = tw;
-        bi.bmiHeader.biHeight = -th; // top-down: bitmap coordinates are the same as on the screen
-        bi.bmiHeader.biPlanes = 1;
-        bi.bmiHeader.biBitCount = 32;
-        bi.bmiHeader.biCompression = BI_RGB.0;
-
-        let screen = GetDC(None);
-        if screen.0.is_null() {
-            return None;
-        }
-        let sample = CreateCompatibleDC(Some(screen));
-        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-        let dib = match CreateDIBSection(Some(screen), &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
-            Ok(d) => d,
-            Err(_) => {
-                if !sample.0.is_null() {
-                    let _ = DeleteDC(sample);
-                }
-                ReleaseDC(None, screen);
-                return None;
-            }
-        };
-        if sample.0.is_null() || bits.is_null() {
-            let _ = DeleteObject(HGDIOBJ(dib.0));
-            if !sample.0.is_null() {
-                let _ = DeleteDC(sample);
-            }
-            ReleaseDC(None, screen);
-            return None;
-        }
-
-        let old = SelectObject(sample, HGDIOBJ(dib.0));
-        SetStretchBltMode(sample, HALFTONE);
-        let _ = SetBrushOrgEx(sample, 0, 0, None);
-        let rop = if include_layered { ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0) } else { SRCCOPY };
-        let copied = StretchBlt(sample, 0, 0, tw, th, Some(screen), sx, sy, sw, sh, rop).as_bool();
-        let out = if copied {
-            let n = tw as usize * th as usize * 4;
-            mica_alloc(n).map(|mut v| {
-                std::ptr::copy_nonoverlapping(bits as *const u8, v.as_mut_ptr(), n);
-                v
-            })
-        } else {
-            None
-        };
-        SelectObject(sample, old);
-        let _ = DeleteObject(HGDIOBJ(dib.0));
-        let _ = DeleteDC(sample);
-        ReleaseDC(None, screen);
-        out
-    }
-}
-
-/// takes the picture of a full-screen program as glass. `true` when the glass changed. Called while something is full
-/// screen.
-pub fn mica_capture_fullscreen() -> bool {
-    if !super::core_c1::glass_wanted() {
-        return false;
-    }
-    let Some(wic) = WIC.borrow().as_ref().cloned() else {
-        return false;
-    };
-    let (mw, mh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-    let tw = (mw + MICA_K - 1) / MICA_K;
-    let th = (mh + MICA_K - 1) / MICA_K;
-    if mw <= 0 || mh <= 0 || tw <= 0 || th <= 0 {
-        return false;
-    }
-    let Some(mut px) = mica_grab(tw, th, mw, mh) else {
-        return false;
-    };
-    let (mut red, mut green, mut blue) = (0u64, 0u64, 0u64);
-    // Exclusive full screen sometimes gives a black frame through GDI.
-    let mut has_signal = false;
-    for p in px.chunks_exact_mut(4) {
-        p[3] = 255;
-        blue += p[0] as u64;
-        green += p[1] as u64;
-        red += p[2] as u64;
-        if p[0] > 2 || p[1] > 2 || p[2] > 2 {
-            has_signal = true;
-        }
-    }
-    if !has_signal {
-        return false;
-    }
-    let tint = w12_average_rgb(red, green, blue, (tw * th) as u32);
-    mica_blur(&mut px, tw, th, 2);
-    let src = unsafe {
-        wic.CreateBitmapFromMemory(
-            tw as u32,
-            th as u32,
-            &GUID_WICPixelFormat32bppPBGRA,
-            (tw * 4) as u32,
-            &px,
-        )
-    };
-    let Ok(captured) = src else {
-        return false;
-    };
-    // release the brush and bitmap, then replace the source.
-    MICA_BR.replace(None);
-    MICA_BMP.replace(None);
-    MICA_SRC.replace(Some(captured));
-    MICA_GEN.set(-1);
-    MICA_MON.set(RECT {
-        left: 0,
-        top: 0,
-        right: mw,
-        bottom: mh,
-    });
-    WALLPAPER_TINT.set(tint);
-    apply_wallpaper_surface_tint();
-    true
-}
-
-/// goes back to glass from the wallpaper after full screen.
-pub fn mica_restore_wallpaper() {
-    if !MICA_FULLSCREEN_SNAPSHOT.get() {
-        return;
-    }
-    MICA_FULLSCREEN_SNAPSHOT.set(false);
-    GLASS_OK.set(mica_load());
-    apply_wallpaper_surface_tint();
 }
 
 // `mica_begin`, `mica_moved` moved to `super::shell_gfx_base`.
@@ -634,62 +205,16 @@ pub static NSLOTS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static SLOTS: SyncCell<Cell<[i32; MAXITEMS as usize]>> = SyncCell::new(Cell::new([0; MAXITEMS as usize]));
 static GLOW_APPLIED: SyncCell<Cell<RECT>> = SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
 
-fn v2(x: f32, y: f32) -> Vector2 {
-    Vector2 { X: x, Y: y }
-}
-
-fn gstop(position: f32, color: D2D1_COLOR_F) -> D2D1_GRADIENT_STOP {
-    D2D1_GRADIENT_STOP { position, color }
-}
-
-fn rrect(l: f32, t: f32, r: f32, b: f32, rad: f32) -> D2D1_ROUNDED_RECT {
-    super::core_c1::shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad })
-}
-
 // `path_file_part`, `mica_fill`, `SURF_BRUSHES` moved to `super::shell_gfx_base`.
-
-/// Whether the taskbar should paint the static wallpaper Mica bitmap beneath its tint.
-/// Automatically disables static wallpaper when Wallpaper Engine / live wallpapers are active (in Auto mode)
-/// or when user selects Live Screen Transparent or Solid.
-pub fn taskbar_wants_static_mica() -> bool {
-    match look(Look::Behind) {
-        0 => !crate::features::wallpaper::programs::wallapps_live_here(), // Auto: static Mica normally, true transparent over live wallpaper
-        1 => false,                               // Live screen transparent (shows windows & live wallpapers behind)
-        2 => true,                                // Always static wallpaper Mica
-        _ => false,                               // Solid color
-    }
-}
-
-/// Compute the taskbar surface fill color & alpha from user's Taskbar Appearance settings
-/// (`Look::Behind`, `Opacity`, `Tint`, `Color`).
-pub fn taskbar_backdrop_fill() -> D2D1_COLOR_F {
-    let pal = *PALETTE.borrow();
-    let style = look(Look::Behind);
-    let mut base = match look(Look::Tint) {
-        1 => THEME_VEIL_BASE.get(), // Neutral (no wallpaper tint)
-        2 => {
-            let hex = look(Look::Color);
-            rgba((hex >> 16) & 0xFF, (hex >> 8) & 0xFF, hex & 0xFF, 1.0)
-        }
-        _ => pal.veil, // Adaptive wallpaper tint
-    };
-    let alpha = if style == 3 {
-        1.0
-    } else {
-        (look(Look::Opacity) as f32 / 100.0).clamp(0.0, 1.0)
-    };
-    base.a = alpha;
-    base
-}
 
 /// Render a taskbar pill / segment surface respecting Live Screen Acrylic / Static Wallpaper / Solid + Opacity + Color Mode.
 pub fn surface_taskbar(l: f32, t: f32, r: f32, b: f32, rad: f32) {
-    let fill = taskbar_backdrop_fill();
+    let fill = crate::features::glass::taskbar_backdrop_fill();
     let style = look(Look::Behind);
     if style == 0 && !crate::features::wallpaper::programs::wallapps_live_here() {
-        live_glass_capture(false);
-        live_glass_fill(l, t, r, b, rad);
-    } else if taskbar_wants_static_mica() {
+        crate::features::glass::live_glass_capture(false);
+        crate::features::glass::live_glass_fill(l, t, r, b, rad);
+    } else if crate::features::glass::taskbar_wants_static_mica() {
         mica_fill(l, t, r, b, rad);
     }
     if fill.a > 0.005 {
@@ -847,62 +372,6 @@ fn bar_shape(pi: i32, bar: D2D_RECT_F, rad: f32, items: &[(i32, f32, f32)]) {
         } else {
             surface_taskbar(bar.left + out, a, bar.right - out, b, rad.min((b - a) * 0.5));
         }
-    }
-}
-
-/// Live behind-window Acrylic glass (for Start Menu & shell panels) with fallback to static Mica.
-pub fn surface_live(l: f32, t: f32, r: f32, b: f32, rad: f32, mut fill: D2D1_COLOR_F) {
-    if crate::features::wallpaper::programs::wallapps_live_here() {
-        fill.a = fill.a.max(0.92);
-    } else if live_glass_fill(l, t, r, b, rad) {
-        // Slightly lower tint opacity so the real blurred windows behind Start Menu shine through clearly!
-        fill.a = (fill.a * 0.84).clamp(0.58, 0.84);
-    } else {
-        mica_fill(l, t, r, b, rad);
-    }
-    fill_rr(l, t, r, b, rad, fill, 1.0);
-    let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
-    let ed = rrect(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rr);
-    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
-    if GLASS_OK.get() && !LIGHT.get() {
-        let gen = RT_GEN.get();
-        let (sh_br, rim_br) = {
-            let mut cache = SURF_BRUSHES.borrow_mut();
-            if cache.0 != gen || cache.1.is_none() || cache.2.is_none() {
-                let sh = [gstop(0.0, rgba(255, 255, 255, 0.055)), gstop(1.0, rgba(255, 255, 255, 0.0))];
-                let rim = [gstop(0.0, rgba(255, 255, 255, 0.22)), gstop(1.0, rgba(255, 255, 255, 0.07))];
-                let p0 = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: v2(0.0, 0.0), endPoint: v2(0.0, 1.0) };
-                let b1 = unsafe {
-                    rt.CreateGradientStopCollection(&sh, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-                        .ok()
-                        .and_then(|sc| rt.CreateLinearGradientBrush(&p0, None, &sc).ok())
-                };
-                let b2 = unsafe {
-                    rt.CreateGradientStopCollection(&rim, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-                        .ok()
-                        .and_then(|sc| rt.CreateLinearGradientBrush(&p0, None, &sc).ok())
-                };
-                *cache = (gen, b1, b2);
-            }
-            (cache.1.clone(), cache.2.clone())
-        };
-        unsafe {
-            if let Some(lb) = sh_br {
-                lb.SetStartPoint(v2(l, t));
-                lb.SetEndPoint(v2(l, t + (b - t) * 0.55));
-                rt.FillRoundedRectangle(&rrect(l, t, r, b, rad), &lb);
-            }
-            if let Some(lb) = rim_br {
-                lb.SetStartPoint(v2(l, t));
-                lb.SetEndPoint(v2(l, b));
-                rt.DrawRoundedRectangle(&ed, &lb, 1.0, None::<&ID2D1StrokeStyle>);
-                return;
-            }
-        }
-    }
-    set_color(PALETTE.borrow().line, 1.0);
-    if let Some(br) = BR.borrow().as_ref() {
-        unsafe { rt.DrawRoundedRectangle(&ed, br, 1.0, None::<&ID2D1StrokeStyle>) };
     }
 }
 
@@ -1203,9 +672,9 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
             }
             if let Some(a) = APPS.borrow_mut().get_mut(it.app as usize) {
                 if mag > 0.001 {
-                    draw_icon_between(&mut a.icon, cx, cy - sf(1.0) - lift, s);
+                    crate::features::look::icon_tile::draw_icon_between(&mut a.icon, cx, cy - sf(1.0) - lift, s);
                 } else {
-                    draw_icon_tile(&mut a.icon, cx, cy - sf(1.0) - lift, s.round() as i32);
+                    crate::features::look::icon_tile::draw_icon_tile(&mut a.icon, cx, cy - sf(1.0) - lift, s.round() as i32);
                 }
             }
             if let Some(n) = label {
@@ -1233,7 +702,7 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
         IT_NOTE => {
             let ix = x + sf(10.0);
             let tx = ix + ic + sf(10.0);
-            draw_icon_tile(&mut NOTE_ICON.borrow_mut(), ix + ic / 2.0, cy, ic.round() as i32);
+            crate::features::look::icon_tile::draw_icon_tile(&mut NOTE_ICON.borrow_mut(), ix + ic / 2.0, cy, ic.round() as i32);
             text(NOTE_T1, TF_TITLE.borrow().as_ref(), tx, cy - sf(17.0), x + w - sf(2.0), cy + sf(1.0), pal.text, 1.0);
             text(NOTE_T2, TF_SUB.borrow().as_ref(), tx, cy - sf(1.0), x + w - sf(2.0), cy + sf(15.0), pal.sub, 1.0);
         }
@@ -1604,11 +1073,11 @@ pub fn render_pill(h: HWND, pi: i32) {
     mica_begin(h, &wr);
     let pal = *PALETTE.borrow();
     if classic {
-        let tb_fill = taskbar_backdrop_fill();
+        let tb_fill = crate::features::glass::taskbar_backdrop_fill();
         if look(Look::Behind) == 0 && !crate::features::wallpaper::programs::wallapps_live_here() {
-            live_glass_capture(false);
-            live_glass_fill(0.0, 0.0, fw, fh, 0.0);
-        } else if taskbar_wants_static_mica() {
+            crate::features::glass::live_glass_capture(false);
+            crate::features::glass::live_glass_fill(0.0, 0.0, fw, fh, 0.0);
+        } else if crate::features::glass::taskbar_wants_static_mica() {
             mica_fill(0.0, 0.0, fw, fh, 0.0);
         }
         if tb_fill.a > 0.005 {

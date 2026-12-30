@@ -18,7 +18,7 @@ use crate::sync::SyncCell;
 
 pub use effects::{check, close_flyout, menu_active, slide_step, toggle};
 pub use flyout::create as create_flyout;
-pub use host::{close as close_host, create as create_host, window as host_window};
+pub use host::{close as close_host, create as create_host};
 
 static TRAY: SyncCell<RefCell<state::Tray>> = SyncCell::new(RefCell::new(state::Tray::new()));
 

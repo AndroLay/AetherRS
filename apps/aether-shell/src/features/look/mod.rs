@@ -3,4 +3,5 @@
 
 pub mod day_night;
 pub mod icon_pack;
+pub mod icon_tile;
 pub mod trial;

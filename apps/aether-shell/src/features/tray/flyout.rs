@@ -2,7 +2,7 @@
 
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 
-use crate::shell::core_c3::tip_hide;
+use crate::shell::hooks::tb;
 use crate::shell::prelude::*;
 
 use super::effects::{close_flyout, run, window_of};
@@ -92,7 +92,7 @@ pub(super) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                 t.flyout.tracking = false;
                 t.hover(None);
             });
-            tip_hide();
+            (tb().tip_hide)();
             let _ = w12_invalidate(h, None, false);
             return LRESULT(0);
         }
@@ -126,7 +126,7 @@ fn pointer_moved(h: HWND, lp: LPARAM) {
     let _ = w12_invalidate(h, None, false);
     match cell {
         Some(k) => view::show_tip(k),
-        None => tip_hide(),
+        None => (tb().tip_hide)(),
     }
 }
 
@@ -134,7 +134,7 @@ fn pointer_moved(h: HWND, lp: LPARAM) {
 fn clicked(mouse: u32, lp: LPARAM) {
     let (x, y) = point(lp);
     let Some(k) = with(|t| t.flyout.grid.hit(x, y)) else { return };
-    tip_hide();
+    (tb().tip_hide)();
     let found = with(|t| t.in_cell(k).map(|i| (window_of(i.hwnd), i.callback, i.uid, i.version, t.flyout.center(k))));
     let Some((hwnd, callback, uid, version, (x, y))) = found else { return };
     let mut pid = 0;

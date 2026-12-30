@@ -64,9 +64,9 @@ pub fn look() -> bool {
     // Zero: the program in front does not say.
     let other = lang != 0 && NOW.replace(lang) != lang;
     if many {
-        relayout();
+        crate::shell::hooks::relayout();
     } else if other && n > 1 {
-        invalidate_pills(true, false);
+        crate::shell::hooks::invalidate_pills(true, false);
     }
     many || other
 }
@@ -140,7 +140,7 @@ fn switch(m: &ITfInputProcessorProfileMgr, l: &Layout, front: HWND) {
         }
     }
     if NOW.replace(l.lang) != l.lang {
-        invalidate_pills(true, false);
+        crate::shell::hooks::invalidate_pills(true, false);
     }
 }
 

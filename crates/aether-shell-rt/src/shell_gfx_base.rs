@@ -56,17 +56,17 @@ pub static SURF_BRUSHES: SyncCell<
 > = SyncCell::new(RefCell::new((-1, None, None)));
 
 #[inline]
-fn v2(x: f32, y: f32) -> Vector2 {
+pub fn v2(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
 
 #[inline]
-fn gstop(position: f32, color: D2D1_COLOR_F) -> D2D1_GRADIENT_STOP {
+pub fn gstop(position: f32, color: D2D1_COLOR_F) -> D2D1_GRADIENT_STOP {
     D2D1_GRADIENT_STOP { position, color }
 }
 
 #[inline]
-fn rrect(l: f32, t: f32, r: f32, b: f32, rad: f32) -> D2D1_ROUNDED_RECT {
+pub fn rrect(l: f32, t: f32, r: f32, b: f32, rad: f32) -> D2D1_ROUNDED_RECT {
     shaped(D2D1_ROUNDED_RECT {
         rect: rf(l, t, r, b),
         radiusX: rad,

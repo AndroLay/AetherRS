@@ -112,7 +112,7 @@ pub fn band_create(tray: HWND) {
 
 /// Pass a message on to Explorer's own window when Explorer runs next to AetherRS.
 fn forward(m: u32, wp: WPARAM, lp: LPARAM) {
-    let ex = tray_wnd();
+    let ex = crate::features::explorer_bar::tray_wnd();
     if ex.0.is_null() {
         return;
     }
@@ -152,7 +152,7 @@ unsafe extern "system" fn band_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             })
             .unwrap_or(false);
             if changed {
-                invalidate_pills(true, false);
+                crate::shell::hooks::invalidate_pills(true, false);
                 crate::shell::downloads::progress_changed();
             }
         }
@@ -168,7 +168,7 @@ unsafe extern "system" fn band_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             })
             .unwrap_or(false);
             if changed {
-                invalidate_pills(true, false);
+                crate::shell::hooks::invalidate_pills(true, false);
                 crate::shell::downloads::progress_changed();
             }
         }
@@ -178,7 +178,7 @@ unsafe extern "system" fn band_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                 icon_free(&mut b.overlay);
                 b.overlay.src = src;
             });
-            invalidate_pills(true, false);
+            crate::shell::hooks::invalidate_pills(true, false);
         }
         _ => return DefWindowProcW(h, m, wp, lp),
     }
@@ -210,7 +210,7 @@ pub fn button_hidden(h: HWND) -> bool {
 pub fn buttons_sync() {
     let wins: Vec<isize> = APPS.borrow().iter().flat_map(|a| a.wins.iter().map(|w| w.0 as isize)).collect();
     // Explorer tells windows itself while it is running.
-    let ours = tray_wnd().0.is_null();
+    let ours = crate::features::explorer_bar::tray_wnd().0.is_null();
     let mut tell: Vec<isize> = Vec::new();
     {
         let mut v = BUTTONS.borrow_mut();

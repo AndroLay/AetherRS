@@ -3,17 +3,20 @@
 //! other programs, so sizes and pointers are checked before they are used.
 
 use std::mem::{offset_of, size_of};
-use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::UI::Shell::{
-    SHLockShared, SHUnlockShared, NIF_GUID, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_STATE, NIF_TIP, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NIM_SETVERSION, NIS_HIDDEN,
+    SHLockShared, SHUnlockShared, NIF_GUID, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_STATE, NIF_TIP, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIS_HIDDEN,
 };
 
-use crate::features::windows_compat::taskbar_api::{app_name_of, balloon_show, band_create, notify_state, BalloonFrom, MSG_NOTIFY_STATE};
+use crate::features::windows_compat::taskbar_api::{
+    app_name_of, balloon_show, band_create, notify_state, BalloonFrom, MSG_NOTIFY_STATE,
+};
 use crate::features::bar_place::{bar_on_top, bar_side, item_rect, main_reserved};
-use crate::shell::core_c3::{nul_str, tray_wnd};
+use crate::shell::core_c3::nul_str;
+use crate::features::explorer_bar::{set_our_host, tray_wnd};
 use crate::shell::prelude::*;
 
 use super::update::{Change, Kind};
@@ -22,19 +25,13 @@ use super::{effects, with};
 /// First number of every tray message.
 const MAGIC: u32 = 0x3475_3423;
 
-/// The window. The crash handler closes it too, so it is not part of the state, which may be in use then.
-static WINDOW: AtomicIsize = AtomicIsize::new(0);
-
-pub fn window() -> HWND {
-    HWND(WINDOW.load(Ordering::Relaxed) as *mut _)
-}
-
 /// Close the window; the programs' icons go to Explorer's tray, when it runs.
 pub fn close() {
-    let h = WINDOW.swap(0, Ordering::Relaxed);
-    if h != 0 {
+    // The crash handler comes here too, so the window is not part of the state, which may be in use then.
+    let h = set_our_host(HWND::default());
+    if !h.0.is_null() {
         // SAFETY: our own window.
-        let _ = unsafe { DestroyWindow(HWND(h as *mut _)) };
+        let _ = unsafe { DestroyWindow(h) };
     }
 }
 
@@ -63,7 +60,7 @@ pub fn create() {
         )
     };
     let Ok(h) = made else { return };
-    WINDOW.store(h.0 as isize, Ordering::Relaxed);
+    set_our_host(h);
     band_create(h);
     // SAFETY: our own window; programs without rights may send it their icons.
     unsafe {
