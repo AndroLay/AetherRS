@@ -35,7 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::app_frame::{apply_frame, settings_msg, want_dark};
-use crate::cleanup::scan::fmt_bytes;
+use aether_core::fmt::fmt_bytes;
 use crate::wide::{pcw, to_wide_z};
 
 const CLASS: &str = "AetherRSCopyDlg";

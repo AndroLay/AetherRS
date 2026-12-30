@@ -37,6 +37,7 @@ $MostTwoWayPairs = [ordered]@{
     'apps/aether-files/src/files'                    = 48
     'apps/aether-settings/src/aether_settings'       = 1
     'apps/aether-settings/src/aether_settings/model' = 11
+    'apps/aether-utilities/src'                       = 0
 }
 
 $bad = [System.Collections.Generic.List[string]]::new()

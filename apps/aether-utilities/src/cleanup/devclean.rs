@@ -53,7 +53,7 @@ pub fn default_dev_roots() -> Vec<PathBuf> {
             add(home.join(sub));
         }
     }
-    for drv in crate::fastsearch::fixed_drive_letters() {
+    for drv in aether_index::live::fixed_drive_letters() {
         for sub in ["Developer", "Projects", "Dev", "Code", "Repos", "Work", "src"] {
             add(PathBuf::from(format!("{drv}:\\{sub}")));
         }

@@ -31,7 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
-use crate::cleanup::scan::fmt_bytes;
+use aether_core::fmt::fmt_bytes;
 use crate::pcindex::{self, Index, Item, Sort};
 use crate::wide::{pcw, to_wide_z};
 
@@ -117,7 +117,7 @@ impl SizeFilter {
 /// Shared search folding, case-insensitive match, token splitting, relevance ranking, and live search (`aether-index`).
 pub use aether_index::query::name_relevance;
 pub use aether_index::live::{
-    filter_query_matches, filter_query_matches_with_size, find_live, fixed_drive_letters, has_ext,
+    filter_query_matches, filter_query_matches_with_size, find_live, has_ext,
     match_token_core, pc_roots, Found,
 };
 
