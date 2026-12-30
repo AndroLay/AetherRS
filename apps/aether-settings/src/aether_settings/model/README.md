@@ -10,7 +10,7 @@
 | `default_apps`, `net_info`, `storage`, `perf_stats`, `privacy_activity`, `winlist` | what a page shows about this PC |
 | `pages/` | the rows of every page; `pages/sidebar.rs` has the order and the groups |
 | `search` | finding a row |
-| `backup`, `report`, `self_update` | saving everything in a file, the report for a problem, a new version |
+| `backup`, `report` | saving everything in a file, the report for a problem |
 | `actions` | what each button does |
 | `background` | the same work without a window, for the shell |
 

@@ -9,7 +9,7 @@ use crate::aether_settings::model::backup::{export_aether_backup, import_aether_
 use crate::aether_settings::model::kinds::Act;
 use crate::aether_settings::model::modules::{gov_apply_now, gov_restore_now};
 use crate::aether_settings::model::report::export_diag_report;
-use crate::aether_settings::model::self_update::check_aether_updates;
+use crate::updates::aetherrs::check_aether_updates;
 use crate::aether_settings::model::store::{install_dir, notify_shell, shell_window, Store};
 use crate::aether_settings::model::sys_actions::{launch_target, set_power_plan};
 use crate::os::open;

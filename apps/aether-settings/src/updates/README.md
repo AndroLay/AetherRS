@@ -11,6 +11,7 @@
 | `state` | what is known and what is being done; the only data the page reads |
 | `texts` | what the page says |
 | `elevated` | one update with administrator rights, in a copy of this program |
+| `aetherrs` | a new version of AetherRS; `may_start` decides whether its setup is started |
 | `programs`, `system` | looking, installing, pausing: programs, and Windows |
 | `reminder` | the daily look, for a notification of the shell |
 | `demo` | made-up updates, to look at the page (debug builds) |

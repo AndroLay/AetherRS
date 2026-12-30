@@ -1,9 +1,9 @@
-//! Looking for a new version of AetherRS, checking it, and starting its setup.
+//! A new version of AetherRS: looking for it, checking what was downloaded, and starting its setup.
+//! Whether a setup may be started is decided by `may_start` alone, which downloads nothing and changes nothing.
 
 
 use windows::core::PCWSTR;
 
-use crate::aether_settings::model::store::Store;
 use crate::os::open;
 use crate::wide::to_wide_z;
 
@@ -59,67 +59,82 @@ fn is_listed(sums: &str, name: &str, file: &[u8]) -> bool {
     sums.lines().filter_map(|l| l.split_once(char::is_whitespace)).any(|(h, n)| n.trim().trim_start_matches('*') == name && h.trim_start_matches('\u{FEFF}').eq_ignore_ascii_case(&have))
 }
 
+/// What was downloaded for one version. `None`: it could not be downloaded.
+pub struct Release<'a> {
+    pub setup: &'a [u8],
+    /// `SHA256SUMS.txt`.
+    pub sums: Option<&'a [u8]>,
+    /// `SHA256SUMS.sig`.
+    pub signature: Option<&'a str>,
+}
+
+/// May the setup of version `tag` be started? It must be named in the list of checksums, and once this program knows a
+/// key for releases, the list must be signed with it and not be older than `newest_seen`.
+/// Returns the time in a signature that was checked, to be remembered as `newest_seen`. `more_keys` is for tests.
+pub fn may_start(tag: &str, r: &Release, newest_seen: u64, more_keys: &[(&str, [u8; 64])]) -> Result<Option<u64>, String> {
+    use aether_core::crypto;
+    let must_be_signed = crypto::has_embedded_keys() || !more_keys.is_empty();
+    let mut signed_at = None;
+    if let Some(text) = r.signature {
+        let env = crypto::SigEnvelope::parse(text).map_err(|e| format!("Invalid release signature envelope for {tag}: {e}"))?;
+        if must_be_signed {
+            crypto::verify_envelope(&env, r.sums.unwrap_or(&[]), newest_seen, more_keys)
+                .map_err(|e| format!("Rejected untrusted AetherRS {tag} release signature: {e}"))?;
+            signed_at = Some(env.published_at);
+        }
+    } else if must_be_signed {
+        return Err(format!("Missing required CNG signature SHA256SUMS.sig for AetherRS {tag}"));
+    }
+    // Half a file, or one that is not what was released, is never started.
+    let list = r.sums.and_then(|b| std::str::from_utf8(b).ok());
+    if r.setup.len() <= LEAST_SETUP || !list.is_some_and(|l| is_listed(l, "AetherRS-Setup.exe", r.setup)) {
+        return Err(format!("The download of AetherRS {tag} doesn't match its checksum"));
+    }
+    Ok(signed_at)
+}
+
+/// No setup of ours is this small; an error page is.
+const LEAST_SETUP: usize = 256 * 1024;
+
+/// The tag becomes part of an address and of a file name.
+fn is_version(tag: &str) -> bool {
+    parse_semver(tag).is_some() && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+}
+
 /// Download `AetherRS-Setup.exe` for `tag` from GitHub Releases and launch it (silently if `silent == true`).
 pub fn download_and_launch_update(tag: &str, silent: bool) -> Result<String, String> {
-    let clean_tag = tag.trim().trim_matches('"');
-    // The tag becomes part of an address and of a file name.
-    if parse_semver(clean_tag).is_none() || !clean_tag.bytes().all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b)) {
+    let tag = tag.trim().trim_matches('"');
+    if !is_version(tag) {
         return Err("GitHub named a version that is none".into());
     }
-    let from = format!("https://github.com/AndroLay/AetherRS/releases/download/{clean_tag}");
-    let dst = std::env::temp_dir().join(format!("AetherRS-Update-{clean_tag}.exe"));
-    let sums = dst.with_extension("sha256");
-    let sig_file = dst.with_extension("sig");
+    let from = format!("https://github.com/AndroLay/AetherRS/releases/download/{tag}");
+    let dst = std::env::temp_dir().join(format!("AetherRS-Update-{tag}.exe"));
     fetch(&format!("{from}/AetherRS-Setup.exe"), &dst)?;
-    let list_bytes = fetch(&format!("{from}/SHA256SUMS.txt"), &sums)
-        .and_then(|()| std::fs::read(&sums).map_err(|e| e.to_string()));
-    let _ = std::fs::remove_file(&sums);
-    let list = list_bytes
-        .as_ref()
-        .ok()
-        .and_then(|b| std::str::from_utf8(b).ok())
-        .map(str::to_string);
+    let small = |name: &str, end: &str| {
+        let to = dst.with_extension(end);
+        let got = fetch(&format!("{from}/{name}"), &to).ok().and_then(|()| std::fs::read(&to).ok());
+        let _ = std::fs::remove_file(&to);
+        got
+    };
+    let sums = small("SHA256SUMS.txt", "sha256");
+    let signature = small("SHA256SUMS.sig", "sig").and_then(|b| String::from_utf8(b).ok());
+    let setup = std::fs::read(&dst).unwrap_or_default();
 
-    // Optional/enforced Windows CNG ECDSA P-256 signature verification (`SHA256SUMS.sig`) + anti-downgrade.
-    let sig_raw = fetch(&format!("{from}/SHA256SUMS.sig"), &sig_file)
-        .and_then(|()| std::fs::read_to_string(&sig_file).map_err(|e| e.to_string()));
-    let _ = std::fs::remove_file(&sig_file);
-    if let Ok(sig_txt) = sig_raw {
-        let env = aether_core::crypto::SigEnvelope::parse(&sig_txt).map_err(|e| {
-            let _ = std::fs::remove_file(&dst);
-            format!("Invalid release signature envelope for {clean_tag}: {e}")
-        })?;
-        let ini = crate::ini::IniStore::new();
-        let min_ts = ini
-            .get("updates", "last_published_at")
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .unwrap_or(0);
-        if aether_core::crypto::has_embedded_keys() {
-            let payload = list_bytes.as_deref().unwrap_or(&[]);
-            aether_core::crypto::verify_envelope(&env, payload, min_ts, &[]).map_err(|e| {
-                let _ = std::fs::remove_file(&dst);
-                format!("Rejected untrusted AetherRS {clean_tag} release signature: {e}")
-            })?;
-            let _ = ini.set("updates", "last_published_at", &env.published_at.to_string());
-        }
-    } else if aether_core::crypto::has_embedded_keys() {
+    let ini = crate::ini::IniStore::new();
+    let newest_seen = ini.get("updates", "last_published_at").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+    let release = Release { setup: &setup, sums: sums.as_deref(), signature: signature.as_deref() };
+    let signed_at = may_start(tag, &release, newest_seen, &[]).inspect_err(|_| {
         let _ = std::fs::remove_file(&dst);
-        return Err(format!("Missing required CNG signature SHA256SUMS.sig for AetherRS {clean_tag}"));
-    }
-
-    // Half a file, or one that is not what was released, is never started.
-    let file = std::fs::read(&dst).unwrap_or_default();
-    let whole = file.len() > 256 * 1024 && list.is_some_and(|l| is_listed(&l, "AetherRS-Setup.exe", &file));
-    if !whole {
-        let _ = std::fs::remove_file(&dst);
-        return Err(format!("The download of AetherRS {clean_tag} doesn't match its checksum"));
+    })?;
+    if let Some(at) = signed_at {
+        let _ = ini.set("updates", "last_published_at", &at.to_string());
     }
     let mut cmd = std::process::Command::new(&dst);
     if silent {
         cmd.arg("--silent");
     }
     cmd.spawn().map_err(|e| format!("Failed to launch installer: {e}"))?;
-    Ok(format!("Downloaded & launched AetherRS {clean_tag} updater"))
+    Ok(format!("Downloaded & launched AetherRS {tag} updater"))
 }
 
 fn fetch_latest_github_tag() -> Option<String> {
@@ -210,17 +225,13 @@ fn fetch_latest_github_tag() -> Option<String> {
     extract_json_tag_name(&String::from_utf8_lossy(&body))
 }
 
-/// Synchronous body of the background GitHub Releases auto-update check (also invoked via `aethersettings.exe --bg-auto-update`).
-pub fn run_background_auto_update_sync() {
-    let st = Store::new();
-    let enabled = st
-        .get("shell", "autoupdate")
-        .and_then(|v| v.trim().parse::<i32>().ok())
-        .map(|n| n != 0)
-        .unwrap_or(true);
-    if !enabled {
-        return;
-    }
+/// Is it time to look again? Twice a day.
+fn is_due(now: u64, last: u64) -> bool {
+    now.saturating_sub(last) >= 12 * 3600
+}
+
+/// Looks for a new version and installs it, without asking (`aethersettings.exe --bg-auto-update`). Returns when it is done.
+pub fn update_in_background() {
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -228,7 +239,7 @@ pub fn run_background_auto_update_sync() {
     let last = crate::reg::get_string(crate::reg::OUR_KEY, "LastAutoUpdateCheck")
         .and_then(|s| s.trim().parse::<u64>().ok())
         .unwrap_or(0);
-    if now_secs.saturating_sub(last) < 12 * 3600 {
+    if !is_due(now_secs, last) {
         return;
     }
     // An update starts the desktop again: not in the middle of a game.
@@ -252,6 +263,7 @@ pub fn run_background_auto_update_sync() {
     }
 }
 
+/// The button in Settings: looks, and starts the setup of a new version.
 pub(crate) fn check_aether_updates() -> String {
     let full = crate::version::display_full();
     let Some(latest_tag) = fetch_latest_github_tag() else {
@@ -273,7 +285,57 @@ pub(crate) fn check_aether_updates() -> String {
 #[cfg(test)]
 mod update_tests {
     use super::*;
-    use crate::aether_settings::model::processes::{DESKTOP_SHELL_PROCESSES, USER_APP_PROCESSES};
+    use aether_core::crypto;
+
+    /// A setup of the usual size and the list that names it.
+    fn released() -> (Vec<u8>, String) {
+        let setup = vec![7u8; LEAST_SETUP + 1];
+        let sum: String = crate::cal_oauth::sha256(&setup).iter().map(|b| format!("{b:02x}")).collect();
+        (setup, format!("{sum}  AetherRS-Setup.exe\n"))
+    }
+
+    #[test]
+    fn only_what_the_list_names_is_started() {
+        let (setup, sums) = released();
+        let ask = |setup: &[u8], sums: Option<&str>| may_start("v0.8.0", &Release { setup, sums: sums.map(str::as_bytes), signature: None }, 0, &[]);
+        if crypto::has_embedded_keys() {
+            return; // Then nothing is started without a signature; see the next test.
+        }
+        assert_eq!(ask(&setup, Some(&sums)), Ok(None));
+        let mut other = setup.clone();
+        other[9] = 8;
+        assert!(ask(&other, Some(&sums)).is_err(), "another content");
+        assert!(ask(&setup[..LEAST_SETUP], Some(&sums)).is_err(), "half a file");
+        assert!(ask(&setup, None).is_err(), "no list");
+        assert!(ask(b"", Some("")).is_err());
+    }
+
+    #[test]
+    fn with_a_key_only_a_signed_and_newer_release_is_started() {
+        let (setup, sums) = released();
+        let key = crypto::generate_p256_keypair().unwrap();
+        let text = crypto::sign_envelope("test", 1000, &key.priv_blob_b64, sums.as_bytes()).unwrap().format();
+        let keys = [("test", crypto::decode_hex_64(&key.pub_xy_hex).unwrap())];
+        let ask = |sums: &str, signature: Option<&str>, seen: u64| {
+            may_start("v0.8.0", &Release { setup: &setup, sums: Some(sums.as_bytes()), signature }, seen, &keys)
+        };
+        assert_eq!(ask(&sums, Some(&text), 1000), Ok(Some(1000)));
+        assert!(ask(&sums, Some(&text), 1001).is_err(), "older than one that was seen");
+        assert!(ask(&sums, None, 0).is_err(), "no signature");
+        assert!(ask(&sums, Some("nothing"), 0).is_err(), "no real signature");
+        assert!(ask(&format!("{sums} "), Some(&text), 0).is_err(), "the list was changed after it was signed");
+    }
+
+    #[test]
+    fn versions_and_times() {
+        for ok in ["v0.8.0", "1.0.0-rc1", "0.8.0+b12"] {
+            assert!(is_version(ok), "{ok}");
+        }
+        for bad in ["", "latest", "v0.8.0/../x", "0.8 0", "0.8.0\\x"] {
+            assert!(!is_version(bad), "{bad}");
+        }
+        assert!(is_due(12 * 3600, 0) && !is_due(12 * 3600, 60));
+    }
 
     #[test]
     fn semver_and_tag_parsing() {
@@ -288,31 +350,5 @@ mod update_tests {
         assert!(!is_listed("", "AetherRS-Setup.exe", b""));
         let sample = r#"{"url":"https://api.github.com/...","tag_name":"v0.4.1","draft":false}"#;
         assert_eq!(extract_json_tag_name(sample).as_deref(), Some("v0.4.1"));
-    }
-
-    #[test]
-    fn shell_daemons_and_user_apps_never_overlap() {
-        for &shell in DESKTOP_SHELL_PROCESSES {
-            assert!(
-                !USER_APP_PROCESSES.iter().any(|(u, _)| u.eq_ignore_ascii_case(shell)),
-                "desktop daemon {shell} must not be in USER_APP_PROCESSES"
-            );
-        }
-        for app in crate::apps::ALL_APPS {
-            assert!(
-                USER_APP_PROCESSES.iter().any(|(u, _)| u.eq_ignore_ascii_case(app.exe)),
-                "user app {} missing from USER_APP_PROCESSES",
-                app.exe
-            );
-            assert!(
-                !DESKTOP_SHELL_PROCESSES.iter().any(|s| s.eq_ignore_ascii_case(app.exe)),
-                "user app {} must NEVER be in DESKTOP_SHELL_PROCESSES",
-                app.exe
-            );
-        }
-        for must_keep in ["aetherfiles.exe", "aethertools.exe", "aethersettings.exe", "aethernotepad.exe", "aethercopy.exe", "aetherrecorder.exe"] {
-            assert!(USER_APP_PROCESSES.iter().any(|(u, _)| u.eq_ignore_ascii_case(must_keep)));
-            assert!(!DESKTOP_SHELL_PROCESSES.iter().any(|s| s.eq_ignore_ascii_case(must_keep)));
-        }
     }
 }

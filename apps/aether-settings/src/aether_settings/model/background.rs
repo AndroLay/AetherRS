@@ -1,6 +1,5 @@
 //! What `aethersettings.exe` does for the shell without a window, so that none of it has to be in the shell.
 
-use crate::aether_settings::model::self_update::run_background_auto_update_sync;
 use crate::aether_settings::model::store::{notify_shell, Store};
 
 /// Headless background helper commands run by `aethersettings.exe` on behalf of `aethershell.exe`,
@@ -10,7 +9,11 @@ pub fn run_bg_command() -> Option<i32> {
     let first = args.first()?.as_str();
     match first {
         "--bg-auto-update" => {
-            run_background_auto_update_sync();
+            // On unless it was switched off.
+            let on = Store::new().get("shell", "autoupdate").and_then(|v| v.trim().parse::<i32>().ok()).is_none_or(|n| n != 0);
+            if on {
+                crate::updates::aetherrs::update_in_background();
+            }
             Some(0)
         }
         "--bg-setup-if-new" => {

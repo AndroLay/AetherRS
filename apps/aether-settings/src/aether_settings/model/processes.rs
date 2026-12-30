@@ -418,3 +418,34 @@ pub(crate) fn is_explorer_shell() -> bool {
         path.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case("explorer.exe"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_daemons_and_user_apps_never_overlap() {
+        for &shell in DESKTOP_SHELL_PROCESSES {
+            assert!(
+                !USER_APP_PROCESSES.iter().any(|(u, _)| u.eq_ignore_ascii_case(shell)),
+                "desktop daemon {shell} must not be in USER_APP_PROCESSES"
+            );
+        }
+        for app in crate::apps::ALL_APPS {
+            assert!(
+                USER_APP_PROCESSES.iter().any(|(u, _)| u.eq_ignore_ascii_case(app.exe)),
+                "user app {} missing from USER_APP_PROCESSES",
+                app.exe
+            );
+            assert!(
+                !DESKTOP_SHELL_PROCESSES.iter().any(|s| s.eq_ignore_ascii_case(app.exe)),
+                "user app {} must NEVER be in DESKTOP_SHELL_PROCESSES",
+                app.exe
+            );
+        }
+        for must_keep in ["aetherfiles.exe", "aethertools.exe", "aethersettings.exe", "aethernotepad.exe", "aethercopy.exe", "aetherrecorder.exe"] {
+            assert!(USER_APP_PROCESSES.iter().any(|(u, _)| u.eq_ignore_ascii_case(must_keep)));
+            assert!(!DESKTOP_SHELL_PROCESSES.iter().any(|s| s.eq_ignore_ascii_case(must_keep)));
+        }
+    }
+}

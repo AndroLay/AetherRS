@@ -2,6 +2,7 @@
 //! shell. All work happens on worker threads and needs no window; one that shows it reads `state::with` and is told by a
 //! message when something changed. `README.md` in this folder says which part does what.
 
+pub mod aetherrs;
 pub mod apps;
 pub mod bundle;
 #[cfg(debug_assertions)]
