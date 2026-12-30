@@ -19,7 +19,7 @@ use super::edit::{notch_enter_edit, nt_arrange_menu};
 use super::focus::{focus_end_if_due, focus_phase, focus_reset, focus_toggle, focus_view, pm_news, pm_running, pm_sync};
 use super::hud::{NT_BRI_GUID, notch_battery_alert, notch_plug, nt_vol_drag, nt_vol_set};
 use super::ids::{
-    NI_BODY, NI_EDIT, NI_EDIT_HIDE_CARD, NI_NOTE, NI_SEEK, NI_SHELF_DRAG_ALL, NI_SHELF_ITEM, NI_TAB, NI_VOLTRK,
+    NI_BODY, NI_EDIT, NI_EDIT_NOTE, NI_NOTE, NI_SEEK, NI_SHELF_DRAG_ALL, NI_SHELF_ITEM, NI_TAB, NI_VOLTRK,
     NTT_NOTIF, NTT_SHELF,
 };
 use super::keys::{nt_char, nt_key};
@@ -354,7 +354,7 @@ unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                         NOTCH.edit.drag_x.set(lx);
                         NOTCH.edit.dragging.set(false);
                     }
-                } else if NOTCH.tab.get() == NTT_HOME && !(NI_EDIT..NI_EDIT_HIDE_CARD + 4).contains(&hit) {
+                } else if NOTCH.tab.get() == NTT_HOME && !(NI_EDIT..=NI_EDIT_NOTE).contains(&hit) {
                     if let Some((cidx, _)) = NOTCH.columns.borrow().iter().find(|(_, (l, r))| lx >= *l && lx < *r).copied() {
                         NOTCH.edit.drag_kind.set(2);
                         NT_DRAG_ITEM.set(cidx);

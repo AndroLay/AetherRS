@@ -536,6 +536,20 @@ pub fn bt_card(l: f32, t: f32, r: f32, b: f32, rad: f32, fill: &D2D1_COLOR_F, li
     }
 }
 
+/// The frame of something that is only there while things are arranged. Too rare to keep its style.
+pub fn dashed_rr(l: f32, t: f32, r: f32, b: f32, rad: f32, line: D2D1_COLOR_F, lw: f32) {
+    let look = D2D1_STROKE_STYLE_PROPERTIES { dashStyle: D2D1_DASH_STYLE_DASH, miterLimit: 10.0, ..Default::default() };
+    // SAFETY: `look` lives during the call.
+    let style = D2D.borrow().as_ref().and_then(|f| unsafe { f.CreateStrokeStyle(&look, None) }.ok());
+    let rr = shaped(D2D1_ROUNDED_RECT { rect: rf(l + 0.5, t + 0.5, r - 0.5, b - 0.5), radiusX: rad, radiusY: rad });
+    set_color(line, 1.0);
+    let (rt_g, br_g) = (RT.borrow(), BR.borrow());
+    if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
+        // SAFETY: drawing into the current target, between BeginDraw and EndDraw.
+        unsafe { rt.DrawRoundedRectangle(&rr, br, lw, style.as_ref()) };
+    }
+}
+
 /// Centered single-line text at horizontal midpoint `cx`.
 pub fn wf_text_c(s: &str, f: Option<&IDWriteTextFormat>, cx: f32, t: f32, b: f32, c: &D2D1_COLOR_F) {
     let hw = (measure_text(s, f) + sf(2.0)) * 0.5;

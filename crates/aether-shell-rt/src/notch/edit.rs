@@ -1,7 +1,7 @@
 //! Arranging pages and cards, and changing the look, in the notch itself.
 
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
-use crate::drawing::{TF_BS, TF_XS, bt_card, fill_rr, measure_text, rgba, text, wf_text_c};
+use crate::drawing::{TF_BS, TF_GLYPH_SM, TF_S, TF_XS, bt_card, dashed_rr, fill_rr, glyph, measure_text, rgba, text, wf_text_c};
 use crate::notch::state::{NTT_HOME, NT_OPEN};
 use crate::prefs::{NOTCH_ALWAYS, NOTCH_HUD, NOTCH_LIVE, NOTCH_LYRICS, NOTCH_MEDIA_TEMP, NOTCH_ON, ini_write};
 use crate::prelude::*;
@@ -10,7 +10,7 @@ use crate::win::sf;
 use super::ids::{
     NI_EDIT, NI_EDIT_ACC_SL, NI_EDIT_ALIGN, NI_EDIT_ALL_SET, NI_EDIT_ANIM, NI_EDIT_BORDER, NI_EDIT_CARD,
     NI_EDIT_CUSTOM_ADD, NI_EDIT_DONE, NI_EDIT_GAP_DN, NI_EDIT_GAP_SL, NI_EDIT_GAP_UP, NI_EDIT_HIDE_CARD, NI_EDIT_H_DN,
-    NI_EDIT_H_UP, NI_EDIT_MAIN, NI_EDIT_NOTIF_OPEN, NI_EDIT_PAD_DN, NI_EDIT_PAD_SL, NI_EDIT_PAD_UP, NI_EDIT_PAGE,
+    NI_EDIT_H_UP, NI_EDIT_MAIN, NI_EDIT_NOTE, NI_EDIT_NOTIF_OPEN, NI_EDIT_PAD_DN, NI_EDIT_PAD_SL, NI_EDIT_PAD_UP, NI_EDIT_PAGE,
     NI_EDIT_RAD_DN, NI_EDIT_RAD_SL, NI_EDIT_RAD_UP, NI_EDIT_RENAME, NI_EDIT_RESET, NI_EDIT_SHADOW, NI_EDIT_SHAD_SL,
     NI_EDIT_SHAPE, NI_EDIT_SOUND_OPEN, NI_EDIT_SOUND_TEST, NI_EDIT_SZ_DN, NI_EDIT_SZ_UP, NI_EDIT_TAB, NI_EDIT_W_DN,
     NI_EDIT_W_UP, NI_ST_COL, NI_ST_HOLD, NI_ST_HUD, NI_ST_OP, NI_ST_STYLE, NI_SYS_ALWAYS, NI_SYS_LYR, NI_SYS_MEDIA,
@@ -25,6 +25,8 @@ use super::window::notch_create;
 
 pub(super) const NT_EDIT_GAP: f32 = 12.0;
 pub(super) const NT_EDIT_STUDIO_H: f32 = 312.0;
+/// Above each card while arranging: the grip and the button that hides it, clear of the card's own title.
+pub(super) const NT_EDIT_LANE: f32 = 22.0;
 /// Arranging, dragging and renaming.
 pub(super) struct EditState {
     /// Direct Notch Edit Mode: floating 4-tab Notch Edit Studio card below live Notch + smooth drag-and-drop.
@@ -420,6 +422,44 @@ pub(super) fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
     );
 }
 
+/// The strip above a card while arranging.
+pub(super) fn nt_draw_lane(card: usize, l: f32, t: f32, r: f32, can_hide: bool) {
+    let p = *PALETTE.borrow();
+    let cy = t + sf(NT_EDIT_LANE) * 0.5;
+    for i in 0..6 {
+        let x = l + sf(12.0) + (i % 3) as f32 * sf(3.5);
+        let y = cy - sf(2.6) + (i / 3) as f32 * sf(3.5);
+        fill_rr(x, y, x + sf(1.8), y + sf(1.8), sf(0.9), p.sub, 0.85);
+    }
+    if can_hide {
+        nt_draw_off(r - sf(15.0), cy, NI_EDIT_HIDE_CARD + card as i32);
+    }
+}
+
+/// A small button that puts something away.
+fn nt_draw_off(cx: f32, cy: f32, id: i32) {
+    let p = *PALETTE.borrow();
+    let r = sf(9.0);
+    bt_card(cx - r, cy - r, cx + r, cy + r, r, &p.panel, &p.line, 1.0);
+    nt_hover(cx - r, cy - r, cx + r, cy + r, r, id);
+    wf_text_c("\u{00D7}", TF_XS.borrow().as_ref(), cx, cy - r, cy + r, &p.text);
+}
+
+/// The line for a quick note while arranging: in a dashed frame, to put away or to bring back.
+pub(super) fn nt_draw_note_edit(l: f32, t: f32, r: f32, b: f32) {
+    let p = *PALETTE.borrow();
+    let on = crate::prefs::NOTCH_NOTE_ROW.get();
+    let cy = (t + b) * 0.5;
+    dashed_rr(l, t, r, b, sf(12.0), if on { p.accent_line } else { p.line }, 1.2);
+    glyph(if on { 0xE70F } else { 0xE710 }, TF_GLYPH_SM.borrow().as_ref(), l + sf(18.0), cy, sf(8.0), p.sub, 1.0);
+    text("Quick note", TF_S.borrow().as_ref(), l + sf(34.0), t, r - sf(40.0), b, if on { p.text } else { p.sub }, 1.0);
+    if on {
+        nt_draw_off(r - sf(18.0), cy, NI_EDIT_NOTE);
+    } else {
+        nt_hover(l, t, r, b, sf(12.0), NI_EDIT_NOTE);
+    }
+}
+
 /// Right mouse button on a page or a card: move it, or put it away. true = there was one.
 pub(super) fn nt_arrange_menu(hit: i32, x: i32) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{AppendMenuW, CreatePopupMenu, DestroyMenu, TrackPopupMenu, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON};
@@ -783,6 +823,13 @@ pub(super) fn act(id: i32) -> bool {
                 nt_refit();
             }
         }
+        nt_inval();
+        return true;
+    }
+    if id == NI_EDIT_NOTE {
+        let on = !crate::prefs::NOTCH_NOTE_ROW.get();
+        crate::prefs::NOTCH_NOTE_ROW.set(on);
+        let _ = ini_write("shell", "notchnote", if on { "1" } else { "0" });
         nt_inval();
         return true;
     }

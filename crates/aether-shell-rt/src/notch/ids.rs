@@ -134,6 +134,7 @@ ids! {
     NI_EDIT_PAGE = 620, 8; // enable/disable page by PAGES index
     NI_EDIT_CARD = 640, 4; // toggle/restore card by CARDS index
     NI_EDIT_HIDE_CARD = 650, 4; // hide a card directly on the Notch
+    NI_EDIT_NOTE = 655; // the line for a quick note on the main page, on or off
     NI_EDIT_TAB = 660, 4; // Layout & Cards | Appearance | Type & Motion | Sound & Alerts
     NI_EDIT_ALL_SET = 665; // Open full Settings > Personalisation > Notch
     NI_EDIT_SHAPE = 670, 3; // Floating | Attached | Flat Top

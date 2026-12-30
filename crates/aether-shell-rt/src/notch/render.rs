@@ -5,7 +5,7 @@ use crate::bar_fields::Look;
 use crate::clock::{DATE_SHORT, TIME};
 use crate::drawing::{
     MEMDC, RT, TF_BS, TF_GLYPH_MD, TF_S, TF_SS, TF_XS, bt_card, create_target, ensure_mem, fill_rr, glyph, measure_text,
-    mix_c, rf, rgba, stroke_rr, text, wf_text_c,
+    mix_c, rf, rgba, stroke_rr, text,
 };
 use crate::mica::{mica_begin, surface};
 use crate::notch::state::{NTT_HOME, NTT_NOTES, NTT_TIMER, NT_IDLE, NT_OPEN};
@@ -15,12 +15,12 @@ use crate::theme::PALETTE;
 use crate::win::{sf, w12_invalidate};
 use super::calendar::nt_cal_tab;
 use super::downloads_tab::nt_down_tab;
-use super::edit::{NT_EDIT_GAP, NT_EDIT_STUDIO_H, nt_draw_edit_bar};
+use super::edit::{NT_EDIT_GAP, NT_EDIT_LANE, NT_EDIT_STUDIO_H, nt_draw_edit_bar, nt_draw_lane, nt_draw_note_edit};
 use super::focus::{nt_timer_tab, pm, pm_state};
 use super::home::{nt_home_activity, nt_home_clock, nt_home_media, nt_home_sys, nt_home_timer};
 use super::hud::nt_status;
 use super::ids::{
-    NI_BODY, NI_EDIT, NI_EDIT_HIDE_CARD, NI_SET, NI_TAB, NTT_CAL, NTT_CUSTOM, NTT_DOWN, NTT_NOTIF, NTT_SHELF,
+    NI_BODY, NI_EDIT, NI_SET, NI_TAB, NTT_CAL, NTT_CUSTOM, NTT_DOWN, NTT_NOTIF, NTT_SHELF,
 };
 use super::messages::nt_notif_tab;
 use super::notes::{nt_note_row, nt_note_visible, nt_notes_tab};
@@ -155,7 +155,10 @@ pub(super) fn nt_draw_open(w: f32, h: f32) {
     let note = nt_note_visible();
     let studio_total = if on_edit { sf(NT_EDIT_GAP + NT_EDIT_STUDIO_H) } else { 0.0 };
     let live_h = (h - studio_total).max(b0 + sf(80.0));
-    let b1 = if on_edit {
+    let arranged = on_edit && !on_set && tab == NTT_HOME;
+    let b1 = if arranged {
+        live_h - pad - sf(34.0) - sf(10.0)
+    } else if on_edit {
         live_h - pad
     } else if note {
         h - pad - sf(34.0) - sf(10.0)
@@ -168,41 +171,24 @@ pub(super) fn nt_draw_open(w: f32, h: f32) {
         // While music has a card, a download or another activity takes the place of the idle timer.
         let act = nt_has_media() && pm_state(&pm()) == 0 && crate::island_host::primary_activity().is_some();
         let cols = nt_columns(&cards, w, pad, gap);
+        let top = if arranged { b0 + sf(NT_EDIT_LANE) } else { b0 };
         for (card, (l, r)) in cards.iter().zip(&cols) {
             match card {
-                0 => nt_home_clock(*l, b0, *r, b1),
-                1 => nt_home_media(*l, b0, *r, b1),
+                0 => nt_home_clock(*l, top, *r, b1),
+                1 => nt_home_media(*l, top, *r, b1),
                 2 => {
                     if act {
-                        nt_card(*l, b0, *r, b1);
+                        nt_card(*l, top, *r, b1);
                     }
-                    if !act || !nt_home_activity(*l, b0, *r, b1) {
-                        nt_home_timer(*l, b0, *r, b1);
+                    if !act || !nt_home_activity(*l, top, *r, b1) {
+                        nt_home_timer(*l, top, *r, b1);
                     }
                 }
-                _ => nt_home_sys(*l, b0, *r, b1),
+                _ => nt_home_sys(*l, top, *r, b1),
             }
             if on_edit {
                 bt_card(*l, b0, *r, b1, sf(16.0), &rgba(0, 0, 0, 0.0), &p.accent_line, 1.5);
-                // 6-dot drag handle top-left inside editable card (matching contoh edit notch.jpeg)
-                for rd in 0..3 {
-                    for cd in 0..2 {
-                        let dx = *l + sf(9.0) + cd as f32 * sf(3.5);
-                        let dy = b0 + sf(9.0) + rd as f32 * sf(3.5);
-                        fill_rr(dx, dy, dx + sf(1.8), dy + sf(1.8), sf(0.9), p.sub, 0.85);
-                    }
-                }
-                if cards.len() > 1 {
-                    // Crisp top-right circular dark × badge strictly inside card padding
-                    let xsz = sf(20.0);
-                    let xr = *r - sf(8.0);
-                    let xl = xr - xsz;
-                    let xt = b0 + sf(8.0);
-                    let xb = xt + xsz;
-                    bt_card(xl, xt, xr, xb, xsz * 0.5, &p.panel, &p.line, 1.0);
-                    nt_hover(xl, xt, xr, xb, xsz * 0.5, NI_EDIT_HIDE_CARD + *card as i32);
-                    wf_text_c("\u{00D7}", TF_XS.borrow().as_ref(), (xl + xr) * 0.5, xt, xb, &p.text);
-                }
+                nt_draw_lane(*card, *l, b0, *r, cards.len() > 1);
             }
         }
         // Draw live drag drop-indicator between cards during Edit Mode drag-and-drop
@@ -217,6 +203,9 @@ pub(super) fn nt_draw_open(w: f32, h: f32) {
             fill_rr(drop_x - sf(2.0), b0 + sf(6.0), drop_x + sf(2.0), b1 - sf(6.0), sf(2.0), p.accent, 1.0);
         }
         *NOTCH.columns.borrow_mut() = cards.into_iter().zip(cols).collect();
+        if arranged {
+            nt_draw_note_edit(pad, live_h - pad - sf(34.0), w - pad, live_h - pad);
+        }
     } else if tab == NTT_CUSTOM {
         nt_custom_tab(w, pad, gap, b0, b1);
     } else if tab == NTT_DOWN {
