@@ -1,4 +1,4 @@
-﻿// The taskbar's behaviour: animation, tooltips, clicks, menus and the reserved screen edge.
+﻿// The taskbar's behaviour: animation, tooltips, clicks, menus and the crate::features::bar_place::reserved screen edge.
 use crate::features::windows_compat;
 use super::prelude::*;
 use crate::wide::to_wide_z;
@@ -158,7 +158,7 @@ pub fn anim_step() {
     if super::state::BAR_ZOOM.get() == 2 {
         let hp = super::state::DOCK_HPILL.get();
         let hx = DOCK_HX.get();
-        let (side_p, head_p) = super::core_c2::dock_mag_pad(hp);
+        let (side_p, head_p) = crate::features::bar_place::dock_mag_pad(hp);
         let active = hp >= 0 && hp < NBOTTOM && hx >= 0.0 && (side_p > 0 || head_p > 0) && !drag_on;
         let cur_pill = if active {
             super::state::DOCK_MAG_PILL.set(hp);
@@ -460,9 +460,9 @@ pub fn tip_show() {
     // Above the bar, or below it when it is at the top of the screen.
     let below = it.pill >= P_CLOCK || p.y - th - s(8.0) < super::monitors::target_monitor().monitor.top;
     let mut y = if below { p.y + p.ht + s(8.0) } else { p.y - th - s(8.0) };
-    let side = super::core_c2::side_of(it.pill);
+    let side = crate::features::bar_place::side_of(it.pill);
     if side != 0 {
-        let r = super::core_c2::item_rect(&it, &p);
+        let r = crate::features::bar_place::item_rect(&it, &p);
         x = if side == 1 { r.right + s(8.0) } else { r.left - s(8.0) - tw };
         y = (r.top + r.bottom - th) / 2;
     }
@@ -545,9 +545,9 @@ pub fn activate_item(idx: i32, middle: bool) {
     };
     // anchor: the middle of the item, at the pill's y
     let (ox, oy) = super::mirror::anchor_offset(); // clicked on the taskbar of another screen
-    let (ax, ay) = super::core_c2::item_anchor(&it, &p);
+    let (ax, ay) = crate::features::bar_place::item_anchor(&it, &p);
     let (ax, ay) = (ax + ox, ay + oy);
-    super::core_c2::OPEN_FROM.set(Some(super::core_c2::edge_of(it.pill)).filter(|e| *e >= 0));
+    crate::features::bar_place::opens_from(Some(crate::features::bar_place::edge_of(it.pill)));
     crate::log::timed(&format!("item {}", it.ty), || match it.ty {
         IT_APP => click_app(it.app, middle),
         IT_NOTE => {
@@ -585,7 +585,7 @@ pub fn activate_item(idx: i32, middle: bool) {
         IT_MEDIA_NEXT => media_cmd(2, "dock"),
         _ => {}
     });
-    super::core_c2::OPEN_FROM.set(None); // only for what this click has opened
+    crate::features::bar_place::opens_from(None); // only for what this click has opened
 }
 
 // ---------------------------------------------------------------- the Windows taskbar & app bar
@@ -772,7 +772,7 @@ pub fn give_auto_hide_back(tray: HWND) {
 }
 
 pub fn reserve_h() -> i32 {
-    super::barhide::space(super::core_c2::main_reserved())[0]
+    super::barhide::space(crate::features::bar_place::main_reserved())[0]
 }
 
 /// Returns `true` when `frame` covers (virtually) the entire `mon`.
@@ -1358,7 +1358,7 @@ pub(crate) fn shell_work_area_ex(reserve: bool, force: bool) {
     let mon = super::monitors::target_monitor().monitor;
     let mut r = mon;
     if reserve {
-        let [bottom, top, left, right] = super::barhide::space(super::core_c2::all_reserved());
+        let [bottom, top, left, right] = super::barhide::space(crate::features::bar_place::all_reserved());
         r.top += top;
         r.bottom -= bottom;
         r.left += left;
@@ -1462,7 +1462,7 @@ fn app_bar_set_pos_ex(force: bool) {
         shell_work_area_ex(true, force);
         return;
     }
-    let [bottom_res, over, left, right] = super::barhide::space(super::core_c2::main_reserved());
+    let [bottom_res, over, left, right] = super::barhide::space(crate::features::bar_place::main_reserved());
     let mut updated = false;
     if left + right > 0 {
         if AB_EXTRA_REG.get() {
@@ -1499,7 +1499,7 @@ fn app_bar_set_pos_ex(force: bool) {
             AB_LAST_RC.set(rc);
             updated = true;
         }
-    } else if super::core_c2::bar_on_top() {
+    } else if crate::features::bar_place::bar_on_top() {
         // Reserve the top bar on `AB_MAIN_WND`; when "Top bar and dock" (`MODE_SPLIT`) is active, also
         // reserve the bottom dock via `AB_EXTRA_WND` so BOTH edges stay clear of windows.
         let top_edge = windows::Win32::UI::Shell::ABE_TOP;

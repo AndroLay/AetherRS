@@ -1,7 +1,8 @@
 //! Carries out what `update.rs` asked for, and the work around it that needs Windows. The state is never in use while
 //! Windows is called.
 
-use crate::shell::core_c2::{apply_pills, invalidate_pills, main_edge, reserved, start_anim, OPEN_FROM};
+use crate::shell::core_c2::{apply_pills, invalidate_pills, start_anim};
+use crate::features::bar_place::{opening_edge, reserved};
 use crate::shell::core_c3::tip_hide;
 use crate::shell::monitors::target_monitor;
 use crate::shell::prelude::*;
@@ -82,7 +83,7 @@ pub fn toggle(ax: i32, bar_top: i32) {
         return;
     }
     // Only an opening flyout uses up where the click came from.
-    let edge = if super::flyout_open() { 0 } else { OPEN_FROM.take().unwrap_or_else(main_edge) };
+    let edge = if super::flyout_open() { 0 } else { opening_edge() };
     let from = From { x: ax, bottom: bar_top - s(8.0), edge };
     let todo = with(|t| t.toggle(from, s(10.0) as f32));
     run(todo);

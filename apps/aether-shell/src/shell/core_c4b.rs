@@ -1083,7 +1083,7 @@ fn min_rect_for(hwnd: HWND) -> Option<RECT> {
         if !app.wins.contains(&hwnd) {
             continue;
         }
-        return Some(super::core_c2::item_rect(it, p));
+        return Some(crate::features::bar_place::item_rect(it, p));
     }
     None
 }
@@ -1845,9 +1845,9 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         relayout: super::core_c2::relayout,
         create_pill: super::core_c4::create_pill,
         render_pill: super::core_c2::render_pill,
-        reserved: super::core_c2::reserved,
-        reserved_sides: super::core_c2::reserved_sides,
-        bar_h: super::core_c2::bar_h,
+        reserved: crate::features::bar_place::reserved,
+        reserved_sides: crate::features::bar_place::reserved_sides,
+        bar_h: crate::features::bar_place::bar_h,
         mica_load: super::core_c2::mica_load,
         media_apply: super::core_c2::media_apply,
         panel_toggle: panel_toggle,
@@ -1888,12 +1888,12 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         bar_live: super::widgets::bar_live,
     },
     taskbar: super::hooks::TaskbarHooks {
-        bar_on: super::core_c2::bar_on,
-        tray_w: super::core_c2::tray_w,
-        along: super::core_c2::along,
-        side_of: super::core_c2::side_of,
-        bar_side: super::core_c2::bar_side,
-        second_edge: super::core_c2::second_edge,
+        bar_on: crate::features::bar_place::bar_on,
+        tray_w: crate::features::bar_place::tray_w,
+        along: crate::features::bar_place::along,
+        side_of: crate::features::bar_place::side_of,
+        bar_side: crate::features::bar_place::bar_side,
+        second_edge: crate::features::bar_place::second_edge,
         bar_part: super::core_c2::bar_part,
         hit_item: super::core_c4::hit_item,
         app_bar_set_pos: super::core_c3::app_bar_set_pos,
@@ -1902,7 +1902,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         tip_hide: super::core_c3::tip_hide,
         draw_net: super::core_c2::draw_net,
         draw_task_view: super::core_c2::draw_task_view,
-        bar_rect: super::core_c2::pill_bar_rect,
+        bar_rect: crate::features::bar_place::pill_bar_rect,
         draw_part: super::core_c2::draw_part_alone,
     },
     notch: super::notch::NOTCH_CALLS,

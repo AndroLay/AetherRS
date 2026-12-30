@@ -268,7 +268,7 @@ pub(super) fn all_columns(left: i32, wide: i32, cols: i32) -> i32 {
 fn widget_places(vx: i32, vy: i32) -> Vec<RECT> {
     let pills = PILLS.borrow();
     (P_TOP..MAXPILLS)
-        .filter(|i| crate::shell::core_c2::desk_layer(*i))
+        .filter(|i| crate::features::bar_place::desk_layer(*i))
         .filter_map(|i| pills.get(i as usize))
         .filter(|p| p.shown && !p.h.0.is_null())
         .map(|p| RECT { left: p.x - vx, top: p.y - vy, right: p.x + p.w - vx, bottom: p.y + p.ht - vy })

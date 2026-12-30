@@ -273,7 +273,7 @@ pub(super) fn poll() {
         let needs_repair = z_touched || DESK_Z_DIRTY.get() || z_stack_needs_repair(live_h, &attached);
         if needs_repair {
             // Re-establish the full desktop stack: [Apps] > [Widgets] > [live] > [Wallpaper Engine tops] > [Progman].
-            pills_to_desk(Some(live_h));
+            super::pills::pills_to_desk(Some(live_h));
             apply_pills(false);
             invalidate_pills(false, true);
             log_z_diagnostics(if z_touched { "enter_live" } else { "repair" }, live_h);
@@ -296,7 +296,7 @@ pub(super) fn poll() {
 
 /// An app window arrived: the desktop moves to an interim window that renders see-through above it.
 pub(super) fn enter_live() {
-    crate::features::wallpaper::picture::remember_static_wallpaper();
+    super::picture::remember_static_wallpaper();
     set_active(true);
     match DESKTOP.get().and_then(|d| (d.0)()) {
         Some(shell) => {
@@ -306,7 +306,7 @@ pub(super) fn enter_live() {
             s.shell = shell.0 as isize;
             drop(s);
             // Keep desktop widgets cleanly above the live wallpaper layer!
-            pills_to_desk(Some(live));
+            super::pills::pills_to_desk(Some(live));
             apply_pills(false);
             invalidate_pills(true, true);
             log("wallpaper apps: live wallpaper attached under WorkerW overlay (widgets preserved)");
@@ -349,7 +349,7 @@ fn leave_live() {
     }
     // Restore static wallpaper backdrop, Mica tint, and desktop widget Z-order cleanly.
     let _ = crate::shell::core_c4::mica_reload_wallpaper_if_changed(true, true);
-    pills_to_desk(None);
+    super::pills::pills_to_desk(None);
     apply_pills(false);
     invalidate_pills(true, true);
     log("wallpaper apps: live wallpaper stopped; restored static wallpaper & widgets on shell desktop");

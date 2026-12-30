@@ -196,7 +196,7 @@ pub fn shift(pi: i32, p: &Pill) -> (i32, i32) {
         return (0, 0);
     }
     let mon = super::monitors::target_monitor().monitor;
-    way(super::core_c2::edge_of(pi), [p.x, p.y, p.x + p.w, p.y + p.ht], [mon.left, mon.top, mon.right, mon.bottom], at)
+    way(crate::features::bar_place::edge_of(pi), [p.x, p.y, p.x + p.w, p.y + p.ht], [mon.left, mon.top, mon.right, mon.bottom], at)
 }
 
 /// `edge`: 0 bottom, 1 top, 2 left, 3 right. At `1.0` the part is just outside the screen.
@@ -371,7 +371,7 @@ fn mouse_near(parts: &[Pill], slot: usize) -> bool {
     if unsafe { GetCursorPos(&mut pt) }.is_err() {
         return false;
     }
-    let gap = super::core_c2::bar_margin().max(s(super::state::MARGIN_B as f32)) + s(4.0);
+    let gap = crate::features::bar_place::bar_margin().max(s(super::state::MARGIN_B as f32)) + s(4.0);
     let inside = |r: &RECT| pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom;
     parts.iter().any(|p| {
         inside(&RECT { left: p.x - gap, top: p.y - gap, right: p.x + p.w + gap, bottom: p.y + p.ht + gap })
@@ -386,7 +386,7 @@ fn lines_wanted() -> Vec<(RECT, usize)> {
     if FULLSCREEN.get() && !FULLSCREEN_START_PEEK.get() {
         return Vec::new();
     }
-    let kept = super::core_c2::all_reserved();
+    let kept = crate::features::bar_place::all_reserved();
     let main = super::monitors::target_monitor().monitor;
     let mut screens = vec![main];
     if super::state::ALL_SCREENS.get() {
@@ -605,7 +605,7 @@ fn timer(ms: u32) {
 /// Nothing may lie beyond the edge, or the taskbar would slide over the next screen.
 fn may_slide(slot: usize) -> bool {
     let m = super::monitors::target_monitor().monitor;
-    let kept = super::core_c2::all_reserved();
+    let kept = crate::features::bar_place::all_reserved();
     let (x, y) = ((m.left + m.right) / 2, (m.top + m.bottom) / 2);
     let beyond = [(x, m.bottom + 1), (x, m.top - 2), (m.left - 2, y), (m.right + 1, y)];
     (0..4).all(|edge| {

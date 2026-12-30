@@ -119,7 +119,7 @@ fn hk_dock(n: i32, how: i32) {
             _ => return,
         }
     };
-    let (mid, side) = ((item_x + item_w / 2.0) as i32, super::core_c2::bar_side());
+    let (mid, side) = ((item_x + item_w / 2.0) as i32, crate::features::bar_place::bar_side());
     let pt = if side == 0 {
         POINT { x: pill.x + mid, y: pill.y }
     } else {
@@ -1027,7 +1027,7 @@ fn run_def(def: HkDef) {
             hk_cycle_dock(def.arg);
         }
         HK_TRAY => {
-            if !super::core_c2::bar_on(crate::bar_plan::Part::Hidden) {
+            if !crate::features::bar_place::bar_on(crate::bar_plan::Part::Hidden) {
                 // The button is not on the taskbar; the icons still are within reach.
                 let work = super::monitors::target_monitor().work;
                 crate::features::tray::toggle(work.right - s(200.0), work.bottom);

@@ -33,7 +33,7 @@ pub fn dock_icon_rect(w: HWND, r: &mut RECT) -> bool {
             continue;
         };
         if a.wins.contains(&w) {
-            *r = super::core_c2::item_rect(it, &p);
+            *r = crate::features::bar_place::item_rect(it, &p);
             return true;
         }
     }
@@ -135,7 +135,7 @@ fn raise_pills() {
             .iter()
             .enumerate()
             .take(MAXPILLS as usize)
-            .filter(|(i, p)| !p.h.0.is_null() && !desk_layer(*i as i32))
+            .filter(|(i, p)| !p.h.0.is_null() && !crate::features::bar_place::desk_layer(*i as i32))
             .map(|(_, p)| p.h)
             .collect()
     };
@@ -1198,11 +1198,11 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             return LRESULT(0);
         }
         WM_MOUSEMOVE => {
-            if (pi == 0 && super::core_c2::dock_look())
+            if (pi == 0 && crate::features::bar_place::dock_look())
                 || (pi < NBOTTOM && (MODE.get() == MODE_SEGMENTED || super::state::BAR_ZOOM.get() > 0))
             {
                 // Track live cursor coordinate along the taskbar for rim shine & macOS wave magnification.
-                let nx = super::core_c2::along(pi, lp_x(lp), lp_y(lp)) as f32;
+                let nx = crate::features::bar_place::along(pi, lp_x(lp), lp_y(lp)) as f32;
                 let hx = DOCK_HX.get();
                 let hp = super::state::DOCK_HPILL.get();
                 if hp != pi || hx < 0.0 || (nx - hx).abs() > sf(1.0) {
@@ -1225,7 +1225,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 tr[pi as usize] = true;
                 TRACKING.set(tr);
             }
-            if wg_idx(pi) >= 0 {
+            if crate::features::bar_place::wg_idx(pi) >= 0 {
                 // widget: hover (its size handle appears), move, or resize
                 if WG_HOVER.get() != pi {
                     WG_HOVER.set(pi);
@@ -1238,7 +1238,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             }
             if DRAG_CAND.get() && (wp.0 & (MK_LBUTTON.0 as usize)) != 0 && DRAG_PILL.get() == pi {
                 // dragging a program
-                let mx = super::core_c2::along(pi, lp_x(lp), lp_y(lp));
+                let mx = crate::features::bar_place::along(pi, lp_x(lp), lp_y(lp));
                 if !DRAG_ON.get() && (mx - DRAG_DOWN_X.get()).abs() > s(6.0) {
                     DRAG_ON.set(true);
                     HOT.set(-1);
@@ -1275,7 +1275,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                     return LRESULT(0);
                 }
             }
-            let hit = hit_item(pi, super::core_c2::along(pi, lp_x(lp), lp_y(lp)));
+            let hit = hit_item(pi, crate::features::bar_place::along(pi, lp_x(lp), lp_y(lp)));
             if hit != HOT.get() {
                 HOT.set(hit);
                 start_anim();
@@ -1310,7 +1310,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             return LRESULT(0);
         }
         WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
-            if wg_idx(pi) >= 0 {
+            if crate::features::bar_place::wg_idx(pi) >= 0 {
                 // widget: maybe a move or resize; a plain click is decided when the button is released
                 if m == WM_LBUTTONDOWN {
                     tip_hide();
@@ -1321,7 +1321,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             if m == WM_LBUTTONDOWN && super::widgets::bar_edit_down(pi, lp_x(lp), lp_y(lp)) {
                 return LRESULT(0);
             }
-            let pressed = hit_item(pi, super::core_c2::along(pi, lp_x(lp), lp_y(lp)));
+            let pressed = hit_item(pi, crate::features::bar_place::along(pi, lp_x(lp), lp_y(lp)));
             PRESSED.set(pressed);
             DRAG_CAND.set(false);
             DRAG_ON.set(false);
@@ -1331,7 +1331,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 DRAG_CAND.set(true);
                 DRAG_ITEM.set(pressed);
                 DRAG_PILL.set(pi);
-                let at = super::core_c2::along(pi, lp_x(lp), lp_y(lp));
+                let at = crate::features::bar_place::along(pi, lp_x(lp), lp_y(lp));
                 DRAG_DOWN_X.set(at);
                 DRAG_X.set(at);
                 let mut slots = [0i32; MAXITEMS as usize];
@@ -1363,7 +1363,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             return LRESULT(0);
         }
         WM_LBUTTONUP | WM_MBUTTONUP => {
-            if wg_idx(pi) >= 0 {
+            if crate::features::bar_place::wg_idx(pi) >= 0 {
                 if m != WM_LBUTTONUP || WG_PILL.get() != pi {
                     return LRESULT(0);
                 }
@@ -1372,7 +1372,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 let pt = POINT { x: lp_x(lp), y: lp_y(lp) };
                 let mut rc: RECT = std::mem::zeroed();
                 let _ = GetClientRect(h, &mut rc);
-                let sc = wg_scale(pi); // the widget's click box in basic coordinates (before scaling)
+                let sc = crate::features::bar_place::wg_scale(pi); // the widget's click box in basic coordinates (before scaling)
                 if !moved && point_in_rect(pt, &rc) {
                     widget_click(pi, (pt.x as f32 / sc) as i32, (pt.y as f32 / sc) as i32);
                 }
@@ -1389,7 +1389,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             }
             DRAG_CAND.set(false);
             let pt = POINT { x: lp_x(lp), y: lp_y(lp) };
-            let hit = hit_item(pi, super::core_c2::along(pi, pt.x, pt.y));
+            let hit = hit_item(pi, crate::features::bar_place::along(pi, pt.x, pt.y));
             let pr = PRESSED.get();
             PRESSED.set(-1);
             let _ = ReleaseCapture();
@@ -1403,15 +1403,15 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             return LRESULT(0);
         }
         WM_RBUTTONUP => {
-            let hit = hit_item(pi, super::core_c2::along(pi, lp_x(lp), lp_y(lp)));
+            let hit = hit_item(pi, crate::features::bar_place::along(pi, lp_x(lp), lp_y(lp)));
             let mut pt = POINT { x: 0, y: 0 };
             let _ = GetCursorPos(&mut pt);
             tip_hide();
-            if wg_idx(pi) >= 0 {
+            if crate::features::bar_place::wg_idx(pi) >= 0 {
                 wg_menu(h, pi, pt); // widget: size, position, then the shell menu
                 return LRESULT(0);
             }
-            if super::widgets::bar_edit_menu(pi, super::core_c2::along(pi, lp_x(lp), lp_y(lp))) {
+            if super::widgets::bar_edit_menu(pi, crate::features::bar_place::along(pi, lp_x(lp), lp_y(lp))) {
                 return LRESULT(0);
             }
             let (ty, app) = if hit >= 0 {
@@ -1432,7 +1432,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_SETCURSOR => {
             // widget: resize pointer over the handle, move pointer while moving
-            if wg_idx(pi) >= 0 && (lp.0 & 0xFFFF) as u32 == HTCLIENT {
+            if crate::features::bar_place::wg_idx(pi) >= 0 && (lp.0 & 0xFFFF) as u32 == HTCLIENT {
                 let mut c = super::widgets::edit_cursor();
                 let _ = ScreenToClient(h, &mut c);
                 let grip = if WG_PILL.get() == pi { WG_MODE.get() >= 3 } else { wg_in_grip(h, c.x, c.y) };
@@ -1458,7 +1458,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             }
         }
         WM_MOUSEWHEEL => {
-            if wg_idx(pi) >= 0 {
+            if crate::features::bar_place::wg_idx(pi) >= 0 {
                 // Ctrl + wheel: makes a widget larger or smaller
                 if (wp.0 & 0xFFFF) & (MK_CONTROL.0 as usize) != 0 {
                     wg_step(pi, if wp_hi_signed(wp) > 0 { 0.1 } else { -0.1 });
@@ -1467,7 +1467,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             }
             let mut pt = POINT { x: lp_x(lp), y: lp_y(lp) };
             let _ = ScreenToClient(h, &mut pt);
-            let hit = hit_item(pi, super::core_c2::along(pi, pt.x, pt.y));
+            let hit = hit_item(pi, crate::features::bar_place::along(pi, pt.x, pt.y));
             if hit >= 0 && ITEMS.borrow().get(hit as usize).map_or(false, |it| it.ty == IT_VOL) {
                 let d = wp_hi_signed(wp);
                 let n = d.unsigned_abs() / WHEEL_DELTA;
@@ -1503,7 +1503,7 @@ fn pill_class_register() {
 /// one layered window per pill. `idx` = the pill's index (0..MAXPILLS).
 pub fn create_pill(idx: i32) -> HWND {
     // The top pills on the desktop layer aren't topmost: program windows and menus are always above them.
-    let top = if desk_layer(idx) { WINDOW_EX_STYLE(0) } else { WS_EX_TOPMOST };
+    let top = if crate::features::bar_place::desk_layer(idx) { WINDOW_EX_STYLE(0) } else { WS_EX_TOPMOST };
     let ex = WS_EX_LAYERED | WS_EX_TOOLWINDOW | top | WS_EX_NOACTIVATE;
     pill_class_register();
     let Ok(h) = (unsafe {

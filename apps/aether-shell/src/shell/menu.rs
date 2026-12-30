@@ -104,8 +104,8 @@ pub fn track_menu_ex(m: HMENU, owner: HWND, pt: POINT, fl: u32) -> i32 {
                     if self.had_noact {
                         SetWindowLongPtrW(self.owner, GWL_EXSTYLE, self.orig_ex);
                     }
-                    if is_top_pill_wnd(self.owner) {
-                        pills_to_desk(None);
+                    if crate::features::wallpaper::pills::is_top_pill_wnd(self.owner) {
+                        crate::features::wallpaper::pills::pills_to_desk(None);
                     }
                 }
             }

@@ -114,8 +114,8 @@ pub fn shell_open_qs() {
             if !p.shown {
                 return None;
             }
-            super::core_c2::OPEN_FROM.set(Some(super::core_c2::edge_of(it.pill)));
-            Some(super::core_c2::item_anchor(it, p))
+            crate::features::bar_place::opens_from(Some(crate::features::bar_place::edge_of(it.pill)));
+            Some(crate::features::bar_place::item_anchor(it, p))
         });
         found
     };
@@ -240,7 +240,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
             0x44 => {
                 // Win+Alt+D: Calendar flyout
                 let mon = crate::shell::monitors::target_monitor().monitor;
-                panel_toggle(PN_CAL, mon.right - s(180.0), mon.bottom - bar_h() - s(MARGIN_B as f32));
+                panel_toggle(PN_CAL, mon.right - s(180.0), mon.bottom - crate::features::bar_place::bar_h() - s(MARGIN_B as f32));
             }
             _ => {}
         }
@@ -596,7 +596,7 @@ pub fn update_foreground(force: bool) {
         // Our own desktop window when there is one: while the UWP host runs, Explorer's desktop (which can
         // also get focus) lies below it, and widgets stacked on Explorer's would end up hidden.
         let d = DESK.get();
-        pills_to_desk(Some(if d.0.is_null() { fg } else { d }));
+        crate::features::wallpaper::pills::pills_to_desk(Some(if d.0.is_null() { fg } else { d }));
     }
     if has_fg && is_system_flyout(&cls) {
         // Start, Search, Quick Settings, Task View: the top pills are hidden while they are open.

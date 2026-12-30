@@ -139,198 +139,6 @@ pub fn media_changed() {
 
 // ---- widgets and dock size ----
 
-/// Widget slot index (`0..MAX_WIDGET_SLOTS`) for pill `pi`, or `-1` if not a desktop widget.
-pub fn wg_idx(pi: i32) -> i32 {
-    super::widgets::wg_slot_idx(pi)
-}
-
-/// Scale factor for widget pill `pi` (`1.0` for non-widgets).
-pub fn wg_scale(pi: i32) -> f32 {
-    let k = wg_idx(pi);
-    if k < 0 {
-        1.0
-    } else {
-        WG_SCALE.get().get(k as usize).copied().unwrap_or(1.0)
-    }
-}
-
-/// Height of the bar.
-/// The dock look: one floating capsule with the apps (Dock, and the lower part of "Top bar and dock").
-pub fn dock_look() -> bool {
-    matches!(MODE.get(), MODE_DOCK | super::state::MODE_SPLIT)
-}
-
-/// Are Start and the tray at the top of the screen? Panels then open downward.
-pub fn bar_on_top() -> bool {
-    super::state::BAR_TOP.get() && bar_side() == 0 && MODE.get() != super::state::MODE_SPLIT || MODE.get() == super::state::MODE_SPLIT
-}
-
-/// Does the taskbar stand at the left (1) or right (2) side of the screen? 0 = it lies at the top or bottom.
-/// "Top bar and dock" always lies.
-pub fn bar_side() -> i32 {
-    if MODE.get() == super::state::MODE_SPLIT { 0 } else { super::state::BAR_SIDE.get() }
-}
-
-/// The edge of the screen this part of the taskbar is at: 0 bottom, 1 top, 2 left, 3 right. -1 = it is no taskbar.
-pub fn edge_of(pi: i32) -> i32 {
-    match pi {
-        super::state::P_SECOND => second_edge().unwrap_or(1),
-        2 if MODE.get() == super::state::MODE_SPLIT => 1,
-        0..NBOTTOM if bar_side() != 0 => bar_side() + 1,
-        0..NBOTTOM => (bar_on_top() && MODE.get() != super::state::MODE_SPLIT) as i32,
-        _ => -1,
-    }
-}
-
-/// Set while a button of the taskbar is clicked: the edge its panel opens from.
-pub static OPEN_FROM: SyncCell<Cell<Option<i32>>> = SyncCell::new(Cell::new(None));
-
-/// Does this part stand at the left (1) or right (2) side?
-pub fn side_of(pi: i32) -> i32 {
-    (edge_of(pi) - 1).max(0)
-}
-
-/// The edge from which panels open that no button asked for.
-pub fn main_edge() -> i32 {
-    if bar_side() != 0 { bar_side() + 1 } else { bar_on_top() as i32 }
-}
-
-/// The edge of the second taskbar, when there is one. It is there while something is on it, and while it is arranged.
-pub fn second_edge() -> Option<i32> {
-    let split = [0, 1];
-    let main = [main_edge()];
-    let edge = crate::bar_plan::second_edge(super::state::BAR2.get(), if MODE.get() == super::state::MODE_SPLIT { &split } else { &main })?;
-    let used = super::widgets::wg_is_edit_mode() || {
-        let order = super::state::BAR_ORDER.borrow();
-        order.iter().skip_while(|p| **p != Part::Second).any(|p| *p != Part::Second && !p.spacer() && bar_on(*p))
-    };
-    used.then_some(edge)
-}
-
-fn second_h() -> i32 {
-    s((40.0 * bar_scale()).max(36.0))
-}
-
-/// Items are placed along the taskbar: that is x when it lies and y when it stands. This picks the right one for part
-/// `pi`; widgets on the desktop always use x.
-pub fn along(pi: i32, x: i32, y: i32) -> i32 {
-    if side_of(pi) != 0 { y } else { x }
-}
-
-/// An item of the taskbar on the screen.
-pub fn item_rect(it: &Item, p: &Pill) -> RECT {
-    let (a, b) = (it.x as i32, (it.x + it.w) as i32);
-    let bar = pill_bar_rect(it.pill, p);
-    if side_of(it.pill) != 0 {
-        RECT { top: p.y + a, bottom: p.y + b, ..bar }
-    } else {
-        RECT { left: p.x + a, right: p.x + b, ..bar }
-    }
-}
-
-/// Where a panel or menu of this item opens: the middle of its edge that faces the desktop. For a taskbar at the top it
-/// is the upper edge; the panels know that.
-pub fn item_anchor(it: &Item, p: &Pill) -> (i32, i32) {
-    let r = item_rect(it, p);
-    match side_of(it.pill) {
-        1 => (r.right, (r.top + r.bottom) / 2),
-        2 => (r.left, (r.top + r.bottom) / 2),
-        _ => ((r.left + r.right) / 2, r.top),
-    }
-}
-
-/// Room between a floating taskbar and the edge of the screen. The groups of the segmented one stand a third closer.
-pub fn bar_margin() -> i32 {
-    let d = look(Look::Dist);
-    s((if dock_look() { d } else { d * 2 / 3 }) as f32)
-}
-
-/// How much more (or less) room that is than usual.
-fn margin_more() -> i32 {
-    bar_margin() - s(if dock_look() { 12.0 } else { MARGIN_B as f32 })
-}
-
-/// Screen space the first taskbar takes at each edge: bottom, top, left, right.
-pub fn main_reserved() -> [i32; 4] {
-    let floating = bar_h() + s(MARGIN_B as f32) + s(super::state::RESERVE_GAP as f32) + margin_more();
-    if MODE.get() == super::state::MODE_SPLIT {
-        return [floating, slim_h(), 0, 0];
-    }
-    let mut out = [0; 4];
-    out[main_edge() as usize] = if MODE.get() == MODE_CLASSIC { bar_h() } else { floating };
-    out
-}
-
-/// The same for all of the taskbar together.
-pub fn all_reserved() -> [i32; 4] {
-    let mut out = main_reserved();
-    if let Some(e) = second_edge() {
-        out[e as usize] += second_h() + s((look(Look::Dist) * 2 / 3) as f32) + s(super::state::RESERVE_GAP as f32);
-    }
-    out
-}
-
-/// Screen space kept free at the sides: (at the left, at the right).
-pub fn reserved_sides() -> (i32, i32) {
-    let r = all_reserved();
-    (r[2], r[3])
-}
-
-/// Height of the slim upper bar of "Top bar and dock".
-pub fn slim_h() -> i32 {
-    s(if SMALL.get() { 32.0 } else { 38.0 } * (super::state::TOP_SIZE.get() as f32 / 100.0)).max(s(32.0))
-}
-
-/// Screen space kept free for the taskbar: (at the top, at the bottom).
-pub fn reserved() -> (i32, i32) {
-    let r = all_reserved();
-    (r[1], r[0])
-}
-
-pub fn bar_h() -> i32 {
-    let v: i32 = if SMALL.get() {
-        BAR_H_SMALL
-    } else if dock_look() {
-        60
-    } else if MODE.get() == MODE_SEGMENTED {
-        BAR_H_SEG
-    } else {
-        BAR_H
-    };
-    s((v as f32 * bar_scale()).max(36.0))
-}
-
-/// Chosen thickness of the taskbar; 1 = as usual.
-pub fn bar_scale() -> f32 {
-    super::state::BAR_SIZE.get() as f32 / 100.0
-}
-
-pub fn slot_w() -> f32 {
-    let v: i32 = if SMALL.get() {
-        SLOT_SMALL
-    } else if MODE.get() != MODE_CLASSIC {
-        48
-    } else {
-        SLOT
-    };
-    let icon_k = (super::state::BAR_ICON_SIZE.get().clamp(70, 150) as f32 / 100.0).max(0.85);
-    sf(v as f32 * bar_scale() * (0.35 + 0.65 * icon_k))
-}
-
-pub fn tray_w() -> f32 {
-    let v: i32 = if SMALL.get() {
-        TRAY_SLOT_SMALL
-    } else if dock_look() {
-        36
-    } else if MODE.get() == MODE_SEGMENTED {
-        33
-    } else {
-        TRAY_SLOT
-    };
-    // The small pictures keep their size; they only get a little more or less room.
-    sf(v as f32 * (1.0 + (bar_scale() - 1.0) * 0.4))
-}
-
 // ---- layout of dock and pills ----
 
 /// Number of separators placed by `place_bottom`.
@@ -372,11 +180,6 @@ pub fn add_item(ty: i32, app: i32, group: i32, w: f32) {
     NITEMS.set(n + 1);
 }
 
-/// Only one network icon, also with cable + Wi-Fi (see DrawNet).
-pub fn net_slot_w() -> f32 {
-    tray_w()
-}
-
 /// More apps than the screen has room for: they move closer together, down to half their width.
 fn squeeze_apps(room: f32) {
     let n = NITEMS.get().max(0) as usize;
@@ -396,7 +199,7 @@ fn squeeze_apps(room: f32) {
 
 /// Name to show next to the icon of app `i`: only when names are on and the app is running.
 pub fn app_label(i: i32) -> Option<String> {
-    if !look_on(Look::Labels) || bar_side() != 0 {
+    if !look_on(Look::Labels) || crate::features::bar_place::bar_side() != 0 {
         return None;
     }
     APPS.borrow().get(i as usize).filter(|a| !a.wins.is_empty() && !a.name.is_empty()).map(|a| a.name.clone())
@@ -414,7 +217,7 @@ fn app_w(i: i32, slot: f32) -> f32 {
 fn build_apps(slot: f32) {
     let split = match MODE.get() {
         MODE_SEGMENTED => super::core_c1::ini_int("shell", "segrun", 1) != 0,
-        _ => dock_look() && super::core_c1::ini_int("shell", "dockrun", 1) != 0,
+        _ => crate::features::bar_place::dock_look() && super::core_c1::ini_int("shell", "dockrun", 1) != 0,
     };
     let napps = apps_count();
     for i in 0..napps {
@@ -433,19 +236,6 @@ fn build_apps(slot: f32) {
     }
 }
 
-/// Is this part of the taskbar switched on?
-pub fn bar_on(p: Part) -> bool {
-    match p {
-        Part::Search => SEARCH.get(),
-        Part::Clock => TRAY_CLOCK.get(),
-        Part::Tasks => super::state::BAR_TASKVIEW.get(),
-        Part::Stat => super::state::BAR_STAT.get(),
-        Part::Weather => super::state::BAR_WEATHER.get(),
-        Part::Title => MODE.get() == super::state::MODE_SPLIT && super::state::BAR_ON.get() & p.bit() != 0,
-        _ => p.stays() || p.spacer() || super::state::BAR_ON.get() & p.bit() != 0,
-    }
-}
-
 /// Item type and width of one part. `None` = nothing to show right now (no battery, nothing playing).
 /// Widths do not depend on changing numbers, so nothing moves when one changes.
 pub fn bar_part(p: Part, stands: bool) -> Option<(i32, f32)> {
@@ -454,10 +244,10 @@ pub fn bar_part(p: Part, stands: bool) -> Option<(i32, f32)> {
         return Some((ty, w));
     }
     // Standing, `w` is how tall it is: a picture with one line below it, or a few short lines.
-    let one = tray_w().max(sf(26.0));
+    let one = crate::features::bar_place::tray_w().max(sf(26.0));
     let two = |only: bool| if only { sf(26.0) } else { sf(40.0) };
     Some((ty, match p {
-        Part::Search => slot_w(),
+        Part::Search => crate::features::bar_place::slot_w(),
         Part::Sound => two(!look_on(Look::VolPercent)).max(one),
         Part::Battery => two(look(Look::Battery) != 0),
         Part::Clock => two(!look_on(Look::ClockDay)),
@@ -472,7 +262,7 @@ pub fn bar_part(p: Part, stands: bool) -> Option<(i32, f32)> {
 }
 
 fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
-    let slot = slot_w();
+    let slot = crate::features::bar_place::slot_w();
     let small = |t: &str| measure_text(t, TF_XS.borrow().as_ref());
     Some(match p {
         Part::Apps | Part::Second => return None,
@@ -483,7 +273,7 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
         Part::Gap => (super::state::IT_GAP, sf(look(Look::GapLen) as f32)),
         Part::Line => (super::state::IT_LINE, sf(13.0)),
         Part::Stat => (super::state::IT_STAT, if look(Look::StatForm) == 1 { small("RAM") + sf(58.0) } else { small("100%") + small("RAM") + sf(24.0) }),
-        Part::Weather => (super::state::IT_WEATHER, tray_w() + measure_text("-38\u{B0}", TF_TRAY.borrow().as_ref()) + sf(8.0)),
+        Part::Weather => (super::state::IT_WEATHER, crate::features::bar_place::tray_w() + measure_text("-38\u{B0}", TF_TRAY.borrow().as_ref()) + sf(8.0)),
         Part::Hidden => (IT_CHEV, sf(if SMALL.get() { 24.0 } else { 28.0 })),
         Part::Keyboard => {
             if !crate::features::kbd::shown() {
@@ -491,18 +281,18 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
             }
             (super::state::IT_KBD, measure_text("WWW", TF_XS.borrow().as_ref()) + sf(12.0))
         }
-        Part::Net => (IT_NET, net_slot_w()),
-        Part::Sound if look_on(Look::VolPercent) => (IT_VOL, tray_w() + measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(4.0)),
-        Part::Sound => (IT_VOL, tray_w()),
+        Part::Net => (IT_NET, crate::features::bar_place::net_slot_w()),
+        Part::Sound if look_on(Look::VolPercent) => (IT_VOL, crate::features::bar_place::tray_w() + measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(4.0)),
+        Part::Sound => (IT_VOL, crate::features::bar_place::tray_w()),
         Part::Battery => {
             if !HAS_BAT.get() {
                 return None;
             }
             let w = match look(Look::Battery) {
                 1 => sf(38.0), // Number inside capsule
-                2 => tray_w(), // Icon only
+                2 => crate::features::bar_place::tray_w(), // Icon only
                 3 => measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(14.0), // Percent only
-                _ => tray_w() + measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(6.0), // Classic + %
+                _ => crate::features::bar_place::tray_w() + measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(6.0), // Classic + %
             };
             (IT_BAT, w)
         }
@@ -510,23 +300,23 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
             if USB_COUNT.get() <= 0 {
                 return None;
             }
-            (IT_USB, tray_w())
+            (IT_USB, crate::features::bar_place::tray_w())
         }
         Part::Printer => {
             if !crate::features::printers::should_show_icon() {
                 return None;
             }
-            (super::state::IT_PRINTER, tray_w() + sf(4.0))
+            (super::state::IT_PRINTER, crate::features::bar_place::tray_w() + sf(4.0))
         }
-        Part::Bell => (IT_BELL, tray_w() + sf(2.0)),
+        Part::Bell => (IT_BELL, crate::features::bar_place::tray_w() + sf(2.0)),
         Part::Clock => {
             // Two lines: "21.41 WIB" / "Thu, 5 Nov"
             let tw = measure_text(TIME_TZ.borrow().as_str(), TF_SS.borrow().as_ref());
             let dw = if look_on(Look::ClockDay) { measure_text(DATE_SHORT.borrow().as_str(), TF_XS.borrow().as_ref()) } else { 0.0 };
             (IT_TCLOCK, tw.max(dw) + sf(20.0))
         }
-        Part::Bin => (super::state::IT_BIN, tray_w() + sf(2.0)),
-        Part::Desktop => (super::state::IT_DESKTOP, if look(Look::Corner) == 1 { sf(14.0) } else { tray_w() }),
+        Part::Bin => (super::state::IT_BIN, crate::features::bar_place::tray_w() + sf(2.0)),
+        Part::Desktop => (super::state::IT_DESKTOP, if look(Look::Corner) == 1 { sf(14.0) } else { crate::features::bar_place::tray_w() }),
         Part::Title => (super::state::IT_TITLE, super::widgets::bar_app_w()),
         Part::Music | Part::Event | Part::Timer | Part::Speed => return super::widgets::bar_live_part(p),
     })
@@ -534,7 +324,7 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
 
 /// Is search a field to type in and not only its sign? A taskbar that stands has no room for it.
 pub fn search_field() -> bool {
-    look(Look::Search) == 1 && bar_side() == 0 && !SMALL.get()
+    look(Look::Search) == 1 && crate::features::bar_place::bar_side() == 0 && !SMALL.get()
 }
 
 /// Day and time on one line, as the upper bar of "Top bar and dock" shows them.
@@ -557,15 +347,15 @@ pub fn build_bottom() {
     let mut group = G_NOTE;
     for (n, p) in order.into_iter().enumerate() {
         if p == Part::Apps {
-            build_apps(slot_w());
+            build_apps(crate::features::bar_place::slot_w());
             group = G_TRAY;
         } else if p == Part::Second {
             // Switched off, its things stand next to the tray instead of getting lost.
-            if second_edge().is_some() {
+            if crate::features::bar_place::second_edge().is_some() {
                 group = super::state::G_SECOND;
             }
-        } else if bar_on(p) {
-            let stands = if group == super::state::G_SECOND { side_of(super::state::P_SECOND) } else { bar_side() } != 0;
+        } else if crate::features::bar_place::bar_on(p) {
+            let stands = if group == super::state::G_SECOND { crate::features::bar_place::side_of(super::state::P_SECOND) } else { crate::features::bar_place::bar_side() } != 0;
             if let Some((ty, mut w)) = bar_part(p, stands) {
                 if group == G_TRAY && p == Part::Clock && MODE.get() == super::state::MODE_SPLIT {
                     w = slim_clock_w();
@@ -642,9 +432,9 @@ fn place_group(g: i32, pill: i32, start: f32) -> f32 {
 /// Dock (one capsule with separators). Fills `NSEP` and `SEP_X`.
 pub fn place_bottom() {
     let mon = super::monitors::target_monitor().monitor;
-    let side = bar_side();
+    let side = crate::features::bar_place::bar_side();
     if side == 0 {
-        place_bar(mon, bar_on_top());
+        place_bar(mon, crate::features::bar_place::bar_on_top());
         place_second(mon);
         return;
     }
@@ -658,10 +448,10 @@ pub fn place_bottom() {
 
 /// The second taskbar: a capsule in the middle of its edge, as long as what is on it.
 fn place_second(mon: RECT) {
-    let Some(edge) = second_edge() else { return };
+    let Some(edge) = crate::features::bar_place::second_edge() else { return };
     let pad = sf(8.0);
     let end = place_group(super::state::G_SECOND, super::state::P_SECOND, pad);
-    let (h, m) = (second_h(), s(MARGIN_B as f32));
+    let (h, m) = (crate::features::bar_place::second_h(), s(MARGIN_B as f32));
     let off = s((look(Look::Dist) * 2 / 3) as f32); // from its edge
     let room = if edge >= 2 { mon.bottom - mon.top } else { mon.right - mon.left } - 2 * m;
     let mut end = end;
@@ -710,11 +500,11 @@ fn place_bar(mon: RECT, up: bool) {
     let sw = (mon.right - mon.left).max(320);
     let my_bot = mon.bottom;
     let mode = MODE.get();
-    let h = bar_h();
+    let h = crate::features::bar_place::bar_h();
     let split = mode == super::state::MODE_SPLIT;
-    let margin = bar_margin();
+    let margin = crate::features::bar_place::bar_margin();
     let y = if up && !split { mon.top + margin } else { my_bot - margin - h };
-    let pad = sf(if dock_look() { 10.0 } else { PILL_PAD as f32 });
+    let pad = sf(if crate::features::bar_place::dock_look() { 10.0 } else { PILL_PAD as f32 });
     let gap = sf(GAP as f32);
     let gc = G_COUNT as usize;
     // Lines, edges, and gaps between the groups take a little more.
@@ -877,7 +667,7 @@ fn place_bar(mon: RECT, up: bool) {
         {
             let mut pills = PILLS.borrow_mut();
             let p = &mut pills[2];
-            (p.x, p.y, p.w, p.ht, p.want) = (mx, mon.top, sw, slim_h(), true);
+            (p.x, p.y, p.w, p.ht, p.want) = (mx, mon.top, sw, crate::features::bar_place::slim_h(), true);
         }
         place_group(super::state::G_TITLE, 2, sf(8.0));
         place_group(G_TRAY, 2, sw as f32 - sf(8.0) - gw[G_TRAY as usize]);
@@ -958,7 +748,7 @@ pub fn place_top() {
     pills_ensure();
     let mon = super::monitors::target_monitor().monitor;
     let mx = mon.left;
-    let my = mon.top + reserved().0;
+    let my = mon.top + crate::features::bar_place::reserved().0;
     let sw = (mon.right - mon.left).max(640);
     let sh = (mon.bottom - mon.top).max(480);
     let m = s(22.0);
@@ -1024,159 +814,6 @@ pub fn top_blocked() -> bool {
     FG_VALID.get() || POP_OPEN.get() || crate::features::tray::flyout_open() || QUIET.get() || PANEL_OPEN.get() >= 0
 }
 
-/// The top pills (index >= `P_TOP`) follow the desktop layer when `DESK_LAYER` is on.
-pub fn desk_layer(i: i32) -> bool {
-    DESK_LAYER.get() && i >= P_TOP
-}
-
-/// Is `h` the window of a top pill (`P_TOP..MAXPILLS`)?
-pub fn is_top_pill_wnd(h: HWND) -> bool {
-    if h.0.is_null() {
-        return false;
-    }
-    let pills = PILLS.borrow();
-    (P_TOP..MAXPILLS).any(|i| pills.get(i as usize).map_or(false, |p| p.h.0 == h.0))
-}
-
-/// Return the visible desktop widget pill (`P_TOP..MAXPILLS`) deepest in Z-order (closest to desktop).
-pub fn lowest_visible_widget_pill() -> Option<HWND> {
-    let handles: Vec<HWND> = {
-        let pills = PILLS.borrow();
-        (P_TOP..MAXPILLS)
-            .filter_map(|i| pills.get(i as usize).map(|p| p.h))
-            .filter(|h| !h.0.is_null() && unsafe { IsWindowVisible(*h) }.as_bool())
-            .collect()
-    };
-    if handles.is_empty() {
-        return None;
-    }
-    let mut last: Option<HWND> = None;
-    let mut cur = unsafe { GetTopWindow(None) }.unwrap_or_default();
-    let mut guard = 0;
-    while !cur.0.is_null() && guard < 512 {
-        if handles.contains(&cur) {
-            last = Some(cur);
-        }
-        cur = unsafe { GetWindow(cur, GW_HWNDNEXT) }.unwrap_or_default();
-        guard += 1;
-    }
-    last.or_else(|| handles.last().copied())
-}
-
-/// Puts the top pills right below the lowest real program window (or on top of the normal band while on the desktop),
-/// and always ABOVE the desktop and the live wallpaper.
-pub fn pills_to_desk(desk: Option<HWND>) {
-    if !DESK_LAYER.get() {
-        return;
-    }
-    // Copy the handles and release PILLS: SetWindowPos can send messages to our wndproc, which uses PILLS too.
-    let handles: Vec<HWND> = {
-        let pills = PILLS.borrow();
-        (P_TOP..MAXPILLS)
-            .filter_map(|i| pills.get(i as usize).map(|p| p.h))
-            .filter(|h| !h.0.is_null())
-            .collect()
-    };
-    if handles.is_empty() {
-        return; // not made yet: the mark stays for the next call
-    }
-    DESK_Z_DIRTY.set(false);
-    let desk_h: HWND = match desk {
-        Some(d) if !d.0.is_null() => d,
-        // Our own desktop first: while the UWP host runs, Explorer's "Progman" sits below it.
-        _ if !DESK.get().0.is_null() => DESK.get(),
-        _ => unsafe { FindWindowW(w!("Progman"), PCWSTR::null()) }.unwrap_or_default(),
-    };
-    let shell_h = unsafe { windows::Win32::UI::WindowsAndMessaging::GetShellWindow() };
-    let me = std::process::id();
-
-    // Top-down scan across non-topmost windows: find the lowest visible, non-minimized, non-cloaked real
-    // application window. This is immune to hidden windows, WorkerW reordering, or Wallpaper Engine raising its layer.
-    let mut lowest_app = HWND::default();
-    let mut cur = unsafe { GetTopWindow(None) }.unwrap_or_default();
-    let mut guard = 0;
-    while !cur.0.is_null() && guard < 512 {
-        guard += 1;
-        let next = unsafe { GetWindow(cur, GW_HWNDNEXT) }.unwrap_or_default();
-        let ex = unsafe { GetWindowLongPtrW(cur, GWL_EXSTYLE) } as u32;
-        if (ex & WS_EX_TOPMOST.0) != 0 {
-            cur = next;
-            continue;
-        }
-        if cur == desk_h
-            || cur == DESK.get()
-            || cur == shell_h
-            || is_top_pill_wnd(cur)
-            || crate::features::wallpaper::stack::is_wallapps_layer(cur)
-        {
-            cur = next;
-            continue;
-        }
-        if !unsafe { IsWindowVisible(cur) }.as_bool() || unsafe { IsIconic(cur) }.as_bool() {
-            cur = next;
-            continue;
-        }
-        let mut pid = 0u32;
-        unsafe { GetWindowThreadProcessId(cur, Some(&mut pid)) };
-        if pid == me {
-            cur = next;
-            continue;
-        }
-        let mut rc = RECT::default();
-        if unsafe { GetWindowRect(cur, &mut rc) }.is_err() || rc.right <= rc.left || rc.bottom <= rc.top {
-            cur = next;
-            continue;
-        }
-        let mut cloaked: u32 = 0;
-        let _ = unsafe {
-            windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(
-                cur,
-                windows::Win32::Graphics::Dwm::DWMWA_CLOAKED,
-                &mut cloaked as *mut u32 as *mut std::ffi::c_void,
-                std::mem::size_of::<u32>() as u32,
-            )
-        };
-        if cloaked != 0 {
-            cur = next;
-            continue;
-        }
-        if (ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0))
-            == (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0)
-        {
-            cur = next;
-            continue;
-        }
-        let mut cls = [0u16; 32];
-        let n = unsafe { GetClassNameW(cur, &mut cls) }.clamp(0, cls.len() as i32) as usize;
-        let cls_s = String::from_utf16_lossy(&cls[..n]);
-        if matches!(cls_s.as_str(), "WorkerW" | "Progman" | "AetherRSDesktop") {
-            cur = next;
-            continue;
-        }
-        if crate::features::wallpaper::windows::is_wallpaper_app_window(cur) {
-            let st = unsafe { GetWindowLongPtrW(cur, GWL_STYLE) } as u32;
-            if (st & WS_CAPTION.0) == 0 {
-                cur = next;
-                continue;
-            }
-        }
-        lowest_app = cur;
-        cur = next;
-    }
-
-    let after = if lowest_app.0.is_null() { HWND_TOP } else { lowest_app };
-    let fl = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
-    let mut prev = after;
-    for h in &handles {
-        let _ = unsafe { SetWindowPos(*h, Some(prev), 0, 0, 0, 0, fl) };
-        prev = *h;
-    }
-    if crate::features::wallpaper::windows::wallapps_active() {
-        // Keep `live` strictly below the lowest widget pill and Wallpaper Engine strictly below `live`.
-        crate::features::wallpaper::stack::wallapps_place_below(prev);
-    }
-}
-
 /// Index of the pressed item; `-1` when there is none.
 pub static PRESSED: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 
@@ -1200,7 +837,7 @@ pub fn apply_pills(repaint: bool) {
     }
     pills_ensure();
     if DESK_Z_DIRTY.get() {
-        pills_to_desk(None); // before the first pill appears
+        crate::features::wallpaper::pills::pills_to_desk(None); // before the first pill appears
     }
     crate::features::personal::corners::on_fullscreen(FULLSCREEN.get());
     crate::features::quiet::look();
@@ -1227,13 +864,13 @@ pub fn apply_pills(repaint: bool) {
             let (dx, dy) = super::barhide::shift(i, &p);
             let r = RECT { left: p.x + dx, top: p.y + dy, right: p.x + dx + p.w, bottom: p.y + dy + p.ht };
             let below = super::barhide::cover_below(i);
-            let z_mismatch = (below && p.topped) || (!below && !p.topped && !desk_layer(i));
+            let z_mismatch = (below && p.topped) || (!below && !p.topped && !crate::features::bar_place::desk_layer(i));
             if !p.shown || !rect_eq(&r, &p.applied) || z_mismatch {
                 // Only goes to the top of the topmost band when it first appears (unless a tray context menu is
                 // open or the pill is in Windows Can Cover mode and currently unraised).
                 let mut fl = SWP_NOACTIVATE | SWP_SHOWWINDOW;
                 let keep_z = (p.topped && !below)
-                    || desk_layer(i)
+                    || crate::features::bar_place::desk_layer(i)
                     || (!below && crate::features::tray::menu_active());
                 if keep_z {
                     fl = fl | SWP_NOZORDER;
@@ -1279,50 +916,10 @@ pub fn invalidate_pills(bottom: bool, top: bool) {
     }
 }
 
-/// Room for magnified icons around a dock: at each of its ends, and toward the desktop. (0, 0) = it doesn't magnify, or
-/// it is a bar whose icons grow inside it.
-pub fn dock_mag_pad(pi: i32) -> (i32, i32) {
-    let zoom = super::state::BAR_ZOOM.get();
-    if zoom == 0 || SMALL.get() || !((pi == 0 && dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED)) {
-        return (0, 0);
-    }
-    let ic = icon_size() as f32;
-    let lift = sf(super::state::BAR_ZOOM_LIFT.get().clamp(0, 24) as f32);
-    // The icon stands in the middle of the bar; what is free above it is used first.
-    let out = ic * super::core_c1::zoom_peak() + lift - (bar_h() as f32 - ic) * 0.5 + sf(4.0);
-    let ends = if zoom == 2 && super::state::BAR_ZOOM_LEN.get() != 0 {
-        dock_wave_now(1.0).room(slot_w()) + sf(4.0)
-    } else {
-        0.0
-    };
-    (ends.ceil() as i32, out.ceil().max(sf(6.0)) as i32)
-}
-
-/// The visible part of a pill's window on the screen.
-pub fn pill_bar_rect(pi: i32, p: &Pill) -> RECT {
-    let (ends, out) = dock_mag_pad(pi);
-    let mut r = RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.ht };
-    let edge = edge_of(pi);
-    if edge >= 2 {
-        r.top += ends;
-        r.bottom -= ends;
-    } else {
-        r.left += ends;
-        r.right -= ends;
-    }
-    match edge {
-        1 => r.bottom -= out,
-        2 => r.right -= out,
-        3 => r.left += out,
-        _ => r.top += out,
-    }
-    r
-}
-
 fn apply_dock_mag_headroom() {
     let n = NITEMS.get().max(0) as usize;
     for pi in 0..NBOTTOM {
-        let (ends, out) = dock_mag_pad(pi);
+        let (ends, out) = crate::features::bar_place::dock_mag_pad(pi);
         if ends <= 0 && out <= 0 {
             continue;
         }
@@ -1332,7 +929,7 @@ fn apply_dock_mag_headroom() {
             if !p.want {
                 continue;
             }
-            let edge = edge_of(pi);
+            let edge = crate::features::bar_place::edge_of(pi);
             if edge >= 2 {
                 p.y -= ends;
                 p.ht += ends * 2;

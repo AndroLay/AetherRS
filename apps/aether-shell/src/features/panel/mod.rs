@@ -155,7 +155,7 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
     if was != id {
         contents::leave(was);
     }
-    let from = crate::shell::core_c2::OPEN_FROM.take().unwrap_or_else(crate::shell::core_c2::main_edge);
+    let from = crate::features::bar_place::opening_edge();
     with(|s| s.open(anchor_x, bar_top, from, aether_core::anim::is_enabled(), Instant::now()));
     PAN_HOV.set(-1);
     panel_area::release();

@@ -85,7 +85,7 @@ pub fn wallapps_desk_z(desk: HWND) -> DeskZ {
     if REORDERING.load(Ordering::Acquire) {
         return DeskZ::Allow;
     }
-    if let Some(lp) = crate::shell::core_c2::lowest_visible_widget_pill() {
+    if let Some(lp) = super::pills::lowest_visible_widget_pill() {
         return DeskZ::After(lp);
     }
     DeskZ::Bottom
@@ -149,7 +149,7 @@ pub(super) fn z_stack_needs_repair(live: HWND, attached: &[isize]) -> bool {
             z_live = Some(idx);
         } else if attached.contains(&raw) && unsafe { IsWindowVisible(cur) }.as_bool() {
             min_z_top = Some(min_z_top.map_or(idx, |m| m.min(idx)));
-        } else if is_top_pill_wnd(cur) && unsafe { IsWindowVisible(cur) }.as_bool() {
+        } else if super::pills::is_top_pill_wnd(cur) && unsafe { IsWindowVisible(cur) }.as_bool() {
             max_z_widget = Some(max_z_widget.map_or(idx, |m| m.max(idx)));
         }
         cur = unsafe { GetWindow(cur, GW_HWNDNEXT) }.unwrap_or_default();
@@ -197,7 +197,7 @@ pub(super) fn log_z_diagnostics(tag: &str, live: HWND) {
             let vis = unsafe { IsWindowVisible(cur) }.as_bool();
             let ch_vis = first_child(cur).map_or(false, |c| unsafe { IsWindowVisible(c) }.as_bool());
             z_tops.push(format!("0x{:X}(z={},vis={},ch={})", raw, idx, vis, ch_vis));
-        } else if is_top_pill_wnd(cur) {
+        } else if super::pills::is_top_pill_wnd(cur) {
             let vis = unsafe { IsWindowVisible(cur) }.as_bool();
             let mut rc = RECT::default();
             let _ = unsafe { GetWindowRect(cur, &mut rc) };

@@ -27,10 +27,10 @@ $MostPointersInMessages = 0
 # the program ends. Each of these was looked at; write new ones with "let x = CELL.borrow()...;" in a line of its own.
 $MostLongBorrows = 185
 # Data that any other file can change directly.
-$MostPublicStatics = 381
+$MostPublicStatics = 380
 # Two parts that call each other can only be understood, tested and moved together.
 $MostTwoWayPairs = [ordered]@{
-    'apps/aether-shell/src/shell'                    = 20
+    'apps/aether-shell/src/shell'                    = 18
     'apps/aether-shell/src/features'                 = 3
     'crates/aether-shell-rt/src'                     = 8
     'crates/aether-shell-core/src'                   = 1

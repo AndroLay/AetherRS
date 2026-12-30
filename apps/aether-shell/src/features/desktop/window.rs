@@ -312,7 +312,7 @@ pub fn desk_wall_apply(wp: WPARAM, b: HBITMAP, painted: fn()) {
         crate::features::wallpaper::picture::first_shown();
         // Keep desktop widgets strictly above the newly painted desktop & live wallpaper layer!
         if DESK_Z_DIRTY.get() || crate::features::wallpaper::windows::wallapps_active() {
-            pills_to_desk(Some(desk));
+            crate::features::wallpaper::pills::pills_to_desk(Some(desk));
         }
         painted();
         super::layer::cover_end();

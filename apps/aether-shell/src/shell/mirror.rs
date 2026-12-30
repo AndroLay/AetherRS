@@ -59,7 +59,7 @@ unsafe extern "system" fn copy_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_LBUTTONUP | WM_MBUTTONUP => {
             let x = (lp.0 & 0xFFFF) as i16 as i32;
             let y = (lp.0 >> 16) as i16 as i32;
-            let hit = hit_item(c.pi, super::core_c2::along(c.pi, x, y));
+            let hit = hit_item(c.pi, crate::features::bar_place::along(c.pi, x, y));
             if hit >= 0 && !super::widgets::wg_is_edit_mode() {
                 OFFSET.set((c.dx, c.dy));
                 activate_item(hit, m == WM_MBUTTONUP);
@@ -92,7 +92,7 @@ pub fn arrange() {
                 if p.h.0.is_null() || !p.want || !p.shown {
                     continue;
                 }
-                let (x, y) = if super::core_c2::side_of(pi) == 0 {
+                let (x, y) = if crate::features::bar_place::side_of(pi) == 0 {
                     place_on([p.x, p.y, p.x + p.w, p.y + p.ht], side(&main), side(&m.monitor))
                 } else {
                     // Standing: the same on a turned screen.
@@ -155,7 +155,7 @@ pub fn work_areas_ex(reserve: bool, force: bool) {
     }
     KEPT_FREE.set(wanted());
     let main = super::monitors::target_monitor().monitor;
-    let [bottom, top, left, right] = if reserve && wanted() { super::barhide::space(super::core_c2::all_reserved()) } else { [0; 4] };
+    let [bottom, top, left, right] = if reserve && wanted() { super::barhide::space(crate::features::bar_place::all_reserved()) } else { [0; 4] };
     for m in super::monitors::enumerate_monitors().iter().filter(|m| m.monitor != main) {
         let mut r = m.monitor;
         r.top += top;

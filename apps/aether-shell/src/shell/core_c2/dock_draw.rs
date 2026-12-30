@@ -795,7 +795,7 @@ fn bar_shape(pi: i32, bar: D2D_RECT_F, rad: f32, items: &[(i32, f32, f32)]) {
     }
     // Where nothing at all is painted, a click would go to the window below.
     fill_rr(bar.left, bar.top, bar.right, bar.bottom, 0.0, rgba(0, 0, 0, 0.012), 1.0);
-    let edge = super::core_c2::edge_of(pi);
+    let edge = crate::features::bar_place::edge_of(pi);
     let lies = edge < 2;
     // The part of the bar at the edge of the screen, `d` thick.
     let at_edge = |d: f32| match edge {
@@ -950,7 +950,7 @@ pub fn text_pair(
 /// draws there as if it began at 0.
 fn draw_item_in(idx: i32, w: f32, h: f32) {
     let Some(it) = ITEMS.borrow().get(idx as usize).copied() else { return };
-    if super::core_c2::side_of(it.pill) == 0 {
+    if crate::features::bar_place::side_of(it.pill) == 0 {
         return draw_item(idx, h);
     }
     let Some(rt) = RT.borrow().as_ref().cloned() else { return };
@@ -989,24 +989,14 @@ fn grows(it: &Item) -> bool {
     }
 }
 
-/// The wave as it is set, `gain` of the way up.
-pub fn dock_wave_now(gain: f32) -> crate::dock_wave::Wave {
-    crate::dock_wave::Wave {
-        peak: super::core_c1::zoom_peak() * gain,
-        reach: super::state::BAR_ZOOM_RADIUS.get().clamp(15, 40) as f32 / 10.0,
-        curve: super::state::BAR_ZOOM_CURVE.get(),
-        beside: super::state::BAR_ZOOM_NEIGHBOR.get().clamp(20, 100) as f32 / 100.0,
-    }
-}
-
 pub fn compute_mac_dock_layout(pi: i32, fw: f32, fh: f32) -> Option<MacDockLayout> {
     use crate::dock_wave::{Cell, Grown, Spread};
-    let (ends, out) = super::core_c2::dock_mag_pad(pi);
+    let (ends, out) = crate::features::bar_place::dock_mag_pad(pi);
     if ends <= 0 && out <= 0 {
         return None;
     }
     let (ends, out) = (ends as f32, out as f32);
-    let edge = super::core_c2::edge_of(pi);
+    let edge = crate::features::bar_place::edge_of(pi);
     let long = if edge >= 2 { fh } else { fw };
 
     let n = NITEMS.get().max(0) as usize;
@@ -1020,8 +1010,8 @@ pub fn compute_mac_dock_layout(pi: i32, fw: f32, fh: f32) -> Option<MacDockLayou
     let mut ends_now = (ends, long - ends);
     let items: Vec<(i32, Grown)> = if super::state::BAR_ZOOM.get() == 2 && gain > 0.002 && at >= 0.0 {
         let cells = own.iter().map(|(_, it)| Cell { at: it.dx, len: it.w, grows: grows(it) }).collect();
-        let wave = dock_wave_now(gain);
-        let s = Spread::new(cells, at, slot_w(), &wave);
+        let wave = crate::features::bar_place::dock_wave_now(gain);
+        let s = Spread::new(cells, at, crate::features::bar_place::slot_w(), &wave);
         if ends > 0.0 {
             ends_now = (s.moved(ends), s.moved(long - ends));
             for x in sep.iter_mut().take(NSEP.get().clamp(0, G_COUNT) as usize) {
@@ -1064,7 +1054,7 @@ fn app_magnify_for(idx: i32, pill: i32) -> f32 {
     if up <= 0.005 || super::state::DOCK_HPILL.get() != pill || DOCK_HX.get() < 0.0 {
         return peak * it.hov;
     }
-    crate::dock_wave::Wave { peak: peak * up, ..dock_wave_now(1.0) }.at((it.dx + it.w * 0.5 - DOCK_HX.get()) / slot_w().max(1.0))
+    crate::dock_wave::Wave { peak: peak * up, ..crate::features::bar_place::dock_wave_now(1.0) }.at((it.dx + it.w * 0.5 - DOCK_HX.get()) / crate::features::bar_place::slot_w().max(1.0))
 }
 
 /// Everything drawn while this lives is larger. Its side at the edge of the screen stays where it is.
@@ -1128,7 +1118,7 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
     };
     let h = bot_y - top_y;
     let pal = *PALETTE.borrow();
-    let stands = super::core_c2::side_of(it.pill) != 0;
+    let stands = crate::features::bar_place::side_of(it.pill) != 0;
     // Between whole pixels while it grows, or it would tremble.
     let grown = mac_boost.is_some_and(|b| b > 0.001);
     let mid = |v: f32| if grown { v } else { v.round() };
@@ -1142,11 +1132,11 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
     let pressed = PRESSED.get() == idx;
     // In the slim bar of "Top bar and dock" things look like in the classic bar.
     let slim = MODE.get() == super::state::MODE_SPLIT && it.pill == 2;
-    let dock = super::core_c2::dock_look() && !top && !slim && it.pill != super::state::P_SECOND;
+    let dock = crate::features::bar_place::dock_look() && !top && !slim && it.pill != super::state::P_SECOND;
     let ins = if top { sf(3.0) } else { sf(1.0) };
-    let vins = if dock { ((h - sf(42.0) * super::core_c2::bar_scale()) / 2.0).round().max(sf(3.0)) } else { sf(4.0) };
+    let vins = if dock { ((h - sf(42.0) * crate::features::bar_place::bar_scale()) / 2.0).round().max(sf(3.0)) } else { sf(4.0) };
     let bg = if stands {
-        let v = if dock { ((w - sf(42.0) * super::core_c2::bar_scale()) / 2.0).round().max(sf(3.0)) } else { sf(4.0) };
+        let v = if dock { ((w - sf(42.0) * crate::features::bar_place::bar_scale()) / 2.0).round().max(sf(3.0)) } else { sf(4.0) };
         rf(x + v, top_y + ins, x + w - v, bot_y - ins)
     } else {
         rf(x + ins, top_y + vins, x + w - ins, bot_y - vins)
@@ -1160,7 +1150,7 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
         fill_rr(bg.left, bg.top, bg.right, bg.bottom, rad, if pressed { pal.press } else { pal.hover }, it.hov);
     }
     let small = SMALL.get();
-    let _grown = if grown && it.ty != IT_APP { Larger::begin(1.0 + mac_boost.unwrap_or(0.0), cx, cy, super::core_c2::edge_of(it.pill)) } else { None };
+    let _grown = if grown && it.ty != IT_APP { Larger::begin(1.0 + mac_boost.unwrap_or(0.0), cx, cy, crate::features::bar_place::edge_of(it.pill)) } else { None };
     match it.ty {
         IT_APP => {
             let Some((launch, nw)) = APPS.borrow().get(it.app as usize).map(|a| (a.launch.clone(), a.wins.len())) else {
@@ -1184,7 +1174,7 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
             } else {
                 0.0
             };
-            let edge = super::core_c2::edge_of(it.pill);
+            let edge = crate::features::bar_place::edge_of(it.pill);
             let mut lift = match edge {
                 1 => -grown,
                 0 => grown,
@@ -1193,7 +1183,7 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
             // With a name the icon sits at the left and the marks below it follow.
             let label = super::core_c2::app_label(it.app);
             let cx = if label.is_some() {
-                (x + slot_w() / 2.0).round()
+                (x + crate::features::bar_place::slot_w() / 2.0).round()
             } else {
                 match edge {
                     2 => cx + grown,
@@ -1220,7 +1210,7 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
             }
             if let Some(n) = label {
                 let _own = crate::lang::raw();
-                let lx = x + slot_w() - sf(2.0);
+                let lx = x + crate::features::bar_place::slot_w() - sf(2.0);
                 text(&n, TF_TRAY.borrow().as_ref(), lx, top_y, x + w - sf(6.0), bot_y, mix_c(pal.sub, pal.text, 0.35 + 0.65 * it.act), 1.0);
             }
             let wins = APPS.borrow().get(it.app as usize).map(|a| a.wins.clone()).unwrap_or_default();
@@ -1255,8 +1245,8 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
         }
         IT_SEARCH => glyph(0xE721, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
         // These two grow with the app icons.
-        IT_START => draw_start_logo(cx, cy, if small { sf(17.0) } else { sf(22.0) } * super::core_c2::bar_scale()),
-        IT_TASKVIEW => draw_task_view(cx, cy, if small { sf(16.0) } else { sf(19.0) } * super::core_c2::bar_scale()),
+        IT_START => draw_start_logo(cx, cy, if small { sf(17.0) } else { sf(22.0) } * crate::features::bar_place::bar_scale()),
+        IT_TASKVIEW => draw_task_view(cx, cy, if small { sf(16.0) } else { sf(19.0) } * crate::features::bar_place::bar_scale()),
         IT_NET => draw_net(cx, cy),
         IT_VOL if look_on(Look::VolPercent) => {
             let pct = format!("{}%", if MUTE.get() { 0 } else { VOL.get().max(0) });
@@ -1264,8 +1254,8 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
                 glyph(vol_glyph(), TF_GLYPH.borrow().as_ref(), cx, cy - sf(7.0), sf(16.0), pal.glyph, 1.0);
                 under(&pct, x, w, cy, pal.text);
             } else {
-                glyph(vol_glyph(), TF_GLYPH.borrow().as_ref(), (x + tray_w() / 2.0).round(), cy, sf(16.0), pal.glyph, 1.0);
-                text(&pct, TF_TRAY.borrow().as_ref(), x + tray_w() - sf(4.0), top_y, x + w, bot_y, pal.text, 1.0);
+                glyph(vol_glyph(), TF_GLYPH.borrow().as_ref(), (x + crate::features::bar_place::tray_w() / 2.0).round(), cy, sf(16.0), pal.glyph, 1.0);
+                text(&pct, TF_TRAY.borrow().as_ref(), x + crate::features::bar_place::tray_w() - sf(4.0), top_y, x + w, bot_y, pal.text, 1.0);
             }
         }
         IT_VOL => glyph(vol_glyph(), TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
@@ -1290,9 +1280,9 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
                 2 => draw_battery(cx, cy, sf(19.0), pal.glyph, bg_c),
                 3 => middle(&format!("{pct_v}%"), TF_TRAY.borrow().as_ref(), x, w, top_y, bot_y, pal.text),
                 _ => {
-                    draw_battery((x + tray_w() / 2.0).round(), cy, sf(19.0), pal.glyph, bg_c);
+                    draw_battery((x + crate::features::bar_place::tray_w() / 2.0).round(), cy, sf(19.0), pal.glyph, bg_c);
                     let pct = format!("{pct_v}%");
-                    text(&pct, TF_TRAY.borrow().as_ref(), x + tray_w() - sf(4.0), top_y, x + w, bot_y, pal.text, 1.0);
+                    text(&pct, TF_TRAY.borrow().as_ref(), x + crate::features::bar_place::tray_w() - sf(4.0), top_y, x + w, bot_y, pal.text, 1.0);
                 }
             }
         }
@@ -1589,11 +1579,11 @@ pub fn render_pill(h: HWND, pi: i32) {
     }
     let fw = w as f32;
     let fh = ht as f32;
-    let widget = wg_idx(pi) >= 0;
+    let widget = crate::features::bar_place::wg_idx(pi) >= 0;
     // Dock and Segmented pills are rounded by about 1/3 of their height; Classic stays a straight bar without
     // corners.
     let classic = MODE.get() == MODE_CLASSIC && pi == 0 || MODE.get() == super::state::MODE_SPLIT && pi == 2;
-    let ws = if widget { wg_scale(pi) } else { 1.0 };
+    let ws = if widget { crate::features::bar_place::wg_scale(pi) } else { 1.0 };
     let wg_st = if widget { super::widgets::wg_style(pi) } else { Default::default() };
     let mac_lay = if !widget && !classic && pi < NBOTTOM {
         compute_mac_dock_layout(pi, fw, fh)
@@ -1625,8 +1615,8 @@ pub fn render_pill(h: HWND, pi: i32) {
             fill_rr(0.0, 0.0, fw, fh, 0.0, tb_fill, 1.0);
         }
         let line = if !LIGHT.get() { rgba(255, 255, 255, 0.14) } else { pal.line };
-        let ly = if super::core_c2::bar_on_top() { fh - 1.0 } else { 0.0 }; // the line faces the desktop
-        match super::core_c2::bar_side() {
+        let ly = if crate::features::bar_place::bar_on_top() { fh - 1.0 } else { 0.0 }; // the line faces the desktop
+        match crate::features::bar_place::bar_side() {
             0 => fill_rr(0.0, ly, fw, ly + 1.0, 0.0, line, 1.0),
             1 => fill_rr(fw - 1.0, 0.0, fw, fh, 0.0, line, 1.0),
             _ => fill_rr(0.0, 0.0, 1.0, fh, 0.0, line, 1.0),
@@ -1675,7 +1665,7 @@ pub fn render_pill(h: HWND, pi: i32) {
             }
         }
     } else if let Some(ref ml) = mac_lay {
-        let lies = super::core_c2::side_of(pi) == 0;
+        let lies = crate::features::bar_place::side_of(pi) == 0;
         let b = ml.bar;
         let one = |i: i32, g: &crate::dock_wave::Grown| {
             if lies {
@@ -1691,7 +1681,7 @@ pub fn render_pill(h: HWND, pi: i32) {
         if pi < NBOTTOM && super::widgets::wg_is_edit_mode() {
             super::widgets::bar_edit_overlay(pi, fw, fh);
         }
-        if (pi == 0 && super::core_c2::dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED) {
+        if (pi == 0 && crate::features::bar_place::dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED) {
             let (bw, bh) = (b.right - b.left, b.bottom - b.top);
             for x in ml.sep.iter().take(NSEP.get().clamp(0, G_COUNT) as usize) {
                 let x = x.round();
@@ -1719,21 +1709,21 @@ pub fn render_pill(h: HWND, pi: i32) {
         if pi < NBOTTOM && super::widgets::wg_is_edit_mode() {
             super::widgets::bar_edit_overlay(pi, fw, fh);
         }
-        if (pi == 0 && super::core_c2::dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED) {
+        if (pi == 0 && crate::features::bar_place::dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED) {
             let sep = SEP_X.get();
             for s in 0..NSEP.get() {
                 let sx = sep[s as usize].round();
-                if super::core_c2::bar_side() != 0 {
+                if crate::features::bar_place::bar_side() != 0 {
                     fill_rr((fw * 0.24).round(), sx, (fw * 0.76).round(), sx + 1.0, 0.0, pal.sep, 1.0);
                     continue;
                 }
                 fill_rr(sx, (fh * 0.24).round(), sx + 1.0, (fh * 0.76).round(), 0.0, pal.sep, 1.0);
             }
         }
-        if ((pi == 0 && super::core_c2::dock_look()) || (pi < NBOTTOM && MODE.get() == MODE_SEGMENTED))
+        if ((pi == 0 && crate::features::bar_place::dock_look()) || (pi < NBOTTOM && MODE.get() == MODE_SEGMENTED))
             && super::state::DOCK_HPILL.get() == pi
             && DOCK_HX.get() >= 0.0
-            && super::core_c2::side_of(pi) == 0
+            && crate::features::bar_place::side_of(pi) == 0
             && look(Look::Shape) == shape::CAPSULE
         {
             dock_rim(fw, fh, rad);
@@ -1762,7 +1752,7 @@ fn taskbar_uia_items(pi: i32, fw: f32, fh: f32) -> Vec<aether_core::uia::Item> {
     let n = NITEMS.get().max(0) as usize;
     let items = ITEMS.borrow();
     let apps = APPS.borrow();
-    let side = super::core_c2::side_of(pi);
+    let side = crate::features::bar_place::side_of(pi);
     let mut out = Vec::new();
     for (idx, it) in items.iter().take(n).enumerate() {
         if it.pill != pi || it.w <= 1.0 {
@@ -1813,7 +1803,7 @@ pub fn glow_update() {
     pills_ensure();
     let d = PILLS.borrow()[0];
     // Without a bar in one piece there is nothing the light could shine around.
-    let vis = super::core_c2::dock_look() && look_on(Look::Glow) && look(Look::Shape) == shape::CAPSULE && !d.h.0.is_null() && d.shown && !FULLSCREEN.get() && !super::barhide::moving();
+    let vis = crate::features::bar_place::dock_look() && look_on(Look::Glow) && look(Look::Shape) == shape::CAPSULE && !d.h.0.is_null() && d.shown && !FULLSCREEN.get() && !super::barhide::moving();
     if !vis {
         if unsafe { IsWindowVisible(glow) }.as_bool() {
             unsafe {
@@ -1823,7 +1813,7 @@ pub fn glow_update() {
         return;
     }
     // The light only covers the visible dock, without the room for magnified icons.
-    let r = super::core_c2::pill_bar_rect(0, &d);
+    let r = crate::features::bar_place::pill_bar_rect(0, &d);
     if unsafe { IsWindowVisible(glow) }.as_bool() && rect_eq(&r, &GLOW_APPLIED.get()) && !GLOW_DIRTY.get() {
         return;
     }

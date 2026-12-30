@@ -3,6 +3,7 @@
 #![deny(dead_code, unused_imports, unused_variables)]
 
 pub mod altdrag;
+pub mod bar_place;
 pub mod calendar;
 pub mod capture;
 pub mod clipboard;

@@ -284,7 +284,7 @@ pub fn settings_reload() -> bool {
     );
     let old_glass = GLASS.get();
     let old_icon = src_px();
-    let old_room = super::core_c2::dock_mag_pad(i32::from(!super::core_c2::dock_look()));
+    let old_room = crate::features::bar_place::dock_mag_pad(i32::from(!crate::features::bar_place::dock_look()));
     let old_notch = NOTCH_ON.get();
     let old_lang = crate::lang::version();
     let old_sync = crate::features::wallpaper::slideshow::wall_sync();
@@ -298,7 +298,7 @@ pub fn settings_reload() -> bool {
         || super::state::BAR_HIDE_TOP.get() != old_bar_hide_top
         || super::state::BAR_ZOOM.get() != old_bar_zoom
         || super::state::BAR_ZOOM_LEN.get() != old_bar_zoom_len
-        || super::core_c2::dock_mag_pad(i32::from(!super::core_c2::dock_look())) != old_room
+        || crate::features::bar_place::dock_mag_pad(i32::from(!crate::features::bar_place::dock_look())) != old_room
         || super::state::BAR_ICON_SIZE.get() != old_bar_icon_sz
         || super::state::BAR_EDGE_ACT.get() != old_edge
         || super::state::TOP_BAR_EDGE_ACT.get() != old_top_edge

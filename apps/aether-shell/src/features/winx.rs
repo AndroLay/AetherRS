@@ -117,14 +117,14 @@ fn winx_anchor() -> POINT {
             if it.ty == IT_START && it.pill >= 0 && it.pill < NBOTTOM {
                 if let Some(pl) = pills.get(it.pill as usize) {
                     if pl.shown {
-                        let side = crate::shell::core_c2::side_of(it.pill);
+                        let side = crate::features::bar_place::side_of(it.pill);
                         if side != 0 {
-                            let r = crate::shell::core_c2::item_rect(it, pl);
+                            let r = crate::features::bar_place::item_rect(it, pl);
                             return POINT { x: if side == 1 { r.right } else { r.left }, y: r.bottom };
                         }
                         return POINT {
                             x: pl.x + it.x as i32,
-                            y: if crate::shell::core_c2::edge_of(it.pill) == 1 { pl.y + pl.ht } else { pl.y },
+                            y: if crate::features::bar_place::edge_of(it.pill) == 1 { pl.y + pl.ht } else { pl.y },
                         };
                     }
                 }
@@ -141,7 +141,7 @@ fn winx_anchor() -> POINT {
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
     }
-    POINT { x: work.left, y: if crate::shell::core_c2::bar_on_top() { work.top } else { work.bottom } }
+    POINT { x: work.left, y: if crate::features::bar_place::bar_on_top() { work.top } else { work.bottom } }
 }
 
 /// The owner of the Win+X menu: the pill of the Start button when it is visible, otherwise `MSG`. `MSG` is never
