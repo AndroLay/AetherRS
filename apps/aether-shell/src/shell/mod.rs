@@ -24,8 +24,6 @@ pub mod shell_mode;
 pub mod shot_area;
 pub mod screen_rec;
 pub mod rec_encode;
-pub mod emoji_data;
-pub mod emoji_ui;
 pub mod run_mode;
 pub mod elevate;
 pub(crate) use aether_shell_core::foreign_menu;

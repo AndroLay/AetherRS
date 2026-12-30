@@ -1703,7 +1703,7 @@ const HK_INFO: i32 = 18;
 const HK_SHOT_WIN: i32 = 19; // Alt+PrtScn: capture the active window
 const HK_CLIP: i32 = 20; // Win+V: clipboard history (features/clipboard)
 const HK_PASTE_PLAIN: i32 = 28; // Win+Shift+V: paste current clipboard as plain text (C2)
-const HK_EMOJI: i32 = 21; // Win+. and Win+;: emoji panel (emoji_ui)
+const HK_EMOJI: i32 = 21; // Win+. and Win+;: emoji panel
 const HK_TILEALL: i32 = 22; // Win+Alt+T: tile all windows in a grid (snap.rs)
 const HK_SHOT_AREA: i32 = 23; // PrtScn: capture overlay (Rectangle / Window / Full screen / Freeform / Record)
 const HK_GAMEBAR: i32 = 24; // Win+G: Xbox Game Bar
@@ -2052,7 +2052,7 @@ fn run_def(def: HkDef) {
             crate::features::clipboard::paste_plain();
         }
         HK_EMOJI => {
-            super::emoji_ui::emo_toggle();
+            crate::features::emoji::emo_toggle();
         }
         HK_INFO => {
             hk_toast(def.text, 0xE946);

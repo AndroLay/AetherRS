@@ -33,6 +33,7 @@ You want to change something and don't know where it is? This page answers that.
 | Look: icon pack, day and night | `apps/aether-shell/src/features/look/` |
 | What Windows Explorer does for other programs | `apps/aether-shell/src/features/windows_compat/`, `docs/COMPATIBILITY.md` |
 | Clipboard history (`Win+V`) | `apps/aether-shell/src/features/clipboard/` |
+| Emoji panel (`Win+.`) | `apps/aether-shell/src/features/emoji/` |
 | Pictures of windows above the taskbar | `apps/aether-shell/src/features/taskbar_preview/` |
 | Battery panel | `apps/aether-shell/src/features/power/` |
 | Wi-Fi panel | `apps/aether-shell/src/features/wifi/` |

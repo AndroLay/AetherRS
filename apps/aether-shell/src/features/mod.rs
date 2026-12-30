@@ -7,6 +7,7 @@ pub mod calendar;
 pub mod clipboard;
 pub mod crash_watch;
 pub mod desktop;
+pub mod emoji;
 pub mod game;
 pub mod kbd;
 pub mod look;

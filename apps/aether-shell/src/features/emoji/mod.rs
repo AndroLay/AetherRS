@@ -3,8 +3,11 @@
 //! category; Backspace deletes a letter; Esc clears the search, then closes. Enter or a click copies the emoji, gives
 //! the focus back to the previous window and sends Ctrl+V. A click outside or the same shortcut closes the panel.
 //! Glyphs are drawn in color by Direct2D with Segoe UI Emoji; without a target GDI draws them in one color.
-use super::emoji_data::{EmoItem, EMO_CATS, EMO_ITEMS};
-use super::prelude::*;
+
+mod data;
+
+use data::{EmoItem, EMO_CATS, EMO_ITEMS};
+use crate::shell::prelude::*;
 use std::cell::RefCell;
 
 /// Columns and rows of the grid; at most COLS * ROWS emoji are visible at once.

@@ -309,7 +309,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
         }
         0xBE | 0xBA => {
             crate::features::desktop::menu::desk_menu_close();
-            crate::shell::emoji_ui::emo_toggle(); // Win+. / Win+;
+            crate::features::emoji::emo_toggle(); // Win+. / Win+;
         }
         0x5A => {
             // Win+Z: Snap Layouts
