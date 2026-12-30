@@ -7,8 +7,8 @@
 use std::path::Path;
 
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, RECT};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
@@ -19,8 +19,8 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    GetClassNameW, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 /// Read another 64-bit process's command line directly from its PEB via
@@ -129,6 +129,31 @@ fn window_class_name(h: HWND) -> String {
     // SAFETY: stack buffer of 128 UTF-16 code units.
     let n = unsafe { GetClassNameW(h, &mut buf) }.max(0) as usize;
     String::from_utf16_lossy(&buf[..n.min(buf.len())])
+}
+
+/// The area of the screen a window takes, when it is a real one that can cover the desktop. Overlays, tools, the desktop
+/// itself, and what is minimized or on another desktop give `None`.
+pub fn cover_area(h: HWND) -> Option<RECT> {
+    // SAFETY: plain questions about a window; the results are locals of the size that is given.
+    unsafe {
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+            return None;
+        }
+        let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        if ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0 {
+            return None;
+        }
+        let mut hidden = 0u32;
+        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&raw mut hidden).cast(), 4);
+        if hidden != 0 || matches!(window_class_name(h).as_str(), "Progman" | "WorkerW" | "AetherRSDesktop") {
+            return None;
+        }
+        let mut r = RECT::default();
+        if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut r).cast(), std::mem::size_of::<RECT>() as u32).is_err() {
+            GetWindowRect(h, &mut r).ok()?;
+        }
+        Some(r)
+    }
 }
 
 /// Core Win32 check for whether `h` is a top-level user application window eligible for a taskbar

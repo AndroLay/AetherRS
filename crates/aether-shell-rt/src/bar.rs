@@ -133,6 +133,8 @@ pub struct Pill {
     pub want: bool,
     pub shown: bool,
     pub topped: bool,
+    /// A widget that nobody can see, because windows lie over it.
+    pub covered: bool,
     pub applied: RECT,
 }
 

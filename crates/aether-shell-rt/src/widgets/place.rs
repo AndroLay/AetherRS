@@ -4,12 +4,13 @@ use aether_schema::widget_catalog::BUILTIN_WIDGETS;
 use aether_widget_sdk::{NO_POS, Rect as SdkRect, WidgetBoard};
 use crate::bar::{MAX_WIDGET_SLOTS, PILLS, P_MEDIA, Pill, pills_ensure};
 use crate::ids::T_SYSW;
-use crate::prefs::{DESK_LAYER, WIDGETS};
+use crate::prefs::WIDGETS;
 use crate::prelude::*;
-use crate::session::{DESK_Z_DIRTY, FG_RECT, FG_VALID, FULLSCREEN};
+use crate::session::{DESK_Z_DIRTY, FULLSCREEN};
 use crate::sys_metrics::{SYS_TIMER, sys_release, sys_sample};
 use crate::win::{kill_timer, s, set_timer};
 use super::board::{assign_slots, wg_id_for_pill, wg_slot_to_pill, widgets_save};
+use super::cover::widget_covered;
 use super::face_calendar::cal_rows;
 use super::guides::wg_overlaps;
 use super::history::wg_kind;
@@ -17,14 +18,6 @@ use super::programs::widgets_pipe;
 use super::refresh::{invalidate_widget_by_id, second_timer};
 use super::samples::SAMPLED;
 use super::state::WG;
-
-pub(super) fn widget_covered(p: &Pill) -> bool {
-    if !DESK_LAYER.get() || !FG_VALID.get() {
-        return false;
-    }
-    let fg = FG_RECT.get();
-    fg.left <= p.x && fg.top <= p.y && fg.right >= p.x + p.w && fg.bottom >= p.y + p.ht
-}
 
 /// Enable/pause `T_SYSW` sampling depending on whether the System Monitor widget is visible and uncovered,
 /// and listens to widgets of other programs while the desktop shows widgets.
@@ -246,7 +239,7 @@ pub(crate) fn widgets_want(kinds: &[&str]) -> bool {
     })
 }
 
-/// On the desktop, shown, and not under a maximized window.
+/// On the desktop, shown, and not covered by windows.
 pub(super) fn wg_visible(id: &str) -> bool {
     let ids = WG.ids.borrow();
     let pills = PILLS.borrow();

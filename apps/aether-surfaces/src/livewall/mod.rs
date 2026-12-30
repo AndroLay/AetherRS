@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmFlush, DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, MapWindowPoints, MonitorFromWindow, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -612,26 +612,7 @@ fn windows_over() -> Vec<Area> {
 
 /// The area of a real window; overlays, the desktop, and what is minimized or on another desktop don't count.
 fn counts(h: HWND) -> Option<Area> {
-    // SAFETY: plain questions about a window; the results are locals.
-    unsafe {
-        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
-            return None;
-        }
-        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
-        if ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0 {
-            return None;
-        }
-        let mut hidden = 0u32;
-        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&raw mut hidden).cast(), 4);
-        if hidden != 0 || matches!(class_of(h).as_str(), "Progman" | "WorkerW" | "AetherRSDesktop") {
-            return None;
-        }
-        let mut r = RECT::default();
-        if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut r).cast(), std::mem::size_of::<RECT>() as u32).is_err() {
-            GetWindowRect(h, &mut r).ok()?;
-        }
-        Some((r.left, r.top, r.right, r.bottom))
-    }
+    aether_core::proc::cover_area(h).map(|r| (r.left, r.top, r.right, r.bottom))
 }
 
 fn full_screen() -> bool {

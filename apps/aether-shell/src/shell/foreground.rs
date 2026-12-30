@@ -64,6 +64,11 @@ pub fn update_foreground_poll() {
 }
 
 pub fn update_foreground(force: bool) {
+    look_at_front(force);
+    super::widgets::widgets_cover();
+}
+
+fn look_at_front(force: bool) {
     if force {
         LAST_FGPOLL_STATE.set((0, 0, 0, 0, 0, false));
     }

@@ -9,6 +9,7 @@ mod bar_shelf;
 mod board;
 mod calls;
 mod change;
+mod cover;
 mod desktop_menu;
 mod draw;
 mod face_calendar;
@@ -60,6 +61,7 @@ pub use desktop_menu::{CMD_DESK_BAR, WG_DESK_CMD_BASE, wg_append_desktop_menu, w
 pub use draw::widget_draw;
 pub use menu::wg_menu;
 pub use moving::{wg_down, wg_drag, wg_in_grip, wg_is_edit_mode, wg_step, wg_toggle_edit_mode, wg_up};
+pub use cover::widgets_cover;
 pub(crate) use place::widgets_want;
 pub use place::{widgets_place, widgets_visibility};
 #[cfg(debug_assertions)]

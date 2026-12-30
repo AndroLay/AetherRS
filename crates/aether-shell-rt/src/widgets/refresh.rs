@@ -10,9 +10,10 @@ use crate::sys_metrics::{CPU, GPU, RAM, TEMP, sys_sample};
 use crate::win::{kill_timer, set_timer, w12_invalidate};
 use super::bar::{bar_event_tick, bar_widget_repaint};
 use super::board::{ensure_slot_vecs, wg_slot_to_pill};
+use super::cover::{widget_covered, widgets_cover};
 use super::feeds::{Feed, feed_want};
 use super::history::wg_kind;
-use super::place::{wg_visible, widget_covered, widgets_visibility};
+use super::place::{wg_visible, widgets_visibility};
 use super::samples::{SAMPLED, hist_push, net_sample};
 use super::stage::stage_watch;
 use super::state::WG;
@@ -72,6 +73,7 @@ pub(super) fn invalidate_widget_by_id(target_id: &str) {
 
 /// Repaint clock/calendar/agenda widgets only if enabled, shown, and uncovered.
 pub fn widgets_on_clock_tick() {
+    widgets_cover();
     for id in ["clock", "flipclock", "agenda", "worldclock", "today", "week", "nextup", "year", "moon", "quote", "pc", "devinfo"] {
         invalidate_widget_by_id(id);
     }

@@ -16,6 +16,7 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS};
 use windows::Win32::System::WinRT::{RO_INIT_SINGLETHREADED, RoInitialize};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, SetProcessDpiAwarenessContext,
 };
@@ -555,6 +556,7 @@ unsafe extern "system" fn widgets_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPAR
                 T_STATUS => {
                     let _ = battery_update();
                     let _ = net_update();
+                    super::widgets::widgets_cover();
                     super::widgets::widgets_on_status_tick();
                 }
                 T_SYSW => super::widgets::widgets_on_sample(),
@@ -585,6 +587,12 @@ unsafe extern "system" fn widgets_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPAR
         }
         _ => unsafe { DefWindowProcW(h, m, wp, lp) },
     }
+}
+
+/// Another window is in front, or one was moved, minimized or restored: widgets that nobody sees rest. What these events
+/// don't tell, such as a window that is maximized with its button, `T_STATUS` notices.
+unsafe extern "system" fn windows_changed(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    super::widgets::widgets_cover();
 }
 
 /// Entry point for standalone **`aetherwidgets.exe`** (works alongside stock Windows Explorer).
@@ -694,6 +702,14 @@ pub fn run_standalone_widgets() -> i32 {
     standalone_arrange();
     hooks::arm_clock();
     super::away::watch(MSG.get());
+    for (first, last) in [
+        (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+        (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+        (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
+    ] {
+        // SAFETY: the function lives as long as the program, and the hook ends with it.
+        unsafe { SetWinEventHook(first, last, None, Some(windows_changed), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS) };
+    }
     set_timer(T_STATUS, 10_000);
     set_timer(T_TRIM, 4_000);
     super::calendar_sync::init_and_sync();
