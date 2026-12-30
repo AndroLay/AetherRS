@@ -97,7 +97,7 @@ impl StoreApp {
             packs: builtin_packs(),
             // `--tab=dock` from Edit Desktop.
             nav: std::env::args().skip(1).find_map(|a| a.strip_prefix("--tab=").map(crate::catalog::parse_nav_str)).unwrap_or(StoreNav::Discover),
-            filter: FilterTag::Trending,
+            filter: FilterTag::All,
             selected_pack: None,
             slide: PreviewSlide::Desktop,
             search: SearchBoxState::default(),
@@ -133,7 +133,7 @@ impl StoreApp {
 
     fn filtered_indices(&self) -> Vec<usize> {
         let q = self.search.query.trim().to_ascii_lowercase();
-        let mut out: Vec<usize> = self
+        let out: Vec<usize> = self
             .packs
             .iter()
             .enumerate()
@@ -159,17 +159,10 @@ impl StoreApp {
                         return false;
                     }
                 }
-                match self.filter {
-                    FilterTag::StaffPicks => p.verified,
-                    FilterTag::TopCreators => p.rating >= 4.85,
-                    _ => true,
-                }
+                self.filter.fits(p)
             })
             .map(|(i, _)| i)
             .collect();
-        if self.nav == StoreNav::Discover && self.filter == FilterTag::NewThisWeek {
-            out.reverse();
-        }
         out
     }
 
@@ -329,7 +322,7 @@ impl StoreApp {
                     ],
                 );
             }
-            StoreHit::WriteReview(idx) | StoreHit::OpenGitHub(idx) => {
+            StoreHit::OpenGitHub(idx) => {
                 let url = self
                     .packs
                     .get(idx)

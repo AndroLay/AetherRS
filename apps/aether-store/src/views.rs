@@ -1,11 +1,11 @@
 //! Discover, Category Grid, and Pack Detail page renderers for AetherRS Store v2.
 //!
 //! Designed for 100% visual parity with `aethersettings.exe` and the Store v2 mockup:
-//! - Community Spotlight hero card with realistic desktop miniature & live adaptive accent.
-//! - Quick filter pills (`Trending`, `Staff Picks`, `New This Week`, `Top Creators`, `Free`).
-//! - 3-column pack grid + Community Setups shelf.
+//! - Featured hero card with realistic desktop miniature & live adaptive accent.
+//! - Quick filter pills (`All`, `Built in`, `Community`).
+//! - 3-column pack grid + Setups shelf.
 //! - Zero-dead-space Pack Detail page (3-slide preview with dark scrim, strict action hierarchy,
-//!   `Safe · No Executable` badge, lower 2-column `What's Included` swatches + `Community Reviews`).
+//!   `Safe · No Executable` badge, lower 2-column `What's Included` swatches + `Feedback`).
 
 use aether_ui::widgets::{draw_button, draw_card, draw_pill};
 use aether_ui::{
@@ -27,7 +27,6 @@ pub enum StoreHit {
     Slide(PreviewSlide),
     EditDesktop,
     OverflowMenu,
-    WriteReview(usize),
     OpenGitHub(usize),
     KeepPreview,
     RevertPreview,
@@ -59,7 +58,7 @@ pub fn draw_discover_page(
     let w = (area.w - pad * 2.0).max(360.0);
     let mut y = area.y + 12.0 - scroll_y;
 
-    // 1. Community Spotlight Hero Card on Discover
+    // 1. Featured pack on Discover
     if nav == StoreNav::Discover {
         if let Some(spot_idx) = packs.iter().position(|p| p.spotlight).or_else(|| filtered.first().copied()) {
             let p = &packs[spot_idx];
@@ -75,10 +74,9 @@ pub fn draw_discover_page(
 
             let rx = prev_r.right() + 22.0;
             let rw = (hero.right() - rx - 18.0).max(160.0);
-            dc.draw_text("COMMUNITY SPOTLIGHT", Rect::new(rx, hero.y + 18.0, rw, 16.0), FontSpec::caption(), th.accent);
+            dc.draw_text("FEATURED", Rect::new(rx, hero.y + 18.0, rw, 16.0), FontSpec::caption(), th.accent);
             dc.draw_text(&p.name, Rect::new(rx, hero.y + 38.0, rw, 30.0), FontSpec::hero(), th.text_primary);
-            let meta = format!("{}  ·  {}{}", p.creator, stars(p), p.installs_label);
-            dc.draw_text(&meta, Rect::new(rx, hero.y + 68.0, rw, 20.0), FontSpec::small(), th.text_secondary);
+            dc.draw_text(&p.origin(), Rect::new(rx, hero.y + 68.0, rw, 20.0), FontSpec::small(), th.text_secondary);
             dc.draw_text(&p.summary, Rect::new(rx, hero.y + 92.0, rw, 44.0), FontSpec::small().wrapped(), th.text_secondary);
 
             let by = hero.bottom() - 48.0;
@@ -169,15 +167,12 @@ pub fn draw_discover_page(
                 let prev = Rect::new(r.x + 10.0, r.y + 10.0, r.w - 20.0, 118.0);
                 draw_pack_preview(dc, p, PreviewSlide::Desktop, prev, 8.0, None);
                 dc.draw_text(&p.name, Rect::new(r.x + 12.0, prev.bottom() + 8.0, r.w - 24.0, 20.0), FontSpec::body_semi(), th.text_primary);
-                let sub = format!("{} · {}{}", p.creator, stars(p), p.installs_label);
-                dc.draw_text(&sub, Rect::new(r.x + 12.0, prev.bottom() + 27.0, r.w - 24.0, 16.0), FontSpec::small(), th.text_muted);
+                dc.draw_text(&p.origin(), Rect::new(r.x + 12.0, prev.bottom() + 27.0, r.w - 24.0, 16.0), FontSpec::small(), th.text_muted);
                 dc.draw_text(&p.summary, Rect::new(r.x + 12.0, prev.bottom() + 45.0, r.w - 24.0, 32.0), FontSpec::small().wrapped(), th.text_secondary);
                 let foot = if is_installed(p) {
                     format!("Installed ✓ · {}", p.nav.label())
-                } else if p.is_builtin {
-                    format!("Built-in · {}", p.nav.label())
                 } else {
-                    format!("Community · {}", p.nav.label())
+                    p.nav.label().to_string()
                 };
                 dc.draw_text(&foot, Rect::new(r.x + 12.0, r.bottom() - 22.0, r.w - 24.0, 16.0), FontSpec::caption(), th.accent);
             }
@@ -186,14 +181,14 @@ pub fn draw_discover_page(
         y += grid.total_height(filtered.len()) + 26.0;
     }
 
-    // 4. Community Setups & Creators Shelf on Discover
+    // 4. Setups shelf on Discover
     if nav == StoreNav::Discover {
-        dc.draw_text("Community Setups & Creators", Rect::new(x0, y, w, 24.0), FontSpec::heading(), th.text_primary);
+        dc.draw_text("Setups", Rect::new(x0, y, w, 24.0), FontSpec::heading(), th.text_primary);
         y += 32.0;
         let setups: Vec<usize> = packs
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.nav == StoreNav::CommunitySetups || p.verified)
+            .filter(|(_, p)| p.nav == StoreNav::CommunitySetups)
             .take(3)
             .map(|(i, _)| i)
             .collect();
@@ -205,7 +200,7 @@ pub fn draw_discover_page(
             let thumb = Rect::new(r.x + 10.0, r.y + 10.0, 96.0, r.h - 20.0);
             draw_pack_preview(dc, p, PreviewSlide::Desktop, thumb, 6.0, None);
             dc.draw_text(&p.name, Rect::new(thumb.right() + 12.0, r.y + 14.0, r.right() - thumb.right() - 20.0, 20.0), FontSpec::body_semi(), th.text_primary);
-            dc.draw_text(&format!("{} · {}", p.creator, p.installs_label), Rect::new(thumb.right() + 12.0, r.y + 36.0, r.right() - thumb.right() - 20.0, 18.0), FontSpec::small(), th.text_secondary);
+            dc.draw_text(&p.origin(), Rect::new(thumb.right() + 12.0, r.y + 36.0, r.right() - thumb.right() - 20.0, 18.0), FontSpec::small(), th.text_secondary);
             dc.draw_text("1-Click Setup · Safe", Rect::new(thumb.right() + 12.0, r.y + 56.0, r.right() - thumb.right() - 20.0, 16.0), FontSpec::caption(), th.success);
             hits.push(HitRect { rect: r, hit: StoreHit::OpenPack(pack_idx) });
         }
@@ -278,19 +273,13 @@ pub fn draw_detail_page(
     let rx = main_prev.right() + 24.0;
     let rw = (hero.right() - rx - 18.0).max(200.0);
     dc.draw_text(&pack.name, Rect::new(rx, hero.y + 16.0, rw, 30.0), FontSpec::hero(), th.text_primary);
-    let creator_line = if pack.verified {
-        format!("{}  ·  Verified Creator", pack.creator)
-    } else {
-        pack.creator.clone()
-    };
-    dc.draw_text(&creator_line, Rect::new(rx, hero.y + 46.0, rw, 18.0), FontSpec::small(), th.accent);
+    dc.draw_text(&pack.origin(), Rect::new(rx, hero.y + 46.0, rw, 18.0), FontSpec::small(), th.accent);
     let meta = format!(
-        "{} · v{} · {} · {}{}",
+        "{} · v{} · {} · {}",
         pack.nav.label(),
         pack.version,
         pack.size_label,
         pack.license,
-        if pack.review_count > 0 { format!(" · ★ {:.1} ({})", pack.rating, pack.review_count) } else { String::new() }
     );
     dc.draw_text(&meta, Rect::new(rx, hero.y + 66.0, rw, 18.0), FontSpec::small(), th.text_muted);
     dc.draw_text(&pack.summary, Rect::new(rx, hero.y + 92.0, rw, 54.0), FontSpec::body().wrapped(), th.text_secondary);
@@ -391,53 +380,20 @@ pub fn draw_detail_page(
     dc.draw_text("Changelog", Rect::new(left_card.x + 18.0, left_card.bottom() - 46.0, 140.0, 16.0), FontSpec::caption(), th.text_muted);
     dc.draw_text(&pack.changelog, Rect::new(left_card.x + 18.0, left_card.bottom() - 28.0, col_w - 36.0, 20.0), FontSpec::small(), th.text_secondary);
 
-    // Right Card: Community Reviews
+    // Right Card: Feedback
     draw_card(dc, th, right_card, false, false);
-    dc.draw_text("Community Reviews", Rect::new(right_card.x + 18.0, right_card.y + 14.0, col_w - 36.0, 24.0), FontSpec::heading(), th.text_primary);
+    dc.draw_text("Feedback", Rect::new(right_card.x + 18.0, right_card.y + 14.0, col_w - 36.0, 24.0), FontSpec::heading(), th.text_primary);
     dc.draw_text(
-        &if pack.review_count > 0 {
-            format!("★ {:.1}  ·  {} reviews on GitHub Discussions", pack.rating, pack.review_count)
-        } else {
-            "No reviews yet".into()
-        },
-        Rect::new(right_card.x + 18.0, right_card.y + 40.0, col_w - 36.0, 18.0),
-        FontSpec::small(),
+        "Questions, ideas, and opinions about packs are on GitHub Discussions.",
+        Rect::new(right_card.x + 18.0, right_card.y + 44.0, col_w - 36.0, 40.0),
+        FontSpec::small().wrapped(),
         th.text_secondary,
     );
-    let b_rev = Rect::new(right_card.x + 18.0, right_card.y + 66.0, 114.0, 28.0);
-    draw_button(dc, th, b_rev, "Write Review", Some(IconId::Edit), ButtonKind::Secondary, b_rev.contains(hover.0, hover.1), false, false);
-    hits.push(HitRect { rect: b_rev, hit: StoreHit::WriteReview(pack_idx) });
-    let b_gh = Rect::new(b_rev.right() + 8.0, right_card.y + 66.0, 126.0, 28.0);
-    draw_button(dc, th, b_gh, "Open on GitHub", Some(IconId::Users), ButtonKind::Ghost, b_gh.contains(hover.0, hover.1), false, false);
+    let b_gh = Rect::new(right_card.x + 18.0, right_card.y + 92.0, 134.0, 28.0);
+    draw_button(dc, th, b_gh, "Open on GitHub", Some(IconId::Users), ButtonKind::Secondary, b_gh.contains(hover.0, hover.1), false, false);
     hits.push(HitRect { rect: b_gh, hit: StoreHit::OpenGitHub(pack_idx) });
-
-    let mut ry = right_card.y + 106.0;
-    if pack.reviews.is_empty() {
-        dc.draw_text(
-            "Be the first to share feedback on GitHub Discussions.",
-            Rect::new(right_card.x + 18.0, ry + 12.0, col_w - 36.0, 40.0),
-            FontSpec::small().wrapped(),
-            th.text_muted,
-        );
-    } else {
-        for rev in pack.reviews.iter().take(2) {
-            dc.draw_text(
-                &format!("{}  ·  {}★  ·  {}", rev.author, rev.rating, rev.age),
-                Rect::new(right_card.x + 18.0, ry, col_w - 36.0, 18.0),
-                FontSpec::body_semi(),
-                th.text_primary,
-            );
-            dc.draw_text(&rev.text, Rect::new(right_card.x + 18.0, ry + 19.0, col_w - 36.0, 36.0), FontSpec::small().wrapped(), th.text_secondary);
-            ry += 62.0;
-        }
-    }
 
     y += lower_h + 24.0;
     let content_h = (y + scroll_y - area.y).max(area.h);
     (content_h, hits)
-}
-
-/// The rating in a line of facts; nothing while nobody has rated it.
-fn stars(p: &StorePack) -> String {
-    if p.review_count > 0 { format!("★ {:.1} · ", p.rating) } else { String::new() }
 }
