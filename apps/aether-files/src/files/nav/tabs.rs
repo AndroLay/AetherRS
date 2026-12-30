@@ -101,7 +101,7 @@ pub(crate) fn fm_tab_init(w: &mut FmWin, pos: usize) -> bool {
         Err(_) => return false,
     };
     // The Preview/Details pane site is set before Initialize (IExplorerPaneVisibility).
-    crate::files::extras::panes_attach(&eb);
+    crate::files::nav::site::panes_attach(&eb);
     let body = fm_body_rect(w);
     // FVM_AUTO: the folder picks its type's default view (This PC = drive tiles, Pictures = icons), like Explorer.
     // FVM_DETAILS used to be forced for every folder.
@@ -175,7 +175,7 @@ pub(crate) fn fm_tab_destroy(t: &mut FmTab) {
             let _ = unsafe { eb.Unadvise(t.cookie) };
         }
         let _ = unsafe { eb.Destroy() };
-        crate::files::extras::panes_detach(&eb);
+        crate::files::nav::site::panes_detach(&eb);
         // eb is released at the end of the block (drop replaces Release).
     }
     free_pidl(t.cur);
@@ -340,4 +340,56 @@ fn restore_nav(t: &mut crate::files::state::FmTab) {
     if t.filter.no_nav.swap(false, Ordering::Relaxed) {
         crate::files::view::filter::reload(t);
     }
+}
+
+/// Cancel any in-progress tab drag cleanly (`WM_CAPTURECHANGED` / `Esc`).
+pub(crate) fn fm_cancel_tab_drag(w: &mut FmWin) {
+    w.press = fm_no_hit();
+    w.dragging = false;
+    w.drag_tab = -1;
+    w.tab_drag = None;
+    let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
+}
+
+/// Start the ~120 ms smooth neighbor-slide timer for tab reordering.
+pub(crate) fn fm_start_tab_anim(w: &mut FmWin) {
+    if !w.tab_anim_on {
+        w.tab_anim_on = true;
+        w.tab_slide_tick = std::time::Instant::now();
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetTimer(
+                Some(w.h),
+                crate::files::state::FM_TIMER_TAB_ANIM,
+                16,
+                None,
+            );
+        }
+    }
+}
+
+/// Advance smooth (~120 ms) neighbor tab slide offsets; kills timer at 0.0% idle CPU when settled.
+pub(crate) fn fm_tick_tab_anim(w: &mut FmWin) {
+    let now = std::time::Instant::now();
+    let dt = now.duration_since(w.tab_slide_tick).as_secs_f32().clamp(0.001, 0.05);
+    w.tab_slide_tick = now;
+    let factor = (-dt * 24.0).exp();
+    let mut any = false;
+    for off in &mut w.tab_slide {
+        *off *= factor;
+        if off.abs() < 0.5 {
+            *off = 0.0;
+        } else {
+            any = true;
+        }
+    }
+    if !any {
+        w.tab_anim_on = false;
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::KillTimer(
+                Some(w.h),
+                crate::files::state::FM_TIMER_TAB_ANIM,
+            );
+        }
+    }
+    let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
 }

@@ -24,6 +24,7 @@ use crate::files::state::{FmTab, FmWin, WINS};
 use crate::fm_logic::W12FM_MAXTABS;
 use crate::wide::{from_wide, pcw, to_wide_z};
 use windows::Win32::System::Com::CoTaskMemAlloc;
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 
 /// Replacement for MulDiv(a, b, c) with the same rounding for positive values. Does not need the WindowsProgramming feature.
 pub(crate) fn mul_div(a: i32, b: i32, c: i32) -> i32 {
@@ -466,3 +467,44 @@ pub(crate) unsafe fn bytes_to_cotask_pidl(bytes: &[u8]) -> *mut ITEMIDLIST {
 }
 
 pub(crate) const OFF: (i32, i32) = (-1, -1);
+
+/// The one folder that is selected (or focused when `require_selected == false`).
+/// ZIP archives (`SFGAO_STREAM`) and `.lnk` shortcuts (`SFGAO_LINK`) are excluded.
+pub(crate) fn selected_folder(sv: &IShellView, require_selected: bool) -> Option<windows::Win32::UI::Shell::IShellItem> {
+    use windows::Win32::System::SystemServices::{SFGAO_FLAGS, SFGAO_FOLDER, SFGAO_LINK, SFGAO_STREAM};
+    // SAFETY: questions to the view and its items on their own thread.
+    unsafe {
+        let fv2 = sv.cast::<IFolderView2>().ok()?;
+        let selected = fv2
+            .GetSelection(false)
+            .ok()
+            .filter(|sel| sel.GetCount().unwrap_or(0) == 1)
+            .and_then(|sel| sel.GetItemAt(0).ok());
+        let it = if require_selected {
+            selected?
+        } else {
+            selected.or_else(|| {
+                let idx = fv2.GetFocusedItem().ok()?;
+                (idx >= 0)
+                    .then(|| fv2.GetItem::<windows::Win32::UI::Shell::IShellItem>(idx).ok())
+                    .flatten()
+            })?
+        };
+        let mask = SFGAO_FOLDER.0 | SFGAO_STREAM.0 | SFGAO_LINK.0;
+        let a = it.GetAttributes(SFGAO_FLAGS(mask)).ok()?;
+        (a.0 & mask == SFGAO_FOLDER.0).then_some(it)
+    }
+}
+
+/// Navigate an activated folder in the current window and tab instead of letting Windows execute
+/// `HKCU\Software\Classes\Folder\shell\open\command` (which spawns a new `aetherfiles.exe` window
+/// when `DelegateExecute` is cleared in AetherRS replace mode).
+pub(crate) fn ask_enter_folder_ex(frame: HWND, sv: &IShellView, require_selected: bool) -> bool {
+    // SAFETY: a message to our own window.
+    selected_folder(sv, require_selected).is_some()
+        && unsafe { PostMessageW(Some(frame), crate::files::state::MSG_ENTER_FOLDER, WPARAM(0), LPARAM(0)) }.is_ok()
+}
+
+pub(crate) fn ask_enter_folder(frame: HWND, sv: &IShellView) -> bool {
+    ask_enter_folder_ex(frame, sv, true)
+}

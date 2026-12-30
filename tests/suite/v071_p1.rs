@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use aether_rs::aether_settings::model::net_info;
-use aether_rs::files::extras::{format_path_as, CopyPathKind};
+use aether_rs::files::commands::{CopyPathKind, format_path_as};
 use aether_rs::files::ops::rename::batch_rename_plan;
 
 #[test]

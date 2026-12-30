@@ -40,7 +40,7 @@ use crate::files::win::{
     explorer_process_running, fm_active, fm_count, fm_current_view, fm_focus, fm_hinstance, fm_win_rc, fm_window_text,
     fm_with_win,
 };
-use crate::files::bar::fm_run_verb;
+use crate::files::commands::fm_run_verb;
 use crate::files::search_ui::{fm_search_cancel, fm_search_start};
 use crate::files::state::{CLASS_FRAME, COPY_TAG, FmHit, FmTab, FmWin, FM_MAX_WINDOWS, MUTEX_NAME, WINS};
 use crate::files::wndproc::{fm_msg_proc, fm_wnd_proc};
@@ -482,7 +482,7 @@ pub(crate) fn fm_live_attach_tab(src: HWND, idx: i32, target: HWND, grab_x: i32,
             moved: true,
             guard_until: std::time::Instant::now() + std::time::Duration::from_millis(90),
         });
-        crate::files::bar::fm_start_tab_anim(tw);
+        crate::files::nav::tabs::fm_start_tab_anim(tw);
         fm_activate_tab(tw);
         true
     })
@@ -691,7 +691,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
     }
     // Dolphin features: Ctrl+Shift+S split view, Shift+F5/F6 copy/move to the other pane, Ctrl+I filter.
     if vk == 'S' as u32 && ctrl && shift && !alt && !in_text {
-        crate::files::split::toggle(w);
+        crate::files::nav::split::toggle(w);
         return true;
     }
     if (vk == 0x74 || vk == 0x75) && shift && !ctrl && !alt && !in_text {
@@ -705,7 +705,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
     }
     // Ctrl+B pin to Quick access (Places), Ctrl+Shift+Space check box selection mode.
     // Tab = switch pane in split view; Ctrl+H / Alt+. = hidden files (Dolphin).
-    if vk == 0x09 && plain && !in_text && crate::files::split::switch_pane(w) {
+    if vk == 0x09 && plain && !in_text && crate::files::nav::split::switch_pane(w) {
         return true;
     }
     if ((vk == 'H' as u32 && ctrl && !shift && !alt) || (vk == 0xBE && alt && !ctrl && !shift)) && !in_text {
@@ -731,11 +731,11 @@ fn fm_handle_key(msg: &MSG) -> bool {
     }
     // Esc in a result view (flat view / search): back to the folder.
     if vk == 0x70 && plain {
-        crate::files::extras::ask_guide(w.h);
+        crate::files::menus::more::ask_guide(w.h);
         return true;
     }
     if vk == VK_ESCAPE.0 as u32 && plain && w.tab_drag.is_some() {
-        crate::files::bar::fm_cancel_tab_drag(w);
+        crate::files::nav::tabs::fm_cancel_tab_drag(w);
         let _ = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture() };
         return true;
     }
@@ -770,7 +770,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
     }
     if vk == 'Z' as u32 && ctrl && !shift && !alt && !in_text {
         // Undo the last file operation (copy, move, rename, delete, new) like Explorer.
-        crate::files::extras::undo(w);
+        crate::files::menus::more::undo(w);
         return true;
     }
     if vk == 'A' as u32 && ctrl && !alt && !in_text {
@@ -799,7 +799,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
     }
     // Ctrl+Shift+C: copy the path (Explorer "Copy as path").
     if vk == 'C' as u32 && ctrl && shift && !alt && !in_edit {
-        crate::files::extras::copy_path(w);
+        crate::files::commands::copy_path(w);
         return true;
     }
 
@@ -866,7 +866,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
     if vk == VK_RETURN.0 as u32 && !key_down(VK_CONTROL.0) && !key_down(VK_SHIFT.0) && !key_down(VK_MENU.0) && !in_text {
         let frame_h = w.h;
         drop(guard);
-        if crate::files::ctxmenu::try_activate_selected_file(frame_h, false) {
+        if crate::files::menus::list::try_activate_selected_file(frame_h, false) {
             return true;
         }
         return false;
@@ -965,7 +965,7 @@ fn fm_handle_item_dblclk(msg: &MSG) -> bool {
     }
 
     let root = unsafe { GetAncestor(msg.hwnd, GA_ROOT) };
-    if fm_win_rc(root).is_none() || !crate::files::ctxmenu::is_in_shell_item_view(msg.hwnd, root) {
+    if fm_win_rc(root).is_none() || !crate::files::menus::list::is_in_shell_item_view(msg.hwnd, root) {
         LAST_CLICK.set((0, 0, 0, 0));
         return false;
     }
@@ -993,7 +993,7 @@ fn fm_handle_item_dblclk(msg: &MSG) -> bool {
     }
 
     LAST_CLICK.set((0, 0, 0, 0));
-    if crate::files::ctxmenu::try_activate_selected_file(root, true) {
+    if crate::files::menus::list::try_activate_selected_file(root, true) {
         SWALLOW_UP.set((hwnd_raw, now));
         return true;
     }
@@ -1027,7 +1027,7 @@ fn fm_run_loop() {
                 return;
             }
             sideways(&mut msg);
-            crate::files::split::route_mouse(&msg);
+            crate::files::nav::split::route_mouse(&msg);
             if matches!(
                 msg.message,
                 windows::Win32::UI::WindowsAndMessaging::WM_MOUSEWHEEL
@@ -1141,8 +1141,8 @@ pub fn fm_main() -> i32 {
         history: crate::files::nav::browse::fm_hist_go,
         show_tab: crate::files::nav::tabs::fm_activate_tab,
         focus_view: crate::files::layout::fm_focus_view,
-        place_menu: crate::files::places::drop::sidebar_menu,
-        view_ready: crate::files::ctxmenu::attach,
+        place_menu: crate::files::menus::place::sidebar_menu,
+        view_ready: crate::files::menus::list::attach,
     });
     // SAFETY: called once at process start, before any window is created.
     unsafe {
@@ -1384,7 +1384,7 @@ pub fn fm_main() -> i32 {
         // `--split`: start in split view.
         let extra = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
         if extra == "--split" {
-            crate::files::win::fm_with_win(h, crate::files::split::toggle);
+            crate::files::win::fm_with_win(h, crate::files::nav::split::toggle);
         } else if let Some(q) = extra.strip_prefix("--search=") {
             crate::files::win::fm_with_win(h, |w| {
                 // The folder is still loading, so name it as the place to search.

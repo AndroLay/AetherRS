@@ -6,3 +6,5 @@ pub(crate) mod refresh;
 pub(crate) mod tabs;
 pub(crate) mod terminal;
 pub(crate) mod session;
+pub(crate) mod site;
+pub(crate) mod split;

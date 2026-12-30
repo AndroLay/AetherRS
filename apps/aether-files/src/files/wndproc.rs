@@ -468,7 +468,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         0x0215 /* WM_CAPTURECHANGED */ => {
             fm_with_win(h, |w| {
-                crate::files::bar::fm_cancel_tab_drag(w);
+                crate::files::nav::tabs::fm_cancel_tab_drag(w);
             });
             Some(LRESULT(0))
         }
@@ -478,7 +478,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             Some(LRESULT(0))
         }
         WM_TIMER if wp.0 == crate::files::state::FM_TIMER_TAB_ANIM => {
-            fm_with_win(h, |w| crate::files::bar::fm_tick_tab_anim(w));
+            fm_with_win(h, |w| crate::files::nav::tabs::fm_tick_tab_anim(w));
             Some(LRESULT(0))
         }
         WM_TIMER if wp.0 == crate::files::state::FM_TIMER_REPAINT => {
@@ -529,7 +529,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             Some(LRESULT(0))
         }
         crate::files::state::MSG_ENTER_FOLDER => {
-            crate::files::ctxmenu::enter_folder(h);
+            crate::files::nav::browse::enter_folder(h);
             Some(LRESULT(0))
         }
         MSG_NAV_FAILED => {
@@ -545,7 +545,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             Some(LRESULT(0))
         }
         // Native "New" menu: icons and submenu contents from IContextMenu3 while the menu is open.
-        0x0117 | 0x002B | 0x002C | 0x0120 => crate::files::extras::menu_msg(msg, wp, lp),
+        0x0117 | 0x002B | 0x002C | 0x0120 => crate::files::menus::new::menu_msg(msg, wp, lp),
         crate::files::term::WM_FM_TERM_CWD => {
             if let Some(path) = crate::files::term::FOLDERS.take(h, lp) {
                 fm_with_win(h, |w| crate::files::nav::terminal::term_cwd(w, &path));

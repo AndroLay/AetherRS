@@ -33,6 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::wide::{pcw, to_wide, to_wide_z};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 
 const POPUP_CLASS: &str = "AetherRSFilesPopupMenu";
 const T_OPEN: usize = 91;
@@ -649,4 +650,10 @@ pub(crate) fn show_animated_menu(
         }
     });
     chosen
+}
+
+pub(crate) fn screen_pt(h: HWND, x: i32, y: i32) -> POINT {
+    let mut pt = POINT { x, y };
+    let _ = unsafe { ClientToScreen(h, &mut pt) };
+    pt
 }

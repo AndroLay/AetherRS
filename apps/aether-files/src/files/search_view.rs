@@ -26,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use aether_core::background::{Background, Stop};
 use aether_core::fmt::fmt_bytes;
 use crate::files::chrome;
-use crate::files::popup::{show_animated_menu, FmMenuItem};
+use crate::files::menus::popup::{FmMenuItem, show_animated_menu};
 use crate::files::state::FmWin;
 use crate::pcindex::{self, Ask, Sort};
 use aether_index::fold::natural_cmp;

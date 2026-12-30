@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::SetWindowTextW;
 
 use crate::files::win::{fm_active, fm_status};
 use crate::files::flat;
-use crate::files::popup::{show_animated_menu, FmMenuItem};
+use crate::files::menus::popup::{FmMenuItem, show_animated_menu};
 use crate::files::state::{FmWin, MSG_SEARCH_DONE};
 use crate::wide::from_wide;
 

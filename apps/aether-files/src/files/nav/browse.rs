@@ -17,7 +17,9 @@ use windows::core::PCWSTR;
 use crate::files::nav::events::fm_tab_navigation_failed;
 use crate::files::nav::refresh::fm_refresh_chrome;
 use crate::files::state::{FM_HISTMAX, FM_SEARCH_PATH, FmTab, FmWin, HOME_ADDRESS};
-use crate::files::win::{bytes_to_cotask_pidl, fm_active, fm_status, free_pidl, wlen};
+use crate::files::win::{
+    bytes_to_cotask_pidl, fm_active, fm_current_view, fm_status, fm_with_win, free_pidl, selected_folder, wlen,
+};
 use crate::fm_logic::{w12_fm_normalize_address, w12_hist_back, w12_hist_forward, w12_hist_push};
 
 /// FmBrowse: point the tab at a PIDL (BrowseToIDList). False when the tab has no eb yet or Windows refuses.
@@ -425,4 +427,14 @@ pub(crate) fn navigate_node(frame: HWND, path: Option<String>, pidl_bytes: Optio
             }
         }
     });
+}
+
+pub(crate) fn enter_folder(frame: HWND) {
+    let Some(sv) = fm_with_win(frame, |w| fm_active(w).and_then(|t| fm_current_view(t))).flatten() else { return };
+    let Some(it) = selected_folder(&sv, false) else { return };
+    // SAFETY: the list belongs to us and is freed below.
+    let Ok(pidl) = (unsafe { windows::Win32::UI::Shell::SHGetIDListFromObject(&it) }) else { return };
+    fm_with_win(frame, |w| fm_active(w).map(|t| fm_browse(t, pidl)));
+    // SAFETY: made above; browsing keeps a copy of its own.
+    unsafe { CoTaskMemFree(Some(pidl as *const c_void)) };
 }
