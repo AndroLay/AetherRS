@@ -23,6 +23,9 @@ Click a widget in *Edit Desktop*, or right-click it on the desktop:
 Without a background the text is light or dark after the wallpaper behind that widget, with a soft shadow where that alone
 is not enough. A text color you chose stays.
 
+A widget you move keeps its distance to the nearest edges of the screen, or to its middle. It is still in its corner when you
+move the taskbar or change the resolution or the scale, and it comes back to a second screen that was unplugged.
+
 Widgets you already have never change their look with an update. New designs are for widgets you add from then on.
 
 ## What they cost
@@ -44,13 +47,16 @@ on there), *News*, *Markets* and *Sports*. They ask the source you chose, withou
 ```ini
 [widget:clock]
 enabled=1
-x=40
-y=40
+at=left top 40 40
 scale=100
 surface=transparent
 design=1
 weather=1
 ```
+
+`at` says which edges the widget keeps to (`left`, `center` or `right`, then `top`, `center` or `bottom`) and how far away it
+is, in pixels at 100 %. A number at the end means another screen: `at=right top 24 24 2`. `x` and `y` are the place in pixels
+that older versions wrote; they count until you move the widget.
 
 `design` counts from 0, the look the widget always had. A number this version doesn't know counts as 0.
 

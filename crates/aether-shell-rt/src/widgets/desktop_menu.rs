@@ -1,7 +1,7 @@
 //! The entries of the desktop menu and the taskbar menu that change widgets.
 
 use aether_schema::widget_catalog::{BUILTIN_IDS, BUILTIN_WIDGETS};
-use aether_widget_sdk::{LayoutPreset, NO_POS, WidgetBoard};
+use aether_widget_sdk::{LayoutPreset, WidgetBoard};
 use crate::prefs::WIDGETS;
 use crate::prelude::*;
 use crate::settings::save_settings;
@@ -92,8 +92,7 @@ pub fn wg_handle_desktop_cmd(cmd: i32) -> bool {
             {
                 let mut b = WG.board.borrow_mut();
                 for p in &mut b.items {
-                    p.x = NO_POS;
-                    p.y = NO_POS;
+                    p.unplace();
                 }
             }
             widgets_save();

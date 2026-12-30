@@ -68,7 +68,7 @@ pub use menu::wg_menu;
 pub use moving::{wg_down, wg_drag, wg_in_grip, wg_is_edit_mode, wg_step, wg_toggle_edit_mode, wg_up};
 pub use cover::widgets_cover;
 pub(crate) use place::widgets_want;
-pub use place::{widgets_place, widgets_visibility};
+pub use place::{widgets_area_changed, widgets_place, widgets_visibility};
 #[cfg(debug_assertions)]
 pub use preview::{widgets_preview, widgets_selftest};
 pub use programs::{widgets_drop_switched_off, widgets_handle_ipc};

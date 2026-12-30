@@ -48,5 +48,7 @@ added from now on: `widget_first_style` (`studio_shots.rs`).
   are not read, and the timer of one second stops when nothing on the screen needs it (`second_timer`).
 - Faces draw what is there. They never read files, ask the internet or wait: that is a feed's work, on its thread.
 - What several parts need is in `WG`; each part declares its own in its own file.
+- A widget somebody moved is kept by its edges, not in pixels (`Anchor` in `aether-widget-sdk`; `wg_pin` after a move). Those
+  that only have pixels stay exactly there until they are moved.
 - `widgets.ini` is written to a file beside it first and then put in its place.
 - No text or picture of a widget may come from another company's design.

@@ -20,6 +20,7 @@ All notable changes to **AetherRS** are documented in this file.
 
 ### Improved & Fixed
 - **Widgets without a card are readable on every wallpaper**: each one takes light or dark text after the part of the picture behind it, with a soft shadow where that is not enough. A text color you chose stays, and now also counts for music and for widgets of other programs.
+- **Widgets keep their corner**: one you move keeps its distance to the edges or the middle of the screen when the resolution, the scale or the taskbar changes, and returns to a second screen that was unplugged.
 - The Monthly Calendar on the desktop marks the new day at midnight.
 - Times, percentages and speeds on widgets no longer move sideways while they change, and the colors of the widgets are a little calmer in the dark theme.
 - **Widgets that nobody can see rest**, also on a second screen and when several windows cover one together. When one comes into view again, it shows the right time and values at once.

@@ -2,7 +2,7 @@
 
 use std::sync::atomic::Ordering;
 use aether_schema::widget_catalog::{BUILTIN_IDS, BUILTIN_WIDGETS};
-use aether_widget_sdk::{NO_POS, WidgetBoard, WidgetStyle};
+use aether_widget_sdk::{WidgetBoard, WidgetStyle};
 use aether_widget_sdk::edit::free_id;
 use crate::bar::{MAX_WIDGET_SLOTS, PILLS};
 use crate::drawing::rf;
@@ -15,7 +15,7 @@ use super::feeds::{FEEDS, FEED_DUE};
 use super::history::{wg_kind, wg_remember};
 use super::menu::wg_menu;
 use super::nodes::in_rf;
-use super::place::{base_size_for_id, widgets_visibility};
+use super::place::{base_size_for_id, wg_pin, widgets_visibility};
 use super::refresh::invalidate_widget_by_id;
 use super::shelf::gallery_repaint;
 use super::stage::stage_size;
@@ -75,9 +75,13 @@ pub(super) fn wg_add(kind: &str, at: Option<POINT>) -> Result<String, &'static s
         let mut b = WG.board.borrow_mut();
         let p = b.ensure(&id, true);
         let sc = WidgetBoard::clamp_scale(p.scale);
-        (p.x, p.y) = (c.x - (w as f32 * sc) as i32 / 2, c.y - (h as f32 * sc) as i32 / 2);
+        p.stand(c.x - (w as f32 * sc) as i32 / 2, c.y - (h as f32 * sc) as i32 / 2);
     }
     wg_set_enabled(&id, true)?;
+    if at.is_some() {
+        wg_pin(&id);
+        widgets_save();
+    }
     Ok(id)
 }
 
@@ -98,7 +102,7 @@ pub(super) fn wg_copy(id: &str) {
         Ok(new) => {
             if let (Some(l), Some(p)) = (like, WG.board.borrow_mut().get_mut(&new)) {
                 (p.scale, p.size, p.style) = (l.scale, l.size, l.style);
-                (p.x, p.y) = (NO_POS, NO_POS);
+                p.unplace();
             }
             widgets_save();
             crate::hooks::relayout();

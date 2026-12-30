@@ -9,7 +9,8 @@ use aether_shell_rt::prefs::{THEME_PREF, ini_int, ini_string};
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::session::{AB_REG, DESK_Z_DIRTY, SHELL_MODE, TRAY_PID, TRAY_WND, USB_COUNT, explorer_up};
 use aether_shell_rt::theme::{MICA_FULLSCREEN_SNAPSHOT, load_accent_colors, load_theme, windows_uses_light};
-use aether_shell_rt::win::MSG;
+use aether_shell_rt::ids::T_WGAREA;
+use aether_shell_rt::win::{MSG, set_timer};
 use super::hooks::arm_clock;
 use super::start_key::invalidate_pan;
 use super::timers::{away_changed, clock_refresh_now};
@@ -123,6 +124,10 @@ pub(super) fn setting(wp: WPARAM, lp: LPARAM) -> LRESULT {
     crate::features::desktop::minimized::sweep_minimized_stubs();
     // Personalization doesn't always send SPI_SETDESKWALLPAPER
     let s = lparam_wstr(lp);
+    if wp.0 == SPI_SETWORKAREA.0 as usize {
+        // Not right now: this message can arrive in the middle of setting that area.
+        set_timer(T_WGAREA, 100);
+    }
     if wp.0 == SPI_SETWORKAREA.0 as usize && (!SHELL_MODE.get() || explorer_up()) {
         // Explorer commits AppBar work-area changes asynchronously; refit maximized & restored
         // windows right after Explorer broadcasts SPI_SETWORKAREA.

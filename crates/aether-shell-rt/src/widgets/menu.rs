@@ -1,7 +1,7 @@
 //! The right-click menu of a widget.
 
 use aether_schema::widget_catalog::BUILTIN_WIDGETS;
-use aether_widget_sdk::{NO_POS, WidgetCorners, WidgetStyle, WidgetSurface};
+use aether_widget_sdk::{WidgetCorners, WidgetStyle, WidgetSurface};
 use crate::prelude::*;
 use crate::theme::LIGHT;
 use crate::win::{sync_popup_menu_theme, w12_invalidate};
@@ -43,7 +43,7 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
         let pl = b.get(&id);
         (
             pl.map_or(1.0, |p| p.scale),
-            pl.map_or(false, |p| p.x != NO_POS),
+            pl.map_or(false, |p| p.is_placed()),
             pl.map_or_else(WidgetStyle::default, |p| p.style),
         )
     };
@@ -185,8 +185,7 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
         3 => wg_step(pi, 1.0 - sc),
         4 => {
             if let Some(pl) = WG.board.borrow_mut().get_mut(&id) {
-                pl.x = NO_POS;
-                pl.y = NO_POS;
+                pl.unplace();
             }
             widgets_save();
             crate::hooks::relayout();

@@ -1,14 +1,15 @@
 //! How large widgets are and where they stand, on every screen; whether one can be seen at all.
 
 use aether_schema::widget_catalog::BUILTIN_WIDGETS;
-use aether_widget_sdk::{NO_POS, Rect as SdkRect, WidgetBoard, WidgetPlacement};
+use aether_widget_sdk::{Anchor, NO_POS, Rect as SdkRect, WidgetBoard, WidgetPlacement};
 use crate::bar::{MAX_WIDGET_SLOTS, PILLS, P_MEDIA, Pill, pills_ensure};
-use crate::ids::T_SYSW;
-use crate::prefs::WIDGETS;
+use crate::ids::{T_SYSW, T_WGAREA};
+use crate::monitors::{enumerate_monitors, target_monitor};
+use crate::prefs::{WIDGETS, ini_int};
 use crate::prelude::*;
 use crate::session::{DESK_Z_DIRTY, FULLSCREEN};
 use crate::sys_metrics::{SYS_TIMER, sys_release, sys_sample};
-use crate::win::{kill_timer, s, set_timer};
+use crate::win::{DPI, kill_timer, s, set_timer};
 use super::board::{assign_slots, wg_id_for_pill, wg_slot_to_pill, widgets_save};
 use super::cover::widget_covered;
 use super::designs::design_size;
@@ -102,7 +103,7 @@ fn wg_reshape(id: &str, change: impl FnOnce(&mut WidgetPlacement)) {
     crate::hooks::relayout();
     if wg_overlaps(id) {
         if let Some(p) = WG.board.borrow_mut().get_mut(id) {
-            (p.x, p.y) = (NO_POS, NO_POS);
+            p.unplace();
         }
         crate::hooks::relayout();
     }
@@ -129,6 +130,33 @@ pub(super) fn monitor_work_area_for(x: i32, y: i32, w: i32, h: i32) -> SdkRect {
     } else {
         SdkRect::new(0, 0, 1920, 1080)
     }
+}
+
+fn sdk_rect(r: RECT) -> SdkRect {
+    SdkRect::new(r.left, r.top, r.right, r.bottom)
+}
+
+/// The part without a taskbar of the screen an anchor names. A screen that is not there now is the one with the taskbar;
+/// the anchor keeps its number, so the widget goes back when the screen is plugged in again.
+fn screen_area(screen: u8) -> SdkRect {
+    let named = screen.checked_sub(1).and_then(|n| enumerate_monitors().get(n as usize).copied());
+    sdk_rect(named.unwrap_or_else(target_monitor).work)
+}
+
+/// From now on this widget keeps its distance to the edges or the middle of its screen, also when that screen changes.
+/// Only for a widget somebody has just moved: all others stay as they were saved.
+pub(super) fn wg_pin(id: &str) {
+    let Some(slot) = WG.ids.borrow().iter().position(|s| s.as_deref() == Some(id)) else { return };
+    let Some(p) = PILLS.borrow().get(wg_slot_to_pill(slot) as usize).copied() else { return };
+    let area = monitor_work_area_for(p.x, p.y, p.w, p.ht);
+    // With "the screen of the mouse" the taskbar has no screen of its own, so the widget remembers the number.
+    let screen = if ini_int("shell", "monitor", 0) != -1 && screen_area(0) == area {
+        0
+    } else {
+        enumerate_monitors().iter().position(|m| sdk_rect(m.work) == area).map_or(0, |n| n as u8 + 1)
+    };
+    let at = Anchor::of(SdkRect::new(p.x, p.y, p.x + p.w, p.y + p.ht), area, DPI.get() as i32, screen);
+    WG.board.borrow_mut().ensure(id, true).keep(p.x, p.y, at);
 }
 
 pub(super) fn wg_clamp(p: &mut Pill) {
@@ -196,12 +224,17 @@ pub fn widgets_place(sw: i32, sh: i32) {
         let (bw, bh) = base_size_for_id(id);
         let w = (bw as f32 * sc).round() as i32;
         let h = (bh as f32 * sc).round() as i32;
-        let (x, y) = match pl {
-            Some(p) if p.x != NO_POS && p.y != NO_POS => (p.x, p.y),
-            _ => (NO_POS, NO_POS),
+        let (x, y, wa) = match pl {
+            Some(p) if !enabled || !p.is_placed() => (NO_POS, NO_POS, primary_wa),
+            Some(WidgetPlacement { at: Some(at), .. }) => {
+                let area = screen_area(at.screen);
+                let (x, y) = at.place(w, h, area, DPI.get() as i32);
+                (x, y, area)
+            }
+            Some(p) => (p.x, p.y, monitor_work_area_for(p.x, p.y, w, h)),
+            None => (NO_POS, NO_POS, primary_wa),
         };
-        if enabled && x != NO_POS {
-            let wa = monitor_work_area_for(x, y, w, h);
+        if x != NO_POS {
             let (cx, cy) = WidgetBoard::clamp_to_work_area(x, y, w, h, wa);
             occupied.push(SdkRect::new(cx, cy, cx + w, cy + h));
             placements.push((slot, true, cx, cy, w, h));
@@ -241,6 +274,25 @@ pub fn widgets_place(sw: i32, sh: i32) {
             v[pi].ht = h;
             wg_clamp(&mut v[pi]);
         }
+    }
+}
+
+/// The taskbar moved, or another program took a part of the screen. Widgets that keep a distance to its edges follow.
+/// Everything is only laid out again when one of them really has to.
+pub fn widgets_area_changed() {
+    kill_timer(T_WGAREA);
+    let board = WG.board.borrow().clone();
+    let ids = WG.ids.borrow().clone();
+    let pills = PILLS.borrow().clone();
+    let follows = ids.iter().enumerate().any(|(slot, id)| {
+        let Some(at) = id.as_deref().and_then(|id| board.get(id)).and_then(|p| p.at) else { return false };
+        let Some(p) = pills.get(wg_slot_to_pill(slot) as usize).filter(|p| p.want) else { return false };
+        let area = screen_area(at.screen);
+        let (x, y) = at.place(p.w, p.ht, area, DPI.get() as i32);
+        WidgetBoard::clamp_to_work_area(x, y, p.w, p.ht, area) != (p.x, p.y)
+    });
+    if follows {
+        crate::hooks::relayout();
     }
 }
 

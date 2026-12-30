@@ -3,7 +3,6 @@
 use std::os::windows::process::CommandExt;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use aether_core::few::SortFew;
-use aether_widget_sdk::NO_POS;
 use crate::bar::{PILLS, WG_MODE, WG_PILL};
 use crate::bar_fields::{At, FIELDS, Kind};
 use crate::bar_plan::Part;
@@ -24,7 +23,7 @@ use super::desktop_menu::{
 use super::guides::wg_overlaps;
 use super::history::{wg_remember, wg_undo, wg_use_board};
 use super::moving::wg_set_edit_mode;
-use super::place::monitor_work_area_for;
+use super::place::{monitor_work_area_for, wg_pin};
 use super::refresh::invalidate_widget_by_id;
 use super::shelf_layout::{gallery_cards, gallery_section};
 use super::stage::{edit_cursor, stage_changed, stage_follow, stage_make_room, stage_retitle, stage_sync, stage_wnd};
@@ -88,21 +87,18 @@ fn studio_align_selected(pos: u8) {
     let work = monitor_work_area_for(p.x, p.y, p.w, p.ht);
     let m = s(20.0);
     wg_remember();
+    let x = [work.left + m, work.left + (work.width() - p.w) / 2, work.right - p.w - m][pos as usize % 3];
+    let y = if pos < 3 { work.top + m } else { work.bottom - p.ht - m };
     {
         let mut b = WG.board.borrow_mut();
         let pl = b.ensure(&id, true);
-        match pos {
-            0 => { pl.x = work.left + m; pl.y = work.top + m; }
-            1 => { pl.x = work.left + (work.right - work.left - p.w) / 2; pl.y = work.top + m; }
-            2 => { pl.x = work.right - p.w - m; pl.y = work.top + m; }
-            3 => { pl.x = work.left + m; pl.y = work.bottom - p.ht - m; }
-            4 => { pl.x = work.left + (work.right - work.left - p.w) / 2; pl.y = work.bottom - p.ht - m; }
-            5 => { pl.x = work.right - p.w - m; pl.y = work.bottom - p.ht - m; }
-            _ => { pl.x = NO_POS; pl.y = NO_POS; }
-        }
+        if pos < 6 { pl.stand(x, y) } else { pl.unplace() }
+    }
+    crate::hooks::relayout();
+    if pos < 6 {
+        wg_pin(&id);
     }
     widgets_save();
-    crate::hooks::relayout();
     invalidate_widget_by_id(&id);
     stage_changed();
     studio_repaint();

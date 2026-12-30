@@ -17,7 +17,10 @@
 
 use std::io::Write;
 
+pub mod anchor;
 pub mod edit;
+
+pub use anchor::Anchor;
 
 /// Local Windows Named Pipe endpoint listened to by the AetherRS desktop widget host.
 pub const PIPE_NAME: &str = r"\\.\pipe\aether-widgets";
@@ -669,8 +672,11 @@ impl Rect {
 pub struct WidgetPlacement {
     pub id: String,
     pub enabled: bool,
+    /// In pixels, where it stood last. Older versions of AetherRS read only this; `at` comes first.
     pub x: i32,
     pub y: i32,
+    /// Where it stands on a screen of any size. None until somebody moves it.
+    pub at: Option<Anchor>,
     pub scale: f32,
     /// Card size chosen by the user: 0 = the widget's own, 1 = small, 2 = medium, 3 = large.
     pub size: u8,
@@ -684,10 +690,31 @@ impl WidgetPlacement {
             enabled,
             x: NO_POS,
             y: NO_POS,
+            at: None,
             scale: 1.0,
             size: 0,
             style: WidgetStyle::default(),
         }
+    }
+
+    /// Put it at this place in pixels.
+    pub fn stand(&mut self, x: i32, y: i32) {
+        (self.x, self.y, self.at) = (x, y, None);
+    }
+
+    /// It stands there now, and from here on it keeps to these edges.
+    pub fn keep(&mut self, x: i32, y: i32, at: Anchor) {
+        (self.x, self.y, self.at) = (x, y, Some(at));
+    }
+
+    /// Let AetherRS find a free place for it.
+    pub fn unplace(&mut self) {
+        self.stand(NO_POS, NO_POS);
+    }
+
+    /// Does it have a place of its own?
+    pub fn is_placed(&self) -> bool {
+        self.at.is_some() || self.x != NO_POS && self.y != NO_POS
     }
 }
 
@@ -859,8 +886,7 @@ impl WidgetBoard {
             let p = self.ensure(id, on);
             p.enabled = on;
             if on {
-                p.x = NO_POS;
-                p.y = NO_POS;
+                p.unplace();
             }
         }
     }
@@ -917,6 +943,7 @@ impl WidgetBoard {
                         p.y = y;
                     }
                 }
+                "at" => p.at = Anchor::parse(val),
                 "scale" => {
                     if let Ok(pct) = val.parse::<i32>() {
                         p.scale = Self::clamp_scale(pct as f32 / 100.0);
@@ -981,6 +1008,9 @@ impl WidgetBoard {
             if p.x != NO_POS && p.y != NO_POS {
                 out.push_str(&format!("x={}\r\n", p.x));
                 out.push_str(&format!("y={}\r\n", p.y));
+            }
+            if let Some(at) = &p.at {
+                out.push_str(&format!("at={at}\r\n"));
             }
             let pct = (Self::clamp_scale(p.scale) * 100.0).round() as i32;
             out.push_str(&format!("scale={}\r\n", pct));
@@ -1813,6 +1843,23 @@ mod tests {
         assert_eq!(clk2.style.opacity, 85);
         assert_eq!(clk2.style.corners, WidgetCorners::Soft);
         assert_eq!(clk2.style.accent_rgb, Some(0x10B981));
+    }
+
+    #[test]
+    fn an_old_place_stays_as_it_is_and_a_new_one_keeps_its_edges() {
+        let old = WidgetBoard::parse_ini("[widget:clock]\nenabled=1\nx=1420\ny=32\n");
+        let p = old.get("clock").unwrap();
+        assert_eq!((p.x, p.y, p.at, p.is_placed()), (1420, 32, None, true));
+        assert!(!old.format_ini().contains("at="));
+
+        // One from a ready-made layout has only the edges, no pixels of somebody's screen.
+        let new = WidgetBoard::parse_ini("[widget:clock]\nenabled=1\nat=right bottom 24 40\n");
+        let p = new.get("clock").unwrap();
+        assert_eq!((p.x, p.is_placed()), (NO_POS, true));
+        assert_eq!(WidgetBoard::parse_ini(&new.format_ini()).items, new.items);
+
+        let bad = WidgetBoard::parse_ini("[widget:clock]\nenabled=1\nat=somewhere\n");
+        assert!(!bad.get("clock").unwrap().is_placed());
     }
 
     #[test]

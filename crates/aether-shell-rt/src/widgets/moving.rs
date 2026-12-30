@@ -11,7 +11,7 @@ use super::bar_shelf::bar_room;
 use super::board::{wg_id_for_pill, wg_scale, wg_slot_idx, widgets_save};
 use super::guides::{wg_drop_point, wg_guides};
 use super::history::wg_remember;
-use super::place::{wg_base, wg_clamp};
+use super::place::{wg_base, wg_clamp, wg_pin};
 use super::shelf::{gallery_repaint, wg_shelf_show};
 use super::stage::{edit_capture, edit_cursor, stage_size};
 use super::state::WG;
@@ -123,8 +123,7 @@ fn wg_apply(pi: i32, x: i32, y: i32, sc: f32, resize: bool) {
     p.y = sy;
     wg_clamp(&mut p);
     if let Some(pl) = WG.board.borrow_mut().get_mut(&id) {
-        pl.x = p.x;
-        pl.y = p.y;
+        pl.stand(p.x, p.y);
     }
     if let Some(slot) = PILLS.borrow_mut().get_mut(pi as usize) {
         *slot = p;
@@ -192,6 +191,7 @@ pub fn wg_drag(pi: i32) {
 pub fn wg_up() -> bool {
     let mode = WG_MODE.get();
     let moved = mode == 2 || mode == 4;
+    let id = wg_id_for_pill(WG_PILL.get());
     WG_MODE.set(0);
     WG_PILL.set(-1);
     wg_guides(&[]);
@@ -200,6 +200,9 @@ pub fn wg_up() -> bool {
         let _ = unsafe { ReleaseCapture() };
     }
     if moved {
+        if let Some(id) = id {
+            wg_pin(&id);
+        }
         widgets_save();
         gallery_repaint(); // Undo has something to do now
         studio_repaint();
@@ -222,5 +225,8 @@ pub fn wg_step(pi: i32, d: f32) {
     wg_remember();
     let sc = WG_SCALE.get()[k as usize] + d;
     wg_apply(pi, x, y, sc, true);
+    if let Some(id) = wg_id_for_pill(pi) {
+        wg_pin(&id);
+    }
     widgets_save();
 }
