@@ -9,6 +9,7 @@ and the same files, so there is one calendar and not two.
 | `events.rs` | `events.ics` |
 | `calendars.rs` | `calendars.json`: names, colors, and which ones Aether Calendar shows |
 | `draft.rs` | an event while it is typed, and what becomes of it. Every form uses it |
+| `tasks.rs` | `tasks.json`: the one list of tasks, for the widget "To Do" and for Aether Calendar |
 | `reminders.rs` | `snoozed.json`: reminders that come once more |
 
 ## What must stay as it is
@@ -18,5 +19,7 @@ and the same files, so there is one calendar and not two.
 - A file that can't be read completely is copied (`events-damaged-….ics`) before it is written. Without the copy nothing
   is written.
 - Whoever changes something calls `say_changed`, and whoever shows something reads again when `changed_message` comes.
+- `todo.txt` in the folder of AetherRS is where the widget had its tasks before. It is read until the first change makes
+  `tasks.json`, never written, and never deleted.
 - Calendars from links are not kept here. They stay in `cal_cache.ics`.
 - The folder belongs to the person: neither an update nor uninstalling deletes it.

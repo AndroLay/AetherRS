@@ -8,6 +8,7 @@ use aether_ui::widgets::draw_button;
 use aether_ui::{ButtonKind, Color, DrawCtx, FontSpec, IconId, Rect, TextAlign, ThemeTokens};
 
 use super::form::What;
+use aether_shell_core::agenda::List;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
@@ -60,6 +61,18 @@ pub enum Hit {
     Delete,
     Save,
     OpenLink,
+    // Tasks.
+    /// The panel comes or goes.
+    Tasks,
+    List(List),
+    /// Which of the tasks.
+    Task(usize),
+    Tick(usize),
+    ClearDone,
+    /// Which of the first events of tomorrow.
+    Soon(usize),
+    Length(usize),
+    High,
 }
 
 impl Hit {
@@ -75,6 +88,7 @@ impl Hit {
             Hit::NewEvent => "New event",
             Hit::Close | Hit::Outside => "Close",
             Hit::Color(_) => "Color",
+            Hit::Tasks => "Tasks",
             _ => "",
         })
     }

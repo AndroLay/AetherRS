@@ -1,5 +1,6 @@
 //! What a click on a widget does.
 
+use aether_shell_core::agenda;
 use crate::widget_logic as wl;
 use crate::bar::{FLY, MARGIN_B, PILLS, PN_CAL};
 use crate::media::{media_cmd, media_seek};
@@ -7,7 +8,7 @@ use crate::prelude::*;
 use crate::session::{DIR, RAD_WIFI};
 use crate::win::{s, send_keys, w12_invalidate};
 use super::board::{
-    ensure_slot_vecs, wg_id_for_pill, wg_scale, wg_slot_idx, widgets_ini_path, widgets_save, write_atomic,
+    ensure_slot_vecs, wg_id_for_pill, wg_scale, wg_slot_idx, widgets_ini_path, widgets_save,
 };
 use super::change::wg_edit_click;
 use super::feeds::{Feed, extra, feed_refresh};
@@ -17,7 +18,7 @@ use super::nodes::in_rf;
 use super::place::{wg_visible, widgets_visibility};
 use super::refresh::invalidate_widget_by_id;
 use super::state::WG;
-use super::texts::{notes_file_path, sticky_path, todo_path};
+use super::texts::{notes_file_path, sticky_path};
 
 // ---- Board, dynamic slot bindings, declarative hit targets, and external SDK widgets ----
 #[derive(Clone)]
@@ -267,15 +268,13 @@ fn wx_action(a: &str) -> bool {
             }
         },
         "todo" => {
-            let Some((line, item)) = rest.split_once(':') else { return false };
-            let path = todo_path();
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
-            // The file may have changed since it was drawn: only the very same task is ticked.
-            if let Some(new) = line.parse().ok().and_then(|l| wl::todo_toggle(&text, l, item)) {
-                let _ = write_atomic(&path, &new);
+            // By its name: the list may have changed since it was drawn.
+            match agenda::Agenda::here().change_tasks(|all| all.iter_mut().filter(|t| t.id == rest).for_each(|t| t.done = !t.done)) {
+                Ok(()) => agenda::say_changed(),
+                Err(e) => crate::log::log(&format!("widgets: the task could not be saved: {e}")),
             }
         }
-        "todo_edit" => edit_text(&todo_path(), "# One task per line. Click a task on the desktop to tick it off.\r\n- [ ] My first task\r\n"),
+        "todo_edit" => run_own("aethercalendar.exe", Some("--tasks")),
         "sticky_edit" => edit_text(&sticky_path(), ""),
         "calendar" => run_or_panel_calendar(),
         "notifs" => crate::hooks::notch_open_notifications(),

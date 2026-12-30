@@ -1,11 +1,10 @@
 //! Notes, tasks and the sticky note.
 
-use aether_core::few::SortFew;
-use crate::widget_logic as wl;
+use aether_shell_core::agenda::Task;
 use crate::drawing::{TF_GLYPH_SM, fill_rr, glyph, rf, text_wrap};
 use crate::win::sf;
 use super::kit::{Al, BOLD, Cx, ORANGE, REG, SEMI, arc, col, disc, fade, wf};
-use super::texts::{cached_text, read_notes_lines, sticky_path, todo_path};
+use super::texts::{cached_sticky, cached_tasks, read_notes_lines};
 
 pub(super) fn x_notes(c: &mut Cx) {
     let lines = read_notes_lines();
@@ -26,12 +25,11 @@ pub(super) fn x_notes(c: &mut Cx) {
 }
 
 pub(super) fn x_todo(c: &mut Cx) {
-    let mut list = wl::todo_parse(&cached_text(&todo_path()));
+    let mut list = cached_tasks();
     if c.preview && list.is_empty() {
         list = [("Water the plants", true), ("Call the bank", false), ("Pack for Saturday", false)]
             .iter()
-            .enumerate()
-            .map(|(line, (t, done))| wl::Todo { line, done: *done, text: t.to_string() })
+            .map(|(t, done)| Task { title: t.to_string(), done: *done, ..Default::default() })
             .collect();
     }
     let open = list.iter().filter(|t| !t.done).count();
@@ -41,8 +39,6 @@ pub(super) fn x_todo(c: &mut Cx) {
     if list.is_empty() {
         c.t("Nothing here yet. Click to add a task.", 12.0, REG, Al::L, [16.0, 48.0, r, 70.0], c.pal.sub);
     }
-    // Open tasks first, each part in the order of the file.
-    list.sort_few_by_key(|t| t.done);
     let room = (c.h / sf(1.0)) - 46.0;
     let rows = if list.len() as f32 * 27.0 <= room { list.len().max(1) } else { ((room - 26.0) / 27.0).floor().max(1.0) as usize };
     for (i, t) in list.iter().take(rows).enumerate() {
@@ -54,8 +50,8 @@ pub(super) fn x_todo(c: &mut Cx) {
         } else {
             arc(cx, cy, sf(8.0), 0.0, 360.0, sf(1.5), fade(c.pal.text, 0.45));
         }
-        c.t(&t.text, 12.5, REG, Al::L, [42.0, y, r, y + 24.0], if t.done { c.pal.sub } else { c.pal.text });
-        c.hit(rf(sf(10.0), sf(y), sf(r), sf(y + 25.0)), format!("wx:todo:{}:{}", t.line, t.text));
+        c.t(&t.title, 12.5, REG, Al::L, [42.0, y, r, y + 24.0], if t.done { c.pal.sub } else { c.pal.text });
+        c.hit(rf(sf(10.0), sf(y), sf(r), sf(y + 25.0)), format!("wx:todo:{}", t.id));
     }
     if list.len() > rows {
         let foot = c.h / sf(1.0) - 28.0;
@@ -67,7 +63,7 @@ pub(super) fn x_todo(c: &mut Cx) {
 pub(super) fn x_sticky(c: &mut Cx) {
     c.flood(col(0xFFE27A), col(0xFFD54A));
     let ink = if c.clear { c.pal.text } else { col(0x3A2E05) };
-    let body = cached_text(&sticky_path());
+    let body = cached_sticky();
     let body = body.trim();
     let shown = if body.is_empty() { "Click to write a note" } else { body };
     text_wrap(shown, wf(14.0, REG, Al::L).as_ref(), sf(15.0), sf(14.0), c.w - sf(14.0), c.h - sf(12.0), fade(ink, if body.is_empty() { 0.55 } else { 1.0 }), 1.0);

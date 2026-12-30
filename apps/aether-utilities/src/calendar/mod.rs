@@ -9,6 +9,7 @@ mod layout;
 mod month;
 mod paint;
 mod side;
+mod tasks;
 mod top;
 mod when;
 
@@ -20,7 +21,7 @@ use aether_core::lang::tr;
 use aether_core::uia::{id_of, Item, Role};
 use aether_core::wide::{pcw, to_wide_z};
 use aether_ical::{CalDate, Entry};
-use aether_shell_core::agenda::{changed_message, new_id, say_changed, Agenda, Calendar, Draft, LINKED};
+use aether_shell_core::agenda::{changed_message, new_id, say_changed, Agenda, Calendar, Draft, Task, LINKED};
 use aether_ui::{field, run_window, AetherApp, CursorKind, DrawCtx, Effect, Field, MouseBtn, Rect, ScrollArea, ScrollMode, UiEvent, WindowConfig, WindowCtx};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -38,11 +39,15 @@ const CLASS: &str = "AetherRSCalendar";
 const LINKED_READ: u32 = 1;
 /// So long the line at the bottom stays.
 const SAID: Duration = Duration::from_secs(8);
+/// So far one turn of the wheel goes.
+const ROLL: f32 = 96.0;
 
 /// How the last change is taken back.
 enum Undo {
     Put(Box<Entry>),
     Drop(String),
+    /// Tasks, and where they were in the list.
+    Tasks(Vec<(usize, Task)>),
 }
 
 pub struct App {
@@ -57,6 +62,9 @@ pub struct App {
     week_start: u8,
     /// Everything in the picture, in order.
     times: Vec<Shown>,
+    /// The first two of tomorrow.
+    soon: Vec<Shown>,
+    panel: tasks::Panel,
     year: Vec<Fill>,
     over: Over,
     undo: Option<Undo>,
@@ -79,15 +87,15 @@ pub struct App {
     layer: usize,
     changed: u32,
     show: u32,
-    /// Begin with the form of a new event.
-    new: bool,
+    /// What to begin with, as in `show_message`.
+    ask: usize,
     started: bool,
 }
 
 type Effects = Vec<Effect>;
 
 impl App {
-    fn new(day: Option<i64>, new: bool) -> Self {
+    fn new(day: Option<i64>, ask: usize) -> Self {
         let (today, minute) = when::now();
         let day = day.unwrap_or(today);
         let mut app = Self {
@@ -100,6 +108,8 @@ impl App {
             minute,
             week_start: when::week_start(),
             times: Vec::new(),
+            soon: Vec::new(),
+            panel: tasks::Panel::new(),
             year: Vec::new(),
             over: Over::None,
             undo: None,
@@ -117,7 +127,7 @@ impl App {
             layer: 0,
             changed: changed_message(),
             show: show_message(),
-            new,
+            ask,
             started: false,
         };
         app.read();
@@ -159,9 +169,9 @@ impl App {
         self.data.calendars[i].id != LINKED || self.data.has_linked()
     }
 
-    fn body(ctx: &WindowCtx) -> Rect {
-        let left = if ctx.size.w < top::NARROW { 0.0 } else { side::WIDE };
-        Rect::new(left, top::HIGH, ctx.size.w - left, ctx.size.h - top::HIGH)
+    fn body(&self, ctx: &WindowCtx) -> Rect {
+        let (left, right) = self.sides(ctx.size);
+        Rect::new(left, top::HIGH, ctx.size.w - left - right, ctx.size.h - top::HIGH)
     }
 
     // ---- reading
@@ -171,6 +181,7 @@ impl App {
             aether_core::log::log(&format!("calendar: the events can't be read: {e}"));
             self.say("The calendar could not be read");
         }
+        self.read_tasks();
         self.other_events();
     }
 
@@ -209,9 +220,11 @@ impl App {
             }
         };
         self.times = self.data.times(from, to);
+        self.soon = self.data.times(self.today + 1, self.today + 1);
+        self.soon.truncate(2);
         // The numbers of the events are others now. Until the next picture nothing may be taken for another one.
-        self.hits.iter_mut().filter(|(_, h)| matches!(h, Hit::Event(_))).for_each(|(r, _)| *r = Rect::default());
-        if matches!(self.focus, Some(Hit::Event(_))) {
+        self.hits.iter_mut().filter(|(_, h)| matches!(h, Hit::Event(_) | Hit::Soon(_))).for_each(|(r, _)| *r = Rect::default());
+        if matches!(self.focus, Some(Hit::Event(_) | Hit::Soon(_))) {
             self.focus = None;
         }
         self.year = self.data.year(CalDate::from_epoch_days(self.small).year);
@@ -295,7 +308,12 @@ impl App {
     }
 
     fn open_event(&mut self, i: usize, fx: &mut Effects) {
-        let Some(t) = self.times.get(i).copied() else { return };
+        if let Some(t) = self.times.get(i).copied() {
+            self.open_time(t, fx);
+        }
+    }
+
+    fn open_time(&mut self, t: Shown, fx: &mut Effects) {
         let Some(e) = self.data.events.get(t.of) else { return };
         if e.linked {
             self.over = Over::Event(t);
@@ -344,6 +362,7 @@ impl App {
                     self.close(fx);
                 }
             }
+            Over::Task(_) => self.save_task(fx),
             _ => {}
         }
     }
@@ -387,6 +406,7 @@ impl App {
             Some(Undo::Drop(uid)) => {
                 self.write(None, "Undone", |a| a.delete_event(&uid));
             }
+            Some(Undo::Tasks(old)) => self.undo_tasks(old),
             None => {}
         }
     }
@@ -395,6 +415,9 @@ impl App {
 
     fn act(&mut self, hit: Hit, ctx: &WindowCtx, fx: &mut Effects) {
         fx.push(Effect::Redraw);
+        if self.act_on_tasks(hit, ctx, fx) {
+            return;
+        }
         match hit {
             Hit::Today => self.go(self.today),
             Hit::Previous => self.step(-1),
@@ -475,6 +498,10 @@ impl App {
                     self.focus = Some(Hit::Choose(0));
                 }
                 Over::Form(_) => self.delete(true, fx),
+                Over::Task(f) => {
+                    let id = f.first.id.clone();
+                    self.delete_task(&id, fx);
+                }
                 _ => self.delete_calendar(fx),
             },
             Hit::Color(i) => {
@@ -540,6 +567,7 @@ impl App {
             Over::Form(f) if f.open.is_some() => f.open = None,
             Over::Form(f) if f.which => f.which = false,
             Over::Form(f) if f.draft != f.first => {}
+            Over::Task(f) if f.draft != f.first => {}
             Over::Calendar(_) => {}
             _ => self.close(fx),
         }
@@ -588,7 +616,9 @@ impl App {
 
     fn moved(&mut self, x: f32, y: f32, fx: &mut Effects) {
         self.pointer = (x, y);
-        if self.hours() && self.scroll.on_pointer_move(x, y) {
+        let hours = self.hours() && self.scroll.on_pointer_move(x, y);
+        let tasks = matches!(self.over, Over::None) && self.panel.scroll.on_pointer_move(x, y);
+        if hours || tasks {
             fx.push(Effect::Animate(true));
             fx.push(Effect::Redraw);
         }
@@ -609,15 +639,19 @@ impl App {
             self.keyboard = false;
             fx.push(Effect::Redraw);
         }
-        if self.hours() && self.scroll.on_pointer_down(x, y) {
+        if matches!(self.over, Over::None) && (self.hours() && self.scroll.on_pointer_down(x, y) || self.panel.scroll.on_pointer_down(x, y)) {
             fx.extend([Effect::Capture(true), Effect::Animate(true)]);
             return;
         }
         self.pressed = self.under(x, y);
-        if let Some(hit) = self.pressed {
-            if !matches!(hit, Hit::Field(_)) {
-                fx.push(Effect::Focus(None));
+        if !matches!(self.pressed, Some(Hit::Field(_))) {
+            fx.push(Effect::Focus(None));
+            if matches!(self.focus, Some(Hit::Field(_))) {
+                self.focus = None;
+                fx.push(Effect::Redraw);
             }
+        }
+        if let Some(hit) = self.pressed {
             self.act(hit, ctx, fx);
         } else if let Some((day, _)) = self.hour_at(x, y, ctx) {
             self.go(day);
@@ -626,7 +660,7 @@ impl App {
     }
 
     fn hour_at(&self, x: f32, y: f32, ctx: &WindowCtx) -> Option<(i64, f32)> {
-        if self.hours() { hours::places(self, Self::body(ctx)).at(self, x, y) } else { None }
+        if self.hours() { hours::places(self, self.body(ctx)).at(self, x, y) } else { None }
     }
 
     fn double(&mut self, x: f32, y: f32, ctx: &WindowCtx, fx: &mut Effects) {
@@ -649,7 +683,13 @@ impl App {
         fx.push(Effect::Redraw);
     }
 
-    fn wheel(&mut self, y: f32, delta: f32, ctrl: bool, fx: &mut Effects) {
+    fn wheel(&mut self, x: f32, y: f32, delta: f32, ctrl: bool, fx: &mut Effects) {
+        if matches!(self.over, Over::None) && self.panel.scroll.viewport.contains(x, y) {
+            if self.panel.scroll.wheel_y(-delta * ROLL) {
+                fx.push(Effect::Animate(true));
+            }
+            return;
+        }
         if !self.hours() {
             // One turn, one month. A touchpad sends many small parts of a turn.
             if matches!(self.over, Over::None) {
@@ -671,7 +711,7 @@ impl App {
             self.scroll.set_bounds(self.scroll.viewport, hours::high(self));
             self.scroll.jump_y(to);
             fx.push(Effect::Redraw);
-        } else if self.scroll.wheel_y(-delta * 96.0) {
+        } else if self.scroll.wheel_y(-delta * ROLL) {
             fx.push(Effect::Animate(true));
         }
     }
@@ -685,10 +725,10 @@ impl AetherApp for App {
                     self.started = true;
                     self.read_linked(ctx.hwnd);
                     self.wake(fx);
-                    if self.new {
+                    if self.ask != 0 {
                         // Later, when the window can be seen: a form that isn't shown can't have the keyboard.
                         // SAFETY: only numbers, to our own window.
-                        let _ = unsafe { PostMessageW(Some(ctx.hwnd), self.show, WPARAM(1), LPARAM(0)) };
+                        let _ = unsafe { PostMessageW(Some(ctx.hwnd), self.show, WPARAM(self.ask), LPARAM(0)) };
                     }
                 }
                 fx.push(Effect::Redraw);
@@ -697,12 +737,12 @@ impl AetherApp for App {
             UiEvent::PointerLeave => self.moved(-1.0, -1.0, fx),
             UiEvent::PointerDown { x, y, btn: MouseBtn::Left, .. } => self.pressed(x, y, ctx, fx),
             UiEvent::PointerUp { .. } => {
-                if self.scroll.on_pointer_up() {
+                if self.scroll.on_pointer_up() | self.panel.scroll.on_pointer_up() {
                     fx.extend([Effect::Capture(false), Effect::Animate(true)]);
                 }
             }
             UiEvent::DoubleClick { x, y } => self.double(x, y, ctx, fx),
-            UiEvent::Wheel { y, delta, horizontal: false, ctrl, .. } => self.wheel(y, delta, ctrl, fx),
+            UiEvent::Wheel { x, y, delta, horizontal: false, ctrl, .. } => self.wheel(x, y, delta, ctrl, fx),
             UiEvent::KeyDown { vk, shift, ctrl } => self.key(vk, shift, ctrl, ctx, fx),
             UiEvent::FieldChanged(id) => {
                 let text = field::text(id);
@@ -713,6 +753,8 @@ impl AetherApp for App {
                         }
                     }
                     Over::Calendar(c) => (c.name, c.error) = (text, None),
+                    Over::Task(f) => f.typed(id, text),
+                    _ if id == tasks::ADD => self.panel.adding = text,
                     _ => {}
                 }
                 fx.push(Effect::Redraw);
@@ -722,7 +764,7 @@ impl AetherApp for App {
                 fx.push(Effect::Redraw);
             }
             UiEvent::Tick(dt) => {
-                let more = self.scroll.step(dt);
+                let more = self.scroll.step(dt) | self.panel.scroll.step(dt);
                 fx.extend([Effect::Animate(more), Effect::Redraw]);
             }
             UiEvent::Later => self.tick(fx),
@@ -738,11 +780,13 @@ impl AetherApp for App {
                 fx.push(Effect::Redraw);
             }
             UiEvent::Told { message, number } if message == self.show => {
-                let (day, new) = ((number / 2) as i64, number % 2 == 1);
+                let day = (number / 4) as i64;
                 if matches!(self.over, Over::None) {
                     self.go(if day == 0 { self.day } else { day });
-                    if new {
-                        self.new_event(self.day, self.next_hour(), 60, fx);
+                    match number % 4 {
+                        NEW => self.new_event(self.day, self.next_hour(), 60, fx),
+                        TASKS => self.begin_task(fx),
+                        _ => {}
                     }
                 }
                 fx.push(Effect::Redraw);
@@ -769,7 +813,9 @@ impl AetherApp for App {
     }
 
     fn on_paint(&mut self, dc: &DrawCtx, ctx: &WindowCtx) {
-        let body = Self::body(ctx);
+        let body = self.body(ctx);
+        let (list, high) = tasks::seen(self, ctx.size);
+        self.panel.scroll.set_bounds(list, high);
         if self.view != View::Month {
             let at = hours::places(self, body);
             self.scroll.set_bounds(at.hours, hours::high(self));
@@ -787,6 +833,7 @@ impl AetherApp for App {
             side::draw(&mut p, self, Rect::new(0.0, top::STRIP, side::WIDE, ctx.size.h - top::STRIP));
         }
         top::draw(&mut p, self, ctx.size);
+        tasks::draw(&mut p, self, ctx.size);
         match self.view {
             View::Month => month::draw(&mut p, self, body),
             View::Day | View::Week => hours::draw(&mut p, self, body),
@@ -804,7 +851,7 @@ impl AetherApp for App {
         form::fields(self, ctx.size, &ctx.theme)
     }
 
-    fn spoken(&self, _: &WindowCtx) -> Vec<Item> {
+    fn spoken(&self, ctx: &WindowCtx) -> Vec<Item> {
         let role = |h: Hit| match (h, &self.over) {
             (Hit::View(v), _) => Role::Choice(v == self.view),
             (Hit::SmallDay(d) | Hit::Day(d), _) => Role::Choice(d == self.day),
@@ -812,12 +859,21 @@ impl AetherApp for App {
             (Hit::AllDay, Over::Form(f)) => Role::Switch(f.draft.all_day),
             (Hit::Remind(i), Over::Form(f)) => Role::Switch(f.draft.remind[i]),
             (Hit::Color(i), Over::Calendar(c)) => Role::Choice(form::COLORS[i] == c.color),
+            (Hit::Tasks, _) => Role::Switch(self.tasks_open(ctx.size)),
+            (Hit::Tick(i), _) => Role::Switch(self.data.tasks.get(i).is_some_and(|t| t.done)),
+            (Hit::List(list), Over::Task(f)) => Role::Choice(list == f.draft.list),
+            (Hit::List(list), _) => Role::Choice(list == self.panel.list),
+            (Hit::Length(i), Over::Task(f)) => Role::Choice(form::LENGTHS[i] == i64::from(f.draft.minutes)),
+            (Hit::High, Over::Task(f)) => Role::Switch(f.draft.high),
             _ => Role::Button,
         };
         // Text fields speak for themselves.
         let all = self.hits[self.layer.min(self.hits.len())..].iter().filter(|(_, h)| !matches!(h, Hit::Field(_) | Hit::Outside));
         all.map(|(r, h)| {
             let mut item = Item::new(id_of(h), role(*h), [r.x, r.y, r.right(), r.bottom()]).named(&h.name());
+            if let Some(t) = if let Hit::Tick(i) = h { self.data.tasks.get(*i) } else { None } {
+                item.name.clone_from(&t.title);
+            }
             item.focused = self.focus == Some(*h);
             item
         })
@@ -825,16 +881,21 @@ impl AetherApp for App {
     }
 }
 
-/// Asks the window that is already open to show a day. Its number: twice the day, and one more for a new event.
+/// Asks the window that is already open to show a day. Its number: four times the day, and `NEW` or `TASKS`.
 fn show_message() -> u32 {
     // SAFETY: a constant name.
     unsafe { RegisterWindowMessageW(w!("AetherRS.CalendarShow")) }
 }
 
-/// `--day=2026-12-31`, `--new`
+/// The form of a new event.
+const NEW: usize = 1;
+/// "Add a task".
+const TASKS: usize = 2;
+
+/// `--day=2026-12-31`, `--new`, `--tasks`
 pub fn run() -> i32 {
     let mut day = None;
-    let mut new = false;
+    let mut first = 0;
     for a in std::env::args().skip(1) {
         if let Some(d) = a.strip_prefix("--day=") {
             let p: Vec<i32> = d.split('-').filter_map(|p| p.parse().ok()).collect();
@@ -842,9 +903,13 @@ pub fn run() -> i32 {
                 day = Some(CalDate::new(y, m as u8, d as u8).to_epoch_days());
             }
         }
-        new |= a == "--new";
+        first = match a.as_str() {
+            "--new" => NEW,
+            "--tasks" => TASKS,
+            _ => first,
+        };
     }
-    let ask = WPARAM(day.unwrap_or(0) as usize * 2 + usize::from(new));
+    let ask = day.unwrap_or(0) as usize * 4 + first;
     let class = to_wide_z(CLASS);
     // SAFETY: a window of our own class; the class name ends with a zero.
     unsafe {
@@ -853,14 +918,14 @@ pub fn run() -> i32 {
                 let _ = ShowWindow(open, SW_RESTORE);
             }
             let _ = SetForegroundWindow(open);
-            let _ = PostMessageW(Some(open), show_message(), ask, LPARAM(0));
+            let _ = PostMessageW(Some(open), show_message(), WPARAM(ask), LPARAM(0));
             return 0;
         }
     }
     let mut cfg = WindowConfig::new(CLASS, tr("Calendar"));
     cfg.persist_key = Some("CalendarWindow".into());
     (cfg.min_width, cfg.min_height) = (720, 520);
-    match run_window(cfg, App::new(day, new)) {
+    match run_window(cfg, App::new(day, first)) {
         Ok(()) => 0,
         Err(e) => {
             aether_core::log::log(&format!("calendar: no window: {e}"));

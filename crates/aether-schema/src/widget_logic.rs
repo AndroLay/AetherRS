@@ -172,7 +172,7 @@ pub fn speed_text(bps: f32) -> String {
     }
 }
 
-/// One line of the to-do file.
+/// One line of `todo.txt`, where the tasks were before 0.8.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Todo {
     pub line: usize,
@@ -208,33 +208,6 @@ pub fn todo_parse(text: &str) -> Vec<Todo> {
             (!body.is_empty()).then(|| Todo { line, done, text: body.to_string() })
         })
         .collect()
-}
-
-/// Tick or untick the task on `line`; every other byte of the file stays as it was. None when the line changed.
-pub fn todo_toggle(text: &str, line: usize, expect: &str) -> Option<String> {
-    let item = todo_parse(text).into_iter().find(|t| t.line == line && t.text == expect)?;
-    let mut out = String::with_capacity(text.len() + 6);
-    for (i, l) in text.split_inclusive('\n').enumerate() {
-        if i != line {
-            out.push_str(l);
-            continue;
-        }
-        let body = l.trim_end_matches(['\r', '\n']);
-        let end = &l[body.len()..];
-        match todo_box(body) {
-            Some((at, done)) => {
-                out.push_str(&body[..at]);
-                out.push(if done { ' ' } else { 'x' });
-                out.push_str(&body[at + 1..]);
-            }
-            None => {
-                out.push_str("- [x] ");
-                out.push_str(&item.text);
-            }
-        }
-        out.push_str(end);
-    }
-    Some(out)
 }
 
 /// Short lines written for AetherRS; one per day.

@@ -2,6 +2,8 @@
 
 use crate::prelude::*;
 use crate::session::DIR;
+use aether_core::few::SortFew;
+use aether_shell_core::agenda::{Agenda, List, Task};
 
 /// Cached Quick Notes content (invalidated when file mtime/size changes).
 static NOTES_CACHE: SyncCell<RefCell<(u64, u64, Vec<String>)>> = SyncCell::new(RefCell::new((0, 0, Vec::new())));
@@ -40,30 +42,50 @@ pub(super) fn read_notes_lines() -> Vec<String> {
     lines
 }
 
-pub(super) fn todo_path() -> String {
-    format!("{}\\todo.txt", DIR.borrow())
+/// A file that was read: its name, its size, when it was changed.
+type Stamp = (std::path::PathBuf, u64, u64);
+
+/// The tasks and the sticky note as last read.
+struct Kept {
+    tasks: (Stamp, Vec<Task>),
+    sticky: (Stamp, String),
 }
 
-/// To-do and sticky files as last read: (size, modified, text).
-static TEXT_CACHE: SyncCell<RefCell<Vec<(String, u64, u64, String)>>> = SyncCell::new(RefCell::new(Vec::new()));
+const NOTHING: Stamp = (std::path::PathBuf::new(), 0, 0);
+static KEPT: SyncCell<RefCell<Kept>> =
+    SyncCell::new(RefCell::new(Kept { tasks: (NOTHING, Vec::new()), sticky: (NOTHING, String::new()) }));
 
-/// A small text file, read again only when it changed.
-pub(super) fn cached_text(path: &str) -> String {
-    let (sz, mt) = std::fs::metadata(path).map_or((0, 0), |m| {
+fn stamp(path: std::path::PathBuf) -> Stamp {
+    let (sz, mt) = std::fs::metadata(&path).map_or((0, 0), |m| {
         let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
         (m.len(), t)
     });
-    let mut c = TEXT_CACHE.borrow_mut();
-    if let Some(e) = c.iter_mut().find(|e| e.0 == path) {
-        if (e.1, e.2) != (sz, mt) {
-            (e.1, e.2) = (sz, mt);
-            e.3 = if sz > 256 * 1024 { String::new() } else { std::fs::read_to_string(path).unwrap_or_default() };
-        }
-        return e.3.clone();
+    (path, sz, mt)
+}
+
+/// What is planned for today and what is not sorted yet, read again only when the file changed.
+pub(super) fn cached_tasks() -> Vec<Task> {
+    let agenda = Agenda::here();
+    let now = stamp(agenda.tasks_file());
+    let kept = &mut KEPT.borrow_mut().tasks;
+    if kept.0 != now {
+        let mut all = agenda.tasks();
+        all.retain(|t| t.list != List::Backlog);
+        all.sort_few_by_key(|t| (t.done, t.list != List::Today, !t.high));
+        *kept = (now, all);
     }
-    let text = if sz == 0 || sz > 256 * 1024 { String::new() } else { std::fs::read_to_string(path).unwrap_or_default() };
-    c.push((path.to_string(), sz, mt, text.clone()));
-    text
+    kept.1.clone()
+}
+
+/// The sticky note, read again only when the file changed.
+pub(super) fn cached_sticky() -> String {
+    let now = stamp(sticky_path().into());
+    let kept = &mut KEPT.borrow_mut().sticky;
+    if kept.0 != now {
+        let text = if now.1 > 256 * 1024 { String::new() } else { std::fs::read_to_string(&now.0).unwrap_or_default() };
+        *kept = (now, text);
+    }
+    kept.1.clone()
 }
 
 pub(super) fn sticky_path() -> String {

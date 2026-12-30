@@ -98,7 +98,7 @@ pub fn widgets_on_radio() {
 
 /// Repaint calendar and agenda widgets immediately when iCal feeds finish syncing.
 pub fn widgets_on_calsync() {
-    for id in ["calendar", "agenda", "today", "week", "nextup"] {
+    for id in ["calendar", "agenda", "today", "week", "nextup", "todo"] {
         invalidate_widget_by_id(id);
     }
     bar_event_tick();

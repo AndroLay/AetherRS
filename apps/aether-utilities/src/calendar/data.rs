@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use aether_core::local_time::ahead;
 use aether_ical::{CalDate, Entry};
-use aether_shell_core::agenda::{Agenda, Calendar, LINKED};
+use aether_shell_core::agenda::{Agenda, Calendar, Task, LINKED};
 
 pub struct Event {
     pub entry: Entry,
@@ -44,6 +44,7 @@ impl Shown {
 pub struct Data {
     pub events: Vec<Event>,
     pub calendars: Vec<Calendar>,
+    pub tasks: Vec<Task>,
 }
 
 /// How full a day is, and the color of its first event.
@@ -130,6 +131,7 @@ mod tests {
         Data {
             events: vec![event("", 20_000 * 1440 + 600, 60), event("off", 20_000 * 1440, 60), event("gone", 20_000 * 1440 + 1380, 60)],
             calendars: vec![calendar("", true), calendar("off", false), calendar(LINKED, true)],
+            tasks: Vec::new(),
         }
     }
 

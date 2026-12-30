@@ -3,9 +3,9 @@
 use aether_core::lang::tr;
 use aether_ui::{ButtonKind, FontSpec, IconId, Rect, Size};
 
-use super::paint::{Hit, Painter, View};
+use super::paint::{Hit, Painter, View, SMALL_MIDDLE};
 use super::when::{self, Form};
-use super::{hours, App};
+use super::{hours, tasks, App};
 
 pub const STRIP: f32 = aether_ui::CAPTION_TITLE_H;
 const ROW: f32 = 52.0;
@@ -31,7 +31,7 @@ pub fn draw(p: &mut Painter, app: &App, size: Size) {
     let th = p.th;
     p.text(&tr("Calendar"), Rect::new(16.0, 0.0, 220.0, STRIP), FontSpec::body(), th.text_secondary);
     let narrow = size.w < NARROW;
-    let left = if narrow { 0.0 } else { super::side::WIDE };
+    let left = app.sides(size).0;
     p.dc.draw_line(0.0, STRIP, size.w, STRIP, th.sidebar_border, 1.0);
     p.dc.draw_line(left, HIGH, size.w, HIGH, th.sidebar_border, 1.0);
     let (y, high) = (STRIP + 9.0, 34.0);
@@ -48,6 +48,9 @@ pub fn draw(p: &mut Painter, app: &App, size: Size) {
     p.button(Rect::new(right - new, y, new, high), if narrow { "" } else { "New event" }, Some(IconId::Plus), ButtonKind::Primary, Hit::NewEvent);
     right -= new + 8.0;
     p.button(Rect::new(right - 34.0, y, 34.0, high), "", Some(IconId::Settings), ButtonKind::Ghost, Hit::Settings);
+    right -= 34.0 + 4.0;
+    let kind = if app.tasks_open(size) { ButtonKind::Secondary } else { ButtonKind::Ghost };
+    p.button(Rect::new(right - 34.0, y, 34.0, high), "", Some(IconId::Queue), kind, Hit::Tasks);
     right -= 34.0 + 10.0;
     let one = VIEWS.iter().map(|(_, t)| p.dc.measure_text_width(&tr(t), FontSpec::small())).fold(44.0, f32::max) + if narrow { 14.0 } else { 26.0 };
     let all = Rect::new(right - one * VIEWS.len() as f32 - 6.0, y, one * VIEWS.len() as f32 + 6.0, high);
@@ -58,7 +61,17 @@ pub fn draw(p: &mut Painter, app: &App, size: Size) {
     }
 
     let x = x + 72.0;
-    p.text(&title(app, narrow), Rect::new(x, y, all.x - 10.0 - x, high), FontSpec::heading(), th.text_primary);
+    let title = title(app, narrow);
+    p.text(&title, Rect::new(x, y, all.x - 10.0 - x, high), FontSpec::heading(), th.text_primary);
+    if let Some(n) = tasks::progress(&app.data.tasks).filter(|_| app.view == View::Day && app.day == app.today) {
+        let label = tr(&format!("{n}% done")).into_owned();
+        let wide = p.dc.measure_text_width(&label, FontSpec::small()) + 20.0;
+        let pill = Rect::new(x + p.dc.measure_text_width(&title, FontSpec::heading()) + 14.0, y + 6.0, wide, high - 12.0);
+        if pill.right() < all.x - 10.0 {
+            p.dc.fill_rounded(pill, pill.h * 0.5, th.accent_soft);
+            p.text(&label, pill, SMALL_MIDDLE, th.text_primary);
+        }
+    }
 }
 
 /// "Event deleted   Undo"

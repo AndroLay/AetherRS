@@ -4,7 +4,7 @@ use aether_ui::{Effect, WindowCtx};
 
 use super::form::{self, Open, Over};
 use super::paint::{Hit, View};
-use super::{when, App, Effects};
+use super::{tasks, when, App, Effects};
 
 mod vk {
     pub const TAB: u16 = 0x09;
@@ -42,6 +42,7 @@ impl App {
             _ if self.in_form(key) => {}
             _ if !matches!(self.over, Over::None) => {}
             vk::DELETE => self.delete_here(fx),
+            vk::UP | vk::DOWN if matches!(self.focus, Some(Hit::Task(_))) => self.walk(if key == vk::UP { -1 } else { 1 }),
             vk::PAGE_UP => self.step(-1),
             vk::PAGE_DOWN => self.step(1),
             _ if ctrl => match key as u8 {
@@ -62,6 +63,7 @@ impl App {
                 match key as u8 {
                     b'T' => self.go(self.today),
                     b'N' => self.act(Hit::NewEvent, ctx, fx),
+                    b'A' => self.begin_task(fx),
                     b'D' | b'1' => self.look_at(View::Day),
                     b'W' | b'2' => self.look_at(View::Week),
                     b'M' | b'3' => self.look_at(View::Month),
@@ -100,11 +102,11 @@ impl App {
         }
     }
 
-    /// To the next thing that can be used. Days are left out: the arrows go there.
+    /// To the next thing that can be used. Days are left out: the arrows go there. A task is ticked with the space bar.
     fn tab(&mut self, back: bool, fx: &mut Effects) {
         let mut all: Vec<Hit> = Vec::new();
         for (_, h) in &self.hits[self.layer.min(self.hits.len())..] {
-            if !matches!(h, Hit::Outside | Hit::SmallDay(_) | Hit::Day(_) | Hit::OfYear(_) | Hit::Pick(_)) && !all.contains(h) {
+            if !matches!(h, Hit::Outside | Hit::SmallDay(_) | Hit::Day(_) | Hit::OfYear(_) | Hit::Pick(_) | Hit::Tick(_)) && !all.contains(h) {
                 all.push(*h);
             }
         }
@@ -133,7 +135,10 @@ impl App {
                 });
             }
             Over::Form(f) if f.which => f.which = false,
-            Over::None => (self.focus, self.said, self.undo) = (None, None, None),
+            Over::None => {
+                (self.focus, self.said, self.undo) = (None, None, None);
+                fx.push(Effect::Focus(None));
+            }
             _ => self.close(fx),
         }
     }
@@ -150,6 +155,8 @@ impl App {
             }
         }
         match self.focus {
+            Some(Hit::Field(tasks::ADD)) if key == vk::ENTER => self.add_task(fx),
+            Some(Hit::Task(i)) if key == vk::SPACE => self.tick_task(i),
             // Enter in a line of text means that all is typed.
             Some(Hit::Field(id)) if key == vk::ENTER && id != form::NOTES => self.save(fx),
             Some(Hit::Field(_)) => {}
@@ -161,6 +168,10 @@ impl App {
 
     /// Delete on an event: its form asks when it is a series.
     fn delete_here(&mut self, fx: &mut Effects) {
+        if let Some(Hit::Task(i)) = self.focus {
+            let Some(id) = self.data.tasks.get(i).map(|t| t.id.clone()) else { return };
+            return self.delete_task(&id, fx);
+        }
         let Some(Hit::Event(i)) = self.focus else { return };
         self.open_event(i, fx);
         if let Over::Form(f) = &mut self.over {

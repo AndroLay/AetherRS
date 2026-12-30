@@ -12,6 +12,7 @@ use super::data::Shown;
 use super::paint::{ground, Hit, Painter};
 use super::side::{small_month, Small, SMALL_HIGH};
 use super::when::{self, Form as As};
+use super::tasks::{self, TaskForm};
 use super::{month, App};
 
 pub const TITLE: u16 = 1;
@@ -21,7 +22,7 @@ pub const PLACE: u16 = 4;
 pub const NOTES: u16 = 5;
 pub const NAME: u16 = 6;
 
-const LENGTHS: [i64; 8] = [15, 30, 45, 60, 90, 120, 180, 240];
+pub const LENGTHS: [i64; 8] = [15, 30, 45, 60, 90, 120, 180, 240];
 const REMIND: [&str; 4] = ["At the start", "10m before", "1h before", "1d before"];
 /// Colors for calendars. They can be told apart in the dark and in the light.
 pub const COLORS: [u32; 8] = [0x2B_A6B4, 0x5B_6EE1, 0x9A_63D6, 0xE0_6C5C, 0xE0_A33A, 0x4F_A862, 0xD6_5A97, 0x7D_86A8];
@@ -75,6 +76,7 @@ pub enum Over {
     Event(Shown),
     Form(Box<EventForm>),
     Calendar(CalendarForm),
+    Task(Box<TaskForm>),
 }
 
 impl EventForm {
@@ -150,7 +152,7 @@ struct Places {
 const LINE: f32 = 36.0;
 const GAP: f32 = 10.0;
 
-fn middle(size: Size, wide: f32, high: f32) -> Rect {
+pub fn middle(size: Size, wide: f32, high: f32) -> Rect {
     let (w, h) = (wide.min(size.w - 16.0), high.min(size.h - 16.0));
     Rect::new(((size.w - w) * 0.5).max(8.0), ((size.h - h) * 0.5).max(8.0), w, h)
 }
@@ -192,7 +194,7 @@ fn meet(a: Rect, b: Rect) -> bool {
 }
 
 /// Id, frame, text, hint, more than one line.
-type Typing<'a> = (u16, Rect, &'a str, &'static str, bool);
+pub type Typing<'a> = (u16, Rect, &'a str, &'static str, bool);
 
 impl EventForm {
     fn typing(&self, at: &Places) -> Vec<Typing<'_>> {
@@ -274,12 +276,12 @@ pub fn fields(app: &App, size: Size, th: &ThemeTokens) -> Vec<Field> {
             f.typing(&at).into_iter().filter(|t| !covered.is_some_and(|c| meet(c, t.1))).map(|t| field(t, if t.0 == TITLE { 15.0 } else { 13.5 })).collect()
         }
         Over::Calendar(c) => vec![field((NAME, calendar_places(size).1, &c.name, "Name", false), 13.5)],
-        _ => Vec::new(),
+        _ => tasks::typing(app, size).into_iter().map(|t| field(t, 13.5)).collect(),
     }
 }
 
 /// The frame of a field, and its text for when no box stands there.
-fn frame(p: &mut Painter, app: &App, (id, r, text, hint, lines): Typing) {
+pub fn frame(p: &mut Painter, app: &App, (id, r, text, hint, lines): Typing) {
     p.hit(r, Hit::Field(id));
     let on = app.focus == Some(Hit::Field(id));
     let radius = p.th.radius_control;
@@ -311,7 +313,7 @@ fn opener(p: &mut Painter, r: Rect, icon: Option<IconId>, color: Option<u32>, te
 }
 
 /// Buttons at the lower right, the last one first.
-fn buttons(p: &mut Painter, r: Rect, all: &[(&str, ButtonKind, Hit)]) -> f32 {
+pub fn buttons(p: &mut Painter, r: Rect, all: &[(&str, ButtonKind, Hit)]) -> f32 {
     let mut x = r.right();
     for (label, kind, hit) in all.iter().rev() {
         let wide = (p.dc.measure_text_width(&tr(label), FontSpec::body_semi()) + 32.0).max(84.0);
@@ -322,7 +324,7 @@ fn buttons(p: &mut Painter, r: Rect, all: &[(&str, ButtonKind, Hit)]) -> f32 {
     x
 }
 
-fn head(p: &mut Painter, window: Rect, title: &str) {
+pub fn head(p: &mut Painter, window: Rect, title: &str) {
     p.text(title, Rect::new(window.x + 22.0, window.y + 14.0, window.w - 80.0, 28.0), FontSpec::heading(), p.th.text_primary);
     p.button(Rect::new(window.right() - 46.0, window.y + 14.0, 28.0, 28.0), "", Some(IconId::Close), ButtonKind::Ghost, Hit::Close);
 }
@@ -336,6 +338,7 @@ pub fn draw(p: &mut Painter, app: &App, size: Size) {
         Over::Calendar(c) => calendar_form(p, app, c, size, all),
         Over::Day(day, near) => day_list(p, app, *day, *near, size, all),
         Over::Event(t) => details(p, app, t, size, all),
+        Over::Task(f) => tasks::form(p, app, f, size, all),
     }
 }
 

@@ -34,21 +34,11 @@ fn moon_matches_known_dates() {
 }
 
 #[test]
-fn todo_ticks_only_its_own_line() {
+fn todo_reads_every_way_of_writing_a_task() {
     let file = "# list\r\n- [ ] milk\r\n- [x] bread\r\n\r\ncall Sam\r\n* [ ] tea";
     let items = todo_parse(file);
     let names: Vec<_> = items.iter().map(|t| (t.text.as_str(), t.done)).collect();
     assert_eq!(names, [("milk", false), ("bread", true), ("call Sam", false), ("tea", false)]);
-    assert_eq!(todo_toggle(file, 1, "milk").unwrap(), file.replace("- [ ] milk", "- [x] milk"));
-    assert_eq!(todo_toggle(file, 2, "bread").unwrap(), file.replace("[x] bread", "[ ] bread"));
-    assert_eq!(todo_toggle(file, 4, "call Sam").unwrap(), file.replace("call Sam", "- [x] call Sam"));
-    assert_eq!(todo_toggle(file, 5, "tea").unwrap(), file.replace("* [ ] tea", "* [x] tea"));
-    // The file changed since it was drawn: nothing is written.
-    assert_eq!(todo_toggle(file, 1, "bread"), None);
-    assert_eq!(todo_toggle(file, 40, "milk"), None);
-    // Text outside ASCII survives.
-    let u = "- [ ] caf\u{e9} \u{2615}\n";
-    assert_eq!(todo_toggle(u, 0, "caf\u{e9} \u{2615}").unwrap(), "- [x] caf\u{e9} \u{2615}\n");
 }
 
 #[test]

@@ -6,10 +6,12 @@ mod calendars;
 pub mod draft;
 mod events;
 mod reminders;
+mod tasks;
 
 pub use calendars::{Calendar, LINKED};
 pub use draft::Draft;
 pub use reminders::Reminder;
+pub use tasks::{List, Task};
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,16 +23,19 @@ pub const AUMID: &str = "AetherRS.Calendar";
 #[derive(Clone, Debug)]
 pub struct Agenda {
     dir: PathBuf,
+    /// The tasks from before there was `tasks.json`.
+    todo: PathBuf,
 }
 
 impl Agenda {
     pub fn here() -> Self {
         let base = std::env::var_os("LOCALAPPDATA").map_or_else(crate::ini::install_dir, |d| PathBuf::from(d).join("AetherRS"));
-        Self::in_folder(base.join("Calendar"))
+        Self { dir: base.join("Calendar"), todo: crate::ini::install_dir().join("todo.txt") }
     }
 
     pub fn in_folder(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        let dir = dir.into();
+        Self { todo: dir.join("todo.txt"), dir }
     }
 
     /// Changes a file while no other program can. `f` gets the text and gives the new one.

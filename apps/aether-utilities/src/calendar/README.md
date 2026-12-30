@@ -12,6 +12,7 @@ Reminders, and fetching calendars from links, are the work of the shell (`aether
 | `paint.rs` | What every part draws with, and the list of everything that can be used (`Hit`) |
 | `month.rs`, `hours.rs` | The month, and a day or a week hour by hour |
 | `side.rs`, `top.rs` | The panel on the left; the title, the buttons and the line "Event deleted" |
+| `tasks.rs` | The panel on the right with the tasks and tomorrow, and the small window of a task |
 | `form.rs` | The small windows: an event, a calendar, the list of a day |
 | `keys.rs` | Everything the mouse can do, from the keyboard |
 
@@ -32,5 +33,5 @@ Reminders, and fetching calendars from links, are the work of the shell (`aether
 
 ## From outside
 
-`--day=2026-12-31` shows a day, `--new` begins with a new event. When the window is open already, it gets the same as the
-message `AetherRS.CalendarShow`: twice the day since 1970, and one more for a new event.
+`--day=2026-12-31` shows a day, `--new` begins with a new event, `--tasks` with a new task. When the window is open already, it gets the same as the
+message `AetherRS.CalendarShow`: four times the day since 1970, and `NEW` or `TASKS`.
