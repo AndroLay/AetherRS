@@ -11,8 +11,7 @@ use windows::Win32::System::EventLog::{
     EvtRender, EvtRenderEventXml, EvtSubscribe, EvtSubscribeActionDeliver, EvtSubscribeToFutureEvents, EVT_HANDLE, EVT_SUBSCRIBE_NOTIFY_ACTION,
 };
 
-use super::notch::NtNotif;
-use super::notif_worker;
+use super::NtNotif;
 use crate::log::log;
 
 /// Windows' own notifications of Defender come from this app, and a click on ours opens it too.
@@ -79,12 +78,12 @@ fn tell(w: Warning) {
     }
     let _ = std::thread::Builder::new().name("defender-tell".into()).spawn(move || {
         std::thread::sleep(WAIT);
-        if notif_worker::heard_from(AUMID, WAIT * 2) {
+        if super::heard_from(AUMID, WAIT * 2) {
             return;
         }
         log("notif: a warning of Windows Security came without a toast; taken from its log");
         let (title, body) = words(&w);
-        notif_worker::push(NtNotif { app: "Windows Security".into(), title, body, aumid: AUMID.into(), ..Default::default() });
+        super::push(NtNotif { app: "Windows Security".into(), title, body, aumid: AUMID.into(), ..Default::default() });
     });
 }
 

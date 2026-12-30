@@ -31,7 +31,7 @@ $MostPublicStatics = 406
 # Two parts that call each other can only be understood, tested and moved together.
 $MostTwoWayPairs = [ordered]@{
     'apps/aether-shell/src/shell'                    = 59
-    'crates/aether-shell-rt/src'                     = 9
+    'crates/aether-shell-rt/src'                     = 8
     'crates/aether-shell-core/src'                   = 1
     'apps/aether-files/src/files'                    = 49
     'apps/aether-settings/src/aether_settings'       = 1

@@ -117,7 +117,7 @@ unsafe extern "system" fn island_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             LRESULT(0)
         }
         WM_W12_NOTIF => {
-            super::notif_worker::deliver();
+            super::notifications::deliver();
             LRESULT(0)
         }
         WM_W12_CALSYNC => {
@@ -266,7 +266,7 @@ pub fn run_standalone_island() -> i32 {
     set_timer(T_MEDIA, 3_000);
     set_timer(T_TRIM, 4_000);
     media_tick_shared();
-    super::notif_worker::start(msg_hwnd);
+    super::notifications::start(msg_hwnd);
     super::cal_sync::init_and_sync();
 
     let mut msg = MSG::default();

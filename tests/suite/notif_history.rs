@@ -1,6 +1,6 @@
 //! Notification history file: encode/parse round trip, caps, damaged input and the atomic write
 //! into a fresh temp folder. Run with `cargo test --test notif_history`.
-use aether_rs::shell::notif_worker::{history_encode, history_parse, history_write_atomic, NotifRecord};
+use aether_rs::shell::notifications::{history_encode, history_parse, history_write_atomic, NotifRecord};
 use std::path::PathBuf;
 
 fn rec(i: u32, body: &str) -> NotifRecord {

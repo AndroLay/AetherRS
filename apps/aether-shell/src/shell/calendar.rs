@@ -232,7 +232,7 @@ pub fn cal_measure(cw: &mut i32, ch: &mut i32) {
         cal_today();
     }
     let expanded = CAL_NOTIF_EXPANDED.get() != 0 || !CAL_NOTIF_OPEN_GRP.borrow().is_empty();
-    let notifs_len = super::notif_worker::recent_notifications().len();
+    let notifs_len = super::notifications::recent_notifications().len();
     let notif_h_dip: i32 = if notifs_len == 0 {
         40 // compact single-row "✓ All caught up" pill
     } else if expanded {
@@ -257,7 +257,7 @@ pub fn cal_measure(cw: &mut i32, ch: &mut i32) {
     *ch = s(want_h as f32).min(max_h);
 }
 
-fn cal_notif_card_h(n: &super::notif_worker::NotifRecord, expanded: bool, in_open_group: bool, text_w: f32) -> f32 {
+fn cal_notif_card_h(n: &super::notifications::NotifRecord, expanded: bool, in_open_group: bool, text_w: f32) -> f32 {
     if !expanded {
         if in_open_group {
             // Inside an expanded app group: show full title + up to 3 wrapped lines so messages are clearly readable.
@@ -302,7 +302,7 @@ pub fn cal_draw(w: f32, h: f32) {
     let expanded_id = CAL_NOTIF_EXPANDED.get();
 
     // Notifications header + scrollable interactive Notification Center feed (synced with Notch + NectarLink)
-    let notifs = super::notif_worker::recent_notifications();
+    let notifs = super::notifications::recent_notifications();
     if expanded_id != 0 && !notifs.iter().any(|n| n.id == expanded_id) {
         CAL_NOTIF_EXPANDED.set(0);
     }
@@ -379,11 +379,11 @@ pub fn cal_draw(w: f32, h: f32) {
         struct NotifGroup<'a> {
             key: String,
             nl_source: bool,
-            items: Vec<&'a super::notif_worker::NotifRecord>,
+            items: Vec<&'a super::notifications::NotifRecord>,
         }
         let mut groups: Vec<NotifGroup> = Vec::new();
         for n in &notifs {
-            let key = super::notif_worker::notif_group_key(n);
+            let key = super::notifications::notif_group_key(n);
             if let Some(g) = groups.iter_mut().find(|g| g.key.eq_ignore_ascii_case(&key)) {
                 g.items.push(n);
                 g.nl_source |= n.nl_source;
@@ -460,7 +460,7 @@ pub fn cal_draw(w: f32, h: f32) {
         let del_red = rgba(239, 68, 68, 1.0);
         let white = rgba(255, 255, 255, 1.0);
 
-        let mut draw_single_card = |n: &super::notif_worker::NotifRecord, card_l: f32, ry: f32, rh: f32, in_grp: bool| {
+        let mut draw_single_card = |n: &super::notifications::NotifRecord, card_l: f32, ry: f32, rh: f32, in_grp: bool| {
             let row_b = ry + rh;
             if row_b <= vp_t || ry >= vp_b || vis_ids.len() >= CAL_NOTIF_VIS_MAX as usize {
                 return;
@@ -472,7 +472,7 @@ pub fn cal_draw(w: f32, h: f32) {
             let hit_t = ry.max(vp_t);
             let hit_b = row_b.min(vp_b);
             let bar_col = if n.nl_source { nl_accent } else { c_accent };
-            let src_label = super::notif_worker::clean_source_label(&n.app, &n.aumid, &n.source);
+            let src_label = super::notifications::clean_source_label(&n.app, &n.aumid, &n.source);
             let app_src = if !n.app.is_empty() && !src_label.eq_ignore_ascii_case(&n.app) {
                 format!("{} \u{00B7} {}", n.app, src_label)
             } else if !n.app.is_empty() {
@@ -480,7 +480,7 @@ pub fn cal_draw(w: f32, h: f32) {
             } else {
                 src_label.clone()
             };
-            let when = super::notif_worker::format_notif_when(&n.time, n.tick_ms);
+            let when = super::notifications::format_notif_when(&n.time, n.tick_ms);
 
             if exp {
                 let card_bg = if LIGHT.get() { rgba(255, 255, 255, 0.72) } else { rgba(255, 255, 255, 0.065) };
@@ -597,7 +597,7 @@ pub fn cal_draw(w: f32, h: f32) {
                 let is_open = g.key.eq_ignore_ascii_case(&open_grp);
                 let bar_col = if g.nl_source { nl_accent } else { c_accent };
                 let newest = g.items[0];
-                let when = super::notif_worker::format_notif_when(&newest.time, newest.tick_ms);
+                let when = super::notifications::format_notif_when(&newest.time, newest.tick_ms);
                 let gslot = if vis_grps.len() < CAL_NOTIF_VIS_MAX as usize {
                     let s_i = vis_grps.len() as i32;
                     vis_grps.push(g.key.clone());
@@ -970,7 +970,7 @@ pub fn cal_activate(id: i32) {
     } else if id == PAN_ID_CAL_SIGNOUT {
         super::cal_sync::sign_out_all();
     } else if id == PAN_ID_CAL_CLEAR_NOTIF {
-        super::notif_worker::clear_notifications();
+        super::notifications::clear_notifications();
         let was_exp = CAL_NOTIF_EXPANDED.get() != 0 || !CAL_NOTIF_OPEN_GRP.borrow().is_empty();
         CAL_NOTIF_EXPANDED.set(0);
         CAL_NOTIF_OPEN_GRP.borrow_mut().clear();
@@ -1001,7 +1001,7 @@ pub fn cal_activate(id: i32) {
         // Taken out first: an `if let` would keep the list borrowed while the panel draws itself again.
         let key = CAL_NOTIF_GRPS.borrow().get(slot).cloned();
         if let Some(key) = key {
-            super::notif_worker::dismiss_notification_group(&key);
+            super::notifications::dismiss_notification_group(&key);
             let was_open = CAL_NOTIF_OPEN_GRP.borrow().eq_ignore_ascii_case(&key);
             if was_open {
                 CAL_NOTIF_OPEN_GRP.borrow_mut().clear();
@@ -1022,9 +1022,9 @@ pub fn cal_activate(id: i32) {
             if prev_id == nid && now.saturating_sub(prev_t) <= dbl_ms {
                 // Double-click: open notification's source app immediately!
                 CAL_NOTIF_LAST_CLICK.set((0, 0));
-                if let Some(n) = super::notif_worker::recent_notifications().into_iter().find(|r| r.id == nid) {
+                if let Some(n) = super::notifications::recent_notifications().into_iter().find(|r| r.id == nid) {
                     super::panel::panel_close();
-                    if !super::notif_worker::open_notification_source(&n.app, &n.aumid, &n.source) {
+                    if !super::notifications::open_notification_source(&n.app, &n.aumid, &n.source) {
                 super::notch::notch_missing_app(&n.app);
             }
                     return;
@@ -1040,9 +1040,9 @@ pub fn cal_activate(id: i32) {
     } else if (PAN_ID_CAL_NOTIF_SRC..PAN_ID_CAL_NOTIF_SRC + CAL_NOTIF_VIS_MAX).contains(&id) {
         let slot = (id - PAN_ID_CAL_NOTIF_SRC) as usize;
         let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
-        if let Some(n) = super::notif_worker::recent_notifications().into_iter().find(|r| r.id == nid) {
+        if let Some(n) = super::notifications::recent_notifications().into_iter().find(|r| r.id == nid) {
             super::panel::panel_close();
-            if !super::notif_worker::open_notification_source(&n.app, &n.aumid, &n.source) {
+            if !super::notifications::open_notification_source(&n.app, &n.aumid, &n.source) {
                 super::notch::notch_missing_app(&n.app);
             }
             return;
@@ -1050,9 +1050,9 @@ pub fn cal_activate(id: i32) {
     } else if (PAN_ID_CAL_NOTIF_OPEN..PAN_ID_CAL_NOTIF_OPEN + CAL_NOTIF_VIS_MAX).contains(&id) {
         let slot = (id - PAN_ID_CAL_NOTIF_OPEN) as usize;
         let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
-        if let Some(n) = super::notif_worker::recent_notifications().into_iter().find(|r| r.id == nid) {
+        if let Some(n) = super::notifications::recent_notifications().into_iter().find(|r| r.id == nid) {
             super::panel::panel_close();
-            if !super::notif_worker::open_notification_source(&n.app, &n.aumid, &n.source) {
+            if !super::notifications::open_notification_source(&n.app, &n.aumid, &n.source) {
                 super::notch::notch_missing_app(&n.app);
             }
             return;
@@ -1060,7 +1060,7 @@ pub fn cal_activate(id: i32) {
     } else if (PAN_ID_CAL_NOTIF_COPY..PAN_ID_CAL_NOTIF_COPY + CAL_NOTIF_VIS_MAX).contains(&id) {
         let slot = (id - PAN_ID_CAL_NOTIF_COPY) as usize;
         let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
-        if nid != 0 && super::notif_worker::copy_notification_text(nid) {
+        if nid != 0 && super::notifications::copy_notification_text(nid) {
             let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
             CAL_NOTIF_COPIED.set((nid, now));
         }
@@ -1068,7 +1068,7 @@ pub fn cal_activate(id: i32) {
         let slot = (id - PAN_ID_CAL_NOTIF_X) as usize;
         let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
         if nid != 0 {
-            super::notif_worker::dismiss_notification(nid);
+            super::notifications::dismiss_notification(nid);
             if CAL_NOTIF_EXPANDED.get() == nid {
                 CAL_NOTIF_EXPANDED.set(0);
                 super::panel::panel_resize_current();

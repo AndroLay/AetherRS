@@ -691,18 +691,7 @@ fn nt_can_hover() -> bool {
 /// HUD_MSG message glyph in red (network warnings, etc.). Reset on every nt_set_msg.
 static NT_ALERT_RED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 
-/// One Windows / NectarLink notification redirected to the notch (notif_worker.rs).
-#[derive(Clone, Default)]
-pub struct NtNotif {
-    pub app: String,
-    pub source: String,
-    pub title: String,
-    pub body: String,
-    pub aumid: String,
-    pub key: String,
-    pub time: String,
-    pub t: u64,
-}
+pub use crate::notifications::NtNotif;
 
 static NT_NOTIF_CUR: SyncCell<RefCell<Option<NtNotif>>> = SyncCell::new(RefCell::new(None));
 static NT_NOTIF_Q: SyncCell<RefCell<std::collections::VecDeque<NtNotif>>> =
@@ -916,7 +905,7 @@ fn nt_draw_notif(w: f32, h: f32) {
     }
     let tx = sf(62.0);
     let r = xl - sf(8.0);
-    let src = super::notif_worker::clean_source_label(&n.app, &n.aumid, &n.source);
+    let src = super::notifications::clean_source_label(&n.app, &n.aumid, &n.source);
     let app = if !n.app.is_empty() && !src.eq_ignore_ascii_case(&n.app) {
         format!("{} \u{00B7} {}", n.app, src)
     } else if !n.app.is_empty() {
@@ -924,7 +913,7 @@ fn nt_draw_notif(w: f32, h: f32) {
     } else {
         src
     };
-    let when = super::notif_worker::format_notif_when(&n.time, n.t);
+    let when = super::notifications::format_notif_when(&n.time, n.t);
     let aw = measure_text(&when, TF_XS.borrow().as_ref());
     text(&app, TF_XS.borrow().as_ref(), tx, sf(10.0), r - aw - sf(8.0), sf(27.0), p.sub, 1.0);
     nt_text_r(&when, TF_XS.borrow().as_ref(), r, sf(10.0), sf(27.0), p.sub);
@@ -940,7 +929,7 @@ fn nt_draw_notif(w: f32, h: f32) {
     glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), xl + x_sz * 0.5, xt + x_sz * 0.5, sf(7.0), if hot_x { p.text } else { p.sub }, 1.0);
 }
 
-fn nt_notif_row_h(n: &super::notif_worker::NotifRecord, expanded: bool, text_w: f32) -> f32 {
+fn nt_notif_row_h(n: &super::notifications::NotifRecord, expanded: bool, text_w: f32) -> f32 {
     if !expanded {
         return sf(34.0);
     }
@@ -962,7 +951,7 @@ fn nt_notif_row_h(n: &super::notif_worker::NotifRecord, expanded: bool, text_w: 
 /// double-click opens the app immediately, clickable App·Source badge opens source directly!
 fn nt_notif_list(l: f32, t: f32, r: f32, b: f32, allow_expand: bool) -> bool {
     let p = *PALETTE.borrow();
-    let list = super::notif_worker::recent_notifications();
+    let list = super::notifications::recent_notifications();
     NT_NOTIF_VIS.borrow_mut().clear();
     if list.is_empty() {
         NT_NOTIF_SCROLL.set(0.0);
@@ -1049,7 +1038,7 @@ fn nt_notif_list(l: f32, t: f32, r: f32, b: f32, allow_expand: bool) -> bool {
             nt_hit(l - sf(2.0), hit_t, cr + sf(2.0), hit_b, row_id);
         }
 
-        let src_label = super::notif_worker::clean_source_label(&n.app, &n.aumid, &n.source);
+        let src_label = super::notifications::clean_source_label(&n.app, &n.aumid, &n.source);
         let app_src = if !n.app.is_empty() && !src_label.eq_ignore_ascii_case(&n.app) {
             format!("{} \u{00B7} {}", n.app, src_label)
         } else if !n.app.is_empty() {
@@ -1057,7 +1046,7 @@ fn nt_notif_list(l: f32, t: f32, r: f32, b: f32, allow_expand: bool) -> bool {
         } else {
             src_label.clone()
         };
-        let when = super::notif_worker::format_notif_when(&n.time, n.tick_ms);
+        let when = super::notifications::format_notif_when(&n.time, n.tick_ms);
         let tw = measure_text(&when, TF_XS.borrow().as_ref()).min(sf(96.0));
         let x_sz = sf(20.0);
         let x_l = cr - x_sz;
@@ -1186,7 +1175,7 @@ fn nt_notif_tab(l: f32, t: f32, r: f32, b: f32) {
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
     let pad = sf(12.0);
-    let cnt = super::notif_worker::recent_notifications().len();
+    let cnt = super::notifications::recent_notifications().len();
     let hdr = if cnt > 0 { format!("Notifications ({cnt})") } else { "Notifications".to_string() };
     text(&hdr, TF_SS.borrow().as_ref(), l + pad, t + pad, r - pad - sf(156.0), t + pad + sf(18.0), p.text, 1.0);
     nt_button(r - pad - sf(150.0), t + sf(8.0), r - pad - sf(78.0), t + sf(32.0), "Clear", NI_NOTIF_CLEAR, false);
@@ -1202,7 +1191,7 @@ fn nt_notif_tab(l: f32, t: f32, r: f32, b: f32) {
 
 fn nt_open_notif_source(app: &str, aumid: &str, source: &str) {
     nt_close(false);
-    if !super::notif_worker::open_notification_source(app, aumid, source) {
+    if !super::notifications::open_notification_source(app, aumid, source) {
         notch_missing_app(app);
     }
 }

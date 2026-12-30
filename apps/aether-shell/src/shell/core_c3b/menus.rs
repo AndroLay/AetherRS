@@ -323,7 +323,7 @@ pub fn settings_reload() -> bool {
         DESK_Z_DIRTY.set(true);
     }
     super::popups::reload();
-    super::notif_worker::apply_settings();
+    super::notifications::apply_settings();
     super::nightlight::reload_design_pause();
     super::personal::reload();
     let pack_changed = super::pack::reload_only();

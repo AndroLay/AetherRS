@@ -1,6 +1,6 @@
 //! Bounded dismissed-key store used by the notification center. Pure data logic only.
 //! Run with `cargo test --test notif_dismiss`.
-use aether_rs::shell::notif_worker::DismissedKeys;
+use aether_rs::shell::notifications::DismissedKeys;
 
 #[test]
 fn remembers_inserted_keys() {

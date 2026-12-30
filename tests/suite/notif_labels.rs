@@ -1,6 +1,6 @@
 //! Source labels for notification rows and clipboard text. Pure string logic only.
 //! Run with `cargo test --test notif_labels`.
-use aether_rs::shell::notif_worker::{clean_source_label, format_notif_when};
+use aether_rs::shell::notifications::{clean_source_label, format_notif_when};
 
 #[test]
 fn explicit_source_wins_and_is_trimmed() {

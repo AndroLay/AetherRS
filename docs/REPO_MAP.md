@@ -33,7 +33,7 @@ You want to change something and don't know where it is? This page answers that.
 | Pictures of windows above the taskbar | `apps/aether-shell/src/features/taskbar_preview/` |
 | Notch | `crates/aether-shell-rt/src/notch`, `crates/aether-shell-rt/src/island_host.rs` |
 | Widgets | `crates/aether-shell-rt/src/widgets` |
-| Notifications | `crates/aether-shell-rt/src/notif_worker.rs`, `crates/aether-shell-rt/src/popups.rs`, `apps/aether-shell/src/shell/calendar.rs` |
+| Notifications | `crates/aether-shell-rt/src/notifications/`, `crates/aether-shell-rt/src/popups.rs`, `apps/aether-shell/src/shell/calendar.rs` |
 | Music and covers | `crates/aether-shell-rt/src/media_worker.rs` |
 | Live wallpaper | `apps/aether-surfaces/src/livewall` |
 

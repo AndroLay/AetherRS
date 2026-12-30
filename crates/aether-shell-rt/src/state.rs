@@ -42,7 +42,7 @@ pub const WM_W12_FXHITS: u32 = WM_APP + 23;
 pub const WM_W12_WALLCHG: u32 = WM_APP + 24;
 pub const WM_W12_DIAG: u32 = WM_APP + 25;
 pub const WM_W12_NEEDEXP: u32 = WM_APP + 26;
-/// New Windows notifications wait in notif_worker's queue.
+/// New Windows notifications wait in the notifications' queue.
 pub const WM_W12_NOTIF: u32 = WM_APP + 27;
 /// Volume keys or wheel: wp = APPCOMMAND_VOLUME_UP/DOWN/MUTE. Sent by the keyboard hook (core_c4b.rs), which swallows
 /// the key, so Windows' own volume display doesn't appear.
@@ -701,7 +701,7 @@ pub const NT_OPEN: i32 = 3;
 pub const HUD_VOL: i32 = 0;
 pub const HUD_BRI: i32 = 1;
 pub const HUD_MSG: i32 = 2;
-/// A card for a Windows notification (notif_worker.rs → notch_notify).
+/// A card for a Windows notification (notifications/ → notch_notify).
 pub const HUD_NOTIF: i32 = 3;
 pub const NTT_HOME: i32 = 0;
 pub const NTT_TIMER: i32 = 1;

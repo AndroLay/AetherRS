@@ -517,7 +517,7 @@ fn draw_cards(w: f32) {
             glyph(0xEA8F, TF_GLYPH.borrow().as_ref(), l + sf(30.0), t + sf(32.0), sf(10.0), sign, 1.0);
         }
         let (x, end) = (l + sf(60.0), r - sf(40.0));
-        let from = super::notif_worker::clean_source_label(&c.n.app, &c.n.aumid, &c.n.source);
+        let from = super::notifications::clean_source_label(&c.n.app, &c.n.aumid, &c.n.source);
         let app = if c.n.app.is_empty() { from } else { c.n.app.clone() };
         // What programs write is not translated.
         text(crate::lang::keep(&app), TF_XS.borrow().as_ref(), x, t + sf(9.0), end, t + sf(26.0), sub, 1.0);
@@ -588,7 +588,7 @@ unsafe extern "system" fn popup_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                 HOT.set((-1, false));
                 place_cards();
                 if let Some(c) = c.filter(|_| !hit.1) {
-                    let _ = super::notif_worker::open_notification_source(&c.n.app, &c.n.aumid, &c.n.source);
+                    let _ = super::notifications::open_notification_source(&c.n.app, &c.n.aumid, &c.n.source);
                 }
                 return LRESULT(0);
             }

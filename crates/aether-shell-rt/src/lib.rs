@@ -27,7 +27,6 @@ pub mod away;
 pub mod base_prelude;
 pub mod cal_sync;
 pub mod core_c1;
-pub mod defender_watch;
 pub mod hooks;
 pub mod island_host;
 pub mod lyrics;
@@ -36,7 +35,7 @@ pub mod mica_base;
 pub mod monitors;
 pub mod nightlight;
 pub mod notch;
-pub mod notif_worker;
+pub mod notifications;
 pub mod pill_state;
 pub mod popups;
 pub mod shell_downloads;
@@ -51,8 +50,8 @@ pub mod widgets;
 /// Self-alias namespace so moved modules referencing `crate::shell::*` resolve cleanly inside `aether-shell-rt`.
 pub mod shell {
     pub use crate::{
-        base_prelude, cal_oauth, cal_sync, core_c1, defender_watch, hooks, island_host,
-        lyrics, media_worker, mica_base, monitors, nightlight, notch, notif_worker, pill_state,
+        base_prelude, cal_oauth, cal_sync, core_c1, hooks, island_host,
+        lyrics, media_worker, mica_base, monitors, nightlight, notch, notifications, pill_state,
         popups, qs_link, qs_ops, shell_downloads as downloads, shell_gfx_base, standalone,
         starting, state, sys_metrics, theme_fade, widgets,
     };

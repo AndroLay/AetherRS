@@ -271,7 +271,7 @@ fn push_device_notif(aumid: &str, title: String, body: String) {
     crate::log::log(&format!("devices: {title} — {body}"));
     // SAFETY: only reads tick counter.
     let t = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
-    super::notif_worker::push_replacing_aumid(super::notch::NtNotif {
+    super::notifications::push_replacing_aumid(super::notch::NtNotif {
         app: "Printers & devices".into(),
         title,
         body,

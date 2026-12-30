@@ -363,7 +363,7 @@ pub fn balloon_show(from: BalloonFrom, app: &str, title: &str, text: &str) {
         return;
     }
     let (title, body) = if title.trim().is_empty() { (app, text) } else { (title, text) };
-    super::notif_worker::push(NtNotif {
+    super::notifications::push(NtNotif {
         app: app.to_string(),
         title: title.trim().to_string(),
         body: body.trim().to_string(),

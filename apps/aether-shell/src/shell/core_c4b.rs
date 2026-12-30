@@ -1262,7 +1262,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             kill_timer(T_MEDIA_FAST);
         }
         if NOTCH_ON.get() {
-            super::notif_worker::start(MSG.get());
+            super::notifications::start(MSG.get());
         }
         super::look_trial::begin();
         super::island_host::drop_switched_off();
@@ -1369,7 +1369,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_W12_NOTIF => {
             // a new Windows notification -> a card in the notch
-            super::notif_worker::deliver();
+            super::notifications::deliver();
             return LRESULT(0);
         }
         WM_W12_VOLKEY => {
@@ -1911,7 +1911,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
 pub fn w_win_main() -> i32 {
     super::hooks::install(&SHELL_CALLS);
     crate::addons::set_notify_hook(|app, title, body, t| {
-        crate::shell::notif_worker::push(crate::shell::prelude::NtNotif {
+        crate::shell::notifications::push(crate::shell::prelude::NtNotif {
             app: app.to_string(),
             title: title.to_string(),
             body: body.to_string(),
@@ -2329,7 +2329,7 @@ pub fn w_win_main() -> i32 {
     }
     super::net_watch::start();
     if NOTCH_ON.get() {
-        super::notif_worker::start(MSG.get());
+        super::notifications::start(MSG.get());
     }
     spawn_bg_app_update_reminder();
     if ring2_on {
@@ -2431,7 +2431,7 @@ fn spawn_bg_app_update_reminder() {
                         crate::reg::delete_value(crate::reg::OUR_KEY, "PendingAppUpdateNotice");
                         if let Some((title, body)) = raw.split_once('\t') {
                             if !title.is_empty() {
-                                super::notif_worker::push(NtNotif {
+                                super::notifications::push(NtNotif {
                                     app: "Updates".into(),
                                     title: title.into(),
                                     body: body.into(),

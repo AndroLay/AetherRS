@@ -38,7 +38,7 @@ fn nt_ini_toggle(c: &SyncCell<Cell<i32>>, key: &str) {
     let on = !nt_ini_flag(c, key);
     c.set(on as i32);
     let _ = ini_write("shell", key, if on { "1" } else { "0" });
-    super::notif_worker::apply_settings();
+    super::notifications::apply_settings();
 }
 
 /// Windows 11 toggle (40x20): on = accent fill + white knob on the right; off = outline + knob on the left.
@@ -647,7 +647,7 @@ fn nt_draw_open(w: f32, h: f32) {
     let on_edit = NT_EDIT.get();
     let shelf_n = NT_SHELF.borrow().len();
     // badge follows the worker history, so dismissed items stop counting
-    let notif_n = super::notif_worker::history_len();
+    let notif_n = super::notifications::history_len();
     let rad = sf(16.0);
     let mut x = pad;
     let mut tab_rects: Vec<(usize, (f32, f32))> = Vec::with_capacity(8);
@@ -1429,7 +1429,7 @@ fn nt_act(id: i32) {
         return;
     }
     if id == NI_NOTIF_CLEAR {
-        super::notif_worker::clear_notifications();
+        super::notifications::clear_notifications();
         let was_exp = NT_NOTIF_EXPANDED.get() != 0;
         NT_NOTIF_EXPANDED.set(0);
         NT_NOTIF_SCROLL.set(0.0);
@@ -1456,7 +1456,7 @@ fn nt_act(id: i32) {
             NT_NOTIF_LAST_CLICK.set((nid, now));
             if prev_id == nid && now.saturating_sub(prev_t) <= dbl_ms {
                 NT_NOTIF_LAST_CLICK.set((0, 0));
-                if let Some(n) = super::notif_worker::recent_notifications().into_iter().find(|r| r.id == nid) {
+                if let Some(n) = super::notifications::recent_notifications().into_iter().find(|r| r.id == nid) {
                     nt_open_notif_source(&n.app, &n.aumid, &n.source);
                     return;
                 }
@@ -1475,7 +1475,7 @@ fn nt_act(id: i32) {
     if (NI_NOTIF_SRC..NI_NOTIF_SRC + NT_NOTIF_VIS_MAX as i32).contains(&id) {
         let slot = (id - NI_NOTIF_SRC) as usize;
         let nid = NT_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
-        if let Some(n) = super::notif_worker::recent_notifications().into_iter().find(|r| r.id == nid) {
+        if let Some(n) = super::notifications::recent_notifications().into_iter().find(|r| r.id == nid) {
             nt_open_notif_source(&n.app, &n.aumid, &n.source);
         }
         return;
@@ -1483,7 +1483,7 @@ fn nt_act(id: i32) {
     if (NI_NOTIF_OPEN..NI_NOTIF_OPEN + NT_NOTIF_VIS_MAX as i32).contains(&id) {
         let slot = (id - NI_NOTIF_OPEN) as usize;
         let nid = NT_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
-        if let Some(n) = super::notif_worker::recent_notifications().into_iter().find(|r| r.id == nid) {
+        if let Some(n) = super::notifications::recent_notifications().into_iter().find(|r| r.id == nid) {
             nt_open_notif_source(&n.app, &n.aumid, &n.source);
         }
         return;
@@ -1491,7 +1491,7 @@ fn nt_act(id: i32) {
     if (NI_NOTIF_COPY..NI_NOTIF_COPY + NT_NOTIF_VIS_MAX as i32).contains(&id) {
         let slot = (id - NI_NOTIF_COPY) as usize;
         let nid = NT_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
-        if nid != 0 && super::notif_worker::copy_notification_text(nid) {
+        if nid != 0 && super::notifications::copy_notification_text(nid) {
             NT_NOTIF_COPIED.set((nid, nt_tick64()));
             nt_inval();
         }
@@ -1501,7 +1501,7 @@ fn nt_act(id: i32) {
         let slot = (id - NI_NOTIF_DISMISS) as usize;
         let nid = NT_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
         if nid != 0 {
-            super::notif_worker::dismiss_notification(nid);
+            super::notifications::dismiss_notification(nid);
             if NT_NOTIF_EXPANDED.get() == nid {
                 NT_NOTIF_EXPANDED.set(0);
                 if NT_STATE.get() == NT_OPEN {
