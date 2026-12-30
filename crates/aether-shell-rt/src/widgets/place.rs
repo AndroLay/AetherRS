@@ -66,7 +66,7 @@ pub(super) fn base_size_for_id(id: &str) -> (i32, i32) {
 /// Card sizes a widget can take besides its own: 1 = small, 2 = medium, 3 = large.
 pub(super) fn sizes_of(id: &str) -> &'static [u8] {
     match id {
-        "cpu" | "memory" | "gpu" => &[1, 2],
+        "cpu" | "memory" | "gpu" | "storage" => &[1, 2],
         "weather" | "network" | "todo" | "agenda" | "recent" | "notifs" => &[1, 2, 3],
         "news" | "sports" | "flipclock" => &[2, 3],
         "stocks" => &[1, 2, 3],

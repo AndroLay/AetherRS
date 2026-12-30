@@ -128,8 +128,32 @@ pub(super) fn x_network(c: &mut Cx) {
     c.bg = Some("open:ms-settings:network".into());
 }
 
+/// Small storage card: how full the disk with Windows is.
+fn x_storage_small(c: &mut Cx) {
+    let own = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+    let disk = extra().drives.iter().find(|d| d.name.eq_ignore_ascii_case(&own)).map(|d| (d.free, d.total.max(1)));
+    let r = c.wd() - 14.0;
+    let used = disk.map_or(0.0, |(free, all)| 1.0 - free as f32 / all as f32);
+    let k = c.tint(if used > 0.92 { RED } else if used > 0.80 { ORANGE } else { BLUE });
+    c.t(&format!("Disk {own}"), 12.0, SEMI, Al::L, [15.0, 12.0, r, 29.0], k);
+    let shown = if disk.is_some() { format!("{:.0}%", used * 100.0) } else { "…".into() };
+    c.t(&shown, 32.0, SEMI, Al::L, [14.0, 27.0, r, 67.0], c.pal.text);
+    if let Some((free, _)) = disk {
+        c.t(&format!("{} free", wl::size_text(free)), 12.0, REG, Al::L, [15.0, 96.0, r, 114.0], c.pal.sub);
+    }
+    let (l, rr, t) = (sf(15.0), sf(r), sf(122.0));
+    fill_rr(l, t, rr, t + sf(6.0), sf(3.0), fade(c.pal.text, 0.12), 1.0);
+    if used > 0.0 {
+        fill_rr(l, t, l + ((rr - l) * used).max(sf(6.0)), t + sf(6.0), sf(3.0), k, 1.0);
+    }
+    c.bg = Some(format!("wx:drive:{own}"));
+}
+
 pub(super) fn x_storage(c: &mut Cx) {
     feed_want(Feed::Drives);
+    if c.wd() < 200.0 {
+        return x_storage_small(c);
+    }
     let drives = extra().drives.clone();
     let r = c.wd() - 16.0;
     c.t("Storage", 12.0, SEMI, Al::L, [16.0, 11.0, r, 28.0], c.pal.text);
