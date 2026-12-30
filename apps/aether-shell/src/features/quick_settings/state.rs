@@ -1,5 +1,6 @@
 //! What Quick Settings remembers while it is open, without Windows.
 
+use aether_shell_core::qs_ops::DisplaySummary;
 use aether_shell_core::secret::Secret;
 
 use super::brightness::Brightness;
@@ -70,6 +71,14 @@ pub struct State {
     /// The sound page: its lists, and left and right of the programs' sliders.
     pub sound: Option<Rc<Sound>>,
     pub app_bar: (f32, f32),
+    /// Left and right of the slider for warmth.
+    pub warmth_bar: (f32, f32),
+    /// The screen, which screens are used, and the printers, as Windows gave them when the page was opened.
+    pub screen: Option<DisplaySummary>,
+    pub projecting: i32,
+    pub printers: Vec<String>,
+    /// (power mode, a plan of its own); -1 = not read.
+    pub power: (i32, bool),
     /// The PIN that is being typed for a new Bluetooth device.
     pub pin: Secret,
     /// Signing in to a VPN.
@@ -112,6 +121,11 @@ impl State {
         bri_row: (0.0, 0.0),
         sound: None,
         app_bar: (0.0, 0.0),
+        warmth_bar: (0.0, 0.0),
+        screen: None,
+        projecting: 0,
+        printers: Vec::new(),
+        power: (-1, false),
         pin: Secret::NEW,
         login: Login::NEW,
         form: Form::NEW,
@@ -135,6 +149,13 @@ impl State {
         self.page = page;
         self.page_scroll = Scroll { last: Some(now), ..Scroll::NEW };
         self.opened = Some(now);
+    }
+
+    /// A page opens or closes, or a form is done: nothing half typed or half confirmed stays.
+    pub fn forget_typed(&mut self) {
+        self.form.end();
+        self.sure.clear();
+        self.plain = false;
     }
 
     pub fn close_page(&mut self) {

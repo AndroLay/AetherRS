@@ -1,19 +1,22 @@
 //! Quick Settings: the switches, brightness and volume, and a page for everything that has more to choose.
 //! `README.md` in this folder says what it owns.
 
+mod access;
 mod bluetooth;
 mod brightness;
 mod form;
 pub mod layout;
 mod levels;
-mod more;
+mod night;
 pub mod pages;
 mod parts;
 #[cfg(debug_assertions)]
 pub mod preview;
 pub mod radio;
+mod screen;
 mod sound;
 mod state;
+mod switches;
 mod tiles;
 mod view;
 mod vpn;

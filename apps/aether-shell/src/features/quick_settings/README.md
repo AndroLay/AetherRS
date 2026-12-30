@@ -18,8 +18,11 @@ opens Windows' Settings, except connecting a wireless display: Windows gives tha
 | `bluetooth.rs` | the Bluetooth page: devices, pairing, searching |
 | `sound.rs` | the sound page: devices, and the volume of every program |
 | `vpn.rs` | the VPN page: connections, signing in, adding, removing |
-| `pages.rs` | the pages: projecting, display, Night Light, accessibility, nearby, devices |
-| `more.rs` | more pages: colours, airplane mode, hotspot, power, privacy |
+| `pages.rs` | the frame around a page: header, scrolling, and who gets a key, a click or a drag |
+| `screen.rs` | the pages for refresh rate and orientation, and which screens are used |
+| `night.rs` | the Night Light page: warmth and hours |
+| `access.rs` | the pages for accessibility, nearby sharing, and connected devices |
+| `switches.rs` | the pages for colours, airplane mode, hotspot, power, microphone and location |
 | `preview.rs` | pictures with made-up data (debug builds only) |
 
 What talks to Bluetooth, VPN and the hotspot is in `crates/aether-shell-core/src/qs_ops.rs`.
@@ -34,3 +37,5 @@ What talks to Bluetooth, VPN and the hotspot is in `crates/aether-shell-core/src
 - Without a screen that can be dimmed there is no slider and no thread.
 - Bluetooth looks for devices on its own only while none is connected: a headset would stutter.
 - The panel closes the page first (typed text, a pairing that waits), then the brightness thread.
+- A password or PIN is a `Secret` and erases itself. Drawing gets dots, never the text.
+- Windows is asked before or after the state is borrowed, never meanwhile; a text field works on a copy that is taken out.

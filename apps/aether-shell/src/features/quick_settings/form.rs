@@ -6,7 +6,8 @@ use aether_shell_core::secret::wipe;
 
 use super::pages::*;
 use super::parts::*;
-use super::{more, repaint, vpn, with};
+use super::state::State;
+use super::{repaint, switches, vpn, with};
 use crate::shell::prelude::*;
 
 const FIELD: i32 = 870; // text fields, 870..=874
@@ -102,9 +103,9 @@ fn order(sub: i32) -> &'static [usize] {
 
 fn save(sub: i32) {
     let Some(mut f) = with(|s| s.form.text.take()) else { return };
-    if if sub == SUB_HOTSPOT { more::hotspot_save(&f) } else { vpn::save(&f) } {
+    if if sub == SUB_HOTSPOT { switches::hotspot_save(&f) } else { vpn::save(&f) } {
         f.iter_mut().for_each(wipe);
-        more::closed();
+        with(State::forget_typed);
     } else {
         with(|s| s.form.text = Some(f));
     }
@@ -114,7 +115,7 @@ fn save(sub: i32) {
 pub fn activate(sub: i32, id: i32) -> bool {
     match id {
         SAVE => save(sub),
-        CANCEL => more::closed(),
+        CANCEL => with(State::forget_typed),
         FIELD..=874 => with(|s| s.form.at = (id - FIELD) as usize),
         _ => return false,
     }
@@ -143,7 +144,7 @@ pub fn key(sub: i32, vk: u16) -> bool {
         return false;
     }
     if vk == VK_ESCAPE.0 {
-        more::closed();
+        with(State::forget_typed);
     } else if vk == VK_RETURN.0 {
         save(sub);
     } else if vk == VK_TAB.0 {

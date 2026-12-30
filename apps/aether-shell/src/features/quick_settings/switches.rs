@@ -1,39 +1,32 @@
-//! More pages inside Quick Settings, so nothing there has to open Windows' Settings: colors, airplane mode, hotspot, power,
-//! microphone and location, the schedule of night light, and adding a VPN. Drawn like the pages in `pages.rs`.
+//! The pages that are mostly switches: colours, airplane mode, hotspot, power, microphone and location.
 
 use crate::shell::prelude::*;
 use super::tiles::*;
 use super::form::{self, field, two};
 use super::parts::*;
-use super::{radio, repaint, vpn, with};
+use super::state::State;
+use super::{night, radio, repaint, vpn, with};
 use super::pages::*;
-use crate::shell::{nightlight, qs_link, qs_ops, theme_fade};
+use crate::shell::{qs_link, qs_ops, theme_fade};
 use crate::features::power;
-use crate::sync::SyncCell;
 
 // Ids of this file; the others of 851..=899 are in `parts.rs`, `form.rs` and `vpn.rs`.
-const STEP: i32 = 876; // minus and plus of the hours, 876..=879
 const MORE: i32 = 880;
 const SHOW: i32 = 884;
 
-/// (power mode, plan of its own), read when the page opens.
-static POWER: SyncCell<Cell<(i32, bool)>> = SyncCell::new(Cell::new((-1, false)));
-
 pub fn opened(sub: i32) {
-    closed();
+    with(State::forget_typed);
     match sub {
         SUB_HOTSPOT => qs_link::hotspot_refresh(),
-        SUB_POWER => POWER.set(power::mode()),
+        SUB_POWER => read_power(),
         _ => {}
     }
 }
 
-pub fn closed() {
-    with(|s| {
-        s.form.end();
-        s.sure.clear();
-        s.plain = false;
-    });
+/// Not while the state is borrowed: Windows is asked.
+fn read_power() {
+    let now = power::mode();
+    with(|s| s.power = now);
 }
 
 /// Title, line below it, and the switch in the header if there is one.
@@ -110,7 +103,7 @@ pub fn draw(sub: i32, l: f32, r: f32, y: &mut f32, t: f32, b: f32) {
         SUB_POWER => {
             row(&a, y, 0xE83F, "Battery saver", "Always while the PC runs on battery", qs_ops::battery_saver_on(), ROW);
             label(&a, y, "Power mode");
-            let (mode, own) = POWER.get();
+            let (mode, own) = with(|s| s.power);
             if own || mode < 0 {
                 note(&a, y, "A power plan of its own is active. It has no modes to choose from.");
             } else {
@@ -154,35 +147,6 @@ fn hotspot(a: &At, y: &mut f32) {
     *y += sf(42.0);
 }
 
-/// Below the slider of the night light page.
-pub fn night_schedule(l: f32, r: f32, y: &mut f32, t: f32, b: f32) {
-    let a = At { l, r, t, b };
-    let pal = *PALETTE.borrow();
-    let (on, from, to) = nightlight::schedule();
-    row(&a, y, 0xE823, "On a schedule", "Switches on and off by itself", on, ROW);
-    if !on {
-        return;
-    }
-    let mid = (l + r) * 0.5;
-    for (i, (what, h)) in [("From", from), ("To", to)].into_iter().enumerate() {
-        let (x0, x1) = if i == 0 { (l, mid - sf(4.0)) } else { (mid + sf(4.0), r) };
-        let e = *y + sf(38.0);
-        draw_card(x0, *y, x1, e, sf(10.0), pal.chip, pal.line);
-        text(what, TF_SUB.borrow().as_ref(), x0 + sf(12.0), *y, x0 + sf(56.0), e, pal.sub, 1.0);
-        let id = STEP + i as i32 * 2;
-        for (k, (g, x)) in [(0xE738u16, x1 - sf(106.0)), (0xE710, x1 - sf(20.0))].into_iter().enumerate() {
-            let me = id + k as i32;
-            if PAN_HOV.get() == me {
-                fill_rr(x - sf(14.0), *y + sf(5.0), x + sf(14.0), e - sf(5.0), sf(7.0), pal.hover, 1.0);
-            }
-            hit(&a, x - sf(16.0), *y, x + sf(16.0), e, me);
-            glyph(g, TF_GLYPH_SM.borrow().as_ref(), x, (*y + e) * 0.5, sf(8.0), pal.glyph, 1.0);
-        }
-        text(&format!("{h:02}:00"), TF_SSC.borrow().as_ref(), x1 - sf(90.0), *y, x1 - sf(36.0), e, pal.text, 1.0);
-    }
-    *y += sf(48.0);
-}
-
 /// Saves name and password of the hotspot.
 pub fn hotspot_save([name, password, ..]: &form::Text) -> bool {
     qs_link::hotspot_name(name.clone(), password.clone());
@@ -191,7 +155,6 @@ pub fn hotspot_save([name, password, ..]: &form::Text) -> bool {
 
 /// A click on one of this file's ids.
 pub fn activate(sub: i32, id: i32) {
-    let nth = |from: i32| (id - from) as usize;
     if !(vpn::REMOVE..=vpn::REMOVE + 14).contains(&id) {
         with(|s| s.sure.clear());
     }
@@ -216,23 +179,14 @@ pub fn activate(sub: i32, id: i32) {
         (SUB_POWER, ROW) => qs_toggle_saver(),
         (SUB_POWER, PICK..=862) => {
             let _ = power::set_mode(id - PICK);
-            POWER.set(power::mode());
+            read_power();
         }
         (SUB_PRIVACY, ROW) => {
             qs_toggle_consent(QS_MIC_SUB);
             qs_ops::set_mic_endpoint_mute(!qs_consent_allowed(QS_MIC_SUB));
         }
         (SUB_PRIVACY, _) => qs_toggle_consent(QS_LOC_SUB),
-        (SUB_NIGHT, ROW) => {
-            let (on, a, b) = nightlight::schedule();
-            nightlight::set_schedule(!on, a, b);
-        }
-        (SUB_NIGHT, STEP..=879) => {
-            let (on, mut a, mut b) = nightlight::schedule();
-            let by = if nth(STEP) % 2 == 0 { -1 } else { 1 };
-            if nth(STEP) < 2 { a += by } else { b += by }
-            nightlight::set_schedule(on, a, b);
-        }
+        (SUB_NIGHT, _) => night::activate(id),
         (SUB_HOTSPOT, SHOW) => with(|s| s.plain = !s.plain),
         (SUB_HOTSPOT, ADD) => {
             let h = qs_link::hotspot();

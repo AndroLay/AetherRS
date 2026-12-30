@@ -1,32 +1,22 @@
-//! In-place Quick Settings sub-panels styled to match the Ethernet & Wi-Fi flyout (`features/wifi`):
-//! - `SUB_BT`: Bluetooth (Scan, Connect/Disconnect, Unpair, and full inline PIN/Passkey/Confirm auth)
-//! - `SUB_AUDIO`: Sound output switcher (`IPolicyConfig`) + Per-App Volume Mixer
-//! - `SUB_VPN`: Windows RAS VPN switcher + inline username/password login prompt
-//! - `SUB_PROJECT`: Native multi-display topology (`SetDisplayConfig`)
-//! - `SUB_DISPLAY`: Monitor resolution, refresh rate & orientation switcher
-//! - `SUB_NIGHT`: Native Night Light toggle + live Kelvin color temperature slider
-//! - `SUB_ACCESS`: Real Accessibility toggles (Magnifier, Color filters, High contrast, Narrator, Sticky keys, Mono audio)
-//! - `SUB_NEARBY`: Nearby sharing mode selector (Off / My devices only / Everyone nearby)
-//! - `SUB_DEVICES`: Connected devices & installed printers overview
+//! The frame around every page: opening and closing, the header, scrolling, and which page gets a key, a click or a drag.
+//! The pages themselves are in the files beside this one.
 //!
 //! Everything is done in the panel; Windows' own Settings are not opened. The one exception is connecting a wireless
 //! display: Windows gives that list to nobody but itself.
 
-use std::cell::{Cell, RefCell};
 use std::time::Instant;
 
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 
 use crate::shell::prelude::*;
-use crate::shell::qs_ops::{self, DisplaySummary, ProjectMode};
-use crate::sync::SyncCell;
+use crate::shell::qs_ops;
 
 use aether_shell_core::secret::Secret;
 
 use super::state::{slide_ms, State};
 use super::parts::*;
 use super::vpn::Login;
-use super::{bluetooth, form, radio, sound, vpn, with};
+use super::{access, bluetooth, form, night, radio, repaint, screen, sound, switches, vpn, with};
 
 pub const SUB_NONE: i32 = 0;
 pub const SUB_BT: i32 = 1;
@@ -38,7 +28,7 @@ pub const SUB_NIGHT: i32 = 6;
 pub const SUB_ACCESS: i32 = 7;
 pub const SUB_NEARBY: i32 = 8;
 pub const SUB_DEVICES: i32 = 9;
-// The pages from here on are in `more.rs`.
+// The pages from here on are in `switches.rs`.
 pub const SUB_DARK: i32 = 11;
 pub const SUB_AIR: i32 = 12;
 pub const SUB_HOTSPOT: i32 = 13;
@@ -71,17 +61,6 @@ pub const SUB_ID_NEARBY_BASE: i32 = 843; // 843..845
 pub const SUB_ID_VPN_USER_BOX: i32 = 846;
 pub const SUB_ID_VPN_PASS_BOX: i32 = 847;
 
-static NIGHT_BAR_L: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
-static NIGHT_BAR_R: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
-
-// Inline text input state (Bluetooth PIN/Passkey & VPN Username/Password)
-
-// Cached snapshots for sub-panels
-
-static DISP_INFO: SyncCell<RefCell<Option<DisplaySummary>>> = SyncCell::new(RefCell::new(None));
-static PROJ_MODE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-static PRINTERS: SyncCell<RefCell<Vec<String>>> = SyncCell::new(RefCell::new(Vec::new()));
-
 fn page() -> i32 {
     with(|s| s.page)
 }
@@ -97,7 +76,7 @@ pub fn close() {
         s.login = Login::NEW;
     });
     qs_ops::bt_cancel_auth();
-    super::more::closed();
+    with(State::forget_typed);
 }
 
 pub fn open(sub: i32) {
@@ -106,24 +85,22 @@ pub fn open(sub: i32) {
         s.pin = Secret::NEW;
         s.login.end();
     });
-    super::more::opened(sub);
+    switches::opened(sub);
     match sub {
         SUB_BT => bluetooth::opened(),
         SUB_AUDIO => sound::refresh(),
         SUB_VPN => qs_ops::vpn_refresh(),
-        SUB_PROJECT => PROJ_MODE.set(qs_ops::project_current_mode() as i32),
-        SUB_DISPLAY => *DISP_INFO.borrow_mut() = Some(qs_ops::display_query()),
+        SUB_PROJECT => screen::read_projecting(),
+        SUB_DISPLAY => screen::read(),
         SUB_DEVICES => {
             qs_ops::bt_refresh_fast();
             sound::refresh();
-            *PRINTERS.borrow_mut() = qs_ops::list_printers();
+            access::read_printers();
         }
         _ => {}
     }
     panel_area::ask(Ask::Animate);
-    if !PAN.get().0.is_null() {
-        w12_invalidate(PAN.get(), None, false);
-    }
+    repaint();
 }
 
 /// The page alone, without asking Windows for anything.
@@ -132,8 +109,13 @@ pub fn sample_open(sub: i32) {
     with(|s| {
         s.close_page();
         s.page = sub;
+        s.screen = Some(sample_screen());
     });
-    *DISP_INFO.borrow_mut() = Some(DisplaySummary { width: 1920, height: 1200, hz: 144, orientation: 0, avail_hz: vec![60, 90, 120, 144] });
+}
+
+#[cfg(debug_assertions)]
+fn sample_screen() -> qs_ops::DisplaySummary {
+    qs_ops::DisplaySummary { width: 1920, height: 1200, hz: 144, orientation: 0, avail_hz: vec![60, 90, 120, 144] }
 }
 
 pub fn is_sub_id(id: i32) -> bool {
@@ -205,9 +187,7 @@ fn clip_pop() {
     }
 }
 
-// ============================================================================
-// Drawing (Ethernet & Wi-Fi visual language across all sub-panels)
-// ============================================================================
+// ---- Drawing
 
 pub fn draw(w: f32, h: f32) {
     let sub = page();
@@ -251,22 +231,10 @@ pub fn draw(w: f32, h: f32) {
             ("VPN", sub_s, false, false)
         }
         SUB_PROJECT => ("Project", "Which screens are used".into(), false, false),
-        SUB_DISPLAY => {
-            let sub_s = DISP_INFO
-                .borrow()
-                .as_ref()
-                .map(|d| format!("{} × {} · {} Hz", d.width, d.height, d.hz))
-                .unwrap_or_else(|| "Primary display".into());
-            ("Display", sub_s, false, false)
-        }
+        SUB_DISPLAY => ("Display", screen::header(), false, false),
         SUB_NIGHT => {
-            let on = crate::shell::nightlight::is_on();
-            let sub_s = if on {
-                format!("On · {}K warm tint", crate::shell::nightlight::current_kelvin())
-            } else {
-                "Off".into()
-            };
-            ("Night light", sub_s, true, on)
+            let (st, on) = night::header();
+            ("Night light", st, true, on)
         }
         SUB_ACCESS => ("Accessibility", "Seeing, hearing, and typing".into(), false, false),
         SUB_NEARBY => {
@@ -280,7 +248,7 @@ pub fn draw(w: f32, h: f32) {
         }
         SUB_DEVICES => ("Devices", "Audio, Bluetooth & printers".into(), false, false),
         _ => {
-            let (t, s, on) = super::more::header(sub);
+            let (t, s, on) = switches::header(sub);
             (t, s, on.is_some(), on.unwrap_or(false))
         }
     };
@@ -335,16 +303,13 @@ pub fn draw(w: f32, h: f32) {
         SUB_BT => bluetooth::draw(lx, rx, &mut cy_pos, body_top, body_bot),
         SUB_AUDIO => sound::draw(lx, rx, &mut cy_pos, body_top, body_bot),
         SUB_VPN => vpn::draw(lx, rx, &mut cy_pos, body_top, body_bot),
-        SUB_PROJECT => draw_project_body(lx, rx, &mut cy_pos),
-        SUB_DISPLAY => draw_display_body(lx, rx, &mut cy_pos),
-        SUB_NIGHT => {
-            draw_night_body(lx, rx, &mut cy_pos);
-            super::more::night_schedule(lx, rx, &mut cy_pos, body_top, body_bot);
-        }
-        SUB_ACCESS => draw_access_body(lx, rx, &mut cy_pos),
-        SUB_NEARBY => draw_nearby_body(lx, rx, &mut cy_pos),
-        SUB_DEVICES => draw_devices_body(lx, rx, &mut cy_pos),
-        _ => super::more::draw(sub, lx, rx, &mut cy_pos, body_top, body_bot),
+        SUB_PROJECT => screen::draw_project(lx, rx, &mut cy_pos),
+        SUB_DISPLAY => screen::draw_display(lx, rx, &mut cy_pos),
+        SUB_NIGHT => night::draw(lx, rx, &mut cy_pos, body_top, body_bot),
+        SUB_ACCESS => access::draw(lx, rx, &mut cy_pos),
+        SUB_NEARBY => access::draw_nearby(lx, rx, &mut cy_pos),
+        SUB_DEVICES => access::draw_devices(lx, rx, &mut cy_pos),
+        _ => switches::draw(sub, lx, rx, &mut cy_pos, body_top, body_bot),
     }
 
     clip_pop();
@@ -362,222 +327,7 @@ pub fn draw(w: f32, h: f32) {
     }
 }
 
-fn draw_project_body(lx: f32, rx: f32, y: &mut f32) {
-    let pal = *PALETTE.borrow();
-    let cur = PROJ_MODE.get();
-    let items: [(i32, u16, &str, &str); 4] = [
-        (0, 0xE7F4, "PC screen only", "Show display on primary screen only"),
-        (1, 0xE7F8, "Duplicate", "Mirror the same screen on both displays"),
-        (2, 0xE7F7, "Extend", "Span your desktop across displays"),
-        (3, 0xE7F3, "Second screen only", "Show display on external monitor only"),
-    ];
-    for (idx, ic, title, sub) in items {
-        let id = SUB_ID_PROJ_BASE + idx;
-        let r1 = *y + sf(58.0);
-        let cy = (*y + r1) * 0.5;
-        let active = cur == idx;
-        draw_card(lx, *y, rx, r1, sf(12.0), pal.chip, if active { pal.accent } else { pal.line });
-        if active {
-            fill_rr(lx + sf(3.0), *y + sf(10.0), lx + sf(6.0), r1 - sf(10.0), sf(2.0), pal.accent, 1.0);
-        }
-        pan_hover(lx, *y, rx, r1, sf(12.0), id);
-        glyph(ic, TF_GLYPH.borrow().as_ref(), lx + sf(26.0), cy, sf(12.0), if active { pal.accent_ink } else { pal.glyph }, 1.0);
-        let fmt = if active { TF_BS.borrow() } else { TF_S.borrow() };
-        text(title, fmt.as_ref(), lx + sf(50.0), *y + sf(9.0), rx - sf(28.0), *y + sf(29.0), pal.text, 1.0);
-        text(sub, TF_SUB.borrow().as_ref(), lx + sf(50.0), *y + sf(29.0), rx - sf(28.0), r1 - sf(6.0), pal.sub, 1.0);
-        if active {
-            glyph(0xE73E, TF_GLYPH_SM.borrow().as_ref(), rx - sf(16.0), cy, sf(9.0), pal.accent_ink, 1.0);
-        }
-        *y = r1 + sf(8.0);
-    }
-    draw_cast_body(lx, rx, y);
-}
-
-fn draw_display_body(lx: f32, rx: f32, y: &mut f32) {
-    let pal = *PALETTE.borrow();
-    let info = DISP_INFO.borrow().clone().unwrap_or(DisplaySummary {
-        width: 0,
-        height: 0,
-        hz: 60,
-        orientation: 0,
-        avail_hz: vec![60],
-    });
-
-    text("Refresh rate", TF_SUB.borrow().as_ref(), lx + sf(2.0), *y, rx, *y + sf(16.0), pal.sub, 1.0);
-    *y += sf(20.0);
-
-    let hz_list: Vec<u32> = info.avail_hz.iter().copied().take(8).collect();
-    let cols = 3usize;
-    let gap = sf(8.0);
-    let cw = (rx - lx - gap * (cols as f32 - 1.0)) / cols as f32;
-    let ch = sf(38.0);
-    for (i, hz) in hz_list.iter().enumerate() {
-        let col = i % cols;
-        let row = i / cols;
-        let x0 = lx + col as f32 * (cw + gap);
-        let y0 = *y + row as f32 * (ch + gap);
-        let active = *hz == info.hz;
-        let id = SUB_ID_DISP_HZ_BASE + i as i32;
-        if active {
-            fill_rr(x0, y0, x0 + cw, y0 + ch, sf(10.0), pal.accent, 1.0);
-            pan_hover(x0, y0, x0 + cw, y0 + ch, sf(10.0), id);
-            text(&format!("{hz} Hz"), TF_SC.borrow().as_ref(), x0, y0, x0 + cw, y0 + ch, QS_ON_INK, 1.0);
-        } else {
-            draw_card(x0, y0, x0 + cw, y0 + ch, sf(10.0), pal.chip, pal.line);
-            pan_hover(x0, y0, x0 + cw, y0 + ch, sf(10.0), id);
-            text(&format!("{hz} Hz"), TF_SC.borrow().as_ref(), x0, y0, x0 + cw, y0 + ch, pal.text, 1.0);
-        }
-    }
-    let rows = (hz_list.len().max(1) + cols - 1) / cols;
-    *y += rows as f32 * (ch + gap) + sf(8.0);
-
-    text("Display orientation", TF_SUB.borrow().as_ref(), lx + sf(2.0), *y, rx, *y + sf(16.0), pal.sub, 1.0);
-    *y += sf(20.0);
-
-    let oris = [(0u32, "Landscape"), (1, "Portrait"), (2, "Landscape (flipped)"), (3, "Portrait (flipped)")];
-    for (o, label) in oris {
-        let id = SUB_ID_DISP_ORI_BASE + o as i32;
-        let r1 = *y + sf(40.0);
-        let active = info.orientation == o;
-        if active {
-            draw_card(lx, *y, rx, r1, sf(10.0), pal.chip, pal.accent);
-        } else {
-            draw_card(lx, *y, rx, r1, sf(10.0), pal.chip, pal.line);
-        }
-        pan_hover(lx, *y, rx, r1, sf(10.0), id);
-        let fmt = if active { TF_BS.borrow() } else { TF_S.borrow() };
-        text(label, fmt.as_ref(), lx + sf(14.0), *y, rx - sf(28.0), r1, pal.text, 1.0);
-        if active {
-            glyph(0xE73E, TF_GLYPH_SM.borrow().as_ref(), rx - sf(16.0), (*y + r1) * 0.5, sf(9.0), pal.accent_ink, 1.0);
-        }
-        *y = r1 + sf(6.0);
-    }
-}
-
-fn draw_night_body(lx: f32, rx: f32, y: &mut f32) {
-    let pal = *PALETTE.borrow();
-    let on = crate::shell::nightlight::is_on();
-    let kelvin = crate::shell::nightlight::chosen_kelvin().clamp(1500, 6500);
-    // Warmth fraction: 0.0 = 6500K (cool), 1.0 = 1500K (warmest)
-    let warmth = (6500.0 - kelvin as f32) / (6500.0 - 1500.0);
-
-    let c1 = *y + sf(86.0);
-    draw_card(lx, *y, rx, c1, sf(12.0), pal.chip, pal.line);
-    text("Color temperature", TF_BS.borrow().as_ref(), lx + sf(14.0), *y + sf(12.0), rx - sf(70.0), *y + sf(32.0), pal.text, 1.0);
-    text(&format!("{kelvin}K"), TF_BS.borrow().as_ref(), rx - sf(70.0), *y + sf(12.0), rx - sf(14.0), *y + sf(32.0), pal.accent_ink, 1.0);
-
-    let bl = lx + sf(16.0);
-    let br = rx - sf(16.0);
-    NIGHT_BAR_L.set(bl);
-    NIGHT_BAR_R.set(br);
-    let scy = *y + sf(52.0);
-    pan_hit(bl - sf(8.0), scy - sf(14.0), br + sf(8.0), scy + sf(14.0), SUB_ID_NIGHT_SLIDER);
-    draw_slider_track(bl, br, scy, warmth, !on, SUB_ID_NIGHT_SLIDER);
-
-    text("Cool (6500K)", TF_SUB.borrow().as_ref(), bl, *y + sf(64.0), (bl + br) * 0.5, c1 - sf(4.0), pal.sub, 1.0);
-    text("Warm (1500K)", TF_SUB.borrow().as_ref(), (bl + br) * 0.5, *y + sf(64.0), br, c1 - sf(4.0), pal.sub, 1.0);
-    *y = c1 + sf(12.0);
-
-}
-
-fn draw_access_body(lx: f32, rx: f32, y: &mut f32) {
-    let pal = *PALETTE.borrow();
-    let items: [(i32, u16, &str, bool); 7] = [
-        (0, 0xE71E, "Magnifier", qs_ops::acc_magnifier_on()),
-        (1, 0xE790, "Color filters", qs_ops::acc_color_filter_on()),
-        (2, 0xE793, "High contrast", qs_ops::acc_high_contrast_on()),
-        (3, 0xE720, "Narrator", qs_ops::acc_narrator_on()),
-        (4, 0xE765, "Sticky keys", qs_ops::acc_sticky_keys_on()),
-        (5, 0xE767, "Mono audio", qs_ops::acc_mono_audio_on()),
-        (6, 0xE7F0, "Live captions", qs_ops::live_captions_on()),
-    ];
-    for (idx, ic, label, on) in items {
-        let id = SUB_ID_ACC_BASE + idx;
-        let r1 = *y + sf(44.0);
-        let cy = (*y + r1) * 0.5;
-        draw_card(lx, *y, rx, r1, sf(11.0), pal.chip, pal.line);
-        glyph(ic, TF_GLYPH.borrow().as_ref(), lx + sf(24.0), cy, sf(11.0), if on { pal.accent_ink } else { pal.glyph }, 1.0);
-        text(label, TF_S.borrow().as_ref(), lx + sf(46.0), *y, rx - sf(64.0), r1, pal.text, 1.0);
-        draw_toggle(rx - sf(28.0), cy, on, id);
-        *y = r1 + sf(6.0);
-    }
-}
-
-fn draw_nearby_body(lx: f32, rx: f32, y: &mut f32) {
-    let pal = *PALETTE.borrow();
-    let cur = qs_ops::nearby_level();
-    let items = [
-        (0u32, "Off", "Disable nearby sharing"),
-        (1, "My devices only", "Share with devices signed in with your account"),
-        (2, "Everyone nearby", "Share and receive content with anyone nearby"),
-    ];
-    for (lvl, title, sub) in items {
-        let id = SUB_ID_NEARBY_BASE + lvl as i32;
-        let r1 = *y + sf(56.0);
-        let cy = (*y + r1) * 0.5;
-        let active = cur == lvl;
-        draw_card(lx, *y, rx, r1, sf(12.0), pal.chip, if active { pal.accent } else { pal.line });
-        pan_hover(lx, *y, rx, r1, sf(12.0), id);
-        let fmt = if active { TF_BS.borrow() } else { TF_S.borrow() };
-        text(title, fmt.as_ref(), lx + sf(14.0), *y + sf(8.0), rx - sf(28.0), *y + sf(28.0), pal.text, 1.0);
-        text(sub, TF_SUB.borrow().as_ref(), lx + sf(14.0), *y + sf(28.0), rx - sf(28.0), r1 - sf(6.0), pal.sub, 1.0);
-        if active {
-            glyph(0xE73E, TF_GLYPH_SM.borrow().as_ref(), rx - sf(16.0), cy, sf(9.0), pal.accent_ink, 1.0);
-        }
-        *y = r1 + sf(8.0);
-    }
-}
-
-fn draw_devices_body(lx: f32, rx: f32, y: &mut f32) {
-    let pal = *PALETTE.borrow();
-
-    text("Connected Bluetooth", TF_SUB.borrow().as_ref(), lx + sf(2.0), *y, rx, *y + sf(16.0), pal.sub, 1.0);
-    *y += sf(20.0);
-    let bts: Vec<_> = qs_ops::bt_devices().into_iter().filter(|d| d.connected).collect();
-    if bts.is_empty() {
-        draw_card(lx, *y, rx, *y + sf(38.0), sf(10.0), pal.chip, pal.line);
-        text("No active Bluetooth devices", TF_S.borrow().as_ref(), lx + sf(14.0), *y, rx - sf(14.0), *y + sf(38.0), pal.sub, 1.0);
-        *y += sf(46.0);
-    } else {
-        for d in bts.iter().take(3) {
-            let r1 = *y + sf(40.0);
-            draw_card(lx, *y, rx, r1, sf(10.0), pal.chip, pal.line);
-            glyph(d.glyph, TF_GLYPH.borrow().as_ref(), lx + sf(22.0), (*y + r1) * 0.5, sf(10.5), pal.accent_ink, 1.0);
-            text(crate::lang::keep(&d.name), TF_S.borrow().as_ref(), lx + sf(42.0), *y, rx - sf(12.0), r1, pal.text, 1.0);
-            *y = r1 + sf(6.0);
-        }
-        *y += sf(4.0);
-    }
-
-    text("Printers", TF_SUB.borrow().as_ref(), lx + sf(2.0), *y, rx, *y + sf(16.0), pal.sub, 1.0);
-    *y += sf(20.0);
-    let printers = PRINTERS.borrow();
-    if printers.is_empty() {
-        draw_card(lx, *y, rx, *y + sf(38.0), sf(10.0), pal.chip, pal.line);
-        text("No printers installed", TF_S.borrow().as_ref(), lx + sf(14.0), *y, rx - sf(14.0), *y + sf(38.0), pal.sub, 1.0);
-    } else {
-        for p in printers.iter().take(5) {
-            let r1 = *y + sf(40.0);
-            draw_card(lx, *y, rx, r1, sf(10.0), pal.chip, pal.line);
-            glyph(0xE749, TF_GLYPH.borrow().as_ref(), lx + sf(22.0), (*y + r1) * 0.5, sf(10.5), pal.glyph, 1.0);
-            text(p, TF_S.borrow().as_ref(), lx + sf(42.0), *y, rx - sf(12.0), r1, pal.text, 1.0);
-            *y = r1 + sf(6.0);
-        }
-    }
-}
-
-/// Windows lets no other program see or connect wireless displays, so its own window does it.
-fn draw_cast_body(lx: f32, rx: f32, y: &mut f32) {
-    let pal = *PALETTE.borrow();
-    text("Wireless displays", TF_SUB.borrow().as_ref(), lx + sf(2.0), *y, rx, *y + sf(16.0), pal.sub, 1.0);
-    *y += sf(20.0);
-    draw_pill_btn(lx, *y, rx, *y + sf(34.0), "Connect to a wireless display (Windows' window)", false, SUB_ID_CAST_CONNECT);
-    *y += sf(42.0);
-}
-
-// ============================================================================
-// Activation & Slider Drag Handling
-// ============================================================================
+// ---- Activation & Slider Drag Handling
 
 /// The page of AetherRS Settings that belongs to a page of Quick Settings.
 fn settings_page(sub: i32) -> &'static str {
@@ -599,9 +349,7 @@ pub fn activate(id: i32) -> bool {
     match id {
         SUB_ID_BACK => {
             close();
-            if !PAN.get().0.is_null() {
-                w12_invalidate(PAN.get(), None, false);
-            }
+            repaint();
             return true;
         }
         SUB_ID_SET => {
@@ -614,11 +362,9 @@ pub fn activate(id: i32) -> bool {
             } else if sub == SUB_NIGHT {
                 let _ = crate::shell::nightlight::toggle();
             } else {
-                super::more::switch(sub);
+                switches::switch(sub);
             }
-            if !PAN.get().0.is_null() {
-                w12_invalidate(PAN.get(), None, false);
-            }
+            repaint();
             return true;
         }
         SUB_ID_CAST_CONNECT => {
@@ -627,7 +373,7 @@ pub fn activate(id: i32) -> bool {
             return true;
         }
         851..=899 => {
-            super::more::activate(sub, id);
+            switches::activate(sub, id);
             return true;
         }
         _ => {}
@@ -637,56 +383,9 @@ pub fn activate(id: i32) -> bool {
         return true;
     }
 
-    if (SUB_ID_PROJ_BASE..SUB_ID_PROJ_BASE + 4).contains(&id) {
-        let mode = match id - SUB_ID_PROJ_BASE {
-            0 => ProjectMode::Internal,
-            1 => ProjectMode::Clone,
-            2 => ProjectMode::Extend,
-            _ => ProjectMode::External,
-        };
-        if qs_ops::project_apply(mode) {
-            PROJ_MODE.set(mode as i32);
-        }
-        return true;
+    if !screen::activate(id) {
+        access::activate(id);
     }
-
-    if (SUB_ID_DISP_HZ_BASE..SUB_ID_DISP_HZ_BASE + 8).contains(&id) {
-        let idx = (id - SUB_ID_DISP_HZ_BASE) as usize;
-        let hz = DISP_INFO.borrow().as_ref().and_then(|d| d.avail_hz.get(idx).copied());
-        if let Some(h) = hz {
-            if qs_ops::display_set_hz(h) {
-                *DISP_INFO.borrow_mut() = Some(qs_ops::display_query());
-            }
-        }
-        return true;
-    }
-
-    if (SUB_ID_DISP_ORI_BASE..SUB_ID_DISP_ORI_BASE + 4).contains(&id) {
-        let ori = (id - SUB_ID_DISP_ORI_BASE) as u32;
-        if qs_ops::display_set_orientation(ori) {
-            *DISP_INFO.borrow_mut() = Some(qs_ops::display_query());
-        }
-        return true;
-    }
-
-    if (SUB_ID_ACC_BASE..SUB_ID_ACC_BASE + 7).contains(&id) {
-        match id - SUB_ID_ACC_BASE {
-            0 => qs_ops::acc_toggle_magnifier(),
-            1 => qs_ops::acc_toggle_color_filter(),
-            2 => qs_ops::acc_toggle_high_contrast(),
-            3 => qs_ops::acc_toggle_narrator(),
-            4 => qs_ops::acc_toggle_sticky_keys(),
-            5 => qs_ops::acc_toggle_mono_audio(),
-            _ => drop(qs_ops::toggle_live_captions()),
-        }
-        return true;
-    }
-
-    if (SUB_ID_NEARBY_BASE..SUB_ID_NEARBY_BASE + 3).contains(&id) {
-        qs_ops::nearby_set_level((id - SUB_ID_NEARBY_BASE) as u32);
-        return true;
-    }
-
     true
 }
 
@@ -696,16 +395,7 @@ pub fn drag(lx: f32) -> bool {
     }
     let down = pan_down();
     if down == SUB_ID_NIGHT_SLIDER {
-        let (l, r) = (NIGHT_BAR_L.get(), NIGHT_BAR_R.get());
-        if r > l {
-            let warmth = ((lx - l) / (r - l)).clamp(0.0, 1.0);
-            let k = (6500.0 - warmth * (6500.0 - 1500.0)).round() as u32;
-            crate::shell::nightlight::set_kelvin(k);
-            with(|s| s.warmth_moved = true);
-            if !PAN.get().0.is_null() {
-                w12_invalidate(PAN.get(), None, false);
-            }
-        }
+        night::drag(lx);
         return true;
     }
     sound::drag(lx, down)

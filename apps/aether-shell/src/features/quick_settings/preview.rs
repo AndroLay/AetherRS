@@ -41,6 +41,6 @@ pub fn draw_all(dir: &str, light: bool) {
             super::vpn::sample_form();
             shoot("vpn-form");
         }
-        super::more::closed();
+        super::with(super::state::State::forget_typed);
     }
 }
