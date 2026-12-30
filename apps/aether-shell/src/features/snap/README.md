@@ -9,7 +9,8 @@ Where windows go: snapping with keys, mouse and layouts, windows that arrange th
 | `drag.rs` | the bar with layouts while a window is dragged, and the preview |
 | `hover.rs` | the layouts over a window's maximize button |
 | `groups.rs` | windows snapped beside each other: together in Alt+Tab, and the others stay when one closes |
-| `tiling.rs` | `[windows] autotile`: each screen is divided among its windows |
+| `tiling.rs` | `[windows] autotile`: each screen is divided among its windows; `tile_soon` does it when it is quiet |
+| `rules.rs` | "Always open like this": a program opens in its own place (`window-rules.txt`) |
 | `gestures.rs` | the touchpad: a thread of its own reads it and posts what the fingers did |
 
 ## Who calls what
@@ -17,7 +18,8 @@ Where windows go: snapping with keys, mouse and layouts, windows that arrange th
 - `shell/core_c4.rs` (events of windows): `drag::snap_drag_start` and `snap_drag_end`, the same two of `tiling`, and
   `groups::snap_on_window_closed`.
 - `shell/hotkeys.rs` and `shell_key` (`shell/core_c3b/desktop.rs`): `place`.
-- `shell/personal.rs` (window rules and settings): `tiling::reload`, `arrange`, `stop`.
+- `shell/core_c4.rs` also tells `rules` which windows came and went.
+- Settings read again (`features/personal`): `tiling::reload`, `rules::reload`.
 - The main window: the timer and the messages of `hover`.
 
 ## Rules here

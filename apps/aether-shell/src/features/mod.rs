@@ -13,6 +13,7 @@ pub mod look;
 pub mod net_watch;
 pub mod panel;
 pub mod panel_area;
+pub mod personal;
 pub mod power;
 pub mod quick_settings;
 pub mod quiet;

@@ -876,7 +876,7 @@ pub unsafe extern "system" fn win_event_proc(
     if ev == EVENT_SYSTEM_MINIMIZESTART && is_win && has_h {
         min_anim_start(h);
         crate::features::desktop::minimized::hide_minimized_stub(h);
-        super::personal::tile_soon();
+        crate::features::snap::tiling::tile_soon();
     }
     if ev == EVENT_OBJECT_SHOW {
         // Explorer shows its taskbar again: hide it.
@@ -903,7 +903,7 @@ pub unsafe extern "system" fn win_event_proc(
             center_stuck_system_dialog(h);
             if is_new_app_window(h) {
                 pills_hide_for();
-                super::personal::window_shown(h);
+                crate::features::snap::rules::window_shown(h);
             }
             // Browsers like Firefox/Zen show a transient fade overlay window on fullscreen enter/exit.
             let fg = GetForegroundWindow();
@@ -921,7 +921,7 @@ pub unsafe extern "system" fn win_event_proc(
         // in a snap group stay visible (not covered by a window behind).
         if has_h && is_win && is_self && is_known_app_window(h) {
             crate::features::snap::groups::snap_on_window_closed(h);
-            super::personal::window_gone(h);
+            crate::features::snap::rules::window_gone(h);
             quiet_start(1000);
             schedule_refresh();
         }
@@ -937,8 +937,8 @@ pub unsafe extern "system" fn win_event_proc(
         if is_win && is_self && has_h {
             let fg = GetForegroundWindow();
             if h == fg {
-                if super::personal::tiling_on() && crate::features::snap::tiling::restored(h) {
-                    super::personal::tile_soon();
+                if crate::features::snap::tiling::tiling_on() && crate::features::snap::tiling::restored(h) {
+                    crate::features::snap::tiling::tile_soon();
                 }
                 look_soon();
             } else if same_process_as_fg(h, fg) {
@@ -948,7 +948,7 @@ pub unsafe extern "system" fn win_event_proc(
         return;
     }
     if ev == 0x000A /* EVENT_SYSTEM_MOVESIZESTART */ {
-        if is_win && has_h && !(super::personal::tiling_on() && crate::features::snap::tiling::drag_start(h)) {
+        if is_win && has_h && !(crate::features::snap::tiling::tiling_on() && crate::features::snap::tiling::drag_start(h)) {
             crate::features::snap::drag::snap_drag_start(h);
         }
         return;
@@ -957,7 +957,7 @@ pub unsafe extern "system" fn win_event_proc(
         if is_win && has_h {
             crate::features::snap::drag::snap_drag_end(h);
             crate::features::snap::tiling::drag_end(h);
-            super::personal::tile_after(40);
+            crate::features::snap::tiling::tile_after(40);
         }
         update_foreground(false);
         return;
@@ -965,7 +965,7 @@ pub unsafe extern "system" fn win_event_proc(
     if ev == EVENT_SYSTEM_MINIMIZEEND && is_win && has_h {
         // Restored in any way: the note that it was maximized no longer counts.
         take_dock_zoomed(h);
-        super::personal::tile_soon();
+        crate::features::snap::tiling::tile_soon();
     }
     if ev == EVENT_SYSTEM_MINIMIZEEND && is_win && has_h && is_new_app_window(h) {
         pills_hide_for(); // the program was restored from the dock
@@ -976,7 +976,7 @@ pub unsafe extern "system" fn win_event_proc(
             crate::files::picker::watch(h);
         }
         center_stuck_system_dialog(h);
-        super::personal::on_foreground(h);
+        crate::features::personal::dim::on_foreground(h);
         crate::features::kbd::look();
         watch_place(h);
     }
@@ -992,7 +992,7 @@ pub unsafe extern "system" fn win_event_proc(
         center_stuck_system_dialog(h);
         // Uncloaked: only taskbar windows.
         if is_task_window(h) {
-            super::personal::tile_soon();
+            crate::features::snap::tiling::tile_soon();
             schedule_refresh();
         }
         return;

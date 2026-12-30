@@ -254,7 +254,7 @@ pub enum Kind {
     Gallery,
     /// The videos of the live wallpaper, in the same way.
     Videos,
-    /// A shortcut of the user's own: click, then press the keys (`shell/personal.rs`).
+    /// A shortcut of the user's own: click, then press the keys (`features/personal`).
     Keys,
     /// Continuous numeric slider (e.g. 0..=100 opacity percentage).
     Slider { def: i32, min: i32, max: i32, unit: &'static str },
@@ -2299,7 +2299,7 @@ const ACCENTS: &[(&str, &str)] = &[
     ("64748B", "Slate"),
 ];
 
-/// What a screen corner can do; the actions are those of `shell/personal.rs`.
+/// What a screen corner can do; the actions are those of `features/personal`.
 const CORNER_OPTS: &[(&str, &str)] = &[
     ("", "Nothing"),
     ("start", "Open Start"),

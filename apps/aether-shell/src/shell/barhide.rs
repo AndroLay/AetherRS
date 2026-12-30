@@ -586,7 +586,7 @@ fn lines_sync() {
         }
     }
     *LINES.borrow_mut() = l;
-    super::personal::corners_up();
+    crate::features::personal::corners::corners_up();
 }
 
 fn timer(ms: u32) {

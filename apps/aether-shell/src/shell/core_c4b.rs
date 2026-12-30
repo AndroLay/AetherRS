@@ -967,7 +967,7 @@ fn destroy_win(cell: &SyncCell<Cell<HWND>>) {
 /// Shuts the shell down, from WM_DESTROY or at the end of the main function. The order of the steps matters.
 pub fn shutdown_app() {
     log("exit: shutdown_app started");
-    super::personal::stop();
+    crate::features::personal::stop();
     crate::features::look::icon_pack::stop();
     QUITTING.set(true);
     super::nightlight::end();
@@ -2283,7 +2283,7 @@ pub fn w_win_main() -> i32 {
     HK_WEV_LOC.set(hook(0x000A, EVENT_SYSTEM_MOVESIZEEND)); // EVENT_SYSTEM_MOVESIZESTART..MOVESIZEEND
     HK_WEV_LIFE.set(hook(0x8001, 0x8002)); // EVENT_OBJECT_DESTROY..SHOW
     kb_hook_start();
-    super::personal::reload();
+    crate::features::personal::reload();
     crate::features::look::icon_pack::reload();
     set_timer(T_START_TRIM, 5000);
 

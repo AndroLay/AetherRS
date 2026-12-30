@@ -1202,7 +1202,7 @@ pub fn apply_pills(repaint: bool) {
     if DESK_Z_DIRTY.get() {
         pills_to_desk(None); // before the first pill appears
     }
-    super::personal::on_fullscreen(FULLSCREEN.get());
+    crate::features::personal::corners::on_fullscreen(FULLSCREEN.get());
     crate::features::quiet::look();
     super::barhide::think();
     let mut repaint = repaint;

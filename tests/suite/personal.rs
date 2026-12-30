@@ -1,6 +1,6 @@
-//! Own shortcuts and rules for windows (src/shell/personal.rs). Nothing here registers keys or moves windows.
+//! Own shortcuts and rules for windows (features/personal, features/snap/rules.rs). Nothing here registers keys or moves windows.
 
-use aether_rs::shell::personal::*;
+use aether_shell_core::personal_cfg::*;
 use aether_rs::features::snap::tiling::{cells, moved_edge, turns, Layout};
 
 const ALT: u32 = 1;

@@ -88,11 +88,11 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             } else if wp.0 == SPI_SETWORKAREA.0 as usize {
                 // The work area changed (AetherRS's bar): arrange the icons again.
                 super::draw::desk_icons_dirty();
-                crate::shell::personal::tile_soon();
+                crate::features::snap::tiling::tile_soon();
             }
         }
         WM_DISPLAYCHANGE => {
-            crate::shell::personal::tile_soon();
+            crate::features::snap::tiling::tile_soon();
             desk_fit();
             super::draw::desk_icons_dirty();
             desk_wall_load();

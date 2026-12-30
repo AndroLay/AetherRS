@@ -5,7 +5,9 @@ use std::mem::size_of;
 // The prelude doesn't export Dwm.
 use super::slots::is_iconic;
 use super::place::snap_to_frac;
-use super::drag::{dragging, preview_window, DRAG_LAYOUTS, snap_ensure_classes, snap_ensure_windows, snap_paint_preview};
+use super::drag::{
+    dragging, preview_window, DRAG_LAYOUTS, snap_ensure_classes, snap_ensure_windows, snap_paint_preview,
+};
 
 const SNAP_FLY_CLS: PCWSTR = w!("AetherRSSnapFlyout");
 const SNAP_FLY_DWELL_MS: u128 = 350;

@@ -165,7 +165,7 @@ fn diff_settings() -> SettingsDiff {
     let w_stamp = file_stamp(&format!("{}\\widgets.ini", dir.as_str()));
     let c_stamp = file_stamp(&format!("{}\\calendars.txt", dir.as_str()));
     drop(dir);
-    let r_stamp = file_stamp(&super::personal::rules_file().to_string_lossy());
+    let r_stamp = file_stamp(&aether_shell_core::personal_cfg::rules_file().to_string_lossy());
     let win_wall = crate::reg::get_string(r"Control Panel\Desktop", "WallPaper").unwrap_or_default();
     let win_light = crate::reg::get_dword(
         r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
@@ -264,7 +264,7 @@ pub fn settings_reload() -> bool {
             return true;
         }
         SettingsDiff::RulesOnly => {
-            super::personal::reload();
+            crate::features::personal::reload();
             return true;
         }
         SettingsDiff::BarOnly | SettingsDiff::Full => {}
@@ -325,7 +325,7 @@ pub fn settings_reload() -> bool {
     super::popups::reload();
     super::notifications::apply_settings();
     super::nightlight::reload_design_pause();
-    super::personal::reload();
+    crate::features::personal::reload();
     let pack_changed = crate::features::look::icon_pack::reload_only();
     if MODE.get() != old_mode {
         hide_native_taskbar();
@@ -961,11 +961,11 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
     } else if SHELL_MODE.get() && !snap.launch.is_empty() {
         append_text(m, MF_STRING, CMD_APP_WINDOWS, "Open with the Windows desktop");
     }
-    let ruled = super::personal::rule_of(&snap.exe).is_some();
+    let ruled = crate::features::snap::rules::rule_of(&snap.exe).is_some();
     if !snap.exe.is_empty() && (nwin > 0 || ruled) {
         append_text(m, menu_flags(MF_STRING, MF_CHECKED, ruled), CMD_APP_RULE, "Always open like this");
     }
-    let top = !snap.wins.is_empty() && snap.wins.iter().all(|w| super::personal::is_on_top(*w));
+    let top = !snap.wins.is_empty() && snap.wins.iter().all(|w| crate::features::personal::is_on_top(*w));
     if nwin > 0 {
         append_text(m, menu_flags(MF_STRING, MF_CHECKED, top), CMD_APP_TOP, "Always on top");
         // SAFETY: a separator has no text.
@@ -1005,10 +1005,10 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
             super::other_windows::close_by_menu(hw);
         }
     } else if cmd == CMD_APP_RULE {
-        let on = super::personal::rule_toggle(&snap.exe, snap.wins.first().copied().unwrap_or_default());
+        let on = crate::features::snap::rules::rule_toggle(&snap.exe, snap.wins.first().copied().unwrap_or_default());
         hk_toast(if on { "This app now always opens in this place" } else { "This app opens where it likes again" }, 0xE73F);
     } else if cmd == CMD_APP_TOP {
-        super::personal::set_on_top(&snap.wins, !top);
+        crate::features::personal::set_on_top(&snap.wins, !top);
     } else if cmd == CMD_APP_WINDOWS {
         if ours {
             crate::shell::hotkeys::open_windows_version(&snap.exe);

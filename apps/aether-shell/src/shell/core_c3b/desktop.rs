@@ -311,7 +311,11 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
             crate::features::desktop::menu::desk_menu_close();
             crate::shell::emoji_ui::emo_toggle(); // Win+. / Win+;
         }
-        0x5A => crate::features::snap::place::snap_layout_menu(), // Win+Z: Snap Layouts
+        0x5A => {
+            // Win+Z: Snap Layouts
+            crate::features::desktop::menu::desk_menu_close();
+            crate::features::snap::place::snap_layout_menu();
+        }
         0x50 => shell_open_qs_sub(crate::features::quick_settings::pages::SUB_PROJECT), // Win+P: Project
         0x4B => shell_open_qs_sub(crate::features::quick_settings::pages::SUB_PROJECT),    // Win+K: Cast
         0x24 => {

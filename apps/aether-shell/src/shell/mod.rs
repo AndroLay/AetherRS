@@ -38,6 +38,5 @@ pub mod printer_tray;
 pub mod nl_ui;
 pub mod diag_ui;
 pub mod icon_worker;
-pub mod personal;
 pub mod barhide;
 pub mod mirror;

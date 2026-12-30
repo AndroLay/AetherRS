@@ -11,6 +11,9 @@ use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+const T_TILE: usize = 0x5902;
+static AUTOTILE: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+
 /// More windows than this on one screen would be too small to use; the others stay where they are.
 const MOST: usize = 12;
 
@@ -87,13 +90,42 @@ static DRAG: SyncCell<Cell<Option<(isize, RECT)>>> = SyncCell::new(Cell::new(Non
 /// Pre-tiled original window rects so disabling Auto Tiling cleanly restores user positions (`71-19`).
 static SAVED_RECTS: SyncCell<RefCell<Vec<(isize, RECT)>>> = SyncCell::new(RefCell::new(Vec::new()));
 
+pub fn tiling_on() -> bool {
+    AUTOTILE.get()
+}
+
+/// Windows came, went, or were moved: arrange them when it is quiet.
+pub fn tile_soon() {
+    tile_after(260);
+}
+
+pub fn tile_after(ms: u32) {
+    if AUTOTILE.get() {
+        // SAFETY: timer on our own message window; a second window within that time starts it again.
+        unsafe { SetTimer(Some(MSG.get()), T_TILE, ms, Some(tile_tick)) };
+    }
+}
+
+unsafe extern "system" fn tile_tick(_h: HWND, _m: u32, _id: usize, _t: u32) {
+    let _ = KillTimer(Some(MSG.get()), T_TILE);
+    if AUTOTILE.get() && !FULLSCREEN.get() {
+        arrange();
+    }
+}
+
+/// Read the settings again. Also the start.
 pub fn reload() {
     LAYOUT.set(Layout::named(&ini_string("windows", "tilelayout", "grid", 16)));
     GAP.set(ini_int("windows", "tilegap", 3).clamp(0, 40));
+    let on = ini_int("windows", "autotile", 0) == 1;
+    if AUTOTILE.replace(on) && !on {
+        stop();
+    }
+    tile_soon();
 }
 
 /// Switched off: restore every still-alive window back to its pre-tiled position (`71-19`).
-pub fn stop() {
+fn stop() {
     let saved: Vec<(isize, RECT)> = SAVED_RECTS.borrow_mut().drain(..).collect();
     for (id, r) in saved {
         let h = HWND(id as *mut _);
@@ -160,7 +192,7 @@ pub fn arrange() {
     let mut front = windows_now();
     front.retain(|w| {
         let h = HWND(*w as *mut _);
-        let own = !known.contains(w) && crate::shell::personal::has_own_place(h);
+        let own = !known.contains(w) && super::rules::has_own_place(h);
         if own {
             leave_out(h);
         }

@@ -5,5 +5,6 @@ pub mod gestures;
 pub mod groups;
 pub mod hover;
 pub mod place;
+pub mod rules;
 mod slots;
 pub mod tiling;

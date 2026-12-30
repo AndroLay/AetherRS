@@ -1922,7 +1922,7 @@ pub fn hotkeys_stop() {
 
 /// Run the shortcut action for WM_HOTKEY id `id`. false when the id is not in this table (source HotkeyRun, 663–694).
 pub fn hotkey_run(id: i32) -> bool {
-    if super::personal::key_pressed(id) {
+    if crate::features::personal::shortcuts::key_pressed(id) {
         return true;
     }
     let i = id - HK_ID0;
@@ -1941,7 +1941,7 @@ pub fn hotkey_run(id: i32) -> bool {
     true
 }
 
-/// An action chosen by name (personal.rs): the same code as the built-in shortcut.
+/// An action chosen by name (features/personal): the same code as the built-in shortcut.
 pub(crate) fn action_run(name: &str) {
     let (act, arg) = match name {
         "start" => (HK_START, 0),
@@ -2013,6 +2013,7 @@ fn run_def(def: HkDef) {
             hk_calendar();
         }
         HK_SNAPMENU => {
+            crate::features::desktop::menu::desk_menu_close();
             crate::features::snap::place::snap_layout_menu();
         }
         HK_TILEALL => {
