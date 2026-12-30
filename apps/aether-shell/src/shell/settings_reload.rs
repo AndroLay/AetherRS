@@ -3,14 +3,13 @@
 use aether_shell_rt::bar::{GLOW_DIRTY, PAN, PANEL_OPEN, PN_CAL};
 use aether_shell_rt::clock::clock_update;
 use aether_shell_rt::icons::src_px;
-use aether_shell_rt::ids::{T_MEDIA, T_MEDIA_FAST};
-use aether_shell_rt::prefs::{GLASS, MODE, NOTCH_ON, SMALL, THEME_PREF, WIDGETS};
+use aether_shell_rt::prefs::{GLASS, MODE, NOTCH_ON, SMALL, THEME_PREF};
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::programs::reload_icons;
 use aether_shell_rt::session::{DESK, DESK_Z_DIRTY, DIR, INI, SHELL_MODE};
 use aether_shell_rt::settings::{load_settings, save_settings};
 use aether_shell_rt::theme::{LIGHT, apply_wallpaper_surface_tint, load_accent_colors, load_theme};
-use aether_shell_rt::win::{MSG, kill_timer, set_timer, w12_invalidate};
+use aether_shell_rt::win::{kill_timer, set_timer, w12_invalidate};
 use crate::features::panel::panel_close;
 use super::hooks::arm_clock;
 
@@ -386,18 +385,8 @@ pub(super) fn message(wp: WPARAM, lp: LPARAM) -> LRESULT {
     if !super::settings_reload::settings_reload() {
         return LRESULT(1);
     }
-    let ring2_on = NOTCH_ON.get() || WIDGETS.get();
-    if ring2_on {
-        set_timer(T_MEDIA, 3000);
-        crate::features::dock::media::media_tick();
-        super::calendar_sync::init_and_sync();
-    } else {
-        kill_timer(T_MEDIA);
-        kill_timer(T_MEDIA_FAST);
-    }
-    if NOTCH_ON.get() {
-        super::notifications::start(MSG.get());
-    }
+    super::run::follow_song();
+    super::calendar_sync::init_and_sync();
     crate::features::look::trial::begin();
     super::island_host::drop_switched_off();
     super::widgets::widgets_drop_switched_off();

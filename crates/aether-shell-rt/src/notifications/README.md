@@ -33,7 +33,9 @@ sequenceDiagram
 ## What must stay as it is
 
 - `[shell] notchnotif` and `notchonly`. When either is switched off, `restore_banners` puts back what
-  `Software\AetherRS\BannerBackup` remembers. Without that the person's banners would be gone for good.
+  `Software\AetherRS\BannerBackup` remembers. Without that the person's banners would be gone for good. The same when
+  the thread can't be made or Windows refuses access.
+- The reading doesn't depend on the notch. The notch only decides where a notification is shown.
 - Alarms and calls keep the banner of Windows.
 - At most 32 waiting, 50 in the history, 512 that were put away, 400 characters of text in the file, 512 KB of file.
 - The same notification is not shown twice: same key, same text of the same program, or the same title within 20 seconds.

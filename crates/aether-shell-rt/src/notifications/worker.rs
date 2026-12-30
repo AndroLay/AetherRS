@@ -27,6 +27,8 @@ pub(super) fn worker_main() {
     // SAFETY: COM per thread; CoUninitialize is called only when CoInitializeEx succeeds.
     let com_own = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
     run();
+    // Back here only when Windows doesn't let us read them: then it has to show them itself.
+    super::restore_banners();
     if com_own {
         // SAFETY: pairs with successful CoInitializeEx above.
         unsafe { CoUninitialize() };

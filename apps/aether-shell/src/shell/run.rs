@@ -20,7 +20,7 @@ use aether_shell_rt::clock::clock_update;
 use aether_shell_rt::drawing::{D2D, DW, WIC, create_formats, create_target};
 use aether_shell_rt::icons::{icon_from_parsing_name, icon_size};
 use aether_shell_rt::ids::{
-    T_APPIDX_DEBOUNCE, T_APPIDX_POLL, T_CLOCK, T_FGPOLL, T_FSSTART, T_MEDIA, T_NL, T_NL_ICON, T_QUIET, T_START_TRIM,
+    T_APPIDX_DEBOUNCE, T_APPIDX_POLL, T_CLOCK, T_FGPOLL, T_FSSTART, T_MEDIA, T_MEDIA_FAST, T_NL, T_NL_ICON, T_QUIET, T_START_TRIM,
     T_STATUS, T_SYSW, T_TRIM, T_WALLPAPER,
 };
 use aether_shell_rt::network::{NET_NOTIFY, net_init, net_update};
@@ -286,23 +286,27 @@ fn start_graphics() -> bool {
     have && create_target()
 }
 
-/// Everything that runs by itself from now on.
-fn start_timers() {
-    // timers (coalesced via SetCoalescableTimer to keep 5-min idle CPU <= 0.25% and Ring 2 off = 0 overhead).
-    let ring2_on = NOTCH_ON.get() || WIDGETS.get();
-    aether_shell_rt::win::set_timer_loose(T_STATUS, 15_000, 3_000);
-    if ring2_on {
+/// Reads the song that plays while something on the screen can show it. Also after a change of the settings.
+pub fn follow_song() {
+    if NOTCH_ON.get() || WIDGETS.get() || super::widgets::bar_live(crate::bar_plan::Part::Music) {
         set_timer(T_MEDIA, 3000);
         crate::features::dock::media::media_tick();
+    } else {
+        kill_timer(T_MEDIA);
+        kill_timer(T_MEDIA_FAST);
     }
+}
+
+/// Everything that runs by itself from now on.
+fn start_timers() {
+    // timers (coalesced via SetCoalescableTimer to keep 5-min idle CPU <= 0.25%).
+    aether_shell_rt::win::set_timer_loose(T_STATUS, 15_000, 3_000);
+    follow_song();
     crate::features::net_watch::start();
-    if NOTCH_ON.get() {
-        super::notifications::start(MSG.get());
-    }
+    // The notch only decides where these are shown. Without it they come as cards.
+    super::notifications::start(MSG.get());
     spawn_bg_app_update_reminder();
-    if ring2_on {
-        super::calendar_sync::init_and_sync();
-    }
+    super::calendar_sync::init_and_sync();
     super::nightlight::init();
     crate::features::wallpaper::live::sync();
     set_timer(T_TRIM, 4000);

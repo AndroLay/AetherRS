@@ -114,6 +114,7 @@ pub fn start(msg: HWND) {
     }
     if !aether_core::background::aside("w12-notif", worker::worker_main) {
         RUNNING.store(false, Ordering::SeqCst);
+        restore_banners(); // nobody else would show them
     }
 }
 

@@ -18,7 +18,7 @@ use crate::prefs::{
 use crate::prelude::*;
 use crate::programs::reload_icons;
 use crate::theme::{LIGHT, PALETTE};
-use crate::win::{s, sf, sync_popup_menu_theme};
+use crate::win::{s, set_timer, sf, sync_popup_menu_theme};
 use super::backdrop::wg_rrect;
 use super::bar_shelf::{SEC_BAR, bar_room};
 use super::calls::{
@@ -117,6 +117,9 @@ fn bar_take(order: Vec<Part>, on: u32) {
     BAR_TASKVIEW.set(has(Part::Tasks));
     BAR_STAT.set(has(Part::Stat));
     BAR_WEATHER.set(has(Part::Weather));
+    if has(Part::Music) && BAR_ON.get() & Part::Music.bit() == 0 {
+        set_timer(crate::ids::T_MEDIA, 50); // without notch and widgets nobody has read the song yet
+    }
     BAR_ON.set(on);
     *BAR_ORDER.borrow_mut() = order;
 }
