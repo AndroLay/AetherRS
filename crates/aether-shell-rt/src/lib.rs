@@ -4,7 +4,7 @@
 //! (`aethershell.exe`).
 //!
 //! Strictly excludes Taskbar (`core_c2..c4b`), Start Menu (`start*`), Quick Settings (`qs*`, `flyout`),
-//! Alt-Tab/Task View (`overlay`, `tasks_ui`), Screen Recorder, Emoji, Snap, and Hotkeys.
+//! Alt-Tab/Task View (`features/switcher`), Screen Recorder, Emoji, Snap, and Hotkeys.
 
 #![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
 

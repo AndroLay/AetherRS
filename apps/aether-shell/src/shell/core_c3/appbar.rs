@@ -797,7 +797,7 @@ pub fn activate_item(idx: i32, middle: bool) {
         IT_SEARCH | IT_START => crate::log::timed("Start", || panel_toggle(PN_START, ax, ay)),
         IT_TASKVIEW => {
             if SHELL_MODE.get() {
-                tv_toggle();
+                crate::features::switcher::taskview::tv_toggle();
             } else {
                 quiet_start(1000);
                 send_keys(VK_LWIN.0, VK_TAB.0, 0);

@@ -666,9 +666,6 @@ pub static ST_NL_ICON_TRIED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(fals
 pub static TK_MSG: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 /// AtomicI32, not SyncCell: used across threads.
 pub static WALL_GEN: AtomicI32 = AtomicI32::new(0);
-pub static VD_N: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-pub static VD_COUNT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(1));
-pub static HUD: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 pub static EXPLORER_ON_EXIT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static WIN_KEY_TICK: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 

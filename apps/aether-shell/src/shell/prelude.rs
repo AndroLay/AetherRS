@@ -38,8 +38,6 @@ pub use super::notch::*;
 pub use super::start::*;
 pub use super::start_draw::*;
 pub use super::hotkeys::*;
-pub use super::overlay::*;
-pub use super::tasks_ui::*;
 pub use crate::features::panel::{pan_keys, pan_uri, panel_close, panel_toggle};
 pub use crate::features::panel_area::{self, pan_down, pan_hit, pan_hit_at, pan_hover, Ask};
 pub use super::widgets::*;

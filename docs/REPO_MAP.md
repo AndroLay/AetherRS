@@ -28,7 +28,7 @@ You want to change something and don't know where it is? This page answers that.
 | Shortcuts, screen corners | `apps/aether-shell/src/shell/hotkeys.rs`, `apps/aether-shell/src/features/personal/` |
 | Snapping, tiling, window rules, touchpad gestures | `apps/aether-shell/src/features/snap/` |
 | Background: slideshow, live wallpaper, wallpaper programs | `apps/aether-shell/src/features/wallpaper/`, `apps/aether-surfaces/src/livewall/` |
-| Alt+Tab and other views over everything | `apps/aether-shell/src/shell/overlay` |
+| Alt+Tab, Task View, virtual desktops | `apps/aether-shell/src/features/switcher/` |
 | Desktop, its icons and menu | `apps/aether-shell/src/features/desktop/` |
 | Look: icon pack, day and night | `apps/aether-shell/src/features/look/` |
 | What Windows Explorer does for other programs | `apps/aether-shell/src/features/windows_compat/`, `docs/COMPATIBILITY.md` |

@@ -21,7 +21,7 @@ pub fn start() {
     shell_work_area(true); // pub(crate) in core_c3.rs
     // Desktop icons after the work area is set: the layout uses SPI_GETWORKAREA (desktop/icons.rs).
     icons::desk_icons_reload();
-    tasks_start();
+    crate::features::switcher::window::tasks_start();
     hotkeys_start(); // Win shortcuts that Explorer normally handles, also while an admin window has focus
     // SAFETY: GetShellWindow has no parameters.
     if unsafe { GetShellWindow() } != desk {
@@ -47,7 +47,7 @@ pub fn stop() {
     windows_compat::desktop::withdraw();
     windows_compat::immersive::withdraw();
     hotkeys_stop();
-    tasks_stop();
+    crate::features::switcher::window::tasks_stop();
     icons::desk_icons_clear();
     let desk = DESK.get();
     if !desk.0.is_null() {

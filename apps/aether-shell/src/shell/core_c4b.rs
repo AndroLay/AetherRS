@@ -412,7 +412,7 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
             }
 
             if SHELL_MODE.get() {
-                let r = tasks_key(k, wp.0, KB_WIN_DOWN.get());
+                let r = crate::features::switcher::window::tasks_key(k, wp.0, KB_WIN_DOWN.get());
                 if r == 2 {
                     KB_WIN_COMBO.set(true);
                     KB_WIN_SEARCH.set(false);
@@ -1437,7 +1437,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             tip_refresh(IT_VOL, VOL_WHEEL.replace(false));
             super::widgets::widgets_on_volume();
-            notch_volume(pv, pm); // the volume shown in the notch (or popup HUD when notch is off)
+            notch_volume(pv, pm); // the volume shown in the notch (or popup crate::features::switcher::desktop_hud::HUD when notch is off)
             if pv >= 0 && (new_vol != pv || (pm && !new_mute)) && !new_mute && new_vol > 0 && !super::qs_ops::dnd_is_on() {
                 if ini_int("shell", "volsound", 1) != 0 {
                     let theme = ini_string("shell", "sounds", "windows", 16);

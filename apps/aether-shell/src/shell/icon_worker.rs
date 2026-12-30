@@ -210,7 +210,7 @@ pub fn icon_done(_lp: LPARAM) {
             Whose::Start(id, round) => {
                 super::start::start_icon_arrived(&id, round, src);
             }
-            Whose::Switch(key) => super::overlay::sw_icon_done(&key, src),
+            Whose::Switch(key) => crate::features::switcher::icons_blur::sw_icon_done(&key, src),
             Whose::App(aumid, launch, name, gen) => {
                 if !should_accept_app_icon(gen, app_icon_gen(), px, src_px()) {
                     continue;

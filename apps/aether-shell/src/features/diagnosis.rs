@@ -149,7 +149,7 @@ fn is_open(comp: i32) -> bool {
         W12DIAG_PANEL => PANEL_OPEN.get() == PN_WIFI,
         W12DIAG_QS => PANEL_OPEN.get() == PN_QS,
         W12DIAG_FLYOUT => crate::features::tray::flyout_open(),
-        W12DIAG_TASKVIEW => ov_mode() == OV_TV,
+        W12DIAG_TASKVIEW => crate::features::switcher::taskview::ov_mode() == OV_TV,
         _ => false,
     }
 }
@@ -187,7 +187,7 @@ fn act(comp: i32, open: bool) {
                 activate_item(idx, false);
             }
         }
-        W12DIAG_TASKVIEW => tv_toggle(),
+        W12DIAG_TASKVIEW => crate::features::switcher::taskview::tv_toggle(),
         _ => {}
     }
 }

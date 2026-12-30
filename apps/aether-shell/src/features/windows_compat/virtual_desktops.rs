@@ -11,16 +11,16 @@ use std::sync::Mutex;
 
 use crate::log::log;
 use windows::core::{implement, IUnknown, Interface, Ref, Result, BOOL, GUID};
-use windows::Win32::Foundation::{CLASS_E_NOAGGREGATION, E_INVALIDARG, E_POINTER, HWND};
+use windows::Win32::Foundation::{CLASS_E_NOAGGREGATION, E_INVALIDARG, E_POINTER, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
     CoRegisterClassObject, IClassFactory, IClassFactory_Impl, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE,
 };
 use windows::Win32::UI::Shell::{
     IVirtualDesktopManager, IVirtualDesktopManager_Impl, VirtualDesktopManager,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, IsWindow, GA_ROOTOWNER};
+use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, IsWindow, PostMessageW, GA_ROOTOWNER};
 
-use crate::shell::state::{TK_VD_MOVE_TO, VD_MAX};
+use crate::shell::state::{TK_MSG, TK_VD_MOVE_TO, VD_MAX, WM_W12_TASK};
 
 #[derive(Default)]
 struct Snapshot {
@@ -63,7 +63,7 @@ pub fn guid_to_index(g: &GUID) -> Option<i32> {
     (idx < VD_MAX).then_some(idx)
 }
 
-/// Update the thread-safe virtual desktop snapshot from the shell UI thread (`tasks_ui.rs`).
+/// Update the thread-safe virtual desktop snapshot from the shell UI thread (`switcher/desktops.rs`).
 pub fn sync(cur: i32, count: i32, entries: &[(isize, i32, bool)]) {
     let mut s = SNAP.lock().unwrap_or_else(|e| e.into_inner());
     s.cur = cur.max(0);
@@ -142,7 +142,8 @@ impl IVirtualDesktopManager_Impl for Manager_Impl {
             }
             s.pending_moves.push((toplevelwindow.0 as isize, target));
         }
-        crate::shell::overlay::tk_post(TK_VD_MOVE_TO, 0);
+        // SAFETY: the task window of the shell; posting is allowed from every thread.
+        let _ = unsafe { PostMessageW(Some(TK_MSG.get()), WM_W12_TASK, WPARAM(TK_VD_MOVE_TO as usize), LPARAM(0)) };
         Ok(())
     }
 }

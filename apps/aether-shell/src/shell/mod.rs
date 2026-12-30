@@ -25,8 +25,6 @@ pub mod run_mode;
 pub mod elevate;
 pub(crate) use aether_shell_core::foreign_menu;
 pub mod other_windows;
-pub mod overlay;
-pub mod tasks_ui;
 pub mod app_watch;
 pub mod filesearch;
 pub mod icon_worker;
