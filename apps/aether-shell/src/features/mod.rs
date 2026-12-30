@@ -8,6 +8,7 @@ pub mod clipboard;
 pub mod crash_watch;
 pub mod game;
 pub mod kbd;
+pub mod look;
 pub mod net_watch;
 pub mod panel;
 pub mod panel_area;

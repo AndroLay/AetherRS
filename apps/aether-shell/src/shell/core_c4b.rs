@@ -124,7 +124,7 @@ pub fn on_timer(id: i32) {
             // stopHosts= only in shell mode; runs along with this 10 s tick (no timer of its own).
             stop_hosts_tick();
             crate::features::kbd::look();
-            super::daynight::look(false);
+            crate::features::look::day_night::look(false);
             super::widgets::widgets_on_status_tick();
             super::notch::notch_watchdog();
             // Periodic background iCal sync every 15 minutes (90 x 10s, zero extra timers).
@@ -967,7 +967,7 @@ fn destroy_win(cell: &SyncCell<Cell<HWND>>) {
 pub fn shutdown_app() {
     log("exit: shutdown_app started");
     super::personal::stop();
-    super::pack::stop();
+    crate::features::look::icon_pack::stop();
     QUITTING.set(true);
     super::nightlight::end();
     kill_timer(T_START_TRIM);
@@ -1266,7 +1266,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         if NOTCH_ON.get() {
             super::notifications::start(MSG.get());
         }
-        super::look_trial::begin();
+        crate::features::look::trial::begin();
         super::island_host::drop_switched_off();
         super::widgets::widgets_drop_switched_off();
         let desktop = SHELL_MODE.get();
@@ -1644,7 +1644,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 }
             }
             if wp.0 == SPI_SETCURSORS.0 as usize {
-                super::pack::pointers_again();
+                crate::features::look::icon_pack::pointers_again();
             }
             if s == "Environment" {
                 crate::envs::refresh();
@@ -1876,8 +1876,8 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
             super::slideshow::WALL_SYNC.store(sync, std::sync::atomic::Ordering::Relaxed);
             super::wallapps::WALLPAPER_APPS.store(apps, std::sync::atomic::Ordering::Relaxed);
         },
-        pack_icon: super::pack::icon,
-        pack_frame_fallback: super::pack::frame_fallback,
+        pack_icon: crate::features::look::icon_pack::icon,
+        pack_frame_fallback: crate::features::look::icon_pack::frame_fallback,
         desk_menu_close: super::desk_menu_ui::desk_menu_close,
         slideshow_current: super::slideshow::slideshow_current,
         bat_hist_note: crate::features::power::note,
@@ -2117,7 +2117,7 @@ pub fn w_win_main() -> i32 {
     }
 
     // settings, theme and formats.
-    super::look_trial::finish_old(); // before the settings are read
+    crate::features::look::trial::finish_old(); // before the settings are read
     open_setup_if_new();
     crate::envs::refresh();
     load_settings();
@@ -2283,7 +2283,7 @@ pub fn w_win_main() -> i32 {
     HK_WEV_LIFE.set(hook(0x8001, 0x8002)); // EVENT_OBJECT_DESTROY..SHOW
     kb_hook_start();
     super::personal::reload();
-    super::pack::reload();
+    crate::features::look::icon_pack::reload();
     set_timer(T_START_TRIM, 5000);
 
     // shell mode or the Windows taskbar, dock, flyout, animation window, and the first view.

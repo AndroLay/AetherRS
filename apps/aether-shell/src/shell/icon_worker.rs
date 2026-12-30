@@ -45,7 +45,7 @@ pub enum Whose {
 
 /// Where to look, in this order. A program file is asked for its own icon first.
 pub enum Place {
-    /// Active theme pack custom icon (`crate::shell::pack`), checked first when a pack is active.
+    /// Active theme pack custom icon (`crate::features::look::icon_pack`), checked first when a pack is active.
     Pack(Vec<String>),
     /// The AetherRS program that stands for this entry, if one does: target, program file, name.
     Ours(String, String, String),
@@ -140,7 +140,7 @@ fn work(job: Job) -> Done {
 }
 
 fn from_pack(what: &str, px: i32) -> Option<Found> {
-    let src = super::pack::icon(what, px)?;
+    let src = crate::features::look::icon_pack::icon(what, px)?;
     let (mut w, mut h) = (0u32, 0u32);
     // SAFETY: local out-parameters on our own WIC bitmap created on this thread.
     unsafe { src.GetSize(&mut w, &mut h) }.ok()?;

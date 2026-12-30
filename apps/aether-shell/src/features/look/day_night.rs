@@ -2,7 +2,7 @@
 //! status tick asks once a minute. Only the change from day to night does something, so what is chosen by hand stays
 //! until then.
 
-use super::prelude::*;
+use crate::shell::prelude::*;
 use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::SeqCst};
 use windows::Win32::UI::WindowsAndMessaging::HWND_BROADCAST;
@@ -15,20 +15,20 @@ static MINUTE: AtomicI32 = AtomicI32::new(-1);
 static SETTINGS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// "7:30" -> 450
-pub fn minutes(text: &str) -> Option<i32> {
+fn minutes(text: &str) -> Option<i32> {
     let (h, m) = text.trim().split_once(':')?;
     let (h, m) = (h.parse::<i32>().ok()?, m.parse::<i32>().ok()?);
     ((0..24).contains(&h) && (0..60).contains(&m)).then_some(h * 60 + m)
 }
 
 /// Is it day at `now`? The day may also go over midnight.
-pub fn is_day(now: i32, day: i32, night: i32) -> bool {
+fn is_day(now: i32, day: i32, night: i32) -> bool {
     if day <= night { (day..night).contains(&now) } else { now >= day || now < night }
 }
 
 /// Sunrise and sunset in minutes of UTC (they can lie outside of 0..1440), for a day of the year. `None` = the sun does
 /// not rise or does not set that day; then `true` = it is up all day.
-pub fn sun(day_of_year: i32, lat: f64, lon: f64) -> Result<(f64, f64), bool> {
+fn sun(day_of_year: i32, lat: f64, lon: f64) -> Result<(f64, f64), bool> {
     let g = std::f64::consts::TAU / 365.0 * (day_of_year as f64 - 1.0);
     let equation = 229.18 * (0.000075 + 0.001868 * g.cos() - 0.032077 * g.sin() - 0.014615 * (2.0 * g).cos() - 0.040849 * (2.0 * g).sin());
     let tilt = 0.006918 - 0.399912 * g.cos() + 0.070257 * g.sin() - 0.006758 * (2.0 * g).cos() + 0.000907 * (2.0 * g).sin() - 0.002697 * (3.0 * g).cos()
@@ -124,7 +124,7 @@ pub fn look(changed: bool) {
                 .is_ok()
         };
         if windows {
-            super::theme_fade::set_dark(!day, !day);
+            crate::shell::theme_fade::set_dark(!day, !day);
         }
         // Also when a theme is gone: otherwise it would be tried every minute.
         crate::reg::set_our_dword(SIDE, side);

@@ -3,7 +3,7 @@
 //! Nothing of it is written into Windows. The pointers are lent to Windows until signing out (`SetSystemCursor`), and
 //! come back at once when the pack is given up, when AetherRS ends, or when Windows loads its own again.
 
-use super::prelude::*;
+use crate::shell::prelude::*;
 use crate::themepack as tp;
 use std::path::PathBuf;
 use windows::Win32::Foundation::GENERIC_READ;
@@ -26,8 +26,8 @@ fn folder(name: &str) -> Option<PathBuf> {
 }
 
 /// Active uniform fallback icon frame mode (`0=Off, 1=Squircle, 2=Rounded, 3=Circle`).
-pub fn frame_mode() -> i32 {
-    super::state::ICON_FRAME.get().clamp(0, 3)
+fn frame_mode() -> i32 {
+    crate::shell::state::ICON_FRAME.get().clamp(0, 3)
 }
 
 /// Read `[shell] iconpack`, `[shell] cursorpack`, `[shell] pack`, and `[shell] iconframe`.

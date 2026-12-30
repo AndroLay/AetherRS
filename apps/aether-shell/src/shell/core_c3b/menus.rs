@@ -327,7 +327,7 @@ pub fn settings_reload() -> bool {
     super::notifications::apply_settings();
     super::nightlight::reload_design_pause();
     super::personal::reload();
-    let pack_changed = super::pack::reload_only();
+    let pack_changed = crate::features::look::icon_pack::reload_only();
     if MODE.get() != old_mode {
         hide_native_taskbar();
     }
@@ -385,7 +385,7 @@ pub fn settings_reload() -> bool {
     super::notch::notch_ensure();
     super::notch::notch_invalidate();
     super::livewall_host::sync();
-    super::daynight::look(true);
+    crate::features::look::day_night::look(true);
     log("settings: settings.ini reloaded");
     true
 }
