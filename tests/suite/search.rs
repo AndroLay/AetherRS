@@ -37,7 +37,7 @@ fn ranking_and_matching() {
 
     w12_search_make_query("code visual", &mut q);
     let s = w12_search_score(&f.lower, &f.initials, Some(&q), Some(&mut pos), Some(&mut len));
-    assert!(s == 500 && pos == -1);
+    assert!(s == 640 && pos == -1, "both words start a word: just below the initials");
 }
 
 #[test]

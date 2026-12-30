@@ -1,8 +1,7 @@
 //! File search matching (`aether_index::search`) with realistic names. Pure: no index, no disk.
 //! Run with `cargo test --test search_rank`.
 
-use aether_index::query::name_relevance;
-use aether_index::search::{Passed, Query};
+use aether_index::search::{Passed, Query, rank};
 use aether_rs::search::{
     w12_search_build_fields, w12_search_fuzzy, w12_search_make_query, w12_search_score, w12_usage_boost, W12SearchQuery,
 };
@@ -121,6 +120,14 @@ fn app_tiers_order_exact_prefix_word_start_acronym_contains() {
 }
 
 #[test]
+fn several_words_count_one_by_one() {
+    let (starts, half, middle) = (app_score("Disk Cleanup", "clean disk"), app_score("Disk Cleanup", "up disk"), app_score("Disk Cleanup", "up isk"));
+    assert!(starts > half && half > middle && middle > 0, "{starts} {half} {middle}");
+    assert!(starts < app_score("Disk Cleanup", "dc"));
+    assert_eq!(app_score("Disk Cleanup", "disk paint"), 0);
+}
+
+#[test]
 fn acronym_matches_initials_of_words() {
     assert!(app_score("Visual Studio Code", "vsc") > 0);
     assert!(app_score("Microsoft Edge", "me") > 0);
@@ -143,13 +150,23 @@ fn app_names_match_indonesian_words_and_numbers() {
 }
 
 #[test]
-fn file_name_relevance_orders_exact_prefix_word_substring() {
-    assert_eq!(name_relevance("readme", "readme"), 0);
-    assert_eq!(name_relevance("readme.md", "readme"), 1);
-    assert_eq!(name_relevance("my readme", "readme"), 2);
-    assert_eq!(name_relevance("myreadme", "readme"), 3);
-    assert_eq!(name_relevance("notes", "readme"), 4);
-    assert_eq!(name_relevance("anything", ""), 1);
+fn every_word_counts_for_the_place_of_a_file() {
+    let of = |typed: &str, name: &str| rank(name, Query::parse(typed).words(), false);
+    // From the best to the worst.
+    let orders: [(&str, &[&str]); 4] = [
+        ("readme", &["readme.md", "readme first.txt", "my readme.txt", "myreadme.txt", "notes.txt"]),
+        ("tax 2025", &["Tax 2025.pdf", "Tax 2025 copy.pdf", "Tax return 2025.pdf", "Syntax 2025.pdf", "2025.pdf"]),
+        ("weather service", &["weather-service.ts", "weather-service-test.ts", "service for the weather.txt", "weather.txt"]),
+        ("RÉSUMÉ", &["resume.docx", "Résumé final.docx", "my resume.docx"]),
+    ];
+    for (typed, names) in orders {
+        for two in names.windows(2) {
+            assert!(of(typed, two[0]) < of(typed, two[1]), "{typed:?}: {} before {}", two[0], two[1]);
+        }
+    }
+    assert_eq!(of("readme", "README"), of("readme", "readme.md"));
+    let bulk = rank("tax 2025.pdf", Query::parse("tax 2025").words(), true);
+    assert!(bulk >= of("tax 2025", "syntax 12025.pdf"), "caches come after the user's own files");
 }
 
 fn slip(name: &str, typed: &str) -> i32 {

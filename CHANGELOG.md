@@ -35,6 +35,7 @@ All notable changes to **AetherRS** are documented in this file.
 - Sorting the results of a search in File Explorer by name, folder or size looks at all of them. With more than 600 it only sorted the ones on the screen, so the largest file could be missing.
 - Searching in File Explorer works the same while the list of file names is still being made and in folders outside it: `tag:`, `content:`, `created:`, `hidden:` and `date:this week` count there too.
 - A search stops as soon as you type the next letter, in Start, File Explorer and *Fast Search*. *Fast Search* no longer stands still while it searches; Enter waits for the answer to what you typed. Every further letter looks only in the folders that can still have something.
+- Search looks at every word you type to decide what comes first, not only at the first one. A name that is exactly what you typed comes before longer ones, also without its ending (`readme` finds `README.md` first), and files are not pushed back by others deep in folders.
 - The buttons of the calendar in the notch do what they say. Previous, next, today and the events used to change the notch's colour, opacity or style.
 - *More options* is always there in the right-click menu of apps in Start.
 - **Search** in File Explorer, Start and Fast Search finds names in any case and with or without accents, in Russian, Greek and other alphabets too, ranks them the same way, and says when results may be missing.

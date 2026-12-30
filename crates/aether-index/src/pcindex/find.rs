@@ -17,6 +17,8 @@ use crate::search::{Passed, rank};
 const PART: usize = 512;
 /// In `known`: the folder is one of those to look in, or inside one.
 const IN: u64 = 1 << 63;
+/// In `known`: how deep the folder is, from here on.
+const DEEP: u32 = 40;
 
 /// A name that fits, with what its place in the list depends on.
 struct Hit {
@@ -79,7 +81,8 @@ impl Index {
         for (i, d) in self.dirs.iter().enumerate() {
             // Children always come after their parent.
             let mut has = if d.parent != NONE {
-                known[d.parent as usize]
+                let above = known[d.parent as usize];
+                above + if deep(above) < 255 { 1 << DEEP } else { 0 }
             } else if ask.under.is_empty() {
                 IN
             } else {
@@ -117,6 +120,10 @@ impl Index {
     }
 }
 
+fn deep(known: u64) -> u32 {
+    (known >> DEEP) as u32 & 255
+}
+
 impl Search<'_> {
     /// Add what fits in one folder, and give the number of it. The folder itself counts as one of the names.
     fn folder(&self, i: u32, out: &mut Vec<Hit>) -> usize {
@@ -137,10 +144,11 @@ impl Search<'_> {
         if d.parent != NONE {
             let it = Item { dir: i, file: NONE };
             let above = || Cow::Owned(index.folder(it));
-            if self.ask.query.has_words(index.dir_name(d), self.known[d.parent as usize]) {
+            let known = self.known[d.parent as usize];
+            if self.ask.query.has_words(index.dir_name(d), known) {
                 open = true;
                 if self.fits(it, index.dir_name(d), 0, above) {
-                    out.push(self.score(it, index.dir_name(d), d.flags));
+                    out.push(self.score(it, index.dir_name(d), d.flags, known));
                 }
             }
         }
@@ -154,7 +162,7 @@ impl Search<'_> {
             open = true;
             let here = || Cow::Borrowed(path.get_or_init(|| index.dir_path(i)).as_str());
             if self.fits(it, name, unpack_size(index.files[file as usize].size), here) {
-                out.push(self.score(it, name, d.flags));
+                out.push(self.score(it, name, d.flags, known));
             }
         }
         if open {
@@ -179,9 +187,10 @@ impl Search<'_> {
         }
     }
 
-    fn score(&self, item: Item, name: &str, flags: u32) -> Hit {
+    /// Of two names that fit equally well the shorter one comes first, and one that is not hidden deep in folders.
+    fn score(&self, item: Item, name: &str, flags: u32, above: u64) -> Hit {
         let rank = if self.ask.sort == Sort::Best { rank(name, self.ask.query.words(), flags & BULK != 0) } else { 0 };
-        Hit { rank, len: name.chars().count() as u32, item }
+        Hit { rank, len: name.chars().count() as u32 + 2 * deep(above), item }
     }
 
     /// The order of the list. Two different items are never equal, so the list stays the same from search to search.

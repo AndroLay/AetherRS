@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use super::read::Listing;
 use super::*;
 use crate::fold::fold;
-use crate::query::name_relevance;
+use crate::search::{Word, rank};
 
 /// Random numbers that are the same in every run.
 struct Dice(u64);
@@ -150,10 +150,20 @@ fn slow(i: &Index, r: &Rules, under: Option<u32>, limit: usize) -> (Vec<Item>, u
         .filter(|&it| inside(it) && r.fits(&i.path(it).to_string_lossy(), i.name(it), it.file == NONE, i.size(it)))
         .collect();
     let total = all.len();
-    let first = r.words.first().map(|w| fold(w).into_owned()).unwrap_or_default();
+    let words: Vec<Word> = r.words.iter().map(|w| Word::new(w)).collect();
+    // How many folders are above the one the item is in.
+    let deep = |it: Item| {
+        let mut at = if it.file == NONE { i.dirs[it.dir as usize].parent } else { it.dir };
+        let mut n = 0;
+        while i.dirs[at as usize].parent != NONE {
+            at = i.dirs[at as usize].parent;
+            n += 1;
+        }
+        n
+    };
     all.sort_by_key(|&it| {
-        let bulk = if i.dirs[it.dir as usize].flags & BULK != 0 { 3 } else { 0 };
-        (name_relevance(i.name(it), &first) as u32 + bulk, i.name(it).chars().count(), it.dir, it.file)
+        let bulk = i.dirs[it.dir as usize].flags & BULK != 0;
+        (rank(i.name(it), &words, bulk), i.name(it).chars().count() + 2 * deep(it), it.dir, it.file)
     });
     all.truncate(limit);
     (all, total)

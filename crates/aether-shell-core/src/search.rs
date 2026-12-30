@@ -177,12 +177,17 @@ fn score_inner(name: &[u16], initials: &[u16], q: Option<&W12SearchQuery>) -> (i
         return (650, NO_POS);
     }
     if lower.contains(&SPACE) && q.word_count > 0 {
-        let all = (0..q.word_count as usize).all(|k| {
-            let (start, len) = q.words[k];
-            find_sub(name, &q.lower[start..start + len]).is_some()
-        });
-        if all {
-            return (500, NO_POS);
+        let words = q.words[..q.word_count as usize].iter().map(|&(start, len)| &q.lower[start..start + len]);
+        // Every word has to be there. Those that start a word of the name count more, up to just below the initials.
+        let places: Option<Vec<bool>> = words
+            .map(|word| {
+                let starts = (0..nl).any(|i| (i == 0 || is_sep(name[i - 1])) && name[i..].starts_with(word));
+                (starts || find_sub(name, word).is_some()).then_some(starts)
+            })
+            .collect();
+        if let Some(places) = places {
+            let starts = places.iter().filter(|&&s| s).count();
+            return (500 + (140 * starts / places.len()) as i32, NO_POS);
         }
     }
     match find_sub(name, lower) {

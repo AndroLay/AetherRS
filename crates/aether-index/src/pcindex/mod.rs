@@ -15,6 +15,8 @@ mod trail;
 #[cfg(test)]
 mod find_tests;
 #[cfg(test)]
+mod quality_tests;
+#[cfg(test)]
 mod tests;
 mod update;
 
