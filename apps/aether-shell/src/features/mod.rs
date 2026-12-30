@@ -2,12 +2,20 @@
 //! How a feature is built: `docs/decisions/0001-features-in-the-shell.md`.
 #![deny(dead_code, unused_imports, unused_variables)]
 
+pub mod altdrag;
 pub mod calendar;
 pub mod clipboard;
+pub mod crash_watch;
+pub mod game;
+pub mod kbd;
+pub mod net_watch;
 pub mod panel;
 pub mod panel_area;
 pub mod power;
 pub mod quick_settings;
+pub mod quiet;
 pub mod taskbar_preview;
 pub mod tray;
+pub mod usb;
 pub mod wifi;
+pub mod winx;

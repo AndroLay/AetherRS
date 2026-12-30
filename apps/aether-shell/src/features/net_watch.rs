@@ -12,9 +12,9 @@ use windows::Win32::Networking::NetworkListManager::{
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 
-use super::core_c1::set_timer;
-use super::notch::notch_alert;
-use super::state::{NET, NET_BOTH, NET_ETH, NET_NONE, NET_WIFI, T_NETCHK};
+use crate::shell::core_c1::set_timer;
+use crate::shell::notch::notch_alert;
+use crate::shell::state::{NET, NET_BOTH, NET_ETH, NET_NONE, NET_WIFI, T_NETCHK};
 use crate::log::log;
 use crate::sync::SyncCell;
 

@@ -534,9 +534,9 @@ pub fn reload() {
     *RULES.borrow_mut() = rules_load();
     let tile = ini_int("windows", "autotile", 0) == 1;
     super::tiling::reload();
-    super::altdrag::reload();
-    super::quiet::look();
-    super::kbd::look();
+    crate::features::altdrag::reload();
+    crate::features::quiet::look();
+    crate::features::kbd::look();
     if AUTOTILE.replace(tile) && !tile {
         super::tiling::stop();
     }

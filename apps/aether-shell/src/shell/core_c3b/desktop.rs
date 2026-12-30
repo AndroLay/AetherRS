@@ -288,7 +288,7 @@ pub fn shell_mode_start() {
         }
     }
     super::uwp_watch::start();
-    super::crash_watch::start();
+    crate::features::crash_watch::start();
 }
 
 /// Saved user `MINIMIZEDMETRICS.iArrange` value before AetherRS adds `ARW_HIDE`.
@@ -737,7 +737,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
             // Win+N / Win+W: open Aether Island / Notification Center
             crate::shell::notch::notch_hotkey();
         }
-        0x58 => winx_menu(None),            // Win+X
+        0x58 => crate::features::winx::menu(None),            // Win+X
         0x56 => {
             crate::shell::desk_menu_ui::desk_menu_close();
             crate::features::clipboard::toggle(); // Win+V
@@ -1133,7 +1133,7 @@ pub fn update_foreground(force: bool) {
     } else {
         LAST_FGPOLL_STATE.set((0, 0, 0, 0, 0, false));
     }
-    super::game::look();
+    crate::features::game::look();
     // Game mode: the keyboard hook reads GAME_FS. With gamehook=0 (outside shell mode) the hook is removed during
     // full screen.
     let game_was = GAME_FS.swap(any_fs, std::sync::atomic::Ordering::Relaxed);
@@ -1222,4 +1222,3 @@ fn fs_kind_uncached(h: HWND) -> u8 {
 pub fn schedule_refresh() {
     set_timer(T_REFRESH, 60);
 }
-

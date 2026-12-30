@@ -1,7 +1,7 @@
 //! While a game has the screen, work of the shell that can wait does wait, and is done once afterwards. What the shell
 //! draws and the priorities of other programs are looked after elsewhere (`core_c3b::desktop`, `aethergov`).
 
-use super::prelude::*;
+use crate::shell::prelude::*;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 pub const CALENDAR: u8 = 1;
@@ -25,7 +25,7 @@ pub fn later(what: u8) -> bool {
 
 /// The full screen changed. Called often; does something only on a change.
 pub fn look() {
-    let on = FULLSCREEN.get() && super::state::FS_KIND.get() == 2 && ini_int("shell", "gamequiet", 1) != 0;
+    let on = FULLSCREEN.get() && crate::shell::state::FS_KIND.get() == 2 && ini_int("shell", "gamequiet", 1) != 0;
     if PLAYING.swap(on, Relaxed) == on {
         return;
     }
@@ -35,7 +35,7 @@ pub fn look() {
     }
     let w = WAITING.swap(0, Relaxed);
     if w & CALENDAR != 0 {
-        super::calendar_sync::sync_async();
+        crate::shell::calendar_sync::sync_async();
     }
     if w & FILE_NAMES != 0 {
         index_file_names();

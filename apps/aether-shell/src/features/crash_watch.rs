@@ -95,7 +95,7 @@ unsafe extern "system" fn arrived(action: EVT_SUBSCRIBE_NOTIFY_ACTION, _: *const
     if let Some(c) = read(&crate::wide::from_wide(&b)).filter(worth_telling) {
         // While Windows writes this, the program and its windows are still there. One without a window was not in use,
         // and one that is just being opened is told about by `starting`.
-        if super::starting::has_window(&[c.pid]) && !super::starting::opening(&c.path) {
+        if crate::shell::starting::has_window(&[c.pid]) && !crate::shell::starting::opening(&c.path) {
             tell(&c);
         }
     }

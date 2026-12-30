@@ -2,7 +2,7 @@
 //! Alt and the mouse themselves. The mouse is only listened to while the key is held, so moving it costs nothing
 //! otherwise. Everything here runs on the thread of the keyboard hook.
 
-use super::prelude::*;
+use crate::shell::prelude::*;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
@@ -50,7 +50,7 @@ pub fn key(vk: u32, down: bool) {
     if !ours {
         return;
     }
-    if down && HOOK.get() == 0 && !super::state::GAME_FS.load(Relaxed) {
+    if down && HOOK.get() == 0 && !crate::shell::state::GAME_FS.load(Relaxed) {
         // SAFETY: our own callback; taken away again when the key goes up.
         if let Ok(h) = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(mouse), Some(HI.get()), 0) } {
             HOOK.set(h.0 as isize);
@@ -140,11 +140,11 @@ unsafe extern "system" fn mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         }
         // Its release never came, as with Win+L.
         (_, None) if !key_held() => stop(),
-        (WM_LBUTTONDOWN, None) if !held(VK_CONTROL.0) && !held(VK_SHIFT.0) && !super::state::GAME_FS.load(Relaxed) => {
+        (WM_LBUTTONDOWN, None) if !held(VK_CONTROL.0) && !held(VK_SHIFT.0) && !crate::shell::state::GAME_FS.load(Relaxed) => {
             if let Some(d) = window_at(pt) {
                 DRAG.set(Some(d));
                 // Alt alone would open the menu of the window, Win alone Start.
-                super::core_c4b::drag_began();
+                crate::shell::core_c4b::drag_began();
                 let _ = SetForegroundWindow(HWND(d.h as _));
                 return LRESULT(1);
             }

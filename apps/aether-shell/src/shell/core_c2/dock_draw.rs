@@ -1341,7 +1341,7 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
             }
         }
         super::state::IT_KBD => {
-            let t = super::kbd::sign();
+            let t = crate::features::kbd::sign();
             let tw = measure_text(&t, TF_XS.borrow().as_ref());
             text(crate::lang::keep(&t), TF_XS.borrow().as_ref(), cx - tw * 0.5, cy - sf(9.0), cx + tw * 0.5 + sf(2.0), cy + sf(9.0), pal.text, 1.0);
         }
@@ -1910,4 +1910,3 @@ pub fn drag_target_x(i: i32) -> f32 {
     }
     xi(slots[e as usize])
 }
-

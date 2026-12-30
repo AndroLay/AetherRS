@@ -18,7 +18,6 @@ use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-
 /// The item whose tooltip is shown.
 pub static TIP_ITEM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 
@@ -115,7 +114,7 @@ pub fn track_menu_ex(m: HMENU, owner: HWND, pt: POINT, fl: u32) -> i32 {
         // Prefer a visible window so SetForegroundWindow succeeds cleanly (MSG is hidden).
         let mut real_owner = owner;
         if real_owner.0.is_null() || !IsWindowVisible(real_owner).as_bool() {
-            let start_o = winx_start_owner();
+            let start_o = crate::features::winx::start_button();
             if !start_o.0.is_null() && IsWindowVisible(start_o).as_bool() {
                 real_owner = start_o;
             } else {
@@ -554,7 +553,7 @@ fn item_tooltip(it: &Item) -> String {
         super::state::IT_STAT | super::state::IT_WEATHER | super::state::IT_SPEED..=super::state::IT_TITLE => super::widgets::bar_widget_tip(it.ty),
         IT_USB => "Safely remove USB drive".to_string(),
         super::state::IT_PRINTER => super::printer_tray::tooltip(),
-        super::state::IT_KBD => super::kbd::tip(),
+        super::state::IT_KBD => crate::features::kbd::tip(),
         IT_TCLOCK | IT_CLOCK => long_date_text(),
         IT_MEDIA_MAIN => {
             let m = MEDIA.borrow();
@@ -816,9 +815,9 @@ pub fn activate_item(idx: i32, middle: bool) {
         }
         IT_CHEV => crate::features::tray::toggle(ax, ay),
         super::state::IT_STAT | super::state::IT_WEATHER | super::state::IT_SPEED..=super::state::IT_TITLE => super::widgets::bar_widget_click(it.ty, ax, ay),
-        IT_USB => usb_menu(ax, ay),
+        IT_USB => crate::features::usb::menu(ax, ay),
         super::state::IT_PRINTER => super::printer_tray::printer_menu(ax, ay, false),
-        super::state::IT_KBD => super::kbd::menu(ax, ay),
+        super::state::IT_KBD => crate::features::kbd::menu(ax, ay),
         IT_MEDIA_MAIN => focus_media_source(),
         IT_MEDIA_PREV => media_cmd(0, "dock"),
         IT_MEDIA_PLAY => media_cmd(1, "dock"),
@@ -1980,5 +1979,3 @@ pub fn app_bar_remove() {
     // The work area may have been reserved through SPI_SETWORKAREA (app_bar_set_pos); give it back at the end.
     shell_work_area(false);
 }
-
-

@@ -977,7 +977,7 @@ pub unsafe extern "system" fn win_event_proc(
         }
         center_stuck_system_dialog(h);
         super::personal::on_foreground(h);
-        super::kbd::look();
+        crate::features::kbd::look();
         watch_place(h);
     }
     if ev == EVENT_SYSTEM_FOREGROUND || ev == EVENT_SYSTEM_MINIMIZESTART || ev == EVENT_SYSTEM_MINIMIZEEND {
@@ -1424,7 +1424,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             } else if ty == super::state::IT_PRINTER {
                 super::printer_tray::printer_menu(pt.x, pt.y, true);
             } else if ty == IT_START && SHELL_MODE.get() {
-                winx_menu(Some(h)); // shell mode: the Win+X menu above Start
+                crate::features::winx::menu(Some(h)); // shell mode: the Win+X menu above Start
             } else {
                 main_menu(h, pt, pi >= P_TOP);
             }

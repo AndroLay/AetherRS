@@ -85,7 +85,7 @@ pub fn look(changed: bool) {
         return;
     }
     // Not in the middle of a game: the next minute asks again.
-    if super::game::playing() || BUSY.load(SeqCst) {
+    if crate::features::game::playing() || BUSY.load(SeqCst) {
         return;
     }
     let get = |k: &str| ini_string("shell", k, "", 80);

@@ -486,7 +486,7 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
         Part::Weather => (super::state::IT_WEATHER, tray_w() + measure_text("-38\u{B0}", TF_TRAY.borrow().as_ref()) + sf(8.0)),
         Part::Hidden => (IT_CHEV, sf(if SMALL.get() { 24.0 } else { 28.0 })),
         Part::Keyboard => {
-            if !super::kbd::shown() {
+            if !crate::features::kbd::shown() {
                 return None;
             }
             (super::state::IT_KBD, measure_text("WWW", TF_XS.borrow().as_ref()) + sf(12.0))
@@ -1193,7 +1193,6 @@ pub fn rect_eq(a: &RECT, b: &RECT) -> bool {
     a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom
 }
 
-
 /// Shows or hides a pill and sets its position.
 pub fn apply_pills(repaint: bool) {
     if QUITTING.get() {
@@ -1204,7 +1203,7 @@ pub fn apply_pills(repaint: bool) {
         pills_to_desk(None); // before the first pill appears
     }
     super::personal::on_fullscreen(FULLSCREEN.get());
-    super::quiet::look();
+    crate::features::quiet::look();
     super::barhide::think();
     let mut repaint = repaint;
     for i in 0..MAXPILLS {
@@ -1529,5 +1528,3 @@ pub fn refresh_windows() {
         super::widgets::bar_app_tick();
     }
 }
-
-

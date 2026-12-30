@@ -39,7 +39,6 @@ pub use super::start::*;
 pub use super::start_draw::*;
 pub use super::hotkeys::*;
 pub use super::snap::*;
-pub use super::winx::*;
 pub use super::overlay::*;
 pub use super::tasks_ui::*;
 pub use crate::features::panel::{pan_keys, pan_uri, panel_close, panel_toggle};
@@ -47,7 +46,6 @@ pub use crate::features::panel_area::{self, pan_down, pan_hit, pan_hit_at, pan_h
 pub use super::widgets::*;
 pub use super::gesture_ui::*;
 pub use super::filesearch::*;
-pub use super::usb::*;
 pub use super::nl_ui::*;
 pub use super::diag_ui::*;
 pub use super::stophosts_ui::*;

@@ -1,6 +1,6 @@
-//! USB drives: the list, its menu on the dock, and safe removal. The shell calls `usb_refresh(arrival)` on
-//! WM_DEVICECHANGE and `usb_menu(x, y)` on a click on the USB icon.
-use super::prelude::*;
+//! USB drives: the list, its menu on the dock, and safe removal. The shell calls `refresh(arrival)` on
+//! WM_DEVICECHANGE and `menu(x, y)` on a click on the USB icon.
+use crate::shell::prelude::*;
 use std::ffi::c_void;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Get_Device_IDW, CM_Get_Parent, CM_Request_Device_EjectW, SetupDiDestroyDeviceInfoList,
@@ -23,14 +23,14 @@ const USB_MAX: usize = 8;
 
 /// One USB drive: letter, volume label, and its USB parent node (DEVINST = u32).
 #[derive(Clone)]
-pub struct UsbVol {
-    pub letter: char,
-    pub label: String,
+struct UsbVol {
+    letter: char,
+    label: String,
     pub inst: u32,
 }
 
 /// At most 8 drives; `USB_COUNT` is their number.
-pub static USB_VOLS: SyncCell<RefCell<Vec<UsbVol>>> = SyncCell::new(RefCell::new(Vec::new()));
+static USB_VOLS: SyncCell<RefCell<Vec<UsbVol>>> = SyncCell::new(RefCell::new(Vec::new()));
 
 /// The physical disk number of a volume or disk handle, through an IOCTL. None on failure.
 fn usb_storage_number(h: HANDLE) -> Option<u32> {
@@ -238,7 +238,7 @@ fn usb_eject(v: &UsbVol) -> Result<(), String> {
 
 /// A message in the notch: drawn again when it is open, otherwise shown for 6 seconds.
 fn usb_notice(text: &str, warn: bool) {
-    if super::notch::NT_WND.get().0.is_null() {
+    if crate::shell::notch::NT_WND.get().0.is_null() {
         return;
     }
     // at most 95 characters.
@@ -248,14 +248,14 @@ fn usb_notice(text: &str, warn: bool) {
     NT_MSG_GLYPH.set(0);
     NT_HUD_KIND.set(HUD_MSG);
     if NT_STATE.get() == NT_OPEN {
-        let _ = super::core_c1::w12_invalidate(super::notch::NT_WND.get(), None, false);
+        let _ = crate::shell::core_c1::w12_invalidate(crate::shell::notch::NT_WND.get(), None, false);
     } else {
         nt_show_temp(NT_HUD, 6000);
     }
 }
 
 /// Reads the drives again. arrival: a new drive is announced as "<label> connected" (shell mode only).
-pub fn usb_refresh(arrival: bool) {
+pub fn refresh(arrival: bool) {
     let old: Vec<char> = USB_VOLS.borrow().iter().map(|v| v.letter).collect();
     let list = usb_list();
     USB_COUNT.set(list.len() as i32);
@@ -274,8 +274,8 @@ pub fn usb_refresh(arrival: bool) {
 
 /// The menu of the dock's USB icon: "Eject" (id 100+i) and "Open" (id 200+i) per drive. x, y = the icon's place on
 /// the screen (the menu opens upwards).
-pub fn usb_menu(x: i32, y: i32) {
-    usb_refresh(false);
+pub fn menu(x: i32, y: i32) {
+    refresh(false);
     // A copy: the list can change while the menu is open.
     let snap: Vec<UsbVol> = USB_VOLS.borrow().to_vec();
     if snap.is_empty() {
@@ -292,7 +292,7 @@ pub fn usb_menu(x: i32, y: i32) {
     }
     let cmd = track_menu_ex(
         m,
-        winx_start_owner(),
+        super::winx::start_button(),
         POINT { x, y },
         (TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_CENTERALIGN | TPM_NONOTIFY).0,
     );

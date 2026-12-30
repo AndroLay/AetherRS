@@ -1,7 +1,7 @@
 //! Do not disturb by itself: between two times of the day, and while a game fills the screen. It turns the same switch
 //! as Quick Settings. What it turned on it also turns off; what the user does in between is left alone.
 
-use super::prelude::*;
+use crate::shell::prelude::*;
 
 /// Set while the switch is on because of this and not because of the user. Kept over a restart.
 const OURS: &str = "DoNotDisturbByItself";
@@ -19,7 +19,7 @@ pub fn between(now: i32, from: i32, to: i32) -> bool {
 }
 
 fn wanted() -> bool {
-    if ini_int("shell", "quietgame", 0) == 1 && FULLSCREEN.get() && super::state::FS_KIND.get() == 2 {
+    if ini_int("shell", "quietgame", 0) == 1 && FULLSCREEN.get() && crate::shell::state::FS_KIND.get() == 2 {
         return true;
     }
     if ini_int("shell", "quiet", 0) != 1 {
@@ -39,14 +39,14 @@ pub fn look() {
         return;
     }
     let ours = crate::reg::get_dword(crate::reg::OUR_KEY, OURS) == Some(1);
-    let on = super::qs_ops::dnd_is_on();
+    let on = crate::shell::qs_ops::dnd_is_on();
     if want && !on && !ours {
         crate::reg::set_dword(crate::reg::OUR_KEY, OURS, 1);
-        super::qs_ops::dnd_set(true);
+        crate::shell::qs_ops::dnd_set(true);
     } else if !want && ours {
         crate::reg::delete_value(crate::reg::OUR_KEY, OURS);
         if on {
-            super::qs_ops::dnd_set(false);
+            crate::shell::qs_ops::dnd_set(false);
         }
     }
 }

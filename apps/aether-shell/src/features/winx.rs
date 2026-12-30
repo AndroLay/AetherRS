@@ -1,27 +1,27 @@
-//! The Win+X menu. `winx_menu(None)` is the keyboard shortcut and uses `winx_start_owner`.
-use super::prelude::*;
+//! The Win+X menu. `menu(None)` is the keyboard shortcut and uses `start_button`.
+use crate::shell::prelude::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
 
 // Ids of the commands.
-pub const WX_APPS: i32 = 1;
-pub const WX_POWER_OPTS: i32 = 2;
-pub const WX_EVENTS: i32 = 3;
-pub const WX_SYSTEM: i32 = 4;
-pub const WX_DEVMGR: i32 = 5;
-pub const WX_NETWORK: i32 = 6;
-pub const WX_DISK: i32 = 7;
-pub const WX_COMPMGMT: i32 = 8;
-pub const WX_TERMINAL: i32 = 9;
-pub const WX_TERMINAL_ADMIN: i32 = 10;
-pub const WX_TASKMGR: i32 = 11;
-pub const WX_SETTINGS: i32 = 12;
-pub const WX_EXPLORER: i32 = 13;
-pub const WX_SEARCH: i32 = 14;
-pub const WX_RUN: i32 = 15;
-pub const WX_DESKTOP: i32 = 16;
-pub const WX_SWITCH: i32 = 17;
+const WX_APPS: i32 = 1;
+const WX_POWER_OPTS: i32 = 2;
+const WX_EVENTS: i32 = 3;
+const WX_SYSTEM: i32 = 4;
+const WX_DEVMGR: i32 = 5;
+const WX_NETWORK: i32 = 6;
+const WX_DISK: i32 = 7;
+const WX_COMPMGMT: i32 = 8;
+const WX_TERMINAL: i32 = 9;
+const WX_TERMINAL_ADMIN: i32 = 10;
+const WX_TASKMGR: i32 = 11;
+const WX_SETTINGS: i32 = 12;
+const WX_EXPLORER: i32 = 13;
+const WX_SEARCH: i32 = 14;
+const WX_RUN: i32 = 15;
+const WX_DESKTOP: i32 = 16;
+const WX_SWITCH: i32 = 17;
 /// WX_PWR_BASE + a power code: 1 Sleep, 2 Restart, 3 Shut down, 4 Sign out.
-pub const WX_PWR_BASE: i32 = 100;
+const WX_PWR_BASE: i32 = 100;
 
 /// ShellExecuteW with an isize result (above 32 = success). `ms-settings:` without a verb goes through `shell_open`
 /// (no Explorer) and gives 33.
@@ -77,7 +77,7 @@ fn winx_run(cmd: i32) {
         WX_TERMINAL => {
             crate::terminal_shell::open_external(None, "");
         }
-        WX_TERMINAL_ADMIN => super::elevate::terminal(),
+        WX_TERMINAL_ADMIN => crate::shell::elevate::terminal(),
         WX_TASKMGR => {
             crate::apps::launch_taskmgr(None);
         }
@@ -87,7 +87,7 @@ fn winx_run(cmd: i32) {
         WX_EXPLORER => {
             // Like Win+E: aetherfiles when it is there. Starting explorer.exe directly could bring up Explorer's
             // shell in shell mode.
-            super::core_c3b::open_folder_window("");
+            crate::shell::core_c3b::open_folder_window("");
         }
         WX_SEARCH => {
             // Like Win+S. SAFETY: PostMessageW to the shell's window with a plain integer in WPARAM.
@@ -117,14 +117,14 @@ fn winx_anchor() -> POINT {
             if it.ty == IT_START && it.pill >= 0 && it.pill < NBOTTOM {
                 if let Some(pl) = pills.get(it.pill as usize) {
                     if pl.shown {
-                        let side = super::core_c2::side_of(it.pill);
+                        let side = crate::shell::core_c2::side_of(it.pill);
                         if side != 0 {
-                            let r = super::core_c2::item_rect(it, pl);
+                            let r = crate::shell::core_c2::item_rect(it, pl);
                             return POINT { x: if side == 1 { r.right } else { r.left }, y: r.bottom };
                         }
                         return POINT {
                             x: pl.x + it.x as i32,
-                            y: if super::core_c2::edge_of(it.pill) == 1 { pl.y + pl.ht } else { pl.y },
+                            y: if crate::shell::core_c2::edge_of(it.pill) == 1 { pl.y + pl.ht } else { pl.y },
                         };
                     }
                 }
@@ -141,12 +141,12 @@ fn winx_anchor() -> POINT {
             SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
     }
-    POINT { x: work.left, y: if super::core_c2::bar_on_top() { work.top } else { work.bottom } }
+    POINT { x: work.left, y: if crate::shell::core_c2::bar_on_top() { work.top } else { work.bottom } }
 }
 
 /// The owner of the Win+X menu: the pill of the Start button when it is visible, otherwise `MSG`. `MSG` is never
 /// shown, so SetForegroundWindow on it fails. snap.rs uses this too.
-pub fn winx_start_owner() -> HWND {
+pub fn start_button() -> HWND {
     {
         let n = NITEMS.get().max(0) as usize;
         let items = ITEMS.borrow();
@@ -177,10 +177,10 @@ fn winx_sep(menu: HMENU) {
     let _ = unsafe { crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
 }
 
-/// `owner`: the clicked window (right click on Start), or None for Win+X (uses `winx_start_owner`).
-pub fn winx_menu(owner: Option<HWND>) {
-    super::desk_menu_ui::desk_menu_close();
-    let owner = owner.unwrap_or_else(winx_start_owner);
+/// `owner`: the clicked window (right click on Start), or None for Win+X (uses `start_button`).
+pub fn menu(owner: Option<HWND>) {
+    crate::shell::desk_menu_ui::desk_menu_close();
+    let owner = owner.unwrap_or_else(start_button);
     // SAFETY: m and pw are made here; m is destroyed below (and pw with it).
     let m = match unsafe { CreatePopupMenu() } {
         Ok(h) => h,

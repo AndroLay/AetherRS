@@ -85,7 +85,7 @@ pub fn on_timer(id: i32) {
                 invalidate_pan();
             }
             super::nightlight::tick_schedule();
-            super::quiet::look();
+            crate::features::quiet::look();
             super::diag_ui::usage_tick();
             if let Some(msg) = super::calendar_sync::poll_notch_reminder() {
                 super::notch::notch_alert(&msg, 0xE787, false, 6000);
@@ -100,7 +100,7 @@ pub fn on_timer(id: i32) {
             let was_net = NET.get();
             let mut ch = net_update();
             if ch {
-                super::net_watch::on_change(was_net);
+                crate::features::net_watch::on_change(was_net);
             }
             ch = battery_update() || ch;
             if super::away::memory_got_low() {
@@ -123,7 +123,7 @@ pub fn on_timer(id: i32) {
             }
             // stopHosts= only in shell mode; runs along with this 10 s tick (no timer of its own).
             stop_hosts_tick();
-            super::kbd::look();
+            crate::features::kbd::look();
             super::daynight::look(false);
             super::widgets::widgets_on_status_tick();
             super::notch::notch_watchdog();
@@ -133,7 +133,7 @@ pub fn on_timer(id: i32) {
                 let cn = CAL_SYNC_TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 if cn >= 90 {
                     CAL_SYNC_TICKS.store(0, std::sync::atomic::Ordering::Relaxed);
-                    if !super::game::later(super::game::CALENDAR) {
+                    if !crate::features::game::later(crate::features::game::CALENDAR) {
                         super::calendar_sync::sync_async();
                     }
                 }
@@ -205,7 +205,7 @@ pub fn on_timer(id: i32) {
         }
         T_FSSTART => {
             kill_timer(T_FSSTART);
-            super::game::index_file_names();
+            crate::features::game::index_file_names();
         }
         T_DIAG => diag_tick(),
         T_MINANIM => min_anim_step(),
@@ -235,7 +235,7 @@ pub fn on_timer(id: i32) {
         }
         T_NETCHK => {
             kill_timer(T_NETCHK);
-            super::net_watch::on_timer();
+            crate::features::net_watch::on_timer();
         }
         T_ALLSCROLL => super::start_draw::all_apps_tick(),
         T_APPIDX_DEBOUNCE => {
@@ -362,7 +362,7 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
             let msg = wp.0 as u32;
             let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
 
-            super::altdrag::key(vk, down);
+            crate::features::altdrag::key(vk, down);
 
             // Native Caps Lock OSD (always passes the key through immediately; never uses a game icon, `71-23`).
             if vk == VK_CAPITAL.0 as u32 && down && !MSG.get().0.is_null() {
@@ -554,7 +554,7 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                     ) // E R I D M A N X V . ; Z P K W Home Pause PrtScn
                         || ('1' as u32..='9' as u32).contains(&vk)
                         || (VK_LEFT.0 as u32..=VK_DOWN.0 as u32).contains(&vk));
-                let space = vk == 0x20 && super::kbd::SEVERAL.load(std::sync::atomic::Ordering::Relaxed);
+                let space = vk == 0x20 && crate::features::kbd::SEVERAL.load(std::sync::atomic::Ordering::Relaxed);
                 let bare_win = bare_win || mods == 0 && space;
                 let shift_win = mods == 1 && (space || matches!(vk, 0x4D | 0x25 | 0x27 | 0x52)); // Win+Shift+M / Left / Right / R
                 let ctrl_win = mods == 2 && matches!(vk, 0x4C | 0x43 | 0x4F); // Win+Ctrl+L / C / O
@@ -1118,7 +1118,7 @@ fn shell_hook_msg(wp: WPARAM, lp: LPARAM) -> LRESULT {
         };
     }
     if wp.0 == 8 /* HSHELL_LANGUAGE */ {
-        super::kbd::look();
+        crate::features::kbd::look();
     }
     if wp.0 == HSHELL_FLASH_W12 {
         let target = lp.0;
@@ -1510,7 +1510,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_NETCHG => {
             let was = NET.get();
             if net_update() {
-                super::net_watch::on_change(was);
+                crate::features::net_watch::on_change(was);
                 if (was == NET_BOTH) != (NET.get() == NET_BOTH) {
                     relayout();
                 } else {
@@ -1574,7 +1574,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 return LRESULT(1);
             }
             let had = USB_COUNT.get() > 0;
-            usb_refresh(ev == DBT_DEVICEARRIVAL);
+            crate::features::usb::refresh(ev == DBT_DEVICEARRIVAL);
             if !super::qs_ops::dnd_is_on() {
                 use std::sync::atomic::{AtomicU64, Ordering};
                 static LAST_DEV_SND: AtomicU64 = AtomicU64::new(0);
@@ -1708,7 +1708,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_W12_SHELLKEY if wp.0 == 0x20 => {
-            super::kbd::next(lp.0 == 1);
+            crate::features::kbd::next(lp.0 == 1);
             return LRESULT(0);
         }
         WM_W12_SHELLKEY => {
@@ -1854,7 +1854,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         wallapps_live_here: super::wallapps::wallapps_live_here,
         action_run: super::hotkeys::action_run,
         app_menu: super::core_c3b::app_menu,
-        winx_menu: super::winx::winx_menu,
+        winx_menu: crate::features::winx::menu,
         rad_bt_get: crate::features::quick_settings::radio::bluetooth,
         rad_start: crate::features::quick_settings::radio::start,
         toggle_dark: || {
@@ -1863,7 +1863,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         },
         bar_hide_get: || super::barhide::BAR_HIDE.get(),
         bar_hide_set: |v| super::barhide::BAR_HIDE.set(v),
-        kbd_shown: super::kbd::shown,
+        kbd_shown: crate::features::kbd::shown,
         balloon_click: super::compat::balloon_click,
         printer_click: super::printer_tray::on_notif_click,
         button_hidden: super::compat::button_hidden,
@@ -2265,7 +2265,7 @@ pub fn w_win_main() -> i32 {
     net_init();
     net_update();
     battery_update();
-    usb_refresh(false);
+    crate::features::usb::refresh(false);
     super::printer_tray::start(msg_hwnd);
     volume_attach();
     menu_icons();
@@ -2329,7 +2329,7 @@ pub fn w_win_main() -> i32 {
         set_timer(T_MEDIA, 3000);
         media_tick();
     }
-    super::net_watch::start();
+    crate::features::net_watch::start();
     if NOTCH_ON.get() {
         super::notifications::start(MSG.get());
     }
