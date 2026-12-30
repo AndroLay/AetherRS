@@ -53,7 +53,7 @@ fn index(d: &mut Dice, folders: usize) -> Index {
         for _ in 0..[0, 1, 3, 30][d.roll(4)] {
             l.names.push_str(&name(d));
             l.names.push_str(d.pick(&ENDS));
-            l.files.push(File { end: l.names.len() as u32, size: pack_size(d.roll(5000) as u64) });
+            l.files.push(File { end: l.names.len() as u32, size: pack_size(d.roll(5000) as u64), ..Default::default() });
         }
         let flags = if d.roll(5) == 0 { BULK } else { 0 };
         out.push(parent, &own, flags, &l);

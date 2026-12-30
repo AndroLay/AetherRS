@@ -10,7 +10,7 @@ use aether_core::wide::{pcw, to_wide_z};
 use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
 
 use crate::query::{is_bulk, is_noise};
-use crate::search::{Passed, Query, rank};
+use crate::search::{About, Passed, Query, rank};
 
 /// Result of `find_live`.
 pub struct Found {
@@ -132,7 +132,7 @@ pub fn find_live(
                     }
                     if query.has_words(&name, known) {
                         let size = if is_dir { 0 } else { e.metadata().map_or(0, |m| m.len()) };
-                        if query.passes(&name, is_dir, size, || Cow::Borrowed(&*shown), is_late) == Passed::Yes {
+                        if query.passes(&name, About { is_dir, size, changed: None }, || Cow::Borrowed(&*shown), is_late) == Passed::Yes {
                             let path = e.path().to_string_lossy().into_owned();
                             found.push(Hit { rank: rank(&name, query.words(), false), len: name.chars().count(), path, is_dir, size });
                         }

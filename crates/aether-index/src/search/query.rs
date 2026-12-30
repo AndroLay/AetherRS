@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use super::filter::{Cost, Filter, Want};
+use super::filter::{About, Cost, Filter, Want};
 use super::word::Word;
 
 /// More words than this are not looked at.
@@ -89,9 +89,9 @@ impl Query {
 
     /// Does the file fit all filters? The words are not looked at. `dir` gives the path of its folder and is only asked when a
     /// filter needs it, `late` only before one that asks the disk.
-    pub fn passes<'a>(&self, name: &str, is_dir: bool, size: u64, dir: impl FnOnce() -> Cow<'a, str>, late: impl Fn() -> bool) -> Passed {
+    pub fn passes<'a>(&self, name: &str, about: About, dir: impl FnOnce() -> Cow<'a, str>, late: impl Fn() -> bool) -> Passed {
         let cheap = self.filters.partition_point(|f| f.cost() == Cost::Name);
-        if !self.filters[..cheap].iter().all(|f| f.fits(name, "", is_dir, size)) {
+        if !self.filters[..cheap].iter().all(|f| f.fits(name, "", &about)) {
             return Passed::No;
         }
         if cheap == self.filters.len() {
@@ -99,10 +99,10 @@ impl Query {
         }
         let dir = dir();
         for f in &self.filters[cheap..] {
-            if f.cost() >= Cost::Disk && late() {
+            if f.cost() >= Cost::Disk && !f.is_known(&about) && late() {
                 return Passed::Late;
             }
-            if !f.fits(name, &dir, is_dir, size) {
+            if !f.fits(name, &dir, &about) {
                 return Passed::No;
             }
         }
@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn filters_look_at_name_folder_and_size() {
         let fits = |name: &str, dir: &'static str, size: u64, q: &str| {
-            Query::parse(q).passes(name, false, size, || Cow::Borrowed(dir), || false) == Passed::Yes
+            Query::parse(q).passes(name, About { size, ..Default::default() }, || Cow::Borrowed(dir), || false) == Passed::Yes
         };
         assert!(fits("main.rs", r"D:\Dev\AetherRS\src", 4096, "ext:rs folder:src"));
         assert!(!fits("main.rs", r"D:\Dev\AetherRS\docs", 4096, "ext:rs folder:src"));
@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn filters_answer_without_asking_too_much() {
         let pass = |q: &str, late: bool| {
-            Query::parse(q).passes("photo.jpg", false, 5000, || Cow::Borrowed(r"C:\Trips\Bali"), move || late)
+            Query::parse(q).passes("photo.jpg", About { size: 5000, ..Default::default() }, || Cow::Borrowed(r"C:\Trips\Bali"), move || late)
         };
         assert_eq!(pass("photo type:picture in:bali size:4kb..5kb", false), Passed::Yes);
         assert_eq!(pass("-ext:jpg", false), Passed::No);
@@ -233,6 +233,6 @@ mod tests {
         assert_eq!(pass("in:rome modified:today", true), Passed::No, "the folder settles it, however late it is");
         assert_eq!(pass("in:bali modified:today", true), Passed::Late);
         let never = |_: ()| -> Cow<'static, str> { panic!("the folder isn't needed") };
-        assert_eq!(Query::parse("ext:png in:x").passes("a.jpg", false, 0, || never(()), || false), Passed::No);
+        assert_eq!(Query::parse("ext:png in:x").passes("a.jpg", About::default(), || never(()), || false), Passed::No);
     }
 }

@@ -10,9 +10,9 @@ use std::time::Instant;
 
 use super::read::{spread, threads};
 use super::trail::Folders;
-use super::{Ask, BULK, Hits, Index, Item, NONE, Sort};
+use super::{Ask, BULK, Hits, Index, Item, NONE, Sort, minutes};
 use crate::fold::natural_cmp;
-use crate::search::{Close, Passed, behind, good, rank};
+use crate::search::{About, Close, Passed, behind, good, rank};
 
 /// So many folders are looked at in one go. A multiple of 64.
 const PART: usize = 512;
@@ -39,6 +39,8 @@ struct Search<'a> {
     ranges: &'a [Range<u32>],
     /// For each folder, its place in a list ordered by path. Only for `Sort::Path`.
     places: Vec<u32>,
+    /// Folders in which the list doesn't know when a file changed.
+    undated: &'a [Range<u32>],
     late: AtomicBool,
     /// The folders with a name that has the words, or that were not looked at.
     open: Folders,
@@ -48,7 +50,8 @@ impl Index {
     pub fn find(&self, ask: &Ask) -> Hits {
         let places = if matches!(ask.sort, Sort::Path(_)) { self.folder_order() } else { Vec::new() };
         let ranges = self.ranges(ask.under);
-        let new = |close, known, places| Search { index: self, ask, close, ranges: &ranges, known, places, late: AtomicBool::new(false), open: Folders::none(self.dirs.len()) };
+        let undated = self.undated();
+        let new = |close, known, places| Search { index: self, ask, close, ranges: &ranges, known, places, undated: &undated, late: AtomicBool::new(false), open: Folders::none(self.dirs.len()) };
         let words = ask.query.words();
         let before = self.trail.open(words);
         let s = new(None, self.known(ask, &ranges), places);
@@ -249,7 +252,8 @@ impl Search<'_> {
         if !(ask.keep)(name, is_dir) {
             return false;
         }
-        match ask.query.passes(name, is_dir, size, dir, || Instant::now() > ask.until || (ask.stopped)()) {
+        let about = About { is_dir, size, changed: self.changed(it) };
+        match ask.query.passes(name, about, dir, || Instant::now() > ask.until || (ask.stopped)()) {
             Passed::Yes => true,
             Passed::No => false,
             Passed::Late => {
@@ -257,6 +261,15 @@ impl Search<'_> {
                 false
             }
         }
+    }
+
+    /// When the item changed. None: only the disk knows.
+    fn changed(&self, it: Item) -> Option<u32> {
+        if self.undated.iter().any(|r| r.contains(&it.dir)) {
+            return None;
+        }
+        let changed = if it.file == NONE { minutes(self.index.dirs[it.dir as usize].date) } else { self.index.file(it.file).changed };
+        (changed != 0).then_some(changed)
     }
 
     /// The order of the list. Two different items are never equal, so the list stays the same from search to search.

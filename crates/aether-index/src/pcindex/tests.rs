@@ -76,7 +76,7 @@ fn finds_by_name_path_and_kind() {
     assert_eq!(i.dir_of(Path::new("Q:\\none")), None);
 }
 
-/// The same changes seen through the journal (when the drive has one) and through the folders' dates.
+/// The same changes seen through the journal (when the drive has one) and without it. The folders' dates show them too.
 #[test]
 fn changes_are_picked_up() {
     for journal in [true, false] {
@@ -93,6 +93,11 @@ fn changes_are_picked_up() {
         std::fs::create_dir_all(d.join("Deep\\er\\est")).unwrap();
         std::fs::write(d.join("Deep\\er\\est\\treasure.txt"), b"x").unwrap();
         std::fs::rename(d.join("Work\\target"), d.join("Deep\\moved")).unwrap();
+        let everything: Vec<u32> = (0..i.dirs.len() as u32).collect();
+        let dated: Vec<u32> = i.with_another_date(&everything, 2);
+        for changed in ["", "Work", "Photos", "Photos\\2025 Bali"] {
+            assert!(dated.contains(&i.dir_of(&d.join(changed)).unwrap()), "{changed}");
+        }
         let n = i.refresh(&roots, false).expect("changes seen");
         assert!(n.sound());
         assert_eq!(all(&n), all(&Index::build(&roots, false)), "journal {journal}");
@@ -132,6 +137,29 @@ fn saved_and_loaded() {
     }
     std::fs::write(&f, &good[..good.len() - 3]).unwrap();
     assert!(Index::load(&f).is_none());
+}
+
+/// Writing to a file without making it larger shows in no folder, only in the journal.
+#[test]
+fn a_changed_file_has_its_new_date() {
+    use std::os::windows::fs::FileTimesExt;
+    let (t, roots) = setup("dates");
+    let file = t.0.join("Photos\\2025 Bali\\beach.jpg");
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(40 * 86_400);
+    let set = |when| {
+        let times = std::fs::FileTimes::new().set_modified(when).set_created(when);
+        std::fs::File::options().write(true).open(&file).unwrap().set_times(times).unwrap();
+    };
+    set(long_ago);
+    let i = Index::build(&roots, false);
+    assert_eq!(find(&i, "beach modified:month"), ["Beach list.txt"]);
+    assert_eq!(find(&i, "beach modified:year"), ["beach.jpg", "Beach list.txt"]);
+    set(std::time::SystemTime::now());
+    if i.drives[0].journal == 0 {
+        assert_eq!(find(&i, "beach modified:month").len(), 2, "the disk is asked");
+    } else {
+        assert_eq!(find(&i.refresh(&roots, false).unwrap(), "beach modified:month"), ["beach.jpg", "Beach list.txt"]);
+    }
 }
 
 /// An up-to-date list still uses the names on disk, and is saved without what is no longer there.

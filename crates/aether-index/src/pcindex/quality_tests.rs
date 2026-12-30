@@ -217,7 +217,7 @@ fn index() -> Index {
         let mut l = Listing { frn: n as u64 + 1, ..Default::default() };
         for name in *names {
             l.names.push_str(name);
-            l.files.push(File { end: l.names.len() as u32, size: 1000 });
+            l.files.push(File { end: l.names.len() as u32, size: 1000, ..Default::default() });
         }
         out.push(parent, name, if bulk { BULK } else { 0 }, &l);
         paths.push(path);

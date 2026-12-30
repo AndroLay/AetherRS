@@ -22,6 +22,7 @@ mod quality_tests;
 mod tests;
 mod update;
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -61,6 +62,8 @@ struct File {
     end: u32,
     /// Bytes, or kilobytes with the top bit set from 2 GB on.
     size: u32,
+    /// When what is in it last changed, in minutes since 1601. 0 = not known.
+    changed: u32,
 }
 
 /// Where the change journal of a drive was when the index was made. `journal` 0 = the drive has none.
@@ -162,6 +165,11 @@ fn pack_size(n: u64) -> u32 {
 
 fn unpack_size(n: u32) -> u64 {
     if n & 0x8000_0000 == 0 { n as u64 } else { ((n & 0x7FFF_FFFF) as u64) << 10 }
+}
+
+/// A FILETIME in minutes: enough for a filter that asks for days, in half the room.
+fn minutes(date: u64) -> u32 {
+    (date / 600_000_000) as u32
 }
 
 fn letter(root: &str) -> char {
@@ -267,6 +275,13 @@ impl Index {
 
     pub fn size(&self, it: Item) -> u64 {
         unpack_size(self.file(it.file).size)
+    }
+
+    /// The folders on drives without a change journal. That a file there was written to isn't noticed, only that one came or went.
+    fn undated(&self) -> Vec<Range<u32>> {
+        let letters: Vec<u64> = self.drives.iter().filter(|d| d.journal == 0).map(|d| d.letter).collect();
+        let roots = (0..self.dirs.len() as u32).filter(|&i| self.dirs[i as usize].parent == NONE);
+        roots.filter(|&i| letters.contains(&(letter(self.dir_name(&self.dirs[i as usize])) as u64))).map(|i| self.below(i)).collect()
     }
 
     /// The number of an indexed folder.

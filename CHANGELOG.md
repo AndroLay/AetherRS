@@ -11,6 +11,7 @@ All notable changes to **AetherRS** are documented in this file.
 - Themes saved with *Save my look* keep the shape and magnification of the dock too.
 
 ### Improved & Fixed
+- `modified:` answers at once for the whole PC. It used to ask the disk about every file and stopped after 1.5 seconds, so files could be missing. `created:` still asks the disk.
 - The list of file names is shared by all programs that search, instead of a copy of it in the memory of each. The first search after this update makes a new list.
 - File search forgives slips: "laporna" finds *Laporan.docx*. The first letters of the words are enough too: "lkb" finds *Laporan Keuangan Bulanan*.
 - File search knows where the words of a name start also in *MyReport2025*, so "report" and "2025" put it higher.

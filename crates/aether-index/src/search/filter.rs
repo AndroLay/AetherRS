@@ -6,6 +6,15 @@ use std::path::Path;
 use super::kind::CatFilter;
 use super::word::Word;
 
+/// What a list of files already knows about one of them.
+#[derive(Clone, Copy, Default)]
+pub struct About {
+    pub is_dir: bool,
+    pub size: u64,
+    /// When it last changed, in minutes since 1601. None: the disk has to be asked.
+    pub changed: Option<u32>,
+}
+
 /// A filter, or the opposite of one (`-ext:pdf`).
 #[derive(Debug, PartialEq)]
 pub(super) struct Filter {
@@ -85,8 +94,14 @@ impl Filter {
         }
     }
 
+    /// Can it be answered from the list alone, although most files need the disk for it?
+    pub fn is_known(&self, about: &About) -> bool {
+        matches!(self.want, Want::Age { made: false, .. }) && about.changed.is_some()
+    }
+
     /// `dir` is only looked at from `Cost::Path` on.
-    pub fn fits(&self, name: &str, dir: &str, is_dir: bool, size: u64) -> bool {
+    pub fn fits(&self, name: &str, dir: &str, about: &About) -> bool {
+        let (is_dir, size) = (about.is_dir, about.size);
         let path = || Path::new(dir).join(name);
         self.not
             != match &self.want {
@@ -97,7 +112,11 @@ impl Filter {
                 Want::Folder(part) => part.is_in(dir),
                 Want::Text(part) => part.is_in(name) || part.is_in(dir),
                 Want::Tagged(paths) => paths.contains(&path().to_string_lossy().to_ascii_lowercase()),
-                Want::Age { made, secs } => is_younger(&path(), *made, *secs),
+                Want::Age { made, secs } => match about.changed.filter(|_| !made) {
+                    // A time in the future counts as now.
+                    Some(changed) => u64::from(now().saturating_sub(changed)) * 60 <= *secs,
+                    None => is_younger(&path(), *made, *secs),
+                },
                 Want::Hidden(want) => is_hidden(&path()) == *want,
                 Want::Content(part) => !is_dir && crate::content::file_has(&path(), part),
                 Want::Nothing => false,
@@ -166,6 +185,13 @@ fn is_younger(path: &Path, made: bool, secs: u64) -> bool {
     std::time::SystemTime::now().duration_since(when).map_or(true, |age| age.as_secs() <= secs)
 }
 
+/// Minutes since 1601, as in `About`.
+fn now() -> u32 {
+    const TO_1970: u64 = 11_644_473_600 / 60;
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    (since.as_secs() / 60 + TO_1970) as u32
+}
+
 fn is_hidden(path: &Path) -> bool {
     use std::os::windows::fs::MetadataExt;
     std::fs::metadata(path).is_ok_and(|m| m.file_attributes() & 0x2 != 0)
@@ -195,6 +221,16 @@ mod tests {
         ] {
             assert_eq!(size(text), want, "{text}");
         }
+    }
+
+    #[test]
+    fn a_known_date_is_not_asked_for() {
+        let filter = Filter { not: false, want: Want::parse("modified:today") };
+        let fits = |changed| filter.fits("not there.txt", r"C:\nowhere", &About { changed, ..Default::default() });
+        assert!(fits(Some(now())) && fits(Some(now() + 90)) && fits(Some(now() - 23 * 60)));
+        assert!(!fits(Some(now() - 25 * 60)));
+        assert!(!fits(None), "there is no such file on the disk");
+        assert!(!Filter { not: false, want: Want::parse("created:today") }.is_known(&About { changed: Some(1), ..Default::default() }));
     }
 
     #[test]

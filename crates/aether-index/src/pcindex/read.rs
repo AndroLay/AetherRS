@@ -8,11 +8,12 @@ use aether_core::wide::{pcw, to_wide_z};
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileIdBothDirectoryInfo,
+    FILE_ID_BOTH_DIR_INFO, FILE_ID_EXTD_DIR_INFO, FILE_ID_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FileIdBothDirectoryInfo, FileIdExtdDirectoryInfo, FileIdInfo,
     GetFileInformationByHandle, GetFileInformationByHandleEx, OPEN_EXISTING, SYNCHRONIZE,
 };
 
-use super::{BULK, File, MAX_FILES, join, pack_size};
+use super::{BULK, File, MAX_FILES, join, minutes, pack_size};
 use crate::query::{is_bulk, is_noise};
 
 pub(super) fn ft(f: FILETIME) -> u64 {
@@ -63,6 +64,12 @@ pub(super) fn bulk_name(name: &str) -> bool {
     is_bulk(name) || ["program files", "program files (x86)", "programdata"].iter().any(|n| name.eq_ignore_ascii_case(n))
 }
 
+/// A number of 128 bits in the room of one with 64. Those of NTFS stay as they are.
+pub(super) fn short_id(id: [u8; 16]) -> u64 {
+    let id = u128::from_le_bytes(id);
+    (id >> 64) as u64 ^ id as u64
+}
+
 pub(super) fn list(path: &str, buf: &mut [u64]) -> Option<Listing> {
     let h = open_dir(path, FILE_LIST_DIRECTORY.0 | FILE_READ_ATTRIBUTES.0 | SYNCHRONIZE.0)?;
     let mut out = Listing::default();
@@ -72,35 +79,51 @@ pub(super) fn list(path: &str, buf: &mut [u64]) -> Option<Listing> {
         out.frn = (info.nFileIndexHigh as u64) << 32 | info.nFileIndexLow as u64;
         out.date = ft(info.ftLastWriteTime);
     }
+    // ReFS (Dev Drives) has numbers of 128 bits. On NTFS the upper half is 0.
+    let mut id = FILE_ID_INFO::default();
+    // SAFETY: h is open; the size passed is that of the structure.
+    let wide = unsafe { GetFileInformationByHandleEx(h, FileIdInfo, (&raw mut id).cast(), size_of::<FILE_ID_INFO>() as u32) }.is_ok()
+        && u128::from_le_bytes(id.FileId.Identifier) >> 64 != 0;
+    if wide {
+        out.frn = short_id(id.FileId.Identifier);
+    }
+    let class = if wide { FileIdExtdDirectoryInfo } else { FileIdBothDirectoryInfo };
     let top = path.len() <= 3;
     // SAFETY: buf is 8-byte aligned and its length in bytes is passed; every record is read inside it.
     unsafe {
         let bytes = std::mem::size_of_val(buf);
-        while GetFileInformationByHandleEx(h, FileIdBothDirectoryInfo, buf.as_mut_ptr() as *mut c_void, bytes as u32).is_ok() {
+        while GetFileInformationByHandleEx(h, class, buf.as_mut_ptr() as *mut c_void, bytes as u32).is_ok() {
             let base = buf.as_ptr() as *const u8;
             let mut at = 0usize;
             loop {
-                let e = &*(base.add(at) as *const windows::Win32::Storage::FileSystem::FILE_ID_BOTH_DIR_INFO);
-                let units = std::slice::from_raw_parts(e.FileName.as_ptr(), e.FileNameLength as usize / 2);
+                // Both kinds of record begin alike.
+                let e = base.add(at) as *const FILE_ID_BOTH_DIR_INFO;
+                let x = base.add(at) as *const FILE_ID_EXTD_DIR_INFO;
+                let (id, name, tag) = if wide {
+                    (short_id((*x).FileId.Identifier), (&raw const (*x).FileName).cast(), (*x).ReparsePointTag)
+                } else {
+                    ((*e).FileId as u64, (&raw const (*e).FileName).cast(), (*e).EaSize)
+                };
+                let units = std::slice::from_raw_parts::<u16>(name, (*e).FileNameLength as usize / 2);
                 let dots = matches!(units, [46] | [46, 46]);
                 if !dots {
                     let name = String::from_utf16_lossy(units);
-                    let attr = e.FileAttributes;
+                    let attr = (*e).FileAttributes;
                     if attr & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
                         // Links would be read twice or in circles; cloud folders are marked the same way but are real.
-                        let link = attr & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 && e.EaSize & 0xFFFF_0FFF != 0x9000_001A;
+                        let link = attr & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 && tag & 0xFFFF_0FFF != 0x9000_001A;
                         if !link && !is_noise(&name) && !(top && skip_top(&name)) {
-                            out.dirs.push((name, e.FileId as u64));
+                            out.dirs.push((name, id));
                         }
                     } else {
                         out.names.push_str(&name);
-                        out.files.push(File { end: out.names.len() as u32, size: pack_size(e.EndOfFile as u64) });
+                        out.files.push(File { end: out.names.len() as u32, size: pack_size((*e).EndOfFile as u64), changed: minutes((*e).LastWriteTime as u64) });
                     }
                 }
-                if e.NextEntryOffset == 0 {
+                if (*e).NextEntryOffset == 0 {
                     break;
                 }
-                at += e.NextEntryOffset as usize;
+                at += (*e).NextEntryOffset as usize;
             }
         }
         let _ = CloseHandle(h);

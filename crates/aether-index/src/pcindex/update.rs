@@ -66,33 +66,26 @@ impl Index {
             let mine = self.below(r as u32);
             let was = self.drives.iter().find(|m| m.letter == letter as u64).copied().unwrap_or_default();
             let now = mark(letter);
-            match (was.journal != 0).then(|| journal_since(letter, was.journal, was.usn)).flatten() {
+            let since = if was.journal == 0 { None } else { journal_since(letter, was.journal, was.usn) };
+            match since {
                 Some((set, usn)) => {
                     if !set.is_empty() {
                         look.extend(mine.filter(|&i| set.contains(&self.dirs[i as usize].frn)));
                     }
                     drives.push(Drive { usn, ..was });
                 }
-                None => {
+                None if was.journal == 0 && now.journal == 0 => {
                     by_date.extend(mine);
+                    drives.push(now);
+                }
+                // The journal is new, or doesn't reach back to the last look. A file that was written to shows nowhere else.
+                None => {
+                    look.extend(mine);
                     drives.push(now);
                 }
             }
         }
-        if !by_date.is_empty() {
-            let found = Mutex::new(Vec::new());
-            spread(by_date.len(), workers.max(if low { 1 } else { 16 }), |k| {
-                let i = by_date[k];
-                let w = to_wide_z(&long(&self.dir_path(i)));
-                let mut a = WIN32_FILE_ATTRIBUTE_DATA::default();
-                // SAFETY: a NUL-terminated path and a structure of the size this level asks for.
-                let ok = unsafe { GetFileAttributesExW(pcw(&w), GetFileExInfoStandard, &mut a as *mut _ as *mut c_void) }.is_ok();
-                if !ok || ft(a.ftLastWriteTime) != self.dirs[i as usize].date {
-                    found.lock().unwrap_or_else(|e| e.into_inner()).push(i);
-                }
-            });
-            look.extend(found.into_inner().unwrap_or_else(|e| e.into_inner()));
-        }
+        look.extend(self.with_another_date(&by_date, workers.max(if low { 1 } else { 16 })));
         let new_roots: Vec<&String> = roots.iter().filter(|r| !self.dirs.iter().any(|d| d.parent == NONE && self.dir_name(d) == r.as_str())).collect();
         if look.is_empty() && new_roots.is_empty() && gone_roots.is_empty() {
             return None;
@@ -169,6 +162,22 @@ impl Index {
             }
         }
         Some(out)
+    }
+
+    /// Those of the folders whose own date is not the one in the list: something in them came or went.
+    pub(super) fn with_another_date(&self, folders: &[u32], workers: usize) -> Vec<u32> {
+        let found = Mutex::new(Vec::new());
+        spread(folders.len(), workers, |k| {
+            let i = folders[k];
+            let w = to_wide_z(&long(&self.dir_path(i)));
+            let mut a = WIN32_FILE_ATTRIBUTE_DATA::default();
+            // SAFETY: a NUL-terminated path and a structure of the size this level asks for.
+            let ok = unsafe { GetFileAttributesExW(pcw(&w), GetFileExInfoStandard, &mut a as *mut _ as *mut c_void) }.is_ok();
+            if !ok || ft(a.ftLastWriteTime) != self.dirs[i as usize].date {
+                found.lock().unwrap_or_else(|e| e.into_inner()).push(i);
+            }
+        });
+        found.into_inner().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Take a folder over unchanged from a list with the same base.

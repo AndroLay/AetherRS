@@ -29,3 +29,5 @@ Rules:
 - Whoever calls `last_known` or `cached_current` also calls `release_cache` when the search closes.
 - `find_tests.rs` compares the quick search with a slow one that only follows the rules. Whatever makes the search quicker has to
   give the same list.
+- A file's date is known only on drives with a change journal: writing to a file doesn't change its folder's date. Elsewhere
+  `modified:` asks the disk.
