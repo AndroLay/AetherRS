@@ -1,7 +1,7 @@
 //! What more than one part of Start needs.
 
 use aether_shell_rt::prelude::*;
-use crate::search::W12SearchFields;
+use aether_shell_core::search::W12SearchFields;
 use super::all_apps::{StAllAppRef, StAllRowMeta};
 use super::folders::FolderState;
 use super::home::ListState;

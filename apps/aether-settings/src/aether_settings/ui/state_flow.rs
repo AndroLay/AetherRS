@@ -248,8 +248,8 @@ impl App {
             self.stroke(card_r, 12.0, p.line, 1.0);
         }
 
-        let h = crate::qs_link::hotspot();
-        let busy = crate::qs_link::hotspot_busy();
+        let h = aether_shell_core::qs_link::hotspot();
+        let busy = aether_shell_core::qs_link::hotspot_busy();
         let ssid_val = if self.hs_dirty { &self.hs_ssid } else if !h.name.is_empty() { &h.name } else { &self.hs_ssid };
         let pass_val = if self.hs_dirty { &self.hs_pass } else if !h.password.is_empty() { &h.password } else { &self.hs_pass };
         let band_val = if self.hs_dirty { self.hs_band } else { h.band };
@@ -270,8 +270,8 @@ impl App {
         self.fill(qr_r, 10.0, if have_creds { rgb(255, 255, 255) } else { p.btn });
         self.stroke(qr_r, 10.0, p.line, 1.0);
         if have_creds {
-            let payload = crate::tools::qr::wifi_payload(qr_ssid, qr_pass, false);
-            if let Ok(mat) = crate::tools::qr::encode_qr(&payload) {
+            let payload = aether_shell_core::qr::wifi_payload(qr_ssid, qr_pass, false);
+            if let Ok(mat) = aether_shell_core::qr::encode_qr(&payload) {
                 let quiet = 3.0f32;
                 let total_m = mat.size as f32 + quiet * 2.0;
                 let cell = (qr_box_s - 10.0) / total_m;
@@ -502,7 +502,7 @@ impl App {
                 (100, line("Install them all", "One after the other. You can go on working, and stop each of them")),
                 (101, line("I choose myself", "They are listed here, each with a button")),
             ];
-            if crate::to_windows::dialog(&title, &text, &buttons, None).0 == 100 {
+            if aether_shell_core::to_windows::dialog(&title, &text, &buttons, None).0 == 100 {
                 bundle::get(&rows);
                 self.set_status("Your apps are being installed".into(), true);
             }
@@ -522,7 +522,7 @@ impl App {
             if offer.is_some() {
                 buttons.push((101, tr("Read the terms first").into_owned()));
             }
-            let (pressed, same) = crate::to_windows::dialog(&title, &text, &buttons, Some(&tr("The same for the other apps in this list")));
+            let (pressed, same) = aether_shell_core::to_windows::dialog(&title, &text, &buttons, Some(&tr("The same for the other apps in this list")));
             match pressed {
                 100 => {
                     self.terms_ok = same;
@@ -565,7 +565,7 @@ impl App {
             Act::SpaceDelete => {
                 let others: Vec<String> = spaces::names().into_iter().filter(|n| Some(n) != here.as_ref()).collect();
                 let buttons: Vec<(i32, String)> = others.iter().enumerate().map(|(i, n)| (100 + i as i32, n.clone())).collect();
-                let pressed = crate::to_windows::dialog(&tr("Which workspace shall be deleted?"), &tr("Its look, widgets, and list of apps are gone then. Your files and the apps themselves stay."), &buttons, None).0;
+                let pressed = aether_shell_core::to_windows::dialog(&tr("Which workspace shall be deleted?"), &tr("Its look, widgets, and list of apps are gone then. Your files and the apps themselves stay."), &buttons, None).0;
                 match others.get(usize::try_from(pressed - 100).unwrap_or(usize::MAX)) {
                     Some(n) if spaces::delete(&self.store, n) => Ok(format!("Deleted: {n}")),
                     Some(_) => Err("The workspace could not be deleted".into()),
@@ -752,7 +752,7 @@ impl App {
 
     /// Keys pressed while a shortcut is being chosen. true = used.
     fn record_keys(&mut self, vk: u16) -> bool {
-        use crate::personal_cfg::{keys_allowed, keys_text};
+        use aether_shell_core::personal_cfg::{keys_allowed, keys_text};
         let Some(e) = self.recording else { return false };
         let held = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
         if matches!(VIRTUAL_KEY(vk), VK_CONTROL | VK_MENU | VK_SHIFT | VK_LWIN | VK_RWIN) {
@@ -798,13 +798,13 @@ impl App {
             return true;
         }
         if value.is_some() {
-            if let Some(msg) = crate::personal_cfg::shortcut_conflict(mods, u32::from(vk)) {
+            if let Some(msg) = aether_shell_core::personal_cfg::shortcut_conflict(mods, u32::from(vk)) {
                 self.set_status(msg, false);
                 return true;
             }
         }
         let stored = norm_val.as_deref().filter(|s| !s.is_empty()).or(value.as_deref());
-        crate::personal_cfg::shortcuts_set(key, stored);
+        aether_shell_core::personal_cfg::shortcuts_set(key, stored);
         if self.store.set(sec, key, stored) {
             self.changed(&format!("{title}: {}", stored.unwrap_or("None")));
         }
@@ -813,7 +813,7 @@ impl App {
 
     /// Settings > Windows & shortcuts, and the accent color: rows that need a dialog or the list of rules.
     fn own(&mut self, a: model::Act) {
-        use crate::personal_cfg::{rules_load, rules_save};
+        use aether_shell_core::personal_cfg::{rules_load, rules_save};
         match a {
             model::Act::ConvertIconTheme => match model::themes::convert_icon_theme_dialog(self.h) {
                 Ok(msg) if !msg.is_empty() => {
@@ -827,11 +827,11 @@ impl App {
                 Err(e) => self.set_status(e, false),
             },
             model::Act::AddonRemove(i) => {
-                let file = crate::addons::file();
-                let all = crate::addons::programs(&file);
+                let file = aether_shell_core::addons::file();
+                let all = aether_shell_core::addons::programs(&file);
                 if let Some(p) = all.get(i) {
-                    let _ = crate::addons::remove(&file, &p.path);
-                    let _ = self.store.set(crate::addons::SECTION, &p.key(), None);
+                    let _ = aether_shell_core::addons::remove(&file, &p.path);
+                    let _ = self.store.set(aether_shell_core::addons::SECTION, &p.key(), None);
                     self.changed(&format!("Removed add-on: {}", p.name));
                 }
                 if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
@@ -840,8 +840,8 @@ impl App {
                 self.rebuild();
             }
             model::Act::StoreInstallCatalog(i) => {
-                if let Some(item) = crate::addon_store::STORE_CATALOG.get(i) {
-                    match crate::addon_store::apply_catalog_item(item) {
+                if let Some(item) = aether_shell_core::addon_store::STORE_CATALOG.get(i) {
+                    match aether_shell_core::addon_store::apply_catalog_item(item) {
                         Ok(res) if res.starts_with("theme:") => {
                             let name = &res["theme:".len()..];
                             match model::themes::apply_theme_by_name(&self.store, name) {
@@ -895,7 +895,7 @@ impl App {
                 if let Some(path) = picked {
                     match std::fs::read(&path) {
                         Ok(bytes) => {
-                            match crate::addon_store::install_package_into(&bytes, &crate::addon_store::addons_root(), false) {
+                            match aether_shell_core::addon_store::install_package_into(&bytes, &aether_shell_core::addon_store::addons_root(), false) {
                                 Ok(m) => {
                                     self.changed(&format!("Installed {} v{} ({})", m.name, m.version, m.kind.label()));
                                     if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
@@ -911,10 +911,10 @@ impl App {
                 }
             }
             model::Act::StoreUninstallPkg(i) => {
-                let root = crate::addon_store::addons_root();
-                let list = crate::addon_store::list_installed_in(&root);
+                let root = aether_shell_core::addon_store::addons_root();
+                let list = aether_shell_core::addon_store::list_installed_in(&root);
                 if let Some((m, _)) = list.get(i) {
-                    match crate::addon_store::uninstall_addon_in(&m.id, &root) {
+                    match aether_shell_core::addon_store::uninstall_addon_in(&m.id, &root) {
                         Ok(()) => {
                             self.changed(&format!("Uninstalled {}", m.name));
                             if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
@@ -927,10 +927,10 @@ impl App {
                 }
             }
             model::Act::StoreRollbackPkg(i) => {
-                let root = crate::addon_store::addons_root();
-                let list = crate::addon_store::list_installed_in(&root);
+                let root = aether_shell_core::addon_store::addons_root();
+                let list = aether_shell_core::addon_store::list_installed_in(&root);
                 if let Some((m, _)) = list.get(i) {
-                    match crate::addon_store::rollback_addon_in(&m.id, &root) {
+                    match aether_shell_core::addon_store::rollback_addon_in(&m.id, &root) {
                         Ok(prev) => {
                             self.changed(&format!("Rolled back {} to v{}", prev.name, prev.version));
                             if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
@@ -943,10 +943,10 @@ impl App {
                 }
             }
             model::Act::StoreReportPkg(i) => {
-                let root = crate::addon_store::addons_root();
-                let list = crate::addon_store::list_installed_in(&root);
+                let root = aether_shell_core::addon_store::addons_root();
+                let list = aether_shell_core::addon_store::list_installed_in(&root);
                 if let Some((m, _)) = list.get(i) {
-                    let url = crate::addon_store::report_issue_url(&m.id, &m.version);
+                    let url = aether_shell_core::addon_store::report_issue_url(&m.id, &m.version);
                     let wurl = crate::wide::to_wide_z(&url);
                     unsafe {
                         let _ = windows::Win32::UI::Shell::ShellExecuteW(
@@ -962,10 +962,10 @@ impl App {
                 }
             }
             model::Act::RuleToggle(i) => {
-                let path = crate::addon_store::rules_path();
-                let rules = crate::addon_store::load_rules(&path);
+                let path = aether_shell_core::addon_store::rules_path();
+                let rules = aether_shell_core::addon_store::load_rules(&path);
                 if let Some(r) = rules.get(i) {
-                    if let Some(on) = crate::addon_store::toggle_rule(&r.id) {
+                    if let Some(on) = aether_shell_core::addon_store::toggle_rule(&r.id) {
                         self.changed(&format!("{}: {}", r.name, if on { "Active" } else { "Off" }));
                         if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {
                             self.pages[pg].items = model::addon_items();
@@ -975,8 +975,8 @@ impl App {
                 }
             }
             model::Act::AddonSafeModeToggle => {
-                let next = !crate::addons::is_safe_mode();
-                let _ = crate::addons::set_safe_mode(next);
+                let next = !aether_shell_core::addons::is_safe_mode();
+                let _ = aether_shell_core::addons::set_safe_mode(next);
                 self.changed(if next {
                     "Add-ons Safe Mode enabled — all external add-ons paused"
                 } else {
@@ -988,7 +988,7 @@ impl App {
                 self.rebuild();
             }
             model::Act::AddonSandboxProbe => {
-                let p = crate::addon_sandbox::probe_appcontainer();
+                let p = aether_shell_core::addon_sandbox::probe_appcontainer();
                 self.set_status(
                     format!(
                         "AppContainer sandbox: {} ({})",
@@ -999,14 +999,14 @@ impl App {
                 );
             }
             model::Act::KeysReset => {
-                for (id, _) in crate::personal_cfg::ACTIONS {
+                for (id, _) in aether_shell_core::personal_cfg::ACTIONS {
                     let _ = self.store.set("keys", id, None);
-                    crate::personal_cfg::shortcuts_set(id, None);
+                    aether_shell_core::personal_cfg::shortcuts_set(id, None);
                 }
-                for n in 1..=crate::personal_cfg::APP_SLOTS {
+                for n in 1..=aether_shell_core::personal_cfg::APP_SLOTS {
                     let k = format!("app{n}");
                     let _ = self.store.set("keys", &k, None);
-                    crate::personal_cfg::shortcuts_set(&k, None);
+                    aether_shell_core::personal_cfg::shortcuts_set(&k, None);
                 }
                 self.changed("All custom shortcuts reset to default");
             }
@@ -1031,7 +1031,7 @@ impl App {
                     }
                 } else if let Some(p) = model::pick_program(self.h) {
                     let link = p.to_ascii_lowercase().ends_with(".lnk");
-                    let p = if link { crate::file_ops::shell_link_target(&p).unwrap_or_default() } else { p };
+                    let p = if link { aether_shell_core::file_ops::shell_link_target(&p).unwrap_or_default() } else { p };
                     let n = crate::gov_logic::never_name(&p);
                     if !n.is_empty() && !v.contains(&n) {
                         v.push(n);
@@ -1048,9 +1048,9 @@ impl App {
                 self.rebuild();
             }
             model::Act::WindowsAppRemove(i) => {
-                if let Some(t) = crate::to_windows::always_list().get(i) {
-                    if crate::to_windows::set_always(t, false) {
-                        self.changed(&format!("Removed: {}", crate::to_windows::always_name(t)));
+                if let Some(t) = aether_shell_core::to_windows::always_list().get(i) {
+                    if aether_shell_core::to_windows::set_always(t, false) {
+                        self.changed(&format!("Removed: {}", aether_shell_core::to_windows::always_name(t)));
                     }
                 }
                 if let Some(p) = self.pages.iter().position(|p| p.id == "windows") {
@@ -1143,7 +1143,7 @@ impl App {
                 }
             }
             model::Act::HotspotConfig => {
-                let h = crate::qs_link::hotspot();
+                let h = aether_shell_core::qs_link::hotspot();
                 let Some(ssid) = crate::app_frame::prompt_text(
                     self.h,
                     "Mobile Hotspot network name",
@@ -1160,7 +1160,7 @@ impl App {
                 ) else {
                     return;
                 };
-                crate::qs_link::hotspot_name(ssid, pass);
+                aether_shell_core::qs_link::hotspot_name(ssid, pass);
                 self.set_status("Updating Mobile Hotspot credentials\u{2026}".into(), true);
             }
             model::Act::ProxySetScript => {
@@ -1351,7 +1351,7 @@ impl App {
                 ) {
                     let ip = ip.trim().to_string();
                     if !ip.is_empty() {
-                        match crate::printers::add_network_printer_ip(&ip, "") {
+                        match aether_shell_core::printers::add_network_printer_ip(&ip, "") {
                             Ok(msg) => {
                                 self.refresh_printers_now();
                                 self.set_status(msg, true);
@@ -1378,8 +1378,8 @@ impl App {
                 }
             }
             model::Act::PrinterVendorApps => {
-                let apps = crate::printers::detect_vendor_apps();
-                let prev = crate::printers::list_previous_printers();
+                let apps = aether_shell_core::printers::detect_vendor_apps();
+                let prev = aether_shell_core::printers::list_previous_printers();
                 if apps.is_empty() && prev.is_empty() {
                     self.set_status("No printer vendor apps (Epson, HP, Canon, Brother) or disconnected printers detected".into(), true);
                 } else if !apps.is_empty() {
@@ -1424,13 +1424,13 @@ impl App {
             }
             model::Act::TaskMgrIfeo => {
                 let dir = model::install_dir();
-                let said = crate::apps_triggers::toggle_taskmgr_ifeo_with_uac(self.h, &dir);
+                let said = aether_shell_core::apps_triggers::toggle_taskmgr_ifeo_with_uac(self.h, &dir);
                 let ok = !said.starts_with("Cancelled") && !said.starts_with("Administrator permission was");
                 self.set_status(said, ok);
             }
             model::Act::PickDefaultTerminal => {
-                let list = crate::terminal_shell::detect_all();
-                let cur = crate::terminal_shell::selected_external_id();
+                let list = aether_shell_core::terminal_shell::detect_all();
+                let cur = aether_shell_core::terminal_shell::selected_external_id();
                 let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
                 let auto_w = crate::wide::to_wide_z(&crate::lang::tr("Automatic"));
                 let auto_f = if cur.is_empty() { MF_STRING | MF_CHECKED } else { MF_STRING };
@@ -1448,7 +1448,7 @@ impl App {
                 let _ = unsafe { DestroyMenu(menu) };
                 if cmd.0 == 1 {
                     let _ = self.store.set("files", "ext_terminal", None);
-                    self.changed(&format!("Default terminal: {}", crate::terminal_shell::selected_external_label()));
+                    self.changed(&format!("Default terminal: {}", aether_shell_core::terminal_shell::selected_external_label()));
                 } else if cmd.0 >= 2 {
                     if let Some(t) = list.get((cmd.0 - 2) as usize) {
                         let _ = self.store.set("files", "ext_terminal", Some(&t.id));
@@ -1476,7 +1476,7 @@ impl App {
                             "",
                         )
                         .unwrap_or_default();
-                        match crate::terminal_shell::add_custom_terminal(&name, &exe, &args) {
+                        match aether_shell_core::terminal_shell::add_custom_terminal(&name, &exe, &args) {
                             Ok(id) => {
                                 let _ = self.store.set("files", "ext_terminal", Some(&id));
                                 self.changed(&format!("Default terminal: {}", name.trim()));
@@ -1653,7 +1653,7 @@ impl App {
                         Err(e) => self.set_status(e, false),
                     }
                 } else {
-                    if !crate::shell_ipc::ask_shell_open("ms-settings:defaultapps") {
+                    if !aether_shell_core::shell_ipc::ask_shell_open("ms-settings:defaultapps") {
                         let wuri = crate::wide::to_wide_z("ms-settings:defaultapps");
                         unsafe {
                             let _ = windows::Win32::UI::Shell::ShellExecuteW(
@@ -1741,7 +1741,7 @@ impl App {
                     }
                 }
                 if let Some(path) = picked {
-                    let valid = std::fs::read(&path).ok().and_then(|b| crate::tones::quieter(b, 100)).is_some();
+                    let valid = std::fs::read(&path).ok().and_then(|b| aether_shell_core::tones::quieter(b, 100)).is_some();
                     if !valid {
                         self.set_status("Could not read WAV file (only valid PCM WAV files are supported).".into(), false);
                         return;
@@ -1753,7 +1753,7 @@ impl App {
                 }
             }
             model::Act::NotifSoundReset => {
-                crate::tones::stop();
+                aether_shell_core::tones::stop();
                 let _ = self.store.set("shell", "notifsound", Some("1"));
                 let _ = self.store.set("shell", "soundvol", Some("60"));
                 let _ = self.store.set("shell", "sounds", Some("windows"));
@@ -1772,7 +1772,7 @@ impl App {
                     self.set_status("Scan storage and select at least one cleanup category first.".into(), false);
                     return;
                 };
-                let est = crate::cleanup::scan::fmt_bytes(bytes);
+                let est = aether_shell_core::cleanup_scan::fmt_bytes(bytes);
                 let ask = format!(
                     "Clean {cnt} selected categories (~{est} across {files} files)?\n\n{summary}\n\nPersonal documents, photos, and application configurations are never deleted. Files currently in use will be skipped safely."
                 );
@@ -1795,7 +1795,7 @@ impl App {
                 }
             }
             model::Act::RemoveCustomTerminal => {
-                let custom = crate::terminal_shell::load_custom_terminals();
+                let custom = aether_shell_core::terminal_shell::load_custom_terminals();
                 if custom.is_empty() {
                     self.set_status("No custom terminals have been added yet.".into(), false);
                     return;
@@ -1813,8 +1813,8 @@ impl App {
                 let _ = unsafe { DestroyMenu(menu) };
                 if cmd.0 >= 1 {
                     if let Some(t) = custom.get((cmd.0 - 1) as usize) {
-                        if crate::terminal_shell::remove_custom_terminal(&t.label) {
-                            if crate::terminal_shell::selected_external_id().eq_ignore_ascii_case(&t.id) {
+                        if aether_shell_core::terminal_shell::remove_custom_terminal(&t.label) {
+                            if aether_shell_core::terminal_shell::selected_external_id().eq_ignore_ascii_case(&t.id) {
                                 let _ = self.store.set("files", "ext_terminal", None);
                             }
                             self.changed(&format!("Removed custom terminal: {}", t.label));
@@ -2179,7 +2179,7 @@ impl App {
             "themes" => self.themes_opened(),
             "background" => self.background_opened(),
             "performance" => {
-                crate::gamebar::refresh_async();
+                aether_shell_core::gamebar::refresh_async();
                 model::perf_stats::refresh_async();
             }
             "notch_edit" => model::notch_editor::begin_edit(&self.store),
@@ -2191,7 +2191,7 @@ impl App {
             }
             "network" | "net_wifi" | "net_wifi_known" | "net_ethernet" | "net_bluetooth" | "net_vpn" | "net_hotspot" | "net_proxy" => {
                 model::net_info::refresh_async(true);
-                crate::qs_link::hotspot_refresh();
+                aether_shell_core::qs_link::hotspot_refresh();
                 if let Some(pg) = self.pages.iter().position(|pg| pg.id == "net_wifi") {
                     self.pages[pg].items = model::wifi_page_items();
                 }
@@ -2306,7 +2306,7 @@ impl App {
         }
         model::sync_apps_only_runtime(&self.store);
         self.shell_ok = model::notify_shell();
-        let msg = if self.shell_ok || crate::apps::apps_only_mode() {
+        let msg = if self.shell_ok || aether_shell_core::apps::apps_only_mode() {
             crate::lang::tr(what).into_owned()
         } else {
             format!("{}. {}", crate::lang::tr(what), crate::lang::tr("Takes effect when AetherRS is running"))
@@ -2377,7 +2377,7 @@ impl App {
                             Ok(None)
                         } else if self.store.set_toggle(it, on) {
                             match it.sec {
-                                "apps" => crate::apps::sync(),
+                                "apps" => aether_shell_core::apps::sync(),
                                 // Another list of names is needed.
                                 "search" => crate::pcindex::build_aside(),
                                 _ => {}
@@ -2503,8 +2503,8 @@ impl App {
                     Kind::Action(a @ (model::Act::GetApp(_) | model::Act::OldApps)) if opt != Some(CANCEL) => return self.get_app(*a),
                     Kind::Action(a @ (model::Act::SpaceGo(_) | model::Act::SpaceReady(_) | model::Act::SpaceNew | model::Act::SpaceName | model::Act::SpaceDelete | model::Act::SpaceApp | model::Act::SpaceAppRemove(_) | model::Act::SpaceOpens)) => return self.space(*a),
                     Kind::Action(model::Act::ShowGuide(i)) => {
-                        if let Some(g) = crate::guide::ALL.get(*i) {
-                            crate::guide::show(self.h, g.id);
+                        if let Some(g) = aether_shell_core::guide::ALL.get(*i) {
+                            aether_shell_core::guide::show(self.h, g.id);
                         }
                         return;
                     }
@@ -2629,7 +2629,7 @@ impl App {
         let it = self.item(p, i);
         let now = self.store.get(it.sec, it.key).unwrap_or_else(|| def.to_string());
         let now = if zones { model::clock::zone_key() } else { now };
-        let mut pk = Picker { q: String::new(), off, now, rows: Vec::new(), zones, all: if zones { None } else { crate::places::Places::load() } };
+        let mut pk = Picker { q: String::new(), off, now, rows: Vec::new(), zones, all: if zones { None } else { aether_shell_core::places::Places::load() } };
         pk.fill();
         self.picker = Some(pk);
         self.drop = Some((e, 0));
@@ -2639,8 +2639,8 @@ impl App {
 
     /// `WM_WIFI`: other networks, or an attempt to join has ended.
     fn wifi_changed(&mut self) {
-        use crate::wifi::Outcome::*;
-        match crate::wifi::take_outcome() {
+        use aether_shell_core::wifi::Outcome::*;
+        match aether_shell_core::wifi::take_outcome() {
             Some(Connected(n)) => self.set_status(format!("Connected: {n}"), true),
             Some(WrongPassword(n)) => self.set_status(format!("Wrong password: {n}"), false),
             Some(Failed(n)) => self.set_status(format!("Could not connect: {n}"), false),
@@ -2666,11 +2666,11 @@ impl App {
             return;
         }
         self.changed(&format!("{title}: {}", place_label(&value)));
-        if value == crate::places::AUTO {
+        if value == aether_shell_core::places::AUTO {
             // Look right away, so the row can show the place.
             let h = self.h.0 as isize;
             let _ = std::thread::Builder::new().name("locate".into()).spawn(move || {
-                crate::places::locate();
+                aether_shell_core::places::locate();
                 redraw(HWND(h as *mut _));
             });
         }
@@ -2746,7 +2746,7 @@ impl App {
         self.reset_armed = false;
         let n = self.store.reset_page(&self.pages[self.page]);
         if self.pages[self.page].id == "apps" {
-            crate::apps::sync();
+            aether_shell_core::apps::sync();
         }
         self.changed(&format!("{title} was reset ({n} changed)"));
     }
@@ -3021,7 +3021,7 @@ impl App {
     }
 
     fn sync_hotspot_draft(&mut self) {
-        let h = crate::qs_link::hotspot();
+        let h = aether_shell_core::qs_link::hotspot();
         let key = (h.name.clone(), h.password.clone(), h.band);
         if !self.hs_dirty || self.hs_synced != key {
             if !self.hs_dirty {
@@ -3046,7 +3046,7 @@ impl App {
         }
         self.hs_dirty = false;
         self.hs_field = 0;
-        crate::qs_link::hotspot_configure(ssid, pass, Some(self.hs_band));
+        aether_shell_core::qs_link::hotspot_configure(ssid, pass, Some(self.hs_band));
         self.set_status("Saving Mobile Hotspot configuration\u{2026}".into(), true);
     }
 
@@ -3310,7 +3310,7 @@ impl App {
             }
             Some(Hit::HotspotRefresh) => {
                 self.hs_dirty = false;
-                crate::qs_link::hotspot_refresh();
+                aether_shell_core::qs_link::hotspot_refresh();
                 self.set_status("Refreshing Mobile Hotspot status\u{2026}".into(), true);
             }
             Some(Hit::GuidePrev) => {

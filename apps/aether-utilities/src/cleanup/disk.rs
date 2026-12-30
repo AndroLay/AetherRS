@@ -379,9 +379,9 @@ impl AppState {
             if !dry {
                 // In portions, so that one file that is in use does not hold up all others.
                 for some in go.chunks(50) {
-                    if crate::file_ops::recycle_paths(HWND::default(), some, false).is_err() {
+                    if aether_shell_core::file_ops::recycle_paths(HWND::default(), some, false).is_err() {
                         for one in some.iter().filter(|p| std::path::Path::new(p).exists()) {
-                            let _ = crate::file_ops::recycle_paths(HWND::default(), std::slice::from_ref(one), false);
+                            let _ = aether_shell_core::file_ops::recycle_paths(HWND::default(), std::slice::from_ref(one), false);
                         }
                     }
                 }

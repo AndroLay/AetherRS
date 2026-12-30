@@ -75,7 +75,7 @@ pub fn packaged_program(aumid: &str) -> Option<String> {
 
 /// The user's terminal.
 pub fn terminal() {
-    ask("Terminal".into(), crate::terminal_shell::open_external_as_admin);
+    ask("Terminal".into(), aether_shell_core::terminal_shell::open_external_as_admin);
 }
 
 /// UI thread, straight after the click or key press that asked for it: only then may the shell take the foreground.

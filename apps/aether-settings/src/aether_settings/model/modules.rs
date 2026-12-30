@@ -225,8 +225,8 @@ pub fn set_module_enabled(store: &Store, m: ModuleId, on: bool) -> String {
         ModuleId::Files => {
             let _ = store.set("files", "own", Some(if on { "1" } else { "0" }));
             let desktop = shell_running() && !is_explorer_shell();
-            crate::apps::sync();
-            crate::handlers::sync(desktop);
+            aether_shell_core::apps::sync();
+            aether_shell_core::handlers::sync(desktop);
             sync_apps_only_runtime(store);
             let _ = notify_shell();
             if on {
@@ -242,7 +242,7 @@ pub fn set_module_enabled(store: &Store, m: ModuleId, on: bool) -> String {
         }
         ModuleId::App(a) => {
             let _ = store.set("apps", a.key(), Some(if on { "1" } else { "0" }));
-            crate::apps::sync();
+            aether_shell_core::apps::sync();
             sync_apps_only_runtime(store);
             let _ = notify_shell();
             if on {
@@ -284,8 +284,8 @@ pub fn set_module_mode(store: &Store, m: ModuleId, mode: ModuleMode) -> String {
             let _ = store.set("files", "mode", Some(mode.as_ini()));
             let (on, _) = module_state(store, ModuleId::Files);
             let desktop = shell_running() && !is_explorer_shell();
-            crate::apps::sync();
-            crate::handlers::sync(desktop);
+            aether_shell_core::apps::sync();
+            aether_shell_core::handlers::sync(desktop);
             sync_apps_only_runtime(store);
             let _ = notify_shell();
             if on {
@@ -298,7 +298,7 @@ pub fn set_module_mode(store: &Store, m: ModuleId, mode: ModuleMode) -> String {
             let mk = format!("{}_mode", a.key());
             let _ = store.set("apps", &mk, Some(mode.as_ini()));
             let (on, _) = module_state(store, ModuleId::App(a));
-            crate::apps::sync();
+            aether_shell_core::apps::sync();
             sync_apps_only_runtime(store);
             let _ = notify_shell();
             if on {
@@ -317,10 +317,10 @@ pub fn sync_apps_only_runtime(store: &Store) {
         .get("shell", "shell_mode")
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("appsonly"));
     if apps_only {
-        crate::handlers::sync(false);
-        crate::apps_triggers::sync(&dir, startup_enabled());
+        aether_shell_core::handlers::sync(false);
+        aether_shell_core::apps_triggers::sync(&dir, startup_enabled());
     } else if !shell_running() {
-        crate::apps_triggers::stop();
+        aether_shell_core::apps_triggers::stop();
     }
 }
 
@@ -376,7 +376,7 @@ impl ModeSnapshot {
             let _ = store.set(sec, key, val.as_deref());
         }
         store.clear_cache();
-        crate::apps::sync();
+        aether_shell_core::apps::sync();
         invalidate_shell_cache();
     }
 }
@@ -393,7 +393,7 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
             if !dir.join("aethershell.exe").is_file() {
                 return format!("Could not switch mode — aethershell.exe not found in {}", dir.display());
             }
-            crate::apps_triggers::remove_all();
+            aether_shell_core::apps_triggers::remove_all();
             let _ = store.set("shell", "shell_mode", Some("replace"));
             let _ = store.set("shell", "startup_full", Some("1"));
             let _ = store.set("shell", "stopHosts", Some(DEFAULT_STOP_HOSTS));
@@ -404,14 +404,14 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
                 let _ = store.set("apps", a.key(), Some("1"));
                 let _ = store.set("apps", &format!("{}_mode", a.key()), Some("replace"));
             }
-            crate::apps::sync();
-            crate::handlers::sync(true);
+            aether_shell_core::apps::sync();
+            aether_shell_core::handlers::sync(true);
             sync_startup_if_enabled();
             let _ = set_governor_running(true, &dir);
             let res = start_aether_shell(&dir);
             if res.contains("could not be started") || res.contains("not found") {
                 snap.restore(store);
-                crate::handlers::sync(false);
+                aether_shell_core::handlers::sync(false);
                 return format!("Could not switch to AetherRS only — restored previous settings ({res})");
             }
             invalidate_shell_cache();
@@ -421,7 +421,7 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
             if !dir.join("aethershell.exe").is_file() {
                 return format!("Could not switch mode — aethershell.exe not found in {}", dir.display());
             }
-            crate::apps_triggers::remove_all();
+            aether_shell_core::apps_triggers::remove_all();
             let res = start_aether_side_by_side(&dir);
             if res.contains("could not be started") || res.contains("not found") || res.starts_with("Could not ") {
                 snap.restore(store);
@@ -435,8 +435,8 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
                 let _ = store.set("apps", a.key(), Some("1"));
                 let _ = store.set("apps", &format!("{}_mode", a.key()), Some("sidebyside"));
             }
-            crate::apps::sync();
-            crate::handlers::sync(false);
+            aether_shell_core::apps::sync();
+            aether_shell_core::handlers::sync(false);
             sync_startup_if_enabled();
             let _ = notify_shell();
             invalidate_shell_cache();
@@ -464,33 +464,33 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
             }
             // Remove shell startup entries so aethershell/aetherboot never launch on sign-in.
             crate::reg::delete_value(RUN_KEY, RUN_VAL);
-            crate::logon_task::remove();
-            crate::apps::sync();
-            crate::handlers::sync(false);
-            crate::apps_triggers::sync(&dir, was_startup);
+            aether_shell_core::logon_task::remove();
+            aether_shell_core::apps::sync();
+            aether_shell_core::handlers::sync(false);
+            aether_shell_core::apps_triggers::sync(&dir, was_startup);
             invalidate_shell_cache();
             "Apps-only mode active — Windows keeps the desktop, your open apps stayed open".into()
         }
         _ => {
             // Windows only: restore Windows desktop FIRST and stop only desktop shell daemons.
             // Never kill or close open user apps (Notepad, File Explorer, Copy Progress, etc.).
-            let taskmgr_ok = crate::apps_triggers::give_back_taskmgr(&dir);
+            let taskmgr_ok = aether_shell_core::apps_triggers::give_back_taskmgr(&dir);
             let (_stopped, explorer_ok) = stop_desktop_shell_only(&dir, true);
             if !explorer_ok {
                 snap.restore(store);
                 let _ = start_aether_shell(&dir);
                 return "Could not bring back the Windows desktop — kept previous mode so your desktop stays available".into();
             }
-            crate::apps_triggers::remove_all();
+            aether_shell_core::apps_triggers::remove_all();
             let _ = store.set("shell", "shell_mode", Some("replace"));
-            crate::to_windows::startup_off(); // "Windows only" also holds after the next sign-in
-            crate::to_windows::leave_shortcuts();
+            aether_shell_core::to_windows::startup_off(); // "Windows only" also holds after the next sign-in
+            aether_shell_core::to_windows::leave_shortcuts();
             let _ = store.set("files", "own", Some("0"));
             for &a in ALL_APP_MODS {
                 let _ = store.set("apps", a.key(), Some("0"));
             }
-            crate::handlers::give_back();
-            crate::apps::sync();
+            aether_shell_core::handlers::give_back();
+            aether_shell_core::apps::sync();
             invalidate_shell_cache();
             if taskmgr_ok {
                 "AetherRS desktop is off. The Windows desktop is back and your open apps stayed open".into()

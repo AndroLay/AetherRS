@@ -1,8 +1,8 @@
 //! Tests of the search scores, without registry, files or processes.
 
-use aether_rs::search::{
-    w12_search_backspace, w12_search_build_fields, w12_search_make_query, w12_search_score,
-    w12_search_top_add, w12_search_top_sort, W12SearchHit, W12SearchQuery,
+use aether_shell_core::search::{
+    w12_search_backspace, w12_search_build_fields, w12_search_make_query, w12_search_score, w12_search_top_add,
+    w12_search_top_sort, W12SearchHit, W12SearchQuery,
 };
 
 fn hit(reference: i32, score: i32, order: i32) -> W12SearchHit {

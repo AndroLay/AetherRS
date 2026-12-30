@@ -44,10 +44,10 @@ fn open_source(id: u64) -> bool {
 }
 
 fn focus(f: Focus) {
-    let now = crate::focus::now_ms();
-    crate::focus::change(|t| match f {
+    let now = aether_shell_core::focus::now_ms();
+    aether_shell_core::focus::change(|t| match f {
         Focus::Change(minutes) => {
-            let work = crate::focus::Phase::Work;
+            let work = aether_shell_core::focus::Phase::Work;
             let next = ((t.length(work) / 60) as i32 + minutes).clamp(5, 180) as u32;
             t.set_length(work, next * 60);
         }

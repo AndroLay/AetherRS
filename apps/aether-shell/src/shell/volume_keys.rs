@@ -133,7 +133,7 @@ pub(super) fn changed(wp: WPARAM, lp: LPARAM) -> LRESULT {
         if ini_int("shell", "volsound", 1) != 0 {
             let theme = ini_string("shell", "sounds", "windows", 16);
             let sv = ini_int("shell", "soundvol", 60).clamp(0, 100) as u32;
-            crate::tones::play_volume_tick(new_vol, new_mute, &theme, sv);
+            aether_shell_core::tones::play_volume_tick(new_vol, new_mute, &theme, sv);
         }
     }
     return LRESULT(0);

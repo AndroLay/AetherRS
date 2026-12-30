@@ -1,13 +1,13 @@
 //! Unified Storage & Disk Cleanup state for Settings > System > Storage & Disk Cleanup.
 //! All scanning and cleanup runs on a background thread (never blocks the UI thread) and delegates
-//! strictly to `crate::cleanup::scan` (which enforces `is_protected_root` and reports real freed/skipped counts).
+//! strictly to `aether_shell_core::cleanup_scan` (which enforces `is_protected_root` and reports real freed/skipped counts).
 
 use aether_core::few::SortFew;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use crate::cleanup::scan::{
-    clean_selected, fmt_bytes, list_drives, scan_categories, scan_storage, CleanCategory, CleanReport, DriveInfo,
+use aether_shell_core::cleanup_scan::{
+    clean_selected, CleanCategory, CleanReport, DriveInfo, fmt_bytes, list_drives, scan_categories, scan_storage,
     StorageBucket,
 };
 
@@ -319,7 +319,7 @@ pub fn category_row_text(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::format_drive_line;
-    use crate::cleanup::scan::DriveInfo;
+    use aether_shell_core::cleanup_scan::DriveInfo;
 
     #[test]
     fn format_drive_line_reports_real_used_and_free() {

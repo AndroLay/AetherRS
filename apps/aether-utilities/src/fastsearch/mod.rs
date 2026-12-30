@@ -524,7 +524,7 @@ impl AppState {
                 let _ = std::process::Command::new(files_exe).arg(dir).spawn();
                 return;
             }
-        } else if p.is_file() && crate::file_ops::activate_file_smart(self.hwnd, &p) {
+        } else if p.is_file() && aether_shell_core::file_ops::activate_file_smart(self.hwnd, &p) {
             return;
         }
         let pw = to_wide_z(&p.to_string_lossy());
@@ -1434,7 +1434,7 @@ pub fn run() -> i32 {
     });
 
     crate::app_frame::follow_title(hwnd, "Fast File Search");
-    crate::guide::on(hwnd, "search");
+    aether_shell_core::guide::on(hwnd, "search");
     if !restore_window(hwnd, "SearchWindow") {
         crate::app_frame::show_first(hwnd);
     }

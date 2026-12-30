@@ -71,7 +71,7 @@ fn allow_shutdown() {
 /// Restart or shut down and let Windows install the update on the way. Programs can still stop it for unsaved work.
 /// Never interrupts an active print job. False = refused; the caller uses the ordinary way.
 pub fn shut_down(restart: bool) -> bool {
-    if crate::printers::has_active_print_jobs() {
+    if aether_shell_core::printers::has_active_print_jobs() {
         log("update restart deferred: active print job in progress");
         return false;
     }

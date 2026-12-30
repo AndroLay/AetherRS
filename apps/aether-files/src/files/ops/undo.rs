@@ -89,7 +89,7 @@ pub(crate) fn record_transfer(is_move: bool, pairs: Vec<(PathBuf, PathBuf)>) {
 
 /// Consume completed transfer blocks written by `aethercopy.exe` and merge them into `UNDO_STACK`.
 pub(crate) fn ingest_copy_journal() {
-    let path = crate::copy_dlg::undo_journal_path();
+    let path = aether_shell_core::file_locks::undo_journal_path();
     let Ok(text) = std::fs::read_to_string(&path) else { return };
     let _ = std::fs::remove_file(&path);
 

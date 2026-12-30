@@ -8,7 +8,7 @@ use windows::Win32::Foundation::HWND;
 use super::edit::{day_typed, say, tr, NOT_A_TIME};
 use super::store::OWN;
 use super::sync::own_changed;
-use crate::form::{ask, Row};
+use aether_shell_core::form::{ask, Row};
 
 /// The words for `agenda::draft::BEFORE`.
 const REMIND: [&str; 4] = ["Remind me when it begins", "Remind me 10 minutes before", "Remind me 1 hour before", "Remind me 1 day before"];

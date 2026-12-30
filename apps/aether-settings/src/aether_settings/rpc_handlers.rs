@@ -44,7 +44,7 @@ fn current(st: &crate::aether_settings::model::Store, it: &crate::aether_setting
         Kind::Choice { def, .. } => st.get(it.sec, it.key).unwrap_or_else(|| def.to_string()).into(),
         Kind::Place { def, .. } => {
             let v = st.get(it.sec, it.key).unwrap_or_else(|| def.to_string());
-            crate::places::Place::from_setting(&v).map_or(v, |p| p.name).into()
+            aether_shell_core::places::Place::from_setting(&v).map_or(v, |p| p.name).into()
         }
         Kind::Slider { def, .. } => {
             (st.get(it.sec, it.key).and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(*def as i64)).into()
@@ -70,11 +70,11 @@ pub fn stored_value(it: &crate::aether_settings::model::Item, value: &str) -> Re
             .map(|o| o.0.to_string())
             .ok_or_else(bad),
         Kind::Place { off, .. } => match v.to_lowercase().as_str() {
-            "auto" | "automatic" => Ok(crate::places::AUTO.to_string()),
+            "auto" | "automatic" => Ok(aether_shell_core::places::AUTO.to_string()),
             "" | "off" | "none" if *off => Ok(String::new()),
             _ => {
-                let all = crate::places::Places::load().ok_or("The list of places is missing. Install AetherRS again")?;
-                all.search(v, &crate::places::country(), 1)
+                let all = aether_shell_core::places::Places::load().ok_or("The list of places is missing. Install AetherRS again")?;
+                all.search(v, &aether_shell_core::places::country(), 1)
                     .first()
                     .map(|p| p.to_setting())
                     .ok_or_else(|| format!("No place called '{value}' was found"))
@@ -164,7 +164,7 @@ pub fn handle_settings(op: &str, q: &Json) -> Outcome {
                 ("summary", summary.into()),
             ]))
         }
-        "guide.markdown" => Ok(crate::guide::markdown().into()),
+        "guide.markdown" => Ok(aether_shell_core::guide::markdown().into()),
         _ => Err(format!("unknown settings RPC op '{op}'")),
     }
 }

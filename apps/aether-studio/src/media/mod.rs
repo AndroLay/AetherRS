@@ -3,7 +3,7 @@
 //! Plays audio and video with Media Foundation (`IMFMediaEngine`, frame-server mode on our own D3D11 device),
 //! draws its controls with Direct2D, keeps a play queue with shuffle and repeat, and publishes itself to the
 //! system media controls (`SystemMediaTransportControls`) so media keys, the lock screen, and the AetherRS notch
-//! can drive it. Shared plumbing (file handler registration, the `[apps] media` switch) lives in `crate::apps`.
+//! can drive it. Shared plumbing (file handler registration, the `[apps] media` switch) lives in `aether_shell_core::apps`.
 
 pub mod dialogs;
 mod draw;

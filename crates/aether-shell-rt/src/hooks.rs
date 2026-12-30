@@ -309,7 +309,7 @@ pub struct NotchCalls {
     /// Starts or stops the moving bars and lyrics of the music.
     pub notch_bars: fn(),
     pub focus_view: fn() -> (i32, i32, i32),
-    pub focus_phase: fn() -> crate::focus::Phase,
+    pub focus_phase: fn() -> aether_shell_core::focus::Phase,
     pub focus_toggle: fn(),
     pub focus_reset: fn(),
     pub focus_end_if_due: fn(),
@@ -327,7 +327,7 @@ impl NotchCalls {
         notch_open_notifications: || {},
         notch_bars: || {},
         focus_view: || (0, 0, 0),
-        focus_phase: || crate::focus::Phase::Work,
+        focus_phase: || aether_shell_core::focus::Phase::Work,
         focus_toggle: || {},
         focus_reset: || {},
         focus_end_if_due: || {},
@@ -460,7 +460,7 @@ fn standalone_track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i3
 #[inline] pub fn notch_open_notifications() { (table().notch.notch_open_notifications)(); }
 #[inline] pub fn notch_bars() { (table().notch.notch_bars)(); }
 #[inline] pub fn focus_view() -> (i32, i32, i32) { (table().notch.focus_view)() }
-#[inline] pub fn focus_phase() -> crate::focus::Phase { (table().notch.focus_phase)() }
+#[inline] pub fn focus_phase() -> aether_shell_core::focus::Phase { (table().notch.focus_phase)() }
 #[inline] pub fn focus_toggle() { (table().notch.focus_toggle)(); }
 #[inline] pub fn focus_reset() { (table().notch.focus_reset)(); }
 #[inline] pub fn focus_end_if_due() { (table().notch.focus_end_if_due)(); }

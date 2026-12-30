@@ -229,7 +229,7 @@ pub(crate) fn fm_address_run(w: &mut FmWin, text: &str) -> bool {
             None => (t.to_string(), String::new()),
         }
     };
-    if crate::apps::open_builtin(&file, (!params.is_empty()).then_some(params.as_str())) {
+    if aether_shell_core::apps::open_builtin(&file, (!params.is_empty()).then_some(params.as_str())) {
         fm_status(w, "", false);
         fm_refresh_chrome(w);
         return true;

@@ -31,7 +31,7 @@ const WX_PWR_BASE: i32 = 100;
 /// ShellExecuteW with an isize result (above 32 = success). `ms-settings:` without a verb goes through `shell_open`
 /// (no Explorer) and gives 33.
 fn winx_open(file: &str, verb: Option<&str>) -> isize {
-    if verb.is_none() && crate::apps::open_builtin(file, None) {
+    if verb.is_none() && aether_shell_core::apps::open_builtin(file, None) {
         return 33;
     }
     if verb.is_none() && file.get(..12).map_or(false, |p| p.eq_ignore_ascii_case("ms-settings:")) {
@@ -80,11 +80,11 @@ fn winx_run(cmd: i32) {
             winx_open("compmgmt.msc", None);
         }
         WX_TERMINAL => {
-            crate::terminal_shell::open_external(None, "");
+            aether_shell_core::terminal_shell::open_external(None, "");
         }
         WX_TERMINAL_ADMIN => crate::shell::elevate::terminal(),
         WX_TASKMGR => {
-            crate::apps::launch_taskmgr(None);
+            aether_shell_core::apps::launch_taskmgr(None);
         }
         WX_SETTINGS => {
             winx_open("ms-settings:", None);
@@ -107,7 +107,7 @@ fn winx_run(cmd: i32) {
         }
         WX_RUN => crate::shell::shell_key::shell_key(b'R' as i32),
         WX_DESKTOP => crate::shell::shell_key::show_desktop_toggle(),
-        WX_SWITCH => crate::to_windows::ask(),
+        WX_SWITCH => aether_shell_core::to_windows::ask(),
         _ => {}
     }
 }
@@ -227,7 +227,7 @@ pub fn menu(owner: Option<HWND>) {
     winx_sep(m);
     // MF_POPUP: the id holds the handle of the power submenu.
     winx_item(m, MF_POPUP, pw.0 as usize, "Shut down or sign out");
-    if crate::to_windows::possible() {
+    if aether_shell_core::to_windows::possible() {
         winx_item(m, MF_STRING, WX_SWITCH as usize, "Switch to Windows");
     }
     winx_item(m, MF_STRING, WX_DESKTOP as usize, "Desktop");

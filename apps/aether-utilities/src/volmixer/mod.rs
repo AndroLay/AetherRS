@@ -720,7 +720,7 @@ pub fn run() -> i32 {
     STATE.with(|c| *c.borrow_mut() = Some(st));
 
     crate::app_frame::follow_title(hwnd, "Volume Mixer");
-    crate::guide::on(hwnd, "volmixer");
+    aether_shell_core::guide::on(hwnd, "volmixer");
     if !restore_window(hwnd, "VolMixerWindow") {
         crate::app_frame::show_first(hwnd);
     }

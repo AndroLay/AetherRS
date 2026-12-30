@@ -14,13 +14,6 @@ pub use aether_schema::{
     gov_logic, kite as sky, media_calm, nl_json, start_lists, stophosts, switcher_logic,
     tasks_logic, themepack, ui_logic, vdfile, version, why, widget_logic,
 };
-pub use aether_shell_core::{
-    addon_sandbox, addon_store, addons, apps, apps_triggers, audio_outputs, battery, cal_oauth,
-    diag_bundle, focus, form, gamebar, guide, handlers, logon_task, personal_cfg,
-    picfile, places, printers, qs_link, qs_ops, rpc as shell_rpc, search, shell_ipc,
-    terminal_shell, to_windows, tones, uwp_cleanup, wall_library, watch, wifi, win_components,
-    NEW_VERSION,
-};
 pub use aether_cli::agent;
 pub use aether_files::files;
 pub use ::aether_settings::{admin, aether_settings, installer, updates};

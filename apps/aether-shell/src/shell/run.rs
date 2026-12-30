@@ -86,7 +86,7 @@ pub fn shutdown_app() {
     }
     crate::features::dock::room::app_bar_remove();
     if SHELL_MODE.get() {
-        crate::handlers::give_back();
+        aether_shell_core::handlers::give_back();
         super::shell_mode::stop(); // aetherboot starts explorer.exe when the user closed AetherRS
     } else {
         crate::features::explorer_bar::restore_native_taskbar();
@@ -159,8 +159,8 @@ pub fn w_win_main() -> i32 {
     load_settings();
     // Keep the AetherRS apps' file-handler registration in step with settings.ini (no-op when unchanged).
     aether_core::background::aside("handlers", move || {
-        crate::apps::sync();
-        crate::handlers::sync(shell_mode);
+        aether_shell_core::apps::sync();
+        aether_shell_core::handlers::sync(shell_mode);
     });
     if shell_mode {
         NOTCH_HUD.set(true);

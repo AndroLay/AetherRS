@@ -317,8 +317,8 @@ fn notepad_open(q: &Json) -> Outcome {
 fn calc_eval(q: &Json) -> Outcome {
     let e = text(q, "expr").unwrap_or("");
     let clean = e.replace(['×', '·'], "*").replace('÷', "/").replace('−', "-").replace("**", "^").replace(',', "");
-    let v = crate::calc::engine::eval_graph_expr(&clean, 0.0).filter(|_| !uses_x(&clean)).ok_or_else(|| format!("'{e}' cannot be calculated"))?;
-    Ok(Json::obj([("result", crate::calc::engine::fmt_num(v).into())]))
+    let v = aether_shell_core::calc_engine::eval_graph_expr(&clean, 0.0).filter(|_| !uses_x(&clean)).ok_or_else(|| format!("'{e}' cannot be calculated"))?;
+    Ok(Json::obj([("result", aether_shell_core::calc_engine::fmt_num(v).into())]))
 }
 
 /// A lone "x" is the graph variable, which has no value here.
@@ -331,9 +331,9 @@ fn uses_x(e: &str) -> bool {
 fn calc_convert(q: &Json) -> Outcome {
     let v = text(q, "value").unwrap_or("").trim().replace(',', "").parse::<f64>().map_err(|_| "The value is not a number")?;
     let (from, to) = (text(q, "from").unwrap_or(""), text(q, "to").unwrap_or(""));
-    let (r, unit) = crate::calc::engine::convert_units(v, from, to)?;
-    let mut out = vec![("result".to_string(), Json::from(crate::calc::engine::fmt_num(r))), ("unit".to_string(), unit.into())];
-    if crate::calc::engine::ConvKind::Currency.units().iter().any(|u| Some(u.0) == out[1].1.str()) {
+    let (r, unit) = aether_shell_core::calc_engine::convert_units(v, from, to)?;
+    let mut out = vec![("result".to_string(), Json::from(aether_shell_core::calc_engine::fmt_num(r))), ("unit".to_string(), unit.into())];
+    if aether_shell_core::calc_engine::ConvKind::Currency.units().iter().any(|u| Some(u.0) == out[1].1.str()) {
         out.push(("note".into(), "Fixed built-in rate, not today's".into()));
     }
     Ok(Json::Obj(out))

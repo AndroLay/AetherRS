@@ -17,8 +17,8 @@ pub(crate) fn page_addons() -> Page {
 /// Rows of Add-ons: master toggle, grouped built-in modules with clear purpose/permissions/resources,
 /// and connected external IPC programs with placement permissions & Remove button.
 pub fn addon_items() -> Vec<Item> {
-    use crate::addon_store;
-    let safe_on = crate::addons::is_safe_mode();
+    use aether_shell_core::addon_store;
+    let safe_on = aether_shell_core::addons::is_safe_mode();
     let store = crate::aether_settings::model::store::Store::new();
     let cur_icons = store.get("shell", "iconpack").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Windows / Theme default".into());
     let cur_cursors = store.get("shell", "cursorpack").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Windows / Theme default".into());
@@ -187,10 +187,10 @@ pub fn addon_items() -> Vec<Item> {
         .g("Safety net & permissions"),
     );
 
-    for m in crate::addons::BUILTIN_MODULES {
+    for m in aether_shell_core::addons::BUILTIN_MODULES {
         v.push(act(Act::OpenPage(m.page), m.title, m.desc).i(m.icon).g(m.category));
     }
-    let all = crate::addons::programs(&crate::addons::file());
+    let all = aether_shell_core::addons::programs(&aether_shell_core::addons::file());
     if all.is_empty() {
         v.push(
             act(
@@ -205,7 +205,7 @@ pub fn addon_items() -> Vec<Item> {
         for (i, p) in all.iter().enumerate() {
             let desc = format!("{} \u{00B7} Permissions: granular scopes (search & desktop control off by default)", p.path);
             v.push(
-                item("addons", keep(&p.key()), keep(&p.name), keep(&desc), Kind::Choice { def: "1", opts: crate::addons::CHOICES })
+                item("addons", keep(&p.key()), keep(&p.name), keep(&desc), Kind::Choice { def: "1", opts: aether_shell_core::addons::CHOICES })
                     .i('\u{E71D}')
                     .g("Connected external add-ons")
                     .req("addons", "on", "1", "1"),

@@ -54,8 +54,8 @@ pub fn day_typed(s: &str) -> Option<(i32, u8, u8)> {
 
 /// Asks for a new event on this day, or shows one that can be changed or deleted. Beside the desktop, on its own thread.
 pub fn edit_event(day: (i32, u8, u8), event: Option<CalEvent>) {
-    use crate::cal_oauth::{delete_event, save_event, series_of, Draft};
-    use crate::form::{ask, Row};
+    use aether_shell_core::cal_oauth::{delete_event, Draft, save_event, series_of};
+    use aether_shell_core::form::{ask, Row};
     static OPEN: AtomicBool = AtomicBool::new(false);
     if OPEN.swap(true, Ordering::AcqRel) {
         return;

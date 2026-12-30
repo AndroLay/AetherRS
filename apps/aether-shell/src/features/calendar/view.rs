@@ -339,12 +339,12 @@ fn focus_bar(c: &Colors, (lx, rx): (f32, f32), foc_t: f32, foc_b: f32) {
     let Colors { c_text, c_line, c_chip, c_accent, .. } = *c;
     // Quick Focus Timer Bar (Part F3: Idle `- 30 mins + | ▶ Focus`, Running `⏱ Focus · MM:SS left | ⏸ Pause | ■ Stop`)
     bt_card(lx, foc_t, rx, foc_b, sf(12.0), &c_chip, &c_line, 1.0);
-    let foc = crate::focus::current();
-    let now_ms = crate::focus::now_ms();
+    let foc = aether_shell_core::focus::current();
+    let now_ms = aether_shell_core::focus::now_ms();
     let white = rgba(255, 255, 255, 1.0);
     match foc.run {
-        crate::focus::Run::Idle => {
-            let mins = (foc.length(crate::focus::Phase::Work) / 60).max(5);
+        aether_shell_core::focus::Run::Idle => {
+            let mins = (foc.length(aether_shell_core::focus::Phase::Work) / 60).max(5);
             let dn_r = lx + sf(34.0);
             let up_l = lx + sf(112.0);
             let up_r = up_l + sf(26.0);
@@ -359,11 +359,11 @@ fn focus_bar(c: &Colors, (lx, rx): (f32, f32), foc_t: f32, foc_b: f32) {
             pan_hover(go_l, foc_t + sf(5.0), rx - sf(6.0), foc_b - sf(5.0), sf(9.0), ID_FOC_GO);
             wf_text_c("\u{25B6} Focus", TF_XS.borrow().as_ref(), (go_l + rx - sf(6.0)) * 0.5, foc_t + sf(5.0), foc_b - sf(5.0), &white);
         }
-        crate::focus::Run::Until(_) | crate::focus::Run::Paused(_) => {
+        aether_shell_core::focus::Run::Until(_) | aether_shell_core::focus::Run::Paused(_) => {
             let left_s = (foc.left_ms(now_ms) + 999) / 1000;
             let mm = left_s / 60;
             let ss = left_s % 60;
-            let paused = matches!(foc.run, crate::focus::Run::Paused(_));
+            let paused = matches!(foc.run, aether_shell_core::focus::Run::Paused(_));
             let frac = 1.0 - (foc.left_ms(now_ms) as f32 / foc.total_ms().max(1) as f32).clamp(0.0, 1.0);
             let pb_w = (rx - lx - sf(12.0)) * frac;
             fill_rr(lx + sf(6.0), foc_b - sf(3.0), lx + sf(6.0) + pb_w.max(sf(4.0)), foc_b - sf(1.0), sf(1.0), c_accent, 0.9);

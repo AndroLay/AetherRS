@@ -282,7 +282,7 @@ fn worker_loop() -> ! {
             job.full_path.clone()
         } else {
             // O5: Ensure displayed file icon matches the actual default handler (including AetherRS Always overrides).
-            if let Some(exe_path) = crate::file_ops::resolve_aether_override_exe(&job.key.identity) {
+            if let Some(exe_path) = aether_shell_core::file_ops::resolve_aether_override_exe(&job.key.identity) {
                 exe_path
             } else {
                 job.key.identity.clone()

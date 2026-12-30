@@ -269,7 +269,7 @@ pub fn picture_size(path: &Path) -> Option<(u32, u32)> {
     let (mut w, mut h) = (0, 0);
     // SAFETY: only asks.
     let turns = unsafe {
-        let frame = crate::picfile::decoder(&f, path).and_then(|d| d.GetFrame(0)).ok()?;
+        let frame = aether_shell_core::picfile::decoder(&f, path).and_then(|d| d.GetFrame(0)).ok()?;
         frame.GetSize(&mut w, &mut h).ok()?;
         geom::orient_turns(super::img::orientation(&frame), 0).0
     };
@@ -283,7 +283,7 @@ pub fn export(from: &Path, to: &Path, w: Option<i32>, h: Option<i32>, turns: i32
     let f = factory().map_err(bad)?;
     // SAFETY: plain WIC calls; the buffer has the size that is named.
     unsafe {
-        let frame = crate::picfile::decoder(&f, from).and_then(|d| d.GetFrame(0)).map_err(bad)?;
+        let frame = aether_shell_core::picfile::decoder(&f, from).and_then(|d| d.GetFrame(0)).map_err(bad)?;
         let (mut pw, mut ph) = (0, 0);
         frame.GetSize(&mut pw, &mut ph).map_err(bad)?;
         if !size_ok(pw, ph) {

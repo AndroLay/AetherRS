@@ -7,17 +7,17 @@ use super::face_clock::unix_now;
 use super::feeds::{FEED_DUE, Feed, Game, Quote, Weather, extra, tick_now};
 
 /// `[widgets] city`; None until one is chosen, so nothing is sent anywhere by default. With `auto`: the place found last.
-pub(super) fn weather_city() -> Option<crate::places::Place> {
-    crate::places::resolve(&crate::prefs::ini_string("widgets", "city", "", 200))
+pub(super) fn weather_city() -> Option<aether_shell_core::places::Place> {
+    aether_shell_core::places::resolve(&crate::prefs::ini_string("widgets", "city", "", 200))
 }
 
 pub(super) fn weather_auto() -> bool {
-    crate::prefs::ini_string("widgets", "city", "", 200).trim().eq_ignore_ascii_case(crate::places::AUTO)
+    crate::prefs::ini_string("widgets", "city", "", 200).trim().eq_ignore_ascii_case(aether_shell_core::places::AUTO)
 }
 
-pub(super) fn load_weather(auto: bool, city: Option<crate::places::Place>) -> bool {
+pub(super) fn load_weather(auto: bool, city: Option<aether_shell_core::places::Place>) -> bool {
     // The PC may have moved since the last forecast. Only the found town's position goes to the weather service.
-    let city = if auto { crate::places::locate().map(|(p, _)| p).or(city) } else { city };
+    let city = if auto { aether_shell_core::places::locate().map(|(p, _)| p).or(city) } else { city };
     let Some(city) = city else {
         let mut e = extra();
         let had = e.weather.take().is_some();

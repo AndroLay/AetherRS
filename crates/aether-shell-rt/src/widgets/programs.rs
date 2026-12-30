@@ -35,7 +35,7 @@ pub fn widgets_pipe(open: bool) {
 
 /// What one program sent, on the thread of the pipe.
 fn received(pid: u32, data: &[u8]) {
-    let Some(who) = crate::addons::admit(pid, crate::addons::Place::Desktop) else { return };
+    let Some(who) = aether_shell_core::addons::admit(pid, aether_shell_core::addons::Place::Desktop) else { return };
     let mut pushed = false;
     for line in String::from_utf8_lossy(data).lines() {
         let trimmed = line.trim();
@@ -52,7 +52,7 @@ fn received(pid: u32, data: &[u8]) {
                 }
             }
             Err(_) => {
-                crate::addons::record_failure(&who.path, &who.name, "Malformed widget IPC payload");
+                aether_shell_core::addons::record_failure(&who.path, &who.name, "Malformed widget IPC payload");
             }
         }
     }
@@ -65,7 +65,7 @@ fn received(pid: u32, data: &[u8]) {
 
 /// Process queued external SDK widget envelopes on the UI thread (`WM_W12_WIDGET_IPC`).
 pub fn widgets_drop_switched_off() {
-    let gone: Vec<String> = WG.owners.borrow().iter().filter(|o| !crate::addons::stays(&o.1, crate::addons::Place::Desktop)).map(|o| o.0.clone()).collect();
+    let gone: Vec<String> = WG.owners.borrow().iter().filter(|o| !aether_shell_core::addons::stays(&o.1, aether_shell_core::addons::Place::Desktop)).map(|o| o.0.clone()).collect();
     if !gone.is_empty() {
         WG.owners.borrow_mut().retain(|o| !gone.contains(&o.0));
         WG.external.borrow_mut().retain(|e| !gone.contains(&e.id));
@@ -95,7 +95,7 @@ pub fn widgets_handle_ipc() {
                     match owners.iter().find(|o| o.0 == id) {
                         Some(o) if o.1 != from => continue,
                         Some(_) => {}
-                        None if owners.iter().filter(|o| o.1 == from).count() >= crate::addons::WIDGETS => continue,
+                        None if owners.iter().filter(|o| o.1 == from).count() >= aether_shell_core::addons::WIDGETS => continue,
                         None => owners.push((id.clone(), from)),
                     }
                 }

@@ -118,7 +118,7 @@ pub(crate) fn sidebar_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
                 let owner_raw = frame.0 as isize;
                 let path_buf = std::path::PathBuf::from(d);
                 std::thread::spawn(move || {
-                    crate::copy_dlg::problem::show_locks_dialog(
+                    aether_shell_core::file_locks::show_locks_dialog(
                         HWND(owner_raw as *mut c_void),
                         &path_buf,
                     );

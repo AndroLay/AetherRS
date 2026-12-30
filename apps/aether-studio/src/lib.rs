@@ -8,10 +8,6 @@ pub use aether_core::{
     wide,
 };
 pub use aether_schema::themepack;
-pub use aether_shell_core::{
-    agent_json, agent_link, apps, file_ops, guide, icon_convert, img, media_engine, media_meta,
-    picfile, rpc, shell_ipc,
-};
 
 pub mod media;
 pub mod notepad;

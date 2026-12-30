@@ -13,7 +13,7 @@ use aether_index::live::find_live;
 use aether_index::pcindex::{Ask, Index, NONE};
 use aether_index::search::Query;
 
-use crate::search::{W12SearchQuery, fold_name, w12_search_make_query, w12_search_score};
+use aether_shell_core::search::{fold_name, w12_search_make_query, w12_search_score, W12SearchQuery};
 
 /// More than fit in Start: the newest of them may belong further up.
 const CANDIDATES: usize = 120;

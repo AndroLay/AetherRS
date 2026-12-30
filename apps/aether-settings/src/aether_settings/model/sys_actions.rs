@@ -207,7 +207,7 @@ pub(crate) fn launch_target(target: &str) -> String {
             return format!("Opened {target}");
         }
     }
-    if !crate::shell_ipc::ask_shell_open(target) {
+    if !aether_shell_core::shell_ipc::ask_shell_open(target) {
         crate::os::open(target);
     }
     format!("Opened {target}")

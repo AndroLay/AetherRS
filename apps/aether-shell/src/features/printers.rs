@@ -98,7 +98,7 @@ pub fn start(msg_wnd: HWND) {
         let shell_mode = SHELL_MODE.get();
         aether_core::background::aside("aether-usb-seed", move || {
             if shell_mode {
-                let baseline: HashSet<String> = crate::printers::scan_present_usb_notables()
+                let baseline: HashSet<String> = aether_shell_core::printers::scan_present_usb_notables()
                     .into_iter()
                     .map(|(id, ..)| id)
                     .collect();
@@ -108,7 +108,7 @@ pub fn start(msg_wnd: HWND) {
             }
             refresh_spool_state(hwnd_raw);
         });
-        crate::printers::watch_spooler(move || {
+        aether_shell_core::printers::watch_spooler(move || {
             refresh_spool_state(hwnd_raw);
         });
     }
@@ -134,7 +134,7 @@ const NO_STEP: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 /// thread makes it, looks once a minute as long as the printing lasts, and gives it back.
 fn stay_awake_for_printing() {
     use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
-    if crate::printers::working().is_none() || SLEEP_HELD.swap(true, Ordering::SeqCst) {
+    if aether_shell_core::printers::working().is_none() || SLEEP_HELD.swap(true, Ordering::SeqCst) {
         return;
     }
     let started = aether_core::background::aside("aether-print-awake", || {
@@ -143,7 +143,7 @@ fn stay_awake_for_printing() {
         crate::log::log("print: the PC stays awake while it prints");
         let mut last = (None, std::time::Instant::now());
         while SLEEP_HELD.load(Ordering::SeqCst) {
-            let now = crate::printers::working();
+            let now = aether_shell_core::printers::working();
             if now.is_none() || now == last.0 && last.1.elapsed() > NO_STEP {
                 break;
             }
@@ -186,7 +186,7 @@ fn register_dev_iface(hwnd: HWND, guid: GUID, slot: &SyncCell<Cell<isize>>) {
 }
 
 fn refresh_spool_state(msg_hwnd: isize) {
-    let (jobs, prob) = crate::printers::summary();
+    let (jobs, prob) = aether_shell_core::printers::summary();
     if jobs > 0 {
         stay_awake_for_printing();
     }
@@ -220,7 +220,7 @@ pub fn on_device_change(ev: u32, lp: LPARAM) {
     aether_core::background::aside("aether-dev-arrive", move || {
         // Brief settle so Windows finishes creating the DevNode before we query its status.
         std::thread::sleep(std::time::Duration::from_millis(600));
-        let now_list = crate::printers::scan_present_usb_notables();
+        let now_list = aether_shell_core::printers::scan_present_usb_notables();
         let now_ids: HashSet<String> = now_list.iter().map(|(id, ..)| id.clone()).collect();
         let mut arrived: Vec<(String, String, bool)> = Vec::new();
         if let Ok(mut g) = KNOWN_USB.lock() {
@@ -253,7 +253,7 @@ pub fn on_device_change(ev: u32, lp: LPARAM) {
                 "Preparing device for use".into(),
             );
             std::thread::sleep(std::time::Duration::from_millis(2000));
-            let after = crate::printers::scan_present_usb_notables();
+            let after = aether_shell_core::printers::scan_present_usb_notables();
             let still_missing = after.iter().find(|(i, ..)| i == &id).is_some_and(|(_, _, nd, _)| *nd);
             if still_missing {
                 push_device_notif(
@@ -314,7 +314,7 @@ pub fn on_notif_click(aumid: &str) -> bool {
             match cmd {
                 1 => {
                     let target = name.to_string();
-                    printer_do(move || crate::printers::print_test_page(&target));
+                    printer_do(move || aether_shell_core::printers::print_test_page(&target));
                 }
                 2 => {
                     let exe = crate::log::exe_dir().join("aethersettings.exe");
@@ -340,9 +340,9 @@ struct MenuData {
     at: (i32, i32),
     right_click: bool,
     asked: std::time::Instant,
-    printers: Vec<crate::printers::PrinterInfo>,
+    printers: Vec<aether_shell_core::printers::PrinterInfo>,
     /// The jobs of the printer with this index.
-    jobs: Vec<(usize, Vec<crate::printers::PrintJob>)>,
+    jobs: Vec<(usize, Vec<aether_shell_core::printers::PrintJob>)>,
 }
 
 static MENU_DATA: aether_core::sync::MsgQueue<MenuData> = aether_core::sync::MsgQueue::new();
@@ -350,7 +350,7 @@ static MENU_BUSY: AtomicBool = AtomicBool::new(false);
 /// `wParam` of `WM_W12_PRINTER_UPD`: the menu can be shown.
 const MENU_READY: usize = 1;
 
-fn wants_attention(p: &crate::printers::PrinterInfo) -> bool {
+fn wants_attention(p: &aether_shell_core::printers::PrinterInfo) -> bool {
     p.jobs > 0 || p.has_problem || p.is_paused
 }
 
@@ -361,12 +361,12 @@ pub fn menu(ax: i32, ay: i32, right_click: bool) {
     }
     let asked = std::time::Instant::now();
     let started = aether_core::background::aside("aether-print-menu", move || {
-        let printers = crate::printers::list_printers();
+        let printers = aether_shell_core::printers::list_printers();
         let jobs = if right_click {
             Vec::new()
         } else {
             let busy = printers.iter().enumerate().filter(|(_, p)| wants_attention(p)).take(4);
-            busy.map(|(i, p)| (i, crate::printers::list_jobs(&p.name))).collect()
+            busy.map(|(i, p)| (i, aether_shell_core::printers::list_jobs(&p.name))).collect()
         };
         let data = MenuData { at: (ax, ay), right_click, asked, printers, jobs };
         let _ = MENU_DATA.post(MSG.get(), WM_W12_PRINTER_UPD, MENU_READY, data);
@@ -483,24 +483,24 @@ fn show_menu(data: &MenuData) {
         c if (CMD_TEST_BASE..CMD_PAUSE_BASE).contains(&c) => {
             if let Some(p) = printers.get(c - CMD_TEST_BASE) {
                 let name = p.name.clone();
-                printer_do(move || crate::printers::print_test_page(&name));
+                printer_do(move || aether_shell_core::printers::print_test_page(&name));
             }
         }
         c if (CMD_PAUSE_BASE..CMD_PURGE_BASE).contains(&c) => {
             if let Some(p) = printers.get(c - CMD_PAUSE_BASE) {
                 let (name, pause) = (p.name.clone(), !p.is_paused);
-                printer_do(move || crate::printers::pause_printer(&name, pause));
+                printer_do(move || aether_shell_core::printers::pause_printer(&name, pause));
             }
         }
         c if (CMD_PURGE_BASE..CMD_CANCEL_JOB_BASE).contains(&c) => {
             if let Some(p) = printers.get(c - CMD_PURGE_BASE) {
                 let name = p.name.clone();
-                printer_do(move || crate::printers::purge_printer(&name));
+                printer_do(move || aether_shell_core::printers::purge_printer(&name));
             }
         }
         c if c >= CMD_CANCEL_JOB_BASE => {
             if let Some((name, id)) = job_actions.get(c - CMD_CANCEL_JOB_BASE).cloned() {
-                printer_do(move || crate::printers::control_job(&name, id, crate::printers::JobCmd::Cancel));
+                printer_do(move || aether_shell_core::printers::control_job(&name, id, aether_shell_core::printers::JobCmd::Cancel));
             }
         }
         _ => {}

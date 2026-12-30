@@ -272,8 +272,8 @@ pub fn hk_publish_shot_ex(px: &[u8], w: i32, h: i32, open_snip: bool) {
                 format!("Screenshot saved to {folder}")
             };
             crate::shell::toast::hk_toast(&msg, 0xE722);
-            if open_snip && crate::apps::enabled(&crate::apps::SNIP) {
-                let _ = std::process::Command::new(crate::apps::exe_path(&crate::apps::SNIP)).arg(sp).spawn();
+            if open_snip && aether_shell_core::apps::enabled(&aether_shell_core::apps::SNIP) {
+                let _ = std::process::Command::new(aether_shell_core::apps::exe_path(&aether_shell_core::apps::SNIP)).arg(sp).spawn();
             }
         }
         None if clip => crate::shell::toast::hk_toast("Couldn't save the screenshot; copied to clipboard", 0xE783),

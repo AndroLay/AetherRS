@@ -284,18 +284,18 @@ fn video_note(file: &str) -> String {
             }
         }
     }
-    out.push(crate::media::meta::ext_of(file).to_uppercase());
+    out.push(aether_shell_core::media_meta::ext_of(file).to_uppercase());
     out.join(" \u{B7} ")
 }
 
 fn read_to_width(file: &Path, most: f32) -> Option<Small> {
     let name = file.to_string_lossy();
-    if crate::media::meta::is_video_type(&name) {
+    if aether_shell_core::media_meta::is_video_type(&name) {
         // SAFETY: COM on this thread only.
         let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
         let note = video_note(&name);
         // Without a picture (a kind Windows cannot read) its name and details are still there.
-        let a = crate::media::meta::art(&name, most as i32);
+        let a = aether_shell_core::media_meta::art(&name, most as i32);
         let (w, h, px) = a.map_or((1, 1, vec![0xFF16_1826]), |a| {
             let px = a.px.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], 0xFF])).collect();
             (a.w as i32, a.h as i32, px)
@@ -308,7 +308,7 @@ fn read_to_width(file: &Path, most: f32) -> Option<Small> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
-        let frame = crate::picfile::decoder(&f, file).ok()?.GetFrame(0).ok()?;
+        let frame = aether_shell_core::picfile::decoder(&f, file).ok()?.GetFrame(0).ok()?;
         let (mut w, mut h) = (0, 0);
         frame.GetSize(&mut w, &mut h).ok()?;
         let k = (most / w.max(1) as f32).min(1.0);

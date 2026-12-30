@@ -41,7 +41,7 @@ pub(super) fn data_dir_path() -> PathBuf {
 }
 
 pub fn ensure_oauth_config_file() -> PathBuf {
-    crate::cal_oauth::ensure_oauth_config_file(&data_dir_path())
+    aether_shell_core::cal_oauth::ensure_oauth_config_file(&data_dir_path())
 }
 
 /// Ensure `calendars.txt` exists with clear instructions for Google/Microsoft/iCloud feeds,

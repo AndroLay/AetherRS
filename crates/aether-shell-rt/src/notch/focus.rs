@@ -1,4 +1,4 @@
-//! The focus timer, and the Timer page. The rules are in `crate::focus`.
+//! The focus timer, and the Timer page. The rules are in `aether_shell_core::focus`.
 
 use crate::drawing::{TF_HUGE, TF_MED, TF_S, TF_XS, rgba, text, wf_text_c};
 use crate::notch::state::{HUD_MSG, NT_HUD, NT_OPEN};
@@ -17,7 +17,7 @@ use super::state::{NOTCH, NT_STATE, NT_WND, nt_local_time};
 pub(super) struct FocusState {
     /// Pomodoro: 0 none, 1 running, 2 paused.
     /// Focus session shown instead of the real one, for pictures.
-    pub(super) shown: RefCell<Option<crate::focus::Focus>>,
+    pub(super) shown: RefCell<Option<aether_shell_core::focus::Focus>>,
     /// The row of the focus tab that is typed into (-1 = none), and what was typed.
     pub(super) editing: Cell<i32>,
     pub(super) typed: RefCell<String>,
@@ -33,25 +33,25 @@ impl FocusState {
     }
 }
 
-// ---------------------------------------------------------------- focus session (crate::focus)
+// ---------------------------------------------------------------- focus session (aether_shell_core::focus)
 /// The line of the focus session among the live infos.
 pub const FOCUS_ID: &str = "aether.focus";
 
-pub(super) fn pm() -> crate::focus::Focus {
-    NOTCH.focus.shown.borrow().clone().unwrap_or_else(crate::focus::current)
+pub(super) fn pm() -> aether_shell_core::focus::Focus {
+    NOTCH.focus.shown.borrow().clone().unwrap_or_else(aether_shell_core::focus::current)
 }
 
 /// 0 = idle, 1 = running, 2 = paused
-pub(super) fn pm_state(f: &crate::focus::Focus) -> i32 {
+pub(super) fn pm_state(f: &aether_shell_core::focus::Focus) -> i32 {
     match f.run {
-        crate::focus::Run::Idle => 0,
-        crate::focus::Run::Until(_) => 1,
-        crate::focus::Run::Paused(_) => 2,
+        aether_shell_core::focus::Run::Idle => 0,
+        aether_shell_core::focus::Run::Until(_) => 1,
+        aether_shell_core::focus::Run::Paused(_) => 2,
     }
 }
 
-pub(super) fn pm_left_of(f: &crate::focus::Focus) -> i32 {
-    f.left_ms(crate::focus::now_ms()).div_ceil(1000) as i32
+pub(super) fn pm_left_of(f: &aether_shell_core::focus::Focus) -> i32 {
+    f.left_ms(aether_shell_core::focus::now_ms()).div_ceil(1000) as i32
 }
 
 pub(super) fn pm_running() -> bool {
@@ -64,7 +64,7 @@ pub(super) fn pm_running() -> bool {
 pub(super) fn pm_sync() {
     let wnd = NT_WND.get();
     let f = pm();
-    let left = f.left_ms(crate::focus::now_ms());
+    let left = f.left_ms(aether_shell_core::focus::now_ms());
     if wnd.0.is_null() {
         if f.running() {
             set_timer(T_FOCUS, left as u32 + 20); // at most twelve hours
@@ -106,20 +106,20 @@ pub(super) fn pm_sync() {
     }
 }
 
-fn pm_change(f: impl FnOnce(&mut crate::focus::Focus)) {
-    crate::focus::change(f);
+fn pm_change(f: impl FnOnce(&mut aether_shell_core::focus::Focus)) {
+    aether_shell_core::focus::change(f);
     pm_sync();
 }
 
 pub(super) fn pm_toggle() {
-    pm_change(|f| f.toggle(crate::focus::now_ms()));
+    pm_change(|f| f.toggle(aether_shell_core::focus::now_ms()));
 }
 
 /// A button of the live info.
 pub fn focus_act(what: &str) {
     match what {
         "toggle" => pm_toggle(),
-        "skip" => pm_change(|f| f.skip(crate::focus::now_ms())),
+        "skip" => pm_change(|f| f.skip(aether_shell_core::focus::now_ms())),
         "stop" => pm_change(|f| f.stop()),
         _ => return,
     }
@@ -128,7 +128,7 @@ pub fn focus_act(what: &str) {
 
 /// The session was changed by Clock or another part of the desktop.
 pub(super) fn pm_news() {
-    crate::focus::forget();
+    aether_shell_core::focus::forget();
     pm_sync();
     crate::hooks::widgets_on_second();
     crate::hooks::widgets_second_timer();
@@ -137,9 +137,9 @@ pub(super) fn pm_news() {
 
 /// End the part that is over, ring, and say what comes now.
 pub fn focus_end_if_due() {
-    if crate::focus::current().due(crate::focus::now_ms()) {
-        if let Some(f) = crate::focus::finish_if_due() {
-            crate::tones::once();
+    if aether_shell_core::focus::current().due(aether_shell_core::focus::now_ms()) {
+        if let Some(f) = aether_shell_core::focus::finish_if_due() {
+            aether_shell_core::tones::once();
             nt_pm_done(&f);
         }
     }
@@ -154,7 +154,7 @@ pub fn focus_beat() {
 
 /// Without a notch the shell itself hears that another program changed the session.
 pub fn focus_heard(m: u32) -> bool {
-    if m < 0xC000 || !NT_WND.get().0.is_null() || m != crate::focus::changed_msg() {
+    if m < 0xC000 || !NT_WND.get().0.is_null() || m != aether_shell_core::focus::changed_msg() {
         return false;
     }
     pm_news();
@@ -167,7 +167,7 @@ pub fn focus_view() -> (i32, i32, i32) {
     (pm_state(&f), pm_left_of(&f), (f.total_ms() / 1000).max(1) as i32)
 }
 
-pub fn focus_phase() -> crate::focus::Phase {
+pub fn focus_phase() -> aether_shell_core::focus::Phase {
     pm().phase
 }
 
@@ -179,7 +179,7 @@ pub fn focus_toggle() {
 /// Stop, or pick the next length while idle.
 pub fn focus_reset() {
     pm_change(|f| {
-        if f.run == crate::focus::Run::Idle {
+        if f.run == aether_shell_core::focus::Run::Idle {
             const LENGTHS: [u32; 5] = [15, 25, 45, 60, 90];
             let now = f.work / 60;
             f.work = LENGTHS.iter().copied().find(|&m| m > now).unwrap_or(LENGTHS[0]) * 60;
@@ -192,7 +192,7 @@ pub fn focus_reset() {
 
 /// The rows of the focus tab: less, more, or a typed length. Row 3 = rounds.
 pub(super) fn focus_step(row: i32, by: i32) {
-    use crate::focus::Phase;
+    use aether_shell_core::focus::Phase;
     pm_change(|f| {
         let (p, unit) = match row {
             0 => (Phase::Work, 300),
@@ -213,10 +213,10 @@ pub(super) fn focus_step(row: i32, by: i32) {
 
 /// Take over what was typed, when it is a length.
 pub(super) fn focus_typed_done() {
-    use crate::focus::Phase;
+    use aether_shell_core::focus::Phase;
     let row = NOTCH.focus.editing.replace(-1);
     let text = std::mem::take(&mut *NOTCH.focus.typed.borrow_mut());
-    if let (0..=2, Some(secs)) = (row, crate::focus::read_length(&text)) {
+    if let (0..=2, Some(secs)) = (row, aether_shell_core::focus::read_length(&text)) {
         pm_change(|f| f.set_length([Phase::Work, Phase::Rest, Phase::Long][row as usize], secs));
     }
 }
@@ -236,18 +236,18 @@ pub(super) fn focus_char(c: u16) -> bool {
 }
 
 /// The time left of a part as a ring; rests are green. A click starts or pauses.
-pub(super) fn nt_focus_ring(f: &crate::focus::Focus, cx: f32, cy: f32, rad: f32, sw: f32) {
+pub(super) fn nt_focus_ring(f: &aether_shell_core::focus::Focus, cx: f32, cy: f32, rad: f32, sw: f32) {
     let p = *PALETTE.borrow();
     let st = pm_state(f);
     let frac = if st == 0 { 0.0 } else { pm_left_of(f) as f32 * 1000.0 / f.total_ms().max(1) as f32 };
-    let tone = if f.phase == crate::focus::Phase::Work { p.accent } else { rgba(46, 196, 128, 1.0) };
+    let tone = if f.phase == aether_shell_core::focus::Phase::Work { p.accent } else { rgba(46, 196, 128, 1.0) };
     nt_ring(cx, cy, rad, sw, frac, if st == 2 { p.sub } else { tone });
     nt_hit(cx - rad, cy - rad, cx + rad, cy + rad, NI_RING);
 }
 
 // Timer tab: large ring on the left; length, start and stop on the right.
 pub(super) fn nt_timer_tab(l: f32, t: f32, r: f32, b: f32) {
-    use crate::focus::show_length;
+    use aether_shell_core::focus::show_length;
     let p = *PALETTE.borrow();
     nt_card(l, t, r, b);
     let pad = sf(18.0);
@@ -303,8 +303,8 @@ pub(super) fn nt_timer_tab(l: f32, t: f32, r: f32, b: f32) {
 }
 
 /// A part of the focus session is over: a message for 5 seconds.
-fn nt_pm_done(f: &crate::focus::Focus) {
-    let text = &crate::focus::news(f);
+fn nt_pm_done(f: &aether_shell_core::focus::Focus) {
+    let text = &aether_shell_core::focus::news(f);
     if NT_WND.get().0.is_null() {
         return crate::popups::message(text, 0xE916, false, 5000);
     }

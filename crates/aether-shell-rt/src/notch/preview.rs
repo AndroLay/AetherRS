@@ -162,7 +162,7 @@ pub fn notch_preview(dir: &str, light: bool) {
     NOTCH.hud.kind.set(HUD_NOTIF);
     shoot("hud-notification", NT_HUD);
     NOTCH.hover.set(NI_TAB + NTT_TIMER);
-    *NOTCH.focus.shown.borrow_mut() = Some(crate::focus::Focus::default());
+    *NOTCH.focus.shown.borrow_mut() = Some(aether_shell_core::focus::Focus::default());
     for (name, tab) in [("home", NTT_HOME), ("shelf", NTT_SHELF), ("timer", NTT_TIMER), ("notes", NTT_NOTES), ("notif", NTT_NOTIF), ("calendar", NTT_CAL)] {
         NOTCH.tab.set(tab);
         shoot(&format!("open-{name}"), NT_OPEN);
@@ -207,13 +207,13 @@ pub fn notch_preview(dir: &str, light: bool) {
     NOTCH.settings_open.set(false);
     HAS_BAT.set(true);
     BAT.set(84);
-    let part = crate::focus::Focus { run: crate::focus::Run::Paused((17 * 60 + 42) * 1000), round: 2, ..Default::default() };
+    let part = aether_shell_core::focus::Focus { run: aether_shell_core::focus::Run::Paused((17 * 60 + 42) * 1000), round: 2, ..Default::default() };
     *NOTCH.focus.shown.borrow_mut() = Some(part.clone());
     set_media(true);
     shoot("open-home-battery", NT_OPEN);
     NOTCH.tab.set(NTT_TIMER);
     shoot("open-timer-paused", NT_OPEN);
-    let rest = crate::focus::Focus { phase: crate::focus::Phase::Rest, run: crate::focus::Run::Until(crate::focus::now_ms() + 192_000), ..part };
+    let rest = aether_shell_core::focus::Focus { phase: aether_shell_core::focus::Phase::Rest, run: aether_shell_core::focus::Run::Until(aether_shell_core::focus::now_ms() + 192_000), ..part };
     *NOTCH.focus.shown.borrow_mut() = Some(rest.clone());
     NOTCH.focus.editing.set(1);
     *NOTCH.focus.typed.borrow_mut() = "7:30".into();
@@ -222,7 +222,7 @@ pub fn notch_preview(dir: &str, light: bool) {
     set_media(false);
     pm_sync();
     shoot("focus-peek", NT_PEEK);
-    nt_set_msg(&crate::focus::news(&rest));
+    nt_set_msg(&aether_shell_core::focus::news(&rest));
     NOTCH.msg.glyph.set(0);
     NOTCH.hud.kind.set(HUD_MSG);
     shoot("focus-hud", NT_HUD);

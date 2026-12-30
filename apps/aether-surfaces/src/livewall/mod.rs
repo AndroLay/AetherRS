@@ -44,7 +44,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINF
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::log::log;
-use crate::media::engine::{self, Engine, WM_MF_EVENT};
+use aether_shell_core::media_engine as engine;
+use aether_shell_core::media_engine::{Engine, WM_MF_EVENT};
 use gpu::{Gpu, Now, Surface};
 use rest::{Area, PauseAction, PauseMode, PerfMode, PlaybackWatchdog, Seen, WatchdogAction, Why};
 

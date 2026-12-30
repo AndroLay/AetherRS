@@ -91,11 +91,11 @@ impl windows::Win32::UI::Shell::ICommDlgBrowser_Impl for FmPickFilter_Impl {
         if let [one] = files.as_slice() {
             if {
                 let low = one.trim().trim_matches('"').to_ascii_lowercase();
-                crate::apps::is_disk_path(&low) && (low.ends_with(".exe") || low.ends_with(".msi"))
+                aether_shell_core::apps::is_disk_path(&low) && (low.ends_with(".exe") || low.ends_with(".msi"))
             } {
                 // SAFETY: lets the taskbar bring the permission prompt to the front.
                 let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(windows::Win32::UI::WindowsAndMessaging::ASFW_ANY) };
-                if crate::shell_ipc::ask_shell_open(one) {
+                if aether_shell_core::shell_ipc::ask_shell_open(one) {
                     return Ok(());
                 }
             }

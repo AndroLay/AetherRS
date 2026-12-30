@@ -1377,7 +1377,7 @@ pub(super) fn more_menu(h: HWND, pt: POINT) {
             add(menu, 2, "Expand all", MENU_ITEM_FLAGS(0));
             add(menu, 3, "Collapse all", MENU_ITEM_FLAGS(0));
         }
-        if crate::to_windows::possible() {
+        if aether_shell_core::to_windows::possible() {
             let _ = crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
             add(menu, 4, "Switch to Windows", MENU_ITEM_FLAGS(0));
         }
@@ -1387,10 +1387,10 @@ pub(super) fn more_menu(h: HWND, pt: POINT) {
         id
     };
     if id == 4 {
-        return crate::to_windows::ask();
+        return aether_shell_core::to_windows::ask();
     }
     if id == 5 {
-        return crate::guide::show(h, "taskmgr");
+        return aether_shell_core::guide::show(h, "taskmgr");
     }
     with_app(|a| match id {
         1 => {

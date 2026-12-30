@@ -109,7 +109,7 @@ fn pills_hide_for() {
 /// A Windows File Explorer window another program asked for, while AetherRS File Explorer replaces it. Windows a
 /// bare Explorer restores on its own while the UWP host starts or stops one are not requests.
 fn folder_window_wanted(h: HWND) -> bool {
-    if !FILES_OWN.get() || ini_int("files", "catch", 1) == 0 || !crate::apps::files_replace_mode() {
+    if !FILES_OWN.get() || ini_int("files", "catch", 1) == 0 || !aether_shell_core::apps::files_replace_mode() {
         return false;
     }
     if !crate::features::windows_compat::store_host::explorer_in_transit() {
@@ -121,7 +121,7 @@ fn folder_window_wanted(h: HWND) -> bool {
         GetWindowThreadProcessId(h, Some(&mut pid));
         process_cmdline(pid)
     };
-    cmd.is_some_and(|c| crate::files::takeover::has_arguments(&c))
+    cmd.is_some_and(|c| aether_shell_core::explorer_takeover::has_arguments(&c))
 }
 
 /// The hook on the window in front, and the thread it listens to.
@@ -233,7 +233,7 @@ pub unsafe extern "system" fn win_event_proc(
             }
         }
         if has_h && is_win && is_self && crate::shell::other_windows::class_of(h) == "CabinetWClass" && folder_window_wanted(h) {
-            crate::files::takeover::watch(h);
+            aether_shell_core::explorer_takeover::watch(h);
             return;
         }
         if has_h && is_win && is_self {
@@ -310,7 +310,7 @@ pub unsafe extern "system" fn win_event_proc(
     if ev == EVENT_SYSTEM_FOREGROUND && is_win && has_h {
         // Uploads and Open: File Explorer stands in for the Windows dialog (Settings > File Explorer).
         if FILES_OWN.get() && ini_int("files", "picker", 1) != 0 {
-            crate::files::picker::watch(h);
+            aether_shell_core::picker_watch::watch(h);
         }
         crate::shell::stuck_dialogs::center_stuck_system_dialog(h);
         crate::features::personal::dim::on_foreground(h);

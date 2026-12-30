@@ -2,7 +2,7 @@
 #![windows_subsystem = "windows"]
 
 fn main() {
-    if let Some(code) = aether_studio::rpc::serve(aether_studio::rpc_handlers::handle_photos) {
+    if let Some(code) = aether_shell_core::rpc::serve(aether_studio::rpc_handlers::handle_photos) {
         std::process::exit(code);
     }
     aether_studio::crash::install_crash_hook("aetherphotos");

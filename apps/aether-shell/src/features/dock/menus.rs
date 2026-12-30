@@ -228,7 +228,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     let spaces = append_spaces(m);
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, CMD_TASKMGR as usize, w!("Task Manager")) };
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, CMD_TBSETTINGS as usize, w!("AetherRS (Home & Settings)")) };
-    if crate::to_windows::possible() {
+    if aether_shell_core::to_windows::possible() {
         append_text(m, MF_STRING, CMD_SWITCH, "Switch to Windows");
     }
     let mb = *MENU_BMP.borrow();
@@ -265,10 +265,10 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         CMD_CLASSIC => crate::shell::settings_reload::set_mode(MODE_CLASSIC),
         CMD_SPLIT => crate::shell::settings_reload::set_mode(aether_shell_rt::bar::MODE_SPLIT),
         CMD_TASKMGR => {
-            crate::apps::launch_taskmgr(None);
+            aether_shell_core::apps::launch_taskmgr(None);
         }
         CMD_TBSETTINGS => crate::shell::open::open_aether_settings(Some("--page=home")),
-        CMD_SWITCH => crate::to_windows::ask(),
+        CMD_SWITCH => aether_shell_core::to_windows::ask(),
         CMD_SPACES => crate::shell::open::open_aether_settings(Some("--page=workspaces")),
         c if (CMD_SPACE0..CMD_SPACES).contains(&c) => {
             if let Some(n) = spaces.get((c - CMD_SPACE0) as usize) {

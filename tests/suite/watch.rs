@@ -1,6 +1,6 @@
 //! Looking after the shell (src/watch.rs): when it counts as frozen, and when the programs of the sign-in are started.
 
-use aether_rs::watch::*;
+use aether_shell_core::watch::*;
 
 /// Looks until the shell is ended, at most `n` times; returns the time that took.
 fn until_ended(w: &mut Watch, seen: Seen, n: u32, mut up: u64) -> Option<u64> {

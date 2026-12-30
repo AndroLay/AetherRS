@@ -35,7 +35,7 @@ pub(crate) fn page_system() -> Page {
             pc(PcSwitch::EnergySaver, "Energy saver", "Always save while running on battery").i('\u{E863}').g("Power"),
         ])
         // Only where a battery tells how it is.
-        .chain(crate::battery::health().map(|_| act(Act::LaunchTarget("ms-settings:batterysaver-usagedetails"), "Battery health", "").i('\u{E83F}').g("Power")))
+        .chain(aether_shell_core::battery::health().map(|_| act(Act::LaunchTarget("ms-settings:batterysaver-usagedetails"), "Battery health", "").i('\u{E83F}').g("Power")))
         .chain([
             act(Act::OpenPage("notch"), "Notifications & Do not disturb", "Notification style, alert sounds, and quiet hours").i('\u{EA8F}').g("Notifications & Focus"),
             act(Act::LaunchTarget("ms-settings:quiethours"), "Focus sessions", "Windows Focus timer and Do not disturb rules").i('\u{E708}').g("Notifications & Focus"),
@@ -61,11 +61,11 @@ pub(crate) fn page_system() -> Page {
             stop("CrossDeviceResume.exe", "Stop Resume from phone", "Continue phone apps on this PC").g("Save memory"),
             stop("AppActions.exe", "Stop App actions", "Windows suggestions for files and pictures").g("Save memory"),
             stop("SDXHelper.exe", "Stop the Office helper", "Background helper of Microsoft Office").g("Save memory"),
-            pc(PcSwitch::OptCopilot, "Turn off Windows Copilot (background)", crate::win_components::presence_note(crate::win_components::WinComp::Copilot)).i('\u{E99A}').g("Save memory"),
-            pc(PcSwitch::OptWidgetsHost, "Stop Windows Widgets background host", crate::win_components::presence_note(crate::win_components::WinComp::WidgetsHost)).i('\u{E737}').g("Save memory"),
-            pc(PcSwitch::OptPhoneLink, "Turn off Phone Link background", crate::win_components::presence_note(crate::win_components::WinComp::PhoneLink)).i('\u{E8EA}').g("Save memory"),
-            pc(PcSwitch::OptRecall, "Turn off Windows Recall snapshots", crate::win_components::presence_note(crate::win_components::WinComp::Recall)).i('\u{E81C}').g("Save memory"),
-            pc(PcSwitch::OptBingSearch, "Turn off Windows Start web suggestions", crate::win_components::presence_note(crate::win_components::WinComp::BingSearch)).i('\u{E774}').g("Save memory"),
+            pc(PcSwitch::OptCopilot, "Turn off Windows Copilot (background)", aether_shell_core::win_components::presence_note(aether_shell_core::win_components::WinComp::Copilot)).i('\u{E99A}').g("Save memory"),
+            pc(PcSwitch::OptWidgetsHost, "Stop Windows Widgets background host", aether_shell_core::win_components::presence_note(aether_shell_core::win_components::WinComp::WidgetsHost)).i('\u{E737}').g("Save memory"),
+            pc(PcSwitch::OptPhoneLink, "Turn off Phone Link background", aether_shell_core::win_components::presence_note(aether_shell_core::win_components::WinComp::PhoneLink)).i('\u{E8EA}').g("Save memory"),
+            pc(PcSwitch::OptRecall, "Turn off Windows Recall snapshots", aether_shell_core::win_components::presence_note(aether_shell_core::win_components::WinComp::Recall)).i('\u{E81C}').g("Save memory"),
+            pc(PcSwitch::OptBingSearch, "Turn off Windows Start web suggestions", aether_shell_core::win_components::presence_note(aether_shell_core::win_components::WinComp::BingSearch)).i('\u{E774}').g("Save memory"),
             act(Act::OpenInstallFolder, "AetherRS folder", "Open the folder AetherRS is installed in").i('\u{E838}').g("Troubleshooting"),
             act(Act::OpenLog, "Log file", "Useful when reporting a problem").i('\u{E9F9}').g("Troubleshooting"),
             act(Act::ExportDiagReport, "Create diagnostic report", "Saves a privacy-safe report to the Desktop (no personal names or files)").i('\u{E9D9}').g("Troubleshooting"),

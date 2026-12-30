@@ -507,7 +507,7 @@ impl AppState {
         }
         // SAFETY: no parameters.
         let here = unsafe { GetLocalTime() };
-        let home = crate::places::last().map(|p| p.0.name);
+        let home = aether_shell_core::places::last().map(|p| p.0.name);
         let first = u.list(top_row, self.cities.len() + 1, Rect { bottom: area.bottom + 8.0, ..area }, 62.0);
         for i in first..=self.cities.len() {
             let r = Rect { top: area.top + (i - first) as f32 * 62.0, bottom: area.top + (i - first) as f32 * 62.0 + 54.0, ..area };

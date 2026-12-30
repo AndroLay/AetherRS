@@ -7,9 +7,9 @@ use super::query::{
     W12Q_CALC, W12Q_CMD, W12Q_FILES, W12Q_NORMAL, w12_calc_eval, w12_calc_format, w12_calc_looks_like,
     w12_query_classify,
 };
-use crate::search::{
-    W12SearchFields, W12SearchHit, W12SearchQuery, w12_search_build_fields, w12_search_make_query, w12_search_score,
-    w12_search_top_add, w12_search_top_sort,
+use aether_shell_core::search::{
+    w12_search_build_fields, w12_search_make_query, w12_search_score, w12_search_top_add, w12_search_top_sort,
+    W12SearchFields, W12SearchHit, W12SearchQuery,
 };
 use super::commands::{PALETTE_CMDS, is_command};
 use super::file_search;
@@ -264,7 +264,7 @@ pub fn st_search() {
         // Nothing fits as typed: forgive a slip.
         if app_hits == 0 {
             for (i, e) in START.index.borrow().iter().enumerate() {
-                let sc = crate::search::w12_search_fuzzy(&e.fields.lower, &wq);
+                let sc = aether_shell_core::search::w12_search_fuzzy(&e.fields.lower, &wq);
                 if sc != 0 {
                     let sc = lifted(sc, Thing::Program(&e.name), &query, false);
                     st_add_hit(st_make_hit(ST_HIT_APP_INDEX, i as i32, sc, -1, 0, i as i32));
@@ -282,11 +282,11 @@ pub fn st_search() {
                 // Explicit "AetherRS ..." entries only appear in Side-by-side mode (no duplicates in AetherRS-only, hidden when Off).
                 if st.name.starts_with("AetherRS ")
                     && st.uri.ends_with(".exe")
-                    && !crate::apps::show_side_by_side_entry(st.uri)
+                    && !aether_shell_core::apps::show_side_by_side_entry(st.uri)
                 {
                     continue;
                 }
-                if st.uri == "aethersearch.exe" && !crate::apps::enabled(&crate::apps::SEARCH) {
+                if st.uri == "aethersearch.exe" && !aether_shell_core::apps::enabled(&aether_shell_core::apps::SEARCH) {
                     continue;
                 }
                 let exact_cmd = st.uri.eq_ignore_ascii_case(&q_trim)
@@ -320,14 +320,14 @@ pub fn st_search() {
                     let Some(st) = ST_SETTINGS.get(i) else { continue };
                     if st.name.starts_with("AetherRS ")
                         && st.uri.ends_with(".exe")
-                        && !crate::apps::show_side_by_side_entry(st.uri)
+                        && !aether_shell_core::apps::show_side_by_side_entry(st.uri)
                     {
                         continue;
                     }
-                    if st.uri == "aethersearch.exe" && !crate::apps::enabled(&crate::apps::SEARCH) {
+                    if st.uri == "aethersearch.exe" && !aether_shell_core::apps::enabled(&aether_shell_core::apps::SEARCH) {
                         continue;
                     }
-                    let sc = crate::search::w12_search_fuzzy(&f.lower, &wq);
+                    let sc = aether_shell_core::search::w12_search_fuzzy(&f.lower, &wq);
                     if sc != 0 {
                         st_add_hit(st_make_hit(
                             ST_HIT_SETTING,

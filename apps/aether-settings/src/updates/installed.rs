@@ -241,7 +241,7 @@ pub fn look() {
 
 fn read_icon(from: &str) -> Option<HICON> {
     if let Some(id) = from.strip_prefix("app:") {
-        return crate::taskmgr::icons::find("app.exe", Some(id));
+        return aether_shell_core::app_icons::find("app.exe", Some(id));
     }
     let (file, n) = split_icon(from);
     if file.is_empty() {

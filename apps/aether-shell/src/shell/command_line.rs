@@ -45,7 +45,7 @@ pub(super) fn read() -> Result<(String, i32), i32> {
     // through the UWP host). Exit code 0 = handed over, 1 = the shell is not running.
     if let Some(i) = cmd_str.find("--open ") {
         let target = cmd_str[i + 7..].trim().trim_matches('"').to_string();
-        return Err(if crate::shell_ipc::ask_shell_open(&target) { 0 } else { 1 });
+        return Err(if aether_shell_core::shell_ipc::ask_shell_open(&target) { 0 } else { 1 });
     }
     // --peek.
     if has("--peek") {

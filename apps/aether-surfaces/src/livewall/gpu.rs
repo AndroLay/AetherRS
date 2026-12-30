@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::*;
 
-use crate::media::engine::Engine;
+use aether_shell_core::media_engine::Engine;
 
 #[repr(C)]
 #[derive(Clone, Copy)]

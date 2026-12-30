@@ -1459,7 +1459,7 @@ fn handle_click(h: HWND, hit: Hit) {
         Hit::BkOpenDest => {
             let dest = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).and_then(|s| s.bk_progress.as_ref().map(|p| p.destination.clone())));
             if let Some(p) = dest {
-                let _ = crate::file_ops::open_folder_window(&p);
+                let _ = aether_shell_core::file_ops::open_folder_window(&p);
             }
         }
         Hit::QrEditText => {
@@ -1737,7 +1737,7 @@ pub fn run() -> i32 {
 
     STATE.with(|c| *c.borrow_mut() = Some(st));
     crate::app_frame::follow_title(hwnd, "Daily Tools");
-    crate::guide::on(hwnd, "tools");
+    aether_shell_core::guide::on(hwnd, "tools");
     if !restore_window(hwnd, "ToolsWindow") {
         crate::app_frame::show_first(hwnd);
     }

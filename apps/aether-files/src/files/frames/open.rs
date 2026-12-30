@@ -201,7 +201,7 @@ pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
     // The first window returns to where the last one was closed; further ones cascade from Windows' default.
     let own = !SEPARATE.load(std::sync::atomic::Ordering::Relaxed) && !crate::files::win::is_dialog();
     if !crate::files::win::is_dialog() {
-        crate::guide::on(h, "files");
+        aether_shell_core::guide::on(h, "files");
     }
     if !(own && WINS.borrow().len() == 1 && crate::app_frame::restore_window(h, PLACE_KEY)) {
         crate::app_frame::show_first(h);

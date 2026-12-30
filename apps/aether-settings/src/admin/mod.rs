@@ -965,7 +965,7 @@ pub fn run() -> i32 {
     STATE.with(|c| *c.borrow_mut() = Some(st));
 
     crate::app_frame::follow_title(hwnd, win_title);
-    crate::guide::on(hwnd, if standalone_control { "control" } else { "admin" });
+    aether_shell_core::guide::on(hwnd, if standalone_control { "control" } else { "admin" });
     let reg_key = if standalone_control { "ControlPanelWindow" } else { "AdminWindow" };
     if !restore_window(hwnd, reg_key) {
         crate::app_frame::show_first(hwnd);

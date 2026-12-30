@@ -130,7 +130,7 @@ fn command(hwnd: HWND, id: u32) -> Next {
         1060 => print_note(hwnd, false),
         1061 => print_note(hwnd, true),
         1062 => contents(hwnd),
-        1099 => crate::guide::show(hwnd, "notepad"),
+        1099 => aether_shell_core::guide::show(hwnd, "notepad"),
         1015 => {
             ask(
                 hwnd,

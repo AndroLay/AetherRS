@@ -85,7 +85,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
 /// Connects the shell to the parts that call it. Before anything else runs.
 pub(super) fn install() {
     super::hooks::install(&SHELL_CALLS);
-    crate::addons::set_notify_hook(|app, title, body, t| {
+    aether_shell_core::addons::set_notify_hook(|app, title, body, t| {
         super::notifications::push(crate::shell::notifications::NtNotif {
             app: app.to_string(),
             title: title.to_string(),
@@ -94,10 +94,10 @@ pub(super) fn install() {
             ..Default::default()
         });
     });
-    crate::printers::set_bt_devices_hook(|| {
+    aether_shell_core::printers::set_bt_devices_hook(|| {
         super::qs_ops::bt_devices()
             .into_iter()
-            .map(|d| crate::printers::BtDeviceLite {
+            .map(|d| aether_shell_core::printers::BtDeviceLite {
                 name: d.name,
                 address: d.address,
                 cod: d.cod,

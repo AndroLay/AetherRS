@@ -1072,7 +1072,7 @@ pub fn perform_uninstall_progress(
     let mut removed = 0usize;
     if !dry_run {
         // First, while nothing is changed yet and the user can still try again.
-        if !crate::apps_triggers::give_back_taskmgr(dst_dir) {
+        if !aether_shell_core::apps_triggers::give_back_taskmgr(dst_dir) {
             return Err("Ctrl+Shift+Esc still opens the Task Manager of AetherRS. Allow the change when Windows asks, or no Task Manager could be opened afterwards. Nothing was removed".into());
         }
         // Politely ask open user-facing AetherRS apps to close (NEVER TerminateProcess user work!).
@@ -1094,10 +1094,10 @@ pub fn perform_uninstall_progress(
         stop_cli_helpers_in_dir(dst_dir);
         on_progress(0.20, "Removing startup & Start Menu shortcuts...");
         crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Run", "AetherRS");
-        crate::apps_triggers::remove_all();
-        crate::to_windows::remove_shortcuts();
+        aether_shell_core::apps_triggers::remove_all();
+        aether_shell_core::to_windows::remove_shortcuts();
         let mut restored_widgets = false;
-        if !crate::logon_task::remove() && crate::logon_task::active() {
+        if !aether_shell_core::logon_task::remove() && aether_shell_core::logon_task::active() {
             // Task may have been registered with admin rights during install; offer a single elevated cleanup
             // (which also restores Windows Widgets policy if AetherRS turned it off).
             let _ = remove_logon_task_elevated();
@@ -1107,9 +1107,9 @@ pub fn perform_uninstall_progress(
             let _ = crate::win_widgets_policy::set_via_uac(windows::Win32::Foundation::HWND::default(), false);
         }
         // N5: Silently restore any opt-in Windows components modified by AetherRS back to original state.
-        crate::win_components::restore_all_to_original();
-        crate::handlers::give_back();
-        crate::apps::forget_all();
+        aether_shell_core::win_components::restore_all_to_original();
+        aether_shell_core::handlers::give_back();
+        aether_shell_core::apps::forget_all();
         remove_start_menu_shortcuts();
         let total = files.len().max(1) as f32;
         for (idx, f) in files.iter().enumerate() {
@@ -1262,7 +1262,7 @@ pub fn run() -> i32 {
         return i32::from(!crate::win_widgets_policy::apply_in_elevated_process(disable));
     }
     if remove_task {
-        let task_ok = crate::logon_task::remove();
+        let task_ok = aether_shell_core::logon_task::remove();
         if crate::win_widgets_policy::owned_by_aether() {
             let _ = crate::win_widgets_policy::apply_in_elevated_process(false);
         }
@@ -1275,8 +1275,8 @@ pub fn run() -> i32 {
         }
         let no_point = restore_point && !try_create_restore_point("Before AetherRS");
         let no_task = task_dir.is_some_and(|dir| {
-            let user = if task_user.is_empty() { crate::logon_task::user() } else { task_user };
-            crate::logon_task::create_for(&user, &dir).is_err()
+            let user = if task_user.is_empty() { aether_shell_core::logon_task::user() } else { task_user };
+            aether_shell_core::logon_task::create_for(&user, &dir).is_err()
         });
         let no_widgets = disable_win_widgets_admin
             && !crate::win_widgets_policy::apply_in_elevated_process(true);
@@ -1323,7 +1323,7 @@ pub fn run() -> i32 {
                     switch_to_new_version(&dst_dir);
                 }
             } else if task && !again {
-                crate::logon_task::remove();
+                aether_shell_core::logon_task::remove();
             }
             r
         };
@@ -1465,7 +1465,7 @@ fn first_steps(dst_dir: &Path, with_windows: bool, point: bool, disable_win_widg
     let mut task = false;
     let mut denied = false;
     if with_windows {
-        match crate::logon_task::create(dst_dir) {
+        match aether_shell_core::logon_task::create(dst_dir) {
             Ok(()) => task = true,
             Err(e) => {
                 denied = e.code() == E_ACCESSDENIED;
@@ -1540,7 +1540,7 @@ fn remove_logon_task_elevated() -> bool {
             let _ = windows::Win32::Foundation::CloseHandle(info.hProcess);
         }
     }
-    !crate::logon_task::active()
+    !aether_shell_core::logon_task::active()
 }
 
 /// The same through a second copy with administrator rights, for the account that is installing.
@@ -1558,7 +1558,7 @@ fn ask_admin(task_for: Option<&Path>, point: bool, disable_win_widgets: bool, ow
         args += " --disable-win-widgets";
     }
     if let Some(d) = task_for {
-        args += &format!(" --sign-in-task={} --for=\"{}\"", quoted_folder(d), crate::logon_task::user());
+        args += &format!(" --sign-in-task={} --for=\"{}\"", quoted_folder(d), aether_shell_core::logon_task::user());
     }
     let args = HSTRING::from(args);
     let mut info = SHELLEXECUTEINFOW {

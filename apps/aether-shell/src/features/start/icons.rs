@@ -143,7 +143,7 @@ fn st_hit_icon_with<R>(h: &StHit, px: i32, f: impl FnOnce(&mut Icon) -> R) -> R 
                     if let Some((tried, ic)) = cache.get_mut(idx) {
                         if !*tried {
                             *tried = true;
-                            ic.src = crate::apps::icon_exe_for_entry(st.uri.split(" --").next().unwrap_or(st.uri), "", Some(st.name))
+                            ic.src = aether_shell_core::apps::icon_exe_for_entry(st.uri.split(" --").next().unwrap_or(st.uri), "", Some(st.name))
                                 .and_then(|p| st_exe_icon(&p.to_string_lossy(), px));
                             if ic.src.is_none() && !st.uri.starts_with("ms-settings:") && !st.uri.ends_with(':') {
                                 let sys_dir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());

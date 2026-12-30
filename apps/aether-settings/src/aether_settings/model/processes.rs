@@ -318,14 +318,14 @@ pub fn stop_desktop_shell_only(dir: &Path, stop_livewall: bool) -> (usize, bool)
     }
 
     let _ = crate::reg::delete_value(crate::reg::OUR_KEY, "StopRequested");
-    crate::apps_triggers::stop();
+    aether_shell_core::apps_triggers::stop();
     invalidate_shell_cache();
     (stopped, explorer_ok)
 }
 
 pub(crate) fn stop_all_aether_safely(dir: &Path) -> String {
     let (stopped, explorer_ok) = stop_desktop_shell_only(dir, true);
-    crate::to_windows::leave_shortcuts();
+    aether_shell_core::to_windows::leave_shortcuts();
     let desk = if explorer_ok {
         "The Windows desktop is back"
     } else {
@@ -431,7 +431,7 @@ mod tests {
                 "desktop daemon {shell} must not be in USER_APP_PROCESSES"
             );
         }
-        for app in crate::apps::ALL_APPS {
+        for app in aether_shell_core::apps::ALL_APPS {
             assert!(
                 USER_APP_PROCESSES.iter().any(|(u, _)| u.eq_ignore_ascii_case(app.exe)),
                 "user app {} missing from USER_APP_PROCESSES",

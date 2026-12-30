@@ -27,7 +27,7 @@ use aether_island_sdk::{
 };
 use crate::ids::WM_W12_ISLAND;
 use crate::pipe_server::{Pipe, PipeServer};
-use crate::shell_ipc::is_safe_action_uri;
+use aether_shell_core::shell_ipc::is_safe_action_uri;
 use crate::wide::{pcw, to_wide_z};
 use crate::win::MSG;
 
@@ -310,7 +310,7 @@ pub fn publish(act: Option<Activity>, alert: Option<(String, u16, bool, u32)>) {
 /// The switches for add-ons have changed: what may no longer be shown goes.
 pub fn drop_switched_off() {
     let gone = with_state(|st| {
-        let gone: Vec<String> = st.owners.iter().filter(|(_, p)| !crate::addons::stays(p, crate::addons::Place::Notch)).map(|(id, _)| id.clone()).collect();
+        let gone: Vec<String> = st.owners.iter().filter(|(_, p)| !aether_shell_core::addons::stays(p, aether_shell_core::addons::Place::Notch)).map(|(id, _)| id.clone()).collect();
         for id in &gone {
             st.owners.remove(id);
             st.leases.remove(id);
@@ -530,7 +530,7 @@ fn ingest_line(line: &str, client_pid: u32) {
 /// What one program sent, on the thread of the pipe.
 fn received(client_pid: u32, data: &[u8]) {
     // Who sends: known by its file, and may be switched off (addons.rs).
-    let who = crate::addons::admit(client_pid, crate::addons::Place::Notch);
+    let who = aether_shell_core::addons::admit(client_pid, aether_shell_core::addons::Place::Notch);
     if let (Some(p), Ok(text)) = (&who, std::str::from_utf8(data)) {
         for line in text.lines() {
             if let Some(id) = json_get_str(line, "id") {

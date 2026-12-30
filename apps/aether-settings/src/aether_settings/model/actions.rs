@@ -37,8 +37,8 @@ pub fn run_action(a: Act) -> String {
             "Install folder opened".into()
         }
         Act::SwitchToWindows => {
-            if crate::to_windows::possible() {
-                crate::to_windows::ask();
+            if aether_shell_core::to_windows::possible() {
+                aether_shell_core::to_windows::ask();
                 String::new()
             } else {
                 "The Windows desktop is there already".into()
@@ -74,58 +74,58 @@ pub fn run_action(a: Act) -> String {
         | Act::DuplicateThemePreset
         | Act::DeleteThemePreset => String::new(),
         Act::DefaultApps(key) => {
-            crate::apps::sync();
-            let app = crate::apps::APPS.iter().copied().find(|a| a.key == key).unwrap_or(&crate::apps::PHOTOS);
-            let uri = crate::apps::default_apps_uri(app);
-            if !crate::shell_ipc::ask_shell_open(&uri) {
+            aether_shell_core::apps::sync();
+            let app = aether_shell_core::apps::APPS.iter().copied().find(|a| a.key == key).unwrap_or(&aether_shell_core::apps::PHOTOS);
+            let uri = aether_shell_core::apps::default_apps_uri(app);
+            if !aether_shell_core::shell_ipc::ask_shell_open(&uri) {
                 open(&uri);
             }
             "Default apps opened".into()
         }
         Act::OpenWindowsSettings => {
             // In full shell mode only the shell can open the Settings app (through its UWP host).
-            if !crate::shell_ipc::ask_shell_open("ms-settings:") {
+            if !aether_shell_core::shell_ipc::ask_shell_open("ms-settings:") {
                 open("ms-settings:");
             }
             "Windows Settings opened".into()
         }
         Act::GameBarAction => {
-            if crate::gamebar::is_repairing() {
+            if aether_shell_core::gamebar::is_repairing() {
                 return "Registering Game Bar for this account\u{2026}".into();
             }
-            match crate::gamebar::detect() {
-                crate::gamebar::Status::Installed(_) => {
-                    if !crate::gamebar::is_enabled() {
-                        if crate::gamebar::set_enabled(true) {
+            match aether_shell_core::gamebar::detect() {
+                aether_shell_core::gamebar::Status::Installed(_) => {
+                    if !aether_shell_core::gamebar::is_enabled() {
+                        if aether_shell_core::gamebar::set_enabled(true) {
                             return "Xbox Game Bar enabled — press Win+G".into();
                         }
                         return "Could not enable Xbox Game Bar in Windows settings".into();
                     }
-                    match crate::gamebar::launch_overlay() {
+                    match aether_shell_core::gamebar::launch_overlay() {
                         Ok(()) => "Opening Xbox Game Bar".into(),
                         Err(e) => {
-                            if !crate::shell_ipc::ask_shell_open("ms-gamebar:") {
+                            if !aether_shell_core::shell_ipc::ask_shell_open("ms-gamebar:") {
                                 open("ms-gamebar:");
                             }
                             e
                         }
                     }
                 }
-                crate::gamebar::Status::NeedsRegistration(manifest) => {
-                    crate::gamebar::start_repair(manifest);
+                aether_shell_core::gamebar::Status::NeedsRegistration(manifest) => {
+                    aether_shell_core::gamebar::start_repair(manifest);
                     "Registering Game Bar for this account\u{2026}".into()
                 }
-                crate::gamebar::Status::NotInstalled => {
-                    if !crate::shell_ipc::ask_shell_open(crate::gamebar::STORE_URI) {
-                        open(crate::gamebar::STORE_URI);
+                aether_shell_core::gamebar::Status::NotInstalled => {
+                    if !aether_shell_core::shell_ipc::ask_shell_open(aether_shell_core::gamebar::STORE_URI) {
+                        open(aether_shell_core::gamebar::STORE_URI);
                     }
                     "Opened Microsoft Store for Xbox Game Bar".into()
                 }
             }
         }
         Act::GameBarToggle => {
-            let now = crate::gamebar::is_enabled();
-            if crate::gamebar::set_enabled(!now) {
+            let now = aether_shell_core::gamebar::is_enabled();
+            if aether_shell_core::gamebar::set_enabled(!now) {
                 if !now {
                     "Xbox Game Bar enabled".into()
                 } else {
@@ -135,7 +135,7 @@ pub fn run_action(a: Act) -> String {
                 "Could not update Xbox Game Bar setting".into()
             }
         }
-        Act::PrinterServerProps => match crate::printers::open_print_server_properties() {
+        Act::PrinterServerProps => match aether_shell_core::printers::open_print_server_properties() {
             Ok(()) => "Opened Print Server Properties".into(),
             Err(e) => e,
         },
@@ -170,7 +170,7 @@ pub fn run_action(a: Act) -> String {
             "Installing Windows updates".into()
         }
         Act::UpdRestart => {
-            if crate::printers::has_active_print_jobs() {
+            if aether_shell_core::printers::has_active_print_jobs() {
                 "A print job is in progress — wait until printing finishes before restarting".into()
             } else if crate::updates::pending::shut_down(true) {
                 "Restarting".into()
@@ -529,17 +529,17 @@ pub fn run_action(a: Act) -> String {
                 "Notification sounds are muted".into()
             } else if vol == 0 {
                 "Notification volume is 0%".into()
-            } else if crate::tones::play_notification(&choice, &custom, &theme, "note", vol, false) {
+            } else if aether_shell_core::tones::play_notification(&choice, &custom, &theme, "note", vol, false) {
                 format!("Playing notification preview ({vol}%)")
             } else {
                 "Notification sound is set to muted".into()
             }
         }
         Act::NotifSoundStop => {
-            crate::tones::stop();
+            aether_shell_core::tones::stop();
             "Stopped sound preview".into()
         }
-        Act::WindowsAddPrinter => match crate::printers::open_windows_add_printer() {
+        Act::WindowsAddPrinter => match aether_shell_core::printers::open_windows_add_printer() {
             Ok(()) => "Opened Windows Add Printer wizard".into(),
             Err(e) => e,
         },
@@ -554,14 +554,14 @@ pub fn run_action(a: Act) -> String {
             }
         }
         Act::AddMiniPaper(preset_id) => {
-            let Some(preset) = crate::printers::MINI_PAPER_PRESETS.iter().find(|p| p.id == preset_id) else {
+            let Some(preset) = aether_shell_core::printers::MINI_PAPER_PRESETS.iter().find(|p| p.id == preset_id) else {
                 return "Unknown paper size".into();
             };
-            let target = crate::printers::default_printer_name();
+            let target = aether_shell_core::printers::default_printer_name();
             if target.is_empty() {
                 return "Set a default printer first".into();
             }
-            match crate::printers::add_custom_form(&target, preset.form_name, preset.width_mm, preset.height_mm) {
+            match aether_shell_core::printers::add_custom_form(&target, preset.form_name, preset.width_mm, preset.height_mm) {
                 Ok(()) => format!("Added {} to {target}", preset.label),
                 Err(e) => e,
             }
@@ -607,8 +607,8 @@ pub fn run_action(a: Act) -> String {
             }
         }
         Act::OpenCalendarOAuth => {
-            let cfg = crate::cal_oauth::ensure_oauth_config_file(&dir);
-            if !crate::apps::edit_text(&cfg.to_string_lossy()) {
+            let cfg = aether_shell_core::cal_oauth::ensure_oauth_config_file(&dir);
+            if !aether_shell_core::apps::edit_text(&cfg.to_string_lossy()) {
                 open(&cfg.to_string_lossy());
             }
             "calendar-login.ini opened — paste Google/Microsoft Client ID and save".into()
@@ -624,7 +624,7 @@ pub fn run_action(a: Act) -> String {
                 }
             }
             if !sent {
-                let _ = crate::cal_oauth::remove_account(&dir, None);
+                let _ = aether_shell_core::cal_oauth::remove_account(&dir, None);
             }
             "Signed out of your calendar accounts".into()
         }
@@ -644,7 +644,7 @@ pub fn run_action(a: Act) -> String {
 \r\n";
                 let _ = std::fs::write(&feeds, tpl);
             }
-            if !crate::apps::edit_text(&feeds.to_string_lossy()) {
+            if !aether_shell_core::apps::edit_text(&feeds.to_string_lossy()) {
                 open(&feeds.to_string_lossy());
             }
             "calendars.txt opened — paste Google/Outlook/iCloud .ics URL and save".into()
@@ -705,7 +705,7 @@ pub fn run_action(a: Act) -> String {
                 board.ensure("calendar", true);
                 let _ = std::fs::write(&ini, board.format_ini());
             }
-            if !crate::apps::edit_text(&ini.to_string_lossy()) {
+            if !aether_shell_core::apps::edit_text(&ini.to_string_lossy()) {
                 open(&ini.to_string_lossy());
             }
             "widgets.ini opened — save changes and reload settings".into()
@@ -743,10 +743,10 @@ pub fn run_action(a: Act) -> String {
             msg.into()
         }
         Act::StartPicture => crate::aether_settings::model::start_pic::choose(),
-        Act::ChooseWallpaper => crate::aether_settings::model::gallery::add(crate::wall_library::Of::Pictures),
+        Act::ChooseWallpaper => crate::aether_settings::model::gallery::add(aether_shell_core::wall_library::Of::Pictures),
         Act::ChooseSlideshowFolder => pick_and_set_slideshow_folder(),
-        Act::ChooseLiveVideo => crate::aether_settings::model::gallery::add(crate::wall_library::Of::Videos),
-        Act::NextVideo => match crate::wall_library::next_video() {
+        Act::ChooseLiveVideo => crate::aether_settings::model::gallery::add(aether_shell_core::wall_library::Of::Videos),
+        Act::NextVideo => match aether_shell_core::wall_library::next_video() {
             Some(p) => {
                 let _ = notify_shell();
                 format!("Now: {}", p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())

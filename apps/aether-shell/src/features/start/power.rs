@@ -81,7 +81,7 @@ pub fn start_power_do(what: i32) {
         }
         let _ = unsafe { CloseHandle(tok) };
     }
-    if what >= 5 && !crate::printers::has_active_print_jobs() && aether_core::pe_info::update_initiate_shutdown(what == 5) {
+    if what >= 5 && !aether_shell_core::printers::has_active_print_jobs() && aether_core::pe_info::update_initiate_shutdown(what == 5) {
         return;
     }
     let flags = if what == 2 || what == 5 {
@@ -111,7 +111,7 @@ pub(super) fn start_power_menu(w: f32, h: f32, m: f32, foot_t: f32) {
     let rs = power == 2 || power == 5;
     let upd = power >= 5;
     let mut rows = power_entries(START.power.update_ready.get());
-    if crate::to_windows::possible() {
+    if aether_shell_core::to_windows::possible() {
         rows.push((PAN_ID_START_WINDOWS, 0xE7F4, "Switch to Windows"));
     }
     let r = w - m;

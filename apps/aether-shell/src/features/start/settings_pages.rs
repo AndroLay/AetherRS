@@ -1,7 +1,7 @@
 //! The pages of Settings that the search finds.
 
 use aether_shell_rt::prelude::*;
-use crate::search::{W12SearchFields, w12_search_build_fields};
+use aether_shell_core::search::{w12_search_build_fields, W12SearchFields};
 use super::state::START;
 
 /// The list of settings that can be found. Names and keywords are fixed; the search fields are made when needed.

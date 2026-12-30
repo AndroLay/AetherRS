@@ -115,7 +115,7 @@ pub(super) fn nt_sound(what: &str) -> bool {
         return true;
     }
     LAST_SYS_TONE.store(now, Ordering::Relaxed);
-    !crate::hooks::dnd_is_on() && crate::tones::desktop(&theme, what, ini_int("shell", "soundvol", 60).clamp(0, 100) as u32)
+    !crate::hooks::dnd_is_on() && aether_shell_core::tones::desktop(&theme, what, ini_int("shell", "soundvol", 60).clamp(0, 100) as u32)
 }
 
 /// `own`: it does not come from Windows, so nothing has made a sound for it yet.
@@ -151,7 +151,7 @@ fn play_notif_sound(app: &str, title: &str, own: bool) {
 /// The sound a notification of this app makes, as chosen in Settings.
 pub(super) fn chime(app: &str, title: &str, own: bool) {
     use crate::prefs::{ini_int, ini_string};
-    let cat = crate::tones::classify_notif_category(app, title);
+    let cat = aether_shell_core::tones::classify_notif_category(app, title);
     let key = match cat {
         "msg" => "notifsound_msg",
         "mail" => "notifsound_mail",
@@ -164,13 +164,13 @@ pub(super) fn chime(app: &str, title: &str, own: bool) {
     // each notification's own sound (or remain silent for silent toasts) without a duplicate synthetic chime.
     if (choice == "default" || choice == "windows") && theme == "windows" {
         if own {
-            crate::tones::windows_reminder();
+            aether_shell_core::tones::windows_reminder();
         }
         return;
     }
     let custom = ini_string("shell", "notifsound_custom", "", 520);
     let vol = ini_int("shell", "soundvol", 60).clamp(0, 100) as u32;
-    let _ = crate::tones::play_notification(&choice, &custom, &theme, cat, vol, false);
+    let _ = aether_shell_core::tones::play_notification(&choice, &custom, &theme, cat, vol, false);
 }
 
 fn nt_notif_show(n: NtNotif) {

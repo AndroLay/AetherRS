@@ -27,7 +27,7 @@ const CORNER_OPTS: &[(&str, &str)] = &[
 ];
 
 pub fn window_items() -> Vec<Item> {
-    use crate::personal_cfg::{rules_load, Place, ACTIONS, APP_SLOTS};
+    use aether_shell_core::personal_cfg::{ACTIONS, APP_SLOTS, Place, rules_load};
     let mut v = vec![
         t("windows", "autotile", "Arrange windows automatically", "Every new window gets its place next to the others, without overlapping", false).i('\u{F0E2}').g("Windows"),
         item("windows", "tilelayout", "How they are arranged", "Drag a window onto another to swap the two", Kind::Choice {
@@ -74,8 +74,8 @@ pub fn window_items() -> Vec<Item> {
     if rules.is_empty() {
         v.push(act(Act::Tell, "Give an app its own place", "Right-click an app on the taskbar and choose Always open like this").i('\u{E73F}').g("Apps with their own place"));
     }
-    for (i, t) in crate::to_windows::always_list().iter().enumerate() {
-        let name = keep(crate::to_windows::always_name(t).as_str());
+    for (i, t) in aether_shell_core::to_windows::always_list().iter().enumerate() {
+        let name = keep(aether_shell_core::to_windows::always_name(t).as_str());
         v.push(act(Act::WindowsAppRemove(i), name, "Opens with the Windows desktop; AetherRS comes back when you close it").i('\u{E7F4}').g("Apps that need the Windows desktop"));
     }
     for (i, r) in rules.iter().enumerate() {
@@ -135,8 +135,8 @@ pub fn window_items() -> Vec<Item> {
     } else {
         "Alongside mode (Windows Explorer handles some Win keys)"
     };
-    let custom = crate::personal_cfg::all_custom_shortcuts();
-    let builtins: Vec<(&str, &str)> = crate::personal_cfg::BUILTIN_SHORTCUTS
+    let custom = aether_shell_core::personal_cfg::all_custom_shortcuts();
+    let builtins: Vec<(&str, &str)> = aether_shell_core::personal_cfg::BUILTIN_SHORTCUTS
         .iter()
         .map(|&(k, title, _, _)| (k, title))
         .collect();
@@ -163,7 +163,7 @@ pub fn window_items() -> Vec<Item> {
             .i('\u{E946}')
             .g("Built-in AetherRS & Windows shortcuts"),
     );
-    for (keys, title, desc, _) in crate::personal_cfg::BUILTIN_SHORTCUTS {
+    for (keys, title, desc, _) in aether_shell_core::personal_cfg::BUILTIN_SHORTCUTS {
         v.push(
             act(Act::Tell, keep(&format!("{keys}  \u{2014}  {title}")), *desc)
                 .i('\u{E765}')

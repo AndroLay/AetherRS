@@ -550,7 +550,7 @@ pub(crate) fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp:
             if let Some(p) = first_path {
                 let owner_raw = frame_hwnd.0 as isize;
                 std::thread::spawn(move || {
-                    crate::copy_dlg::problem::show_locks_dialog(HWND(owner_raw as *mut c_void), &p);
+                    aether_shell_core::file_locks::show_locks_dialog(HWND(owner_raw as *mut c_void), &p);
                 });
             }
             true

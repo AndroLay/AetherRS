@@ -4,7 +4,7 @@
 //! how often and how lately. Settings can clear it.
 
 use aether_shell_rt::prelude::*;
-use crate::search::{choice_points, habit_add, habit_points};
+use aether_shell_core::search::{choice_points, habit_add, habit_points};
 use super::state::ST_HITS_Q;
 
 /// Something that can be opened, by a name that stays the same.

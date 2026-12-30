@@ -20,10 +20,6 @@ pub use aether_schema::{
     start_lists, stophosts, switcher_logic, tasks_logic, ui_logic, vdfile, version, why,
     widget_logic,
 };
-pub use aether_shell_core::{
-    addons, apps, cal_oauth, focus, form, places, qs_link, qs_ops, search,
-    shell_ipc, terminal_shell, to_windows, tones,
-};
 
 pub mod away;
 pub mod bar;

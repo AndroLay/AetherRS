@@ -1,10 +1,10 @@
 //! Unit tests for Tahap 5 (V25, V26, U1) and N1–N5 (Save memory Opt-In).
 
 use aether_rs::aether_settings::model::report::sanitize_diag_line;
-use aether_rs::places::parse_nominatim_place;
+use aether_shell_core::places::parse_nominatim_place;
 use aether_rs::stophosts::{w12_stop_allowed, w12_stop_parse, W12STOP_COUNT};
 use aether_rs::updates::windows_update::format_ole_date;
-use aether_rs::win_components::parse_snapshot_value;
+use aether_shell_core::win_components::parse_snapshot_value;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()

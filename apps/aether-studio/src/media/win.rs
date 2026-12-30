@@ -1525,7 +1525,7 @@ pub fn run() -> i32 {
         PLAYER.with(|v| *v.borrow_mut() = Some(p));
         apply_frame(h, dark, false);
         menu_theme(dark);
-        crate::guide::on(h, "media");
+        aether_shell_core::guide::on(h, "media");
         if !app_frame::restore_window(h, REG_RECT) {
             let s = GetDpiForWindow(h).max(96) as i32;
             let (w, hh) = (1000 * s / 96, 640 * s / 96);

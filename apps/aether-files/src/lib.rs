@@ -8,15 +8,7 @@ pub use aether_core::{
 };
 pub use aether_index::{content, fm_logic, pcindex};
 pub use aether_schema::widget_logic;
-pub use aether_shell_core::{
-    agent_json, agent_link, apps, explorer_takeover, file_locks, file_ops, guide,
-    printers, search, shell_ipc, terminal_shell,
-};
 
-pub mod copy_dlg {
-    pub use aether_shell_core::file_locks as problem;
-    pub use aether_shell_core::file_locks::undo_journal_path;
-}
 pub mod media {
     pub use aether_schema::{AUDIO_EXTS as AUDIO, VIDEO_EXTS as VIDEO};
 }

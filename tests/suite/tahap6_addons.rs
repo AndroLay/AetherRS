@@ -1,15 +1,15 @@
 //! Integration & unit tests for Tahap 6: Store & Add-ons (`X1–X13`, `P4`).
 
-use aether_rs::addon_sandbox::{
-    allow_desktop_control, is_protected_surface, probe_appcontainer, should_use_replacement,
-    ExternalSurfaceDesc, SURFACE_FALLBACK_TIMEOUT_MS,
+use aether_shell_core::addon_sandbox::{
+    allow_desktop_control, ExternalSurfaceDesc, is_protected_surface, probe_appcontainer, should_use_replacement,
+    SURFACE_FALLBACK_TIMEOUT_MS,
 };
-use aether_rs::addon_store::{
-    check_file_policy, evaluate_rules, install_package_into, list_installed_in, pack_directory,
-    rollback_addon_in, safe_zip_path, scaffold_addon, uninstall_addon_in, validate_package,
-    AddonKind, Rule, RuleAction, SystemSnapshot, Trigger, STORE_CATALOG,
+use aether_shell_core::addon_store::{
+    AddonKind, check_file_policy, evaluate_rules, install_package_into, list_installed_in, pack_directory,
+    rollback_addon_in, Rule, RuleAction, safe_zip_path, scaffold_addon, STORE_CATALOG, SystemSnapshot, Trigger,
+    uninstall_addon_in, validate_package,
 };
-use aether_rs::addons::{allows, CircuitBreaker, Place, CIRCUIT_MAX_FAILURES};
+use aether_shell_core::addons::{allows, CIRCUIT_MAX_FAILURES, CircuitBreaker, Place};
 use aether_widget_sdk::{safe_rel_asset_path, CanvasOp, WidgetEnvelope, WidgetEvent, WidgetNode, WidgetSpec};
 
 #[test]

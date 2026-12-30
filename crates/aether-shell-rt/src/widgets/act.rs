@@ -35,7 +35,7 @@ fn open_notes_file() {
             "# AetherRS Quick Notes (each line appears on your desktop Notes widget)\r\nShip AetherRS desktop widgets\r\n",
         );
     }
-    if !crate::apps::edit_text(&path) {
+    if !aether_shell_core::apps::edit_text(&path) {
         crate::hooks::shell_open(&path);
     }
 }
@@ -45,7 +45,7 @@ pub(super) fn open_widgets_ini_file() {
     if !std::path::Path::new(&path).is_file() {
         widgets_save();
     }
-    if !crate::apps::edit_text(&path) {
+    if !aether_shell_core::apps::edit_text(&path) {
         crate::hooks::shell_open(&path);
     }
 }
@@ -61,7 +61,7 @@ fn dispatch_action(action: &str) -> bool {
     }
     if let Some(uri) = action.strip_prefix("open:") {
         let t = uri.trim();
-        if crate::shell_ipc::is_safe_action_uri(t) {
+        if aether_shell_core::shell_ipc::is_safe_action_uri(t) {
             crate::hooks::shell_open(t);
             return true;
         }
@@ -84,7 +84,7 @@ fn dispatch_action(action: &str) -> bool {
                     let _ = std::process::Command::new(exe).spawn();
                 }
             }
-            "taskmgr" => crate::apps::launch_taskmgr(None),
+            "taskmgr" => aether_shell_core::apps::launch_taskmgr(None),
             "settings" => crate::hooks::open_aether_settings(Some("--page=home")),
             "snip" => {
                 let exe = format!("{dir}\\aethersnip.exe");
@@ -101,7 +101,7 @@ fn dispatch_action(action: &str) -> bool {
             "cleanup" => run_own("aethercleanup.exe", None),
             "volmixer" => run_own("aethervolmixer.exe", None),
             "terminal" => {
-                let _ = crate::terminal_shell::open_external(None, "");
+                let _ = aether_shell_core::terminal_shell::open_external(None, "");
             }
             _ => return false,
         }
@@ -166,7 +166,7 @@ pub fn widget_click(pi: i32, x: i32, y: i32) -> bool {
     }
 
     if id == "system" {
-        crate::apps::launch_taskmgr(None);
+        aether_shell_core::apps::launch_taskmgr(None);
         return true;
     }
     if id == "calendar" {
@@ -222,7 +222,7 @@ fn edit_text(path: &str, first: &str) {
     if !std::path::Path::new(path).is_file() {
         let _ = std::fs::write(path, first);
     }
-    if !crate::apps::edit_text(path) {
+    if !aether_shell_core::apps::edit_text(path) {
         crate::hooks::shell_open(path);
     }
 }

@@ -245,7 +245,7 @@ pub fn main() -> i32 {
         };
     }
     if cmd == "taskmgr-ifeo" {
-        return crate::apps_triggers::run_taskmgr_ifeo_admin(&all[1..]);
+        return aether_shell_core::apps_triggers::run_taskmgr_ifeo_admin(&all[1..]);
     }
     if cmd == "addon" {
         return run_addon_cli(&all[1..]);
@@ -272,13 +272,13 @@ pub fn main() -> i32 {
         return run_history_cli(&all[1..]);
     }
     if cmd == "doctor" && all[1..].iter().any(|x| x == "--bundle") {
-        crate::diag_bundle::set_doctor_hook(crate::agent::actions::doctor);
+        aether_shell_core::diag_bundle::set_doctor_hook(crate::agent::actions::doctor);
         let json = all[1..].iter().any(|x| x == "--json");
         let out_arg = all[1..]
             .iter()
             .find(|x| !x.starts_with("--"))
             .map(std::path::PathBuf::from);
-        return match crate::diag_bundle::export_diagnostic_bundle(out_arg.as_deref()) {
+        return match aether_shell_core::diag_bundle::export_diagnostic_bundle(out_arg.as_deref()) {
             Ok(p) => {
                 if json {
                     say(&Json::obj([
@@ -405,10 +405,10 @@ pub fn main() -> i32 {
         let json = all[1..].iter().any(|x| x == "--json");
         let words: Vec<&str> = all[1..].iter().filter(|x| !x.starts_with("--")).map(String::as_str).collect();
         let res = match words.first().copied() {
-            Some("export") => crate::diag_bundle::export_profile_zip(words.get(1).map(std::path::Path::new))
+            Some("export") => aether_shell_core::diag_bundle::export_profile_zip(words.get(1).map(std::path::Path::new))
                 .map(|p| format!("Saved profile backup: {}", p.display())),
             Some("import") => match words.get(1) {
-                Some(p) => crate::diag_bundle::import_profile_zip(std::path::Path::new(p)),
+                Some(p) => aether_shell_core::diag_bundle::import_profile_zip(std::path::Path::new(p)),
                 None => Err("usage: aether profile import <file.aetherbackup>".into()),
             },
             _ => Err("usage: aether profile <export [out.aetherbackup] | import <file.aetherbackup>>".into()),
@@ -524,7 +524,7 @@ fn wrong(e: &str) -> i32 {
 
 /// Creator & package manager CLI (`aether addon new|check|pack|install|list|rollback|remove|sandbox-probe`, `X4`/`X8`/`X5`).
 fn run_addon_cli(args: &[String]) -> i32 {
-    use crate::addon_store;
+    use aether_shell_core::addon_store;
     let sub = args.first().map(String::as_str).unwrap_or("help");
     match sub {
         "new" => {
@@ -712,7 +712,7 @@ fn run_addon_cli(args: &[String]) -> i32 {
             }
         }
         "sandbox-probe" => {
-            let p = crate::addon_sandbox::probe_appcontainer();
+            let p = aether_shell_core::addon_sandbox::probe_appcontainer();
             say(&format!(
                 "supported={} profile_created={} sid_derived={} notes={}",
                 p.supported, p.profile_created, p.sid_derived, p.notes
@@ -742,7 +742,7 @@ fn run_locks_cli(args: &[String]) -> i32 {
         }
         return 1;
     }
-    let holders = crate::copy_dlg::problem::inspect_locks(path);
+    let holders = aether_shell_core::file_locks::inspect_locks(path);
     if json {
         let items: Vec<Json> = holders
             .iter()
@@ -781,8 +781,8 @@ fn doctor_repair(json: bool) -> i32 {
     let ini = crate::ini::IniStore::new();
     let mode = ini.get("shell", "shell_mode").unwrap_or_default();
     let desktop_mode = mode.is_empty() || mode.eq_ignore_ascii_case("replace");
-    crate::apps::sync();
-    crate::handlers::sync(desktop_mode);
+    aether_shell_core::apps::sync();
+    aether_shell_core::handlers::sync(desktop_mode);
     let mut swept = 0usize;
     let dir = crate::log::exe_dir();
     if let Ok(rd) = std::fs::read_dir(&dir) {

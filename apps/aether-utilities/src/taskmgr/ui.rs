@@ -1573,7 +1573,7 @@ pub fn run() -> i32 {
             };
             *a.borrow_mut() = Some(app);
         });
-        crate::guide::on(h, "taskmgr");
+        aether_shell_core::guide::on(h, "taskmgr");
         if !crate::app_frame::restore_window(h, REG_RECT) {
             let (ww, wh) = ((1000.0 * scale) as i32, (680.0 * scale) as i32);
             let mut work = RECT::default();

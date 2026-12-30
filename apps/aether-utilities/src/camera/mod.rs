@@ -965,7 +965,7 @@ fn open_privacy_settings() {
 /// Open a capture in the default (or AetherRS) app for its type.
 fn open_capture(p: &PathBuf) {
     let s = p.to_string_lossy().into_owned();
-    if crate::apps::open_file(&s) {
+    if aether_shell_core::apps::open_file(&s) {
         return;
     }
     let file = HSTRING::from(s);
@@ -1016,7 +1016,7 @@ fn settings_menu(h: HWND, at: POINT) {
         M_ROLL => {
             let dir = camera_roll_dir();
             let _ = std::fs::create_dir_all(&dir);
-            if !crate::shell_ipc::ask_shell_open(&dir.to_string_lossy()) {
+            if !aether_shell_core::shell_ipc::ask_shell_open(&dir.to_string_lossy()) {
                 open_capture(&dir);
             }
         }
@@ -1395,7 +1395,7 @@ pub fn run() -> i32 {
     st.open_camera(0);
     STATE.with(|c| *c.borrow_mut() = Some(st));
     crate::app_frame::follow_title(hwnd, "Camera");
-    crate::guide::on(hwnd, "camera");
+    aether_shell_core::guide::on(hwnd, "camera");
     if !restore_window(hwnd, "CameraWindow") {
         // SAFETY: our window.
         crate::app_frame::show_first(hwnd);

@@ -105,9 +105,9 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                 && ak(0x11) < 0
                 && ak(0x10) < 0
                 && ak(0x12) >= 0
-                && crate::apps::replaces_windows(&crate::apps::TASKMGR)
+                && aether_shell_core::apps::replaces_windows(&aether_shell_core::apps::TASKMGR)
             {
-                aether_core::background::aside("task-manager", || crate::apps::launch_taskmgr(None));
+                aether_core::background::aside("task-manager", || aether_shell_core::apps::launch_taskmgr(None));
                 return LRESULT(1);
             }
 
@@ -143,7 +143,7 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                         && ak(VK_CONTROL.0 as u32) < 0
                         && ak(VK_SHIFT.0 as u32) < 0
                         && ak(VK_MENU.0 as u32) >= 0;
-                    if ctrl_shift_esc && !QUITTING.get() && !MSG.get().0.is_null() && crate::apps::enabled(&crate::apps::TASKMGR) {
+                    if ctrl_shift_esc && !QUITTING.get() && !MSG.get().0.is_null() && aether_shell_core::apps::enabled(&aether_shell_core::apps::TASKMGR) {
                         let _ = PostMessageW(Some(MSG.get()), WM_W12_TASKMGR, WPARAM(0), LPARAM(0));
                         return LRESULT(1);
                     }

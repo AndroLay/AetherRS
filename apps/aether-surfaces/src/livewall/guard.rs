@@ -189,7 +189,7 @@ struct Calendar {
 
 impl Calendar {
     fn now() -> &'static str {
-        crate::wall_library::part_at(hour() as u32)
+        aether_shell_core::wall_library::part_at(hour() as u32)
     }
 
     fn turn(&mut self) -> bool {
@@ -202,7 +202,7 @@ impl Calendar {
             return false;
         }
         (self.since, self.part) = (Instant::now(), part);
-        crate::wall_library::next_video().is_some()
+        aether_shell_core::wall_library::next_video().is_some()
     }
 }
 
@@ -226,9 +226,9 @@ pub fn run() -> windows::core::Result<i32> {
     let mut without_shell: Option<Instant> = None;
     let mut calendar = Calendar { since: Instant::now(), part: Calendar::now() };
     let me = std::env::current_exe().map_err(|_| windows::core::Error::empty())?;
-    let apps_only = crate::apps::apps_only_mode();
+    let apps_only = aether_shell_core::apps::apps_only_mode();
     {
-        let mut used: Vec<PathBuf> = crate::wall_library::Library::load(crate::wall_library::Of::Videos).all.into_iter().map(|o| o.path).collect();
+        let mut used: Vec<PathBuf> = aether_shell_core::wall_library::Library::load(aether_shell_core::wall_library::Of::Videos).all.into_iter().map(|o| o.path).collect();
         used.push(PathBuf::from(&wish.chosen));
         fit::tidy(&used, wish.perf.fit_target(main_screen()));
     }

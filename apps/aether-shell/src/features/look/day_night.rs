@@ -64,7 +64,7 @@ fn day_now(mode: i32) -> bool {
     let (now, day, off) = clock();
     let at = |k: &str, usual: i32| minutes(&ini_string("shell", k, "", 8)).unwrap_or(usual);
     if mode == 2 {
-        if let Some((p, _)) = crate::places::last() {
+        if let Some((p, _)) = aether_shell_core::places::last() {
             return match sun(day, f64::from(p.lat), f64::from(p.lon)) {
                 Ok((up, down)) => is_day(now, (up as i32 + off).rem_euclid(1440), (down as i32 + off).rem_euclid(1440)),
                 Err(up) => up,
@@ -104,10 +104,10 @@ pub fn look(changed: bool) {
     let (themed, windows) = (ini_int("shell", "daynightwhat", 0) == 1, ini_int("shell", "daynightwin", 1) != 0);
     let (key, usual) = if day { ("daytheme", "Paper") } else { ("nighttheme", "Midnight") };
     let name = ini_string("shell", key, usual, 80);
-    let find = mode == 2 && crate::places::last().is_none();
+    let find = mode == 2 && aether_shell_core::places::last().is_none();
     // Themes read files and set the wallpaper: the taskbar does not wait for that.
     let work = move || {
-        if find && crate::places::locate().is_some() {
+        if find && aether_shell_core::places::locate().is_some() {
             BUSY.store(false, SeqCst); // now it is known where the sun rises; look again in the next minute
             return;
         }

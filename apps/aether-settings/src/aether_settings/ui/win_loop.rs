@@ -91,7 +91,7 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         AddPrinterIp => "Add by IP",
         WindowsAddPrinter | OpenDevicesDrivers => "Open",
         AddMiniPaper(_) => "Add size",
-        TaskMgrIfeo => if crate::apps_triggers::taskmgr_ifeo_enabled() { "Restore" } else { "Enable" },
+        TaskMgrIfeo => if aether_shell_core::apps_triggers::taskmgr_ifeo_enabled() { "Restore" } else { "Enable" },
         ToggleWinWidgets => match crate::win_widgets_policy::state() {
             crate::win_widgets_policy::PolicyState::ManagedByOrg(_) => "Managed",
             crate::win_widgets_policy::PolicyState::TurnedOffByAether => "Turn on",
@@ -105,18 +105,18 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         StoreRollbackPkg(_) => "Roll back",
         StoreReportPkg(_) => "Report",
         RuleToggle(_) => "Toggle",
-        AddonSafeModeToggle => if crate::addons::is_safe_mode() { "Resume" } else { "Pause all" },
+        AddonSafeModeToggle => if aether_shell_core::addons::is_safe_mode() { "Resume" } else { "Pause all" },
         AddonSandboxProbe => "Check",
-        GameBarToggle => if crate::gamebar::is_enabled() { "Disable" } else { "Enable" },
+        GameBarToggle => if aether_shell_core::gamebar::is_enabled() { "Disable" } else { "Enable" },
         GameBarAction => {
-            if crate::gamebar::is_repairing() {
+            if aether_shell_core::gamebar::is_repairing() {
                 return None;
             }
-            match crate::gamebar::cached() {
-                crate::gamebar::Status::Installed(_) if crate::gamebar::is_enabled() => "Open",
-                crate::gamebar::Status::Installed(_) => "Enable",
-                crate::gamebar::Status::NeedsRegistration(_) => "Repair",
-                crate::gamebar::Status::NotInstalled => "Get from Store",
+            match aether_shell_core::gamebar::cached() {
+                aether_shell_core::gamebar::Status::Installed(_) if aether_shell_core::gamebar::is_enabled() => "Open",
+                aether_shell_core::gamebar::Status::Installed(_) => "Enable",
+                aether_shell_core::gamebar::Status::NeedsRegistration(_) => "Repair",
+                aether_shell_core::gamebar::Status::NotInstalled => "Get from Store",
             }
         }
         _ => return None,
@@ -213,7 +213,7 @@ struct Picker {
     off: bool,
     now: String,
     rows: Vec<PlaceRow>,
-    all: Option<crate::places::Places>,
+    all: Option<aether_shell_core::places::Places>,
     /// Time zones instead of places.
     zones: bool,
 }
@@ -221,7 +221,7 @@ struct Picker {
 impl Picker {
     /// Rows for the typed text. Without one: automatic, off, and the large cities of this country.
     fn fill(&mut self) {
-        use crate::places::{country, last, AUTO};
+        use aether_shell_core::places::{AUTO, country, last};
         const MOST: usize = 8;
         self.rows.clear();
         if self.zones {
@@ -241,7 +241,7 @@ impl Picker {
             if self.off {
                 self.rows.push(PlaceRow { name: "Off".into(), sub: String::new(), value: String::new() });
             }
-            if let Some(p) = crate::places::Place::from_setting(&self.now) {
+            if let Some(p) = aether_shell_core::places::Place::from_setting(&self.now) {
                 self.rows.push(PlaceRow { name: p.name, sub: p.region, value: self.now.clone() });
             }
         }
@@ -258,7 +258,7 @@ impl Picker {
 
 /// What the button of a place row shows.
 fn place_label(value: &str) -> String {
-    use crate::places::{last, Place, AUTO};
+    use aether_shell_core::places::{AUTO, last, Place};
     let v = value.trim();
     if v == AUTO {
         let word = crate::lang::tr("Automatic");
@@ -681,7 +681,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 T_LIVE => {
                     let changed = with_app(|a| {
                         let mut dirty = false;
-                        if let Some((msg, ok)) = crate::gamebar::take_done() {
+                        if let Some((msg, ok)) = aether_shell_core::gamebar::take_done() {
                             a.set_status(msg, ok);
                             dirty = true;
                         }
@@ -715,13 +715,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                             }
                             "performance" => {
                                 static LAST_PERF_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                                crate::gamebar::refresh_async();
+                                aether_shell_core::gamebar::refresh_async();
                                 model::perf_stats::refresh_async();
                                 let pv = model::perf_stats::version();
                                 if LAST_PERF_VER.swap(pv, std::sync::atomic::Ordering::Relaxed) != pv {
                                     dirty = true;
                                 }
-                                dirty |= crate::gamebar::is_repairing();
+                                dirty |= aether_shell_core::gamebar::is_repairing();
                             }
                             "about" => {
                                 static LAST_ABOUT_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -787,7 +787,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             }
             LRESULT(1)
         }
-        crate::wifi::WM_WIFI => {
+        aether_shell_core::wifi::WM_WIFI => {
             with_app(|a| a.wifi_changed());
             redraw(h);
             LRESULT(0)
@@ -1203,7 +1203,7 @@ pub fn run() -> i32 {
             app.background_opened();
             match app.pages[app.page].id {
                 "performance" => {
-                    crate::gamebar::refresh_async();
+                    aether_shell_core::gamebar::refresh_async();
                     model::perf_stats::refresh_async();
                 }
                 "notch_edit" => model::notch_editor::begin_edit(&app.store),
@@ -1215,7 +1215,7 @@ pub fn run() -> i32 {
                 }
                 "network" => {
                     model::net_info::refresh_async(true);
-                    crate::qs_link::hotspot_refresh();
+                    aether_shell_core::qs_link::hotspot_refresh();
                 }
                 "about" => {
                     crate::about_info::refresh_async(false);
@@ -1250,7 +1250,7 @@ pub fn run() -> i32 {
         }
         if wifi {
             // Once the window has its size: a new size closes open lists.
-            let _ = PostMessageW(Some(h), crate::wifi::WM_WIFI, WPARAM(1), LPARAM(0));
+            let _ = PostMessageW(Some(h), aether_shell_core::wifi::WM_WIFI, WPARAM(1), LPARAM(0));
         }
         run_window();
         // Window state and settings are already persisted in WM_CLOSE / on change. When no in-process

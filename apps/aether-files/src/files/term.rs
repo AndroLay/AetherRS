@@ -868,14 +868,14 @@ fn shell_command() -> String {
                     if k.trim().eq_ignore_ascii_case("terminal") {
                         let v = v.trim();
                         if !v.is_empty() {
-                            return crate::terminal_shell::resolve_conpty_shell(v);
+                            return aether_shell_core::terminal_shell::resolve_conpty_shell(v);
                         }
                     }
                 }
             }
         }
     }
-    crate::terminal_shell::resolve_conpty_shell("")
+    aether_shell_core::terminal_shell::resolve_conpty_shell("")
 }
 
 /// Decode %XX in a file:// URL (UTF-8).
@@ -956,20 +956,20 @@ fn kind_of(cmd: &str) -> u8 {
 
 fn shell_pills() -> Vec<(&'static str, &'static str, u8)> {
     let mut out = Vec::new();
-    if crate::terminal_shell::nushell_path().is_some() {
+    if aether_shell_core::terminal_shell::nushell_path().is_some() {
         out.push(("nu", "Nushell", 3));
     }
-    if crate::terminal_shell::pwsh_path().is_some() {
+    if aether_shell_core::terminal_shell::pwsh_path().is_some() {
         out.push(("pwsh", "PowerShell 7", 0));
     }
-    if crate::terminal_shell::find_program("powershell.exe").is_some() {
+    if aether_shell_core::terminal_shell::find_program("powershell.exe").is_some() {
         out.push(("powershell", "PowerShell", 0));
     }
     out.push(("cmd", "CMD", 1));
-    if crate::terminal_shell::git_bash_path().is_some() {
+    if aether_shell_core::terminal_shell::git_bash_path().is_some() {
         out.push(("gitbash", "Git Bash", 4));
     }
-    if crate::terminal_shell::wsl_path().is_some() {
+    if aether_shell_core::terminal_shell::wsl_path().is_some() {
         out.push(("wsl", "WSL", 5));
     }
     out
@@ -1336,7 +1336,7 @@ fn paint(t: &mut Term, dc: HDC) {
                 let legacy = shell_command().to_ascii_lowercase().contains("powershell.exe");
                 let active = match kind {
                     0 if t.cmd_kind == 0 => {
-                        let core = crate::terminal_shell::pwsh_path().is_some() && !legacy;
+                        let core = aether_shell_core::terminal_shell::pwsh_path().is_some() && !legacy;
                         ((*id == "pwsh") == core && !legacy) || (*id == "powershell" && legacy)
                     }
                     1 | 3 | 4 | 5 => t.cmd_kind == *kind,

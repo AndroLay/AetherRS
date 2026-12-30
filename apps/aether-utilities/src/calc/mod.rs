@@ -2373,7 +2373,7 @@ pub fn run() -> i32 {
     });
 
     crate::app_frame::follow_title(hwnd, "Calculator");
-    crate::guide::on(hwnd, "calc");
+    aether_shell_core::guide::on(hwnd, "calc");
     if !restore_window(hwnd, "CalcWindow") {
         crate::app_frame::show_first(hwnd);
     }

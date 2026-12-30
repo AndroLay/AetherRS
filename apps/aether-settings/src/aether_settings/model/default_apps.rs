@@ -967,7 +967,7 @@ pub fn show_default_app_picker(
         PickOutcome::Set(e) => set_aether_override(&ext, &e.exe, &e.name, &e.aumid, &e.cmd).map(Some),
         PickOutcome::Reset => Ok(Some(clear_aether_override_for(&ext))),
         PickOutcome::OpenWindows => {
-            if !crate::shell_ipc::ask_shell_open("ms-settings:defaultapps") {
+            if !aether_shell_core::shell_ipc::ask_shell_open("ms-settings:defaultapps") {
                 let target = to_wide_z("ms-settings:defaultapps");
                 unsafe {
                     let _ = windows::Win32::UI::Shell::ShellExecuteW(
@@ -1555,7 +1555,7 @@ pub fn show_default_browser_picker(
         Outcome::Cancelled
     };
     let open_uri = |uri: &str| {
-        if !crate::shell_ipc::ask_shell_open(uri) {
+        if !aether_shell_core::shell_ipc::ask_shell_open(uri) {
             let wuri = to_wide_z(uri);
             unsafe {
                 let _ = windows::Win32::UI::Shell::ShellExecuteW(

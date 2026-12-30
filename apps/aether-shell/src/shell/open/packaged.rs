@@ -133,15 +133,15 @@ pub fn packaged_exe_path(pfn: &str, app_id: &str) -> Option<String> {
 /// GameDVR/GameBar enabled keys, and staged packages; launches via official `ms-gamebar:` protocol
 /// first (with AUMID activation fallback) and never reports false readiness.
 pub(crate) fn game_bar() {
-    match crate::gamebar::detect() {
-        crate::gamebar::Status::Installed(aumid) => {
-            if !crate::gamebar::is_enabled() {
+    match aether_shell_core::gamebar::detect() {
+        aether_shell_core::gamebar::Status::Installed(aumid) => {
+            if !aether_shell_core::gamebar::is_enabled() {
                 log("Win+G: Game Bar is installed but disabled in Windows GameDVR/GameBar settings");
                 crate::shell::toast::hk_toast("Game Bar is disabled — turn it on in Settings > Performance", 0xE7FC);
                 return;
             }
             log("Win+G: opening Game Bar via ms-gamebar: protocol");
-            if crate::gamebar::launch_overlay().is_err() {
+            if aether_shell_core::gamebar::launch_overlay().is_err() {
                 log("Win+G: protocol launch fallback to AUMID activation");
                 hk_spawn_job(HkLaunchJob {
                     aumid,
@@ -151,11 +151,11 @@ pub(crate) fn game_bar() {
                 });
             }
         }
-        crate::gamebar::Status::NeedsRegistration(_) => {
+        aether_shell_core::gamebar::Status::NeedsRegistration(_) => {
             log("Win+G: Game Bar is staged on this PC but not registered for this account");
             crate::shell::toast::hk_toast("Game Bar needs repair in Settings > Performance", 0xE946);
         }
-        crate::gamebar::Status::NotInstalled => {
+        aether_shell_core::gamebar::Status::NotInstalled => {
             log("Win+G: Game Bar is not installed");
             crate::shell::toast::hk_toast("Game Bar is not installed. Get it in Settings > Performance", 0xE946);
         }
@@ -212,7 +212,7 @@ pub(crate) struct HkLaunchJob {
 
 /// Packaged app activation. true on success.
 fn hk_activate(job: &HkLaunchJob) -> bool {
-    if crate::gamebar::is_gamebar_uri(&job.orig) {
+    if aether_shell_core::gamebar::is_gamebar_uri(&job.orig) {
         if hk_activate_mgr(&job.aumid, &job.orig, true) {
             return true;
         }

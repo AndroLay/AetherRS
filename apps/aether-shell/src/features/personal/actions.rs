@@ -27,7 +27,7 @@ pub(super) fn run(action: &str) {
         "edit" => crate::shell::widgets::wg_toggle_edit_mode(),
         "nextback" => {
             let video = ini_int("livewall", "on", 0) == 1 && ini_string("livewall", "what", "", 16) == "video";
-            if video && crate::wall_library::next_video().is_some() {
+            if video && aether_shell_core::wall_library::next_video().is_some() {
                 crate::features::wallpaper::live::sync();
             } else {
                 crate::features::wallpaper::slideshow::slideshow_next();

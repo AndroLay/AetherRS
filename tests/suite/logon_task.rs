@@ -1,6 +1,6 @@
 //! The task that starts AetherRS at sign-in (src/logon_task.rs): only its text, nothing is created.
 
-use aether_rs::logon_task::definition;
+use aether_shell_core::logon_task::definition;
 
 #[test]
 fn it_runs_on_battery_without_a_limit_and_without_more_rights() {

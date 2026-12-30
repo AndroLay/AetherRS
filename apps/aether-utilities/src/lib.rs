@@ -8,11 +8,6 @@ pub use aether_core::{
 };
 pub use aether_index::{content, pcindex};
 pub use aether_schema::widget_logic;
-pub use aether_shell_core::{
-    agent_json, agent_link, app_icons, apps, calc_engine, calc_fx, cleanup_scan, cleanup_walk,
-    file_locks, file_ops, focus, guide, img, picfile, places, qr, rpc, shell_ipc, to_windows,
-    tones,
-};
 
 pub mod calc;
 pub mod calendar;

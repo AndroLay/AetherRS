@@ -141,7 +141,7 @@ pub(super) fn st_open_hit(k: i32) {
                 panel_close();
                 if admin {
                     crate::shell::elevate::item(&target, &name, "");
-                } else if !crate::apps::open_builtin_by_name(&name) {
+                } else if !aether_shell_core::apps::open_builtin_by_name(&name) {
                     crate::shell::open::shell_open(&target);
                 }
             }
@@ -173,7 +173,7 @@ pub fn start_activate(id: i32) {
         } else if id == PAN_ID_START_WINDOWS {
             START.power.menu.set(0);
             panel_close();
-            crate::to_windows::ask();
+            aether_shell_core::to_windows::ask();
         } else if id == PAN_ID_START_YES {
             start_power_do(START.power.menu.get());
         } else if id != PAN_ID_START_PMENU {
@@ -294,7 +294,7 @@ pub fn start_activate(id: i32) {
         if !std::path::Path::new(&path).is_file() {
             let _ = std::fs::write(&path, "");
         }
-        if !crate::apps::edit_text(&path) {
+        if !aether_shell_core::apps::edit_text(&path) {
             crate::shell::open::shell_open(&path);
         }
         return;

@@ -295,7 +295,7 @@ pub fn run() -> i32 {
             message(HWND::default(), "Notepad could not create its window.", 0x10);
             return 1;
         };
-        crate::guide::on(hwnd, "notepad");
+        aether_shell_core::guide::on(hwnd, "notepad");
         if own || !crate::app_frame::restore_window(hwnd, WINDOW_KEY) {
             let dpi = GetDpiForWindow(hwnd).max(96);
             let _ = SetWindowPos(hwnd, None, 0, 0, px(dpi, 1100), px(dpi, 720), SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED);

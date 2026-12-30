@@ -1,6 +1,6 @@
 //! Live info from other programs (src/addons.rs).
 
-use aether_rs::addons::*;
+use aether_shell_core::addons::*;
 
 fn p(path: &str, name: &str) -> Program {
     Program { path: path.into(), name: name.into() }

@@ -30,7 +30,7 @@ pub(super) fn nt_act(id: i32) {
     if id == NI_ACT_OPEN {
         if let Some(act) = crate::island_host::primary_activity() {
             if let Some(dl) = act.deep_link {
-                if crate::shell_ipc::is_safe_action_uri(&dl) {
+                if aether_shell_core::shell_ipc::is_safe_action_uri(&dl) {
                     nt_close(false);
                     if let Some(alias) = dl.strip_prefix("app:") {
                         let exe_name = match alias {

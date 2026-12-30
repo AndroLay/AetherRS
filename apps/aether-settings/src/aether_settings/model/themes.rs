@@ -1367,7 +1367,7 @@ fn ask_about_missing(th: &Theme) -> bool {
         String::new()
     };
     let title = tr("A part of {} is missing").replace("{}", &th.name);
-    match crate::to_windows::dialog(&title, &format!("{}{more}", lines.join("\n\n")), &buttons, None).0 {
+    match aether_shell_core::to_windows::dialog(&title, &format!("{}{more}", lines.join("\n\n")), &buttons, None).0 {
         101 => true,
         100 => {
             let p = kept.unwrap_or_default();
@@ -1548,7 +1548,7 @@ pub fn convert_icon_theme_dialog(owner: windows::Win32::Foundation::HWND) -> Res
     let stem = file_name(picked.file_name().and_then(|s| s.to_str()).unwrap_or("ConvertedIcons"));
     let _ = std::fs::create_dir_all(folder().join(".packs"));
     let pack_out = kept_pack(&stem);
-    let rep = crate::icon_convert::convert_linux_icon_theme(&picked, &pack_out, None, None)?;
+    let rep = aether_shell_core::icon_convert::convert_linux_icon_theme(&picked, &pack_out, None, None)?;
     let _ = open_pack(&pack_out)?;
     Ok(format!(
         "Converted '{}' ({} icons: {} SVG, {} PNG) — Author: {}, License: {}",

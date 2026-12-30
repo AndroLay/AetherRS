@@ -33,6 +33,6 @@ pub fn guide_items() -> Vec<Item> {
         let at = v.iter().rposition(|i| i.group == it.group).map_or(v.len(), |i| i + 1);
         v.insert(at, it);
     }
-    v.extend(crate::guide::ALL.iter().enumerate().map(|(i, g)| act(Act::ShowGuide(i), g.name, g.what).i(g.icon).g("Every app")));
+    v.extend(aether_shell_core::guide::ALL.iter().enumerate().map(|(i, g)| act(Act::ShowGuide(i), g.name, g.what).i(g.icon).g("Every app")));
     v
 }

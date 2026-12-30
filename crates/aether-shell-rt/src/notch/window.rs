@@ -158,7 +158,7 @@ unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
         mica_moved(h, lp);
     }
     crate::hooks::widgets_stage_watch(m, lp);
-    if m >= 0xC000 && m == crate::focus::changed_msg() {
+    if m >= 0xC000 && m == aether_shell_core::focus::changed_msg() {
         pm_news();
         return LRESULT(0);
     }

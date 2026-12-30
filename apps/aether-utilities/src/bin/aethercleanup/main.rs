@@ -1,7 +1,7 @@
 ﻿#![windows_subsystem = "windows"]
 
 fn main() {
-    if let Some(code) = aether_utilities::rpc::serve(aether_utilities::rpc_handlers::handle_cleanup) {
+    if let Some(code) = aether_shell_core::rpc::serve(aether_utilities::rpc_handlers::handle_cleanup) {
         std::process::exit(code);
     }
     aether_utilities::crash::install_crash_hook("aethercleanup");

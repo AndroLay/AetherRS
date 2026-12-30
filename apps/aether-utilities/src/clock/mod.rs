@@ -1,6 +1,6 @@
 //! AetherRS Clock (`aetherclock.exe`): focus sessions, timers, alarms, a stopwatch, and the time in other cities.
 //!
-//! Every time is set the same way (edit.rs). The focus session belongs to the whole desktop (crate::focus), so the notch
+//! Every time is set the same way (edit.rs). The focus session belongs to the whole desktop (aether_shell_core::focus), so the notch
 //! shows and controls the same one. While a timer or an alarm is on, closing the window only hides it.
 
 use std::cell::RefCell;
@@ -23,9 +23,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
-use crate::focus::{self, Phase};
-use crate::places::{Place, Places};
-use crate::tones;
+use aether_shell_core::focus;
+use aether_shell_core::focus::Phase;
+use aether_shell_core::places::{Place, Places};
+use aether_shell_core::tones;
 use crate::wide::{pcw, to_wide_z};
 
 pub mod edit;
@@ -408,8 +409,8 @@ impl AppState {
     }
 
     /// What agents can ask: `list`, `timer` (starts at once) or `alarm`.
-    fn agent(&mut self, q: &crate::agent_json::Json) -> Result<crate::agent_json::Json, String> {
-        use crate::agent_json::Json;
+    fn agent(&mut self, q: &aether_shell_core::agent_json::Json) -> Result<aether_shell_core::agent_json::Json, String> {
+        use aether_shell_core::agent_json::Json;
         let name = q.get("name").str().map(|n| n.trim().chars().take(60).collect::<String>()).filter(|n| !n.is_empty());
         match q.get("cmd").str().unwrap_or("") {
             "list" => {}
@@ -652,7 +653,7 @@ impl AppState {
             self.places = Places::load();
         }
         if let Some(p) = &self.places {
-            self.found = p.search(&self.find, &crate::places::country(), 40);
+            self.found = p.search(&self.find, &aether_shell_core::places::country(), 40);
         }
     }
 
@@ -898,11 +899,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     if STATE.with(|c| c.try_borrow().is_err()) {
         return crate::app_frame::busy_message(h, msg, wp, lp);
     }
-    if msg == WM_COPYDATA && crate::agent_link::take(h, wp, lp, MSG_AGENT) {
+    if msg == WM_COPYDATA && aether_shell_core::agent_link::take(h, wp, lp, MSG_AGENT) {
         return LRESULT(1);
     }
     if msg == MSG_AGENT {
-        crate::agent_link::run(h, lp, |q| with(|s| s.agent(q)).unwrap_or_else(|| Err("Clock is starting".to_string())));
+        aether_shell_core::agent_link::run(h, lp, |q| with(|s| s.agent(q)).unwrap_or_else(|| Err("Clock is starting".to_string())));
         return LRESULT(0);
     }
     let (settings_m, focus_m) = with(|s| (s.msg_settings, s.msg_focus)).unwrap_or_default();
@@ -1386,7 +1387,7 @@ pub fn run() -> i32 {
         let _ = unsafe { DestroyWindow(hwnd) };
     } else if !quiet {
         crate::app_frame::follow_title(hwnd, "Clock");
-        crate::guide::on(hwnd, "clock");
+        aether_shell_core::guide::on(hwnd, "clock");
         if !restore_window(hwnd, "ClockWindow") {
             crate::app_frame::show_first(hwnd);
         }

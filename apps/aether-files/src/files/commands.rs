@@ -27,8 +27,8 @@ fn try_aethercopy_paste(w: &mut FmWin) -> bool {
     use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
     use windows::Win32::UI::Shell::{DragQueryFileW, SHGetPathFromIDListW, HDROP};
 
-    let copy_exe = if crate::apps::enabled(&crate::apps::COPY_DLG) {
-        crate::apps::exe_path(&crate::apps::COPY_DLG)
+    let copy_exe = if aether_shell_core::apps::enabled(&aether_shell_core::apps::COPY_DLG) {
+        aether_shell_core::apps::exe_path(&aether_shell_core::apps::COPY_DLG)
     } else {
         let local = crate::log::exe_dir().join("aethercopy.exe");
         if local.is_file() {

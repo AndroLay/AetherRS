@@ -2,9 +2,9 @@
 //! Run with `cargo test --test search_rank`.
 
 use aether_index::search::{About, Passed, Query, rank};
-use aether_rs::search::{
-    W12SearchQuery, choice_points, habit_add, habit_points, w12_search_build_fields, w12_search_fuzzy, w12_search_make_query,
-    w12_search_score,
+use aether_shell_core::search::{
+    choice_points, habit_add, habit_points, w12_search_build_fields, w12_search_fuzzy, w12_search_make_query,
+    w12_search_score, W12SearchQuery,
 };
 
 /// Is `name` in folder `dir` found with `query`?

@@ -208,7 +208,7 @@ pub fn remind() {
         let Some(mut s) = STORE.lock().ok().filter(|s| s.reminders.looked() != Some(now)) else { return };
         let s = &mut *s;
         let (own, waiting) = (&s.own, s.reminders.later.len());
-        let focus = s.reminders.focus(focus_time(own, &s.events, now), now, || crate::focus::current().run != crate::focus::Run::Idle);
+        let focus = s.reminders.focus(focus_time(own, &s.events, now), now, || aether_shell_core::focus::current().run != aether_shell_core::focus::Run::Idle);
         let due = s.reminders.due(&s.events, now, |e| before(own, e));
         let snoozed = (s.reminders.later.len() != waiting).then(|| s.reminders.later.clone());
         let today = now.div_euclid(1440);
@@ -216,10 +216,10 @@ pub fn remind() {
     };
     if let Some(begin) = focus {
         // The notch, the widget and Clock hear of it as if somebody had pressed the button.
-        crate::focus::change(|f| {
+        aether_shell_core::focus::change(|f| {
             f.stop();
             if begin {
-                f.toggle(crate::focus::now_ms());
+                f.toggle(aether_shell_core::focus::now_ms());
             }
         });
     }

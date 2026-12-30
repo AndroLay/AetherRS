@@ -20,7 +20,7 @@ use aether_shell_rt::ids::{T_APPIDX_DEBOUNCE, WM_W12_APPIDX, WM_W12_STARTNOTIFY}
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::programs::PK_TARGET;
 use aether_shell_rt::win::{MSG, set_timer, trim_soon, w12_invalidate};
-use crate::search::{W12SearchFields, w12_search_build_fields};
+use aether_shell_core::search::{w12_search_build_fields, W12SearchFields};
 use super::pins_watch::sort_out_pins;
 use super::results::st_search;
 use super::state::{START, ST_APP_INDEX_MAX};

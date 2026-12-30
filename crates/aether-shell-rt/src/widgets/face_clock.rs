@@ -354,11 +354,11 @@ pub(super) fn x_analog(c: &mut Cx) {
     c.bg = Some("app:clock".into());
 }
 
-fn world_cities() -> Vec<crate::places::Place> {
+fn world_cities() -> Vec<aether_shell_core::places::Place> {
     (0..4)
         .filter_map(|i| {
             let set = crate::prefs::ini_string("widgets", &format!("clock{}", i + 1), wl::WORLD_DEFAULT[i], 200);
-            crate::places::resolve(&set).or_else(|| crate::places::resolve(wl::WORLD_DEFAULT[i]))
+            aether_shell_core::places::resolve(&set).or_else(|| aether_shell_core::places::resolve(wl::WORLD_DEFAULT[i]))
         })
         .collect()
 }
@@ -386,7 +386,7 @@ pub(super) fn x_timer(c: &mut Cx) {
     let (st, left, total) = crate::hooks::focus_view();
     let (cx, cy) = (c.w / 2.0, sf(64.0));
     let phase = crate::hooks::focus_phase();
-    let tint = c.tint(if phase == crate::focus::Phase::Work { ORANGE } else { TEAL });
+    let tint = c.tint(if phase == aether_shell_core::focus::Phase::Work { ORANGE } else { TEAL });
     let part = if st == 0 { 1.0 } else { left as f32 / total as f32 };
     gauge(cx, cy, sf(43.0), part, sf(6.5), if st == 2 { fade(tint, 0.6) } else { tint });
     let mid = c.wd() / 2.0;

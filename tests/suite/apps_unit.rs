@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use aether_rs::admin::data::{list_devices, list_registry, list_services, list_volumes, RegRoot};
-use aether_rs::apps::{default_apps_uri, ALL_APPS, APPS, PHOTOS};
+use aether_shell_core::apps::{ALL_APPS, APPS, default_apps_uri, PHOTOS};
 use aether_rs::calc::engine::{fmt_num, fmt_with_commas, CalcEngine, ConvKind, Mode, Op, Radix};
 use aether_rs::cleanup::scan::{clean_selected, fmt_bytes, scan_categories};
 

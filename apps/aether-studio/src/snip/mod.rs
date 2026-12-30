@@ -222,7 +222,7 @@ fn take_cotask_pwstr(p: PWSTR) -> String {
 
 fn load_image_wic(path: &Path) -> Option<ImageBuf> {
     let f: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
-    let dec = crate::picfile::decoder(&f, path).ok()?;
+    let dec = aether_shell_core::picfile::decoder(&f, path).ok()?;
     let frame = unsafe { dec.GetFrame(0) }.ok()?;
     let (mut w, mut h) = (0u32, 0u32);
     unsafe { frame.GetSize(&mut w, &mut h) }.ok()?;
@@ -1520,7 +1520,7 @@ pub fn run() -> i32 {
 
     STATE.with(|c| *c.borrow_mut() = Some(st));
     crate::app_frame::follow_title(hwnd, "Snipping Tool");
-    crate::guide::on(hwnd, "snip");
+    aether_shell_core::guide::on(hwnd, "snip");
     if !restore_window(hwnd, "SnipWindow") {
         crate::app_frame::show_first(hwnd);
     }

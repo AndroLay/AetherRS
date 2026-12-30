@@ -572,7 +572,7 @@ pub fn bar_widget_tip(ty: i32) -> String {
 /// A widget on the taskbar was clicked; `ax`, `ay` = where a panel opens.
 pub fn bar_widget_click(ty: i32, ax: i32, ay: i32) {
     match ty {
-        IT_STAT => crate::apps::launch_taskmgr(None),
+        IT_STAT => aether_shell_core::apps::launch_taskmgr(None),
         IT_SPEED => crate::hooks::shell_open("ms-settings:network"),
         IT_TIMER => {
             crate::hooks::focus_toggle();

@@ -194,7 +194,7 @@ pub fn type_exts(s: &str) -> Vec<String> {
     }
     let mut out = Vec::new();
     if has(&["image", "picture", "photo", "gambar", "bild"]) {
-        out.extend(crate::apps::PHOTOS.types.iter().flat_map(|t| own(t.exts)));
+        out.extend(aether_shell_core::apps::PHOTOS.types.iter().flat_map(|t| own(t.exts)));
         out.extend(own(&["svg", "ico", "tif", "tiff", "avif", "heic"]));
     }
     if has(&["video", "movie"]) {
