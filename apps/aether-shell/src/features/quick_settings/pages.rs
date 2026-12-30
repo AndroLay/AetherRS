@@ -15,7 +15,7 @@
 use std::cell::{Cell, RefCell};
 use std::time::Instant;
 
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_TAB};
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 
 use crate::shell::prelude::*;
 use crate::shell::qs_ops::{self, DisplaySummary, ProjectMode};
@@ -23,7 +23,8 @@ use crate::sync::SyncCell;
 
 use super::state::{slide_ms, State};
 use super::parts::*;
-use super::{bluetooth, radio, sound, with};
+use super::vpn::Login;
+use super::{bluetooth, form, radio, sound, vpn, with};
 
 pub const SUB_NONE: i32 = 0;
 pub const SUB_BT: i32 = 1;
@@ -72,10 +73,6 @@ static NIGHT_BAR_L: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 static NIGHT_BAR_R: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(0.0));
 
 // Inline text input state (Bluetooth PIN/Passkey & VPN Username/Password)
-static VPN_CRED_TARGET: SyncCell<RefCell<Option<String>>> = SyncCell::new(RefCell::new(None));
-static VPN_USER_BUF: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
-static VPN_PASS_BUF: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
-static VPN_FOCUS_PASS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 
 // Cached snapshots for sub-panels
 
@@ -93,23 +90,20 @@ pub fn is_open() -> bool {
 
 pub fn close() {
     with(State::close_page);
-    with(|s| s.pin.clear());
-    *VPN_CRED_TARGET.borrow_mut() = None;
-    VPN_USER_BUF.borrow_mut().clear();
-    VPN_PASS_BUF.borrow_mut().clear();
+    with(|s| {
+        s.pin.clear();
+        s.login = Login::NEW;
+    });
     qs_ops::bt_cancel_auth();
     super::more::closed();
 }
 
-/// Back to the beginning of the page: what comes next stands there.
-pub(super) fn qs_sub_top() {
-    with(|s| s.page_scroll.top());
-}
-
 pub fn open(sub: i32) {
     with(|s| s.open_page(sub, Instant::now()));
-    with(|s| s.pin.clear());
-    *VPN_CRED_TARGET.borrow_mut() = None;
+    with(|s| {
+        s.pin.clear();
+        s.login.target = None;
+    });
     super::more::opened(sub);
     match sub {
         SUB_BT => bluetooth::opened(),
@@ -170,42 +164,8 @@ pub fn on_key(vk: u16) -> bool {
         return false;
     }
     let sub = page();
-    if super::more::on_key(sub, vk) {
+    if form::key(sub, vk) || (sub == SUB_BT && bluetooth::key(vk)) || (sub == SUB_VPN && vpn::key(vk)) {
         return true;
-    }
-    if sub == SUB_BT {
-        if bluetooth::key(vk) {
-            return true;
-        }
-    } else if sub == SUB_VPN && VPN_CRED_TARGET.borrow().is_some() {
-        if vk == VK_ESCAPE.0 {
-            *VPN_CRED_TARGET.borrow_mut() = None;
-            return true;
-        }
-        if vk == VK_TAB.0 {
-            VPN_FOCUS_PASS.set(!VPN_FOCUS_PASS.get());
-            return true;
-        }
-        if vk == VK_RETURN.0 {
-            let target = VPN_CRED_TARGET.borrow_mut().take();
-            if let Some(target) = target {
-                let u = VPN_USER_BUF.borrow().clone();
-                let p = VPN_PASS_BUF.borrow().clone();
-                VPN_PASS_BUF.borrow_mut().clear();
-                qs_ops::vpn_toggle(target, false, Some(u), Some(p));
-            }
-            return true;
-        }
-        if text_key(vk) {
-            let used = if VPN_FOCUS_PASS.get() {
-                crate::text_edit::key_secret("vpn-pass", &mut VPN_PASS_BUF.borrow_mut(), vk, 64)
-            } else {
-                crate::text_edit::key("vpn-user", &mut VPN_USER_BUF.borrow_mut(), vk, 64)
-            };
-            if used {
-                return true;
-            }
-        }
     }
     if vk == VK_ESCAPE.0 {
         close();
@@ -221,21 +181,14 @@ pub fn on_char(ch: u16) -> bool {
     let Some(c) = char::from_u32(ch as u32) else {
         return false;
     };
-    if super::more::on_char(ch) {
+    if form::typed(ch) {
         return true;
     }
-    let sub = page();
-    if sub == SUB_BT {
-        return bluetooth::typed(ch, c);
-    } else if sub == SUB_VPN && VPN_CRED_TARGET.borrow().is_some() {
-        if VPN_FOCUS_PASS.get() {
-            crate::text_edit::typed_secret("vpn-pass", &mut VPN_PASS_BUF.borrow_mut(), ch, 64);
-        } else {
-            crate::text_edit::typed("vpn-user", &mut VPN_USER_BUF.borrow_mut(), ch, 64);
-        }
-        return true;
+    match page() {
+        SUB_BT => bluetooth::typed(ch, c),
+        SUB_VPN => vpn::typed(ch),
+        _ => false,
     }
-    false
 }
 
 fn clip_push(r: D2D_RECT_F) {
@@ -379,7 +332,7 @@ pub fn draw(w: f32, h: f32) {
     match sub {
         SUB_BT => bluetooth::draw(lx, rx, &mut cy_pos, body_top, body_bot),
         SUB_AUDIO => sound::draw(lx, rx, &mut cy_pos, body_top, body_bot),
-        SUB_VPN => draw_vpn_body(lx, rx, &mut cy_pos, body_top, body_bot),
+        SUB_VPN => vpn::draw(lx, rx, &mut cy_pos, body_top, body_bot),
         SUB_PROJECT => draw_project_body(lx, rx, &mut cy_pos),
         SUB_DISPLAY => draw_display_body(lx, rx, &mut cy_pos),
         SUB_NIGHT => {
@@ -405,109 +358,6 @@ pub fn draw(w: f32, h: f32) {
         let ty = body_top + (vh - th) * (at / most as f32).clamp(0.0, 1.0);
         fill_rr(w - sf(8.0), ty, w - sf(5.0), ty + th, sf(1.5), pal.sub2, 0.8);
     }
-}
-
-fn draw_vpn_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
-    let pal = *PALETTE.borrow();
-
-    // Optional inline Username / Password login card
-    if let Some(target) = VPN_CRED_TARGET.borrow().clone() {
-        let ch = sf(154.0);
-        let c1 = *y + ch;
-        draw_card(lx, *y, rx, c1, sf(12.0), pal.chip, pal.accent);
-        text(&format!("Sign in to {target}"), TF_BS.borrow().as_ref(), lx + sf(14.0), *y + sf(10.0), rx - sf(14.0), *y + sf(30.0), pal.text, 1.0);
-
-        let bx0 = lx + sf(14.0);
-        let bx1 = rx - sf(14.0);
-        let u0 = *y + sf(34.0);
-        let u1 = u0 + sf(28.0);
-        let focus_pass = VPN_FOCUS_PASS.get();
-        draw_card(bx0, u0, bx1, u1, sf(8.0), pal.track, if !focus_pass { pal.accent } else { pal.line });
-        pan_hit(bx0, u0, bx1, u1, SUB_ID_VPN_USER_BOX);
-        let u_txt = VPN_USER_BUF.borrow().clone();
-        let u_show = if u_txt.is_empty() { "Username".to_string() } else if !focus_pass { format!("{u_txt}|") } else { u_txt.clone() };
-        text(&u_show, TF_S.borrow().as_ref(), bx0 + sf(10.0), u0, bx1 - sf(10.0), u1, if u_txt.is_empty() { pal.sub } else { pal.text }, 1.0);
-
-        let p0 = u1 + sf(8.0);
-        let p1 = p0 + sf(28.0);
-        draw_card(bx0, p0, bx1, p1, sf(8.0), pal.track, if focus_pass { pal.accent } else { pal.line });
-        pan_hit(bx0, p0, bx1, p1, SUB_ID_VPN_PASS_BOX);
-        let p_len = VPN_PASS_BUF.borrow().chars().count();
-        let p_show = if p_len == 0 {
-            "Password".to_string()
-        } else if focus_pass {
-            format!("{}|", "•".repeat(p_len))
-        } else {
-            "•".repeat(p_len)
-        };
-        text(&p_show, TF_S.borrow().as_ref(), bx0 + sf(10.0), p0, bx1 - sf(10.0), p1, if p_len == 0 { pal.sub } else { pal.text }, 1.0);
-
-        let by0 = c1 - sf(38.0);
-        let by1 = c1 - sf(10.0);
-        let mid = (lx + rx) * 0.5;
-        draw_pill_btn(lx + sf(14.0), by0, mid - sf(4.0), by1, "Connect", true, SUB_ID_VPN_LOGIN_OK);
-        draw_pill_btn(mid + sf(4.0), by0, rx - sf(14.0), by1, "Cancel", false, SUB_ID_VPN_LOGIN_CANCEL);
-        *y = c1 + sf(12.0);
-    }
-
-    if super::more::vpn_form(lx, rx, y, vt, vb) {
-        return;
-    }
-    let list = qs_ops::vpn_entries();
-    if list.is_empty() {
-        draw_card(lx, *y, rx, *y + sf(66.0), sf(12.0), pal.chip, pal.line);
-        text("No VPN yet", TF_BS.borrow().as_ref(), lx + sf(14.0), *y + sf(12.0), rx - sf(14.0), *y + sf(32.0), pal.text, 1.0);
-        text("Add the one from your work, school, or provider", TF_SUB.borrow().as_ref(), lx + sf(14.0), *y + sf(34.0), rx - sf(14.0), *y + sf(54.0), pal.sub, 1.0);
-        *y += sf(72.0);
-    }
-
-    for (i, v) in list.iter().take(15).enumerate() {
-        let id = SUB_ID_VPN_BASE + i as i32;
-        let cred_id = SUB_ID_VPN_CRED_BASE + i as i32;
-        let row_h = sf(56.0);
-        let r1 = *y + row_h - sf(6.0);
-        let cy = (*y + r1) * 0.5;
-        let main_r = if !v.connected { rx - sf(76.0) } else { rx };
-        if r1 > vt && *y < vb {
-            if v.connected {
-                draw_card(lx, *y, rx, r1, sf(12.0), pal.chip, pal.line);
-            }
-            let ct = (*y).max(vt);
-            let cb = r1.min(vb);
-            if cb > ct {
-                pan_hit(lx, ct, main_r, cb, id);
-                if PAN_HOV.get() == id {
-                    fill_rr(lx, *y, main_r, r1, sf(11.0), pal.hover, 1.0);
-                }
-            }
-            glyph(0xE705, TF_GLYPH.borrow().as_ref(), lx + sf(24.0), cy, sf(12.0), if v.connected { pal.accent_ink } else { pal.glyph }, 1.0);
-            let fmt = if v.connected { TF_BS.borrow() } else { TF_S.borrow() };
-            text(crate::lang::keep(&v.name), fmt.as_ref(), lx + sf(48.0), *y + sf(6.0), main_r - sf(10.0), *y + sf(26.0), pal.text, 1.0);
-            text(
-                if v.connected { "Connected · Click to disconnect" } else { "Not connected · Click to connect" },
-                TF_SUB.borrow().as_ref(),
-                lx + sf(48.0),
-                *y + sf(26.0),
-                main_r - sf(10.0),
-                r1 - sf(4.0),
-                if v.connected { pal.accent_ink } else { pal.sub },
-                1.0,
-            );
-            if !v.connected && cb > ct {
-                let mid = main_r + sf(38.0);
-                pan_hit(main_r, ct, mid, cb, cred_id);
-                if PAN_HOV.get() == cred_id {
-                    fill_rr(main_r + sf(2.0), cy - sf(14.0), mid - sf(2.0), cy + sf(14.0), sf(8.0), pal.hover, 1.0);
-                }
-                glyph(0xE8D7, TF_GLYPH_SM.borrow().as_ref(), (main_r + mid) * 0.5, cy, sf(9.0), pal.sub, 1.0);
-                if super::more::vpn_bin(i, &v.name, mid, rx, ct, cb) {
-                    text("Click again to remove", TF_SUB.borrow().as_ref(), lx + sf(48.0), *y + sf(38.0), main_r, r1 + sf(4.0), pal.accent_ink, 1.0);
-                }
-            }
-        }
-        *y += row_h;
-    }
-    super::more::vpn_add_button(lx, rx, y, vt, vb);
 }
 
 fn draw_project_body(lx: f32, rx: f32, y: &mut f32) {
@@ -774,29 +624,6 @@ pub fn activate(id: i32) -> bool {
             panel_area::close_then(|| shell_open("ms-settings-connectabledevices:devicediscovery"));
             return true;
         }
-        SUB_ID_VPN_USER_BOX => {
-            VPN_FOCUS_PASS.set(false);
-            return true;
-        }
-        SUB_ID_VPN_PASS_BOX => {
-            VPN_FOCUS_PASS.set(true);
-            return true;
-        }
-        SUB_ID_VPN_LOGIN_OK => {
-            let target = VPN_CRED_TARGET.borrow_mut().take();
-            if let Some(target) = target {
-                let u = VPN_USER_BUF.borrow().clone();
-                let p = VPN_PASS_BUF.borrow().clone();
-                VPN_PASS_BUF.borrow_mut().clear();
-                qs_ops::vpn_toggle(target, false, Some(u), Some(p));
-            }
-            return true;
-        }
-        SUB_ID_VPN_LOGIN_CANCEL => {
-            *VPN_CRED_TARGET.borrow_mut() = None;
-            VPN_PASS_BUF.borrow_mut().clear();
-            return true;
-        }
         851..=899 => {
             super::more::activate(sub, id);
             return true;
@@ -804,24 +631,7 @@ pub fn activate(id: i32) -> bool {
         _ => {}
     }
 
-    if bluetooth::activate(id) || sound::activate(id) {
-        return true;
-    }
-
-    if (SUB_ID_VPN_BASE..SUB_ID_VPN_BASE + 15).contains(&id) {
-        let idx = (id - SUB_ID_VPN_BASE) as usize;
-        if let Some(v) = qs_ops::vpn_entries().get(idx).cloned() {
-            qs_ops::vpn_toggle(v.name, v.connected, None, None);
-        }
-        return true;
-    }
-
-    if (SUB_ID_VPN_CRED_BASE..SUB_ID_VPN_CRED_BASE + 15).contains(&id) {
-        let idx = (id - SUB_ID_VPN_CRED_BASE) as usize;
-        if let Some(v) = qs_ops::vpn_entries().get(idx).cloned() {
-            *VPN_CRED_TARGET.borrow_mut() = Some(v.name);
-            VPN_FOCUS_PASS.set(false);
-        }
+    if bluetooth::activate(id) || sound::activate(id) || vpn::activate(id) {
         return true;
     }
 

@@ -13,11 +13,13 @@ opens Windows' Settings, except connecting a wireless display: Windows gives tha
 | `levels.rs` | the sliders for volume and brightness: dragging and the wheel |
 | `brightness.rs` | the brightness of the screen (WMI) and its thread |
 | `radio.rs` | Wi-Fi and Bluetooth on and off |
-| `parts.rs` | what the pages are drawn with: card, switch, slider, button |
+| `parts.rs` | what the pages are drawn with: cards, rows with a switch, choices, sliders, buttons |
+| `form.rs` | text that is typed on a page, and the keys for it |
 | `bluetooth.rs` | the Bluetooth page: devices, pairing, searching |
 | `sound.rs` | the sound page: devices, and the volume of every program |
-| `pages.rs` | the pages: VPN, projecting, display, Night Light, accessibility, nearby, devices |
-| `more.rs` | more pages: colours, airplane mode, hotspot, power, privacy, and adding a VPN |
+| `vpn.rs` | the VPN page: connections, signing in, adding, removing |
+| `pages.rs` | the pages: projecting, display, Night Light, accessibility, nearby, devices |
+| `more.rs` | more pages: colours, airplane mode, hotspot, power, privacy |
 | `preview.rs` | pictures with made-up data (debug builds only) |
 
 What talks to Bluetooth, VPN and the hotspot is in `crates/aether-shell-core/src/qs_ops.rs`.

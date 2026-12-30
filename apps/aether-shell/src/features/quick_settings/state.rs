@@ -1,8 +1,10 @@
 //! What Quick Settings remembers while it is open, without Windows.
 
 use super::brightness::Brightness;
+use super::form::Form;
 use super::pages::SUB_NONE;
 use super::sound::Sound;
+use super::vpn::Login;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -68,6 +70,14 @@ pub struct State {
     pub app_bar: (f32, f32),
     /// The PIN that is being typed for a new Bluetooth device.
     pub pin: String,
+    /// Signing in to a VPN.
+    pub login: Login,
+    /// The form that is open on a page.
+    pub form: Form,
+    /// The VPN whose removal waits for a second click.
+    pub sure: String,
+    /// The password of the hotspot is readable.
+    pub plain: bool,
     /// Small steps of a touchpad above a slider, until they make a whole one.
     wheel: i32,
     toast: String,
@@ -101,6 +111,10 @@ impl State {
         sound: None,
         app_bar: (0.0, 0.0),
         pin: String::new(),
+        login: Login::NEW,
+        form: Form::NEW,
+        sure: String::new(),
+        plain: false,
         wheel: 0,
         toast: String::new(),
         toast_until: 0,

@@ -1,4 +1,4 @@
-//! What the pages are drawn with: a card, a switch, a slider, and a button.
+//! What the pages are drawn with: cards, rows with a switch, choices, sliders, and buttons.
 
 use windows::Win32::Graphics::Direct2D::{ID2D1Brush, ID2D1StrokeStyle, D2D1_ELLIPSE, D2D1_ROUNDED_RECT};
 use windows_numerics::Vector2;
@@ -96,5 +96,86 @@ pub fn draw_pill_btn(x0: f32, y0: f32, x1: f32, y1: f32, label: &str, primary: b
         draw_card(x0, y0, x1, y1, rad, pal.chip, pal.line);
         pan_hover(x0, y0, x1, y1, rad, id);
         text(label, TF_SC.borrow().as_ref(), x0, y0, x1, y1, pal.text, 1.0);
+    }
+}
+
+// Ids that several pages use; the others are in `pages.rs` and beside their page (851..=899).
+pub const ROW: i32 = 851; // switches, 851..=859
+pub const PICK: i32 = 860; // one of several, 860..=865
+pub const ADD: i32 = 881;
+
+pub struct At {
+    pub l: f32,
+    pub r: f32,
+    /// The part of the page that can be seen.
+    pub t: f32,
+    pub b: f32,
+}
+
+/// Clicks only count where the page can be seen.
+pub fn hit(a: &At, x0: f32, y0: f32, x1: f32, y1: f32, id: i32) {
+    let (t, b) = (y0.max(a.t), y1.min(a.b));
+    if b > t {
+        pan_hit(x0, t, x1, b, id);
+    }
+}
+
+pub fn row(a: &At, y: &mut f32, g: u16, title: &str, sub: &str, on: bool, id: i32) {
+    let pal = *PALETTE.borrow();
+    let b = *y + sf(52.0);
+    draw_card(a.l, *y, a.r, b, sf(11.0), pal.chip, pal.line);
+    let cy = (*y + b) * 0.5;
+    glyph(g, TF_GLYPH.borrow().as_ref(), a.l + sf(24.0), cy, sf(11.0), if on { pal.accent_ink } else { pal.glyph }, 1.0);
+    if sub.is_empty() {
+        text(title, TF_S.borrow().as_ref(), a.l + sf(46.0), *y, a.r - sf(64.0), b, pal.text, 1.0);
+    } else {
+        text(title, TF_S.borrow().as_ref(), a.l + sf(46.0), *y + sf(6.0), a.r - sf(64.0), *y + sf(27.0), pal.text, 1.0);
+        text(sub, TF_SUB.borrow().as_ref(), a.l + sf(46.0), *y + sf(27.0), a.r - sf(64.0), b - sf(6.0), pal.sub, 1.0);
+    }
+    if b > a.t && *y < a.b {
+        draw_toggle(a.r - sf(30.0), cy, on, id);
+        hit(a, a.l, *y, a.r, b, id); // the whole row can be clicked
+    }
+    *y = b + sf(8.0);
+}
+
+pub fn label(a: &At, y: &mut f32, s: &str) {
+    text(s, TF_SUB.borrow().as_ref(), a.l + sf(2.0), *y, a.r, *y + sf(16.0), PALETTE.borrow().sub, 1.0);
+    *y += sf(20.0);
+}
+
+/// A few lines of explanation.
+pub fn note(a: &At, y: &mut f32, s: &str) {
+    let h = measure_text_wrap_h(s, TF_SUB.borrow().as_ref(), a.r - a.l - sf(4.0)).max(sf(16.0));
+    text_wrap(s, TF_SUB.borrow().as_ref(), a.l + sf(2.0), *y, a.r - sf(2.0), *y + h + sf(2.0), PALETTE.borrow().sub, 1.0);
+    *y += h + sf(10.0);
+}
+
+pub fn picks(a: &At, y: &mut f32, names: &[&str], cur: i32) {
+    let pal = *PALETTE.borrow();
+    let gap = sf(6.0);
+    let w = (a.r - a.l - gap * (names.len() as f32 - 1.0)) / names.len() as f32;
+    let b = *y + sf(34.0);
+    for (i, n) in names.iter().enumerate() {
+        let x = a.l + i as f32 * (w + gap);
+        let on = i as i32 == cur;
+        if on {
+            fill_rr(x, *y, x + w, b, sf(9.0), pal.accent, 1.0);
+        } else {
+            draw_card(x, *y, x + w, b, sf(9.0), pal.chip, pal.line);
+        }
+        if PAN_HOV.get() == PICK + i as i32 {
+            fill_rr(x, *y, x + w, b, sf(9.0), pal.hover, 1.0);
+        }
+        hit(a, x, *y, x + w, b, PICK + i as i32);
+        text(n, TF_SC.borrow().as_ref(), x + sf(2.0), *y, x + w - sf(2.0), b, if on { QS_ON_INK } else { pal.text }, 1.0);
+    }
+    *y = b + sf(10.0);
+}
+
+pub fn button(a: &At, x0: f32, x1: f32, y0: f32, s: &str, main: bool, id: i32) {
+    let y1 = y0 + sf(32.0);
+    if y1 > a.t && y0 < a.b {
+        draw_pill_btn(x0, y0, x1, y1, s, main, id);
     }
 }

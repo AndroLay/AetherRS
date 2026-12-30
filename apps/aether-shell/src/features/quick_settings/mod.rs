@@ -3,6 +3,7 @@
 
 mod bluetooth;
 mod brightness;
+mod form;
 pub mod layout;
 mod levels;
 mod more;
@@ -15,6 +16,7 @@ mod sound;
 mod state;
 mod tiles;
 mod view;
+mod vpn;
 
 use std::time::Instant;
 

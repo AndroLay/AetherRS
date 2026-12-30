@@ -38,7 +38,7 @@ pub fn draw_all(dir: &str, light: bool) {
         pages::sample_open(sub);
         shoot(name);
         if sub == pages::SUB_VPN {
-            super::more::sample_form();
+            super::vpn::sample_form();
             shoot("vpn-form");
         }
         super::more::closed();
