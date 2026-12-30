@@ -55,7 +55,7 @@ pub(super) fn save_oauth_cache(path: &PathBuf, events: &[CalEvent]) {
     for ev in events {
         let url = ev.meeting_url.as_deref().unwrap_or("");
         out.push_str(&format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             clean(&ev.uid),
             clean(&ev.title),
             ev.date.year,
@@ -66,6 +66,7 @@ pub(super) fn save_oauth_cache(path: &PathBuf, events: &[CalEvent]) {
             if ev.all_day { 1 } else { 0 },
             clean(&ev.location),
             clean(url),
+            ev.part,
         ));
     }
     let _ = std::fs::write(path, out);
@@ -97,6 +98,7 @@ pub(super) fn load_oauth_cache(path: &PathBuf) -> Vec<CalEvent> {
             start_min: sm,
             end_min: em,
             all_day: p[7] == "1",
+            part: p.get(10).and_then(|part| part.parse().ok()).unwrap_or(0),
             location: p[8].to_string(),
             meeting_url: if p[9].is_empty() { None } else { Some(p[9].to_string()) },
         });

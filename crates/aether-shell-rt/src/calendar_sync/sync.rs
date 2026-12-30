@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use crate::win::MSG;
 use super::{
-    ACCOUNT_CACHE, CalProvider, ConnectedProviders, STORE, current_utc_offset_min, load_settings, notify_cal_ui,
+    ACCOUNT_CACHE, CalProvider, ConnectedProviders, STORE, load_settings, notify_cal_ui,
     today_and_min,
 };
 use super::files::*;
@@ -183,7 +183,7 @@ pub fn sync_async() {
     let (today, _) = today_and_min();
     let win_a = today.add_days(-31);
     let win_b = today.add_days(62);
-    let off = current_utc_offset_min();
+    let off = aether_core::local_time::ahead(aether_core::local_time::now());
 
     let started = aether_core::background::aside("aether-calsync", move || {
         let mut blobs = Vec::new();

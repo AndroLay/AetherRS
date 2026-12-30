@@ -62,7 +62,7 @@ fn risk_1_bundle_names_and_corrupt_parsers_safe() {
     let corrupt_ics = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:NOTADATE\r\nSUMMARY:\x00\x01\r\n";
     let _ = aether_ical::parse_ics(
         corrupt_ics,
-        0,
+        &|_| 0,
         aether_ical::CalDate::new(2026, 1, 1),
         aether_ical::CalDate::new(2026, 12, 31),
     );

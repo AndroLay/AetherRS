@@ -3,7 +3,7 @@
 use aether_core::few::SortFew;
 use aether_ical::{format_countdown, next_upcoming, parse_ics, CalDate, CalEvent};
 
-use super::{current_utc_offset_min, notch_alerts_enabled, today_and_min, ConnectedProviders, STORE};
+use super::{notch_alerts_enabled, today_and_min, ConnectedProviders, STORE};
 
 pub(super) struct Store {
     pub events: Vec<CalEvent>,
@@ -77,10 +77,9 @@ pub(super) fn merged(
     let (today, _) = today_and_min();
     let win_a = today.add_days(-31);
     let win_b = today.add_days(62);
-    let off = current_utc_offset_min();
     let mut merged = extra_events;
     for raw in ics_blobs {
-        merged.extend(parse_ics(raw, off, win_a, win_b));
+        merged.extend(parse_ics(raw, &aether_core::local_time::ahead, win_a, win_b));
     }
     merged.sort_few_by(|a, b| {
         a.date

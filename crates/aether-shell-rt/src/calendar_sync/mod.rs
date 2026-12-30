@@ -75,27 +75,6 @@ fn notify_cal_ui(hwnd: usize) {
     }
 }
 
-fn current_utc_offset_min() -> i32 {
-    #[repr(C)]
-    struct TzBasic {
-        bias: i32,
-        std_name: [u16; 32],
-        std_date: windows::Win32::Foundation::SYSTEMTIME,
-        std_bias: i32,
-        dlt_name: [u16; 32],
-        dlt_date: windows::Win32::Foundation::SYSTEMTIME,
-        dlt_bias: i32,
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetTimeZoneInformation(lp: *mut TzBasic) -> u32;
-    }
-    let mut tzi: TzBasic = unsafe { std::mem::zeroed() };
-    let r = unsafe { GetTimeZoneInformation(&mut tzi) };
-    let bias = tzi.bias + if r == 2 { tzi.dlt_bias } else { tzi.std_bias };
-    -bias
-}
-
 fn today_and_min() -> (CalDate, u16) {
     let lt = unsafe { GetLocalTime() };
     (

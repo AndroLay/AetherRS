@@ -1662,7 +1662,7 @@ pub fn parse_google_events_json(body: &str, local_off_min: i32) -> Vec<CalEvent>
                 // The end is the day after the last one.
                 let end = end_obj.and_then(|e| json_get_str(e, "date")).and_then(|d| parse_iso_date(&d)).unwrap_or(first.add_days(1));
                 let mut date = first;
-                for _ in 0..LONGEST {
+                for part in 0..LONGEST {
                     out.push(CalEvent {
                         uid: format!("gcal:{uid}"),
                         title: title.clone(),
@@ -1670,6 +1670,7 @@ pub fn parse_google_events_json(body: &str, local_off_min: i32) -> Vec<CalEvent>
                         start_min: 0,
                         end_min: 1440,
                         all_day: true,
+                        part: part as u16,
                         location: location.clone(),
                         meeting_url: meeting_url.clone(),
                     });
@@ -1684,7 +1685,7 @@ pub fn parse_google_events_json(body: &str, local_off_min: i32) -> Vec<CalEvent>
                 let end = end_obj.and_then(|eo| json_get_str(eo, "dateTime")).and_then(|edt| parse_iso_datetime(&edt, local_off_min, false));
                 let (last, end_min) = end.unwrap_or((date, (start_min + 30).min(1440)));
                 let (mut day, mut from) = (date, start_min);
-                for _ in 0..LONGEST {
+                for part in 0..LONGEST {
                     out.push(CalEvent {
                         uid: format!("gcal:{uid}"),
                         title: title.clone(),
@@ -1692,6 +1693,7 @@ pub fn parse_google_events_json(body: &str, local_off_min: i32) -> Vec<CalEvent>
                         start_min: from,
                         end_min: if last > day { 1440 } else { end_min.max(from) },
                         all_day: false,
+                        part: part as u16,
                         location: location.clone(),
                         meeting_url: meeting_url.clone(),
                     });
@@ -1742,6 +1744,7 @@ pub fn parse_microsoft_events_json(body: &str, local_off_min: i32) -> Vec<CalEve
                     start_min: 0,
                     end_min: 1440,
                     all_day: true,
+                    part: 0,
                     location,
                     meeting_url,
                 });
@@ -1761,6 +1764,7 @@ pub fn parse_microsoft_events_json(body: &str, local_off_min: i32) -> Vec<CalEve
                 start_min,
                 end_min,
                 all_day: false,
+                part: 0,
                 location,
                 meeting_url,
             });

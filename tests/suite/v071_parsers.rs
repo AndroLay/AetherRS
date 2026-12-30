@@ -37,7 +37,7 @@ END:VEVENT\r\n\
 END:VCALENDAR\r\n";
     let evs = aether_ical::parse_ics(
         nasty,
-        0,
+        &|_| 0,
         aether_ical::CalDate::new(2026, 1, 1),
         aether_ical::CalDate::new(2026, 1, 31),
     );

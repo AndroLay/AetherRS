@@ -698,11 +698,7 @@ fn calendar_upcoming(q: &Json) -> Outcome {
 
     let mut events: Vec<CalEvent> = Vec::new();
     if let Ok(ics) = std::fs::read_to_string(dir.join("cal_cache.ics")) {
-        let mut tzi = windows::Win32::System::Time::TIME_ZONE_INFORMATION::default();
-        // SAFETY: reads OS timezone bias into value struct.
-        let id = unsafe { windows::Win32::System::Time::GetTimeZoneInformation(&mut tzi) };
-        let bias = tzi.Bias + if id == 2 { tzi.DaylightBias } else { tzi.StandardBias };
-        events.extend(parse_ics(&ics, -bias, today, tomorrow));
+        events.extend(parse_ics(&ics, &aether_core::local_time::ahead, today, tomorrow));
     }
     if let Ok(tsv) = std::fs::read_to_string(dir.join("cal_oauth_cache.tsv")) {
         for line in tsv.lines() {
@@ -726,6 +722,7 @@ fn calendar_upcoming(q: &Json) -> Outcome {
                 start_min: sm,
                 end_min: em,
                 all_day: p[7] == "1",
+                part: 0,
                 location: p[8].to_string(),
                 meeting_url: if p[9].is_empty() { None } else { Some(p[9].to_string()) },
             });

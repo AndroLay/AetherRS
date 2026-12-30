@@ -11,6 +11,7 @@ All notable changes to **AetherRS** are documented in this file.
 - Themes saved with *Save my look* keep the shape and magnification of the dock too.
 
 ### Improved & Fixed
+- Calendar links (`.ics`): an event over several days is shown on each of them, meetings in countries with daylight saving time are at the right hour, and one meeting of a series that was moved or cancelled no longer appears twice.
 - Settings > Start & input > Search: choose folders the search leaves out, whether caches and packages such as `node_modules` are left out, and folders whose files are searched inside quickly (`content:`).
 - When nothing has the words, the search tries what the same keys give in the other keyboard layouts of this PC: `ghbdtn` finds `привет`.
 - Search inside files (`content:`) reads text files of any size, not only up to 32 MB. Accents make no difference, several `content:` words can be combined, and typing on stops it in the middle of a large file.
