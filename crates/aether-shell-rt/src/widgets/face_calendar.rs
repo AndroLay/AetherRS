@@ -14,6 +14,8 @@ use super::state::WG;
 pub(super) struct MonthState {
     /// ---- Calendar widget interaction state ----
     pub(super) offset: Cell<i32>,
+    /// The day of the month when the clock last moved on.
+    pub(super) day: Cell<u16>,
     pub(super) prev: Cell<D2D_RECT_F>,
     pub(super) next: Cell<D2D_RECT_F>,
     pub(super) head: Cell<D2D_RECT_F>,
@@ -23,6 +25,7 @@ impl MonthState {
     pub(super) const fn new() -> Self {
         Self {
             offset: Cell::new(0),
+            day: Cell::new(0),
             prev: Cell::new(D2D_RECT_F {
             left: 0.0,
             top: 0.0,

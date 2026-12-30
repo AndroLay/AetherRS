@@ -86,7 +86,10 @@ impl Cx {
 
     pub(super) fn t(&self, s: &str, dip: f32, wt: i32, al: Al, r: [f32; 4], c: D2D1_COLOR_F) {
         let f = wf(dip * self.fscale, wt, al);
+        // Translated once: `keep` counts for one use only, and with a shadow there are two.
+        let shown = crate::lang::tr(s);
         let put = |down: f32, c: D2D1_COLOR_F| {
+            let s = crate::lang::keep(&shown);
             let (l, t, r, b) = (sf(r[0]), sf(r[1]) + down, sf(r[2]), sf(r[3]) + down);
             if is_number(s) {
                 text_number(s, f.as_ref(), l, t, r, b, c);

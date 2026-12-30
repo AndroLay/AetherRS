@@ -83,6 +83,11 @@ pub fn widgets_on_clock_tick() {
     for id in ["clock", "flipclock", "agenda", "worldclock", "today", "week", "nextup", "year", "moon", "quote", "pc", "devinfo"] {
         invalidate_widget_by_id(id);
     }
+    // SAFETY: only returns the time.
+    let day = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wDay;
+    if WG.month.day.replace(day) != day {
+        invalidate_widget_by_id("calendar");
+    }
     bar_event_tick();
 }
 
