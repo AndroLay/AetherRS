@@ -358,7 +358,8 @@ Any terminal will do.
 
 ```powershell
 cargo test --workspace                           # Run all unit & integration tests
-cargo build --workspace --bins --release         # Build every binary
+cargo build --locked --workspace --exclude aether-files --bins --profile release-abort  # Every program but one
+cargo build --locked -p aether-files --bins --release                                   # File Explorer
 .\scripts\pack-installer.ps1                     # Bundle standalone AetherRS-Setup.exe
 ```
 

@@ -7,22 +7,22 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
-# Prefer `release-abort` (panic=abort) for all 27 binaries, and `release` (panic=unwind) for `aetherfiles.exe`.
-$relAbortDir = Join-Path $repoRoot 'target\release-abort'
-$relDir = Join-Path $repoRoot 'target\release'
-$syncFrom = {
-    param([string]$dir, [scriptblock]$pred)
-    if (Test-Path $dir) {
-        Get-ChildItem -Path $dir -Filter '*.exe' | Where-Object $pred | ForEach-Object {
-            $dst = Join-Path $SourceDir $_.Name
-            if (-not (Test-Path $dst) -or $_.LastWriteTimeUtc -gt (Get-Item $dst).LastWriteTimeUtc -or $_.Length -ne (Get-Item $dst).Length) {
-                Copy-Item -Force $_.FullName $dst
-            }
-        }
+. (Join-Path $PSScriptRoot 'payload.ps1')
+# Programs, languages, data and licences come from their source every time, so an old file can't get into the installer.
+$payload = @(Get-Payload $repoRoot)
+$missing = @($payload | Where-Object { -not (Test-Path -LiteralPath (Get-PayloadSource $repoRoot $_)) })
+if ($missing.Count -gt 0) {
+    throw "Not in the build or the repository: $($missing -join ', '). README.md has the two build commands."
+}
+foreach ($name in $payload) {
+    $from = Get-Item -LiteralPath (Get-PayloadSource $repoRoot $name)
+    $to = Join-Path $SourceDir $name
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+    $old = Get-Item -LiteralPath $to -ErrorAction SilentlyContinue
+    if (-not $old -or $old.Length -ne $from.Length -or $old.LastWriteTimeUtc -ne $from.LastWriteTimeUtc) {
+        Copy-Item -Force -LiteralPath $from.FullName -Destination $to
     }
 }
-& $syncFrom $relDir { $_.Name -ne 'AetherRS-Setup.exe' -and $_.Name -ne 'aether-ui-demo.exe' }
-& $syncFrom $relAbortDir { $_.Name -ne 'AetherRS-Setup.exe' -and $_.Name -ne 'aether-ui-demo.exe' -and $_.Name -ne 'aetherfiles.exe' }
 $stub = Join-Path $SourceDir 'aethersetup.exe'
 if (-not (Test-Path $stub)) {
     throw "Installer stub not found: $stub. Build aethersetup.exe first."
