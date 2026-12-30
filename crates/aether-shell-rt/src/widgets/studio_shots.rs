@@ -113,7 +113,7 @@ pub(super) fn widget_first_style(id: &str) -> WidgetStyle {
         "flipclock" => (st.surface, st.border, st.shadow) = (WidgetSurface::Transparent, false, true),
         // Large enough to be read without a card.
         "clock" | "today" | "calendar" | "system" => (st.design, st.surface, st.border) = (1, WidgetSurface::Transparent, false),
-        "network" => st.design = 1,
+        "network" | "mini" => st.design = 1,
         _ => {}
     }
     st

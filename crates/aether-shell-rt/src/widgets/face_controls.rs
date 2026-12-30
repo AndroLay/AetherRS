@@ -17,8 +17,10 @@ use super::act::ActionHit;
 use super::backdrop::widget_accent_colors;
 use super::face_files::cover_card;
 use super::feeds::tick_now;
+use super::history::wg_kind;
 use super::ink::widget_palette;
 use super::kit::{Al, BLUE, BOLD, Cx, GREEN, ORANGE, REG, SEMI, TEAL, VIOLET, col, disc, fade};
+use super::moving::wg_is_edit_mode;
 use super::state::WG;
 
 /// Format seconds as `m:ss` or `h:mm:ss` for long videos/tracks.
@@ -31,6 +33,78 @@ fn wg_fmt_dur(sec: i32) -> String {
     }
 }
 
+/// What plays, and how far it is now.
+struct Song {
+    title: String,
+    artist: String,
+    /// 4 = it plays.
+    status: i32,
+    pos_ms: i64,
+    /// Length in seconds; 0 = not known.
+    dur_s: i32,
+}
+
+fn song_now() -> Song {
+    let m = MEDIA.borrow();
+    let words = |b: &[u16]| String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]);
+    let span = m.tl_end - m.tl_start;
+    let dur_s = if m.has && span > 10_000_000 { (span / 10_000_000) as i32 } else { 0 };
+    let mut ps = (m.tl_pos - m.tl_start) as f64 / 1e7;
+    if m.status == 4 && m.tl_upd > 0 {
+        // SAFETY: only returns the time.
+        let ft = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+        let now_ft = (((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64) as i64;
+        let el = (now_ft - m.tl_upd) as f64 / 1e7;
+        if el > 0.0 && el < 6.0 * 3600.0 {
+            ps += el;
+        }
+    }
+    let at = if dur_s > 0 { ps.clamp(0.0, dur_s as f64) } else { ps.max(0.0) };
+    Song { title: words(&m.title), artist: words(&m.artist), status: m.status, pos_ms: (at * 1000.0) as i64, dur_s }
+}
+
+/// A slim player shows nothing at all: nothing plays, its owner wants it so, and the desktop isn't being arranged.
+pub(super) fn slim_hidden(id: &str, st: WidgetStyle) -> bool {
+    st.hide_idle && st.design == 1 && wg_kind(id) == "mini" && !wg_is_edit_mode() && MEDIA.borrow().title[0] == 0
+}
+
+/// Title, three buttons and a thin line for how far the song is. Fainter while nothing plays.
+pub(super) fn x_mini_slim(c: &mut Cx) {
+    let song = if c.preview {
+        Song { title: "Song title".into(), artist: "Artist".into(), status: 4, pos_ms: 74_000, dur_s: 210 }
+    } else {
+        song_now()
+    };
+    let has = !song.title.is_empty();
+    let dim = if has { 1.0 } else { 0.50 };
+    let r = c.wd() - 14.0;
+    let (ink, sub) = (fade(c.pal.text, dim), fade(c.pal.sub, dim));
+    let left = r - 104.0;
+    if has {
+        let keep = crate::lang::keep;
+        c.t(if c.preview { &song.title } else { keep(&song.title) }, 13.5, SEMI, Al::L, [14.0, 8.0, left, 28.0], ink);
+        c.t(if c.preview { &song.artist } else { keep(&song.artist) }, 11.0, REG, Al::L, [14.0, 27.0, left, 43.0], sub);
+    } else {
+        c.t("Not playing", 13.5, SEMI, Al::L, [14.0, 16.0, left, 36.0], ink);
+    }
+    let buttons = [(0xE892u16, "cmd:media_prev"), (if song.status == 4 { 0xE769 } else { 0xE768 }, "cmd:media_toggle"), (0xE893, "cmd:media_next")];
+    for (i, (g, act)) in buttons.into_iter().enumerate() {
+        let x = r - 84.0 + 38.0 * i as f32;
+        glyph(g, TF_GLYPH.borrow().as_ref(), sf(x), sf(26.0), sf(if i == 1 { 13.0 } else { 10.0 }), ink, 1.0);
+        if has {
+            c.hit(rf(sf(x - 19.0), sf(4.0), sf(x + 19.0), sf(48.0)), act);
+        }
+    }
+    let (l, rr, t) = (sf(14.0), sf(r), sf(50.0).round());
+    let b = t + sf(2.0).round().max(2.0);
+    fill_rr(l, t, rr, b, (b - t) / 2.0, fade(c.pal.text, 0.20 * dim), 1.0);
+    if song.dur_s > 0 {
+        let part = (song.pos_ms as f32 / 1000.0 / song.dur_s as f32).clamp(0.0, 1.0);
+        fill_rr(l, t, l + (rr - l) * part, b, (b - t) / 2.0, c.custom_acc.unwrap_or(c.pal.text), 1.0);
+    }
+    c.bg = Some("app:media".into());
+}
+
 /// Draw the desktop "Now Playing" media/video widget (cover, title, artist/source or live lyrics, timeline, controls).
 pub(super) fn draw_media_widget(slot: usize, style: WidgetStyle, w: f32, h: f32) {
     let (pal, _) = widget_palette(slot, style);
@@ -38,28 +112,8 @@ pub(super) fn draw_media_widget(slot: usize, style: WidgetStyle, w: f32, h: f32)
     let pad = sf(14.0);
     let mut hits = Vec::new();
 
-    let (title, artist, status, pos_ms_now, pos_s, dur_s) = {
-        let m = MEDIA.borrow();
-        let tn = m.title.iter().position(|&c| c == 0).unwrap_or(m.title.len());
-        let an = m.artist.iter().position(|&c| c == 0).unwrap_or(m.artist.len());
-        let title = String::from_utf16_lossy(&m.title[..tn]);
-        let artist = String::from_utf16_lossy(&m.artist[..an]);
-        let span = m.tl_end - m.tl_start;
-        let dur_s = if m.has && span > 10_000_000 { (span / 10_000_000) as i32 } else { 0 };
-        let mut ps = (m.tl_pos - m.tl_start) as f64 / 1e7;
-        if m.status == 4 && m.tl_upd > 0 {
-            let ft = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
-            let now_ft = (((ft.dwHighDateTime as u64) << 32) | ft.dwLowDateTime as u64) as i64;
-            let el = (now_ft - m.tl_upd) as f64 / 1e7;
-            if el > 0.0 && el < 6.0 * 3600.0 {
-                ps += el;
-            }
-        }
-        let clamped_s = if dur_s > 0 { ps.clamp(0.0, dur_s as f64) } else { ps.max(0.0) };
-        let pos_ms_now = (clamped_s * 1000.0) as i64;
-        let pos_s = clamped_s as i32;
-        (title, artist, m.status, pos_ms_now, pos_s, dur_s)
-    };
+    let Song { title, artist, status, pos_ms: pos_ms_now, dur_s } = song_now();
+    let pos_s = (pos_ms_now / 1000) as i32;
 
     if title.is_empty() {
         WG.background_acts.borrow_mut()[slot] = Some("app:media".into());

@@ -5338,3 +5338,6 @@ Show the weather = Показывать погоду
 Lines = Линии
 Blocks = Блоки
 {} this session = {} за этот сеанс
+Slim = Тонкий
+Hide without music = Скрывать без музыки
+Song title = Название песни

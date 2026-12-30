@@ -5338,3 +5338,6 @@ Show the weather = Tampilkan cuaca
 Lines = Garis
 Blocks = Balok
 {} this session = {} sesi ini
+Slim = Tipis
+Hide without music = Sembunyikan saat tidak ada musik
+Song title = Judul lagu

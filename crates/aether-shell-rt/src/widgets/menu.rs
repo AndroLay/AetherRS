@@ -67,6 +67,10 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
                     let _ = crate::lang::AppendMenuW(ds_m, MF_SEPARATOR, 0, PCWSTR::null());
                     let _ = crate::lang::AppendMenuW(ds_m, chk(st.weather), 76, w!("Show the weather"));
                 }
+                if wg_kind(&id) == "mini" && st.design == 1 {
+                    let _ = crate::lang::AppendMenuW(ds_m, MF_SEPARATOR, 0, PCWSTR::null());
+                    let _ = crate::lang::AppendMenuW(ds_m, chk(st.hide_idle), 77, w!("Hide without music"));
+                }
                 let _ = crate::lang::AppendMenuW(m, MF_POPUP, ds_m.0 as usize, w!("Design"));
             }
         }
@@ -293,6 +297,10 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
         }
         61..=63 => wg_set_size(&id, (cmd - 60) as u8),
         64..=69 => wg_set_design(&id, (cmd - 64) as u8),
+        77 => {
+            WG.board.borrow_mut().ensure(&id, true).style.hide_idle = !st.hide_idle;
+            style_changed = true;
+        }
         76 => {
             WG.board.borrow_mut().ensure(&id, true).style.weather = !st.weather;
             style_changed = true;

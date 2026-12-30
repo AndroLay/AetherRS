@@ -2,6 +2,7 @@
 
 use super::face_big::{x_clock_big, x_month_big, x_today_big};
 use super::face_calendar::cal_rows;
+use super::face_controls::x_mini_slim;
 use super::face_lines::{system_lines_height, x_network_curve, x_system_lines};
 use super::history::wg_kind;
 use super::kit::Cx;
@@ -13,6 +14,7 @@ pub(super) fn designs_of(id: &str) -> &'static [&'static str] {
         "today" | "calendar" => &["Classic", "Large date"],
         "system" => &["Classic", "Lines", "Blocks"],
         "network" => &["Classic", "Curve"],
+        "mini" => &["Classic", "Slim"],
         _ => &[],
     }
 }
@@ -23,6 +25,7 @@ pub(super) fn design_size(id: &str, design: u8) -> Option<(f32, f32)> {
         ("clock", 1) => (316.0, 158.0),
         ("today", 1) => (150.0, 150.0),
         ("calendar", 1) => (300.0, 120.0 + cal_rows() as f32 * 26.0),
+        ("mini", 1) => (316.0, 62.0),
         ("system", 1 | 2) => (300.0, system_lines_height()),
         _ => return None,
     })
@@ -34,6 +37,7 @@ pub(super) fn draw_design(id: &str, c: &mut Cx) -> bool {
         ("clock", 1) => x_clock_big(c),
         ("today", 1) => x_today_big(c),
         ("calendar", 1) => x_month_big(c),
+        ("mini", 1) => x_mini_slim(c),
         ("network", 1) => x_network_curve(c),
         ("system", d @ 1..=2) => x_system_lines(c, d == 2),
         _ => return false,

@@ -5338,3 +5338,6 @@ Show the weather = 显示天气
 Lines = 线条
 Blocks = 方块
 {} this session = 本次会话 {}
+Slim = 细条
+Hide without music = 无音乐时隐藏
+Song title = 歌曲标题

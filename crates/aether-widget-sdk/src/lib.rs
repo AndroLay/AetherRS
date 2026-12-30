@@ -270,6 +270,8 @@ pub struct WidgetStyle {
     pub design: u8,
     /// Designs with room for it: show the weather too.
     pub weather: bool,
+    /// Slim player: nothing is shown while no program plays anything.
+    pub hide_idle: bool,
 }
 
 impl Default for WidgetStyle {
@@ -291,6 +293,7 @@ impl Default for WidgetStyle {
             flip_style: 0,
             design: 0,
             weather: false,
+            hide_idle: false,
         }
     }
 }
@@ -948,6 +951,7 @@ impl WidgetBoard {
                 }
                 "design" => p.style.design = val.parse::<u8>().unwrap_or(0).min(9),
                 "weather" => p.style.weather = val != "0" && !val.eq_ignore_ascii_case("false"),
+                "hide_idle" => p.style.hide_idle = val != "0" && !val.eq_ignore_ascii_case("false"),
                 _ => {}
             }
         }
@@ -1010,6 +1014,9 @@ impl WidgetBoard {
             }
             if p.style.weather {
                 out.push_str("weather=1\r\n");
+            }
+            if p.style.hide_idle {
+                out.push_str("hide_idle=1\r\n");
             }
             if p.id.starts_with("flipclock") {
                 out.push_str(&format!("flip_seconds={}\r\n", if p.style.flip_seconds { 1 } else { 0 }));

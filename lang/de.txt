@@ -5338,3 +5338,6 @@ Show the weather = Wetter anzeigen
 Lines = Linien
 Blocks = Blöcke
 {} this session = {} in dieser Sitzung
+Slim = Schmal
+Hide without music = Ohne Musik ausblenden
+Song title = Songtitel

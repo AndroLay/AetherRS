@@ -11,7 +11,7 @@ use super::board::{PREVIEW_SLOT, ensure_slot_vecs, wg_id_for_pill, wg_slot_idx, 
 use super::designs::draw_design;
 use super::face_calendar::{x_agenda, x_month, x_nextup, x_today, x_week, x_year};
 use super::face_clock::{x_analog, x_clock, x_flipclock, x_timer, x_world};
-use super::face_controls::{draw_media_widget, x_launch, x_mini, x_notifs, x_search, x_sound, x_toggles};
+use super::face_controls::{draw_media_widget, slim_hidden, x_launch, x_mini, x_notifs, x_search, x_sound, x_toggles};
 use super::face_files::{x_bin, x_folders, x_photo, x_recent};
 use super::face_notes::{x_notes, x_sticky, x_todo};
 use super::face_online::{x_moon, x_news, x_quote, x_sports, x_stocks, x_weather};
@@ -36,6 +36,9 @@ pub fn widget_draw(pi: i32, w: f32, h: f32) {
 
     let Some(id) = wg_id_for_pill(pi) else { return };
     let style = wg_style(pi);
+    if slim_hidden(&id, style) {
+        return;
+    }
     widget_draw_id(&id, slot, style, w, h);
     // Subtle top specular highlight rim across Glass/Tinted/Solid cards for cohesive v0.8.0 polish.
     if style.surface != WidgetSurface::Transparent && style.border {

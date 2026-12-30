@@ -27,6 +27,11 @@ fn flip_seconds_active() -> bool {
     board.items.iter().any(|p| p.enabled && wg_kind(&p.id) == "flipclock" && p.style.flip_seconds)
 }
 
+/// True when a slim player can be seen: its line moves with the song.
+fn slim_player_seen() -> bool {
+    wg_visible("mini") && WG.board.borrow().items.iter().any(|p| p.enabled && wg_kind(&p.id) == "mini" && p.style.design == 1)
+}
+
 /// The calls of `crate::hooks` that the widgets answer. `aetherisland.exe` never names this, so the linker leaves all
 /// widgets out of it.
 pub const WIDGET_CALLS: crate::hooks::WidgetCalls = crate::hooks::WidgetCalls {
@@ -43,7 +48,7 @@ pub(super) fn second_timer() {
     let media_playing = MEDIA.borrow().status == 4;
     let want = !crate::away::now() && (wg_visible("analog")
         || flip_seconds_active()
-        || (media_playing && (wg_visible("media") || crate::hooks::bar_live(crate::bar_plan::Part::Music)))
+        || (media_playing && (wg_visible("media") || slim_player_seen() || crate::hooks::bar_live(crate::bar_plan::Part::Music)))
         || (crate::hooks::focus_view().0 == 1 && (wg_visible("timer") || crate::hooks::bar_live(crate::bar_plan::Part::Timer))));
     if want != ON.replace(want) {
         if want {
@@ -135,6 +140,9 @@ pub fn widgets_on_second() {
     }
     if MEDIA.borrow().status == 4 {
         invalidate_widget_by_id("media");
+        if slim_player_seen() {
+            invalidate_widget_by_id("mini");
+        }
         // Without time and line nothing on it moves.
         if crate::hooks::bar_live(crate::bar_plan::Part::Music) && (look_on(Look::SongTime) || look_on(Look::SongLine)) {
             bar_widget_repaint(IT_MUSIC);

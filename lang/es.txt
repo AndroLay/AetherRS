@@ -5338,3 +5338,6 @@ Show the weather = Mostrar el tiempo
 Lines = Líneas
 Blocks = Bloques
 {} this session = {} en esta sesión
+Slim = Delgado
+Hide without music = Ocultar sin música
+Song title = Título de la canción

@@ -41,7 +41,7 @@ pub(super) struct StyleCard {
 }
 
 /// Options of a widget, with the same kinds of rows as the taskbar.
-static WIDGET_FIELDS: [(&str, &str, Kind); 14] = [
+static WIDGET_FIELDS: [(&str, &str, Kind); 15] = [
     // Every widget has its own designs: `studio_kind` puts them in.
     ("w.design", "Design", Kind::Choice(&[])),
     ("w.surface", "Background", Kind::Choice(&["Glass", "Tinted", "Solid", "Frameless", "Outline"])),
@@ -57,6 +57,7 @@ static WIDGET_FIELDS: [(&str, &str, Kind); 14] = [
     ("w.seconds", "Seconds", Kind::Switch),
     ("w.date", "Date", Kind::Switch),
     ("w.weather", "Show the weather", Kind::Switch),
+    ("w.hide", "Hide without music", Kind::Switch),
 ];
 
 pub(super) fn studio_kind(key: &str) -> Option<Kind> {
@@ -84,6 +85,7 @@ pub(super) fn studio_value(key: &str) -> i32 {
         },
         "w.design" => st.design as i32,
         "w.weather" => st.weather as i32,
+        "w.hide" => st.hide_idle as i32,
         "w.size" => pl.map_or(0, |p| p.size as i32),
         "w.scale" => (pl.map_or(1.0, |p| WidgetBoard::clamp_scale(p.scale)) * 100.0).round() as i32,
         "w.font" => st.font_scale.clamp(80, 130) as i32,
@@ -133,6 +135,7 @@ fn studio_put_widget(key: &str, v: i32, keep: bool) {
             "w.seconds" => st.flip_seconds = on,
             "w.date" => st.flip_date = on,
             "w.weather" => st.weather = on,
+            "w.hide" => st.hide_idle = on,
             _ => {}
         }
     }
@@ -640,6 +643,7 @@ fn studio_props_widget(pen: &Pen, r: CR) {
             match *key {
                 "w.24h" | "w.seconds" | "w.date" if kind != "flipclock" => {}
                 "w.weather" if kind != "clock" || studio_value("w.design") != 1 => {}
+                "w.hide" if kind != "mini" || studio_value("w.design") != 1 => {}
                 "w.design" => {
                     let names = designs_of(&kind);
                     if !names.is_empty() {
