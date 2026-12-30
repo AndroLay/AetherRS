@@ -21,11 +21,11 @@ $Pure = @('aether-build', 'aether-ical', 'aether-island-sdk', 'aether-json', 'ae
 $CoreMayUse = @('aether-theme')
 $MostOutsidePackages = 35
 # Old habits that only get fewer. Lower the number when you removed some; never raise it.
-$MostGlobals = 824
+$MostGlobals = 814
 $MostPointersInMessages = 0
 # "if let ... = CELL.borrow()... {" keeps the borrow for the whole block. When something in there needs the same data,
 # the program ends. Each of these was looked at; write new ones with "let x = CELL.borrow()...;" in a line of its own.
-$MostLongBorrows = 197
+$MostLongBorrows = 196
 # Data that any other file can change directly.
 $MostPublicStatics = 406
 # Two parts that call each other can only be understood, tested and moved together.
@@ -97,7 +97,8 @@ foreach ($place in $MostTwoWayPairs.Keys) {
     foreach ($part in Get-ChildItem $place | Where-Object { $_.PSIsContainer -or $_.Extension -eq '.rs' }) {
         if ($part.BaseName -in 'mod', 'lib', 'bin') { continue }
         $names = [System.Collections.Generic.HashSet[string]]::new()
-        foreach ($f in Get-ChildItem $part.FullName -Recurse -Filter '*.rs') {
+        # Asked for one file with -Recurse, PowerShell also returns files of that name in the folders beside it.
+        foreach ($f in $(if ($part.PSIsContainer) { Get-ChildItem $part.FullName -Recurse -Filter '*.rs' } else { $part })) {
             $text = $comment.Replace([System.IO.File]::ReadAllText($f.FullName), '')
             foreach ($m in $named.Matches($text)) { [void]$names.Add($m.Groups[1].Value) }
         }
