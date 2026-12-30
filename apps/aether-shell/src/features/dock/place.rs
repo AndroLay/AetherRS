@@ -2,14 +2,18 @@
 
 use std::cell::Cell;
 use windows::Win32::Foundation::RECT;
-use crate::bar_fields::Look;
-use crate::shell::core_c1::{measure_text, s, sf};
-use crate::shell::prelude::*;
-use crate::shell::state::{
-    DATE, DRAG_CAND, DRAG_ITEM, DRAG_ON, G_COUNT, G_LEFT, G_NOTE, G_TRAY, HOT, IT_CLOCK, IT_MEDIA_MAIN,
-    MARGIN_B, MODE, MODE_CLASSIC, MODE_SEGMENTED, NBOTTOM, NITEMS, PILL_PAD, P_CLOCK, P_MEDIA, QUITTING, TF_B,
-    TF_HUGE, TF_TZ, TIME, TZ, look,
+use aether_shell_rt::bar::{
+    G_COUNT, G_LEFT, G_NOTE, G_TRAY, HOT, ITEMS, IT_CLOCK, IT_MEDIA_MAIN, MARGIN_B, MODE_CLASSIC, MODE_SEGMENTED,
+    NBOTTOM, NITEMS, PILLS, P_CLOCK, P_MEDIA, items_ensure, pills_ensure,
 };
+use aether_shell_rt::clock::{DATE, TIME, TZ};
+use aether_shell_rt::drawing::{TF_B, TF_HUGE, TF_TZ, measure_text};
+use aether_shell_rt::prefs::{MODE, look};
+use aether_shell_rt::session::QUITTING;
+use aether_shell_rt::widgets::widgets_place;
+use aether_shell_rt::win::{s, sf};
+use crate::bar_fields::Look;
+use crate::features::dock::state::{DRAG_CAND, DRAG_ITEM, DRAG_ON, PILL_PAD};
 use crate::sync::SyncCell;
 
 /// Number of separators placed by `place_bottom`.
@@ -21,13 +25,13 @@ pub static SEP_X: SyncCell<Cell<[f32; G_COUNT as usize]>> =
 
 /// Chosen length of a floating taskbar in pixels (0 = as long as what is on it).
 fn wanted_len(sw: i32) -> i32 {
-    (sw * crate::shell::state::BAR_LEN.get() / 100).min(sw - 2 * s(MARGIN_B as f32))
+    (sw * aether_shell_rt::prefs::BAR_LEN.get() / 100).min(sw - 2 * s(MARGIN_B as f32))
 }
 
 /// Left edge of a floating taskbar of width `w`: in the middle, or at the chosen side.
 fn side_x(mx: i32, sw: i32, w: i32) -> i32 {
     let m = s(MARGIN_B as f32);
-    let x = match crate::shell::state::BAR_ALIGN.get() {
+    let x = match aether_shell_rt::prefs::BAR_ALIGN.get() {
         1 => mx + m,
         2 => mx + sw - m - w,
         _ => mx + (sw - w) / 2,
@@ -37,7 +41,7 @@ fn side_x(mx: i32, sw: i32, w: i32) -> i32 {
 
 /// The dock's separator comes before the Left and Tray groups.
 fn dock_sep_before(g: i32) -> bool {
-    g == G_TRAY || g == G_LEFT || g == crate::shell::state::G_RUN
+    g == G_TRAY || g == G_LEFT || g == aether_shell_rt::bar::G_RUN
 }
 
 /// Places the items of group `g` in pill `pill`, one after the other from `start`. Gives the final X.
@@ -77,7 +81,7 @@ fn place_bottom() {
 fn place_second(mon: RECT) {
     let Some(edge) = crate::features::bar_place::second_edge() else { return };
     let pad = sf(8.0);
-    let end = place_group(crate::shell::state::G_SECOND, crate::shell::state::P_SECOND, pad);
+    let end = place_group(aether_shell_rt::bar::G_SECOND, aether_shell_rt::bar::P_SECOND, pad);
     let (h, m) = (crate::features::bar_place::second_h(), s(MARGIN_B as f32));
     let off = s((look(Look::Dist) * 2 / 3) as f32); // from its edge
     let room = if edge >= 2 { mon.bottom - mon.top } else { mon.right - mon.left } - 2 * m;
@@ -86,7 +90,7 @@ fn place_second(mon: RECT) {
         // A smaller screen or a long title: what is at the end stays away until there is room again.
         end = pad;
         let n = NITEMS.get().max(0) as usize;
-        for it in ITEMS.borrow_mut().iter_mut().take(n).filter(|i| i.group == crate::shell::state::G_SECOND) {
+        for it in ITEMS.borrow_mut().iter_mut().take(n).filter(|i| i.group == aether_shell_rt::bar::G_SECOND) {
             if it.x + it.w + pad > room as f32 {
                 it.pill = -1;
             } else {
@@ -97,7 +101,7 @@ fn place_second(mon: RECT) {
     // Empty it is only seen while it is arranged, and then there has to be something to drop things on.
     let len = if end > pad { (end + pad).ceil() as i32 } else { s(170.0) }.min(room);
     let mut pills = PILLS.borrow_mut();
-    let p = &mut pills[crate::shell::state::P_SECOND as usize];
+    let p = &mut pills[aether_shell_rt::bar::P_SECOND as usize];
     (p.w, p.ht) = if edge >= 2 { (h, len) } else { (len, h) };
     p.x = match edge {
         2 => mon.left + off,
@@ -128,7 +132,7 @@ fn place_bar(mon: RECT, up: bool) {
     let my_bot = mon.bottom;
     let mode = MODE.get();
     let h = crate::features::bar_place::bar_h();
-    let split = mode == crate::shell::state::MODE_SPLIT;
+    let split = mode == aether_shell_rt::bar::MODE_SPLIT;
     let margin = crate::features::bar_place::bar_margin();
     let y = if up && !split { mon.top + margin } else { my_bot - margin - h };
     let pad = sf(if crate::features::bar_place::dock_look() { 10.0 } else { PILL_PAD as f32 });
@@ -178,7 +182,7 @@ fn place_bar(mon: RECT, up: bool) {
         }
         // In the middle, unless the tray needs that place.
         let free = sw as f32 - pad - gw[G_TRAY as usize] - gapc - block;
-        let mut ix = if crate::shell::state::ICONS_LEFT.get() { pad } else { ((sw as f32 - block) / 2.0).floor().min(free).max(pad) };
+        let mut ix = if aether_shell_rt::prefs::ICONS_LEFT.get() { pad } else { ((sw as f32 - block) / 2.0).floor().min(free).max(pad) };
         let mut k = 0usize;
         for g in 0..G_TRAY as usize {
             if !has[g] {
@@ -200,13 +204,13 @@ fn place_bar(mon: RECT, up: bool) {
         // grouped tightly and centered horizontally as a cohesive dock.
         let seg_pad = sf(10.0);
         let sepw = sf(15.0);
-        let seg_gap = sf(crate::shell::state::SEG_SPACE.get() as f32).round() as i32;
+        let seg_gap = sf(aether_shell_rt::prefs::SEG_SPACE.get() as f32).round() as i32;
 
         let left_w = if has[G_NOTE as usize] { (gw[G_NOTE as usize] + 2.0 * seg_pad).ceil() as i32 } else { 0 };
         let tray_w = if has[G_TRAY as usize] { (gw[G_TRAY as usize] + 2.0 * seg_pad).ceil() as i32 } else { 0 };
 
         let has_pinned = has[G_LEFT as usize];
-        let has_run = has[crate::shell::state::G_RUN as usize];
+        let has_run = has[aether_shell_rt::bar::G_RUN as usize];
         let mut center_inner = 0.0f32;
         if has_pinned {
             center_inner += gw[G_LEFT as usize];
@@ -215,7 +219,7 @@ fn place_bar(mon: RECT, up: bool) {
             center_inner += sepw;
         }
         if has_run {
-            center_inner += gw[crate::shell::state::G_RUN as usize];
+            center_inner += gw[aether_shell_rt::bar::G_RUN as usize];
         }
         let center_w = if center_inner > 0.0 { (center_inner + 2.0 * seg_pad).ceil() as i32 } else { 0 };
 
@@ -266,7 +270,7 @@ fn place_bar(mon: RECT, up: bool) {
                 ix += sepw;
             }
             if has_run {
-                let _ = place_group(crate::shell::state::G_RUN, 1, ix);
+                let _ = place_group(aether_shell_rt::bar::G_RUN, 1, ix);
             }
             cur_x += center_w + seg_gap;
         }
@@ -295,7 +299,7 @@ fn place_bar(mon: RECT, up: bool) {
             let p = &mut pills[2];
             (p.x, p.y, p.w, p.ht, p.want) = (mx, mon.top, sw, crate::features::bar_place::slim_h(), true);
         }
-        place_group(crate::shell::state::G_TITLE, 2, sf(8.0));
+        place_group(aether_shell_rt::bar::G_TITLE, 2, sf(8.0));
         place_group(G_TRAY, 2, sw as f32 - sf(8.0) - gw[G_TRAY as usize]);
         has[G_TRAY as usize] = false; // it is placed
         if !has.contains(&true) {

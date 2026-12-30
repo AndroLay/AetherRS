@@ -1,8 +1,22 @@
 //! What Alt+Tab and Task View have in common right now. Only this feature sees it.
 
-use super::cards::OvItem;
-use crate::shell::prelude::*;
 use std::time::Instant;
+use aether_shell_rt::prelude::*;
+use crate::features::task_requests::VD_MAX;
+use crate::tasks_logic::W12AltTab;
+use super::cards::OvItem;
+
+/// Timers of the hidden window.
+pub(super) const TKT_SWSHOW: i32 = 1;
+pub(super) const TKT_FOCUS: i32 = 2;
+pub(super) const TKT_HUD: i32 = 3;
+pub(super) const TKT_TVREBUILD: i32 = 4;
+/// The most windows that are kept in mind for the virtual desktops.
+pub(super) const VD_WINS: i32 = 256;
+/// What is open (`Overlay::mode`).
+pub(super) const OV_NONE: i32 = 0;
+pub(super) const OV_SWITCH: i32 = 1;
+pub const OV_TV: i32 = 2;
 
 /// The highlight on its way from the old card to the new one (panel coordinates).
 #[derive(Clone, Copy)]

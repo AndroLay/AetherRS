@@ -121,7 +121,7 @@ fn ini_store_atomic_write_and_mtime_cache() {
 
 #[test]
 fn laptop_power_saver_tier_matches_ac_battery_and_saver() {
-    use aether_rs::shell::core_c1::compute_power_saver_tier;
+    use aether_shell_rt::battery::compute_power_saver_tier;
     // Desktop (no battery) or AC charging -> tier 0
     assert_eq!(compute_power_saver_tier(false, false, -1, false), 0);
     assert_eq!(compute_power_saver_tier(true, true, 50, false), 0);

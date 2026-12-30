@@ -1,7 +1,11 @@
 //! Shortcuts for the taskbar: programs by number, the next program, and the calendar.
 
 use std::ffi::c_void;
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{ITEMS, IT_APP, IT_BELL, IT_CLOCK, IT_TCLOCK, NBOTTOM, NITEMS, PILLS, PN_CAL};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::win::s;
+use crate::features::panel::panel_toggle;
 
 /// Index of the n-th (1-based) dock item of type IT_APP (HkDockItem). None when there is none.
 fn hk_dock_item(n: i32) -> Option<usize> {

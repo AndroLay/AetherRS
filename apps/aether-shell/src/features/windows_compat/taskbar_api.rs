@@ -9,12 +9,18 @@
 //!
 //! Message numbers were recorded with a stand-in taskbar on a separate desktop (Windows 11, build 26300).
 
-use crate::shell::prelude::*;
-use crate::shell::state::*;
+use windows::Win32::UI::Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY};
+use aether_shell_rt::drawing::{fill_rr, rgba};
+use aether_shell_rt::icons::{Icon, draw_icon_at, icon_free, icon_from_hicon};
+use aether_shell_rt::notch::NtNotif;
+use aether_shell_rt::paths::file_description;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::session::{FULLSCREEN, WM_SHELLHOOK};
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::{HI, s, sf};
 use crate::log::log;
 use crate::wide::from_wide;
-
-use windows::Win32::UI::Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY};
 
 /// `SHQueryUserNotificationState` -> taskbar window.
 pub const MSG_NOTIFY_STATE: u32 = WM_USER + 239;

@@ -2,10 +2,26 @@
 
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED};
-use crate::features::start::{FS_ANSWERS, fs_accept_hits, st_idx_install, st_idx_notify_changed, st_search};
-use crate::features::wallpaper::settings_watch::wall_watch_arm;
+use aether_shell_rt::bar::{GLOW_DIRTY, MODE_SEGMENTED, PAN, PANEL_OPEN, PN_CAL, PN_START};
+use aether_shell_rt::ids::{
+    NT_HOTKEY, T_PEEK, WM_APPBAR, WM_NETCHG, WM_PEEK, WM_SETMODE, WM_VOLCHG, WM_W12_APPIDX, WM_W12_CALSYNC, WM_W12_CLIP,
+    WM_W12_DIAG, WM_W12_FXHITS, WM_W12_ICON, WM_W12_ISLAND, WM_W12_LYRIC, WM_W12_MEDIAEV, WM_W12_NEEDEXP,
+    WM_W12_NLRESULT, WM_W12_NOTIF, WM_W12_OPEN, WM_W12_OPENREST, WM_W12_PRINTER_UPD, WM_W12_RADIO, WM_W12_SHELLKEY,
+    WM_W12_SLIDESHOW, WM_W12_STARTNOTIFY, WM_W12_TAKEOVER, WM_W12_TASKMGR, WM_W12_TOAST, WM_W12_UWPHOST, WM_W12_VOLKEY,
+    WM_W12_WALLCHG, WM_W12_WIDGET_IPC, WM_W12_WLAN, WM_WINKEY,
+};
+use aether_shell_rt::media::media_event;
+use aether_shell_rt::notch::{notch_hotkey, notch_invalidate};
+use aether_shell_rt::prefs::{MODE, ini_int};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{PEEK, SHELL_MODE, WIN_KEY_TICK, WM_AETHER_SETTINGS, WM_SHELLHOOK, WM_TASKBARCREATED};
+use aether_shell_rt::theme::load_accent_colors;
+use aether_shell_rt::win::{set_timer, w12_invalidate};
 use crate::features::windows_compat;
-use super::prelude::*;
+use crate::features::start::{
+    FS_ANSWERS, ST_ALL_APPS_MODE, ST_HITS_Q, ST_Q_LEN, fs_accept_hits, st_idx_install, st_idx_notify_changed, st_search,
+};
+use crate::features::wallpaper::settings_watch::wall_watch_arm;
 use super::run::shutdown_app;
 use super::shell_hook::shell_hook_msg;
 use super::shell_mode::takeover_step;
@@ -115,7 +131,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             crate::features::dock::pills::invalidate_pills(false, true);
             return LRESULT(0);
         }
-        super::state::WM_W12_GLASS => {
+        aether_shell_rt::ids::WM_W12_GLASS => {
             crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(true, true);
             return LRESULT(0);
         }
@@ -277,7 +293,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_SETMODE => {
             let mode = wp.0 as i32;
-            if (MODE_SEGMENTED..=super::state::MODE_SPLIT).contains(&mode) && mode != MODE.get() {
+            if (MODE_SEGMENTED..=aether_shell_rt::bar::MODE_SPLIT).contains(&mode) && mode != MODE.get() {
                 super::settings_reload::set_mode(mode);
             }
             return LRESULT(0);

@@ -2,7 +2,10 @@
 
 use aether_widget_sdk::Rect as SdkRect;
 use aether_widget_sdk::edit::{Guide, align};
-use crate::base_prelude::*;
+use crate::bar::PILLS;
+use crate::prelude::*;
+use crate::theme::PALETTE;
+use crate::win::{HI, reg_class, s};
 use super::board::wg_slot_to_pill;
 use super::place::monitor_work_area_for;
 use super::shelf_layout::PULL;

@@ -1,13 +1,19 @@
 //! How the flyout looks: the pictures of the icons, the drawing and the tooltip.
 
-use windows::Win32::UI::Controls::{TTM_GETBUBBLESIZE, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW, TTTOOLINFOW};
-
+use windows::Win32::UI::Controls::{
+    TTM_GETBUBBLESIZE, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW, TTTOOLINFOW,
+};
+use aether_shell_rt::bar::layer_present;
+use aether_shell_rt::drawing::{MEMDC, RT, TF_SC, create_target, ensure_mem, fill_rr, text};
+use aether_shell_rt::icons::{Icon, icon_from_hicon};
+use aether_shell_rt::mica::{mica_begin, surface};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::{MSG, TIP, s, sf, w12_invalidate};
 use crate::features::look::icon_tile::draw_icon_tile;
-use crate::shell::points::make_lparam;
 use crate::shell::hooks::tb;
-use crate::shell::prelude::*;
+use crate::shell::points::make_lparam;
 use crate::wide::to_wide_z;
-
 use super::with;
 
 /// The picture of each icon, by its `id`. Drawing makes bitmaps for the graphics card from them, so they are apart

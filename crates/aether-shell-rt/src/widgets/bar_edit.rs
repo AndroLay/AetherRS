@@ -1,14 +1,28 @@
 //! Arranging the taskbar with the mouse.
 
 use aether_core::few::SortFew;
+use crate::bar::{
+    GLOW_DIRTY, HOT, ITEMS, IT_APP, IT_BAT, IT_BELL, IT_BIN, IT_CHEV, IT_DESKTOP, IT_EVENT, IT_GAP, IT_LINE, IT_MUSIC,
+    IT_NET, IT_SEARCH, IT_SPEED, IT_START, IT_STAT, IT_TASKVIEW, IT_TCLOCK, IT_TIMER, IT_USB, IT_VOL, IT_WEATHER, Item,
+    MODE_SPLIT, NBOTTOM, NITEMS, PILLS, P_SECOND,
+};
 use crate::bar_fields::{FIELDS, Look};
 use crate::bar_plan::{self, Part, Setup};
-use crate::base_prelude::*;
+use crate::clock::clock_update;
+use crate::drawing::{BR, RT, TF_GLYPH_SM, fill_rr, glyph, rf, rgba, set_color};
+use crate::icons::src_px;
+use crate::prefs::{
+    BAR2, BAR_ALIGN, BAR_LEN, BAR_ON, BAR_ORDER, BAR_SIDE, BAR_SIZE, BAR_STAT, BAR_TASKVIEW, BAR_TOP, BAR_WEATHER,
+    ICONS_LEFT, MODE, SEARCH, TRAY_CLOCK, ini_string, ini_write,
+};
+use crate::prelude::*;
+use crate::programs::reload_icons;
+use crate::theme::{LIGHT, PALETTE};
+use crate::win::{s, sf, sync_popup_menu_theme};
 use super::backdrop::wg_rrect;
 use super::bar_shelf::{SEC_BAR, bar_room};
 use super::calls::{
-    along, app_bar_set_pos, bar_on, hit_item, invalidate_pills, second_edge, set_mode, side_of, start_anim,
-    tip_hide,
+    along, app_bar_set_pos, bar_on, hit_item, invalidate_pills, second_edge, set_mode, side_of, start_anim, tip_hide,
 };
 use super::history::wg_remember;
 use super::kit::disc;
@@ -68,30 +82,30 @@ pub(super) fn bar_setup() -> Setup {
         align: BAR_ALIGN.get(),
         second: BAR2.get(),
         mode: MODE.get(),
-        round: crate::state::BAR_ROUND.get(),
+        round: crate::prefs::BAR_ROUND.get(),
         edge: if BAR_SIDE.get() != 0 { BAR_SIDE.get() + 1 } else { BAR_TOP.get() as i32 },
         icons_left: ICONS_LEFT.get(),
-        spread: (crate::state::SEG_SPACE.get(), crate::state::BAR_SPACE.get()),
-        top: crate::state::TOP_SIZE.get(),
+        spread: (crate::prefs::SEG_SPACE.get(), crate::prefs::BAR_SPACE.get()),
+        top: crate::prefs::TOP_SIZE.get(),
         hide: crate::hooks::bar_hide_get(),
-        hide_delay: crate::state::BAR_HIDE_DELAY.get() as i32,
-        show_delay: crate::state::BAR_SHOW_DELAY.get() as i32,
-        edge_act: crate::state::BAR_EDGE_ACT.get(),
-        top_hide: crate::state::BAR_HIDE_TOP.get(),
-        top_hide_delay: crate::state::TOP_BAR_HIDE_DELAY.get() as i32,
-        top_show_delay: crate::state::TOP_BAR_SHOW_DELAY.get() as i32,
-        top_edge_act: crate::state::TOP_BAR_EDGE_ACT.get(),
-        icon_size: crate::state::BAR_ICON_SIZE.get(),
-        zoom: crate::state::BAR_ZOOM.get(),
-        zoom_max: crate::state::BAR_ZOOM_MAX.get(),
-        zoom_radius: crate::state::BAR_ZOOM_RADIUS.get(),
-        zoom_curve: crate::state::BAR_ZOOM_CURVE.get(),
-        zoom_speed: crate::state::BAR_ZOOM_SPEED.get(),
-        zoom_lift: crate::state::BAR_ZOOM_LIFT.get(),
-        zoom_neighbor: crate::state::BAR_ZOOM_NEIGHBOR.get(),
-        zoom_len: crate::state::BAR_ZOOM_LEN.get(),
-        zoom_sens: crate::state::BAR_ZOOM_SENS.get(),
-        looks: crate::state::looks_now(),
+        hide_delay: crate::prefs::BAR_HIDE_DELAY.get() as i32,
+        show_delay: crate::prefs::BAR_SHOW_DELAY.get() as i32,
+        edge_act: crate::prefs::BAR_EDGE_ACT.get(),
+        top_hide: crate::prefs::BAR_HIDE_TOP.get(),
+        top_hide_delay: crate::prefs::TOP_BAR_HIDE_DELAY.get() as i32,
+        top_show_delay: crate::prefs::TOP_BAR_SHOW_DELAY.get() as i32,
+        top_edge_act: crate::prefs::TOP_BAR_EDGE_ACT.get(),
+        icon_size: crate::prefs::BAR_ICON_SIZE.get(),
+        zoom: crate::prefs::BAR_ZOOM.get(),
+        zoom_max: crate::prefs::BAR_ZOOM_MAX.get(),
+        zoom_radius: crate::prefs::BAR_ZOOM_RADIUS.get(),
+        zoom_curve: crate::prefs::BAR_ZOOM_CURVE.get(),
+        zoom_speed: crate::prefs::BAR_ZOOM_SPEED.get(),
+        zoom_lift: crate::prefs::BAR_ZOOM_LIFT.get(),
+        zoom_neighbor: crate::prefs::BAR_ZOOM_NEIGHBOR.get(),
+        zoom_len: crate::prefs::BAR_ZOOM_LEN.get(),
+        zoom_sens: crate::prefs::BAR_ZOOM_SENS.get(),
+        looks: crate::prefs::looks_now(),
     }
 }
 
@@ -194,29 +208,29 @@ pub(super) fn bar_show(b: &Setup) {
         ICONS_LEFT.set(b.icons_left);
         BAR2.set(b.second);
         BAR_SIZE.set(b.size);
-        crate::state::TOP_SIZE.set(b.top);
-        crate::state::SEG_SPACE.set(b.spread.0);
-        crate::state::BAR_SPACE.set(b.spread.1);
+        crate::prefs::TOP_SIZE.set(b.top);
+        crate::prefs::SEG_SPACE.set(b.spread.0);
+        crate::prefs::BAR_SPACE.set(b.spread.1);
         crate::hooks::bar_hide_set(b.hide);
-        crate::state::BAR_HIDE_DELAY.set(b.hide_delay.max(0) as u64);
-        crate::state::BAR_SHOW_DELAY.set(b.show_delay.max(0) as u64);
-        crate::state::BAR_EDGE_ACT.set(b.edge_act);
-        crate::state::BAR_HIDE_TOP.set(b.top_hide);
-        crate::state::TOP_BAR_HIDE_DELAY.set(b.top_hide_delay.max(0) as u64);
-        crate::state::TOP_BAR_SHOW_DELAY.set(b.top_show_delay.max(0) as u64);
-        crate::state::TOP_BAR_EDGE_ACT.set(b.top_edge_act);
-        crate::state::BAR_ICON_SIZE.set(b.icon_size);
-        crate::state::BAR_ROUND.set(b.round);
-        crate::state::BAR_ZOOM.set(b.zoom);
-        crate::state::BAR_ZOOM_MAX.set(b.zoom_max);
-        crate::state::BAR_ZOOM_RADIUS.set(b.zoom_radius);
-        crate::state::BAR_ZOOM_CURVE.set(b.zoom_curve);
-        crate::state::BAR_ZOOM_SPEED.set(b.zoom_speed);
-        crate::state::BAR_ZOOM_LIFT.set(b.zoom_lift);
-        crate::state::BAR_ZOOM_NEIGHBOR.set(b.zoom_neighbor);
-        crate::state::BAR_ZOOM_LEN.set(b.zoom_len);
-        crate::state::BAR_ZOOM_SENS.set(b.zoom_sens);
-        crate::state::looks_use(&b.looks);
+        crate::prefs::BAR_HIDE_DELAY.set(b.hide_delay.max(0) as u64);
+        crate::prefs::BAR_SHOW_DELAY.set(b.show_delay.max(0) as u64);
+        crate::prefs::BAR_EDGE_ACT.set(b.edge_act);
+        crate::prefs::BAR_HIDE_TOP.set(b.top_hide);
+        crate::prefs::TOP_BAR_HIDE_DELAY.set(b.top_hide_delay.max(0) as u64);
+        crate::prefs::TOP_BAR_SHOW_DELAY.set(b.top_show_delay.max(0) as u64);
+        crate::prefs::TOP_BAR_EDGE_ACT.set(b.top_edge_act);
+        crate::prefs::BAR_ICON_SIZE.set(b.icon_size);
+        crate::prefs::BAR_ROUND.set(b.round);
+        crate::prefs::BAR_ZOOM.set(b.zoom);
+        crate::prefs::BAR_ZOOM_MAX.set(b.zoom_max);
+        crate::prefs::BAR_ZOOM_RADIUS.set(b.zoom_radius);
+        crate::prefs::BAR_ZOOM_CURVE.set(b.zoom_curve);
+        crate::prefs::BAR_ZOOM_SPEED.set(b.zoom_speed);
+        crate::prefs::BAR_ZOOM_LIFT.set(b.zoom_lift);
+        crate::prefs::BAR_ZOOM_NEIGHBOR.set(b.zoom_neighbor);
+        crate::prefs::BAR_ZOOM_LEN.set(b.zoom_len);
+        crate::prefs::BAR_ZOOM_SENS.set(b.zoom_sens);
+        crate::prefs::looks_use(&b.looks);
         if b.looks != now.looks {
             clock_update(); // its text depends on them
             crate::hooks::arm_clock();
@@ -275,12 +289,12 @@ pub(super) fn bar_part_of(it: &Item) -> Option<Part> {
         IT_VOL => Part::Sound,
         IT_BAT => Part::Battery,
         IT_USB => Part::Usb,
-        crate::state::IT_PRINTER => Part::Printer,
-        crate::state::IT_KBD => Part::Keyboard,
+        crate::bar::IT_PRINTER => Part::Printer,
+        crate::bar::IT_KBD => Part::Keyboard,
         IT_BELL => Part::Bell,
         IT_TCLOCK => Part::Clock,
         IT_DESKTOP => Part::Desktop,
-        crate::state::IT_TITLE => Part::Title,
+        crate::bar::IT_TITLE => Part::Title,
         _ => return None,
     })
 }

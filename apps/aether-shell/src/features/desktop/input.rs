@@ -1,19 +1,17 @@
 //! The messages of the desktop window that belong to the icons: mouse, keyboard, menu key, timers.
 
-use crate::shell::prelude::*;
 use std::mem::size_of;
-use super::state::{Marquee, Press, desk_hwnd, state, state_mut};
-use super::icons::{
-    T_DESK_RELOAD, WM_DESK_NOTIFY, desk_icons_reload, desk_icons_update, on_notify, rows_per_column,
-    schedule_reload, work_area,
-};
-use super::draw::{WM_DESK_LAYER, draw_layer, invalidate_all, invalidate_icon, invalidate_rect, norm_rect};
-use super::selection::{
-    apply_selection, clear_selection, hit, select_only, selected_indices, set_focus_anchor,
-};
+use aether_shell_rt::prelude::*;
 use super::commands::{desk_background_menu, item_menu, menu_msg, open_icon, paste, verb_on_selection};
-use super::rename::{WM_DESK_RENAME_END, begin_rename, end_rename};
 use super::drag::start_drag;
+use super::draw::{WM_DESK_LAYER, draw_layer, invalidate_all, invalidate_icon, invalidate_rect, norm_rect};
+use super::icons::{
+    T_DESK_RELOAD, WM_DESK_NOTIFY, desk_icons_reload, desk_icons_update, on_notify, rows_per_column, schedule_reload,
+    work_area,
+};
+use super::rename::{WM_DESK_RENAME_END, begin_rename, end_rename};
+use super::selection::{apply_selection, clear_selection, hit, select_only, selected_indices, set_focus_anchor};
+use super::state::{Marquee, Press, desk_hwnd, state, state_mut};
 
 fn lparam_pt(lp: LPARAM) -> POINT {
     POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 }

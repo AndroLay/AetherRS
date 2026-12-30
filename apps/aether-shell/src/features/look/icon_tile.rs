@@ -1,13 +1,14 @@
 //! Icons of programs in one shape: on a tile when that is chosen, scaled well, and fading from one to another.
 
-use crate::shell::core_c1::{d2d_bitmap_bgra, fill_rr, glyph, rf, src_px, tile_margin, Icon, PALETTE};
-use crate::shell::state::{RT, RT_GEN, TF_GLYPH, WIC};
+use windows::Win32::Graphics::Direct2D::{D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, ID2D1Bitmap};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Imaging::{
     GUID_WICPixelFormat32bppPBGRA, IWICBitmapSource, IWICImagingFactory, IWICPalette, WICBitmapDitherTypeNone,
     WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
 };
-use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
-use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR};
+use aether_shell_rt::drawing::{RT, RT_GEN, TF_GLYPH, WIC, d2d_bitmap_bgra, fill_rr, glyph, rf};
+use aether_shell_rt::icons::{Icon, src_px, tile_margin};
+use aether_shell_rt::theme::PALETTE;
 
 /// draws a bitmap in (x, y)-(x+size, y+size), fully opaque.
 fn draw_bitmap_at(b: &ID2D1Bitmap, x: f32, y: f32, size: f32) {
@@ -117,7 +118,7 @@ pub fn draw_icon_tile(ic: &mut Icon, cx: f32, cy: f32, bb: i32) {
     match icon_tile(ic, b) {
         Some(tb) => draw_bitmap_at(&tb, bx - m as f32, by - m as f32, (b + 2 * m) as f32),
         None => {
-            if !crate::shell::core_c1::draw_icon_at_ok(ic, bx, by, b as f32, 1.0) {
+            if !aether_shell_rt::icons::draw_icon_at_ok(ic, bx, by, b as f32, 1.0) {
                 let pal = PALETTE.borrow();
                 let rad = (b as f32 * 0.24).max(4.0);
                 fill_rr(bx, by, bx + b as f32, by + b as f32, rad, pal.chip_hover, 0.95);

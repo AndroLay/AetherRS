@@ -1,7 +1,6 @@
 //! The picture on the desktop: which one, and how it lies on the screens. Made on a thread of its own; the result comes to
 //! the tasks window as `WM_W12_WALL`, and `desktop::window::desk_wall_apply` puts it on the desktop.
 
-use crate::shell::prelude::*;
 use std::ffi::c_void;
 use std::sync::atomic::Ordering;
 use windows::Win32::Graphics::Imaging::{
@@ -10,9 +9,15 @@ use windows::Win32::Graphics::Imaging::{
     WICDecodeMetadataCacheOnDemand, WICRect,
 };
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+use aether_shell_rt::ids::WM_W12_WALL;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::DESK;
+use crate::features::task_requests::TK_MSG;
+use crate::features::wallpaper::WALL_GEN;
+use crate::tasks_logic::w12_wall_rect;
 
 // Styles as in Windows Settings (HKCU\Control Panel\Desktop): 10 Fill, 6 Fit, 2 Stretch, 0 Center, 22 Span (one
 // picture over all screens), TileWallpaper=1 means Tile. Background color: Control Panel\Colors\Background.

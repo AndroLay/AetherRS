@@ -1,6 +1,10 @@
 //! The Downloads page.
 
-use crate::base_prelude::*;
+use crate::drawing::{
+    TF_BS, TF_GLYPH, TF_GLYPH_MD, TF_GLYPH_SM, TF_S, TF_SS, TF_XS, fill_rr, glyph, measure_text, text, wf_text_c,
+};
+use crate::theme::PALETTE;
+use crate::win::sf;
 use super::ids::{NI_DL_CLEAR, NI_DL_DISMISS, NI_DL_FOLDER, NI_DL_OPEN, NI_DL_RUN, NI_DL_SHOW};
 use super::open::nt_close;
 use super::parts::{nt_bar, nt_button, nt_card, nt_fit, nt_hover, nt_round_btn, nt_text_r};

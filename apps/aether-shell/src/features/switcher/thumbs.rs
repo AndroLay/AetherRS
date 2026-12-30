@@ -1,16 +1,19 @@
 //! The live pictures on the cards. Windows (DWM) draws them; here is only where, and how visible.
 
-use super::state::{lists, ov};
-use crate::shell::prelude::*;
 use windows::Win32::Graphics::Dwm::{
-    DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
     DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE,
-    DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
+    DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DwmQueryThumbnailSourceSize, DwmRegisterThumbnail,
+    DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
 };
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::DESK;
+use aether_shell_rt::win::{s, sf};
+use crate::features::task_requests::VD_MAX;
+use super::alttab_draw::{sw_member_rect, sw_present_rc, sw_view_rect};
 use super::cards::OvItem;
 use super::draw::ov_rc;
+use super::state::{OV_SWITCH, OV_TV, lists, ov};
 use super::taskview::tv_anim_params;
-use super::alttab_draw::{sw_member_rect, sw_present_rc, sw_view_rect};
 
 /// releases every window and desktop thumbnail.
 pub(super) fn ov_unthumb() {

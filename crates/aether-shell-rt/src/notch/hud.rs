@@ -1,13 +1,26 @@
 //! What the closed notch shows: a song, the state of the PC, volume, brightness, the charger.
 
 use windows::Win32::System::Power::POWERBROADCAST_SETTING;
-use crate::base_prelude::*;
+use crate::bar::{PANEL_OPEN, PN_QS};
+use crate::battery::{BAT, CHARGING, HAS_BAT, draw_battery};
+use crate::clock::{DATE_SHORT, TIME};
+use crate::drawing::{
+    TF_BS, TF_GLYPH, TF_GLYPH_MD, TF_GLYPH_SM, TF_MED, TF_S, TF_SS, TF_XS, bt_card, fill_rr, glyph, measure_text, rgba,
+    text, wf_text_c,
+};
+use crate::icons::draw_icon_at;
+use crate::media::{MEDIA, draw_art, media_has_art};
+use crate::network::{NET, NET_NONE, NET_WIFI};
+use crate::notch::state::{HUD_BRI, HUD_MSG, HUD_NOTIF, HUD_VOL, NT_HUD, NT_OPEN};
+use crate::prefs::NOTCH_HUD;
+use crate::prelude::*;
+use crate::theme::{LIGHT, PALETTE};
+use crate::volume::{EP_VOL, MUTE, VOL, vol_glyph};
+use crate::win::{sf, w12_invalidate};
 use super::ids::{NI_BAT, NI_MEDIA, NI_MUTE, NI_NET, NI_VOLTRK};
 use super::messages::{nt_draw_notif, nt_msg_string, nt_set_msg, nt_sound};
 use super::open::nt_show_temp;
-use super::parts::{
-    nt_bar, nt_fit, nt_hit, nt_hover, nt_inval, nt_knob, nt_local, nt_ring, nt_text_r, nt_wstr,
-};
+use super::parts::{nt_bar, nt_fit, nt_hit, nt_hover, nt_inval, nt_knob, nt_local, nt_ring, nt_text_r, nt_wstr};
 use super::song::{
     nt_has_media, nt_lyric_line, nt_media_meta, nt_media_sub, nt_timeline, nt_tint, nt_tone, nt_transport,
 };
@@ -332,7 +345,7 @@ pub(super) fn nt_draw_hud(w: f32, h: f32) {
 // GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS.
 pub(crate) const NT_BRI_GUID: windows::core::GUID = windows::core::GUID::from_u128(0x8ffee2c6_2d01_46be_adb9_398addc5b4ff);
 
-// Charger plugged/unplugged (called by battery_update, core_c1.rs): a short message in the island.
+// Charger plugged/unplugged (called by `battery::battery_update`): a short message in the island.
 pub fn notch_plug(charging: bool, pct: i32) {
     let away = NT_WND.get().0.is_null();
     if !NOTCH_HUD.get() || !away && !NOTCH.shown.get() || pct < 0 {

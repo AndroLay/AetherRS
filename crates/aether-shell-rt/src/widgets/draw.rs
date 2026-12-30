@@ -1,7 +1,11 @@
 //! One picture of a widget: which face draws it.
 
 use aether_widget_sdk::{WidgetNode, WidgetStyle, WidgetSurface};
-use crate::base_prelude::*;
+use crate::drawing::{BR, RT, fill_rr, rgba, set_color};
+use crate::prelude::*;
+use crate::sys_metrics::{CPU, GPU, RAM};
+use crate::theme::{LIGHT, PALETTE};
+use crate::win::sf;
 use super::backdrop::{rgb_to_d2d, wg_rrect, widget_accent_colors};
 use super::board::{PREVIEW_SLOT, ensure_slot_vecs, wg_id_for_pill, wg_slot_idx, wg_style};
 use super::face_calendar::{x_agenda, x_month, x_nextup, x_today, x_week, x_year};

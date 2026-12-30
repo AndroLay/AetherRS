@@ -1,7 +1,11 @@
 //! The picture of the shelf.
 
 use aether_widget_sdk::WidgetStyle;
-use crate::base_prelude::*;
+use crate::bar::{PILLS, WG_PILL};
+use crate::drawing::{BR, MEMDC, RT, TF_GLYPH_SM, ensure_mem, fill_rr, glyph, rf, rgba, set_color, text};
+use crate::prelude::*;
+use crate::theme::{LIGHT, PALETTE, Palette};
+use crate::win::sf;
 use super::backdrop::wg_rrect;
 use super::bar_edit::bar_drag_note;
 use super::bar_shelf::{SEC_BAR, bar_help, bar_shelf_draw};

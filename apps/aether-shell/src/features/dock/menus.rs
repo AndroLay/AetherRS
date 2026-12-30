@@ -3,7 +3,17 @@
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{MODE_CLASSIC, MODE_DOCK, MODE_SEGMENTED};
+use aether_shell_rt::drawing::{RT, TF_GLYPH_MD, glyph, rgba};
+use aether_shell_rt::paths::copy_wide;
+use aether_shell_rt::prefs::{MODE, SEARCH, SMALL, TRAY_CLOCK, ini_string};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::{APPS, App, reload_icons, save_apps};
+use aether_shell_rt::session::SHELL_MODE;
+use aether_shell_rt::settings::save_settings;
+use aether_shell_rt::theme::LIGHT;
+use aether_shell_rt::win::{s, sync_popup_menu_theme};
+use aether_shell_rt::window_identity::property_store_aumid;
 
 // ---------------------------------------------------------------- menu commands
 const CMD_SMALL: i32 = 100;
@@ -177,7 +187,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     let _ = unsafe {
         crate::lang::AppendMenuW(
             sub,
-            menu_flags(MF_STRING, MF_CHECKED, mode == crate::shell::state::MODE_SPLIT),
+            menu_flags(MF_STRING, MF_CHECKED, mode == aether_shell_rt::bar::MODE_SPLIT),
             CMD_SPLIT as usize,
             w!("Top bar and dock"),
         )
@@ -253,7 +263,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         CMD_SEGMENTED => crate::shell::settings_reload::set_mode(MODE_SEGMENTED),
         CMD_DOCK => crate::shell::settings_reload::set_mode(MODE_DOCK),
         CMD_CLASSIC => crate::shell::settings_reload::set_mode(MODE_CLASSIC),
-        CMD_SPLIT => crate::shell::settings_reload::set_mode(crate::shell::state::MODE_SPLIT),
+        CMD_SPLIT => crate::shell::settings_reload::set_mode(aether_shell_rt::bar::MODE_SPLIT),
         CMD_TASKMGR => {
             crate::apps::launch_taskmgr(None);
         }

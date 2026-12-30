@@ -1,9 +1,12 @@
 //! Dialogs of Windows that end up where nobody finds them: they are moved to the middle of the screen, and a broken
 //! "Open with" is replaced.
 
-use crate::shell::prelude::*;
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::SystemInformation::GetTickCount64;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{QUITTING, SHELL_MODE};
+use aether_shell_rt::window_identity::is_our_window;
+
 /// Command line of process `pid` (re-exported from `aether_core::proc`).
 pub use aether_core::proc::process_cmdline;
 

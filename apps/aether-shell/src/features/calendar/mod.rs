@@ -8,13 +8,11 @@ mod update;
 mod view;
 
 use std::cell::RefCell;
-
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
-
+use aether_shell_rt::bar::PAN;
+use aether_shell_rt::win::{sf, w12_invalidate};
 use crate::features::panel_area::{self, Ask};
-use crate::shell::core_c1::{sf, w12_invalidate};
-use crate::shell::state::PAN;
 use crate::sync::SyncCell;
 
 pub use state::{ID_NEXT, ID_PREV, ID_TODAY};

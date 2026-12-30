@@ -1,9 +1,24 @@
 //! What the shell's timers do. All of them are timers of the message window (`messages.rs`).
 
-use crate::features::start::{st_idx_refresh_now, start_nl_icon_load};
+use aether_shell_rt::bar::{IT_BAT, IT_NET, PAN, PANEL_OPEN, PN_BATT, PN_CAL, PN_START};
+use aether_shell_rt::battery::{HAS_BAT, battery_update};
+use aether_shell_rt::clock::{DATE_SHORT, TIME, TIME_TZ, clock_update};
+use aether_shell_rt::drawing::{MEMH, MEMW, release_mem};
+use aether_shell_rt::ids::{
+    T_ALLSCROLL, T_ANIM, T_APPIDX_DEBOUNCE, T_APPIDX_POLL, T_CLOCK, T_DIAG, T_FGPOLL, T_FSSTART, T_MEDIA, T_MEDIA_FAST,
+    T_MINANIM, T_NETCHK, T_NL, T_NL_ICON, T_PEEK, T_QUIET, T_REFRESH, T_START_TRIM, T_STATUS, T_SYSW, T_TIP, T_TRAYSYNC,
+    T_TRIM, T_WALLPAPER, T_WGSEC,
+};
+use aether_shell_rt::media::{MEDIA_EV, MEDIA_WANT};
+use aether_shell_rt::network::{NET, NET_BOTH, net_update};
+use aether_shell_rt::notch::notch_invalidate;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{PEEK, QUIET, SHELL_MODE, WM_AETHER_SETTINGS, WM_TASKBARCREATED};
+use aether_shell_rt::volume::{MUTE, VOL, volume_attach};
+use aether_shell_rt::win::{kill_timer, set_timer, w12_invalidate};
 use crate::features::windows_compat;
+use crate::features::start::{ST_NL_ICON_TRIED, st_idx_refresh_now, start_nl_icon_load};
 use super::hooks::arm_clock;
-use super::prelude::*;
 use super::start_key::invalidate_pan;
 
 /// Refresh clock text, timer cadence, pills, desktop widget, notch, and open calendar immediately.
@@ -24,13 +39,13 @@ pub fn clock_refresh_now() {
 pub(super) fn away_changed(away: bool) {
     if away {
         kill_timer(T_FGPOLL);
-        kill_timer(super::state::T_SNAP_HOVER);
+        kill_timer(aether_shell_rt::ids::T_SNAP_HOVER);
         return;
     }
-    super::core_c1::apply_effective_power_policy(); // T_FGPOLL
+    aether_shell_rt::battery::apply_effective_power_policy(); // T_FGPOLL
     if SHELL_MODE.get() {
         crate::features::snap::hover::snap_hover_wake();
-        super::core_c1::set_timer_loose(super::state::T_SNAP_HOVER, 140, 40);
+        aether_shell_rt::win::set_timer_loose(aether_shell_rt::ids::T_SNAP_HOVER, 140, 40);
     }
     super::foreground::update_foreground(true);
 }
@@ -43,7 +58,7 @@ pub fn on_timer(id: i32) {
             clock_update();
             arm_clock();
             let cur_len = (TIME_TZ.borrow().len(), DATE_SHORT.borrow().len(), TIME.borrow().len());
-            if !super::state::look_on(crate::bar_fields::Look::ClockSec) || cur_len != prev_len {
+            if !aether_shell_rt::prefs::look_on(crate::bar_fields::Look::ClockSec) || cur_len != prev_len {
                 crate::features::dock::place::relayout();
             } else {
                 // Seconds tick with unchanged string width: repaint clock surfaces with zero relayout cost.
@@ -148,15 +163,15 @@ pub fn on_timer(id: i32) {
             PEEK.set(false);
             crate::features::dock::pills::apply_pills(false);
         }
-        super::state::T_LOOK_ROLLBACK => {
-            kill_timer(super::state::T_LOOK_ROLLBACK);
+        aether_shell_rt::ids::T_LOOK_ROLLBACK => {
+            kill_timer(aether_shell_rt::ids::T_LOOK_ROLLBACK);
             restore_pending_look_rollback();
         }
-        super::state::T_SNAP_HOVER => {
+        aether_shell_rt::ids::T_SNAP_HOVER => {
             crate::features::snap::hover::snap_hover_tick();
         }
-        super::state::T_LOOK => super::window_events::look_now(),
-        super::state::T_WA_REFIT => crate::features::dock::room::refit_after_appbar(),
+        aether_shell_rt::ids::T_LOOK => super::window_events::look_now(),
+        aether_shell_rt::ids::T_WA_REFIT => crate::features::dock::room::refit_after_appbar(),
         T_FGPOLL => {
             // Windows tells about changes itself; this is only for what was missed.
             // SAFETY: no parameters.

@@ -1,14 +1,19 @@
 //! The pages that are mostly switches: colours, airplane mode, hotspot, power, microphone and location.
 
-use crate::shell::prelude::*;
-use super::tiles::*;
+use aether_shell_rt::battery::{BAT, HAS_BAT};
+use aether_shell_rt::drawing::{TF_S, TF_SUB, text};
+use aether_shell_rt::prefs::THEME_PREF;
+use aether_shell_rt::session::RAD_WIFI;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::sf;
+use crate::features::{panel_area, power};
+use crate::shell::{qs_link, qs_ops, theme_fade};
+use super::{night, radio, repaint, vpn, with};
 use super::form::{self, field, two};
+use super::pages::*;
 use super::parts::*;
 use super::state::State;
-use super::{night, radio, repaint, vpn, with};
-use super::pages::*;
-use crate::shell::{qs_link, qs_ops, theme_fade};
-use crate::features::power;
+use super::tiles::*;
 
 // Ids of this file; the others of 851..=899 are in `parts.rs`, `form.rs` and `vpn.rs`.
 const MORE: i32 = 880;

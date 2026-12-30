@@ -11,3 +11,8 @@ pub mod settings_watch;
 pub mod slideshow;
 pub mod stack;
 pub mod windows;
+
+use std::sync::atomic::AtomicI32;
+
+/// Goes up with every other wallpaper; whoever keeps a picture of it looks here. Used across threads.
+pub static WALL_GEN: AtomicI32 = AtomicI32::new(0);

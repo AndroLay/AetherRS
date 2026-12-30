@@ -1,10 +1,14 @@
 //! The Night Light page: how warm the screen is, and the hours. The light itself is in the runtime crate (`nightlight`).
 
+use aether_shell_rt::drawing::{TF_BS, TF_GLYPH_SM, TF_SSC, TF_SUB, fill_rr, glyph, text};
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::sf;
+use crate::features::panel_area::pan_hit;
+use crate::features::panel_area::ids::PAN_HOV;
+use crate::shell::nightlight;
+use super::{repaint, with};
 use super::pages::*;
 use super::parts::*;
-use super::{repaint, with};
-use crate::shell::prelude::*;
-use crate::shell::nightlight;
 
 const STEP: i32 = 876; // minus and plus of the hours, 876..=879
 

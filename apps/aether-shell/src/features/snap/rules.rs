@@ -1,12 +1,12 @@
 //! Rules for windows: a program always opens in the same place ("Always open like this" on the taskbar, `window-rules.txt`:
 //! one line per program).
 
-use super::tiling::{tile_soon, tiling_on};
-use crate::shell::prelude::*;
-use aether_shell_core::personal_cfg::{part_of, rules_load, rules_save, Place, Rule};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::Graphics::Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+use aether_shell_core::personal_cfg::{Place, Rule, part_of, rules_load, rules_save};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::MSG;
+use super::tiling::{tile_soon, tiling_on};
 
 static RULES: SyncCell<RefCell<Vec<Rule>>> = SyncCell::new(RefCell::new(Vec::new()));
 /// Windows that got their rule, or wait for it. A window that is hidden and shown again keeps what the user did to it.

@@ -4,11 +4,14 @@
 pub mod explorer;
 pub mod packaged;
 
-use crate::shell::prelude::*;
-use windows::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
-use windows::Win32::UI::Shell::{AssocQueryStringW, ShellExecuteW, ASSOCF_IS_PROTOCOL, ASSOCSTR_APPID};
+use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
+use windows::Win32::UI::Shell::{ASSOCF_IS_PROTOCOL, ASSOCSTR_APPID, AssocQueryStringW, ShellExecuteW};
+use aether_shell_rt::ids::WM_W12_OPENREST;
+use aether_shell_rt::prefs::{FILES_OWN, ini_int};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{DIR, SHELL_MODE};
+use aether_shell_rt::win::MSG;
 use crate::wide::to_wide_z;
-use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
 
 /// Opens `aetherfiles.exe` when `FILES_OWN` is on and the file exists, otherwise `explorer.exe`. An empty `path`
 /// means no folder argument.

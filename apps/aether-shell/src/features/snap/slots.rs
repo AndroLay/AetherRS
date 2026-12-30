@@ -1,8 +1,10 @@
 //! What is remembered of each snapped window: its state, the rectangle before, and where it was put.
 
-use crate::shell::prelude::*;
 use std::ffi::c_void;
 use std::mem::size_of;
+use aether_shell_rt::prelude::*;
+use crate::tasks_logic::W12SN_RESTORED;
+
 // The prelude doesn't export Dwm.
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 

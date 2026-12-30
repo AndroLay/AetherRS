@@ -1,18 +1,20 @@
 //! The whole screen or the active window as a picture: the file, the clipboard and the notification.
 
-use crate::shell::prelude::*;
 use std::ffi::c_void;
-use windows::Win32::Storage::FileSystem::DeleteFileW;
-use windows::Win32::System::Com::IStream;
-use windows::Win32::System::Com::StructuredStorage::IPropertyBag2;
-use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::Graphics::Imaging::{
     GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA, IWICBitmapFrameEncode, IWICImagingFactory,
     WICBitmapEncoderNoCache,
 };
+use windows::Win32::Storage::FileSystem::DeleteFileW;
+use windows::Win32::System::Com::IStream;
+use windows::Win32::System::Com::StructuredStorage::IPropertyBag2;
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::CF_DIB;
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use aether_shell_rt::drawing::WIC;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::MSG;
 
 /// Win+PrtScn: write a 32bpp BGRA PNG to `path`; on failure the file is deleted (source HkSavePng, 451–470).
 fn hk_save_png(path: &str, bits: &[u8], w: i32, h: i32) -> bool {
@@ -242,7 +244,7 @@ pub fn hk_publish_shot_ex(px: &[u8], w: i32, h: i32, open_snip: bool) {
     }
 
     // `[capture] folder` in settings.ini (AetherRS Settings > Screenshots), else the Windows Screenshots folder.
-    let custom = crate::shell::core_c1::ini_string("capture", "folder", "", 1024);
+    let custom = aether_shell_rt::prefs::ini_string("capture", "folder", "", 1024);
     let dir = aether_core::pe_info::screenshot_dir(&custom);
     // SAFETY: GetLocalTime has no preconditions.
     let t = unsafe { GetLocalTime() };

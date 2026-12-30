@@ -1,18 +1,19 @@
 //! The windows that hold the picture of a wallpaper program, and what is known of them.
 
-use crate::shell::prelude::*;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH, HBRUSH};
+use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow,
-    IsWindowVisible, RegisterClassExW, GWL_STYLE, GW_CHILD, GW_HWNDNEXT, HWND_BOTTOM, MA_NOACTIVATE,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_MOUSEACTIVATE, WNDCLASSEXW, WS_CLIPCHILDREN, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, GWL_STYLE, GW_CHILD, GW_HWNDNEXT, GetWindow, GetWindowLongPtrW,
+    GetWindowThreadProcessId, HWND_BOTTOM, IsWindow, IsWindowVisible, MA_NOACTIVATE, RegisterClassExW, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_MOUSEACTIVATE, WNDCLASSEXW, WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    WS_VISIBLE,
 };
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::HI;
+use super::programs::{WALLPAPER_EXES, side_live};
 use super::stack::reordering;
-use super::programs::{side_live, WALLPAPER_EXES};
 
 /// The desktop sits above a live wallpaper: its wallpaper renders see-through (desktop::window::desk_wall_read).
 static ACTIVE: AtomicBool = AtomicBool::new(false);

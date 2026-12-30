@@ -1,17 +1,21 @@
 //! Alt+Tab: showing it, stepping, the moving highlight, and going to the chosen window.
 
-use super::state::{SwGlide, lists, ov};
-use crate::shell::prelude::*;
-use crate::switcher_logic as alt;
 use std::time::Instant;
-use super::cards::{ov_collect, sw_group_items, sw_one_per_app};
-use super::thumbs::{ov_thumbs, sw_thumb_alpha, sw_thumbs_follow};
-use super::draw::{ov_null, ov_render};
-use super::input::ov_key_input;
-use super::alttab_draw::{SW_MOVE_MS, sw_panel_rect, sw_place, sw_present_rc};
-use super::icons_blur::{sw_blur_capture, sw_load_icons};
-use super::window::{ov_close, ov_make_wnd};
+use aether_shell_rt::bar::layer_present;
+use aether_shell_rt::prefs::{ALT_ANIM, ALT_STYLE};
+use aether_shell_rt::prelude::*;
+use crate::switcher_logic as alt;
+use crate::features::panel::panel_close;
+use crate::features::task_requests::TK_MSG;
 use super::accessibility::ov_acc_sel_changed;
+use super::alttab_draw::{SW_MOVE_MS, sw_panel_rect, sw_place, sw_present_rc};
+use super::cards::{ov_collect, sw_group_items, sw_one_per_app};
+use super::draw::{ov_null, ov_render};
+use super::icons_blur::{sw_blur_capture, sw_load_icons};
+use super::input::ov_key_input;
+use super::state::{OV_SWITCH, OV_TV, SwGlide, TKT_SWSHOW, lists, ov};
+use super::thumbs::{ov_thumbs, sw_thumb_alpha, sw_thumbs_follow};
+use super::window::{ov_close, ov_make_wnd};
 
 /// makes the Alt+Tab window and shows it.
 pub(super) fn sw_show() {

@@ -1,17 +1,17 @@
 //! Drawing the icons with GDI: sharp icons from IShellItemImageFactory (premultiplied alpha), the shortcut arrow from the
 //! stock icon, the system's icon title font, and transparent highlights for hover and selection.
 
-use crate::shell::prelude::*;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi, SystemParametersInfoForDpi};
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    IShellItem, IShellItemImageFactory, SHCreateItemFromIDList, SHGetStockIconInfo, SHGSI_ICONLOCATION,
-    SHSTOCKICONINFO, SIID_LINK, SIIGBF_ICONONLY,
+    IShellItem, IShellItemImageFactory, SHCreateItemFromIDList, SHGSI_ICONLOCATION, SHGetStockIconInfo, SHSTOCKICONINFO,
+    SIID_LINK, SIIGBF_ICONONLY,
 };
-use super::state::{DeskIcon, Metrics, desk_hwnd, scale, state};
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use aether_shell_rt::prelude::*;
 use super::icons::{desk_icon_size, desk_icons_layout};
+use super::state::{DeskIcon, Metrics, desk_hwnd, scale, state};
 
 pub(super) fn build_metrics() -> Metrics {
     let h = desk_hwnd();

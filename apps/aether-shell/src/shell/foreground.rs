@@ -1,9 +1,16 @@
 //! The window in front: whether it fills the screen, and what the taskbar, the notch and game mode do about it.
 
-use crate::shell::prelude::*;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use aether_shell_rt::bar::POP_OPEN;
+use aether_shell_rt::drawing::release_mem;
+use aether_shell_rt::ids::{T_QUIET, T_REFRESH};
+use aether_shell_rt::prefs::DESK_LAYER;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{DESK, FG_RECT, FG_VALID, FULLSCREEN, GAME_FS, GAME_HOOK, QUIET, SHELL_MODE};
+use aether_shell_rt::win::{kill_timer, set_timer};
+use aether_shell_rt::window_identity::{is_desktop_skin, is_our_window, window_class};
 use crate::features::windows_compat;
 
 /// The class of a system popup (Start, Search, Quick Settings, Task View). The top pills are hidden while one is
@@ -178,8 +185,8 @@ pub fn update_foreground(force: bool) {
     let same_rect = unsafe { EqualRect(&fr, &old_rect) }.as_bool();
     // The kind of full screen, for the notch: video (browser/player) or game (anything else).
     let kind = if fs { fs_kind(fg) } else { 0 };
-    let kind_same = kind == crate::shell::state::FS_KIND.get();
-    crate::shell::state::FS_KIND.set(kind);
+    let kind_same = kind == aether_shell_rt::session::FS_KIND.get();
+    aether_shell_rt::session::FS_KIND.set(kind);
     if !force && !pop_was && kind_same && valid == FG_VALID.get() && fs == FULLSCREEN.get() && (!valid || same_rect) {
         crate::features::dock::pills::apply_pills(false); // the focus is the same, but a dock flyout may just have closed
         return;
@@ -270,7 +277,7 @@ fn fs_kind_uncached(h: HWND) -> u8 {
     if FS_VIDEO_EXES.contains(&base.as_str()) {
         return 1;
     }
-    let extra = crate::shell::core_c1::ini_string("shell", "notchvideoapps", "", 512).to_ascii_lowercase();
+    let extra = aether_shell_rt::prefs::ini_string("shell", "notchvideoapps", "", 512).to_ascii_lowercase();
     if extra.split(',').map(|s| s.trim().trim_end_matches(".exe")).any(|s| !s.is_empty() && s == base) {
         return 1;
     }

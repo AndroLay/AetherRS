@@ -1,12 +1,19 @@
 //! How the cards and the display look, and where they stand. Nothing is borrowed while it draws: reading an icon can
 //! deliver messages.
 
-use super::state::*;
-use super::with;
-use crate::base_prelude::*;
-use crate::notch::{nt_app_icon, NtNotif};
 use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
+use crate::drawing::{
+    TF_BS, TF_GLYPH, TF_GLYPH_MD, TF_GLYPH_SM, TF_S, TF_XS, fill_rr, glyph, measure_text, measure_text_wrap_h, rgba,
+    text, text_wrap,
+};
+use crate::mica::surface;
+use crate::notch::{NtNotif, nt_app_icon};
+use crate::theme::PALETTE;
+use crate::volume::{MUTE, VOL, vol_glyph};
+use crate::win::{s, sf};
+use super::with;
+use super::state::*;
 
 /// Room around a card for its shadow, and between two cards.
 const EDGE: f32 = 14.0;

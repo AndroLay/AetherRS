@@ -9,10 +9,14 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForMultipleObjects};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::core::PCWSTR;
-use crate::shell::prelude::*;
+use aether_shell_rt::icons::icon_free;
+use aether_shell_rt::ids::WM_W12_STARTNOTIFY;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::{APPS, reload_icons, save_apps};
+use aether_shell_rt::win::{MSG, set_timer};
 use super::home::start_lists_invalidate;
 use super::index::StIdxEntry;
-use super::state::{START, ST_APP_INDEX_MAX};
+use super::state::{START, ST_APP_INDEX_MAX, ST_NL_ICON_TRIED};
 
 /// Where Windows writes down what is installed: programs with an uninstaller, and apps from the Store. The messages
 /// about the Start Menu (`start::st_idx_register_notify`) do not cover those.
@@ -142,7 +146,7 @@ pub(super) fn sort_out_pins(list: &[StIdxEntry]) {
         if !gone {
             continue;
         }
-        let ident = crate::shell::core_c1::app_identity(a).to_string();
+        let ident = aether_shell_rt::programs::app_identity(a).to_string();
         let since = MISSING.borrow().iter().find(|m| m.0 == ident).map_or(now, |m| m.1);
         if now.saturating_sub(since) >= GONE_MS {
             remove.push((ident, a.name.clone()));
@@ -155,7 +159,7 @@ pub(super) fn sort_out_pins(list: &[StIdxEntry]) {
     for (ident, name) in &remove {
         log("apps: the program of a pin was removed; the pin goes too");
         let mut apps = APPS.borrow_mut();
-        if let Some(i) = apps.iter().position(|a| crate::shell::core_c1::app_identity(a) == *ident) {
+        if let Some(i) = apps.iter().position(|a| aether_shell_rt::programs::app_identity(a) == *ident) {
             let mut old = apps.remove(i);
             icon_free(&mut old.icon);
         }
@@ -169,6 +173,6 @@ pub(super) fn sort_out_pins(list: &[StIdxEntry]) {
         crate::features::dock::place::relayout();
     }
     if look_again {
-        set_timer(crate::shell::state::T_APPIDX_DEBOUNCE, GONE_MS as u32 + 2_000);
+        set_timer(aether_shell_rt::ids::T_APPIDX_DEBOUNCE, GONE_MS as u32 + 2_000);
     }
 }

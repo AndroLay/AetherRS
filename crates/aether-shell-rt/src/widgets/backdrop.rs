@@ -1,7 +1,11 @@
 //! What is below a widget: glass, colour, border, shadow.
 
 use aether_widget_sdk::{WidgetStyle, WidgetSurface};
-use crate::base_prelude::*;
+use crate::drawing::{BR, D2D, RT, fill_rr, rf, rgba, set_color};
+use crate::mica::{mica_fill, surface};
+use crate::prelude::*;
+use crate::theme::{LIGHT, PALETTE, Palette};
+use crate::win::sf;
 use super::board::{wg_id_for_pill, wg_style};
 use super::moving::wg_is_edit_mode;
 use super::nodes::draw_ellipse_br;
@@ -19,7 +23,7 @@ pub(super) const ACCENT_PRESETS: &[(&str, Option<u32>)] = &[
 ];
 
 pub(super) fn wg_rrect(l: f32, t: f32, r: f32, b: f32, rad: f32) -> D2D1_ROUNDED_RECT {
-    crate::core_c1::shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad })
+    crate::drawing::shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad })
 }
 
 pub(super) fn rgb_to_d2d(rgb: u32, a: f32) -> D2D1_COLOR_F {

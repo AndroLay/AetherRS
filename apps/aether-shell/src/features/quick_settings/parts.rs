@@ -1,9 +1,15 @@
 //! What the pages are drawn with: cards, rows with a switch, choices, sliders, and buttons.
 
-use windows::Win32::Graphics::Direct2D::{ID2D1Brush, ID2D1StrokeStyle, D2D1_ELLIPSE, D2D1_ROUNDED_RECT};
+use windows::Win32::Graphics::Direct2D::{D2D1_ELLIPSE, D2D1_ROUNDED_RECT, ID2D1Brush, ID2D1StrokeStyle};
 use windows_numerics::Vector2;
-
-use crate::shell::prelude::*;
+use aether_shell_rt::drawing::{
+    BR, RT, TF_GLYPH, TF_S, TF_SC, TF_SUB, fill_rr, glyph, measure_text_wrap_h, rf, rgba, set_color, text, text_wrap,
+};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::{LIGHT, PALETTE};
+use aether_shell_rt::win::sf;
+use crate::features::panel_area::{pan_down, pan_hit, pan_hover};
+use crate::features::panel_area::ids::{PAN_HOV, QS_ON_INK};
 
 pub fn draw_card(x0: f32, y0: f32, x1: f32, y1: f32, rad: f32, fill: D2D1_COLOR_F, stroke: D2D1_COLOR_F) {
     fill_rr(x0, y0, x1, y1, rad, fill, 1.0);
@@ -11,7 +17,7 @@ pub fn draw_card(x0: f32, y0: f32, x1: f32, y1: f32, rad: f32, fill: D2D1_COLOR_
     let rt_g = RT.borrow();
     let br_g = BR.borrow();
     if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
-        let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
+        let rr = aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT {
             rect: rf(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5),
             radiusX: rad,
             radiusY: rad,
@@ -35,7 +41,7 @@ pub fn draw_toggle(cx: f32, cy: f32, on: bool, id: i32) {
         let rt_g = RT.borrow();
         let br_g = BR.borrow();
         if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
-            let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
+            let rr = aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT {
                 rect: rf(x0 + 0.5, y0 + 0.5, x0 + tw - 0.5, y0 + th - 0.5),
                 radiusX: th * 0.5,
                 radiusY: th * 0.5,

@@ -1,18 +1,27 @@
 //! The signs AetherRS draws itself: Start, Task View, the network and the battery.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::drawing::{TF_XSC, stroke_rr, text};
+use aether_shell_rt::prelude::*;
+
 /// The widget being pressed or dragged; -1 = none.
 use std::cell::RefCell;
 use crate::sync::SyncCell;
-use crate::shell::core_c1::{icon_free, sf};
+use aether_shell_rt::icons::icon_free;
+use aether_shell_rt::win::sf;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use crate::shell::core_c1::{fill_rr, glyph, rgba, set_color, Icon, PALETTE, WIFI_Q};
-use crate::shell::state::{BR, CHARGING, D2D, LIGHT, NET, NET_BOTH, NET_ETH, NET_WIFI, RT, TF_GLYPH};
+use aether_shell_rt::drawing::{fill_rr, glyph, rgba, set_color};
+use aether_shell_rt::icons::Icon;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::network::WIFI_Q;
+use aether_shell_rt::drawing::{BR, D2D, RT, TF_GLYPH};
+use aether_shell_rt::battery::CHARGING;
+use aether_shell_rt::theme::LIGHT;
+use aether_shell_rt::network::{NET, NET_BOTH, NET_ETH, NET_WIFI};
 
 /// The sign of Start: four panes, as people look for it, the logo of AetherRS, or a picture of the user
 /// (`[shell] barstart`).
 pub fn draw_start_logo(cx: f32, cy: f32, s: f32) {
-    match crate::shell::state::BAR_START.get() {
+    match aether_shell_rt::prefs::BAR_START.get() {
         1 => draw_kite(cx, cy, s),
         2 if draw_own_start(cx, cy, s) => {}
         _ => draw_panes(cx, cy, s),
@@ -24,12 +33,12 @@ pub fn draw_start_logo(cx: f32, cy: f32, s: f32) {
 fn draw_own_start(cx: f32, cy: f32, s: f32) -> bool {
     static OWN: SyncCell<RefCell<(i32, Icon)>> = SyncCell::new(RefCell::new((-1, Icon::new())));
     let mut own = OWN.borrow_mut();
-    let which = crate::shell::state::BAR_START_PIC.get();
+    let which = aether_shell_rt::prefs::BAR_START_PIC.get();
     if own.0 != which {
         icon_free(&mut own.1);
         own.0 = which;
         let file = crate::log::exe_dir().join("start-button.png");
-        own.1.src = std::fs::read(file).ok().and_then(|b| crate::shell::core_c1::decode_art_bytes(&b, 128));
+        own.1.src = std::fs::read(file).ok().and_then(|b| aether_shell_rt::media::decode_art_bytes(&b, 128));
     }
     if own.1.src.is_none() {
         return false;

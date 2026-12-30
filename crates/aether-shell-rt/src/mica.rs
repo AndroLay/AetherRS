@@ -1,46 +1,179 @@
-﻿// ---------------------------------------------------------------- Mica: the blurred wallpaper as glass
-// Finds the wallpaper, blurs a small copy of it and keeps that as the glass behind panels and pills.
+//! The blurred wallpaper behind the bar, panels, notch and widgets (Mica).
 
 use std::ffi::c_void;
-
-use windows::Win32::Foundation::{GENERIC_READ, HANDLE, POINT};
-use windows::Win32::Graphics::Direct2D::Common::D2D1_GRADIENT_STOP;
-use windows::Win32::Graphics::Direct2D::{
-    D2D1_BITMAP_BRUSH_PROPERTIES, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
-    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+use windows::Win32::Graphics::Imaging::{
+    GUID_WICPixelFormat32bppPBGRA, IWICBitmap, IWICImagingFactory, IWICPalette, WICBitmapDitherTypeNone,
+    WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
 };
-use windows::Win32::Graphics::Direct2D::ID2D1BitmapBrush;
-use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetSysColor, ReleaseDC,
-    SelectObject, SetBrushOrgEx, SetStretchBltMode, StretchBlt, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, CAPTUREBLT, COLOR_DESKTOP, DIB_RGB_COLORS, HALFTONE, HGDIOBJ, ROP_CODE, SRCCOPY,
-};
-use windows::Win32::Graphics::Imaging::{IWICBitmap, WICDecodeMetadataCacheOnDemand};
 use windows::Win32::Storage::FileSystem::{
-    GetFileAttributesExW, GetFileAttributesW, GetFileExInfoStandard, INVALID_FILE_ATTRIBUTES,
-    WIN32_FILE_ATTRIBUTE_DATA,
+    GetFileAttributesExW, GetFileAttributesW, GetFileExInfoStandard, INVALID_FILE_ATTRIBUTES, WIN32_FILE_ATTRIBUTE_DATA,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetPropW, SetPropW, SystemParametersInfoW, SPI_GETDESKWALLPAPER,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOWPOS,
-};
-
-use crate::reg;
+use windows_numerics::Matrix3x2;
+use crate::{hooks, reg};
+use crate::bar::{PILLS, WG_MODE, WG_PILL};
+use crate::drawing::{BR, RT, RT_GEN, WIC, fill_rr, gstop, rf, rgba, rrect, set_color, v2};
+use crate::prelude::*;
+use crate::theme::{GLASS_OK, LIGHT, PALETTE, WALLPAPER_TINT};
 use crate::ui_logic::w12_average_rgb;
-use crate::wide::{pcw, to_wide_z};
+use crate::win::{MSG, sf, w12_invalidate};
 
-use super::core_c1::{apply_wallpaper_surface_tint, d2d_bitmap_from_wic, WALLPAPER_TINT};
-use super::state::{
-    GLASS, GLASS_OK, MICA_FILE_SIZE, MICA_FILE_WRITE, MICA_FULLSCREEN_SNAPSHOT, MICA_PATH,
-};
+#[inline]
+pub(super) fn prop_value(v: i32) -> HANDLE {
+    HANDLE(v as isize as *mut std::ffi::c_void)
+}
 
+/// Cached linear gradient brushes for `surface()` dark glass sheen & rim (bound to `RT_GEN`).
+pub static SURF_BRUSHES: SyncCell<
+    RefCell<(i32, Option<ID2D1LinearGradientBrush>, Option<ID2D1LinearGradientBrush>)>,
+> = SyncCell::new(RefCell::new((-1, None, None)));
+
+/// Remembers where on the screen the window being drawn is.
+pub fn mica_begin(h: HWND, wr: &RECT) {
+    MICA_ORG.set(POINT { x: wr.left, y: wr.top });
+    unsafe {
+        let _ = SetPropW(h, w!("w12mx"), Some(prop_value(wr.left + 0x40000)));
+        let _ = SetPropW(h, w!("w12my"), Some(prop_value(wr.top + 0x40000)));
+    }
+}
+
+/// The window moved since it was drawn: draw it again.
+pub fn mica_moved(h: HWND, lp: LPARAM) {
+    if !GLASS_OK.get() || lp.0 == 0 {
+        return;
+    }
+    if matches!(WG_MODE.get(), 2 | 4) && WG_PILL.get() >= 0 {
+        if let Some(p) = PILLS.borrow().get(WG_PILL.get() as usize) {
+            if p.h == h {
+                return;
+            }
+        }
+    }
+    let p = unsafe { &*(lp.0 as *const WINDOWPOS) };
+    if (p.flags.0 & SWP_NOMOVE.0) != 0 {
+        return;
+    }
+    let mx = unsafe { GetPropW(h, w!("w12mx")) };
+    if mx.0.is_null() {
+        return;
+    }
+    let my = unsafe { GetPropW(h, w!("w12my")) };
+    if (mx.0 as isize) != ((p.x + 0x40000) as isize) || (my.0 as isize) != ((p.y + 0x40000) as isize) {
+        w12_invalidate(h, None, false);
+    }
+}
+
+/// Fills a shape with the blurred wallpaper that lies behind it on the screen.
+pub fn mica_fill(l: f32, t: f32, r: f32, b: f32, rad: f32) -> bool {
+    let rad = aether_core::corners::round(r - l, b - t, rad, sf(1.0));
+    if !GLASS_OK.get() {
+        return false;
+    }
+    let Some(src) = MICA_SRC.borrow().as_ref().cloned() else { return false };
+    let Some(rt) = RT.borrow().as_ref().cloned() else { return false };
+    if MICA_GEN.get() != RT_GEN.get() || MICA_BR.borrow().is_none() {
+        MICA_BR.replace(None);
+        MICA_BMP.replace(None);
+        let Ok(bmp) = (unsafe { rt.CreateBitmapFromWicBitmap(&src, None) }) else { return false };
+        MICA_BMP.replace(Some(bmp.clone()));
+        let bp = D2D1_BITMAP_BRUSH_PROPERTIES {
+            extendModeX: D2D1_EXTEND_MODE_CLAMP,
+            extendModeY: D2D1_EXTEND_MODE_CLAMP,
+            interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+        };
+        let Ok(br) = (unsafe { rt.CreateBitmapBrush(&bmp, Some(&bp as *const _), None) }) else { return false };
+        MICA_BR.replace(Some(br));
+        MICA_GEN.set(RT_GEN.get());
+    }
+    let Some(br) = MICA_BR.borrow().as_ref().cloned() else { return false };
+    let mut m = Matrix3x2::default();
+    unsafe { rt.GetTransform(&mut m) };
+    if m.M11.abs() < 1e-4 || m.M22.abs() < 1e-4 {
+        return false;
+    }
+    let k = MICA_K as f32;
+    let mon = MICA_MON.get();
+    let org = MICA_ORG.get();
+    let bm = Matrix3x2 {
+        M11: k / m.M11,
+        M12: 0.0,
+        M21: 0.0,
+        M22: k / m.M22,
+        M31: ((mon.left - org.x) as f32 - m.M31) / m.M11,
+        M32: ((mon.top - org.y) as f32 - m.M32) / m.M22,
+    };
+    unsafe {
+        br.SetTransform(&bm);
+        if rad > 0.0 {
+            rt.FillRoundedRectangle(&rrect(l, t, r, b, rad), &br);
+        } else {
+            rt.FillRectangle(&rf(l, t, r, b), &br);
+        }
+    }
+    true
+}
+
+/// Mica glass (when on), the color layer, and a 1 px border.
+pub fn surface(l: f32, t: f32, r: f32, b: f32, rad: f32, mut fill: D2D1_COLOR_F) {
+    if hooks::wallapps_live_here() {
+        fill.a = fill.a.max(0.94);
+    } else {
+        mica_fill(l, t, r, b, rad);
+    }
+    fill_rr(l, t, r, b, rad, fill, 1.0);
+    let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
+    let ed = rrect(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rr);
+    let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+    if GLASS_OK.get() && !LIGHT.get() {
+        let gen = RT_GEN.get();
+        let (sh_br, rim_br) = {
+            let mut cache = SURF_BRUSHES.borrow_mut();
+            if cache.0 != gen || cache.1.is_none() || cache.2.is_none() {
+                let sh = [gstop(0.0, rgba(255, 255, 255, 0.055)), gstop(1.0, rgba(255, 255, 255, 0.0))];
+                let rim = [gstop(0.0, rgba(255, 255, 255, 0.20)), gstop(1.0, rgba(255, 255, 255, 0.06))];
+                let p0 = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: v2(0.0, 0.0), endPoint: v2(0.0, 1.0) };
+                let b1 = unsafe {
+                    rt.CreateGradientStopCollection(&sh, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                        .ok()
+                        .and_then(|sc| rt.CreateLinearGradientBrush(&p0, None, &sc).ok())
+                };
+                let b2 = unsafe {
+                    rt.CreateGradientStopCollection(&rim, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                        .ok()
+                        .and_then(|sc| rt.CreateLinearGradientBrush(&p0, None, &sc).ok())
+                };
+                *cache = (gen, b1, b2);
+            }
+            (cache.1.clone(), cache.2.clone())
+        };
+        unsafe {
+            if let Some(lb) = sh_br {
+                lb.SetStartPoint(v2(l, t));
+                lb.SetEndPoint(v2(l, t + (b - t) * 0.55));
+                rt.FillRoundedRectangle(&rrect(l, t, r, b, rad), &lb);
+            }
+            if let Some(lb) = rim_br {
+                lb.SetStartPoint(v2(l, t));
+                lb.SetEndPoint(v2(l, b));
+                rt.DrawRoundedRectangle(&ed, &lb, 1.0, None::<&ID2D1StrokeStyle>);
+                return;
+            }
+        }
+    }
+    set_color(PALETTE.borrow().line, 1.0);
+    if let Some(br) = BR.borrow().as_ref() {
+        unsafe { rt.DrawRoundedRectangle(&ed, br, 1.0, None::<&ID2D1StrokeStyle>) };
+    }
+}
+
+pub static MICA_PATH: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
+pub static MICA_FILE_SIZE: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+pub static MICA_FILE_WRITE: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 /// How much smaller the glass is than the wallpaper: 1920x1200 -> 120x75 px.
 pub const MICA_K: i32 = 16;
 /// Capacity of the wallpaper's path, NUL included.
-const MICA_PATH_MAX: usize = 260;
+pub(super) const MICA_PATH_MAX: usize = 260;
 /// The wallpaper settings in HKCU.
-const DESKTOP_KEY: &str = "Control Panel\\Desktop";
-
+pub(super) const DESKTOP_KEY: &str = "Control Panel\\Desktop";
 /// The wallpaper of the main screen, made smaller and blurred.
 pub static MICA_SRC: SyncCell<RefCell<Option<IWICBitmap>>> = SyncCell::new(RefCell::new(None));
 /// The bitmap of `MICA_SRC` (made in `mica_fill` when `MICA_GEN` doesn't match).
@@ -49,9 +182,11 @@ pub static MICA_BMP: SyncCell<RefCell<Option<ID2D1Bitmap>>> = SyncCell::new(RefC
 pub static MICA_BR: SyncCell<RefCell<Option<ID2D1BitmapBrush>>> = SyncCell::new(RefCell::new(None));
 /// `RT_GEN` when bitmap and brush were made; -1 = not yet.
 pub static MICA_GEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
+
 /// The part of the screen (px) the bitmap stands for.
 pub static MICA_MON: SyncCell<Cell<RECT>> =
     SyncCell::new(Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
+
 /// The screen position of the render target's (0,0), set by `mica_begin`.
 pub static MICA_ORG: SyncCell<Cell<POINT>> = SyncCell::new(Cell::new(POINT { x: 0, y: 0 }));
 
@@ -64,13 +199,13 @@ pub fn mica_alloc(n: usize) -> Option<Vec<u8>> {
 }
 
 /// Keeps at most MAX_PATH - 1 characters.
-fn mica_clip(s: &str) -> String {
+pub(super) fn mica_clip(s: &str) -> String {
     let units: Vec<u16> = s.encode_utf16().take(MICA_PATH_MAX - 1).collect();
     String::from_utf16_lossy(&units)
 }
 
 /// Skips leading spaces, takes an optional sign and decimal digits; otherwise 0.
-fn wtoi(s: &str) -> i32 {
+pub(super) fn wtoi(s: &str) -> i32 {
     let t = s.trim_start_matches([' ', '\t', '\n', '\u{b}', '\u{c}', '\r']);
     let (neg, digits) = match t.as_bytes().first() {
         Some(b'-') => (true, &t[1..]),
@@ -125,7 +260,7 @@ pub fn mica_blur(px: &mut [u8], w: i32, h: i32, r: i32) {
 /// the active wallpaper; when the file is gone, the copy `TranscodedWallpaper` in `%APPDATA%` (slideshow/Spotlight).
 pub fn mica_resolve_wallpaper_path() -> String {
     // AetherRS slideshow picture first, so the glass matches the desktop (wallpaper/slideshow.rs).
-    if let Some(p) = super::hooks::slideshow_current() {
+    if let Some(p) = crate::hooks::slideshow_current() {
         if p.encode_utf16().count() < MICA_PATH_MAX {
             return p;
         }
@@ -194,7 +329,7 @@ pub fn mica_wallpaper_stamp(path: &str) -> (u64, u64) {
 }
 
 /// keeps the path (cut) with its file's stamp.
-fn mica_remember_wallpaper(path: &str) {
+pub(super) fn mica_remember_wallpaper(path: &str) {
     let clipped = mica_clip(path);
     let (size, write) = mica_wallpaper_stamp(&clipped);
     MICA_PATH.replace(clipped);
@@ -203,14 +338,14 @@ fn mica_remember_wallpaper(path: &str) {
 }
 
 /// A REG_SZ from `Control Panel\Desktop` (HKCU). A value longer than 7 characters is ignored and the default is used.
-fn reg_wallpaper_value(name: &str, default: &str) -> String {
+pub(super) fn reg_wallpaper_value(name: &str, default: &str) -> String {
     reg::get_string(DESKTOP_KEY, name)
         .filter(|v| v.encode_utf16().count() <= 7)
         .unwrap_or_else(|| default.to_string())
 }
 
 /// Decodes, scales and copies the wallpaper. Its pixels replace `px` without blending.
-fn mica_paint_wallpaper(
+pub(super) fn mica_paint_wallpaper(
     wic: &IWICImagingFactory,
     path: &str,
     style: i32,
@@ -312,14 +447,14 @@ fn mica_paint_wallpaper(
 
 /// Everything the small picture of the wallpaper depends on.
 #[derive(Clone, PartialEq)]
-struct MicaWant {
-    path: String,
-    stamp: (u64, u64),
-    style: i32,
-    mw: i32,
-    mh: i32,
+pub(super) struct MicaWant {
+    pub(super) path: String,
+    pub(super) stamp: (u64, u64),
+    pub(super) style: i32,
+    pub(super) mw: i32,
+    pub(super) mh: i32,
     /// The color of the desktop: red, green, blue.
-    ground: [u8; 3],
+    pub(super) ground: [u8; 3],
 }
 
 impl MicaWant {
@@ -330,9 +465,9 @@ impl MicaWant {
 
 /// The small picture that was made last. Reading a large wallpaper takes up to a second; changing a setting must not
 /// wait for that again.
-static MICA_READY: std::sync::Mutex<Option<(MicaWant, Vec<u8>)>> = std::sync::Mutex::new(None);
+pub(super) static MICA_READY: std::sync::Mutex<Option<(MicaWant, Vec<u8>)>> = std::sync::Mutex::new(None);
 
-fn mica_want(path: &str) -> MicaWant {
+pub(super) fn mica_want(path: &str) -> MicaWant {
     let st = reg_wallpaper_value("WallpaperStyle", "10");
     let tl = reg_wallpaper_value("TileWallpaper", "0");
     let (size, write) = mica_wallpaper_stamp(path);
@@ -350,7 +485,7 @@ fn mica_want(path: &str) -> MicaWant {
 }
 
 /// Reads the wallpaper and makes it small. On any thread.
-fn mica_make(w: &MicaWant) -> Option<Vec<u8>> {
+pub(super) fn mica_make(w: &MicaWant) -> Option<Vec<u8>> {
     // SAFETY: an own factory for this thread; COM is there on the UI thread and in `mica_ahead`.
     let wic: IWICImagingFactory = unsafe {
         windows::Win32::System::Com::CoCreateInstance(&windows::Win32::Graphics::Imaging::CLSID_WICImagingFactory, None, windows::Win32::System::Com::CLSCTX_INPROC_SERVER)
@@ -437,8 +572,8 @@ pub fn mica_load() -> bool {
     // and publish it so shell + every open AetherRS app follow the wallpaper color live.
     let dom = crate::app_frame::dominant_wallpaper_rgb(&px, (r, g, b));
     crate::app_frame::publish_wallpaper_accent(dom);
-    super::core_c1::load_accent_colors();
-    if !super::core_c1::glass_wanted() {
+    crate::theme::load_accent_colors();
+    if !crate::theme::glass_wanted() {
         return false; // also off with Windows' Transparency effects
     }
     for p in px.chunks_exact_mut(4) {
@@ -461,5 +596,3 @@ pub fn mica_load() -> bool {
     let ok = MICA_SRC.borrow().is_some();
     ok
 }
-
-

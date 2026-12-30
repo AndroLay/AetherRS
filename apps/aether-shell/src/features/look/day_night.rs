@@ -2,10 +2,11 @@
 //! status tick asks once a minute. Only the change from day to night does something, so what is chosen by hand stays
 //! until then.
 
-use crate::shell::prelude::*;
 use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::SeqCst};
 use windows::Win32::UI::WindowsAndMessaging::HWND_BROADCAST;
+use aether_shell_rt::prefs::{ini_int, ini_string};
+use aether_shell_rt::prelude::*;
 
 /// Which side was used last, in our registry key: 1 = day, 2 = night.
 const SIDE: &str = "DayNightNow";

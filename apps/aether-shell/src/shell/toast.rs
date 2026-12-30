@@ -1,6 +1,8 @@
 //! A short message in the notch, or in a small window when there is no notch.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::ids::WM_W12_TOAST;
+use aether_shell_rt::win::MSG;
+
 // Required by the #[windows_core::interface] expansion in IW12DesktopAppXActivator.
 
 /// Short message in the notch (HkToast). glyph: Segoe MDL2 icon code (e.g. 0xE946).

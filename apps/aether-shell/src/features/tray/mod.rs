@@ -9,11 +9,9 @@ mod update;
 mod view;
 
 use std::cell::RefCell;
-
-use windows::core::w;
 use windows::Win32::UI::WindowsAndMessaging::{CS_DBLCLKS, WNDCLASS_STYLES};
-
-use crate::shell::shell_gfx_base::reg_class;
+use windows::core::w;
+use aether_shell_rt::win::reg_class;
 use crate::sync::SyncCell;
 
 pub use effects::{check, close_flyout, menu_active, slide_step, toggle};

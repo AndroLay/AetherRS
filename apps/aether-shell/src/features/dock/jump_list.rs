@@ -4,11 +4,12 @@ use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::{
-    ADLT_RECENT, ApplicationDocumentLists, IApplicationDocumentLists, IShellItem, SEE_MASK_FLAG_NO_UI,
-    SEE_MASK_IDLIST, SHELLEXECUTEINFOW, SHGetIDListFromObject, SIGDN_NORMALDISPLAY, ShellExecuteExW,
+    ADLT_RECENT, ApplicationDocumentLists, IApplicationDocumentLists, IShellItem, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST,
+    SHELLEXECUTEINFOW, SHGetIDListFromObject, SIGDN_NORMALDISPLAY, ShellExecuteExW,
 };
 use windows::Win32::UI::Shell::Common::IObjectArray;
-use crate::shell::prelude::*;
+use aether_shell_rt::paths::copy_wide;
+use aether_shell_rt::prelude::*;
 
 const JL_MAX: u32 = 8;
 /// Jump list items, in the same order as `JL_NAMES`.

@@ -1,9 +1,13 @@
 //! The page with its own settings.
 
-use crate::base_prelude::*;
+use crate::drawing::{TF_GLYPH_SM, TF_S, TF_SS, TF_XS, bt_card, fill_rr, glyph, rgba, text};
+use crate::prefs::{NOTCH_ALWAYS, NOTCH_HUD, NOTCH_LIVE, NOTCH_LYRICS, NOTCH_MEDIA_TEMP, ini_int, ini_write};
+use crate::prelude::*;
+use crate::theme::PALETTE;
+use crate::win::sf;
 use super::ids::{
-    NI_EDIT, NI_SET_NOTIF, NI_ST_COL, NI_ST_FSG, NI_ST_FSV, NI_ST_HOLD, NI_ST_HUD, NI_ST_NOTIF, NI_ST_ONLY,
-    NI_ST_OP, NI_ST_SEC, NI_ST_STYLE, NI_SYS_ALWAYS, NI_SYS_LYR, NI_SYS_MEDIA, NI_SYS_MEDTEMP,
+    NI_EDIT, NI_SET_NOTIF, NI_ST_COL, NI_ST_FSG, NI_ST_FSV, NI_ST_HOLD, NI_ST_HUD, NI_ST_NOTIF, NI_ST_ONLY, NI_ST_OP,
+    NI_ST_SEC, NI_ST_STYLE, NI_SYS_ALWAYS, NI_SYS_LYR, NI_SYS_MEDIA, NI_SYS_MEDTEMP,
 };
 use super::open::nt_close;
 use super::parts::{nt_button, nt_card, nt_hit, nt_hover, nt_inval, nt_segment, nt_set_row, nt_switch};
@@ -110,20 +114,20 @@ pub(super) fn nt_settings_tab(l: f32, t: f32, r: f32, b: f32) {
             y += rh0;
             row_sep(y);
             const HOLD: [&str; 4] = ["Quick", "Normal", "Slow", "Never"];
-            let hold = crate::state::NOTCH_HOLD.get();
+            let hold = crate::prefs::NOTCH_HOLD.get();
             let hs = NOTCH_HOLD_VALS.iter().position(|&v| v == hold).unwrap_or(1);
             nt_set_row(cl, y, cl + sf(120.0), rh0, "Open at top edge", "");
             nt_segment(cl + sf(124.0), y + sf(4.0), cr, y + rh0 - sf(4.0), &HOLD, hs, NI_ST_HOLD);
             y += rh0;
             row_sep(y);
             const STYLES: [&str; 5] = ["Default", "Transparent", "Solid", "Accent", "Custom"];
-            let st_sel = crate::state::NOTCH_STYLE.get().clamp(0, 4) as usize;
+            let st_sel = crate::prefs::NOTCH_STYLE.get().clamp(0, 4) as usize;
             nt_set_row(cl, y, cl + sf(92.0), rh0, "Surface", "");
             nt_segment(cl + sf(96.0), y + sf(4.0), cr, y + rh0 - sf(4.0), &STYLES, st_sel, NI_ST_STYLE);
             y += rh0;
             row_sep(y);
             const OPS: [&str; 5] = ["40%", "60%", "75%", "84%", "100%"];
-            let cur_op = crate::state::NOTCH_OPACITY.get();
+            let cur_op = crate::prefs::NOTCH_OPACITY.get();
             let op_sel = NOTCH_OP_VALS
                 .iter()
                 .enumerate()
@@ -136,7 +140,7 @@ pub(super) fn nt_settings_tab(l: f32, t: f32, r: f32, b: f32) {
                 y += rh0;
                 row_sep(y);
                 nt_set_row(cl, y, cl + sf(92.0), rh0, "Color", "");
-                let cur_c = crate::state::NOTCH_COLOR.get();
+                let cur_c = crate::prefs::NOTCH_COLOR.get();
                 let mut sx = cl + sf(96.0);
                 for (i, (_, hex)) in NOTCH_COL_VALS.iter().enumerate() {
                     let sw = sf(22.0);
@@ -180,16 +184,16 @@ pub(super) fn nt_settings_tab(l: f32, t: f32, r: f32, b: f32) {
             const OPT: [&str; 3] = ["Hide", "Notifications", "+ Media"];
             let segl = cr - sf(228.0);
             let tr = segl - sf(10.0);
-            let fs_now = crate::state::FS_KIND.get();
+            let fs_now = crate::session::FS_KIND.get();
             let dv = if fs_now == 1 { "Browsers, YouTube, players \u{00B7} active" } else { "Browsers, YouTube, players" };
             nt_set_row(cl, y, tr, rh, "Full-screen video", dv);
-            let sv = crate::state::NOTCH_FS_VIDEO.get().min(2) as usize;
+            let sv = crate::prefs::NOTCH_FS_VIDEO.get().min(2) as usize;
             nt_segment(segl, y + rh * 0.5 - sf(14.0), cr, y + rh * 0.5 + sf(14.0), &OPT, sv, NI_ST_FSV);
             y += rh;
             row_sep(y);
             let dg = if fs_now == 2 { "Games and other apps \u{00B7} active" } else { "Games and other apps" };
             nt_set_row(cl, y, tr, rh, "Full-screen games", dg);
-            let sg = crate::state::NOTCH_FS_GAME.get().min(2) as usize;
+            let sg = crate::prefs::NOTCH_FS_GAME.get().min(2) as usize;
             nt_segment(segl, y + rh * 0.5 - sf(14.0), cr, y + rh * 0.5 + sf(14.0), &OPT, sg, NI_ST_FSG);
             y += rh;
             let note = "+ Media: also peek songs and open the notch from the top edge.";
@@ -202,7 +206,7 @@ pub(super) fn nt_settings_tab(l: f32, t: f32, r: f32, b: f32) {
 pub(super) fn act(id: i32) -> bool {
     if (NI_ST_HOLD..NI_ST_HOLD + 4).contains(&id) {
         let v = NOTCH_HOLD_VALS[(id - NI_ST_HOLD) as usize];
-        crate::state::NOTCH_HOLD.set(v);
+        crate::prefs::NOTCH_HOLD.set(v);
         let _ = ini_write("shell", "notchhold", &v.to_string());
         nt_inval();
         return true;
@@ -234,21 +238,21 @@ pub(super) fn act(id: i32) -> bool {
     }
     if (NI_ST_STYLE..NI_ST_STYLE + 5).contains(&id) {
         let v = id - NI_ST_STYLE;
-        crate::state::NOTCH_STYLE.set(v);
+        crate::prefs::NOTCH_STYLE.set(v);
         let _ = ini_write("shell", "notchstyle", &v.to_string());
         nt_inval();
         return true;
     }
     if (NI_ST_OP..NI_ST_OP + 5).contains(&id) {
         let v = NOTCH_OP_VALS[(id - NI_ST_OP) as usize];
-        crate::state::NOTCH_OPACITY.set(v);
+        crate::prefs::NOTCH_OPACITY.set(v);
         let _ = ini_write("shell", "notchopacity", &v.to_string());
         nt_inval();
         return true;
     }
     if (NI_ST_COL..NI_ST_COL + 5).contains(&id) {
         let (hex_s, hex_v) = NOTCH_COL_VALS[(id - NI_ST_COL) as usize];
-        crate::state::NOTCH_COLOR.set(hex_v);
+        crate::prefs::NOTCH_COLOR.set(hex_v);
         let _ = ini_write("shell", "notchcolor", hex_s);
         nt_inval();
         return true;
@@ -257,9 +261,9 @@ pub(super) fn act(id: i32) -> bool {
         let video = id < NI_ST_FSG;
         let v = (id - if video { NI_ST_FSV } else { NI_ST_FSG }) as u8;
         let (cell, key) = if video {
-            (&crate::state::NOTCH_FS_VIDEO, "notchfsvideo")
+            (&crate::prefs::NOTCH_FS_VIDEO, "notchfsvideo")
         } else {
-            (&crate::state::NOTCH_FS_GAME, "notchfsgame")
+            (&crate::prefs::NOTCH_FS_GAME, "notchfsgame")
         };
         cell.set(v);
         let _ = ini_write("shell", key, &v.to_string());

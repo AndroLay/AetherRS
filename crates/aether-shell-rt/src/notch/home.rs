@@ -1,18 +1,24 @@
 //! The cards of the Home page.
 
-use crate::base_prelude::*;
+use crate::battery::{BAT, CHARGING, HAS_BAT};
+use crate::clock::{DATE, TIME};
+use crate::drawing::{
+    TF_BIG, TF_BS, TF_GLYPH, TF_GLYPH_SM, TF_HUGE, TF_S, TF_SS, TF_TZ, TF_XS, fill_rr, glyph, rgba, text, wf_text_c,
+};
+use crate::media::{MEDIA, draw_art, media_has_art, media_source_name};
+use crate::network::{NET, NET_NONE, NET_WIFI};
+use crate::prelude::*;
+use crate::sys_metrics::{CPU, GPU, RAM};
+use crate::theme::{LIGHT, PALETTE};
+use crate::win::sf;
 use super::focus::{nt_focus_ring, pm, pm_left_of, pm_state};
 use super::hud::nt_vol_row;
-use super::ids::{
-    NI_ACT_BTN, NI_ACT_DISMISS, NI_ACT_OPEN, NI_FSKIP, NI_MEDIA, NI_PMSTOP, NI_PMTOG, NI_SEEK, NI_SYS,
-};
+use super::ids::{NI_ACT_BTN, NI_ACT_DISMISS, NI_ACT_OPEN, NI_FSKIP, NI_MEDIA, NI_PMSTOP, NI_PMTOG, NI_SEEK, NI_SYS};
 use super::parts::{
-    nt_bar, nt_button, nt_card, nt_fit, nt_hit, nt_hover, nt_knob, nt_load_color, nt_round_btn, nt_sign,
-    nt_text_r, nt_wstr,
+    nt_bar, nt_button, nt_card, nt_fit, nt_hit, nt_hover, nt_knob, nt_load_color, nt_round_btn, nt_sign, nt_text_r,
+    nt_wstr,
 };
-use super::song::{
-    nt_has_media, nt_lyric_line, nt_media_meta, nt_mmss, nt_timeline, nt_tint, nt_tone, nt_transport,
-};
+use super::song::{nt_has_media, nt_lyric_line, nt_media_meta, nt_mmss, nt_timeline, nt_tint, nt_tone, nt_transport};
 use super::state::{NOTCH, nt_local_time};
 
 // Media card: cover, title, timeline and buttons in the cover's colour. Without media: a clock with the date.

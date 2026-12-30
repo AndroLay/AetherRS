@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use aether_core::few::SortFew;
 use crate::widget_logic as wl;
-use crate::base_prelude::*;
+use crate::prelude::*;
 use super::feeds::{Drive, Photo, extra, tick_now};
 
 pub(super) fn load_drives() -> bool {
@@ -71,7 +71,7 @@ pub(super) fn load_recents() -> bool {
 
 /// `[widgets] photos`, or the user's Pictures folder.
 pub(super) fn photo_folder() -> String {
-    let set = crate::core_c1::ini_string("widgets", "photos", "", 260);
+    let set = crate::prefs::ini_string("widgets", "photos", "", 260);
     if !set.trim().is_empty() && std::path::Path::new(set.trim()).is_dir() {
         return set.trim().to_string();
     }

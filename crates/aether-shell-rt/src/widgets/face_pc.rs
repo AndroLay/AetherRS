@@ -1,11 +1,13 @@
 //! The state of the PC: load, network, storage, battery.
 
 use crate::widget_logic as wl;
-use crate::base_prelude::*;
+use crate::battery::{BAT, CHARGING, HAS_BAT};
+use crate::drawing::{TF_GLYPH, TF_GLYPH_LG, TF_GLYPH_SM, fill_rr, glyph, rf};
+use crate::network::{NET, NET_BOTH, NET_ETH, NET_WIFI, SSID};
+use crate::sys_metrics::{CPU, GPU, RAM};
+use crate::win::sf;
 use super::feeds::{Feed, extra, feed_want, tick_now};
-use super::kit::{
-    Al, BLUE, BOLD, Cx, GREEN, ORANGE, RED, REG, SEMI, TEAL, VIOLET, col, disc, fade, gauge, graph,
-};
+use super::kit::{Al, BLUE, BOLD, Cx, GREEN, ORANGE, RED, REG, SEMI, TEAL, VIOLET, col, disc, fade, gauge, graph};
 use super::samples::{HIST_LEN, hist};
 
 /// Developer Information widget (OS build, live CPU/RAM, uptime, quick developer tools).

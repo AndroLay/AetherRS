@@ -1,7 +1,8 @@
 //! How often and when a program was opened from Start. Only on this PC.
 
 use aether_core::few::SortFew;
-use crate::shell::prelude::*;
+use aether_shell_rt::prelude::*;
+use super::state::ST_HITS_Q;
 
 /// Apps opened from Start: name in lower case, how often, and the last day (days since 1970). Kept in HKCU, at most
 /// `USED_MAX`, only on this PC.

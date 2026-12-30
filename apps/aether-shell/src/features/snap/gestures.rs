@@ -1,10 +1,9 @@
 //! The gesture thread: a hidden message window (HWND_MESSAGE) with Raw Input for usage page 0x0D, usage 0x05.
 //! gesture_logic decides (w12_gest_feed, w12_gest_lift, w12_ptp_add), and the result goes to TK_MSG as WM_W12_TASK.
-use crate::shell::prelude::*;
 use std::ffi::c_void;
 use windows::Win32::Devices::HumanInterfaceDevice::{
-    HidP_GetButtonCaps, HidP_GetCaps, HidP_GetUsageValue, HidP_GetUsages, HidP_GetValueCaps, HidP_Input,
-    HIDP_BUTTON_CAPS, HIDP_CAPS, HIDP_STATUS_SUCCESS, HIDP_VALUE_CAPS, PHIDP_PREPARSED_DATA,
+    HIDP_BUTTON_CAPS, HIDP_CAPS, HIDP_STATUS_SUCCESS, HIDP_VALUE_CAPS, HidP_GetButtonCaps, HidP_GetCaps,
+    HidP_GetUsageValue, HidP_GetUsages, HidP_GetValueCaps, HidP_Input, PHIDP_PREPARSED_DATA,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
@@ -12,8 +11,16 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::{
     GetRawInputData, GetRawInputDeviceInfoW, GetRawInputDeviceList, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE,
-    RAWINPUTDEVICELIST, RAWINPUTHEADER, RID_DEVICE_INFO, RID_INPUT, RIDEV_DEVNOTIFY, RIDEV_INPUTSINK,
-    RIDEV_REMOVE, RIDI_DEVICEINFO, RIDI_PREPARSEDDATA, RIM_TYPEHID, RegisterRawInputDevices,
+    RAWINPUTDEVICELIST, RAWINPUTHEADER, RIDEV_DEVNOTIFY, RIDEV_INPUTSINK, RIDEV_REMOVE, RIDI_DEVICEINFO,
+    RIDI_PREPARSEDDATA, RID_DEVICE_INFO, RID_INPUT, RIM_TYPEHID, RegisterRawInputDevices,
+};
+use aether_shell_rt::ids::WM_W12_TASK;
+use aether_shell_rt::prefs::ini_int;
+use aether_shell_rt::prelude::*;
+use crate::features::task_requests::{TK_DESK_GO, TK_GEST_DOWN, TK_GEST_UP, TK_MSG, TK_SW_COMMIT, TK_SW_STEP};
+use crate::gesture_logic::{
+    W12G_DESK_NEXT, W12G_DESK_PREV, W12G_DOWN, W12G_SW_COMMIT, W12G_SW_STEP_BACK, W12G_SW_STEP_FWD, W12G_UP, W12Gest,
+    W12PtpContact, W12PtpFrame, W12_GEST_DEFAULT, w12_gest_feed, w12_gest_lift, w12_ptp_add,
 };
 
 const GEST_TMR_LIFT: usize = 1; // one-time timer: lift the fingers when no frame arrives within liftMs

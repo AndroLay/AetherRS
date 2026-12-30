@@ -1,7 +1,21 @@
 //! What a click on an item does.
 
-use crate::shell::prelude::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
+use aether_shell_rt::bar::{
+    ITEMS, IT_APP, IT_BAT, IT_BELL, IT_CHEV, IT_CLOCK, IT_MEDIA_MAIN, IT_MEDIA_NEXT, IT_MEDIA_PLAY, IT_MEDIA_PREV,
+    IT_NET, IT_NOTE, IT_SEARCH, IT_START, IT_TASKVIEW, IT_TCLOCK, IT_USB, IT_VOL, NBOTTOM, NITEMS, NOTE_APP, PILLS,
+    PN_BATT, PN_CAL, PN_QS, PN_START, PN_WIFI,
+};
+use aether_shell_rt::ids::T_QUIET;
+use aether_shell_rt::media::{focus_media_source, media_cmd};
+use aether_shell_rt::prefs::ini_string;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::session::{QUIET, SHELL_MODE};
+use aether_shell_rt::win::{send_keys, set_timer};
+use crate::features::dock::state::{BOUNCE_KEY, BOUNCE_START};
+use crate::features::panel::panel_toggle;
+
 /// Command line of process `pid` (re-exported from `aether_core::proc`).
 pub use aether_core::proc::process_cmdline;
 
@@ -101,10 +115,10 @@ pub fn activate_item(idx: i32, middle: bool) {
             }
         }
         IT_CHEV => crate::features::tray::toggle(ax, ay),
-        crate::shell::state::IT_STAT | crate::shell::state::IT_WEATHER | crate::shell::state::IT_SPEED..=crate::shell::state::IT_TITLE => crate::shell::widgets::bar_widget_click(it.ty, ax, ay),
+        aether_shell_rt::bar::IT_STAT | aether_shell_rt::bar::IT_WEATHER | aether_shell_rt::bar::IT_SPEED..=aether_shell_rt::bar::IT_TITLE => crate::shell::widgets::bar_widget_click(it.ty, ax, ay),
         IT_USB => crate::features::usb::menu(ax, ay),
-        crate::shell::state::IT_PRINTER => crate::features::printers::menu(ax, ay, false),
-        crate::shell::state::IT_KBD => crate::features::kbd::menu(ax, ay),
+        aether_shell_rt::bar::IT_PRINTER => crate::features::printers::menu(ax, ay, false),
+        aether_shell_rt::bar::IT_KBD => crate::features::kbd::menu(ax, ay),
         IT_MEDIA_MAIN => focus_media_source(),
         IT_MEDIA_PREV => media_cmd(0, "dock"),
         IT_MEDIA_PLAY => media_cmd(1, "dock"),

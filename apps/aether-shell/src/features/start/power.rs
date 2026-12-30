@@ -2,17 +2,27 @@
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Security::{
-    AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED,
-    TOKEN_ACCESS_MASK, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+    AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED, TOKEN_ACCESS_MASK,
+    TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
 };
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Shutdown::{
-    EWX_LOGOFF, EWX_POWEROFF, EWX_REBOOT, EWX_SHUTDOWN, EXIT_WINDOWS_FLAGS, ExitWindowsEx,
-    SHTDN_REASON_FLAG_PLANNED, SHTDN_REASON_MAJOR_OTHER, SHTDN_REASON_MINOR_OTHER, SHUTDOWN_REASON,
+    EWX_LOGOFF, EWX_POWEROFF, EWX_REBOOT, EWX_SHUTDOWN, EXIT_WINDOWS_FLAGS, ExitWindowsEx, SHTDN_REASON_FLAG_PLANNED,
+    SHTDN_REASON_MAJOR_OTHER, SHTDN_REASON_MINOR_OTHER, SHUTDOWN_REASON,
 };
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::PCWSTR;
-use crate::shell::prelude::*;
+use aether_shell_rt::drawing::{TF_B, TF_GLYPH_MD, TF_SSC, TF_SUB, fill_rr, glyph, stroke_rr, text};
+use aether_shell_rt::hooks::panel_close;
+use aether_shell_rt::mica::surface;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::sf;
+use crate::features::panel_area::{pan_hit, pan_hover};
+use crate::features::panel_area::ids::{
+    PAN_ID_START_DISMISS, PAN_ID_START_NO, PAN_ID_START_OFF, PAN_ID_START_PMENU, PAN_ID_START_RESTART,
+    PAN_ID_START_SLEEP, PAN_ID_START_UPD_OFF, PAN_ID_START_UPD_RESTART, PAN_ID_START_WINDOWS, PAN_ID_START_YES,
+};
 use super::state::START;
 
 /// The power menu.

@@ -10,12 +10,17 @@ mod window;
 
 use std::cell::RefCell;
 use std::time::Instant;
-
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-
-use super::panel_area::{self, Ask};
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{PAN, PANEL_OPEN, PN_QS, PN_START};
+use aether_shell_rt::drawing::release_mem;
+use aether_shell_rt::ids::{T_NL, T_NL_ICON};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::FULLSCREEN_START_PEEK;
+use aether_shell_rt::theme::MICA_FULLSCREEN_SNAPSHOT;
+use aether_shell_rt::win::{HI, send_keys, set_timer, trim_soon};
+use crate::features::panel_area::ids::{PAN_DRAG, PAN_HOV};
 use state::State;
+use super::panel_area::{self, Ask};
 
 pub use state::place_panel_rect;
 pub use window::register_class;
@@ -238,13 +243,6 @@ pub fn panel_toggle(id: i32, anchor_x: i32, bar_top: i32) {
     // close another open panel first: a pill doesn't activate its window, so there is no WM_ACTIVATE
     panel_close();
     panel_open(id, anchor_x, bar_top);
-}
-
-/// Actions that close the panel and then open something else (Settings, a program, a shortcut).
-pub fn pan_uri(uri: &str) {
-    panel_close();
-    // shell mode: Store apps and Settings without Explorer when possible
-    crate::shell::open::shell_open(uri);
 }
 
 pub fn pan_keys(k1: u16, k2: u16, k3: u16) {

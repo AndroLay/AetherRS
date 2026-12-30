@@ -7,10 +7,12 @@ mod state;
 mod view;
 
 use std::cell::RefCell;
-
 use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
-
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::PAN;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::DIR;
+use aether_shell_rt::win::{s, w12_invalidate};
+use crate::features::panel_area;
 use crate::features::quick_settings::pages;
 use crate::sync::SyncCell;
 use crate::wide::{pcw, to_wide_z};

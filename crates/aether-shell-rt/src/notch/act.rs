@@ -1,15 +1,17 @@
 //! What a click does.
 
 use std::io::Write;
-use crate::base_prelude::*;
+use crate::media::{focus_media_source, media_cmd, media_seek};
+use crate::notch::state::{HUD_MSG, NTT_HOME, NTT_NOTES, NTT_TIMER, NT_HUD, NT_OPEN};
+use crate::prefs::{NOTCH_ALWAYS, NOTCH_LIVE, NOTCH_LYRICS, NOTCH_MEDIA_TEMP, ini_write};
+use crate::prelude::*;
 use super::downloads_tab::nt_down_act;
 use super::focus::{focus_act, focus_step, focus_typed_done, pm_toggle};
 use super::ids::{
-    NI_ACT_BTN, NI_ACT_DISMISS, NI_ACT_OPEN, NI_BAT, NI_BODY, NI_CAL_EV, NI_CAL_FEEDS, NI_CAL_NEXT,
-    NI_CAL_PREV, NI_CAL_SYNC, NI_CAL_TODAY, NI_FDOWN, NI_FSKIP, NI_FUP, NI_FVAL, NI_MEDIA, NI_MUTE, NI_NET,
-    NI_NEXT, NI_NOTECLEAR, NI_NOTECOPY, NI_NOTEDEL, NI_NOTEFILE, NI_NOTEROW, NI_PMGO, NI_PMSTOP, NI_PMTOG,
-    NI_PREV, NI_RING, NI_SEEK, NI_SET, NI_SYS, NI_SYS_ALWAYS, NI_SYS_LYR, NI_SYS_MEDIA, NI_SYS_MEDTEMP,
-    NI_TAB, NTT_CAL, NTT_DOWN, NTT_NOTIF,
+    NI_ACT_BTN, NI_ACT_DISMISS, NI_ACT_OPEN, NI_BAT, NI_BODY, NI_CAL_EV, NI_CAL_FEEDS, NI_CAL_NEXT, NI_CAL_PREV,
+    NI_CAL_SYNC, NI_CAL_TODAY, NI_FDOWN, NI_FSKIP, NI_FUP, NI_FVAL, NI_MEDIA, NI_MUTE, NI_NET, NI_NEXT, NI_NOTECLEAR,
+    NI_NOTECOPY, NI_NOTEDEL, NI_NOTEFILE, NI_NOTEROW, NI_PMGO, NI_PMSTOP, NI_PMTOG, NI_PREV, NI_RING, NI_SEEK, NI_SET,
+    NI_SYS, NI_SYS_ALWAYS, NI_SYS_LYR, NI_SYS_MEDIA, NI_SYS_MEDTEMP, NI_TAB, NTT_CAL, NTT_DOWN, NTT_NOTIF,
 };
 use super::notes::{note_clear_all, note_delete_recent, nt_copy, nt_note_path, nt_notes_load};
 use super::open::{nt_close, nt_open};
@@ -85,7 +87,7 @@ pub(super) fn nt_act(id: i32) {
             let target_tab = if st == NT_HUD && NOTCH.hud.kind.get() == HUD_MSG {
                 if NOTCH.msg.glyph.get() == 0xE787 { NTT_CAL } else { NTT_TIMER }
             } else {
-                crate::state::NOTCH_PAGES.borrow().first().map_or(NTT_HOME, |i| PAGES[*i].1)
+                crate::prefs::NOTCH_PAGES.borrow().first().map_or(NTT_HOME, |i| PAGES[*i].1)
             };
             nt_open(target_tab);
         }

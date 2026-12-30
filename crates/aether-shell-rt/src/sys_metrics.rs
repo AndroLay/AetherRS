@@ -5,22 +5,22 @@
 
 use std::cell::Cell;
 use std::ffi::c_void;
-
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Performance::{
-    PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW,
-    PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY,
+    PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PdhAddEnglishCounterW, PdhCloseQuery,
+    PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
-
-use super::state::CPU;
+use windows::core::PCWSTR;
 use crate::sync::SyncCell;
 use crate::wide::{pcw, to_wide_z};
 
 const PDH_MORE_DATA: u32 = 0x8000_07D2;
 
+pub static CPU: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
+/// The notch or a widget already asks for new numbers.
+pub static SYS_TIMER: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static RAM: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
 pub static GPU: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
 pub static CPU_IDLE: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));

@@ -2,7 +2,9 @@
 
 use aether_schema::widget_catalog::BUILTIN_WIDGETS;
 use aether_widget_sdk::{NO_POS, WidgetCorners, WidgetStyle, WidgetSurface};
-use crate::base_prelude::*;
+use crate::prelude::*;
+use crate::theme::LIGHT;
+use crate::win::{sync_popup_menu_theme, w12_invalidate};
 use super::backdrop::ACCENT_PRESETS;
 use super::board::{wg_id_for_pill, wg_slot_idx, widgets_save};
 use super::change::wg_set_enabled;

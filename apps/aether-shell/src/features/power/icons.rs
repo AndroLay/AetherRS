@@ -1,6 +1,10 @@
 //! The icons of the battery panel, drawn as lines.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::battery::BAT;
+use aether_shell_rt::drawing::{BR, D2D, RT, fill_rr, rf, rgba, set_color};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::LIGHT;
+use aether_shell_rt::win::sf;
 
 // A 1.5 dip line. Points count from the center (cx, cy) with scale s (half the icon's box).
 
@@ -161,7 +165,7 @@ pub(super) fn battery(l: f32, cy: f32, w: f32, h: f32, charging: bool) {
     } else {
         rgba(232, 235, 250, 0.78)
     };
-    let body = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
+    let body = aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT {
         rect: rf(l + 1.0, t + 1.0, r - 1.0, b - 1.0),
         radiusX: rad,
         radiusY: rad,

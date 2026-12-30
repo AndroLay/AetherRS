@@ -7,17 +7,22 @@
 //! - Smooth 110ms fade-in entrance (timer auto-stops immediately after fade completes -> 0% idle CPU)
 //! - Cascading flyout submenus with TME_LEAVE clean hover reset and full keyboard navigation
 
-use crate::shell::prelude::*;
 use std::ffi::c_void;
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
+use windows::Win32::Graphics::Dwm::{DWMWINDOWATTRIBUTE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{BeginPaint, BitBlt, EndPaint, PAINTSTRUCT, SRCCOPY};
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, KillTimer, LoadCursorW, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer,
-    ShowWindow, IDC_ARROW, LWA_ALPHA, SW_SHOWNOACTIVATE, WA_INACTIVE, WM_ACTIVATE, WM_ERASEBKGND,
-    WM_CANCELMODE, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER,
-    WS_EX_LAYERED,
+    DestroyWindow, IDC_ARROW, KillTimer, LWA_ALPHA, LoadCursorW, SW_SHOWNOACTIVATE, SetForegroundWindow,
+    SetLayeredWindowAttributes, SetTimer, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CANCELMODE, WM_ERASEBKGND,
+    WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WS_EX_LAYERED,
 };
+use aether_shell_rt::drawing::{
+    BR, MEMDC, RT, TF_GLYPH, TF_S, TF_XS, TF_XSC, ensure_mem, fill_rr, glyph, rf, rgba, set_color, text,
+};
+use aether_shell_rt::mica::{mica_begin, mica_fill};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::{LIGHT, PALETTE, Palette};
+use aether_shell_rt::win::{HI, MSG, s, sf};
 
 const MAIN_CLS: PCWSTR = w!("AetherRSDeskMenuMain");
 const SUB_CLS: PCWSTR = w!("AetherRSDeskMenuSub");
@@ -644,7 +649,7 @@ fn draw_row_icon(icon: IconStyle, cx: f32, cy: f32, enabled: bool, pal: &Palette
             fill_rr(cx - hw, cy - hh, cx + hw, cy + hh, sf(3.0), rgba(28, 30, 36, 1.0), 1.0);
             if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
                 set_color(rgba(255, 255, 255, 0.22), 1.0);
-                let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
+                let rr = aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT {
                     rect: rf(cx - hw + 0.5, cy - hh + 0.5, cx + hw - 0.5, cy + hh - 0.5),
                     radiusX: sf(2.5),
                     radiusY: sf(2.5),
@@ -666,7 +671,7 @@ fn draw_row_icon(icon: IconStyle, cx: f32, cy: f32, enabled: bool, pal: &Palette
             fill_rr(cx - rad, cy - rad, cx + rad, cy + rad, rad, pal.accent_soft, 1.0);
             if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
                 set_color(pal.accent, 0.72);
-                let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
+                let rr = aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT {
                     rect: rf(cx - rad + 0.5, cy - rad + 0.5, cx + rad - 0.5, cy + rad - 0.5),
                     radiusX: rad - 0.5,
                     radiusY: rad - 0.5,

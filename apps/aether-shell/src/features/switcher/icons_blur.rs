@@ -1,12 +1,17 @@
 //! Large icons and the blurred background of the Alt+Tab panel.
 
-use super::state::{lists, ov};
-use crate::shell::prelude::*;
-use crate::switcher_logic as alt;
 use windows::Win32::Graphics::Imaging::IWICBitmapSource;
+use aether_shell_rt::drawing::{RT_GEN, d2d_bitmap_bgra};
+use aether_shell_rt::icons::{Icon, draw_icon_at, icon_free, window_icon_src};
+use aether_shell_rt::prefs::ALT_STYLE;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::win::sf;
+use crate::switcher_logic as alt;
+use super::alttab_draw::SW_BIG_ICON0;
 use super::cards::OvItem;
 use super::draw::{ov_render, ov_rr};
-use super::alttab_draw::SW_BIG_ICON0;
+use super::state::{OV_SWITCH, lists, ov};
 
 /// The blurred background of the Alt+Tab panel (premultiplied BGRA, the size of `Overlay::rc`). Empty = no blur.
 static SW_BLUR: SyncCell<RefCell<Vec<u8>>> = SyncCell::new(RefCell::new(Vec::new()));

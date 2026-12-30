@@ -4,13 +4,23 @@ use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::Shell::{CMF_EXTENDEDVERBS, CMF_NORMAL};
 use aether_shell_core::menu_link::What;
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{PAN, PANEL_OPEN, PN_START};
+use aether_shell_rt::hooks::panel_close;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::win::s;
+use crate::features::panel_area::pan_hit_at;
+use crate::features::panel_area::ids::{
+    PAN_ID_START_ALL_APP, PAN_ID_START_ALL_MENU, PAN_ID_START_PIN, PAN_ID_START_REC, PAN_ID_START_RES, PAN_MARGIN,
+    START_CONTEXT_MENU_OPEN,
+};
+use crate::ui_logic::{W12StartContextRef, W12_CTX_APP, W12_CTX_SEARCH_RESULT, w12_start_context_from_hit};
 use super::all_apps::{st_all_app_parsing_name, st_all_len};
 use super::app_menu::{ctx_app, menu_build, menu_run, take_own_verbs};
 use super::home_keys::HOME_REC_MAX;
 use super::index::st_idx_target;
 use super::results::{ST_HIT_APP_INDEX, ST_HIT_APP_LIST, ST_HIT_FILE, StHit, st_fs_result, st_wide_to_string};
-use super::state::START;
+use super::state::{START, ST_ALL_APPS_MODE, ST_Q_LEN};
 
 /// Menu messages passed on by Start's window procedure. True when handled.
 pub fn start_context_menu_message(_h: HWND, m: u32, wp: WPARAM, _lp: LPARAM, result: &mut LRESULT) -> bool {

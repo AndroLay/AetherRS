@@ -2,7 +2,7 @@
 
 use aether_widget_sdk::{BoardConfig, WidgetBoard, WidgetSpec};
 use aether_widget_sdk::edit::History;
-use crate::base_prelude::*;
+use crate::prelude::*;
 use super::act::ActionHit;
 use super::bar_edit::BarEditState;
 use super::face_calendar::MonthState;

@@ -1,13 +1,12 @@
 //! Renaming in place, in an edit box over the name.
 
-use crate::shell::prelude::*;
-use windows::Win32::UI::Shell::{
-    DefSubclassProc, ILClone, ILFree, RemoveWindowSubclass, SetWindowSubclass, SHGDNF,
-};
-use super::state::{Rename, desk_hwnd, state, state_mut};
-use super::items::{SHGDN_FOREDITING, SHGDN_INFOLDER, desktop_folder, display_name};
-use super::icons::schedule_reload;
+use windows::Win32::UI::Shell::{DefSubclassProc, ILClone, ILFree, RemoveWindowSubclass, SHGDNF, SetWindowSubclass};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::HI;
 use super::draw::{invalidate_all, invalidate_icon};
+use super::icons::schedule_reload;
+use super::items::{SHGDN_FOREDITING, SHGDN_INFOLDER, desktop_folder, display_name};
+use super::state::{Rename, desk_hwnd, state, state_mut};
 
 /// Message to the desktop window: renaming is done (wParam 1 = save).
 pub const WM_DESK_RENAME_END: u32 = WM_APP + 0x3D2;

@@ -1,12 +1,14 @@
 //! Win+comma: a look at the desktop while the Windows key is held.
 
 use windows::Win32::Graphics::Dwm::{
-    DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties, DWM_THUMBNAIL_PROPERTIES,
-    DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_SOURCECLIENTAREAONLY,
-    DWM_TNP_VISIBLE,
+    DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE,
+    DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DwmRegisterThumbnail, DwmUnregisterThumbnail,
+    DwmUpdateThumbnailProperties,
 };
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use crate::shell::prelude::*;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::DESK;
+use aether_shell_rt::win::HI;
 
 // Topmost window holding a DWM thumbnail of the AetherRS desktop (DESK). Source: g_hkPeekWnd, g_hkPeekTh, g_hkPeekT0.
 static HK_PEEK_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));

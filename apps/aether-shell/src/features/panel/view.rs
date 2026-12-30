@@ -1,10 +1,15 @@
 //! Where the panel stands and how it is drawn: glass, shadow, content, and its rise into place.
 
 use std::time::Instant;
-
-use super::{boost_set, contents, state, uia, with};
+use aether_shell_rt::bar::{PAN, PANEL_OPEN, PN_START, layer_present};
+use aether_shell_rt::drawing::{MEMDC, RT, create_target, ensure_mem, fill_rr};
+use aether_shell_rt::mica::mica_begin;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::{s, sf, w12_invalidate};
 use crate::features::panel_area;
-use crate::shell::prelude::*;
+use crate::features::panel_area::ids::{PAN_EDGE, PAN_GAP, PAN_MARGIN, PAN_RADIUS, PAN_RISE};
+use super::{boost_set, contents, state, uia, with};
 
 /// Room around the content for its shadow.
 pub(super) fn margin() -> i32 {

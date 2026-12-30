@@ -1,7 +1,11 @@
 //! What a click on a widget does.
 
 use crate::widget_logic as wl;
-use crate::base_prelude::*;
+use crate::bar::{FLY, MARGIN_B, PILLS, PN_CAL};
+use crate::media::{media_cmd, media_seek};
+use crate::prelude::*;
+use crate::session::{DIR, RAD_WIFI};
+use crate::win::{s, send_keys, w12_invalidate};
 use super::board::{
     ensure_slot_vecs, wg_id_for_pill, wg_scale, wg_slot_idx, widgets_ini_path, widgets_save, write_atomic,
 };

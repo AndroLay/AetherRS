@@ -1,7 +1,7 @@
 //! Windows of other programs: going to one, closing, minimizing and hiding it. Windows refuses this for programs that
 //! run as administrator, and then the person is told instead of nothing happening.
 
-use super::prelude::*;
+use aether_shell_rt::prelude::*;
 
 /// Ask a window to close. False = Windows did not deliver it.
 pub fn close(h: HWND) -> bool {

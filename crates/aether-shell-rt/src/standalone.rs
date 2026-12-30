@@ -6,47 +6,55 @@
 //! - Automatically defers if full `aethershell.exe` is already running (`AetherRSShellSingleInstance`).
 //! - Supports `--exit` for clean headless shutdown.
 
-use windows::core::{w, IUnknown, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, D2D1_FACTORY_TYPE_SINGLE_THREADED, ID2D1Factory};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, ID2D1Factory, D2D1_FACTORY_TYPE_SINGLE_THREADED};
-use windows::Win32::Graphics::DirectWrite::{DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED};
+use windows::Win32::Graphics::DirectWrite::{DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory};
 use windows::Win32::Graphics::Imaging::{CLSID_WICImagingFactory, IWICImagingFactory};
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS};
-use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_SINGLETHREADED};
-use windows::Win32::UI::HiDpi::{GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::System::WinRT::{RO_INIT_SINGLETHREADED, RoInitialize};
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, SetProcessDpiAwarenessContext,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{IUnknown, PCWSTR, w};
 use windows_numerics::Matrix3x2;
 
 // Explicit lean imports ONLY (no `super::prelude::*`!) so `aetherisland.exe` and `aetherwidgets.exe`
 // never accidentally link Taskbar, Start Menu, Quick Settings, Overlay, Snap, or Hotkeys.
-use super::core_c1::{
-    battery_update, clock_update, create_formats, create_target, ensure_mem, fill_rr, glyph,
-    kill_timer, load_settings, load_theme, media_event, media_tick_shared, net_init, net_update,
-    rgba, set_timer, sf, volume_attach, PALETTE,
-};
-use super::pill_state::{layer_present, Pill, PILLS, WG_PILL};
+use crate::battery::battery_update;
+use crate::clock::clock_update;
+use crate::drawing::{create_formats, create_target, ensure_mem, fill_rr, glyph, rgba};
+use crate::win::{kill_timer, set_timer, sf};
+use crate::settings::load_settings;
+use crate::theme::{load_theme, PALETTE};
+use crate::media::{media_event, media_tick_shared};
+use crate::network::{net_init, net_update};
+use crate::volume::volume_attach;
+use crate::bar::{layer_present, Pill, PILLS, WG_PILL};
 
 fn wg_scale(pi: i32) -> f32 {
     let k = super::widgets::wg_slot_idx(pi);
     if k < 0 {
         1.0
     } else {
-        super::state::WG_SCALE.get().get(k as usize).copied().unwrap_or(1.0)
+        crate::bar::WG_SCALE.get().get(k as usize).copied().unwrap_or(1.0)
     }
 }
 use super::hooks;
-use super::state::{
-    APPS_TXT, D2D, DIR, DPI, DW, HI, INI, LIGHT, MAXPILLS, MEMDC, MSG, MUTE, NOTCH_HUD, NOTCH_ON,
-    P_CAL, P_SYS, RT, TF_GLYPH_SM, T_CLOCK, T_MEDIA, T_STATUS, T_SYSW, T_TRIM, T_WGSEC, VOL,
-    WG_HOVER, WIC, WIDGETS, WM_AETHER_SETTINGS, WM_NETCHG, WM_VOLCHG, WM_W12_CALSYNC,
-    WM_W12_ISLAND, WM_W12_LYRIC, WM_W12_MEDIAEV, WM_W12_NOTIF, WM_W12_WIDGET_IPC,
-};
+use crate::session::{APPS_TXT, DIR, INI, WM_AETHER_SETTINGS};
+use crate::drawing::{D2D, DW, MEMDC, RT, TF_GLYPH_SM, WIC};
+use crate::win::{DPI, HI, MSG};
+use crate::theme::LIGHT;
+use crate::bar::{MAXPILLS, P_CAL, P_SYS, WG_HOVER};
+use crate::volume::{MUTE, VOL};
+use crate::prefs::{NOTCH_HUD, NOTCH_ON, WIDGETS};
+use crate::ids::{T_CLOCK, T_MEDIA, T_STATUS, T_SYSW, T_TRIM, T_WGSEC, WM_NETCHG, WM_VOLCHG, WM_W12_CALSYNC, WM_W12_ISLAND, WM_W12_LYRIC, WM_W12_MEDIAEV, WM_W12_NOTIF, WM_W12_WIDGET_IPC};
 #[cfg(debug_assertions)]
-use super::state::{PN_BATT, PN_CAL, PN_QS, PN_START, THEME_PREF};
+use crate::prefs::THEME_PREF;
 
 const ISLAND_CLS: PCWSTR = w!("AetherIslandStandaloneMsg");
 const WIDGETS_CLS: PCWSTR = w!("AetherWidgetsStandaloneMsg");

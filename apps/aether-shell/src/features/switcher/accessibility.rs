@@ -3,19 +3,19 @@
 //! Child id 0 = the panel (LIST); children 1..=n = cards (LISTITEM) in the order of `Lists::items`. Only for Alt+Tab. A
 //! client (e.g. a screen reader) gets it through WM_GETOBJECT.
 
-use super::state::{lists, ov};
-use crate::shell::prelude::*;
-use windows::core::BSTR;
 use windows::Win32::System::Com::{
-    CoInitializeEx, IDispatch, IDispatch_Impl, ITypeInfo, COINIT_APARTMENTTHREADED, DISPATCH_FLAGS,
-    DISPPARAMS, EXCEPINFO,
+    COINIT_APARTMENTTHREADED, CoInitializeEx, DISPATCH_FLAGS, DISPPARAMS, EXCEPINFO, IDispatch, IDispatch_Impl,
+    ITypeInfo,
 };
 use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_I4};
 use windows::Win32::UI::Accessibility::{IAccessible, IAccessible_Impl, LresultFromObject, NotifyWinEvent};
+use windows::core::BSTR;
+use aether_shell_rt::prelude::*;
+use super::alttab::{at_reset_active, sw_commit, sw_select};
 use super::cards::sw_label;
 use super::draw::{ov_pt_in, ov_render};
 use super::input::ov_hit_item;
-use super::alttab::{at_reset_active, sw_commit, sw_select};
+use super::state::{OV_SWITCH, lists, ov};
 
 const ACC_OBJID_CLIENT: i32 = -4;
 const ACC_CHILDID_SELF: i32 = 0;

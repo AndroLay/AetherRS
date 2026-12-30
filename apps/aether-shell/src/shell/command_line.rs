@@ -1,7 +1,10 @@
 //! What `aethershell.exe` can be asked on the command line while another one is running.
 
 use windows::Win32::System::Threading::Sleep;
-use super::prelude::*;
+use aether_shell_rt::bar::{MODE_CLASSIC, MODE_DOCK, MODE_SEGMENTED};
+use aether_shell_rt::ids::{WM_PEEK, WM_SETMODE, WM_W12_DIAG};
+use aether_shell_rt::prelude::*;
+use crate::diag::w12_diag_parse_cmd;
 
 /// The message window of an AetherRS that is already running; null when there is none.
 pub fn find_msg_window() -> HWND {
@@ -28,7 +31,7 @@ pub(super) fn read() -> Result<(String, i32), i32> {
         } else if has("classic") {
             MODE_CLASSIC
         } else if has("split") {
-            super::state::MODE_SPLIT
+            aether_shell_rt::bar::MODE_SPLIT
         } else {
             MODE_SEGMENTED
         };

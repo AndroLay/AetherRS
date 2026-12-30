@@ -1,18 +1,18 @@
 //! What is on the desktop: the shell's Desktop namespace (the user's and the public Desktop together). Names follow the
 //! setting that hides extensions; system icons follow "Desktop icon settings" (HideDesktopIcons\NewStartPanel).
 
-use aether_core::few::SortFew;
-use crate::shell::prelude::*;
 use std::ffi::c_void;
 use std::mem::zeroed;
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::{
-    IEnumIDList, IShellFolder, ILFree, SHGetDesktopFolder, SHGetKnownFolderPath, StrCmpLogicalW, StrRetToStrW,
-    FOLDERID_Desktop, FOLDERID_PublicDesktop, KF_FLAG_DEFAULT, SHGDNF,
+    FOLDERID_Desktop, FOLDERID_PublicDesktop, IEnumIDList, ILFree, IShellFolder, KF_FLAG_DEFAULT, SHGDNF,
+    SHGetDesktopFolder, SHGetKnownFolderPath, StrCmpLogicalW, StrRetToStrW,
 };
-use super::state::{SFGAO_FILESYSTEM, SFGAO_FOLDER, SFGAO_LINK, SFGAO_STREAM, desk_hwnd};
+use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
+use aether_core::few::SortFew;
+use aether_shell_rt::prelude::*;
 use super::icons::desk_icons_hidden;
+use super::state::{SFGAO_FILESYSTEM, SFGAO_FOLDER, SFGAO_LINK, SFGAO_STREAM, desk_hwnd};
 
 pub(super) const RECYCLE_CLSID: &str = "{645FF040-5081-101B-9F08-00AA002F954E}";
 /// Most icons, so that the grid doesn't run far off the screen.

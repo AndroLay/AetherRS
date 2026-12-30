@@ -1,13 +1,16 @@
 //! Moving an icon to another place on the taskbar.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{ITEMS, MAXAPPS};
+use aether_shell_rt::programs::save_apps;
+use crate::features::dock::state::{SETTLE_APP, SETTLE_K};
+
 /// The widget being pressed or dragged; -1 = none.
 use std::cell::Cell;
 use crate::sync::SyncCell;
-use crate::shell::state::{MAXITEMS, NITEMS};
-use crate::shell::core_c1::APPS;
-use crate::shell::state::IT_APP;
-use crate::shell::state::DRAG_ITEM;
+use aether_shell_rt::bar::{MAXITEMS, NITEMS};
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::bar::IT_APP;
+use crate::features::dock::state::DRAG_ITEM;
 /// Command line of process `pid` (re-exported from `aether_core::proc`).
 pub use aether_core::proc::process_cmdline;
 

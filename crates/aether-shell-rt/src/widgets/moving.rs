@@ -1,7 +1,11 @@
 //! Edit mode: moving and resizing with the mouse, and with the keys.
 
 use aether_widget_sdk::WidgetBoard;
-use crate::base_prelude::*;
+use crate::bar::{PILLS, WG_MODE, WG_PILL, WG_SCALE};
+use crate::prefs::WIDGETS;
+use crate::prelude::*;
+use crate::settings::save_settings;
+use crate::win::{s, sf};
 use super::bar::bar_here;
 use super::bar_shelf::bar_room;
 use super::board::{wg_id_for_pill, wg_scale, wg_slot_idx, widgets_save};

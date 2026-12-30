@@ -4,8 +4,13 @@ use windows::Win32::UI::Controls::{
     TOOLTIPS_CLASSW, TTF_ABSOLUTE, TTF_TRACK, TTM_ADDTOOLW, TTM_SETMAXTIPWIDTH, TTS_ALWAYSTIP, TTS_NOPREFIX,
     TTTOOLINFOW,
 };
+use aether_shell_rt::bar::{ANIM_WND, GLOW, NBOTTOM, PILLS, P_CAL, P_CLOCK, P_MEDIA, P_SYS, pills_ensure};
+use aether_shell_rt::ids::{WM_PEEK, WM_SETMODE, WM_W12_OPEN};
+use aether_shell_rt::prefs::NOTCH_ON;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::WM_AETHER_SETTINGS;
+use aether_shell_rt::win::{MSG, TIP, reg_class, s};
 use super::messages::msg_proc;
-use super::prelude::*;
 
 /// The classes of all windows of the shell but the notch.
 pub(super) fn register_classes() {

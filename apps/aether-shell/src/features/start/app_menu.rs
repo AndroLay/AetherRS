@@ -8,7 +8,13 @@ use windows::Win32::System::Registry::{
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::core::{PCWSTR, PWSTR};
 use aether_shell_core::menu_link::Entry;
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::PAN;
+use aether_shell_rt::hooks::panel_close;
+use aether_shell_rt::icons::icon_free;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::{APPS, resolve_entry};
+use aether_shell_rt::win::{MSG, w12_invalidate};
+use super::pan_uri;
 
 const ID_OPEN: u32 = 0x9001;
 const ID_ADMIN: u32 = 0x9002;

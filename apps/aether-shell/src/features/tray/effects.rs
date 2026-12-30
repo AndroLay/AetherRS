@@ -1,14 +1,16 @@
 //! Carries out what `update.rs` asked for, and the work around it that needs Windows. The state is never in use while
 //! Windows is called.
 
-use crate::shell::hooks::{apply_pills, invalidate_pills, tb};
+use aether_shell_rt::bar::FLY;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::WM_TASKBARCREATED;
+use aether_shell_rt::win::{s, w12_invalidate};
 use crate::features::bar_place::{opening_edge, reserved};
+use crate::shell::hooks::{apply_pills, invalidate_pills, tb};
 use crate::shell::monitors::target_monitor;
-use crate::shell::prelude::*;
-
+use super::{flyout, view, with};
 use super::state::{From, TrayIcon};
 use super::update::{Effect, Screen, Sizes};
-use super::{flyout, view, with};
 
 pub(super) fn window_of(icon: u32) -> HWND {
     HWND(icon as usize as *mut _)

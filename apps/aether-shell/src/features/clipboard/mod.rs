@@ -9,10 +9,8 @@ mod update;
 mod view;
 
 use std::cell::RefCell;
-
 use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
-
-use crate::shell::prelude::*;
+use aether_shell_rt::prelude::*;
 
 pub use effects::{paste_plain, paste_text};
 pub use panel::{register_class, toggle};

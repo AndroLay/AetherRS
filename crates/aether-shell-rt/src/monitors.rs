@@ -6,18 +6,16 @@
 //! - `1..N`: Specific 1-based monitor index from `EnumDisplayMonitors`
 //! Always degrades cleanly to primary monitor bounds if a monitor disconnects.
 
-use aether_core::few::SortFew;
-use windows::core::BOOL;
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, HDC, HMONITOR, MONITORINFO,
-    MONITOR_DEFAULTTOPRIMARY,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetSystemMetrics, MONITORINFOF_PRIMARY, SM_CXSCREEN, SM_CYSCREEN,
 };
-
-use super::core_c1::ini_int;
+use windows::core::BOOL;
+use aether_core::few::SortFew;
+use crate::prefs::ini_int;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MonitorBox {

@@ -1,20 +1,18 @@
 //! Where the taskbars are and how much room they take: which edge, how thick, how wide a slot, what is kept free for
 //! them. Only reads the settings and the last layout, so every feature may ask.
 
-use crate::shell::prelude::*;
-use crate::bar_fields::Look;
-use crate::shell::state::look;
 use std::cell::Cell;
 use windows::Win32::Foundation::RECT;
+use aether_shell_rt::bar::{
+    BAR_H, BAR_H_SEG, BAR_H_SMALL, Item, MARGIN_B, MODE_CLASSIC, MODE_DOCK, MODE_SEGMENTED, NBOTTOM, P_TOP, Pill, SLOT,
+    SLOT_SMALL, TRAY_SLOT, TRAY_SLOT_SMALL, WG_SCALE,
+};
+use aether_shell_rt::icons::icon_size;
+use aether_shell_rt::prefs::{DESK_LAYER, MODE, SEARCH, SMALL, TRAY_CLOCK, look};
+use aether_shell_rt::win::{s, sf};
+use crate::bar_fields::Look;
 use crate::bar_plan::Part;
 use crate::sync::SyncCell;
-use crate::shell::core_c1::{s, sf};
-use crate::shell::state::{
-    BAR_H, BAR_H_SEG, BAR_H_SMALL, MODE, MODE_DOCK, SLOT, SLOT_SMALL, SMALL, TRAY_SLOT, TRAY_SLOT_SMALL,
-    WG_SCALE,
-};
-use crate::shell::core_c1::{SEARCH, TRAY_CLOCK};
-use crate::shell::state::{DESK_LAYER, MARGIN_B, MODE_CLASSIC, MODE_SEGMENTED, NBOTTOM, P_TOP};
 
 /// Widget slot index (`0..MAX_WIDGET_SLOTS`) for pill `pi`, or `-1` if not a desktop widget.
 pub fn wg_idx(pi: i32) -> i32 {
@@ -33,27 +31,27 @@ pub fn wg_scale(pi: i32) -> f32 {
 
 /// The dock look: one floating capsule with the apps (Dock, and the lower part of "Top bar and dock").
 pub fn dock_look() -> bool {
-    matches!(MODE.get(), MODE_DOCK | crate::shell::state::MODE_SPLIT)
+    matches!(MODE.get(), MODE_DOCK | aether_shell_rt::bar::MODE_SPLIT)
 }
 
 /// Are Start and the tray at the top of the screen? Panels then open downward.
 pub fn bar_on_top() -> bool {
-    crate::shell::state::BAR_TOP.get() && bar_side() == 0 && MODE.get() != crate::shell::state::MODE_SPLIT || MODE.get() == crate::shell::state::MODE_SPLIT
+    aether_shell_rt::prefs::BAR_TOP.get() && bar_side() == 0 && MODE.get() != aether_shell_rt::bar::MODE_SPLIT || MODE.get() == aether_shell_rt::bar::MODE_SPLIT
 }
 
 /// Does the taskbar stand at the left (1) or right (2) side of the screen? 0 = it lies at the top or bottom.
 /// "Top bar and dock" always lies.
 pub fn bar_side() -> i32 {
-    if MODE.get() == crate::shell::state::MODE_SPLIT { 0 } else { crate::shell::state::BAR_SIDE.get() }
+    if MODE.get() == aether_shell_rt::bar::MODE_SPLIT { 0 } else { aether_shell_rt::prefs::BAR_SIDE.get() }
 }
 
 /// The edge of the screen this part of the taskbar is at: 0 bottom, 1 top, 2 left, 3 right. -1 = it is no taskbar.
 pub fn edge_of(pi: i32) -> i32 {
     match pi {
-        crate::shell::state::P_SECOND => second_edge().unwrap_or(1),
-        2 if MODE.get() == crate::shell::state::MODE_SPLIT => 1,
+        aether_shell_rt::bar::P_SECOND => second_edge().unwrap_or(1),
+        2 if MODE.get() == aether_shell_rt::bar::MODE_SPLIT => 1,
         0..NBOTTOM if bar_side() != 0 => bar_side() + 1,
-        0..NBOTTOM => (bar_on_top() && MODE.get() != crate::shell::state::MODE_SPLIT) as i32,
+        0..NBOTTOM => (bar_on_top() && MODE.get() != aether_shell_rt::bar::MODE_SPLIT) as i32,
         _ => -1,
     }
 }
@@ -85,9 +83,9 @@ fn main_edge() -> i32 {
 pub fn second_edge() -> Option<i32> {
     let split = [0, 1];
     let main = [main_edge()];
-    let edge = crate::bar_plan::second_edge(crate::shell::state::BAR2.get(), if MODE.get() == crate::shell::state::MODE_SPLIT { &split } else { &main })?;
+    let edge = crate::bar_plan::second_edge(aether_shell_rt::prefs::BAR2.get(), if MODE.get() == aether_shell_rt::bar::MODE_SPLIT { &split } else { &main })?;
     let used = crate::shell::widgets::wg_is_edit_mode() || {
-        let order = crate::shell::state::BAR_ORDER.borrow();
+        let order = aether_shell_rt::prefs::BAR_ORDER.borrow();
         order.iter().skip_while(|p| **p != Part::Second).any(|p| *p != Part::Second && !p.spacer() && bar_on(*p))
     };
     used.then_some(edge)
@@ -138,8 +136,8 @@ fn margin_more() -> i32 {
 
 /// Screen space the first taskbar takes at each edge: bottom, top, left, right.
 pub fn main_reserved() -> [i32; 4] {
-    let floating = bar_h() + s(MARGIN_B as f32) + s(crate::shell::state::RESERVE_GAP as f32) + margin_more();
-    if MODE.get() == crate::shell::state::MODE_SPLIT {
+    let floating = bar_h() + s(MARGIN_B as f32) + s(aether_shell_rt::bar::RESERVE_GAP as f32) + margin_more();
+    if MODE.get() == aether_shell_rt::bar::MODE_SPLIT {
         return [floating, slim_h(), 0, 0];
     }
     let mut out = [0; 4];
@@ -151,7 +149,7 @@ pub fn main_reserved() -> [i32; 4] {
 pub fn all_reserved() -> [i32; 4] {
     let mut out = main_reserved();
     if let Some(e) = second_edge() {
-        out[e as usize] += second_h() + s((look(Look::Dist) * 2 / 3) as f32) + s(crate::shell::state::RESERVE_GAP as f32);
+        out[e as usize] += second_h() + s((look(Look::Dist) * 2 / 3) as f32) + s(aether_shell_rt::bar::RESERVE_GAP as f32);
     }
     out
 }
@@ -164,7 +162,7 @@ pub fn reserved_sides() -> (i32, i32) {
 
 /// Height of the slim upper bar of "Top bar and dock".
 pub fn slim_h() -> i32 {
-    s(if SMALL.get() { 32.0 } else { 38.0 } * (crate::shell::state::TOP_SIZE.get() as f32 / 100.0)).max(s(32.0))
+    s(if SMALL.get() { 32.0 } else { 38.0 } * (aether_shell_rt::prefs::TOP_SIZE.get() as f32 / 100.0)).max(s(32.0))
 }
 
 /// Screen space kept free for the taskbar: (at the top, at the bottom).
@@ -189,7 +187,7 @@ pub fn bar_h() -> i32 {
 
 /// Chosen thickness of the taskbar; 1 = as usual.
 pub fn bar_scale() -> f32 {
-    crate::shell::state::BAR_SIZE.get() as f32 / 100.0
+    aether_shell_rt::prefs::BAR_SIZE.get() as f32 / 100.0
 }
 
 pub fn slot_w() -> f32 {
@@ -200,7 +198,7 @@ pub fn slot_w() -> f32 {
     } else {
         SLOT
     };
-    let icon_k = (crate::shell::state::BAR_ICON_SIZE.get().clamp(70, 150) as f32 / 100.0).max(0.85);
+    let icon_k = (aether_shell_rt::prefs::BAR_ICON_SIZE.get().clamp(70, 150) as f32 / 100.0).max(0.85);
     sf(v as f32 * bar_scale() * (0.35 + 0.65 * icon_k))
 }
 
@@ -228,11 +226,11 @@ pub fn bar_on(p: Part) -> bool {
     match p {
         Part::Search => SEARCH.get(),
         Part::Clock => TRAY_CLOCK.get(),
-        Part::Tasks => crate::shell::state::BAR_TASKVIEW.get(),
-        Part::Stat => crate::shell::state::BAR_STAT.get(),
-        Part::Weather => crate::shell::state::BAR_WEATHER.get(),
-        Part::Title => MODE.get() == crate::shell::state::MODE_SPLIT && crate::shell::state::BAR_ON.get() & p.bit() != 0,
-        _ => p.stays() || p.spacer() || crate::shell::state::BAR_ON.get() & p.bit() != 0,
+        Part::Tasks => aether_shell_rt::prefs::BAR_TASKVIEW.get(),
+        Part::Stat => aether_shell_rt::prefs::BAR_STAT.get(),
+        Part::Weather => aether_shell_rt::prefs::BAR_WEATHER.get(),
+        Part::Title => MODE.get() == aether_shell_rt::bar::MODE_SPLIT && aether_shell_rt::prefs::BAR_ON.get() & p.bit() != 0,
+        _ => p.stays() || p.spacer() || aether_shell_rt::prefs::BAR_ON.get() & p.bit() != 0,
     }
 }
 
@@ -244,15 +242,15 @@ pub fn desk_layer(i: i32) -> bool {
 /// Room for magnified icons around a dock: at each of its ends, and toward the desktop. (0, 0) = it doesn't magnify, or
 /// it is a bar whose icons grow inside it.
 pub fn dock_mag_pad(pi: i32) -> (i32, i32) {
-    let zoom = crate::shell::state::BAR_ZOOM.get();
+    let zoom = aether_shell_rt::prefs::BAR_ZOOM.get();
     if zoom == 0 || SMALL.get() || !((pi == 0 && dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED)) {
         return (0, 0);
     }
     let ic = icon_size() as f32;
-    let lift = sf(crate::shell::state::BAR_ZOOM_LIFT.get().clamp(0, 24) as f32);
+    let lift = sf(aether_shell_rt::prefs::BAR_ZOOM_LIFT.get().clamp(0, 24) as f32);
     // The icon stands in the middle of the bar; what is free above it is used first.
-    let out = ic * crate::shell::core_c1::zoom_peak() + lift - (bar_h() as f32 - ic) * 0.5 + sf(4.0);
-    let ends = if zoom == 2 && crate::shell::state::BAR_ZOOM_LEN.get() != 0 {
+    let out = ic * aether_shell_rt::icons::zoom_peak() + lift - (bar_h() as f32 - ic) * 0.5 + sf(4.0);
+    let ends = if zoom == 2 && aether_shell_rt::prefs::BAR_ZOOM_LEN.get() != 0 {
         dock_wave_now(1.0).room(slot_w()) + sf(4.0)
     } else {
         0.0
@@ -284,9 +282,9 @@ pub fn pill_bar_rect(pi: i32, p: &Pill) -> RECT {
 /// The wave as it is set, `gain` of the way up.
 pub fn dock_wave_now(gain: f32) -> crate::dock_wave::Wave {
     crate::dock_wave::Wave {
-        peak: crate::shell::core_c1::zoom_peak() * gain,
-        reach: crate::shell::state::BAR_ZOOM_RADIUS.get().clamp(15, 40) as f32 / 10.0,
-        curve: crate::shell::state::BAR_ZOOM_CURVE.get(),
-        beside: crate::shell::state::BAR_ZOOM_NEIGHBOR.get().clamp(20, 100) as f32 / 100.0,
+        peak: aether_shell_rt::icons::zoom_peak() * gain,
+        reach: aether_shell_rt::prefs::BAR_ZOOM_RADIUS.get().clamp(15, 40) as f32 / 10.0,
+        curve: aether_shell_rt::prefs::BAR_ZOOM_CURVE.get(),
+        beside: aether_shell_rt::prefs::BAR_ZOOM_NEIGHBOR.get().clamp(20, 100) as f32 / 100.0,
     }
 }

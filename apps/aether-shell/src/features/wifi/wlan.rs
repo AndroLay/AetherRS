@@ -1,31 +1,30 @@
 //! Asks Windows about the Wi-Fi: the connection, the networks nearby, the address. Runs on the worker, except
 //! `current_ssid`.
 
-use aether_core::few::SortFew;
 use std::cell::Cell;
-use std::ffi::{c_void, CStr};
-
+use std::ffi::{CStr, c_void};
 use windows::Win32::Globalization::{
-    MultiByteToWideChar, CP_ACP, CP_UTF8, MB_ERR_INVALID_CHARS, MULTI_BYTE_TO_WIDE_CHAR_FLAGS,
+    CP_ACP, CP_UTF8, MB_ERR_INVALID_CHARS, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
-    GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-    GET_ADAPTERS_ADDRESSES_FLAGS, IP_ADAPTER_ADDRESSES_LH,
+    GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, GET_ADAPTERS_ADDRESSES_FLAGS,
+    GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
 };
 use windows::Win32::NetworkManagement::WiFi::{
-    wlan_interface_state_connected, wlan_intf_opcode_current_connection, DOT11_BSS_TYPE, DOT11_SSID, WLAN_AVAILABLE_NETWORK,
-    WLAN_AVAILABLE_NETWORK_CONNECTED, WLAN_AVAILABLE_NETWORK_HAS_PROFILE, WLAN_AVAILABLE_NETWORK_LIST, WLAN_BSS_ENTRY, WLAN_BSS_LIST,
-    WLAN_CONNECTION_ATTRIBUTES, WLAN_CONNECTION_PARAMETERS, WLAN_INTERFACE_INFO_LIST, WLAN_INTF_OPCODE, WLAN_NOTIFICATION_CALLBACK,
-    WLAN_OPCODE_VALUE_TYPE,
+    DOT11_BSS_TYPE, DOT11_SSID, WLAN_AVAILABLE_NETWORK, WLAN_AVAILABLE_NETWORK_CONNECTED,
+    WLAN_AVAILABLE_NETWORK_HAS_PROFILE, WLAN_AVAILABLE_NETWORK_LIST, WLAN_BSS_ENTRY, WLAN_BSS_LIST,
+    WLAN_CONNECTION_ATTRIBUTES, WLAN_CONNECTION_PARAMETERS, WLAN_INTERFACE_INFO_LIST, WLAN_INTF_OPCODE,
+    WLAN_NOTIFICATION_CALLBACK, WLAN_OPCODE_VALUE_TYPE, wlan_interface_state_connected,
+    wlan_intf_opcode_current_connection,
 };
 use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
 use windows::Win32::System::Com::StringFromGUID2;
-
-use super::portal::needs_sign_in;
-use super::state::{Found, Net};
-use crate::shell::prelude::*;
+use aether_core::few::SortFew;
+use aether_shell_rt::prelude::*;
 use crate::sync::SyncCell;
 use crate::wide::from_wide;
+use super::portal::needs_sign_in;
+use super::state::{Found, Net};
 
 const MAX_NETS: usize = 24;
 

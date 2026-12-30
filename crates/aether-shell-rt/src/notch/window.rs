@@ -1,19 +1,26 @@
 //! The window, its messages and timers, start and stop.
 
-use windows::Win32::System::Power::{
-    HPOWERNOTIFY, RegisterPowerSettingNotification, UnregisterPowerSettingNotification,
-};
+use windows::Win32::System::Power::{HPOWERNOTIFY, RegisterPowerSettingNotification, UnregisterPowerSettingNotification};
 use windows::Win32::UI::Controls::{WM_MOUSEHOVER, WM_MOUSELEAVE};
-use crate::base_prelude::*;
+use crate::battery::{BAT, CHARGING, HAS_BAT};
+use crate::ids::{NT_HOTKEY, WM_W12_RENDER};
+use crate::media::MEDIA;
+use crate::mica::mica_moved;
+use crate::network::NET;
+use crate::notch::state::{HUD_VOL, NTT_HOME, NTT_NOTES, NT_HUD, NT_IDLE, NT_OPEN, NT_PEEK};
+use crate::prefs::{NOTCH_ALWAYS, NOTCH_MEDIA_TEMP, NOTCH_ON, ini_write};
+use crate::prelude::*;
+use crate::session::{FULLSCREEN, QUITTING};
+use crate::sys_metrics::{SYS_TIMER, sys_sample};
+use crate::volume::{EP_VOL, VOL};
+use crate::win::{HI, MSG, sf};
 use super::act::nt_act;
 use super::edit::{notch_enter_edit, nt_arrange_menu};
-use super::focus::{
-    focus_end_if_due, focus_phase, focus_reset, focus_toggle, focus_view, pm_news, pm_running, pm_sync,
-};
+use super::focus::{focus_end_if_due, focus_phase, focus_reset, focus_toggle, focus_view, pm_news, pm_running, pm_sync};
 use super::hud::{NT_BRI_GUID, notch_battery_alert, notch_plug, nt_vol_drag, nt_vol_set};
 use super::ids::{
-    NI_BODY, NI_EDIT, NI_EDIT_HIDE_CARD, NI_NOTE, NI_SEEK, NI_SHELF_DRAG_ALL, NI_SHELF_ITEM, NI_TAB,
-    NI_VOLTRK, NTT_NOTIF, NTT_SHELF,
+    NI_BODY, NI_EDIT, NI_EDIT_HIDE_CARD, NI_NOTE, NI_SEEK, NI_SHELF_DRAG_ALL, NI_SHELF_ITEM, NI_TAB, NI_VOLTRK,
+    NTT_NOTIF, NTT_SHELF,
 };
 use super::keys::{nt_char, nt_key};
 use super::messages::{nt_notif_next, nt_notif_wheel};
@@ -385,7 +392,7 @@ unsafe extern "system" fn notch_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
                 NOTCH.edit.drag_kind.set(0);
                 NOTCH.edit.dragging.set(false);
                 if kind == 1 {
-                    let mut v = crate::state::NOTCH_PAGES.borrow().clone();
+                    let mut v = crate::prefs::NOTCH_PAGES.borrow().clone();
                     if let Some(from) = v.iter().position(|&x| x == item) {
                         let rects = NOTCH.edit.tab_rects.borrow();
                         let to = rects
@@ -674,9 +681,9 @@ pub fn notch_ensure() {
 
 /// User setting for the kind of full screen in front (0 hide, 1 notifications, 2 notifications + media).
 pub(crate) fn nt_fs_policy() -> u8 {
-    match crate::state::FS_KIND.get() {
-        1 => crate::state::NOTCH_FS_VIDEO.get(),
-        _ => crate::state::NOTCH_FS_GAME.get(),
+    match crate::session::FS_KIND.get() {
+        1 => crate::prefs::NOTCH_FS_VIDEO.get(),
+        _ => crate::prefs::NOTCH_FS_GAME.get(),
     }
 }
 

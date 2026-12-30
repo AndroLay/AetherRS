@@ -1,7 +1,15 @@
 //! A picture of the notch without a window, for checking a build (`--notch-preview`, debug builds).
 
-use crate::base_prelude::*;
+use crate::battery::{BAT, HAS_BAT};
+use crate::drawing::{MEMDC, WIC};
+use crate::media::{ART_PX, MEDIA};
+use crate::notch::state::{HUD_MSG, HUD_NOTIF, HUD_VOL, NTT_HOME, NTT_NOTES, NTT_TIMER, NT_HUD, NT_OPEN, NT_PEEK};
 use crate::notifications::NtNotif;
+use crate::prefs::NOTCH_LYRICS;
+use crate::prelude::*;
+use crate::sys_metrics::{CPU, GPU, RAM};
+use crate::volume::VOL;
+use crate::win::{HI, sf};
 use super::focus::pm_sync;
 use super::ids::{NI_TAB, NTT_CAL, NTT_DOWN, NTT_NOTIF, NTT_SHELF};
 use super::messages::nt_set_msg;
@@ -126,7 +134,7 @@ pub fn notch_preview(dir: &str, light: bool) {
         notch_render();
         // same frame size as notch_render: the shape plus room for the shadow
         let g = nt_target(st);
-        let ear = if crate::state::NOTCH_SHAPE.get() == 1 { sf(9.0).min(g.h * 0.5) } else { 0.0 };
+        let ear = if crate::prefs::NOTCH_SHAPE.get() == 1 { sf(9.0).min(g.h * 0.5) } else { 0.0 };
         let m = (sf(NT_SHADOW) * g.e).max(ear);
         let (w, hh) = ((g.w + 2.0 * m).ceil() as i32 + 1, (g.h + 2.0 * m).ceil() as i32 + 1);
         preview_save(&dir.join(format!("{tag}-{name}.bmp")), w, hh);
@@ -168,11 +176,11 @@ pub fn notch_preview(dir: &str, light: bool) {
     shoot("open-downloads", NT_OPEN);
     NOTCH.tab.set(NTT_HOME);
     for shape in [1, 2] {
-        crate::state::NOTCH_SHAPE.set(shape);
+        crate::prefs::NOTCH_SHAPE.set(shape);
         shoot(&format!("shape{shape}-home"), NT_OPEN);
         shoot(&format!("shape{shape}-peek"), NT_PEEK);
     }
-    crate::state::NOTCH_SHAPE.set(0);
+    crate::prefs::NOTCH_SHAPE.set(0);
     use aether_island_sdk::{Activity, ActivityState};
     let n = crate::downloads::Now { count: 1, size: 412 << 20, speed: 11.4e6, ..Default::default() };
     let act = Activity::new("aether.downloads", "Downloads", "Annual report with all pictures 2026.pdf").subtitle(crate::downloads::line(&n, Some(0.43)));

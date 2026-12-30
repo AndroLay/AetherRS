@@ -11,22 +11,21 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-
-use crate::log::log;
-use crate::wide::from_wide;
-use windows::core::PWSTR;
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::ProcessStatus::EnumProcesses;
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
-    GetCurrentProcessId, GetPriorityClass, GetProcessInformation, IsImmersiveProcess, OpenProcess,
-    ProcessPowerThrottling, QueryFullProcessImageNameW, BELOW_NORMAL_PRIORITY_CLASS, IDLE_PRIORITY_CLASS,
-    PROCESS_NAME_WIN32, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-    PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION,
+    BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcessId, GetPriorityClass, GetProcessInformation, IDLE_PRIORITY_CLASS,
+    IsImmersiveProcess, OpenProcess, PROCESS_NAME_WIN32, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION,
+    ProcessPowerThrottling, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+use windows::core::PWSTR;
+use crate::log::log;
+use crate::wide::from_wide;
 
 const EVERY: Duration = Duration::from_millis(650);
 /// Nobody at the PC: launches from elsewhere (a phone, a schedule) are rare.
@@ -267,7 +266,7 @@ fn run() {
         }
         // Kept up to date while Explorer runs too: an app started just before it leaves still gets help.
         let look_at = young.update(&buf[..n], Instant::now());
-        if crate::shell::prelude::explorer_up() {
+        if aether_shell_rt::session::explorer_up() {
             continue;
         }
         for pid in look_at {
@@ -286,7 +285,7 @@ fn run() {
             }
             let before = unseen.get(&exe).copied().unwrap_or(0).max(usize::from(is_settings));
             let trigger = if is_settings { clicked } else { pressed };
-            if !asked_for(trigger.map(|t| t.elapsed()), before, crate::shell::state::GAME_FS.load(Ordering::Relaxed)) {
+            if !asked_for(trigger.map(|t| t.elapsed()), before, aether_shell_rt::session::GAME_FS.load(Ordering::Relaxed)) {
                 log(&format!("app watch: {exe} was started by Windows, not by somebody; left alone"));
                 continue;
             }

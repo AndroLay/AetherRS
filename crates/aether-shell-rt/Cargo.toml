@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Layer 1 shared desktop surface runtime (core_c1, notch, widgets, standalone) — zero Taskbar/Start/QS/Overlay"
+description = "Layer 1 shared desktop surface runtime (settings, drawing, Mica, notch, widgets) - no taskbar, Start, Quick Settings or switcher"
 
 [dependencies]
 aether-core = { path = "../aether-core" }

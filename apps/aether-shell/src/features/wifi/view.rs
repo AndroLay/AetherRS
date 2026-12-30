@@ -1,7 +1,20 @@
 //! Draws the Wi-Fi panel.
 
+use aether_shell_rt::drawing::{
+    RT, TF_B, TF_BS, TF_GLYPH, TF_S, TF_SUB, bt_card, fill_rr, glyph, measure_text, rf, rgba, text, wf_text_c,
+};
+use aether_shell_rt::network::{ETH_DESC, ETH_IP, ETH_NAME, ETH_SPEED, NET, NET_ETH_OK, NET_WIFI};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{RAD_PEND_KIND, RAD_PEND_ON};
+use aether_shell_rt::theme::{LIGHT, PALETTE};
+use aether_shell_rt::win::sf;
+use crate::features::panel_area;
+use crate::features::panel_area::{pan_down, pan_hit, pan_hover};
+use crate::features::panel_area::ids::{PAN_HOV, QS_ON_INK};
+use super::{
+    ID_DISC, ID_ETH_ROW, ID_LOGIN, ID_MORE, ID_NET, ID_PERM, ID_ROW, ID_SCAN, ID_SET, ID_TOG, ROW, radio, with, worker,
+};
 use super::state::{Cmd, Found};
-use super::*;
 
 /// Wi-Fi signal icon: dim full arcs, and arcs for the strength.
 fn bars(cx: f32, cy: f32, sig: i32, c: D2D1_COLOR_F) {

@@ -1,27 +1,28 @@
 //! What can be done with the icons and the desktop: the menu of an icon with the entries of Windows and other programs
 //! (`foreign_menu`), paste, new, open.
 
-use crate::shell::foreign_menu::NoMenu;
-use crate::shell::open::shell_open;
-use crate::shell::prelude::*;
-use aether_shell_core::menu_link::What;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::time::Instant;
-use windows::core::PCSTR;
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IDataObject, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IDataObject};
 use windows::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    CLSID_NewMenu, IContextMenu, IContextMenu2, IContextMenu3, IShellExtInit, ILFree, SHEmptyRecycleBinW,
-    SHGetKnownFolderIDList, SHGetKnownFolderPath, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX,
-    FOLDERID_Desktop, KF_FLAG_DEFAULT,
+    CLSID_NewMenu, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, FOLDERID_Desktop, IContextMenu, IContextMenu2,
+    IContextMenu3, ILFree, IShellExtInit, KF_FLAG_DEFAULT, SHEmptyRecycleBinW, SHGetKnownFolderIDList,
+    SHGetKnownFolderPath,
 };
-use super::state::{desk_hwnd, state, state_mut};
-use super::items::user_desktop_dir;
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::core::PCSTR;
+use aether_shell_core::menu_link::What;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{DIR, SHELL_MODE};
+use crate::shell::foreign_menu::NoMenu;
+use crate::shell::open::shell_open;
 use super::icons::{desk_icons_reload, schedule_reload};
-use super::selection::{pidl_bytes, selected_indices, selected_items};
+use super::items::user_desktop_dir;
 use super::rename::begin_rename;
+use super::selection::{pidl_bytes, selected_indices, selected_items};
+use super::state::{desk_hwnd, state, state_mut};
 
 /// Ids of the shell menu's commands (idCmdFirst..idCmdLast).
 /// Menu ids for "New" on the desktop background (CLSID_NewMenu).

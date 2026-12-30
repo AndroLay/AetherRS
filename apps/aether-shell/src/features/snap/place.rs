@@ -1,8 +1,18 @@
 //! Putting windows in place: Win+arrow, the layouts of Win+Z, the next screen, all windows side by side. The rules for
 //! states and rectangles are in tasks_logic.rs (w12_snap_next, w12_snap_rect).
 
-use crate::shell::prelude::*;
 use std::mem::size_of;
+use aether_shell_rt::icons::tile_margin;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::s;
+use aether_shell_rt::window_identity::is_task_window;
+use crate::features::snap::places::{SNL_LEFT, SNL_MAX};
+use crate::tasks_logic::{
+    W12RectI, W12SK_DOWN, W12SK_LEFT, W12SK_RIGHT, W12SK_UP, W12SN_BL, W12SN_BR, W12SN_LEFT, W12SN_LEFT_THIRD,
+    W12SN_MAX, W12SN_MIN, W12SN_RESTORED, W12SN_RIGHT, W12SN_RIGHT_THIRD, W12SN_TL, W12SN_TR, w12_snap_frac,
+    w12_snap_next, w12_snap_rect, w12_snap_state_for_frac,
+};
+
 // The prelude doesn't export Dwm.
 use super::slots::{is_iconic, is_zoomed, monitor_and_frame, snap_prune, snap_set, snap_with};
 use super::groups::{frac_matches, frac_to_rect, snap_restack_siblings};

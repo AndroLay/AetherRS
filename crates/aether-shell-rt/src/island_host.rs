@@ -7,32 +7,30 @@
 //!   via `RegNotifyChangeKeyValue` (~0% idle CPU).
 
 use std::collections::HashMap;
-use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-
-use aether_island_sdk::{
-    Activity, ActivityAction, ActivityCallbackEvent, ActivityCategory, ActivityManager, ActivityPriority,
-    ActivityState, PIPE_NAME,
-};
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
-use windows::Win32::Storage::FileSystem::{ReadFile, FILE_FLAGS_AND_ATTRIBUTES, PIPE_ACCESS_INBOUND};
+use std::sync::atomic::{AtomicBool, Ordering};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, WPARAM};
+use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, PIPE_ACCESS_INBOUND};
 use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
-    PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegEnumKeyExW, RegNotifyChangeKeyValue, RegOpenKeyExW, RegQueryValueExW, HKEY,
-    HKEY_CURRENT_USER, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_QWORD,
+    HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_QWORD,
+    RegCloseKey, RegEnumKeyExW, RegNotifyChangeKeyValue, RegOpenKeyExW, RegQueryValueExW,
 };
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE};
+use windows::Win32::System::Threading::{INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
-
-use super::state::{MSG, WM_W12_ISLAND};
-use crate::shell_ipc::{is_safe_action_uri, CurrentUserPipeSec};
+use windows::core::PCWSTR;
+use aether_island_sdk::{
+    Activity, ActivityAction, ActivityCallbackEvent, ActivityCategory, ActivityManager, ActivityPriority, ActivityState,
+    PIPE_NAME,
+};
+use crate::ids::WM_W12_ISLAND;
+use crate::shell_ipc::{CurrentUserPipeSec, is_safe_action_uri};
 use crate::wide::{pcw, to_wide_z};
+use crate::win::MSG;
 
 /// Minimal, zero-dependency, non-recursive JSON string field extractor (DoS-safe, O(n)).
 fn json_get_str(json: &str, key: &str) -> Option<String> {

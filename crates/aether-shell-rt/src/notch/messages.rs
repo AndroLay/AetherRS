@@ -1,7 +1,17 @@
 //! Messages in the notch: showing one, its sound, and the page with all of them.
 
-use crate::base_prelude::*;
+use crate::bar::PN_CAL;
+use crate::drawing::{
+    RT, TF_BS, TF_GLYPH, TF_GLYPH_LG, TF_GLYPH_SM, TF_S, TF_SS, TF_XS, bt_card, fill_rr, glyph, measure_text, rf, rgba,
+    text, wf_text_c,
+};
+use crate::icons::{Icon, draw_icon_at, icon_free, icon_from_exe_file, icon_from_parsing_name};
+use crate::notch::state::{HUD_MSG, HUD_NOTIF, NT_HUD, NT_OPEN};
 use crate::notifications::NtNotif;
+use crate::prefs::{NOTCH_HUD, NOTCH_ON};
+use crate::prelude::*;
+use crate::theme::{LIGHT, PALETTE};
+use crate::win::{s, sf};
 use super::ids::{
     NI_NOTIF, NI_NOTIF_CENTER, NI_NOTIF_CLEAR, NI_NOTIF_COPY, NI_NOTIF_DISMISS, NI_NOTIF_HUD_X, NI_NOTIF_OPEN,
     NI_NOTIF_ROW, NI_NOTIF_SRC,
@@ -91,7 +101,7 @@ pub fn notch_alert(text: &str, glyph: u16, red: bool, ms: u32) {
 
 /// A sound of the chosen theme (`[shell] sounds`). true = it was played, or there shall be none.
 pub(super) fn nt_sound(what: &str) -> bool {
-    use crate::core_c1::{ini_int, ini_string};
+    use crate::prefs::{ini_int, ini_string};
     use std::sync::atomic::{AtomicU64, Ordering};
     let theme = ini_string("shell", "sounds", "windows", 16);
     if theme == "none" || theme == "windows" {
@@ -109,7 +119,7 @@ pub(super) fn nt_sound(what: &str) -> bool {
 }
 
 fn play_notif_sound(app: &str, title: &str) {
-    use crate::core_c1::{ini_int, ini_string};
+    use crate::prefs::{ini_int, ini_string};
     use std::sync::atomic::{AtomicU64, Ordering};
     if ini_int("shell", "notifsound", 1) == 0 || crate::hooks::dnd_is_on() {
         return;
@@ -279,12 +289,12 @@ fn nt_notif_row_h(n: &crate::notifications::NotifRecord, expanded: bool, text_w:
     let title_h = if n.title.is_empty() {
         0.0
     } else {
-        crate::core_c1::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), text_w).clamp(sf(16.0), sf(40.0))
+        crate::drawing::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), text_w).clamp(sf(16.0), sf(40.0))
     };
     let body_h = if n.body.is_empty() {
         0.0
     } else {
-        crate::core_c1::measure_text_wrap_h(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), text_w).clamp(sf(15.0), sf(76.0))
+        crate::drawing::measure_text_wrap_h(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), text_w).clamp(sf(15.0), sf(76.0))
     };
     (sf(30.0) + title_h + if body_h > 0.0 { body_h + sf(4.0) } else { 0.0 } + sf(32.0)).clamp(sf(98.0), sf(186.0))
 }
@@ -447,13 +457,13 @@ fn nt_notif_list(l: f32, t: f32, r: f32, b: f32, allow_expand: bool) -> bool {
             let mut ty = badge_b + sf(5.0);
             let tr = cr - sf(8.0);
             if !n.title.is_empty() {
-                let th = crate::core_c1::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), tr - badge_l).clamp(sf(16.0), sf(40.0));
-                crate::core_c1::text_wrap(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), badge_l, ty, tr, ty + th, p.text, 1.0);
+                let th = crate::drawing::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), tr - badge_l).clamp(sf(16.0), sf(40.0));
+                crate::drawing::text_wrap(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), badge_l, ty, tr, ty + th, p.text, 1.0);
                 ty += th + sf(3.0);
             }
             if !n.body.is_empty() {
                 let bh = (row_b - sf(32.0) - ty).max(sf(15.0));
-                crate::core_c1::text_wrap(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), badge_l, ty, tr, ty + bh, p.sub, 1.0);
+                crate::drawing::text_wrap(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), badge_l, ty, tr, ty + bh, p.sub, 1.0);
             }
             // Expanded inline action bar: Open | Copy | Double-click hint | Delete
             let ab_b = row_b - sf(6.0);

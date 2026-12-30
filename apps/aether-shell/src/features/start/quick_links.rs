@@ -1,6 +1,17 @@
 //! The files and folders in the right column.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::PAN;
+use aether_shell_rt::drawing::{TF_GLYPH, TF_S, TF_SC, TF_SSC, fill_rr, glyph, stroke_rr, text};
+use aether_shell_rt::hooks::panel_close;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::DIR;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::{sf, w12_invalidate};
+use crate::features::panel_area::pan_hover;
+use crate::features::panel_area::ids::{
+    PAN_HOV, PAN_ID_START_QL_ADD, PAN_ID_START_QL_DEL, PAN_ID_START_QL_EDIT, PAN_ID_START_QL_OPEN,
+};
+use super::pan_uri;
 use super::draw::st_text_wrap;
 use super::folders::list_not_saved;
 use super::state::START;

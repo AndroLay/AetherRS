@@ -1,12 +1,16 @@
 //! Draws the window. All numbers are for a screen of 96 DPI; `Pen` makes them fit the real one, as the fonts do.
 
-use windows::Win32::Graphics::Gdi::{StretchDIBits, DIB_RGB_COLORS};
-
-use crate::shell::prelude::*;
-
-use super::effects::now;
-use super::state::{Entry, Filter, Picture, CARD, FILTERS, FOOT, STEP, TOP, WIDTH};
+use windows::Win32::Graphics::Gdi::{DIB_RGB_COLORS, StretchDIBits};
+use aether_shell_rt::drawing::{
+    MEMDC, RT, TF_BS, TF_GLYPH_SM, TF_S, TF_XS, create_target, ensure_mem, fill_rr, glyph, rf, rgba, stroke_rr, text,
+};
+use aether_shell_rt::mica::{mica_begin, surface};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::{PALETTE, Palette};
+use aether_shell_rt::win::sf;
 use super::with;
+use super::effects::now;
+use super::state::{CARD, Entry, FILTERS, FOOT, Filter, Picture, STEP, TOP, WIDTH};
 
 const GOLD: (i32, i32, i32) = (250, 204, 21);
 

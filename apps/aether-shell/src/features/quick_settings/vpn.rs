@@ -1,15 +1,17 @@
 //! The VPN page: the connections, signing in to one, adding one, and removing one.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_TAB};
-
 use aether_shell_core::secret::Secret;
-
-use super::form::{self, field, two, Text};
+use aether_shell_rt::drawing::{TF_BS, TF_GLYPH, TF_GLYPH_SM, TF_S, TF_SUB, fill_rr, glyph, text};
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::sf;
+use crate::features::panel_area::pan_hit;
+use crate::features::panel_area::ids::{PAN_HOV, QS_ON_INK};
+use crate::shell::qs_ops;
+use super::{repaint, with};
+use super::form::{self, Text, field, two};
 use super::pages::*;
 use super::parts::*;
-use super::{repaint, with};
-use crate::shell::prelude::*;
-use crate::shell::qs_ops;
 
 pub const REMOVE: i32 = 885; // VPN rows, 885..=899
 const TUNNELS: [(&str, &str); 4] = [("Automatic", "Automatic"), ("IKEv2", "Ikev2"), ("L2TP", "L2tp"), ("SSTP", "Sstp")];

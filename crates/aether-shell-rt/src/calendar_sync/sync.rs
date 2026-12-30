@@ -2,12 +2,13 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-
-use crate::state::MSG;
-
+use crate::win::MSG;
+use super::{
+    ACCOUNT_CACHE, CalProvider, ConnectedProviders, STORE, current_utc_offset_min, load_settings, notify_cal_ui,
+    today_and_min,
+};
 use super::files::*;
 use super::store::merged;
-use super::{current_utc_offset_min, load_settings, notify_cal_ui, today_and_min, CalProvider, ConnectedProviders, ACCOUNT_CACHE, STORE};
 
 static SIGNIN_GEN: AtomicU64 = AtomicU64::new(0);
 static SIGNING_IN: AtomicBool = AtomicBool::new(false);
@@ -75,10 +76,7 @@ pub fn init_and_sync() {
 
 /// Fetch an HTTP/HTTPS iCal feed directly via WinHttp (zero `curl.exe` process spawn).
 fn fetch_ics_winhttp(url: &str) -> Option<String> {
-    use crate::pill_state::{
-        winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_read_data,
-        winhttp_receive_response, winhttp_send_request, winhttp_set_timeouts,
-    };
+    use crate::winhttp::{winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_read_data, winhttp_receive_response, winhttp_send_request, winhttp_set_timeouts};
     use crate::wide::{pcw, to_wide_z};
     use windows::core::{w, PCWSTR};
 

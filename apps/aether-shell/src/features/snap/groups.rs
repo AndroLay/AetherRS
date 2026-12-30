@@ -1,8 +1,10 @@
 //! Windows snapped beside each other belong together: Alt+Tab shows them as one, and when one closes the others stay.
 
-use aether_core::few::SortFew;
-use crate::shell::prelude::*;
 use std::ffi::c_void;
+use aether_core::few::SortFew;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::window_identity::is_task_window;
+
 // The prelude doesn't export Dwm.
 use super::slots::{SnapSlot, all, forget, is_iconic, is_zoomed, monitor_and_frame, snap_prune};
 

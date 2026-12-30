@@ -3,8 +3,11 @@
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
-use crate::shell::state;
-use crate::shell::base_prelude::*;
+use aether_shell_rt::bar::{MARGIN_B, Pill};
+use aether_shell_rt::prefs::ALL_SCREENS;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{FULLSCREEN, FULLSCREEN_START_PEEK};
+use aether_shell_rt::win::{HI, reg_class, s};
 use super::hide::{PX, is_split_mode, needs_line, ours_on_top, wake_slot};
 
 /// Active edge-activation strip windows and which slot (`0` or `1`) each wakes.
@@ -18,7 +21,7 @@ pub(super) fn mouse_near(parts: &[Pill], slot: usize) -> bool {
     if unsafe { GetCursorPos(&mut pt) }.is_err() {
         return false;
     }
-    let gap = crate::features::bar_place::bar_margin().max(s(state::MARGIN_B as f32)) + s(4.0);
+    let gap = crate::features::bar_place::bar_margin().max(s(MARGIN_B as f32)) + s(4.0);
     let inside = |r: &RECT| pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom;
     parts.iter().any(|p| {
         inside(&RECT { left: p.x - gap, top: p.y - gap, right: p.x + p.w + gap, bottom: p.y + p.ht + gap })
@@ -36,7 +39,7 @@ fn lines_wanted() -> Vec<(RECT, usize)> {
     let kept = crate::features::bar_place::all_reserved();
     let main = crate::shell::monitors::target_monitor().monitor;
     let mut screens = vec![main];
-    if state::ALL_SCREENS.get() {
+    if ALL_SCREENS.get() {
         screens.extend(crate::shell::monitors::enumerate_monitors().iter().map(|m| m.monitor).filter(|m| *m != main));
     }
     let mut out = Vec::new();

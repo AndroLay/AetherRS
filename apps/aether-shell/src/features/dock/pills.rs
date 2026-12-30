@@ -4,19 +4,25 @@ use std::cell::Cell;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::UI::WindowsAndMessaging::{
-    HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SW_HIDE, SetWindowPos, ShowWindow, WS_EX_TOPMOST,
+    HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+    SetWindowPos, ShowWindow, WS_EX_TOPMOST,
 };
 use windows::core::w;
-use crate::bar_fields::{Look, shape};
-use crate::shell::core_c1::{PALETTE, w12_invalidate};
-use crate::shell::prelude::*;
-use crate::shell::state::{
-    DESK_LAYER, DESK_Z_DIRTY, FG_VALID, FULLSCREEN, FULLSCREEN_START_PEEK, MAXPILLS, NBOTTOM, PANEL_OPEN,
-    PEEK, POP_OPEN, P_TOP, QUIET, QUITTING, RT, look, look_on,
+use aether_shell_rt::bar::{
+    GLOW, GLOW_DIRTY, MAXPILLS, NBOTTOM, PANEL_OPEN, PILLS, POP_OPEN, P_TOP, layer_present, pills_ensure,
 };
+use aether_shell_rt::drawing::{MEMDC, RT, ensure_mem, gstop, rrect, v2};
+use aether_shell_rt::notch::notch_sync;
+use aether_shell_rt::prefs::{DESK_LAYER, look, look_on};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{DESK_Z_DIRTY, FG_VALID, FULLSCREEN, FULLSCREEN_START_PEEK, PEEK, QUIET, QUITTING};
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::widgets::widgets_visibility;
+use aether_shell_rt::win::{HI, w12_invalidate};
+use crate::bar_fields::{Look, shape};
 use crate::sync::SyncCell;
 use crate::ui_logic::w12_should_show_pill;
+
 /// The widget being pressed or dragged; -1 = none.
 /// Command line of process `pid` (re-exported from `aether_core::proc`).
 pub use aether_core::proc::process_cmdline;

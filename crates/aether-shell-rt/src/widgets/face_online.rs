@@ -2,7 +2,9 @@
 
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use crate::widget_logic as wl;
-use crate::base_prelude::*;
+use crate::drawing::{fill_rr, rf, rgba, text_wrap};
+use crate::prelude::*;
+use crate::win::sf;
 use super::face_clock::{clock_text, local_time, unix_now, wday};
 use super::face_controls::dark_now;
 use super::feeds::{Feed, Game, Quote, Weather, extra, feed_want};

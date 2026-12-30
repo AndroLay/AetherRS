@@ -1,7 +1,14 @@
 //! What Windows says about the windows of other programs (WinEvent hooks): opened, closed, moved, in front.
 
-use crate::shell::prelude::*;
-use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
+use aether_shell_rt::bar::{MAXPILLS, PILLS, P_TOP, pills_ensure};
+use aether_shell_rt::prefs::{DESK_LAYER, FILES_OWN, ini_int};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::session::{FULLSCREEN, QUITTING, TRAY_WND};
+use aether_shell_rt::win::{kill_timer, set_timer};
+use aether_shell_rt::window_identity::{is_our_window, is_task_window};
+
 /// Command line of process `pid` (re-exported from `aether_core::proc`).
 pub use aether_core::proc::process_cmdline;
 
@@ -148,7 +155,7 @@ pub(crate) fn watch_place(h: HWND) {
 /// the timer stops completely (0% idle CPU).
 pub(crate) fn look_soon() {
     LOOK_STAGE.set(1);
-    set_timer(crate::shell::state::T_LOOK, 60);
+    set_timer(aether_shell_rt::ids::T_LOOK, 60);
 }
 
 static LOOK_STAGE: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
@@ -156,16 +163,16 @@ static LOOK_STAGE: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
 /// `T_LOOK`.
 pub(crate) fn look_now() {
     let stage = LOOK_STAGE.get();
-    kill_timer(crate::shell::state::T_LOOK);
+    kill_timer(aether_shell_rt::ids::T_LOOK);
     let fs_before = FULLSCREEN.get();
     crate::shell::foreground::update_foreground(false);
     let fs_after = FULLSCREEN.get();
     if stage == 1 && fs_before == fs_after {
         LOOK_STAGE.set(2);
-        set_timer(crate::shell::state::T_LOOK, 180); // ~240 ms total (after Gecko 200 ms fade)
+        set_timer(aether_shell_rt::ids::T_LOOK, 180); // ~240 ms total (after Gecko 200 ms fade)
     } else if stage == 2 && fs_before == fs_after {
         LOOK_STAGE.set(3);
-        set_timer(crate::shell::state::T_LOOK, 240); // ~480 ms total (slow fade / transition window close)
+        set_timer(aether_shell_rt::ids::T_LOOK, 240); // ~480 ms total (slow fade / transition window close)
     } else {
         LOOK_STAGE.set(0);
     }

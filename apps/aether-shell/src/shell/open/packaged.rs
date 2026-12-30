@@ -1,7 +1,9 @@
 //! Windows apps (packages) without Explorer: reading their manifest, starting them, and the pages of Windows Settings.
 //! Explorer normally starts them; without it `DesktopAppXActivator` and `ApplicationActivationManager` do.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::SHELL_MODE;
+
 use windows::core::IUnknown_Vtbl; // needed by what #[windows_core::interface] writes
 // Needed by what #[windows_core::interface] writes for IW12DesktopAppXActivator.
 use crate::features::windows_compat;

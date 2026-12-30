@@ -1,11 +1,24 @@
 //! Draws the first page: header, tiles, sliders, and the row with the sound output.
 
 use windows::Win32::System::SystemInformation::GetTickCount64;
-
+use aether_shell_rt::battery::draw_battery;
+use aether_shell_rt::drawing::{
+    BR, RT, TF_GLYPH_MD, TF_GLYPH_SM, TF_S, TF_SS, TF_SSC, TF_T2, TF_XS, TF_XSC, fill_rr, glyph, measure_text, rf, rgba,
+    set_color, stroke_rr, text,
+};
+use aether_shell_rt::network::SSID;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::{LIGHT, PALETTE};
+use aether_shell_rt::volume::{MUTE, VOL, vol_glyph};
+use aether_shell_rt::win::{s, sf};
+use crate::features::panel_area::{pan_down, pan_hit, pan_hover};
+use crate::features::panel_area::ids::{
+    PAN_HOV, PAN_ID_BRI_ICON, PAN_ID_BRI_TRACK, PAN_ID_QS_AUDIO, PAN_ID_QS_EDIT, PAN_ID_QS_RESET, PAN_ID_QS_SET,
+    PAN_ID_QS_TILE, PAN_ID_VOL_MUTE, PAN_ID_VOL_TRACK, QS_ON_INK,
+};
+use super::{bluetooth, pages, with};
 use super::layout::*;
 use super::tiles::*;
-use super::{bluetooth, pages, with};
-use crate::shell::prelude::*;
 
 /// One slider: icon (can be clicked when `icon_id` >= 0), label, track and percentage.
 #[allow(clippy::too_many_arguments)]

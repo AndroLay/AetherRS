@@ -4,9 +4,9 @@ use aether_core::canvas::{Color as Ink, Rect as CR};
 use aether_schema::widget_catalog::BUILTIN_WIDGETS;
 use aether_ui::dock_picture::{DockLook, dock_picture, dock_wallpaper};
 use aether_widget_sdk::{WidgetBoard, WidgetCorners, WidgetStyle, WidgetSurface};
+use crate::bar::{MODE_DOCK, MODE_SPLIT};
 use crate::bar_fields::{At, FIELDS, Field, Kind, field};
 use crate::bar_plan::{Part, Setup};
-use crate::base_prelude::*;
 use crate::dock_style::{self, DockStyle};
 use super::bar_edit::{bar_fits, bar_note, bar_save, bar_setup, bar_show};
 use super::bar_shelf::SEC_BAR;
@@ -17,8 +17,7 @@ use super::refresh::invalidate_widget_by_id;
 use super::stage::stage_changed;
 use super::state::WG;
 use super::studio_layout::{
-    STUDIO_SWATCHES, StudioHit, studio_active_widget_ids, studio_ensure_selected, studio_repaint,
-    studio_title_for_id,
+    STUDIO_SWATCHES, StudioHit, studio_active_widget_ids, studio_ensure_selected, studio_repaint, studio_title_for_id,
 };
 use super::studio_library::{studio_list, studio_list_end};
 use super::studio_paint::{Pen, studio_box};

@@ -1,6 +1,8 @@
 //! Typing in the notch: names, notes and times.
 
-use crate::base_prelude::*;
+use crate::notch::state::{NTT_NOTES, NT_OPEN};
+use crate::prelude::*;
+use crate::volume::VOL;
 use super::act::nt_act;
 use super::focus::{focus_char, focus_typed_done};
 use super::hud::nt_vol_set;

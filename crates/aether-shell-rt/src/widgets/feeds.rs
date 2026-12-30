@@ -3,12 +3,13 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use crate::widget_logic as wl;
-use crate::base_prelude::*;
+use crate::bar::IT_BIN;
+use crate::ids::WM_W12_WIDGET_IPC;
+use crate::prelude::*;
+use crate::win::MSG;
 use super::bar::bar_widget_repaint;
 use super::files::{load_bin, load_drives, load_photo, load_recents, photo_folder};
-use super::online::{
-    load_news, load_sports, load_stocks, load_weather, online_source, weather_auto, weather_city,
-};
+use super::online::{load_news, load_sports, load_stocks, load_weather, online_source, weather_auto, weather_city};
 use super::refresh::invalidate_widget_by_id;
 use super::shelf::gallery_repaint;
 
@@ -226,8 +227,8 @@ pub(super) fn feeds_deliver() {
     for f in FEEDS {
         if dirty & (1 << f as u32) != 0 {
             invalidate_widget_by_id(f.widget());
-            if f == Feed::Weather && crate::state::BAR_WEATHER.get() {
-                bar_widget_repaint(crate::state::IT_WEATHER);
+            if f == Feed::Weather && crate::prefs::BAR_WEATHER.get() {
+                bar_widget_repaint(crate::bar::IT_WEATHER);
             }
             if f == Feed::Bin && crate::hooks::bar_live(crate::bar_plan::Part::Bin) {
                 bar_widget_repaint(IT_BIN);

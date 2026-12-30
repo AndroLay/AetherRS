@@ -1,17 +1,24 @@
 //! The taskbar without its items: background, frame and rim.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::drawing::{gstop, rrect, v2};
+use aether_shell_rt::mica::{SURF_BRUSHES, mica_fill};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::GLASS_OK;
+use crate::features::dock::state::DOCK_HX;
+
 /// The widget being pressed or dragged; -1 = none.
 use crate::bar_fields::{frame, shape, Look};
-use crate::shell::state::look;
+use aether_shell_rt::prefs::look;
 use std::cell::RefCell;
 use crate::sync::SyncCell;
-use crate::shell::core_c1::sf;
-use crate::shell::state::MODE;
-use crate::shell::state::{IT_APP, IT_SEARCH, IT_START, IT_TASKVIEW, MODE_SEGMENTED};
+use aether_shell_rt::win::sf;
+use aether_shell_rt::prefs::MODE;
+use aether_shell_rt::bar::{IT_APP, IT_SEARCH, IT_START, IT_TASKVIEW, MODE_SEGMENTED};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use crate::shell::core_c1::{fill_rr, rf, rgba, set_color, PALETTE};
-use crate::shell::state::{BR, LIGHT, RT, RT_GEN};
+use aether_shell_rt::drawing::{fill_rr, rf, rgba, set_color};
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::drawing::{BR, RT, RT_GEN};
+use aether_shell_rt::theme::LIGHT;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::ID2D1StrokeStyle;
 
@@ -138,7 +145,7 @@ pub(crate) fn bar_shape(pi: i32, bar: D2D_RECT_F, rad: f32, items: &[(i32, f32, 
         _ => rf(bar.left, bar.bottom - d, bar.right, bar.bottom),
     };
     let thick = if lies { bar.bottom - bar.top } else { bar.right - bar.left };
-    let round = crate::shell::state::BAR_ROUND.get() as f32 / 100.0;
+    let round = aether_shell_rt::prefs::BAR_ROUND.get() as f32 / 100.0;
     match kind {
         shape::SHELF => {
             let d = (thick * 0.42).round();
@@ -155,14 +162,14 @@ pub(crate) fn bar_shape(pi: i32, bar: D2D_RECT_F, rad: f32, items: &[(i32, f32, 
     // Every app gets a plate of its own in "Tiles". What has words on it always gets one, or they couldn't be read on
     // the wallpaper; neighbors share it.
     let words = |ty: i32| match ty {
-        IT_APP | IT_START | IT_TASKVIEW | crate::shell::state::IT_GAP | crate::shell::state::IT_LINE => false,
+        IT_APP | IT_START | IT_TASKVIEW | aether_shell_rt::bar::IT_GAP | aether_shell_rt::bar::IT_LINE => false,
         IT_SEARCH => super::parts::search_field(),
         _ => true,
     };
     let mut plates: Vec<(f32, f32, bool)> = Vec::new();
     for &(ty, at, len) in items {
         let w = words(ty);
-        if !w && (kind != shape::TILES || matches!(ty, crate::shell::state::IT_GAP | crate::shell::state::IT_LINE)) {
+        if !w && (kind != shape::TILES || matches!(ty, aether_shell_rt::bar::IT_GAP | aether_shell_rt::bar::IT_LINE)) {
             continue;
         }
         match plates.last_mut() {

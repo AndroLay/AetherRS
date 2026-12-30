@@ -1,22 +1,25 @@
 //! Mouse and keys while Alt+Tab or Task View is open.
 
-use super::state::{lists, ov};
-use crate::shell::prelude::*;
-use windows::Win32::Graphics::Dwm::DwmUnregisterThumbnail;
-use crate::switcher_logic as alt;
 use std::time::Instant;
-use super::cards::OvItem;
-use super::thumbs::{ov_thumbs, sw_thumb_alpha, tv_bring_drag_thumb_top, tv_sync_thumbs};
-use super::draw::{ov_close_rect, ov_item_h, ov_pt_in, ov_rc, ov_rc_empty, ov_render};
-use super::taskview::{
-    tv_anim_kick, tv_close, tv_desk_menu, tv_menu, tv_relayout, tv_rename_cancel, tv_rename_commit,
-    tv_rename_start,
-};
+use windows::Win32::Graphics::Dwm::DwmUnregisterThumbnail;
+use aether_shell_rt::ids::W12_KBSIG;
+use aether_shell_rt::prefs::ALT_STYLE;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::s;
+use crate::switcher_logic as alt;
+use crate::features::task_requests::{TK_MSG, VD_MAX};
+use super::accessibility::ov_acc_sel_changed;
 use super::alttab::{at_reset_active, at_reset_sticky, sw_commit};
 use super::alttab_draw::sw_panel_rect;
+use super::cards::OvItem;
+use super::draw::{ov_close_rect, ov_item_h, ov_pt_in, ov_rc, ov_rc_empty, ov_render};
 use super::icons_blur::sw_blur_drop;
+use super::state::{OV_SWITCH, OV_TV, TKT_FOCUS, TKT_TVREBUILD, lists, ov};
+use super::taskview::{
+    tv_anim_kick, tv_close, tv_desk_menu, tv_menu, tv_relayout, tv_rename_cancel, tv_rename_commit, tv_rename_start,
+};
+use super::thumbs::{ov_thumbs, sw_thumb_alpha, tv_bring_drag_thumb_top, tv_sync_thumbs};
 use super::window::ov_close;
-use super::accessibility::ov_acc_sel_changed;
 
 /// the window card at (x, y), and whether the point is on its X button.
 pub(super) fn ov_hit_item(x: i32, y: i32) -> (i32, bool) {

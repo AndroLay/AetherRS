@@ -1,7 +1,10 @@
 //! The room the taskbar keeps free on the screen: an app bar beside Explorer, the work area as the shell.
 
-use crate::shell::prelude::*;
 use windows::Win32::UI::Shell::{ABE_BOTTOM, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
+use aether_shell_rt::ids::WM_APPBAR;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{AB_REG, QUITTING, SHELL_MODE, explorer_up};
+use aether_shell_rt::win::{HI, MSG};
 
 fn reserve_h() -> i32 {
     super::hide::space(crate::features::bar_place::main_reserved())[0]
@@ -419,7 +422,7 @@ fn app_bar_set_pos_ex(force: bool) {
             // fallback refit pass only when the bar geometry/work area actually changed.
             let msg = MSG.get();
             if !msg.0.is_null() {
-                unsafe { SetTimer(Some(msg), crate::shell::state::T_WA_REFIT as usize, 450, None) };
+                unsafe { SetTimer(Some(msg), aether_shell_rt::ids::T_WA_REFIT as usize, 450, None) };
             }
         } else {
             // Color/glass-only theme switch where work area did not move: only clamp windows that
@@ -434,7 +437,7 @@ fn app_bar_set_pos_ex(force: bool) {
 pub fn refit_after_appbar() {
     let msg = MSG.get();
     if !msg.0.is_null() {
-        let _ = unsafe { KillTimer(Some(msg), crate::shell::state::T_WA_REFIT as usize) };
+        let _ = unsafe { KillTimer(Some(msg), aether_shell_rt::ids::T_WA_REFIT as usize) };
     }
     if QUITTING.get() {
         return;

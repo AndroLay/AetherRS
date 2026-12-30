@@ -1,7 +1,12 @@
 //! Widgets that are described as a list of texts, bars and pictures, as those of other programs are.
 
 use aether_widget_sdk::{WidgetNode, WidgetStyle};
-use crate::base_prelude::*;
+use crate::drawing::{
+    BR, RT, TF_H, TF_HUGE, TF_MEDC, TF_S, TF_SC, TF_SS, TF_SSC, TF_XS, TF_XSC, fill_rr, rf, rgba, text,
+};
+use crate::prelude::*;
+use crate::theme::{LIGHT, PALETTE};
+use crate::win::sf;
 use super::act::ActionHit;
 use super::backdrop::{ring_colored, widget_accent_colors};
 use super::board::ensure_slot_vecs;

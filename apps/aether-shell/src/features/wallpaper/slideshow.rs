@@ -17,30 +17,28 @@
 //! `SlideshowAt`), so a restart carries on where the slideshow was. Folder scans and the wallpaper change run
 //! on a worker thread; the UI thread only repaints (WM_W12_SLIDESHOW).
 
-use crate::shell::prelude::*;
-
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use std::os::windows::fs::MetadataExt;
-
-use windows::core::PCWSTR;
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Registry::{
-    RegGetValueW, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_NOTIFY,
-    REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_NOTIFY_FILTER, RRF_RT_REG_SZ,
+    HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_NOTIFY_FILTER,
+    RRF_RT_REG_SZ, RegGetValueW, RegNotifyChangeKeyValue, RegOpenKeyExW,
 };
-use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE};
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForMultipleObjects};
 use windows::Win32::UI::Shell::SHGetPathFromIDListW;
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::WindowsAndMessaging::{
-    KillTimer, PostMessageW, SetTimer, SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE,
-    SPI_SETDESKWALLPAPER,
+    KillTimer, PostMessageW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER, SetTimer, SystemParametersInfoW,
 };
-
+use windows::core::PCWSTR;
+use aether_shell_rt::ids::WM_W12_SLIDESHOW;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{SHELL_MODE, explorer_up};
+use aether_shell_rt::win::MSG;
 use crate::reg;
 use crate::wide::{from_wide, pcw, to_wide_z};
 
@@ -61,7 +59,7 @@ const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
 const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
 const WATCH_FILTER: REG_NOTIFY_FILTER = REG_NOTIFY_FILTER(REG_NOTIFY_CHANGE_LAST_SET.0 | REG_NOTIFY_CHANGE_NAME.0);
 
-/// `[shell] wallsync`: the shown picture also becomes the Windows wallpaper (core_c1 load_settings).
+/// `[shell] wallsync`: the shown picture also becomes the Windows wallpaper (read by `aether_shell_rt::settings`).
 static WALL_SYNC: AtomicBool = AtomicBool::new(true);
 /// Picture shown while the slideshow runs; `None` = slideshow off (the Windows wallpaper is used).
 static CURRENT: Mutex<Option<String>> = Mutex::new(None);

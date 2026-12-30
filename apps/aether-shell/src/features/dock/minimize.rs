@@ -1,11 +1,18 @@
 //! A minimized window shrinks into its icon.
 
 use windows::Win32::Graphics::Dwm::{
-    DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY,
-    DWM_TNP_VISIBLE, DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
+    DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
+    DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
 };
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::ANIM_WND;
+use aether_shell_rt::icons::icon_size;
+use aether_shell_rt::ids::T_MINANIM;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::FULLSCREEN;
+use aether_shell_rt::win::MSG;
+use crate::features::dock::state::{ANIM_FROM, ANIM_START, ANIM_TO};
+
 /// Command line of process `pid` (re-exported from `aether_core::proc`).
 pub use aether_core::proc::process_cmdline;
 

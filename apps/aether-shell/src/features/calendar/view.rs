@@ -1,17 +1,21 @@
 //! Measures and draws the calendar. The notifications are in `notifications.rs`.
 
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::SYSTEMTIME;
-use windows::Win32::Globalization::{GetDateFormatEx, GetLocaleInfoEx, ENUM_DATE_FORMATS_FLAGS, LOCALE_IFIRSTDAYOFWEEK};
+use windows::Win32::Globalization::{ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK};
 use windows::Win32::System::SystemInformation::GetLocalTime;
-
-use super::state::*;
-use super::{notifications, with};
-use crate::cal_logic::{w12_month_grid, W12Day};
+use windows::core::PCWSTR;
+use aether_shell_rt::drawing::{fill_rr, glyph, text};
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::{s, sf};
+use crate::cal_logic::{W12Day, w12_month_grid};
 use crate::shell::calendar_sync::CalEvent;
-use crate::shell::core_c1::{fill_rr, glyph, s, sf, text, PALETTE};
-use crate::shell::prelude::*; // bt_card, wf_text_c
-use crate::shell::state::{TF_B, TF_BS, TF_GLYPH, TF_S, TF_SS, TF_XS, TF_XSC};
+use super::{notifications, with};
+use super::state::*;
+
+use aether_shell_rt::prelude::*; // bt_card, wf_text_c
+use aether_shell_rt::drawing::{TF_GLYPH_SM, bt_card, rgba, wf_text_c};
+use crate::features::panel_area::pan_hover;
+use aether_shell_rt::drawing::{TF_B, TF_BS, TF_GLYPH, TF_S, TF_SS, TF_XS, TF_XSC};
 use crate::wide::{from_wide, pcw, to_wide_z};
 
 /// Calendar & Notification Center flyout dimensions (widens cleanly when a notification is expanded).

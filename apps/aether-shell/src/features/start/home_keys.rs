@@ -1,6 +1,8 @@
 //! The arrow keys between pinned and recent programs.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::drawing::stroke_rr;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::sf;
 use super::state::START;
 
 const HOME_PIN_COLS: i32 = 6;

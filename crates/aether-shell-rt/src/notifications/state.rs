@@ -3,9 +3,8 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
-
-use super::labels::{clean_source_label, notif_group_key};
 use super::{wake, with};
+use super::labels::{clean_source_label, notif_group_key};
 
 /// One notification on its way to the screen.
 #[derive(Clone, Default)]
@@ -304,7 +303,7 @@ pub fn copy_notification_text(id: u64) -> bool {
     if full.is_empty() {
         return false;
     }
-    aether_core::clipboard::set_text(crate::state::MSG.get(), &full)
+    aether_core::clipboard::set_text(crate::win::MSG.get(), &full)
 }
 
 /// Dismiss every notification belonging to an app group (e.g. all WhatsApp notifications at once).

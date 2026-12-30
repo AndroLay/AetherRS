@@ -1,13 +1,26 @@
 //! The names that appear above the icons.
 
-use crate::shell::points::make_lparam;
-use crate::shell::prelude::*;
-use crate::wide::to_wide_z;
-use windows::Win32::Globalization::{GetDateFormatEx, DATE_LONGDATE};
+use windows::Win32::Globalization::{DATE_LONGDATE, GetDateFormatEx};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Controls::{
     TTM_GETBUBBLESIZE, TTM_TRACKACTIVATE, TTM_TRACKPOSITION, TTM_UPDATETIPTEXTW, TTTOOLINFOW,
 };
+use aether_shell_rt::bar::{
+    HOT, ITEMS, IT_APP, IT_BAT, IT_BELL, IT_CHEV, IT_CLOCK, IT_MEDIA_MAIN, IT_MEDIA_NEXT, IT_MEDIA_PLAY, IT_MEDIA_PREV,
+    IT_NET, IT_NOTE, IT_SEARCH, IT_START, IT_TASKVIEW, IT_TCLOCK, IT_USB, IT_VOL, Item, NITEMS, PILLS, P_CLOCK,
+};
+use aether_shell_rt::battery::{BAT, CHARGING};
+use aether_shell_rt::ids::T_TIP;
+use aether_shell_rt::media::MEDIA;
+use aether_shell_rt::network::{ETH_DESC, ETH_NAME, NET, NET_BOTH, NET_ETH, NET_WIFI, SSID};
+use aether_shell_rt::prefs::ini_int;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::theme::LIGHT;
+use aether_shell_rt::volume::{MUTE, VOL};
+use aether_shell_rt::win::{MSG, TIP, kill_timer, s, set_timer};
+use crate::shell::points::make_lparam;
+use crate::wide::to_wide_z;
 
 /// The item whose tooltip is shown.
 static TIP_ITEM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
@@ -171,10 +184,10 @@ fn item_tooltip(it: &Item) -> String {
         }
         IT_CHEV => "Show hidden icons".to_string(),
         IT_BELL => "Notifications".to_string(),
-        crate::shell::state::IT_STAT | crate::shell::state::IT_WEATHER | crate::shell::state::IT_SPEED..=crate::shell::state::IT_TITLE => crate::shell::widgets::bar_widget_tip(it.ty),
+        aether_shell_rt::bar::IT_STAT | aether_shell_rt::bar::IT_WEATHER | aether_shell_rt::bar::IT_SPEED..=aether_shell_rt::bar::IT_TITLE => crate::shell::widgets::bar_widget_tip(it.ty),
         IT_USB => "Safely remove USB drive".to_string(),
-        crate::shell::state::IT_PRINTER => crate::features::printers::tooltip(),
-        crate::shell::state::IT_KBD => crate::features::kbd::tip(),
+        aether_shell_rt::bar::IT_PRINTER => crate::features::printers::tooltip(),
+        aether_shell_rt::bar::IT_KBD => crate::features::kbd::tip(),
         IT_TCLOCK | IT_CLOCK => long_date_text(),
         IT_MEDIA_MAIN => {
             let m = MEDIA.borrow();

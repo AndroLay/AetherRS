@@ -2,7 +2,8 @@
 
 use std::time::Duration;
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use super::prelude::*;
+use aether_shell_rt::notch::NtNotif;
+use aether_shell_rt::prelude::*;
 
 /// Opens the first-run Setup page once after initial installation without linking `aether_settings::model`.
 pub(super) fn open_setup_if_new() {

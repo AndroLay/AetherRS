@@ -4,9 +4,11 @@ use std::cell::Cell;
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetForegroundWindow};
 use windows::core::BOOL;
-use crate::shell::core_c1::{APPS, WC, add_running_app, icon_free, is_task_window, match_app, window_identity};
-use crate::shell::prelude::*;
-use crate::shell::state::MAXW;
+use aether_shell_rt::icons::icon_free;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::{APPS, add_running_app, match_app};
+use aether_shell_rt::window_identity::{WC, is_task_window, window_identity};
+use crate::features::dock::state::MAXW;
 use crate::sync::SyncCell;
 
 /// Set when the programs or items changed and `relayout` is needed.

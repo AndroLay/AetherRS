@@ -1,7 +1,14 @@
 //! The song that plays: where it is, its lyrics, its colour, and when it stays in the closed notch.
 
 use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
-use crate::base_prelude::*;
+use crate::drawing::{RT, RT_GEN, TF_GLYPH_MD, glyph, mix_c, rf, rgba};
+use crate::media::{MEDIA, media_seek, media_source_name};
+use crate::notch::state::{NT_IDLE, NT_OPEN, NT_PEEK};
+use crate::paths::copy_wide;
+use crate::prefs::{NOTCH_ALWAYS, NOTCH_COMPACT, NOTCH_HUD, NOTCH_LIVE, NOTCH_LYRICS, NOTCH_MEDIA_TEMP};
+use crate::prelude::*;
+use crate::theme::{LIGHT, PALETTE};
+use crate::win::sf;
 use super::ids::NI_PREV;
 use super::open::{notch_invalidate, nt_show_temp};
 use super::parts::{nt_inval, nt_local, nt_on, nt_round_btn, nt_wstr};
@@ -248,7 +255,7 @@ pub(super) fn nt_tint(l: f32, t: f32, r: f32, b: f32, rad: f32, c: D2D1_COLOR_F,
             unsafe {
                 br.SetStartPoint(Vector2 { X: l, Y: t });
                 br.SetEndPoint(Vector2 { X: r, Y: b });
-                let rr = crate::core_c1::shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad });
+                let rr = crate::drawing::shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad });
                 rt.FillRoundedRectangle(&rr, br);
             }
         }

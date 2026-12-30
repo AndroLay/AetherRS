@@ -1,7 +1,9 @@
 //! What the parts in `aether-shell-rt` call in the full shell.
 
+use aether_shell_rt::bar::PAN;
+use aether_shell_rt::win::w12_invalidate;
 use crate::features::windows_compat;
-use super::prelude::*;
+use crate::features::panel::{panel_close, panel_toggle};
 
 /// What the parts in `aether-shell-rt` call in the full shell.
 static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
@@ -14,9 +16,10 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         reserved: crate::features::bar_place::reserved,
         reserved_sides: crate::features::bar_place::reserved_sides,
         bar_h: crate::features::bar_place::bar_h,
-        mica_load: super::mica_base::mica_load,
+        mica_load: aether_shell_rt::mica::mica_load,
         media_apply: crate::features::dock::media::media_apply,
-        panel_toggle: panel_toggle,
+        panel_toggle,
+        panel_close,
         hk_toast: super::toast::hk_toast,
         wallapps_live_here: crate::features::wallpaper::programs::wallapps_live_here,
         action_run: crate::features::hotkeys::action_run,
@@ -83,7 +86,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
 pub(super) fn install() {
     super::hooks::install(&SHELL_CALLS);
     crate::addons::set_notify_hook(|app, title, body, t| {
-        super::notifications::push(super::prelude::NtNotif {
+        super::notifications::push(crate::shell::notifications::NtNotif {
             app: app.to_string(),
             title: title.to_string(),
             body: body.to_string(),

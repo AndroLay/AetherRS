@@ -1,13 +1,15 @@
 //! Screen corners and edges: `[corners] tl|tr|bl|br|top|bottom|left|right=<action>`. A window of a few pixels notices the
 //! mouse, so nothing has to watch it.
 
-use crate::shell::prelude::*;
-use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::*;
-use super::{actions::run, dim::dim_hide};
-use crate::features::snap::tiling;
+use windows::core::{PCWSTR, w};
 use aether_shell_core::personal_cfg::ACTIONS;
+use aether_shell_rt::prefs::{NOTCH_ON, ini_int, ini_string};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::FULLSCREEN;
+use aether_shell_rt::win::{HI, reg_class};
+use crate::features::snap::tiling;
+use super::{actions::run, dim::dim_hide};
 
 /// 9 trigger slots: 4 corners + 4 edges (top edge splits left/right around the center Notch zone).
 const CORNER_KEYS: [&str; 9] = ["tl", "tr", "bl", "br", "top", "top", "bottom", "left", "right"];

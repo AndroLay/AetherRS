@@ -2,8 +2,10 @@
 //! ends by itself when it is switched off. When it fails it is not started again until the next sign-in or change of the
 //! settings: a desktop without it is complete.
 
-use crate::shell::prelude::*;
 use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+use aether_shell_rt::prefs::ini_int;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::WM_AETHER_SETTINGS;
 
 /// The wallpaper in Settings is another one, or was switched on: it goes before a picture chosen earlier.
 fn chosen_again() {

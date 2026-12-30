@@ -1,9 +1,15 @@
 //! The Windows key: opens or closes Start, also above a game.
 
-use windows::Win32::System::SystemInformation::GetTickCount64;
 use std::ffi::c_void;
+use windows::Win32::System::SystemInformation::GetTickCount64;
+use aether_shell_rt::bar::{ITEMS, IT_START, PAN, PANEL_OPEN, PN_START};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{FULLSCREEN, FULLSCREEN_START_PEEK, QUITTING, WIN_KEY, WIN_KEY_TICK};
+use aether_shell_rt::theme::MICA_FULLSCREEN_SNAPSHOT;
+use aether_shell_rt::win::{MSG, w12_invalidate};
+use crate::features::panel::{panel_close, panel_toggle};
 use crate::features::start::start_reset;
-use super::prelude::*;
+use crate::ui_logic::{W12_STARTKEY_NONE, W12_STARTKEY_SEARCH, w12_start_shortcut_action};
 
 /// Redraws the panel when there is one.
 pub(super) fn invalidate_pan() {

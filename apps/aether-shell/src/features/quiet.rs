@@ -1,7 +1,9 @@
 //! Do not disturb by itself: between two times of the day, and while a game fills the screen. It turns the same switch
 //! as Quick Settings. What it turned on it also turns off; what the user does in between is left alone.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::prefs::{ini_int, ini_string};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::FULLSCREEN;
 
 /// Set while the switch is on because of this and not because of the user. Kept over a restart.
 const OURS: &str = "DoNotDisturbByItself";
@@ -19,7 +21,7 @@ pub fn between(now: i32, from: i32, to: i32) -> bool {
 }
 
 fn wanted() -> bool {
-    if ini_int("shell", "quietgame", 0) == 1 && FULLSCREEN.get() && crate::shell::state::FS_KIND.get() == 2 {
+    if ini_int("shell", "quietgame", 0) == 1 && FULLSCREEN.get() && aether_shell_rt::session::FS_KIND.get() == 2 {
         return true;
     }
     if ini_int("shell", "quiet", 0) != 1 {

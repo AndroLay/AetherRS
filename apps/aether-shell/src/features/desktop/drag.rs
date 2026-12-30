@@ -1,26 +1,26 @@
 //! Dragging icons out (SHDoDragDrop) and dropping on the desktop or on an icon (IDropTarget, passed on).
 
-use crate::shell::prelude::*;
 use std::collections::HashSet;
-use windows::core::implement;
 use windows::Win32::Foundation::POINTL;
-use windows::Win32::System::Com::{CoCreateInstance, IDataObject, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IDataObject};
 use windows::Win32::System::Ole::{
-    IDropTarget, IDropTarget_Impl, OleInitialize, RegisterDragDrop, RevokeDragDrop, DROPEFFECT,
-    DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE,
+    DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_MOVE, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl,
+    OleInitialize, RegisterDragDrop, RevokeDragDrop,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    CLSID_DragDropHelper, IDropTargetHelper, IShellFolder, ILClone, ILFree, SHBindToParent, SHDoDragDrop,
-    SHGetKnownFolderIDList, FOLDERID_Desktop,
+    CLSID_DragDropHelper, FOLDERID_Desktop, IDropTargetHelper, ILClone, ILFree, IShellFolder, SHBindToParent,
+    SHDoDragDrop, SHGetKnownFolderIDList,
 };
-use super::state::{desk_hwnd, state, state_mut};
-use super::items::desktop_folder;
-use super::icons::{all_columns, desk_icons_layout, schedule_reload, work_area};
-use super::slots::{find_free_slot, icon_key, save_slots};
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use windows::core::implement;
+use aether_shell_rt::prelude::*;
 use super::draw::{invalidate_all, invalidate_icon};
+use super::icons::{all_columns, desk_icons_layout, schedule_reload, work_area};
+use super::items::desktop_folder;
 use super::selection::{Pidls, hit, selected_pidls};
+use super::slots::{find_free_slot, icon_key, save_slots};
+use super::state::{desk_hwnd, state, state_mut};
 
 thread_local! {
     /// The registered drop target (RegisterDragDrop holds its own reference).

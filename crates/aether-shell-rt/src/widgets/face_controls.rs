@@ -1,7 +1,18 @@
 //! Things to press: search, programs, songs, sound, switches, messages.
 
 use aether_widget_sdk::WidgetStyle;
-use crate::base_prelude::*;
+use crate::drawing::{
+    TF_GLYPH, TF_GLYPH_LG, TF_GLYPH_MD, TF_GLYPH_SM, TF_SS, TF_SSC, TF_XS, TF_XSC, fill_rr, glyph, rf, rgba, text,
+};
+use crate::icons::icon_bitmap;
+use crate::media::{MEDIA, draw_art, media_has_art, media_source_name};
+use crate::network::{NET, NET_BOTH, NET_WIFI, SSID};
+use crate::prefs::NOTCH_LYRICS;
+use crate::prelude::*;
+use crate::session::RAD_WIFI;
+use crate::theme::{LIGHT, PALETTE};
+use crate::volume::{MUTE, VOL};
+use crate::win::sf;
 use super::act::ActionHit;
 use super::backdrop::widget_accent_colors;
 use super::face_files::cover_card;

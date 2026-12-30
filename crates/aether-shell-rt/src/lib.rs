@@ -1,12 +1,14 @@
-//! Layer 1 (`aether-shell-rt`): shared desktop surface runtime (`core_c1`, `notch`, `widgets`,
-//! `island_host`, `downloads`, `popups`, `nightlight`, `standalone`) used by BOTH standalone
-//! `apps/aether-surfaces` (`aetherisland.exe`, `aetherwidgets.exe`) and full `apps/aether-shell`
-//! (`aethershell.exe`).
+//! Layer 1 (`aether-shell-rt`): what the full shell (`apps/aether-shell`) and the separate programs of
+//! `apps/aether-surfaces` (`aetherisland.exe`, `aetherwidgets.exe`) both need: reading the settings, drawing, Mica, colours,
+//! icons, network, volume, battery and music, and on top of that the notch, the widgets, notifications and downloads.
 //!
-//! Strictly excludes Taskbar (`features::dock`), Start Menu (`start*`), Quick Settings (`qs*`, `flyout`),
-//! Alt-Tab/Task View (`features/switcher`), Screen Recorder, Emoji, Snap, and Hotkeys.
+//! The taskbar, Start, Quick Settings, Alt+Tab, snapping and hotkeys aren't here. What this crate needs of them it calls
+//! through `hooks`; in the separate programs those calls do nothing.
+//!
+//! `prelude` has only what nearly every file needs. Everything else is imported by name.
 
-#![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
+#![deny(unused_imports)]
+#![allow(dead_code, unused_variables, non_snake_case, non_upper_case_globals)]
 
 pub use aether_core::{
     app_frame, canvas, crash, envs, fmt, ini, lang, lazy, log, procs, profile, reg, sync,
@@ -24,35 +26,39 @@ pub use aether_shell_core::{
 };
 
 pub mod away;
-pub mod base_prelude;
+pub mod bar;
+pub mod battery;
 pub mod calendar_sync;
-pub mod core_c1;
+pub mod clock;
+pub mod drawing;
 pub mod hooks;
+pub mod icons;
+pub mod ids;
 pub mod island_host;
 pub mod lyrics;
+pub mod media;
 pub mod media_worker;
-pub mod mica_base;
+pub mod mica;
 pub mod monitors;
+pub mod network;
 pub mod nightlight;
 pub mod notch;
 pub mod notifications;
-pub mod pill_state;
+pub mod paths;
 pub mod popups;
+pub mod prefs;
+pub mod prelude;
+pub mod programs;
+pub mod session;
+pub mod settings;
 pub mod shell_downloads;
-pub mod shell_gfx_base;
 pub mod standalone;
 pub mod starting;
-pub mod state;
 pub mod sys_metrics;
+pub mod theme;
 pub mod theme_fade;
+pub mod volume;
 pub mod widgets;
-
-/// Self-alias namespace so moved modules referencing `crate::shell::*` resolve cleanly inside `aether-shell-rt`.
-pub mod shell {
-    pub use crate::{
-        base_prelude, cal_oauth, calendar_sync, core_c1, hooks, island_host,
-        lyrics, media_worker, mica_base, monitors, nightlight, notch, notifications, pill_state,
-        popups, qs_link, qs_ops, shell_downloads as downloads, shell_gfx_base, standalone,
-        starting, state, sys_metrics, theme_fade, widgets,
-    };
-}
+pub mod win;
+pub mod window_identity;
+pub mod winhttp;

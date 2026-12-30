@@ -2,7 +2,10 @@
 
 use std::ffi::c_void;
 use aether_widget_sdk::edit::History;
-use crate::base_prelude::*;
+use crate::bar::{PILLS, WG_MODE, WG_PILL};
+use crate::prelude::*;
+use crate::theme::LIGHT;
+use crate::win::{HI, reg_class, s, sf, sync_popup_menu_theme};
 use super::bar_edit::{bar_drag_begin, bar_edit_move, bar_edit_up};
 use super::bar_shelf::{SEC_BAR, T_BAR_END, T_BAR_STEP, bar_card_click, bar_cards, bar_reset, bar_step};
 use super::board::{wg_id_for_pill, wg_scale, wg_slot_to_pill};

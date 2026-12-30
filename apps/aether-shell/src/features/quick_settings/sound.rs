@@ -2,8 +2,8 @@
 
 use std::rc::Rc;
 use windows::Win32::Media::Audio::{
-    DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
-    ISimpleAudioVolume, MMDeviceEnumerator, eConsole, eRender,
+    DEVICE_STATE_ACTIVE, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume,
+    MMDeviceEnumerator, eConsole, eRender,
 };
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::System::Threading::{
@@ -11,10 +11,13 @@ use windows::Win32::System::Threading::{
 };
 use windows::core::{Interface, PCWSTR};
 use aether_core::few::SortFew;
-use aether_shell_core::audio_outputs::{
-    audio_glyph_for_name, dev_friendly_name, dev_id_str, set_default_audio_output,
-};
-use crate::shell::prelude::*;
+use aether_shell_core::audio_outputs::{audio_glyph_for_name, dev_friendly_name, dev_id_str, set_default_audio_output};
+use aether_shell_rt::drawing::{RT, TF_BS, TF_GLYPH, TF_GLYPH_SM, TF_S, TF_SUB, TF_XS, fill_rr, glyph, rf, rgba, text};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::{s, sf};
+use crate::features::panel_area::{pan_down, pan_hit};
+use crate::features::panel_area::ids::PAN_HOV;
 use super::{repaint, with};
 use super::pages::*;
 use super::parts::*;

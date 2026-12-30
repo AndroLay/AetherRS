@@ -1,7 +1,8 @@
 //! Edit Desktop: its frame, top bar and tools.
 
 use aether_core::canvas::{Canvas, Color as Ink, Font, Rect as CR};
-use crate::base_prelude::*;
+use crate::prelude::*;
+use crate::theme::{LIGHT, PALETTE};
 use super::bar::bar_here;
 use super::bar_edit::bar_drag_note;
 use super::bar_shelf::SEC_BAR;

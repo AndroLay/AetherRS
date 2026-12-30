@@ -2,7 +2,11 @@
 
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::core::PCWSTR;
-use crate::shell::prelude::*;
+use aether_shell_rt::hooks::panel_close;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::SHELL_MODE;
+use aether_shell_rt::win::MSG;
+use super::pan_uri;
 use super::results::START_MAXQ;
 use super::run_mode::run_history_push;
 

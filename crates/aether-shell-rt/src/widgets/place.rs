@@ -2,7 +2,13 @@
 
 use aether_schema::widget_catalog::BUILTIN_WIDGETS;
 use aether_widget_sdk::{NO_POS, Rect as SdkRect, WidgetBoard};
-use crate::base_prelude::*;
+use crate::bar::{MAX_WIDGET_SLOTS, PILLS, P_MEDIA, Pill, pills_ensure};
+use crate::ids::T_SYSW;
+use crate::prefs::{DESK_LAYER, WIDGETS};
+use crate::prelude::*;
+use crate::session::{DESK_Z_DIRTY, FG_RECT, FG_VALID, FULLSCREEN};
+use crate::sys_metrics::{SYS_TIMER, sys_release, sys_sample};
+use crate::win::{kill_timer, s, set_timer};
 use super::board::{assign_slots, wg_id_for_pill, wg_slot_to_pill, widgets_save};
 use super::face_calendar::cal_rows;
 use super::guides::wg_overlaps;
@@ -27,7 +33,7 @@ pub fn widgets_visibility() {
     if WIDGETS.get() {
         widgets_start_ipc();
     }
-    let on = !crate::away::now() && (SAMPLED.iter().any(|id| wg_visible(id)) || (crate::state::BAR_STAT.get() || crate::hooks::bar_live(crate::bar_plan::Part::Speed)) && !FULLSCREEN.get());
+    let on = !crate::away::now() && (SAMPLED.iter().any(|id| wg_visible(id)) || (crate::prefs::BAR_STAT.get() || crate::hooks::bar_live(crate::bar_plan::Part::Speed)) && !FULLSCREEN.get());
     second_timer();
     if on && !SYS_TIMER.get() {
         SYS_TIMER.set(true);
@@ -162,7 +168,7 @@ pub fn widgets_place(sw: i32, sh: i32) {
     }
 
     // Target monitor origin: the board may live on an extended monitor, so anchor all offsets to it.
-    let mon = crate::shell::monitors::target_monitor().monitor;
+    let mon = crate::monitors::target_monitor().monitor;
     let (ox, oy) = (mon.left, mon.top);
     let primary_wa = monitor_work_area_for(ox + sw / 2, oy + sh / 2, 1, 1);
     let mut occupied: Vec<SdkRect> = Vec::new();

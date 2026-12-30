@@ -1,10 +1,12 @@
 //! The cards of Alt+Tab and Task View: which windows get one, in which order, and what is written on them.
 
 use aether_core::few::SortFew;
-use super::state::lists;
-use crate::shell::prelude::*;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::window_identity::is_task_window;
 use super::draw::ov_title;
 use super::icons_blur::sw_icon_key;
+use super::state::lists;
 
 /// Most window cards. 64, so that every task window is shown (Alt+Tab and Task View).
 pub(super) const OV_ITEM_MAX: usize = 64;

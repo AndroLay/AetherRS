@@ -1,11 +1,21 @@
 //! Drawing Task View, and the layout and small helpers that Alt+Tab uses too.
 
-use super::state::{lists, ov};
-use crate::shell::prelude::*;
-use super::cards::{OV_ITEM_MAX, ov_app_of};
-use super::thumbs::{tv_drag_rects, tv_xform_rect};
-use super::taskview::tv_anim_params;
+use aether_shell_rt::bar::layer_present;
+use aether_shell_rt::drawing::{
+    BR, MEMDC, RT, TF_GLYPH, TF_GLYPH_SM, TF_S, TF_SC, TF_SS, ensure_mem, fill_rr, glyph, rf, rgba, set_color, text,
+};
+use aether_shell_rt::icons::draw_icon_at;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::theme::{LIGHT, PALETTE};
+use aether_shell_rt::win::{s, sf};
+use crate::features::task_requests::VD_MAX;
+use crate::tasks_logic::{W12FlowParams, W12RectF, w12_flow_layout};
 use super::alttab_draw::ov_render_switch;
+use super::cards::{OV_ITEM_MAX, ov_app_of};
+use super::state::{OV_SWITCH, OV_TV, lists, ov};
+use super::taskview::tv_anim_params;
+use super::thumbs::{tv_drag_rects, tv_xform_rect};
 
 pub(super) fn ov_rc(l: i32, t: i32, r: i32, b: i32) -> RECT {
     RECT { left: l, top: t, right: r, bottom: b }
@@ -42,7 +52,7 @@ pub(super) fn ov_title(t: &[u16; 128]) -> String {
 
 /// A rounded box with one radius.
 pub(super) fn ov_rr(l: f32, t: f32, r: f32, b: f32, rad: f32) -> D2D1_ROUNDED_RECT {
-    crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad })
+    aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad })
 }
 
 /// `DrawRoundedRectangle` with the brush `BR` (its color was set with `set_color`).

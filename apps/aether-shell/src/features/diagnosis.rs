@@ -1,10 +1,22 @@
 //! The `--diag-cycle <component> <N>` command: opens and closes one component N times with the timer T_DIAG (300 ms
 //! per step) and logs handles, GDI, USER and private memory before and after.
-use crate::shell::prelude::*;
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, GetGuiResources, GetProcessHandleCount, GR_GDIOBJECTS, GR_USEROBJECTS,
+    GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources, GetProcessHandleCount,
 };
+use aether_shell_rt::bar::{FLY, ITEMS, IT_CHEV, IT_NET, MAXPILLS, NITEMS, PANEL_OPEN, PILLS, PN_QS, PN_START, PN_WIFI};
+use aether_shell_rt::ids::T_DIAG;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::SHELL_MODE;
+use aether_shell_rt::win::{MSG, trim_soon};
+use crate::diag::{
+    W12DIAG_COUNT, W12DIAG_FLYOUT, W12DIAG_PANEL, W12DIAG_QS, W12DIAG_START, W12DIAG_TASKVIEW, W12DiagSample,
+    w12_diag_format_note, w12_diag_format_row,
+};
+use crate::features::panel::panel_close;
+use crate::features::switcher::OV_TV;
+use crate::features::task_requests::TK_MSG;
+use crate::ui_logic::W12_STARTKEY_TOGGLE;
 
 // The state of a run.
 static RUN: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));

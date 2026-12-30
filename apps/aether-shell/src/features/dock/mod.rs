@@ -1,5 +1,6 @@
 //! The taskbar, or dock: what stands on it, how it looks and moves, and the room it takes. See `README.md`.
 
+mod state;
 pub mod anim;
 pub mod clicks;
 pub mod drag;

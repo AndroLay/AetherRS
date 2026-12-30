@@ -22,16 +22,23 @@ mod view;
 mod vpn;
 
 use std::time::Instant;
-
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::{eConsole, eRender};
-use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
 use windows::Win32::System::Com::STGM_READ;
+use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Variant::VT_LPWSTR;
-
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::PAN;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::windows_uses_light;
+use aether_shell_rt::volume::DEV_ENUM;
+use aether_shell_rt::win::{s, w12_invalidate};
+use crate::features::panel_area;
+use crate::features::panel_area::ids::{
+    PAN_ID_BRI_ICON, PAN_ID_QS_AUDIO, PAN_ID_QS_EDIT, PAN_ID_QS_RESET, PAN_ID_QS_SET, PAN_ID_QS_TILE, PAN_ID_QS_WINDOWS,
+    PAN_ID_VOL_MUTE,
+};
 use crate::sync::SyncCell;
 use layout::*;
 use state::State;

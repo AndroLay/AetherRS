@@ -2,7 +2,8 @@
 
 use aether_schema::widget_catalog::BUILTIN_WIDGETS;
 use aether_widget_sdk::{WidgetBoard, WidgetStyle};
-use crate::base_prelude::*;
+use crate::bar::{MAXPILLS, MAX_WIDGET_SLOTS, P_CAL, P_SYS, P_WG_EXT, WG_SCALE};
+use crate::session::DIR;
 use super::feeds::{Feed, feed_refresh};
 use super::history::wg_kind;
 use super::place::wg_visible;

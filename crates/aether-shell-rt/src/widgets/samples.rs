@@ -1,6 +1,6 @@
 //! The last values of processor, memory and network, for the graphs.
 
-use crate::base_prelude::*;
+use crate::prelude::*;
 use super::feeds::tick_now;
 
 pub(super) const HIST_LEN: usize = 48;

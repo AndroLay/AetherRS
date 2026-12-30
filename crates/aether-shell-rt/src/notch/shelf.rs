@@ -6,10 +6,11 @@ use windows::Win32::System::DataExchange::{
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_MOVE};
-use crate::base_prelude::*;
-use super::ids::{
-    NI_SHELF_CLEAR, NI_SHELF_COPY_ALL, NI_SHELF_CUT_ALL, NI_SHELF_DEL, NI_SHELF_DRAG_ALL, NI_SHELF_ITEM,
-};
+use crate::drawing::{TF_GLYPH_LG, TF_GLYPH_SM, TF_SS, TF_XS, bt_card, fill_rr, glyph, rgba, text, wf_text_c};
+use crate::prelude::*;
+use crate::theme::PALETTE;
+use crate::win::sf;
+use super::ids::{NI_SHELF_CLEAR, NI_SHELF_COPY_ALL, NI_SHELF_CUT_ALL, NI_SHELF_DEL, NI_SHELF_DRAG_ALL, NI_SHELF_ITEM};
 use super::open::nt_close;
 use super::parts::{nt_card, nt_chip, nt_fit, nt_hover, nt_inval, nt_round_btn};
 use super::shelf_drag::{NT_CF_HDROP, nt_alloc_hdrop};

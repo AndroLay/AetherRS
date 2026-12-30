@@ -1,7 +1,11 @@
 //! Opening and closing it.
 
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-use crate::base_prelude::*;
+use crate::notch::state::{NTT_NOTES, NT_IDLE, NT_OPEN, NT_PEEK};
+use crate::prefs::NOTCH_ON;
+use crate::prelude::*;
+use crate::sys_metrics::{SYS_TIMER, sys_release, sys_sample};
+use crate::win::w12_invalidate;
 use super::ids::{NTT_NOTIF, NTT_SHELF};
 use super::notes::nt_notes_load;
 use super::pages::nt_main_tab;

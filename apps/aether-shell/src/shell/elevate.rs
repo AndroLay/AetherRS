@@ -6,11 +6,10 @@
 //! taskbar keeps working, and a waiting question can be clicked.
 
 use std::ffi::c_void;
-
-use aether_core::proc::{start_as_admin, AdminStart, AdminTarget};
-
+use aether_core::proc::{AdminStart, AdminTarget, start_as_admin};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::MSG;
 use crate::shell::toast::toast_from_thread;
-use super::prelude::*;
 
 const ERROR_NO_ASSOCIATION: u32 = 1155;
 const ERROR_CANCELLED: u32 = 1223;

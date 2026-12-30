@@ -2,7 +2,11 @@
 
 use windows::Win32::System::WindowsProgramming::GetUserNameW;
 use windows::core::PWSTR;
-use crate::shell::prelude::*;
+use aether_shell_rt::prefs::{ini_int, ini_string};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::win::s;
+use crate::start_lists::w12_start_build_pin_indices;
 use super::all_apps::st_all_apps_invalidate;
 use super::file_search::fs_icon_free_all;
 use super::folders::load_pin_folders;
@@ -13,7 +17,7 @@ use super::phone::start_nl_check;
 use super::quick_links::load_quick_links;
 use super::results::st_search;
 use super::scroll::all_scroll_reset;
-use super::state::START;
+use super::state::{START, ST_ALL_APPS_MODE, ST_Q_LEN};
 
 // Size of the panel and limits of its lists.
 const START_W: i32 = 860;

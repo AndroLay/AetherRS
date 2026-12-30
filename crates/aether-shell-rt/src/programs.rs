@@ -1,55 +1,21 @@
-﻿// ---------------------------------------------------------------- the list of programs
+//! The programs in the taskbar: apps.txt, and matching windows to them.
 
-/// loaded at run time; filled in by init.
-pub type PfnGetAppUserModelId = unsafe extern "system" fn(HANDLE, *mut u32, PWSTR) -> i32;
-pub static PFN_GET_APP_USER_MODEL_ID: SyncCell<Cell<Option<PfnGetAppUserModelId>>> =
-    SyncCell::new(Cell::new(None));
-
-/// lower case, one character for one character.
-pub fn lower(s: &str) -> String {
-    s.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect()
-}
-
-/// copies at most `cch - 1` UTF-16 units (keeps room for the NUL).
-pub fn copy_wide(s: &str, cch: usize) -> String {
-    let units: Vec<u16> = s.encode_utf16().take(cch.saturating_sub(1)).collect();
-    String::from_utf16_lossy(&units)
-}
-
-/// FileDescription from the exe's version resource, or None.
-pub fn file_description(exe: &str, cch: usize) -> Option<String> {
-    let path = to_wide_z(exe);
-    let sz = unsafe { GetFileVersionInfoSizeW(pcw(&path), None) };
-    if sz == 0 {
-        return None;
-    }
-    // A Vec<u32> gives the 4-byte alignment that version data needs.
-    let mut buf = vec![0u32; (sz as usize + 3) / 4];
-    unsafe { GetFileVersionInfoW(pcw(&path), None, sz, buf.as_mut_ptr() as *mut c_void) }.ok()?;
-    let block = buf.as_ptr() as *const c_void;
-    // Translation: the first pair (lang, cp) of 16 bits each.
-    let mut tr: *mut c_void = std::ptr::null_mut();
-    let mut cb: u32 = 0;
-    let tq = to_wide_z("\\VarFileInfo\\Translation");
-    let ok_tr = unsafe { VerQueryValueW(block, pcw(&tq), &mut tr, &mut cb) }.as_bool();
-    if !ok_tr || cb < 4 || tr.is_null() {
-        return None;
-    }
-    let (lang, cp) = unsafe {
-        let p = tr as *const u16;
-        (*p, *p.add(1))
-    };
-    let q = to_wide_z(&format!("\\StringFileInfo\\{:04x}{:04x}\\FileDescription", lang, cp));
-    let mut v: *mut c_void = std::ptr::null_mut();
-    let mut vl: u32 = 0;
-    let ok_v = unsafe { VerQueryValueW(block, pcw(&q), &mut v, &mut vl) }.as_bool();
-    if !ok_v || vl <= 1 || v.is_null() {
-        return None;
-    }
-    let units = unsafe { std::slice::from_raw_parts(v as *const u16, vl as usize) };
-    let n = units.iter().position(|&c| c == 0).unwrap_or(units.len());
-    Some(copy_wide(&String::from_utf16_lossy(&units[..n]), cch))
-}
+use std::io::Write;
+use windows::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
+use windows::Win32::System::Com::IBindCtx;
+use windows::Win32::UI::Shell::{IShellItem, IShellItem2, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
+use crate::bar::MAXAPPS;
+use crate::icons::{
+    Icon, class_hicon, icon_free, icon_from_exe_file, icon_from_hicon, icon_from_parsing_name, icon_from_shell_item,
+    send_geticon, src_px,
+};
+use crate::paths::{
+    MAX_PATH, co_free, copy_wide, expand_env, file_description, lower, path_extension, path_find_file_name,
+    path_remove_extension, shell_link_target, windows_directory,
+};
+use crate::prelude::*;
+use crate::session::{APPS_TXT, DIR};
+use crate::window_identity::WinInfo;
 
 /// One program in Start and on the taskbar. `pin`: -1 not pinned, 0 left, 1 right. `spin`: its place among Start's
 /// pinned programs (0 = none).
@@ -79,117 +45,6 @@ pub static APPS: SyncCell<RefCell<Vec<App>>> = SyncCell::new(RefCell::new(Vec::n
 /// Notepad's icon for "Create new note".
 pub static NOTE_ICON: SyncCell<RefCell<Icon>> = SyncCell::new(RefCell::new(Icon::new()));
 
-/// The icon size (px, scaled for DPI): small, dock (32), or normal, scaled by `BAR_SIZE` and independent `BAR_ICON_SIZE`.
-pub fn icon_size() -> i32 {
-    let base = if SMALL.get() {
-        ICON_PX_SM
-    } else if matches!(MODE.get(), MODE_DOCK | super::state::MODE_SPLIT) {
-        32
-    } else if MODE.get() == super::state::MODE_SEGMENTED {
-        28
-    } else {
-        ICON_PX
-    };
-    let bar_k = super::state::BAR_SIZE.get().clamp(80, 140) as f32 / 100.0;
-    let icon_k = super::state::BAR_ICON_SIZE.get().clamp(70, 150) as f32 / 100.0;
-    s((base as f32 * bar_k * icon_k).clamp(16.0, 64.0))
-}
-
-/// Margin of a tile (scaled for DPI).
-pub fn tile_margin() -> i32 {
-    s(3.0)
-}
-
-/// How much larger an icon gets under the pointer (0.6 = to 160 %).
-pub fn zoom_peak() -> f32 {
-    let most = super::state::BAR_ZOOM_MAX.get().clamp(110, 200);
-    match super::state::BAR_ZOOM.get() {
-        _ if SMALL.get() => 0.0,
-        0 => 0.0,
-        1 => (most.min(145) - 100) as f32 / 100.0,
-        _ => (most - 100) as f32 / 100.0,
-    }
-}
-
-/// The size icons are loaded in: large enough for the magnified dock, or they would stay small or get blurred there.
-pub fn src_px() -> i32 {
-    (icon_size() as f32 * (1.0 + zoom_peak()).max(1.28)).ceil() as i32
-}
-
-// ---------------------------------------------------------------- apps.txt
-
-/// MAX_PATH as usize: 260 characters with the NUL.
-const MAX_PATH: usize = 260;
-
-/// frees shell memory. A null pointer is ignored.
-fn co_free(p: *mut u16) {
-    if !p.is_null() {
-        unsafe { CoTaskMemFree(Some(p as *const c_void)) };
-    }
-}
-
-/// Empty when it fails or doesn't fit in `MAX_PATH`.
-fn windows_directory() -> String {
-    let mut buf = [0u16; MAX_PATH];
-    let n = unsafe { GetWindowsDirectoryW(Some(&mut buf[..])) } as usize;
-    if n == 0 || n >= MAX_PATH {
-        return String::new();
-    }
-    from_wide(&buf[..n])
-}
-
-/// None when the result is 0 or longer than `MAX_PATH`.
-fn expand_env(entry: &str) -> Option<String> {
-    let source = to_wide_z(entry);
-    let mut buf = [0u16; MAX_PATH];
-    let n = unsafe { windows::Win32::System::Environment::ExpandEnvironmentStringsW(crate::wide::pcw(&source), Some(&mut buf[..])) } as usize;
-    if n == 0 || n > MAX_PATH {
-        return None;
-    }
-    Some(from_wide(&buf[..]))
-}
-
-/// The target of a `.lnk`, through `IShellLinkW` + `IPersistFile`. None when a step fails.
-pub(crate) fn shell_link_target(path: &str) -> Option<String> {
-    let wp = to_wide_z(path);
-    let sl: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None::<&IUnknown>, CLSCTX_INPROC_SERVER) }.ok()?;
-    let pf: IPersistFile = sl.cast::<IPersistFile>().ok()?;
-    unsafe { pf.Load(pcw(&wp), STGM_READ) }.ok()?;
-    let mut t = [0u16; MAX_PATH];
-    unsafe { sl.GetPath(&mut t[..], std::ptr::null_mut(), 0) }.ok()?;
-    Some(from_wide(&t[..]))
-}
-
-/// the part after the last `\`, `/`, or `:`.
-fn path_find_file_name(p: &str) -> &str {
-    match p.rfind(|c: char| c == '\\' || c == '/' || c == ':') {
-        Some(i) => &p[i + 1..],
-        None => p,
-    }
-}
-
-/// the last dot after the last separator, dot included. "" when there is none.
-fn path_extension(p: &str) -> &str {
-    let mut titik: Option<usize> = None;
-    for (i, c) in p.char_indices() {
-        match c {
-            '\\' | '/' | ':' => titik = None,
-            '.' => titik = Some(i),
-            _ => {}
-        }
-    }
-    match titik {
-        Some(i) => &p[i..],
-        None => "",
-    }
-}
-
-/// drops the extension (with its dot).
-fn path_remove_extension(name: &str) -> String {
-    let ext = path_extension(name);
-    name[..name.len() - ext.len()].to_string()
-}
-
 /// What identifies an entry of apps.txt: the AUMID when there is one, otherwise `launch`.
 impl crate::start_lists::AppLike for App {
     fn spin(&self) -> i32 {
@@ -205,7 +60,7 @@ pub fn app_identity(a: &App) -> &str {
 }
 
 /// fills `name` and `exe` (from the target's PKEY), then the icon from the `IShellItem`.
-fn app_from_shell_item(si: &IShellItem, a: &mut App) {
+pub(super) fn app_from_shell_item(si: &IShellItem, a: &mut App) {
     if a.name.is_empty() {
         if let Ok(p) = unsafe { si.GetDisplayName(SIGDN_NORMALDISPLAY) } {
             let shown = unsafe { from_pcwstr(p.0) };
@@ -226,7 +81,7 @@ fn app_from_shell_item(si: &IShellItem, a: &mut App) {
             }
         }
     }
-    let own = [&a.aumid, &a.exe].into_iter().filter(|n| !n.is_empty()).find_map(|n| super::hooks::pack_icon(n, src_px()));
+    let own = [&a.aumid, &a.exe].into_iter().filter(|n| !n.is_empty()).find_map(|n| crate::hooks::pack_icon(n, src_px()));
     a.icon.src = own.or_else(|| icon_from_shell_item(si, src_px()));
 }
 
@@ -308,10 +163,8 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
     Some(a)
 }
 
-// ---------------------------------------------------------------- apps.txt: default text, reading and writing
-
 /// The first text of apps.txt. All ASCII, so its bytes are valid UTF-8 without a BOM.
-const DEFAULT_APPS: &str = concat!(
+pub(super) const DEFAULT_APPS: &str = concat!(
     "# AetherRS - apps pinned to the taskbar.\r\n",
     "# One entry per line: an app id (see Get-StartApps), a path to an .exe, or a path to a .lnk.\r\n",
     "# [left] = left of Start, [right] = right of Start. Save, then restart AetherRS.\r\n",
@@ -321,7 +174,7 @@ const DEFAULT_APPS: &str = concat!(
 );
 
 /// The two header lines written by save_apps, the same as in DEFAULT_APPS.
-const APPS_HEADER: &str = concat!(
+pub(super) const APPS_HEADER: &str = concat!(
     "# AetherRS - apps pinned to the taskbar.\r\n",
     "# One entry per line: an app id (see Get-StartApps), a path to an .exe, or a path to a .lnk.\r\n",
 );
@@ -329,7 +182,7 @@ const APPS_HEADER: &str = concat!(
 /// None at 1 MiB or more, or when it can't be opened or read. A BOM of FF FE means UTF-16LE; otherwise a UTF-8 BOM is
 /// skipped and the text is decoded as UTF-8 (broken bytes become U+FFFD). A NUL inside the text isn't cut here but
 /// per line in `load_apps`.
-fn read_text_file(path: &str) -> Option<String> {
+pub(super) fn read_text_file(path: &str) -> Option<String> {
     use std::io::Read;
     use std::os::windows::fs::OpenOptionsExt;
     // share_mode = FILE_SHARE_READ
@@ -349,7 +202,7 @@ fn read_text_file(path: &str) -> Option<String> {
 }
 
 /// writes text as UTF-8 without a NUL, replacing the file.
-fn write_utf8_file(path: &str, text: &str) {
+pub(super) fn write_utf8_file(path: &str, text: &str) {
     use std::io::Write;
     use std::os::windows::fs::OpenOptionsExt;
     // share_mode(0) = not shared
@@ -365,7 +218,7 @@ fn write_utf8_file(path: &str, text: &str) {
 
 /// Finds an app in `list`. With an AUMID: the AUMID has to be the same (case ignored). Without one: the entry has no
 /// AUMID either, and exe and launch are identical.
-fn find_app_by_identity(s: &App, list: &[App]) -> Option<usize> {
+pub(super) fn find_app_by_identity(s: &App, list: &[App]) -> Option<usize> {
     list.iter().position(|g| {
         if !s.aumid.is_empty() {
             g.aumid.eq_ignore_ascii_case(&s.aumid)
@@ -506,156 +359,6 @@ pub fn save_apps() {
     write_utf8_file(&path, &buf);
 }
 
-// ---------------------------------------------------------------- following windows
-
-/// What identifies a window: AUMID and exe name (lower case), from `resolve_window`.
-#[derive(Clone, Debug)]
-pub struct WinInfo {
-    pub h: HWND,
-    pub aumid: String,
-    pub exe: String,
-    pub seen: bool,
-    pub retry: bool,
-}
-
-/// Cache of window identities, at most `MAXWC` entries.
-pub static WC: SyncCell<RefCell<Vec<WinInfo>>> = SyncCell::new(RefCell::new(Vec::new()));
-
-/// Windows of this process.
-pub fn is_our_window(h: HWND) -> bool {
-    let mut pid: u32 = 0;
-    unsafe { GetWindowThreadProcessId(h, Some(&mut pid as *mut u32)) };
-    pid == unsafe { GetCurrentProcessId() }
-}
-
-/// Skins of Rainmeter lie on the desktop like widgets. One can be as large as the screen and even have the focus, and is
-/// still no program in full screen.
-pub fn is_desktop_skin(class: &str) -> bool {
-    class == "RainmeterMeterWindow"
-}
-
-/// Windows that belong on the taskbar.
-pub fn is_task_window(h: HWND) -> bool {
-    aether_core::proc::is_task_window(h) && !super::hooks::button_hidden(h)
-}
-
-/// The window's class name (at most 63 characters).
-pub fn window_class(h: HWND) -> String {
-    let mut cls = [0u16; 64];
-    unsafe { GetClassNameW(h, &mut cls) };
-    from_wide(&cls)
-}
-
-/// The window's AUMID from its `IPropertyStore`. The crate's `PROPVARIANT` calls `PropVariantClear` when it is
-/// dropped.
-pub fn property_store_aumid(ps: &IPropertyStore) -> String {
-    let Ok(pv) = (unsafe { ps.GetValue(&PK_AUMID) }) else {
-        return String::new();
-    };
-    let s = pv.to_string();
-    if s.is_empty() {
-        String::new()
-    } else {
-        copy_wide(&s, 256)
-    }
-}
-
-/// Fills in AUMID and exe of window `w`. `retry` = a UWP window that has no CoreWindow yet.
-fn resolve_window(w: &mut WinInfo) {
-    w.aumid.clear();
-    w.exe.clear();
-    w.retry = false;
-    let mut aumid = String::new();
-    if let Ok(ps) = unsafe { SHGetPropertyStoreForWindow::<IPropertyStore>(w.h) } {
-        aumid = property_store_aumid(&ps);
-    }
-    let mut pid: u32 = 0;
-    unsafe { GetWindowThreadProcessId(w.h, Some(&mut pid as *mut u32)) };
-    if window_class(w.h) == "ApplicationFrameWindow" {
-        // UWP: the real process owns the child window CoreWindow.
-        let core = to_wide_z("Windows.UI.Core.CoreWindow");
-        match unsafe { FindWindowExW(Some(w.h), None, pcw(&core), PCWSTR::null()) } {
-            Ok(c) if !c.0.is_null() => {
-                unsafe { GetWindowThreadProcessId(c, Some(&mut pid as *mut u32)) };
-            }
-            _ => w.retry = true,
-        }
-    }
-    let mut exe = String::new();
-    if let Ok(hproc) = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
-        let mut buf = [0u16; MAX_PATH];
-        let mut n = MAX_PATH as u32;
-        let ok = unsafe {
-            QueryFullProcessImageNameW(hproc, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n)
-        };
-        if ok.is_ok() {
-            exe = from_wide(&buf);
-        }
-        if aumid.is_empty() {
-            if let Some(get_aumid) = PFN_GET_APP_USER_MODEL_ID.get() {
-                let mut len: u32 = 256;
-                let mut ab = [0u16; 256];
-                if unsafe { get_aumid(hproc, &mut len, PWSTR(ab.as_mut_ptr())) } == 0 {
-                    aumid = from_wide(&ab);
-                }
-            }
-        }
-        let _ = unsafe { CloseHandle(hproc) };
-    }
-    // The system's process keeps its path to itself; the button still needs a name and an icon.
-    if exe.is_empty() && aether_core::proc::is_admin_question(w.h) {
-        exe = format!("{}\\System32\\consent.exe", std::env::var("SystemRoot").unwrap_or_default());
-    }
-    w.aumid = aumid;
-    w.exe = lower(&exe);
-    // A deploy renames a running aetherfiles to "aetherfiles-before-deploy-*.exe"; its windows still belong to the
-    // File Explorer icon.
-    let dir = lower(&DIR.borrow());
-    if let Some(name) = w.exe.strip_prefix(&format!("{}\\", dir)) {
-        if name.starts_with("aetherfiles") && name.ends_with(".exe") && name != "aetherfiles.exe" {
-            w.exe = format!("{}\\aetherfiles.exe", dir);
-        }
-    }
-    if !w.aumid.is_empty() {
-        w.retry = false;
-    }
-}
-
-/// The identity of window `h` from the cache `WC`; a new entry is made when needed. Gives a copy, so `WC` is not
-/// borrowed while Win32 is called.
-pub fn window_identity(h: HWND) -> Option<WinInfo> {
-    let found = WC.borrow().iter().position(|w| w.h == h);
-    if let Some(i) = found {
-        let mut info = {
-            let mut list = WC.borrow_mut();
-            list[i].seen = true;
-            list[i].clone()
-        };
-        if info.retry {
-            resolve_window(&mut info);
-            if let Some(slot) = WC.borrow_mut().get_mut(i) {
-                *slot = info.clone();
-            }
-        }
-        return Some(info);
-    }
-    if WC.borrow().len() >= MAXWC as usize {
-        return None;
-    }
-    let mut info = WinInfo {
-        h,
-        aumid: String::new(),
-        exe: String::new(),
-        seen: true,
-        retry: false,
-    };
-    resolve_window(&mut info);
-    WC.borrow_mut().push(info.clone());
-    Some(info)
-}
-
-// ---------------------------------------------------------------- matching & running programs
-
 /// The app in `APPS` that window `w` belongs to, or `None`. Order: the same AUMID, an AUMID that starts with "X."
 /// (e.g. "MSEdge" and "MSEdge.Profile"), then the exe name.
 pub fn match_app(w: &WinInfo) -> Option<usize> {
@@ -782,51 +485,13 @@ pub fn add_running_app(w: &WinInfo, h: HWND) -> Option<usize> {
     Some(apps.len() - 1)
 }
 
-/// The window's icon through `WM_GETICON`, waiting at most 100 ms; `None` on failure or 0.
-fn send_geticon(h: HWND, which: u32) -> Option<HICON> {
-    let mut r: usize = 0;
-    // SAFETY: r lives during the call; SMTO_ABORTIFHUNG limits the wait for a window that hangs.
-    let ok = unsafe {
-        SendMessageTimeoutW(
-            h,
-            WM_GETICON,
-            WPARAM(which as usize),
-            LPARAM(0),
-            SMTO_ABORTIFHUNG,
-            100,
-            Some(&mut r as *mut usize),
-        )
-    };
-    if ok.0 != 0 && r != 0 {
-        Some(HICON(r as *mut c_void))
-    } else {
-        None
-    }
-}
-
-/// The icon of the window's class; `None` when it is 0.
-fn class_hicon(h: HWND) -> Option<HICON> {
-    let v = unsafe { GetClassLongPtrW(h, GCLP_HICON) };
-    if v == 0 {
-        None
-    } else {
-        Some(HICON(v as *mut c_void))
-    }
-}
-
-/// The icon of window `h` for Alt+Tab (`px` pixels): ICON_BIG, then the class icon, then ICON_SMALL2. These HICONs
-/// aren't ours, so they are not destroyed. None when all of them fail.
-pub fn window_icon_src(h: HWND, px: i32) -> Option<IWICBitmapSource> {
-    let hi = send_geticon(h, ICON_BIG)
-        .or_else(|| class_hicon(h))
-        .or_else(|| send_geticon(h, ICON_SMALL2))?;
-    icon_from_hicon(hi, px)
-}
-
 /// Loads the icons of the apps with an `icon_name` again, and refreshes running window icons without clearing
 /// existing icons before replacements arrive (dispatched via `hooks::reload_icons()` in full shell).
 pub fn reload_icons() {
-    super::hooks::reload_icons();
+    crate::hooks::reload_icons();
 }
 
-
+pub const PK_TARGET: PROPERTYKEY = PROPERTYKEY {
+    fmtid: GUID::from_u128(0xb9b4b3fc_2b51_4a42_b5d8_324146afcf25),
+    pid: 2,
+};

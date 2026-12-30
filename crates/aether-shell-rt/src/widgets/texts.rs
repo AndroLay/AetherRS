@@ -1,6 +1,7 @@
 //! The text files behind notes, tasks and the sticky note.
 
-use crate::base_prelude::*;
+use crate::prelude::*;
+use crate::session::DIR;
 
 /// Cached Quick Notes content (invalidated when file mtime/size changes).
 static NOTES_CACHE: SyncCell<RefCell<(u64, u64, Vec<String>)>> = SyncCell::new(RefCell::new((0, 0, Vec::new())));

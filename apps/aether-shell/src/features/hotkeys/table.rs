@@ -1,11 +1,15 @@
 //! The shortcuts themselves: which keys belong to which action, and registering them with Windows.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::SHELL_MODE;
+use aether_shell_rt::win::MSG;
+use crate::features::snap::places::{SNL_BOTTOM, SNL_TOP};
+use crate::features::task_requests::{TK_DESK_CLOSE, TK_DESK_GO, TK_DESK_NEW, TK_MOVE_WIN, TK_TASKVIEW};
+use crate::ui_logic::W12_STARTKEY_SEARCH;
 use super::actions::{
-    HK_CAL, HK_CLIP, HK_COLOR, HK_CYCLE, HK_DOCK, HK_EMOJI, HK_GAMEBAR, HK_GAME_REC, HK_GAME_SHOT, HK_INFO,
-    HK_MIC, HK_MINALL, HK_MINOTHERS, HK_OPEN, HK_PASTE_PLAIN, HK_PEEK, HK_RESTOREALL, HK_SHELLKEY, HK_SHOT,
-    HK_SHOT_AREA, HK_SHOT_WIN, HK_SNAPLAYOUT, HK_SNAPMENU, HK_START, HK_TASK, HK_TILEALL, HK_TRAY, HkDef,
-    run_def,
+    HK_CAL, HK_CLIP, HK_COLOR, HK_CYCLE, HK_DOCK, HK_EMOJI, HK_GAMEBAR, HK_GAME_REC, HK_GAME_SHOT, HK_INFO, HK_MIC,
+    HK_MINALL, HK_MINOTHERS, HK_OPEN, HK_PASTE_PLAIN, HK_PEEK, HK_RESTOREALL, HK_SHELLKEY, HK_SHOT, HK_SHOT_AREA,
+    HK_SHOT_WIN, HK_SNAPLAYOUT, HK_SNAPMENU, HK_START, HK_TASK, HK_TILEALL, HK_TRAY, HkDef, run_def,
 };
 use super::peek::hk_peek_end;
 

@@ -4,10 +4,17 @@
 //! shown again on return. Hidden windows are listed in vdesk-hidden.txt (hwnd + pid), so that they come back if the
 //! shell stops suddenly (through the next shell, or aetherboot before it starts Explorer).
 
-use crate::features::windows_compat;
-use crate::shell::prelude::*;
 use std::ffi::c_void;
+use aether_shell_rt::prefs::ini_write;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{DESK, DIR};
+use aether_shell_rt::window_identity::{is_our_window, is_task_window};
+use crate::features::windows_compat;
+use crate::features::task_requests::{TK_MSG, VD_MAX};
+use crate::tasks_logic::{w12_vd_close_dest, w12_vd_index_after_close};
+use crate::vdfile::w12_vd_parse_next;
 use super::desktop_hud::vd_hud;
+use super::state::{TKT_FOCUS, VD_WINS};
 
 /// One window on a virtual desktop: `d` = the desktop, `hid` = it is hidden now.
 #[derive(Clone, Copy)]

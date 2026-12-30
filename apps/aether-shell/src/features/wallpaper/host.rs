@@ -9,24 +9,27 @@
 //! (icons, see-through wallpaper at alpha 1/255 so that clicks still land) moves to an interim window above it. When none is
 //! left, the desktop moves back to the shell window. `[shell] wallpaperapps=0` turns this off.
 
-use crate::shell::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetParent, GetShellWindow, GetWindowLongPtrW, KillTimer, SetParent, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_BOTTOM, SWP_FRAMECHANGED,
-    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
-    WINDOW_EX_STYLE, WS_CHILD, WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    DestroyWindow, GWL_EXSTYLE, GWL_STYLE, GetParent, GetShellWindow, GetWindowLongPtrW, HWND_BOTTOM, KillTimer,
+    SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW,
+    SW_HIDE, SetParent, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WS_CHILD,
+    WS_CLIPCHILDREN, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
-use super::windows::{
-    set_active, alive, create, first_child, has_live_child, hw, new_container, next_sibling, register_classes,
-    st, virt, visible, window_pid,
-};
-use super::stack::{begin_reorder, log_z_diagnostics, wallapps_keep_below, z_stack_needs_repair};
-use super::programs::{set_live_at, covers_screen, program_name, wallpaper_pids};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{DESK, DESK_Z_DIRTY, SHELL_MODE, WM_TASKBARCREATED, explorer_up};
+use aether_shell_rt::win::MSG;
+use aether_shell_rt::window_identity::window_class;
 use super::choice::picture_first;
+use super::programs::{covers_screen, program_name, set_live_at, wallpaper_pids};
+use super::stack::{begin_reorder, log_z_diagnostics, wallapps_keep_below, z_stack_needs_repair};
+use super::windows::{
+    alive, create, first_child, has_live_child, hw, new_container, next_sibling, register_classes, set_active, st, virt,
+    visible, window_pid,
+};
 
-/// `[shell] wallpaperapps` (core_c1 load_settings).
+/// `[shell] wallpaperapps` (read by `aether_shell_rt::settings`).
 static WALLPAPER_APPS: AtomicBool = AtomicBool::new(true);
 const WM_SPAWN_WORKER: u32 = 0x052C;
 pub(super) const TIMER_ID: usize = 0x5741;

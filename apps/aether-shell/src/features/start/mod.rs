@@ -44,4 +44,12 @@ pub use pin_drag::{start_pin_drag_active, start_pin_drag_cancel, start_pin_drag_
 pub use pins_watch::watch_programs;
 pub use power::{power_entries, start_power_do};
 pub use results::st_search;
+pub use state::{ST_ALL_APPS_MODE, ST_HITS_Q, ST_NL_ICON_TRIED, ST_Q_LEN};
 pub use scroll::{all_apps_tick, start_wheel};
+
+/// For actions that close the panel and then open something else (Settings, a program, a shortcut).
+fn pan_uri(uri: &str) {
+    aether_shell_rt::hooks::panel_close();
+    // shell mode: Store apps and Settings without Explorer when possible
+    crate::shell::open::shell_open(uri);
+}

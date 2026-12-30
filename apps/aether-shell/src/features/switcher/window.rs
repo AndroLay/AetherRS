@@ -1,24 +1,37 @@
 //! The hidden message window, the windows of the views, and the tasks that arrive for them.
 
-use super::state::{lists, ov};
-use crate::shell::prelude::*;
-use windows::Win32::Graphics::Dwm::DwmUnregisterThumbnail;
-use crate::switcher_logic as alt;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
+use windows::Win32::Graphics::Dwm::DwmUnregisterThumbnail;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use super::thumbs::{ov_unthumb, tv_sync_thumbs};
-use super::draw::{ov_null, ov_render};
-use super::taskview::{
-    TKT_TVANIM, tv_anim_kick, tv_anim_tick, tv_close, tv_is_open, tv_open, tv_relayout, tv_toggle,
+use aether_shell_rt::drawing::release_mem;
+use aether_shell_rt::ids::{WM_W12_SHELLKEY, WM_W12_TASK, WM_W12_WALL};
+use aether_shell_rt::prefs::{ALT_ANIM, ALT_STYLE};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::{HI, MSG, trim_soon};
+use aether_shell_rt::window_identity::is_task_window;
+use crate::switcher_logic as alt;
+use crate::features::task_requests::{
+    TK_DESK_CLOSE, TK_DESK_GO, TK_DESK_NEW, TK_GEST_DOWN, TK_GEST_UP, TK_MOVE_WIN, TK_MSG, TK_SW_CANCEL, TK_SW_COMMIT,
+    TK_SW_STEP, TK_TASKVIEW, TK_VD_MOVE_TO, VD_MAX,
 };
-use super::input::{ov_mouse, tv_key};
+use crate::features::wallpaper::WALL_GEN;
+use crate::tasks_logic::{
+    W12AT_CANCEL, W12AT_COMMIT, W12AT_DOWN, W12AT_PASS, W12AT_STEP_BACK, W12AT_STEP_FWD, W12AT_UP, W12AltTab,
+    W12WK_DESK_CLOSE, W12WK_DESK_NEW, W12WK_DESK_NEXT, W12WK_DESK_PREV, W12WK_MOVE_NEXT, W12WK_MOVE_PREV, W12WK_NONE,
+    W12WK_TASKVIEW, w12_alt_tab_key, w12_is_alt_vk, w12_vd_step, w12_win_task_key,
+};
+use super::accessibility::ov_wm_getobject;
 use super::alttab::{
     SW_VSTEP_DOWN, SW_VSTEP_UP, TKT_SWFADE, TKT_SWGLIDE, TKT_SWOUT, sw_boost_set, sw_commit, sw_fade_tick,
     sw_glide_tick, sw_leave, sw_out_tick, sw_show, sw_step, sw_vstep,
 };
+use super::draw::{ov_null, ov_render};
 use super::icons_blur::sw_blur_drop;
-use super::accessibility::ov_wm_getobject;
+use super::input::{ov_mouse, tv_key};
+use super::state::{OV_NONE, OV_SWITCH, OV_TV, TKT_FOCUS, TKT_HUD, TKT_SWSHOW, TKT_TVREBUILD, lists, ov};
+use super::taskview::{TKT_TVANIM, tv_anim_kick, tv_anim_tick, tv_close, tv_is_open, tv_open, tv_relayout, tv_toggle};
+use super::thumbs::{ov_unthumb, tv_sync_thumbs};
 
 /// an overlay window (WS_POPUP) as large as the overlay's area.
 pub(super) fn ov_make_wnd(ex: WINDOW_EX_STYLE) -> HWND {

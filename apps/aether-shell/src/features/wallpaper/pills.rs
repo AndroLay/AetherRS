@@ -1,15 +1,16 @@
 //! The widgets and other windows of the shell that lie on the desktop: above the desktop and a live wallpaper, below all
 //! programs.
 
-use crate::shell::prelude::*;
 use windows::Win32::Foundation::{HWND, RECT};
-use crate::shell::state::MAXPILLS;
-use crate::shell::state::{DESK_LAYER, DESK_Z_DIRTY, P_TOP};
-use windows::core::{w, PCWSTR};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetClassNameW, GetWindow, GetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_TOP,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST,
+    FindWindowW, GWL_EXSTYLE, GetClassNameW, GetWindow, GetWindowLongPtrW, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST,
 };
+use windows::core::{PCWSTR, w};
+use aether_shell_rt::bar::{MAXPILLS, PILLS, P_TOP};
+use aether_shell_rt::prefs::DESK_LAYER;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{DESK, DESK_Z_DIRTY};
 
 /// Is `h` the window of a top pill (`P_TOP..MAXPILLS`)?
 pub fn is_top_pill_wnd(h: HWND) -> bool {

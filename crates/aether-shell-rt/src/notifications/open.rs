@@ -1,10 +1,9 @@
 //! A click on a notification: brings the program it came from to the front, or starts it.
 
 use windows::core::PWSTR;
-
-use super::messages::launch_nectarlink;
-use super::defender;
 use crate::hooks;
+use super::defender;
+use super::messages::launch_nectarlink;
 
 pub(super) fn exe_stem_of_pid(pid: u32) -> Option<String> {
     let hp = unsafe {
@@ -95,7 +94,7 @@ pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {
         let mut guard = 0;
         while !h.0.is_null() && guard < 256 {
             guard += 1;
-            if unsafe { IsWindowVisible(h) }.as_bool() && crate::shell::core_c1::is_task_window(h) {
+            if unsafe { IsWindowVisible(h) }.as_bool() && crate::window_identity::is_task_window(h) {
                 let mut tbuf = [0u16; 256];
                 let tn = unsafe { GetWindowTextW(h, &mut tbuf) }.max(0) as usize;
                 let title_low = String::from_utf16_lossy(&tbuf[..tn.min(tbuf.len())]).to_ascii_lowercase();

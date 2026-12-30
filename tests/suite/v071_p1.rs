@@ -206,7 +206,7 @@ fn taskbar_preview_layout_photos_sort_and_action_history() {
 
 #[test]
 fn optical_icon_crop_and_macos_dock_wave_and_studio_layout() {
-    use aether_rs::shell::core_c1::optical_crop_box;
+    use aether_shell_rt::icons::optical_crop_box;
     use aether_rs::shell::widgets::{studio_compute_layout, studio_stage_pose};
     use windows::Win32::Foundation::RECT;
 

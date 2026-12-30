@@ -94,7 +94,7 @@ fn widget_list_is_consistent() {
         assert!(!d.desc.is_empty() && !d.label.is_empty());
     }
     // All of them fit on the desktop at once, with room for widgets from other apps.
-    assert!(BUILTIN_WIDGETS.len() + 8 <= aether_rs::shell::state::MAX_WIDGET_SLOTS);
+    assert!(BUILTIN_WIDGETS.len() + 8 <= aether_shell_rt::bar::MAX_WIDGET_SLOTS);
 }
 
 #[test]

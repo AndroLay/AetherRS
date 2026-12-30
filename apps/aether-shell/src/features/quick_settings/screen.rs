@@ -1,10 +1,14 @@
 //! The pages for the screens: refresh rate and orientation, which screens are used, and wireless ones.
 
+use aether_shell_rt::drawing::{TF_BS, TF_GLYPH, TF_GLYPH_SM, TF_S, TF_SC, TF_SUB, fill_rr, glyph, text};
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::sf;
+use crate::features::panel_area::pan_hover;
+use crate::features::panel_area::ids::QS_ON_INK;
+use crate::shell::qs_ops::{self, DisplaySummary, ProjectMode};
+use super::with;
 use super::pages::*;
 use super::parts::*;
-use super::with;
-use crate::shell::prelude::*;
-use crate::shell::qs_ops::{self, DisplaySummary, ProjectMode};
 
 /// Asks Windows for the screen; not while the state is borrowed.
 pub fn read() {

@@ -8,11 +8,11 @@ mod window;
 pub use state::{strength_to_kelvin, win_night, win_night_off, WinNight};
 pub use window::open as open_settings;
 
-use crate::core_c1::ini_int;
-use crate::sync::SyncCell;
-use state::{Config, State, WIN_STATE};
 use std::cell::RefCell;
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use crate::prefs::ini_int;
+use crate::sync::SyncCell;
+use state::{Config, State, WIN_STATE};
 
 static STATE: SyncCell<RefCell<State>> = SyncCell::new(RefCell::new(State::NEW));
 

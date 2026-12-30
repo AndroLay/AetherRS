@@ -1,6 +1,6 @@
 //! Sizes and places in the panel. Pure, except `sd`, so tests can check that nothing overlaps.
 
-use crate::shell::prelude::s;
+use aether_shell_rt::win::s;
 
 // Sizes in dip (before the DPI scale).
 pub const QS_W: i32 = 400;

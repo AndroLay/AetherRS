@@ -1,8 +1,10 @@
 //! AetherRS as the shell of Windows: starts the desktop and what Explorer would otherwise do, and ends it again.
 
-use crate::features::desktop::{icons, minimized, window};
+use aether_shell_rt::prefs::{NOTCH_HUD, ini_int};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{DESK, SHELL_MODE};
 use crate::features::{crash_watch, wallpaper, windows_compat};
-use super::prelude::*;
+use crate::features::desktop::{icons, minimized, window};
 
 /// `ShellModeStart()`: the "Progman" window becomes the shell, then tasks and shortcuts start.
 /// Called once from `run` (`--shell`).

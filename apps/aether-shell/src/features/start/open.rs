@@ -1,17 +1,35 @@
 //! A click or Enter: opens what is there.
 
-use windows::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_DIRECTORY, GetFileAttributesW, INVALID_FILE_ATTRIBUTES,
-};
+use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
 use windows::Win32::System::Shutdown::LockWorkStation;
-use crate::query::w12_query_classify;
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{MAXAPPS, PAN};
+use aether_shell_rt::hooks::panel_close;
+use aether_shell_rt::prefs::ini_string;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::session::SHELL_MODE;
+use aether_shell_rt::win::{MSG, sf};
+use crate::features::panel_area::ids::{
+    PAN_ID_START_ALL_APP, PAN_ID_START_ALL_MENU, PAN_ID_START_ALL_PIN, PAN_ID_START_ALL_VIEW, PAN_ID_START_ALPHA,
+    PAN_ID_START_DISMISS, PAN_ID_START_FDEL, PAN_ID_START_FILES, PAN_ID_START_FILTER, PAN_ID_START_FITEM,
+    PAN_ID_START_FOLDER, PAN_ID_START_FOLDER_ADD, PAN_ID_START_FOLDER_BACK, PAN_ID_START_FOLDER_CLOSE,
+    PAN_ID_START_FOLDER_RENAME, PAN_ID_START_FOOT_DL, PAN_ID_START_FOOT_DOCS, PAN_ID_START_FOOT_EXP,
+    PAN_ID_START_FOOT_PIC, PAN_ID_START_GEAR, PAN_ID_START_HOME, PAN_ID_START_LOCK, PAN_ID_START_NL,
+    PAN_ID_START_NOTE_NEW, PAN_ID_START_NOTE_OPEN, PAN_ID_START_OFF, PAN_ID_START_OPEN, PAN_ID_START_PHONE,
+    PAN_ID_START_PIN, PAN_ID_START_PIN_ADD, PAN_ID_START_PIN_EXPAND, PAN_ID_START_PMENU, PAN_ID_START_POWER,
+    PAN_ID_START_QL_ADD, PAN_ID_START_QL_DEL, PAN_ID_START_QL_EDIT, PAN_ID_START_QL_OPEN, PAN_ID_START_Q_CLEAR,
+    PAN_ID_START_REC, PAN_ID_START_RES, PAN_ID_START_RESTART, PAN_ID_START_SIDE_COLLAPSE, PAN_ID_START_SIDE_TAB,
+    PAN_ID_START_SLEEP, PAN_ID_START_UPD_OFF, PAN_ID_START_UPD_RESTART, PAN_ID_START_USER, PAN_ID_START_VIEW_MODE,
+    PAN_ID_START_WINDOWS, PAN_ID_START_YES,
+};
+use crate::query::{w12_query_classify, w12_url_encode};
+use super::pan_uri;
 use super::all_apps::{filtered_all_indices, st_all_app_open, st_all_len, toggle_pin_all_row};
 use super::commands::{PALETTE_CMDS, admin_keys, place_typed, run_palette_cmd, st_run_command};
 use super::context_menu::start_context_menu_for_all_idx;
 use super::folders::{
-    add_item_to_open_folder_interactive, create_folder_interactive, open_folder_item,
-    remove_item_from_open_folder, rename_open_folder_interactive,
+    add_item_to_open_folder_interactive, create_folder_interactive, open_folder_item, remove_item_from_open_folder,
+    rename_open_folder_interactive,
 };
 use super::home::start_reset;
 use super::index::st_idx_target;
@@ -21,8 +39,8 @@ use super::quick_links::{
     add_quick_link_interactive, expand_env_str, open_quick_link, open_quick_links_editor, remove_quick_link,
 };
 use super::results::{
-    START_HITS, START_MAXQ, ST_HIT_APP_LIST, ST_HIT_CALC, ST_HIT_CMD, ST_HIT_FILE, ST_HIT_SETTING, StHit,
-    st_clip_units, st_fs_result, st_query_string, st_wide_to_string,
+    START_HITS, START_MAXQ, ST_HIT_APP_LIST, ST_HIT_CALC, ST_HIT_CMD, ST_HIT_FILE, ST_HIT_SETTING, StHit, st_clip_units,
+    st_fs_result, st_query_string, st_wide_to_string,
 };
 use super::scroll::all_scroll_to;
 use super::settings_pages::ST_SETTINGS;

@@ -1,6 +1,10 @@
 //! Moving a pinned program with the mouse.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::MAXAPPS;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::{APPS, save_apps};
+use aether_shell_rt::win::s;
+use crate::features::panel_area::ids::PAN_ID_START_PIN;
 use super::state::START;
 
 /// A pinned program that is moved.

@@ -3,16 +3,18 @@
 //! Nothing of it is written into Windows. The pointers are lent to Windows until signing out (`SetSystemCursor`), and
 //! come back at once when the pack is given up, when AetherRS ends, or when Windows loads its own again.
 
-use crate::shell::prelude::*;
-use crate::themepack as tp;
 use std::path::PathBuf;
 use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmapSource, IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant,
-    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmapSource, IWICImagingFactory,
+    WICBitmapDitherTypeNone, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use aether_shell_rt::prefs::ini_string;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::reload_icons;
+use aether_shell_rt::theme::LIGHT;
+use crate::themepack as tp;
 
 /// Set while pointers are lent, so that a shell that ended without a word is tidied up after.
 const LENT: &str = "PointersLent";
@@ -27,7 +29,7 @@ fn folder(name: &str) -> Option<PathBuf> {
 
 /// Active uniform fallback icon frame mode (`0=Off, 1=Squircle, 2=Rounded, 3=Circle`).
 fn frame_mode() -> i32 {
-    crate::shell::state::ICON_FRAME.get().clamp(0, 3)
+    aether_shell_rt::prefs::ICON_FRAME.get().clamp(0, 3)
 }
 
 /// Read `[shell] iconpack`, `[shell] cursorpack`, `[shell] pack`, and `[shell] iconframe`.

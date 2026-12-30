@@ -1,9 +1,14 @@
 //! Pictures of Quick Settings and its pages with made-up data (debug builds): `aetherwidgets.exe --preview <dir> --panel`.
 //! Nothing is shown on the screen, nothing is switched, and Windows is not asked for anything.
 
-use crate::shell::prelude::*;
-use super::{pages, view};
+use aether_shell_rt::battery::{BAT, HAS_BAT};
+use aether_shell_rt::drawing::{MEMDC, RT, ensure_mem, fill_rr, rgba};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::RAD_WIFI;
+use aether_shell_rt::volume::VOL;
+use aether_shell_rt::win::sf;
 use crate::shell::qs_ops;
+use super::{pages, view};
 
 pub fn draw_all(dir: &str, light: bool) {
     let dir = std::path::Path::new(dir);

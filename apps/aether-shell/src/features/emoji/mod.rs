@@ -6,9 +6,11 @@
 
 mod data;
 
-use data::{EmoItem, EMO_CATS, EMO_ITEMS};
-use crate::shell::prelude::*;
 use std::cell::RefCell;
+use aether_shell_rt::drawing::{D2D, make_format};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::HI;
+use data::{EMO_CATS, EMO_ITEMS, EmoItem};
 
 /// Columns and rows of the grid; at most COLS * ROWS emoji are visible at once.
 const EMO_COLS: usize = 8;

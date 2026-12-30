@@ -6,14 +6,15 @@
 //! - **Cover.** While AetherRS takes the desktop over from Explorer, there is nothing behind the windows until the
 //!   wallpaper has been read. A picture of Explorer's desktop fills that time.
 
-use crate::shell::prelude::*;
-use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject, SetViewportOrgEx,
-    BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
+    BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
+    DeleteObject, GdiFlush, HBITMAP, HDC, HGDIOBJ, SelectObject, SetViewportOrgEx,
 };
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{PCWSTR, w};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::DESK;
+use aether_shell_rt::win::{HI, reg_class};
 
 #[link(name = "user32")]
 unsafe extern "system" {

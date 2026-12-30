@@ -1,9 +1,11 @@
 //! Popup menus of the shell: they close with a click elsewhere, even when Windows gave the menu no focus.
 
-use crate::shell::prelude::*;
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering};
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::DESK;
+use aether_shell_rt::win::HI;
 
 static MENU_OWNER_HWND: AtomicIsize = AtomicIsize::new(0);
 static MENU_MOUSE_HOOK: AtomicIsize = AtomicIsize::new(0);

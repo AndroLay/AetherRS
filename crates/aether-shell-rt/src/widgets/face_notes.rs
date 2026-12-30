@@ -2,7 +2,8 @@
 
 use aether_core::few::SortFew;
 use crate::widget_logic as wl;
-use crate::base_prelude::*;
+use crate::drawing::{TF_GLYPH_SM, fill_rr, glyph, rf, text_wrap};
+use crate::win::sf;
 use super::kit::{Al, BOLD, Cx, ORANGE, REG, SEMI, arc, col, disc, fade, wf};
 use super::texts::{cached_text, read_notes_lines, sticky_path, todo_path};
 

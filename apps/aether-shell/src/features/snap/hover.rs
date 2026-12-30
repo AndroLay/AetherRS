@@ -1,7 +1,14 @@
 //! The layouts that open over a window's maximize button.
 
-use crate::shell::prelude::*;
 use std::mem::size_of;
+use aether_shell_rt::bar::{PANEL_OPEN, layer_present};
+use aether_shell_rt::drawing::{BR, MEMDC, RT, TF_XSC, ensure_mem, fill_rr, rf, rgba, set_color, text};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::SHELL_MODE;
+use aether_shell_rt::theme::{LIGHT, PALETTE};
+use aether_shell_rt::win::{HI, MSG, kill_timer, s, sf};
+use aether_shell_rt::window_identity::is_task_window;
+
 // The prelude doesn't export Dwm.
 use super::slots::is_iconic;
 use super::place::snap_to_frac;
@@ -133,7 +140,7 @@ fn snap_fly_paint(h: HWND, wr: RECT, hover: Option<(usize, usize)>) {
     fill_rr(0.0, 0.0, fw, fh, sf(12.0), bg, 1.0);
     if let Some(br_s) = BR.borrow().as_ref() {
         set_color(rim, 1.0);
-        let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
+        let rr = aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT {
             rect: rf(0.5, 0.5, fw - 0.5, fh - 0.5),
             radiusX: sf(12.0),
             radiusY: sf(12.0),
@@ -148,7 +155,7 @@ fn snap_fly_paint(h: HWND, wr: RECT, hover: Option<(usize, usize)>) {
         if card_hot {
             if let Some(br_s) = BR.borrow().as_ref() {
                 set_color(pal.accent, 0.5);
-                let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
+                let rr = aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT {
                     rect: rf(cr.left + 0.5, cr.top + 0.5, cr.right - 0.5, cr.bottom - 0.5),
                     radiusX: sf(7.0),
                     radiusY: sf(7.0),
@@ -163,7 +170,7 @@ fn snap_fly_paint(h: HWND, wr: RECT, hover: Option<(usize, usize)>) {
             fill_rr(zr.left, zr.top, zr.right, zr.bottom, sf(4.0), fill, if is_hot { 0.95 } else { 1.0 });
             if let Some(br_s) = BR.borrow().as_ref() {
                 set_color(if is_hot { rgba(255, 255, 255, 0.65) } else { zone_edge }, 1.0);
-                let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
+                let rr = aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT {
                     rect: rf(zr.left + 0.5, zr.top + 0.5, zr.right - 0.5, zr.bottom - 0.5),
                     radiusX: sf(4.0),
                     radiusY: sf(4.0),
@@ -382,7 +389,7 @@ fn snap_hover_rest(pt: Option<POINT>) -> bool {
         return false;
     }
     SNAP_FLY.borrow_mut().asleep = true;
-    kill_timer(crate::shell::state::T_SNAP_HOVER);
+    kill_timer(aether_shell_rt::ids::T_SNAP_HOVER);
     true
 }
 
@@ -395,7 +402,7 @@ pub fn snap_hover_wake() {
     };
     if slept {
         snap_tell_mouse_moves(false);
-        crate::shell::core_c1::set_timer_loose(crate::shell::state::T_SNAP_HOVER, 140, 40);
+        aether_shell_rt::win::set_timer_loose(aether_shell_rt::ids::T_SNAP_HOVER, 140, 40);
     }
 }
 

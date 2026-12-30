@@ -1,25 +1,31 @@
 //! Drawing one window of the taskbar, and telling screen readers what is on it.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{ITEMS, WG_HOVER, WG_PILL, layer_present};
+use aether_shell_rt::drawing::{MEMDC, TF_GLYPH_SM, create_target, ensure_mem};
+use aether_shell_rt::mica::{mica_begin, mica_fill, surface};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::widgets::widget_draw;
+use crate::features::dock::state::DOCK_HX;
+
 /// The widget being pressed or dragged; -1 = none.
 use aether_core::few::SortFew;
 use crate::bar_fields::{shape, Look};
-use crate::shell::state::look;
+use aether_shell_rt::prefs::look;
 use windows::Win32::Foundation::{HWND, RECT};
-use crate::shell::core_c1::sf;
-use crate::shell::state::{G_COUNT, MODE, NITEMS};
-use crate::shell::core_c1::APPS;
-use crate::shell::state::{
-    IT_APP, IT_BAT, IT_BELL, IT_CHEV, IT_CLOCK, IT_MEDIA_MAIN, IT_MEDIA_NEXT, IT_MEDIA_PLAY, IT_MEDIA_PREV,
-    IT_NET, IT_SEARCH, IT_START, IT_TASKVIEW, IT_TCLOCK, IT_USB, IT_VOL, MODE_CLASSIC, MODE_SEGMENTED,
-    NBOTTOM, P_TOP, TIME,
-};
+use aether_shell_rt::win::sf;
+use aether_shell_rt::bar::{G_COUNT, NITEMS};
+use aether_shell_rt::prefs::MODE;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::bar::{IT_APP, IT_BAT, IT_BELL, IT_CHEV, IT_CLOCK, IT_MEDIA_MAIN, IT_MEDIA_NEXT, IT_MEDIA_PLAY, IT_MEDIA_PREV, IT_NET, IT_SEARCH, IT_START, IT_TASKVIEW, IT_TCLOCK, IT_USB, IT_VOL, MODE_CLASSIC, MODE_SEGMENTED, NBOTTOM, P_TOP};
+use aether_shell_rt::clock::TIME;
 use windows::core::w;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use crate::shell::core_c1::w12_invalidate;
-use crate::shell::state::{DRAG_ITEM, DRAG_ON};
-use crate::shell::core_c1::{fill_rr, glyph, rf, rgba, PALETTE};
-use crate::shell::state::{LIGHT, RT};
+use aether_shell_rt::win::w12_invalidate;
+use crate::features::dock::state::{DRAG_ITEM, DRAG_ON};
+use aether_shell_rt::drawing::{fill_rr, glyph, rf, rgba};
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::theme::LIGHT;
+use aether_shell_rt::drawing::RT;
 
 /// draws one pill (bar, dock, top pill or widget) on its layered window.
 pub fn render_pill(h: HWND, pi: i32) {
@@ -50,7 +56,7 @@ pub fn render_pill(h: HWND, pi: i32) {
     let widget = crate::features::bar_place::wg_idx(pi) >= 0;
     // Dock and Segmented pills are rounded by about 1/3 of their height; Classic stays a straight bar without
     // corners.
-    let classic = MODE.get() == MODE_CLASSIC && pi == 0 || MODE.get() == crate::shell::state::MODE_SPLIT && pi == 2;
+    let classic = MODE.get() == MODE_CLASSIC && pi == 0 || MODE.get() == aether_shell_rt::bar::MODE_SPLIT && pi == 2;
     let ws = if widget { crate::features::bar_place::wg_scale(pi) } else { 1.0 };
     let wg_st = if widget { crate::shell::widgets::wg_style(pi) } else { Default::default() };
     let mac_lay = if !widget && !classic && pi < NBOTTOM {
@@ -67,7 +73,7 @@ pub fn render_pill(h: HWND, pi: i32) {
     } else if classic {
         0.0
     } else {
-        (bar_h_vis.min(bar_w_vis) * 0.5 * crate::shell::state::BAR_ROUND.get() as f32 / 100.0).round()
+        (bar_h_vis.min(bar_w_vis) * 0.5 * aether_shell_rt::prefs::BAR_ROUND.get() as f32 / 100.0).round()
     };
     mica_begin(h, &wr);
     let pal = *PALETTE.borrow();
@@ -189,7 +195,7 @@ pub fn render_pill(h: HWND, pi: i32) {
             }
         }
         if ((pi == 0 && crate::features::bar_place::dock_look()) || (pi < NBOTTOM && MODE.get() == MODE_SEGMENTED))
-            && crate::shell::state::DOCK_HPILL.get() == pi
+            && crate::features::dock::state::DOCK_HPILL.get() == pi
             && DOCK_HX.get() >= 0.0
             && crate::features::bar_place::side_of(pi) == 0
             && look(Look::Shape) == shape::CAPSULE

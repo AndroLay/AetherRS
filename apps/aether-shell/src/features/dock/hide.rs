@@ -16,9 +16,17 @@ use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::BOOL;
+use aether_shell_rt::bar::{MODE_SPLIT, NBOTTOM, PANEL_OPEN, PILLS, POP_OPEN, Pill};
+use aether_shell_rt::prefs::{
+    BAR_EDGE_ACT, BAR_HIDE_DELAY, BAR_HIDE_TOP, BAR_SHOW_DELAY, MODE, TOP_BAR_EDGE_ACT, TOP_BAR_HIDE_DELAY,
+    TOP_BAR_SHOW_DELAY,
+};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{FULLSCREEN, FULLSCREEN_START_PEEK, QUITTING};
+use aether_shell_rt::window_identity::is_our_window;
 use crate::features::desktop::window::DESK_INTERIM_CLASS_NAME;
-use crate::shell::state;
-use crate::shell::base_prelude::*;
+use crate::features::dock::state::DRAG_ON;
+use crate::features::panel_area::ids::START_CONTEXT_MENU_OPEN;
 use super::hide_edge::{lines_sync, mouse_near};
 
 /// Width of the invisible edge-activation strip in physical pixels.
@@ -64,7 +72,7 @@ static TICK: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 static TIMER: SyncCell<Cell<(usize, u32)>> = SyncCell::new(Cell::new((0, 0)));
 #[inline]
 pub(super) fn is_split_mode() -> bool {
-    MODE.get() == state::MODE_SPLIT
+    MODE.get() == MODE_SPLIT
 }
 
 #[inline]
@@ -79,7 +87,7 @@ fn mode_for_pill(pi: i32) -> i32 {
         return VIS_ALWAYS;
     }
     if is_split_mode() && pi == 2 {
-        state::BAR_HIDE_TOP.get().clamp(VIS_ALWAYS, VIS_COVER)
+        BAR_HIDE_TOP.get().clamp(VIS_ALWAYS, VIS_COVER)
     } else {
         BAR_HIDE.get().clamp(VIS_ALWAYS, VIS_COVER)
     }
@@ -89,7 +97,7 @@ fn mode_for_pill(pi: i32) -> i32 {
 fn mode_for_slot(slot: usize) -> i32 {
     if slot == 1 {
         if is_split_mode() {
-            state::BAR_HIDE_TOP.get().clamp(VIS_ALWAYS, VIS_COVER)
+            BAR_HIDE_TOP.get().clamp(VIS_ALWAYS, VIS_COVER)
         } else {
             VIS_ALWAYS
         }
@@ -101,33 +109,33 @@ fn mode_for_slot(slot: usize) -> i32 {
 #[inline]
 fn delay_for_slot(slot: usize) -> u64 {
     if slot == 1 {
-        state::TOP_BAR_HIDE_DELAY.get().clamp(100, 2000)
+        TOP_BAR_HIDE_DELAY.get().clamp(100, 2000)
     } else {
-        state::BAR_HIDE_DELAY.get().clamp(100, 2000)
+        BAR_HIDE_DELAY.get().clamp(100, 2000)
     }
 }
 
 #[inline]
 fn show_delay_for_slot(slot: usize) -> u64 {
     if slot == 1 {
-        state::TOP_BAR_SHOW_DELAY.get().clamp(0, 1000)
+        TOP_BAR_SHOW_DELAY.get().clamp(0, 1000)
     } else {
-        state::BAR_SHOW_DELAY.get().clamp(0, 1000)
+        BAR_SHOW_DELAY.get().clamp(0, 1000)
     }
 }
 
 #[inline]
 fn edge_act_for_slot(slot: usize) -> bool {
     if slot == 1 {
-        state::TOP_BAR_EDGE_ACT.get()
+        TOP_BAR_EDGE_ACT.get()
     } else {
-        state::BAR_EDGE_ACT.get()
+        BAR_EDGE_ACT.get()
     }
 }
 
 /// True when any active taskbar surface uses Auto Hide, Dodge Windows, or Windows Can Cover.
 pub fn on() -> bool {
-    BAR_HIDE.get() != VIS_ALWAYS || (is_split_mode() && state::BAR_HIDE_TOP.get() != VIS_ALWAYS)
+    BAR_HIDE.get() != VIS_ALWAYS || (is_split_mode() && BAR_HIDE_TOP.get() != VIS_ALWAYS)
 }
 
 /// True when pill `pi` is in `Windows Can Cover` mode and should currently stay beneath normal windows.
@@ -147,7 +155,7 @@ pub fn space(kept: [i32; 4]) -> [i32; 4] {
         if BAR_HIDE.get() != VIS_ALWAYS {
             out[0] = out[0].min(PX);
         }
-        if state::BAR_HIDE_TOP.get() != VIS_ALWAYS {
+        if BAR_HIDE_TOP.get() != VIS_ALWAYS {
             out[1] = out[1].min(PX);
         }
         if BAR_HIDE.get() != VIS_ALWAYS {
@@ -214,7 +222,7 @@ pub fn attention() {
         let now = unsafe { GetTickCount64() };
         let mut st = SLOTS.get();
         st[0].until = now + ATTENTION;
-        if is_split_mode() && state::BAR_HIDE_TOP.get() != VIS_ALWAYS {
+        if is_split_mode() && BAR_HIDE_TOP.get() != VIS_ALWAYS {
             st[1].until = now + ATTENTION;
         }
         SLOTS.set(st);
@@ -338,7 +346,7 @@ fn any_window_overlaps_on_monitor(parts: &[Pill], target_mon: RECT) -> bool {
 /// One of our windows that lies above programs: panels, previews, and the taskbar itself. Not the desktop.
 pub(super) fn ours_on_top(h: HWND) -> bool {
     !h.0.is_null()
-        && crate::shell::core_c1::is_our_window(h)
+        && aether_shell_rt::window_identity::is_our_window(h)
         && unsafe { IsWindowVisible(h).as_bool() && GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
 }
 

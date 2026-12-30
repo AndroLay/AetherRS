@@ -1,10 +1,13 @@
 //! The pages for accessibility, sharing with devices nearby, and what is connected.
 
+use aether_shell_rt::drawing::{TF_BS, TF_GLYPH, TF_GLYPH_SM, TF_S, TF_SUB, glyph, text};
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::sf;
+use crate::features::panel_area::pan_hover;
+use crate::shell::qs_ops;
+use super::with;
 use super::pages::*;
 use super::parts::*;
-use super::with;
-use crate::shell::prelude::*;
-use crate::shell::qs_ops;
 
 /// Asks Windows for the printers; not while the state is borrowed.
 pub fn read_printers() {

@@ -5,20 +5,19 @@
 //! - Result is cached in `CUR` (one track at a time) and the UI is notified via `WM_W12_LYRIC`.
 //! - Only synced LRC lyrics (`syncedLyrics`) are used; tracks without an artist (e.g. videos) are skipped.
 
-use aether_core::few::SortFew;
 use std::ffi::c_void;
 use std::sync::Mutex;
-
-use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
-
-use super::pill_state::{
-    winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_read_data,
-    winhttp_receive_response, winhttp_send_request, winhttp_set_timeouts,
-};
-use super::state::{MSG, WM_W12_LYRIC};
+use windows::core::{PCWSTR, w};
+use aether_core::few::SortFew;
+use crate::ids::WM_W12_LYRIC;
 use crate::wide::{pcw, to_wide_z};
+use crate::win::MSG;
+use crate::winhttp::{
+    winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_read_data, winhttp_receive_response,
+    winhttp_send_request, winhttp_set_timeouts,
+};
 
 const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
 const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;

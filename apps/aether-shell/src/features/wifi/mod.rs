@@ -10,8 +10,11 @@ mod worker;
 
 use std::cell::RefCell;
 use std::sync::atomic::Ordering;
-
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{PAN, PANEL_OPEN, PN_WIFI};
+use aether_shell_rt::network::{NET, NET_ETH_OK, NET_WIFI};
+use aether_shell_rt::session::{RAD_BUSY, RAD_PEND_KIND, RAD_PEND_ON, RAD_WIFI};
+use aether_shell_rt::win::{s, w12_invalidate};
+use crate::features::panel_area;
 use crate::features::quick_settings::{pages, radio};
 use crate::shell::{open, toast};
 use crate::sync::SyncCell;

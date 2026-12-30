@@ -2,7 +2,14 @@
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
-use crate::base_prelude::*;
+use crate::drawing::{
+    RT, TF_GLYPH_SM, TF_S, TF_SS, TF_XS, bt_card, fill_rr, glyph, measure_text, rf, rgba, text, wf_text_c,
+};
+use crate::notch::state::{NTT_HOME, NTT_NOTES};
+use crate::prelude::*;
+use crate::session::DIR;
+use crate::theme::PALETTE;
+use crate::win::sf;
 use super::ids::{NI_NOTE, NI_NOTECLEAR, NI_NOTECOPY, NI_NOTEDEL, NI_NOTEFILE, NI_NOTEROW};
 use super::parts::{nt_card, nt_hit, nt_hover, nt_text_r, nt_wstr};
 use super::state::{NOTCH, NT_WND, nt_local_time, nt_tick64};
@@ -304,7 +311,7 @@ pub(super) fn nt_note_row(l: f32, t: f32, r: f32, b: f32) {
 
 /// The quick note field shows where notes belong, and anywhere else once something is typed.
 pub(super) fn nt_note_visible() -> bool {
-    !NOTCH.settings_open.get() && !NOTCH.edit.on.get() && (NOTCH.tab.get() == NTT_HOME && crate::state::NOTCH_NOTE_ROW.get() || NOTCH.tab.get() == NTT_NOTES) || NOTCH.notes.typed_len.get() > 0
+    !NOTCH.settings_open.get() && !NOTCH.edit.on.get() && (NOTCH.tab.get() == NTT_HOME && crate::prefs::NOTCH_NOTE_ROW.get() || NOTCH.tab.get() == NTT_NOTES) || NOTCH.notes.typed_len.get() > 0
 }
 
 /// Longest quick note.

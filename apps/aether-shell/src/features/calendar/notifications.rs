@@ -1,12 +1,17 @@
 //! Draws the list of notifications above the month.
 
+use aether_shell_rt::drawing::{fill_rr, glyph, text};
+use aether_shell_rt::win::sf;
+use crate::shell::notifications::NotifRecord;
+use super::with;
 use super::state::*;
 use super::view::Colors;
-use super::with;
-use crate::shell::core_c1::{fill_rr, glyph, sf, text};
-use crate::shell::notifications::NotifRecord;
-use crate::shell::prelude::*; // bt_card, wf_text_c
-use crate::shell::state::{TF_S, TF_SS, TF_XS};
+
+use aether_shell_rt::prelude::*; // bt_card, wf_text_c
+use aether_shell_rt::drawing::{RT, TF_GLYPH_SM, bt_card, rf, rgba, wf_text_c};
+use aether_shell_rt::theme::LIGHT;
+use crate::features::panel_area::pan_hover;
+use aether_shell_rt::drawing::{TF_S, TF_SS, TF_XS};
 
 fn card_h(n: &NotifRecord, expanded: bool, in_open_group: bool, text_w: f32) -> f32 {
     if !expanded {
@@ -15,12 +20,12 @@ fn card_h(n: &NotifRecord, expanded: bool, in_open_group: bool, text_w: f32) -> 
             let title_h = if n.title.is_empty() {
                 0.0
             } else {
-                crate::shell::core_c1::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), text_w).clamp(sf(15.0), sf(32.0))
+                aether_shell_rt::drawing::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), text_w).clamp(sf(15.0), sf(32.0))
             };
             let body_h = if n.body.is_empty() {
                 0.0
             } else {
-                crate::shell::core_c1::measure_text_wrap_h(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), text_w).clamp(sf(14.0), sf(48.0))
+                aether_shell_rt::drawing::measure_text_wrap_h(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), text_w).clamp(sf(14.0), sf(48.0))
             };
             return (sf(20.0) + title_h + if body_h > 0.0 { body_h + sf(2.0) } else { 0.0 } + sf(8.0)).clamp(sf(52.0), sf(112.0));
         }
@@ -29,12 +34,12 @@ fn card_h(n: &NotifRecord, expanded: bool, in_open_group: bool, text_w: f32) -> 
     let title_h = if n.title.is_empty() {
         0.0
     } else {
-        crate::shell::core_c1::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), text_w).clamp(sf(16.0), sf(42.0))
+        aether_shell_rt::drawing::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), text_w).clamp(sf(16.0), sf(42.0))
     };
     let body_h = if n.body.is_empty() {
         0.0
     } else {
-        crate::shell::core_c1::measure_text_wrap_h(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), text_w).clamp(sf(15.0), sf(84.0))
+        aether_shell_rt::drawing::measure_text_wrap_h(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), text_w).clamp(sf(15.0), sf(84.0))
     };
     // Header (source + timestamp) + title + body + action pills bar + padding
     (sf(30.0) + title_h + if body_h > 0.0 { body_h + sf(4.0) } else { 0.0 } + sf(34.0)).clamp(sf(104.0), sf(204.0))
@@ -182,7 +187,7 @@ pub(super) fn draw(c: &Colors, notifs: &[NotifRecord], dnd_on: bool, (lx, notif_
             let x_sz = sf(20.0);
             let x_l = content_r - sf(4.0) - x_sz;
             let time_r = if exp { content_r - sf(8.0) } else { x_l - sf(4.0) };
-            let tw = crate::shell::core_c1::measure_text(&when, TF_XS.borrow().as_ref()).min(sf(96.0));
+            let tw = aether_shell_rt::drawing::measure_text(&when, TF_XS.borrow().as_ref()).min(sf(96.0));
             let badge_l = card_l + sf(11.0);
             let badge_t = ry + sf(4.0);
             let badge_b = badge_t + sf(18.0);
@@ -190,7 +195,7 @@ pub(super) fn draw(c: &Colors, notifs: &[NotifRecord], dnd_on: bool, (lx, notif_
             if !in_grp {
                 let badge_max_r = (time_r - tw - sf(8.0)).max(badge_l + sf(48.0));
                 let badge_txt = format!("{app_src} \u{2197}");
-                let bw = (crate::shell::core_c1::measure_text(&badge_txt, TF_XS.borrow().as_ref()) + sf(10.0))
+                let bw = (aether_shell_rt::drawing::measure_text(&badge_txt, TF_XS.borrow().as_ref()) + sf(10.0))
                     .min(badge_max_r - badge_l)
                     .max(sf(40.0));
                 let badge_bg = D2D1_COLOR_F { r: bar_col.r, g: bar_col.g, b: bar_col.b, a: if LIGHT.get() { 0.14 } else { 0.18 } };
@@ -215,7 +220,7 @@ pub(super) fn draw(c: &Colors, notifs: &[NotifRecord], dnd_on: bool, (lx, notif_
                 glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), x_l + x_sz * 0.5, x_t + x_sz * 0.5, sf(6.5), c_sub, 0.85);
                 if in_grp {
                     let body_txt = if !n.body.is_empty() { n.body.as_str() } else { n.title.as_str() };
-                    crate::shell::core_c1::text_wrap(crate::lang::keep(body_txt), TF_XS.borrow().as_ref(), badge_l, badge_b + sf(2.0), content_r - sf(10.0), row_b - sf(4.0), c_sub, 1.0);
+                    aether_shell_rt::drawing::text_wrap(crate::lang::keep(body_txt), TF_XS.borrow().as_ref(), badge_l, badge_b + sf(2.0), content_r - sf(10.0), row_b - sf(4.0), c_sub, 1.0);
                 } else {
                     let detail = if !n.title.is_empty() && !n.body.is_empty() {
                         format!("{} \u{2014} {}", n.title, n.body)
@@ -231,13 +236,13 @@ pub(super) fn draw(c: &Colors, notifs: &[NotifRecord], dnd_on: bool, (lx, notif_
                 let mut ty = badge_b + sf(5.0);
                 let tr = content_r - sf(10.0);
                 if !n.title.is_empty() && !in_grp {
-                    let th = crate::shell::core_c1::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), tr - badge_l).clamp(sf(16.0), sf(42.0));
-                    crate::shell::core_c1::text_wrap(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), badge_l, ty, tr, ty + th, c_text, 1.0);
+                    let th = aether_shell_rt::drawing::measure_text_wrap_h(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), tr - badge_l).clamp(sf(16.0), sf(42.0));
+                    aether_shell_rt::drawing::text_wrap(crate::lang::keep(&n.title), TF_SS.borrow().as_ref(), badge_l, ty, tr, ty + th, c_text, 1.0);
                     ty += th + sf(3.0);
                 }
                 if !n.body.is_empty() {
                     let bh = (row_b - sf(34.0) - ty).max(sf(15.0));
-                    crate::shell::core_c1::text_wrap(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), badge_l, ty, tr, ty + bh, c_sub, 1.0);
+                    aether_shell_rt::drawing::text_wrap(crate::lang::keep(&n.body), TF_XS.borrow().as_ref(), badge_l, ty, tr, ty + bh, c_sub, 1.0);
                 }
                 let ab_b = row_b - sf(6.0);
                 let ab_t = ab_b - sf(22.0);
@@ -315,14 +320,14 @@ pub(super) fn draw(c: &Colors, notifs: &[NotifRecord], dnd_on: bool, (lx, notif_
                     let x_t = ry + sf(5.0);
                     let chev_l = x_l - sf(18.0);
                     let time_r = chev_l - sf(4.0);
-                    let tw = crate::shell::core_c1::measure_text(&when, TF_XS.borrow().as_ref()).min(sf(92.0));
+                    let tw = aether_shell_rt::drawing::measure_text(&when, TF_XS.borrow().as_ref()).min(sf(92.0));
                     let bl = vp_l + sf(12.0);
                     let bt = ry + sf(5.0);
                     let bb = bt + sf(18.0);
                     let cnt_s = format!("{}", g.items.len());
-                    let cnt_w = (crate::shell::core_c1::measure_text(&cnt_s, TF_XS.borrow().as_ref()) + sf(12.0)).max(sf(20.0));
+                    let cnt_w = (aether_shell_rt::drawing::measure_text(&cnt_s, TF_XS.borrow().as_ref()) + sf(12.0)).max(sf(20.0));
                     let max_app_w = (time_r - tw - cnt_w - sf(14.0) - bl).max(sf(48.0));
-                    let app_w = (crate::shell::core_c1::measure_text(&g.key, TF_XS.borrow().as_ref()) + sf(10.0)).min(max_app_w);
+                    let app_w = (aether_shell_rt::drawing::measure_text(&g.key, TF_XS.borrow().as_ref()) + sf(10.0)).min(max_app_w);
                     let badge_bg = D2D1_COLOR_F { r: bar_col.r, g: bar_col.g, b: bar_col.b, a: if LIGHT.get() { 0.14 } else { 0.19 } };
                     fill_rr(bl, bt, bl + app_w, bb, sf(6.0), badge_bg, 1.0);
                     text(crate::lang::keep(&g.key), TF_XS.borrow().as_ref(), bl + sf(5.0), bt, bl + app_w - sf(3.0), bb, bar_col, 1.0);

@@ -1,10 +1,10 @@
 //! What a shortcut or a screen corner can do.
 
-use crate::shell::prelude::*;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::*;
-use crate::features::snap::tiling;
 use aether_shell_core::personal_cfg::shortcuts_get;
+use aether_shell_rt::prefs::{ini_int, ini_string};
+use aether_shell_rt::prelude::*;
+use crate::features::snap::tiling;
 
 pub(super) fn run(action: &str) {
     match action {

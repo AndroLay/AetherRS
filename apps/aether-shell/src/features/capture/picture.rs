@@ -1,8 +1,8 @@
 //! The bitmaps of the capture overlay: the frozen copy of the screen, its dimmed twin, and the part that is cut out.
 
-use aether_core::few::SortFew;
-use crate::shell::prelude::*;
 use std::ffi::c_void;
+use aether_core::few::SortFew;
+use aether_shell_rt::prelude::*;
 use super::area::Shot;
 
 /// Top-down 32bpp DIB of `w`x`h`. Returns the handle and the pixel pointer.

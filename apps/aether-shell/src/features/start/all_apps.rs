@@ -2,7 +2,12 @@
 
 use std::collections::HashSet;
 use aether_core::few::SortFew;
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{MAXAPPS, PAN};
+use aether_shell_rt::hooks::panel_close;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::win::w12_invalidate;
+use super::pan_uri;
 use super::home::start_lists_invalidate;
 use super::index::st_idx_target;
 use super::open::start_pick;

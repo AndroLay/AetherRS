@@ -1,7 +1,18 @@
 //! `settings.ini` was written: what changed is read again and rebuilt, without a restart of the shell.
 
+use aether_shell_rt::bar::{GLOW_DIRTY, PAN, PANEL_OPEN, PN_CAL};
+use aether_shell_rt::clock::clock_update;
+use aether_shell_rt::icons::src_px;
+use aether_shell_rt::ids::{T_MEDIA, T_MEDIA_FAST};
+use aether_shell_rt::prefs::{GLASS, MODE, NOTCH_ON, SMALL, THEME_PREF, WIDGETS};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::reload_icons;
+use aether_shell_rt::session::{DESK, DESK_Z_DIRTY, DIR, INI, SHELL_MODE};
+use aether_shell_rt::settings::{load_settings, save_settings};
+use aether_shell_rt::theme::{LIGHT, apply_wallpaper_surface_tint, load_accent_colors, load_theme};
+use aether_shell_rt::win::{MSG, kill_timer, set_timer, w12_invalidate};
+use crate::features::panel::panel_close;
 use super::hooks::arm_clock;
-use super::prelude::*;
 
 // ---------------------------------------------------------------- mode taskbar
 /// Stores the mode, hides the Windows taskbar, registers the app bar and arranges everything again.
@@ -188,15 +199,15 @@ pub fn settings_reload() -> bool {
     let only_bar = diff == SettingsDiff::BarOnly;
     let (old_mode, old_small, old_theme, old_light) = (MODE.get(), SMALL.get(), THEME_PREF.get(), LIGHT.get());
     let (old_bar_top, old_bar_side, old_bar_hide, old_bar_hide_top, old_bar_zoom, old_bar_zoom_len, old_bar_icon_sz, old_edge, old_top_edge) = (
-        super::state::BAR_TOP.get(),
-        super::state::BAR_SIDE.get(),
+        aether_shell_rt::prefs::BAR_TOP.get(),
+        aether_shell_rt::prefs::BAR_SIDE.get(),
         crate::features::dock::hide::BAR_HIDE.get(),
-        super::state::BAR_HIDE_TOP.get(),
-        super::state::BAR_ZOOM.get(),
-        super::state::BAR_ZOOM_LEN.get(),
-        super::state::BAR_ICON_SIZE.get(),
-        super::state::BAR_EDGE_ACT.get(),
-        super::state::TOP_BAR_EDGE_ACT.get(),
+        aether_shell_rt::prefs::BAR_HIDE_TOP.get(),
+        aether_shell_rt::prefs::BAR_ZOOM.get(),
+        aether_shell_rt::prefs::BAR_ZOOM_LEN.get(),
+        aether_shell_rt::prefs::BAR_ICON_SIZE.get(),
+        aether_shell_rt::prefs::BAR_EDGE_ACT.get(),
+        aether_shell_rt::prefs::TOP_BAR_EDGE_ACT.get(),
     );
     let old_glass = GLASS.get();
     let old_icon = src_px();
@@ -208,16 +219,16 @@ pub fn settings_reload() -> bool {
     crate::log::timed("settings.ini", load_settings);
     let lang_changed = crate::lang::version() != old_lang;
     let bar_geometry_changed = MODE.get() != old_mode
-        || super::state::BAR_TOP.get() != old_bar_top
-        || super::state::BAR_SIDE.get() != old_bar_side
+        || aether_shell_rt::prefs::BAR_TOP.get() != old_bar_top
+        || aether_shell_rt::prefs::BAR_SIDE.get() != old_bar_side
         || crate::features::dock::hide::BAR_HIDE.get() != old_bar_hide
-        || super::state::BAR_HIDE_TOP.get() != old_bar_hide_top
-        || super::state::BAR_ZOOM.get() != old_bar_zoom
-        || super::state::BAR_ZOOM_LEN.get() != old_bar_zoom_len
+        || aether_shell_rt::prefs::BAR_HIDE_TOP.get() != old_bar_hide_top
+        || aether_shell_rt::prefs::BAR_ZOOM.get() != old_bar_zoom
+        || aether_shell_rt::prefs::BAR_ZOOM_LEN.get() != old_bar_zoom_len
         || crate::features::bar_place::dock_mag_pad(i32::from(!crate::features::bar_place::dock_look())) != old_room
-        || super::state::BAR_ICON_SIZE.get() != old_bar_icon_sz
-        || super::state::BAR_EDGE_ACT.get() != old_edge
-        || super::state::TOP_BAR_EDGE_ACT.get() != old_top_edge
+        || aether_shell_rt::prefs::BAR_ICON_SIZE.get() != old_bar_icon_sz
+        || aether_shell_rt::prefs::BAR_EDGE_ACT.get() != old_edge
+        || aether_shell_rt::prefs::TOP_BAR_EDGE_ACT.get() != old_top_edge
         || SMALL.get() != old_small;
     if GLASS.get() != old_glass {
         crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(true, false);
@@ -316,13 +327,13 @@ pub(super) fn message(wp: WPARAM, lp: LPARAM) -> LRESULT {
     }
     if wp.0 == 0x5242 {
         // Store live Look preview started: arm 15-second auto-rollback timer in Shell.
-        set_timer(super::state::T_LOOK_ROLLBACK, 15_000);
+        set_timer(aether_shell_rt::ids::T_LOOK_ROLLBACK, 15_000);
         super::popups::message("Previewing look — reverts in 15s unless kept", 0xE790, false, 3000);
         // Fall through so normal settings reload applies the previewed look immediately.
     }
     if wp.0 == 0x4B50 {
         // User confirmed Keep on Look preview: disarm 15-second rollback timer.
-        kill_timer(super::state::T_LOOK_ROLLBACK);
+        kill_timer(aether_shell_rt::ids::T_LOOK_ROLLBACK);
         let pending = crate::ini::install_dir().join("store").join("pending_look_rollback.flag");
         let _ = std::fs::remove_file(pending);
         return LRESULT(1);

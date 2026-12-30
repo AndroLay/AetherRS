@@ -1,22 +1,37 @@
 //! Drawing one item of the taskbar.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{ITEMS, IT_NOTE, Item, items_ensure};
+use aether_shell_rt::battery::draw_battery;
+use aether_shell_rt::drawing::{BR2, DW, TF_GLYPH_SM, TF_S, TF_SUB, TF_T2, TF_TITLE, mix_c, text, v2};
+use aether_shell_rt::icons::icon_size;
+use aether_shell_rt::media::{draw_art, media_has_art, media_source_name};
+use aether_shell_rt::paths::copy_wide;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::NOTE_ICON;
+use aether_shell_rt::volume::vol_glyph;
+use crate::features::dock::state::{BOUNCE_KEY, BOUNCE_START, NOTE_T1, NOTE_T2, SETTLE_APP, SETTLE_K};
+
 /// The widget being pressed or dragged; -1 = none.
 use crate::bar_fields::{mark, Look};
-use crate::shell::state::{look, look_on};
+use aether_shell_rt::prefs::{look, look_on};
 use crate::bar_plan::Part;
-use crate::shell::core_c1::{sf, MEDIA};
-use crate::shell::state::{MODE, NITEMS, SMALL};
-use crate::shell::core_c1::{measure_text, APPS};
-use crate::shell::state::{
-    DATE, DATE_SHORT, IT_APP, IT_BAT, IT_BELL, IT_CHEV, IT_CLOCK, IT_MEDIA_MAIN, IT_MEDIA_NEXT, IT_MEDIA_PLAY,
-    IT_MEDIA_PREV, IT_NET, IT_SEARCH, IT_START, IT_TASKVIEW, IT_TCLOCK, IT_USB, IT_VOL, P_TOP, TF_B, TF_HUGE,
-    TF_SS, TF_TRAY, TF_TZ, TF_XS, TIME, TIME_TZ, TZ,
-};
+use aether_shell_rt::win::sf;
+use aether_shell_rt::media::MEDIA;
+use aether_shell_rt::prefs::{MODE, SMALL};
+use aether_shell_rt::bar::NITEMS;
+use aether_shell_rt::drawing::measure_text;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::clock::{DATE, DATE_SHORT, TIME, TIME_TZ, TZ};
+use aether_shell_rt::bar::{IT_APP, IT_BAT, IT_BELL, IT_CHEV, IT_CLOCK, IT_MEDIA_MAIN, IT_MEDIA_NEXT, IT_MEDIA_PLAY, IT_MEDIA_PREV, IT_NET, IT_SEARCH, IT_START, IT_TASKVIEW, IT_TCLOCK, IT_USB, IT_VOL, P_TOP};
+use aether_shell_rt::drawing::{TF_B, TF_HUGE, TF_SS, TF_TRAY, TF_TZ, TF_XS};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use crate::shell::state::{DRAG_ITEM, DRAG_ON};
-use crate::shell::core_c1::{fill_rr, glyph, rf, rgba, set_color, PALETTE};
-use crate::shell::state::{BAT, BR, LIGHT, MUTE, RT, TF_GLYPH, TF_GLYPH_MD, VOL};
+use crate::features::dock::state::{DRAG_ITEM, DRAG_ON};
+use aether_shell_rt::drawing::{fill_rr, glyph, rf, rgba, set_color};
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::battery::BAT;
+use aether_shell_rt::drawing::{BR, RT, TF_GLYPH, TF_GLYPH_MD};
+use aether_shell_rt::theme::LIGHT;
+use aether_shell_rt::volume::{MUTE, VOL};
 
 /// two texts of different sizes on one baseline ("21.41" large + "WIB" small).
 #[allow(clippy::too_many_arguments)]
@@ -114,15 +129,15 @@ pub fn draw_part_alone(p: Part, x: f32, w: f32, h: f32) {
     let Some((ty, _)) = super::parts::bar_part(p, false) else { return };
     items_ensure();
     let at = NITEMS.get().max(0);
-    if at >= crate::shell::state::MAXITEMS {
+    if at >= aether_shell_rt::bar::MAXITEMS {
         return;
     }
     // Shown as it is on the taskbar that lies at the bottom, wherever the real one is.
-    let own = Item { ty, app: -1, group: -1, pill: crate::shell::state::P_SECOND, x, w, hov: 0.0, dx: x, act: 0.0 };
+    let own = Item { ty, app: -1, group: -1, pill: aether_shell_rt::bar::P_SECOND, x, w, hov: 0.0, dx: x, act: 0.0 };
     let old = std::mem::replace(&mut ITEMS.borrow_mut()[at as usize], own);
-    let edge = crate::shell::state::BAR2.replace(0);
+    let edge = aether_shell_rt::prefs::BAR2.replace(0);
     draw_item_at_ex(at, x, w, 0.0, h, None);
-    crate::shell::state::BAR2.set(edge);
+    aether_shell_rt::prefs::BAR2.set(edge);
     ITEMS.borrow_mut()[at as usize] = old;
 }
 
@@ -152,8 +167,8 @@ pub(crate) fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, 
     let top = it.pill >= P_TOP;
     let pressed = super::pills::PRESSED.get() == idx;
     // In the slim bar of "Top bar and dock" things look like in the classic bar.
-    let slim = MODE.get() == crate::shell::state::MODE_SPLIT && it.pill == 2;
-    let dock = crate::features::bar_place::dock_look() && !top && !slim && it.pill != crate::shell::state::P_SECOND;
+    let slim = MODE.get() == aether_shell_rt::bar::MODE_SPLIT && it.pill == 2;
+    let dock = crate::features::bar_place::dock_look() && !top && !slim && it.pill != aether_shell_rt::bar::P_SECOND;
     let ins = if top { sf(3.0) } else { sf(1.0) };
     let vins = if dock { ((h - sf(42.0) * crate::features::bar_place::bar_scale()) / 2.0).round().max(sf(3.0)) } else { sf(4.0) };
     let bg = if stands {
@@ -166,7 +181,7 @@ pub(crate) fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, 
     if it.ty == IT_APP && APPS.borrow().get(it.app as usize).is_some_and(|a| a.flash) {
         fill_rr(bg.left, bg.top, bg.right, bg.bottom, rad, pal.flash, 1.0);
     }
-    let hover_bg = !top && (it.ty != IT_APP || (dock && mac_boost.is_none())) && !matches!(it.ty, crate::shell::state::IT_GAP | crate::shell::state::IT_LINE);
+    let hover_bg = !top && (it.ty != IT_APP || (dock && mac_boost.is_none())) && !matches!(it.ty, aether_shell_rt::bar::IT_GAP | aether_shell_rt::bar::IT_LINE);
     if it.hov > 0.01 && hover_bg && !grown {
         fill_rr(bg.left, bg.top, bg.right, bg.bottom, rad, if pressed { pal.press } else { pal.hover }, it.hov);
     }
@@ -190,8 +205,8 @@ pub(crate) fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, 
             }
             // The side of the icon at the edge of the screen stays where it is; it grows toward the desktop.
             let grown = if mac_boost.is_some() {
-                let peak = crate::shell::core_c1::zoom_peak().max(0.1);
-                (s - ic).max(0.0) * 0.5 + sf(crate::shell::state::BAR_ZOOM_LIFT.get().clamp(0, 24) as f32) * (mag / peak).clamp(0.0, 1.0)
+                let peak = aether_shell_rt::icons::zoom_peak().max(0.1);
+                (s - ic).max(0.0) * 0.5 + sf(aether_shell_rt::prefs::BAR_ZOOM_LIFT.get().clamp(0, 24) as f32) * (mag / peak).clamp(0.0, 1.0)
             } else {
                 0.0
             };
@@ -332,9 +347,9 @@ pub(crate) fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, 
             text(&DATE_SHORT.borrow(), TF_XS.borrow().as_ref(), x + sf(10.0), cy, x + w, cy + sf(17.0), pal.sub, 1.0);
         }
         IT_BELL => glyph(0xEA8F, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
-        crate::shell::state::IT_LINE if stands => fill_rr((x + w * 0.26).round(), cy, (x + w * 0.74).round(), cy + 1.0, 0.0, pal.sep, 1.0),
-        crate::shell::state::IT_LINE => fill_rr(cx, top_y + (h * 0.26).round(), cx + 1.0, top_y + (h * 0.74).round(), 0.0, pal.sep, 1.0),
-        crate::shell::state::IT_STAT | crate::shell::state::IT_WEATHER | crate::shell::state::IT_SPEED..=crate::shell::state::IT_TITLE => {
+        aether_shell_rt::bar::IT_LINE if stands => fill_rr((x + w * 0.26).round(), cy, (x + w * 0.74).round(), cy + 1.0, 0.0, pal.sep, 1.0),
+        aether_shell_rt::bar::IT_LINE => fill_rr(cx, top_y + (h * 0.26).round(), cx + 1.0, top_y + (h * 0.74).round(), 0.0, pal.sep, 1.0),
+        aether_shell_rt::bar::IT_STAT | aether_shell_rt::bar::IT_WEATHER | aether_shell_rt::bar::IT_SPEED..=aether_shell_rt::bar::IT_TITLE => {
             if stands {
                 crate::shell::widgets::bar_widget_draw_standing(it.ty, x, w, h)
             } else if top_y.abs() > 0.5 {
@@ -351,13 +366,13 @@ pub(crate) fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, 
                 crate::shell::widgets::bar_widget_draw(it.ty, x, w, h)
             }
         }
-        crate::shell::state::IT_KBD => {
+        aether_shell_rt::bar::IT_KBD => {
             let t = crate::features::kbd::sign();
             let tw = measure_text(&t, TF_XS.borrow().as_ref());
             text(crate::lang::keep(&t), TF_XS.borrow().as_ref(), cx - tw * 0.5, cy - sf(9.0), cx + tw * 0.5 + sf(2.0), cy + sf(9.0), pal.text, 1.0);
         }
         IT_USB => glyph(0xE88E, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
-        crate::shell::state::IT_PRINTER => {
+        aether_shell_rt::bar::IT_PRINTER => {
             let (jobs, prob) = crate::features::printers::state();
             let col = if prob { rgba(240, 140, 48, 1.0) } else { pal.glyph };
             glyph(0xE749, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), col, 1.0);

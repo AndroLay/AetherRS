@@ -7,7 +7,8 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTask
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::UI::Shell::{IShellLinkW, SHCreateMemStream, SHLoadIndirectString, ShellLink};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-use crate::shell::prelude::*;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::MSG;
 
 #[derive(Clone)]
 pub struct Task {

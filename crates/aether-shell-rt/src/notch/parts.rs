@@ -1,6 +1,14 @@
 //! Buttons, bars, rings and text that the pages are made of.
 
-use crate::base_prelude::*;
+use crate::bar::PanHitRec;
+use crate::drawing::{
+    BR, D2D, RT, RT_GEN, TF_GLYPH_SM, TF_SS, TF_XS, bt_card, fill_rr, glyph, measure_text, rf, rgba, set_color, text,
+    wf_text_c,
+};
+use crate::notch::state::NT_MAXHIT;
+use crate::prelude::*;
+use crate::theme::{LIGHT, PALETTE, Palette, accents_into};
+use crate::win::{sf, w12_invalidate};
 use super::pages::nt_k;
 use super::state::{NOTCH, NT_WND};
 
@@ -361,7 +369,7 @@ pub(super) struct NotchAccent(pub(super) Option<Palette>);
 
 impl NotchAccent {
     pub(super) fn begin() -> NotchAccent {
-        let c = crate::state::NOTCH_ACCENT.get();
+        let c = crate::prefs::NOTCH_ACCENT.get();
         if c == u32::MAX {
             return NotchAccent(None);
         }

@@ -2,11 +2,18 @@
 
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::SystemInformation::GetLocalTime;
-
-use super::icons;
+use aether_shell_rt::battery::{BAT, HAS_BAT};
+use aether_shell_rt::drawing::{
+    TF_B, TF_BS, TF_HUGE, TF_SC, TF_SSC, TF_XS, TF_XSC, bt_card, fill_rr, measure_text, rgba, stroke_rr, text,
+    wf_text_c,
+};
+use aether_shell_rt::theme::{LIGHT, PALETTE};
+use aether_shell_rt::win::sf;
+use crate::features::panel_area;
+use crate::features::panel_area::{pan_hit, pan_hover};
+use crate::features::panel_area::ids::{PAN_HOV, QS_ON_INK};
+use super::{ID_HOUR, ID_MODE, ID_MORE, ID_SAVER, ID_SET, ID_THRESH, hour_now, icons, plan, with};
 use super::state::History;
-use super::{hour_now, plan, with, ID_HOUR, ID_MODE, ID_MORE, ID_SAVER, ID_SET, ID_THRESH};
-use crate::shell::prelude::*;
 
 /// Draws the Battery flyout.
 pub fn draw(w: f32, h: f32) {

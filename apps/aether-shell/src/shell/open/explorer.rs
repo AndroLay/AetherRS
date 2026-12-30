@@ -1,12 +1,15 @@
 //! Going from AetherRS to the Windows desktop and back, and the message for programs that need Explorer.
 
-use crate::shell::prelude::*;
-use crate::features::windows_compat;
 use std::ffi::c_void;
 use windows::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
 use windows::Win32::System::Com::{CoTaskMemFree, IBindCtx};
 use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_ACCESS_RIGHTS};
 use windows::Win32::UI::Shell::{IShellItem, SHCreateItemFromParsingName, SIGDN_NORMALDISPLAY};
+use aether_shell_rt::ids::WM_W12_NEEDEXP;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{DIR, EXPLORER_ON_EXIT, SHELL_MODE};
+use aether_shell_rt::win::MSG;
+use crate::features::windows_compat;
 
 static NEEDEXP_QUEUE: aether_core::sync::MsgQueue<(usize, String)> = aether_core::sync::MsgQueue::new();
 

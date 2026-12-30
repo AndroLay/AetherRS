@@ -1,12 +1,15 @@
 //! The taskbar of Windows itself: finding it, keeping it hidden while AetherRS runs, giving it back, and talking to it
 //! although our tray host has the same window class.
 
-use crate::shell::prelude::*;
-use crate::wide::to_wide_z;
-use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows::Win32::UI::Shell::{SHAppBarMessage, ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE, APPBARDATA};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
+use windows::Win32::UI::Shell::{ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage};
+use aether_shell_rt::prefs::ini_delete;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{ORIG_AUTO_HIDE, TRAY_PID, TRAY_WND};
+use aether_shell_rt::window_identity::is_our_window;
+use crate::wide::to_wide_z;
 
 /// WinEvent hook that notices the Windows taskbar appearing (EVENT_OBJECT_SHOW).
 static TRAY_HK_SHOW: SyncCell<Cell<HWINEVENTHOOK>> =

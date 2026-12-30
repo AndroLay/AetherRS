@@ -1,17 +1,25 @@
 //! The picture of the search results and the preview beside them.
 
-use crate::query::w12_query_classify;
-use crate::shell::prelude::*;
+use aether_shell_rt::drawing::{
+    BR, DW, RT, TF_B, TF_GLYPH_LG, TF_GLYPH_MD, TF_GLYPH_SM, TF_MEDC, TF_S, TF_SC, TF_SSC, TF_SUB, TF_XSC, fill_rr,
+    glyph, set_color, stroke_rr, text,
+};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::sf;
+use crate::features::panel_area::pan_hover;
+use crate::features::panel_area::ids::{PAN_ID_START_FILES, PAN_ID_START_OPEN, PAN_ID_START_Q_CLEAR, PAN_ID_START_RES};
+use crate::query::{W12Q_FILES, W12Q_NORMAL, w12_query_classify};
 use super::draw::{pt2, st_text_wrap_c};
 use super::file_search::fs_indexing;
 use super::icons::st_hit_icon_draw;
 use super::keys::st_query_text;
 use super::results::{
-    START_MAXQ, ST_HIT_APP_LIST, ST_HIT_CALC, ST_HIT_CMD, ST_HIT_FILE, ST_HIT_SETTING, StHit, st_fs_result,
-    st_hit_name,
+    START_MAXQ, ST_HIT_APP_LIST, ST_HIT_CALC, ST_HIT_CMD, ST_HIT_FILE, ST_HIT_SETTING, StHit, st_fs_result, st_hit_name,
 };
 use super::settings_pages::st_setting_is_app;
-use super::state::START;
+use super::state::{START, ST_Q_LEN};
 
 fn st_text_hl(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F, mpos: i32, mlen: i32) {
     let wide = to_wide(s);
@@ -230,7 +238,7 @@ pub(super) fn start_query_draw(m: f32, top: f32, lx1: f32) {
     let right = lx1 - sf(38.0);
     let q = st_query_text();
     let (caret, sel) = crate::text_edit::view("start", &q);
-    let x_of = |at: usize| (x + crate::shell::core_c1::measure_text(&q[..at], TF_B.borrow().as_ref())).min(right);
+    let x_of = |at: usize| (x + aether_shell_rt::drawing::measure_text(&q[..at], TF_B.borrow().as_ref())).min(right);
     if !sel.is_empty() {
         fill_rr(x_of(sel.start) - sf(1.0), top + sf(9.0), x_of(sel.end) + sf(1.0), top + sf(33.0), sf(4.0), p.accent, 0.45);
     }

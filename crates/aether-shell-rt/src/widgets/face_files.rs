@@ -1,7 +1,9 @@
 //! Folders, recent files, the Recycle Bin and pictures.
 
 use crate::widget_logic as wl;
-use crate::base_prelude::*;
+use crate::drawing::{RT, RT_GEN, TF_GLYPH, TF_GLYPH_LG, TF_GLYPH_SM, d2d_bitmap_bgra, fill_rr, glyph, rf, rgba};
+use crate::prelude::*;
+use crate::win::sf;
 use super::backdrop::wg_rrect;
 use super::feeds::{Feed, extra, feed_want};
 use super::kit::{Al, BLUE, Cx, GREEN, ORANGE, RED, REG, SEMI, TEAL, VIOLET, col, disc};

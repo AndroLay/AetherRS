@@ -5,11 +5,14 @@
 //! another swaps the two; dragging the edge between the large window and the others moves that edge. Left out are windows
 //! with a fixed size, programs with a place of their own (window rules), and windows the user took out.
 
-use aether_core::few::SortFew;
-use crate::shell::prelude::*;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow};
+use aether_core::few::SortFew;
+use aether_shell_rt::prefs::{ini_int, ini_string};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::FULLSCREEN;
+use aether_shell_rt::win::{MSG, s};
+use aether_shell_rt::window_identity::is_task_window;
 
 const T_TILE: usize = 0x5902;
 static AUTOTILE: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));

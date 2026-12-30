@@ -2,7 +2,9 @@
 
 use aether_schema::widget_catalog::{BUILTIN_IDS, BUILTIN_WIDGETS};
 use aether_widget_sdk::{LayoutPreset, NO_POS, WidgetBoard};
-use crate::base_prelude::*;
+use crate::prefs::WIDGETS;
+use crate::prelude::*;
+use crate::settings::save_settings;
 use super::act::open_widgets_ini_file;
 use super::bar_edit::wg_edit_taskbar;
 use super::board::widgets_save;

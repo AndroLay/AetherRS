@@ -1,6 +1,20 @@
 //! Folders of pinned programs.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::PAN;
+use aether_shell_rt::drawing::{TF_SC, TF_T2, TF_XSC, fill_rr, rgba, stroke_rr, text};
+use aether_shell_rt::hooks::panel_close;
+use aether_shell_rt::mica::surface;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::session::DIR;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::{sf, w12_invalidate};
+use crate::features::panel_area::{pan_hit, pan_hover};
+use crate::features::panel_area::ids::{
+    PAN_HOV, PAN_ID_START_DISMISS, PAN_ID_START_FDEL, PAN_ID_START_FITEM, PAN_ID_START_FOLDER, PAN_ID_START_FOLDER_ADD,
+    PAN_ID_START_FOLDER_BACK, PAN_ID_START_FOLDER_CLOSE, PAN_ID_START_FOLDER_RENAME,
+};
+use super::pan_uri;
 use super::icons::draw_resolved_icon;
 use super::open::start_pick;
 use super::quick_links::open_quick_link;

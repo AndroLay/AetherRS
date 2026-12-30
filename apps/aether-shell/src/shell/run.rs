@@ -14,11 +14,34 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::core::PCSTR;
+use aether_shell_rt::bar::{ANIM_WND, FLY, GLOW, NOTE_APP, PAN, PANEL_OPEN, PILLS};
+use aether_shell_rt::battery::battery_update;
+use aether_shell_rt::clock::clock_update;
+use aether_shell_rt::drawing::{D2D, DW, WIC, create_formats, create_target};
+use aether_shell_rt::icons::{icon_from_parsing_name, icon_size};
+use aether_shell_rt::ids::{
+    T_APPIDX_DEBOUNCE, T_APPIDX_POLL, T_CLOCK, T_FGPOLL, T_FSSTART, T_MEDIA, T_NL, T_NL_ICON, T_QUIET, T_START_TRIM,
+    T_STATUS, T_SYSW, T_TRIM, T_WALLPAPER,
+};
+use aether_shell_rt::network::{NET_NOTIFY, net_init, net_update};
+use aether_shell_rt::notch::{notch_create, notch_destroy};
+use aether_shell_rt::prefs::{MODE, NOTCH_HUD, NOTCH_ON, WIDGETS};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::{NOTE_ICON, load_apps};
+use aether_shell_rt::session::{
+    APPS_TXT, DIR, EXPLORER_ON_EXIT, INI, QUITTING, SHELL_MODE, WM_AETHER_SETTINGS, WM_SHELLHOOK, WM_TASKBARCREATED,
+};
+use aether_shell_rt::settings::{load_settings, save_settings};
+use aether_shell_rt::sys_metrics::sys_release;
+use aether_shell_rt::theme::load_theme;
+use aether_shell_rt::volume::{DEV_ENUM, volume_attach, volume_detach};
+use aether_shell_rt::widgets::widgets_load;
+use aether_shell_rt::win::{DPI, HI, MSG, kill_timer, set_timer};
+use aether_shell_rt::window_identity::{PFN_GET_APP_USER_MODEL_ID, PfnGetAppUserModelId};
 use crate::features::start::{APPIDX_POLL_MS, fs_stop, st_idx_register_notify};
 use crate::features::wallpaper::settings_watch::{wall_watch_arm, wall_watch_stop};
 use super::hooks::arm_clock;
 use super::own_windows::destroy_win;
-use super::prelude::*;
 use super::settings_helper::{open_setup_if_new, spawn_bg_app_update_reminder};
 
 /// What woke the shell, for a recording (`aether_core::trace`): the kind of window, the message, the timer.
@@ -43,7 +66,7 @@ pub fn shutdown_app() {
     kill_timer(T_STATUS);
     kill_timer(T_MEDIA);
     kill_timer(T_FGPOLL);
-    kill_timer(super::state::T_SNAP_HOVER);
+    kill_timer(aether_shell_rt::ids::T_SNAP_HOVER);
     crate::features::snap::hover::snap_flyout_hide();
     kill_timer(T_QUIET);
     kill_timer(T_WALLPAPER);
@@ -95,14 +118,6 @@ pub fn shutdown_app() {
         NET_NOTIFY.set(HANDLE(std::ptr::null_mut()));
     }
     crate::features::dock::media::media_clear(); // also removes the events of each session (media_unhook)
-    if MGR_HOOKED.get() {
-        if let Some(m) = MGR.borrow().as_ref() {
-            let _ = m.RemoveCurrentSessionChanged(TOK_SESSION.get());
-        }
-        MGR_HOOKED.set(false);
-    }
-    *OP_MGR.borrow_mut() = None;
-    *MGR.borrow_mut() = None;
     log("exit: shutdown_app done");
 }
 
@@ -274,7 +289,7 @@ fn start_graphics() -> bool {
 fn start_timers() {
     // timers (coalesced via SetCoalescableTimer to keep 5-min idle CPU <= 0.25% and Ring 2 off = 0 overhead).
     let ring2_on = NOTCH_ON.get() || WIDGETS.get();
-    super::core_c1::set_timer_loose(T_STATUS, 15_000, 3_000);
+    aether_shell_rt::win::set_timer_loose(T_STATUS, 15_000, 3_000);
     if ring2_on {
         set_timer(T_MEDIA, 3000);
         crate::features::dock::media::media_tick();
@@ -290,11 +305,11 @@ fn start_timers() {
     super::nightlight::init();
     crate::features::wallpaper::live::sync();
     set_timer(T_TRIM, 4000);
-    super::core_c1::set_timer_loose(T_FGPOLL, 2_000, 500);
+    aether_shell_rt::win::set_timer_loose(T_FGPOLL, 2_000, 500);
     if SHELL_MODE.get() {
-        super::core_c1::set_timer_loose(super::state::T_SNAP_HOVER, 140, 40);
+        aether_shell_rt::win::set_timer_loose(aether_shell_rt::ids::T_SNAP_HOVER, 140, 40);
     }
-    super::core_c1::set_timer_loose(T_WALLPAPER, 60_000, 10_000);
+    aether_shell_rt::win::set_timer_loose(T_WALLPAPER, 60_000, 10_000);
     wall_watch_arm();
     // File search index starts lazily on first Start Search query (`fs_query`) to keep idle RAM & threads lean.
 }

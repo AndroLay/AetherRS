@@ -1,7 +1,15 @@
 //! The page of the shelf with the parts of the taskbar and its settings.
 
+use crate::bar::{MODE_CLASSIC, MODE_SEGMENTED, MODE_SPLIT};
 use crate::bar_plan::{self, Part, Setup};
-use crate::base_prelude::*;
+use crate::battery::HAS_BAT;
+use crate::clock::{DATE_SHORT, TIME};
+use crate::drawing::{BR, TF_GLYPH, TF_GLYPH_SM, TF_SS, TF_XS, fill_rr, glyph, rf, rgba, set_color, text};
+use crate::prefs::{BAR2, MODE};
+use crate::prelude::*;
+use crate::session::USB_COUNT;
+use crate::theme::{LIGHT, Palette};
+use crate::win::sf;
 use super::backdrop::wg_rrect;
 use super::bar::{bar_here, bar_widget_draw};
 use super::bar_edit::{bar_fits, bar_note, bar_remove, bar_setup, bar_use};

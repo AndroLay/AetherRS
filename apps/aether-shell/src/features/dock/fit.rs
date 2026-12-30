@@ -1,6 +1,8 @@
 //! Fitting the windows of other programs to the room beside the taskbar when that room changes.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::window_identity::is_our_window;
+
 /// Returns `true` when `frame` covers (virtually) the entire `mon`.
 pub fn is_fullscreen_rect(frame: RECT, mon: RECT) -> bool {
     mon.right > mon.left

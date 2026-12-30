@@ -6,51 +6,46 @@
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-
-use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, HANDLE,
-    HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS, GetLastError, HANDLE, HWND, LPARAM,
+    WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
 };
 use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, SYNCHRONIZE,
 };
-use windows::Win32::System::Com::{
-    CoInitializeEx, COINIT, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
-};
+use windows::Win32::System::Com::{COINIT, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
+use windows::Win32::System::Memory::{GetProcessHeap, HEAP_FLAGS, HeapCompact};
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegDeleteValueW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, HKEY,
-    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, KEY_WOW64_32KEY,
-    KEY_WOW64_64KEY, REG_EXPAND_SZ, REG_SAM_FLAGS, REG_SZ, RRF_RT_REG_BINARY,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+    REG_EXPAND_SZ, REG_SAM_FLAGS, REG_SZ, RRF_RT_REG_BINARY, RegCloseKey, RegDeleteValueW, RegEnumValueW, RegGetValueW,
+    RegOpenKeyExW,
 };
 use windows::Win32::System::SystemInformation::{GetTickCount64, GetWindowsDirectoryW};
-use windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
-use windows::Win32::System::Memory::{GetProcessHeap, HeapCompact, HEAP_FLAGS};
 use windows::Win32::System::Threading::{
-    CreateMutexW, CreateProcessW, GetExitCodeProcess, OpenProcess,
-    QueryFullProcessImageNameW, Sleep, WaitForSingleObject,
-    INFINITE, PROCESS_ACCESS_RIGHTS, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION,
-    PROCESS_NAME_FORMAT, PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ, STARTUPINFOW, TerminateProcess,
+    CreateMutexW, CreateProcessW, GetExitCodeProcess, INFINITE, OpenProcess, PROCESS_ACCESS_RIGHTS,
+    PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_NAME_FORMAT, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, PROCESS_VM_READ, QueryFullProcessImageNameW, STARTUPINFOW,
+    Sleep, TerminateProcess, WaitForSingleObject,
+};
+use windows::Win32::System::WindowsProgramming::QueryUnbiasedInterruptTime;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, RegisterHotKey, VK_BACK, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::{
-    SHGetFolderPathW, ShellExecuteW, CSIDL_COMMON_STARTUP, CSIDL_STARTUP, SHGFP_TYPE_CURRENT,
+    CSIDL_COMMON_STARTUP, CSIDL_STARTUP, SHGFP_TYPE_CURRENT, SHGetFolderPathW, ShellExecuteW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetShellWindow, MSG, WM_HOTKEY, GetSystemMetrics, GetWindowThreadProcessId, IsWindow,
-    IsWindowVisible, PostMessageW, SendMessageTimeoutW, ShowWindowAsync, SMTO_ABORTIFHUNG, SM_CLEANBOOT, SM_SHUTTINGDOWN, SW_SHOWNA, SW_SHOWNORMAL,
-    WM_CLOSE, WM_USER,
+    FindWindowExW, FindWindowW, GetShellWindow, GetSystemMetrics, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
+    MSG, PostMessageW, SMTO_ABORTIFHUNG, SM_CLEANBOOT, SM_SHUTTINGDOWN, SW_SHOWNA, SW_SHOWNORMAL, SendMessageTimeoutW,
+    ShowWindowAsync, WM_CLOSE, WM_HOTKEY, WM_USER,
 };
-
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_BACK, VK_SHIFT,
-};
-
+use windows::core::{PCWSTR, PWSTR};
 use aether_shell::log::{boot_log_path, exe_dir, log};
 use aether_shell::reg::{self, OUR_KEY};
-use aether_shell::shell::state::WM_W12_TAKEOVER;
 use aether_shell::vdfile::w12_vd_parse_next;
-use aether_shell::watch::{answers, startup, startup_log, Seen, Startup, Watch, STARTUP_LOG_MS};
+use aether_shell::watch::{STARTUP_LOG_MS, Seen, Startup, Watch, answers, startup, startup_log};
 use aether_shell::wide::{from_wide, pcw, to_wide_z};
+use aether_shell_rt::ids::WM_W12_TAKEOVER;
 
 /// Only used to read and write `Winlogon\Shell` in HKCU.
 const WINLOGON: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";

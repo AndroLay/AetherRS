@@ -1,10 +1,13 @@
 //! The desktop window of shell mode. It has the class "Progman", so that the code for desktop layers works as it does with
 //! Explorer. The wallpaper is painted with PaintDesktop; the window always stays at the bottom.
 
-use crate::shell::prelude::*;
 use std::mem::{size_of, zeroed};
-use windows::core::PCSTR;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::core::PCSTR;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{DESK, DESK_Z_DIRTY};
+use aether_shell_rt::win::{HI, MSG, trim_soon};
+use crate::features::wallpaper::WALL_GEN;
 
 /// `DeskFit()`: stretch the desktop window over the whole virtual screen, at the bottom.
 pub fn desk_fit() {
@@ -44,7 +47,7 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
         // The Win key while an administrator window (e.g. Task Manager) is active: the hook isn't called (UIPI), and
         // Windows posts WM_SYSCOMMAND SC_TASKLIST to the shell window, which is this desktop window.
         windows::Win32::UI::WindowsAndMessaging::WM_SYSCOMMAND
-            if crate::shell::state::SHELL_MODE.get()
+            if aether_shell_rt::session::SHELL_MODE.get()
                 && ((wp.0 as u32) & 0xFFF0) == windows::Win32::UI::WindowsAndMessaging::SC_TASKLIST =>
         {
             crate::shell::start_key::hk_task_list();

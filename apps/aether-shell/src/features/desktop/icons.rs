@@ -1,22 +1,23 @@
 //! The desktop icons: read again, arranged, sorted, hidden. Changes come through SHChangeNotifyRegister (shell messages; an
 //! own ReadDirectoryChangesW once leaked requests and froze the PC).
 
-use aether_core::few::SortFew;
-use crate::shell::prelude::*;
 use std::collections::HashSet;
 use std::ffi::c_void;
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    SHChangeNotifyDeregister, SHChangeNotifyEntry, SHChangeNotifyRegister, SHGetKnownFolderIDList,
-    SHGetPathFromIDListW, SHParseDisplayName, FOLDERID_Desktop, FOLDERID_PublicDesktop, SHCNRF_SOURCE,
+    FOLDERID_Desktop, FOLDERID_PublicDesktop, SHCNRF_SOURCE, SHChangeNotifyDeregister, SHChangeNotifyEntry,
+    SHChangeNotifyRegister, SHGetKnownFolderIDList, SHGetPathFromIDListW, SHParseDisplayName,
 };
-use super::state::{DeskIcon, desk_hwnd, state, state_mut};
-use super::items::{RECYCLE_CLSID, enumerate};
-use super::slots::{find_free_slot, icon_key, load_slots_if_needed, save_slots, slots_file_path};
-use super::draw::{build_metrics, free_metrics, icon_bitmap, invalidate_all};
-use super::selection::select_only;
-use super::rename::{begin_rename, cancel_rename};
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use aether_core::few::SortFew;
+use aether_shell_rt::bar::{MAXPILLS, PILLS, P_TOP};
+use aether_shell_rt::prelude::*;
 use super::drag::{drop_target_off, ensure_drop_target};
+use super::draw::{build_metrics, free_metrics, icon_bitmap, invalidate_all};
+use super::items::{RECYCLE_CLSID, enumerate};
+use super::rename::{begin_rename, cancel_rename};
+use super::selection::select_only;
+use super::slots::{find_free_slot, icon_key, load_slots_if_needed, save_slots, slots_file_path};
+use super::state::{DeskIcon, desk_hwnd, state, state_mut};
 
 /// The desktop window's timer: reloads a little after a message (joins several changes).
 pub const T_DESK_RELOAD: usize = 0xD35C;

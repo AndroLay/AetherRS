@@ -8,15 +8,16 @@
 //! Painting is double-buffered (one off-screen bitmap per update), so dragging never flashes, and
 //! everything runs per-monitor DPI aware, so captures keep the screen's real pixels.
 
-use crate::features::capture::screen::hk_publish_shot_ex;
-use crate::shell::prelude::*;
 use std::ffi::c_void;
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
-use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::HI;
+use crate::features::capture::screen::hk_publish_shot_ex;
+use super::picture::{crop, mask_outside, sa_capture, sa_del, sa_dib, sa_dim};
 use super::toolbar::{
     B_CLOSE, B_FREE, B_FULL, B_RECORD, B_RECT, B_WINDOW, paint_toolbar, tb_hit, tb_paint_rect, toolbar_rect,
 };
-use super::picture::{crop, mask_outside, sa_capture, sa_del, sa_dib, sa_dim};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {

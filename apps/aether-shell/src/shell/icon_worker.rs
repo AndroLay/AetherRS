@@ -2,11 +2,15 @@
 //! drawn on the thread of the taskbar, everything stood still. The pixels come back as a message and are only turned
 //! into a picture there. The thread ends after a few quiet seconds.
 
-use super::prelude::*;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::Duration;
+use aether_shell_rt::icons::{icon_free, icon_from_hicon, pixels_from_hbitmap, src_px, wic_from_pixels, window_icon_src};
+use aether_shell_rt::ids::WM_W12_ICON;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::{APPS, KNOWN_APPS};
+use aether_shell_rt::win::MSG;
 
 /// Generation counter for taskbar app icon reloads so stale async results from rapid repeated
 /// theme switches never overwrite icons from the latest theme/pack/size.
@@ -226,7 +230,7 @@ pub fn icon_done(_lp: LPARAM) {
     }
 }
 
-/// Full-shell implementation of `core_c1::reload_icons` (called through `hooks::reload_icons`).
+/// Full-shell implementation of `programs::reload_icons` (called through `hooks::reload_icons`).
 pub fn reload_icons_full() {
     KNOWN_APPS.borrow_mut().clear();
     let gen = bump_app_icon_gen();

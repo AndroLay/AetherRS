@@ -1,7 +1,15 @@
 //! What a screen reader is told about the open panel.
 
+use aether_shell_rt::bar::{MAXAPPS, PANEL_OPEN, PN_CAL, PN_QS, PN_START};
+use aether_shell_rt::programs::APPS;
 use crate::features::{calendar, panel_area};
-use crate::shell::prelude::*;
+use crate::features::panel_area::ids::{
+    PAN_ID_BRI_TRACK, PAN_ID_QS_EDIT, PAN_ID_QS_SET, PAN_ID_START_ALL_APP, PAN_ID_START_ALL_VIEW, PAN_ID_START_FILES,
+    PAN_ID_START_FOOT_DL, PAN_ID_START_FOOT_DOCS, PAN_ID_START_FOOT_EXP, PAN_ID_START_FOOT_PIC, PAN_ID_START_GEAR,
+    PAN_ID_START_HOME, PAN_ID_START_LOCK, PAN_ID_START_OFF, PAN_ID_START_PIN, PAN_ID_START_PIN_EXPAND,
+    PAN_ID_START_POWER, PAN_ID_START_Q, PAN_ID_START_Q_CLEAR, PAN_ID_START_RESTART, PAN_ID_START_SIDE_COLLAPSE,
+    PAN_ID_START_SLEEP, PAN_ID_START_USER, PAN_ID_VOL_MUTE, PAN_ID_VOL_TRACK,
+};
 
 /// Exposes Start Menu, Quick Settings, and Calendar interactive hit regions to UI Automation.
 /// Only evaluated when a screen reader / accessibility client has queried `WM_GETOBJECT`.

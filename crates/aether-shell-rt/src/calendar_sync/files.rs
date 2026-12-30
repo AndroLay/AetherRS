@@ -1,10 +1,8 @@
 //! The files next to settings.ini: the list of calendars, and what was fetched last.
 
 use std::path::PathBuf;
-
 use aether_ical::{CalDate, CalEvent};
-
-use crate::state::DIR;
+use crate::session::DIR;
 
 pub const CALENDARS_TEMPLATE: &str = "\
 # AetherRS Calendar Feeds (Google Calendar, Microsoft Outlook/365, Apple iCloud, Nextcloud, or local .ics)\r\n\

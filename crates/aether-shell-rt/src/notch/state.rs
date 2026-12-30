@@ -1,7 +1,7 @@
 //! What more than one part of the notch needs: whether it is open, what is below the pointer, what is dragged.
 
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
-use crate::base_prelude::*;
+use crate::prelude::*;
 use super::calendar::CalendarState;
 use super::edit::EditState;
 use super::focus::FocusState;
@@ -131,3 +131,20 @@ pub(super) fn nt_alive() -> bool {
     let h = NT_WND.get();
     !h.0.is_null() && unsafe { IsWindow(Some(h)) }.as_bool()
 }
+
+pub(super) const NT_ANIM_MS: i32 = 180;
+pub(super) const NT_GROW_MS: i32 = 260;
+pub(super) const NT_MAXHIT: i32 = 160;
+// Enumerations.
+pub(super) const NT_IDLE: i32 = 0;
+pub(super) const NT_PEEK: i32 = 1;
+pub(super) const NT_HUD: i32 = 2;
+pub(super) const NT_OPEN: i32 = 3;
+pub(super) const HUD_VOL: i32 = 0;
+pub(super) const HUD_BRI: i32 = 1;
+pub(super) const HUD_MSG: i32 = 2;
+/// A card for a Windows notification (notifications/ → notch_notify).
+pub(super) const HUD_NOTIF: i32 = 3;
+pub(super) const NTT_HOME: i32 = 0;
+pub(super) const NTT_TIMER: i32 = 1;
+pub(super) const NTT_NOTES: i32 = 2;

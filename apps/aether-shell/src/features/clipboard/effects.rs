@@ -1,16 +1,15 @@
 //! Carries out what `update.rs` asked for. The state is never in use while Windows is called.
 
 use std::time::Duration;
-
-use aether_core::clipboard;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_MENU, VK_RWIN};
-
-use crate::shell::prelude::*;
-
+use aether_core::clipboard;
+use aether_shell_rt::ids::W12_KBSIG;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::MSG;
+use super::{panel, reader, with};
 use super::state::{Clip, Found};
 use super::update::Effect;
-use super::{panel, reader, with};
 
 pub(super) fn now() -> u64 {
     // SAFETY: a plain question.

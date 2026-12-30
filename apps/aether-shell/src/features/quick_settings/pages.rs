@@ -5,18 +5,20 @@
 //! display: Windows gives that list to nobody but itself.
 
 use std::time::Instant;
-
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
-
-use crate::shell::prelude::*;
-use crate::shell::qs_ops;
-
 use aether_shell_core::secret::Secret;
-
-use super::state::{slide_ms, State};
-use super::parts::*;
-use super::vpn::Login;
+use aether_shell_rt::drawing::{RT, TF_BS, TF_GLYPH_SM, TF_SUB, fill_rr, glyph, rf, text};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::sf;
+use crate::features::panel_area;
+use crate::features::panel_area::{Ask, pan_down, pan_hover};
+use crate::features::panel_area::ids::PAN_HOV;
+use crate::shell::qs_ops;
 use super::{access, bluetooth, form, night, radio, repaint, screen, sound, switches, vpn, with};
+use super::parts::*;
+use super::state::{State, slide_ms};
+use super::vpn::Login;
 
 pub const SUB_NONE: i32 = 0;
 pub const SUB_BT: i32 = 1;

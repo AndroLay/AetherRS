@@ -1,14 +1,22 @@
 //! How the Alt+Tab panel looks: its size, the five styles, and drawing it.
 
-use super::state::{lists, ov};
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::layer_present;
+use aether_shell_rt::drawing::{
+    MEMDC, RT, TF_GLYPH_SM, TF_S, TF_SSC, TF_XS, ensure_mem, fill_rr, glyph, rgba, set_color, text,
+};
+use aether_shell_rt::prefs::{ALT_ANIM, ALT_STYLE};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::theme::{LIGHT, PALETTE, Palette};
+use aether_shell_rt::win::{s, sf};
 use crate::switcher_logic as alt;
-use super::cards::{OvItem, sw_label, sw_member, sw_name};
-use super::thumbs::tv_xform_rect;
-use super::draw::{ov_layout, ov_offset, ov_outline, ov_rc, ov_rc_off, ov_rr};
-use super::input::sw_x_rects;
 use super::alttab::SW_GLIDE_MS;
+use super::cards::{OvItem, sw_label, sw_member, sw_name};
+use super::draw::{ov_layout, ov_offset, ov_outline, ov_rc, ov_rc_off, ov_rr};
 use super::icons_blur::{sw_blur_draw, sw_draw_item_icon};
+use super::input::sw_x_rects;
+use super::state::{lists, ov};
+use super::thumbs::tv_xform_rect;
 
 /// A group as a small picture of its layout: one tile per window where it stands, with its icon.
 fn sw_draw_layout(it: &OvItem, x: f32, y: f32, w: f32, h: f32, light: bool) {

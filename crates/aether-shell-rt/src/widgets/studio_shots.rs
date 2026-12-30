@@ -3,8 +3,11 @@
 use aether_widget_sdk::{WidgetStyle, WidgetSurface};
 use crate::bar_fields::Look;
 use crate::bar_plan::Part;
-use crate::base_prelude::*;
-use crate::state::look;
+use crate::drawing::{MEMDC, RT, RT_GEN, ensure_mem, fill_rr};
+use crate::prefs::look;
+use crate::prelude::*;
+use crate::theme::{LIGHT, PALETTE};
+use crate::win::sf;
 use super::board::{PREVIEW_SLOT, ensure_slot_vecs};
 use super::calls::bar_part;
 use super::draw::widget_draw_id;

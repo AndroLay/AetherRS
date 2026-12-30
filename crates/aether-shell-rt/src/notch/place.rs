@@ -1,7 +1,12 @@
 //! How large the notch is and where: the target of each state, the movement to it, and the edge of the screen.
 
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
-use crate::base_prelude::*;
+use crate::bar::PANEL_OPEN;
+use crate::drawing::{BR, TF_S, measure_text, release_mem, set_color};
+use crate::notch::state::{HUD_MSG, HUD_NOTIF, NTT_HOME, NT_ANIM_MS, NT_GROW_MS, NT_HUD, NT_IDLE, NT_OPEN, NT_PEEK};
+use crate::prefs::MODE;
+use crate::prelude::*;
+use crate::win::{DPI, s, sf, trim_soon};
 use super::edit::{NT_EDIT_GAP, NT_EDIT_STUDIO_H};
 use super::ids::NTT_NOTIF;
 use super::messages::nt_msg_string;
@@ -72,11 +77,11 @@ pub(super) fn nt_hanging(rt: &ID2D1DCRenderTarget, w: f32, h: f32, rad: f32, ear
 
 /// Where the notch begins: below a taskbar at the top; the notch of "Top bar and dock" lies in that bar, as on a laptop.
 pub(super) fn notch_top(mon: &RECT) -> f32 {
-    let hangs = crate::state::NOTCH_SHAPE.get() != 0;
-    if hangs && MODE.get() == crate::state::MODE_SPLIT {
+    let hangs = crate::prefs::NOTCH_SHAPE.get() != 0;
+    if hangs && MODE.get() == crate::bar::MODE_SPLIT {
         return mon.top as f32;
     }
-    let off = if hangs { 0 } else { s(crate::state::NOTCH_TOP_OFFSET.get().clamp(0, 24) as f32) };
+    let off = if hangs { 0 } else { s(crate::prefs::NOTCH_TOP_OFFSET.get().clamp(0, 24) as f32) };
     (mon.top + crate::hooks::reserved().0 + off) as f32
 }
 
@@ -175,7 +180,7 @@ pub(super) fn nt_poll() {
         half: s(150.0),
         drift: s(32.0),
         down: ((down as u16) & 0x8000) != 0,
-        hold: crate::state::NOTCH_HOLD.get(),
+        hold: crate::prefs::NOTCH_HOLD.get(),
     };
     let mut drop = NT_DROP_HOLD.get();
     let want_drop = drop.step(p) && !nt_is_window_movesize();
@@ -263,7 +268,7 @@ pub(super) fn nt_target(st: i32) -> NtGeo {
             g.w = sf(160.0);
             g.h = sf(10.0);
             g.rad = sf(5.0);
-            if crate::state::NOTCH_SHAPE.get() != 0 && MODE.get() == crate::state::MODE_SPLIT {
+            if crate::prefs::NOTCH_SHAPE.get() != 0 && MODE.get() == crate::bar::MODE_SPLIT {
                 // In the upper bar it is as high as the bar.
                 g.h = crate::hooks::slim_h() as f32 - sf(4.0);
                 g.rad = sf(9.0);
@@ -321,10 +326,10 @@ pub(super) fn nt_target(st: i32) -> NtGeo {
             let sw = cx as f32 - sf(32.0);
             let notif_exp = !NOTCH.settings_open.get() && NOTCH.tab.get() == NTT_NOTIF && NOTCH.msg.expanded.get() != 0;
             let cards = nt_cards();
-            let pad = crate::state::NOTCH_PAD.get().clamp(8, 24) as f32;
-            let gap = crate::state::NOTCH_GAP.get().clamp(6, 20) as f32;
-            let w_scale = crate::state::NOTCH_WIDTH.get().clamp(75, 125) as f32 / 100.0;
-            let h_scale = crate::state::NOTCH_HEIGHT.get().clamp(80, 130) as f32 / 100.0;
+            let pad = crate::prefs::NOTCH_PAD.get().clamp(8, 24) as f32;
+            let gap = crate::prefs::NOTCH_GAP.get().clamp(6, 20) as f32;
+            let w_scale = crate::prefs::NOTCH_WIDTH.get().clamp(75, 125) as f32 / 100.0;
+            let h_scale = crate::prefs::NOTCH_HEIGHT.get().clamp(80, 130) as f32 / 100.0;
             let base_w = (2.0 * pad + gap * (cards.len() - 1) as f32 + CARD_W * cards.iter().map(|c| CARDS[*c].1).sum::<f32>()) * w_scale;
             let want_w = sf(base_w.clamp(LEAST_W * 0.80, NT_OPEN_W * 1.25));
             // Without the line for notes the main page is as much lower; floating Notch Edit Studio sits cleanly below live Notch.
@@ -337,8 +342,8 @@ pub(super) fn nt_target(st: i32) -> NtGeo {
             let sw = sw / nt_k();
             g.w = if sw < want_w { sw.floor() } else { want_w };
             g.h = want_h;
-            let custom_rad = crate::state::NOTCH_CORNERS.get();
-            g.rad = if crate::state::NOTCH_SHAPE.get() == 2 {
+            let custom_rad = crate::prefs::NOTCH_CORNERS.get();
+            g.rad = if crate::prefs::NOTCH_SHAPE.get() == 2 {
                 sf(custom_rad as f32)
             } else {
                 sf((26.0 * (custom_rad.clamp(0, 32) as f32 / 16.0).clamp(0.35, 1.4)).clamp(6.0, 36.0))
@@ -358,7 +363,7 @@ pub(super) fn nt_target(st: i32) -> NtGeo {
 // settles back), giving a spring feel without extra frames.
 fn nt_ease(t: f32) -> f32 {
     let u = t - 1.0;
-    let anim = crate::state::NOTCH_ANIM.get();
+    let anim = crate::prefs::NOTCH_ANIM.get();
     if anim == 3 {
         return 1.0;
     }
@@ -506,7 +511,7 @@ pub(super) fn nt_tick() {
         let _ = QueryPerformanceCounter(&mut now);
         let _ = QueryPerformanceFrequency(&mut fq);
     }
-    let anim = crate::state::NOTCH_ANIM.get();
+    let anim = crate::prefs::NOTCH_ANIM.get();
     let base_dur = if anim == 3 {
         1.0
     } else if anim == 2 {

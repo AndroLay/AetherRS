@@ -1,7 +1,8 @@
 //! AetherRS Core Desktop Shell & supervisor cluster (`aethershell`, `aetherboot`, `aethergov`, `aetherguard`).
 //! 100% detached from root `aether-rs` — depends strictly on Layer 0/1 crates.
 
-#![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
+#![deny(unused_imports)]
+#![allow(dead_code, unused_variables, non_snake_case, non_upper_case_globals)]
 
 pub use aether_core::{
     app_frame, canvas, crash, envs, fmt, ini, lang, lazy, log, procs, profile, reg, sync,

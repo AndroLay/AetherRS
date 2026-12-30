@@ -1,7 +1,9 @@
 //! What is on the shelf and where: tools, kinds, cards.
 
 use aether_schema::widget_catalog::{BUILTIN_WIDGETS, Cat};
-use crate::base_prelude::*;
+use crate::drawing::{measure_text, rf};
+use crate::prelude::*;
+use crate::win::sf;
 use super::bar::bar_here;
 use super::bar_shelf::{SEC_BAR, bar_shelf_hit, bar_shelf_layout};
 use super::face_calendar::cal_rows;

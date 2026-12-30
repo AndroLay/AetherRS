@@ -1,18 +1,24 @@
 //! Icons of programs and results: asked for on a thread, kept, and freed when memory is low.
 
 use windows::Win32::Graphics::Imaging::IWICBitmapSource;
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{PAN, PANEL_OPEN, PN_START};
+use aether_shell_rt::drawing::{TF_GLYPH, TF_GLYPH_MD, fill_rr, glyph};
+use aether_shell_rt::icons::{Icon, draw_icon_at, icon_free, icon_from_parsing_name};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::{s, w12_invalidate};
 use super::all_apps::StAllAppRef;
 use super::file_search::fs_icon;
 use super::folders::resolve_folder_item;
 use super::index::{st_exe_icon, st_idx_target};
 use super::results::{
-    ST_HIT_APP_INDEX, ST_HIT_APP_LIST, ST_HIT_CALC, ST_HIT_CMD, ST_HIT_FILE, ST_HIT_SETTING, StHit,
-    st_fs_result, st_wide_to_string,
+    ST_HIT_APP_INDEX, ST_HIT_APP_LIST, ST_HIT_CALC, ST_HIT_CMD, ST_HIT_FILE, ST_HIT_SETTING, StHit, st_fs_result,
+    st_wide_to_string,
 };
 use super::scroll::all_apps_anim_active;
 use super::settings_pages::ST_SETTINGS;
-use super::state::START;
+use super::state::{START, ST_ALL_APPS_MODE};
 
 static ST_NO_ICON: SyncCell<RefCell<Icon>> = SyncCell::new(RefCell::new(Icon::new()));
 static ST_SETTING_ICONS: SyncCell<RefCell<Vec<(bool, Icon)>>> = SyncCell::new(RefCell::new(Vec::new()));

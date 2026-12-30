@@ -1,9 +1,9 @@
 //! Minimized windows leave no small title bar on the desktop: Windows is told to hide them, and the few that programs keep
 //! are moved away.
 
-use crate::shell::prelude::*;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
+use aether_shell_rt::prelude::*;
 
 /// Saved user `MINIMIZEDMETRICS.iArrange` value before AetherRS adds `ARW_HIDE`.
 static ORIG_MIN_ARRANGE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);

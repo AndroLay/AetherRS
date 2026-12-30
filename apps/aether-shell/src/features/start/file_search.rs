@@ -4,15 +4,15 @@ use std::ffi::c_void;
 use std::sync::{Mutex, MutexGuard};
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_NOTIFY_ENUM_DIR, HANDLE, WAIT_FAILED,
-    WAIT_OBJECT_0, WAIT_TIMEOUT,
+    CloseHandle, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_NOTIFY_ENUM_DIR, HANDLE, WAIT_FAILED, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
 };
 use windows::Win32::Graphics::Imaging::IWICBitmapSource;
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_FLAGS_AND_ATTRIBUTES,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME,
-    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    MOVEFILE_REPLACE_EXISTING, MoveFileExW, OPEN_EXISTING, ReadDirectoryChangesW,
+    CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+    FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, MOVEFILE_REPLACE_EXISTING, MoveFileExW,
+    OPEN_EXISTING, ReadDirectoryChangesW,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
@@ -23,17 +23,22 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
-    FOLDERID_Videos, KNOWN_FOLDER_FLAG, SHFILEINFOW, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
-    SHGetFileInfoW, SHGetImageList, SHGetKnownFolderPath, SHIL_EXTRALARGE, SHIL_LARGE,
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos,
+    KNOWN_FOLDER_FLAG, SHFILEINFOW, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW, SHGetImageList,
+    SHGetKnownFolderPath, SHIL_EXTRALARGE, SHIL_LARGE,
 };
 use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
 use windows::core::{HRESULT, PCWSTR, PWSTR};
+use aether_shell_rt::icons::{Icon, icon_free, icon_from_hicon};
+use aether_shell_rt::ids::WM_W12_FXHITS;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::MSG;
 use crate::files::model::{
-    W12FX_DIR, W12FX_RECENT, W12FxBuildStats, W12FxEntry, W12FxView, w12_fx_build, w12_fx_close,
-    w12_fx_dedupe_roots, w12_fx_open, w12_fx_path, w12_fx_search, w12_fx_short_parent,
+    W12FX_DIR, W12FX_RECENT, W12FxBuildStats, W12FxEntry, W12FxView, w12_fx_build, w12_fx_close, w12_fx_dedupe_roots,
+    w12_fx_open, w12_fx_path, w12_fx_search, w12_fx_short_parent,
 };
-use crate::shell::prelude::*;
+use crate::search::{W12SearchHit, W12SearchQuery, w12_search_make_query};
+use super::state::{FS_GEN, FS_MAXHITS, FS_PATH, FS_RUNNING};
 
 // ---- Constants ----
 const FS_MAXROOTS: usize = 8; // folders to scan: the user's folder + OneDrive

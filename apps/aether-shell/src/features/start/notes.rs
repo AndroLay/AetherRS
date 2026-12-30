@@ -1,6 +1,14 @@
 //! The notes in the right column.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::PAN;
+use aether_shell_rt::drawing::{TF_S, TF_SC, TF_SSC, fill_rr, stroke_rr, text};
+use aether_shell_rt::hooks::panel_close;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::DIR;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::sf;
+use crate::features::panel_area::pan_hover;
+use crate::features::panel_area::ids::{PAN_ID_START_NOTE_NEW, PAN_ID_START_NOTE_OPEN};
 use super::draw::st_text_wrap;
 use super::folders::list_not_saved;
 

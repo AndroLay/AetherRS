@@ -1,7 +1,13 @@
 //! The short message "Desktop N" at the top of the screen.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::layer_present;
+use aether_shell_rt::drawing::{BR, MEMDC, RT, TF_MEDC, ensure_mem, fill_rr, rf, rgba, set_color, text};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::{LIGHT, PALETTE};
+use aether_shell_rt::win::{HI, s, sf};
+use crate::features::task_requests::TK_MSG;
 use super::desktops::{vd_count, vd_current, vd_name};
+use super::state::TKT_HUD;
 
 /// The window of the message, null while there is none.
 static HUD: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
@@ -85,7 +91,7 @@ pub fn vd_hud() {
         rgba(36, 36, 36, 0.96)
     };
     fill_rr(0.5, 0.5, fw - 0.5, fh - 0.5, sf(16.0), panel, 1.0);
-    let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
+    let rr = aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT {
         rect: rf(0.5, 0.5, fw - 0.5, fh - 0.5),
         radiusX: sf(16.0),
         radiusY: sf(16.0),

@@ -1,13 +1,12 @@
 //! The window of the history: where it opens, and what the pointer and the keyboard send to `update.rs`.
 
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE};
-
-use crate::shell::prelude::*;
-
+use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::{HI, reg_class, s, sf};
+use super::{view, with};
 use super::effects::run;
 use super::state::WIDTH;
 use super::update::Key;
-use super::{view, with};
 
 const CLASS: PCWSTR = w!("AetherRSClipPanel");
 /// Distance to the edge of the screen (96 DPI).

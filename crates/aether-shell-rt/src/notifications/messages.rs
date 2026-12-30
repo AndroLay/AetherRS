@@ -1,13 +1,11 @@
 //! NectarLink, the program that brings the notifications of a phone. It writes them to a file, whose head is read here.
 
 use std::collections::HashSet;
-use std::sync::atomic::Ordering;
-
+use crate::hooks;
+use super::{tick, with};
 use super::labels::epoch_ms_to_stamp;
 use super::open::exe_stem_of_pid;
 use super::state::*;
-use super::{tick, with};
-use crate::hooks;
 
 /// Focus or launch NectarLink Desktop (even when minimized to the system tray!).
 pub(super) fn launch_nectarlink() {
@@ -22,7 +20,7 @@ pub(super) fn launch_nectarlink() {
         guard += 1;
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
-        if pid != 0 && unsafe { IsWindowVisible(h) }.as_bool() && crate::shell::core_c1::is_task_window(h) {
+        if pid != 0 && unsafe { IsWindowVisible(h) }.as_bool() && crate::window_identity::is_task_window(h) {
             if let Some(stem) = exe_stem_of_pid(pid) {
                 if stem.contains("nectarlink") {
                     if unsafe { IsIconic(h) }.as_bool() {

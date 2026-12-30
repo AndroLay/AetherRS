@@ -92,7 +92,7 @@ flowchart BT
 | `crates/aether-schema` | Layer 1 | Pure zero-Win32 parsers, layouts, rules, `AetherEvent` schema, widget catalog, logo geometry |
 | `crates/aether-index` | Layer 1 | MFT/USN file index (`AEPCIX02` Deflate compression) and live search ranking |
 | `crates/aether-shell-core` | Layer 1 | Hardened Named Pipe IPC, headless RPC bridge, OS policies, Quick Settings ops, `AetherEvent` dispatcher |
-| `crates/aether-shell-rt` | Layer 1 | Standalone-safe surface runtime (`core_c1`, Notch, Widgets) shared by `aether-surfaces` and `aether-shell` |
+| `crates/aether-shell-rt` | Layer 1 | Standalone-safe surface runtime (settings, drawing, Mica, Notch, Widgets) shared by `aether-surfaces` and `aether-shell` |
 | `crates/aether-ui` & SDKs | Layer 1 | Borderless Mica window chrome, ScrollArea, ThemeTokens, `aether-zip`, `aether-pack`, `aether-theme`, `aether-text`, `aether-tz`, `aether-ical`, `aether-island-sdk`, `aether-widget-sdk` |
 | `apps/aether-shell` | Layer 2 | `aethershell`, `aetherboot`, `aetherguard` (Watchdog Safe Mode), `aethergov` |
 | `apps/aether-surfaces` | Layer 2 | Standalone `aetherisland`, `aetherwidgets`, and `aetherwall` (lossless PNG still + pause-when-covered) |

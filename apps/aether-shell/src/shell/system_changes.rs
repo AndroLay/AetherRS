@@ -1,7 +1,16 @@
 //! Something about the PC changed: network, power, devices, screens, Windows' settings, or Explorer started again.
 
+use aether_shell_rt::bar::{GLOW_DIRTY, PANEL_OPEN};
+use aether_shell_rt::battery::{HAS_BAT, battery_update};
+use aether_shell_rt::clock::clock_update;
+use aether_shell_rt::network::{NET, NET_BOTH, net_update};
+use aether_shell_rt::notch::{notch_invalidate, notch_power};
+use aether_shell_rt::prefs::{THEME_PREF, ini_int, ini_string};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{AB_REG, DESK_Z_DIRTY, SHELL_MODE, TRAY_PID, TRAY_WND, USB_COUNT, explorer_up};
+use aether_shell_rt::theme::{MICA_FULLSCREEN_SNAPSHOT, load_accent_colors, load_theme, windows_uses_light};
+use aether_shell_rt::win::MSG;
 use super::hooks::arm_clock;
-use super::prelude::*;
 use super::start_key::invalidate_pan;
 use super::timers::{away_changed, clock_refresh_now};
 
@@ -119,7 +128,7 @@ pub(super) fn setting(wp: WPARAM, lp: LPARAM) -> LRESULT {
         // windows right after Explorer broadcasts SPI_SETWORKAREA.
         let msg = MSG.get();
         if !msg.0.is_null() {
-            unsafe { SetTimer(Some(msg), super::state::T_WA_REFIT as usize, 120, None) };
+            unsafe { SetTimer(Some(msg), aether_shell_rt::ids::T_WA_REFIT as usize, 120, None) };
         }
     }
     if wp.0 == SPI_SETCURSORS.0 as usize {

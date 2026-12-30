@@ -1,11 +1,18 @@
 //! Shortcuts with the Win key: what each of them does (`hotkeys` receives them).
 
-use crate::shell::prelude::*;
 use std::ffi::c_void;
-use windows::core::PCSTR;
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetProcAddress;
 use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::core::PCSTR;
+use aether_shell_rt::bar::{ITEMS, IT_APP, IT_VOL, MARGIN_B, NBOTTOM, NITEMS, PILLS, PN_CAL, PN_QS};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::session::DESK;
+use aether_shell_rt::win::{HI, s};
+use aether_shell_rt::window_identity::is_task_window;
+use crate::dock_logic::{W12DK_LAUNCH, W12DK_MINIMIZE, w12_dock_pick};
+use crate::features::panel::panel_toggle;
 
 /// Windows minimized by `desk_minimize_all` (at most 64).
 static SD_WINS: SyncCell<RefCell<Vec<HWND>>> = SyncCell::new(RefCell::new(Vec::new()));

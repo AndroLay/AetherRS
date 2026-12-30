@@ -1,6 +1,10 @@
 //! The focus timer, and the Timer page. The rules are in `crate::focus`.
 
-use crate::base_prelude::*;
+use crate::drawing::{TF_HUGE, TF_MED, TF_S, TF_XS, rgba, text, wf_text_c};
+use crate::notch::state::{HUD_MSG, NT_HUD, NT_OPEN};
+use crate::prelude::*;
+use crate::theme::PALETTE;
+use crate::win::sf;
 use super::ids::{NI_FDOWN, NI_FSKIP, NI_FUP, NI_FVAL, NI_PMGO, NI_PMSTOP, NI_RING};
 use super::messages::nt_set_msg;
 use super::open::{notch_invalidate, nt_show_temp};

@@ -20,31 +20,34 @@
 //!
 //! `[shell] uwphost=0` turns the host off (old restart flow through aetherboot).
 
-use crate::shell::prelude::*;
-
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
-
-use windows::core::{IUnknown, GUID, PCWSTR, PWSTR};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED,
+    CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_OPTION_VOLATILE,
+    HKEY, HKEY_CURRENT_USER, KEY_READ, REG_OPTION_VOLATILE, RegCloseKey, RegCreateKeyExW,
 };
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::SystemInformation::{GetTickCount64, GetWindowsDirectoryW};
 use windows::Win32::System::Threading::{
-    CreateProcessW, GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
-    WaitForSingleObject, PROCESS_ACCESS_RIGHTS, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, PROCESS_NAME_FORMAT,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, STARTUPINFOW,
+    CreateProcessW, GetCurrentProcessId, OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_CREATION_FLAGS,
+    PROCESS_INFORMATION, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    QueryFullProcessImageNameW, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, EnumWindows, FindWindowExW, GetClassNameW, GetShellWindow, GetWindowThreadProcessId, IsWindowVisible, KillTimer, PostMessageW,
-    SetTimer, WM_CLOSE, WM_USER,
+    DestroyWindow, EnumWindows, FindWindowExW, GetClassNameW, GetShellWindow, GetWindowThreadProcessId, IsWindowVisible,
+    KillTimer, PostMessageW, SetTimer, WM_CLOSE, WM_USER,
 };
+use windows::core::{GUID, IUnknown, PCWSTR, PWSTR};
+use aether_shell_rt::ids::{T_TRAYSYNC, WM_W12_UWPHOST};
+use aether_shell_rt::prefs::{ini_delete, ini_int, ini_write};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{DESK, ORIG_AUTO_HIDE, QUITTING, SHELL_MODE, set_explorer_up};
+use aether_shell_rt::win::{MSG, set_timer, trim_soon};
+use aether_shell_rt::window_identity::is_our_window;
 
 /// CLSID_ImmersiveShell: registered at run time only by the shell Explorer (no registry entry).
 pub const CLSID_IMMERSIVE_SHELL: GUID = GUID::from_u128(0xc2f03a33_21f5_47fa_b4bb_156362a2f239);
@@ -1033,7 +1036,7 @@ fn shell_pending_tick() {
         set_host(h);
         crate::features::desktop::minimized::arrange_hide_minimized();
         super::desktop::publish(desk);
-        if crate::shell::prelude::ini_int("shell", "uwphost", 1) != 0 {
+        if aether_shell_rt::prefs::ini_int("shell", "uwphost", 1) != 0 {
             super::immersive::publish();
         }
         log("UWP host: AetherRS desktop is the shell window again");

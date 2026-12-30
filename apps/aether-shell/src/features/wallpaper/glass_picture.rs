@@ -1,6 +1,12 @@
 //! The picture that shows through the glass of the taskbar and the panels, read again when the wallpaper changed.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{PAN, PANEL_OPEN};
+use aether_shell_rt::mica::{
+    MICA_FILE_SIZE, MICA_FILE_WRITE, MICA_PATH, mica_load, mica_resolve_wallpaper_path, mica_wallpaper_stamp,
+};
+use aether_shell_rt::notch::notch_invalidate;
+use aether_shell_rt::theme::{GLASS_OK, MICA_FULLSCREEN_SNAPSHOT, apply_wallpaper_surface_tint};
+use aether_shell_rt::win::w12_invalidate;
 
 /// loads the glass again when the wallpaper file changed.
 pub fn mica_reload_wallpaper_if_changed(force: bool, repaint: bool) -> bool {
@@ -13,7 +19,7 @@ pub fn mica_reload_wallpaper_if_changed(force: bool, repaint: bool) -> bool {
     if !force && same_path && size == MICA_FILE_SIZE.get() && write == MICA_FILE_WRITE.get() {
         return false;
     }
-    if !crate::shell::mica_base::mica_ahead(crate::shell::state::WM_W12_GLASS) {
+    if !aether_shell_rt::mica::mica_ahead(aether_shell_rt::ids::WM_W12_GLASS) {
         return false; // comes back with WM_W12_GLASS
     }
     GLASS_OK.set(crate::log::timed("glass", mica_load));

@@ -1,8 +1,11 @@
 //! Smooth scrolling of the left column.
 
 use windows::Win32::System::WindowsProgramming::MulDiv;
-use crate::shell::prelude::*;
-use super::state::START;
+use aether_shell_rt::bar::{PAN, PANEL_OPEN, PN_START};
+use aether_shell_rt::ids::T_ALLSCROLL;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::{MSG, s, w12_invalidate};
+use super::state::{START, ST_Q_LEN};
 
 /// Where the left column is and where it goes.
 pub(super) struct ScrollState {

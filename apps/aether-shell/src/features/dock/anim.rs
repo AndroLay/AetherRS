@@ -1,14 +1,20 @@
 //! The movement of the taskbar: one timer, which stops when everything stands still.
 
-use crate::shell::prelude::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
+use aether_shell_rt::bar::{ITEMS, PILLS, Pill};
+use aether_shell_rt::win::w12_update;
+use crate::features::dock::state::{ANIM_ON, BOUNCE_KEY, BOUNCE_START, DOCK_HX, SETTLE_K};
+
 /// The widget being pressed or dragged; -1 = none.
 use crate::sync::SyncCell;
-use crate::shell::state::{MAXPILLS, MSG, NITEMS};
-use crate::shell::core_c1::APPS;
-use crate::shell::state::{IT_APP, NBOTTOM};
-use crate::shell::core_c1::w12_invalidate;
-use crate::shell::state::{DRAG_ITEM, DRAG_ON, HOT, T_ANIM};
+use aether_shell_rt::bar::{MAXPILLS, NITEMS};
+use aether_shell_rt::win::MSG;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::bar::{IT_APP, NBOTTOM};
+use aether_shell_rt::win::w12_invalidate;
+use crate::features::dock::state::{DRAG_ITEM, DRAG_ON};
+use aether_shell_rt::bar::HOT;
+use aether_shell_rt::ids::T_ANIM;
 
 /// Goes towards `target` by `step` without passing it (hover and active animations).
 fn approach(v: f32, target: f32, step: f32) -> f32 {
@@ -125,21 +131,21 @@ pub fn anim_step() {
     }
 
     // Smooth 60fps envelope & cursor glide for Full Dock magnification (both Fixed and Dynamic length).
-    if crate::shell::state::BAR_ZOOM.get() == 2 {
-        let hp = crate::shell::state::DOCK_HPILL.get();
+    if aether_shell_rt::prefs::BAR_ZOOM.get() == 2 {
+        let hp = crate::features::dock::state::DOCK_HPILL.get();
         let hx = DOCK_HX.get();
         let (side_p, head_p) = crate::features::bar_place::dock_mag_pad(hp);
         let active = hp >= 0 && hp < NBOTTOM && hx >= 0.0 && (side_p > 0 || head_p > 0) && !drag_on;
         let cur_pill = if active {
-            crate::shell::state::DOCK_MAG_PILL.set(hp);
+            crate::features::dock::state::DOCK_MAG_PILL.set(hp);
             hp
         } else {
-            crate::shell::state::DOCK_MAG_PILL.get()
+            crate::features::dock::state::DOCK_MAG_PILL.get()
         };
-        let speed_k = (crate::shell::state::BAR_ZOOM_SPEED.get().clamp(50, 200) as f32) / 100.0;
-        let sens_k = (crate::shell::state::BAR_ZOOM_SENS.get().clamp(50, 150) as f32) / 100.0;
+        let speed_k = (aether_shell_rt::prefs::BAR_ZOOM_SPEED.get().clamp(50, 200) as f32) / 100.0;
+        let sens_k = (aether_shell_rt::prefs::BAR_ZOOM_SENS.get().clamp(50, 150) as f32) / 100.0;
         let target_g = if active { 1.0 } else { 0.0 };
-        let g0 = crate::shell::state::DOCK_MAG_GAIN.get();
+        let g0 = aether_shell_rt::bar::DOCK_MAG_GAIN.get();
         let g1 = if anim {
             let k = crate::dock_wave::toward(dt, if active { 65.0 } else { 90.0 } / speed_k);
             let n = g0 + (target_g - g0) * k;
@@ -148,9 +154,9 @@ pub fn anim_step() {
             target_g
         };
         let mut mac_dirty = (g1 - g0).abs() > 0.0005;
-        crate::shell::state::DOCK_MAG_GAIN.set(g1);
+        aether_shell_rt::bar::DOCK_MAG_GAIN.set(g1);
         if active {
-            let x0 = crate::shell::state::DOCK_MAG_X.get();
+            let x0 = crate::features::dock::state::DOCK_MAG_X.get();
             let x1 = if !anim || x0 < 0.0 || g0 < 0.05 {
                 hx
             } else {
@@ -162,21 +168,21 @@ pub fn anim_step() {
             if (x1 - x0).abs() > 0.05 {
                 mac_dirty = true;
             }
-            crate::shell::state::DOCK_MAG_X.set(x1);
+            crate::features::dock::state::DOCK_MAG_X.set(x1);
         } else if g1 <= 0.001 {
-            crate::shell::state::DOCK_MAG_X.set(-1.0);
-            crate::shell::state::DOCK_MAG_PILL.set(-1);
+            crate::features::dock::state::DOCK_MAG_X.set(-1.0);
+            crate::features::dock::state::DOCK_MAG_PILL.set(-1);
         }
-        if (target_g - g1).abs() > 0.004 || (active && (crate::shell::state::DOCK_MAG_X.get() - hx).abs() > 0.5) {
+        if (target_g - g1).abs() > 0.004 || (active && (crate::features::dock::state::DOCK_MAG_X.get() - hx).abs() > 0.5) {
             busy = true;
         }
         if mac_dirty && cur_pill >= 0 && cur_pill < NBOTTOM {
             mark(&mut dirty, cur_pill);
         }
-    } else if crate::shell::state::DOCK_MAG_GAIN.get() > 0.0 {
-        crate::shell::state::DOCK_MAG_GAIN.set(0.0);
-        crate::shell::state::DOCK_MAG_X.set(-1.0);
-        crate::shell::state::DOCK_MAG_PILL.set(-1);
+    } else if aether_shell_rt::bar::DOCK_MAG_GAIN.get() > 0.0 {
+        aether_shell_rt::bar::DOCK_MAG_GAIN.set(0.0);
+        crate::features::dock::state::DOCK_MAG_X.set(-1.0);
+        crate::features::dock::state::DOCK_MAG_PILL.set(-1);
     }
 
     // the icon bounces when its program opens

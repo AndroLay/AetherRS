@@ -16,17 +16,17 @@ mod store;
 mod sync;
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-
+use std::sync::atomic::{AtomicBool, Ordering};
 use aether_ical::CalDate;
+
 pub use aether_ical::CalEvent;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-use crate::core_c1::ini_int;
-use crate::state::WM_W12_CALSYNC;
+use crate::prefs::ini_int;
+use crate::ids::WM_W12_CALSYNC;
 
 pub use crate::cal_oauth::{CalProvider, ConnectedProviders};
 pub use edit::{can_edit, day_typed, edit_event, time_typed};

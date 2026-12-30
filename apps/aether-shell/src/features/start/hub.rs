@@ -1,6 +1,13 @@
 //! The right column: phone, notes or files.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::drawing::{TF_B, TF_GLYPH, TF_GLYPH_SM, TF_XSC, fill_rr, glyph, stroke_rr, text};
+use aether_shell_rt::icons::draw_icon_at;
+use aether_shell_rt::prefs::ini_string;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::sf;
+use crate::features::panel_area::pan_hover;
+use crate::features::panel_area::ids::{PAN_ID_START_SIDE_COLLAPSE, PAN_ID_START_SIDE_TAB};
 use super::notes::start_hub_notes_body;
 use super::phone::start_hub_phone_body;
 use super::quick_links::start_hub_files_body;

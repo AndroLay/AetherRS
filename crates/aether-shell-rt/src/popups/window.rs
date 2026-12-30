@@ -1,16 +1,21 @@
 //! The two windows: made when something comes, moved, drawn, and destroyed when it has gone.
 
-use super::state::*;
-use super::{view, with};
-use crate::base_prelude::*;
-use crate::notch::NT_BRI_GUID;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use crate::bar::layer_present;
+use crate::drawing::{MEMDC, RT, create_target, ensure_mem};
+use crate::ids::WM_W12_RENDER;
+use crate::mica::mica_begin;
+use crate::notch::NT_BRI_GUID;
+use crate::prelude::*;
+use crate::win::{HI, MSG, w12_invalidate};
+use super::{view, with};
+use super::state::*;
 
 const T_MOVE: usize = 1;
 const T_END: usize = 2;

@@ -4,10 +4,10 @@ use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FindClose, FindFirstFileW, FindNextFileW, WIN32_FIND_DATAW,
 };
 use aether_core::few::SortFew;
+use aether_shell_rt::prelude::*;
 use crate::query::{W12Q_CMD, w12_query_classify};
-use crate::shell::prelude::*;
 use super::results::START_MAXQ;
-use super::state::START;
+use super::state::{START, ST_Q_LEN};
 
 const HISTORY_VALUE: &str = "RunHistory";
 const HISTORY_MAX: usize = 25;

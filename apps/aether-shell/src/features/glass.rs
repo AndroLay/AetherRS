@@ -1,22 +1,25 @@
 //! What shows through the glass of the taskbar and the panels: the wallpaper, or a live picture of the screen behind.
 
-use crate::shell::prelude::*;
-use crate::bar_fields::Look;
-use crate::shell::state::look;
 use std::cell::{Cell, RefCell};
 use windows::Win32::Foundation::RECT;
-use crate::sync::SyncCell;
-use crate::shell::core_c1::sf;
+use windows::Win32::Graphics::Direct2D::{D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, ID2D1Bitmap, ID2D1StrokeStyle};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
-use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-use crate::shell::core_c1::{fill_rr, rf, rgba, set_color, PALETTE};
-use crate::shell::state::{BR, LIGHT, RT, RT_GEN, WIC};
-use windows::Win32::Graphics::Imaging::GUID_WICPixelFormat32bppPBGRA;
-use windows::Win32::Graphics::Direct2D::{
-    ID2D1Bitmap, ID2D1StrokeStyle, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+use windows::Win32::Graphics::Imaging::{GUID_WICPixelFormat32bppPBGRA, IWICBitmap};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+use aether_shell_rt::drawing::{BR, RT, RT_GEN, WIC, fill_rr, gstop, rf, rgba, rrect, set_color, v2};
+use aether_shell_rt::mica::{
+    MICA_BMP, MICA_BR, MICA_GEN, MICA_K, MICA_MON, MICA_ORG, MICA_SRC, SURF_BRUSHES, mica_alloc, mica_blur, mica_fill,
+    mica_load,
 };
-use windows::Win32::Graphics::Imaging::IWICBitmap;
+use aether_shell_rt::prefs::look;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::{
+    GLASS_OK, LIGHT, MICA_FULLSCREEN_SNAPSHOT, PALETTE, THEME_VEIL_BASE, WALLPAPER_TINT, apply_wallpaper_surface_tint,
+};
+use aether_shell_rt::win::sf;
+use crate::bar_fields::Look;
+use crate::sync::SyncCell;
+use crate::ui_logic::w12_average_rgb;
 
 /// Downscale factor for live behind-window Acrylic glass (1920x1080 -> 240x135 px, ~129 KB).
 const LIVE_K: i32 = 8;
@@ -68,19 +71,19 @@ fn capture_tool_foreground() -> bool {
 /// Start Menu / Taskbar / panels using `SRCCOPY` (without `CAPTUREBLT`, so layered shell windows
 /// are excluded automatically with zero flicker or self-feedback!).
 pub fn live_glass_capture(force: bool) -> bool {
-    if !crate::shell::core_c1::glass_wanted() {
+    if !aether_shell_rt::theme::glass_wanted() {
         return false;
     }
     if !force {
         // Capture / Game Quiet Mode (`0.8.0`): never issue passive desktop BitBlt captures
         // while a fullscreen game or active streaming/recording studio (OBS, Streamlabs, XSplit, RTSS)
         // is in foreground so frame pacing stays at 0% interference.
-        if crate::shell::state::FULLSCREEN.get() || capture_tool_foreground() {
+        if aether_shell_rt::session::FULLSCREEN.get() || capture_tool_foreground() {
             return LIVE_SRC.borrow().is_some();
         }
         // Never stall hover magnification frames; refresh at most every 2000ms on normal taskbar redraws
         // (panels like Start Menu & Quick Settings pass force=true when opened).
-        if crate::shell::state::DOCK_MAG_GAIN.get() > 0.01 {
+        if aether_shell_rt::bar::DOCK_MAG_GAIN.get() > 0.01 {
             return LIVE_SRC.borrow().is_some();
         }
         if let Some(prev) = LIVE_AT.get() {
@@ -133,7 +136,7 @@ pub fn live_glass_capture(force: bool) -> bool {
 /// Fills `(l, t, r, b)` with the blurred live behind-window backdrop; falls back to `mica_fill`.
 pub fn live_glass_fill(l: f32, t: f32, r: f32, b: f32, rad: f32) -> bool {
     let rad = aether_core::corners::round(r - l, b - t, rad, sf(1.0));
-    if !crate::shell::core_c1::glass_wanted() {
+    if !aether_shell_rt::theme::glass_wanted() {
         return false;
     }
     let Some(src) = LIVE_SRC.borrow().as_ref().cloned() else {
@@ -258,7 +261,7 @@ fn mica_grab_rect(sx: i32, sy: i32, sw: i32, sh: i32, tw: i32, th: i32, include_
 /// takes the picture of a full-screen program as glass. `true` when the glass changed. Called while something is full
 /// screen.
 pub fn mica_capture_fullscreen() -> bool {
-    if !crate::shell::core_c1::glass_wanted() {
+    if !aether_shell_rt::theme::glass_wanted() {
         return false;
     }
     let Some(wic) = WIC.borrow().as_ref().cloned() else {

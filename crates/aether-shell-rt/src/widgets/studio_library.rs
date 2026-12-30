@@ -1,7 +1,7 @@
 //! Edit Desktop: the list of widgets on the left.
 
 use aether_core::canvas::Rect as CR;
-use crate::base_prelude::*;
+use crate::win::sf;
 use super::bar_edit::bar_setup;
 use super::bar_shelf::{SEC_BAR, bar_cards};
 use super::history::wg_kind;

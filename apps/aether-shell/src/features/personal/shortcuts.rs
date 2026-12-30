@@ -1,11 +1,10 @@
 //! Own shortcuts: `[keys] <action>=Ctrl+Alt+T` in settings.ini; `app1`..`app5` start the program in `app1path`..
 
-use crate::shell::prelude::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT,
-};
+use windows::Win32::UI::Input::KeyboardAndMouse::{HOT_KEY_MODIFIERS, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey};
+use aether_shell_core::personal_cfg::{ACTIONS, APP_SLOTS, keys_allowed, keys_parse, shortcuts_get};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::MSG;
 use super::actions::run;
-use aether_shell_core::personal_cfg::{keys_allowed, keys_parse, shortcuts_get, ACTIONS, APP_SLOTS};
 
 const KEY_ID0: i32 = 0x5900;
 /// Registered shortcuts: what each one does.

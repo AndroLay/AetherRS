@@ -1,9 +1,12 @@
 //! Draws the cards.
 
-use crate::shell::prelude::*;
-
-use super::state::{Hit, Open, MAX_VISIBLE};
+use aether_shell_rt::drawing::{MEMDC, RT, TF_S, TF_SC, TF_XS, TF_XSC, create_target, ensure_mem, fill_rr, rgba, text};
+use aether_shell_rt::mica::{mica_begin, surface};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::{s, sf};
 use super::with;
+use super::state::{Hit, MAX_VISIBLE, Open};
 
 pub(super) fn paint(h: HWND) {
     let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };

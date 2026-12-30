@@ -1,10 +1,13 @@
 //! `[windows] dim` (0 = off, else percent): a dark layer right behind the window in front.
 
-use crate::shell::prelude::*;
-use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH, HBRUSH};
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
+use windows::core::{PCWSTR, w};
+use aether_shell_rt::prefs::ini_int;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::FULLSCREEN;
+use aether_shell_rt::win::HI;
+use aether_shell_rt::window_identity::is_task_window;
 
 static DIM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 static DIM_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));

@@ -1,8 +1,13 @@
 //! When a widget is drawn again: a second, a minute, new values. Nothing runs for a widget that nobody sees.
 
+use crate::bar::{IT_MUSIC, IT_SPEED, IT_TIMER, PILLS};
 use crate::bar_fields::Look;
-use crate::base_prelude::*;
-use crate::state::look_on;
+use crate::ids::T_WGSEC;
+use crate::media::MEDIA;
+use crate::prefs::look_on;
+use crate::prelude::*;
+use crate::sys_metrics::{CPU, GPU, RAM, TEMP, sys_sample};
+use crate::win::{kill_timer, set_timer, w12_invalidate};
 use super::bar::{bar_event_tick, bar_widget_repaint};
 use super::board::{ensure_slot_vecs, wg_slot_to_pill};
 use super::feeds::{Feed, feed_want};
@@ -79,7 +84,7 @@ pub fn widgets_on_status_tick() {
         invalidate_widget_by_id(id);
     }
     for f in [Feed::Drives, Feed::Bin, Feed::Recents, Feed::Photo, Feed::Weather] {
-        if wg_visible(f.widget()) || matches!(f, Feed::Weather) && crate::state::BAR_WEATHER.get() || f == Feed::Bin && crate::hooks::bar_live(crate::bar_plan::Part::Bin) {
+        if wg_visible(f.widget()) || matches!(f, Feed::Weather) && crate::prefs::BAR_WEATHER.get() || f == Feed::Bin && crate::hooks::bar_live(crate::bar_plan::Part::Bin) {
             feed_want(f);
         }
     }
@@ -111,8 +116,8 @@ pub fn widgets_on_sample() {
     for id in SAMPLED {
         invalidate_widget_by_id(id);
     }
-    if crate::state::BAR_STAT.get() {
-        bar_widget_repaint(crate::state::IT_STAT);
+    if crate::prefs::BAR_STAT.get() {
+        bar_widget_repaint(crate::bar::IT_STAT);
     }
     if crate::hooks::bar_live(crate::bar_plan::Part::Speed) {
         bar_widget_repaint(IT_SPEED);

@@ -8,19 +8,16 @@
 //! and revokes it cleanly before the hidden Explorer starts so the two never compete.
 
 use std::sync::Mutex;
-
-use crate::log::log;
-use windows::core::{implement, IUnknown, Interface, Ref, Result, BOOL, GUID};
 use windows::Win32::Foundation::{CLASS_E_NOAGGREGATION, E_INVALIDARG, E_POINTER, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
-    CoRegisterClassObject, IClassFactory, IClassFactory_Impl, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE,
+    CLSCTX_LOCAL_SERVER, CoRegisterClassObject, IClassFactory, IClassFactory_Impl, REGCLS_MULTIPLEUSE,
 };
-use windows::Win32::UI::Shell::{
-    IVirtualDesktopManager, IVirtualDesktopManager_Impl, VirtualDesktopManager,
-};
-use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, IsWindow, PostMessageW, GA_ROOTOWNER};
-
-use crate::shell::state::{TK_MSG, TK_VD_MOVE_TO, VD_MAX, WM_W12_TASK};
+use windows::Win32::UI::Shell::{IVirtualDesktopManager, IVirtualDesktopManager_Impl, VirtualDesktopManager};
+use windows::Win32::UI::WindowsAndMessaging::{GA_ROOTOWNER, GetAncestor, IsWindow, PostMessageW};
+use windows::core::{BOOL, GUID, IUnknown, Interface, Ref, Result, implement};
+use aether_shell_rt::ids::WM_W12_TASK;
+use crate::features::task_requests::{TK_MSG, TK_VD_MOVE_TO, VD_MAX};
+use crate::log::log;
 
 #[derive(Default)]
 struct Snapshot {

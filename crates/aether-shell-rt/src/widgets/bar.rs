@@ -1,10 +1,20 @@
 //! Widgets on the taskbar: song, weather, next event, load of the PC.
 
 use crate::widget_logic as wl;
+use crate::bar::{
+    FLY, ITEMS, IT_BIN, IT_DESKTOP, IT_EVENT, IT_MUSIC, IT_SPEED, IT_STAT, IT_TIMER, IT_WEATHER, NITEMS, PILLS, PN_CAL,
+};
 use crate::bar_fields::Look;
 use crate::bar_plan::Part;
-use crate::base_prelude::*;
-use crate::state::{look, look_on};
+use crate::drawing::{TF_GLYPH, TF_GLYPH_SM, TF_SS, TF_TRAY, TF_XS, fill_rr, glyph, measure_text, mix_c, text};
+use crate::media::{MEDIA, draw_art, media_cmd, media_has_art, media_source_name};
+use crate::prefs::{BAR_ON, ini_write, look, look_on};
+use crate::prelude::*;
+use crate::programs::APPS;
+use crate::session::DESK;
+use crate::sys_metrics::{CPU, RAM};
+use crate::theme::PALETTE;
+use crate::win::{sf, w12_invalidate};
 use super::calls::{bar_on, bar_side, relayout, tray_w};
 use super::face_online::sky_icon;
 use super::feeds::{Feed, Weather, extra, feed_want};
@@ -22,7 +32,7 @@ const SMART_STACK_FACES: i32 = 6;
 
 fn smart_stack_cycle(delta: i8) {
     let next = (look(Look::Face) + i32::from(delta)).rem_euclid(SMART_STACK_FACES);
-    crate::state::look_set(Look::Face, next);
+    crate::prefs::look_set(Look::Face, next);
     ini_write("shell", "stackface", &next.to_string()); // it is still there tomorrow
     bar_widget_repaint(IT_WEATHER);
 }
@@ -170,7 +180,7 @@ fn bar_app() -> String {
     // Start, a panel, or the shelf is in front for a moment: the app is still the one that is meant.
     // SAFETY: a question without data.
     let fg = unsafe { GetForegroundWindow() };
-    if !fg.0.is_null() && fg != DESK.get() && crate::core_c1::is_our_window(fg) && !LAST.borrow().is_empty() {
+    if !fg.0.is_null() && fg != DESK.get() && crate::window_identity::is_our_window(fg) && !LAST.borrow().is_empty() {
         return LAST.borrow().clone();
     }
     crate::lang::tr("Desktop").into_owned()
@@ -192,7 +202,7 @@ pub fn bar_app_tick() {
     if *SHOWN.borrow() != now {
         *SHOWN.borrow_mut() = now;
         relayout();
-        bar_widget_repaint(crate::state::IT_TITLE);
+        bar_widget_repaint(crate::bar::IT_TITLE);
     }
 }
 
@@ -388,7 +398,7 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
         }
         IT_DESKTOP if look(Look::Corner) == 1 => fill_rr((x + w / 2.0).round(), h * 0.24, (x + w / 2.0).round() + sf(1.5).max(1.0), h * 0.76, 0.0, pal.glyph, 0.55),
         IT_DESKTOP => mark(0xE7F4),
-        crate::state::IT_TITLE => {
+        crate::bar::IT_TITLE => {
             let name = bar_app();
             text(&name, TF_SS.borrow().as_ref(), x + sf(11.0), 0.0, x + w - sf(4.0), h, pal.text, 1.0);
         }
@@ -530,7 +540,7 @@ pub fn bar_widget_tip(ty: i32) -> String {
             None => "Recycle Bin".into(),
         },
         IT_DESKTOP => "Show the desktop".into(),
-        crate::state::IT_TITLE => "Windows and commands of this app".into(),
+        crate::bar::IT_TITLE => "Windows and commands of this app".into(),
         IT_WEATHER => {
             let face = look(Look::Face);
             let detail = match face {
@@ -570,7 +580,7 @@ pub fn bar_widget_click(ty: i32, ax: i32, ay: i32) {
         IT_EVENT => crate::hooks::panel_toggle(PN_CAL, ax, ay),
         IT_BIN => crate::hooks::open_folder_window("shell:RecycleBinFolder"),
         IT_DESKTOP => crate::hooks::action_run("desktop"),
-        crate::state::IT_TITLE => {
+        crate::bar::IT_TITLE => {
             let app = APPS.borrow().iter().position(|a| a.fg);
             let h = PILLS.borrow().get(2).map(|p| p.h).unwrap_or_default();
             match app {

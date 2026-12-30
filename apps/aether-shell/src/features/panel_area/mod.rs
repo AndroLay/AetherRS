@@ -2,10 +2,14 @@
 //! window nor any content, so both can use it. The boxes are set anew with every picture. What a content wants from the
 //! window it leaves here (`Ask`).
 
+pub mod ids;
 use std::cell::RefCell;
-
-use crate::shell::pill_state::PanHitRec;
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{PN_QS, PanHitRec};
+use aether_shell_rt::drawing::{fill_rr, measure_text, rf, text};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::{s, sf};
+use crate::features::panel_area::ids::{PAN_HOV, PAN_MARGIN};
 
 /// What a content wants from its window. The window does it after the content has returned, so nothing of the content is
 /// in use any more.

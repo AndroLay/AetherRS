@@ -1,13 +1,15 @@
 //! Wallpaper programs beside Explorer, where AetherRS only draws the taskbar: which run, and where their picture is.
 
-use crate::shell::prelude::*;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::GetShellWindow;
-use super::windows::{first_child, next_sibling, visible, wallapps_active, window_pid};
-use super::host::{allowed, cover, log_desktop, nudge_wallpaper_apps, uncover};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{DESK_Z_DIRTY, FULLSCREEN, SHELL_MODE};
+use aether_shell_rt::window_identity::window_class;
 use super::choice::{choice, picture_first, ticks, windows_picture};
+use super::host::{allowed, cover, log_desktop, nudge_wallpaper_apps, uncover};
+use super::windows::{first_child, next_sibling, visible, wallapps_active, window_pid};
 
 pub(super) const WALLPAPER_EXES: [&str; 7] =
     ["aetherwall.exe", "wallpaper32.exe", "wallpaper64.exe", "webwallpaper32.exe", "webwallpaper64.exe", "lively.exe", "livelywpf.exe"];
@@ -186,7 +188,7 @@ pub fn wallapps_live_here() -> bool {
         return false;
     }
     let at = LIVE_AT.lock().unwrap_or_else(|e| e.into_inner());
-    let p = crate::shell::mica_base::MICA_ORG.get();
+    let p = aether_shell_rt::mica::MICA_ORG.get();
     // A little inside the window: shadows reach over the edge of the screen.
     let (x, y) = (p.x + 48, p.y + 24);
     at.is_empty() || at.iter().any(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom)

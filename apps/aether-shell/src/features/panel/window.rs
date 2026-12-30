@@ -1,13 +1,19 @@
 //! The window's procedure: which message goes to the window itself and which to the content, and Start's edges.
 
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use aether_shell_rt::bar::{MAXAPPS, PANEL_OPEN, PN_QS, PN_START};
+use aether_shell_rt::ids::{WM_W12_BRI, WM_W12_RENDER};
+use aether_shell_rt::mica::mica_moved;
+use aether_shell_rt::prefs::ini_write;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::{reg_class, s, sf, w12_invalidate};
 use crate::features::quick_settings;
 use crate::features::panel_area::{self, pan_hit_at};
-use crate::features::start::{
-    start_char, start_context_menu, start_context_menu_message, start_key, start_wheel,
+use crate::features::panel_area::ids::{
+    PAN_DRAG, PAN_HOV, PAN_ID_BRI_TRACK, PAN_ID_START_PIN, PAN_ID_VOL_TRACK, START_CONTEXT_MENU_OPEN,
 };
+use crate::features::start::{start_char, start_context_menu, start_context_menu_message, start_key, start_wheel};
 use crate::shell::points::{lp_x, lp_y};
-use crate::shell::prelude::*;
 use super::{contents, panel_close, sub_anim_stop, with};
 use super::state::{BOTTOM, LEFT, RIGHT, Resize, TOP, edges_at};
 use super::view::{self, margin};

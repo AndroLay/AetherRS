@@ -1,10 +1,12 @@
 //! The last choice wins: a picture chosen in Windows ends a live wallpaper, and a live one chosen later comes back.
 
-use crate::shell::prelude::*;
 use std::sync::Mutex;
-use super::windows::wallapps_active;
+use aether_shell_rt::prefs::ini_write;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::SHELL_MODE;
 use super::host::poll;
-use super::programs::{side_soon, program_path, side_tick, wallpaper_pids};
+use super::programs::{program_path, side_soon, side_tick, wallpaper_pids};
+use super::windows::wallapps_active;
 
 pub(super) struct Choice {
     /// Windows' picture as it was last seen: path, size, time.
@@ -30,7 +32,7 @@ pub(super) fn ticks() -> u64 {
 
 pub(super) fn windows_picture() -> (String, u64, u64) {
     let path = crate::reg::get_string("Control Panel\\Desktop", "WallPaper").unwrap_or_default();
-    let (size, write) = crate::shell::mica_base::mica_wallpaper_stamp(&path);
+    let (size, write) = aether_shell_rt::mica::mica_wallpaper_stamp(&path);
     (path, size, write)
 }
 

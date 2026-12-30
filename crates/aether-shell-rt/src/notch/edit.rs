@@ -1,15 +1,20 @@
 //! Arranging pages and cards, and changing the look, in the notch itself.
 
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
-use crate::base_prelude::*;
+use crate::drawing::{TF_BS, TF_XS, bt_card, fill_rr, measure_text, rgba, text, wf_text_c};
+use crate::notch::state::{NTT_HOME, NT_OPEN};
+use crate::prefs::{NOTCH_ALWAYS, NOTCH_HUD, NOTCH_LIVE, NOTCH_LYRICS, NOTCH_MEDIA_TEMP, NOTCH_ON, ini_write};
+use crate::prelude::*;
+use crate::theme::{LIGHT, PALETTE};
+use crate::win::sf;
 use super::ids::{
     NI_EDIT, NI_EDIT_ACC_SL, NI_EDIT_ALIGN, NI_EDIT_ALL_SET, NI_EDIT_ANIM, NI_EDIT_BORDER, NI_EDIT_CARD,
-    NI_EDIT_CUSTOM_ADD, NI_EDIT_DONE, NI_EDIT_GAP_DN, NI_EDIT_GAP_SL, NI_EDIT_GAP_UP, NI_EDIT_HIDE_CARD,
-    NI_EDIT_H_DN, NI_EDIT_H_UP, NI_EDIT_MAIN, NI_EDIT_NOTIF_OPEN, NI_EDIT_PAD_DN, NI_EDIT_PAD_SL,
-    NI_EDIT_PAD_UP, NI_EDIT_PAGE, NI_EDIT_RAD_DN, NI_EDIT_RAD_SL, NI_EDIT_RAD_UP, NI_EDIT_RENAME,
-    NI_EDIT_RESET, NI_EDIT_SHADOW, NI_EDIT_SHAD_SL, NI_EDIT_SHAPE, NI_EDIT_SOUND_OPEN, NI_EDIT_SOUND_TEST,
-    NI_EDIT_SZ_DN, NI_EDIT_SZ_UP, NI_EDIT_TAB, NI_EDIT_W_DN, NI_EDIT_W_UP, NI_ST_COL, NI_ST_HOLD, NI_ST_HUD,
-    NI_ST_OP, NI_ST_STYLE, NI_SYS_ALWAYS, NI_SYS_LYR, NI_SYS_MEDIA, NI_SYS_MEDTEMP, NI_TAB, NTT_CUSTOM,
+    NI_EDIT_CUSTOM_ADD, NI_EDIT_DONE, NI_EDIT_GAP_DN, NI_EDIT_GAP_SL, NI_EDIT_GAP_UP, NI_EDIT_HIDE_CARD, NI_EDIT_H_DN,
+    NI_EDIT_H_UP, NI_EDIT_MAIN, NI_EDIT_NOTIF_OPEN, NI_EDIT_PAD_DN, NI_EDIT_PAD_SL, NI_EDIT_PAD_UP, NI_EDIT_PAGE,
+    NI_EDIT_RAD_DN, NI_EDIT_RAD_SL, NI_EDIT_RAD_UP, NI_EDIT_RENAME, NI_EDIT_RESET, NI_EDIT_SHADOW, NI_EDIT_SHAD_SL,
+    NI_EDIT_SHAPE, NI_EDIT_SOUND_OPEN, NI_EDIT_SOUND_TEST, NI_EDIT_SZ_DN, NI_EDIT_SZ_UP, NI_EDIT_TAB, NI_EDIT_W_DN,
+    NI_EDIT_W_UP, NI_ST_COL, NI_ST_HOLD, NI_ST_HUD, NI_ST_OP, NI_ST_STYLE, NI_SYS_ALWAYS, NI_SYS_LYR, NI_SYS_MEDIA,
+    NI_SYS_MEDTEMP, NI_TAB, NTT_CUSTOM,
 };
 use super::open::{nt_close, nt_open};
 use super::pages::{CARDS, PAGES, nt_cards, nt_main_tab, nt_pages, nt_refit, pages_load};
@@ -109,11 +114,11 @@ pub(super) fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
             // Tab 0: Layout & Cards
             let mut x = ix0;
             const SHAPES: [&str; 3] = ["Floating", "Attached", "Flat"];
-            let cur_sh = crate::state::NOTCH_SHAPE.get().clamp(0, 2) as usize;
+            let cur_sh = crate::prefs::NOTCH_SHAPE.get().clamp(0, 2) as usize;
             nt_segment(x, r1_t, x + sf(186.0), r1_b, &SHAPES, cur_sh, NI_EDIT_SHAPE);
             x += sf(196.0);
             const AL: [&str; 3] = ["Left", "Center", "Right"];
-            let cur_a = match crate::state::NOTCH_ALIGN.get() {
+            let cur_a = match crate::prefs::NOTCH_ALIGN.get() {
                 1 => 0,
                 2 => 2,
                 _ => 1,
@@ -121,21 +126,21 @@ pub(super) fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
             nt_segment(x, r1_t, x + sf(156.0), r1_b, &AL, cur_a, NI_EDIT_ALIGN);
             x += sf(166.0);
             if x + sf(92.0) <= ix1 {
-                step_pair(&mut x, r1_t, r1_b, "Size", crate::state::NOTCH_SIZE.get(), NI_EDIT_SZ_DN, NI_EDIT_SZ_UP);
+                step_pair(&mut x, r1_t, r1_b, "Size", crate::prefs::NOTCH_SIZE.get(), NI_EDIT_SZ_DN, NI_EDIT_SZ_UP);
             }
             if x + sf(82.0) <= ix1 {
-                step_pair(&mut x, r1_t, r1_b, "W", crate::state::NOTCH_WIDTH.get(), NI_EDIT_W_DN, NI_EDIT_W_UP);
+                step_pair(&mut x, r1_t, r1_b, "W", crate::prefs::NOTCH_WIDTH.get(), NI_EDIT_W_DN, NI_EDIT_W_UP);
             }
             if x + sf(82.0) <= ix1 {
-                step_pair(&mut x, r1_t, r1_b, "H", crate::state::NOTCH_HEIGHT.get(), NI_EDIT_H_DN, NI_EDIT_H_UP);
+                step_pair(&mut x, r1_t, r1_b, "H", crate::prefs::NOTCH_HEIGHT.get(), NI_EDIT_H_DN, NI_EDIT_H_UP);
             }
 
             // Row 2: Gap, Pad, Cards toggle pills
             let mut x2 = ix0;
-            step_pair(&mut x2, r2_t, r2_b, "Gap", crate::state::NOTCH_GAP.get(), NI_EDIT_GAP_DN, NI_EDIT_GAP_UP);
-            step_pair(&mut x2, r2_t, r2_b, "Pad", crate::state::NOTCH_PAD.get(), NI_EDIT_PAD_DN, NI_EDIT_PAD_UP);
+            step_pair(&mut x2, r2_t, r2_b, "Gap", crate::prefs::NOTCH_GAP.get(), NI_EDIT_GAP_DN, NI_EDIT_GAP_UP);
+            step_pair(&mut x2, r2_t, r2_b, "Pad", crate::prefs::NOTCH_PAD.get(), NI_EDIT_PAD_DN, NI_EDIT_PAD_UP);
             let shown_cards = if NOTCH.tab.get() == NTT_CUSTOM {
-                crate::state::NOTCH_CUSTOM_CARDS.borrow().clone()
+                crate::prefs::NOTCH_CUSTOM_CARDS.borrow().clone()
             } else {
                 nt_cards()
             };
@@ -163,12 +168,12 @@ pub(super) fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
                 let ren_w = sf(62.0);
                 let main_w = sf(74.0);
                 let cur_key = PAGES.iter().find(|(_, id)| *id == NOTCH.tab.get()).map(|(k, _)| *k).unwrap_or("home");
-                let main_name = crate::state::NOTCH_MAIN_PAGE.borrow().clone();
+                let main_name = crate::prefs::NOTCH_MAIN_PAGE.borrow().clone();
                 let is_main = main_name.eq_ignore_ascii_case(cur_key) || (main_name.is_empty() && cur_key == "home");
                 nt_button(ix1 - ren_w, r3_t, ix1, r3_b, "Rename", NI_EDIT_RENAME, false);
                 nt_button(ix1 - ren_w - sf(6.0) - main_w, r3_t, ix1 - ren_w - sf(6.0), r3_b, if is_main { "Main \u{2605}" } else { "Set main" }, NI_EDIT_MAIN, is_main);
                 let max_px = ix1 - ren_w - main_w - sf(14.0);
-                let active_pages = crate::state::NOTCH_PAGES.borrow().clone();
+                let active_pages = crate::prefs::NOTCH_PAGES.borrow().clone();
                 let mut px = ix0;
                 const PLBL: [&str; 8] = ["Home", "Dl", "Shelf", "Timer", "Notes", "Notif", "Cal", "+ Custom"];
                 for (pi, lbl) in PLBL.iter().enumerate() {
@@ -217,8 +222,8 @@ pub(super) fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
             let mut ly = body_t;
             text("Notch Shape", TF_XS.borrow().as_ref(), l0, ly, l1, ly + sf(15.0), p.sub, 1.0);
             ly += sf(18.0);
-            let cur_sh = crate::state::NOTCH_SHAPE.get().clamp(0, 2);
-            let cur_sz = crate::state::NOTCH_SIZE.get();
+            let cur_sh = crate::prefs::NOTCH_SHAPE.get().clamp(0, 2);
+            let cur_sz = crate::prefs::NOTCH_SIZE.get();
             let sgap = sf(6.0);
             let sw = (col_w - 3.0 * sgap) / 4.0;
             let sh = sf(42.0);
@@ -251,7 +256,7 @@ pub(super) fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
             text("Background Style", TF_XS.borrow().as_ref(), l0, ly, l1, ly + sf(15.0), p.sub, 1.0);
             ly += sf(16.0);
             const STYLES: [&str; 5] = ["Default", "Glass", "Solid", "Accent", "Custom"];
-            let st_sel = crate::state::NOTCH_STYLE.get().clamp(0, 4) as usize;
+            let st_sel = crate::prefs::NOTCH_STYLE.get().clamp(0, 4) as usize;
             nt_segment(l0, ly, l1, ly + sf(25.0), &STYLES, st_sel, NI_ST_STYLE);
             ly += sf(33.0);
 
@@ -259,7 +264,7 @@ pub(super) fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
             text("Custom Background", TF_XS.borrow().as_ref(), l0, ly, l1, ly + sf(15.0), p.sub, 1.0);
             ly += sf(16.0);
             let mut sx = l0;
-            let cur_c = crate::state::NOTCH_COLOR.get();
+            let cur_c = crate::prefs::NOTCH_COLOR.get();
             for (i, (_, hex)) in NOTCH_COL_VALS.iter().enumerate() {
                 let sw_d = sf(20.0);
                 if sx + sw_d > l1 - sf(74.0) {
@@ -281,7 +286,7 @@ pub(super) fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
             text("Custom Accent", TF_XS.borrow().as_ref(), l0, ly, l1, ly + sf(15.0), p.sub, 1.0);
             ly += sf(16.0);
             let mut ax = l0;
-            let cur_acc = crate::state::NOTCH_ACCENT.get();
+            let cur_acc = crate::prefs::NOTCH_ACCENT.get();
             let auto_w = sf(40.0);
             nt_button(ax, ly, ax + auto_w, ly + sf(20.0), "Auto", NI_EDIT_ACC_SL, cur_acc == u32::MAX);
             ax += auto_w + sf(7.0);
@@ -302,29 +307,29 @@ pub(super) fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
 
             // RIGHT COLUMN: 5 Interactive Sliders + Border control
             let mut ry = body_t;
-            let op = crate::state::NOTCH_OPACITY.get();
+            let op = crate::prefs::NOTCH_OPACITY.get();
             draw_nt_slider(ry, "Opacity", &format!("{op}%"), (op - 40) as f32 / 60.0, NI_ST_OP, 5);
             ry += sf(31.0);
 
-            let rad = crate::state::NOTCH_CORNERS.get();
+            let rad = crate::prefs::NOTCH_CORNERS.get();
             draw_nt_slider(ry, "Corner Radius", &format!("{rad}px"), (rad - 8) as f32 / 24.0, NI_EDIT_RAD_SL, 6);
             ry += sf(31.0);
 
-            let pad_v = crate::state::NOTCH_PAD.get();
+            let pad_v = crate::prefs::NOTCH_PAD.get();
             draw_nt_slider(ry, "Padding", &format!("{pad_v}px"), (pad_v - 8) as f32 / 14.0, NI_EDIT_PAD_SL, 5);
             ry += sf(31.0);
 
-            let gap_v = crate::state::NOTCH_GAP.get();
+            let gap_v = crate::prefs::NOTCH_GAP.get();
             draw_nt_slider(ry, "Card Spacing", &format!("{gap_v}px"), (gap_v - 6) as f32 / 14.0, NI_EDIT_GAP_SL, 5);
             ry += sf(31.0);
 
-            let sh_v = crate::state::NOTCH_SHADOW.get();
+            let sh_v = crate::prefs::NOTCH_SHADOW.get();
             draw_nt_slider(ry, "Shadow Strength", &format!("{sh_v}%"), sh_v as f32 / 100.0, NI_EDIT_SHAD_SL, 5);
             ry += sf(32.0);
 
             // Border selector cleanly at bottom-right
             const BORDS: [&str; 3] = ["No Border", "Subtle", "Accent"];
-            let b_sel = crate::state::NOTCH_BORDER.get().clamp(0, 2) as usize;
+            let b_sel = crate::prefs::NOTCH_BORDER.get().clamp(0, 2) as usize;
             if ry + sf(24.0) <= foot_t - sf(4.0) {
                 nt_segment(r0, ry, r1, ry + sf(24.0), &BORDS, b_sel, NI_EDIT_BORDER);
             }
@@ -332,12 +337,12 @@ pub(super) fn nt_draw_edit_bar(l: f32, t: f32, r: f32, b: f32) {
         2 => {
             // Tab 2: Type & Motion (Animation, Hover Open Delay, Behavior Chips)
             const ANIMS: [&str; 4] = ["Spring", "Smooth", "Fast", "Off"];
-            let a_sel = crate::state::NOTCH_ANIM.get().clamp(0, 3) as usize;
+            let a_sel = crate::prefs::NOTCH_ANIM.get().clamp(0, 3) as usize;
             text("Animation", TF_XS.borrow().as_ref(), ix0, r1_t, ix0 + sf(76.0), r1_b, p.sub, 1.0);
             nt_segment(ix0 + sf(78.0), r1_t, ix0 + sf(330.0), r1_b, &ANIMS, a_sel, NI_EDIT_ANIM);
 
             const HOLD: [&str; 4] = ["Quick", "Normal", "Slow", "Never"];
-            let hold = crate::state::NOTCH_HOLD.get();
+            let hold = crate::prefs::NOTCH_HOLD.get();
             let hs = NOTCH_HOLD_VALS.iter().position(|&v| v == hold).unwrap_or(1);
             text("Top edge", TF_XS.borrow().as_ref(), ix0, r2_t, ix0 + sf(76.0), r2_b, p.sub, 1.0);
             nt_segment(ix0 + sf(78.0), r2_t, ix0 + sf(330.0), r2_b, &HOLD, hs, NI_ST_HOLD);
@@ -431,7 +436,7 @@ pub(super) fn nt_arrange_menu(hit: i32, x: i32) -> bool {
             None => return false,
         },
     };
-    let mut v = if is_page { crate::state::NOTCH_PAGES.borrow().clone() } else { nt_cards() };
+    let mut v = if is_page { crate::prefs::NOTCH_PAGES.borrow().clone() } else { nt_cards() };
     let Some(at) = v.iter().position(|i| *i == what) else { return false };
     let mut pt = POINT::default();
     // SAFETY: a menu of our own that is taken away again; the notch stays the window in front.
@@ -547,14 +552,14 @@ pub(super) fn act(id: i32) -> bool {
         ] {
             let _ = ini_write("shell", k, v);
         }
-        crate::state::NOTCH_SIZE.set(90);
-        crate::state::NOTCH_WIDTH.set(100);
-        crate::state::NOTCH_HEIGHT.set(100);
-        crate::state::NOTCH_GAP.set(10);
-        crate::state::NOTCH_PAD.set(12);
-        crate::state::NOTCH_ALIGN.set(0);
-        *crate::state::NOTCH_MAIN_PAGE.borrow_mut() = "home".into();
-        crate::state::NOTCH_PAGE_NAMES.borrow_mut().clear();
+        crate::prefs::NOTCH_SIZE.set(90);
+        crate::prefs::NOTCH_WIDTH.set(100);
+        crate::prefs::NOTCH_HEIGHT.set(100);
+        crate::prefs::NOTCH_GAP.set(10);
+        crate::prefs::NOTCH_PAD.set(12);
+        crate::prefs::NOTCH_ALIGN.set(0);
+        *crate::prefs::NOTCH_MAIN_PAGE.borrow_mut() = "home".into();
+        crate::prefs::NOTCH_PAGE_NAMES.borrow_mut().clear();
         pages_load();
         NOTCH.tab.set(NTT_HOME);
         NOTCH.edit.rename.set(-1);
@@ -563,24 +568,24 @@ pub(super) fn act(id: i32) -> bool {
         return true;
     }
     if id == NI_EDIT_SZ_DN || id == NI_EDIT_SZ_UP {
-        let v = (crate::state::NOTCH_SIZE.get() + if id == NI_EDIT_SZ_UP { 5 } else { -5 }).clamp(70, 120);
-        crate::state::NOTCH_SIZE.set(v);
+        let v = (crate::prefs::NOTCH_SIZE.get() + if id == NI_EDIT_SZ_UP { 5 } else { -5 }).clamp(70, 120);
+        crate::prefs::NOTCH_SIZE.set(v);
         let _ = ini_write("shell", "notchsize", &v.to_string());
         nt_refit();
         nt_inval();
         return true;
     }
     if id == NI_EDIT_W_DN || id == NI_EDIT_W_UP {
-        let v = (crate::state::NOTCH_WIDTH.get() + if id == NI_EDIT_W_UP { 5 } else { -5 }).clamp(75, 125);
-        crate::state::NOTCH_WIDTH.set(v);
+        let v = (crate::prefs::NOTCH_WIDTH.get() + if id == NI_EDIT_W_UP { 5 } else { -5 }).clamp(75, 125);
+        crate::prefs::NOTCH_WIDTH.set(v);
         let _ = ini_write("shell", "notchwidth", &v.to_string());
         nt_refit();
         nt_inval();
         return true;
     }
     if id == NI_EDIT_H_DN || id == NI_EDIT_H_UP {
-        let v = (crate::state::NOTCH_HEIGHT.get() + if id == NI_EDIT_H_UP { 5 } else { -5 }).clamp(80, 130);
-        crate::state::NOTCH_HEIGHT.set(v);
+        let v = (crate::prefs::NOTCH_HEIGHT.get() + if id == NI_EDIT_H_UP { 5 } else { -5 }).clamp(80, 130);
+        crate::prefs::NOTCH_HEIGHT.set(v);
         let _ = ini_write("shell", "notchheight", &v.to_string());
         nt_refit();
         nt_inval();
@@ -598,23 +603,23 @@ pub(super) fn act(id: i32) -> bool {
     }
     if (NI_EDIT_SHAPE..NI_EDIT_SHAPE + 3).contains(&id) {
         let sh = id - NI_EDIT_SHAPE;
-        crate::state::NOTCH_SHAPE.set(sh);
+        crate::prefs::NOTCH_SHAPE.set(sh);
         let _ = ini_write("shell", "notchshape", &sh.to_string());
         nt_refit();
         nt_inval();
         return true;
     }
     if id == NI_EDIT_PAD_DN || id == NI_EDIT_PAD_UP {
-        let v = (crate::state::NOTCH_PAD.get() + if id == NI_EDIT_PAD_UP { 2 } else { -2 }).clamp(8, 24);
-        crate::state::NOTCH_PAD.set(v);
+        let v = (crate::prefs::NOTCH_PAD.get() + if id == NI_EDIT_PAD_UP { 2 } else { -2 }).clamp(8, 24);
+        crate::prefs::NOTCH_PAD.set(v);
         let _ = ini_write("shell", "notchpad", &v.to_string());
         nt_refit();
         nt_inval();
         return true;
     }
     if id == NI_EDIT_RAD_DN || id == NI_EDIT_RAD_UP {
-        let v = (crate::state::NOTCH_CORNERS.get() + if id == NI_EDIT_RAD_UP { 2 } else { -2 }).clamp(4, 32);
-        crate::state::NOTCH_CORNERS.set(v);
+        let v = (crate::prefs::NOTCH_CORNERS.get() + if id == NI_EDIT_RAD_UP { 2 } else { -2 }).clamp(4, 32);
+        crate::prefs::NOTCH_CORNERS.set(v);
         let _ = ini_write("shell", "notchcorners", &v.to_string());
         nt_refit();
         nt_inval();
@@ -622,14 +627,14 @@ pub(super) fn act(id: i32) -> bool {
     }
     if (NI_EDIT_BORDER..NI_EDIT_BORDER + 3).contains(&id) {
         let v = id - NI_EDIT_BORDER;
-        crate::state::NOTCH_BORDER.set(v);
+        crate::prefs::NOTCH_BORDER.set(v);
         let _ = ini_write("shell", "notchborder", &v.to_string());
         nt_inval();
         return true;
     }
     if (NI_EDIT_RAD_SL..NI_EDIT_RAD_SL + 6).contains(&id) {
         let v = [8, 12, 16, 22, 28, 32][(id - NI_EDIT_RAD_SL) as usize];
-        crate::state::NOTCH_CORNERS.set(v);
+        crate::prefs::NOTCH_CORNERS.set(v);
         let _ = ini_write("shell", "notchcorners", &v.to_string());
         nt_refit();
         nt_inval();
@@ -637,7 +642,7 @@ pub(super) fn act(id: i32) -> bool {
     }
     if (NI_EDIT_PAD_SL..NI_EDIT_PAD_SL + 5).contains(&id) {
         let v = [8, 12, 14, 18, 22][(id - NI_EDIT_PAD_SL) as usize];
-        crate::state::NOTCH_PAD.set(v);
+        crate::prefs::NOTCH_PAD.set(v);
         let _ = ini_write("shell", "notchpad", &v.to_string());
         nt_refit();
         nt_inval();
@@ -645,7 +650,7 @@ pub(super) fn act(id: i32) -> bool {
     }
     if (NI_EDIT_GAP_SL..NI_EDIT_GAP_SL + 5).contains(&id) {
         let v = [6, 9, 12, 16, 20][(id - NI_EDIT_GAP_SL) as usize];
-        crate::state::NOTCH_GAP.set(v);
+        crate::prefs::NOTCH_GAP.set(v);
         let _ = ini_write("shell", "notchgap", &v.to_string());
         nt_refit();
         nt_inval();
@@ -653,7 +658,7 @@ pub(super) fn act(id: i32) -> bool {
     }
     if (NI_EDIT_SHAD_SL..NI_EDIT_SHAD_SL + 5).contains(&id) {
         let v = [0, 25, 50, 75, 100][(id - NI_EDIT_SHAD_SL) as usize];
-        crate::state::NOTCH_SHADOW.set(v);
+        crate::prefs::NOTCH_SHADOW.set(v);
         let _ = ini_write("shell", "notchshadow", &v.to_string());
         nt_inval();
         return true;
@@ -661,12 +666,12 @@ pub(super) fn act(id: i32) -> bool {
     if (NI_EDIT_ACC_SL..NI_EDIT_ACC_SL + 7).contains(&id) {
         let idx = (id - NI_EDIT_ACC_SL) as usize;
         if idx == 0 {
-            crate::state::NOTCH_ACCENT.set(u32::MAX);
+            crate::prefs::NOTCH_ACCENT.set(u32::MAX);
             let _ = ini_write("shell", "notchaccent", "");
         } else {
             const ACC_SWATCHES: [u32; 6] = [0x3B82F6, 0x8B5CF6, 0xEC4899, 0x10B981, 0xF59E0B, 0xEF4444];
             let rgb = ACC_SWATCHES[idx - 1];
-            crate::state::NOTCH_ACCENT.set(rgb);
+            crate::prefs::NOTCH_ACCENT.set(rgb);
             let _ = ini_write("shell", "notchaccent", &format!("{rgb:06X}"));
         }
         nt_inval();
@@ -674,14 +679,14 @@ pub(super) fn act(id: i32) -> bool {
     }
     if (NI_EDIT_SHADOW..NI_EDIT_SHADOW + 3).contains(&id) {
         let v = [0, 50, 100][(id - NI_EDIT_SHADOW) as usize];
-        crate::state::NOTCH_SHADOW.set(v);
+        crate::prefs::NOTCH_SHADOW.set(v);
         let _ = ini_write("shell", "notchshadow", &v.to_string());
         nt_inval();
         return true;
     }
     if (NI_EDIT_ANIM..NI_EDIT_ANIM + 4).contains(&id) {
         let v = id - NI_EDIT_ANIM;
-        crate::state::NOTCH_ANIM.set(v);
+        crate::prefs::NOTCH_ANIM.set(v);
         let _ = ini_write("shell", "noanim", if v == 3 { "1" } else { "0" });
         let _ = ini_write("shell", "notchanim", &v.to_string());
         nt_inval();
@@ -702,8 +707,8 @@ pub(super) fn act(id: i32) -> bool {
         return true;
     }
     if id == NI_EDIT_GAP_DN || id == NI_EDIT_GAP_UP {
-        let v = (crate::state::NOTCH_GAP.get() + if id == NI_EDIT_GAP_UP { 2 } else { -2 }).clamp(6, 20);
-        crate::state::NOTCH_GAP.set(v);
+        let v = (crate::prefs::NOTCH_GAP.get() + if id == NI_EDIT_GAP_UP { 2 } else { -2 }).clamp(6, 20);
+        crate::prefs::NOTCH_GAP.set(v);
         let _ = ini_write("shell", "notchgap", &v.to_string());
         nt_refit();
         nt_inval();
@@ -715,7 +720,7 @@ pub(super) fn act(id: i32) -> bool {
             2 => 2, // Right
             _ => 0, // Center
         };
-        crate::state::NOTCH_ALIGN.set(a);
+        crate::prefs::NOTCH_ALIGN.set(a);
         let _ = ini_write("shell", "notchalign", &a.to_string());
         nt_inval();
         return true;
@@ -727,7 +732,7 @@ pub(super) fn act(id: i32) -> bool {
             return true;
         }
         if let Some((key, _)) = PAGES.iter().find(|(_, tid)| *tid == NOTCH.tab.get()) {
-            *crate::state::NOTCH_MAIN_PAGE.borrow_mut() = (*key).to_string();
+            *crate::prefs::NOTCH_MAIN_PAGE.borrow_mut() = (*key).to_string();
             let _ = ini_write("shell", "notchmain", key);
         }
         nt_inval();
@@ -739,7 +744,7 @@ pub(super) fn act(id: i32) -> bool {
             let txt = NOTCH.edit.rename_text.borrow().trim().replace(['|', '='], " ");
             if pidx < PAGES.len() {
                 let key = PAGES[pidx].0.to_string();
-                let mut names = crate::state::NOTCH_PAGE_NAMES.borrow_mut();
+                let mut names = crate::prefs::NOTCH_PAGE_NAMES.borrow_mut();
                 if txt.is_empty() {
                     names.remove(&key);
                 } else {
@@ -750,7 +755,7 @@ pub(super) fn act(id: i32) -> bool {
             }
             NOTCH.edit.rename.set(-1);
         } else if let Some(pidx) = PAGES.iter().position(|(_, tid)| *tid == NOTCH.tab.get()) {
-            let cur = crate::state::NOTCH_PAGE_NAMES
+            let cur = crate::prefs::NOTCH_PAGE_NAMES
                 .borrow()
                 .get(PAGES[pidx].0)
                 .cloned()
@@ -764,7 +769,7 @@ pub(super) fn act(id: i32) -> bool {
     if id == NI_EDIT_CUSTOM_ADD || (NI_EDIT_PAGE..NI_EDIT_PAGE + 8).contains(&id) {
         let pidx = if id == NI_EDIT_CUSTOM_ADD { 7 } else { (id - NI_EDIT_PAGE) as usize };
         if pidx < PAGES.len() {
-            let active = crate::state::NOTCH_PAGES.borrow().clone();
+            let active = crate::prefs::NOTCH_PAGES.borrow().clone();
             let is_on = active.contains(&pidx);
             if !is_on || active.len() > 1 {
                 let next_on = !is_on;
@@ -786,7 +791,7 @@ pub(super) fn act(id: i32) -> bool {
         let ci = (if hide_only { id - NI_EDIT_HIDE_CARD } else { id - NI_EDIT_CARD }) as usize;
         if ci < CARDS.len() {
             if NOTCH.tab.get() == NTT_CUSTOM && !hide_only {
-                let mut cc = crate::state::NOTCH_CUSTOM_CARDS.borrow().clone();
+                let mut cc = crate::prefs::NOTCH_CUSTOM_CARDS.borrow().clone();
                 if let Some(pos) = cc.iter().position(|&x| x == ci) {
                     if cc.len() > 1 {
                         cc.remove(pos);
@@ -796,7 +801,7 @@ pub(super) fn act(id: i32) -> bool {
                 }
                 let s = cc.iter().map(|&i| CARDS[i].0).collect::<Vec<_>>().join(",");
                 let _ = ini_write("shell", "notchcustom_cards", &s);
-                *crate::state::NOTCH_CUSTOM_CARDS.borrow_mut() = cc;
+                *crate::prefs::NOTCH_CUSTOM_CARDS.borrow_mut() = cc;
             } else {
                 let active = nt_cards();
                 let is_on = active.contains(&ci);

@@ -5,7 +5,11 @@ use windows::Win32::System::Diagnostics::Debug::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use super::prelude::*;
+use aether_shell_rt::bar::NITEMS;
+use aether_shell_rt::media::MEDIA;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::session::DIR;
 
 /// writes crash.log (append, UTF-8), then shows the Windows taskbar again, so that a crash doesn't leave the user
 /// without one.

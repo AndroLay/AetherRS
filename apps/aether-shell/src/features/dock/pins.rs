@@ -1,6 +1,9 @@
 //! Pinning programs to the taskbar and to Start.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::MAXAPPS;
+use aether_shell_rt::icons::icon_free;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::{APPS, App, resolve_entry, save_apps};
 
 /// The app in `APPS` with the same identity as `s`. With an AUMID that has to match (case ignored); without one, exe
 /// and launch have to match on an app that has no AUMID either.

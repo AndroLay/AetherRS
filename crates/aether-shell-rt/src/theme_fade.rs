@@ -5,18 +5,19 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-
 use windows::Win32::Foundation::{COLORREF, POINT, SIZE};
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, MonitorFromWindow, ReleaseDC, SelectObject, AC_SRC_OVER,
-    BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, SRCCOPY,
+    AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BitBlt, CreateCompatibleDC, CreateDIBSection,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW, HBITMAP, HDC, HGDIOBJ, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, MonitorFromWindow, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, DispatchMessageW, GetForegroundWindow, GetShellWindow, GetWindowRect, PeekMessageW, SetWindowPos, UpdateLayeredWindow, HWND_TOPMOST, MSG as Msg,
-    PM_REMOVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, ULW_ALPHA,
+    DestroyWindow, DispatchMessageW, GetForegroundWindow, GetShellWindow, GetWindowRect, HWND_TOPMOST, MSG as Msg,
+    PM_REMOVE, PeekMessageW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowPos, ULW_ALPHA,
+    UpdateLayeredWindow,
 };
-
-use super::base_prelude::*;
+use crate::prelude::*;
+use crate::win::is_layered_ours;
 
 const COLORS: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const FADE_MS: f32 = 260.0;

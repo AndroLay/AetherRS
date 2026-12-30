@@ -8,11 +8,11 @@ use super::feeds::{FEED_DUE, Feed, Game, Quote, Weather, extra, tick_now};
 
 /// `[widgets] city`; None until one is chosen, so nothing is sent anywhere by default. With `auto`: the place found last.
 pub(super) fn weather_city() -> Option<crate::places::Place> {
-    crate::places::resolve(&crate::core_c1::ini_string("widgets", "city", "", 200))
+    crate::places::resolve(&crate::prefs::ini_string("widgets", "city", "", 200))
 }
 
 pub(super) fn weather_auto() -> bool {
-    crate::core_c1::ini_string("widgets", "city", "", 200).trim().eq_ignore_ascii_case(crate::places::AUTO)
+    crate::prefs::ini_string("widgets", "city", "", 200).trim().eq_ignore_ascii_case(crate::places::AUTO)
 }
 
 pub(super) fn load_weather(auto: bool, city: Option<crate::places::Place>) -> bool {
@@ -73,7 +73,7 @@ fn parse_weather(text: &str, city: &str) -> Option<Weather> {
 
 /// `[widgets] news`, `stocks`, `sports`; empty until chosen, so nothing is sent anywhere by default.
 pub(super) fn online_source(f: Feed) -> String {
-    crate::core_c1::ini_string("widgets", f.widget(), "", 120).trim().to_ascii_lowercase()
+    crate::prefs::ini_string("widgets", f.widget(), "", 120).trim().to_ascii_lowercase()
 }
 
 pub(super) fn load_news(id: &str) -> bool {

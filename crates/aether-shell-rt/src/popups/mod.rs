@@ -7,10 +7,12 @@ mod update;
 mod view;
 mod window;
 
-use super::base_prelude::*;
-use super::notch::{nt_fs_policy, NtNotif, NT_WND};
-use state::{Settings, State, What, Which};
 use std::sync::atomic::{AtomicU32, Ordering};
+use crate::prefs::{NOTCH_ON, ini_int};
+use crate::prelude::*;
+use crate::session::{FULLSCREEN, QUITTING, SHELL_MODE};
+use state::{Settings, State, What, Which};
+use super::notch::{NT_WND, NtNotif, nt_fs_policy};
 
 static STATE: SyncCell<RefCell<State>> = SyncCell::new(RefCell::new(State::NEW));
 

@@ -3,7 +3,9 @@
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime};
 use crate::widget_logic as wl;
-use crate::base_prelude::*;
+use crate::drawing::{TF_GLYPH_LG, TF_GLYPH_SM, fill_rr, glyph, measure_text, rf, text, text_wrap};
+use crate::prelude::*;
+use crate::win::sf;
 use super::face_clock::{month, wday, wday_letter};
 use super::kit::{Al, BLUE, BOLD, Cx, GREEN, RED, REG, SEMI, THIN, VIOLET, col, disc, fade, wf};
 use super::state::WG;

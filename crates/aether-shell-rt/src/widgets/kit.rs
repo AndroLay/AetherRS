@@ -2,7 +2,10 @@
 
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT, DWRITE_TEXT_ALIGNMENT_TRAILING};
 use aether_widget_sdk::WidgetStyle;
-use crate::base_prelude::*;
+use crate::drawing::{BR, D2D, RT, fill_rr, make_format, set_color, text};
+use crate::prelude::*;
+use crate::theme::Palette;
+use crate::win::sf;
 use super::act::ActionHit;
 use super::backdrop::{rgb_to_d2d, wg_rrect};
 use super::samples::HIST_LEN;

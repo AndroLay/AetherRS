@@ -1,11 +1,16 @@
 //! The two sliders of the first page: volume and brightness, by dragging and with the wheel.
 
 use std::time::Instant;
-
+use aether_shell_rt::bar::PAN;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::volume::{EP_VOL, MUTE, VOL};
+use aether_shell_rt::win::w12_invalidate;
+use crate::features::panel_area;
+use crate::features::panel_area::{Ask, pan_down};
+use crate::features::panel_area::ids::{PAN_HOV, PAN_ID_BRI_TRACK};
+use super::{brightness, pages, with};
 use super::layout::sd;
 use super::tiles::qs_max_scroll;
-use super::{brightness, pages, with};
-use crate::shell::prelude::*;
 
 /// Master mute: reads the state and flips it.
 pub fn toggle_mute() {

@@ -4,22 +4,22 @@
 
 use std::mem::{offset_of, size_of};
 use std::sync::atomic::{AtomicU64, Ordering};
-
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::UI::Shell::{
-    SHLockShared, SHUnlockShared, NIF_GUID, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_STATE, NIF_TIP, NIM_ADD,
-    NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NIS_HIDDEN,
+    NIF_GUID, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_STATE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
+    NIS_HIDDEN, SHLockShared, SHUnlockShared,
 };
-
-use crate::features::windows_compat::taskbar_api::{
-    app_name_of, balloon_show, band_create, notify_state, BalloonFrom, MSG_NOTIFY_STATE,
-};
+use aether_shell_rt::bar::{ITEMS, IT_CHEV, PILLS};
+use aether_shell_rt::ids::T_TRAYSYNC;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::{HI, s, set_timer};
 use crate::features::bar_place::{bar_on_top, bar_side, item_rect, main_reserved};
 use crate::features::explorer_bar::{set_our_host, tray_wnd};
-use crate::shell::prelude::*;
-
-use super::update::{Change, Kind};
+use crate::features::windows_compat::taskbar_api::{
+    BalloonFrom, MSG_NOTIFY_STATE, app_name_of, balloon_show, band_create, notify_state,
+};
 use super::{effects, with};
+use super::update::{Change, Kind};
 
 /// First number of every tray message.
 const MAGIC: u32 = 0x3475_3423;

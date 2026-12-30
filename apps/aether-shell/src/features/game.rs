@@ -1,8 +1,10 @@
 //! While a game has the screen, work of the shell that can wait does wait, and is done once afterwards. What the shell
 //! draws and the priorities of other programs are looked after elsewhere (`shell::foreground`, `aethergov`).
 
-use crate::shell::prelude::*;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use aether_shell_rt::prefs::ini_int;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::FULLSCREEN;
 
 pub const CALENDAR: u8 = 1;
 pub const FILE_NAMES: u8 = 2;
@@ -25,7 +27,7 @@ pub fn later(what: u8) -> bool {
 
 /// The full screen changed. Called often; does something only on a change.
 pub fn look() {
-    let on = FULLSCREEN.get() && crate::shell::state::FS_KIND.get() == 2 && ini_int("shell", "gamequiet", 1) != 0;
+    let on = FULLSCREEN.get() && aether_shell_rt::session::FS_KIND.get() == 2 && ini_int("shell", "gamequiet", 1) != 0;
     if PLAYING.swap(on, Relaxed) == on {
         return;
     }

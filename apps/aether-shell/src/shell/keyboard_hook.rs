@@ -1,12 +1,14 @@
 //! The keyboard hook: Win alone, the volume and Caps Lock keys, and what a full-screen game gets. It has its own
 //! thread, so that typing never waits for the shell.
 
-use crate::shell::prelude::*;
 use std::ffi::c_void;
-use windows::Win32::System::SystemServices::{
-    APPCOMMAND_VOLUME_DOWN, APPCOMMAND_VOLUME_MUTE, APPCOMMAND_VOLUME_UP,
-};
-use windows::Win32::System::Threading::{CreateThread, WaitForSingleObject, THREAD_CREATION_FLAGS};
+use windows::Win32::System::SystemServices::{APPCOMMAND_VOLUME_DOWN, APPCOMMAND_VOLUME_MUTE, APPCOMMAND_VOLUME_UP};
+use windows::Win32::System::Threading::{CreateThread, THREAD_CREATION_FLAGS, WaitForSingleObject};
+use aether_shell_rt::ids::{W12_KBSIG, WM_W12_SHELLKEY, WM_W12_TASKMGR, WM_WINKEY};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{GAME_FS, QUITTING, SHELL_MODE, WIN_KEY};
+use aether_shell_rt::win::{HI, MSG};
+use crate::ui_logic::{W12_STARTKEY_NONE, W12_STARTKEY_TOGGLE};
 
 static KB_HOOK: crate::sync::AtomicHandle<HHOOK> = crate::sync::AtomicHandle::null();
 static KB_THREAD: crate::sync::AtomicHandle<HANDLE> = crate::sync::AtomicHandle::null();

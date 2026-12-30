@@ -1,8 +1,10 @@
 //! Edit Desktop: where its parts are, what is chosen, and its movement.
 
 use aether_schema::widget_catalog::BUILTIN_WIDGETS;
+use crate::bar::{ITEMS, MODE_SPLIT, PILLS};
 use crate::bar_plan::Part;
-use crate::base_prelude::*;
+use crate::prefs::{MODE, ini_int};
+use crate::prelude::*;
 use super::bar_edit::{bar_part_of, bar_x_rect};
 use super::board::wg_id_for_pill;
 use super::calls::{along, hit_item, invalidate_pills};

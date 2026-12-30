@@ -30,6 +30,7 @@ pub mod quiet;
 pub mod snap;
 pub mod start;
 pub mod switcher;
+pub mod task_requests;
 pub mod taskbar_preview;
 pub mod tray;
 pub mod usb;

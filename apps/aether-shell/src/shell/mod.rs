@@ -4,14 +4,9 @@
 
 pub use aether_shell_core::{cal_oauth, qs_link, qs_ops};
 pub use aether_shell_rt::{
-    away,
-    base_prelude, calendar_sync, core_c1, hooks, island_host, lyrics,
-    media_worker, mica_base, monitors, nightlight, notch, notifications, pill_state, popups,
-    shell_downloads as downloads, shell_gfx_base, standalone, starting, state, sys_metrics,
-    theme_fade, widgets,
+    away, calendar_sync, hooks, island_host, lyrics, media_worker, monitors, nightlight, notch, notifications, popups, shell_downloads as downloads, standalone, starting, sys_metrics, theme_fade, widgets,
 };
 
-pub mod prelude;
 pub mod shell_mode;
 pub mod elevate;
 pub(crate) use aether_shell_core::foreign_menu;

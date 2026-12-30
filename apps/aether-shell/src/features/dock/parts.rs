@@ -1,15 +1,20 @@
 //! What stands on the taskbar: the list of its items, from the settings and the programs that run.
 
+use aether_shell_rt::bar::{
+    G_COUNT, G_LEFT, G_NOTE, G_TRAY, ITEMS, IT_APP, IT_BAT, IT_BELL, IT_CHEV, IT_CLOCK, IT_MEDIA_MAIN, IT_MEDIA_NEXT,
+    IT_MEDIA_PLAY, IT_MEDIA_PREV, IT_NET, IT_SEARCH, IT_START, IT_TASKVIEW, IT_TCLOCK, IT_USB, IT_VOL, Item, MAXITEMS,
+    MODE_SEGMENTED, NITEMS, PILLS, P_CLOCK, P_MEDIA, items_ensure,
+};
+use aether_shell_rt::battery::HAS_BAT;
+use aether_shell_rt::clock::{DATE_SHORT, TIME_TZ};
+use aether_shell_rt::drawing::{TF_SS, TF_TRAY, TF_XS, measure_text};
+use aether_shell_rt::media::MEDIA;
+use aether_shell_rt::prefs::{MODE, SMALL, TRAY_CLOCK, look, look_on};
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::session::USB_COUNT;
+use aether_shell_rt::win::sf;
 use crate::bar_fields::Look;
 use crate::bar_plan::Part;
-use crate::shell::core_c1::{APPS, MEDIA, TRAY_CLOCK, measure_text, sf};
-use crate::shell::prelude::*;
-use crate::shell::state::{
-    DATE_SHORT, G_COUNT, G_LEFT, G_NOTE, G_TRAY, HAS_BAT, IT_APP, IT_BAT, IT_BELL, IT_CHEV, IT_CLOCK,
-    IT_MEDIA_MAIN, IT_MEDIA_NEXT, IT_MEDIA_PLAY, IT_MEDIA_PREV, IT_NET, IT_SEARCH, IT_START, IT_TASKVIEW,
-    IT_TCLOCK, IT_USB, IT_VOL, MAXITEMS, MODE, MODE_SEGMENTED, NITEMS, P_CLOCK, P_MEDIA, SMALL, TF_SS,
-    TF_TRAY, TF_XS, TIME_TZ, USB_COUNT, look, look_on,
-};
 
 /// Does this program have the focus? An index outside the list doesn't.
 fn app_fg(i: i32) -> bool {
@@ -34,7 +39,7 @@ fn add_item(ty: i32, app: i32, group: i32, w: f32) {
     if n >= MAXITEMS {
         return;
     }
-    let w = if matches!(ty, crate::shell::state::IT_GAP | crate::shell::state::IT_LINE) { w } else { w + sf(crate::shell::state::BAR_SPACE.get() as f32) };
+    let w = if matches!(ty, aether_shell_rt::bar::IT_GAP | aether_shell_rt::bar::IT_LINE) { w } else { w + sf(aether_shell_rt::prefs::BAR_SPACE.get() as f32) };
     // the mark matches the focus at once; a new layout doesn't start its animation from zero
     let act = if ty == IT_APP && app >= 0 && app < apps_count() && app_fg(app) { 1.0 } else { 0.0 };
     ITEMS.borrow_mut()[n as usize] = Item { ty, app, group, pill: -1, x: 0.0, w, hov: 0.0, dx: 0.0, act };
@@ -77,8 +82,8 @@ pub(crate) fn app_w(i: i32, slot: f32) -> f32 {
 /// The apps: pinned ones, then those that only run (a group of their own when that is chosen).
 fn build_apps(slot: f32) {
     let split = match MODE.get() {
-        MODE_SEGMENTED => crate::shell::core_c1::ini_int("shell", "segrun", 1) != 0,
-        _ => crate::features::bar_place::dock_look() && crate::shell::core_c1::ini_int("shell", "dockrun", 1) != 0,
+        MODE_SEGMENTED => aether_shell_rt::prefs::ini_int("shell", "segrun", 1) != 0,
+        _ => crate::features::bar_place::dock_look() && aether_shell_rt::prefs::ini_int("shell", "dockrun", 1) != 0,
     };
     let napps = apps_count();
     for i in 0..napps {
@@ -91,7 +96,7 @@ fn build_apps(slot: f32) {
         for i in 0..napps {
             let (pin, nw) = app_pin_nw(i);
             if pin < 0 && nw > 0 {
-                add_item(IT_APP, i, crate::shell::state::G_RUN, app_w(i, slot));
+                add_item(IT_APP, i, aether_shell_rt::bar::G_RUN, app_w(i, slot));
             }
         }
     }
@@ -131,16 +136,16 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
         Part::Search if search_field() => (IT_SEARCH, sf(168.0)),
         Part::Search => (IT_SEARCH, slot),
         Part::Tasks => (IT_TASKVIEW, slot),
-        Part::Gap => (crate::shell::state::IT_GAP, sf(look(Look::GapLen) as f32)),
-        Part::Line => (crate::shell::state::IT_LINE, sf(13.0)),
-        Part::Stat => (crate::shell::state::IT_STAT, if look(Look::StatForm) == 1 { small("RAM") + sf(58.0) } else { small("100%") + small("RAM") + sf(24.0) }),
-        Part::Weather => (crate::shell::state::IT_WEATHER, crate::features::bar_place::tray_w() + measure_text("-38\u{B0}", TF_TRAY.borrow().as_ref()) + sf(8.0)),
+        Part::Gap => (aether_shell_rt::bar::IT_GAP, sf(look(Look::GapLen) as f32)),
+        Part::Line => (aether_shell_rt::bar::IT_LINE, sf(13.0)),
+        Part::Stat => (aether_shell_rt::bar::IT_STAT, if look(Look::StatForm) == 1 { small("RAM") + sf(58.0) } else { small("100%") + small("RAM") + sf(24.0) }),
+        Part::Weather => (aether_shell_rt::bar::IT_WEATHER, crate::features::bar_place::tray_w() + measure_text("-38\u{B0}", TF_TRAY.borrow().as_ref()) + sf(8.0)),
         Part::Hidden => (IT_CHEV, sf(if SMALL.get() { 24.0 } else { 28.0 })),
         Part::Keyboard => {
             if !crate::features::kbd::shown() {
                 return None;
             }
-            (crate::shell::state::IT_KBD, measure_text("WWW", TF_XS.borrow().as_ref()) + sf(12.0))
+            (aether_shell_rt::bar::IT_KBD, measure_text("WWW", TF_XS.borrow().as_ref()) + sf(12.0))
         }
         Part::Net => (IT_NET, crate::features::bar_place::net_slot_w()),
         Part::Sound if look_on(Look::VolPercent) => (IT_VOL, crate::features::bar_place::tray_w() + measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(4.0)),
@@ -167,7 +172,7 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
             if !crate::features::printers::should_show_icon() {
                 return None;
             }
-            (crate::shell::state::IT_PRINTER, crate::features::bar_place::tray_w() + sf(4.0))
+            (aether_shell_rt::bar::IT_PRINTER, crate::features::bar_place::tray_w() + sf(4.0))
         }
         Part::Bell => (IT_BELL, crate::features::bar_place::tray_w() + sf(2.0)),
         Part::Clock => {
@@ -176,9 +181,9 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
             let dw = if look_on(Look::ClockDay) { measure_text(DATE_SHORT.borrow().as_str(), TF_XS.borrow().as_ref()) } else { 0.0 };
             (IT_TCLOCK, tw.max(dw) + sf(20.0))
         }
-        Part::Bin => (crate::shell::state::IT_BIN, crate::features::bar_place::tray_w() + sf(2.0)),
-        Part::Desktop => (crate::shell::state::IT_DESKTOP, if look(Look::Corner) == 1 { sf(14.0) } else { crate::features::bar_place::tray_w() }),
-        Part::Title => (crate::shell::state::IT_TITLE, crate::shell::widgets::bar_app_w()),
+        Part::Bin => (aether_shell_rt::bar::IT_BIN, crate::features::bar_place::tray_w() + sf(2.0)),
+        Part::Desktop => (aether_shell_rt::bar::IT_DESKTOP, if look(Look::Corner) == 1 { sf(14.0) } else { crate::features::bar_place::tray_w() }),
+        Part::Title => (aether_shell_rt::bar::IT_TITLE, crate::shell::widgets::bar_app_w()),
         Part::Music | Part::Event | Part::Timer | Part::Speed => return crate::shell::widgets::bar_live_part(p),
     })
 }
@@ -204,7 +209,7 @@ fn slim_clock_w() -> f32 {
 /// The items of the taskbar, in the chosen order: parts before the apps form the left group, the others stand next to
 /// the tray.
 pub fn build_bottom() {
-    let order = crate::shell::state::BAR_ORDER.borrow().clone();
+    let order = aether_shell_rt::prefs::BAR_ORDER.borrow().clone();
     let order = if order.is_empty() { crate::bar_plan::default_order() } else { order };
     let mut group = G_NOTE;
     for (n, p) in order.into_iter().enumerate() {
@@ -214,15 +219,15 @@ pub fn build_bottom() {
         } else if p == Part::Second {
             // Switched off, its things stand next to the tray instead of getting lost.
             if crate::features::bar_place::second_edge().is_some() {
-                group = crate::shell::state::G_SECOND;
+                group = aether_shell_rt::bar::G_SECOND;
             }
         } else if crate::features::bar_place::bar_on(p) {
-            let stands = if group == crate::shell::state::G_SECOND { crate::features::bar_place::side_of(crate::shell::state::P_SECOND) } else { crate::features::bar_place::bar_side() } != 0;
+            let stands = if group == aether_shell_rt::bar::G_SECOND { crate::features::bar_place::side_of(aether_shell_rt::bar::P_SECOND) } else { crate::features::bar_place::bar_side() } != 0;
             if let Some((ty, mut w)) = bar_part(p, stands) {
-                if group == G_TRAY && p == Part::Clock && MODE.get() == crate::shell::state::MODE_SPLIT {
+                if group == G_TRAY && p == Part::Clock && MODE.get() == aether_shell_rt::bar::MODE_SPLIT {
                     w = slim_clock_w();
                 }
-                let group = if p == Part::Title { crate::shell::state::G_TITLE } else { group };
+                let group = if p == Part::Title { aether_shell_rt::bar::G_TITLE } else { group };
                 add_item(ty, if p.spacer() { n as i32 } else { -1 }, group, w);
             }
         }

@@ -5,18 +5,19 @@
 //! - Active ONLY when AetherRS runs as the desktop (`SHELL_MODE == true`): in side-by-side and Apps-only modes,
 //!   Windows' own notifications and printer tray icon handle this so nothing appears twice.
 
-use crate::shell::prelude::*;
-
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
-
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, RegisterDeviceNotificationW, TrackPopupMenu,
-    UnregisterDeviceNotification, DEV_BROADCAST_DEVICEINTERFACE_W, DEVICE_NOTIFY_WINDOW_HANDLE,
-    HDEVNOTIFY, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON,
+    AppendMenuW, CreatePopupMenu, DEVICE_NOTIFY_WINDOW_HANDLE, DEV_BROADCAST_DEVICEINTERFACE_W, DestroyMenu, HDEVNOTIFY,
+    MF_GRAYED, MF_SEPARATOR, MF_STRING, RegisterDeviceNotificationW, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, UnregisterDeviceNotification,
 };
+use aether_shell_rt::ids::WM_W12_PRINTER_UPD;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{DIR, SHELL_MODE};
+use aether_shell_rt::theme::LIGHT;
+use aether_shell_rt::win::MSG;
 
 /// Active queued print jobs across all printers (updated event-driven by the spooler watcher).
 static JOBS: AtomicU32 = AtomicU32::new(0);

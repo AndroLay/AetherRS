@@ -1,7 +1,10 @@
 //! The Calendar page.
 
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use crate::base_prelude::*;
+use crate::drawing::{TF_BS, TF_GLYPH_LG, TF_S, TF_XS, bt_card, fill_rr, glyph, rgba, text, wf_text_c};
+use crate::prelude::*;
+use crate::theme::PALETTE;
+use crate::win::sf;
 use super::ids::{NI_CAL_EV, NI_CAL_NEXT, NI_CAL_PREV, NI_CAL_TODAY};
 use super::parts::{nt_card, nt_fit, nt_hover};
 use super::state::NOTCH;

@@ -9,8 +9,8 @@ pub mod shortcuts;
 
 pub use actions::{is_on_top, set_on_top};
 
+use aether_shell_rt::win::MSG;
 use crate::features::{altdrag, kbd, quiet, snap};
-use crate::shell::prelude::MSG;
 
 /// Read the settings again. Also the start.
 pub fn reload() {

@@ -48,6 +48,12 @@ You want to change something and don't know where it is? This page answers that.
 | Battery panel | `apps/aether-shell/src/features/power/` |
 | Phone in Start (NectarLink) | `apps/aether-shell/src/features/nectarlink.rs` |
 | Wi-Fi panel | `apps/aether-shell/src/features/wifi/` |
+| What all parts of the desktop share: the user's settings | `crates/aether-shell-rt/src/settings.rs` (reads them), `crates/aether-shell-rt/src/prefs.rs` (their values) |
+| … drawing, colors, Mica, icons | `crates/aether-shell-rt/src/drawing.rs`, `crates/aether-shell-rt/src/theme.rs`, `crates/aether-shell-rt/src/mica.rs`, `crates/aether-shell-rt/src/icons.rs` |
+| … the programs in the taskbar, and which window is whose | `crates/aether-shell-rt/src/programs.rs`, `crates/aether-shell-rt/src/window_identity.rs` |
+| … volume, network, battery, clock, music | `crates/aether-shell-rt/src/volume.rs`, `crates/aether-shell-rt/src/network.rs`, `crates/aether-shell-rt/src/battery.rs`, `crates/aether-shell-rt/src/clock.rs`, `crates/aether-shell-rt/src/media.rs` |
+| Numbers of messages and timers | `crates/aether-shell-rt/src/ids.rs` |
+| What the shared part calls in the full shell | `crates/aether-shell-rt/src/hooks.rs`, `apps/aether-shell/src/shell/calls.rs` |
 | Night Light | `crates/aether-shell-rt/src/nightlight/` |
 | Notch | `crates/aether-shell-rt/src/notch` (see its README), `crates/aether-shell-rt/src/island_host.rs` |
 | Widgets, Edit Desktop | `crates/aether-shell-rt/src/widgets` (see its README) |

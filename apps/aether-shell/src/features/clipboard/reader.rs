@@ -1,15 +1,15 @@
 //! Reads the clipboard on a thread of its own. The program that copied may make the data only now, when it is asked for,
 //! and take its time or not answer at all. The taskbar must not wait for that.
 
-use aether_core::clipboard::{Open, CF_DIB, CF_UNICODETEXT};
-use aether_core::sync::MsgQueue;
 use windows::Win32::Foundation::HGLOBAL;
 use windows::Win32::System::DataExchange::{GetClipboardData, IsClipboardFormatAvailable, RegisterClipboardFormatW};
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
-
-use crate::shell::prelude::*;
-
-use super::state::{Found, Picture, MOST_PICTURE_BYTES, MOST_UNITS};
+use aether_core::clipboard::{CF_DIB, CF_UNICODETEXT, Open};
+use aether_core::sync::MsgQueue;
+use aether_shell_rt::ids::WM_W12_CLIP;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::MSG;
+use super::state::{Found, MOST_PICTURE_BYTES, MOST_UNITS, Picture};
 
 /// What a thread found, with the number it was asked with.
 type Answer = (u32, Option<Found>);

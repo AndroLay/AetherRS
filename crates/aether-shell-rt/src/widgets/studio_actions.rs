@@ -2,10 +2,15 @@
 
 use aether_core::few::SortFew;
 use aether_widget_sdk::{NO_POS, WidgetStyle};
+use crate::bar::{PILLS, WG_MODE, WG_PILL};
 use crate::bar_fields::{At, FIELDS, Kind};
 use crate::bar_plan::Part;
-use crate::base_prelude::*;
 use crate::dock_style::{self};
+use crate::prefs::ini_write;
+use crate::prelude::*;
+use crate::session::DIR;
+use crate::theme::LIGHT;
+use crate::win::{s, sf, sync_popup_menu_theme};
 use super::bar_edit::{bar_drag_begin, bar_note, bar_save, bar_settle, bar_setup, bar_shown};
 use super::bar_shelf::{SEC_BAR, bar_card_click, bar_cards, bar_reset};
 use super::board::{wg_scale, wg_slot_to_pill, widgets_save};
@@ -20,9 +25,7 @@ use super::moving::wg_set_edit_mode;
 use super::place::monitor_work_area_for;
 use super::refresh::invalidate_widget_by_id;
 use super::shelf_layout::{gallery_cards, gallery_section};
-use super::stage::{
-    edit_cursor, stage_changed, stage_follow, stage_make_room, stage_retitle, stage_sync, stage_wnd,
-};
+use super::stage::{edit_cursor, stage_changed, stage_follow, stage_make_room, stage_retitle, stage_sync, stage_wnd};
 use super::state::WG;
 use super::studio_layout::{
     SIDE_LEAST, STUDIO_SWATCHES, StudioHit, studio_active_widget_ids, studio_ensure_selected, studio_focus,

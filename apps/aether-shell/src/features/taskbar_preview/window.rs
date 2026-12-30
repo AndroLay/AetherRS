@@ -2,17 +2,19 @@
 //! Every `HTHUMBNAIL` is given back when its card or the window goes (zero DWM/GPU leaks).
 
 use windows::Win32::Graphics::Dwm::{
-    DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmSetWindowAttribute, DwmUnregisterThumbnail,
-    DwmUpdateThumbnailProperties, DWMWA_WINDOW_CORNER_PREFERENCE, DWM_THUMBNAIL_PROPERTIES,
-    DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION,
+    DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DwmQueryThumbnailSourceSize, DwmRegisterThumbnail,
+    DwmSetWindowAttribute, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
 };
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-
-use crate::shell::{other_windows, prelude::*};
-
-use super::state::{front_first, preview_layout, Anchor, Card, Open, MAX_TRACKED, MAX_VISIBLE};
-use super::update::Effect;
+use aether_shell_rt::bar::HOT;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::win::{HI, reg_class, s};
+use crate::shell::other_windows;
 use super::{view, with};
+use super::state::{Anchor, Card, MAX_TRACKED, MAX_VISIBLE, Open, front_first, preview_layout};
+use super::update::Effect;
 
 const CLASS: PCWSTR = w!("AetherRSTaskPreview");
 /// Runs all the time while the window is there, and looks whether the pointer still is.

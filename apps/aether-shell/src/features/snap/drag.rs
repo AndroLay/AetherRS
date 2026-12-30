@@ -1,8 +1,15 @@
 //! The bar with layouts at the top of the screen while a window is dragged, and the preview of where it will go.
 
-use crate::shell::prelude::*;
 use std::ffi::c_void;
 use std::mem::size_of;
+use aether_shell_rt::bar::layer_present;
+use aether_shell_rt::drawing::{BR, MEMDC, RT, TF_XSC, ensure_mem, fill_rr, rf, rgba, set_color, text};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::SHELL_MODE;
+use aether_shell_rt::theme::{LIGHT, PALETTE};
+use aether_shell_rt::win::{HI, s, sf};
+use aether_shell_rt::window_identity::is_task_window;
+
 // The prelude doesn't export Dwm.
 use super::slots::{is_zoomed, monitor_and_frame};
 use super::groups::frac_to_rect;
@@ -191,7 +198,7 @@ fn snap_paint_bar(bar: HWND, wr: RECT, hover: Option<(usize, usize)>, alpha: u8)
     fill_rr(0.0, 0.0, fw, fh, sf(14.0), bg, 1.0);
     if let Some(br_s) = BR.borrow().as_ref() {
         set_color(rim, 1.0);
-        let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
+        let rr = aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT {
             rect: rf(0.5, 0.5, fw - 0.5, fh - 0.5),
             radiusX: sf(14.0),
             radiusY: sf(14.0),
@@ -211,7 +218,7 @@ fn snap_paint_bar(bar: HWND, wr: RECT, hover: Option<(usize, usize)>, alpha: u8)
         if card_hot {
             if let Some(br_s) = BR.borrow().as_ref() {
                 set_color(pal.accent, 0.45);
-                let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
+                let rr = aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT {
                     rect: rf(cl + 0.5, top_y + 0.5, cl + card_w - 0.5, top_y + card_h - 0.5),
                     radiusX: sf(8.0),
                     radiusY: sf(8.0),
@@ -226,7 +233,7 @@ fn snap_paint_bar(bar: HWND, wr: RECT, hover: Option<(usize, usize)>, alpha: u8)
             fill_rr(zr.left, zr.top, zr.right, zr.bottom, sf(4.5), fill, if is_hot { 0.94 } else { 1.0 });
             if let Some(br_s) = BR.borrow().as_ref() {
                 set_color(if is_hot { rgba(255, 255, 255, 0.55) } else { zone_edge }, 1.0);
-                let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
+                let rr = aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT {
                     rect: rf(zr.left + 0.5, zr.top + 0.5, zr.right - 0.5, zr.bottom - 0.5),
                     radiusX: sf(4.5),
                     radiusY: sf(4.5),
@@ -286,7 +293,7 @@ pub(super) fn snap_paint_preview(prev: HWND, wr: RECT) {
     );
     if let Some(br_s) = BR.borrow().as_ref() {
         set_color(pal.accent, 0.85);
-        let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
+        let rr = aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT {
             rect: rf(inset + 1.0, inset + 1.0, fw - inset - 1.0, fh - inset - 1.0),
             radiusX: sf(12.0),
             radiusY: sf(12.0),

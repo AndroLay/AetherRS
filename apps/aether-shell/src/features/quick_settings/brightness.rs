@@ -1,23 +1,25 @@
 //! The brightness of the screen through WMI. A thread sets it, and only while the panel is open.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::Arc;
-
-use windows::core::BSTR;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize, CLSCTX_INPROC_SERVER,
-    COINIT_MULTITHREADED, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize,
+    EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
 };
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
-use windows::Win32::System::Variant::{VariantClear, VariantInit, VT_BSTR, VT_I2, VT_I4, VT_UI1};
+use windows::Win32::System::Variant::{VT_BSTR, VT_I2, VT_I4, VT_UI1, VariantClear, VariantInit};
 use windows::Win32::System::Wmi::{
-    IEnumWbemClassObject, IWbemClassObject, IWbemContext, IWbemLocator, IWbemServices, WbemLocator,
-    WBEM_FLAG_FORWARD_ONLY, WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE, WBEM_S_NO_ERROR,
+    IEnumWbemClassObject, IWbemClassObject, IWbemContext, IWbemLocator, IWbemServices, WBEM_FLAG_FORWARD_ONLY,
+    WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE, WBEM_S_NO_ERROR, WbemLocator,
 };
-
+use windows::core::BSTR;
+use aether_shell_rt::bar::{PAN, PANEL_OPEN, PN_QS};
+use aether_shell_rt::ids::WM_W12_BRI;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::w12_invalidate;
+use crate::features::panel_area::ids::PAN_DRAG;
 use super::with;
-use crate::shell::prelude::*;
 
 /// What the slider shows, and the thread that makes the screen follow.
 pub struct Brightness {

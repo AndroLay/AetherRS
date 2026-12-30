@@ -8,7 +8,11 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, S
 use windows::Win32::Graphics::Gdi::BLENDFUNCTION;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{NBOTTOM, PILLS};
+use aether_shell_rt::drawing::MEMDC;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::QUITTING;
+use aether_shell_rt::win::{HI, reg_class, w12_invalidate};
 
 #[derive(Clone, Copy)]
 struct Copy1 {
@@ -28,7 +32,7 @@ pub fn anchor_offset() -> (i32, i32) {
 }
 
 fn wanted() -> bool {
-    crate::shell::state::ALL_SCREENS.get()
+    aether_shell_rt::prefs::ALL_SCREENS.get()
 }
 
 /// The other screens may still have the space kept free from before: true until it was given back once.

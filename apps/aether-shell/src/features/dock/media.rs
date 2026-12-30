@@ -1,8 +1,9 @@
 //! The song on the taskbar: its picture and time, and an empty place when nothing plays.
 
+use aether_shell_rt::icons::icon_free;
+use aether_shell_rt::media::MEDIA;
+use aether_shell_rt::notch::notch_media;
 use crate::shell::media_worker;
-use crate::shell::core_c1::{MEDIA, icon_free};
-use crate::shell::prelude::*;
 
 /// When the shell ends: the GSMTC worker stops and the state is emptied.
 pub fn media_clear() {
@@ -26,12 +27,12 @@ pub fn media_clear() {
 /// Makes sure that the GSMTC worker (media_worker.rs) runs and takes over the snapshot that is there. T_MEDIA stops
 /// once the worker runs; when its thread couldn't start, T_MEDIA (3 s) tries again.
 pub fn media_tick() {
-    crate::shell::core_c1::media_tick_shared();
+    aether_shell_rt::media::media_tick_shared();
 }
 
 /// Takes over the GSMTC worker's snapshot into `MEDIA` (from WM_W12_MEDIAEV through `media_event`).
 pub fn media_apply() {
-    crate::shell::core_c1::media_apply_shared();
+    aether_shell_rt::media::media_apply_shared();
 }
 
 /// The media changed: a new layout, and the notch.

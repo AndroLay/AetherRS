@@ -1,11 +1,12 @@
 //! The desktop icons as they are now, and their sizes. Main thread only.
 
-use crate::shell::prelude::*;
-use std::collections::BTreeMap;
 use std::cell::{Ref, RefMut};
+use std::collections::BTreeMap;
 use std::time::Instant;
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::ILFree;
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::DESK;
 
 /// One desktop icon. `pidl` is relative to the Desktop (so also absolute) and belongs to this icon.
 pub(super) struct DeskIcon {

@@ -1,13 +1,15 @@
 //! The order of the windows at the bottom: desktop with icons, live wallpaper, shell window. Windows keeps the shell window at
 //! the very bottom, so the desktop moves to a window of its own above the wallpaper.
 
-use crate::shell::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetShellWindow, GetWindow, IsWindowVisible, SetWindowPos, GW_HWNDNEXT, HWND_BOTTOM, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    GW_HWNDNEXT, GetShellWindow, GetWindow, HWND_BOTTOM, IsWindowVisible, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+    SWP_NOSIZE, SetWindowPos,
 };
+use aether_shell_rt::prefs::DESK_LAYER;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{FULLSCREEN, SHELL_MODE};
 use super::windows::{alive, first_child, hw, next_sibling, st, visible, wallapps_active};
 
 /// True while `wallapps` itself is repositioning `live` / `tops` so `WM_WINDOWPOSCHANGING` allows our exact anchor.

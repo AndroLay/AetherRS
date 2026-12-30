@@ -1,14 +1,14 @@
 //! Text that is typed on a page: a new VPN, or the name and password of the hotspot.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_TAB};
-
 use aether_shell_core::secret::wipe;
-
+use aether_shell_rt::drawing::{TF_S, text};
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::sf;
+use super::{repaint, switches, vpn, with};
 use super::pages::*;
 use super::parts::*;
 use super::state::State;
-use super::{repaint, switches, vpn, with};
-use crate::shell::prelude::*;
 
 const FIELD: i32 = 870; // text fields, 870..=874
 const SAVE: i32 = 882;

@@ -1,13 +1,15 @@
 //! The window with the icons: pointer, keys, clicks, and the wait while a program shows its icon's menu.
 
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-
+use aether_shell_rt::bar::FLY;
+use aether_shell_rt::ids::WM_W12_RENDER;
+use aether_shell_rt::mica::mica_moved;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::{HI, w12_invalidate};
 use crate::shell::hooks::tb;
-use crate::shell::prelude::*;
-
+use super::{view, with};
 use super::effects::{close_flyout, run, window_of};
 use super::update::click_messages;
-use super::{view, with};
 
 /// Looks whether the user went somewhere else while a program's menu is open.
 const T_MENU: usize = 7;

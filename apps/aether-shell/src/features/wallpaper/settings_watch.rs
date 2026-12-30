@@ -8,7 +8,9 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::Threading::{
     CreateEventW, INFINITE, RegisterWaitForSingleObject, UnregisterWait, WT_EXECUTEONLYONCE,
 };
-use crate::shell::prelude::*;
+use aether_shell_rt::ids::WM_W12_WALLCHG;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::MSG;
 
 static WALL_KEY: SyncCell<Cell<HKEY>> = SyncCell::new(Cell::new(HKEY(std::ptr::null_mut())));
 static WALL_EV: SyncCell<Cell<HANDLE>> = SyncCell::new(Cell::new(HANDLE(std::ptr::null_mut())));

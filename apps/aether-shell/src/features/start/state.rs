@@ -1,7 +1,7 @@
 //! What more than one part of Start needs.
 
-use crate::shell::prelude::*;
-use super::quick_links::QuickLinkItem;
+use aether_shell_rt::prelude::*;
+use crate::search::W12SearchFields;
 use super::all_apps::{StAllAppRef, StAllRowMeta};
 use super::folders::FolderState;
 use super::home::ListState;
@@ -10,6 +10,7 @@ use super::index::StIdx;
 use super::phone::PhoneState;
 use super::pin_drag::PinDragState;
 use super::power::PowerState;
+use super::quick_links::QuickLinkItem;
 use super::results::ResultState;
 use super::scroll::ScrollState;
 
@@ -85,3 +86,12 @@ impl Start {
 
 /// There is one Start. Only the UI thread uses it.
 pub(super) static START: SyncCell<Start> = SyncCell::new(Start::new());
+
+pub(super) const FS_MAXHITS: i32 = 20;
+pub(super) const FS_PATH: i32 = 1024;
+pub(super) static FS_GEN: crate::sync::AtomicI32Cell = crate::sync::AtomicI32Cell::new(0);
+pub(super) static FS_RUNNING: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(false);
+pub static ST_ALL_APPS_MODE: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
+pub static ST_HITS_Q: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
+pub static ST_Q_LEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
+pub static ST_NL_ICON_TRIED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));

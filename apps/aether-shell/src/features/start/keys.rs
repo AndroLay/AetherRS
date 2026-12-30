@@ -1,13 +1,14 @@
 //! Typing and the other keys.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{PANEL_OPEN, PN_START};
+use aether_shell_rt::prelude::*;
 use super::home::{start_build_lists, start_reset};
 use super::home_keys::{HOME_REC_MAX, HomeDir, home_app_at, home_nav};
 use super::open::{st_open_hit, start_pick};
 use super::results::START_MAXQ;
 use super::run_mode::{run_mode_key, run_mode_typed};
 use super::scroll::all_scroll_to;
-use super::state::START;
+use super::state::{START, ST_Q_LEN};
 
 /// A typed character. `start_key` handles Enter, Backspace and Esc.
 pub fn start_char(ch: u16) {

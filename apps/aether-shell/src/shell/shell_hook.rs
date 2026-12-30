@@ -1,7 +1,10 @@
 //! What Windows says about the windows of other programs (`WM_SHELLHOOK`).
 
 use std::ffi::c_void;
-use super::prelude::*;
+use aether_shell_rt::bar::{ITEMS, IT_APP, NBOTTOM, NITEMS, PILLS};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::window_identity::is_task_window;
 
 /// HSHELL_FLASH (0x8006) and HSHELL_RUDEAPPACTIVATED (0x8004) are missing in windows 0.61.3.
 const HSHELL_FLASH_W12: usize = 0x8006;

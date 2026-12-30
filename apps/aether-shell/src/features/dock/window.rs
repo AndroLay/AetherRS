@@ -2,8 +2,22 @@
 
 use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use aether_shell_rt::bar::{
+    HOT, ITEMS, IT_APP, IT_START, IT_VOL, MAXITEMS, MAXPILLS, MODE_SEGMENTED, NBOTTOM, NITEMS, P_TOP, WG_HOVER, WG_MODE,
+    WG_PILL,
+};
+use aether_shell_rt::drawing::create_formats;
+use aether_shell_rt::ids::WM_W12_RENDER;
+use aether_shell_rt::mica::mica_moved;
+use aether_shell_rt::prefs::MODE;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::reload_icons;
+use aether_shell_rt::session::SHELL_MODE;
+use aether_shell_rt::widgets::{wg_down, wg_drag, wg_in_grip, wg_menu, wg_step, wg_up, widget_click};
+use aether_shell_rt::win::{DPI, s, sf, w12_invalidate};
+use crate::features::dock::state::{DOCK_HX, DRAG_CAND, DRAG_ITEM, DRAG_ON, TRACKING};
 use crate::shell::points::{lp_x, lp_y};
-use crate::shell::prelude::*;
+
 /// Command line of process `pid` (re-exported from `aether_core::proc`).
 pub use aether_core::proc::process_cmdline;
 
@@ -70,16 +84,16 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_MOUSEMOVE => {
             if (pi == 0 && crate::features::bar_place::dock_look())
-                || (pi < NBOTTOM && (MODE.get() == MODE_SEGMENTED || crate::shell::state::BAR_ZOOM.get() > 0))
+                || (pi < NBOTTOM && (MODE.get() == MODE_SEGMENTED || aether_shell_rt::prefs::BAR_ZOOM.get() > 0))
             {
                 // Track live cursor coordinate along the taskbar for rim shine & macOS wave magnification.
                 let nx = crate::features::bar_place::along(pi, lp_x(lp), lp_y(lp)) as f32;
                 let hx = DOCK_HX.get();
-                let hp = crate::shell::state::DOCK_HPILL.get();
+                let hp = crate::features::dock::state::DOCK_HPILL.get();
                 if hp != pi || hx < 0.0 || (nx - hx).abs() > sf(1.0) {
-                    crate::shell::state::DOCK_HPILL.set(pi);
+                    crate::features::dock::state::DOCK_HPILL.set(pi);
                     DOCK_HX.set(nx);
-                    if crate::shell::state::BAR_ZOOM.get() == 2 {
+                    if aether_shell_rt::prefs::BAR_ZOOM.get() == 2 {
                         super::anim::start_anim();
                     }
                     let _ = w12_invalidate(h, None, false);
@@ -164,10 +178,10 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 WG_HOVER.set(-1);
                 let _ = w12_invalidate(h, None, false);
             }
-            if crate::shell::state::DOCK_HPILL.get() == pi && DOCK_HX.get() >= 0.0 {
-                crate::shell::state::DOCK_HPILL.set(-1);
+            if crate::features::dock::state::DOCK_HPILL.get() == pi && DOCK_HX.get() >= 0.0 {
+                crate::features::dock::state::DOCK_HPILL.set(-1);
                 DOCK_HX.set(-1.0);
-                if crate::shell::state::BAR_ZOOM.get() == 2 {
+                if aether_shell_rt::prefs::BAR_ZOOM.get() == 2 {
                     super::anim::start_anim();
                 }
                 let _ = w12_invalidate(h, None, false);
@@ -292,7 +306,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             };
             if ty == IT_APP {
                 super::menus::app_menu(h, pt, app);
-            } else if ty == crate::shell::state::IT_PRINTER {
+            } else if ty == aether_shell_rt::bar::IT_PRINTER {
                 crate::features::printers::menu(pt.x, pt.y, true);
             } else if ty == IT_START && SHELL_MODE.get() {
                 crate::features::winx::menu(Some(h)); // shell mode: the Win+X menu above Start

@@ -1,9 +1,24 @@
 //! One picture of Start: header, left column, footer.
 
-use crate::shell::prelude::*;
+use aether_shell_rt::drawing::{
+    BR, DW, RT, TF_B, TF_GLYPH, TF_GLYPH_MD, TF_GLYPH_SM, TF_S, TF_SS, TF_SSC, TF_SUB, TF_XS, TF_XSC, fill_rr, glyph,
+    rf, set_color, stroke_rr, text,
+};
+use aether_shell_rt::icons::draw_icon_at;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::{s, sf};
+use crate::features::panel_area::{pan_hit, pan_hover};
+use crate::features::panel_area::ids::{
+    PAN_HOV, PAN_ID_START_ALL_APP, PAN_ID_START_ALL_MENU, PAN_ID_START_ALL_PIN, PAN_ID_START_ALPHA, PAN_ID_START_FILTER,
+    PAN_ID_START_FOOT_DL, PAN_ID_START_FOOT_DOCS, PAN_ID_START_FOOT_EXP, PAN_ID_START_FOOT_PIC, PAN_ID_START_GEAR,
+    PAN_ID_START_LOCK, PAN_ID_START_PIN, PAN_ID_START_PIN_ADD, PAN_ID_START_PIN_EXPAND, PAN_ID_START_POWER,
+    PAN_ID_START_Q, PAN_ID_START_REC, PAN_ID_START_SIDE_COLLAPSE, PAN_ID_START_USER, PAN_ID_START_VIEW_MODE, PAN_MARGIN,
+};
 use super::all_apps::{
-    ALPHA_LABELS, StAllAppRef, app_category_name, filtered_all_indices, is_all_row_pinned,
-    st_all_app_with_name, st_all_apps_ensure,
+    ALPHA_LABELS, StAllAppRef, app_category_name, filtered_all_indices, is_all_row_pinned, st_all_app_with_name,
+    st_all_apps_ensure,
 };
 use super::draw_results::{st_preview, st_res_row, start_query_draw};
 use super::folders::{PinFolder, start_folder_cell, start_folder_popup_draw};
@@ -14,7 +29,7 @@ use super::icons::{draw_all_app_icon, start_icon_want};
 use super::index::ST_IDX_BUSY;
 use super::power::start_power_menu;
 use super::scroll::unified_max_scroll;
-use super::state::START;
+use super::state::{START, ST_Q_LEN};
 
 pub(super) fn pt2(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }

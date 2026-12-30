@@ -8,13 +8,19 @@ use windows::Win32::Graphics::Imaging::IWICBitmapSource;
 use windows::Win32::System::Com::{CoTaskMemFree, IBindCtx};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, FOLDERID_AppsFolder, FOLDERID_CommonPrograms, FOLDERID_Programs, IEnumShellItems,
-    IShellItem, IShellItem2, KF_FLAG_DEFAULT, SHCNRF_SOURCE, SHChangeNotifyEntry, SHChangeNotifyRegister,
-    SHGetKnownFolderIDList, SHGetKnownFolderItem, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    BHID_EnumItems, FOLDERID_AppsFolder, FOLDERID_CommonPrograms, FOLDERID_Programs, IEnumShellItems, IShellItem,
+    IShellItem2, KF_FLAG_DEFAULT, SHCNRF_SOURCE, SHChangeNotifyEntry, SHChangeNotifyRegister, SHGetKnownFolderIDList,
+    SHGetKnownFolderItem, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON, PrivateExtractIconsW};
 use windows::core::{Interface, PCWSTR, PWSTR};
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::{PAN, PANEL_OPEN, PN_START};
+use aether_shell_rt::icons::{Icon, icon_free, icon_from_hicon};
+use aether_shell_rt::ids::{T_APPIDX_DEBOUNCE, WM_W12_APPIDX, WM_W12_STARTNOTIFY};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::PK_TARGET;
+use aether_shell_rt::win::{MSG, set_timer, trim_soon, w12_invalidate};
+use crate::search::{W12SearchFields, w12_search_build_fields};
 use super::pins_watch::sort_out_pins;
 use super::results::st_search;
 use super::state::{START, ST_APP_INDEX_MAX};

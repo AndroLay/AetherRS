@@ -2,10 +2,17 @@
 
 use std::time::{Duration, Instant};
 use windows::Win32::System::SystemServices::{
-    APPCOMMAND_MEDIA_NEXTTRACK, APPCOMMAND_MEDIA_PLAY_PAUSE, APPCOMMAND_MEDIA_PREVIOUSTRACK,
-    APPCOMMAND_VOLUME_DOWN, APPCOMMAND_VOLUME_MUTE, APPCOMMAND_VOLUME_UP,
+    APPCOMMAND_MEDIA_NEXTTRACK, APPCOMMAND_MEDIA_PLAY_PAUSE, APPCOMMAND_MEDIA_PREVIOUSTRACK, APPCOMMAND_VOLUME_DOWN,
+    APPCOMMAND_VOLUME_MUTE, APPCOMMAND_VOLUME_UP,
 };
-use super::prelude::*;
+use aether_shell_rt::bar::{IT_VOL, PANEL_OPEN};
+use aether_shell_rt::ids::WM_W12_VOLKEY;
+use aether_shell_rt::media::media_cmd;
+use aether_shell_rt::notch::notch_volume;
+use aether_shell_rt::prefs::{ini_int, ini_string};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::volume::{EP_VOL, MUTE, VOL};
+use aether_shell_rt::win::MSG;
 use super::start_key::invalidate_pan;
 
 /// `FAPPCOMMAND_MASK` (winuser.h), missing in windows 0.61.3.
@@ -76,7 +83,7 @@ pub fn shell_app_command(cmd: i32, dev: u32) -> bool {
         if app_cmd_skip_allowed() {
             media_cmd(0, src);
         } else {
-            super::shell_gfx_base::media_log(0, "appcommand (diblokir)");
+            aether_shell_rt::media::media_log(0, "appcommand (diblokir)");
         }
         true
     } else if c == APPCOMMAND_MEDIA_PLAY_PAUSE.0 {
@@ -86,7 +93,7 @@ pub fn shell_app_command(cmd: i32, dev: u32) -> bool {
         if app_cmd_skip_allowed() {
             media_cmd(2, src);
         } else {
-            super::shell_gfx_base::media_log(2, "appcommand (diblokir)");
+            aether_shell_rt::media::media_log(2, "appcommand (diblokir)");
         }
         true
     } else {

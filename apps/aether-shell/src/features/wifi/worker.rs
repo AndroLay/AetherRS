@@ -2,19 +2,19 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
-
 use windows::Win32::NetworkManagement::WiFi::{
-    wlan_connection_mode_profile, wlan_interface_state_connected, wlan_notification_acm_connection_attempt_fail,
-    wlan_notification_acm_connection_complete, wlan_notification_acm_disconnected, wlan_notification_acm_scan_complete,
-    wlan_notification_acm_scan_fail, DOT11_BSS_TYPE, L2_NOTIFICATION_DATA, WLAN_CONNECTION_PARAMETERS, WLAN_INTERFACE_INFO,
-    WLAN_INTERFACE_INFO_LIST, WLAN_NOTIFICATION_SOURCE_ACM,
+    DOT11_BSS_TYPE, L2_NOTIFICATION_DATA, WLAN_CONNECTION_PARAMETERS, WLAN_INTERFACE_INFO, WLAN_INTERFACE_INFO_LIST,
+    WLAN_NOTIFICATION_SOURCE_ACM, wlan_connection_mode_profile, wlan_interface_state_connected,
+    wlan_notification_acm_connection_attempt_fail, wlan_notification_acm_connection_complete,
+    wlan_notification_acm_disconnected, wlan_notification_acm_scan_complete, wlan_notification_acm_scan_fail,
 };
 use windows::Win32::System::Threading::{CreateEventW, ResetEvent, SetEvent, WaitForSingleObject};
-
+use aether_shell_rt::ids::WM_W12_WLAN;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::MSG;
+use crate::wide::{pcw, to_wide_z};
 use super::state::{Cmd, Found, Request};
 use super::wlan::*;
-use crate::shell::prelude::*;
-use crate::wide::{pcw, to_wide_z};
 
 /// Shared with the notification callback; read across threads.
 struct Context {

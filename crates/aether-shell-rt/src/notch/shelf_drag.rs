@@ -1,12 +1,10 @@
 //! Dragging files into the notch and out of it (OLE).
 
 use std::path::Path;
-use windows::Win32::Foundation::{
-    DV_E_FORMATETC, E_NOTIMPL, E_POINTER, OLE_E_ADVISENOTSUPPORTED, POINTL, S_FALSE, S_OK,
-};
+use windows::Win32::Foundation::{DV_E_FORMATETC, E_NOTIMPL, E_POINTER, OLE_E_ADVISENOTSUPPORTED, POINTL, S_FALSE, S_OK};
 use windows::Win32::System::Com::{
-    DATADIR_GET, DVASPECT_CONTENT, FORMATETC, IAdviseSink, IDataObject, IDataObject_Impl, IEnumFORMATETC,
-    IEnumSTATDATA, STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL,
+    DATADIR_GET, DVASPECT_CONTENT, FORMATETC, IAdviseSink, IDataObject, IDataObject_Impl, IEnumFORMATETC, IEnumSTATDATA,
+    STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows::Win32::System::Ole::{
@@ -21,7 +19,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GUI_INMOVESIZE, GetGUIThreadInfo};
 use windows::core::{BOOL, Error as WinError, implement};
-use crate::base_prelude::*;
+use crate::prelude::*;
 use super::ids::{NI_SHELF_DRAG_ALL, NI_SHELF_ITEM, NTT_SHELF};
 use super::open::{nt_open, nt_open_for_drop};
 use super::parts::nt_inval;

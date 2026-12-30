@@ -5,25 +5,25 @@
 //! they never show up in the video. Frames are grabbed on a worker thread at 30 fps (with the mouse
 //! pointer drawn in) and encoded by Media Foundation, with system sound and/or the microphone. Files go to Videos\Screen Recordings, like Windows.
 
-use crate::shell::prelude::*;
-use super::encode::{clock_now, Encoder, Mixer};
-use aether_core::canvas::{Canvas, Color as CColor, Font as CFont, Rect as CRect};
 use std::ffi::c_void;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute,
 };
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::UI::HiDpi::{
-    GetDpiForMonitor, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-    MDT_EFFECTIVE_DPI,
-};
-use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize};
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Videos, KNOWN_FOLDER_FLAG};
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI, SetThreadDpiAwarenessContext,
+};
+use windows::Win32::UI::Shell::{FOLDERID_Videos, KNOWN_FOLDER_FLAG, SHGetKnownFolderPath};
+use aether_core::canvas::{Canvas, Color as CColor, Font as CFont, Rect as CRect};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::win::HI;
+use super::encode::{Encoder, Mixer, clock_now};
 
 const BAR_W: f32 = 316.0;
 const BAR_H: f32 = 48.0;
@@ -216,8 +216,8 @@ fn open_bar(area: RECT) -> bool {
             scale,
             phase: Phase::Ready,
             hover: 0,
-            sound: crate::shell::core_c1::ini_int("capture", "rec_sound", 1) != 0,
-            mic: crate::shell::core_c1::ini_int("capture", "rec_mic", 0) != 0,
+            sound: aether_shell_rt::prefs::ini_int("capture", "rec_sound", 1) != 0,
+            mic: aether_shell_rt::prefs::ini_int("capture", "rec_mic", 0) != 0,
             started: None,
             stop: Arc::new(AtomicBool::new(false)),
             discard: Arc::new(AtomicBool::new(false)),
@@ -350,7 +350,7 @@ fn press(h: HWND, id: i32) {
                 }
             });
             if let Some((key, on)) = set {
-                let _ = crate::shell::core_c1::ini_write("capture", key, if on { "1" } else { "0" });
+                let _ = aether_shell_rt::prefs::ini_write("capture", key, if on { "1" } else { "0" });
             }
         }
         (Some(Phase::Ready | Phase::Countdown(_)), BTN_SIDE) => {

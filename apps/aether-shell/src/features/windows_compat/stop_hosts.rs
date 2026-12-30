@@ -1,14 +1,17 @@
 //! stopHosts= in [shell] of settings.ini: only in shell mode, called every 10 s from the T_STATUS timer.
-use crate::shell::prelude::*;
-
 use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::System::Threading::{
-    GetCurrentProcessId, OpenProcess, TerminateProcess, PROCESS_TERMINATE,
+use windows::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+use aether_shell_rt::prefs::ini_string;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::session::{SHELL_MODE, explorer_up};
+use crate::stophosts::{
+    W12STOP_COUNT, W12STOP_DISABLE, W12STOP_LIMIT, W12STOP_TERMINATE, W12StopState, w12_stop_decide, w12_stop_index,
+    w12_stop_name, w12_stop_parse, w12_stop_reset,
 };
 
 /// The first `W12StopState`; a constant, so that it can be used in a static.

@@ -1,21 +1,20 @@
 //! Network messages in the notch: Wi-Fi/Ethernet connected or disconnected, network lost, "connected, but no
 //! internet" and "internet is back".
 //! Where the state comes from:
-//! - kind of connection: `net_update` (core_c1, NotifyIpInterfaceChange -> WM_NETCHG);
+//! - kind of connection: `net_update` (aether_shell_rt::network, NotifyIpInterfaceChange -> WM_NETCHG);
 //! - internet: INetworkListManager::GetConnectivity (NCSI, the same as Windows' network icon), checked 5 s after a
 //!   network change and then every 60 s (15 s while there is no internet).
 
 use std::cell::Cell;
-
 use windows::Win32::Networking::NetworkListManager::{
-    INetworkListManager, NetworkListManager, NLM_CONNECTIVITY_IPV4_INTERNET, NLM_CONNECTIVITY_IPV6_INTERNET,
+    INetworkListManager, NLM_CONNECTIVITY_IPV4_INTERNET, NLM_CONNECTIVITY_IPV6_INTERNET, NetworkListManager,
 };
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
-
-use crate::shell::core_c1::set_timer;
-use crate::shell::notch::notch_alert;
-use crate::shell::state::{NET, NET_BOTH, NET_ETH, NET_NONE, NET_WIFI, T_NETCHK};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
+use aether_shell_rt::ids::T_NETCHK;
+use aether_shell_rt::network::{NET, NET_BOTH, NET_ETH, NET_NONE, NET_WIFI};
+use aether_shell_rt::win::set_timer;
 use crate::log::log;
+use crate::shell::notch::notch_alert;
 use crate::sync::SyncCell;
 
 const G_WIFI: u16 = 0xE701;

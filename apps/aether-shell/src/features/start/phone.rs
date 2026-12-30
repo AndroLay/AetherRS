@@ -4,10 +4,16 @@ use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
-use crate::shell::prelude::*;
+use aether_shell_rt::drawing::{TF_B, TF_GLYPH, TF_SC, TF_SSC, TF_XS, fill_rr, glyph, rgba, stroke_rr, text};
+use aether_shell_rt::icons::{Icon, icon_from_parsing_name};
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::{s, sf};
+use crate::features::panel_area::pan_hover;
+use crate::features::panel_area::ids::{PAN_ID_START_NL, PAN_ID_START_PHONE};
 use super::draw::st_text_wrap;
 use super::results::st_wide_to_string;
-use super::state::START;
+use super::state::{START, ST_NL_ICON_TRIED};
 
 /// The phone (NectarLink).
 pub(super) struct PhoneState {

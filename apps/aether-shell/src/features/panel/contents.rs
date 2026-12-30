@@ -1,10 +1,13 @@
 //! Which content is in the panel. The window asks here instead of knowing each of them.
 //! After everything that the person did, `serve` does what the content asked for.
 
+use aether_shell_rt::bar::{PANEL_OPEN, PN_BATT, PN_CAL, PN_QS, PN_START, PN_WIFI};
+use aether_shell_rt::ids::{T_NL, T_NL_ICON};
+use aether_shell_rt::session::FULLSCREEN_START_PEEK;
+use aether_shell_rt::win::kill_timer;
 use crate::features::{calendar, power, wifi};
 use crate::features::quick_settings::{self, pages};
 use crate::features::start::{start_activate, start_draw, start_measure, start_reset, start_wheel};
-use crate::shell::prelude::*;
 use super::serve;
 
 pub(super) fn draw(w: f32, h: f32) {

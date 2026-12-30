@@ -10,23 +10,22 @@
 //! Strictly ZERO static imports of full-shell modules (`features`, `shell`).
 
 use std::sync::atomic::{AtomicPtr, Ordering};
-
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::Imaging::IWICBitmapSource;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsIconic, PostMessageW, SetForegroundWindow, ShowWindow, HMENU, SW_RESTORE, SW_SHOWNORMAL,
+    HMENU, IsIconic, PostMessageW, SW_RESTORE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindow,
 };
-
-use super::core_c1::{s, set_timer};
-use super::state::{
-    DIR, EP_VOL, FILES_OWN, MSG, MUTE, SHELL_MODE, SMALL, T_CLOCK, WM_W12_VOLKEY,
-};
+use windows::core::PCWSTR;
 use crate::reg;
+use crate::ids::{T_CLOCK, WM_W12_VOLKEY};
+use crate::prefs::{FILES_OWN, SMALL};
+use crate::session::{DIR, SHELL_MODE};
+use crate::volume::{EP_VOL, MUTE};
 use crate::wide::{pcw, to_wide_z};
+use crate::win::{MSG, s, set_timer};
 
 // ---------------------------------------------------------------------------
 // Lean standalone-safe Win32 helpers (zero dependency on the shell)
@@ -41,7 +40,7 @@ pub fn dnd_is_on() -> bool {
 /// Height of the slim upper bar in "Top bar and dock" mode.
 #[inline]
 pub fn slim_h() -> i32 {
-    s(if SMALL.get() { 32.0 } else { 38.0 } * (super::state::TOP_SIZE.get() as f32 / 100.0)).max(s(32.0))
+    s(if SMALL.get() { 32.0 } else { 38.0 } * (crate::prefs::TOP_SIZE.get() as f32 / 100.0)).max(s(32.0))
 }
 
 /// High-contrast ink color (white or dark ink) over a colored accent fill.
@@ -73,7 +72,7 @@ pub fn vol_key_post(cmd: u32) {
 /// Arm `T_CLOCK` to fire on the next second (if seconds shown) or next minute boundary.
 pub fn arm_clock() {
     let st = unsafe { GetLocalTime() };
-    if super::state::look_on(crate::bar_fields::Look::ClockSec) && !super::away::now() {
+    if crate::prefs::look_on(crate::bar_fields::Look::ClockSec) && !super::away::now() {
         let wait = (1000 - st.wMilliseconds as i32 + 25).max(50) as u32;
         set_timer(T_CLOCK, wait);
     } else {
@@ -210,6 +209,7 @@ pub struct ShellCalls {
     pub mica_load: fn() -> bool,
     pub media_apply: fn(),
     pub panel_toggle: fn(i32, i32, i32),
+    pub panel_close: fn(),
     pub hk_toast: fn(&str, u16),
     pub wallapps_live_here: fn() -> bool,
     pub action_run: fn(&str),
@@ -263,6 +263,7 @@ impl ShellCalls {
         mica_load: || false,
         media_apply: || {},
         panel_toggle: |_, _, _| {},
+        panel_close: || {},
         hk_toast: |_, _| {},
         wallapps_live_here: || false,
         action_run: |_| {},
@@ -374,7 +375,7 @@ pub struct TaskbarHooks {
     pub draw_net: fn(f32, f32),
     pub draw_task_view: fn(f32, f32, f32),
     /// The visible part of a taskbar window on the screen.
-    pub bar_rect: fn(i32, &super::pill_state::Pill) -> windows::Win32::Foundation::RECT,
+    pub bar_rect: fn(i32, &crate::bar::Pill) -> windows::Win32::Foundation::RECT,
     /// Draws one part by itself, as it looks on the taskbar: (part, x, width, height).
     pub draw_part: fn(crate::bar_plan::Part, f32, f32, f32),
 }
@@ -405,11 +406,11 @@ fn standalone_invalidate_widget_pills(_bottom: bool, top: bool) {
     if !top {
         return;
     }
-    let pills = super::pill_state::PILLS.borrow();
-    for pi in (super::state::P_SYS as usize)..pills.len() {
+    let pills = crate::bar::PILLS.borrow();
+    for pi in (crate::bar::P_SYS as usize)..pills.len() {
         let h = pills[pi].h;
         if !h.0.is_null() {
-            super::core_c1::w12_invalidate(h, None, false);
+            crate::win::w12_invalidate(h, None, false);
         }
     }
 }
@@ -437,6 +438,7 @@ fn standalone_track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i3
 #[inline] pub fn bar_h() -> i32 { (table().shell.bar_h)() }
 #[inline] pub fn mica_load() -> bool { (table().shell.mica_load)() }
 #[inline] pub fn media_apply() { (table().shell.media_apply)(); }
+#[inline] pub fn panel_close() { (table().shell.panel_close)(); }
 #[inline] pub fn panel_toggle(kind: i32, x: i32, y: i32) { (table().shell.panel_toggle)(kind, x, y); }
 #[inline] pub fn hk_toast(msg: &str, glyph: u16) { (table().shell.hk_toast)(msg, glyph); }
 #[inline] pub fn wallapps_live_here() -> bool { (table().shell.wallapps_live_here)() }

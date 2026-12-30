@@ -1,6 +1,8 @@
 //! Edit Desktop: the small live picture of the desktop in the middle, and the window around it.
 
-use crate::base_prelude::*;
+use crate::bar::{NBOTTOM, PILLS};
+use crate::prelude::*;
+use crate::win::{HI, reg_class, s, sf};
 use super::bar_edit::{bar_edit_move, bar_edit_up};
 use super::bar_shelf::SEC_BAR;
 use super::board::wg_idx;
@@ -12,8 +14,8 @@ use super::studio_actions::{
     studio_point_in_panels, studio_scroll_at, studio_style_keep,
 };
 use super::studio_layout::{
-    StudioHit, studio_focus_at, studio_repaint, studio_reset_state, studio_select_pill,
-    studio_stage_pose_live, studio_step_anims,
+    StudioHit, studio_focus_at, studio_repaint, studio_reset_state, studio_select_pill, studio_stage_pose_live,
+    studio_step_anims,
 };
 use super::studio_paint::studio_paint;
 

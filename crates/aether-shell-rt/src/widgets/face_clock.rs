@@ -2,7 +2,11 @@
 
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use crate::widget_logic as wl;
-use crate::base_prelude::*;
+use crate::clock::{TIME, TZ};
+use crate::drawing::{RT, TF_GLYPH_SM, fill_rr, glyph, measure_text, rf, rgba, text};
+use crate::prelude::*;
+use crate::session::QUITTING;
+use crate::win::sf;
 use super::kit::{Al, BOLD, Cx, ORANGE, REG, SEMI, TEAL, THIN, arc, col, disc, fade, gauge, path, wf};
 use super::refresh::invalidate_widget_by_id;
 
@@ -349,7 +353,7 @@ pub(super) fn x_analog(c: &mut Cx) {
 fn world_cities() -> Vec<crate::places::Place> {
     (0..4)
         .filter_map(|i| {
-            let set = crate::core_c1::ini_string("widgets", &format!("clock{}", i + 1), wl::WORLD_DEFAULT[i], 200);
+            let set = crate::prefs::ini_string("widgets", &format!("clock{}", i + 1), wl::WORLD_DEFAULT[i], 200);
             crate::places::resolve(&set).or_else(|| crate::places::resolve(wl::WORLD_DEFAULT[i]))
         })
         .collect()

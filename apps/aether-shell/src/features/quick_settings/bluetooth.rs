@@ -1,12 +1,17 @@
 //! The Bluetooth page: devices, pairing with a PIN or a code, and looking for new ones.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN};
-
+use aether_shell_rt::drawing::{
+    TF_BS, TF_GLYPH, TF_GLYPH_SM, TF_S, TF_SUB, TF_T2, TF_XS, TF_XSC, fill_rr, glyph, rgba, stroke_rr, text,
+};
+use aether_shell_rt::theme::PALETTE;
+use aether_shell_rt::win::sf;
+use crate::features::panel_area::{pan_down, pan_hit, pan_hover};
+use crate::features::panel_area::ids::PAN_HOV;
+use crate::shell::qs_ops::{self, BtAuthKind};
+use super::{radio, with};
 use super::pages::*;
 use super::parts::*;
-use super::{radio, with};
-use crate::shell::prelude::*;
-use crate::shell::qs_ops::{self, BtAuthKind};
 
 /// The longest PIN.
 const MOST: usize = 16;

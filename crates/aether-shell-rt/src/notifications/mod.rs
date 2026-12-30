@@ -17,17 +17,15 @@ mod state;
 mod worker;
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
-
-use windows::core::PCWSTR;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Threading::{CreateEventW, SetEvent};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
-
+use windows::core::PCWSTR;
+use crate::ids::WM_W12_NOTIF;
 use crate::log::log;
 use crate::notch::notch_notify;
-use crate::state::WM_W12_NOTIF;
 
 pub use banners::restore_banners;
 pub use history::{history_encode, history_parse, history_write_atomic, save_now, HistoryFile};
@@ -94,9 +92,9 @@ pub fn start(msg: HWND) {
         history::history_load();
         let _ = std::thread::Builder::new().name("notif-history".into()).stack_size(256 * 1024).spawn(history::history_saver);
     }
-    let on = crate::core_c1::ini_int("shell", "notchnotif", 1) != 0;
+    let on = crate::prefs::ini_int("shell", "notchnotif", 1) != 0;
     // Without a notch they come as cards (`popups`), so Windows' own banners are not needed either.
-    let only = crate::core_c1::ini_int("shell", "notchonly", 1) != 0;
+    let only = crate::prefs::ini_int("shell", "notchonly", 1) != 0;
     ENABLED.store(on, Ordering::SeqCst);
     ONLY.store(only && on, Ordering::SeqCst);
     if !on || !only {

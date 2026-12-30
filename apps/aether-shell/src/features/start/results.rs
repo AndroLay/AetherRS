@@ -1,11 +1,20 @@
 //! What is typed becomes results: programs, settings, files, sums and commands.
 
-use crate::query::{W12Q_CMD, w12_query_classify};
-use crate::shell::prelude::*;
+use aether_shell_rt::bar::MAXAPPS;
+use aether_shell_rt::prelude::*;
+use aether_shell_rt::programs::APPS;
+use crate::query::{
+    W12Q_CALC, W12Q_CMD, W12Q_FILES, W12Q_NORMAL, w12_calc_eval, w12_calc_format, w12_calc_looks_like,
+    w12_query_classify,
+};
+use crate::search::{
+    W12SearchFields, W12SearchHit, W12SearchQuery, w12_search_build_fields, w12_search_make_query, w12_search_score,
+    w12_search_top_add, w12_search_top_sort,
+};
 use super::commands::{PALETTE_CMDS, is_command};
 use super::file_search::{FS_RES, FsResult, fs_query};
 use super::settings_pages::{ST_SETTINGS, st_settings_ensure};
-use super::state::START;
+use super::state::{FS_GEN, FS_RUNNING, START, ST_HITS_Q, ST_Q_LEN};
 use super::usage::used_boost;
 
 /// What was typed and what was found.
