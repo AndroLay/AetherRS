@@ -47,170 +47,6 @@ pub(crate) fn make_lparam(x: i32, y: i32) -> LPARAM {
     LPARAM((((y as u32 & 0xFFFF) << 16) | (x as u32 & 0xFFFF)) as isize)
 }
 
-static MENU_OWNER_HWND: AtomicIsize = AtomicIsize::new(0);
-static MENU_MOUSE_HOOK: AtomicIsize = AtomicIsize::new(0);
-
-/// Pure helper: whether screen point `(px, py)` lies inside rectangle `[l, r) x [t, b)`.
-pub fn point_in_rect_bounds(px: i32, py: i32, l: i32, t: i32, r: i32, b: i32) -> bool {
-    px >= l && px < r && py >= t && py < b
-}
-
-/// Whether `pt` is inside any currently visible Win32 popup menu window (`#32768`, including submenus).
-fn pt_in_popup_menu(pt: POINT) -> bool {
-    unsafe {
-        let mut after: Option<HWND> = None;
-        let cls = w!("#32768");
-        for _ in 0..16 {
-            let h = FindWindowExW(None, after, cls, PCWSTR::null()).unwrap_or_default();
-            if h.0.is_null() {
-                break;
-            }
-            after = Some(h);
-            if !IsWindowVisible(h).as_bool() {
-                continue;
-            }
-            let mut rc = RECT::default();
-            if GetWindowRect(h, &mut rc).is_ok()
-                && point_in_rect_bounds(pt.x, pt.y, rc.left, rc.top, rc.right, rc.bottom)
-            {
-                return true;
-            }
-        }
-        false
-    }
-}
-
-/// Short-lived mouse hook active ONLY while `TrackPopupMenuEx` is open: guarantees clicking outside
-/// the menu dismisses it immediately even if UIPI/foreground-lock blocked `SetForegroundWindow`.
-unsafe extern "system" fn menu_mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if code >= 0 {
-        let msg = wp.0 as u32;
-        if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN) {
-            let ms = &*(lp.0 as *const MSLLHOOKSTRUCT);
-            if !pt_in_popup_menu(ms.pt) {
-                let raw = MENU_OWNER_HWND.load(Ordering::Relaxed);
-                if raw != 0 {
-                    let owner = HWND(raw as *mut c_void);
-                    let _ = PostMessageW(Some(owner), WM_CANCELMODE, WPARAM(0), LPARAM(0));
-                    let _ = EndMenu();
-                    let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
-                }
-            }
-        }
-    }
-    let hk = MENU_MOUSE_HOOK.load(Ordering::Relaxed);
-    CallNextHookEx(Some(HHOOK(hk as *mut c_void)), code, wp, lp)
-}
-
-/// Reliably pick a visible owner, temporarily clear `WS_EX_NOACTIVATE`, activate foreground across
-/// thread boundaries, and run `TrackPopupMenuEx` with guaranteed click-outside dismissal.
-pub fn track_menu_ex(m: HMENU, owner: HWND, pt: POINT, fl: u32) -> i32 {
-    // SAFETY: `m` is a valid HMENU from CreatePopupMenu; `owner` is a shell-owned HWND.
-    unsafe {
-        if MENU_OWNER_HWND.load(Ordering::Relaxed) != 0 {
-            let _ = EndMenu();
-            return 0;
-        }
-
-        // Prefer a visible window so SetForegroundWindow succeeds cleanly (MSG is hidden).
-        let mut real_owner = owner;
-        if real_owner.0.is_null() || !IsWindowVisible(real_owner).as_bool() {
-            let start_o = crate::features::winx::start_button();
-            if !start_o.0.is_null() && IsWindowVisible(start_o).as_bool() {
-                real_owner = start_o;
-            } else {
-                let desk = DESK.get();
-                if !desk.0.is_null() && IsWindowVisible(desk).as_bool() {
-                    real_owner = desk;
-                }
-            }
-        }
-
-        // RAII guard ensures the global WH_MOUSE_LL hook and WS_EX_NOACTIVATE style are ALWAYS
-        // restored even on early return or panic unwind.
-        struct MenuHookGuard {
-            owner: HWND,
-            orig_ex: isize,
-            had_noact: bool,
-            hook: Option<HHOOK>,
-        }
-        impl Drop for MenuHookGuard {
-            fn drop(&mut self) {
-                unsafe {
-                    if let Some(h) = self.hook {
-                        let _ = UnhookWindowsHookEx(h);
-                    }
-                    MENU_MOUSE_HOOK.store(0, Ordering::Relaxed);
-                    MENU_OWNER_HWND.store(0, Ordering::Relaxed);
-                    let _ = PostMessageW(Some(self.owner), WM_NULL, WPARAM(0), LPARAM(0));
-                    if self.had_noact {
-                        SetWindowLongPtrW(self.owner, GWL_EXSTYLE, self.orig_ex);
-                    }
-                    if is_top_pill_wnd(self.owner) {
-                        pills_to_desk(None);
-                    }
-                }
-            }
-        }
-
-        // Dock pills have WS_EX_NOACTIVATE; temporarily remove it so Win32 allows foreground focus
-        // and native outside-click / Esc dismissal of TrackPopupMenuEx.
-        let orig_ex = GetWindowLongPtrW(real_owner, GWL_EXSTYLE);
-        let had_noact = (orig_ex & (WS_EX_NOACTIVATE.0 as isize)) != 0;
-        if had_noact {
-            SetWindowLongPtrW(real_owner, GWL_EXSTYLE, orig_ex & !(WS_EX_NOACTIVATE.0 as isize));
-        }
-
-        let mut guard = MenuHookGuard {
-            owner: real_owner,
-            orig_ex,
-            had_noact,
-            hook: None,
-        };
-
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
-        let fg = GetForegroundWindow();
-        let cur_tid = GetCurrentThreadId();
-        let fg_tid = if !fg.0.is_null() {
-            GetWindowThreadProcessId(fg, None)
-        } else {
-            0
-        };
-        // Joining the input of the foreground app makes activation wait for that app, so a frozen one would freeze
-        // the shell. Only join when Windows refuses the plain way, and never with an app that is hung.
-        let _ = SetForegroundWindow(real_owner);
-        let refused = GetForegroundWindow() != real_owner
-            && !windows::Win32::UI::WindowsAndMessaging::IsHungAppWindow(fg).as_bool();
-        let attached =
-            refused && fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(fg_tid, cur_tid, true).as_bool();
-        let _ = BringWindowToTop(real_owner);
-        let _ = SetForegroundWindow(real_owner);
-        let _ = SetActiveWindow(real_owner);
-        if attached {
-            let _ = AttachThreadInput(fg_tid, cur_tid, false);
-        }
-
-        MENU_OWNER_HWND.store(real_owner.0 as isize, Ordering::Relaxed);
-        let hk = SetWindowsHookExW(WH_MOUSE_LL, Some(menu_mouse_hook), Some(HI.get()), 0).ok();
-        if let Some(h) = hk {
-            MENU_MOUSE_HOOK.store(h.0 as isize, Ordering::Relaxed);
-            guard.hook = Some(h);
-        }
-
-        let cmd = TrackPopupMenuEx(m, fl, pt.x, pt.y, real_owner, None).0;
-        drop(guard);
-        cmd
-    }
-}
-
-/// Shows a popup menu and gives the chosen command (0 when cancelled). `from_top` aligns it with the top (true) or
-/// bottom (false).
-pub fn track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i32 {
-    let align = if from_top { TPM_TOPALIGN.0 } else { TPM_BOTTOMALIGN.0 };
-    let fl = TPM_RETURNCMD.0 | TPM_RIGHTBUTTON.0 | TPM_NONOTIFY.0 | TPM_LEFTALIGN.0 | align;
-    crate::log::timed("menu", || track_menu_ex(m, owner, pt, fl))
-}
-
 /// A wide string up to its first NUL.
 pub(crate) fn nul_str(w: &[u16]) -> String {
     let n = w.iter().position(|&c| c == 0).unwrap_or(w.len());
@@ -641,82 +477,6 @@ pub fn tip_show() {
 
 // `send_keys` moved to `super::shell_gfx_base`.
 
-/// Windows that were maximized when they were minimized from the dock. They come back with `SW_MAXIMIZE` instead of
-/// their normal size. An entry goes away when `activate_window` restores the window or on `EVENT_SYSTEM_MINIMIZEEND`.
-static DOCK_MIN_ZOOMED: SyncCell<RefCell<Vec<HWND>>> = SyncCell::new(RefCell::new(Vec::new()));
-
-/// Minimizes a window from the dock. A maximized one is remembered first, so that it comes back maximized.
-pub fn minimize_dock_window(h: HWND) {
-    if !super::other_windows::show(h, SW_MINIMIZE) {
-        return;
-    }
-    unsafe {
-        if IsZoomed(h).as_bool() {
-            let mut v = DOCK_MIN_ZOOMED.borrow_mut();
-            v.retain(|&w| w != h && IsWindow(Some(w)).as_bool());
-            if v.len() >= 32 {
-                v.remove(0);
-            }
-            v.push(h);
-        }
-    }
-}
-
-/// Drops the note that `h` was maximized; true when there was one.
-pub fn take_dock_zoomed(h: HWND) -> bool {
-    let mut v = DOCK_MIN_ZOOMED.borrow_mut();
-    let before = v.len();
-    v.retain(|&w| w != h);
-    v.len() != before
-}
-
-/// Restores a minimized window and gives it the focus.
-pub fn activate_window(h: HWND) {
-    unsafe {
-        let mut wp = WINDOWPLACEMENT {
-            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
-            ..Default::default()
-        };
-        let has_wp = GetWindowPlacement(h, &mut wp).is_ok();
-        let restore_max = take_dock_zoomed(h)
-            || (has_wp && (wp.flags.0 & WPF_RESTORETOMAXIMIZED.0) != 0);
-        if IsIconic(h).as_bool() {
-            // Keep it maximized when it was, no matter if it was minimized from the dock, its title bar or with
-            // Win+D.
-            let cmd = if restore_max { SW_SHOWMAXIMIZED } else { SW_RESTORE };
-            let _ = ShowWindowAsync(h, cmd);
-            let _ = SetForegroundWindow(h);
-            raise_async(h);
-            if !restore_max && GetForegroundWindow() != h {
-                SwitchToThisWindow(h, true);
-            }
-            return;
-        }
-        if !SetForegroundWindow(h).as_bool() || GetForegroundWindow() != h {
-            if IsZoomed(h).as_bool() {
-                raise_async(h);
-                let _ = SetForegroundWindow(h);
-            } else {
-                SwitchToThisWindow(h, true);
-            }
-        }
-    }
-}
-
-/// In shell mode a shortcut to a folder opens through `open_folder_window`; everything else through `shell_open`
-/// (hotkeys.rs).
-pub fn launch_app(launch: &str) {
-    if launch.is_empty() {
-        return;
-    }
-    let attr = unsafe { GetFileAttributesW(pcw(&to_wide_z(launch))) };
-    if SHELL_MODE.get() && attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY.0) != 0 {
-        open_folder_window(launch);
-        return;
-    }
-    shell_open(launch);
-}
-
 /// A quiet time after a dock action: hidden pills are not shown.
 pub fn quiet_start(ms: u32) {
     QUIET.set(true);
@@ -742,12 +502,12 @@ pub fn click_app(ai: i32, new_instance: bool) {
             return;
         }
         if mode.eq_ignore_ascii_case("minimize") {
-            minimize_dock_window(wins[0]);
+            crate::shell::other_windows::minimize_dock_window(wins[0]);
             return;
         }
     }
     if new_instance || wins.is_empty() {
-        crate::log::timed("start app", || launch_app(&launch));
+        crate::log::timed("start app", || crate::shell::open::launch_app(&launch));
         let key: Vec<u16> = launch.encode_utf16().take(599).collect();
         *BOUNCE_KEY.borrow_mut() = String::from_utf16_lossy(&key);
         BOUNCE_START.set(unsafe { GetTickCount64() });
@@ -758,13 +518,13 @@ pub fn click_app(ai: i32, new_instance: bool) {
     let cur = wins.iter().rposition(|&w| w == fg);
     if wins.len() == 1 {
         if cur == Some(0) {
-            minimize_dock_window(fg);
+            crate::shell::other_windows::minimize_dock_window(fg);
         } else {
-            crate::log::timed("to front", || activate_window(wins[0]));
+            crate::log::timed("to front", || crate::shell::other_windows::activate_window(wins[0]));
         }
     } else {
         // repeated clicks = next window
-        crate::log::timed("to front", || activate_window(if cur.is_some() { wins[wins.len() - 1] } else { wins[0] }));
+        crate::log::timed("to front", || crate::shell::other_windows::activate_window(if cur.is_some() { wins[wins.len() - 1] } else { wins[0] }));
     }
 }
 
@@ -792,7 +552,7 @@ pub fn activate_item(idx: i32, middle: bool) {
         IT_APP => click_app(it.app, middle),
         IT_NOTE => {
             quiet_start(1000);
-            shell_open(NOTE_APP); // Notepad from the Store: DesktopAppxActivator works without Explorer
+            crate::shell::open::shell_open(NOTE_APP); // Notepad from the Store: DesktopAppxActivator works without Explorer
         }
         IT_SEARCH | IT_START => crate::log::timed("Start", || panel_toggle(PN_START, ax, ay)),
         IT_TASKVIEW => {
@@ -890,21 +650,6 @@ fn save_orig_auto_hide(v: bool) {
     ini_write("state", "OrigAutoHide", if v { "1" } else { "0" });
 }
 
-/// Hide the native Windows taskbar strictly in-memory (`EnableWindow(false)` + `SW_HIDE` + show hook)
-/// WITHOUT modifying the user's Windows taskbar auto-hide setting (`StuckRects3` / `ABS_AUTOHIDE`).
-/// Works seamlessly with stock Windows defaults and leaves zero modified OS personalization if stopped
-/// or interrupted unexpectedly.
-/// BringWindowToTop for another app's window without waiting for that app.
-fn raise_async(h: HWND) {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, HWND_TOP, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    };
-    // SAFETY: only changes the z-order; a dead window just fails.
-    let _ = unsafe {
-        SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
-    };
-}
-
 /// The taskbars of Windows stay hidden, on every screen.
 pub fn keep_windows_bars_hidden() {
     let tray = tray_wnd();
@@ -946,6 +691,10 @@ pub fn disable_async(h: HWND) {
     });
 }
 
+/// Hide the native Windows taskbar strictly in-memory (`EnableWindow(false)` + `SW_HIDE` + show hook)
+/// WITHOUT modifying the user's Windows taskbar auto-hide setting (`StuckRects3` / `ABS_AUTOHIDE`).
+/// Works seamlessly with stock Windows defaults and leaves zero modified OS personalization if stopped
+/// or interrupted unexpectedly.
 pub fn hide_native_taskbar() {
     // Ensure Windows never draws floating minimized window stubs in the bottom-left corner
     // while the native taskbar is hidden (both full-shell and side-by-side Explorer modes).

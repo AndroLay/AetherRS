@@ -35,7 +35,7 @@ pub(super) fn run(action: &str) {
         }
         "nextspace" => crate::shell::core_c3b::switch_workspace_async(None),
         "settings" => {
-            open_aether_settings(None);
+            crate::shell::open::open_aether_settings(None);
         }
         "lock" => {
             // SAFETY: no parameters.
@@ -44,7 +44,7 @@ pub(super) fn run(action: &str) {
         a if a.starts_with("app") => {
             let path = shortcuts_get(&format!("{a}path"));
             if !path.trim().is_empty() {
-                shell_open(path.trim());
+                crate::shell::open::shell_open(path.trim());
             }
         }
         a => crate::shell::hotkeys::action_run(a),
@@ -76,5 +76,5 @@ pub fn set_on_top(all: &[HWND], on: bool) {
         (true, false) => ("This window no longer stays on top", 0xE77A),
         _ => ("Windows does not allow this for this window", 0xE783),
     };
-    crate::shell::hotkeys::hk_toast(text, sign);
+    crate::shell::toast::hk_toast(text, sign);
 }

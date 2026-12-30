@@ -92,7 +92,7 @@ pub(super) fn start(record: bool) {
         let _ = SetThreadDpiAwarenessContext(prev);
     }
     if !made {
-        hk_toast("Screen capture failed", 0xE783);
+        crate::shell::toast::hk_toast("Screen capture failed", 0xE783);
     }
 }
 

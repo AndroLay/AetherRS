@@ -290,7 +290,7 @@ pub fn vd_focus_now() {
         }
     }
     if !f.0.is_null() {
-        activate_window(f);
+        crate::shell::other_windows::activate_window(f);
     } else {
         let desk = DESK.get();
         if !desk.0.is_null() {

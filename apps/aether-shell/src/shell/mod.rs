@@ -30,3 +30,6 @@ pub mod filesearch;
 pub mod icon_worker;
 pub mod barhide;
 pub mod mirror;
+pub mod menu;
+pub mod open;
+pub mod toast;

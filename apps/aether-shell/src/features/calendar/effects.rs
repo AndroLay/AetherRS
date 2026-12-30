@@ -3,7 +3,6 @@
 use super::update::{Effect, Focus};
 use super::with;
 use crate::features::panel_area;
-use crate::shell::prelude::*;
 use crate::shell::{calendar_sync, notch, notifications, qs_ops};
 
 /// `false`: it could not be done, and the panel has to be drawn again.
@@ -22,8 +21,8 @@ pub(super) fn run(e: Effect) -> bool {
             }
         }
         Effect::Source(id) => return open_source(id),
-        Effect::Feeds => shell_open(&calendar_sync::ensure_calendars_file().to_string_lossy()),
-        Effect::Join(url) => shell_open(&url),
+        Effect::Feeds => crate::shell::open::shell_open(&calendar_sync::ensure_calendars_file().to_string_lossy()),
+        Effect::Join(url) => crate::shell::open::shell_open(&url),
         Effect::Edit((y, m, d), row) => {
             let day = (y, m as u8, d as u8);
             let event = row.and_then(|i| calendar_sync::events_for_day(day.0, day.1, day.2).into_iter().nth(i));

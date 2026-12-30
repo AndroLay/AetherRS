@@ -244,7 +244,7 @@ pub fn panel_toggle(id: i32, anchor_x: i32, bar_top: i32) {
 pub fn pan_uri(uri: &str) {
     panel_close();
     // shell mode: Store apps and Settings without Explorer when possible
-    shell_open(uri);
+    crate::shell::open::shell_open(uri);
 }
 
 pub fn pan_keys(k1: u16, k2: u16, k3: u16) {

@@ -282,7 +282,7 @@ pub fn snap_on_window_closed(closed: HWND) {
         }
         after = sib;
     }
-    activate_window(primary);
+    crate::shell::other_windows::activate_window(primary);
     // Async safety net: Windows may finish cross-process focus transfer ~40ms after destroy; re-assert sibling Z-order once.
     let surv_raw: Vec<isize> = survivors.iter().map(|x| x.0 as isize).collect();
     std::thread::spawn(move || {

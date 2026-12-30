@@ -146,7 +146,7 @@ pub(super) fn tv_open() {
 fn tv_finish_close(activate: Option<HWND>) {
     ov_close();
     match activate {
-        Some(a) if !a.0.is_null() && unsafe { IsWindow(Some(a)) }.as_bool() => activate_window(a),
+        Some(a) if !a.0.is_null() && unsafe { IsWindow(Some(a)) }.as_bool() => crate::shell::other_windows::activate_window(a),
         _ => {
             let tk = TK_MSG.get();
             if !tk.0.is_null() {
@@ -227,7 +227,7 @@ pub(super) fn tv_menu(i: i32, pt: POINT) {
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     let close_text = to_wide_z("Close window");
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, 1, pcw(&close_text)) };
-    let c = track_menu(m, ov().ui.get(), pt, false);
+    let c = crate::shell::menu::track_menu(m, ov().ui.get(), pt, false);
     let _ = unsafe { DestroyMenu(m) };
     if ov().mode.get() != OV_TV {
         return;

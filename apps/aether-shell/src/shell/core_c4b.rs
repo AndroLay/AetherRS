@@ -1249,7 +1249,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         if let Some(s) = crate::reg::get_string(crate::reg::OUR_KEY, "SpaceSaid") {
             crate::reg::delete_value(crate::reg::OUR_KEY, "SpaceSaid");
             if !s.is_empty() {
-                super::hotkeys::hk_toast(&s, 0xE7C4);
+                crate::shell::toast::hk_toast(&s, 0xE7C4);
             }
         }
         if !settings_reload() {
@@ -1400,7 +1400,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_W12_TAKEOVER => return LRESULT(takeover_step(wp.0)),
         WM_W12_OPENREST => {
-            super::hotkeys::open_rest_deliver();
+            crate::shell::open::open_rest_deliver();
             return LRESULT(0);
         }
         WM_W12_WIDGET_IPC => {
@@ -1487,23 +1487,23 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 log(&format!("open request from another AetherRS program: {}", target.chars().take(80).collect::<String>()));
                 match target.trim() {
-                    "aether:switch-full-shell" => crate::shell::hotkeys::normal_switch_to_shell(),
-                    "aether:switch-explorer" => crate::shell::hotkeys::shell_leave(),
+                    "aether:switch-full-shell" => crate::shell::open::explorer::normal_switch_to_shell(),
+                    "aether:switch-explorer" => crate::shell::open::explorer::shell_leave(),
                     t if t.starts_with("aether:windows-for=") => {
-                        crate::shell::hotkeys::hk_temp_explorer(t["aether:windows-for=".len()..].to_string());
+                        crate::shell::open::explorer::hk_temp_explorer(t["aether:windows-for=".len()..].to_string());
                     }
                     // Settings itself asks for the pages that only Windows has: they are not turned around here.
-                    _ => crate::shell::hotkeys::shell_open_with(&target, None),
+                    _ => crate::shell::open::shell_open_with(&target, None),
                 }
             }
             return LRESULT(0);
         }
         WM_W12_NEEDEXP => {
-            for (kind, s) in crate::shell::hotkeys::drain_needexp() {
+            for (kind, s) in crate::shell::open::explorer::drain_needexp() {
                 if kind == 1 {
-                    crate::shell::hotkeys::hk_temp_explorer(s);
+                    crate::shell::open::explorer::hk_temp_explorer(s);
                 } else {
-                    hk_need_explorer(s);
+                    crate::shell::open::explorer::hk_need_explorer(s);
                 }
             }
             return LRESULT(0);
@@ -1595,7 +1595,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(1);
         }
         WM_W12_TOAST => {
-            super::hotkeys::show_waiting_toasts();
+            crate::shell::toast::show_waiting_toasts();
             return LRESULT(0);
         }
         WM_W12_CLIP => {
@@ -1840,8 +1840,8 @@ fn hwnd_or_null(r: windows::core::Result<HWND>) -> HWND {
 /// What the parts in `aether-shell-rt` call in the full shell.
 static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
     shell: super::hooks::ShellCalls {
-        shell_open: super::hotkeys::shell_open,
-        activate_window: super::core_c3::activate_window,
+        shell_open: crate::shell::open::shell_open,
+        activate_window: crate::shell::other_windows::activate_window,
         relayout: super::core_c2::relayout,
         create_pill: super::core_c4::create_pill,
         render_pill: super::core_c2::render_pill,
@@ -1851,7 +1851,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         mica_load: super::core_c2::mica_load,
         media_apply: super::core_c2::media_apply,
         panel_toggle: panel_toggle,
-        hk_toast: super::hotkeys::hk_toast,
+        hk_toast: crate::shell::toast::hk_toast,
         wallapps_live_here: crate::features::wallpaper::programs::wallapps_live_here,
         action_run: super::hotkeys::action_run,
         app_menu: super::core_c3b::app_menu,
@@ -1884,7 +1884,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         bat_hist_note: crate::features::power::note,
         invalidate_pills: super::core_c2::invalidate_pills,
         main_menu: super::core_c3b::main_menu,
-        track_menu: super::core_c3::track_menu,
+        track_menu: crate::shell::menu::track_menu,
         bar_live: super::widgets::bar_live,
     },
     taskbar: super::hooks::TaskbarHooks {

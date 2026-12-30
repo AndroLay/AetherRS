@@ -238,7 +238,7 @@ pub fn run(cmd: u32, app: &CtxApp, parsing: &str, sv: &ShellVerbs, invoke_shell:
             } else if !app.exe.is_empty() {
                 let dir = app.exe.rsplit_once('\\').map(|(d, _)| d.to_string()).unwrap_or_default();
                 if !dir.is_empty() {
-                    open_folder_window(&dir);
+                    crate::shell::open::open_folder_window(&dir);
                 }
             }
         }

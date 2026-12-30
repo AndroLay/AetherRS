@@ -34,7 +34,7 @@ fn tell_missing() {
     let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
     if *told != now && gone {
         let name: String = now.rsplit('\\').next().unwrap_or(&now).chars().take(40).collect();
-        crate::shell::hotkeys::hk_toast(&format!("Live wallpaper: the video was not found: {name}"), 0xE7BA);
+        crate::shell::toast::hk_toast(&format!("Live wallpaper: the video was not found: {name}"), 0xE7BA);
     }
     *told = now;
 }
@@ -53,6 +53,6 @@ pub fn sync() {
     }
     let exe = crate::log::exe_dir().join("aetherwall.exe");
     if exe.is_file() {
-        crate::shell::hotkeys::start_aside(&exe.to_string_lossy(), None, None);
+        crate::shell::open::start_aside(&exe.to_string_lossy(), None, None);
     }
 }

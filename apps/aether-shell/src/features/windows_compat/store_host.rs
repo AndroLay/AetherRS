@@ -129,7 +129,7 @@ const HOST0: Host = Host {
 
 static HOST: SyncCell<Cell<Host>> = SyncCell::new(Cell::new(HOST0));
 /// Launch jobs waiting for Explorer (filled from launcher threads, drained on the UI thread).
-static QUEUE: Mutex<Vec<HkLaunchJob>> = Mutex::new(Vec::new());
+static QUEUE: Mutex<Vec<crate::shell::open::packaged::HkLaunchJob>> = Mutex::new(Vec::new());
 /// Launches running on host threads.
 static IN_FLIGHT: AtomicU32 = AtomicU32::new(0);
 /// The state above for other threads (immersive.rs).
@@ -176,7 +176,7 @@ fn post(ev: usize, lp: isize) -> bool {
     unsafe { PostMessageW(Some(MSG.get()), WM_W12_UWPHOST, WPARAM(ev), LPARAM(lp)) }.is_ok()
 }
 
-fn take_queue() -> Vec<HkLaunchJob> {
+fn take_queue() -> Vec<crate::shell::open::packaged::HkLaunchJob> {
     std::mem::take(&mut *QUEUE.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
@@ -201,7 +201,7 @@ fn stop_timer() {
 // ---------------------------------------------------------------- public entry points
 
 /// Queue a packaged app launch for the host (any thread). The UI thread starts the host when needed.
-pub(crate) fn submit(job: HkLaunchJob) {
+pub(crate) fn submit(job: crate::shell::open::packaged::HkLaunchJob) {
     QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push(job);
     post(EV_REQUEST, 0);
 }
@@ -247,7 +247,7 @@ pub fn on_message(wp: WPARAM, lp: LPARAM) {
         EV_FAILED => on_start_failed(),
         EV_LAUNCH_FAILED => {
             for target in LAUNCH_FAIL_QUEUE.drain() {
-                crate::to_windows::offer(&target, &hk_target_name(&target), 0);
+                crate::to_windows::offer(&target, &crate::shell::open::explorer::hk_target_name(&target), 0);
             }
         }
         _ => {}
@@ -321,7 +321,7 @@ fn on_request() {
     if ini_int("shell", "uwphost", 1) == 0 {
         // Host turned off: the old restart flow (temporary Explorer through aetherboot) for the first app.
         if let Some(job) = take_queue().into_iter().next() {
-            hk_temp_explorer(job.orig);
+            crate::shell::open::explorer::hk_temp_explorer(job.orig);
         }
         return;
     }
@@ -434,7 +434,7 @@ fn fall_back(h: Host) {
     set_host(HOST0);
     stop_timer();
     if let Some(job) = take_queue().into_iter().next() {
-        hk_temp_explorer(job.orig);
+        crate::shell::open::explorer::hk_temp_explorer(job.orig);
     }
 }
 
@@ -538,7 +538,7 @@ fn release_and_start() {
         log("UWP host: another window still holds the shell window; using the restart flow");
         retake();
         if let Some(job) = take_queue().into_iter().next() {
-            hk_temp_explorer(job.orig);
+            crate::shell::open::explorer::hk_temp_explorer(job.orig);
         }
         return;
     }
@@ -674,7 +674,7 @@ fn on_start_failed() {
 /// Jobs that could not be launched because Explorer did not start: tell the user.
 fn on_failed_jobs() {
     for job in take_queue() {
-        crate::to_windows::offer(&job.orig, &hk_target_name(&job.orig), 0);
+        crate::to_windows::offer(&job.orig, &crate::shell::open::explorer::hk_target_name(&job.orig), 0);
     }
 }
 
@@ -689,25 +689,25 @@ fn launch_queued() {
 }
 
 /// Launch one app through the hidden Explorer, retrying while app activation warms up.
-fn launch_thread(job: HkLaunchJob) {
+fn launch_thread(job: crate::shell::open::packaged::HkLaunchJob) {
     let mut ok = false;
     for attempt in 0..4 {
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_millis(1500));
         }
-        if hk_launch_job(&job) {
+        if crate::shell::open::packaged::hk_launch_job(&job) {
             ok = true;
             break;
         }
     }
-    let settings = job.aumid.eq_ignore_ascii_case(crate::shell::hotkeys::HK_SETTINGS_AUMID);
+    let settings = job.aumid.eq_ignore_ascii_case(crate::shell::open::packaged::HK_SETTINGS_AUMID);
     if ok && settings && !window_within(7_000) {
         // Windows gave the order to an old Settings process that still waits for an Explorer of before: it never shows
         // anything. A new one does. Settings keeps nothing that could be lost.
         log("UWP host: Settings shows no window; its old process is ended and it is opened again");
         end_processes("SystemSettings.exe");
         std::thread::sleep(std::time::Duration::from_millis(500));
-        ok = hk_launch_job(&job);
+        ok = crate::shell::open::packaged::hk_launch_job(&job);
     }
     if !ok {
         log(&format!("UWP host: activation failed for {}", job.aumid));

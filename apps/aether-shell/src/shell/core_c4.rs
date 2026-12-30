@@ -477,7 +477,7 @@ unsafe fn fix_openwith_owner(h: HWND) -> bool {
     }
     if LAST_OPENWITH_DUMMY.get() != h {
         LAST_OPENWITH_DUMMY.set(h);
-        crate::shell::core_c3::activate_window(h);
+        crate::shell::other_windows::activate_window(h);
     }
     true
 }
@@ -565,7 +565,7 @@ unsafe fn hijack_broken_openwith(h: HWND) -> bool {
     let target = process_cmdline(pid)
         .and_then(|cmd| extract_openwith_target(&cmd))
         .or_else(|| {
-            super::hotkeys::recent_opened_file(8000).filter(|s| is_valid_openwith_target(s))
+            crate::shell::open::recent_opened_file(8000).filter(|s| is_valid_openwith_target(s))
         });
     static LAST_PID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     static LAST_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -724,7 +724,7 @@ pub(crate) unsafe fn center_stuck_system_dialog(h: HWND) {
         SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
     );
     if clipped_offscreen {
-        crate::shell::core_c3::activate_window(h);
+        crate::shell::other_windows::activate_window(h);
     }
     if h != last_h {
         LAST_CENTERED_DLG.set((h, now));
@@ -964,7 +964,7 @@ pub unsafe extern "system" fn win_event_proc(
     }
     if ev == EVENT_SYSTEM_MINIMIZEEND && is_win && has_h {
         // Restored in any way: the note that it was maximized no longer counts.
-        take_dock_zoomed(h);
+        crate::shell::other_windows::take_dock_zoomed(h);
         crate::features::snap::tiling::tile_soon();
     }
     if ev == EVENT_SYSTEM_MINIMIZEEND && is_win && has_h && is_new_app_window(h) {

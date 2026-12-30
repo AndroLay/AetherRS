@@ -116,12 +116,12 @@ pub fn forget_asks() {
 
 /// A page of AetherRS Settings; the panel closes.
 pub fn own_settings(page: &'static str) {
-    close_then(move || crate::shell::core_c3b::open_aether_settings(Some(page)));
+    close_then(move || crate::shell::open::open_aether_settings(Some(page)));
 }
 
 /// A page of Windows Settings; the panel closes.
 pub fn leave_for(uri: &'static str) {
-    close_then(move || shell_open(uri));
+    close_then(move || crate::shell::open::shell_open(uri));
 }
 
 /// Quick Settings at one of its pages, where this panel is.

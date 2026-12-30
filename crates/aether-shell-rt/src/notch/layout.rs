@@ -257,7 +257,7 @@ impl DropHold {
 }
 
 fn nt_msg_string() -> String {
-    // NT_MSG is a String (state.rs), also used by hotkeys.rs and usb.rs.
+    // NT_MSG is a String (state.rs), also used by `shell/toast.rs`.
     NT_MSG.borrow().clone()
 }
 

@@ -90,7 +90,7 @@ fn more_menu() {
     let _ = unsafe { crate::lang::AppendMenuW(mn, MF_STRING, 2, pcw(&t2)) };
     let mut pt = POINT::default();
     let _ = unsafe { GetCursorPos(&mut pt) };
-    let cmd = track_menu_ex(
+    let cmd = crate::shell::menu::track_menu_ex(
         mn,
         PAN.get(),
         pt,
@@ -116,7 +116,7 @@ pub fn activate(id: i32) {
         }
         let mut pt = POINT::default();
         let _ = unsafe { GetCursorPos(&mut pt) };
-        let cmd = track_menu_ex(mn, PAN.get(), pt, (TPM_RETURNCMD | TPM_LEFTALIGN | TPM_NONOTIFY).0);
+        let cmd = crate::shell::menu::track_menu_ex(mn, PAN.get(), pt, (TPM_RETURNCMD | TPM_LEFTALIGN | TPM_NONOTIFY).0);
         let _ = unsafe { DestroyMenu(mn) };
         if cmd > 0 {
             plan::set_saver_from((cmd - 1) as u32);

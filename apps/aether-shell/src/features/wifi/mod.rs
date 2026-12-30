@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 
 use crate::shell::prelude::*;
 use crate::features::quick_settings::{pages, radio};
-use crate::shell::hotkeys;
+use crate::shell::{open, toast};
 use crate::sync::SyncCell;
 use state::{Cmd, Request, State};
 
@@ -118,7 +118,7 @@ pub fn activate(id: i32) {
     } else if id == ID_MORE {
         panel_area::leave_for("ms-availablenetworks:");
     } else if id == ID_LOGIN {
-        hotkeys::start_aside("http://www.msftconnecttest.com/redirect", None, None);
+        open::start_aside("http://www.msftconnecttest.com/redirect", None, None);
     } else if id == ID_SCAN {
         with(|s| s.failed.clear());
         ask(Cmd::Scan);
@@ -126,7 +126,7 @@ pub fn activate(id: i32) {
         ask(Cmd::Disconnect);
     } else if id == ID_TOG {
         if RAD_WIFI.get() < 0 && RAD_BUSY.load(Ordering::Relaxed) == 0 {
-            hotkeys::hk_toast("This PC has no Wi-Fi that can be switched", 0xE701);
+            toast::hk_toast("This PC has no Wi-Fi that can be switched", 0xE701);
             return;
         }
         let rs = radio();
@@ -139,7 +139,7 @@ pub fn activate(id: i32) {
         // A new network: its password is typed in AetherRS Settings.
         let exe = crate::log::exe_dir().join("aethersettings.exe");
         if exe.is_file() {
-            hotkeys::start_aside(&exe.to_string_lossy(), Some("--page=wifi".into()), None);
+            open::start_aside(&exe.to_string_lossy(), Some("--page=wifi".into()), None);
         } else {
             panel_area::leave_for("ms-availablenetworks:");
         }

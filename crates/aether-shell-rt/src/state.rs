@@ -74,7 +74,7 @@ pub const WM_W12_ISLAND: u32 = WM_APP + 37;
 /// From aetherboot at sign-in, while the shell runs beside Explorer. wParam: 1 = Explorer is about to go, 2 = it has
 /// gone, become the desktop, 3 = it stays after all.
 pub const WM_W12_TAKEOVER: u32 = WM_APP + 45;
-/// A short message from another thread waits to be shown (hotkeys.rs `toast_from_thread`).
+/// A short message from another thread waits to be shown (`shell/toast.rs`).
 pub const WM_W12_TOAST: u32 = WM_APP + 48;
 /// Print spooler status/job-count changed (event-driven from `FindFirstPrinterChangeNotification`).
 pub const WM_W12_PRINTER_UPD: u32 = WM_APP + 49;

@@ -9,7 +9,7 @@ use std::ffi::c_void;
 
 use aether_core::proc::{start_as_admin, AdminStart, AdminTarget};
 
-use super::hotkeys::toast_from_thread;
+use crate::shell::toast::toast_from_thread;
 use super::prelude::*;
 
 const ERROR_NO_ASSOCIATION: u32 = 1155;
@@ -63,7 +63,7 @@ pub fn packaged(aumid: &str, name: &str) {
 /// (`pwsh.exe`, `wt.exe`), otherwise the file in its folder. None for apps that run in Windows' sandbox.
 pub fn packaged_program(aumid: &str) -> Option<String> {
     let (family, app) = aumid.split_once('!')?;
-    let exe = super::hotkeys::packaged_exe_path(family, app)?;
+    let exe = crate::shell::open::packaged::packaged_exe_path(family, app)?;
     let own = exe.rsplit(['\\', '/']).next()?.to_string();
     let dir = format!("{}\\Microsoft\\WindowsApps\\{family}", std::env::var("LOCALAPPDATA").ok()?);
     let names: Vec<String> = std::fs::read_dir(&dir)

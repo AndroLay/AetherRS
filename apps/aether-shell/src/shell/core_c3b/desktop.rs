@@ -36,7 +36,7 @@ pub fn desk_minimize_all(keep: Option<HWND>) {
     }
     *SD_WINS.borrow_mut() = found;
     match keep {
-        Some(k) => activate_window(k),
+        Some(k) => crate::shell::other_windows::activate_window(k),
         None => {
             let desk = DESK.get();
             if !desk.0.is_null() {
@@ -180,24 +180,10 @@ pub fn dock_number(n: i32) {
     quiet_start(1000);
     if pick == W12DK_MINIMIZE {
         if let Some(&first) = wins.first() {
-            minimize_dock_window(first);
+            crate::shell::other_windows::minimize_dock_window(first);
         }
     } else if let Some(&w) = usize::try_from(pick).ok().and_then(|p| wins.get(p)) {
-        activate_window(w);
-    }
-}
-
-/// Opens `aetherfiles.exe` when `FILES_OWN` is on and the file exists, otherwise `explorer.exe`. An empty `path`
-/// means no folder argument.
-pub fn open_folder_window(path: &str) {
-    let dir = DIR.borrow().clone();
-    let args = (!path.is_empty()).then(|| format!("\"{path}\""));
-    let own = format!("{dir}\\aetherfiles.exe");
-    if FILES_OWN.get() && std::path::Path::new(&own).is_file() {
-        super::hotkeys::start_aside(&own, args, Some(dir));
-    } else if !SHELL_MODE.get() {
-        // In shell mode explorer.exe would start the whole Windows shell, so nothing opens there.
-        super::hotkeys::start_aside("explorer.exe", args, None);
+        crate::shell::other_windows::activate_window(w);
     }
 }
 
@@ -262,7 +248,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
     }
 
     match vk {
-        0x45 => open_folder_window(""), // Win+E
+        0x45 => crate::shell::open::open_folder_window(""), // Win+E
         0x52 => {
             // Win+R: always the Windows Run dialog (shell32 ordinal 61, or shell:::).
             let res = unsafe {
@@ -279,7 +265,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
                 let _ = unsafe { windows::Win32::Foundation::CloseHandle(t) };
             }
         }
-        0x49 => shell_open("ms-settings:"), // Win+I
+        0x49 => crate::shell::open::shell_open("ms-settings:"), // Win+I
         0x44 => show_desktop_toggle(),      // Win+D
         0x4D => {
             // Win+M: minimize every window
@@ -337,7 +323,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
                 }
             }
         }
-        0x13 => shell_open("ms-settings:about"), // Win+Pause: System Info
+        0x13 => crate::shell::open::shell_open("ms-settings:about"), // Win+Pause: System Info
         0x2C => crate::shell::hotkeys::hk_screenshot(), // Win+PrtScn: save the full screen
         0x53 => crate::features::capture::area::shot_area_start(),     // Win+Shift+S
         0x25 | 0x26 | 0x27 | 0x28 => crate::features::snap::place::snap_key(vk), // Win+Arrows
@@ -482,7 +468,7 @@ pub fn start_pin_toggle_ident(ident: &str) {
 }
 
 fn no_room() {
-    super::hotkeys::hk_toast("There is no room for more pinned apps. Unpin one first", 0xE7BA);
+    crate::shell::toast::hk_toast("There is no room for more pinned apps. Unpin one first", 0xE7BA);
 }
 
 /// Pins to the taskbar or unpins, by identity (Start's menu).

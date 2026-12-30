@@ -155,7 +155,7 @@ pub fn next(back: bool) {
     let l = &all[(at + if back { all.len() - 1 } else { 1 }) % all.len()];
     // SAFETY: no parameters.
     switch(&m, l, unsafe { GetForegroundWindow() });
-    crate::shell::hotkeys::hk_toast(crate::lang::keep(&l.name), 0xE765);
+    crate::shell::toast::hk_toast(crate::lang::keep(&l.name), 0xE765);
 }
 
 pub fn menu(x: i32, y: i32) {
@@ -180,7 +180,7 @@ pub fn menu(x: i32, y: i32) {
         let cmd = TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, Some(0), owner, None).0 as usize;
         let _ = DestroyMenu(menu);
         if cmd == 1000 {
-            return crate::shell::hotkeys::shell_open("ms-settings:regionlanguage");
+            return crate::shell::open::shell_open("ms-settings:regionlanguage");
         }
         let _ = SetForegroundWindow(front);
         if let Some(l) = cmd.checked_sub(1).and_then(|i| all.get(i)) {

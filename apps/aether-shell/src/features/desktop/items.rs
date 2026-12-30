@@ -97,7 +97,7 @@ fn tell_left_out(n: usize) {
     }
     log(&format!("desk: {n} items have no icon, the limit is {MAX_ICONS}"));
     let text = crate::lang::tr("The desktop has room for 400 icons. {} more are in the Desktop folder").replace("{}", &n.to_string());
-    crate::shell::hotkeys::toast_from_thread(text, 0xE7BA);
+    crate::shell::toast::toast_from_thread(text, 0xE7BA);
 }
 
 /// Lists the Desktop's items by Explorer's rules. Gives (label, path, pidl owned by the caller, attributes).

@@ -113,7 +113,7 @@ pub fn start(kind: i32, on: bool) -> bool {
 fn radio_toast(was: i32, now: i32, name: &str, glyph: u16) {
     if (was == 0 || was == 1) && (now == 0 || now == 1) && was != now {
         let text = format!("{name}: {}", if now == 1 { "On" } else { "Off" });
-        crate::shell::hotkeys::hk_toast(&text, glyph);
+        crate::shell::toast::hk_toast(&text, glyph);
     }
 }
 

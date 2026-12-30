@@ -30,7 +30,7 @@ fn winx_open(file: &str, verb: Option<&str>) -> isize {
         return 33;
     }
     if verb.is_none() && file.get(..12).map_or(false, |p| p.eq_ignore_ascii_case("ms-settings:")) {
-        shell_open(file);
+        crate::shell::open::shell_open(file);
         return 33;
     }
     let f = to_wide_z(file);
@@ -87,7 +87,7 @@ fn winx_run(cmd: i32) {
         WX_EXPLORER => {
             // Like Win+E: aetherfiles when it is there. Starting explorer.exe directly could bring up Explorer's
             // shell in shell mode.
-            crate::shell::core_c3b::open_folder_window("");
+            crate::shell::open::open_folder_window("");
         }
         WX_SEARCH => {
             // Like Win+S. SAFETY: PostMessageW to the shell's window with a plain integer in WPARAM.
@@ -226,7 +226,7 @@ pub fn menu(owner: Option<HWND>) {
         winx_item(m, MF_STRING, WX_SWITCH as usize, "Switch to Windows");
     }
     winx_item(m, MF_STRING, WX_DESKTOP as usize, "Desktop");
-    let cmd = track_menu(m, owner, winx_anchor(), false);
+    let cmd = crate::shell::menu::track_menu(m, owner, winx_anchor(), false);
     // SAFETY: m is still a valid menu; destroyed once, here.
     let _ = unsafe { DestroyMenu(m) };
     winx_run(cmd);

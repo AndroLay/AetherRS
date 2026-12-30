@@ -338,22 +338,22 @@ pub fn start_activate(id: i32) {
     }
     if id == PAN_ID_START_FOOT_EXP {
         panel_close();
-        open_folder_window(&expand_env_str("%USERPROFILE%"));
+        crate::shell::open::open_folder_window(&expand_env_str("%USERPROFILE%"));
         return;
     }
     if id == PAN_ID_START_FOOT_DOCS {
         panel_close();
-        open_folder_window(&expand_env_str("%USERPROFILE%\\Documents"));
+        crate::shell::open::open_folder_window(&expand_env_str("%USERPROFILE%\\Documents"));
         return;
     }
     if id == PAN_ID_START_FOOT_DL {
         panel_close();
-        open_folder_window(&expand_env_str("%USERPROFILE%\\Downloads"));
+        crate::shell::open::open_folder_window(&expand_env_str("%USERPROFILE%\\Downloads"));
         return;
     }
     if id == PAN_ID_START_FOOT_PIC {
         panel_close();
-        open_folder_window(&expand_env_str("%USERPROFILE%\\Pictures"));
+        crate::shell::open::open_folder_window(&expand_env_str("%USERPROFILE%\\Pictures"));
         return;
     }
     if id == PAN_ID_START_SIDE_COLLAPSE {
@@ -406,7 +406,7 @@ pub fn start_activate(id: i32) {
             let _ = std::fs::write(&path, "");
         }
         if !crate::apps::edit_text(&path) {
-            shell_open(&path);
+            crate::shell::open::shell_open(&path);
         }
         return;
     }

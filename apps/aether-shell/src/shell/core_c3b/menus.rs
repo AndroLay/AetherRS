@@ -389,17 +389,6 @@ pub fn settings_reload() -> bool {
     true
 }
 
-/// Opens AetherRS Settings (aethersettings.exe in the shell's folder), or the taskbar page of Windows Settings when
-/// it isn't installed.
-pub fn open_aether_settings(page: Option<&str>) {
-    let exe = format!("{}\\aethersettings.exe", DIR.borrow());
-    if std::path::Path::new(&exe).is_file() {
-        super::hotkeys::start_aside(&exe, page.map(str::to_string), None);
-    } else {
-        shell_open("ms-settings:taskbar");
-    }
-}
-
 // ---------------------------------------------------------------- autostart (menu "Start with Windows")
 // The truth is in aether-startup.ps1 (a Startup shortcut or the sign-in task "\AetherRS"). The shell only reads the
 // state when the menu opens; it doesn't write it and runs no PowerShell.
@@ -705,7 +694,7 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
     set_item_bitmap(m, 2, true, mb[2]);
     set_item_bitmap(m, CMD_TASKMGR as u32, false, mb[3]);
     set_item_bitmap(m, CMD_TBSETTINGS as u32, false, mb[4]);
-    let cmd = track_menu(m, owner, pt, from_top);
+    let cmd = crate::shell::menu::track_menu(m, owner, pt, from_top);
     let _ = unsafe { DestroyMenu(m) };
     if super::widgets::wg_handle_desktop_cmd(cmd) {
         return;
@@ -735,9 +724,9 @@ pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) {
         CMD_TASKMGR => {
             crate::apps::launch_taskmgr(None);
         }
-        CMD_TBSETTINGS => open_aether_settings(Some("--page=home")),
+        CMD_TBSETTINGS => crate::shell::open::open_aether_settings(Some("--page=home")),
         CMD_SWITCH => crate::to_windows::ask(),
-        CMD_SPACES => open_aether_settings(Some("--page=workspaces")),
+        CMD_SPACES => crate::shell::open::open_aether_settings(Some("--page=workspaces")),
         c if (CMD_SPACE0..CMD_SPACES).contains(&c) => {
             if let Some(n) = spaces.get((c - CMD_SPACE0) as usize) {
                 switch_workspace_async(Some(n));
@@ -955,7 +944,7 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
     if !snap.exe.is_empty() {
         append_text(m, MF_STRING, CMD_APP_LOC, "Open file location");
     }
-    let ours = crate::shell::hotkeys::windows_version(&snap.exe).is_some();
+    let ours = crate::shell::open::explorer::windows_version(&snap.exe).is_some();
     if ours {
         append_text(m, MF_STRING, CMD_APP_WINDOWS, "Open the Windows version");
     } else if SHELL_MODE.get() && !snap.launch.is_empty() {
@@ -979,7 +968,7 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
         let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
         append_text(m, MF_STRING, super::widgets::CMD_DESK_BAR, "Edit the taskbar");
     }
-    let cmd = track_menu(m, owner, pt, false);
+    let cmd = crate::shell::menu::track_menu(m, owner, pt, false);
     // SAFETY: m was made by CreatePopupMenu above and not destroyed yet.
     let _ = unsafe { DestroyMenu(m) };
     if super::widgets::wg_handle_desktop_cmd(cmd) {
@@ -994,27 +983,27 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
         let hw = snap.wins[(cmd - CMD_WIN0) as usize];
         // SAFETY: IsWindow is safe for any handle.
         if unsafe { IsWindow(Some(hw)) }.as_bool() {
-            activate_window(hw);
+            crate::shell::other_windows::activate_window(hw);
         }
     } else if let Some(t) = usize::try_from(cmd - CMD_TASK0).ok().and_then(|i| tasks.get(i)) {
         crate::shell::jumptasks::run(t);
     } else if cmd == CMD_APP_OPEN {
-        launch_app(&snap.launch);
+        crate::shell::open::launch_app(&snap.launch);
     } else if cmd == CMD_APP_CLOSE {
         for &hw in &snap.wins {
             super::other_windows::close_by_menu(hw);
         }
     } else if cmd == CMD_APP_RULE {
         let on = crate::features::snap::rules::rule_toggle(&snap.exe, snap.wins.first().copied().unwrap_or_default());
-        hk_toast(if on { "This app now always opens in this place" } else { "This app opens where it likes again" }, 0xE73F);
+        crate::shell::toast::hk_toast(if on { "This app now always opens in this place" } else { "This app opens where it likes again" }, 0xE73F);
     } else if cmd == CMD_APP_TOP {
         crate::features::personal::set_on_top(&snap.wins, !top);
     } else if cmd == CMD_APP_WINDOWS {
         if ours {
-            crate::shell::hotkeys::open_windows_version(&snap.exe);
+            crate::shell::open::explorer::open_windows_version(&snap.exe);
         } else {
             let t = if packaged { format!("shell:AppsFolder\\{}", snap.aumid) } else { snap.exe.clone() };
-            crate::shell::hotkeys::hk_temp_explorer(t);
+            crate::shell::open::explorer::hk_temp_explorer(t);
         }
     } else if cmd == CMD_APP_PIN {
         toggle_pin(&snap);
@@ -1039,7 +1028,7 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
         }
     } else if cmd == CMD_APP_LOC {
         if let Some((dir, _)) = snap.exe.rsplit_once('\\') {
-            open_folder_window(dir);
+            crate::shell::open::open_folder_window(dir);
         }
     }
     jump_list_free();

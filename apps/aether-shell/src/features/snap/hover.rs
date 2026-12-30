@@ -351,7 +351,7 @@ unsafe extern "system" fn snap_fly_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 if let Some((li, zi)) = picked {
                     let frac = DRAG_LAYOUTS[li].zones[zi].1;
                     snap_to_frac(target, work, frac);
-                    activate_window(target);
+                    crate::shell::other_windows::activate_window(target);
                 }
             }
             return LRESULT(0);

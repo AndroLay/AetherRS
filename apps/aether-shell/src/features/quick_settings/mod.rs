@@ -131,7 +131,7 @@ pub fn activate(id: i32) {
         PAN_ID_QS_RESET => qs_reset_hidden(),
         PAN_ID_QS_SET => {
             with(|s| s.editing = false);
-            panel_area::close_then(|| crate::shell::core_c3b::open_aether_settings(None));
+            panel_area::close_then(|| crate::shell::open::open_aether_settings(None));
         }
         PAN_ID_QS_WINDOWS => {
             panel_area::close_then(crate::to_windows::ask);

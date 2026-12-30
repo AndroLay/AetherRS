@@ -290,7 +290,7 @@ pub fn menu(x: i32, y: i32) {
         let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, 100 + i, pcw(&t_eject)) };
         let _ = unsafe { crate::lang::AppendMenuW(m, MF_STRING, 200 + i, pcw(&t_open)) };
     }
-    let cmd = track_menu_ex(
+    let cmd = crate::shell::menu::track_menu_ex(
         m,
         super::winx::start_button(),
         POINT { x, y },
@@ -304,7 +304,7 @@ pub fn menu(x: i32, y: i32) {
     let v = &snap[idx as usize];
     if cmd >= 200 {
         // "E:\." : so that the closing quote doesn't follow a backslash (CommandLineToArgvW reads \" as a quote).
-        open_folder_window(&format!("{}:\\.", v.letter));
+        crate::shell::open::open_folder_window(&format!("{}:\\.", v.letter));
         return;
     }
     match usb_eject(v) {

@@ -80,7 +80,7 @@ pub fn start(area: RECT) {
     }
     let (w, h) = ((area.right - area.left) & !1, (area.bottom - area.top) & !1);
     if w < 32 || h < 32 {
-        hk_toast("That area is too small to record", 0xE783);
+        crate::shell::toast::hk_toast("That area is too small to record", 0xE783);
         return;
     }
     let area = RECT { left: area.left, top: area.top, right: area.left + w, bottom: area.top + h };
@@ -91,7 +91,7 @@ pub fn start(area: RECT) {
         let _ = SetThreadDpiAwarenessContext(prev);
     }
     if !ok {
-        hk_toast("Couldn't open the recording bar", 0xE783);
+        crate::shell::toast::hk_toast("Couldn't open the recording bar", 0xE783);
     }
 }
 
@@ -394,7 +394,7 @@ fn tick(h: HWND) {
                     .spawn(move || worker(area, stop, discard, bar, sound, mic));
                 if spawned.is_err() {
                     let _ = unsafe { DestroyWindow(h) };
-                    hk_toast("Couldn't start the recording", 0xE783);
+                    crate::shell::toast::hk_toast("Couldn't start the recording", 0xE783);
                     return;
                 }
             }
@@ -418,15 +418,15 @@ fn finish(h: HWND) {
                 .unwrap_or_default();
             log(&format!("screen_rec: saved {path}"));
             match missing {
-                Some(m) => hk_toast(&format!("Saved to {folder}, but without {m}"), 0xE7BA),
-                None => hk_toast(&format!("Screen recording saved to {folder}"), 0xE714),
+                Some(m) => crate::shell::toast::hk_toast(&format!("Saved to {folder}, but without {m}"), 0xE7BA),
+                None => crate::shell::toast::hk_toast(&format!("Screen recording saved to {folder}"), 0xE714),
             }
         }
         Some(Err(e)) => {
             log(&format!("screen_rec: failed: {e}"));
-            hk_toast("Couldn't save the screen recording", 0xE783);
+            crate::shell::toast::hk_toast("Couldn't save the screen recording", 0xE783);
         }
-        None => hk_toast("Recording discarded", 0xE74D),
+        None => crate::shell::toast::hk_toast("Recording discarded", 0xE74D),
     }
 }
 

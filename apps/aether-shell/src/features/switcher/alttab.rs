@@ -414,7 +414,7 @@ pub(super) fn sw_commit(alt_vk: usize) {
     let pad = [ov_key_input(0xE8, KEYBD_EVENT_FLAGS(0)), ov_key_input(0xE8, KEYEVENTF_KEYUP)];
     unsafe { SendInput(&pad, std::mem::size_of::<INPUT>() as i32) };
     if !target.0.is_null() && unsafe { IsWindow(Some(target)) }.as_bool() {
-        activate_window(target);
+        crate::shell::other_windows::activate_window(target);
         // Activating a window of another process is asynchronous and can undo the order above, so that only one
         // member comes to the front. So put the members right below the target now, and again when the activation is
         // done.

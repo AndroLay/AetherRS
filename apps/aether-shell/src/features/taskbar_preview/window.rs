@@ -80,7 +80,7 @@ fn run(todo: Vec<Effect>) {
             Effect::Show { anchor, offset } => {
                 show(anchor, offset);
             }
-            Effect::Activate(target) => activate_window(target),
+            Effect::Activate(target) => crate::shell::other_windows::activate_window(target),
             Effect::AskToClose(target) => ask_to_close(target),
         }
     }

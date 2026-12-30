@@ -158,7 +158,7 @@ pub fn sort_out(list: &[StIdxEntry]) {
             icon_free(&mut old.icon);
         }
         drop(apps);
-        super::hotkeys::hk_toast(&format!("No longer installed, removed from your pins: {name}"), 0xE74D);
+        crate::shell::toast::hk_toast(&format!("No longer installed, removed from your pins: {name}"), 0xE74D);
     }
     if moved || !remove.is_empty() {
         save_apps();

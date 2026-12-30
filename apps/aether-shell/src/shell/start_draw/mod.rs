@@ -557,7 +557,7 @@ fn open_quick_link(target: &str) {
     }
     if std::path::Path::new(&exp).is_dir() {
         panel_close();
-        open_folder_window(&exp);
+        crate::shell::open::open_folder_window(&exp);
         return;
     }
     pan_uri(&exp);
@@ -624,7 +624,7 @@ fn open_quick_links_editor() {
     }
     panel_close();
     if !crate::apps::edit_text(&path) {
-        shell_open(&path);
+        crate::shell::open::shell_open(&path);
     }
 }
 

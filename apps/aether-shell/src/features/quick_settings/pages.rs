@@ -354,7 +354,7 @@ pub fn activate(id: i32) -> bool {
         }
         SUB_ID_SET => {
             let page = settings_page(sub);
-            panel_area::close_then(move || crate::shell::core_c3b::open_aether_settings(Some(&format!("--page={page}"))));
+            panel_area::close_then(move || crate::shell::open::open_aether_settings(Some(&format!("--page={page}"))));
         }
         SUB_ID_TOGGLE => {
             if sub == SUB_BT {
@@ -369,7 +369,7 @@ pub fn activate(id: i32) -> bool {
         }
         SUB_ID_CAST_CONNECT => {
             close();
-            panel_area::close_then(|| shell_open("ms-settings-connectabledevices:devicediscovery"));
+            panel_area::close_then(|| crate::shell::open::shell_open("ms-settings-connectabledevices:devicediscovery"));
             return true;
         }
         851..=899 => {

@@ -37,7 +37,7 @@ pub(super) fn keys_start() {
     }
     if !taken.is_empty() {
         log(&format!("own shortcuts: in use by another program: {}", taken.join(", ")));
-        hk_toast(&format!("Another program already uses {}", taken.join(", ")), 0xE783);
+        crate::shell::toast::hk_toast(&format!("Another program already uses {}", taken.join(", ")), 0xE783);
     }
     *KEYS.borrow_mut() = on;
 }

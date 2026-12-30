@@ -26,6 +26,8 @@ You want to change something and don't know where it is? This page answers that.
 | Start and search | `apps/aether-shell/src/shell/start.rs`, `apps/aether-shell/src/shell/start_draw`, `apps/aether-shell/src/shell/filesearch.rs` |
 | Quick Settings | `apps/aether-shell/src/features/quick_settings/`, `crates/aether-shell-core/src/qs_ops.rs` |
 | Shortcuts, screen corners | `apps/aether-shell/src/shell/hotkeys.rs`, `apps/aether-shell/src/features/personal/` |
+| Opening programs, folders, Windows apps and Settings | `apps/aether-shell/src/shell/open/` |
+| Popup menus, windows of other programs, short messages | `apps/aether-shell/src/shell/menu.rs`, `apps/aether-shell/src/shell/other_windows.rs`, `apps/aether-shell/src/shell/toast.rs` |
 | Snapping, tiling, window rules, touchpad gestures | `apps/aether-shell/src/features/snap/` |
 | Background: slideshow, live wallpaper, wallpaper programs | `apps/aether-shell/src/features/wallpaper/`, `apps/aether-surfaces/src/livewall/` |
 | Alt+Tab, Task View, virtual desktops | `apps/aether-shell/src/features/switcher/` |

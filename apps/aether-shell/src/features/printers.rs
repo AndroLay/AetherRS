@@ -386,7 +386,7 @@ pub fn on_update(wp: WPARAM) -> bool {
         if data.asked.elapsed().as_secs() < 5 {
             show_menu(&data);
         } else {
-            crate::shell::hotkeys::hk_toast("The printer takes long to answer. Please try again", 0xE749);
+            crate::shell::toast::hk_toast("The printer takes long to answer. Please try again", 0xE749);
         }
     }
     true
@@ -398,7 +398,7 @@ fn printer_do(work: impl FnOnce() -> Result<(), String> + Send + 'static) {
     let _ = std::thread::Builder::new().name("aether-print-do".into()).spawn(move || {
         if let Err(e) = work() {
             log(&format!("printer: refused: {e}"));
-            crate::shell::hotkeys::toast_from_thread(crate::lang::tr("The printer did not accept this").into_owned(), 0xE749);
+            crate::shell::toast::toast_from_thread(crate::lang::tr("The printer did not accept this").into_owned(), 0xE749);
         }
         refresh_spool_state(msg);
     });
@@ -474,10 +474,10 @@ fn show_menu(data: &MenuData) {
 
     match cmd {
         0 => {}
-        CMD_SETTINGS => crate::shell::core_c3b::open_aether_settings(Some("--page=printers")),
+        CMD_SETTINGS => crate::shell::open::open_aether_settings(Some("--page=printers")),
         CMD_DRIVERS => {
             let exe = format!("{}\\aetheradmin.exe", DIR.borrow());
-            crate::shell::hotkeys::start_aside(&exe, Some("--page=devices".into()), None);
+            crate::shell::open::start_aside(&exe, Some("--page=devices".into()), None);
         }
         c if (CMD_TEST_BASE..CMD_PAUSE_BASE).contains(&c) => {
             if let Some(p) = printers.get(c - CMD_TEST_BASE) {

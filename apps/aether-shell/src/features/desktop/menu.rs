@@ -876,12 +876,12 @@ fn execute_act(act: DeskAct) {
         DeskAct::NewShellMore => super::commands::desk_open_classic_new_menu(pt),
         DeskAct::EditWidgets => crate::shell::widgets::wg_toggle_edit_mode(),
         DeskAct::OpenTerminal => super::commands::open_desktop_terminal(),
-        DeskAct::DisplaySettings => crate::shell::hotkeys::shell_open("ms-settings:display"),
-        DeskAct::PersonalizeAether => open_aether_settings(Some("--page=appearance")),
+        DeskAct::DisplaySettings => crate::shell::open::shell_open("ms-settings:display"),
+        DeskAct::PersonalizeAether => crate::shell::open::open_aether_settings(Some("--page=appearance")),
         DeskAct::NextWallpaper => crate::features::wallpaper::slideshow::slideshow_next(),
-        DeskAct::ChooseWallpaper => open_aether_settings(Some("--page=background")),
+        DeskAct::ChooseWallpaper => crate::shell::open::open_aether_settings(Some("--page=background")),
         DeskAct::EmptyRecycleBin => super::commands::desk_recycle_empty(),
-        DeskAct::WindowsPersonalize => crate::shell::hotkeys::shell_open("ms-settings:personalization"),
+        DeskAct::WindowsPersonalize => crate::shell::open::shell_open("ms-settings:personalization"),
         DeskAct::AetherTaskbarMenu => main_menu(MSG.get(), pt, false),
     }
 }

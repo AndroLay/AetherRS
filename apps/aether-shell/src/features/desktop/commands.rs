@@ -2,7 +2,7 @@
 //! (`foreign_menu`), paste, new, open.
 
 use crate::shell::foreign_menu::NoMenu;
-use crate::shell::hotkeys::shell_open;
+use crate::shell::open::shell_open;
 use crate::shell::prelude::*;
 use aether_shell_core::menu_link::What;
 use std::ffi::c_void;
@@ -70,7 +70,7 @@ pub(super) fn menu_msg(m: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
 fn track_shell_menu(hm: HMENU, pt: POINT, cm: Option<IContextMenu>) -> i32 {
     let h = desk_hwnd();
     ACTIVE_CM.with(|c| *c.borrow_mut() = cm);
-    let id = track_menu_ex(
+    let id = crate::shell::menu::track_menu_ex(
         hm,
         h,
         pt,
@@ -125,7 +125,7 @@ pub(super) fn item_menu(pt: POINT, extended: bool) {
     let (_open, entries) = match asked.wait(std::time::Duration::from_secs(8)) {
         Ok(menu) => menu,
         Err(NoMenu::Replaced) => return,
-        Err(NoMenu::Failed) => return crate::shell::hotkeys::hk_toast("The menu could not be opened. Please try again", 0xE7BA),
+        Err(NoMenu::Failed) => return crate::shell::toast::hk_toast("The menu could not be opened. Please try again", 0xE7BA),
     };
     // SAFETY: a new menu, destroyed below.
     let Ok(hm) = (unsafe { CreatePopupMenu() }) else { return };
@@ -302,7 +302,7 @@ pub(super) fn open_icon(i: usize) {
             Some(rest) => format!("shell:::{rest}"),
             None => path,
         };
-        open_folder_window(&p);
+        crate::shell::open::open_folder_window(&p);
     } else if !path.starts_with("::") {
         let p = std::path::Path::new(&path);
         let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();

@@ -1599,7 +1599,7 @@ fn st_run_command(rest: &str) {
         } else {
             // Shell mode uses the native way (ActivateForProtocol/ActivateApplication), which needs no Explorer. When
             // it doesn't apply, shell_open_with falls back to a normal ShellExecute.
-            super::hotkeys::shell_open_with(&target, arg_s.as_deref());
+            crate::shell::open::shell_open_with(&target, arg_s.as_deref());
         }
         return;
     }
@@ -1632,7 +1632,7 @@ fn st_open_file_hit(idx: i32) {
     let attr = unsafe { GetFileAttributesW(pcw(&wide)) };
     if SHELL_MODE.get() && attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY.0) != 0 {
         panel_close();
-        open_folder_window(&path);
+        crate::shell::open::open_folder_window(&path);
         return;
     }
     pan_uri(&path);
@@ -1710,7 +1710,7 @@ pub fn st_open_hit(k: i32) {
                 if admin {
                     super::elevate::item(&target, &name, "");
                 } else if !crate::apps::open_builtin_by_name(&name) {
-                    super::hotkeys::shell_open(&target);
+                    crate::shell::open::shell_open(&target);
                 }
             }
         }
@@ -1978,7 +1978,7 @@ fn start_context_track(owner: HWND, pt: POINT, parsing: &str, file_hit: bool) {
     let _ = unsafe { SetForegroundWindow(owner) };
     let before = unsafe { GetForegroundWindow() };
     let flags = TPM_RETURNCMD.0 | TPM_RIGHTBUTTON.0 | TPM_LEFTALIGN.0;
-    let command = track_menu_ex(m, owner, pt, flags) as u32;
+    let command = crate::shell::menu::track_menu_ex(m, owner, pt, flags) as u32;
     START_CONTEXT_MENU_OPEN.set(false);
     let _ = unsafe { DestroyMenu(m) };
     let mut invoke_shell = |id: u32| super::foreign_menu::run(id, pt);
