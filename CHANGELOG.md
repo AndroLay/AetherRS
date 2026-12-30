@@ -37,6 +37,7 @@ All notable changes to **AetherRS** are documented in this file.
 - Right-click menus on the desktop and *More options* in Start: entries of other programs run in a helper, so one that crashes no longer ends the desktop.
 - A notification that you delete in AetherRS leaves the list of Windows too, doesn't come back after a restart, and is no longer there twice.
 - Dragging a slider in Quick Settings ends when a dialog or another program takes the pointer.
+- With *Show notifications* turned off, the Notification Center still lists what arrived, also after the next sign-in.
 - Switching off the notch, its downloads, or the desktop widgets also ends what watched and listened for them in the background.
 - Going from Quick Settings to Wi-Fi ends what Quick Settings had begun: pairing a device, a half typed VPN sign-in, and reading the brightness.
 - *Keep Awake* ends after the chosen time.

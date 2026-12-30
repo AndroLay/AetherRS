@@ -24,7 +24,6 @@ use windows::Win32::System::Threading::{CreateEventW, SetEvent};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::core::PCWSTR;
 use crate::ids::WM_W12_NOTIF;
-use crate::log::log;
 use crate::notch::notch_notify;
 
 pub use banners::restore_banners;
@@ -100,12 +99,9 @@ pub fn start(msg: HWND) {
     if !on || !only {
         restore_banners();
     }
-    if !on {
-        log("notif: turned off (notchnotif=0)");
-        return;
-    }
+    // With cards turned off it reads them all the same: the Notification Center still lists them.
     if RUNNING.swap(true, Ordering::SeqCst) {
-        if only {
+        if only && on {
             banners::suppress_existing(); // turned on again in Settings while the worker runs
         }
         return;
@@ -129,7 +125,7 @@ pub fn deliver() {
     let now = format!("{:02}:{:02}", lt.wHour, lt.wMinute);
     let new = with(|s| s.take_new(&now));
     if !ENABLED.load(Ordering::SeqCst) {
-        return; // turned off in Settings; the worker stays but no card is shown
+        return; // turned off in Settings: they are in the Notification Center, without a card
     }
     for n in new {
         notch_notify(n);
