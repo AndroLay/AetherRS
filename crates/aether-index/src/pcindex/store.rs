@@ -12,6 +12,8 @@ use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::core::Owned;
 
+use crate::rules::Rules;
+
 use super::{Index, marks};
 
 const NAME: &str = "names";
@@ -91,13 +93,14 @@ fn is_worth_it(index: &Index) -> bool {
 /// Bring it up to date. None = nothing changed. The program that makes the list writes it, not the one somebody is waiting for.
 fn renew(old: &Index, low: bool) -> Option<Index> {
     static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
-    let new = old.refresh(&roots(), low)?;
+    let rules = Rules::chosen();
+    let new = old.refresh(&roots(), &rules, low);
     let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-    if asked.is_none_or(|t| t.elapsed().as_secs() >= 60) && is_worth_it(&new) {
+    if asked.is_none_or(|t| t.elapsed().as_secs() >= 60) && (old.rules != rules.number() || new.as_ref().is_some_and(is_worth_it)) {
         *asked = Some(Instant::now());
         build_aside();
     }
-    Some(new)
+    new
 }
 
 /// The up-to-date index of all fixed drives. Reads the whole PC when there is none yet and `build` is set.
@@ -110,7 +113,7 @@ pub fn current(build: bool, low: bool) -> Option<Index> {
 
 /// Read the whole PC, whatever there is already.
 pub fn rebuild(low: bool) -> Index {
-    let index = Index::build(&roots(), low);
+    let index = Index::build(&roots(), &Rules::chosen(), low);
     match place() {
         Some(dir) => keep(&dir, index),
         None => index,
@@ -199,9 +202,11 @@ pub fn run_aside() -> i32 {
 fn names() -> Option<Index> {
     let (_alone, dir) = (alone("AetherRS-NameIndex")?, place()?);
     let t = Instant::now();
-    let index = match newest(&dir, NAME, Index::load) {
+    let rules = Rules::chosen();
+    // Made with other rules: read again as a whole. Until then the old one is used.
+    let index = match newest(&dir, NAME, Index::load).filter(|old| old.rules == rules.number()) {
         None => rebuild(true),
-        Some(old) => match old.refresh(&roots(), true) {
+        Some(old) => match old.refresh(&roots(), &rules, true) {
             Some(new) if is_worth_it(&new) => keep(&dir, new),
             Some(new) => new,
             None => old,

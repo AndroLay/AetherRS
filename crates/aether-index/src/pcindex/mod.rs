@@ -93,6 +93,8 @@ struct Names {
 #[derive(Default, Debug)]
 pub struct Index {
     drives: Vec<Drive>,
+    /// `Rules::number` of the rules it was made with.
+    rules: u64,
     dirs: map::Column<Dir>,
     /// As they are on disk. An index that was brought up to date still uses these, except for the folders that changed.
     base: Arc<Names>,
@@ -208,7 +210,7 @@ fn root_path(root: &str) -> String {
     if root.ends_with(':') { format!("{root}\\") } else { root.to_string() }
 }
 
-fn join(dir: &str, name: &str) -> String {
+pub(crate) fn join(dir: &str, name: &str) -> String {
     if dir.ends_with('\\') { format!("{dir}{name}") } else { format!("{dir}\\{name}") }
 }
 

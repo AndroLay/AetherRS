@@ -229,6 +229,8 @@ pub enum Kind {
     PrinterList,
     /// Discovered USB, Wi-Fi/LAN, Bluetooth, and 3D printers from a unified scan (`crate::printers`).
     PrinterFoundList,
+    /// Folders for the search, kept in `[search]` under this key (`ui/folders.rs`).
+    Folders(&'static str),
     /// The time zone of the PC, with a search box.
     Zone,
     /// Small pictures of the backgrounds to choose from (`gallery.rs`).
@@ -1616,6 +1618,9 @@ fn all_pages() -> Vec<Page> {
                     .i('\u{E774}')
                     .g("Search"),
                     act(Act::LaunchTarget("aethersearch.exe"), "Fast File Search", "Find any file on this PC (Win+Shift+F)").i('\u{E721}').g("Search"),
+                    t("search", "clutter", "Leave out caches and packages", "Such as node_modules, .git and the caches of browsers", true).i('\u{EA99}').g("Search"),
+                    item("", "", "Folders to leave out", "Found by their name, but not what is in them", Kind::Folders("skip")).i('\u{E8D8}').g("Search"),
+                    item("", "", "Folders to search inside", "Words in their files are found quickly with content:", Kind::Folders("inside")).i('\u{E8A5}').g("Search"),
                     act(Act::ClearRunHistory, "Run history", "Forget the commands typed in Win+R").i('\u{E81C}').g("Search"),
                     act(Act::ClearStartHabits, "What you open from Start", "Moves up in the results. Kept only on this PC").i('\u{E735}').g("Search"),
                     t("gestures", "enabled", "Touchpad gestures", "Swipe with three or four fingers to switch windows", true).i('\u{EFA5}').g("Input"),

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::rules::Rules;
 
 struct Tmp(PathBuf);
 impl Drop for Tmp {
@@ -35,7 +36,7 @@ fn find(i: &Index, q: &str) -> Vec<String> {
 #[test]
 fn a_search_nobody_waits_for_ends() {
     let (_d, roots) = setup("stopped");
-    let i = Index::build(&roots, false);
+    let i = Index::build(&roots, &Rules::default(), false);
     let q = Query::parse("report");
     let h = i.find(&Ask { stopped: &|| true, ..Ask::new(&q, 50, Instant::now() + Duration::from_secs(5)) });
     assert!(h.items.is_empty() && h.total == 0 && !h.complete);
@@ -52,7 +53,7 @@ fn all(i: &Index) -> Vec<String> {
 #[test]
 fn finds_by_name_path_and_kind() {
     let (_t, roots) = setup("find");
-    let i = Index::build(&roots, false);
+    let i = Index::build(&roots, &Rules::default(), false);
     assert!(i.sound());
     assert_eq!(find(&i, "beach"), ["beach.jpg", "Beach list.txt"]);
     assert_eq!(find(&i, "report"), ["report final.docx", "report.o"], "build output last, packages left out");
@@ -81,7 +82,7 @@ fn finds_by_name_path_and_kind() {
 fn changes_are_picked_up() {
     for journal in [true, false] {
         let (t, roots) = setup(if journal { "usn" } else { "date" });
-        let mut i = Index::build(&roots, false);
+        let mut i = Index::build(&roots, &Rules::default(), false);
         if !journal {
             i.drives.iter_mut().for_each(|d| d.journal = 0);
         }
@@ -98,9 +99,9 @@ fn changes_are_picked_up() {
         for changed in ["", "Work", "Photos", "Photos\\2025 Bali"] {
             assert!(dated.contains(&i.dir_of(&d.join(changed)).unwrap()), "{changed}");
         }
-        let n = i.refresh(&roots, false).expect("changes seen");
+        let n = i.refresh(&roots, &Rules::default(), false).expect("changes seen");
         assert!(n.sound());
-        assert_eq!(all(&n), all(&Index::build(&roots, false)), "journal {journal}");
+        assert_eq!(all(&n), all(&Index::build(&roots, &Rules::default(), false)), "journal {journal}");
         assert_eq!(find(&n, "treasure"), ["treasure.txt"]);
         assert_eq!(find(&n, "trip"), ["Bali trip", "beach.jpg"]);
         // and a folder deleted with everything in it
@@ -110,15 +111,15 @@ fn changes_are_picked_up() {
         }
         std::thread::sleep(Duration::from_millis(30));
         std::fs::remove_dir_all(d.join("Deep")).unwrap();
-        let m = n.refresh(&roots, false).unwrap();
-        assert_eq!(all(&m), all(&Index::build(&roots, false)));
+        let m = n.refresh(&roots, &Rules::default(), false).unwrap();
+        assert_eq!(all(&m), all(&Index::build(&roots, &Rules::default(), false)));
     }
 }
 
 #[test]
 fn saved_and_loaded() {
     let (t, roots) = setup("save");
-    let i = Index::build(&roots, false);
+    let i = Index::build(&roots, &Rules::default(), false);
     let f = t.0.join("x.idx");
     i.save(&f).unwrap();
     let j = Index::load(&f).unwrap();
@@ -151,14 +152,14 @@ fn a_changed_file_has_its_new_date() {
         std::fs::File::options().write(true).open(&file).unwrap().set_times(times).unwrap();
     };
     set(long_ago);
-    let i = Index::build(&roots, false);
+    let i = Index::build(&roots, &Rules::default(), false);
     assert_eq!(find(&i, "beach modified:month"), ["Beach list.txt"]);
     assert_eq!(find(&i, "beach modified:year"), ["beach.jpg", "Beach list.txt"]);
     set(std::time::SystemTime::now());
     if i.drives[0].journal == 0 {
         assert_eq!(find(&i, "beach modified:month").len(), 2, "the disk is asked");
     } else {
-        assert_eq!(find(&i.refresh(&roots, false).unwrap(), "beach modified:month"), ["beach.jpg", "Beach list.txt"]);
+        assert_eq!(find(&i.refresh(&roots, &Rules::default(), false).unwrap(), "beach modified:month"), ["beach.jpg", "Beach list.txt"]);
     }
 }
 
@@ -167,17 +168,17 @@ fn a_changed_file_has_its_new_date() {
 fn changes_are_put_on_top_of_a_saved_list() {
     let (t, roots) = setup("top");
     let kept = t.0.join("kept");
-    let old = store::keep(&kept, Index::build(&roots, false));
+    let old = store::keep(&kept, Index::build(&roots, &Rules::default(), false));
     assert_eq!((old.changed(), old.more.pool.len()), (0, 0));
     std::thread::sleep(Duration::from_millis(30));
     std::fs::write(t.0.join("Work\\new.txt"), b"abc").unwrap();
     std::fs::rename(t.0.join("Photos"), t.0.join("Pictures")).unwrap();
-    let new = old.refresh(&roots, false).unwrap();
+    let new = old.refresh(&roots, &Rules::default(), false).unwrap();
     assert!(new.sound() && Arc::ptr_eq(&new.base, &old.base));
     assert!(new.changed() > 0 && new.changed() < new.dirs.len(), "only what changed is in memory");
     std::thread::sleep(Duration::from_millis(30));
     std::fs::write(t.0.join("Pictures\\more.txt"), b"abc").unwrap();
-    let new = new.refresh(&roots, false).unwrap();
+    let new = new.refresh(&roots, &Rules::default(), false).unwrap();
     assert!(new.sound());
     let want = all(&new);
     assert_eq!(find(&new, "more"), ["more.txt"]);
@@ -213,7 +214,7 @@ fn pc_times() {
     let f = std::env::temp_dir().join("aether-pc-times.idx");
     let ms = |t: Instant| t.elapsed().as_millis();
     let t = Instant::now();
-    let i = Index::build(&roots, false);
+    let i = Index::build(&roots, &Rules::default(), false);
     println!("build {} ms: {} folders, {} files", ms(t), i.dirs.len(), i.count);
     let t = Instant::now();
     i.save(&f).unwrap();
@@ -223,7 +224,7 @@ fn pc_times() {
         let i = Index::load(&f).unwrap();
         println!("load {} ms", ms(t));
         let t = Instant::now();
-        let r = i.refresh(&roots, false);
+        let r = i.refresh(&roots, &Rules::default(), false);
         println!("refresh {} ms, {:?} folders", ms(t), r.as_ref().map(Index::changed));
         let i = r.unwrap_or(i);
         for q in ["aether", "invoice", "report 2025", "ext:pdf", "size:>1gb", "zzqqxx"] {

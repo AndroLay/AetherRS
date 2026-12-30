@@ -53,6 +53,7 @@ fn accent_color() -> Color {
     rgba(r, g, b, 1.0)
 }
 
+use aether_index::rules::Rules;
 use aether_index::search::{CatFilter, has_ext};
 const CAT_PRIMARY: [CatFilter; 5] = [CatFilter::All, CatFilter::Folders, CatFilter::Apps, CatFilter::Docs, CatFilter::Media];
 const CAT_EXTRA: [CatFilter; 5] = [CatFilter::Pictures, CatFilter::Videos, CatFilter::Audio, CatFilter::Archives, CatFilter::Code];
@@ -325,7 +326,7 @@ fn spawn_indexer(only: Option<Vec<PathBuf>>, again: bool, shared: Arc<Mutex<Shar
         };
         if let Some(roots) = only {
             let roots: Vec<String> = roots.iter().map(|r| r.to_string_lossy().trim_end_matches('\\').to_string()).collect();
-            show(Arc::new(Index::build(&roots, false)), true, "this folder read");
+            show(Arc::new(Index::build(&roots, &Rules::chosen().within(&roots), false)), true, "this folder read");
             return;
         }
         if again {

@@ -2369,8 +2369,11 @@ impl App {
                         if on == cur {
                             Ok(None)
                         } else if self.store.set_toggle(it, on) {
-                            if it.sec == "apps" {
-                                crate::apps::sync();
+                            match it.sec {
+                                "apps" => crate::apps::sync(),
+                                // Another list of names is needed.
+                                "search" => crate::pcindex::build_aside(),
+                                _ => {}
                             }
                             Ok(Some(format!("{title}: {}", if on { "on" } else { "off" })))
                         } else {
@@ -2425,7 +2428,7 @@ impl App {
                     }
                     Kind::Place { .. } | Kind::Zone => return self.open_picker(e),
                     // Found by the search: the list itself is on its page.
-                    Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList | Kind::PrinterList | Kind::PrinterFoundList => return self.set_page(p),
+                    Kind::Folders(_) | Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList | Kind::PrinterList | Kind::PrinterFoundList => return self.set_page(p),
                     Kind::Videos => {
                         let Some(file) = opt.and_then(|o| self.videos.get(o)).cloned() else { return };
                         let (said, ok) = (model::use_video(&file), file.is_file());

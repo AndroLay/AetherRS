@@ -20,7 +20,7 @@ pub(super) const T_NEAR: usize = 0x4E;
 pub(super) fn in_list(k: &Kind) -> bool {
     matches!(
         k,
-        Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList | Kind::PrinterList | Kind::PrinterFoundList
+        Kind::Folders(_) | Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList | Kind::PrinterList | Kind::PrinterFoundList
     )
 }
 
@@ -37,6 +37,9 @@ pub(super) enum What {
     Printer(crate::printers::PrinterInfo),
     /// Discovered USB / Wi-Fi / Bluetooth / 3D printer.
     PrinterFound(crate::printers::DiscoveredPrinter),
+    /// The first line of a list of folders, and one of them. With the key of the list (`folders.rs`).
+    AddFolder(&'static str),
+    Folder(&'static str, String),
     /// Windows or a device asks something.
     Ask(BtAuthPrompt),
     All(usize),
@@ -66,6 +69,8 @@ pub(super) struct Near {
     outs: Vec<Line>,
     printers: Vec<Line>,
     found_printers: Vec<Line>,
+    skip: Vec<Line>,
+    inside: Vec<Line>,
     /// Line under the keyboard.
     at: usize,
 }
@@ -86,6 +91,7 @@ fn key_of(w: &What) -> String {
         What::Vpn(v) => format!("v{}", v.name),
         What::Printer(p) => format!("p{}", p.name),
         What::PrinterFound(d) => format!("pf{}{}", d.name, d.address),
+        What::Folder(_, f) => format!("f{f}"),
         What::Ask(_) => "ask".into(),
         _ => String::new(),
     }
@@ -107,6 +113,8 @@ impl Near {
             Kind::OutList => &self.outs,
             Kind::PrinterList => &self.printers,
             Kind::PrinterFoundList => &self.found_printers,
+            Kind::Folders("skip") => &self.skip,
+            Kind::Folders(_) => &self.inside,
             _ => &self.nets,
         }
     }
@@ -128,7 +136,11 @@ impl Near {
             .collect()
     }
 
-    fn measure(&mut self) {
+    pub(super) fn set_folders(&mut self, skip: Vec<What>, inside: Vec<What>) {
+        (self.skip, self.inside) = (self.put(skip), self.put(inside));
+    }
+
+    pub(super) fn measure(&mut self) {
         let nets = wifi::networks();
         let mut out = Vec::new();
         let n = nets.len();
@@ -290,7 +302,7 @@ impl App {
             && self
                 .pages
                 .get(self.page)
-                .is_some_and(|p| matches!(p.id, "network" | "net_wifi" | "net_bluetooth" | "net_vpn" | "display" | "printers"))
+                .is_some_and(|p| matches!(p.id, "network" | "net_wifi" | "net_bluetooth" | "net_vpn" | "display" | "printers" | "search"))
     }
 
     pub(super) fn trigger_printer_scan(&mut self) {
@@ -302,21 +314,15 @@ impl App {
         refresh_printers_bg();
     }
 
-    pub(super) fn near_measure(&mut self) {
-        if self.near_page() {
-            self.near.measure();
-        }
-    }
-
     /// The page was opened: look around, and again from time to time while it is open.
     pub(super) fn near_opened(&mut self) {
         self.near = Near::default();
         // SAFETY: a timer of our own window.
         unsafe {
-            if !self.near_page() {
+            if !self.near_page() || self.on_folder_page() {
                 bt::bt_tell(HWND::default());
                 let _ = KillTimer(Some(self.h), T_NEAR);
-                return;
+                return self.near_changed();
             }
             let _ = SetTimer(Some(self.h), T_NEAR, 12_000, None);
         }
@@ -368,10 +374,13 @@ impl App {
         if !self.near_page() {
             return;
         }
-        self.near.measure();
+        self.near_measure();
         self.measure();
         self.scroll_to = self.scroll_to.min(self.max_scroll());
         self.scroll = self.scroll.min(self.max_scroll());
+        if self.on_folder_page() {
+            return redraw(self.h);
+        }
         let said = [bt::bt_status_text(), bt::vpn_status_text()].into_iter().find(|s| !s.is_empty() && *s != self.near_said).unwrap_or_default();
         if !said.is_empty() && said != self.near_said {
             self.near_said = said.clone();
@@ -449,7 +458,7 @@ impl App {
         true
     }
 
-    fn near_open(&mut self, key: String) {
+    pub(super) fn near_open(&mut self, key: String) {
         // SAFETY: zeros are valid UTF-8 and the length stays.
         unsafe { self.near.q.as_bytes_mut().fill(0) };
         self.near.q.clear();
@@ -634,7 +643,9 @@ impl App {
                 self.set_status(said, true);
                 self.near_open(String::new());
             }
-            (What::Net(_) | What::Dev(_) | What::Vpn(_) | What::Printer(_) | What::PrinterFound(_), _) => {
+            (What::AddFolder(list), _) => self.add_folder(list),
+            (What::Folder(list, f), MAIN) => self.remove_folder(list, &f),
+            (What::Folder(..) | What::Net(_) | What::Dev(_) | What::Vpn(_) | What::Printer(_) | What::PrinterFound(_), _) => {
                 self.near_open(if l.open { String::new() } else { key })
             }
             _ => {}
@@ -737,6 +748,15 @@ impl App {
                     };
                     (d.name.clone(), sub, false, glyph.into())
                 }
+                What::AddFolder(_) => {
+                    let Some(Entry::Row(page, i)) = self.entries.get(e) else { continue };
+                    let it = self.item(*page, *i);
+                    (crate::lang::tr(it.title).into_owned(), it.desc.into(), false, it.icon.to_string())
+                }
+                What::Folder(_, f) => {
+                    let name = f.rsplit('\\').find(|part| !part.is_empty()).unwrap_or(f);
+                    (name.into(), f.clone(), false, "\u{E8B7}".into())
+                }
                 What::Ask(a) => {
                     let sub = match a.kind {
                         BtAuthKind::NumericCompare => "Does the device show the same code?",
@@ -779,6 +799,12 @@ impl App {
                     right = b.left - 8.0;
                 }
             }
+            if matches!(line.what, What::AddFolder(_)) {
+                let w = self.text_w("Add folder", &self.fonts.center) + 34.0;
+                let b = rf(right - w, cy - 15.0, right, cy + 15.0);
+                self.near_button(hit(MAIN), b, "Add folder", false);
+                right = b.left - 8.0;
+            }
             let two = !sub.is_empty();
             let t = if two { cy - 19.0 } else { cy - 11.0 };
             // Names of networks and devices are never translated.
@@ -814,6 +840,7 @@ impl App {
             What::Net(n) => two("Connect", (!n.profile.is_empty()).then_some("Forget"), true),
             What::Dev(d) if d.remembered => two(if d.connected { "Disconnect" } else { "Connect" }, Some("Remove"), !d.connected),
             What::Dev(_) => two("Pair", None, true),
+            What::Folder(..) => two("Remove", None, false),
             What::Vpn(v) => two(if v.connected { "Disconnect" } else { "Connect" }, None, !v.connected),
             What::Printer(pr) => {
                 let b1 = if pr.is_default { "Preferences" } else { "Set default" };
@@ -915,6 +942,11 @@ impl App {
                 What::Out(_, n, _, on) => (uia::Role::Choice(*on), n.clone()),
                 What::Printer(pr) => (uia::Role::Choice(pr.is_default), pr.name.clone()),
                 What::PrinterFound(d) => (uia::Role::Button, d.name.clone()),
+                What::Folder(_, f) => (uia::Role::Button, f.clone()),
+                What::AddFolder(list) => {
+                    let to = if *list == "skip" { "Folders to leave out" } else { "Folders to search inside" };
+                    (uia::Role::Button, format!("{}: {}", crate::lang::tr(to), crate::lang::tr("Add folder")))
+                }
                 _ => (uia::Role::Button, String::new()),
             },
             _ => (uia::Role::Button, String::new()),

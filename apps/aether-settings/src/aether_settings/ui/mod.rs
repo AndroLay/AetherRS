@@ -18,6 +18,8 @@ use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, 
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+#[path = "folders.rs"]
+mod folders;
 #[path = "nearby.rs"]
 mod nearby;
 

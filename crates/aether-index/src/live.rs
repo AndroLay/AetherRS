@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use aether_core::wide::{pcw, to_wide_z};
 use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
 
-use crate::query::{is_bulk, is_noise};
+use crate::rules::Rules;
 use crate::search::{About, Passed, Query, rank};
 
 /// Result of `find_live`.
@@ -46,12 +46,12 @@ pub fn fixed_drive_letters() -> Vec<char> {
 /// Where a search of the whole PC looks: every fixed drive without Windows and the program folders.
 pub fn pc_roots() -> Vec<PathBuf> {
     const SKIP: [&str; 6] = ["windows", "program files", "program files (x86)", "programdata", "recovery", "msocache"];
-    let mut out = Vec::new();
+    let (mut out, rules) = (Vec::new(), Rules::chosen());
     for d in fixed_drive_letters() {
         let Ok(rd) = std::fs::read_dir(format!("{d}:\\")) else { continue };
         out.extend(rd.flatten().map(|e| e.path()).filter(|p| {
             let n = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-            p.is_dir() && !is_noise(&n) && !SKIP.contains(&n.as_str())
+            p.is_dir() && !rules.is_hidden(&n) && !rules.is_skipped(&p.to_string_lossy()) && !SKIP.contains(&n.as_str())
         }));
     }
     out
@@ -85,7 +85,7 @@ pub fn find_live(
     skip_bulk: bool,
     stopped: &(dyn Fn() -> bool + Sync),
 ) -> Found {
-    let query = Query::parse(query);
+    let (query, rules) = (Query::parse(query), Rules::chosen());
     let end = Instant::now() + budget;
     let todo = Mutex::new(Todo { folders: roots, ..Default::default() });
     let hits = Mutex::new((Vec::<Hit>::new(), 0usize));
@@ -127,7 +127,7 @@ pub fn find_live(
                     }
                     let name = e.file_name().to_string_lossy().into_owned();
                     let is_dir = ft.is_dir();
-                    if is_dir && is_noise(&name) {
+                    if is_dir && rules.is_hidden(&name) {
                         continue;
                     }
                     if query.has_words(&name, known) {
@@ -137,8 +137,8 @@ pub fn find_live(
                             found.push(Hit { rank: rank(&name, query.words(), false), len: name.chars().count(), path, is_dir, size });
                         }
                     }
-                    if is_dir {
-                        if is_bulk(&name) { &mut bulk } else { &mut folders }.push(e.path());
+                    if is_dir && !rules.is_skipped(&crate::pcindex::join(&shown, &name)) {
+                        if rules.is_bulk(&name) { &mut bulk } else { &mut folders }.push(e.path());
                     }
                 }
             }

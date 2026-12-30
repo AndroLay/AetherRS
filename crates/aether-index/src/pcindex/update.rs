@@ -7,6 +7,8 @@ use std::sync::{Arc, Mutex};
 use aether_core::wide::{pcw, to_wide_z};
 use windows::Win32::Storage::FileSystem::{GetFileAttributesExW, GetFileExInfoStandard, WIN32_FILE_ATTRIBUTE_DATA};
 
+use crate::rules::Rules;
+
 use super::journal::{journal_since, mark};
 use super::order::{GONE, depth_first};
 use super::read::{Listing, OLD, bulk_name, ft, list, long, spread, threads, walk};
@@ -14,13 +16,13 @@ use super::{BULK, Dir, Drive, File, Index, NONE, join, letter, root_path};
 
 impl Index {
     /// Read everything below `roots` ("C:" for a whole drive). `low`: few threads, for work in the background.
-    pub fn build(roots: &[String], low: bool) -> Index {
+    pub fn build(roots: &[String], rules: &Rules, low: bool) -> Index {
         // Taken before reading: a change made meanwhile is looked at again next time.
         let drives = roots.iter().map(|r| mark(letter(r))).collect();
         let start = roots.iter().map(|r| (NONE, r.clone(), 0, root_path(r))).collect();
-        let nodes = walk(start, threads(low));
+        let nodes = walk(start, rules, threads(low));
         let parents: Vec<u32> = nodes.iter().map(|n| n.parent).collect();
-        let mut out = Index { drives, ..Default::default() };
+        let mut out = Index { drives, rules: rules.number(), ..Default::default() };
         let mut to = vec![NONE; nodes.len()];
         for i in depth_first(&parents) {
             let n = &nodes[i as usize];
@@ -32,7 +34,7 @@ impl Index {
 
     /// An empty list that can take folders over from this one without copying their names.
     pub(super) fn with_same_base(&self, drives: Vec<Drive>) -> Index {
-        Index { drives, base: Arc::clone(&self.base), ..Default::default() }
+        Index { drives, rules: self.rules, base: Arc::clone(&self.base), ..Default::default() }
     }
 
     /// Where the next folder and the next file go.
@@ -50,8 +52,8 @@ impl Index {
         self.count += l.files.len();
     }
 
-    /// Bring the index up to date. None = nothing changed.
-    pub fn refresh(&self, roots: &[String], low: bool) -> Option<Index> {
+    /// Bring the index up to date. None = nothing changed. With other rules than it was made with, only what is read now follows them.
+    pub fn refresh(&self, roots: &[String], rules: &Rules, low: bool) -> Option<Index> {
         let workers = threads(low);
         let mut drives = Vec::new();
         let mut look: Vec<u32> = Vec::new();
@@ -95,7 +97,7 @@ impl Index {
         let fresh: Mutex<HashMap<u32, Option<Listing>>> = Mutex::new(HashMap::with_capacity(look.len()));
         spread(look.len(), workers, |k| {
             let mut buf = vec![0u64; 8192];
-            let l = list(&self.dir_path(look[k]), &mut buf);
+            let l = list(&self.dir_path(look[k]), rules, &mut buf);
             fresh.lock().unwrap_or_else(|e| e.into_inner()).insert(look[k], l);
         });
         let fresh = fresh.into_inner().unwrap_or_else(|e| e.into_inner());
@@ -121,7 +123,7 @@ impl Index {
             }
             let base = self.dir_path(dir);
             for (_, n) in here {
-                let flags = self.dirs[dir as usize].flags | if bulk_name(n) { BULK } else { 0 };
+                let flags = self.dirs[dir as usize].flags | if bulk_name(rules, n) { BULK } else { 0 };
                 start.push((OLD | dir, n.to_string(), flags, join(&base, n)));
             }
         }
@@ -130,7 +132,7 @@ impl Index {
             start.push((NONE, r.clone(), 0, root_path(r)));
         }
         // A new folder can lie inside one that is gone from its old place; `drop` decides below.
-        let nodes = walk(start, workers);
+        let nodes = walk(start, rules, workers);
 
         // Make a new list of folders. The names of those that didn't change stay where they are.
         let mut out = self.with_same_base(drives);

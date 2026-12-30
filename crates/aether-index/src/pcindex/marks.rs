@@ -179,8 +179,7 @@ pub(super) fn release() {
 
 /// The folders chosen in Settings.
 fn folders() -> Vec<String> {
-    let list = aether_core::ini::IniStore::new().get("search", "inside").unwrap_or_default();
-    list.split('|').map(str::trim).filter(|f| !f.is_empty()).map(String::from).collect()
+    crate::rules::folders(&aether_core::ini::IniStore::new().get("search", "inside").unwrap_or_default())
 }
 
 /// Read what is new or changed in the chosen folders. For `aether index`, after the list of names is up to date.
@@ -296,7 +295,7 @@ mod tests {
             }
         }
         let root = dir.to_string_lossy().into_owned();
-        let index = Index::build(std::slice::from_ref(&root), false);
+        let index = Index::build(std::slice::from_ref(&root), &Default::default(), false);
         let (marks, done) = Marks::default().with_changes(&index, &[0], &|| false);
         let marks = marks.unwrap();
         assert!(done && marks.entries.len() == 2, "a file that may still change is left for the next time");

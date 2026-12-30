@@ -13,9 +13,9 @@ use windows::Win32::System::IO::DeviceIoControl;
 use super::map::{Column, Map, Text, raw};
 use super::{Dir, Index, MAX_FILES, NONE, Names};
 
-/// A head of 40 bytes (this and four numbers), then the drives, the folders, the files and all names.
+/// A head of 48 bytes (this, four sizes and the number of the rules), then the drives, the folders, the files and all names.
 const MAGIC: &[u8; 8] = b"AEPCIX03";
-const HEAD: usize = 40;
+const HEAD: usize = 48;
 const MAX_POOL_BYTES: usize = 512 << 20;
 
 impl Index {
@@ -41,6 +41,7 @@ impl Index {
         for n in [self.drives.len(), self.dirs.len(), self.count, pool] {
             f.write_all(&(n as u64).to_le_bytes())?;
         }
+        f.write_all(&self.rules.to_le_bytes())?;
         f.write_all(raw(&self.drives))?;
         // The folders follow each other without what is no longer used in between.
         let (mut name, mut first) = (0, 0);
@@ -71,6 +72,7 @@ impl Index {
         let (drives, dirs, files, pool) = (count(26)?, count(2 * MAX_FILES)?, count(2 * MAX_FILES)?, count(MAX_POOL_BYTES)?);
         let dirs_at = HEAD + drives * size_of::<super::Drive>();
         let files_at = dirs_at + dirs * size_of::<Dir>();
+        let rules = u64::from_le_bytes(head[HEAD - 8..].try_into().ok()?);
         let pool_at = files_at + files * size_of::<super::File>();
         if map.len() != pool_at + pool {
             return None;
@@ -78,6 +80,7 @@ impl Index {
         let names = Names { files: Column::mapped(&map, files_at, files)?, pool: Text::new(Column::mapped(&map, pool_at, pool)?)? };
         let out = Index {
             drives: Column::mapped(&map, HEAD, drives)?.to_vec(),
+            rules,
             dirs: Column::mapped(&map, dirs_at, dirs)?,
             base: Arc::new(names),
             count: files,

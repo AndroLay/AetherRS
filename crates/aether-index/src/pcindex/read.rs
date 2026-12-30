@@ -14,7 +14,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 
 use super::{BULK, File, MAX_FILES, join, minutes, pack_size};
-use crate::query::{is_bulk, is_noise};
+use crate::rules::Rules;
 
 pub(super) fn ft(f: FILETIME) -> u64 {
     (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64
@@ -48,20 +48,8 @@ fn skip_top(name: &str) -> bool {
     ["windows", "windows.old", "recovery", "msocache", "$windows.~bt", "$windows.~ws", "$winreagent", "$sysreset"].iter().any(|n| name.eq_ignore_ascii_case(n))
 }
 
-/// Stores of packages and caches: hundreds of thousands of files nobody looks for by name. The folder itself is
-/// listed, not what is in it. A search in that folder still reads it.
-fn closed(name: &str) -> bool {
-    [
-        "site-packages", "__pycache__", ".cargo", ".rustup", ".gradle", ".npm", ".nuget", ".pnpm-store", ".pnpm", ".venv", "venv", "cache_data",
-        "cachestorage", "rbx-storage",
-    ]
-    .iter()
-    .any(|n| name.eq_ignore_ascii_case(n))
-        || name.len() >= 5 && name.is_char_boundary(name.len() - 5) && name[name.len() - 5..].eq_ignore_ascii_case("cache")
-}
-
-pub(super) fn bulk_name(name: &str) -> bool {
-    is_bulk(name) || ["program files", "program files (x86)", "programdata"].iter().any(|n| name.eq_ignore_ascii_case(n))
+pub(super) fn bulk_name(rules: &Rules, name: &str) -> bool {
+    rules.is_bulk(name) || ["program files", "program files (x86)", "programdata"].iter().any(|n| name.eq_ignore_ascii_case(n))
 }
 
 /// A number of 128 bits in the room of one with 64. Those of NTFS stay as they are.
@@ -70,7 +58,7 @@ pub(super) fn short_id(id: [u8; 16]) -> u64 {
     (id >> 64) as u64 ^ id as u64
 }
 
-pub(super) fn list(path: &str, buf: &mut [u64]) -> Option<Listing> {
+pub(super) fn list(path: &str, rules: &Rules, buf: &mut [u64]) -> Option<Listing> {
     let h = open_dir(path, FILE_LIST_DIRECTORY.0 | FILE_READ_ATTRIBUTES.0 | SYNCHRONIZE.0)?;
     let mut out = Listing::default();
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
@@ -112,7 +100,7 @@ pub(super) fn list(path: &str, buf: &mut [u64]) -> Option<Listing> {
                     if attr & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
                         // Links would be read twice or in circles; cloud folders are marked the same way but are real.
                         let link = attr & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 && tag & 0xFFFF_0FFF != 0x9000_001A;
-                        if !link && !is_noise(&name) && !(top && skip_top(&name)) {
+                        if !link && !rules.is_hidden(&name) && !(top && skip_top(&name)) {
                             out.dirs.push((name, id));
                         }
                     } else {
@@ -128,9 +116,7 @@ pub(super) fn list(path: &str, buf: &mut [u64]) -> Option<Listing> {
         }
         let _ = CloseHandle(h);
     }
-    // Programs put this file into folders that only hold what they can make again (Cargo's `target`, for one).
-    let low = path.to_lowercase();
-    if closed(path.rsplit('\\').next().unwrap_or("")) || low.ends_with("\\appdata\\local\\temp") || out.names.contains("CACHEDIR.TAG") {
+    if rules.is_closed(path) || rules.is_closed_by(&out.names) {
         out.dirs.clear();
         out.files.clear();
         out.names.clear();
@@ -172,7 +158,7 @@ pub(super) struct Node {
 pub(super) const OLD: u32 = 0x8000_0000;
 
 /// Read folders and everything below them. `start`: (parent, name, flags, path).
-pub(super) fn walk(start: Vec<(u32, String, u32, String)>, workers: usize) -> Vec<Node> {
+pub(super) fn walk(start: Vec<(u32, String, u32, String)>, rules: &Rules, workers: usize) -> Vec<Node> {
     struct Todo {
         nodes: Vec<Node>,
         queue: Vec<(u32, String)>,
@@ -203,7 +189,7 @@ pub(super) fn walk(start: Vec<(u32, String, u32, String)>, workers: usize) -> Ve
                     };
                     g.busy += 1;
                     drop(g);
-                    let mut l = list(&path, &mut buf).unwrap_or_default();
+                    let mut l = list(&path, rules, &mut buf).unwrap_or_default();
                     l.dirs.shrink_to_fit();
                     l.names.shrink_to_fit();
                     l.files.shrink_to_fit();
@@ -213,7 +199,7 @@ pub(super) fn walk(start: Vec<(u32, String, u32, String)>, workers: usize) -> Ve
                     let from = g.nodes[id as usize].flags & BULK;
                     if g.files < MAX_FILES {
                         for (name, frn) in &l.dirs {
-                            let flags = from | if bulk_name(name) { BULK } else { 0 };
+                            let flags = from | if bulk_name(rules, name) { BULK } else { 0 };
                             let sub = join(&path, name);
                             let n = g.nodes.len() as u32;
                             let listing = Listing { frn: *frn, ..Default::default() };

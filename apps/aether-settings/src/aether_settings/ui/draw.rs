@@ -1947,7 +1947,7 @@ impl App {
                 self.text(label, &self.fonts.center, r, if v.is_some() || live { p.text } else { p.sub });
                 r.left
             }
-            Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList | Kind::PrinterList | Kind::PrinterFoundList => right,
+            Kind::Folders(_) | Kind::WifiList | Kind::BtList | Kind::VpnList | Kind::OutList | Kind::PrinterList | Kind::PrinterFoundList => right,
             Kind::Slider { def, min, max, unit } => {
                 let val = match self.drag_val {
                     Some((j, v)) if j == e => v,
