@@ -1539,7 +1539,7 @@ fn hk_shot_rect(x: i32, y: i32, w: i32, h: i32) {
 
 /// Shared screenshot part: copy top-down BGRA (alpha 255) to the clipboard, save a PNG in the
 /// Screenshots folder, then show a toast. Used by PrtScn (`hk_screenshot`) and the Win+Shift+S
-/// area capture (`shot_area.rs`). `px` must be w*h*4 bytes long.
+/// area capture (`features/capture`). `px` must be w*h*4 bytes long.
 pub fn hk_publish_shot(px: &[u8], w: i32, h: i32) {
     hk_publish_shot_ex(px, w, h, false);
 }
@@ -2034,7 +2034,7 @@ fn run_def(def: HkDef) {
             hk_screenshot_window();
         }
         HK_SHOT_AREA => {
-            super::shot_area::shot_area_start();
+            crate::features::capture::area::shot_area_start();
         }
         HK_MIC => {
             hk_mic_mute();

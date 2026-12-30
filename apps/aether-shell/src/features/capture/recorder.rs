@@ -5,17 +5,22 @@
 //! they never show up in the video. Frames are grabbed on a worker thread at 30 fps (with the mouse
 //! pointer drawn in) and encoded by Media Foundation, with system sound and/or the microphone. Files go to Videos\Screen Recordings, like Windows.
 
-use super::prelude::*;
-use super::rec_encode::{clock_now, Encoder, Mixer};
+use crate::shell::prelude::*;
+use super::encode::{clock_now, Encoder, Mixer};
 use aether_core::canvas::{Canvas, Color as CColor, Font as CFont, Rect as CRect};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE};
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+};
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::HiDpi::{
+    GetDpiForMonitor, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    MDT_EFFECTIVE_DPI,
+};
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::{SHGetKnownFolderPath, FOLDERID_Videos, KNOWN_FOLDER_FLAG};
@@ -41,7 +46,6 @@ enum Phase {
 }
 
 struct Rec {
-    bar: HWND,
     edges: Vec<HWND>,
     area: RECT,
     scale: f32,
@@ -207,14 +211,13 @@ fn open_bar(area: RECT) -> bool {
     ACTIVE.store(true, Ordering::SeqCst);
     REC.with(|r| {
         *r.borrow_mut() = Some(Rec {
-            bar,
             edges,
             area,
             scale,
             phase: Phase::Ready,
             hover: 0,
-            sound: super::core_c1::ini_int("capture", "rec_sound", 1) != 0,
-            mic: super::core_c1::ini_int("capture", "rec_mic", 0) != 0,
+            sound: crate::shell::core_c1::ini_int("capture", "rec_sound", 1) != 0,
+            mic: crate::shell::core_c1::ini_int("capture", "rec_mic", 0) != 0,
             started: None,
             stop: Arc::new(AtomicBool::new(false)),
             discard: Arc::new(AtomicBool::new(false)),
@@ -347,7 +350,7 @@ fn press(h: HWND, id: i32) {
                 }
             });
             if let Some((key, on)) = set {
-                let _ = super::core_c1::ini_write("capture", key, if on { "1" } else { "0" });
+                let _ = crate::shell::core_c1::ini_write("capture", key, if on { "1" } else { "0" });
             }
         }
         (Some(Phase::Ready | Phase::Countdown(_)), BTN_SIDE) => {

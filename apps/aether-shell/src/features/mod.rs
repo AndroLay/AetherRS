@@ -4,6 +4,7 @@
 
 pub mod altdrag;
 pub mod calendar;
+pub mod capture;
 pub mod clipboard;
 pub mod crash_watch;
 pub mod desktop;

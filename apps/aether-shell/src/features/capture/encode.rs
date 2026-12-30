@@ -1,4 +1,4 @@
-//! MP4 encoding and sound capture for the screen recorder (`screen_rec.rs`).
+//! MP4 encoding and sound capture for the screen recorder (`recorder.rs`).
 //!
 //! `Encoder` writes H.264 video and, optionally, AAC sound with Media Foundation. `Mixer` captures the
 //! system sound (WASAPI loopback) and/or the microphone, lines both up on the recording's clock, and mixes

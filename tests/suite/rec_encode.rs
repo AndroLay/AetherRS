@@ -1,7 +1,7 @@
 //! Screen recorder: sound alignment, and a real MP4 made from generated frames and a tone.
 //! Nothing on the screen or from the sound devices is captured.
 
-use aether_rs::shell::rec_encode::{mix, Encoder, Lane, RATE};
+use aether_rs::features::capture::encode::{mix, Encoder, Lane, RATE};
 
 #[test]
 fn sound_lands_at_its_capture_time() {
@@ -71,7 +71,7 @@ fn windows_accepts_the_sound_format() {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
-    let m = aether_rs::shell::rec_encode::Mixer::open(true, false);
+    let m = aether_rs::features::capture::encode::Mixer::open(true, false);
     assert_eq!(m.missing, None);
     assert!(!m.is_empty());
 }

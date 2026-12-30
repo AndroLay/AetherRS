@@ -34,6 +34,7 @@ You want to change something and don't know where it is? This page answers that.
 | What Windows Explorer does for other programs | `apps/aether-shell/src/features/windows_compat/`, `docs/COMPATIBILITY.md` |
 | Clipboard history (`Win+V`) | `apps/aether-shell/src/features/clipboard/` |
 | Emoji panel (`Win+.`) | `apps/aether-shell/src/features/emoji/` |
+| Screenshots and screen recording | `apps/aether-shell/src/features/capture/` |
 | `--diag-cycle`, hourly use of memory in boot.log | `apps/aether-shell/src/features/diagnosis.rs` |
 | Pictures of windows above the taskbar | `apps/aether-shell/src/features/taskbar_preview/` |
 | Battery panel | `apps/aether-shell/src/features/power/` |

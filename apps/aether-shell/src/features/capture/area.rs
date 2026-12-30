@@ -3,60 +3,54 @@
 //! The virtual screen is captured first, so the overlay never appears in the result. The overlay shows
 //! that frozen copy dimmed, with a floating toolbar to pick the mode: Rectangle (drag), Window (click
 //! the highlighted window), Full screen, or Freeform (draw any shape), or to switch to Record, which
-//! hands the chosen area to the screen recorder (`screen_rec.rs`). Esc or right-click cancels.
+//! hands the chosen area to the screen recorder (`recorder.rs`). Esc or right-click cancels.
 //!
 //! Painting is double-buffered (one off-screen bitmap per update), so dragging never flashes, and
 //! everything runs per-monitor DPI aware, so captures keep the screen's real pixels.
 
-use aether_core::few::SortFew;
-use super::hotkeys::hk_publish_shot_ex;
-use super::prelude::*;
-use aether_core::canvas::{Canvas, Color as CColor, Font as CFont, Rect as CRect};
+use crate::shell::hotkeys::hk_publish_shot_ex;
+use crate::shell::prelude::*;
 use std::ffi::c_void;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use super::toolbar::{
+    B_CLOSE, B_FREE, B_FULL, B_RECORD, B_RECT, B_WINDOW, paint_toolbar, tb_hit, tb_paint_rect, toolbar_rect,
+};
+use super::picture::{crop, mask_outside, sa_capture, sa_del, sa_dib, sa_dim};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Mode {
+pub(super) enum Mode {
     Rect,
     Window,
     Full,
     Free,
 }
 
-/// Toolbar buttons, left to right.
-const B_RECT: i32 = 0;
-const B_WINDOW: i32 = 1;
-const B_FULL: i32 = 2;
-const B_FREE: i32 = 3;
-const B_RECORD: i32 = 4;
-const B_CLOSE: i32 = 5;
-
-struct Shot {
-    hwnd: HWND,
+pub(super) struct Shot {
+    pub(super) hwnd: HWND,
     /// Virtual screen origin and size (physical pixels).
-    vx: i32,
-    vy: i32,
-    vw: i32,
-    vh: i32,
-    bright: HBITMAP,
-    bright_bits: *mut u8,
-    dim: HBITMAP,
-    dim_bits: *mut u8,
+    pub(super) vx: i32,
+    pub(super) vy: i32,
+    pub(super) vw: i32,
+    pub(super) vh: i32,
+    pub(super) bright: HBITMAP,
+    pub(super) bright_bits: *mut u8,
+    pub(super) dim: HBITMAP,
+    pub(super) dim_bits: *mut u8,
     /// Visible top-level windows in client coordinates, topmost first.
-    wins: Vec<RECT>,
+    pub(super) wins: Vec<RECT>,
     /// Monitors in client coordinates (Window mode falls back to the monitor under the cursor).
-    mons: Vec<RECT>,
-    drag: Option<(i32, i32)>,
-    cur: (i32, i32),
-    path: Vec<(i32, i32)>,
-    drawing: bool,
-    hover_win: Option<RECT>,
+    pub(super) mons: Vec<RECT>,
+    pub(super) drag: Option<(i32, i32)>,
+    pub(super) cur: (i32, i32),
+    pub(super) path: Vec<(i32, i32)>,
+    pub(super) drawing: bool,
+    pub(super) hover_win: Option<RECT>,
     /// Toolbar rectangle in client pixels, and the DPI scale of its monitor.
-    tb: RECT,
-    scale: f32,
-    hover_btn: i32,
-    record: bool,
+    pub(super) tb: RECT,
+    pub(super) scale: f32,
+    pub(super) hover_btn: i32,
+    pub(super) record: bool,
 }
 
 thread_local! {
@@ -85,8 +79,8 @@ pub fn shot_area_start_record() {
     start(true);
 }
 
-fn start(record: bool) {
-    if SHOT.with(|s| s.borrow().is_some()) || super::screen_rec::is_active() {
+pub(super) fn start(record: bool) {
+    if SHOT.with(|s| s.borrow().is_some()) || super::recorder::is_active() {
         return;
     }
     // Work in physical pixels for the capture, window bounds and the overlay itself; the window keeps
@@ -222,7 +216,7 @@ fn sa_register() -> bool {
     ok
 }
 
-fn mode() -> Mode {
+pub(super) fn mode() -> Mode {
     LAST_MODE.with(|m| m.get())
 }
 
@@ -475,7 +469,7 @@ fn run(h: HWND, act: Act) {
             });
             close(h);
             if let Some(r) = screen {
-                super::screen_rec::start(r);
+                super::recorder::start(r);
             }
         }
     }
@@ -487,17 +481,13 @@ fn close(h: HWND) {
     let _ = unsafe { DestroyWindow(h) };
 }
 
-// ---------------------------------------------------------------------------------------------
-// Geometry
-// ---------------------------------------------------------------------------------------------
-
 fn sel_rect(s: &Shot) -> Option<RECT> {
     let d = s.drag?;
     let c = s.cur;
     Some(RECT { left: d.0.min(c.0), top: d.1.min(c.1), right: d.0.max(c.0), bottom: d.1.max(c.1) })
 }
 
-fn pt_in(r: RECT, p: (i32, i32)) -> bool {
+pub(super) fn pt_in(r: RECT, p: (i32, i32)) -> bool {
     p.0 >= r.left && p.0 < r.right && p.1 >= r.top && p.1 < r.bottom
 }
 
@@ -619,194 +609,6 @@ fn list_monitors(vx: i32, vy: i32) -> Vec<RECT> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------------------------
-// Toolbar
-// ---------------------------------------------------------------------------------------------
-
-const TB_W: f32 = 6.0 + 4.0 * 40.0 + 3.0 * 2.0 + 13.0 + 40.0 + 13.0 + 40.0 + 6.0;
-const TB_H: f32 = 48.0;
-/// Room under the toolbar for the hover label.
-const TIP_H: f32 = 40.0;
-
-/// Toolbar at the top centre of the monitor under the cursor, in client pixels, plus its DPI scale.
-fn toolbar_rect(vx: i32, vy: i32) -> (RECT, f32) {
-    let mut pt = POINT::default();
-    let _ = unsafe { GetCursorPos(&mut pt) };
-    let mon = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY) };
-    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-    let _ = unsafe { GetMonitorInfoW(mon, &mut mi) };
-    let (mut dx, mut dy) = (96u32, 96u32);
-    let _ = unsafe { GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) };
-    let scale = dx.max(96) as f32 / 96.0;
-    let w = (TB_W * scale).round() as i32;
-    let h = (TB_H * scale).round() as i32;
-    let m = mi.rcMonitor;
-    let left = m.left + ((m.right - m.left) - w) / 2 - vx;
-    let top = m.top + (16.0 * scale).round() as i32 - vy;
-    (RECT { left, top, right: left + w, bottom: top + h }, scale)
-}
-
-/// Toolbar plus the hover label area below it.
-fn tb_paint_rect(s: &Shot) -> RECT {
-    let extra = (TIP_H * s.scale).round() as i32;
-    RECT { left: s.tb.left - extra * 2, top: s.tb.top, right: s.tb.right + extra * 2, bottom: s.tb.bottom + extra }
-}
-
-/// Button rectangles in toolbar DIPs.
-fn tb_buttons() -> [(i32, f32); 6] {
-    let mut x = 6.0;
-    let mut out = [(0, 0.0); 6];
-    for (i, slot) in out.iter_mut().enumerate() {
-        let id = i as i32;
-        if id == B_RECORD || id == B_CLOSE {
-            x += 13.0 - 2.0; // separator replaces the gap
-        }
-        *slot = (id, x);
-        x += 40.0 + 2.0;
-    }
-    out
-}
-
-fn tb_hit(s: &Shot, p: (i32, i32)) -> i32 {
-    if !pt_in(s.tb, p) {
-        return -1;
-    }
-    let x = (p.0 - s.tb.left) as f32 / s.scale;
-    let y = (p.1 - s.tb.top) as f32 / s.scale;
-    if !(6.0..=TB_H - 6.0).contains(&y) {
-        return -1;
-    }
-    tb_buttons().iter().find(|(_, bx)| x >= *bx && x < bx + 40.0).map_or(-1, |(id, _)| *id)
-}
-
-fn c_rgba(r: u8, g: u8, b: u8, a: f32) -> CColor {
-    CColor { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
-}
-
-/// Draw the toolbar (and the hover label) into `dc`, whose logical origin is the client origin.
-fn paint_toolbar(s: &Shot, dc: HDC) {
-    let area = tb_paint_rect(s);
-    let (aw, ah) = (area.right - area.left, area.bottom - area.top);
-    if aw <= 0 || ah <= 0 {
-        return;
-    }
-    let Some(c) = Canvas::new(aw, ah, s.scale) else { return };
-    // Background: the dimmed screen under the toolbar, so the rounded corners blend in.
-    let mut bg = vec![0u32; (aw * ah) as usize];
-    // SAFETY: dim_bits is the vw*vh 32bpp DIB owned by the shot.
-    let dim = unsafe { std::slice::from_raw_parts(s.dim_bits as *const u32, (s.vw * s.vh) as usize) };
-    for y in 0..ah {
-        let sy = area.top + y;
-        if sy < 0 || sy >= s.vh {
-            continue;
-        }
-        for x in 0..aw {
-            let sx = area.left + x;
-            if sx >= 0 && sx < s.vw {
-                bg[(y * aw + x) as usize] = dim[(sy * s.vw + sx) as usize] | 0xFF00_0000;
-            }
-        }
-    }
-    c.blit_premul_bgra(&bg, aw, ah, 0, 0, aw, ah);
-
-    let ox = (s.tb.left - area.left) as f32 / s.scale;
-    let white = c_rgba(255, 255, 255, 1.0);
-    let bar = CRect { left: ox, top: 0.0, right: ox + TB_W, bottom: TB_H };
-    c.fill(bar, 8.0, c_rgba(36, 36, 36, 0.97));
-    c.stroke(bar, 8.0, c_rgba(255, 255, 255, 0.12), 1.0);
-
-    let md = mode();
-    let f_glyph = CFont::new("Segoe Fluent Icons", 16.0, 400, true, s.scale);
-    let f_tip = CFont::new("Segoe UI Variable Text", 12.0, 400, true, s.scale);
-    let ink = c_rgba(255, 255, 255, 0.92);
-    let off = c_rgba(255, 255, 255, 0.35);
-    for (id, bx) in tb_buttons() {
-        let br = CRect { left: ox + bx, top: 6.0, right: ox + bx + 40.0, bottom: TB_H - 6.0 };
-        let selected = match id {
-            B_RECT => md == Mode::Rect,
-            B_WINDOW => md == Mode::Window,
-            B_FULL => md == Mode::Full,
-            B_FREE => md == Mode::Free && !s.record,
-            B_RECORD => s.record,
-            _ => false,
-        };
-        let disabled = id == B_FREE && s.record;
-        if selected {
-            c.fill(br, 4.0, if id == B_RECORD { c_rgba(196, 43, 28, 1.0) } else { c_rgba(255, 255, 255, 0.14) });
-        } else if s.hover_btn == id && !disabled {
-            c.fill(br, 4.0, c_rgba(255, 255, 255, 0.08));
-        }
-        let col = if disabled { off } else { ink };
-        let (cx, cy) = ((br.left + br.right) * 0.5, (br.top + br.bottom) * 0.5);
-        match id {
-            B_RECT => c.stroke(CRect { left: cx - 8.0, top: cy - 6.0, right: cx + 8.0, bottom: cy + 6.0 }, 1.0, col, 1.5),
-            B_WINDOW => {
-                let r = CRect { left: cx - 8.0, top: cy - 6.5, right: cx + 8.0, bottom: cy + 6.5 };
-                c.stroke(r, 2.0, col, 1.5);
-                c.fill(CRect { left: r.left, top: r.top, right: r.right, bottom: r.top + 4.0 }, 1.5, col);
-            }
-            B_FULL => c.text("\u{E740}", &f_glyph, br, col),
-            B_FREE => {
-                c.stroke(CRect { left: cx - 8.0, top: cy - 6.5, right: cx + 8.0, bottom: cy + 4.5 }, 6.0, col, 1.5);
-                c.line(cx - 5.0, cy + 3.5, cx - 7.5, cy + 8.0, col, 1.5);
-            }
-            B_RECORD => c.text("\u{E714}", &f_glyph, br, white),
-            _ => c.text("\u{E711}", &f_glyph, br, ink),
-        }
-    }
-    // Separators before Record and Close.
-    for sep_before in [B_RECORD, B_CLOSE] {
-        let bx = tb_buttons()[sep_before as usize].1;
-        let x = ox + bx - 6.5;
-        c.line(x, 14.0, x, TB_H - 14.0, c_rgba(255, 255, 255, 0.16), 1.0);
-    }
-
-    // Hover label, like a tooltip.
-    let label = match s.hover_btn {
-        B_RECT => "Rectangle",
-        B_WINDOW => "Window",
-        B_FULL => "Full screen",
-        B_FREE if s.record => "Freeform (not for recording)",
-        B_FREE => "Freeform",
-        B_RECORD if s.record => "Switch to screenshot",
-        B_RECORD => "Record a video",
-        B_CLOSE => "Close (Esc)",
-        _ => "",
-    };
-    let hint = if label.is_empty() {
-        match (md, s.record) {
-            (_, true) => "Drag or pick a window to choose the area to record",
-            (Mode::Rect, _) => "Drag to capture an area",
-            (Mode::Window, _) => "Click a window to capture it",
-            (Mode::Free, _) => "Draw around what you want to capture",
-            (Mode::Full, _) => "Click anywhere to capture the full screen",
-        }
-    } else {
-        label
-    };
-    if !hint.is_empty() {
-        let tw = c.text_w(hint, &f_tip) + 24.0;
-        let cx = ox + TB_W * 0.5;
-        let tr = CRect { left: cx - tw * 0.5, top: TB_H + 8.0, right: cx + tw * 0.5, bottom: TB_H + 34.0 };
-        c.fill(tr, 4.0, c_rgba(36, 36, 36, 0.95));
-        c.stroke(tr, 4.0, c_rgba(255, 255, 255, 0.10), 1.0);
-        c.text(hint, &f_tip, tr, ink);
-    }
-
-    // SAFETY: dc is the paint back buffer; the viewport origin is restored right after.
-    unsafe {
-        let mut old = POINT::default();
-        let _ = GetViewportOrgEx(dc, &mut old);
-        let _ = SetViewportOrgEx(dc, old.x + area.left, old.y + area.top, None);
-        c.blit(dc);
-        let _ = SetViewportOrgEx(dc, old.x, old.y, None);
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Painting
-// ---------------------------------------------------------------------------------------------
-
 /// Double-buffered paint of the update region: dimmed screen, the bright selection or highlighted
 /// window, the freeform outline, and the toolbar, composed off-screen and copied in one step.
 fn sa_paint(h: HWND) {
@@ -870,7 +672,7 @@ fn sa_paint(h: HWND) {
 }
 
 /// 2-pixel selection outline in `color` (BGR).
-fn frame(dc: HDC, r: RECT, color: u32) {
+pub(super) fn frame(dc: HDC, r: RECT, color: u32) {
     unsafe {
         let brush = CreateSolidBrush(COLORREF(color));
         let _ = FrameRect(dc, &r, brush);
@@ -907,117 +709,5 @@ fn size_label(dc: HDC, s: &Shot, r: RECT) {
         let _ = DrawTextW(dc, &mut t, &mut tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         let _ = SelectObject(dc, old);
         let _ = DeleteObject(HGDIOBJ(font.0));
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Pixels
-// ---------------------------------------------------------------------------------------------
-
-/// Copy (l, t, r, b) of the bright capture into a new top-down BGRA buffer with alpha 255.
-fn crop(s: &Shot, l: i32, t: i32, r: i32, b: i32) -> Vec<u8> {
-    let (cw, ch) = ((r - l) as usize, (b - t) as usize);
-    let row = cw * 4;
-    let mut out = vec![0u8; row * ch];
-    // SAFETY: bright_bits is the vw*vh 32bpp DIB owned by the shot; (l,t,r,b) is inside it.
-    let src = unsafe { std::slice::from_raw_parts(s.bright_bits as *const u8, (s.vw as usize) * (s.vh as usize) * 4) };
-    for (i, dst) in out.chunks_exact_mut(row).enumerate() {
-        let o = ((t as usize + i) * s.vw as usize + l as usize) * 4;
-        dst.copy_from_slice(&src[o..o + row]);
-    }
-    out
-}
-
-/// Freeform: make everything outside the drawn outline transparent white (scanline even-odd fill).
-fn mask_outside(px: &mut [u8], w: i32, h: i32, pts: &[(i32, i32)], ox: i32, oy: i32) {
-    let poly: Vec<(f32, f32)> = pts.iter().map(|p| ((p.0 - ox) as f32, (p.1 - oy) as f32)).collect();
-    let n = poly.len();
-    let mut xs: Vec<f32> = Vec::new();
-    for y in 0..h {
-        let fy = y as f32 + 0.5;
-        xs.clear();
-        for i in 0..n {
-            let (a, b) = (poly[i], poly[(i + 1) % n]);
-            if (a.1 <= fy && b.1 > fy) || (b.1 <= fy && a.1 > fy) {
-                xs.push(a.0 + (fy - a.1) / (b.1 - a.1) * (b.0 - a.0));
-            }
-        }
-        xs.sort_few_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        let row = &mut px[(y * w * 4) as usize..((y + 1) * w * 4) as usize];
-        let mut inside_spans = xs.chunks_exact(2).map(|c| (c[0], c[1])).peekable();
-        let mut span = inside_spans.next();
-        for x in 0..w {
-            let fx = x as f32 + 0.5;
-            while let Some((_, e)) = span {
-                if fx > e {
-                    span = inside_spans.next();
-                } else {
-                    break;
-                }
-            }
-            let inside = span.is_some_and(|(s, e)| fx >= s && fx <= e);
-            if !inside {
-                let p = &mut row[(x * 4) as usize..(x * 4 + 4) as usize];
-                p.copy_from_slice(&[255, 255, 255, 0]);
-            }
-        }
-    }
-}
-
-/// Top-down 32bpp DIB of `w`x`h`. Returns the handle and the pixel pointer.
-fn sa_dib(w: i32, h: i32) -> Option<(HBITMAP, *mut u8)> {
-    let mut bi: BITMAPINFO = unsafe { std::mem::zeroed() };
-    bi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-    bi.bmiHeader.biWidth = w;
-    bi.bmiHeader.biHeight = -h;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    bi.bmiHeader.biCompression = BI_RGB.0;
-    let mut bits: *mut c_void = std::ptr::null_mut();
-    // SAFETY: GetDC(None) is released in the same block; bi and bits live for the call.
-    let made = unsafe {
-        let sdc = GetDC(None);
-        let made = CreateDIBSection(Some(sdc), &bi, DIB_RGB_COLORS, &mut bits, None, 0);
-        let _ = ReleaseDC(None, sdc);
-        made
-    };
-    let b = made.ok()?;
-    if bits.is_null() {
-        sa_del(b);
-        return None;
-    }
-    Some((b, bits as *mut u8))
-}
-
-/// Copy the virtual screen into `bmp` (BitBlt with CAPTUREBLT so layered windows are included).
-fn sa_capture(bmp: HBITMAP, vx: i32, vy: i32, vw: i32, vh: i32) -> bool {
-    unsafe {
-        let sdc = GetDC(None);
-        let mdc = CreateCompatibleDC(Some(sdc));
-        let old = SelectObject(mdc, HGDIOBJ(bmp.0));
-        let ok = BitBlt(mdc, 0, 0, vw, vh, Some(sdc), vx, vy, ROP_CODE(SRCCOPY.0 | CAPTUREBLT.0)).is_ok();
-        let _ = GdiFlush();
-        let _ = SelectObject(mdc, old);
-        let _ = DeleteDC(mdc);
-        let _ = ReleaseDC(None, sdc);
-        ok
-    }
-}
-
-/// Fill `dst` with `src` at 55% brightness, alpha 255. Both are `n` bytes.
-fn sa_dim(src: *const u8, dst: *mut u8, n: usize) {
-    let s = unsafe { std::slice::from_raw_parts(src, n) };
-    let d = unsafe { std::slice::from_raw_parts_mut(dst, n) };
-    for (dp, sp) in d.chunks_exact_mut(4).zip(s.chunks_exact(4)) {
-        dp[0] = ((sp[0] as u16 * 140) >> 8) as u8;
-        dp[1] = ((sp[1] as u16 * 140) >> 8) as u8;
-        dp[2] = ((sp[2] as u16 * 140) >> 8) as u8;
-        dp[3] = 255;
-    }
-}
-
-fn sa_del(b: HBITMAP) {
-    if !b.0.is_null() {
-        let _ = unsafe { DeleteObject(HGDIOBJ(b.0)) };
     }
 }
