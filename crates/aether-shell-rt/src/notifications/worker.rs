@@ -129,12 +129,12 @@ fn run() {
                 }
                 if !first {
                     if let Some(item) = read(&un) {
-                        fresh.push(item);
+                        fresh.push(NtNotif { win_id: id, ..item });
                     }
                 } else if let Some(item) = read(&un) {
                     // Seed existing Windows toasts silently into shared history (no banner/chime) so
                     // Notification Center & Notch immediately show prior notifications with their timestamps!
-                    with(|s| s.seed_toast(id, item));
+                    with(|s| s.seed_toast(NtNotif { win_id: id, ..item }));
                 }
             }
             // Keep `seen` monotonic across transient empty lists so prior toasts never re-fire.
@@ -309,5 +309,6 @@ pub(super) fn read(un: &UserNotification) -> Option<NtNotif> {
         key: String::new(),
         time,
         t: tick(),
+        win_id: 0,
     })
 }

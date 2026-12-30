@@ -29,6 +29,7 @@ All notable changes to **AetherRS** are documented in this file.
 - *More options* is always there in the right-click menu of apps in Start.
 - **Search** in File Explorer, Start and Fast Search finds names in any case and with or without accents, in Russian, Greek and other alphabets too, ranks them the same way, and says when results may be missing.
 - Right-click menus on the desktop and *More options* in Start: entries of other programs run in a helper, so one that crashes no longer ends the desktop.
+- A notification that you delete in AetherRS leaves the list of Windows too, doesn't come back after a restart, and is no longer there twice.
 - *Keep Awake* ends after the chosen time.
 - Notes, calendar addresses and Start's shortcuts are no longer lost when their file is in use for a moment.
 - Start's Quick Access keeps every shortcut and shows up to 16; the taskbar has room for 96 apps with 64 windows each, and says when it or the desktop is full.

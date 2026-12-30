@@ -18,6 +18,8 @@ pub struct NtNotif {
     pub key: String,
     pub time: String,
     pub t: u64,
+    /// The number of the toast in Windows' list, 0 when it did not come from there.
+    pub win_id: u32,
 }
 
 /// Rich notification entry retained in the shared Notification Center & Notch history (RAM-only, max 50).
@@ -159,7 +161,7 @@ impl State {
             history.truncate(MAX_HISTORY - 1);
             history.insert(0, NotifRecord {
                 id,
-                win_id: 0,
+                win_id: n.win_id,
                 app: n.app.clone(),
                 source: clean_source_label(&n.app, &n.aumid, &n.source),
                 title: n.title.clone(),
@@ -176,11 +178,20 @@ impl State {
         new
     }
 
-    /// A toast that was already in Windows' list at the start: into the history, without a card.
-    pub fn seed_toast(&mut self, win_id: u32, n: NtNotif) {
+    /// A toast that was already in Windows' list at the start: into the history, without a card. One that the file
+    /// remembered is not added again.
+    pub fn seed_toast(&mut self, n: NtNotif) {
+        let same = |r: &NotifRecord| r.title == n.title && r.body == n.body && r.app.eq_ignore_ascii_case(&n.app);
+        if let Some(i) = self.history.iter().position(same) {
+            if self.history[i].win_id != n.win_id {
+                Arc::make_mut(&mut self.history)[i].win_id = n.win_id;
+                self.unsaved = true;
+            }
+            return;
+        }
         let nl = n.source.eq_ignore_ascii_case("nectarlink") || n.aumid.to_ascii_lowercase().contains("nectarlink");
         let source = clean_source_label(&n.app, &n.aumid, &n.source);
-        self.seed(win_id, NtNotif { source, ..n }, nl);
+        self.seed(NtNotif { source, ..n }, nl);
     }
 
     /// A message of the phone that was already in NectarLink's file at the start.
@@ -190,17 +201,17 @@ impl State {
                 (!n.key.is_empty() && r.key == n.key) || (r.title == n.title && r.body == n.body && r.nl_source)
             });
         if !known {
-            self.seed(0, n, true);
+            self.seed(n, true);
         }
     }
 
-    fn seed(&mut self, win_id: u32, n: NtNotif, nl_source: bool) {
+    fn seed(&mut self, n: NtNotif, nl_source: bool) {
         if self.history.len() < MAX_HISTORY {
             let id = self.new_id();
             self.unsaved = true;
             Arc::make_mut(&mut self.history).push(NotifRecord {
                 id,
-                win_id,
+                win_id: n.win_id,
                 app: n.app,
                 source: n.source,
                 title: n.title,
@@ -373,8 +384,8 @@ mod tests {
     #[test]
     fn putting_a_group_away_leaves_what_is_waiting() {
         let mut s = State::default();
-        s.seed_toast(7, toast("chat", "old", 0));
-        s.seed_toast(8, toast("mail", "other", 0));
+        s.seed_toast(NtNotif { win_id: 7, ..toast("chat", "old", 0) });
+        s.seed_toast(NtNotif { win_id: 8, ..toast("mail", "other", 0) });
         s.push(toast("chat", "new", 5));
         assert!(s.put_away(|r| r.app == "chat"));
         assert_eq!(s.to_remove, [7]);
@@ -386,11 +397,24 @@ mod tests {
     #[test]
     fn forgetting_a_program_clears_both_lists_but_does_not_put_away() {
         let mut s = State::default();
-        s.seed_toast(1, toast("setup", "a", 0));
+        s.seed_toast(toast("setup", "a", 0));
         s.push(toast("SETUP", "b", 1));
         s.forget_program("Setup");
         assert!(s.history.is_empty() && s.queue.is_empty());
         assert!(!s.dismissed.contains("setupa0"));
+    }
+
+    #[test]
+    fn a_toast_leaves_windows_too_and_shows_once_after_a_restart() {
+        let mut s = State::default();
+        for (win_id, title) in [(3, "keep"), (4, "delete")] {
+            s.push_read(vec![NtNotif { win_id, ..toast("mail", title, 1) }]);
+            s.take_new("");
+        }
+        assert!(s.put_away(|r| r.title == "delete"));
+        assert_eq!(s.to_remove, [4]);
+        s.seed_toast(NtNotif { win_id: 3, ..toast("mail", "keep", 9) });
+        assert_eq!(titles(&s), ["keep"]);
     }
 
     #[test]
@@ -414,7 +438,7 @@ mod tests {
     #[test]
     fn a_restart_gives_new_numbers_and_keeps_what_was_put_away() {
         let mut old = State::default();
-        old.seed_toast(1, toast("a", "x", 0));
+        old.seed_toast(toast("a", "x", 0));
         let mut s = State::default();
         s.restore(old.history.to_vec(), vec!["gone".into()]);
         assert_eq!(s.history[0].id, 1);

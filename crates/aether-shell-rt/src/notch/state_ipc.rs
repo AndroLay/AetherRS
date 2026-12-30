@@ -1207,6 +1207,7 @@ pub fn notch_missing_app(app: &str) {
         key: String::new(),
         time: String::new(),
         t: 0,
+        win_id: 0,
     });
 }
 

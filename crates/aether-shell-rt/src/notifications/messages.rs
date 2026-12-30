@@ -230,6 +230,7 @@ fn parse_nectarlink_head(buf: &str, limit: usize) -> Vec<NtNotif> {
             key: if key.is_empty() { format!("nl:{when_ms}") } else { format!("nl:{key}") },
             time: epoch_ms_to_stamp(when_ms),
             t: 0,
+            win_id: 0,
         });
     }
     out
