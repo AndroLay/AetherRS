@@ -254,16 +254,14 @@ fn typing_times() {
     for files in [100_000, 1_000_000, 4_000_000] {
         let mut d = Dice(files as u64);
         // `index` gives 8.5 files per folder on average.
-        let mut i = index(&mut d, files * 2 / 17);
-        i.shrink();
-        let ram = i.dirs.len() * size_of::<Dir>() + i.files.len() * size_of::<File>() + i.pool.len();
+        let i = index(&mut d, files * 2 / 17);
         let file = std::env::temp_dir().join(format!("aether-typing-{}.idx", std::process::id()));
         let t = Instant::now();
         i.save(&file).unwrap();
         let (saved, size) = (t.elapsed(), std::fs::metadata(&file).unwrap().len() as usize);
         let t = Instant::now();
         let i = Index::load(&file).unwrap();
-        println!("\n{} files, {} folders: {:.0} MB in memory, {:.0} MB on disk, save {saved:?}, load {:?}", i.files.len(), i.dirs.len(), mb(ram), mb(size), t.elapsed());
+        println!("\n{} files, {} folders: {:.0} MB on disk (before Windows compresses it), save {saved:?}, load {:?}", i.count, i.dirs.len(), mb(size), t.elapsed());
         let _ = std::fs::remove_file(&file);
         let t = Instant::now();
         i.names_of(0);

@@ -93,7 +93,7 @@ fn changes_are_picked_up() {
         std::fs::create_dir_all(d.join("Deep\\er\\est")).unwrap();
         std::fs::write(d.join("Deep\\er\\est\\treasure.txt"), b"x").unwrap();
         std::fs::rename(d.join("Work\\target"), d.join("Deep\\moved")).unwrap();
-        let (n, _) = i.refresh(&roots, false).expect("changes seen");
+        let n = i.refresh(&roots, false).expect("changes seen");
         assert!(n.sound());
         assert_eq!(all(&n), all(&Index::build(&roots, false)), "journal {journal}");
         assert_eq!(find(&n, "treasure"), ["treasure.txt"]);
@@ -105,7 +105,7 @@ fn changes_are_picked_up() {
         }
         std::thread::sleep(Duration::from_millis(30));
         std::fs::remove_dir_all(d.join("Deep")).unwrap();
-        let (m, _) = n.refresh(&roots, false).unwrap();
+        let m = n.refresh(&roots, false).unwrap();
         assert_eq!(all(&m), all(&Index::build(&roots, false)));
     }
 }
@@ -118,8 +118,10 @@ fn saved_and_loaded() {
     i.save(&f).unwrap();
     let j = Index::load(&f).unwrap();
     assert_eq!((all(&i), &i.drives), (all(&j), &j.drives));
-    // Damaged files are refused, never followed.
+    // Damaged files are refused, never followed. While a list is open, nobody can write to its file.
+    assert!(std::fs::write(&f, b"x").is_err());
     let good = std::fs::read(&f).unwrap();
+    drop(j);
     for at in (0..good.len()).step_by(7) {
         let mut b = good.clone();
         b[at] ^= 0x5A;
@@ -130,6 +132,42 @@ fn saved_and_loaded() {
     }
     std::fs::write(&f, &good[..good.len() - 3]).unwrap();
     assert!(Index::load(&f).is_none());
+}
+
+/// An up-to-date list still uses the names on disk, and is saved without what is no longer there.
+#[test]
+fn changes_are_put_on_top_of_a_saved_list() {
+    let (t, roots) = setup("top");
+    let kept = t.0.join("kept");
+    let old = store::keep(&kept, Index::build(&roots, false));
+    assert_eq!((old.changed(), old.more.pool.len()), (0, 0));
+    std::thread::sleep(Duration::from_millis(30));
+    std::fs::write(t.0.join("Work\\new.txt"), b"abc").unwrap();
+    std::fs::rename(t.0.join("Photos"), t.0.join("Pictures")).unwrap();
+    let new = old.refresh(&roots, false).unwrap();
+    assert!(new.sound() && Arc::ptr_eq(&new.base, &old.base));
+    assert!(new.changed() > 0 && new.changed() < new.dirs.len(), "only what changed is in memory");
+    std::thread::sleep(Duration::from_millis(30));
+    std::fs::write(t.0.join("Pictures\\more.txt"), b"abc").unwrap();
+    let new = new.refresh(&roots, false).unwrap();
+    assert!(new.sound());
+    let want = all(&new);
+    assert_eq!(find(&new, "more"), ["more.txt"]);
+    assert_eq!(find(&new, "beach"), ["beach.jpg", "Beach list.txt"]);
+    let new = store::keep(&kept, new);
+    assert_eq!((all(&new), new.changed()), (want, 0));
+    drop(old);
+    assert_eq!(store::lists(&kept).first().map(|l| l.0), Some(2));
+    // A damaged newest list doesn't hide the one before it.
+    std::fs::write(kept.join("names-3.idx"), b"AEPCIX03").unwrap();
+    assert_eq!(all(&store::newest(&kept).unwrap()), all(&new));
+}
+
+#[test]
+fn lists_are_numbered() {
+    for (name, want) in [("names.idx", Some(0)), ("names-12.idx", Some(12)), ("names-.idx", None), ("names-1.tmp4", None), ("search.idx", None)] {
+        assert_eq!(store::number(name), want, "{name}");
+    }
 }
 
 #[test]
@@ -148,7 +186,7 @@ fn pc_times() {
     let ms = |t: Instant| t.elapsed().as_millis();
     let t = Instant::now();
     let i = Index::build(&roots, false);
-    println!("build {} ms: {} folders, {} files", ms(t), i.dirs.len(), i.files.len());
+    println!("build {} ms: {} folders, {} files", ms(t), i.dirs.len(), i.count);
     let t = Instant::now();
     i.save(&f).unwrap();
     println!("save {} ms, {} MB", ms(t), std::fs::metadata(&f).unwrap().len() >> 20);
@@ -158,8 +196,8 @@ fn pc_times() {
         println!("load {} ms", ms(t));
         let t = Instant::now();
         let r = i.refresh(&roots, false);
-        println!("refresh {} ms, {:?} folders", ms(t), r.as_ref().map(|r| r.1));
-        let i = r.map_or(i, |r| r.0);
+        println!("refresh {} ms, {:?} folders", ms(t), r.as_ref().map(Index::changed));
+        let i = r.unwrap_or(i);
         for q in ["aether", "invoice", "report 2025", "ext:pdf", "size:>1gb", "zzqqxx"] {
             let t = Instant::now();
             let h = i.find(&Ask::new(&Query::parse(q), 25, Instant::now() + Duration::from_secs(5)));
@@ -168,7 +206,7 @@ fn pc_times() {
     }
     // What takes the most room: files below each folder name.
     let mut below: HashMap<String, usize> = HashMap::new();
-    for d in &i.dirs {
+    for d in i.dirs.iter() {
         let mut seen = HashSet::new();
         let (mut at, n) = (d, d.count as usize);
         loop {

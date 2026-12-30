@@ -4,15 +4,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Layer 1 zero-UI PC file index (AEPCIX02 Deflate), live filesystem search, content search, and FM filter logic for AetherRS"
+description = "Layer 1 zero-UI PC file index (AEPCIX03, mapped), live filesystem search, content search, and FM filter logic for AetherRS"
 
 [dependencies]
 aether-core = { path = "../aether-core" }
 aether-schema = { path = "../aether-schema" }
-flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 windows = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
+    "Win32_System_Memory",
     "Win32_System_Threading",
 ] }

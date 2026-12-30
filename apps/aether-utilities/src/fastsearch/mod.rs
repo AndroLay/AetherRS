@@ -328,14 +328,13 @@ fn spawn_indexer(only: Option<Vec<PathBuf>>, again: bool, shared: Arc<Mutex<Shar
             return;
         }
         if again {
-            if let Some(f) = pcindex::file() {
-                let _ = std::fs::remove_file(f);
-            }
-        } else if let Some(old) = pcindex::file().and_then(|f| Index::load(&f)) {
+            return show(Arc::new(pcindex::rebuild(false)), true, "all drives read");
+        }
+        if let Some(old) = pcindex::saved() {
             show(Arc::new(old), false, "");
         }
         if let Some(new) = pcindex::current(true, false) {
-            show(Arc::new(new), true, if again { "all drives read" } else { "up to date" });
+            show(Arc::new(new), true, "up to date");
         }
     });
 }
@@ -1368,7 +1367,7 @@ pub fn run() -> i32 {
         }
     }
     // Folders the index leaves out (caches, Windows itself, other drives) are read just for this window.
-    let known = pcindex::file().and_then(|f| Index::load(&f));
+    let known = pcindex::saved();
     let custom = custom_roots.iter().any(|r| known.as_ref().is_none_or(|i| i.dir_of(r).is_none_or(|d| i.is_closed(d))));
     drop(known);
     let roots = if custom_roots.is_empty() { default_roots() } else { custom_roots };

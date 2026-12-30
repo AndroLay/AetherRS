@@ -45,15 +45,12 @@ impl Index {
         if order.iter().enumerate().all(|(at, &i)| at == i as usize) {
             return self;
         }
-        let mut out = Index { drives: self.drives.clone(), ..Default::default() };
-        out.dirs.reserve_exact(self.dirs.len());
-        out.files.reserve_exact(self.files.len());
-        out.pool.reserve_exact(self.pool.len());
+        let mut out = self.with_same_base(self.drives.clone());
         let mut to = vec![NONE; self.dirs.len()];
         for i in order {
             let d: &Dir = &self.dirs[i as usize];
             to[i as usize] = out.dirs.len() as u32;
-            out.copy(&self, d, if d.parent == NONE { NONE } else { to[d.parent as usize] }, self.dir_name(d));
+            out.take(&self, d, if d.parent == NONE { NONE } else { to[d.parent as usize] });
         }
         out
     }

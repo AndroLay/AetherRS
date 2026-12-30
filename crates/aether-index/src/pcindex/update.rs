@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use aether_core::wide::{pcw, to_wide_z};
 use windows::Win32::Storage::FileSystem::{GetFileAttributesExW, GetFileExInfoStandard, WIN32_FILE_ATTRIBUTE_DATA};
@@ -27,56 +27,54 @@ impl Index {
             to[i as usize] = out.dirs.len() as u32;
             out.push(if n.parent == NONE { NONE } else { to[n.parent as usize] }, &n.name, n.flags, &n.listing);
         }
-        out.shrink();
         out
     }
 
-    pub(super) fn push(&mut self, parent: u32, name: &str, flags: u32, l: &Listing) {
-        let at = self.pool.len() as u32;
-        self.pool.push_str(name);
-        let text = self.pool.len() as u32;
-        let first = self.files.len() as u32;
-        self.dirs.push(Dir { parent, name: at, len: name.len() as u32, flags, first, count: l.files.len() as u32, frn: l.frn, date: l.date });
-        self.pool.push_str(&l.names);
-        self.files.extend(l.files.iter().map(|f| File { end: text + f.end, size: f.size }));
+    /// An empty list that can take folders over from this one without copying their names.
+    pub(super) fn with_same_base(&self, drives: Vec<Drive>) -> Index {
+        Index { drives, base: Arc::clone(&self.base), ..Default::default() }
     }
 
-    pub(super) fn shrink(&mut self) {
-        self.dirs.shrink_to_fit();
-        self.files.shrink_to_fit();
-        self.pool.shrink_to_fit();
+    /// Where the next folder and the next file go.
+    fn next(&self) -> (u32, u32) {
+        ((self.base.pool.len() + self.more.pool.len()) as u32, (self.base.files.len() + self.more.files.len()) as u32)
+    }
+
+    pub(super) fn push(&mut self, parent: u32, name: &str, flags: u32, l: &Listing) {
+        let (at, first) = self.next();
+        let (len, count) = (name.len() as u32, l.files.len() as u32);
+        self.dirs.own().push(Dir { parent, name: at, len, flags, first, count, frn: l.frn, date: l.date });
+        self.more.pool.push_str(name);
+        self.more.pool.push_str(&l.names);
+        self.more.files.own().extend(l.files.iter().map(|f| File { end: at + len + f.end, ..*f }));
+        self.count += l.files.len();
     }
 
     /// Bring the index up to date. None = nothing changed.
-    pub fn refresh(&self, roots: &[String], low: bool) -> Option<(Index, usize)> {
+    pub fn refresh(&self, roots: &[String], low: bool) -> Option<Index> {
         let workers = threads(low);
         let mut drives = Vec::new();
         let mut look: Vec<u32> = Vec::new();
         let mut by_date: Vec<u32> = Vec::new();
         let mut gone_roots: Vec<u32> = Vec::new();
-        // Which drive a folder is on, by its root.
-        let mut root = vec![0u32; self.dirs.len()];
-        for (i, d) in self.dirs.iter().enumerate() {
-            root[i] = if d.parent == NONE { i as u32 } else { root[d.parent as usize] };
-        }
         for (r, d) in self.dirs.iter().enumerate().filter(|(_, d)| d.parent == NONE) {
             let letter = letter(self.dir_name(d));
             if !roots.iter().any(|r| r == self.dir_name(d)) {
                 gone_roots.push(r as u32);
                 continue;
             }
-            let mine = |i: &usize| root[*i] == r as u32;
+            let mine = self.below(r as u32);
             let was = self.drives.iter().find(|m| m.letter == letter as u64).copied().unwrap_or_default();
             let now = mark(letter);
             match (was.journal != 0).then(|| journal_since(letter, was.journal, was.usn)).flatten() {
                 Some((set, usn)) => {
                     if !set.is_empty() {
-                        look.extend((0..self.dirs.len()).filter(mine).filter(|&i| set.contains(&self.dirs[i].frn)).map(|i| i as u32));
+                        look.extend(mine.filter(|&i| set.contains(&self.dirs[i as usize].frn)));
                     }
                     drives.push(Drive { usn, ..was });
                 }
                 None => {
-                    by_date.extend((0..self.dirs.len()).filter(mine).map(|i| i as u32));
+                    by_date.extend(mine);
                     drives.push(now);
                 }
             }
@@ -110,12 +108,6 @@ impl Index {
         let fresh = fresh.into_inner().unwrap_or_else(|e| e.into_inner());
 
         // Compare their subfolders with the known ones: gone or new.
-        let mut kids: HashMap<u32, Vec<u32>> = HashMap::new();
-        for (i, d) in self.dirs.iter().enumerate() {
-            if d.parent != NONE && fresh.contains_key(&d.parent) {
-                kids.entry(d.parent).or_default().push(i as u32);
-            }
-        }
         let mut drop: HashSet<u32> = gone_roots.into_iter().collect();
         let mut start: Vec<(u32, String, u32, String)> = Vec::new();
         for (&dir, l) in &fresh {
@@ -124,9 +116,8 @@ impl Index {
                 drop.insert(dir);
                 continue;
             };
-            let old = kids.remove(&dir).unwrap_or_default();
             let mut here: HashMap<u64, &str> = l.dirs.iter().map(|(n, f)| (*f, n.as_str())).collect();
-            for k in old {
+            for k in self.folders_in(dir) {
                 let d = &self.dirs[k as usize];
                 // A renamed one is read again as a new folder: what changed inside it was looked for under its old name.
                 if here.get(&d.frn).is_some_and(|n| *n == self.dir_name(d)) {
@@ -148,11 +139,9 @@ impl Index {
         // A new folder can lie inside one that is gone from its old place; `drop` decides below.
         let nodes = walk(start, workers);
 
-        // Write a new index: the old one with the changes put in.
-        let mut out = Index { drives, ..Default::default() };
-        out.dirs.reserve(self.dirs.len() + nodes.len());
-        out.files.reserve(self.files.len());
-        out.pool.reserve(self.pool.len() + (1 << 16));
+        // Make a new list of folders. The names of those that didn't change stay where they are.
+        let mut out = self.with_same_base(drives);
+        out.dirs.own().reserve_exact(self.dirs.len() + nodes.len());
         // The new folders are counted on after the old ones.
         let known = self.dirs.len() as u32;
         let old = self.dirs.iter().enumerate().map(|(i, d)| if drop.contains(&(i as u32)) { GONE } else { d.parent });
@@ -176,24 +165,21 @@ impl Index {
             };
             match fresh.get(&i) {
                 Some(Some(l)) => out.push(parent, self.dir_name(d), d.flags, l),
-                _ => out.copy(self, d, parent, self.dir_name(d)),
+                _ => out.take(self, d, parent),
             }
         }
-        Some((out, look.len() + nodes.len()))
+        Some(out)
     }
 
-    /// Take a folder over unchanged.
-    pub(super) fn copy(&mut self, from: &Index, d: &Dir, parent: u32, name: &str) {
-        let at = self.pool.len() as u32;
-        self.pool.push_str(name);
-        let first = self.files.len() as u32;
-        let old_text = d.name + d.len;
-        let text = self.pool.len() as u32;
-        let mine = &from.files[d.first as usize..(d.first + d.count) as usize];
-        if let Some(last) = mine.last() {
-            self.pool.push_str(&from.pool[old_text as usize..last.end as usize]);
+    /// Take a folder over unchanged from a list with the same base.
+    pub(super) fn take(&mut self, from: &Index, d: &Dir, parent: u32) {
+        self.count += d.count as usize;
+        if (d.name as usize) < self.base.pool.len() {
+            return self.dirs.own().push(Dir { parent, ..*d });
         }
-        self.files.extend(mine.iter().map(|f| File { end: f.end - old_text + text, size: f.size }));
-        self.dirs.push(Dir { parent, name: at, len: name.len() as u32, first, ..*d });
+        let (name, first) = self.next();
+        self.dirs.own().push(Dir { parent, name, first, ..*d });
+        self.more.pool.push_str(from.text_of(d));
+        self.more.files.own().extend(from.files_of(d).iter().map(|f| File { end: f.end - d.name + name, ..*f }));
     }
 }

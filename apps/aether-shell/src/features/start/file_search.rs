@@ -115,7 +115,7 @@ fn answer() {
                 let _ = FS_ANSWERS.post(MSG.get(), WM_W12_FXHITS, round as usize, FileAnswer { round, rows });
             }
         };
-        unusable = list_date();
+        unusable = pcindex::written();
         let first = pcindex::last_known();
         INDEXING.store(first.is_none(), Ordering::Relaxed);
         say(first.as_deref());
@@ -134,10 +134,6 @@ fn answer() {
     pcindex::release_cache();
 }
 
-/// When the list of file names was last written. None: there is none.
-fn list_date() -> Option<SystemTime> {
-    std::fs::metadata(pcindex::file()?).ok()?.modified().ok()
-}
 
 /// Waits for a question. None: nobody asks any more, and the thread has to end. `unusable`: the date of a list that can't be read.
 fn next(unusable: Option<SystemTime>) -> Option<(String, usize, i32)> {
@@ -157,7 +153,7 @@ fn next(unusable: Option<SystemTime>) -> Option<(String, usize, i32)> {
         if wait.timed_out() {
             left = left.saturating_sub(pause);
             // The list is there now: answer the last question again.
-            q.open |= indexing() && list_date() != unusable;
+            q.open |= indexing() && pcindex::written() != unusable;
         }
     }
 }

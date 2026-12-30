@@ -1,5 +1,5 @@
 //! Layer 1 (`aether-index`): zero-UI file search ranking, tokenization, fuzzy matching,
-//! content search, live filesystem search, and compressed `AEPCIX02` PC file index.
+//! content search, live filesystem search, and the mapped `AEPCIX03` PC file index.
 
 pub mod content;
 pub mod fm_logic;

@@ -945,7 +945,7 @@ pub fn perform_uninstall(dst_dir: &Path, dry_run: bool) -> Result<String, String
 }
 
 /// Stop background CLI helper processes (`aether.exe`, e.g. `pcindex` background indexer)
-/// running from `dst_dir` during uninstall so `aether.exe` and `names.idx` can be removed cleanly.
+/// running from `dst_dir` during uninstall so `aether.exe` and the list of file names can be removed cleanly.
 /// Never touches user-facing applications.
 fn stop_cli_helpers_in_dir(dst_dir: &Path) {
     use windows::Win32::Foundation::CloseHandle;
@@ -1104,10 +1104,7 @@ pub fn perform_uninstall_progress(
         }
         forget_what_was_noted(dst_dir);
         // The search index is always here, also when AetherRS was installed in another folder.
-        if let Some(f) = crate::pcindex::file() {
-            let _ = std::fs::remove_file(&f);
-            let _ = f.parent().map(std::fs::remove_dir); // only when nothing else is in it
-        }
+        crate::pcindex::forget();
         // Task Manager's note that AetherRS or its Apps-only triggers were switched on or off.
         crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "AetherRS");
         crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run", "AetherRSTriggers");

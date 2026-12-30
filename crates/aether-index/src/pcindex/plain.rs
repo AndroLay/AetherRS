@@ -25,21 +25,14 @@ impl Index {
         let copies = self.plain.0.get_or_init(|| self.copies());
         match copies.spans.get(copies.at[dir as usize] as usize) {
             Some(&(from, to)) => &copies.pool[from as usize..to as usize],
-            None => self.text_of(dir),
+            None => self.text_of(&self.dirs[dir as usize]),
         }
-    }
-
-    /// As they are written.
-    fn text_of(&self, dir: u32) -> &str {
-        let d = &self.dirs[dir as usize];
-        let end = if d.count == 0 { d.name + d.len } else { self.files[(d.first + d.count) as usize - 1].end };
-        &self.pool[d.name as usize..end as usize]
     }
 
     fn copies(&self) -> Copies {
         let mut out = Copies { at: vec![NONE; self.dirs.len()], ..Default::default() };
         for (i, d) in self.dirs.iter().enumerate() {
-            if self.text_of(i as u32).is_ascii() {
+            if self.text_of(d).is_ascii() {
                 continue;
             }
             let from = out.pool.len() as u32;

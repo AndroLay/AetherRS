@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use super::read::{spread, threads};
 use super::trail::Folders;
-use super::{Ask, BULK, Hits, Index, Item, NONE, Sort, unpack_size};
+use super::{Ask, BULK, Hits, Index, Item, NONE, Sort};
 use crate::fold::natural_cmp;
 use crate::search::{Close, Passed, behind, good, rank};
 
@@ -233,7 +233,7 @@ impl Search<'_> {
             let Some(rank) = self.rank(name, d.flags, known) else { continue };
             open = true;
             let here = || Cow::Borrowed(path.get_or_init(|| index.dir_path(i)).as_str());
-            if self.fits(it, name, unpack_size(index.files[file as usize].size), here) {
+            if self.fits(it, name, index.size(it), here) {
                 out.push(hit(it, name, rank, known));
             }
         }

@@ -7,6 +7,7 @@
 mod disk;
 mod find;
 mod journal;
+mod map;
 mod order;
 mod plain;
 mod read;
@@ -22,11 +23,12 @@ mod tests;
 mod update;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::search::Query;
 
-pub use store::{build_aside, cached_current, current, file, last_known, release_cache, run_aside};
+pub use store::{build_aside, cached_current, current, forget, last_known, rebuild, release_cache, run_aside, saved, written};
 pub use tags::list_tag_names;
 pub(crate) use tags::tagged_paths;
 
@@ -70,13 +72,30 @@ struct Drive {
     usn: i64,
 }
 
+// SAFETY: numbers in C order, which fill it completely.
+unsafe impl map::Plain for Dir {}
+// SAFETY: as above.
+unsafe impl map::Plain for File {}
+// SAFETY: as above.
+unsafe impl map::Plain for Drive {}
+
+/// Files and names. For each folder: its own name, then the names of its files.
+#[derive(Default, Debug)]
+struct Names {
+    files: map::Column<File>,
+    pool: map::Text,
+}
+
 #[derive(Default, Debug)]
 pub struct Index {
     drives: Vec<Drive>,
-    dirs: Vec<Dir>,
-    files: Vec<File>,
-    /// All names. For each folder: its own name, then the names of its files.
-    pool: String,
+    dirs: map::Column<Dir>,
+    /// As they are on disk. An index that was brought up to date still uses these, except for the folders that changed.
+    base: Arc<Names>,
+    /// The folders that changed since. Places are counted on from the end of `base`; the names of one folder are never divided.
+    more: Names,
+    /// Number of files.
+    count: usize,
     plain: plain::Plain,
     trail: trail::Trail,
     ends: order::Ends,
@@ -160,7 +179,7 @@ fn join(dir: &str, name: &str) -> String {
 
 impl Index {
     pub fn len(&self) -> usize {
-        self.files.len() + self.dirs.len()
+        self.count + self.dirs.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -169,16 +188,47 @@ impl Index {
 
     /// Reading stopped at the limit: there are files on this PC that no search in here can find.
     pub fn is_full(&self) -> bool {
-        self.files.len() >= MAX_FILES
+        self.count >= MAX_FILES
+    }
+
+    /// The names from here to there.
+    fn text(&self, from: u32, to: u32) -> Option<&str> {
+        let base = self.base.pool.len();
+        match (from as usize).checked_sub(base) {
+            Some(from) => self.more.pool.get(from..(to as usize).checked_sub(base)?),
+            None => self.base.pool.get(from as usize..to as usize),
+        }
+    }
+
+    fn files_of(&self, d: &Dir) -> &[File] {
+        let (names, from) = match (d.first as usize).checked_sub(self.base.files.len()) {
+            Some(from) => (&self.more, from),
+            None => (&*self.base, d.first as usize),
+        };
+        names.files.get(from..from + d.count as usize).unwrap_or_default()
+    }
+
+    fn file(&self, i: u32) -> File {
+        self.files_of(&Dir { first: i, count: 1, ..Default::default() }).first().copied().unwrap_or_default()
     }
 
     fn dir_name(&self, d: &Dir) -> &str {
-        self.pool.get(d.name as usize..(d.name + d.len) as usize).unwrap_or("")
+        self.text(d.name, d.name + d.len).unwrap_or("")
     }
 
     fn file_name(&self, d: &Dir, i: u32) -> &str {
-        let from = if i == d.first { d.name + d.len } else { self.files[i as usize - 1].end };
-        self.pool.get(from as usize..self.files[i as usize].end as usize).unwrap_or("")
+        let from = if i == d.first { d.name + d.len } else { self.file(i - 1).end };
+        self.text(from, self.file(i).end).unwrap_or("")
+    }
+
+    /// The name of a folder and those of its files.
+    fn text_of(&self, d: &Dir) -> &str {
+        self.text(d.name, self.files_of(d).last().map_or(d.name + d.len, |f| f.end)).unwrap_or("")
+    }
+
+    /// So many folders are not as they are on disk.
+    fn changed(&self) -> usize {
+        self.dirs.iter().filter(|d| d.name as usize >= self.base.pool.len()).count()
     }
 
     pub fn dir_path(&self, dir: u32) -> String {
@@ -216,7 +266,7 @@ impl Index {
     }
 
     pub fn size(&self, it: Item) -> u64 {
-        self.files.get(it.file as usize).map_or(0, |f| unpack_size(f.size))
+        unpack_size(self.file(it.file).size)
     }
 
     /// The number of an indexed folder.

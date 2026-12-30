@@ -64,7 +64,6 @@ version = "0.8.0-dev"
 dependencies = [
  "aether-core",
  "aether-schema",
- "flate2",
  "windows",
 ]
 

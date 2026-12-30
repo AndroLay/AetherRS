@@ -1,129 +1,110 @@
-//! The index as a file. A damaged one is refused.
+//! The index as a file. It is mapped, not read, so all programs that search share it. A damaged one is refused.
 
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::os::windows::io::AsRawHandle;
 use std::path::Path;
+use std::slice::from_ref;
+use std::sync::Arc;
 
-use super::{Index, MAX_FILES, NONE};
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::System::IO::DeviceIoControl;
 
-const MAGIC_V1: &[u8; 8] = b"AEPCIX01";
-/// Compressed on-disk index format (40-byte header + raw Deflate level 2 payload; ~65-75% smaller on disk).
-const MAGIC_V2: &[u8; 8] = b"AEPCIX02";
-const MAX_POOL_BYTES: u64 = 512 << 20;
+use super::map::{Column, Map, Text, raw};
+use super::{Dir, Index, MAX_FILES, NONE, Names};
+
+/// A head of 40 bytes (this and four numbers), then the drives, the folders, the files and all names.
+const MAGIC: &[u8; 8] = b"AEPCIX03";
+const HEAD: usize = 40;
+const MAX_POOL_BYTES: usize = 512 << 20;
 
 impl Index {
+    /// Write it to a file that is not there yet: one that is mapped can't be replaced.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        use std::io::Write;
         if let Some(p) = path.parent() {
             std::fs::create_dir_all(p)?;
         }
         let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-        let mut f = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
-        f.write_all(MAGIC_V2)?;
-        for n in [self.drives.len(), self.dirs.len(), self.files.len(), self.pool.len()] {
-            f.write_all(&(n as u64).to_le_bytes())?;
-        }
-        let mut enc = flate2::write::DeflateEncoder::new(f, flate2::Compression::new(2));
-        enc.write_all(raw(&self.drives))?;
-        enc.write_all(raw(&self.dirs))?;
-        enc.write_all(raw(&self.files))?;
-        enc.write_all(self.pool.as_bytes())?;
-        let f = enc.finish()?;
-        let done = f.into_inner().map_err(|e| e.into_error());
-        let moved = done.and_then(|_| std::fs::rename(&tmp, path));
+        let moved = self.write(&tmp).and_then(|_| std::fs::rename(&tmp, path));
         if moved.is_err() {
             let _ = std::fs::remove_file(&tmp);
         }
         moved
     }
 
-    /// None when there is no index yet or the file is damaged.
-    /// Reads both `AEPCIX02` (Deflate compressed) and legacy `AEPCIX01` (uncompressed).
-    pub fn load(path: &Path) -> Option<Index> {
-        use std::io::Read;
-        let mut f = std::fs::File::open(path).ok()?;
-        let size = f.metadata().ok()?.len();
-        let mut head = [0u8; 40];
-        f.read_exact(&mut head).ok()?;
-        let compressed = match &head[..8] {
-            m if m == MAGIC_V2 => true,
-            m if m == MAGIC_V1 => false,
-            _ => return None,
-        };
-        let n = |i: usize| u64::from_le_bytes(head[8 + i * 8..16 + i * 8].try_into().unwrap_or_default());
-        let (drives, dirs, files, pool) = (n(0), n(1), n(2), n(3));
-        if drives > 26
-            || dirs > 2 * MAX_FILES as u64
-            || files > 2 * MAX_FILES as u64
-            || pool > MAX_POOL_BYTES
-        {
-            return None;
+    fn write(&self, path: &Path) -> std::io::Result<()> {
+        let file = File::options().read(true).write(true).create(true).truncate(true).open(path)?;
+        let_windows_compress(&file);
+        let mut f = BufWriter::with_capacity(1 << 20, file);
+        f.write_all(MAGIC)?;
+        let pool: usize = self.dirs.iter().map(|d| self.text_of(d).len()).sum();
+        for n in [self.drives.len(), self.dirs.len(), self.count, pool] {
+            f.write_all(&(n as u64).to_le_bytes())?;
         }
-        let out = if compressed {
-            let mut dec = flate2::read::DeflateDecoder::new(std::io::BufReader::with_capacity(256 << 10, f));
-            let mut out = Index {
-                drives: read_raw(&mut dec, drives as usize)?,
-                dirs: read_raw(&mut dec, dirs as usize)?,
-                files: read_raw(&mut dec, files as usize)?,
-                pool: String::new(),
-                ..Default::default()
-            };
-            let mut text = vec![0u8; pool as usize];
-            dec.read_exact(&mut text).ok()?;
-            out.pool = String::from_utf8(text).ok()?;
-            out
-        } else {
-            if size != 40 + drives * 24 + dirs * 40 + files * 8 + pool {
-                return None;
+        f.write_all(raw(&self.drives))?;
+        // The folders follow each other without what is no longer used in between.
+        let (mut name, mut first) = (0, 0);
+        for d in self.dirs.iter() {
+            f.write_all(raw(from_ref(&Dir { name, first, ..*d })))?;
+            name += self.text_of(d).len() as u32;
+            first += d.count;
+        }
+        let mut name = 0;
+        for d in self.dirs.iter() {
+            for file in self.files_of(d) {
+                f.write_all(raw(from_ref(&super::File { end: file.end - d.name + name, ..*file })))?;
             }
-            let mut out = Index {
-                drives: read_raw(&mut f, drives as usize)?,
-                dirs: read_raw(&mut f, dirs as usize)?,
-                files: read_raw(&mut f, files as usize)?,
-                pool: String::new(),
-                ..Default::default()
-            };
-            let mut text = vec![0u8; pool as usize];
-            f.read_exact(&mut text).ok()?;
-            out.pool = String::from_utf8(text).ok()?;
-            out
-        };
-        if !out.sound() {
+            name += self.text_of(d).len() as u32;
+        }
+        for d in self.dirs.iter() {
+            f.write_all(self.text_of(d).as_bytes())?;
+        }
+        f.flush()
+    }
+
+    /// None when there is no index yet, the file is damaged, or an earlier version has written it.
+    pub fn load(path: &Path) -> Option<Index> {
+        let map = Map::open(path)?;
+        let head = map.get(..HEAD).filter(|h| h.starts_with(MAGIC))?;
+        let mut counts = head[MAGIC.len()..].as_chunks::<8>().0.iter().map(|&n| usize::try_from(u64::from_le_bytes(n)));
+        let mut count = |most: usize| counts.next()?.ok().filter(|&n| n <= most);
+        let (drives, dirs, files, pool) = (count(26)?, count(2 * MAX_FILES)?, count(2 * MAX_FILES)?, count(MAX_POOL_BYTES)?);
+        let dirs_at = HEAD + drives * size_of::<super::Drive>();
+        let files_at = dirs_at + dirs * size_of::<Dir>();
+        let pool_at = files_at + files * size_of::<super::File>();
+        if map.len() != pool_at + pool {
             return None;
         }
-        let out = out.in_order();
-        // Auto-upgrade legacy uncompressed `AEPCIX01` (~68 MB) to `AEPCIX02` Deflate (~15 MB) on first read.
-        if !compressed {
-            let _ = out.save(path);
-        }
-        Some(out)
+        let names = Names { files: Column::mapped(&map, files_at, files)?, pool: Text::new(Column::mapped(&map, pool_at, pool)?)? };
+        let out = Index {
+            drives: Column::mapped(&map, HEAD, drives)?.to_vec(),
+            dirs: Column::mapped(&map, dirs_at, dirs)?,
+            base: Arc::new(names),
+            count: files,
+            ..Default::default()
+        };
+        out.sound().then(|| out.in_order())
     }
 
-    /// Everything points inside, so nothing later can go out of bounds.
+    /// Every number points to something, and every name is a whole one, so nothing later can go wrong.
     pub(super) fn sound(&self) -> bool {
-        let (nd, nf, np) = (self.dirs.len(), self.files.len() as u64, self.pool.len() as u64);
-        let mut files = 0u64;
+        let mut count = 0;
         self.dirs.iter().enumerate().all(|(i, d)| {
-            let mut at = d.name as u64 + d.len as u64;
-            let ok = i < nd && (d.parent == NONE || (d.parent as usize) < i) && at <= np && d.first as u64 == files && files + d.count as u64 <= nf;
-            files += d.count as u64;
-            ok && self.files[d.first as usize..(d.first + d.count) as usize].iter().all(|f| {
-                let fine = f.end as u64 >= at && f.end as u64 <= np;
-                at = f.end as u64;
-                fine
-            })
-        }) && files == nf
+            count += d.count as usize;
+            let files = self.files_of(d);
+            let mut at = d.name.saturating_add(d.len);
+            (d.parent == NONE || (d.parent as usize) < i)
+                && files.len() == d.count as usize
+                && self.text(d.name, at).is_some()
+                && files.iter().all(|f| self.text(std::mem::replace(&mut at, f.end), f.end).is_some())
+        }) && count == self.count
     }
 }
 
-/// Plain numbers as bytes.
-fn raw<T: Copy>(v: &[T]) -> &[u8] {
-    // SAFETY: only used for Drive, Dir and File: numbers in C order without gaps.
-    unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
-}
-
-fn read_raw<T: Copy + Default, R: std::io::Read>(f: &mut R, n: usize) -> Option<Vec<T>> {
-    let mut v = vec![T::default(); n];
-    // SAFETY: see `raw`; every bit pattern is a valid number.
-    let b = unsafe { std::slice::from_raw_parts_mut(v.as_mut_ptr() as *mut u8, n * std::mem::size_of::<T>()) };
-    f.read_exact(b).ok()?;
-    Some(v)
+/// Names take about half the room this way, and the file can still be mapped. Some drives can't do it: then it stays as it is.
+fn let_windows_compress(file: &File) {
+    const FSCTL_SET_COMPRESSION: u32 = 0x0009_C040;
+    let (default, mut n) = (1u16, 0u32);
+    // SAFETY: the file is open for reading and writing; the number lives through the call.
+    let _ = unsafe { DeviceIoControl(HANDLE(file.as_raw_handle()), FSCTL_SET_COMPRESSION, Some((&raw const default).cast()), 2, None, 0, Some(&mut n), None) };
 }
