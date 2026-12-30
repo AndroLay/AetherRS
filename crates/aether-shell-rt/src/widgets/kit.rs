@@ -1,0 +1,237 @@
+//! What the faces are drawn with: fonts, colours, text, arcs, gauges and graphs.
+
+use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT, DWRITE_TEXT_ALIGNMENT_TRAILING};
+use aether_widget_sdk::WidgetStyle;
+use crate::base_prelude::*;
+use super::act::ActionHit;
+use super::backdrop::{rgb_to_d2d, wg_rrect};
+use super::samples::HIST_LEN;
+
+pub(super) const THIN: i32 = 300;
+pub(super) const REG: i32 = 400;
+pub(super) const SEMI: i32 = 600;
+pub(super) const BOLD: i32 = 700;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Al {
+    L,
+    C,
+    R,
+}
+
+/// Widget text formats by (size in 1/10 px, weight, alignment). Font sizes already include the display scale.
+static WF: SyncCell<RefCell<Vec<((i32, i32, u8), IDWriteTextFormat)>>> = SyncCell::new(RefCell::new(Vec::new()));
+
+pub(super) fn wf(dip: f32, weight: i32, al: Al) -> Option<IDWriteTextFormat> {
+    let px = sf(dip);
+    let key = ((px * 10.0).round() as i32, weight, al as u8);
+    if let Some(f) = WF.borrow().iter().find(|(k, _)| *k == key) {
+        return Some(f.1.clone());
+    }
+    let family = if dip >= 20.0 { "Segoe UI Variable Display" } else { "Segoe UI Variable Text" };
+    let f = make_format(family, px, DWRITE_FONT_WEIGHT(weight), al == Al::C)?;
+    if al == Al::R {
+        let _ = unsafe { f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING) };
+    }
+    let mut c = WF.borrow_mut();
+    if c.len() > 80 {
+        c.clear(); // the display scale changed a few times
+    }
+    c.push((key, f.clone()));
+    Some(f)
+}
+
+/// What a widget needs while it draws, and what it leaves behind for clicks.
+pub(super) struct Cx {
+    pub(super) pal: Palette,
+    pub(super) acc: D2D1_COLOR_F,
+    /// Explicitly chosen per-widget accent color (`None` = follows global accent / semantic color).
+    pub(super) custom_acc: Option<D2D1_COLOR_F>,
+    pub(super) style: WidgetStyle,
+    pub(super) fscale: f32,
+    pub(super) rad: f32,
+    pub(super) w: f32,
+    pub(super) h: f32,
+    /// Drawn in the gallery: no network, nothing to click.
+    pub(super) preview: bool,
+    pub(super) clear: bool,
+    pub(super) hits: Vec<ActionHit>,
+    pub(super) bg: Option<String>,
+}
+
+impl Cx {
+    /// Resolve a widget's primary accent color: per-widget override first, then global AetherRS accent.
+    pub(super) fn accent(&self) -> D2D1_COLOR_F {
+        self.custom_acc.unwrap_or(self.acc)
+    }
+
+    /// Resolve a secondary/semantic tint: per-widget override when explicitly set, else the semantic color.
+    pub(super) fn tint(&self, default_hex: u32) -> D2D1_COLOR_F {
+        self.custom_acc.unwrap_or_else(|| col(default_hex))
+    }
+
+    pub(super) fn hit(&mut self, r: D2D_RECT_F, act: impl Into<String>) {
+        self.hits.push(ActionHit { rect: r, action_id: act.into() });
+    }
+
+    pub(super) fn t(&self, s: &str, dip: f32, wt: i32, al: Al, r: [f32; 4], c: D2D1_COLOR_F) {
+        text(s, wf(dip * self.fscale, wt, al).as_ref(), sf(r[0]), sf(r[1]), sf(r[2]), sf(r[3]), c, 1.0);
+    }
+
+    /// Width in DIP.
+    pub(super) fn wd(&self) -> f32 {
+        self.w / sf(1.0)
+    }
+
+    /// Fill the whole card with a vertical blend; skipped for the Transparent surface.
+    pub(super) fn flood(&self, top: D2D1_COLOR_F, bottom: D2D1_COLOR_F) {
+        if self.clear {
+            return;
+        }
+        let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+        let stops = [
+            windows::Win32::Graphics::Direct2D::Common::D2D1_GRADIENT_STOP { position: 0.0, color: top },
+            windows::Win32::Graphics::Direct2D::Common::D2D1_GRADIENT_STOP { position: 1.0, color: bottom },
+        ];
+        let p = windows::Win32::Graphics::Direct2D::D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: Vector2 { X: 0.0, Y: 0.0 },
+            endPoint: Vector2 { X: 0.0, Y: self.h },
+        };
+        // SAFETY: a valid render target between BeginDraw and EndDraw.
+        unsafe {
+            let brush = rt
+                .CreateGradientStopCollection(
+                    &stops,
+                    windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2,
+                    windows::Win32::Graphics::Direct2D::D2D1_EXTEND_MODE_CLAMP,
+                )
+                .and_then(|sc| rt.CreateLinearGradientBrush(&p, None, &sc));
+            if let Ok(b) = brush {
+                rt.FillRoundedRectangle(&wg_rrect(0.0, 0.0, self.w, self.h, self.rad), &b);
+            }
+        }
+    }
+}
+
+pub(crate) fn col(hex: u32) -> D2D1_COLOR_F {
+    rgb_to_d2d(hex, 1.0)
+}
+
+pub(super) fn fade(c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F { a: c.a * a, ..c }
+}
+
+pub(super) const RED: u32 = 0xFF453A;
+pub(super) const ORANGE: u32 = 0xFF9F0A;
+pub(super) const GREEN: u32 = 0x30D158;
+pub(super) const BLUE: u32 = 0x0A84FF;
+pub(super) const TEAL: u32 = 0x40C8E0;
+pub(super) const VIOLET: u32 = 0xBF5AF2;
+
+/// Rounded-cap stroke along `pts` (pixels); `close` fills the shape instead.
+pub(super) fn path(pts: &[(f32, f32)], thick: f32, c: D2D1_COLOR_F, close: bool) {
+    if pts.len() < 2 {
+        return;
+    }
+    let Some(f) = D2D.borrow().as_ref().cloned() else { return };
+    // SAFETY: COM objects owned here; the sink is closed before the geometry is drawn.
+    unsafe {
+        let Ok(g) = f.CreatePathGeometry() else { return };
+        let Ok(k) = g.Open() else { return };
+        k.BeginFigure(
+            Vector2 { X: pts[0].0, Y: pts[0].1 },
+            if close { windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW },
+        );
+        for p in &pts[1..] {
+            k.AddLine(Vector2 { X: p.0, Y: p.1 });
+        }
+        k.EndFigure(if close { windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+        let _ = k.Close();
+        stroke_or_fill(&f, &g, thick, c, close);
+    }
+}
+
+unsafe fn stroke_or_fill(f: &ID2D1Factory, g: &windows::Win32::Graphics::Direct2D::ID2D1PathGeometry, thick: f32, c: D2D1_COLOR_F, fill: bool) {
+    let props = D2D1_STROKE_STYLE_PROPERTIES {
+        startCap: D2D1_CAP_STYLE_ROUND,
+        endCap: D2D1_CAP_STYLE_ROUND,
+        dashCap: D2D1_CAP_STYLE_ROUND,
+        lineJoin: D2D1_LINE_JOIN_ROUND,
+        miterLimit: 10.0,
+        dashStyle: D2D1_DASH_STYLE_SOLID,
+        dashOffset: 0.0,
+    };
+    set_color(c, 1.0);
+    let (rt, br) = (RT.borrow().as_ref().cloned(), BR.borrow().as_ref().cloned());
+    if let (Some(rt), Some(br)) = (rt, br) {
+        if fill {
+            rt.FillGeometry(g, &br, None::<&ID2D1Brush>);
+        } else if let Ok(ss) = f.CreateStrokeStyle(&props, None) {
+            rt.DrawGeometry(g, &br, thick, &ss);
+        }
+    }
+}
+
+/// Arc in degrees, clockwise from 12 o'clock.
+pub(super) fn arc(cx: f32, cy: f32, r: f32, from: f32, sweep: f32, thick: f32, c: D2D1_COLOR_F) {
+    let n = ((sweep.abs() / 5.0).ceil() as usize).max(2);
+    let pts: Vec<(f32, f32)> = (0..=n)
+        .map(|i| {
+            let a = (from + sweep * i as f32 / n as f32 - 90.0).to_radians();
+            (cx + r * a.cos(), cy + r * a.sin())
+        })
+        .collect();
+    path(&pts, thick, c, false);
+}
+
+pub(super) fn disc(cx: f32, cy: f32, r: f32, c: D2D1_COLOR_F) {
+    fill_rr(cx - r, cy - r, cx + r, cy + r, r, c, 1.0);
+}
+
+/// Ring with a track and soft accent halo; `v` runs 0..1.
+pub(super) fn gauge(cx: f32, cy: f32, r: f32, v: f32, thick: f32, c: D2D1_COLOR_F) {
+    arc(cx, cy, r, 0.0, 360.0, thick, fade(c, 0.16));
+    if v > 0.004 {
+        let sweep = 360.0 * v.min(1.0);
+        arc(cx, cy, r, 0.0, sweep, thick + sf(2.5), fade(c, 0.16));
+        arc(cx, cy, r, 0.0, sweep, thick, c);
+    }
+}
+
+/// Filled line graph inside `r` (pixels) with subtle grid guides and live endpoint dot; `max` is the top of the scale.
+pub(super) fn graph(r: [f32; 4], v: &[f32], max: f32, c: D2D1_COLOR_F) {
+    let (w, h) = (r[2] - r[0], r[3] - r[1]);
+    for frac in [0.25f32, 0.5, 0.75] {
+        let gy = r[3] - h * frac;
+        fill_rr(r[0], gy, r[2], gy + 1.0, 0.0, fade(c, 0.10), 1.0);
+    }
+    fill_rr(r[0], r[3] - 1.0, r[2], r[3], 0.0, fade(c, 0.25), 1.0);
+    if v.len() < 2 {
+        return;
+    }
+    let step = w / (HIST_LEN - 1) as f32;
+    let x0 = r[2] - step * (v.len() - 1) as f32;
+    let line: Vec<(f32, f32)> =
+        v.iter().enumerate().map(|(i, y)| (x0 + step * i as f32, r[3] - h * (y / max.max(0.001)).clamp(0.0, 1.0))).collect();
+    let mut area = line.clone();
+    area.push((r[2], r[3]));
+    area.push((x0, r[3]));
+    path(&area, 0.0, fade(c, 0.24), true);
+    path(&line, sf(2.0), c, false);
+    if let Some(&(lx, ly)) = line.last() {
+        disc(lx, ly, sf(4.2), fade(c, 0.26));
+        disc(lx, ly, sf(2.4), c);
+    }
+}
+
+/// A line over its own range, filling the box.
+pub(super) fn spark(r: [f32; 4], v: &[f32], c: D2D1_COLOR_F) {
+    if v.len() < 2 {
+        return;
+    }
+    let (lo, hi) = v.iter().fold((f32::MAX, f32::MIN), |a, x| (a.0.min(*x), a.1.max(*x)));
+    let span = (hi - lo).max(hi.abs() * 1e-6).max(f32::MIN_POSITIVE);
+    let at = |i: usize, y: f32| (r[0] + (r[2] - r[0]) * i as f32 / (v.len() - 1) as f32, r[3] - (r[3] - r[1]) * (y - lo) / span);
+    let line: Vec<(f32, f32)> = v.iter().enumerate().map(|(i, y)| at(i, *y)).collect();
+    path(&line, sf(1.6), c, false);
+}

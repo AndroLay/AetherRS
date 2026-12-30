@@ -49,7 +49,7 @@ You want to change something and don't know where it is? This page answers that.
 | Wi-Fi panel | `apps/aether-shell/src/features/wifi/` |
 | Night Light | `crates/aether-shell-rt/src/nightlight/` |
 | Notch | `crates/aether-shell-rt/src/notch` (see its README), `crates/aether-shell-rt/src/island_host.rs` |
-| Widgets | `crates/aether-shell-rt/src/widgets` |
+| Widgets, Edit Desktop | `crates/aether-shell-rt/src/widgets` (see its README) |
 | Notifications | `crates/aether-shell-rt/src/notifications/`, `crates/aether-shell-rt/src/popups/`, `apps/aether-shell/src/features/calendar/` |
 | Music and covers | `crates/aether-shell-rt/src/media_worker.rs` |
 | Live wallpaper | `apps/aether-surfaces/src/livewall` |

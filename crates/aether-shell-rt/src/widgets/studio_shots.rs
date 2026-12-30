@@ -1,8 +1,18 @@
-// ============================================================================
-// Pictures for the Studio, drawn by the same code that draws the desktop and the taskbar: what is seen in the library
-// is what one gets. Only what is on the screen is drawn, a picture is kept for a few seconds, and nothing runs on its
-// own: without a repaint of the Studio there is no work.
-// ============================================================================
+//! Edit Desktop: the pictures of widgets and parts in its lists.
+
+use aether_widget_sdk::{WidgetStyle, WidgetSurface};
+use crate::bar_fields::Look;
+use crate::bar_plan::Part;
+use crate::base_prelude::*;
+use crate::state::look;
+use super::board::{PREVIEW_SLOT, ensure_slot_vecs};
+use super::calls::bar_part;
+use super::draw::widget_draw_id;
+use super::feeds::tick_now;
+use super::history::wg_kind;
+use super::shelf_layout::GalCard;
+use super::state::WG;
+use super::studio_paint::Pen;
 
 struct Picture {
     key: String,
@@ -17,10 +27,10 @@ struct Picture {
 
 static PICTURES: SyncCell<RefCell<Vec<Picture>>> = SyncCell::new(RefCell::new(Vec::new()));
 /// A clock in the library may be this old (ms).
-const PICTURE_AGE: u64 = 5_000;
+pub(super) const PICTURE_AGE: u64 = 5_000;
 const PICTURES_KEPT: usize = 28;
 
-fn studio_pictures_free() {
+pub(super) fn studio_pictures_free() {
     PICTURES.borrow_mut().clear();
     PICTURES.borrow_mut().shrink_to_fit();
 }
@@ -69,7 +79,7 @@ fn picture_show(pen: &Pen, key: &str, r: aether_core::canvas::Rect, age: u64, dr
     }
     let (now, gen) = (tick_now(), RT_GEN.get());
     // While a panel is made wider the old picture is stretched; drawing all of them for every pixel would be slow.
-    let pulled = STUDIO.try_borrow().is_ok_and(|s| s.grip.is_some());
+    let pulled = WG.studio.try_borrow().is_ok_and(|s| s.grip.is_some());
     let fresh = PICTURES.borrow().iter().any(|p| p.key == key && (pulled || (p.w, p.h) == (w, h) && p.gen == gen && now.saturating_sub(p.at) < age));
     if !fresh {
         let Some(px) = picture_take(w, h, &|| draw(w as f32, h as f32)) else { return };
@@ -93,7 +103,7 @@ fn scaled(k: f32, x: f32, y: f32) -> windows_numerics::Matrix3x2 {
 }
 
 /// How a widget looks when it is added.
-fn widget_first_style(id: &str) -> WidgetStyle {
+pub(super) fn widget_first_style(id: &str) -> WidgetStyle {
     let mut st = WidgetStyle::default();
     if wg_kind(id) == "flipclock" {
         // Its tiles stand on the wallpaper by themselves.
@@ -103,7 +113,7 @@ fn widget_first_style(id: &str) -> WidgetStyle {
 }
 
 /// A widget from the library in `r`, which has its proportions.
-fn widget_picture(pen: &Pen, card: &GalCard, r: aether_core::canvas::Rect) {
+pub(super) fn widget_picture(pen: &Pen, card: &GalCard, r: aether_core::canvas::Rect) {
     picture_show(pen, &format!("w {} {}", card.id, LIGHT.get()), r, PICTURE_AGE, &|w, _| {
         let Some(rt) = RT.borrow().clone() else { return };
         ensure_slot_vecs();
@@ -123,10 +133,10 @@ fn widget_picture(pen: &Pen, card: &GalCard, r: aether_core::canvas::Rect) {
 }
 
 /// Height of the piece of taskbar that a part is shown on (DIP).
-const PART_HIGH: f32 = 40.0;
+pub(super) const PART_HIGH: f32 = 40.0;
 
 /// Width of a part on a taskbar that lies (DIP). `None` = there is nothing to draw now, as without a battery.
-fn part_wide(p: Part) -> Option<f32> {
+pub(super) fn part_wide(p: Part) -> Option<f32> {
     bar_part(p, false).map(|(_, w)| w / sf(1.0).max(0.1))
 }
 
@@ -147,7 +157,7 @@ fn part_sign(p: Part) -> &'static str {
 }
 
 /// A part as it is on the taskbar, in the middle of `r`.
-fn part_picture(pen: &Pen, p: Part, r: aether_core::canvas::Rect, age: u64) {
+pub(super) fn part_picture(pen: &Pen, p: Part, r: aether_core::canvas::Rect, age: u64) {
     let (mx, my) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
     match p {
         // These two are only seen by what is beside them.
@@ -179,7 +189,7 @@ fn part_picture(pen: &Pen, p: Part, r: aether_core::canvas::Rect, age: u64) {
         let full = (sf(wide), sf(PART_HIGH));
         // SAFETY: between BeginDraw and EndDraw of `picture_take`.
         unsafe { rt.SetTransform(&scaled(pw / full.0.max(1.0), 0.0, 0.0)) };
-        (super::hooks::tb().draw_part)(p, 0.0, full.0, full.1);
+        (crate::hooks::tb().draw_part)(p, 0.0, full.0, full.1);
         // SAFETY: as above.
         unsafe { rt.SetTransform(&scaled(1.0, 0.0, 0.0)) };
     });

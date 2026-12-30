@@ -1,7 +1,17 @@
-// ============================================================================
-// Edit Desktop as one screen ("the Studio"): the library at the left, the live desktop in the middle, the properties of
-// what was clicked at the right. Here is where everything lies, and what the Studio remembers while it is open.
-// ============================================================================
+//! Edit Desktop: where its parts are, what is chosen, and its movement.
+
+use aether_schema::widget_catalog::BUILTIN_WIDGETS;
+use crate::bar_plan::Part;
+use crate::base_prelude::*;
+use super::bar_edit::{bar_part_of, bar_x_rect};
+use super::board::wg_id_for_pill;
+use super::calls::{along, hit_item, invalidate_pills};
+use super::history::wg_kind;
+use super::nodes::in_rf;
+use super::stage::{stage_make_room, stage_wnd};
+use super::state::WG;
+use super::studio_actions::studio_styles_load;
+use super::studio_props::{Focus, StyleCard};
 
 /// Pure geometric layout of the 3-Panel Studio (in logical DIPs relative to monitor origin).
 #[derive(Clone, Copy, Debug)]
@@ -13,7 +23,7 @@ pub struct StudioLayout {
     pub footer: aether_core::canvas::Rect,
 }
 
-const SIDE_LEAST: f32 = 232.0;
+pub(super) const SIDE_LEAST: f32 = 232.0;
 
 /// Width of a side panel when nobody has chosen another: roomy, but the desktop stays the largest thing.
 fn studio_side_usual(w: f32) -> f32 {
@@ -21,7 +31,7 @@ fn studio_side_usual(w: f32) -> f32 {
 }
 
 /// A panel may be made as wide as this; both together leave the desktop almost half of the screen.
-fn studio_side_most(w: f32) -> f32 {
+pub(super) fn studio_side_most(w: f32) -> f32 {
     (w * 0.27).clamp(SIDE_LEAST + 20.0, 560.0)
 }
 
@@ -32,7 +42,7 @@ pub fn studio_compute_layout(w: f32, h: f32) -> StudioLayout {
 }
 
 /// `left` and `right` = how wide the panels are; `None` = closed, and the desktop gets the room.
-pub fn studio_compute_layout_ex(w: f32, h: f32, left: Option<f32>, right: Option<f32>, presets_open: bool, bottom_collapsed: bool) -> StudioLayout {
+fn studio_compute_layout_ex(w: f32, h: f32, left: Option<f32>, right: Option<f32>, presets_open: bool, bottom_collapsed: bool) -> StudioLayout {
     use aether_core::canvas::Rect as CR;
     let (edge, top_h) = (6.0f32, 48.0f32);
     let foot_h = if bottom_collapsed { 22.0 } else if presets_open { 130.0 } else { 40.0 };
@@ -53,19 +63,19 @@ pub fn studio_compute_layout_ex(w: f32, h: f32, left: Option<f32>, right: Option
 
 /// Width of the panels as the user has them.
 fn studio_sides(w: f32) -> [f32; 2] {
-    STUDIO.borrow().side.map(|own| if own > 0.0 { own.clamp(SIDE_LEAST, studio_side_most(w)) } else { studio_side_usual(w) })
+    WG.studio.borrow().side.map(|own| if own > 0.0 { own.clamp(SIDE_LEAST, studio_side_most(w)) } else { studio_side_usual(w) })
 }
 
-fn studio_layout_now(w: f32, h: f32) -> StudioLayout {
+pub(super) fn studio_layout_now(w: f32, h: f32) -> StudioLayout {
     let [left, right] = studio_sides(w);
-    let st = STUDIO.borrow();
+    let st = WG.studio.borrow();
     studio_compute_layout_ex(w, h, st.left_open.then_some(left), st.right_open.then_some(right), st.presets_open, st.bottom_collapsed)
 }
 
 /// Where the panels are when they are open, for sliding them in and out.
-fn studio_layout_full(w: f32, h: f32) -> StudioLayout {
+pub(super) fn studio_layout_full(w: f32, h: f32) -> StudioLayout {
     let [left, right] = studio_sides(w);
-    let st = STUDIO.borrow();
+    let st = WG.studio.borrow();
     studio_compute_layout_ex(w, h, Some(left), Some(right), st.presets_open, st.bottom_collapsed)
 }
 
@@ -78,7 +88,7 @@ pub fn studio_stage_pose(mon: &RECT, dpi_scale: f32) -> (f32, f32, f32) {
 }
 
 /// The same with the panels as they are now.
-pub fn studio_stage_pose_live(mon: &RECT, dpi_scale: f32) -> (f32, f32, f32) {
+pub(super) fn studio_stage_pose_live(mon: &RECT, dpi_scale: f32) -> (f32, f32, f32) {
     let k_dpi = dpi_scale.max(0.5);
     let (mw, mh) = ((mon.right - mon.left) as f32, (mon.bottom - mon.top) as f32);
     let lay = studio_layout_now(mw / k_dpi, mh / k_dpi);
@@ -102,7 +112,7 @@ fn studio_pose_for_layout(mon: &RECT, k_dpi: f32, lay: StudioLayout) -> (f32, f3
 
 /// What a click does.
 #[derive(Clone, Debug, PartialEq)]
-enum StudioHit {
+pub(super) enum StudioHit {
     ModeWidgets,
     ModeTaskbar,
     Undo,
@@ -156,41 +166,41 @@ enum StudioHit {
     StyleStore,
 }
 
-struct StudioState {
-    selected: Option<String>,
-    left_scroll: f32,
-    left_max: f32,
-    right_scroll: f32,
-    right_max: f32,
-    hover: Option<StudioHit>,
-    down_card: Option<(usize, POINT)>,
-    hits: Vec<(aether_core::canvas::Rect, StudioHit)>,
+pub(super) struct StudioState {
+    pub(super) selected: Option<String>,
+    pub(super) left_scroll: f32,
+    pub(super) left_max: f32,
+    pub(super) right_scroll: f32,
+    pub(super) right_max: f32,
+    pub(super) hover: Option<StudioHit>,
+    pub(super) down_card: Option<(usize, POINT)>,
+    pub(super) hits: Vec<(aether_core::canvas::Rect, StudioHit)>,
     /// What on the taskbar the properties belong to, and which page of them.
-    focus: Focus,
-    tab: u8,
+    pub(super) focus: Focus,
+    pub(super) tab: u8,
     /// A slider that is held: its option, and where its track begins and ends (DIP).
-    slide: Option<(&'static str, f32, f32)>,
+    pub(super) slide: Option<(&'static str, f32, f32)>,
     /// The edge of a panel that is held: the left one?
-    grip: Option<bool>,
+    pub(super) grip: Option<bool>,
     /// Width of the left and right panel; 0 = as usual.
-    side: [f32; 2],
-    styles: Vec<StyleCard>,
+    pub(super) side: [f32; 2],
+    pub(super) styles: Vec<StyleCard>,
     /// A name for a new style is being typed.
-    naming: Option<String>,
+    pub(super) naming: Option<String>,
     /// This style goes away at the next click on the same sign.
-    forget: Option<usize>,
-    left_open: bool,
-    right_open: bool,
-    presets_open: bool,
-    bottom_collapsed: bool,
+    pub(super) forget: Option<usize>,
+    pub(super) left_open: bool,
+    pub(super) right_open: bool,
+    pub(super) presets_open: bool,
+    pub(super) bottom_collapsed: bool,
     /// 0..1 while things slide in and out.
-    open_anim: f32,
-    left_anim: f32,
-    right_anim: f32,
+    pub(super) open_anim: f32,
+    pub(super) left_anim: f32,
+    pub(super) right_anim: f32,
 }
 
 impl StudioState {
-    const fn new() -> Self {
+    pub(super) const fn new() -> Self {
         Self {
             selected: None,
             left_scroll: 0.0,
@@ -219,18 +229,16 @@ impl StudioState {
     }
 }
 
-static STUDIO: SyncCell<RefCell<StudioState>> = SyncCell::new(RefCell::new(StudioState::new()));
-
 /// List all currently enabled desktop widget IDs in deterministic display order.
-fn studio_active_widget_ids() -> Vec<String> {
+pub(super) fn studio_active_widget_ids() -> Vec<String> {
     let mut out = Vec::new();
-    for id in SLOT_IDS.borrow().iter().flatten() {
+    for id in WG.ids.borrow().iter().flatten() {
         if !out.contains(id) {
             out.push(id.clone());
         }
     }
     if out.is_empty() {
-        let board = BOARD.borrow();
+        let board = WG.board.borrow();
         for def in BUILTIN_WIDGETS {
             if board.get(def.id).map_or(def.default_enabled, |p| p.enabled) {
                 out.push(def.id.to_string());
@@ -241,9 +249,9 @@ fn studio_active_widget_ids() -> Vec<String> {
 }
 
 /// Ensure a valid enabled widget is selected in the Right Properties Panel so it is never blank.
-fn studio_ensure_selected() -> Option<String> {
+pub(super) fn studio_ensure_selected() -> Option<String> {
     let active = studio_active_widget_ids();
-    let Ok(mut st) = STUDIO.try_borrow_mut() else {
+    let Ok(mut st) = WG.studio.try_borrow_mut() else {
         return active.first().cloned();
     };
     if let Some(cur) = st.selected.as_ref() {
@@ -256,9 +264,9 @@ fn studio_ensure_selected() -> Option<String> {
 }
 
 /// Select a specific desktop widget by ID and refresh the Right Properties Panel + stage highlight.
-pub fn studio_select_widget(id: &str) {
+pub(super) fn studio_select_widget(id: &str) {
     let (changed, opened) = {
-        let Ok(mut st) = STUDIO.try_borrow_mut() else {
+        let Ok(mut st) = WG.studio.try_borrow_mut() else {
             return;
         };
         let diff = st.selected.as_deref() != Some(id);
@@ -272,15 +280,15 @@ pub fn studio_select_widget(id: &str) {
         stage_make_room(0);
     }
     if changed || opened {
-        super::hooks::invalidate_pills(false, true);
+        crate::hooks::invalidate_pills(false, true);
         studio_repaint();
     }
 }
 
 /// Show the properties of the taskbar or of one part of it.
-fn studio_focus(f: Focus) {
+pub(super) fn studio_focus(f: Focus) {
     let opened = {
-        let mut st = STUDIO.borrow_mut();
+        let mut st = WG.studio.borrow_mut();
         if st.focus != f {
             (st.focus, st.right_scroll) = (f, 0.0);
         }
@@ -295,7 +303,7 @@ fn studio_focus(f: Focus) {
 }
 
 /// The taskbar was pressed at this point of its window `pi`: its part, or the whole when there is nothing.
-fn studio_focus_at(pi: i32, x: i32, y: i32) {
+pub(super) fn studio_focus_at(pi: i32, x: i32, y: i32) {
     let hit = hit_item(pi, along(pi, x, y));
     let it = ITEMS.borrow().get(hit.max(0) as usize).copied().filter(|_| hit >= 0);
     let wide = PILLS.borrow().get(pi.max(0) as usize).map_or(0, |p| p.w) as f32;
@@ -311,17 +319,17 @@ fn studio_focus_at(pi: i32, x: i32, y: i32) {
 }
 
 /// Select the widget belonging to pill index `pi` (when clicked or dragged on the live desktop).
-pub fn studio_select_pill(pi: i32) {
+pub(super) fn studio_select_pill(pi: i32) {
     if let Some(id) = wg_id_for_pill(pi) {
         studio_select_widget(&id);
     }
 }
 
-fn studio_reset_state() {
+pub(super) fn studio_reset_state() {
     let anim = aether_core::anim::is_enabled();
     let side = ["studioleft", "studioright"].map(|k| ini_int("shell", k, 0) as f32);
     let styles = studio_styles_load();
-    let mut st = STUDIO.borrow_mut();
+    let mut st = WG.studio.borrow_mut();
     (st.side, st.styles) = (side, styles);
     (st.focus, st.tab, st.slide, st.grip) = (Focus::Bar, 0, None, None);
     (st.naming, st.forget) = (None, None);
@@ -343,9 +351,9 @@ fn studio_reset_state() {
 
 /// Advance independent open / left-drawer / right-inspector animations cleanly each frame.
 /// Returns `true` while any drawer or studio chrome transition is still animating.
-fn studio_step_anims(dt: f32, leaving: bool) -> bool {
+pub(super) fn studio_step_anims(dt: f32, leaving: bool) -> bool {
     let anim = aether_core::anim::is_enabled();
-    let mut st = STUDIO.borrow_mut();
+    let mut st = WG.studio.borrow_mut();
     let step = |cur: &mut f32, target: f32, dur: f32| -> bool {
         if !anim {
             *cur = target;
@@ -369,14 +377,14 @@ fn studio_step_anims(dt: f32, leaving: bool) -> bool {
     b1 || b2 || b3
 }
 
-pub fn studio_repaint() {
+pub(super) fn studio_repaint() {
     let h = stage_wnd();
     if !h.0.is_null() {
         let _ = unsafe { InvalidateRect(Some(h), None, false) };
     }
 }
 
-fn studio_title_for_id(id: &str) -> String {
+pub(super) fn studio_title_for_id(id: &str) -> String {
     let kind = wg_kind(id);
     if let Some(def) = BUILTIN_WIDGETS.iter().find(|d| d.id == kind) {
         let base = crate::lang::tr(def.label).into_owned();
@@ -387,23 +395,23 @@ fn studio_title_for_id(id: &str) -> String {
         }
         return base;
     }
-    if let Some(sp) = EXTERNAL_SPECS.borrow().iter().find(|s| s.id == id) {
+    if let Some(sp) = WG.external.borrow().iter().find(|s| s.id == id) {
         return sp.title.clone();
     }
     id.to_string()
 }
 
-fn studio_in_rect(r: aether_core::canvas::Rect, x: f32, y: f32) -> bool {
+pub(super) fn studio_in_rect(r: aether_core::canvas::Rect, x: f32, y: f32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
 
-fn studio_offset_rect(r: aether_core::canvas::Rect, dx: f32, dy: f32) -> aether_core::canvas::Rect {
+pub(super) fn studio_offset_rect(r: aether_core::canvas::Rect, dx: f32, dy: f32) -> aether_core::canvas::Rect {
     aether_core::canvas::Rect { left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy }
 }
 
-const STUDIO_SWATCHES: [u32; 6] = [0x3B82F6, 0x8B5CF6, 0xEC4899, 0x10B981, 0xF59E0B, 0xEF4444];
+pub(super) const STUDIO_SWATCHES: [u32; 6] = [0x3B82F6, 0x8B5CF6, 0xEC4899, 0x10B981, 0xF59E0B, 0xEF4444];
 
-const STUDIO_CATS: [(&str, usize); 8] = [
+pub(super) const STUDIO_CATS: [(&str, usize); 8] = [
     ("All", 0),
     ("Active", 1),
     ("Clocks", 3),
@@ -413,4 +421,3 @@ const STUDIO_CATS: [(&str, usize); 8] = [
     ("Media", 7),
     ("World", 8),
 ];
-

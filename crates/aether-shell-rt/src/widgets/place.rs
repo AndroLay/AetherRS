@@ -1,0 +1,245 @@
+//! How large widgets are and where they stand, on every screen; whether one can be seen at all.
+
+use aether_schema::widget_catalog::BUILTIN_WIDGETS;
+use aether_widget_sdk::{NO_POS, Rect as SdkRect, WidgetBoard};
+use crate::base_prelude::*;
+use super::board::{assign_slots, wg_id_for_pill, wg_slot_to_pill, widgets_save};
+use super::face_calendar::cal_rows;
+use super::guides::wg_overlaps;
+use super::history::wg_kind;
+use super::programs::widgets_start_ipc;
+use super::refresh::{invalidate_widget_by_id, second_timer};
+use super::samples::SAMPLED;
+use super::state::WG;
+
+pub(super) fn widget_covered(p: &Pill) -> bool {
+    if !DESK_LAYER.get() || !FG_VALID.get() {
+        return false;
+    }
+    let fg = FG_RECT.get();
+    fg.left <= p.x && fg.top <= p.y && fg.right >= p.x + p.w && fg.bottom >= p.y + p.ht
+}
+
+/// Enable/pause `T_SYSW` sampling depending on whether the System Monitor widget is visible and uncovered,
+/// and lazily launch the external widget Named Pipe listener when desktop widgets are enabled.
+pub fn widgets_visibility() {
+    pills_ensure();
+    if WIDGETS.get() {
+        widgets_start_ipc();
+    }
+    let on = !crate::away::now() && (SAMPLED.iter().any(|id| wg_visible(id)) || (crate::state::BAR_STAT.get() || crate::hooks::bar_live(crate::bar_plan::Part::Speed)) && !FULLSCREEN.get());
+    second_timer();
+    if on && !SYS_TIMER.get() {
+        SYS_TIMER.set(true);
+        sys_sample();
+        set_timer(T_SYSW, 3000);
+    } else if !on && SYS_TIMER.get() {
+        SYS_TIMER.set(false);
+        kill_timer(T_SYSW);
+        sys_release();
+    }
+}
+
+pub(super) fn base_size_for_id(id: &str) -> (i32, i32) {
+    let picked = WG.board.borrow().get(id).map_or(0, |p| p.size);
+    let id = wg_kind(id);
+    if let Some((w, h)) = card_size(id, picked) {
+        return (s(w), s(h));
+    }
+    if id == "calendar" {
+        return (s(300.0), s(78.0) + cal_rows() * s(26.0));
+    }
+    if let Some(def) = BUILTIN_WIDGETS.iter().find(|d| d.id == id) {
+        let (w, h) = def.size.base_dips();
+        return (s(w as f32), s(h as f32));
+    }
+    if let Some(spec) = WG.external.borrow().iter().find(|sp| sp.id == id) {
+        let (w, h) = spec.size.base_dips();
+        return (s(w as f32), s(h as f32));
+    }
+    (s(300.0), s(148.0))
+}
+
+/// Card sizes a widget can take besides its own: 1 = small, 2 = medium, 3 = large.
+pub(super) fn sizes_of(id: &str) -> &'static [u8] {
+    match id {
+        "cpu" | "memory" | "gpu" => &[1, 2],
+        "weather" | "network" | "todo" | "agenda" | "recent" | "notifs" => &[1, 2, 3],
+        "news" | "sports" | "flipclock" => &[2, 3],
+        "stocks" => &[1, 2, 3],
+        "photo" | "mini" | "sticky" | "analog" => &[1, 2, 3],
+        _ => &[],
+    }
+}
+
+/// Width and height in DIP for a chosen size; None = the widget's own size.
+pub(super) fn card_size(id: &str, size: u8) -> Option<(f32, f32)> {
+    if !sizes_of(id).contains(&size) {
+        return None;
+    }
+    Some(match size {
+        1 => (150.0, 150.0),
+        2 => (316.0, 150.0),
+        _ => (316.0, 316.0),
+    })
+}
+
+/// Change the size of widget `id` in place; it moves only when it would cover another one.
+pub(super) fn wg_set_size(id: &str, size: u8) {
+    if let Some(p) = WG.board.borrow_mut().get_mut(id) {
+        p.size = size;
+    }
+    crate::hooks::relayout();
+    if wg_overlaps(id) {
+        if let Some(p) = WG.board.borrow_mut().get_mut(id) {
+            (p.x, p.y) = (NO_POS, NO_POS);
+        }
+        crate::hooks::relayout();
+    }
+    widgets_save();
+    invalidate_widget_by_id(id);
+}
+
+pub(super) fn wg_base(pi: i32) -> (i32, i32) {
+    match wg_id_for_pill(pi) {
+        Some(id) => base_size_for_id(&id),
+        None => (s(300.0), s(148.0)),
+    }
+}
+
+pub(super) fn monitor_work_area_for(x: i32, y: i32, w: i32, h: i32) -> SdkRect {
+    let c = POINT { x: x + w / 2, y: y + h / 2 };
+    let mon = unsafe { MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST) };
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    if unsafe { GetMonitorInfoW(mon, &mut mi) }.as_bool() {
+        SdkRect::new(mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom)
+    } else {
+        SdkRect::new(0, 0, 1920, 1080)
+    }
+}
+
+pub(super) fn wg_clamp(p: &mut Pill) {
+    let wa = monitor_work_area_for(p.x, p.y, p.w, p.ht);
+    let (nx, ny) = WidgetBoard::clamp_to_work_area(p.x, p.y, p.w, p.ht, wa);
+    p.x = nx;
+    p.y = ny;
+}
+
+/// Place all active desktop widgets and lazily create HWNDs only for enabled extra slots.
+/// Caller must NOT hold a borrow on `PILLS`.
+pub fn widgets_place(sw: i32, sh: i32) {
+    pills_ensure();
+    assign_slots();
+    let master_on = WIDGETS.get();
+    let media = PILLS.borrow()[P_MEDIA as usize];
+
+    // Lazily create HWNDs for enabled widget slots (disabled slots keep null HWND -> 0 RAM/handles).
+    let mut need_hwnd = Vec::new();
+    {
+        let ids = WG.ids.borrow();
+        let board = WG.board.borrow();
+        let pills = PILLS.borrow();
+        for slot in 0..MAX_WIDGET_SLOTS {
+            let pi = wg_slot_to_pill(slot);
+            let enabled = master_on
+                && ids[slot]
+                    .as_deref()
+                    .map_or(false, |id| board.get(id).map_or(true, |pl| pl.enabled));
+            if enabled && pills[pi as usize].h.0.is_null() {
+                need_hwnd.push(pi);
+            }
+        }
+    }
+    if !need_hwnd.is_empty() {
+        for pi in need_hwnd {
+            let h = crate::hooks::create_pill(pi);
+            PILLS.borrow_mut()[pi as usize].h = h;
+        }
+        DESK_Z_DIRTY.set(true);
+    }
+
+    // Target monitor origin: the board may live on an extended monitor, so anchor all offsets to it.
+    let mon = crate::shell::monitors::target_monitor().monitor;
+    let (ox, oy) = (mon.left, mon.top);
+    let primary_wa = monitor_work_area_for(ox + sw / 2, oy + sh / 2, 1, 1);
+    let mut occupied: Vec<SdkRect> = Vec::new();
+    if media.want {
+        occupied.push(SdkRect::new(media.x, media.y, media.x + media.w, media.y + media.ht));
+    }
+
+    // First pass: register widgets with saved positions so auto-placed widgets never collide with them.
+    let ids_snap: Vec<Option<String>> = WG.ids.borrow().clone();
+    let board_snap = WG.board.borrow().clone();
+
+    let mut placements: Vec<(usize, bool, i32, i32, i32, i32)> = Vec::with_capacity(MAX_WIDGET_SLOTS);
+    for (slot, maybe_id) in ids_snap.iter().enumerate() {
+        let Some(id) = maybe_id.as_deref() else {
+            placements.push((slot, false, 0, 0, 0, 0));
+            continue;
+        };
+        let pl = board_snap.get(id);
+        let enabled = master_on && pl.map_or(true, |p| p.enabled);
+        let sc = pl.map_or(1.0, |p| WidgetBoard::clamp_scale(p.scale));
+        let (bw, bh) = base_size_for_id(id);
+        let w = (bw as f32 * sc).round() as i32;
+        let h = (bh as f32 * sc).round() as i32;
+        let (x, y) = match pl {
+            Some(p) if p.x != NO_POS && p.y != NO_POS => (p.x, p.y),
+            _ => (NO_POS, NO_POS),
+        };
+        if enabled && x != NO_POS {
+            let wa = monitor_work_area_for(x, y, w, h);
+            let (cx, cy) = WidgetBoard::clamp_to_work_area(x, y, w, h, wa);
+            occupied.push(SdkRect::new(cx, cy, cx + w, cy + h));
+            placements.push((slot, true, cx, cy, w, h));
+        } else {
+            placements.push((slot, enabled, x, y, w, h));
+        }
+    }
+
+    // Second pass: compute clean default / auto-placed coordinates for widgets with NO_POS.
+    for item in &mut placements {
+        let (slot, enabled, x, _, w, h) = *item;
+        if !enabled || x != NO_POS {
+            continue;
+        }
+        let id = ids_snap[slot].as_deref().unwrap_or("");
+        let (nx, ny) = if id == "system" {
+            let tx = ox + sw - s(22.0) - w;
+            let ty = if media.want { media.y + media.ht + s(12.0) } else { oy + s(22.0) };
+            WidgetBoard::clamp_to_work_area(tx, ty, w, h, primary_wa)
+        } else {
+            // The right side first: the icons of the desktop begin on the left.
+            board_snap.auto_place(w, h, primary_wa, &occupied, s(22.0), s(14.0))
+        };
+        occupied.push(SdkRect::new(nx, ny, nx + w, ny + h));
+        item.2 = nx;
+        item.3 = ny;
+    }
+
+    let mut v = PILLS.borrow_mut();
+    for (slot, enabled, x, y, w, h) in placements {
+        let pi = wg_slot_to_pill(slot) as usize;
+        v[pi].want = enabled;
+        if enabled {
+            v[pi].x = x;
+            v[pi].y = y;
+            v[pi].w = w;
+            v[pi].ht = h;
+            wg_clamp(&mut v[pi]);
+        }
+    }
+}
+
+/// On the desktop, shown, and not under a maximized window.
+pub(super) fn wg_visible(id: &str) -> bool {
+    let ids = WG.ids.borrow();
+    let pills = PILLS.borrow();
+    ids.iter().enumerate().any(|(slot, s)| {
+        s.as_deref().is_some_and(|s| wg_kind(s) == id)
+            && pills.get(wg_slot_to_pill(slot) as usize).is_some_and(|p| !p.h.0.is_null() && p.shown && !widget_covered(p))
+    })
+}

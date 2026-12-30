@@ -1,49 +1,56 @@
-// ============================================================================
-// The Studio as it is painted: `Pen` with the colors, fonts and small controls that all panels share, the bar at the
-// top, the frame around the live desktop, and the row of tools below it. The library is in `studio_library.rs`, the
-// properties are in `studio_props.rs`.
-// ============================================================================
+//! Edit Desktop: its frame, top bar and tools.
 
 use aether_core::canvas::{Canvas, Color as Ink, Font, Rect as CR};
+use crate::base_prelude::*;
+use super::bar::bar_here;
+use super::bar_edit::bar_drag_note;
+use super::bar_shelf::SEC_BAR;
+use super::desktop_menu::{CMD_DESK_PRESET_MIN, CMD_DESK_PRESET_POWER, CMD_DESK_PRESET_PROD};
+use super::history::desk_now;
+use super::stage::Pose;
+use super::state::WG;
+use super::studio_layout::{StudioHit, studio_layout_full, studio_layout_now, studio_offset_rect};
+use super::studio_library::studio_library;
+use super::studio_props::studio_props;
 
 /// Colors, fonts, and controls of the Studio, and the places that can be clicked.
-struct Pen<'a> {
-    c: &'a Canvas,
-    k: f32,
+pub(super) struct Pen<'a> {
+    pub(super) c: &'a Canvas,
+    pub(super) k: f32,
     /// 0..1 while the Studio opens or closes.
-    ease: f32,
-    dark: bool,
-    accent: Ink,
+    pub(super) ease: f32,
+    pub(super) dark: bool,
+    pub(super) accent: Ink,
     /// Letters on the accent color.
-    on: Ink,
-    panel: Ink,
-    card: Ink,
-    chip: Ink,
-    chip_hot: Ink,
-    line: Ink,
-    title: Font,
-    strong: Font,
-    text: Font,
-    small: Font,
+    pub(super) on: Ink,
+    pub(super) panel: Ink,
+    pub(super) card: Ink,
+    pub(super) chip: Ink,
+    pub(super) chip_hot: Ink,
+    pub(super) line: Ink,
+    pub(super) title: Font,
+    pub(super) strong: Font,
+    pub(super) text: Font,
+    pub(super) small: Font,
     /// The same in the middle of their place.
-    m_strong: Font,
-    m_small: Font,
-    glyph: Font,
-    g_big: Font,
-    hover: Option<StudioHit>,
-    hits: RefCell<Vec<(CR, StudioHit)>>,
+    pub(super) m_strong: Font,
+    pub(super) m_small: Font,
+    pub(super) glyph: Font,
+    pub(super) g_big: Font,
+    pub(super) hover: Option<StudioHit>,
+    pub(super) hits: RefCell<Vec<(CR, StudioHit)>>,
     /// What scrolls can only be clicked between these heights.
-    view: Cell<(f32, f32)>,
+    pub(super) view: Cell<(f32, f32)>,
 }
 
 const STUDIO_RED: Ink = Ink { r: 0.87, g: 0.27, b: 0.30, a: 1.0 };
 
-fn studio_box(left: f32, top: f32, w: f32, h: f32) -> CR {
+pub(super) fn studio_box(left: f32, top: f32, w: f32, h: f32) -> CR {
     CR { left, top, right: left + w, bottom: top + h }
 }
 
 impl<'a> Pen<'a> {
-    fn new(c: &'a Canvas, k: f32, ease: f32) -> Self {
+    pub(super) fn new(c: &'a Canvas, k: f32, ease: f32) -> Self {
         let dark = !LIGHT.get();
         let gray = |v: f32, blue: f32, a: f32| Ink { r: v, g: v + blue * 0.35, b: v + blue, a: a * ease };
         let p = PALETTE.borrow().accent;
@@ -71,30 +78,30 @@ impl<'a> Pen<'a> {
             m_small: words(11.5, 400, true),
             glyph: signs(12.0),
             g_big: signs(18.0),
-            hover: STUDIO.borrow().hover.clone(),
+            hover: WG.studio.borrow().hover.clone(),
             hits: RefCell::new(Vec::with_capacity(96)),
             view: Cell::new((0.0, f32::MAX)),
         }
     }
 
-    fn ink(&self, a: f32) -> Ink {
+    pub(super) fn ink(&self, a: f32) -> Ink {
         if self.dark { Ink { r: 1.0, g: 1.0, b: 1.0, a: a * self.ease } } else { Ink { r: 0.07, g: 0.09, b: 0.14, a: a * self.ease } }
     }
 
-    fn acc(&self, a: f32) -> Ink {
+    pub(super) fn acc(&self, a: f32) -> Ink {
         Ink { a: a * self.ease, ..self.accent }
     }
 
-    fn red(&self, a: f32) -> Ink {
+    pub(super) fn red(&self, a: f32) -> Ink {
         Ink { a: a * self.ease, ..STUDIO_RED }
     }
 
-    fn hot(&self, h: &StudioHit) -> bool {
+    pub(super) fn hot(&self, h: &StudioHit) -> bool {
         self.hover.as_ref() == Some(h)
     }
 
     /// `r` does something when it is clicked.
-    fn hit(&self, r: CR, h: StudioHit) {
+    pub(super) fn hit(&self, r: CR, h: StudioHit) {
         let (top, bottom) = self.view.get();
         let r = CR { top: r.top.max(top), bottom: r.bottom.min(bottom), ..r };
         if r.bottom > r.top {
@@ -103,27 +110,27 @@ impl<'a> Pen<'a> {
     }
 
     /// Is any of it to be seen?
-    fn seen(&self, top: f32, bottom: f32) -> bool {
+    pub(super) fn seen(&self, top: f32, bottom: f32) -> bool {
         let v = self.view.get();
         bottom > v.0 && top < v.1
     }
 
-    fn words(&self, s: &str, f: &Font, r: CR, c: Ink) {
+    pub(super) fn words(&self, s: &str, f: &Font, r: CR, c: Ink) {
         self.c.text(s, f, r, c);
     }
 
     /// For the fonts that stand in the middle.
-    fn mid(&self, s: &str, f: &Font, r: CR, c: Ink) {
+    pub(super) fn mid(&self, s: &str, f: &Font, r: CR, c: Ink) {
         self.c.text(s, f, r, c);
     }
 
-    fn sheet(&self, r: CR) {
+    pub(super) fn sheet(&self, r: CR) {
         self.c.fill(r, 14.0, self.panel);
         self.c.stroke(r, 14.0, self.line, 1.0);
     }
 
     /// A button with words; `on` = it is the chosen one.
-    fn button(&self, r: CR, label: &str, on: bool, h: StudioHit) {
+    pub(super) fn button(&self, r: CR, label: &str, on: bool, h: StudioHit) {
         let hot = self.hot(&h);
         self.c.fill(r, 8.0, if on { self.acc(if hot { 0.88 } else { 1.0 }) } else if hot { self.chip_hot } else { self.chip });
         self.mid(label, &self.m_small, CR { left: r.left + 4.0, right: r.right - 4.0, ..r }, if on { self.on } else { self.ink(0.9) });
@@ -131,14 +138,14 @@ impl<'a> Pen<'a> {
     }
 
     /// A button that takes something away.
-    fn button_red(&self, r: CR, label: &str, h: StudioHit) {
+    pub(super) fn button_red(&self, r: CR, label: &str, h: StudioHit) {
         self.c.fill(r, 8.0, self.red(if self.hot(&h) { 0.30 } else { 0.14 }));
         self.mid(label, &self.m_small, CR { left: r.left + 4.0, right: r.right - 4.0, ..r }, if self.dark { Ink { r: 1.0, g: 0.62, b: 0.64, a: self.ease } } else { self.red(1.0) });
         self.hit(r, h);
     }
 
     /// Buttons beside each other over the whole width; returns where the next thing begins.
-    fn row(&self, x0: f32, x1: f32, y: f32, items: &[(&str, StudioHit, bool)]) -> f32 {
+    pub(super) fn row(&self, x0: f32, x1: f32, y: f32, items: &[(&str, StudioHit, bool)]) -> f32 {
         let (gap, n) = (6.0, items.len().max(1) as f32);
         let w = (x1 - x0 - gap * (n - 1.0)) / n;
         for (i, (label, h, red)) in items.iter().enumerate() {
@@ -153,7 +160,7 @@ impl<'a> Pen<'a> {
     }
 
     /// Text over as many lines as it needs; returns where it ends.
-    fn note(&self, s: &str, x0: f32, x1: f32, mut y: f32, c: Ink) -> f32 {
+    pub(super) fn note(&self, s: &str, x0: f32, x1: f32, mut y: f32, c: Ink) -> f32 {
         let all = crate::lang::tr(s).into_owned();
         let mut row = String::new();
         let put = |row: &str, y: &mut f32| {
@@ -178,7 +185,7 @@ impl<'a> Pen<'a> {
     }
 
     /// The thin mark that shows how far a list is scrolled.
-    fn scroll_mark(&self, right: f32, top: f32, bottom: f32, scroll: f32, most: f32) {
+    pub(super) fn scroll_mark(&self, right: f32, top: f32, bottom: f32, scroll: f32, most: f32) {
         if most <= 1.0 {
             return;
         }
@@ -189,10 +196,10 @@ impl<'a> Pen<'a> {
     }
 }
 
-fn studio_paint(c: &Canvas, w: f32, h: f32, k: f32, now: Pose, mon: RECT, leaving: bool) {
+pub(super) fn studio_paint(c: &Canvas, w: f32, h: f32, k: f32, now: Pose, mon: RECT, leaving: bool) {
     c.backdrop(!LIGHT.get());
     let (open, left, right) = {
-        let st = STUDIO.borrow();
+        let st = WG.studio.borrow();
         (st.open_anim, st.left_anim, st.right_anim)
     };
     let soft = |v: f32| 1.0 - (1.0 - v.clamp(0.0, 1.0)).powi(3);
@@ -223,14 +230,14 @@ fn studio_paint(c: &Canvas, w: f32, h: f32, k: f32, now: Pose, mon: RECT, leavin
         studio_tools(&pen, lay.footer);
     }
     let hits = pen.hits.into_inner();
-    STUDIO.borrow_mut().hits = hits;
+    WG.studio.borrow_mut().hits = hits;
 }
 
 /// What is edited, what just happened, and the way back.
 fn studio_top_bar(pen: &Pen, r: CR) {
     pen.c.fill(r, 0.0, pen.panel);
     pen.c.line(r.left, r.bottom - 1.0, r.right, r.bottom - 1.0, pen.line, 1.0);
-    let bar = GAL_CAT.get() == SEC_BAR;
+    let bar = WG.shelf.section.get() == SEC_BAR;
     let mut x = r.left + 10.0;
     let mut kinds = vec![("\u{F246}", "Widgets", StudioHit::ModeWidgets, !bar)];
     if bar_here() {
@@ -251,7 +258,7 @@ fn studio_top_bar(pen: &Pen, r: CR) {
     }
 
     let (undo, redo) = {
-        let h = HISTORY.borrow();
+        let h = WG.history.borrow();
         (h.can_undo(&desk_now()), h.can_redo())
     };
     let mut rx = r.right - 10.0;
@@ -278,7 +285,7 @@ fn studio_top_bar(pen: &Pen, r: CR) {
         rx = q.left - 6.0;
     }
 
-    let said = GAL_NOTE.borrow().clone();
+    let said = WG.shelf.note.borrow().clone();
     let t = if let Some(m) = bar_drag_note() {
         m.to_string()
     } else if !said.is_empty() {
@@ -304,14 +311,14 @@ fn studio_frame(pen: &Pen, now: Pose, mon: &RECT) {
     for (d, a) in [(7.0, 0.04), (4.5, 0.07)] {
         pen.c.stroke(out(d), 8.0 + d, pen.ink(a), 2.0);
     }
-    let carried = SH_DRAG.get() >= 0 || BAR_DRAG.borrow().is_some();
+    let carried = WG.shelf.drag.get() >= 0 || WG.bar.drag.borrow().is_some();
     pen.c.stroke(out(1.5), 4.0, pen.acc(if carried { 1.0 } else { 0.6 }), if carried { 2.6 } else { 1.6 });
 }
 
 /// The row below the desktop, and the ready-made layouts above it when they are asked for.
 fn studio_tools(pen: &Pen, r: CR) {
     let (library, properties, presets, folded) = {
-        let st = STUDIO.borrow();
+        let st = WG.studio.borrow();
         (st.left_open, st.right_open, st.presets_open, st.bottom_collapsed)
     };
     let mid = (r.left + r.right) / 2.0;
@@ -324,7 +331,7 @@ fn studio_tools(pen: &Pen, r: CR) {
     if presets {
         studio_presets(pen, CR { bottom: r.bottom - 46.0, ..r });
     }
-    let snap = BOARD.borrow().config.snap_to_grid;
+    let snap = WG.board.borrow().config.snap_to_grid;
     let items = [
         ("Library", StudioHit::ToggleLeftDrawer, library),
         ("Snap to grid", StudioHit::ToggleSnapGrid, snap),

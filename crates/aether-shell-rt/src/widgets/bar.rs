@@ -1,26 +1,34 @@
-// ============================================================================
-// Widgets on the taskbar. They use the same data as the widgets on the desktop, so both together cost no more than
-// one, and a part that is switched off reads nothing.
-// ============================================================================
+//! Widgets on the taskbar: song, weather, next event, load of the PC.
 
-use crate::bar_fields::{Look, FIELDS};
-use crate::bar_plan::{self, Part, Setup};
-use super::state::{look, look_on};
+use crate::widget_logic as wl;
+use crate::bar_fields::Look;
+use crate::bar_plan::Part;
+use crate::base_prelude::*;
+use crate::state::{look, look_on};
+use super::calls::{bar_on, bar_side, relayout, tray_w};
+use super::face_online::sky_icon;
+use super::feeds::{Feed, Weather, extra, feed_want};
+use super::kit::{ORANGE, TEAL, VIOLET, col, disc};
+use super::moving::wg_is_edit_mode;
+use super::online::weather_city;
+use super::refresh::second_timer;
+use super::samples::hist;
+use super::shelf_draw::on_accent;
 
 /// Faces (`Look::Face`) of the Adaptive Taskbar Smart Widget Slot (Smart Stack).
 /// 0=Weather, 1=CPU/RAM, 2=Network Speed, 3=Next Event, 4=Focus Timer, 5=Now Playing.
 /// Active-face-only efficiency: only the currently displayed face reads/fetches data (0% work for inactive faces).
 const SMART_STACK_FACES: i32 = 6;
 
-pub fn smart_stack_cycle(delta: i8) {
+fn smart_stack_cycle(delta: i8) {
     let next = (look(Look::Face) + i32::from(delta)).rem_euclid(SMART_STACK_FACES);
-    super::state::look_set(Look::Face, next);
+    crate::state::look_set(Look::Face, next);
     ini_write("shell", "stackface", &next.to_string()); // it is still there tomorrow
     bar_widget_repaint(IT_WEATHER);
 }
 
 /// Repaint the part of the taskbar that holds this item.
-fn bar_widget_repaint(ty: i32) {
+pub(super) fn bar_widget_repaint(ty: i32) {
     let pill = ITEMS.borrow().iter().take(NITEMS.get().max(0) as usize).find(|i| i.ty == ty).map(|i| i.pill);
     let h = pill.and_then(|p| PILLS.borrow().get(usize::try_from(p).ok()?).map(|p| p.h));
     if let Some(h) = h.filter(|h| !h.0.is_null()) {
@@ -42,7 +50,7 @@ fn bar_song() -> (String, String) {
 
 /// Title and "in 20 min" of the event that comes next, within three hours.
 fn bar_event() -> Option<(String, String)> {
-    super::calendar_sync::next_imminent().map(|(e, min)| (e.title.clone(), crate::lang::tr(&wl::until_text(min)).into_owned()))
+    crate::calendar_sync::next_imminent().map(|(e, min)| (e.title.clone(), crate::lang::tr(&wl::until_text(min)).into_owned()))
 }
 
 fn bar_title_w(t: &str) -> f32 {
@@ -50,7 +58,7 @@ fn bar_title_w(t: &str) -> f32 {
 }
 
 /// Live interpolated `(pos_s, dur_s, pos_ms_now, frac)` for the active GSMTC media session.
-pub(crate) fn media_live_timing() -> (i32, i32, i64, f32) {
+fn media_live_timing() -> (i32, i32, i64, f32) {
     let m = MEDIA.borrow();
     let span = m.tl_end - m.tl_start;
     let dur_s = if m.has && span > 10_000_000 { (span / 10_000_000) as i32 } else { 0 };
@@ -162,7 +170,7 @@ fn bar_app() -> String {
     // Start, a panel, or the shelf is in front for a moment: the app is still the one that is meant.
     // SAFETY: a question without data.
     let fg = unsafe { GetForegroundWindow() };
-    if !fg.0.is_null() && fg != DESK.get() && super::core_c1::is_our_window(fg) && !LAST.borrow().is_empty() {
+    if !fg.0.is_null() && fg != DESK.get() && crate::core_c1::is_our_window(fg) && !LAST.borrow().is_empty() {
         return LAST.borrow().clone();
     }
     crate::lang::tr("Desktop").into_owned()
@@ -184,7 +192,7 @@ pub fn bar_app_tick() {
     if *SHOWN.borrow() != now {
         *SHOWN.borrow_mut() = now;
         relayout();
-        bar_widget_repaint(super::state::IT_TITLE);
+        bar_widget_repaint(crate::state::IT_TITLE);
     }
 }
 
@@ -193,12 +201,12 @@ pub fn bar_live(p: Part) -> bool {
 }
 
 /// The standalone widget host has no taskbar.
-fn bar_here() -> bool {
+pub(super) fn bar_here() -> bool {
     !FLY.get().0.is_null()
 }
 
 /// Once a minute: the next event comes closer, begins, or a new one takes its place.
-fn bar_event_tick() {
+pub(super) fn bar_event_tick() {
     static SHOWN: SyncCell<RefCell<Option<(String, String)>>> = SyncCell::new(RefCell::new(None));
     if !bar_live(Part::Event) {
         return;
@@ -268,7 +276,7 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
             }
         }
         IT_TIMER => {
-            let (st, left, _) = super::hooks::focus_view();
+            let (st, left, _) = crate::hooks::focus_view();
             mark(if st == 1 { 0xE769 } else { 0xE916 });
             text(&format!("{}:{:02}", left / 60, left % 60), TF_TRAY.borrow().as_ref(), x + ic, 0.0, x + w, h, if st == 1 { pal.accent_ink } else { pal.text }, 1.0);
         }
@@ -380,7 +388,7 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
         }
         IT_DESKTOP if look(Look::Corner) == 1 => fill_rr((x + w / 2.0).round(), h * 0.24, (x + w / 2.0).round() + sf(1.5).max(1.0), h * 0.76, 0.0, pal.glyph, 0.55),
         IT_DESKTOP => mark(0xE7F4),
-        super::state::IT_TITLE => {
+        crate::state::IT_TITLE => {
             let name = bar_app();
             text(&name, TF_SS.borrow().as_ref(), x + sf(11.0), 0.0, x + w - sf(4.0), h, pal.text, 1.0);
         }
@@ -414,7 +422,7 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
                     text(&lbl, TF_XS.borrow().as_ref(), x + ic * 0.85, 0.0, x + w, h, pal.text, 1.0);
                 }
                 4 => {
-                    let (st, left, _) = super::hooks::focus_view();
+                    let (st, left, _) = crate::hooks::focus_view();
                     glyph(if st == 1 { 0xE769 } else { 0xE916 }, TF_GLYPH_SM.borrow().as_ref(), x + ic * 0.45, cy, sf(8.0), pal.accent_ink, 1.0);
                     text(&format!("{}:{:02}", left / 60, left % 60), TF_XS.borrow().as_ref(), x + ic * 0.85, 0.0, x + w, h, pal.text, 1.0);
                 }
@@ -468,7 +476,7 @@ pub fn bar_widget_draw_standing(ty: i32, x: f32, w: f32, h: f32) {
             }
         }
         IT_TIMER => {
-            let (st, left, _) = super::hooks::focus_view();
+            let (st, left, _) = crate::hooks::focus_view();
             mark(if st == 1 { 0xE769 } else { 0xE916 }, cy - sf(7.0));
             line(&format!("{}:{:02}", left / 60, left % 60), cy + sf(3.0), if st == 1 { pal.accent_ink } else { pal.text });
         }
@@ -503,7 +511,7 @@ pub fn bar_widget_tip(ty: i32) -> String {
     match ty {
         IT_STAT => format!("Processor {:.0}%, memory {:.0}%. Click for Task Manager", CPU.get().max(0.0), RAM.get().max(0.0)),
         IT_SPEED => "Download and upload right now. Click for network settings".into(),
-        IT_TIMER => ["Start the focus timer", "Pause the focus timer", "Go on with the focus timer"][super::hooks::focus_view().0.clamp(0, 2) as usize].into(),
+        IT_TIMER => ["Start the focus timer", "Pause the focus timer", "Go on with the focus timer"][crate::hooks::focus_view().0.clamp(0, 2) as usize].into(),
         IT_MUSIC => {
             let (title, artist) = bar_song();
             let (pos_s, dur_s, _, _) = media_live_timing();
@@ -522,7 +530,7 @@ pub fn bar_widget_tip(ty: i32) -> String {
             None => "Recycle Bin".into(),
         },
         IT_DESKTOP => "Show the desktop".into(),
-        super::state::IT_TITLE => "Windows and commands of this app".into(),
+        crate::state::IT_TITLE => "Windows and commands of this app".into(),
         IT_WEATHER => {
             let face = look(Look::Face);
             let detail = match face {
@@ -534,7 +542,7 @@ pub fn bar_widget_tip(ty: i32) -> String {
                 2 => format!("Network: {}", hist(3).last().map_or("0 B/s".into(), |b| wl::speed_text(*b))),
                 3 => bar_event().map_or_else(|| "Calendar: No upcoming events".into(), |(t, w)| format!("{t} ({w})")),
                 4 => {
-                    let (_, left, _) = super::hooks::focus_view();
+                    let (_, left, _) = crate::hooks::focus_view();
                     format!("Focus timer: {}:{:02}", left / 60, left % 60)
                 }
                 _ => {
@@ -552,22 +560,22 @@ pub fn bar_widget_tip(ty: i32) -> String {
 pub fn bar_widget_click(ty: i32, ax: i32, ay: i32) {
     match ty {
         IT_STAT => crate::apps::launch_taskmgr(None),
-        IT_SPEED => super::hooks::shell_open("ms-settings:network"),
+        IT_SPEED => crate::hooks::shell_open("ms-settings:network"),
         IT_TIMER => {
-            super::hooks::focus_toggle();
+            crate::hooks::focus_toggle();
             second_timer();
             bar_widget_repaint(IT_TIMER);
         }
         IT_MUSIC => media_cmd(song_key_at(ax).unwrap_or(1), "taskbar"),
-        IT_EVENT => super::hooks::panel_toggle(PN_CAL, ax, ay),
-        IT_BIN => super::hooks::open_folder_window("shell:RecycleBinFolder"),
-        IT_DESKTOP => super::hooks::action_run("desktop"),
-        super::state::IT_TITLE => {
+        IT_EVENT => crate::hooks::panel_toggle(PN_CAL, ax, ay),
+        IT_BIN => crate::hooks::open_folder_window("shell:RecycleBinFolder"),
+        IT_DESKTOP => crate::hooks::action_run("desktop"),
+        crate::state::IT_TITLE => {
             let app = APPS.borrow().iter().position(|a| a.fg);
             let h = PILLS.borrow().get(2).map(|p| p.h).unwrap_or_default();
             match app {
-                Some(i) if !h.0.is_null() => super::hooks::app_menu(h, POINT { x: ax, y: ay }, i as i32),
-                _ => super::hooks::winx_menu(None),
+                Some(i) if !h.0.is_null() => crate::hooks::app_menu(h, POINT { x: ax, y: ay }, i as i32),
+                _ => crate::hooks::winx_menu(None),
             }
         }
         IT_WEATHER => {

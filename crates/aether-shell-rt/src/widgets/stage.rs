@@ -1,9 +1,21 @@
-// ============================================================================
-// Edit mode: the stage. The whole desktop steps back: it becomes smaller and moves up, and the tools get the room below
-// it. What is seen is a live picture, made by Windows from the real windows (no copies, no drawing of our own), so
-// everything looks and moves as it will stay. The mouse on the picture is passed on to the window that lies there, at
-// the place it has on the real desktop.
-// ============================================================================
+//! Edit Desktop: the small live picture of the desktop in the middle, and the window around it.
+
+use crate::base_prelude::*;
+use super::bar_edit::{bar_edit_move, bar_edit_up};
+use super::bar_shelf::SEC_BAR;
+use super::board::wg_idx;
+use super::moving::{wg_drag, wg_set_edit_mode};
+use super::shelf::{shelf_drag_end, shelf_find, shelf_section};
+use super::state::WG;
+use super::studio_actions::{
+    studio_click, studio_drag_begin, studio_held_begin, studio_held_end, studio_held_move, studio_hit_at,
+    studio_point_in_panels, studio_scroll_at, studio_style_keep,
+};
+use super::studio_layout::{
+    StudioHit, studio_focus_at, studio_repaint, studio_reset_state, studio_select_pill,
+    studio_stage_pose_live, studio_step_anims,
+};
+use super::studio_paint::studio_paint;
 
 const WG_STAGE_CLS: PCWSTR = w!("AetherRSEditStage");
 const WM_STAGE_SYNC: u32 = WM_APP + 0x61;
@@ -17,30 +29,29 @@ enum Shown {
     Bar,
 }
 
-struct Shot {
+pub(super) struct Shot {
     src: HWND,
     thumb: isize,
     kind: Shown,
 }
 
 /// Left, top, and size (1 = as large as the real desktop) of the picture.
-type Pose = (f32, f32, f32);
+pub(super) type Pose = (f32, f32, f32);
 
-struct Stage {
-    h: HWND,
-    mon: RECT,
-    now: Pose,
-    to: Pose,
-    shots: Vec<Shot>,
+pub(super) struct Stage {
+    pub(super) h: HWND,
+    pub(super) mon: RECT,
+    pub(super) now: Pose,
+    pub(super) to: Pose,
+    pub(super) shots: Vec<Shot>,
     /// The pill the mouse is on, and whether a button is held down on it.
-    on: i32,
-    held: bool,
-    leaving: bool,
+    pub(super) on: i32,
+    pub(super) held: bool,
+    pub(super) leaving: bool,
     /// How often windows were put behind it in a row, so that two windows never fight for the first place.
-    pushed: u8,
+    pub(super) pushed: u8,
 }
 
-static STAGE: SyncCell<RefCell<Option<Stage>>> = SyncCell::new(RefCell::new(None));
 static ST_CLOCK: SyncCell<aether_core::anim::FrameClock> = SyncCell::new(aether_core::anim::FrameClock::new());
 static ST_PENDING: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static ST_BOOST: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
@@ -58,12 +69,12 @@ fn stage_boost_set(on: bool) {
 
 /// The desktop is shown small, and the mouse acts on that picture.
 pub fn stage_on() -> bool {
-    STAGE.try_borrow().map_or(true, |s| s.as_ref().is_some_and(|s| !s.leaving))
+    WG.stage.try_borrow().map_or(true, |s| s.as_ref().is_some_and(|s| !s.leaving))
 }
 
 /// How large the desktop is shown now: 1 = as always.
-pub fn stage_size() -> f32 {
-    STAGE.try_borrow().ok().and_then(|s| s.as_ref().filter(|s| !s.leaving).map(|s| s.to.2)).unwrap_or(1.0).clamp(0.3, 1.0)
+pub(super) fn stage_size() -> f32 {
+    WG.stage.try_borrow().ok().and_then(|s| s.as_ref().filter(|s| !s.leaving).map(|s| s.to.2)).unwrap_or(1.0).clamp(0.3, 1.0)
 }
 
 /// For the windows on the desktop: while the stage is open they stay behind it, and it is told when they move.
@@ -83,8 +94,8 @@ pub fn stage_watch(msg: u32, lp: LPARAM) {
     }
 }
 
-fn stage_wnd() -> HWND {
-    STAGE.try_borrow().ok().and_then(|s| s.as_ref().map(|s| s.h)).unwrap_or_default()
+pub(super) fn stage_wnd() -> HWND {
+    WG.stage.try_borrow().ok().and_then(|s| s.as_ref().map(|s| s.h)).unwrap_or_default()
 }
 
 /// Where a point of the picture lies on the real desktop.
@@ -98,7 +109,7 @@ pub fn edit_cursor() -> POINT {
     let mut c = POINT::default();
     // SAFETY: a local value.
     let _ = unsafe { GetCursorPos(&mut c) };
-    let s = STAGE.try_borrow();
+    let s = WG.stage.try_borrow();
     match s.as_ref().ok().and_then(|s| s.as_ref()) {
         Some(s) if !s.leaving && c.x >= s.mon.left && c.x < s.mon.right && c.y >= s.mon.top && c.y < s.mon.bottom => stage_out(c, &s.mon, s.now),
         _ => c,
@@ -118,9 +129,9 @@ fn stage_pose(mon: &RECT, _shelf: i32) -> Pose {
 }
 
 /// The shelf has another height, or has just opened.
-fn stage_make_room(shelf: i32) {
+pub(super) fn stage_make_room(shelf: i32) {
     let h = {
-        let mut st = STAGE.borrow_mut();
+        let mut st = WG.stage.borrow_mut();
         let Some(s) = st.as_mut().filter(|s| !s.leaving) else { return };
         s.to = stage_pose(&s.mon, shelf);
         if !aether_core::anim::is_enabled() {
@@ -134,8 +145,8 @@ fn stage_make_room(shelf: i32) {
 }
 
 /// The desktop follows the edge of a panel that is being dragged, without gliding after it.
-fn stage_follow() {
-    if let Some(s) = STAGE.borrow_mut().as_mut().filter(|s| !s.leaving) {
+pub(super) fn stage_follow() {
+    if let Some(s) = WG.stage.borrow_mut().as_mut().filter(|s| !s.leaving) {
         s.to = stage_pose(&s.mon, 0);
         s.now = s.to;
     }
@@ -143,10 +154,10 @@ fn stage_follow() {
     studio_repaint();
 }
 
-fn stage_show(show: bool) {
+pub(super) fn stage_show(show: bool) {
     if !show {
         let h = {
-            let mut st = STAGE.borrow_mut();
+            let mut st = WG.stage.borrow_mut();
             let Some(s) = st.as_mut() else { return };
             s.leaving = true;
             s.to = (s.mon.left as f32, s.mon.top as f32, 1.0);
@@ -168,7 +179,7 @@ fn stage_show(show: bool) {
     if !old.0.is_null() {
         let _ = unsafe { DestroyWindow(old) };
     }
-    let mon = super::monitors::target_monitor().monitor;
+    let mon = crate::monitors::target_monitor().monitor;
     reg_class(WG_STAGE_CLS, Some(wg_stage_proc), WNDCLASS_STYLES(0), true);
     let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
     // SAFETY: a window of our own.
@@ -182,7 +193,7 @@ fn stage_show(show: bool) {
     let whole = (mon.left as f32, mon.top as f32, 1.0);
     let target = stage_pose(&mon, 0);
     let start_pose = if aether_core::anim::is_enabled() { whole } else { target };
-    *STAGE.borrow_mut() = Some(Stage { h, mon, now: start_pose, to: target, shots: Vec::new(), on: -1, held: false, leaving: false, pushed: 0 });
+    *WG.stage.borrow_mut() = Some(Stage { h, mon, now: start_pose, to: target, shots: Vec::new(), on: -1, held: false, leaving: false, pushed: 0 });
     studio_reset_state();
     stage_sync();
     let _ = unsafe { SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW) };
@@ -235,7 +246,7 @@ fn stage_sources(mon: &RECT) -> Vec<(HWND, Shown)> {
 }
 
 /// Something on the desktop moved, came, or went. Many of these end in one new picture.
-pub fn stage_changed() {
+pub(super) fn stage_changed() {
     let h = stage_wnd();
     if !h.0.is_null() && !ST_PENDING.replace(true) {
         // SAFETY: a message to our own window.
@@ -256,7 +267,7 @@ fn stage_first(shown: &[(HWND, Shown)]) {
     }
     let over: Vec<HWND> = shown.iter().filter(|s| s.1 != Shown::Behind && over.contains(&s.0)).map(|s| s.0).collect();
     let again = {
-        let mut st = STAGE.borrow_mut();
+        let mut st = WG.stage.borrow_mut();
         let Some(s) = st.as_mut() else { return };
         s.pushed = if over.is_empty() { 0 } else { s.pushed.saturating_add(1) };
         s.pushed <= 4
@@ -269,10 +280,10 @@ fn stage_first(shown: &[(HWND, Shown)]) {
     }
 }
 
-fn stage_sync() {
+pub(super) fn stage_sync() {
     use windows::Win32::Graphics::Dwm::{DwmRegisterThumbnail, DwmUnregisterThumbnail};
     ST_PENDING.set(false);
-    let Some((stage_h, mon, same_order)) = STAGE.try_borrow().ok().and_then(|st| {
+    let Some((stage_h, mon, same_order)) = WG.stage.try_borrow().ok().and_then(|st| {
         st.as_ref().map(|s| (s.h, s.mon, s.shots.iter().map(|t| t.src).collect::<Vec<_>>()))
     }) else {
         return;
@@ -280,8 +291,8 @@ fn stage_sync() {
     let want = stage_sources(&mon);
     stage_first(&want);
     if want.len() != same_order.len() || want.iter().zip(&same_order).any(|(a, b)| a.0 != *b) {
-        // Release STAGE borrow before calling DWM thumbnail APIs so re-entrant Win32 messages never panic.
-        let old_shots = if let Ok(mut st) = STAGE.try_borrow_mut() {
+        // Release WG.stage borrow before calling DWM thumbnail APIs so re-entrant Win32 messages never panic.
+        let old_shots = if let Ok(mut st) = WG.stage.try_borrow_mut() {
             st.as_mut().map(|s| std::mem::take(&mut s.shots)).unwrap_or_default()
         } else {
             return;
@@ -295,7 +306,7 @@ fn stage_sync() {
                 new_shots.push(Shot { src, thumb, kind });
             }
         }
-        if let Ok(mut st) = STAGE.try_borrow_mut() {
+        if let Ok(mut st) = WG.stage.try_borrow_mut() {
             if let Some(s) = st.as_mut() {
                 if s.h == stage_h {
                     s.shots = new_shots;
@@ -322,9 +333,9 @@ fn stage_update_thumbs() {
         DwmUpdateThumbnailProperties, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY,
         DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_VISIBLE,
     };
-    let st = STAGE.borrow();
+    let st = WG.stage.borrow();
     let Some(s) = st.as_ref() else { return };
-    let bar = GAL_CAT.get() == SEC_BAR;
+    let bar = WG.shelf.section.get() == SEC_BAR;
     let (ox, oy, k) = (s.now.0 - s.mon.left as f32, s.now.1 - s.mon.top as f32, s.now.2);
     // While it opens and closes everything is there; in between the part that is not edited steps back.
     let part = ((1.0 - k) / (1.0 - s.to.2.min(0.92))).clamp(0.0, 1.0);
@@ -354,7 +365,7 @@ fn stage_update_thumbs() {
 }
 
 /// Another section of the shelf: other words above the picture, and the other part steps back.
-fn stage_retitle() {
+pub(super) fn stage_retitle() {
     let h = stage_wnd();
     if !h.0.is_null() {
         let _ = unsafe { InvalidateRect(Some(h), None, false) };
@@ -367,7 +378,7 @@ fn stage_paint(h: HWND) {
     use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, PAINTSTRUCT};
     let mut ps = PAINTSTRUCT::default();
     let hdc = unsafe { BeginPaint(h, &mut ps) };
-    let pose = STAGE.borrow().as_ref().map(|s| (s.now, s.mon, s.leaving));
+    let pose = WG.stage.borrow().as_ref().map(|s| (s.now, s.mon, s.leaving));
     let mut rc = RECT::default();
     let _ = unsafe { GetClientRect(h, &mut rc) };
     let k = sf(1.0).max(0.5);
@@ -375,7 +386,7 @@ fn stage_paint(h: HWND) {
         let _ = Canvas::with_cached(rc.right, rc.bottom, k, |c| {
             studio_paint(c, rc.right as f32 / k, rc.bottom as f32 / k, k, now, mon, leaving);
             // Screen readers hear about what can be used.
-            c.blit_with(hdc, &STUDIO.borrow().hits);
+            c.blit_with(hdc, &WG.studio.borrow().hits);
         });
     }
     let _ = unsafe { EndPaint(h, &ps) };
@@ -402,9 +413,9 @@ fn stage_pass(pi: i32, msg: u32, wp: WPARAM, p: POINT) -> LRESULT {
 }
 
 unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let state = || STAGE.try_borrow().ok().and_then(|g| g.as_ref().map(|s| (s.on, s.held, s.leaving))).unwrap_or((-1, false, true));
+    let state = || WG.stage.try_borrow().ok().and_then(|g| g.as_ref().map(|s| (s.on, s.held, s.leaving))).unwrap_or((-1, false, true));
     let put = |on: i32, held: bool| {
-        if let Ok(mut g) = STAGE.try_borrow_mut() {
+        if let Ok(mut g) = WG.stage.try_borrow_mut() {
             if let Some(s) = g.as_mut() {
                 (s.on, s.held) = (on, held);
             }
@@ -419,7 +430,7 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_TIMER => {
             let dt = ST_CLOCK.step();
             let (pose_done, leaving) = {
-                let Ok(mut st) = STAGE.try_borrow_mut() else { return LRESULT(0) };
+                let Ok(mut st) = WG.stage.try_borrow_mut() else { return LRESULT(0) };
                 let Some(s) = st.as_mut() else { return LRESULT(0) };
                 let part = aether_core::anim::part_in(0.22, dt);
                 let go = |a: f32, b: f32| a + (b - a) * part;
@@ -448,8 +459,8 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 studio_repaint();
                 return LRESULT(0);
             }
-            if SH_DRAG.get() >= 0 {
-                wg_drag(SH_DRAG.get());
+            if WG.shelf.drag.get() >= 0 {
+                wg_drag(WG.shelf.drag.get());
                 studio_repaint();
                 return LRESULT(0);
             }
@@ -457,10 +468,10 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             if studio_held_move(cp.x) {
                 return LRESULT(0);
             }
-            let down_card = STUDIO.borrow().down_card;
+            let down_card = WG.studio.borrow().down_card;
             if let Some((card_idx, from)) = down_card {
                 if (cp.x - from.x).abs() > s(6.0) || (cp.y - from.y).abs() > s(6.0) {
-                    STUDIO.borrow_mut().down_card = None;
+                    WG.studio.borrow_mut().down_card = None;
                     studio_drag_begin(card_idx);
                     return LRESULT(0);
                 }
@@ -468,7 +479,7 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             }
             if !held {
                 let hit = studio_hit_at(cp.x, cp.y);
-                let hov_changed = if let Ok(mut st) = STUDIO.try_borrow_mut() {
+                let hov_changed = if let Ok(mut st) = WG.studio.try_borrow_mut() {
                     if st.hover != hit {
                         st.hover = hit.clone();
                         true
@@ -507,7 +518,7 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             }
         }
         windows::Win32::UI::Controls::WM_MOUSELEAVE => {
-            if STUDIO.try_borrow_mut().ok().and_then(|mut st| st.hover.take()).is_some() {
+            if WG.studio.try_borrow_mut().ok().and_then(|mut st| st.hover.take()).is_some() {
                 studio_repaint();
             }
             let (on, held, _) = state();
@@ -525,7 +536,7 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             if let Some(hit) = studio_hit_at(cp.x, cp.y) {
                 match hit {
                     StudioHit::LeftCard(idx) | StudioHit::BarPart(idx) => {
-                        STUDIO.borrow_mut().down_card = Some((idx, cp));
+                        WG.studio.borrow_mut().down_card = Some((idx, cp));
                         unsafe { SetCapture(h) };
                     }
                     other if studio_held_begin(h, &other, cp.x) => {}
@@ -538,8 +549,8 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
             }
             let p = edit_cursor();
             let pi = stage_pill(p);
-            let sec = if (0..NBOTTOM).contains(&pi) { Some(SEC_BAR) } else { (pi >= 0 && GAL_CAT.get() == SEC_BAR).then_some(0) };
-            if let Some(sec) = sec.filter(|s| *s != GAL_CAT.get()) {
+            let sec = if (0..NBOTTOM).contains(&pi) { Some(SEC_BAR) } else { (pi >= 0 && WG.shelf.section.get() == SEC_BAR).then_some(0) };
+            if let Some(sec) = sec.filter(|s| *s != WG.shelf.section.get()) {
                 shelf_section(sec);
             }
             if pi >= NBOTTOM {
@@ -559,7 +570,7 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 studio_repaint();
                 return LRESULT(0);
             }
-            if SH_DRAG.get() >= 0 {
+            if WG.shelf.drag.get() >= 0 {
                 shelf_drag_end(true);
                 studio_repaint();
                 return LRESULT(0);
@@ -569,10 +580,10 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 return LRESULT(0);
             }
             // Taken out first: the click changes the Studio and would find it borrowed.
-            let card = STUDIO.borrow_mut().down_card.take();
+            let card = WG.studio.borrow_mut().down_card.take();
             if let Some((idx, _)) = card {
                 let _ = unsafe { ReleaseCapture() };
-                let hit = if GAL_CAT.get() == SEC_BAR { StudioHit::BarPart(idx) } else { StudioHit::LeftCard(idx) };
+                let hit = if WG.shelf.section.get() == SEC_BAR { StudioHit::BarPart(idx) } else { StudioHit::LeftCard(idx) };
                 studio_click(h, hit);
                 return LRESULT(0);
             }
@@ -607,34 +618,34 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         WM_CHAR => {
             if let Some(ch) = char::from_u32(wp.0 as u32) {
-                if STUDIO.borrow().naming.is_some() {
-                    if let Some(name) = STUDIO.borrow_mut().naming.as_mut().filter(|n| !ch.is_control() && n.chars().count() < 40) {
+                if WG.studio.borrow().naming.is_some() {
+                    if let Some(name) = WG.studio.borrow_mut().naming.as_mut().filter(|n| !ch.is_control() && n.chars().count() < 40) {
                         name.push(ch);
                     }
                     studio_repaint();
-                } else if !ch.is_control() && STUDIO.borrow().left_open && GAL_FIND.borrow().chars().count() < 40 {
+                } else if !ch.is_control() && WG.studio.borrow().left_open && WG.shelf.find.borrow().chars().count() < 40 {
                     shelf_find(|f| f.push(ch));
                 }
             }
         }
         WM_KEYDOWN => match wp.0 as u16 {
-            0x0D if STUDIO.borrow().naming.is_some() => studio_style_keep(),
-            0x1B if STUDIO.borrow().naming.is_some() => studio_click(h, StudioHit::StyleNaming(false)),
-            0x08 if STUDIO.borrow().naming.is_some() => {
-                if let Some(name) = STUDIO.borrow_mut().naming.as_mut() {
+            0x0D if WG.studio.borrow().naming.is_some() => studio_style_keep(),
+            0x1B if WG.studio.borrow().naming.is_some() => studio_click(h, StudioHit::StyleNaming(false)),
+            0x08 if WG.studio.borrow().naming.is_some() => {
+                if let Some(name) = WG.studio.borrow_mut().naming.as_mut() {
                     name.pop();
                 }
                 studio_repaint();
             }
-            0x1B if SH_DRAG.get() >= 0 || BAR_DRAG.borrow().is_some() => {
+            0x1B if WG.shelf.drag.get() >= 0 || WG.bar.drag.borrow().is_some() => {
                 let _ = unsafe { ReleaseCapture() };
             }
-            0x1B if !GAL_FIND.borrow().is_empty() => shelf_find(String::clear),
+            0x1B if !WG.shelf.find.borrow().is_empty() => shelf_find(String::clear),
             0x1B => wg_set_edit_mode(false),
             0x08 => shelf_find(|f| {
                 f.pop();
             }),
-            0x2E if GAL_CAT.get() != SEC_BAR && GAL_FIND.borrow().is_empty() => {
+            0x2E if WG.shelf.section.get() != SEC_BAR && WG.shelf.find.borrow().is_empty() => {
                 studio_click(h, StudioHit::PropRemove);
             }
             0x5A if ctrl() => studio_click(h, StudioHit::Undo),
@@ -644,10 +655,10 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_CAPTURECHANGED => {
             studio_held_end();
             bar_edit_up(false);
-            if SH_DRAG.get() >= 0 {
+            if WG.shelf.drag.get() >= 0 {
                 shelf_drag_end(false);
             }
-            if let Ok(mut st) = STUDIO.try_borrow_mut() {
+            if let Ok(mut st) = WG.studio.try_borrow_mut() {
                 st.down_card = None;
             }
             let (on, held, _) = state();
@@ -689,9 +700,9 @@ unsafe extern "system" fn wg_stage_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARA
         WM_DISPLAYCHANGE => wg_set_edit_mode(false),
         WM_NCDESTROY => {
             aether_core::anim::beat_end(h, 1);
-            let gone = STAGE.try_borrow().ok().and_then(|g| g.as_ref().map(|s| s.h == h)).unwrap_or(false);
+            let gone = WG.stage.try_borrow().ok().and_then(|g| g.as_ref().map(|s| s.h == h)).unwrap_or(false);
             if gone {
-                if let Ok(mut g) = STAGE.try_borrow_mut() {
+                if let Ok(mut g) = WG.stage.try_borrow_mut() {
                     *g = None;
                 }
             }

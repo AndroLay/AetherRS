@@ -1,7 +1,16 @@
-// ============================================================================
-// The library at the left: every widget and every part of the taskbar with its real picture. Small ones stand beside
-// each other, wide ones have the whole width, and the height follows the thing itself.
-// ============================================================================
+//! Edit Desktop: the list of widgets on the left.
+
+use aether_core::canvas::Rect as CR;
+use crate::base_prelude::*;
+use super::bar_edit::bar_setup;
+use super::bar_shelf::{SEC_BAR, bar_cards};
+use super::history::wg_kind;
+use super::shelf_layout::{gallery_cards, gallery_section};
+use super::state::WG;
+use super::studio_layout::{STUDIO_CATS, StudioHit, studio_offset_rect};
+use super::studio_paint::{Pen, studio_box};
+use super::studio_props::Focus;
+use super::studio_shots::{PART_HIGH, PICTURE_AGE, part_picture, part_wide, widget_picture};
 
 const TILE_LABEL: f32 = 26.0;
 const TILE_GAP: f32 = 8.0;
@@ -60,9 +69,9 @@ fn studio_tiles(sizes: &[(f32, f32)], wide: f32) -> (Vec<(CR, CR)>, f32) {
 }
 
 /// Begins a list that scrolls: returns how far it is scrolled.
-fn studio_list(pen: &Pen, r: CR, high: f32, left: bool) -> f32 {
+pub(super) fn studio_list(pen: &Pen, r: CR, high: f32, left: bool) -> f32 {
     let most = (high - (r.bottom - r.top)).max(0.0);
-    let mut st = STUDIO.borrow_mut();
+    let mut st = WG.studio.borrow_mut();
     let (at, max) = {
         let st = &mut *st;
         if left { (&mut st.left_scroll, &mut st.left_max) } else { (&mut st.right_scroll, &mut st.right_max) }
@@ -77,13 +86,13 @@ fn studio_list(pen: &Pen, r: CR, high: f32, left: bool) -> f32 {
     at
 }
 
-fn studio_list_end(pen: &Pen) {
+pub(super) fn studio_list_end(pen: &Pen) {
     pen.c.set_clip(None);
     pen.view.set((0.0, f32::MAX));
 }
 
-fn studio_library(pen: &Pen, r: CR) {
-    let bar = GAL_CAT.get() == SEC_BAR;
+pub(super) fn studio_library(pen: &Pen, r: CR) {
+    let bar = WG.shelf.section.get() == SEC_BAR;
     let (x0, x1) = (r.left + 12.0, r.right - 12.0);
     let mut y = r.top + 12.0;
     pen.words(if bar { "Parts of the taskbar" } else { "Widgets" }, &pen.title, CR { left: x0, top: y, right: x1 - 28.0, bottom: y + 24.0 }, pen.ink(0.96));
@@ -95,7 +104,7 @@ fn studio_library(pen: &Pen, r: CR) {
     pen.hit(shut, StudioHit::ToggleLeftDrawer);
     y += 32.0;
 
-    let find = GAL_FIND.borrow().clone();
+    let find = WG.shelf.find.borrow().clone();
     let q = studio_box(x0, y, x1 - x0, 32.0);
     pen.c.fill(q, 9.0, pen.chip);
     if !find.is_empty() {
@@ -118,14 +127,14 @@ fn studio_library(pen: &Pen, r: CR) {
             x = x0;
             y += 30.0;
         }
-        pen.button(studio_box(x, y, w, 26.0), name, GAL_CAT.get() == sec, StudioHit::Cat(sec));
+        pen.button(studio_box(x, y, w, 26.0), name, WG.shelf.section.get() == sec, StudioHit::Cat(sec));
         x += w + 5.0;
     }
     y += 36.0;
 
     let foot = r.bottom - 42.0;
     let list = CR { left: x0, top: y, right: x1, bottom: foot - 8.0 };
-    let cards = gallery_section(gallery_cards(), GAL_CAT.get(), &find);
+    let cards = gallery_section(gallery_cards(), WG.shelf.section.get(), &find);
     if cards.is_empty() {
         pen.note(if find.is_empty() { "No widgets in this group" } else { "No widget found" }, x0, x1, y + 6.0, pen.ink(0.6));
     }
@@ -133,7 +142,7 @@ fn studio_library(pen: &Pen, r: CR) {
     let sizes: Vec<(f32, f32)> = cards.iter().map(|c| (c.size.0 / dip, c.size.1 / dip)).collect();
     let (tiles, high) = studio_tiles(&sizes, x1 - x0);
     let at = studio_list(pen, list, high, true);
-    let chosen = STUDIO.borrow().selected.clone();
+    let chosen = WG.studio.borrow().selected.clone();
     for (i, (card, (tile, pic))) in cards.iter().zip(&tiles).enumerate() {
         let tile = studio_offset_rect(*tile, x0, y - at);
         if !pen.seen(tile.top, tile.bottom) {
@@ -165,7 +174,7 @@ fn studio_parts(pen: &Pen, list: CR) {
     let sizes: Vec<(f32, f32)> = parts.iter().map(|p| (part_wide(*p).unwrap_or(40.0).max(56.0), PART_HIGH)).collect();
     let (tiles, high) = studio_tiles(&sizes, list.right - list.left);
     let at = studio_list(pen, list, high, true);
-    let focus = STUDIO.borrow().focus;
+    let focus = WG.studio.borrow().focus;
     for (i, (part, (tile, pic))) in parts.iter().zip(&tiles).enumerate() {
         let (tile, pic) = (studio_offset_rect(*tile, list.left, list.top - at), studio_offset_rect(*pic, list.left, list.top - at));
         if !pen.seen(tile.top, tile.bottom) {

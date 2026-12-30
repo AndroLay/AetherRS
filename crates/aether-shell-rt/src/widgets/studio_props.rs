@@ -1,16 +1,32 @@
-// ============================================================================
-// The properties at the right. They belong to what was clicked: a widget, the dock as a whole, the bar at the top, or
-// one part of the taskbar. For the taskbar nothing is written by hand here: the rows come from `bar_fields`, so a new
-// option appears by itself. Everything is seen on the live desktop while a slider is still held.
-// ============================================================================
+//! Edit Desktop: the settings of what is chosen, on the right.
 
-use crate::bar_fields::{field, At, Field, Kind};
+use aether_core::canvas::{Color as Ink, Rect as CR};
+use aether_schema::widget_catalog::BUILTIN_WIDGETS;
+use aether_ui::dock_picture::{DockLook, dock_picture, dock_wallpaper};
+use aether_widget_sdk::{WidgetBoard, WidgetCorners, WidgetStyle, WidgetSurface};
+use crate::bar_fields::{At, FIELDS, Field, Kind, field};
+use crate::bar_plan::{Part, Setup};
+use crate::base_prelude::*;
 use crate::dock_style::{self, DockStyle};
-use aether_ui::dock_picture::{dock_picture, dock_wallpaper, DockLook};
+use super::bar_edit::{bar_fits, bar_note, bar_save, bar_setup, bar_show};
+use super::bar_shelf::SEC_BAR;
+use super::board::widgets_save;
+use super::history::wg_kind;
+use super::place::{card_size, sizes_of, wg_set_size};
+use super::refresh::invalidate_widget_by_id;
+use super::stage::stage_changed;
+use super::state::WG;
+use super::studio_layout::{
+    STUDIO_SWATCHES, StudioHit, studio_active_widget_ids, studio_ensure_selected, studio_repaint,
+    studio_title_for_id,
+};
+use super::studio_library::{studio_list, studio_list_end};
+use super::studio_paint::{Pen, studio_box};
+use super::studio_shots::part_picture;
 
 /// What on the taskbar the properties belong to.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Focus {
+pub(super) enum Focus {
     Bar,
     /// The upper bar of "Top bar and dock".
     Top,
@@ -18,10 +34,10 @@ enum Focus {
 }
 
 /// A dock style in the list.
-struct StyleCard {
-    style: DockStyle,
+pub(super) struct StyleCard {
+    pub(super) style: DockStyle,
     /// Saved by the user; its folder.
-    own: Option<std::path::PathBuf>,
+    pub(super) own: Option<std::path::PathBuf>,
 }
 
 /// Options of a widget, with the same kinds of rows as the taskbar.
@@ -40,17 +56,17 @@ static WIDGET_FIELDS: [(&str, &str, Kind); 12] = [
     ("w.date", "Date", Kind::Switch),
 ];
 
-fn studio_kind(key: &str) -> Option<Kind> {
+pub(super) fn studio_kind(key: &str) -> Option<Kind> {
     WIDGET_FIELDS.iter().find(|f| f.0 == key).map(|f| f.2).or_else(|| field(key).map(|f| f.kind))
 }
 
 /// Value of an option now. -1 = no color of its own.
-fn studio_value(key: &str) -> i32 {
+pub(super) fn studio_value(key: &str) -> i32 {
     if !key.starts_with("w.") {
         return field(key).map_or(0, |f| f.get(&bar_setup()));
     }
     let Some(id) = studio_ensure_selected() else { return 0 };
-    let board = BOARD.borrow();
+    let board = WG.board.borrow();
     let pl = board.get(&id);
     let st = pl.map_or_else(WidgetStyle::default, |p| p.style);
     match key {
@@ -85,7 +101,7 @@ fn studio_put_widget(key: &str, v: i32, keep: bool) {
         return wg_set_size(&id, v.clamp(0, 3) as u8);
     }
     {
-        let mut b = BOARD.borrow_mut();
+        let mut b = WG.board.borrow_mut();
         let pl = b.ensure(&id, true);
         let (st, on) = (&mut pl.style, v != 0);
         match key {
@@ -108,7 +124,7 @@ fn studio_put_widget(key: &str, v: i32, keep: bool) {
             _ => {}
         }
     }
-    super::hooks::relayout();
+    crate::hooks::relayout();
     invalidate_widget_by_id(&id);
     if keep {
         widgets_save();
@@ -116,7 +132,7 @@ fn studio_put_widget(key: &str, v: i32, keep: bool) {
 }
 
 /// Another arrangement for the taskbar, unless it would no longer have room. False = it stays as it was.
-fn studio_try_bar(b: &Setup) -> bool {
+pub(super) fn studio_try_bar(b: &Setup) -> bool {
     let was = bar_setup();
     if *b == was {
         return true;
@@ -133,7 +149,7 @@ fn studio_try_bar(b: &Setup) -> bool {
 }
 
 /// Gives an option a value. `keep` = false while a slider is still held: it is shown but not written yet.
-fn studio_put(key: &str, v: i32, keep: bool) {
+pub(super) fn studio_put(key: &str, v: i32, keep: bool) {
     if key.starts_with("w.") {
         studio_put_widget(key, v, keep);
     } else if let Some(f) = field(key) {
@@ -149,7 +165,7 @@ fn studio_put(key: &str, v: i32, keep: bool) {
 }
 
 /// Where the mouse is on a slider, as a value.
-fn studio_slide_at(key: &str, left: f32, right: f32, x: f32) -> Option<i32> {
+pub(super) fn studio_slide_at(key: &str, left: f32, right: f32, x: f32) -> Option<i32> {
     let Some(Kind::Range { min, max, step, .. }) = studio_kind(key) else { return None };
     let part = ((x - left) / (right - left).max(1.0)).clamp(0.0, 1.0);
     let step = step.max(1);
@@ -176,22 +192,22 @@ struct Rows<'p, 'c> {
 }
 
 impl Rows<'_, '_> {
-    fn line(&self, high: f32) -> CR {
+    pub(super) fn line(&self, high: f32) -> CR {
         CR { left: self.x0, top: self.y, right: self.x1, bottom: self.y + high }
     }
 
-    fn head(&mut self, t: &str) {
+    pub(super) fn head(&mut self, t: &str) {
         self.y += 4.0;
         self.pen.words(t, &self.pen.strong, self.line(18.0), self.pen.acc(1.0));
         self.y += 26.0;
     }
 
-    fn note(&mut self, t: &str) {
+    pub(super) fn note(&mut self, t: &str) {
         self.y = self.pen.note(t, self.x0, self.x1, self.y, self.pen.ink(0.62)) + 10.0;
     }
 
     /// One of a few words. As many beside each other as can be read, the rest below.
-    fn pick(&mut self, title: &str, items: &[(&str, bool, StudioHit)]) {
+    pub(super) fn pick(&mut self, title: &str, items: &[(&str, bool, StudioHit)]) {
         let (pen, gap) = (self.pen, 5.0);
         if !title.is_empty() {
             pen.words(title, &pen.text, self.line(18.0), pen.ink(0.78));
@@ -214,7 +230,7 @@ impl Rows<'_, '_> {
         self.y += n.div_ceil(cols) as f32 * 33.0 + 7.0;
     }
 
-    fn switch(&mut self, title: &str, key: &'static str, on: bool) {
+    pub(super) fn switch(&mut self, title: &str, key: &'static str, on: bool) {
         let pen = self.pen;
         let r = self.line(30.0);
         self.y += 36.0;
@@ -234,7 +250,7 @@ impl Rows<'_, '_> {
     }
 
     /// A slider that follows the mouse, with a button for one step at each side of the number.
-    fn slide(&mut self, title: &str, key: &'static str, v: i32) {
+    pub(super) fn slide(&mut self, title: &str, key: &'static str, v: i32) {
         let Some(Kind::Range { min, max, unit, .. }) = studio_kind(key) else { return };
         let pen = self.pen;
         let r = self.line(22.0);
@@ -260,7 +276,7 @@ impl Rows<'_, '_> {
             }
         }
         pen.mid(&words, &pen.m_small, value, pen.ink(0.95));
-        let held = STUDIO.borrow().slide.is_some_and(|s| s.0 == key);
+        let held = WG.studio.borrow().slide.is_some_and(|s| s.0 == key);
         let track = CR { left: r.left + 8.0, top: r.top + 26.0, right: r.right - 8.0, bottom: r.top + 46.0 };
         let my = track.top + 10.0;
         let x = track.left + (track.right - track.left) * ((v - min) as f32 / (max - min).max(1) as f32).clamp(0.0, 1.0);
@@ -272,7 +288,7 @@ impl Rows<'_, '_> {
         pen.hit(track, StudioHit::Slide(key));
     }
 
-    fn color(&mut self, title: &str, key: &'static str, v: i32) {
+    pub(super) fn color(&mut self, title: &str, key: &'static str, v: i32) {
         let pen = self.pen;
         pen.words(title, &pen.text, self.line(18.0), pen.ink(0.78));
         self.y += 24.0;
@@ -307,7 +323,7 @@ impl Rows<'_, '_> {
         self.y += 38.0;
     }
 
-    fn any(&mut self, title: &str, key: &'static str, kind: Kind, v: i32) {
+    pub(super) fn any(&mut self, title: &str, key: &'static str, kind: Kind, v: i32) {
         match kind {
             Kind::Switch => self.switch(title, key, v != 0),
             Kind::Choice(names) => {
@@ -319,20 +335,20 @@ impl Rows<'_, '_> {
         }
     }
 
-    fn field(&mut self, f: &'static Field, b: &Setup) {
+    pub(super) fn field(&mut self, f: &'static Field, b: &Setup) {
         if f.counts(b) {
             self.any(f.title, f.key, f.kind, f.get(b));
         }
     }
 
-    fn fields(&mut self, at: At, b: &Setup) {
+    pub(super) fn fields(&mut self, at: At, b: &Setup) {
         for f in FIELDS.iter().filter(|f| f.at == at) {
             self.field(f, b);
         }
     }
 
     /// A choice where each one is a small screen with the taskbar on it.
-    fn screens(&mut self, f: &'static Field, b: &Setup) {
+    pub(super) fn screens(&mut self, f: &'static Field, b: &Setup) {
         let Kind::Choice(names) = f.kind else { return };
         if !f.counts(b) {
             return;
@@ -378,8 +394,8 @@ impl Rows<'_, '_> {
     }
 }
 
-fn studio_props(pen: &Pen, r: CR) {
-    if GAL_CAT.get() == SEC_BAR {
+pub(super) fn studio_props(pen: &Pen, r: CR) {
+    if WG.shelf.section.get() == SEC_BAR {
         studio_props_bar(pen, r);
     } else {
         studio_props_widget(pen, r);
@@ -409,7 +425,7 @@ fn studio_props_title(pen: &Pen, r: CR, title: &str, back: Option<StudioHit>) ->
 /// Draws what scrolls. Its height is only known afterwards; the next picture has it.
 fn studio_props_list(pen: &Pen, r: CR, top: f32, bottom: f32, draw: impl FnOnce(&mut Rows)) {
     let list = CR { left: r.left + 14.0, top, right: r.right - 16.0, bottom };
-    let was = STUDIO.borrow().right_max + (bottom - top);
+    let was = WG.studio.borrow().right_max + (bottom - top);
     let at = studio_list(pen, list, was, false);
     let mut rows = Rows { pen, x0: list.left, x1: list.right, y: top - at + 2.0 };
     draw(&mut rows);
@@ -417,7 +433,7 @@ fn studio_props_list(pen: &Pen, r: CR, top: f32, bottom: f32, draw: impl FnOnce(
     studio_list_end(pen);
     let most = (high - (bottom - top)).max(0.0);
     let again = {
-        let mut st = STUDIO.borrow_mut();
+        let mut st = WG.studio.borrow_mut();
         let differs = (st.right_max - most).abs() > 0.5;
         st.right_max = most;
         differs
@@ -430,7 +446,7 @@ fn studio_props_list(pen: &Pen, r: CR, top: f32, bottom: f32, draw: impl FnOnce(
 fn studio_props_bar(pen: &Pen, r: CR) {
     let b = bar_setup();
     let (tab, focus) = {
-        let st = STUDIO.borrow();
+        let st = WG.studio.borrow();
         (st.tab, st.focus)
     };
     let whole = if matches!(b.mode, MODE_DOCK | MODE_SPLIT) { "Dock" } else { "Taskbar" };
@@ -488,7 +504,7 @@ fn studio_styles(rows: &mut Rows, b: &Setup) {
     let cols = ((wide + gap) / (138.0 + gap)).floor().clamp(2.0, 4.0);
     let w = (wide - gap * (cols - 1.0)) / cols;
     let (pic, high) = ((w * 0.5).clamp(54.0, 84.0), (w * 0.5).clamp(54.0, 84.0) + 24.0);
-    let st = STUDIO.borrow();
+    let st = WG.studio.borrow();
     let mut worn_one = false;
     for (i, card) in st.styles.iter().enumerate() {
         let r = studio_box(rows.x0 + (i % cols as usize) as f32 * (w + gap), rows.y + (i / cols as usize) as f32 * (high + gap), w, high);
@@ -530,7 +546,7 @@ fn studio_styles(rows: &mut Rows, b: &Setup) {
 }
 
 /// Options that belong to a part but are kept with the whole taskbar.
-fn part_more(p: Part) -> &'static [&'static str] {
+pub(super) fn part_more(p: Part) -> &'static [&'static str] {
     match p {
         Part::Apps => &["bariconsize", "barmark"],
         _ => &[],
