@@ -238,6 +238,14 @@ pub fn widgets_place(sw: i32, sh: i32) {
     }
 }
 
+/// Is one of these kinds switched on? Whatever only they need is started when the first one is.
+pub(crate) fn widgets_want(kinds: &[&str]) -> bool {
+    let (ids, pills) = (WG.ids.borrow(), PILLS.borrow());
+    ids.iter().enumerate().any(|(slot, id)| {
+        id.as_deref().is_some_and(|id| kinds.contains(&wg_kind(id))) && pills.get(wg_slot_to_pill(slot) as usize).is_some_and(|p| p.want)
+    })
+}
+
 /// On the desktop, shown, and not under a maximized window.
 pub(super) fn wg_visible(id: &str) -> bool {
     let ids = WG.ids.borrow();

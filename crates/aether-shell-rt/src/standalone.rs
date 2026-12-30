@@ -7,6 +7,7 @@
 //! - Supports `--exit` for clean headless shutdown.
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::D2DERR_RECREATE_TARGET;
 use windows::Win32::Graphics::Direct2D::{D2D1CreateFactory, D2D1_FACTORY_TYPE_SINGLE_THREADED, ID2D1Factory};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FACTORY_TYPE_SHARED, DWriteCreateFactory, IDWriteFactory};
@@ -28,7 +29,7 @@ use windows_numerics::Matrix3x2;
 use crate::battery::battery_update;
 use crate::clock::clock_update;
 use crate::drawing::{create_formats, create_target, ensure_mem, fill_rr, glyph, rgba};
-use crate::win::{kill_timer, set_timer, sf};
+use crate::win::{kill_timer, set_timer, sf, w12_invalidate};
 use crate::settings::load_settings;
 use crate::theme::{load_theme, PALETTE};
 use crate::media::{media_event, media_tick_shared};
@@ -49,10 +50,10 @@ use crate::session::{APPS_TXT, DIR, INI, WM_AETHER_SETTINGS};
 use crate::drawing::{D2D, DW, MEMDC, RT, TF_GLYPH_SM, WIC};
 use crate::win::{DPI, HI, MSG};
 use crate::theme::LIGHT;
-use crate::bar::{MAXPILLS, P_CAL, P_SYS, WG_HOVER};
+use crate::bar::{MAXPILLS, P_CAL, P_SYS, P_TOP, WG_HOVER};
 use crate::volume::{MUTE, VOL};
 use crate::prefs::{NOTCH_HUD, NOTCH_ON, WIDGETS};
-use crate::ids::{T_CLOCK, T_MEDIA, T_STATUS, T_SYSW, T_TRIM, T_WGSEC, WM_NETCHG, WM_VOLCHG, WM_W12_CALSYNC, WM_W12_ISLAND, WM_W12_LYRIC, WM_W12_MEDIAEV, WM_W12_NOTIF, WM_W12_WIDGET_IPC};
+use crate::ids::{T_CLOCK, T_MEDIA, T_STATUS, T_SYSW, T_TRIM, T_WGSEC, WM_NETCHG, WM_VOLCHG, WM_W12_CALSYNC, WM_W12_ISLAND, WM_W12_LYRIC, WM_W12_MEDIAEV, WM_W12_NOTIF, WM_W12_RENDER, WM_W12_WIDGET_IPC};
 #[cfg(debug_assertions)]
 use crate::prefs::THEME_PREF;
 
@@ -350,8 +351,42 @@ fn standalone_render_widget_pill(h: HWND, pi: i32) {
             glyph(g, TF_GLYPH_SM.borrow().as_ref(), cx, cy, sf(7.5), pal.text, 1.0);
         }
     }
-    let _ = unsafe { rt.EndDraw(None, None) };
-    layer_present(h, &wr, 255);
+    // The graphics driver was changed or reset: make everything new and draw once more.
+    if unsafe { rt.EndDraw(None, None) }.is_err_and(|e| e.code() == D2DERR_RECREATE_TARGET) {
+        create_target();
+        w12_invalidate(h, None, false);
+        return;
+    }
+    layer_present(h, &wr, st.window_alpha());
+}
+
+/// Gives every widget its place, shows the ones that are on and hides the others. In the shell the dock does this.
+fn standalone_arrange() {
+    let mon = super::monitors::target_monitor().monitor;
+    super::widgets::widgets_place((mon.right - mon.left).max(640), (mon.bottom - mon.top).max(480));
+    for i in P_TOP as usize..MAXPILLS as usize {
+        // A copy, so that `PILLS` isn't borrowed while Windows is called.
+        let p = PILLS.borrow()[i];
+        if p.h.0.is_null() {
+            continue;
+        }
+        if p.want {
+            // The bottom of the normal windows is right above the desktop.
+            let _ = unsafe { SetWindowPos(p.h, Some(HWND_BOTTOM), p.x, p.y, p.w, p.ht, SWP_NOACTIVATE | SWP_SHOWWINDOW) };
+            w12_invalidate(p.h, None, false);
+        } else if p.shown {
+            let _ = unsafe { ShowWindow(p.h, SW_HIDE) };
+        }
+        PILLS.borrow_mut()[i].shown = p.want;
+    }
+    // Both are only for the widgets that show them, and are started once.
+    if super::widgets::widgets_want(&["media", "mini"]) {
+        media_tick_shared();
+    }
+    if super::widgets::widgets_want(&["sound"]) && crate::volume::DEV_ENUM.borrow().is_none() {
+        volume_attach();
+    }
+    super::widgets::widgets_visibility();
 }
 
 unsafe extern "system" fn standalone_widget_pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -359,7 +394,8 @@ unsafe extern "system" fn standalone_widget_pill_proc(h: HWND, m: u32, wp: WPARA
     let lx = (lp.0 & 0xFFFF) as i16 as i32;
     let ly = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
     match m {
-        WM_PAINT => {
+        WM_PAINT | WM_W12_RENDER => {
+            // A layered window is drawn through `WM_W12_RENDER` (`w12_invalidate`).
             let _ = unsafe { windows::Win32::Graphics::Gdi::ValidateRect(Some(h), None) };
             standalone_render_widget_pill(h, pi);
             LRESULT(0)
@@ -487,6 +523,17 @@ unsafe extern "system" fn widgets_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPAR
             super::widgets::widgets_on_calsync();
             LRESULT(0)
         }
+        WM_W12_MEDIAEV => {
+            media_event();
+            super::widgets::widgets_on_media();
+            LRESULT(0)
+        }
+        WM_VOLCHG => {
+            MUTE.set(wp.0 != 0);
+            VOL.set(lp.0 as i32);
+            super::widgets::widgets_on_volume();
+            LRESULT(0)
+        }
         WM_TIMECHANGE => {
             clock_update();
             hooks::arm_clock();
@@ -495,9 +542,7 @@ unsafe extern "system" fn widgets_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPAR
         }
         WM_SETTINGCHANGE | WM_DISPLAYCHANGE => {
             load_theme();
-            let mon = super::monitors::target_monitor().monitor;
-            super::widgets::widgets_place((mon.right - mon.left).max(640), (mon.bottom - mon.top).max(480));
-            super::widgets::widgets_visibility();
+            standalone_arrange();
             LRESULT(0)
         }
         WM_TIMER => {
@@ -549,6 +594,7 @@ pub fn run_standalone_widgets() -> i32 {
         shell: hooks::ShellCalls {
             create_pill: standalone_create_widget_pill,
             render_pill: standalone_render_widget_pill,
+            relayout: standalone_arrange,
             ..hooks::ShellCalls::NONE
         },
         taskbar: hooks::TaskbarHooks::NONE,
@@ -645,9 +691,7 @@ pub fn run_standalone_widgets() -> i32 {
         println!("{}", if a { "ALL OK" } else { "FAILED" });
         return if a { 0 } else { 1 };
     }
-    let mon = super::monitors::target_monitor().monitor;
-    super::widgets::widgets_place((mon.right - mon.left).max(640), (mon.bottom - mon.top).max(480));
-    super::widgets::widgets_visibility();
+    standalone_arrange();
     hooks::arm_clock();
     super::away::watch(MSG.get());
     set_timer(T_STATUS, 10_000);

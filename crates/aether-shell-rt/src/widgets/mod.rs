@@ -60,10 +60,12 @@ pub use desktop_menu::{CMD_DESK_BAR, WG_DESK_CMD_BASE, wg_append_desktop_menu, w
 pub use draw::widget_draw;
 pub use menu::wg_menu;
 pub use moving::{wg_down, wg_drag, wg_in_grip, wg_is_edit_mode, wg_step, wg_toggle_edit_mode, wg_up};
+pub(crate) use place::widgets_want;
 pub use place::{widgets_place, widgets_visibility};
 #[cfg(debug_assertions)]
 pub use preview::{widgets_preview, widgets_selftest};
 pub use programs::{widgets_drop_switched_off, widgets_handle_ipc};
+pub(crate) use refresh::widgets_on_media;
 pub use refresh::{
     WIDGET_CALLS, widgets_on_calsync, widgets_on_clock_tick, widgets_on_radio, widgets_on_sample,
     widgets_on_second, widgets_on_status_tick, widgets_on_volume,

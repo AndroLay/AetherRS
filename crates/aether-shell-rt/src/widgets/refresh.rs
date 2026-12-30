@@ -144,6 +144,12 @@ pub fn widgets_on_second() {
     }
 }
 
+/// Another song, or it stopped or went on. In the shell the taskbar draws all cards again.
+pub(crate) fn widgets_on_media() {
+    invalidate_widget_by_id("media");
+    invalidate_widget_by_id("mini");
+}
+
 /// The volume changed.
 pub fn widgets_on_volume() {
     invalidate_widget_by_id("sound");
