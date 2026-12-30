@@ -5424,3 +5424,4 @@ Edge of the dock = 程序坞所在边缘
 Position of the dock = 程序坞位置
 Which edge the dock is at while a bar is at the top = 顶部有栏时，程序坞位于哪一侧
 Strip = 横条
+Left vertical dock & calm focus = 左侧竖直程序坞与专注氛围

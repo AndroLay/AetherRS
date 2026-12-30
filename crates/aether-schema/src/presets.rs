@@ -14,7 +14,7 @@ pub struct Preset {
     pub widgets: &'static [(&'static str, &'static str, &'static str)],
 }
 
-pub const PRESETS: &[Preset] = &[HORIZON, MIST, STRATOS];
+pub const PRESETS: &[Preset] = &[HORIZON, MIST, STRATOS, DUSK];
 
 const HORIZON: Preset = Preset {
     name: "Aether Horizon",
@@ -103,6 +103,34 @@ const STRATOS: Preset = Preset {
         ("memory", "left top 24 344", "size=small"),
         ("storage", "left top 190 344", "size=small"),
         ("mini", "center top 0 190", "design=1 hide_idle=1"),
+    ],
+};
+
+const DUSK: Preset = Preset {
+    name: "Aether Dusk",
+    about: "Left vertical dock & calm focus",
+    values: &[
+        ("shell", "theme", "system"),
+        ("shell", "accent", "6D5BD0"),
+        ("shell", "mode", "3"),
+        ("shell", "dockside", "1"),
+        ("shell", "topsize", "90"),
+        ("shell", "tbopacity", "64"),
+        ("shell", "barzoom", "0"),
+        ("shell", "barmark", "1"),
+        ("shell", "barglow", "0"),
+        ("shell", "bardesks", "1"),
+        ("shell", "desksform", "1"),
+        ("shell", "desksadd", "0"),
+        ("shell", "notchshape", "3"),
+        ("files", "surface", "mica"),
+    ],
+    widgets: &[
+        ("clock", "center top 0 48", "design=1 surface=transparent border=0 shadow=0"),
+        ("system", "center top 0 214", "design=3 surface=transparent border=0 shadow=0"),
+        ("todo", "right top 24 186", "size=medium"),
+        ("timer", "right top 24 20", ""),
+        ("mini", "right top 190 20", ""),
     ],
 };
 

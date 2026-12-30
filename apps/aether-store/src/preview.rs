@@ -142,11 +142,16 @@ fn draw_desktop_scene(dc: &DrawCtx, pack: &StorePack, r: Rect, accent: Color) {
         if pack.dark_preview { Color::rgb(242, 245, 255) } else { Color::rgb(24, 28, 42) },
     );
 
-    // Floating dock at bottom center, or a taskbar from edge to edge
-    let dw = (r.w * 0.56).clamp(64.0, 210.0);
+    // Floating dock at bottom center or at a side below the top bar, or a taskbar from edge to edge
+    let side = if top_bar { value("dockside") } else { "" };
+    let stands = matches!(side, "1" | "2");
+    let dw = if stands { r.h * 0.80 } else { (r.w * 0.56).clamp(64.0, 210.0) };
     let dh = (r.h * 0.14).clamp(12.0, 26.0);
     let dock = if classic {
         Rect::new(r.x, r.bottom() - dh, r.w, dh)
+    } else if stands {
+        let x = if side == "1" { r.x + 7.0 } else { r.right() - dh - 7.0 };
+        Rect::new(x, r.y + r.h * 0.13, dh, dw)
     } else {
         Rect::new(r.center_x() - dw * 0.5, r.bottom() - dh - 7.0, dw, dh)
     };
@@ -162,14 +167,15 @@ fn draw_desktop_scene(dc: &DrawCtx, pack: &StorePack, r: Rect, accent: Color) {
         Color::rgb(244, 114, 182),
         Color::rgb(168, 85, 247),
     ];
-    let tile = (dh * 0.66).clamp(7.0, 16.0);
-    let gap = (tile * 0.36).max(3.0);
+    let tile = (dh * 0.66).clamp(7.0, 16.0).min(if stands { dw / 8.5 } else { 16.0 });
+    let gap = (tile * 0.36).max(if stands { 1.0 } else { 3.0 });
     let total = icons.len() as f32 * tile + (icons.len() - 1) as f32 * gap;
-    let mut x = dock.center_x() - total * 0.5;
+    let mut x = if stands { dock.center_y() } else { dock.center_x() } - total * 0.5;
     for (idx, ic) in icons.into_iter().enumerate() {
-        let lift = if idx == 2 || idx == 3 { 2.0 } else { 0.0 };
+        let lift = if !stands && (idx == 2 || idx == 3) { 2.0 } else { 0.0 };
         let t = tile + lift;
-        dc.fill_rounded(Rect::new(x, dock.center_y() - t * 0.5 - lift * 0.5, t, t), t * 0.26, ic);
+        let at = if stands { Rect::new(dock.center_x() - t * 0.5, x, t, t) } else { Rect::new(x, dock.center_y() - t * 0.5 - lift * 0.5, t, t) };
+        dc.fill_rounded(at, t * 0.26, ic);
         x += tile + gap;
     }
 }

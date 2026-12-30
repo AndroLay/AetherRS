@@ -5424,3 +5424,4 @@ Edge of the dock = Borde del dock
 Position of the dock = Posición del dock
 Which edge the dock is at while a bar is at the top = En qué borde está el dock cuando hay una barra arriba
 Strip = Tira
+Left vertical dock & calm focus = Dock vertical a la izquierda y enfoque tranquilo

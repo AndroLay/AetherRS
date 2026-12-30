@@ -5424,3 +5424,4 @@ Edge of the dock = Tepi dock
 Position of the dock = Posisi dock
 Which edge the dock is at while a bar is at the top = Di tepi mana dock berada saat ada bilah di atas
 Strip = Strip
+Left vertical dock & calm focus = Dock tegak di kiri & fokus yang tenang

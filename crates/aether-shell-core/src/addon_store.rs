@@ -869,6 +869,17 @@ pub const STORE_CATALOG: &[CatalogItem] = &[
         target: "Aether Stratos",
     },
     CatalogItem {
+        id: "aether.aether-dusk",
+        name: "Aether Dusk",
+        version: "1.0.0",
+        category: AddonCategory::GlobalTheme,
+        kind: AddonKind::Data,
+        author: "AetherRS",
+        license: "Apache-2.0",
+        summary: "Left vertical dock & calm focus",
+        target: "Aether Dusk",
+    },
+    CatalogItem {
         id: "aether.midnight-obsidian",
         name: "Midnight Obsidian",
         version: "1.0.0",
