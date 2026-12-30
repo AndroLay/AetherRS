@@ -307,6 +307,10 @@ fn start_timers() {
     super::notifications::start(MSG.get());
     spawn_bg_app_update_reminder();
     super::calendar_sync::init_and_sync();
+    if !NOTCH_ON.get() {
+        super::notch::notch_shortcut();
+        super::notch::focus_beat();
+    }
     super::nightlight::init();
     crate::features::wallpaper::live::sync();
     set_timer(T_TRIM, 4000);

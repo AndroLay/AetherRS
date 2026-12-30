@@ -4,7 +4,8 @@ use crate::drawing::{TF_HUGE, TF_MED, TF_S, TF_XS, rgba, text, wf_text_c};
 use crate::notch::state::{HUD_MSG, NT_HUD, NT_OPEN};
 use crate::prelude::*;
 use crate::theme::PALETTE;
-use crate::win::sf;
+use crate::ids::T_FOCUS;
+use crate::win::{kill_timer, set_timer, sf};
 use super::ids::{NI_FDOWN, NI_FSKIP, NI_FUP, NI_FVAL, NI_PMGO, NI_PMSTOP, NI_RING};
 use super::messages::nt_set_msg;
 use super::open::{notch_invalidate, nt_show_temp};
@@ -58,14 +59,20 @@ pub(super) fn pm_running() -> bool {
 }
 
 /// Shows the session as a live info and waits for the next moment at which it looks different: the next minute, in the
-/// last minute the next second, and the end. Nothing ticks while the session is idle or paused.
+/// last minute the next second, and the end. Nothing ticks while the session is idle or paused. Without a notch it waits
+/// for the end only.
 pub(super) fn pm_sync() {
     let wnd = NT_WND.get();
-    if wnd.0.is_null() {
-        return;
-    }
     let f = pm();
     let left = f.left_ms(crate::focus::now_ms());
+    if wnd.0.is_null() {
+        if f.running() {
+            set_timer(T_FOCUS, left as u32 + 20); // at most twelve hours
+        } else {
+            kill_timer(T_FOCUS);
+        }
+        return;
+    }
     if pm_state(&f) == 0 {
         crate::island_host::retract(FOCUS_ID);
     } else {
@@ -128,7 +135,7 @@ pub(super) fn pm_news() {
     notch_invalidate();
 }
 
-/// End the part that is over, ring, and say what comes now. Also called by the widget, for a desktop without a notch.
+/// End the part that is over, ring, and say what comes now.
 pub fn focus_end_if_due() {
     if crate::focus::current().due(crate::focus::now_ms()) {
         if let Some(f) = crate::focus::finish_if_due() {
@@ -136,6 +143,22 @@ pub fn focus_end_if_due() {
             nt_pm_done(&f);
         }
     }
+}
+
+/// The end of a part may have come: at the start, and when the timer of a desktop without a notch fires.
+pub fn focus_beat() {
+    kill_timer(T_FOCUS);
+    focus_end_if_due();
+    pm_sync();
+}
+
+/// Without a notch the shell itself hears that another program changed the session.
+pub fn focus_heard(m: u32) -> bool {
+    if m < 0xC000 || !NT_WND.get().0.is_null() || m != crate::focus::changed_msg() {
+        return false;
+    }
+    pm_news();
+    true
 }
 
 /// The session for the desktop widget: state (0 = idle, 1 = running, 2 = paused), seconds left, length of this part.
@@ -281,10 +304,10 @@ pub(super) fn nt_timer_tab(l: f32, t: f32, r: f32, b: f32) {
 
 /// A part of the focus session is over: a message for 5 seconds.
 fn nt_pm_done(f: &crate::focus::Focus) {
-    if NT_WND.get().0.is_null() {
-        return;
-    }
     let text = &crate::focus::news(f);
+    if NT_WND.get().0.is_null() {
+        return crate::popups::message(text, 0xE916, false, 5000);
+    }
     nt_set_msg(text);
     NOTCH.hud.kind.set(HUD_MSG);
     NOTCH.msg.warn.set(false);

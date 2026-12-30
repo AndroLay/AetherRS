@@ -282,7 +282,13 @@ pub fn finish_if_due() -> Option<Focus> {
     did.then_some(f)
 }
 
-/// The notch of the desktop is there: it ends the parts and rings. Otherwise Clock does.
+/// The desktop ends the parts and rings, with a notch or without. Where it doesn't run, Clock does.
+pub fn desktop_is_there() -> bool {
+    // SAFETY: NUL-terminated literal.
+    notch_is_there() || unsafe { FindWindowW(w!("AetherRSShellMsg"), None) }.is_ok_and(|h| !h.0.is_null())
+}
+
+/// Somebody at another program sees in the notch why Clock rings.
 pub fn notch_is_there() -> bool {
     // SAFETY: NUL-terminated literal.
     unsafe { FindWindowW(w!("AetherRSShellNotch"), None) }.is_ok_and(|h| !h.0.is_null())

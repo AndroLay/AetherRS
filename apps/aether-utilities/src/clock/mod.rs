@@ -509,9 +509,9 @@ impl AppState {
         let f = focus::current();
         if f.running() {
             dirty = self.page == Page::Focus;
-            // The notch ends the parts. When it is not there, or does nothing, it is our turn.
+            // The desktop ends the parts. When it is not there, or does nothing, it is our turn.
             let over = matches!(f.run, focus::Run::Until(end) if focus::now_ms() > end + 3000);
-            if f.due(focus::now_ms()) && (over || !focus::notch_is_there()) {
+            if f.due(focus::now_ms()) && (over || !focus::desktop_is_there()) {
                 if let Some(f) = focus::finish_if_due() {
                     self.ring(Ringing::Focus, focus::news(&f));
                 }

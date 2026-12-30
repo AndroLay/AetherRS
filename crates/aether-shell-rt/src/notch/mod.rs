@@ -28,7 +28,7 @@ mod window;
 
 pub use crate::notifications::NtNotif;
 pub use edit::notch_enter_edit;
-pub use focus::{FOCUS_ID, focus_act, focus_end_if_due, focus_phase, focus_reset, focus_toggle, focus_view};
+pub use focus::{FOCUS_ID, focus_act, focus_beat, focus_end_if_due, focus_heard, focus_phase, focus_reset, focus_toggle, focus_view};
 pub use home::{greeting, sys_net_label_max};
 pub use hud::{notch_battery_alert, notch_plug, notch_power, notch_text, notch_volume};
 pub use messages::{notch_alert, notch_missing_app, notch_notify};
@@ -41,7 +41,7 @@ pub use preview::{notch_preview, preview_save};
 pub use shelf_drag::DropHold;
 pub use song::{art_tone, notch_media};
 pub use state::{NT_STATE, NT_WND};
-pub use window::{NOTCH_CALLS, notch_create, notch_destroy, notch_ensure, notch_sync, notch_watchdog};
+pub use window::{NOTCH_CALLS, notch_create, notch_destroy, notch_ensure, notch_shortcut, notch_sync, notch_watchdog};
 pub(crate) use hud::NT_BRI_GUID;
 pub(crate) use messages::nt_app_icon;
 pub(crate) use window::nt_fs_policy;

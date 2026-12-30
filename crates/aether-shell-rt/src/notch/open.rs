@@ -16,9 +16,11 @@ use super::window::notch_create;
 
 static NT_PREV_FG: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 
-// Notch shortcut: open or close the island.
-/// Open the notch on its notification list.
+/// Open the notch on its notification list. Without a notch: the one behind the clock.
 pub fn notch_open_notifications() {
+    if !NOTCH_ON.get() {
+        return crate::hooks::action_run("notifications");
+    }
     if NOTCH_ON.get() && !nt_alive() {
         notch_create();
     }
@@ -27,7 +29,11 @@ pub fn notch_open_notifications() {
     }
 }
 
+/// Win+Alt+N: open or close the notch. Without a notch: the panel behind the clock.
 pub fn notch_hotkey() {
+    if !NOTCH_ON.get() {
+        return crate::hooks::action_run("notifications");
+    }
     if NOTCH_ON.get() && !nt_alive() {
         notch_create();
     }

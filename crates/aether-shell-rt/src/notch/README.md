@@ -27,6 +27,8 @@ activities of other programs from `island_host.rs`, messages from `notifications
 - **No timer while nothing moves.** The timers are numbered in `nt_timer` (`window.rs`): movement stops at its target, the
   bars beside a song run only while it plays and is in view, the once-a-second one only while the notch is open, and the
   focus session has one that fires at its end. While the PC is locked or the screen is off (`crate::away`) nothing moves.
+- **The notch decides where something is shown, not whether it works.** With `notch=0` the shell waits for the end of the
+  focus session (`T_FOCUS`), messages and cards come through `popups`, and Win+Alt+N opens the list behind the clock.
 - What several parts need is in one place, `NOTCH` (`state.rs`). Each page declares its part in its own file, as
   `EditState` in `edit.rs`. What only one file needs stays private there. Copy a value out before a call that can send a
   message.

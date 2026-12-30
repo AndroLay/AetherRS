@@ -102,5 +102,7 @@ pub const T_WA_REFIT: i32 = 32;
 pub const T_SNAP_HOVER: i32 = 34;
 /// The work area changed a moment ago: widgets that keep a distance to its edges go along, once.
 pub const T_WGAREA: i32 = 35;
+/// The end of the focus session on a desktop without a notch. Runs only while a session does.
+pub const T_FOCUS: i32 = 36;
 pub const W12_KBSIG: usize = 0x5731_3253;
 pub const NT_HOTKEY: i32 = 0x4E54;

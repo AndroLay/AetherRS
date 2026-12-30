@@ -5,7 +5,7 @@ use aether_shell_rt::battery::{HAS_BAT, battery_update};
 use aether_shell_rt::clock::{DATE_SHORT, TIME, TIME_TZ, clock_update};
 use aether_shell_rt::drawing::{MEMH, MEMW, release_mem};
 use aether_shell_rt::ids::{
-    T_ALLSCROLL, T_ANIM, T_APPIDX_DEBOUNCE, T_APPIDX_POLL, T_CLOCK, T_DIAG, T_FGPOLL, T_FSSTART, T_MEDIA, T_MEDIA_FAST,
+    T_ALLSCROLL, T_ANIM, T_APPIDX_DEBOUNCE, T_APPIDX_POLL, T_CLOCK, T_DIAG, T_FGPOLL, T_FOCUS, T_FSSTART, T_MEDIA, T_MEDIA_FAST,
     T_MINANIM, T_NETCHK, T_NL, T_NL_ICON, T_PEEK, T_QUIET, T_REFRESH, T_START_TRIM, T_STATUS, T_SYSW, T_TIP, T_TRAYSYNC,
     T_TRIM, T_WALLPAPER, T_WGAREA, T_WGSEC,
 };
@@ -231,6 +231,7 @@ pub fn on_timer(id: i32) {
         T_TIP => crate::features::dock::tooltip::tip_show(),
         T_SYSW => super::widgets::widgets_on_sample(),
         T_WGSEC => super::widgets::widgets_on_second(),
+        T_FOCUS => super::notch::focus_beat(),
         T_WGAREA => super::widgets::widgets_area_changed(),
         T_NL => {
             if PANEL_OPEN.get() == PN_START {

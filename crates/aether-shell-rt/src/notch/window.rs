@@ -540,15 +540,7 @@ pub fn notch_create() {
     let _ = unsafe { SetPropW(h, w!("w12l"), Some(HANDLE(1usize as *mut std::ffi::c_void))) };
     NOTCH.started_at.set(nt_tick64());
     *NOTCH.song.last_title.borrow_mut() = MEDIA.borrow().title;
-    // SAFETY: MSG is the main message window; id NT_HOTKEY is only used by the notch.
-    let _ = unsafe {
-        RegisterHotKey(
-            Some(MSG.get()),
-            NT_HOTKEY,
-            HOT_KEY_MODIFIERS(MOD_WIN.0 | MOD_ALT.0 | MOD_NOREPEAT.0),
-            'N' as u32,
-        )
-    };
+    notch_shortcut();
     // SAFETY: NT_BRI_GUID lives for the call; the main message window is the recipient.
     let reg = unsafe {
         RegisterPowerSettingNotification(HANDLE(MSG.get().0), &NT_BRI_GUID, DEVICE_NOTIFY_WINDOW_HANDLE)
@@ -580,6 +572,19 @@ pub const NOTCH_CALLS: crate::hooks::NotchCalls = crate::hooks::NotchCalls {
     focus_end_if_due: focus_end_if_due,
 };
 
+/// Win+Alt+N. The shell keeps it without a notch: then it opens the panel behind the clock.
+pub fn notch_shortcut() {
+    // SAFETY: MSG is the main message window; id NT_HOTKEY is only used by the notch.
+    let _ = unsafe {
+        RegisterHotKey(
+            Some(MSG.get()),
+            NT_HOTKEY,
+            HOT_KEY_MODIFIERS(MOD_WIN.0 | MOD_ALT.0 | MOD_NOREPEAT.0),
+            'N' as u32,
+        )
+    };
+}
+
 // Release the notch window and its system registrations.
 pub fn notch_destroy() {
     let h = NT_WND.get();
@@ -587,8 +592,10 @@ pub fn notch_destroy() {
         return;
     }
     nt_shelf_unregister_drop(h);
-    // SAFETY: the hotkey id and message window are the same as at registration.
-    let _ = unsafe { UnregisterHotKey(Some(MSG.get()), NT_HOTKEY) };
+    if QUITTING.get() || crate::bar::FLY.get().0.is_null() {
+        // SAFETY: the hotkey id and message window are the same as at registration.
+        let _ = unsafe { UnregisterHotKey(Some(MSG.get()), NT_HOTKEY) };
+    }
     let reg = NT_BRI_REG.get();
     if reg.0 != 0 {
         // SAFETY: the handle comes from RegisterPowerSettingNotification.
@@ -604,6 +611,9 @@ pub fn notch_destroy() {
         let _ = unsafe { DestroyWindow(h) };
     }
     NT_WND.set(HWND(std::ptr::null_mut()));
+    if !QUITTING.get() {
+        pm_sync(); // a session that runs goes on
+    }
 }
 
 /// Zero-cost periodic liveness check (every 10 s): only acts if the notch window was lost or polling stopped.
