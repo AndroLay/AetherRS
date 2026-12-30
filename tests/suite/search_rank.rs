@@ -154,11 +154,16 @@ fn app_names_match_indonesian_words_and_numbers() {
 fn every_word_counts_for_the_place_of_a_file() {
     let of = |typed: &str, name: &str| rank(name, Query::parse(typed).words(), false);
     // From the best to the worst.
-    let orders: [(&str, &[&str]); 4] = [
+    let orders: [(&str, &[&str]); 8] = [
         ("readme", &["readme.md", "readme first.txt", "my readme.txt", "myreadme.txt", "notes.txt"]),
         ("tax 2025", &["Tax 2025.pdf", "Tax 2025 copy.pdf", "Tax return 2025.pdf", "Syntax 2025.pdf", "2025.pdf"]),
         ("weather service", &["weather-service.ts", "weather-service-test.ts", "service for the weather.txt", "weather.txt"]),
         ("RÉSUMÉ", &["resume.docx", "Résumé final.docx", "my resume.docx"]),
+        // Words that only a capital letter or a digit shows.
+        ("report", &["report.pdf", "MyReportDraft.docx", "myreportdraft.docx"]),
+        ("server", &["server.log", "HTTPServer.rs", "observers.rs"]),
+        ("2025", &["2025.pdf", "summer2025.mp4", "120250.dat"]),
+        ("budget 2025", &["Budget2025.xlsx", "Budget 2025 v2.xlsx", "Budget plan 2025.xlsx"]),
     ];
     for (typed, names) in orders {
         for two in names.windows(2) {

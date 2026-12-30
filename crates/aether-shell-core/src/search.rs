@@ -108,18 +108,16 @@ fn worse(a: &W12SearchHit, b: &W12SearchHit) -> bool {
 
 /// `None` when the name is empty.
 pub fn w12_search_build_fields(name: &str) -> Option<W12SearchFields> {
-    let mut lower = units_until_nul(name, NAME_MAX);
-    if lower.is_empty() {
+    let written = units_until_nul(name, NAME_MAX);
+    if written.is_empty() {
         return None;
     }
-    lower = fold_name(&lower).into_owned();
-    let initials: Vec<u16> = lower
-        .iter()
-        .enumerate()
-        .filter(|&(i, &c)| !is_sep(c) && (i == 0 || is_sep(lower[i - 1])))
-        .map(|(_, &c)| c)
-        .take(INITIALS_MAX)
-        .collect();
+    let lower = fold_name(&written).into_owned();
+    // "OneDrive" and "PowerToys" are two words as well: od, pt.
+    let ascii = name.is_ascii();
+    let starts = |i: usize| i == 0 || is_sep(lower[i - 1]) || (ascii && aether_index::search::word_starts(name, i));
+    let initials: Vec<u16> =
+        lower.iter().enumerate().filter(|&(i, &c)| !is_sep(c) && starts(i)).map(|(_, &c)| c).take(INITIALS_MAX).collect();
     Some(W12SearchFields { lower, initials })
 }
 

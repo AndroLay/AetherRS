@@ -10,5 +10,5 @@ mod word;
 
 pub use kind::{CatFilter, has_ext};
 pub use query::{Passed, Query, filters_in};
-pub use score::rank;
+pub use score::{rank, word_starts};
 pub use word::Word;
