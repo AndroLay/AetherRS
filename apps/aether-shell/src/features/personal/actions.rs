@@ -47,7 +47,7 @@ pub(super) fn run(action: &str) {
                 crate::shell::open::shell_open(path.trim());
             }
         }
-        a => crate::shell::hotkeys::action_run(a),
+        a => crate::features::hotkeys::action_run(a),
     }
 }
 

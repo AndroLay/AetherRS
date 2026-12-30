@@ -25,7 +25,7 @@ command the one that waited is started. A scan sends two results: what Windows r
 | From | What happens |
 | --- | --- |
 | The panel (`features/panel/contents.rs`): `measure`, `draw`, `activate`, `wheel` | `measure` also starts a scan |
-| `WM_W12_WLAN` (`core_c4b.rs`): `arrived` | see above |
+| `WM_W12_WLAN` (`shell/messages.rs`): `arrived` | see above |
 | Quick Settings (`qs.rs`): `radio_changed` | off empties the list, on scans when the panel is open |
 | The notch (`net_watch.rs`): `current_ssid` | the name of the network that was just connected |
 

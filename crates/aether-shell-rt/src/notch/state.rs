@@ -29,7 +29,7 @@ pub(super) struct NtGeo {
 }
 
 pub(super) const NT_GEO_ZERO: NtGeo = NtGeo { w: 0.0, h: 0.0, rad: 0.0, e: 0.0, a: 0.0 };
-// Notch state used by other files (hotkeys.rs). g_ntState and g_ntHud (state.rs:466).
+// Notch state used by other files.
 pub static NT_STATE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(NT_IDLE));
 /// What more than one part of the notch needs. Each page declares its own part in its own file.
 pub(super) struct Notch {

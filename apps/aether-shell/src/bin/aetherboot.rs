@@ -1372,7 +1372,7 @@ fn main() {
         }
         let mut shell_proc = adopt_running_shell();
         if shell_proc.is_none() {
-            // AetherRS only enters shell mode when there is no Progman (core_c4b.rs, `progman_absent`). A restart
+            // AetherRS only enters shell mode when there is no Progman (`shell/shell_mode.rs`, `free_to_start`). A restart
             // after an update can meet an Explorer that is still alive; without this step the shell would run without
             // shell mode and stopHosts would never run.
             if explorer_is_shell() {

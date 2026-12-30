@@ -30,7 +30,7 @@ $MostLongBorrows = 185
 $MostPublicStatics = 323
 # Two parts that call each other can only be understood, tested and moved together.
 $MostTwoWayPairs = [ordered]@{
-    'apps/aether-shell/src/shell'                    = 2
+    'apps/aether-shell/src/shell'                    = 0
     'apps/aether-shell/src/features'                 = 3
     'crates/aether-shell-rt/src'                     = 8
     'crates/aether-shell-core/src'                   = 1

@@ -17,7 +17,7 @@ Where windows go: snapping with keys, mouse and layouts, windows that arrange th
 
 - `shell/window_events.rs` (events of windows): `drag::snap_drag_start` and `snap_drag_end`, the same two of `tiling`, and
   `groups::snap_on_window_closed`.
-- `shell/hotkeys.rs` and `shell_key` (`shell/shell_key.rs`): `place`.
+- `features/hotkeys` and `shell_key` (`shell/shell_key.rs`): `place`.
 - `shell/window_events.rs` also tells `rules` which windows came and went.
 - Settings read again (`features/personal`): `tiling::reload`, `rules::reload`.
 - The main window: the timer and the messages of `hover`.

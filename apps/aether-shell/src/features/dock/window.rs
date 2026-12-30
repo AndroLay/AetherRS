@@ -344,7 +344,7 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
                 let n = d.unsigned_abs() / WHEEL_DELTA;
                 for _ in 0..n.max(1) {
                     // Through the shell (not send_keys), so that Windows' own volume display doesn't appear
-                    crate::shell::core_c4b::vol_wheel_post(d > 0);
+                    crate::shell::volume_keys::vol_wheel_post(d > 0);
                 }
             }
             return LRESULT(0);

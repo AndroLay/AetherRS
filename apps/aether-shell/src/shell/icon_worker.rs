@@ -25,11 +25,11 @@ pub fn app_icon_gen() -> u32 {
 pub fn should_accept_app_icon(gen: u32, current_gen: u32, px: i32, current_px: i32) -> bool {
     gen == current_gen && px > 0 && px == current_px
 }
-use windows::Win32::Foundation::{HWND, LPARAM, SIZE, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, SIZE, };
 use windows::Win32::Graphics::Gdi::{DeleteObject, HGDIOBJ};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, IBindCtx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{IShellItem, IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY};
-use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, PostMessageW, PrivateExtractIconsW, HICON};
+use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, PrivateExtractIconsW, HICON};
 use windows::core::Interface;
 
 /// Whose icon it is. Names instead of places: the lists can change while the icon is on its way.

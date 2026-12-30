@@ -160,7 +160,7 @@ fn act(comp: i32, open: bool) {
     match comp {
         W12DIAG_START => {
             if open {
-                start_from_key(W12_STARTKEY_TOGGLE);
+                crate::shell::start_key::start_from_key(W12_STARTKEY_TOGGLE);
             } else {
                 panel_close();
             }

@@ -372,7 +372,7 @@ pub fn st_idx_register_notify() {
     ST_NOTIFY_ON.store(true, AtomicOrdering::SeqCst);
 }
 
-/// Takes over the latest index from the background thread. Called on `WM_W12_APPIDX` (core_c4b).
+/// Takes over the latest index from the background thread. Called on `WM_W12_APPIDX` (`shell/messages.rs`).
 pub fn st_idx_install(_lp: LPARAM) {
     ST_IDX_BUSY.store(false, AtomicOrdering::SeqCst);
     // Changes that came during the listing aren't in it yet: plan another scan.

@@ -1,5 +1,7 @@
-//! The desktop itself: taskbar, Start, panels, notch, widgets, Alt+Tab. One thread draws all of it (the message loop is in `core_c4b`).
+//! The desktop itself: taskbar, Start, panels, notch, widgets, Alt+Tab. One thread draws all of it (it starts in `run`, messages arrive in `messages`).
 //! Shared standalone-safe surface modules live in `aether_shell_rt` (Layer 1) and are re-exported here.
+#![deny(dead_code, unused_imports, unused_variables)]
+
 pub use aether_shell_core::{cal_oauth, qs_link, qs_ops};
 pub use aether_shell_rt::{
     away,
@@ -10,8 +12,6 @@ pub use aether_shell_rt::{
 };
 
 pub mod prelude;
-pub mod core_c4b;
-pub mod hotkeys;
 pub mod shell_mode;
 pub mod elevate;
 pub(crate) use aether_shell_core::foreign_menu;
@@ -21,10 +21,21 @@ pub mod menu;
 pub mod open;
 pub mod toast;
 pub mod settings_reload;
-pub mod startup;
 pub mod shell_key;
 pub mod foreground;
 pub mod keyboard_hook;
 pub mod stuck_dialogs;
 pub mod window_events;
 pub mod points;
+pub mod calls;
+pub mod command_line;
+pub mod crash;
+pub mod messages;
+pub mod own_windows;
+pub mod run;
+pub mod settings_helper;
+pub mod shell_hook;
+pub mod start_key;
+pub mod system_changes;
+pub mod timers;
+pub mod volume_keys;

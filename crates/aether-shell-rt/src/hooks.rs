@@ -1,13 +1,13 @@
 //! Runtime function-pointer dispatch & lean Win32 helpers decoupling standalone Ring 2 hosts
-//! (`aetherisland.exe`, `aetherwidgets.exe`) from the full desktop shell (`features`, `core_c4b`,
-//! `start`, `qs`, `panel`, `hotkeys`, `overlay`, `snap`, `winx`).
+//! (`aetherisland.exe`, `aetherwidgets.exe`) from the full desktop shell (`features` and `shell` in
+//! `aether-shell`).
 //!
-//! - `aethershell.exe` installs `core_c4b::SHELL_CALLS`: every call has a real function.
+//! - `aethershell.exe` installs `SHELL_CALLS` (`shell/calls.rs`): every call has a real function.
 //! - `aetherisland.exe` has only the notch's calls -> LTO strips Taskbar, Start, QS, Overlay, Snap, Widgets.
 //! - `aetherwidgets.exe` has only the widgets' calls and its own small pill renderer -> LTO strips Taskbar,
 //!   Start, QS, Overlay, Snap, Notch, Notification Worker, Media Worker.
 //!
-//! Strictly ZERO static imports of full-shell modules (`features`, `core_c4b`, `hotkeys`, `qs`, `panel`, `notch`, `widgets`).
+//! Strictly ZERO static imports of full-shell modules (`features`, `shell`).
 
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -164,7 +164,7 @@ fn default_activate_window(h: HWND) {
 
 /// Everything this library asks of the program it runs in. Each program has one table that never changes, so a call
 /// that somebody forgets to fill in does not compile. To add one: a field here, its value in `NONE`, the function at
-/// the end of this file, and the entry in `SHELL_CALLS` (`core_c4b.rs`).
+/// the end of this file, and the entry in `SHELL_CALLS` (`shell/calls.rs`).
 pub struct Table {
     pub shell: ShellCalls,
     pub taskbar: TaskbarHooks,

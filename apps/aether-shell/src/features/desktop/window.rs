@@ -47,7 +47,7 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             if crate::shell::state::SHELL_MODE.get()
                 && ((wp.0 as u32) & 0xFFF0) == windows::Win32::UI::WindowsAndMessaging::SC_TASKLIST =>
         {
-            crate::shell::hotkeys::hk_task_list();
+            crate::shell::start_key::hk_task_list();
             return LRESULT(0);
         }
         WM_ERASEBKGND => return LRESULT(1),

@@ -1,7 +1,7 @@
 //! `settings.ini` was written: what changed is read again and rebuilt, without a restart of the shell.
 
-use crate::shell::hooks::arm_clock;
-use crate::shell::prelude::*;
+use super::hooks::arm_clock;
+use super::prelude::*;
 
 // ---------------------------------------------------------------- mode taskbar
 /// Stores the mode, hides the Windows taskbar, registers the app bar and arranges everything again.
@@ -171,12 +171,12 @@ pub fn settings_reload() -> bool {
     match diff {
         SettingsDiff::Unchanged => return false,
         SettingsDiff::WidgetsOnly => {
-            crate::log::timed("widgets", crate::shell::widgets::widgets_load);
+            crate::log::timed("widgets", super::widgets::widgets_load);
             crate::features::dock::pills::invalidate_pills(true, true);
             return true;
         }
         SettingsDiff::CalendarsOnly => {
-            crate::shell::calendar_sync::sync_async();
+            super::calendar_sync::sync_async();
             return true;
         }
         SettingsDiff::RulesOnly => {
@@ -188,15 +188,15 @@ pub fn settings_reload() -> bool {
     let only_bar = diff == SettingsDiff::BarOnly;
     let (old_mode, old_small, old_theme, old_light) = (MODE.get(), SMALL.get(), THEME_PREF.get(), LIGHT.get());
     let (old_bar_top, old_bar_side, old_bar_hide, old_bar_hide_top, old_bar_zoom, old_bar_zoom_len, old_bar_icon_sz, old_edge, old_top_edge) = (
-        crate::shell::state::BAR_TOP.get(),
-        crate::shell::state::BAR_SIDE.get(),
+        super::state::BAR_TOP.get(),
+        super::state::BAR_SIDE.get(),
         crate::features::dock::hide::BAR_HIDE.get(),
-        crate::shell::state::BAR_HIDE_TOP.get(),
-        crate::shell::state::BAR_ZOOM.get(),
-        crate::shell::state::BAR_ZOOM_LEN.get(),
-        crate::shell::state::BAR_ICON_SIZE.get(),
-        crate::shell::state::BAR_EDGE_ACT.get(),
-        crate::shell::state::TOP_BAR_EDGE_ACT.get(),
+        super::state::BAR_HIDE_TOP.get(),
+        super::state::BAR_ZOOM.get(),
+        super::state::BAR_ZOOM_LEN.get(),
+        super::state::BAR_ICON_SIZE.get(),
+        super::state::BAR_EDGE_ACT.get(),
+        super::state::TOP_BAR_EDGE_ACT.get(),
     );
     let old_glass = GLASS.get();
     let old_icon = src_px();
@@ -208,16 +208,16 @@ pub fn settings_reload() -> bool {
     crate::log::timed("settings.ini", load_settings);
     let lang_changed = crate::lang::version() != old_lang;
     let bar_geometry_changed = MODE.get() != old_mode
-        || crate::shell::state::BAR_TOP.get() != old_bar_top
-        || crate::shell::state::BAR_SIDE.get() != old_bar_side
+        || super::state::BAR_TOP.get() != old_bar_top
+        || super::state::BAR_SIDE.get() != old_bar_side
         || crate::features::dock::hide::BAR_HIDE.get() != old_bar_hide
-        || crate::shell::state::BAR_HIDE_TOP.get() != old_bar_hide_top
-        || crate::shell::state::BAR_ZOOM.get() != old_bar_zoom
-        || crate::shell::state::BAR_ZOOM_LEN.get() != old_bar_zoom_len
+        || super::state::BAR_HIDE_TOP.get() != old_bar_hide_top
+        || super::state::BAR_ZOOM.get() != old_bar_zoom
+        || super::state::BAR_ZOOM_LEN.get() != old_bar_zoom_len
         || crate::features::bar_place::dock_mag_pad(i32::from(!crate::features::bar_place::dock_look())) != old_room
-        || crate::shell::state::BAR_ICON_SIZE.get() != old_bar_icon_sz
-        || crate::shell::state::BAR_EDGE_ACT.get() != old_edge
-        || crate::shell::state::TOP_BAR_EDGE_ACT.get() != old_top_edge
+        || super::state::BAR_ICON_SIZE.get() != old_bar_icon_sz
+        || super::state::BAR_EDGE_ACT.get() != old_edge
+        || super::state::TOP_BAR_EDGE_ACT.get() != old_top_edge
         || SMALL.get() != old_small;
     if GLASS.get() != old_glass {
         crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(true, false);
@@ -228,19 +228,19 @@ pub fn settings_reload() -> bool {
     if crate::features::wallpaper::host::allowed() != old_apps {
         crate::features::wallpaper::host::wallapps_settings_changed();
     }
-    crate::shell::notch::notch_cfg_reset();
+    super::notch::notch_cfg_reset();
     if NOTCH_ON.get() != old_notch {
         // Themes with and without a notch follow each other without a restart.
         if NOTCH_ON.get() {
-            crate::shell::notch::notch_create();
+            super::notch::notch_create();
         } else {
-            crate::shell::notch::notch_destroy();
+            super::notch::notch_destroy();
         }
         DESK_Z_DIRTY.set(true);
     }
-    crate::shell::popups::reload();
-    crate::shell::notifications::apply_settings();
-    crate::shell::nightlight::reload_design_pause();
+    super::popups::reload();
+    super::notifications::apply_settings();
+    super::nightlight::reload_design_pause();
     crate::features::personal::reload();
     let pack_changed = crate::features::look::icon_pack::reload_only();
     if MODE.get() != old_mode {
@@ -270,7 +270,7 @@ pub fn settings_reload() -> bool {
     }
     clock_update();
     arm_clock();
-    crate::log::timed("widgets", crate::shell::widgets::widgets_load);
+    crate::log::timed("widgets", super::widgets::widgets_load);
     GLOW_DIRTY.set(true);
     crate::log::timed("layout", crate::features::dock::place::relayout);
     if bar_geometry_changed {
@@ -294,12 +294,102 @@ pub fn settings_reload() -> bool {
         crate::features::wallpaper::slideshow::slideshow_refresh();
         crate::features::wallpaper::picture::desk_wall_load();
         crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(true, true);
-        crate::shell::calendar_sync::sync_async();
+        super::calendar_sync::sync_async();
     }
-    crate::shell::notch::notch_ensure();
-    crate::shell::notch::notch_invalidate();
+    super::notch::notch_ensure();
+    super::notch::notch_invalidate();
     crate::features::wallpaper::live::sync();
     crate::features::look::day_night::look(true);
     log("settings: settings.ini reloaded");
     true
+}
+
+/// `AetherRS.SettingsChanged`: the settings were changed, or one of the commands in `wp`.
+pub(super) fn message(wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if lp.0 == crate::app_frame::ACCENT_ONLY {
+        // The colors are loaded already. Everything again took up to two seconds, whenever a hidden Explorer started.
+        GLOW_DIRTY.set(true);
+        apply_wallpaper_surface_tint();
+        crate::features::dock::pills::invalidate_pills(true, true);
+        super::notch::notch_invalidate();
+        return LRESULT(1);
+    }
+    if wp.0 == 0x5242 {
+        // Store live Look preview started: arm 15-second auto-rollback timer in Shell.
+        set_timer(super::state::T_LOOK_ROLLBACK, 15_000);
+        super::popups::message("Previewing look — reverts in 15s unless kept", 0xE790, false, 3000);
+        // Fall through so normal settings reload applies the previewed look immediately.
+    }
+    if wp.0 == 0x4B50 {
+        // User confirmed Keep on Look preview: disarm 15-second rollback timer.
+        kill_timer(super::state::T_LOOK_ROLLBACK);
+        let pending = crate::ini::install_dir().join("store").join("pending_look_rollback.flag");
+        let _ = std::fs::remove_file(pending);
+        return LRESULT(1);
+    }
+    if wp.0 == 0x5747 {
+        super::widgets::wg_toggle_edit_mode();
+        return LRESULT(1);
+    }
+    if wp.0 == 0x5749 {
+        super::nightlight::open_settings();
+        return LRESULT(1);
+    }
+    if wp.0 == 0x5748 {
+        super::widgets::wg_edit_taskbar();
+        return LRESULT(1);
+    }
+    if wp.0 == 0x4347 {
+        super::calendar_sync::sign_in_async(super::calendar_sync::CalProvider::Google);
+        return LRESULT(1);
+    }
+    if wp.0 == 0x434D {
+        super::calendar_sync::sign_in_async(super::calendar_sync::CalProvider::Microsoft);
+        return LRESULT(1);
+    }
+    if wp.0 == 0x4E50 {
+        super::notch::notch_ensure();
+        super::notch::notch_hotkey();
+        return LRESULT(1);
+    }
+    if wp.0 == 0x4E45 {
+        super::notch::notch_ensure();
+        super::notch::notch_enter_edit();
+        return LRESULT(1);
+    }
+    if wp.0 == 0x4358 {
+        super::calendar_sync::sign_out_all();
+        return LRESULT(1);
+    }
+    if wp.0 == 0x4359 {
+        super::calendar_sync::sync_async();
+        return LRESULT(1);
+    }
+    if let Some(s) = crate::reg::get_string(crate::reg::OUR_KEY, "SpaceSaid") {
+        crate::reg::delete_value(crate::reg::OUR_KEY, "SpaceSaid");
+        if !s.is_empty() {
+            super::toast::hk_toast(&s, 0xE7C4);
+        }
+    }
+    if !super::settings_reload::settings_reload() {
+        return LRESULT(1);
+    }
+    let ring2_on = NOTCH_ON.get() || WIDGETS.get();
+    if ring2_on {
+        set_timer(T_MEDIA, 3000);
+        crate::features::dock::media::media_tick();
+        super::calendar_sync::init_and_sync();
+    } else {
+        kill_timer(T_MEDIA);
+        kill_timer(T_MEDIA_FAST);
+    }
+    if NOTCH_ON.get() {
+        super::notifications::start(MSG.get());
+    }
+    crate::features::look::trial::begin();
+    super::island_host::drop_switched_off();
+    super::widgets::widgets_drop_switched_off();
+    let desktop = SHELL_MODE.get();
+    std::thread::spawn(move || crate::handlers::sync(desktop));
+    return LRESULT(1);
 }

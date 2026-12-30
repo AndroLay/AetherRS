@@ -5,11 +5,8 @@ pub mod explorer;
 pub mod packaged;
 
 use crate::shell::prelude::*;
-use std::ffi::c_void;
 use windows::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::Shell::{AssocQueryStringW, ShellExecuteW, ASSOCF_IS_PROTOCOL, ASSOCSTR_APPID};
-use windows::Win32::System::SystemInformation::GetTickCount64;
 use crate::wide::to_wide_z;
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
 

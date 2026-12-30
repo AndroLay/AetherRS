@@ -15,6 +15,7 @@ pub mod emoji;
 pub mod explorer_bar;
 pub mod game;
 pub mod glass;
+pub mod hotkeys;
 pub mod kbd;
 pub mod look;
 pub mod nectarlink;

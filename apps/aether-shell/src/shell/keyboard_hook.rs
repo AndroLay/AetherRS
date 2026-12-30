@@ -92,7 +92,7 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                         0xAE => APPCOMMAND_VOLUME_DOWN.0,
                         _ => APPCOMMAND_VOLUME_MUTE.0,
                     };
-                    vol_key_post(cmd);
+                    crate::shell::volume_keys::vol_key_post(cmd);
                 }
                 return LRESULT(1);
             }

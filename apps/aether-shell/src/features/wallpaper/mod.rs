@@ -7,6 +7,7 @@ pub mod live;
 pub mod picture;
 pub mod pills;
 pub mod programs;
+pub mod settings_watch;
 pub mod slideshow;
 pub mod stack;
 pub mod windows;
