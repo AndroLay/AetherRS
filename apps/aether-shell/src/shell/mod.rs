@@ -29,7 +29,6 @@ pub mod overlay;
 pub mod tasks_ui;
 pub mod app_watch;
 pub mod filesearch;
-pub mod printer_tray;
 pub mod icon_worker;
 pub mod barhide;
 pub mod mirror;

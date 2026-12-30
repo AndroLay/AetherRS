@@ -553,7 +553,7 @@ fn item_tooltip(it: &Item) -> String {
         IT_BELL => "Notifications".to_string(),
         super::state::IT_STAT | super::state::IT_WEATHER | super::state::IT_SPEED..=super::state::IT_TITLE => super::widgets::bar_widget_tip(it.ty),
         IT_USB => "Safely remove USB drive".to_string(),
-        super::state::IT_PRINTER => super::printer_tray::tooltip(),
+        super::state::IT_PRINTER => crate::features::printers::tooltip(),
         super::state::IT_KBD => crate::features::kbd::tip(),
         IT_TCLOCK | IT_CLOCK => long_date_text(),
         IT_MEDIA_MAIN => {
@@ -817,7 +817,7 @@ pub fn activate_item(idx: i32, middle: bool) {
         IT_CHEV => crate::features::tray::toggle(ax, ay),
         super::state::IT_STAT | super::state::IT_WEATHER | super::state::IT_SPEED..=super::state::IT_TITLE => super::widgets::bar_widget_click(it.ty, ax, ay),
         IT_USB => crate::features::usb::menu(ax, ay),
-        super::state::IT_PRINTER => super::printer_tray::printer_menu(ax, ay, false),
+        super::state::IT_PRINTER => crate::features::printers::menu(ax, ay, false),
         super::state::IT_KBD => crate::features::kbd::menu(ax, ay),
         IT_MEDIA_MAIN => focus_media_source(),
         IT_MEDIA_PREV => media_cmd(0, "dock"),

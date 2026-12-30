@@ -19,6 +19,7 @@ pub mod panel;
 pub mod panel_area;
 pub mod personal;
 pub mod power;
+pub mod printers;
 pub mod quick_settings;
 pub mod quiet;
 pub mod snap;

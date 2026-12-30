@@ -997,7 +997,7 @@ pub fn shutdown_app() {
             cell.set(HWINEVENTHOOK(std::ptr::null_mut()));
         }
     }
-    super::printer_tray::stop();
+    crate::features::printers::stop();
     let msg = MSG.get();
     if !msg.0.is_null() {
         let _ = unsafe { DeregisterShellHookWindow(msg) };
@@ -1562,7 +1562,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_DEVICECHANGE => {
             // a USB volume, printer, or device arrived or left (broadcast to top-level windows)
             let ev = wp.0 as u32;
-            super::printer_tray::on_device_change(ev, lp);
+            crate::features::printers::on_device_change(ev, lp);
             if ev != DBT_DEVICEARRIVAL && ev != DBT_DEVICEREMOVECOMPLETE {
                 return LRESULT(1);
             }
@@ -1603,7 +1603,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_W12_PRINTER_UPD => {
-            if super::printer_tray::on_update(wp) {
+            if crate::features::printers::on_update(wp) {
                 return LRESULT(0);
             }
             relayout();
@@ -1866,7 +1866,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         bar_hide_set: |v| super::barhide::BAR_HIDE.set(v),
         kbd_shown: crate::features::kbd::shown,
         balloon_click: windows_compat::taskbar_api::balloon_click,
-        printer_click: super::printer_tray::on_notif_click,
+        printer_click: crate::features::printers::on_notif_click,
         button_hidden: windows_compat::taskbar_api::button_hidden,
         all_progress: windows_compat::taskbar_api::all_progress,
         program_path: windows_compat::taskbar_api::program_path,
@@ -2267,7 +2267,7 @@ pub fn w_win_main() -> i32 {
     net_update();
     battery_update();
     crate::features::usb::refresh(false);
-    super::printer_tray::start(msg_hwnd);
+    crate::features::printers::start(msg_hwnd);
     volume_attach();
     menu_icons();
 

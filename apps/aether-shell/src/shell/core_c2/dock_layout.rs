@@ -513,7 +513,7 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
             (IT_USB, tray_w())
         }
         Part::Printer => {
-            if !super::printer_tray::should_show_icon() {
+            if !crate::features::printers::should_show_icon() {
                 return None;
             }
             (super::state::IT_PRINTER, tray_w() + sf(4.0))

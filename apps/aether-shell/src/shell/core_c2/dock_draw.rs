@@ -1347,8 +1347,7 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
         }
         IT_USB => glyph(0xE88E, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
         super::state::IT_PRINTER => {
-            let jobs = super::printer_tray::PRINTER_JOBS.load(std::sync::atomic::Ordering::Relaxed);
-            let prob = super::printer_tray::PRINTER_PROBLEM.load(std::sync::atomic::Ordering::Relaxed);
+            let (jobs, prob) = crate::features::printers::state();
             let col = if prob { rgba(240, 140, 48, 1.0) } else { pal.glyph };
             glyph(0xE749, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), col, 1.0);
             if jobs > 0 || prob {

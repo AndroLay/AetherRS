@@ -5,7 +5,7 @@
 //! - Active ONLY when AetherRS runs as the desktop (`SHELL_MODE == true`): in side-by-side and Apps-only modes,
 //!   Windows' own notifications and printer tray icon handle this so nothing appears twice.
 
-use super::prelude::*;
+use crate::shell::prelude::*;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -19,9 +19,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// Active queued print jobs across all printers (updated event-driven by the spooler watcher).
-pub static PRINTER_JOBS: AtomicU32 = AtomicU32::new(0);
+static JOBS: AtomicU32 = AtomicU32::new(0);
 /// True when any printer currently reports a problem (out of paper, jam, offline while printing, etc.).
-pub static PRINTER_PROBLEM: AtomicBool = AtomicBool::new(false);
+static PROBLEM: AtomicBool = AtomicBool::new(false);
 
 static WATCH_STARTED: AtomicBool = AtomicBool::new(false);
 static SLEEP_HELD: AtomicBool = AtomicBool::new(false);
@@ -37,8 +37,13 @@ const GUID_PRINTER_DEV: GUID = GUID::from_u128(0x28D78FAD_5A12_11D1_AE5B_0000F80
 const DBT_DEVTYP_DEVICEINTERFACE: u32 = 0x0000_0005;
 const DBT_DEVNODES_CHANGED: u32 = 0x0007;
 
+/// What the icon shows: documents that wait, and whether a printer needs attention.
+pub fn state() -> (u32, bool) {
+    (JOBS.load(Ordering::Relaxed), PROBLEM.load(Ordering::Relaxed))
+}
+
 /// Configured visibility of the taskbar printer icon: `"auto"` (default), `"always"`, `"off"`.
-pub fn icon_mode() -> String {
+fn icon_mode() -> String {
     let st = crate::ini::IniStore::new();
     st.get("shell", "printericon")
         .map(|s| s.trim().to_ascii_lowercase())
@@ -55,14 +60,13 @@ pub fn should_show_icon() -> bool {
     match icon_mode().as_str() {
         "off" => false,
         "always" => true,
-        _ => PRINTER_JOBS.load(Ordering::Relaxed) > 0 || PRINTER_PROBLEM.load(Ordering::Relaxed),
+        _ => JOBS.load(Ordering::Relaxed) > 0 || PROBLEM.load(Ordering::Relaxed),
     }
 }
 
 /// Tooltip text for the taskbar printer icon.
 pub fn tooltip() -> String {
-    let jobs = PRINTER_JOBS.load(Ordering::Relaxed);
-    let prob = PRINTER_PROBLEM.load(Ordering::Relaxed);
+    let (jobs, prob) = state();
     if prob && jobs > 0 {
         format!("Printers: {jobs} queued (needs attention)")
     } else if prob {
@@ -185,8 +189,8 @@ fn refresh_spool_state(msg_hwnd: isize) {
     if jobs > 0 {
         stay_awake_for_printing();
     }
-    let old_jobs = PRINTER_JOBS.swap(jobs, Ordering::Relaxed);
-    let old_prob = PRINTER_PROBLEM.swap(prob.is_some(), Ordering::Relaxed);
+    let old_jobs = JOBS.swap(jobs, Ordering::Relaxed);
+    let old_prob = PROBLEM.swap(prob.is_some(), Ordering::Relaxed);
     if (old_jobs == 0) != (jobs == 0) || old_prob != prob.is_some() || old_jobs != jobs {
         // Trigger a lightweight taskbar refresh on the UI thread.
         // SAFETY: posting a registered harmless wake message to our shell message window.
@@ -271,7 +275,7 @@ fn push_device_notif(aumid: &str, title: String, body: String) {
     crate::log::log(&format!("devices: {title} — {body}"));
     // SAFETY: only reads tick counter.
     let t = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
-    super::notifications::push_replacing_aumid(super::notch::NtNotif {
+    crate::shell::notifications::push_replacing_aumid(crate::shell::notch::NtNotif {
         app: "Printers & devices".into(),
         title,
         body,
@@ -350,7 +354,7 @@ fn wants_attention(p: &crate::printers::PrinterInfo) -> bool {
 }
 
 /// Left-click or right-click menu on the taskbar printer icon. It opens as soon as the printers have answered.
-pub fn printer_menu(ax: i32, ay: i32, right_click: bool) {
+pub fn menu(ax: i32, ay: i32, right_click: bool) {
     if MENU_BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -382,7 +386,7 @@ pub fn on_update(wp: WPARAM) -> bool {
         if data.asked.elapsed().as_secs() < 5 {
             show_menu(&data);
         } else {
-            super::hotkeys::hk_toast("The printer takes long to answer. Please try again", 0xE749);
+            crate::shell::hotkeys::hk_toast("The printer takes long to answer. Please try again", 0xE749);
         }
     }
     true
@@ -394,7 +398,7 @@ fn printer_do(work: impl FnOnce() -> Result<(), String> + Send + 'static) {
     let _ = std::thread::Builder::new().name("aether-print-do".into()).spawn(move || {
         if let Err(e) = work() {
             log(&format!("printer: refused: {e}"));
-            super::hotkeys::toast_from_thread(crate::lang::tr("The printer did not accept this").into_owned(), 0xE749);
+            crate::shell::hotkeys::toast_from_thread(crate::lang::tr("The printer did not accept this").into_owned(), 0xE749);
         }
         refresh_spool_state(msg);
     });
@@ -470,10 +474,10 @@ fn show_menu(data: &MenuData) {
 
     match cmd {
         0 => {}
-        CMD_SETTINGS => super::core_c3b::open_aether_settings(Some("--page=printers")),
+        CMD_SETTINGS => crate::shell::core_c3b::open_aether_settings(Some("--page=printers")),
         CMD_DRIVERS => {
             let exe = format!("{}\\aetheradmin.exe", DIR.borrow());
-            super::hotkeys::start_aside(&exe, Some("--page=devices".into()), None);
+            crate::shell::hotkeys::start_aside(&exe, Some("--page=devices".into()), None);
         }
         c if (CMD_TEST_BASE..CMD_PAUSE_BASE).contains(&c) => {
             if let Some(p) = printers.get(c - CMD_TEST_BASE) {
