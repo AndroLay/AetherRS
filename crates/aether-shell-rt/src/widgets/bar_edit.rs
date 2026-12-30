@@ -459,7 +459,7 @@ fn bar_shown(at: Option<usize>, second: bool, upper: Option<bool>) -> Vec<(f32, 
         };
         out.push((mid, a));
     }
-    out.sort_by_key(|o| o.1);
+    out.sort_few_by_key(|o| o.1);
     // Places as they are without the dragged part.
     out.into_iter().map(|(m, p)| (m, if at.is_some_and(|a| p > a) { p - 1 } else { p })).collect()
 }

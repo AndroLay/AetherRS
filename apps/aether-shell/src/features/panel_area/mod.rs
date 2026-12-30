@@ -7,8 +7,6 @@ use std::cell::RefCell;
 use crate::shell::pill_state::PanHitRec;
 use crate::shell::prelude::*;
 
-const NO_BOX: PanHitRec = PanHitRec { r: D2D_RECT_F { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }, id: 0 };
-
 /// What a content wants from its window. The window does it after the content has returned, so nothing of the content is
 /// in use any more.
 pub enum Ask {
@@ -23,32 +21,28 @@ pub enum Ask {
 }
 
 struct Area {
-    /// The first `PAN_N_HIT` count.
-    boxes: [PanHitRec; PAN_MAXHIT as usize],
+    /// At most `MAX_BOXES`; the memory stays for the next picture.
+    boxes: Vec<PanHitRec>,
     /// The box the button went down on, -1 = none.
     down: i32,
     asks: Vec<Ask>,
 }
 
-static AREA: SyncCell<RefCell<Area>> = SyncCell::new(RefCell::new(Area { boxes: [NO_BOX; PAN_MAXHIT as usize], down: -1, asks: Vec::new() }));
+const MAX_BOXES: usize = 512;
 
-fn count() -> usize {
-    PAN_N_HIT.get().clamp(0, PAN_MAXHIT) as usize
-}
+static AREA: SyncCell<RefCell<Area>> = SyncCell::new(RefCell::new(Area { boxes: Vec::new(), down: -1, asks: Vec::new() }));
 
 /// A new picture begins.
 pub fn clear() {
-    PAN_N_HIT.set(0);
+    AREA.borrow_mut().boxes.clear();
 }
 
 /// A click box in the content's own coordinates.
 pub fn pan_hit(l: f32, t: f32, r: f32, b: f32, id: i32) {
-    let n = PAN_N_HIT.get();
-    if n >= PAN_MAXHIT {
-        return;
+    let boxes = &mut AREA.borrow_mut().boxes;
+    if boxes.len() < MAX_BOXES {
+        boxes.push(PanHitRec { r: rf(l, t, r, b), id });
     }
-    AREA.borrow_mut().boxes[n as usize] = PanHitRec { r: rf(l, t, r, b), id };
-    PAN_N_HIT.set(n + 1);
 }
 
 /// Registers a click box and draws its hover/pressed layer.
@@ -68,17 +62,17 @@ pub fn pan_hit_at(x: i32, y: i32) -> i32 {
     let (x, y) = ((x - m) as f32, (y - m) as f32);
     let area = AREA.borrow();
     let over = |b: &&PanHitRec| x >= b.r.left && x < b.r.right && y >= b.r.top && y < b.r.bottom;
-    area.boxes[..count()].iter().rev().find(over).map_or(-1, |b| b.id)
+    area.boxes.iter().rev().find(over).map_or(-1, |b| b.id)
 }
 
 /// Where the box with this id is.
 pub fn box_of(id: i32) -> Option<D2D_RECT_F> {
-    AREA.borrow().boxes[..count()].iter().rev().find(|b| b.id == id).map(|b| b.r)
+    AREA.borrow().boxes.iter().rev().find(|b| b.id == id).map(|b| b.r)
 }
 
 /// All boxes, for a screen reader.
 pub fn boxes() -> Vec<PanHitRec> {
-    AREA.borrow().boxes[..count()].to_vec()
+    AREA.borrow().boxes.clone()
 }
 
 /// The box that is held down, -1 = none.
@@ -164,10 +158,10 @@ mod tests {
         assert!(!is_click(release(), 7), "and letting go does nothing more");
         assert!(!is_click(-1, -1));
 
-        for i in 0..PAN_MAXHIT + 5 {
+        for i in 0..MAX_BOXES as i32 + 5 {
             pan_hit(0.0, 0.0, 1.0, 1.0, i);
         }
-        assert_eq!(boxes().len(), PAN_MAXHIT as usize);
+        assert_eq!(boxes().len(), MAX_BOXES);
         clear();
 
         ask(Ask::Resize);

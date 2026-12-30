@@ -1,6 +1,7 @@
 ﻿// The menus of the taskbar and its programs, modes, and reloading the settings. Nothing here writes
 // `Winlogon\Shell`; shell_mode_configured only reads it.
 
+use aether_core::few::SortFew;
 use super::prelude::*;
 use super::hooks::arm_clock;
 
@@ -572,7 +573,7 @@ fn workspace_names() -> Vec<String> {
         .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
         .take(12)
         .collect();
-    v.sort_by_key(|n| n.to_lowercase());
+    v.sort_few_by_key(|n| n.to_lowercase());
     v
 }
 

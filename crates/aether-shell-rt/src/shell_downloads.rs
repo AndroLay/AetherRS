@@ -6,6 +6,7 @@
 //! One thread waits for a change in the Downloads folder and costs nothing until then. Only while something is being
 //! downloaded does it look once a second. The percentage is the one browsers report for their taskbar button.
 
+use aether_core::few::SortFew;
 use std::collections::BTreeSet;
 use std::os::windows::fs::MetadataExt;
 use std::path::PathBuf;
@@ -470,7 +471,7 @@ pub fn look_finished() {
                 (!hidden).then_some((m.modified().ok()?, name, m.len()))
             })
             .collect();
-        all.sort_by(|a, b| b.0.cmp(&a.0));
+        all.sort_few_by(|a, b| b.0.cmp(&a.0));
         let out = all
             .into_iter()
             .take(MOST_DONE)

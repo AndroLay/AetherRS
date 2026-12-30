@@ -1029,7 +1029,7 @@ fn x_todo(c: &mut Cx) {
         c.t("Nothing here yet. Click to add a task.", 12.0, REG, Al::L, [16.0, 48.0, r, 70.0], c.pal.sub);
     }
     // Open tasks first, each part in the order of the file.
-    list.sort_by_key(|t| t.done);
+    list.sort_few_by_key(|t| t.done);
     let room = (c.h / sf(1.0)) - 46.0;
     let rows = if list.len() as f32 * 27.0 <= room { list.len().max(1) } else { ((room - 26.0) / 27.0).floor().max(1.0) as usize };
     for (i, t) in list.iter().take(rows).enumerate() {

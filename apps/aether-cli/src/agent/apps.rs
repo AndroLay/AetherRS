@@ -1,6 +1,7 @@
 //! One table with everything agents can do in every app. The `aether` command, its help, the input checks and the
 //! MCP tools are all made from it. Most actions work without opening a window.
 
+use aether_core::few::SortFew;
 use crate::agent::actions::{self, existing, notify, Outcome};
 use crate::agent::json::Json;
 use crate::agent::link;
@@ -733,7 +734,7 @@ fn calendar_upcoming(q: &Json) -> Outcome {
             });
         }
     }
-    events.sort_by_key(|e| (e.date.year, e.date.month, e.date.day, !e.all_day, e.start_min));
+    events.sort_few_by_key(|e| (e.date.year, e.date.month, e.date.day, !e.all_day, e.start_min));
     let max = limit(q, 10);
     let rows = events
         .into_iter()

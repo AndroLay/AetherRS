@@ -1,6 +1,7 @@
 //! Headless `--agent-rpc` handlers served directly by `aethertaskmgr.exe`, `aethercleanup.exe`,
 //! and `aethersearch.exe` without pulling in `aether-cli` or any other cluster.
 
+use aether_core::few::SortFew;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -61,8 +62,8 @@ pub fn handle_taskmgr(op: &str, q: &Json) -> Outcome {
             let m = sample();
             let mut v: Vec<_> = m.procs.iter().filter(|p| p.pid > 4).collect();
             match text(q, "by").unwrap_or("cpu") {
-                "cpu" => v.sort_by(|a, b| b.cpu.total_cmp(&a.cpu)),
-                "memory" => v.sort_by_key(|p| std::cmp::Reverse(p.mem)),
+                "cpu" => v.sort_few_by(|a, b| b.cpu.total_cmp(&a.cpu)),
+                "memory" => v.sort_few_by_key(|p| std::cmp::Reverse(p.mem)),
                 x => return Err(format!("'{x}' is not cpu or memory")),
             }
             Ok(Json::obj([

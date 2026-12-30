@@ -5,6 +5,7 @@
 //!
 //! All file changes go through IFileOperation, so there are Windows progress/conflict dialogs and undo works (Ctrl+Z).
 
+use aether_core::few::SortFew;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -248,7 +249,7 @@ fn ingest_copy_journal() {
         UNDO_STACK.with(|s| {
             let mut st = s.borrow_mut();
             st.extend(parsed);
-            st.sort_by_key(|r| r.at_ms);
+            st.sort_few_by_key(|r| r.at_ms);
             if st.len() > 64 {
                 let drain = st.len() - 64;
                 st.drain(0..drain);

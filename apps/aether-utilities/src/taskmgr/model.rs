@@ -1,6 +1,7 @@
 //! Task Manager model: turns raw snapshots (`sys.rs`) into per-second rates, graph history, and grouped
 //! process rows (Apps / Background processes / Windows processes) like Windows 11 Task Manager.
 
+use aether_core::few::SortFew;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::Instant;
@@ -470,7 +471,7 @@ impl Model {
                         }
                     }
                     let mut engines: Vec<(String, f64)> = by_type.into_iter().map(|(k, v)| (k, v.min(100.0))).collect();
-                    engines.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                    engines.sort_few_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
                     g.util = engines.first().map_or(0.0, |e| e.1);
                     g.engines = engines;
                     g.dedicated_used = mem.iter().filter(|m| m.0.eq_ignore_ascii_case(&g.luid)).map(|m| m.1).sum();

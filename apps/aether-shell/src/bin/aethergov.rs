@@ -6,6 +6,7 @@
 
 #![allow(non_snake_case, dead_code)]
 
+use aether_core::few::SortFew;
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::fs::{self, OpenOptions};
@@ -545,7 +546,7 @@ fn cmd_scan() {
     for p in &procs {
         rows.push((p.private, p.pid, p.name.clone()));
     }
-    rows.sort_by(|a, b| b.0.cmp(&a.0));
+    rows.sort_few_by(|a, b| b.0.cmp(&a.0));
     println!("{:<28} {:>7} {:>7}  {:<7} {}", "Name", "PID", "MB", "Window", "Role");
     for (bytes, pid, name) in rows.iter().take(25) {
         let role = if *name == focus {

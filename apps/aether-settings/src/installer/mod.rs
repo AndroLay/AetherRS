@@ -6,6 +6,7 @@
 mod plan;
 mod view;
 mod window;
+use aether_core::few::SortFew;
 pub use plan::PROGRAMS;
 pub use view::{H as WINDOW_H, W as WINDOW_W};
 
@@ -738,7 +739,7 @@ pub fn prune_deploy_backups(dir: &Path, keep_per_bin: usize) {
         groups.entry(prefix.to_string()).or_default().push((mtime, path));
     }
     for files in groups.values_mut() {
-        files.sort_by(|a, b| b.0.cmp(&a.0));
+        files.sort_few_by(|a, b| b.0.cmp(&a.0));
         for (_, old) in files.iter().skip(keep_per_bin) {
             remove_or_defer(old);
         }
@@ -1351,7 +1352,7 @@ fn languages(src_dir: &Path) -> Vec<Language> {
             Some(Language { code, name, text: Some(text) })
         })
         .collect();
-    v.sort_by_key(|l| l.name.to_lowercase());
+    v.sort_few_by_key(|l| l.name.to_lowercase());
     v.insert(0, Language { code: "en".into(), name: "English".into(), text: None });
     v
 }

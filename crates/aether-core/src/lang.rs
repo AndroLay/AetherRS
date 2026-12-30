@@ -7,6 +7,7 @@
 //! A `{}` in the English line stands for a changing part ("Copied {} words = {} Wörter kopiert"). `{0}`, `{1}` in
 //! the translation put the parts in another order or leave one out.
 
+use crate::few::SortFew;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -134,7 +135,7 @@ fn parse(text: &str) -> Table {
     t.exact = exact;
     // The line with the most fixed text knows best.
     for v in t.open.values_mut() {
-        v.sort_by_key(|p| std::cmp::Reverse(p.parts.iter().map(String::len).sum::<usize>()));
+        v.sort_few_by_key(|p| std::cmp::Reverse(p.parts.iter().map(String::len).sum::<usize>()));
     }
     t
 }
@@ -378,7 +379,7 @@ pub fn list() -> Vec<(String, String)> {
             Some((code, name))
         })
         .collect();
-    v.sort_by_key(|l| l.1.to_lowercase());
+    v.sort_few_by_key(|l| l.1.to_lowercase());
     v.insert(0, ("en".into(), "English".into()));
     v
 }

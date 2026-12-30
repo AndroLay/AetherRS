@@ -1,6 +1,7 @@
 //! Lightweight local File Tags, Quick Look (`Space` instant preview), and Tab Session Restore for `aetherfiles`.
 //! Zero database overhead: persists tags in `%LOCALAPPDATA%\AetherRS\file-tags.ini` and tab session in `files-session.txt`.
 
+use aether_core::few::SortFew;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -300,7 +301,7 @@ pub fn list_tags() -> Vec<TagDef> {
             TagDef { name: name.clone(), color, count }
         })
         .collect();
-    out.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+    out.sort_few_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
     out
 }
 

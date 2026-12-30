@@ -1,6 +1,7 @@
 //! Updates of installed programs through the Windows Package Manager (winget), which is part of Windows 11.
 //! Its COM interface is used, not its command line: no window, no text to take apart, real progress.
 
+use aether_core::few::SortFew;
 use super::winget_api::Microsoft::Management::Deployment as wg;
 use super::fetch::{self, Got, Stop};
 use super::Work;
@@ -143,7 +144,7 @@ pub fn check() -> Result<Vec<AppUpdate>, String> {
     let _com = Com::start();
     let m = manager()?;
     let mut v: Vec<AppUpdate> = installed_any(&m)?.iter().filter_map(describe).collect();
-    v.sort_by_key(|a| a.name.to_lowercase());
+    v.sort_few_by_key(|a| a.name.to_lowercase());
     v.dedup_by(|a, b| a.id == b.id);
     Ok(v)
 }
@@ -158,7 +159,7 @@ pub fn known() -> Result<Vec<(String, String)>, String> {
         // Those only this PC knows have names such as "ARP\\Machine\\X64\\...".
         .filter(|(id, _)| !id.contains('\\') && fetch::plain(id))
         .collect();
-    v.sort_by_key(|a| a.1.to_lowercase());
+    v.sort_few_by_key(|a| a.1.to_lowercase());
     v.dedup_by(|a, b| a.0 == b.0);
     Ok(v)
 }

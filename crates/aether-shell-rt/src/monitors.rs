@@ -6,6 +6,7 @@
 //! - `1..N`: Specific 1-based monitor index from `EnumDisplayMonitors`
 //! Always degrades cleanly to primary monitor bounds if a monitor disconnects.
 
+use aether_core::few::SortFew;
 use windows::core::BOOL;
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -64,7 +65,7 @@ pub fn enumerate_monitors() -> Vec<MonitorBox> {
         list.push(MonitorBox { monitor: r, work: r, primary: true });
     }
     // Sort deterministically: primary first, then left-to-right, top-to-bottom.
-    list.sort_by(|a, b| {
+    list.sort_few_by(|a, b| {
         b.primary
             .cmp(&a.primary)
             .then_with(|| a.monitor.left.cmp(&b.monitor.left))

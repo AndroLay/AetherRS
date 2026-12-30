@@ -1,5 +1,6 @@
 //! Table contents for each page, sorting, input (click, keyboard, scroll), buttons, and the context menu.
 
+use aether_core::few::SortFew;
 use std::cmp::Ordering;
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
@@ -131,7 +132,7 @@ impl App {
             .filter(|(k, e)| (self.show_all_hist || e.is_app || e.cpu_secs >= 0.05) && (f.is_empty() || e.name.to_lowercase().contains(&f) || k.contains(&f)))
             .collect();
         let (sc, desc) = self.sort_of();
-        items.sort_by(|a, b| {
+        items.sort_few_by(|a, b| {
             let o = match sc {
                 1 => cmp_f(a.1.cpu_secs, b.1.cpu_secs),
                 3 => a.1.io_bytes.cmp(&b.1.io_bytes),
@@ -206,7 +207,7 @@ impl App {
         let mut groups = m.groups(&self.filter);
         let (sc, desc) = self.sort_of();
         let sort_key = cols.get(sc).map_or(0, |c| c.key);
-        groups.sort_by(|a, b| {
+        groups.sort_few_by(|a, b| {
             let o = match sort_key {
                 1 => a.pids.first().copied().unwrap_or(0).cmp(&b.pids.first().copied().unwrap_or(0)),
                 3 => cmp_f(a.cpu, b.cpu),
@@ -339,7 +340,7 @@ impl App {
             .filter(|p| f.is_empty() || format!("{} {} {}", p.name, p.pid, p.meta.desc).to_lowercase().contains(&f))
             .collect();
         let (sc, desc) = self.sort_of();
-        ps.sort_by(|a, b| {
+        ps.sort_few_by(|a, b| {
             let o = match sc {
                 1 => a.pid.cmp(&b.pid),
                 3 => a.meta.user.cmp(&b.meta.user),
@@ -390,7 +391,7 @@ impl App {
             .filter(|s| f.is_empty() || format!("{} {} {}", s.name, s.display, s.pid).to_lowercase().contains(&f))
             .collect();
         let (sc, desc) = self.sort_of();
-        sv.sort_by(|a, b| {
+        sv.sort_few_by(|a, b| {
             let o = match sc {
                 1 => a.pid.cmp(&b.pid),
                 2 => a.display.to_lowercase().cmp(&b.display.to_lowercase()),
@@ -423,7 +424,7 @@ impl App {
             .filter(|e| f.is_empty() || format!("{} {} {}", e.name, e.publisher, e.command).to_lowercase().contains(&f))
             .collect();
         let (sc, desc) = self.sort_of();
-        es.sort_by(|a, b| {
+        es.sort_few_by(|a, b| {
             let o = match sc {
                 1 => a.publisher.to_lowercase().cmp(&b.publisher.to_lowercase()),
                 2 => b.enabled.cmp(&a.enabled),
@@ -468,7 +469,7 @@ impl App {
             });
             if open {
                 let mut ps = ps;
-                ps.sort_by(|a, b| cmp_f(b.cpu, a.cpu).then(b.mem.cmp(&a.mem)));
+                ps.sort_few_by(|a, b| cmp_f(b.cpu, a.cpu).then(b.mem.cmp(&a.mem)));
                 for p in ps {
                     rows.push(Row {
                         id: format!("p:{}", p.pid),

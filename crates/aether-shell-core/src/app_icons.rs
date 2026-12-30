@@ -1,6 +1,7 @@
 //! The icon of a program. Many files have none: helpers of a larger program, and apps of the Store, whose picture lies
 //! beside them. Then the app itself, or the program they belong to, lends its own.
 
+use aether_core::few::SortFew;
 use std::path::{Path, PathBuf};
 use windows::core::PCWSTR;
 use windows::Win32::UI::WindowsAndMessaging::HICON;
@@ -96,7 +97,7 @@ fn neighbor(path: &str) -> Option<String> {
                 (fits && p.to_lowercase() != own).then(|| Some((f.metadata().ok()?.len(), p)))?
             })
             .collect();
-        near.sort_by_key(|f| std::cmp::Reverse(f.0));
+        near.sort_few_by_key(|f| std::cmp::Reverse(f.0));
         let found = near.into_iter().take(8).find(|(_, p)| has_icon(p) && (maker.is_none() || aether_core::pe_info::version_field(p, "CompanyName") == maker));
         if let Some((_, p)) = found {
             return Some(p);

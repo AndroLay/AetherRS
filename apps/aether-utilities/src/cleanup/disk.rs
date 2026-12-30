@@ -3,6 +3,7 @@
 //! directly. Typing filters. Files are shown in File Explorer; only extra copies of the same file can go to the Recycle Bin
 //! from here.
 
+use aether_core::few::SortFew;
 use super::growth::{self, Change};
 use super::map::{self, Kind};
 use super::twins;
@@ -63,7 +64,7 @@ pub fn lines(root: &map::Node, open: &std::collections::HashSet<Vec<usize>>, fil
     let mut out = Vec::new();
     go(root, &mut Vec::new(), open, &filter.to_lowercase(), &mut out);
     if !filter.is_empty() {
-        out.sort_by_key(|l| std::cmp::Reverse(map::at(root, &l.way).map_or(0, |n| n.bytes)));
+        out.sort_few_by_key(|l| std::cmp::Reverse(map::at(root, &l.way).map_or(0, |n| n.bytes)));
         out.truncate(500);
     }
     out

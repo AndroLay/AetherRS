@@ -13,6 +13,7 @@
 //! - Updates through SHChangeNotifyRegister (shell messages; an own ReadDirectoryChangesW once leaked requests and
 //!   froze the PC). Icons are arranged automatically.
 
+use aether_core::few::SortFew;
 use super::foreign_menu::NoMenu;
 use super::hotkeys::shell_open;
 use super::prelude::*;
@@ -352,7 +353,7 @@ fn enumerate() -> Vec<(String, String, *mut ITEMIDLIST, u32)> {
     }
     tell_left_out(left_out);
     // System icons first (like Explorer), then by name.
-    out.sort_by(|a, b| {
+    out.sort_few_by(|a, b| {
         let va = a.1.starts_with("::");
         let vb = b.1.starts_with("::");
         vb.cmp(&va).then_with(|| {
@@ -1307,7 +1308,7 @@ enum DeskSortKey {
 fn desk_icons_sort_by(key: DeskSortKey) {
     let slots_copy = {
         let mut st = DESK_STATE.borrow_mut();
-        st.icons.sort_by(|a, b| {
+        st.icons.sort_few_by(|a, b| {
             // Keep folders grouped first (Windows Explorer convention) for Name/Type.
             let af = a.is_folder();
             let bf = b.is_folder();

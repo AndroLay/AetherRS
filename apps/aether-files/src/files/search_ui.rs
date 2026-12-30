@@ -7,6 +7,7 @@
 //! (content.rs) adds the file types Windows cannot look into.
 //! (Until 2026-12-22 results came from our own index through IExplorerBrowser::FillFromObject, which fails here.)
 
+use aether_core::few::SortFew;
 use windows::core::{w, HSTRING, PCWSTR};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -295,7 +296,7 @@ fn split_filters(text: &str) -> (String, Vec<&'static str>) {
     let mut on = Vec::new();
     // Longest first, so "size:>100MB" is not read as "size:>10MB" plus leftovers.
     let mut all: Vec<&'static str> = FILTERS.iter().map(|f| f.3).collect();
-    all.sort_by_key(|f| std::cmp::Reverse(f.len()));
+    all.sort_few_by_key(|f| std::cmp::Reverse(f.len()));
     for f in all {
         let pat = format!(" {f} ");
         if let Some(i) = rest.to_ascii_lowercase().find(&pat.to_ascii_lowercase()) {

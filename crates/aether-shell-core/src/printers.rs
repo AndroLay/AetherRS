@@ -4,6 +4,7 @@
 //! with zero external runtime dependencies. Never adds a network printer or installs a driver without explicit
 //! user action, and never prints a test page unless requested.
 
+use aether_core::few::SortFew;
 use std::ffi::c_void;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -488,7 +489,7 @@ pub fn list_printers() -> Vec<PrinterInfo> {
         });
     }
     // Problems and active queues first, then default printer, then alphabetical.
-    out.sort_by(|a, b| {
+    out.sort_few_by(|a, b| {
         b.has_problem
             .cmp(&a.has_problem)
             .then_with(|| (b.jobs > 0).cmp(&(a.jobs > 0)))
@@ -729,7 +730,7 @@ pub fn list_previous_printers() -> Vec<(String, String)> {
         }
     }
     let _ = unsafe { SetupDiDestroyDeviceInfoList(hall) };
-    out.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+    out.sort_few_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
     out
 }
 
@@ -772,7 +773,7 @@ pub fn detect_vendor_apps() -> Vec<(String, PathBuf)> {
     for d in &dirs {
         walk(d, 0, &mut found, &mut seen);
     }
-    found.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+    found.sort_few_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
     found
 }
 

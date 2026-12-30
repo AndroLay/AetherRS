@@ -4,6 +4,7 @@
 //! between Windows' reported `EstimatedSize` and the measured actual disk size of dedicated
 //! `InstallLocation` folders so users can see what really takes up space.
 
+use aether_core::few::SortFew;
 use std::collections::HashSet;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -197,6 +198,6 @@ pub fn scan_installed_apps() -> Vec<InstalledAppSize> {
         }
     }
 
-    apps.sort_by(|a, b| b.sort_bytes().cmp(&a.sort_bytes()).then_with(|| a.name.cmp(&b.name)));
+    apps.sort_few_by(|a, b| b.sort_bytes().cmp(&a.sort_bytes()).then_with(|| a.name.cmp(&b.name)));
     apps
 }

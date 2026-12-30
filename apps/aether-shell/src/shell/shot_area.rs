@@ -8,6 +8,7 @@
 //! Painting is double-buffered (one off-screen bitmap per update), so dragging never flashes, and
 //! everything runs per-monitor DPI aware, so captures keep the screen's real pixels.
 
+use aether_core::few::SortFew;
 use super::hotkeys::hk_publish_shot_ex;
 use super::prelude::*;
 use aether_core::canvas::{Canvas, Color as CColor, Font as CFont, Rect as CRect};
@@ -941,7 +942,7 @@ fn mask_outside(px: &mut [u8], w: i32, h: i32, pts: &[(i32, i32)], ox: i32, oy: 
                 xs.push(a.0 + (fy - a.1) / (b.1 - a.1) * (b.0 - a.0));
             }
         }
-        xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        xs.sort_few_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let row = &mut px[(y * w * 4) as usize..((y + 1) * w * 4) as usize];
         let mut inside_spans = xs.chunks_exact(2).map(|c| (c[0], c[1])).peekable();
         let mut span = inside_spans.next();

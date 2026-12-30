@@ -1,5 +1,6 @@
 //! Media Player v2 helpers: `.m3u/.m3u8` playlists, `.srt/.vtt` subtitles, and local library scan.
 
+use aether_core::few::SortFew;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -246,7 +247,7 @@ pub fn parse_subtitles(raw: &str) -> Vec<SubCue> {
             cues.push(SubCue { start: a, end: b, text: body });
         }
     }
-    cues.sort_by(|x, y| x.start.total_cmp(&y.start));
+    cues.sort_few_by(|x, y| x.start.total_cmp(&y.start));
     cues
 }
 
@@ -391,7 +392,7 @@ pub fn scan_library_with_folders(extra: &[String]) -> (Vec<String>, Vec<(String,
             }
         }
     }
-    out.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
+    out.sort_few_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
 
     let mut counts: BTreeMap<String, (String, String, usize)> = BTreeMap::new();
     for item in &out {
@@ -424,6 +425,6 @@ pub fn scan_library_with_folders(extra: &[String]) -> (Vec<String>, Vec<(String,
             }
         }
     }
-    folders.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase())));
+    folders.sort_few_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase())));
     (out, folders)
 }

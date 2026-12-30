@@ -4,6 +4,7 @@
 //!
 //! Works 100% standalone without AetherRS shell or explorer.exe, using minimal memory.
 
+use aether_core::few::SortFew;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -222,7 +223,7 @@ fn load_fs_children(dir: &str) -> Vec<TreeNode> {
         let full = e.path().to_string_lossy().into_owned();
         dirs.push((name, full));
     }
-    dirs.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+    dirs.sort_few_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
     dirs.into_iter()
         .map(|(label, path)| {
             let has_children = dir_has_subdirs(&path);
@@ -330,7 +331,7 @@ fn load_shell_children(parent_bytes: &[u8], is_this_pc: bool) -> Vec<TreeNode> {
     }
     // Sort This PC nicely: local/removable drives first (by drive letter), then MTP/USB phones & virtual devices
     if is_this_pc {
-        out.sort_by(|a, b| {
+        out.sort_few_by(|a, b| {
             let a_drv = a.path.as_deref().is_some_and(|p| p.len() <= 3 && p.ends_with('\\'));
             let b_drv = b.path.as_deref().is_some_and(|p| p.len() <= 3 && p.ends_with('\\'));
             b_drv
@@ -338,7 +339,7 @@ fn load_shell_children(parent_bytes: &[u8], is_this_pc: bool) -> Vec<TreeNode> {
                 .then_with(|| a.path.as_deref().unwrap_or(&a.label).to_ascii_lowercase().cmp(&b.path.as_deref().unwrap_or(&b.label).to_ascii_lowercase()))
         });
     } else {
-        out.sort_by(|a, b| a.label.to_ascii_lowercase().cmp(&b.label.to_ascii_lowercase()));
+        out.sort_few_by(|a, b| a.label.to_ascii_lowercase().cmp(&b.label.to_ascii_lowercase()));
     }
     out
 }

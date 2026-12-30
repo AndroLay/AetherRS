@@ -3,6 +3,7 @@
 //! centered Win11 Mica "Open with" picker with live search, smooth draggable scrolling,
 //! and "Always" / "Just once" actions.
 
+use aether_core::few::SortFew;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -1687,7 +1688,7 @@ pub fn enumerate_handlers(file_path: &Path) -> Vec<AssocApp> {
     }
     append_installed_apps(&ext, &mut rec, &mut other, &mut seen);
 
-    other.sort_by(|a, b| a.ui_name.to_ascii_lowercase().cmp(&b.ui_name.to_ascii_lowercase()));
+    other.sort_few_by(|a, b| a.ui_name.to_ascii_lowercase().cmp(&b.ui_name.to_ascii_lowercase()));
     rec.extend(other);
     rec
 }

@@ -1,5 +1,6 @@
 //! The sound page: which device plays, and the volume of every program.
 
+use aether_core::few::SortFew;
 use std::rc::Rc;
 
 use windows::core::{Interface, PCWSTR};
@@ -260,7 +261,7 @@ pub fn refresh() {
         }
     }
     // Sort: active real apps first, then idle real apps alphabetically, with System Sounds clearly separated at bottom.
-    apps.sort_by(|a, b| {
+    apps.sort_few_by(|a, b| {
         a.is_system
             .cmp(&b.is_system)
             .then_with(|| b.active.cmp(&a.active))

@@ -4,6 +4,7 @@
 //!
 //! It costs nothing until a screen reader (or another helper) asks for the first time.
 
+use crate::few::SortFew;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -130,7 +131,7 @@ pub fn read(mut items: Vec<Item>, written: &[(String, Area)], split: f32) -> Vec
         }
     }
     let place = |i: &Item| (i.at[2] > split, (i.at[1] / 6.0) as i32, i.at[0] as i32);
-    items.sort_by_key(place);
+    items.sort_few_by_key(place);
     items.dedup_by_key(|i| i.id);
     items
 }

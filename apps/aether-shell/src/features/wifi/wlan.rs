@@ -1,6 +1,7 @@
 //! Asks Windows about the Wi-Fi: the connection, the networks nearby, the address. Runs on the worker, except
 //! `current_ssid`.
 
+use aether_core::few::SortFew;
 use std::cell::Cell;
 use std::ffi::{c_void, CStr};
 
@@ -322,5 +323,5 @@ pub(super) fn read(h: HANDLE, g: &GUID, r: &mut Found) {
         wlan_free_memory(al as *const c_void);
     }
     // strongest first (a stable sort)
-    r.net.sort_by(|a, b| b.sig.cmp(&a.sig));
+    r.net.sort_few_by(|a, b| b.sig.cmp(&a.sig));
 }

@@ -2,6 +2,7 @@
 //! All scanning and cleanup runs on a background thread (never blocks the UI thread) and delegates
 //! strictly to `crate::cleanup::scan` (which enforces `is_protected_root` and reports real freed/skipped counts).
 
+use aether_core::few::SortFew;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -114,7 +115,7 @@ pub fn scan_async() {
                         .collect()
                 })
                 .unwrap_or_default();
-            top_apps.sort_by(|a, b| b.1.cmp(&a.1));
+            top_apps.sort_few_by(|a, b| b.1.cmp(&a.1));
             top_apps.truncate(6);
 
             let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());

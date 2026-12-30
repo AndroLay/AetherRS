@@ -622,6 +622,7 @@ pub fn mica_restore_wallpaper() {
 // ---------------------------------------------------------------------------
 
 /// The widget being pressed or dragged; -1 = none.
+use aether_core::few::SortFew;
 pub use super::pill_state::{layer_present, WG_PILL};
 pub static DRAG_PILL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static DRAG_FROM: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
@@ -1011,7 +1012,7 @@ pub fn compute_mac_dock_layout(pi: i32, fw: f32, fh: f32) -> Option<MacDockLayou
     let n = NITEMS.get().max(0) as usize;
     let mut own: Vec<(i32, Item)> =
         ITEMS.borrow().iter().take(n).enumerate().filter(|(_, it)| it.pill == pi).map(|(i, it)| (i as i32, *it)).collect();
-    own.sort_by(|a, b| a.1.dx.total_cmp(&b.1.dx));
+    own.sort_few_by(|a, b| a.1.dx.total_cmp(&b.1.dx));
 
     let gain = if super::state::DOCK_MAG_PILL.get() == pi { super::state::DOCK_MAG_GAIN.get().clamp(0.0, 1.0) } else { 0.0 };
     let at = super::state::DOCK_MAG_X.get();
@@ -1644,7 +1645,7 @@ pub fn render_pill(h: HWND, pi: i32) {
             let v = ITEMS.borrow();
             v.iter().take(NITEMS.get().max(0) as usize).filter(|i| i.pill == pi).map(|i| (i.ty, i.dx, i.w)).collect()
         };
-        on_it.sort_by(|a, b| a.1.total_cmp(&b.1));
+        on_it.sort_few_by(|a, b| a.1.total_cmp(&b.1));
         bar_shape(pi, rf(0.0, 0.0, fw, fh), rad, &on_it);
     } else {
         surface(0.0, 0.0, fw, fh, rad, pal.veil);

@@ -1,5 +1,6 @@
 //! Media files: supported types, folder scanning, tags (title, artist, album, duration), and album art.
 
+use aether_core::few::SortFew;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -131,8 +132,8 @@ pub fn folder_media(dir: &str) -> Vec<String> {
                 _ => {}
             }
         }
-        files.sort_by(|a, b| logical_cmp(name_of(a), name_of(b)));
-        dirs.sort_by(|a, b| logical_cmp(name_of(a), name_of(b)));
+        files.sort_few_by(|a, b| logical_cmp(name_of(a), name_of(b)));
+        dirs.sort_few_by(|a, b| logical_cmp(name_of(a), name_of(b)));
         for f in files {
             if out.len() >= MAX {
                 return;

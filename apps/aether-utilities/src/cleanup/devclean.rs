@@ -5,6 +5,7 @@
 //! `*.csproj`, `build.gradle`, `pyproject.toml`, etc.) and checked for recent activity so active
 //! projects are clearly flagged and never auto-checked.
 
+use aether_core::few::SortFew;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -290,7 +291,7 @@ pub fn scan_dev_targets(custom_root: Option<&Path>) -> Vec<DevTarget> {
             checked: false,
         });
     }
-    out.sort_by(|a, b| b.bytes.cmp(&a.bytes));
+    out.sort_few_by(|a, b| b.bytes.cmp(&a.bytes));
     out
 }
 

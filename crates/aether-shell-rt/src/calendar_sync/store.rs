@@ -1,5 +1,6 @@
 //! What is known about the calendars, and the questions the calendar, the notch and the widgets ask.
 
+use aether_core::few::SortFew;
 use aether_ical::{format_countdown, next_upcoming, parse_ics, CalDate, CalEvent};
 
 use super::{current_utc_offset_min, notch_alerts_enabled, today_and_min, ConnectedProviders, STORE};
@@ -81,7 +82,7 @@ pub(super) fn merged(
     for raw in ics_blobs {
         merged.extend(parse_ics(raw, off, win_a, win_b));
     }
-    merged.sort_by(|a, b| {
+    merged.sort_few_by(|a, b| {
         a.date
             .cmp(&b.date)
             .then_with(|| b.all_day.cmp(&a.all_day))

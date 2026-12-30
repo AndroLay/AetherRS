@@ -4,6 +4,7 @@
 //! Uses Windows 10/11 built-in Direct2D 1.3 (`ID2D1DeviceContext5::CreateSvgDocument`) over a WIC
 //! bitmap target — zero external SVG crates and works without a hardware GPU.
 
+use aether_core::few::SortFew;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -230,7 +231,7 @@ pub fn convert_linux_icon_theme(
     for dir in search_dirs {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
-        entries.sort();
+        entries.sort_few();
         for p in entries {
             if chosen.len() >= MAX_ICONS {
                 break;

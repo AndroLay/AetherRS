@@ -6,6 +6,7 @@
 //!
 //! The password goes to Windows only. It is not logged or stored, and it is overwritten in memory after use.
 
+use aether_core::few::SortFew;
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
@@ -282,7 +283,7 @@ fn read(w: &Wlan) -> Result<Vec<Net>, &'static str> {
             merge(&mut out, net);
         }
         wl_free(l.cast());
-        out.sort_by_key(|n| (!n.connected, n.profile.is_empty(), std::cmp::Reverse(n.signal)));
+        out.sort_few_by_key(|n| (!n.connected, n.profile.is_empty(), std::cmp::Reverse(n.signal)));
         Ok(out)
     }
 }

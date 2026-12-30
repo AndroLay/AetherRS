@@ -1,5 +1,6 @@
 //! The file next to settings.ini that keeps the notifications and what was put away over a restart.
 
+use aether_core::few::SortFew;
 use std::sync::Mutex;
 
 use super::state::*;
@@ -177,7 +178,7 @@ pub fn save_now() {
         return;
     };
     let mut dismissed: Vec<String> = dismissed.into_iter().collect();
-    dismissed.sort();
+    dismissed.sort_few();
     if history_write_atomic(&history_path(), &history_encode(&recs, &dismissed)).is_err() {
         with(|s| s.unsaved = true); // tried again after the pause
     }

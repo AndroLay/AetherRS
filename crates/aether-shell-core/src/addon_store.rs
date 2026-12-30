@@ -8,6 +8,7 @@
 //! - Offline-first: local `.aetheraddon` / `.aetherpack` / `.aethertheme` install, rollback, removal, and built-in
 //!   catalog work fully without internet access; optional gallery sync honors `revoked.json`.
 
+use aether_core::few::SortFew;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -470,7 +471,7 @@ pub fn list_installed_in(root: &Path) -> Vec<(AddonManifest, bool)> {
             }
         }
     }
-    out.sort_by(|a, b| a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase()));
+    out.sort_few_by(|a, b| a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase()));
     out
 }
 

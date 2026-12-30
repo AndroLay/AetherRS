@@ -5,6 +5,7 @@
 //! is put where the package manager looks before it downloads. It checks the file again, installs it, and removes it; when
 //! anything here doesn't work out, it downloads as before.
 
+use aether_core::few::SortFew;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -151,7 +152,7 @@ pub fn find_winget_exe() -> Option<PathBuf> {
                 .map(|p| p.join("winget.exe"))
                 .filter(|p| p.is_file())
                 .collect();
-            candidates.sort();
+            candidates.sort_few();
             if let Some(latest) = candidates.pop() {
                 return Some(latest);
             }

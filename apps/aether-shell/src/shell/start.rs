@@ -1,4 +1,5 @@
 //! The Start menu's data: the index of programs, all apps, searching, right-click menus and the results' icons.
+use aether_core::few::SortFew;
 use aether_shell_core::menu_link::What;
 use std::ffi::c_void;
 use std::collections::HashSet;
@@ -814,7 +815,7 @@ pub fn st_all_apps_ensure() {
             list.push((key, StAllAppRef { kind: 1, reference: i as i32 }));
         }
     }
-    list.sort_by(|a, b| {
+    list.sort_few_by(|a, b| {
         a.0.cmp(&b.0)
             .then(a.1.kind.cmp(&b.1.kind))
             .then(a.1.reference.cmp(&b.1.reference))
@@ -1172,7 +1173,7 @@ fn used_note(name: &str) {
             Some(u) => (u.1, u.2) = (u.1.saturating_add(1), today()),
             None => v.push((low, 1, today())),
         }
-        v.sort_by_key(|u| std::cmp::Reverse((u.2, u.1)));
+        v.sort_few_by_key(|u| std::cmp::Reverse((u.2, u.1)));
         v.truncate(USED_MAX);
         v.iter().map(|u| format!("{}|{}|{}", u.0, u.1, u.2)).collect::<Vec<_>>().join("\n")
     });

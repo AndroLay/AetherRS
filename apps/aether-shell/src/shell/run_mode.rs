@@ -2,6 +2,7 @@
 //! Windows Run dialog stays as a fallback).
 //! The history is kept in HKCU\Software\AetherRS `RunHistory` (one per line, newest first, at most 25).
 
+use aether_core::few::SortFew;
 use super::prelude::*;
 use crate::query::{w12_query_classify, W12Q_CMD};
 use windows::Win32::Storage::FileSystem::{
@@ -123,8 +124,8 @@ fn path_candidates(base: &str) -> Vec<String> {
         }
         let _ = FindClose(hf);
     }
-    dirs.sort_by_key(|s| s.to_lowercase());
-    files.sort_by_key(|s| s.to_lowercase());
+    dirs.sort_few_by_key(|s| s.to_lowercase());
+    files.sort_few_by_key(|s| s.to_lowercase());
     dirs.into_iter()
         .chain(files)
         .map(|n| format!("{head}{dir}{n}"))

@@ -5,6 +5,7 @@
 //! - Result is cached in `CUR` (one track at a time) and the UI is notified via `WM_W12_LYRIC`.
 //! - Only synced LRC lyrics (`syncedLyrics`) are used; tracks without an artist (e.g. videos) are skipped.
 
+use aether_core::few::SortFew;
 use std::ffi::c_void;
 use std::sync::Mutex;
 
@@ -445,7 +446,7 @@ fn parse_lrc(s: &str) -> Vec<(i64, String)> {
             out.push((t, text.clone()));
         }
     }
-    out.sort_by_key(|x| x.0);
+    out.sort_few_by_key(|x| x.0);
     out
 }
 

@@ -1,6 +1,7 @@
 //! Windows services: list (EnumServicesStatusEx), start, stop, restart. Changing services requires
 //! administrator rights; the error message suggests restarting as administrator.
 
+use aether_core::few::SortFew;
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::System::Services::*;
 
@@ -54,7 +55,7 @@ pub fn list() -> Vec<Service> {
         }
         let _ = CloseServiceHandle(scm);
     }
-    out.sort_by_key(|a| a.name.to_lowercase());
+    out.sort_few_by_key(|a| a.name.to_lowercase());
     out
 }
 

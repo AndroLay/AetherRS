@@ -19,7 +19,7 @@ pub fn draw_all(dir: &str, light: bool) {
         if unsafe { rt.BindDC(MEMDC.get(), &br) }.is_err() {
             return;
         }
-        PAN_N_HIT.set(0);
+        crate::features::panel_area::clear();
         unsafe {
             rt.BeginDraw();
             rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));

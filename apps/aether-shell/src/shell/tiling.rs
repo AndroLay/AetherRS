@@ -5,6 +5,7 @@
 //! another swaps the two; dragging the edge between the large window and the others moves that edge. Left out are windows
 //! with a fixed size, programs with a place of their own (window rules), and windows the user took out.
 
+use aether_core::few::SortFew;
 use super::prelude::*;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
@@ -172,7 +173,7 @@ pub fn arrange() {
     SAVED_RECTS.borrow_mut().retain(|(w, _)| alive(*w));
     let here: Vec<(isize, isize)> = all.into_iter().filter(|w| front.contains(w)).map(|w| (w, screen_of(w))).collect();
     let mut screens: Vec<isize> = here.iter().map(|h| h.1).collect();
-    screens.sort_unstable();
+    screens.sort_few();
     screens.dedup();
     for m in screens {
         let mine: Vec<HWND> = here.iter().filter(|h| h.1 == m).take(MOST).map(|h| HWND(h.0 as *mut _)).collect();

@@ -4,6 +4,7 @@
 //!
 //! On the disk each is a theme file and a small list beside it, in the folder `workspaces`.
 
+use aether_core::few::SortFew;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -47,7 +48,7 @@ pub fn names() -> Vec<String> {
         .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
         .take(MOST)
         .collect();
-    v.sort_by_key(|n| n.to_lowercase());
+    v.sort_few_by_key(|n| n.to_lowercase());
     v
 }
 

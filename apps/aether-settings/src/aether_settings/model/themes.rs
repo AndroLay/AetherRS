@@ -4,6 +4,7 @@
 //! safe: a line counts only when it names a setting from `LOOK` with a value that setting really has. Everything else is
 //! ignored, so a theme can never start a program, name a file, or change how Windows works.
 
+use aether_core::few::SortFew;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -480,7 +481,7 @@ pub fn refresh() {
             Some((t, Some(p), seen))
         })
         .collect();
-    own.sort_by_key(|(t, ..)| (t.name != PREVIOUS, t.name.to_lowercase()));
+    own.sort_few_by_key(|(t, ..)| (t.name != PREVIOUS, t.name.to_lowercase()));
     let mut all: Vec<_> = built_in().into_iter().map(|t| (t, None, None)).collect();
     all.append(&mut own);
     let looks = all.iter().map(|(t, _, seen)| std::sync::Arc::new(Look::of(t, seen.clone()))).collect();

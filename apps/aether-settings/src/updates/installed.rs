@@ -1,6 +1,7 @@
 //! What is installed on this PC, and removing it: always with the uninstaller of the app or with Windows, never by deleting
 //! its folder.
 
+use aether_core::few::SortFew;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -167,8 +168,8 @@ pub fn sorted(mut v: Vec<App>, by: Order) -> Vec<App> {
     v.sort_by_cached_key(|a| a.name.to_lowercase());
     match by {
         Order::Name => {}
-        Order::Size => v.sort_by_key(|a| std::cmp::Reverse(a.size)),
-        Order::Newest => v.sort_by(|a, b| b.date.cmp(&a.date)),
+        Order::Size => v.sort_few_by_key(|a| std::cmp::Reverse(a.size)),
+        Order::Newest => v.sort_few_by(|a, b| b.date.cmp(&a.date)),
     }
     v
 }

@@ -5,6 +5,7 @@
 //! Reading all names takes some seconds, so it happens once for each version and language of Windows, beside the window,
 //! and only when somebody searches or opens the page. After that a small file has them.
 
+use aether_core::few::SortFew;
 use super::schema::{act, keep, Act, Item};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -79,10 +80,10 @@ fn make() -> Vec<Entry> {
         .filter(|e| e.file_name().to_string_lossy().starts_with("AllSystemSettings"))
         .filter_map(|e| Some((e.metadata().ok()?.len(), e.path())))
         .collect();
-    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    files.sort_few_by_key(|f| std::cmp::Reverse(f.0));
     let found = files.iter().filter_map(|f| std::fs::read_to_string(&f.1).ok()).map(|x| parse(&x)).find(|l| !l.is_empty()).unwrap_or_default();
     let mut out: Vec<Entry> = found.into_iter().filter_map(|(name, page)| Some((text_of(&name)?, page))).collect();
-    out.sort_by_key(|e| e.0.to_lowercase());
+    out.sort_few_by_key(|e| e.0.to_lowercase());
     // Windows lists many settings twice, with other words to search for.
     out.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0) && a.1 == b.1);
     out

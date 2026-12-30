@@ -46,6 +46,7 @@ Where everything is: [docs/REPO_MAP.md](docs/REPO_MAP.md). Why it is built like 
 - Keep `crates/aether-schema` 100% pure Rust (zero `windows` crate dependency).
 - Never import across Layer 2 `apps/aether-*` clusters; lift shared primitives to the appropriate Layer 0/1 crate in `crates/`.
 - Never add heavy external crates or WebView/Electron dependencies.
+- Sort short lists with `sort_few_by` (`aether_core::few`): the standard library's sort adds 3 to 4 KB to the program for every type.
 
 Apps can be started next to an installed AetherRS. Be careful with `aethershell` and `aetherboot`: they are the desktop
 itself. Try changes to them in a virtual machine, and read [how to get Windows' desktop back](docs/RECOVERY.md) first.

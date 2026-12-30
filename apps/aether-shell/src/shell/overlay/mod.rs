@@ -1,6 +1,7 @@
 //! Shell mode: Alt+Tab (SWITCH) and Task View (TV). Three windows are made when it opens and destroyed afterwards:
 //! OV_BG (wallpaper, only Task View), OV_UI (layered, takes mouse and keyboard), OV_TH (DWM thumbnails, clicks pass
 //! through, on top).
+use aether_core::few::SortFew;
 use super::prelude::*;
 use windows::Win32::Graphics::Dwm::{
     DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail,
@@ -113,7 +114,7 @@ fn sw_group_items() {
     }
     // Keep EVERY window's own card AND show the snap group's card next to them (like Windows 11), so that the user
     // can pick one program OR the whole group.
-    group_cards.sort_by(|a, b| b.0.cmp(&a.0));
+    group_cards.sort_few_by(|a, b| b.0.cmp(&a.0));
     for (pos, gcard) in group_cards {
         // The group of the window in front stands behind the two windows used last: a short Alt+Tab goes to the other
         // window, not to the one that is in front already.

@@ -2,6 +2,7 @@
 //! Enabled/disabled state is stored in `Explorer\StartupApproved\...` (even first byte = enabled), exactly
 //! like Windows Task Manager, so both read each other's changes.
 
+use aether_core::few::SortFew;
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{ERROR_SUCCESS, FILETIME};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
@@ -149,7 +150,7 @@ pub fn list() -> Vec<Entry> {
             out.push(make(name, p.clone(), p, en, common, "StartupFolder", src));
         }
     }
-    out.sort_by_key(|a| a.name.to_lowercase());
+    out.sort_few_by_key(|a| a.name.to_lowercase());
     out
 }
 

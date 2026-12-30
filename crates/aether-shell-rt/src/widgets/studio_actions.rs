@@ -120,7 +120,7 @@ fn studio_styles_load() -> Vec<StyleCard> {
     let store = std::path::PathBuf::from(DIR.borrow().as_str()).join("store");
     for (sub, mine) in [("dock", true), ("community", false)] {
         let mut dirs: Vec<_> = std::fs::read_dir(store.join(sub)).into_iter().flatten().flatten().map(|e| e.path()).collect();
-        dirs.sort();
+        dirs.sort_few();
         for dir in dirs {
             let file = dir.join(dock_style::FILE);
             if out.len() >= MOST || !std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= dock_style::LARGEST as u64) {

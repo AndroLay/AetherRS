@@ -3,6 +3,7 @@
 //! How time is shown and the time zone belong to the person and are changed directly. The clock of the PC belongs to
 //! everybody: for that Windows asks for an administrator, only at the moment it is used (`run_admin` is that part).
 
+use aether_core::few::SortFew;
 use std::sync::OnceLock;
 
 use windows::core::{w, PCWSTR};
@@ -102,7 +103,7 @@ pub fn zones() -> &'static [Zone] {
             let name = display_name(&key).unwrap_or_else(|| from_wide(&z.StandardName));
             out.push(Zone { key, name, minutes: -z.Bias, info: z });
         }
-        out.sort_by(|a, b| a.minutes.cmp(&b.minutes).then_with(|| a.name.cmp(&b.name)));
+        out.sort_few_by(|a, b| a.minutes.cmp(&b.minutes).then_with(|| a.name.cmp(&b.name)));
         out
     })
 }

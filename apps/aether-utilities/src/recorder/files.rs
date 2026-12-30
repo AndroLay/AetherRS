@@ -1,5 +1,6 @@
 //! Files of the Sound Recorder: where recordings are, their names, and the texts shown for them.
 
+use aether_core::few::SortFew;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -61,7 +62,7 @@ pub fn place(dir: &Path, spare: Option<&Path>) -> Option<PathBuf> {
 pub fn list_all(dir: &Path, spare: Option<&Path>) -> Vec<Item> {
     let mut v = list(dir);
     v.extend(spare.map(list).unwrap_or_default());
-    v.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.name.cmp(&b.name)));
+    v.sort_few_by(|a, b| b.when.cmp(&a.when).then_with(|| a.name.cmp(&b.name)));
     v
 }
 
@@ -81,7 +82,7 @@ pub fn list(dir: &Path) -> Vec<Item> {
             Some(Item { name: path.file_stem()?.to_string_lossy().into_owned(), when: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), path, seconds: None })
         })
         .collect();
-    v.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.name.cmp(&b.name)));
+    v.sort_few_by(|a, b| b.when.cmp(&a.when).then_with(|| a.name.cmp(&b.name)));
     v
 }
 

@@ -1,6 +1,7 @@
 //! Snapping with Win+arrow and the layout menu Win+Z (shell mode only). The rules for states and rectangles are in
 //! tasks_logic.rs (w12_snap_next, w12_snap_rect).
 
+use aether_core::few::SortFew;
 use super::prelude::*;
 use std::ffi::c_void;
 use std::mem::size_of;
@@ -165,7 +166,7 @@ pub fn snap_groups(zorder: &[HWND]) -> Vec<Vec<(HWND, [f32; 4])>> {
         cands.push((h, f, seq, mon, rank));
     }
     // Snapped by AetherRS first (latest first), then in window order (frontmost first).
-    cands.sort_by(|a, b| b.2.cmp(&a.2).then(a.4.cmp(&b.4)));
+    cands.sort_few_by(|a, b| b.2.cmp(&a.2).then(a.4.cmp(&b.4)));
     let keys: Vec<([f32; 4], isize)> = cands.iter().map(|c| (c.1, c.3)).collect();
     group_snap_indices(&keys)
         .into_iter()

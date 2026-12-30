@@ -4,6 +4,7 @@
 //! Copies selected user folders into `<Drive>\AetherRS-Backup\<ComputerName>\<Folder>\...`,
 //! skipping files that already match in size and modification timestamp (within 2 seconds for FAT32/exFAT).
 
+use aether_core::few::SortFew;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -103,7 +104,7 @@ pub fn list_external_drives() -> Vec<BackupDrive> {
             free_bytes: free,
         });
     }
-    out.sort_by(|a, b| b.removable.cmp(&a.removable).then_with(|| a.root.cmp(&b.root)));
+    out.sort_few_by(|a, b| b.removable.cmp(&a.removable).then_with(|| a.root.cmp(&b.root)));
     out
 }
 

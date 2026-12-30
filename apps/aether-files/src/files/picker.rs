@@ -6,6 +6,7 @@
 //! app the normal way. No code is loaded into other programs. If anything fails, the Windows dialog is made
 //! visible again, so choosing a file always stays possible.
 
+use aether_core::few::SortFew;
 use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::wide::{from_wide, pcw, to_wide_z};
 use aether_shell_core::picker_watch::{
@@ -248,7 +249,7 @@ pub fn type_exts(s: &str) -> Vec<String> {
             }
         }
     }
-    out.sort();
+    out.sort_few();
     out.dedup();
     out
 }
@@ -878,7 +879,7 @@ pub fn with_type(name: &str, ext: &str, known: &[String]) -> Option<String> {
     }
     // Check longest known multi-dot suffix first (e.g. `.tar.gz` before `.gz`).
     let mut sorted = known.to_vec();
-    sorted.sort_by(|a, b| b.len().cmp(&a.len()));
+    sorted.sort_few_by(|a, b| b.len().cmp(&a.len()));
     for k in sorted {
         if k.is_empty() {
             continue;

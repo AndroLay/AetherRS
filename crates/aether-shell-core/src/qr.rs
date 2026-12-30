@@ -7,6 +7,7 @@
 //!   bilinear/projective grid sampling -> BCH format decoding -> unmasking -> multi-block GF(256)
 //!   Reed-Solomon error correction (Berlekamp-Massey + Chien + Forney) -> Numeric/Alphanumeric/Byte parser.
 
+use aether_core::few::SortFew;
 use crate::img::BgraImage;
 
 // ---- GF(256) arithmetic (primitive polynomial x^8 + x^4 + x^3 + x^2 + 1 = 0x11D) ----
@@ -821,7 +822,7 @@ fn find_finders(bin: &[bool], w: usize, h: usize) -> Vec<Finder> {
             }
         }
     }
-    out.sort_by(|a, b| b.count.cmp(&a.count));
+    out.sort_few_by(|a, b| b.count.cmp(&a.count));
     out
 }
 

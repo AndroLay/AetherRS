@@ -11,6 +11,7 @@
 //! - Devices: live summary of Bluetooth, Audio, and installed Printers (`winspool.drv`).
 //! - Mobile Hotspot, Battery Saver, Microphone endpoint mute, Live Captions, and Do Not Disturb.
 
+use aether_core::few::SortFew;
 use std::ffi::c_void;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
@@ -347,7 +348,7 @@ pub fn bt_devices() -> Vec<BtDevice> {
             None => out.push(d),
         }
     }
-    out.sort_by(|a, b| {
+    out.sort_few_by(|a, b| {
         b.connected
             .cmp(&a.connected)
             .then_with(|| b.remembered.cmp(&a.remembered))
@@ -565,7 +566,7 @@ fn enum_bt_devices(issue_inquiry: bool) -> Vec<BtDevice> {
             BluetoothFindDeviceClose(h);
         }
     }
-    out.sort_by(|a, b| {
+    out.sort_few_by(|a, b| {
         b.connected
             .cmp(&a.connected)
             .then_with(|| b.remembered.cmp(&a.remembered))
@@ -1055,7 +1056,7 @@ pub fn vpn_refresh() {
             }
         }
     }
-    entries.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.name.cmp(&b.name)));
+    entries.sort_few_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.name.cmp(&b.name)));
     if let Ok(mut g) = vpn_list_lock().lock() {
         *g = entries;
     }
@@ -1234,7 +1235,7 @@ pub fn display_query() -> DisplaySummary {
             }
         }
     }
-    hz_set.sort_unstable();
+    hz_set.sort_few();
     hz_set.reverse();
     if hz_set.is_empty() && hz > 0 {
         hz_set.push(hz);

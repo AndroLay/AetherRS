@@ -4,6 +4,7 @@
 //! Strictly excludes credentials (`calendar-login.ini`, `cal_accounts.dat`, `calendars.txt`,
 //! tokens, passwords, emails, and executable payloads).
 
+use aether_core::few::SortFew;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -265,7 +266,7 @@ pub fn export_diagnostic_bundle(out_path: Option<&Path>) -> Result<PathBuf, Stri
                         .is_some_and(|n| n.to_ascii_lowercase().starts_with("aether") && n.to_ascii_lowercase().ends_with(".exe"))
             })
             .collect();
-        names.sort();
+        names.sort_few();
         for p in names {
             let fname = p.file_name().unwrap_or_default().to_string_lossy();
             let sz = fs::metadata(&p).map_or(0, |m| m.len());

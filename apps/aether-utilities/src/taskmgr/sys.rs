@@ -2,6 +2,7 @@
 //! opening processes), system and per-core CPU times, memory, performance info, network adapters, and PDH
 //! counters for disk and GPU. Everything here only reads; rate calculations live in `model.rs`.
 
+use aether_core::few::SortFew;
 use std::ffi::c_void;
 
 use windows::core::{w, PCWSTR};
@@ -761,7 +762,7 @@ impl Pdh {
                 (n, (100.0 - v).clamp(0.0, 100.0), r, w, ms)
             })
             .collect();
-        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out.sort_few_by(|a, b| a.0.cmp(&b.0));
         out
     }
 

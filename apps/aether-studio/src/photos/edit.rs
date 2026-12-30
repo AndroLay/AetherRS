@@ -1,5 +1,6 @@
 //! Windows 11 Photos-inspired built-in Image Editor pixel pipeline and atomic full-resolution saver.
 
+use aether_core::few::SortFew;
 use std::path::Path;
 
 use windows::core::{Interface, GUID, HSTRING};
@@ -306,7 +307,7 @@ pub fn extract_dominant_palette(src_pbgra: &[u8], max_colors: usize) -> Vec<(u8,
         .filter(|b| b.0 > 0)
         .map(|b| (b.0, ((b.1 / b.0) as u8, (b.2 / b.0) as u8, (b.3 / b.0) as u8)))
         .collect();
-    ranked.sort_by(|a, b| b.0.cmp(&a.0));
+    ranked.sort_few_by(|a, b| b.0.cmp(&a.0));
     ranked.into_iter().take(max_colors.clamp(1, 8)).map(|(_, rgb)| rgb).collect()
 }
 

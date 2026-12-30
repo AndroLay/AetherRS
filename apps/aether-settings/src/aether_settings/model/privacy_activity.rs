@@ -3,6 +3,7 @@
 //! an app is actively using the device when `LastUsedTimeStart > 0 && LastUsedTimeStop == 0`.
 //! Zero background polling (0% idle CPU).
 
+use aether_core::few::SortFew;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_QWORD,
 };
@@ -57,7 +58,7 @@ fn scan_device(kind: &str) -> Vec<String> {
     let base = format!(r"{CONSENT_BASE}\{kind}");
     scan_key(&base, &mut out);
     scan_key(&format!(r"{base}\NonPackaged"), &mut out);
-    out.sort();
+    out.sort_few();
     out.dedup();
     out
 }

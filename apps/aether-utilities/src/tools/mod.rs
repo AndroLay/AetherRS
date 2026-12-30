@@ -5,6 +5,7 @@
 //! (d) Pure-Rust QR Code Generator & Decoder (File, Clipboard, Screen)
 
 pub mod backup;
+use aether_core::few::SortFew;
 pub use aether_shell_core::img;
 pub mod pdf;
 pub mod pdfcopy;
@@ -1214,7 +1215,7 @@ fn handle_click(h: HWND, hit: Hit) {
                 return;
             }
             // The dialog gives them in an order of its own.
-            inputs.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+            inputs.sort_few_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
             if let Some(out) = img::save_file_dialog(h, &format!("{}.pdf", crate::lang::tr("Joined")), "PDF files (*.pdf)", "*.pdf") {
                 state(|st| {
                     st.status = "Joining the files...".into();

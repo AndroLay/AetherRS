@@ -4,6 +4,7 @@
 //! A chosen place is one line in the settings: `@name|latitude|longitude|time zone|region`. Older settings hold one
 //! of the short names in `widget_logic::CITIES`. `auto` means: where the PC is.
 
+use aether_core::few::SortFew;
 use crate::widget_logic as wl;
 use std::path::PathBuf;
 
@@ -154,7 +155,7 @@ impl Places {
             };
             hits.push((rank, away(c), i));
         }
-        hits.sort_unstable();
+        hits.sort_few();
         hits.into_iter().take(most).map(|(_, _, i)| self.place(&self.cities[i])).collect()
     }
 

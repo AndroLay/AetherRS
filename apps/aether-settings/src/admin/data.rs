@@ -2,6 +2,7 @@
 //! Services (SCM), Event Viewer (advapi32 Event Log), Registry Editor (RegEnum*),
 //! Device Manager (SetupDi*), and Disk Management (Volume/Drive APIs).
 
+use aether_core::few::SortFew;
 use std::ffi::c_void;
 
 use windows::core::{PCWSTR, PWSTR};
@@ -110,7 +111,7 @@ pub fn list_services() -> Vec<ServiceRow> {
             pid: it.ServiceStatusProcess.dwProcessId,
         });
     }
-    out.sort_by(|a, b| a.display.to_ascii_lowercase().cmp(&b.display.to_ascii_lowercase()));
+    out.sort_few_by(|a, b| a.display.to_ascii_lowercase().cmp(&b.display.to_ascii_lowercase()));
     out
 }
 
@@ -370,7 +371,7 @@ pub fn list_registry(root: RegRoot, subkey: &str) -> (Vec<String>, Vec<RegValRow
         subkeys.push(String::from_utf16_lossy(&name_buf[..len as usize]));
         idx += 1;
     }
-    subkeys.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
+    subkeys.sort_few_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
 
     let mut vals = Vec::new();
     let mut vidx = 0u32;
@@ -686,7 +687,7 @@ pub fn list_devices_filtered(include_disconnected: bool) -> Vec<DeviceRow> {
     }
     let _ = unsafe { SetupDiDestroyDeviceInfoList(hdev) };
     // Problems and missing drivers always appear first, then alphabetical by category and name.
-    out.sort_by(|a, b| {
+    out.sort_few_by(|a, b| {
         a.state
             .cmp(&b.state)
             .then_with(|| a.class.to_ascii_lowercase().cmp(&b.class.to_ascii_lowercase()))

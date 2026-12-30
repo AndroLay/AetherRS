@@ -4,6 +4,7 @@
 //! (`BackgroundHistoryPath0..4`, which AetherRS keeps up to date as Windows does) and the pictures that come with Windows.
 //! Videos for the live wallpaper have a collection of their own.
 
+use aether_core::few::SortFew;
 use std::path::{Path, PathBuf};
 
 use super::proc_ctrl::{notify_shell, Store};
@@ -51,12 +52,12 @@ fn of_windows() -> Vec<PathBuf> {
         .flatten()
         .map(|d| {
             let mut v: Vec<PathBuf> = std::fs::read_dir(d.path()).into_iter().flatten().flatten().map(|f| f.path()).filter(|p| is_picture(p)).collect();
-            v.sort();
+            v.sort_few();
             v
         })
         .filter(|v| !v.is_empty())
         .collect();
-    folders.sort();
+    folders.sort_few();
     in_turn(folders)
 }
 

@@ -19,6 +19,7 @@ pub mod diag;
 pub mod dialogs;
 pub mod envs;
 pub mod glyphs;
+pub mod few;
 pub mod fmt;
 pub mod hash;
 pub mod ini;

@@ -3,6 +3,7 @@
 // the UI thread only reads `EXTRA`. A worker posts one message when its result differs from what is shown.
 // ============================================================================
 
+use aether_core::few::SortFew;
 use crate::widget_logic as wl;
 use std::sync::atomic::{AtomicU32, AtomicU64};
 
@@ -288,7 +289,7 @@ fn load_recents() -> bool {
             }
         }
     }
-    list.sort_by(|a, b| b.0.cmp(&a.0));
+    list.sort_few_by(|a, b| b.0.cmp(&a.0));
     let new: Vec<(String, String)> = list.into_iter().take(10).map(|(_, n, p)| (n, p)).collect();
     let mut e = extra();
     let changed = e.recents != new;
@@ -440,7 +441,7 @@ fn parse_games(text: &str, now: i64) -> Option<Vec<Game>> {
         }
         out.push(Game { side: [home, away], at, state, note: st.get("shortDetail").str().unwrap_or("").to_string() });
     }
-    out.sort_by_key(|g| match g.state {
+    out.sort_few_by_key(|g| match g.state {
         1 => (0, g.at),
         0 => (1, g.at),
         _ => (2, -g.at),

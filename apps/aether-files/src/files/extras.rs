@@ -7,6 +7,7 @@
 //! - Hidden items and file name extensions from the View menu (the same Explorer settings).
 //! - F4 terminal panel (term.rs; not an Explorer feature) with a draggable splitter.
 
+use aether_core::few::SortFew;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -325,7 +326,7 @@ pub(crate) fn chevron_menu(w: &mut FmWin, k: i32, anchor: RECT) {
     }
     // Normal folders are sorted like Explorer (case-insensitive); the Desktop root keeps the shell order.
     if k >= 0 {
-        kids.sort_by_key(|(n, _)| String::from_utf16_lossy(n).to_lowercase());
+        kids.sort_few_by_key(|(n, _)| String::from_utf16_lossy(n).to_lowercase());
     }
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
     let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(w.h) } as i32;
