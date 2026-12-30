@@ -46,6 +46,8 @@ pub(super) fn wf(dip: f32, weight: i32, al: Al) -> Option<IDWriteTextFormat> {
 /// What a widget needs while it draws, and what it leaves behind for clicks.
 pub(super) struct Cx {
     pub(super) pal: Palette,
+    /// The text stands on a wallpaper that doesn't make it readable everywhere: a soft shadow helps.
+    pub(super) shadow: bool,
     pub(super) acc: D2D1_COLOR_F,
     /// Explicitly chosen per-widget accent color (`None` = follows global accent / semantic color).
     pub(super) custom_acc: Option<D2D1_COLOR_F>,
@@ -78,10 +80,19 @@ impl Cx {
 
     pub(super) fn t(&self, s: &str, dip: f32, wt: i32, al: Al, r: [f32; 4], c: D2D1_COLOR_F) {
         let f = wf(dip * self.fscale, wt, al);
-        if is_number(s) {
-            return text_number(s, f.as_ref(), sf(r[0]), sf(r[1]), sf(r[2]), sf(r[3]), c);
+        let put = |down: f32, c: D2D1_COLOR_F| {
+            let (l, t, r, b) = (sf(r[0]), sf(r[1]) + down, sf(r[2]), sf(r[3]) + down);
+            if is_number(s) {
+                text_number(s, f.as_ref(), l, t, r, b, c);
+            } else {
+                text(s, f.as_ref(), l, t, r, b, c, 1.0);
+            }
+        };
+        if self.shadow {
+            let v = if c.g > 0.5 { 0.0 } else { 1.0 };
+            put(sf(1.0), D2D1_COLOR_F { r: v, g: v, b: v, a: 0.40 * c.a });
         }
-        text(s, f.as_ref(), sf(r[0]), sf(r[1]), sf(r[2]), sf(r[3]), c, 1.0);
+        put(0.0, c);
     }
 
     /// Width in DIP.

@@ -10,13 +10,14 @@ use crate::network::{NET, NET_BOTH, NET_WIFI, SSID};
 use crate::prefs::NOTCH_LYRICS;
 use crate::prelude::*;
 use crate::session::RAD_WIFI;
-use crate::theme::{LIGHT, PALETTE};
+use crate::theme::LIGHT;
 use crate::volume::{MUTE, VOL};
 use crate::win::sf;
 use super::act::ActionHit;
 use super::backdrop::widget_accent_colors;
 use super::face_files::cover_card;
 use super::feeds::tick_now;
+use super::ink::widget_palette;
 use super::kit::{Al, BLUE, BOLD, Cx, GREEN, ORANGE, REG, SEMI, TEAL, VIOLET, col, disc, fade};
 use super::state::WG;
 
@@ -32,7 +33,7 @@ fn wg_fmt_dur(sec: i32) -> String {
 
 /// Draw the desktop "Now Playing" media/video widget (cover, title, artist/source or live lyrics, timeline, controls).
 pub(super) fn draw_media_widget(slot: usize, style: WidgetStyle, w: f32, h: f32) {
-    let pal = *PALETTE.borrow();
+    let (pal, _) = widget_palette(slot, style);
     let (acc, acc_ink) = widget_accent_colors(style, &pal);
     let pad = sf(14.0);
     let mut hits = Vec::new();
@@ -254,7 +255,7 @@ pub(super) fn x_sound(c: &mut Cx) {
     c.bg = Some("app:volmixer".into());
 }
 
-pub(super) fn dark_now() -> bool {
+fn dark_now() -> bool {
     crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0)
 }
 

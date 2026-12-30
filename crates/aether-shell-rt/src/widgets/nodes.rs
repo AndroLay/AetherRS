@@ -5,11 +5,11 @@ use crate::drawing::{
     BR, RT, TF_H, TF_HUGE, TF_MEDC, TF_S, TF_SC, TF_SS, TF_SSC, TF_XS, TF_XSC, fill_rr, rf, rgba, text,
 };
 use crate::prelude::*;
-use crate::theme::{LIGHT, PALETTE};
 use crate::win::sf;
 use super::act::ActionHit;
 use super::backdrop::{ring_colored, widget_accent_colors};
 use super::board::ensure_slot_vecs;
+use super::ink::widget_palette;
 use super::state::WG;
 
 pub(super) fn in_rf(r: &D2D_RECT_F, x: i32, y: i32) -> bool {
@@ -28,7 +28,9 @@ pub(super) fn draw_ellipse_br(e: &D2D1_ELLIPSE, width: f32) {
 
 /// Render a declarative `WidgetNode` slice natively in Direct2D and record clickable action hit boxes.
 pub(super) fn draw_nodes(slot: usize, nodes: &[WidgetNode], style: WidgetStyle, w: f32, h: f32) {
-    let pal = *PALETTE.borrow();
+    let (pal, _) = widget_palette(slot, style);
+    // Dark text means a light ground.
+    let bright = pal.text.g < 0.5;
     let (acc, acc_ink) = widget_accent_colors(style, &pal);
     let pad = sf(16.0);
     let inner_w = (w - 2.0 * pad).max(sf(40.0));
@@ -145,7 +147,7 @@ pub(super) fn draw_nodes(slot: usize, nodes: &[WidgetNode], style: WidgetStyle, 
                         let r = rf(pad, y, w - pad, y + rh);
                         let bg = if it.accent {
                             D2D1_COLOR_F { r: acc.r, g: acc.g, b: acc.b, a: 0.16 }
-                        } else if LIGHT.get() {
+                        } else if bright {
                             rgba(0, 0, 0, 0.05)
                         } else {
                             rgba(255, 255, 255, 0.06)
@@ -176,7 +178,7 @@ pub(super) fn draw_nodes(slot: usize, nodes: &[WidgetNode], style: WidgetStyle, 
                             let r = rf(cx, y, cx + cw, y + chip_h);
                             let bg = if it.accent {
                                 D2D1_COLOR_F { r: acc.r, g: acc.g, b: acc.b, a: 0.20 }
-                            } else if LIGHT.get() {
+                            } else if bright {
                                 rgba(0, 0, 0, 0.06)
                             } else {
                                 rgba(255, 255, 255, 0.08)

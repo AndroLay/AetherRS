@@ -123,6 +123,17 @@ pub struct Item {
     pub act: f32,
 }
 
+/// What the wallpaper behind a widget is like, that is, which text it needs.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Ground {
+    #[default]
+    Unknown,
+    /// Light text.
+    Dark,
+    /// Dark text.
+    Bright,
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Pill {
     pub h: HWND,
@@ -135,6 +146,8 @@ pub struct Pill {
     pub topped: bool,
     /// A widget that nobody can see, because windows lie over it.
     pub covered: bool,
+    /// A widget without a card: what the wallpaper behind it is like.
+    pub ground: Ground,
     pub applied: RECT,
 }
 

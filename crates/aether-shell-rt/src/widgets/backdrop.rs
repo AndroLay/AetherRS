@@ -6,7 +6,8 @@ use crate::mica::{mica_fill, surface};
 use crate::prelude::*;
 use crate::theme::{LIGHT, PALETTE, Palette};
 use crate::win::sf;
-use super::board::{wg_id_for_pill, wg_style};
+use super::board::{wg_id_for_pill, wg_slot_idx, wg_style};
+use super::ink::widget_palette;
 use super::kit::rim;
 use super::moving::wg_is_edit_mode;
 use super::nodes::draw_ellipse_br;
@@ -98,8 +99,8 @@ pub(super) fn ring_colored(cx: f32, cy: f32, r: f32, v: f32, stroke_col: D2D1_CO
 
 /// Draw the customizable card backdrop for widget pill `pi` (called from `render_pill` in `dock/render.rs`).
 pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) {
-    let pal = *PALETTE.borrow();
     let st = wg_style(pi);
+    let (pal, _) = widget_palette(wg_slot_idx(pi).max(0) as usize, st);
     let (acc, _) = widget_accent_colors(st, &pal);
     let border_col = if let Some(rgb) = st.border_rgb {
         rgb_to_d2d(rgb, 0.85)

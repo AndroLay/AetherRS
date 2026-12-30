@@ -6,7 +6,6 @@ use crate::drawing::{fill_rr, rf, rgba, text_wrap};
 use crate::prelude::*;
 use crate::win::sf;
 use super::face_clock::{clock_text, local_time, unix_now, wday};
-use super::face_controls::dark_now;
 use super::feeds::{Feed, Game, Quote, Weather, extra, feed_want};
 use super::kit::{Al, BOLD, Cx, GREEN, RED, REG, SEMI, THIN, col, disc, fade, hairline, hue, path, spark, wf};
 use super::online::{online_source, weather_auto, weather_city};
@@ -275,7 +274,7 @@ pub(super) fn x_stocks(c: &mut Cx) {
     for (i, q) in list.iter().take(rows).enumerate() {
         let y = 31.0 + i as f32 * step;
         let up = q.pct >= 0.0;
-        let tint = hue(match (up, dark_now()) {
+        let tint = hue(match (up, c.pal.text.g > 0.5) {
             (true, true) => GREEN,
             (true, false) => 0x1E8E3E,
             (false, _) => 0xE5484D,

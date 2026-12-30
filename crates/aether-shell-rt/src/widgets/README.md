@@ -9,7 +9,7 @@ only when the widget is on. Widgets of other programs come over a pipe as a desc
 | `board.rs`, `state.rs` | which widgets there are and their settings; what several parts need (`WG`) |
 | `place.rs`, `moving.rs`, `guides.rs` | where they stand; moving and resizing; the lines while moving |
 | `refresh.rs`, `cover.rs` | when one is drawn again; which ones nobody can see, because windows lie over them |
-| `draw.rs`, `backdrop.rs`, `kit.rs`, `nodes.rs` | one picture: which face, what is below it, what faces are drawn with; described widgets |
+| `draw.rs`, `backdrop.rs`, `ink.rs`, `kit.rs`, `nodes.rs` | one picture: which face, what is below it, in which colours (after the wallpaper), what faces are drawn with; described widgets |
 | `face_*.rs` | the widgets themselves, by subject |
 | `feeds.rs`, `online.rs`, `files.rs`, `samples.rs`, `texts.rs` | where their values come from: threads, internet, drives, load, text files |
 | `act.rs`, `menu.rs`, `desktop_menu.rs` | a click, the right-click menu, their entries in the menus of the desktop and the taskbar |

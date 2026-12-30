@@ -160,6 +160,27 @@ pub fn accent_tint(base: D2D1_COLOR_F, target: D2D1_COLOR_F, amount: f32) -> D2D
     }
 }
 
+/// The colours for what stands directly on the wallpaper, without a card: `bright` is the wallpaper there, `light` the
+/// theme. At night nothing is pure white, so that it doesn't dazzle.
+pub fn on_wallpaper(mut p: Palette, bright: bool, light: bool) -> Palette {
+    let ink = match (bright, light) {
+        (false, true) => rgba(255, 255, 255, 0.96),
+        (false, false) => rgba(232, 236, 242, 0.92),
+        (true, true) => rgba(20, 24, 31, 0.94),
+        (true, false) => rgba(24, 29, 38, 0.90),
+    };
+    let part = |a: f32| D2D1_COLOR_F { a: ink.a * a, ..ink };
+    let (second, track) = if light { (0.68, 0.22) } else { (0.62, 0.18) };
+    (p.text, p.glyph) = (ink, ink);
+    (p.sub, p.sub2) = (part(second), part(second * 0.78));
+    (p.track, p.line, p.sep) = (part(track), part(track * 0.8), part(track * 0.8));
+    (p.chip, p.chip_hover) = (part(0.10), part(0.18));
+    (p.hover, p.press, p.active) = (part(0.12), part(0.08), part(0.09));
+    let accent = p.accent;
+    accents_into(&mut p, accent, bright);
+    p
+}
+
 /// `c` with this part of its saturation taken away; its brightness stays.
 pub fn calmer(c: D2D1_COLOR_F, part: f32) -> D2D1_COLOR_F {
     let grey = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;

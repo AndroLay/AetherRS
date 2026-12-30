@@ -23,6 +23,7 @@ mod feeds;
 mod files;
 mod guides;
 mod history;
+mod ink;
 mod kit;
 mod menu;
 mod moving;

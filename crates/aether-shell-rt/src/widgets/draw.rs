@@ -16,6 +16,7 @@ use super::face_notes::{x_notes, x_sticky, x_todo};
 use super::face_online::{x_moon, x_news, x_quote, x_sports, x_stocks, x_weather};
 use super::face_pc::{x_battery, x_devinfo, x_load, x_network, x_pc, x_power, x_storage, x_system};
 use super::history::wg_kind;
+use super::ink::widget_palette;
 use super::kit::{BLUE, Cx, GREEN, VIOLET};
 use super::moving::wg_is_edit_mode;
 use super::nodes::draw_nodes;
@@ -55,11 +56,7 @@ pub fn widget_draw(pi: i32, w: f32, h: f32) {
 
 /// Draw widget `id` at base size `w` x `h`. The gallery uses `PREVIEW_SLOT`, whose clicks go nowhere.
 pub(super) fn widget_draw_id(id: &str, slot: usize, style: WidgetStyle, w: f32, h: f32) {
-    let mut pal = *PALETTE.borrow();
-    if let Some(rgb) = style.text_rgb {
-        pal.text = rgb_to_d2d(rgb, 1.0);
-        pal.sub = rgb_to_d2d(rgb, 0.72);
-    }
+    let (pal, shadow) = widget_palette(slot, style);
     let acc = widget_accent_colors(style, &pal).0;
     let mut cx = Cx {
         acc,
@@ -67,6 +64,7 @@ pub(super) fn widget_draw_id(id: &str, slot: usize, style: WidgetStyle, w: f32, 
         style,
         fscale: (style.font_scale.clamp(80, 130) as f32) / 100.0,
         pal,
+        shadow,
         rad: sf(style.corners.radius_dips()),
         w,
         h,

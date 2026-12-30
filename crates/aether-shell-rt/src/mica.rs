@@ -467,6 +467,43 @@ impl MicaWant {
 /// wait for that again.
 pub(super) static MICA_READY: std::sync::Mutex<Option<(MicaWant, Vec<u8>)>> = std::sync::Mutex::new(None);
 
+/// How light the wallpaper is behind `area` of the screen (0 = black, 1 = white, Rec. 709), and how much that differs
+/// within it. Read from the small picture that is there anyway, so it costs next to nothing.
+pub fn wallpaper_light(area: RECT) -> Option<(f32, f32)> {
+    let mut m = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let middle = POINT { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 };
+    // SAFETY: a question about a screen; the result is a local with its size.
+    if !unsafe { GetMonitorInfoW(MonitorFromPoint(middle, MONITOR_DEFAULTTONEAREST), &mut m) }.as_bool() {
+        return None;
+    }
+    let s = m.rcMonitor;
+    let (w, h) = ((s.right - s.left).max(1) as f32, (s.bottom - s.top).max(1) as f32);
+    let part = [(area.left - s.left) as f32 / w, (area.top - s.top) as f32 / h, (area.right - s.left) as f32 / w, (area.bottom - s.top) as f32 / h];
+    let ready = MICA_READY.lock().unwrap_or_else(|e| e.into_inner());
+    let (want, px) = ready.as_ref()?;
+    let (tw, th) = want.small();
+    light_of(px, tw as usize, th as usize, part)
+}
+
+/// Mean and spread of 8 x 8 points in `part` (left, top, right, bottom; 0..1) of a picture in BGRA.
+fn light_of(px: &[u8], w: usize, h: usize, part: [f32; 4]) -> Option<(f32, f32)> {
+    const N: usize = 8;
+    if w == 0 || h == 0 || px.len() < w * h * 4 {
+        return None;
+    }
+    let (mut sum, mut low, mut high) = (0.0f32, 1.0f32, 0.0f32);
+    for i in 0..N * N {
+        let at = |a: f32, b: f32, k: usize, size: usize| {
+            (((a + (b - a) * (k as f32 + 0.5) / N as f32) * size as f32).max(0.0) as usize).min(size - 1)
+        };
+        let (x, y) = (at(part[0], part[2], i % N, w), at(part[1], part[3], i / N, h));
+        let p = &px[(y * w + x) * 4..][..3];
+        let l = (0.0722 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.2126 * p[2] as f32) / 255.0;
+        (sum, low, high) = (sum + l, low.min(l), high.max(l));
+    }
+    Some((sum / (N * N) as f32, high - low))
+}
+
 pub(super) fn mica_want(path: &str) -> MicaWant {
     let st = reg_wallpaper_value("WallpaperStyle", "10");
     let tl = reg_wallpaper_value("TileWallpaper", "0");
@@ -595,4 +632,22 @@ pub fn mica_load() -> bool {
     MICA_SRC.replace(src.ok());
     let ok = MICA_SRC.borrow().is_some();
     ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::light_of;
+
+    #[test]
+    fn the_light_is_that_of_the_part_behind_the_widget() {
+        // The left half is black, the right half white.
+        let px: Vec<u8> = (0..16 * 16).flat_map(|i| [if i % 16 < 8 { 0u8 } else { 255 }; 4]).collect();
+        let close = |a: Option<(f32, f32)>, b: (f32, f32)| a.is_some_and(|a| (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01);
+        assert!(close(light_of(&px, 16, 16, [0.0, 0.0, 0.5, 1.0]), (0.0, 0.0)));
+        assert!(close(light_of(&px, 16, 16, [0.5, 0.2, 1.0, 0.4]), (1.0, 0.0)));
+        assert!(close(light_of(&px, 16, 16, [0.0, 0.0, 1.0, 1.0]), (0.5, 1.0)));
+        assert!(close(light_of(&px, 16, 16, [0.9, 0.9, 1.4, 1.4]), (1.0, 0.0)), "partly outside of the screen");
+        assert_eq!(light_of(&px, 0, 0, [0.0; 4]), None);
+        assert_eq!(light_of(&px[..8], 16, 16, [0.0, 0.0, 1.0, 1.0]), None);
+    }
 }

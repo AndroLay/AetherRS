@@ -317,6 +317,7 @@ fn standalone_render_widget_pill(h: HWND, pi: i32) {
         rt.BeginDraw();
         rt.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
     }
+    super::mica::mica_begin(h, &wr);
     let (fw, fh) = (w as f32, ht as f32);
     let ws = wg_scale(pi);
     let st = super::widgets::wg_style(pi);
