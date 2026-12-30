@@ -182,7 +182,7 @@ pub fn open(sub: i32) {
         }
         _ => {}
     }
-    panel_sub_anim_kick();
+    panel_area::ask(Ask::Animate);
     if !PAN.get().0.is_null() {
         w12_invalidate(PAN.get(), None, false);
     }
@@ -263,7 +263,7 @@ pub fn on_wheel(delta: i32) -> bool {
     let ns = (SUB_SCROLL.get() - step).clamp(0, SUB_MOST.get());
     SUB_SCROLL.set(ns);
     SUB_LAST_TICK.set(Some(Instant::now()));
-    panel_sub_anim_kick();
+    panel_area::ask(Ask::Animate);
     PAN_HOV.set(-1);
     true
 }
@@ -1591,8 +1591,7 @@ pub fn activate(id: i32) -> bool {
         }
         SUB_ID_SET => {
             let page = settings_page(sub);
-            panel_close();
-            super::core_c3b::open_aether_settings(Some(&format!("--page={page}")));
+            panel_area::close_then(move || super::core_c3b::open_aether_settings(Some(&format!("--page={page}"))));
         }
         SUB_ID_TOGGLE => {
             if sub == SUB_BT {
@@ -1625,7 +1624,7 @@ pub fn activate(id: i32) -> bool {
         }
         SUB_ID_CAST_CONNECT => {
             close();
-            pan_uri("ms-settings-connectabledevices:devicediscovery");
+            panel_area::close_then(|| shell_open("ms-settings-connectabledevices:devicediscovery"));
             return true;
         }
         SUB_ID_VPN_USER_BOX => {

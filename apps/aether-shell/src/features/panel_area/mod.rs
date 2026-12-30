@@ -1,5 +1,6 @@
 //! What the content of a panel draws with: click boxes, the pointer over them, and what is held down. It knows neither the
-//! window nor any content, so both can use it. The boxes are set anew with every picture.
+//! window nor any content, so both can use it. The boxes are set anew with every picture. What a content wants from the
+//! window it leaves here (`Ask`).
 
 use std::cell::RefCell;
 
@@ -8,14 +9,28 @@ use crate::shell::prelude::*;
 
 const NO_BOX: PanHitRec = PanHitRec { r: D2D_RECT_F { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }, id: 0 };
 
+/// What a content wants from its window. The window does it after the content has returned, so nothing of the content is
+/// in use any more.
+pub enum Ask {
+    /// Measure again and take the new size.
+    Resize,
+    /// Something moves: beats until it stands still.
+    Animate,
+    /// Close the panel, then do this.
+    Then(Box<dyn FnOnce()>),
+    /// Another panel at the same place, and for Quick Settings which of its pages.
+    Open(i32, Option<i32>),
+}
+
 struct Area {
     /// The first `PAN_N_HIT` count.
     boxes: [PanHitRec; PAN_MAXHIT as usize],
     /// The box the button went down on, -1 = none.
     down: i32,
+    asks: Vec<Ask>,
 }
 
-static AREA: SyncCell<RefCell<Area>> = SyncCell::new(RefCell::new(Area { boxes: [NO_BOX; PAN_MAXHIT as usize], down: -1 }));
+static AREA: SyncCell<RefCell<Area>> = SyncCell::new(RefCell::new(Area { boxes: [NO_BOX; PAN_MAXHIT as usize], down: -1, asks: Vec::new() }));
 
 fn count() -> usize {
     PAN_N_HIT.get().clamp(0, PAN_MAXHIT) as usize
@@ -85,6 +100,26 @@ pub fn is_click(down: i32, up: i32) -> bool {
     up >= 0 && up == down
 }
 
+pub fn ask(what: Ask) {
+    AREA.borrow_mut().asks.push(what);
+}
+
+/// Closes the panel, then does this.
+pub fn close_then(f: impl FnOnce() + 'static) {
+    ask(Ask::Then(Box::new(f)));
+}
+
+/// For the window: the wish that has waited longest.
+pub fn next_ask() -> Option<Ask> {
+    let asks = &mut AREA.borrow_mut().asks;
+    (!asks.is_empty()).then(|| asks.remove(0))
+}
+
+/// For the window: what an earlier content still wanted no longer counts.
+pub fn forget_asks() {
+    AREA.borrow_mut().asks.clear();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,5 +148,13 @@ mod tests {
         }
         assert_eq!(boxes().len(), PAN_MAXHIT as usize);
         clear();
+
+        ask(Ask::Resize);
+        close_then(|| {});
+        assert!(matches!(next_ask(), Some(Ask::Resize)));
+        assert!(matches!(next_ask(), Some(Ask::Then(_))));
+        ask(Ask::Animate);
+        forget_asks();
+        assert!(next_ask().is_none());
     }
 }

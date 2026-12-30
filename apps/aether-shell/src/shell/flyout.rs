@@ -1585,22 +1585,25 @@ fn batt_menu() {
     );
     let _ = unsafe { DestroyMenu(mn) };
     if cmd == 1 {
-        pan_uri("ms-settings:powersleep");
+        leave_for("ms-settings:powersleep");
     } else if cmd == 2 {
-        pan_uri("ms-settings:batterysaver-usagedetails");
+        leave_for("ms-settings:batterysaver-usagedetails");
     }
 }
 
 /// A page of AetherRS Settings; the panel closes.
-fn own_settings(page: &str) {
-    panel_close();
-    super::core_c3b::open_aether_settings(Some(page));
+fn own_settings(page: &'static str) {
+    panel_area::close_then(move || super::core_c3b::open_aether_settings(Some(page)));
+}
+
+/// A page of Windows Settings; the panel closes.
+fn leave_for(uri: &'static str) {
+    panel_area::close_then(move || shell_open(uri));
 }
 
 /// Quick Settings at one of its pages, where this panel is.
 fn qs_page(sub: i32) {
-    crate::features::panel::reopen(PN_QS);
-    super::qs_sub::open(sub);
+    panel_area::ask(Ask::Open(PN_QS, Some(sub)));
 }
 
 /// Handles clicks on the Battery flyout.
@@ -2037,7 +2040,7 @@ pub fn wifi_activate(id: i32) {
         // Windows only names the networks when apps may ask for the location.
         qs_page(super::qs_sub::SUB_PRIVACY);
     } else if id == PAN_ID_WIFI_MORE {
-        pan_uri("ms-availablenetworks:");
+        leave_for("ms-availablenetworks:");
     } else if id == PAN_ID_WIFI_LOGIN {
         super::hotkeys::start_aside("http://www.msftconnecttest.com/redirect", None, None);
     } else if id == PAN_ID_WIFI_SCAN {
@@ -2080,7 +2083,7 @@ pub fn wifi_activate(id: i32) {
                 if exe.is_file() {
                     super::hotkeys::start_aside(&exe.to_string_lossy(), Some("--page=wifi".into()), None);
                 } else {
-                    pan_uri("ms-availablenetworks:");
+                    leave_for("ms-availablenetworks:");
                 }
                 return;
             }

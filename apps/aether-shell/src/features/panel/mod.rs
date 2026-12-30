@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 
-use super::panel_area;
+use super::panel_area::{self, Ask};
 use crate::shell::prelude::*;
 use state::State;
 
@@ -27,10 +27,33 @@ fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     f(&mut STATE.borrow_mut())
 }
 
-/// Another panel, at the place of the one that is open.
-pub fn reopen(id: i32) {
-    let (anchor, bar) = with(|s| (s.anchor, s.bar));
-    panel_open(id, anchor, bar);
+/// Does what the content asked for, now that it has returned.
+fn serve() {
+    while let Some(ask) = panel_area::next_ask() {
+        match ask {
+            Ask::Resize => resize_current(),
+            Ask::Animate => sub_anim_kick(),
+            Ask::Then(f) => {
+                panel_close();
+                f();
+            }
+            Ask::Open(id, page) => {
+                let (anchor, bar) = with(|s| (s.anchor, s.bar));
+                panel_open(id, anchor, bar);
+                if let Some(page) = page {
+                    crate::shell::qs_sub::open(page);
+                }
+            }
+        }
+    }
+}
+
+/// One of Quick Settings' pages, when Quick Settings is open.
+pub fn show_page(page: i32) {
+    if PANEL_OPEN.get() == PN_QS {
+        crate::shell::qs_sub::open(page);
+        serve();
+    }
 }
 
 /// Asks for faster beats while the panel opens.
@@ -41,7 +64,7 @@ fn boost_set(on: bool) {
 }
 
 /// The content of Quick Settings moves: timer 3 runs until it stands still.
-pub fn panel_sub_anim_kick() {
+fn sub_anim_kick() {
     let pan = PAN.get();
     if pan.0.is_null() || PANEL_OPEN.get() != PN_QS {
         return;
@@ -148,6 +171,7 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
     with(|s| s.open(anchor_x, bar_top, from, aether_core::anim::is_enabled(), Instant::now()));
     PAN_HOV.set(-1);
     panel_area::release();
+    panel_area::forget_asks();
     PAN_DRAG.set(false);
     QS_SCROLL.set(0);
     let mut cw = 0;
@@ -199,7 +223,7 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
 }
 
 /// Re-measure and smoothly reposition the currently open panel (e.g., when a notification expands wider).
-pub fn panel_resize_current() {
+fn resize_current() {
     let id = PANEL_OPEN.get();
     let pan = PAN.get();
     if id < 0 || pan.0.is_null() {

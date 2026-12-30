@@ -1,6 +1,8 @@
 //! Which content is in the panel. The window asks here instead of knowing each of them.
+//! After everything that the person did, `serve` does what the content asked for.
 
-use crate::shell::prelude::*;
+use super::serve;
+use crate::shell::{calendar, prelude::*, qs_sub};
 
 pub(super) fn draw(w: f32, h: f32) {
     match PANEL_OPEN.get() {
@@ -35,4 +37,46 @@ pub(super) fn activate(id: i32) {
         PN_CAL => cal_activate(id),
         _ => {}
     }
+    serve();
+}
+
+/// A tile of Quick Settings was held down.
+pub(super) fn hold(id: i32) {
+    qs_tile_hold(id);
+    serve();
+}
+
+/// A key for a page of Quick Settings. `false`: the page has no use for it.
+pub(super) fn page_key(key: u16) -> bool {
+    let used = PANEL_OPEN.get() == PN_QS && qs_sub::on_key(key);
+    serve();
+    used
+}
+
+pub(super) fn page_char(c: u16) -> bool {
+    let used = PANEL_OPEN.get() == PN_QS && qs_sub::on_char(c);
+    serve();
+    used
+}
+
+/// The wheel, with the pointer `y` below the top of the content. `true`: draw again.
+pub(super) fn wheel(delta: i32, y: i32) -> bool {
+    match PANEL_OPEN.get() {
+        PN_QS => {
+            if !qs_sub::on_wheel(delta) {
+                // above a slider: change its value; otherwise scroll the tiles
+                qs_wheel(delta, y);
+            }
+        }
+        // scroll the list of networks
+        PN_WIFI => wifi_wheel(delta),
+        PN_START => {
+            start_wheel(delta);
+            return false; // it asks for its picture itself
+        }
+        PN_CAL => calendar::cal_wheel(delta),
+        _ => return false,
+    }
+    serve();
+    true
 }

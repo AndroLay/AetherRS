@@ -643,9 +643,7 @@ pub fn shell_key(vk: i32) {
 
 fn shell_open_qs_sub(sub: i32) {
     shell_open_qs();
-    if PANEL_OPEN.get() == PN_QS {
-        crate::shell::qs_sub::open(sub);
-    }
+    crate::features::panel::show_page(sub);
 }
 
 /// Shortcuts with the Win key (`mods`: bit0=Shift, bit1=Ctrl, bit2=Alt).

@@ -942,6 +942,17 @@ pub fn cal_draw(w: f32, h: f32) {
 }
 
 /// Handle clicks in the Calendar flyout (navigation, day selection, sync, feeds, meeting Join).
+/// Opens the program behind a notification, after the panel has closed. `false`: the notification is gone.
+fn cal_notif_open(id: u64) -> bool {
+    let Some(n) = super::notifications::find_notification(id) else { return false };
+    panel_area::close_then(move || {
+        if !super::notifications::open_notification_source(&n.app, &n.aumid, &n.source) {
+            super::notch::notch_missing_app(&n.app);
+        }
+    });
+    true
+}
+
 pub fn cal_activate(id: i32) {
     if id == PAN_ID_CAL_PREV {
         cal_step(-1);
@@ -975,7 +986,7 @@ pub fn cal_activate(id: i32) {
         CAL_NOTIF_OPEN_GRP.borrow_mut().clear();
         CAL_NOTIF_SCROLL.set(0.0);
         if was_exp {
-            panel_resize_current();
+            panel_area::ask(Ask::Resize);
             return;
         }
     } else if (PAN_ID_CAL_NOTIF_GRP..PAN_ID_CAL_NOTIF_GRP + CAL_NOTIF_VIS_MAX).contains(&id) {
@@ -992,7 +1003,7 @@ pub fn cal_activate(id: i32) {
             drop(og);
             CAL_NOTIF_EXPANDED.set(0);
             CAL_NOTIF_SCROLL.set(0.0);
-            panel_resize_current();
+            panel_area::ask(Ask::Resize);
             return;
         }
     } else if (PAN_ID_CAL_NOTIF_GRP_X..PAN_ID_CAL_NOTIF_GRP_X + CAL_NOTIF_VIS_MAX).contains(&id) {
@@ -1007,7 +1018,7 @@ pub fn cal_activate(id: i32) {
             }
             CAL_NOTIF_EXPANDED.set(0);
             CAL_NOTIF_SCROLL.set(0.0);
-            panel_resize_current();
+            panel_area::ask(Ask::Resize);
             return;
         }
     } else if (PAN_ID_CAL_NOTIF_ROW..PAN_ID_CAL_NOTIF_ROW + CAL_NOTIF_VIS_MAX).contains(&id) {
@@ -1021,39 +1032,27 @@ pub fn cal_activate(id: i32) {
             if prev_id == nid && now.saturating_sub(prev_t) <= dbl_ms {
                 // Double-click: open notification's source app immediately!
                 CAL_NOTIF_LAST_CLICK.set((0, 0));
-                if let Some(n) = super::notifications::find_notification(nid) {
-                    panel_close();
-                    if !super::notifications::open_notification_source(&n.app, &n.aumid, &n.source) {
-                super::notch::notch_missing_app(&n.app);
-            }
+                if cal_notif_open(nid) {
                     return;
                 }
             } else {
                 // Single-click: toggle expanded wider view!
                 let next = if CAL_NOTIF_EXPANDED.get() == nid { 0 } else { nid };
                 CAL_NOTIF_EXPANDED.set(next);
-                panel_resize_current();
+                panel_area::ask(Ask::Resize);
                 return;
             }
         }
     } else if (PAN_ID_CAL_NOTIF_SRC..PAN_ID_CAL_NOTIF_SRC + CAL_NOTIF_VIS_MAX).contains(&id) {
         let slot = (id - PAN_ID_CAL_NOTIF_SRC) as usize;
         let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
-        if let Some(n) = super::notifications::find_notification(nid) {
-            panel_close();
-            if !super::notifications::open_notification_source(&n.app, &n.aumid, &n.source) {
-                super::notch::notch_missing_app(&n.app);
-            }
+        if cal_notif_open(nid) {
             return;
         }
     } else if (PAN_ID_CAL_NOTIF_OPEN..PAN_ID_CAL_NOTIF_OPEN + CAL_NOTIF_VIS_MAX).contains(&id) {
         let slot = (id - PAN_ID_CAL_NOTIF_OPEN) as usize;
         let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
-        if let Some(n) = super::notifications::find_notification(nid) {
-            panel_close();
-            if !super::notifications::open_notification_source(&n.app, &n.aumid, &n.source) {
-                super::notch::notch_missing_app(&n.app);
-            }
+        if cal_notif_open(nid) {
             return;
         }
     } else if (PAN_ID_CAL_NOTIF_COPY..PAN_ID_CAL_NOTIF_COPY + CAL_NOTIF_VIS_MAX).contains(&id) {
@@ -1070,7 +1069,7 @@ pub fn cal_activate(id: i32) {
             super::notifications::dismiss_notification(nid);
             if CAL_NOTIF_EXPANDED.get() == nid {
                 CAL_NOTIF_EXPANDED.set(0);
-                panel_resize_current();
+                panel_area::ask(Ask::Resize);
                 return;
             }
         }
@@ -1092,8 +1091,7 @@ pub fn cal_activate(id: i32) {
     } else if id == PAN_ID_CAL_NEW || (PAN_ID_CAL_EDIT..PAN_ID_CAL_EDIT + 3).contains(&id) {
         let day = (CAL_SEL_Y.get(), CAL_SEL_M.get() as u8, CAL_SEL_D.get() as u8);
         let event = (id != PAN_ID_CAL_NEW).then(|| super::cal_sync::events_for_day(day.0, day.1, day.2).into_iter().nth((id - PAN_ID_CAL_EDIT) as usize)).flatten();
-        panel_close();
-        super::cal_sync::edit_event(day, event);
+        panel_area::close_then(move || super::cal_sync::edit_event(day, event));
         return;
     } else if (PAN_ID_CAL_EV..PAN_ID_CAL_EV + 3).contains(&id) {
         let url = CAL_EV_URLS.borrow()[(id - PAN_ID_CAL_EV) as usize].clone();

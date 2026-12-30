@@ -1033,7 +1033,7 @@ pub fn qs_tile_hold(id: i32) {
     }
     let d = &G_QS_TILES[(id - PAN_ID_QS_TILE) as usize];
     match d.page {
-        PAGE_WIFI => crate::features::panel::reopen(PN_WIFI),
+        PAGE_WIFI => panel_area::ask(Ask::Open(PN_WIFI, None)),
         SUB_NONE => qs_tile_act(d),
         page => super::qs_sub::open(page),
     }
@@ -1065,12 +1065,10 @@ pub fn qs_activate(id: i32) {
         PAN_ID_QS_RESET => qs_reset_hidden(),
         PAN_ID_QS_SET => {
             QS_EDIT_TILES.set(false);
-            panel_close();
-            super::core_c3b::open_aether_settings(None);
+            panel_area::close_then(|| super::core_c3b::open_aether_settings(None));
         }
         PAN_ID_QS_WINDOWS => {
-            panel_close();
-            crate::to_windows::ask();
+            panel_area::close_then(crate::to_windows::ask);
         }
         PAN_ID_QS_AUDIO => {
             super::qs_sub::open(super::qs_sub::SUB_AUDIO);
@@ -1205,7 +1203,7 @@ pub fn qs_wheel(delta: i32, ly: i32) {
     QS_SCROLL.set(QS_SCROLL.get() - steps);
     qs_clamp_scroll();
     QS_SCROLL_T.set(Some(std::time::Instant::now()));
-    panel_sub_anim_kick();
+    panel_area::ask(Ask::Animate);
     PAN_HOV.set(-1); // the old click boxes don't fit the new scroll position
 }
 

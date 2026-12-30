@@ -386,8 +386,7 @@ pub fn activate(sub: i32, id: i32) {
                 1 => drop(theme_fade::set_dark(apps, !system)),
                 2 => theme_fade::set_transparency(!theme_fade::transparency()),
                 _ if id == MORE => {
-                    panel_close();
-                    super::core_c3b::open_aether_settings(Some("--page=appearance"));
+                    panel_area::close_then(|| super::core_c3b::open_aether_settings(Some("--page=appearance")));
                 }
                 _ => {}
             }

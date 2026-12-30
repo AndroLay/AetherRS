@@ -118,7 +118,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 2 => {
                     let _ = KillTimer(Some(h), 2);
                     if PANEL_OPEN.get() == PN_QS && qs_is_tile(panel_area::pan_down()) {
-                        qs_tile_hold(panel_area::release()); // closes the panel
+                        contents::hold(panel_area::release()); // closes the panel
                     }
                 }
                 3 => {
@@ -160,7 +160,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             }
             if PANEL_OPEN.get() == PN_START && start_key(wp.0 as i32) {
                 w12_invalidate(h, None, false);
-            } else if PANEL_OPEN.get() == PN_QS && crate::shell::qs_sub::on_key(key) {
+            } else if contents::page_key(key) {
                 w12_invalidate(h, None, false);
             } else if key == VK_ESCAPE.0 {
                 panel_close();
@@ -171,7 +171,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             if PANEL_OPEN.get() == PN_START {
                 start_char(wp.0 as u16);
                 w12_invalidate(h, None, false);
-            } else if PANEL_OPEN.get() == PN_QS && crate::shell::qs_sub::on_char(wp.0 as u16) {
+            } else if contents::page_char(wp.0 as u16) {
                 w12_invalidate(h, None, false);
             }
             return LRESULT(0);
@@ -303,32 +303,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         }
         WM_MOUSEWHEEL => {
             let delta = wheel_delta(wp);
-            match PANEL_OPEN.get() {
-                PN_QS => {
-                    if crate::shell::qs_sub::on_wheel(delta) {
-                        w12_invalidate(h, None, false);
-                    } else {
-                        // screen coordinates become client coordinates
-                        let mut pt = POINT { x: lp_x(lp), y: lp_y(lp) };
-                        let _ = ScreenToClient(h, &mut pt);
-                        // above a slider: change its value; otherwise scroll the tiles
-                        qs_wheel(delta, pt.y - margin());
-                        w12_invalidate(h, None, false);
-                    }
-                }
-                PN_WIFI => {
-                    // scroll the list of networks
-                    wifi_wheel(delta);
-                    w12_invalidate(h, None, false);
-                }
-                PN_START => {
-                    start_wheel(delta);
-                }
-                PN_CAL => {
-                    crate::shell::calendar::cal_wheel(delta);
-                    w12_invalidate(h, None, false);
-                }
-                _ => {}
+            // screen coordinates become client coordinates
+            let mut pt = POINT { x: lp_x(lp), y: lp_y(lp) };
+            let _ = ScreenToClient(h, &mut pt);
+            if contents::wheel(delta, pt.y - margin()) {
+                w12_invalidate(h, None, false);
             }
             return LRESULT(0);
         }
