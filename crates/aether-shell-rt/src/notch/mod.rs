@@ -16,6 +16,7 @@ mod open;
 mod pages;
 mod parts;
 mod place;
+#[cfg(debug_assertions)]
 mod preview;
 mod render;
 mod settings_tab;
@@ -35,6 +36,7 @@ pub use notes::note_append;
 pub use open::{notch_cfg_reset, notch_hotkey, notch_invalidate, notch_open_notifications, nt_show_temp};
 pub use pages::{PAGES, chosen, home_columns, reorder_slot};
 pub use place::{EdgeHold, EdgeSample, edge_rel, notch_follow_bars};
+#[cfg(debug_assertions)]
 pub use preview::{notch_preview, preview_save};
 pub use shelf_drag::DropHold;
 pub use song::{art_tone, notch_media};
