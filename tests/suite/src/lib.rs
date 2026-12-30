@@ -24,7 +24,7 @@ pub use aether_shell_core::{
 pub use aether_cli::agent;
 pub use aether_files::files;
 pub use ::aether_settings::{admin, aether_settings, installer, updates};
-pub use aether_shell::shell;
+pub use aether_shell::{features, shell};
 pub use aether_studio::{media, notepad, photos, snip};
 pub use aether_surfaces::livewall;
 pub use aether_utilities::{calc, cleanup, copy_dlg, fastsearch, recorder, taskmgr, tools};

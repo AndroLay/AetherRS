@@ -407,11 +407,7 @@ pub fn anim_step() {
 
 pub fn tip_hide() {
     kill_timer(T_TIP);
-    if super::tb_preview::is_open() {
-        if !super::tb_preview::cursor_inside() {
-            super::tb_preview::schedule_hide();
-        }
-    }
+    crate::features::taskbar_preview::icon_left();
     let tip = TIP.get();
     if tip.0.is_null() {
         return;
@@ -596,7 +592,7 @@ pub fn tip_show() {
             let ax = p.x + (it.x + it.w / 2.0) as i32;
             let below = it.pill >= P_CLOCK || p.y < super::monitors::target_monitor().monitor.top + s(180.0);
             let ay = if below { p.y + p.ht } else { p.y };
-            if super::tb_preview::show_for_app(it.app, ax, ay, below) {
+            if crate::features::taskbar_preview::show_for_app(it.app, ax, ay, below) {
                 return;
             }
         }

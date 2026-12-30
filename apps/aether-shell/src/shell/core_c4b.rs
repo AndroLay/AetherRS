@@ -2143,6 +2143,7 @@ pub fn w_win_main() -> i32 {
     reg_class(w!("AetherRSShellMsg"), Some(msg_proc), WNDCLASS_STYLES(0), false);
     crate::features::tray::register_classes();
     crate::features::clipboard::register_class();
+    crate::features::taskbar_preview::register_class();
     reg_class(w!("AetherRSShellAnim"), Some(anim_wnd_proc), WNDCLASS_STYLES(0), true);
     reg_class(w!("AetherRSShellGlow"), Some(glow_proc), WNDCLASS_STYLES(0), true);
     reg_class(w!("AetherRSShellPanel"), Some(panel_proc), WNDCLASS_STYLES(0), true);
