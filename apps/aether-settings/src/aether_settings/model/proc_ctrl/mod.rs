@@ -1,6 +1,6 @@
 //! Process lifecycle, settings.ini Store, Smart RAM Presets, startup registration, and Settings action dispatcher.
 
-use crate::wide::{from_wide, pcw, to_wide_z};
+use crate::wide::{from_wide, to_wide_z};
 use std::path::{Path, PathBuf};
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY
 
 use super::schema::*;
 use super::sys_actions::{open, quick_set, quick_state, set_power_plan, Quick};
-use super::win_bg::{advance_background_now, pick_and_set_slideshow_folder, pick_and_set_wallpaper, WIN_SLIDESHOW_KEY};
+use super::win_bg::{advance_background_now, pick_and_set_slideshow_folder, WIN_SLIDESHOW_KEY};
 
 const DEFAULT_STOP_HOSTS: &str =
     "SearchHost.exe,StartMenuExperienceHost.exe,ShellExperienceHost.exe,ShellHost.exe,CrossDeviceResume.exe,AppActions.exe";
@@ -1140,7 +1140,6 @@ pub fn run_action(a: Act) -> String {
         }
     }
 }
-
 
 include!("runtime.rs");
 include!("updates.rs");

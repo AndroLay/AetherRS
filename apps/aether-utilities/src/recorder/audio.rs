@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use windows::core::{implement, Interface, BSTR, HSTRING, PCWSTR};
+use windows::core::{implement, Interface, BSTR, HSTRING};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::Media::MediaFoundation::*;

@@ -19,7 +19,7 @@ use windows::Win32::UI::Shell::{
     FileOperation, IFileOperation, IFolderView2, IShellItem, IShellItemArray, FOF_ALLOWUNDO, FOF_NOCONFIRMMKDIR,
     FOF_RENAMEONCOLLISION, SIGDN_FILESYSPATH, SVGIO_FLAG_VIEWORDER, SVGIO_SELECTION, _SVGIO,
 };
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SendMessageW, SetWindowTextW, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, SetWindowTextW, WM_APP};
 use windows::Win32::UI::Controls::EM_SETSEL;
 
 use crate::files::app::{fm_active, fm_current_view, fm_status};

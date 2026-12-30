@@ -225,9 +225,6 @@ fn limit(q: &Json, default: usize) -> usize {
 fn done(what: &str) -> Outcome {
     Ok(Json::obj([("done", what.into())]))
 }
-fn size(n: u64) -> Json {
-    aether_core::fmt::fmt_bytes(n).into()
-}
 fn com() {
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     // SAFETY: may repeat on this thread; the process ends with it.

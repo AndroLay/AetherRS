@@ -10,7 +10,7 @@ use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use windows::core::{PCWSTR, PWSTR};
+use windows::core::PCWSTR;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Get_DevNode_Status, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
     SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW, CM_DEVNODE_STATUS_FLAGS, CM_PROB, CR_SUCCESS,
@@ -668,12 +668,6 @@ pub fn open_windows_add_printer() -> Result<(), String> {
 /// Open Windows Print Server Properties (Drivers, Ports, Forms, and Advanced settings).
 pub fn open_print_server_properties() -> Result<(), String> {
     run_printui("/s")
-}
-
-/// Open the native Windows Print Queue window for a specific printer.
-pub fn open_print_queue(printer_name: &str) -> Result<(), String> {
-    let safe = printer_name.replace('"', "");
-    run_printui(&format!("/o /n \"{safe}\""))
 }
 
 /// Detect previously used (currently disconnected) printer devices known to Windows PnP.

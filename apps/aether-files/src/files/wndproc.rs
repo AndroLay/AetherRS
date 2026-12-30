@@ -10,7 +10,7 @@ use std::slice::from_raw_parts;
 use windows::core::{w, PCSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, DeleteObject, EndPaint, GetStockObject, InvalidateRect, SetBkColor, SetTextColor, DEFAULT_GUI_FONT, HDC,
+    BeginPaint, DeleteObject, EndPaint, InvalidateRect, SetBkColor, SetTextColor, HDC,
     HGDIOBJ, PAINTSTRUCT,
 };
 use windows::Win32::Graphics::Dwm::DwmDefWindowProc;
@@ -28,17 +28,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SendMessageW, SetWindowPos, CREATESTRUCTW, ES_AUTOHSCROLL, HICON, HMENU, ICON_SMALL, SWP_NOACTIVATE, SWP_NOZORDER,
     WINDOW_STYLE, WM_COPYDATA, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY,
-    WM_PAINT, WM_SETFONT, WM_SETICON, WM_SIZE, WM_TIMER, WS_CHILD, WS_EX_CLIENTEDGE, WS_VISIBLE,
+    WM_PAINT, WM_SETFONT, WM_SETICON, WM_SIZE, WM_TIMER, WS_CHILD, WS_VISIBLE,
 };
 
 use crate::fm_logic::{w12_edit_next_word, w12_edit_prev_word, W12FM_MAXTABS};
 use crate::files::app::{
-    dpi_of, fm_layout, fm_tab_destroy, fm_tab_navigated, fm_tab_navigation_failed, fm_win_rc, fm_with_win, free_pidl, px,
-};
+    dpi_of, fm_layout, fm_tab_destroy, fm_tab_navigated, fm_tab_navigation_failed, fm_win_rc, fm_with_win, free_pidl, };
 use crate::files::bar::{fm_init_bar, fm_mouse, fm_paint, fm_refresh_selection, fm_rgb};
 use crate::files::frame::{fm_bind_hwnd, fm_count, fm_hinstance, fm_open_from_command_line, fm_take_by_hwnd};
 use crate::files::state::{
-    COPY_TAG, FM_CMDH_DIP, FM_NAVH_DIP, FM_TABH_DIP, FM_TIMER_SEL, MSG_NAV_COMPLETE, MSG_NAV_FAILED,
+    COPY_TAG, FM_TIMER_SEL, MSG_NAV_COMPLETE, MSG_NAV_FAILED,
 };
 use crate::wide::{from_wide, pcw, to_wide_z};
 

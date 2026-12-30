@@ -7,7 +7,6 @@ use std::ffi::c_void;
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
-use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
 use windows::Win32::System::Performance::*;
 use windows::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
@@ -152,12 +151,6 @@ pub fn processes(buf: &mut Vec<u8>) -> Vec<RawProc> {
 
 fn ft(f: FILETIME) -> u64 {
     ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64
-}
-
-/// Cumulative system-wide (idle, kernel+user), 100 ns.
-pub fn system_times() -> (u64, u64) {
-    let (i, _, tot) = system_times_full();
-    (i, tot)
 }
 
 /// Cumulative system-wide (idle, active_kernel, total), 100 ns.

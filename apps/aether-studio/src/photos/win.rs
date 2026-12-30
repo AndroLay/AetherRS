@@ -14,12 +14,12 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, SHGetStockIconInfo, HDROP, SHGSI_ICON, SHGSI_LARGEICON, SHGSI_SMALLICON, SHSTOCKICONINFO, SIID_IMAGEFILES};
+use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::actions;
 use crate::app_frame::{self, apply_frame, menu_theme, want_dark};
-use super::img::{Decoded, GalleryItem, WM_DECODED, WM_GALLERY_SCANNED};
+use super::img::{Decoded, WM_DECODED, WM_GALLERY_SCANNED};
 use super::{gfx, Hit, View, T_ANIM, T_BAR, T_FADE, T_LOAD, T_SLIDE, T_TIP, T_TOAST};
 
 const CLASS: PCWSTR = w!("AetherRSPhotos");

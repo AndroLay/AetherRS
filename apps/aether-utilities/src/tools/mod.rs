@@ -446,7 +446,6 @@ impl AppState {
         let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.92) };
         let btn_hov = if dark { rgba(255, 255, 255, 0.15) } else { rgba(240, 240, 245, 0.98) };
 
-        let f_h1 = Font::new("Segoe UI Variable Display", 20.0, 600, false, self.scale);
         let f_sec = Font::new("Segoe UI Variable Text", 13.0, 600, false, self.scale);
         let f_body = Font::new("Segoe UI Variable Text", 12.5, 400, false, self.scale);
         let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);

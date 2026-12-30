@@ -10,21 +10,23 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 
-use windows::core::{w, Interface, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{E_OUTOFMEMORY, GENERIC_READ, HWND, LPARAM, WINCODEC_ERR_BADIMAGE, WINCODEC_ERR_COMPONENTNOTFOUND, WINCODEC_ERR_UNKNOWNIMAGEFORMAT, WPARAM};
+use windows::core::{w, Interface, HSTRING};
+use windows::Win32::Foundation::{
+    E_OUTOFMEMORY, HWND, WINCODEC_ERR_BADIMAGE, WINCODEC_ERR_COMPONENTNOTFOUND,
+    WINCODEC_ERR_UNKNOWNIMAGEFORMAT,
+};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP, BITMAPINFO, BITMAPINFOHEADER,
     BI_RGB, DIB_RGB_COLORS, HBITMAP,
 };
 use windows::Win32::Graphics::Imaging::*;
-use windows::Win32::Storage::FileSystem::{GetFileAttributesW, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, INVALID_FILE_ATTRIBUTES};
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToUInt32WithDefault, PROPVARIANT};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, SHCreateItemFromParsingName, StrCmpLogicalW, SIIGBF_BIGGERSIZEOK,
+    IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
     SIIGBF_RESIZETOFIT, SIIGBF_THUMBNAILONLY,
 };
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
 /// Posted to the viewer window with `LPARAM` = `Box<Decoded>` raw pointer.
 pub const WM_DECODED: u32 = WM_APP + 1;

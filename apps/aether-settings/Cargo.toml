@@ -12,7 +12,6 @@ aether-http = { path = "../../crates/aether-http" }
 aether-ical = { path = "../../crates/aether-ical" }
 aether-index = { path = "../../crates/aether-index" }
 aether-island-sdk = { path = "../../crates/aether-island-sdk" }
-aether-pack = { path = "../../crates/aether-pack" }
 aether-schema = { path = "../../crates/aether-schema" }
 aether-shell-core = { path = "../../crates/aether-shell-core" }
 aether-theme = { path = "../../crates/aether-theme" }

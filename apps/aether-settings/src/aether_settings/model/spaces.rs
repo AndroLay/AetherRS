@@ -137,24 +137,6 @@ pub fn said() -> Option<String> {
     SAID.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
-/// For the taskbar, which does not wait: files are read and the background is changed. None = the next one.
-pub fn go_beside(name: Option<String>) {
-    let work = move || {
-        let store = Store::new();
-        let r = match name {
-            Some(n) => go(&store, &n),
-            None => next(&store).unwrap_or_else(|| Err("Add workspaces in Settings first".into())),
-        };
-        let msg = r.unwrap_or_else(|e| e);
-        if !msg.is_empty() {
-            crate::reg::set_string(crate::reg::OUR_KEY, "SpaceSaid", &msg);
-            *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg);
-        }
-        super::notify_shell();
-    };
-    let _ = std::thread::Builder::new().name("workspace".into()).stack_size(512 * 1024).spawn(work);
-}
-
 /// A new one and go there. `colors`: the theme its colors come from, "" = as now. The first one also keeps today's
 /// desktop, so that there is a way back.
 pub fn add(store: &Store, name: &str, colors: &str) -> Result<String, String> {

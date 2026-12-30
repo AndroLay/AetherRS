@@ -21,17 +21,15 @@ use windows::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetVolumeInformationW,
 };
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
+    RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, HKEY,
     HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ,
-    KEY_SET_VALUE, REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_QWORD, REG_SZ, REG_VALUE_TYPE,
+    REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_QWORD, REG_SZ, REG_VALUE_TYPE,
 };
 use windows::Win32::System::Services::{
-    ChangeServiceConfigW, CloseServiceHandle, ControlService, EnumServicesStatusExW,
-    OpenSCManagerW, OpenServiceW, StartServiceW, ENUM_SERVICE_STATUS_PROCESSW,
-    SC_ENUM_PROCESS_INFO, SC_MANAGER_ENUMERATE_SERVICE, SERVICE_AUTO_START,
-    SERVICE_CHANGE_CONFIG, SERVICE_CONTROL_STOP, SERVICE_DEMAND_START, SERVICE_DISABLED,
-    SERVICE_ERROR_NORMAL, SERVICE_NO_CHANGE, SERVICE_RUNNING, SERVICE_START, SERVICE_STATE_ALL,
-    SERVICE_STATUS, SERVICE_STOP, SERVICE_STOPPED, SERVICE_WIN32,
+    CloseServiceHandle, EnumServicesStatusExW,
+    OpenSCManagerW, ENUM_SERVICE_STATUS_PROCESSW,
+    SC_ENUM_PROCESS_INFO, SC_MANAGER_ENUMERATE_SERVICE, SERVICE_RUNNING, SERVICE_STATE_ALL,
+    SERVICE_STOPPED, SERVICE_WIN32,
 };
 
 use crate::wide::{pcw, to_wide_z};
@@ -113,76 +111,6 @@ pub fn list_services() -> Vec<ServiceRow> {
     }
     out.sort_few_by(|a, b| a.display.to_ascii_lowercase().cmp(&b.display.to_ascii_lowercase()));
     out
-}
-
-pub fn control_service(name: &str, start: bool) -> Result<(), String> {
-    let Ok(scm) = (unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ENUMERATE_SERVICE) }) else {
-        return Err("Could not open Service Control Manager".into());
-    };
-    let nw = to_wide_z(name);
-    let access = if start { SERVICE_START } else { SERVICE_STOP };
-    let svc = unsafe { OpenServiceW(scm, pcw(&nw), access) };
-    let res = match svc {
-        Ok(s) => {
-            let r = if start {
-                unsafe { StartServiceW(s, None) }.map_err(|_| "Start failed (Administrator privileges required)".to_string())
-            } else {
-                let mut st = SERVICE_STATUS::default();
-                unsafe { ControlService(s, SERVICE_CONTROL_STOP, &mut st) }
-                    .map_err(|_| "Stop failed (Administrator privileges required)".to_string())
-            };
-            let _ = unsafe { CloseServiceHandle(s) };
-            r
-        }
-        Err(_) => Err("Access denied — run as Administrator to control services".into()),
-    };
-    let _ = unsafe { CloseServiceHandle(scm) };
-    res
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum StartType {
-    Auto,
-    Manual,
-    Disabled,
-}
-
-pub fn set_service_start_type(name: &str, mode: StartType) -> Result<(), String> {
-    let Ok(scm) = (unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ENUMERATE_SERVICE) }) else {
-        return Err("Could not open Service Control Manager".into());
-    };
-    let nw = to_wide_z(name);
-    let st = match mode {
-        StartType::Auto => SERVICE_AUTO_START,
-        StartType::Manual => SERVICE_DEMAND_START,
-        StartType::Disabled => SERVICE_DISABLED,
-    };
-    let res = match unsafe { OpenServiceW(scm, pcw(&nw), SERVICE_CHANGE_CONFIG) } {
-        Ok(s) => {
-            let r = unsafe {
-                ChangeServiceConfigW(
-                    s,
-                    windows::Win32::System::Services::ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE),
-                    st,
-                    windows::Win32::System::Services::SERVICE_ERROR(SERVICE_NO_CHANGE),
-                    PCWSTR::null(),
-                    PCWSTR::null(),
-                    None,
-                    PCWSTR::null(),
-                    PCWSTR::null(),
-                    PCWSTR::null(),
-                    PCWSTR::null(),
-                )
-            }
-            .map_err(|_| "Startup type change failed (Administrator privileges required)".to_string());
-            let _ = unsafe { CloseServiceHandle(s) };
-            let _ = SERVICE_ERROR_NORMAL;
-            r
-        }
-        Err(_) => Err("Access denied — run as Administrator to change startup type".into()),
-    };
-    let _ = unsafe { CloseServiceHandle(scm) };
-    res
 }
 
 fn pwstr_to_string(p: PWSTR) -> String {
@@ -424,46 +352,6 @@ pub fn list_registry(root: RegRoot, subkey: &str) -> (Vec<String>, Vec<RegValRow
     (subkeys, vals)
 }
 
-/// Write an edited `REG_SZ`, `REG_EXPAND_SZ`, or `REG_DWORD` value back to the registry.
-pub fn set_registry_value(root: RegRoot, subkey: &str, name: &str, kind: &str, raw_input: &str) -> Result<(), String> {
-    let mut hk = HKEY::default();
-    let sw = to_wide_z(subkey);
-    let open = unsafe { RegOpenKeyExW(root.hkey(), pcw(&sw), Some(0), KEY_SET_VALUE, &mut hk) };
-    if open != ERROR_SUCCESS {
-        return Err("Access denied opening key for write".into());
-    }
-    let val_name = if name == "(Default)" { String::new() } else { name.to_string() };
-    let vw = to_wide_z(&val_name);
-    let res = match kind {
-        "REG_DWORD" => {
-            let trimmed = raw_input.trim();
-            let parsed = if let Some(hex) = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")) {
-                u32::from_str_radix(hex.split_whitespace().next().unwrap_or(hex), 16)
-            } else {
-                trimmed.parse::<u32>()
-            };
-            match parsed {
-                Ok(v) => {
-                    let bytes = v.to_le_bytes();
-                    let r = unsafe { RegSetValueExW(hk, pcw(&vw), Some(0), REG_DWORD, Some(&bytes)) };
-                    if r == ERROR_SUCCESS { Ok(()) } else { Err(format!("RegSetValueExW failed ({})", r.0)) }
-                }
-                Err(_) => Err("Enter a decimal number or 0xHEX value for REG_DWORD".into()),
-            }
-        }
-        "REG_SZ" | "REG_EXPAND_SZ" => {
-            let vtype = if kind == "REG_EXPAND_SZ" { REG_EXPAND_SZ } else { REG_SZ };
-            let wide = to_wide_z(raw_input);
-            let bytes = unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
-            let r = unsafe { RegSetValueExW(hk, pcw(&vw), Some(0), vtype, Some(bytes)) };
-            if r == ERROR_SUCCESS { Ok(()) } else { Err(format!("RegSetValueExW failed ({})", r.0)) }
-        }
-        _ => Err(format!("Editing {kind} is not supported")),
-    };
-    let _ = unsafe { RegCloseKey(hk) };
-    res
-}
-
 // ---- Device Manager & Installed Drivers ----
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -694,132 +582,6 @@ pub fn list_devices_filtered(include_disconnected: bool) -> Vec<DeviceRow> {
             .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
     });
     out
-}
-
-/// Preview metadata parsed from a user-chosen `.inf` driver file before asking Windows to install it.
-#[derive(Clone, Debug)]
-pub struct InfPreview {
-    pub path: std::path::PathBuf,
-    pub provider: String,
-    pub class: String,
-    pub version: String,
-    pub catalog: String,
-    pub has_catalog: bool,
-}
-
-pub fn inspect_inf_file(path: &std::path::Path) -> Result<InfPreview, String> {
-    let raw = std::fs::read(path).map_err(|_| "Could not read the selected .inf file".to_string())?;
-    let text = if raw.starts_with(&[0xFF, 0xFE]) {
-        let u16s: Vec<u16> = raw[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        String::from_utf16_lossy(&u16s)
-    } else {
-        String::from_utf8_lossy(&raw).into_owned()
-    };
-    let (mut provider, mut class, mut version, mut catalog) = (String::new(), String::new(), String::new(), String::new());
-    let mut strings: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    let mut section = String::new();
-    for line in text.lines() {
-        let l = line.split(';').next().unwrap_or("").trim();
-        if l.is_empty() {
-            continue;
-        }
-        if l.starts_with('[') && l.ends_with(']') {
-            section = l[1..l.len() - 1].trim().to_ascii_lowercase();
-            continue;
-        }
-        let Some((k, v)) = l.split_once('=') else { continue };
-        let k = k.trim();
-        let v = v.trim().trim_matches('"').to_string();
-        if section == "strings" {
-            strings.insert(k.to_ascii_lowercase(), v);
-        } else if section == "version" {
-            if k.eq_ignore_ascii_case("Provider") {
-                provider = v;
-            } else if k.eq_ignore_ascii_case("Class") {
-                class = v;
-            } else if k.eq_ignore_ascii_case("DriverVer") {
-                version = v;
-            } else if k.eq_ignore_ascii_case("CatalogFile") || (catalog.is_empty() && k.to_ascii_lowercase().starts_with("catalogfile")) {
-                catalog = v;
-            }
-        }
-    }
-    let resolve = |s: String| -> String {
-        if let Some(inner) = s.strip_prefix('%').and_then(|x| x.strip_suffix('%')) {
-            strings.get(&inner.to_ascii_lowercase()).cloned().unwrap_or(s)
-        } else {
-            s
-        }
-    };
-    provider = resolve(provider);
-    let has_catalog = !catalog.is_empty() && path.parent().is_some_and(|d| d.join(&catalog).is_file());
-    Ok(InfPreview { path: path.to_path_buf(), provider, class, version, catalog, has_catalog })
-}
-
-/// Ask Windows (with official UAC elevation) to install a user-chosen `.inf` driver via `pnputil.exe`.
-pub fn install_inf_driver_uac(inf_path: &std::path::Path) -> Result<(), String> {
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let exe = to_wide_z("pnputil.exe");
-    let args = to_wide_z(&format!("/add-driver \"{}\" /install", inf_path.display()));
-    let r = unsafe { ShellExecuteW(None, windows::core::w!("runas"), pcw(&exe), pcw(&args), PCWSTR::null(), SW_SHOWNORMAL) };
-    if r.0 as usize > 32 {
-        Ok(())
-    } else {
-        Err("Permission was not given to install the driver".into())
-    }
-}
-
-/// Back up an installed driver package (`oemXX.inf`) to a folder chosen by the user via `pnputil /export-driver`.
-pub fn export_driver_package(inf_name: &str, dest_dir: &std::path::Path) -> Result<String, String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    if inf_name.is_empty() {
-        return Err("This device has no separate driver package to export".into());
-    }
-    let _ = std::fs::create_dir_all(dest_dir);
-    let out = std::process::Command::new("pnputil.exe")
-        .args(["/export-driver", inf_name, &dest_dir.to_string_lossy()])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|_| "Could not start pnputil.exe".to_string())?;
-    if out.status.success() {
-        Ok(format!("Saved driver backup ({inf_name})"))
-    } else {
-        Err("Could not export this driver package (built-in Windows drivers are already kept by Windows)".into())
-    }
-}
-
-/// Open Windows' official Device Properties sheet (with Driver Details, Update Driver, and Roll Back Driver).
-pub fn open_device_properties(instance_id: &str) -> Result<(), String> {
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    let exe = to_wide_z("rundll32.exe");
-    let args = to_wide_z(&format!("devmgr.dll,DeviceProperties_RunDLL /DeviceID {instance_id}"));
-    let r = unsafe { ShellExecuteW(None, PCWSTR::null(), pcw(&exe), pcw(&args), PCWSTR::null(), SW_SHOWNORMAL) };
-    if r.0 as usize > 32 {
-        Ok(())
-    } else {
-        Err("Could not open Windows device properties".into())
-    }
-}
-
-/// Safely enable or disable a device via official `pnputil.exe` with UAC elevation.
-pub fn set_device_enabled_uac(instance_id: &str, enable: bool) -> Result<(), String> {
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-    if instance_id.trim().is_empty() {
-        return Err("This device has no Windows instance ID".into());
-    }
-    let verb = if enable { "/enable-device" } else { "/disable-device" };
-    let exe = to_wide_z("pnputil.exe");
-    let args = to_wide_z(&format!("{verb} \"{instance_id}\""));
-    let r = unsafe { ShellExecuteW(None, windows::core::w!("runas"), pcw(&exe), pcw(&args), PCWSTR::null(), SW_HIDE) };
-    if r.0 as usize > 32 {
-        Ok(())
-    } else {
-        Err("Permission was not given to change this device".into())
-    }
 }
 
 // ---- Disk Management ----

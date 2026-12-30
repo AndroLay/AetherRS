@@ -2,7 +2,6 @@
 //! the caret into view. Long lines are wrapped, or scroll sideways up to `scroll_limit` and are broken after that.
 //! One logical line can take several visual lines (`Seg`). A segment's x counts from the start of the logical line,
 //! so tab stops stay absolute.
-#![allow(dead_code)]
 
 use windows::Win32::Graphics::Gdi::HFONT;
 
@@ -514,10 +513,7 @@ pub fn pos_at(cv: &Canvas, doc: &Doc, m: &Metrics, r: R, x: i32, y: i32) -> Pos 
 pub struct ScrollBar {
     pub track: R,
     pub thumb: R,
-    pub pos: i32,
     pub max: i32,
-    pub vis: i32,
-    pub total: i32,
 }
 
 impl ScrollBar {
@@ -545,7 +541,7 @@ pub fn scrollbar_layout(pane: R, dpi: u32, pos: i32, vis: i32, total: i32) -> Op
     let avail = (track_h - thumb_h).max(0);
     let thumb_y = track.t + if avail == 0 { 0 } else { (avail as i64 * clamped as i64 / max as i64) as i32 };
     let thumb = R::new(track.l, thumb_y, track.r, thumb_y + thumb_h);
-    Some(ScrollBar { track, thumb, pos: clamped, max, vis, total })
+    Some(ScrollBar { track, thumb, max })
 }
 
 /// Paint a minimal, theme-aware vertical scrollbar with hover and active-drag feedback.

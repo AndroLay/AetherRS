@@ -343,29 +343,6 @@ impl Canvas {
         px.fill(0);
     }
 
-    /// Clear the entire canvas to a single premultiplied color in one fast `slice::fill` (ideal for Mica tints).
-    pub fn fill_clear(&self, c: Color) {
-        let a = c8(c.a);
-        let packed = if a == 0 {
-            0
-        } else if a >= 255 {
-            (0xFFu32 << 24) | (c8(c.r) << 16) | (c8(c.g) << 8) | c8(c.b)
-        } else if self.mica.get() {
-            let sr = (c8(c.r) * a + 128) >> 8;
-            let sg = (c8(c.g) * a + 128) >> 8;
-            let sb = (c8(c.b) * a + 128) >> 8;
-            (a << 24) | (sr << 16) | (sg << 8) | sb
-        } else {
-            let sr = (c8(c.r) * a + 128) >> 8;
-            let sg = (c8(c.g) * a + 128) >> 8;
-            let sb = (c8(c.b) * a + 128) >> 8;
-            (0xFFu32 << 24) | (sr << 16) | (sg << 8) | sb
-        };
-        // SAFETY: bits points to the DIB's w*h pixels.
-        let px = unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) };
-        px.fill(packed);
-    }
-
     fn px(&self, v: f32) -> f32 {
         v * self.scale
     }

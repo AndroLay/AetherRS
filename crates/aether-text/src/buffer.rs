@@ -1,6 +1,5 @@
 //! Text buffer: lines, caret, selection, and undo/redo built on replace operations. Columns are UTF-8 byte offsets;
 //! `goal` keeps the character column for moving up and down.
-#![allow(dead_code)]
 
 /// A position: line index and byte offset within the line.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
@@ -338,21 +337,6 @@ impl Buffer {
             (false, false) => self.prev_pos(self.cur),
         };
         self.move_to(p, extend);
-    }
-
-    /// Moves `n` lines (negative = up) and keeps the `goal` column.
-    pub fn move_lines(&mut self, n: isize, extend: bool) {
-        let last = (self.lines.len() - 1) as isize;
-        let line = (self.cur.line as isize + n).clamp(0, last) as usize;
-        let col = Self::byte_of(&self.lines[line], self.goal);
-        let goal = self.goal;
-        self.move_to(Pos::new(line, col), extend);
-        self.goal = goal;
-    }
-
-    /// The byte offset of the `n`th character column.
-    fn byte_of(s: &str, n: usize) -> usize {
-        s.char_indices().nth(n).map_or(s.len(), |(b, _)| b)
     }
 
     /// Start or end of the caret's line.

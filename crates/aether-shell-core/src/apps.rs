@@ -377,7 +377,6 @@ fn start(cmd: &mut std::process::Command) -> bool {
 
 enum BuiltinTarget {
     App(&'static App),
-    Admin(&'static str),
     Explorer,
 }
 
@@ -571,7 +570,6 @@ pub fn icon_exe_for_entry(target: &str, exe_hint: &str, name_hint: Option<&str>)
     let matched = match_builtin_target(&target_low, &exe_low, resolved_low.as_deref(), &name_low, false)?;
     let p = match matched {
         BuiltinTarget::App(app) if replaces_windows(app) => exe_path(app),
-        BuiltinTarget::Admin(_) if replaces_windows(&ADMIN) => exe_path(&ADMIN),
         BuiltinTarget::Explorer if files_replace_mode() => {
             aether_core::ini::install_dir().join("aetherfiles.exe")
         }
@@ -676,8 +674,6 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
             }
             start(&mut cmd)
         }
-        BuiltinTarget::Admin(page) if replaces_windows(&ADMIN) => start(std::process::Command::new(exe_path(&ADMIN))
-            .arg(format!("--page={page}"))),
         BuiltinTarget::Explorer if files_replace_mode() => {
             let p = aether_core::ini::install_dir().join("aetherfiles.exe");
             if p.is_file() {
@@ -702,8 +698,6 @@ pub fn open_builtin_by_name(display_name: &str) -> bool {
         BuiltinTarget::App(app) if replaces_windows(app) => {
             start(&mut std::process::Command::new(exe_path(app)))
         }
-        BuiltinTarget::Admin(page) if replaces_windows(&ADMIN) => start(std::process::Command::new(exe_path(&ADMIN))
-            .arg(format!("--page={page}"))),
         BuiltinTarget::Explorer if files_replace_mode() => {
             let p = aether_core::ini::install_dir().join("aetherfiles.exe");
             if p.is_file() {

@@ -414,21 +414,6 @@ fn notify_inet_changed() {
     }
 }
 
-/// Generate a genuine ISO/IEC 18004 Wi-Fi QR code PNG from active Windows Mobile Hotspot credentials.
-/// Refuses to produce a placeholder when SSID or password is unavailable.
-pub fn generate_hotspot_qr_png() -> Result<PathBuf, String> {
-    let h = crate::qs_link::hotspot();
-    if h.name.trim().is_empty() || h.password.trim().is_empty() {
-        return Err("Mobile Hotspot credentials are not available yet. Enable or configure Mobile Hotspot first.".into());
-    }
-    let payload = crate::tools::qr::wifi_payload(h.name.trim(), &h.password, false);
-    let qr = crate::tools::qr::encode_qr(&payload)?;
-    let img = qr.render_bgra(10);
-    let path = std::env::temp_dir().join("AetherRS-Hotspot-QR.png");
-    crate::tools::img::encode_png_file(&path, &img)?;
-    Ok(path)
-}
-
 pub fn read_dialup_profiles() -> Vec<String> {
     let Some(app) = std::env::var_os("APPDATA") else { return Vec::new() };
     let pbk = PathBuf::from(app).join(r"Microsoft\Network\Connections\Pbk\rasphone.pbk");

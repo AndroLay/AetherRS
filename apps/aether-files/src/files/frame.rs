@@ -10,21 +10,18 @@ use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, COLORREF, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, S_OK, WPARAM,
 };
-use windows::Win32::Graphics::Gdi::{COLOR_BTNFACE, HBRUSH};
+use windows::Win32::Graphics::Gdi::HBRUSH;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::Controls::{InitCommonControlsEx, EM_SETSEL, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX};
+use windows::Win32::UI::Controls::{InitCommonControlsEx, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX};
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{IInputObject, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowExW, GetAncestor, GetMessageW, GetWindowTextW, LoadCursorW,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowExW, GetAncestor, GetWindowTextW, LoadCursorW,
     RegisterClassExW, SendMessageW, ShowWindow, TranslateMessage, CS_DBLCLKS, CW_USEDEFAULT, GA_ROOT, HWND_MESSAGE,
     IDC_ARROW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MSG, SW_SHOW, SW_SHOWNORMAL,
     WINDOW_EX_STYLE, WM_COPYDATA, WM_KEYDOWN, WM_SYSKEYDOWN, WNDCLASSEXW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
@@ -46,8 +43,7 @@ use crate::files::bar::{
 use crate::files::search_ui::{fm_search_cancel, fm_search_start};
 use crate::files::state::{CLASS_FRAME, COPY_TAG, FmHit, FmTab, FmWin, FM_MAX_WINDOWS, MUTEX_NAME, WINS};
 use crate::files::wndproc::{fm_msg_proc, fm_wnd_proc};
-use crate::wide::{from_wide, pcw, to_wide, to_wide_z};
-
+use crate::wide::{from_wide, pcw, to_wide_z};
 
 /// The first state of a window. Boxed, then installed via into_raw.
 /// Initial window size in pixels for the system DPI (1100x720 DIP).

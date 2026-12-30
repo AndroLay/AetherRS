@@ -16,7 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicIsize, Ordering};
-use windows::core::{w, BOOL, PCWSTR};
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -291,18 +291,6 @@ fn start_folder(h: HWND) -> String {
         }
     }
     profile.join("Downloads").to_string_lossy().into_owned()
-}
-
-/// Title of the Windows dialog ("File Upload", "Open", ...).
-pub(crate) fn title() -> String {
-    let t = text_of(hw(DIALOG.load(Ordering::Relaxed)));
-    let kind = BAR.with(|b| b.try_borrow().map(|b| b.kind).unwrap_or_default());
-    let fallback = match kind {
-        Kind::Open => "Choose a file",
-        Kind::Save => "Save as",
-        Kind::Folder => "Choose a folder",
-    };
-    if t.trim().is_empty() { fallback.into() } else { t }
 }
 
 /// Whether the app's filter allows this file. Folders are always shown by the caller.

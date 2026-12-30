@@ -1,69 +1,39 @@
 //! Window helpers, layout, tabs and navigation. The entry point and message loop are in frame.rs, the window procedures in wndproc.rs.
 //! Note: MulDiv and the lstrcpynW/lstrcatW string helpers are replaced by local functions to avoid extra crate features.
 
-use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::null_mut;
 
 use windows::core::{Interface, Ref, PCWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, COLORREF, GetLastError, ERROR_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, S_OK, WPARAM,
+    HWND, LPARAM, RECT, WPARAM,
 };
-use windows::Win32::Graphics::Gdi::{
-    BeginPaint, DeleteObject, EndPaint, GetStockObject, InvalidateRect, SetBkColor, SetTextColor,
-    COLOR_BTNFACE, DEFAULT_GUI_FONT, HBRUSH, HDC, HGDIOBJ, PAINTSTRUCT,
-};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IBindCtx, CLSCTX_INPROC_SERVER};
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
-use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::Controls::{InitCommonControlsEx, EM_SETSEL, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX, WM_MOUSELEAVE};
-use windows::Win32::UI::HiDpi::{
-    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, SetFocus, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_RETURN,
-    VK_SHIFT,
-};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    ExplorerBrowser, IExplorerBrowser, IExplorerBrowserEvents, IExplorerBrowserEvents_Impl, IInputObject,
-    IInputObject_Vtbl, IShellView, ILClone, ILFindLastID, ILRemoveLastID, SHGetFileInfoW, SHGetNameFromIDList,
-    ShellExecuteW, EBO_ALWAYSNAVIGATE, EBO_NOBORDER, EBO_SHOWFRAMES, EXPLORER_BROWSER_OPTIONS, FOLDERSETTINGS,
+    ExplorerBrowser, IExplorerBrowser, IExplorerBrowserEvents, IExplorerBrowserEvents_Impl, IShellView, ILClone, ILFindLastID, ILRemoveLastID, SHGetFileInfoW, SHGetNameFromIDList,
+    EBO_ALWAYSNAVIGATE, EBO_NOBORDER, EBO_SHOWFRAMES, EXPLORER_BROWSER_OPTIONS, FOLDERSETTINGS,
     FVM_DETAILS, SBSP_ABSOLUTE, SHFILEINFOW, SHGFI_FLAGS, SHGFI_ICON, SHGFI_PIDL, SHGFI_SMALLICON, SHGFI_SYSICONINDEX,
     SIGDN_DESKTOPABSOLUTEEDITING, SIGDN_NORMALDISPLAY, SVSI_ENSUREVISIBLE, SVSI_FOCUSED, SVSI_SELECT,
     SVUIA_ACTIVATE_FOCUS, SVUIA_ACTIVATE_NOFOCUS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, GetAncestor, GetClientRect,
-    GetMessageW, GetWindowTextW, IsIconic, KillTimer, LoadCursorW, MoveWindow, PostQuitMessage, RegisterClassExW,
-    SendMessageW, SetForegroundWindow, SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage, CREATESTRUCTW,
-    CS_DBLCLKS, CW_USEDEFAULT, ES_AUTOHSCROLL, GA_ROOT, HICON, HMENU, HWND_MESSAGE, ICON_SMALL,
-    IDC_ARROW, MSG, SWP_NOACTIVATE, SWP_NOZORDER, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WM_APP, WM_COMMAND,
-    WM_COPYDATA, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY, WM_PAINT,
-    WM_SETFONT, WM_SETICON, WM_SIZE, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN,
-    WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WNDCLASS_STYLES, WINDOW_EX_STYLE, WINDOW_STYLE, HCURSOR, FindWindowExW,
-};
+    DestroyIcon, IsIconic, MoveWindow, SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, HICON, ICON_SMALL,
+    SW_RESTORE, SW_SHOWNORMAL, WM_SETICON, };
 
 use crate::fm_logic::{
-    w12_fm_accel, w12_fm_explorer_args, w12_fm_normalize_address, w12_fm_parse_args, w12_tabs_add, w12_tabs_close,
-    w12_tabs_cycle, W12FmPalette, W12FmSort, W12Hist, W12Tabs, W12FA_BACK, W12FA_CLOSE_TAB, W12FA_FOCUS_ADDRESS,
-    W12FA_FOCUS_SEARCH, W12FA_FORWARD, W12FA_NEW_FOLDER, W12FA_NEW_TAB, W12FA_NEW_WINDOW, W12FA_NEXT_TAB,
-    W12FA_NONE, W12FA_PREV_TAB, W12FA_REFRESH, W12FA_TAB_N, W12FA_UP, W12FM_MAXTABS,
+    w12_fm_normalize_address, W12FmSort, W12Hist, W12FM_MAXTABS,
 };
 use crate::files::state::{
-    FmHit, FmTab, FmWin, COPY_TAG, CLASS_FRAME, CLASS_MSG, FM_CMDH_DIP, FM_HISTMAX, FM_MAX_WINDOWS, FM_NAVH_DIP,
-    FM_SEARCH_PATH, FM_TABH_DIP, FM_TIMER_SEL, HOME_ADDRESS, MUTEX_NAME, WINS,
+    FmTab, FmWin, FM_HISTMAX, FM_SEARCH_PATH, WINS,
 };
 use crate::files::bar::{
-    fm_activate_tab, fm_apply_sort, fm_close_tab, fm_hist_go, fm_hist_record, fm_init_bar, fm_mouse, fm_new_tab,
-    fm_navigate_home, fm_paint, fm_refresh_selection, fm_run_verb,
-};
-use crate::files::search_ui::{
-    fm_search_cancel, fm_search_start, fm_update_cue,
-};
+    fm_hist_record, fm_refresh_selection, };
+use crate::files::search_ui::fm_update_cue;
 
 // ---- small helpers ----
 
@@ -189,14 +159,6 @@ pub(crate) fn fm_active(w: &mut FmWin) -> Option<&mut FmTab> {
 fn tab_pos(w: &FmWin, id: i32) -> Option<usize> {
     let n = w.tabs.n.max(0) as usize;
     (0..n.min(W12FM_MAXTABS)).find(|&i| w.tabs.id[i] == id)
-}
-
-/// Index of the tab with a given id, -1 when missing.
-pub(crate) fn fm_pos(w: &mut FmWin, tab_id: i32) -> i32 {
-    match tab_pos(w, tab_id) {
-        Some(i) => i as i32,
-        None => -1,
-    }
 }
 
 /// Status bar text and error flag.
@@ -525,7 +487,6 @@ impl IExplorerBrowserEvents_Impl for FmEvents_Impl {
                 // Check box selection mode (Ctrl+Shift+Space / AetherRS Settings).
                 crate::files::viewopts::apply_checks(&fv2, crate::files::viewopts::checks_on());
             }
-            // thumbs.rs (custom thumbnails) is disabled: it needs FVO_VISTALAYOUT, which was removed.
             crate::files::ctxmenu::attach(sv, h);
             let is_active_tab = fm_with_win(h, |w| {
                 tab_pos(w, self.id).is_some_and(|pos| pos as i32 == w.tabs.active)
@@ -667,7 +628,7 @@ pub(crate) fn fm_tab_init(w: &mut FmWin, pos: usize) -> bool {
         Err(_) => return false,
     };
     // The Preview/Details pane site is set before Initialize (IExplorerPaneVisibility).
-    crate::files::extras::panes_attach(&eb, w.tab[pos].filter.clone());
+    crate::files::extras::panes_attach(&eb);
     let body = fm_body_rect(w);
     // FVM_AUTO: the folder picks its type's default view (This PC = drive tiles, Pictures = icons), like Explorer.
     // FVM_DETAILS used to be forced for every folder.
@@ -676,7 +637,7 @@ pub(crate) fn fm_tab_init(w: &mut FmWin, pos: usize) -> bool {
         // Column headers only in the Details view, like Explorer (they used to show in icon views too).
         fFlags: crate::files::viewstate::FWF_NOHEADERINALLVIEWS_U32,
     };
-    // 2026-11-19: FVO_VISTALAYOUT (SysListView32, for thumbs.rs) was tried and then removed: the user found it
+    // 2026-11-19: FVO_VISTALAYOUT (SysListView32, for pictures of our own) was tried and then removed: the user found it
     // ugly. The view is back to the built-in Windows 11 DirectUI ItemsView.
     // EBO_NOBORDER only counts when it is set before Initialize creates the view window.
     let _ = unsafe {

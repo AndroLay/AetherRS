@@ -105,21 +105,6 @@ pub fn open(sub: i32) {
     repaint();
 }
 
-/// The page alone, without asking Windows for anything.
-#[cfg(debug_assertions)]
-pub fn sample_open(sub: i32) {
-    with(|s| {
-        s.close_page();
-        s.page = sub;
-        s.screen = Some(sample_screen());
-    });
-}
-
-#[cfg(debug_assertions)]
-fn sample_screen() -> qs_ops::DisplaySummary {
-    qs_ops::DisplaySummary { width: 1920, height: 1200, hz: 144, orientation: 0, avail_hz: vec![60, 90, 120, 144] }
-}
-
 pub fn is_sub_id(id: i32) -> bool {
     (700..=899).contains(&id)
 }

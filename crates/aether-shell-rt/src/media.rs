@@ -8,7 +8,6 @@ use windows::Win32::Graphics::Imaging::{
 };
 use windows::Win32::System::Com::IStream;
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::System::WinRT::CreateStreamOverRandomAccessStream;
 use windows_numerics::Matrix3x2;
 use crate::{hooks, media_worker};
 use crate::drawing::{RT, WIC, rf};
@@ -18,11 +17,6 @@ use crate::paths::{copy_wide, path_file_part};
 use crate::prelude::*;
 use crate::programs::APPS;
 use crate::win::{MSG, kill_timer, s, sf};
-
-/// Kinds of media events, used as bits in `MEDIA_EV_MASK`.
-pub const MEV_SESSION: i32 = 1;
-pub const MEV_PLAY: i32 = 2;
-pub const MEV_PROPS: i32 = 4;
 
 /// The last media state read from GSMTC.
 pub struct MediaState {
@@ -207,34 +201,11 @@ pub fn async_status<T: Interface>(op: &T) -> i32 {
     }
 }
 
-/// Copies `src` to `out` with a NUL (cut when too long).
-pub(super) fn copy_u16_nul(src: &[u16], out: &mut [u16]) {
-    if out.is_empty() {
-        return;
-    }
-    let n = src.len().min(out.len() - 1);
-    out[..n].copy_from_slice(&src[..n]);
-    out[n] = 0;
-}
-
-/// Copies an HSTRING to a UTF-16 buffer with a NUL.
-pub fn h_str(h: &HSTRING, out: &mut [u16]) {
-    let src: Vec<u16> = h.to_string().encode_utf16().collect();
-    copy_u16_nul(&src, out);
-}
-
 /// Compares two UTF-16 strings up to the first NUL.
 pub fn wstr_eq(a: &[u16], b: &[u16]) -> bool {
     let la = a.iter().position(|&c| c == 0).unwrap_or(a.len());
     let lb = b.iter().position(|&c| c == 0).unwrap_or(b.len());
     a[..la] == b[..lb]
-}
-
-/// Decodes a thumbnail from the stream `ras` into a bitmap of `size` x `size`. None on failure or when a side is 0.
-pub fn decode_art(ras: &IUnknown, size: i32) -> Option<IWICBitmapSource> {
-    // SAFETY: ras is a valid IRandomAccessStream; the IStream made from it is ours.
-    let stream: IStream = unsafe { CreateStreamOverRandomAccessStream(ras).ok()? };
-    decode_art_stream(&stream, size)
 }
 
 /// Decodes a cover from PNG/JPEG bytes (read by the GSMTC worker, media_worker.rs).

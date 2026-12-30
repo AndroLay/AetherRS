@@ -1,6 +1,5 @@
 //! Line diff with Myers' algorithm (O(ND)), without dependencies. `edits` gives the Eq/Del/Add steps, `side_by_side`
 //! turns them into rows for two columns.
-#![allow(dead_code)]
 
 /// Most differences (D). Above this the texts are too different and the diff is given up.
 pub const MAX_D: usize = 1500;

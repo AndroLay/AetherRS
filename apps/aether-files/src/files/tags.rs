@@ -9,17 +9,13 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use windows::core::{Interface, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_SPACE};
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
-use windows::Win32::UI::Shell::{
-    IExplorerBrowser, ILCreateFromPathW, ILFree, SHCreateShellItemArrayFromIDLists, EBF_NONE,
-};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::canvas::{Canvas, Color, Font, Rect};
@@ -77,13 +73,11 @@ pub fn set_highlights_enabled(on: bool) {
     HIGHLIGHTS_LOADED.store(true, Ordering::Relaxed);
     HIGHLIGHTS_ON.store(on, Ordering::Relaxed);
     let _ = crate::ini::IniStore::new().set("files", "tag_highlights", if on { "1" } else { "0" });
-    crate::files::thumbs::repaint_all();
 }
 
 pub fn reload_highlight_setting() {
     HIGHLIGHTS_LOADED.store(false, Ordering::Relaxed);
     let _ = highlights_enabled();
-    crate::files::thumbs::repaint_all();
 }
 
 fn invalidate_tag_caches() {
@@ -92,29 +86,6 @@ fn invalidate_tag_caches() {
         *g = None;
     }
     crate::files::details::invalidate_cache();
-    crate::files::thumbs::repaint_all();
-}
-
-/// Fast O(1) lookup of tag colors (`0xRRGGBB`) assigned to `path` for list-view highlights.
-pub fn colors_for_path(path: &str) -> Vec<u32> {
-    let ep = TAG_EPOCH.load(Ordering::Relaxed);
-    let key = path.to_ascii_lowercase();
-    let mut g = PATH_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let needs_build = g.as_ref().is_none_or(|(cached_ep, _)| *cached_ep != ep);
-    if needs_build {
-        let st = load_store();
-        let mut map: HashMap<String, Vec<u32>> = HashMap::new();
-        for (tag, list) in &st.items {
-            let col = st.colors.get(tag).copied().unwrap_or(0x3B82F6);
-            for p in list {
-                map.entry(p.to_ascii_lowercase()).or_default().push(col);
-            }
-        }
-        *g = Some((ep, map));
-    }
-    g.as_ref()
-        .and_then(|(_, m)| m.get(&key).cloned())
-        .unwrap_or_default()
 }
 
 fn data_dir() -> PathBuf {
@@ -471,33 +442,6 @@ pub fn crumb_names(path: &str) -> Option<Vec<String>> {
     Some(v)
 }
 
-pub fn fill_browser_with_tag(eb: &IExplorerBrowser, tag: &str) -> usize {
-    let files = files_for_tag(tag);
-    if files.is_empty() {
-        return 0;
-    }
-    let mut pidls: Vec<*mut ITEMIDLIST> = Vec::with_capacity(files.len());
-    let mut const_pidls: Vec<*const ITEMIDLIST> = Vec::with_capacity(files.len());
-    for p in &files {
-        let wz = to_wide_z(&p.to_string_lossy());
-        let idl = unsafe { ILCreateFromPathW(pcw(&wz)) };
-        if !idl.is_null() {
-            pidls.push(idl);
-            const_pidls.push(idl as *const ITEMIDLIST);
-        }
-    }
-    let count = const_pidls.len();
-    if count > 0 {
-        if let Ok(arr) = unsafe { SHCreateShellItemArrayFromIDLists(&const_pidls) } {
-            let _ = unsafe { eb.FillFromObject(&arr, EBF_NONE) };
-        }
-    }
-    for idl in pidls {
-        unsafe { ILFree(Some(idl as *const ITEMIDLIST)) };
-    }
-    count
-}
-
 // ----------------------------------------------------------------------------
 // Tab Session Restore (`files-session.txt`)
 // ----------------------------------------------------------------------------
@@ -816,10 +760,6 @@ pub fn classify_format(path: &Path) -> (&'static str, &'static str) {
         "docx" | "xlsx" | "pptx" | "odt" | "ods" => ("Office Document", "Open with LibreOffice or Microsoft Office"),
         _ => ("Binary / Specialized File", "No inline text preview available for this format"),
     }
-}
-
-pub fn colorref_of(rgb: u32) -> COLORREF {
-    COLORREF(((rgb >> 16) & 0xFF) | (rgb & 0xFF00) | ((rgb & 0xFF) << 16))
 }
 
 // ----------------------------------------------------------------------------

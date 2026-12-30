@@ -36,7 +36,6 @@ pub mod menu_host;
 pub(crate) mod popup;
 pub mod tags;
 pub mod term;
-pub mod thumbs;
 pub mod viewstate;
 pub mod watch;
 pub mod wndproc;

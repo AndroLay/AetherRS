@@ -13,7 +13,6 @@ use std::sync::atomic::Ordering;
 use windows::core::HSTRING;
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
-use windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName;
 use windows::Win32::UI::Shell::{
     ISearchFolderItemFactory, IShellItem, IShellItemArray, SHCreateItemFromParsingName, SHCreateShellItemArrayFromShellItem,
     SearchFolderItemFactory, SBSP_ABSOLUTE,

@@ -1,7 +1,7 @@
 //! AetherRS media & content apps cluster (`aetherphotos`, `aethermedia`, `aethernotepad`, `aethersnip`)
 //! — detached completely from root `aether-rs`.
 
-#![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
+#![deny(dead_code, unused_imports, unused_variables)]
 
 pub use aether_core::{
     app_frame, canvas, crash, dialogs, fmt, ini, lang, log, pe_info, proc, reg, sync, text_edit,

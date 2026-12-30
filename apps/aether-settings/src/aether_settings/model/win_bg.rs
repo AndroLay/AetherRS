@@ -1,9 +1,5 @@
 ﻿//! Two-way Windows Personalization synchronization (Wallpaper, Solid color, Slideshow, Fit mode).
 
-use crate::wide::{pcw, to_wide_z};
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::HWND;
-
 use super::proc_ctrl::notify_shell;
 use super::schema::{BG_FIT_OPTS, BG_INTERVAL_OPTS, BG_SOLID_OPTS, BG_TYPE_OPTS, POWER_PLAN_OPTS, LiveChoiceId};
 pub(super) const WIN_WALLPAPERS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers";
@@ -193,46 +189,6 @@ pub fn set_live_choice(id: LiveChoiceId, idx: usize) -> String {
     }
 }
 
-pub(super) fn pick_and_set_wallpaper() -> String {
-    use windows::core::w;
-    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
-    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
-
-    let Ok(dlg) = (unsafe { CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }) else {
-        return "The window for choosing a picture did not open".into();
-    };
-    let filt = [COMDLG_FILTERSPEC {
-        pszName: w!("Images"),
-        pszSpec: w!("*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.jxr;*.heic;*.webp;*.avif"),
-    }];
-    let mut picked: Option<String> = None;
-    unsafe {
-        let _ = dlg.SetFileTypes(&filt);
-        let _ = dlg.SetTitle(w!("Choose a background picture"));
-        if dlg.Show(None).is_ok() {
-            if let Ok(si) = dlg.GetResult() {
-                if let Ok(p) = si.GetDisplayName(SIGDN_FILESYSPATH) {
-                    if !p.0.is_null() {
-                        let mut n = 0usize;
-                        while *p.0.add(n) != 0 {
-                            n += 1;
-                        }
-                        picked = Some(String::from_utf16_lossy(std::slice::from_raw_parts(p.0, n)));
-                        CoTaskMemFree(Some(p.0 as *const std::ffi::c_void));
-                    }
-                }
-            }
-        }
-    }
-    let Some(path) = picked else {
-        return "No picture selected".into();
-    };
-    use_picture(&path);
-    let name = path.rsplit('\\').next().unwrap_or(&path);
-    format!("Background: {name}")
-}
-
 /// Make `path` the desktop picture, in Windows and in AetherRS.
 pub(super) fn use_picture(path: &str) {
     crate::reg::set_dword(WIN_WALLPAPERS_KEY, "BackgroundType", 0);
@@ -256,7 +212,7 @@ pub(super) fn current_picture() -> Option<String> {
 
 /// Windows' file dialog for a theme; `None` when it was closed.
 pub(super) fn theme_dialog(save: bool, pack: bool, dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    use windows::core::{w, Interface};
+    use windows::core::w;
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH};

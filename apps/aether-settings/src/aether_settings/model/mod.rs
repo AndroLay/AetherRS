@@ -20,7 +20,7 @@ pub mod schema;
 pub mod setup;
 pub mod spaces;
 pub mod start_pic;
-pub mod simple;
+pub mod guide;
 pub mod storage;
 pub mod sys_actions;
 pub mod themes;

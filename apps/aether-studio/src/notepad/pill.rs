@@ -2,7 +2,6 @@
 //! up/down arrows, the replace toggle, close. Row 2 (replace): the label "With", the replacement, the "Replace" and
 //! "All" buttons. Hits: 0 up, 1 down, 2 toggle replace, 3 close, 4 replace one, 5 replace all, 6 the query (and the
 //! bar's background), 7 the replacement.
-#![allow(dead_code)]
 
 use windows::Win32::Graphics::Gdi::HFONT;
 

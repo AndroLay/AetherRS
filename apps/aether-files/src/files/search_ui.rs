@@ -11,7 +11,7 @@ use aether_core::few::SortFew;
 use windows::core::{w, HSTRING, PCWSTR};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IEnumUnknown, CLSCTX_ALL};
 use windows::Win32::System::Search::Common::{COP_EQUAL, CT_AND_CONDITION, CT_OR_CONDITION};
@@ -25,7 +25,7 @@ use windows::Win32::UI::Shell::{
     ISearchFolderItemFactory, IShellItem, IShellItemArray, SHCreateItemFromParsingName, SHCreateShellItemArrayFromShellItem,
     SearchFolderItemFactory,
 };
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SetWindowTextW};
+use windows::Win32::UI::WindowsAndMessaging::SetWindowTextW;
 
 use crate::files::app::{fm_active, fm_focus_view, fm_status};
 use crate::files::flat;

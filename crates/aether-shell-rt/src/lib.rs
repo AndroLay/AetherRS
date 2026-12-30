@@ -8,7 +8,7 @@
 //! `prelude` has only what nearly every file needs. Everything else is imported by name.
 
 #![deny(unused_imports)]
-#![allow(dead_code, unused_variables, non_snake_case, non_upper_case_globals)]
+#![deny(dead_code, unused_variables)]
 
 pub use aether_core::{
     app_frame, canvas, crash, envs, fmt, ini, lang, lazy, log, procs, profile, reg, sync,

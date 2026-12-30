@@ -3,17 +3,12 @@
 
 use std::cell::RefCell;
 use std::ffi::c_void;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
-use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
-};
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, CreateFontW,
@@ -120,7 +115,6 @@ impl SizeFilter {
 }
 
 /// Shared search folding, case-insensitive match, token splitting, relevance ranking, and live search (`aether-index`).
-pub(crate) use aether_index::query::{contains_icase, is_bulk, is_noise, split_query_tokens};
 pub use aether_index::query::name_relevance;
 pub use aether_index::live::{
     filter_query_matches, filter_query_matches_with_size, find_live, fixed_drive_letters, has_ext,

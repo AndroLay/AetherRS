@@ -11,8 +11,8 @@ use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DWMWA_CAPTION_BUTTON_BOUNDS,
 };
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontW,
-    CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, FillRect, GetStockObject, GetTextExtentPoint32W,
+    BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, CreateFontW,
+    DeleteDC, DeleteObject, DrawTextW, FillRect, GetStockObject, GetTextExtentPoint32W,
     InvalidateRect, RoundRect, ScreenToClient, SelectObject, SetBkMode, SetTextColor, BITMAPINFO, BITMAPINFOHEADER,
     BI_RGB, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DRAW_TEXT_FORMAT,
     DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_NORMAL, HDC, HFONT,
@@ -404,9 +404,6 @@ pub(crate) struct Geo {
     pub term_top: i32,
     pub x0: i32,
     pub tab_w: i32,
-    pub plus_w: i32,
-    /// Left edge of the window buttons (min/max/close) in client coordinates.
-    pub cap_x: i32,
 }
 
 /// Left edge of the window buttons from DWM; fallback 138 DIP.
@@ -475,8 +472,6 @@ pub(crate) fn geo(w: &FmWin) -> Geo {
         term_top,
         x0,
         tab_w,
-        plus_w,
-        cap_x,
     }
 }
 
@@ -803,20 +798,6 @@ pub(crate) fn hit_test(w: &FmWin, x: i32, y: i32) -> FmHit {
         }
     }
     hit
-}
-
-/// Tab slot under x in the tab row (for dragging); -1 outside.
-pub(crate) fn slot_at_x(w: &FmWin, x: i32, y: i32) -> i32 {
-    let g = geo(w);
-    if y < 0 || y >= g.tab_h || g.tab_w <= 0 || x < g.x0 {
-        return -1;
-    }
-    let s = (x - g.x0) / g.tab_w;
-    if s < w.tabs.n {
-        s
-    } else {
-        -1
-    }
 }
 
 pub(crate) fn update_tip(w: &FmWin, hit: FmHit) {

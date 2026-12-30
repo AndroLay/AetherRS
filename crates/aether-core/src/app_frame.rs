@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Gdi::{
     CreateSolidBrush, DeleteObject, DrawTextW, FillRect, GetPixel, SelectObject, SetBkMode, SetTextColor, DT_END_ELLIPSIS, DT_NOPREFIX,
     DT_SINGLELINE, HDC, HGDIOBJ, TRANSPARENT,
 };
-use windows::Win32::Graphics::Gdi::{InvalidateRect, UpdateWindow, GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL};
+use windows::Win32::Graphics::Gdi::{UpdateWindow, GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -129,52 +129,6 @@ pub fn restore_window(h: HWND, key: &str) -> bool {
         };
         show_placed(h, &wp)
     }
-}
-
-/// Unified `WM_NCHITTEST` helper for borderless resizable windows.
-///
-/// Returns resize border codes (`HTLEFT`..`HTBOTTOMRIGHT`) within `resize_px` of window edges
-/// when not maximized, `HTCAPTION` inside the top drag strip (`caption_h`) outside
-/// `caption_right_exclude` (e.g., caption buttons), and `HTCLIENT` everywhere else.
-pub fn borderless_hittest(
-    h: HWND,
-    lp: LPARAM,
-    resize_px: i32,
-    caption_h: i32,
-    caption_right_exclude: i32,
-) -> windows::Win32::Foundation::LRESULT {
-    use windows::Win32::Foundation::LRESULT;
-    let x = (lp.0 & 0xFFFF) as i16 as i32;
-    let y = ((lp.0 >> 16) & 0xFFFF) as i16 as i32;
-    let mut r = RECT::default();
-    if unsafe { GetWindowRect(h, &mut r) }.is_err() {
-        return LRESULT(HTCLIENT as isize);
-    }
-    let zoomed = unsafe { IsZoomed(h) }.as_bool();
-    if !zoomed && resize_px > 0 {
-        let on_l = x < r.left + resize_px;
-        let on_r = x >= r.right - resize_px;
-        let on_t = y < r.top + resize_px;
-        let on_b = y >= r.bottom - resize_px;
-        let hit = match (on_l, on_r, on_t, on_b) {
-            (true, _, true, _) => HTTOPLEFT,
-            (_, true, true, _) => HTTOPRIGHT,
-            (true, _, _, true) => HTBOTTOMLEFT,
-            (_, true, _, true) => HTBOTTOMRIGHT,
-            (true, _, _, _) => HTLEFT,
-            (_, true, _, _) => HTRIGHT,
-            (_, _, true, _) => HTTOP,
-            (_, _, _, true) => HTBOTTOM,
-            _ => 0,
-        };
-        if hit != 0 {
-            return LRESULT(hit as isize);
-        }
-    }
-    if y >= r.top && y < r.top + caption_h && x < r.right - caption_right_exclude {
-        return LRESULT(HTCAPTION as isize);
-    }
-    LRESULT(HTCLIENT as isize)
 }
 
 /// Show a new top-level window already painted, with Windows' normal opening animation. Use instead of
@@ -731,34 +685,6 @@ pub fn keep_min_size(h: HWND, lp: LPARAM, w: f32, tall: f32) {
         let (most_w, most_h) = work_area(h).map_or((i32::MAX, i32::MAX), |a| (a.right - a.left, a.bottom - a.top));
         mi.ptMinTrackSize.x = ((w * k).round() as i32).min(most_w);
         mi.ptMinTrackSize.y = ((tall * k).round() as i32).min(most_h);
-    }
-}
-
-/// Repaint a text box after a message that makes Windows draw into it directly.
-///
-/// Such drawing leaves the letters transparent on a glass (Mica) window: they stayed invisible until the next
-/// full repaint, so typing looked delayed. Call this after the original window procedure.
-pub fn after_edit(edit: HWND, msg: u32, wp: WPARAM) {
-    const SYSTIMER: u32 = 0x0118; // scrolling while text is dragged out of view
-    const EM_REPLACESEL: u32 = 0x00C2;
-    const EM_SETSEL: u32 = 0x00B1;
-    let now = match msg {
-        // Letters come as WM_CHAR, as do Backspace, Enter, and Ctrl with a letter.
-        WM_KEYDOWN => matches!(wp.0, 0x21..=0x28 | 0x2D | 0x2E),
-        WM_MOUSEMOVE => wp.0 & 1 != 0,
-        WM_CHAR | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MOUSEWHEEL | WM_VSCROLL | WM_HSCROLL | WM_IME_COMPOSITION | WM_IME_CHAR | SYSTIMER => true,
-        WM_PASTE | WM_CUT | WM_CLEAR | WM_UNDO | WM_SETTEXT | WM_SETFOCUS | WM_KILLFOCUS | EM_REPLACESEL | EM_SETSEL => false,
-        _ => return,
-    };
-    if msg == WM_KEYDOWN && !now || msg == WM_MOUSEMOVE && !now {
-        return;
-    }
-    // SAFETY: our own text box; the immediate repaint is limited to input the user is waiting for.
-    unsafe {
-        let _ = InvalidateRect(Some(edit), None, false);
-        if now {
-            let _ = UpdateWindow(edit);
-        }
     }
 }
 

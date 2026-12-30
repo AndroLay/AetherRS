@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use super::archive;
 
-use windows::core::{Interface, BOOL, PCSTR, PCWSTR, PSTR};
+use windows::core::{Interface, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,

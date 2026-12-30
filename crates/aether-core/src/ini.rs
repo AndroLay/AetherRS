@@ -281,13 +281,6 @@ impl IniStore {
         }
     }
 
-    /// Read an integer with a safe fallback default.
-    pub fn get_i32(&self, section: &str, key: &str, default: i32) -> i32 {
-        self.get(section, key)
-            .and_then(|v| v.trim().parse::<i32>().ok())
-            .unwrap_or(default)
-    }
-
     /// Perform a lossless `0.7.1 -> 0.8.0` schema upgrade in-place without overwriting any user key.
     /// Returns `Ok(true)` if the file was migrated, `Ok(false)` if already current or absent.
     pub fn ensure_compatible_migration(&self) -> std::io::Result<bool> {

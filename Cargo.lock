@@ -135,7 +135,6 @@ name = "aether-schema"
 version = "0.8.0-dev"
 dependencies = [
  "aether-build",
- "aether-json",
  "aether-tz",
  "aether-widget-sdk",
  "aether-zip",
@@ -145,7 +144,6 @@ dependencies = [
 name = "aether-sensors"
 version = "0.8.0-dev"
 dependencies = [
- "aether-shell-core",
  "windows",
 ]
 
@@ -159,7 +157,6 @@ dependencies = [
  "aether-ical",
  "aether-index",
  "aether-island-sdk",
- "aether-pack",
  "aether-schema",
  "aether-shell-core",
  "aether-theme",
@@ -201,7 +198,6 @@ name = "aether-shell-core"
 version = "0.8.0-dev"
 dependencies = [
  "aether-core",
- "aether-http",
  "aether-ical",
  "aether-index",
  "aether-json",
@@ -349,9 +345,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.113"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
 ]

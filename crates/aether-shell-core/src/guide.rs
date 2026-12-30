@@ -233,23 +233,6 @@ pub fn find(id: &str) -> Option<&'static Guide> {
     ALL.iter().find(|g| g.id == id)
 }
 
-/// The text of the window under its headline.
-fn text(g: &Guide) -> String {
-    let mut o = format!("{}\n", tr(g.what));
-    for (n, h) in g.how.iter().enumerate() {
-        o.push_str(&format!("\n{}.  {}", n + 1, tr(h)));
-    }
-    if !g.keys.is_empty() {
-        o.push_str(&format!("\n\n{}\n", tr("Shortcuts")));
-        for (k, what) in g.keys {
-            o.push_str(&format!("{k}:  {}\n", tr(what)));
-        }
-    } else {
-        o.push('\n');
-    }
-    o + &format!("\n{}\n{}", tr("If something goes wrong"), tr(g.trouble))
-}
-
 /// One step in the interactive multi-slide spotlight guided tour.
 #[derive(Clone)]
 struct TourSlide {
@@ -305,7 +288,6 @@ fn build_slides(g: &Guide, custom_title: Option<&str>, custom_about: Option<&str
 }
 
 struct TourState {
-    owner: HWND,
     slides: Vec<TourSlide>,
     idx: usize,
     more: bool,
@@ -367,7 +349,7 @@ fn open_tour(owner: HWND, slides: Vec<TourSlide>, more: bool) {
     });
 
     TOUR.with(|t| {
-        *t.borrow_mut() = Some(TourState { owner, slides, idx: 0, more, hover: -1, hits: Vec::new() });
+        *t.borrow_mut() = Some(TourState { slides, idx: 0, more, hover: -1, hits: Vec::new() });
     });
 
     let ex = WINDOW_EX_STYLE(WS_EX_LAYERED.0 | WS_EX_TOOLWINDOW.0);

@@ -161,7 +161,7 @@ impl App {
                 Hit::Close => one = one.named("Close"),
                 Hit::NavToggle => one = one.named("Toggle navigation"),
                 Hit::Bar | Hit::DropClose | Hit::NavClose | Hit::CrumbClose | Hit::Toast => continue,
-                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::CrumbOverflow | Hit::Update | Hit::Studio | Hit::AppMgrOpt(..) | Hit::More | Hit::Reset | Hit::Step(_) | Hit::Help | Hit::Status | Hit::StageScene(_) => {}
+                Hit::Drop(_) | Hit::DropItem(_) | Hit::Link(_) | Hit::CrumbOverflow | Hit::Update | Hit::Studio | Hit::AppMgrOpt(..) | Hit::Reset | Hit::Step(_) | Hit::Help | Hit::Status | Hit::StageScene(_) => {}
                 Hit::NumStep(_, dir) => one = one.named(if dir < 0 { "Decrease value" } else { "Increase value" }),
                 Hit::NumEdit(_) => one = one.named("Edit numeric value"),
                 Hit::NumReset(_) => one = one.named("Reset to default"),
@@ -712,7 +712,6 @@ impl App {
                         self.draw_row(e, *pi, *ii, x0, x1, y);
                     }
                 }
-                Entry::More(n, open) => self.draw_more(*n, *open, x0, x1, y),
                 Entry::Reset => self.draw_reset(x0, x1, y),
                 Entry::Steps => {} // it does not scroll: `draw_steps`
             }
@@ -2470,7 +2469,6 @@ impl App {
     fn draw_drop(&self, h: f32) {
         let Some((e, focus)) = self.drop else { return };
         let Some((labels, cur)) = self.drop_items(e) else { return };
-        let p = self.pal;
         let a = self.drop_at.get();
         let mh = labels.len() as f32 * DROP_ROW + 8.0;
         let top = if a.bottom + 4.0 + mh <= h - 8.0 { a.bottom + 4.0 } else { (a.top - 4.0 - mh).max(8.0) };
@@ -2501,25 +2499,6 @@ impl App {
             }
             self.push_hit(Hit::DropItem(o), ir);
         }
-    }
-
-    /// The way to the rest of the page: a card of its own, so that it is not taken for a setting.
-    fn draw_more(&self, n: usize, open: bool, x0: f32, x1: f32, y: f32) {
-        let p = self.pal;
-        let r = rf(x0, y + 16.0, x1, y + MORE_H - 4.0);
-        let focused = self.kb_focus && self.focus.and_then(|f| self.entries.get(f)).is_some_and(|e| matches!(e, Entry::More(..)));
-        self.fill(r, 14.0, mix(p.card, p.card_hot, self.heat(Hit::More)));
-        self.stroke(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 13.5, if focused { p.accent } else { p.line }, if focused { 2.0 } else { 1.0 });
-        self.text("\u{E713}", &self.fonts.icon_s, rf(r.left + 20.0, r.top, r.left + 44.0, r.bottom), p.text);
-        let (title, about) = if open {
-            ("Fewer settings", "Shows only what is needed most".to_string())
-        } else {
-            ("More settings", format!("{n} more, to set everything the way you like it"))
-        };
-        self.text(title, &self.fonts.body, rf(r.left + 56.0, r.top + 9.0, r.right - 50.0, r.top + 30.0), p.text);
-        self.text(&about, &self.fonts.small, rf(r.left + 56.0, r.top + 29.0, r.right - 50.0, r.bottom - 7.0), p.sub);
-        self.text(if open { "\u{E70E}" } else { "\u{E70D}" }, &self.fonts.icon_s, rf(r.right - 40.0, r.top, r.right - 16.0, r.bottom), p.sub);
-        self.push_hit(Hit::More, r);
     }
 
     fn draw_reset(&self, x0: f32, x1: f32, y: f32) {
@@ -2629,4 +2608,3 @@ impl App {
         self.push_hit(Hit::Toast, r);
     }
 }
-

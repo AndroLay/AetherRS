@@ -1,6 +1,6 @@
 //! AetherRS headless CLI & MCP server (`aether.exe`) — detached completely from root `aether-rs`.
 
-#![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
+#![deny(dead_code, unused_imports, unused_variables)]
 
 pub use aether_core::{fmt, ini, log, proc, reg, wide};
 pub use aether_shell_core::{

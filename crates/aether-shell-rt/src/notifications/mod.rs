@@ -30,7 +30,7 @@ use crate::notch::notch_notify;
 pub use banners::restore_banners;
 pub use history::{history_encode, history_parse, history_write_atomic, save_now, HistoryFile};
 pub use labels::{clean_source_label, format_notif_when, notif_group_key};
-pub use open::{open_notification_app, open_notification_source};
+pub use open::open_notification_source;
 pub use state::*;
 
 /// `LazyLock` because of the set in `DismissedKeys`.

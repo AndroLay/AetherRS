@@ -1,5 +1,4 @@
 //! Line icons (GDI pen) on a grid of 16×16 units, scaled to the box `R`. No icon font and no asset files.
-#![allow(dead_code)]
 
 use std::f32::consts::FRAC_PI_4;
 
@@ -21,9 +20,7 @@ pub enum Kind {
     Plus,
     Up,
     Down,
-    Left,
     Right,
-    Check,
     Folder,
 }
 
@@ -166,8 +163,6 @@ pub fn draw(cv: &Canvas, k: Kind, r: R, c: u32) {
         }
         Kind::Up => cv.poly(&[p(r, 3.5, 10.5), p(r, 8.0, 6.0), p(r, 12.5, 10.5)], c, w),
         Kind::Down => cv.poly(&[p(r, 3.5, 5.5), p(r, 8.0, 10.0), p(r, 12.5, 5.5)], c, w),
-        Kind::Left => cv.poly(&[p(r, 10.5, 3.5), p(r, 6.0, 8.0), p(r, 10.5, 12.5)], c, w),
         Kind::Right => cv.poly(&[p(r, 5.5, 3.5), p(r, 10.0, 8.0), p(r, 5.5, 12.5)], c, w),
-        Kind::Check => cv.poly(&[p(r, 3.5, 8.5), p(r, 6.5, 11.5), p(r, 12.5, 4.5)], c, w),
     }
 }

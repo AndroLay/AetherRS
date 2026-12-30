@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use windows::core::{HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, PROPERTYKEY, SIZE, WPARAM};
+use windows::Win32::Foundation::{HWND, PROPERTYKEY, SIZE};
 use windows::Win32::Graphics::Gdi::{
     DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, HGDIOBJ,
 };
@@ -16,7 +16,7 @@ use windows::Win32::UI::Shell::PropertiesSystem::{
     IPropertyStore, PSFormatForDisplayAlloc, PSGetPropertyKeyFromName, SHGetPropertyStoreFromParsingName, GPS_BESTEFFORT, PDFF_DEFAULT,
 };
 use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, StrCmpLogicalW, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY};
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
 /// Album art decoded on a worker; `LPARAM` = `Box<Art>`.
 pub const WM_ART: u32 = WM_APP + 3;
@@ -355,4 +355,3 @@ pub fn request_art(hwnd: HWND, path: String, size: i32) {
         }
     });
 }
-

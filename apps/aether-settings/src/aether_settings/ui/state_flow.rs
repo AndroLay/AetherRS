@@ -597,15 +597,6 @@ impl App {
         self.rebuild_keep_scroll();
     }
 
-    /// Open or close the rest of the page.
-    fn toggle_more(&mut self) {
-        let id = self.pages[self.page].id;
-        if !self.more.remove(id) {
-            self.more.insert(id);
-        }
-        self.rebuild_keep_scroll();
-    }
-
     /// The rows of the page, or what the search found.
     fn arranged(&self) -> Vec<Entry> {
         let mut out = Vec::new();
@@ -699,7 +690,6 @@ impl App {
                         _ => (ROW_H, 0.0),
                     }
                 }
-                Entry::More(..) => (MORE_H, 0.0),
                 Entry::Reset => (RESET_H, 0.0),
                 Entry::Steps => (0.0, 0.0),
             };
@@ -2088,7 +2078,6 @@ impl App {
             Hit::Studio => (0, 19),
             Hit::AppMgrOpt(c, o) => (c as usize, 2030 + o as usize),
             Hit::Reset => (0, 8),
-            Hit::More => (0, 15),
             Hit::Step(n) => (n, 17),
             Hit::Help => (0, 18),
             Hit::Min => (0, 9),
@@ -2353,7 +2342,6 @@ impl App {
         let (p, i) = match self.entries.get(e) {
             Some(Entry::Row(p, i)) => (*p, *i),
             Some(Entry::Reset) => return self.reset(),
-            Some(Entry::More(..)) => return self.toggle_more(),
             Some(Entry::Steps) => return self.step_to(STEP_NEXT),
             _ => return,
         };
@@ -2794,7 +2782,7 @@ impl App {
     }
 
     fn focusable(&self, e: usize) -> bool {
-        matches!(self.entries.get(e), Some(Entry::Row(..) | Entry::More(..) | Entry::Reset | Entry::Steps))
+        matches!(self.entries.get(e), Some(Entry::Row(..) | Entry::Reset | Entry::Steps))
     }
 
     /// Toggle search caret focus and run `T_CARET` only while the search box is actually active.
@@ -3347,7 +3335,6 @@ impl App {
                 }
             }
             Some(Hit::Reset) => self.reset(),
-            Some(Hit::More) => self.toggle_more(),
             Some(Hit::Step(n)) => self.step_to(n),
             Some(Hit::Help) => self.help(),
             Some(Hit::Status) => {
@@ -3473,4 +3460,3 @@ impl App {
         }
     }
 }
-

@@ -20,8 +20,7 @@ use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{*};
-use windows::Win32::UI::Shell::ExtractIconExW;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::aether_settings::canvas::{Canvas, Color, Font, Rect};
@@ -199,7 +198,6 @@ impl AppState {
         let border = if dark { rgba(255, 255, 255, 0.08) } else { rgba(0, 0, 0, 0.08) };
         let btn_bg = if dark { rgba(255, 255, 255, 0.08) } else { rgba(255, 255, 255, 0.90) };
         let btn_hov = if dark { rgba(255, 255, 255, 0.15) } else { rgba(238, 238, 244, 0.98) };
-        let sel_bg = if dark { rgba(255, 255, 255, 0.11) } else { rgba(0, 0, 0, 0.07) };
 
         let f_h1 = Font::new("Segoe UI Variable Display", 20.0, 600, false, self.scale);
         let f_sec = Font::new("Segoe UI Variable Text", 12.5, 600, false, self.scale);
@@ -495,11 +493,6 @@ fn pick_folder_dialog(owner: HWND) -> Option<std::path::PathBuf> {
         CoTaskMemFree(Some(p.0.cast()));
         s.map(Into::into)
     }
-}
-
-/// Any file, not only `.reg`.
-pub(crate) fn open_any(owner: HWND) -> Option<std::path::PathBuf> {
-    open_file(owner, false)
 }
 
 fn open_file(owner: HWND, reg: bool) -> Option<std::path::PathBuf> {

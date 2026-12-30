@@ -2,7 +2,7 @@
 //! for AetherRS Daily Tools (`src/tools`).
 
 use std::path::Path;
-use std::ptr::{copy_nonoverlapping, null};
+use std::ptr::copy_nonoverlapping;
 
 use windows::Win32::Foundation::{GENERIC_WRITE, HWND};
 use windows::Win32::Graphics::Gdi::{

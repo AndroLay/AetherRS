@@ -18,15 +18,14 @@ use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{
-    DragAcceptFiles, DragFinish, DragQueryFileW, ITaskbarList3, SHGetStockIconInfo, TaskbarList,
-    HDROP, SHGSI_ICON, SHGSI_LARGEICON, SHGSI_SMALLICON, SHSTOCKICONINFO, SIID_AUDIOFILES,
-    THBF_ENABLED, THBN_CLICKED, THB_FLAGS, THB_TOOLTIP, THUMBBUTTON,
+    DragAcceptFiles, DragFinish, DragQueryFileW, ITaskbarList3, TaskbarList,
+    HDROP, THBF_ENABLED, THBN_CLICKED, THB_FLAGS, THB_TOOLTIP, THUMBBUTTON,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::engine::{self, Engine, WM_MF_EVENT};
-use super::meta::{self, Art, WM_ART};
+use super::meta::{self, WM_ART};
 use super::render::Gpu;
 use super::smtc::{self, Smtc, WM_SMTC, WM_SMTC_SEEK};
 use super::{dialogs, draw, load_queue, save_queue, Aspect, Hit, Player, ROW, SPEEDS, T_FRAME, T_HIDE, T_TIP, T_TOAST};

@@ -293,9 +293,3 @@ pub fn activate(id: i32) -> bool {
     }
     true
 }
-
-#[cfg(debug_assertions)]
-pub fn sample_form() {
-    form::open(["Work".into(), "vpn.example.com".into(), String::new(), "secret".into(), String::new()]);
-    with(|s| (s.form.tunnel, s.form.at) = (L2TP, 1));
-}

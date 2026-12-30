@@ -8,7 +8,6 @@
 
 use windows::core::Interface;
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC};
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::System::Ole::IOleWindow;
 use windows::Win32::UI::Shell::{
@@ -16,9 +15,8 @@ use windows::Win32::UI::Shell::{
     FOF_NOCONFIRMMKDIR,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, IsChild, GA_ROOT, MSG};
-use windows::Win32::Foundation::COLORREF;
 
-use crate::files::app::{dpi_of, fm_active, fm_current_view, fm_layout, fm_status, fm_with_win, px};
+use crate::files::app::{dpi_of, fm_active, fm_current_view, fm_status, fm_with_win, px};
 use crate::files::state::FmWin;
 
 const OFF: (i32, i32) = (-1, -1);

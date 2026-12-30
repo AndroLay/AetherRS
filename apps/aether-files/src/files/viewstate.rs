@@ -59,10 +59,6 @@ pub fn recent_locations() -> Vec<String> {
         .collect()
 }
 
-/// Clear all saved Recent Locations.
-pub fn clear_recent_locations() {
-    crate::reg::delete_value(RECENT_KEY, RECENT_VAL);
-}
 /// Window timer: refill the column width shortly after navigation (DefView sometimes sets widths late).
 pub(crate) const FM_TIMER_FILL: usize = 8;
 /// FVM_AUTO (-1): let the folder pick its type's default view.

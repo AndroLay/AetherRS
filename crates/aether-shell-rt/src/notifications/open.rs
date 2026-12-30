@@ -34,13 +34,6 @@ pub(super) fn exe_stem_of_pid(pid: u32) -> Option<String> {
     })
 }
 
-/// Interactively focus or launch the source application of a notification.
-/// Handles NectarLink desktop/tray activation, running Win32/UWP/Electron windows, Windows Security,
-/// and `shell:AppsFolder\<aumid>` cleanly — never falling back to broken `ms-actioncenter:`.
-pub fn open_notification_app(app: &str, aumid: &str) -> bool {
-    open_notification_source(app, aumid, "")
-}
-
 /// Returns false when there is no running window and no launch target left,
 /// so the caller can tell the user the app is no longer installed.
 pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {

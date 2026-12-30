@@ -1,5 +1,4 @@
 //! The document of one tab: buffer, file, line ends, scroll position and saved state.
-#![allow(dead_code)]
 
 use std::fs;
 use std::io;

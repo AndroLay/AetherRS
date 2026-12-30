@@ -14,12 +14,7 @@ use std::path::Path;
 use windows::core::{GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC,
-    DeleteObject, DrawTextW, EndPaint, FillRect, GetStockObject, IntersectClipRect, InvalidateRect, LineTo,
-    MoveToEx, RestoreDC, RoundRect, SaveDC, ScreenToClient, SelectObject, SetBkMode, SetTextColor,
-    DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, HDC, HFONT,
-    HGDIOBJ, NULL_PEN, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
-};
+    BeginPaint, BitBlt, DeleteObject, EndPaint, IntersectClipRect, InvalidateRect, RestoreDC, SaveDC, ScreenToClient, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_VCENTER, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY, };
 use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW};
 use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -33,7 +28,7 @@ use windows::Win32::UI::Shell::{
     FOLDERID_ComputerFolder, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
     FOLDERID_NetworkFolder, FOLDERID_Pictures, FOLDERID_RecycleBinFolder, FOLDERID_Videos, IEnumIDList,
     ILCombine, ILGetSize, IShellFolder, KF_FLAG_DEFAULT, SHBindToObject, SHCONTF_FOLDERS, SHGDN_NORMAL,
-    SHGetKnownFolderIDList, SHGetKnownFolderPath, SHGetPathFromIDListW, StrRetToStrW,
+    SHGetKnownFolderIDList, SHGetKnownFolderPath, StrRetToStrW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, KillTimer, LoadCursorW, RegisterClassExW, SetCursor,
@@ -130,10 +125,6 @@ fn dpi_of(h: HWND) -> i32 {
 
 fn px(dip: i32, dpi: i32) -> i32 {
     (dip as i64 * dpi as i64 + 48) as i32 / 96
-}
-
-fn rgb(c: u32) -> COLORREF {
-    COLORREF(((c >> 16) & 0xFF) | (c & 0xFF00) | ((c & 0xFF) << 16))
 }
 
 unsafe fn pidl_to_bytes(pidl: *const ITEMIDLIST) -> Option<Vec<u8>> {

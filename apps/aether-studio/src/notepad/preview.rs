@@ -1,6 +1,5 @@
 //! Preview layout: turns Markdown blocks into a list of drawing operations (text and filled rectangles) with word
 //! wrap. Sizes are measured with GDI. App keeps the result until text, width or theme changes.
-#![allow(dead_code)]
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

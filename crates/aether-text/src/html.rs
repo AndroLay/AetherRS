@@ -1,6 +1,5 @@
 //! Writes HTML from the blocks of `md::parse`, without dependencies. `fragment` gives a piece of HTML (for the
 //! clipboard), `document` wraps it into a complete file.
-#![allow(dead_code)]
 
 use crate::md::{Block, Callout, Marker, Span, BOLD, CODE, ITALIC, LINK, STRIKE};
 

@@ -4,7 +4,7 @@
 //! Strictly contains ZERO global `SyncCell` shell-UI state, ZERO Taskbar/Start/QS UI, and ZERO `aether-ui`
 //! dependency so standalone surfaces and detached app clusters can depend on it cleanly.
 
-#![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
+#![deny(dead_code, unused_imports, unused_variables)]
 // Extracted legacy shell modules retain strict correctness, suspicious, and perf checks under `-D warnings`.
 #![allow(clippy::style, clippy::complexity, clippy::missing_const_for_thread_local)]
 
@@ -81,36 +81,6 @@ pub struct MediaSnap {
     pub playing: bool,
     pub position_ms: u64,
     pub duration_ms: u64,
-}
-
-/// Stateless snapshot of system battery / power state.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PowerSnap {
-    pub has_battery: bool,
-    pub on_ac: bool,
-    pub battery_saver: bool,
-    pub percent: u8,
-}
-
-/// Stateless snapshot of local wall-clock time.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ClockSnap {
-    pub year: u16,
-    pub month: u8,
-    pub day: u8,
-    pub weekday: u8,
-    pub hour: u8,
-    pub minute: u8,
-    pub second: u8,
-}
-
-/// Stateless snapshot of network connectivity.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct NetSnap {
-    pub online: bool,
-    pub wifi: bool,
-    pub ssid: String,
-    pub signal_pct: u8,
 }
 
 /// Pure rectangle in screen pixels for monitor/work-area placement math.

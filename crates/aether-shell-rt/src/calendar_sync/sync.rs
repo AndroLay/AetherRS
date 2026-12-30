@@ -311,7 +311,3 @@ pub fn sign_out_all() {
     }
     sync_async();
 }
-
-pub fn is_signing_in() -> bool {
-    SIGNING_IN.load(Ordering::Relaxed)
-}

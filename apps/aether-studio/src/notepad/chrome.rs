@@ -1,6 +1,5 @@
 //! Title bar (icon, tabs, window buttons), command bar with icons, and status bar. `layout` divides the client area.
 //! Every part registers its own hits.
-#![allow(dead_code)]
 
 use windows::Win32::Graphics::Gdi::HFONT;
 

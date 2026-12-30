@@ -1,24 +1,22 @@
 //! Win32 helpers on top of `windows`: wide strings, clipboard, popup menus, DWM attributes (Mica, rounded corners,
 //! dark theme) and reading coordinates.
-#![allow(dead_code)]
 
 use std::ffi::{c_void, CString};
 use std::path::PathBuf;
 use std::ptr::null;
 
 use windows::core::{PCSTR, PCWSTR};
-use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{GlobalFree, HGLOBAL, HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
-};
+    CloseClipboard, GetClipboardData, OpenClipboard, };
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetClientRect, SendMessageW, SetForegroundWindow,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetClientRect, SetForegroundWindow,
     TrackPopupMenu, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN,
 };
 
@@ -120,11 +118,6 @@ pub unsafe fn drop_paths(h: usize) -> Vec<PathBuf> {
     let _ = GlobalUnlock(h);
     let _ = GlobalFree(Some(h));
     out
-}
-
-/// Sends a message to a window and waits for the answer.
-pub unsafe fn send(hwnd: HWND, msg: u32, w: usize, l: isize) -> isize {
-    SendMessageW(hwnd, msg, Some(WPARAM(w)), Some(LPARAM(l))).0
 }
 
 /// Client coordinates from lParam (signed 16 bits).

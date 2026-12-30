@@ -24,7 +24,7 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::UI::Shell::{
-    IFolderView, IShellFolder, IShellFolderView, SHGetPathFromIDListW, StrRetToStrW, SHGDNF, SHGDN_FORPARSING,
+    IFolderView, IShellFolder, IShellFolderView, StrRetToStrW, SHGDNF, SHGDN_FORPARSING,
     SHGDN_INFOLDER, SVGIO_ALLVIEW,
 };
 use windows::core::Interface;

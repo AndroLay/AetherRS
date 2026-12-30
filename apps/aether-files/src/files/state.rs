@@ -2,24 +2,19 @@
 //! Functions live in app.rs, bar.rs, search_ui.rs. fm_logic types from P3, W12FxView from model.rs.
 //! Names in this file are used by F2 and F3. Do not rename without coordination.
 
-use std::cell::{Cell, RefCell};
-use std::sync::Mutex;
+use std::cell::RefCell;
 
-use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, MAX_PATH};
+use windows::Win32::Foundation::{COLORREF, HWND};
 use windows::Win32::Graphics::Gdi::{HBRUSH, HFONT};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::IExplorerBrowser;
 use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
-use crate::files::model::W12FxView;
-use crate::fm_logic::{W12FmPalette, W12FmSort, W12Hist, W12Tabs, W12FC_COUNT, W12FM_MAXTABS};
+use crate::fm_logic::{W12FmPalette, W12FmSort, W12Hist, W12Tabs, W12FM_MAXTABS};
 use crate::sync::SyncCell;
-
 
 /// kClassFrame. Use with to_wide_z when calling Win32.
 pub const CLASS_FRAME: &str = "AetherRSFiles";
-/// kClassMsg.
-pub const CLASS_MSG: &str = "AetherRSFilesMsg";
 /// kMutexName.
 pub const MUTEX_NAME: &str = "AetherRSFilesSingleInstance";
 /// kHomeAddress.
@@ -39,10 +34,7 @@ pub const FM_HISTMAX: usize = 50;
 #[allow(non_camel_case_types)]
 pub type PIDLIST_ABSOLUTE = *mut ITEMIDLIST;
 #[allow(non_camel_case_types)]
-pub type PCIDLIST_ABSOLUTE = *const ITEMIDLIST;
-#[allow(non_camel_case_types)]
 pub type LPITEMIDLIST = *mut ITEMIDLIST;
-
 
 /// One tab = one IExplorerBrowser. `eb` holds the COM reference. Drop releases it (replaces Release).
 pub struct FmTab {
@@ -75,7 +67,6 @@ pub struct FmTab {
     pub filter: crate::files::filter::FilterText,
 }
 
-
 pub const FM_HIT_NONE: i32 = 0;
 pub const FM_HIT_TAB: i32 = 1;
 pub const FM_HIT_TABCLOSE: i32 = 2;
@@ -100,7 +91,6 @@ pub struct FmHit {
     pub kind: i32,
     pub index: i32,
 }
-
 
 /// 3-phase direct-manipulation tab drag state shared via `aether-ui::tab_strip`.
 pub use aether_ui::tab_strip::{
@@ -201,7 +191,6 @@ pub const MSG_NAV_FAILED: u32 = WM_APP + 22;
 /// Open the selected folder in this window (while a file is chosen for another app).
 pub const MSG_ENTER_FOLDER: u32 = WM_APP + 23;
 
-
 /// FM_TIMER_SEL: selection status sync timer id (300 ms). usize type to match nIDEvent.
 pub const FM_TIMER_SEL: usize = 1;
 /// One-shot repaint after a WM_PAINT that arrived while the window state was in use.
@@ -211,93 +200,12 @@ pub const FM_TIMER_TAB_ANIM: usize = 0xCB2;
 /// FM_TOOL_ID: tooltip tool id (one tool for the whole client). usize type to match TTTOOLINFOW.uId.
 pub const FM_TOOL_ID: usize = 1;
 
-pub const CMD_DIP: [i32; W12FC_COUNT] = [96, 64, 64, 64, 88, 64, 88, 96];
-pub const CMD_LABEL: [&str; W12FC_COUNT] = [
-    "New",
-    "Cut",
-    "Copy",
-    "Paste",
-    "Rename",
-    "Delete",
-    "Sort",
-    "View",
-];
-pub const CMD_TIP: [&str; W12FC_COUNT] = [
-    "Create a new folder",
-    "Cut (Ctrl+X)",
-    "Copy (Ctrl+C)",
-    "Paste (Ctrl+V)",
-    "Rename (F2)",
-    "Delete (Del)",
-    "Sort by column",
-    "Change the view",
-];
 pub const NAV_TIP: [&str; 4] = ["Back", "Forward", "Up to parent folder", "Refresh"];
 pub const SORT_LABEL: [&str; 4] = ["Name", "Date modified", "Size", "Type"];
-pub const VIEW_LABEL: [&str; 5] = ["Details", "List", "Medium icons", "Large icons", "Tiles"];
-
-/// Bar geometry in pixels for the window's current DPI (in sync with FmLayout).
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub struct FmGeo {
-    pub tab_h: i32,
-    pub nav_top: i32,
-    pub nav_h: i32,
-    pub cmd_top: i32,
-    pub cmd_h: i32,
-    pub plus_w: i32,
-    pub nav_btn_w: i32,
-    pub close_size: i32,
-    pub close_pad: i32,
-    pub pad: i32,
-}
-
 
 /// kMsgSearchDone: WM_APP + 0x31. Finished search results are sent to the UI thread.
 pub const MSG_SEARCH_DONE: u32 = WM_APP + 0x31;
-pub const FM_SEARCH_SCAN: usize = 4000;
-pub const FM_SEARCH_MAX: usize = 500;
-pub const FM_SEARCH_QUERY: usize = 256;
 pub const FM_SEARCH_PATH: usize = 1024;
-
-/// g_fxCs. Replaces CRITICAL_SECTION (the Win32_System_Kernel feature is now enabled in Cargo.toml; still uses std Mutex).
-/// All access to FX_VIEW, FX_OPEN, and FX_PATH must happen under `FX_CS.lock()`.
-pub static FX_CS: Mutex<()> = Mutex::new(());
-/// The open file index; empty at first.
-pub static FX_VIEW: SyncCell<RefCell<W12FxView>> = SyncCell::new(RefCell::new(W12FxView {
-    file: HANDLE(std::ptr::null_mut()),
-    map: HANDLE(std::ptr::null_mut()),
-    h: std::ptr::null(),
-    e: std::ptr::null(),
-    pool: std::ptr::null(),
-}));
-/// g_fxOpen.
-pub static FX_OPEN: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-/// g_fxPath (MAX_PATH wchar).
-pub static FX_PATH: SyncCell<RefCell<[u16; MAX_PATH as usize]>> =
-    SyncCell::new(RefCell::new([0u16; MAX_PATH as usize]));
-
-
-/// FmSearchJob: handed to the worker thread.
-#[derive(Clone, Copy)]
-pub struct FmSearchJob {
-    pub hwnd: HWND,
-    pub gen: u32,
-    pub tab_id: i32,
-    /// Query text.
-    pub query: [u16; FM_SEARCH_QUERY],
-    /// Tab folder path when Enter was pressed. Empty = no filter.
-    pub folder: [u16; MAX_PATH as usize],
-}
-
-/// FmSearchResult: results sent as PIDLs. Each entry is CoTaskMemAlloc'd.
-/// Deviation: the C field `n` is removed. The count equals `pidl.len()`.
-pub struct FmSearchResult {
-    pub gen: u32,
-    pub tab_id: i32,
-    pub indexed: bool,
-    /// The results' PIDLs (at most FM_SEARCH_MAX, n = how many).
-    pub pidl: Vec<PCIDLIST_ABSOLUTE>,
-}
 
 /// Convert a shell PIDL to a filesystem path with full long-path (>260 char) support via `SHGetPathFromIDListEx` (P0.3).
 pub(crate) fn pidl_to_path(pidl: *const windows::Win32::UI::Shell::Common::ITEMIDLIST) -> Option<String> {

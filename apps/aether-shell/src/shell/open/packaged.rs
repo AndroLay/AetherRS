@@ -25,7 +25,7 @@ const CLSID_DAXA: GUID = GUID::from_u128(0x168eb462_775f_42ae_9111_d714b2306c2e)
 /// DesktopAppXActivator interface. IID f158268a-d5a5-45ce-99cf-00d6c3f3fc0a same as kIidDaxa in C.
 #[windows_core::interface("f158268a-d5a5-45ce-99cf-00d6c3f3fc0a")]
 pub(crate) unsafe trait IW12DesktopAppXActivator: IUnknown {
-    unsafe fn Activate(&self, aumid: PCWSTR, package_relative_exe: PCWSTR, args: PCWSTR, proc_handle: *mut HANDLE) -> HRESULT;
+    unsafe fn activate(&self, aumid: PCWSTR, package_relative_exe: PCWSTR, args: PCWSTR, proc_handle: *mut HANDLE) -> HRESULT;
 }
 
 /// Find a (non-empty) needle in a byte haystack.
@@ -252,7 +252,7 @@ fn hk_activate_daxa(job: &HkLaunchJob, exe: &str) -> Option<bool> {
     let args_w = to_wide_z(&job.args);
     let mut h = HANDLE(std::ptr::null_mut());
     // SAFETY: wide strings live for the call; h is an output parameter.
-    let hr = unsafe { act.Activate(pcw(&aumid_w), pcw(&exe_w), pcw(&args_w), &mut h) };
+    let hr = unsafe { act.activate(pcw(&aumid_w), pcw(&exe_w), pcw(&args_w), &mut h) };
     if !h.0.is_null() {
         // SAFETY: h is the process handle returned by Activate; closed after use.
         unsafe {

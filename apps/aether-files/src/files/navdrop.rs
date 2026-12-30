@@ -6,8 +6,8 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::time::Instant;
 
-use windows::core::{implement, Interface, Ref, Result, HSTRING, PCSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, POINTL, RECT, WPARAM};
+use windows::core::{implement, Ref, Result, HSTRING};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, POINTL, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IBindCtx, IDataObject, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Ole::{
@@ -17,11 +17,10 @@ use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{
     BHID_SFUIObject, CLSID_DragDropHelper, IDropTargetHelper, IShellItem, IShellItemArray,
     SHCreateItemFromIDList, SHCreateItemFromParsingName, SHCreateShellItemArrayFromDataObject, CMF_EXTENDEDVERBS,
-    CMF_NORMAL, CMINVOKECOMMANDINFO, SIGDN_FILESYSPATH,
+    CMF_NORMAL, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, DestroyMenu, GetClientRect, PostMessageW, SendMessageW, TrackPopupMenuEx, SW_SHOWNORMAL,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_MOUSEWHEEL,
+    GetClientRect, PostMessageW, SendMessageW, WM_MOUSEWHEEL,
 };
 
 use crate::files::app::{dpi_of, fm_with_win, px};

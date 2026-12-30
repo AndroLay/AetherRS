@@ -4,7 +4,7 @@ use crate::reg;
 use crate::drawing::rgba;
 use crate::prefs::{GLASS, THEME_PREF};
 use crate::prelude::*;
-use crate::ui_logic::{W12Rgb8, w12_decode_windows_accent, w12_tint_surface};
+use crate::ui_logic::{W12Rgb8, w12_tint_surface};
 
 /// Surfaces take a little of the wallpaper's color.
 pub static WALLPAPER_TINT: SyncCell<Cell<W12Rgb8>> =
@@ -148,18 +148,6 @@ pub fn windows_transparency() -> bool {
 /// Glass on the dock and panels: `[shell] glass` and Windows' Transparency effects (off = solid, as in Windows).
 pub fn glass_wanted() -> bool {
     GLASS.get() && windows_transparency()
-}
-
-/// AccentColorMenu, then DWM\AccentColor, then 0xFFD47800.
-pub fn windows_accent_color() -> D2D1_COLOR_F {
-    let packed = reg::get_dword(
-        r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent",
-        "AccentColorMenu",
-    )
-    .or_else(|| reg::get_dword(r"Software\Microsoft\Windows\DWM", "AccentColor"))
-    .unwrap_or(0xFFD4_7800);
-    let c = w12_decode_windows_accent(packed);
-    rgba(c.r as i32, c.g as i32, c.b as i32, 1.0)
 }
 
 /// Linear interpolation, alpha 1.0.

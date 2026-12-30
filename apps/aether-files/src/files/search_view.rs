@@ -6,7 +6,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -17,7 +16,6 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, ClientToScreen, DeleteObject, EndPaint, InvalidateRect, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
     DT_PATH_ELLIPSIS, DT_RIGHT, DT_VCENTER, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY,
 };
-use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows::Win32::UI::Controls::{ImageList_Draw, ImageList_GetIconSize, HIMAGELIST, ILD_TRANSPARENT, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
@@ -105,7 +103,6 @@ struct Page {
     accent: u32,
     tracking: bool,
     himl: isize,
-    icon_cache: HashMap<String, i32>,
     hits: Vec<(RECT, Hit)>,
 }
 
@@ -134,7 +131,6 @@ impl Default for Page {
             accent: 0x3B82F6,
             tracking: false,
             himl: 0,
-            icon_cache: HashMap::new(),
             hits: Vec::new(),
         }
     }

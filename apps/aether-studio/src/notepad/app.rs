@@ -1,7 +1,6 @@
 //! The app's state: tabs, settings, search, geometry and caches. The logic of each area is in its own module: tabs
 //! (tabs and files), ops (edit commands), input (keyboard and mouse), paint (drawing), flow (dialogs), wnd (window
 //! procedure).
-#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 

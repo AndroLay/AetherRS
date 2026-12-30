@@ -1,6 +1,5 @@
 //! Everything that opens a dialog or menu. It runs without borrowing `App`, because dialogs pump messages themselves;
 //! `with` borrows `App` briefly for each step.
-#![allow(dead_code)]
 
 use std::cell::Cell;
 use std::path::Path;

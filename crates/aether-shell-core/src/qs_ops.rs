@@ -44,17 +44,16 @@ use windows::Win32::System::Power::{
 use windows::Win32::UI::Accessibility::{
     HCF_HIGHCONTRASTON, HIGHCONTRASTW, SKF_STICKYKEYSON, STICKYKEYS,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, MessageBoxW, PostMessageW, SendMessageTimeoutW, SystemParametersInfoW,
     HWND_BROADCAST, IDYES, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_TOPMOST, MB_YESNO,
     SMTO_ABORTIFHUNG, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_GETHIGHCONTRAST,
-    SPI_GETSTICKYKEYS, SPI_SETHIGHCONTRAST, SPI_SETSTICKYKEYS, SW_SHOWNORMAL, WM_CLOSE,
+    SPI_GETSTICKYKEYS, SPI_SETHIGHCONTRAST, SPI_SETSTICKYKEYS, WM_CLOSE,
     WM_SETTINGCHANGE,
 };
 use crate::secret::Secret;
 use crate::wide::{pcw, to_wide_z};
-use crate::{log, reg};
+use crate::reg;
 
 const PWR_SUB_ES: GUID = GUID::from_u128(0xde830923_a562_41af_a086_e3a2c6bad2da);
 const PWR_ES_THRESH: GUID = GUID::from_u128(0xe69653ca_cf7f_4f05_aa73_cb833fa90ad4);
@@ -445,10 +444,6 @@ pub fn bt_show_code(device: &str, code: Option<String>) {
 
 pub fn bt_is_scanning() -> bool {
     BT_SCANNING.load(Ordering::Relaxed)
-}
-
-pub fn bt_is_busy() -> bool {
-    BT_BUSY.load(Ordering::Relaxed)
 }
 
 pub fn bt_status_text() -> String {
@@ -938,10 +933,6 @@ pub fn vpn_say(s: impl Into<String>) {
         *g = s.into();
     }
     invalidate_panel();
-}
-
-pub fn vpn_busy() -> bool {
-    VPN_BUSY.load(Ordering::Relaxed)
 }
 
 /// What a new connection needs. `kind` as Windows names them; `key` only for L2TP.

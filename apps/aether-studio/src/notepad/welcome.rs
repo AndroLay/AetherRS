@@ -1,7 +1,6 @@
 //! Welcome screen of an Untitled nobody typed in: logo and title on one line, then two cards side by side (Quick
 //! Start and Recent Files). In a narrow window the cards are stacked. Every row registers its own hit (`Hit::Welcome`
 //! or `Hit::Recent`).
-#![allow(dead_code)]
 
 use std::path::PathBuf;
 

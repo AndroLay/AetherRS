@@ -7,37 +7,32 @@ use std::ptr::null_mut;
 use windows::core::{Interface, BOOL, GUID, PCSTR, PCWSTR, PSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, POINT, PROPERTYKEY, RECT};
 use windows::Win32::Graphics::Dwm::{
-    DwmGetColorizationColor, DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
 };
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateSolidBrush,
-    DeleteDC, DeleteObject, DrawTextW, FillRect, GetStockObject, InvalidateRect, LineTo, MoveToEx, Polygon,
-    SelectObject, SetBkMode, SetTextColor, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
-    DRAW_TEXT_FORMAT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE,
-    FW_NORMAL, HDC, HFONT, HGDIOBJ, NULL_PEN, OUT_DEFAULT_PRECIS, PS_SOLID, SRCCOPY, TRANSPARENT,
-};
+    ClientToScreen, CreateSolidBrush,
+    DeleteObject, InvalidateRect, HDC, HGDIOBJ, };
 use windows::Win32::System::Com::IBindCtx;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::UI::Controls::{
-    SetWindowTheme, TTTOOLINFOW, TTF_SUBCLASS, TTM_ADDTOOLW, TTM_UPDATETIPTEXTW, TTS_ALWAYSTIP, TTS_NOPREFIX,
+    SetWindowTheme, TTTOOLINFOW, TTF_SUBCLASS, TTM_ADDTOOLW, TTS_ALWAYSTIP, TTS_NOPREFIX,
     TOOLTIPS_CLASSW, WM_MOUSELEAVE,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     FOLDERID_Profile, ILClone, ILRemoveLastID, IContextMenu, IFolderView, IFolderView2, IShellView, BHID_SFUIObject,
     CMF_NORMAL, CMINVOKECOMMANDINFO, FVM_DETAILS, FVM_ICON, FVM_LIST, FVM_TILE, GCS_VERBW, SBSP_ABSOLUTE,
     SHGetKnownFolderIDList, SHGetValueW, SORTCOLUMN, SORT_ASCENDING, SORT_DESCENDING, SVGIO_BACKGROUND,
-    SVGIO_SELECTION, SVGIO_ALLVIEW, SVSI_SELECT, FOLDERVIEWMODE,
+    SVGIO_SELECTION, SVGIO_ALLVIEW, FOLDERVIEWMODE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, DestroyMenu, DestroyWindow, GetClientRect, GetMenuItemCount, GetMenuItemInfoW,
-    SendMessageW, CreateWindowExW, SetTimer, CW_USEDEFAULT, HMENU, MENUITEMINFOW, MF_CHECKED, MF_GRAYED, MF_STRING, MIIM_ID,
-    MIIM_SUBMENU, SW_SHOWNORMAL, TrackPopupMenu, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, WINDOW_STYLE,
+    CreatePopupMenu, DestroyMenu, DestroyWindow, GetMenuItemCount, GetMenuItemInfoW,
+    SendMessageW, CreateWindowExW, SetTimer, CW_USEDEFAULT, HMENU, MENUITEMINFOW, MIIM_ID,
+    MIIM_SUBMENU, SW_SHOWNORMAL, WINDOW_STYLE,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -48,10 +43,9 @@ use crate::files::app::{
 use crate::files::state::{
     FmHit, FmTab, FmWin, FM_HIT_ADDR, FM_HIT_CHEV, FM_HIT_CMD, FM_HIT_CRUMB, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_NAV, FM_HIT_NONE, FM_HIT_VIEWBTN, FM_HIT_ZOOM, FM_HIT_FIND,
     FM_HIT_PLUS, FM_HIT_TAB, FM_HIT_TABCLOSE, FM_HISTMAX, FM_TIMER_SEL, FM_TOOL_ID, HOME_ADDRESS, SORT_LABEL,
-    VIEW_LABEL,
-};
+    };
 use crate::fm_logic::{
-    w12_fm_palette_for, w12_fm_tab_close_hit, w12_fm_tab_slot_at, w12_fm_tab_width, w12_fm_theme_is_dark,
+    w12_fm_palette_for, w12_fm_theme_is_dark,
     w12_fm_cmd_enabled, w12_fm_sort_next, w12_hist_back, w12_hist_can_back, w12_hist_can_forward, w12_hist_forward,
     w12_hist_push, w12_tabs_add, w12_tabs_close, w12_tabs_move, W12FC_COPY, W12FC_COUNT, W12FC_CUT, W12FC_DELETE,
     W12FC_NEWFOLDER, W12FC_PASTE, W12FC_RENAME, W12FC_SORT, W12FC_VIEW,
@@ -60,30 +54,6 @@ use crate::files::chrome;
 use crate::wide::{pcw, to_wide, to_wide_z};
 
 // ---- utilities ----
-
-use crate::files::app::mul_div;
-
-/// Scales DIP to pixels.
-fn px(dip: i32, dpi: i32) -> i32 {
-    mul_div(dip, dpi, 96)
-}
-
-/// DpiOf(h): 96 when 0.
-fn dpi_of(h: HWND) -> i32 {
-    let d = unsafe { GetDpiForWindow(h) } as i32;
-    if d == 0 {
-        96
-    } else {
-        d
-    }
-}
-
-/// Client rect. Zero when GetClientRect fails.
-fn client_rect(h: HWND) -> RECT {
-    let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    let _ = unsafe { GetClientRect(h, &mut rc) };
-    rc
-}
 
 /// FmRgb: 0xRRGGBB to COLORREF (RGB macro: R in the low byte).
 pub(crate) fn fm_rgb(rgb: u32) -> COLORREF {
@@ -1419,26 +1389,6 @@ fn fm_bar_command(w: &mut FmWin, c: i32) {
     let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
 }
 
-/// Small popup menu below a command button; returns the chosen id (0 when canceled).
-fn fm_popup(w: &FmWin, c: i32, labels: &[&str], checked: i32, base: i32) -> i32 {
-    let menu: HMENU = match unsafe { CreatePopupMenu() } {
-        Ok(m) => m,
-        Err(_) => return 0,
-    };
-    for (i, &label) in labels.iter().enumerate() {
-        let i = i as i32;
-        let flags = if i == checked { MF_STRING | MF_CHECKED } else { MF_STRING };
-        let text = to_wide_z(label);
-        let _ = unsafe { crate::lang::AppendMenuW(menu, flags, (base + i) as usize, pcw(&text)) };
-    }
-    let r = chrome::cmd_rect(w, c as usize);
-    let mut pt = POINT { x: r.left, y: r.bottom };
-    let _ = unsafe { ClientToScreen(w.h, &mut pt) };
-    let cmd = unsafe { TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, None, w.h, None) }.0;
-    let _ = unsafe { DestroyMenu(menu) };
-    cmd
-}
-
 // The "See more" menu moved to extras::more_menu.
 
 /// Sort column menu; the choice is applied to the active folder right away (FmBarCommand SORT).
@@ -1674,7 +1624,6 @@ pub(crate) fn fm_nav_refresh(w: &mut FmWin) {
         crate::files::viewstate::record_recent_location(&cur_dir);
     }
     if !cur_dir.is_empty() {
-        crate::files::thumbs::clear_dir(&cur_dir);
     }
     crate::files::sidebar::refresh_drives(w.sidebar);
     crate::files::thispc::refresh(w.h);

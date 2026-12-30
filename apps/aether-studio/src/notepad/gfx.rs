@@ -1,5 +1,4 @@
 //! GDI wrappers: geometry (R), DPI scaling, font cache, canvas, paint context, and the Hit enum for hit testing.
-#![allow(dead_code)]
 
 use std::cell::RefCell;
 
@@ -7,8 +6,8 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::{
     AlphaBlend, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen, CreateRectRgn,
-    DeleteDC, DeleteObject, DrawTextW, Ellipse, GetDC, GetStockObject, GetTextExtentPoint32W,
-    GetTextFaceW, GetTextMetricsW, PatBlt, Polyline, ReleaseDC, RoundRect, SelectClipRgn,
+    DeleteDC, DeleteObject, DrawTextW, Ellipse, GetStockObject, GetTextExtentPoint32W,
+    GetTextMetricsW, PatBlt, Polyline, RoundRect, SelectClipRgn,
     SelectObject, SetBkMode, SetDCBrushColor, SetTextColor, TextOutW, AC_SRC_OVER, BLACKNESS,
     BLENDFUNCTION, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DC_BRUSH, DEFAULT_CHARSET,
     DRAW_TEXT_FORMAT, HDC, HFONT, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PATCOPY, PS_SOLID,
@@ -200,38 +199,6 @@ impl Drop for Fonts {
     }
 }
 
-/// Is the font `name` installed? GDI silently uses another one when it isn't.
-pub fn has_face(name: &str) -> bool {
-    unsafe {
-        let dc = GetDC(None);
-        let w = wide(name);
-        let f = CreateFontW(
-            -16,
-            0,
-            0,
-            0,
-            400,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY,
-            0,
-            PCWSTR(w.as_ptr()),
-        );
-        let old = SelectObject(dc, f.into());
-        let mut buf = [0u16; 80];
-        let n = GetTextFaceW(dc, Some(&mut buf));
-        SelectObject(dc, old);
-        let _ = DeleteObject(f.into());
-        ReleaseDC(None, dc);
-        let len = (n.max(1) - 1) as usize;
-        String::from_utf16_lossy(&buf[..len]).eq_ignore_ascii_case(name)
-    }
-}
-
 /// A canvas on the paint HDC. Brush and pen go back to DC_BRUSH and NULL_PEN after every operation, so `fill` and
 /// `round` always use the DC brush.
 pub struct Canvas {
@@ -322,14 +289,6 @@ impl Canvas {
                 let _ = DrawIconEx(self.dc, r.l, r.t, HICON(icon.0), s, s, 0, None, DI_NORMAL);
             }
         }
-    }
-
-    /// 1px border drawn with fill (four thin rectangles).
-    pub fn frame(&self, r: R, c: u32) {
-        self.fill(R::new(r.l, r.t, r.r, r.t + 1), c);
-        self.fill(R::new(r.l, r.b - 1, r.r, r.b), c);
-        self.fill(R::new(r.l, r.t, r.l + 1, r.b), c);
-        self.fill(R::new(r.r - 1, r.t, r.r, r.b), c);
     }
 
     pub fn circle(&self, cx: i32, cy: i32, rad: i32, c: u32) {

@@ -17,7 +17,7 @@ use aether_shell_rt::ids::{T_NL, T_NL_ICON};
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::session::FULLSCREEN_START_PEEK;
 use aether_shell_rt::theme::MICA_FULLSCREEN_SNAPSHOT;
-use aether_shell_rt::win::{HI, send_keys, set_timer, trim_soon};
+use aether_shell_rt::win::{HI, set_timer, trim_soon};
 use crate::features::panel_area::ids::{PAN_DRAG, PAN_HOV};
 use state::State;
 use super::panel_area::{self, Ask};
@@ -243,9 +243,4 @@ pub fn panel_toggle(id: i32, anchor_x: i32, bar_top: i32) {
     // close another open panel first: a pill doesn't activate its window, so there is no WM_ACTIVATE
     panel_close();
     panel_open(id, anchor_x, bar_top);
-}
-
-pub fn pan_keys(k1: u16, k2: u16, k3: u16) {
-    panel_close();
-    send_keys(k1, k2, k3);
 }

@@ -5,16 +5,11 @@
 use std::ffi::c_void;
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, SendMessageTimeoutW, HWND_MESSAGE, SMTO_ABORTIFHUNG, WM_COPYDATA,
-};
+    FindWindowExW, FindWindowW, HWND_MESSAGE, };
 
 use crate::wide::to_wide_z;
-
-/// Legacy COPYDATASTRUCT tag (retained as constant only; open requests now use kernel-authenticated Named Pipe `OPEN_PIPE_NAME`).
-pub const OPEN_TAG: usize = 0x4145_4F50;
 
 /// Local current-user Named Pipe for authenticated open requests (`GetNamedPipeClientProcessId`).
 pub const OPEN_PIPE_NAME: &str = r"\\.\pipe\aether-open";
@@ -140,7 +135,6 @@ pub fn start_open_pipe_server(msg_hwnd: HWND, open_msg: u32) {
                 ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
                 PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE, PIPE_WAIT,
             };
-            use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
             let pipe_w = to_wide_z(OPEN_PIPE_NAME);
             let sec = CurrentUserPipeSec::build();

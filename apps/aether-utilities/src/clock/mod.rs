@@ -1144,20 +1144,6 @@ pub fn saved() -> (Vec<(String, u64)>, Vec<(String, String, bool)>) {
     )
 }
 
-/// Alarms need this program. When one is on, start it out of sight a while after signing in. Called by the desktop.
-pub fn wake_for_alarms() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let _ = std::thread::Builder::new().name("alarms".into()).spawn(|| {
-            std::thread::sleep(Duration::from_secs(20));
-            let exe = crate::log::exe_dir().join("aetherclock.exe");
-            if saved().1.iter().any(|a| a.2) && exe.is_file() {
-                let _ = std::process::Command::new(exe).arg("--hidden").spawn();
-            }
-        });
-    });
-}
-
 /// "7:30" or "19:05" as hour and minute.
 pub fn parse_time(s: &str) -> Option<(u16, u16)> {
     let (h, m) = s.trim().split_once(':')?;

@@ -21,22 +21,22 @@ $Pure = @('aether-build', 'aether-ical', 'aether-island-sdk', 'aether-json', 'ae
 $CoreMayUse = @('aether-theme')
 $MostOutsidePackages = 35
 # Old habits that only get fewer. Lower the number when you removed some; never raise it.
-$MostGlobals = 537
+$MostGlobals = 531
 $MostPointersInMessages = 0
 # "if let ... = CELL.borrow()... {" keeps the borrow for the whole block. When something in there needs the same data,
 # the program ends. Each of these was looked at; write new ones with "let x = CELL.borrow()...;" in a line of its own.
 $MostLongBorrows = 184
 # Data that any other file can change directly.
-$MostPublicStatics = 316
+$MostPublicStatics = 312
 # Two parts that call each other can only be understood, tested and moved together.
 $MostTwoWayPairs = [ordered]@{
     'apps/aether-shell/src/shell'                    = 0
     'apps/aether-shell/src/features'                 = 3
     'crates/aether-shell-rt/src'                     = 4
     'crates/aether-shell-core/src'                   = 1
-    'apps/aether-files/src/files'                    = 49
+    'apps/aether-files/src/files'                    = 48
     'apps/aether-settings/src/aether_settings'       = 1
-    'apps/aether-settings/src/aether_settings/model' = 12
+    'apps/aether-settings/src/aether_settings/model' = 11
 }
 
 $bad = [System.Collections.Generic.List[string]]::new()

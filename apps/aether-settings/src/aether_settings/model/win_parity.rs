@@ -2,7 +2,6 @@
 //! 100% native Win32 / Registry / ShellExecute — ZERO `powershell.exe`, ZERO `.NET`, ZERO `WebView2`,
 //! ZERO fabricated placeholder numbers.
 
-use windows::core::{w, PWSTR};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::Shell::IsUserAnAdmin;
 use windows::Win32::UI::WindowsAndMessaging::{SendNotifyMessageW, HWND_BROADCAST, WM_SETTINGCHANGE};

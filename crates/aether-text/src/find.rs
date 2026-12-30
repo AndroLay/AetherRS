@@ -1,6 +1,5 @@
 //! Find and replace (Ctrl+F / Ctrl+H): the query, the replacement, the matches and the current match. Matching
 //! ignores case, works per line, and matches don't overlap. Positions are `Pos` (byte columns).
-#![allow(dead_code)]
 
 use crate::buffer::Pos;
 

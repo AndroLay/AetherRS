@@ -1,6 +1,5 @@
 //! Comparison with the file on disk (Ctrl+D). Left = disk (when opened), right = buffer. Hits: `Hit::Diff(0)` restore
 //! from disk, `1` save, `2` close, `9` background (swallows clicks meant for the editor).
-#![allow(dead_code)]
 
 use aether_text::diff::{self, Kind, Row};
 

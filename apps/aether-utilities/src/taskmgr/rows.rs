@@ -11,7 +11,7 @@ use super::actions;
 use super::model::{Group, Kind};
 use super::ui::{
     page_index, redraw, with_app, App, Btn, Hit, Page, WM_END_CONFIRM, COL_CPU, COL_DISK, COL_GPU, COL_GPU_ENG, COL_MEM, COL_NET,
-    COL_PID, COL_POWER, COL_STATUS, HEAD_H, PAGES, REG_ALL_HIST, REG_EFF_CONFIRM, REG_FULL_ACCT, REG_HIDE_MIN,
+    COL_PID, COL_POWER, COL_STATUS, PAGES, REG_ALL_HIST, REG_EFF_CONFIRM, REG_FULL_ACCT, REG_HIDE_MIN,
     REG_MIN_USE, REG_PROC_COLS, ROW_H,
 };
 

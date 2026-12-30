@@ -1,6 +1,6 @@
 //! AetherRS lightweight native utilities cluster (detached from root `aether-rs`).
 
-#![allow(dead_code, unused_imports, unused_variables, non_snake_case, non_upper_case_globals)]
+#![deny(dead_code, unused_imports, unused_variables)]
 
 pub use aether_core::{
     app_frame, canvas, crash, dialogs, envs, fmt, ini, lang, lazy, log, pe_info, proc, procs,

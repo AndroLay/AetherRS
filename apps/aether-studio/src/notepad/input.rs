@@ -1,5 +1,4 @@
 //! Keyboard and mouse. The functions give a `Next` for actions that open a dialog or menu.
-#![allow(dead_code)]
 
 use windows::Win32::Foundation::{POINT, RECT};
 use windows::Win32::Graphics::Gdi::{GetDC, ReleaseDC};

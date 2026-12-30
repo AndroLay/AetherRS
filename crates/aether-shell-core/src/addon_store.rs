@@ -10,7 +10,6 @@
 
 use aether_core::few::SortFew;
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Supported KDE-Plasma-style Store categories.

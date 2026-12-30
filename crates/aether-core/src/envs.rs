@@ -5,7 +5,7 @@
 //! several programs with the same name Windows takes.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 /// Variables as they are for a program that starts now, by their name in capitals.
@@ -209,11 +209,6 @@ pub fn places_of(name: &str, folders: &[PathBuf], ends: &[String]) -> Vec<PathBu
         }
     }
     out
-}
-
-/// The placeholder of the Store: it only opens the Store when the real program isn't installed.
-pub fn is_store_link(p: &Path) -> bool {
-    p.to_string_lossy().to_lowercase().contains(r"\microsoft\windowsapps\")
 }
 
 /// Values by name, for `expand`: those of the user go before those of the PC.

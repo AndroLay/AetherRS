@@ -327,15 +327,6 @@ fn fetch_latest_github_tag() -> Option<String> {
     extract_json_tag_name(&String::from_utf8_lossy(&body))
 }
 
-/// Non-blocking background auto-updater spawned at `aethershell` / `apps_triggers` startup.
-/// Respects `[shell] autoupdate` (default `1`) and checks GitHub Releases at most once every 12 hours.
-pub fn spawn_background_auto_update() {
-    std::thread::spawn(|| {
-        std::thread::sleep(std::time::Duration::from_secs(18));
-        run_background_auto_update_sync();
-    });
-}
-
 /// Synchronous body of the background GitHub Releases auto-update check (also invoked via `aethersettings.exe --bg-auto-update`).
 pub fn run_background_auto_update_sync() {
     let st = Store::new();
@@ -890,5 +881,3 @@ mod update_tests {
         }
     }
 }
-
-

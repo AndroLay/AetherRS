@@ -890,13 +890,3 @@ pub fn stop_desktop_shell_only(dir: &Path, stop_livewall: bool) -> (usize, bool)
     invalidate_shell_cache();
     (stopped, explorer_ok)
 }
-
-/// Kept for compatibility with callers expecting the old name: stops desktop shell daemons only
-/// (never force-kills user apps!). When `keep_self` is false, also politely asks Settings to close.
-pub fn stop_all_aether_processes(dir: &Path, keep_self: bool) -> (usize, bool) {
-    if !keep_self {
-        let _ = close_windows_for_exe("aethersettings.exe", Some(std::process::id()));
-    }
-    stop_desktop_shell_only(dir, true)
-}
-

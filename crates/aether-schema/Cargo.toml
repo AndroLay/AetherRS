@@ -7,7 +7,6 @@ publish = false
 description = "Zero-Win32 canonical settings.ini schema, Look vs Backup contracts, and pure shell/app logic"
 
 [dependencies]
-aether-json = { path = "../aether-json" }
 aether-tz = { path = "../aether-tz" }
 aether-widget-sdk = { path = "../aether-widget-sdk" }
 aether-zip = { path = "../aether-zip" }

@@ -1154,7 +1154,6 @@ pub fn run() -> i32 {
                 toast_on: false,
                 toast_at: std::time::Instant::now(),
                 reset_armed: false,
-                more: Default::default(),
                 step: Step::How,
                 before: None,
                 terms_ok: false,
@@ -1267,4 +1266,3 @@ pub fn run() -> i32 {
         0
     }
 }
-

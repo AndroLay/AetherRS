@@ -180,11 +180,6 @@ pub fn w12_start_context_from_hit(
     W12StartContextRef { kind: W12_CTX_NONE, index: -1 }
 }
 
-/// Format an offset in minutes ahead of UTC into a universal `UTC`, `UTC+H`, or `UTC+H:MM` label.
-pub fn w12_format_utc_offset(off_min: i32) -> String {
-    aether_tz::format_utc_offset(off_min)
-}
-
 /// Parse Windows `LOCALE_STIMEFORMAT` (e.g. `"HH.mm"`, `"h:mm tt"`, `"HH:mm"`) into `(is_24h, sep)`.
 pub fn w12_parse_win_time_fmt(fmt: &str) -> (bool, &'static str) {
     aether_tz::parse_win_time_fmt(fmt)

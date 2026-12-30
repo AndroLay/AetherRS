@@ -18,7 +18,7 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use windows::core::PCSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Shell::{
     SHGetFileInfoW, SHFILEINFOW, SHGFI_SMALLICON, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
@@ -255,9 +255,9 @@ fn extract_sys_icon_sync(target: &str, is_dir: bool, embedded: bool) -> (i32, is
     }
 }
 
-fn worker_loop() {
+fn worker_loop() -> ! {
     // SAFETY: initialize COM STA once for the lifetime of this worker thread.
-    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     let p = pipeline();
     loop {
         let job = {
@@ -307,11 +307,6 @@ fn worker_loop() {
                 let _ = InvalidateRect(Some(hwnd), None, false);
             }
         }
-    }
-    #[allow(unreachable_code)]
-    if com {
-        // SAFETY: pairs with CoInitializeEx above.
-        unsafe { CoUninitialize() };
     }
 }
 

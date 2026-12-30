@@ -1,5 +1,4 @@
 //! Edit commands: changes to the buffer, clipboard, Markdown formatting, and find/replace.
-#![allow(dead_code)]
 
 use windows::Win32::UI::WindowsAndMessaging::SetTimer;
 

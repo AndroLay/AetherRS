@@ -888,9 +888,6 @@ pub fn run_install(window: isize) -> i32 {
     }
 }
 
-/// Marks the reminder among notifications; a click opens Settings > Updates.
-pub const REMINDER: &str = "aetherrs-updates";
-
 /// Text of the daily reminder, None when there is nothing to say.
 pub fn reminder_text(list: &[AppUpdate]) -> Option<(String, String)> {
     let names: Vec<&str> = list.iter().map(|a| a.name.as_str()).collect();
@@ -928,22 +925,6 @@ pub fn check_reminder_once() -> Option<(String, String)> {
     }
     set_string(OUR_KEY, SHOWN, &key);
     reminder_text(&list)
-}
-
-/// Once a day, tell about app updates through `show(title, text)`. `on()` = the setting. Nothing is shown twice for
-/// the same updates. The package manager is only loaded for the check.
-pub fn start_reminder(on: impl Fn() -> bool + Send + 'static, show: impl Fn(String, String) + Send + 'static) {
-    let _ = std::thread::Builder::new().name("app-reminder".into()).stack_size(256 * 1024).spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(5 * 60));
-        loop {
-            if on() {
-                if let Some((title, text)) = check_reminder_once() {
-                    show(title, text);
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_secs(3600));
-        }
-    });
 }
 
 /// Made-up updates in every state, to look at the page (debug builds: `aethersettings.exe --page=updates --demo-updates`).

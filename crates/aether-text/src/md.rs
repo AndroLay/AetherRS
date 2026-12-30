@@ -1,7 +1,6 @@
 //! Markdown parser for Notepad's preview, without dependencies. Text -> blocks (heading, paragraph, list, quote,
 //! fenced code, rule, gap) -> inline spans with style flags (bold, italic, code, link). This module only produces
 //! data; layout and colors are in `preview.rs`.
-#![allow(dead_code)]
 
 /// Style flags of an inline span (bits).
 pub const BOLD: u8 = 1;

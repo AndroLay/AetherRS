@@ -10,7 +10,7 @@ use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
 use windows::core::{BOOL, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{GENERIC_WRITE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, ClientToScreen, CreateCompatibleDC, CreateDIBSection, DeleteDC,
@@ -20,8 +20,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
     IWICBitmapSource, IWICImagingFactory, IWICPalette, WICBitmapDitherTypeNone,
-    WICBitmapEncoderNoCache, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
-};
+    WICBitmapEncoderNoCache, WICBitmapPaletteTypeCustom, };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED,
@@ -110,10 +109,6 @@ struct ImageBuf {
 }
 
 impl ImageBuf {
-    fn blank(w: i32, h: i32, bg: u32) -> Self {
-        Self { w, h, px: vec![bg; (w * h) as usize] }
-    }
-
     fn blend_px(&mut self, x: i32, y: i32, r: u8, g: u8, b: u8, a: f32) {
         if x < 0 || y < 0 || x >= self.w || y >= self.h {
             return;

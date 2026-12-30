@@ -1,7 +1,6 @@
 //! Floating overlays above the editor: slash menu (/table, /note, /code, /todo), command palette (Ctrl+K), quick
 //! switcher (Ctrl+P) and export (Ctrl+Shift+E). Only one is open at a time. Esc, a click outside, or losing the focus
 //! closes it. Hits: `Hit::Ov(i)` for row i (index in `shown`); `usize::MAX` for the panel's background.
-#![allow(dead_code)]
 
 use std::path::PathBuf;
 
@@ -18,8 +17,6 @@ use crate::notepad::win;
 const LEFT_VC: u32 = 4 | 32 | 2048;
 /// DrawText flags: right, vertically centered, one line.
 const RIGHT_VC: u32 = 2 | 4 | 32 | 2048;
-/// DrawText flags: centered both ways, one line.
-const CENTER_VC: u32 = 1 | 4 | 32 | 2048;
 /// Rows shown at once. The others scroll along with the selection.
 const MAX_ROWS: usize = 10;
 

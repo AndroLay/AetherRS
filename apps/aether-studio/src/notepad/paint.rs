@@ -1,5 +1,4 @@
 //! Draws the whole window into a bitmap in memory and copies it at once (no flicker).
-#![allow(dead_code)]
 
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, SelectObject, HDC,

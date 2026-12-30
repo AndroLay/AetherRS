@@ -10,11 +10,10 @@ use std::cell::RefCell;
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
-use windows::Win32::Graphics::Dwm::{DwmFlush, DwmGetColorizationColor, DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE};
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, MonitorFromRect, FW_NORMAL, FW_SEMIBOLD, MONITOR_DEFAULTTONULL, PAINTSTRUCT};
+use windows::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, FW_NORMAL, FW_SEMIBOLD, PAINTSTRUCT};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -32,7 +31,6 @@ const TITLE_H: f32 = 36.0;
 const ROW_H: f32 = 64.0;
 const HEAD_H: f32 = 46.0;
 const RESET_H: f32 = 64.0;
-const MORE_H: f32 = 78.0;
 /// A theme with its small picture: height of the row, width of the picture, and how wide the desktop on it is.
 const LOOK_H: f32 = 96.0;
 const LOOK_W: f32 = 128.0;
@@ -130,7 +128,6 @@ enum Hit {
     AppMgrOpt(u8, u8),
     /// Something in a list of networks or devices: row of the page, and line * 8 + part.
     Near(usize, usize),
-    More,
     Reset,
     /// The question mark beside the title.
     Help,
@@ -169,8 +166,6 @@ enum Entry {
     AppTableHead,
     Head(String),
     Row(usize, usize),
-    /// "More settings": the number of rows that wait, and whether they are shown.
-    More(usize, bool),
     Reset,
     /// The bar at the lower edge while AetherRS is set up. Always the last one; it stands still.
     Steps,
@@ -285,8 +280,6 @@ struct App {
     toast_on: bool,
     toast_at: std::time::Instant,
     reset_armed: bool,
-    /// Pages whose "More settings" are open.
-    more: std::collections::HashSet<&'static str>,
     /// "Set up AetherRS": where it is, and how everything was before.
     step: Step,
     before: Option<model::setup::Before>,
@@ -493,7 +486,6 @@ fn apply_frame(h: HWND, dark: bool, p: &Pal) {
         let _ = DwmSetWindowAttribute(h, windows::Win32::Graphics::Dwm::DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const u32 as _, 4);
     }
 }
-
 
 include!("state_flow.rs");
 include!("draw.rs");

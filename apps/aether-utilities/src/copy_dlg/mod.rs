@@ -196,7 +196,6 @@ enum Hit {
 }
 
 struct AppState {
-    hwnd: HWND,
     dark: bool,
     scale: f32,
     w: f32,
@@ -479,8 +478,8 @@ fn fmt_clash_time(t: std::time::SystemTime) -> String {
 
 /// Build a concise side-by-side comparison summary for conflicting source & destination items (P0.2).
 pub fn describe_clash(clash: &[PathBuf], dest: &Path, is_move: bool) -> String {
-    let folder = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dest.display().to_string());
     let verb = if is_move { "Moving" } else { "Copying" };
+    let folder = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dest.display().to_string());
     let mut lines = vec![format!("{verb} to \"{folder}\".")];
     if let Some(src) = clash.first() {
         if let Some(name) = src.file_name() {
@@ -534,7 +533,6 @@ fn ask_clash(clash: &[PathBuf], dest: &Path, is_move: bool) -> Clash {
     };
     type TaskDialogIndirectFn = unsafe extern "system" fn(*const TASKDIALOGCONFIG, *mut i32, *mut i32, *mut windows::core::BOOL) -> HRESULT;
     let first = clash.first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let folder = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dest.display().to_string());
     let main = HSTRING::from(if clash.len() == 1 {
         format!("The destination already has an item named \"{first}\"")
     } else {
@@ -1808,7 +1806,6 @@ pub fn run() -> i32 {
     let now = Instant::now();
     STATE.with(|c| {
         *c.borrow_mut() = Some(Box::new(AppState {
-            hwnd,
             dark,
             scale: wdpi,
             w: (cr.right as f32 / wdpi).max(1.0),

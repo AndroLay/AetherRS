@@ -15,7 +15,7 @@ use windows::Win32::System::Com::StructuredStorage::{
     InitPropVariantFromStringVector, PropVariantClear, PropVariantToStringAlloc, PropVariantToUInt32WithDefault, PROPVARIANT,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PSGetPropertyKeyFromName, SHGetPropertyStoreFromParsingName, GPS_READWRITE, GPS_DEFAULT};
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreFromParsingName, GPS_READWRITE, GPS_DEFAULT};
 
 use crate::files::app::fm_status;
 use crate::files::state::FmWin;

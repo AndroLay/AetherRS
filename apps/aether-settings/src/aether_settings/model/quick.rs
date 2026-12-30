@@ -1,6 +1,5 @@
 //! What Quick Settings can switch, as rows of Settings: both use the same functions, so they always say the same.
 
-use super::schema::LiveChoiceId;
 use crate::{qs_link, qs_ops as q};
 
 /// Switches of this PC that Windows keeps.

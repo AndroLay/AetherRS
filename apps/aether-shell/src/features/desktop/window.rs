@@ -28,11 +28,6 @@ fn desk_fit_window(d: HWND) {
     }
 }
 
-/// The desktop's right-click menu. The menu of the background (View, Paste, New, wallpaper, ...) is in desktop/icons.rs.
-pub fn desk_menu(pt: POINT) {
-    super::commands::desk_background_menu(pt);
-}
-
 /// Window procedure of AetherRS's desktop window "Progman".
 pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // 0x052C from live wallpaper apps (Wallpaper Engine, Lively): layers behind the icons.

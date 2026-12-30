@@ -25,8 +25,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer, LoadCursorW,
-    RegisterClassExW, SetCursor, SetLayeredWindowAttributes, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, LoadCursorW,
+    RegisterClassExW, SetCursor, SetLayeredWindowAttributes, SetWindowPos, ShowWindow, TranslateMessage,
     CS_DROPSHADOW, CS_HREDRAW, CS_VREDRAW, IDC_ARROW, IDC_HAND, LWA_ALPHA, MSG, SWP_NOACTIVATE, SWP_NOSIZE,
     SWP_NOZORDER, SW_SHOW, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WM_ACTIVATE,
     WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER,
@@ -148,7 +148,7 @@ fn mk_font(face: &str, dip: i32, weight: i32, dpi: i32) -> HFONT {
     }
 }
 
-fn paint_popup(h: HWND, dc: HDC) {
+fn paint_popup(dc: HDC) {
     POPUP.with(|cell| {
         let borrow = cell.borrow();
         let Some(st) = borrow.as_ref() else { return };
@@ -309,7 +309,7 @@ unsafe extern "system" fn popup_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_PAINT => {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(h, &mut ps);
-            paint_popup(h, dc);
+            paint_popup(dc);
             let _ = EndPaint(h, &ps);
             return LRESULT(0);
         }

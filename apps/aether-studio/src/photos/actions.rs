@@ -4,9 +4,8 @@ use aether_shell_core::media_meta::key;
 use std::mem::ManuallyDrop;
 
 use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{GlobalFree, GENERIC_WRITE, HGLOBAL, HWND, PROPERTYKEY};
+use windows::Win32::Foundation::{GlobalFree, HGLOBAL, HWND};
 use windows::Win32::Graphics::Gdi::{BITMAPINFOHEADER, BI_RGB};
-use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoTaskMemFree, IDataObject, CLSCTX_ALL, CLSCTX_INPROC_SERVER, DVASPECT_CONTENT, FORMATETC, STGMEDIUM,
@@ -19,7 +18,7 @@ use windows::Win32::UI::Controls::{
 };
 use windows::Win32::UI::Shell::Common::{COMDLG_FILTERSPEC, ITEMIDLIST};
 use windows::Win32::UI::Shell::PropertiesSystem::{
-    IPropertyStore, PSFormatForDisplayAlloc, PSGetPropertyKeyFromName, SHGetPropertyStoreFromParsingName, GPS_BESTEFFORT,
+    IPropertyStore, PSFormatForDisplayAlloc, SHGetPropertyStoreFromParsingName, GPS_BESTEFFORT,
     PDFF_DEFAULT,
 };
 use windows::Win32::UI::Shell::{

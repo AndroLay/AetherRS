@@ -71,19 +71,6 @@ impl CalEvent {
         }
     }
 
-    pub fn time_range_label(&self) -> String {
-        if self.all_day {
-            "All day".to_string()
-        } else {
-            format!(
-                "{:02}:{:02}–{:02}:{:02}",
-                self.start_min / 60,
-                self.start_min % 60,
-                (self.end_min / 60).min(23),
-                self.end_min % 60
-            )
-        }
-    }
 }
 
 /// Unfold RFC 5545 continuation lines (CRLF/LF followed by a single space or tab).
@@ -592,11 +579,6 @@ fn days_in_month(y: i32, m: u8) -> u8 {
         }
         _ => 30,
     }
-}
-
-/// Return all events occurring on `date`.
-pub fn events_on_date(events: &[CalEvent], date: CalDate) -> Vec<&CalEvent> {
-    events.iter().filter(|e| e.date == date).collect()
 }
 
 /// Find the next ongoing or upcoming timed event today, returning `(event, minutes_until_start)`

@@ -13,11 +13,9 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::core::{Interface, GUID, PCSTR, PCWSTR};
-use windows::Win32::Foundation::{E_NOINTERFACE, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Foundation::{E_NOINTERFACE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, DeleteObject, InvalidateRect, HBITMAP, HGDIOBJ};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IBindCtx, IDataObject, IServiceProvider, IServiceProvider_Impl, CLSCTX_INPROC_SERVER};
-use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::IObjectWithSite;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE,
@@ -29,16 +27,15 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     IContextMenu, IContextMenu2, IContextMenu3, IEnumShellItems, IExplorerBrowser, IExplorerPaneVisibility,
     IExplorerPaneVisibility_Impl, IFolderView2, IShellExtInit, IShellItem, IShellItemArray, IShellItemImageFactory,
-    SHCreateItemFromIDList, SHGetIDListFromObject, SHGetPathFromIDListW, ShellExecuteW, BHID_EnumItems,
+    SHCreateItemFromIDList, SHGetIDListFromObject, ShellExecuteW, BHID_EnumItems,
     CLSID_NewMenu, CMF_NORMAL, CMINVOKECOMMANDINFO, EPS_DEFAULT_OFF, EPS_DEFAULT_ON, EPS_DONTCARE, EPS_FORCE,
-    EP_DetailsPane, EP_PreviewPane, SBSP_ABSOLUTE, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SIIGBF_ICONONLY,
+    EP_DetailsPane, EP_PreviewPane, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SIIGBF_ICONONLY,
     SVGIO_ALLVIEW, SVSI_DESELECT, SVSI_SELECT, SHELLSTATEA, SHGetSetSettings, SSF_AUTOCHECKSELECT, SSF_MASK,
     SSF_SHOWALLOBJECTS, SSF_SHOWEXTENSIONS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, DestroyMenu, DestroyWindow, GetSubMenu, MoveWindow, SendMessageTimeoutW,
-    SetMenuItemInfoW, ShowWindow, TrackPopupMenu, HMENU, HWND_BROADCAST, MENUITEMINFOW, MF_CHECKED, MF_GRAYED,
-    MF_SEPARATOR, MF_STRING, MIIM_BITMAP, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, TPM_LEFTALIGN,
+    SetMenuItemInfoW, ShowWindow, TrackPopupMenu, HWND_BROADCAST, MENUITEMINFOW, MF_STRING, MIIM_BITMAP, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, TPM_LEFTALIGN,
     TPM_RETURNCMD, TPM_TOPALIGN, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_SETTINGCHANGE,
 };
 
@@ -372,9 +369,7 @@ static PANE_PREVIEW: AtomicBool = AtomicBool::new(false);
 static PANE_DETAILS: AtomicBool = AtomicBool::new(false);
 
 #[windows::core::implement(IExplorerPaneVisibility)]
-struct FmPanes {
-    site: crate::files::filter::FilterText,
-}
+struct FmPanes;
 
 impl IExplorerPaneVisibility_Impl for FmPanes_Impl {
     fn GetPaneState(&self, ep: *const GUID) -> windows::core::Result<u32> {
@@ -494,7 +489,6 @@ struct FmSite {
     vis: IExplorerPaneVisibility,
     /// Hides files another app's filter doesn't allow; only while choosing a file for that app.
     pick: Option<windows::Win32::UI::Shell::ICommDlgBrowser>,
-    filter: crate::files::filter::FilterText,
 }
 
 impl IServiceProvider_Impl for FmSite_Impl {
@@ -515,9 +509,9 @@ impl IServiceProvider_Impl for FmSite_Impl {
 }
 
 /// Attach the pane site to the IExplorerBrowser (before Initialize).
-pub(crate) fn panes_attach(eb: &IExplorerBrowser, filter: crate::files::filter::FilterText) {
-    let vis: IExplorerPaneVisibility = FmPanes { site: filter.clone() }.into();
-    let site: IServiceProvider = FmSite { vis, pick: crate::files::picker::active().then(|| FmPickFilter.into()), filter }.into();
+pub(crate) fn panes_attach(eb: &IExplorerBrowser) {
+    let vis: IExplorerPaneVisibility = FmPanes.into();
+    let site: IServiceProvider = FmSite { vis, pick: crate::files::picker::active().then(|| FmPickFilter.into()) }.into();
     if let Ok(ows) = eb.cast::<IObjectWithSite>() {
         let _ = unsafe { ows.SetSite(&site) };
     }
@@ -840,22 +834,6 @@ fn folder_options(w: &mut FmWin) {
     unsafe {
         let _ = ShellExecuteW(Some(w.h), pcw(&open), pcw(&exe), pcw(&args), PCWSTR::null(), SW_SHOWNORMAL);
     }
-}
-
-fn add(menu: HMENU, id: usize, label: &str, checked: bool, enabled: bool) {
-    let s = to_wide_z(label);
-    let mut f = MF_STRING;
-    if checked {
-        f |= MF_CHECKED;
-    }
-    if !enabled {
-        f |= MF_GRAYED;
-    }
-    let _ = unsafe { crate::lang::AppendMenuW(menu, f, id, pcw(&s)) };
-}
-
-fn sep(menu: HMENU) {
-    let _ = unsafe { crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
 }
 
 // ---- Explorer contextual commands: Undo, Share, ZIP, Extract, background, rotate ----

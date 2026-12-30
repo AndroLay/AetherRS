@@ -12,9 +12,6 @@ pub const BUILD_NUM: u32 = match u32::from_str_radix(env!("AETHER_BUILD_NUM"), 1
     Err(_) => 0,
 };
 
-/// Short git commit hash emitted by `build.rs` (e.g. `"b153c55"`).
-pub const GIT_SHA: &str = env!("AETHER_GIT_SHA");
-
 /// UTC build date `YYYY-MM-DD` emitted by `build.rs`.
 pub const BUILD_DATE: &str = env!("AETHER_BUILD_DATE");
 

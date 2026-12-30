@@ -1,5 +1,4 @@
 //! Recent files in `recent.txt` (data folder). One absolute path per line, the newest first.
-#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 

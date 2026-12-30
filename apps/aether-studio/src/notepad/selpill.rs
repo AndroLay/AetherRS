@@ -1,7 +1,6 @@
 //! Format bar floating above a selection in the editor: B, I, H, </>. It appears for a selection of several
 //! characters, above its start, or below when there is no room. Hits: `Hit::Fmt(k)`, k as in the command bar (0 bold,
 //! 1 italic, 2 heading, 3 code).
-#![allow(dead_code)]
 
 use crate::notepad::gfx::{px, Ctx, Hit, R};
 

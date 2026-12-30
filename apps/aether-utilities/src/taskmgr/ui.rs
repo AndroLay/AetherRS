@@ -14,7 +14,6 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::ExtractIconExW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::model::Model;
@@ -138,11 +137,8 @@ pub(super) enum Hit {
 
 #[derive(Clone, Copy)]
 pub(super) struct Pal {
-    pub bg: D2D1_COLOR_F,
     pub surf: D2D1_COLOR_F,
-    pub nav_sel: D2D1_COLOR_F,
     pub card: D2D1_COLOR_F,
-    pub header: D2D1_COLOR_F,
     pub btn: D2D1_COLOR_F,
     pub hot: D2D1_COLOR_F,
     pub sel: D2D1_COLOR_F,
@@ -168,11 +164,8 @@ pub(super) fn palette(dark: bool) -> Pal {
     let t = |lift: f32| aether_core::canvas::tint(dark, lift);
     if dark {
         Pal {
-            bg: t(0.0),
             surf: t(0.035),
-            nav_sel: t(0.09),
             card: t(0.065),
-            header: t(0.045),
             btn: t(0.095),
             hot: t(0.085),
             sel: t(0.12),
@@ -192,11 +185,8 @@ pub(super) fn palette(dark: bool) -> Pal {
         }
     } else {
         Pal {
-            bg: t(0.0),
             surf: t(0.06),
-            nav_sel: rgb(233, 233, 233),
             card: rgb(255, 255, 255),
-            header: t(0.06),
             btn: rgb(253, 253, 253),
             hot: rgb(240, 240, 240),
             sel: rgb(232, 240, 250),

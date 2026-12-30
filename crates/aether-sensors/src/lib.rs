@@ -1,4 +1,4 @@
-//! Layer 1 (`aether-sensors`): stateless system sensor snapshots (`PowerSnap`, `ClockSnap`, `NetIfSnap`).
+//! Layer 1 (`aether-sensors`): snapshots of the PC's sensors and network interfaces (`NetIfSnap`).
 //!
 //! Deliberately isolated as a separate crate (NOT a Cargo feature flag on `aether-shell-core`)
 //! so Cargo workspace feature unification never pulls optional WinRT media/sensor dependencies
@@ -6,10 +6,7 @@
 
 use std::ffi::c_void;
 
-use aether_shell_core::{ClockSnap, PowerSnap};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
-use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::Win32::System::SystemInformation::GetLocalTime;
 
 /// Stateless snapshot of one active physical network interface (Ethernet or Wi-Fi).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,38 +65,4 @@ pub fn sample_net_totals() -> (u64, u64) {
     sample_net_ifs()
         .iter()
         .fold((0u64, 0u64), |a, i| (a.0.wrapping_add(i.rx), a.1.wrapping_add(i.tx)))
-}
-
-/// Sample current Windows power / battery status in a single syscall (zero allocations).
-pub fn sample_power() -> PowerSnap {
-    let mut s = SYSTEM_POWER_STATUS::default();
-    // SAFETY: local POD struct written by kernel32 `GetSystemPowerStatus`.
-    if unsafe { GetSystemPowerStatus(&mut s) }.is_err() {
-        return PowerSnap::default();
-    }
-    let has_battery = (s.BatteryFlag & 128) == 0 && s.BatteryFlag != 255;
-    let on_ac = s.ACLineStatus == 1;
-    let battery_saver = (s.SystemStatusFlag & 1) != 0;
-    let percent = if s.BatteryLifePercent <= 100 { s.BatteryLifePercent } else { 100 };
-    PowerSnap {
-        has_battery,
-        on_ac,
-        battery_saver,
-        percent,
-    }
-}
-
-/// Sample current local wall-clock time via `GetLocalTime`.
-pub fn sample_clock() -> ClockSnap {
-    // SAFETY: `GetLocalTime` returns a POD `SYSTEMTIME` value.
-    let st = unsafe { GetLocalTime() };
-    ClockSnap {
-        year: st.wYear,
-        month: st.wMonth as u8,
-        day: st.wDay as u8,
-        weekday: st.wDayOfWeek as u8,
-        hour: st.wHour as u8,
-        minute: st.wMinute as u8,
-        second: st.wSecond as u8,
-    }
 }

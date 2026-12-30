@@ -1,5 +1,4 @@
 //! Window procedure: our own frame (no system title bar), hit testing, and passing messages to `App`.
-#![allow(dead_code)]
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, ScreenToClient, PAINTSTRUCT};

@@ -34,14 +34,6 @@ pub fn w12_diag_is_sep(c: u16) -> bool {
     c == u16::from(b' ') || c == u16::from(b'\t')
 }
 
-/// Compares two strings up to NUL. False when one of them is `None`.
-pub fn w12_diag_eq(a: Option<&[u16]>, b: Option<&[u16]>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => until_nul(a) == until_nul(b),
-        _ => false,
-    }
-}
-
 /// The component's name for the log. An index out of range gives "?".
 pub fn w12_diag_comp_name(comp: i32) -> &'static str {
     usize::try_from(comp)

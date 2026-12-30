@@ -10,8 +10,6 @@ mod levels;
 mod night;
 pub mod pages;
 mod parts;
-#[cfg(debug_assertions)]
-pub mod preview;
 pub mod radio;
 mod screen;
 mod sound;
@@ -202,13 +200,4 @@ pub fn measure(cw: &mut i32, ch: &mut i32) {
         s.editing = false;
         s.tiles.top();
     });
-}
-
-/// Size of the panel with every row, for the pictures.
-#[cfg(debug_assertions)]
-pub fn sample_size() -> (i32, i32) {
-    with(|s| s.out = "Speakers (Realtek Audio)".into());
-    let l = qs_vlayout(s(96.0), 1040, true);
-    with(|s| (s.dark, s.viewport, s.bri.value) = (true, l.vp_h, 70));
-    (sd(QS_W), l.total_h)
 }

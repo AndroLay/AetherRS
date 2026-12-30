@@ -185,25 +185,6 @@ impl AppMod {
         }
     }
 
-    /// Stock Windows counterparts to close gracefully when switching this app to `AetherRS only`.
-    pub fn win_exes(self) -> &'static [&'static str] {
-        match self {
-            AppMod::Photos => &["Photos.exe", "Microsoft.Photos.exe"],
-            AppMod::Media => &["Microsoft.Media.Player.exe", "Music.UI.exe", "Video.UI.exe"],
-            AppMod::TaskMgr => &["Taskmgr.exe"],
-            AppMod::Cleanup => &["cleanmgr.exe"],
-            AppMod::Notepad => &["Notepad.exe"],
-            AppMod::Calc => &["CalculatorApp.exe"],
-            AppMod::Clock => &["Time.exe"],
-            AppMod::Snip => &["SnippingTool.exe", "ScreenClippingHost.exe"],
-            AppMod::VolMixer => &["SndVol.exe"],
-            AppMod::Copy => &[],
-            AppMod::Admin => &["mmc.exe", "regedit.exe"],
-            AppMod::Search => &["SearchHost.exe"],
-            AppMod::Camera => &["WindowsCamera.exe"],
-            AppMod::Recorder => &["VoiceRecorder.exe"],
-        }
-    }
 }
 
 /// A smart AetherRS module with a left-hand `[ AetherRS only | Side by Side ]` selector
@@ -916,7 +897,7 @@ fn all_pages() -> Vec<Page> {
             section: 0,
             title: "Guide",
             subtitle: "How things are done, in one sentence each",
-            items: super::simple::guide_items(),
+            items: super::guide::guide_items(),
         },
         Page {
             id: "appearance",
@@ -2796,7 +2777,7 @@ pub fn window_items() -> Vec<Item> {
 
 /// Screen, sleep, lid, and power button. Rows for a battery or a lid only appear on a PC that has one.
 fn power_rows() -> Vec<Item> {
-    use super::power::{has_battery, has_lid, PowerValue as P, BUTTON_OPTS, IDLE_OPTS};
+    use super::power::{has_battery, has_lid, PowerValue as P};
     let row = |v: P, title, desc, icon: char| live_choice(LiveChoiceId::Power(v), v.opts(), title, desc).i(icon).g("Power");
     let (battery, lid) = (has_battery(), has_lid());
     let mut v = vec![row(P::ScreenPlugged, "Turn off the screen", if battery { "When plugged in and not used for this long" } else { "When not used for this long" }, '\u{E7F4}')];

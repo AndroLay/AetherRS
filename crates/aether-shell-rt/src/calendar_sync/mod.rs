@@ -32,10 +32,9 @@ pub use crate::cal_oauth::{CalProvider, ConnectedProviders};
 pub use edit::{can_edit, day_typed, edit_event, time_typed};
 pub use files::{calendars_file_path, ensure_calendars_file, ensure_oauth_config_file, CALENDARS_TEMPLATE};
 pub use store::{
-    account_labels, auth_status, connected_providers, events_for_day, feed_count, has_events_on, has_oauth_accounts,
-    next_imminent, poll_notch_reminder, upcoming_list,
+    auth_status, events_for_day, feed_count, has_events_on, next_imminent, poll_notch_reminder, upcoming_list,
 };
-pub use sync::{init_and_sync, is_signing_in, load_cached, load_cached_in, sign_in_async, sign_out_all, sync_async};
+pub use sync::{init_and_sync, load_cached, load_cached_in, sign_in_async, sign_out_all, sync_async};
 use store::Store;
 
 /// Private to this folder. Held only to read or to put in a result, never while fetching.

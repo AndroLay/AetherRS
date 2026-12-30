@@ -1,7 +1,6 @@
 //! Settings as a pop-up in the middle of the window: navigation on the left, cards on the right. Controls register
 //! `Hit::Ctl(id)`, the navigation `Hit::Nav(i)`. Values come from the active `Config`; every change is written to
 //! notepad.ini through `config::set` and loaded again.
-#![allow(dead_code)]
 
 use windows::Win32::Graphics::Gdi::HFONT;
 
@@ -256,15 +255,6 @@ fn sq(r: R, s: i32) -> R {
     let cx = (r.l + r.r) / 2;
     let cy = (r.t + r.b) / 2;
     R::at(cx - s / 2, cy - s / 2, s, s)
-}
-
-fn theme_label(t: &ThemeKind) -> &'static str {
-    match t {
-        ThemeKind::Auto => "Like AetherRS",
-        ThemeKind::Dark => "Dark Mica",
-        ThemeKind::Light => "Light Mica",
-        ThemeKind::Custom => "Custom",
-    }
 }
 
 /// The next theme: Dark -> Light -> Custom -> Dark.

@@ -93,20 +93,8 @@ pub(super) fn merged(
     Found { events: merged, sources: ics_count + accounts.len(), accounts, providers }
 }
 
-pub fn connected_providers() -> ConnectedProviders {
-    STORE.lock().map(|s| s.providers).unwrap_or_default()
-}
-
 pub fn feed_count() -> usize {
     STORE.lock().map(|s| s.feed_count).unwrap_or(0)
-}
-
-pub fn account_labels() -> Vec<String> {
-    STORE.lock().map(|s| s.accounts.clone()).unwrap_or_default()
-}
-
-pub fn has_oauth_accounts() -> bool {
-    STORE.lock().map(|s| !s.accounts.is_empty()).unwrap_or(false)
 }
 
 pub fn auth_status() -> Option<String> {

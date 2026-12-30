@@ -16,8 +16,8 @@
 
 use std::ffi::c_void;
 use std::path::Path;
-use windows::core::{PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, FreeLibrary, HMODULE};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::FreeLibrary;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
 /// Result of probing real Windows AppContainer availability on this host (`X5`).

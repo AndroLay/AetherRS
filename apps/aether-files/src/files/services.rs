@@ -13,7 +13,7 @@
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, DestroyMenu, GetCursorPos, TrackPopupMenu, HMENU, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
+    CreatePopupMenu, DestroyMenu, GetCursorPos, TrackPopupMenu, HMENU, MF_GRAYED, MF_SEPARATOR,
     MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN,
 };
 
@@ -60,17 +60,6 @@ fn fill(menu: HMENU, base: usize) {
     // SAFETY: menu owned by the caller.
     let _ = unsafe { crate::lang::AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
     add(menu, base + EDIT, "Edit services...", true);
-}
-
-/// "Services" submenu for the ⋯ menu (ids base..base+39).
-pub(crate) fn append_submenu(menu: HMENU, base: usize) {
-    // SAFETY: the submenu is owned by the parent menu after AppendMenuW (destroyed with it).
-    unsafe {
-        let Ok(sub) = CreatePopupMenu() else { return };
-        fill(sub, base);
-        let t = crate::wide::to_wide_z("Services\tCtrl+Shift+L");
-        let _ = crate::lang::AppendMenuW(menu, MF_POPUP, sub.0 as usize, crate::wide::pcw(&t));
-    }
 }
 
 /// Ctrl+Shift+L: services menu at the cursor position.

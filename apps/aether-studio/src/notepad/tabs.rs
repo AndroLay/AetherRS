@@ -1,6 +1,5 @@
 //! Tabs and files: activate, open, save, close, session and autosave. Notes are kept automatically like in Notepad:
 //! files are written to disk, an Untitled to its backup.
-#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 
