@@ -10,6 +10,7 @@ use crate::sys_metrics::{CPU, GPU, RAM, TEMP, sys_sample};
 use crate::win::{kill_timer, set_timer, w12_invalidate};
 use super::bar::{bar_event_tick, bar_widget_repaint};
 use super::board::{ensure_slot_vecs, wg_slot_to_pill};
+use super::busy::busy_sample;
 use super::cover::{widget_covered, widgets_cover};
 use super::feeds::{Feed, feed_want};
 use super::history::wg_kind;
@@ -119,6 +120,9 @@ pub fn widgets_on_sample() {
     hist_push(2, GPU.get().max(0.0));
     if wg_visible("network") || crate::hooks::bar_live(crate::bar_plan::Part::Speed) {
         net_sample();
+    }
+    if wg_visible("topapps") {
+        busy_sample(&WG.busy);
     }
     for id in SAMPLED {
         invalidate_widget_by_id(id);

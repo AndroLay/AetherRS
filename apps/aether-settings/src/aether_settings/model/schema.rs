@@ -1535,7 +1535,7 @@ fn all_pages() -> Vec<Page> {
             items: vec![
                 t("shell", "widgets", "Desktop widgets", "Right-click the desktop to add more", true).i('\u{E80A}').g("General"),
                 act(Act::ToggleWinWidgets, "Windows built-in widgets", "Turn Windows' own Widgets panel off or back on for all accounts on this PC").i('\u{E713}').g("General"),
-                widget(act(Act::EditDesktopWidgets, "Add and arrange widgets", "Choose from 38 widgets, move and resize them on the desktop")).i('\u{E70F}').g("General"),
+                widget(act(Act::EditDesktopWidgets, "Add and arrange widgets", "Choose from 42 widgets, move and resize them on the desktop")).i('\u{E70F}').g("General"),
                 widget(t("shell", "desklayer", "Keep behind windows", "Widgets never cover your apps", true)).i('\u{E81E}').g("General"),
                 widget(t("widgets", "snap", "Snap to grid", "Line widgets up while you move them", true)).i('\u{E80A}').g("General"),
                 item("widgets", "grid", "Grid size", "Space between snap points", Kind::Choice { def: "16", opts: WG_GRID_OPTS })

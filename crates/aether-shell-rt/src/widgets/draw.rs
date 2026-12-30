@@ -13,6 +13,7 @@ use super::face_calendar::{x_agenda, x_month, x_nextup, x_today, x_week, x_year}
 use super::face_clock::{x_analog, x_clock, x_flipclock, x_timer, x_world};
 use super::face_controls::{draw_media_widget, slim_hidden, x_launch, x_mini, x_notifs, x_search, x_sound, x_toggles};
 use super::face_files::{x_bin, x_folders, x_photo, x_recent};
+use super::face_lines::x_busy;
 use super::face_notes::{x_notes, x_sticky, x_todo};
 use super::face_online::{x_moon, x_news, x_quote, x_sports, x_stocks, x_weather};
 use super::face_pc::{x_battery, x_devinfo, x_load, x_network, x_pc, x_power, x_storage, x_system};
@@ -121,6 +122,7 @@ fn draw_extra(id: &str, c: &mut Cx) -> bool {
         "cpu" => x_load(c, 0, "CPU", CPU.get(), BLUE),
         "memory" => x_load(c, 1, "Memory", RAM.get(), GREEN),
         "gpu" => x_load(c, 2, "GPU", GPU.get(), VIOLET),
+        "topapps" => x_busy(c),
         "network" => x_network(c),
         "storage" => x_storage(c),
         "pc" => x_pc(c),

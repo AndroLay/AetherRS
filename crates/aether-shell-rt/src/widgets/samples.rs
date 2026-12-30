@@ -70,7 +70,7 @@ pub(super) fn net_sample() {
     }
 }
 
-pub(super) const SAMPLED: [&str; 5] = ["system", "cpu", "memory", "gpu", "network"];
+pub(super) const SAMPLED: [&str; 6] = ["system", "cpu", "memory", "gpu", "network", "topapps"];
 
 #[cfg(test)]
 mod tests {

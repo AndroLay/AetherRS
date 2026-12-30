@@ -40,6 +40,7 @@ pub const BUILTIN_WIDGETS: &[BuiltinWidgetDef] = &[
     BuiltinWidgetDef { id: "cpu", label: "CPU", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::System, glyph: 0xE950, desc: "Processor load with a graph" },
     BuiltinWidgetDef { id: "memory", label: "Memory", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::System, glyph: 0xEEA0, desc: "Memory use with a graph" },
     BuiltinWidgetDef { id: "gpu", label: "GPU", default_enabled: false, size: WidgetSize::Custom(150, 150), cat: Cat::System, glyph: 0xE7F4, desc: "Graphics load with a graph" },
+    BuiltinWidgetDef { id: "topapps", label: "Busiest Apps", default_enabled: false, size: WidgetSize::Custom(300, 180), cat: Cat::System, glyph: 0xE9D9, desc: "What uses the processor and memory most" },
     BuiltinWidgetDef { id: "network", label: "Network", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::System, glyph: 0xEC05, desc: "Download and upload speed" },
     BuiltinWidgetDef { id: "storage", label: "Storage", default_enabled: false, size: WidgetSize::Custom(316, 150), cat: Cat::System, glyph: 0xEDA2, desc: "Free space on your disks" },
     BuiltinWidgetDef { id: "battery", label: "Battery & Power", default_enabled: false, size: WidgetSize::Custom(280, 132), cat: Cat::System, glyph: 0xE83F, desc: "Charge level and power state" },
@@ -70,7 +71,7 @@ pub const BUILTIN_WIDGETS: &[BuiltinWidgetDef] = &[
 
 pub const BUILTIN_IDS: &[&str] = &[
     "clock", "flipclock", "analog", "worldclock", "timer", "calendar", "today", "week", "agenda",
-    "nextup", "year", "system", "cpu", "memory", "gpu", "network", "storage", "battery",
+    "nextup", "year", "system", "cpu", "memory", "gpu", "topapps", "network", "storage", "battery",
     "batteryring", "pc", "devinfo", "todo", "search", "notes", "sticky", "shortcuts", "folders",
     "recent", "bin", "notifs", "media", "mini", "photo", "sound", "toggles", "weather", "news",
     "stocks", "sports", "moon", "quote",

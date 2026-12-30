@@ -7,6 +7,7 @@ mod bar;
 mod bar_edit;
 mod bar_shelf;
 mod board;
+mod busy;
 mod calls;
 mod change;
 mod cover;

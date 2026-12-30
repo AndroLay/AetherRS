@@ -5,6 +5,7 @@ use aether_widget_sdk::edit::History;
 use crate::prelude::*;
 use super::act::ActionHit;
 use super::bar_edit::BarEditState;
+use super::busy::Busy;
 use super::face_calendar::MonthState;
 use super::history::Desk;
 use super::kit::Blends;
@@ -32,6 +33,7 @@ pub(super) struct Widgets {
     pub(super) stage: RefCell<Option<Stage>>,
     pub(super) studio: RefCell<StudioState>,
     pub(super) blends: RefCell<Blends>,
+    pub(super) busy: RefCell<Busy>,
     pub(super) bar: BarEditState,
     pub(super) month: MonthState,
     pub(super) moving: MovingState,
@@ -55,6 +57,7 @@ impl Widgets {
             stage: RefCell::new(None),
             studio: RefCell::new(StudioState::new()),
             blends: RefCell::new(Blends::NEW),
+            busy: RefCell::new(Busy::NEW),
             bar: BarEditState::new(),
             month: MonthState::new(),
             moving: MovingState::new(),

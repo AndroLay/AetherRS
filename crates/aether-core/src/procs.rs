@@ -17,7 +17,7 @@ const TOO_SMALL: i32 = 0xC000_0004u32 as i32;
 struct Raw {
     next: u32,
     _threads: u32,
-    _ws_private: i64,
+    ws_private: i64,
     _faults: [u32; 2],
     _cycles: u64,
     created: i64,
@@ -54,6 +54,8 @@ pub struct Process<'a> {
     pub disk: u64,
     /// Memory only this process has, in bytes.
     pub private: u64,
+    /// The part of it that is in memory now: what Task Manager calls "Memory".
+    pub in_memory: u64,
     /// File name as Windows has it, `Notepad.exe`.
     pub name: &'a [u16],
 }
@@ -118,6 +120,7 @@ pub fn each(mut f: impl FnMut(&Process)) -> bool {
             cpu: (p.user + p.kernel) as u64,
             disk: (p.read as u64).wrapping_add(p.written as u64),
             private: p.commit as u64,
+            in_memory: p.ws_private.max(0) as u64,
             name,
         });
         if p.next == 0 {

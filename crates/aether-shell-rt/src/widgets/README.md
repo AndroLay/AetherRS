@@ -12,7 +12,7 @@ only when the widget is on. Widgets of other programs come over a pipe as a desc
 | `draw.rs`, `backdrop.rs`, `ink.rs`, `kit.rs`, `nodes.rs` | one picture: which face, what is below it, in which colours (after the wallpaper), what faces are drawn with; described widgets |
 | `face_*.rs` | the widgets themselves, by subject |
 | `designs.rs` | which other designs a widget has, their sizes, and who draws them |
-| `feeds.rs`, `online.rs`, `files.rs`, `samples.rs`, `texts.rs` | where their values come from: threads, internet, drives, load, text files |
+| `feeds.rs`, `online.rs`, `files.rs`, `samples.rs`, `busy.rs`, `texts.rs` | where their values come from: threads, internet, drives, load, programs, text files |
 | `act.rs`, `menu.rs`, `desktop_menu.rs` | a click, the right-click menu, their entries in the menus of the desktop and the taskbar |
 | `change.rs`, `history.rs` | adding, removing, copying; undo |
 | `programs.rs` | widgets of other programs |

@@ -1,4 +1,4 @@
-//! Designs that are only text and thin lines: how busy the PC is, and what comes from the network.
+//! Only text and thin lines: how busy the PC is and with what, and what comes from the network.
 
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use crate::widget_logic as wl;
@@ -7,10 +7,12 @@ use crate::drawing::{TF_GLYPH_SM, fill_rr, glyph, rf};
 use crate::prelude::*;
 use crate::sys_metrics::{CPU, RAM, TEMP, memory_bytes};
 use crate::win::sf;
+use super::busy::App;
 use super::feeds::{Feed, extra, feed_want};
 use super::face_pc::speeds;
 use super::kit::{Al, BOLD, Cx, GREEN, ORANGE, RED, REG, SEMI, TEAL, fade, hairline, hue, soft_curve};
 use super::samples::net_received;
+use super::state::WG;
 
 /// Height of one line with its bar, and the space above the first and below the last (DIP).
 const ROW: f32 = 36.0;
@@ -107,6 +109,37 @@ pub(super) fn x_system_lines(c: &mut Cx, blocks: bool) {
         let k = if plugged { hue(GREEN) } else if pct <= 10 { hue(RED) } else if pct <= 20 { hue(ORANGE) } else { calm };
         line(c, "Battery", &shown, pct as f32 / 100.0, k, "open:ms-settings:powersleep".into());
     }
+}
+
+/// The programs that use most, in columns.
+pub(super) fn x_busy(c: &mut Cx) {
+    let r = c.wd() - 14.0;
+    let (cpu, memory) = (r - 84.0, r);
+    c.t("Busiest Apps", 12.0, SEMI, Al::L, [14.0, 9.0, cpu - 40.0, 27.0], c.pal.text);
+    c.t("CPU", 10.5, SEMI, Al::R, [cpu - 60.0, 10.0, cpu, 27.0], c.pal.sub);
+    c.t("Memory", 10.5, SEMI, Al::R, [cpu + 4.0, 10.0, memory, 27.0], c.pal.sub);
+    hairline(sf(14.0), sf(31.0), sf(r), fade(c.pal.text, 0.16));
+    const MB: u64 = 1 << 20;
+    let made;
+    let kept;
+    let rows = if c.preview {
+        made = [("Browser", 12.4, 1840), ("Editor", 4.1, 910), ("Music", 1.3, 260), ("Mail", 0.4, 210), ("Notes", 0.0, 64)].map(|(n, v, m)| App::new(n, v, m * MB));
+        &made[..]
+    } else {
+        kept = WG.busy.borrow();
+        kept.rows()
+    };
+    for (i, a) in rows.iter().enumerate() {
+        let y = 36.0 + 28.0 * i as f32;
+        c.t(crate::lang::keep(&a.title()), 12.5, REG, Al::L, [14.0, y, cpu - 48.0, y + 24.0], c.pal.text);
+        let shown = if a.cpu < 0.0 { "…".to_string() } else { format!("{:.1}%", a.cpu) };
+        c.t(&shown, 12.5, SEMI, Al::R, [cpu - 60.0, y, cpu, y + 24.0], if a.cpu >= 0.5 { c.pal.text } else { c.pal.sub });
+        c.t(&wl::size_text(a.memory), 12.0, REG, Al::R, [cpu + 4.0, y, memory, y + 24.0], c.pal.sub);
+    }
+    if rows.is_empty() {
+        c.t("…", 12.5, REG, Al::L, [14.0, 36.0, r, 60.0], c.pal.sub);
+    }
+    c.bg = Some("app:taskmgr".into());
 }
 
 /// Both speeds on one scale: a filled curve for what comes in, a thin line for what goes out.
