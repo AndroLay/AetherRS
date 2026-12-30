@@ -1,8 +1,6 @@
 //! Snap zone math and group logic (pure, no Win32 calls). Run with `cargo test --test snap_zones`.
 
-use aether_rs::shell::snap::{
-    frac_matches_px, frac_to_rect, fracs_overlap, group_snap_indices, SNAP_STD_FRACS,
-};
+use aether_rs::features::snap::groups::{frac_matches_px, frac_to_rect, fracs_overlap, group_snap_indices, SNAP_STD_FRACS};
 
 /// Work areas at common scales and taskbar edges: (l, t, r, b).
 const WORK_AREAS: &[[i32; 4]] = &[

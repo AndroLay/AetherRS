@@ -1,0 +1,125 @@
+//! What is remembered of each snapped window: its state, the rectangle before, and where it was put.
+
+use crate::shell::prelude::*;
+use std::ffi::c_void;
+use std::mem::size_of;
+// The prelude doesn't export Dwm.
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+
+/// Most windows remembered.
+const SNAP_MAX_SLOTS: usize = 32;
+
+/// What is known of a window: the last state it was given, and the rectangle it had before.
+#[derive(Clone, Copy)]
+pub(super) struct SnapSlot {
+    pub(super) hwnd: HWND,
+    pub(super) state: i32,
+    pub(super) has_restore: bool,
+    pub(super) restore: RECT,
+    /// Its last snap area (part of the work area: left, top, right, bottom); None = not snapped. For snap groups.
+    pub(super) frac: Option<[f32; 4]>,
+    /// Order of snapping (larger = later).
+    pub(super) seq: u64,
+    /// Monitor handle at the last snap; still usable after the window is destroyed.
+    pub(super) mon: isize,
+}
+
+static SNAP_SLOTS: SyncCell<RefCell<Vec<SnapSlot>>> = SyncCell::new(RefCell::new(Vec::new()));
+static SNAP_SEQ: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
+
+/// Remembers the state and snap area of `h` (used by Alt+Tab's snap groups).
+pub(super) fn snap_set(h: HWND, state: i32, frac: Option<[f32; 4]>) {
+    let seq = SNAP_SEQ.get() + 1;
+    SNAP_SEQ.set(seq);
+    let mon = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize;
+    snap_with(h, |sl| {
+        sl.state = state;
+        sl.frac = frac;
+        sl.seq = seq;
+        sl.mon = mon;
+    });
+}
+
+/// Reads or changes the note about `h`. Only borrowed inside this function, never across Win32 calls.
+pub(super) fn snap_with<R>(h: HWND, f: impl FnOnce(&mut SnapSlot) -> R) -> R {
+    let mut slots = SNAP_SLOTS.borrow_mut();
+    let i = slot_index(&mut slots, h);
+    f(&mut slots[i])
+}
+
+/// The note about `h`. Makes a new one (RESTORED) when there is none, and drops the oldest when full.
+fn slot_index(slots: &mut Vec<SnapSlot>, h: HWND) -> usize {
+    if let Some(i) = slots.iter().position(|sl| sl.hwnd == h) {
+        return i;
+    }
+    if slots.len() == SNAP_MAX_SLOTS {
+        slots.remove(0);
+    }
+    slots.push(SnapSlot {
+        hwnd: h,
+        state: W12SN_RESTORED,
+        has_restore: false,
+        restore: RECT::default(),
+        frac: None,
+        seq: 0,
+        mon: 0,
+    });
+    slots.len() - 1
+}
+
+/// Drops the notes of windows that are gone, so that a new window with the same HWND doesn't get them.
+pub(super) fn snap_prune() {
+    SNAP_SLOTS
+        .borrow_mut()
+        .retain(|sl| unsafe { IsWindow(Some(sl.hwnd)) }.as_bool());
+}
+
+pub(super) fn is_iconic(w: HWND) -> bool {
+    unsafe { IsIconic(w) }.as_bool()
+}
+
+pub(super) fn is_zoomed(w: HWND) -> bool {
+    unsafe { IsZoomed(w) }.as_bool()
+}
+
+/// The work area of the screen of `w`, its `GetWindowRect`, and its invisible frame (`DWMWA_EXTENDED_FRAME_BOUNDS`).
+/// `None` when the screen can't be read. When DWM fails, the frame = `GetWindowRect`.
+pub(super) fn monitor_and_frame(w: HWND) -> Option<(RECT, RECT, RECT)> {
+    aether_core::motion::finish_glide(w);
+    let mut mi = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let hm = unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) };
+    if !unsafe { GetMonitorInfoW(hm, &mut mi) }.as_bool() {
+        return None;
+    }
+    let mut wr = RECT::default();
+    let mut fr = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(w, &mut wr);
+        if DwmGetWindowAttribute(
+            w,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut fr as *mut RECT as *mut c_void,
+            size_of::<RECT>() as u32,
+        )
+        .is_err()
+        {
+            fr = wr;
+        }
+    }
+    Some((mi.rcWork, wr, fr))
+}
+
+/// A copy, so that windows can be asked and moved with it.
+pub(super) fn all() -> Vec<SnapSlot> {
+    SNAP_SLOTS.borrow().clone()
+}
+
+/// Takes the window out and gives what was known of it.
+pub(super) fn forget(h: HWND) -> Option<SnapSlot> {
+    let mut slots = SNAP_SLOTS.borrow_mut();
+    let i = slots.iter().position(|sl| sl.hwnd == h);
+    i.map(|i| slots.remove(i))
+}

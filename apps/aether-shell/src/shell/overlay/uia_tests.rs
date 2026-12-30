@@ -486,12 +486,12 @@ pub fn tasks_start() {
     vd_recover();
     vd_scan();
     desk_wall_load();
-    gest_start(); // touchpad gestures: nothing happens with [gestures] enabled=0 or without a touchpad
+    crate::features::snap::gestures::gest_start(); // touchpad gestures: nothing happens with [gestures] enabled=0 or without a touchpad
 }
 
 /// stops gestures, closes the overlay, shows hidden windows again, then cleans up.
 pub fn tasks_stop() {
-    gest_stop(); // first, so that no new gesture arrives meanwhile
+    crate::features::snap::gestures::gest_stop(); // first, so that no new gesture arrives meanwhile
     ov_close();
     let n = VD_N.get().max(0) as usize;
     {

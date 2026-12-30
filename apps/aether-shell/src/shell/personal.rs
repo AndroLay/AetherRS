@@ -29,9 +29,9 @@ fn run(action: &str) {
             // SAFETY: no parameters.
             let h = unsafe { GetForegroundWindow() };
             if action == "large" {
-                super::tiling::to_first(h);
+                crate::features::snap::tiling::to_first(h);
             } else {
-                super::tiling::toggle_out(h);
+                crate::features::snap::tiling::toggle_out(h);
             }
             tile_after(20);
         }
@@ -418,7 +418,7 @@ pub fn tile_after(ms: u32) {
 unsafe extern "system" fn tile_tick(_h: HWND, _m: u32, _id: usize, _t: u32) {
     let _ = KillTimer(Some(MSG.get()), T_TILE);
     if AUTOTILE.get() && !FULLSCREEN.get() {
-        super::tiling::arrange();
+        crate::features::snap::tiling::arrange();
     }
 }
 
@@ -452,7 +452,7 @@ fn apply(h: HWND, r: &Rule) {
         // Dialogs and fixed windows keep their size.
         let resizable = GetWindowLongW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0;
         match r.place {
-            Place::Part(p) if resizable => super::snap::snap_to_frac(h, mon.work, p),
+            Place::Part(p) if resizable => crate::features::snap::place::snap_to_frac(h, mon.work, p),
             Place::Max if resizable => {
                 if r.screen > 0 {
                     let (w, wh) = (mon.work.right - mon.work.left, mon.work.bottom - mon.work.top);
@@ -533,12 +533,12 @@ pub fn reload() {
     corners_start();
     *RULES.borrow_mut() = rules_load();
     let tile = ini_int("windows", "autotile", 0) == 1;
-    super::tiling::reload();
+    crate::features::snap::tiling::reload();
     crate::features::altdrag::reload();
     crate::features::quiet::look();
     crate::features::kbd::look();
     if AUTOTILE.replace(tile) && !tile {
-        super::tiling::stop();
+        crate::features::snap::tiling::stop();
     }
     tile_soon();
     let dim = ini_int("windows", "dim", 0).clamp(0, 80);

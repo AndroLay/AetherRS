@@ -1,7 +1,7 @@
 //! Own shortcuts and rules for windows (src/shell/personal.rs). Nothing here registers keys or moves windows.
 
 use aether_rs::shell::personal::*;
-use aether_rs::shell::tiling::{cells, moved_edge, turns, Layout};
+use aether_rs::features::snap::tiling::{cells, moved_edge, turns, Layout};
 
 const ALT: u32 = 1;
 const CTRL: u32 = 2;

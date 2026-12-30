@@ -225,8 +225,8 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
                     let _ = unsafe { ShowWindowAsync(w, SW_RESTORE) };
                 }
             }
-            0x25 => super::snap::snap_move_monitor(-1), // Win+Shift+Left
-            0x27 => super::snap::snap_move_monitor(1),  // Win+Shift+Right
+            0x25 => crate::features::snap::place::snap_move_monitor(-1), // Win+Shift+Left
+            0x27 => crate::features::snap::place::snap_move_monitor(1),  // Win+Shift+Right
             _ => {}
         }
         return;
@@ -250,7 +250,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
     if mods == 4 {
         // Win+Alt+<key>
         match vk {
-            0x54 => super::snap::tile_all_windows(), // Win+Alt+T
+            0x54 => crate::features::snap::place::tile_all_windows(), // Win+Alt+T
             0x44 => {
                 // Win+Alt+D: Calendar flyout
                 let mon = crate::shell::monitors::target_monitor().monitor;
@@ -311,7 +311,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
             crate::features::desktop::menu::desk_menu_close();
             crate::shell::emoji_ui::emo_toggle(); // Win+. / Win+;
         }
-        0x5A => super::snap::snap_layout_menu(), // Win+Z: Snap Layouts
+        0x5A => crate::features::snap::place::snap_layout_menu(), // Win+Z: Snap Layouts
         0x50 => shell_open_qs_sub(crate::features::quick_settings::pages::SUB_PROJECT), // Win+P: Project
         0x4B => shell_open_qs_sub(crate::features::quick_settings::pages::SUB_PROJECT),    // Win+K: Cast
         0x24 => {
@@ -336,7 +336,7 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
         0x13 => shell_open("ms-settings:about"), // Win+Pause: System Info
         0x2C => crate::shell::hotkeys::hk_screenshot(), // Win+PrtScn: save the full screen
         0x53 => super::shot_area::shot_area_start(),     // Win+Shift+S
-        0x25 | 0x26 | 0x27 | 0x28 => snap_key(vk), // Win+Arrows
+        0x25 | 0x26 | 0x27 | 0x28 => crate::features::snap::place::snap_key(vk), // Win+Arrows
         0x31..=0x39 => dock_number(vk - 0x30),     // Win+1..9
         0x30 => dock_number(10),                   // Win+0: tenth app
         _ => {}

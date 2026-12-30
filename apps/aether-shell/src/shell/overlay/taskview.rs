@@ -251,7 +251,7 @@ fn sw_close_member(i: i32, k: i32) {
     if !super::other_windows::close(h) {
         return;
     }
-    super::snap::snap_on_window_closed(h);
+    crate::features::snap::groups::snap_on_window_closed(h);
     // Release the thumbnails of the cards concerned, then remove `h` from its own card and from its snap group.
     {
         let mut items = OV_ITEMS.borrow_mut();

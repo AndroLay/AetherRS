@@ -1,0 +1,27 @@
+# Snap
+
+Where windows go: snapping with keys, mouse and layouts, windows that arrange themselves, and the touchpad gestures.
+
+| File | What it does |
+| --- | --- |
+| `slots.rs` | remembers each snapped window: state, rectangle before, place; the others ask through `all`, `snap_with`, `forget` |
+| `place.rs` | `Win`+arrows, `Win+Z`, the next screen, all windows side by side |
+| `drag.rs` | the bar with layouts while a window is dragged, and the preview |
+| `hover.rs` | the layouts over a window's maximize button |
+| `groups.rs` | windows snapped beside each other: together in Alt+Tab, and the others stay when one closes |
+| `tiling.rs` | `[windows] autotile`: each screen is divided among its windows |
+| `gestures.rs` | the touchpad: a thread of its own reads it and posts what the fingers did |
+
+## Who calls what
+
+- `shell/core_c4.rs` (events of windows): `drag::snap_drag_start` and `snap_drag_end`, the same two of `tiling`, and
+  `groups::snap_on_window_closed`.
+- `shell/hotkeys.rs` and `shell_key` (`shell/core_c3b/desktop.rs`): `place`.
+- `shell/personal.rs` (window rules and settings): `tiling::reload`, `arrange`, `stop`.
+- The main window: the timer and the messages of `hover`.
+
+## Rules here
+
+- The rules for states and rectangles are plain logic in `tasks_logic.rs` (`w12_snap_next`, `w12_snap_rect`), with tests.
+- Copy with `slots::all` before moving windows: moving one sends events that come back here.
+- The gesture thread ends with `gest_stop`. The other threads here move windows once and end.

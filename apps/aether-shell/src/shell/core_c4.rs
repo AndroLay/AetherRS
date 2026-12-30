@@ -920,7 +920,7 @@ pub unsafe extern "system" fn win_event_proc(
         // A program window closed: the focus passes over the desktop without showing the top pills, and its partners
         // in a snap group stay visible (not covered by a window behind).
         if has_h && is_win && is_self && is_known_app_window(h) {
-            super::snap::snap_on_window_closed(h);
+            crate::features::snap::groups::snap_on_window_closed(h);
             super::personal::window_gone(h);
             quiet_start(1000);
             schedule_refresh();
@@ -937,7 +937,7 @@ pub unsafe extern "system" fn win_event_proc(
         if is_win && is_self && has_h {
             let fg = GetForegroundWindow();
             if h == fg {
-                if super::personal::tiling_on() && super::tiling::restored(h) {
+                if super::personal::tiling_on() && crate::features::snap::tiling::restored(h) {
                     super::personal::tile_soon();
                 }
                 look_soon();
@@ -948,15 +948,15 @@ pub unsafe extern "system" fn win_event_proc(
         return;
     }
     if ev == 0x000A /* EVENT_SYSTEM_MOVESIZESTART */ {
-        if is_win && has_h && !(super::personal::tiling_on() && super::tiling::drag_start(h)) {
-            super::snap::snap_drag_start(h);
+        if is_win && has_h && !(super::personal::tiling_on() && crate::features::snap::tiling::drag_start(h)) {
+            crate::features::snap::drag::snap_drag_start(h);
         }
         return;
     }
     if ev == EVENT_SYSTEM_MOVESIZEEND {
         if is_win && has_h {
-            super::snap::snap_drag_end(h);
-            super::tiling::drag_end(h);
+            crate::features::snap::drag::snap_drag_end(h);
+            crate::features::snap::tiling::drag_end(h);
             super::personal::tile_after(40);
         }
         update_foreground(false);

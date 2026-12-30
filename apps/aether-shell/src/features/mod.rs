@@ -16,6 +16,7 @@ pub mod panel_area;
 pub mod power;
 pub mod quick_settings;
 pub mod quiet;
+pub mod snap;
 pub mod taskbar_preview;
 pub mod tray;
 pub mod usb;

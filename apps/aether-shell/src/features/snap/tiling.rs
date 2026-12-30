@@ -6,7 +6,7 @@
 //! with a fixed size, programs with a place of their own (window rules), and windows the user took out.
 
 use aether_core::few::SortFew;
-use super::prelude::*;
+use crate::shell::prelude::*;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -43,11 +43,11 @@ pub fn cells(layout: Layout, n: usize, part: f32, tall: bool) -> Vec<[f32; 4]> {
         Layout::Columns if n <= 4 => side_by_side(n),
         Layout::Main if n > 1 => {
             // Up to three others lie below each other; more of them make a grid.
-            let others = if n <= 4 { turn(side_by_side(n - 1)) } else { super::snap::grid_fracs(n - 1) };
+            let others = if n <= 4 { turn(side_by_side(n - 1)) } else { super::place::grid_fracs(n - 1) };
             let room = 1.0 - part;
             std::iter::once([0.0, 0.0, part, 1.0]).chain(others.into_iter().map(|c| [part + c[0] * room, c[1], part + c[2] * room, c[3]])).collect()
         }
-        _ => super::snap::grid_fracs(n),
+        _ => super::place::grid_fracs(n),
     };
     if tall { turn(out) } else { out }
 }
@@ -160,7 +160,7 @@ pub fn arrange() {
     let mut front = windows_now();
     front.retain(|w| {
         let h = HWND(*w as *mut _);
-        let own = !known.contains(w) && super::personal::has_own_place(h);
+        let own = !known.contains(w) && crate::shell::personal::has_own_place(h);
         if own {
             leave_out(h);
         }
@@ -177,7 +177,7 @@ pub fn arrange() {
     screens.dedup();
     for m in screens {
         let mine: Vec<HWND> = here.iter().filter(|h| h.1 == m).take(MOST).map(|h| HWND(h.0 as *mut _)).collect();
-        let Some(work) = mine.first().and_then(|w| super::snap::work_of(*w)) else { continue };
+        let Some(work) = mine.first().and_then(|w| super::place::work_of(*w)) else { continue };
         let tall = work.bottom - work.top > work.right - work.left;
         for (w, c) in mine.iter().zip(cells(LAYOUT.get(), mine.len(), PART.get(), tall)) {
             let id = w.0 as isize;
@@ -196,7 +196,7 @@ pub fn arrange() {
                     SAVED_RECTS.borrow_mut().push((id, orig));
                 }
             }
-            super::snap::tile_into(*w, c, s(GAP.get() as f32) as f32);
+            super::place::tile_into(*w, c, s(GAP.get() as f32) as f32);
         }
     }
 }
@@ -273,7 +273,7 @@ pub fn drag_end(h: HWND) {
     let resized = (was.right - was.left, was.bottom - was.top) != (now.right - now.left, now.bottom - now.top);
     let mine: Vec<isize> = TURNS.borrow().iter().copied().filter(|w| screen_of(*w) == m && takes_part(HWND(*w as *mut _))).collect();
     if resized && LAYOUT.get() == Layout::Main {
-        let Some(work) = super::snap::work_of(h) else { return };
+        let Some(work) = super::place::work_of(h) else { return };
         let tall = work.bottom - work.top > work.right - work.left;
         let sides = |r: &RECT| if tall { [r.top, r.bottom] } else { [r.left, r.right] };
         if let Some(e) = moved_edge(mine.first() == Some(&id), sides(&was), sides(&now), sides(&work)) {

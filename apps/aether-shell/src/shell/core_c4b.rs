@@ -61,7 +61,7 @@ fn away_changed(away: bool) {
     }
     super::core_c1::apply_effective_power_policy(); // T_FGPOLL
     if SHELL_MODE.get() {
-        super::snap::snap_hover_wake();
+        crate::features::snap::hover::snap_hover_wake();
         super::core_c1::set_timer_loose(super::state::T_SNAP_HOVER, 140, 40);
     }
     update_foreground(true);
@@ -187,7 +187,7 @@ pub fn on_timer(id: i32) {
             restore_pending_look_rollback();
         }
         super::state::T_SNAP_HOVER => {
-            super::snap::snap_hover_tick();
+            crate::features::snap::hover::snap_hover_tick();
         }
         super::state::T_LOOK => super::core_c4::look_now(),
         super::state::T_WA_REFIT => super::core_c3::refit_after_appbar(),
@@ -197,7 +197,7 @@ pub fn on_timer(id: i32) {
             super::core_c4::watch_place(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() });
             super::wallapps::side_tick();
             update_foreground_poll();
-            super::snap::snap_hover_recheck();
+            crate::features::snap::hover::snap_hover_recheck();
             keep_windows_bars_hidden();
             crate::features::tray::check();
         }
@@ -978,7 +978,7 @@ pub fn shutdown_app() {
     kill_timer(T_MEDIA);
     kill_timer(T_FGPOLL);
     kill_timer(super::state::T_SNAP_HOVER);
-    super::snap::snap_flyout_hide();
+    crate::features::snap::hover::snap_flyout_hide();
     kill_timer(T_QUIET);
     kill_timer(T_WALLPAPER);
     wall_watch_stop();
@@ -1412,7 +1412,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         // The mouse moved after a rest. Windows wants DefWindowProc to see this message too.
-        WM_INPUT => super::snap::snap_hover_wake(),
+        WM_INPUT => crate::features::snap::hover::snap_hover_wake(),
         WM_TIMER => {
             on_timer(wp.0 as i32);
             return LRESULT(0);

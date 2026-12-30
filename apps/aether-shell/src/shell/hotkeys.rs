@@ -2013,15 +2013,15 @@ fn run_def(def: HkDef) {
             hk_calendar();
         }
         HK_SNAPMENU => {
-            snap_layout_menu();
+            crate::features::snap::place::snap_layout_menu();
         }
         HK_TILEALL => {
-            super::snap::tile_all_windows();
+            crate::features::snap::place::tile_all_windows();
         }
         HK_SNAPLAYOUT => {
             // SAFETY: GetForegroundWindow has no preconditions.
             let fg = unsafe { GetForegroundWindow() };
-            snap_layout(fg, def.arg);
+            crate::features::snap::place::snap_layout(fg, def.arg);
         }
         HK_OPEN => {
             shell_open(def.text);
