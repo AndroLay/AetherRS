@@ -4,7 +4,10 @@
     files that exist. Compiles nothing and takes a few seconds.
 .DESCRIPTION
     The rules are explained in docs/ARCHITECTURE.md and docs/decisions.
+.PARAMETER ShowPairs
+    Also list the parts that use each other.
 #>
+param([switch]$ShowPairs)
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
@@ -18,8 +21,22 @@ $Pure = @('aether-build', 'aether-ical', 'aether-island-sdk', 'aether-json', 'ae
 $CoreMayUse = @('aether-theme')
 $MostOutsidePackages = 35
 # Old habits that only get fewer. Lower the number when you removed some; never raise it.
-$MostGlobals = 906
+$MostGlobals = 825
 $MostPointersInMessages = 0
+# "if let ... = CELL.borrow()... {" keeps the borrow for the whole block. When something in there needs the same data,
+# the program ends. Each of these was looked at; write new ones with "let x = CELL.borrow()...;" in a line of its own.
+$MostLongBorrows = 201
+# Data that any other file can change directly.
+$MostPublicStatics = 406
+# Two parts that call each other can only be understood, tested and moved together.
+$MostTwoWayPairs = [ordered]@{
+    'apps/aether-shell/src/shell'                    = 59
+    'crates/aether-shell-rt/src'                     = 9
+    'crates/aether-shell-core/src'                   = 1
+    'apps/aether-files/src/files'                    = 49
+    'apps/aether-settings/src/aether_settings'       = 1
+    'apps/aether-settings/src/aether_settings/model' = 12
+}
 
 $bad = [System.Collections.Generic.List[string]]::new()
 
@@ -52,15 +69,50 @@ if ($count -gt $MostOutsidePackages) { $bad.Add("Cargo.lock holds $count package
 # ---------------------------------------------------------------- old habits
 $globals = 0
 $pointers = 0
+$borrows = 0
+$statics = 0
+$isPublicStatic = [regex]::new('(?m)^\s*pub(\([a-z: ]+\))?\s+static\s', 'Compiled')
 $isGlobal = [regex]::new('static\s+[A-Z0-9_]+\s*:\s*SyncCell', 'Compiled')
 $isPointer = [regex]::new('Box::from_raw\((lp|lparam|value|l)\.0', 'Compiled')
+$isLongBorrow = [regex]::new('(?m)^(?!\s*//).*\b(if let|while let|match|for)\b.*\.borrow(_mut)?\(\).*\{\s*$', 'Compiled')
 foreach ($f in Get-ChildItem -Path 'apps', 'crates' -Recurse -Filter '*.rs') {
     $text = [System.IO.File]::ReadAllText($f.FullName)
     $globals += $isGlobal.Matches($text).Count
     $pointers += $isPointer.Matches($text).Count
+    $borrows += $isLongBorrow.Matches($text).Count
+    $statics += $isPublicStatic.Matches($text).Count
 }
 if ($globals -gt $MostGlobals) { $bad.Add("$globals global cells, at most $MostGlobals. Keep new state inside its feature (docs/decisions/0001).") }
 if ($pointers -gt $MostPointersInMessages) { $bad.Add("$pointers pointers taken from a message, at most $MostPointersInMessages. Use aether_core::sync::Mailbox.") }
+if ($borrows -gt $MostLongBorrows) { $bad.Add("$borrows borrows last for a whole block, at most $MostLongBorrows. Copy what you need out of the cell first.") }
+
+if ($statics -gt $MostPublicStatics) { $bad.Add("$statics public statics, at most $MostPublicStatics. Offer a function instead, so that one file owns the data.") }
+
+# ---------------------------------------------------------------- parts that call each other
+$pairs = 0
+$comment = [regex]::new('(?m)^\s*//.*$', 'Compiled')
+$named = [regex]::new('\b([a-z][a-z0-9_]*)::', 'Compiled')
+foreach ($place in $MostTwoWayPairs.Keys) {
+    $uses = @{}
+    foreach ($part in Get-ChildItem $place | Where-Object { $_.PSIsContainer -or $_.Extension -eq '.rs' }) {
+        if ($part.BaseName -in 'mod', 'lib', 'bin') { continue }
+        $names = [System.Collections.Generic.HashSet[string]]::new()
+        foreach ($f in Get-ChildItem $part.FullName -Recurse -Filter '*.rs') {
+            $text = $comment.Replace([System.IO.File]::ReadAllText($f.FullName), '')
+            foreach ($m in $named.Matches($text)) { [void]$names.Add($m.Groups[1].Value) }
+        }
+        if ($uses.ContainsKey($part.BaseName)) { $uses[$part.BaseName].UnionWith($names) } else { $uses[$part.BaseName] = $names }
+    }
+    $both = @(foreach ($a in $uses.Keys) { foreach ($b in $uses.Keys) {
+        if ($a -lt $b -and $uses[$a].Contains($b) -and $uses[$b].Contains($a)) { "$a <-> $b" }
+    } }) | Sort-Object
+    $both = @($both)
+    $pairs += $both.Count
+    if ($ShowPairs) { Write-Host "$place ($($both.Count))"; $both | ForEach-Object { Write-Host "  $_" } }
+    if ($both.Count -gt $MostTwoWayPairs[$place]) {
+        $bad.Add("$place has $($both.Count) pairs of parts that use each other, at most $($MostTwoWayPairs[$place]). -ShowPairs lists them.")
+    }
+}
 
 # ---------------------------------------------------------------- the guides name files that exist
 $guides = @('AGENTS.md', 'CONTRIBUTING.md', '.github/CODEOWNERS') + @(Get-ChildItem 'docs' -Recurse -Filter '*.md' |
@@ -78,4 +130,4 @@ if ($bad.Count -gt 0) {
     foreach ($b in $bad) { Write-Host "[FAIL] $b" -ForegroundColor Red }
     exit 1
 }
-Write-Host "[PASS] $($packages.Count) packages keep to their layers, $count packages from outside, $globals global cells, $pointers pointers in messages." -ForegroundColor Green
+Write-Host "[PASS] $($packages.Count) packages keep to their layers, $count packages from outside, $globals global cells, $pointers pointers in messages, $borrows long borrows, $statics public statics, $pairs two-way pairs." -ForegroundColor Green

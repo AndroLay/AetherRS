@@ -56,7 +56,7 @@ The repository is a pure [Cargo workspace](https://doc.rust-lang.org/cargo/refer
 
 - **Layer 0 (`crates/aether-core`)**: low-level Win32, Direct2D/GDI canvas, DPI/HiDPI, animation scheduler, INI/registry, i18n, crash hooks, and COM/process helpers.
 - **Layer 1 (`crates/aether-*`)**: focused domain libraries — pure zero-Win32 `aether-schema`, `aether-index` (`AEPCIX02` Deflate index), `aether-shell-core` (IPC, Named Pipes, policies, `AetherEvent` dispatcher, headless RPC), `aether-shell-rt` (shared surface runtime for Notch/Widgets without Taskbar/Start/QS), `aether-ui`, `aether-sensors`, `aether-zip`, `aether-pack`, `aether-ocr`, `aether-http`, `aether-json`, `aether-text`, `aether-theme`, `aether-tz`, `aether-ical`, `aether-build`, and zero-dep SDKs (`aether-island-sdk`, `aether-widget-sdk`).
-- **Layer 2 (`apps/aether-*`)**: 10 independent app/cluster crates with **zero cross-cluster imports** and fast isolated compilation (`cargo check -p <cluster>`). Only `apps/aether-files` uses `panic = "unwind"` (for COM shell-extension guards); all other 27 production binaries compile with `panic = "abort"` (`release-abort` profile).
+- **Layer 2 (`apps/aether-*`)**: 10 independent app/cluster crates with **zero cross-cluster imports** and fast isolated compilation (`cargo check -p <cluster>`). Only `apps/aether-files` uses `panic = "unwind"` (so that a mistake in reading one file does not close the window); all other 27 production binaries compile with `panic = "abort"` (`release-abort` profile).
 
 ```mermaid
 flowchart BT
@@ -96,7 +96,7 @@ flowchart BT
 | `crates/aether-ui` & SDKs | Layer 1 | Borderless Mica window chrome, ScrollArea, ThemeTokens, `aether-zip`, `aether-pack`, `aether-theme`, `aether-text`, `aether-tz`, `aether-ical`, `aether-island-sdk`, `aether-widget-sdk` |
 | `apps/aether-shell` | Layer 2 | `aethershell`, `aetherboot`, `aetherguard` (Watchdog Safe Mode), `aethergov` |
 | `apps/aether-surfaces` | Layer 2 | Standalone `aetherisland`, `aetherwidgets`, and `aetherwall` (lossless PNG still + pause-when-covered) |
-| `apps/aether-files` | Layer 2 | `aetherfiles` (isolated `panic = "unwind"` for third-party COM shell extensions) |
+| `apps/aether-files` | Layer 2 | `aetherfiles` (the only one with `panic = "unwind"`) |
 | `apps/aether-settings` | Layer 2 | `aethersettings`, `aetheradmin`, `aethersetup` (`AETHPKG2` installer + deploy backup rotation) |
 | `apps/aether-studio` | Layer 2 | `aetherphotos`, `aethermedia`, `aethernotepad`, `aethersnip` |
 | `apps/aether-utilities` | Layer 2 | `aethertaskmgr`, `aethercleanup`, `aethertools`, `aethercalc`, `aetherclock`, `aethercopy`, `aetherrecorder`, `aethersearch`, `aethercam`, `aethervolmixer` |

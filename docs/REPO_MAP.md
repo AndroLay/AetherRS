@@ -29,7 +29,7 @@ You want to change something and don't know where it is? This page answers that.
 | Snapping and tiling | `apps/aether-shell/src/shell/snap.rs`, `apps/aether-shell/src/shell/tiling.rs` |
 | Alt+Tab and other views over everything | `apps/aether-shell/src/shell/overlay` |
 | Desktop icons | `apps/aether-shell/src/shell/desk_icons.rs`, `apps/aether-shell/src/shell/core_c3b` |
-| Clipboard history (`Win+V`) | `apps/aether-shell/src/shell/cliphist.rs`, `apps/aether-shell/src/shell/cliphist_ui.rs` |
+| Clipboard history (`Win+V`) | `apps/aether-shell/src/features/clipboard/` |
 | Notch | `crates/aether-shell-rt/src/notch`, `crates/aether-shell-rt/src/island_host.rs` |
 | Widgets | `crates/aether-shell-rt/src/widgets` |
 | Notifications | `crates/aether-shell-rt/src/notif_worker.rs`, `crates/aether-shell-rt/src/popups.rs`, `apps/aether-shell/src/shell/calendar.rs` |

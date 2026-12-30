@@ -18,12 +18,33 @@ All notable changes to **AetherRS** are documented in this file.
 - With two File Explorer windows, results always reach the window that asked for them.
 - *Run as administrator* from Start, the taskbar, `Win+X` and `Ctrl+Shift+Enter`: Windows' question comes to the front and the taskbar keeps working meanwhile. A question that waits in the background gets a taskbar button, a failure is reported, and declining no longer asks again for the next terminal.
 - `Ctrl+Shift+Enter` on a program found in Start runs it as administrator.
+- *Run as administrator* works for apps from the Store such as PowerShell 7 and Terminal, and is in their taskbar menu too.
+- Tasks that programs offer for administrators, such as *Run ISE as Administrator*, really start as administrator, and *Run as administrator* is in the menus only once.
+- Start: *More options* is right below *Open* in the right-click menu and no longer repeats what the menu already has.
 - The shell no longer looks at the pointer seven times a second while the mouse rests.
 - **Dock magnification** redrawn from one formula: icons stay sharp up to 200 %, the icon under the pointer no longer drifts, sizes no longer tremble, Start, Search and Task View grow too, and docks at the left and right side magnify as well.
 - **Live wallpaper**: a newly chosen video or picture always replaces the last one, the first and later screens run from one player, playback is paced by the screen instead of a timer, and Settings says why it stands still. A video that is gone is marked *File not found* and can be located again.
 - Right-clicking and dragging on the desktop work while a live wallpaper runs.
 - The notch returns to its place when the taskbar has been at the top, left or right and moves back.
 - *More options* is always there in the right-click menu of apps in Start.
+- **Search** in File Explorer, Start and Fast Search finds names in any case and with or without accents, in Russian, Greek and other alphabets too, ranks them the same way, and says when results may be missing.
+- Right-click menus on the desktop and *More options* in Start: entries of other programs run in a helper, so one that crashes no longer ends the desktop.
+- *Keep Awake* ends after the chosen time.
+- Notes, calendar addresses and Start's shortcuts are no longer lost when their file is in use for a moment.
+- Start's Quick Access keeps every shortcut and shows up to 16; the taskbar has room for 96 apps with 64 windows each, and says when it or the desktop is full.
+- *System File Checker* and *DISM* in System Tools ask for permission and really run.
+- Uninstalling from Disk Cleanup no longer asks a second time after you said no, and says why an uninstaller did not start.
+- Closing, minimizing or hiding a window that runs as administrator says when Windows does not allow it.
+- Tasks and recent files in the menus of apps say when they could not be opened.
+- The printer menu no longer holds up the taskbar while a printer takes long to answer.
+- *Cancel* in Edit Desktop, actions of screen corners and dragging over folders in File Explorer can no longer end the program.
+- Releases can be signed, and AetherRS then accepts only updates with the right signature (`scripts/sign-release.ps1`).
+- Copying from a slow or hung program no longer holds up the taskbar: the clipboard history (`Win+V`) reads on its own thread, tries again when another program is in the way, and refuses pictures whose header is false.
+- `Win+Shift+V` pastes long texts completely, and waits until the keys of the shortcut are up. The history keeps a text whole or not at all.
+- The clipboard window fits the size of text set in Windows and small screens.
+- When copying text fails, the clipboard keeps what it had, in all AetherRS programs.
+- *Show more options* in File Explorer runs in the same helper as on the desktop. *Delete* there goes to the Recycle Bin again, *Rename* in the toolbar works for one item, and a preview that hangs gives up after 5 seconds.
+- While the PC is locked, another user is signed in, or the screen is off, the shell, notch and widgets stop their timers. When memory runs low they free their caches.
 - The shell can be recorded with Windows' own tracing (`scripts/trace-wakeups.ps1`), without titles or file names.
 
 ## [0.7.1] - 2026-12-28 (public beta)
