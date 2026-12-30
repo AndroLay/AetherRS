@@ -173,6 +173,11 @@ pub fn slim_h() -> i32 {
     s(if SMALL.get() { 32.0 } else { 38.0 } * (aether_shell_rt::prefs::TOP_SIZE.get() as f32 / 100.0)).max(s(32.0))
 }
 
+/// Does the upper bar of "Top bar and dock" only have a plate behind each group of things?
+pub fn top_groups() -> bool {
+    split() && aether_shell_rt::prefs::look_on(Look::TopGroups)
+}
+
 /// How far the upper bar of "Top bar and dock" is from the edges of the screen. 0 = it fills them from side to side.
 pub fn top_gap() -> i32 {
     s(look(Look::TopGap) as f32)

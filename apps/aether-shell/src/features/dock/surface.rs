@@ -129,7 +129,8 @@ fn bar_frame(rt: &ID2D1DCRenderTarget, l: f32, t: f32, r: f32, b: f32, rad: f32)
 /// The taskbar behind its things, in the chosen shape. `bar` = the visible bar, `items` = what lies on it: kind, place
 /// and length along it.
 pub(crate) fn bar_shape(pi: i32, bar: D2D_RECT_F, rad: f32, items: &[(i32, f32, f32)]) {
-    let kind = look(Look::Shape);
+    // Only plates: that is the shape "Clear".
+    let kind = if pi == 2 && crate::features::bar_place::top_groups() { shape::CLEAR } else { look(Look::Shape) };
     if kind == shape::CAPSULE {
         return surface_taskbar(bar.left, bar.top, bar.right, bar.bottom, rad);
     }

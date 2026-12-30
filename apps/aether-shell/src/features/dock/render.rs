@@ -55,8 +55,8 @@ pub fn render_pill(h: HWND, pi: i32) {
     let fh = ht as f32;
     let widget = crate::features::bar_place::wg_idx(pi) >= 0;
     // Dock and Segmented pills are rounded by about 1/3 of their height; Classic stays a straight bar without
-    // corners, and so does an upper bar that touches the edges.
-    let classic = MODE.get() == MODE_CLASSIC && pi == 0 || MODE.get() == aether_shell_rt::bar::MODE_SPLIT && pi == 2 && crate::features::bar_place::top_gap() == 0;
+    // corners, and so does an upper bar in one piece that touches the edges.
+    let classic = MODE.get() == MODE_CLASSIC && pi == 0 || crate::features::bar_place::split() && pi == 2 && crate::features::bar_place::top_gap() == 0 && !crate::features::bar_place::top_groups();
     let ws = if widget { crate::features::bar_place::wg_scale(pi) } else { 1.0 };
     let wg_st = if widget { crate::shell::widgets::wg_style(pi) } else { Default::default() };
     let mac_lay = if !widget && !classic && pi < NBOTTOM {

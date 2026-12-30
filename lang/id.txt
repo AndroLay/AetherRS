@@ -5425,3 +5425,6 @@ Position of the dock = Posisi dock
 Which edge the dock is at while a bar is at the top = Di tepi mana dock berada saat ada bilah di atas
 Strip = Strip
 Left vertical dock & calm focus = Dock tegak di kiri & fokus yang tenang
+A plate for each group = Alas untuk tiap kelompok
+Top bar in groups = Bilah atas berkelompok
+What stands together gets a plate of its own, and the wallpaper is between them = Yang berdampingan punya alas sendiri, dan di antaranya terlihat wallpaper

@@ -5425,3 +5425,6 @@ Position of the dock = Posição do dock
 Which edge the dock is at while a bar is at the top = Em qual borda o dock fica quando há uma barra no topo
 Strip = Faixa
 Left vertical dock & calm focus = Dock vertical à esquerda e foco tranquilo
+A plate for each group = Uma placa por grupo
+Top bar in groups = Barra superior em grupos
+What stands together gets a plate of its own, and the wallpaper is between them = O que fica junto ganha uma placa própria, com o papel de parede entre elas

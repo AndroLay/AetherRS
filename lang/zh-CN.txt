@@ -5425,3 +5425,6 @@ Position of the dock = 程序坞位置
 Which edge the dock is at while a bar is at the top = 顶部有栏时，程序坞位于哪一侧
 Strip = 横条
 Left vertical dock & calm focus = 左侧竖直程序坞与专注氛围
+A plate for each group = 每组独立底板
+Top bar in groups = 顶部栏分组显示
+What stands together gets a plate of its own, and the wallpaper is between them = 相邻的项目共用一块底板，中间露出壁纸

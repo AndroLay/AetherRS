@@ -1181,6 +1181,9 @@ fn all_pages() -> Vec<Page> {
                 item("shell", "topgap", "Distance of the top bar from the edge", "0 fills the screen from side to side", Kind::Slider { def: 0, min: 0, max: 24, unit: "" })
                     .i('\u{E8AB}')
                     .req("shell", "mode", "3", "1"),
+                t("shell", "topgroups", "Top bar in groups", "What stands together gets a plate of its own, and the wallpaper is between them", false)
+                    .i('\u{E8D7}')
+                    .req("shell", "mode", "3", "1"),
                 item("shell", "barlen", "Length", "How much of the screen it fills. 0 is as long as needed", Kind::Slider { def: 0, min: 0, max: 100, unit: "%" })
                     .i('\u{E8AB}')
                     .req("shell", "mode", "!2", "1"),
