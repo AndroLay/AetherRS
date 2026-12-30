@@ -1,15 +1,10 @@
-//! The colour of the screens. First `SetDeviceGammaRamp` for each monitor, which costs nothing once it is set. When a driver
+//! The colour of the screens. First the gamma ramp of each monitor (`screen_tint`), which costs nothing once it is set. When a driver
 //! or HDR refuses that, the full-screen effect of Windows' magnifier; never both at once.
 
-use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
-use windows::core::{BOOL, PCWSTR};
-use windows::Win32::Foundation::{LPARAM, RECT};
-use windows::Win32::Graphics::Gdi::{
-    CreateDCW, DeleteDC, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
-};
+use aether_shell_core::screen_tint;
 use windows::Win32::UI::Magnification::{MagInitialize, MagSetFullscreenColorEffect, MAGCOLOREFFECT};
 
 use super::state::{kelvin_rgb, strength_to_kelvin, Tint};
@@ -22,36 +17,6 @@ pub fn show(t: Tint) {
         Tint::Now(on, strength) => now(on, strength),
         Tint::Fade(on, strength) => fade(on, strength),
     }
-}
-
-#[link(name = "gdi32")]
-extern "system" {
-    fn SetDeviceGammaRamp(hdc: *mut c_void, lp_ramp: *const c_void) -> i32;
-}
-
-struct RampApplyCtx {
-    ramp: [[u16; 256]; 3],
-    ok_count: i32,
-    fail_count: i32,
-}
-
-unsafe extern "system" fn mon_enum_cb(hmon: HMONITOR, _hdc: HDC, _rc: *mut RECT, data: LPARAM) -> BOOL {
-    let ctx = &mut *(data.0 as *mut RampApplyCtx);
-    let mut mi = MONITORINFOEXW::default();
-    mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
-    if GetMonitorInfoW(hmon, &mut mi.monitorInfo as *mut MONITORINFO).as_bool() {
-        let dc = CreateDCW(PCWSTR::null(), PCWSTR(mi.szDevice.as_ptr()), PCWSTR::null(), None);
-        if !dc.0.is_null() {
-            let ok = SetDeviceGammaRamp(dc.0, ctx.ramp.as_ptr() as *const c_void) != 0;
-            let _ = DeleteDC(dc);
-            if ok {
-                ctx.ok_count += 1;
-            } else {
-                ctx.fail_count += 1;
-            }
-        }
-    }
-    BOOL(1)
 }
 
 fn apply_mag_fallback(r: f32, g: f32, b: f32, active: bool) {
@@ -121,6 +86,15 @@ pub fn fade(enabled: bool, strength: i32) {
     }
 }
 
+/// At the end of the shell: the ramp would stay after the process. A fade that still runs stops where it is.
+pub fn end() {
+    let turn = CHANGE.fetch_add(1, Ordering::SeqCst) + 1;
+    let shown = *SHOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if shown != (1.0, 1.0, 1.0) {
+        put_tint((1.0, 1.0, 1.0), turn);
+    }
+}
+
 /// `SHOWN` is held on purpose while Windows is called, so changes reach the screens in their order. Nothing here may touch
 /// the feature's `State`.
 fn put_tint((r, g, b): (f32, f32, f32), turn: u32) {
@@ -131,18 +105,8 @@ fn put_tint((r, g, b): (f32, f32, f32), turn: u32) {
     }
     *shown = (r, g, b);
     let enabled = (r, g, b) != (1.0, 1.0, 1.0);
-    let mut ramp = [[0u16; 256]; 3];
-    for i in 0..256 {
-        let base = (i as f32) * 256.0;
-        ramp[0][i] = (base * r).round().clamp(0.0, 65535.0) as u16;
-        ramp[1][i] = (base * g).round().clamp(0.0, 65535.0) as u16;
-        ramp[2][i] = (base * b).round().clamp(0.0, 65535.0) as u16;
-    }
-    let mut ctx = RampApplyCtx { ramp, ok_count: 0, fail_count: 0 };
-    unsafe {
-        let _ = EnumDisplayMonitors(None, None, Some(mon_enum_cb), LPARAM(&mut ctx as *mut RampApplyCtx as isize));
-    }
-    if ctx.ok_count > 0 && ctx.fail_count == 0 {
+    let (done, refused) = screen_tint::set(r, g, b);
+    if done > 0 && refused == 0 {
         // Gamma ramp succeeded cleanly on all monitors; clear any prior magnification fallback.
         if MAG_ACTIVE.load(Ordering::Relaxed) {
             apply_mag_fallback(1.0, 1.0, 1.0, false);

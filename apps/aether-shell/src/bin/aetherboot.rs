@@ -457,6 +457,7 @@ fn start_explorer(why: &str) {
     }
     restore_hidden_windows();
     aether_shell::handlers::give_back(); // also after a crash, when the shell could not do it itself
+    aether_shell_core::screen_tint::neutral_after_shell();
     // The AetherRS UWP host can leave its hidden Explorer as the shell (switch to regular Windows). A second
     // explorer.exe would only open a File Explorer window.
     if explorer_is_shell() {

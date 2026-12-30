@@ -14,6 +14,7 @@ All notable changes to **AetherRS** are documented in this file.
 - Signing out of your calendars while they are being fetched keeps you signed out; before, the account and its events could come back. An event changed during a sync shows up right after it.
 - Closing a window from the taskbar preview fits the other pictures again, and can no longer end the shell. A middle click on a picture closes its window too.
 - Opening Night Light while its window is minimized can no longer end the shell.
+- The screen gets its true colors back when AetherRS closes, crashes for good, or is removed while Night Light is on.
 - Going back from a look that was only tried removes the settings it added, instead of leaving them.
 - Another program on the desktop can no longer make AetherRS free memory of its choosing: windows of AetherRS exchange numbers instead of pointers.
 - With two File Explorer windows, results always reach the window that asked for them.

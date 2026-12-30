@@ -969,6 +969,7 @@ pub fn shutdown_app() {
     super::personal::stop();
     super::pack::stop();
     QUITTING.set(true);
+    super::nightlight::end();
     kill_timer(T_START_TRIM);
     kb_hook_stop();
     kill_timer(T_CLOCK);

@@ -47,6 +47,11 @@ pub fn reapply() {
     }
 }
 
+/// The shell ends: true colours, now and without a fade. What is saved stays, so the next start puts the tint back.
+pub fn end() {
+    screen::end();
+}
+
 /// Reload `[nightlight]` design-app auto-pause settings when Settings updates `settings.ini`.
 pub fn reload_design_pause() {
     let on = ini_int("nightlight", "pausedesign", 1) != 0;

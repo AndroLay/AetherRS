@@ -1042,6 +1042,7 @@ pub fn perform_uninstall_progress(
         // Safely stop desktop shell daemons only and ensure Windows Explorer desktop is active.
         on_progress(0.14, "Stopping AetherRS desktop & ensuring Windows Explorer is active...");
         let _ = crate::aether_settings::model::stop_desktop_shell_only(dst_dir, true);
+        aether_shell_core::screen_tint::neutral_after_shell();
         stop_cli_helpers_in_dir(dst_dir);
         on_progress(0.20, "Removing startup & Start Menu shortcuts...");
         crate::reg::delete_value(r"Software\Microsoft\Windows\CurrentVersion\Run", "AetherRS");

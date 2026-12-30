@@ -175,13 +175,17 @@ fn main() {
         append_crash(&dir, code, restarts, use_safe_mode);
         show_tray(&tray_cls);
         if restarts > MAX_RESTARTS {
+            aether_shell_core::screen_tint::neutral_after_shell();
             break; // give up; the Windows taskbar stays visible
         }
 
         std::thread::sleep(Duration::from_millis(RESTART_DELAY_MS));
         match launch(&exe_s, &dir_s, use_safe_mode) {
             Some(h) => p = Some(h),
-            None => break,
+            None => {
+                aether_shell_core::screen_tint::neutral_after_shell();
+                break;
+            }
         }
     }
 

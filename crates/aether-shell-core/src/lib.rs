@@ -56,6 +56,7 @@ pub mod qs_link;
 pub mod qs_ops;
 pub mod query;
 pub mod rpc;
+pub mod screen_tint;
 pub mod search;
 pub mod shell_ipc;
 pub mod terminal_shell;
