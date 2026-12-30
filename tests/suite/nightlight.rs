@@ -1,4 +1,4 @@
-//! Windows' record of its own night light (src/shell/nightlight.rs): read and switched off without a registry.
+//! Windows' record of its own night light (aether-shell-rt/src/nightlight/state.rs): read and switched off without a registry.
 use aether_rs::shell::nightlight::{win_night, win_night_off, WinNight};
 
 const HEAD: [u8; 15] = [0x43, 0x42, 1, 0, 0x0A, 2, 1, 0, 0x2A, 6, 0xB8, 0xA6, 0xE0, 0xD7, 6];
