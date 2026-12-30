@@ -600,9 +600,9 @@ pub fn update_foreground(force: bool) {
     let cls: String = if has_fg { window_class(fg) } else { String::new() };
     // The desktop is active (a click on it, Win+D, or a window of Wallpaper Engine/Lively): keep the widgets right
     // above the desktop.
-    let wall_app = has_fg && super::wallapps::is_wallpaper_app_window(fg);
+    let wall_app = has_fg && crate::features::wallpaper::windows::is_wallpaper_app_window(fg);
     let desk_cls = cls == "Progman" || cls == "WorkerW" || cls == crate::features::desktop::window::DESK_INTERIM_CLASS_NAME || wall_app || is_desktop_skin(&cls);
-    if DESK_LAYER.get() && ((has_fg && desk_cls) || (!has_fg && super::wallapps::wallapps_active())) {
+    if DESK_LAYER.get() && ((has_fg && desk_cls) || (!has_fg && crate::features::wallpaper::windows::wallapps_active())) {
         // Our own desktop window when there is one: while the UWP host runs, Explorer's desktop (which can
         // also get focus) lies below it, and widgets stacked on Explorer's would end up hidden.
         let d = DESK.get();

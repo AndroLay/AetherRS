@@ -31,7 +31,7 @@ nobody is at the PC).
 
 - **Rainmeter:** skins (`RainmeterMeterWindow`) lie on the desktop. They have no taskbar button, are not arranged, minimized,
   or counted as full screen, even when one is as large as the screen.
-- **Wallpaper Engine, Lively:** see `shell/wallapps.rs`; our own live wallpaper steps aside.
+- **Wallpaper Engine, Lively:** see `apps/aether-shell/src/features/wallpaper/`; our own live wallpaper steps aside.
 - **Windhawk, StartAllBack, ExplorerPatcher, TranslucentTB** change Explorer's taskbar. They do no harm, but have nothing to
   change while AetherRS has its own taskbar.
 

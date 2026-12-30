@@ -292,7 +292,7 @@ fn any_window_overlaps_on_monitor(parts: &[Pill], target_mon: RECT) -> bool {
         {
             return BOOL(1);
         }
-        if super::wallapps::is_wallpaper_app_window(h) {
+        if crate::features::wallpaper::windows::is_wallpaper_app_window(h) {
             return BOOL(1);
         }
         // Monitor isolation: only windows on the taskbar's own monitor may trigger Dodge.

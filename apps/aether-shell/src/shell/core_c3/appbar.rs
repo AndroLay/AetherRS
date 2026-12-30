@@ -1676,7 +1676,7 @@ pub(crate) fn app_bar_set_pos_force() {
 }
 
 fn app_bar_set_pos_ex(force: bool) {
-    if SHELL_MODE.get() && !windows_compat::store_host::explorer_up() {
+    if SHELL_MODE.get() && !explorer_up() {
         shell_work_area_ex(true, force);
         return;
     }
@@ -1933,7 +1933,7 @@ pub fn forget_explorer_taskbar() {
 
 /// Registers the app bar.
 pub fn app_bar_register() {
-    if SHELL_MODE.get() && !windows_compat::store_host::explorer_up() {
+    if SHELL_MODE.get() && !explorer_up() {
         shell_work_area(true);
         return;
     }
@@ -1960,7 +1960,7 @@ pub fn app_bar_register() {
 
 /// Removes the app bar.
 pub fn app_bar_remove() {
-    if SHELL_MODE.get() && !windows_compat::store_host::explorer_up() {
+    if SHELL_MODE.get() && !explorer_up() {
         shell_work_area(false);
         return;
     }

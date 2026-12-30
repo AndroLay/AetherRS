@@ -5,8 +5,6 @@ use crate::shell::prelude::*;
 use std::mem::{size_of, zeroed};
 use windows::core::PCSTR;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-use crate::features::windows_compat;
-use super::minimized::{arrange_hide_minimized, restore_minimized_metrics};
 
 /// `DeskFit()`: stretch the desktop window over the whole virtual screen, at the bottom.
 pub fn desk_fit() {
@@ -35,7 +33,7 @@ pub fn desk_menu(pt: POINT) {
 /// Window procedure of AetherRS's desktop window "Progman".
 pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     // 0x052C from live wallpaper apps (Wallpaper Engine, Lively): layers behind the icons.
-    if let Some(r) = crate::shell::wallapps::wallapps_on_message(h, m) {
+    if let Some(r) = crate::features::wallpaper::host::wallapps_on_message(h, m) {
         return r;
     }
     // Desktop icons: mouse, keyboard, shell menus, renaming, change messages.
@@ -65,14 +63,14 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             // never goes above another window
             let p = lp.0 as *mut WINDOWPOS;
             // With a live wallpaper app the desktop stays strictly below desktop widgets and above Wallpaper Engine.
-            match crate::shell::wallapps::wallapps_desk_z(h) {
-                crate::shell::wallapps::DeskZ::Allow => return unsafe { DefWindowProcW(h, m, wp, lp) },
-                crate::shell::wallapps::DeskZ::Keep => unsafe { (*p).flags = SET_WINDOW_POS_FLAGS((*p).flags.0 | SWP_NOZORDER.0) },
-                crate::shell::wallapps::DeskZ::After(above) => unsafe {
+            match crate::features::wallpaper::stack::wallapps_desk_z(h) {
+                crate::features::wallpaper::stack::DeskZ::Allow => return unsafe { DefWindowProcW(h, m, wp, lp) },
+                crate::features::wallpaper::stack::DeskZ::Keep => unsafe { (*p).flags = SET_WINDOW_POS_FLAGS((*p).flags.0 | SWP_NOZORDER.0) },
+                crate::features::wallpaper::stack::DeskZ::After(above) => unsafe {
                     (*p).hwndInsertAfter = above;
                     (*p).flags = SET_WINDOW_POS_FLAGS((*p).flags.0 & !SWP_NOZORDER.0);
                 },
-                crate::shell::wallapps::DeskZ::Bottom => unsafe {
+                crate::features::wallpaper::stack::DeskZ::Bottom => unsafe {
                     (*p).hwndInsertAfter = HWND_BOTTOM;
                     (*p).flags = SET_WINDOW_POS_FLAGS((*p).flags.0 & !SWP_NOZORDER.0);
                 },
@@ -80,7 +78,7 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             return LRESULT(0);
         }
         WM_WINDOWPOSCHANGED => {
-            crate::shell::wallapps::wallapps_keep_below(h);
+            crate::features::wallpaper::stack::wallapps_keep_below(h);
             super::layer::icons_follow(h);
         }
         WM_SETTINGCHANGE => {
@@ -200,9 +198,9 @@ pub fn release_taskman() {
 /// The caller destroys the old window once the new one shows its wallpaper (desk_wall_apply -> uwp_host), so
 /// the desktop never flashes. None when the new window cannot be created (the old one stays in use).
 /// The new window has the class name "WorkerW", so that Wallpaper Engine and Lively take it for the desktop and don't
-/// pause. The class belongs to wallapps.rs; `desk_proc` is put on the window itself, or no click would arrive.
+/// pause. The class belongs to `wallpaper/windows.rs`; `desk_proc` is put on the window itself, or no click would arrive.
 pub fn desk_move_to_live_worker() -> Option<HWND> {
-    crate::shell::wallapps::register_classes();
+    crate::features::wallpaper::windows::register_classes();
     let new = unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_LAYERED,
@@ -252,63 +250,11 @@ pub fn desk_move_to_new(shell_class: bool) -> Option<HWND> {
 }
 
 /// Move the AetherRS desktop (icons, wallpaper) back to an existing desktop window, e.g. the shell window
-/// after a live wallpaper ends (wallapps.rs). The caller destroys the window it leaves.
+/// after a live wallpaper ends (`wallpaper/stack.rs`). The caller destroys the window it leaves.
 pub fn desk_move_to(win: HWND) {
     super::icons::desk_icons_clear();
     DESK.set(win);
     super::icons::desk_icons_reload();
     desk_wall_load();
     DESK_Z_DIRTY.set(true);
-}
-
-/// `ShellModeStart()`: the "Progman" window becomes the shell, then tasks and shortcuts start.
-/// Called once from core_c4b (`shell_mode` at startup).
-pub fn shell_mode_start() {
-    // A previous UWP host session that did not finish (crash, deploy) left Explorer's taskbar settings changed.
-    windows_compat::store_host::recover();
-    let desk = desk_create(true);
-    DESK.set(desk);
-    desk_make_shell(desk);
-    // Catch any bare UWP splash frame left exposed after Explorer released the shell window.
-    crate::uwp_cleanup::sweep_bare_uwp_splash_frames();
-    arrange_hide_minimized();
-    // Explorer runs Windows' background slideshow; without it AetherRS runs it for its own desktop.
-    crate::shell::slideshow::slideshow_start();
-    shell_work_area(true); // pub(crate) in core_c3.rs
-    // Desktop icons after the work area is set: the layout uses SPI_GETWORKAREA (desktop/icons.rs).
-    super::icons::desk_icons_reload();
-    tasks_start();
-    hotkeys_start(); // Win shortcuts that Explorer normally handles, also while an admin window has focus
-    // SAFETY: GetShellWindow has no parameters.
-    if unsafe { GetShellWindow() } != desk {
-        // Without this line a SetShellWindow failure is invisible from outside.
-        log("shell: GetShellWindow is not the AetherRS desktop window (SetShellWindow failed)");
-        // Another shell window is still there, for example the one of the AetherRS that has just been replaced.
-        windows_compat::store_host::claim_shell_window_later();
-    } else {
-        windows_compat::desktop::publish(desk);
-        if crate::shell::prelude::ini_int("shell", "uwphost", 1) != 0 {
-            windows_compat::immersive::publish();
-        }
-    }
-    windows_compat::store_watch::start();
-    crate::features::crash_watch::start();
-}
-
-/// The reverse of `shell_mode_start`. Called from core_c4b on exit.
-pub fn shell_mode_stop() {
-    restore_minimized_metrics();
-    crate::shell::wallapps::wallapps_leave_live(); // the desktop goes back to the shell window, destroyed below
-    windows_compat::store_host::on_exit();
-    windows_compat::desktop::withdraw();
-    windows_compat::immersive::withdraw();
-    hotkeys_stop();
-    tasks_stop();
-    super::icons::desk_icons_clear();
-    let desk = DESK.get();
-    if !desk.0.is_null() {
-        // SAFETY: desk is our own window.
-        let _ = unsafe { DestroyWindow(desk) };
-        DESK.set(HWND::default());
-    }
 }

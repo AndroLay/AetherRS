@@ -109,7 +109,7 @@ fn stop_kill(pid: u32) -> bool {
 /// Every 10 s from the T_STATUS timer; does nothing outside shell mode.
 pub fn tick() {
     // The UWP host's hidden Explorer restarts these hosts; stopping them would only make it loop.
-    if super::store_host::explorer_up() {
+    if explorer_up() {
         return;
     }
     if !SHELL_MODE.get() {

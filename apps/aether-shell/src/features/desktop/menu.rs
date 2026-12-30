@@ -878,7 +878,7 @@ fn execute_act(act: DeskAct) {
         DeskAct::OpenTerminal => super::commands::open_desktop_terminal(),
         DeskAct::DisplaySettings => crate::shell::hotkeys::shell_open("ms-settings:display"),
         DeskAct::PersonalizeAether => open_aether_settings(Some("--page=appearance")),
-        DeskAct::NextWallpaper => crate::shell::slideshow::slideshow_next(),
+        DeskAct::NextWallpaper => crate::features::wallpaper::slideshow::slideshow_next(),
         DeskAct::ChooseWallpaper => open_aether_settings(Some("--page=background")),
         DeskAct::EmptyRecycleBin => super::commands::desk_recycle_empty(),
         DeskAct::WindowsPersonalize => crate::shell::hotkeys::shell_open("ms-settings:personalization"),

@@ -267,7 +267,7 @@ fn run() {
         }
         // Kept up to date while Explorer runs too: an app started just before it leaves still gets help.
         let look_at = young.update(&buf[..n], Instant::now());
-        if super::store_host::explorer_up() {
+        if crate::shell::prelude::explorer_up() {
             continue;
         }
         for pid in look_at {

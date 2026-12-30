@@ -287,9 +287,8 @@ pub fn settings_reload() -> bool {
     let old_room = super::core_c2::dock_mag_pad(i32::from(!super::core_c2::dock_look()));
     let old_notch = NOTCH_ON.get();
     let old_lang = crate::lang::version();
-    let relaxed = std::sync::atomic::Ordering::Relaxed;
-    let old_sync = super::slideshow::WALL_SYNC.load(relaxed);
-    let old_apps = super::wallapps::WALLPAPER_APPS.load(relaxed);
+    let old_sync = crate::features::wallpaper::slideshow::wall_sync();
+    let old_apps = crate::features::wallpaper::host::allowed();
     crate::log::timed("settings.ini", load_settings);
     let lang_changed = crate::lang::version() != old_lang;
     let bar_geometry_changed = MODE.get() != old_mode
@@ -307,11 +306,11 @@ pub fn settings_reload() -> bool {
     if GLASS.get() != old_glass {
         mica_reload_wallpaper_if_changed(true, false);
     }
-    if super::slideshow::WALL_SYNC.load(relaxed) && !old_sync {
-        super::slideshow::slideshow_refresh(); // brings the Windows wallpaper up to date
+    if crate::features::wallpaper::slideshow::wall_sync() && !old_sync {
+        crate::features::wallpaper::slideshow::slideshow_refresh(); // brings the Windows wallpaper up to date
     }
-    if super::wallapps::WALLPAPER_APPS.load(relaxed) != old_apps {
-        super::wallapps::wallapps_settings_changed();
+    if crate::features::wallpaper::host::allowed() != old_apps {
+        crate::features::wallpaper::host::wallapps_settings_changed();
     }
     super::notch::notch_cfg_reset();
     if NOTCH_ON.get() != old_notch {
@@ -377,14 +376,14 @@ pub fn settings_reload() -> bool {
         apply_wallpaper_surface_tint();
         invalidate_pills(true, true);
     } else {
-        super::slideshow::slideshow_refresh();
+        crate::features::wallpaper::slideshow::slideshow_refresh();
         desk_wall_load();
         mica_reload_wallpaper_if_changed(true, true);
         super::calendar_sync::sync_async();
     }
     super::notch::notch_ensure();
     super::notch::notch_invalidate();
-    super::livewall_host::sync();
+    crate::features::wallpaper::live::sync();
     crate::features::look::day_night::look(true);
     log("settings: settings.ini reloaded");
     true

@@ -1,5 +1,5 @@
 //! Live wallpaper (`aetherwall.exe`): a video or a calm scene behind the desktop icons. A program of its own, so the
-//! taskbar never waits for it. It asks for a place on the desktop the way other wallpaper programs do (shell/wallapps.rs),
+//! taskbar never waits for it. It asks for a place on the desktop the way other wallpaper programs do (features/wallpaper),
 //! which works on Windows' own desktop as well. When it may move is in rest.rs.
 //!
 //! It runs as two processes. The guard (guard.rs) is small and always there: it knows when something may move, and holds

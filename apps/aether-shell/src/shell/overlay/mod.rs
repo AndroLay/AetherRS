@@ -542,7 +542,7 @@ fn ov_thumb_props(th: isize, dst: RECT, src: Option<&RECT>, fit: bool, visible: 
 /// Best desktop HWND for Task View wallpaper & virtual desktop preview thumbnails:
 /// uses Wallpaper Engine's live `WorkerW` container when active, otherwise AetherRS `DESK`.
 fn tv_desktop_source() -> HWND {
-    if let Some(live_we) = super::wallapps::primary_live_container() {
+    if let Some(live_we) = crate::features::wallpaper::stack::primary_live_container() {
         return live_we;
     }
     DESK.get()

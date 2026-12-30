@@ -4,7 +4,7 @@ The desktop of shell mode: the window behind everything, its icons, and its menu
 
 | File | What it holds |
 | --- | --- |
-| `window.rs` | the desktop window (class `Progman`), its place at the bottom, start and end of shell mode |
+| `window.rs` | the desktop window (class `Progman`) and its place at the bottom (`shell/shell_mode.rs` starts and ends it) |
 | `minimized.rs` | no small title bars for minimized windows |
 | `layer.rs` | two pictures above the window: the icons, and a cover while AetherRS takes over from Explorer |
 | `menu.rs` | the right-click menu of the desktop |

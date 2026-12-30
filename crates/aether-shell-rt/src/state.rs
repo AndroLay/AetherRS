@@ -55,7 +55,7 @@ pub const WM_W12_STARTNOTIFY: u32 = WM_APP + 30;
 pub const WM_W12_UWPHOST: u32 = WM_APP + 31;
 /// "Open this target" request from another AetherRS program; LPARAM = Box<String> (receiver frees it).
 pub const WM_W12_OPEN: u32 = WM_APP + 32;
-/// Desktop slideshow worker finished (slideshow.rs): WPARAM = 1 when the image changed, LPARAM = next step in ms
+/// Desktop slideshow worker finished (wallpaper/slideshow.rs): WPARAM = 1 when the image changed, LPARAM = next step in ms
 /// (0 = slideshow off).
 pub const WM_W12_SLIDESHOW: u32 = WM_APP + 33;
 /// Ctrl+Shift+Esc intercepted by keyboard hook when `[apps] taskmgr` is enabled.
@@ -488,6 +488,14 @@ pub static NOTCH_FS_GAME: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(1));
 // The full-screen window in front: 0 = none, 1 = video (browser/player), 2 = game or anything else.
 pub static FS_KIND: SyncCell<Cell<u8>> = SyncCell::new(Cell::new(0));
 pub static SHELL_MODE: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(false);
+static EXPLORER_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Explorer runs as the hidden shell (it hosts Store apps): AppBar messages go to Explorer, stopHosts pauses.
+pub fn explorer_up() -> bool {
+    EXPLORER_UP.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn set_explorer_up(up: bool) {
+    EXPLORER_UP.store(up, std::sync::atomic::Ordering::Relaxed);
+}
 pub static FILES_OWN: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(true));
 pub static THEME_PREF: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(1));
 pub static ORIG_AUTO_HIDE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));

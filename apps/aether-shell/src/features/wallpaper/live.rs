@@ -2,8 +2,7 @@
 //! ends by itself when it is switched off. When it fails it is not started again until the next sign-in or change of the
 //! settings: a desktop without it is complete.
 
-use super::prelude::*;
-use std::sync::atomic::Ordering::Relaxed;
+use crate::shell::prelude::*;
 use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
 
 /// The wallpaper in Settings is another one, or was switched on: it goes before a picture chosen earlier.
@@ -14,7 +13,7 @@ fn chosen_again() {
     let now = [get("on"), get("what"), get("file")].join("|");
     let old = LAST.lock().unwrap_or_else(|e| e.into_inner()).replace(now.clone());
     if old.is_some_and(|o| o != now) && ini_int("livewall", "on", 0) != 0 {
-        super::wallapps::live_chosen();
+        super::choice::live_chosen();
     }
 }
 
@@ -35,7 +34,7 @@ fn tell_missing() {
     let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
     if *told != now && gone {
         let name: String = now.rsplit('\\').next().unwrap_or(&now).chars().take(40).collect();
-        super::hotkeys::hk_toast(&format!("Live wallpaper: the video was not found: {name}"), 0xE7BA);
+        crate::shell::hotkeys::hk_toast(&format!("Live wallpaper: the video was not found: {name}"), 0xE7BA);
     }
     *told = now;
 }
@@ -49,11 +48,11 @@ pub fn sync() {
         let _ = unsafe { PostMessageW(Some(h), WM_AETHER_SETTINGS.get(), WPARAM(0), LPARAM(0)) };
         return;
     }
-    if ini_int("livewall", "on", 0) == 0 || !super::wallapps::WALLPAPER_APPS.load(Relaxed) {
+    if ini_int("livewall", "on", 0) == 0 || !super::host::allowed() {
         return;
     }
     let exe = crate::log::exe_dir().join("aetherwall.exe");
     if exe.is_file() {
-        super::hotkeys::start_aside(&exe.to_string_lossy(), None, None);
+        crate::shell::hotkeys::start_aside(&exe.to_string_lossy(), None, None);
     }
 }

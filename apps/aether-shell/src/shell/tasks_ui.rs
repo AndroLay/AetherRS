@@ -38,7 +38,7 @@ struct WallJob {
     virt: RECT,
     mon: [RECT; 8],
     path: String,
-    /// A live wallpaper app draws behind the desktop (wallapps.rs): no picture, alpha 1/255 so clicks still land.
+    /// A live wallpaper app draws behind the desktop (wallpaper/host.rs): no picture, alpha 1/255 so clicks still land.
     see_through: bool,
 }
 
@@ -154,8 +154,8 @@ fn desk_wall_read(j: &mut WallJob) {
     let mut path = if bg_type == Some(1) {
         String::new()
     } else {
-        // AetherRS slideshow picture first (Windows' slideshow stops without Explorer: slideshow.rs).
-        super::slideshow::slideshow_current()
+        // AetherRS slideshow picture first (Windows' slideshow stops without Explorer: wallpaper/slideshow.rs).
+        crate::features::wallpaper::slideshow::slideshow_current()
             .unwrap_or_else(|| reg::get_string(DESK_KEY, "WallPaper").unwrap_or_default())
     };
     if bg_type != Some(1) && path.is_empty() {
@@ -181,7 +181,7 @@ fn desk_wall_read(j: &mut WallJob) {
         if let Some(fb) = fallback_static_wallpaper() {
             path = fb;
         }
-    } else if !super::wallapps::wallapps_active() {
+    } else if !crate::features::wallpaper::windows::wallapps_active() {
         if let Ok(mut g) = LAST_STATIC_WALL.lock() {
             if *g != path {
                 *g = path.clone();
@@ -190,7 +190,7 @@ fn desk_wall_read(j: &mut WallJob) {
         }
     }
     j.path = path;
-    j.see_through = super::wallapps::wallapps_active();
+    j.see_through = crate::features::wallpaper::windows::wallapps_active();
     j.style = desk_wall_style();
 
     let c = reg::get_string(COLORS_KEY, "Background").unwrap_or_default();
@@ -520,7 +520,7 @@ pub fn desk_wall_apply(wp: WPARAM, b: HBITMAP) {
         }
         FIRST_WALL_DONE.store(true, Ordering::Relaxed);
         // Keep desktop widgets strictly above the newly painted desktop & live wallpaper layer!
-        if DESK_Z_DIRTY.get() || super::wallapps::wallapps_active() {
+        if DESK_Z_DIRTY.get() || crate::features::wallpaper::windows::wallapps_active() {
             pills_to_desk(Some(desk));
         }
         // The new desktop window now shows the wallpaper: the UWP host may drop the old one.
@@ -576,7 +576,7 @@ unsafe fn pwstr_to_string(p: PWSTR) -> String {
 /// while the slideshow runs (as in Windows).
 pub fn desk_wall_menu_add(m: HMENU) {
     unsafe {
-        if super::slideshow::slideshow_current().is_some() {
+        if crate::features::wallpaper::slideshow::slideshow_current().is_some() {
             let _ = crate::lang::AppendMenuW(m, MF_STRING, DW_NEXT as usize, w!("Next desktop background"));
         }
         let _ = crate::lang::AppendMenuW(m, MF_STRING, DW_PICK as usize, w!("Choose wallpaper..."));
@@ -604,7 +604,7 @@ pub fn desk_wall_cmd(c: i32) -> bool {
         return true;
     }
     if c == DW_NEXT {
-        super::slideshow::slideshow_next();
+        crate::features::wallpaper::slideshow::slideshow_next();
         return true;
     }
     if c == DW_PICK {
@@ -633,7 +633,7 @@ pub fn desk_wall_cmd(c: i32) -> bool {
         }
         if let Some(path) = picked {
             // One picture replaces a slideshow, solid color, or Spotlight, as Windows does.
-            super::slideshow::slideshow_choose_picture();
+            crate::features::wallpaper::slideshow::slideshow_choose_picture();
             desk_wall_set(Some(&path), -100);
         }
         trim_soon();

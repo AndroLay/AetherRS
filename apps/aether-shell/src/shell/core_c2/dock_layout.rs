@@ -1107,7 +1107,7 @@ pub fn pills_to_desk(desk: Option<HWND>) {
             || cur == DESK.get()
             || cur == shell_h
             || is_top_pill_wnd(cur)
-            || super::wallapps::is_wallapps_layer(cur)
+            || crate::features::wallpaper::stack::is_wallapps_layer(cur)
         {
             cur = next;
             continue;
@@ -1153,7 +1153,7 @@ pub fn pills_to_desk(desk: Option<HWND>) {
             cur = next;
             continue;
         }
-        if super::wallapps::is_wallpaper_app_window(cur) {
+        if crate::features::wallpaper::windows::is_wallpaper_app_window(cur) {
             let st = unsafe { GetWindowLongPtrW(cur, GWL_STYLE) } as u32;
             if (st & WS_CAPTION.0) == 0 {
                 cur = next;
@@ -1171,9 +1171,9 @@ pub fn pills_to_desk(desk: Option<HWND>) {
         let _ = unsafe { SetWindowPos(*h, Some(prev), 0, 0, 0, 0, fl) };
         prev = *h;
     }
-    if super::wallapps::wallapps_active() {
+    if crate::features::wallpaper::windows::wallapps_active() {
         // Keep `live` strictly below the lowest widget pill and Wallpaper Engine strictly below `live`.
-        super::wallapps::wallapps_place_below(prev);
+        crate::features::wallpaper::stack::wallapps_place_below(prev);
     }
 }
 

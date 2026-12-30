@@ -1,6 +1,6 @@
 //! Facts behind the desktop widgets, the to-do file, free-space placement, and the watcher that brings a live
 //! wallpaper back in side-by-side mode. Run with `cargo test --test widget_logic`.
-use aether_rs::shell::wallapps::SideRescue;
+use aether_rs::features::wallpaper::programs::SideRescue;
 use aether_rs::shell::widgets::{BUILTIN_IDS, BUILTIN_WIDGETS};
 use aether_rs::widget_logic::*;
 use aether_widget_sdk::{Rect, WidgetBoard};

@@ -124,7 +124,7 @@ pub fn mica_blur(px: &mut [u8], w: i32, h: i32, r: i32) {
 
 /// the active wallpaper; when the file is gone, the copy `TranscodedWallpaper` in `%APPDATA%` (slideshow/Spotlight).
 pub fn mica_resolve_wallpaper_path() -> String {
-    // AetherRS slideshow picture first, so the glass matches the desktop (slideshow.rs).
+    // AetherRS slideshow picture first, so the glass matches the desktop (wallpaper/slideshow.rs).
     if let Some(p) = super::hooks::slideshow_current() {
         if p.encode_utf16().count() < MICA_PATH_MAX {
             return p;

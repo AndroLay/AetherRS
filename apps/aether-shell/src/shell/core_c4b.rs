@@ -195,7 +195,7 @@ pub fn on_timer(id: i32) {
             // Windows tells about changes itself; this is only for what was missed.
             // SAFETY: no parameters.
             super::core_c4::watch_place(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() });
-            super::wallapps::side_tick();
+            crate::features::wallpaper::programs::side_tick();
             update_foreground_poll();
             crate::features::snap::hover::snap_hover_recheck();
             keep_windows_bars_hidden();
@@ -636,7 +636,7 @@ fn takeover_step(step: usize) -> isize {
             super::core_c3::forget_explorer_taskbar();
             SHELL_MODE.set(true);
             NOTCH_HUD.set(true);
-            crate::features::desktop::window::shell_mode_start();
+            super::shell_mode::start();
             kb_hook_start();
             app_bar_register();
             refresh_windows();
@@ -1005,7 +1005,7 @@ pub fn shutdown_app() {
     app_bar_remove();
     if SHELL_MODE.get() {
         crate::handlers::give_back();
-        crate::features::desktop::window::shell_mode_stop(); // aetherboot starts explorer.exe when the user closed AetherRS
+        super::shell_mode::stop(); // aetherboot starts explorer.exe when the user closed AetherRS
     } else {
         restore_native_taskbar();
     }
@@ -1472,7 +1472,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_W12_SLIDESHOW => {
-            super::slideshow::slideshow_on_message(wp, lp);
+            crate::features::wallpaper::slideshow::slideshow_on_message(wp, lp);
             return LRESULT(0);
         }
         windows::Win32::UI::WindowsAndMessaging::WM_COPYDATA if lp.0 != 0 => {
@@ -1636,7 +1636,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             crate::features::desktop::minimized::sweep_minimized_stubs();
             // Personalization doesn't always send SPI_SETDESKWALLPAPER
             let s = lparam_wstr(lp);
-            if wp.0 == SPI_SETWORKAREA.0 as usize && (!SHELL_MODE.get() || windows_compat::store_host::explorer_up()) {
+            if wp.0 == SPI_SETWORKAREA.0 as usize && (!SHELL_MODE.get() || explorer_up()) {
                 // Explorer commits AppBar work-area changes asynchronously; refit maximized & restored
                 // windows right after Explorer broadcasts SPI_SETWORKAREA.
                 let msg = MSG.get();
@@ -1658,8 +1658,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             if wp.0 == SPI_SETDESKWALLPAPER.0 as usize || s == "Control Panel\\Desktop" {
                 DESK_Z_DIRTY.set(true); // new wallpaper window may sit above the widget pills
-                super::wallapps::picture_changed();
-                super::slideshow::slideshow_refresh(); // picture chosen or background type changed
+                crate::features::wallpaper::choice::picture_changed();
+                crate::features::wallpaper::slideshow::slideshow_refresh(); // picture chosen or background type changed
                 mica_reload_wallpaper_if_changed(true, true);
                 load_accent_colors();
                 GLOW_DIRTY.set(true);
@@ -1727,7 +1727,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_W12_WALLCHG => {
             // ask again first, then load again
             wall_watch_arm();
-            super::slideshow::slideshow_refresh();
+            crate::features::wallpaper::slideshow::slideshow_refresh();
             mica_reload_wallpaper_if_changed(false, true);
             return LRESULT(0);
         }
@@ -1852,7 +1852,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         media_apply: super::core_c2::media_apply,
         panel_toggle: panel_toggle,
         hk_toast: super::hotkeys::hk_toast,
-        wallapps_live_here: super::wallapps::wallapps_live_here,
+        wallapps_live_here: crate::features::wallpaper::programs::wallapps_live_here,
         action_run: super::hotkeys::action_run,
         app_menu: super::core_c3b::app_menu,
         winx_menu: crate::features::winx::menu,
@@ -1874,13 +1874,13 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         reload_icons: super::icon_worker::reload_icons_full,
         power_saver_set: windows_compat::store_watch::set_power_saver,
         wall_flags_set: |sync, apps| {
-            super::slideshow::WALL_SYNC.store(sync, std::sync::atomic::Ordering::Relaxed);
-            super::wallapps::WALLPAPER_APPS.store(apps, std::sync::atomic::Ordering::Relaxed);
+            crate::features::wallpaper::slideshow::set_wall_sync(sync);
+            crate::features::wallpaper::host::set_allowed(apps);
         },
         pack_icon: crate::features::look::icon_pack::icon,
         pack_frame_fallback: crate::features::look::icon_pack::frame_fallback,
         desk_menu_close: crate::features::desktop::menu::desk_menu_close,
-        slideshow_current: super::slideshow::slideshow_current,
+        slideshow_current: crate::features::wallpaper::slideshow::slideshow_current,
         bat_hist_note: crate::features::power::note,
         invalidate_pills: super::core_c2::invalidate_pills,
         main_menu: super::core_c3b::main_menu,
@@ -2289,7 +2289,7 @@ pub fn w_win_main() -> i32 {
 
     // shell mode or the Windows taskbar, dock, flyout, animation window, and the first view.
     if shell_mode {
-        crate::features::desktop::window::shell_mode_start();
+        super::shell_mode::start();
     } else {
         hide_native_taskbar();
     }
@@ -2339,7 +2339,7 @@ pub fn w_win_main() -> i32 {
         super::calendar_sync::init_and_sync();
     }
     super::nightlight::init();
-    super::livewall_host::sync();
+    crate::features::wallpaper::live::sync();
     set_timer(T_TRIM, 4000);
     super::core_c1::set_timer_loose(T_FGPOLL, 2_000, 500);
     if SHELL_MODE.get() {

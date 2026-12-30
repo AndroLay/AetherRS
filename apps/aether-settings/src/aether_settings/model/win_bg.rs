@@ -313,7 +313,7 @@ pub(super) fn base64_encode(data: &[u8]) -> String {
 }
 
 /// Encode a filesystem folder path into Windows' native `SlideshowDirectoryPath1` value
-/// (exact inverse of `slideshow.rs::decode_folder`: `[u16 len][PIDL]` -> byte reverse -> Base64 -> char reverse).
+/// (exact inverse of `wallpaper/slideshow.rs::decode_folder`: `[u16 len][PIDL]` -> byte reverse -> Base64 -> char reverse).
 fn encode_windows_slideshow_folder(folder: &str) -> Option<String> {
     use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, ILGetSize};
     let wide = crate::wide::to_wide_z(folder);

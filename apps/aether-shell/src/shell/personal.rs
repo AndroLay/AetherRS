@@ -45,9 +45,9 @@ fn run(action: &str) {
         "nextback" => {
             let video = ini_int("livewall", "on", 0) == 1 && ini_string("livewall", "what", "", 16) == "video";
             if video && crate::wall_library::next_video().is_some() {
-                super::livewall_host::sync();
+                crate::features::wallpaper::live::sync();
             } else {
-                super::slideshow::slideshow_next();
+                crate::features::wallpaper::slideshow::slideshow_next();
             }
         }
         "nextspace" => super::core_c3b::switch_workspace_async(None),

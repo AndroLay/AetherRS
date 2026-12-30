@@ -132,8 +132,6 @@ static HOST: SyncCell<Cell<Host>> = SyncCell::new(Cell::new(HOST0));
 static QUEUE: Mutex<Vec<HkLaunchJob>> = Mutex::new(Vec::new());
 /// Launches running on host threads.
 static IN_FLIGHT: AtomicU32 = AtomicU32::new(0);
-/// Explorer runs as the hidden shell (Releasing..Retaking). Readable from any thread.
-static EXPLORER_UP: AtomicBool = AtomicBool::new(false);
 /// The state above for other threads (immersive.rs).
 static IS_READY: AtomicBool = AtomicBool::new(false);
 static IS_OFF: AtomicBool = AtomicBool::new(true);
@@ -201,11 +199,6 @@ fn stop_timer() {
 }
 
 // ---------------------------------------------------------------- public entry points
-
-/// Explorer runs as the hidden shell: AppBar messages go to Explorer (core_c3 app_bar_*), stopHosts pauses.
-pub fn explorer_up() -> bool {
-    EXPLORER_UP.load(Ordering::Relaxed)
-}
 
 /// Queue a packaged app launch for the host (any thread). The UI thread starts the host when needed.
 pub(crate) fn submit(job: HkLaunchJob) {
@@ -279,7 +272,7 @@ pub fn recover() {
     }
 }
 
-/// AetherRS exits (shell_mode_stop) while the host runs. Explorer may stay as the shell (AetherRS closed or
+/// AetherRS exits (`shell_mode::stop`) while the host runs. Explorer may stay as the shell (AetherRS closed or
 /// switched to regular Windows), so its taskbar comes back with the user's settings. On a deploy, aetherboot
 /// closes Explorer next and it saves those same settings.
 pub fn on_exit() {
@@ -294,7 +287,7 @@ pub fn on_exit() {
         St::Releasing => restore_taskbar_settings(),
         St::Off | St::Retaking => {}
     }
-    EXPLORER_UP.store(false, Ordering::Relaxed);
+    set_explorer_up(false);
     set_host(HOST0);
 }
 
@@ -308,7 +301,7 @@ pub fn detach_to_windows() -> bool {
     restore_native_taskbar();
     reg::delete_value(reg::OUR_KEY, SAVED_TASKBAR);
     set_host(HOST0);
-    EXPLORER_UP.store(false, Ordering::Relaxed);
+    set_explorer_up(false);
     log("UWP host: switching to regular Windows; the hidden Explorer becomes the visible shell");
     true
 }
@@ -404,13 +397,13 @@ fn begin() {
     mark_session_started();
     // A live wallpaper keeps the desktop on an interim window: bring it back to the shell window first, so
     // the window handed over below is the shell window.
-    crate::shell::wallapps::wallapps_leave_live();
+    crate::features::wallpaper::host::wallapps_leave_live();
     let Some(old) = crate::features::desktop::window::desk_move_to_new(false) else {
         log("UWP host: could not create the interim desktop window; using the restart flow");
         fall_back(h);
         return;
     };
-    EXPLORER_UP.store(true, Ordering::Relaxed);
+    set_explorer_up(true);
     drop_tray_host();
     super::immersive::withdraw(); // before Explorer starts: it registers the same class
     super::desktop::withdraw(); // Explorer adds its own desktop to the list of shell windows
@@ -437,7 +430,7 @@ fn fall_back(h: Host) {
         ORIG_AUTO_HIDE.set(-1);
         let _ = ini_delete("state", "OrigAutoHide");
     }
-    EXPLORER_UP.store(false, Ordering::Relaxed);
+    set_explorer_up(false);
     set_host(HOST0);
     stop_timer();
     if let Some(job) = take_queue().into_iter().next() {
@@ -1056,7 +1049,7 @@ fn shell_pending_tick() {
 
 /// Undo the Explorer-side changes once it has left.
 fn after_explorer() {
-    EXPLORER_UP.store(false, Ordering::Relaxed);
+    set_explorer_up(false);
     let hook: HWINEVENTHOOK = TRAY_HK_SHOW.get();
     if !hook.0.is_null() {
         // SAFETY: hook was set by hide_native_taskbar.
@@ -1094,7 +1087,7 @@ fn finish_retake() {
     set_host(h);
     log("UWP host: back to the full AetherRS shell");
     // Background settings may have changed in Windows Settings while Explorer was up.
-    crate::shell::slideshow::slideshow_after_explorer();
+    crate::features::wallpaper::slideshow::slideshow_after_explorer();
     trim_soon();
     if !queue_empty() {
         // An app was requested while Explorer was leaving: start again.

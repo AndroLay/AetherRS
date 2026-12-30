@@ -53,7 +53,7 @@ pub fn desk_set_icon_size(px: i32) {
     desk_icons_reload();
 }
 
-/// Loads list, metrics and icons again; the selection is kept by path. Called from shell_mode_start, "Refresh", F5
+/// Loads list, metrics and icons again; the selection is kept by path. Called from `shell_mode::start`, "Refresh", F5
 /// and shell messages.
 pub fn desk_icons_reload() {
     reload(false);
@@ -154,7 +154,7 @@ fn reload(reuse: bool) {
     log(&format!("desk: {n} desktop icons loaded"));
 }
 
-/// Drops the icons and frees everything. Called from shell_mode_stop.
+/// Drops the icons and frees everything. Called from `shell_mode::stop`.
 pub fn desk_icons_clear() {
     cancel_rename();
     let (icons, m, id) = {

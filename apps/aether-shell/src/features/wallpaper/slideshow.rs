@@ -17,8 +17,7 @@
 //! `SlideshowAt`), so a restart carries on where the slideshow was. Folder scans and the wallpaper change run
 //! on a worker thread; the UI thread only repaints (WM_W12_SLIDESHOW).
 
-use crate::features::windows_compat;
-use super::prelude::*;
+use crate::shell::prelude::*;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -31,14 +30,15 @@ use windows::core::PCWSTR;
 use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 use windows::Win32::System::Registry::{
-    RegGetValueW, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET,
-    REG_NOTIFY_CHANGE_NAME, REG_NOTIFY_FILTER, RRF_RT_REG_SZ,
+    RegGetValueW, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_NOTIFY,
+    REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_NOTIFY_FILTER, RRF_RT_REG_SZ,
 };
 use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::SHGetPathFromIDListW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    KillTimer, PostMessageW, SetTimer, SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER,
+    KillTimer, PostMessageW, SetTimer, SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE,
+    SPI_SETDESKWALLPAPER,
 };
 
 use crate::reg;
@@ -62,7 +62,7 @@ const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
 const WATCH_FILTER: REG_NOTIFY_FILTER = REG_NOTIFY_FILTER(REG_NOTIFY_CHANGE_LAST_SET.0 | REG_NOTIFY_CHANGE_NAME.0);
 
 /// `[shell] wallsync`: the shown picture also becomes the Windows wallpaper (core_c1 load_settings).
-pub static WALL_SYNC: AtomicBool = AtomicBool::new(true);
+static WALL_SYNC: AtomicBool = AtomicBool::new(true);
 /// Picture shown while the slideshow runs; `None` = slideshow off (the Windows wallpaper is used).
 static CURRENT: Mutex<Option<String>> = Mutex::new(None);
 /// Newest request; an older worker result is dropped.
@@ -73,6 +73,14 @@ static WORK: Mutex<()> = Mutex::new(());
 static LAST_WALL: Mutex<Option<String>> = Mutex::new(None);
 /// Last logged state, so the log only shows changes.
 static NOTE: Mutex<String> = Mutex::new(String::new());
+
+pub fn wall_sync() -> bool {
+    WALL_SYNC.load(Ordering::Relaxed)
+}
+
+pub fn set_wall_sync(on: bool) {
+    WALL_SYNC.store(on, Ordering::Relaxed);
+}
 
 /// Picture the slideshow shows now (any thread). `None` when the slideshow is off.
 pub fn slideshow_current() -> Option<String> {
@@ -235,7 +243,7 @@ fn work(gen: u32, advance: bool) {
 /// Make the shown picture the Windows wallpaper too (Settings preview, Mica in apps, Explorer later), as
 /// Windows' own slideshow does. Skipped while the hidden Explorer is up: it runs its own slideshow then.
 fn sync_windows_wallpaper(image: &str) {
-    if windows_compat::store_host::explorer_up() || !is_image(Path::new(image)) {
+    if explorer_up() || !is_image(Path::new(image)) {
         return;
     }
     let cur = reg::get_string(r"Control Panel\Desktop", "WallPaper").unwrap_or_default();
@@ -344,7 +352,7 @@ fn wallpaper_changed() -> Option<String> {
         && !same_path(&prev, &wall)
         && !wall.to_lowercase().ends_with(r"\themes\transcodedwallpaper")
         && Path::new(&wall).is_file()
-        && !windows_compat::store_host::explorer_up();
+        && !explorer_up();
     changed.then_some(wall)
 }
 

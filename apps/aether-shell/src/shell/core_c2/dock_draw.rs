@@ -653,7 +653,7 @@ fn rrect(l: f32, t: f32, r: f32, b: f32, rad: f32) -> D2D1_ROUNDED_RECT {
 /// or when user selects Live Screen Transparent or Solid.
 pub fn taskbar_wants_static_mica() -> bool {
     match look(Look::Behind) {
-        0 => !super::wallapps::wallapps_live_here(), // Auto: static Mica normally, true transparent over live wallpaper
+        0 => !crate::features::wallpaper::programs::wallapps_live_here(), // Auto: static Mica normally, true transparent over live wallpaper
         1 => false,                               // Live screen transparent (shows windows & live wallpapers behind)
         2 => true,                                // Always static wallpaper Mica
         _ => false,                               // Solid color
@@ -686,7 +686,7 @@ pub fn taskbar_backdrop_fill() -> D2D1_COLOR_F {
 pub fn surface_taskbar(l: f32, t: f32, r: f32, b: f32, rad: f32) {
     let fill = taskbar_backdrop_fill();
     let style = look(Look::Behind);
-    if style == 0 && !super::wallapps::wallapps_live_here() {
+    if style == 0 && !crate::features::wallpaper::programs::wallapps_live_here() {
         live_glass_capture(false);
         live_glass_fill(l, t, r, b, rad);
     } else if taskbar_wants_static_mica() {
@@ -703,7 +703,7 @@ pub fn surface_taskbar(l: f32, t: f32, r: f32, b: f32, rad: f32) {
         return bar_frame(&rt, l, t, r, b, rad);
     }
     let is_seg = MODE.get() == MODE_SEGMENTED;
-    if (GLASS_OK.get() || look(Look::Behind) == 1 || super::wallapps::wallapps_active()) && !LIGHT.get() {
+    if (GLASS_OK.get() || look(Look::Behind) == 1 || crate::features::wallpaper::windows::wallapps_active()) && !LIGHT.get() {
         let gen = RT_GEN.get();
         let (sh_br, rim_br) = {
             let mut cache = SURF_BRUSHES.borrow_mut();
@@ -852,7 +852,7 @@ fn bar_shape(pi: i32, bar: D2D_RECT_F, rad: f32, items: &[(i32, f32, f32)]) {
 
 /// Live behind-window Acrylic glass (for Start Menu & shell panels) with fallback to static Mica.
 pub fn surface_live(l: f32, t: f32, r: f32, b: f32, rad: f32, mut fill: D2D1_COLOR_F) {
-    if super::wallapps::wallapps_live_here() {
+    if crate::features::wallpaper::programs::wallapps_live_here() {
         fill.a = fill.a.max(0.92);
     } else if live_glass_fill(l, t, r, b, rad) {
         // Slightly lower tint opacity so the real blurred windows behind Start Menu shine through clearly!
@@ -1616,7 +1616,7 @@ pub fn render_pill(h: HWND, pi: i32) {
     let pal = *PALETTE.borrow();
     if classic {
         let tb_fill = taskbar_backdrop_fill();
-        if look(Look::Behind) == 0 && !super::wallapps::wallapps_live_here() {
+        if look(Look::Behind) == 0 && !crate::features::wallpaper::programs::wallapps_live_here() {
             live_glass_capture(false);
             live_glass_fill(0.0, 0.0, fw, fh, 0.0);
         } else if taskbar_wants_static_mica() {
