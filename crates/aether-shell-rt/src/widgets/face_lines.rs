@@ -1,14 +1,16 @@
-//! Designs that are only text and thin lines: how busy the PC is.
+//! Designs that are only text and thin lines: how busy the PC is, and what comes from the network.
 
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use crate::widget_logic as wl;
 use crate::battery::{BAT, CHARGING, HAS_BAT};
-use crate::drawing::{fill_rr, rf};
+use crate::drawing::{TF_GLYPH_SM, fill_rr, glyph, rf};
 use crate::prelude::*;
 use crate::sys_metrics::{CPU, RAM, TEMP, memory_bytes};
 use crate::win::sf;
 use super::feeds::{Feed, extra, feed_want};
-use super::kit::{Al, Cx, GREEN, ORANGE, RED, SEMI, fade, hue};
+use super::face_pc::speeds;
+use super::kit::{Al, BOLD, Cx, GREEN, ORANGE, RED, REG, SEMI, TEAL, fade, hairline, hue, soft_curve};
+use super::samples::net_received;
 
 /// Height of one line with its bar, and the space above the first and below the last (DIP).
 const ROW: f32 = 36.0;
@@ -105,6 +107,29 @@ pub(super) fn x_system_lines(c: &mut Cx, blocks: bool) {
         let k = if plugged { hue(GREEN) } else if pct <= 10 { hue(RED) } else if pct <= 20 { hue(ORANGE) } else { calm };
         line(c, "Battery", &shown, pct as f32 / 100.0, k, "open:ms-settings:powersleep".into());
     }
+}
+
+/// Both speeds on one scale: a filled curve for what comes in, a thin line for what goes out.
+pub(super) fn x_network_curve(c: &mut Cx) {
+    let (rx, tx) = speeds(c.preview);
+    let now = |v: &[f32]| v.last().map_or("…".to_string(), |b| wl::speed_text(*b));
+    let (r, wide) = (c.wd() - 14.0, c.wd() > 200.0);
+    let (down, up) = (c.tint(TEAL), fade(c.pal.text, 0.60));
+    glyph(0xE74B, TF_GLYPH_SM.borrow().as_ref(), sf(20.0), sf(25.0), sf(10.0), down, 1.0);
+    c.t(&now(&rx), if wide { 23.0 } else { 17.0 }, BOLD, Al::L, [32.0, 9.0, r + 6.0, 41.0], c.pal.text);
+    let (x, y) = if wide { (r - 96.0, 9.0) } else { (14.0, 39.0) };
+    glyph(0xE74A, TF_GLYPH_SM.borrow().as_ref(), sf(x + 6.0), sf(y + 9.5), sf(8.0), up, 1.0);
+    c.t(&now(&tx), 13.0, SEMI, Al::L, [x + 18.0, y, r + 8.0, y + 18.0], c.pal.text);
+    if wide {
+        let all = if c.preview { 1_288_490_189 } else { net_received() };
+        c.t(&format!("{} this session", wl::size_text(all)), 10.5, REG, Al::L, [x, y + 18.0, r + 10.0, y + 34.0], c.pal.sub);
+    }
+    let most = rx.iter().chain(tx.iter()).copied().fold(64.0 * 1024.0, f32::max) * 1.12;
+    let area = [sf(14.0), sf(62.0), c.w - sf(14.0), c.h - sf(13.0)];
+    hairline(area[0], area[3], area[2], fade(c.pal.text, 0.20));
+    soft_curve(area, &rx, most, down, true);
+    soft_curve(area, &tx, most, up, false);
+    c.bg = Some("open:ms-settings:network".into());
 }
 
 #[cfg(test)]

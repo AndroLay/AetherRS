@@ -7,6 +7,7 @@ use super::act::ActionHit;
 use super::bar_edit::BarEditState;
 use super::face_calendar::MonthState;
 use super::history::Desk;
+use super::kit::Blends;
 use super::moving::MovingState;
 use super::shelf::ShelfState;
 use super::stage::Stage;
@@ -30,6 +31,7 @@ pub(super) struct Widgets {
     pub(super) history: RefCell<History<Desk>>,
     pub(super) stage: RefCell<Option<Stage>>,
     pub(super) studio: RefCell<StudioState>,
+    pub(super) blends: RefCell<Blends>,
     pub(super) bar: BarEditState,
     pub(super) month: MonthState,
     pub(super) moving: MovingState,
@@ -52,6 +54,7 @@ impl Widgets {
             history: RefCell::new(History::new()),
             stage: RefCell::new(None),
             studio: RefCell::new(StudioState::new()),
+            blends: RefCell::new(Blends::NEW),
             bar: BarEditState::new(),
             month: MonthState::new(),
             moving: MovingState::new(),

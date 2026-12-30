@@ -90,15 +90,20 @@ fn x_network_small(c: &mut Cx) {
     c.bg = Some("open:ms-settings:network".into());
 }
 
+/// The last speeds, down and up; made-up ones for a picture when there are none yet.
+pub(super) fn speeds(preview: bool) -> (Track, Track) {
+    let (rx, tx) = (hist(3), hist(4));
+    if preview && rx.len() < 8 {
+        return (Track::made(|i| 9.0e5 + 6.0e5 * (i * 0.35).sin()), Track::made(|i| 2.2e5 + 1.2e5 * (i * 0.5).cos()));
+    }
+    (rx, tx)
+}
+
 pub(super) fn x_network(c: &mut Cx) {
     if c.wd() < 200.0 {
         return x_network_small(c);
     }
-    let (mut rx, mut tx) = (hist(3), hist(4));
-    if c.preview && rx.len() < 8 {
-        rx = Track::made(|i| 9.0e5 + 6.0e5 * (i * 0.35).sin());
-        tx = Track::made(|i| 2.2e5 + 1.2e5 * (i * 0.5).cos());
-    }
+    let (rx, tx) = speeds(c.preview);
     let r = c.wd() - 16.0;
     let mid = c.wd() / 2.0;
     c.t("Network", 12.0, SEMI, Al::L, [16.0, 11.0, r, 28.0], c.pal.text);

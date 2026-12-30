@@ -5337,3 +5337,4 @@ Large date = Großes Datum
 Show the weather = Wetter anzeigen
 Lines = Linien
 Blocks = Blöcke
+{} this session = {} in dieser Sitzung

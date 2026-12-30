@@ -5337,3 +5337,4 @@ Large date = 大号日期
 Show the weather = 显示天气
 Lines = 线条
 Blocks = 方块
+{} this session = 本次会话 {}

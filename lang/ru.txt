@@ -5337,3 +5337,4 @@ Large date = Крупная дата
 Show the weather = Показывать погоду
 Lines = Линии
 Blocks = Блоки
+{} this session = {} за этот сеанс

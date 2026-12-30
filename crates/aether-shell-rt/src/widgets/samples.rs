@@ -40,8 +40,13 @@ impl std::ops::Deref for Track {
 
 /// CPU, memory, GPU (percent), then download and upload (bytes per second).
 static HIST: SyncCell<RefCell<[Track; 5]>> = SyncCell::new(RefCell::new([Track::NEW; 5]));
-/// Last byte counters and their time.
-static NET_LAST: SyncCell<Cell<(u64, u64, u64)>> = SyncCell::new(Cell::new((0, 0, 0)));
+/// Last byte counters, their time, and what was received since the first look.
+static NET_LAST: SyncCell<Cell<(u64, u64, u64, u64)>> = SyncCell::new(Cell::new((0, 0, 0, 0)));
+
+/// Bytes received since AetherRS first looked. What came while nobody saw the widget counts too.
+pub(super) fn net_received() -> u64 {
+    NET_LAST.get().3
+}
 
 pub(super) fn hist_push(i: usize, v: f32) {
     HIST.borrow_mut()[i].push(v);
@@ -54,8 +59,9 @@ pub(super) fn hist(i: usize) -> Track {
 pub(super) fn net_sample() {
     let (rx, tx) = aether_sensors::sample_net_totals();
     let now = tick_now();
-    let (r0, t0, at) = NET_LAST.get();
-    NET_LAST.set((rx, tx, now));
+    let (r0, t0, at, sum) = NET_LAST.get();
+    let came = if at != 0 { rx.saturating_sub(r0) } else { 0 };
+    NET_LAST.set((rx, tx, now, sum + came));
     let dt = now.saturating_sub(at) as f32 / 1000.0;
     // First sample, a long gap, or an adapter that came or went: no honest speed to show.
     if at != 0 && (0.2..30.0).contains(&dt) && rx >= r0 && tx >= t0 {

@@ -1,13 +1,19 @@
 //! What the faces are drawn with: fonts, colours, text, arcs, gauges and graphs.
 
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_GRADIENT_STOP};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, ID2D1DCRenderTarget, ID2D1LinearGradientBrush, ID2D1PathGeometry,
+};
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT, DWRITE_TEXT_ALIGNMENT_TRAILING};
 use aether_widget_sdk::WidgetStyle;
-use crate::drawing::{BR, D2D, RT, fill_rr, make_format, round_ends, set_color, stroke_rr, text, text_number};
+use crate::drawing::{BR, D2D, RT, RT_GEN, fill_rr, make_format, round_ends, set_color, stroke_rr, text, text_number};
 use crate::prelude::*;
 use crate::theme::Palette;
 use crate::win::sf;
 use super::act::ActionHit;
 use super::backdrop::{rgb_to_d2d, wg_rrect};
+use super::samples::HIST_LEN;
+use super::state::WG;
 
 pub(super) const THIN: i32 = 300;
 pub(super) const REG: i32 = 400;
@@ -106,28 +112,87 @@ impl Cx {
             return;
         }
         let Some(rt) = RT.borrow().as_ref().cloned() else { return };
-        let stops = [
-            windows::Win32::Graphics::Direct2D::Common::D2D1_GRADIENT_STOP { position: 0.0, color: top },
-            windows::Win32::Graphics::Direct2D::Common::D2D1_GRADIENT_STOP { position: 1.0, color: bottom },
-        ];
-        let p = windows::Win32::Graphics::Direct2D::D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-            startPoint: Vector2 { X: 0.0, Y: 0.0 },
-            endPoint: Vector2 { X: 0.0, Y: self.h },
-        };
-        // SAFETY: a valid render target between BeginDraw and EndDraw.
-        unsafe {
-            let brush = rt
-                .CreateGradientStopCollection(
-                    &stops,
-                    windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2,
-                    windows::Win32::Graphics::Direct2D::D2D1_EXTEND_MODE_CLAMP,
-                )
-                .and_then(|sc| rt.CreateLinearGradientBrush(&p, None, &sc));
-            if let Ok(b) = brush {
-                rt.FillRoundedRectangle(&wg_rrect(0.0, 0.0, self.w, self.h, self.rad), &b);
-            }
+        if let Some(b) = blend(&rt, top, bottom, 0.0, self.h) {
+            // SAFETY: a valid render target between BeginDraw and EndDraw.
+            unsafe { rt.FillRoundedRectangle(&wg_rrect(0.0, 0.0, self.w, self.h, self.rad), &b) };
         }
     }
+}
+
+/// The last few vertical blends of two colours. Making one costs more than drawing with it, and a widget asks for the
+/// same one each time.
+pub(super) struct Blends {
+    /// The render target they belong to (`RT_GEN`).
+    gen: i32,
+    kept: Vec<([D2D1_COLOR_F; 2], ID2D1LinearGradientBrush)>,
+}
+
+impl Blends {
+    pub(super) const NEW: Blends = Blends { gen: 0, kept: Vec::new() };
+    const MOST: usize = 6;
+}
+
+/// A brush from `top` at `y0` to `bottom` at `y1` (pixels).
+fn blend(rt: &ID2D1DCRenderTarget, top: D2D1_COLOR_F, bottom: D2D1_COLOR_F, y0: f32, y1: f32) -> Option<ID2D1LinearGradientBrush> {
+    let mut b = WG.blends.borrow_mut();
+    if b.gen != RT_GEN.get() {
+        (b.gen, b.kept) = (RT_GEN.get(), Vec::new());
+    }
+    let found = b.kept.iter().position(|k| k.0 == [top, bottom]);
+    let brush = match found {
+        Some(i) => b.kept[i].1.clone(),
+        None => {
+            let stops = [D2D1_GRADIENT_STOP { position: 0.0, color: top }, D2D1_GRADIENT_STOP { position: 1.0, color: bottom }];
+            // SAFETY: a render target that is alive; the brush is dropped with it (`RT_GEN`).
+            let new = unsafe {
+                rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                    .and_then(|sc| rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(), None, &sc))
+            }
+            .ok()?;
+            if b.kept.len() >= Blends::MOST {
+                b.kept.remove(0);
+            }
+            b.kept.push(([top, bottom], new.clone()));
+            new
+        }
+    };
+    // SAFETY: as above.
+    unsafe {
+        brush.SetStartPoint(Vector2 { X: 0.0, Y: y0 });
+        brush.SetEndPoint(Vector2 { X: 0.0, Y: y1 });
+    }
+    Some(brush)
+}
+
+/// Points of a line through `v`, the newest at the right edge of `r` (pixels), `full` values from edge to edge. The two
+/// after them are the corners below, which close the area. Gives the number of values.
+fn line_points(r: [f32; 4], v: &[f32], full: usize, max: f32, pts: &mut [(f32, f32)]) -> usize {
+    let n = v.len();
+    let step = (r[2] - r[0]) / (full - 1) as f32;
+    let x0 = r[2] - step * (n.max(1) - 1) as f32;
+    for (i, (p, y)) in pts.iter_mut().zip(v).enumerate() {
+        *p = (x0 + step * i as f32, r[3] - (r[3] - r[1]) * (y / max.max(0.001)).clamp(0.0, 1.0));
+    }
+    pts[n] = (r[2], r[3]);
+    pts[n + 1] = (x0, r[3]);
+    n
+}
+
+/// A curve over all kept values; `filled` = with its colour fading out below.
+pub(super) fn soft_curve(r: [f32; 4], v: &[f32], max: f32, c: D2D1_COLOR_F, filled: bool) {
+    if v.len() < 2 {
+        return;
+    }
+    let mut pts = [(0.0f32, 0.0f32); HIST_LEN + 2];
+    let n = line_points(r, v, HIST_LEN, max, &mut pts);
+    let rt = RT.borrow().as_ref().cloned();
+    if let Some(rt) = rt.filter(|_| filled) {
+        if let (Some(g), Some(b)) = (shape(&pts[..n + 2], true), blend(&rt, fade(c, 0.34), fade(c, 0.0), r[1], r[3])) {
+            // SAFETY: between BeginDraw and EndDraw, with a closed geometry owned here.
+            unsafe { rt.FillGeometry(&g, &b, None::<&ID2D1Brush>) };
+        }
+    }
+    path(&pts[..n], sf(if filled { 2.0 } else { 1.3 }), c, false);
 }
 
 pub(crate) fn col(hex: u32) -> D2D1_COLOR_F {
@@ -158,28 +223,33 @@ pub(super) const VIOLET: u32 = 0xBF5AF2;
 
 /// Rounded-cap stroke along `pts` (pixels); `close` fills the shape instead.
 pub(super) fn path(pts: &[(f32, f32)], thick: f32, c: D2D1_COLOR_F, close: bool) {
-    if pts.len() < 2 {
-        return;
-    }
-    let Some(f) = D2D.borrow().as_ref().cloned() else { return };
-    // SAFETY: COM objects owned here; the sink is closed before the geometry is drawn.
-    unsafe {
-        let Ok(g) = f.CreatePathGeometry() else { return };
-        let Ok(k) = g.Open() else { return };
-        k.BeginFigure(
-            Vector2 { X: pts[0].0, Y: pts[0].1 },
-            if close { windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW },
-        );
-        for p in &pts[1..] {
-            k.AddLine(Vector2 { X: p.0, Y: p.1 });
-        }
-        k.EndFigure(if close { windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
-        let _ = k.Close();
-        stroke_or_fill(&g, thick, c, close);
+    if let Some(g) = shape(pts, close) {
+        // SAFETY: between BeginDraw and EndDraw, with a closed geometry owned here.
+        unsafe { stroke_or_fill(&g, thick, c, close) };
     }
 }
 
-unsafe fn stroke_or_fill(g: &windows::Win32::Graphics::Direct2D::ID2D1PathGeometry, thick: f32, c: D2D1_COLOR_F, fill: bool) {
+/// The geometry of a line, or of the area it encloses.
+fn shape(pts: &[(f32, f32)], close: bool) -> Option<ID2D1PathGeometry> {
+    if pts.len() < 2 {
+        return None;
+    }
+    let f = D2D.borrow().as_ref().cloned()?;
+    // SAFETY: COM objects owned here; the sink is closed before the geometry is used.
+    unsafe {
+        let g = f.CreatePathGeometry().ok()?;
+        let k = g.Open().ok()?;
+        k.BeginFigure(Vector2 { X: pts[0].0, Y: pts[0].1 }, if close { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
+        for p in &pts[1..] {
+            k.AddLine(Vector2 { X: p.0, Y: p.1 });
+        }
+        k.EndFigure(if close { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+        let _ = k.Close();
+        Some(g)
+    }
+}
+
+unsafe fn stroke_or_fill(g: &ID2D1PathGeometry, thick: f32, c: D2D1_COLOR_F, fill: bool) {
     set_color(c, 1.0);
     let (rt, br) = (RT.borrow().as_ref().cloned(), BR.borrow().as_ref().cloned());
     if let (Some(rt), Some(br)) = (rt, br) {
@@ -233,25 +303,17 @@ const GRAPH_LEN: usize = 48;
 
 /// Filled line graph inside `r` (pixels) with subtle grid guides and live endpoint dot; `max` is the top of the scale.
 pub(super) fn graph(r: [f32; 4], v: &[f32], max: f32, c: D2D1_COLOR_F) {
-    let (w, h) = (r[2] - r[0], r[3] - r[1]);
+    let h = r[3] - r[1];
     for frac in [0.25f32, 0.5, 0.75] {
         hairline(r[0], r[3] - h * frac, r[2], fade(c, 0.10));
     }
     hairline(r[0], r[3] - 1.0, r[2], fade(c, 0.25));
     let v = &v[v.len().saturating_sub(GRAPH_LEN)..];
-    let n = v.len();
-    if n < 2 {
+    if v.len() < 2 {
         return;
     }
-    let step = w / (GRAPH_LEN - 1) as f32;
-    let x0 = r[2] - step * (n - 1) as f32;
-    // The line, then the two corners below it that close the area.
     let mut pts = [(0.0f32, 0.0f32); GRAPH_LEN + 2];
-    for (i, (p, y)) in pts.iter_mut().zip(v).enumerate() {
-        *p = (x0 + step * i as f32, r[3] - h * (y / max.max(0.001)).clamp(0.0, 1.0));
-    }
-    pts[n] = (r[2], r[3]);
-    pts[n + 1] = (x0, r[3]);
+    let n = line_points(r, v, GRAPH_LEN, max, &mut pts);
     path(&pts[..n + 2], 0.0, fade(c, 0.24), true);
     path(&pts[..n], sf(2.0), c, false);
     let (lx, ly) = pts[n - 1];

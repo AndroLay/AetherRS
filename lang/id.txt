@@ -5337,3 +5337,4 @@ Large date = Tanggal besar
 Show the weather = Tampilkan cuaca
 Lines = Garis
 Blocks = Balok
+{} this session = {} sesi ini
