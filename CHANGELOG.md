@@ -17,6 +17,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- Times, percentages and speeds on widgets no longer move sideways while they change, and the colors of the widgets are a little calmer in the dark theme.
 - **Widgets that nobody can see rest**, also on a second screen and when several windows cover one together. When one comes into view again, it shows the right time and values at once.
 - **Widgets beside the Windows desktop** (`aetherwidgets.exe`) appear. The program ran, but never put its widgets on the screen; music, volume and transparency work there now as well.
 - Pictures of windows above the taskbar show the icon of the program, and the X stands exactly in the middle of its button at every screen scaling.

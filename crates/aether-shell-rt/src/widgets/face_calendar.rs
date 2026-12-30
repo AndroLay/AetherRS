@@ -7,7 +7,7 @@ use crate::drawing::{TF_GLYPH_LG, TF_GLYPH_SM, fill_rr, glyph, measure_text, rf,
 use crate::prelude::*;
 use crate::win::sf;
 use super::face_clock::{month, wday, wday_letter};
-use super::kit::{Al, BLUE, BOLD, Cx, GREEN, RED, REG, SEMI, THIN, VIOLET, col, disc, fade, wf};
+use super::kit::{Al, BLUE, BOLD, Cx, GREEN, RED, REG, SEMI, THIN, VIOLET, col, disc, fade, hue, wf};
 use super::state::WG;
 
 /// The month on the calendar.
@@ -141,7 +141,7 @@ pub(super) fn x_agenda(c: &mut Cx) {
     }
     for (i, (e, today)) in list.iter().enumerate() {
         let y = 40.0 + i as f32 * 40.0;
-        fill_rr(sf(16.0), sf(y), sf(19.0), sf(y + 33.0), sf(1.5), col(if *today { RED } else { BLUE }), 1.0);
+        fill_rr(sf(16.0), sf(y), sf(19.0), sf(y + 33.0), sf(1.5), hue(if *today { RED } else { BLUE }), 1.0);
         let join = e.meeting_url.is_some() && !small;
         let right = if join { r - 58.0 } else { r };
         c.t(crate::lang::keep(&e.title), 12.5, SEMI, Al::L, [26.0, y - 1.0, right, y + 17.0], c.pal.text);
@@ -149,7 +149,7 @@ pub(super) fn x_agenda(c: &mut Cx) {
         c.t(&when, 11.0, REG, Al::L, [26.0, y + 16.0, right, y + 33.0], c.pal.sub);
         if let (true, Some(u)) = (join, &e.meeting_url) {
             let b = rf(sf(r - 52.0), sf(y + 4.0), sf(r), sf(y + 28.0));
-            fill_rr(b.left, b.top, b.right, b.bottom, sf(12.0), col(GREEN), 1.0);
+            fill_rr(b.left, b.top, b.right, b.bottom, sf(12.0), hue(GREEN), 1.0);
             text("Join", wf(11.5, SEMI, Al::C).as_ref(), b.left, b.top, b.right, b.bottom, col(0xFFFFFF), 1.0);
             c.hit(b, format!("open:{u}"));
         }
@@ -166,7 +166,7 @@ pub(super) fn x_today(c: &mut Cx) {
     let next = crate::calendar_sync::upcoming_list(1).into_iter().find(|(_, today)| *today).map(|(e, _)| e);
     match next {
         Some(e) => {
-            fill_rr(sf(15.0), sf(93.0), sf(18.0), sf(131.0), sf(1.5), col(RED), 1.0);
+            fill_rr(sf(15.0), sf(93.0), sf(18.0), sf(131.0), sf(1.5), hue(RED), 1.0);
             c.t(crate::lang::keep(&e.title), 12.0, SEMI, Al::L, [24.0, 92.0, r, 110.0], c.pal.text);
             c.t(&e.time_label(), 11.0, REG, Al::L, [24.0, 109.0, r, 127.0], c.pal.sub);
         }
@@ -201,7 +201,7 @@ pub(super) fn x_week(c: &mut Cx) {
     }
     for (i, (e, is_today)) in list.iter().enumerate() {
         let y = 91.0 + i as f32 * 24.0;
-        fill_rr(sf(16.0), sf(y + 2.0), sf(19.0), sf(y + 18.0), sf(1.5), col(if *is_today { RED } else { BLUE }), 1.0);
+        fill_rr(sf(16.0), sf(y + 2.0), sf(19.0), sf(y + 18.0), sf(1.5), hue(if *is_today { RED } else { BLUE }), 1.0);
         c.t(crate::lang::keep(&e.title), 12.0, SEMI, Al::L, [25.0, y, c.wd() - 108.0, y + 20.0], c.pal.text);
         let when = if *is_today { e.time_label() } else { format!("Tomorrow {}", e.time_label()) };
         c.t(&when, 11.0, REG, Al::R, [c.wd() - 106.0, y, c.wd() - 14.0, y + 20.0], c.pal.sub);
@@ -232,7 +232,7 @@ pub(super) fn x_nextup(c: &mut Cx) {
             c.bg = Some(e.meeting_url.map_or("wx:calendar".into(), |u| format!("open:{u}")));
         }
         None => {
-            glyph(0xE73E, TF_GLYPH_LG.borrow().as_ref(), sf(31.0), sf(58.0), sf(26.0), col(VIOLET), 1.0);
+            glyph(0xE73E, TF_GLYPH_LG.borrow().as_ref(), sf(31.0), sf(58.0), sf(26.0), hue(VIOLET), 1.0);
             c.t("All clear", 17.0, SEMI, Al::L, [15.0, 82.0, r, 106.0], c.pal.text);
             c.t("Next 3 hours", 11.0, REG, Al::L, [15.0, 106.0, r, 124.0], c.pal.sub);
             c.bg = Some("wx:calendar".into());

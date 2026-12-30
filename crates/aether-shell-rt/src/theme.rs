@@ -160,6 +160,13 @@ pub fn accent_tint(base: D2D1_COLOR_F, target: D2D1_COLOR_F, amount: f32) -> D2D
     }
 }
 
+/// `c` with this part of its saturation taken away; its brightness stays.
+pub fn calmer(c: D2D1_COLOR_F, part: f32) -> D2D1_COLOR_F {
+    let grey = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    let mix = |v: f32| v + (grey - v) * part;
+    D2D1_COLOR_F { r: mix(c.r), g: mix(c.g), b: mix(c.b), a: c.a }
+}
+
 /// The accent color and the shades made from it.
 pub fn load_accent_colors() {
     let light = LIGHT.get();

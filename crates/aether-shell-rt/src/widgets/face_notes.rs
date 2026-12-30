@@ -3,7 +3,7 @@
 use aether_shell_core::agenda::Task;
 use crate::drawing::{TF_GLYPH_SM, glyph, rf, text_wrap};
 use crate::win::sf;
-use super::kit::{Al, BOLD, Cx, ORANGE, REG, SEMI, arc, col, disc, fade, hairline, wf};
+use super::kit::{Al, BOLD, Cx, ORANGE, REG, SEMI, arc, col, disc, fade, hairline, hue, wf};
 use super::texts::{cached_sticky, cached_tasks, read_notes_lines};
 
 pub(super) fn x_notes(c: &mut Cx) {
@@ -45,7 +45,7 @@ pub(super) fn x_todo(c: &mut Cx) {
         let y = 42.0 + i as f32 * 27.0;
         let (cx, cy) = (sf(25.0), sf(y + 12.0));
         if t.done {
-            disc(cx, cy, sf(8.5), col(ORANGE));
+            disc(cx, cy, sf(8.5), hue(ORANGE));
             glyph(0xE73E, TF_GLYPH_SM.borrow().as_ref(), cx, cy, sf(8.0), col(0xFFFFFF), 1.0);
         } else {
             arc(cx, cy, sf(8.0), 0.0, 360.0, sf(1.5), fade(c.pal.text, 0.45));

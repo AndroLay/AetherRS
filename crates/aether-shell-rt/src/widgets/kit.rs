@@ -2,7 +2,7 @@
 
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT, DWRITE_TEXT_ALIGNMENT_TRAILING};
 use aether_widget_sdk::WidgetStyle;
-use crate::drawing::{BR, D2D, RT, fill_rr, make_format, round_ends, set_color, stroke_rr, text};
+use crate::drawing::{BR, D2D, RT, fill_rr, make_format, round_ends, set_color, stroke_rr, text, text_number};
 use crate::prelude::*;
 use crate::theme::Palette;
 use crate::win::sf;
@@ -69,7 +69,7 @@ impl Cx {
 
     /// Resolve a secondary/semantic tint: per-widget override when explicitly set, else the semantic color.
     pub(super) fn tint(&self, default_hex: u32) -> D2D1_COLOR_F {
-        self.custom_acc.unwrap_or_else(|| col(default_hex))
+        self.custom_acc.unwrap_or_else(|| hue(default_hex))
     }
 
     pub(super) fn hit(&mut self, r: D2D_RECT_F, act: impl Into<String>) {
@@ -77,7 +77,11 @@ impl Cx {
     }
 
     pub(super) fn t(&self, s: &str, dip: f32, wt: i32, al: Al, r: [f32; 4], c: D2D1_COLOR_F) {
-        text(s, wf(dip * self.fscale, wt, al).as_ref(), sf(r[0]), sf(r[1]), sf(r[2]), sf(r[3]), c, 1.0);
+        let f = wf(dip * self.fscale, wt, al);
+        if is_number(s) {
+            return text_number(s, f.as_ref(), sf(r[0]), sf(r[1]), sf(r[2]), sf(r[3]), c);
+        }
+        text(s, f.as_ref(), sf(r[0]), sf(r[1]), sf(r[2]), sf(r[3]), c, 1.0);
     }
 
     /// Width in DIP.
@@ -117,6 +121,17 @@ impl Cx {
 
 pub(crate) fn col(hex: u32) -> D2D1_COLOR_F {
     rgb_to_d2d(hex, 1.0)
+}
+
+/// A time, a percentage, a speed: something that begins with a digit and may change while one looks at it.
+pub(super) fn is_number(s: &str) -> bool {
+    s.as_bytes().first().is_some_and(u8::is_ascii_digit)
+}
+
+/// One of the colours below. In the dark it is a little less saturated, so that it doesn't glare.
+pub(super) fn hue(hex: u32) -> D2D1_COLOR_F {
+    let c = col(hex);
+    if crate::theme::LIGHT.get() { c } else { crate::theme::calmer(c, 0.13) }
 }
 
 pub(super) fn fade(c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {

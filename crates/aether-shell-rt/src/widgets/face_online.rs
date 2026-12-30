@@ -8,7 +8,7 @@ use crate::win::sf;
 use super::face_clock::{clock_text, local_time, unix_now, wday};
 use super::face_controls::dark_now;
 use super::feeds::{Feed, Game, Quote, Weather, extra, feed_want};
-use super::kit::{Al, BOLD, Cx, GREEN, RED, REG, SEMI, THIN, col, disc, fade, hairline, path, spark, wf};
+use super::kit::{Al, BOLD, Cx, GREEN, RED, REG, SEMI, THIN, col, disc, fade, hairline, hue, path, spark, wf};
 use super::online::{online_source, weather_auto, weather_city};
 
 /// Weather picture centred on (cx, cy); `r` is about half its size (pixels).
@@ -242,7 +242,7 @@ pub(super) fn x_news(c: &mut Cx) {
     let rows = (((c.h / sf(1.0)) - 34.0) / 37.0).floor().max(1.0) as usize;
     for (i, s) in list.iter().take(rows).enumerate() {
         let y = 32.0 + i as f32 * 37.0;
-        fill_rr(sf(16.0), sf(y + 3.0), sf(18.5), sf(y + 30.0), sf(1.2), col(RED), 1.0);
+        fill_rr(sf(16.0), sf(y + 3.0), sf(18.5), sf(y + 30.0), sf(1.2), hue(RED), 1.0);
         text_wrap(&s.title, wf(11.5, SEMI, Al::L).as_ref(), sf(26.0), sf(y), sf(r - 42.0), sf(y + 33.0), c.pal.text, 1.0);
         if s.at > 0 {
             c.t(&wl::age_text(now - s.at), 10.0, REG, Al::R, [r - 40.0, y + 1.0, r, y + 15.0], c.pal.sub);
@@ -275,7 +275,7 @@ pub(super) fn x_stocks(c: &mut Cx) {
     for (i, q) in list.iter().take(rows).enumerate() {
         let y = 31.0 + i as f32 * step;
         let up = q.pct >= 0.0;
-        let tint = col(match (up, dark_now()) {
+        let tint = hue(match (up, dark_now()) {
             (true, true) => GREEN,
             (true, false) => 0x1E8E3E,
             (false, _) => 0xE5484D,
@@ -329,7 +329,7 @@ pub(super) fn x_sports(c: &mut Cx) {
                 let (h, m, day) = local_time(g.at);
                 (clock_text(h, m), day, c.pal.sub)
             }
-            1 => (format!("{} \u{2013} {}", g.side[0].1, g.side[1].1), g.note.clone(), col(RED)),
+            1 => (format!("{} \u{2013} {}", g.side[0].1, g.side[1].1), g.note.clone(), hue(RED)),
             _ => (format!("{} \u{2013} {}", g.side[0].1, g.side[1].1), g.note.clone(), c.pal.sub),
         };
         c.t(&top, if g.state == 0 { 12.0 } else { 14.0 }, BOLD, Al::C, [mid - 38.0, y + 2.0, mid + 38.0, y + 20.0], c.pal.text);

@@ -3,11 +3,11 @@
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use crate::widget_logic as wl;
 use crate::clock::{TIME, TZ};
-use crate::drawing::{RT, TF_GLYPH_SM, fill_rr, glyph, measure_text, rf, rgba, text};
+use crate::drawing::{RT, TF_GLYPH_SM, fill_rr, glyph, measure_number, rf, rgba, text_number};
 use crate::prelude::*;
 use crate::session::QUITTING;
 use crate::win::sf;
-use super::kit::{Al, BOLD, Cx, ORANGE, REG, SEMI, TEAL, THIN, arc, col, disc, fade, gauge, path, wf};
+use super::kit::{Al, BOLD, Cx, ORANGE, REG, SEMI, TEAL, THIN, arc, col, disc, fade, gauge, hue, path, wf};
 use super::refresh::invalidate_widget_by_id;
 
 /// Local time in a Windows time zone: (hour, minute, day difference to here).
@@ -92,9 +92,9 @@ fn clock_face(cx: f32, cy: f32, r: f32, h: i32, m: i32, sec: i32, night: bool) {
     hand((h % 12) as f32 * 30.0 + m as f32 * 0.5, r * 0.50, 0.0, r * 0.075, ink);
     hand(m as f32 * 6.0 + sec.max(0) as f32 * 0.1, r * 0.76, 0.0, r * 0.060, ink);
     if sec >= 0 {
-        hand(sec as f32 * 6.0, r * 0.82, r * 0.16, r * 0.022, col(ORANGE));
+        hand(sec as f32 * 6.0, r * 0.82, r * 0.16, r * 0.022, hue(ORANGE));
     }
-    disc(cx, cy, r * 0.055, col(ORANGE));
+    disc(cx, cy, r * 0.055, hue(ORANGE));
     disc(cx, cy, r * 0.022, face);
 }
 
@@ -110,9 +110,9 @@ pub(super) fn x_clock(c: &mut Cx) {
         None => (shown, String::new()),
     };
     let f = wf(54.0 * c.fscale, THIN, Al::L);
-    text(&main, f.as_ref(), sf(15.0), sf(30.0), c.w - sf(40.0), sf(98.0), c.pal.text, 1.0);
+    text_number(&main, f.as_ref(), sf(15.0), sf(30.0), c.w - sf(40.0), sf(98.0), c.pal.text);
     if !tail.is_empty() {
-        let x = 15.0 + measure_text(&main, f.as_ref()) / sf(1.0) + 6.0;
+        let x = 15.0 + measure_number(&main, f.as_ref()) / sf(1.0) + 6.0;
         c.t(&tail, 16.0, REG, Al::L, [x, 66.0, r, 90.0], c.pal.sub);
     }
     c.t(&format!("{} {}, {}", &month(t.wMonth as i32), t.wDay, t.wYear), 13.0, REG, Al::L, [18.0, 104.0, r, 124.0], c.pal.sub);

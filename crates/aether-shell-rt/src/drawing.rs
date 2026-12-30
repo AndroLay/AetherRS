@@ -294,6 +294,67 @@ pub fn text(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f
     draw_text_units(&units, f, &rc, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
+/// The OpenType feature for digits of one width ("tnum"). Made once: it belongs to `DW`, not to a target.
+fn even_digits() -> Option<IDWriteTypography> {
+    thread_local! {
+        static EVEN: RefCell<Option<IDWriteTypography>> = const { RefCell::new(None) };
+    }
+    EVEN.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if kept.is_none() {
+            *kept = DW.borrow().as_ref().and_then(|dw| {
+                // SAFETY: an object made here; the feature is copied by the call.
+                unsafe {
+                    let t = dw.CreateTypography().ok()?;
+                    t.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 }).ok()?;
+                    Some(t)
+                }
+            });
+        }
+        kept.clone()
+    })
+}
+
+/// The layout of a short number: its digits all have the same width, so what stands beside a changing one keeps still.
+fn number_layout(s: &str, f: &IDWriteTextFormat, w: f32, h: f32) -> Option<IDWriteTextLayout> {
+    let mut buf = [0u16; 64];
+    let mut n = 0;
+    for u in s.encode_utf16() {
+        *buf.get_mut(n)? = u;
+        n += 1;
+    }
+    let dw = DW.borrow().as_ref().cloned()?;
+    // SAFETY: the text is copied by the call; the range is that of the text.
+    unsafe {
+        let l = dw.CreateTextLayout(&buf[..n], f, w.max(0.0), h.max(0.0)).ok()?;
+        if let Some(t) = even_digits() {
+            let _ = l.SetTypography(&t, DWRITE_TEXT_RANGE { startPosition: 0, length: n as u32 });
+        }
+        Some(l)
+    }
+}
+
+/// Like [`text`], for a time, a percentage or a speed.
+#[allow(clippy::too_many_arguments)]
+pub fn text_number(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F) {
+    let Some(f) = f else { return };
+    let Some(layout) = number_layout(&crate::lang::tr(s), f, r - l, b - t) else { return text(s, Some(f), l, t, r, b, c, 1.0) };
+    set_color(c, 1.0);
+    let (rt, br) = (RT.borrow().as_ref().cloned(), BR.borrow().as_ref().cloned());
+    if let (Some(rt), Some(br)) = (rt, br) {
+        // SAFETY: a valid render target between BeginDraw and EndDraw.
+        unsafe { rt.DrawTextLayout(v2(l, t), &layout, &br, D2D1_DRAW_TEXT_OPTIONS_CLIP) };
+    }
+}
+
+/// The width of [`text_number`], rounded up.
+pub fn measure_number(s: &str, f: Option<&IDWriteTextFormat>) -> f32 {
+    let Some(layout) = f.and_then(|f| number_layout(&crate::lang::tr(s), f, 4096.0, 512.0)) else { return measure_text(s, f) };
+    let mut m = DWRITE_TEXT_METRICS::default();
+    // SAFETY: fills the local structure.
+    if unsafe { layout.GetMetrics(&mut m) }.is_ok() { m.widthIncludingTrailingWhitespace.ceil() } else { 0.0 }
+}
+
 /// Multi-line word-wrapped text inside `(l, t, r, b)` using DirectWrite `IDWriteTextLayout`, top-aligned & clipped.
 #[allow(clippy::too_many_arguments)]
 pub fn text_wrap(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F, mul: f32) {

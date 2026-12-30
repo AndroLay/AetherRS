@@ -6,7 +6,7 @@ use crate::prelude::*;
 use crate::win::sf;
 use super::backdrop::wg_rrect;
 use super::feeds::{Feed, extra, feed_want};
-use super::kit::{Al, BLUE, Cx, GREEN, ORANGE, RED, REG, SEMI, TEAL, VIOLET, col, disc};
+use super::kit::{Al, BLUE, Cx, GREEN, ORANGE, RED, REG, SEMI, TEAL, VIOLET, col, disc, hue};
 
 pub(super) fn x_folders(c: &mut Cx) {
     const F: [(&str, u16, u32); 8] = [
@@ -73,7 +73,7 @@ pub(super) fn x_bin(c: &mut Cx) {
     let bin = extra().bin;
     let r = c.wd() - 14.0;
     let (n, bytes) = bin.unwrap_or((0, 0));
-    disc(sf(31.0), sf(31.0), sf(16.0), col(if n > 0 { ORANGE } else { 0x8E8E93 }));
+    disc(sf(31.0), sf(31.0), sf(16.0), hue(if n > 0 { ORANGE } else { 0x8E8E93 }));
     glyph(0xE74D, TF_GLYPH.borrow().as_ref(), sf(31.0), sf(31.0), sf(11.0), col(0xFFFFFF), 1.0);
     let main = if n == 0 { "Empty".to_string() } else { wl::size_text(bytes) };
     c.t(&main, 21.0, SEMI, Al::L, [15.0, 60.0, r, 88.0], c.pal.text);

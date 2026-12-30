@@ -7,7 +7,7 @@ use crate::network::{NET, NET_BOTH, NET_ETH, NET_WIFI, SSID};
 use crate::sys_metrics::{CPU, GPU, RAM};
 use crate::win::sf;
 use super::feeds::{Feed, extra, feed_want, tick_now};
-use super::kit::{Al, BLUE, BOLD, Cx, GREEN, ORANGE, RED, REG, SEMI, TEAL, VIOLET, col, disc, fade, gauge, graph};
+use super::kit::{Al, BLUE, BOLD, Cx, GREEN, ORANGE, RED, REG, SEMI, TEAL, VIOLET, col, disc, fade, gauge, graph, hue};
 use super::samples::{Track, hist};
 
 /// Developer Information widget (OS build, live CPU/RAM, uptime, quick developer tools).
@@ -50,7 +50,7 @@ pub(super) fn x_power(c: &mut Cx) {
     let has = HAS_BAT.get() && BAT.get() >= 0;
     let pct = if has { BAT.get().clamp(0, 100) } else { 100 };
     let chg = CHARGING.get();
-    let k = col(if !has || chg || pct > 20 { GREEN } else if pct > 10 { ORANGE } else { RED });
+    let k = hue(if !has || chg || pct > 20 { GREEN } else if pct > 10 { ORANGE } else { RED });
     let mid = c.h / sf(1.0) / 2.0;
     gauge(sf(62.0), sf(mid), sf(38.0), pct as f32 / 100.0, sf(8.0), k);
     glyph(if has { 0xE83F } else { 0xE7E8 }, TF_GLYPH_LG.borrow().as_ref(), sf(62.0), sf(mid), sf(26.0), c.pal.text, 1.0);
@@ -133,7 +133,7 @@ pub(super) fn x_storage(c: &mut Cx) {
     for (i, d) in drives.iter().take(3).enumerate() {
         let y = if n == 1 { 58.0 } else { 34.0 + i as f32 * gap + if n == 2 { 12.0 } else { 0.0 } };
         let used = 1.0 - d.free as f32 / d.total as f32;
-        let k = col(if used > 0.92 { RED } else if used > 0.80 { ORANGE } else { BLUE });
+        let k = hue(if used > 0.92 { RED } else if used > 0.80 { ORANGE } else { BLUE });
         c.t(&format!("Disk {}", d.name), 11.5, SEMI, Al::L, [16.0, y, 130.0, y + 16.0], c.pal.text);
         c.t(&format!("{} free of {}", wl::size_text(d.free), wl::size_text(d.total)), 10.5, REG, Al::R, [100.0, y, r, y + 16.0], c.pal.sub);
         let (l, rr, t) = (sf(16.0), sf(r), sf(y + 19.0));
@@ -163,7 +163,7 @@ pub(super) fn x_battery(c: &mut Cx) {
     let has = HAS_BAT.get() && BAT.get() >= 0;
     let pct = if has { BAT.get().clamp(0, 100) } else { 100 };
     let chg = CHARGING.get();
-    let k = col(if !has || chg || pct > 20 { GREEN } else if pct > 10 { ORANGE } else { RED });
+    let k = hue(if !has || chg || pct > 20 { GREEN } else if pct > 10 { ORANGE } else { RED });
     gauge(c.w / 2.0, sf(62.0), sf(42.0), pct as f32 / 100.0, sf(8.0), k);
     glyph(if has { 0xE83F } else { 0xE7E8 }, TF_GLYPH_LG.borrow().as_ref(), c.w / 2.0, sf(62.0), sf(26.0), c.pal.text, 1.0);
     let main = if has { format!("{pct}%") } else { "AC power".into() };
