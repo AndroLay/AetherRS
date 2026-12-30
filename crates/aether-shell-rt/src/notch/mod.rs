@@ -7,6 +7,7 @@ mod choices;
 mod downloads_tab;
 mod edit;
 mod focus;
+mod hint;
 mod home;
 mod hud;
 mod ids;

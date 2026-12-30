@@ -5407,3 +5407,4 @@ Small curves where the notch begins, instead of straight corners = Kleine Rundun
 Of the notch while it isn't open = Der Notch, solange sie nicht geöffnet ist
 Taskbar shape and colors, dock/top bar, notifications, and Alt+Tab = Form und Farben der Taskleiste, Dock/obere Leiste, Benachrichtigungen und Alt+Tab
 Whether it is shown, its shape, size, and colors. Never its pages, or a notch you changed yourself = Ob sie angezeigt wird, Form, Größe und Farben. Nie ihre Seiten oder eine Notch, die Sie selbst geändert haben
+Rest the pointer on the top edge to open the notch = Zeiger am oberen Rand ruhen lassen, um die Notch zu öffnen

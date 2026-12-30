@@ -237,6 +237,7 @@ pub(super) fn nt_poll() {
     if !open {
         return;
     }
+    super::hint::found();
     NOTCH.hover_peek.set(true);
     nt_go(NT_PEEK);
     // leaves soon after the pointer does; timer 2 keeps extending while the pointer is on the notch

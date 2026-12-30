@@ -40,6 +40,8 @@ pub(super) struct Notch {
     pub(super) edge: Cell<EdgeHold>,
     pub(super) poll_ms: Cell<u32>,
     pub(super) shown: Cell<bool>,
+    /// Where the notch is still has to be said (`hint`).
+    pub(super) hint: Cell<bool>,
     pub(super) hover_peek: Cell<bool>,
     /// temporary peek (new song / play-pause change) uses the full view, not compact
     pub(super) full: Cell<bool>,
@@ -83,6 +85,7 @@ impl Notch {
             edge: Cell::new(EdgeHold { since: None, blocked: false }),
             poll_ms: Cell::new(0),
             shown: Cell::new(false),
+            hint: Cell::new(false),
             hover_peek: Cell::new(false),
             full: Cell::new(false),
             no_hit: Cell::new(false),

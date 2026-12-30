@@ -881,6 +881,8 @@ fn keep_notch(ini: &crate::ini::IniStore, update: bool) {
         if look::KEYS.iter().any(own) {
             let _ = ini.set("shell", look::OWN, "1");
         }
+        // They know where it is.
+        let _ = ini.set("shell", "notchintro", "1");
     }
     let _ = ini.set("setup", "notch", "1");
 }
@@ -1711,10 +1713,10 @@ mod tests {
         assert_eq!((now("notchshape").as_deref(), now("notchcurve").as_deref(), now("notchhold").as_deref()), (Some("1"), Some("0"), Some("0")));
         std::fs::write(&file, "[shell]\r\nmode=1\r\n").unwrap();
         keep_notch(&ini, false);
-        assert_eq!((now("notchshape"), now("notchhold"), now("notchown")), (None, None, None));
+        assert_eq!((now("notchshape"), now("notchhold"), now("notchown"), now("notchintro")), (None, None, None, None));
         std::fs::write(&file, "[shell]\r\nnotchopacity=60\r\nnotchshape=0\r\n").unwrap();
         keep_notch(&ini, true);
-        assert_eq!(now("notchown").as_deref(), Some("1"));
+        assert_eq!((now("notchown").as_deref(), now("notchintro").as_deref()), (Some("1"), Some("1")));
         let _ = std::fs::remove_file(&file);
     }
 

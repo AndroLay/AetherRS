@@ -567,6 +567,7 @@ pub fn notch_create() {
         Err(_) => return,
     };
     NT_WND.set(h);
+    super::hint::load();
     // our own layered window (prop "w12l"): w12_invalidate sends WM_W12_RENDER, not a raw InvalidateRect.
     // SAFETY: h is the window just created; HANDLE(1) is only a property marker.
     let _ = unsafe { SetPropW(h, w!("w12l"), Some(HANDLE(1usize as *mut std::ffi::c_void))) };
@@ -660,6 +661,7 @@ pub fn notch_watchdog() {
     if NOTCH.shown.get() && NOTCH.full_screen.get() != 1 && NOTCH.poll_ms.get() == 0 {
         nt_poll_arm(160);
     }
+    super::hint::look();
 }
 
 /// Self-healing sync after settings, theme, DPI, display, or sleep changes.

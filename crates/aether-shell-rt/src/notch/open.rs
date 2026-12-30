@@ -110,6 +110,7 @@ pub(super) fn nt_open(tab: i32) {
         let fg = unsafe { GetForegroundWindow() };
         NT_PREV_FG.set(if fg != wnd { fg } else { HWND(std::ptr::null_mut()) });
     }
+    super::hint::found();
     NOTCH.tab.set(tab);
     if tab == NTT_NOTES {
         nt_notes_load();

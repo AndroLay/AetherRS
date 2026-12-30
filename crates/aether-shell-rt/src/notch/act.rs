@@ -83,7 +83,7 @@ pub(super) fn nt_act(id: i32) {
     }
     if id == NI_BODY || (id == NI_MEDIA && st != NT_OPEN) {
         if st != NT_OPEN {
-            let target_tab = if st == NT_HUD && NOTCH.hud.kind.get() == HUD_MSG {
+            let target_tab = if st == NT_HUD && NOTCH.hud.kind.get() == HUD_MSG && NOTCH.msg.glyph.get() != super::hint::ARROW {
                 if NOTCH.msg.glyph.get() == 0xE787 { NTT_CAL } else { NTT_TIMER }
             } else {
                 crate::prefs::NOTCH_PAGES.borrow().first().map_or(NTT_HOME, |i| PAGES[*i].1)
