@@ -4,6 +4,7 @@
 
 mod close;
 mod filter;
+mod keys;
 mod kind;
 mod query;
 mod score;

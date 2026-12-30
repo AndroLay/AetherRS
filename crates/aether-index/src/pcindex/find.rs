@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use super::read::{spread, threads};
 use super::trail::Folders;
-use super::{Ask, BULK, Hits, Index, Item, NONE, Sort, minutes};
+use super::{Ask, BULK, Hits, How, Index, Item, NONE, Sort, minutes};
 use crate::fold::natural_cmp;
 use crate::search::{About, Close, Passed, behind, good, rank};
 
@@ -69,6 +69,14 @@ impl Index {
         let exact = total;
         // In another order than the best first, names that only come close would stand between the others.
         let enough = if ask.sort == Sort::Best { v.iter().filter(|h| good(h.rank, words)).count() >= FEW } else { total > 0 };
+        if ask.close && whole && exact == 0 {
+            for (text, query) in ask.query.in_other_layouts() {
+                let hits = self.find(&Ask { query: &query, close: false, ..*ask });
+                if hits.total > 0 {
+                    return Hits { how: How::OtherKeys(text), ..hits };
+                }
+            }
+        }
         if ask.close && whole && !enough {
             if let Some(close) = Close::new(ask.query) {
                 let s = new(Some(close), s.known, s.places);
@@ -76,10 +84,10 @@ impl Index {
                 v.extend(more);
                 (total, whole, late) = (total + n, all, late | s.late.load(Relaxed));
                 s.finish(&mut v);
-                return Hits { items: items(v), total, only_close: exact == 0 && total > 0, complete: whole && !late };
+                return Hits { items: items(v), total, how: if exact == 0 && total > 0 { How::Close } else { How::Exact }, complete: whole && !late };
             }
         }
-        Hits { items: items(v), total, only_close: false, complete: whole && !late }
+        Hits { items: items(v), total, how: How::Exact, complete: whole && !late }
     }
 
     fn known(&self, ask: &Ask, ranges: &[Range<u32>]) -> Vec<u64> {

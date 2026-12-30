@@ -65,7 +65,8 @@ struct SearchReply {
     elapsed_ms: u64,
     used_index: bool,
     /// Why results may be missing.
-    note: Option<&'static str>,
+    /// In the language of AetherRS.
+    note: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -357,11 +358,9 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
                 elapsed_ms: t0.elapsed().as_millis() as u64,
                 used_index: true,
                 note: if !found.complete {
-                    Some(TOO_LATE)
-                } else if found.only_close {
-                    Some(aether_index::pcindex::ONLY_CLOSE)
+                    Some(crate::lang::tr(TOO_LATE).into_owned())
                 } else {
-                    idx.is_full().then_some(TOO_MANY)
+                    found.how.note().or_else(|| idx.is_full().then(|| crate::lang::tr(TOO_MANY).into_owned()))
                 },
             });
         }
@@ -396,7 +395,7 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
         total: found.total,
         elapsed_ms: t0.elapsed().as_millis() as u64,
         used_index: false,
-        note: (!found.complete).then_some(TOO_LATE),
+        note: (!found.complete).then(|| crate::lang::tr(TOO_LATE).into_owned()),
     })
 }
 
@@ -789,7 +788,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             format!("Found {} matching items in {} ms · Esc to close", p.total, p.elapsed_ms)
                         };
                         // The note comes first: a narrow window cuts the end off.
-                        let msg = reply.note.map_or(msg.clone(), |n| format!("{} \u{b7} {}", crate::lang::tr(n), crate::lang::tr(&msg)));
+                        let msg = reply.note.as_ref().map_or(msg.clone(), |note| format!("{note} \u{b7} {}", crate::lang::tr(&msg)));
                         status_upd = Some((p.frame, msg));
                     }
                 }

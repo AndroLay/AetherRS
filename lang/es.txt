@@ -5242,6 +5242,7 @@ Many files match; not all of them are shown. Add more words to narrow it down = 
 1 document larger than 32 MB was not searched = No se buscó en 1 documento de más de 32 MB
 {} documents larger than 32 MB were not searched = No se buscó en {} documentos de más de 32 MB
 Nothing has exactly this name. These come close = Nada tiene exactamente este nombre. Estos se parecen
+Typed with another keyboard layout = Escrito con otra distribución de teclado
 Time ran out, so some results may be missing = Se agotó el tiempo; pueden faltar resultados
 Time ran out, so some results may be missing. Add more words or open a smaller folder = Se agotó el tiempo; pueden faltar resultados. Añade más palabras o abre una carpeta más pequeña
 More than 4 million files: some are not in the index = Más de 4 millones de archivos: algunos no están en el índice

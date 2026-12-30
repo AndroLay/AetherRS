@@ -5242,6 +5242,7 @@ Many files match; not all of them are shown. Add more words to narrow it down = 
 1 document larger than 32 MB was not searched = 1 dokumen yang lebih besar dari 32 MB tidak dicari
 {} documents larger than 32 MB were not searched = {} dokumen yang lebih besar dari 32 MB tidak dicari
 Nothing has exactly this name. These come close = Tidak ada yang namanya persis seperti ini. Yang berikut mirip
+Typed with another keyboard layout = Diketik dengan tata letak keyboard lain
 Time ran out, so some results may be missing = Waktu habis, jadi sebagian hasil mungkin tidak ada
 Time ran out, so some results may be missing. Add more words or open a smaller folder = Waktu habis, jadi sebagian hasil mungkin tidak ada. Tambah kata atau buka folder yang lebih kecil
 More than 4 million files: some are not in the index = Lebih dari 4 juta file: sebagian tidak ada di indeks

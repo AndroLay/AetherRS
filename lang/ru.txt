@@ -5242,6 +5242,7 @@ Many files match; not all of them are shown. Add more words to narrow it down = 
 1 document larger than 32 MB was not searched = 1 документ больше 32 МБ не просмотрен
 {} documents larger than 32 MB were not searched = Не просмотрено документов больше 32 МБ: {}
 Nothing has exactly this name. These come close = Точно такого имени нет. Вот похожие
+Typed with another keyboard layout = Набрано в другой раскладке
 Time ran out, so some results may be missing = Время вышло, некоторых результатов может не быть
 Time ran out, so some results may be missing. Add more words or open a smaller folder = Время вышло, некоторых результатов может не быть. Добавьте слова или откройте папку поменьше
 More than 4 million files: some are not in the index = Больше 4 миллионов файлов: часть не попала в индекс

@@ -148,14 +148,33 @@ impl<'a> Ask<'a> {
     }
 }
 
-/// What to say above a list with `only_close`.
-pub const ONLY_CLOSE: &str = "Nothing has exactly this name. These come close";
+/// How the names in a list have what was typed.
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
+pub enum How {
+    #[default]
+    Exact,
+    /// Nothing has the words. These names only come close.
+    Close,
+    /// Nothing has the words, but these have what the same keys give in another keyboard layout.
+    OtherKeys(String),
+}
+
+impl How {
+    /// What to say above the list, in the language of AetherRS.
+    pub fn note(&self) -> Option<String> {
+        use aether_core::lang::tr;
+        match self {
+            How::Exact => None,
+            How::Close => Some(tr("Nothing has exactly this name. These come close").into_owned()),
+            How::OtherKeys(text) => Some(format!("{}: {text}", tr("Typed with another keyboard layout"))),
+        }
+    }
+}
 
 pub struct Hits {
     pub items: Vec<Item>,
     pub total: usize,
-    /// Nothing has the words. These names only come close.
-    pub only_close: bool,
+    pub how: How,
     /// false = the search was stopped, or the time ran out (only filters such as `modified:` look at the files themselves).
     pub complete: bool,
 }

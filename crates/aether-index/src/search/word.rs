@@ -20,7 +20,7 @@ impl Probe {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Word {
     /// In the form `fold` gives.
     text: String,

@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use super::filter::{About, Cost, Filter, Want};
+use super::keys::meant;
 use super::word::Word;
 
 /// More words than this are not looked at.
@@ -78,6 +79,13 @@ impl Query {
 
     pub fn words(&self) -> &[Word] {
         &self.words
+    }
+
+    /// What the words are when they were typed with another keyboard layout than somebody thought. The filters stay.
+    pub(crate) fn in_other_layouts(&self) -> Vec<(String, Query)> {
+        let typed: Vec<&str> = self.words.iter().map(Word::as_str).collect();
+        let words = |text: &str| text.split_whitespace().take(MAX_WORDS).map(Word::new).collect();
+        meant(&typed.join(" ")).into_iter().map(|text| (text.clone(), Query { words: words(&text), filters: self.filters.clone() })).collect()
     }
 
     /// Which words are in the text, one bit each. Those in `known` are not looked for again.

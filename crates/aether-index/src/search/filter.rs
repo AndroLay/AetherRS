@@ -17,13 +17,13 @@ pub struct About {
 }
 
 /// A filter, or the opposite of one (`-ext:pdf`).
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Filter {
     pub not: bool,
     pub want: Want,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Want {
     /// One of these endings, without the dot.
     Ext(Vec<String>),
