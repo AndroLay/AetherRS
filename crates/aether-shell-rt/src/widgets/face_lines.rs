@@ -45,10 +45,10 @@ fn battery_left() -> Option<String> {
     Some(if min >= 60 { format!("{}h {}m", min / 60, min % 60) } else { format!("{min} min") })
 }
 
-/// A bar from edge to edge at `y` (DIP), filled up to `part` (0..1): one thin line, or a row of blocks.
-fn bar(c: &Cx, y: f32, part: f32, blocks: bool, k: D2D1_COLOR_F) {
+/// A bar from `x[0]` to `x[1]` at `y` (DIP), filled up to `part` (0..1): one thin line, or a row of blocks.
+fn bar(c: &Cx, x: [f32; 2], y: f32, part: f32, blocks: bool, k: D2D1_COLOR_F) {
     const BLOCKS: usize = 28;
-    let (l, r, t) = (sf(14.0), c.w - sf(14.0), sf(y).round());
+    let (l, r, t) = (sf(x[0]), sf(x[1]), sf(y).round());
     let (part, rest) = (part.clamp(0.0, 1.0), fade(c.pal.text, 0.20));
     if !blocks {
         let b = t + sf(3.0).round().max(2.0);
@@ -67,29 +67,79 @@ fn bar(c: &Cx, y: f32, part: f32, blocks: bool, k: D2D1_COLOR_F) {
     }
 }
 
+/// Calm as long as all is well: the colour of the text, or the accent somebody chose for this widget.
+fn calm(c: &Cx) -> D2D1_COLOR_F {
+    c.custom_acc.unwrap_or(c.pal.text)
+}
+
+fn load_color(c: &Cx, part: f32) -> D2D1_COLOR_F {
+    if part > 0.92 { hue(RED) } else if part > 0.80 { hue(ORANGE) } else { calm(c) }
+}
+
+/// Charge in percent and its colour.
+fn charge(c: &Cx) -> (i32, D2D1_COLOR_F) {
+    let pct = BAT.get().clamp(0, 100);
+    (pct, if CHARGING.get() { hue(GREEN) } else if pct <= 10 { hue(RED) } else if pct <= 20 { hue(ORANGE) } else { calm(c) })
+}
+
+/// Processor and memory in percent; below 0 while nothing is known.
+fn loads(c: &Cx) -> (f32, f32) {
+    if c.preview { (34.0, 58.0) } else { (CPU.get(), RAM.get()) }
+}
+
+/// Width of the strip: a part each for the processor, the memory, and the battery where there is one.
+pub(super) fn system_strip_width() -> f32 {
+    28.0 + STRIP * if has_battery() { 3.0 } else { 2.0 }
+}
+
+/// One part of the strip with the space after it (DIP).
+const STRIP: f32 = 116.0;
+
+/// One thin row: processor, memory and battery beside each other.
+pub(super) fn x_system_strip(c: &mut Cx) {
+    let (cpu, ram) = loads(c);
+    let mut x = 14.0 + 10.0;
+    let mut part = |c: &mut Cx, name: &str, v: f32, k: D2D1_COLOR_F, act: &str| {
+        let r = x + STRIP - 20.0;
+        c.t(name, 11.5, SEMI, Al::L, [x, 7.0, r - 34.0, 24.0], c.pal.sub);
+        let shown = if v < 0.0 { "…".to_string() } else { format!("{v:.0}%") };
+        c.t(&shown, 12.5, SEMI, Al::R, [r - 40.0, 6.0, r, 24.0], c.pal.text);
+        bar(c, [x, r], 28.0, v / 100.0, false, k);
+        c.hit(rf(sf(x - 10.0), 0.0, sf(r + 10.0), c.h), act);
+        x += STRIP;
+    };
+    let k = load_color(c, cpu / 100.0);
+    part(c, "CPU", cpu, k, "app:taskmgr");
+    let k = load_color(c, ram / 100.0);
+    part(c, "Memory", ram, k, "app:taskmgr");
+    if has_battery() {
+        let (pct, k) = charge(c);
+        part(c, "Battery", pct as f32, k, "open:ms-settings:powersleep");
+    }
+}
+
 /// Processor, memory, disk and battery, each with its number and a bar.
 pub(super) fn x_system_lines(c: &mut Cx, blocks: bool) {
     feed_want(Feed::Drives);
-    // Calm as long as all is well: the colour of the text, or the accent somebody chose for this widget.
-    let calm = c.custom_acc.unwrap_or(c.pal.text);
-    let busy = |v: f32| if v > 0.92 { hue(RED) } else if v > 0.80 { hue(ORANGE) } else { calm };
     let mut row = 0;
     let mut line = |c: &mut Cx, name: &str, shown: &str, part: f32, k: D2D1_COLOR_F, act: String| {
         let y = EDGE + ROW * row as f32;
         row += 1;
         c.t(name, 11.5, SEMI, Al::L, [14.0, y + 3.0, 120.0, y + 20.0], c.pal.sub);
         c.t(shown, 13.0, SEMI, Al::R, [90.0, y + 2.0, c.wd() - 14.0, y + 20.0], c.pal.text);
-        bar(c, y + 23.0, part, blocks, k);
+        bar(c, [14.0, c.wd() - 14.0], y + 23.0, part, blocks, k);
         c.hit(rf(0.0, sf(y), c.w, sf(y + ROW)), act);
     };
-    let (cpu, ram) = if c.preview { (34.0, 58.0) } else { (CPU.get(), RAM.get()) };
+    let (cpu, ram) = loads(c);
     let mut shown = if cpu < 0.0 { "…".to_string() } else { format!("{cpu:.0}%") };
     if TEMP.get() >= 0.0 {
         shown += &format!(" \u{00B7} {:.0}°", TEMP.get());
     }
-    line(c, "CPU", &shown, cpu / 100.0, busy(cpu / 100.0), "app:taskmgr".into());
+    let k = load_color(c, cpu / 100.0);
+    line(c, "CPU", &shown, cpu / 100.0, k, "app:taskmgr".into());
     let shown = memory_bytes().map_or_else(|| format!("{ram:.0}%"), |(used, all)| part_of(used, all));
-    line(c, "Memory", &shown, ram / 100.0, busy(ram / 100.0), "app:taskmgr".into());
+    let k = load_color(c, ram / 100.0);
+    line(c, "Memory", &shown, ram / 100.0, k, "app:taskmgr".into());
     let own = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
     let disk = {
         let e = extra();
@@ -99,14 +149,14 @@ pub(super) fn x_system_lines(c: &mut Cx, blocks: bool) {
         Some((free, all)) if all > 0 => (part_of(all - free.min(all), all), 1.0 - free as f32 / all as f32),
         _ => ("…".to_string(), 0.0),
     };
-    line(c, &format!("Disk {own}"), &shown, part, busy(part), format!("wx:drive:{own}"));
+    let k = load_color(c, part);
+    line(c, &format!("Disk {own}"), &shown, part, k, format!("wx:drive:{own}"));
     if has_battery() {
-        let (pct, plugged) = (BAT.get().clamp(0, 100), CHARGING.get());
+        let (pct, k) = charge(c);
         let mut shown = format!("{pct}%");
-        if let Some(left) = (!plugged).then(battery_left).flatten() {
+        if let Some(left) = (!CHARGING.get()).then(battery_left).flatten() {
             shown += &format!(" \u{00B7} {left}");
         }
-        let k = if plugged { hue(GREEN) } else if pct <= 10 { hue(RED) } else if pct <= 20 { hue(ORANGE) } else { calm };
         line(c, "Battery", &shown, pct as f32 / 100.0, k, "open:ms-settings:powersleep".into());
     }
 }

@@ -5423,3 +5423,4 @@ Dual floating panels & live telemetry = Две парящие панели и ж
 Edge of the dock = Край дока
 Position of the dock = Положение дока
 Which edge the dock is at while a bar is at the top = У какого края находится док, когда сверху есть панель
+Strip = Полоса

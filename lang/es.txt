@@ -5423,3 +5423,4 @@ Dual floating panels & live telemetry = Dos paneles flotantes y medidores en viv
 Edge of the dock = Borde del dock
 Position of the dock = Posición del dock
 Which edge the dock is at while a bar is at the top = En qué borde está el dock cuando hay una barra arriba
+Strip = Tira

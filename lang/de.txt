@@ -5423,3 +5423,4 @@ Dual floating panels & live telemetry = Zwei schwebende Leisten & Live-Messwerte
 Edge of the dock = Rand des Docks
 Position of the dock = Position des Docks
 Which edge the dock is at while a bar is at the top = An welchem Rand das Dock steht, wenn oben eine Leiste ist
+Strip = Leiste
