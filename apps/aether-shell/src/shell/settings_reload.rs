@@ -1,7 +1,7 @@
 //! `settings.ini` was written: what changed is read again and rebuilt, without a restart of the shell.
 
-use crate::shell::prelude::*;
 use crate::shell::hooks::arm_clock;
+use crate::shell::prelude::*;
 
 // ---------------------------------------------------------------- mode taskbar
 /// Stores the mode, hides the Windows taskbar, registers the app bar and arranges everything again.
@@ -263,11 +263,10 @@ pub fn settings_reload() -> bool {
         crate::log::timed("icons", reload_icons);
     }
     if pack_changed || !only_bar || lang_changed {
-        crate::shell::start::start_icons_invalidate();
+        crate::features::start::start_icons_invalidate();
     }
     if lang_changed {
-        crate::shell::start::start_lists_invalidate();
-        crate::shell::start::st_all_apps_invalidate();
+        crate::features::start::lists_changed(true);
     }
     clock_update();
     arm_clock();

@@ -208,7 +208,7 @@ pub fn icon_done(_lp: LPARAM) {
         let src = to_source(done);
         match whose {
             Whose::Start(id, round) => {
-                super::start::start_icon_arrived(&id, round, src);
+                crate::features::start::start_icon_arrived(&id, round, src);
             }
             Whose::Switch(key) => crate::features::switcher::icons_blur::sw_icon_done(&key, src),
             Whose::App(aumid, launch, name, gen) => {

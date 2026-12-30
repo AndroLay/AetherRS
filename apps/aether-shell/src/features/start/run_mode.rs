@@ -1,23 +1,22 @@
-//! Start's Run mode (prefix `>`): command history, and Tab completes a path. Win+R opens Start in this mode (the
-//! Windows Run dialog stays as a fallback).
-//! The history is kept in HKCU\Software\AetherRS `RunHistory` (one per line, newest first, at most 25).
+//! Run mode (prefix `>`): the commands of before, and Tab completes a path. Win+R opens the dialog of Windows instead.
 
-use aether_core::few::SortFew;
-use super::prelude::*;
-use crate::query::{w12_query_classify, W12Q_CMD};
 use windows::Win32::Storage::FileSystem::{
-    FindClose, FindFirstFileW, FindNextFileW, FILE_ATTRIBUTE_DIRECTORY, WIN32_FIND_DATAW,
+    FILE_ATTRIBUTE_DIRECTORY, FindClose, FindFirstFileW, FindNextFileW, WIN32_FIND_DATAW,
 };
+use aether_core::few::SortFew;
+use crate::query::{W12Q_CMD, w12_query_classify};
+use crate::shell::prelude::*;
+use super::results::START_MAXQ;
+use super::state::START;
 
 const HISTORY_VALUE: &str = "RunHistory";
 const HISTORY_MAX: usize = 25;
-
 /// The history entry on screen (-1 = not looking through the history).
 static HIST_POS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 /// Tab: (the text before the first Tab, index of the next candidate).
 static TAB_STATE: SyncCell<RefCell<Option<(String, usize)>>> = SyncCell::new(RefCell::new(None));
 
-fn history() -> Vec<String> {
+fn run_history() -> Vec<String> {
     crate::reg::get_string(crate::reg::OUR_KEY, HISTORY_VALUE)
         .unwrap_or_default()
         .split('\n')
@@ -28,12 +27,12 @@ fn history() -> Vec<String> {
 }
 
 /// Adds a command that was run (one that is there already moves to the top).
-pub fn run_history_push(cmd: &str) {
+pub(super) fn run_history_push(cmd: &str) {
     let cmd = cmd.trim();
     if cmd.is_empty() || cmd.contains('\n') {
         return;
     }
-    let mut h = history();
+    let mut h = run_history();
     h.retain(|x| !x.eq_ignore_ascii_case(cmd));
     h.insert(0, cmd.to_string());
     h.truncate(HISTORY_MAX);
@@ -42,8 +41,8 @@ pub fn run_history_push(cmd: &str) {
 }
 
 /// The current query.
-fn query_text() -> String {
-    let q = ST_QUERY.borrow();
+fn typed_text() -> String {
+    let q = START.found.query.borrow();
     let n = (ST_Q_LEN.get().clamp(0, START_MAXQ) as usize).min(q.len());
     String::from_utf16_lossy(&q[..n])
 }
@@ -53,24 +52,24 @@ fn set_cmd_query(rest: &str) {
     let text = format!(">{rest}");
     let units: Vec<u16> = text.encode_utf16().take(START_MAXQ as usize).collect();
     {
-        let mut q = ST_QUERY.borrow_mut();
+        let mut q = START.found.query.borrow_mut();
         q.fill(0);
         q[..units.len()].copy_from_slice(&units);
     }
     ST_Q_LEN.set(units.len() as i32);
-    ST_SEL.set(0);
+    START.found.selected.set(0);
 }
 
 /// The command after `>`, when the query is in Run mode.
 fn cmd_rest() -> Option<String> {
-    let q = query_text();
+    let q = typed_text();
     let mut rest: &str = "";
     (w12_query_classify(&q, Some(&mut rest)) == W12Q_CMD).then(|| rest.to_string())
 }
 
 /// History: `older` = true for an older command (up arrow).
 fn history_step(older: bool) -> bool {
-    let h = history();
+    let h = run_history();
     if h.is_empty() {
         return false;
     }
@@ -95,7 +94,7 @@ fn path_candidates(base: &str) -> Vec<String> {
             None => ("", base),
         },
     };
-    let expanded = expand_env(token);
+    let expanded = expand_vars(token);
     let Some(sep) = expanded.rfind(['\\', '/']) else {
         return Vec::new();
     };
@@ -133,7 +132,7 @@ fn path_candidates(base: &str) -> Vec<String> {
 }
 
 /// Replaces %VAR% in a path.
-fn expand_env(s: &str) -> String {
+fn expand_vars(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
     while let Some(a) = rest.find('%') {
@@ -176,7 +175,7 @@ fn tab_complete(rest: &str) -> bool {
 }
 
 /// A key in Start while the query starts with `>`. True when it was used here.
-pub fn run_mode_key(vk: i32) -> bool {
+pub(super) fn run_mode_key(vk: i32) -> bool {
     let Some(rest) = cmd_rest() else {
         HIST_POS.set(-1);
         *TAB_STATE.borrow_mut() = None;
@@ -197,22 +196,7 @@ pub fn run_mode_key(vk: i32) -> bool {
 }
 
 /// Normal typing ends Tab's round and the look through the history.
-pub fn run_mode_typed() {
+pub(super) fn run_mode_typed() {
     *TAB_STATE.borrow_mut() = None;
     HIST_POS.set(-1);
-}
-
-/// Win+R: opens Start in Run mode. False when Start doesn't open (use the Windows dialog).
-pub fn run_mode_open() -> bool {
-    start_from_key(W12_STARTKEY_SEARCH);
-    if PANEL_OPEN.get() != PN_START {
-        return false;
-    }
-    run_mode_typed();
-    set_cmd_query("");
-    let p = PAN.get();
-    if !p.0.is_null() {
-        let _ = w12_invalidate(p, None, false);
-    }
-    true
 }

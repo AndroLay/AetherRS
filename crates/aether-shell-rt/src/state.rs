@@ -104,7 +104,7 @@ pub const T_FSSTART: i32 = 19;
 pub const T_DIAG: i32 = 20;
 /// Internet check (net_watch.rs).
 pub const T_NETCHK: i32 = 21;
-/// Smooth scrolling and entrance of "All apps" (start_draw.rs).
+/// Smooth scrolling and entrance of "All apps" (`features/start/scroll.rs`).
 pub const T_ALLSCROLL: i32 = 22;
 /// Waits after a change of the Start Menu before the programs are scanned (start.rs).
 pub const T_APPIDX_DEBOUNCE: i32 = 23;

@@ -11,17 +11,11 @@ pub use aether_shell_rt::{
 
 pub mod prelude;
 pub mod core_c4b;
-pub mod start;
-pub mod start_draw;
-pub mod start_ctx;
 pub mod hotkeys;
 pub mod shell_mode;
-pub mod run_mode;
 pub mod elevate;
 pub(crate) use aether_shell_core::foreign_menu;
 pub mod other_windows;
-pub mod app_watch;
-pub mod filesearch;
 pub mod icon_worker;
 pub mod menu;
 pub mod open;

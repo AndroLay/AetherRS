@@ -1,39 +1,43 @@
 //! The shell's timers, the Windows key, messages, start and end.
-use crate::features::windows_compat;
-use super::prelude::*;
-use super::hooks::arm_clock;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
+use windows::Win32::Graphics::Imaging::{CLSID_WICImagingFactory, IWICImagingFactory};
+use windows::Win32::NetworkManagement::IpHelper::CancelMibChangeNotify2;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::Diagnostics::Debug::{
+    EXCEPTION_EXECUTE_HANDLER, EXCEPTION_POINTERS, SetUnhandledExceptionFilter,
+};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, RegCloseKey, RegNotifyChangeKeyValue,
+    RegOpenKeyExW,
+};
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64, GetWindowsDirectoryW};
 use windows::Win32::System::SystemServices::{
     APPCOMMAND_MEDIA_NEXTTRACK, APPCOMMAND_MEDIA_PLAY_PAUSE, APPCOMMAND_MEDIA_PREVIOUSTRACK,
     APPCOMMAND_VOLUME_DOWN, APPCOMMAND_VOLUME_MUTE, APPCOMMAND_VOLUME_UP,
 };
 use windows::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, RegisterWaitForSingleObject, Sleep, UnregisterWait, INFINITE,
+    CreateEventW, CreateMutexW, INFINITE, RegisterWaitForSingleObject, Sleep, UnregisterWait,
     WT_EXECUTEONLYONCE,
 };
-use windows::Win32::System::Registry::{
-    RegCloseKey, RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_NOTIFY,
-    REG_NOTIFY_CHANGE_LAST_SET,
-};
-use windows::Win32::NetworkManagement::IpHelper::CancelMibChangeNotify2;
-use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64, GetWindowsDirectoryW};
-use windows::Win32::UI::Shell::{ShellExecuteW, ABN_FULLSCREENAPP, ABN_POSCHANGED};
-use windows::Win32::System::Diagnostics::Debug::{
-    SetUnhandledExceptionFilter, EXCEPTION_EXECUTE_HANDLER, EXCEPTION_POINTERS,
-};
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_SINGLETHREADED};
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
-use windows::Win32::Graphics::Imaging::{CLSID_WICImagingFactory, IWICImagingFactory};
+use windows::Win32::System::WinRT::{RO_INIT_SINGLETHREADED, RoInitialize};
 use windows::Win32::UI::Controls::{
-    InitCommonControlsEx, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX, TOOLTIPS_CLASSW, TTF_ABSOLUTE, TTF_TRACK,
+    ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, TOOLTIPS_CLASSW, TTF_ABSOLUTE, TTF_TRACK,
     TTM_ADDTOOLW, TTM_SETMAXTIPWIDTH, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW,
 };
 use windows::Win32::UI::HiDpi::{
-    GetDpiForSystem, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, SetProcessDpiAwarenessContext,
 };
+use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED, ShellExecuteW};
 use windows::core::PCSTR;
+use crate::features::windows_compat;
+use crate::features::start::{
+    APPIDX_POLL_MS, FS_ANSWERS, fs_accept_hits, fs_stop, st_idx_install, st_idx_notify_changed,
+    st_idx_refresh_now, st_idx_register_notify, st_search, start_nl_icon_load, start_reset,
+};
+use super::hooks::arm_clock;
+use super::prelude::*;
 
 // ---------------------------------------------------------------- OnTimer
 
@@ -162,8 +166,8 @@ pub fn on_timer(id: i32) {
                 release_mem();
             }
             if PANEL_OPEN.get() != PN_START {
-                super::start::start_trim_icons();
-                super::filesearch::fs_icon_free_all();
+                crate::features::start::start_trim_icons();
+                crate::features::start::fs_icon_free_all();
             }
             unsafe {
                 windows::Win32::System::Com::CoFreeUnusedLibraries();
@@ -235,7 +239,7 @@ pub fn on_timer(id: i32) {
             kill_timer(T_NETCHK);
             crate::features::net_watch::on_timer();
         }
-        T_ALLSCROLL => super::start_draw::all_apps_tick(),
+        T_ALLSCROLL => crate::features::start::all_apps_tick(),
         T_APPIDX_DEBOUNCE => {
             kill_timer(T_APPIDX_DEBOUNCE);
             st_idx_refresh_now();
@@ -1523,6 +1527,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         invalidate_pills: crate::features::dock::pills::invalidate_pills,
         apply_pills: crate::features::dock::pills::apply_pills,
         refresh_windows: crate::features::dock::programs::refresh_windows,
+        start_lists_changed: crate::features::start::lists_changed,
         explorer_changed: |up| if up { crate::features::dock::room::app_bar_register_new_explorer() } else { crate::features::dock::room::app_bar_after_explorer() },
         main_menu: crate::features::dock::menus::main_menu,
         track_menu: crate::shell::menu::track_menu,
@@ -1899,7 +1904,7 @@ pub fn w_win_main() -> i32 {
     load_apps();
     // Index of programs: Start Menu folder messages, initial scan deferred 150 ms after taskbar paints.
     st_idx_register_notify();
-    super::app_watch::start();
+    crate::features::start::watch_programs();
     set_timer(T_APPIDX_DEBOUNCE, 150);
     set_timer(T_APPIDX_POLL, APPIDX_POLL_MS);
     set_timer(T_FSSTART, 60_000);

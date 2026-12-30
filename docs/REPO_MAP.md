@@ -23,7 +23,7 @@ You want to change something and don't know where it is? This page answers that.
 | Taskbar and dock: items, drawing, clicks, menus, hiding, room on the screen | `apps/aether-shell/src/features/dock/` |
 | Which edge a taskbar is at, how thick it is, what it keeps free | `apps/aether-shell/src/features/bar_place.rs` |
 | Tray icons | `apps/aether-shell/src/features/tray/` (the example for new code) |
-| Start and search | `apps/aether-shell/src/shell/start.rs`, `apps/aether-shell/src/shell/start_draw`, `apps/aether-shell/src/shell/filesearch.rs` |
+| Start and search | `apps/aether-shell/src/features/start` (see its README) |
 | Quick Settings | `apps/aether-shell/src/features/quick_settings/`, `crates/aether-shell-core/src/qs_ops.rs` |
 | Shortcuts, the Win key, screen corners | `apps/aether-shell/src/shell/hotkeys.rs`, `apps/aether-shell/src/shell/shell_key.rs`, `apps/aether-shell/src/shell/keyboard_hook.rs`, `apps/aether-shell/src/features/personal/` |
 | Opening programs, folders, Windows apps and Settings | `apps/aether-shell/src/shell/open/` |

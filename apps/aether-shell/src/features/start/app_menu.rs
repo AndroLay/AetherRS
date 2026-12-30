@@ -1,42 +1,37 @@
-//! The right-click menu of Start's programs: Open, "More options" with what Windows and other apps offer, then
-//! AetherRS's own commands.
-//! Commands: Open, Run as administrator, Pin to/Unpin from Start, Pin to/Unpin from taskbar, Open file location, Copy
-//! path, App settings, Uninstall. The shell's own verbs (runas, opencontainer, uninstall) are used when there are
-//! any. Removed from the submenu: Explorer's pin verbs, because they pin to Explorer's taskbar and Start, not to
-//! AetherRS, and what the menu itself already has.
+//! The right-click menu of a program: Open, "More options" with what Windows and other apps offer, then the commands of AetherRS.
 
+use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
-    KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_SAM_FLAGS, RRF_RT_REG_SZ,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_SAM_FLAGS,
+    RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
-
+use windows::core::{PCWSTR, PWSTR};
 use aether_shell_core::menu_link::Entry;
+use crate::shell::prelude::*;
 
-use super::prelude::*;
-
-pub const ID_OPEN: u32 = 0x9001;
-pub const ID_ADMIN: u32 = 0x9002;
-pub const ID_PIN_START: u32 = 0x9003;
-pub const ID_PIN_TASK: u32 = 0x9004;
-pub const ID_LOC: u32 = 0x9005;
-pub const ID_COPY: u32 = 0x9006;
-pub const ID_SETTINGS: u32 = 0x9007;
-pub const ID_UNINST: u32 = 0x9008;
+const ID_OPEN: u32 = 0x9001;
+const ID_ADMIN: u32 = 0x9002;
+const ID_PIN_START: u32 = 0x9003;
+const ID_PIN_TASK: u32 = 0x9004;
+const ID_LOC: u32 = 0x9005;
+const ID_COPY: u32 = 0x9006;
+const ID_SETTINGS: u32 = 0x9007;
+const ID_UNINST: u32 = 0x9008;
 /// The app's own tasks and its recent files, as in Windows.
 const ID_TASK: u32 = 0x9100;
 const ID_RECENT: u32 = 0x9200;
 
 /// The shell command ids (from 1, as TrackPopupMenuEx gives them) of the verbs we use. 0 = none.
 #[derive(Default, Clone, Copy)]
-pub struct ShellVerbs {
+pub(super) struct ShellVerbs {
     pub runas: u32,
     pub location: u32,
     pub uninstall: u32,
 }
 
 /// What the menu needs to know about a program.
-pub struct CtxApp {
+pub(super) struct CtxApp {
     pub ident: String,
     pub name: String,
     /// Exe or target path (empty for Store apps).
@@ -48,12 +43,12 @@ pub struct CtxApp {
 }
 
 impl CtxApp {
-    fn can_admin(&self, sv: &ShellVerbs) -> bool {
-        if self.packaged { super::elevate::packaged_program(&self.ident).is_some() } else { sv.runas != 0 || !self.exe.is_empty() }
+    pub(super) fn can_admin(&self, sv: &ShellVerbs) -> bool {
+        if self.packaged { crate::shell::elevate::packaged_program(&self.ident).is_some() } else { sv.runas != 0 || !self.exe.is_empty() }
     }
 }
 
-pub fn ctx_app(parsing: &str, file_hit: bool) -> CtxApp {
+pub(super) fn ctx_app(parsing: &str, file_hit: bool) -> CtxApp {
     let ident = crate::features::dock::pins::ident_from_parsing(parsing);
     let packaged = ident.contains('!') && !ident.contains('\\');
     let mut name = String::new();
@@ -79,7 +74,7 @@ pub fn ctx_app(parsing: &str, file_hit: bool) -> CtxApp {
 }
 
 /// Notes the commands we use, then removes them and Explorer's pin commands: each command is there once.
-pub fn take_own_verbs(entries: &mut Vec<Entry>, is_file: bool) -> ShellVerbs {
+pub(super) fn take_own_verbs(entries: &mut Vec<Entry>, is_file: bool) -> ShellVerbs {
     let mut sv = ShellVerbs::default();
     entries.retain(|e| {
         match e.verb.as_str() {
@@ -97,20 +92,20 @@ pub fn take_own_verbs(entries: &mut Vec<Entry>, is_file: bool) -> ShellVerbs {
     sv
 }
 
-fn add(m: HMENU, id: u32, label: &str, enabled: bool) {
+fn menu_add(m: HMENU, id: u32, label: &str, enabled: bool) {
     let w = to_wide_z(label);
     let f = if enabled { MF_STRING } else { MF_STRING | MF_GRAYED };
     // SAFETY: w ends with a NUL and lives during the call.
     let _ = unsafe { crate::lang::AppendMenuW(m, f, id as usize, pcw(&w)) };
 }
 
-fn sep(m: HMENU) {
+fn menu_sep(m: HMENU) {
     // SAFETY: a separator has no text.
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
 }
 
 /// Puts entries before everything that is in `m`, with a line below them.
-fn add_first(m: HMENU, own: &[(u32, &str, bool)]) {
+fn menu_add_first(m: HMENU, own: &[(u32, &str, bool)]) {
     // SAFETY: m is a valid menu; every text lives during its call.
     unsafe {
         if GetMenuItemCount(Some(m)) > 0 {
@@ -126,55 +121,55 @@ fn add_first(m: HMENU, own: &[(u32, &str, bool)]) {
 
 /// The main menu. `sub` becomes "More options" below Open, as in Windows: the rest of ours first, then what Windows
 /// and other apps offer.
-pub fn build_menu(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HMENU>) {
-    add(m, ID_OPEN, "Open", true);
+pub(super) fn menu_build(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HMENU>) {
+    menu_add(m, ID_OPEN, "Open", true);
     if let Some(s) = sub {
         if !app.is_file {
             // Always there, also for an app whose own menu could not be read.
-            add_first(s, &[(ID_SETTINGS, "App settings", true), (ID_COPY, "Copy path", !app.exe.is_empty() || app.packaged)]);
+            menu_add_first(s, &[(ID_SETTINGS, "App settings", true), (ID_COPY, "Copy path", !app.exe.is_empty() || app.packaged)]);
         }
         // SAFETY: s becomes owned by m after AppendMenuW (destroyed with m).
         if unsafe { GetMenuItemCount(Some(s)) } > 0 {
             let _ = unsafe { crate::lang::AppendMenuW(m, MF_POPUP, s.0 as usize, w!("More options")) };
         }
     }
-    sep(m);
+    menu_sep(m);
     if !app.tasks.is_empty() || !crate::features::dock::jump_list::JL_NAMES.borrow().is_empty() {
         // Names of the app and of files: never translated, and "&" is no shortcut key.
         let _own = crate::lang::raw();
         for (i, t) in app.tasks.iter().enumerate() {
-            add(m, ID_TASK + i as u32, &t.name.replace('&', "&&"), true);
+            menu_add(m, ID_TASK + i as u32, &t.name.replace('&', "&&"), true);
         }
         if !crate::features::dock::jump_list::JL_NAMES.borrow().is_empty() {
             if !app.tasks.is_empty() {
-                sep(m);
+                menu_sep(m);
             }
             for (i, n) in crate::features::dock::jump_list::JL_NAMES.borrow().iter().enumerate() {
-                add(m, ID_RECENT + i as u32, &n.replace('&', "&&"), true);
+                menu_add(m, ID_RECENT + i as u32, &n.replace('&', "&&"), true);
             }
         }
-        sep(m);
+        menu_sep(m);
     }
     if app.is_file {
         if sv.runas != 0 {
-            add(m, ID_ADMIN, "Run as administrator", true);
+            menu_add(m, ID_ADMIN, "Run as administrator", true);
         }
-        add(m, ID_LOC, "Open file location", true);
-        add(m, ID_COPY, "Copy path", true);
+        menu_add(m, ID_LOC, "Open file location", true);
+        menu_add(m, ID_COPY, "Copy path", true);
     } else {
-        add(m, ID_ADMIN, "Run as administrator", app.can_admin(sv));
-        sep(m);
+        menu_add(m, ID_ADMIN, "Run as administrator", app.can_admin(sv));
+        menu_sep(m);
         let (in_start, in_task) = crate::features::dock::pins::ident_pin_state(&app.ident);
-        add(m, ID_PIN_START, if in_start { "Unpin from Start" } else { "Pin to Start" }, true);
-        add(m, ID_PIN_TASK, if in_task { "Unpin from taskbar" } else { "Pin to taskbar" }, true);
-        sep(m);
+        menu_add(m, ID_PIN_START, if in_start { "Unpin from Start" } else { "Pin to Start" }, true);
+        menu_add(m, ID_PIN_TASK, if in_task { "Unpin from taskbar" } else { "Pin to taskbar" }, true);
+        menu_sep(m);
         let can_loc = sv.location != 0 || !app.exe.is_empty();
-        add(m, ID_LOC, "Open file location", can_loc);
-        add(m, ID_UNINST, "Uninstall", true);
+        menu_add(m, ID_LOC, "Open file location", can_loc);
+        menu_add(m, ID_UNINST, "Uninstall", true);
     }
 }
 
-fn exec(verb: &str, file: &str, params: &str) -> bool {
+fn shell_exec(verb: &str, file: &str, params: &str) -> bool {
     let wv = to_wide_z(verb);
     let wf = to_wide_z(file);
     let wp = to_wide_z(params);
@@ -194,7 +189,7 @@ fn exec(verb: &str, file: &str, params: &str) -> bool {
 
 /// Runs an AetherRS command. False when `cmd` isn't one of this menu. `invoke_shell(id)` runs a shell command (ids
 /// from 1) through the menu helper.
-pub fn run(cmd: u32, app: &CtxApp, parsing: &str, sv: &ShellVerbs, invoke_shell: &mut dyn FnMut(u32)) -> bool {
+pub(super) fn menu_run(cmd: u32, app: &CtxApp, parsing: &str, sv: &ShellVerbs, invoke_shell: &mut dyn FnMut(u32)) -> bool {
     match cmd {
         c if (ID_TASK..ID_TASK + app.tasks.len() as u32).contains(&c) => {
             panel_close();
@@ -214,11 +209,11 @@ pub fn run(cmd: u32, app: &CtxApp, parsing: &str, sv: &ShellVerbs, invoke_shell:
         ID_ADMIN => {
             panel_close();
             if app.packaged {
-                super::elevate::packaged(&app.ident, &app.name);
+                crate::shell::elevate::packaged(&app.ident, &app.name);
             } else if sv.runas != 0 {
-                super::elevate::item(parsing, &app.name, &app.exe);
+                crate::shell::elevate::item(parsing, &app.name, &app.exe);
             } else if !app.exe.is_empty() {
-                super::elevate::file(&app.exe, "");
+                crate::shell::elevate::file(&app.exe, "");
             }
         }
         ID_PIN_START | ID_PIN_TASK => {
@@ -252,19 +247,19 @@ pub fn run(cmd: u32, app: &CtxApp, parsing: &str, sv: &ShellVerbs, invoke_shell:
         }
         ID_UNINST => {
             panel_close();
-            uninstall(app, sv, invoke_shell);
+            uninstall_app(app, sv, invoke_shell);
         }
         _ => return false,
     }
     true
 }
 
-fn uninstall(app: &CtxApp, sv: &ShellVerbs, invoke_shell: &mut dyn FnMut(u32)) {
+fn uninstall_app(app: &CtxApp, sv: &ShellVerbs, invoke_shell: &mut dyn FnMut(u32)) {
     if sv.uninstall != 0 {
         invoke_shell(sv.uninstall);
         return;
     }
-    let found = if app.packaged || app.name.is_empty() { None } else { find_uninstall(&app.name, &app.exe) };
+    let found = if app.packaged || app.name.is_empty() { None } else { find_uninstaller(&app.name, &app.exe) };
     let Some(cmdline) = found else {
         // A Store app, or no uninstaller was found: the page Installed apps in Settings.
         pan_uri("ms-settings:appsfeatures");
@@ -281,7 +276,7 @@ fn uninstall(app: &CtxApp, sv: &ShellVerbs, invoke_shell: &mut dyn FnMut(u32)) {
     }
     let (file, params) = aether_core::proc::split_command(&cmdline);
     log(&format!("start: uninstall {}", app.name));
-    if !exec("open", &file, &params) {
+    if !shell_exec("open", &file, &params) {
         pan_uri("ms-settings:appsfeatures");
     }
 }
@@ -308,14 +303,14 @@ fn reg_str(k: HKEY, sub: &str, name: &str) -> Option<String> {
     }
 }
 
-fn norm(s: &str) -> String {
+fn name_key(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
 }
 
 /// Looks for UninstallString in the Uninstall keys (HKLM 64/32-bit and HKCU): DisplayName is the program's name, or
 /// InstallLocation contains the exe's folder.
-fn find_uninstall(name: &str, exe: &str) -> Option<String> {
-    let want = norm(name);
+fn find_uninstaller(name: &str, exe: &str) -> Option<String> {
+    let want = name_key(name);
     let exe_dir = exe.rsplit_once('\\').map(|(d, _)| d.to_ascii_lowercase()).unwrap_or_default();
     let roots: [(HKEY, REG_SAM_FLAGS); 3] = [
         (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
@@ -344,7 +339,7 @@ fn find_uninstall(name: &str, exe: &str) -> Option<String> {
             let sub = String::from_utf16_lossy(&nb[..nl as usize]);
             let Some(dn) = reg_str(k, &sub, "DisplayName") else { continue };
             let Some(un) = reg_str(k, &sub, "UninstallString") else { continue };
-            let d = norm(&dn);
+            let d = name_key(&dn);
             if d == want {
                 // SAFETY: k was opened above.
                 unsafe {

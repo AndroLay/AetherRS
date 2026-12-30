@@ -1,14 +1,16 @@
 //! The window's procedure: which message goes to the window itself and which to the content, and Start's edges.
 
-use crate::shell::points::{lp_x, lp_y};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-
-use super::state::{edges_at, Resize, BOTTOM, LEFT, RIGHT, TOP};
-use super::view::{self, margin};
-use super::{contents, panel_close, sub_anim_stop, with};
-use crate::features::panel_area::{self, pan_hit_at};
 use crate::features::quick_settings;
+use crate::features::panel_area::{self, pan_hit_at};
+use crate::features::start::{
+    start_char, start_context_menu, start_context_menu_message, start_key, start_wheel,
+};
+use crate::shell::points::{lp_x, lp_y};
 use crate::shell::prelude::*;
+use super::{contents, panel_close, sub_anim_stop, with};
+use super::state::{BOTTOM, LEFT, RIGHT, Resize, TOP, edges_at};
+use super::view::{self, margin};
 
 pub fn register_class() {
     reg_class(w!("AetherRSShellPanel"), Some(proc), WNDCLASS_STYLES(0), true);
@@ -191,7 +193,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 drag(x);
             }
             let hit = pan_hit_at(x, y);
-            if PANEL_OPEN.get() == PN_START && crate::shell::start_draw::start_pin_drag_move(x, y, hit) {
+            if PANEL_OPEN.get() == PN_START && crate::features::start::start_pin_drag_move(x, y, hit) {
                 w12_invalidate(h, None, false);
                 return LRESULT(0);
             }
@@ -236,7 +238,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 && down >= PAN_ID_START_PIN
                 && down < PAN_ID_START_PIN + MAXAPPS
             {
-                crate::shell::start_draw::start_pin_drag_down(down - PAN_ID_START_PIN, x, y);
+                crate::features::start::start_pin_drag_down(down - PAN_ID_START_PIN, x, y);
                 SetCapture(h);
             }
             if down == PAN_ID_VOL_TRACK
@@ -281,9 +283,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             }
             let hit = pan_hit_at(x, y);
             let down = panel_area::release();
-            if PANEL_OPEN.get() == PN_START && crate::shell::start_draw::start_pin_drag_active() {
+            if PANEL_OPEN.get() == PN_START && crate::features::start::start_pin_drag_active() {
                 let _ = ReleaseCapture();
-                if crate::shell::start_draw::start_pin_drag_up(hit) {
+                if crate::features::start::start_pin_drag_up(hit) {
                     w12_invalidate(h, None, false);
                     return LRESULT(0);
                 }

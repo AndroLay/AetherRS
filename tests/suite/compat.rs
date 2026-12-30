@@ -258,7 +258,7 @@ fn reminder_once_a_day() {
 
 #[test]
 fn power_menu_offers_updates_only_when_ready() {
-    let texts = |u| aether_rs::shell::start_draw::power_entries(u).into_iter().map(|e| e.2).collect::<Vec<_>>();
+    let texts = |u| aether_rs::features::start::power_entries(u).into_iter().map(|e| e.2).collect::<Vec<_>>();
     assert_eq!(texts(false), ["Sleep", "Restart", "Shut down"]);
     assert_eq!(texts(true), ["Sleep", "Update and restart", "Update and shut down", "Restart", "Shut down"]);
 }

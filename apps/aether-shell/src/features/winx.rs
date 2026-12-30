@@ -1,6 +1,7 @@
 //! The Win+X menu. `menu(None)` is the keyboard shortcut and uses `start_button`.
-use crate::shell::prelude::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
+use crate::features::start::start_power_do;
+use crate::shell::prelude::*;
 
 // Ids of the commands.
 const WX_APPS: i32 = 1;

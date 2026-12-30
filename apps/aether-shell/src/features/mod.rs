@@ -27,6 +27,7 @@ pub mod printers;
 pub mod quick_settings;
 pub mod quiet;
 pub mod snap;
+pub mod start;
 pub mod switcher;
 pub mod taskbar_preview;
 pub mod tray;

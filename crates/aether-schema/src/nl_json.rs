@@ -7,7 +7,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Cached NectarLink installation state: 0 = not installed, 1 = installed, 2 = not checked yet.
-/// Updated at startup and whenever `app_watch` receives a Windows Uninstall/AppModel change event (zero polling).
+/// Updated at startup and whenever `features/start/pins_watch.rs` hears of a Windows Uninstall/AppModel change event (zero polling).
 static NL_INSTALLED_CACHE: AtomicU8 = AtomicU8::new(2);
 
 /// Returns the installed `nectarlink-desktop.exe` path if NectarLink Desktop is installed on this PC.
@@ -40,7 +40,7 @@ pub fn is_installed() -> bool {
     }
 }
 
-/// Re-probes NectarLink installation state (called on `app_watch` change events) and returns `true` if it changed.
+/// Re-probes NectarLink installation state (called by `features/start/pins_watch.rs`) and returns `true` if it changed.
 pub fn refresh_installed() -> bool {
     let prev = NL_INSTALLED_CACHE.load(Ordering::Relaxed);
     let now = u8::from(nectarlink_exe().is_some());

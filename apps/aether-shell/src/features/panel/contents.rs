@@ -1,10 +1,11 @@
 //! Which content is in the panel. The window asks here instead of knowing each of them.
 //! After everything that the person did, `serve` does what the content asked for.
 
-use super::serve;
 use crate::features::{calendar, power, wifi};
 use crate::features::quick_settings::{self, pages};
+use crate::features::start::{start_activate, start_draw, start_measure, start_reset, start_wheel};
 use crate::shell::prelude::*;
+use super::serve;
 
 pub(super) fn draw(w: f32, h: f32) {
     match PANEL_OPEN.get() {

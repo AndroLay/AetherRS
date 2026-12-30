@@ -40,7 +40,7 @@ pub fn toggle_pin(s: &App) {
         }
     }
     save_apps();
-    start_lists_invalidate();
+    crate::shell::hooks::start_lists_changed(false);
     super::place::relayout();
 }
 
@@ -117,8 +117,7 @@ pub fn start_pin_toggle_ident(ident: &str) {
         }
     }
     save_apps();
-    start_lists_invalidate();
-    crate::shell::start::st_all_apps_invalidate();
+    crate::shell::hooks::start_lists_changed(true);
     super::place::relayout();
 }
 
@@ -150,7 +149,6 @@ pub fn taskbar_pin_toggle_ident(ident: &str) {
     a.pin = 1;
     APPS.borrow_mut().push(a);
     save_apps();
-    start_lists_invalidate();
-    crate::shell::start::st_all_apps_invalidate();
+    crate::shell::hooks::start_lists_changed(true);
     super::place::relayout();
 }

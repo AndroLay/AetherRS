@@ -120,7 +120,7 @@ pub fn refresh_windows() {
         super::pills::invalidate_pills(true, false); // only draw when something changed
     }
     if sig_changed {
-        start_lists_invalidate();
+        crate::shell::hooks::start_lists_changed(false);
         super::anim::start_anim(); // the active mark is animated too
         crate::shell::widgets::bar_app_tick();
     }

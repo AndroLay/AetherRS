@@ -388,12 +388,12 @@ fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
         );
     }
 
-    assert!(aether_rs::shell::start::is_hidden_start_entry("AetherRS On"));
-    assert!(aether_rs::shell::start::is_hidden_start_entry("AetherRS Off"));
-    assert!(aether_rs::shell::start::is_hidden_start_entry("aetherrs penuh"));
-    assert!(!aether_rs::shell::start::is_hidden_start_entry("AetherRS"));
-    assert!(!aether_rs::shell::start::is_hidden_start_entry("AetherRS Task Manager"));
-    assert!(!aether_rs::shell::start::is_hidden_start_entry("File Explorer"));
+    assert!(aether_rs::features::start::is_hidden_start_entry("AetherRS On"));
+    assert!(aether_rs::features::start::is_hidden_start_entry("AetherRS Off"));
+    assert!(aether_rs::features::start::is_hidden_start_entry("aetherrs penuh"));
+    assert!(!aether_rs::features::start::is_hidden_start_entry("AetherRS"));
+    assert!(!aether_rs::features::start::is_hidden_start_entry("AetherRS Task Manager"));
+    assert!(!aether_rs::features::start::is_hidden_start_entry("File Explorer"));
 
     let dir = std::path::Path::new(r"C:\AetherRS");
     assert_eq!(startup_command_for(dir, false), r#""C:\AetherRS\aethershell.exe""#);

@@ -1,48 +1,39 @@
-//! File search for the Start menu: one thread builds the index, another one answers queries.
-use super::prelude::*;
+//! Files in the search results: one thread builds the index, another one answers.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
-
-use windows::core::{HRESULT, PCWSTR, PWSTR};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_NOTIFY_ENUM_DIR, HANDLE, WAIT_FAILED,
     WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
-use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::UI::Shell::{
-    SHGetKnownFolderPath, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
-    FOLDERID_Pictures, FOLDERID_Videos, KNOWN_FOLDER_FLAG,
-};
-use crate::files::model::{
-    w12_fx_build, w12_fx_close, w12_fx_dedupe_roots, w12_fx_open, w12_fx_path, w12_fx_search,
-    w12_fx_short_parent, W12FxBuildStats, W12FxEntry, W12FxView, W12FX_DIR, W12FX_RECENT,
-};
+use windows::Win32::Graphics::Imaging::IWICBitmapSource;
 use windows::Win32::Storage::FileSystem::{
-    CreateFileW, ReadDirectoryChangesW, FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
-    FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_FLAGS_AND_ATTRIBUTES,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME,
+    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    MOVEFILE_REPLACE_EXISTING, MoveFileExW, OPEN_EXISTING, ReadDirectoryChangesW,
 };
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, GetTickCount64};
 use windows::Win32::System::Threading::{
-    CreateEventW, CreateThread, GetCurrentThread, ResetEvent, SetEvent, SetThreadPriority,
-    WaitForMultipleObjects, WaitForSingleObject, INFINITE, THREAD_CREATION_FLAGS,
-    THREAD_MODE_BACKGROUND_BEGIN,
-};
-
-use windows::Win32::Foundation::{LPARAM, WPARAM};
-use windows::Win32::Graphics::Imaging::IWICBitmapSource;
-use windows::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, MoveFileExW, MOVEFILE_REPLACE_EXISTING,
+    CreateEventW, CreateThread, GetCurrentThread, INFINITE, ResetEvent, SetEvent, SetThreadPriority,
+    THREAD_CREATION_FLAGS, THREAD_MODE_BACKGROUND_BEGIN, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
 use windows::Win32::UI::Shell::{
-    SHGetFileInfoW, SHGetImageList, SHFILEINFOW, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
-    SHIL_EXTRALARGE, SHIL_LARGE,
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
+    FOLDERID_Videos, KNOWN_FOLDER_FLAG, SHFILEINFOW, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
+    SHGetFileInfoW, SHGetImageList, SHGetKnownFolderPath, SHIL_EXTRALARGE, SHIL_LARGE,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, PostMessageW};
+use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
+use windows::core::{HRESULT, PCWSTR, PWSTR};
+use crate::files::model::{
+    W12FX_DIR, W12FX_RECENT, W12FxBuildStats, W12FxEntry, W12FxView, w12_fx_build, w12_fx_close,
+    w12_fx_dedupe_roots, w12_fx_open, w12_fx_path, w12_fx_search, w12_fx_short_parent,
+};
+use crate::shell::prelude::*;
 
 // ---- Constants ----
 const FS_MAXROOTS: usize = 8; // folders to scan: the user's folder + OneDrive
@@ -61,7 +52,7 @@ const FS_RETRY_MS: u64 = 300_000; // building failed: try again 5 minutes later
 /// The answer to a query, for the UI. The search thread allocates it zeroed and hands it over with PostMessageW (lp).
 /// The UI owns it from then on.
 #[repr(C)]
-pub struct FsResult {
+pub(super) struct FsResult {
     pub r#gen: i32,
     pub n: i32,
     pub hit: [W12SearchHit; FS_MAXHITS as usize],
@@ -83,7 +74,7 @@ struct FsWatch {
 }
 
 impl FsWatch {
-    fn zeroed() -> FsWatch {
+    pub(super) fn zeroed() -> FsWatch {
         FsWatch {
             dir: fs_null(),
             // SAFETY: OVERLAPPED is plain data; zero is valid for every field.
@@ -96,7 +87,7 @@ impl FsWatch {
     }
 
     /// An empty watcher.
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         *self = FsWatch::zeroed();
     }
 }
@@ -127,12 +118,14 @@ struct FsConfig {
 
 // ---- Global (`static` di :43-64) ----
 // State used only by the UI is in a SyncCell; what worker threads use is in a Mutex or atomic.
-pub static FS_RES: SyncCell<Cell<*mut FsResult>> = SyncCell::new(Cell::new(std::ptr::null_mut()));
+pub(super) static FS_RES: SyncCell<Cell<*mut FsResult>> = SyncCell::new(Cell::new(std::ptr::null_mut()));
+
 /// Protects FS_GEN, the query (`q`) and the capacity (`cap`).
 static FS_QUERY: Mutex<FsQueryState> = Mutex::new(FsQueryState {
     q: String::new(),
     cap: 8,
 });
+
 static FS_THREADS: SyncCell<Cell<[HANDLE; 2]>> = SyncCell::new(Cell::new([fs_null(), fs_null()]));
 static FS_QUIT: crate::sync::AtomicHandle<HANDLE> = crate::sync::AtomicHandle::null();
 static FS_QUERY_EV: crate::sync::AtomicHandle<HANDLE> = crate::sync::AtomicHandle::null();
@@ -140,6 +133,7 @@ static FS_CANCEL: AtomicI32 = AtomicI32::new(0);
 static FS_SWAP: AtomicI32 = AtomicI32::new(0);
 static FS_HAVE_VIEW: AtomicI32 = AtomicI32::new(0);
 static FS_BUILDING: AtomicI32 = AtomicI32::new(0);
+
 static FS_CFG: Mutex<FsConfig> = Mutex::new(FsConfig {
     idx_path: String::new(),
     new_path: String::new(),
@@ -147,6 +141,7 @@ static FS_CFG: Mutex<FsConfig> = Mutex::new(FsConfig {
     profile: String::new(),
     roots: Vec::new(),
 });
+
 static FS_WATCH: Mutex<Vec<SendWatch>> = Mutex::new(Vec::new());
 /// When the index is due (set before the threads run, then used by the builder).
 static FS_DIRTY: crate::sync::AtomicFlag = crate::sync::AtomicFlag::new(false);
@@ -157,8 +152,6 @@ static FS_ICON: SyncCell<RefCell<Vec<Icon>>> = SyncCell::new(RefCell::new(Vec::n
 static FS_ICON_USED: SyncCell<RefCell<Vec<bool>>> = SyncCell::new(RefCell::new(Vec::new()));
 static FS_ICON_KEY: SyncCell<RefCell<Vec<String>>> = SyncCell::new(RefCell::new(Vec::new()));
 static FS_ICON_PX: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-
-// ---- Helpers ----
 
 /// Takes the lock. A poisoned one is used anyway instead of panicking.
 fn fs_query_lock() -> MutexGuard<'static, FsQueryState> {
@@ -172,8 +165,6 @@ fn fs_cfg_lock() -> MutexGuard<'static, FsConfig> {
 fn fs_watch_lock() -> MutexGuard<'static, Vec<SendWatch>> {
     FS_WATCH.lock().unwrap_or_else(|e| e.into_inner())
 }
-
-// ---- Time, paths, environment ----
 
 /// Monotonic time in ms.
 fn fs_now_ms() -> u64 {
@@ -219,8 +210,6 @@ fn fs_env(name: &str) -> Option<String> {
     let v = std::env::var_os(name)?.into_string().ok()?;
     (!v.is_empty() && fs_len16(&v) < FS_PATH as usize).then_some(v)
 }
-
-// ---- Watching folders ----
 
 /// Asks for the next change. TRUE means that the request is QUEUED, not done. Don't call SetEvent here: requests
 /// would pile up until the memory is full.
@@ -327,8 +316,6 @@ fn fs_watch_open(w: &mut FsWatch, path: &str, subtree: bool) -> bool {
     }
     true
 }
-
-// ---- When the index is due ----
 
 /// When the first build is due. No index yet: right away. Older than 10 minutes: after FS_STARTBUILD_MS. Otherwise it
 /// is fresh.
@@ -487,7 +474,7 @@ unsafe extern "system" fn fs_build_thread(_param: *mut c_void) -> u32 {
 }
 
 /// Drops the UI's last results. Only called on the UI thread.
-pub fn fs_clear_hits() {
+fn fs_clear_hits() {
     let p = FS_RES.get();
     FS_RES.set(std::ptr::null_mut());
     if !p.is_null() {
@@ -498,7 +485,7 @@ pub fn fs_clear_hits() {
 }
 
 /// Sends a query to the search thread. Every call raises the generation; an empty query drops the old results.
-pub fn fs_query(q: &str, cap: i32) {
+pub(super) fn fs_query(q: &str, cap: i32) {
     if !FS_RUNNING.get() {
         if q.is_empty() {
             return;
@@ -523,7 +510,7 @@ pub fn fs_query(q: &str, cap: i32) {
 }
 
 /// true when the index can't be searched yet or is being built.
-pub fn fs_indexing() -> bool {
+pub(super) fn fs_indexing() -> bool {
     FS_HAVE_VIEW.load(Ordering::SeqCst) == 0 || FS_BUILDING.load(Ordering::SeqCst) != 0
 }
 
@@ -622,7 +609,7 @@ fn fs_icon_ensure() {
 
 /// Starts the file index: paths, folders, watchers, then two threads. Calling it again does nothing. When a handle or
 /// thread can't be made, fs_stop is called.
-pub fn fs_start() {
+fn fs_start() {
     if FS_RUNNING.get() {
         return;
     }
@@ -735,8 +722,6 @@ pub fn fs_stop() {
     fs_clear_hits();
     FS_RUNNING.set(false);
 }
-
-// ---- Searching and taking results ----
 
 /// Copies the source to dst, up to cap-1 units, then a NUL. false when it was cut.
 fn fs_copy(dst: &mut [u16], src: &[u16]) -> bool {
@@ -924,6 +909,7 @@ fn fs_search_once(v: &W12FxView, q: &str, cap: i32, gen: i32) {
 
 /// Results of one query. They are freed with this value.
 pub struct FsAnswer(*mut FsResult);
+
 // SAFETY: the only pointer to plain numbers; the search thread keeps none after sending it.
 unsafe impl Send for FsAnswer {}
 
@@ -1000,8 +986,6 @@ pub fn fs_accept_hits(gen: i32, mut res: FsAnswer) -> bool {
     fs_free_result(old);
     true
 }
-
-// ---- Keys and icons of results ----
 
 /// ASCII A-Z to a-z, for ".lnk" and extension keys.
 fn fs_ascii_lower(c: u16) -> u16 {

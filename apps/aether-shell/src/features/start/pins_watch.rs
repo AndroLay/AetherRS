@@ -1,16 +1,18 @@
-//! Programs come and go through Windows, installers, and the Store, not only through AetherRS. The list of programs is
-//! kept, so that Start opens at once; Windows says when it has to be read again. A pin whose program was removed goes
-//! too, and one whose program moved with an update follows it.
+//! Programs that come and go through Windows, installers and the Store: the list is read again, and pins follow.
 
-use super::prelude::*;
-use super::start::StIdxEntry;
 use std::collections::{HashMap, HashSet};
-
-use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE, LPARAM, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Registry::{
-    RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_WOW64_64KEY, REG_NOTIFY_CHANGE_NAME,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_WOW64_64KEY, REG_NOTIFY_CHANGE_NAME,
+    RegNotifyChangeKeyValue, RegOpenKeyExW,
 };
-use windows::Win32::System::Threading::{CreateEventW, WaitForMultipleObjects, INFINITE};
+use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForMultipleObjects};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::core::PCWSTR;
+use crate::shell::prelude::*;
+use super::home::start_lists_invalidate;
+use super::index::StIdxEntry;
+use super::state::{START, ST_APP_INDEX_MAX};
 
 /// Where Windows writes down what is installed: programs with an uninstaller, and apps from the Store. The messages
 /// about the Start Menu (`start::st_idx_register_notify`) do not cover those.
@@ -22,16 +24,16 @@ const PLACES: [(HKEY, &str); 4] = [
 ];
 
 /// Wait for changes on a thread that sleeps until there is one.
-pub fn start() {
+pub fn watch_programs() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     let msg = MSG.get().0 as isize;
     crate::nl_json::probe_installed();
     ONCE.call_once(|| {
-        let _ = std::thread::Builder::new().name("app-list".into()).stack_size(128 * 1024).spawn(move || watch(msg));
+        let _ = std::thread::Builder::new().name("app-list".into()).stack_size(128 * 1024).spawn(move || watch_places(msg));
     });
 }
 
-fn watch(msg: isize) {
+fn watch_places(msg: isize) {
     let mut keys: Vec<(HKEY, HANDLE)> = Vec::new();
     // Asked before the change is reported, so none falls between two waits.
     // SAFETY: key and event stay open as long as this thread, which is as long as the shell.
@@ -71,7 +73,7 @@ const GONE_MS: u64 = 60_000;
 /// Identity of a pin whose program is not there, and since when.
 static MISSING: SyncCell<RefCell<Vec<(String, u64)>>> = SyncCell::new(RefCell::new(Vec::new()));
 
-fn file_name(p: &str) -> String {
+fn pin_file(p: &str) -> String {
     p.rsplit(['\\', '/']).next().unwrap_or(p).to_lowercase()
 }
 
@@ -90,18 +92,18 @@ fn file_gone(p: &str) -> bool {
 
 /// The list of programs was read: put the pins right. UI thread; nothing is read from the disk for a program that is in
 /// the list.
-pub fn sort_out(list: &[StIdxEntry]) {
+pub(super) fn sort_out_pins(list: &[StIdxEntry]) {
     if crate::nl_json::refresh_installed() || !crate::nl_json::is_installed() {
         ST_NL_ICON_TRIED.set(false);
-        ST_NL_EXE.borrow_mut().clear();
+        START.phone.exe.borrow_mut().clear();
         if !crate::nl_json::is_installed() {
-            ST_NL.set(0);
+            START.phone.state.set(0);
             crate::features::nectarlink::close();
         }
         start_lists_invalidate();
     }
     // Half a list (Windows is still starting, or more programs than fit) proves nothing.
-    if list.len() < 10 || list.len() >= super::start::ST_APP_INDEX_MAX as usize {
+    if list.len() < 10 || list.len() >= ST_APP_INDEX_MAX as usize {
         return;
     }
     let ids: HashSet<String> = list.iter().map(|e| e.id.to_lowercase()).collect();
@@ -110,7 +112,7 @@ pub fn sort_out(list: &[StIdxEntry]) {
     }
     let mut by_file: HashMap<String, Vec<&str>> = HashMap::new();
     for e in list.iter().filter(|e| !e.exe.is_empty()) {
-        by_file.entry(file_name(&e.exe)).or_default().push(&e.exe);
+        by_file.entry(pin_file(&e.exe)).or_default().push(&e.exe);
     }
     // SAFETY: no parameters.
     let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
@@ -122,7 +124,7 @@ pub fn sort_out(list: &[StIdxEntry]) {
         } else if a.exe.is_empty() {
             false
         } else {
-            let same = by_file.get(&file_name(&a.exe));
+            let same = by_file.get(&pin_file(&a.exe));
             if same.is_some_and(|s| s.iter().any(|p| p.eq_ignore_ascii_case(&a.exe))) || !file_gone(&a.exe) {
                 false
             } else if let Some(new) = same.filter(|s| s.len() == 1).map(|s| s[0].to_string()).filter(|n| !file_gone(n)) {
@@ -140,7 +142,7 @@ pub fn sort_out(list: &[StIdxEntry]) {
         if !gone {
             continue;
         }
-        let ident = super::core_c1::app_identity(a).to_string();
+        let ident = crate::shell::core_c1::app_identity(a).to_string();
         let since = MISSING.borrow().iter().find(|m| m.0 == ident).map_or(now, |m| m.1);
         if now.saturating_sub(since) >= GONE_MS {
             remove.push((ident, a.name.clone()));
@@ -153,7 +155,7 @@ pub fn sort_out(list: &[StIdxEntry]) {
     for (ident, name) in &remove {
         log("apps: the program of a pin was removed; the pin goes too");
         let mut apps = APPS.borrow_mut();
-        if let Some(i) = apps.iter().position(|a| super::core_c1::app_identity(a) == *ident) {
+        if let Some(i) = apps.iter().position(|a| crate::shell::core_c1::app_identity(a) == *ident) {
             let mut old = apps.remove(i);
             icon_free(&mut old.icon);
         }
@@ -167,6 +169,6 @@ pub fn sort_out(list: &[StIdxEntry]) {
         crate::features::dock::place::relayout();
     }
     if look_again {
-        set_timer(super::state::T_APPIDX_DEBOUNCE, GONE_MS as u32 + 2_000);
+        set_timer(crate::shell::state::T_APPIDX_DEBOUNCE, GONE_MS as u32 + 2_000);
     }
 }
