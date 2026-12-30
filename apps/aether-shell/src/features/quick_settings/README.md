@@ -34,7 +34,9 @@ What talks to Bluetooth, VPN and the hotspot is in `crates/aether-shell-core/src
 - Brightness and warmth are written to the settings once: when the slider is let go, a moment after the wheel, or when the
   panel closes. Never at every step.
 - While the slider is dragged, the thread does not read back, and an answer of an older thread is dropped.
-- Without a screen that can be dimmed there is no slider and no thread.
+- Without a screen that can be dimmed there is no slider, and the thread ends after its first look.
+- Opening waits for nothing: brightness, Bluetooth, VPN, hotspot and radios are read beside the panel, which shows what
+  was known last. The slider's level is kept in `HKCU\Software\AetherRS\ScreenLevel` for the first panel after signing in.
 - Bluetooth looks for devices on its own only while none is connected: a headset would stutter.
 - The panel closes the page first (typed text, a pairing that waits), then the brightness thread.
 - A password or PIN is a `Secret` and erases itself. Drawing gets dots, never the text.

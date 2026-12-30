@@ -19,12 +19,15 @@ use aether_shell_rt::ids::WM_W12_BRI;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::win::w12_invalidate;
 use crate::features::panel_area::ids::PAN_DRAG;
+use crate::features::panel_area::{Ask, ask};
 use super::with;
 
 /// What the slider shows, and the thread that makes the screen follow.
 pub struct Brightness {
     /// 0..100; -1 = the screen can't be dimmed, or the panel is closed.
     pub value: i32,
+    /// What the panel showed when it was closed.
+    last: Option<i32>,
     /// The screen and the level that are not in the settings yet.
     unsaved: Option<(String, i32)>,
     job: Option<Arc<BriJob>>,
@@ -33,7 +36,7 @@ pub struct Brightness {
 }
 
 impl Brightness {
-    pub const NEW: Brightness = Brightness { value: -1, unsaved: None, job: None, gen: 0 };
+    pub const NEW: Brightness = Brightness { value: -1, last: None, unsaved: None, job: None, gen: 0 };
 
     /// What thread `gen` has read from the screen. `false` = nobody waits for it any more.
     fn heard(&mut self, gen: i32, value: i32) -> bool {
@@ -46,6 +49,9 @@ impl Brightness {
 
     /// The panel closes. Gives the thread, which has to be told.
     fn end(&mut self) -> Option<Arc<BriJob>> {
+        if self.job.is_some() {
+            self.last = Some(self.value);
+        }
         self.value = -1;
         self.job.take()
     }
@@ -248,11 +254,23 @@ fn bri_set(svc: &IWbemServices, st: &mut BriSetter, v: i32) -> bool {
     }
 }
 
+/// Tells the panel what the screen has; -1 = it can't be dimmed.
+fn tell(j: &BriJob, v: i32) {
+    if !j.stop.load(Ordering::SeqCst) {
+        let _ = unsafe { PostMessageW(Some(j.notify), WM_W12_BRI, WPARAM(v as usize), LPARAM(j.gen as isize)) };
+    }
+}
+
 /// The worker's loop: follows the target with an ease-out, then reads the real value every second.
 fn bri_run(svc: &IWbemServices, j: &BriJob) {
     // Declared after svc, so that st is released first.
     let mut st = BriSetter { path: None, input: None };
     let mut cur = bri_get(svc);
+    remember(cur);
+    // Somebody was quicker and has moved the slider already: then the screen follows the slider.
+    if cur < 0 || j.target.load(Ordering::SeqCst) < 0 {
+        tell(j, cur);
+    }
     let mut last_set = unsafe { GetTickCount64() };
     while cur >= 0 {
         let t = j.target.load(Ordering::SeqCst);
@@ -295,11 +313,7 @@ fn bri_run(svc: &IWbemServices, j: &BriJob) {
                 .is_ok()
         {
             cur = r;
-            if !j.stop.load(Ordering::SeqCst) {
-                let _ = unsafe {
-                    PostMessageW(Some(j.notify), WM_W12_BRI, WPARAM(r as usize), LPARAM(j.gen as isize))
-                };
-            }
+            tell(j, r);
         }
     }
 }
@@ -307,16 +321,17 @@ fn bri_run(svc: &IWbemServices, j: &BriJob) {
 /// The worker thread's entry; the Arc is released at the end.
 fn bri_thread(job: Arc<BriJob>) {
     if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok() {
-        if let Some(svc) = bri_connect() {
-            bri_run(&svc, &job);
+        match bri_connect() {
+            Some(svc) => bri_run(&svc, &job),
+            None => tell(&job, -1),
         }
         unsafe { CoUninitialize() };
     }
 }
 
-/// Starts the thread when there is none and the screen can be dimmed.
+/// Starts the thread when there is none.
 fn start() {
-    if with(|s| s.bri.job.is_some() || s.bri.value < 0) || PAN.get().0.is_null() {
+    if with(|s| s.bri.job.is_some()) || PAN.get().0.is_null() {
         return;
     }
     let wake = match unsafe { CreateEventW(None, false, false, PCWSTR::null()) } {
@@ -343,14 +358,29 @@ fn start() {
     with(|s| s.bri.job = Some(job));
 }
 
-/// The panel opens: reads the brightness and prepares the thread.
+/// Where the last level is kept, so that the first panel after signing in has the right size at once.
+const KEPT: (&str, &str) = (r"Software\AetherRS", "ScreenLevel");
+/// Kept instead of a level: the screen can't be dimmed.
+const NO_LEVEL: u32 = 255;
+
+fn kept() -> i32 {
+    aether_core::reg::get_dword(KEPT.0, KEPT.1).filter(|v| *v <= 100).map_or(-1, |v| v as i32)
+}
+
+fn remember(v: i32) {
+    let v = u32::try_from(v).unwrap_or(NO_LEVEL);
+    if aether_core::reg::get_dword(KEPT.0, KEPT.1) != Some(v) {
+        aether_core::reg::set_dword(KEPT.0, KEPT.1, v);
+    }
+}
+
+/// The panel opens: shows the last level, and the thread asks the screen. Asking takes up to a second.
 pub fn read() {
-    with(|s| s.bri.value = -1);
-    let Some(svc) = bri_connect() else {
+    if with(|s| s.bri.job.is_some()) {
         return;
-    };
-    let now = bri_get(&svc);
-    with(|s| s.bri.value = now);
+    }
+    let last = with(|s| s.bri.last).unwrap_or_else(kept);
+    with(|s| s.bri.value = last);
     start();
 }
 
@@ -400,7 +430,11 @@ pub fn arrived(wp: WPARAM, lp: LPARAM) {
     if PANEL_OPEN.get() != PN_QS || PAN_DRAG.get() {
         return;
     }
+    let had = with(|s| s.bri.value >= 0);
     if with(|s| s.bri.heard(lp.0 as i32, wp.0 as i32)) {
+        if had != with(|s| s.bri.value >= 0) {
+            ask(Ask::Resize); // the slider comes or goes
+        }
         w12_invalidate(PAN.get(), None, false);
     }
 }
@@ -424,16 +458,16 @@ mod tests {
 
     #[test]
     fn an_answer_of_an_older_thread_is_left_out() {
-        let mut b = Brightness { value: 40, unsaved: None, job: Some(job(2)), gen: 2 };
+        let mut b = Brightness { value: 40, last: None, unsaved: None, job: Some(job(2)), gen: 2 };
         assert!(!b.heard(1, 90) && b.value == 40);
         assert!(b.heard(2, 55) && b.value == 55);
     }
 
     #[test]
     fn after_the_panel_has_closed_nothing_changes_any_more() {
-        let mut b = Brightness { value: 40, unsaved: None, job: Some(job(1)), gen: 1 };
+        let mut b = Brightness { value: 40, last: None, unsaved: None, job: Some(job(1)), gen: 1 };
         assert!(b.end().is_some());
         assert!(!b.heard(1, 90) && b.value == -1);
-        assert!(b.end().is_none());
+        assert!(b.end().is_none() && b.last == Some(40));
     }
 }

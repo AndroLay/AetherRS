@@ -578,6 +578,25 @@ pub fn bt_refresh_fast() {
     crate::qs_link::le_refresh();
 }
 
+/// Reads the paired devices and the VPN connections beside the caller; the panel is drawn again when they are known.
+/// Windows can take a long time for both, most of all the first time.
+pub fn refresh_aside() {
+    static READING: AtomicBool = AtomicBool::new(false);
+    if READING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let started = aether_core::background::aside("qs-read", || {
+        vpn_refresh();
+        invalidate_panel();
+        bt_refresh_fast();
+        READING.store(false, Ordering::SeqCst);
+        invalidate_panel();
+    });
+    if !started {
+        READING.store(false, Ordering::SeqCst);
+    }
+}
+
 pub fn bt_start_scan() {
     if BT_SCANNING.swap(true, Ordering::SeqCst) {
         return;

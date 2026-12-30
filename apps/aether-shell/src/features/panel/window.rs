@@ -333,7 +333,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             return LRESULT(0);
         }
         WM_W12_BRI => {
-            quick_settings::brightness_arrived(wp, lp);
+            contents::brightness(wp, lp);
             return LRESULT(0);
         }
         WM_SETCURSOR => {

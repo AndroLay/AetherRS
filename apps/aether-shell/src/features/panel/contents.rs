@@ -3,6 +3,7 @@
 
 use aether_shell_rt::bar::{PANEL_OPEN, PN_BATT, PN_CAL, PN_QS, PN_START, PN_WIFI};
 use aether_shell_rt::ids::{T_NL, T_NL_ICON};
+use aether_shell_rt::prelude::{LPARAM, WPARAM};
 use aether_shell_rt::session::FULLSCREEN_START_PEEK;
 use aether_shell_rt::win::kill_timer;
 use crate::features::{calendar, power, wifi};
@@ -18,6 +19,13 @@ pub(super) fn draw(w: f32, h: f32) {
         PN_BATT => power::draw(w, h),
         PN_CAL => calendar::draw(w, h),
         _ => {}
+    }
+}
+
+/// The panel opens with this content.
+pub(super) fn opened(id: i32) {
+    if id == PN_QS {
+        quick_settings::opened();
     }
 }
 
@@ -62,6 +70,12 @@ pub(super) fn leave(id: i32) {
         PN_CAL => calendar::reset(),
         _ => {}
     }
+}
+
+/// The brightness of the screen has been read.
+pub(super) fn brightness(wp: WPARAM, lp: LPARAM) {
+    quick_settings::brightness_arrived(wp, lp);
+    serve();
 }
 
 /// A tile of Quick Settings was held down.

@@ -177,9 +177,9 @@ fn output_name() -> String {
     name
 }
 
-/// The size of Quick Settings; reads theme, energy saver, brightness and the audio name first.
-pub fn measure(cw: &mut i32, ch: &mut i32) {
-    *cw = sd(QS_W);
+/// The panel opens. What Windows answers at once is read here; brightness, Bluetooth, VPN, the hotspot and the radios
+/// are read beside it, and the panel shows what was known last until the answer is there.
+pub fn opened() {
     let dark = !windows_uses_light();
     let mut sps = SYSTEM_POWER_STATUS::default();
     let ok = unsafe { GetSystemPowerStatus(&mut sps) }.is_ok();
@@ -187,17 +187,22 @@ pub fn measure(cw: &mut i32, ch: &mut i32) {
     brightness::read();
     let out = output_name();
     with(|s| s.out = out);
-    crate::shell::qs_ops::bt_refresh_fast();
-    crate::shell::qs_ops::vpn_refresh();
+    crate::shell::qs_ops::refresh_aside();
     crate::shell::qs_link::hotspot_refresh();
     crate::shell::nightlight::follow_windows();
-    radio::start(0, false); // the radios are read in the background; the tiles change when the result arrives
-    let work = crate::shell::monitors::target_monitor().work;
-    let lay = qs_vlayout(s(96.0), work.bottom - work.top, with(|s| s.bri.value) >= 0);
-    *ch = lay.total_h;
+    radio::start(0, false);
     with(|s| {
-        (s.dark, s.saver, s.viewport) = (dark, saver, lay.vp_h);
+        (s.dark, s.saver) = (dark, saver);
         s.editing = false;
         s.tiles.top();
     });
+}
+
+/// The size of the panel: with a slider for the brightness when the screen can be dimmed.
+pub fn measure(cw: &mut i32, ch: &mut i32) {
+    *cw = sd(QS_W);
+    let work = crate::shell::monitors::target_monitor().work;
+    let lay = qs_vlayout(s(96.0), work.bottom - work.top, with(|s| s.bri.value) >= 0);
+    *ch = lay.total_h;
+    with(|s| s.viewport = lay.vp_h);
 }
