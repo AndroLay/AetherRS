@@ -2,7 +2,7 @@
 //! drawn by the graphics card (`gpu.rs`), with the sky and the small desktop from `scene.rs`. Changes are saved to settings.ini immediately and the shell is asked to reload.
 
 use aether_core::uia;
-use super::gpu::{Canvas, Font};
+use super::gpu::{rgb, Canvas, Font};
 use super::model::setup::Step;
 use super::model::{self, Item, Kind, Look, ModuleId, Page, Store};
 use super::scene::{self, Backdrop, Hero, Wallpaper, GROUND};
@@ -352,10 +352,6 @@ struct App {
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
-}
-
-pub(crate) fn rgb(r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }
 }
 
 /// Longest text in the search box.

@@ -1,6 +1,5 @@
 //! What Settings knows and does, without a window. `README.md` in this folder says which part does what.
 
-pub mod about_info;
 pub mod actions;
 pub mod background;
 pub mod backup;
@@ -60,3 +59,4 @@ pub use store::*;
 pub use sys_actions::*;
 pub use themes::{apply_theme, look, open_theme, save_theme, theme_items, Look as ThemeLook};
 pub use win_bg::*;
+pub(crate) use crate::os::open;

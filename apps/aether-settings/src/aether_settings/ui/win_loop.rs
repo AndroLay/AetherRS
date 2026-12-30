@@ -723,9 +723,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                             "about" => {
                                 static LAST_ABOUT_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                                 static LAST_ABOUT_NET_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                                model::about_info::refresh_async(false);
+                                crate::about_info::refresh_async(false);
                                 model::net_info::refresh_async(false);
-                                let av = model::about_info::version();
+                                let av = crate::about_info::version();
                                 let nv = model::net_info::version();
                                 if LAST_ABOUT_VER.swap(av, std::sync::atomic::Ordering::Relaxed) != av
                                     || LAST_ABOUT_NET_VER.swap(nv, std::sync::atomic::Ordering::Relaxed) != nv
@@ -1034,9 +1034,9 @@ pub fn run() -> i32 {
     if args.next().is_some() {
         return model::clock::run_admin(&args.collect::<Vec<_>>());
     }
-    let mut args = std::env::args().skip_while(|a| a != model::about_info::ARG_RENAME_PC);
+    let mut args = std::env::args().skip_while(|a| a != crate::about_info::ARG_RENAME_PC);
     if args.next().is_some() {
-        return model::about_info::run_rename_pc_cli(&args.collect::<Vec<_>>());
+        return crate::about_info::run_rename_pc_cli(&args.collect::<Vec<_>>());
     }
     let isolated = std::env::args().any(|a| a == "--no-single-instance");
     // SAFETY: standard Win32 process and window initialization.
@@ -1215,7 +1215,7 @@ pub fn run() -> i32 {
                     crate::qs_link::hotspot_refresh();
                 }
                 "about" => {
-                    model::about_info::refresh_async(false);
+                    crate::about_info::refresh_async(false);
                     model::net_info::refresh_async(false);
                 }
                 id if id == model::setup::PAGE => {

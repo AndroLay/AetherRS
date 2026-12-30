@@ -460,7 +460,7 @@ pub enum Act {
     ProxyToggleManual,
     ProxySetManual,
     ProxySetBypass,
-    /// Complete Device, Hardware & Windows Specifications (`model::about_info`).
+    /// Complete Device, Hardware & Windows Specifications (`crate::about_info`).
     AboutField(u8),
     AboutRenamePc,
     AboutCopy,

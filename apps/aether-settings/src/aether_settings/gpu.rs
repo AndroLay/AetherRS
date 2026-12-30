@@ -499,3 +499,8 @@ fn round(r: Rect, rad: f32) -> D2D1_ROUNDED_RECT {
     let rad = rad.min((r.right - r.left) * 0.5).min((r.bottom - r.top) * 0.5).max(0.0);
     D2D1_ROUNDED_RECT { rect: r, radiusX: rad, radiusY: rad }
 }
+
+/// An opaque color.
+pub(crate) fn rgb(r: u8, g: u8, b: u8) -> D2D1_COLOR_F {
+    D2D1_COLOR_F { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }
+}

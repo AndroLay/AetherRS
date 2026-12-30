@@ -11,7 +11,8 @@ use crate::aether_settings::model::modules::{gov_apply_now, gov_restore_now};
 use crate::aether_settings::model::report::export_diag_report;
 use crate::aether_settings::model::self_update::check_aether_updates;
 use crate::aether_settings::model::store::{install_dir, notify_shell, shell_window, Store};
-use crate::aether_settings::model::sys_actions::{launch_target, open, set_power_plan};
+use crate::aether_settings::model::sys_actions::{launch_target, set_power_plan};
+use crate::os::open;
 use crate::aether_settings::model::win_bg::{advance_background_now, pick_and_set_slideshow_folder};
 
 /// Run a button action. Returns a status message to display.
@@ -340,7 +341,7 @@ pub fn run_action(a: Act) -> String {
         | Act::AddonSafeModeToggle
         | Act::AddonSandboxProbe => String::new(),
         Act::AboutField(_) => {
-            crate::aether_settings::model::about_info::refresh_async(true);
+            crate::about_info::refresh_async(true);
             crate::aether_settings::model::net_info::refresh_async(true);
             "Refreshed device specifications".into()
         }
@@ -351,7 +352,7 @@ pub fn run_action(a: Act) -> String {
         Act::EthCopyProps => {
             let s = crate::aether_settings::model::net_info::snapshot();
             let txt = crate::aether_settings::model::net_info::ethernet_properties_copy(&s);
-            if crate::aether_settings::model::about_info::copy_to_clipboard(&txt) {
+            if crate::about_info::copy_to_clipboard(&txt) {
                 "Copied Ethernet properties to clipboard".into()
             } else {
                 "Could not copy Ethernet properties".into()
@@ -482,7 +483,7 @@ pub fn run_action(a: Act) -> String {
             6 => {
                 let s = crate::aether_settings::model::net_info::snapshot();
                 let txt = crate::aether_settings::model::net_info::quick_copy_summary(&s);
-                if crate::aether_settings::model::about_info::copy_to_clipboard(&txt) {
+                if crate::about_info::copy_to_clipboard(&txt) {
                     "Copied network details to clipboard".into()
                 } else {
                     "Could not copy network details to clipboard".into()

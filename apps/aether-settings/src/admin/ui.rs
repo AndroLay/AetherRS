@@ -2,7 +2,7 @@
 //! right, and typing to search. Slow work is done beside, so the window never waits.
 
 use super::rgba;
-use crate::aether_settings::canvas::{Canvas, Color, Font, Rect};
+use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::lang::keep;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};

@@ -405,7 +405,7 @@ mod tests {
         for dark in [true, false] {
             for seen in [238.0f32, 90.0] {
                 cv.begin();
-                cv.fill(D2D_RECT_F { left: 0.0, top: 0.0, right: 900.0, bottom: 500.0 }, 0.0, super::super::ui::rgb(255, 0, 0));
+                cv.fill(D2D_RECT_F { left: 0.0, top: 0.0, right: 900.0, bottom: 500.0 }, 0.0, super::super::gpu::rgb(255, 0, 0));
                 hero.draw(&cv, 240.0, 238.0, seen, dark, false);
                 assert!(cv.end());
                 // SAFETY: only reads pixels of the canvas.

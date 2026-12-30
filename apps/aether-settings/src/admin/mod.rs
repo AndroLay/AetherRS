@@ -23,7 +23,7 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::aether_settings::canvas::{Canvas, Color, Font, Rect};
+use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
 use crate::wide::{pcw, to_wide_z};
 use ui::{Ask, News, Tool, Ui};

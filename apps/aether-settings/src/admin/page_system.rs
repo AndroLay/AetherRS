@@ -4,7 +4,7 @@
 
 use std::sync::mpsc::{channel, Receiver};
 
-use crate::aether_settings::model::about_info::{self, AboutSnapshot};
+use crate::about_info::{self, AboutSnapshot};
 
 use super::control;
 use super::ui::{Ask, News, Tool, Ui};

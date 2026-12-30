@@ -35,7 +35,9 @@ $MostTwoWayPairs = [ordered]@{
     'crates/aether-shell-rt/src'                     = 4
     'crates/aether-shell-core/src'                   = 1
     'apps/aether-files/src/files'                    = 0
-    'apps/aether-settings/src/aether_settings'       = 1
+    'apps/aether-settings/src'                       = 0
+    'apps/aether-settings/src/aether_settings'       = 0
+    'apps/aether-settings/src/updates'               = 0
     'apps/aether-settings/src/aether_settings/model' = 1
     'apps/aether-utilities/src'                       = 0
 }

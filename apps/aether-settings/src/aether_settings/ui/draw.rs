@@ -1839,7 +1839,7 @@ impl App {
                 if b.is_empty() { "None (click to add exceptions)".into() } else { b }
             }
             Kind::Action(model::Act::AboutField(k)) => {
-                if let Some(s) = model::about_info::snapshot() {
+                if let Some(s) = crate::about_info::snapshot() {
                     match k {
                         0 => s.card_cpu,
                         1 => s.card_ram,

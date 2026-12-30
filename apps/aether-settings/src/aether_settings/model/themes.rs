@@ -649,7 +649,7 @@ pub fn theme_items() -> Vec<Item> {
 fn confirm_global_theme_dialog(store: &Store, th: &Theme) -> Option<std::collections::HashSet<&'static str>> {
     use std::cell::RefCell;
     use std::collections::HashSet;
-    use crate::aether_settings::canvas::{accent, tint, Canvas, Color, Font, Rect as CR};
+    use crate::canvas::{accent, tint, Canvas, Color, Font, Rect as CR};
     use crate::wide::{pcw, to_wide_z};
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};

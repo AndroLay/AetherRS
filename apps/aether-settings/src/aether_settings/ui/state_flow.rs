@@ -1200,7 +1200,7 @@ impl App {
                 }
             }
             model::Act::AboutRenamePc => {
-                let cur = model::about_info::snapshot()
+                let cur = crate::about_info::snapshot()
                     .map(|s| s.device_name)
                     .unwrap_or_default();
                 if let Some(name) = crate::app_frame::prompt_text(
@@ -1209,23 +1209,23 @@ impl App {
                     "Enter a new PC name (1–15 letters, numbers, or hyphens; restart required):",
                     &cur,
                 ) {
-                    match model::about_info::rename_pc(self.h, &name) {
+                    match crate::about_info::rename_pc(self.h, &name) {
                         Ok(msg) => self.set_status(msg, true),
                         Err(e) => self.set_status(e, false),
                     }
                 }
             }
             model::Act::AboutCopy => {
-                if let Some(s) = model::about_info::snapshot() {
+                if let Some(s) = crate::about_info::snapshot() {
                     let net = model::net_info::snapshot().adapters_short;
-                    let text = model::about_info::copyable_summary(&s, &net);
-                    if model::about_info::copy_to_clipboard(&text) {
+                    let text = crate::about_info::copyable_summary(&s, &net);
+                    if crate::about_info::copy_to_clipboard(&text) {
                         self.set_status("Copied device and Windows specifications to clipboard".into(), true);
                     } else {
                         self.set_status("Could not copy specifications to clipboard".into(), false);
                     }
                 } else {
-                    model::about_info::refresh_async(true);
+                    crate::about_info::refresh_async(true);
                     self.set_status("Still loading device specifications\u{2026}".into(), true);
                 }
             }
@@ -2195,7 +2195,7 @@ impl App {
                 }
             }
             "about" => {
-                model::about_info::refresh_async(false);
+                crate::about_info::refresh_async(false);
                 model::net_info::refresh_async(false);
             }
             model::setup::PAGE => self.setup_opened(),

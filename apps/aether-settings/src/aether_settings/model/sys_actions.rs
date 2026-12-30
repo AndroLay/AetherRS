@@ -1,9 +1,8 @@
 ﻿//! System control actions: power plans, display metrics, master audio mute, wireless radios, and shell open.
 
 use crate::aether_settings::model::kinds::LiveSwitch;
-use crate::wide::{pcw, to_wide_z};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, AtomicU8, Ordering::SeqCst};
-use windows::core::{w, PCWSTR};
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::HWND;
 use crate::aether_settings::model::backup::backup_file_path;
 use std::path::{Path, PathBuf};
@@ -199,21 +198,6 @@ fn quick_sound(change: Option<(usize, bool)>) -> Quick {
     }
 }
 
-pub(crate) fn open(target: &str) {
-    let f = to_wide_z(target);
-    // SAFETY: NUL-terminated strings live for the duration of the call.
-    unsafe {
-        let _ = windows::Win32::UI::Shell::ShellExecuteW(
-            None::<HWND>,
-            w!("open"),
-            pcw(&f),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-        );
-    }
-}
-
 /// Starts a program of ours by its file name, or opens an address or a page of Windows.
 pub(crate) fn launch_target(target: &str) -> String {
     if target.ends_with(".exe") {
@@ -224,7 +208,7 @@ pub(crate) fn launch_target(target: &str) -> String {
         }
     }
     if !crate::shell_ipc::ask_shell_open(target) {
-        open(target);
+        crate::os::open(target);
     }
     format!("Opened {target}")
 }

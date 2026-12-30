@@ -455,7 +455,7 @@ pub fn repair(a: App, done: impl FnOnce(String) + Send + 'static) {
             });
         }
         How::Package(_) => {
-            crate::aether_settings::model::open("ms-settings:appsfeatures");
+            crate::os::open("ms-settings:appsfeatures");
             done(format!("Opened Windows Apps & features to repair or reset {}", a.name));
         }
     }

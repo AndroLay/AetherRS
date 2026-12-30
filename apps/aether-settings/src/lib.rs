@@ -39,8 +39,10 @@ pub mod tools {
     pub use aether_shell_core::qr;
 }
 
+pub mod about_info;
 pub mod admin;
 pub mod aether_settings;
 pub mod installer;
+pub(crate) mod os;
 pub mod sky;
 pub mod updates;

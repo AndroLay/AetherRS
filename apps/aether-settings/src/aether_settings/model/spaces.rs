@@ -115,7 +115,7 @@ pub fn go(store: &Store, name: &str) -> Result<String, String> {
             let exe = p.rsplit('\\').next().unwrap_or_default().to_string();
             // An app that runs already does not get a second window.
             if !(exe.to_ascii_lowercase().ends_with(".exe") && crate::aether_settings::model::processes::is_process_running(&exe)) {
-                super::sys_actions::open(&p);
+                crate::os::open(&p);
             }
         }
     }

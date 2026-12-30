@@ -4,7 +4,7 @@
 use windows::core::PCWSTR;
 
 use crate::aether_settings::model::store::Store;
-use crate::aether_settings::model::sys_actions::open;
+use crate::os::open;
 use crate::wide::to_wide_z;
 
 fn parse_semver(s: &str) -> Option<(u32, u32, u32)> {
