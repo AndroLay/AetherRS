@@ -6,5 +6,6 @@ pub mod calendar;
 pub mod clipboard;
 pub mod panel;
 pub mod panel_area;
+pub mod power;
 pub mod taskbar_preview;
 pub mod tray;

@@ -365,7 +365,7 @@ fn nt_load_color(v: f32) -> D2D1_COLOR_F {
 
 // ---------------------------------------------------------------- text, network, volume
 
-// Right-aligned text at the edge of r (BtTextR; bt_text_r in flyout.rs is private).
+// Right-aligned text at the edge of r (BtTextR; panel_area::text_right is the same for the panels).
 fn nt_text_r(s: &str, f: Option<&IDWriteTextFormat>, r: f32, t: f32, b: f32, c: D2D1_COLOR_F) {
     let w = measure_text(s, f) + sf(2.0);
     text(s, f, r - w, t, r, b, c, 1.0);

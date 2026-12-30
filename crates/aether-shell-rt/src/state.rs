@@ -233,11 +233,6 @@ pub const PAN_ID_WIFI_MORE: i32 = 306;
 pub const PAN_ID_WIFI_LOGIN: i32 = 307;
 pub const PAN_ID_ETH_ROW: i32 = 308;
 pub const PAN_ID_WIFI_NET: i32 = 310;
-pub const PAN_ID_BATT_SAVER: i32 = 400;
-pub const PAN_ID_BATT_SET: i32 = 401;
-pub const PAN_ID_BATT_MORE: i32 = 402;
-pub const PAN_ID_BATT_MODE: i32 = 403;
-pub const PAN_ID_BATT_THRESH: i32 = 406;
 pub const PAN_ID_START_Q: i32 = 900;
 /// Shown while a Windows update waits for a restart.
 pub const PAN_ID_START_UPD_RESTART: i32 = 960;

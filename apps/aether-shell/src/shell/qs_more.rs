@@ -4,7 +4,8 @@
 use super::prelude::*;
 use super::qs::{qs_consent_allowed, qs_toggle_consent, QS_LOC_SUB, QS_MIC_SUB};
 use super::qs_sub::*;
-use super::{flyout, nightlight, qs, qs_link, qs_ops, theme_fade};
+use super::{nightlight, qs, qs_link, qs_ops, theme_fade};
+use crate::features::power;
 use crate::sync::SyncCell;
 
 // Ids of this file: 851..=899.
@@ -37,7 +38,7 @@ pub fn opened(sub: i32) {
     closed();
     match sub {
         SUB_HOTSPOT => qs_link::hotspot_refresh(),
-        SUB_POWER => POWER.set(flyout::power_mode()),
+        SUB_POWER => POWER.set(power::mode()),
         _ => {}
     }
 }
@@ -395,8 +396,8 @@ pub fn activate(sub: i32, id: i32) {
         (SUB_AIR, _) => drop(qs::rad_start(3, qs::RAD_BT.get() != 1)),
         (SUB_POWER, ROW) => qs::qs_toggle_saver(),
         (SUB_POWER, PICK..=862) => {
-            let _ = flyout::power_mode_set(id - PICK);
-            POWER.set(flyout::power_mode());
+            let _ = power::set_mode(id - PICK);
+            POWER.set(power::mode());
         }
         (SUB_PRIVACY, ROW) => {
             qs_toggle_consent(QS_MIC_SUB);

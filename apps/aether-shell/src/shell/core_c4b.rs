@@ -1879,7 +1879,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         pack_frame_fallback: super::pack::frame_fallback,
         desk_menu_close: super::desk_menu_ui::desk_menu_close,
         slideshow_current: super::slideshow::slideshow_current,
-        bat_hist_note: super::flyout::bat_hist_note,
+        bat_hist_note: crate::features::power::note,
         invalidate_pills: super::core_c2::invalidate_pills,
         main_menu: super::core_c3b::main_menu,
         track_menu: super::core_c3::track_menu,

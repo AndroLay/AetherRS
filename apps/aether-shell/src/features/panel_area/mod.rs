@@ -120,6 +120,27 @@ pub fn forget_asks() {
     AREA.borrow_mut().asks.clear();
 }
 
+/// A page of AetherRS Settings; the panel closes.
+pub fn own_settings(page: &'static str) {
+    close_then(move || crate::shell::core_c3b::open_aether_settings(Some(page)));
+}
+
+/// A page of Windows Settings; the panel closes.
+pub fn leave_for(uri: &'static str) {
+    close_then(move || shell_open(uri));
+}
+
+/// Quick Settings at one of its pages, where this panel is.
+pub fn quick_settings(page: i32) {
+    ask(Ask::Open(PN_QS, Some(page)));
+}
+
+/// Text aligned to the right at r.
+pub fn text_right(s: &str, f: Option<&IDWriteTextFormat>, r: f32, t: f32, b: f32, c: D2D1_COLOR_F) {
+    let w = measure_text(s, f) + sf(2.0);
+    text(s, f, r - w, t, r, b, c, 1.0);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
