@@ -163,7 +163,7 @@ unsafe extern "system" fn island_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                 T_CLOCK => {
                     clock_update();
                     hooks::arm_clock();
-                    if let Some(msg) = super::calendar_sync::poll_notch_reminder() {
+                    if let Some(msg) = super::calendar_sync::due_reminder() {
                         super::notch::notch_alert(&msg, 0xE787, false, 6000);
                     }
                     super::notch::notch_invalidate();
@@ -289,6 +289,7 @@ pub fn run_standalone_island() -> i32 {
         }
     }
     super::notifications::save_now();
+    super::calendar_sync::save_looked();
     drop(_single);
     0
 }

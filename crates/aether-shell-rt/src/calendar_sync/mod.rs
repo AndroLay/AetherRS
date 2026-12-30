@@ -5,13 +5,14 @@
 //! - Fetches HTTPS feeds non-blockingly via native WinHttp (zero `curl.exe` process spawn).
 //! - Caches the last merged feed to `cal_cache.ics` so taskbar Calendar & Aether Island remain
 //!   populated even when offline.
-//! - Notifies the shell via `WM_W12_CALSYNC` when new events arrive, and fires one-shot Notch
-//!   meeting reminders (10 min before and at start) when `[calendar] notchalerts=1`.
+//! - Notifies the shell via `WM_W12_CALSYNC` when new events arrive, and tells the Notch
+//!   once about each meeting (10 min before and at start) when `[calendar] notchalerts=1`.
 //!
 //! `README.md` in this folder says which file does what.
 
 mod edit;
 mod files;
+mod remind;
 mod store;
 mod sync;
 
@@ -32,7 +33,7 @@ pub use crate::cal_oauth::{CalProvider, ConnectedProviders};
 pub use edit::{can_edit, day_typed, edit_event, time_typed};
 pub use files::{calendars_file_path, ensure_calendars_file, ensure_oauth_config_file, CALENDARS_TEMPLATE};
 pub use store::{
-    auth_status, events_for_day, feed_count, has_events_on, next_imminent, poll_notch_reminder, upcoming_list,
+    auth_status, events_for_day, feed_count, has_events_on, due_reminder, next_imminent, save_looked, upcoming_list,
 };
 pub use sync::{init_and_sync, load_cached, load_cached_in, sign_in_async, sign_out_all, sync_async};
 use store::Store;
@@ -49,7 +50,7 @@ static STORE: Mutex<Store> = Mutex::new(Store {
         other: false,
     },
     auth_status: String::new(),
-    alerted: Vec::new(),
+    reminders: remind::Reminders::NEW,
     syncing: false,
     sync_again: false,
     signed_out: 0,

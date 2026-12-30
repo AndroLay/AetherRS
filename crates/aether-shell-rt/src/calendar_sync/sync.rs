@@ -70,6 +70,7 @@ pub fn load_cached() {
 /// Load offline cached events immediately on startup, then trigger background sync.
 pub fn init_and_sync() {
     load_settings();
+    super::store::load_looked();
     load_cached();
     sync_async();
 }

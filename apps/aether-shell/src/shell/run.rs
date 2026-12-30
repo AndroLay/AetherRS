@@ -92,6 +92,7 @@ pub fn shutdown_app() {
         crate::features::explorer_bar::restore_native_taskbar();
     }
     super::notifications::save_now();
+    super::calendar_sync::save_looked();
     notch_destroy();
     super::popups::end();
     // Taken out first: a window that goes sends messages, and their handlers look at PILLS.

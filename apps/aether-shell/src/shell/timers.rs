@@ -71,7 +71,7 @@ pub fn on_timer(id: i32) {
             super::nightlight::tick_schedule();
             crate::features::quiet::look();
             crate::features::diagnosis::usage_tick();
-            if let Some(msg) = super::calendar_sync::poll_notch_reminder() {
+            if let Some(msg) = super::calendar_sync::due_reminder() {
                 super::notch::notch_alert(&msg, 0xE787, false, 6000);
             }
             super::widgets::widgets_on_clock_tick();

@@ -1,8 +1,10 @@
 //! What is known about the calendars, and the questions the calendar, the notch and the widgets ask.
 
 use aether_core::few::SortFew;
-use aether_ical::{format_countdown, next_upcoming, parse_ics, CalDate, CalEvent};
+use aether_core::lang::tr;
+use aether_ical::{next_upcoming, parse_ics, CalDate, CalEvent};
 
+use super::remind::Reminders;
 use super::{notch_alerts_enabled, today_and_min, ConnectedProviders, STORE};
 
 pub(super) struct Store {
@@ -11,7 +13,7 @@ pub(super) struct Store {
     pub accounts: Vec<String>,
     pub providers: ConnectedProviders,
     pub auth_status: String,
-    pub alerted: Vec<String>,
+    pub reminders: Reminders,
     /// A sync is running.
     pub syncing: bool,
     /// Somebody asked for a sync while one was running.
@@ -153,39 +155,56 @@ pub fn next_imminent() -> Option<(CalEvent, i32)> {
     }
 }
 
-/// Called once per minute on `T_CLOCK`: returns a one-shot Notch reminder text when a synced
-/// event is 10 minutes away or starting right now.
-pub fn poll_notch_reminder() -> Option<String> {
+/// Minutes since 1970, as the clock of this PC shows them.
+fn now_here() -> i64 {
+    let (today, minute) = today_and_min();
+    today.to_epoch_days() * 1440 + i64::from(minute)
+}
+
+/// For every tick of the clock: what the notch has to say about events that are near.
+/// It shows one message at a time, so this is the nearest event and how many others there are.
+pub fn due_reminder() -> Option<String> {
+    let now = now_here();
+    let (due, others) = {
+        let mut s = STORE.lock().ok()?;
+        let s = &mut *s;
+        s.reminders.due(&s.events, now)?
+    };
     if !notch_alerts_enabled() {
         return None;
     }
-    let (today, now_min) = today_and_min();
-    let mut s = STORE.lock().ok()?;
-    let (uid, title, delta) = {
-        let (ev, delta) = next_upcoming(&s.events, today, now_min)?;
-        (ev.uid.clone(), ev.title.clone(), delta)
+    keep_looked(now);
+    let left = due.start - now;
+    let when = match left {
+        ..0 => tr("Started already").into_owned(),
+        0 => tr("Starting now").into_owned(),
+        _ => tr(&format!("In {left} min")).into_owned(),
     };
-    let bucket = if delta == 10 {
-        "10m"
-    } else if delta == 0 {
-        "now"
-    } else {
-        return None;
-    };
-    let key = format!("{}:{}:{}:{}:{}", uid, today.year, today.month, today.day, bucket);
-    if s.alerted.iter().any(|k| k == &key) {
-        return None;
+    let others = if others > 0 { format!(" +{others}") } else { String::new() };
+    Some(format!("{when} \u{00B7} {}{others}", due.title))
+}
+
+const LOOKED: &str = "CalendarLooked";
+
+/// Written after a reminder and at the end of the program, not every minute.
+fn keep_looked(at: i64) {
+    let _ = crate::reg::set_string(crate::reg::OUR_KEY, LOOKED, &at.to_string());
+}
+
+/// Before the first look: what fell due since the last time is told too.
+pub(super) fn load_looked() {
+    let was = crate::reg::get_string(crate::reg::OUR_KEY, LOOKED).and_then(|v| v.parse().ok());
+    if let (Some(was), Ok(mut s)) = (was, STORE.lock()) {
+        s.reminders.go_on_from(was);
     }
-    if s.alerted.len() > 128 {
-        s.alerted.drain(..64);
+}
+
+/// At the end of the program.
+pub fn save_looked() {
+    let looked = STORE.lock().ok().and_then(|s| s.reminders.looked());
+    if let Some(at) = looked {
+        keep_looked(at);
     }
-    s.alerted.push(key);
-    let prefix = if delta == 0 {
-        "Starting now".to_string()
-    } else {
-        format_countdown(delta)
-    };
-    Some(format!("{} \u{00B7} {}", prefix, title))
 }
 
 #[cfg(test)]
@@ -199,7 +218,7 @@ mod sync_tests {
             accounts: Vec::new(),
             providers: ConnectedProviders::default(),
             auth_status: String::new(),
-            alerted: Vec::new(),
+            reminders: Reminders::NEW,
             syncing: false,
             sync_again: false,
             signed_out: 0,
