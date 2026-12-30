@@ -46,12 +46,16 @@ use super::results::{
 use super::scroll::all_scroll_to;
 use super::settings_pages::ST_SETTINGS;
 use super::state::START;
-use super::usage::used_note;
+use super::usage::{Thing, opened};
 
 /// Opens a file or folder from the results.
 fn st_open_file_hit(idx: i32) {
     // Copy first: pan_uri closes the panel.
     let Some(path) = file_search::row(idx).map(|r| r.path) else { return };
+    let query = st_query_string();
+    let mut typed: &str = &query;
+    let _ = w12_query_classify(&query, Some(&mut typed));
+    opened(Thing::File(&path), typed);
     let wide = to_wide_z(&path);
     // SAFETY: GetFileAttributesW only reads the attributes for a string with NUL.
     let attr = unsafe { GetFileAttributesW(pcw(&wide)) };
@@ -94,11 +98,14 @@ pub(super) fn st_open_hit(k: i32) {
     match h.kind {
         ST_HIT_APP_LIST => {
             let name = APPS.borrow().get(h.reference.max(0) as usize).map(|a| a.name.clone());
-            used_note(&name.unwrap_or_default());
+            if let Some(name) = name.filter(|n| !n.is_empty()) {
+                opened(Thing::Program(&name), &st_query_string());
+            }
             start_pick(h.reference);
         }
         ST_HIT_SETTING => {
             if let Some(s) = ST_SETTINGS.get(h.reference as usize) {
+                opened(Thing::Setting(s.uri), &st_query_string());
                 pan_uri(s.uri);
             }
         }
@@ -130,7 +137,7 @@ pub(super) fn st_open_hit(k: i32) {
             if let Some((name, id)) = hit {
                 let target = st_clip_units(&st_idx_target(&id), 599);
                 let admin = admin_keys();
-                used_note(&name);
+                opened(Thing::Program(&name), &st_query_string());
                 panel_close();
                 if admin {
                     crate::shell::elevate::item(&target, &name, "");

@@ -250,6 +250,7 @@ pub enum Kind {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Act {
     ClearRunHistory,
+    ClearStartHabits,
     OpenInstallFolder,
     OpenLog,
     /// Save a privacy-safe diagnostic report (no personal names or files) to Desktop (U1).
@@ -1616,6 +1617,7 @@ fn all_pages() -> Vec<Page> {
                     .g("Search"),
                     act(Act::LaunchTarget("aethersearch.exe"), "Fast File Search", "Find any file on this PC (Win+Shift+F)").i('\u{E721}').g("Search"),
                     act(Act::ClearRunHistory, "Run history", "Forget the commands typed in Win+R").i('\u{E81C}').g("Search"),
+                    act(Act::ClearStartHabits, "What you open from Start", "Moves up in the results. Kept only on this PC").i('\u{E735}').g("Search"),
                     t("gestures", "enabled", "Touchpad gestures", "Swipe with three or four fingers to switch windows", true).i('\u{EFA5}').g("Input"),
                     t("shell", "gamehook", "Game mode", "Fewer interruptions while a game is running", true).i('\u{E7FC}').g("Input"),
                 ]

@@ -3,7 +3,8 @@
 
 use aether_index::search::{Passed, Query, rank};
 use aether_rs::search::{
-    w12_search_build_fields, w12_search_fuzzy, w12_search_make_query, w12_search_score, w12_usage_boost, W12SearchQuery,
+    W12SearchQuery, choice_points, habit_add, habit_points, w12_search_build_fields, w12_search_fuzzy, w12_search_make_query,
+    w12_search_score,
 };
 
 /// Is `name` in folder `dir` found with `query`?
@@ -198,10 +199,32 @@ fn a_slip_of_the_finger_is_forgiven() {
 
 #[test]
 fn favourites_rise_but_do_not_take_over() {
-    assert_eq!(w12_usage_boost(0, 0), 0);
-    assert!(w12_usage_boost(20, 0) > w12_usage_boost(1, 0));
-    assert!(w12_usage_boost(20, 0) > w12_usage_boost(20, 30));
-    assert_eq!(w12_usage_boost(500, 200), 0, "forgotten apps");
+    let day = 20_800.0;
+    let opened = |times: usize| (0..times).fold(None, |h, _| Some(habit_add(h, day))).unwrap();
+    assert!(habit_points(opened(20), day) > habit_points(opened(1), day));
+    assert!(habit_points(opened(3), day) > habit_points(opened(3), day + 30.0));
+    assert_eq!(habit_points(opened(5), day + 365.0), 0, "forgotten apps");
     // The start of the name (840 and up) stays above a favourite that matches in the middle (at most 400).
-    assert!(400 + w12_usage_boost(10_000, 0) < 840);
+    assert!(400 + habit_points(opened(1000), day) < 840);
+}
+
+#[test]
+fn an_opening_counts_half_after_a_month() {
+    let day = 20_800.0;
+    let once = habit_add(None, day);
+    // Two openings a month ago are worth one of today, in whichever order they are added.
+    let twice_before = habit_add(Some(habit_add(None, day - 30.0)), day - 30.0);
+    assert!((twice_before - once).abs() < 0.001);
+    let (a, b) = (habit_add(Some(once), day - 45.0), habit_add(Some(habit_add(None, day - 45.0)), day));
+    assert!((a - b).abs() < 0.001 && a > once);
+}
+
+#[test]
+fn what_was_chosen_before_comes_first_for_the_same_words() {
+    let day = 20_800.0;
+    let once = habit_add(None, day);
+    // A name with the word further on (640) passes one that starts with it (840 and up) after a second choice.
+    assert!(640 + choice_points(once, day) < 840);
+    assert!(640 + choice_points(habit_add(Some(once), day), day) > 900);
+    assert!(choice_points(once, day + 90.0) < 40);
 }

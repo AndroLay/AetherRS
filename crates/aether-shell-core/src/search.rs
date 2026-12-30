@@ -355,13 +355,33 @@ pub fn w12_search_fuzzy(name: &[u16], q: &W12SearchQuery) -> i32 {
     best
 }
 
-/// Extra points for an app opened `count` times, last `days` days ago. Enough to lift a favourite above other names
-/// that match equally well, never enough to beat a clearly better match.
-pub fn w12_usage_boost(count: u32, days: i64) -> i32 {
-    if count == 0 || days > 90 {
-        return 0;
-    }
-    let often = 30.0 * (1.0 + count as f32).log2().min(3.0);
-    let fresh = if days <= 3 { 1.0 } else if days <= 14 { 0.8 } else { 0.5 };
-    (often * fresh) as i32
+/// Every opening counts half as much after this many days.
+const HALF: f64 = 30.0;
+
+/// One more opening at `day` (days since 1970). `before` is what this function gave for the openings until then.
+///
+/// The result is log2 of the sum of 2^(day / HALF) over all openings. It only depends on when something was opened, so
+/// it stays right without being worked out again every day.
+pub fn habit_add(before: Option<f32>, day: f64) -> f32 {
+    let new = day / HALF;
+    let Some(old) = before.map(f64::from) else { return new as f32 };
+    let (more, less) = if old > new { (old, new) } else { (new, old) };
+    (more + (less - more).exp2().ln_1p() / std::f64::consts::LN_2) as f32
+}
+
+/// How many openings of today `habit` is worth at `day`.
+fn habit_worth(habit: f32, day: f64) -> f32 {
+    ((f64::from(habit) - day / HALF).exp2()) as f32
+}
+
+/// Extra points for something that was opened before. Enough to lift a favourite above other names that match equally
+/// well, never enough to beat a clearly better match.
+pub fn habit_points(habit: f32, day: f64) -> i32 {
+    (30.0 * (1.0 + habit_worth(habit, day)).log2()).min(90.0) as i32
+}
+
+/// Extra points for what was chosen before when the same was typed. Two choices lift it above a name that merely starts
+/// with the typed text.
+pub fn choice_points(habit: f32, day: f64) -> i32 {
+    (180.0 * (1.0 + habit_worth(habit, day)).log2()).min(400.0) as i32
 }

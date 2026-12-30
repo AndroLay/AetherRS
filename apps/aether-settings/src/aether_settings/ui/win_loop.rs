@@ -60,7 +60,7 @@ fn action_label(a: model::Act) -> Option<&'static str> {
         OpenTheme => "Open",
         ExportBackup => "Back up",
         ImportBackup => "Restore",
-        ClearRunHistory => "Clear",
+        ClearRunHistory | ClearStartHabits => "Clear",
         InstalledCheck => "Show",
         Uninstall(_) => "Uninstall",
         SetPowerPlan(_) | ApplyWidgetPreset(_) => "Apply",
@@ -183,7 +183,7 @@ fn show_on_taskbar(h: HWND) {
 /// Actions that remove or overwrite something ask for a second click.
 fn needs_confirm(a: model::Act) -> bool {
     use model::Act::*;
-    matches!(a, UpdRestart | UpdAppsAll | ImportBackup | ClearRunHistory | CalSignOut | ApplyWidgetPreset(_))
+    matches!(a, UpdRestart | UpdAppsAll | ImportBackup | ClearRunHistory | ClearStartHabits | CalSignOut | ApplyWidgetPreset(_))
 }
 
 /// Whether a click anywhere on the row does something (not just on its control).

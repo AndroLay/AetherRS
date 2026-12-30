@@ -15,7 +15,7 @@ use super::commands::{PALETTE_CMDS, is_command};
 use super::file_search;
 use super::settings_pages::{ST_SETTINGS, st_settings_ensure};
 use super::state::{START, ST_HITS_Q, ST_Q_LEN};
-use super::usage::used_boost;
+use super::usage::{Thing, lifted};
 
 /// What was typed and what was found.
 pub(super) struct ResultState {
@@ -228,7 +228,7 @@ pub fn st_search() {
                 );
                 if sc != 0 {
                     app_hits += 1;
-                    let sc = if sc < 1000 { sc + used_boost(&e.name) } else { sc };
+                    let sc = lifted(sc, Thing::Program(&e.name), &query, true);
                     st_add_hit(st_make_hit(ST_HIT_APP_INDEX, i as i32, sc, mp, ml, i as i32));
                 }
             }
@@ -257,6 +257,7 @@ pub fn st_search() {
             if st_has_hit_named(&name) {
                 continue;
             }
+            let sc = lifted(sc, Thing::Program(&name), &query, true);
             st_add_hit(st_make_hit(ST_HIT_APP_LIST, i as i32, sc, mp, ml, n_idx + i as i32));
         }
         named = app_hits > 0;
@@ -265,7 +266,8 @@ pub fn st_search() {
             for (i, e) in START.index.borrow().iter().enumerate() {
                 let sc = crate::search::w12_search_fuzzy(&e.fields.lower, &wq);
                 if sc != 0 {
-                    st_add_hit(st_make_hit(ST_HIT_APP_INDEX, i as i32, sc + used_boost(&e.name) / 3, -1, 0, i as i32));
+                    let sc = lifted(sc, Thing::Program(&e.name), &query, false);
+                    st_add_hit(st_make_hit(ST_HIT_APP_INDEX, i as i32, sc, -1, 0, i as i32));
                 }
             }
         }
@@ -302,7 +304,7 @@ pub fn st_search() {
                 let sc = w12_search_score(&f.lower, &f.initials, Some(&wq), None, None);
                 if sc != 0 {
                     setting_hits += 1;
-                    let boosted = if exact_cmd { sc.max(900) + 350 } else { sc };
+                    let boosted = if exact_cmd { sc.max(900) + 350 } else { lifted(sc, Thing::Setting(st.uri), &query, true) };
                     st_add_hit(st_make_hit(
                         ST_HIT_SETTING,
                         i as i32,
@@ -330,7 +332,7 @@ pub fn st_search() {
                         st_add_hit(st_make_hit(
                             ST_HIT_SETTING,
                             i as i32,
-                            sc,
+                            lifted(sc, Thing::Setting(st.uri), &query, false),
                             -1,
                             wq.length,
                             n_idx + napps + i as i32,
@@ -400,7 +402,8 @@ pub fn st_search() {
             }
             file_search::with_rows(|rows| {
                 for (i, r) in (0..).zip(rows) {
-                    st_add_hit(st_make_hit(ST_HIT_FILE, i, r.score, r.match_pos, r.match_len, 100000 + i));
+                    let score = lifted(r.score, Thing::File(&r.path), rest, true);
+                    st_add_hit(st_make_hit(ST_HIT_FILE, i, score, r.match_pos, r.match_len, 100000 + i));
                 }
             });
         }

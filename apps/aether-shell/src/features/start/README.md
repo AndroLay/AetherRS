@@ -14,7 +14,7 @@ files, and the power menu. It is one page of the panel window (`features/panel`)
 | `settings_pages.rs`, `commands.rs` | what the search finds besides programs and files: settings, commands |
 | `file_search.rs` | files: a thread answers what is typed and ends a minute after the last letter |
 | `file_rows.rs`, `file_icons.rs` | which files are shown and in which order; their icons |
-| `usage.rs` | how often and when a program was opened, for the order of results. Only on this PC |
+| `usage.rs` | what was opened, how often and for which words, for the order of results. Only on this PC, without names |
 | `run_mode.rs` | commands after `>`, with the ones of before and Tab |
 | `open.rs` | a click or Enter |
 | `keys.rs`, `home_keys.rs` | typing; the arrow keys between pinned and recent programs |

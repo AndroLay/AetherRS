@@ -367,6 +367,12 @@ pub fn run_action(a: Act) -> String {
                 "Run history is already empty".into()
             }
         }
+        Act::ClearStartHabits => {
+            for value in ["StartHabits", "StartUsed"] {
+                crate::reg::delete_value(crate::reg::OUR_KEY, value);
+            }
+            "Start has forgotten what you opened".into()
+        }
         Act::OpenInstallFolder => {
             open(&dir.to_string_lossy());
             "Install folder opened".into()

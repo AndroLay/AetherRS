@@ -103,6 +103,7 @@ pub fn start_reset() {
     START.all_selected.set(-1);
     start_icons_slim();
     fs_icon_free_all();
+    super::usage::let_go();
 }
 
 /// Fills Pinned, Recent and the search results.

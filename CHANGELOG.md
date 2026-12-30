@@ -11,6 +11,7 @@ All notable changes to **AetherRS** are documented in this file.
 - Themes saved with *Save my look* keep the shape and magnification of the dock too.
 
 ### Improved & Fixed
+- Search in Start learns: what you open often and lately moves up, also settings and files, and what you chose for the same words comes first. It stays on this PC, without names, and *Settings > Start & input* can clear it.
 - Quick Settings opens without waiting for Windows to answer about brightness, Bluetooth and VPN, which held up the whole shell for a moment.
 - Passwords and PINs typed in Quick Settings for a VPN or a Bluetooth device are erased from memory as soon as they were used or given up.
 - Moving the brightness or the warmth of Night Light in Quick Settings writes the settings once, when the slider rests, instead of at every step.
