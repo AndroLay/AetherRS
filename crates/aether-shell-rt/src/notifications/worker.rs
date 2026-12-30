@@ -19,7 +19,7 @@ use super::banners::{suppress_banner, suppress_existing};
 use super::labels::{clean_source_label, filetime_to_stamp};
 use super::messages::poll_nectarlink_history;
 use super::state::*;
-use super::{post, tick, wake, HISTORY, NEXT_NOTIF_ID, ONLY, PENDING_WIN_REMOVE, QUEUE, RUNNING, WAKE};
+use super::{post, tick, wake, with, ONLY, RUNNING, WAKE};
 use crate::log::log;
 use crate::wide::{pcw, to_wide_z};
 
@@ -91,13 +91,9 @@ fn run() {
     loop {
         let mut full = first;
         // Drain any user-dismissed Windows notification IDs cleanly from Action Center too.
-        if let Ok(mut rem) = PENDING_WIN_REMOVE.lock() {
-            if !rem.is_empty() {
-                full = true;
-                for wid in rem.drain(..) {
-                    let _ = listener.RemoveNotification(wid);
-                }
-            }
+        for wid in with(|s| std::mem::take(&mut s.to_remove)) {
+            full = true;
+            let _ = listener.RemoveNotification(wid);
         }
         // Taken before the read: a toast that arrives during it changes the next stamp.
         let stamp = probe.as_ref().and_then(|p| p.stamp());
@@ -138,26 +134,7 @@ fn run() {
                 } else if let Some(item) = read(&un) {
                     // Seed existing Windows toasts silently into shared history (no banner/chime) so
                     // Notification Center & Notch immediately show prior notifications with their timestamps!
-                    if let Ok(mut hist) = HISTORY.lock() {
-                        if hist.len() < MAX_HISTORY {
-                            let nl = item.source.eq_ignore_ascii_case("nectarlink")
-                                || item.aumid.to_ascii_lowercase().contains("nectarlink");
-                            let src = clean_source_label(&item.app, &item.aumid, &item.source);
-                            hist.push_back(NotifRecord {
-                                id: NEXT_NOTIF_ID.fetch_add(1, Ordering::Relaxed),
-                                win_id: id,
-                                app: item.app,
-                                source: src,
-                                title: item.title,
-                                body: item.body,
-                                aumid: item.aumid,
-                                key: item.key,
-                                time: item.time,
-                                tick_ms: 0,
-                                nl_source: nl,
-                            });
-                        }
-                    }
+                    with(|s| s.seed_toast(id, item));
                 }
             }
             // Keep `seen` monotonic across transient empty lists so prior toasts never re-fire.
@@ -196,12 +173,7 @@ fn run() {
                     ));
                 }
             }
-            if let Ok(mut q) = QUEUE.lock() {
-                q.extend(fresh);
-                while q.len() > 24 {
-                    q.pop_front();
-                }
-            }
+            with(|s| s.push_read(fresh));
             post();
         }
         let h = WAKE.load(Ordering::SeqCst);

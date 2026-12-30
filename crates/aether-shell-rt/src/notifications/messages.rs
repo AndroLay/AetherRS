@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use super::labels::epoch_ms_to_stamp;
 use super::open::exe_stem_of_pid;
 use super::state::*;
-use super::{tick, DISMISSED_KEYS, HISTORY, NEXT_NOTIF_ID};
+use super::{tick, with};
 use crate::hooks;
 
 /// Focus or launch NectarLink Desktop (even when minimized to the system tray!).
@@ -278,43 +278,17 @@ pub(super) fn poll_nectarlink_history(
     if parsed.is_empty() {
         return;
     }
-    let dismissed: HashSet<String> = DISMISSED_KEYS.lock().map(|d| d.snapshot()).unwrap_or_default();
     if initial {
-        if let Ok(mut hist) = HISTORY.lock() {
-            for item in parsed {
-                seen_keys.insert(item.key.clone());
-                if dismissed.contains(&item.key) {
-                    continue;
-                }
-                let dup = hist.iter().any(|r| {
-                    (!item.key.is_empty() && r.key == item.key)
-                        || (r.title == item.title && r.body == item.body && r.nl_source)
-                });
-                if !dup && hist.len() < MAX_HISTORY {
-                    hist.push_back(NotifRecord {
-                        id: NEXT_NOTIF_ID.fetch_add(1, Ordering::Relaxed),
-                        win_id: 0,
-                        app: item.app,
-                        source: item.source,
-                        title: item.title,
-                        body: item.body,
-                        aumid: item.aumid,
-                        key: item.key,
-                        time: item.time,
-                        tick_ms: 0,
-                        nl_source: true,
-                    });
-                }
-            }
-        }
-    } else {
-        for mut item in parsed.into_iter().rev() {
-            if seen_keys.contains(&item.key) || dismissed.contains(&item.key) {
-                continue;
-            }
-            seen_keys.insert(item.key.clone());
-            item.t = tick();
-            fresh.push(item);
-        }
+        seen_keys.extend(parsed.iter().map(|m| m.key.clone()));
+        with(|s| parsed.into_iter().for_each(|m| s.seed_message(m)));
+        return;
     }
+    let t = tick();
+    with(|s| {
+        for item in parsed.into_iter().rev() {
+            if !s.dismissed.contains(&item.key) && seen_keys.insert(item.key.clone()) {
+                fresh.push(NtNotif { t, ..item });
+            }
+        }
+    });
 }

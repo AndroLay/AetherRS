@@ -1,9 +1,7 @@
 //! The file next to settings.ini that keeps the notifications and what was put away over a restart.
 
-use std::sync::atomic::Ordering;
-
 use super::state::*;
-use super::{DISMISSED_KEYS, HISTORY, NEXT_NOTIF_ID};
+use super::with;
 
 /// Next to settings.ini.
 const HISTORY_FILE: &str = "notif_history.txt";
@@ -155,17 +153,7 @@ pub(super) fn history_load() {
         return;
     };
     let file = history_parse(&String::from_utf8_lossy(&bytes));
-    if let Ok(mut h) = HISTORY.lock() {
-        for mut r in file.records {
-            r.id = NEXT_NOTIF_ID.fetch_add(1, Ordering::Relaxed);
-            h.push_back(r);
-        }
-    }
-    if let Ok(mut dk) = DISMISSED_KEYS.lock() {
-        for k in file.dismissed {
-            dk.insert(k);
-        }
-    }
+    with(|s| s.restore(file.records, file.dismissed));
 }
 
 /// Background saver: checks every few seconds and writes only when the encoded text changed.
@@ -182,8 +170,8 @@ pub(super) fn history_saver() {
     let mut last = 0u64;
     loop {
         std::thread::sleep(HISTORY_SAVE_EVERY);
-        let recs = recent_notifications();
-        let mut dismissed: Vec<String> = DISMISSED_KEYS.lock().map(|d| d.snapshot().into_iter().collect()).unwrap_or_default();
+        let (recs, mut dismissed): (Vec<NotifRecord>, Vec<String>) =
+            with(|s| (s.history.iter().cloned().collect(), s.dismissed.snapshot().into_iter().collect()));
         dismissed.sort();
         let text = history_encode(&recs, &dismissed);
         let now = number(&text);

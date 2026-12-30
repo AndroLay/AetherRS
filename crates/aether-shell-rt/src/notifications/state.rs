@@ -4,7 +4,7 @@
 use std::collections::{HashSet, VecDeque};
 
 use super::labels::{clean_source_label, notif_group_key};
-use super::{wake, DISMISSED_KEYS, HISTORY, PENDING_WIN_REMOVE};
+use super::{wake, with};
 
 /// One notification on its way to the screen.
 #[derive(Clone, Default)]
@@ -70,43 +70,191 @@ impl DismissedKeys {
     }
 }
 
+/// Everything the notifications remember, behind one lock (`with`). Nothing here calls Windows; a `true` that comes
+/// back means that the worker has something to do (`wake`).
+#[derive(Default)]
+pub(super) struct State {
+    pub queue: VecDeque<NtNotif>,
+    /// Newest first.
+    pub history: VecDeque<NotifRecord>,
+    pub dismissed: DismissedKeys,
+    /// Numbers of Windows for toasts that must leave its list too.
+    pub to_remove: Vec<u32>,
+    last_id: u64,
+}
+
+/// Most notifications that other code can have waiting.
+const MAX_PUSHED: usize = 32;
+
+/// Most that stay waiting after the worker added what it read; the oldest go first.
+const MAX_READ: usize = 24;
+
+/// The same title of the same program within this time is the same notification again.
+const SAME_TITLE_MS: u64 = 20_000;
+
+impl State {
+    fn new_id(&mut self) -> u64 {
+        self.last_id += 1;
+        self.last_id
+    }
+
+    /// One notification from other code. Dropped when too many are waiting.
+    pub fn push(&mut self, n: NtNotif) {
+        if self.queue.len() < MAX_PUSHED {
+            self.queue.push_back(n);
+        }
+    }
+
+    /// What the worker read just now.
+    pub fn push_read(&mut self, fresh: Vec<NtNotif>) {
+        self.queue.extend(fresh);
+        while self.queue.len() > MAX_READ {
+            self.queue.pop_front();
+        }
+    }
+
+    /// Forgets what this program showed before.
+    pub fn forget_program(&mut self, aumid: &str) {
+        self.history.retain(|r| !r.aumid.eq_ignore_ascii_case(aumid));
+        self.queue.retain(|n| !n.aumid.eq_ignore_ascii_case(aumid));
+    }
+
+    pub fn heard_from(&self, aumid: &str, since: u64) -> bool {
+        self.queue.iter().any(|n| n.aumid.eq_ignore_ascii_case(aumid))
+            || self.history.iter().any(|n| n.tick_ms >= since && n.aumid.eq_ignore_ascii_case(aumid))
+    }
+
+    /// Moves what is waiting to the history and gives back what is new. `now` is the time for those that have none.
+    pub fn take_new(&mut self, now: &str) -> Vec<NtNotif> {
+        let mut new = Vec::new();
+        for n in std::mem::take(&mut self.queue) {
+            let nl = n.source.eq_ignore_ascii_case("nectarlink")
+                || n.aumid.to_ascii_lowercase().contains("nectarlink")
+                || n.app.to_ascii_lowercase().contains("nectarlink");
+            // Deduplicate simultaneous NectarLink Windows toast + NectarLink history update,
+            // and suppress burst re-toasts (e.g. WhatsApp/messaging apps re-emitting the same
+            // toast text under fresh Windows IDs every few seconds).
+            let dup = self.history.iter().take(24).any(|r| {
+                (!n.key.is_empty() && r.key == n.key)
+                    || (r.title == n.title
+                        && r.body == n.body
+                        && (r.app.eq_ignore_ascii_case(&n.app) || (r.nl_source && nl)))
+                    || (!n.title.is_empty()
+                        && r.title == n.title
+                        && r.app.eq_ignore_ascii_case(&n.app)
+                        && n.t != 0
+                        && r.tick_ms != 0
+                        && n.t.saturating_sub(r.tick_ms) < SAME_TITLE_MS)
+            });
+            if dup {
+                continue;
+            }
+            let id = self.new_id();
+            self.history.push_front(NotifRecord {
+                id,
+                win_id: 0,
+                app: n.app.clone(),
+                source: clean_source_label(&n.app, &n.aumid, &n.source),
+                title: n.title.clone(),
+                body: n.body.clone(),
+                aumid: n.aumid.clone(),
+                key: n.key.clone(),
+                time: if n.time.is_empty() { now.to_string() } else { n.time.clone() },
+                tick_ms: n.t,
+                nl_source: nl,
+            });
+            self.history.truncate(MAX_HISTORY);
+            new.push(n);
+        }
+        new
+    }
+
+    /// A toast that was already in Windows' list at the start: into the history, without a card.
+    pub fn seed_toast(&mut self, win_id: u32, n: NtNotif) {
+        let nl = n.source.eq_ignore_ascii_case("nectarlink") || n.aumid.to_ascii_lowercase().contains("nectarlink");
+        let source = clean_source_label(&n.app, &n.aumid, &n.source);
+        self.seed(win_id, NtNotif { source, ..n }, nl);
+    }
+
+    /// A message of the phone that was already in NectarLink's file at the start.
+    pub fn seed_message(&mut self, n: NtNotif) {
+        let known = self.dismissed.contains(&n.key)
+            || self.history.iter().any(|r| {
+                (!n.key.is_empty() && r.key == n.key) || (r.title == n.title && r.body == n.body && r.nl_source)
+            });
+        if !known {
+            self.seed(0, n, true);
+        }
+    }
+
+    fn seed(&mut self, win_id: u32, n: NtNotif, nl_source: bool) {
+        if self.history.len() < MAX_HISTORY {
+            let id = self.new_id();
+            self.history.push_back(NotifRecord {
+                id,
+                win_id,
+                app: n.app,
+                source: n.source,
+                title: n.title,
+                body: n.body,
+                aumid: n.aumid,
+                key: n.key,
+                time: n.time,
+                tick_ms: 0,
+                nl_source,
+            });
+        }
+    }
+
+    /// What the file remembered of the last time.
+    pub fn restore(&mut self, records: Vec<NotifRecord>, dismissed: Vec<String>) {
+        for mut r in records {
+            r.id = self.new_id();
+            self.history.push_back(r);
+        }
+        for k in dismissed {
+            self.dismissed.insert(k);
+        }
+    }
+
+    /// Takes the matching notifications out and remembers that they were put away.
+    pub fn put_away(&mut self, matches: impl Fn(&NotifRecord) -> bool) -> bool {
+        let State { history, dismissed, to_remove, .. } = self;
+        let before = to_remove.len();
+        history.retain(|r| {
+            let gone = matches(r);
+            if gone {
+                dismissed.insert(r.key.clone());
+                if r.win_id != 0 {
+                    to_remove.push(r.win_id);
+                }
+            }
+            !gone
+        });
+        to_remove.len() > before
+    }
+}
+
 /// Return recent notifications (newest first) shared between Taskbar Notification Center and Notch.
 pub fn recent_notifications() -> Vec<NotifRecord> {
-    HISTORY.lock().map(|h| h.iter().cloned().collect()).unwrap_or_default()
+    with(|s| s.history.iter().cloned().collect())
 }
 
 /// Number of history entries, without cloning them (used by per-frame drawing).
 pub fn history_len() -> usize {
-    HISTORY.lock().map(|h| h.len()).unwrap_or(0)
+    with(|s| s.history.len())
 }
 
 /// Dismiss a single notification by its monotonic record `id` (syncs Taskbar, Notch, and Windows Action Center).
 pub fn dismiss_notification(id: u64) {
-    let mut removed_win_id = 0u32;
-    let mut removed_key = String::new();
-    if let Ok(mut h) = HISTORY.lock() {
-        if let Some(rec) = h.iter().find(|r| r.id == id) {
-            removed_win_id = rec.win_id;
-            removed_key = rec.key.clone();
-        }
-        h.retain(|r| r.id != id);
-    }
-    if !removed_key.is_empty() {
-        if let Ok(mut dk) = DISMISSED_KEYS.lock() {
-            dk.insert(removed_key);
-        }
-    }
-    if removed_win_id != 0 {
-        if let Ok(mut p) = PENDING_WIN_REMOVE.lock() {
-            p.push(removed_win_id);
-        }
+    if with(|s| s.put_away(|r| r.id == id)) {
         wake();
     }
 }
 
 /// Copy a notification's readable summary (`App (Source)\nTitle\nBody`) to the Windows clipboard.
 pub fn copy_notification_text(id: u64) -> bool {
-    let rec = HISTORY.lock().ok().and_then(|h| h.iter().find(|r| r.id == id).cloned());
+    let rec = with(|s| s.history.iter().find(|r| r.id == id).cloned());
     let Some(r) = rec else {
         return false;
     };
@@ -137,63 +285,108 @@ pub fn copy_notification_text(id: u64) -> bool {
 
 /// Dismiss every notification belonging to an app group (e.g. all WhatsApp notifications at once).
 pub fn dismiss_notification_group(group_key: &str) {
-    let mut keys = Vec::new();
-    let mut win_ids = Vec::new();
-    if let Ok(mut h) = HISTORY.lock() {
-        h.retain(|r| {
-            let same = notif_group_key(r).eq_ignore_ascii_case(group_key);
-            if same {
-                if !r.key.is_empty() {
-                    keys.push(r.key.clone());
-                }
-                if r.win_id != 0 {
-                    win_ids.push(r.win_id);
-                }
-            }
-            !same
-        });
-    }
-    if !keys.is_empty() {
-        if let Ok(mut dk) = DISMISSED_KEYS.lock() {
-            for k in keys {
-                dk.insert(k);
-            }
-        }
-    }
-    if !win_ids.is_empty() {
-        if let Ok(mut p) = PENDING_WIN_REMOVE.lock() {
-            p.extend(win_ids);
-        }
+    if with(|s| s.put_away(|r| notif_group_key(r).eq_ignore_ascii_case(group_key))) {
         wake();
     }
 }
 
 /// Clear all notifications stored in the shared Notification Center & Notch history.
 pub fn clear_notifications() {
-    let mut keys = Vec::new();
-    let mut win_ids = Vec::new();
-    if let Ok(mut h) = HISTORY.lock() {
-        for r in h.iter() {
-            if !r.key.is_empty() {
-                keys.push(r.key.clone());
-            }
-            if r.win_id != 0 {
-                win_ids.push(r.win_id);
-            }
-        }
-        h.clear();
-    }
-    if !keys.is_empty() {
-        if let Ok(mut dk) = DISMISSED_KEYS.lock() {
-            for k in keys {
-                dk.insert(k);
-            }
-        }
-    }
-    if !win_ids.is_empty() {
-        if let Ok(mut p) = PENDING_WIN_REMOVE.lock() {
-            p.extend(win_ids);
-        }
+    if with(|s| s.put_away(|_| true)) {
         wake();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn toast(app: &str, title: &str, t: u64) -> NtNotif {
+        NtNotif { app: app.into(), aumid: app.into(), title: title.into(), key: format!("{app}{title}{t}"), t, ..Default::default() }
+    }
+
+    fn titles(s: &State) -> Vec<&str> {
+        s.history.iter().map(|r| r.title.as_str()).collect()
+    }
+
+    #[test]
+    fn a_full_queue_takes_no_more_from_other_code() {
+        let mut s = State::default();
+        for i in 0..40 {
+            s.push(toast("a", &i.to_string(), i));
+        }
+        assert_eq!(s.queue.len(), 32);
+        assert_eq!(s.queue[0].title, "0", "the first ones stay");
+    }
+
+    #[test]
+    fn what_the_worker_read_pushes_out_the_oldest() {
+        let mut s = State::default();
+        s.push_read((0..30).map(|i| toast("a", &i.to_string(), i)).collect());
+        assert_eq!(s.queue.len(), 24);
+        assert_eq!(s.queue[0].title, "6");
+    }
+
+    #[test]
+    fn newest_first_and_never_more_than_fifty() {
+        let mut s = State::default();
+        for i in 1..=60 {
+            s.push(toast("a", &i.to_string(), i));
+            assert_eq!(s.take_new("10:00").len(), 1);
+        }
+        assert_eq!(s.history.len(), MAX_HISTORY);
+        assert_eq!((s.history[0].title.as_str(), s.history[0].id), ("60", 60));
+        assert_eq!(s.history[0].time, "10:00");
+    }
+
+    #[test]
+    fn the_same_title_counts_once_within_twenty_seconds() {
+        let mut s = State::default();
+        for (t, body, shown) in [(1_000, "x", 1), (20_999, "y", 0), (21_000, "z", 1)] {
+            s.push(NtNotif { body: body.into(), ..toast("chat", "Dana", t) });
+            assert_eq!(s.take_new("").len(), shown, "at {t}");
+        }
+    }
+
+    #[test]
+    fn a_message_that_was_put_away_does_not_come_back() {
+        let mut s = State::default();
+        s.seed_message(toast("phone", "hello", 0));
+        assert!(!s.put_away(|r| r.title == "hello"), "not in Windows' list, so nothing for the worker");
+        s.seed_message(toast("phone", "hello", 0));
+        assert!(s.history.is_empty());
+    }
+
+    #[test]
+    fn putting_a_group_away_leaves_what_is_waiting() {
+        let mut s = State::default();
+        s.seed_toast(7, toast("chat", "old", 0));
+        s.seed_toast(8, toast("mail", "other", 0));
+        s.push(toast("chat", "new", 5));
+        assert!(s.put_away(|r| r.app == "chat"));
+        assert_eq!(s.to_remove, [7]);
+        assert_eq!(titles(&s), ["other"]);
+        assert_eq!(s.take_new("").len(), 1);
+        assert_eq!(titles(&s), ["new", "other"]);
+    }
+
+    #[test]
+    fn forgetting_a_program_clears_both_lists_but_does_not_put_away() {
+        let mut s = State::default();
+        s.seed_toast(1, toast("setup", "a", 0));
+        s.push(toast("SETUP", "b", 1));
+        s.forget_program("Setup");
+        assert!(s.history.is_empty() && s.queue.is_empty());
+        assert!(!s.dismissed.contains("setupa0"));
+    }
+
+    #[test]
+    fn a_restart_gives_new_numbers_and_keeps_what_was_put_away() {
+        let mut old = State::default();
+        old.seed_toast(1, toast("a", "x", 0));
+        let mut s = State::default();
+        s.restore(old.history.into(), vec!["gone".into()]);
+        assert_eq!(s.history[0].id, 1);
+        assert!(s.dismissed.contains("gone"));
     }
 }

@@ -16,9 +16,8 @@ mod open;
 mod state;
 mod worker;
 
-use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 use windows::core::PCWSTR;
@@ -36,11 +35,13 @@ pub use labels::{clean_source_label, format_notif_when, notif_group_key};
 pub use open::{open_notification_app, open_notification_source};
 pub use state::*;
 
-static QUEUE: Mutex<VecDeque<NtNotif>> = Mutex::new(VecDeque::new());
-static NEXT_NOTIF_ID: AtomicU64 = AtomicU64::new(1);
-static HISTORY: Mutex<VecDeque<NotifRecord>> = Mutex::new(VecDeque::new());
-static DISMISSED_KEYS: LazyLock<Mutex<DismissedKeys>> = LazyLock::new(|| Mutex::new(DismissedKeys::default()));
-static PENDING_WIN_REMOVE: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+/// `LazyLock` because of the set in `DismissedKeys`.
+static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
+
+/// The only way to the data. Never call Windows, `wake` or `post` in here.
+fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
+    f(&mut STATE.lock().unwrap_or_else(|e| e.into_inner()))
+}
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static WAKE: AtomicIsize = AtomicIsize::new(0);
@@ -109,62 +110,14 @@ pub fn start(msg: HWND) {
 /// UI thread (WM_W12_NOTIF): passes queued notifications to the notch and adds them to the Notification Center's
 /// history.
 pub fn deliver() {
-    let items: Vec<NtNotif> = match QUEUE.lock() {
-        Ok(mut q) => q.drain(..).collect(),
-        Err(_) => return,
-    };
+    // SAFETY: only reads the clock.
     let lt = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    let fallback_stamp = format!("{:02}:{:02}", lt.wHour, lt.wMinute);
-    let mut to_notify: Vec<NtNotif> = Vec::new();
-    if let Ok(mut hist) = HISTORY.lock() {
-        for n in items {
-            let stamp = if n.time.is_empty() { fallback_stamp.clone() } else { n.time.clone() };
-            let nl = n.source.eq_ignore_ascii_case("nectarlink")
-                || n.aumid.to_ascii_lowercase().contains("nectarlink")
-                || n.app.to_ascii_lowercase().contains("nectarlink");
-            let source = clean_source_label(&n.app, &n.aumid, &n.source);
-            // Deduplicate simultaneous NectarLink Windows toast + NectarLink history update,
-            // and suppress burst re-toasts (e.g. WhatsApp/messaging apps re-emitting the same
-            // toast text under fresh Windows IDs every few seconds).
-            let now_tick = n.t;
-            let dup = hist.iter().take(24).any(|r| {
-                (!n.key.is_empty() && r.key == n.key)
-                    || (r.title == n.title
-                        && r.body == n.body
-                        && (r.app.eq_ignore_ascii_case(&n.app) || (r.nl_source && nl)))
-                    || (!n.title.is_empty()
-                        && r.title == n.title
-                        && r.app.eq_ignore_ascii_case(&n.app)
-                        && now_tick != 0
-                        && r.tick_ms != 0
-                        && now_tick.saturating_sub(r.tick_ms) < 20_000)
-            });
-            if dup {
-                continue;
-            }
-            hist.push_front(NotifRecord {
-                id: NEXT_NOTIF_ID.fetch_add(1, Ordering::Relaxed),
-                win_id: 0,
-                app: n.app.clone(),
-                source: source.clone(),
-                title: n.title.clone(),
-                body: n.body.clone(),
-                aumid: n.aumid.clone(),
-                key: n.key.clone(),
-                time: stamp,
-                tick_ms: n.t,
-                nl_source: nl,
-            });
-            while hist.len() > MAX_HISTORY {
-                hist.pop_back();
-            }
-            to_notify.push(n);
-        }
-    }
+    let now = format!("{:02}:{:02}", lt.wHour, lt.wMinute);
+    let new = with(|s| s.take_new(&now));
     if !ENABLED.load(Ordering::SeqCst) {
         return; // turned off in Settings; the worker stays but no card is shown
     }
-    for n in to_notify {
+    for n in new {
         notch_notify(n);
     }
 }
@@ -172,17 +125,12 @@ pub fn deliver() {
 /// Whether a toast of this app has arrived within the last `within`.
 pub fn heard_from(aumid: &str, within: std::time::Duration) -> bool {
     let since = tick().saturating_sub(within.as_millis() as u64);
-    let queued = QUEUE.lock().is_ok_and(|q| q.iter().any(|n| n.aumid.eq_ignore_ascii_case(aumid)));
-    queued || HISTORY.lock().is_ok_and(|h| h.iter().any(|n| n.tick_ms >= since && n.aumid.eq_ignore_ascii_case(aumid)))
+    with(|s| s.heard_from(aumid, since))
 }
 
 /// Queue a notification that did not come from Windows' list (tray icon messages, warnings of Windows Security).
 pub fn push(n: NtNotif) {
-    if let Ok(mut q) = QUEUE.lock() {
-        if q.len() < 32 {
-            q.push_back(n);
-        }
-    }
+    with(|s| s.push(n));
     post();
 }
 
@@ -190,12 +138,7 @@ pub fn push(n: NtNotif) {
 /// device setup notices ("Setting up" -> "Ready to use" / "Needs driver") never stack.
 pub fn push_replacing_aumid(n: NtNotif) {
     if !n.aumid.is_empty() {
-        if let Ok(mut h) = HISTORY.lock() {
-            h.retain(|r| !r.aumid.eq_ignore_ascii_case(&n.aumid));
-        }
-        if let Ok(mut q) = QUEUE.lock() {
-            q.retain(|q_item| !q_item.aumid.eq_ignore_ascii_case(&n.aumid));
-        }
+        with(|s| s.forget_program(&n.aumid));
     }
     push(n);
 }
