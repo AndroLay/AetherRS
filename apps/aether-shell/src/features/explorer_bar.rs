@@ -131,7 +131,7 @@ pub fn hide_native_taskbar() {
                 EVENT_OBJECT_SHOW,
                 EVENT_OBJECT_SHOW,
                 None,
-                Some(win_event_proc),
+                Some(crate::shell::window_events::win_event_proc),
                 pid,
                 0,
                 WINEVENT_OUTOFCONTEXT,

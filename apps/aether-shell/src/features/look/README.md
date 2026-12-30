@@ -13,7 +13,7 @@ What the desktop looks like as a whole. The three parts do not use each other.
 - The main window (`shell/core_c4b.rs`): `trial::finish_old` and `icon_pack::reload` at the start, `day_night::look(false)`
   once a minute, `trial::begin` after new settings, `icon_pack::pointers_again` when Windows loaded its own pointers,
   `icon_pack::stop` at the end.
-- `settings_reload` (`shell/core_c3b/menus.rs`): `icon_pack::reload_only` and `day_night::look(true)`.
+- `settings_reload` (`shell/settings_reload.rs`): `icon_pack::reload_only` and `day_night::look(true)`.
 
 ## Rules here
 

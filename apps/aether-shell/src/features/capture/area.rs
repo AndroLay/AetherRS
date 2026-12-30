@@ -8,7 +8,7 @@
 //! Painting is double-buffered (one off-screen bitmap per update), so dragging never flashes, and
 //! everything runs per-monitor DPI aware, so captures keep the screen's real pixels.
 
-use crate::shell::hotkeys::hk_publish_shot_ex;
+use crate::features::capture::screen::hk_publish_shot_ex;
 use crate::shell::prelude::*;
 use std::ffi::c_void;
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};

@@ -69,7 +69,7 @@ pub fn window_shown(h: HWND) {
         s.push_back(id);
     }
     // SAFETY: only reads the name of the process.
-    let exe = unsafe { crate::shell::core_c4::window_exe_basename(h) }.unwrap_or_default();
+    let exe = unsafe { crate::shell::other_windows::window_exe_basename(h) }.unwrap_or_default();
     match rule_of(&exe) {
         Some(r) => {
             WAITING.borrow_mut().push((id, r));
@@ -90,7 +90,7 @@ pub fn window_gone(h: HWND) {
 /// Does its program have a window rule?
 pub fn has_own_place(h: HWND) -> bool {
     // SAFETY: only reads the name of the process.
-    !RULES.borrow().is_empty() && unsafe { crate::shell::core_c4::window_exe_basename(h) }.is_some_and(|e| rule_of(&e).is_some())
+    !RULES.borrow().is_empty() && unsafe { crate::shell::other_windows::window_exe_basename(h) }.is_some_and(|e| rule_of(&e).is_some())
 }
 
 unsafe extern "system" fn rules_tick(_h: HWND, _m: u32, _id: usize, _t: u32) {

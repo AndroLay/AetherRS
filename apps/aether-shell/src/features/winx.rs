@@ -100,8 +100,8 @@ fn winx_run(cmd: i32) {
                 )
             };
         }
-        WX_RUN => shell_key(b'R' as i32),
-        WX_DESKTOP => show_desktop_toggle(),
+        WX_RUN => crate::shell::shell_key::shell_key(b'R' as i32),
+        WX_DESKTOP => crate::shell::shell_key::show_desktop_toggle(),
         WX_SWITCH => crate::to_windows::ask(),
         _ => {}
     }

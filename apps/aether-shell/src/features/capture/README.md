@@ -8,9 +8,10 @@ Pictures of the screen and recordings, without Windows' Snipping Tool.
 | `toolbar.rs` | the toolbar on it |
 | `picture.rs` | its bitmaps, and cutting out the chosen part |
 | `recorder.rs` | the bar with start, stop, sound and microphone, and the thread that records |
+| `screen.rs` | the whole screen or the active window; every finished picture is saved, copied and shown here |
 | `encode.rs` | sound capture, mixing, and the MP4 file (Media Foundation) |
 
-The finished picture goes to `hk_publish_shot_ex` in `shell/hotkeys.rs`, which saves it, copies it and shows it.
+The finished picture goes to `hk_publish_shot_ex` in `screen.rs`, which saves it, copies it and shows it.
 
 ## Rules here
 

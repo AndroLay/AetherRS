@@ -175,7 +175,7 @@ fn act(comp: i32, open: bool) {
         }
         W12DIAG_QS => {
             if open {
-                shell_open_qs();
+                crate::shell::shell_key::shell_open_qs();
             } else {
                 panel_close();
             }

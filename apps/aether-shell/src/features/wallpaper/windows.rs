@@ -107,7 +107,7 @@ pub(super) fn has_live_child(container: HWND) -> bool {
 /// Returns `true` if `h` belongs to a known live wallpaper process (Wallpaper Engine, Lively, etc.).
 pub fn is_wallpaper_app_window(h: HWND) -> bool {
     let pid = window_pid(h);
-    pid != 0 && crate::shell::core_c4::program_of(h, pid).is_some_and(|n| WALLPAPER_EXES.contains(&n.as_str()))
+    pid != 0 && crate::shell::other_windows::program_of(h, pid).is_some_and(|n| WALLPAPER_EXES.contains(&n.as_str()))
 }
 
 unsafe extern "system" fn layer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

@@ -4,4 +4,5 @@ pub mod area;
 pub mod encode;
 mod picture;
 pub mod recorder;
+pub mod screen;
 mod toolbar;

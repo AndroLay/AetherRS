@@ -33,7 +33,7 @@ pub(super) fn run(action: &str) {
                 crate::features::wallpaper::slideshow::slideshow_next();
             }
         }
-        "nextspace" => crate::shell::core_c3b::switch_workspace_async(None),
+        "nextspace" => crate::features::personal::workspaces::switch_workspace_async(None),
         "settings" => {
             crate::shell::open::open_aether_settings(None);
         }

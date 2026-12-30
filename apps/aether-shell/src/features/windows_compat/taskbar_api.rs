@@ -132,7 +132,7 @@ unsafe extern "system" fn band_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         let hide = wp.0 == TAB_DELETE;
         let changed = with_button(lp.0, |b| std::mem::replace(&mut b.hidden, hide) != hide).unwrap_or(false);
         if changed {
-            schedule_refresh();
+            crate::shell::foreground::schedule_refresh();
         }
         forward(m, wp, lp);
         return LRESULT(1);

@@ -23,7 +23,7 @@ It owns no data of others. The notifications belong to `aether-shell-rt/src/noti
 | --- | --- |
 | The panel (`features/panel/contents.rs`): `measure`, `draw`, `activate`, `wheel` | see `update.rs` for the clicks |
 | The panel: `reset` | it closes, or shows something else: everything starts afresh next time |
-| The clock (`core_c4b.rs`) and new settings (`core_c3b/menus.rs`): `show_today` | a new day, another time zone |
+| The clock (`core_c4b.rs`) and new settings (`shell/settings_reload.rs`): `show_today` | a new day, another time zone |
 
 ## Rules here
 

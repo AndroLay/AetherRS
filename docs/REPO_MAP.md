@@ -26,9 +26,11 @@ You want to change something and don't know where it is? This page answers that.
 | Tray icons | `apps/aether-shell/src/features/tray/` (the example for new code) |
 | Start and search | `apps/aether-shell/src/shell/start.rs`, `apps/aether-shell/src/shell/start_draw`, `apps/aether-shell/src/shell/filesearch.rs` |
 | Quick Settings | `apps/aether-shell/src/features/quick_settings/`, `crates/aether-shell-core/src/qs_ops.rs` |
-| Shortcuts, screen corners | `apps/aether-shell/src/shell/hotkeys.rs`, `apps/aether-shell/src/features/personal/` |
+| Shortcuts, the Win key, screen corners | `apps/aether-shell/src/shell/hotkeys.rs`, `apps/aether-shell/src/shell/shell_key.rs`, `apps/aether-shell/src/shell/keyboard_hook.rs`, `apps/aether-shell/src/features/personal/` |
 | Opening programs, folders, Windows apps and Settings | `apps/aether-shell/src/shell/open/` |
 | Popup menus, windows of other programs, short messages | `apps/aether-shell/src/shell/menu.rs`, `apps/aether-shell/src/shell/other_windows.rs`, `apps/aether-shell/src/shell/toast.rs` |
+| Windows of other programs: opened, closed, moved, in front | `apps/aether-shell/src/shell/window_events.rs`, `apps/aether-shell/src/shell/foreground.rs`, `apps/aether-shell/src/shell/stuck_dialogs.rs` |
+| Settings changed, starting with Windows | `apps/aether-shell/src/shell/settings_reload.rs`, `apps/aether-shell/src/shell/startup.rs` |
 | Snapping, tiling, window rules, touchpad gestures | `apps/aether-shell/src/features/snap/` |
 | Background: slideshow, live wallpaper, wallpaper programs | `apps/aether-shell/src/features/wallpaper/`, `apps/aether-surfaces/src/livewall/` |
 | Alt+Tab, Task View, virtual desktops | `apps/aether-shell/src/features/switcher/` |

@@ -24,7 +24,7 @@ program such as Wallpaper Engine or Lively.
   `stack::wallapps_keep_below`.
 - The main window: `slideshow::slideshow_on_message`, `programs::side_tick`, and `choice::picture_changed` when the
   picture was changed in Windows.
-- Settings read again (`shell/core_c3b/menus.rs`): `host::set_allowed`, `slideshow::set_wall_sync`, `live::sync`.
+- Settings read again (`shell/settings_reload.rs`): `host::set_allowed`, `slideshow::set_wall_sync`, `live::sync`.
 
 ## Rules here
 

@@ -144,7 +144,7 @@ unsafe extern "system" fn mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             if let Some(d) = window_at(pt) {
                 DRAG.set(Some(d));
                 // Alt alone would open the menu of the window, Win alone Start.
-                crate::shell::core_c4b::drag_began();
+                crate::shell::keyboard_hook::drag_began();
                 let _ = SetForegroundWindow(HWND(d.h as _));
                 return LRESULT(1);
             }

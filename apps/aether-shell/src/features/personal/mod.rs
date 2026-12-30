@@ -2,6 +2,7 @@
 //! until it is chosen, and what is off has no window, hook, or timer.
 
 mod actions;
+pub mod workspaces;
 pub mod corners;
 pub mod dim;
 pub mod shortcuts;

@@ -113,3 +113,65 @@ fn raise_async(h: HWND) {
         SetWindowPos(h, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
     };
 }
+
+/// The window's class name. Empty on failure.
+pub(crate) fn class_of(h: HWND) -> String {
+    let mut buf = [0u16; 256];
+    let n = unsafe { GetClassNameW(h, &mut buf) };
+    String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+/// Read lowercase executable basename for a top-level window (resolving UWP CoreWindow child if hosted).
+pub(crate) unsafe fn window_exe_basename(h: HWND) -> Option<String> {
+    let mut pid: u32 = 0;
+    let cls = class_of(h);
+    if cls == "ApplicationFrameWindow" {
+        let core = to_wide_z("Windows.UI.Core.CoreWindow");
+        if let Ok(c) = FindWindowExW(Some(h), None, pcw(&core), PCWSTR::null()) {
+            if !c.0.is_null() {
+                GetWindowThreadProcessId(c, Some(&mut pid as *mut u32));
+            }
+        }
+    }
+    if pid == 0 {
+        GetWindowThreadProcessId(h, Some(&mut pid as *mut u32));
+    }
+    if pid == 0 {
+        return None;
+    }
+    program_of(h, pid)
+}
+
+/// File name in small letters of the program a window belongs to. The same few windows are asked about all the time, and
+/// the answer never changes as long as the window is there: it is kept by window and process. No answer is only kept for a
+/// moment: a program that is just starting can be asked a little later.
+pub(crate) fn program_of(h: HWND, pid: u32) -> Option<String> {
+    use std::collections::HashMap;
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    static KNOWN: std::sync::Mutex<Option<HashMap<(isize, u32), (Option<String>, std::time::Instant)>>> = std::sync::Mutex::new(None);
+    const MOST: usize = 256;
+    let key = (h.0 as isize, pid);
+    if let Some((n, at)) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|k| k.get(&key)) {
+        if n.is_some() || at.elapsed().as_secs() < 2 {
+            return n.clone();
+        }
+    }
+    // SAFETY: the handle is closed again; the buffer has the stated size.
+    let name = unsafe {
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok().and_then(|hp| {
+            let mut buf = [0u16; MAX_PATH as usize];
+            let mut n = MAX_PATH;
+            let ok = QueryFullProcessImageNameW(hp, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+            let _ = CloseHandle(hp);
+            let full = from_wide(&buf[..if ok { n as usize } else { 0 }]);
+            full.rsplit(['\\', '/']).next().filter(|b| !b.is_empty()).map(str::to_ascii_lowercase)
+        })
+    };
+    let mut k = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let k = k.get_or_insert_with(HashMap::new);
+    if k.len() >= MOST {
+        k.clear(); // windows that are long gone; the rest is asked again once
+    }
+    k.insert(key, (name.clone(), std::time::Instant::now()));
+    name
+}
