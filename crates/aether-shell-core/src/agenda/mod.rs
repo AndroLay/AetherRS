@@ -2,9 +2,13 @@
 //!
 //! The shell and Aether Calendar both read and write here. `README.md` in this folder says how they stay out of each other's way.
 
+mod calendars;
+pub mod draft;
 mod events;
 mod reminders;
 
+pub use calendars::{Calendar, LINKED};
+pub use draft::Draft;
 pub use reminders::Reminder;
 
 use std::io;
@@ -51,6 +55,20 @@ fn keep_copy(path: &Path) -> io::Result<()> {
     let copy = path.with_file_name(format!("{}-damaged-{secs}.{}", part(path.file_stem()), part(path.extension())));
     crate::log::log(&format!("calendar: {} is damaged, a copy is kept", part(path.file_name())));
     std::fs::copy(path, copy).map(|_| ())
+}
+
+/// The message that says so when the calendar has changed. Its number (`WPARAM`) is the program that changed it.
+pub fn changed_message() -> u32 {
+    // SAFETY: a constant name.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::RegisterWindowMessageW(windows::core::w!("AetherRS.CalendarChanged")) }
+}
+
+/// Tells the shell and Aether Calendar that they should read it again. Waits for nobody.
+pub fn say_changed() {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, HWND_BROADCAST};
+    // SAFETY: only numbers are sent.
+    let _ = unsafe { PostMessageW(Some(HWND_BROADCAST), changed_message(), WPARAM(std::process::id() as usize), LPARAM(0)) };
 }
 
 /// A name that nothing else has, also not on another PC.

@@ -48,6 +48,10 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         return super::settings_reload::message(wp, lp);
     }
 
+    if super::calendar_sync::heard(m, wp) {
+        return LRESULT(0);
+    }
+
     let tbc_msg = WM_TASKBARCREATED.get();
     if tbc_msg != 0 && m == tbc_msg {
         return super::system_changes::explorer_started();

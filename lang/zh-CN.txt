@@ -5277,3 +5277,4 @@ There is no room for more pinned apps. Unpin one first = 没有空间固定更�
 There is room for 32 groups. Remove one first = 最多 32 个组。请先删除一个
 This group is full: 32 apps = 此组已满：32 个应用
 Windows does not allow this: the app runs as administrator = Windows 不允许此操作：该应用以管理员身份运行
+The event ends before it begins = 活动的结束时间早于开始时间

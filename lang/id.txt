@@ -5277,3 +5277,4 @@ There is no room for more pinned apps. Unpin one first = Tidak ada tempat untuk 
 There is room for 32 groups. Remove one first = Tempatnya untuk 32 grup. Hapus satu dulu
 This group is full: 32 apps = Grup ini penuh: 32 aplikasi
 Windows does not allow this: the app runs as administrator = Windows tidak mengizinkannya: aplikasi berjalan sebagai administrator
+The event ends before it begins = Acara berakhir sebelum dimulai

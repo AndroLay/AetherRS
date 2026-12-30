@@ -29,5 +29,7 @@ Signing in itself, the tokens and Google's and Microsoft's answers are in `aethe
 - Reminders of a link come 10 minutes before and at the start, those of an own event when the person wants them, once
   each. `remind.rs` looks at all that fell due since the last look, so sleep, a restart or two events at the same time
   lose none. While the PC is locked, the screen is off or a program fills the screen, they wait.
+- When another program changed the calendar, `heard` reads it again. Whoever changes something here says so with
+  `agenda::say_changed`.
 - `CalendarLooked` in the registry keeps the last look over a restart; it is written after a reminder and at the end, not
   every minute. Snoozed reminders are in `snoozed.json`.

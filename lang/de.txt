@@ -5277,3 +5277,4 @@ There is no room for more pinned apps. Unpin one first = Kein Platz für weitere
 There is room for 32 groups. Remove one first = Es ist Platz für 32 Gruppen. Entferne zuerst eine
 This group is full: 32 apps = Diese Gruppe ist voll: 32 Apps
 Windows does not allow this: the app runs as administrator = Windows erlaubt das nicht: Die App läuft als Administrator
+The event ends before it begins = Der Termin endet, bevor er beginnt

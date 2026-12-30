@@ -100,6 +100,9 @@ fn init_d2d_runtime() -> bool {
 }
 
 unsafe extern "system" fn island_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if super::calendar_sync::heard(m, wp) {
+        return LRESULT(0);
+    }
     let aether_msg = WM_AETHER_SETTINGS.get();
     if aether_msg != 0 && m == aether_msg {
         load_settings();
@@ -446,6 +449,9 @@ fn standalone_create_widget_pill(idx: i32) -> HWND {
 }
 
 unsafe extern "system" fn widgets_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if super::calendar_sync::heard(m, wp) {
+        return LRESULT(0);
+    }
     let aether_msg = WM_AETHER_SETTINGS.get();
     if aether_msg != 0 && m == aether_msg {
         if wp.0 == 0x5747 {

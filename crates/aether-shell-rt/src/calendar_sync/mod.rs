@@ -36,7 +36,7 @@ pub use files::{calendars_file_path, ensure_calendars_file, ensure_oauth_config_
 pub use store::{
     auth_status, events_for_day, feed_count, has_events_on, next_imminent, remind, save_looked, upcoming_list,
 };
-pub use sync::{init_and_sync, load_cached, load_cached_in, sign_in_async, sign_out_all, sync_async};
+pub use sync::{heard, init_and_sync, load_cached, load_cached_in, sign_in_async, sign_out_all, sync_async};
 use store::Store;
 
 /// Private to this folder. Held only to read or to put in a result, never while fetching.

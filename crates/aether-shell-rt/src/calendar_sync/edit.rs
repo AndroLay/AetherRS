@@ -6,13 +6,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use aether_ical::{CalDate, CalEvent};
 use windows::Win32::Foundation::HWND;
 
+use aether_shell_core::agenda::draft::{clock, NO_TITLE};
+pub use aether_shell_core::agenda::draft::time_typed;
+
 use super::files::data_dir_path;
 use super::store::is_own;
 use super::sync::sync_async;
 use super::{own_form, today_and_min, STORE};
 
 pub(super) const NOT_A_TIME: &str = "Type the day like 2026-12-24 and the time like 14:30";
-pub(super) const NO_TITLE: &str = "The event needs a title";
 
 fn google() -> bool {
     STORE.lock().is_ok_and(|s| s.providers.google && !s.accounts.is_empty())
@@ -34,18 +36,6 @@ pub(super) fn say(s: &str) {
     unsafe { crate::lang::MessageBoxW(None, crate::wide::pcw(&a), crate::wide::pcw(&b), Default::default()) };
 }
 
-/// Minutes as a time of day: "09:05".
-pub(super) fn clock(m: i64) -> String {
-    format!("{:02}:{:02}", m / 60 % 24, m % 60)
-}
-
-/// "9", "9:30", "9.30" or "21:30" as minutes.
-pub fn time_typed(s: &str) -> Option<u16> {
-    let s = s.trim().replace('.', ":");
-    let (h, m) = s.split_once(':').unwrap_or((&s, "0"));
-    let (h, m): (u16, u16) = (h.trim().parse().ok()?, m.trim().parse().ok()?);
-    (h < 24 && m < 60 || h == 24 && m == 0).then_some(h * 60 + m)
-}
 
 /// "2026-12-24" as a day that exists.
 pub fn day_typed(s: &str) -> Option<(i32, u8, u8)> {

@@ -5277,3 +5277,4 @@ There is no room for more pinned apps. Unpin one first = Больше нет м�
 There is room for 32 groups. Remove one first = Помещается 32 группы. Сначала удалите одну
 This group is full: 32 apps = Группа заполнена: 32 приложения
 Windows does not allow this: the app runs as administrator = Windows этого не разрешает: приложение запущено от имени администратора
+The event ends before it begins = Событие заканчивается раньше, чем начинается

@@ -99,6 +99,19 @@ pub fn own_changed() {
     });
 }
 
+/// True: this message said that Aether Calendar or another program of AetherRS changed the calendar.
+pub fn heard(m: u32, wp: windows::Win32::Foundation::WPARAM) -> bool {
+    use aether_shell_core::agenda::changed_message;
+    // Messages with a name have numbers from here on. They are rare enough to ask for the name every time.
+    if m < 0xC000 || m != changed_message() {
+        return false;
+    }
+    if wp.0 != std::process::id() as usize {
+        own_changed();
+    }
+    true
+}
+
 /// Load offline cached events immediately on startup, then trigger background sync.
 pub fn init_and_sync() {
     load_settings();
@@ -235,7 +248,10 @@ pub fn sync_async() {
             }
         }
         if !blobs.is_empty() {
-            let _ = std::fs::write(&cache_path, blobs.join("\r\n"));
+            let new = blobs.join("\r\n");
+            if std::fs::read_to_string(&cache_path).ok().as_deref() != Some(new.as_str()) && std::fs::write(&cache_path, new).is_ok() {
+                aether_shell_core::agenda::say_changed();
+            }
         }
         let (oauth_events, oauth_labels, whole) =
             crate::cal_oauth::fetch_all_oauth_events(&dir, win_a, win_b, off);
