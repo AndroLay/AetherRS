@@ -1169,7 +1169,7 @@ impl App {
         let bar_k = (self.val("barsize", "100").parse::<f32>().unwrap_or(100.0) / 100.0).clamp(0.8, 1.4);
         let icon_k = (self.val("bariconsize", "100").parse::<f32>().unwrap_or(100.0) / 100.0).clamp(0.7, 1.5);
         let icon = (if on("small", "0") { 18.0 } else { 23.0 } * bar_k * icon_k).clamp(14.0, 34.0);
-        if matches!(page, "themes" | "notch") {
+        if matches!(page, "themes" | "notch" | "notch_edit") {
             self.draw_pops(r, ui, ink, accent, push);
         }
         // Left edge of a taskbar that is `w` wide.
@@ -1856,9 +1856,6 @@ impl App {
                 }
             }
             Kind::Action(model::Act::NotchPageReorder) => model::notch_editor::pages_summary(&self.store),
-            Kind::Action(model::Act::NotchEditCancel) if model::notch_editor::is_editing() => {
-                "Preview snapshot active — restores your previous Notch configuration safely".into()
-            }
             Kind::Action(model::Act::NotifSoundPick) => {
                 let p = self.store.get("shell", "notifsound_custom").unwrap_or_default();
                 let trimmed = p.trim();

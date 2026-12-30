@@ -1489,11 +1489,11 @@ impl App {
                 if let Some(p) = self.pages.iter().position(|p| p.id == "notch_edit") {
                     self.set_page(p);
                 }
-                self.set_status("Notch Edit Mode active (click Apply to save or Cancel to restore)".into(), true);
+                self.set_status("The notch is open for editing at the top of the screen".into(), true);
             }
             model::Act::NotchEditApply => {
                 model::notch_editor::apply_edit();
-                self.changed("Notch configuration saved");
+                self.changed("Saved");
                 if let Some(p) = self.pages.iter().position(|p| p.id == "notch") {
                     self.set_page(p);
                 }
@@ -1502,9 +1502,9 @@ impl App {
                 let reverted = model::notch_editor::discard_edit(&self.store);
                 self.store.clear_cache();
                 if reverted {
-                    self.changed("Preview cancelled — previous Notch configuration restored");
+                    self.changed("The notch is as it was before");
                 } else {
-                    self.set_status("No unsaved Notch preview changes to cancel".into(), true);
+                    self.set_status("Nothing to undo".into(), true);
                 }
                 if let Some(p) = self.pages.iter().position(|p| p.id == "notch") {
                     self.set_page(p);
@@ -2164,6 +2164,9 @@ impl App {
             return;
         }
         let changed = i != self.page || self.searching();
+        if i != self.page && self.pages[self.page].id == "notch_edit" {
+            model::notch_editor::apply_edit(); // what was changed there stays; the next visit starts a new Undo
+        }
         self.page = i;
         self.shown = None;
         match self.pages[i].id {
@@ -2173,10 +2176,8 @@ impl App {
                 crate::gamebar::refresh_async();
                 model::perf_stats::refresh_async();
             }
-            "notch_edit" => {
-            model::notch_editor::begin_edit(&self.store);
-        }
-        "storage" => {
+            "notch_edit" => model::notch_editor::begin_edit(&self.store),
+            "storage" => {
                 model::storage::ensure_drives();
                 if !model::storage::snapshot().scanned {
                     model::storage::scan_async();
@@ -2892,7 +2893,7 @@ impl App {
     /// In `Apps only` mode, desktop-shell-only hubs/pages stay hidden while Personalization, Apps, and Files stay accessible.
     fn nav(&self) -> (Vec<usize>, usize) {
         let apps_only = model::smart_preset_state(&self.store) == 2;
-        let hide_in_apps_only = |id: &str| matches!(id, "dock" | "notch" | "widgets");
+        let hide_in_apps_only = |id: &str| matches!(id, "dock" | "notch" | "notch_edit" | "widgets");
         let all: Vec<usize> = (0..self.pages.len())
             .filter(|i| model::hub_of(self.pages[*i].id).is_none() && !(apps_only && hide_in_apps_only(self.pages[*i].id)))
             .collect();

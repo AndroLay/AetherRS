@@ -1005,7 +1005,7 @@ fn page_id(id: &str) -> &str {
         "bars" | "desk" | "personalization" => "personal",
         "work" | "sys" => "pc",
         "taskbar" | "topbar" => "dock",
-        "island" => "notch",
+        "island" | "notifications" => "notch",
         "multitasking" => "windows",
         "cleanup" => "storage",
         "system-apps" => "apps",
@@ -1203,9 +1203,7 @@ pub fn run() -> i32 {
                     crate::gamebar::refresh_async();
                     model::perf_stats::refresh_async();
                 }
-                "notch_edit" => {
-                    model::notch_editor::begin_edit(&app.store);
-                }
+                "notch_edit" => model::notch_editor::begin_edit(&app.store),
                 "storage" => {
                     model::storage::ensure_drives();
                     if !model::storage::snapshot().scanned {

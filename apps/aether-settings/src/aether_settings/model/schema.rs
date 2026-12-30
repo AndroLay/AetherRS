@@ -1338,11 +1338,11 @@ fn all_pages() -> Vec<Page> {
             icon: '\u{E8BD}',
             tint: (124, 92, 246),
             section: 1,
-            title: "Notch / Island",
-            subtitle: "Media, notifications, visual style, and status at the top of the screen",
+            title: "Notch",
+            subtitle: "What it shows by itself, notifications, music, and full screen",
             items: vec![
-                act(Act::NotchEditEnter, "Edit Notch / Island", "Enter Notch Edit Mode with live preview, geometry, border, shadow, animation, and page manager").i('\u{E70F}').g("Visual editor"),
-                act(Act::NotchPreview, "Live preview on screen", "Open or toggle the live Notch preview without overwriting saved settings").i('\u{E890}').g("Visual editor"),
+                act(Act::OpenPage("notch_edit"), "Notch look", "Shape, size, colors, animation, pages, and cards").i('\u{E790}').g("Look"),
+                act(Act::NotchEditEnter, "Edit Notch", "Change it on the screen itself, and drag its pages and cards").i('\u{E70F}').g("Look"),
                 t("shell", "notch", "Notch", "Show the notch at the top of the screen", true).i('\u{E8BD}').g("General"),
                 notch_flag(&notch_look::HUD, "Show it for a moment when they change").i('\u{E767}').g("General"),
                 item("shell", "hudstyle", "How volume and brightness look", "In the notch, or in a place of their own. Without a notch they always have their own", Kind::Choice {
@@ -1356,40 +1356,6 @@ fn all_pages() -> Vec<Page> {
                 .i('\u{E8A7}')
                 .g("General"),
                 notch(notch_flag(&notch_look::ALWAYS, "Keep the notch line on screen instead of hiding it")).i('\u{E7B3}').g("General"),
-                notch(notch_num(&notch_look::SIZE, "Of everything in the notch")).i('\u{E740}').g("Look"),
-                notch(notch_pick(&notch_look::SHAPE, "An island floats below the edge, a notch hangs from it"))
-                .i('\u{E744}')
-                .g("Look"),
-                notch_num(&notch_look::CORNERS, "0 is square").i('\u{E8D7}').g("Look").req("shell", "notchshape", "2", "0"),
-                notch(notch_pick(&notch_look::ACCENTS, "For progress, buttons, and signs. Empty follows AetherRS"))
-                    .look(Look::Swatches)
-                    .i('\u{E790}')
-                    .g("Look"),
-                act(Act::NotchAccent, "Own accent color for the notch", "Any color you like").i('\u{E790}').g("Look"),
-                act(Act::NotchColor, "Own background color for the notch", "Any color you like").i('\u{E790}').g("Look"),
-                notch(notch_pick(&notch_look::STYLE, "How the notch background looks"))
-                .i('\u{E790}')
-                .g("Look"),
-                notch_pick(&notch_look::BACKS, "Used when the background is set to Custom color")
-                .look(Look::Swatches)
-                .i('\u{E771}')
-                .g("Look")
-                .req("shell", "notchstyle", "4", "0"),
-                notch(notch_num(&notch_look::OPACITY, "Lower is more see-through"))
-                    .i('\u{EB42}')
-                    .g("Look"),
-                notch(t("shell", "npage_home", "Main page", "Right-click a page in the notch to move it. The first one opens first", true)).i('\u{E80F}').g("Pages"),
-                notch(t("shell", "npage_downloads", "Downloads", "", true)).i('\u{E896}').g("Pages"),
-                notch(t("shell", "npage_shelf", "Shelf", "Drop files here and take them out somewhere else", true)).i('\u{E8B7}').g("Pages"),
-                notch(t("shell", "npage_timer", "Timer", "", true)).i('\u{E916}').g("Pages"),
-                notch(t("shell", "npage_notes", "Notes", "", true)).i('\u{E70B}').g("Pages"),
-                notch(t("shell", "npage_notifications", "Notifications", "", true)).i('\u{EA8F}').g("Pages"),
-                notch(t("shell", "npage_calendar", "Calendar", "", true)).i('\u{E787}').g("Pages"),
-                notch(t("shell", "ncard_clock", "Greeting and time", "Fewer cards make the notch smaller. Right-click a card to move it", true)).i('\u{E823}').g("On the main page"),
-                notch(t("shell", "ncard_media", "Music", "", true)).i('\u{E8D6}').g("On the main page"),
-                notch(t("shell", "ncard_timer", "Focus timer", "", true)).i('\u{E916}').g("On the main page"),
-                notch(t("shell", "ncard_system", "System", "Processor, memory, network, and volume", true)).i('\u{E950}').g("On the main page"),
-                notch(notch_flag(&notch_look::NOTE, "A line to write something down")).i('\u{E70B}').g("On the main page"),
                 notch(notch_flag(&notch_look::LIVE, "Off: music only appears when you open the notch")).i('\u{E8D6}').g("Media"),
                 notch(notch_flag(&notch_look::BRIEF, "Show media when the track changes, then hide it")).i('\u{E916}').g("Media").req("shell", "notchlive", "1", "0"),
                 notch(notch_flag(&notch_look::COMPACT, "Hide the track title")).i('\u{E73F}').g("Media"),
@@ -1452,60 +1418,56 @@ fn all_pages() -> Vec<Page> {
         },
         Page {
             id: "notch_edit",
-            icon: '\u{E70F}',
+            icon: '\u{E790}',
             tint: (124, 92, 246),
             section: 1,
-            title: "Notch / Island Edit Mode",
-            subtitle: "Live preview editor for shape, size, alignment, corners, border, shadow, animation, widgets, and pages",
+            title: "Notch look",
+            subtitle: "Shape, size, colors, animation, pages, and cards",
             items: vec![
-                act(Act::NotchPreview, "Live preview on screen", "Show or hide the live Notch preview while editing").i('\u{E890}').g("Edit session"),
-                act(Act::NotchEditApply, "Apply & save changes", "Commit your current Notch layout and style changes").i('\u{E73E}').g("Edit session"),
-                act(Act::NotchEditCancel, "Cancel & restore previous config", "Discard all preview changes and restore your active Notch configuration").i('\u{E711}').g("Edit session"),
-                notch(notch_pick(&notch_look::SHAPE, "Island floats below the edge, Notch hangs from it, Rectangle uses custom corners"))
-                .i('\u{E744}')
-                .g("Geometry & placement"),
-                notch(notch_num(&notch_look::SIZE, "Scales all content inside the notch")).i('\u{E740}').g("Geometry & placement"),
-                notch(notch_num(&notch_look::WIDTH, "Horizontal width of the expanded notch")).i('\u{E76F}').g("Geometry & placement"),
-                notch(notch_num(&notch_look::HEIGHT, "Vertical height of the expanded notch")).i('\u{E74A}').g("Geometry & placement"),
-                notch(notch_pick(&notch_look::ALIGN, "Horizontal anchor along the top edge"))
-                .i('\u{E8E4}')
-                .g("Geometry & placement"),
-                notch(notch_num(&notch_look::TOP, "Vertical offset from the top screen edge (Island shape)")).i('\u{E74A}').g("Geometry & placement"),
-                notch(notch_num(&notch_look::CORNERS, "0 is square, higher values are rounder")).i('\u{E8D7}').g("Geometry & placement"),
-                notch(notch_num(&notch_look::PAD, "Inner padding around notch cards")).i('\u{E8AB}').g("Geometry & placement"),
-                notch(notch_num(&notch_look::GAP, "Gap between cards inside the notch")).i('\u{E8AB}').g("Geometry & placement"),
-                notch(notch_pick(&notch_look::STYLE, "How the notch surface looks"))
-                .i('\u{E790}')
-                .g("Surface, border & motion"),
-                act(Act::NotchColor, "Custom background color", "Pick any color for the notch background").i('\u{E790}').g("Surface, border & motion"),
-                act(Act::NotchAccent, "Custom accent color", "Pick any accent color for notch buttons and progress").i('\u{EF3C}').g("Surface, border & motion"),
-                notch(notch_num(&notch_look::OPACITY, "Lower is more see-through")).i('\u{EB42}').g("Surface, border & motion"),
-                notch(notch_pick(&notch_look::BORDER, "Outline drawn around the notch edge"))
-                .i('\u{E8D7}')
-                .g("Surface, border & motion"),
-                notch(notch_num(&notch_look::SHADOW, "Depth shadow behind the expanded notch")).i('\u{E706}').g("Surface, border & motion"),
-                notch(notch_pick(&notch_look::MOTION, "Motion feel when expanding or collapsing"))
-                .i('\u{E8B1}')
-                .g("Surface, border & motion"),
-                notch(notch_num(&notch_look::TEXT, "Text size scaling inside notch cards")).i('\u{E8D2}').g("Typography & icons"),
-                notch(notch_pick(&notch_look::ICONS, "Icon density inside the notch bar and cards"))
-                .i('\u{E8A3}')
-                .g("Typography & icons"),
-                notch(t("shell", "ncard_clock", "Clock & greeting widget", "Show time and greeting on the main page", true)).i('\u{E823}').g("Widget placement"),
-                notch(t("shell", "ncard_media", "Music widget", "Show media playback and lyrics", true)).i('\u{E8D6}').g("Widget placement"),
-                notch(t("shell", "ncard_timer", "Focus timer widget", "Show Pomodoro focus timer card", true)).i('\u{E916}').g("Widget placement"),
-                notch(t("shell", "ncard_system", "System widget", "Show CPU, RAM, network, and volume controls", true)).i('\u{E950}').g("Widget placement"),
-                notch(notch_flag(&notch_look::NOTE, "Show single-line quick note input")).i('\u{E70B}').g("Widget placement"),
-                notch(t("shell", "npage_home", "Main page", "Show the primary overview page in the Notch tab bar", true)).i('\u{E80F}').g("Notch pages"),
-                notch(t("shell", "npage_downloads", "Downloads page", "Show live download cards and recent downloaded files", true)).i('\u{E896}').g("Notch pages"),
-                notch(t("shell", "npage_notifications", "Notifications page", "Show recent Windows & AetherRS notifications", true)).i('\u{EA8F}').g("Notch pages"),
-                notch(t("shell", "npage_notes", "Quick notes page", "Show quick note input and editable notes list", true)).i('\u{E70B}').g("Notch pages"),
-                notch(t("shell", "npage_calendar", "Calendar page", "Show upcoming schedule and daily calendar view", true)).i('\u{E787}').g("Notch pages"),
-                notch(t("shell", "npage_timer", "Focus timer page", "Show Pomodoro and focus timer page", true)).i('\u{E916}').g("Notch pages"),
-                notch(t("shell", "npage_shelf", "File shelf page", "Show temporary drag-and-drop file shelf", true)).i('\u{E8B7}').g("Notch pages"),
-                act(Act::NotchPageReorder, "Reorder pages", "Move a notch page earlier or later in the tab bar").i('\u{E8CB}').g("Notch pages"),
-                act(Act::NotchPageRename, "Rename a page", "Set a custom label for any notch page").i('\u{E8AC}').g("Notch pages"),
-                act(Act::NotchResetDefault, "Reset Notch to default", "Restore default Notch shape, colors, spacing, and pages").i('\u{E777}').g("Edit session"),
+                act(Act::NotchEditEnter, "Edit Notch", "Change it on the screen itself, and drag its pages and cards").i('\u{E70F}').g("On the screen"),
+                act(Act::NotchPreview, "Show the notch", "Opens or closes it, to see what changes").i('\u{E890}').g("On the screen"),
+                notch(notch_pick(&notch_look::SHAPE, "How it sits at the top of the screen")).i('\u{E744}').g("Shape and place"),
+                notch(notch_pick(&notch_look::ALIGN, "Where along the top edge")).i('\u{E8E4}').g("Shape and place"),
+                notch(notch_num(&notch_look::SIZE, "Of everything in the notch")).i('\u{E740}').g("Shape and place"),
+                notch(notch_num(&notch_look::WIDTH, "Of the open notch")).i('\u{E76F}').g("Shape and place"),
+                notch(notch_num(&notch_look::HEIGHT, "Of the open notch")).i('\u{E74A}').g("Shape and place"),
+                notch_num(&notch_look::TOP, "Distance of a floating notch to the edge").i('\u{E74A}').g("Shape and place").req("shell", "notchshape", "0", "0"),
+                notch(notch_num(&notch_look::CORNERS, "0 is square, higher values are rounder")).i('\u{E8D7}').g("Shape and place"),
+                notch(notch_num(&notch_look::PAD, "Between the edge and the cards")).i('\u{E8AB}').g("Shape and place"),
+                notch(notch_num(&notch_look::GAP, "From card to card")).i('\u{E8AB}').g("Shape and place"),
+                notch(notch_pick(&notch_look::STYLE, "How the notch background looks")).i('\u{E790}').g("Colors and motion"),
+                notch_pick(&notch_look::BACKS, "Used when the background is set to Custom")
+                    .look(Look::Swatches)
+                    .i('\u{E771}')
+                    .g("Colors and motion")
+                    .req("shell", "notchstyle", "4", "0"),
+                act(Act::NotchColor, "Own background color for the notch", "Any color you like").i('\u{E790}').g("Colors and motion"),
+                notch(notch_num(&notch_look::OPACITY, "Lower is more see-through. Where text would be hard to read, the notch is drawn a little stronger")).i('\u{EB42}').g("Colors and motion"),
+                notch(notch_pick(&notch_look::ACCENTS, "For progress, buttons, and signs")).look(Look::Swatches).i('\u{EF3C}').g("Colors and motion"),
+                act(Act::NotchAccent, "Own accent color for the notch", "Any color you like").i('\u{EF3C}').g("Colors and motion"),
+                notch(notch_pick(&notch_look::BORDER, "A line around the notch")).i('\u{E8D7}').g("Colors and motion"),
+                notch(notch_num(&notch_look::SHADOW, "Behind the open notch")).i('\u{E706}').g("Colors and motion"),
+                notch(notch_pick(&notch_look::MOTION, "How it opens and closes")).i('\u{E8B1}').g("Colors and motion"),
+                notch(notch_num(&notch_look::TEXT, "Of all text in the notch")).i('\u{E8D2}').g("Text and icons"),
+                notch(notch_pick(&notch_look::ICONS, "Of the signs in the bar and on the cards")).i('\u{E8A3}').g("Text and icons"),
+                notch(t("shell", "ncard_clock", "Greeting and time", "Fewer cards make the notch smaller. Right-click a card to move it", true)).i('\u{E823}').g("On the main page"),
+                notch(t("shell", "ncard_media", "Music", "", true)).i('\u{E8D6}').g("On the main page"),
+                notch(t("shell", "ncard_timer", "Focus timer", "", true)).i('\u{E916}').g("On the main page"),
+                notch(t("shell", "ncard_system", "System", "Processor, memory, network, and volume", true)).i('\u{E950}').g("On the main page"),
+                notch(notch_flag(&notch_look::NOTE, "A line to write something down")).i('\u{E70B}').g("On the main page"),
+                notch(t("shell", "npage_home", "Home", "Right-click a page in the notch to move it. The first one opens first", true)).i('\u{E80F}').g("Pages"),
+                notch(t("shell", "npage_downloads", "Downloads", "", true)).i('\u{E896}').g("Pages"),
+                notch(t("shell", "npage_shelf", "Shelf", "Drop files here and take them out somewhere else", true)).i('\u{E8B7}').g("Pages"),
+                notch(t("shell", "npage_timer", "Timer", "", true)).i('\u{E916}').g("Pages"),
+                notch(t("shell", "npage_notes", "Notes", "", true)).i('\u{E70B}').g("Pages"),
+                notch(t("shell", "npage_notifications", "Notifications", "", true)).i('\u{EA8F}').g("Pages"),
+                notch(t("shell", "npage_calendar", "Calendar", "", true)).i('\u{E787}').g("Pages"),
+                notch(t("shell", "npage_custom", "Custom", "A page with the cards you choose in Edit Notch", false)).i('\u{E710}').g("Pages"),
+                act(Act::NotchPageReorder, "Reorder pages", "Move a notch page earlier or later in the tab bar").i('\u{E8CB}').g("Pages"),
+                act(Act::NotchPageRename, "Rename a page", "Set a custom label for any notch page").i('\u{E8AC}').g("Pages"),
+                act(Act::NotchEditApply, "Keep the changes", "They are saved already; this closes the page").i('\u{E73E}').g("When you are done"),
+                act(Act::NotchEditCancel, "Undo the changes", "Back to how the notch was when you opened this page").i('\u{E711}').g("When you are done"),
+                act(Act::NotchResetDefault, "Reset Notch to default", "Restore default Notch shape, colors, spacing, and pages").i('\u{E777}').g("When you are done"),
             ],
         },
         Page {
@@ -3227,6 +3189,18 @@ pub fn matches(page: &Page, it: &Item, query: &str) -> bool {
 #[cfg(test)]
 mod search_consistency_tests {
     use super::*;
+
+    #[test]
+    fn each_choice_of_the_notch_is_in_one_place() {
+        let all = pages();
+        let find = |id: &str| all.iter().find(|p| p.id == id).unwrap();
+        let keys = |id: &str| find(id).items.iter().map(|i| i.key).filter(|k| !k.is_empty()).collect::<Vec<_>>();
+        let (does, looks) = (keys("notch"), keys("notch_edit"));
+        assert!(does.iter().all(|k| !notch_look::KEYS.contains(k)), "a look on the page for behavior: {does:?}");
+        assert!(looks.iter().all(|k| notch_look::KEYS.contains(k)), "Undo and Reset don't know it: {looks:?}");
+        let page = find("notch_edit");
+        assert!(page.items.iter().any(|i| i.key == "notchstyle" && matches(page, i, "notch color")));
+    }
 
     #[test]
     fn search_background_and_language_resolve_to_owning_pages() {

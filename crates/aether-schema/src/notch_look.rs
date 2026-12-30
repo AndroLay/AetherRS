@@ -145,7 +145,7 @@ pub const PAGES: [(&str, &str); 8] = [
 ];
 
 /// Cards of the main page, in the order they have at first: `ncard_<name>`, and what they are called.
-pub const CARDS: [(&str, &str); 4] = [("clock", "Clock"), ("media", "Music"), ("timer", "Timer"), ("system", "System")];
+pub const CARDS: [(&str, &str); 4] = [("clock", "Greeting and time"), ("media", "Music"), ("timer", "Focus timer"), ("system", "System")];
 
 /// Everything that arranging the notch can change. Reset, Undo and Cancel work with this list.
 pub const KEYS: &[&str] = &[

@@ -52,7 +52,7 @@ const COME_IN_MS: f32 = 240.0;
 /// How an AetherRS module lives next to its Windows counterpart (index = `ModuleMode::as_index`).
 const MODE_LABELS: [&str; 2] = ["Replaces Windows", "Side by side"];
 /// Pages that show the small desktop.
-const STAGED: [&str; 6] = ["appearance", "background", "themes", "dock", "notch", "widgets"];
+const STAGED: [&str; 7] = ["appearance", "background", "themes", "dock", "notch", "notch_edit", "widgets"];
 /// One picture of the gallery, and the room between two.
 const PIC_H: f32 = 78.0;
 const PIC_GAP: f32 = 12.0;

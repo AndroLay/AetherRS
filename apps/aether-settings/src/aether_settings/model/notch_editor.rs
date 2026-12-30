@@ -11,11 +11,6 @@ pub use aether_schema::notch_look::{KEYS as NOTCH_KEYS, PAGES as PAGE_IDS};
 
 static SNAPSHOT: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
 
-/// True while Notch Edit Mode has an active revertible snapshot.
-pub fn is_editing() -> bool {
-    SNAPSHOT.lock().unwrap_or_else(|e| e.into_inner()).is_some()
-}
-
 /// Capture the active Notch configuration before entering Notch Edit Mode so Preview/Edit never
 /// permanently overwrites the user's active configuration unless they click Apply.
 pub fn begin_edit(store: &Store) {
