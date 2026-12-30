@@ -689,6 +689,7 @@ fn tools_devices(q: &Json) -> Outcome {
 
 fn calendar_upcoming(q: &Json) -> Outcome {
     use aether_ical::{parse_ics, CalDate, CalEvent};
+    use aether_shell_core::agenda::linked;
     let dir = crate::ini::install_dir();
     // SAFETY: reads local wall-clock time into a value struct.
     let st = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
@@ -697,37 +698,10 @@ fn calendar_upcoming(q: &Json) -> Outcome {
     let now_min = st.wHour * 60 + st.wMinute;
 
     let mut events: Vec<CalEvent> = Vec::new();
-    if let Ok(ics) = std::fs::read_to_string(dir.join("cal_cache.ics")) {
+    if let Some(ics) = linked::links_text(&dir) {
         events.extend(parse_ics(&ics, &aether_core::local_time::ahead, today, tomorrow));
     }
-    if let Ok(tsv) = std::fs::read_to_string(dir.join("cal_oauth_cache.tsv")) {
-        for line in tsv.lines() {
-            let p: Vec<&str> = line.split('\t').collect();
-            if p.len() < 10 {
-                continue;
-            }
-            let (Ok(y), Ok(m), Ok(d), Ok(sm), Ok(em)) = (
-                p[2].parse::<i32>(),
-                p[3].parse::<u8>(),
-                p[4].parse::<u8>(),
-                p[5].parse::<u16>(),
-                p[6].parse::<u16>(),
-            ) else {
-                continue;
-            };
-            events.push(CalEvent {
-                uid: p[0].to_string(),
-                title: p[1].to_string(),
-                date: CalDate::new(y, m, d),
-                start_min: sm,
-                end_min: em,
-                all_day: p[7] == "1",
-                part: 0,
-                location: p[8].to_string(),
-                meeting_url: if p[9].is_empty() { None } else { Some(p[9].to_string()) },
-            });
-        }
-    }
+    events.extend(linked::load_accounts(&dir.join(linked::ACCOUNTS)));
     events.sort_few_by_key(|e| (e.date.year, e.date.month, e.date.day, !e.all_day, e.start_min));
     let max = limit(q, 10);
     let rows = events

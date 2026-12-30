@@ -3,6 +3,8 @@
 
 mod data;
 mod drag;
+mod files;
+mod find;
 mod form;
 mod hours;
 mod keys;
@@ -14,6 +16,7 @@ mod side;
 mod tasks;
 mod top;
 mod when;
+mod year;
 
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
@@ -53,11 +56,14 @@ enum Undo {
     /// Tasks, and where they were in the list.
     Tasks(Vec<(usize, Task)>),
     DropTask(String),
+    /// Events that came from a file, and the calendar that was made for them.
+    Import(Vec<String>, Option<String>),
 }
 
 pub struct App {
     data: Data,
     linked: Arc<Mutex<Option<Vec<Entry>>>>,
+    file: Arc<Mutex<Option<files::Done>>>,
     view: View,
     /// The chosen day, and the month in the small calendar.
     day: i64,
@@ -80,6 +86,8 @@ pub struct App {
     hour: f32,
     /// The hours were just opened: show the morning.
     morning: bool,
+    /// A minute of the day that shall be seen.
+    see: Option<i64>,
     /// Where the keyboard is, and whether it was used last.
     focus: Option<Hit>,
     keyboard: bool,
@@ -107,6 +115,7 @@ impl App {
         let mut app = Self {
             data: Data::default(),
             linked: Arc::default(),
+            file: Arc::default(),
             view: View::Month,
             day,
             small: when::month_of(day, 0),
@@ -124,6 +133,7 @@ impl App {
             scroll: ScrollArea::new(ScrollMode::OverlayAutoHide),
             hour: 60.0,
             morning: true,
+            see: None,
             focus: None,
             keyboard: false,
             pointer: (-1.0, -1.0),
@@ -145,6 +155,11 @@ impl App {
 
     fn day_month(&self) -> i64 {
         when::month_of(self.day, 0)
+    }
+
+    /// A day or a week, hour by hour.
+    fn by_hours(&self) -> bool {
+        matches!(self.view, View::Day | View::Week)
     }
 
     fn title(&self, of: Of) -> String {
@@ -200,6 +215,7 @@ impl App {
             self.focus = None;
         }
         self.again();
+        self.find_again();
     }
 
     fn read_linked(&self, window: HWND) {
@@ -217,7 +233,12 @@ impl App {
 
     /// Counts again what is in the picture.
     fn again(&mut self) {
+        let year = CalDate::from_epoch_days(self.small).year;
+        let (first, days) = data::days_of_year(year);
+        let whole = self.data.times(first, first + days - 1);
+        self.year = self.data.fill(&whole, year);
         let (from, to) = match self.view {
+            View::Year => (first, first + days - 1),
             View::Month => {
                 let (first, weeks) = month::weeks(self.day_month(), self.week_start);
                 (first, first + weeks * 7 - 1)
@@ -227,16 +248,15 @@ impl App {
                 (first, first + i64::from(days) - 1)
             }
         };
-        self.times = self.data.times(from, to);
+        self.times = if self.view == View::Year { whole } else { self.data.times(from, to) };
         self.soon = self.data.times(self.today + 1, self.today + 1);
         self.soon.truncate(2);
         // The numbers of the events are others now. Until the next picture nothing may be taken for another one.
         self.drag = None;
-        self.hits.iter_mut().filter(|(_, h)| matches!(h, Hit::Event(_) | Hit::End(_) | Hit::Done(_) | Hit::Soon(_))).for_each(|(r, _)| *r = Rect::default());
+        self.hits.iter_mut().filter(|(_, h)| matches!(h, Hit::Event(_) | Hit::End(_) | Hit::Done(_) | Hit::Soon(_) | Hit::Found(_))).for_each(|(r, _)| *r = Rect::default());
         if matches!(self.focus, Some(Hit::Event(_) | Hit::Soon(_))) {
             self.focus = None;
         }
-        self.year = self.data.year(CalDate::from_epoch_days(self.small).year);
     }
 
     fn go(&mut self, day: i64) {
@@ -259,6 +279,7 @@ impl App {
             View::Day => self.day + by,
             View::Week => self.day + by * 7,
             View::Month => when::same_day_in(self.day, when::month_of(self.day, by as i32)),
+            View::Year => when::same_day_in(self.day, when::month_of(self.day, by as i32 * 12)),
         };
         self.go(day);
     }
@@ -356,6 +377,8 @@ impl App {
                     }
                 }
             }
+            Over::Find(_) => self.open_found(0, fx),
+            Over::Import(_) => self.import(fx),
             Over::Calendar(c) => {
                 let mut name = c.name.trim().to_string();
                 let always = c.id.as_deref().filter(|id| id.is_empty() || *id == LINKED);
@@ -415,7 +438,7 @@ impl App {
         match self.undo.take() {
             Some(Undo::Put(e)) => {
                 let day = e.start.div_euclid(1440);
-                if self.write(None, "Undone", |a| a.save_event(*e)) && self.view != View::Month {
+                if self.write(None, "Undone", |a| a.save_event(*e)) && self.by_hours() {
                     self.go(day);
                 }
             }
@@ -432,6 +455,7 @@ impl App {
             }
             Some(Undo::Tasks(old)) => self.undo_tasks(old),
             Some(Undo::DropTask(id)) => self.drop_task(&id),
+            Some(Undo::Import(uids, calendar)) => self.undo_import(&uids, calendar.as_deref()),
             None => {}
         }
     }
@@ -454,6 +478,7 @@ impl App {
                 if std::process::Command::new(exe).arg("--page=calendar").spawn().is_err() {
                     self.say("The Settings could not be opened");
                 }
+                self.close(fx);
             }
             Hit::MonthBefore | Hit::MonthAfter => {
                 let by = if hit == Hit::MonthAfter { 1 } else { -1 };
@@ -467,9 +492,20 @@ impl App {
                 }
             }
             Hit::SmallDay(day) | Hit::Day(day) => self.go(day),
-            Hit::OfYear(month) => {
+            Hit::Search => self.begin_find(fx),
+            Hit::Found(i) => self.open_found(i, fx),
+            Hit::Menu => {
+                self.over = Over::Menu;
+                self.focus = None;
+            }
+            Hit::Import => self.ask_import(ctx.hwnd, fx),
+            Hit::Export => self.ask_export(ctx.hwnd, fx),
+            Hit::OfYear(month) | Hit::OpenMonth(month) => {
                 let year = CalDate::from_epoch_days(self.small).year;
                 self.go(when::same_day_in(self.day, CalDate::new(year, month, 1).to_epoch_days()));
+                if matches!(hit, Hit::OpenMonth(_)) {
+                    self.look_at(View::Month);
+                }
             }
             Hit::ShowCalendar(i) => {
                 let Some(id) = self.data.calendars.get(i).map(|c| c.id.clone()) else { return };
@@ -491,8 +527,11 @@ impl App {
                 self.name(fx);
             }
             Hit::Event(i) | Hit::End(i) => self.open_event(i, fx),
-            Hit::More(day) => {
+            Hit::More(day) | Hit::YearDay(day) => {
                 let near = self.hits.iter().find(|(_, h)| *h == hit).map_or(Rect::default(), |(r, _)| *r);
+                if matches!(hit, Hit::YearDay(_)) {
+                    self.go(day);
+                }
                 // The hours show only their own days.
                 self.over = Over::Day(day, near);
                 self.focus = Some(Hit::OpenDay(day));
@@ -540,6 +579,7 @@ impl App {
                     self.put_event(&m, i == 1);
                 }
             }
+            Hit::Choose(line) if matches!(self.over, Over::Import(_)) => self.import_into(line),
             _ => self.act_in_form(hit, fx),
         }
     }
@@ -623,7 +663,7 @@ impl App {
             self.again();
             fx.push(Effect::Redraw);
         }
-        if minute != self.minute && self.view != View::Month {
+        if minute != self.minute && self.by_hours() {
             fx.push(Effect::Redraw);
         }
         self.minute = minute;
@@ -680,6 +720,7 @@ impl AetherApp for App {
                     }
                     Over::Calendar(c) => (c.name, c.error) = (text, None),
                     Over::Task(f) => f.typed(id, text),
+                    Over::Find(_) => self.find(text),
                     _ if id == tasks::ADD => self.panel.adding = text,
                     _ => {}
                 }
@@ -725,6 +766,11 @@ impl AetherApp for App {
                     fx.push(Effect::Redraw);
                 }
             }
+            UiEvent::WorkerWake(files::FILE_DONE) => {
+                self.file_done(fx);
+                self.wake(fx);
+                fx.push(Effect::Redraw);
+            }
             UiEvent::ThemeChanged => {
                 // Other settings of Windows come with the same message.
                 self.week_start = when::week_start();
@@ -742,7 +788,7 @@ impl AetherApp for App {
         let body = self.body(ctx);
         let (list, high) = tasks::seen(self, ctx.size);
         self.panel.scroll.set_bounds(list, high);
-        if self.view != View::Month {
+        if self.by_hours() {
             let at = hours::places(self, body);
             self.scroll.set_bounds(at.hours, hours::high(self));
             if std::mem::take(&mut self.morning) {
@@ -751,6 +797,9 @@ impl AetherApp for App {
                 let today = (at.first..at.first + i64::from(at.days)).contains(&self.today);
                 let top = if today && now > 480.0 + seen * 0.8 { now - seen * 0.5 } else if today { now.min(540.0) - 60.0 } else { 480.0 };
                 self.scroll.jump_y(top.max(0.0) * self.hour / 60.0);
+            }
+            if let Some(minute) = self.see.take() {
+                self.scroll.jump_y((minute as f32 / 60.0 * self.hour - at.hours.h * 0.3).max(0.0));
             }
         }
         let covered = !matches!(self.over, Over::None) || self.drag.as_ref().is_some_and(|d| d.on);
@@ -763,6 +812,7 @@ impl AetherApp for App {
         tasks::draw(&mut p, self, ctx.size);
         match self.view {
             View::Month => month::draw(&mut p, self, body),
+            View::Year => year::draw(&mut p, self, body),
             View::Day | View::Week => hours::draw(&mut p, self, body),
         }
         top::toast(&mut p, self, ctx.size);
@@ -782,7 +832,7 @@ impl AetherApp for App {
     fn spoken(&self, ctx: &WindowCtx) -> Vec<Item> {
         let role = |h: Hit| match (h, &self.over) {
             (Hit::View(v), _) => Role::Choice(v == self.view),
-            (Hit::SmallDay(d) | Hit::Day(d), _) => Role::Choice(d == self.day),
+            (Hit::SmallDay(d) | Hit::Day(d) | Hit::YearDay(d), _) => Role::Choice(d == self.day),
             (Hit::ShowCalendar(i), _) => Role::Switch(self.data.calendars.get(i).is_some_and(|c| c.shown)),
             (Hit::AllDay, Over::Form(f)) => Role::Switch(f.draft.all_day),
             (Hit::Remind(i), Over::Form(f)) => Role::Switch(f.draft.remind[i]),
@@ -796,6 +846,7 @@ impl AetherApp for App {
             (Hit::List(list), Over::Task(f)) => Role::Choice(list == f.draft.list),
             (Hit::List(list), _) => Role::Choice(list == self.panel.list),
             (Hit::Length(i), Over::Task(f)) => Role::Choice(form::LENGTHS[i] == i64::from(f.draft.minutes)),
+            (Hit::Choose(line), Over::Import(_)) => Role::Choice(self.goes_to(line)),
             (Hit::High, Over::Task(f)) => Role::Switch(f.draft.high),
             _ => Role::Button,
         };

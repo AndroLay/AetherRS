@@ -15,6 +15,7 @@ pub enum View {
     Day,
     Week,
     Month,
+    Year,
 }
 
 /// What can be made in the window for something new.
@@ -34,6 +35,13 @@ pub enum Hit {
     View(View),
     NewEvent,
     Settings,
+    Search,
+    /// Which of what was found.
+    Found(usize),
+    /// The menu of the window, and what is in it.
+    Menu,
+    Import,
+    Export,
     /// Months of the small calendar.
     MonthBefore,
     MonthAfter,
@@ -41,6 +49,9 @@ pub enum Hit {
     SmallDay(i64),
     /// A month of the year, 1 to 12.
     OfYear(u8),
+    /// The same in the view of a year: it opens the month.
+    OpenMonth(u8),
+    YearDay(i64),
     ShowCalendar(usize),
     EditCalendar(usize),
     AddCalendar,
@@ -99,7 +110,8 @@ impl Hit {
             Hit::Next => "Next",
             Hit::MonthBefore => "Previous month",
             Hit::MonthAfter => "Next month",
-            Hit::Settings => "Calendar settings",
+            Hit::Search => "Search",
+            Hit::Menu => "More options",
             Hit::EditCalendar(_) => "Edit calendar",
             Hit::NewEvent => "New event",
             Hit::Close | Hit::Outside => "Close",

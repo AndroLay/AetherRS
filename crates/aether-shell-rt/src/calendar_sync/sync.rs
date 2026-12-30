@@ -8,6 +8,7 @@ use super::{
     today_and_min,
 };
 use super::files::*;
+use aether_shell_core::agenda::linked::{load_accounts, save_accounts, ACCOUNTS};
 use super::store::merged;
 
 static SIGNIN_GEN: AtomicU64 = AtomicU64::new(0);
@@ -49,7 +50,7 @@ pub fn load_cached_in(dir: &std::path::Path) {
         Vec::new()
     };
     let cached_oauth = if !oauth_accts.is_empty() {
-        load_oauth_cache(&dir.join("cal_oauth_cache.tsv"))
+        load_accounts(&dir.join(ACCOUNTS))
     } else {
         Vec::new()
     };
@@ -256,14 +257,16 @@ pub fn sync_async() {
         let (oauth_events, oauth_labels, whole) =
             crate::cal_oauth::fetch_all_oauth_events(&dir, win_a, win_b, off);
         if whole {
-            let _last_word = ACCOUNT_CACHE.lock();
-            if STORE.lock().is_ok_and(|s| s.signed_out == number) {
-                // Also when nothing is left: the last event was deleted.
-                save_oauth_cache(&oauth_cache_path, &oauth_events);
+            let last_word = ACCOUNT_CACHE.lock();
+            // Also when nothing is left: the last event was deleted.
+            let changed = STORE.lock().is_ok_and(|s| s.signed_out == number) && save_accounts(&oauth_cache_path, &oauth_events);
+            drop(last_word);
+            if changed {
+                aether_shell_core::agenda::say_changed();
             }
         }
         let use_oauth = if !whole && oauth_events.is_empty() {
-            load_oauth_cache(&oauth_cache_path)
+            load_accounts(&oauth_cache_path)
         } else {
             oauth_events
         };
@@ -359,5 +362,6 @@ pub fn sign_out_all() {
         let _last_word = ACCOUNT_CACHE.lock();
         let _ = std::fs::remove_file(oauth_cache_file_path());
     }
+    aether_shell_core::agenda::say_changed();
     sync_async();
 }

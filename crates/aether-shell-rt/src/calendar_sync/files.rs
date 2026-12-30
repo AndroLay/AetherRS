@@ -1,7 +1,6 @@
 //! The files next to settings.ini: the list of calendars, and what was fetched last.
 
 use std::path::PathBuf;
-use aether_ical::{CalDate, CalEvent};
 use crate::session::DIR;
 
 pub const CALENDARS_TEMPLATE: &str = "\
@@ -31,7 +30,7 @@ pub(super) fn cache_file_path() -> PathBuf {
 }
 
 pub(super) fn oauth_cache_file_path() -> PathBuf {
-    calendars_file_path().with_file_name("cal_oauth_cache.tsv")
+    calendars_file_path().with_file_name(aether_shell_core::agenda::linked::ACCOUNTS)
 }
 
 pub(super) fn data_dir_path() -> PathBuf {
@@ -43,67 +42,6 @@ pub(super) fn data_dir_path() -> PathBuf {
 
 pub fn ensure_oauth_config_file() -> PathBuf {
     crate::cal_oauth::ensure_oauth_config_file(&data_dir_path())
-}
-
-pub(super) fn save_oauth_cache(path: &PathBuf, events: &[CalEvent]) {
-    if events.is_empty() {
-        let _ = std::fs::remove_file(path);
-        return;
-    }
-    let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
-    let mut out = String::new();
-    for ev in events {
-        let url = ev.meeting_url.as_deref().unwrap_or("");
-        out.push_str(&format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
-            clean(&ev.uid),
-            clean(&ev.title),
-            ev.date.year,
-            ev.date.month,
-            ev.date.day,
-            ev.start_min,
-            ev.end_min,
-            if ev.all_day { 1 } else { 0 },
-            clean(&ev.location),
-            clean(url),
-            ev.part,
-        ));
-    }
-    let _ = std::fs::write(path, out);
-}
-
-pub(super) fn load_oauth_cache(path: &PathBuf) -> Vec<CalEvent> {
-    let Ok(txt) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for line in txt.lines() {
-        let p: Vec<&str> = line.split('\t').collect();
-        if p.len() < 10 {
-            continue;
-        }
-        let (Ok(y), Ok(m), Ok(d), Ok(sm), Ok(em)) = (
-            p[2].parse::<i32>(),
-            p[3].parse::<u8>(),
-            p[4].parse::<u8>(),
-            p[5].parse::<u16>(),
-            p[6].parse::<u16>(),
-        ) else {
-            continue;
-        };
-        out.push(CalEvent {
-            uid: p[0].to_string(),
-            title: p[1].to_string(),
-            date: CalDate::new(y, m, d),
-            start_min: sm,
-            end_min: em,
-            all_day: p[7] == "1",
-            part: p.get(10).and_then(|part| part.parse().ok()).unwrap_or(0),
-            location: p[8].to_string(),
-            meeting_url: if p[9].is_empty() { None } else { Some(p[9].to_string()) },
-        });
-    }
-    out
 }
 
 /// Ensure `calendars.txt` exists with clear instructions for Google/Microsoft/iCloud feeds,

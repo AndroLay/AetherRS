@@ -3,7 +3,7 @@
 use aether_ui::{CursorKind, Effect, WindowCtx};
 
 use super::form::Over;
-use super::paint::{Hit, View};
+use super::paint::Hit;
 use super::{hours, layout, App, Effects, ROLL};
 
 impl App {
@@ -12,7 +12,7 @@ impl App {
     }
 
     pub(super) fn hours(&self) -> bool {
-        self.view != View::Month && matches!(self.over, Over::None)
+        self.by_hours() && matches!(self.over, Over::None)
     }
 
     pub(super) fn moved(&mut self, x: f32, y: f32, ctx: &WindowCtx, fx: &mut Effects) {
@@ -71,6 +71,12 @@ impl App {
     }
 
     pub(super) fn double(&mut self, x: f32, y: f32, ctx: &WindowCtx, fx: &mut Effects) {
+        if let (Some(Hit::YearDay(day)), Over::Day(open, _)) = (self.pressed, &self.over) {
+            // The first of the two clicks has opened the list of that day.
+            if day == *open {
+                return self.act(Hit::OpenDay(day), ctx, fx);
+            }
+        }
         match self.under(x, y).filter(|h| self.pressed == Some(*h)) {
             Some(Hit::Day(day)) if matches!(self.over, Over::None) => {
                 self.go(day);
@@ -98,7 +104,7 @@ impl App {
             return;
         }
         if !self.hours() {
-            // One turn, one month. A touchpad sends many small parts of a turn.
+            // One turn, one month or one year. A touchpad sends many small parts of a turn.
             if matches!(self.over, Over::None) {
                 self.turned = if self.turned * delta < 0.0 { delta } else { self.turned + delta };
                 if self.turned.abs() >= 1.0 {

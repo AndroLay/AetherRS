@@ -12,7 +12,9 @@ Reminders, and fetching calendars from links, are the work of the shell (`aether
 | `layout.rs` | Where events stand, as numbers: bars, blocks side by side, free time. Knows no window |
 | `when.rs` | Days, weeks and months, and how Windows writes a date or a time |
 | `paint.rs` | What every part draws with, and the list of everything that can be used (`Hit`) |
-| `month.rs`, `hours.rs` | The month, and a day or a week hour by hour |
+| `month.rs`, `hours.rs`, `year.rs` | The month, a day or a week hour by hour, and twelve months at once |
+| `find.rs` | Search, and the menu behind the three dots |
+| `files.rs` | Import and export of `.ics` files, with the dialogs on a thread of their own |
 | `side.rs`, `top.rs` | The panel on the left; the title, the buttons and the line "Event deleted" |
 | `tasks.rs` | The panel on the right with the tasks and tomorrow, and the small window of a task |
 | `form.rs` | The small windows: an event or a focus time, a calendar, the list of a day |
@@ -21,7 +23,8 @@ Reminders, and fetching calendars from links, are the work of the shell (`aether
 
 - `Agenda` in `aether-shell-core/src/agenda` reads and writes the person's own events and calendars. The clock panel of the
   shell uses the same code, so a form means the same in both.
-- `cal_cache.ics` holds what the shell fetched from links. The app only reads it, on a thread of its own.
+- `cal_cache.ics` and `cal_oauth_cache.tsv` hold what the shell fetched from links and accounts. `agenda::linked` reads them,
+  on a thread of its own, and they are never changed here. From accounts only about three months are there.
 - After a change `say_changed` tells the other windows of AetherRS, and they read again.
 
 ## Rules

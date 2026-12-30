@@ -5,6 +5,7 @@
 mod calendars;
 pub mod draft;
 mod events;
+pub mod linked;
 mod reminders;
 mod tasks;
 

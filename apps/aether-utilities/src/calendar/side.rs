@@ -64,9 +64,12 @@ pub fn small_month(p: &mut Painter, x: f32, y: f32, wide: f32, m: &Small) {
 /// The dots of one month.
 fn dots(p: &Painter, x: f32, y: f32, first: i64, week_start: u8, fill: &[Fill]) {
     let before = first - when::week_of(first, week_start);
-    for (i, (n, color)) in fill.iter().enumerate() {
+    for (i, f) in fill.iter().enumerate() {
         let at = before + i as i64;
-        let c = if *n == 0 { p.th.text_muted.with_alpha(0.25) } else { p.colors(*color, true).1.with_alpha(0.45 + 0.18 * f32::from((*n).min(3))) };
+        let c = match f.colors().first() {
+            Some(color) => p.colors(*color, true).1.with_alpha(0.45 + 0.18 * f32::from(f.n.min(3))),
+            None => p.th.text_muted.with_alpha(0.25),
+        };
         p.dc.fill_circle(x + 3.0 + 6.6 * (at % 7) as f32, y + 3.0 + 6.6 * (at / 7) as f32, 2.3, c);
     }
 }

@@ -10,6 +10,7 @@ and the same files, so there is one calendar and not two.
 | `calendars.rs` | `calendars.json`: names, colors, and which ones Aether Calendar shows |
 | `draft.rs` | an event while it is typed, and what becomes of it. Every form uses it |
 | `tasks.rs` | `tasks.json`: the one list of tasks, for the widget "To Do" and for Aether Calendar |
+| `linked.rs` | what the shell fetched from links and accounts last (`cal_cache.ics`, `cal_oauth_cache.tsv`), only to be shown |
 | `reminders.rs` | `snoozed.json`: reminders that come once more |
 
 ## What must stay as it is

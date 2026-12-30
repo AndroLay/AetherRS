@@ -8,8 +8,10 @@ use aether_shell_core::agenda::{Calendar, Draft, LINKED};
 use aether_ui::widgets::draw_toggle;
 use aether_ui::{ButtonKind, Color, Field, FontSpec, IconId, Rect, Size, ThemeTokens};
 
-use super::data::Shown;
+use super::data::{Of, Shown};
 use super::drag::{self, Moved};
+use super::files::{self, Import};
+use super::find::{self, Find};
 use super::paint::{ground, Hit, Kind, Painter};
 use super::side::{small_month, Small, SMALL_HIGH};
 use super::when::{self, Form as As};
@@ -80,6 +82,10 @@ pub enum Over {
     Task(Box<TaskForm>),
     /// One time of a series was put somewhere else.
     Moved(Box<Moved>),
+    Find(Box<Find>),
+    /// What stands behind the three dots.
+    Menu,
+    Import(Box<Import>),
 }
 
 impl EventForm {
@@ -279,6 +285,7 @@ pub fn fields(app: &App, size: Size, th: &ThemeTokens) -> Vec<Field> {
             f.typing(&at).into_iter().filter(|t| !covered.is_some_and(|c| meet(c, t.1))).map(|t| field(t, if t.0 == TITLE { 15.0 } else { 13.5 })).collect()
         }
         Over::Calendar(c) => vec![field((NAME, calendar_places(size).1, &c.name, "Name", false), 13.5)],
+        Over::Find(f) => find::typing(f, size).into_iter().map(|t| field(t, 13.5)).collect(),
         _ => tasks::typing(app, size).into_iter().map(|t| field(t, 13.5)).collect(),
     }
 }
@@ -358,6 +365,9 @@ pub fn draw(p: &mut Painter, app: &App, size: Size) {
         Over::Event(t) => details(p, app, t, size, all),
         Over::Task(f) => tasks::form(p, app, f, size, all),
         Over::Moved(m) => drag::question(p, m, size, all),
+        Over::Find(f) => find::draw(p, app, f, size, all),
+        Over::Menu => find::menu(p, app, size, all),
+        Over::Import(i) => files::draw(p, app, i, size, all),
     }
 }
 
@@ -504,16 +514,19 @@ fn calendar_form(p: &mut Painter, app: &App, c: &CalendarForm, size: Size, all: 
 fn day_list(p: &mut Painter, app: &App, day: i64, near: Rect, size: Size, all: Rect) {
     const ROW: f32 = 25.0;
     let of_day: Vec<usize> = (0..app.times.len()).filter(|i| app.times[*i].first_day() <= day && app.times[*i].last_day() >= day).collect();
-    let most = ((size.h - 130.0) / ROW).max(3.0) as usize;
-    let (w, h) = (280.0, 92.0 + ROW * of_day.len().min(most) as f32);
+    let most = ((size.h - 150.0) / ROW).max(3.0) as usize;
+    let (w, h) = (280.0, 112.0 + ROW * of_day.len().min(most) as f32);
     let x = if near.right() + w + 8.0 < size.w { near.right() + 4.0 } else { (near.x - w - 4.0).max(8.0) };
     let window = Rect::new(x, near.y.min(size.h - h - 8.0).max(8.0), w, h);
     p.cover(true);
     p.window(window, all, false);
     p.text(&when::date(day, As::Brief), Rect::new(window.x + 14.0, window.y + 10.0, w - 60.0, 26.0), FontSpec::body_semi(), p.th.text_primary);
     p.button(Rect::new(window.right() - 38.0, window.y + 9.0, 28.0, 28.0), "", Some(IconId::Close), ButtonKind::Ghost, Hit::Close);
+    let tasks = of_day.iter().filter(|i| matches!(app.times[**i].of, Of::Task(_))).count();
+    let line = if of_day.is_empty() { tr("Nothing planned").into_owned() } else { tr(&format!("Events: {} · Tasks: {tasks}", of_day.len() - tasks)).into_owned() };
+    p.text(&line, Rect::new(window.x + 14.0, window.y + 34.0, w - 28.0, 20.0), FontSpec::small(), p.th.text_muted);
     for (row, i) in of_day.into_iter().take(most).enumerate() {
-        let r = Rect::new(window.x + 10.0, window.y + 42.0 + ROW * row as f32, w - 20.0, ROW - 3.0);
+        let r = Rect::new(window.x + 10.0, window.y + 62.0 + ROW * row as f32, w - 20.0, ROW - 3.0);
         month::event(p, app, r, i, app.times[i].whole_days());
     }
     p.button(Rect::new(window.x + 10.0, window.bottom() - 42.0, w - 20.0, 32.0), "Open this day", None, ButtonKind::Secondary, Hit::OpenDay(day));
@@ -546,7 +559,7 @@ fn details(p: &mut Painter, app: &App, t: &Shown, size: Size, all: Rect) {
         y += 24.0;
     }
     p.dc.fill_circle(x + 5.0, y + 11.0, 5.0, p.colors(app.data.color(t.of), true).1);
-    p.text(&tr("From a link. It can only be changed where it comes from."), Rect::new(x + 18.0, y, wide - 18.0, 22.0), FontSpec::small(), th.text_muted);
+    p.text(&tr("From a linked calendar. It can't be changed here."), Rect::new(x + 18.0, y, wide - 18.0, 22.0), FontSpec::small(), th.text_muted);
     y += 30.0;
     let notes = Rect::new(x, y, wide, window.bottom() - 62.0 - y);
     if notes.h > 16.0 {

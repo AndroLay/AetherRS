@@ -10,7 +10,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_LBUTTON, VK_ME
 
 use super::data::{Of, Shown};
 use super::form::Over;
-use super::paint::{Hit, Painter, View};
+use super::paint::{Hit, Painter};
 use super::{hours, when, App, Effects, Undo};
 
 /// Less than this is a click with an unsteady hand.
@@ -97,7 +97,7 @@ impl App {
 
     /// The day under the mouse, and the minute when it is between the hours.
     fn spot(&self, x: f32, y: f32, ctx: &WindowCtx) -> Option<(i64, Option<i64>)> {
-        if self.view != View::Month {
+        if self.by_hours() {
             let at = hours::places(self, self.body(ctx));
             if let Some((day, minute)) = at.at(self, x, y) {
                 return Some((day, Some(minute.round() as i64)));
@@ -107,7 +107,7 @@ impl App {
             }
         }
         self.hits.iter().rev().filter(|(r, _)| r.contains(x, y)).find_map(|(_, h)| match h {
-            Hit::Day(day) | Hit::SmallDay(day) | Hit::OpenDay(day) => Some((*day, None)),
+            Hit::Day(day) | Hit::YearDay(day) | Hit::SmallDay(day) | Hit::OpenDay(day) => Some((*day, None)),
             _ => None,
         })
     }
@@ -190,7 +190,7 @@ impl App {
     pub(super) fn drag_on(&mut self, dt: f32, ctx: &WindowCtx) -> bool {
         let Some(mut d) = self.drag.take_if(|d| d.on) else { return false };
         let (v, (x, y)) = (self.scroll.viewport, self.pointer);
-        let far = if self.view == View::Month || x < v.x || x > v.right() {
+        let far = if !self.by_hours() || x < v.x || x > v.right() {
             0.0
         } else if y > v.bottom() - EDGE {
             (y - v.bottom() + EDGE).min(EDGE)
@@ -289,7 +289,7 @@ impl App {
     pub(super) fn push(&mut self, by: i64, down: bool, shift: bool) -> bool {
         let Some(Hit::Event(i)) = self.focus else { return false };
         let Some(t) = self.times.get(i).copied().filter(|t| self.movable(t)) else { return false };
-        let quarters = down && self.view != View::Month && !t.whole_days();
+        let quarters = down && self.by_hours() && !t.whole_days();
         let far = match (down, quarters) {
             (true, true) => by * 15,
             (true, false) => by * 7 * 1440,
@@ -312,11 +312,11 @@ pub fn draw(p: &Painter, app: &App, body: Rect, size: Size) {
     let whole = matches!(d.what, What::Move(i) if app.times.get(i).is_some_and(Shown::whole_days));
     let time = |(start, end): (i64, i64)| format!("{} – {}", when::time(start), when::time(end));
     if let Some((start, end)) = d.to {
-        if app.view != View::Month && !whole {
+        if app.by_hours() && !whole {
             hours::zone(p, app, body, start, end, &time((start, end)));
         } else {
             let first = start.div_euclid(1440);
-            let day = app.hits.iter().find(|(r, h)| matches!(h, Hit::Day(day) if *day == first) && r.w > 0.0);
+            let day = app.hits.iter().find(|(r, h)| matches!(h, Hit::Day(day) | Hit::YearDay(day) if *day == first) && r.w > 0.0);
             if let Some((r, _)) = day {
                 hours::dashes(p, Rect::new(r.x + 3.0, r.y + 3.0, r.w - 6.0, r.h - 6.0), p.th.accent);
             }

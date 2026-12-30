@@ -14,15 +14,17 @@ pub const HIGH: f32 = STRIP + ROW;
 /// Narrower windows have no panel on the left and short words.
 pub const NARROW: f32 = 940.0;
 
-const VIEWS: [(View, &str); 3] = [(View::Day, "Day"), (View::Week, "Week"), (View::Month, "Month")];
+const VIEWS: [(View, &str); 4] = [(View::Day, "Day"), (View::Week, "Week"), (View::Month, "Month"), (View::Year, "Year")];
 
-fn title(app: &App, narrow: bool) -> String {
+/// `short`: 0, or 1 and 2 when there is less room.
+fn title(app: &App, short: usize) -> String {
     match app.view {
-        View::Month => when::date(app.day, if narrow { Form::BriefMonth } else { Form::Month }),
-        View::Day => when::date(app.day, if narrow { Form::Short } else { Form::Full }),
+        View::Year => aether_ical::CalDate::from_epoch_days(app.small).year.to_string(),
+        View::Month => when::date(app.day, if short > 0 { Form::BriefMonth } else { Form::Month }),
+        View::Day => when::date(app.day, [Form::Full, Form::Short, Form::Brief][short]),
         View::Week => {
             let (first, days) = hours::days(app);
-            format!("{} – {}", when::date(first, Form::DayMonth), when::date(first + i64::from(days) - 1, if narrow { Form::DayMonth } else { Form::Short }))
+            format!("{} – {}", when::date(first, Form::DayMonth), when::date(first + i64::from(days) - 1, if short > 0 { Form::DayMonth } else { Form::Short }))
         }
     }
 }
@@ -30,8 +32,8 @@ fn title(app: &App, narrow: bool) -> String {
 pub fn draw(p: &mut Painter, app: &App, size: Size) {
     let th = p.th;
     p.text(&tr("Calendar"), Rect::new(16.0, 0.0, 220.0, STRIP), FontSpec::body(), th.text_secondary);
-    let narrow = size.w < NARROW;
     let left = app.sides(size).0;
+    let words = |space: f32| VIEWS.iter().map(|(_, t)| p.dc.measure_text_width(&tr(t), FontSpec::small())).fold(44.0, f32::max) + space;
     p.dc.draw_line(0.0, STRIP, size.w, STRIP, th.sidebar_border, 1.0);
     p.dc.draw_line(left, HIGH, size.w, HIGH, th.sidebar_border, 1.0);
     let (y, high) = (STRIP + 9.0, 34.0);
@@ -44,15 +46,20 @@ pub fn draw(p: &mut Painter, app: &App, size: Size) {
     p.button(Rect::new(x + 32.0, y, 30.0, high), "", Some(IconId::ChevronRight), ButtonKind::Ghost, Hit::Next);
 
     let mut right = size.w - 14.0;
-    let new = if narrow { 38.0 } else { p.dc.measure_text_width(&tr("New event"), FontSpec::body_semi()) + 48.0 };
+    let new = p.dc.measure_text_width(&tr("New event"), FontSpec::body_semi()) + 48.0;
+    // The title needs at least so much, whatever it is now: the buttons stay where they are.
+    let narrow = size.w - (x + 72.0) - 170.0 < words(26.0) * VIEWS.len() as f32 + new + 156.0;
+    let new = if narrow { 38.0 } else { new };
+    let one = words(if narrow { 14.0 } else { 26.0 });
     p.button(Rect::new(right - new, y, new, high), if narrow { "" } else { "New event" }, Some(IconId::Plus), ButtonKind::Primary, Hit::NewEvent);
     right -= new + 8.0;
-    p.button(Rect::new(right - 34.0, y, 34.0, high), "", Some(IconId::Settings), ButtonKind::Ghost, Hit::Settings);
+    p.button(Rect::new(right - 34.0, y, 34.0, high), "", Some(IconId::More), ButtonKind::Ghost, Hit::Menu);
+    right -= 34.0 + 4.0;
+    p.button(Rect::new(right - 34.0, y, 34.0, high), "", Some(IconId::Search), ButtonKind::Ghost, Hit::Search);
     right -= 34.0 + 4.0;
     let kind = if app.tasks_open(size) { ButtonKind::Secondary } else { ButtonKind::Ghost };
     p.button(Rect::new(right - 34.0, y, 34.0, high), "", Some(IconId::Queue), kind, Hit::Tasks);
     right -= 34.0 + 10.0;
-    let one = VIEWS.iter().map(|(_, t)| p.dc.measure_text_width(&tr(t), FontSpec::small())).fold(44.0, f32::max) + if narrow { 14.0 } else { 26.0 };
     let all = Rect::new(right - one * VIEWS.len() as f32 - 6.0, y, one * VIEWS.len() as f32 + 6.0, high);
     p.dc.fill_rounded(all, th.radius_control, th.pill_bg);
     for (i, (view, text)) in VIEWS.into_iter().enumerate() {
@@ -61,7 +68,8 @@ pub fn draw(p: &mut Painter, app: &App, size: Size) {
     }
 
     let x = x + 72.0;
-    let title = title(app, narrow);
+    let fits = |t: &String| p.dc.measure_text_width(t, FontSpec::heading()) <= all.x - 10.0 - x;
+    let title = (0..2).map(|short| title(app, short)).find(fits).unwrap_or_else(|| title(app, 2));
     p.text(&title, Rect::new(x, y, all.x - 10.0 - x, high), FontSpec::heading(), th.text_primary);
     if let Some(n) = tasks::progress(&app.data.tasks).filter(|_| app.view == View::Day && app.day == app.today) {
         let label = tr(&format!("{n}% done")).into_owned();

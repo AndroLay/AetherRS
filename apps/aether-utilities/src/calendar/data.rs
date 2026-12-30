@@ -1,14 +1,12 @@
 //! The events and calendars, as they are now.
 
-use std::path::PathBuf;
-
 use aether_core::local_time::ahead;
 use aether_ical::{CalDate, Entry};
-use aether_shell_core::agenda::{Agenda, Calendar, Task, LINKED};
+use aether_shell_core::agenda::{linked, Agenda, Calendar, Task, LINKED};
 
 pub struct Event {
     pub entry: Entry,
-    /// From a link: it can only be read.
+    /// From a link or an account: it can only be read.
     pub linked: bool,
 }
 
@@ -53,8 +51,34 @@ pub struct Data {
     pub tasks: Vec<Task>,
 }
 
-/// How full a day is, and the color of its first event.
-pub type Fill = (u8, u32);
+/// How full a day is, and the first colors of what is on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Fill {
+    pub n: u8,
+    kinds: u8,
+    colors: [u32; 3],
+}
+
+impl Fill {
+    pub fn colors(&self) -> &[u32] {
+        &self.colors[..usize::from(self.kinds)]
+    }
+
+    fn add(&mut self, color: u32) {
+        self.n = self.n.saturating_add(1);
+        let at = usize::from(self.kinds);
+        if at < self.colors.len() && !self.colors().contains(&color) {
+            self.colors[at] = color;
+            self.kinds += 1;
+        }
+    }
+}
+
+/// First day and number of days.
+pub fn days_of_year(year: i32) -> (i64, i64) {
+    let first = CalDate::new(year, 1, 1).to_epoch_days();
+    (first, CalDate::new(year + 1, 1, 1).to_epoch_days() - first)
+}
 
 impl Data {
     /// Reads AetherRS's own calendar again. What came from links stays.
@@ -119,28 +143,22 @@ impl Data {
         self.events.iter().any(|e| e.linked)
     }
 
-    /// For every day of a year.
-    pub fn year(&self, year: i32) -> Vec<Fill> {
-        let first = CalDate::new(year, 1, 1).to_epoch_days();
-        let days = CalDate::new(year + 1, 1, 1).to_epoch_days() - first;
-        let mut out = vec![(0u8, 0u32); days as usize];
-        for t in self.times(first, first + days - 1) {
+    /// For every day of a year. `times`: everything in that year.
+    pub fn fill(&self, times: &[Shown], year: i32) -> Vec<Fill> {
+        let (first, days) = days_of_year(year);
+        let mut out = vec![Fill::default(); days as usize];
+        for t in times {
             for day in t.first_day().max(first)..=t.last_day().min(first + days - 1) {
-                let (n, color) = &mut out[(day - first) as usize];
-                if *n == 0 {
-                    *color = self.color(t.of);
-                }
-                *n = n.saturating_add(1);
+                out[(day - first) as usize].add(self.color(t.of));
             }
         }
         out
     }
 }
 
-/// What the shell fetched from links last. Can take a moment: not on the thread of the window.
+/// What the shell fetched from links and accounts last. Can take a moment: not on the thread of the window.
 pub fn read_linked() -> Vec<Entry> {
-    let file: PathBuf = aether_core::ini::install_dir().join("cal_cache.ics");
-    aether_core::ini::read_text(&file).ok().flatten().map(|text| aether_ical::read(&text)).unwrap_or_default()
+    linked::entries(&aether_core::ini::install_dir())
 }
 
 #[cfg(test)]
@@ -188,10 +206,11 @@ mod tests {
     fn how_full_a_year_is() {
         let d = data();
         let year = CalDate::from_epoch_days(20_000).year;
-        let first = CalDate::new(year, 1, 1).to_epoch_days();
-        let all = d.year(year);
-        assert_eq!(all[(20_000 - first) as usize], (2, 0x10_2030));
-        assert_eq!(all.iter().filter(|(n, _)| *n > 0).count(), 1);
+        let (first, days) = days_of_year(year);
+        let all = d.fill(&d.times(first, first + days - 1), year);
+        let day = all[(20_000 - first) as usize];
+        assert_eq!((day.n, day.colors()), (2, &[0x10_2030][..]));
+        assert_eq!(all.iter().filter(|f| f.n > 0).count(), 1);
         assert!(all.len() == 365 || all.len() == 366);
     }
 }

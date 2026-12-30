@@ -55,6 +55,8 @@ pub enum Form {
     Month,
     /// Dec 2026
     BriefMonth,
+    /// December
+    LongMonth,
     /// Dec
     OnlyMonth,
     /// Thu
@@ -70,6 +72,7 @@ pub fn date(day: i64, form: Form) -> String {
         Form::Brief => w!("ddd, d MMM"),
         Form::Month => w!("MMMM yyyy"),
         Form::BriefMonth => w!("MMM yyyy"),
+        Form::LongMonth => w!("MMMM"),
         Form::OnlyMonth => w!("MMM"),
         Form::Weekday => w!("ddd"),
         Form::DayMonth => w!("d MMM"),

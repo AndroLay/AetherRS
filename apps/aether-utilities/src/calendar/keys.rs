@@ -40,6 +40,7 @@ impl App {
             vk::ESCAPE => self.escape(fx),
             vk::ENTER if ctrl => self.save(fx),
             vk::ENTER | vk::SPACE => self.enter(key, ctx, fx),
+            vk::UP | vk::DOWN if matches!(self.over, Over::Find(_) | Over::Menu | Over::Import(_)) => self.tab(key == vk::UP, fx),
             _ if self.in_form(key) => {}
             _ if !matches!(self.over, Over::None) => {}
             vk::DELETE => self.delete_here(fx),
@@ -50,11 +51,12 @@ impl App {
             _ if ctrl => match key as u8 {
                 b'N' => self.act(Hit::NewEvent, ctx, fx),
                 b'Z' => self.take_back(),
+                b'F' => self.begin_find(fx),
                 _ => {}
             },
             _ => {
                 if let Some((by, down)) = arrow(key) {
-                    if down && self.view != View::Month {
+                    if down && self.by_hours() {
                         self.scroll.wheel_y(by as f32 * self.hour);
                         fx.push(Effect::Animate(true));
                     } else {
@@ -69,6 +71,8 @@ impl App {
                     b'D' | b'1' => self.look_at(View::Day),
                     b'W' | b'2' => self.look_at(View::Week),
                     b'M' | b'3' => self.look_at(View::Month),
+                    b'Y' | b'4' => self.look_at(View::Year),
+                    b'F' => self.begin_find(fx),
                     _ => {}
                 }
             }
@@ -115,7 +119,7 @@ impl App {
     fn tab(&mut self, back: bool, fx: &mut Effects) {
         let mut all: Vec<Hit> = Vec::new();
         for (_, h) in &self.hits[self.layer.min(self.hits.len())..] {
-            if !matches!(h, Hit::Outside | Hit::SmallDay(_) | Hit::Day(_) | Hit::OfYear(_) | Hit::Pick(_) | Hit::Tick(_) | Hit::Done(_) | Hit::End(_)) && !all.contains(h) {
+            if !matches!(h, Hit::Outside | Hit::SmallDay(_) | Hit::Day(_) | Hit::YearDay(_) | Hit::OfYear(_) | Hit::Pick(_) | Hit::Tick(_) | Hit::Done(_) | Hit::End(_)) && !all.contains(h) {
                 all.push(*h);
             }
         }
