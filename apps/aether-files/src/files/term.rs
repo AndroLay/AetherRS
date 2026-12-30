@@ -1617,7 +1617,7 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_SETFOCUS | WM_KILLFOCUS => {
             t.focused = m == WM_SETFOCUS;
-            if m == WM_KILLFOCUS && crate::files::extras::term_held_hwnd(t.frame) == Some(h) {
+            if m == WM_KILLFOCUS && crate::files::term_focus::term_held_hwnd(t.frame) == Some(h) {
                 let next = HWND(wp.0 as *mut c_void);
                 let mouse_down = key_down(0x01 /* VK_LBUTTON */) || key_down(0x02 /* VK_RBUTTON */);
                 let stolen_by_view = !mouse_down
@@ -1633,14 +1633,14 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                     let _ = PostMessageW(Some(h), WM_TERM_REFOCUS, WPARAM(0), LPARAM(0));
                 } else {
                     // User intentionally clicked outside, focused an edit box, or switched apps.
-                    crate::files::extras::term_release_hold(t.frame);
+                    crate::files::term_focus::term_release_hold(t.frame);
                 }
             }
             invalidate(h);
             LRESULT(0)
         }
         WM_TERM_REFOCUS => {
-            if crate::files::extras::term_held_hwnd(t.frame) == Some(h)
+            if crate::files::term_focus::term_held_hwnd(t.frame) == Some(h)
                 && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(h).as_bool() }
                 && unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == t.frame
             {
@@ -1712,7 +1712,7 @@ unsafe extern "system" fn term_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             if u == 0x0D {
                 // Command submitted in terminal: guard focus against async ExplorerBrowser view steals (cd / file changes).
-                crate::files::extras::term_hold_focus(t.frame, h, 1500);
+                crate::files::term_focus::term_hold_focus(t.frame, h, 1500);
             }
             t.write(s.as_bytes());
             LRESULT(0)

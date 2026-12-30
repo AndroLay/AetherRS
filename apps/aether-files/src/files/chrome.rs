@@ -32,7 +32,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_SYSCOMMAND,
 };
 
-use crate::files::app::fm_browse;
 use crate::files::win::{fm_active, fm_with_win, free_pidl};
 use crate::files::state::{
     FmHit, FmWin, FM_CMDH_DIP, FM_HIT_ADDR, FM_HIT_CMD, FM_HIT_CRUMB, FM_HIT_NAV, FM_HIT_NONE, FM_HIT_PLUS,
@@ -1224,38 +1223,6 @@ pub(crate) fn crumb_path(w: &FmWin, idx: i32) -> Option<String> {
     }
 }
 
-pub(crate) fn crumb_go(w: &mut FmWin, idx: i32) {
-    let n = w.crumbs.len() as i32;
-    if idx < 0 || idx >= n - 1 {
-        return;
-    }
-    let ups = n - 1 - idx;
-    let cur = match fm_active(w) {
-        Some(t) => t.cur,
-        None => return,
-    };
-    if cur.is_null() {
-        return;
-    }
-    let p = unsafe { ILClone(cur) };
-    if p.is_null() {
-        return;
-    }
-    let mut ok = true;
-    for _ in 0..ups {
-        if !unsafe { ILRemoveLastID(Some(p)) }.as_bool() {
-            ok = false;
-            break;
-        }
-    }
-    if ok {
-        if let Some(t) = fm_active(w) {
-            let _ = fm_browse(t, p);
-        }
-    }
-    free_pidl(p);
-}
-
 /// Show or hide the address edit box (typing mode) on top of the breadcrumb.
 pub(crate) fn addr_edit(w: &mut FmWin, on: bool) {
     if w.addr.0.is_null() {
@@ -1684,7 +1651,7 @@ fn paint_search(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
 }
 
 fn paint_cmd(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
-    let det_open = crate::files::extras::pane_on(true);
+    let det_open = crate::files::panes::pane_on(true);
     for c in 0..CMD_N {
         let idx = c as i32;
         let r = cmd_rect_g(g, c, w.tags_bar);

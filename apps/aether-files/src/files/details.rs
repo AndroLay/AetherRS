@@ -63,7 +63,6 @@ const HOST_CLASS: &str = "AetherRSFilesPrevHost";
 pub(crate) const DETAILS_W_DEFAULT_DIP: i32 = 286;
 pub(crate) const DETAILS_W_MIN_DIP: i32 = 196;
 pub(crate) const DETAILS_W_MAX_DIP: i32 = 560;
-pub(crate) const DETAILS_MIN_WIN_DIP: i32 = 740;
 const SPLITTER_HIT_DIP: i32 = 6;
 const TIMER_PREVIEW: usize = 77;
 const TIMER_REPAINT: usize = 78;
@@ -1848,7 +1847,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let moved = w.details_w != clamped;
                         if moved {
                             w.details_w = clamped;
-                            crate::files::app::fm_layout(w);
+                            crate::files::layout::fm_layout(w);
                         }
                         moved
                     });
@@ -1912,7 +1911,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     let _ = ReleaseCapture();
                 }
                 crate::files::win::fm_with_win(frame, |w| save_details_width(w.details_w));
-                crate::files::app::fm_refresh_active_view(frame);
+                crate::files::win::fm_refresh_active_view(frame);
                 let _ = InvalidateRect(Some(h), None, false);
                 return LRESULT(0);
             }
@@ -1930,7 +1929,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             });
             if let Some(frame) = frame {
                 fit_preview(h, true);
-                crate::files::app::fm_refresh_active_view(frame);
+                crate::files::win::fm_refresh_active_view(frame);
                 let _ = InvalidateRect(Some(h), None, false);
             }
             return LRESULT(0);

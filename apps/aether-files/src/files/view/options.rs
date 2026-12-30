@@ -4,16 +4,15 @@
 //!   so it can also be set from AetherRS Settings.
 
 use windows::core::Interface;
-use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Shell::{IFolderView2, FOLDERVIEWMODE, FVM_ICON, FVM_SMALLICON, FWF_AUTOCHECKSELECT};
 
 use crate::files::win::{fm_active, fm_current_view, fm_status};
 use crate::files::state::FmWin;
 
-const MIN: f32 = 16.0;
-const MAX: f32 = 256.0;
+pub(crate) const MIN: f32 = 16.0;
+pub(crate) const MAX: f32 = 256.0;
 
-fn view2(w: &mut FmWin) -> Option<IFolderView2> {
+pub(crate) fn view2(w: &mut FmWin) -> Option<IFolderView2> {
     fm_active(w).and_then(|t| fm_current_view(t)).and_then(|sv| sv.cast::<IFolderView2>().ok())
 }
 
@@ -32,36 +31,6 @@ pub(crate) fn zoom_pos(w: &mut FmWin) -> f32 {
         return 0.0;
     }
     ((sz as f32).clamp(MIN, MAX) / MIN).ln() / (MAX / MIN).ln()
-}
-
-/// Set the icon size from the slider position (0..1); smoothly covers Small (16 px / FVM_SMALLICON) through Extra large (256 px / FVM_ICON).
-pub(crate) fn zoom_set(w: &mut FmWin, t: f32) {
-    let t = t.clamp(0.0, 1.0);
-    let size = (((MIN * (MAX / MIN).powf(t)) / 4.0).round() as i32 * 4).clamp(16, 256);
-    let Some(fv) = view2(w) else { return };
-    let (mut vm, mut cur) = (FOLDERVIEWMODE(0), 0i32);
-    // SAFETY: active view owned by the UI thread.
-    unsafe {
-        let _ = fv.GetViewModeAndIconSize(&mut vm, &mut cur);
-        if size <= 24 {
-            if vm != FVM_SMALLICON {
-                crate::files::view::mode::apply_folder_view_mode(&fv, FVM_SMALLICON, 16);
-            }
-        } else {
-            let eff = size.clamp(32, 256);
-            if vm != FVM_ICON || cur != eff {
-                crate::files::view::mode::apply_folder_view_mode(&fv, FVM_ICON, eff);
-            }
-        }
-        let _ = InvalidateRect(Some(w.h), None, false);
-    }
-    crate::files::bar::fm_refresh_selection(w);
-    let label = if size <= 24 {
-        "Small icons (16 px)".to_string()
-    } else {
-        format!("Icon size {} px", size.clamp(32, 256))
-    };
-    fm_status(w, &label, false);
 }
 
 fn ini_store() -> crate::ini::IniStore {

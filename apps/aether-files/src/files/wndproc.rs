@@ -2,306 +2,43 @@
 //! Pattern: each branch returns Option<LRESULT>; None means DefWindowProcW. The fn bodies are already unsafe (edition 2021).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::zeroed;
 use std::slice::from_raw_parts;
 
-use windows::core::{w, PCSTR};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, DeleteObject, EndPaint, InvalidateRect, SetBkColor, SetTextColor, HDC,
     HGDIOBJ, PAINTSTRUCT,
 };
 use windows::Win32::Graphics::Dwm::DwmDefWindowProc;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, VK_BACK, VK_CONTROL, VK_DELETE, VK_LEFT, VK_MENU, VK_RIGHT, VK_SHIFT,
-};
-use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::Shell::SetWindowSubclass;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, GetClassNameW, GetWindowTextLengthW, GetWindowTextW, ShowWindow, EN_KILLFOCUS,
-    EN_SETFOCUS, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_ACTIVATEAPP,
-    WM_CHAR, WM_COMMAND, WM_KEYDOWN, SetTimer, WM_NCCALCSIZE, WM_NCHITTEST, DestroyIcon, KillTimer, PostQuitMessage,
-    SendMessageW, SetWindowPos, CREATESTRUCTW, ES_AUTOHSCROLL, HICON, HMENU, ICON_SMALL, SWP_NOACTIVATE, SWP_NOZORDER,
-    WINDOW_STYLE, WM_COPYDATA, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+    DefWindowProcW, ShowWindow, EN_KILLFOCUS,
+    EN_SETFOCUS, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, WM_ACTIVATE, WM_ACTIVATEAPP, WM_COMMAND, SetTimer, WM_NCCALCSIZE, WM_NCHITTEST, DestroyIcon, KillTimer, PostQuitMessage,
+    SendMessageW, SetWindowPos, CREATESTRUCTW, HICON, ICON_SMALL, SWP_NOACTIVATE, SWP_NOZORDER, WM_COPYDATA, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY,
-    WM_PAINT, WM_SETFONT, WM_SETICON, WM_SIZE, WM_TIMER, WS_CHILD, WS_VISIBLE,
+    WM_PAINT, WM_SETFONT, WM_SETICON, WM_SIZE, WM_TIMER,
 };
 
-use crate::fm_logic::{w12_edit_next_word, w12_edit_prev_word, W12FM_MAXTABS};
-use crate::files::app::{fm_layout, fm_tab_destroy, fm_tab_navigated, fm_tab_navigation_failed};
-use crate::files::win::{dpi_of, fm_count, fm_hinstance, fm_rgb, fm_win_rc, fm_with_win, free_pidl};
-use crate::files::bar::{fm_init_bar, fm_mouse, fm_paint, fm_refresh_selection};
+use crate::fm_logic::W12FM_MAXTABS;
+use crate::files::layout::fm_layout;
+use crate::files::nav::events::{fm_tab_navigated, fm_tab_navigation_failed, Folder, FOLDERS};
+use crate::files::nav::tabs::fm_tab_destroy;
+use crate::files::win::{dpi_of, fm_count, fm_hinstance, fm_rgb, fm_win_rc, fm_with_win};
+use crate::files::bar::{fm_init_bar, fm_mouse, fm_paint};
+use crate::files::nav::refresh::fm_refresh_selection;
 use crate::files::frame::{fm_bind_hwnd, fm_open_from_command_line, fm_take_by_hwnd};
 use crate::files::state::{
     COPY_TAG, FM_TIMER_SEL, MSG_NAV_COMPLETE, MSG_NAV_FAILED,
 };
-use crate::wide::{from_wide, pcw, to_wide_z};
-
-const EDIT_SUBCLASS_ID: usize = 0x5731_4544;
-const EM_GETSEL_MSG: u32 = 0x00B0;
-const EM_SETSEL_MSG: u32 = 0x00B1;
-const EM_SCROLLCARET_MSG: u32 = 0x00B7;
-const EM_REPLACESEL_MSG: u32 = 0x00C2;
-
-thread_local! {
-    /// Tracks `(anchor, caret)` for `Ctrl+Shift+Left`/`Right` selection in subclassed EDIT controls.
-    static EDIT_SEL: RefCell<HashMap<isize, (usize, usize)>> = RefCell::new(HashMap::new());
-}
-
-fn edit_text_utf16(h: HWND) -> Vec<u16> {
-    let len = unsafe { GetWindowTextLengthW(h) }.max(0) as usize;
-    let mut buf = vec![0u16; len + 1];
-    let n = unsafe { GetWindowTextW(h, &mut buf) }.max(0) as usize;
-    buf.truncate(n.min(len));
-    buf
-}
-
-fn edit_get_sel(h: HWND) -> (usize, usize) {
-    let mut start: u32 = 0;
-    let mut end: u32 = 0;
-    unsafe {
-        let _ = SendMessageW(
-            h,
-            EM_GETSEL_MSG,
-            Some(WPARAM(&mut start as *mut u32 as usize)),
-            Some(LPARAM(&mut end as *mut u32 as isize)),
-        );
-    }
-    (start as usize, end as usize)
-}
-
-fn edit_set_sel(h: HWND, anchor: usize, caret: usize) {
-    unsafe {
-        let _ = SendMessageW(h, EM_SETSEL_MSG, Some(WPARAM(anchor)), Some(LPARAM(caret as isize)));
-        let _ = SendMessageW(h, EM_SCROLLCARET_MSG, Some(WPARAM(0)), Some(LPARAM(0)));
-    }
-}
-
-/// Enable native Windows Explorer filesystem path autocomplete (`SHAutoComplete`) on the address EDIT.
-fn enable_path_autocomplete(edit: HWND) {
-    const SHACF_FILESYSTEM: u32 = 0x0000_0001;
-    const SHACF_AUTOSUGGEST_FORCE_ON: u32 = 0x1000_0000;
-    const SHACF_AUTOAPPEND_FORCE_ON: u32 = 0x4000_0000;
-    unsafe {
-        let Ok(dll) = LoadLibraryW(w!("shlwapi.dll")) else { return };
-        if let Some(p) = GetProcAddress(dll, PCSTR(b"SHAutoComplete\0".as_ptr())) {
-            let f: unsafe extern "system" fn(HWND, u32) -> i32 = std::mem::transmute(p);
-            let _ = f(edit, SHACF_FILESYSTEM | SHACF_AUTOSUGGEST_FORCE_ON | SHACF_AUTOAPPEND_FORCE_ON);
-        }
-    }
-}
-
-/// Subclass for File Explorer address & search EDIT boxes: adds standard Windows Explorer editing
-/// (`Ctrl+Backspace`, `Ctrl+Delete`, `Ctrl+Left`/`Ctrl+Right`, `Ctrl+Shift+Left`/`Right`, `Ctrl+A`)
-/// with path-segment word boundaries and Undo support (`EM_REPLACESEL`).
-unsafe extern "system" fn path_edit_subclass(
-    h: HWND,
-    msg: u32,
-    wp: WPARAM,
-    lp: LPARAM,
-    _uid: usize,
-    _ref_data: usize,
-) -> LRESULT {
-    match msg {
-        WM_CHAR => {
-            // Suppress control characters emitted by Ctrl+Backspace (0x7F DEL box) and Ctrl+A (0x01 beep).
-            if wp.0 == 0x7F || wp.0 == 0x01 {
-                return LRESULT(0);
-            }
-        }
-        WM_LBUTTONDOWN => {
-            EDIT_SEL.with(|m| {
-                m.borrow_mut().remove(&(h.0 as isize));
-            });
-        }
-        WM_KEYDOWN => {
-            let vk = wp.0 as u16;
-            let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
-            let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
-            let alt = GetKeyState(VK_MENU.0 as i32) < 0;
-
-            if ctrl && !alt {
-                if vk == b'A' as u16 && !shift {
-                    EDIT_SEL.with(|m| { m.borrow_mut().remove(&(h.0 as isize)); });
-                    let _ = SendMessageW(h, EM_SETSEL_MSG, Some(WPARAM(0)), Some(LPARAM(-1)));
-                    return LRESULT(0);
-                }
-                if vk == VK_BACK.0 && !shift {
-                    EDIT_SEL.with(|m| { m.borrow_mut().remove(&(h.0 as isize)); });
-                    let (s, e) = edit_get_sel(h);
-                    if s == e {
-                        let units = edit_text_utf16(h);
-                        let prev = w12_edit_prev_word(&units, s);
-                        if prev < s {
-                            edit_set_sel(h, prev, s);
-                            let empty = [0u16; 1];
-                            let _ = SendMessageW(h, EM_REPLACESEL_MSG, Some(WPARAM(1)), Some(LPARAM(empty.as_ptr() as isize)));
-                        }
-                    } else {
-                        let empty = [0u16; 1];
-                        let _ = SendMessageW(h, EM_REPLACESEL_MSG, Some(WPARAM(1)), Some(LPARAM(empty.as_ptr() as isize)));
-                    }
-                    return LRESULT(0);
-                }
-                if vk == VK_DELETE.0 && !shift {
-                    EDIT_SEL.with(|m| { m.borrow_mut().remove(&(h.0 as isize)); });
-                    let (s, e) = edit_get_sel(h);
-                    if s == e {
-                        let units = edit_text_utf16(h);
-                        let next = w12_edit_next_word(&units, e);
-                        if next > e {
-                            edit_set_sel(h, e, next);
-                            let empty = [0u16; 1];
-                            let _ = SendMessageW(h, EM_REPLACESEL_MSG, Some(WPARAM(1)), Some(LPARAM(empty.as_ptr() as isize)));
-                        }
-                    } else {
-                        let empty = [0u16; 1];
-                        let _ = SendMessageW(h, EM_REPLACESEL_MSG, Some(WPARAM(1)), Some(LPARAM(empty.as_ptr() as isize)));
-                    }
-                    return LRESULT(0);
-                }
-                if vk == VK_LEFT.0 || vk == VK_RIGHT.0 {
-                    let left = vk == VK_LEFT.0;
-                    let units = edit_text_utf16(h);
-                    let (s, e) = edit_get_sel(h);
-                    let (anchor, caret) = EDIT_SEL.with(|m| {
-                        let map = m.borrow();
-                        if let Some(&(a, c)) = map.get(&(h.0 as isize)) {
-                            if (a.min(c), a.max(c)) == (s, e) {
-                                return (a, c);
-                            }
-                        }
-                        if left { (e, s) } else { (s, e) }
-                    });
-                    let target = if left {
-                        w12_edit_prev_word(&units, caret)
-                    } else {
-                        w12_edit_next_word(&units, caret)
-                    };
-                    if shift {
-                        EDIT_SEL.with(|m| {
-                            m.borrow_mut().insert(h.0 as isize, (anchor, target));
-                        });
-                        edit_set_sel(h, anchor, target);
-                    } else {
-                        EDIT_SEL.with(|m| {
-                            m.borrow_mut().remove(&(h.0 as isize));
-                        });
-                        edit_set_sel(h, target, target);
-                    }
-                    return LRESULT(0);
-                }
-            }
-            if !shift && vk != VK_SHIFT.0 && vk != VK_CONTROL.0 && vk != VK_MENU.0 {
-                EDIT_SEL.with(|m| {
-                    m.borrow_mut().remove(&(h.0 as isize));
-                });
-            }
-        }
-        WM_NCDESTROY => {
-            EDIT_SEL.with(|m| {
-                m.borrow_mut().remove(&(h.0 as isize));
-            });
-            HINTS.with(|m| {
-                m.borrow_mut().remove(&(h.0 as isize));
-            });
-            let _ = RemoveWindowSubclass(h, Some(path_edit_subclass), EDIT_SUBCLASS_ID);
-        }
-        WM_PAINT => {
-            let r = DefSubclassProc(h, msg, wp, lp);
-            paint_hint(h);
-            return r;
-        }
-        _ => {}
-    }
-    // Only messages that can change the text (asking for its length is itself a message to this proc).
-    const TEXT_MSGS: [u32; 8] = [WM_CHAR, WM_KEYDOWN, 0x000C /* WM_SETTEXT */, 0x0300 /* CUT */, 0x0302 /* PASTE */, 0x0303 /* CLEAR */, 0x0304 /* UNDO */, 0x00C2 /* EM_REPLACESEL */];
-    if !TEXT_MSGS.contains(&msg) {
-        return DefSubclassProc(h, msg, wp, lp);
-    }
-    let was_empty = GetWindowTextLengthW(h) == 0;
-    let r = DefSubclassProc(h, msg, wp, lp);
-    if was_empty != (GetWindowTextLengthW(h) == 0) {
-        // The hint appears or goes away.
-        let _ = InvalidateRect(Some(h), None, true);
-    }
-    r
-}
-
-thread_local! {
-    /// Hint text of our edit boxes. Windows' own cue banner is too faint to read on a dark box.
-    static HINTS: RefCell<HashMap<isize, String>> = RefCell::new(HashMap::new());
-}
-
-pub(crate) fn set_hint(h: HWND, s: &str) {
-    let changed = HINTS.with(|m| m.borrow_mut().insert(h.0 as isize, s.to_string()).as_deref() != Some(s));
-    if changed {
-        let _ = unsafe { InvalidateRect(Some(h), None, true) };
-    }
-}
-
-fn paint_hint(h: HWND) {
-    use windows::Win32::Graphics::Gdi::{GetDC, ReleaseDC, DT_END_ELLIPSIS, DT_LEFT, DT_VCENTER, HFONT};
-    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, WM_GETFONT};
-    if unsafe { GetWindowTextLengthW(h) } != 0 {
-        return;
-    }
-    let Some(s) = HINTS.with(|m| m.borrow().get(&(h.0 as isize)).cloned()) else { return };
-    let sub = crate::files::chrome::pal(crate::files::chrome::DARK.load(std::sync::atomic::Ordering::Relaxed)).sub;
-    // SAFETY: the DC is released here; the font belongs to the edit box.
-    unsafe {
-        let mut rc = RECT::default();
-        let _ = GetClientRect(h, &mut rc);
-        let f = HFONT(SendMessageW(h, WM_GETFONT, None, None).0 as *mut c_void);
-        let dc = GetDC(Some(h));
-        crate::files::chrome::text(dc, &rc, &s, sub, f, DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS);
-        ReleaseDC(Some(h), dc);
-    }
-}
-
-/// True when focus moved to Windows' `SHAutoComplete` dropdown popup so we don't hide the address bar.
-fn focus_is_autosuggest_dropdown() -> bool {
-    let f = unsafe { GetFocus() };
-    if f.0.is_null() {
-        return false;
-    }
-    let mut cls = [0u16; 64];
-    let n = unsafe { GetClassNameW(f, &mut cls) }.max(0) as usize;
-    let name = from_wide(&cls[..n.min(cls.len())]);
-    name.eq_ignore_ascii_case("Auto-Suggest Dropdown")
-}
-
-/// Create a child EDIT (id 101 = address, 102 = search). None on failure.
-fn make_edit(parent: HWND, id: usize, inst: HINSTANCE) -> Option<HWND> {
-    let cls = to_wide_z("EDIT");
-    let empty = to_wide_z("");
-    let style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
-    // SAFETY: the local UTF-16 buffer lives for the call; parent comes from the system.
-    let created = unsafe {
-        CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            pcw(&cls),
-            pcw(&empty),
-            style,
-            0,
-            0,
-            0,
-            0,
-            Some(parent),
-            Some(HMENU(id as *mut c_void)),
-            Some(inst),
-            None,
-        )
-    };
-    match created {
-        Ok(x) if !x.0.is_null() => Some(x),
-        _ => None,
-    }
-}
+use crate::wide::from_wide;
+use crate::files::edits::{
+    EDIT_SUBCLASS_ID, enable_path_autocomplete, focus_is_autosuggest_dropdown, make_edit, path_edit_subclass,
+};
+use crate::files::status::MSG_NOTE;
 
 /// WM_CREATE: two EDITs, the default font, then fill the bar.
 fn on_create(h: HWND) -> LRESULT {
@@ -416,30 +153,6 @@ fn on_paint(h: HWND) -> LRESULT {
     LRESULT(0)
 }
 
-/// The folder a navigation ended in. It is freed with this value.
-pub(crate) struct Folder(isize);
-
-impl Folder {
-    /// A copy of `pidl`; None when it could not be copied.
-    pub fn copy(pidl: *const windows::Win32::UI::Shell::Common::ITEMIDLIST) -> Option<Folder> {
-        if pidl.is_null() {
-            return None;
-        }
-        // SAFETY: the caller hands over a valid item list; the copy belongs to this value.
-        let p = unsafe { windows::Win32::UI::Shell::ILClone(pidl) };
-        (!p.is_null()).then_some(Folder(p as isize))
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        free_pidl(self.0 as *mut _);
-    }
-}
-
-/// Finished navigations on their way to the frame window (`MSG_NAV_COMPLETE`).
-pub(crate) static FOLDERS: aether_core::sync::Mailbox<Folder> = aether_core::sync::Mailbox::new();
-
 thread_local! {
     /// Finished navigations (window, tab id, folder) that arrived while the window state was in use.
     static NAV_WAITING: RefCell<Vec<(isize, i32, Folder)>> = const { RefCell::new(Vec::new()) };
@@ -457,14 +170,6 @@ fn nav_complete(h: HWND, id: i32, folder: &Folder) -> bool {
         }
     })
     .is_some()
-}
-
-/// Status text from a background job; it waits in `NOTES` (text, is an error).
-const MSG_NOTE: u32 = 0x8000 + 0x35;
-static NOTES: aether_core::sync::Mailbox<(String, bool)> = aether_core::sync::Mailbox::new();
-
-pub(crate) fn post_note(frame: isize, text: String, error: bool) {
-    let _ = NOTES.post_raw(frame, MSG_NOTE, 0, (text, error));
 }
 
 /// WM_CTLCOLOREDIT: edit box text and background colors. None when the brush does not exist yet.
@@ -769,7 +474,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         0x0232 /* WM_EXITSIZEMOVE */ => {
             crate::files::win::fm_flush_paint(h);
-            crate::files::app::fm_refresh_active_view(h);
+            crate::files::win::fm_refresh_active_view(h);
             Some(LRESULT(0))
         }
         WM_TIMER if wp.0 == crate::files::state::FM_TIMER_TAB_ANIM => {
@@ -808,7 +513,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             Some(LRESULT(0))
         }
         MSG_NOTE => {
-            if let Some((text, error)) = NOTES.take(h, lp) {
+            if let Some((text, error)) = crate::files::status::take_note(h, lp) {
                 fm_with_win(h, |w| crate::files::win::fm_status(w, &text, error));
             }
             Some(LRESULT(0))
@@ -843,22 +548,22 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         0x0117 | 0x002B | 0x002C | 0x0120 => crate::files::extras::menu_msg(msg, wp, lp),
         crate::files::term::WM_FM_TERM_CWD => {
             if let Some(path) = crate::files::term::FOLDERS.take(h, lp) {
-                fm_with_win(h, |w| crate::files::extras::term_cwd(w, &path));
+                fm_with_win(h, |w| crate::files::nav::terminal::term_cwd(w, &path));
             }
             Some(LRESULT(0))
         }
         crate::files::term::WM_FM_TERM_CLOSED => {
             if wp.0 == 2 {
                 // F4 or close button [x]: hide terminal panel cleanly.
-                fm_with_win(h, crate::files::extras::term_toggle);
+                fm_with_win(h, crate::files::nav::terminal::term_toggle);
             } else if wp.0 == 1 {
                 // Shell switcher pill clicked: recreate terminal with newly chosen shell in current folder.
                 fm_with_win(h, |w| {
-                    crate::files::extras::term_closed(w, HWND(lp.0 as *mut c_void));
-                    crate::files::extras::term_toggle(w);
+                    crate::files::nav::terminal::term_closed(w, HWND(lp.0 as *mut c_void));
+                    crate::files::nav::terminal::term_toggle(w);
                 });
             } else {
-                fm_with_win(h, |w| crate::files::extras::term_closed(w, HWND(lp.0 as *mut c_void)));
+                fm_with_win(h, |w| crate::files::nav::terminal::term_closed(w, HWND(lp.0 as *mut c_void)));
             }
             Some(LRESULT(0))
         }
@@ -867,11 +572,11 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             let cmd = ((lp.0 as usize >> 16) & 0x0FFF) as u32;
             fm_with_win(h, |w| match cmd {
                 1 => {
-                    crate::files::bar::fm_hist_go(w, -1);
+                    crate::files::nav::browse::fm_hist_go(w, -1);
                     Some(LRESULT(1))
                 }
                 2 => {
-                    crate::files::bar::fm_hist_go(w, 1);
+                    crate::files::nav::browse::fm_hist_go(w, 1);
                     Some(LRESULT(1))
                 }
                 3 => {
@@ -883,7 +588,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                     Some(LRESULT(1))
                 }
                 7 => {
-                    crate::files::bar::fm_navigate_home(w);
+                    crate::files::nav::browse::fm_navigate_home(w);
                     Some(LRESULT(1))
                 }
                 _ => None,

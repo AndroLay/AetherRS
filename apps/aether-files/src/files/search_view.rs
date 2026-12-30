@@ -207,7 +207,7 @@ pub(crate) fn start(w: &mut FmWin, root: &str, query: &str, scope_pc: bool) {
         return;
     }
 
-    crate::files::app::fm_layout(w);
+    crate::files::asks::layout(w);
     crate::files::win::fm_status(
         w,
         if scope_pc {
@@ -240,7 +240,7 @@ pub(crate) fn close(w: &mut FmWin) -> bool {
     };
     if was {
         let _ = unsafe { ShowWindow(h, SW_HIDE) };
-        crate::files::app::fm_layout(w);
+        crate::files::asks::layout(w);
         crate::files::win::fm_status(w, "", false);
         pcindex::release_cache();
     }
@@ -673,7 +673,7 @@ fn open_row(frame: HWND, row: &HitRow, open_parent: bool) {
         let target = row.path.clone();
         crate::files::win::fm_with_win(frame, |w| {
             close(w);
-            let _ = crate::files::app::fm_navigate_to(w, &target, true);
+            let _ = crate::files::asks::open(w, &target, true);
         });
         return;
     }
@@ -681,7 +681,7 @@ fn open_row(frame: HWND, row: &HitRow, open_parent: bool) {
         let target = row.path.clone();
         crate::files::win::fm_with_win(frame, |w| {
             close(w);
-            let _ = crate::files::app::fm_navigate_to(w, &target, false);
+            let _ = crate::files::asks::open(w, &target, false);
         });
     } else {
         let _ = crate::files::openwith::activate_file(frame, Path::new(&row.path));

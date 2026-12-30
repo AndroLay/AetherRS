@@ -157,7 +157,7 @@ pub(crate) fn enter_folder(frame: HWND) {
     let Some(it) = selected_folder(&sv, false) else { return };
     // SAFETY: the list belongs to us and is freed below.
     let Ok(pidl) = (unsafe { windows::Win32::UI::Shell::SHGetIDListFromObject(&it) }) else { return };
-    fm_with_win(frame, |w| fm_active(w).map(|t| crate::files::app::fm_browse(t, pidl)));
+    fm_with_win(frame, |w| fm_active(w).map(|t| crate::files::nav::browse::fm_browse(t, pidl)));
     // SAFETY: made above; browsing keeps a copy of its own.
     unsafe { CoTaskMemFree(Some(pidl as *const c_void)) };
 }
@@ -1413,15 +1413,15 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
                 return true;
             }
             ModAction::Refresh => {
-                fm_with_win(frame_hwnd, crate::files::bar::fm_nav_refresh);
+                fm_with_win(frame_hwnd, crate::files::nav::refresh::fm_nav_refresh);
                 return true;
             }
             ModAction::OpenTerminal => {
-                fm_with_win(frame_hwnd, crate::files::extras::term_toggle);
+                fm_with_win(frame_hwnd, crate::files::nav::terminal::term_toggle);
                 return true;
             }
             ModAction::TogglePreview => {
-                fm_with_win(frame_hwnd, |w| crate::files::extras::pane_toggle(w, true));
+                fm_with_win(frame_hwnd, |w| crate::files::nav::refresh::pane_toggle(w, true));
                 return true;
             }
             ModAction::ShowMore => {
@@ -1559,7 +1559,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
         act = run_modern_popup(frame_hwnd, pt, dark, Vec::new(), kinds);
     }
     let frame = frame_hwnd.0 as isize;
-    let say = move |text: String, failed: bool| crate::files::wndproc::post_note(frame, text, failed);
+    let say = move |text: String, failed: bool| crate::files::status::post_note(frame, text, failed);
     match act {
         ModAction::None | ModAction::Compress => true,
         ModAction::CompressAs(kind) => {
@@ -1591,7 +1591,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
                 }
             } else if let Some(ref dp) = single_dir {
                 let s = dp.to_string_lossy().into_owned();
-                fm_with_win(frame_hwnd, |w| { let _ = crate::files::app::fm_navigate(w, &s); });
+                fm_with_win(frame_hwnd, |w| { let _ = crate::files::nav::browse::fm_navigate(w, &s); });
                 return true;
             } else if ask_enter_folder(frame_hwnd, &sv) {
                 return true;
@@ -1668,7 +1668,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
         ModAction::OpenNewTab => {
             if let Some(ref dp) = single_dir {
                 let s = dp.to_string_lossy().into_owned();
-                fm_with_win(frame_hwnd, |w| crate::files::bar::fm_new_tab_at(w, &s));
+                fm_with_win(frame_hwnd, |w| crate::files::nav::tabs::fm_new_tab_at(w, &s));
             }
             true
         }
@@ -1677,14 +1677,14 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
                 let s = dp.to_string_lossy().into_owned();
                 fm_with_win(frame_hwnd, |w| {
                     if !w.term_on {
-                        crate::files::extras::term_toggle(w);
+                        crate::files::nav::terminal::term_toggle(w);
                     }
                     if !w.term.0.is_null() {
                         crate::files::term::term_sync(w.term, &s);
                     }
                 });
             } else {
-                fm_with_win(frame_hwnd, crate::files::extras::term_toggle);
+                fm_with_win(frame_hwnd, crate::files::nav::terminal::term_toggle);
             }
             true
         }

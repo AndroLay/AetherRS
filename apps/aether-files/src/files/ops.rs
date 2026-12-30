@@ -689,7 +689,7 @@ pub(crate) fn new_text_file(w: &mut FmWin) {
     if ok {
         push_undo(now_ms(), UndoOp::Create { created: vec![target] });
         notify_dir_changed(&dir);
-        crate::files::bar::fm_nav_refresh(w);
+        crate::files::nav::refresh::fm_nav_refresh(w);
         fm_status(w, &format!("Created {name}"), false);
     }
 }
@@ -741,7 +741,7 @@ pub(crate) fn new_folder(w: &mut FmWin) {
 
     // Focus the view, ensure the new folder appears (when explorer.exe is off), and start inline rename.
     if let Some(t) = fm_active(w) {
-        crate::files::app::fm_focus_view(t);
+        crate::files::layout::fm_focus_view(t);
         if let Some(sv) = crate::files::win::fm_current_view(t) {
             unsafe {
                 use windows::Win32::System::Com::CoTaskMemFree;
@@ -852,7 +852,7 @@ pub(crate) fn duplicate(w: &mut FmWin) {
         unsafe { op.PerformOperations() }
     })();
     if let Some(t) = fm_active(w) {
-        crate::files::app::fm_focus_view(t);
+        crate::files::layout::fm_focus_view(t);
     }
     match res {
         Ok(()) => {

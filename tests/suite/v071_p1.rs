@@ -99,7 +99,7 @@ fn e1_network_diag_verdict_covers_every_stage() {
 
 #[test]
 fn smart_address_bar_handles_home_uri_and_trash() {
-    use aether_rs::files::app::resolve_smart_address;
+    use aether_rs::files::nav::browse::resolve_smart_address;
     assert_eq!(resolve_smart_address("~", ""), "%USERPROFILE%");
     assert_eq!(resolve_smart_address("~/Documents/Notes", ""), r"%USERPROFILE%\Documents\Notes");
     assert_eq!(resolve_smart_address("file:///C:/My%20Files/test.txt", ""), r"C:\My Files\test.txt");

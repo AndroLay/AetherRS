@@ -16,7 +16,7 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, W
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, DeleteObject, EndPaint, IntersectClipRect, InvalidateRect, RestoreDC, SaveDC, ScreenToClient, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_VCENTER, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY, };
 use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW};
-use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree};
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -38,9 +38,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::files::chrome;
-use crate::files::state::HOME_ADDRESS;
+use crate::files::state::{HOME_ADDRESS, Node};
 use crate::sync::SyncCell;
 use crate::wide::{pcw, to_wide, to_wide_z};
+use crate::files::win::bytes_to_cotask_pidl;
 
 const CLASS_NAME: &str = "AetherRSFilesSidebar";
 pub(crate) const SIDEBAR_W_DEFAULT_DIP: i32 = 228;
@@ -137,18 +138,6 @@ unsafe fn pidl_to_bytes(pidl: *const ITEMIDLIST) -> Option<Vec<u8>> {
     }
     let slice = std::slice::from_raw_parts(pidl as *const u8, sz);
     Some(slice.to_vec())
-}
-
-pub(crate) unsafe fn bytes_to_cotask_pidl(bytes: &[u8]) -> *mut ITEMIDLIST {
-    if bytes.len() < 2 {
-        return std::ptr::null_mut();
-    }
-    let mem = CoTaskMemAlloc(bytes.len());
-    if mem.is_null() {
-        return std::ptr::null_mut();
-    }
-    std::ptr::copy_nonoverlapping(bytes.as_ptr(), mem as *mut u8, bytes.len());
-    mem as *mut ITEMIDLIST
 }
 
 fn pidl_fs_path(pidl: *const ITEMIDLIST) -> Option<String> {
@@ -1111,19 +1100,6 @@ fn load_roots(h: HWND, wait_ms: u64) {
     let _ = unsafe { InvalidateRect(Some(h), None, false) };
 }
 
-/// A sidebar row as seen by drag and drop and the right-click menu.
-pub(crate) struct Node {
-    pub index: i32,
-    pub label: String,
-    pub path: Option<String>,
-    pub pidl: Option<Vec<u8>>,
-    pub has_children: bool,
-    pub expanded: bool,
-    pub removable: bool,
-    pub is_pc: bool,
-    pub is_network: bool,
-}
-
 fn node_of(st: &mut SbState, index: i32) -> Option<Node> {
     let row = st.flat.get(usize::try_from(index).ok()?)?;
     let (ip, depth) = (row.index_path.clone(), row.depth);
@@ -1248,10 +1224,10 @@ fn on_key(h: HWND, vk: u32) {
     }
     let _ = unsafe { InvalidateRect(Some(h), None, false) };
     if let Some((frame, n)) = go {
-        navigate_node(frame, n.path, n.pidl, false);
+        crate::files::asks::open_place(frame, n.path, n.pidl, false);
     }
     if let Some((frame, n, at)) = menu {
-        crate::files::navdrop::sidebar_menu(h, frame, n, at);
+        crate::files::asks::place_menu(h, frame, n, at);
     }
 }
 
@@ -1499,28 +1475,6 @@ fn paint(h: HWND, dc: HDC) {
     }
 }
 
-pub(crate) fn navigate_node(frame: HWND, path: Option<String>, pidl_bytes: Option<Vec<u8>>, new_tab: bool) {
-    crate::files::win::fm_with_win(frame, |w| {
-        if let Some(ref p) = path {
-            if new_tab {
-                crate::files::bar::fm_new_tab_at(w, p);
-            } else {
-                let _ = crate::files::app::fm_navigate_to(w, p, false);
-            }
-            return;
-        }
-        if let Some(ref bytes) = pidl_bytes {
-            let pidl = unsafe { bytes_to_cotask_pidl(bytes) };
-            if !pidl.is_null() {
-                if let Some(t) = crate::files::win::fm_active(w) {
-                    let _ = crate::files::app::fm_browse(t, pidl);
-                }
-                crate::files::win::free_pidl(pidl);
-            }
-        }
-    });
-}
-
 fn save_sidebar_width(dip: i32) {
     let _ = crate::reg::set_dword(r"Software\AetherRS\Files", "SidebarW", dip.max(SIDEBAR_W_MIN_DIP) as u32);
 }
@@ -1575,7 +1529,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let moved = w.sidebar_w != clamped;
                         if moved {
                             w.sidebar_w = clamped;
-                            crate::files::app::fm_layout(w);
+                            crate::files::asks::layout(w);
                         }
                         moved
                     });
@@ -1737,7 +1691,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     let _ = ReleaseCapture();
                 }
                 crate::files::win::fm_with_win(frame, |w| save_sidebar_width(w.sidebar_w));
-                crate::files::app::fm_refresh_active_view(frame);
+                crate::files::win::fm_refresh_active_view(frame);
                 let _ = InvalidateRect(Some(h), None, false);
                 return LRESULT(0);
             }
@@ -1818,7 +1772,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 return LRESULT(0);
             }
             if let Some((frame, path, pidl_bytes)) = nav_target {
-                navigate_node(frame, path, pidl_bytes, msg == WM_MBUTTONDOWN);
+                crate::files::asks::open_place(frame, path, pidl_bytes, msg == WM_MBUTTONDOWN);
             }
             return LRESULT(0);
         }
@@ -1826,7 +1780,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let at = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
             let frame = STATES.borrow().get(&(h.0 as isize)).map(|st| st.frame);
             if let (Some(frame), Some(n)) = (frame, node_at(h, at.y)) {
-                crate::files::navdrop::sidebar_menu(h, frame, n, at);
+                crate::files::asks::place_menu(h, frame, n, at);
             }
             return LRESULT(0);
         }

@@ -27,7 +27,6 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SetWindowTextW;
 
-use crate::files::app::fm_focus_view;
 use crate::files::win::{fm_active, fm_status};
 use crate::files::flat;
 use crate::files::popup::{show_animated_menu, FmMenuItem};
@@ -241,7 +240,7 @@ pub fn fm_search_cancel(w: &mut FmWin) {
         fm_status(w, "", false);
     }
     if let Some(t) = fm_active(w) {
-        fm_focus_view(t);
+        crate::files::asks::focus_view(t);
     }
 }
 
@@ -263,7 +262,7 @@ pub fn fm_update_cue(w: &mut FmWin) {
         }
         _ => "Search".to_string(),
     };
-    crate::files::wndproc::set_hint(w.search, &cue);
+    crate::files::edits::set_hint(w.search, &cue);
 }
 
 /// (menu id, icon, label, search filter). A filter replaces an earlier one with the same keyword.

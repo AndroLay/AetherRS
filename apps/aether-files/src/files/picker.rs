@@ -704,7 +704,7 @@ fn on_deliver(h: HWND) {
     // A single folder: go into it instead of choosing it.
     if let ([one], Kind::Open | Kind::Save) = (&paths[..], kind) {
         if Path::new(one).is_dir() {
-            crate::files::win::fm_with_win(frame, |w| crate::files::app::fm_navigate_to(w, one, false));
+            crate::files::win::fm_with_win(frame, |w| crate::files::asks::open(w, one, false));
             return;
         }
     }

@@ -128,7 +128,7 @@ pub(crate) fn on_navigated(t: &FmTab) -> bool {
 pub(crate) fn leave(w: &mut FmWin) -> bool {
     let on = fm_active(w).is_some_and(|t| t.filter.flat.load(Ordering::Relaxed));
     if on {
-        crate::files::bar::fm_hist_go(w, -1);
+        crate::files::asks::history(w, -1);
         fm_status(w, "", false);
     }
     on

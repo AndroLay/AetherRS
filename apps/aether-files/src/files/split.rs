@@ -16,10 +16,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, IsChild, GA_ROOT, MSG};
 
-use crate::files::win::{active_id, fm_active, fm_current_view, fm_status, fm_with_win, pos_of, visible_pair};
+use crate::files::win::{active_id, fm_active, fm_current_view, fm_status, fm_with_win, OFF, pos_of, visible_pair};
 use crate::files::state::FmWin;
-
-const OFF: (i32, i32) = (-1, -1);
 
 /// Ctrl+Shift+S: open or close the split view.
 pub(crate) fn toggle(w: &mut FmWin) {
@@ -35,14 +33,14 @@ pub(crate) fn toggle(w: &mut FmWin) {
         let path = if right_active { crate::files::win::fm_tab_path(w, rp as i32) } else { None };
         let left_id = w.split.0;
         w.split = OFF;
-        crate::files::bar::fm_close_tab(w, rp as i32);
+        crate::files::nav::tabs::fm_close_tab(w, rp as i32);
         if let Some(lp) = pos_of(w, left_id) {
             w.tabs.active = lp as i32;
         }
         if let Some(p) = path {
-            crate::files::app::fm_navigate_to(w, &p, false);
+            crate::files::nav::browse::fm_navigate_to(w, &p, false);
         }
-        crate::files::bar::fm_activate_tab(w);
+        crate::files::nav::tabs::fm_activate_tab(w);
         fm_status(w, "", false);
         let _ = lp;
         return;
@@ -57,44 +55,21 @@ pub(crate) fn toggle(w: &mut FmWin) {
         return;
     }
     let pos = w.tabs.active as usize;
-    if !crate::files::app::fm_tab_init(w, pos) {
-        w.tab[pos] = crate::files::app::fm_tab_empty();
+    if !crate::files::nav::tabs::fm_tab_init(w, pos) {
+        w.tab[pos] = crate::files::nav::tabs::fm_tab_empty();
         let _ = crate::fm_logic::w12_tabs_close(&mut w.tabs, pos as i32);
         fm_status(w, "Could not create the second pane", true);
-        crate::files::bar::fm_activate_tab(w);
+        crate::files::nav::tabs::fm_activate_tab(w);
         return;
     }
     w.tab[pos].filter.no_nav.store(true, std::sync::atomic::Ordering::Relaxed);
     w.split = (left, id);
-    let ok = path.map(|p| crate::files::app::fm_navigate_to(w, &p, false)).unwrap_or(false);
+    let ok = path.map(|p| crate::files::nav::browse::fm_navigate_to(w, &p, false)).unwrap_or(false);
     if !ok {
-        crate::files::bar::fm_navigate_home(w);
+        crate::files::nav::browse::fm_navigate_home(w);
     }
-    crate::files::bar::fm_activate_tab(w);
+    crate::files::nav::tabs::fm_activate_tab(w);
     fm_status(w, "Split view · Ctrl+Shift+S to close · Shift+F5 copy / Shift+F6 move to the other pane", false);
-}
-
-/// Called before tab `index` closes: the pair dissolves when either one is closed.
-pub(crate) fn on_close(w: &mut FmWin, index: i32) {
-    if index < 0 || index >= w.tabs.n {
-        return;
-    }
-    let id = w.tabs.id[index as usize];
-    if w.split.0 == id || w.split.1 == id {
-        let partner = if w.split.0 == id { w.split.1 } else { w.split.0 };
-        w.split = OFF;
-        if let Some(p) = pos_of(w, partner) {
-            restore_nav(&mut w.tab[p]);
-        }
-    }
-}
-
-/// The tab that was the second pane gets its navigation tree back.
-fn restore_nav(t: &mut crate::files::state::FmTab) {
-    use std::sync::atomic::Ordering;
-    if t.filter.no_nav.swap(false, Ordering::Relaxed) {
-        crate::files::view::filter::reload(t);
-    }
 }
 
 fn pane_hwnd(w: &FmWin, pos: usize) -> Option<HWND> {
@@ -120,7 +95,7 @@ pub(crate) fn route_mouse(msg: &MSG) {
             return;
         }
         w.tabs.active = other as i32;
-        crate::files::app::fm_refresh_chrome(w);
+        crate::files::nav::refresh::fm_refresh_chrome(w);
         crate::files::view::sort::fm_apply_sort(w);
         unsafe {
             let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false);
@@ -132,10 +107,10 @@ pub(crate) fn route_mouse(msg: &MSG) {
 pub(crate) fn switch_pane(w: &mut FmWin) -> bool {
     let Some((lp, rp)) = visible_pair(w) else { return false };
     w.tabs.active = if w.tabs.active as usize == lp { rp } else { lp } as i32;
-    crate::files::app::fm_refresh_chrome(w);
+    crate::files::nav::refresh::fm_refresh_chrome(w);
     crate::files::view::sort::fm_apply_sort(w);
     if let Some(t) = fm_active(w) {
-        crate::files::app::fm_focus_view(t);
+        crate::files::layout::fm_focus_view(t);
     }
     // SAFETY: window owned by this thread.
     unsafe {
@@ -197,7 +172,7 @@ pub(crate) fn transfer(w: &mut FmWin, mv: bool) {
     };
     // The progress/conflict dialog takes focus: return it to the view so the next arrow/Shift+F5 works.
     if let Some(t) = fm_active(w) {
-        crate::files::app::fm_focus_view(t);
+        crate::files::layout::fm_focus_view(t);
     }
     let verb = if mv { "moved" } else { "copied" };
     match res {

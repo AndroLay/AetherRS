@@ -1,5 +1,5 @@
 //! The state of the file manager.
-//! Functions live in app.rs, bar.rs, search_ui.rs. The types of the lists are in `aether_index::fm_logic`.
+//! `nav`, `view`, and the parts of the window each have a file or folder of their own. The types of the lists are in `aether_index::fm_logic`.
 
 use std::cell::RefCell;
 
@@ -271,4 +271,17 @@ pub struct OpsState {
 pub(crate) enum Prompt {
     Rename(Vec<PathBuf>),
     Tags(Vec<PathBuf>),
+}
+
+/// A sidebar row as seen by drag and drop and the right-click menu.
+pub(crate) struct Node {
+    pub index: i32,
+    pub label: String,
+    pub path: Option<String>,
+    pub pidl: Option<Vec<u8>>,
+    pub has_children: bool,
+    pub expanded: bool,
+    pub removable: bool,
+    pub is_pc: bool,
+    pub is_network: bool,
 }

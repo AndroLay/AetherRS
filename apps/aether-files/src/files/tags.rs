@@ -1014,7 +1014,7 @@ unsafe extern "system" fn tm_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         if let Some(td) = tags.get(i) {
                             let uri = format!("{TAG_URI_PREFIX}{}", td.name);
                             crate::files::win::fm_with_win(owner, |w| {
-                                let _ = crate::files::app::fm_navigate_to(w, &uri, false);
+                                let _ = crate::files::nav::browse::fm_navigate_to(w, &uri, false);
                             });
                             let _ = DestroyWindow(h);
                             return LRESULT(0);

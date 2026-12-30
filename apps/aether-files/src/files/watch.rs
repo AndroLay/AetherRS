@@ -176,7 +176,7 @@ pub(crate) fn on_timer(w: &mut FmWin) {
             }
         }
     }
-    let term_had_focus = crate::files::extras::term_has_focus(w);
+    let term_had_focus = crate::files::term_focus::term_has_focus(w);
     let term_h = w.term;
     // The list is taken out while the view changes: Refresh and SetFocus run other handlers of this window.
     let (dir, was) = {
@@ -194,7 +194,7 @@ pub(crate) fn on_timer(w: &mut FmWin) {
     let (Some(old), Some(new)) = (was.as_ref(), now.as_ref()) else {
         keep(now);
         if term_had_focus {
-            crate::files::extras::term_hold_focus(h, term_h, 600);
+            crate::files::term_focus::term_hold_focus(h, term_h, 600);
         }
         let _ = unsafe { sv.Refresh() };
         if term_had_focus && unsafe { GetFocus() } != term_h {
@@ -219,7 +219,7 @@ pub(crate) fn on_timer(w: &mut FmWin) {
     let ok = removed.len() + added.len() <= MAX_INCR && unsafe { apply_incr(&sv, &removed, &added) };
     if !ok {
         if term_had_focus {
-            crate::files::extras::term_hold_focus(h, term_h, 600);
+            crate::files::term_focus::term_hold_focus(h, term_h, 600);
         }
         let _ = unsafe { sv.Refresh() };
         if term_had_focus && unsafe { GetFocus() } != term_h {

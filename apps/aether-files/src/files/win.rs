@@ -23,6 +23,7 @@ use windows::core::{Interface, PCWSTR};
 use crate::files::state::{FmTab, FmWin, WINS};
 use crate::fm_logic::W12FM_MAXTABS;
 use crate::wide::{from_wide, pcw, to_wide_z};
+use windows::Win32::System::Com::CoTaskMemAlloc;
 
 /// Replacement for MulDiv(a, b, c) with the same rounding for positive values. Does not need the WindowsProgramming feature.
 pub(crate) fn mul_div(a: i32, b: i32, c: i32) -> i32 {
@@ -420,3 +421,48 @@ pub(crate) fn pane_rects(w: &FmWin, body: RECT) -> (RECT, RECT) {
     let r = RECT { left: mid + gap - gap / 2, top: body.top, right: body.right, bottom: body.bottom };
     (l, r)
 }
+
+/// Cleanly repaint the active `IShellView` (`DirectUIHWND`) once a window resize or splitter drag finishes,
+/// clearing any stale/ghosted item pixels without triggering mid-drag black flashes.
+pub(crate) fn fm_refresh_active_view(frame: HWND) {
+    use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW};
+    let views: Vec<HWND> = fm_with_win(frame, |w| {
+        let mut out = Vec::new();
+        if let Some((lp, rp)) = visible_pair(w) {
+            for idx in [lp, rp] {
+                if let Some(sv) = w.tab.get(idx).and_then(fm_current_view) {
+                    if let Ok(vh) = unsafe { sv.GetWindow() } {
+                        if !vh.0.is_null() {
+                            out.push(vh);
+                        }
+                    }
+                }
+            }
+        } else if let Some(sv) = fm_active(w).and_then(|t| fm_current_view(t)) {
+            if let Ok(vh) = unsafe { sv.GetWindow() } {
+                if !vh.0.is_null() {
+                    out.push(vh);
+                }
+            }
+        }
+        out
+    })
+    .unwrap_or_default();
+    for vh in views {
+        let _ = unsafe { RedrawWindow(Some(vh), None, None, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW) };
+    }
+}
+
+pub(crate) unsafe fn bytes_to_cotask_pidl(bytes: &[u8]) -> *mut ITEMIDLIST {
+    if bytes.len() < 2 {
+        return std::ptr::null_mut();
+    }
+    let mem = CoTaskMemAlloc(bytes.len());
+    if mem.is_null() {
+        return std::ptr::null_mut();
+    }
+    std::ptr::copy_nonoverlapping(bytes.as_ptr(), mem as *mut u8, bytes.len());
+    mem as *mut ITEMIDLIST
+}
+
+pub(crate) const OFF: (i32, i32) = (-1, -1);

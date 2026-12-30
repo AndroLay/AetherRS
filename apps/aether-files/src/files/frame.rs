@@ -32,14 +32,15 @@ use crate::fm_logic::{
     W12FA_BACK, W12FA_CLOSE_TAB, W12FA_FOCUS_ADDRESS, W12FA_FOCUS_SEARCH, W12FA_FORWARD, W12FA_NEW_FOLDER,
     W12FA_NEW_TAB, W12FA_NEW_WINDOW, W12FA_NEXT_TAB, W12FA_NONE, W12FA_PREV_TAB, W12FA_REFRESH, W12FA_TAB_N, W12FA_UP,
 };
-use crate::files::app::{fm_browse, fm_focus_view, fm_navigate_to, fm_refresh_chrome, fm_tab_empty, fm_tab_init};
+use crate::files::layout::fm_focus_view;
+use crate::files::nav::browse::{fm_browse, fm_hist_go, fm_nav_up, fm_navigate_home, fm_navigate_to};
+use crate::files::nav::refresh::{fm_nav_refresh, fm_refresh_chrome};
+use crate::files::nav::tabs::{fm_activate_tab, fm_close_tab, fm_new_tab, fm_tab_empty, fm_tab_init};
 use crate::files::win::{
     explorer_process_running, fm_active, fm_count, fm_current_view, fm_focus, fm_hinstance, fm_win_rc, fm_window_text,
     fm_with_win,
 };
-use crate::files::bar::{
-    fm_activate_tab, fm_close_tab, fm_hist_go, fm_nav_refresh, fm_nav_up, fm_navigate_home, fm_new_tab, fm_run_verb,
-};
+use crate::files::bar::fm_run_verb;
 use crate::files::search_ui::{fm_search_cancel, fm_search_start};
 use crate::files::state::{CLASS_FRAME, COPY_TAG, FmHit, FmTab, FmWin, FM_MAX_WINDOWS, MUTEX_NAME, WINS};
 use crate::files::wndproc::{fm_msg_proc, fm_wnd_proc};
@@ -284,7 +285,7 @@ fn fm_take_live_tab(w: &mut FmWin, pos: usize) -> Option<(FmTab, bool)> {
     if pos >= n || n == 0 {
         return None;
     }
-    crate::files::split::on_close(w, pos as i32);
+    crate::files::nav::tabs::on_close(w, pos as i32);
     let tab = std::mem::replace(&mut w.tab[pos], fm_tab_empty());
     for i in pos..n - 1 {
         w.tab[i] = std::mem::replace(&mut w.tab[i + 1], fm_tab_empty());
@@ -379,7 +380,7 @@ pub(crate) fn fm_live_detach_tab(src: HWND, idx: i32, grab_x: i32, grab_y: i32, 
     {
         let mut w = rc.borrow_mut();
         let new_id = w12_tabs_add(&mut w.tabs, false);
-        let reparented = crate::files::app::fm_tab_reparent_to(&mut tab, h, new_id);
+        let reparented = crate::files::nav::tabs::fm_tab_reparent_to(&mut tab, h, new_id);
         w.tab[0] = tab;
         if !reparented {
             // Fallback if SetParent ever fails on an uninitialized tab.
@@ -463,7 +464,7 @@ pub(crate) fn fm_live_attach_tab(src: HWND, idx: i32, target: HWND, grab_x: i32,
             tw.tab_slide[i + 1] = tw.tab_slide[i] - g.tab_w as f32;
         }
         tw.tabs.id[ins] = new_id;
-        let _ = crate::files::app::fm_tab_reparent_to(&mut tab, target, new_id);
+        let _ = crate::files::nav::tabs::fm_tab_reparent_to(&mut tab, target, new_id);
         tw.tab[ins] = tab;
         tw.tab_slide[ins] = 0.0;
         tw.tabs.active = ins as i32;
@@ -615,11 +616,11 @@ fn fm_handle_key(msg: &MSG) -> bool {
     // Alt+F4 (close the window).
     if !w.term.0.is_null() && msg.hwnd == w.term {
         if vk == 0xC0 && ctrl && shift && !alt {
-            crate::files::extras::term_toggle(w);
+            crate::files::nav::terminal::term_toggle(w);
             return true;
         }
         if vk == 0xC0 && ctrl && !alt {
-            crate::files::extras::term_focus_toggle(w);
+            crate::files::nav::terminal::term_focus_toggle(w);
             return true;
         }
         if vk == 0x73 && alt {
@@ -656,12 +657,12 @@ fn fm_handle_key(msg: &MSG) -> bool {
     // Backspace back. Conflicting Dolphin features moved: terminal Ctrl+Shift+` (Ctrl+` opens it too),
     // split view Ctrl+Shift+S, duplicate Ctrl+Shift+D, rating Alt+0..5.
     if vk == 0xC0 && ctrl && shift && !alt {
-        crate::files::extras::term_toggle(w);
+        crate::files::nav::terminal::term_toggle(w);
         return true;
     }
     // F4 toggles the terminal panel (Dolphin-style); Ctrl+L / Alt+D focus the address bar.
     if vk == 0x73 && plain && !in_text {
-        crate::files::extras::term_toggle(w);
+        crate::files::nav::terminal::term_toggle(w);
         return true;
     }
     if ((vk == 'L' as u32 && ctrl && !shift && !alt) || (vk == 'D' as u32 && alt && !ctrl && !shift)) && !in_text {
@@ -685,7 +686,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     if vk == 0xC0 && ctrl && !alt && !shift {
-        crate::files::extras::term_focus_toggle(w);
+        crate::files::nav::terminal::term_focus_toggle(w);
         return true;
     }
     // Dolphin features: Ctrl+Shift+S split view, Shift+F5/F6 copy/move to the other pane, Ctrl+I filter.
@@ -788,12 +789,12 @@ fn fm_handle_key(msg: &MSG) -> bool {
     }
     // Alt+P preview pane, Alt+Shift+P details pane (as in Explorer).
     if vk == 'P' as u32 && alt && !ctrl {
-        crate::files::extras::pane_toggle(w, shift);
+        crate::files::nav::refresh::pane_toggle(w, shift);
         return true;
     }
     // Ctrl+Shift+T: reopen a closed tab (like a browser).
     if vk == 'T' as u32 && ctrl && shift && !alt {
-        crate::files::bar::fm_reopen_closed_tab(w);
+        crate::files::nav::tabs::fm_reopen_closed_tab(w);
         return true;
     }
     // Ctrl+Shift+C: copy the path (Explorer "Copy as path").
@@ -814,7 +815,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
     if in_addr && vk == VK_RETURN.0 as u32 {
         let text = fm_window_text(w.addr);
         // Location first; if it is not a location, run it as a command (cmd, alacritty, ...) like Explorer.
-        if fm_navigate_to(w, &text, false) || crate::files::app::fm_address_run(w, &text) {
+        if fm_navigate_to(w, &text, false) || crate::files::nav::browse::fm_address_run(w, &text) {
             if let Some(t) = fm_active(w) {
                 fm_focus_view(t);
             }
@@ -900,8 +901,8 @@ fn fm_handle_xbutton(msg: &MSG) -> bool {
     let w = &mut *guard;
     if m == WM_XBUTTONUP || m == WM_NCXBUTTONUP {
         match (msg.wParam.0 >> 16) & 0xFFFF {
-            1 => crate::files::bar::fm_hist_go(w, -1),
-            2 => crate::files::bar::fm_hist_go(w, 1),
+            1 => crate::files::nav::browse::fm_hist_go(w, -1),
+            2 => crate::files::nav::browse::fm_hist_go(w, 1),
             _ => return false,
         }
     }
@@ -1069,7 +1070,7 @@ pub(crate) fn fm_open_from_command_line(cmd: &str) -> bool {
             let p_clone = p.clone();
             crate::files::win::fm_with_win(hwnd, |w| {
                 fm_new_tab(w);
-                crate::files::app::fm_navigate_to(w, &p_clone, false);
+                crate::files::nav::browse::fm_navigate_to(w, &p_clone, false);
             });
         }
     }
@@ -1133,6 +1134,16 @@ pub(crate) static SEPARATE: std::sync::atomic::AtomicBool = std::sync::atomic::A
 
 /// wWinMain: the file manager entry point. Returns the process exit code.
 pub fn fm_main() -> i32 {
+    crate::files::asks::fill(crate::files::asks::Asks {
+        layout: crate::files::layout::fm_layout,
+        open: crate::files::nav::browse::fm_navigate_to,
+        open_place: crate::files::nav::browse::navigate_node,
+        history: crate::files::nav::browse::fm_hist_go,
+        show_tab: crate::files::nav::tabs::fm_activate_tab,
+        focus_view: crate::files::layout::fm_focus_view,
+        place_menu: crate::files::navdrop::sidebar_menu,
+        view_ready: crate::files::ctxmenu::attach,
+    });
     // SAFETY: called once at process start, before any window is created.
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1240,7 +1251,7 @@ pub fn fm_main() -> i32 {
         None
     };
     let own_process = pick.is_some() || separate.is_some();
-    crate::files::extras::pane_settings_load();
+    crate::files::panes::pane_settings_load();
     let icc = INITCOMMONCONTROLSEX {
         dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
         dwICC: ICC_WIN95_CLASSES,
@@ -1360,7 +1371,7 @@ pub fn fm_main() -> i32 {
         match fm_open(Some(folder.as_str()), false) {
             Some(h) => {
                 crate::files::picker::attach(h);
-                crate::files::win::fm_with_win(h, |w| crate::files::app::fm_layout(w));
+                crate::files::win::fm_with_win(h, |w| crate::files::layout::fm_layout(w));
                 fm_run_loop();
             }
             None => return 1,

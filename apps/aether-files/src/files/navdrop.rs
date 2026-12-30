@@ -25,9 +25,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::files::win::{dpi_of, fm_with_win, px};
 use crate::files::popup::{show_animated_menu, FmMenuItem};
-use crate::files::{sidebar, tags};
-use crate::files::sidebar::Node;
-use crate::files::state::{FM_HIT_CRUMB, FM_HIT_TAB, FM_HIT_TABCLOSE};
+use crate::files::{sidebar, tags, win};
+use crate::files::state::{FM_HIT_CRUMB, FM_HIT_TAB, FM_HIT_TABCLOSE, Node};
+use crate::files::nav::browse;
 
 /// What the pointer is over: a stable key plus how to reach the folder.
 struct Place {
@@ -93,7 +93,7 @@ fn shell_item(path: Option<&str>, pidl: Option<&[u8]>) -> Option<IShellItem> {
     // SAFETY: the PIDL copy is freed after the item is created.
     unsafe {
         if let Some(b) = pidl {
-            let p = sidebar::bytes_to_cotask_pidl(b);
+            let p = win::bytes_to_cotask_pidl(b);
             if p.is_null() {
                 return None;
             }
@@ -235,7 +235,7 @@ impl Target_Impl {
                 fm_with_win(self.hwnd(), |w| {
                     if i < w.tabs.n {
                         w.tabs.active = i;
-                        crate::files::bar::fm_activate_tab(w);
+                        crate::files::asks::show_tab(w);
                     }
                 });
             }
@@ -395,8 +395,8 @@ pub(crate) fn sidebar_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
     let anchor = RECT { left: pt.x, top: pt.y, right: pt.x + 1, bottom: pt.y + 1 };
     let Some(id) = show_animated_menu(frame, dark, accent, anchor, m) else { return };
     match id {
-        1 => sidebar::navigate_node(frame, n.path, n.pidl, false),
-        2 => sidebar::navigate_node(frame, n.path, n.pidl, true),
+        1 => browse::navigate_node(frame, n.path, n.pidl, false),
+        2 => browse::navigate_node(frame, n.path, n.pidl, true),
         3 => {
             crate::files::frame::fm_open(dir.as_deref(), false);
         }
@@ -413,7 +413,7 @@ pub(crate) fn sidebar_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
             let d = dir.unwrap_or_default();
             fm_with_win(frame, |w| {
                 if !w.term_on {
-                    crate::files::extras::term_toggle(w);
+                    crate::files::nav::terminal::term_toggle(w);
                 }
                 if !w.term.0.is_null() {
                     crate::files::term::term_sync(w.term, &d);

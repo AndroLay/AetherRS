@@ -2,7 +2,6 @@
 //! Deviation: GetPrivateProfileStringW via kernel32 FFI (the Win32_System_WindowsProgramming feature is now enabled, the declaration stays local).
 
 use std::ffi::c_void;
-use std::ptr::null_mut;
 
 use windows::core::{Interface, BOOL, PCSTR, PCWSTR, PSTR, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, LPARAM, POINT, PROPERTYKEY, RECT};
@@ -21,33 +20,30 @@ use windows::Win32::UI::Controls::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    FOLDERID_Profile, ILClone, ILRemoveLastID, IContextMenu, IFolderView, IFolderView2, IShellView, BHID_SFUIObject,
-    CMF_NORMAL, CMINVOKECOMMANDINFO, FVM_DETAILS, FVM_ICON, FVM_LIST, FVM_TILE, GCS_VERBW, SBSP_ABSOLUTE,
-    SHGetKnownFolderIDList, SVGIO_BACKGROUND,
-    SVGIO_SELECTION, SVGIO_ALLVIEW, FOLDERVIEWMODE,
+    IContextMenu, IFolderView2, IShellView, BHID_SFUIObject,
+    CMF_NORMAL, CMINVOKECOMMANDINFO, FVM_DETAILS, FVM_ICON, FVM_LIST, FVM_TILE, GCS_VERBW, SVGIO_BACKGROUND, FOLDERVIEWMODE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, DestroyMenu, DestroyWindow, GetMenuItemCount, GetMenuItemInfoW,
+    CreatePopupMenu, DestroyMenu, GetMenuItemCount, GetMenuItemInfoW,
     SendMessageW, CreateWindowExW, SetTimer, CW_USEDEFAULT, HMENU, MENUITEMINFOW, MIIM_ID,
     MIIM_SUBMENU, SW_SHOWNORMAL, WINDOW_STYLE,
     WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WS_EX_TOPMOST, WS_POPUP,
 };
 
-use crate::files::app::{
-    fm_browse, fm_focus_view, fm_layout, fm_navigate, fm_refresh_chrome, fm_tab_destroy, fm_tab_empty, fm_tab_init,
-    fm_tab_navigation_failed,
+use crate::files::nav::browse::{fm_hist_go, fm_nav_up};
+use crate::files::nav::refresh::{fm_nav_refresh, fm_refresh_chrome, fm_refresh_selection};
+use crate::files::nav::tabs::{
+    fm_activate_tab, fm_close_tab, fm_move_tab, fm_new_tab, fm_new_tab_at, fm_no_hit, fm_reopen_closed_tab,
 };
-use crate::files::win::{fm_active, fm_current_view, fm_folder_view, fm_rgb, fm_status, fm_tab_path, free_pidl};
+use crate::files::win::{fm_active, fm_current_view, fm_folder_view, fm_rgb, fm_status, fm_tab_path};
 use crate::files::state::{
-    FmHit, FmTab, FmWin, FM_HIT_ADDR, FM_HIT_CHEV, FM_HIT_CMD, FM_HIT_CRUMB, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_NAV, FM_HIT_NONE, FM_HIT_VIEWBTN, FM_HIT_ZOOM, FM_HIT_FIND,
-    FM_HIT_PLUS, FM_HIT_TAB, FM_HIT_TABCLOSE, FM_HISTMAX, FM_TIMER_SEL, FM_TOOL_ID, HOME_ADDRESS, SORT_LABEL,
+    FmHit, FmWin, FM_HIT_ADDR, FM_HIT_CHEV, FM_HIT_CMD, FM_HIT_CRUMB, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_NAV, FM_HIT_NONE, FM_HIT_VIEWBTN, FM_HIT_ZOOM, FM_HIT_FIND,
+    FM_HIT_PLUS, FM_HIT_TAB, FM_HIT_TABCLOSE, FM_TIMER_SEL, FM_TOOL_ID, SORT_LABEL,
     };
 use crate::fm_logic::{
     w12_fm_palette_for,
-    w12_fm_cmd_enabled, w12_fm_sort_next, w12_hist_back, w12_hist_can_back, w12_hist_can_forward, w12_hist_forward,
-    w12_hist_push, w12_tabs_add, w12_tabs_close, w12_tabs_move, W12FC_COPY, W12FC_COUNT, W12FC_CUT, W12FC_DELETE,
+    w12_fm_cmd_enabled, w12_fm_sort_next, w12_hist_can_back, w12_hist_can_forward, w12_tabs_move, W12FC_COPY, W12FC_COUNT, W12FC_CUT, W12FC_DELETE,
     W12FC_NEWFOLDER, W12FC_PASTE, W12FC_RENAME, W12FC_SORT, W12FC_VIEW,
 };
 use crate::files::chrome;
@@ -55,256 +51,20 @@ use crate::wide::to_wide;
 use crate::files::view::mode::apply_folder_view_mode;
 use crate::files::view::sort::{fm_apply_sort, fm_sort_key};
 use crate::files::view::theme::{fm_dark_shell, read_fm_dark};
+use crate::files::nav::browse;
 
 // ---- utilities ----
 
-/// FmNoHit: no target.
-fn fm_no_hit() -> FmHit {
-    FmHit { kind: FM_HIT_NONE, index: -1 }
-}
-
-/// FmMoveTab: move a tab entry from `from` to `to`. Same order as memmove in C.
-/// FmTab is not Copy (it holds an IExplorerBrowser), so rotate is used instead of copies.
-fn fm_move_tab(w: &mut FmWin, from: i32, to: i32) {
-    let n = w.tabs.n;
-    if from == to || from < 0 || to < 0 || from >= n || to >= n {
-        return;
-    }
-    let (a, b) = (from as usize, to as usize);
-    if a < b {
-        w.tab[a..=b].rotate_left(1);
-    } else {
-        w.tab[b..=a].rotate_right(1);
-    }
-}
-
 // ---- part 2: action, paint, and mouse functions ----
 
-pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
-    // The active tab's view has selected items: IFolderView::ItemCount(SVGIO_SELECTION) > 0.
-    let mut has = false;
-    let (mut n_sel, mut n_all, mut details, mut vm_val, mut vm_sz) = (0, 0, w.details, w.view_mode, w.view_icon_sz);
-    if let Some(t) = fm_active(w) {
-        if let Some(fv) = fm_current_view(t).and_then(|sv| sv.cast::<IFolderView>().ok()) {
-            if let Ok(n) = unsafe { fv.ItemCount(SVGIO_SELECTION) } {
-                has = n > 0;
-                n_sel = n;
-                crate::files::app::retry_pending(t, n);
-            }
-            n_all = unsafe { fv.ItemCount(SVGIO_ALLVIEW) }.unwrap_or(0);
-            if let Ok(fv2) = fv.cast::<IFolderView2>() {
-                let mut vm = FOLDERVIEWMODE(0);
-                let mut sz = 0i32;
-                if unsafe { fv2.GetViewModeAndIconSize(&mut vm, &mut sz) }.is_ok() {
-                    details = vm == FVM_DETAILS;
-                    vm_val = vm.0;
-                    vm_sz = sz;
-                }
-            }
-        }
-    }
-    if crate::files::win::is_dialog() {
-        let sel = if has { crate::files::win::selected_paths(w) } else { Vec::new() };
-        crate::files::picker::selection_changed(&sel);
-    }
-    if has != w.has_sel || n_sel != w.n_sel || n_all != w.n_items || details != w.details || vm_val != w.view_mode || vm_sz != w.view_icon_sz {
-        w.has_sel = has;
-        w.n_sel = n_sel;
-        w.n_items = n_all;
-        w.details = details;
-        w.view_mode = vm_val;
-        w.view_icon_sz = vm_sz;
-        let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
-    }
-    crate::files::thispc::sync(w);
-    // Sync native Dolphin-style sidebar active path and right-side Details & Live Preview pane.
-    let cur_dir = crate::files::win::cur_path(w);
-    if !cur_dir.is_empty() {
-        crate::files::view::memory::record_recent_location(&cur_dir);
-    }
-    let side_dir = if !cur_dir.is_empty() {
-        cur_dir
-    } else {
-        fm_tab_path(w, w.tabs.active).unwrap_or_default()
-    };
-    crate::files::sidebar::set_active_path(w.sidebar, &side_dir);
-    let sel_path = if n_sel == 1 {
-        fm_active(w)
-            .and_then(|t| fm_folder_view(t))
-            .and_then(|fv| unsafe { fv.GetSelection(false) }.ok())
-            .and_then(|arr| unsafe { arr.GetItemAt(0) }.ok())
-            .and_then(|it| unsafe { it.GetDisplayName(windows::Win32::UI::Shell::SIGDN_FILESYSPATH) }.ok())
-            .and_then(|p| {
-                let s = unsafe { p.to_string() }.ok();
-                unsafe { windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const c_void)) };
-                s
-            })
-    } else {
-        None
-    };
-    let title = fm_active(w).map(|t| crate::wide::from_wide(&t.title)).unwrap_or_default();
-    crate::files::details::set_place(w.details_pane, &title, &side_dir);
-    let note = if n_sel > 1 { crate::files::status::sel_label(w).unwrap_or_default() } else { String::new() };
-    crate::files::details::set_note(w.details_pane, &note);
-    // Nothing selected: the pane describes the open folder itself.
-    let shown = sel_path.or_else(|| {
-        // By shape only: this runs three times a second, and asking a disconnected network drive would freeze
-        // the window. The background loader finds out whether the folder is there.
-        let b = side_dir.as_bytes();
-        let on_disk = (b.len() >= 3 && b[1] == b':') || side_dir.starts_with(r"\\\\");
-        (n_sel == 0 && on_disk).then(|| side_dir.clone())
-    });
-    crate::files::details::update(w.details_pane, shown.as_deref(), n_sel, n_all, false);
-    crate::files::status::sel_changed(w);
-}
-
-pub(crate) fn fm_hist_record(t: &mut FmTab, pidl: *const ITEMIDLIST) {
-    // Forward entries (index cur+1..n) are dropped first, like FmHistRecord in C.
-    let start = usize::try_from(t.hist.cur + 1).unwrap_or(0);
-    let end = usize::try_from(t.hist.n).unwrap_or(0).min(FM_HISTMAX);
-    for i in start..end {
-        free_pidl(t.hpidl[i]);
-        t.hpidl[i] = null_mut();
-    }
-    if w12_hist_push(&mut t.hist, FM_HISTMAX as i32) != 0 {
-        // Full: drop the oldest, then shift one slot to the left.
-        free_pidl(t.hpidl[0]);
-        t.hpidl.copy_within(1..FM_HISTMAX, 0);
-        t.hpidl[FM_HISTMAX - 1] = null_mut();
-    }
-    let slot = usize::try_from(t.hist.cur).ok().and_then(|i| t.hpidl.get_mut(i));
-    if let Some(slot) = slot {
-        free_pidl(*slot);
-        // C uses ILCloneFull; crate 0.61 only provides ILClone (a full clone). Null when pidl is null.
-        *slot = if pidl.is_null() { null_mut() } else { unsafe { ILClone(pidl) } };
-    }
-}
-
-pub(crate) fn fm_hist_go(w: &mut FmWin, dir: i32) {
-    if dir < 0 && crate::files::search_view::close(w) {
-        return;
-    }
-    let id = usize::try_from(w.tabs.active)
-        .ok()
-        .and_then(|i| w.tabs.id.get(i).copied())
-        .unwrap_or(-1);
-    let failed = match fm_active(w) {
-        Some(t) if t.eb.is_some() => {
-            let from = t.hist.cur;
-            let idx = if dir < 0 {
-                w12_hist_back(&mut t.hist)
-            } else {
-                w12_hist_forward(&mut t.hist)
-            };
-            let pidl = usize::try_from(idx)
-                .ok()
-                .and_then(|i| t.hpidl.get(i).copied())
-                .unwrap_or(null_mut());
-            if idx < 0 {
-                false
-            } else if pidl.is_null() {
-                t.hist.cur = from;
-                false
-            } else {
-                t.hist_from = from;
-                t.hist_pending = true;
-                match t.eb.as_ref() {
-                    Some(eb) => unsafe { eb.BrowseToIDList(pidl, SBSP_ABSOLUTE) }.is_err(),
-                    None => false,
-                }
-            }
-        }
-        _ => false,
-    };
-    if failed {
-        fm_tab_navigation_failed(w, id);
-    }
-}
-
-pub(crate) fn fm_activate_tab(w: &mut FmWin) {
-    crate::files::search_view::close(w);
-    fm_layout(w);
-    fm_refresh_chrome(w);
-    fm_apply_sort(w);
-    if let Some(t) = fm_active(w) {
-        if t.eb.is_some() {
-            fm_focus_view(t);
-        }
-    }
-    let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
-}
-
-pub(crate) fn fm_navigate_home(w: &mut FmWin) {
-    if fm_navigate(w, HOME_ADDRESS) {
-        return;
-    }
-    let Ok(home) = (unsafe { SHGetKnownFolderIDList(&FOLDERID_Profile, 0, None) }) else {
-        return;
-    };
-    if home.is_null() {
-        return;
-    }
-    let ok = match fm_active(w) {
-        Some(t) => fm_browse(t, home),
-        None => false,
-    };
-    if ok {
-        fm_status(w, "", false);
-    }
-    free_pidl(home);
-}
-
-pub(crate) fn fm_new_tab(w: &mut FmWin) {
-    let id = w12_tabs_add(&mut w.tabs, false);
-    if id < 0 {
-        fm_status(w, "Maximum number of tabs reached", true);
-        return;
-    }
-    let pos = usize::try_from(w.tabs.active).unwrap_or(0);
-    if !fm_tab_init(w, pos) {
-        // Not zeroed: an empty tab has hist.cur = -1 and sort.col = -1.
-        if let Some(slot) = w.tab.get_mut(pos) {
-            *slot = fm_tab_empty();
-        }
-        let _ = w12_tabs_close(&mut w.tabs, pos as i32);
-        fm_status(w, "The new tab could not be created", true);
-        fm_activate_tab(w);
-        return;
-    }
-    fm_navigate_home(w);
-    fm_activate_tab(w);
-}
-
 // ---- tab context menu ----
-
-thread_local! {
-    /// Locations of closed tabs (newest last), for "Reopen closed tab" (Ctrl+Shift+T).
-    static CLOSED_TABS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// A new tab that opens `path` right away.
-pub(crate) fn fm_new_tab_at(w: &mut FmWin, path: &str) {
-    let before = w.tabs.n;
-    fm_new_tab(w);
-    if w.tabs.n > before {
-        crate::files::app::fm_navigate_to(w, path, false);
-    }
-}
-
-/// Ctrl+Shift+T / tab menu: reopen the last closed tab.
-pub(crate) fn fm_reopen_closed_tab(w: &mut FmWin) {
-    match CLOSED_TABS.with(|c| c.borrow_mut().pop()) {
-        Some(p) => fm_new_tab_at(w, &p),
-        None => fm_status(w, "No recently closed tabs", false),
-    }
-}
 
 /// Tab context menu, like Windows 11 Explorer (plus reopen closed tab).
 fn fm_tab_menu(w: &mut FmWin, index: i32, x: i32, y: i32) {
     use crate::files::popup::{show_animated_menu, FmMenuItem};
     let n = w.tabs.n;
     let path = fm_tab_path(w, index);
-    let has_closed = CLOSED_TABS.with(|c| !c.borrow().is_empty());
+    let has_closed = crate::files::nav::tabs::can_reopen();
     let items = vec![
         FmMenuItem::action(1, "\u{E710}", "New tab", "Ctrl+T", false, true),
         FmMenuItem::action(2, "\u{E8C8}", "Duplicate tab", "", false, path.is_some()),
@@ -358,57 +118,6 @@ fn fm_tab_menu(w: &mut FmWin, index: i32, x: i32, y: i32) {
         _ => {}
     }
     let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
-}
-
-pub(crate) fn fm_close_tab(w: &mut FmWin, index: i32) {
-    let n = w.tabs.n;
-    if index < 0 || index >= n {
-        return;
-    }
-    crate::files::split::on_close(w, index);
-    if let Some(p) = fm_tab_path(w, index) {
-        CLOSED_TABS.with(|c| {
-            let mut c = c.borrow_mut();
-            if c.len() >= 20 {
-                c.remove(0);
-            }
-            c.push(p);
-        });
-    }
-    if n == 1 {
-        // Last tab: close like the window's own X, after this call lets go of the window state. Destroying it
-        // here would skip saving the tabs and the window position.
-        let _ = unsafe {
-            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                Some(w.h),
-                windows::Win32::UI::WindowsAndMessaging::WM_CLOSE,
-                windows::Win32::Foundation::WPARAM(0),
-                windows::Win32::Foundation::LPARAM(0),
-            )
-        };
-        return;
-    }
-    let idx = index as usize;
-    let last = (n - 1) as usize;
-    if let Some(t) = w.tab.get_mut(idx) {
-        fm_tab_destroy(t);
-    }
-    if idx < last && last < w.tab.len() {
-        // Shift the right tabs left; the destroyed tab moves to the last slot.
-        w.tab[idx..=last].rotate_left(1);
-    }
-    if let Some(slot) = w.tab.get_mut(last) {
-        *slot = fm_tab_empty();
-    }
-    let _ = w12_tabs_close(&mut w.tabs, index);
-    w.hot = fm_no_hit();
-    w.press = fm_no_hit();
-    if w.tabs.n == 0 {
-        // The last tab was closed: the window closes too, and w must not be used anymore.
-        let _ = unsafe { DestroyWindow(w.h) };
-        return;
-    }
-    fm_activate_tab(w);
 }
 
 /// Try pasting clipboard files (`CF_HDROP`) into the active filesystem folder via `aethercopy.exe`
@@ -704,7 +413,7 @@ pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
         );
     }
     if w.dark != prev_dark {
-        crate::files::app::fm_recreate_views_for_theme(w);
+        crate::files::nav::tabs::fm_recreate_views_for_theme(w);
         let _ = unsafe { InvalidateRect(Some(w.h), None, true) };
     }
     if lang_changed {
@@ -892,11 +601,11 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) -> crate::files::sta
             let hit = chrome::hit_test(w, x, y);
             chrome::set_hot(w, hit);
             if w.press.kind == FM_HIT_SPLIT {
-                crate::files::extras::split_drag(w, y);
+                crate::files::layout::split_drag(w, y);
             }
             if w.press.kind == FM_HIT_ZOOM {
                 let t = chrome::zoom_t_at(w, x);
-                crate::files::view::options::zoom_set(w, t);
+                crate::files::nav::refresh::zoom_set(w, t);
             }
             if w.press.kind == FM_HIT_TAB {
                 if let Some(mut td) = w.tab_drag {
@@ -1021,7 +730,7 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) -> crate::files::sta
             fm_press_hit(w, hit, x, y);
             if hit.kind == FM_HIT_ZOOM {
                 let t = chrome::zoom_t_at(w, x);
-                crate::files::view::options::zoom_set(w, t);
+                crate::files::nav::refresh::zoom_set(w, t);
             }
         }
         WM_LBUTTONDBLCLK => {
@@ -1030,7 +739,7 @@ pub(crate) fn fm_mouse(w: &mut FmWin, msg: u32, lp: LPARAM) -> crate::files::sta
             if hit.kind == FM_HIT_NONE && y < chrome::geo(w).tab_h {
                 fm_new_tab(w);
             } else if hit.kind == FM_HIT_SPLIT {
-                crate::files::extras::split_reset(w);
+                crate::files::layout::split_reset(w);
             } else {
                 fm_press_hit(w, hit, x, y);
             }
@@ -1138,14 +847,14 @@ fn fm_lbutton_up(w: &mut FmWin, x: i32, y: i32) {
             _ => fm_nav_refresh(w),
         },
         FM_HIT_CMD => fm_bar_command(w, hit.index),
-        FM_HIT_CRUMB => chrome::crumb_go(w, hit.index),
+        FM_HIT_CRUMB => browse::crumb_go(w, hit.index),
         FM_HIT_CHEV => {
             let r = w.chev_rects.iter().find(|(k, _)| *k == hit.index).map(|(_, r)| *r);
             if let Some(r) = r {
                 crate::files::extras::chevron_menu(w, hit.index, r);
             }
         }
-        FM_HIT_TERMBTN => crate::files::extras::term_toggle(w),
+        FM_HIT_TERMBTN => crate::files::nav::terminal::term_toggle(w),
         FM_HIT_FIND => {
             let r = chrome::find_rect(&chrome::geo(w));
             crate::files::search_ui::filter_menu(w, r);
@@ -1178,7 +887,7 @@ fn fm_bar_command(w: &mut FmWin, c: i32) {
         return;
     }
     if c == chrome::CMD_DETAILS {
-        crate::files::extras::pane_toggle(w, true);
+        crate::files::nav::refresh::pane_toggle(w, true);
         let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
         return;
     }
@@ -1380,50 +1089,4 @@ fn fm_apply_view(w: &mut FmWin, mode: i32) {
     fm_refresh_selection(w);
     crate::files::view::memory::fill_soon(w.h);
     let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false) };
-}
-
-/// Up one level (FmCommand UP): clone the PIDL, drop the last ID, open the result on success.
-pub(crate) fn fm_nav_up(w: &mut FmWin) {
-    let cur = match fm_active(w) {
-        Some(t) => t.cur,
-        None => return,
-    };
-    if cur.is_null() {
-        return;
-    }
-    let parent = unsafe { ILClone(cur) };
-    if parent.is_null() {
-        return;
-    }
-    let removed = unsafe { ILRemoveLastID(Some(parent)) }.0 != 0;
-    if removed {
-        if let Some(t) = fm_active(w) {
-            let _ = fm_browse(t, parent);
-        }
-    }
-    free_pidl(parent);
-}
-
-/// Refresh the active folder view (FmCommand REFRESH): clear live thumbs, refresh drives & details, IShellView::Refresh.
-pub(crate) fn fm_nav_refresh(w: &mut FmWin) {
-    let cur_dir = crate::files::win::cur_path(w);
-    if !cur_dir.is_empty() {
-        crate::files::view::memory::record_recent_location(&cur_dir);
-    }
-    if !cur_dir.is_empty() {
-    }
-    crate::files::sidebar::refresh_drives(w.sidebar);
-    crate::files::thispc::refresh(w.h);
-    let Some(t) = fm_active(w) else {
-        return;
-    };
-    if t.eb.is_none() {
-        return;
-    }
-    if let Some(sv) = fm_current_view(t) {
-        let _ = unsafe { sv.Refresh() };
-    }
-    crate::files::details::update(w.details_pane, None, w.n_sel, w.n_items, true);
-    fm_refresh_selection(w);
-    fm_status(w, "Refreshed", false);
 }

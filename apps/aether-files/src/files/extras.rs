@@ -10,11 +10,10 @@
 use aether_core::few::SortFew;
 use std::cell::RefCell;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::core::{Interface, GUID, PCSTR, PCWSTR};
 use windows::Win32::Foundation::{E_NOINTERFACE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
-use windows::Win32::Graphics::Gdi::{ClientToScreen, DeleteObject, InvalidateRect, HBITMAP, HGDIOBJ};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, DeleteObject, HBITMAP, HGDIOBJ};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IBindCtx, IDataObject, IServiceProvider, IServiceProvider_Impl, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Ole::IObjectWithSite;
 use windows::Win32::System::Registry::{
@@ -22,7 +21,6 @@ use windows::Win32::System::Registry::{
     KEY_SET_VALUE, REG_DWORD,
 };
 use windows::Win32::System::SystemServices::{SFGAO_FOLDER, SFGAO_HIDDEN, SFGAO_STREAM};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     IContextMenu, IContextMenu2, IContextMenu3, IEnumShellItems, IExplorerBrowser, IExplorerPaneVisibility,
@@ -34,19 +32,19 @@ use windows::Win32::UI::Shell::{
     SSF_SHOWALLOBJECTS, SSF_SHOWEXTENSIONS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, DestroyMenu, DestroyWindow, GetSubMenu, MoveWindow, SendMessageTimeoutW,
-    SetMenuItemInfoW, ShowWindow, TrackPopupMenu, HWND_BROADCAST, MENUITEMINFOW, MF_STRING, MIIM_BITMAP, SMTO_ABORTIFHUNG, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, TPM_LEFTALIGN,
+    CreatePopupMenu, DestroyMenu, GetSubMenu, SendMessageTimeoutW,
+    SetMenuItemInfoW, TrackPopupMenu, HWND_BROADCAST, MENUITEMINFOW, MF_STRING, MIIM_BITMAP, SMTO_ABORTIFHUNG, SW_SHOWNORMAL, TPM_LEFTALIGN,
     TPM_RETURNCMD, TPM_TOPALIGN, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_SETTINGCHANGE,
 };
 
-use crate::files::app::{fm_browse, fm_focus_view, fm_layout};
+use crate::files::nav::browse::fm_browse;
 use crate::files::win::{
     clip_set, cur_path, fm_active, fm_current_view, fm_status, folder_view, free_pidl, in_recycle_bin, paths_of,
     reg_dword, selected_paths,
 };
-use crate::files::state::{FmWin, FM_TERMH_DIP};
-use crate::files::{chrome, term};
+use crate::files::state::FmWin;
 use crate::wide::{pcw, to_wide_z};
+use crate::files::nav::terminal::term_toggle;
 
 // ---- forwarding menu messages to IContextMenu2/3 (icons and "New" submenu contents) ----
 
@@ -369,9 +367,6 @@ pub(crate) fn chevron_menu(w: &mut FmWin, k: i32, anchor: RECT) {
 
 // ---- Preview / Details pane ----
 
-static PANE_PREVIEW: AtomicBool = AtomicBool::new(false);
-static PANE_DETAILS: AtomicBool = AtomicBool::new(false);
-
 #[windows::core::implement(IExplorerPaneVisibility)]
 struct FmPanes;
 
@@ -528,61 +523,6 @@ pub(crate) fn panes_detach(eb: &IExplorerBrowser) {
     }
 }
 
-pub(crate) fn pane_on(_details: bool) -> bool {
-    PANE_DETAILS.load(Ordering::Relaxed) || PANE_PREVIEW.load(Ordering::Relaxed)
-}
-
-/// Explicitly turn the right-side Details/Icon pane ON or OFF.
-pub(crate) fn pane_set(w: &mut FmWin, on: bool) {
-    PANE_DETAILS.store(on, Ordering::Relaxed);
-    PANE_PREVIEW.store(false, Ordering::Relaxed);
-    pane_settings_save();
-    crate::files::app::fm_layout(w);
-    crate::files::bar::fm_refresh_selection(w);
-    let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(w.h), None, false) };
-}
-
-/// Alt+P / Alt+Shift+P: cleanly toggle the single right-side Details/Icon pane ON or OFF.
-pub(crate) fn pane_toggle(w: &mut FmWin, _details: bool) {
-    let currently_on = PANE_DETAILS.load(Ordering::Relaxed) || PANE_PREVIEW.load(Ordering::Relaxed);
-    pane_set(w, !currently_on);
-}
-
-const PANE_KEY: &str = "Software\\AetherRS\\Files";
-
-/// Load the saved pane state (HKCU\Software\AetherRS\Files: Preview, Details). Details defaults ON.
-pub(crate) fn pane_settings_load() {
-    PANE_PREVIEW.store(reg_dword(HKEY_CURRENT_USER, PANE_KEY, "Preview").unwrap_or(0) == 1, Ordering::Relaxed);
-    PANE_DETAILS.store(reg_dword(HKEY_CURRENT_USER, PANE_KEY, "Details").unwrap_or(1) == 1, Ordering::Relaxed);
-}
-
-fn pane_settings_save() {
-    let key = to_wide_z(PANE_KEY);
-    let mut hk = HKEY::default();
-    let r = unsafe {
-        windows::Win32::System::Registry::RegCreateKeyExW(
-            HKEY_CURRENT_USER,
-            pcw(&key),
-            None,
-            PCWSTR::null(),
-            windows::Win32::System::Registry::REG_OPTION_NON_VOLATILE,
-            KEY_SET_VALUE,
-            None,
-            &mut hk,
-            None,
-        )
-    };
-    if r.is_err() {
-        return;
-    }
-    for (name, v) in [("Preview", &PANE_PREVIEW), ("Details", &PANE_DETAILS)] {
-        let n = to_wide_z(name);
-        let d: u32 = v.load(Ordering::Relaxed) as u32;
-        let _ = unsafe { RegSetValueExW(hk, pcw(&n), None, REG_DWORD, Some(&d.to_le_bytes())) };
-    }
-    let _ = unsafe { RegCloseKey(hk) };
-}
-
 // ---- hidden items / file name extensions (the same Explorer settings) ----
 
 const ADV_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
@@ -691,7 +631,7 @@ fn select_all(w: &mut FmWin, mode: u8) {
         };
         let _ = unsafe { fv.SelectItem(i, flag as u32) };
     }
-    crate::files::bar::fm_refresh_selection(w);
+    crate::files::nav::refresh::fm_refresh_selection(w);
 }
 
 /// Format variants for Advanced Copy Path (`B1` / `71-1`).
@@ -844,7 +784,7 @@ fn compress_zip(w: &mut FmWin) {
         return;
     }
     let frame = w.h.0 as isize;
-    crate::files::archive::compress(crate::files::archive::Kind::Zip, paths, move |t, bad| crate::files::wndproc::post_note(frame, t, bad));
+    crate::files::archive::compress(crate::files::archive::Kind::Zip, paths, move |t, bad| crate::files::status::post_note(frame, t, bad));
 }
 
 // "See more" menu (⋯) like Windows 11 Explorer, plus terminal and path commands.
@@ -874,7 +814,7 @@ fn recycle_cmd(w: &mut FmWin, id: i64) -> bool {
             crate::files::ops::mark_shell_op();
             // SAFETY: w.h is our window; null root = every drive. Windows shows its own confirmation and progress.
             let _ = unsafe { windows::Win32::UI::Shell::SHEmptyRecycleBinW(Some(w.h), PCWSTR::null(), 0) };
-            crate::files::bar::fm_nav_refresh(w);
+            crate::files::nav::refresh::fm_nav_refresh(w);
         }
         63 => crate::files::bar::fm_run_verb(w, true, &to_wide("properties")),
         _ => return false,
@@ -1002,7 +942,7 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
         23 => {
             let frame = w.h.0 as isize;
             if let Some(p) = selected_paths(w).into_iter().next() {
-                crate::files::archive::extract(p.into(), move |t, bad| crate::files::wndproc::post_note(frame, t, bad));
+                crate::files::archive::extract(p.into(), move |t, bad| crate::files::status::post_note(frame, t, bad));
             }
         }
         24 => crate::files::bar::fm_run_verb(w, false, &crate::wide::to_wide("setdesktopwallpaper")),
@@ -1051,14 +991,14 @@ pub(crate) fn tags_menu(w: &mut FmWin, anchor: RECT) {
     };
     if id >= 100 && id < 100 + all_tags.len() {
         let tag_url = format!("aether-tag://{}", all_tags[id - 100].name);
-        crate::files::app::fm_navigate_to(w, &tag_url, true);
+        crate::files::nav::browse::fm_navigate_to(w, &tag_url, true);
     } else if id >= 300 && id < 300 + all_tags.len() {
         let tag_name = &all_tags[id - 300].name;
         for p in &sel {
             let _ = crate::files::tags::toggle_tag(tag_name, std::path::Path::new(p));
         }
         crate::files::sidebar::refresh_drives(w.sidebar);
-        crate::files::bar::fm_refresh_selection(w);
+        crate::files::nav::refresh::fm_refresh_selection(w);
     } else if id == 201 {
         if let Some(name) = crate::app_frame::prompt_text(w.h, "New Custom Tag", "Enter tag name:", "") {
             let name = name.trim();
@@ -1067,7 +1007,7 @@ pub(crate) fn tags_menu(w: &mut FmWin, anchor: RECT) {
                     let _ = crate::files::tags::add_custom_tag(name, std::path::Path::new(p));
                 }
                 crate::files::sidebar::refresh_drives(w.sidebar);
-                crate::files::bar::fm_refresh_selection(w);
+                crate::files::nav::refresh::fm_refresh_selection(w);
             }
         }
     } else if id == 203 {
@@ -1084,224 +1024,3 @@ pub(crate) fn tags_menu(w: &mut FmWin, anchor: RECT) {
 }
 
 // ---- panel terminal ----
-
-/// Ctrl+Shift+`: show/hide the terminal panel (the session stays alive while hidden, like Dolphin).
-pub(crate) fn term_toggle(w: &mut FmWin) {
-    if w.term.0.is_null() {
-        let mut dir = cur_path(w);
-        if dir.is_empty() {
-            dir = std::env::var("USERPROFILE").unwrap_or_default();
-        }
-        match term::term_open(w.h, &dir, w.dark) {
-            Some(h) => w.term = h,
-            None => {
-                fm_status(w, "The terminal could not be started", true);
-                return;
-            }
-        }
-        w.term_on = true;
-    } else {
-        w.term_on = !w.term_on;
-    }
-    fm_layout(w);
-    if w.term_on {
-        term::term_focus(w.term);
-        term_follow(w);
-    } else {
-        term_release_hold(w.h);
-        if let Some(t) = fm_active(w) {
-            fm_focus_view(t);
-        }
-    }
-    unsafe {
-        let _ = InvalidateRect(Some(w.h), None, false);
-    }
-}
-
-/// The shell in the panel exited (`exit`): close the panel.
-pub(crate) fn term_closed(w: &mut FmWin, h: HWND) {
-    if w.term != h || w.term.0.is_null() {
-        return;
-    }
-    term_release_hold(w.h);
-    let had_focus = unsafe { GetFocus() } == w.term;
-    unsafe {
-        let _ = DestroyWindow(w.term);
-    }
-    w.term = HWND::default();
-    w.term_on = false;
-    fm_layout(w);
-    if had_focus {
-        if let Some(t) = fm_active(w) {
-            fm_focus_view(t);
-        }
-    }
-    unsafe {
-        let _ = InvalidateRect(Some(w.h), None, false);
-    }
-}
-
-/// The active folder changed: the terminal panel follows (when the shell is idle).
-pub(crate) fn term_follow(w: &mut FmWin) {
-    if w.term.0.is_null() || !w.term_on {
-        return;
-    }
-    let dir = cur_path(w);
-    if !dir.is_empty() {
-        term::term_sync(w.term, &dir);
-    }
-}
-
-std::thread_local! {
-    /// Per-frame temporary focus hold so ExplorerBrowser's async `OnViewCreated` / `OnNavigationComplete` /
-    /// `IShellView::Refresh` cannot steal keyboard focus out of the F4 terminal after `cd` or file commands.
-    /// Stored outside `FmWin` so reentrant COM callbacks can query it safely while `FmWin` is borrowed.
-    static TERM_HOLD: std::cell::RefCell<std::collections::HashMap<isize, (HWND, std::time::Instant)>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-pub(crate) fn term_hold_focus(frame: HWND, term: HWND, ms: u64) {
-    if frame.0.is_null() || term.0.is_null() {
-        return;
-    }
-    let until = std::time::Instant::now() + std::time::Duration::from_millis(ms);
-    TERM_HOLD.with(|m| {
-        m.borrow_mut().insert(frame.0 as isize, (term, until));
-    });
-}
-
-pub(crate) fn term_release_hold(frame: HWND) {
-    TERM_HOLD.with(|m| {
-        m.borrow_mut().remove(&(frame.0 as isize));
-    });
-}
-
-/// Returns the terminal HWND if a focus-protection hold is currently active for `frame`.
-pub(crate) fn term_held_hwnd(frame: HWND) -> Option<HWND> {
-    let now = std::time::Instant::now();
-    TERM_HOLD.with(|m| {
-        let mut map = m.borrow_mut();
-        let &(term, until) = map.get(&(frame.0 as isize))?;
-        if now > until || unsafe { !windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(term).as_bool() } {
-            map.remove(&(frame.0 as isize));
-            return None;
-        }
-        Some(term)
-    })
-}
-
-/// True when `frame`'s built-in terminal currently owns focus OR is under an active focus-hold window.
-/// Safe to call inside reentrant COM callbacks (`OnViewCreated`) without borrowing `FmWin`.
-pub(crate) fn term_wants_focus(frame: HWND) -> Option<HWND> {
-    if let Some(th) = term_held_hwnd(frame) {
-        return Some(th);
-    }
-    let f = unsafe { GetFocus() };
-    if f.0.is_null() {
-        return None;
-    }
-    if unsafe { windows::Win32::UI::WindowsAndMessaging::GetAncestor(f, windows::Win32::UI::WindowsAndMessaging::GA_ROOT) } != frame {
-        return None;
-    }
-    let mut cls = [0u16; 32];
-    let n = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(f, &mut cls) }.max(0) as usize;
-    if String::from_utf16_lossy(&cls[..n.min(cls.len())]) == "AetherRSFilesTerm" {
-        return Some(f);
-    }
-    None
-}
-
-/// The terminal panel shell changed folders (cd, z, Set-Location): File Explorer follows.
-/// Focus stays in the terminal so the user can keep typing.
-pub(crate) fn term_cwd(w: &mut FmWin, path: &str) {
-    if w.term.0.is_null() || !w.term_on {
-        return;
-    }
-    let norm = |s: &str| {
-        let t = s.trim_end_matches('\\');
-        if t.len() == 2 && t.ends_with(':') { format!("{}\\", t) } else { t.to_string() }
-    };
-    let want = norm(path);
-    if want.is_empty() || norm(&cur_path(w)).eq_ignore_ascii_case(&want) {
-        return;
-    }
-    if !std::path::Path::new(&want).is_dir() {
-        return;
-    }
-    let had_focus = term_has_focus(w) || term_held_hwnd(w.h) == Some(w.term);
-    if had_focus {
-        term_hold_focus(w.h, w.term, 1500);
-    }
-    if crate::files::app::fm_navigate(w, &want) && had_focus {
-        unsafe {
-            let _ = SetFocus(Some(w.term));
-            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                Some(w.term),
-                term::WM_TERM_REFOCUS,
-                windows::Win32::Foundation::WPARAM(0),
-                windows::Win32::Foundation::LPARAM(0),
-            );
-        }
-    }
-}
-
-/// Position the terminal panel (called by fm_layout).
-pub(crate) fn term_layout(w: &FmWin) {
-    if w.term.0.is_null() {
-        return;
-    }
-    let g = chrome::geo(w);
-    unsafe {
-        if w.term_on && g.stat_top > g.term_top {
-            let _ = MoveWindow(w.term, 0, g.term_top, g.cw, g.stat_top - g.term_top, true);
-            let _ = ShowWindow(w.term, SW_SHOW);
-        } else {
-            let _ = ShowWindow(w.term, SW_HIDE);
-        }
-    }
-}
-
-/// Splitter drag: panel height = distance from the cursor to the status bar (DIP), limited in chrome::geo.
-pub(crate) fn split_drag(w: &mut FmWin, y: i32) {
-    let g = chrome::geo(w);
-    let dpi = g.dpi.max(96);
-    let h_px = (g.stat_top - y).max(0);
-    let dip = h_px * 96 / dpi;
-    let max_dip = ((g.stat_top - g.bar_h) * 96 / dpi - 120).max(80);
-    let v = dip.clamp(80, max_dip);
-    if v != w.term_h {
-        w.term_h = v;
-        fm_layout(w);
-        unsafe {
-            let _ = InvalidateRect(Some(w.h), None, false);
-        }
-    }
-}
-
-/// Default panel height (double-click the splitter).
-pub(crate) fn split_reset(w: &mut FmWin) {
-    w.term_h = FM_TERMH_DIP;
-    fm_layout(w);
-}
-
-/// Focus the terminal panel when visible (Ctrl+` from the folder view).
-pub(crate) fn term_has_focus(w: &FmWin) -> bool {
-    !w.term.0.is_null() && unsafe { GetFocus() } == w.term
-}
-
-pub(crate) fn term_focus_toggle(w: &mut FmWin) {
-    if w.term.0.is_null() || !w.term_on {
-        term_toggle(w);
-        return;
-    }
-    if term_has_focus(w) {
-        term_release_hold(w.h);
-        if let Some(t) = fm_active(w) {
-            fm_focus_view(t);
-        }
-    } else {
-        unsafe {
-            let _ = SetFocus(Some(w.term));
-        }
-    }
-}

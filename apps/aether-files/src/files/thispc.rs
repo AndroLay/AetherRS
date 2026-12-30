@@ -18,8 +18,7 @@ use windows::Win32::UI::Shell::{FOLDERID_ComputerFolder, ILIsEqual, SHGetKnownFo
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::files::{chrome, sidebar};
-use crate::files::sidebar::Node;
-use crate::files::state::FmWin;
+use crate::files::state::{FmWin, Node};
 
 const CLASS: PCWSTR = w!("AetherRSFilesThisPC");
 const MSG_ITEMS: u32 = WM_APP + 1;
@@ -126,7 +125,7 @@ pub(crate) fn layout(w: &FmWin, view: RECT) -> bool {
 /// The place or the view mode changed: lay out again when the page has to appear or go.
 pub(crate) fn sync(w: &mut FmWin) {
     if wanted(w) != visible(w.h).is_some() {
-        crate::files::app::fm_layout(w);
+        crate::files::asks::layout(w);
     }
 }
 
@@ -396,7 +395,7 @@ fn open(h: HWND, i: usize, tab: bool) {
     let Some(it) = page_of(h).and_then(|p| p.borrow().items.get(i).cloned()) else { return };
     // SAFETY: plain window query.
     let frame = unsafe { GetAncestor(h, GA_ROOT) };
-    sidebar::navigate_node(frame, it.path, it.pidl, tab);
+    crate::files::asks::open_place(frame, it.path, it.pidl, tab);
 }
 
 fn menu(h: HWND, i: usize, at: POINT) {
@@ -414,7 +413,7 @@ fn menu(h: HWND, i: usize, at: POINT) {
     };
     // SAFETY: plain window query.
     let frame = unsafe { GetAncestor(h, GA_ROOT) };
-    crate::files::navdrop::sidebar_menu(h, frame, n, at);
+    crate::files::asks::place_menu(h, frame, n, at);
 }
 
 unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

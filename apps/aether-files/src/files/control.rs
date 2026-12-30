@@ -3,9 +3,9 @@
 
 use crate::agent_json::Json;
 use crate::agent_link as link;
-use crate::files::app::fm_navigate_to;
+use crate::files::nav::browse::fm_navigate_to;
 use crate::files::win::{fm_active, fm_current_view, fm_focus, fm_tab_path, fm_with_win};
-use crate::files::bar::{fm_activate_tab, fm_close_tab, fm_new_tab_at};
+use crate::files::nav::tabs::{fm_activate_tab, fm_close_tab, fm_new_tab_at};
 use crate::files::state::{FmWin, WINS};
 use crate::wide::{pcw, to_wide_z};
 use std::path::Path;
@@ -212,7 +212,7 @@ fn select(w: &mut FmWin, paths: &[&str]) -> Result<Json, String> {
             r.map_err(|e| format!("{p}: {}", e.message()))?;
         }
     }
-    crate::files::bar::fm_refresh_selection(w);
+    crate::files::nav::refresh::fm_refresh_selection(w);
     Ok(Json::obj([
         ("window", (w.h.0 as i64).into()),
         ("path", dir.into()),

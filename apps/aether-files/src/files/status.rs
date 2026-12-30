@@ -248,3 +248,15 @@ pub(crate) fn meta_label(p: &Path) -> Option<String> {
     }
     (!parts.is_empty()).then(|| parts.join("  ·  "))
 }
+
+/// Status text from a background job; it waits in `NOTES` (text, is an error).
+pub(crate) const MSG_NOTE: u32 = 0x8000 + 0x35;
+static NOTES: aether_core::sync::Mailbox<(String, bool)> = aether_core::sync::Mailbox::new();
+
+pub(crate) fn post_note(frame: isize, text: String, error: bool) {
+    let _ = NOTES.post_raw(frame, MSG_NOTE, 0, (text, error));
+}
+
+pub(crate) fn take_note(h: HWND, lp: LPARAM) -> Option<(String, bool)> {
+    NOTES.take(h, lp)
+}

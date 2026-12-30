@@ -1,7 +1,6 @@
 //! The file manager (aetherfiles).
-//! Submodules: state, app (layout, tabs, navigation), bar, search_ui, frame (windows and message loop), wndproc.
+//! `README.md` in this folder says which part does what, and which one may use which.
 
-pub mod app;
 pub mod bar;
 pub mod chrome;
 pub mod extras;
@@ -24,6 +23,7 @@ pub mod picker;
 pub(crate) mod control;
 pub use aether_shell_core::explorer_takeover as takeover;
 pub(crate) mod archive;
+pub(crate) mod asks;
 pub(crate) mod ctxmenu;
 pub mod details;
 pub(crate) mod print_meta;
@@ -38,3 +38,8 @@ pub mod watch;
 pub mod wndproc;
 pub(crate) mod status;
 pub(crate) mod view;
+pub(crate) mod layout;
+pub mod nav;
+pub(crate) mod panes;
+pub(crate) mod term_focus;
+pub(crate) mod edits;
