@@ -96,7 +96,7 @@ pub fn sort_out(list: &[StIdxEntry]) {
         ST_NL_EXE.borrow_mut().clear();
         if !crate::nl_json::is_installed() {
             ST_NL.set(0);
-            nl_api_close();
+            crate::features::nectarlink::close();
         }
         start_lists_invalidate();
     }

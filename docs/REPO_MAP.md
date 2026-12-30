@@ -36,6 +36,7 @@ You want to change something and don't know where it is? This page answers that.
 | Emoji panel (`Win+.`) | `apps/aether-shell/src/features/emoji/` |
 | Pictures of windows above the taskbar | `apps/aether-shell/src/features/taskbar_preview/` |
 | Battery panel | `apps/aether-shell/src/features/power/` |
+| Phone in Start (NectarLink) | `apps/aether-shell/src/features/nectarlink.rs` |
 | Wi-Fi panel | `apps/aether-shell/src/features/wifi/` |
 | Night Light | `crates/aether-shell-rt/src/nightlight/` |
 | Notch | `crates/aether-shell-rt/src/notch`, `crates/aether-shell-rt/src/island_host.rs` |

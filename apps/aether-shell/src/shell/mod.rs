@@ -33,7 +33,6 @@ pub mod tasks_ui;
 pub mod app_watch;
 pub mod filesearch;
 pub mod printer_tray;
-pub mod nl_ui;
 pub mod diag_ui;
 pub mod icon_worker;
 pub mod barhide;

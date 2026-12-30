@@ -1,10 +1,8 @@
 //! Lean prelude for standalone-reachable shell modules (`core_c1`, `popups`, `barhide`,
 //! `theme_fade`, `notch`, `widgets`).
 //!
-//! Deliberately excludes full-shell modules (`core_c2`, `core_c3`, `core_c3b`, `core_c4`,
-//! `core_c4b`, `start`, `start_draw`, `flyout`, `qs`, `hotkeys`, `snap`, `winx`, `overlay`,
-//! `tasks_ui`, `panel`, `calendar`, `filesearch`, `usb`, `nl_ui`, `diag_ui`, `stophosts_ui`,
-//! and cross-imports between `notch` and `widgets`). Any reverse call back to the full shell
+//! Deliberately excludes everything of the full shell (`apps/aether-shell/src/shell`, `apps/aether-shell/src/features`),
+//! and cross-imports between `notch` and `widgets`. Any reverse call back to the full shell
 //! must go through `super::hooks::*`, guaranteeing compiler-enforced DAG separation so
 //! `aetherisland.exe` and `aetherwidgets.exe` never link full desktop code.
 

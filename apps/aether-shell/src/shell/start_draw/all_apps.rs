@@ -511,11 +511,6 @@ fn pt2(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
 
-fn c_bytes(buf: &[u8]) -> &[u8] {
-    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
-    &buf[..end]
-}
-
 fn st_layout(text_s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F, center: bool, clip: bool) {
     let Some(f) = f else { return };
     let Some(dw) = DW.borrow().as_ref().cloned() else { return };

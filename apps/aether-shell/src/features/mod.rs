@@ -11,6 +11,7 @@ pub mod emoji;
 pub mod game;
 pub mod kbd;
 pub mod look;
+pub mod nectarlink;
 pub mod net_watch;
 pub mod panel;
 pub mod panel_area;

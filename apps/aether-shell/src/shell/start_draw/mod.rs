@@ -677,7 +677,7 @@ pub fn start_measure(cw: &mut i32, ch: &mut i32) {
     load_notes_cache();
     start_nl_check();
     if crate::nl_json::is_installed() {
-        nl_api_open();
+        crate::features::nectarlink::open();
     }
     st_idx_refresh();
     load_pin_folders();

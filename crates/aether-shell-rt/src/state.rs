@@ -316,13 +316,6 @@ pub const SNL_R23: i32 = 13;
 pub const SNL_MAX: i32 = 14;
 pub const FS_MAXHITS: i32 = 20;
 pub const FS_PATH: i32 = 1024;
-pub const NL_API_IDLE: i32 = 0;
-pub const NL_API_LOADING: i32 = 1;
-pub const NL_API_READY: i32 = 2;
-pub const NL_API_NO_TOKEN: i32 = 3;
-pub const NL_API_AUTH: i32 = 4;
-pub const NL_API_ERROR: i32 = 5;
-pub const NL_API_BAD_DATA: i32 = 6;
 
 // ---- Other constants ----
 pub const NOTE_APP: &str = "shell:AppsFolder\\Microsoft.WindowsNotepad_8wekyb3d8bbwe!App";
@@ -651,7 +644,6 @@ pub static ANIM_START: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 pub static CPU: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(-1.0));
 pub static SYS_TIMER: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static WG_MODE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
-pub static NL_API_STATE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(NL_API_IDLE));
 pub static PAN: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
 pub static START_CONTEXT_MENU_OPEN: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 pub static PAN_HOV: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));

@@ -254,7 +254,7 @@ pub fn on_timer(id: i32) {
         T_WGSEC => super::widgets::widgets_on_second(),
         T_NL => {
             if PANEL_OPEN.get() == PN_START {
-                nl_api_refresh();
+                crate::features::nectarlink::refresh();
             } else {
                 kill_timer(T_NL);
             }
@@ -987,7 +987,7 @@ pub fn shutdown_app() {
     kill_timer(T_SYSW);
     kill_timer(T_NL);
     kill_timer(T_NL_ICON);
-    nl_api_close();
+    crate::features::nectarlink::close();
     sys_release();
     super::core_c4::watch_place_end();
     for cell in [&HK_WEV_FG, &HK_WEV_MIN, &HK_WEV_CLOAK, &HK_WEV_LOC, &HK_WEV_LIFE] {
@@ -1347,7 +1347,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_W12_NLRESULT => {
-            unsafe { nl_api_accept_result(wp, lp) };
+            unsafe { crate::features::nectarlink::accept_result(wp, lp) };
             if PANEL_OPEN.get() == PN_START {
                 invalidate_pan();
             }

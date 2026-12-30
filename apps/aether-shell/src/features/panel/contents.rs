@@ -49,7 +49,7 @@ pub(super) fn leave(id: i32) {
             FULLSCREEN_START_PEEK.set(false);
             kill_timer(T_NL);
             kill_timer(T_NL_ICON);
-            nl_api_close();
+            crate::features::nectarlink::close();
             start_reset();
         }
         PN_QS => {

@@ -2,40 +2,6 @@
 // Sticky Collapsible Right Column: Phone (NectarLink Hub) | Notes | Files
 // ---------------------------------------------------------------------------
 
-struct PhoneInfo {
-    has_android: bool,
-    online: bool,
-    name: Option<String>,
-    link: String,
-    has_battery: bool,
-    battery: i32,
-    charging: bool,
-}
-
-fn nl_phone_info() -> PhoneInfo {
-    let g = NL_DEVICES.borrow();
-    match g.as_ref() {
-        Some(d) => PhoneInfo {
-            has_android: d.has_android,
-            online: d.primary.online,
-            name: std::str::from_utf8(c_bytes(&d.primary.name)).ok().map(|x| x.to_string()),
-            link: String::from_utf8_lossy(c_bytes(&d.primary.link)).into_owned(),
-            has_battery: d.primary.has_battery,
-            battery: d.primary.battery_level,
-            charging: d.primary.charging,
-        },
-        None => PhoneInfo {
-            has_android: false,
-            online: false,
-            name: None,
-            link: String::new(),
-            has_battery: false,
-            battery: 0,
-            charging: false,
-        },
-    }
-}
-
 fn start_right_hub(l: f32, t: f32, r: f32, b: f32) {
     let p = PALETTE.borrow();
     let inn = sf(14.0);
@@ -102,9 +68,9 @@ fn start_right_hub(l: f32, t: f32, r: f32, b: f32) {
 
 fn start_hub_phone_body(l: f32, t: f32, r: f32, b: f32, inn: f32) {
     let p = PALETTE.borrow();
-    let nd = nl_phone_info();
+    let nd = crate::features::nectarlink::phone();
     let nl = ST_NL.get();
-    let has_phone = NL_API_STATE.get() == NL_API_READY && nd.has_android;
+    let has_phone = nd.has_android;
     let phone_online = has_phone && nd.online;
 
     // Device Status Card

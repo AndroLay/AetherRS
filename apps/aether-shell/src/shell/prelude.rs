@@ -44,7 +44,6 @@ pub use crate::features::panel::{pan_keys, pan_uri, panel_close, panel_toggle};
 pub use crate::features::panel_area::{self, pan_down, pan_hit, pan_hit_at, pan_hover, Ask};
 pub use super::widgets::*;
 pub use super::filesearch::*;
-pub use super::nl_ui::*;
 pub use super::diag_ui::*;
 
 // Common Windows types. Modules may still import others themselves.
