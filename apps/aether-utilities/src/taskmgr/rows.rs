@@ -630,7 +630,7 @@ impl App {
             Btn::Efficiency => self.toggle_efficiency(),
             Btn::CopyPerf => {
                 let txt = self.perf_summary_text();
-                set_clipboard(self.h, &txt);
+                aether_core::clipboard::set_text(self.h, &txt);
                 self.set_status("Copied performance summary to clipboard", true);
             }
             Btn::ResMon => {
@@ -959,29 +959,6 @@ impl App {
     }
 }
 
-fn set_clipboard(h: HWND, text: &str) {
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-    let w = crate::wide::to_wide_z(text);
-    // SAFETY: global memory is handed to the clipboard after SetClipboardData succeeds.
-    unsafe {
-        if OpenClipboard(Some(h)).is_err() {
-            return;
-        }
-        let _ = EmptyClipboard();
-        if let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2) {
-            let p = GlobalLock(g) as *mut u16;
-            if !p.is_null() {
-                std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
-                let _ = GlobalUnlock(g);
-                let _ = SetClipboardData(13 /* CF_UNICODETEXT */, Some(HANDLE(g.0)));
-            }
-        }
-        let _ = CloseClipboard();
-    }
-}
-
 /// Context menu for the selected row. App is not borrowed while the menu is open (the menu pumps messages).
 pub(super) fn context_menu(h: HWND, pt: POINT) {
     let Some((page, sel, pids, eff, startup, prio, aff, svc_running)) = with_app(|a| {
@@ -1190,13 +1167,15 @@ pub(super) fn context_menu(h: HWND, pt: POINT) {
                 let (cols, rows) = a.table();
                 let _ = cols;
                 if let Some(r) = rows.iter().find(|r| r.id == sel) {
-                    set_clipboard(h, r.cells.first().map(String::as_str).unwrap_or(""));
+                    aether_core::clipboard::set_text(h, r.cells.first().map(String::as_str).unwrap_or(""));
                 }
             }
-            9 => set_clipboard(h, &pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(" ")),
+            9 => {
+                aether_core::clipboard::set_text(h, &pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(" "));
+            }
             16 => {
                 if let Some(p) = a.selected_path() {
-                    set_clipboard(h, &p);
+                    aether_core::clipboard::set_text(h, &p);
                 }
             }
             20..=22 => a.service_op((id - 20) as u8),
@@ -1206,7 +1185,7 @@ pub(super) fn context_menu(h: HWND, pt: POINT) {
             }
             31 => {
                 if let Some(e) = &startup {
-                    set_clipboard(h, &e.command);
+                    aether_core::clipboard::set_text(h, &e.command);
                 }
             }
             _ => {}
@@ -1357,7 +1336,7 @@ pub(super) fn perf_menu(h: HWND, pt: POINT) {
         }
         10 => {
             if let Some(summary) = with_app(|a| a.perf_summary_text()) {
-                set_clipboard(h, &summary);
+                aether_core::clipboard::set_text(h, &summary);
                 with_app(|a| a.set_status("Copied performance summary to clipboard", true));
             }
         }

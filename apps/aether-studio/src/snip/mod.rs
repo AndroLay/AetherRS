@@ -282,29 +282,6 @@ fn save_png_wic(path: &Path, img: &ImageBuf) -> bool {
     unsafe { enc.Commit() }.is_ok()
 }
 
-fn copy_text_to_clipboard(hwnd: HWND, text: &str) -> bool {
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    let bytes = wide.len() * 2;
-    unsafe {
-        if OpenClipboard(Some(hwnd)).is_err() {
-            return false;
-        }
-        let _ = EmptyClipboard();
-        let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
-            let _ = CloseClipboard();
-            return false;
-        };
-        let ptr = GlobalLock(hmem) as *mut u16;
-        if !ptr.is_null() {
-            std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
-            let _ = GlobalUnlock(hmem);
-            let _ = SetClipboardData(13u32 /* CF_UNICODETEXT */, Some(windows::Win32::Foundation::HANDLE(hmem.0)));
-        }
-        let _ = CloseClipboard();
-    }
-    true
-}
-
 fn copy_image_to_clipboard(hwnd: HWND, img: &ImageBuf) -> bool {
     let hdr_sz = std::mem::size_of::<BITMAPINFOHEADER>();
     let px_bytes = img.px.len() * 4;
@@ -646,7 +623,7 @@ impl AppState {
             Some((a, b)) => &words[a.min(b)..=a.max(b)],
             None => &words[..],
         };
-        self.status = if copy_text_to_clipboard(self.hwnd, &ocr::join(part)) {
+        self.status = if aether_core::clipboard::set_text(self.hwnd, &ocr::join(part)) {
             format!("Copied {}", if part.len() == 1 { format!("\u{201C}{}\u{201D}", part[0].text) } else { format!("{} words", part.len()) })
         } else {
             "The clipboard is in use by another app. Try again".into()
@@ -1205,7 +1182,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                         let g = ((px >> 8) & 0xFF) as u8;
                                         let b = (px & 0xFF) as u8;
                                         let hex = format!("#{r:02X}{g:02X}{b:02X}");
-                                        let _ = copy_text_to_clipboard(h, &hex);
+                                        let _ = aether_core::clipboard::set_text(h, &hex);
                                         st.status = format!("Picked {hex}  RGB({r}, {g}, {b}) — copied to clipboard");
                                         let _ = InvalidateRect(Some(h), None, false);
                                     }
@@ -1386,7 +1363,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     let g = ((col >> 8) & 0xFF) as u8;
                     let b = ((col >> 16) & 0xFF) as u8;
                     let hex = format!("#{r:02X}{g:02X}{b:02X}");
-                    let _ = copy_text_to_clipboard(h, &hex);
+                    let _ = aether_core::clipboard::set_text(h, &hex);
                     STATE.with(|c| {
                         if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                             st.status = format!("Screen color {hex}  RGB({r}, {g}, {b}) — copied");

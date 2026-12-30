@@ -316,37 +316,8 @@ fn mouse_xy(lp: LPARAM, scale: f32) -> (f32, f32) {
 
 /// Save the window position and the last page.
 fn save_window(h: HWND, page: &str) {
-    let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-    // SAFETY: a local struct.
-    if unsafe { GetWindowPlacement(h, &mut wp) }.is_ok() {
-        let r = wp.rcNormalPosition;
-        let max = (wp.showCmd == SW_SHOWMAXIMIZED.0 as u32) as i32;
-        let _ = crate::reg::set_string(crate::reg::OUR_KEY, REG_RECT, &format!("{},{},{},{},{}", r.left, r.top, r.right, r.bottom, max));
-    }
+    crate::app_frame::save_window(h, REG_RECT, None);
     let _ = crate::reg::set_string(crate::reg::OUR_KEY, REG_PAGE, page);
-}
-
-/// Restore the saved position if it is still on a monitor. Returns false when there is none.
-fn restore_window(h: HWND) -> bool {
-    let Some(s) = crate::reg::get_string(crate::reg::OUR_KEY, REG_RECT) else { return false };
-    let v: Vec<i32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-    if v.len() != 5 || v[2] - v[0] < 400 || v[3] - v[1] < 300 {
-        return false;
-    }
-    let r = RECT { left: v[0], top: v[1], right: v[2], bottom: v[3] };
-    // SAFETY: local rect; window owned by this process.
-    unsafe {
-        if MonitorFromRect(&r, MONITOR_DEFAULTTONULL).0.is_null() {
-            return false;
-        }
-        let wp = WINDOWPLACEMENT {
-            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
-            showCmd: if v[4] != 0 { SW_SHOWMAXIMIZED.0 as u32 } else { SW_SHOWNORMAL.0 as u32 },
-            rcNormalPosition: r,
-            ..Default::default()
-        };
-        crate::app_frame::show_placed(h, &wp)
-    }
 }
 
 /// Test builds only, `--aside=x,y,w,h`: the window is shown there and never takes the keyboard.
@@ -1267,7 +1238,7 @@ pub fn run() -> i32 {
         model::quick_window(h);
         if aside(h) {
             // A test looks at it.
-        } else if !restore_window(h) {
+        } else if !crate::app_frame::restore_window(h, REG_RECT) {
             // Initial size 1120x760 DIP centered in the work area.
             let (ww, wh) = ((1120.0 * scale) as i32, (760.0 * scale) as i32);
             let mut work = RECT::default();

@@ -1,5 +1,6 @@
 //! Photos file actions: open, delete, copy, set as background, show in folder, open with, print, and file info.
 
+use aether_shell_core::media_meta::key;
 use std::mem::ManuallyDrop;
 
 use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
@@ -214,7 +215,7 @@ pub fn copy(path: &str, img: Option<&Decoded>) -> bool {
 
 /// Copy the full path as text (with quotes when it contains spaces, like Explorer's "Copy as path").
 pub fn copy_path(h: HWND, path: &str) -> bool {
-    crate::dialogs::clip_set_text(h, &format!("\"{path}\""))
+    aether_core::clipboard::set_text(h, &format!("\"{path}\""))
 }
 
 /// Pure native Undo Delete: locate `original_path` inside `<drive>:\$Recycle.Bin\<SID>\$I*`
@@ -422,12 +423,6 @@ pub fn verb(h: HWND, verb: &str, path: &str) -> bool {
     // SAFETY: NUL-terminated strings that live for the call.
     let r = unsafe { ShellExecuteW(Some(h), &v, &p, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
     r.0 as isize > 32
-}
-
-fn key(name: &str) -> Option<PROPERTYKEY> {
-    let mut k = PROPERTYKEY::default();
-    // SAFETY: local NUL-terminated property name.
-    unsafe { PSGetPropertyKeyFromName(&HSTRING::from(name), &mut k) }.ok().map(|_| k)
 }
 
 fn shown(st: &IPropertyStore, name: &str) -> Option<String> {

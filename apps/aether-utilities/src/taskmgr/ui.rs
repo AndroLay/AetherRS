@@ -766,38 +766,6 @@ fn mouse_xy(lp: LPARAM, scale: f32) -> (f32, f32) {
     (x / scale, y / scale)
 }
 
-fn save_window(h: HWND) {
-    let mut wp = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-    // SAFETY: a local struct.
-    if unsafe { GetWindowPlacement(h, &mut wp) }.is_ok() {
-        let r = wp.rcNormalPosition;
-        let max = (wp.showCmd == SW_SHOWMAXIMIZED.0 as u32) as i32;
-        let _ = crate::reg::set_string(crate::reg::OUR_KEY, REG_RECT, &format!("{},{},{},{},{}", r.left, r.top, r.right, r.bottom, max));
-    }
-}
-
-fn restore_window(h: HWND) -> bool {
-    let Some(s) = crate::reg::get_string(crate::reg::OUR_KEY, REG_RECT) else { return false };
-    let v: Vec<i32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-    if v.len() != 5 || v[2] - v[0] < 400 || v[3] - v[1] < 300 {
-        return false;
-    }
-    let r = RECT { left: v[0], top: v[1], right: v[2], bottom: v[3] };
-    // SAFETY: local rect; window owned by this process.
-    unsafe {
-        if MonitorFromRect(&r, MONITOR_DEFAULTTONULL).0.is_null() {
-            return false;
-        }
-        let wp = WINDOWPLACEMENT {
-            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
-            showCmd: if v[4] != 0 { SW_SHOWMAXIMIZED.0 as u32 } else { SW_SHOWNORMAL.0 as u32 },
-            rcNormalPosition: r,
-            ..Default::default()
-        };
-        crate::app_frame::show_placed(h, &wp)
-    }
-}
-
 /// System border thickness (for resize edges and maximized inset without calling DefWindowProc on NCCALCSIZE).
 fn frame_xy(h: HWND) -> (i32, i32) {
     // SAFETY: system metrics only.
@@ -1280,7 +1248,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_CLOSE => {
-            save_window(h);
+            crate::app_frame::save_window(h, REG_RECT, None);
             let _ = DestroyWindow(h);
             LRESULT(0)
         }
@@ -1616,7 +1584,7 @@ pub fn run() -> i32 {
             *a.borrow_mut() = Some(app);
         });
         crate::guide::on(h, "taskmgr");
-        if !restore_window(h) {
+        if !crate::app_frame::restore_window(h, REG_RECT) {
             let (ww, wh) = ((1000.0 * scale) as i32, (680.0 * scale) as i32);
             let mut work = RECT::default();
             let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut RECT as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));

@@ -73,7 +73,7 @@ pub fn set_default_audio_output(device_id: &str) -> bool {
     }
 }
 
-fn dev_friendly_name(dev: &IMMDevice) -> String {
+pub fn dev_friendly_name(dev: &IMMDevice) -> String {
     let Ok(ps) = (unsafe { dev.OpenPropertyStore(STGM_READ) }) else {
         return "Audio device".into();
     };
@@ -94,7 +94,7 @@ fn dev_friendly_name(dev: &IMMDevice) -> String {
     if out.is_empty() { "Audio device".into() } else { out }
 }
 
-fn dev_id_str(dev: &IMMDevice) -> String {
+pub fn dev_id_str(dev: &IMMDevice) -> String {
     unsafe {
         let Ok(p) = dev.GetId() else { return String::new() };
         let s = p.to_string().unwrap_or_default();
@@ -103,7 +103,7 @@ fn dev_id_str(dev: &IMMDevice) -> String {
     }
 }
 
-fn audio_glyph_for_name(name: &str) -> u16 {
+pub fn audio_glyph_for_name(name: &str) -> u16 {
     let low = name.to_ascii_lowercase();
     if low.contains("headphone") || low.contains("headset") || low.contains("earbud") || low.contains("buds") || low.contains("airpod") {
         0xE7F6

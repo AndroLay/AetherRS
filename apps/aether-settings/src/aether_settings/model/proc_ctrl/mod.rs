@@ -1102,7 +1102,7 @@ pub fn run_action(a: Act) -> String {
         },
         Act::ChoosePhotoFolder => {
             let store = Store::new();
-            let Some(folder) = pick_folder("Choose the pictures for the Photos widget", &store.get("widgets", "photos").unwrap_or_default()) else {
+            let Some(folder) = aether_core::dialogs::pick_folder("Choose the pictures for the Photos widget", &store.get("widgets", "photos").unwrap_or_default()) else {
                 return "Photo folder unchanged".into();
             };
             if !store.set("widgets", "photos", Some(&folder)) {
@@ -1115,7 +1115,7 @@ pub fn run_action(a: Act) -> String {
         Act::ChooseScreenshotFolder => {
             let store = Store::new();
             let cur = crate::snip::screenshot_dir(&store.get("capture", "folder").unwrap_or_default());
-            let Some(folder) = pick_folder("Choose where screenshots are saved", &cur) else {
+            let Some(folder) = aether_core::dialogs::pick_folder("Choose where screenshots are saved", &cur) else {
                 return "Screenshot folder unchanged".into();
             };
             if !folder_writable(&folder) {

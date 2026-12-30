@@ -9,9 +9,9 @@
 use std::cell::RefCell;
 use std::ops::Range;
 
-use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::Foundation::{HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -321,23 +321,7 @@ fn clip_get() -> Option<String> {
 }
 
 fn clip_put(s: &str) {
-    let u: Vec<u16> = s.encode_utf16().chain([0]).collect();
-    // SAFETY: the block is large enough; Windows owns it after SetClipboardData.
-    unsafe {
-        if OpenClipboard(None).is_err() {
-            return;
-        }
-        let _ = EmptyClipboard();
-        if let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, u.len() * 2) {
-            let p = GlobalLock(g) as *mut u16;
-            if !p.is_null() {
-                std::ptr::copy_nonoverlapping(u.as_ptr(), p, u.len());
-                let _ = GlobalUnlock(g);
-                let _ = SetClipboardData(CF_UNICODETEXT, Some(HANDLE(g.0)));
-            }
-        }
-        let _ = CloseClipboard();
-    }
+    let _ = crate::clipboard::set_text(HWND::default(), s);
 }
 
 // ---------------------------------------------------------------- Windows' edit boxes

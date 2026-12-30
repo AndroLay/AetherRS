@@ -12,31 +12,35 @@ use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const ID_FILE_NAME: i32 = 1148;
-const ID_ADDRESS: i32 = 1001;
+/// Controls of the Windows Open dialog.
+pub const ID_FILE_NAME: i32 = 1148;
+pub const ID_ADDRESS: i32 = 1001;
+/// Edit boxes: the name in a Save dialog (inside a combo box), and the folder in a folder dialog.
 const ID_SAVE_NAME: i32 = 1001;
-const ID_FOLDER_NAME: i32 = 1152;
+pub const ID_FOLDER_NAME: i32 = 1152;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
     Open,
     Save,
     Folder,
 }
 
+/// Dialog given back to Windows after a failure; it is not taken over again (that would loop).
 static GAVE_UP: AtomicIsize = AtomicIsize::new(0);
 
-fn hw(v: isize) -> HWND {
+pub fn hw(v: isize) -> HWND {
     HWND(v as *mut c_void)
 }
 
-fn class_of(h: HWND) -> String {
+pub fn class_of(h: HWND) -> String {
     let mut b = [0u16; 64];
     let n = unsafe { GetClassNameW(h, &mut b) }.max(0) as usize;
     String::from_utf16_lossy(&b[..n])
 }
 
-fn find_child(h: HWND, class: &str, id: i32) -> Option<HWND> {
+pub fn find_child(h: HWND, class: &str, id: i32) -> Option<HWND> {
     struct Find<'a>(&'a str, i32, Option<HWND>);
     unsafe extern "system" fn cb(c: HWND, lp: LPARAM) -> BOOL {
         let f = &mut *(lp.0 as *mut Find);
@@ -53,7 +57,8 @@ fn find_child(h: HWND, class: &str, id: i32) -> Option<HWND> {
     f.2
 }
 
-fn float_boxes(h: HWND) -> Option<Vec<HWND>> {
+/// The combo boxes floating in the lower part of a Save dialog; None when there are other controls as well.
+pub fn float_boxes(h: HWND) -> Option<Vec<HWND>> {
     struct Found(Vec<HWND>, bool);
     unsafe extern "system" fn cb(c: HWND, lp: LPARAM) -> BOOL {
         let f = &mut *(lp.0 as *mut Found);
@@ -74,13 +79,15 @@ fn float_boxes(h: HWND) -> Option<Vec<HWND>> {
     (!f.1).then_some(f.0)
 }
 
-fn save_edit_in(combo: HWND) -> Option<HWND> {
+pub fn save_edit_in(combo: HWND) -> Option<HWND> {
     unsafe { FindWindowExW(Some(combo), None, w!("Edit"), PCWSTR::null()) }
         .ok()
         .filter(|e| unsafe { GetDlgCtrlID(*e) } == ID_SAVE_NAME)
 }
 
-fn kind_of(h: HWND) -> Option<Kind> {
+/// What a Windows file dialog asks for; None for every other dialog, and for file dialogs with options the app
+/// added itself (an encoding list, a check box): only Windows' own window can show those.
+pub fn kind_of(h: HWND) -> Option<Kind> {
     if class_of(h) != "#32770" {
         return None;
     }
@@ -110,7 +117,8 @@ fn conceal(h: HWND) -> bool {
     }
 }
 
-fn reveal(h: HWND) {
+/// Show the Windows dialog again.
+pub fn reveal(h: HWND) {
     unsafe {
         if IsWindow(Some(h)).as_bool() {
             let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
@@ -121,11 +129,12 @@ fn reveal(h: HWND) {
     }
 }
 
-fn dialog_open(h: HWND) -> bool {
+pub fn dialog_open(h: HWND) -> bool {
     unsafe { IsWindow(Some(h)).as_bool() && IsWindowVisible(h).as_bool() }
 }
 
-/// Called by the shell when a window comes to the front.
+/// Called by the shell when a window comes to the front. A Windows dialog is activated before its controls
+/// exist, so a thread waits for them (at most about a second) and then lets File Explorer take over.
 pub fn watch(h: HWND) {
     static WATCHED: AtomicIsize = AtomicIsize::new(0);
     let raw = h.0 as isize;

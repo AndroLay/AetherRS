@@ -1,32 +1,3 @@
-/// Windows folder picker starting in `start`. Returns the chosen file-system path.
-pub fn pick_folder(title: &str, start: &str) -> Option<String> {
-    use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
-    use windows::Win32::UI::Shell::{
-        FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS,
-        SIGDN_FILESYSPATH,
-    };
-    let dlg = unsafe { CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }.ok()?;
-    let title_w: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
-    // SAFETY: title_w outlives SetTitle; the result string is freed with CoTaskMemFree.
-    unsafe {
-        if let Ok(o) = dlg.GetOptions() {
-            let _ = dlg.SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-        }
-        let _ = dlg.SetTitle(windows::core::PCWSTR(title_w.as_ptr()));
-        if std::path::Path::new(start).is_dir() {
-            let it: windows::core::Result<IShellItem> = SHCreateItemFromParsingName(&windows::core::HSTRING::from(start), None);
-            if let Ok(it) = it {
-                let _ = dlg.SetFolder(&it);
-            }
-        }
-        dlg.Show(None).ok()?;
-        let p = dlg.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let s = p.to_string().ok();
-        CoTaskMemFree(Some(p.0 as *const std::ffi::c_void));
-        s.filter(|s| !s.is_empty())
-    }
-}
-
 /// True when this process can create a file in `folder` (Windows Security's Controlled folder
 /// access silently refuses writes from apps it doesn't trust).
 fn folder_writable(folder: &str) -> bool {

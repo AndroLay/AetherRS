@@ -156,28 +156,8 @@ thread_local! {
 }
 
 fn copy_text_to_clipboard(hwnd: HWND, text: &str) {
-    if text.is_empty() {
-        return;
-    }
-    let w = to_wide_z(text);
-    let bytes = w.len() * 2;
-    unsafe {
-        if OpenClipboard(Some(hwnd)).is_ok() {
-            let _ = EmptyClipboard();
-            if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
-                let ptr = GlobalLock(hmem);
-                let mut ok = false;
-                if !ptr.is_null() {
-                    std::ptr::copy_nonoverlapping(w.as_ptr() as *const u8, ptr as *mut u8, bytes);
-                    let _ = GlobalUnlock(hmem);
-                    ok = SetClipboardData(13 /* CF_UNICODETEXT */, Some(HANDLE(hmem.0))).is_ok();
-                }
-                if !ok {
-                    let _ = windows::Win32::Foundation::GlobalFree(Some(hmem));
-                }
-            }
-            let _ = CloseClipboard();
-        }
+    if !text.is_empty() {
+        aether_core::clipboard::set_text(hwnd, text);
     }
 }
 

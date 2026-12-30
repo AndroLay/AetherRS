@@ -1350,7 +1350,7 @@ fn handle_click(h: HWND, hit: Hit) {
         Hit::ScanCopyOcr => {
             let txt = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map(|s| s.scan_ocr_text.clone()).unwrap_or_default());
             if !txt.is_empty() {
-                crate::dialogs::clip_set_text(h, &txt);
+                aether_core::clipboard::set_text(h, &txt);
                 STATE.with(|c| {
                     if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         st.status = "Copied".into();
@@ -1579,7 +1579,7 @@ fn handle_click(h: HWND, hit: Hit) {
         Hit::QrCopyDecoded => {
             let txt = STATE.with(|c| c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map(|s| s.qr_decoded.clone()).unwrap_or_default());
             if !txt.is_empty() {
-                crate::dialogs::clip_set_text(h, &txt);
+                aether_core::clipboard::set_text(h, &txt);
                 STATE.with(|c| {
                     if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                         st.status = "Copied".into();

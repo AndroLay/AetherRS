@@ -1484,25 +1484,10 @@ fn copy_sel(t: &mut Term) -> bool {
     if s.is_empty() {
         return false;
     }
-    let mut w: Vec<u16> = s.encode_utf16().collect();
-    w.push(0);
-    unsafe {
-        if OpenClipboard(Some(t.hwnd)).is_err() {
-            return false;
-        }
-        let _ = EmptyClipboard();
-        if let Ok(hg) = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2) {
-            let p = GlobalLock(hg) as *mut u16;
-            if !p.is_null() {
-                std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
-                let _ = GlobalUnlock(hg);
-                let _ = SetClipboardData(13, Some(HANDLE(hg.0)));
-            }
-        }
-        let _ = CloseClipboard();
-        let _ = InvalidateRect(Some(t.hwnd), None, false);
-    }
-    true
+    let ok = aether_core::clipboard::set_text(t.hwnd, &s);
+    // SAFETY: our own window.
+    let _ = unsafe { InvalidateRect(Some(t.hwnd), None, false) };
+    ok
 }
 
 fn paste(t: &mut Term) {

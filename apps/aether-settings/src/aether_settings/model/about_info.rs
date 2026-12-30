@@ -462,37 +462,7 @@ pub fn copyable_summary(s: &AboutSnapshot, network_adapters: &str) -> String {
 
 /// Copy UTF-16 text to the Windows clipboard safely.
 pub fn copy_to_clipboard(text: &str) -> bool {
-    use windows::Win32::Foundation::{GlobalFree, HANDLE};
-    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-
-    let wide = crate::wide::to_wide_z(text);
-    let bytes = wide.len() * 2;
-    // SAFETY: standard Win32 clipboard ownership transfer (system owns HGLOBAL on SetClipboardData success).
-    unsafe {
-        if OpenClipboard(None).is_err() {
-            return false;
-        }
-        let _ = EmptyClipboard();
-        let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
-            let _ = CloseClipboard();
-            return false;
-        };
-        let ptr = GlobalLock(hmem) as *mut u16;
-        if ptr.is_null() {
-            let _ = GlobalFree(Some(hmem));
-            let _ = CloseClipboard();
-            return false;
-        }
-        std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
-        let _ = GlobalUnlock(hmem);
-        let ok = SetClipboardData(13 /* CF_UNICODETEXT */, Some(HANDLE(hmem.0))).is_ok();
-        if !ok {
-            let _ = GlobalFree(Some(hmem));
-        }
-        let _ = CloseClipboard();
-        ok
-    }
+    aether_core::clipboard::set_text(Default::default(), text)
 }
 
 #[cfg(test)]

@@ -395,7 +395,7 @@ fn follow(h: HWND, first: Ask) {
             Ask::Show(p) => return show(&p),
             Ask::Copy(s) => {
                 // SAFETY: our own window; the text lives for the call.
-                aether_core::dialogs::clip_set_text(h, &s);
+                aether_core::clipboard::set_text(h, &s);
                 return;
             }
             Ask::Save(name, s) => {

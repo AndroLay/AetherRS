@@ -7,6 +7,7 @@
 //! item limit and the context menu/preview/columns stay built-in. (IExplorerBrowser::FillFromObject was tried
 //! first on 2026-11-26 and always returned E_FAIL on this host.)
 
+use aether_shell_core::media_meta::key;
 use std::sync::atomic::Ordering;
 
 use windows::core::HSTRING;
@@ -20,12 +21,6 @@ use windows::Win32::UI::Shell::{
 
 use crate::files::app::{fm_active, fm_status};
 use crate::files::state::{FmTab, FmWin};
-
-fn key(name: &str) -> Option<PROPERTYKEY> {
-    let mut k = PROPERTYKEY::default();
-    // SAFETY: local property name.
-    unsafe { PSGetPropertyKeyFromName(&HSTRING::from(name), &mut k) }.ok().map(|_| k)
-}
 
 /// Columns of a result list: the folder matters as much as the name.
 pub(crate) fn columns() -> Vec<PROPERTYKEY> {

@@ -102,7 +102,8 @@ pub fn logical_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     r.cmp(&0)
 }
 
-fn hidden(path: &str) -> bool {
+/// Hidden or part of the system, as Explorer sees it.
+pub fn hidden(path: &str) -> bool {
     // SAFETY: NUL-terminated local path.
     let a = unsafe { GetFileAttributesW(&HSTRING::from(path)) };
     a != INVALID_FILE_ATTRIBUTES && (a & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0)) != 0
@@ -192,7 +193,8 @@ fn pwstr_take(p: PWSTR) -> String {
     }
 }
 
-fn key(name: &str) -> Option<PROPERTYKEY> {
+/// A property of a file by its name, such as "System.Title".
+pub fn key(name: &str) -> Option<PROPERTYKEY> {
     let mut k = PROPERTYKEY::default();
     // SAFETY: local NUL-terminated property name.
     unsafe { PSGetPropertyKeyFromName(&HSTRING::from(name), &mut k) }.ok().map(|_| k)

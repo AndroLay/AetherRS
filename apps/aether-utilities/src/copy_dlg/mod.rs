@@ -1544,7 +1544,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             Hit::Say(a) => st.answer(a),
                             Hit::CopyList => {
                                 let list = st.snap.lock().map(|s| failed_text(&s.failed)).unwrap_or_default();
-                                let _ = crate::dialogs::clip_set_text(h, &list);
+                                let _ = aether_core::clipboard::set_text(h, &list);
                             }
                         }
                         let _ = InvalidateRect(Some(h), None, false);

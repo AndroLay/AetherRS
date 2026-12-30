@@ -724,28 +724,7 @@ pub(crate) fn cur_path(w: &mut FmWin) -> String {
 
 /// Put `s` on the clipboard as Unicode text.
 pub(crate) fn clip_set(h: HWND, s: &str) -> bool {
-    let mut v: Vec<u16> = s.encode_utf16().collect();
-    v.push(0);
-    unsafe {
-        if OpenClipboard(Some(h)).is_err() {
-            return false;
-        }
-        let _ = EmptyClipboard();
-        let mut ok = false;
-        if let Ok(hg) = GlobalAlloc(GMEM_MOVEABLE, v.len() * 2) {
-            let p = GlobalLock(hg) as *mut u16;
-            if !p.is_null() {
-                std::ptr::copy_nonoverlapping(v.as_ptr(), p, v.len());
-                let _ = GlobalUnlock(hg);
-                ok = SetClipboardData(13, Some(HANDLE(hg.0))).is_ok();
-            }
-            if !ok {
-                let _ = windows::Win32::Foundation::GlobalFree(Some(hg));
-            }
-        }
-        let _ = CloseClipboard();
-        ok
-    }
+    aether_core::clipboard::set_text(h, s)
 }
 
 /// Format variants for Advanced Copy Path (`B1` / `71-1`).

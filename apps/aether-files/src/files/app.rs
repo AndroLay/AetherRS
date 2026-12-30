@@ -68,7 +68,7 @@ use crate::files::search_ui::{
 // ---- small helpers ----
 
 /// Replacement for MulDiv(a, b, c) with the same rounding for positive values. Does not need the WindowsProgramming feature.
-fn mul_div(a: i32, b: i32, c: i32) -> i32 {
+pub(crate) fn mul_div(a: i32, b: i32, c: i32) -> i32 {
     if c == 0 {
         return -1;
     }

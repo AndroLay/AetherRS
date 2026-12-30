@@ -6,6 +6,7 @@
 //! - Alt+0..5: rating 0 (clear) to 5 stars.
 //! - Ctrl+Shift+K: tags via the address box (separated by `;`), Enter applies, Esc cancels.
 
+pub(crate) use aether_shell_core::media_meta::key;
 use std::path::{Path, PathBuf};
 
 use windows::core::{HSTRING, PCWSTR};
@@ -18,12 +19,6 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, PSGetPropertyK
 
 use crate::files::app::fm_status;
 use crate::files::state::FmWin;
-
-pub(crate) fn key(name: &str) -> Option<PROPERTYKEY> {
-    let mut k = PROPERTYKEY::default();
-    // SAFETY: local NUL-terminated property name.
-    unsafe { PSGetPropertyKeyFromName(&HSTRING::from(name), &mut k) }.ok().map(|_| k)
-}
 
 pub(crate) fn store(p: &Path, write: bool) -> Option<IPropertyStore> {
     // SAFETY: absolute path; no bind context.

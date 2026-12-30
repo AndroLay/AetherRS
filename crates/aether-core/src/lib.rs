@@ -11,6 +11,7 @@ pub mod anim;
 pub mod app_frame;
 pub mod base64;
 pub mod canvas;
+pub mod clipboard;
 pub mod com;
 pub mod corners;
 pub mod crypto;
@@ -184,19 +185,55 @@ pub mod sync {
         }
     }
 
-    #[cfg(debug_assertions)]
     static UI_THREAD_ID: AtomicU32 = AtomicU32::new(0);
 
-    /// Bind the current thread as the owning UI thread for `SyncCell` debug-mode checks.
-    /// Zero cost in release builds; no-op if never called (keeps parallel unit tests happy).
-    #[inline]
+    /// The current thread is the one that `SyncCell`s belong to. Without this call nothing is checked, so unit tests
+    /// may run side by side.
     pub fn bind_ui_thread() {
-        #[cfg(debug_assertions)]
-        {
-            // SAFETY: GetCurrentThreadId has no preconditions.
-            let tid = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
-            UI_THREAD_ID.store(tid, Ordering::Release);
+        // SAFETY: GetCurrentThreadId has no preconditions.
+        let tid = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+        UI_THREAD_ID.store(tid, Ordering::Release);
+    }
+
+    /// Looks at who uses a `SyncCell`. A function of its own, so that each of the many places only holds a call.
+    #[inline(never)]
+    fn check_thread() {
+        let owner = UI_THREAD_ID.load(Ordering::Relaxed);
+        // SAFETY: GetCurrentThreadId has no preconditions.
+        if owner != 0 && owner != unsafe { windows::Win32::System::Threading::GetCurrentThreadId() } {
+            wrong_thread();
         }
+    }
+
+    /// Debug builds stop here. A released program writes down where it was and goes on: most such reads do no harm, and
+    /// ending the shell would.
+    #[cold]
+    #[inline(never)]
+    fn wrong_thread() {
+        use windows::Win32::System::{Diagnostics::Debug::RtlCaptureStackBackTrace, LibraryLoader::GetModuleHandleW};
+        // Each place is told once, so one that comes with every touch doesn't hide the others.
+        static TOLD: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+        let mut frames = [std::ptr::null_mut(); 6];
+        // SAFETY: the frames go into a buffer of our own; the module is this program and stays loaded.
+        let (n, base) = unsafe {
+            let n = RtlCaptureStackBackTrace(1, &mut frames, None);
+            (n as usize, GetModuleHandleW(None).map_or(0, |m| m.0 as usize))
+        };
+        let new = {
+            let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+            let place = frames[0] as usize;
+            let new = told.len() < 40 && !told.contains(&place);
+            if new {
+                told.push(place);
+            }
+            new
+        };
+        if new {
+            let at: Vec<String> = frames[..n].iter().map(|f| format!("0x{:X}", (*f as usize).wrapping_sub(base))).collect();
+            let thread = std::thread::current();
+            crate::log::log(&format!("state of the UI thread used by {}: rva={}", thread.name().unwrap_or("?"), at.join(" ")));
+        }
+        debug_assert!(false, "SyncCell used outside the UI thread");
     }
 
     /// Thread-confined wrapper allowing `Cell`/`RefCell` UI state in `static` variables.
@@ -218,14 +255,10 @@ pub mod sync {
         type Target = T;
         #[inline]
         fn deref(&self) -> &T {
-            #[cfg(debug_assertions)]
-            {
-                let owner = UI_THREAD_ID.load(Ordering::Acquire);
-                if owner != 0 {
-                    // SAFETY: GetCurrentThreadId has no preconditions.
-                    let cur = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
-                    debug_assert_eq!(cur, owner, "SyncCell accessed from non-UI thread (tid={cur}, ui_tid={owner})");
-                }
+            // Two threads in the same text or list can break memory; in a number or a switch they only see an old value.
+            // Checking those too would cost the shell 20 KB, so only debug builds do.
+            if const { cfg!(debug_assertions) || std::mem::needs_drop::<T>() } {
+                check_thread();
             }
             &self.0
         }

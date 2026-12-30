@@ -3,6 +3,8 @@
 //! The UI thread asks for a list of paths (current picture first, then neighbors to prefetch). The worker
 //! decodes them one by one into premultiplied BGRA and posts each result back as `WM_DECODED`.
 
+pub use aether_shell_core::media_meta::logical_cmp;
+use aether_shell_core::media_meta::hidden;
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -573,20 +575,6 @@ pub fn folder_images(file: &str) -> (Vec<String>, usize) {
 
 pub fn name_of(path: &str) -> &str {
     path.rsplit(['\\', '/']).next().unwrap_or(path)
-}
-
-fn hidden(path: &str) -> bool {
-    // SAFETY: NUL-terminated local path.
-    let a = unsafe { GetFileAttributesW(&HSTRING::from(path)) };
-    a != INVALID_FILE_ATTRIBUTES && (a & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0)) != 0
-}
-
-/// Explorer's natural order ("img2" before "img10").
-pub fn logical_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    let (wa, wb) = (HSTRING::from(a), HSTRING::from(b));
-    // SAFETY: both strings are NUL-terminated and live for the call.
-    let r = unsafe { StrCmpLogicalW(PCWSTR(wa.as_ptr()), PCWSTR(wb.as_ptr())) };
-    r.cmp(&0)
 }
 
 /// Convert Unix timestamp (seconds) into `(YYYY*100 + MM, "Month YYYY")` using Hinnant's civil-from-days algorithm.

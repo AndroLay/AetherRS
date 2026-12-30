@@ -191,27 +191,7 @@ pub unsafe fn frame_style(hwnd: HWND, dark: bool) {
 
 /// Copies text to the clipboard as CF_UNICODETEXT.
 pub unsafe fn clip_set(owner: impl AsHwnd, text: &str) -> bool {
-    let owner = owner.as_hwnd();
-    let owner_opt = (!owner.0.is_null()).then_some(owner);
-    let units: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    if OpenClipboard(owner_opt).is_err() {
-        return false;
-    }
-    let _ = EmptyClipboard();
-    if let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2) {
-        let dst = GlobalLock(mem) as *mut u16;
-        if !dst.is_null() {
-            std::ptr::copy_nonoverlapping(units.as_ptr(), dst, units.len());
-            let _ = GlobalUnlock(mem);
-            if SetClipboardData(CF_UNICODETEXT, Some(HANDLE(mem.0))).is_err() {
-                let _ = GlobalFree(Some(mem));
-            }
-        } else {
-            let _ = GlobalFree(Some(mem));
-        }
-    }
-    let _ = CloseClipboard();
-    true
+    aether_core::clipboard::set_text(owner.as_hwnd(), text)
 }
 
 /// Takes CF_UNICODETEXT from the clipboard.

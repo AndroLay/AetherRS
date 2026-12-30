@@ -86,37 +86,3 @@ pub fn save_file_dialog(owner: HWND, default_name: &str) -> Option<std::path::Pa
     }
 }
 
-/// Copy UTF-8 text to the Windows clipboard as `CF_UNICODETEXT`.
-pub fn clip_set_text(owner: HWND, text: &str) -> bool {
-    use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
-    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-    const CF_UNICODETEXT: u32 = 13;
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    let bytes = wide.len() * 2;
-    // SAFETY: standard Win32 clipboard ownership handoff; HGLOBAL freed if SetClipboardData fails.
-    unsafe {
-        if OpenClipboard(Some(owner)).is_err() {
-            return false;
-        }
-        let _ = EmptyClipboard();
-        let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
-            let _ = CloseClipboard();
-            return false;
-        };
-        let ptr = GlobalLock(hmem) as *mut u16;
-        if ptr.is_null() {
-            let _ = GlobalFree(Some(hmem));
-            let _ = CloseClipboard();
-            return false;
-        }
-        std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
-        let _ = GlobalUnlock(hmem);
-        let ok = SetClipboardData(CF_UNICODETEXT, Some(HANDLE(hmem.0))).is_ok();
-        if !ok {
-            let _ = GlobalFree(Some(HGLOBAL(hmem.0)));
-        }
-        let _ = CloseClipboard();
-        ok
-    }
-}

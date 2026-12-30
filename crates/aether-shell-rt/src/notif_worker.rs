@@ -279,35 +279,7 @@ pub fn copy_notification_text(id: u64) -> bool {
     if full.is_empty() {
         return false;
     }
-    let wide = to_wide_z(&full);
-    let bytes = wide.len() * 2;
-    unsafe {
-        use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-        use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-        use windows::Win32::System::Ole::CF_UNICODETEXT;
-        if OpenClipboard(None).is_err() {
-            return false;
-        }
-        let _ = EmptyClipboard();
-        let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
-            let _ = CloseClipboard();
-            return false;
-        };
-        let ptr = GlobalLock(mem) as *mut u16;
-        if ptr.is_null() {
-            let _ = GlobalFree(Some(mem));
-            let _ = CloseClipboard();
-            return false;
-        }
-        std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
-        let _ = GlobalUnlock(mem);
-        let ok = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(mem.0))).is_ok();
-        if !ok {
-            let _ = GlobalFree(Some(mem));
-        }
-        let _ = CloseClipboard();
-        ok
-    }
+    aether_core::clipboard::set_text(crate::state::MSG.get(), &full)
 }
 
 /// Dismiss every notification belonging to an app group (e.g. all WhatsApp notifications at once).
