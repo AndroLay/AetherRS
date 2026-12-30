@@ -184,7 +184,7 @@ fn item_tooltip(it: &Item) -> String {
         }
         IT_CHEV => "Show hidden icons".to_string(),
         IT_BELL => "Notifications".to_string(),
-        aether_shell_rt::bar::IT_STAT | aether_shell_rt::bar::IT_WEATHER | aether_shell_rt::bar::IT_SPEED..=aether_shell_rt::bar::IT_TITLE => crate::shell::widgets::bar_widget_tip(it.ty),
+        aether_shell_rt::bar::IT_STAT | aether_shell_rt::bar::IT_WEATHER | aether_shell_rt::bar::IT_SPEED..=aether_shell_rt::bar::IT_TITLE | aether_shell_rt::bar::IT_DESKS => crate::shell::widgets::bar_widget_tip(it.ty),
         IT_USB => "Safely remove USB drive".to_string(),
         aether_shell_rt::bar::IT_PRINTER => crate::features::printers::tooltip(),
         aether_shell_rt::bar::IT_KBD => crate::features::kbd::tip(),

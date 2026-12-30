@@ -10,11 +10,13 @@ use aether_shell_rt::prelude::*;
 use aether_shell_rt::session::{DESK, DIR};
 use aether_shell_rt::window_identity::{is_our_window, is_task_window};
 use crate::features::windows_compat;
-use crate::features::task_requests::{TK_MSG, VD_MAX};
+use crate::features::task_requests::{TK_DESK_GO, TK_DESK_NEW, TK_MSG, VD_MAX};
+use crate::shell::widgets::DeskHit;
 use crate::tasks_logic::{w12_vd_close_dest, w12_vd_index_after_close};
 use crate::vdfile::w12_vd_parse_next;
 use super::desktop_hud::vd_hud;
 use super::state::{TKT_FOCUS, VD_WINS};
+use super::window::tk_post;
 
 /// One window on a virtual desktop: `d` = the desktop, `hid` = it is hidden now.
 #[derive(Clone, Copy)]
@@ -176,12 +178,30 @@ pub fn vd_recover() {
     let _ = std::fs::remove_file(&p);
 }
 
-/// Push current virtual desktop assignments to the COM `IVirtualDesktopManager` snapshot.
-pub fn vd_sync_com() {
+/// Tells the others which desktops there are now: programs (`IVirtualDesktopManager`) and the taskbar.
+fn vd_tell() {
     let n = VD_N.get().clamp(0, VD_WINS) as usize;
-    let vd = VD.borrow();
-    let entries: Vec<(isize, i32, bool)> = vd.iter().take(n).map(|e| (e.h.0 as isize, e.d, e.hid)).collect();
+    let entries: Vec<(isize, i32, bool)> = VD.borrow().iter().take(n).map(|e| (e.h.0 as isize, e.d, e.hid)).collect();
     windows_compat::virtual_desktops::sync(VD_CUR.get(), VD_COUNT.get(), &entries);
+    crate::shell::widgets::bar_desks_now(VD_CUR.get(), VD_COUNT.get(), VD_COUNT.get() < VD_MAX);
+}
+
+/// The desktops on the taskbar were clicked. Without a place (not with the mouse) it goes to the next one, and from the last
+/// to the first.
+pub fn vd_clicked(at: Option<DeskHit>) {
+    match at {
+        Some(DeskHit::New) => tk_post(TK_DESK_NEW, 0),
+        Some(DeskHit::Go(n)) => tk_post(TK_DESK_GO, (n - VD_CUR.get()) as isize),
+        None => tk_post(TK_DESK_GO, ((VD_CUR.get() + 1) % VD_COUNT.get().max(1) - VD_CUR.get()) as isize),
+    }
+}
+
+/// The wheel was turned over the desktops on the taskbar.
+pub fn vd_wheel(delta: i32) {
+    match crate::shell::widgets::bar_desks_wheel(delta) {
+        0 => {}
+        n => tk_post(TK_DESK_GO, n as isize),
+    }
 }
 
 /// Updates the list: drops closed windows and puts new task windows on the active desktop.
@@ -215,7 +235,7 @@ pub fn vd_scan() {
         }
         w = next_window(w);
     }
-    vd_sync_com();
+    vd_tell();
 }
 
 /// Hides the windows of desktop `d` with their dialogs. `only` = just that window (and its dialogs).
@@ -326,7 +346,7 @@ pub fn vd_go(n: i32, focus: bool) {
     vd_hide(cur, None);
     VD_CUR.set(n);
     vd_show(n);
-    vd_sync_com();
+    vd_tell();
     vd_save();
     if !super::taskview::tv_is_open() {
         vd_hud();
@@ -446,7 +466,7 @@ pub fn vd_new(go: bool) {
     }
     vd_focus_set(count, HWND(std::ptr::null_mut()));
     VD_COUNT.set(count + 1);
-    vd_sync_com();
+    vd_tell();
     if go {
         vd_go(count, true);
     } else if !super::taskview::tv_is_open() {
@@ -491,7 +511,7 @@ pub fn vd_close(n: i32) {
     }
     VD_CUR.set(w12_vd_index_after_close(VD_CUR.get(), n));
     VD_COUNT.set(count - 1);
-    vd_sync_com();
+    vd_tell();
     vd_save();
     if !super::taskview::tv_is_open() {
         vd_hud();
@@ -537,7 +557,7 @@ pub fn vd_move(h: HWND, n: i32) {
     if n == VD_CUR.get() {
         vd_show(n);
     }
-    vd_sync_com();
+    vd_tell();
     vd_save();
     unsafe { SetTimer(Some(TK_MSG.get()), TKT_FOCUS as usize, 90, None) };
 }

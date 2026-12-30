@@ -353,7 +353,11 @@ pub unsafe extern "system" fn pill_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
             let mut pt = POINT { x: lp_x(lp), y: lp_y(lp) };
             let _ = ScreenToClient(h, &mut pt);
             let hit = super::clicks::hit_item(pi, crate::features::bar_place::along(pi, pt.x, pt.y));
-            if hit >= 0 && ITEMS.borrow().get(hit as usize).map_or(false, |it| it.ty == IT_VOL) {
+            let ty = usize::try_from(hit).ok().and_then(|i| ITEMS.borrow().get(i).map(|it| it.ty));
+            if ty == Some(aether_shell_rt::bar::IT_DESKS) {
+                crate::features::switcher::desktops::vd_wheel(wp_hi_signed(wp));
+            }
+            if ty == Some(IT_VOL) {
                 let d = wp_hi_signed(wp);
                 let n = d.unsigned_abs() / WHEEL_DELTA;
                 for _ in 0..n.max(1) {

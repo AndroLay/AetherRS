@@ -391,6 +391,7 @@ pub fn tasks_stop() {
     crate::features::snap::gestures::gest_stop(); // first, so that no new gesture arrives meanwhile
     ov_close();
     super::desktops::vd_reset();
+    crate::shell::widgets::bar_desks_now(0, 0, false); // Windows has them again
     WALL_GEN.fetch_add(1, Ordering::SeqCst); // a wallpaper that arrives late is ignored (`desk_wall_apply`)
     ov().alt_tab.set(W12AltTab::default());
     super::desktop_hud::vd_hud_close();

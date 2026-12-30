@@ -398,6 +398,7 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
         }
         IT_DESKTOP if look(Look::Corner) == 1 => fill_rr((x + w / 2.0).round(), h * 0.24, (x + w / 2.0).round() + sf(1.5).max(1.0), h * 0.76, 0.0, pal.glyph, 0.55),
         IT_DESKTOP => mark(0xE7F4),
+        crate::bar::IT_DESKS => super::bar_desks::bar_desks_draw(x, cy, false),
         crate::bar::IT_TITLE => {
             let name = bar_app();
             text(&name, TF_SS.borrow().as_ref(), x + sf(11.0), 0.0, x + w - sf(4.0), h, pal.text, 1.0);
@@ -506,6 +507,7 @@ pub fn bar_widget_draw_standing(ty: i32, x: f32, w: f32, h: f32) {
         }
         IT_EVENT => mark(0xE787, cy),
         IT_DESKTOP => mark(0xE7F4, cy),
+        crate::bar::IT_DESKS => super::bar_desks::bar_desks_draw(cy - super::bar_desks::bar_desks_len().unwrap_or(0.0) / 2.0, cx, true),
         IT_BIN => {
             feed_want(Feed::Bin);
             mark(0xE74D, cy);
@@ -540,6 +542,7 @@ pub fn bar_widget_tip(ty: i32) -> String {
             None => "Recycle Bin".into(),
         },
         IT_DESKTOP => "Show the desktop".into(),
+        crate::bar::IT_DESKS => super::bar_desks::bar_desks_tip(),
         crate::bar::IT_TITLE => "Windows and commands of this app".into(),
         IT_WEATHER => {
             let face = look(Look::Face);

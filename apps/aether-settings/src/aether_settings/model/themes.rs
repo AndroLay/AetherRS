@@ -97,6 +97,7 @@ const MORE_LOOK: &[(&str, &str)] = &[
     ("shell", "barusb"),
     ("shell", "barbell"),
     ("shell", "bardesktop"),
+    ("shell", "bardesks"),
     ("shell", "bartitle"),
     ("shell", "kbdlang"),
     ("shell", "iconpack"),

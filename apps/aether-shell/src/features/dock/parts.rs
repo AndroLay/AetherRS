@@ -183,6 +183,7 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
         }
         Part::Bin => (aether_shell_rt::bar::IT_BIN, crate::features::bar_place::tray_w() + sf(2.0)),
         Part::Desktop => (aether_shell_rt::bar::IT_DESKTOP, if look(Look::Corner) == 1 { sf(14.0) } else { crate::features::bar_place::tray_w() }),
+        Part::Desks => (aether_shell_rt::bar::IT_DESKS, crate::shell::widgets::bar_desks_len()?),
         Part::Title => (aether_shell_rt::bar::IT_TITLE, crate::shell::widgets::bar_app_w()),
         Part::Music | Part::Event | Part::Timer | Part::Speed => return crate::shell::widgets::bar_live_part(p),
     })
@@ -227,7 +228,8 @@ pub fn build_bottom() {
                 if group == G_TRAY && p == Part::Clock && MODE.get() == aether_shell_rt::bar::MODE_SPLIT {
                     w = slim_clock_w();
                 }
-                let group = if p == Part::Title { aether_shell_rt::bar::G_TITLE } else { group };
+                let upper_left = p == Part::Title || p.beside_title() && group != aether_shell_rt::bar::G_SECOND && MODE.get() == aether_shell_rt::bar::MODE_SPLIT;
+                let group = if upper_left { aether_shell_rt::bar::G_TITLE } else { group };
                 add_item(ty, if p.spacer() { n as i32 } else { -1 }, group, w);
             }
         }

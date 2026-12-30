@@ -4,6 +4,7 @@
 mod act;
 mod backdrop;
 mod bar;
+mod bar_desks;
 mod bar_edit;
 mod bar_shelf;
 mod board;
@@ -59,6 +60,7 @@ pub use bar::{
     bar_app_tick, bar_app_w, bar_live, bar_live_part, bar_widget_click, bar_widget_draw,
     bar_widget_draw_standing, bar_widget_tip,
 };
+pub use bar_desks::{DeskHit, bar_desks_hit, bar_desks_len, bar_desks_now, bar_desks_wheel};
 pub use bar_edit::{bar_edit_down, bar_edit_menu, bar_edit_overlay, bar_edit_tip, wg_edit_taskbar};
 pub use board::{wg_slot_idx, wg_style, widgets_load, widgets_on_settings_reload};
 pub use change::wg_tool_rects;

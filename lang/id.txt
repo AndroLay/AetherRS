@@ -5410,3 +5410,8 @@ Whether it is shown, its shape, size, and colors. Never its pages, or a notch yo
 Rest the pointer on the top edge to open the notch = Diamkan pointer di tepi atas layar untuk membuka notch
 Full bottom taskbar & balanced cards = Taskbar penuh di bawah & kartu yang seimbang
 Top bar, floating dock & airy glass = Bar atas, dock melayang & kaca yang lapang
+Virtual desktops = Desktop virtual
+Dots = Titik
+Button for a new desktop = Tombol desktop baru
+Added. It appears when AetherRS is the desktop = Ditambahkan. Muncul saat AetherRS menjadi desktop
+Desktop {} of {}. Click a number or scroll to change it = Desktop {} dari {}. Klik angka atau gulir untuk berpindah

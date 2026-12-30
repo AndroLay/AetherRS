@@ -349,7 +349,7 @@ pub(crate) fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, 
         IT_BELL => glyph(0xEA8F, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
         aether_shell_rt::bar::IT_LINE if stands => fill_rr((x + w * 0.26).round(), cy, (x + w * 0.74).round(), cy + 1.0, 0.0, pal.sep, 1.0),
         aether_shell_rt::bar::IT_LINE => fill_rr(cx, top_y + (h * 0.26).round(), cx + 1.0, top_y + (h * 0.74).round(), 0.0, pal.sep, 1.0),
-        aether_shell_rt::bar::IT_STAT | aether_shell_rt::bar::IT_WEATHER | aether_shell_rt::bar::IT_SPEED..=aether_shell_rt::bar::IT_TITLE => {
+        aether_shell_rt::bar::IT_STAT | aether_shell_rt::bar::IT_WEATHER | aether_shell_rt::bar::IT_SPEED..=aether_shell_rt::bar::IT_TITLE | aether_shell_rt::bar::IT_DESKS => {
             if stands {
                 crate::shell::widgets::bar_widget_draw_standing(it.ty, x, w, h)
             } else if top_y.abs() > 0.5 {

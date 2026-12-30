@@ -5410,3 +5410,8 @@ Whether it is shown, its shape, size, and colors. Never its pages, or a notch yo
 Rest the pointer on the top edge to open the notch = Задержите указатель у верхнего края, чтобы открыть вырез
 Full bottom taskbar & balanced cards = Полная панель задач внизу и сбалансированные карточки
 Top bar, floating dock & airy glass = Верхняя панель, парящий док и лёгкое стекло
+Virtual desktops = Виртуальные рабочие столы
+Dots = Точки
+Button for a new desktop = Кнопка нового рабочего стола
+Added. It appears when AetherRS is the desktop = Добавлено. Появляется, когда AetherRS — рабочий стол
+Desktop {} of {}. Click a number or scroll to change it = Рабочий стол {} из {}. Нажмите номер или прокрутите, чтобы сменить

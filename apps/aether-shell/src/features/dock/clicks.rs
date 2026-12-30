@@ -116,6 +116,7 @@ pub fn activate_item(idx: i32, middle: bool) {
         }
         IT_CHEV => crate::features::tray::toggle(ax, ay),
         aether_shell_rt::bar::IT_STAT | aether_shell_rt::bar::IT_WEATHER | aether_shell_rt::bar::IT_SPEED..=aether_shell_rt::bar::IT_TITLE => crate::shell::widgets::bar_widget_click(it.ty, ax, ay),
+        aether_shell_rt::bar::IT_DESKS => crate::features::switcher::desktops::vd_clicked(crate::shell::widgets::bar_desks_hit(ax, ay)),
         IT_USB => crate::features::usb::menu(ax, ay),
         aether_shell_rt::bar::IT_PRINTER => crate::features::printers::menu(ax, ay, false),
         aether_shell_rt::bar::IT_KBD => crate::features::kbd::menu(ax, ay),

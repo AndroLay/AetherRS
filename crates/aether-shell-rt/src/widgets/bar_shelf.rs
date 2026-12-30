@@ -59,6 +59,7 @@ pub(super) fn bar_card_click(p: Part) {
         Part::Usb if USB_COUNT.get() <= 0 => "Added. It appears when a USB drive is connected",
         Part::Printer => "Added. It appears while something is printed",
         Part::Keyboard if !crate::hooks::kbd_shown() => "Added. It appears when there is more than one keyboard language",
+        Part::Desks if bar_part(p, false).is_none() => "Added. It appears when AetherRS is the desktop",
         Part::Music | Part::Event => "Added. It is hidden while there is nothing to show",
         _ => "Added. Drag it on the taskbar to move it",
     });
@@ -66,8 +67,8 @@ pub(super) fn bar_card_click(p: Part) {
 
 /// Parts on the shelf that fit what is typed.
 pub(super) fn bar_cards() -> Vec<Part> {
-    const ALL: [Part; 22] = [
-        Part::Title, Part::Gap, Part::Line, Part::Music, Part::Event, Part::Timer, Part::Speed, Part::Stat, Part::Weather, Part::Bin, Part::Desktop, Part::Search, Part::Tasks,
+    const ALL: [Part; 23] = [
+        Part::Title, Part::Gap, Part::Line, Part::Music, Part::Event, Part::Timer, Part::Speed, Part::Stat, Part::Weather, Part::Bin, Part::Desktop, Part::Desks, Part::Search, Part::Tasks,
         Part::Hidden, Part::Net, Part::Sound, Part::Battery, Part::Usb, Part::Printer, Part::Keyboard, Part::Bell, Part::Clock,
     ];
     let find = WG.shelf.find.borrow().trim().to_lowercase();
@@ -343,7 +344,7 @@ fn bar_part_picture(p: Part, x: f32, w: f32, h: f32, pal: &Palette) {
             if let Some((ty, pw)) = bar_part(p, false) {
                 let pw = pw.min(w - sf(4.0));
                 // Only a mark: it stands in the middle.
-                let shift = if matches!(p, Part::Bin | Part::Desktop) { 0.0 } else { sf(2.0) };
+                let shift = if matches!(p, Part::Bin | Part::Desktop | Part::Desks) { 0.0 } else { sf(2.0) };
                 bar_widget_draw(ty, x + (w - pw) / 2.0 - shift, pw, h);
             }
         }

@@ -4,6 +4,7 @@ use aether_widget_sdk::{BoardConfig, Rect, WidgetBoard, WidgetSpec};
 use aether_widget_sdk::edit::History;
 use crate::prelude::*;
 use super::act::ActionHit;
+use super::bar_desks::DesksState;
 use super::bar_edit::BarEditState;
 use super::busy::Busy;
 use super::face_calendar::MonthState;
@@ -37,6 +38,7 @@ pub(super) struct Widgets {
     pub(super) blends: RefCell<Blends>,
     pub(super) busy: RefCell<Busy>,
     pub(super) bar: BarEditState,
+    pub(super) desks: DesksState,
     pub(super) month: MonthState,
     pub(super) moving: MovingState,
     pub(super) shelf: ShelfState,
@@ -62,6 +64,7 @@ impl Widgets {
             blends: RefCell::new(Blends::NEW),
             busy: RefCell::new(Busy::NEW),
             bar: BarEditState::new(),
+            desks: DesksState::new(),
             month: MonthState::new(),
             moving: MovingState::new(),
             shelf: ShelfState::new(),

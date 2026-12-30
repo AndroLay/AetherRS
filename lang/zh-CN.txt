@@ -5410,3 +5410,8 @@ Whether it is shown, its shape, size, and colors. Never its pages, or a notch yo
 Rest the pointer on the top edge to open the notch = 将指针停在屏幕顶部边缘即可打开刘海
 Full bottom taskbar & balanced cards = 底部完整任务栏与均衡卡片
 Top bar, floating dock & airy glass = 顶部栏、悬浮程序坞与轻盈玻璃
+Virtual desktops = 虚拟桌面
+Dots = 圆点
+Button for a new desktop = 新建桌面按钮
+Added. It appears when AetherRS is the desktop = 已添加。当 AetherRS 作为桌面时显示
+Desktop {} of {}. Click a number or scroll to change it = 桌面 {}/{}。点击数字或滚动切换

@@ -297,6 +297,7 @@ pub(super) fn bar_part_of(it: &Item) -> Option<Part> {
         IT_BELL => Part::Bell,
         IT_TCLOCK => Part::Clock,
         IT_DESKTOP => Part::Desktop,
+        crate::bar::IT_DESKS => Part::Desks,
         crate::bar::IT_TITLE => Part::Title,
         _ => return None,
     })
@@ -508,7 +509,11 @@ fn bar_drag_to() {
             let top = PILLS.borrow()[2];
             c.y < top.y + top.ht + s(BAR_NEAR)
         });
-        let shown = bar_shown(at, second, upper);
+        let mut shown = bar_shown(at, second, upper);
+        if upper.is_some() {
+            // The left end of the upper bar has an order of its own.
+            shown.retain(|o| base.get(o.1).is_some_and(|p| p.beside_title() == part.beside_title()));
+        }
         let n = bar_plan::landing(&shown, along(if second { P_SECOND } else { 0 }, c.x, c.y) as f32);
         Some(if second { n.clamp((mark + 1).min(base.len()), base.len()) } else { n.min(mark) })
     } else if part.stays() {

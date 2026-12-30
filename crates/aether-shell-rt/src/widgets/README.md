@@ -16,7 +16,7 @@ only when the widget is on. Widgets of other programs come over a pipe as a desc
 | `act.rs`, `menu.rs`, `desktop_menu.rs` | a click, the right-click menu, their entries in the menus of the desktop and the taskbar |
 | `change.rs`, `history.rs` | adding, removing, copying; undo |
 | `programs.rs` | widgets of other programs |
-| `bar.rs`, `calls.rs` | widgets on the taskbar; what is asked of the taskbar |
+| `bar.rs`, `bar_desks.rs`, `calls.rs` | widgets on the taskbar; the virtual desktops on it; what is asked of the taskbar |
 
 Edit Desktop:
 

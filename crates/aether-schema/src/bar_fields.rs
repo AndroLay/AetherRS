@@ -73,6 +73,8 @@ pub enum Look {
     ClockDate,
     ClockZone,
     Corner,
+    DeskForm,
+    DeskAdd,
     TitleLen,
 }
 
@@ -157,7 +159,7 @@ const VISIBLE: Kind = Kind::Choice(&["Always visible", "Auto hide", "Dodge windo
 const PERCENT: Kind = range(SIZES.0, SIZES.1, 1, "%");
 
 /// The order here is the order on the screen.
-pub static FIELDS: [Field; 65] = [
+pub static FIELDS: [Field; 67] = [
     own("mode", "Kind", At::Place, Kind::Choice(&["Segmented", "Dock", "Classic", "Top bar and dock"]), 1, |b| b.mode, |b, v| b.mode = v),
     own("barpos", "Edge of the screen", At::Place, Kind::Choice(&["Bottom", "Top", "Left", "Right"]), 0, |b| b.edge, |b, v| b.edge = v),
     own("baralign", "Side", At::Place, Kind::Choice(&["Middle", "Left", "Right"]), 0, |b| b.align, |b, v| b.align = v),
@@ -222,6 +224,8 @@ pub static FIELDS: [Field; 65] = [
     look(Look::ClockDate, "clockdate", "Date format", At::Part(Part::Clock), Kind::Choice(&["Windows", "Short", "ISO"]), 0),
     look(Look::ClockZone, "clocktz", "Time zone", At::Part(Part::Clock), Kind::Choice(&["Name", "UTC offset", "Hidden"]), 0),
     look(Look::Corner, "desktopform", "Button", At::Part(Part::Desktop), Kind::Choice(&["Icon", "Thin strip"]), 0),
+    look(Look::DeskForm, "desksform", "As", At::Part(Part::Desks), Kind::Choice(&["Numbers", "Dots"]), 0),
+    look(Look::DeskAdd, "desksadd", "Button for a new desktop", At::Part(Part::Desks), Kind::Switch, 1),
     look(Look::TitleLen, "titlewidth", "Longest", At::Part(Part::Title), range(80, 420, 2, ""), 260),
 ];
 

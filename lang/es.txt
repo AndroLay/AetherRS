@@ -5410,3 +5410,8 @@ Whether it is shown, its shape, size, and colors. Never its pages, or a notch yo
 Rest the pointer on the top edge to open the notch = Deja el puntero en el borde superior para abrir el notch
 Full bottom taskbar & balanced cards = Barra de tareas completa abajo y tarjetas equilibradas
 Top bar, floating dock & airy glass = Barra superior, dock flotante y cristal ligero
+Virtual desktops = Escritorios virtuales
+Dots = Puntos
+Button for a new desktop = Botón para un escritorio nuevo
+Added. It appears when AetherRS is the desktop = Añadido. Aparece cuando AetherRS es el escritorio
+Desktop {} of {}. Click a number or scroll to change it = Escritorio {} de {}. Haz clic en un número o desplázate para cambiar

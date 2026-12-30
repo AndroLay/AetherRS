@@ -30,6 +30,8 @@ pub enum Part {
     Bell,
     Clock,
     Desktop,
+    /// The virtual desktops, one number for each.
+    Desks,
     /// Name of the app in front, at the left of the upper bar in "Top bar and dock".
     Title,
     /// Not a thing to see: what stands after it is on the second taskbar.
@@ -51,7 +53,7 @@ const fn i(part: Part, name: &'static str, key: &'static str, on: bool, title: &
 }
 
 /// Every part, in the order of the enum. This is also the order when nobody has changed it (without gaps and lines).
-pub const PARTS: [Info; 25] = [
+pub const PARTS: [Info; 26] = [
     i(Part::Start, "start", "", true, "Start"),
     i(Part::Search, "search", "search", true, "Search"),
     i(Part::Tasks, "tasks", "taskview", true, "All windows"),
@@ -75,6 +77,7 @@ pub const PARTS: [Info; 25] = [
     i(Part::Bell, "bell", "barbell", true, "Notifications"),
     i(Part::Clock, "clock", "trayclock", true, "Clock"),
     i(Part::Desktop, "desktop", "bardesktop", false, "Show desktop"),
+    i(Part::Desks, "desks", "bardesks", false, "Virtual desktops"),
     i(Part::Title, "title", "bartitle", true, "Active app"),
     i(Part::Second, "second", "", true, "Second taskbar"),
 ];
@@ -97,6 +100,10 @@ impl Part {
     /// Can be there more than once.
     pub fn spacer(self) -> bool {
         matches!(self, Part::Gap | Part::Line)
+    }
+    /// In "Top bar and dock" it stands at the left end of the upper bar, wherever it is in the order.
+    pub fn beside_title(self) -> bool {
+        matches!(self, Part::Title | Part::Desks)
     }
     /// Start and the apps can be moved, but a taskbar without them would leave you stuck.
     pub fn stays(self) -> bool {
