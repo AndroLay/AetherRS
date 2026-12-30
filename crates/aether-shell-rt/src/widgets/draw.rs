@@ -8,6 +8,7 @@ use crate::theme::{LIGHT, PALETTE};
 use crate::win::sf;
 use super::backdrop::{rgb_to_d2d, wg_rrect, widget_accent_colors};
 use super::board::{PREVIEW_SLOT, ensure_slot_vecs, wg_id_for_pill, wg_slot_idx, wg_style};
+use super::designs::draw_design;
 use super::face_calendar::{x_agenda, x_month, x_nextup, x_today, x_week, x_year};
 use super::face_clock::{x_analog, x_clock, x_flipclock, x_timer, x_world};
 use super::face_controls::{draw_media_widget, x_launch, x_mini, x_notifs, x_search, x_sound, x_toggles};
@@ -74,7 +75,7 @@ pub(super) fn widget_draw_id(id: &str, slot: usize, style: WidgetStyle, w: f32, 
         bg: None,
     };
     let id = wg_kind(id);
-    if draw_extra(id, &mut cx) {
+    if draw_design(id, &mut cx) || draw_extra(id, &mut cx) {
         WG.hits.borrow_mut()[slot] = cx.hits;
         WG.background_acts.borrow_mut()[slot] = cx.bg;
         return;

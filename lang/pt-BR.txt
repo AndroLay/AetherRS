@@ -5331,3 +5331,7 @@ Events: {} · Tasks: {} = Eventos: {} · Tarefas: {}
 Less = Menos
 Aether Calendar = Aether Calendário
 Events, tasks, and reminders on this PC = Eventos, tarefas e lembretes neste PC
+Design = Design
+Large time = Hora grande
+Large date = Data grande
+Show the weather = Mostrar o clima

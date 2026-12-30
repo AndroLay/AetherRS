@@ -12,7 +12,8 @@ use super::bar_edit::{bar_fits, bar_note, bar_save, bar_setup, bar_show};
 use super::bar_shelf::SEC_BAR;
 use super::board::widgets_save;
 use super::history::wg_kind;
-use super::place::{card_size, sizes_of, wg_set_size};
+use super::designs::{design_size, designs_of};
+use super::place::{card_size, sizes_of, wg_set_design, wg_set_size};
 use super::refresh::invalidate_widget_by_id;
 use super::stage::stage_changed;
 use super::state::WG;
@@ -40,7 +41,9 @@ pub(super) struct StyleCard {
 }
 
 /// Options of a widget, with the same kinds of rows as the taskbar.
-static WIDGET_FIELDS: [(&str, &str, Kind); 12] = [
+static WIDGET_FIELDS: [(&str, &str, Kind); 14] = [
+    // Every widget has its own designs: `studio_kind` puts them in.
+    ("w.design", "Design", Kind::Choice(&[])),
     ("w.surface", "Background", Kind::Choice(&["Glass", "Tinted", "Solid", "Frameless", "Outline"])),
     ("w.size", "Layout", Kind::Choice(&["Usual", "Small", "Medium", "Large"])),
     ("w.scale", "Size", Kind::Range { min: 70, max: 180, step: 5, unit: "%" }),
@@ -53,9 +56,13 @@ static WIDGET_FIELDS: [(&str, &str, Kind); 12] = [
     ("w.24h", "24-hour", Kind::Switch),
     ("w.seconds", "Seconds", Kind::Switch),
     ("w.date", "Date", Kind::Switch),
+    ("w.weather", "Show the weather", Kind::Switch),
 ];
 
 pub(super) fn studio_kind(key: &str) -> Option<Kind> {
+    if key == "w.design" {
+        return Some(Kind::Choice(studio_ensure_selected().map_or(&[], |id| designs_of(&id))));
+    }
     WIDGET_FIELDS.iter().find(|f| f.0 == key).map(|f| f.2).or_else(|| field(key).map(|f| f.kind))
 }
 
@@ -75,6 +82,8 @@ pub(super) fn studio_value(key: &str) -> i32 {
             WidgetSurface::Solid => 2,
             WidgetSurface::Transparent => 3 + st.border as i32,
         },
+        "w.design" => st.design as i32,
+        "w.weather" => st.weather as i32,
         "w.size" => pl.map_or(0, |p| p.size as i32),
         "w.scale" => (pl.map_or(1.0, |p| WidgetBoard::clamp_scale(p.scale)) * 100.0).round() as i32,
         "w.font" => st.font_scale.clamp(80, 130) as i32,
@@ -99,6 +108,9 @@ fn studio_put_widget(key: &str, v: i32, keep: bool) {
     if key == "w.size" {
         return wg_set_size(&id, v.clamp(0, 3) as u8);
     }
+    if key == "w.design" {
+        return wg_set_design(&id, v.clamp(0, 9) as u8);
+    }
     {
         let mut b = WG.board.borrow_mut();
         let pl = b.ensure(&id, true);
@@ -120,6 +132,7 @@ fn studio_put_widget(key: &str, v: i32, keep: bool) {
             "w.24h" => st.flip_24h = on,
             "w.seconds" => st.flip_seconds = on,
             "w.date" => st.flip_date = on,
+            "w.weather" => st.weather = on,
             _ => {}
         }
     }
@@ -626,6 +639,15 @@ fn studio_props_widget(pen: &Pen, r: CR) {
             let v = studio_value(key);
             match *key {
                 "w.24h" | "w.seconds" | "w.date" if kind != "flipclock" => {}
+                "w.weather" if kind != "clock" || studio_value("w.design") != 1 => {}
+                "w.design" => {
+                    let names = designs_of(&kind);
+                    if !names.is_empty() {
+                        rows.any(title, key, Kind::Choice(names), v);
+                    }
+                }
+                // This design has its own size.
+                "w.size" if design_size(&kind, studio_value("w.design") as u8).is_some() => {}
                 // The background already says it.
                 "w.border" if studio_value("w.surface") >= 3 => {}
                 "w.size" => {

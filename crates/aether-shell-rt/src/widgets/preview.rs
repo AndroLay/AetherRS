@@ -23,6 +23,7 @@ use super::guides::{wg_guides, wg_overlaps};
 use super::history::{wg_remember, wg_undo};
 use super::moving::{wg_is_edit_mode, wg_set_edit_mode};
 use super::online::online_source;
+use super::designs::{design_size, designs_of};
 use super::place::{card_size, sizes_of};
 use super::refresh::{widgets_on_clock_tick, widgets_on_sample, widgets_on_second, widgets_on_status_tick};
 use super::samples::hist;
@@ -79,6 +80,15 @@ pub fn widgets_preview(dir: &str, light: bool) {
                 v.a = if light { 0.86 } else { 0.80 };
                 fill_rr(0.0, 0.0, sf(w), sf(h), sf(18.0), v, 1.0);
                 widget_draw_id(d.id, PREVIEW_SLOT, WidgetStyle::default(), sf(w), sf(h));
+            });
+        }
+    }
+    for d in BUILTIN_WIDGETS {
+        for n in 1..designs_of(d.id).len() as u8 {
+            let own = d.size.base_dips();
+            let (w, h) = design_size(d.id, n).unwrap_or((own.0 as f32, own.1 as f32));
+            shoot(&format!("d{n}-{}", d.id), sf(w), sf(h), &|| {
+                widget_draw_id(d.id, PREVIEW_SLOT, WidgetStyle { design: n, ..Default::default() }, sf(w), sf(h));
             });
         }
     }

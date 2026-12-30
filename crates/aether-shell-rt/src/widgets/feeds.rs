@@ -227,6 +227,9 @@ pub(super) fn feeds_deliver() {
     for f in FEEDS {
         if dirty & (1 << f as u32) != 0 {
             invalidate_widget_by_id(f.widget());
+            if f == Feed::Weather {
+                invalidate_widget_by_id("clock");
+            }
             if f == Feed::Weather && crate::prefs::BAR_WEATHER.get() {
                 bar_widget_repaint(crate::bar::IT_WEATHER);
             }

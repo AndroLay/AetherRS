@@ -98,17 +98,21 @@ fn clock_face(cx: f32, cy: f32, r: f32, h: i32, m: i32, sec: i32, night: bool) {
     disc(cx, cy, r * 0.022, face);
 }
 
+/// The time now: hours and minutes to show large, seconds and AM/PM to show small behind them.
+pub(super) fn time_parts() -> (String, String) {
+    let shown = TIME.borrow().clone();
+    match shown.split_once(' ') {
+        Some((a, b)) => (a.to_string(), b.to_string()),
+        None => (shown, String::new()),
+    }
+}
+
 pub(super) fn x_clock(c: &mut Cx) {
     let t = unsafe { GetLocalTime() };
     let r = c.wd() - 18.0;
     c.t(&wday(t.wDayOfWeek as i32, true).to_uppercase(), 11.5, BOLD, Al::L, [18.0, 14.0, 200.0, 31.0], c.accent());
     c.t(&TZ.borrow().clone(), 11.0, SEMI, Al::R, [200.0, 14.0, r, 31.0], c.pal.sub);
-    // Hours and minutes large, seconds and AM/PM small behind them.
-    let shown = TIME.borrow().clone();
-    let (main, tail) = match shown.split_once(' ') {
-        Some((a, b)) => (a.to_string(), b.to_string()),
-        None => (shown, String::new()),
-    };
+    let (main, tail) = time_parts();
     let f = wf(54.0 * c.fscale, THIN, Al::L);
     text_number(&main, f.as_ref(), sf(15.0), sf(30.0), c.w - sf(40.0), sf(98.0), c.pal.text);
     if !tail.is_empty() {

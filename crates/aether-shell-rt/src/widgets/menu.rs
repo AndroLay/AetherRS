@@ -11,7 +11,8 @@ use super::change::wg_set_enabled;
 use super::desktop_menu::{CMD_DESK_LOCK, wg_append_desktop_menu, wg_handle_desktop_cmd};
 use super::history::{wg_kind, wg_remember};
 use super::moving::{wg_is_locked, wg_step};
-use super::place::{card_size, sizes_of, wg_set_size};
+use super::designs::{design_size, designs_of};
+use super::place::{card_size, sizes_of, wg_set_design, wg_set_size};
 use super::refresh::second_timer;
 use super::state::WG;
 
@@ -56,9 +57,22 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
         let edit_lbl = if !locked { w!("Done editing") } else { w!("Edit") };
         let _ = crate::lang::AppendMenuW(m, chk(!locked), CMD_DESK_LOCK as usize, edit_lbl);
         let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let designs = designs_of(&id);
+        if !designs.is_empty() {
+            if let Ok(ds_m) = CreatePopupMenu() {
+                for (i, name) in designs.iter().enumerate() {
+                    let _ = crate::lang::AppendMenuW(ds_m, chk(st.design as usize == i), 64 + i, pcw(&to_wide_z(name)));
+                }
+                if wg_kind(&id) == "clock" && st.design == 1 {
+                    let _ = crate::lang::AppendMenuW(ds_m, MF_SEPARATOR, 0, PCWSTR::null());
+                    let _ = crate::lang::AppendMenuW(ds_m, chk(st.weather), 76, w!("Show the weather"));
+                }
+                let _ = crate::lang::AppendMenuW(m, MF_POPUP, ds_m.0 as usize, w!("Design"));
+            }
+        }
         // Card size, for widgets that have more than one
         let sizes = sizes_of(wg_kind(&id));
-        if !sizes.is_empty() {
+        if !sizes.is_empty() && design_size(&id, st.design).is_none() {
             if let Ok(sz_m) = CreatePopupMenu() {
                 let now = WG.board.borrow().get(&id).map_or(0, |p| p.size);
                 let own = BUILTIN_WIDGETS.iter().find(|d| d.id == wg_kind(&id)).map(|d| d.size.base_dips()).unwrap_or_default();
@@ -278,6 +292,11 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
             style_changed = true;
         }
         61..=63 => wg_set_size(&id, (cmd - 60) as u8),
+        64..=69 => wg_set_design(&id, (cmd - 64) as u8),
+        76 => {
+            WG.board.borrow_mut().ensure(&id, true).style.weather = !st.weather;
+            style_changed = true;
+        }
         50 => {
             let mut b = WG.board.borrow_mut();
             let p = b.ensure(&id, true);

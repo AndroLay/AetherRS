@@ -5331,3 +5331,7 @@ Events: {} · Tasks: {} = Acara: {} · Tugas: {}
 Less = Lebih sedikit
 Aether Calendar = Aether Kalender
 Events, tasks, and reminders on this PC = Acara, tugas, dan pengingat di PC ini
+Design = Desain
+Large time = Jam besar
+Large date = Tanggal besar
+Show the weather = Tampilkan cuaca

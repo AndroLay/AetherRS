@@ -66,6 +66,30 @@ pub(super) fn sky_icon(cx: f32, cy: f32, r: f32, s: wl::Sky, day: bool) {
     }
 }
 
+/// Sky and temperature in the upper right corner of a widget about something else; `r` = its right edge (DIP).
+pub(super) fn weather_corner(c: &mut Cx, r: f32) {
+    let set = weather_city();
+    let (temp, code, day) = if c.preview {
+        (29.0, 2, true)
+    } else if set.is_none() && !weather_auto() {
+        c.t("Choose your city", 11.0, REG, Al::R, [150.0, 10.0, r, 28.0], c.pal.sub);
+        return c.hit(rf(c.w * 0.5, 0.0, c.w, sf(34.0)), "wx:weather_city");
+    } else {
+        feed_want(Feed::Weather);
+        let now = extra().weather.as_ref().filter(|w| set.as_ref().is_some_and(|s| s.name == w.city)).map(|w| (w.temp, w.code, w.day));
+        let Some(now) = now else { return };
+        now
+    };
+    c.t(&format!("{temp:.0}°"), 14.0, SEMI, Al::R, [150.0, 9.0, r, 28.0], c.pal.text);
+    let x = sf(r - 48.0);
+    if c.pal.text.g < 0.5 {
+        // White clouds need something behind them where the text has to be dark.
+        disc(x, sf(18.5), sf(13.0), col(0x73B7F5));
+    }
+    sky_icon(x, sf(18.0), sf(11.0), wl::sky(code), day);
+    c.hit(rf(sf(r - 66.0), 0.0, c.w, sf(34.0)), "wx:weather_open");
+}
+
 pub(super) fn x_weather(c: &mut Cx) {
     let set = weather_city();
     let auto = weather_auto();

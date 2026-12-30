@@ -1,7 +1,7 @@
 //! How large widgets are and where they stand, on every screen; whether one can be seen at all.
 
 use aether_schema::widget_catalog::BUILTIN_WIDGETS;
-use aether_widget_sdk::{NO_POS, Rect as SdkRect, WidgetBoard};
+use aether_widget_sdk::{NO_POS, Rect as SdkRect, WidgetBoard, WidgetPlacement};
 use crate::bar::{MAX_WIDGET_SLOTS, PILLS, P_MEDIA, Pill, pills_ensure};
 use crate::ids::T_SYSW;
 use crate::prefs::WIDGETS;
@@ -11,6 +11,7 @@ use crate::sys_metrics::{SYS_TIMER, sys_release, sys_sample};
 use crate::win::{kill_timer, s, set_timer};
 use super::board::{assign_slots, wg_id_for_pill, wg_slot_to_pill, widgets_save};
 use super::cover::widget_covered;
+use super::designs::design_size;
 use super::face_calendar::cal_rows;
 use super::guides::wg_overlaps;
 use super::history::wg_kind;
@@ -38,7 +39,10 @@ pub fn widgets_visibility() {
 }
 
 pub(super) fn base_size_for_id(id: &str) -> (i32, i32) {
-    let picked = WG.board.borrow().get(id).map_or(0, |p| p.size);
+    let (picked, design) = WG.board.borrow().get(id).map_or((0, 0), |p| (p.size, p.style.design));
+    if let Some((w, h)) = design_size(id, design) {
+        return (s(w), s(h));
+    }
     let id = wg_kind(id);
     if let Some((w, h)) = card_size(id, picked) {
         return (s(w), s(h));
@@ -83,8 +87,17 @@ pub(super) fn card_size(id: &str, size: u8) -> Option<(f32, f32)> {
 
 /// Change the size of widget `id` in place; it moves only when it would cover another one.
 pub(super) fn wg_set_size(id: &str, size: u8) {
+    wg_reshape(id, |p| p.size = size);
+}
+
+/// The same for its design, which may have a size of its own.
+pub(super) fn wg_set_design(id: &str, design: u8) {
+    wg_reshape(id, |p| p.style.design = design);
+}
+
+fn wg_reshape(id: &str, change: impl FnOnce(&mut WidgetPlacement)) {
     if let Some(p) = WG.board.borrow_mut().get_mut(id) {
-        p.size = size;
+        change(p);
     }
     crate::hooks::relayout();
     if wg_overlaps(id) {

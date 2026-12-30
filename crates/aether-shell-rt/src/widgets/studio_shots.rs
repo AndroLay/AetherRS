@@ -108,9 +108,12 @@ fn scaled(k: f32, x: f32, y: f32) -> windows_numerics::Matrix3x2 {
 /// How a widget looks when it is added.
 pub(super) fn widget_first_style(id: &str) -> WidgetStyle {
     let mut st = WidgetStyle::default();
-    if wg_kind(id) == "flipclock" {
+    match wg_kind(id) {
         // Its tiles stand on the wallpaper by themselves.
-        (st.surface, st.border, st.shadow) = (WidgetSurface::Transparent, false, true);
+        "flipclock" => (st.surface, st.border, st.shadow) = (WidgetSurface::Transparent, false, true),
+        // Large enough to be read without a card.
+        "clock" => (st.design, st.surface, st.border) = (1, WidgetSurface::Transparent, false),
+        _ => {}
     }
     st
 }

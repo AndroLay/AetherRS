@@ -5331,3 +5331,7 @@ Events: {} · Tasks: {} = 日程：{} · 任务：{}
 Less = 少
 Aether Calendar = Aether 日历
 Events, tasks, and reminders on this PC = 此电脑上的日程、任务和提醒
+Design = 设计
+Large time = 大号时间
+Large date = 大号日期
+Show the weather = 显示天气

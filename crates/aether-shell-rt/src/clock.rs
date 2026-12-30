@@ -2,7 +2,7 @@
 
 use windows::Win32::Globalization::{
     DATE_LONGDATE, DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetLocaleInfoEx, GetUserDefaultLocaleName,
-    LOCALE_STIMEFORMAT,
+    LOCALE_IFIRSTDAYOFWEEK, LOCALE_STIMEFORMAT,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use crate::reg;
@@ -28,6 +28,13 @@ impl Default for DynTzInfo {
         // SAFETY: all-zero is a valid bit pattern for POD Win32 struct.
         unsafe { std::mem::zeroed() }
     }
+}
+
+/// The day a week begins with: 0 = Monday ... 6 = Sunday, as `w12_month_grid` counts.
+pub fn first_weekday() -> i32 {
+    let mut b = [0u16; 4];
+    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_IFIRSTDAYOFWEEK, Some(&mut b[..])) };
+    if n > 0 && (b'0' as u16..=b'6' as u16).contains(&b[0]) { (b[0] - b'0' as u16) as i32 } else { 0 }
 }
 
 #[link(name = "kernel32")]

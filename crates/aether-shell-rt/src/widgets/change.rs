@@ -2,7 +2,7 @@
 
 use std::sync::atomic::Ordering;
 use aether_schema::widget_catalog::{BUILTIN_IDS, BUILTIN_WIDGETS};
-use aether_widget_sdk::{NO_POS, WidgetBoard};
+use aether_widget_sdk::{NO_POS, WidgetBoard, WidgetStyle};
 use aether_widget_sdk::edit::free_id;
 use crate::bar::{MAX_WIDGET_SLOTS, PILLS};
 use crate::drawing::rf;
@@ -20,6 +20,7 @@ use super::refresh::invalidate_widget_by_id;
 use super::shelf::gallery_repaint;
 use super::stage::stage_size;
 use super::state::WG;
+use super::studio_shots::widget_first_style;
 
 /// Turn a widget on or off. Nothing else on the desktop moves; position and style are remembered.
 /// Err = why it could not be added.
@@ -61,6 +62,14 @@ pub(super) fn wg_add(kind: &str, at: Option<POINT>) -> Result<String, &'static s
     };
     let id = if builtin { free_id(kind, on) } else { (!on(kind)).then(|| kind.to_string()) };
     let id = id.ok_or(if builtin { "There are nine of these already" } else { "This widget is on your desktop already" })?;
+    {
+        // It gets the look it has in the library, unless this one was here before and had another.
+        let mut b = WG.board.borrow_mut();
+        let p = b.ensure(&id, false);
+        if p.style == WidgetStyle::default() {
+            p.style = widget_first_style(&id);
+        }
+    }
     if let Some(c) = at {
         let (w, h) = base_size_for_id(&id);
         let mut b = WG.board.borrow_mut();

@@ -6,11 +6,13 @@ use crate::prelude::*;
 use crate::win::sf;
 use super::bar::bar_here;
 use super::bar_shelf::{SEC_BAR, bar_shelf_hit, bar_shelf_layout};
+use super::designs::design_size;
 use super::face_calendar::cal_rows;
 use super::history::wg_kind;
 use super::kit::{Al, SEMI, wf};
 use super::nodes::in_rf;
 use super::state::WG;
+use super::studio_shots::widget_first_style;
 
 pub(super) const SH_W: f32 = 1180.0;
 pub(super) const SH_TOOLS: f32 = 52.0;
@@ -63,7 +65,7 @@ pub(super) fn gallery_cards() -> Vec<GalCard> {
     let mut out: Vec<GalCard> = BUILTIN_WIDGETS
         .iter()
         .map(|d| {
-            let (w, h) = if d.id == "calendar" { (sf(300.0), sf(78.0) + cal_rows() as f32 * sf(26.0)) } else {
+            let (w, h) = if let Some((w, h)) = design_size(d.id, widget_first_style(d.id).design) { (sf(w), sf(h)) } else if d.id == "calendar" { (sf(300.0), sf(78.0) + cal_rows() as f32 * sf(26.0)) } else {
                 let (w, h) = d.size.base_dips();
                 (sf(w as f32), sf(h as f32))
             };

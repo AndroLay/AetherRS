@@ -11,6 +11,7 @@ only when the widget is on. Widgets of other programs come over a pipe as a desc
 | `refresh.rs`, `cover.rs` | when one is drawn again; which ones nobody can see, because windows lie over them |
 | `draw.rs`, `backdrop.rs`, `ink.rs`, `kit.rs`, `nodes.rs` | one picture: which face, what is below it, in which colours (after the wallpaper), what faces are drawn with; described widgets |
 | `face_*.rs` | the widgets themselves, by subject |
+| `designs.rs` | which other designs a widget has, their sizes, and who draws them |
 | `feeds.rs`, `online.rs`, `files.rs`, `samples.rs`, `texts.rs` | where their values come from: threads, internet, drives, load, text files |
 | `act.rs`, `menu.rs`, `desktop_menu.rs` | a click, the right-click menu, their entries in the menus of the desktop and the taskbar |
 | `change.rs`, `history.rs` | adding, removing, copying; undo |
@@ -34,6 +35,12 @@ Edit Desktop:
 2. Its face: a function `x_name(c: &mut Cx)` in the `face_` file it belongs to, and its line in `draw_extra` (`draw.rs`).
    `Cx` gives size, colours, text and clickable places.
 3. When it has to be drawn again, in `refresh.rs`. Values that are slow to get become a feed (`feeds.rs`).
+
+## Another design of a widget
+
+A line in each of the three functions of `designs.rs`, and a face like any other. The first design of a widget stays as it
+is, because it is what people already have on their desktop. New ones may become the first choice for widgets that are
+added from now on: `widget_first_style` (`studio_shots.rs`).
 
 ## Rules here
 

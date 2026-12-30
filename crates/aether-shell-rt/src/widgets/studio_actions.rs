@@ -1,7 +1,7 @@
 //! Edit Desktop: what a click does, styles, packages, dragging.
 
 use aether_core::few::SortFew;
-use aether_widget_sdk::{NO_POS, WidgetStyle};
+use aether_widget_sdk::NO_POS;
 use crate::bar::{PILLS, WG_MODE, WG_PILL};
 use crate::bar_fields::{At, FIELDS, Kind};
 use crate::bar_plan::Part;
@@ -457,7 +457,6 @@ pub(super) fn studio_click(h: HWND, hit: StudioHit) {
                 match wg_add(&c.id, None) {
                     Err(e) => *WG.shelf.note.borrow_mut() = e.to_string(),
                     Ok(id) => {
-                        widget_dress(&id);
                         studio_select_widget(&id);
                         *WG.shelf.note.borrow_mut() = if wg_overlaps(&id) {
                             format!("{} added on top: drag to place", c.title)
@@ -661,17 +660,6 @@ pub(super) fn studio_click(h: HWND, hit: StudioHit) {
     }
 }
 
-/// A widget that was just added gets the look it had in the library.
-fn widget_dress(id: &str) {
-    let style = widget_first_style(id);
-    if style == WidgetStyle::default() {
-        return;
-    }
-    WG.board.borrow_mut().ensure(id, true).style = style;
-    widgets_save();
-    invalidate_widget_by_id(id);
-}
-
 /// A card of the library is dragged onto the desktop.
 pub(super) fn studio_drag_begin(card_idx: usize) {
     if WG.shelf.section.get() == SEC_BAR {
@@ -691,7 +679,6 @@ pub(super) fn studio_drag_begin(card_idx: usize) {
             return;
         }
     };
-    widget_dress(&id);
     studio_select_widget(&id);
     let Some(slot) = WG.ids.borrow().iter().position(|s| s.as_deref() == Some(id.as_str())) else { return };
     let pi = wg_slot_to_pill(slot);

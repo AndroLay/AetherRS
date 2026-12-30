@@ -266,6 +266,10 @@ pub struct WidgetStyle {
     pub flip_date: bool,
     /// Flip Clock style: `0` = Classic Dark, `1` = Light Card, `2` = Accent Split.
     pub flip_style: u8,
+    /// Which design draws the widget: `0` = the usual one. Numbers a widget doesn't have count as `0`.
+    pub design: u8,
+    /// Designs with room for it: show the weather too.
+    pub weather: bool,
 }
 
 impl Default for WidgetStyle {
@@ -285,6 +289,8 @@ impl Default for WidgetStyle {
             flip_24h: true,
             flip_date: true,
             flip_style: 0,
+            design: 0,
+            weather: false,
         }
     }
 }
@@ -940,6 +946,8 @@ impl WidgetBoard {
                         p.style.flip_style = fs.min(2);
                     }
                 }
+                "design" => p.style.design = val.parse::<u8>().unwrap_or(0).min(9),
+                "weather" => p.style.weather = val != "0" && !val.eq_ignore_ascii_case("false"),
                 _ => {}
             }
         }
@@ -996,6 +1004,12 @@ impl WidgetBoard {
             }
             if let Some(rgb) = p.style.border_rgb {
                 out.push_str(&format!("border_color={}\r\n", WidgetStyle::format_accent_hex(rgb)));
+            }
+            if p.style.design != 0 {
+                out.push_str(&format!("design={}\r\n", p.style.design));
+            }
+            if p.style.weather {
+                out.push_str("weather=1\r\n");
             }
             if p.id.starts_with("flipclock") {
                 out.push_str(&format!("flip_seconds={}\r\n", if p.style.flip_seconds { 1 } else { 0 }));

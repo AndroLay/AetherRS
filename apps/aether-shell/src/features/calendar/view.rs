@@ -1,7 +1,7 @@
 //! Measures and draws the calendar. The notifications are in `notifications.rs`.
 
 use windows::Win32::Foundation::SYSTEMTIME;
-use windows::Win32::Globalization::{ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK};
+use windows::Win32::Globalization::{ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::core::PCWSTR;
 use aether_shell_rt::drawing::{fill_rr, glyph, text};
@@ -39,16 +39,6 @@ pub(super) struct Colors {
 /// month count, so the leading and trailing days of neighbouring months never get the marker.
 pub fn is_today(day: &W12Day, today: (i32, i32, i32)) -> bool {
     day.in_month && (day.y, day.m, day.d) == today
-}
-
-/// LOCALE_IFIRSTDAYOFWEEK: 0 = Monday ... 6 = Sunday (the same as w12_month_grid).
-fn cal_first_dow() -> i32 {
-    let mut b = [0u16; 4];
-    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_IFIRSTDAYOFWEEK, Some(&mut b[..])) };
-    if n > 0 && b[0] >= b'0' as u16 && b[0] <= b'6' as u16 {
-        return (b[0] - b'0' as u16) as i32;
-    }
-    0
 }
 
 /// A date in the user's locale (GetDateFormatEx), cut at the first NUL.
@@ -202,7 +192,7 @@ fn month(c: &Colors, (lx, rx): (f32, f32), dy: f32, lt: &SYSTEMTIME, selected: (
     glyph(0xE76C, TF_GLYPH.borrow().as_ref(), rx - sf(14.0), (nt + nb) * 0.5, sf(10.0), c_glyph, 1.0);
 
     // day names: the order follows the first day of the week. 1..7 Nov 2026 = Sunday..Saturday.
-    let first_dow = cal_first_dow();
+    let first_dow = aether_shell_rt::clock::first_weekday();
     let start_sun = (first_dow + 1) % 7; // from Sunday = 0
     let cw7 = (rx - lx) / 7.0;
     for c in 0..7 {

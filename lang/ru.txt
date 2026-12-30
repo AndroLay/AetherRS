@@ -5331,3 +5331,7 @@ Events: {} · Tasks: {} = События: {} · Задачи: {}
 Less = Меньше
 Aether Calendar = Aether Календарь
 Events, tasks, and reminders on this PC = События, задачи и напоминания на этом ПК
+Design = Дизайн
+Large time = Крупное время
+Large date = Крупная дата
+Show the weather = Показывать погоду
