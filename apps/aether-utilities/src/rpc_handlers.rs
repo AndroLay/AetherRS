@@ -213,6 +213,8 @@ fn search_index_local(query: &str, folder: Option<&Path>, n: usize) -> Option<Js
     ];
     if !found.complete {
         out.insert(1, ("note".into(), "Time ran out; name a folder to search all of it".into()));
+    } else if index.is_full() {
+        out.insert(1, ("note".into(), "This PC has more than 4 million files; the rest is not in the index. Name a folder to search it".into()));
     } else if found.total == 0 {
         out.insert(1, ("note".into(), "Caches, package stores and the Windows folder are left out; name a folder to search them".into()));
     }

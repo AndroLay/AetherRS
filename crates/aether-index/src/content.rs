@@ -43,6 +43,8 @@ pub struct Found {
     pub paths: Vec<String>,
     /// Files left alone because they are only in the cloud.
     pub cloud: usize,
+    /// Files left alone because they are larger than `MAX_FILE`.
+    pub big: usize,
     /// More than `MAX_HITS` files matched.
     pub more: bool,
 }
@@ -52,7 +54,7 @@ pub fn find(root: &Path, needle: &str, stop: &AtomicBool) -> Found {
     let needle = needle.to_lowercase();
     let root = &long_path(root);
     let mut files: Vec<PathBuf> = Vec::new();
-    let mut cloud = 0;
+    let (mut cloud, mut big) = (0, 0);
     let mut dirs = VecDeque::from([root.to_path_buf()]);
     while let Some(d) = dirs.pop_front() {
         if stop.load(Ordering::Relaxed) {
@@ -69,8 +71,8 @@ pub fn find(root: &Path, needle: &str, stop: &AtomicBool) -> Found {
                 }
             } else if a & CLOUD_ONLY != 0 {
                 cloud += 1;
-            } else if m.len() > 0 && m.len() <= MAX_FILE && !known_binary(&e.path()) {
-                files.push(e.path());
+            } else if m.len() > 0 && !known_binary(&e.path()) {
+                if m.len() <= MAX_FILE { files.push(e.path()) } else { big += 1 }
             }
         }
     }
@@ -97,7 +99,7 @@ pub fn find(root: &Path, needle: &str, stop: &AtomicBool) -> Found {
     });
     let mut paths = hits.into_inner().unwrap_or_else(|e| e.into_inner());
     paths.sort();
-    Found { paths, cloud, more: full.into_inner() }
+    Found { paths, cloud, big, more: full.into_inner() }
 }
 
 /// `C:\Users\RUNNER~1` in full, the way Windows names the files it lists.

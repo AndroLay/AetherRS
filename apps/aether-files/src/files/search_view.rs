@@ -29,6 +29,7 @@ use crate::files::chrome;
 use crate::files::popup::{show_animated_menu, FmMenuItem};
 use crate::files::state::FmWin;
 use crate::pcindex::{self, Sort};
+use aether_index::fold::natural_cmp;
 use crate::wide::{pcw, to_wide, to_wide_z};
 
 const CLASS: PCWSTR = w!("AetherRSFilesSearchView");
@@ -47,6 +48,9 @@ struct HitRow {
     tags: Vec<u32>,
 }
 
+const TOO_LATE: &str = "Time ran out, so some results may be missing. Add more words or open a smaller folder";
+const TOO_MANY: &str = "This PC has more than 4 million files. Those beyond that are not in the index and can be missing here";
+
 /// Results on their way to the overlay that asked.
 static REPLIES: aether_core::sync::Mailbox<SearchReply> = aether_core::sync::Mailbox::new();
 
@@ -56,6 +60,8 @@ struct SearchReply {
     total: usize,
     elapsed_ms: u64,
     used_index: bool,
+    /// Why results may be missing.
+    note: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -342,6 +348,7 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
                 total: found.total,
                 elapsed_ms: t0.elapsed().as_millis() as u64,
                 used_index: true,
+                note: if !found.complete { Some(TOO_LATE) } else { idx.is_full().then_some(TOO_MANY) },
             };
         }
     }
@@ -372,14 +379,15 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
         total: found.total,
         elapsed_ms: t0.elapsed().as_millis() as u64,
         used_index: false,
+        note: (!found.complete).then_some(TOO_LATE),
     }
 }
 
 fn sort_rows(rows: &mut [HitRow], col: SortCol, asc: bool) {
     match col {
         SortCol::Best => return,
-        SortCol::Name => rows.sort_by_cached_key(|r| r.name.to_ascii_lowercase()),
-        SortCol::Folder => rows.sort_by_cached_key(|r| r.folder.to_ascii_lowercase()),
+        SortCol::Name => rows.sort_by(|a, b| natural_cmp(&a.name, &b.name)),
+        SortCol::Folder => rows.sort_by(|a, b| natural_cmp(&a.folder, &b.folder)),
         SortCol::Size => rows.sort_by_key(|r| r.size),
     }
     if !asc {
@@ -707,32 +715,6 @@ fn open_row(frame: HWND, row: &HitRow, open_parent: bool) {
     }
 }
 
-fn copy_clipboard_text(hwnd: HWND, text: &str) {
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-    let w = to_wide_z(text);
-    let bytes = w.len() * 2;
-    unsafe {
-        if OpenClipboard(Some(hwnd)).is_ok() {
-            let _ = EmptyClipboard();
-            if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
-                let ptr = GlobalLock(hmem);
-                let mut ok = false;
-                if !ptr.is_null() {
-                    std::ptr::copy_nonoverlapping(w.as_ptr() as *const u8, ptr as *mut u8, bytes);
-                    let _ = GlobalUnlock(hmem);
-                    ok = SetClipboardData(13, Some(HANDLE(hmem.0))).is_ok();
-                }
-                if !ok {
-                    let _ = windows::Win32::Foundation::GlobalFree(Some(hmem));
-                }
-            }
-            let _ = CloseClipboard();
-        }
-    }
-}
-
 fn show_row_menu(h: HWND, frame: HWND, row: HitRow, pt_client: POINT, dark: bool, accent: u32) {
     let mut pt = pt_client;
     let _ = unsafe { ClientToScreen(h, &mut pt) };
@@ -757,7 +739,7 @@ fn show_row_menu(h: HWND, frame: HWND, row: HitRow, pt_client: POINT, dark: bool
         }
         3 => open_row(frame, &row, true),
         4 => {
-            copy_clipboard_text(frame, &row.path);
+            aether_core::clipboard::set_text(frame, &row.path);
         }
         5 => {
             let verb = to_wide_z("properties");
@@ -832,6 +814,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         } else {
                             format!("Found {} matching items in {} ms · Esc to close", p.total, p.elapsed_ms)
                         };
+                        // The note comes first: a narrow window cuts the end off.
+                        let msg = reply.note.map_or(msg.clone(), |n| format!("{} \u{b7} {}", crate::lang::tr(n), crate::lang::tr(&msg)));
                         status_upd = Some((p.frame, msg));
                     }
                 }

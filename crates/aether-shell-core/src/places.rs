@@ -62,7 +62,7 @@ pub struct Places {
 }
 
 fn fold(s: &str) -> String {
-    s.chars().map(aether_index::query::fold_char).collect()
+    aether_index::fold::fold(s).into_owned()
 }
 
 /// "North Sulawesi, Indonesia" is in "Indonesia".

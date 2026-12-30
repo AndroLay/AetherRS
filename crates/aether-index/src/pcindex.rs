@@ -22,6 +22,7 @@ use windows::Win32::System::IO::DeviceIoControl;
 
 use aether_core::wide::{pcw, to_wide_z};
 use crate::live::match_token_core;
+use crate::fold::natural_cmp;
 use crate::query::{contains_icase, is_bulk, is_noise, name_relevance, split_query_tokens};
 
 const MAGIC_V1: &[u8; 8] = b"AEPCIX01";
@@ -29,7 +30,8 @@ const MAGIC_V1: &[u8; 8] = b"AEPCIX01";
 const MAGIC_V2: &[u8; 8] = b"AEPCIX02";
 const MAX_POOL_BYTES: u64 = 512 << 20;
 pub const NONE: u32 = u32::MAX;
-const MAX_FILES: usize = 4_000_000;
+/// Reading stops here. The folders being read at that moment still finish, so an index can have a few more.
+pub const MAX_FILES: usize = 4_000_000;
 /// Caches, packages, build output, programs: listed last.
 const BULK: u32 = 1;
 
@@ -417,6 +419,11 @@ impl Index {
         self.dirs.is_empty()
     }
 
+    /// Reading stopped at the limit: there are files on this PC that no search in here can find.
+    pub fn is_full(&self) -> bool {
+        self.files.len() >= MAX_FILES
+    }
+
     fn dir_name(&self, d: &Dir) -> &str {
         self.pool.get(d.name as usize..(d.name + d.len) as usize).unwrap_or("")
     }
@@ -676,8 +683,8 @@ impl Index {
         let n = |i: usize| u64::from_le_bytes(head[8 + i * 8..16 + i * 8].try_into().unwrap_or_default());
         let (drives, dirs, files, pool) = (n(0), n(1), n(2), n(3));
         if drives > 26
-            || dirs > MAX_FILES as u64
-            || files > MAX_FILES as u64
+            || dirs > 2 * MAX_FILES as u64
+            || files > 2 * MAX_FILES as u64
             || pool > MAX_POOL_BYTES
         {
             return None;
@@ -737,9 +744,31 @@ impl Index {
 
     // ------------------------------------------------------------ searching
 
+    /// The place of every folder in a list ordered by path, each followed by what is in it.
+    fn folder_order(&self) -> Vec<u32> {
+        let mut by_parent: Vec<u32> = (0..self.dirs.len() as u32).collect();
+        let dir = |i: u32| &self.dirs[i as usize];
+        by_parent.sort_unstable_by(|&a, &b| {
+            dir(a).parent.cmp(&dir(b).parent).then_with(|| natural_cmp(self.dir_name(dir(a)), self.dir_name(dir(b)))).then(a.cmp(&b))
+        });
+        // Where the subfolders of each folder are in `by_parent`.
+        let below = |p: u32| {
+            let from = by_parent.partition_point(|&i| dir(i).parent < p);
+            from..from + by_parent[from..].partition_point(|&i| dir(i).parent == p)
+        };
+        let mut out = vec![0; self.dirs.len()];
+        let mut todo: Vec<u32> = by_parent[below(NONE)].iter().rev().copied().collect();
+        let mut n = 0;
+        while let Some(i) = todo.pop() {
+            n += 1;
+            out[i as usize] = n;
+            todo.extend(by_parent[below(i)].iter().rev());
+        }
+        out
+    }
+
     /// Find names. `keep` narrows by name and kind, `under` to some folders (empty = everywhere).
     pub fn find(&self, query: &str, keep: &(dyn Fn(&str, bool) -> bool + Sync), under: &[u32], sort: Sort, limit: usize, until: Instant) -> Hits {
-        const MOST: usize = 200_000;
         // Normalize Windows-style multi-word date filters ("date:this week" -> "date:this_week") before splitting.
         let norm_q = query
             .trim()
@@ -807,6 +836,31 @@ impl Index {
             has[i] = m;
         }
 
+        // The order of the list. Two different items are never equal, so the list stays the same from search to search.
+        let places = if matches!(sort, Sort::Path(_)) { self.folder_order() } else { Vec::new() };
+        let place = |it: Item| {
+            let d = if it.file == NONE { self.dirs[it.dir as usize].parent } else { it.dir };
+            if d == NONE { 0 } else { places[d as usize] }
+        };
+        let order = |a: &(u32, u32, Item), b: &(u32, u32, Item)| {
+            let (x, y) = (a.2, b.2);
+            let names = || natural_cmp(self.name(x), self.name(y));
+            let up = match sort {
+                Sort::Best => (a.0, a.1).cmp(&(b.0, b.1)),
+                Sort::Name(_) => names(),
+                Sort::Path(_) => place(x).cmp(&place(y)).then_with(names),
+                Sort::Size(_) => self.size(x).cmp(&self.size(y)).then_with(names),
+            };
+            let up = up.then_with(|| (x.dir, x.file).cmp(&(y.dir, y.file)));
+            if matches!(sort, Sort::Name(false) | Sort::Path(false) | Sort::Size(false)) { up.reverse() } else { up }
+        };
+        let first_ones = |v: &mut Vec<(u32, u32, Item)>| {
+            let most = limit.max(1);
+            if v.len() > most {
+                v.select_nth_unstable_by(most - 1, &order);
+                v.truncate(most);
+            }
+        };
         let hits = Mutex::new((Vec::<(u32, u32, Item)>::new(), 0usize));
         let late = AtomicBool::new(false);
         const PART: usize = 512;
@@ -859,7 +913,7 @@ impl Index {
                         }
                     }
                     total += 1;
-                    let rank = if needle.is_empty() || sort != Sort::Best { 0 } else { name_relevance(&name.to_lowercase(), &needle) as u32 };
+                    let rank = if needle.is_empty() || sort != Sort::Best { 0 } else { name_relevance(name, &needle) as u32 };
                     mine.push((rank + if d.flags & BULK != 0 { 3 } else { 0 }, name.chars().count() as u32, it));
                 };
                 // The folder itself counts as found by its own name and what its parent's path has.
@@ -873,35 +927,19 @@ impl Index {
                 }
             }
             if total > 0 {
-                let most = if sort == Sort::Best { limit.max(1) } else { MOST };
-                if mine.len() > most {
-                    mine.select_nth_unstable_by_key(most - 1, |h| (h.0, h.1, h.2.dir, h.2.file));
-                    mine.truncate(most);
-                }
+                first_ones(&mut mine);
                 let mut g = hits.lock().unwrap_or_else(|e| e.into_inner());
                 g.1 += total;
-                if g.0.len() < MOST * 2 {
-                    g.0.append(&mut mine);
+                g.0.append(&mut mine);
+                // Only what can still be among the first is kept, however many there are.
+                if g.0.len() >= limit.max(1024) * 4 {
+                    first_ones(&mut g.0);
                 }
             }
         });
         let (mut v, total) = hits.into_inner().unwrap_or_else(|e| e.into_inner());
-        let key = |h: &(u32, u32, Item)| (h.0, h.1, h.2.dir, h.2.file);
-        match sort {
-            Sort::Best => {
-                if v.len() > limit && limit > 0 {
-                    v.select_nth_unstable_by_key(limit - 1, key);
-                    v.truncate(limit);
-                }
-                v.sort_unstable_by_key(key);
-            }
-            Sort::Name(_) => v.sort_by_cached_key(|h| self.name(h.2).to_lowercase()),
-            Sort::Path(_) => v.sort_by_cached_key(|h| self.folder(h.2).to_lowercase()),
-            Sort::Size(_) => v.sort_by_key(|h| self.size(h.2)),
-        }
-        if matches!(sort, Sort::Name(false) | Sort::Path(false) | Sort::Size(false)) {
-            v.reverse();
-        }
+        first_ones(&mut v);
+        v.sort_unstable_by(&order);
         v.truncate(limit);
         Hits { items: v.into_iter().map(|h| h.2).collect(), total, complete: !late.into_inner() }
     }

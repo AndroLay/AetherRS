@@ -195,13 +195,23 @@ fn show_read(w: &mut FmWin, r: Read) {
     }
     stop_reading();
     show_results(w, &r.text, &r.root, &r.found.paths);
-    let note = match (r.found.more, r.found.cloud) {
-        (true, _) => "Many files match; not all of them are shown. Add more words to narrow it down".to_string(),
-        (_, 0) => return,
-        (_, 1) => "1 file that is only in the cloud was not searched".to_string(),
-        (_, n) => format!("{n} files that are only in the cloud were not searched"),
+    if r.found.more {
+        return fm_status(w, "Many files match; not all of them are shown. Add more words to narrow it down", false);
+    }
+    let cloud = match r.found.cloud {
+        0 => None,
+        1 => Some("1 file that is only in the cloud was not searched".to_string()),
+        n => Some(format!("{n} files that are only in the cloud were not searched")),
     };
-    fm_status(w, &note, false);
+    let big = match r.found.big {
+        0 => None,
+        1 => Some("1 file larger than 32 MB was not searched".to_string()),
+        n => Some(format!("{n} files larger than 32 MB were not searched")),
+    };
+    let notes: Vec<String> = [cloud, big].into_iter().flatten().map(|n| crate::lang::tr(&n).into_owned()).collect();
+    if !notes.is_empty() {
+        fm_status(w, &notes.join(" \u{b7} "), false);
+    }
 }
 
 fn show_results(w: &mut FmWin, text: &str, root: &str, paths: &[String]) {

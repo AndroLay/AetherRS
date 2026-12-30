@@ -324,7 +324,7 @@ pub fn find_live(roots: Vec<PathBuf>, query: &str, limit: usize, budget: Duratio
                 };
                 if hit(false) && hit(true) {
                     found.push((
-                        name_relevance(&name.to_ascii_lowercase(), &needle),
+                        name_relevance(&name, &needle),
                         name.len(),
                         e.path().to_string_lossy().into_owned(),
                         ft.is_dir(),

@@ -120,7 +120,7 @@ impl SizeFilter {
 }
 
 /// Shared search folding, case-insensitive match, token splitting, relevance ranking, and live search (`aether-index`).
-pub(crate) use aether_index::query::{contains_icase, fold_char, is_bulk, is_noise, split_query_tokens};
+pub(crate) use aether_index::query::{contains_icase, is_bulk, is_noise, split_query_tokens};
 pub use aether_index::query::name_relevance;
 pub use aether_index::live::{
     filter_query_matches, filter_query_matches_with_size, find_live, fixed_drive_letters, has_ext,
@@ -193,6 +193,8 @@ struct AppState {
     looked: Instant,
     /// Matches beyond `SHOW_LIMIT` that are not listed.
     hidden_hits: usize,
+    /// The time ran out before every file was looked at.
+    late: bool,
     total_indexed: usize,
     index_done: bool,
     index_ms: u64,
@@ -221,29 +223,6 @@ impl Drop for AppState {
 
 thread_local! {
     static STATE: RefCell<Option<Box<AppState>>> = const { RefCell::new(None) };
-}
-
-fn copy_to_clipboard(hwnd: HWND, text: &str) {
-    let w = to_wide_z(text);
-    let bytes = w.len() * 2;
-    unsafe {
-        if OpenClipboard(Some(hwnd)).is_ok() {
-            let _ = EmptyClipboard();
-            if let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
-                let ptr = GlobalLock(hmem);
-                let mut ok = false;
-                if !ptr.is_null() {
-                    std::ptr::copy_nonoverlapping(w.as_ptr() as *const u8, ptr as *mut u8, bytes);
-                    let _ = GlobalUnlock(hmem);
-                    ok = SetClipboardData(13, Some(HANDLE(hmem.0))).is_ok();
-                }
-                if !ok {
-                    let _ = windows::Win32::Foundation::GlobalFree(Some(hmem));
-                }
-            }
-            let _ = CloseClipboard();
-        }
-    }
 }
 
 unsafe extern "system" fn opaque_edit_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -465,6 +444,7 @@ impl AppState {
         let found = self.index.find(&eff_q, &|n, d| cat.matches(n, d), &under, sort, SHOW_LIMIT, until);
         // Best ones first, then cut; report how many were left out.
         self.hidden_hits = found.total - found.items.len();
+        self.late = !found.complete;
         self.matched = found.items;
         if self.selected >= self.matched.len() {
             self.selected = 0;
@@ -506,10 +486,12 @@ impl AppState {
             match cmd.0 {
                 1 => self.open_selected(false),
                 2 => self.open_selected(true),
-                3 => copy_to_clipboard(self.hwnd, &p.to_string_lossy()),
+                3 => {
+                    aether_core::clipboard::set_text(self.hwnd, &p.to_string_lossy());
+                }
                 4 => {
                     if let Some(n) = p.file_name() {
-                        copy_to_clipboard(self.hwnd, &n.to_string_lossy());
+                        aether_core::clipboard::set_text(self.hwnd, &n.to_string_lossy());
                     }
                 }
                 5 => {
@@ -833,6 +815,13 @@ impl AppState {
             "Reading all drives for the first time. This takes a moment, only once\u{2026}".into()
         } else {
             format!("{} matches  |  looking for changes\u{2026}", self.matched.len() + self.hidden_hits)
+        };
+        let st_txt = if self.index_done && self.late {
+            format!("{} \u{b7} {}", crate::lang::tr("Time ran out, so some results may be missing"), crate::lang::tr(&st_txt))
+        } else if self.index_done && self.index.is_full() {
+            format!("{} \u{b7} {}", crate::lang::tr("More than 4 million files: some are not in the index"), crate::lang::tr(&st_txt))
+        } else {
+            st_txt
         };
         c.text(&st_txt, &f_sub, Rect { left: pad, top: self.h - 24.0, right: self.w - pad, bottom: self.h - 6.0 }, sub);
 
@@ -1204,7 +1193,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 STATE.with(|c| {
                     if let Some(st) = c.borrow().as_ref() {
                         if let Some(p) = st.selected_path() {
-                            copy_to_clipboard(h, &p.to_string_lossy());
+                            aether_core::clipboard::set_text(h, &p.to_string_lossy());
                         }
                     }
                 });
@@ -1383,6 +1372,7 @@ pub fn run() -> i32 {
             roots,
             looked: Instant::now(),
             hidden_hits: 0,
+            late: false,
             total_indexed: 0,
             index_done: false,
             index_ms: 0,

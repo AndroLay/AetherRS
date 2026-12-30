@@ -3,35 +3,23 @@
 
 pub mod content;
 pub mod fm_logic;
+pub mod fold;
 pub mod live;
 pub mod pcindex;
 
 pub mod query {
-    /// Fold ASCII uppercase and common Latin diacritics for fast case-insensitive search.
-    #[inline]
-    pub fn fold_char(c: char) -> char {
-        match c {
-            'A'..='Z' => (c as u8 + 32) as char,
-            'À'..='Å' | 'à'..='å' => 'a',
-            'Ç' | 'ç' => 'c',
-            'È'..='Ë' | 'è'..='ë' => 'e',
-            'Ì'..='Ï' | 'ì'..='ï' => 'i',
-            'Ñ' | 'ñ' => 'n',
-            'Ò'..='Ö' | 'ò'..='ö' | 'Ø' | 'ø' => 'o',
-            'Ù'..='Ü' | 'ù'..='ü' => 'u',
-            'Ý' | 'ý' | 'ÿ' => 'y',
-            _ => c,
-        }
-    }
+    use crate::fold::{fold, with};
 
+    /// Is the word in the name? Capitals and accents make no difference.
     pub fn contains_icase(haystack: &str, needle_low: &str) -> bool {
         if !(haystack.is_ascii() && needle_low.is_ascii()) {
-            let n: Vec<char> = needle_low.chars().map(fold_char).collect();
-            if n.is_empty() {
-                return true;
-            }
-            let h: Vec<char> = haystack.chars().map(fold_char).collect();
-            return h.windows(n.len()).any(|w| w == n.as_slice());
+            let needle = fold(needle_low);
+            return if !haystack.is_ascii() {
+                with(haystack, |h| h.contains(&*needle))
+            } else {
+                // "café" finds "cafe" too.
+                needle.is_ascii() && contains_icase(haystack, &needle)
+            };
         }
         let hb = haystack.as_bytes();
         let nb = needle_low.as_bytes();
@@ -83,27 +71,23 @@ pub mod query {
         out
     }
 
-    /// Result rank for a file name against the main query word (lower is better).
-    pub fn name_relevance(name_low: &str, needle_low: &str) -> u8 {
-        if needle_low.is_empty() {
+    /// Result rank for a file name against the main query word (lower is better). Both are compared as `fold` gives them.
+    pub fn name_relevance(name: &str, needle: &str) -> u8 {
+        if needle.is_empty() {
             return 1;
         }
-        if name_low == needle_low {
-            return 0;
-        }
-        if name_low.starts_with(needle_low) {
-            return 1;
-        }
-        match name_low.find(needle_low) {
-            Some(pos) => {
-                let word_start = name_low[..pos]
-                    .chars()
-                    .last()
-                    .is_none_or(|c| !c.is_alphanumeric());
-                if word_start { 2 } else { 3 }
+        let needle = &*fold(needle);
+        with(name, |name| {
+            if name == needle {
+                return 0;
             }
-            None => 4,
-        }
+            match name.find(needle) {
+                Some(0) => 1,
+                Some(at) if name[..at].ends_with(char::is_alphanumeric) => 3,
+                Some(_) => 2,
+                None => 4,
+            }
+        })
     }
 
     /// Folders that only add noise: version control, packages, Windows' own stores.

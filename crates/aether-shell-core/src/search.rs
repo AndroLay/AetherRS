@@ -1,7 +1,6 @@
 //! Search with scores for the Start menu. Positions and limits count UTF-16 units. A `&str` is only used up to its
 //! first NUL.
 
-use windows::Win32::UI::WindowsAndMessaging::CharLowerBuffW;
 
 pub const W12_SEARCH_QUERY_MAX: i32 = 63;
 pub const W12_SEARCH_MAX_WORDS: i32 = 32;
@@ -86,48 +85,8 @@ fn find_sub(hay: &[u16], needle: &[u16]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-/// Lower case in place with `CharLowerBuffW`.
-fn lower_units(buf: &mut [u16]) {
-    if buf.is_empty() {
-        return;
-    }
-    // SAFETY: CharLowerBuffW only reads and writes inside `buf`.
-    let _ = unsafe { CharLowerBuffW(buf) };
-}
-
 /// Lowercase and without accents: the form names and queries are compared in.
-fn fold_units(buf: &mut [u16]) {
-    lower_units(buf);
-    for c in buf.iter_mut() {
-        *c = fold_latin1_accent(*c);
-    }
-}
-
-/// A lowercase name from the file index in comparison form. The index keeps accents, so names that have
-/// some are copied; all others are used as they are.
-pub fn fold_name(lower: &[u16]) -> std::borrow::Cow<'_, [u16]> {
-    if lower.iter().all(|&c| fold_latin1_accent(c) == c) {
-        return std::borrow::Cow::Borrowed(lower);
-    }
-    std::borrow::Cow::Owned(lower.iter().map(|&c| fold_latin1_accent(c)).collect())
-}
-
-/// Lowercase Latin-1 letter with an accent mapped to its base letter ("e" for U+00E9), so "resume"
-/// finds "Resume" with an accent. Other units are returned unchanged.
-fn fold_latin1_accent(c: u16) -> u16 {
-    let base = match c {
-        0xE0..=0xE5 => b'a',
-        0xE7 => b'c',
-        0xE8..=0xEB => b'e',
-        0xEC..=0xEF => b'i',
-        0xF1 => b'n',
-        0xF2..=0xF6 | 0xF8 => b'o',
-        0xF9..=0xFC => b'u',
-        0xFD | 0xFF => b'y',
-        _ => return c,
-    };
-    base as u16
-}
+pub use aether_index::fold::fold_units as fold_name;
 
 /// The higher score wins; on a tie the smaller `order` wins.
 fn better(a: &W12SearchHit, b: &W12SearchHit) -> bool {
@@ -153,7 +112,7 @@ pub fn w12_search_build_fields(name: &str) -> Option<W12SearchFields> {
     if lower.is_empty() {
         return None;
     }
-    fold_units(&mut lower);
+    lower = fold_name(&lower).into_owned();
     let initials: Vec<u16> = lower
         .iter()
         .enumerate()
@@ -167,10 +126,11 @@ pub fn w12_search_build_fields(name: &str) -> Option<W12SearchFields> {
 /// An empty `query` gives an empty query.
 pub fn w12_search_make_query(query: &str, out: &mut W12SearchQuery) {
     *out = W12SearchQuery::default();
-    let mut units = units_until_nul(query, W12_SEARCH_QUERY_MAX as usize);
-    let n = units.len();
-    fold_units(&mut units);
-    out.lower[..n].copy_from_slice(&units);
+    let units = units_until_nul(query, W12_SEARCH_QUERY_MAX as usize);
+    let units = fold_name(&units);
+    // Some letters become two ("ß").
+    let n = units.len().min(W12_SEARCH_QUERY_MAX as usize);
+    out.lower[..n].copy_from_slice(&units[..n]);
     out.length = n as i32;
 
     // Words are separated by spaces; no empty words; at most 32.
@@ -348,7 +308,8 @@ pub fn w12_search_lower_into(src: &str, dst: &mut [u16], n: i32) {
     let len = units.len().min(dst.len() - 1);
     dst[..len].copy_from_slice(&units[..len]);
     dst[len] = 0;
-    lower_units(&mut dst[..len]);
+    // SAFETY: CharLowerBuffW only reads and writes inside the slice.
+    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::CharLowerBuffW(&mut dst[..len]) };
 }
 
 /// Letters that differ between `a` and `b`: inserted, missing, wrong, or two swapped neighbours. Stops above `max`.
