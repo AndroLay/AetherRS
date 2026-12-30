@@ -22,7 +22,7 @@ pub use aether_schema::{
 };
 pub use aether_shell_core::{
     addons, apps, cal_oauth, focus, form, notif_db, places, qs_link, qs_ops, query, search,
-    shell_ipc, terminal_shell, to_windows, tones,
+    pipe_server, shell_ipc, terminal_shell, to_windows, tones,
 };
 
 pub mod away;

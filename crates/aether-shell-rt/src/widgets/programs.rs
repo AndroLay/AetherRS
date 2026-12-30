@@ -1,15 +1,9 @@
 //! Widgets of other programs, which send their contents over a pipe.
 
 use std::sync::{Mutex, OnceLock};
-use std::sync::atomic::{AtomicBool, Ordering};
-use windows::Win32::Foundation::{CloseHandle, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE};
-use windows::Win32::Storage::FileSystem::PIPE_ACCESS_INBOUND;
-use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, NAMED_PIPE_MODE, PIPE_READMODE_BYTE,
-    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
-};
 use aether_widget_sdk::{PIPE_NAME, WidgetEnvelope};
 use crate::ids::WM_W12_WIDGET_IPC;
+use crate::pipe_server::{Pipe, PipeServer};
 use crate::prelude::*;
 use crate::session::QUITTING;
 use crate::win::MSG;
@@ -19,7 +13,6 @@ use super::refresh::invalidate_widget_by_id;
 use super::state::WG;
 
 // ---- IPC thread queue ----
-static IPC_STARTED: AtomicBool = AtomicBool::new(false);
 /// What arrived, each with the program that sent it.
 static IPC_QUEUE: OnceLock<Mutex<Vec<(String, WidgetEnvelope)>>> = OnceLock::new();
 
@@ -27,91 +20,46 @@ fn ipc_queue() -> &'static Mutex<Vec<(String, WidgetEnvelope)>> {
     IPC_QUEUE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-/// Start the blocking Named Pipe listener thread once when desktop widgets are enabled.
-pub fn widgets_start_ipc() {
-    if IPC_STARTED.swap(true, Ordering::SeqCst) {
-        return;
+static PIPE: Mutex<Option<PipeServer>> = Mutex::new(None);
+
+/// Programs can send widgets as long as the desktop shows them.
+pub fn widgets_pipe(open: bool) {
+    let mut pipe = PIPE.lock().unwrap_or_else(|e| e.into_inner());
+    if !open {
+        *pipe = None;
+    } else if pipe.is_none() && !QUITTING.get() {
+        let most = aether_widget_sdk::MAX_IPC_LINE_BYTES_V2;
+        *pipe = PipeServer::start(Pipe { name: PIPE_NAME, thread: "aether-widget-ipc", stack: 128 * 1024, buffer: most, most }, received);
     }
-    let _ = std::thread::Builder::new()
-        .name("aether-widget-ipc".into())
-        .stack_size(128 * 1024)
-        .spawn(widget_pipe_loop);
 }
 
-fn widget_pipe_loop() {
-    let pipe_w = to_wide_z(PIPE_NAME);
-    // Without the list of who may send, Windows' default rights would apply: rather no pipe at all.
-    let Some(sec) = crate::shell_ipc::CurrentUserPipeSec::build() else {
-        IPC_STARTED.store(false, Ordering::SeqCst);
-        return;
-    };
-    loop {
-        if QUITTING.get() {
-            break;
-        }
-        let h = unsafe {
-            CreateNamedPipeW(
-                pcw(&pipe_w),
-                PIPE_ACCESS_INBOUND,
-                NAMED_PIPE_MODE(
-                    PIPE_TYPE_BYTE.0
-                        | PIPE_READMODE_BYTE.0
-                        | PIPE_WAIT.0
-                        | PIPE_REJECT_REMOTE_CLIENTS.0,
-                ),
-                PIPE_UNLIMITED_INSTANCES,
-                0,
-                aether_widget_sdk::MAX_IPC_LINE_BYTES_V2 as u32,
-                0,
-                Some(sec.as_ptr()),
-            )
-        };
-        if h == INVALID_HANDLE_VALUE || h.0.is_null() {
-            std::thread::sleep(std::time::Duration::from_secs(2));
+/// What one program sent, on the thread of the pipe.
+fn received(pid: u32, data: &[u8]) {
+    let Some(who) = crate::addons::admit(pid, crate::addons::Place::Desktop) else { return };
+    let mut pushed = false;
+    for line in String::from_utf8_lossy(data).lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
             continue;
         }
-        let connected = match unsafe { ConnectNamedPipe(h, None) } {
-            Ok(()) => true,
-            Err(e) => e.code() == windows::core::HRESULT::from_win32(ERROR_PIPE_CONNECTED.0),
-        };
-        if connected && !QUITTING.get() {
-            let data = crate::shell_ipc::read_client(h, aether_widget_sdk::MAX_IPC_LINE_BYTES_V2, crate::shell_ipc::CLIENT_MS);
-            let mut pid = 0u32;
-            // SAFETY: the pipe is open; `pid` lives for the call.
-            let _ = unsafe { windows::Win32::System::Pipes::GetNamedPipeClientProcessId(h, &mut pid) };
-            let who = crate::addons::admit(pid, crate::addons::Place::Desktop);
-            let text = if who.is_some() { String::from_utf8_lossy(&data) } else { "".into() };
-            let mut pushed = false;
-            for line in text.lines() {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    continue;
-                }
-                match WidgetEnvelope::parse_json_line(trimmed) {
-                    Ok(env) => {
-                        if let Ok(mut q) = ipc_queue().lock() {
-                            if q.len() < 64 {
-                                q.push((who.as_ref().map(|p| p.path.clone()).unwrap_or_default(), env));
-                                pushed = true;
-                            }
-                        }
-                    }
-                    Err(_) => {
-                        if let Some(ref p) = who {
-                            crate::addons::record_failure(&p.path, &p.name, "Malformed widget IPC payload");
-                        }
+        match WidgetEnvelope::parse_json_line(trimmed) {
+            Ok(env) => {
+                if let Ok(mut q) = ipc_queue().lock() {
+                    if q.len() < 64 {
+                        q.push((who.path.clone(), env));
+                        pushed = true;
                     }
                 }
             }
-            if pushed {
-                let mh = MSG.get();
-                if !mh.0.is_null() {
-                    let _ = unsafe { PostMessageW(Some(mh), WM_W12_WIDGET_IPC, WPARAM(0), LPARAM(0)) };
-                }
+            Err(_) => {
+                crate::addons::record_failure(&who.path, &who.name, "Malformed widget IPC payload");
             }
         }
-        let _ = unsafe { DisconnectNamedPipe(h) };
-        let _ = unsafe { CloseHandle(h) };
+    }
+    let mh = MSG.get();
+    if pushed && !mh.0.is_null() {
+        // SAFETY: our message window; fails harmlessly when it is gone.
+        let _ = unsafe { PostMessageW(Some(mh), WM_W12_WIDGET_IPC, WPARAM(0), LPARAM(0)) };
     }
 }
 

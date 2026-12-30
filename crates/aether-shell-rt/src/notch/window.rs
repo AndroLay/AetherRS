@@ -556,7 +556,7 @@ pub fn notch_create() {
     NT_BRI_REG.set(reg.unwrap_or(HPOWERNOTIFY(0)));
     nt_shelf_register_drop(h);
     crate::island_host::start();
-    crate::shell_downloads::start();
+    crate::shell_downloads::follow(true);
     notch_sync();
     pm_sync();
     aether_core::pe_info::wake_clock_alarms_if_any();
@@ -597,6 +597,8 @@ pub fn notch_destroy() {
     }
     NOTCH.shown.set(false);
     NOTCH.poll_ms.set(0);
+    crate::shell_downloads::follow(false);
+    crate::island_host::stop();
     // SAFETY: h is the notch window created by notch_create.
     if unsafe { IsWindow(Some(h)) }.as_bool() {
         let _ = unsafe { DestroyWindow(h) };

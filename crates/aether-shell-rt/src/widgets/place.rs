@@ -13,7 +13,7 @@ use super::board::{assign_slots, wg_id_for_pill, wg_slot_to_pill, widgets_save};
 use super::face_calendar::cal_rows;
 use super::guides::wg_overlaps;
 use super::history::wg_kind;
-use super::programs::widgets_start_ipc;
+use super::programs::widgets_pipe;
 use super::refresh::{invalidate_widget_by_id, second_timer};
 use super::samples::SAMPLED;
 use super::state::WG;
@@ -27,12 +27,10 @@ pub(super) fn widget_covered(p: &Pill) -> bool {
 }
 
 /// Enable/pause `T_SYSW` sampling depending on whether the System Monitor widget is visible and uncovered,
-/// and lazily launch the external widget Named Pipe listener when desktop widgets are enabled.
+/// and listens to widgets of other programs while the desktop shows widgets.
 pub fn widgets_visibility() {
     pills_ensure();
-    if WIDGETS.get() {
-        widgets_start_ipc();
-    }
+    widgets_pipe(WIDGETS.get());
     let on = !crate::away::now() && (SAMPLED.iter().any(|id| wg_visible(id)) || (crate::prefs::BAR_STAT.get() || crate::hooks::bar_live(crate::bar_plan::Part::Speed)) && !FULLSCREEN.get());
     second_timer();
     if on && !SYS_TIMER.get() {

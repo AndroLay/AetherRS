@@ -9,26 +9,25 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, WPARAM};
-use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, PIPE_ACCESS_INBOUND};
-use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE,
-    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
-};
+use windows::Win32::Foundation::{CloseHandle, LPARAM, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME, REG_QWORD,
     RegCloseKey, RegEnumKeyExW, RegNotifyChangeKeyValue, RegOpenKeyExW, RegQueryValueExW,
 };
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::System::Threading::{INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    CreateEventW, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForMultipleObjects, WaitForSingleObject,
+};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::core::PCWSTR;
+use aether_core::background::{Background, Stop};
 use aether_island_sdk::{
     Activity, ActivityAction, ActivityCallbackEvent, ActivityCategory, ActivityManager, ActivityPriority, ActivityState,
     PIPE_NAME,
 };
 use crate::ids::WM_W12_ISLAND;
-use crate::shell_ipc::{CurrentUserPipeSec, is_safe_action_uri};
+use crate::pipe_server::{Pipe, PipeServer};
+use crate::shell_ipc::is_safe_action_uri;
 use crate::wide::{pcw, to_wide_z};
 use crate::win::MSG;
 
@@ -202,7 +201,6 @@ fn json_get_actions(json: &str) -> Vec<ActivityAction> {
 
 const MAX_ISLAND_LINE_BYTES: usize = 32 * 1024;
 
-static STARTED: AtomicBool = AtomicBool::new(false);
 static CAM_ACTIVE: AtomicBool = AtomicBool::new(false);
 static MIC_ACTIVE: AtomicBool = AtomicBool::new(false);
 
@@ -236,19 +234,28 @@ fn post_ui_update() {
     }
 }
 
-/// Start both the hardened `\\.\pipe\aether-island` listener and the event-driven Privacy HUD watcher once.
+/// What runs while the notch is there: the pipe for other programs, and the thread that sees camera and microphone.
+static RUNS: Mutex<Option<(Option<PipeServer>, Option<Background>)>> = Mutex::new(None);
+
+/// The notch is there. Does nothing when it was there already.
 pub fn start() {
-    if STARTED.swap(true, Ordering::AcqRel) {
-        return;
+    let mut runs = RUNS.lock().unwrap_or_else(|e| e.into_inner());
+    if runs.is_none() {
+        let pipe = Pipe {
+            name: PIPE_NAME,
+            thread: "aether-island-ipc",
+            stack: 256 * 1024,
+            buffer: MAX_ISLAND_LINE_BYTES,
+            most: MAX_ISLAND_LINE_BYTES * 2,
+        };
+        *runs = Some((PipeServer::start(pipe, received), Background::start("aether-privacy-hud", 192 * 1024, privacy_watch_loop)));
     }
-    let _ = std::thread::Builder::new()
-        .name("aether-island-ipc".into())
-        .stack_size(256 * 1024)
-        .spawn(pipe_loop);
-    let _ = std::thread::Builder::new()
-        .name("aether-privacy-hud".into())
-        .stack_size(192 * 1024)
-        .spawn(privacy_watch_loop);
+}
+
+/// The notch is gone: nobody can send to it any more, and nothing looks at camera and microphone.
+pub fn stop() {
+    let ended = RUNS.lock().unwrap_or_else(|e| e.into_inner()).take();
+    drop(ended);
 }
 
 /// Current live `(camera_in_use, microphone_in_use)` status from event-driven ConsentStore watcher.
@@ -523,47 +530,17 @@ fn ingest_line(line: &str, client_pid: u32) {
     }
 }
 
-fn pipe_loop() {
-    let pipe_w = to_wide_z(PIPE_NAME);
-    // Without the list of who may send, Windows' default rights would apply: rather no pipe at all.
-    let Some(sec) = CurrentUserPipeSec::build() else { return };
-    loop {
-        let h: HANDLE = unsafe {
-            CreateNamedPipeW(
-                pcw(&pipe_w),
-                FILE_FLAGS_AND_ATTRIBUTES(PIPE_ACCESS_INBOUND.0),
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                4,
-                0,
-                MAX_ISLAND_LINE_BYTES as u32,
-                0,
-                Some(sec.as_ptr()),
-            )
-        };
-        if h.is_invalid() {
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            continue;
-        }
-        let connected = unsafe { ConnectNamedPipe(h, None) }.is_ok()
-            || unsafe { windows::Win32::Foundation::GetLastError() }
-                == windows::Win32::Foundation::ERROR_PIPE_CONNECTED;
-        if connected {
-            let mut client_pid = 0u32;
-            let _ = unsafe { GetNamedPipeClientProcessId(h, &mut client_pid) };
-            let acc = crate::shell_ipc::read_client(h, MAX_ISLAND_LINE_BYTES * 2, crate::shell_ipc::CLIENT_MS);
-            // Who sends: known by its file, and may be switched off (addons.rs).
-            let who = crate::addons::admit(client_pid, crate::addons::Place::Notch);
-            if let (Some(_), Ok(text)) = (&who, std::str::from_utf8(&acc)) {
-                for line in text.lines() {
-                    if let (Some(id), Some(p)) = (json_get_str(line, "id"), &who) {
-                        with_state(|st| st.owners.insert(id, p.path.clone()));
-                    }
-                    ingest_line(line, client_pid);
-                }
+/// What one program sent, on the thread of the pipe.
+fn received(client_pid: u32, data: &[u8]) {
+    // Who sends: known by its file, and may be switched off (addons.rs).
+    let who = crate::addons::admit(client_pid, crate::addons::Place::Notch);
+    if let (Some(p), Ok(text)) = (&who, std::str::from_utf8(data)) {
+        for line in text.lines() {
+            if let Some(id) = json_get_str(line, "id") {
+                with_state(|st| st.owners.insert(id, p.path.clone()));
             }
-            let _ = unsafe { DisconnectNamedPipe(h) };
+            ingest_line(line, client_pid);
         }
-        let _ = unsafe { CloseHandle(h) };
     }
 }
 
@@ -631,7 +608,7 @@ fn check_consent_key_recursive(subpath: &str, depth: u8) -> bool {
 }
 
 /// Event-driven registry watcher for Camera & Microphone access (~0% idle CPU via RegNotifyChangeKeyValue).
-fn privacy_watch_loop() {
+fn privacy_watch_loop(stop: Stop) {
     let base = to_wide_z(r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore");
     let mut hk = HKEY::default();
     if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, pcw(&base), Some(0), KEY_NOTIFY | KEY_READ, &mut hk) }.is_err() {
@@ -642,17 +619,25 @@ fn privacy_watch_loop() {
     CAM_ACTIVE.store(prev_cam, Ordering::Relaxed);
     MIC_ACTIVE.store(prev_mic, Ordering::Relaxed);
 
+    // SAFETY: an event without a name; closed at the end.
+    let Ok(changed) = (unsafe { CreateEventW(None, false, false, PCWSTR::null()) }) else {
+        // SAFETY: opened above.
+        let _ = unsafe { RegCloseKey(hk) };
+        return;
+    };
     loop {
+        // SAFETY: key and event are open until the end of this function. Windows forgets the request with the key.
         let rc = unsafe {
             RegNotifyChangeKeyValue(
                 hk,
                 true,
                 REG_NOTIFY_CHANGE_LAST_SET | REG_NOTIFY_CHANGE_NAME,
-                None,
-                false,
+                Some(changed),
+                true,
             )
         };
-        if rc.is_err() {
+        // SAFETY: both events are open.
+        if rc.is_err() || unsafe { WaitForMultipleObjects(&[changed, stop.handle()], false, INFINITE) } != WAIT_OBJECT_0 {
             break;
         }
         let cam = consent_category_in_use("webcam");
@@ -679,7 +664,11 @@ fn privacy_watch_loop() {
         prev_cam = cam;
         prev_mic = mic;
     }
-    let _ = unsafe { RegCloseKey(hk) };
+    // SAFETY: both were opened here; the key goes first, so that nothing signals the event any more.
+    unsafe {
+        let _ = RegCloseKey(hk);
+        let _ = CloseHandle(changed);
+    }
 }
 
 #[cfg(test)]

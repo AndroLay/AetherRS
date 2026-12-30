@@ -9,6 +9,7 @@
 
 pub mod anim;
 pub mod app_frame;
+pub mod background;
 pub mod base64;
 pub mod canvas;
 pub mod clipboard;

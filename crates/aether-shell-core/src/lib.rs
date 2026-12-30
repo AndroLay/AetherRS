@@ -48,6 +48,7 @@ pub mod notif_db;
 pub mod personal_cfg;
 pub mod picfile;
 pub mod picker_watch;
+pub mod pipe_server;
 pub mod places;
 pub mod printers;
 pub mod qr;

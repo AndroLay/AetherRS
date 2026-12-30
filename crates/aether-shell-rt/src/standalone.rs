@@ -105,6 +105,7 @@ unsafe extern "system" fn island_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
         load_settings();
         NOTCH_ON.set(true);
         NOTCH_HUD.set(true);
+        super::shell_downloads::follow(true);
         load_theme();
         create_formats();
         super::notch::notch_invalidate();
@@ -642,7 +643,6 @@ pub fn run_standalone_widgets() -> i32 {
     let mon = super::monitors::target_monitor().monitor;
     super::widgets::widgets_place((mon.right - mon.left).max(640), (mon.bottom - mon.top).max(480));
     super::widgets::widgets_visibility();
-    super::widgets::widgets_start_ipc();
     hooks::arm_clock();
     super::away::watch(MSG.get());
     set_timer(T_STATUS, 10_000);

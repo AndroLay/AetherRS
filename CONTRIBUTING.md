@@ -61,6 +61,7 @@ nobody works for nothing.
 2. **Quiet.** React to what Windows reports instead of asking again and again. Animations use
    `aether_core::anim::beat` or `on_frames`, never a timer of their own.
 3. **The desktop never waits.** Nothing slow on the thread that draws: files, icons, and the network go to a thread.
+   Short work uses `aether_core::background::aside`. Work that goes on keeps a `Background`, and dropping that ends the thread.
 4. **Everybody can use it.** Light and dark, any scaling, the keyboard, screen readers. Texts are short, plain English in
    the code; translations are in `lang/`.
 5. **Safe to try.** What is changed in Windows can be taken back, and files are never deleted without asking.

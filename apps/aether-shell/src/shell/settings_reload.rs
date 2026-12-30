@@ -249,6 +249,7 @@ pub fn settings_reload() -> bool {
         }
         DESK_Z_DIRTY.set(true);
     }
+    aether_shell_rt::shell_downloads::follow(NOTCH_ON.get());
     super::popups::reload();
     super::notifications::apply_settings();
     super::nightlight::reload_design_pause();

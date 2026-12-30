@@ -16,12 +16,16 @@ use std::sync::Mutex;
 use aether_island_sdk::{Activity, ActivityCategory, ActivityPriority, ActivityState};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HANDLE, HWND, WAIT_OBJECT_0, WAIT_TIMEOUT};
-use windows::Win32::Storage::FileSystem::{FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE};
+use windows::Win32::Storage::FileSystem::{
+    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
+};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::System::Threading::{WaitForMultipleObjects, WaitForSingleObject, INFINITE};
+use windows::Win32::System::Threading::{WaitForMultipleObjects, INFINITE};
 use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
+
+use aether_core::background::{Background, Stop};
 
 use super::island_host;
 use crate::downloads::{game, libraries, line, Entry, Game, Games, News, Now, Tracker};
@@ -61,6 +65,16 @@ fn folder() -> Option<PathBuf> {
     }
 }
 
+/// Tells when something in a folder changes.
+struct Changes(HANDLE);
+
+impl Drop for Changes {
+    fn drop(&mut self) {
+        // SAFETY: opened by `watch` or `watch_steam`, which end here.
+        let _ = unsafe { FindCloseChangeNotification(self.0) };
+    }
+}
+
 fn list(dir: &std::path::Path) -> Vec<Entry> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     rd.flatten()
@@ -77,14 +91,27 @@ fn list(dir: &std::path::Path) -> Vec<Entry> {
         .collect()
 }
 
-pub fn start() {
-    static ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        return; // the notch was switched off and on again
-    }
-    let _ = std::thread::Builder::new().name("aether-downloads".into()).stack_size(256 * 1024).spawn(watch);
-    if crate::reg::get_string(r"Software\Valve\Steam", "SteamPath").is_some() {
-        let _ = std::thread::Builder::new().name("aether-steam".into()).stack_size(256 * 1024).spawn(watch_steam);
+/// The threads that watch the Downloads folder and Steam.
+static RUNS: Mutex<Vec<Background>> = Mutex::new(Vec::new());
+
+/// Watches while the notch is there and `[shell] notchdownloads` is on. Called whenever one of the two changed.
+pub fn follow(notch: bool) {
+    let mut runs = RUNS.lock().unwrap_or_else(|e| e.into_inner());
+    if !(notch && ON.load(Ordering::Relaxed)) {
+        runs.clear();
+    } else if runs.is_empty() {
+        runs.extend(Background::start("aether-downloads", 256 * 1024, |stop| {
+            watch(&stop);
+            put(&NOW, None);
+            island_host::retract(ID);
+        }));
+        if crate::reg::get_string(r"Software\Valve\Steam", "SteamPath").is_some() {
+            runs.extend(Background::start("aether-steam", 256 * 1024, |stop| {
+                watch_steam(&stop);
+                put(&STEAM, None);
+                island_host::retract(ID_STEAM);
+            }));
+        }
     }
 }
 
@@ -96,7 +123,7 @@ fn games(dirs: &[PathBuf]) -> Vec<Game> {
         .collect()
 }
 
-fn watch_steam() {
+fn watch_steam(stop: &Stop) {
     let Some(root) = crate::reg::get_string(r"Software\Valve\Steam", "SteamPath").map(|p| PathBuf::from(p.replace('/', "\\"))) else { return };
     let main = root.join("steamapps");
     let mut dirs: Vec<PathBuf> = std::fs::read_to_string(main.join("libraryfolders.vdf")).map(|t| libraries(&t)).unwrap_or_default().iter().map(|p| PathBuf::from(p).join("steamapps")).collect();
@@ -108,38 +135,36 @@ fn watch_steam() {
     let mut hs = Vec::new();
     for d in &dirs {
         let w = crate::wide::to_wide_z(&d.to_string_lossy());
-        // SAFETY: the path lives for the call; the handles are used on this thread until the program ends.
+        // SAFETY: the path lives for the call; `Changes` closes the handles.
         if let Ok(h) = unsafe { FindFirstChangeNotificationW(PCWSTR(w.as_ptr()), false, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE) } {
-            hs.push(h);
+            hs.push(Changes(h));
         }
     }
     if hs.is_empty() {
         return;
     }
-    let all: Vec<HANDLE> = hs.iter().map(|h| HANDLE(h.0)).collect();
+    let all: Vec<HANDLE> = hs.iter().map(|h| h.0).chain([stop.handle()]).collect();
     let mut t = Games::default();
     t.look(&games(&dirs), 0);
     let mut running = false;
     loop {
-        // SAFETY: valid change handles, at most 16.
+        // SAFETY: valid handles: at most 16 for changes, and the one of the owner.
         let r = unsafe { WaitForMultipleObjects(&all, false, if running { 2000 } else { INFINITE }) };
         if r != WAIT_TIMEOUT {
             let i = r.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
             // SAFETY: as above.
-            if hs.get(i).is_none_or(|h| unsafe { FindNextChangeNotification(*h) }.is_err()) {
+            if hs.get(i).is_none_or(|h| unsafe { FindNextChangeNotification(h.0) }.is_err()) {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(300));
+            if stop.wait(300) {
+                return;
+            }
         }
         // SAFETY: no arguments.
         let now = unsafe { GetTickCount64() };
         let news = t.look(&games(&dirs), now);
         let state = t.now(now);
         running = state.is_some();
-        if !ON.load(Ordering::Relaxed) {
-            island_host::retract(ID_STEAM);
-            continue;
-        }
         let mut alert = None;
         let mut act = None;
         for n in news {
@@ -160,7 +185,7 @@ fn watch_steam() {
                 News::Stopped => island_host::retract(ID_STEAM),
             }
         }
-        put(&STEAM, state.clone().filter(|_| ON.load(Ordering::Relaxed)).map(|(g, n, part)| (g.name, n, part)));
+        put(&STEAM, state.clone().map(|(g, n, part)| (g.name, n, part)));
         if let (Some((_, n, _)), Ok(None)) = (&state, NOW.lock().map(|g| g.clone())) {
             note_speed(n.speed);
         }
@@ -182,27 +207,30 @@ fn watch_steam() {
     }
 }
 
-fn watch() {
+fn watch(stop: &Stop) {
     let Some(dir) = folder() else { return };
     let w = crate::wide::to_wide_z(&dir.to_string_lossy());
-    // SAFETY: the path lives for the call; the handle is used on this thread until the program ends.
+    // SAFETY: the path lives for the call; `Changes` closes the handle.
     let Ok(h) = (unsafe { FindFirstChangeNotificationW(PCWSTR(w.as_ptr()), false, FILE_NOTIFY_CHANGE_FILE_NAME) }) else {
         crate::log::log("downloads: the Downloads folder can't be watched");
         return;
     };
+    let h = Changes(h);
     let mut t = Tracker::default();
     t.look(&list(&dir), 0);
     let mut running = false;
     loop {
-        // SAFETY: valid change handle.
-        let r = unsafe { WaitForSingleObject(HANDLE(h.0), if running { 1000 } else { INFINITE }) };
+        // SAFETY: valid handles.
+        let r = unsafe { WaitForMultipleObjects(&[h.0, stop.handle()], false, if running { 1000 } else { INFINITE }) };
         if r == WAIT_OBJECT_0 {
             // SAFETY: as above.
-            if unsafe { FindNextChangeNotification(h) }.is_err() {
+            if unsafe { FindNextChangeNotification(h.0) }.is_err() {
                 return;
             }
             // Browsers create and rename several files at once.
-            std::thread::sleep(std::time::Duration::from_millis(200));
+            if stop.wait(200) {
+                return;
+            }
         } else if r != WAIT_TIMEOUT {
             return;
         }
@@ -211,10 +239,6 @@ fn watch() {
         let news = t.look(&list(&dir), now);
         let state = t.now(now);
         running = state.is_some();
-        if !ON.load(Ordering::Relaxed) {
-            island_host::retract(ID);
-            continue;
-        }
         put(&NOW, state.clone());
         if let Some(s) = &state {
             note_speed(s.speed + STEAM.lock().map_or(0.0, |g| g.as_ref().map_or(0.0, |s| s.1.speed)));
