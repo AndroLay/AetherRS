@@ -3,7 +3,6 @@
 //! category; Backspace deletes a letter; Esc clears the search, then closes. Enter or a click copies the emoji, gives
 //! the focus back to the previous window and sends Ctrl+V. A click outside or the same shortcut closes the panel.
 //! Glyphs are drawn in color by Direct2D with Segoe UI Emoji; without a target GDI draws them in one color.
-use super::cliphist_ui::{clp_send_ctrl_v, clp_set_clipboard};
 use super::emoji_data::{EmoItem, EMO_CATS, EMO_ITEMS};
 use super::prelude::*;
 use std::cell::RefCell;
@@ -24,10 +23,6 @@ const EMO_TAB_H: i32 = 40;
 const EMO_GRID_Y: i32 = EMO_HEAD + EMO_TAB_H;
 const EMO_W: i32 = EMO_PAD * 2 + EMO_COLS as i32 * EMO_CELL;
 const EMO_H: i32 = EMO_GRID_Y + EMO_ROWS as i32 * EMO_CELL + EMO_PAD;
-/// Pause before Ctrl+V is sent, as in the clipboard panel.
-const EMO_PASTE_MS: u32 = 120;
-/// Id of the timer (without a window) that sends Ctrl+V.
-const EMO_PASTE_ID: usize = 0x5C51;
 /// COLORREF values (0x00BBGGRR), the same as in the clipboard panel.
 const EMO_BG: u32 = 0x0020_2020;
 const EMO_SEL: u32 = 0x00D4_7800;
@@ -250,25 +245,9 @@ fn emo_pick(pos: usize) {
     let Some(item) = items.get(pos) else {
         return;
     };
-    if clp_set_clipboard(item.ch) {
-        let prev = EMO_PREV.get();
-        if !prev.0.is_null() {
-            // SAFETY: the panel is in the foreground, so the shell may move the focus to the target window.
-            let _ = unsafe { SetForegroundWindow(prev) };
-        }
-        emo_close();
-        // SAFETY: a timer without a window; its callback runs from the shell thread's message queue.
-        unsafe { SetTimer(None, EMO_PASTE_ID, EMO_PASTE_MS, Some(emo_paste_timer)) };
-        return;
-    }
+    // Both need the panel in the foreground: only then may the shell give the focus to the other window.
+    crate::features::clipboard::paste_text(item.ch, EMO_PREV.get());
     emo_close();
-}
-
-/// One-time timer callback: stops the timer, then sends Ctrl+V.
-unsafe extern "system" fn emo_paste_timer(_h: HWND, _m: u32, id: usize, _t: u32) {
-    // SAFETY: id is the timer set by emo_pick.
-    let _ = unsafe { KillTimer(None, id) };
-    clp_send_ctrl_v();
 }
 
 /// The panel's window procedure: drawing, arrows/Enter/Esc, clicks, and closing when it loses the focus.

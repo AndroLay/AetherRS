@@ -156,6 +156,13 @@ fn hk_packaged_exe(pfn: &str, app_id: &str) -> Option<String> {
     hk_manifest_app(&hk_package_dir(pfn)?, app_id)
 }
 
+/// The program of a packaged app with full trust, with its folder.
+pub fn packaged_exe_path(pfn: &str, app_id: &str) -> Option<String> {
+    let dir = hk_package_dir(pfn)?;
+    let exe = hk_manifest_app(&dir, app_id)?;
+    Some(format!("{dir}\\{}", exe.replace('/', "\\")))
+}
+
 /// Win+G. Windows leaves this shortcut to Explorer. Checks current-user registration, Windows
 /// GameDVR/GameBar enabled keys, and staged packages; launches via official `ms-gamebar:` protocol
 /// first (with AUMID activation fallback) and never reports false readiness.
@@ -1693,7 +1700,7 @@ const HK_DOCK: i32 = 16;
 const HK_COLOR: i32 = 17;
 const HK_INFO: i32 = 18;
 const HK_SHOT_WIN: i32 = 19; // Alt+PrtScn: capture the active window
-const HK_CLIP: i32 = 20; // Win+V: clipboard history panel (cliphist_ui)
+const HK_CLIP: i32 = 20; // Win+V: clipboard history (features/clipboard)
 const HK_PASTE_PLAIN: i32 = 28; // Win+Shift+V: paste current clipboard as plain text (C2)
 const HK_EMOJI: i32 = 21; // Win+. and Win+;: emoji panel (emoji_ui)
 const HK_TILEALL: i32 = 22; // Win+Alt+T: tile all windows in a grid (snap.rs)
@@ -1853,7 +1860,7 @@ pub fn hotkeys_start() {
     if msg.0.is_null() {
         return;
     }
-    super::cliphist::ch_start(msg);
+    crate::features::clipboard::start(msg);
     let mut t = hk_build();
     let mut ok = 0usize;
     let mut taken = String::new();
@@ -1897,7 +1904,7 @@ pub fn hotkeys_stop() {
     if msg.0.is_null() {
         return;
     }
-    super::cliphist::ch_stop(msg);
+    crate::features::clipboard::stop(msg);
     {
         let mut t = HK_TABLE.borrow_mut();
         for (i, slot) in t.iter_mut().enumerate() {
@@ -2037,10 +2044,10 @@ fn run_def(def: HkDef) {
             hk_color_filter();
         }
         HK_CLIP => {
-            super::cliphist_ui::clp_toggle();
+            crate::features::clipboard::toggle();
         }
         HK_PASTE_PLAIN => {
-            super::cliphist::ch_paste_plain_text_now();
+            crate::features::clipboard::paste_plain();
         }
         HK_EMOJI => {
             super::emoji_ui::emo_toggle();

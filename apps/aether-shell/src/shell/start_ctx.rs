@@ -1,15 +1,17 @@
-//! The right-click menu of Start's programs: AetherRS's commands at the top, then "More options" with the original
-//! shell menu.
+//! The right-click menu of Start's programs: Open, "More options" with what Windows and other apps offer, then
+//! AetherRS's own commands.
 //! Commands: Open, Run as administrator, Pin to/Unpin from Start, Pin to/Unpin from taskbar, Open file location, Copy
 //! path, App settings, Uninstall. The shell's own verbs (runas, opencontainer, uninstall) are used when there are
-//! any. Explorer's pin verbs are removed from the submenu, because they pin to Explorer's taskbar and Start, not to
-//! AetherRS.
+//! any. Removed from the submenu: Explorer's pin verbs, because they pin to Explorer's taskbar and Start, not to
+//! AetherRS, and what the menu itself already has.
 
 use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
     KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_SAM_FLAGS, RRF_RT_REG_SZ,
 };
-use windows::Win32::UI::Shell::{IContextMenu, ShellExecuteW, GCS_VERBW};
+use windows::Win32::UI::Shell::ShellExecuteW;
+
+use aether_shell_core::menu_link::Entry;
 
 use super::prelude::*;
 
@@ -45,6 +47,12 @@ pub struct CtxApp {
     tasks: Vec<super::jumptasks::Task>,
 }
 
+impl CtxApp {
+    fn can_admin(&self, sv: &ShellVerbs) -> bool {
+        if self.packaged { super::elevate::packaged_program(&self.ident).is_some() } else { sv.runas != 0 || !self.exe.is_empty() }
+    }
+}
+
 pub fn ctx_app(parsing: &str, file_hit: bool) -> CtxApp {
     let ident = ident_from_parsing(parsing);
     let packaged = ident.contains('!') && !ident.contains('\\');
@@ -65,56 +73,27 @@ pub fn ctx_app(parsing: &str, file_hit: bool) -> CtxApp {
     if exe.is_empty() && (ident.contains('\\') || ident.contains('/')) {
         exe = ident.clone();
     }
-    let tasks = if file_hit { Vec::new() } else { super::jumptasks::of(&ident) };
+    let tasks = if file_hit { Vec::new() } else { super::jumptasks::without_own_admin(super::jumptasks::of(&ident), &exe) };
     jump_list_load(if file_hit { "" } else { &ident });
     CtxApp { ident, name, exe, packaged, is_file: file_hit, tasks }
 }
 
-fn verb_of(cm: &IContextMenu, id: u32) -> String {
-    let mut buf = [0u16; 128];
-    // SAFETY: GCS_VERBW writes a UTF-16 string to buf (pszname is a PSTR for both variants).
-    let ok = unsafe {
-        cm.GetCommandString(
-            (id - 1) as usize,
-            GCS_VERBW,
-            None,
-            windows::core::PSTR(buf.as_mut_ptr() as *mut u8),
-            buf.len() as u32,
-        )
-    }
-    .is_ok();
-    if !ok {
-        return String::new();
-    }
-    let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..n]).to_ascii_lowercase()
-}
-
-/// Note the verbs we use, then remove Explorer's pin verbs from `sub`.
-pub fn scan_shell_menu(sub: HMENU, cm: &IContextMenu) -> ShellVerbs {
+/// Notes the commands we use, then removes them and Explorer's pin commands: each command is there once.
+pub fn take_own_verbs(entries: &mut Vec<Entry>, is_file: bool) -> ShellVerbs {
     let mut sv = ShellVerbs::default();
-    // SAFETY: sub is a valid menu filled by QueryContextMenu.
-    let n = unsafe { GetMenuItemCount(Some(sub)) };
-    let mut i = n - 1;
-    while i >= 0 {
-        // SAFETY: the index is in range.
-        let id = unsafe { GetMenuItemID(sub, i) };
-        if id != u32::MAX && id >= 1 && id <= 0x7FFF {
-            let v = verb_of(cm, id);
-            match v.as_str() {
-                "runas" => sv.runas = id,
-                "opencontainer" | "openfilelocation" => sv.location = id,
-                "uninstall" => sv.uninstall = id,
-                "pintohome" | "taskbarpin" | "taskbarunpin" | "pintostartscreen" | "unpinfromstartscreen" | "pintostart"
-                | "unpinfromstart" => {
-                    // SAFETY: deletes by position.
-                    let _ = unsafe { DeleteMenu(sub, i as u32, MF_BYPOSITION) };
-                }
-                _ => {}
-            }
+    entries.retain(|e| {
+        match e.verb.as_str() {
+            "runas" => sv.runas = e.id,
+            "opencontainer" | "openfilelocation" => sv.location = e.id,
+            // A setup file has its own, and the menu of a file doesn't offer it.
+            "uninstall" if !is_file => sv.uninstall = e.id,
+            "open" | "pintohome" | "taskbarpin" | "taskbarunpin" | "pintostartscreen" | "unpinfromstartscreen" | "pintostart"
+            | "unpinfromstart" => {}
+            _ => return true,
         }
-        i -= 1;
-    }
+        false
+    });
+    aether_shell_core::menu_link::tidy_lines(entries);
     sv
 }
 
@@ -145,9 +124,21 @@ fn add_first(m: HMENU, own: &[(u32, &str, bool)]) {
     }
 }
 
-/// The main menu. `sub` becomes "More options": the rest of ours first, then what Windows and other apps offer.
+/// The main menu. `sub` becomes "More options" below Open, as in Windows: the rest of ours first, then what Windows
+/// and other apps offer.
 pub fn build_menu(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HMENU>) {
     add(m, ID_OPEN, "Open", true);
+    if let Some(s) = sub {
+        if !app.is_file {
+            // Always there, also for an app whose own menu could not be read.
+            add_first(s, &[(ID_SETTINGS, "App settings", true), (ID_COPY, "Copy path", !app.exe.is_empty() || app.packaged)]);
+        }
+        // SAFETY: s becomes owned by m after AppendMenuW (destroyed with m).
+        if unsafe { GetMenuItemCount(Some(s)) } > 0 {
+            let _ = unsafe { crate::lang::AppendMenuW(m, MF_POPUP, s.0 as usize, w!("More options")) };
+        }
+    }
+    sep(m);
     if !app.tasks.is_empty() || !JL_NAMES.borrow().is_empty() {
         // Names of the app and of files: never translated, and "&" is no shortcut key.
         let _own = crate::lang::raw();
@@ -155,7 +146,9 @@ pub fn build_menu(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HMENU>) {
             add(m, ID_TASK + i as u32, &t.name.replace('&', "&&"), true);
         }
         if !JL_NAMES.borrow().is_empty() {
-            sep(m);
+            if !app.tasks.is_empty() {
+                sep(m);
+            }
             for (i, n) in JL_NAMES.borrow().iter().enumerate() {
                 add(m, ID_RECENT + i as u32, &n.replace('&', "&&"), true);
             }
@@ -163,11 +156,13 @@ pub fn build_menu(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HMENU>) {
         sep(m);
     }
     if app.is_file {
+        if sv.runas != 0 {
+            add(m, ID_ADMIN, "Run as administrator", true);
+        }
         add(m, ID_LOC, "Open file location", true);
         add(m, ID_COPY, "Copy path", true);
     } else {
-        let can_admin = sv.runas != 0 || (!app.packaged && !app.exe.is_empty());
-        add(m, ID_ADMIN, "Run as administrator", can_admin);
+        add(m, ID_ADMIN, "Run as administrator", app.can_admin(sv));
         sep(m);
         let (in_start, in_task) = ident_pin_state(&app.ident);
         add(m, ID_PIN_START, if in_start { "Unpin from Start" } else { "Pin to Start" }, true);
@@ -176,19 +171,6 @@ pub fn build_menu(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HMENU>) {
         let can_loc = sv.location != 0 || !app.exe.is_empty();
         add(m, ID_LOC, "Open file location", can_loc);
         add(m, ID_UNINST, "Uninstall", true);
-        // Always there, also for an app whose own menu could not be read.
-        let own = [(ID_SETTINGS, "App settings", true), (ID_COPY, "Copy path", !app.exe.is_empty() || app.packaged)];
-        match sub {
-            Some(s) => add_first(s, &own),
-            None => own.iter().for_each(|(id, t, on)| add(m, *id, t, *on)),
-        }
-    }
-    if let Some(s) = sub {
-        // SAFETY: s becomes owned by m after AppendMenuW (destroyed with m).
-        if unsafe { GetMenuItemCount(Some(s)) } > 0 {
-            sep(m);
-            let _ = unsafe { crate::lang::AppendMenuW(m, MF_POPUP, s.0 as usize, w!("More options")) };
-        }
     }
 }
 
@@ -211,7 +193,7 @@ fn exec(verb: &str, file: &str, params: &str) -> bool {
 }
 
 /// Runs an AetherRS command. False when `cmd` isn't one of this menu. `invoke_shell(id)` runs a shell command (ids
-/// from 1) through the caller's IContextMenu.
+/// from 1) through the menu helper.
 pub fn run(cmd: u32, app: &CtxApp, parsing: &str, sv: &ShellVerbs, invoke_shell: &mut dyn FnMut(u32)) -> bool {
     match cmd {
         c if (ID_TASK..ID_TASK + app.tasks.len() as u32).contains(&c) => {
@@ -231,7 +213,9 @@ pub fn run(cmd: u32, app: &CtxApp, parsing: &str, sv: &ShellVerbs, invoke_shell:
         }
         ID_ADMIN => {
             panel_close();
-            if sv.runas != 0 {
+            if app.packaged {
+                super::elevate::packaged(&app.ident, &app.name);
+            } else if sv.runas != 0 {
                 super::elevate::item(parsing, &app.name, &app.exe);
             } else if !app.exe.is_empty() {
                 super::elevate::file(&app.exe, "");
@@ -260,7 +244,7 @@ pub fn run(cmd: u32, app: &CtxApp, parsing: &str, sv: &ShellVerbs, invoke_shell:
         }
         ID_COPY => {
             let text = if app.exe.is_empty() { app.ident.clone() } else { app.exe.clone() };
-            copy_text_clip(&text);
+            aether_core::clipboard::set_text(MSG.get(), &text);
         }
         ID_SETTINGS => {
             panel_close();
@@ -295,29 +279,10 @@ fn uninstall(app: &CtxApp, sv: &ShellVerbs, invoke_shell: &mut dyn FnMut(u32)) {
     if r != IDYES {
         return;
     }
-    let (file, params) = split_cmdline(&cmdline);
+    let (file, params) = aether_core::proc::split_command(&cmdline);
     log(&format!("start: uninstall {}", app.name));
     if !exec("open", &file, &params) {
         pan_uri("ms-settings:appsfeatures");
-    }
-}
-
-/// Splits an UninstallString into program and arguments.
-fn split_cmdline(s: &str) -> (String, String) {
-    let s = s.trim();
-    if let Some(rest) = s.strip_prefix('"') {
-        if let Some(end) = rest.find('"') {
-            return (rest[..end].to_string(), rest[end + 1..].trim().to_string());
-        }
-    }
-    let low = s.to_ascii_lowercase();
-    if let Some(p) = low.find(".exe") {
-        let e = p + 4;
-        return (s[..e].to_string(), s[e..].trim().to_string());
-    }
-    match s.split_once(' ') {
-        Some((a, b)) => (a.to_string(), b.trim().to_string()),
-        None => (s.to_string(), String::new()),
     }
 }
 
@@ -407,26 +372,3 @@ fn find_uninstall(name: &str, exe: &str) -> Option<String> {
     prefix_hit
 }
 
-/// Copies text to the clipboard (CF_UNICODETEXT).
-fn copy_text_clip(text: &str) {
-    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-    use windows::Win32::System::Ole::CF_UNICODETEXT;
-    let w = to_wide_z(text);
-    // SAFETY: global memory is filled and handed to the clipboard; the clipboard is closed also on failure.
-    unsafe {
-        if OpenClipboard(None).is_err() {
-            return;
-        }
-        let _ = EmptyClipboard();
-        if let Ok(h) = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2) {
-            let p = GlobalLock(h) as *mut u16;
-            if !p.is_null() {
-                std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
-                let _ = GlobalUnlock(h);
-                let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(h.0)));
-            }
-        }
-        let _ = CloseClipboard();
-    }
-}

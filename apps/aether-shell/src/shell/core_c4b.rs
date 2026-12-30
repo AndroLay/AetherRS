@@ -1,5 +1,6 @@
 //! The shell's timers, the Windows key, messages, start and end.
 use super::prelude::*;
+use super::hooks::arm_clock;
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 use windows::Win32::System::SystemServices::{
@@ -50,6 +51,21 @@ pub fn clock_refresh_now() {
     notch_invalidate();
 }
 
+/// Nobody can see the desktop, or somebody is back: stops and starts what looks at the windows and the mouse.
+fn away_changed(away: bool) {
+    if away {
+        kill_timer(T_FGPOLL);
+        kill_timer(super::state::T_SNAP_HOVER);
+        return;
+    }
+    super::core_c1::apply_effective_power_policy(); // T_FGPOLL
+    if SHELL_MODE.get() {
+        super::snap::snap_hover_wake();
+        super::core_c1::set_timer_loose(super::state::T_SNAP_HOVER, 140, 40);
+    }
+    update_foreground(true);
+}
+
 /// Handles WM_TIMER. `id` = a T_* value (i32).
 pub fn on_timer(id: i32) {
     match id {
@@ -87,6 +103,10 @@ pub fn on_timer(id: i32) {
                 super::net_watch::on_change(was_net);
             }
             ch = battery_update() || ch;
+            if super::away::memory_got_low() {
+                log("memory is running out: giving back what is not needed now");
+                set_timer(T_TRIM, 1);
+            }
             volume_attach();
             ch = ch || v != VOL.get() || mu != MUTE.get();
             if had != HAS_BAT.get() || (was_net == NET_BOTH) != (NET.get() == NET_BOTH) {
@@ -990,11 +1010,11 @@ pub fn shutdown_app() {
     resume_native_start_processes();
     notch_destroy();
     super::popups::end();
-    for p in PILLS.borrow_mut().iter_mut() {
-        if !p.h.0.is_null() {
-            let _ = unsafe { DestroyWindow(p.h) };
-            p.h = HWND(std::ptr::null_mut());
-        }
+    // Taken out first: a window that goes sends messages, and their handlers look at PILLS.
+    let pills: Vec<HWND> = PILLS.borrow_mut().iter_mut().map(|p| std::mem::take(&mut p.h)).collect();
+    for h in pills.into_iter().filter(|h| !h.0.is_null()) {
+        // SAFETY: a window of this thread, no longer in PILLS.
+        let _ = unsafe { DestroyWindow(h) };
     }
     if !PAN.get().0.is_null() {
         PANEL_OPEN.set(-1); // -1 first: WM_ACTIVATE then doesn't call panel_close
@@ -1424,9 +1444,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             return LRESULT(0);
         }
-        super::cliphist::WM_CLIPBOARDUPDATE => {
-            // Clipboard history (Win+V): keep the text that was just copied (cliphist.rs)
-            super::cliphist::ch_on_update();
+        WM_CLIPBOARDUPDATE => {
+            crate::features::clipboard::changed();
             return LRESULT(0);
         }
         WM_HOTKEY => {
@@ -1501,8 +1520,17 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
             return LRESULT(0);
         }
+        windows::Win32::UI::WindowsAndMessaging::WM_WTSSESSION_CHANGE => {
+            if let Some(away) = super::hooks::on_away(m, wp, lp) {
+                away_changed(away);
+            }
+            return LRESULT(0);
+        }
         WM_POWERBROADCAST => {
             let ev = wp.0 as u32;
+            if let Some(away) = super::hooks::on_away(m, wp, lp) {
+                away_changed(away);
+            }
             if ev == PBT_APMRESUMEAUTOMATIC || ev == PBT_APMRESUMESUSPEND {
                 hide_native_taskbar();
                 deactivate_native_start_processes();
@@ -1567,7 +1595,14 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             super::hotkeys::show_waiting_toasts();
             return LRESULT(0);
         }
+        WM_W12_CLIP => {
+            crate::features::clipboard::arrived();
+            return LRESULT(0);
+        }
         WM_W12_PRINTER_UPD => {
+            if super::printer_tray::on_update(wp) {
+                return LRESULT(0);
+            }
             relayout();
             invalidate_pills(true, false);
             return LRESULT(0);
@@ -1799,39 +1834,57 @@ fn hwnd_or_null(r: windows::core::Result<HWND>) -> HWND {
 // The entry point.
 // ---------------------------------------------------------------------------
 
-/// Register every full-shell runtime dispatch hook (called once at `aethershell.exe` startup).
-fn register_full_shell_hooks() {
-    use super::hooks;
-    hooks::H_SHELL_OPEN.set(super::hotkeys::shell_open);
-    hooks::H_ACTIVATE_WIN.set(super::core_c3::activate_window);
-    hooks::H_RELAYOUT.set(super::core_c2::relayout);
-    hooks::H_CREATE_PILL.set(super::core_c4::create_pill);
-    hooks::H_RENDER_PILL.set(super::core_c2::render_pill);
-    hooks::H_RESERVED.set(super::core_c2::reserved);
-    hooks::H_RESERVED_SIDES.set(super::core_c2::reserved_sides);
-    hooks::H_BAR_H.set(super::core_c2::bar_h);
-    hooks::H_MICA_LOAD.set(super::core_c2::mica_load);
-    hooks::H_MEDIA_APPLY.set(super::core_c2::media_apply);
-    hooks::H_PANEL_TOGGLE.set(super::panel::panel_toggle);
-    hooks::H_HK_TOAST.set(super::hotkeys::hk_toast);
-    hooks::H_WALLAPPS_LIVE.set(super::wallapps::wallapps_live_here);
-    hooks::H_ACTION_RUN.set(super::hotkeys::action_run);
-    hooks::H_APP_MENU.set(super::core_c3b::app_menu);
-    hooks::H_WINX_MENU.set(super::winx::winx_menu);
-    hooks::H_RAD_BT_GET.set(|| super::qs::RAD_BT.get());
-    hooks::H_RAD_START.set(super::qs::rad_start);
-    hooks::H_TOGGLE_DARK.set(|| {
-        super::qs::QS_DARK.set(super::theme_fade::dark_now().0);
-        super::qs::qs_toggle_dark();
-    });
-    hooks::H_BAR_HIDE_GET.set(|| super::barhide::BAR_HIDE.get());
-    hooks::H_BAR_HIDE_SET.set(|v| super::barhide::BAR_HIDE.set(v));
-    hooks::H_BAT_HIST_NOTE.set(super::flyout::bat_hist_note);
-    hooks::H_INVALIDATE_PILLS.set(super::core_c2::invalidate_pills);
-    hooks::H_MAIN_MENU.set(super::core_c3b::main_menu);
-    hooks::H_TRACK_MENU.set(super::core_c3::track_menu);
-    hooks::H_BAR_LIVE.set(super::widgets::bar_live);
-    hooks::H_TB_HOOKS.set(hooks::TaskbarHooks {
+/// What the parts in `aether-shell-rt` call in the full shell.
+static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
+    shell: super::hooks::ShellCalls {
+        shell_open: super::hotkeys::shell_open,
+        activate_window: super::core_c3::activate_window,
+        relayout: super::core_c2::relayout,
+        create_pill: super::core_c4::create_pill,
+        render_pill: super::core_c2::render_pill,
+        reserved: super::core_c2::reserved,
+        reserved_sides: super::core_c2::reserved_sides,
+        bar_h: super::core_c2::bar_h,
+        mica_load: super::core_c2::mica_load,
+        media_apply: super::core_c2::media_apply,
+        panel_toggle: super::panel::panel_toggle,
+        hk_toast: super::hotkeys::hk_toast,
+        wallapps_live_here: super::wallapps::wallapps_live_here,
+        action_run: super::hotkeys::action_run,
+        app_menu: super::core_c3b::app_menu,
+        winx_menu: super::winx::winx_menu,
+        rad_bt_get: || super::qs::RAD_BT.get(),
+        rad_start: super::qs::rad_start,
+        toggle_dark: || {
+            super::qs::QS_DARK.set(super::theme_fade::dark_now().0);
+            super::qs::qs_toggle_dark();
+        },
+        bar_hide_get: || super::barhide::BAR_HIDE.get(),
+        bar_hide_set: |v| super::barhide::BAR_HIDE.set(v),
+        kbd_shown: super::kbd::shown,
+        balloon_click: super::compat::balloon_click,
+        printer_click: super::printer_tray::on_notif_click,
+        button_hidden: super::compat::button_hidden,
+        all_progress: super::compat::all_progress,
+        program_path: super::compat::program_path,
+        app_name_of: super::compat::app_name_of,
+        reload_icons: super::icon_worker::reload_icons_full,
+        power_saver_set: super::uwp_watch::set_power_saver,
+        wall_flags_set: |sync, apps| {
+            super::slideshow::WALL_SYNC.store(sync, std::sync::atomic::Ordering::Relaxed);
+            super::wallapps::WALLPAPER_APPS.store(apps, std::sync::atomic::Ordering::Relaxed);
+        },
+        pack_icon: super::pack::icon,
+        pack_frame_fallback: super::pack::frame_fallback,
+        desk_menu_close: super::desk_menu_ui::desk_menu_close,
+        slideshow_current: super::slideshow::slideshow_current,
+        bat_hist_note: super::flyout::bat_hist_note,
+        invalidate_pills: super::core_c2::invalidate_pills,
+        main_menu: super::core_c3b::main_menu,
+        track_menu: super::core_c3::track_menu,
+        bar_live: super::widgets::bar_live,
+    },
+    taskbar: super::hooks::TaskbarHooks {
         bar_on: super::core_c2::bar_on,
         tray_w: super::core_c2::tray_w,
         along: super::core_c2::along,
@@ -1848,32 +1901,15 @@ fn register_full_shell_hooks() {
         draw_task_view: super::core_c2::draw_task_view,
         bar_rect: super::core_c2::pill_bar_rect,
         draw_part: super::core_c2::draw_part_alone,
-    });
-    hooks::H_KBD_SHOWN.set(super::kbd::shown);
-    hooks::H_BALLOON_CLICK.set(super::compat::balloon_click);
-    hooks::H_PRINTER_CLICK.set(super::printer_tray::on_notif_click);
-    hooks::H_BUTTON_HIDDEN.set(super::compat::button_hidden);
-    hooks::H_ALL_PROGRESS.set(super::compat::all_progress);
-    hooks::H_PROGRAM_PATH.set(super::compat::program_path);
-    hooks::H_APP_NAME_OF.set(super::compat::app_name_of);
-    hooks::H_RELOAD_ICONS.set(super::icon_worker::reload_icons_full);
-    hooks::H_POWER_SAVER_SET.set(super::uwp_watch::set_power_saver);
-    hooks::H_WALL_FLAGS_SET.set(|sync, apps| {
-        super::slideshow::WALL_SYNC.store(sync, std::sync::atomic::Ordering::Relaxed);
-        super::wallapps::WALLPAPER_APPS.store(apps, std::sync::atomic::Ordering::Relaxed);
-    });
-    hooks::H_PACK_ICON.set(super::pack::icon);
-    hooks::H_PACK_FRAME.set(super::pack::frame_fallback);
-    hooks::H_DESK_MENU_CLOSE.set(super::desk_menu_ui::desk_menu_close);
-    hooks::H_SLIDESHOW_CURRENT.set(super::slideshow::slideshow_current);
-    super::notch::register_island_hooks();
-    super::widgets::register_widgets_hooks();
-}
+    },
+    notch: super::notch::NOTCH_CALLS,
+    widgets: super::widgets::WIDGET_CALLS,
+};
 
 /// The shell's entry point. The exit code: 0 = done, or the command was passed to a running instance; 1 = it couldn't
 /// start, or no shell is running (diag); 2 = invalid --diag-cycle arguments.
 pub fn w_win_main() -> i32 {
-    register_full_shell_hooks();
+    super::hooks::install(&SHELL_CALLS);
     crate::addons::set_notify_hook(|app, title, body, t| {
         crate::shell::notif_worker::push(crate::shell::prelude::NtNotif {
             app: app.to_string(),
@@ -2106,6 +2142,7 @@ pub fn w_win_main() -> i32 {
     // in create_pill.
     reg_class(w!("AetherRSShellMsg"), Some(msg_proc), WNDCLASS_STYLES(0), false);
     crate::features::tray::register_classes();
+    crate::features::clipboard::register_class();
     reg_class(w!("AetherRSShellAnim"), Some(anim_wnd_proc), WNDCLASS_STYLES(0), true);
     reg_class(w!("AetherRSShellGlow"), Some(glow_proc), WNDCLASS_STYLES(0), true);
     reg_class(w!("AetherRSShellPanel"), Some(panel_proc), WNDCLASS_STYLES(0), true);
@@ -2280,6 +2317,7 @@ pub fn w_win_main() -> i32 {
     notch_create();
     super::popups::reload();
     arm_clock();
+    super::away::watch(MSG.get());
 
     // timers (coalesced via SetCoalescableTimer to keep 5-min idle CPU <= 0.25% and Ring 2 off = 0 overhead).
     let ring2_on = NOTCH_ON.get() || WIDGETS.get();

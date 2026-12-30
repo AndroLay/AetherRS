@@ -2,6 +2,7 @@
 //! Shared standalone-safe surface modules live in `aether_shell_rt` (Layer 1) and are re-exported here.
 pub use aether_shell_core::{cal_oauth, qs_link, qs_ops};
 pub use aether_shell_rt::{
+    away,
     base_prelude, cal_sync, core_c1, defender_watch, hooks, island_host, lyrics,
     media_worker, mica_base, monitors, nightlight, notch, notif_worker, pill_state, popups,
     shell_downloads as downloads, shell_gfx_base, standalone, starting, state, sys_metrics,
@@ -34,8 +35,6 @@ pub mod hotkeys;
 pub mod shot_area;
 pub mod screen_rec;
 pub mod rec_encode;
-pub mod cliphist;
-pub mod cliphist_ui;
 pub mod emoji_data;
 pub mod emoji_ui;
 pub mod snap;
@@ -43,6 +42,8 @@ pub mod tiling;
 pub mod run_mode;
 pub mod winx;
 pub mod elevate;
+pub(crate) use aether_shell_core::foreign_menu;
+pub mod other_windows;
 pub mod overlay;
 pub mod tasks_ui;
 pub mod tb_preview;

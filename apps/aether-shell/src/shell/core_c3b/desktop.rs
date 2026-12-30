@@ -279,6 +279,8 @@ pub fn shell_mode_start() {
     if unsafe { GetShellWindow() } != desk {
         // Without this line a SetShellWindow failure is invisible from outside.
         log("shell: GetShellWindow is not the AetherRS desktop window (SetShellWindow failed)");
+        // Another shell window is still there, for example the one of the AetherRS that has just been replaced.
+        super::uwp_host::claim_shell_window_later();
     } else {
         super::compat_desktop::publish(desk);
         if super::prelude::ini_int("shell", "uwphost", 1) != 0 {
@@ -738,8 +740,14 @@ pub fn shell_key_ex(vk: i32, mods: u32) {
             crate::shell::notch::notch_hotkey();
         }
         0x58 => winx_menu(None),            // Win+X
-        0x56 => clipboard_history_menu(),   // Win+V
-        0xBE | 0xBA => emoji_picker_menu(), // Win+. / Win+;
+        0x56 => {
+            crate::shell::desk_menu_ui::desk_menu_close();
+            crate::features::clipboard::toggle(); // Win+V
+        }
+        0xBE | 0xBA => {
+            crate::shell::desk_menu_ui::desk_menu_close();
+            crate::shell::emoji_ui::emo_toggle(); // Win+. / Win+;
+        }
         0x5A => super::snap::snap_layout_menu(), // Win+Z: Snap Layouts
         0x50 => shell_open_qs_sub(crate::shell::qs_sub::SUB_PROJECT), // Win+P: Project
         0x4B => shell_open_qs_sub(crate::shell::qs_sub::SUB_PROJECT),    // Win+K: Cast
@@ -886,7 +894,8 @@ pub fn start_pin_toggle_ident(ident: &str) {
             Some(i) => apps[i].spin = top + 1,
             None => {
                 if apps.len() >= MAXAPPS as usize {
-                    return;
+                    drop(apps);
+                    return no_room();
                 }
                 drop(apps);
                 let Some(mut a) = resolve_entry(ident) else {
@@ -905,6 +914,10 @@ pub fn start_pin_toggle_ident(ident: &str) {
     relayout();
 }
 
+fn no_room() {
+    super::hotkeys::hk_toast("There is no room for more pinned apps. Unpin one first", 0xE7BA);
+}
+
 /// Pins to the taskbar or unpins, by identity (Start's menu).
 pub fn taskbar_pin_toggle_ident(ident: &str) {
     if let Some(i) = app_index_by_ident(ident) {
@@ -917,7 +930,7 @@ pub fn taskbar_pin_toggle_ident(ident: &str) {
         return;
     }
     if APPS.borrow().len() >= MAXAPPS as usize {
-        return;
+        return no_room();
     }
     let Some(mut a) = resolve_entry(ident) else {
         log(&format!("taskbar: pinning failed, unknown identity: {ident}"));

@@ -1,31 +1,22 @@
 //! The Start menu's data: the index of programs, all apps, searching, right-click menus and the results' icons.
+use aether_shell_core::menu_link::What;
 use std::ffi::c_void;
 use std::collections::HashSet;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
-use windows::core::PCSTR;
 use windows::Win32::Storage::FileSystem::{GetFileAttributesW, FILE_ATTRIBUTE_DIRECTORY, INVALID_FILE_ATTRIBUTES};
 use windows::Win32::System::Com::{
-    CoFreeUnusedLibraries, CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx,
-    COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
-};
-use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx,
+    COINIT_APARTMENTTHREADED,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
     TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Ole::CF_UNICODETEXT;
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE, CMINVOKECOMMANDINFO,
-    CMINVOKECOMMANDINFOEX, FOLDERID_AppsFolder, IContextMenu, IContextMenu2, IContextMenu3,
-    IEnumShellItems, IShellFolder, IShellItem, IShellItem2, KF_FLAG_DEFAULT, SHBindToParent,
+    BHID_EnumItems, CMF_EXTENDEDVERBS, CMF_NORMAL, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2, KF_FLAG_DEFAULT,
     SHGetKnownFolderItem, SHParseDisplayName, ShellExecuteW, SIGDN_NORMALDISPLAY,
     SIGDN_PARENTRELATIVEPARSING, FOLDERID_CommonPrograms, FOLDERID_Programs, SHCNRF_SOURCE,
     SHChangeNotifyEntry, SHChangeNotifyRegister, SHGetKnownFolderIDList,
@@ -184,9 +175,6 @@ pub static ST_SETTINGS_READY: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(fal
 static ST_SETTING_FIELDS: SyncCell<RefCell<Vec<W12SearchFields>>> = SyncCell::new(RefCell::new(Vec::new()));
 static ST_SETTING_ICONS: SyncCell<RefCell<Vec<(bool, Icon)>>> = SyncCell::new(RefCell::new(Vec::new()));
 pub static ST_APP_SEARCH: SyncCell<RefCell<Vec<StAppSearchFields>>> = SyncCell::new(RefCell::new(Vec::new()));
-/// The handler of the right-click menu that is open (for WM_MENUCHAR/WM_INITMENUPOPUP through HandleMenuMsg).
-pub static ST_CONTEXT_MENU2: SyncCell<RefCell<Option<IContextMenu2>>> = SyncCell::new(RefCell::new(None));
-pub static ST_CONTEXT_MENU3: SyncCell<RefCell<Option<IContextMenu3>>> = SyncCell::new(RefCell::new(None));
 
 // Local catalog of Windows Settings and AetherRS built-in tools/apps (searchable by English or Indonesian keywords).
 const ST_SETTINGS: &[StSetting] = &[
@@ -1006,35 +994,34 @@ const PALETTE_CMDS: &[PaletteCmd] = &[
     PaletteCmd { id: "reload", label: "> Reload AetherRS Shell Configuration", keywords: "reload refresh restart config shell" },
 ];
 
-static AWAKE_UNTIL_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The thread that keeps the PC awake waits on the other end. Dropping this lets it end at once.
+static AWAKE: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> = std::sync::Mutex::new(None);
 
-/// Set or clear temporary Keep Awake override via official `SetThreadExecutionState` (`71-16` / `D7`).
+/// Keep the PC and the screen on for `mins` minutes; 0 = back to normal.
 pub fn set_keep_awake_minutes(mins: u32) {
-    use windows::Win32::System::Power::{
-        SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
-    };
+    use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
+    let mut now = AWAKE.lock().unwrap_or_else(|e| e.into_inner());
+    *now = None;
     if mins == 0 {
-        AWAKE_UNTIL_TICK.store(0, std::sync::atomic::Ordering::Relaxed);
-        // SAFETY: standard Win32 execution-state reset.
-        unsafe { let _ = SetThreadExecutionState(ES_CONTINUOUS); }
-        super::popups::message("Keep Awake off — normal sleep restored", 0xE708, false, 2400);
-    } else {
-        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
-        let until = now.saturating_add(mins as u64 * 60_000);
-        AWAKE_UNTIL_TICK.store(until, std::sync::atomic::Ordering::Relaxed);
-        // SAFETY: standard Win32 keep-awake flag on shell thread + auto-expiry thread.
-        unsafe {
-            let _ = SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
-        }
-        super::popups::message(&format!("Keep Awake active for {mins} min"), 0xE706, false, 2800);
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(mins as u64 * 60));
-            if AWAKE_UNTIL_TICK.load(std::sync::atomic::Ordering::Relaxed) == until {
-                AWAKE_UNTIL_TICK.store(0, std::sync::atomic::Ordering::Relaxed);
-                unsafe { let _ = SetThreadExecutionState(ES_CONTINUOUS); }
-            }
-        });
+        return super::popups::message("Keep Awake off \u{2014} normal sleep restored", 0xE708, false, 2400);
     }
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    // The wish belongs to the thread that makes it, so the same one has to take it back.
+    let started = std::thread::Builder::new().name("keep-awake".into()).stack_size(64 * 1024).spawn(move || {
+        // SAFETY: a wish of this thread; it ends with the second call.
+        if unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) }.0 == 0 {
+            log("keep awake: Windows refused");
+        }
+        let _ = rx.recv_timeout(std::time::Duration::from_secs(u64::from(mins) * 60));
+        // SAFETY: see above.
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+        log("keep awake: over, the PC may sleep again");
+    });
+    if started.is_err() {
+        return super::popups::message("Keep Awake could not be turned on", 0xE7BA, true, 4000);
+    }
+    *now = Some(tx);
+    super::popups::message(&format!("Keep Awake active for {mins} min"), 0xE706, false, 2800);
 }
 
 fn run_palette_cmd(id: &str) {
@@ -1051,7 +1038,7 @@ fn run_palette_cmd(id: &str) {
         "settings-net" => { pan_uri("aethersettings.exe --page=network"); }
         "settings-apps" => { pan_uri("aethersettings.exe --page=apps"); }
         "settings-updates" => { pan_uri("aethersettings.exe --page=updates"); }
-        "clipboard" => { super::cliphist_ui::clp_toggle(); }
+        "clipboard" => { crate::features::clipboard::toggle(); }
         "files" => { pan_uri("aetherfiles.exe"); }
         "taskmgr" => { pan_uri("aethertaskmgr.exe"); }
         "cleanup" => { pan_uri("aethercleanup.exe"); }
@@ -1099,32 +1086,6 @@ pub(crate) fn st_hit_name(h: &StHit) -> String {
             .get(h.reference as usize)
             .map(|a| a.name.clone())
             .unwrap_or_default(),
-    }
-}
-
-/// Copies text to the clipboard as CF_UNICODETEXT.
-fn st_copy_clip(text: &str) {
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: clipboard and global memory; the memory is freed when SetClipboardData fails, and the clipboard is
-    // always closed.
-    unsafe {
-        if OpenClipboard(Some(MSG.get())).is_err() {
-            return;
-        }
-        let _ = EmptyClipboard();
-        if let Ok(g) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) {
-            let dst = GlobalLock(g) as *mut u16;
-            let mut ok = false;
-            if !dst.is_null() {
-                std::ptr::copy_nonoverlapping(wide.as_ptr(), dst, wide.len());
-                let _ = GlobalUnlock(g);
-                ok = SetClipboardData(CF_UNICODETEXT.0 as u32, Some(HANDLE(g.0))).is_ok();
-            }
-            if !ok {
-                let _ = GlobalFree(Some(g));
-            }
-        }
-        let _ = CloseClipboard();
     }
 }
 
@@ -1720,7 +1681,7 @@ pub fn st_open_hit(k: i32) {
             // The result without "= " is copied to the clipboard, then Start closes.
             let calc = ST_CALC.borrow().clone();
             let value = st_clip_units(calc.strip_prefix("= ").unwrap_or(calc.as_str()), 63);
-            st_copy_clip(&value);
+            aether_core::clipboard::set_text(MSG.get(), &value);
             panel_close();
         }
         ST_HIT_CMD => {
@@ -1845,25 +1806,13 @@ pub fn st_setting_is_app(index: usize) -> bool {
         .is_some_and(|st| !st.uri.starts_with("ms-settings:"))
 }
 
-/// Menu messages (IContextMenu3, then IContextMenu2) passed on by Start's window procedure. True when handled.
-pub fn start_context_menu_message(_h: HWND, m: u32, wp: WPARAM, lp: LPARAM, result: &mut LRESULT) -> bool {
-    if !matches!(m, WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR) {
-        return false;
+/// Menu messages passed on by Start's window procedure. True when handled.
+pub fn start_context_menu_message(_h: HWND, m: u32, wp: WPARAM, _lp: LPARAM, result: &mut LRESULT) -> bool {
+    let ours = super::foreign_menu::on_message(m, wp);
+    if ours {
+        *result = LRESULT(0);
     }
-    let cm3 = ST_CONTEXT_MENU3.borrow().clone();
-    if let Some(cm3) = cm3 {
-        if unsafe { cm3.HandleMenuMsg2(m, wp, lp, Some(&mut *result as *mut LRESULT)) }.is_ok() {
-            return true;
-        }
-    }
-    let cm2 = ST_CONTEXT_MENU2.borrow().clone();
-    if let Some(cm2) = cm2 {
-        if unsafe { cm2.HandleMenuMsg(m, wp, lp) }.is_ok() {
-            *result = LRESULT(0);
-            return true;
-        }
-    }
-    false
+    ours
 }
 
 /// What a panel id refers to.
@@ -2011,104 +1960,43 @@ fn start_keyboard_context_hit() -> Option<i32> {
     None
 }
 
-/// Shows the shell's right-click menu for `parsing`, then runs the chosen command.
+/// Shows the right-click menu for `parsing`, then runs the chosen command. Ours: Open, as administrator, pin to
+/// Start/taskbar, location, uninstall. "More options" holds what Windows and other programs offer.
 fn start_context_track(owner: HWND, pt: POINT, parsing: &str, file_hit: bool) {
-    let wide = to_wide_z(parsing);
-    let mut pidl: *mut ITEMIDLIST = null_mut();
-    let parsed = unsafe { SHParseDisplayName(pcw(&wide), None::<&IBindCtx>, &mut pidl, 0, None) }.is_ok();
-
-    let mut parent: Option<IShellFolder> = None;
-    let mut context_menu: Option<IContextMenu> = None;
-    if parsed && !pidl.is_null() {
-        let mut child: *mut ITEMIDLIST = null_mut();
-        parent = unsafe {
-            SHBindToParent::<IShellFolder>(pidl as *const ITEMIDLIST, Some(&mut child as *mut *mut ITEMIDLIST))
-        }
-        .ok();
-        if let Some(folder) = parent.as_ref() {
-            if !child.is_null() {
-                let children = [child as *const ITEMIDLIST];
-                context_menu = unsafe { folder.GetUIObjectOf::<IContextMenu>(owner, &children, None) }.ok();
-            }
-        }
-    }
-
-    // AetherRS's menu (Open, as administrator, pin to Start/taskbar, location, uninstall) + "More options" = the shell's menu.
+    // Set first: nothing may open a second menu while the entries of other programs are being read.
+    START_CONTEXT_MENU_OPEN.set(true);
+    let asked = super::foreign_menu::ask(What::Name(parsing.to_string()), CMF_NORMAL | CMF_EXTENDEDVERBS);
     let app = super::start_ctx::ctx_app(parsing, file_hit);
-    let mut menu: Option<HMENU> = None;
-    if let Ok(m) = unsafe { CreatePopupMenu() } {
-        menu = Some(m);
-        let mut sv = super::start_ctx::ShellVerbs::default();
-        let mut sub: Option<HMENU> = None;
-        // Made also without the shell's own entries: ours belong in it as well.
-        if let Ok(sm) = unsafe { CreatePopupMenu() } {
-            if let Some(cm) = context_menu.as_ref() {
-                if unsafe { cm.QueryContextMenu(sm, 0, 1, 0x7FFF, CMF_NORMAL | CMF_EXTENDEDVERBS) }.is_ok() {
-                    sv = super::start_ctx::scan_shell_menu(sm, cm);
-                    *ST_CONTEXT_MENU2.borrow_mut() = cm.cast::<IContextMenu2>().ok();
-                    *ST_CONTEXT_MENU3.borrow_mut() = cm.cast::<IContextMenu3>().ok();
-                }
-            } else {
-                log("start: Windows gave no menu for this entry");
-            }
-            sub = Some(sm);
-        }
-        super::start_ctx::build_menu(m, &app, &sv, sub);
-        if let Some(sm) = sub {
-            // An empty submenu isn't added to m, so it is destroyed here.
-            if unsafe { GetMenuItemCount(Some(sm)) } <= 0 {
-                let _ = unsafe { DestroyMenu(sm) };
-            }
-        }
-        START_CONTEXT_MENU_OPEN.set(true);
-        let _ = unsafe { SetForegroundWindow(owner) };
-        let before = unsafe { GetForegroundWindow() };
-        let flags = TPM_RETURNCMD.0 | TPM_RIGHTBUTTON.0 | TPM_LEFTALIGN.0;
-        let command = track_menu_ex(m, owner, pt, flags) as u32;
-        START_CONTEXT_MENU_OPEN.set(false);
-        *ST_CONTEXT_MENU2.borrow_mut() = None;
-        *ST_CONTEXT_MENU3.borrow_mut() = None;
-
-        let mut invoke_shell = |id: u32| {
-            if let Some(cm) = context_menu.as_ref() {
-                let invoke = CMINVOKECOMMANDINFOEX {
-                    cbSize: std::mem::size_of::<CMINVOKECOMMANDINFOEX>() as u32,
-                    // CMIC_MASK_UNICODE (0x4000) is missing in windows 0.61.
-                    fMask: CMIC_MASK_PTINVOKE | 0x0000_4000,
-                    hwnd: owner,
-                    lpVerb: PCSTR((id - 1) as usize as *const u8),
-                    lpVerbW: PCWSTR((id - 1) as usize as *const u16),
-                    nShow: SW_SHOWNORMAL.0,
-                    ptInvoke: pt,
-                    ..Default::default()
-                };
-                let _ = unsafe {
-                    cm.InvokeCommand(&invoke as *const CMINVOKECOMMANDINFOEX as *const CMINVOKECOMMANDINFO)
-                };
-            }
-        };
-        if command >= 0x9000 {
-            super::start_ctx::run(command, &app, parsing, &sv, &mut invoke_shell);
-        } else if command != 0 {
-            invoke_shell(command);
-            panel_close();
-        } else if before == owner && unsafe { GetForegroundWindow() } != owner && PANEL_OPEN.get() == PN_START {
-            panel_close();
-        }
+    let answer = asked.wait(std::time::Duration::from_millis(2500));
+    let replaced = matches!(answer, Err(super::foreign_menu::NoMenu::Replaced));
+    let (_open, mut others) = answer.ok().unzip();
+    let sv = others.as_mut().map(|v| super::start_ctx::take_own_verbs(v, file_hit)).unwrap_or_default();
+    // Start may have been closed while the entries were read.
+    let still_open = PANEL_OPEN.get() == PN_START && !replaced;
+    // SAFETY: new menus; `sub` belongs to `m` once it is added.
+    let Some((m, sub)) = still_open.then(|| unsafe { CreatePopupMenu().ok().zip(CreatePopupMenu().ok()) }).flatten() else {
+        return START_CONTEXT_MENU_OPEN.set(false);
+    };
+    super::foreign_menu::fill(sub, others.as_deref().unwrap_or_default());
+    super::start_ctx::build_menu(m, &app, &sv, Some(sub));
+    // An empty submenu isn't added to m, so it is destroyed here.
+    if unsafe { GetMenuItemCount(Some(sub)) } <= 0 {
+        let _ = unsafe { DestroyMenu(sub) };
     }
-
-    if let Some(m) = menu {
-        let _ = unsafe { DestroyMenu(m) };
-    }
-    drop(context_menu);
-    drop(parent);
-    if !pidl.is_null() {
-        unsafe { CoTaskMemFree(Some(pidl as *const c_void)) };
-    }
-    if file_hit {
-        // A file's menu loads shell libraries; they are released when the menu closes.
-        unsafe { CoFreeUnusedLibraries() };
-        trim_soon();
+    let _ = unsafe { SetForegroundWindow(owner) };
+    let before = unsafe { GetForegroundWindow() };
+    let flags = TPM_RETURNCMD.0 | TPM_RIGHTBUTTON.0 | TPM_LEFTALIGN.0;
+    let command = track_menu_ex(m, owner, pt, flags) as u32;
+    START_CONTEXT_MENU_OPEN.set(false);
+    let _ = unsafe { DestroyMenu(m) };
+    let mut invoke_shell = |id: u32| super::foreign_menu::run(id, pt);
+    if command >= 0x9000 {
+        super::start_ctx::run(command, &app, parsing, &sv, &mut invoke_shell);
+    } else if command != 0 {
+        invoke_shell(command);
+        panel_close();
+    } else if before == owner && unsafe { GetForegroundWindow() } != owner && PANEL_OPEN.get() == PN_START {
+        panel_close();
     }
 }
 

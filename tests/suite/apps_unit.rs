@@ -443,20 +443,4 @@ fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
         assert_ne!(snapped, (2, 2));
         assert_eq!((snapped.0 - 2).abs() + (snapped.1 - 2).abs(), 1);
     }
-
-    // Verify Win+V clipboard history deduplication, cap, and preview escaping
-    {
-        use aether_rs::shell::winx::{clip_history_push, clip_preview};
-
-        assert_eq!(clip_preview("  Hello\r\n  A & B  "), "Hello A && B");
-        let mut h = Vec::new();
-        clip_history_push(&mut h, "   ".into(), 3);
-        assert!(h.is_empty());
-        clip_history_push(&mut h, "first".into(), 3);
-        clip_history_push(&mut h, "second".into(), 3);
-        clip_history_push(&mut h, "first".into(), 3);
-        assert_eq!(h, vec!["first".to_string(), "second".to_string()]);
-        clip_history_push(&mut h, "third".into(), 2);
-        assert_eq!(h, vec!["third".to_string(), "first".to_string()]);
-    }
 }

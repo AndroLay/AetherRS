@@ -2,4 +2,5 @@
 //! How a feature is built: `docs/decisions/0001-features-in-the-shell.md`.
 #![deny(dead_code, unused_imports, unused_variables)]
 
+pub mod clipboard;
 pub mod tray;

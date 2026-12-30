@@ -78,6 +78,8 @@ pub const WM_W12_TAKEOVER: u32 = WM_APP + 45;
 pub const WM_W12_TOAST: u32 = WM_APP + 48;
 /// Print spooler status/job-count changed (event-driven from `FindFirstPrinterChangeNotification`).
 pub const WM_W12_PRINTER_UPD: u32 = WM_APP + 49;
+/// What was copied has been read (features/clipboard).
+pub const WM_W12_CLIP: u32 = WM_APP + 50;
 
 // ---- Timer ----
 pub const T_CLOCK: i32 = 1;
@@ -141,8 +143,10 @@ pub const MODE_DOCK: i32 = 1;
 pub const MODE_CLASSIC: i32 = 2;
 /// A slim bar at the top with Start and the tray, and a dock with the apps at the bottom.
 pub const MODE_SPLIT: i32 = 3;
-pub const MAXW: i32 = 24;
-pub const MAXAPPS: i32 = 48;
+/// Windows of one program with a place of their own on the taskbar (their menu has room for 100).
+pub const MAXW: i32 = 64;
+/// Programs on the taskbar and pinned to Start.
+pub const MAXAPPS: i32 = 96;
 pub const NET_NONE: i32 = 0;
 pub const NET_WIFI: i32 = 1;
 pub const NET_ETH: i32 = 2;
@@ -184,7 +188,7 @@ pub const IT_TITLE: i32 = 27;
 /// Taskbar printer queue/status tray icon (appears when printing or when a printer needs attention).
 pub const IT_PRINTER: i32 = 28;
 pub const IT_KBD: i32 = 29;
-pub const MAXITEMS: i32 = 96;
+pub const MAXITEMS: i32 = 144;
 pub const NBOTTOM: i32 = 6;
 pub const P_SYS: i32 = 6;
 pub const P_CAL: i32 = 7;
@@ -705,7 +709,7 @@ pub const NTT_NOTES: i32 = 2;
 pub const OV_NONE: i32 = 0;
 pub const OV_SWITCH: i32 = 1;
 pub const OV_TV: i32 = 2;
-pub const MAXWC: i32 = 128;
+pub const MAXWC: i32 = 512;
 pub const G_NOTE: i32 = 0;
 pub const G_LEFT: i32 = 1;
 pub const G_CENTER: i32 = 2;
