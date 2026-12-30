@@ -48,7 +48,7 @@ Every number in this document was measured directly on real Windows 11 x64 syste
 ## 4. Honest Boundaries & Caveats
 
 - **Live Video Wallpaper (`fps=60`):** Running a 60 fps MP4 wallpaper consumes active video-decode CPU/GPU while the desktop is visible; built-in shader/gradient scenes or static wallpapers use significantly less power.
-- **Microsoft Store / UWP apps:** Some Store apps require Windows Explorer's immersive shell (`uwp_host.rs`). AetherRS launches Explorer quietly on demand and releases it when those apps close.
+- **Microsoft Store / UWP apps:** Some Store apps require Windows Explorer's immersive shell (`windows_compat/store_host.rs`). AetherRS launches Explorer quietly on demand and releases it when those apps close.
 - **AetherRS Store & Add-ons:** When closed, Store uses **0 processes, 0 MB RAM, 0% CPU**. Installed themes and Stage 1 add-ons are data-only manifests with zero background execution.
 - **GPU-dependent workloads:** 4K hardware video decode, 120–144 Hz refresh pacing, and Game Bar capture depend on physical GPU hardware and are not representative on software-rendered VMs.
 

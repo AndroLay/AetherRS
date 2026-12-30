@@ -24,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::log::log;
 use crate::reg;
-use crate::wide::{from_wide, pcw, to_wide_z};
+use crate::wide::{from_wide, to_wide_z};
 
 const DESK: &str = r"Control Panel\Desktop";
 const COLORS: &str = r"Control Panel\Colors";
@@ -181,7 +181,7 @@ impl IDesktopWallpaper_Impl for Desk_Impl {
     fn SetSlideshowOptions(&self, o: DESKTOP_SLIDESHOW_OPTIONS, tick: u32) -> Result<()> {
         let _ = reg::set_dword(SHOW, "Shuffle", u32::from(o.0 & DSO_SHUFFLEIMAGES.0 != 0));
         let _ = reg::set_dword(SHOW, "Interval", tick.max(10_000));
-        super::slideshow::slideshow_refresh();
+        crate::shell::slideshow::slideshow_refresh();
         Ok(())
     }
 
@@ -199,7 +199,7 @@ impl IDesktopWallpaper_Impl for Desk_Impl {
     }
 
     fn AdvanceSlideshow(&self, _: &PCWSTR, _: DESKTOP_SLIDESHOW_DIRECTION) -> Result<()> {
-        super::slideshow::slideshow_next();
+        crate::shell::slideshow::slideshow_next();
         Ok(())
     }
 

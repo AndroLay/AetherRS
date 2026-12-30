@@ -1,5 +1,5 @@
 //! Windows processes that may be ended, the parser of `stopHosts=`, and a 10-minute back-off. No Windows API here
-//! (that is in stophosts_ui.rs). Tests are in `tests/stophosts.rs`.
+//! (that is in windows_compat/stop_hosts.rs). Tests are in `tests/stophosts.rs`.
 
 /// Number of names in the whitelist (`usize`, because it is an array length).
 pub const W12STOP_COUNT: usize = 10;

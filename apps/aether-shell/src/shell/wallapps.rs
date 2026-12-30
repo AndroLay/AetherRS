@@ -529,7 +529,7 @@ fn poll() {
     let enabled = WALLPAPER_APPS.load(Ordering::Relaxed)
         && SHELL_MODE.get()
         && ours
-        && !super::uwp_host::uwp_host_explorer_up();
+        && !crate::features::windows_compat::store_host::explorer_up();
     let child = {
         let mut s = st();
         s.tops.retain(|&w| alive(w));

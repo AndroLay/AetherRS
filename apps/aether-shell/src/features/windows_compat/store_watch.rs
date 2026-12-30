@@ -3,7 +3,7 @@
 //!
 //! Without Explorer such a launch hangs for 45 s and then fails (0x80040900): Windows starts the app's process, which
 //! waits for the immersive shell. When that shell appears in time, the very same launch succeeds. So this watch looks
-//! for new app processes and starts the hidden Explorer (uwp_host.rs) for them.
+//! for new app processes and starts the hidden Explorer (store_host.rs) for them.
 //!
 //! There is no event for it (the waiting app has no window yet), so the list of process ids is read about twice a
 //! second. That takes 0.04 ms; a process is only opened once, when it is new.
@@ -267,7 +267,7 @@ fn run() {
         }
         // Kept up to date while Explorer runs too: an app started just before it leaves still gets help.
         let look_at = young.update(&buf[..n], Instant::now());
-        if super::uwp_host::uwp_host_explorer_up() {
+        if super::store_host::explorer_up() {
             continue;
         }
         for pid in look_at {
@@ -275,7 +275,7 @@ fn run() {
             young.done(pid);
             if let Some(app) = last.take() {
                 let n = unseen.entry(app).or_default();
-                *n = if super::uwp_host::uwp_host_last_had_window() { 0 } else { *n + 1 };
+                *n = if super::store_host::last_had_window() { 0 } else { *n + 1 };
             }
             let is_settings = exe.eq_ignore_ascii_case("systemsettings.exe");
             // Windows starts Settings in the background every 1-2 hours (PushNotification-Platform / PLM EcoQoS)
@@ -286,19 +286,19 @@ fn run() {
             }
             let before = unseen.get(&exe).copied().unwrap_or(0).max(usize::from(is_settings));
             let trigger = if is_settings { clicked } else { pressed };
-            if !asked_for(trigger.map(|t| t.elapsed()), before, super::state::GAME_FS.load(Ordering::Relaxed)) {
+            if !asked_for(trigger.map(|t| t.elapsed()), before, crate::shell::state::GAME_FS.load(Ordering::Relaxed)) {
                 log(&format!("app watch: {exe} was started by Windows, not by somebody; left alone"));
                 continue;
             }
             helped.retain(|(_, t)| t.elapsed() < QUIET);
             let times = helped.iter().filter(|(e, _)| *e == exe).count();
-            if give_up(times, super::uwp_host::uwp_host_last_had_window()) {
+            if give_up(times, super::store_host::last_had_window()) {
                 continue;
             }
             helped.push((exe.clone(), Instant::now()));
             last = Some(exe.clone());
             log(&format!("app watch: {exe} was opened by another program and waits for Explorer ({aumid})"));
-            super::uwp_host::uwp_host_rescue();
+            super::store_host::rescue();
         }
     }
 }

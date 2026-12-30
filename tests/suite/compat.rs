@@ -1,8 +1,8 @@
-//! What other programs expect from the Windows taskbar and desktop (src/shell/compat*.rs, uwp_watch.rs) and the
+//! What other programs expect from the Windows taskbar and desktop (features/windows_compat) and the
 //! texts and rules of Settings > Updates (src/updates). The `live_` tests use real Windows components.
 
-use aether_rs::shell::compat::*;
-use aether_rs::shell::uwp_watch::needs_explorer;
+use aether_rs::features::windows_compat::taskbar_api::*;
+use aether_rs::features::windows_compat::store_watch::needs_explorer;
 use aether_rs::updates::{self, apps, Phase, State, Step, Work};
 
 #[test]
@@ -60,7 +60,7 @@ fn only_real_apps_wake_explorer() {
 
 #[test]
 fn new_processes_are_looked_at_until_they_settle() {
-    use aether_rs::shell::uwp_watch::{asked_for, give_up, Young};
+    use aether_rs::features::windows_compat::store_watch::{asked_for, give_up, Young};
     use std::time::{Duration, Instant};
     let (t0, ms) = (Instant::now(), Duration::from_millis);
     let mut y = Young::settled(&[1, 2]);
@@ -320,7 +320,7 @@ fn live_taskbar_list_reaches_us() {
 #[test]
 #[ignore = "registers a desktop object in the signed-in session"]
 fn live_desktop_starts_programs() {
-    use aether_rs::shell::compat_desktop;
+    use aether_rs::features::windows_compat::desktop;
     use windows::core::{Interface, BSTR};
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IServiceProvider, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED};
     use windows::Win32::System::Variant::VARIANT;
@@ -330,7 +330,7 @@ fn live_desktop_starts_programs() {
     // SAFETY: COM calls; the object registered here is taken back below.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        compat_desktop::publish(GetShellWindow());
+        desktop::publish(GetShellWindow());
         let list: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER).unwrap();
         let mut hwnd = 0i32;
         let empty = VARIANT::default();
@@ -358,7 +358,7 @@ fn live_desktop_starts_programs() {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    compat_desktop::withdraw();
+    desktop::withdraw();
     std::thread::sleep(std::time::Duration::from_millis(500));
     let _ = std::fs::remove_file(&out);
     assert_eq!(text.trim(), "ok");
@@ -368,7 +368,7 @@ fn live_desktop_starts_programs() {
 #[test]
 #[ignore = "opens Windows Settings; only without Explorer"]
 fn live_waiting_app_is_noticed() {
-    use aether_rs::shell::uwp_watch::app_of;
+    use aether_rs::features::windows_compat::store_watch::app_of;
     use windows::Win32::System::ProcessStatus::EnumProcesses;
     let all = || {
         let mut v = vec![0u32; 4096];
@@ -410,7 +410,7 @@ fn live_update_checks() {
 
 #[test]
 fn only_dialogs_start_explorer() {
-    use aether_rs::shell::{compat_immersive::*, uwp_host::is_dialog_class};
+    use aether_rs::features::windows_compat::{immersive::*, store_host::is_dialog_class};
     assert!(starts_explorer(&SID_DIALOGS));
     // The question for virtual desktops comes from many programs, all day long.
     assert!(!starts_explorer(&windows::core::GUID::from_u128(0xc5e048d6_d6d8_4b2c_9ff3_8b5a4c5c5a6a)));
@@ -423,7 +423,7 @@ fn only_dialogs_start_explorer() {
 #[test]
 #[ignore = "registers the immersive shell in the signed-in session; only without Explorer"]
 fn live_immersive_shell_answers() {
-    use aether_rs::shell::{compat_immersive as im, uwp_host::CLSID_IMMERSIVE_SHELL};
+    use aether_rs::features::windows_compat::{immersive as im, store_host::CLSID_IMMERSIVE_SHELL};
     use windows::core::{Interface, GUID};
     use windows::Win32::System::Com::*;
     // SAFETY: plain COM calls on this thread; every pointer lives for its call.

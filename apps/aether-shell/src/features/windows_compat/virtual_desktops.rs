@@ -20,7 +20,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, IsWindow, GA_ROOTOWNER};
 
-use super::state::{TK_VD_MOVE_TO, VD_MAX};
+use crate::shell::state::{TK_VD_MOVE_TO, VD_MAX};
 
 #[derive(Default)]
 struct Snapshot {
@@ -142,7 +142,7 @@ impl IVirtualDesktopManager_Impl for Manager_Impl {
             }
             s.pending_moves.push((toplevelwindow.0 as isize, target));
         }
-        super::overlay::tk_post(TK_VD_MOVE_TO, 0);
+        crate::shell::overlay::tk_post(TK_VD_MOVE_TO, 0);
         Ok(())
     }
 }

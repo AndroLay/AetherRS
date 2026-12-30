@@ -19,4 +19,5 @@ pub mod taskbar_preview;
 pub mod tray;
 pub mod usb;
 pub mod wifi;
+pub mod windows_compat;
 pub mod winx;

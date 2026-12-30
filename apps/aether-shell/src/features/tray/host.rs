@@ -11,7 +11,7 @@ use windows::Win32::UI::Shell::{
     NIM_MODIFY, NIM_SETVERSION, NIS_HIDDEN,
 };
 
-use crate::shell::compat::{app_name_of, balloon_show, band_create, notify_state, BalloonFrom, MSG_NOTIFY_STATE};
+use crate::features::windows_compat::taskbar_api::{app_name_of, balloon_show, band_create, notify_state, BalloonFrom, MSG_NOTIFY_STATE};
 use crate::shell::core_c2::{bar_on_top, bar_side, item_rect, main_reserved};
 use crate::shell::core_c3::{nul_str, tray_wnd};
 use crate::shell::prelude::*;

@@ -769,7 +769,7 @@ fn folder_window_wanted(h: HWND) -> bool {
     if !FILES_OWN.get() || ini_int("files", "catch", 1) == 0 || !crate::apps::files_replace_mode() {
         return false;
     }
-    if !super::uwp_host::explorer_in_transit() {
+    if !crate::features::windows_compat::store_host::explorer_in_transit() {
         return true;
     }
     let mut pid = 0u32;

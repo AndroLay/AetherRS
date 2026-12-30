@@ -1,4 +1,5 @@
 //! Desktop wallpaper, virtual desktops and the desktop's short on-screen message.
+use crate::features::windows_compat;
 use super::prelude::*;
 
 use std::ffi::c_void;
@@ -523,7 +524,7 @@ pub fn desk_wall_apply(wp: WPARAM, b: HBITMAP) {
             pills_to_desk(Some(desk));
         }
         // The new desktop window now shows the wallpaper: the UWP host may drop the old one.
-        super::uwp_host::uwp_host_desk_painted();
+        windows_compat::store_host::desk_painted();
         super::desk_layer::cover_end();
         super::desk_icons::desk_icons_dirty(); // also for a new desktop window
     }
@@ -762,7 +763,7 @@ pub fn vd_sync_com() {
     let n = VD_N.get().clamp(0, VD_WINS) as usize;
     let vd = VD.borrow();
     let entries: Vec<(isize, i32, bool)> = vd.iter().take(n).map(|e| (e.h.0 as isize, e.d, e.hid)).collect();
-    super::compat_vdesk::sync(VD_CUR.get(), VD_COUNT.get(), &entries);
+    windows_compat::virtual_desktops::sync(VD_CUR.get(), VD_COUNT.get(), &entries);
 }
 
 /// Updates the list: drops closed windows and puts new task windows on the active desktop.

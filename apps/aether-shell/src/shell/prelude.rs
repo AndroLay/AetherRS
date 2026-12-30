@@ -48,7 +48,6 @@ pub use super::gesture_ui::*;
 pub use super::filesearch::*;
 pub use super::nl_ui::*;
 pub use super::diag_ui::*;
-pub use super::stophosts_ui::*;
 
 // Common Windows types. Modules may still import others themselves.
 pub use windows_numerics::{Matrix3x2, Vector2};

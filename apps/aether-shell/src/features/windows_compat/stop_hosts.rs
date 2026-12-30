@@ -1,5 +1,5 @@
 //! stopHosts= in [shell] of settings.ini: only in shell mode, called every 10 s from the T_STATUS timer.
-use super::prelude::*;
+use crate::shell::prelude::*;
 
 use windows::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -25,8 +25,8 @@ static STOP_ST: SyncCell<Cell<W12StopState>> = SyncCell::new(Cell::new(STOP_EMPT
 static STOP_LOADED: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 static STOP_RAW: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 
-/// Called every 10 s from the T_STATUS timer; does nothing outside shell mode.
-pub fn stop_hosts_tick_reload_check(raw_str: &str) -> bool {
+/// Is stopHosts= different from the last look?
+fn names_changed(raw_str: &str) -> bool {
     let mut prev = STOP_RAW.borrow_mut();
     if *prev != raw_str {
         *prev = raw_str.to_string();
@@ -41,7 +41,7 @@ fn stop_count() -> usize {
 }
 
 /// Is whitelist entry `idx` one of the accepted names?
-pub fn stop_listed(idx: i32) -> bool {
+fn stop_listed(idx: i32) -> bool {
     let n = stop_count();
     let arr = STOP_IDX.get();
     arr[..n].contains(&idx)
@@ -106,10 +106,10 @@ fn stop_kill(pid: u32) -> bool {
     }
 }
 
-/// Called every 10 s from the T_STATUS timer; does nothing outside shell mode.
-pub fn stop_hosts_tick() {
+/// Every 10 s from the T_STATUS timer; does nothing outside shell mode.
+pub fn tick() {
     // The UWP host's hidden Explorer restarts these hosts; stopping them would only make it loop.
-    if super::uwp_host::uwp_host_explorer_up() {
+    if super::store_host::explorer_up() {
         return;
     }
     if !SHELL_MODE.get() {
@@ -117,7 +117,7 @@ pub fn stop_hosts_tick() {
     }
     const DEFAULT_STOP_HOSTS: &str = "SearchHost.exe,StartMenuExperienceHost.exe,ShellExperienceHost.exe,ShellHost.exe,CrossDeviceResume.exe,AppActions.exe";
     let raw_str = ini_string("shell", "stopHosts", DEFAULT_STOP_HOSTS, 512);
-    let changed = stop_hosts_tick_reload_check(&raw_str);
+    let changed = names_changed(&raw_str);
     if !STOP_LOADED.get() || changed {
         STOP_LOADED.set(true);
         let mut st = STOP_ST.get();

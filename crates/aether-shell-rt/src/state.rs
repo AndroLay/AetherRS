@@ -51,7 +51,7 @@ pub const WM_W12_VOLKEY: u32 = WM_APP + 28;
 pub const WM_W12_LYRIC: u32 = WM_APP + 29;
 /// The shell's message about the Start Menu folders/AppsFolder (start.rs `st_idx_register_notify`).
 pub const WM_W12_STARTNOTIFY: u32 = WM_APP + 30;
-/// UWP host events (uwp_host.rs): WPARAM = event, LPARAM = event data.
+/// UWP host events (windows_compat/store_host.rs): WPARAM = event, LPARAM = event data.
 pub const WM_W12_UWPHOST: u32 = WM_APP + 31;
 /// "Open this target" request from another AetherRS program; LPARAM = Box<String> (receiver frees it).
 pub const WM_W12_OPEN: u32 = WM_APP + 32;

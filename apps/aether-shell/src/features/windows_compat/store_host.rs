@@ -20,7 +20,7 @@
 //!
 //! `[shell] uwphost=0` turns the host off (old restart flow through aetherboot).
 
-use super::prelude::*;
+use crate::shell::prelude::*;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -134,7 +134,7 @@ static QUEUE: Mutex<Vec<HkLaunchJob>> = Mutex::new(Vec::new());
 static IN_FLIGHT: AtomicU32 = AtomicU32::new(0);
 /// Explorer runs as the hidden shell (Releasing..Retaking). Readable from any thread.
 static EXPLORER_UP: AtomicBool = AtomicBool::new(false);
-/// The state above for other threads (compat_immersive.rs).
+/// The state above for other threads (immersive.rs).
 static IS_READY: AtomicBool = AtomicBool::new(false);
 static IS_OFF: AtomicBool = AtomicBool::new(true);
 /// Tick until which Explorer stays for a Windows dialog that has not been seen yet; 0 = no dialog asked for.
@@ -203,48 +203,48 @@ fn stop_timer() {
 // ---------------------------------------------------------------- public entry points
 
 /// Explorer runs as the hidden shell: AppBar messages go to Explorer (core_c3 app_bar_*), stopHosts pauses.
-pub fn uwp_host_explorer_up() -> bool {
+pub fn explorer_up() -> bool {
     EXPLORER_UP.load(Ordering::Relaxed)
 }
 
 /// Queue a packaged app launch for the host (any thread). The UI thread starts the host when needed.
-pub(crate) fn uwp_host_submit(job: HkLaunchJob) {
+pub(crate) fn submit(job: HkLaunchJob) {
     QUEUE.lock().unwrap_or_else(|e| e.into_inner()).push(job);
     post(EV_REQUEST, 0);
 }
 
 /// Start the hidden Explorer without an app of our own to open (any thread).
-pub fn uwp_host_rescue() {
+pub fn rescue() {
     post(EV_RESCUE, 0);
 }
 
 /// Explorer is there and answers. Any thread.
-pub fn uwp_host_ready() -> bool {
+pub fn ready() -> bool {
     IS_READY.load(Ordering::Acquire)
 }
 
 /// No Explorer, and AetherRS holds the desktop: a new session can begin. Any thread.
-pub fn uwp_host_off() -> bool {
+pub fn off() -> bool {
     IS_OFF.load(Ordering::Acquire)
 }
 
 /// A Windows dialog (sign-in, pairing, sharing) is about to open: Explorer stays until it is closed. Any thread.
-pub fn uwp_host_expect_dialog() {
+pub fn expect_dialog() {
     DIALOG_UNTIL.store(now() + DIALOG_WAIT_MS, Ordering::Release);
 }
 
 /// Did the last hosting session show an app window? Any thread.
-pub fn uwp_host_last_had_window() -> bool {
+pub fn last_had_window() -> bool {
     LAST_HAD_WINDOW.load(Ordering::Relaxed)
 }
 
 static LAUNCH_FAIL_QUEUE: aether_core::sync::MsgQueue<String> = aether_core::sync::MsgQueue::new();
 
 /// WM_W12_UWPHOST receiver (UI thread).
-pub fn uwp_host_on_message(wp: WPARAM, lp: LPARAM) {
+pub fn on_message(wp: WPARAM, lp: LPARAM) {
     match wp.0 {
         EV_REQUEST => on_request(),
-        // An app opened by another program waits for Explorer (uwp_watch.rs): nothing to launch, only to be there.
+        // An app opened by another program waits for Explorer (store_watch.rs): nothing to launch, only to be there.
         EV_RESCUE => {
             if SHELL_MODE.get() && !QUITTING.get() && ini_int("shell", "uwphost", 1) != 0 && host().st == St::Off {
                 begin();
@@ -262,7 +262,7 @@ pub fn uwp_host_on_message(wp: WPARAM, lp: LPARAM) {
 }
 
 /// The new desktop window shows its wallpaper (tasks_ui desk_wall_apply).
-pub fn uwp_host_desk_painted() {
+pub fn desk_painted() {
     match host().st {
         St::Releasing => release_and_start(),
         St::Retaking => finish_retake(),
@@ -271,7 +271,7 @@ pub fn uwp_host_desk_painted() {
 }
 
 /// Shell startup: a host session that did not finish (crash, deploy) left Explorer's taskbar auto-hidden.
-pub fn uwp_host_recover() {
+pub fn recover() {
     if let Some(v) = reg::get_binary(reg::OUR_KEY, SAVED_TASKBAR) {
         reg::set_binary(TASKBAR_KEY, "Settings", &v);
         reg::delete_value(reg::OUR_KEY, SAVED_TASKBAR);
@@ -282,7 +282,7 @@ pub fn uwp_host_recover() {
 /// AetherRS exits (shell_mode_stop) while the host runs. Explorer may stay as the shell (AetherRS closed or
 /// switched to regular Windows), so its taskbar comes back with the user's settings. On a deploy, aetherboot
 /// closes Explorer next and it saves those same settings.
-pub fn uwp_host_on_exit() {
+pub fn on_exit() {
     stop_timer();
     let h = host();
     match h.st {
@@ -300,7 +300,7 @@ pub fn uwp_host_on_exit() {
 
 /// "Switch to regular Windows" while the host runs: Explorer is already the shell, so the taskbar only has
 /// to come back. true = handled (the caller still closes AetherRS).
-pub fn uwp_host_detach_to_windows() -> bool {
+pub fn detach_to_windows() -> bool {
     if !matches!(host().st, St::Starting | St::Ready | St::Stopping) {
         return false;
     }
@@ -404,7 +404,7 @@ fn begin() {
     mark_session_started();
     // A live wallpaper keeps the desktop on an interim window: bring it back to the shell window first, so
     // the window handed over below is the shell window.
-    super::wallapps::wallapps_leave_live();
+    crate::shell::wallapps::wallapps_leave_live();
     let Some(old) = desk_move_to_new(false) else {
         log("UWP host: could not create the interim desktop window; using the restart flow");
         fall_back(h);
@@ -412,8 +412,8 @@ fn begin() {
     };
     EXPLORER_UP.store(true, Ordering::Relaxed);
     drop_tray_host();
-    super::compat_immersive::withdraw(); // before Explorer starts: it registers the same class
-    super::compat_desktop::withdraw(); // Explorer adds its own desktop to the list of shell windows
+    super::immersive::withdraw(); // before Explorer starts: it registers the same class
+    super::desktop::withdraw(); // Explorer adds its own desktop to the list of shell windows
     release_taskman();
     h.st = St::Releasing;
     h.since = now();
@@ -707,7 +707,7 @@ fn launch_thread(job: HkLaunchJob) {
             break;
         }
     }
-    let settings = job.aumid.eq_ignore_ascii_case(super::hotkeys::HK_SETTINGS_AUMID);
+    let settings = job.aumid.eq_ignore_ascii_case(crate::shell::hotkeys::HK_SETTINGS_AUMID);
     if ok && settings && !window_within(7_000) {
         // Windows gave the order to an old Settings process that still waits for an Explorer of before: it never shows
         // anything. A new one does. Settings keeps nothing that could be lost.
@@ -1040,9 +1040,9 @@ fn shell_pending_tick() {
         h.shell_pending = 0;
         set_host(h);
         arrange_hide_minimized();
-        super::compat_desktop::publish(desk);
-        if super::prelude::ini_int("shell", "uwphost", 1) != 0 {
-            super::compat_immersive::publish();
+        super::desktop::publish(desk);
+        if crate::shell::prelude::ini_int("shell", "uwphost", 1) != 0 {
+            super::immersive::publish();
         }
         log("UWP host: AetherRS desktop is the shell window again");
         return;
@@ -1075,7 +1075,7 @@ fn after_explorer() {
         // Also sets T_TRAYSYNC.
         crate::features::tray::create_host();
     }
-    super::compat::buttons_forget_told();
+    super::taskbar_api::buttons_forget_told();
     // Apps re-register their tray icons with the AetherRS tray (Explorer's tray is gone).
     set_timer(T_TRAYSYNC, 400);
 }
@@ -1094,7 +1094,7 @@ fn finish_retake() {
     set_host(h);
     log("UWP host: back to the full AetherRS shell");
     // Background settings may have changed in Windows Settings while Explorer was up.
-    super::slideshow::slideshow_after_explorer();
+    crate::shell::slideshow::slideshow_after_explorer();
     trim_soon();
     if !queue_empty() {
         // An app was requested while Explorer was leaving: start again.

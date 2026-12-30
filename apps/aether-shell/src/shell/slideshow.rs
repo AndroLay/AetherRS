@@ -17,6 +17,7 @@
 //! `SlideshowAt`), so a restart carries on where the slideshow was. Folder scans and the wallpaper change run
 //! on a worker thread; the UI thread only repaints (WM_W12_SLIDESHOW).
 
+use crate::features::windows_compat;
 use super::prelude::*;
 
 use std::path::Path;
@@ -234,7 +235,7 @@ fn work(gen: u32, advance: bool) {
 /// Make the shown picture the Windows wallpaper too (Settings preview, Mica in apps, Explorer later), as
 /// Windows' own slideshow does. Skipped while the hidden Explorer is up: it runs its own slideshow then.
 fn sync_windows_wallpaper(image: &str) {
-    if super::uwp_host::uwp_host_explorer_up() || !is_image(Path::new(image)) {
+    if windows_compat::store_host::explorer_up() || !is_image(Path::new(image)) {
         return;
     }
     let cur = reg::get_string(r"Control Panel\Desktop", "WallPaper").unwrap_or_default();
@@ -343,7 +344,7 @@ fn wallpaper_changed() -> Option<String> {
         && !same_path(&prev, &wall)
         && !wall.to_lowercase().ends_with(r"\themes\transcodedwallpaper")
         && Path::new(&wall).is_file()
-        && !super::uwp_host::uwp_host_explorer_up();
+        && !windows_compat::store_host::explorer_up();
     changed.then_some(wall)
 }
 

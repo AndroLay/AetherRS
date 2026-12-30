@@ -757,7 +757,7 @@ fn tk_task(k: i32, lp: isize) {
             }
         }
         TK_VD_MOVE_TO => {
-            for (h, d) in super::compat_vdesk::drain_moves() {
+            for (h, d) in crate::features::windows_compat::virtual_desktops::drain_moves() {
                 vd_move(h, d);
             }
         }

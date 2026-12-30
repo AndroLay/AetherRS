@@ -1225,7 +1225,7 @@ fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, mac_boost: 
             }
             let wins = APPS.borrow().get(it.app as usize).map(|a| a.wins.clone()).unwrap_or_default();
             let by = bot_y - sf(if dock { 5.0 } else { 4.0 });
-            let bar = nw > 0 && super::compat::draw_button_extras(&wins, cx, cy - sf(1.0) - lift, s, by);
+            let bar = nw > 0 && crate::features::windows_compat::taskbar_api::draw_button_extras(&wins, cx, cy - sf(1.0) - lift, s, by);
             if nw > 0 && !bar {
                 if stands {
                     // At the edge of the screen, along the taskbar

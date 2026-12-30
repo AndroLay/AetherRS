@@ -105,7 +105,7 @@ pub unsafe extern "system" fn desk_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM)
 /// Window class of the desktop while it is the shell window ("Progman", like Explorer's desktop).
 const DESK_CLASS_SHELL: PCWSTR = w!("Progman");
 /// Window class of the interim desktop while the UWP host lends the shell-window slot to a hidden Explorer
-/// (uwp_host.rs). Same window procedure and look; a different class so Explorer still creates its own desktop.
+/// (windows_compat/store_host.rs). Same window procedure and look; a different class so Explorer still creates its own desktop.
 const DESK_CLASS_INTERIM: PCWSTR = w!("AetherRSDesktop");
 /// Name of `DESK_CLASS_INTERIM`, for class-name checks ("is this the desktop?").
 pub const DESK_INTERIM_CLASS_NAME: &str = "AetherRSDesktop";
@@ -261,7 +261,7 @@ pub fn desk_move_to(win: HWND) {
 /// Called once from core_c4b (`shell_mode` at startup).
 pub fn shell_mode_start() {
     // A previous UWP host session that did not finish (crash, deploy) left Explorer's taskbar settings changed.
-    super::uwp_host::uwp_host_recover();
+    windows_compat::store_host::recover();
     let desk = desk_create(true);
     DESK.set(desk);
     desk_make_shell(desk);
@@ -280,14 +280,14 @@ pub fn shell_mode_start() {
         // Without this line a SetShellWindow failure is invisible from outside.
         log("shell: GetShellWindow is not the AetherRS desktop window (SetShellWindow failed)");
         // Another shell window is still there, for example the one of the AetherRS that has just been replaced.
-        super::uwp_host::claim_shell_window_later();
+        windows_compat::store_host::claim_shell_window_later();
     } else {
-        super::compat_desktop::publish(desk);
+        windows_compat::desktop::publish(desk);
         if super::prelude::ini_int("shell", "uwphost", 1) != 0 {
-            super::compat_immersive::publish();
+            windows_compat::immersive::publish();
         }
     }
-    super::uwp_watch::start();
+    windows_compat::store_watch::start();
     crate::features::crash_watch::start();
 }
 
@@ -420,9 +420,9 @@ pub fn restore_minimized_metrics() {
 pub fn shell_mode_stop() {
     restore_minimized_metrics();
     super::wallapps::wallapps_leave_live(); // the desktop goes back to the shell window, destroyed below
-    super::uwp_host::uwp_host_on_exit();
-    super::compat_desktop::withdraw();
-    super::compat_immersive::withdraw();
+    windows_compat::store_host::on_exit();
+    windows_compat::desktop::withdraw();
+    windows_compat::immersive::withdraw();
     hotkeys_stop();
     tasks_stop();
     super::desk_icons::desk_icons_clear();
@@ -1013,7 +1013,7 @@ pub fn update_foreground(force: bool) {
             let mut pid = 0u32;
             unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
             let exe = if pid != 0 {
-                let p = super::compat::program_path(pid);
+                let p = windows_compat::taskbar_api::program_path(pid);
                 p.rsplit('\\').next().unwrap_or(&p).to_string()
             } else {
                 String::new()

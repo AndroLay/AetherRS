@@ -6,13 +6,13 @@ lists who answers. Numbers were recorded on Windows 11, build 26300; check them 
 | Programs use | Really is | Answered by |
 | --- | --- | --- |
 | `Shell_NotifyIcon` | `WM_COPYDATA` 1 to `Shell_TrayWnd` | `features/tray/host.rs` |
-| Balloon messages (`NIF_INFO`) | same message | `shell/compat.rs` → notifications; a click sends `NIN_BALLOONUSERCLICK` |
+| Balloon messages (`NIF_INFO`) | same message | `features/windows_compat/taskbar_api.rs` → notifications; a click sends `NIN_BALLOONUSERCLICK` |
 | `SHAppBarMessage`, `Shell_NotifyIconGetRect` | `WM_COPYDATA` 0 and 3 | `features/tray/host.rs` |
-| `SHQueryUserNotificationState` | message `WM_USER+239` to `Shell_TrayWnd` | `compat.rs` `notify_state` |
-| `ITaskbarList` | messages to the window in the property `TaskbandHWND` of `Shell_TrayWnd`, see below | `compat.rs` `band_proc` |
-| "Start as the normal user" (`IShellWindows`, `SWC_DESKTOP`) | COM object registered by the desktop | `shell/compat_desktop.rs` |
-| Windows apps (Settings, Store, Security) | the immersive shell inside Explorer | `shell/uwp_host.rs`; `shell/uwp_watch.rs` for launches by other programs |
-| Microsoft sign-in, choosing an account, pairing, sharing | `CLSID_ImmersiveShell`, service `faacf24c-…` (`IModalExperienceManager`) | `shell/compat_immersive.rs` starts the hidden Explorer and hands its service over |
+| `SHQueryUserNotificationState` | message `WM_USER+239` to `Shell_TrayWnd` | `windows_compat/taskbar_api.rs` `notify_state` |
+| `ITaskbarList` | messages to the window in the property `TaskbandHWND` of `Shell_TrayWnd`, see below | `windows_compat/taskbar_api.rs` `band_proc` |
+| "Start as the normal user" (`IShellWindows`, `SWC_DESKTOP`) | COM object registered by the desktop | `features/windows_compat/desktop.rs` |
+| Windows apps (Settings, Store, Security) | the immersive shell inside Explorer | `features/windows_compat/store_host.rs`; `features/windows_compat/store_watch.rs` for launches by other programs |
+| Microsoft sign-in, choosing an account, pairing, sharing | `CLSID_ImmersiveShell`, service `faacf24c-…` (`IModalExperienceManager`) | `features/windows_compat/immersive.rs` starts the hidden Explorer and hands its service over |
 | Opening folders | Explorer window | `files/takeover.rs` |
 | Startup apps, RunOnce, Store startup tasks | Explorer at sign-in | Explorer itself runs for the first 20 s (`aetherboot --switch --login`) |
 
@@ -24,7 +24,7 @@ received the registered message `TaskbarButtonCreated`.
 
 Without Explorer, a Windows app's process starts and waits for the immersive shell. After 45 s the launch fails with
 0x80040900. When Explorer appears while it waits, the same launch succeeds. The waiting app has no window and Windows
-sends no event, so `uwp_watch.rs` compares the list of process ids about twice a second (0.04 ms per look, slower when
+sends no event, so `windows_compat/store_watch.rs` compares the list of process ids about twice a second (0.04 ms per look, slower when
 nobody is at the PC).
 
 ## Programs that change how Windows looks

@@ -1,5 +1,6 @@
 //! Global shortcuts, and starting programs, folders and Windows apps.
 //! Deviation: ShellOpen(target,args) became the one-argument shell_open(&str) (variant with args: shell_open_with); the appmodel GetProcAddress is replaced by direct Appx calls.
+use crate::features::windows_compat;
 use super::prelude::*;
 use std::ffi::c_void;
 // Required by the #[windows_core::interface] expansion in IW12DesktopAppXActivator.
@@ -380,18 +381,18 @@ unsafe extern "system" fn hk_launch_thread(p: *mut c_void) -> u32 {
     // SAFETY: p comes from Box::into_raw in hk_launch_packaged; this thread is its sole owner.
     let job = unsafe { Box::from_raw(p as *mut HkLaunchJob) };
     // Shell mode + UWP app (including Settings via protocol): activation always fails after ~45 s without
-    // Explorer as the shell, so it is not tried. The UWP host opens it through a hidden Explorer (uwp_host.rs;
+    // Explorer as the shell, so it is not tried. The UWP host opens it through a hidden Explorer (windows_compat/store_host.rs;
     // with the host turned off, the old temporary-Explorer restart).
     if SHELL_MODE.get() && (job.proto || hk_is_uwp(&job.aumid)) {
         log(&format!("UWP app {} in shell mode: handing it to the UWP host", job.aumid));
-        super::uwp_host::uwp_host_submit(*job);
+        windows_compat::store_host::submit(*job);
         return 0;
     }
     if !hk_launch_job(&job) {
         if SHELL_MODE.get() {
             // Another packaged app that needs Explorer: retry through the UWP host.
             log(&format!("activation of {} failed in shell mode: retrying through the UWP host", job.aumid));
-            super::uwp_host::uwp_host_submit(*job);
+            windows_compat::store_host::submit(*job);
         } else {
             hk_post_needexp(&job.orig);
         }
@@ -955,7 +956,7 @@ pub fn shell_leave() {
     }
     // The UWP host's hidden Explorer is already the shell: it only has to show its taskbar, and nothing may
     // start a second explorer.exe (it would only open a File Explorer window).
-    if super::uwp_host::uwp_host_detach_to_windows() {
+    if windows_compat::store_host::detach_to_windows() {
         EXPLORER_ON_EXIT.set(false);
     }
     log("switching to regular Windows (user request)");

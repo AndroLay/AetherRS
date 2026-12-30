@@ -9,8 +9,8 @@
 //!
 //! Message numbers were recorded with a stand-in taskbar on a separate desktop (Windows 11, build 26300).
 
-use super::prelude::*;
-use super::state::*;
+use crate::shell::prelude::*;
+use crate::shell::state::*;
 use crate::log::log;
 use crate::wide::from_wide;
 
@@ -153,7 +153,7 @@ unsafe extern "system" fn band_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             .unwrap_or(false);
             if changed {
                 invalidate_pills(true, false);
-                super::downloads::progress_changed();
+                crate::shell::downloads::progress_changed();
             }
         }
         TB_STATE => {
@@ -169,7 +169,7 @@ unsafe extern "system" fn band_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             .unwrap_or(false);
             if changed {
                 invalidate_pills(true, false);
-                super::downloads::progress_changed();
+                crate::shell::downloads::progress_changed();
             }
         }
         TB_OVERLAY => {
@@ -363,7 +363,7 @@ pub fn balloon_show(from: BalloonFrom, app: &str, title: &str, text: &str) {
         return;
     }
     let (title, body) = if title.trim().is_empty() { (app, text) } else { (title, text) };
-    super::notifications::push(NtNotif {
+    crate::shell::notifications::push(NtNotif {
         app: app.to_string(),
         title: title.trim().to_string(),
         body: body.trim().to_string(),

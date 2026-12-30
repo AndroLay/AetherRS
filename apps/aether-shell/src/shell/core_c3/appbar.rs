@@ -1,4 +1,5 @@
 ﻿// The taskbar's behaviour: animation, tooltips, clicks, menus and the reserved screen edge.
+use crate::features::windows_compat;
 use super::prelude::*;
 use crate::wide::to_wide_z;
 use windows::Win32::Globalization::{GetDateFormatEx, DATE_LONGDATE};
@@ -1675,7 +1676,7 @@ pub(crate) fn app_bar_set_pos_force() {
 }
 
 fn app_bar_set_pos_ex(force: bool) {
-    if SHELL_MODE.get() && !super::uwp_host::uwp_host_explorer_up() {
+    if SHELL_MODE.get() && !windows_compat::store_host::explorer_up() {
         shell_work_area_ex(true, force);
         return;
     }
@@ -1932,7 +1933,7 @@ pub fn forget_explorer_taskbar() {
 
 /// Registers the app bar.
 pub fn app_bar_register() {
-    if SHELL_MODE.get() && !super::uwp_host::uwp_host_explorer_up() {
+    if SHELL_MODE.get() && !windows_compat::store_host::explorer_up() {
         shell_work_area(true);
         return;
     }
@@ -1959,7 +1960,7 @@ pub fn app_bar_register() {
 
 /// Removes the app bar.
 pub fn app_bar_remove() {
-    if SHELL_MODE.get() && !super::uwp_host::uwp_host_explorer_up() {
+    if SHELL_MODE.get() && !windows_compat::store_host::explorer_up() {
         shell_work_area(false);
         return;
     }

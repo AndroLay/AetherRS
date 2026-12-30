@@ -5,7 +5,7 @@
 //! Explorer the call fails at once with 0x80040154 and the dialog never opens (measured: 37 ms after a sign-in starts).
 //!
 //! AetherRS registers the class while Explorer is away. A request for the service that opens dialogs starts the hidden
-//! Explorer (uwp_host.rs), waits until it is ready, and hands over the real service. The caller only notices a few
+//! Explorer (store_host.rs), waits until it is ready, and hands over the real service. The caller only notices a few
 //! seconds of waiting. Every other request gets the answer it had before: not available. The class is taken back
 //! before Explorer starts, so the two never compete.
 
@@ -24,7 +24,7 @@ use windows::Win32::System::Com::{
     REGCLS_MULTIPLEUSE,
 };
 
-use super::uwp_host::{self, CLSID_IMMERSIVE_SHELL};
+use super::store_host::{self, CLSID_IMMERSIVE_SHELL};
 
 /// The service that shows a dialog on top of the window that asked for it (`IModalExperienceManager`).
 pub const SID_DIALOGS: GUID = GUID::from_u128(0xfaacf24c_7de0_4ea3_9d2a_0dcc7475e219);
@@ -86,7 +86,7 @@ impl IServiceProvider_Impl for Services_Impl {
             return Err(E_NOINTERFACE.into());
         }
         let t = Instant::now();
-        uwp_host::uwp_host_expect_dialog();
+        store_host::expect_dialog();
         if !bring_explorer() {
             log("immersive shell: a Windows dialog was asked for, but Explorer did not get ready");
             return Err(E_NOINTERFACE.into());
@@ -111,11 +111,11 @@ fn bring_explorer() -> bool {
     let t = Instant::now();
     let mut asked: Option<Instant> = None;
     while t.elapsed() < WAIT {
-        if uwp_host::uwp_host_ready() {
+        if store_host::ready() {
             return true;
         }
-        if uwp_host::uwp_host_off() && asked.is_none_or(|a| a.elapsed() > Duration::from_secs(3)) {
-            uwp_host::uwp_host_rescue();
+        if store_host::off() && asked.is_none_or(|a| a.elapsed() > Duration::from_secs(3)) {
+            store_host::rescue();
             asked = Some(Instant::now());
         }
         std::thread::sleep(Duration::from_millis(60));
@@ -137,8 +137,8 @@ pub fn publish() {
             let f: IClassFactory = Factory.into();
             match CoRegisterClassObject(&CLSID_IMMERSIVE_SHELL, &f, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE) {
                 Ok(cookie) => {
-                    let wallpaper = super::compat_wallpaper::offer();
-                    let vdesk = super::compat_vdesk::offer();
+                    let wallpaper = super::wallpaper::offer();
+                    let vdesk = super::virtual_desktops::offer();
                     let _ = rx.recv(); // until withdraw() or the end of the program
                     if let Some(v) = vdesk {
                         let _ = CoRevokeClassObject(v);

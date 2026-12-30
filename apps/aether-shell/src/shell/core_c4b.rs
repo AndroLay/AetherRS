@@ -1,4 +1,5 @@
 //! The shell's timers, the Windows key, messages, start and end.
+use crate::features::windows_compat;
 use super::prelude::*;
 use super::hooks::arm_clock;
 use std::ffi::c_void;
@@ -122,7 +123,7 @@ pub fn on_timer(id: i32) {
                 let _ = w12_invalidate(PAN.get(), None, false);
             }
             // stopHosts= only in shell mode; runs along with this 10 s tick (no timer of its own).
-            stop_hosts_tick();
+            windows_compat::stop_hosts::tick();
             crate::features::kbd::look();
             crate::features::look::day_night::look(false);
             super::widgets::widgets_on_status_tick();
@@ -1467,7 +1468,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             }
         }
         WM_W12_UWPHOST => {
-            super::uwp_host::uwp_host_on_message(wp, lp);
+            windows_compat::store_host::on_message(wp, lp);
             return LRESULT(0);
         }
         WM_W12_SLIDESHOW => {
@@ -1635,7 +1636,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             super::core_c3b::sweep_minimized_stubs();
             // Personalization doesn't always send SPI_SETDESKWALLPAPER
             let s = lparam_wstr(lp);
-            if wp.0 == SPI_SETWORKAREA.0 as usize && (!SHELL_MODE.get() || super::uwp_host::uwp_host_explorer_up()) {
+            if wp.0 == SPI_SETWORKAREA.0 as usize && (!SHELL_MODE.get() || windows_compat::store_host::explorer_up()) {
                 // Explorer commits AppBar work-area changes asynchronously; refit maximized & restored
                 // windows right after Explorer broadcasts SPI_SETWORKAREA.
                 let msg = MSG.get();
@@ -1864,14 +1865,14 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         bar_hide_get: || super::barhide::BAR_HIDE.get(),
         bar_hide_set: |v| super::barhide::BAR_HIDE.set(v),
         kbd_shown: crate::features::kbd::shown,
-        balloon_click: super::compat::balloon_click,
+        balloon_click: windows_compat::taskbar_api::balloon_click,
         printer_click: super::printer_tray::on_notif_click,
-        button_hidden: super::compat::button_hidden,
-        all_progress: super::compat::all_progress,
-        program_path: super::compat::program_path,
-        app_name_of: super::compat::app_name_of,
+        button_hidden: windows_compat::taskbar_api::button_hidden,
+        all_progress: windows_compat::taskbar_api::all_progress,
+        program_path: windows_compat::taskbar_api::program_path,
+        app_name_of: windows_compat::taskbar_api::app_name_of,
         reload_icons: super::icon_worker::reload_icons_full,
-        power_saver_set: super::uwp_watch::set_power_saver,
+        power_saver_set: windows_compat::store_watch::set_power_saver,
         wall_flags_set: |sync, apps| {
             super::slideshow::WALL_SYNC.store(sync, std::sync::atomic::Ordering::Relaxed);
             super::wallapps::WALLPAPER_APPS.store(apps, std::sync::atomic::Ordering::Relaxed);
