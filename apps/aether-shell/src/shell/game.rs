@@ -35,7 +35,7 @@ pub fn look() {
     }
     let w = WAITING.swap(0, Relaxed);
     if w & CALENDAR != 0 {
-        super::cal_sync::sync_async();
+        super::calendar_sync::sync_async();
     }
     if w & FILE_NAMES != 0 {
         index_file_names();

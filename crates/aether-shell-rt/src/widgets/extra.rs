@@ -633,7 +633,7 @@ fn x_month(c: &mut Cx) {
         let today = (now.wYear as i32, now.wMonth as i32, now.wDay as i32) == (y, m, d);
         if today {
             disc(sf(cx), sf(cy), sf(12.0), c.accent());
-        } else if super::cal_sync::has_events_on(y, m as u8, d as u8) {
+        } else if super::calendar_sync::has_events_on(y, m as u8, d as u8) {
             disc(sf(cx), sf(cy + 11.0), sf(1.7), c.tint(BLUE));
         }
         let ink = if today { col(0xFFFFFF) } else if dow == 0 || dow == 6 { c.pal.sub } else { c.pal.text };
@@ -642,16 +642,16 @@ fn x_month(c: &mut Cx) {
 }
 
 fn x_agenda(c: &mut Cx) {
-    let feeds = super::cal_sync::feed_count();
+    let feeds = super::calendar_sync::feed_count();
     let hh = c.h / sf(1.0);
     let small = c.wd() < 200.0;
     let r = c.wd() - 15.0;
     let rows = (((hh - 46.0) / 40.0).floor() as usize).max(1);
-    let list = super::cal_sync::upcoming_list(rows);
+    let list = super::calendar_sync::upcoming_list(rows);
     c.t("Upcoming", 14.0, BOLD, Al::L, [16.0, 11.0, r - 30.0, 31.0], c.accent());
     if !small {
         glyph(0xE72C, TF_GLYPH_SM.borrow().as_ref(), sf(r - 9.0), sf(21.0), sf(9.0), c.pal.sub, 1.0);
-        c.hit(rf(sf(r - 24.0), sf(6.0), c.w, sf(36.0)), "cmd:cal_sync");
+        c.hit(rf(sf(r - 24.0), sf(6.0), c.w, sf(36.0)), "cmd:calendar_sync");
     }
     if list.is_empty() {
         let msg = if small { "Nothing planned" } else { "No upcoming events today or tomorrow" };
@@ -808,7 +808,7 @@ fn x_today(c: &mut Cx) {
     let r = c.wd() - 14.0;
     c.t(&wday(t.wDayOfWeek as i32, true).to_uppercase(), 11.5, BOLD, Al::L, [15.0, 12.0, r, 28.0], c.accent());
     c.t(&t.wDay.to_string(), 46.0, THIN, Al::L, [13.0, 24.0, r, 82.0], c.pal.text);
-    let next = super::cal_sync::upcoming_list(1).into_iter().find(|(_, today)| *today).map(|(e, _)| e);
+    let next = super::calendar_sync::upcoming_list(1).into_iter().find(|(_, today)| *today).map(|(e, _)| e);
     match next {
         Some(e) => {
             fill_rr(sf(15.0), sf(93.0), sf(18.0), sf(131.0), sf(1.5), col(RED), 1.0);
@@ -836,11 +836,11 @@ fn x_week(c: &mut Cx) {
         }
         let ink = if i == 0 { col(0xFFFFFF) } else if weekend { c.pal.sub } else { c.pal.text };
         c.t(&d.to_string(), 13.5, if i == 0 { BOLD } else { REG }, Al::C, [cx - 18.0, 50.0, cx + 18.0, 72.0], ink);
-        if super::cal_sync::has_events_on(y, m as u8, d as u8) {
+        if super::calendar_sync::has_events_on(y, m as u8, d as u8) {
             disc(sf(cx), sf(79.0), sf(1.9), c.pal.sub);
         }
     }
-    let list = super::cal_sync::upcoming_list(2);
+    let list = super::calendar_sync::upcoming_list(2);
     if list.is_empty() {
         c.t("Nothing planned for today or tomorrow", 11.5, REG, Al::L, [16.0, 100.0, c.wd() - 14.0, 120.0], c.pal.sub);
     }
@@ -869,7 +869,7 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
 fn x_nextup(c: &mut Cx) {
     let r = c.wd() - 14.0;
     c.t("UP NEXT", 11.0, BOLD, Al::L, [15.0, 12.0, r, 28.0], c.accent());
-    match super::cal_sync::next_imminent() {
+    match super::calendar_sync::next_imminent() {
         Some((e, min)) => {
             c.t(&wl::until_text(min), 19.0, SEMI, Al::L, [15.0, 32.0, r, 58.0], c.pal.text);
             text_wrap(crate::lang::keep(&e.title), wf(12.5, SEMI, Al::L).as_ref(), sf(15.0), sf(66.0), sf(r), sf(102.0), c.pal.text, 1.0);

@@ -60,7 +60,7 @@ pub const WM_W12_OPEN: u32 = WM_APP + 32;
 pub const WM_W12_SLIDESHOW: u32 = WM_APP + 33;
 /// Ctrl+Shift+Esc intercepted by keyboard hook when `[apps] taskmgr` is enabled.
 pub const WM_W12_TASKMGR: u32 = WM_APP + 34;
-/// Calendar iCal feeds finished syncing on a background thread (cal_sync.rs).
+/// Calendar iCal feeds finished syncing on a background thread (calendar_sync.rs).
 pub const WM_W12_CALSYNC: u32 = WM_APP + 35;
 /// External desktop widget IPC message arrived on `\\.\pipe\aether-widgets` (widgets.rs).
 pub const WM_W12_WIDGET_IPC: u32 = WM_APP + 36;

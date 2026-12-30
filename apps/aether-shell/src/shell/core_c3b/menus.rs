@@ -259,7 +259,7 @@ pub fn settings_reload() -> bool {
             return true;
         }
         SettingsDiff::CalendarsOnly => {
-            super::cal_sync::sync_async();
+            super::calendar_sync::sync_async();
             return true;
         }
         SettingsDiff::RulesOnly => {
@@ -379,7 +379,7 @@ pub fn settings_reload() -> bool {
         super::slideshow::slideshow_refresh();
         desk_wall_load();
         mica_reload_wallpaper_if_changed(true, true);
-        super::cal_sync::sync_async();
+        super::calendar_sync::sync_async();
     }
     super::notch::notch_ensure();
     super::notch::notch_invalidate();

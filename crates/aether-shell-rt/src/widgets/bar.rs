@@ -42,7 +42,7 @@ fn bar_song() -> (String, String) {
 
 /// Title and "in 20 min" of the event that comes next, within three hours.
 fn bar_event() -> Option<(String, String)> {
-    super::cal_sync::next_imminent().map(|(e, min)| (e.title.clone(), crate::lang::tr(&wl::until_text(min)).into_owned()))
+    super::calendar_sync::next_imminent().map(|(e, min)| (e.title.clone(), crate::lang::tr(&wl::until_text(min)).into_owned()))
 }
 
 fn bar_title_w(t: &str) -> f32 {

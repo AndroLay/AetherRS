@@ -864,12 +864,12 @@ fn dispatch_action(action: &str) -> bool {
     }
     match action {
         "cmd:cal_feeds" => {
-            let p = super::cal_sync::ensure_calendars_file();
+            let p = super::calendar_sync::ensure_calendars_file();
             super::hooks::shell_open(&p.to_string_lossy());
             true
         }
-        "cmd:cal_sync" => {
-            super::cal_sync::sync_async();
+        "cmd:calendar_sync" => {
+            super::calendar_sync::sync_async();
             true
         }
         "cmd:edit_notes" => {

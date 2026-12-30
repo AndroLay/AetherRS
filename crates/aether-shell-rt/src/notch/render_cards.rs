@@ -95,7 +95,7 @@ fn nt_home_clock(l: f32, t: f32, r: f32, b: f32) {
     let date = nt_fit(&DATE.borrow(), TF_S.borrow().as_ref(), maxw);
     text(&date, TF_S.borrow().as_ref(), x, t + sf(84.0), r - pad, t + sf(104.0), p.sub, 1.0);
     let y = b - sf(36.0);
-    let (icon, line) = match super::cal_sync::next_imminent() {
+    let (icon, line) = match super::calendar_sync::next_imminent() {
         Some((ev, delta)) => (0xE787, format!("{} \u{00B7} {}", aether_ical::format_countdown(delta), ev.title)),
         None => (0xE787, crate::lang::tr("No events soon").into_owned()),
     };

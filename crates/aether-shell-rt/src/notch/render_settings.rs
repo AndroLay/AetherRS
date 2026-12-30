@@ -1999,9 +1999,9 @@ fn nt_act(id: i32) {
     } else if id == NI_CAL_TODAY {
         NT_CAL_OFFSET.set(0);
     } else if id == NI_CAL_SYNC {
-        super::cal_sync::sync_async();
+        super::calendar_sync::sync_async();
     } else if id == NI_CAL_FEEDS {
-        let p = super::cal_sync::ensure_calendars_file();
+        let p = super::calendar_sync::ensure_calendars_file();
         nt_close(false);
         super::hooks::shell_open(&p.to_string_lossy());
         return;

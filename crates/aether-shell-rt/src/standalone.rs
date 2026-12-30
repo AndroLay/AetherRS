@@ -154,7 +154,7 @@ unsafe extern "system" fn island_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                 T_CLOCK => {
                     clock_update();
                     hooks::arm_clock();
-                    if let Some(msg) = super::cal_sync::poll_notch_reminder() {
+                    if let Some(msg) = super::calendar_sync::poll_notch_reminder() {
                         super::notch::notch_alert(&msg, 0xE787, false, 6000);
                     }
                     super::notch::notch_invalidate();
@@ -267,7 +267,7 @@ pub fn run_standalone_island() -> i32 {
     set_timer(T_TRIM, 4_000);
     media_tick_shared();
     super::notifications::start(msg_hwnd);
-    super::cal_sync::init_and_sync();
+    super::calendar_sync::init_and_sync();
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
@@ -445,15 +445,15 @@ unsafe extern "system" fn widgets_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPAR
             return LRESULT(1);
         }
         if wp.0 == 0x4347 {
-            super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Google);
+            super::calendar_sync::sign_in_async(super::calendar_sync::CalProvider::Google);
             return LRESULT(1);
         }
         if wp.0 == 0x434D {
-            super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Microsoft);
+            super::calendar_sync::sign_in_async(super::calendar_sync::CalProvider::Microsoft);
             return LRESULT(1);
         }
         if wp.0 == 0x4358 {
-            super::cal_sync::sign_out_all();
+            super::calendar_sync::sign_out_all();
             return LRESULT(1);
         }
         load_settings();
@@ -639,7 +639,7 @@ pub fn run_standalone_widgets() -> i32 {
     super::away::watch(MSG.get());
     set_timer(T_STATUS, 10_000);
     set_timer(T_TRIM, 4_000);
-    super::cal_sync::init_and_sync();
+    super::calendar_sync::init_and_sync();
 
     let mut msg = MSG::default();
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {

@@ -51,7 +51,7 @@ const PAN_ID_CAL_NOTIF_GRP_X: i32 = 780; // 780..799: clear entire app notificat
 /// Shared icon-only calendar provider tile (Google, Outlook, iCloud, Other apps) with a clean
 /// green checkmark dot when connected. Used by both Taskbar Calendar and Notch Calendar tab.
 pub(crate) fn draw_cal_provider_badge(
-    provider: super::cal_sync::CalProvider,
+    provider: super::calendar_sync::CalProvider,
     cx: f32,
     cy: f32,
     size: f32,
@@ -79,18 +79,18 @@ pub(crate) fn draw_cal_provider_badge(
     let irad = (inner * 0.28).max(sf(4.5));
 
     match provider {
-        super::cal_sync::CalProvider::Google => {
+        super::calendar_sync::CalProvider::Google => {
             // A letter on a tile of our own. The logo of Google may only be shown as Google draws it.
             fill_rr(ix0, iy0, ix1, iy1, irad, rgba(99, 91, 255, 1.0), 1.0);
             let tf = if size >= sf(36.0) { TF_BS.borrow() } else { TF_SS.borrow() };
             wf_text_c("G", tf.as_ref(), cx, iy0, iy1, &white);
         }
-        super::cal_sync::CalProvider::Microsoft => {
+        super::calendar_sync::CalProvider::Microsoft => {
             fill_rr(ix0, iy0, ix1, iy1, irad, rgba(13, 148, 136, 1.0), 1.0);
             let tf = if size >= sf(36.0) { TF_BS.borrow() } else { TF_SS.borrow() };
             wf_text_c("O", tf.as_ref(), cx, iy0, iy1, &white);
         }
-        super::cal_sync::CalProvider::ICloud => {
+        super::calendar_sync::CalProvider::ICloud => {
             // A plain cloud
             let ic_blue = rgba(56, 189, 248, 1.0);
             fill_rr(ix0, iy0, ix1, iy1, irad, ic_blue, 1.0);
@@ -98,7 +98,7 @@ pub(crate) fn draw_cal_provider_badge(
             let tf = if size >= sf(36.0) { TF_GLYPH.borrow() } else { TF_GLYPH_SM.borrow() };
             glyph(0xE753, tf.as_ref(), cx, cy, gs, white, 1.0);
         }
-        super::cal_sync::CalProvider::Other => {
+        super::calendar_sync::CalProvider::Other => {
             // Universal other calendars badge (Proton, Fastmail, Yahoo, Nextcloud, Notion, .ics)
             let oth_purple = rgba(139, 92, 246, 1.0);
             fill_rr(ix0, iy0, ix1, iy1, irad, oth_purple, 1.0);
@@ -240,8 +240,8 @@ pub fn cal_measure(cw: &mut i32, ch: &mut i32) {
         (notifs_len.min(3) as i32 * 58 + 14).clamp(72, 200)
     };
     let (sy, sm, sd) = (CAL_SEL_Y.get(), CAL_SEL_M.get(), CAL_SEL_D.get());
-    let ev_len = if super::cal_sync::feed_count() > 0 {
-        super::cal_sync::events_for_day(sy, sm as u8, sd as u8).len()
+    let ev_len = if super::calendar_sync::feed_count() > 0 {
+        super::calendar_sync::events_for_day(sy, sm as u8, sd as u8).len()
     } else {
         0
     };
@@ -306,9 +306,9 @@ pub fn cal_draw(w: f32, h: f32) {
         CAL_NOTIF_EXPANDED.set(0);
     }
     let (sy, sm, sd) = (CAL_SEL_Y.get(), CAL_SEL_M.get(), CAL_SEL_D.get());
-    let feeds = super::cal_sync::feed_count();
+    let feeds = super::calendar_sync::feed_count();
     let events = if feeds > 0 {
-        super::cal_sync::events_for_day(sy, sm as u8, sd as u8)
+        super::calendar_sync::events_for_day(sy, sm as u8, sd as u8)
     } else {
         Vec::new()
     };
@@ -798,7 +798,7 @@ pub fn cal_draw(w: f32, h: f32) {
         } else {
             c_sub2
         };
-        let has_ev = super::cal_sync::has_events_on(day.y, day.m as u8, day.d as u8);
+        let has_ev = super::calendar_sync::has_events_on(day.y, day.m as u8, day.d as u8);
         let y_off = if has_ev { -sf(1.5) } else { 0.0 };
         let tf_day = if today { TF_SS.borrow() } else { TF_S.borrow() };
         wf_text_c(&num, tf_day.as_ref(), cx, cy - sf(11.0) + y_off, cy + sf(11.0) + y_off, &ink);
@@ -822,7 +822,7 @@ pub fn cal_draw(w: f32, h: f32) {
         };
         date_text(&sel_st, "ddd, d MMM", 32)
     };
-    let edits = super::cal_sync::can_edit();
+    let edits = super::calendar_sync::can_edit();
     let ag_y0 = sf(378.0) + dy;
     let ag_y1 = sf(404.0) + dy;
     let ag_cy = (ag_y0 + ag_y1) * 0.5;
@@ -961,7 +961,7 @@ pub fn cal_activate(id: i32) {
     } else if id == PAN_ID_CAL_TODAY {
         cal_today();
     } else if id == PAN_ID_CAL_SYNC {
-        super::cal_sync::sync_async();
+        super::calendar_sync::sync_async();
     } else if id == PAN_ID_CAL_DND {
         let next = !super::qs_ops::dnd_is_on();
         super::qs_ops::dnd_set(next);
@@ -978,7 +978,7 @@ pub fn cal_activate(id: i32) {
     } else if id == PAN_ID_CAL_FOC_STOP {
         crate::focus::change(|f| f.stop());
     } else if id == PAN_ID_CAL_SIGNOUT {
-        super::cal_sync::sign_out_all();
+        super::calendar_sync::sign_out_all();
     } else if id == PAN_ID_CAL_CLEAR_NOTIF {
         super::notifications::clear_notifications();
         let was_exp = CAL_NOTIF_EXPANDED.get() != 0 || !CAL_NOTIF_OPEN_GRP.borrow().is_empty();
@@ -1074,7 +1074,7 @@ pub fn cal_activate(id: i32) {
             }
         }
     } else if id == PAN_ID_CAL_FEEDS {
-        let p = super::cal_sync::ensure_calendars_file();
+        let p = super::calendar_sync::ensure_calendars_file();
         shell_open(&p.to_string_lossy());
         return;
     } else if (PAN_ID_CAL_DAY..PAN_ID_CAL_DAY + 42).contains(&id) {
@@ -1090,8 +1090,8 @@ pub fn cal_activate(id: i32) {
         }
     } else if id == PAN_ID_CAL_NEW || (PAN_ID_CAL_EDIT..PAN_ID_CAL_EDIT + 3).contains(&id) {
         let day = (CAL_SEL_Y.get(), CAL_SEL_M.get() as u8, CAL_SEL_D.get() as u8);
-        let event = (id != PAN_ID_CAL_NEW).then(|| super::cal_sync::events_for_day(day.0, day.1, day.2).into_iter().nth((id - PAN_ID_CAL_EDIT) as usize)).flatten();
-        panel_area::close_then(move || super::cal_sync::edit_event(day, event));
+        let event = (id != PAN_ID_CAL_NEW).then(|| super::calendar_sync::events_for_day(day.0, day.1, day.2).into_iter().nth((id - PAN_ID_CAL_EDIT) as usize)).flatten();
+        panel_area::close_then(move || super::calendar_sync::edit_event(day, event));
         return;
     } else if (PAN_ID_CAL_EV..PAN_ID_CAL_EV + 3).contains(&id) {
         let url = CAL_EV_URLS.borrow()[(id - PAN_ID_CAL_EV) as usize].clone();

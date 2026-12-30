@@ -1345,7 +1345,7 @@ fn nt_cal_tab(l: f32, t: f32, r: f32, b: f32) {
         }
     }
 
-    let list = super::cal_sync::upcoming_list(4);
+    let list = super::calendar_sync::upcoming_list(4);
     let ag_top = hdr_b + sf(8.0);
     if list.is_empty() {
         let cy = (ag_top + b - pad) * 0.5;

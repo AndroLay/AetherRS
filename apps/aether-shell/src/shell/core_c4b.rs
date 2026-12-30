@@ -87,7 +87,7 @@ pub fn on_timer(id: i32) {
             super::nightlight::tick_schedule();
             super::quiet::look();
             super::diag_ui::usage_tick();
-            if let Some(msg) = super::cal_sync::poll_notch_reminder() {
+            if let Some(msg) = super::calendar_sync::poll_notch_reminder() {
                 super::notch::notch_alert(&msg, 0xE787, false, 6000);
             }
             super::widgets::widgets_on_clock_tick();
@@ -134,7 +134,7 @@ pub fn on_timer(id: i32) {
                 if cn >= 90 {
                     CAL_SYNC_TICKS.store(0, std::sync::atomic::Ordering::Relaxed);
                     if !super::game::later(super::game::CALENDAR) {
-                        super::cal_sync::sync_async();
+                        super::calendar_sync::sync_async();
                     }
                 }
             }
@@ -1219,11 +1219,11 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(1);
         }
         if wp.0 == 0x4347 {
-            super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Google);
+            super::calendar_sync::sign_in_async(super::calendar_sync::CalProvider::Google);
             return LRESULT(1);
         }
         if wp.0 == 0x434D {
-            super::cal_sync::sign_in_async(super::cal_sync::CalProvider::Microsoft);
+            super::calendar_sync::sign_in_async(super::calendar_sync::CalProvider::Microsoft);
             return LRESULT(1);
         }
         if wp.0 == 0x4E50 {
@@ -1237,11 +1237,11 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(1);
         }
         if wp.0 == 0x4358 {
-            super::cal_sync::sign_out_all();
+            super::calendar_sync::sign_out_all();
             return LRESULT(1);
         }
         if wp.0 == 0x4359 {
-            super::cal_sync::sync_async();
+            super::calendar_sync::sync_async();
             return LRESULT(1);
         }
         if let Some(s) = crate::reg::get_string(crate::reg::OUR_KEY, "SpaceSaid") {
@@ -1257,7 +1257,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         if ring2_on {
             set_timer(T_MEDIA, 3000);
             media_tick();
-            super::cal_sync::init_and_sync();
+            super::calendar_sync::init_and_sync();
         } else {
             kill_timer(T_MEDIA);
             kill_timer(T_MEDIA_FAST);
@@ -2334,7 +2334,7 @@ pub fn w_win_main() -> i32 {
     }
     spawn_bg_app_update_reminder();
     if ring2_on {
-        super::cal_sync::init_and_sync();
+        super::calendar_sync::init_and_sync();
     }
     super::nightlight::init();
     super::livewall_host::sync();

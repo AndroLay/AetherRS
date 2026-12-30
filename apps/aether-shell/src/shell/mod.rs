@@ -3,7 +3,7 @@
 pub use aether_shell_core::{cal_oauth, qs_link, qs_ops};
 pub use aether_shell_rt::{
     away,
-    base_prelude, cal_sync, core_c1, hooks, island_host, lyrics,
+    base_prelude, calendar_sync, core_c1, hooks, island_host, lyrics,
     media_worker, mica_base, monitors, nightlight, notch, notifications, pill_state, popups,
     shell_downloads as downloads, shell_gfx_base, standalone, starting, state, sys_metrics,
     theme_fade, widgets,

@@ -102,7 +102,7 @@ pub fn layer_present(h: HWND, wr: &RECT, alpha: u8) {
     }
 }
 
-// Lazy-loaded WinHTTP bindings shared by `cal_sync`, `cal_oauth`, `widgets/data`, and `flyout`.
+// Lazy-loaded WinHTTP bindings shared by `calendar_sync`, `cal_oauth`, `widgets/data`, and `flyout`.
 static G_WINHTTP: SyncCell<Cell<HMODULE>> = SyncCell::new(Cell::new(HMODULE(std::ptr::null_mut())));
 crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpOpen", pub fn winhttp_open(agent: PCWSTR, access: u32, proxy: PCWSTR, bypass: PCWSTR, flags: u32) -> *mut c_void, std::ptr::null_mut());
 crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpSetTimeouts", pub fn winhttp_set_timeouts(h: *mut c_void, resolve: i32, connect: i32, send: i32, recv: i32) -> i32, 0);

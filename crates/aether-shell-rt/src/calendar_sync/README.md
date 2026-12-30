@@ -1,0 +1,23 @@
+# Calendar sync
+
+Fetches the calendars and answers questions about them. The calendar, the notch, the widgets, `aetherisland.exe` and
+`aetherwidgets.exe` use it.
+
+| File | What it holds |
+| --- | --- |
+| `mod.rs` | what other code may call, the time, and the message to the window |
+| `store.rs` | the events, and the questions about them |
+| `files.rs` | `calendars.txt`, `cal_cache.ics` and `cal_oauth_cache.tsv` |
+| `sync.rs` | fetching, signing in and out |
+| `edit.rs` | the form for an event |
+
+Signing in itself, the tokens and Google's and Microsoft's answers are in `aether-shell-core/src/cal_oauth.rs`.
+
+## What must stay as it is
+
+- Nothing is fetched on the UI thread. When a thread is done it posts `WM_W12_CALSYNC`, which the shell **and**
+  `standalone.rs` handle.
+- The lock is held only to read or to put in the result, never while fetching or while a message is posted.
+- Without a network the last events stay, from the cache.
+- A token or a private calendar address never gets into a log.
+- Reminders come 10 minutes before and at the start, once each.

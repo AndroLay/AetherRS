@@ -671,8 +671,8 @@ fn nt_draw_peek(w: f32, h: f32) {
             nt_status(w - sf(18.0), cy, TF_S.borrow().as_ref(), p.veil, false);
             return;
         }
-        if super::cal_sync::notch_alerts_enabled() {
-            if let Some((ev, delta)) = super::cal_sync::next_imminent() {
+        if super::calendar_sync::notch_alerts_enabled() {
+            if let Some((ev, delta)) = super::calendar_sync::next_imminent() {
                 let dr = sf(3.0);
                 fill_rr(x, cy - dr, x + dr * 2.0, cy + dr, dr, p.accent, 1.0);
                 x += sf(10.0);

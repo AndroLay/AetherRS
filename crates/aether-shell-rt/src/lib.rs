@@ -25,7 +25,7 @@ pub use aether_shell_core::{
 
 pub mod away;
 pub mod base_prelude;
-pub mod cal_sync;
+pub mod calendar_sync;
 pub mod core_c1;
 pub mod hooks;
 pub mod island_host;
@@ -50,7 +50,7 @@ pub mod widgets;
 /// Self-alias namespace so moved modules referencing `crate::shell::*` resolve cleanly inside `aether-shell-rt`.
 pub mod shell {
     pub use crate::{
-        base_prelude, cal_oauth, cal_sync, core_c1, hooks, island_host,
+        base_prelude, cal_oauth, calendar_sync, core_c1, hooks, island_host,
         lyrics, media_worker, mica_base, monitors, nightlight, notch, notifications, pill_state,
         popups, qs_link, qs_ops, shell_downloads as downloads, shell_gfx_base, standalone,
         starting, state, sys_metrics, theme_fade, widgets,
