@@ -880,6 +880,17 @@ pub const STORE_CATALOG: &[CatalogItem] = &[
         target: "Aether Dusk",
     },
     CatalogItem {
+        id: "aether.aether-aurora",
+        name: "Aether Aurora",
+        version: "1.0.0",
+        category: AddonCategory::GlobalTheme,
+        kind: AddonKind::Data,
+        author: "AetherRS",
+        license: "Apache-2.0",
+        summary: "Segmented top pills & command bar",
+        target: "Aether Aurora",
+    },
+    CatalogItem {
         id: "aether.midnight-obsidian",
         name: "Midnight Obsidian",
         version: "1.0.0",

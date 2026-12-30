@@ -5432,3 +5432,4 @@ Width of the field = Ширина поля
 Only while open = Только открытые
 Thin accent = Тонкий акцент
 Monospace = Моноширинные
+Segmented top pills & command bar = Группы сверху и строка поиска

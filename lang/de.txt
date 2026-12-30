@@ -5432,3 +5432,4 @@ Width of the field = Breite des Felds
 Only while open = Nur wenn geöffnet
 Thin accent = Dünner Akzent
 Monospace = Feste Breite
+Segmented top pills & command bar = Geteilte Leiste oben & Suchleiste

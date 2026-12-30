@@ -5432,3 +5432,4 @@ Width of the field = Largura do campo
 Only while open = Só enquanto abertos
 Thin accent = Destaque fino
 Monospace = Largura fixa
+Segmented top pills & command bar = Pílulas no topo e barra de pesquisa

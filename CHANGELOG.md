@@ -9,6 +9,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Mist** is a whole desktop now too: a bar at the top, a floating dock that grows under the pointer, a large date, thin lines for the PC, and the month. It follows day and night.
 - **Aether Stratos**, a new desktop: a bar at the top and a dock that both float, the virtual desktops and the network speed always in view, and cards for every core of the processor, the network, memory and storage.
 - **Aether Dusk**, a new desktop for quiet work: the dock stands at the left, a slim bar lies at the top, and the desktop has only a large clock, one thin line for the PC, a focus timer, your music and your tasks.
+- **Aether Aurora**, a new desktop for the keyboard: the top bar in groups with a thin line in the accent color, monospace numbers, a wide search bar instead of a dock with only what is open beside it, and cards for the processor, the network and the busiest apps.
 - **Strip**, another design of the *System Monitor* widget: processor, memory, and battery in one thin row.
 - **The dock at the side with a bar at the top**: in *Top bar and dock* the dock can stand at the left or right. *Settings > Taskbar > Position of the dock*, or *Edge* while you arrange the taskbar.
 - The **search field on the taskbar** can be up to 420 wide, and **pinned apps** can stay away until they are open. Together they make the dock a search bar with a short list of what runs. Both are in *Edit Desktop* after a click on the part.

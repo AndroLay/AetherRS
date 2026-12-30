@@ -14,7 +14,7 @@ pub struct Preset {
     pub widgets: &'static [(&'static str, &'static str, &'static str)],
 }
 
-pub const PRESETS: &[Preset] = &[HORIZON, MIST, STRATOS, DUSK];
+pub const PRESETS: &[Preset] = &[HORIZON, MIST, STRATOS, DUSK, AURORA];
 
 const HORIZON: Preset = Preset {
     name: "Aether Horizon",
@@ -131,6 +131,43 @@ const DUSK: Preset = Preset {
         ("todo", "right top 24 186", "size=medium"),
         ("timer", "right top 24 20", ""),
         ("mini", "right top 190 20", ""),
+    ],
+};
+
+const AURORA: Preset = Preset {
+    name: "Aether Aurora",
+    about: "Segmented top pills & command bar",
+    values: &[
+        ("shell", "theme", "system"),
+        ("shell", "accent", "06B6D4"),
+        ("shell", "mode", "3"),
+        ("shell", "topgap", "6"),
+        ("shell", "topgroups", "1"),
+        ("shell", "barframe", "5"),
+        ("shell", "barcorners", "44"),
+        ("shell", "corners", "40"),
+        ("shell", "tbopacity", "82"),
+        ("shell", "digits", "1"),
+        ("shell", "searchform", "1"),
+        ("shell", "searchwidth", "360"),
+        ("shell", "barpins", "1"),
+        ("shell", "barzoom", "0"),
+        ("shell", "barmark", "2"),
+        ("shell", "barglow", "0"),
+        ("shell", "bardesks", "1"),
+        ("shell", "barstat", "1"),
+        ("shell", "barspeed", "1"),
+        ("shell", "notchshape", "3"),
+        ("files", "surface", "mica"),
+    ],
+    widgets: &[
+        ("clock", "left top 24 20", "design=1 weather=1 surface=transparent border=0 shadow=0"),
+        ("calendar", "right top 24 20", "corners=sharp border_color=06B6D4"),
+        ("cpu", "left top 24 190", "design=1 corners=sharp border_color=06B6D4"),
+        ("network", "right top 24 266", "design=1 corners=sharp border_color=06B6D4"),
+        ("topapps", "right top 24 428", "corners=sharp border_color=06B6D4"),
+        ("memory", "left top 24 352", "size=small corners=sharp border_color=06B6D4"),
+        ("storage", "left top 190 352", "size=small corners=sharp border_color=06B6D4"),
     ],
 };
 

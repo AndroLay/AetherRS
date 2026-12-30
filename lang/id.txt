@@ -5432,3 +5432,4 @@ Width of the field = Lebar kolom
 Only while open = Hanya saat terbuka
 Thin accent = Aksen tipis
 Monospace = Lebar tetap
+Segmented top pills & command bar = Bilah atas berkelompok & bilah pencarian
