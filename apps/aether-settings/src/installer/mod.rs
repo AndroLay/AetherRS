@@ -844,6 +844,18 @@ pub fn perform_tryout_timed(src_dir: &Path, dry_run: bool, timeout_minutes: Opti
     Ok(format!("{tag} ({extracted} binaries in {} — zero registry changes).", tmp.display()))
 }
 
+/// Start shows the logo of AetherRS since 0.8. Whoever had AetherRS before and never chose a sign keeps the other one.
+/// Asked once: later an empty setting means the logo.
+fn keep_start_sign(ini: &crate::ini::IniStore, update: bool) {
+    if ini.get("setup", "startsign").is_some() {
+        return;
+    }
+    if update && ini.get("shell", "barstart").is_none() {
+        let _ = ini.set("shell", "barstart", "0");
+    }
+    let _ = ini.set("setup", "startsign", "1");
+}
+
 /// Seed out-of-the-box Windows Personalization & Desktop Widget sync defaults on fresh installs
 /// without overwriting existing user `settings.ini` or `widgets.ini` files during upgrades.
 fn seed_synced_defaults(dst_dir: &Path) {
@@ -859,7 +871,8 @@ fn seed_synced_defaults(dst_dir: &Path) {
 
     // Seed settings.ini on fresh install with 2-way Windows Personalization sync & transparent Dock + Widgets ready.
     let settings_ini = dst_dir.join("settings.ini");
-    if !settings_ini.is_file() {
+    let update = settings_ini.is_file();
+    if !update {
         let default_settings = "\
 [shell]\r\n\
 theme=system\r\n\
@@ -876,6 +889,7 @@ grid=16\r\n\
 locked=0\r\n";
         let _ = std::fs::write(&settings_ini, default_settings);
     }
+    keep_start_sign(&crate::ini::IniStore::from_path(settings_ini), update);
 
     // Seed widgets.ini on fresh install using the zero-dep aether-widget-sdk board engine.
     let widgets_ini = dst_dir.join("widgets.ini");
@@ -1630,6 +1644,23 @@ mod tests {
         left.sort();
         let _ = std::fs::remove_dir_all(&d);
         assert_eq!(left, ["file-tags.ini", "mine.txt", "settings.ini", "widgets.ini"]);
+    }
+
+    #[test]
+    fn an_update_keeps_the_start_sign_and_asks_once() {
+        let file = std::env::temp_dir().join(format!("aether-start-sign-{}.ini", std::process::id()));
+        let ini = crate::ini::IniStore::from_path(file.clone());
+        let sign = || ini.get("shell", "barstart");
+        keep_start_sign(&ini, true);
+        assert_eq!(sign().as_deref(), Some("0"));
+        // Back to the usual one, and another update.
+        std::fs::write(&file, "[setup]\r\nstartsign=1\r\n").unwrap();
+        keep_start_sign(&ini, true);
+        assert_eq!(sign(), None);
+        std::fs::write(&file, "[shell]\r\n").unwrap();
+        keep_start_sign(&ini, false);
+        assert_eq!(sign(), None);
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

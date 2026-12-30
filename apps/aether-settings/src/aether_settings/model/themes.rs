@@ -129,7 +129,7 @@ const MORE_LOOK: &[(&str, &str)] = &[
 const FIRST_LOOK: usize = 24;
 
 /// Habits rather than looks. A theme that does not name them leaves them alone.
-const HABITS: &[&str] = &["clockfmt", "clockdate", "clocksec", "allscreens", "on", "what"];
+const HABITS: &[&str] = &["clockfmt", "clockdate", "clocksec", "allscreens", "on", "what", "barstart"];
 
 fn whole_look() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
     /// With what a dock style decides, so a saved look keeps the shape of the dock too.

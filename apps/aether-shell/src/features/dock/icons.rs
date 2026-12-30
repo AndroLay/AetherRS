@@ -18,13 +18,12 @@ use aether_shell_rt::battery::CHARGING;
 use aether_shell_rt::theme::LIGHT;
 use aether_shell_rt::network::{NET, NET_BOTH, NET_ETH, NET_WIFI};
 
-/// The sign of Start: four panes, as people look for it, the logo of AetherRS, or a picture of the user
-/// (`[shell] barstart`).
+/// The sign of Start: the logo of AetherRS, a grid of dots, or a picture of the user (`[shell] barstart`).
 pub fn draw_start_logo(cx: f32, cy: f32, s: f32) {
     match aether_shell_rt::prefs::BAR_START.get() {
-        1 => draw_kite(cx, cy, s),
+        0 => draw_grid(cx, cy, s),
         2 if draw_own_start(cx, cy, s) => {}
-        _ => draw_panes(cx, cy, s),
+        _ => draw_kite(cx, cy, s),
     }
 }
 
@@ -47,17 +46,18 @@ fn draw_own_start(cx: f32, cy: f32, s: f32) -> bool {
     true
 }
 
-/// Four panes on whole pixels, from light to deep blue.
-fn draw_panes(cx: f32, cy: f32, s: f32) {
-    let sz = (s * 0.88).round().max(12.0);
-    let gap = (sz * 0.095).round().max(1.5);
-    let pane = ((sz - gap) * 0.5).floor().max(4.0);
-    let total = pane * 2.0 + gap;
-    let (x0, y0) = ((cx - total * 0.5).round(), (cy - total * 0.5).round());
-    let rad = (pane * 0.14).clamp(0.8, 2.0);
-    for (i, c) in [rgba(76, 206, 255, 1.0), rgba(36, 178, 255, 1.0), rgba(18, 150, 245, 1.0), rgba(0, 120, 212, 1.0)].into_iter().enumerate() {
-        let (x, y) = (x0 + (i % 2) as f32 * (pane + gap), y0 + (i / 2) as f32 * (pane + gap));
-        fill_rr(x, y, x + pane, y + pane, rad, c, 1.0);
+/// Nine dots on whole pixels, from light to deep blue.
+fn draw_grid(cx: f32, cy: f32, s: f32) {
+    let size = (s * 0.86).round().max(12.0);
+    let dot = (size * 0.25).round().max(3.0);
+    let step = ((size - dot) * 0.5).round();
+    let (x0, y0) = ((cx - step - dot * 0.5).round(), (cy - step - dot * 0.5).round());
+    for i in 0..9 {
+        let (column, row) = ((i % 3) as f32, (i / 3) as f32);
+        let deep = (column + row) * 0.25;
+        let mix = |light: f32, dark: f32| (light + (dark - light) * deep).round() as i32;
+        let (x, y) = (x0 + column * step, y0 + row * step);
+        fill_rr(x, y, x + dot, y + dot, dot * 0.5, rgba(mix(76.0, 0.0), mix(206.0, 120.0), mix(255.0, 212.0), 1.0), 1.0);
     }
 }
 

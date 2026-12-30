@@ -30,7 +30,7 @@ pub fn load_settings() {
     crate::prefs::BAR_TASKVIEW.set(ini_int("shell", "taskview", 1) != 0);
     bar_load();
     crate::prefs::ALL_SCREENS.set(ini_int("shell", "allscreens", 0) == 1);
-    crate::prefs::BAR_START.set(ini_int("shell", "barstart", 0));
+    crate::prefs::BAR_START.set(ini_int("shell", "barstart", 1));
     crate::prefs::BAR_START_PIC.set(ini_int("shell", "barstartpic", 0));
     crate::prefs::ICONS_LEFT.set(ini_int("shell", "iconsleft", 0) == 1);
     crate::prefs::BAR_ZOOM.set(ini_int("shell", "barzoom", 1).clamp(0, 2));
