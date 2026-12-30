@@ -18,7 +18,7 @@ pub struct Found {
     pub hits: Vec<(String, bool, u64)>,
     /// All matches, also those left out.
     pub total: usize,
-    /// false = the time ran out before every folder was read.
+    /// false = the search was stopped, or the time ran out before every folder was read.
     pub complete: bool,
     /// Caches, packages and build folders were not read, because there were results without them.
     pub skipped: bool,
@@ -76,15 +76,22 @@ struct Hit {
 }
 
 /// Search names on disk right now, without an index or a window, on several threads for at most `budget`.
-/// `skip_bulk`: read caches and build folders only when nothing else was found.
-pub fn find_live(roots: Vec<PathBuf>, query: &str, limit: usize, budget: Duration, skip_bulk: bool) -> Found {
+/// `skip_bulk`: read caches and build folders only when nothing else was found. `stopped`: nobody waits for the answer any more.
+pub fn find_live(
+    roots: Vec<PathBuf>,
+    query: &str,
+    limit: usize,
+    budget: Duration,
+    skip_bulk: bool,
+    stopped: &(dyn Fn() -> bool + Sync),
+) -> Found {
     let query = Query::parse(query);
     let end = Instant::now() + budget;
     let todo = Mutex::new(Todo { folders: roots, ..Default::default() });
     let hits = Mutex::new((Vec::<Hit>::new(), 0usize));
     let late = AtomicBool::new(false);
     let is_late = || {
-        let is = Instant::now() > end;
+        let is = Instant::now() > end || stopped();
         if is {
             late.store(true, Ordering::Relaxed);
         }

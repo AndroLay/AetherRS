@@ -108,9 +108,10 @@ fn answer() {
     let mut asked_for_list = false;
     let mut unusable = None;
     while let Some((text, limit, round)) = next(unusable) {
+        let stale = || round != self::round();
         let say = |index: Option<&pcindex::Index>| {
-            let rows = places.find(index, &text, limit);
-            if round == self::round() {
+            let rows = places.find(index, &text, limit, &stale);
+            if !stale() {
                 let _ = FS_ANSWERS.post(MSG.get(), WM_W12_FXHITS, round as usize, FileAnswer { round, rows });
             }
         };
@@ -118,6 +119,9 @@ fn answer() {
         let first = pcindex::last_known();
         INDEXING.store(first.is_none(), Ordering::Relaxed);
         say(first.as_deref());
+        if stale() {
+            continue; // the next letter is there already
+        }
         if first.is_none() && std::mem::replace(&mut asked_for_list, true) {
             continue;
         }

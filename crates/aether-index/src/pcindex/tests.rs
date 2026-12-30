@@ -32,6 +32,15 @@ fn find(i: &Index, q: &str) -> Vec<String> {
     h.items.iter().map(|&it| i.name(it).to_string()).collect()
 }
 
+#[test]
+fn a_search_nobody_waits_for_ends() {
+    let (_d, roots) = setup("stopped");
+    let i = Index::build(&roots, false);
+    let q = Query::parse("report");
+    let h = i.find(&Ask { stopped: &|| true, ..Ask::new(&q, 50, Instant::now() + Duration::from_secs(5)) });
+    assert!(h.items.is_empty() && h.total == 0 && !h.complete);
+}
+
 /// Every path the index has, sorted.
 fn all(i: &Index) -> Vec<String> {
     let h = i.find(&Ask::new(&Query::default(), 10_000, Instant::now()));

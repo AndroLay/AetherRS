@@ -58,7 +58,7 @@ impl Places {
     }
 
     /// The best files for `text`. None instead of the list: the disk itself is searched.
-    pub(super) fn find(&self, index: Option<&Index>, text: &str, limit: usize) -> Vec<FileRow> {
+    pub(super) fn find(&self, index: Option<&Index>, text: &str, limit: usize, stopped: &(dyn Fn() -> bool + Sync)) -> Vec<FileRow> {
         let query = Query::parse(text);
         if query.is_empty() {
             return Vec::new();
@@ -67,6 +67,9 @@ impl Places {
         let mut rows = Vec::new();
         let mut add = |found: Vec<(String, bool)>, rows: &mut Vec<FileRow>| {
             for (path, is_dir) in found {
+                if stopped() {
+                    return;
+                }
                 if !rows.iter().any(|r: &FileRow| r.path == path) {
                     rows.extend(about.changed(&path).map(|changed| Self::row(&query, path, is_dir, changed)));
                 }
@@ -76,7 +79,7 @@ impl Places {
             Some(index) => {
                 let find = |under: &[u32]| {
                     let until = Instant::now() + Duration::from_secs(1);
-                    let hits = index.find(&Ask { under, skip_bulk: under.is_empty(), ..Ask::new(&query, CANDIDATES, until) });
+                    let hits = index.find(&Ask { under, skip_bulk: under.is_empty(), stopped, ..Ask::new(&query, CANDIDATES, until) });
                     hits.items.iter().map(|&it| (index.path(it).to_string_lossy().into_owned(), it.file == NONE)).collect()
                 };
                 let own: Vec<u32> = self.own.iter().filter_map(|p| index.dir_of(Path::new(p))).collect();
@@ -89,7 +92,7 @@ impl Places {
             }
             None => {
                 let own = self.own.iter().map(Into::into).collect();
-                let hits = find_live(own, text, CANDIDATES, ON_DISK, true).hits;
+                let hits = find_live(own, text, CANDIDATES, ON_DISK, true, stopped).hits;
                 add(hits.into_iter().map(|(path, is_dir, _)| (path, is_dir)).collect(), &mut rows);
             }
         }

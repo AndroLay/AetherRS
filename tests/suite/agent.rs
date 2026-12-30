@@ -211,12 +211,12 @@ fn live_search_finds_new_files() {
         std::fs::write(d.join(f), "x").unwrap();
     }
     let s = std::time::Duration::from_secs(5);
-    let r = find_live(vec![d.clone()], "report", 10, s, false);
+    let r = find_live(vec![d.clone()], "report", 10, s, false, &|| false);
     assert_eq!((r.total, r.complete, r.skipped), (3, true, false));
-    let r = find_live(vec![d.clone()], "report", 1, s, true);
+    let r = find_live(vec![d.clone()], "report", 1, s, true, &|| false);
     assert_eq!((r.total, r.hits.len(), r.skipped), (2, 1, true));
     assert!(r.hits[0].0.ends_with("report.txt"));
-    assert_eq!(find_live(vec![d.clone()], "report ext:md", 10, s, false).total, 1);
+    assert_eq!(find_live(vec![d.clone()], "report ext:md", 10, s, false, &|| false).total, 1);
     std::fs::remove_dir_all(&d).unwrap();
 }
 

@@ -160,7 +160,7 @@ pub fn handle_search(op: &str, q: &Json) -> Outcome {
             }
             let whole = folder.is_none();
             let roots = folder.map_or_else(aether_index::live::pc_roots, |f| vec![f]);
-            let r = aether_index::live::find_live(roots, query, n, Duration::from_secs(6), whole);
+            let r = aether_index::live::find_live(roots, query, n, Duration::from_secs(6), whole, &|| false);
             let rows = r
                 .hits
                 .into_iter()

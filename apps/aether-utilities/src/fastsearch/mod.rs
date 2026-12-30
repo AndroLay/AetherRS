@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -33,11 +33,16 @@ use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
 use aether_core::fmt::fmt_bytes;
 use crate::pcindex::{self, Index, Item, Sort};
+use aether_core::background::Background;
+use finder::{Answer, Question};
 use crate::wide::{pcw, to_wide_z};
+
+mod finder;
 
 const CLASS: &str = "AetherRSSearch";
 const ID_QUERY: usize = 301;
 const WM_INDEX_UPDATE: u32 = WM_APP + 1;
+const WM_FOUND: u32 = WM_APP + 2;
 
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color {
     Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a }
@@ -48,8 +53,7 @@ fn accent_color() -> Color {
     rgba(r, g, b, 1.0)
 }
 
-use aether_index::pcindex::Ask;
-use aether_index::search::{CatFilter, Query, has_ext};
+use aether_index::search::{CatFilter, has_ext};
 const CAT_PRIMARY: [CatFilter; 5] = [CatFilter::All, CatFilter::Folders, CatFilter::Apps, CatFilter::Docs, CatFilter::Media];
 const CAT_EXTRA: [CatFilter; 5] = [CatFilter::Pictures, CatFilter::Videos, CatFilter::Audio, CatFilter::Archives, CatFilter::Code];
 
@@ -142,7 +146,7 @@ enum Hit {
 }
 
 /// The index as the background thread has it so far.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct SharedIndex {
     index: Arc<Index>,
     /// Up to date with the disk.
@@ -173,8 +177,14 @@ struct AppState {
     sort_col: SortCol,
     sort_asc: bool,
     shared: Arc<Mutex<SharedIndex>>,
+    /// The list `matched` is from.
     index: Arc<Index>,
     matched: Vec<Item>,
+    /// The search that runs now, and its number.
+    search: Option<Background>,
+    round: u32,
+    /// Enter was pressed before the answer came.
+    open_when_found: bool,
     /// Folders searched in the "User" scope or given with `--root=`.
     roots: Vec<PathBuf>,
     /// When the disk was last compared with the index.
@@ -405,38 +415,46 @@ impl AppState {
         parts.join(" ")
     }
 
+    /// Search for what the window asks for now. The rows stay as they are until `found` has the answer.
     fn refilter(&mut self) {
-        if let Ok(g) = self.shared.lock() {
-            self.index = Arc::clone(&g.index);
-            self.index_done = g.done;
-            self.index_ms = g.elapsed_ms;
-            self.index_note = g.note;
-        }
-        self.total_indexed = self.index.len();
-        let mut under = Vec::new();
-        if !self.scope_drive {
-            under = self.roots.iter().filter_map(|r| self.index.dir_of(r)).collect();
-            if under.is_empty() && !self.index.is_empty() {
-                under.push(pcindex::NONE); // nothing of it is indexed yet
-            }
-        }
-        let sort = match self.sort_col {
-            SortCol::None => Sort::Best,
-            SortCol::Name => Sort::Name(self.sort_asc),
-            SortCol::Path => Sort::Path(self.sort_asc),
-            SortCol::Size => Sort::Size(self.sort_asc),
+        let Ok(list) = self.shared.lock().map(|g| g.clone()) else { return };
+        self.round = self.round.wrapping_add(1);
+        let question = Question {
+            round: self.round,
+            list,
+            roots: (!self.scope_drive).then(|| self.roots.clone()),
+            text: self.effective_query(),
+            cat: self.cat,
+            sort: match self.sort_col {
+                SortCol::None => Sort::Best,
+                SortCol::Name => Sort::Name(self.sort_asc),
+                SortCol::Path => Sort::Path(self.sort_asc),
+                SortCol::Size => Sort::Size(self.sort_asc),
+            },
+            budget: Duration::from_millis(if self.search_content { 2500 } else { 1500 }),
         };
-        let cat = self.cat;
-        let eff_q = self.effective_query();
-        let until = Instant::now() + std::time::Duration::from_millis(if self.search_content { 2500 } else { 1500 });
-        let query = Query::parse(&eff_q);
-        let found = self.index.find(&Ask { keep: &|n, d| cat.matches(n, d), under: &under, sort, ..Ask::new(&query, SHOW_LIMIT, until) });
+        self.search = finder::start(self.hwnd, question); // the one before stops here
+    }
+
+    fn found(&mut self, answer: Answer) {
+        if answer.round != self.round {
+            return;
+        }
+        self.search = None;
+        self.index = answer.list.index;
+        self.index_done = answer.list.done;
+        self.index_ms = answer.list.elapsed_ms;
+        self.index_note = answer.list.note;
+        self.total_indexed = self.index.len();
         // Best ones first, then cut; report how many were left out.
-        self.hidden_hits = found.total - found.items.len();
-        self.late = !found.complete;
-        self.matched = found.items;
+        self.hidden_hits = answer.hits.total - answer.hits.items.len();
+        self.late = !answer.hits.complete;
+        self.matched = answer.hits.items;
         if self.selected >= self.matched.len() {
             self.selected = 0;
+        }
+        if std::mem::take(&mut self.open_when_found) {
+            self.open_selected(false);
         }
     }
 
@@ -812,6 +830,7 @@ impl AppState {
         } else {
             st_txt
         };
+        let st_txt = if self.search_content && self.search.is_some() { "Searching\u{2026}".into() } else { st_txt };
         c.text(&st_txt, &f_sub, Rect { left: pad, top: self.h - 24.0, right: self.w - pad, bottom: self.h - 6.0 }, sub);
 
         self.hits = hits;
@@ -934,6 +953,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let mut buf = vec![0u16; len.max(0) as usize + 1];
                         let got = GetWindowTextW(st.edit, &mut buf) as usize;
                         st.query = String::from_utf16_lossy(&buf[..got]);
+                        st.open_when_found = false;
                         st.refilter();
                         let _ = InvalidateRect(Some(h), None, false);
                     }
@@ -955,6 +975,16 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     st.refilter();
+                    let _ = InvalidateRect(Some(h), None, false);
+                }
+            });
+            return LRESULT(0);
+        }
+        WM_FOUND => {
+            let Some(answer) = finder::take(h, lp) else { return LRESULT(0) };
+            STATE.with(|c| {
+                if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                    st.found(answer);
                     let _ = InvalidateRect(Some(h), None, false);
                 }
             });
@@ -1168,6 +1198,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                             st.selected = i;
                             let _ = InvalidateRect(Some(h), None, false);
                             st.show_row_menu();
+                            // What arrived while the menu was open was not taken.
+                            if st.search.is_some() || !st.index_done {
+                                st.refilter();
+                            }
                         }
                     }
                 }
@@ -1194,6 +1228,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         st.selected += 1;
                     } else if vk == VK_UP.0 && st.selected > 0 {
                         st.selected -= 1;
+                    } else if vk == VK_RETURN.0 && st.search.is_some() {
+                        st.open_when_found = true;
                     } else if vk == VK_RETURN.0 {
                         st.open_selected(false);
                     } else if vk == VK_ESCAPE.0 {
@@ -1358,6 +1394,9 @@ pub fn run() -> i32 {
             shared,
             index: Arc::default(),
             matched: Vec::new(),
+            search: None,
+            round: 0,
+            open_when_found: false,
             roots,
             looked: Instant::now(),
             hidden_hits: 0,

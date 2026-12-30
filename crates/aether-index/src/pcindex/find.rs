@@ -40,6 +40,9 @@ impl Index {
         let s = Search { index: self, ask, known: self.known(ask), places, late: AtomicBool::new(false) };
         let best = Mutex::new((Vec::<Hit>::new(), 0usize));
         spread(self.dirs.len().div_ceil(PART), threads(false), |p| {
+            if (ask.stopped)() {
+                return s.late.store(true, Relaxed);
+            }
             let mut mine = Vec::new();
             let total: usize = (p * PART..((p + 1) * PART).min(self.dirs.len())).map(|i| s.folder(i as u32, &mut mine)).sum();
             if total > 0 {
@@ -146,7 +149,7 @@ impl Search<'_> {
         if !ask.query.has_words(name, known) || !(ask.keep)(name, is_dir) {
             return false;
         }
-        match ask.query.passes(name, is_dir, size, dir, || Instant::now() > ask.until) {
+        match ask.query.passes(name, is_dir, size, dir, || Instant::now() > ask.until || (ask.stopped)()) {
             Passed::Yes => true,
             Passed::No => false,
             Passed::Late => {

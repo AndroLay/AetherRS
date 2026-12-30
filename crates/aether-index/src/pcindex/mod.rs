@@ -106,19 +106,21 @@ pub struct Ask<'a> {
     pub limit: usize,
     /// Filters that have to ask the disk stop then.
     pub until: Instant,
+    /// Nobody waits for the answer any more. Asked once per part of the index, and before a file itself is looked at.
+    pub stopped: &'a (dyn Fn() -> bool + Sync),
 }
 
 impl<'a> Ask<'a> {
     /// The best ones from everywhere.
     pub fn new(query: &'a Query, limit: usize, until: Instant) -> Self {
-        Ask { query, keep: &|_, _| true, under: &[], skip_bulk: false, sort: Sort::Best, limit, until }
+        Ask { query, keep: &|_, _| true, under: &[], skip_bulk: false, sort: Sort::Best, limit, until, stopped: &|| false }
     }
 }
 
 pub struct Hits {
     pub items: Vec<Item>,
     pub total: usize,
-    /// false = the time ran out (only filters such as `modified:` look at the files themselves).
+    /// false = the search was stopped, or the time ran out (only filters such as `modified:` look at the files themselves).
     pub complete: bool,
 }
 

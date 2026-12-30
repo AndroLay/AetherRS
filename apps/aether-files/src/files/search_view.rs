@@ -23,6 +23,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, TrackMouseEvent, TME
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use aether_core::background::{Background, Stop};
 use aether_core::fmt::fmt_bytes;
 use crate::files::chrome;
 use crate::files::popup::{show_animated_menu, FmMenuItem};
@@ -36,6 +37,8 @@ use crate::wide::{pcw, to_wide, to_wide_z};
 const CLASS: PCWSTR = w!("AetherRSFilesSearchView");
 const MSG_RESULTS: u32 = WM_APP + 11;
 const RESULT_LIMIT: usize = 600;
+/// What a thread gets when it doesn't ask for a size.
+const SEARCH_STACK: usize = 2 << 20;
 
 static NEXT_GEN: AtomicU32 = AtomicU32::new(1);
 
@@ -89,6 +92,8 @@ struct Page {
     active: bool,
     loading: bool,
     gen: u32,
+    /// The search that runs now. It stops when another one takes its place, or none.
+    search: Option<Background>,
     root: String,
     query: String,
     scope_pc: bool,
@@ -117,6 +122,7 @@ impl Default for Page {
             active: false,
             loading: false,
             gen: 0,
+            search: None,
             root: String::new(),
             query: String::new(),
             scope_pc: true,
@@ -172,13 +178,10 @@ pub(crate) fn active(frame: HWND) -> bool {
 pub(crate) fn start(w: &mut FmWin, root: &str, query: &str, scope_pc: bool) {
     let Some(h) = find(w.h).or_else(|| create(w.h)) else { return };
     let gen = NEXT_GEN.fetch_add(1, Ordering::Relaxed);
-    let sort_col;
-    let sort_asc;
     if let Some(cell) = page_of(h) {
         if let Ok(mut p) = cell.try_borrow_mut() {
             p.frame = w.h;
             p.active = true;
-            p.loading = true;
             p.gen = gen;
             p.root = root.to_string();
             p.query = query.to_string();
@@ -188,8 +191,14 @@ pub(crate) fn start(w: &mut FmWin, root: &str, query: &str, scope_pc: bool) {
             p.scroll_y = 0;
             p.scroll_x = 0;
             p.sel = None;
-            sort_col = p.sort_col;
-            sort_asc = p.sort_asc;
+            let (hwnd_raw, root, query) = (h.0 as isize, root.to_string(), query.to_string());
+            let (sort_col, sort_asc) = (p.sort_col, p.sort_asc);
+            p.search = Background::start("search-fast", SEARCH_STACK, move |stop| {
+                if let Some(reply) = run_search(gen, &root, &query, scope_pc, sort_col, sort_asc, &stop) {
+                    let _ = REPLIES.post_raw(hwnd_raw, MSG_RESULTS, 0, reply);
+                }
+            });
+            p.loading = p.search.is_some();
         } else {
             return;
         }
@@ -208,14 +217,6 @@ pub(crate) fn start(w: &mut FmWin, root: &str, query: &str, scope_pc: bool) {
         false,
     );
     let _ = unsafe { InvalidateRect(Some(h), None, false) };
-
-    let hwnd_raw = h.0 as isize;
-    let root_s = root.to_string();
-    let query_s = query.to_string();
-    let _ = std::thread::Builder::new().name("search-fast".into()).spawn(move || {
-        let reply = run_search(gen, &root_s, &query_s, scope_pc, sort_col, sort_asc);
-        let _ = REPLIES.post_raw(hwnd_raw, MSG_RESULTS, 0, reply);
-    });
 }
 
 /// Close the fast search overlay (Esc, Back, tab change, or navigation).
@@ -226,6 +227,7 @@ pub(crate) fn close(w: &mut FmWin) -> bool {
             let prev = p.active;
             p.active = false;
             p.loading = false;
+            p.search = None;
             p.rows.clear();
             p.sel = None;
             prev
@@ -304,7 +306,8 @@ fn tag_lookup_map() -> HashMap<String, Vec<u32>> {
     map
 }
 
-fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortCol, sort_asc: bool) -> SearchReply {
+/// None: another search has taken its place.
+fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortCol, sort_asc: bool, stop: &Stop) -> Option<SearchReply> {
     let t0 = Instant::now();
     let tag_map = tag_lookup_map();
     let sort = match sort_col {
@@ -313,6 +316,7 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
         SortCol::Folder => Sort::Path(sort_asc),
         SortCol::Size => Sort::Size(sort_asc),
     };
+    let stopped = || stop.asked();
     let clean_q = query.replace("scope:pc", "").trim().to_string();
 
     // Fast path: USN-journal-refreshed PC index (typically 15–60 ms across all fixed drives).
@@ -329,7 +333,10 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
             let has_content = clean_q.to_ascii_lowercase().contains("content:");
             let budget = Duration::from_millis(if has_content { 3000 } else { 1500 });
             let query = Query::parse(&clean_q);
-            let found = idx.find(&Ask { under: &under, sort, ..Ask::new(&query, RESULT_LIMIT, Instant::now() + budget) });
+            let found = idx.find(&Ask { under: &under, sort, stopped: &stopped, ..Ask::new(&query, RESULT_LIMIT, Instant::now() + budget) });
+            if stopped() {
+                return None;
+            }
             let rows: Vec<HitRow> = found
                 .items
                 .into_iter()
@@ -343,14 +350,14 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
                     HitRow { path, name, folder, is_dir, size, tags }
                 })
                 .collect();
-            return SearchReply {
+            return Some(SearchReply {
                 gen,
                 rows,
                 total: found.total,
                 elapsed_ms: t0.elapsed().as_millis() as u64,
                 used_index: true,
                 note: if !found.complete { Some(TOO_LATE) } else { idx.is_full().then_some(TOO_MANY) },
-            };
+            });
         }
     }
 
@@ -361,7 +368,10 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
     } else {
         vec![PathBuf::from(root)]
     };
-    let found = live::find_live(roots, &clean_q, RESULT_LIMIT, Duration::from_millis(1800), true);
+    let found = live::find_live(roots, &clean_q, RESULT_LIMIT, Duration::from_millis(1800), true, &stopped);
+    if stopped() {
+        return None;
+    }
     let mut rows: Vec<HitRow> = found
         .hits
         .into_iter()
@@ -374,14 +384,14 @@ fn run_search(gen: u32, root: &str, query: &str, scope_pc: bool, sort_col: SortC
         })
         .collect();
     sort_rows(&mut rows, sort_col, sort_asc);
-    SearchReply {
+    Some(SearchReply {
         gen,
         rows,
         total: found.total,
         elapsed_ms: t0.elapsed().as_millis() as u64,
         used_index: false,
         note: (!found.complete).then_some(TOO_LATE),
-    }
+    })
 }
 
 fn sort_rows(rows: &mut [HitRow], col: SortCol, asc: bool) {
