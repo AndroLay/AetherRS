@@ -267,7 +267,8 @@ pub fn wg_set_edit_mode(on: bool) {
         wg_shelf_show(false);
         widgets_save();
     }
-    if bar_here() {
+    // Also at the end: an empty second taskbar takes its room only while arranging.
+    if bar_here() || !on {
         bar_room();
         super::hooks::relayout(); // parts with nothing to show are only there while arranging
     }

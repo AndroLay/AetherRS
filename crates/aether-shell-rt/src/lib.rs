@@ -14,7 +14,7 @@ pub use aether_core::{
 };
 pub use aether_core::{w12_lazy, w12_lazy_void};
 pub use aether_schema::{
-    bar_plan, cal_logic, diag, dock_logic, downloads, gesture_logic, media_calm, nl_json,
+    bar_plan, cal_logic, diag, dock_logic, dock_wave, downloads, gesture_logic, media_calm, nl_json,
     start_lists, stophosts, switcher_logic, tasks_logic, ui_logic, vdfile, version, why,
     widget_logic,
 };

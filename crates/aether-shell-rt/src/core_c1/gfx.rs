@@ -378,12 +378,16 @@ pub struct Icon {
     pub tile: Option<ID2D1Bitmap>,
     pub tile_gen: i32,
     pub tile_sz: i32,
+    /// The same as large as it gets in the magnified dock.
+    pub big: Option<ID2D1Bitmap>,
+    pub big_gen: i32,
+    pub big_sz: i32,
 }
 
 impl Icon {
     /// An empty icon. `const`, so that it can be used in a `static`.
     pub const fn new() -> Self {
-        Self { src: None, bmp: None, bmp_gen: 0, tile: None, tile_gen: 0, tile_sz: 0 }
+        Self { src: None, bmp: None, bmp_gen: 0, tile: None, tile_gen: 0, tile_sz: 0, big: None, big_gen: 0, big_sz: 0 }
     }
 }
 
@@ -719,6 +723,8 @@ pub fn icon_free(ic: &mut Icon) {
     ic.tile = None;
     ic.tile_gen = 0;
     ic.tile_sz = 0;
+    ic.big = None;
+    ic.big_sz = 0;
 }
 
 /// draws an icon in (x, y)-(x+size, y+size) with `opacity`. Returns true when a bitmap was actually drawn.

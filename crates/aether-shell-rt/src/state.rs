@@ -416,8 +416,8 @@ pub static BAR_ZOOM_RADIUS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(26));
 pub static BAR_ZOOM_CURVE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// `[shell] barzoom_speed`: transition speed percentage (50..=200, default 100).
 pub static BAR_ZOOM_SPEED: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
-/// `[shell] barzoom_lift`: upward vertical lift in DIP at peak magnification (0..=24, default 10).
-pub static BAR_ZOOM_LIFT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(10));
+/// `[shell] barzoom_lift`: upward vertical lift in DIP at peak magnification (0..=24, default 0: the icons stay on the ground).
+pub static BAR_ZOOM_LIFT: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// `[shell] barzoom_neighbor`: neighbor scaling strength in Full mode (20..=100%, default 100).
 pub static BAR_ZOOM_NEIGHBOR: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(100));
 /// `[shell] barzoom_len`: 0 = Fixed Dock Length, 1 = Dynamic Dock Length (default 1 in Full mode).

@@ -100,9 +100,20 @@ pub fn tile_margin() -> i32 {
     s(3.0)
 }
 
-/// The size of the WIC source = ceil(IconSize() * 1.28).
+/// How much larger an icon gets under the pointer (0.6 = to 160 %).
+pub fn zoom_peak() -> f32 {
+    let most = super::state::BAR_ZOOM_MAX.get().clamp(110, 200);
+    match super::state::BAR_ZOOM.get() {
+        _ if SMALL.get() => 0.0,
+        0 => 0.0,
+        1 => (most.min(145) - 100) as f32 / 100.0,
+        _ => (most - 100) as f32 / 100.0,
+    }
+}
+
+/// The size icons are loaded in: large enough for the magnified dock, or they would stay small or get blurred there.
 pub fn src_px() -> i32 {
-    (icon_size() as f32 * 1.28).ceil() as i32
+    (icon_size() as f32 * (1.0 + zoom_peak()).max(1.28)).ceil() as i32
 }
 
 // ---------------------------------------------------------------- apps.txt

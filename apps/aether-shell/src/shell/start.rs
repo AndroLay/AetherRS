@@ -2040,15 +2040,18 @@ fn start_context_track(owner: HWND, pt: POINT, parsing: &str, file_hit: bool) {
         menu = Some(m);
         let mut sv = super::start_ctx::ShellVerbs::default();
         let mut sub: Option<HMENU> = None;
-        if let Some(cm) = context_menu.as_ref() {
-            if let Ok(sm) = unsafe { CreatePopupMenu() } {
+        // Made also without the shell's own entries: ours belong in it as well.
+        if let Ok(sm) = unsafe { CreatePopupMenu() } {
+            if let Some(cm) = context_menu.as_ref() {
                 if unsafe { cm.QueryContextMenu(sm, 0, 1, 0x7FFF, CMF_NORMAL | CMF_EXTENDEDVERBS) }.is_ok() {
                     sv = super::start_ctx::scan_shell_menu(sm, cm);
                     *ST_CONTEXT_MENU2.borrow_mut() = cm.cast::<IContextMenu2>().ok();
                     *ST_CONTEXT_MENU3.borrow_mut() = cm.cast::<IContextMenu3>().ok();
                 }
-                sub = Some(sm);
+            } else {
+                log("start: Windows gave no menu for this entry");
             }
+            sub = Some(sm);
         }
         super::start_ctx::build_menu(m, &app, &sv, sub);
         if let Some(sm) = sub {

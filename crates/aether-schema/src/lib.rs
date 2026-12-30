@@ -5,6 +5,7 @@ pub mod bar_plan;
 pub mod cal_logic;
 pub mod diag;
 pub mod dock_logic;
+pub mod dock_wave;
 pub mod downloads;
 pub mod events;
 pub mod gesture_logic;

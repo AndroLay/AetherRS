@@ -983,6 +983,29 @@ impl Drop for NotchAccent {
     }
 }
 
+/// Where the notch begins: below a taskbar at the top; the notch of "Top bar and dock" lies in that bar, as on a laptop.
+fn notch_top(mon: &RECT) -> f32 {
+    let hangs = super::state::NOTCH_SHAPE.get() != 0;
+    if hangs && MODE.get() == super::state::MODE_SPLIT {
+        return mon.top as f32;
+    }
+    let off = if hangs { 0 } else { s(super::state::NOTCH_TOP_OFFSET.get().clamp(0, 24) as f32) };
+    (mon.top + super::hooks::reserved().0 + off) as f32
+}
+
+/// The taskbars were arranged: a notch that is on screen goes along. Its place is worked out only when it is drawn.
+pub fn notch_follow_bars() {
+    let h = NT_WND.get();
+    let mut r = RECT::default();
+    // SAFETY: questions about our own window.
+    if h.0.is_null() || !unsafe { IsWindowVisible(h).as_bool() && GetWindowRect(h, &mut r).is_ok() } {
+        return;
+    }
+    if (r.top as f32 + NT_OY.get() - notch_top(&super::monitors::target_monitor().monitor)).abs() > 0.5 {
+        notch_invalidate();
+    }
+}
+
 // Draw the whole island: shadow, surface, then content (or a crossfade while animating).
 fn notch_render() {
     let h = NT_WND.get();
@@ -1015,14 +1038,7 @@ fn notch_render() {
         2 => (mon.right as f32 - g.w - align_margin).max(mon.left as f32 + align_margin),
         _ => mon.left as f32 + (sw as f32 - g.w) * 0.5,
     };
-    let split = MODE.get() == super::state::MODE_SPLIT;
-    let top_off = s(super::state::NOTCH_TOP_OFFSET.get().clamp(0, 24) as f32) as f32;
-    // Below a taskbar at the top; the notch of "Top bar and dock" lies in that bar, as on a laptop.
-    let shape_y = match (hangs, split) {
-        (true, true) => mon.top as f32,
-        (true, false) => (mon.top + super::hooks::reserved().0) as f32,
-        _ => (mon.top + super::hooks::reserved().0) as f32 + top_off,
-    };
+    let shape_y = notch_top(&mon);
     let x0 = (shape_x - m).floor() as i32;
     let y0 = (shape_y - m).floor() as i32;
     let sx = shape_x - x0 as f32;

@@ -323,7 +323,7 @@ pub fn anim_step() {
         let hp = super::state::DOCK_HPILL.get();
         let hx = DOCK_HX.get();
         let (side_p, head_p) = super::core_c2::dock_mag_pad(hp);
-        let active = hp >= 0 && hp < NBOTTOM && hx >= 0.0 && (side_p > 0 || head_p > 0);
+        let active = hp >= 0 && hp < NBOTTOM && hx >= 0.0 && (side_p > 0 || head_p > 0) && !drag_on;
         let cur_pill = if active {
             super::state::DOCK_MAG_PILL.set(hp);
             hp
@@ -335,8 +335,7 @@ pub fn anim_step() {
         let target_g = if active { 1.0 } else { 0.0 };
         let g0 = super::state::DOCK_MAG_GAIN.get();
         let g1 = if anim {
-            let tau = (if active { 0.14 } else { 0.18 }) / speed_k;
-            let k = aether_core::anim::part_in(tau, dt);
+            let k = crate::dock_wave::toward(dt, if active { 65.0 } else { 90.0 } / speed_k);
             let n = g0 + (target_g - g0) * k;
             if (target_g - n).abs() < 0.004 { target_g } else { n }
         } else {
@@ -349,12 +348,12 @@ pub fn anim_step() {
             let x1 = if !anim || x0 < 0.0 || g0 < 0.05 {
                 hx
             } else {
-                let tau_x = (0.08 / (speed_k * sens_k)).clamp(0.025, 0.20);
-                let k = aether_core::anim::part_in(tau_x, dt);
+                // Just enough to fill the pictures between two reports of the mouse.
+                let k = crate::dock_wave::toward(dt, 14.0 / sens_k);
                 let n = x0 + (hx - x0) * k;
                 if (hx - n).abs() < 0.4 { hx } else { n }
             };
-            if (x1 - x0).abs() > 0.1 {
+            if (x1 - x0).abs() > 0.05 {
                 mac_dirty = true;
             }
             super::state::DOCK_MAG_X.set(x1);

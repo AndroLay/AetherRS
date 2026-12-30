@@ -344,7 +344,7 @@ pub fn load_settings() {
     super::state::BAR_ZOOM_RADIUS.set(ini_int("shell", "barzoom_radius", 26).clamp(15, 40));
     super::state::BAR_ZOOM_CURVE.set(ini_int("shell", "barzoom_curve", 0).clamp(0, 2));
     super::state::BAR_ZOOM_SPEED.set(ini_int("shell", "barzoom_speed", 100).clamp(50, 200));
-    super::state::BAR_ZOOM_LIFT.set(ini_int("shell", "barzoom_lift", 10).clamp(0, 24));
+    super::state::BAR_ZOOM_LIFT.set(ini_int("shell", "barzoom_lift", 0).clamp(0, 24));
     super::state::BAR_ZOOM_NEIGHBOR.set(ini_int("shell", "barzoom_neighbor", 100).clamp(20, 100));
     super::state::BAR_ZOOM_LEN.set(ini_int("shell", "barzoom_len", 1).clamp(0, 1));
     super::state::BAR_ZOOM_SENS.set(ini_int("shell", "barzoom_sens", 100).clamp(50, 150));

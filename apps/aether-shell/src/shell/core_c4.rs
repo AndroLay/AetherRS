@@ -1020,18 +1020,7 @@ pub fn on_dpi(dpi: i32) {
 /// the item in pill `pi` at client x, or -1.
 pub fn hit_item(pi: i32, x: i32) -> i32 {
     let xf = x as f32;
-    let (sp, hp) = super::core_c2::dock_mag_pad(pi);
-    if super::state::BAR_ZOOM.get() == 2 && (sp > 0 || hp > 0) {
-        let (fw, fh) = PILLS.borrow().get(pi as usize).map_or((0.0, 0.0), |p| (p.w as f32, p.ht as f32));
-        if let Some(ml) = super::core_c2::compute_mac_dock_layout(pi, fw, fh) {
-            for &(idx, vx, vw, _) in &ml.items {
-                if xf >= vx && xf < vx + vw {
-                    return idx;
-                }
-            }
-            return -1;
-        }
-    }
+    // Also for the magnified dock: the point under the pointer stays where it is (`dock_wave`).
     let n = NITEMS.get().max(0) as usize;
     let items = ITEMS.borrow();
     for (i, it) in items.iter().enumerate().take(n) {

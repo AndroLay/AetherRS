@@ -218,10 +218,11 @@ pub fn along(pi: i32, x: i32, y: i32) -> i32 {
 /// An item of the taskbar on the screen.
 pub fn item_rect(it: &Item, p: &Pill) -> RECT {
     let (a, b) = (it.x as i32, (it.x + it.w) as i32);
+    let bar = pill_bar_rect(it.pill, p);
     if side_of(it.pill) != 0 {
-        RECT { left: p.x, top: p.y + a, right: p.x + p.w, bottom: p.y + b }
+        RECT { top: p.y + a, bottom: p.y + b, ..bar }
     } else {
-        RECT { left: p.x + a, top: p.y, right: p.x + b, bottom: p.y + p.ht }
+        RECT { left: p.x + a, right: p.x + b, ..bar }
     }
 }
 
@@ -1234,6 +1235,7 @@ pub fn apply_pills(repaint: bool) {
     widgets_visibility();
     glow_update();
     notch_sync();
+    super::notch::notch_follow_bars();
     super::mirror::arrange();
 }
 
@@ -1249,43 +1251,51 @@ pub fn invalidate_pills(bottom: bool, top: bool) {
     }
 }
 
-/// Transparent `(side_pad_px, headroom_px)` reserved around a horizontal floating dock pill when
-/// Dock Magnification (`BAR_ZOOM == 1` Subtle or `BAR_ZOOM == 2` Full) is active:
-/// - `BAR_ZOOM == 0` (Disabled): `(0, 0)`.
-/// - `BAR_ZOOM == 1` (Subtle): `(0, headroom)` — fixed dock length, upward headroom so single hovered icon never clips.
-/// - `BAR_ZOOM == 2` (Full) + `BAR_ZOOM_LEN == 0` (Fixed): `(0, headroom)` — fixed dock length, upward headroom.
-/// - `BAR_ZOOM == 2` (Full) + `BAR_ZOOM_LEN == 1` (Dynamic): `(side_pad, headroom)` — capsule expands smoothly left/right.
-/// Never applies to Top Bar (`pi == 2` in `MODE_SPLIT`) or vertical/small bars.
+/// Room for magnified icons around a dock: at each of its ends, and toward the desktop. (0, 0) = it doesn't magnify, or
+/// it is a bar whose icons grow inside it.
 pub fn dock_mag_pad(pi: i32) -> (i32, i32) {
-    let zm = super::state::BAR_ZOOM.get();
-    if zm == 0 || SMALL.get() || pi < 0 || pi >= NBOTTOM || side_of(pi) != 0 {
+    let zoom = super::state::BAR_ZOOM.get();
+    if zoom == 0 || SMALL.get() || !((pi == 0 && dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED)) {
         return (0, 0);
     }
-    let eligible = (pi == 0 && dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED);
-    if !eligible {
-        return (0, 0);
-    }
-    let lift = super::state::BAR_ZOOM_LIFT.get().clamp(0, 24) as f32;
-    let max_pct = super::state::BAR_ZOOM_MAX.get().clamp(110, 200) as f32;
-    if zm == 1 {
-        let extra = ((max_pct.min(145.0) - 100.0) / 100.0 * 18.0 + lift * 0.65).clamp(10.0, 28.0);
-        return (0, s(extra));
-    }
-    let head = ((max_pct - 100.0) / 100.0 * 24.0 + lift * 0.9 + 10.0).clamp(18.0, 48.0);
-    let side = if super::state::BAR_ZOOM_LEN.get() != 0 {
-        ((max_pct - 100.0) / 60.0 * 68.0).clamp(48.0, 96.0)
+    let ic = icon_size() as f32;
+    let lift = sf(super::state::BAR_ZOOM_LIFT.get().clamp(0, 24) as f32);
+    // The icon stands in the middle of the bar; what is free above it is used first.
+    let out = ic * super::core_c1::zoom_peak() + lift - (bar_h() as f32 - ic) * 0.5 + sf(4.0);
+    let ends = if zoom == 2 && super::state::BAR_ZOOM_LEN.get() != 0 {
+        dock_wave_now(1.0).room(slot_w()) + sf(4.0)
     } else {
         0.0
     };
-    (s(side), s(head))
+    (ends.ceil() as i32, out.ceil().max(sf(6.0)) as i32)
+}
+
+/// The visible part of a pill's window on the screen.
+pub fn pill_bar_rect(pi: i32, p: &Pill) -> RECT {
+    let (ends, out) = dock_mag_pad(pi);
+    let mut r = RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.ht };
+    let edge = edge_of(pi);
+    if edge >= 2 {
+        r.top += ends;
+        r.bottom -= ends;
+    } else {
+        r.left += ends;
+        r.right -= ends;
+    }
+    match edge {
+        1 => r.bottom -= out,
+        2 => r.right -= out,
+        3 => r.left += out,
+        _ => r.top += out,
+    }
+    r
 }
 
 fn apply_dock_mag_headroom() {
     let n = NITEMS.get().max(0) as usize;
-    let on_top = bar_on_top();
     for pi in 0..NBOTTOM {
-        let (side, head) = dock_mag_pad(pi);
-        if side <= 0 && head <= 0 {
+        let (ends, out) = dock_mag_pad(pi);
+        if ends <= 0 && out <= 0 {
             continue;
         }
         {
@@ -1294,30 +1304,27 @@ fn apply_dock_mag_headroom() {
             if !p.want {
                 continue;
             }
-            p.x -= side;
-            p.w += side * 2;
-            if on_top {
-                p.ht += head;
+            let edge = edge_of(pi);
+            if edge >= 2 {
+                p.y -= ends;
+                p.ht += ends * 2;
+                p.w += out;
+                p.x -= if edge == 3 { out } else { 0 };
             } else {
-                p.y -= head;
-                p.ht += head;
+                p.x -= ends;
+                p.w += ends * 2;
+                p.ht += out;
+                p.y -= if edge == 0 { out } else { 0 };
             }
         }
-        {
-            let mut items = ITEMS.borrow_mut();
-            for it in items.iter_mut().take(n) {
-                if it.pill == pi {
-                    it.x += side as f32;
-                }
-            }
+        for it in ITEMS.borrow_mut().iter_mut().take(n).filter(|it| it.pill == pi) {
+            it.x += ends as f32;
         }
-        if (pi == 0 && dock_look()) || (pi == 1 && MODE.get() == MODE_SEGMENTED) {
-            let mut sep = SEP_X.get();
-            for s_i in 0..NSEP.get().clamp(0, G_COUNT) as usize {
-                sep[s_i] += side as f32;
-            }
-            SEP_X.set(sep);
+        let mut sep = SEP_X.get();
+        for x in sep.iter_mut().take(NSEP.get().clamp(0, G_COUNT) as usize) {
+            *x += ends as f32;
         }
+        SEP_X.set(sep);
     }
 }
 

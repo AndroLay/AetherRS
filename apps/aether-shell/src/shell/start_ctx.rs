@@ -130,7 +130,22 @@ fn sep(m: HMENU) {
     let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
 }
 
-/// The main menu. `sub` (when there is one) becomes "More options".
+/// Puts entries before everything that is in `m`, with a line below them.
+fn add_first(m: HMENU, own: &[(u32, &str, bool)]) {
+    // SAFETY: m is a valid menu; every text lives during its call.
+    unsafe {
+        if GetMenuItemCount(Some(m)) > 0 {
+            let _ = InsertMenuW(m, 0, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
+        }
+        for (id, t, on) in own.iter().rev() {
+            let w = to_wide_z(&crate::lang::tr(t));
+            let f = if *on { MF_STRING } else { MF_STRING | MF_GRAYED };
+            let _ = InsertMenuW(m, 0, MF_BYPOSITION | f, *id as usize, pcw(&w));
+        }
+    }
+}
+
+/// The main menu. `sub` becomes "More options": the rest of ours first, then what Windows and other apps offer.
 pub fn build_menu(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HMENU>) {
     add(m, ID_OPEN, "Open", true);
     if !app.tasks.is_empty() || !JL_NAMES.borrow().is_empty() {
@@ -160,9 +175,13 @@ pub fn build_menu(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HMENU>) {
         sep(m);
         let can_loc = sv.location != 0 || !app.exe.is_empty();
         add(m, ID_LOC, "Open file location", can_loc);
-        add(m, ID_COPY, "Copy path", !app.exe.is_empty() || app.packaged);
-        add(m, ID_SETTINGS, "App settings", true);
         add(m, ID_UNINST, "Uninstall", true);
+        // Always there, also for an app whose own menu could not be read.
+        let own = [(ID_SETTINGS, "App settings", true), (ID_COPY, "Copy path", !app.exe.is_empty() || app.packaged)];
+        match sub {
+            Some(s) => add_first(s, &own),
+            None => own.iter().for_each(|(id, t, on)| add(m, *id, t, *on)),
+        }
     }
     if let Some(s) = sub {
         // SAFETY: s becomes owned by m after AppendMenuW (destroyed with m).

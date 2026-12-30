@@ -129,6 +129,7 @@ fn bar_fits() -> bool {
 pub(crate) fn bar_use(b: &Setup) {
     let now = bar_setup();
     if now != *b {
+        let icons = src_px();
         bar_take(b.order.clone(), b.on);
         BAR_LEN.set(b.len);
         BAR_ALIGN.set(b.align);
@@ -162,7 +163,7 @@ pub(crate) fn bar_use(b: &Setup) {
         if b.mode != now.mode {
             set_mode(b.mode);
         }
-        if b.size != now.size || b.icon_size != now.icon_size || b.mode != now.mode {
+        if src_px() != icons {
             reload_icons(); // the pictures are read again at the new size
         }
         bar_glide();
@@ -221,7 +222,7 @@ fn bar_save(b: &Setup) {
     put("barzoom_radius", b.zoom_radius.clamp(15, 40).to_string(), "26");
     put("barzoom_curve", b.zoom_curve.clamp(0, 2).to_string(), "0");
     put("barzoom_speed", b.zoom_speed.clamp(50, 200).to_string(), "100");
-    put("barzoom_lift", b.zoom_lift.clamp(0, 24).to_string(), "10");
+    put("barzoom_lift", b.zoom_lift.clamp(0, 24).to_string(), "0");
     put("barzoom_neighbor", b.zoom_neighbor.clamp(20, 100).to_string(), "100");
     put("barzoom_len", b.zoom_len.clamp(0, 1).to_string(), "1");
     put("barzoom_sens", b.zoom_sens.clamp(50, 150).to_string(), "100");
@@ -871,7 +872,7 @@ pub(crate) fn bar_reset() {
     b.zoom_radius = 26;
     b.zoom_curve = 0;
     b.zoom_speed = 100;
-    b.zoom_lift = 10;
+    b.zoom_lift = 0;
     b.zoom_neighbor = 100;
     b.zoom_len = 1;
     b.zoom_sens = 100;

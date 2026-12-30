@@ -207,7 +207,6 @@ fn taskbar_preview_layout_photos_sort_and_action_history() {
 #[test]
 fn optical_icon_crop_and_macos_dock_wave_and_studio_layout() {
     use aether_rs::shell::core_c1::optical_crop_box;
-    use aether_rs::shell::core_c2::macos_dock_wave;
     use aether_rs::shell::widgets::{studio_compute_layout, studio_stage_pose};
     use windows::Win32::Foundation::RECT;
 
@@ -232,16 +231,24 @@ fn optical_icon_crop_and_macos_dock_wave_and_studio_layout() {
     let empty = vec![0u8; (w * h * 4) as usize];
     assert!(optical_crop_box(&empty, w, h).is_none());
 
-    // 2. macOS wave dock magnification returns `(scale_boost, pos_shift)` peaking on hovered icon and parting neighbors.
-    let centers = [100.0, 150.0, 200.0, 250.0, 300.0];
-    let wave = macos_dock_wave(200.0, &centers, 50.0, 0.56);
-    assert_eq!(wave.len(), 5);
-    assert!((wave[2].0 - 0.56).abs() < 0.01, "center hovered icon should peak at strength: {:?}", wave[2]);
-    assert!(wave[1].0 > 0.15 && wave[1].0 < wave[2].0, "left neighbor should smoothly fall off: {:?}", wave[1]);
-    assert!(wave[3].0 > 0.15 && wave[3].0 < wave[2].0, "right neighbor should smoothly fall off: {:?}", wave[3]);
-    assert!(wave[1].1 < 0.0 && wave[3].1 > 0.0, "neighbors should shift outward away from center");
-    let off = macos_dock_wave(200.0, &centers, 50.0, 0.0);
-    assert!(off.iter().all(|&(b, dx)| b.abs() < 0.001 && dx.abs() < 0.001));
+    // 2. The dock under the pointer: the icon there grows most, and the point under the pointer stays where it is.
+    use aether_schema::dock_wave::{Cell, Spread, Wave};
+    let wave = Wave { peak: 0.6, reach: 2.6, curve: 0, beside: 1.0 };
+    let cells = || (0..7).map(|i| Cell { at: 100.0 + 50.0 * i as f32, len: 50.0, grows: i != 6 }).collect::<Vec<_>>();
+    let mid: Vec<_> = Spread::new(cells(), 225.0, 50.0, &wave).grown().collect();
+    assert!((mid[2].by - 0.6).abs() < 1e-4 && mid[1].by > 0.1 && mid[1].by < 0.6 && (mid[1].by - mid[3].by).abs() < 1e-4);
+    assert_eq!((mid[5].by, mid[6].by), (0.0, 0.0));
+    let room = wave.room(50.0);
+    for x in (900..5000).map(|x| x as f32 / 10.0) {
+        let s = Spread::new(cells(), x, 50.0, &wave);
+        let g: Vec<_> = s.grown().collect();
+        assert!((s.moved(x) - x).abs() < 0.01, "the pointer slipped at {x}");
+        assert!(g.windows(2).all(|w| (w[0].at + w[0].len - w[1].at).abs() < 0.01), "icons overlap at {x}");
+        // What is hit at rest is also what is seen there.
+        let rest = cells().iter().position(|c| x >= c.at + 0.01 && x < c.at + c.len - 0.01);
+        assert!(rest.is_none_or(|i| x >= g[i].at && x <= g[i].at + g[i].len));
+        assert!(100.0 - g[0].at <= room + 0.5 && g[6].at + g[6].len - 450.0 <= room + 0.5, "{x} needs more room");
+    }
 
     // 3. Desktop 3-Panel Studio layout is strictly non-overlapping on 1920x1080 and 1280x720.
     for (mw, mh) in [(1920.0f32, 1080.0f32), (1280.0, 720.0)] {

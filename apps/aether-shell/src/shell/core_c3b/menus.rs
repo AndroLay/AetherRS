@@ -281,7 +281,8 @@ pub fn settings_reload() -> bool {
         super::state::TOP_BAR_EDGE_ACT.get(),
     );
     let old_glass = GLASS.get();
-    let old_icon = icon_size();
+    let old_icon = src_px();
+    let old_room = super::core_c2::dock_mag_pad(i32::from(!super::core_c2::dock_look()));
     let old_notch = NOTCH_ON.get();
     let old_lang = crate::lang::version();
     let relaxed = std::sync::atomic::Ordering::Relaxed;
@@ -296,6 +297,7 @@ pub fn settings_reload() -> bool {
         || super::state::BAR_HIDE_TOP.get() != old_bar_hide_top
         || super::state::BAR_ZOOM.get() != old_bar_zoom
         || super::state::BAR_ZOOM_LEN.get() != old_bar_zoom_len
+        || super::core_c2::dock_mag_pad(i32::from(!super::core_c2::dock_look())) != old_room
         || super::state::BAR_ICON_SIZE.get() != old_bar_icon_sz
         || super::state::BAR_EDGE_ACT.get() != old_edge
         || super::state::TOP_BAR_EDGE_ACT.get() != old_top_edge
@@ -340,7 +342,7 @@ pub fn settings_reload() -> bool {
     }
     load_accent_colors();
     // Single icon reload per settings change so rapid theme switches never flood the icon worker twice.
-    if pack_changed || !only_bar || icon_size() != old_icon {
+    if pack_changed || !only_bar || src_px() != old_icon {
         crate::log::timed("icons", reload_icons);
     }
     if pack_changed || !only_bar || lang_changed {

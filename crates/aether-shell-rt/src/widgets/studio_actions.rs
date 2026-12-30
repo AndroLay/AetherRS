@@ -665,7 +665,7 @@ fn studio_click(h: HWND, hit: StudioHit) {
             b.zoom_radius = 26;
             b.zoom_curve = 0;
             b.zoom_speed = 100;
-            b.zoom_lift = 10;
+            b.zoom_lift = 0;
             b.zoom_neighbor = 100;
             b.zoom_len = 1;
             b.zoom_sens = 100;
