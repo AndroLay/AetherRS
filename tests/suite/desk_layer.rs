@@ -1,6 +1,6 @@
-//! Icons on the desktop (src/shell/desk_layer.rs): color and transparency from a drawing on black and on white.
+//! Icons on the desktop (src/features/desktop/layer.rs): color and transparency from a drawing on black and on white.
 
-use aether_rs::shell::desk_layer::transparency;
+use aether_rs::features::desktop::layer::transparency;
 
 /// One color with this transparency, drawn on a ground.
 fn on(ground: u32, color: [u32; 3], a: u32) -> u32 {

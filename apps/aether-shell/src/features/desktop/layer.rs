@@ -6,12 +6,12 @@
 //! - **Cover.** While AetherRS takes the desktop over from Explorer, there is nothing behind the windows until the
 //!   wallpaper has been read. A picture of Explorer's desktop fills that time.
 
-use super::prelude::*;
+use crate::shell::prelude::*;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject, SetViewportOrgEx, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
-    DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, SelectObject, SetViewportOrgEx,
+    BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 

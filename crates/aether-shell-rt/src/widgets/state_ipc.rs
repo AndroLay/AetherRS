@@ -58,7 +58,7 @@ pub const WG_NOPOS: i32 = NO_POS;
 /// Built-in widget catalog metadata lives in `aether_schema::widget_catalog`.
 pub use aether_schema::widget_catalog::{BuiltinWidgetDef, Cat, BUILTIN_IDS, BUILTIN_WIDGETS};
 
-/// Command ID base for the shared "Desktop widgets" context submenu (used by `desk_icons.rs` and `wg_menu`).
+/// Command ID base for the shared "Desktop widgets" context submenu (used by `desktop/icons.rs` and `wg_menu`).
 pub const WG_DESK_CMD_BASE: i32 = 4200;
 pub const WG_DESK_CMD_LAST: i32 = 4299;
 

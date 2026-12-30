@@ -1122,7 +1122,7 @@ fn all_widget_entries() -> Vec<(String, String, bool)> {
     out
 }
 
-/// Append a "Desktop widgets >" popup submenu into `parent` (used by `desk_icons.rs` and `wg_menu`).
+/// Append a "Desktop widgets >" popup submenu into `parent` (used by `desktop/icons.rs` and `wg_menu`).
 pub fn wg_append_desktop_menu(parent: HMENU) {
     let Ok(sub) = (unsafe { CreatePopupMenu() }) else { return };
     let chk = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING };

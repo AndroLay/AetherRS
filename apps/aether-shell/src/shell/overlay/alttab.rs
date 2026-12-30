@@ -2,7 +2,7 @@
 
 /// makes the Alt+Tab window and shows it.
 fn sw_show() {
-    super::desk_menu_ui::desk_menu_close();
+    crate::features::desktop::menu::desk_menu_close();
     panel_close();
     if OV_MODE.get() != OV_SWITCH || OV_SHOWN.get() {
         return;
@@ -107,7 +107,7 @@ fn sw_fade_tick() {
 
 /// moves the Alt+Tab selection (`dir` = +1 / -1). `kb` = by keyboard (shown after 110 ms).
 fn sw_step(dir: i32, kb: bool) {
-    super::desk_menu_ui::desk_menu_close();
+    crate::features::desktop::menu::desk_menu_close();
     panel_close();
     let mode = OV_MODE.get();
     if mode == OV_TV {

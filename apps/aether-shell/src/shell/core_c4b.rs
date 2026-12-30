@@ -624,7 +624,7 @@ fn takeover_step(step: usize) -> isize {
     }
     match step {
         1 => {
-            super::desk_layer::cover_begin();
+            crate::features::desktop::layer::cover_begin();
             super::core_c3::give_auto_hide_back(super::core_c3::tray_wnd());
         }
         2 => {
@@ -636,7 +636,7 @@ fn takeover_step(step: usize) -> isize {
             super::core_c3::forget_explorer_taskbar();
             SHELL_MODE.set(true);
             NOTCH_HUD.set(true);
-            shell_mode_start();
+            crate::features::desktop::window::shell_mode_start();
             kb_hook_start();
             app_bar_register();
             refresh_windows();
@@ -645,7 +645,7 @@ fn takeover_step(step: usize) -> isize {
             log("takeover: AetherRS is the desktop now, the taskbar stayed open");
         }
         3 => {
-            super::desk_layer::cover_end();
+            crate::features::desktop::layer::cover_end();
             hide_native_taskbar();
             app_bar_register();
         }
@@ -1005,7 +1005,7 @@ pub fn shutdown_app() {
     app_bar_remove();
     if SHELL_MODE.get() {
         crate::handlers::give_back();
-        shell_mode_stop(); // aetherboot starts explorer.exe when the user closed AetherRS
+        crate::features::desktop::window::shell_mode_stop(); // aetherboot starts explorer.exe when the user closed AetherRS
     } else {
         restore_native_taskbar();
     }
@@ -1613,7 +1613,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         WM_DISPLAYCHANGE => {
             // A mode change can re-create the desktop stack; re-insert the widget pills above it.
             DESK_Z_DIRTY.set(true);
-            super::core_c3b::sweep_minimized_stubs();
+            crate::features::desktop::minimized::sweep_minimized_stubs();
             super::nightlight::reapply();
             relayout();
             app_bar_set_pos_force();
@@ -1633,7 +1633,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_SETTINGCHANGE => {
             // Re-assert ARW_HIDE and sweep any minimized stubs thrown to bottom-left after theme/SPI changes.
-            super::core_c3b::sweep_minimized_stubs();
+            crate::features::desktop::minimized::sweep_minimized_stubs();
             // Personalization doesn't always send SPI_SETDESKWALLPAPER
             let s = lparam_wstr(lp);
             if wp.0 == SPI_SETWORKAREA.0 as usize && (!SHELL_MODE.get() || windows_compat::store_host::explorer_up()) {
@@ -1879,7 +1879,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         },
         pack_icon: crate::features::look::icon_pack::icon,
         pack_frame_fallback: crate::features::look::icon_pack::frame_fallback,
-        desk_menu_close: super::desk_menu_ui::desk_menu_close,
+        desk_menu_close: crate::features::desktop::menu::desk_menu_close,
         slideshow_current: super::slideshow::slideshow_current,
         bat_hist_note: crate::features::power::note,
         invalidate_pills: super::core_c2::invalidate_pills,
@@ -2289,7 +2289,7 @@ pub fn w_win_main() -> i32 {
 
     // shell mode or the Windows taskbar, dock, flyout, animation window, and the first view.
     if shell_mode {
-        shell_mode_start();
+        crate::features::desktop::window::shell_mode_start();
     } else {
         hide_native_taskbar();
     }

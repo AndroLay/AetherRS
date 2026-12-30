@@ -179,7 +179,7 @@ fn winx_sep(menu: HMENU) {
 
 /// `owner`: the clicked window (right click on Start), or None for Win+X (uses `start_button`).
 pub fn menu(owner: Option<HWND>) {
-    crate::shell::desk_menu_ui::desk_menu_close();
+    crate::features::desktop::menu::desk_menu_close();
     let owner = owner.unwrap_or_else(start_button);
     // SAFETY: m and pw are made here; m is destroyed below (and pw with it).
     let m = match unsafe { CreatePopupMenu() } {

@@ -661,7 +661,7 @@ fn poll() {
 fn enter_live() {
     super::tasks_ui::remember_static_wallpaper();
     ACTIVE.store(true, Ordering::SeqCst);
-    match super::core_c3b::desk_move_to_live_worker() {
+    match crate::features::desktop::window::desk_move_to_live_worker() {
         Some(shell) => {
             let live = DESK.get();
             let mut s = st();
@@ -701,7 +701,7 @@ fn leave_live() {
         let _ = unsafe { ShowWindow(hw(holder), SW_HIDE) };
     }
     if alive(shell) && DESK.get() == hw(live) {
-        desk_move_to(hw(shell));
+        crate::features::desktop::window::desk_move_to(hw(shell));
         let _ = unsafe { ShowWindow(hw(shell), SW_SHOWNA) };
     }
     if alive(live) && DESK.get() != hw(live) {

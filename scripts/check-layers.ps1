@@ -30,7 +30,8 @@ $MostLongBorrows = 185
 $MostPublicStatics = 392
 # Two parts that call each other can only be understood, tested and moved together.
 $MostTwoWayPairs = [ordered]@{
-    'apps/aether-shell/src/shell'                    = 40
+    'apps/aether-shell/src/shell'                    = 35
+    'apps/aether-shell/src/features'                 = 4
     'crates/aether-shell-rt/src'                     = 8
     'crates/aether-shell-core/src'                   = 1
     'apps/aether-files/src/files'                    = 49
@@ -74,7 +75,7 @@ $statics = 0
 $isPublicStatic = [regex]::new('(?m)^\s*pub(\([a-z: ]+\))?\s+static\s', 'Compiled')
 $isGlobal = [regex]::new('static\s+[A-Z0-9_]+\s*:\s*SyncCell', 'Compiled')
 $isPointer = [regex]::new('Box::from_raw\((lp|lparam|value|l)\.0', 'Compiled')
-$isLongBorrow = [regex]::new('(?m)^(?!\s*//).*\b(if let|while let|match|for)\b.*\.borrow(_mut)?\(\).*\{\s*$', 'Compiled')
+$isLongBorrow = [regex]::new('(?m)^(?!\s*//).*\b(if let|while let|match|for)\b.*(\.borrow(_mut)?\(\)|(?<!:)\bstate(_mut)?\(\)\.).*\{\s*$', 'Compiled')
 foreach ($f in Get-ChildItem -Path 'apps', 'crates' -Recurse -Filter '*.rs') {
     $text = [System.IO.File]::ReadAllText($f.FullName)
     $globals += $isGlobal.Matches($text).Count

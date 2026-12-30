@@ -525,8 +525,8 @@ pub fn desk_wall_apply(wp: WPARAM, b: HBITMAP) {
         }
         // The new desktop window now shows the wallpaper: the UWP host may drop the old one.
         windows_compat::store_host::desk_painted();
-        super::desk_layer::cover_end();
-        super::desk_icons::desk_icons_dirty(); // also for a new desktop window
+        crate::features::desktop::layer::cover_end();
+        crate::features::desktop::draw::desk_icons_dirty(); // also for a new desktop window
     }
     if !b.0.is_null() {
         unsafe {

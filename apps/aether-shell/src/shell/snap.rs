@@ -854,7 +854,7 @@ pub fn snap_layout(w: HWND, layout: i32) {
 
 /// Win+Z: opens the Windows 11-style visual Snap Layouts grid flyout anchored near the active window's Maximize button.
 pub fn snap_layout_menu() {
-    super::desk_menu_ui::desk_menu_close();
+    crate::features::desktop::menu::desk_menu_close();
     let w = unsafe { GetForegroundWindow() };
     if w.0.is_null() || !is_task_window(w) {
         return;

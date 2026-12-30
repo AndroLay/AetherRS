@@ -15,7 +15,7 @@ it was measured: [COMPATIBILITY.md](../../../../../docs/COMPATIBILITY.md).
 
 ## The order matters
 
-1. The desktop window exists: `desktop::publish`, `immersive::publish`, `store_watch::start` (`shell/core_c3b/desktop.rs`).
+1. The desktop window exists: `desktop::publish`, `immersive::publish`, `store_watch::start` (`desktop/window.rs`).
 2. Before the hidden Explorer starts, `store_host` calls `immersive::withdraw` and `desktop::withdraw`: Explorer registers the
    same classes.
 3. When Explorer has gone and the desktop is ours again, `store_host` publishes both again.
@@ -23,8 +23,8 @@ it was measured: [COMPATIBILITY.md](../../../../../docs/COMPATIBILITY.md).
 
 ## Rules here
 
-- COM objects stay on the thread that registered them. That thread is asked to end and waited for, so that a class is really
-  gone before Explorer starts.
+- COM objects stay on the thread that registered them. `immersive::withdraw` waits up to half a second for its thread, so that
+  the class is really gone before Explorer starts.
 - `store_host` keeps its phase on the main thread. Other threads read `explorer_up`, `ready` and `off`, which are atomic.
 - Nothing here is written into Windows for good. What is changed about Explorer's taskbar is put back, by `aetherboot` too when
   the shell crashed.

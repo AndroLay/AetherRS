@@ -147,7 +147,7 @@ pub const APPIDX_DEBOUNCE_MS: u32 = 1_500;
 /// Safety-net rescan of the app index, in ms. Installs send a notification, and opening Start rescans anyway;
 /// every scan makes Windows look up all packaged apps, so it must not run all day.
 pub const APPIDX_POLL_MS: u32 = 600_000;
-/// SHCNE_ALLEVENTS (the same value as in desk_icons.rs).
+/// SHCNE_ALLEVENTS (the same value as in desktop/icons.rs).
 const ST_SHCNE_ALL: i32 = 0x7FFF_FFFF;
 pub static ST_HITS: SyncCell<RefCell<Vec<StHit>>> = SyncCell::new(RefCell::new(Vec::new()));
 pub static ST_N_HITS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
@@ -659,7 +659,7 @@ pub fn st_idx_register_notify() {
             crate::log::log("appidx: Start Menu folder not found; periodic scans only");
             return;
         }
-        // SHCNRF_InterruptLevel | SHCNRF_ShellLevel (as in desk_icons.rs, ensure_notify).
+        // SHCNRF_InterruptLevel | SHCNRF_ShellLevel (as in desktop/icons.rs, ensure_notify).
         let id = SHChangeNotifyRegister(
             h,
             SHCNRF_SOURCE(0x1 | 0x2),

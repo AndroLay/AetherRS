@@ -10,7 +10,7 @@
 //! the Top Bar (`topbarhide` / `topbarhidedelay`) completely independently.
 
 use super::base_prelude::*;
-use crate::shell::core_c3b::DESK_INTERIM_CLASS_NAME;
+use crate::features::desktop::window::DESK_INTERIM_CLASS_NAME;
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
@@ -288,7 +288,7 @@ fn any_window_overlaps_on_monitor(parts: &[Pill], target_mon: RECT) -> bool {
                 | "Windows.UI.Core.CoreWindow"
                 | "ForegroundStaging"
                 | "tooltips_class32"
-        ) || cls == DESK_INTERIM_CLASS_NAME
+        ) || cls == crate::features::desktop::window::DESK_INTERIM_CLASS_NAME
         {
             return BOOL(1);
         }

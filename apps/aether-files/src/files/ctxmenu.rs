@@ -461,7 +461,7 @@ fn draw_mod_icon(c: &Canvas, action: ModAction, glyph: &str, f_ic: &Font, cx: f3
     let teal = if dark { c_rgba(78, 212, 196, 1.0) } else { c_rgba(15, 118, 110, 1.0) };
     match action {
         ModAction::NewFolder => {
-            // A yellow folder (matching desk_menu_ui.rs)
+            // A yellow folder (matching desktop/menu.rs)
             let hw = 8.0;
             let hh = 6.5;
             c.fill(Rect { left: cx - hw, top: cy - hh, right: cx - 1.0, bottom: cy - hh + 3.5 }, 1.8, c_rgba(226, 165, 36, 1.0));
@@ -469,7 +469,7 @@ fn draw_mod_icon(c: &Canvas, action: ModAction, glyph: &str, f_ic: &Font, cx: f3
             c.fill(Rect { left: cx - hw + 1.0, top: cy - hh + 3.2, right: cx + hw - 1.0, bottom: cy - hh + 4.4 }, 0.6, c_rgba(255, 232, 148, 0.85));
         }
         ModAction::OpenTerminal => {
-            // A small terminal (matching desk_menu_ui.rs)
+            // A small terminal (matching desktop/menu.rs)
             let hw = 8.5;
             let hh = 7.0;
             let r = Rect { left: cx - hw, top: cy - hh, right: cx + hw, bottom: cy + hh };
@@ -577,7 +577,7 @@ impl ModMenuState {
         };
         let full = Rect { left: 0.0, top: 0.0, right: self.w_dip, bottom: self.h_dip };
         c.fill(full, 0.0, veil);
-        // Ultra-subtle adaptive wallpaper accent tint + 1px top specular highlight (matching desk_menu_ui.rs)
+        // Ultra-subtle adaptive wallpaper accent tint + 1px top specular highlight (matching desktop/menu.rs)
         c.fill(full, 0.0, Color { r: acc.r, g: acc.g, b: acc.b, a: if self.dark { 0.035 } else { 0.024 } });
         c.fill(Rect { left: 0.0, top: 0.0, right: self.w_dip, bottom: 1.0 }, 0.0, sheen);
 
@@ -622,7 +622,7 @@ impl ModMenuState {
             let rr = Rect { left: 5.0, top: y + 1.0, right: self.w_dip - 5.0, bottom: y + 33.0 };
             if self.hov_r == i as i32 {
                 c.fill(rr, 6.0, hov);
-                // Fluent 2 left accent focus pill indicator (3x14 DIP, matching desk_menu_ui.rs)
+                // Fluent 2 left accent focus pill indicator (3x14 DIP, matching desktop/menu.rs)
                 let py = y + (34.0 - 14.0) * 0.5;
                 c.fill(Rect { left: 7.0, top: py, right: 10.0, bottom: py + 14.0 }, 1.5, Color { a: 0.94, ..acc });
             }

@@ -7,7 +7,7 @@
 //! - Smooth 110ms fade-in entrance (timer auto-stops immediately after fade completes -> 0% idle CPU)
 //! - Cascading flyout submenus with TME_LEAVE clean hover reset and full keyboard navigation
 
-use super::prelude::*;
+use crate::shell::prelude::*;
 use std::ffi::c_void;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
 use windows::Win32::Graphics::Gdi::{BeginPaint, BitBlt, EndPaint, PAINTSTRUCT, SRCCOPY};
@@ -15,7 +15,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TR
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, KillTimer, LoadCursorW, SetForegroundWindow, SetLayeredWindowAttributes, SetTimer,
     ShowWindow, IDC_ARROW, LWA_ALPHA, SW_SHOWNOACTIVATE, WA_INACTIVE, WM_ACTIVATE, WM_ERASEBKGND,
-    WM_CANCELMODE, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER, WS_EX_LAYERED,
+    WM_CANCELMODE, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_TIMER,
+    WS_EX_LAYERED,
 };
 
 const MAIN_CLS: PCWSTR = w!("AetherRSDeskMenuMain");
@@ -238,8 +239,8 @@ fn row_top(items: &[MenuRow], idx: usize, start_y: i32) -> i32 {
 }
 
 fn build_quick_btns() -> Vec<QuickBtn> {
-    let can_paste = super::desk_icons::desk_can_paste();
-    let editing = super::widgets::wg_is_edit_mode();
+    let can_paste = super::commands::can_paste();
+    let editing = crate::shell::widgets::wg_is_edit_mode();
     vec![
         QuickBtn { glyph: 0xE77F, label: "Paste", enabled: can_paste, active: false, act: DeskAct::Paste },
         QuickBtn { glyph: 0xE72C, label: "Refresh", enabled: true, active: false, act: DeskAct::Refresh },
@@ -258,8 +259,8 @@ fn build_main_items() -> Vec<MenuRow> {
     let light = LIGHT.get();
     let blue = if light { (0, 103, 192) } else { (96, 205, 255) };
     let purple = if light { (124, 58, 237) } else { (197, 138, 249) };
-    let can_paste = super::desk_icons::desk_can_paste();
-    let editing = super::widgets::wg_is_edit_mode();
+    let can_paste = super::commands::can_paste();
+    let editing = crate::shell::widgets::wg_is_edit_mode();
 
     let mut items = vec![
         MenuRow::item(IconStyle::Color(0xE80A, blue.0, blue.1, blue.2), "View", "", DeskAct::Sub(SubId::View)),
@@ -304,8 +305,8 @@ fn build_sub_items(sub: SubId) -> Vec<MenuRow> {
     let teal = if light { (15, 118, 110) } else { (78, 212, 196) };
     match sub {
         SubId::View => {
-            let sz = super::desk_icons::desk_current_icon_size();
-            let hidden = super::desk_icons::desk_current_icons_hidden();
+            let sz = super::icons::desk_icon_size();
+            let hidden = super::icons::desk_icons_hidden();
             vec![
                 MenuRow::item(if sz == 96 { IconStyle::RadioDot } else { IconStyle::None }, "Large icons", "", DeskAct::ViewLarge),
                 MenuRow::item(if sz == 48 { IconStyle::RadioDot } else { IconStyle::None }, "Medium icons", "", DeskAct::ViewMedium),
@@ -316,7 +317,7 @@ fn build_sub_items(sub: SubId) -> Vec<MenuRow> {
             ]
         }
         SubId::SortBy => {
-            let cur = super::desk_icons::desk_current_sort_public();
+            let cur = super::icons::desk_sorted_by();
             vec![
                 MenuRow::item(if cur == 0 { IconStyle::RadioDot } else { IconStyle::None }, "Name", "", DeskAct::SortName),
                 MenuRow::item(if cur == 1 { IconStyle::RadioDot } else { IconStyle::None }, "Size", "", DeskAct::SortSize),
@@ -475,7 +476,7 @@ fn open_sub(sub: SubId, main_row_idx: usize) {
     let wa = if unsafe { GetMonitorInfoW(hm, &mut mi) }.as_bool() {
         mi.rcWork
     } else {
-        super::monitors::target_monitor().work
+        crate::shell::monitors::target_monitor().work
     };
 
     let mut sx = mrc.right - s(2.0);
@@ -545,7 +546,7 @@ pub fn desk_menu_open(pt: POINT) {
     let wa = if unsafe { GetMonitorInfoW(hm, &mut mi) }.as_bool() {
         mi.rcWork
     } else {
-        super::monitors::target_monitor().work
+        crate::shell::monitors::target_monitor().work
     };
 
     let mut x = pt.x;
@@ -643,7 +644,7 @@ fn draw_row_icon(icon: IconStyle, cx: f32, cy: f32, enabled: bool, pal: &Palette
             fill_rr(cx - hw, cy - hh, cx + hw, cy + hh, sf(3.0), rgba(28, 30, 36, 1.0), 1.0);
             if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
                 set_color(rgba(255, 255, 255, 0.22), 1.0);
-                let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT {
+                let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
                     rect: rf(cx - hw + 0.5, cy - hh + 0.5, cx + hw - 0.5, cy + hh - 0.5),
                     radiusX: sf(2.5),
                     radiusY: sf(2.5),
@@ -665,7 +666,7 @@ fn draw_row_icon(icon: IconStyle, cx: f32, cy: f32, enabled: bool, pal: &Palette
             fill_rr(cx - rad, cy - rad, cx + rad, cy + rad, rad, pal.accent_soft, 1.0);
             if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
                 set_color(pal.accent, 0.72);
-                let rr = super::core_c1::shaped(D2D1_ROUNDED_RECT {
+                let rr = crate::shell::core_c1::shaped(D2D1_ROUNDED_RECT {
                     rect: rf(cx - rad + 0.5, cy - rad + 0.5, cx + rad - 0.5, cy + rad - 0.5),
                     radiusX: rad - 0.5,
                     radiusY: rad - 0.5,
@@ -857,30 +858,30 @@ fn execute_act(act: DeskAct) {
     desk_menu_close();
     match act {
         DeskAct::None | DeskAct::Sub(_) => {}
-        DeskAct::ViewLarge => super::desk_icons::desk_set_size_public(96),
-        DeskAct::ViewMedium => super::desk_icons::desk_set_size_public(48),
-        DeskAct::ViewSmall => super::desk_icons::desk_set_size_public(32),
-        DeskAct::ViewAutoArrange => super::desk_icons::desk_icons_auto_arrange(),
-        DeskAct::ViewToggleShow => super::desk_icons::desk_toggle_hidden_public(),
-        DeskAct::SortName => super::desk_icons::desk_sort_public(0),
-        DeskAct::SortSize => super::desk_icons::desk_sort_public(1),
-        DeskAct::SortType => super::desk_icons::desk_sort_public(2),
-        DeskAct::SortDate => super::desk_icons::desk_sort_public(3),
-        DeskAct::Refresh => super::desk_icons::desk_icons_reload(),
-        DeskAct::Paste => super::desk_icons::desk_do_paste_public(false),
-        DeskAct::PasteShortcut => super::desk_icons::desk_do_paste_public(true),
-        DeskAct::NewFolder => super::desk_icons::desk_create_new_item(true),
-        DeskAct::NewTextFile => super::desk_icons::desk_create_new_item(false),
-        DeskAct::NewShortcut => super::desk_icons::desk_create_shortcut_wizard(),
-        DeskAct::NewShellMore => super::desk_icons::desk_open_classic_new_menu(pt),
-        DeskAct::EditWidgets => super::widgets::wg_toggle_edit_mode(),
-        DeskAct::OpenTerminal => super::desk_icons::desk_open_terminal_public(),
-        DeskAct::DisplaySettings => super::hotkeys::shell_open("ms-settings:display"),
+        DeskAct::ViewLarge => super::icons::desk_set_icon_size(96),
+        DeskAct::ViewMedium => super::icons::desk_set_icon_size(48),
+        DeskAct::ViewSmall => super::icons::desk_set_icon_size(32),
+        DeskAct::ViewAutoArrange => super::icons::desk_icons_auto_arrange(),
+        DeskAct::ViewToggleShow => super::icons::desk_toggle_hidden(),
+        DeskAct::SortName => super::icons::desk_sort(0),
+        DeskAct::SortSize => super::icons::desk_sort(1),
+        DeskAct::SortType => super::icons::desk_sort(2),
+        DeskAct::SortDate => super::icons::desk_sort(3),
+        DeskAct::Refresh => super::icons::desk_icons_reload(),
+        DeskAct::Paste => super::commands::desk_paste(false),
+        DeskAct::PasteShortcut => super::commands::desk_paste(true),
+        DeskAct::NewFolder => super::commands::desk_create_new_item(true),
+        DeskAct::NewTextFile => super::commands::desk_create_new_item(false),
+        DeskAct::NewShortcut => super::commands::desk_create_shortcut_wizard(),
+        DeskAct::NewShellMore => super::commands::desk_open_classic_new_menu(pt),
+        DeskAct::EditWidgets => crate::shell::widgets::wg_toggle_edit_mode(),
+        DeskAct::OpenTerminal => super::commands::open_desktop_terminal(),
+        DeskAct::DisplaySettings => crate::shell::hotkeys::shell_open("ms-settings:display"),
         DeskAct::PersonalizeAether => open_aether_settings(Some("--page=appearance")),
-        DeskAct::NextWallpaper => super::slideshow::slideshow_next(),
+        DeskAct::NextWallpaper => crate::shell::slideshow::slideshow_next(),
         DeskAct::ChooseWallpaper => open_aether_settings(Some("--page=background")),
-        DeskAct::EmptyRecycleBin => super::desk_icons::desk_recycle_empty(),
-        DeskAct::WindowsPersonalize => super::hotkeys::shell_open("ms-settings:personalization"),
+        DeskAct::EmptyRecycleBin => super::commands::desk_recycle_empty(),
+        DeskAct::WindowsPersonalize => crate::shell::hotkeys::shell_open("ms-settings:personalization"),
         DeskAct::AetherTaskbarMenu => main_menu(MSG.get(), pt, false),
     }
 }

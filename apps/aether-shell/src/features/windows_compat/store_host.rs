@@ -405,7 +405,7 @@ fn begin() {
     // A live wallpaper keeps the desktop on an interim window: bring it back to the shell window first, so
     // the window handed over below is the shell window.
     crate::shell::wallapps::wallapps_leave_live();
-    let Some(old) = desk_move_to_new(false) else {
+    let Some(old) = crate::features::desktop::window::desk_move_to_new(false) else {
         log("UWP host: could not create the interim desktop window; using the restart flow");
         fall_back(h);
         return;
@@ -414,7 +414,7 @@ fn begin() {
     drop_tray_host();
     super::immersive::withdraw(); // before Explorer starts: it registers the same class
     super::desktop::withdraw(); // Explorer adds its own desktop to the list of shell windows
-    release_taskman();
+    crate::features::desktop::window::release_taskman();
     h.st = St::Releasing;
     h.since = now();
     h.old_desk = old;
@@ -1002,7 +1002,7 @@ fn retake() {
     h.pid = 0;
     set_host(h);
     // The interim window stays until the new "Progman" window shows its wallpaper.
-    match desk_move_to_new(true) {
+    match crate::features::desktop::window::desk_move_to_new(true) {
         Some(old) => {
             let mut h = host();
             h.old_desk = old;
@@ -1036,10 +1036,10 @@ fn shell_pending_tick() {
         return;
     }
     let desk = DESK.get();
-    if desk_make_shell(desk) {
+    if crate::features::desktop::window::desk_make_shell(desk) {
         h.shell_pending = 0;
         set_host(h);
-        arrange_hide_minimized();
+        crate::features::desktop::minimized::arrange_hide_minimized();
         super::desktop::publish(desk);
         if crate::shell::prelude::ini_int("shell", "uwphost", 1) != 0 {
             super::immersive::publish();

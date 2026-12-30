@@ -49,7 +49,7 @@ fn tv_relayout() {
 
 /// opens Task View on the active window's screen.
 fn tv_open() {
-    super::desk_menu_ui::desk_menu_close();
+    crate::features::desktop::menu::desk_menu_close();
     panel_close();
     if OV_MODE.get() == OV_SWITCH {
         ov_close();

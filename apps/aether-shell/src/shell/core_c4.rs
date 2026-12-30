@@ -875,14 +875,14 @@ pub unsafe extern "system" fn win_event_proc(
     let is_win = obj == OBJID_WINDOW.0;
     if ev == EVENT_SYSTEM_MINIMIZESTART && is_win && has_h {
         min_anim_start(h);
-        super::core_c3b::hide_minimized_stub(h);
+        crate::features::desktop::minimized::hide_minimized_stub(h);
         super::personal::tile_soon();
     }
     if ev == EVENT_OBJECT_SHOW {
         // Explorer shows its taskbar again: hide it.
         if has_h && is_win {
             if IsIconic(h).as_bool() {
-                super::core_c3b::hide_minimized_stub(h);
+                crate::features::desktop::minimized::hide_minimized_stub(h);
             }
             let cls = class_of(h);
             if h == TRAY_WND.get()

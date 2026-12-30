@@ -28,7 +28,9 @@ You want to change something and don't know where it is? This page answers that.
 | Shortcuts and window rules | `apps/aether-shell/src/shell/hotkeys.rs`, `apps/aether-shell/src/shell/personal.rs` |
 | Snapping and tiling | `apps/aether-shell/src/shell/snap.rs`, `apps/aether-shell/src/shell/tiling.rs` |
 | Alt+Tab and other views over everything | `apps/aether-shell/src/shell/overlay` |
-| Desktop icons | `apps/aether-shell/src/shell/desk_icons.rs`, `apps/aether-shell/src/shell/core_c3b` |
+| Desktop, its icons and menu | `apps/aether-shell/src/features/desktop/` |
+| Look: icon pack, day and night | `apps/aether-shell/src/features/look/` |
+| What Windows Explorer does for other programs | `apps/aether-shell/src/features/windows_compat/`, `docs/COMPATIBILITY.md` |
 | Clipboard history (`Win+V`) | `apps/aether-shell/src/features/clipboard/` |
 | Pictures of windows above the taskbar | `apps/aether-shell/src/features/taskbar_preview/` |
 | Battery panel | `apps/aether-shell/src/features/power/` |

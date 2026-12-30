@@ -123,7 +123,7 @@ pub fn panel_close() {
 }
 
 pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
-    crate::shell::desk_menu_ui::desk_menu_close();
+    crate::features::desktop::menu::desk_menu_close();
     let mut pan = PAN.get();
     if pan.0.is_null() {
         let created = unsafe {
@@ -228,7 +228,7 @@ fn resize_current() {
 }
 
 pub fn panel_toggle(id: i32, anchor_x: i32, bar_top: i32) {
-    crate::shell::desk_menu_ui::desk_menu_close();
+    crate::features::desktop::menu::desk_menu_close();
     if PANEL_OPEN.get() == id {
         panel_close();
         return;

@@ -426,7 +426,7 @@ fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
     // Verify desktop icon free-position persistence and nearest-free-slot snapping
     {
         use std::collections::{BTreeMap, HashSet};
-        use aether_rs::shell::desk_icons::{find_free_slot, parse_icon_slots, serialize_icon_slots};
+        use aether_rs::features::desktop::slots::{find_free_slot, parse_icon_slots, serialize_icon_slots};
 
         let mut slots = BTreeMap::new();
         slots.insert("c:\\users\\me\\desktop\\notes.txt".to_string(), (3, 2));
