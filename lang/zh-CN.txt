@@ -5431,3 +5431,4 @@ What stands together gets a plate of its own, and the wallpaper is between them 
 Width of the field = 输入框宽度
 Only while open = 仅在打开时
 Thin accent = 细强调色
+Monospace = 等宽

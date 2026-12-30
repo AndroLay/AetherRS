@@ -5431,3 +5431,4 @@ What stands together gets a plate of its own, and the wallpaper is between them 
 Width of the field = Lebar kolom
 Only while open = Hanya saat terbuka
 Thin accent = Aksen tipis
+Monospace = Lebar tetap

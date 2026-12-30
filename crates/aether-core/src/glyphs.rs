@@ -11,28 +11,36 @@ use windows::core::{implement, w, IUnknown, Interface, Ref, Result, BOOL, HSTRIN
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::DirectWrite::*;
 
+/// Is a font with this family name installed?
+fn installed(family: PCWSTR) -> bool {
+    // SAFETY: DirectWrite shared factory + system font collection lookup, read-only.
+    unsafe {
+        let Ok(factory): Result<IDWriteFactory> = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) else {
+            return false;
+        };
+        let mut coll: Option<IDWriteFontCollection> = None;
+        if factory.GetSystemFontCollection(&mut coll, false).is_err() {
+            return false;
+        }
+        let Some(coll) = coll else { return false };
+        let (mut idx, mut exists) = (0u32, BOOL(0));
+        coll.FindFamilyName(family, &mut idx, &mut exists).is_ok() && exists.as_bool()
+    }
+}
+
+/// A font of Windows whose letters all have the same width: the one of its terminal, or on a PC without it Consolas.
+pub fn mono_font() -> PCWSTR {
+    static NEW: OnceLock<bool> = OnceLock::new();
+    if *NEW.get_or_init(|| installed(w!("Cascadia Mono"))) { w!("Cascadia Mono") } else { w!("Consolas") }
+}
+
 static HAS_FLUENT_ICONS: OnceLock<bool> = OnceLock::new();
 
 /// True when the Windows 11 `"Segoe Fluent Icons"` font is installed in the system font collection.
 /// Cached once per process; returns `false` on stock Windows 10 so callers fall back cleanly to
 /// `"Segoe MDL2 Assets"` instead of rendering tofu boxes (`▯`).
 pub fn has_segoe_fluent_icons() -> bool {
-    *HAS_FLUENT_ICONS.get_or_init(|| {
-        // SAFETY: DirectWrite shared factory + system font collection lookup, read-only.
-        unsafe {
-            let Ok(factory): Result<IDWriteFactory> = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) else {
-                return false;
-            };
-            let mut coll: Option<IDWriteFontCollection> = None;
-            if factory.GetSystemFontCollection(&mut coll, false).is_err() {
-                return false;
-            }
-            let Some(coll) = coll else { return false };
-            let mut idx = 0u32;
-            let mut exists = BOOL(0);
-            coll.FindFamilyName(w!("Segoe Fluent Icons"), &mut idx, &mut exists).is_ok() && exists.as_bool()
-        }
-    })
+    *HAS_FLUENT_ICONS.get_or_init(|| installed(w!("Segoe Fluent Icons")))
 }
 
 /// Authoritative icon font family: `"Segoe Fluent Icons"` on Windows 11+, `"Segoe MDL2 Assets"` on Windows 10.

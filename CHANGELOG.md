@@ -12,6 +12,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Strip**, another design of the *System Monitor* widget: processor, memory, and battery in one thin row.
 - **The dock at the side with a bar at the top**: in *Top bar and dock* the dock can stand at the left or right. *Settings > Taskbar > Position of the dock*, or *Edge* while you arrange the taskbar.
 - The **search field on the taskbar** can be up to 420 wide, and **pinned apps** can stay away until they are open. Together they make the dock a search bar with a short list of what runs. Both are in *Edit Desktop* after a click on the part.
+- **Monospace numbers**: the time, percentages and speeds on the taskbar and in widgets can use the font of the Windows terminal. *Edit Desktop > Dock > Numbers*.
 - **The top bar in groups**: instead of one bar, the things at its left, the notch, and the things at its right each stand on a plate of their own. *Settings > Taskbar > Top bar in groups*.
 - **A floating top bar**: in *Top bar and dock* the upper bar can keep away from the edges of the screen, with round corners like the dock. *Settings > Taskbar > Distance of the top bar from the edge*; 0 is as before.
 - The **mark of running apps** can stand on the other side of the icons, above them for a dock at the bottom. *Edit Desktop > Dock > Side of the mark*.

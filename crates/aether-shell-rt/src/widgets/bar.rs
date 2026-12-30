@@ -6,7 +6,7 @@ use crate::bar::{
 };
 use crate::bar_fields::Look;
 use crate::bar_plan::Part;
-use crate::drawing::{TF_GLYPH, TF_GLYPH_SM, TF_SS, TF_TRAY, TF_XS, fill_rr, glyph, measure_text, mix_c, text};
+use crate::drawing::{TF_GLYPH, TF_GLYPH_SM, TF_SS, TF_TRAY, TF_XS, fill_rr, glyph, measure_number, measure_text, mix_c, text, text_number};
 use crate::media::{MEDIA, draw_art, media_cmd, media_has_art, media_source_name};
 use crate::prefs::{BAR_ON, ini_write, look, look_on};
 use crate::prelude::*;
@@ -104,8 +104,8 @@ pub fn bar_live_part(p: Part) -> Option<(i32, f32)> {
     let event = (p == Part::Event).then(bar_event).flatten(); // in the chosen language
     let _own = crate::lang::raw(); // titles are not translated
     match p {
-        Part::Speed => Some((IT_SPEED, tray_w() * 0.7 + measure_text("888.8 MB/s", TF_XS.borrow().as_ref()) + sf(8.0))),
-        Part::Timer => Some((IT_TIMER, tray_w() + measure_text("88:88", TF_TRAY.borrow().as_ref()) + sf(8.0))),
+        Part::Speed => Some((IT_SPEED, tray_w() * 0.7 + measure_number("888.8 MB/s", TF_XS.borrow().as_ref()) + sf(8.0))),
+        Part::Timer => Some((IT_TIMER, tray_w() + measure_number("88:88", TF_TRAY.borrow().as_ref()) + sf(8.0))),
         Part::Music => {
             let (title, artist) = bar_song();
             if !editing && title.is_empty() {
@@ -273,8 +273,8 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
                     continue;
                 }
                 let t = if v < 0.0 { "\u{2013}".to_string() } else { format!("{v:.0}%") };
-                let tw = measure_text(&t, small().as_ref());
-                text(&t, small().as_ref(), r - tw - 1.0, top, r + sf(2.0), top + sf(14.0), if hot { col(ORANGE) } else { pal.text }, 1.0);
+                let tw = measure_number(&t, small().as_ref());
+                text_number(&t, small().as_ref(), r - tw - 1.0, top, r + sf(2.0), top + sf(14.0), if hot { col(ORANGE) } else { pal.text });
             }
         }
         IT_SPEED => {
@@ -282,13 +282,13 @@ pub fn bar_widget_draw(ty: i32, x: f32, w: f32, h: f32) {
             for (n, g, tint, top) in speed_rows(cy, 14.0) {
                 let t = hist(n).last().map_or("\u{2013}".to_string(), |b| wl::speed_text(*b));
                 glyph(g, TF_GLYPH_SM.borrow().as_ref(), gx, top + sf(7.0), sf(6.0), col(tint), 1.0);
-                text(&t, small().as_ref(), x + ic * 0.7 + sf(3.0), top, x + w, top + sf(14.0), pal.text, 1.0);
+                text_number(&t, small().as_ref(), x + ic * 0.7 + sf(3.0), top, x + w, top + sf(14.0), pal.text);
             }
         }
         IT_TIMER => {
             let (st, left, _) = crate::hooks::focus_view();
             mark(if st == 1 { 0xE769 } else { 0xE916 });
-            text(&format!("{}:{:02}", left / 60, left % 60), TF_TRAY.borrow().as_ref(), x + ic, 0.0, x + w, h, if st == 1 { pal.accent_ink } else { pal.text }, 1.0);
+            text_number(&format!("{}:{:02}", left / 60, left % 60), TF_TRAY.borrow().as_ref(), x + ic, 0.0, x + w, h, if st == 1 { pal.accent_ink } else { pal.text });
         }
         IT_MUSIC => {
             let (title, artist) = bar_song();

@@ -108,6 +108,7 @@ const MORE_LOOK: &[(&str, &str)] = &[
     ("shell", "iconframe"),
     ("shell", "uifont"),
     ("shell", "uifontscale"),
+    ("shell", "digits"),
     ("shell", "splashstyle"),
     ("shell", "notchcurve"),
     ("shell", "notchthick"),

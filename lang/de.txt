@@ -5431,3 +5431,4 @@ What stands together gets a plate of its own, and the wallpaper is between them 
 Width of the field = Breite des Felds
 Only while open = Nur wenn geöffnet
 Thin accent = Dünner Akzent
+Monospace = Feste Breite

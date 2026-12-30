@@ -5431,3 +5431,4 @@ What stands together gets a plate of its own, and the wallpaper is between them 
 Width of the field = Largura do campo
 Only while open = Só enquanto abertos
 Thin accent = Destaque fino
+Monospace = Largura fixa

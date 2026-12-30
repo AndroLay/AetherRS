@@ -81,6 +81,7 @@ pub enum Look {
     TopGroups,
     SearchLen,
     Pinned,
+    Digits,
     TitleLen,
 }
 
@@ -167,7 +168,7 @@ const VISIBLE: Kind = Kind::Choice(&["Always visible", "Auto hide", "Dodge windo
 const PERCENT: Kind = range(SIZES.0, SIZES.1, 1, "%");
 
 /// The order here is the order on the screen.
-pub static FIELDS: [Field; 73] = [
+pub static FIELDS: [Field; 74] = [
     own("mode", "Kind", At::Place, Kind::Choice(&["Segmented", "Dock", "Classic", "Top bar and dock"]), 1, |b| b.mode, |b, v| b.mode = v),
     own("barpos", "Edge of the screen", At::Place, Kind::Choice(&["Bottom", "Top", "Left", "Right"]), 0, |b| b.edge, |b, v| b.edge = v),
     look(Look::DockSide, "dockside", "Edge of the dock", At::Place, Kind::Choice(&["Bottom", "Left", "Right"]), 0),
@@ -185,6 +186,7 @@ pub static FIELDS: [Field; 73] = [
     styled(look(Look::Frame, "barframe", "Frame", At::Look, Kind::Choice(&["Theme", "None", "Thin", "Bright", "Accent", "Thin accent"]), frame::THEME)),
     styled(look(Look::Mark, "barmark", "Running apps", At::Look, Kind::Choice(&["Dot and line", "Dot", "Line", "Wide line", "Dot per window", "Light", "No mark"]), mark::DOT_LINE)),
     styled(look(Look::MarkSide, "barmarkside", "Side of the mark", At::Look, Kind::Choice(&["Usual", "Opposite"]), 0)),
+    look(Look::Digits, "digits", "Numbers", At::Look, Kind::Choice(&["Usual", "Monospace"]), 0),
     styled(look(Look::Glow, "barglow", "Light behind the dock", At::Look, Kind::Switch, 1)),
     styled(look(Look::Behind, "tbstyle", "What shows through", At::Surface, Kind::Choice(&["Automatic", "Live screen", "Wallpaper only", "Nothing (solid)"]), 0)),
     styled(look(Look::Opacity, "tbopacity", "Opacity", At::Surface, range(0, 100, 1, "%"), 70)),

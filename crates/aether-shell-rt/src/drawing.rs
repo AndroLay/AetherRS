@@ -316,6 +316,7 @@ fn even_digits() -> Option<IDWriteTypography> {
 }
 
 /// The layout of a short number: its digits all have the same width, so what stands beside a changing one keeps still.
+/// "Numbers: Monospace" takes the font of a terminal for it.
 fn number_layout(s: &str, f: &IDWriteTextFormat, w: f32, h: f32) -> Option<IDWriteTextLayout> {
     let mut buf = [0u16; 64];
     let mut n = 0;
@@ -327,8 +328,11 @@ fn number_layout(s: &str, f: &IDWriteTextFormat, w: f32, h: f32) -> Option<IDWri
     // SAFETY: the text is copied by the call; the range is that of the text.
     unsafe {
         let l = dw.CreateTextLayout(&buf[..n], f, w.max(0.0), h.max(0.0)).ok()?;
-        if let Some(t) = even_digits() {
-            let _ = l.SetTypography(&t, DWRITE_TEXT_RANGE { startPosition: 0, length: n as u32 });
+        let all = DWRITE_TEXT_RANGE { startPosition: 0, length: n as u32 };
+        if crate::prefs::look_on(crate::bar_fields::Look::Digits) {
+            let _ = l.SetFontFamilyName(aether_core::glyphs::mono_font(), all);
+        } else if let Some(t) = even_digits() {
+            let _ = l.SetTypography(&t, all);
         }
         Some(l)
     }

@@ -2,7 +2,7 @@
 
 use aether_shell_rt::bar::{ITEMS, IT_NOTE, Item, items_ensure};
 use aether_shell_rt::battery::draw_battery;
-use aether_shell_rt::drawing::{BR2, DW, TF_GLYPH_SM, TF_S, TF_SUB, TF_T2, TF_TITLE, mix_c, text, v2};
+use aether_shell_rt::drawing::{BR2, DW, TF_GLYPH_SM, TF_S, TF_SUB, TF_T2, TF_TITLE, mix_c, text, text_number, v2};
 use aether_shell_rt::icons::icon_size;
 use aether_shell_rt::media::{draw_art, media_has_art, media_source_name};
 use aether_shell_rt::paths::copy_wide;
@@ -301,7 +301,7 @@ pub(crate) fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, 
                 under(&pct, x, w, cy, pal.text);
             } else {
                 glyph(vol_glyph(), TF_GLYPH.borrow().as_ref(), (x + crate::features::bar_place::tray_w() / 2.0).round(), cy, sf(16.0), pal.glyph, 1.0);
-                text(&pct, TF_TRAY.borrow().as_ref(), x + crate::features::bar_place::tray_w() - sf(4.0), top_y, x + w, bot_y, pal.text, 1.0);
+                text_number(&pct, TF_TRAY.borrow().as_ref(), x + crate::features::bar_place::tray_w() - sf(4.0), top_y, x + w, bot_y, pal.text);
             }
         }
         IT_VOL => glyph(vol_glyph(), TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),
@@ -328,7 +328,7 @@ pub(crate) fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, 
                 _ => {
                     draw_battery((x + crate::features::bar_place::tray_w() / 2.0).round(), cy, sf(19.0), pal.glyph, bg_c);
                     let pct = format!("{pct_v}%");
-                    text(&pct, TF_TRAY.borrow().as_ref(), x + crate::features::bar_place::tray_w() - sf(4.0), top_y, x + w, bot_y, pal.text, 1.0);
+                    text_number(&pct, TF_TRAY.borrow().as_ref(), x + crate::features::bar_place::tray_w() - sf(4.0), top_y, x + w, bot_y, pal.text);
                 }
             }
         }
@@ -346,14 +346,14 @@ pub(crate) fn draw_item_at_ex(idx: i32, x: f32, w: f32, top_y: f32, bot_y: f32, 
             if slim {
                 let _own = crate::lang::raw();
                 let t = super::parts::slim_clock();
-                text(&t, TF_SS.borrow().as_ref(), x + sf(10.0), cy - sf(10.0), x + w, cy + sf(10.0), pal.text, 1.0);
+                text_number(&t, TF_SS.borrow().as_ref(), x + sf(10.0), cy - sf(10.0), x + w, cy + sf(10.0), pal.text);
                 return;
             }
             if !look_on(Look::ClockDay) {
-                return text(&TIME_TZ.borrow(), TF_SS.borrow().as_ref(), x + sf(10.0), top_y, x + w, bot_y, pal.text, 1.0);
+                return text_number(&TIME_TZ.borrow(), TF_SS.borrow().as_ref(), x + sf(10.0), top_y, x + w, bot_y, pal.text);
             }
             // clock on two lines: "21.41 WIB" / "Thu, 5 Nov"
-            text(&TIME_TZ.borrow(), TF_SS.borrow().as_ref(), x + sf(10.0), cy - sf(17.0), x + w, cy + sf(1.0), pal.text, 1.0);
+            text_number(&TIME_TZ.borrow(), TF_SS.borrow().as_ref(), x + sf(10.0), cy - sf(17.0), x + w, cy + sf(1.0), pal.text);
             text(&DATE_SHORT.borrow(), TF_XS.borrow().as_ref(), x + sf(10.0), cy, x + w, cy + sf(17.0), pal.sub, 1.0);
         }
         IT_BELL => glyph(0xEA8F, TF_GLYPH.borrow().as_ref(), cx, cy, sf(16.0), pal.glyph, 1.0),

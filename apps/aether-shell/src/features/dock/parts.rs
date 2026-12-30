@@ -7,7 +7,7 @@ use aether_shell_rt::bar::{
 };
 use aether_shell_rt::battery::HAS_BAT;
 use aether_shell_rt::clock::{DATE_SHORT, TIME_TZ};
-use aether_shell_rt::drawing::{TF_SS, TF_TRAY, TF_XS, measure_text};
+use aether_shell_rt::drawing::{TF_SS, TF_TRAY, TF_XS, measure_number, measure_text};
 use aether_shell_rt::media::MEDIA;
 use aether_shell_rt::prefs::{MODE, SMALL, TRAY_CLOCK, look, look_on};
 use aether_shell_rt::programs::APPS;
@@ -139,7 +139,7 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
         Part::Tasks => (IT_TASKVIEW, slot),
         Part::Gap => (aether_shell_rt::bar::IT_GAP, sf(look(Look::GapLen) as f32)),
         Part::Line => (aether_shell_rt::bar::IT_LINE, sf(13.0)),
-        Part::Stat => (aether_shell_rt::bar::IT_STAT, if look(Look::StatForm) == 1 { small("RAM") + sf(58.0) } else { small("100%") + small("RAM") + sf(24.0) }),
+        Part::Stat => (aether_shell_rt::bar::IT_STAT, if look(Look::StatForm) == 1 { small("RAM") + sf(58.0) } else { measure_number("100%", TF_XS.borrow().as_ref()) + small("RAM") + sf(24.0) }),
         Part::Weather => (aether_shell_rt::bar::IT_WEATHER, crate::features::bar_place::tray_w() + measure_text("-38\u{B0}", TF_TRAY.borrow().as_ref()) + sf(8.0)),
         Part::Hidden => (IT_CHEV, sf(if SMALL.get() { 24.0 } else { 28.0 })),
         Part::Keyboard => {
@@ -149,7 +149,7 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
             (aether_shell_rt::bar::IT_KBD, measure_text("WWW", TF_XS.borrow().as_ref()) + sf(12.0))
         }
         Part::Net => (IT_NET, crate::features::bar_place::net_slot_w()),
-        Part::Sound if look_on(Look::VolPercent) => (IT_VOL, crate::features::bar_place::tray_w() + measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(4.0)),
+        Part::Sound if look_on(Look::VolPercent) => (IT_VOL, crate::features::bar_place::tray_w() + measure_number("100%", TF_TRAY.borrow().as_ref()) + sf(4.0)),
         Part::Sound => (IT_VOL, crate::features::bar_place::tray_w()),
         Part::Battery => {
             if !HAS_BAT.get() {
@@ -158,8 +158,8 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
             let w = match look(Look::Battery) {
                 1 => sf(38.0), // Number inside capsule
                 2 => crate::features::bar_place::tray_w(), // Icon only
-                3 => measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(14.0), // Percent only
-                _ => crate::features::bar_place::tray_w() + measure_text("100%", TF_TRAY.borrow().as_ref()) + sf(6.0), // Classic + %
+                3 => measure_number("100%", TF_TRAY.borrow().as_ref()) + sf(14.0), // Percent only
+                _ => crate::features::bar_place::tray_w() + measure_number("100%", TF_TRAY.borrow().as_ref()) + sf(6.0), // Classic + %
             };
             (IT_BAT, w)
         }
@@ -178,7 +178,7 @@ fn bar_part_lying(p: Part) -> Option<(i32, f32)> {
         Part::Bell => (IT_BELL, crate::features::bar_place::tray_w() + sf(2.0)),
         Part::Clock => {
             // Two lines: "21.41 WIB" / "Thu, 5 Nov"
-            let tw = measure_text(TIME_TZ.borrow().as_str(), TF_SS.borrow().as_ref());
+            let tw = measure_number(TIME_TZ.borrow().as_str(), TF_SS.borrow().as_ref());
             let dw = if look_on(Look::ClockDay) { measure_text(DATE_SHORT.borrow().as_str(), TF_XS.borrow().as_ref()) } else { 0.0 };
             (IT_TCLOCK, tw.max(dw) + sf(20.0))
         }
@@ -205,7 +205,7 @@ pub fn slim_clock() -> String {
 
 fn slim_clock_w() -> f32 {
     let _own = crate::lang::raw();
-    measure_text(&slim_clock(), TF_SS.borrow().as_ref()) + sf(20.0)
+    measure_number(&slim_clock(), TF_SS.borrow().as_ref()) + sf(20.0)
 }
 
 /// The items of the taskbar, in the chosen order: parts before the apps form the left group, the others stand next to
