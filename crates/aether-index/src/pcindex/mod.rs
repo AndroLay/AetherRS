@@ -11,6 +11,7 @@ mod plain;
 mod read;
 mod store;
 mod tags;
+mod trail;
 #[cfg(test)]
 mod find_tests;
 #[cfg(test)]
@@ -74,6 +75,7 @@ pub struct Index {
     /// All names. For each folder: its own name, then the names of its files.
     pool: String,
     plain: plain::Plain,
+    trail: trail::Trail,
 }
 
 /// A search result: a file in a folder, or (`file` = NONE) the folder itself.

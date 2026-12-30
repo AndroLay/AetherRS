@@ -34,7 +34,7 @@ All notable changes to **AetherRS** are documented in this file.
 - Start finds the same files as File Explorer and *Fast Search*, with the same words and filters (`ext:pdf`, `size:>10mb`, `in:photos`). Your own folders come first; the rest of the PC fills the rows that are left. The second list of file names it kept, and the two threads and nine folder watchers that went with it, are gone.
 - Sorting the results of a search in File Explorer by name, folder or size looks at all of them. With more than 600 it only sorted the ones on the screen, so the largest file could be missing.
 - Searching in File Explorer works the same while the list of file names is still being made and in folders outside it: `tag:`, `content:`, `created:`, `hidden:` and `date:this week` count there too.
-- A search stops as soon as you type the next letter, in Start, File Explorer and *Fast Search*. *Fast Search* no longer stands still while it searches; Enter waits for the answer to what you typed.
+- A search stops as soon as you type the next letter, in Start, File Explorer and *Fast Search*. *Fast Search* no longer stands still while it searches; Enter waits for the answer to what you typed. Every further letter looks only in the folders that can still have something.
 - The buttons of the calendar in the notch do what they say. Previous, next, today and the events used to change the notch's colour, opacity or style.
 - *More options* is always there in the right-click menu of apps in Start.
 - **Search** in File Explorer, Start and Fast Search finds names in any case and with or without accents, in Russian, Greek and other alphabets too, ranks them the same way, and says when results may be missing.

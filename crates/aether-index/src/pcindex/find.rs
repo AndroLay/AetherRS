@@ -8,11 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Instant;
 
 use super::read::{spread, threads};
+use super::trail::Folders;
 use super::{Ask, BULK, Hits, Index, Item, NONE, Sort, unpack_size};
 use crate::fold::natural_cmp;
 use crate::search::{Passed, rank};
 
-/// So many folders are looked at in one go.
+/// So many folders are looked at in one go. A multiple of 64.
 const PART: usize = 512;
 /// In `known`: the folder is one of those to look in, or inside one.
 const IN: u64 = 1 << 63;
@@ -32,19 +33,25 @@ struct Search<'a> {
     /// For each folder, its place in a list ordered by path. Only for `Sort::Path`.
     places: Vec<u32>,
     late: AtomicBool,
+    /// The folders with a name that has the words, or that were not looked at.
+    open: Folders,
 }
 
 impl Index {
     pub fn find(&self, ask: &Ask) -> Hits {
         let places = if matches!(ask.sort, Sort::Path(_)) { self.folder_order() } else { Vec::new() };
-        let s = Search { index: self, ask, known: self.known(ask), places, late: AtomicBool::new(false) };
+        let s = Search { index: self, ask, known: self.known(ask), places, late: AtomicBool::new(false), open: Folders::none(self.dirs.len()) };
+        let words = ask.query.words();
+        let before = self.trail.open(words);
+        let cut = AtomicBool::new(false);
         let best = Mutex::new((Vec::<Hit>::new(), 0usize));
         spread(self.dirs.len().div_ceil(PART), threads(false), |p| {
             if (ask.stopped)() {
-                return s.late.store(true, Relaxed);
+                return cut.store(true, Relaxed);
             }
             let mut mine = Vec::new();
-            let total: usize = (p * PART..((p + 1) * PART).min(self.dirs.len())).map(|i| s.folder(i as u32, &mut mine)).sum();
+            let part = (p * PART..((p + 1) * PART).min(self.dirs.len())).filter(|&i| before.as_ref().is_none_or(|b| b.has(i)));
+            let total: usize = part.map(|i| s.folder(i as u32, &mut mine)).sum();
             if total > 0 {
                 s.keep_first(&mut mine);
                 let mut g = best.lock().unwrap_or_else(|e| e.into_inner());
@@ -60,7 +67,11 @@ impl Index {
         s.keep_first(&mut v);
         v.sort_unstable_by(|a, b| s.order(a, b));
         v.truncate(ask.limit);
-        Hits { items: v.into_iter().map(|h| h.item).collect(), total, complete: !s.late.into_inner() }
+        let whole = !cut.into_inner();
+        if whole && !words.is_empty() {
+            self.trail.keep(words, s.open);
+        }
+        Hits { items: v.into_iter().map(|h| h.item).collect(), total, complete: whole && !s.late.into_inner() }
     }
 
     fn known(&self, ask: &Ask) -> Vec<u64> {
@@ -111,11 +122,9 @@ impl Search<'_> {
     fn folder(&self, i: u32, out: &mut Vec<Hit>) -> usize {
         let index = self.index;
         let known = self.known[i as usize];
-        if known & IN == 0 {
-            return 0;
-        }
         let d = &index.dirs[i as usize];
-        if self.ask.skip_bulk && d.flags & BULK != 0 {
+        if known & IN == 0 || (self.ask.skip_bulk && d.flags & BULK != 0) {
+            self.open.add(i as usize);
             return 0;
         }
         // Most folders have none of the words anywhere: one look at all their names together settles that.
@@ -123,30 +132,41 @@ impl Search<'_> {
             return 0;
         }
         let before = out.len();
+        let mut open = false;
         // The folder itself is found by its own name and by what the path above it has.
         if d.parent != NONE {
             let it = Item { dir: i, file: NONE };
             let above = || Cow::Owned(index.folder(it));
-            if self.fits(it, index.dir_name(d), self.known[d.parent as usize], 0, above) {
-                out.push(self.score(it, index.dir_name(d), d.flags));
+            if self.ask.query.has_words(index.dir_name(d), self.known[d.parent as usize]) {
+                open = true;
+                if self.fits(it, index.dir_name(d), 0, above) {
+                    out.push(self.score(it, index.dir_name(d), d.flags));
+                }
             }
         }
         let path = OnceCell::new();
         for file in d.first..d.first + d.count {
             let it = Item { dir: i, file };
             let name = index.file_name(d, file);
+            if !self.ask.query.has_words(name, known) {
+                continue;
+            }
+            open = true;
             let here = || Cow::Borrowed(path.get_or_init(|| index.dir_path(i)).as_str());
-            if self.fits(it, name, known, unpack_size(index.files[file as usize].size), here) {
+            if self.fits(it, name, unpack_size(index.files[file as usize].size), here) {
                 out.push(self.score(it, name, d.flags));
             }
+        }
+        if open {
+            self.open.add(i as usize);
         }
         out.len() - before
     }
 
-    /// Does the name have the words its path doesn't have, and does the file fit the filters?
-    fn fits<'p>(&self, it: Item, name: &str, known: u64, size: u64, dir: impl FnOnce() -> Cow<'p, str>) -> bool {
+    /// Does the file fit the filters? That it has the words is known already.
+    fn fits<'p>(&self, it: Item, name: &str, size: u64, dir: impl FnOnce() -> Cow<'p, str>) -> bool {
         let (ask, is_dir) = (self.ask, it.file == NONE);
-        if !ask.query.has_words(name, known) || !(ask.keep)(name, is_dir) {
+        if !(ask.keep)(name, is_dir) {
             return false;
         }
         match ask.query.passes(name, is_dir, size, dir, || Instant::now() > ask.until || (ask.stopped)()) {

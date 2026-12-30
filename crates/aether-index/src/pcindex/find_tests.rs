@@ -186,6 +186,38 @@ fn the_quick_search_finds_what_the_slow_one_finds() {
     }
 }
 
+/// Searches in the same list build on each other. Every letter that is added or taken away, and every change of place in between, has
+/// to give what a search that knows nothing gives.
+#[test]
+fn typing_and_taking_back_find_the_same() {
+    let mut d = Dice(20_261_231);
+    for _ in 0..4 {
+        let i = index(&mut d, 300);
+        for _ in 0..12 {
+            let words: Vec<String> = (0..2).map(|_| word(&mut d, &i)).filter(|w| !w.is_empty() && !w.starts_with('!')).collect();
+            let typed: Vec<char> = words.join(" ").chars().collect();
+            let there_and_back = (1..=typed.len()).chain((1..typed.len()).rev());
+            for n in there_and_back {
+                let text: String = typed[..n].iter().collect();
+                let words: Vec<String> = text.split(' ').filter(|w| !w.is_empty()).map(Into::into).collect();
+                if words.iter().any(|w| fold(w).is_empty()) {
+                    continue;
+                }
+                let r = Rules { words, not: None, ends: None, folders: None, more_than: None };
+                let under = (d.roll(3) == 0).then(|| d.roll(i.dirs.len()) as u32);
+                let list: Vec<u32> = under.into_iter().collect();
+                let (query, until) = (Query::parse(&text), Instant::now() + Duration::from_secs(60));
+                if d.roll(4) == 0 {
+                    // One that nobody waited for must leave nothing behind.
+                    i.find(&Ask { stopped: &|| true, ..Ask::new(&query, 7, until) });
+                }
+                let h = i.find(&Ask { under: &list, ..Ask::new(&query, 7, until) });
+                assert_eq!((h.items, h.total), slow(&i, &r, under, 7), "{text:?} under {under:?}");
+            }
+        }
+    }
+}
+
 /// However it is sorted, a short list is the beginning of the long one.
 #[test]
 fn a_short_list_is_the_start_of_the_long_one() {
