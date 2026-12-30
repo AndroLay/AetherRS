@@ -3,7 +3,7 @@
 #
 # Usage:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File ".\deploy-aetherrs.ps1"
-#   -SkipBuild   : install existing release binaries without running cargo build.
+#   -SkipBuild   : install the programs of the last build; stops when the source is newer.
 #   -InstallDir  : target directory for Rust binaries. Default: AetherRS\install.
 #                  This script only manages processes from that directory; if another shell build
 #                  is running from a different directory, it exits without touching it.
@@ -30,7 +30,9 @@ $newFiles  = Join-Path $src 'aetherfiles.exe'
 $setPath   = Join-Path $dir 'aethersettings.exe'
 $newSet    = Join-Path $src 'aethersettings.exe'
 # AetherRS replacements for Windows apps (installed side by side; each can be switched off in AetherRS Settings).
-$appExes   = @('aethergov.exe', 'aetherguard.exe', 'aethertaskmgr.exe', 'aetherphotos.exe', 'aethermedia.exe', 'aethercleanup.exe', 'aethernotepad.exe', 'aethercalc.exe', 'aetherclock.exe', 'aethersnip.exe', 'aethervolmixer.exe', 'aethercopy.exe', 'aetheradmin.exe', 'aethersearch.exe', 'aethercam.exe', 'aetherrecorder.exe', 'aethertools.exe', 'aetherwall.exe', 'aethersetup.exe', 'aetherisland.exe', 'aetherwidgets.exe', 'aether-island-ctl.exe', 'aether.exe')
+. (Join-Path $proj 'scripts\payload.ps1')
+$allExes   = @(Get-Payload $proj | Where-Object { $_ -like '*.exe' })
+$appExes   = @($allExes | Where-Object { $_ -notin 'aethershell.exe', 'aetherboot.exe', 'aetherfiles.exe', 'aethersettings.exe' })
 $ourKey    = 'HKCU:\Software\AetherRS'
 $stage     = 'init'
 # Full shell mode: aetherboot.exe is the login shell and launches "aethershell.exe --shell".
@@ -74,47 +76,38 @@ try {
     # 1. Build into TEMP. The running shell is untouched during this stage.
     $stage = 'build'
     if (-not $SkipBuild) {
-        'Building (cargo build --release -j 2 --bins) ...'
+        'Building (the same two profiles as a release) ...'
         New-Item -ItemType Directory -Force -Path $src | Out-Null
         $cargoLog = Join-Path $env:TEMP 'w12_release_build.log'
         Push-Location $proj
         try {
-            cmd /c "cargo build --release -j 2 --bins > $cargoLog 2>&1"
-            if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed. See $cargoLog" }
+            cmd /c "cargo build --locked --workspace --exclude aether-files --bins --profile release-abort -j 3 > $cargoLog 2>&1"
+            if ($LASTEXITCODE -ne 0) { throw "cargo build of the programs failed. See $cargoLog" }
+            cmd /c "cargo build --locked -p aether-files --bins --release -j 3 >> $cargoLog 2>&1"
+            if ($LASTEXITCODE -ne 0) { throw "cargo build of File Explorer failed. See $cargoLog" }
         }
         finally { Pop-Location }
-        foreach ($n in @('aethershell.exe', 'aetherboot.exe', 'aetherfiles.exe', 'aethersettings.exe') + $appExes) {
-            Copy-Item (Join-Path $proj "target\release\$n") (Join-Path $src $n) -Force
-        }
         $warn = @(Select-String -Path $cargoLog -Pattern '^warning' -ErrorAction SilentlyContinue).Count
         "Build OK (compiler warnings: $warn). Log: $cargoLog"
     }
-    # target\release is the source of truth; refresh TEMP copies from it so stale TEMP copies are never deployed.
+    # The build is the source of truth; TEMP is filled from it every time, so a stale copy there is never deployed.
     New-Item -ItemType Directory -Force -Path $src | Out-Null
-    foreach ($n in @('aethershell.exe', 'aetherboot.exe', 'aetherfiles.exe', 'aethersettings.exe') + $appExes) {
-        $fromTarget = Join-Path $proj "target\release\$n"
-        if (Test-Path $fromTarget) { Copy-Item $fromTarget (Join-Path $src $n) -Force }
+    foreach ($n in $allExes) {
+        $built = Get-PayloadSource $proj $n
+        if (-not (Test-Path -LiteralPath $built)) { throw "Not built: $built. Run without -SkipBuild." }
+        Copy-Item -LiteralPath $built -Destination (Join-Path $src $n) -Force
     }
 
     # 2. Verify build artifacts exist in TEMP and are up to date with sources.
     $stage = 'verify-build'
-    foreach ($p in @($newShell, $newBoot, $newFiles)) {
-        if (-not (Test-Path $p)) { throw "Build artifact not found: $p. Run without -SkipBuild." }
-    }
-    $srcList = @(Get-ChildItem -Path (Join-Path $proj 'src') -Recurse -File | ForEach-Object { $_.FullName })
-    $srcList += @(
-        (Join-Path $proj 'build.rs'),
-        (Join-Path $proj 'Cargo.toml'),
-        (Join-Path $proj 'Cargo.lock'),
-        (Join-Path $proj 'aethershell.rc'),
-        (Join-Path $proj 'aethershell.manifest')
-    )
-    $srcList = @($srcList | Where-Object { Test-Path $_ })
-    $tSrc = @($srcList | ForEach-Object { (Get-Item $_).LastWriteTime } | Sort-Object | Select-Object -Last 1)[0]
     if ($SkipBuild) {
-        foreach ($p in @($newShell, $newBoot, $newFiles)) {
-            if ((Get-Item $p).LastWriteTime -lt $tSrc) { throw "$(Split-Path $p -Leaf) in TEMP is older than source files. Run without -SkipBuild." }
-        }
+        # Everything the programs are made of. Cargo leaves a program alone that nothing changed for, so its own age says
+        # nothing: the newest one stands for the build.
+        $madeOf = @('apps', 'crates', 'assets', '.cargo', 'Cargo.toml', 'Cargo.lock', 'aethershell.rc', 'aethershell.manifest' |
+            ForEach-Object { Get-ChildItem -LiteralPath (Join-Path $proj $_) -Recurse -File } | Where-Object { $_.Extension -ne '.md' })
+        $newest = $madeOf | Sort-Object LastWriteTime | Select-Object -Last 1
+        $built = $allExes | ForEach-Object { Get-Item -LiteralPath (Join-Path $src $_) } | Sort-Object LastWriteTime | Select-Object -Last 1
+        if ($built.LastWriteTime -lt $newest.LastWriteTime) { throw "$($newest.FullName) changed after the build. Run without -SkipBuild." }
     }
     $hashShell = (Get-FileHash $newShell -Algorithm SHA256).Hash
     $hashBoot  = (Get-FileHash $newBoot -Algorithm SHA256).Hash
@@ -283,7 +276,7 @@ try {
 
     # 5b. Rotate old backups (keep the newest $KeepBackups per binary; files still in use are skipped).
     if ($KeepBackups -gt 0) {
-        foreach ($exe in @('aethershell.exe', 'aetherboot.exe', 'aetherfiles.exe', 'aethersettings.exe') + $appExes) {
+        foreach ($exe in $allExes) {
             $pfx = [System.IO.Path]::GetFileNameWithoutExtension($exe) + '-before-deploy-rust-*.exe'
             Get-ChildItem -LiteralPath $dir -Filter $pfx -File -ErrorAction SilentlyContinue |
                 Sort-Object LastWriteTime -Descending |
