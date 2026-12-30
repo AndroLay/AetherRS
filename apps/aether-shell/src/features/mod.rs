@@ -9,3 +9,4 @@ pub mod panel_area;
 pub mod power;
 pub mod taskbar_preview;
 pub mod tray;
+pub mod wifi;

@@ -2,14 +2,14 @@
 //! After everything that the person did, `serve` does what the content asked for.
 
 use super::serve;
-use crate::features::{calendar, power};
+use crate::features::{calendar, power, wifi};
 use crate::shell::{prelude::*, qs_sub};
 
 pub(super) fn draw(w: f32, h: f32) {
     match PANEL_OPEN.get() {
         PN_START => start_draw(w, h),
         PN_QS => qs_draw(w, h),
-        PN_WIFI => wifi_draw(w, h),
+        PN_WIFI => wifi::draw(w, h),
         PN_BATT => power::draw(w, h),
         PN_CAL => calendar::draw(w, h),
         _ => {}
@@ -22,7 +22,7 @@ pub(super) fn measure(id: i32, cw: &mut i32, ch: &mut i32) {
     match id {
         PN_START => start_measure(cw, ch),
         PN_QS => qs_measure(cw, ch),
-        PN_WIFI => wifi_measure(cw, ch),
+        PN_WIFI => wifi::measure(cw, ch),
         PN_BATT => power::measure(cw, ch),
         PN_CAL => calendar::measure(cw, ch),
         _ => {}
@@ -33,7 +33,7 @@ pub(super) fn activate(id: i32) {
     match PANEL_OPEN.get() {
         PN_START => start_activate(id),
         PN_QS => qs_activate(id),
-        PN_WIFI => wifi_activate(id),
+        PN_WIFI => wifi::activate(id),
         PN_BATT => power::activate(id),
         PN_CAL => calendar::activate(id),
         _ => {}
@@ -90,7 +90,7 @@ pub(super) fn wheel(delta: i32, y: i32) -> bool {
             }
         }
         // scroll the list of networks
-        PN_WIFI => wifi_wheel(delta),
+        PN_WIFI => wifi::wheel(delta),
         PN_START => {
             start_wheel(delta);
             return false; // it asks for its picture itself

@@ -955,7 +955,7 @@ pub fn qs_radio_notify(wp: WPARAM, lp: LPARAM) {
     RAD_BT.set(lp.0 as i32 - 1);
     RAD_PEND_KIND.set(0);
     RAD_BUSY.store(0, Ordering::SeqCst);
-    wifi_radio_changed(was);
+    crate::features::wifi::radio_changed(was);
     radio_toast(was, RAD_WIFI.get(), "Wi-Fi", 0xE701);
     radio_toast(bt_was, RAD_BT.get(), "Bluetooth", 0xE702);
     let open = PANEL_OPEN.get();

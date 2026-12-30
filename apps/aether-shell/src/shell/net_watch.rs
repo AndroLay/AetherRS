@@ -13,7 +13,6 @@ use windows::Win32::Networking::NetworkListManager::{
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 
 use super::core_c1::set_timer;
-use super::flyout::wifi_current_ssid;
 use super::notch::notch_alert;
 use super::state::{NET, NET_BOTH, NET_ETH, NET_NONE, NET_WIFI, T_NETCHK};
 use crate::log::log;
@@ -52,7 +51,7 @@ pub fn on_change(was: i32) {
         // -1: after connecting again "Wi-Fi connected" is enough; only "no internet" is announced.
         INET.set(-1);
     } else if nw && !ww {
-        let name = wifi_current_ssid().unwrap_or_else(|| "Wi-Fi".to_string());
+        let name = crate::features::wifi::current_ssid().unwrap_or_else(|| "Wi-Fi".to_string());
         notch_alert(&format!("Wi-Fi connected \u{00B7} {}", name), G_WIFI, false, 3000);
     } else if ne && !we {
         notch_alert("Ethernet connected", G_ETH, false, 3000);

@@ -16,7 +16,13 @@ const NL_WH_REDIRECT_POLICY_NEVER: u32 = 0;
 /// WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER
 const NL_WH_QUERY_STATUS_NUMBER: u32 = 19 | 0x2000_0000;
 
-// Calls that flyout.rs doesn't have. They share its `G_WINHTTP`.
+use super::pill_state::{
+    winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_query_headers, winhttp_read_data, winhttp_receive_response,
+    winhttp_send_request, winhttp_set_option, winhttp_set_timeouts,
+};
+
+// One more call than `pill_state` offers.
+static G_WINHTTP: SyncCell<Cell<HMODULE>> = SyncCell::new(Cell::new(HMODULE(std::ptr::null_mut())));
 crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpQueryDataAvailable", fn winhttp_query_data_available(h: *mut c_void, avail: *mut u32) -> i32, 0);
 
 /// The NectarLink devices. `None` = cleared.

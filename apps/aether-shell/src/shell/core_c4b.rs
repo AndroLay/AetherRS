@@ -1358,8 +1358,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_W12_WLAN => {
-            // the list of Wi-Fi networks (flyout.rs)
-            wifi_wlan_notify(lp.0);
+            // the list of Wi-Fi networks (features/wifi)
+            crate::features::wifi::arrived();
             return LRESULT(0);
         }
         WM_W12_MEDIAEV => {

@@ -1,4 +1,4 @@
-//! In-place Quick Settings sub-panels styled to match the Ethernet & Wi-Fi flyout (`wifi_draw`):
+//! In-place Quick Settings sub-panels styled to match the Ethernet & Wi-Fi flyout (`features/wifi`):
 //! - `SUB_BT`: Bluetooth (Scan, Connect/Disconnect, Unpair, and full inline PIN/Passkey/Confirm auth)
 //! - `SUB_AUDIO`: Sound output switcher (`IPolicyConfig`) + Per-App Volume Mixer
 //! - `SUB_VPN`: Windows RAS VPN switcher + inline username/password login prompt
@@ -637,7 +637,7 @@ fn set_app_session_volume(pids: &[u32], is_system: bool, vol: Option<f32>, toggl
 }
 
 // ============================================================================
-// Shared Ethernet & Wi-Fi (`wifi_draw`) Drawing Primitives
+// Shared Ethernet & Wi-Fi (`features/wifi`) Drawing Primitives
 // ============================================================================
 
 pub(super) fn draw_card(x0: f32, y0: f32, x1: f32, y1: f32, rad: f32, fill: D2D1_COLOR_F, stroke: D2D1_COLOR_F) {

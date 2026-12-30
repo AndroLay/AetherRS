@@ -223,16 +223,6 @@ pub const PAN_ID_BRI_ICON: i32 = 205;
 pub const PAN_ID_QS_WINDOWS: i32 = 206;
 pub const PAN_ID_QS_EDIT: i32 = 207;
 pub const PAN_ID_QS_RESET: i32 = 208;
-pub const PAN_ID_WIFI_SET: i32 = 300;
-pub const PAN_ID_WIFI_ROW: i32 = 301;
-pub const PAN_ID_WIFI_TOG: i32 = 302;
-pub const PAN_ID_WIFI_SCAN: i32 = 303;
-pub const PAN_ID_WIFI_DISC: i32 = 304;
-pub const PAN_ID_WIFI_PERM: i32 = 305;
-pub const PAN_ID_WIFI_MORE: i32 = 306;
-pub const PAN_ID_WIFI_LOGIN: i32 = 307;
-pub const PAN_ID_ETH_ROW: i32 = 308;
-pub const PAN_ID_WIFI_NET: i32 = 310;
 pub const PAN_ID_START_Q: i32 = 900;
 /// Shown while a Windows update waits for a restart.
 pub const PAN_ID_START_UPD_RESTART: i32 = 960;

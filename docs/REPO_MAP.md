@@ -32,6 +32,7 @@ You want to change something and don't know where it is? This page answers that.
 | Clipboard history (`Win+V`) | `apps/aether-shell/src/features/clipboard/` |
 | Pictures of windows above the taskbar | `apps/aether-shell/src/features/taskbar_preview/` |
 | Battery panel | `apps/aether-shell/src/features/power/` |
+| Wi-Fi panel | `apps/aether-shell/src/features/wifi/` |
 | Notch | `crates/aether-shell-rt/src/notch`, `crates/aether-shell-rt/src/island_host.rs` |
 | Widgets | `crates/aether-shell-rt/src/widgets` |
 | Notifications | `crates/aether-shell-rt/src/notifications/`, `crates/aether-shell-rt/src/popups/`, `apps/aether-shell/src/features/calendar/` |
