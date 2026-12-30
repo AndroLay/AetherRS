@@ -39,6 +39,17 @@ fn ft_u(f: FILETIME) -> u64 {
     ((f.dwHighDateTime as u64) << 32) | (f.dwLowDateTime as u64)
 }
 
+fn memory_now() -> Option<MEMORYSTATUSEX> {
+    let mut ms = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: the structure is owned here and says how large it is.
+    unsafe { GlobalMemoryStatusEx(&mut ms) }.ok().map(|_| ms)
+}
+
+/// Memory in use, and all there is, in bytes.
+pub fn memory_bytes() -> Option<(u64, u64)> {
+    memory_now().map(|ms| (ms.ullTotalPhys.saturating_sub(ms.ullAvailPhys), ms.ullTotalPhys))
+}
+
 pub(crate) fn sys_sample() {
     let mut fi = FILETIME::default();
     let mut fk = FILETIME::default();
@@ -64,11 +75,7 @@ pub(crate) fn sys_sample() {
         CPU_TOTAL.set(total);
     }
 
-    let mut ms = MEMORYSTATUSEX {
-        dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
-        ..Default::default()
-    };
-    if unsafe { GlobalMemoryStatusEx(&mut ms) }.is_ok() {
+    if let Some(ms) = memory_now() {
         RAM.set(ms.dwMemoryLoad as f32);
     }
 

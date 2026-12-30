@@ -5,7 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
-- **Designs for widgets**: a second look for the same widget, chosen in *Edit Desktop* or with a right click under *Design*. The Digital Clock can show a large time with the date and the week under it, without a card, and the weather if you want. *Today* and the *Monthly Calendar* can show the day of the month large. Widgets you already have stay as they are.
+- **Designs for widgets**: a second look for the same widget, chosen in *Edit Desktop* or with a right click under *Design*. The Digital Clock can show a large time with the date and the week under it, without a card, and the weather if you want. *Today* and the *Monthly Calendar* can show the day of the month large. The *System Monitor* can be a list with thin lines or blocks, with the disk and the battery in it. Widgets you already have stay as they are.
 - **Dock styles**: nine built-in ones, chosen by picture in *Edit Desktop* or in the Store (*Dock Styles*). Save your own, share it as an `.aetherpack`, or install one from a file; a style can only set how the dock looks.
 - **Edit Desktop** shows the settings of what you click: the dock, the top bar, one part of the taskbar, or one widget. The battery can show its percentage inside, beside, or alone; music has its cover, artist, time, progress line, buttons and longest length; clock, search, weather, speed and others have their own.
 - The library shows real pictures of widgets and taskbar parts in their true proportions, and both side panels can be made wider or narrower.

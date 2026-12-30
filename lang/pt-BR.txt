@@ -5335,3 +5335,5 @@ Design = Design
 Large time = Hora grande
 Large date = Data grande
 Show the weather = Mostrar o clima
+Lines = Linhas
+Blocks = Blocos

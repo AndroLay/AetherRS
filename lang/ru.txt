@@ -5335,3 +5335,5 @@ Design = Дизайн
 Large time = Крупное время
 Large date = Крупная дата
 Show the weather = Показывать погоду
+Lines = Линии
+Blocks = Блоки

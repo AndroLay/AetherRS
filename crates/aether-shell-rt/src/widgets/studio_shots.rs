@@ -112,7 +112,7 @@ pub(super) fn widget_first_style(id: &str) -> WidgetStyle {
         // Its tiles stand on the wallpaper by themselves.
         "flipclock" => (st.surface, st.border, st.shadow) = (WidgetSurface::Transparent, false, true),
         // Large enough to be read without a card.
-        "clock" | "today" | "calendar" => (st.design, st.surface, st.border) = (1, WidgetSurface::Transparent, false),
+        "clock" | "today" | "calendar" | "system" => (st.design, st.surface, st.border) = (1, WidgetSurface::Transparent, false),
         _ => {}
     }
     st

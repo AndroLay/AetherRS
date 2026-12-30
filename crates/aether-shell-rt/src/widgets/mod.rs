@@ -18,6 +18,7 @@ mod face_calendar;
 mod face_clock;
 mod face_controls;
 mod face_files;
+mod face_lines;
 mod face_notes;
 mod face_online;
 mod face_pc;

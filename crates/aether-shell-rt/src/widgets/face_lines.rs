@@ -1,0 +1,121 @@
+//! Designs that are only text and thin lines: how busy the PC is.
+
+use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use crate::widget_logic as wl;
+use crate::battery::{BAT, CHARGING, HAS_BAT};
+use crate::drawing::{fill_rr, rf};
+use crate::prelude::*;
+use crate::sys_metrics::{CPU, RAM, TEMP, memory_bytes};
+use crate::win::sf;
+use super::feeds::{Feed, extra, feed_want};
+use super::kit::{Al, Cx, GREEN, ORANGE, RED, SEMI, fade, hue};
+
+/// Height of one line with its bar, and the space above the first and below the last (DIP).
+const ROW: f32 = 36.0;
+const EDGE: f32 = 8.0;
+
+fn has_battery() -> bool {
+    HAS_BAT.get() && BAT.get() >= 0
+}
+
+/// Processor, memory, disk, and the battery where there is one.
+pub(super) fn system_lines_height() -> f32 {
+    EDGE * 2.0 + ROW * if has_battery() { 4.0 } else { 3.0 }
+}
+
+/// "6.3 / 8.0 GB": the unit only once when both have the same.
+fn part_of(part: u64, all: u64) -> String {
+    let (a, b) = (wl::size_text(part), wl::size_text(all));
+    match (a.split_once(' '), b.split_once(' ')) {
+        (Some((n, u)), Some((_, v))) if u == v => format!("{n} / {b}"),
+        _ => format!("{a} / {b}"),
+    }
+}
+
+/// How long the battery lasts, when Windows knows it.
+fn battery_left() -> Option<String> {
+    let mut ps = SYSTEM_POWER_STATUS::default();
+    // SAFETY: fills the structure owned here.
+    unsafe { GetSystemPowerStatus(&mut ps) }.ok()?;
+    let min = (ps.BatteryLifeTime != u32::MAX).then_some(ps.BatteryLifeTime / 60)?;
+    Some(if min >= 60 { format!("{}h {}m", min / 60, min % 60) } else { format!("{min} min") })
+}
+
+/// A bar from edge to edge at `y` (DIP), filled up to `part` (0..1): one thin line, or a row of blocks.
+fn bar(c: &Cx, y: f32, part: f32, blocks: bool, k: D2D1_COLOR_F) {
+    const BLOCKS: usize = 28;
+    let (l, r, t) = (sf(14.0), c.w - sf(14.0), sf(y).round());
+    let (part, rest) = (part.clamp(0.0, 1.0), fade(c.pal.text, 0.20));
+    if !blocks {
+        let b = t + sf(3.0).round().max(2.0);
+        fill_rr(l, t, r, b, (b - t) / 2.0, rest, 1.0);
+        if part > 0.0 {
+            fill_rr(l, t, l + ((r - l) * part).max(b - t), b, (b - t) / 2.0, k, 1.0);
+        }
+        return;
+    }
+    let (b, gap) = (t + sf(7.0).round(), sf(2.0).round().max(1.0));
+    let step = (r - l + gap) / BLOCKS as f32;
+    let full = (part * BLOCKS as f32).ceil() as usize;
+    for i in 0..BLOCKS {
+        let x = (l + step * i as f32).round();
+        fill_rr(x, t, (l + step * (i + 1) as f32).round() - gap, b, sf(1.5), if i < full { k } else { rest }, 1.0);
+    }
+}
+
+/// Processor, memory, disk and battery, each with its number and a bar.
+pub(super) fn x_system_lines(c: &mut Cx, blocks: bool) {
+    feed_want(Feed::Drives);
+    // Calm as long as all is well: the colour of the text, or the accent somebody chose for this widget.
+    let calm = c.custom_acc.unwrap_or(c.pal.text);
+    let busy = |v: f32| if v > 0.92 { hue(RED) } else if v > 0.80 { hue(ORANGE) } else { calm };
+    let mut row = 0;
+    let mut line = |c: &mut Cx, name: &str, shown: &str, part: f32, k: D2D1_COLOR_F, act: String| {
+        let y = EDGE + ROW * row as f32;
+        row += 1;
+        c.t(name, 11.5, SEMI, Al::L, [14.0, y + 3.0, 120.0, y + 20.0], c.pal.sub);
+        c.t(shown, 13.0, SEMI, Al::R, [90.0, y + 2.0, c.wd() - 14.0, y + 20.0], c.pal.text);
+        bar(c, y + 23.0, part, blocks, k);
+        c.hit(rf(0.0, sf(y), c.w, sf(y + ROW)), act);
+    };
+    let (cpu, ram) = if c.preview { (34.0, 58.0) } else { (CPU.get(), RAM.get()) };
+    let mut shown = if cpu < 0.0 { "…".to_string() } else { format!("{cpu:.0}%") };
+    if TEMP.get() >= 0.0 {
+        shown += &format!(" \u{00B7} {:.0}°", TEMP.get());
+    }
+    line(c, "CPU", &shown, cpu / 100.0, busy(cpu / 100.0), "app:taskmgr".into());
+    let shown = memory_bytes().map_or_else(|| format!("{ram:.0}%"), |(used, all)| part_of(used, all));
+    line(c, "Memory", &shown, ram / 100.0, busy(ram / 100.0), "app:taskmgr".into());
+    let own = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+    let disk = {
+        let e = extra();
+        e.drives.iter().find(|d| d.name.eq_ignore_ascii_case(&own)).map(|d| (d.free, d.total))
+    };
+    let (shown, part) = match disk {
+        Some((free, all)) if all > 0 => (part_of(all - free.min(all), all), 1.0 - free as f32 / all as f32),
+        _ => ("…".to_string(), 0.0),
+    };
+    line(c, &format!("Disk {own}"), &shown, part, busy(part), format!("wx:drive:{own}"));
+    if has_battery() {
+        let (pct, plugged) = (BAT.get().clamp(0, 100), CHARGING.get());
+        let mut shown = format!("{pct}%");
+        if let Some(left) = (!plugged).then(battery_left).flatten() {
+            shown += &format!(" \u{00B7} {left}");
+        }
+        let k = if plugged { hue(GREEN) } else if pct <= 10 { hue(RED) } else if pct <= 20 { hue(ORANGE) } else { calm };
+        line(c, "Battery", &shown, pct as f32 / 100.0, k, "open:ms-settings:powersleep".into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::part_of;
+
+    #[test]
+    fn the_unit_stands_once() {
+        const GB: u64 = 1 << 30;
+        assert_eq!(part_of(GB * 63 / 10, 8 * GB), "6.3 / 8.0 GB");
+        assert_eq!(part_of(GB / 2, 8 * GB), "512 MB / 8.0 GB");
+        assert_eq!(part_of(210 * GB, 476 * GB), "210 / 476 GB");
+    }
+}
