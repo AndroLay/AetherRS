@@ -712,6 +712,12 @@ impl WidgetPlacement {
         self.stand(NO_POS, NO_POS);
     }
 
+    /// Does it only want its place, as in a ready-made layout? Nobody put it there on this screen, so it goes somewhere
+    /// else when that place is taken.
+    pub fn gives_way(&self) -> bool {
+        self.at.is_some() && self.x == NO_POS
+    }
+
     /// Does it have a place of its own?
     pub fn is_placed(&self) -> bool {
         self.at.is_some() || self.x != NO_POS && self.y != NO_POS
@@ -828,6 +834,17 @@ impl WidgetBoard {
         margin: i32,
         gap: i32,
     ) -> (i32, i32) {
+        self.free_place(w, h, work_area, occupied, margin, gap).unwrap_or_else(|| {
+            // Everything is taken: one over the other, each a little further.
+            let (m, n) = (margin.max(8), occupied.len() as i32);
+            let fx = work_area.right - m - w - (n % 4) * 24;
+            let fy = work_area.top + m + (n % 5) * 28;
+            Self::clamp_to_work_area(fx, fy, w, h, work_area)
+        })
+    }
+
+    /// The same, but None when nothing is free.
+    pub fn free_place(&self, w: i32, h: i32, work_area: Rect, occupied: &[Rect], margin: i32, gap: i32) -> Option<(i32, i32)> {
         let m = margin.max(8);
         let g = gap.max(8);
         // Right-hand column first, then the left one, then every column in between from right to left.
@@ -849,16 +866,12 @@ impl WidgetBoard {
                 let cand = Rect::new(fx, fy, fx + w, fy + h);
                 let padded = Rect::new(cand.left - g / 2, cand.top - g / 2, cand.right + g / 2, cand.bottom + g / 2);
                 if !occupied.iter().any(|o| o.intersects(padded)) {
-                    return (fx, fy);
+                    return Some((fx, fy));
                 }
                 cy += 16;
             }
         }
-        // Fallback: cascade slightly inside work area.
-        let n = occupied.len() as i32;
-        let fx = work_area.right - m - w - (n % 4) * 24;
-        let fy = work_area.top + m + (n % 5) * 28;
-        Self::clamp_to_work_area(fx, fy, w, h, work_area)
+        None
     }
 
     pub fn get(&self, id: &str) -> Option<&WidgetPlacement> {
@@ -1855,7 +1868,7 @@ mod tests {
         // One from a ready-made layout has only the edges, no pixels of somebody's screen.
         let new = WidgetBoard::parse_ini("[widget:clock]\nenabled=1\nat=right bottom 24 40\n");
         let p = new.get("clock").unwrap();
-        assert_eq!((p.x, p.is_placed()), (NO_POS, true));
+        assert_eq!((p.x, p.is_placed(), p.gives_way()), (NO_POS, true, true));
         assert_eq!(WidgetBoard::parse_ini(&new.format_ini()).items, new.items);
 
         let bad = WidgetBoard::parse_ini("[widget:clock]\nenabled=1\nat=somewhere\n");
@@ -1872,6 +1885,9 @@ mod tests {
         let p2 = board.auto_place(300, 150, wa, &[r1], 24, 16);
         let r2 = Rect::new(p2.0, p2.1, p2.0 + 300, p2.1 + 150);
         assert!(!r1.intersects(r2));
+        // A screen that is full says so.
+        let small = Rect::new(0, 0, 400, 300);
+        assert_eq!(board.free_place(300, 150, small, &[small], 24, 16), None);
     }
 
     #[test]

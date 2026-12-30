@@ -1,6 +1,6 @@
 //! What more than one part of the widgets needs.
 
-use aether_widget_sdk::{BoardConfig, WidgetBoard, WidgetSpec};
+use aether_widget_sdk::{BoardConfig, Rect, WidgetBoard, WidgetSpec};
 use aether_widget_sdk::edit::History;
 use crate::prelude::*;
 use super::act::ActionHit;
@@ -27,6 +27,8 @@ pub(super) struct Widgets {
     pub(super) background_acts: RefCell<Vec<Option<String>>>,
     /// Widget -> the program that sent it.
     pub(super) owners: RefCell<Vec<(String, String)>>,
+    /// The part of the main screen without a taskbar, when the widgets of a ready-made layout were placed in it.
+    pub(super) area: Cell<Rect>,
     /// The two guide lines: vertical, horizontal.
     pub(super) guides: Cell<[HWND; 2]>,
     pub(super) history: RefCell<History<Desk>>,
@@ -52,6 +54,7 @@ impl Widgets {
             hits: RefCell::new(Vec::new()),
             background_acts: RefCell::new(Vec::new()),
             owners: RefCell::new(Vec::new()),
+            area: Cell::new(Rect::new(0, 0, 0, 0)),
             guides: Cell::new([HWND(std::ptr::null_mut()); 2]),
             history: RefCell::new(History::new()),
             stage: RefCell::new(None),

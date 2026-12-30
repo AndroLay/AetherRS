@@ -1,6 +1,7 @@
 //! How large widgets are and where they stand, on every screen; whether one can be seen at all.
 
 use aether_schema::widget_catalog::BUILTIN_WIDGETS;
+use aether_core::few::SortFew;
 use aether_widget_sdk::{Anchor, NO_POS, Rect as SdkRect, WidgetBoard, WidgetPlacement};
 use crate::bar::{MAX_WIDGET_SLOTS, PILLS, P_MEDIA, Pill, pills_ensure};
 use crate::ids::{T_SYSW, T_WGAREA};
@@ -213,6 +214,8 @@ pub fn widgets_place(sw: i32, sh: i32) {
     let board_snap = WG.board.borrow().clone();
 
     let mut placements: Vec<(usize, bool, i32, i32, i32, i32)> = Vec::with_capacity(MAX_WIDGET_SLOTS);
+    // Those of a ready-made layout come after all that somebody put in their place, in the order of the layout.
+    let mut wishes: Vec<(usize, SdkRect)> = Vec::new();
     for (slot, maybe_id) in ids_snap.iter().enumerate() {
         let Some(id) = maybe_id.as_deref() else {
             placements.push((slot, false, 0, 0, 0, 0));
@@ -226,10 +229,16 @@ pub fn widgets_place(sw: i32, sh: i32) {
         let h = (bh as f32 * sc).round() as i32;
         let (x, y, wa) = match pl {
             Some(p) if !enabled || !p.is_placed() => (NO_POS, NO_POS, primary_wa),
-            Some(WidgetPlacement { at: Some(at), .. }) => {
+            Some(p @ WidgetPlacement { at: Some(at), .. }) => {
                 let area = screen_area(at.screen);
                 let (x, y) = at.place(w, h, area, DPI.get() as i32);
-                (x, y, area)
+                if p.gives_way() {
+                    let (x, y) = WidgetBoard::clamp_to_work_area(x, y, w, h, area);
+                    wishes.push((slot, SdkRect::new(x, y, x + w, y + h)));
+                    (NO_POS, NO_POS, area)
+                } else {
+                    (x, y, area)
+                }
             }
             Some(p) => (p.x, p.y, monitor_work_area_for(p.x, p.y, w, h)),
             None => (NO_POS, NO_POS, primary_wa),
@@ -240,6 +249,22 @@ pub fn widgets_place(sw: i32, sh: i32) {
             placements.push((slot, true, cx, cy, w, h));
         } else {
             placements.push((slot, enabled, x, y, w, h));
+        }
+    }
+
+    WG.area.set(screen_area(0));
+    let turn = |slot: usize| board_snap.items.iter().position(|p| Some(&p.id) == ids_snap[slot].as_ref());
+    wishes.sort_few_by_key(|(slot, _)| turn(*slot));
+    for &(slot, r) in &wishes {
+        let free = |r: &SdkRect| !occupied.iter().any(|o| o.intersects(*r));
+        let elsewhere = || board_snap.free_place(r.width(), r.height(), primary_wa, &occupied, s(22.0), s(14.0));
+        let found = if free(&r) { Some((r.left, r.top)) } else { elsewhere() };
+        let item = &mut placements[slot];
+        // On a screen without room for it, it is better away than on top of another one. It comes back with the room.
+        item.1 = found.is_some();
+        if let Some((x, y)) = found {
+            (item.2, item.3) = (x, y);
+            occupied.push(SdkRect::new(x, y, x + r.width(), y + r.height()));
         }
     }
 
@@ -285,7 +310,11 @@ pub fn widgets_area_changed() {
     let ids = WG.ids.borrow().clone();
     let pills = PILLS.borrow().clone();
     let follows = ids.iter().enumerate().any(|(slot, id)| {
-        let Some(at) = id.as_deref().and_then(|id| board.get(id)).and_then(|p| p.at) else { return false };
+        let Some(widget) = id.as_deref().and_then(|id| board.get(id)).filter(|p| p.enabled) else { return false };
+        let Some(at) = widget.at else { return false };
+        if widget.gives_way() {
+            return WG.area.get() != screen_area(0);
+        }
         let Some(p) = pills.get(wg_slot_to_pill(slot) as usize).filter(|p| p.want) else { return false };
         let area = screen_area(at.screen);
         let (x, y) = at.place(p.w, p.ht, area, DPI.get() as i32);

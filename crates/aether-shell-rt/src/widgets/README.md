@@ -50,5 +50,7 @@ added from now on: `widget_first_style` (`studio_shots.rs`).
 - What several parts need is in `WG`; each part declares its own in its own file.
 - A widget somebody moved is kept by its edges, not in pixels (`Anchor` in `aether-widget-sdk`; `wg_pin` after a move). Those
   that only have pixels stay exactly there until they are moved.
+- A widget that has edges but no pixels comes from a ready-made layout (`gives_way`): when its place is taken it goes to a
+  free one, and on a screen without room it stays away until there is room again.
 - `widgets.ini` is written to a file beside it first and then put in its place.
 - No text or picture of a widget may come from another company's design.
