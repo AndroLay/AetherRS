@@ -1719,6 +1719,7 @@ pub fn drag(lx: f32) -> bool {
             let warmth = ((lx - l) / (r - l)).clamp(0.0, 1.0);
             let k = (6500.0 - warmth * (6500.0 - 1500.0)).round() as u32;
             crate::shell::nightlight::set_kelvin(k);
+            with(|s| s.warmth_moved = true);
             if !PAN.get().0.is_null() {
                 w12_invalidate(PAN.get(), None, false);
             }

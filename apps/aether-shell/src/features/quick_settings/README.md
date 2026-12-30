@@ -23,6 +23,8 @@ What talks to Bluetooth, VPN and the hotspot is in `crates/aether-shell-core/src
 
 - Page numbers 1 to 15 and the ids 700 to 899: other parts open a page by its number.
 - The thread `w12-bri` lives only while the panel is open. When the panel closes, the last value still reaches the screen.
+- Brightness and warmth are written to the settings once: when the slider is let go, a moment after the wheel, or when the
+  panel closes. Never at every step.
 - While the slider is dragged, the thread does not read back, and an answer of an older thread is dropped.
 - Without a screen that can be dimmed there is no slider and no thread.
 - Bluetooth looks for devices on its own only while none is connected: a headset would stutter.

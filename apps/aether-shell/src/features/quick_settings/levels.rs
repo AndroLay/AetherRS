@@ -55,6 +55,7 @@ pub fn drag_end() {
     if pan_down() == PAN_ID_BRI_TRACK {
         brightness::dragged(false);
     }
+    super::save();
 }
 
 /// Mouse wheel. Over Volume or Brightness it changes the value by 2% per notch (small touchpad steps are collected),
@@ -71,6 +72,7 @@ pub fn wheel(delta: i32, ly: i32) {
         }
         if on_bri {
             brightness::set(bri + d);
+            super::save_soon();
             return;
         }
         let Some(ep) = EP_VOL.borrow().clone() else {

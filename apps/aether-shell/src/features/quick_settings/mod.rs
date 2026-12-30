@@ -37,6 +37,9 @@ pub use view::draw;
 /// The timer that takes a short message away, a little after its time.
 const TOAST_TIMER: usize = 88;
 const TOAST_TIMER_MS: u32 = 1900;
+/// The timer that writes a level after the wheel.
+pub const SAVE_TIMER: usize = 89;
+const SAVE_TIMER_MS: u32 = 600;
 
 static STATE: SyncCell<RefCell<State>> = SyncCell::new(RefCell::new(State::NEW));
 
@@ -61,8 +64,24 @@ pub fn tick() -> bool {
     with(|s| s.tick(Instant::now(), ms))
 }
 
+/// The wheel has moved a level: it is written when the wheel rests.
+fn save_soon() {
+    if !PAN.get().0.is_null() {
+        unsafe { SetTimer(Some(PAN.get()), SAVE_TIMER, SAVE_TIMER_MS, None) };
+    }
+}
+
+/// Writes the brightness and the warmth, if they were moved.
+pub fn save() {
+    brightness::save();
+    if with(|s| std::mem::take(&mut s.warmth_moved)) {
+        crate::shell::nightlight::keep();
+    }
+}
+
 /// The panel closes: first the page with what was typed, then the brightness thread. Nothing keeps working after this.
 pub fn leave() {
+    save();
     pages::close();
     brightness::end();
 }

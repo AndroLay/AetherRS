@@ -11,6 +11,7 @@ All notable changes to **AetherRS** are documented in this file.
 - Themes saved with *Save my look* keep the shape and magnification of the dock too.
 
 ### Improved & Fixed
+- Moving the brightness or the warmth of Night Light in Quick Settings writes the settings once, when the slider rests, instead of at every step.
 - Signing out of your calendars while they are being fetched keeps you signed out; before, the account and its events could come back. An event changed during a sync shows up right after it.
 - Closing a window from the taskbar preview fits the other pictures again, and can no longer end the shell. A middle click on a picture closes its window too.
 - Opening Night Light while its window is minimized can no longer end the shell.

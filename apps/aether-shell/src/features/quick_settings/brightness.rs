@@ -23,13 +23,15 @@ use crate::shell::prelude::*;
 pub struct Brightness {
     /// 0..100; -1 = the screen can't be dimmed, or the panel is closed.
     pub value: i32,
+    /// The screen and the level that are not in the settings yet.
+    unsaved: Option<(String, i32)>,
     job: Option<Arc<BriJob>>,
     /// The number of the newest thread; answers of an older one are left out.
     gen: i32,
 }
 
 impl Brightness {
-    pub const NEW: Brightness = Brightness { value: -1, job: None, gen: 0 };
+    pub const NEW: Brightness = Brightness { value: -1, unsaved: None, job: None, gen: 0 };
 
     /// What thread `gen` has read from the screen. `false` = nobody waits for it any more.
     fn heard(&mut self, gen: i32, value: i32) -> bool {
@@ -356,19 +358,28 @@ fn monitor_bri_key() -> String {
 }
 
 /// A request from the UI: the screen shows it at once, the thread follows,
-/// and remembers the level per monitor in `[display_bri]` (`71-18` / `D6`).
+/// and `save` writes the level when the slider rests.
 pub fn set(v: i32) {
     if with(|s| s.bri.value) < 0 {
         return;
     }
     let nv = v.clamp(0, 100);
-    with(|s| s.bri.value = nv);
-    let store = aether_core::ini::IniStore::new();
-    let _ = store.set("display_bri", &monitor_bri_key(), &nv.to_string());
+    let screen = if with(|s| s.bri.unsaved.is_none()) { monitor_bri_key() } else { String::new() };
+    with(|s| {
+        s.bri.value = nv;
+        s.bri.unsaved.get_or_insert((screen, nv)).1 = nv;
+    });
     start();
     if let Some(job) = with(|s| s.bri.job.clone()) {
         job.target.store(nv, Ordering::SeqCst);
         job.wake();
+    }
+}
+
+/// Remembers the level of the screen in `[display_bri]`: once, not for every step of the slider.
+pub fn save() {
+    if let Some((screen, level)) = with(|s| s.bri.unsaved.take()) {
+        let _ = aether_core::ini::IniStore::new().set("display_bri", &screen, &level.to_string());
     }
 }
 
@@ -411,14 +422,14 @@ mod tests {
 
     #[test]
     fn an_answer_of_an_older_thread_is_left_out() {
-        let mut b = Brightness { value: 40, job: Some(job(2)), gen: 2 };
+        let mut b = Brightness { value: 40, unsaved: None, job: Some(job(2)), gen: 2 };
         assert!(!b.heard(1, 90) && b.value == 40);
         assert!(b.heard(2, 55) && b.value == 55);
     }
 
     #[test]
     fn after_the_panel_has_closed_nothing_changes_any_more() {
-        let mut b = Brightness { value: 40, job: Some(job(1)), gen: 1 };
+        let mut b = Brightness { value: 40, unsaved: None, job: Some(job(1)), gen: 1 };
         assert!(b.end().is_some());
         assert!(!b.heard(1, 90) && b.value == -1);
         assert!(b.end().is_none());

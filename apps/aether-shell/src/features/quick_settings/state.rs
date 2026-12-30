@@ -55,6 +55,8 @@ pub struct State {
     /// The name of the playback device, read when the panel opens.
     pub out: String,
     pub bri: Brightness,
+    /// The warmth of Night Light was moved and is not in the settings yet.
+    pub warmth_moved: bool,
     // Where the sliders were drawn: left and right of the track, top and bottom of the rows.
     pub track: (f32, f32),
     pub vol_row: (f32, f32),
@@ -85,6 +87,7 @@ impl State {
         tiles: Scroll::NEW,
         out: String::new(),
         bri: Brightness::NEW,
+        warmth_moved: false,
         track: (0.0, 0.0),
         vol_row: (0.0, 0.0),
         bri_row: (0.0, 0.0),

@@ -163,11 +163,17 @@ pub fn current_kelvin() -> i32 {
     if is_on() { chosen_kelvin() } else { 6500 }
 }
 
+/// For a slider: changes the screens at once. `keep` writes it when the slider is let go.
 pub fn set_kelvin(k: u32) {
     let k = (k as i32).clamp(1500, 6500);
     let s = ((6500 - k) / 50).clamp(0, 100);
-    set_strength(s, true);
+    set_strength(s, false);
     window::refresh();
+}
+
+/// Writes what a slider has chosen.
+pub fn keep() {
+    save_cfg(with(|s| s.cfg));
 }
 
 pub fn toggle() -> bool {

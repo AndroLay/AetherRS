@@ -129,6 +129,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                         sub_anim_stop();
                     }
                 }
+                quick_settings::SAVE_TIMER => {
+                    let _ = KillTimer(Some(h), quick_settings::SAVE_TIMER);
+                    quick_settings::save();
+                }
                 88 => {
                     let _ = KillTimer(Some(h), 88);
                     w12_invalidate(h, None, false);
