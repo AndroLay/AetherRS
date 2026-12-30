@@ -95,7 +95,7 @@ fn fm_win_new() -> Box<FmWin> {
         ops: Default::default(),
         chev_rects: Vec::new(),
         sidebar: HWND::default(),
-        sidebar_w: crate::files::sidebar::load_sidebar_width(),
+        sidebar_w: crate::files::places::sidebar::load_sidebar_width(),
         side_px: 0,
         det_px: 0,
         details_pane: HWND::default(),
@@ -225,7 +225,7 @@ pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
         }
     }
     let side = rc.borrow().sidebar;
-    crate::files::sidebar::settle(side, 200);
+    crate::files::places::sidebar::settle(side, 200);
     // The first window returns to where the last one was closed; further ones cascade from Windows' default.
     let own = !SEPARATE.load(std::sync::atomic::Ordering::Relaxed) && !crate::files::win::is_dialog();
     if !crate::files::win::is_dialog() {
@@ -404,7 +404,7 @@ pub(crate) fn fm_live_detach_tab(src: HWND, idx: i32, grab_x: i32, grab_y: i32, 
         fm_activate_tab(&mut w);
     }
     let side = rc.borrow().sidebar;
-    crate::files::sidebar::settle(side, 200);
+    crate::files::places::sidebar::settle(side, 200);
     let _ = unsafe { ShowWindow(h, SW_SHOW) };
     let _ = unsafe { SetForegroundWindow(h) };
     let _ = unsafe { SetCapture(h) };
@@ -540,7 +540,7 @@ pub(crate) fn fm_command(w: &mut FmWin, cmd: i32, tab_n: i32) {
                 fm_activate_tab(w);
             }
         }
-        W12FA_NEW_FOLDER => crate::files::ops::new_folder(w),
+        W12FA_NEW_FOLDER => crate::files::ops::create::new_folder(w),
         W12FA_UP => fm_nav_up(w),
         W12FA_REFRESH => fm_nav_refresh(w),
         W12FA_FOCUS_ADDRESS => {
@@ -646,12 +646,12 @@ fn fm_handle_key(msg: &MSG) -> bool {
                 fm_focus_view(t);
             }
         } else if w.side_px > 0 {
-            crate::files::sidebar::focus(w.sidebar);
+            crate::files::places::sidebar::focus(w.sidebar);
         }
         return true;
     }
-    if in_side && plain && (crate::files::sidebar::wants_key(vk) || matches!(vk, 0x2E | 0x71)) {
-        return !crate::files::sidebar::wants_key(vk);
+    if in_side && plain && (crate::files::places::sidebar::wants_key(vk) || matches!(vk, 0x2E | 0x71)) {
+        return !crate::files::places::sidebar::wants_key(vk);
     }
     // Explorer shortcuts take precedence: F3 search, F4 address bar, Ctrl+D delete, Ctrl+Shift+1..8 layouts,
     // Backspace back. Conflicting Dolphin features moved: terminal Ctrl+Shift+` (Ctrl+` opens it too),
@@ -695,12 +695,12 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     if (vk == 0x74 || vk == 0x75) && shift && !ctrl && !alt && !in_text {
-        crate::files::split::transfer(w, vk == 0x75);
+        crate::files::ops::transfer::transfer(w, vk == 0x75);
         return true;
     }
     // Ctrl+Shift+D duplicate (Dolphin), F2 with several items = batch rename.
     if vk == 'D' as u32 && ctrl && shift && !alt && !in_text {
-        crate::files::ops::duplicate(w);
+        crate::files::ops::create::duplicate(w);
         return true;
     }
     // Ctrl+B pin to Quick access (Places), Ctrl+Shift+Space check box selection mode.
@@ -709,16 +709,16 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     if ((vk == 'H' as u32 && ctrl && !shift && !alt) || (vk == 0xBE && alt && !ctrl && !shift)) && !in_text {
-        crate::files::ops::toggle_hidden(w);
+        crate::files::view::options::toggle_hidden(w);
         return true;
     }
     // Rating Alt+0..5, tags Ctrl+Shift+K, flat view Ctrl+Shift+F, service menu Ctrl+Shift+L.
     if alt && !ctrl && !shift && !in_text && (0x30..=0x35).contains(&vk) {
-        crate::files::props::set_rating(w, vk - 0x30);
+        crate::files::ops::rating::set_rating(w, vk - 0x30);
         return true;
     }
     if vk == 'K' as u32 && ctrl && shift && !alt && !in_text {
-        crate::files::props::tags_begin(w);
+        crate::files::ops::rating::tags_begin(w);
         return true;
     }
     if vk == 'F' as u32 && ctrl && shift && !alt && !in_text {
@@ -752,7 +752,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
         }
     }
     if vk == 'B' as u32 && ctrl && !shift && !alt && !in_text {
-        crate::files::ops::toggle_pin(w);
+        crate::files::places::pins::toggle_pin(w);
         return true;
     }
     if vk == 0x20 && ctrl && shift && !alt && !in_text {
@@ -761,12 +761,12 @@ fn fm_handle_key(msg: &MSG) -> bool {
     }
     // Del / Shift+Del outside Recycle Bin goes through tracked IFileOperation so Ctrl+Z restores cleanly.
     if vk == 0x2E && !ctrl && !alt && !in_text && !crate::files::win::in_recycle_bin(w) {
-        crate::files::ops::delete_selection(w, shift);
+        crate::files::ops::delete::delete_selection(w, shift);
         return true;
     }
     // Single-item F2 inline rename inside DefView is handled by DefView directly.
     if vk == 0x71 && plain && !in_text && w.n_sel <= 1 {
-        crate::files::ops::mark_shell_op();
+        crate::files::ops::undo::mark_shell_op();
     }
     if vk == 'Z' as u32 && ctrl && !shift && !alt && !in_text {
         // Undo the last file operation (copy, move, rename, delete, new) like Explorer.
@@ -774,10 +774,10 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     if vk == 'A' as u32 && ctrl && !alt && !in_text {
-        crate::files::ops::select_all(w, shift);
+        crate::files::view::options::select_all(w, shift);
         return true;
     }
-    if vk == 0x71 && plain && !in_text && crate::files::ops::rename_begin(w) {
+    if vk == 0x71 && plain && !in_text && crate::files::ops::rename::rename_begin(w) {
         return true;
     }
     if vk == 'I' as u32 && ctrl && !shift && !alt {
@@ -803,9 +803,9 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
 
-    if in_addr && vk == VK_RETURN.0 as u32 && crate::files::ops::rename_pending(w) {
+    if in_addr && vk == VK_RETURN.0 as u32 && crate::files::ops::rename::rename_pending(w) {
         let text = fm_window_text(w.addr);
-        crate::files::ops::rename_apply(w, &text);
+        crate::files::ops::rename::rename_apply(w, &text);
         fm_refresh_chrome(w);
         if let Some(t) = fm_active(w) {
             fm_focus_view(t);
@@ -823,7 +823,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     if in_addr && vk == VK_ESCAPE.0 as u32 {
-        crate::files::ops::rename_cancel(w);
+        crate::files::ops::rename::rename_cancel(w);
         fm_refresh_chrome(w);
         if let Some(t) = fm_active(w) {
             fm_focus_view(t);
@@ -1060,7 +1060,7 @@ pub(crate) fn fm_open_from_command_line(cmd: &str) -> bool {
         let path = from_wide(&buf);
         return fm_open(Some(path.as_str()), sel).is_some();
     }
-    let saved = crate::files::tags::load_session();
+    let saved = crate::files::nav::session::load_session();
     let first = saved.first().map(|s| s.as_str());
     let Some(hwnd) = fm_open(first, false) else {
         return false;
@@ -1141,7 +1141,7 @@ pub fn fm_main() -> i32 {
         history: crate::files::nav::browse::fm_hist_go,
         show_tab: crate::files::nav::tabs::fm_activate_tab,
         focus_view: crate::files::layout::fm_focus_view,
-        place_menu: crate::files::navdrop::sidebar_menu,
+        place_menu: crate::files::places::drop::sidebar_menu,
         view_ready: crate::files::ctxmenu::attach,
     });
     // SAFETY: called once at process start, before any window is created.

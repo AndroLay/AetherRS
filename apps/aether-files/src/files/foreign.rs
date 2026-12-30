@@ -94,7 +94,7 @@ pub(crate) fn show(
         let verb = entries.iter().find(|e| e.id == id).map_or("", |e| e.verb.as_str());
         if !own(id, verb) {
             if !matches!(verb, "copy" | "cut" | "properties") {
-                crate::files::ops::mark_shell_op();
+                crate::files::ops::undo::mark_shell_op();
             }
             foreign_menu::run(id, pt);
         }

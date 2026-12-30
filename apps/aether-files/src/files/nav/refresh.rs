@@ -116,7 +116,7 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
         w.view_icon_sz = vm_sz;
         let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
     }
-    crate::files::thispc::sync(w);
+    crate::files::places::this_pc::sync(w);
     // Sync native Dolphin-style sidebar active path and right-side Details & Live Preview pane.
     let cur_dir = crate::files::win::cur_path(w);
     if !cur_dir.is_empty() {
@@ -127,7 +127,7 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
     } else {
         fm_tab_path(w, w.tabs.active).unwrap_or_default()
     };
-    crate::files::sidebar::set_active_path(w.sidebar, &side_dir);
+    crate::files::places::sidebar::set_active_path(w.sidebar, &side_dir);
     let sel_path = if n_sel == 1 {
         fm_active(w)
             .and_then(|t| fm_folder_view(t))
@@ -166,8 +166,8 @@ pub(crate) fn fm_nav_refresh(w: &mut FmWin) {
     }
     if !cur_dir.is_empty() {
     }
-    crate::files::sidebar::refresh_drives(w.sidebar);
-    crate::files::thispc::refresh(w.h);
+    crate::files::places::sidebar::refresh_drives(w.sidebar);
+    crate::files::places::this_pc::refresh(w.h);
     let Some(t) = fm_active(w) else {
         return;
     };

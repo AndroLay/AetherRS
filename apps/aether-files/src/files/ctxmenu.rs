@@ -251,7 +251,7 @@ fn try_quick_look_selected(frame_hwnd: HWND) -> bool {
     if !path.is_file() {
         return false;
     }
-    crate::files::tags::quick_look_toggle(frame_hwnd, &path);
+    crate::files::quick_look::quick_look_toggle(frame_hwnd, &path);
     true
 }
 
@@ -1400,11 +1400,11 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
         ];
         match run_modern_popup(frame_hwnd, pt, dark, Vec::new(), rows) {
             ModAction::NewFolder => {
-                fm_with_win(frame_hwnd, crate::files::ops::new_folder);
+                fm_with_win(frame_hwnd, crate::files::ops::create::new_folder);
                 return true;
             }
             ModAction::NewTextFile => {
-                fm_with_win(frame_hwnd, crate::files::ops::new_text_file);
+                fm_with_win(frame_hwnd, crate::files::ops::create::new_text_file);
                 return true;
             }
             ModAction::Paste => {
@@ -1597,7 +1597,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
                 return true;
             }
             if let Some(what) = foreign::all(&psia) {
-                crate::files::ops::mark_shell_op();
+                crate::files::ops::undo::mark_shell_op();
                 aether_shell_core::foreign_menu::verb(what, "open");
             }
             true
@@ -1620,7 +1620,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
         }
         ModAction::QuickLook => {
             if let Some(ref fp) = single_file {
-                crate::files::tags::quick_look_toggle(frame_hwnd, fp);
+                crate::files::quick_look::quick_look_toggle(frame_hwnd, fp);
             }
             true
         }
@@ -1652,7 +1652,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
                             crate::files::tags::add_custom_tag(clean, target)
                         };
                         fm_with_win(frame_hwnd, |w| {
-                            crate::files::sidebar::refresh_drives(w.sidebar);
+                            crate::files::places::sidebar::refresh_drives(w.sidebar);
                             let msg = if added {
                                 format!("Tagged with '{clean}'")
                             } else {
@@ -1705,7 +1705,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
         ModAction::Rename => {
             if count >= 2 {
                 fm_with_win(frame_hwnd, |w| {
-                    let _ = crate::files::ops::rename_begin(w);
+                    let _ = crate::files::ops::rename::rename_begin(w);
                 });
             } else if let Ok(fi) = unsafe { fv2.GetFocusedItem() } {
                 let _ = unsafe { fv2.SelectItem(fi, SVSI_EDIT.0 as u32) };
@@ -1714,7 +1714,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
         }
         ModAction::BatchRename => {
             fm_with_win(frame_hwnd, |w| {
-                let _ = crate::files::ops::rename_begin(w);
+                let _ = crate::files::ops::rename::rename_begin(w);
             });
             true
         }

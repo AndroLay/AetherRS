@@ -4,31 +4,19 @@
 //!
 //! Works 100% standalone without AetherRS shell or explorer.exe, using minimal memory.
 
-use aether_core::few::SortFew;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
-use std::os::windows::fs::MetadataExt;
-use std::path::Path;
 
-use windows::core::{GUID, PCWSTR, PWSTR};
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, DeleteObject, EndPaint, IntersectClipRect, InvalidateRect, RestoreDC, SaveDC, ScreenToClient, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT, DT_VCENTER, HDC, HGDIOBJ, PAINTSTRUCT, SRCCOPY, };
-use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW};
-use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
-};
-use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
-use windows::Win32::UI::Shell::{
-    FOLDERID_ComputerFolder, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
-    FOLDERID_NetworkFolder, FOLDERID_Pictures, FOLDERID_RecycleBinFolder, FOLDERID_Videos, IEnumIDList,
-    ILCombine, ILGetSize, IShellFolder, KF_FLAG_DEFAULT, SHBindToObject, SHCONTF_FOLDERS, SHGDN_NORMAL,
-    SHGetKnownFolderIDList, SHGetKnownFolderPath, StrRetToStrW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, KillTimer, LoadCursorW, RegisterClassExW, SetCursor,
@@ -38,10 +26,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::files::chrome;
-use crate::files::state::{HOME_ADDRESS, Node};
+use crate::files::state::Node;
 use crate::sync::SyncCell;
 use crate::wide::{pcw, to_wide, to_wide_z};
-use crate::files::win::bytes_to_cotask_pidl;
+use crate::files::places::pins::{check_pins, MSG_PINS};
+use crate::files::places::tree::{
+    build_roots, FlatRow, flatten_nodes, fmt_gb, load_children, resolve_icons, TreeNode,
+};
 
 const CLASS_NAME: &str = "AetherRSFilesSidebar";
 pub(crate) const SIDEBAR_W_DEFAULT_DIP: i32 = 228;
@@ -50,43 +41,7 @@ pub(crate) const SIDEBAR_W_MAX_DIP: i32 = 460;
 pub(crate) const SIDEBAR_MIN_WIN_DIP: i32 = 520;
 const SPLITTER_HIT_DIP: i32 = 6;
 
-#[derive(Clone)]
-struct TreeNode {
-    /// Index in the system image list; ICON_UNSET until `resolve_icons` runs, negative = draw `glyph`.
-    icon: i32,
-    /// Tag color (0xRRGGBB), 0 for everything else.
-    tint: u32,
-    label: String,
-    glyph: &'static str,
-    path: Option<String>,
-    /// Serialized absolute PIDL bytes (supports virtual folders & MTP USB phones/cameras).
-    pidl: Option<Vec<u8>>,
-    /// For drives/flashdrives: `(used_bytes, total_bytes)` -> draws Dolphin-style thin usage bar.
-    drive_space: Option<(u64, u64)>,
-    has_children: bool,
-    expanded: bool,
-    loaded: bool,
-    children: Vec<TreeNode>,
-}
-
-const ICON_UNSET: i32 = -2;
 const T_REPAINT: usize = 78;
-
-struct FlatRow {
-    icon: i32,
-    tint: u32,
-    /// First row of a new section: a thin divider is drawn above it.
-    gap: bool,
-    /// Path of indices into `roots` tree (e.g. `[2, 0, 3]`).
-    index_path: Vec<usize>,
-    depth: i32,
-    label: String,
-    glyph: &'static str,
-    path: Option<String>,
-    has_children: bool,
-    expanded: bool,
-    drive_space: Option<(u64, u64)>,
-}
 
 struct SbState {
     frame: HWND,
@@ -128,264 +83,6 @@ fn px(dip: i32, dpi: i32) -> i32 {
     (dip as i64 * dpi as i64 + 48) as i32 / 96
 }
 
-unsafe fn pidl_to_bytes(pidl: *const ITEMIDLIST) -> Option<Vec<u8>> {
-    if pidl.is_null() {
-        return None;
-    }
-    let sz = ILGetSize(Some(pidl)) as usize;
-    if sz < 2 || sz > 65536 {
-        return None;
-    }
-    let slice = std::slice::from_raw_parts(pidl as *const u8, sz);
-    Some(slice.to_vec())
-}
-
-fn pidl_fs_path(pidl: *const ITEMIDLIST) -> Option<String> {
-    crate::files::state::pidl_to_path(pidl)
-}
-
-fn known_folder_path(id: &GUID) -> Option<String> {
-    let p = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
-    let s = unsafe { p.to_string() }.ok();
-    unsafe { CoTaskMemFree(Some(p.0 as *const c_void)) };
-    s.filter(|v| !v.is_empty() && Path::new(v).is_dir())
-}
-
-fn known_folder_pidl_bytes(id: &GUID) -> Option<Vec<u8>> {
-    let p = unsafe { SHGetKnownFolderIDList(id, 0, None) }.ok()?;
-    let b = unsafe { pidl_to_bytes(p) };
-    unsafe { CoTaskMemFree(Some(p as *const c_void)) };
-    b
-}
-
-pub(crate) fn query_drive_space(root: &str) -> Option<(u64, u64)> {
-    let w = to_wide_z(root);
-    let mut free_avail = 0u64;
-    let mut total = 0u64;
-    let mut free_total = 0u64;
-    let ok = unsafe {
-        GetDiskFreeSpaceExW(pcw(&w), Some(&mut free_avail), Some(&mut total), Some(&mut free_total))
-    }
-    .is_ok();
-    if ok && total > 0 {
-        Some((total.saturating_sub(free_total), total))
-    } else {
-        None
-    }
-}
-
-fn dir_has_subdirs(dir: &str) -> bool {
-    const HIDDEN_SYS: u32 = 0x2 | 0x4;
-    let Ok(rd) = std::fs::read_dir(dir) else { return false };
-    for e in rd.flatten().take(64) {
-        if let Ok(md) = e.metadata() {
-            if md.is_dir() && (md.file_attributes() & HIDDEN_SYS == 0) {
-                return true;
-            }
-        }
-    }
-    false
-}
-
-fn load_fs_children(dir: &str) -> Vec<TreeNode> {
-    const HIDDEN_SYS: u32 = 0x2 | 0x4;
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut dirs: Vec<(String, String)> = Vec::new();
-    for e in rd.flatten().take(400) {
-        let Ok(md) = e.metadata() else { continue };
-        if !md.is_dir() || (md.file_attributes() & HIDDEN_SYS != 0) {
-            continue;
-        }
-        let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with('$') {
-            continue;
-        }
-        let full = e.path().to_string_lossy().into_owned();
-        dirs.push((name, full));
-    }
-    dirs.sort_few_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
-    dirs.into_iter()
-        .map(|(label, path)| {
-            let has_children = dir_has_subdirs(&path);
-            TreeNode {
-            icon: ICON_UNSET,
-            tint: 0,
-                label,
-                glyph: "\u{E8B7}",
-                path: Some(path),
-                pidl: None,
-                drive_space: None,
-                has_children,
-                expanded: false,
-                loaded: false,
-                children: Vec::new(),
-            }
-        })
-        .collect()
-}
-
-/// Enumerate children of a Shell folder PIDL (supports This PC drives, USB flashdrives, MTP phones, Network).
-fn load_shell_children(parent_bytes: &[u8], is_this_pc: bool) -> Vec<TreeNode> {
-    let mut out = Vec::new();
-    unsafe {
-        let parent_pidl = bytes_to_cotask_pidl(parent_bytes);
-        if parent_pidl.is_null() {
-            return out;
-        }
-        let sf_res: windows::core::Result<IShellFolder> = SHBindToObject(None, parent_pidl, None);
-        if let Ok(sf) = sf_res {
-            let mut enum_obj: Option<IEnumIDList> = None;
-            if sf.EnumObjects(HWND::default(), SHCONTF_FOLDERS.0 as u32, &mut enum_obj).is_ok() {
-                if let Some(en) = enum_obj {
-                    for _ in 0..128 {
-                        let mut rel: [*mut ITEMIDLIST; 1] = [std::ptr::null_mut()];
-                        let mut got = 0u32;
-                        if en.Next(&mut rel, Some(&mut got)).is_err() || got == 0 || rel[0].is_null() {
-                            break;
-                        }
-                        let mut sr = STRRET::default();
-                        let label = if sf.GetDisplayNameOf(rel[0], SHGDN_NORMAL, &mut sr).is_ok() {
-                            let mut p = PWSTR::null();
-                            if StrRetToStrW(&mut sr, Some(rel[0]), &mut p).is_ok() {
-                                let s = p.to_string().unwrap_or_default();
-                                CoTaskMemFree(Some(p.0 as *const c_void));
-                                s
-                            } else {
-                                String::new()
-                            }
-                        } else {
-                            String::new()
-                        };
-                        let full_pidl = ILCombine(Some(parent_pidl), Some(rel[0]));
-                        CoTaskMemFree(Some(rel[0] as *const c_void));
-                        if full_pidl.is_null() || label.trim().is_empty() {
-                            if !full_pidl.is_null() {
-                                CoTaskMemFree(Some(full_pidl as *const c_void));
-                            }
-                            continue;
-                        }
-                        let fs_path = pidl_fs_path(full_pidl);
-                        let bytes = pidl_to_bytes(full_pidl);
-                        CoTaskMemFree(Some(full_pidl as *const c_void));
-
-                        let (glyph, drive_space, has_children) = if let Some(ref p) = fs_path {
-                            let is_root = p.len() <= 3 && p.ends_with('\\');
-                            if is_root {
-                                let wz = to_wide_z(p);
-                                let dtype = GetDriveTypeW(pcw(&wz));
-                                let g = match dtype {
-                                    2 => "\u{E88E}", // USB / removable flashdrive
-                                    4 => "\u{E8CE}", // Network drive
-                                    5 => "\u{E958}", // Optical CD/DVD
-                                    _ => "\u{EDA2}", // Local HDD/SSD
-                                };
-                                (g, query_drive_space(p), true)
-                            } else {
-                                ("\u{E8B7}", None, dir_has_subdirs(p))
-                            }
-                        } else if is_this_pc {
-                            // Virtual device under This PC -> MTP/WPD phone, tablet, or camera over USB!
-                            ("\u{E8EA}", None, true)
-                        } else {
-                            ("\u{E8B7}", None, true)
-                        };
-
-                        out.push(TreeNode {
-            icon: ICON_UNSET,
-            tint: 0,
-                            label,
-                            glyph,
-                            path: fs_path,
-                            pidl: bytes,
-                            drive_space,
-                            has_children,
-                            expanded: false,
-                            loaded: false,
-                            children: Vec::new(),
-                        });
-                    }
-                }
-            }
-        }
-        CoTaskMemFree(Some(parent_pidl as *const c_void));
-    }
-    // Sort This PC nicely: local/removable drives first (by drive letter), then MTP/USB phones & virtual devices
-    if is_this_pc {
-        out.sort_few_by(|a, b| {
-            let a_drv = a.path.as_deref().is_some_and(|p| p.len() <= 3 && p.ends_with('\\'));
-            let b_drv = b.path.as_deref().is_some_and(|p| p.len() <= 3 && p.ends_with('\\'));
-            b_drv
-                .cmp(&a_drv)
-                .then_with(|| a.path.as_deref().unwrap_or(&a.label).to_ascii_lowercase().cmp(&b.path.as_deref().unwrap_or(&b.label).to_ascii_lowercase()))
-        });
-    } else {
-        out.sort_few_by(|a, b| a.label.to_ascii_lowercase().cmp(&b.label.to_ascii_lowercase()));
-    }
-    out
-}
-
-/// Everything in This PC with a large icon, for its own page (thispc.rs). Can take seconds.
-pub(crate) fn places() -> Vec<crate::files::thispc::Place> {
-    // SAFETY: the PIDL is copied, then freed.
-    let pc = unsafe {
-        let Ok(p) = windows::Win32::UI::Shell::SHGetKnownFolderIDList(&windows::Win32::UI::Shell::FOLDERID_ComputerFolder, 0, None) else {
-            return Vec::new();
-        };
-        let b = pidl_to_bytes(p);
-        CoTaskMemFree(Some(p as *const c_void));
-        b
-    };
-    let nodes = pc.map(|b| load_shell_children(&b, true)).unwrap_or_default();
-    nodes
-        .into_iter()
-        // The profile folders Windows also lists here are in the sidebar already.
-        .filter(|n| n.path.as_deref().is_none_or(|p| p.len() <= 3))
-        .map(|n| {
-            let icon = n.path.as_deref().and_then(|p| crate::files::openwith::shell_imagelist_hicon(p, false, 48));
-            crate::files::thispc::Place {
-                removable: n.glyph == "\u{E88E}",
-                icon: icon.map_or(0, |h| h.0 as isize),
-                label: n.label,
-                path: n.path,
-                pidl: n.pidl,
-                space: n.drive_space,
-                glyph: n.glyph,
-            }
-        })
-        .collect()
-}
-
-fn detect_onedrive_dirs() -> Vec<(String, String)> {
-    let mut found: Vec<(String, String)> = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-    for var in ["OneDrive", "OneDriveConsumer", "OneDriveCommercial"] {
-        if let Ok(val) = std::env::var(var) {
-            let v = val.trim().to_string();
-            if !v.is_empty() && Path::new(&v).is_dir() {
-                let low = v.to_ascii_lowercase();
-                if !seen.contains(&low) {
-                    seen.push(low);
-                    let lbl = Path::new(&v)
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("OneDrive")
-                        .to_string();
-                    found.push((lbl, v));
-                }
-            }
-        }
-    }
-    if found.is_empty() {
-        if let Ok(prof) = std::env::var("USERPROFILE") {
-            let cand = Path::new(&prof).join("OneDrive");
-            if cand.is_dir() {
-                found.push(("OneDrive".into(), cand.to_string_lossy().into_owned()));
-            }
-        }
-    }
-    found
-}
-
 // ---- Cloud storage providers ----
 //
 // Same sources as the Windows navigation pane: OneDrive (environment), namespace folders pinned to the tree
@@ -394,491 +91,6 @@ fn detect_onedrive_dirs() -> Vec<(String, String)> {
 // (`SyncRootManager`). Entries are real folders, so the built-in view shows the provider's sync-status icons
 // and "Always keep on this device" / "Free up space" verbs. Virtual drives (Google Drive G:, pCloud P:)
 // appear under This PC.
-
-mod cloud_reg {
-    use std::ffi::c_void;
-    use windows::core::PCWSTR;
-    use windows::Win32::System::Registry::{
-        RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW, HKEY, KEY_READ,
-        RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
-    };
-    use windows::Win32::Foundation::ERROR_SUCCESS;
-
-    fn wz(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    pub fn str_val(root: HKEY, sub: &str, name: Option<&str>) -> Option<String> {
-        let sub_w = wz(sub);
-        let name_w = name.map(wz);
-        let mut buf = vec![0u16; 2048];
-        let mut cb = (buf.len() * 2) as u32;
-        // SAFETY: buffers outlive the call; cb is the buffer size in bytes.
-        let r = unsafe {
-            RegGetValueW(
-                root,
-                PCWSTR(sub_w.as_ptr()),
-                name_w.as_ref().map_or(PCWSTR::null(), |v| PCWSTR(v.as_ptr())),
-                RRF_RT_REG_SZ,
-                None,
-                Some(buf.as_mut_ptr() as *mut c_void),
-                Some(&mut cb),
-            )
-        };
-        if r != ERROR_SUCCESS {
-            return None;
-        }
-        let n = (cb as usize / 2).min(buf.len());
-        let v = String::from_utf16_lossy(&buf[..n]).trim_end_matches('\0').trim().to_string();
-        (!v.is_empty()).then_some(v)
-    }
-
-    pub fn dword_val(root: HKEY, sub: &str, name: &str) -> Option<u32> {
-        let (sub_w, name_w) = (wz(sub), wz(name));
-        let mut v = 0u32;
-        let mut cb = 4u32;
-        // SAFETY: v and cb are locals that outlive the call.
-        let r = unsafe {
-            RegGetValueW(
-                root,
-                PCWSTR(sub_w.as_ptr()),
-                PCWSTR(name_w.as_ptr()),
-                RRF_RT_REG_DWORD,
-                None,
-                Some(&mut v as *mut u32 as *mut c_void),
-                Some(&mut cb),
-            )
-        };
-        (r == ERROR_SUCCESS).then_some(v)
-    }
-
-    fn open(root: HKEY, sub: &str) -> Option<HKEY> {
-        let sub_w = wz(sub);
-        let mut k = HKEY::default();
-        // SAFETY: k receives an opened key that the caller closes.
-        (unsafe { RegOpenKeyExW(root, PCWSTR(sub_w.as_ptr()), Some(0), KEY_READ, &mut k) } == ERROR_SUCCESS).then_some(k)
-    }
-
-    pub fn subkeys(root: HKEY, sub: &str) -> Vec<String> {
-        let mut out = Vec::new();
-        let Some(k) = open(root, sub) else { return out };
-        for i in 0..256u32 {
-            let mut name = [0u16; 260];
-            let mut len = name.len() as u32;
-            // SAFETY: name/len are locals; k is open.
-            let r = unsafe { RegEnumKeyExW(k, i, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) };
-            if r != ERROR_SUCCESS {
-                break;
-            }
-            out.push(String::from_utf16_lossy(&name[..len as usize]));
-        }
-        // SAFETY: k was opened above.
-        let _ = unsafe { RegCloseKey(k) };
-        out
-    }
-
-    /// String values of a key as `(name, data)`.
-    pub fn values(root: HKEY, sub: &str) -> Vec<(String, String)> {
-        let mut out = Vec::new();
-        let Some(k) = open(root, sub) else { return out };
-        for i in 0..64u32 {
-            let mut name = [0u16; 260];
-            let mut nlen = name.len() as u32;
-            let mut data = [0u16; 1024];
-            let mut dlen = (data.len() * 2) as u32;
-            let mut ty = 0u32;
-            // SAFETY: all buffers are locals sized as declared.
-            let r = unsafe {
-                RegEnumValueW(
-                    k,
-                    i,
-                    Some(windows::core::PWSTR(name.as_mut_ptr())),
-                    &mut nlen,
-                    None,
-                    Some(&mut ty as *mut u32),
-                    Some(data.as_mut_ptr() as *mut u8),
-                    Some(&mut dlen),
-                )
-            };
-            if r != ERROR_SUCCESS {
-                break;
-            }
-            let n = (dlen as usize / 2).min(data.len());
-            let d = String::from_utf16_lossy(&data[..n]).trim_end_matches('\0').to_string();
-            out.push((String::from_utf16_lossy(&name[..nlen as usize]), d));
-        }
-        // SAFETY: k was opened above.
-        let _ = unsafe { RegCloseKey(k) };
-        out
-    }
-}
-
-/// Resolve `@dll,-id` style display names.
-fn indirect_name(s: &str) -> String {
-    if !s.starts_with('@') {
-        return s.to_string();
-    }
-    let src = crate::wide::to_wide_z(s);
-    let mut out = [0u16; 260];
-    // SAFETY: src is NUL-terminated; out is a local buffer.
-    if unsafe { windows::Win32::UI::Shell::SHLoadIndirectString(crate::wide::pcw(&src), &mut out, None) }.is_ok() {
-        let n = out.iter().position(|&c| c == 0).unwrap_or(out.len());
-        return String::from_utf16_lossy(&out[..n]);
-    }
-    String::new()
-}
-
-/// Every cloud storage folder Windows would show in its navigation pane: `(label, folder path)`.
-fn detect_cloud_dirs() -> Vec<(String, String)> {
-    use windows::Win32::System::Registry::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-    let mut found = detect_onedrive_dirs();
-    let mut seen: Vec<String> = found.iter().map(|(_, p)| p.trim_end_matches('\\').to_ascii_lowercase()).collect();
-    let mut push = |label: String, path: String, found: &mut Vec<(String, String)>| {
-        let key = path.trim_end_matches('\\').to_ascii_lowercase();
-        if label.trim().is_empty() || !Path::new(&path).is_dir() || seen.contains(&key) {
-            return;
-        }
-        seen.push(key);
-        found.push((label.trim().to_string(), path));
-    };
-    const NS: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace";
-    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-        for clsid in cloud_reg::subkeys(hive, NS) {
-            if !clsid.starts_with('{') {
-                continue;
-            }
-            let ck = format!(r"CLSID\{clsid}");
-            if cloud_reg::dword_val(HKEY_CLASSES_ROOT, &ck, "System.IsPinnedToNameSpaceTree") != Some(1) {
-                continue;
-            }
-            let Some(target) = cloud_reg::str_val(HKEY_CLASSES_ROOT, &format!(r"{ck}\Instance\InitPropertyBag"), Some("TargetFolderPath")) else {
-                continue;
-            };
-            let label = cloud_reg::str_val(HKEY_CLASSES_ROOT, &ck, None)
-                .map(|s| indirect_name(&s))
-                .or_else(|| cloud_reg::str_val(hive, &format!(r"{NS}\{clsid}"), None))
-                .unwrap_or_default();
-            push(label, target, &mut found);
-        }
-    }
-    const SRM: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager";
-    for id in cloud_reg::subkeys(HKEY_LOCAL_MACHINE, SRM) {
-        let base = format!(r"{SRM}\{id}");
-        let label = cloud_reg::str_val(HKEY_LOCAL_MACHINE, &base, Some("DisplayNameResource"))
-            .map(|s| indirect_name(&s))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| id.split('!').next().unwrap_or(&id).to_string());
-        for (_, path) in cloud_reg::values(HKEY_LOCAL_MACHINE, &format!(r"{base}\UserSyncRoots")) {
-            push(label.clone(), path, &mut found);
-        }
-    }
-    found
-}
-
-/// Posted to the sidebar when the pinned folders turn out to differ from the remembered ones.
-const MSG_PINS: u32 = 0x8000 + 0x31;
-
-static PINS: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
-
-/// Pinned folders as last seen. Asking Windows takes up to 0.3 s, so windows open with the remembered list
-/// and `check_pins` corrects it in the background.
-fn known_pins() -> Vec<String> {
-    let mut g = PINS.lock().unwrap_or_else(|e| e.into_inner());
-    g.get_or_insert_with(|| {
-        crate::reg::get_string(r"Software\AetherRS\Files", "Pins")
-            .unwrap_or_default()
-            .split('|')
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect()
-    })
-    .clone()
-}
-
-fn check_pins(h: HWND) {
-    if cfg!(test) {
-        return; // on a PC that never saved its pins this loads the real folders into a test's tree
-    }
-    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
-    let h = h.0 as isize;
-    std::thread::spawn(move || {
-        // SAFETY: COM is initialized and released on this thread; posting to a closed window just fails.
-        let now = unsafe {
-            if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
-                return;
-            }
-            let v = crate::files::ops::pinned_folders();
-            CoUninitialize();
-            v
-        };
-        if now == known_pins() {
-            return;
-        }
-        let _ = crate::reg::set_string(r"Software\AetherRS\Files", "Pins", &now.join("|"));
-        *PINS.lock().unwrap_or_else(|e| e.into_inner()) = Some(now);
-        let _ = unsafe {
-            windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(HWND(h as *mut c_void)), MSG_PINS, WPARAM(0), LPARAM(0))
-        };
-    });
-}
-
-fn build_roots() -> Vec<TreeNode> {
-    let mut roots = Vec::new();
-
-    // 1. Quick access / Home (expanded)
-    let mut qa_kids = Vec::new();
-    let places: [(&str, &GUID, &str); 6] = [
-        ("Desktop", &FOLDERID_Desktop, "\u{E7F4}"),
-        ("Downloads", &FOLDERID_Downloads, "\u{E896}"),
-        ("Documents", &FOLDERID_Documents, "\u{E8A5}"),
-        ("Pictures", &FOLDERID_Pictures, "\u{EB9F}"),
-        ("Music", &FOLDERID_Music, "\u{E8D6}"),
-        ("Videos", &FOLDERID_Videos, "\u{E714}"),
-    ];
-    for (label, guid, glyph) in places {
-        if let Some(p) = known_folder_path(guid) {
-            let has_children = dir_has_subdirs(&p);
-            qa_kids.push(TreeNode {
-            icon: ICON_UNSET,
-            tint: 0,
-                label: label.into(),
-                glyph,
-                path: Some(p),
-                pidl: None,
-                drive_space: None,
-                has_children,
-                expanded: false,
-                loaded: false,
-                children: Vec::new(),
-            });
-        }
-    }
-    // Folders the user pinned to Quick access, after the standard ones.
-    for p in known_pins() {
-        let known = qa_kids.iter().any(|k| k.path.as_deref().is_some_and(|q| q.eq_ignore_ascii_case(p.trim_end_matches('\\'))));
-        let path = Path::new(&p);
-        if known || !path.is_dir() {
-            continue;
-        }
-        qa_kids.push(TreeNode {
-            icon: ICON_UNSET,
-            tint: 0,
-            label: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.clone()),
-            glyph: "\u{E8B7}",
-            has_children: dir_has_subdirs(&p),
-            path: Some(p),
-            pidl: None,
-            drive_space: None,
-            expanded: false,
-            loaded: false,
-            children: Vec::new(),
-        });
-    }
-    roots.push(TreeNode {
-            icon: ICON_UNSET,
-            tint: 0,
-        label: "Home".into(),
-        glyph: "\u{E80F}",
-        path: Some(HOME_ADDRESS.into()),
-        pidl: None,
-        drive_space: None,
-        has_children: !qa_kids.is_empty(),
-        expanded: true,
-        loaded: true,
-        children: qa_kids,
-    });
-
-    // 2. Cloud storage: OneDrive, pCloud, MEGA, Dropbox, Google Drive, iCloud, Box, ...
-    for (label, path) in detect_cloud_dirs() {
-        let has_children = dir_has_subdirs(&path);
-        roots.push(TreeNode {
-            icon: ICON_UNSET,
-            tint: 0,
-            label,
-            glyph: "\u{E753}", // Cloud icon
-            path: Some(path),
-            pidl: None,
-            drive_space: None,
-            has_children,
-            expanded: false,
-            loaded: false,
-            children: Vec::new(),
-        });
-    }
-
-    // 3. This PC (expanded: Local Disks + USB Flashdrives + MTP/USB Phones & Cameras)
-    if let Some(pc_bytes) = known_folder_pidl_bytes(&FOLDERID_ComputerFolder) {
-        let kids = load_shell_children(&pc_bytes, true);
-        roots.push(TreeNode {
-            icon: ICON_UNSET,
-            tint: 0,
-            label: "This PC".into(),
-            glyph: "\u{E7F4}",
-            path: None,
-            pidl: Some(pc_bytes),
-            drive_space: None,
-            has_children: !kids.is_empty(),
-            expanded: true,
-            loaded: true,
-            children: kids,
-        });
-    }
-
-    // 4. Network
-    if let Some(net_bytes) = known_folder_pidl_bytes(&FOLDERID_NetworkFolder) {
-        roots.push(TreeNode {
-            icon: ICON_UNSET,
-            tint: 0,
-            label: "Network".into(),
-            glyph: "\u{E968}",
-            path: None,
-            pidl: Some(net_bytes),
-            drive_space: None,
-            has_children: true,
-            expanded: false,
-            loaded: false,
-            children: Vec::new(),
-        });
-    }
-
-    // 5. Recycle Bin (always visible in Explorer navigation pane)
-    let rb_pidl = known_folder_pidl_bytes(&FOLDERID_RecycleBinFolder);
-    roots.push(TreeNode {
-            icon: ICON_UNSET,
-            tint: 0,
-        label: "Recycle Bin".into(),
-        glyph: "\u{E74D}",
-        path: Some("shell:::{645FF040-5081-101B-9F08-00AA002F954E}".into()),
-        pidl: rb_pidl,
-        drive_space: None,
-        has_children: false,
-        expanded: false,
-        loaded: true,
-        children: Vec::new(),
-    });
-
-    // 6. File Tags (local lightweight tags in file-tags.ini)
-    let tag_defs = crate::files::tags::list_tags();
-    let tag_kids: Vec<TreeNode> = tag_defs
-        .into_iter()
-        .map(|t| TreeNode {
-            icon: ICON_UNSET,
-            tint: t.color,
-            label: if t.count > 0 { format!("{} ({})", t.name, t.count) } else { t.name.clone() },
-            glyph: "\u{E8EC}",
-            path: Some(format!("{}{}", crate::files::tags::TAG_URI_PREFIX, t.name)),
-            pidl: None,
-            drive_space: None,
-            has_children: false,
-            expanded: false,
-            loaded: true,
-            children: Vec::new(),
-        })
-        .collect();
-    if !tag_kids.is_empty() {
-        roots.push(TreeNode {
-            icon: ICON_UNSET,
-            tint: 0,
-            label: "Tags".into(),
-            glyph: "\u{E8EC}",
-            path: Some(crate::files::tags::TAG_URI_PREFIX.to_string()),
-            pidl: None,
-            drive_space: None,
-            has_children: true,
-            expanded: true,
-            loaded: true,
-            children: tag_kids,
-        });
-    }
-
-    roots
-}
-
-fn flatten_nodes(nodes: &[TreeNode], depth: i32, prefix: &mut Vec<usize>, out: &mut Vec<FlatRow>) {
-    for (i, n) in nodes.iter().enumerate() {
-        prefix.push(i);
-        out.push(FlatRow {
-            icon: n.icon,
-            tint: n.tint,
-            gap: false,
-            index_path: prefix.clone(),
-            depth,
-            label: n.label.clone(),
-            glyph: n.glyph,
-            path: n.path.clone(),
-            has_children: n.has_children,
-            expanded: n.expanded,
-            drive_space: n.drive_space,
-        });
-        if n.expanded && !n.children.is_empty() {
-            flatten_nodes(&n.children, depth + 1, prefix, out);
-        }
-        prefix.pop();
-    }
-}
-
-/// Same colored icons as the file list, from the system image list. Only new nodes are looked up.
-fn resolve_icons(nodes: &mut [TreeNode], himl: &mut isize) {
-    use windows::Win32::UI::Shell::{
-        SHGetFileInfoW, SHParseDisplayName, SHFILEINFOW, SHGFI_FLAGS, SHGFI_PIDL, SHGFI_SMALLICON, SHGFI_SYSICONINDEX,
-        SHGFI_USEFILEATTRIBUTES,
-    };
-    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_FLAGS_AND_ATTRIBUTES};
-    let mut look = |name: PCWSTR, attrs: u32, flags: SHGFI_FLAGS| -> i32 {
-        let mut fi = SHFILEINFOW::default();
-        // SAFETY: name is a NUL-terminated string or a PIDL (SHGFI_PIDL) that outlives the call.
-        let il = unsafe {
-            SHGetFileInfoW(
-                name,
-                FILE_FLAGS_AND_ATTRIBUTES(attrs),
-                Some(&mut fi),
-                std::mem::size_of::<SHFILEINFOW>() as u32,
-                flags | SHGFI_SYSICONINDEX | SHGFI_SMALLICON,
-            )
-        };
-        if il == 0 {
-            return -1;
-        }
-        *himl = il as isize;
-        fi.iIcon
-    };
-    let mut todo: Vec<&mut TreeNode> = nodes.iter_mut().collect();
-    while let Some(n) = todo.pop() {
-        if n.icon == ICON_UNSET {
-            n.icon = if n.glyph == "\u{E8EC}" {
-                -1
-            } else if n.glyph == "\u{E8B7}" && n.path.is_some() {
-                // Plain subfolders: the generic icon, without touching the disk.
-                look(windows::core::w!("folder"), FILE_ATTRIBUTE_DIRECTORY.0, SHGFI_USEFILEATTRIBUTES)
-            } else if let Some(b) = &n.pidl {
-                // SAFETY: the PIDL copy is freed right after the lookup.
-                unsafe {
-                    let pidl = bytes_to_cotask_pidl(b);
-                    let i = if pidl.is_null() { -1 } else { look(PCWSTR(pidl as *const u16), 0, SHGFI_PIDL) };
-                    CoTaskMemFree(Some(pidl as *const c_void));
-                    i
-                }
-            } else if let Some(p) = n.path.as_deref() {
-                let wz = to_wide_z(p);
-                if p.starts_with("shell:") {
-                    let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
-                    // SAFETY: SHParseDisplayName allocates the PIDL; it is freed here.
-                    unsafe {
-                        let ok = SHParseDisplayName(pcw(&wz), None, &mut pidl, 0, None).is_ok() && !pidl.is_null();
-                        let i = if ok { look(PCWSTR(pidl as *const u16), 0, SHGFI_PIDL) } else { -1 };
-                        CoTaskMemFree(Some(pidl as *const c_void));
-                        i
-                    }
-                } else {
-                    look(pcw(&wz), 0, SHGFI_FLAGS(0))
-                }
-            } else {
-                -1
-            };
-        }
-        todo.extend(n.children.iter_mut());
-    }
-}
 
 fn rebuild_flat(st: &mut SbState) {
     resolve_icons(&mut st.roots, &mut st.himl);
@@ -907,21 +119,6 @@ fn node_mut<'a>(roots: &'a mut [TreeNode], path: &[usize]) -> Option<&'a mut Tre
         cur = cur.children.get_mut(idx)?;
     }
     Some(cur)
-}
-
-/// Read a node's subfolders the first time it is opened.
-fn load_children(n: &mut TreeNode) {
-    if n.loaded || !n.has_children {
-        return;
-    }
-    n.children = match (&n.path, &n.pidl) {
-        (Some(p), _) if p.starts_with("shell:::") => Vec::new(),
-        (Some(p), _) => load_fs_children(p),
-        (None, Some(pb)) => load_shell_children(pb, false),
-        _ => Vec::new(),
-    };
-    n.loaded = true;
-    n.has_children = !n.children.is_empty();
 }
 
 /// Open or close a row whose subfolders are loaded already.
@@ -1228,20 +425,6 @@ fn on_key(h: HWND, vk: u32) {
     }
     if let Some((frame, n, at)) = menu {
         crate::files::asks::place_menu(h, frame, n, at);
-    }
-}
-
-pub(crate) fn fmt_gb(bytes: u64) -> String {
-    const TB: f64 = 1099511627776.0;
-    const GB: f64 = 1073741824.0;
-    const MB: f64 = 1048576.0;
-    let b = bytes as f64;
-    if b >= TB {
-        format!("{:.1} TB", b / TB)
-    } else if b >= GB {
-        format!("{:.0} GB", (b / GB).floor()) // rounded down, like Windows
-    } else {
-        format!("{:.0} MB", b / MB)
     }
 }
 
@@ -1804,7 +987,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             take_late(h);
             return LRESULT(0);
         }
-        0x0002 /* WM_DESTROY */ => crate::files::navdrop::revoke(h),
+        0x0002 /* WM_DESTROY */ => crate::files::places::drop::revoke(h),
         0x002B | 0x002C | 0x0117 | 0x0120 => {
             if let Some(r) = crate::files::foreign::menu_msg(msg, wp) {
                 return r;
@@ -1877,7 +1060,7 @@ pub(crate) fn create(frame: HWND, dark: bool, accent: COLORREF) -> HWND {
         STATES.borrow_mut().insert(h.0 as isize, st);
         // The folder view loads meanwhile; `settle` collects the result just before the window shows.
         load_roots(h, 0);
-        crate::files::navdrop::register(h, true);
+        crate::files::places::drop::register(h, true);
         check_pins(h);
     }
     h
@@ -1922,6 +1105,8 @@ pub(crate) fn refresh_drives(h: HWND) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::places::tree::dir_has_subdirs;
+    use std::path::Path;
     use windows::Win32::Foundation::POINTL;
     use windows::Win32::Graphics::Gdi::ClientToScreen;
     use windows::Win32::System::Ole::{OleInitialize, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_MOVE};
@@ -1992,7 +1177,7 @@ mod tests {
         std::fs::create_dir(&b).unwrap();
         std::fs::write(&src, b"hello").unwrap();
         let (frame, h) = sidebar_with(vec![dir_node("a", &a), dir_node("b", &b)]);
-        let t = crate::files::navdrop::new_target(h, true);
+        let t = crate::files::places::drop::new_target(h, true);
         let data = crate::files::openwith::data_object_for_path(&src).unwrap();
         let both = DROPEFFECT(DROPEFFECT_COPY.0 | DROPEFFECT_MOVE.0);
         const CTRL_LEFT: MODIFIERKEYS_FLAGS = MODIFIERKEYS_FLAGS(0x0008 | 0x0001);

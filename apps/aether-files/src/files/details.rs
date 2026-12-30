@@ -164,17 +164,7 @@ struct CacheKey {
 }
 
 const DETAIL_CACHE_MAX: usize = 20;
-static CACHE_EPOCH: AtomicU32 = AtomicU32::new(1);
 static DETAIL_CACHE: Mutex<Vec<(CacheKey, Arc<DetailInfo>)>> = Mutex::new(Vec::new());
-
-/// Clear cached previews/details (e.g. after tags or file metadata change externally).
-#[allow(dead_code)]
-pub(crate) fn invalidate_cache() {
-    CACHE_EPOCH.fetch_add(1, Ordering::Relaxed);
-    if let Ok(mut c) = DETAIL_CACHE.lock() {
-        c.clear();
-    }
-}
 
 fn metadata_stamp(path: &Path) -> Option<(u64, u64)> {
     let md = fs::metadata(path).ok()?;
@@ -197,12 +187,13 @@ fn cache_key_for(path_str: &str, mode: PaneMode, max_thumb: i32, allow_heavy: bo
         file_len,
         mtime_secs,
         allow_heavy,
-        epoch: CACHE_EPOCH.load(Ordering::Relaxed),
+        epoch: crate::files::tags::epoch(),
     })
 }
 
 fn cache_lookup(key: &CacheKey) -> Option<Arc<DetailInfo>> {
     let mut cache = DETAIL_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.retain(|(k, _)| k.epoch == key.epoch); // a tag changed since then
     let pos = cache.iter().position(|(k, _)| k == key)?;
     let entry = cache.remove(pos);
     let hit = Arc::clone(&entry.1);
@@ -1125,7 +1116,7 @@ fn build_detail(path_str: &str, max_thumb: i32, mode: PaneMode, allow_heavy: boo
         dims,
         facts,
         cloud,
-        space: (path_str.len() <= 3).then(|| crate::files::sidebar::query_drive_space(path_str)).flatten(),
+        space: (path_str.len() <= 3).then(|| crate::files::places::tree::query_drive_space(path_str)).flatten(),
         tags: crate::files::tags::list_tags()
             .into_iter()
             .filter(|t| t.count > 0 && crate::files::tags::has_tag(&t.name, &path))
@@ -1446,7 +1437,7 @@ fn draw_pane(h: HWND, st: &mut DetState, mem: HDC, cw: i32, ch: i32, dpi: i32, f
     // Facts, grouped cleanly in one compact card (scrollable when the window is short).
     let mut rows: Vec<(&str, String)> = Vec::new();
     if let Some((used, total)) = info.space {
-        use crate::files::sidebar::fmt_gb;
+        use crate::files::places::tree::fmt_gb;
         rows.push(("Free", fmt_gb(total.saturating_sub(used))));
         rows.push(("Used", fmt_gb(used)));
         rows.push(("Capacity", fmt_gb(total)));

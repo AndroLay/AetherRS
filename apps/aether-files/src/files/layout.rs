@@ -13,7 +13,7 @@ use crate::files::win::{fm_current_view, px, rect0};
 pub(crate) fn fm_focus_view(t: &mut FmTab) {
     if let Some(sv) = fm_current_view(t) {
         // SAFETY: the view is alive; Search Results or This PC may cover it.
-        if unsafe { sv.GetWindow() }.is_ok_and(|h| crate::files::search_view::focus(h) || crate::files::thispc::focus(h)) {
+        if unsafe { sv.GetWindow() }.is_ok_and(|h| crate::files::search_view::focus(h) || crate::files::places::this_pc::focus(h)) {
             return;
         }
         // SVUIA_STATUS is i32-based; UIActivate takes u32 (value 2 is the same).
@@ -43,7 +43,7 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
         crate::files::picker::layout(g.cw, body.bottom, px(crate::files::picker::BAR_DIP, g.dpi));
     }
     // Left Windows-Explorer-style expandable sidebar with Dolphin disk bars (stops above F4 terminal!)
-    let sb_min = px(crate::files::sidebar::SIDEBAR_MIN_WIN_DIP, g.dpi);
+    let sb_min = px(crate::files::places::sidebar::SIDEBAR_MIN_WIN_DIP, g.dpi);
     let sb_w = if !w.sidebar.0.is_null() && g.cw >= sb_min {
         px(w.sidebar_w, g.dpi).min((g.cw / 2).max(px(152, g.dpi)))
     } else {
@@ -109,7 +109,7 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
     let pair = crate::files::win::visible_pair(w);
     let (lc, rc) = crate::files::win::pane_rects(w, card);
     let (lr, rr) = (crate::files::chrome::card_inner(w, &lc), crate::files::chrome::card_inner(w, &rc));
-    let thispc_covered = crate::files::thispc::layout(w, view);
+    let thispc_covered = crate::files::places::this_pc::layout(w, view);
     let search_covered = crate::files::search_view::layout(w, view);
     let covered = search_covered || thispc_covered;
     for (i, t) in w.tab.iter_mut().enumerate() {

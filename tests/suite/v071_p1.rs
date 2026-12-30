@@ -9,7 +9,7 @@ use std::path::Path;
 
 use aether_rs::aether_settings::model::net_info;
 use aether_rs::files::extras::{format_path_as, CopyPathKind};
-use aether_rs::files::ops::batch_rename_plan;
+use aether_rs::files::ops::rename::batch_rename_plan;
 
 #[test]
 fn b1_copy_path_formats_all_variants() {
@@ -131,9 +131,9 @@ fn privacy_activity_and_format_classifier_and_screenshot_name() {
     });
     assert!(s.contains("Camera in use: Zoom") && s.contains("Microphone: idle"));
 
-    let (blend_k, blend_h) = aether_rs::files::tags::classify_format(Path::new("scene.blend"));
+    let (blend_k, blend_h) = aether_rs::files::quick_look::classify_format(Path::new("scene.blend"));
     assert!(blend_k.contains("Blender") && blend_h.contains("Blender"));
-    let (pdf_k, _) = aether_rs::files::tags::classify_format(Path::new("spec.pdf"));
+    let (pdf_k, _) = aether_rs::files::quick_look::classify_format(Path::new("spec.pdf"));
     assert!(pdf_k.contains("PDF"));
 
     let shot = aether_rs::snip::default_screenshot_name();

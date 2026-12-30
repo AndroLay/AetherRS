@@ -1,0 +1,97 @@
+//! Writes stars and tags into the files themselves.
+
+use std::path::PathBuf;
+
+use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::System::Com::StructuredStorage::{InitPropVariantFromStringVector, PROPVARIANT, PropVariantClear};
+use windows::core::{HSTRING, PCWSTR};
+
+use aether_shell_core::media_meta::key;
+use crate::files::props::{read_meta, store};
+use crate::files::state::FmWin;
+use crate::files::win::fm_status;
+
+fn rating_value(stars: u32) -> u32 {
+    [0, 1, 25, 50, 75, 99][stars.min(5) as usize]
+}
+
+/// Write one property to each file; returns (succeeded, unsupported).
+fn write_all(paths: &[PathBuf], k: &PROPERTYKEY, pv: &PROPVARIANT) -> (usize, usize) {
+    let (mut ok, mut bad) = (0, 0);
+    for p in paths.iter().filter(|p| !p.is_dir()) {
+        // SAFETY: store owned by this loop; pv lives for the duration of the call.
+        let done = store(p, true).is_some_and(|s| unsafe { s.SetValue(k, pv).is_ok() && s.Commit().is_ok() });
+        if done {
+            ok += 1;
+        } else {
+            bad += 1;
+        }
+    }
+    (ok, bad)
+}
+
+fn report(w: &mut FmWin, what: &str, ok: usize, bad: usize) {
+    let msg = match (ok, bad) {
+        (0, 0) => "Select files (not folders) first".to_string(),
+        (0, b) => format!("This file type does not support {what} ({b} file(s))"),
+        (o, 0) => format!("{what} applied to {o} file(s)"),
+        (o, b) => format!("{what} applied to {o} file(s) · {b} not supported"),
+    };
+    fm_status(w, &msg, ok == 0);
+    crate::files::status::meta_invalidate(w);
+}
+
+/// Alt+0..5.
+pub(crate) fn set_rating(w: &mut FmWin, stars: u32) {
+    let paths = crate::files::win::selected(w);
+    let Some(k) = key("System.Rating") else { return };
+    let mut pv = PROPVARIANT::default();
+    if stars > 0 {
+        // SAFETY: fills the PROPVARIANT union as VT_UI4.
+        unsafe {
+            let inner = &mut *pv.Anonymous.Anonymous;
+            inner.vt = windows::Win32::System::Variant::VT_UI4;
+            inner.Anonymous.ulVal = rating_value(stars);
+        }
+    }
+    let (ok, bad) = write_all(&paths, &k, &pv);
+    let what = if stars == 0 { "Clear rating".to_string() } else { format!("Rating {}", "★".repeat(stars as usize)) };
+    report(w, &what, ok, bad);
+}
+
+/// Ctrl+Shift+K: open the tag input in the address box, prefilled with the first file's tags.
+pub(crate) fn tags_begin(w: &mut FmWin) {
+    let paths: Vec<PathBuf> = crate::files::win::selected(w).into_iter().filter(|p| !p.is_dir()).collect();
+    if paths.is_empty() {
+        fm_status(w, "Select files (not folders) to tag", true);
+        return;
+    }
+    let current = read_meta(&paths[0]).1;
+    let n = paths.len();
+    crate::files::ops::rename::prompt_begin(w, crate::files::state::Prompt::Tags(paths), &current);
+    fm_status(w, &format!("Tags for {n} file(s) · separate with ; · empty = clear · Enter to apply · Esc to cancel"), false);
+}
+
+/// Enter in the tag input.
+pub(crate) fn tags_apply(w: &mut FmWin, paths: Vec<PathBuf>, text: &str) {
+    let Some(k) = key("System.Keywords") else { return };
+    let tags: Vec<HSTRING> =
+        text.split([';', ',']).map(str::trim).filter(|s| !s.is_empty()).map(HSTRING::from).collect();
+    let ptrs: Vec<PCWSTR> = tags.iter().map(|h| PCWSTR(h.as_ptr())).collect();
+    // SAFETY: ptrs point to HSTRINGs that live until PropVariantClear.
+    let mut pv = if ptrs.is_empty() {
+        PROPVARIANT::default()
+    } else {
+        match unsafe { InitPropVariantFromStringVector(Some(&ptrs)) } {
+            Ok(v) => v,
+            Err(_) => return,
+        }
+    };
+    let (ok, bad) = write_all(&paths, &k, &pv);
+    // SAFETY: pv is created here.
+    unsafe {
+        let _ = PropVariantClear(&mut pv);
+    }
+    let what = if tags.is_empty() { "Clear tags".to_string() } else { format!("Tags \"{}\"", text.trim()) };
+    report(w, &what, ok, bad);
+}

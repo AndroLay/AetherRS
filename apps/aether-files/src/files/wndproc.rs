@@ -228,12 +228,12 @@ fn apply_files_surface(h: HWND) {
 }
 
 fn on_destroy(h: HWND) -> LRESULT {
-    crate::files::navdrop::revoke(h);
+    crate::files::places::drop::revoke(h);
     // SAFETY: h is the frame window being destroyed.
     unsafe {
         let _ = KillTimer(Some(h), FM_TIMER_SEL);
     }
-    crate::files::tags::quick_look_close();
+    crate::files::quick_look::quick_look_close();
     fm_with_win(h, |w| {
         let n = w.tabs.n.clamp(0, W12FM_MAXTABS as i32) as usize;
         let paths: Vec<String> = w.tab.iter().take(n).filter_map(|t| {
@@ -252,7 +252,7 @@ fn on_destroy(h: HWND) -> LRESULT {
         if crate::files::win::is_dialog() {
             crate::files::picker::frame_closed();
         } else if !crate::files::frame::SEPARATE.load(std::sync::atomic::Ordering::Relaxed) {
-            crate::files::tags::save_session(&paths);
+            crate::files::nav::session::save_session(&paths);
             crate::app_frame::save_window(h, crate::files::frame::PLACE_KEY, w.ops.full);
         }
         for t in w.tab.iter_mut().take(n) {
@@ -356,7 +356,7 @@ fn on_command(h: HWND, wp: WPARAM) {
     fm_with_win(h, |w| {
         if id == 101 && code == EN_KILLFOCUS {
             if !focus_is_autosuggest_dropdown() {
-                crate::files::ops::rename_cancel(w);
+                crate::files::ops::rename::rename_cancel(w);
                 crate::files::chrome::addr_edit(w, false);
             }
         } else if id == 102 && (code == EN_SETFOCUS || code == EN_KILLFOCUS) {
@@ -455,9 +455,9 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                 Some(h), None, windows::core::w!("AetherRSFilesSidebar"), windows::core::PCWSTR::null(),
             );
             if let Ok(side) = side {
-                crate::files::sidebar::refresh_drives(side);
+                crate::files::places::sidebar::refresh_drives(side);
             }
-            crate::files::thispc::refresh(h);
+            crate::files::places::this_pc::refresh(h);
             None
         }
         WM_ERASEBKGND => {

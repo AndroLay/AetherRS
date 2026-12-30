@@ -25,7 +25,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::files::win::{dpi_of, fm_with_win, px};
 use crate::files::popup::{show_animated_menu, FmMenuItem};
-use crate::files::{sidebar, tags, win};
+use crate::files::{tags, win};
+use crate::files::places::sidebar;
 use crate::files::state::{FM_HIT_CRUMB, FM_HIT_TAB, FM_HIT_TABCLOSE, Node};
 use crate::files::nav::browse;
 
@@ -122,11 +123,11 @@ fn dragged_paths(data: &IDataObject) -> Vec<String> {
 }
 
 impl Target_Impl {
-    fn hwnd(&self) -> HWND {
+    pub(crate) fn hwnd(&self) -> HWND {
         HWND(self.h as *mut c_void)
     }
 
-    fn place(&self, pt: &POINTL) -> Option<Place> {
+    pub(crate) fn place(&self, pt: &POINTL) -> Option<Place> {
         let h = self.hwnd();
         let mut c = POINT { x: pt.x, y: pt.y };
         // SAFETY: h is our window.
@@ -161,14 +162,14 @@ impl Target_Impl {
         .flatten()
     }
 
-    fn leave_target(&self) {
+    pub(crate) fn leave_target(&self) {
         let old = self.over.borrow_mut().take();
         if let Some(t) = old.and_then(|o| o.target) {
             let _ = unsafe { t.DragLeave() };
         }
     }
 
-    fn update(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, eff: *mut DROPEFFECT) {
+    pub(crate) fn update(&self, keys: MODIFIERKEYS_FLAGS, pt: &POINTL, eff: *mut DROPEFFECT) {
         // SAFETY: OLE passes a valid effect pointer; it is restored to the source's allowed effects before each call.
         let allowed = unsafe { *eff };
         let place = self.place(pt);
@@ -219,7 +220,7 @@ impl Target_Impl {
     }
 
     /// Open the tab or expand the folder the drag has been resting on.
-    fn spring(&self) {
+    pub(crate) fn spring(&self) {
         let act = {
             let mut o = self.over.borrow_mut();
             match o.as_mut() {
@@ -243,7 +244,7 @@ impl Target_Impl {
         }
     }
 
-    fn edge_scroll(&self, pt: &POINTL) {
+    pub(crate) fn edge_scroll(&self, pt: &POINTL) {
         if !self.is_sidebar || self.scrolled.get().is_some_and(|t| t.elapsed().as_millis() < 90) {
             return;
         }
@@ -266,7 +267,7 @@ impl Target_Impl {
         let _ = unsafe { SendMessageW(h, WM_MOUSEWHEEL, Some(WPARAM((delta as u32 as usize) << 16)), Some(LPARAM(0))) };
     }
 
-    fn finish(&self) {
+    pub(crate) fn finish(&self) {
         self.data.borrow_mut().take();
         self.over.borrow_mut().take();
         if self.is_sidebar {
@@ -325,7 +326,7 @@ impl IDropTarget_Impl for Target_Impl {
             unsafe { *eff = DROPEFFECT_LINK };
             return Ok(());
         }
-        crate::files::ops::mark_shell_op();
+        crate::files::ops::undo::mark_shell_op();
         match o.target {
             Some(t) => unsafe { t.Drop(d, keys, *pt, eff) },
             None => Ok(()),
@@ -369,7 +370,7 @@ pub(crate) fn sidebar_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
     if let Some(d) = &dir {
         m.push(FmMenuItem::sep());
         if !drive {
-            let pinned = crate::files::ops::is_pinned(&crate::files::ops::pinned_folders(), d);
+            let pinned = crate::files::places::pins::is_pinned(&crate::files::places::pins::pinned_folders(), d);
             let (g, l) = if pinned { ("\u{E77A}", "Unpin from Quick access") } else { ("\u{E718}", "Pin to Quick access") };
             m.push(FmMenuItem::action(5, g, l, "", false, true));
         }
@@ -403,9 +404,9 @@ pub(crate) fn sidebar_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
         4 => sidebar::toggle_row(h, n.index),
         5 => {
             let d = dir.unwrap_or_default();
-            let before = crate::files::ops::is_pinned(&crate::files::ops::pinned_folders(), &d);
-            if !(before && crate::files::ops::invoke_verb(frame, &d, "unpinfromhome")) {
-                crate::files::ops::invoke_verb(frame, &d, "pintohome");
+            let before = crate::files::places::pins::is_pinned(&crate::files::places::pins::pinned_folders(), &d);
+            if !(before && crate::files::places::pins::invoke_verb(frame, &d, "unpinfromhome")) {
+                crate::files::places::pins::invoke_verb(frame, &d, "pintohome");
             }
             sidebar::refresh_drives(h);
         }
@@ -430,7 +431,7 @@ pub(crate) fn sidebar_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
         }
         8 => {
             let d = dir.unwrap_or_default();
-            let ok = crate::files::ops::invoke_verb(frame, &d, "eject");
+            let ok = crate::files::places::pins::invoke_verb(frame, &d, "eject");
             fm_with_win(frame, |w| {
                 let s = if ok { "Ejecting the drive..." } else { "This drive is busy — inspecting open handles..." };
                 crate::files::win::fm_status(w, s, !ok);

@@ -114,3 +114,53 @@ pub(crate) fn toggle_fullscreen(w: &mut FmWin) {
     }
     fm_status(w, "Full screen · F11 to exit", false);
 }
+
+/// Ctrl+A select all; Ctrl+Shift+A invert selection (Dolphin).
+pub(crate) fn select_all(w: &mut FmWin, invert: bool) {
+    use windows::Win32::UI::Shell::{IFolderView, SVGIO_ALLVIEW, SVSI_DESELECT, SVSI_SELECT};
+    let Some(fv) = fm_active(w).and_then(|t| fm_current_view(t)).and_then(|sv| sv.cast::<IFolderView2>().ok()) else {
+        return;
+    };
+    let fv1: IFolderView = fv.clone().into();
+    // SAFETY: active view owned by the UI thread.
+    unsafe {
+        let n = fv1.ItemCount(SVGIO_ALLVIEW).unwrap_or(0).max(0) as usize;
+        let mut sel = vec![false; n];
+        if invert {
+            let mut i = -1;
+            while let Ok(k) = fv.GetSelectedItem(i + 1) {
+                if k < 0 || k as usize >= n || k <= i {
+                    break;
+                }
+                sel[k as usize] = true;
+                i = k;
+            }
+        }
+        for (i, s) in sel.iter().enumerate() {
+            let on = !*s;
+            let _ = fv1.SelectItem(i as i32, if on { SVSI_SELECT.0 as u32 } else { SVSI_DESELECT.0 as u32 });
+        }
+    }
+}
+
+/// Ctrl+H: show/hide hidden files (the same Windows setting as Explorer's
+/// View > Show > Hidden items), then refresh all tabs.
+pub(crate) fn toggle_hidden(w: &mut FmWin) {
+    use windows::Win32::UI::Shell::{SHGetSetSettings, SHELLSTATEA, SSF_SHOWALLOBJECTS};
+    let mut ss = SHELLSTATEA::default();
+    // SAFETY: local struct; only the fShowAllObjects bit (bit 0) is read/written.
+    let on = unsafe {
+        SHGetSetSettings(Some(&mut ss), SSF_SHOWALLOBJECTS, false);
+        let on = ss._bitfield1 & 1 == 0;
+        ss._bitfield1 = (ss._bitfield1 & !1) | on as i32;
+        SHGetSetSettings(Some(&mut ss), SSF_SHOWALLOBJECTS, true);
+        on
+    };
+    for t in w.tab.iter() {
+        if let Some(sv) = fm_current_view(t) {
+            // SAFETY: view owned by the UI thread.
+            let _ = unsafe { sv.Refresh() };
+        }
+    }
+    fm_status(w, if on { "Hidden items shown · Ctrl+H to hide" } else { "Hidden items hidden" }, false);
+}

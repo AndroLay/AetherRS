@@ -8,15 +8,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::System::Com::StructuredStorage::{
-    PropVariantClear, PropVariantToStringAlloc, PropVariantToUInt32WithDefault,
-};
 use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 use windows::core::HSTRING;
 
-use aether_shell_core::media_meta::key;
-use crate::files::props::{stars_of, store};
+use crate::files::props::read_meta;
 use crate::files::state::FmWin;
 use crate::files::win::selection_paths;
 
@@ -205,32 +200,6 @@ pub(crate) fn sel_label(w: &FmWin) -> Option<String> {
 pub(crate) fn meta_invalidate(w: &mut FmWin) {
     w.ops.sel_key = 0;
     sel_changed(w);
-}
-
-/// Read (star rating, tag text "a; b") of one file.
-pub(crate) fn read_meta(p: &Path) -> (u32, String) {
-    let Some(s) = store(p, false) else { return (0, String::new()) };
-    let mut stars = 0;
-    let mut tags = String::new();
-    // SAFETY: the PROPVARIANT is cleared after reading; the string is freed with CoTaskMemFree.
-    unsafe {
-        if let Some(k) = key("System.Rating") {
-            if let Ok(mut v) = s.GetValue(&k) {
-                stars = stars_of(PropVariantToUInt32WithDefault(&v, 0));
-                let _ = PropVariantClear(&mut v);
-            }
-        }
-        if let Some(k) = key("System.Keywords") {
-            if let Ok(mut v) = s.GetValue(&k) {
-                if let Ok(p) = PropVariantToStringAlloc(&v) {
-                    tags = p.to_string().unwrap_or_default();
-                    CoTaskMemFree(Some(p.0 as *const _));
-                }
-                let _ = PropVariantClear(&mut v);
-            }
-        }
-    }
-    (stars, tags)
 }
 
 /// Rating/tag text for the status bar (one selected file).

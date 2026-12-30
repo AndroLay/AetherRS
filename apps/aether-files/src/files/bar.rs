@@ -222,18 +222,18 @@ pub(crate) fn fm_run_verb(w: &mut FmWin, background: bool, verb: &[u16]) {
     }
     if !background && verb_s.eq_ignore_ascii_case("delete") && !crate::files::win::in_recycle_bin(w) {
         let shift = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT.0 as i32) } < 0;
-        crate::files::ops::delete_selection(w, shift);
+        crate::files::ops::delete::delete_selection(w, shift);
         return;
     }
     let in_bin = crate::files::win::in_recycle_bin(w);
     if !background && !in_bin && matches!(verb_s.as_str(), "cut" | "copy") {
-        let ok = crate::files::ops::to_clipboard(w, verb_s == "cut");
+        let ok = crate::files::ops::transfer::to_clipboard(w, verb_s == "cut");
         fm_status(w, if ok { "" } else { "Select an item first" }, !ok);
         return;
     }
     if !background && verb_s == "rename" {
-        if !crate::files::ops::rename_begin(w) {
-            crate::files::ops::rename_focused(w);
+        if !crate::files::ops::rename::rename_begin(w) {
+            crate::files::ops::rename::rename_focused(w);
         }
         return;
     }
@@ -247,7 +247,7 @@ pub(crate) fn fm_run_verb(w: &mut FmWin, background: bool, verb: &[u16]) {
         };
         if let Some(what) = what {
             if verb_s != "properties" {
-                crate::files::ops::mark_shell_op();
+                crate::files::ops::undo::mark_shell_op();
             }
             if aether_shell_core::foreign_menu::verb(what, &verb_s) {
                 fm_status(w, "", false);
@@ -257,7 +257,7 @@ pub(crate) fn fm_run_verb(w: &mut FmWin, background: bool, verb: &[u16]) {
     }
     // Non-mutating verbs (cut/copy/properties/undelete) must not invalidate newer entries on the undo stack.
     if !matches!(verb_s.to_ascii_lowercase().as_str(), "copy" | "cut" | "properties" | "undelete") {
-        crate::files::ops::mark_shell_op();
+        crate::files::ops::undo::mark_shell_op();
     }
     let Some(sv) = fm_active(w).and_then(|t| fm_current_view(t)) else {
         return;
@@ -384,10 +384,10 @@ pub(crate) fn fm_refresh_theme(w: &mut FmWin) {
     }
     let (r, g, b) = crate::app_frame::adaptive_accent(w.dark);
     w.accent = COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16));
-    crate::files::sidebar::set_theme(w.sidebar, w.dark, w.accent);
+    crate::files::places::sidebar::set_theme(w.sidebar, w.dark, w.accent);
     crate::files::details::set_theme(w.details_pane, w.dark, w.accent);
     crate::files::search_view::set_theme(w.h, w.dark, w.accent);
-    crate::files::thispc::set_theme(w.h, w.dark, w.accent);
+    crate::files::places::this_pc::set_theme(w.h, w.dark, w.accent);
     let dark_attr = BOOL(w.dark as i32);
     let corner: u32 = if aether_core::corners::part() == 0 { 1 } else { 0 };
     let cap = chrome::caption_color(w.dark);
@@ -509,8 +509,8 @@ pub(crate) fn fm_init_bar(w: &mut FmWin) {
         }
     }
 
-    w.sidebar = crate::files::sidebar::create(w.h, w.dark, w.accent);
-    crate::files::navdrop::register(w.h, false);
+    w.sidebar = crate::files::places::sidebar::create(w.h, w.dark, w.accent);
+    crate::files::places::drop::register(w.h, false);
     w.details_pane = crate::files::details::create(w.h, w.dark, w.accent);
 
     unsafe {

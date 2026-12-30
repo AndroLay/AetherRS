@@ -17,7 +17,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, TrackMouse
 use windows::Win32::UI::Shell::{FOLDERID_ComputerFolder, ILIsEqual, SHGetKnownFolderIDList};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::files::{chrome, sidebar};
+use crate::files::chrome;
+use crate::files::places::tree;
 use crate::files::state::{FmWin, Node};
 
 const CLASS: PCWSTR = w!("AetherRSFilesThisPC");
@@ -167,7 +168,7 @@ fn load(h: HWND) {
         // SAFETY: COM for this thread only.
         unsafe {
             let com = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED).is_ok();
-            if let Err(list) = LISTS.post_raw(h, MSG_ITEMS, 0, sidebar::places()) {
+            if let Err(list) = LISTS.post_raw(h, MSG_ITEMS, 0, tree::places()) {
                 free_icons(&list);
             }
             if com {

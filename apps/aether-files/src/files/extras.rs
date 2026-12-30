@@ -104,7 +104,7 @@ pub(crate) fn new_menu(w: &mut FmWin, anchor: RECT) {
     let cm: Option<IContextMenu> =
         unsafe { CoCreateInstance(&CLSID_NewMenu, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }.ok();
     let Some(cm) = cm else {
-        crate::files::ops::new_folder(w);
+        crate::files::ops::create::new_folder(w);
         return;
     };
     if let Ok(init) = cm.cast::<IShellExtInit>() {
@@ -191,7 +191,7 @@ pub(crate) fn new_menu(w: &mut FmWin, anchor: RECT) {
                             })
                             .collect();
                         if !created.is_empty() {
-                            crate::files::ops::record_transfer(false, created);
+                            crate::files::ops::undo::record_transfer(false, created);
                         }
                     }
                 }
@@ -205,7 +205,7 @@ pub(crate) fn new_menu(w: &mut FmWin, anchor: RECT) {
         let _ = unsafe { s.SetSite(None::<&windows::core::IUnknown>) };
     }
     if !done && target.is_none() {
-        crate::files::ops::new_folder(w);
+        crate::files::ops::create::new_folder(w);
     }
 }
 
@@ -760,7 +760,7 @@ const IMAGE_EXTS: [&str; 9] = ["jpg", "jpeg", "png", "bmp", "gif", "tif", "tiff"
 /// first, or fall back to DefView's built-in "Undo" command (SFVIDM_EDIT_UNDO).
 pub(crate) fn undo(w: &mut FmWin) {
     use windows::Win32::System::Ole::IOleWindow;
-    if crate::files::ops::undo_tracked(w) {
+    if crate::files::ops::undo::undo_tracked(w) {
         return;
     }
     let Some(sv) = fm_active(w).and_then(|t| fm_current_view(t)) else { return };
@@ -807,11 +807,11 @@ fn recycle_cmd(w: &mut FmWin, id: i64) -> bool {
     match id {
         60 => crate::files::bar::fm_run_verb(w, false, &to_wide("undelete")),
         61 => {
-            crate::files::ops::select_all(w, false);
+            crate::files::view::options::select_all(w, false);
             crate::files::bar::fm_run_verb(w, false, &to_wide("undelete"));
         }
         62 => {
-            crate::files::ops::mark_shell_op();
+            crate::files::ops::undo::mark_shell_op();
             // SAFETY: w.h is our window; null root = every drive. Windows shows its own confirmation and progress.
             let _ = unsafe { windows::Win32::UI::Shell::SHEmptyRecycleBinW(Some(w.h), PCWSTR::null(), 0) };
             crate::files::nav::refresh::fm_nav_refresh(w);
@@ -909,10 +909,10 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
         return;
     };
     match id {
-        1 => crate::files::ops::toggle_pin(w),
+        1 => crate::files::places::pins::toggle_pin(w),
         47 => crate::files::flat::start(w),
         48 => crate::files::split::toggle(w),
-        49 => crate::files::ops::duplicate(w),
+        49 => crate::files::ops::create::duplicate(w),
         50 => crate::files::view::options::toggle_fullscreen(w),
         59 => ask_guide(w.h),
         51 => {
@@ -932,7 +932,7 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
             crate::files::bar::fm_run_verb(w, bg, &crate::wide::to_wide("properties"));
         }
         11 => folder_options(w),
-        12 | 13 => crate::files::navdrop::network_drive_dialog(w.h, id == 12),
+        12 | 13 => crate::files::places::drop::network_drive_dialog(w.h, id == 12),
         60..=63 => {
             recycle_cmd(w, id as i64);
         }
@@ -997,7 +997,7 @@ pub(crate) fn tags_menu(w: &mut FmWin, anchor: RECT) {
         for p in &sel {
             let _ = crate::files::tags::toggle_tag(tag_name, std::path::Path::new(p));
         }
-        crate::files::sidebar::refresh_drives(w.sidebar);
+        crate::files::places::sidebar::refresh_drives(w.sidebar);
         crate::files::nav::refresh::fm_refresh_selection(w);
     } else if id == 201 {
         if let Some(name) = crate::app_frame::prompt_text(w.h, "New Custom Tag", "Enter tag name:", "") {
@@ -1006,12 +1006,12 @@ pub(crate) fn tags_menu(w: &mut FmWin, anchor: RECT) {
                 for p in &sel {
                     let _ = crate::files::tags::add_custom_tag(name, std::path::Path::new(p));
                 }
-                crate::files::sidebar::refresh_drives(w.sidebar);
+                crate::files::places::sidebar::refresh_drives(w.sidebar);
                 crate::files::nav::refresh::fm_refresh_selection(w);
             }
         }
     } else if id == 203 {
-        crate::files::tags::show_manager(w.h);
+        crate::files::tag_manager::show_manager(w.h);
     } else if id == 204 {
         let next = !crate::files::tags::highlights_enabled();
         crate::files::tags::set_highlights_enabled(next);

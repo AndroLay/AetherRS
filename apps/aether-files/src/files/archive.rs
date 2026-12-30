@@ -181,7 +181,7 @@ pub fn compress(kind: Kind, items: Vec<PathBuf>, say: impl Fn(String, bool) + Se
         [one] => one.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
         _ => Some(name_of(&base)).filter(|n| !n.is_empty()).unwrap_or_else(|| "Archive".into()),
     };
-    let out = super::ops::free_name(&base, &title, kind.ending());
+    let out = crate::files::ops::create::free_name(&base, &title, kind.ending());
     let done = format!("Compressed to {}", name_of(&out));
     begin(
         "Compressing",
@@ -200,7 +200,7 @@ pub fn compress(kind: Kind, items: Vec<PathBuf>, say: impl Fn(String, bool) + Se
 /// Unpack into a user-chosen destination folder (Part G1 "Extract to...").
 pub fn extract_to(from: PathBuf, dest_parent: PathBuf, say: impl Fn(String, bool) + Send + Sync + 'static) {
     let name = name_of(&from);
-    let to = super::ops::free_name(&dest_parent, stem(&name).unwrap_or(&name), "");
+    let to = crate::files::ops::create::free_name(&dest_parent, stem(&name).unwrap_or(&name), "");
     let done = format!("Extracted to {}", to.display());
     begin(
         "Extracting",
@@ -220,7 +220,7 @@ pub fn extract_to(from: PathBuf, dest_parent: PathBuf, say: impl Fn(String, bool
 pub fn extract(from: PathBuf, say: impl Fn(String, bool) + Send + Sync + 'static) {
     let Some(base) = from.parent().map(Path::to_path_buf) else { return };
     let name = name_of(&from);
-    let to = super::ops::free_name(&base, stem(&name).unwrap_or(&name), "");
+    let to = crate::files::ops::create::free_name(&base, stem(&name).unwrap_or(&name), "");
     let done = format!("Extracted to {}", name_of(&to));
     begin(
         "Extracting",
