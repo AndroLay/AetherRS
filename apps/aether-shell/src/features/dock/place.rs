@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use windows::Win32::Foundation::RECT;
 use aether_shell_rt::bar::{
-    G_COUNT, G_LEFT, G_NOTE, G_TRAY, HOT, ITEMS, IT_CLOCK, IT_MEDIA_MAIN, MARGIN_B, MODE_CLASSIC, MODE_SEGMENTED,
+    G_COUNT, G_LEFT, G_NOTE, G_TRAY, HOT, ITEMS, IT_CLOCK, IT_MEDIA_MAIN, IT_SPEED, IT_STAT, IT_WEATHER, MARGIN_B, MODE_CLASSIC, MODE_SEGMENTED,
     NBOTTOM, NITEMS, PILLS, P_CLOCK, P_MEDIA, items_ensure, pills_ensure,
 };
 use aether_shell_rt::clock::{DATE, TIME, TZ};
@@ -93,7 +93,21 @@ fn place_upper(mon: RECT) {
         (p.x, p.y, p.w, p.ht, p.want) = (mon.left + gap, mon.top + gap, w, crate::features::bar_place::slim_h(), true);
     }
     place_group(aether_shell_rt::bar::G_TITLE, 2, sf(8.0));
-    let tray: f32 = ITEMS.borrow().iter().take(NITEMS.get().max(0) as usize).filter(|i| i.group == G_TRAY).map(|i| i.w).sum();
+    // On a narrow screen what only informs stays away until there is room again, or it would lie below the notch.
+    let room = if aether_shell_rt::prefs::NOTCH_ON.get() && aether_shell_rt::notch::in_bar() { w as f32 / 2.0 - sf(110.0) } else { w as f32 } - sf(8.0);
+    let n = NITEMS.get().max(0) as usize;
+    let mut items = ITEMS.borrow_mut();
+    let mut tray: f32 = items.iter().take(n).filter(|i| i.group == G_TRAY).map(|i| i.w).sum();
+    for ty in [IT_SPEED, IT_STAT, IT_WEATHER] {
+        if tray <= room {
+            break;
+        }
+        for it in items.iter_mut().take(n).filter(|i| i.group == G_TRAY && i.ty == ty) {
+            (it.group, it.pill) = (-1, -1);
+            tray -= it.w;
+        }
+    }
+    drop(items);
     place_group(G_TRAY, 2, w as f32 - sf(8.0) - tray);
 }
 

@@ -91,7 +91,7 @@ pub(super) fn nt_hanging(rt: &ID2D1DCRenderTarget, w: f32, h: f32, rad: f32, ear
 }
 
 /// The notch lies in the upper bar of "Top bar and dock".
-fn in_bar() -> bool {
+pub fn in_bar() -> bool {
     crate::prefs::NOTCH_SHAPE.get() == INLINE && MODE.get() == crate::bar::MODE_SPLIT
 }
 
