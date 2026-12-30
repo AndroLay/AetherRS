@@ -801,7 +801,7 @@ pub fn run_action(a: Act) -> String {
                             ("barzoom_radius", "26"),
                             ("barzoom_curve", "0"),
                             ("barzoom_speed", "100"),
-                            ("barzoom_lift", "10"),
+                            ("barzoom_lift", "0"),
                             ("barzoom_neighbor", "100"),
                             ("barzoom_len", "1"),
                             ("barzoom_sens", "100"),

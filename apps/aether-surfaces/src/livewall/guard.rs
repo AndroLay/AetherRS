@@ -117,12 +117,16 @@ pub fn still_changed() {
     }
 }
 
-fn hang_stills(v: &mut Vec<Window>) {
+fn hang_stills(v: &mut Vec<Window>, wish: &Wish) {
     v.clear();
     if let Ok(mut s) = STILLS.lock() {
         s.clear();
     }
-    let Some(parent) = (file().is_file() || legacy_bmp_file().is_file()).then(place).flatten() else { return };
+    // The picture on the disk can be of another wallpaper; that one would flash up first.
+    if place_key().as_deref() != Some(wish.key().as_str()) {
+        return;
+    }
+    let Some(parent) = (file().is_file() || legacy_bmp_file().is_file()).then(shared_place).flatten() else { return };
     for (l, t, r, b) in screens() {
         let mut at = [POINT { x: l, y: t }];
         // SAFETY: the parent belongs to the desktop, as in `hang`.
@@ -202,6 +206,9 @@ impl Calendar {
     }
 }
 
+/// How the guard ended: it was switched off. Somebody may have switched it on again meanwhile.
+pub const OFF: i32 = 2;
+
 pub fn run() -> windows::core::Result<i32> {
     let mut wish = Wish::read();
     let mut stills: Vec<Window> = Vec::new();
@@ -212,6 +219,9 @@ pub fn run() -> windows::core::Result<i32> {
     let mut preparer: Option<Child> = None;
     // Something else was chosen: it is shown once, even while the desktop is covered.
     let mut must = true;
+    // The player ended again and again: nothing is tried until something else is chosen.
+    let mut failed = false;
+    let mut missing_look = Instant::now();
     let mut others = Instant::now();
     let mut without_shell: Option<Instant> = None;
     let mut calendar = Calendar { since: Instant::now(), part: Calendar::now() };
@@ -233,7 +243,7 @@ pub fn run() -> windows::core::Result<i32> {
         if WOKE.swap(false, Relaxed) {
             // After sleep/wake, rebuild still windows if WorkerW/monitors changed and nudge player recovery.
             if !hang_well(&stills) {
-                hang_stills(&mut stills);
+                hang_stills(&mut stills, &wish);
             }
             if let Some(h) = player_window() {
                 let _ = unsafe { PostMessageW(Some(h), M_SETTINGS.load(Relaxed), WPARAM(0), LPARAM(0)) };
@@ -244,10 +254,11 @@ pub fn run() -> windows::core::Result<i32> {
             let new = Wish::read();
             if !new.on {
                 log("live wallpaper: switched off");
-                break 0;
+                break OFF;
             }
-            must |= new.scene != wish.scene || new.chosen != wish.chosen || new.perf != wish.perf;
-            if new.scene != wish.scene || new.chosen != wish.chosen || new.perf != wish.perf {
+            if new.scene != wish.scene || new.chosen != wish.chosen || new.perf != wish.perf || new.missing != wish.missing {
+                must = true;
+                failed = false;
                 backoff.reset();
             }
             wish = new;
@@ -256,6 +267,21 @@ pub fn run() -> windows::core::Result<i32> {
                 let _ = unsafe { PostMessageW(Some(h), M_SETTINGS.load(Relaxed), WPARAM(0), LPARAM(0)) };
             }
             NUDGE.store(true, Relaxed);
+        }
+        if wish.missing {
+            // The video is not there; it may be on a drive that is plugged in later.
+            if !stills.is_empty() || player.is_some() {
+                stop(&mut player);
+                stills.clear();
+                if let Ok(mut s) = STILLS.lock() {
+                    s.clear();
+                }
+            }
+            tell(State::Missing);
+            if missing_look.elapsed() >= Duration::from_secs(5) {
+                missing_look = Instant::now();
+                AGAIN.store(!Wish::read().missing, Relaxed);
+            }
         }
         if calendar.turn() {
             AGAIN.store(true, Relaxed);
@@ -270,7 +296,7 @@ pub fn run() -> windows::core::Result<i32> {
                     must = false;
                     backoff.reset();
                 }
-                Some(0) => break 0,
+                Some(0) if !Wish::read().on => break OFF,
                 other => {
                     // Keep the guard's last-frame still visible (zero black flash) and auto-recover
                     // the player with bounded backoff instead of killing live wallpaper permanently.
@@ -284,7 +310,8 @@ pub fn run() -> windows::core::Result<i32> {
                             log(&format!(
                                 "live wallpaper: player exited repeatedly ({other:?}); keeping last still frame until settings change"
                             ));
-                            break 1;
+                            failed = true;
+                            tell(State::Failed);
                         }
                     }
                 }
@@ -306,10 +333,11 @@ pub fn run() -> windows::core::Result<i32> {
         }
         if let Some(n) = guest().map(|p| format!("another program ({p})")).or_else(|| known.then(another).flatten()) {
             log(&format!("live wallpaper: {n} shows a wallpaper; it gets the desktop"));
+            tell(State::Other);
             break 0;
         }
-        if !hang_well(&stills) {
-            hang_stills(&mut stills);
+        if !wish.missing && !hang_well(&stills) {
+            hang_stills(&mut stills, &wish);
         }
         // Never run `--prepare` concurrently with `--play`: only transcode an oversized video while
         // the player is resting (zero concurrent 4K decode+encode RAM spike!).
@@ -329,6 +357,8 @@ pub fn run() -> windows::core::Result<i32> {
             }
         }
         let want_play = !SUSPENDED.load(Relaxed)
+            && !wish.missing
+            && !failed
             && backoff.can_start(guard_begun.elapsed().as_secs())
             && (must || (!wish.paused && rest::rest_with(&look(), wish.battery, wish.pause_mode).is_none()));
         if player.is_none() && want_play {

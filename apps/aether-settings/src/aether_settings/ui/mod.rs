@@ -311,6 +311,10 @@ struct App {
     /// Settings > Background: the pictures, and which one is on the desktop.
     gallery: Vec<std::path::PathBuf>,
     videos: Vec<std::path::PathBuf>,
+    /// Those of them whose file is not there.
+    videos_gone: Vec<std::path::PathBuf>,
+    /// What the live wallpaper is doing, as it was last looked at.
+    live_note: Option<&'static str>,
     /// The networks and Bluetooth devices around, while their page is open.
     near: nearby::Near,
     /// What Bluetooth said last.

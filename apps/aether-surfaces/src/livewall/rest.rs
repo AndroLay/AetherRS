@@ -67,8 +67,7 @@ impl PerfMode {
         let c = chosen_fps.clamp(10, 60);
         match self {
             Self::RamEfficient => c.min(24),
-            Self::Balanced => c.min(30),
-            Self::GpuAccelerated => c,
+            Self::Balanced | Self::GpuAccelerated => c,
         }
     }
 
@@ -97,7 +96,7 @@ impl PerfMode {
         }
         match self {
             Self::RamEfficient => Duration::from_secs(6),
-            Self::Balanced => Duration::from_secs(18),
+            Self::Balanced => Duration::from_secs(45),
             Self::GpuAccelerated => Duration::from_secs(60),
         }
     }

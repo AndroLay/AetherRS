@@ -126,6 +126,14 @@ impl Library {
         self.all.retain(|o| !same(&o.path, p));
     }
 
+    /// The file was moved: it keeps its place and its group.
+    pub fn moved(&mut self, old: &Path, new: &Path) {
+        self.all.retain(|o| !same(&o.path, new) || same(&o.path, old));
+        if let Some(o) = self.all.iter_mut().find(|o| same(&o.path, old)) {
+            o.path = new.to_path_buf();
+        }
+    }
+
     pub fn rename(&mut self, old: &str, new: &str) {
         let new = clean(new);
         if new.is_empty() {

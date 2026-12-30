@@ -18,12 +18,33 @@ fn chosen_again() {
     }
 }
 
+/// Its window while it runs.
+pub fn running() -> Option<HWND> {
+    // SAFETY: a question for a window's name.
+    unsafe { FindWindowW(w!("AetherRSWall"), w!("AetherRS live wallpaper")) }.ok().filter(|h| !h.0.is_null())
+}
+
+/// Say once that the chosen video is gone: without it nothing moves, and the reason can't be seen on the desktop.
+fn tell_missing() {
+    static TOLD: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    let ini = aether_core::ini::IniStore::new();
+    let get = |k: &str| ini.get("livewall", k).unwrap_or_default().trim().to_string();
+    let file = get("file");
+    let gone = get("on") == "1" && get("what") == "video" && !file.is_empty() && !std::path::Path::new(&file).is_file();
+    let now = if gone { file } else { String::new() };
+    let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    if *told != now && gone {
+        let name: String = now.rsplit('\\').next().unwrap_or(&now).chars().take(40).collect();
+        super::hotkeys::hk_toast(&format!("Live wallpaper: the video was not found: {name}"), 0xE7BA);
+    }
+    *told = now;
+}
+
 /// At the start of the shell and after every change of the settings.
 pub fn sync() {
     chosen_again();
-    // SAFETY: a question for a window's name.
-    let running = unsafe { FindWindowW(w!("AetherRSWall"), w!("AetherRS live wallpaper")) }.ok().filter(|h| !h.0.is_null());
-    if let Some(h) = running {
+    tell_missing();
+    if let Some(h) = running() {
         // SAFETY: a message without data.
         let _ = unsafe { PostMessageW(Some(h), WM_AETHER_SETTINGS.get(), WPARAM(0), LPARAM(0)) };
         return;

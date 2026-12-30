@@ -1204,7 +1204,7 @@ fn all_pages() -> Vec<Page> {
                     .i('\u{E71E}')
                     .g("Dock magnification")
                     .req("shell", "barzoom", "!0", "1"),
-                item("shell", "barzoom_lift", "Vertical lift", "How far magnified icons rise outward from the Dock edge", Kind::Slider { def: 10, min: 0, max: 24, unit: "px" })
+                item("shell", "barzoom_lift", "Vertical lift", "How far magnified icons rise outward from the Dock edge", Kind::Slider { def: 0, min: 0, max: 24, unit: "px" })
                     .i('\u{E74A}')
                     .g("Dock magnification")
                     .req("shell", "barzoom", "!0", "1"),

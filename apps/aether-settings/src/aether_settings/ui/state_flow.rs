@@ -1623,7 +1623,7 @@ impl App {
                     ("barzoom_radius", "26"),
                     ("barzoom_curve", "0"),
                     ("barzoom_speed", "100"),
-                    ("barzoom_lift", "10"),
+                    ("barzoom_lift", "0"),
                     ("barzoom_neighbor", "100"),
                     ("barzoom_len", "1"),
                     ("barzoom_sens", "100"),
@@ -2262,6 +2262,7 @@ impl App {
         let next_videos = model::videos();
         let changed = next_gallery != self.gallery || next_in_use != self.in_use || next_videos != self.videos;
         self.videos = next_videos;
+        self.look_for_videos();
         if forget_thumbs || changed {
             if forget_thumbs {
                 self.thumbs.forget();

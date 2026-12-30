@@ -1251,11 +1251,9 @@ impl App {
         let (top, cy) = (bottom - high, bottom - high * 0.5);
         // Live interactive Dock Magnification computation for the preview Dock (Zero config writes).
         let zm = self.val("barzoom", "1").parse::<i32>().unwrap_or(1).clamp(0, 2);
-        let zm_max = self.val("barzoom_max", "160").parse::<f32>().unwrap_or(160.0).clamp(110.0, 200.0);
-        let zm_rad = self.val("barzoom_radius", "26").parse::<f32>().unwrap_or(26.0).clamp(15.0, 40.0) / 10.0;
-        let zm_curve = self.val("barzoom_curve", "0").parse::<i32>().unwrap_or(0).clamp(0, 2);
-        let zm_lift = self.val("barzoom_lift", "10").parse::<f32>().unwrap_or(10.0).clamp(0.0, 24.0);
-        let zm_nb = self.val("barzoom_neighbor", "100").parse::<f32>().unwrap_or(100.0).clamp(20.0, 100.0) / 100.0;
+        let num = |key: &str, usual: f32, low: f32, high: f32| self.val(key, "").parse::<f32>().unwrap_or(usual).clamp(low, high);
+        let zm_max = num("barzoom_max", 160.0, 110.0, 200.0);
+        let zm_lift = num("barzoom_lift", 0.0, 0.0, 24.0);
         let zm_dyn = zm == 2 && self.val("barzoom_len", "1") != "0";
 
         let base_x_apps = match mode.as_str() {
@@ -1289,41 +1287,20 @@ impl App {
                         mag_scales[best as usize] = 1.0 + subtle_peak;
                     }
                 } else {
-                    // Full magnification with live curve, radius, neighbor scaling, and Fixed/Dynamic length.
-                    let peak = ((zm_max - 100.0) / 100.0).clamp(0.10, 1.0);
-                    let radius = step * zm_rad;
-                    let mut extras = [0.0f32; 5];
-                    for i in 0..5 {
-                        let icx = base_x_apps + step * (i as f32 + 0.5);
-                        let d = (icx - px).abs();
-                        if d < radius {
-                            let t = (d / radius).clamp(0.0, 1.0);
-                            let mut w = match zm_curve {
-                                1 => {
-                                    let raw = (-4.5 * t * t).exp();
-                                    let edge = (-4.5_f32).exp();
-                                    ((raw - edge) / (1.0 - edge)).clamp(0.0, 1.0)
-                                }
-                                2 => (1.0 - t).max(0.0),
-                                _ => (std::f32::consts::FRAC_PI_2 * t).cos().powi(2),
-                            };
-                            if d > step * 0.45 {
-                                let blend = ((d - step * 0.45) / (step * 0.55)).clamp(0.0, 1.0);
-                                w *= 1.0 - blend * (1.0 - zm_nb);
-                            }
-                            let b = peak * w;
-                            mag_scales[i] = 1.0 + b;
-                            if zm_dyn {
-                                extras[i] = icon * b * 0.85;
-                                mag_extra_w += extras[i];
-                            }
-                        }
-                    }
-                    if zm_dyn && mag_extra_w > 0.1 {
-                        let mut acc = -mag_extra_w * 0.5;
-                        for i in 0..5 {
-                            mag_shifts[i] = acc + extras[i] * 0.5;
-                            acc += extras[i];
+                    // The same rules as on the real dock.
+                    use aether_schema::dock_wave::{Cell, Spread, Wave};
+                    let wave = Wave {
+                        peak: (zm_max - 100.0) / 100.0,
+                        reach: num("barzoom_radius", 26.0, 15.0, 40.0) / 10.0,
+                        curve: num("barzoom_curve", 0.0, 0.0, 2.0) as i32,
+                        beside: num("barzoom_neighbor", 100.0, 20.0, 100.0) / 100.0,
+                    };
+                    let cells = (0..5).map(|i| Cell { at: base_x_apps + step * i as f32, len: step, grows: true }).collect();
+                    for (i, g) in Spread::new(cells, px, step, &wave).grown().enumerate() {
+                        mag_scales[i] = 1.0 + g.by;
+                        if zm_dyn {
+                            mag_extra_w += step * g.by;
+                            mag_shifts[i] = g.at + g.len * 0.5 - (base_x_apps + step * (i as f32 + 0.5));
                         }
                     }
                 }
@@ -1673,6 +1650,7 @@ impl App {
             Kind::LiveChoice { id: model::LiveChoiceId::PowerPlan, .. } => {
                 model::battery_text().map_or_else(|| it.desc.to_string(), |b| format!("Battery: {b}"))
             }
+            Kind::Toggle { .. } if it.sec == "livewall" && it.key == "on" => self.live_note.unwrap_or(it.desc).to_string(),
             Kind::LiveToggle(sw) if model::locked(sw) => "Your organization or this PC's administrator decides this".to_string(),
             Kind::Action(model::Act::UpdWindowsCheck) => {
                 let restart = crate::updates::pending::ready();
@@ -2220,6 +2198,12 @@ impl App {
                 Some(s) => cv.cover(s.id, &s.px, s.w, s.h, r, 9.0),
                 None => self.fill(r, 9.0, p.field),
             }
+            let gone = films && self.videos_gone.contains(file);
+            if gone {
+                self.fill(r, 9.0, alpha(p.field, 0.78));
+                let mid = (r.left + r.right) * 0.5;
+                self.text("\u{E7BA}", &self.fonts.icon, rf(mid - 14.0, r.top + 6.0, mid + 14.0, r.bottom - 36.0), p.bad);
+            }
             if films {
                 // Which video this is: its name, and how long and large it is.
                 let c = rgb(243, 244, 250);
@@ -2227,7 +2211,8 @@ impl App {
                 let _own = crate::lang::raw();
                 let name = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 self.text(&name, &self.fonts.small, rf(r.left + 8.0, r.bottom - 35.0, r.right - 6.0, r.bottom - 19.0), c);
-                self.text(small.as_ref().map_or("", |s| &s.note), &self.fonts.small, rf(r.left + 8.0, r.bottom - 19.0, r.right - 6.0, r.bottom - 2.0), alpha(c, 0.75));
+                drop(_own);
+                self.text(if gone { "File not found" } else { small.as_ref().map_or("", |s| &s.note) }, &self.fonts.small, rf(r.left + 8.0, r.bottom - 19.0, r.right - 6.0, r.bottom - 2.0), alpha(c, 0.75));
             }
             let warm = self.heat(Hit::Opt(e, o));
             if if films { model::video_in_use(file) } else { self.in_use == Some(o) } {
@@ -2257,9 +2242,16 @@ impl App {
         Some((of, self.shelf(kind).get(o)?.clone()))
     }
 
+    /// Which videos are gone. Not asked while drawing: a drive in the network can take its time.
+    fn look_for_videos(&mut self) {
+        self.videos_gone = self.videos.iter().filter(|p| !p.is_file()).cloned().collect();
+    }
+
     /// The Background page was opened, or another picture is on the desktop.
     fn background_opened(&mut self) {
         self.videos = model::videos();
+        self.look_for_videos();
+        self.live_note = model::gallery::live_text();
         self.gallery = model::gallery();
         self.in_use = self.gallery.iter().position(|p| model::in_use(p));
     }

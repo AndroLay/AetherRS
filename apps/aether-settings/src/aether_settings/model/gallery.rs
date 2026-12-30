@@ -119,10 +119,11 @@ fn shown_group() -> String {
     Store::new().get("background", "group").filter(|g| !g.starts_with('*')).unwrap_or_default()
 }
 
-/// Videos for the live wallpaper: the collection, and the one that is used.
+/// Videos for the live wallpaper: the collection, and the one that is used. Also those whose file is gone, so that the
+/// user sees what happened to them.
 pub fn videos() -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = Library::load(Of::Videos).all.into_iter().map(|o| o.path).filter(|p| p.is_file()).collect();
-    let now = Store::new().get("livewall", "file").map(PathBuf::from).filter(|p| p.is_file());
+    let mut v: Vec<PathBuf> = Library::load(Of::Videos).all.into_iter().map(|o| o.path).collect();
+    let now = Store::new().get("livewall", "file").map(PathBuf::from).filter(|p| !p.as_os_str().is_empty());
     if let Some(p) = now.filter(|p| !v.iter().any(|x| same(x, p))) {
         v.insert(0, p);
     }
@@ -134,10 +135,40 @@ pub fn video_in_use(p: &Path) -> bool {
     st.get("livewall", "what").as_deref() == Some("video") && st.get("livewall", "file").is_some_and(|f| same(Path::new(&f), p))
 }
 
+/// What the live wallpaper is doing, in words; `None` = it is off.
+pub fn live_text() -> Option<&'static str> {
+    let st = Store::new();
+    let is = |s: &str, k: &str, v: &str| st.get(s, k).is_some_and(|x| x.trim() == v);
+    if !is("livewall", "on", "1") {
+        return None;
+    }
+    if is("shell", "wallpaperapps", "0") {
+        return Some("It can't show: \u{201C}Live wallpaper apps\u{201D} below is off");
+    }
+    if is("livewall", "what", "video") && st.get("livewall", "file").is_none_or(|f| f.trim().is_empty()) {
+        return Some("Choose a video below");
+    }
+    let state = crate::reg::get_string(crate::reg::OUR_KEY, "LiveWallpaperState").unwrap_or_default();
+    Some(match state.as_str() {
+        "moves" => "Playing now",
+        "missing" => "The video was not found. Right-click it below to locate it",
+        "failed" => "This video can't be played. Choose another one",
+        "other" => "Another wallpaper app is using the desktop",
+        "rests:Covered" => "Standing still: a window covers the desktop",
+        "rests:FullScreen" => "Standing still: an app is in full screen",
+        "rests:AppFocused" | "rests:ExplorerFocused" => "Standing still: an app is in use",
+        "rests:Idle" => "Standing still: the PC is not being used",
+        "rests:Battery" => "Standing still: the PC runs on battery",
+        "rests:Saver" => "Standing still: energy saver is on",
+        "rests:Paused" => "Standing still: you paused it",
+        _ => "Turned on",
+    })
+}
+
 /// Show this video behind the icons.
 pub fn use_video(p: &Path) -> String {
     if !p.is_file() {
-        return "This video no longer exists".into();
+        return "The video was not found. Right-click it to locate it".into();
     }
     let (st, name) = (Store::new(), p.to_string_lossy());
     let prev = ["what", "on", "file", "pause"].map(|k| (k, st.get("livewall", k)));
@@ -208,6 +239,7 @@ pub fn menu(owner: windows::Win32::Foundation::HWND, of: Of, p: &Path) -> Option
         Of::Videos => crate::wall_library::PARTS.iter().map(|(k, t, _)| (k.to_string(), crate::lang::tr(t).into_owned())).collect(),
     };
     let here = own.as_ref().map(|o| o.group.clone()).unwrap_or_default();
+    let gone = !p.is_file();
     // SAFETY: menus of our own, taken away at the end.
     let cmd = unsafe {
         let (Ok(m), Ok(sub)) = (CreatePopupMenu(), CreatePopupMenu()) else { return None };
@@ -221,7 +253,11 @@ pub fn menu(owner: windows::Win32::Foundation::HWND, of: Of, p: &Path) -> Option
         let tr = crate::lang::tr;
         add(m, 0, &name, MF_GRAYED);
         line(m);
-        add(m, 1, &tr("Use as background"), MENU_ITEM_FLAGS(0));
+        if gone {
+            add(m, 8, &tr("Locate the file..."), MENU_ITEM_FLAGS(0));
+        } else {
+            add(m, 1, &tr("Use as background"), MENU_ITEM_FLAGS(0));
+        }
         for (i, (k, t)) in groups.iter().enumerate() {
             add(sub, 100 + i, t, if here.eq_ignore_ascii_case(k) { MF_CHECKED } else { MENU_ITEM_FLAGS(0) });
         }
@@ -239,7 +275,9 @@ pub fn menu(owner: windows::Win32::Foundation::HWND, of: Of, p: &Path) -> Option
             add(m, 5, &tr("Remove the group, keep its pictures"), MENU_ITEM_FLAGS(0));
         }
         line(m);
-        add(m, 6, &tr("Show in folder"), MENU_ITEM_FLAGS(0));
+        if !gone {
+            add(m, 6, &tr("Show in folder"), MENU_ITEM_FLAGS(0));
+        }
         if own.is_some() {
             add(m, 7, &tr("Take out of the collection"), MENU_ITEM_FLAGS(0));
         }
@@ -272,7 +310,25 @@ pub fn menu(owner: windows::Win32::Foundation::HWND, of: Of, p: &Path) -> Option
             let _ = aether_shell_core::file_ops::reveal_path(&p);
             return None;
         }
-        7 => l.remove(p),
+        7 => {
+            l.remove(p);
+            // One that is gone would come back into the list as "the one in use".
+            if gone && of == Of::Videos && video_in_use(p) {
+                let st = Store::new();
+                st.set("livewall", "file", None);
+                st.set("livewall", "on", Some("0"));
+                let _ = notify_shell();
+            }
+        }
+        8 => {
+            let spec = crate::media::meta::VIDEO.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";");
+            let new = crate::tools::img::open_file_dialog(owner, &crate::lang::tr("Videos"), &spec)?;
+            l.moved(p, &new);
+            if video_in_use(p) {
+                l.save(of);
+                return Some(use_video(&new));
+            }
+        }
         n => l.put_in(p, &groups.get(n.checked_sub(100)?)?.0),
     }
     Some(if l.save(of) { "Saved".into() } else { "Could not save the setting".to_string() })

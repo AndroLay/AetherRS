@@ -239,6 +239,11 @@ pub(super) fn use_picture(path: &str) {
     crate::reg::set_string(WIN_DESK_KEY, "WallPaper", path);
     crate::reg::set_string(crate::reg::OUR_KEY, "LastWallpaper", path);
     super::gallery::remember(path);
+    // The last choice is the one that is seen: a video would go on playing in front of the picture, or behind it.
+    let st = super::proc_ctrl::Store::new();
+    if st.get("livewall", "on").as_deref() == Some("1") {
+        st.set("livewall", "on", Some("0"));
+    }
     apply_windows_wallpaper(path);
     let _ = notify_shell();
 }

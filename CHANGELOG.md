@@ -10,6 +10,11 @@ All notable changes to **AetherRS** are documented in this file.
 - *Run as administrator* from Start, the taskbar, `Win+X` and `Ctrl+Shift+Enter`: Windows' question comes to the front and the taskbar keeps working meanwhile. A question that waits in the background gets a taskbar button, a failure is reported, and declining no longer asks again for the next terminal.
 - `Ctrl+Shift+Enter` on a program found in Start runs it as administrator.
 - The shell no longer looks at the pointer seven times a second while the mouse rests.
+- **Dock magnification** redrawn from one formula: icons stay sharp up to 200 %, the icon under the pointer no longer drifts, sizes no longer tremble, Start, Search and Task View grow too, and docks at the left and right side magnify as well.
+- **Live wallpaper**: a newly chosen video or picture always replaces the last one, the first and later screens run from one player, playback is paced by the screen instead of a timer, and Settings says why it stands still. A video that is gone is marked *File not found* and can be located again.
+- Right-clicking and dragging on the desktop work while a live wallpaper runs.
+- The notch returns to its place when the taskbar has been at the top, left or right and moves back.
+- *More options* is always there in the right-click menu of apps in Start.
 - The shell can be recorded with Windows' own tracing (`scripts/trace-wakeups.ps1`), without titles or file names.
 
 ## [0.7.1] - 2026-12-28 (public beta)

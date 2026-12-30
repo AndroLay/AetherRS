@@ -41,16 +41,16 @@ static REORDERING: AtomicBool = AtomicBool::new(false);
 /// Throttle Z-order diagnostic logs to avoid spamming `boot.log`.
 static LAST_DIAG_TICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-struct ReorderGuard;
+/// Holds what it was before: moving one window can begin another reordering on the way.
+struct ReorderGuard(bool);
 impl Drop for ReorderGuard {
     fn drop(&mut self) {
-        REORDERING.store(false, Ordering::Release);
+        REORDERING.store(self.0, Ordering::Release);
     }
 }
 
 fn begin_reorder() -> ReorderGuard {
-    REORDERING.store(true, Ordering::Release);
-    ReorderGuard
+    ReorderGuard(REORDERING.swap(true, Ordering::AcqRel))
 }
 
 /// Desired Z-order action for `desk_proc`'s `WM_WINDOWPOSCHANGING`.
@@ -68,7 +68,7 @@ pub enum DeskZ {
 const WM_SPAWN_WORKER: u32 = 0x052C;
 const TIMER_ID: usize = 0x5741;
 const POLL_MS: u32 = 800;
-const POLL_LIVE_MS: u32 = 350;
+const POLL_LIVE_MS: u32 = 1000;
 
 /// Window handles as `isize` (HWND is not Send). UI thread only. The lock is never held across calls that
 /// send messages to the desktop window (its WM_WINDOWPOSCHANGING reads this state).
@@ -386,10 +386,16 @@ unsafe extern "system" fn layer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
     unsafe { DefWindowProcW(h, m, wp, lp) }
 }
 
-fn register_classes() {
+/// The one place that registers "WorkerW": a second registration of the name fails without a word, and its windows
+/// would get this procedure anyway (desktop.rs `desk_move_to_live_worker` puts its own on the window). CS_DBLCLKS and
+/// the arrow are for that desktop.
+pub fn register_classes() {
     for (name, brush) in [(w!("WorkerW"), true), (w!("SHELLDLL_DefView"), false)] {
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS,
+            // SAFETY: a system cursor, never freed.
+            hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
             lpfnWndProc: Some(layer_proc),
             hInstance: HI.get(),
             lpszClassName: name,
@@ -1014,12 +1020,19 @@ fn windows_picture() -> (String, u64, u64) {
 pub fn picture_changed() {
     let new = windows_picture();
     let old = choice().picture.replace(new.clone());
-    if old.is_none_or(|o| o == new) || !wallapps_active() {
+    if old.is_none_or(|o| o == new) || !(wallapps_active() || super::livewall_host::running().is_some()) {
         return;
     }
     // Slideshows and Spotlight change by themselves; nobody chose this picture. 1 = color, 0 = picture.
     let kind = crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers", "BackgroundType").unwrap_or(0);
     if kind > 1 || super::slideshow::slideshow_current().is_some_and(|p| p.eq_ignore_ascii_case(&new.0)) {
+        return;
+    }
+    // AetherRS's own live wallpaper is switched off: it would go on playing behind the picture where nobody sees it.
+    if super::livewall_host::running().is_some() {
+        log("wallpaper: a picture was chosen; AetherRS's live wallpaper is switched off");
+        ini_write("livewall", "on", "0");
+        super::livewall_host::sync();
         return;
     }
     // Wallpaper apps can set a still of their own as Windows' picture, for its colors.

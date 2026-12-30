@@ -724,6 +724,14 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                                 }
                             }
                             "display" => drop(model::quick_state(model::LiveSwitch::Sound)),
+                            "background" => {
+                                let now = model::gallery::live_text();
+                                if now != a.live_note {
+                                    a.live_note = now;
+                                    a.look_for_videos();
+                                    dirty = true;
+                                }
+                            }
                             "storage" => {
                                 static LAST_STORAGE_VER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                                 let sv = model::storage::version();
@@ -1192,6 +1200,8 @@ pub fn run() -> i32 {
                 wallpaper: Wallpaper::default(),
                 gallery: Vec::new(),
                 videos: Vec::new(),
+                videos_gone: Vec::new(),
+                live_note: None,
                 recording: None,
                 in_use: None,
                 thumbs: Default::default(),

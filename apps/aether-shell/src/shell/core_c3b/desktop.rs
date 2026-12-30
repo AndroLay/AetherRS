@@ -107,7 +107,6 @@ const DESK_CLASS_SHELL: PCWSTR = w!("Progman");
 /// Window class of the interim desktop while the UWP host lends the shell-window slot to a hidden Explorer
 /// (uwp_host.rs). Same window procedure and look; a different class so Explorer still creates its own desktop.
 const DESK_CLASS_INTERIM: PCWSTR = w!("AetherRSDesktop");
-const DESK_CLASS_WORKER: PCWSTR = w!("WorkerW");
 /// Name of `DESK_CLASS_INTERIM`, for class-name checks ("is this the desktop?").
 pub const DESK_INTERIM_CLASS_NAME: &str = "AetherRSDesktop";
 
@@ -196,14 +195,14 @@ pub fn release_taskman() {
 /// Move the AetherRS desktop (icons, wallpaper) to a new desktop window and return the old one (may be null).
 /// The caller destroys the old window once the new one shows its wallpaper (desk_wall_apply -> uwp_host), so
 /// the desktop never flashes. None when the new window cannot be created (the old one stays in use).
-/// Create a live-wallpaper-compatible desktop overlay using the standard `"WorkerW"` class
-/// and `WS_EX_NOACTIVATE` so Wallpaper Engine / Lively recognize it as desktop chrome and never auto-pause.
+/// The new window has the class name "WorkerW", so that Wallpaper Engine and Lively take it for the desktop and don't
+/// pause. The class belongs to wallapps.rs; `desk_proc` is put on the window itself, or no click would arrive.
 pub fn desk_move_to_live_worker() -> Option<HWND> {
-    desk_register(DESK_CLASS_WORKER);
+    super::wallapps::register_classes();
     let new = unsafe {
         CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
-            DESK_CLASS_WORKER,
+            WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+            w!("WorkerW"),
             w!(""),
             WS_POPUP | WS_CLIPCHILDREN,
             0,
@@ -220,6 +219,8 @@ pub fn desk_move_to_live_worker() -> Option<HWND> {
     if new.0.is_null() {
         return desk_move_to_new(false);
     }
+    // SAFETY: our own new window on this thread; desk_proc has the signature of a window procedure.
+    unsafe { SetWindowLongPtrW(new, GWLP_WNDPROC, desk_proc as *const () as isize) };
     desk_fit_window(new);
     let _ = unsafe { ShowWindow(new, SW_SHOWNA) };
     let old = DESK.get();
