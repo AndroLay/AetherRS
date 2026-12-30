@@ -30,7 +30,7 @@ activities of other programs from `island_host.rs`, messages from `notifications
 - What several parts need is in one place, `NOTCH` (`state.rs`). Each page declares its part in its own file, as
   `EditState` in `edit.rs`. What only one file needs stays private there. Copy a value out before a call that can send a
   message.
-- A new thing to click gets its number in `ids.rs`. `nt_act` in `act.rs` asks `messages.rs`, `edit.rs` and
+- A new thing to click gets its number in `ids.rs`; two things with the same number don't compile. `nt_act` in `act.rs` asks `messages.rs`, `edit.rs` and
   `settings_tab.rs` first; each says whether the click was theirs.
 - The shelf holds up to 64 files. It only keeps their paths: nothing is copied before the files are dropped somewhere.
   While files are dragged to the top edge it shows itself without getting in the way of Snap Layouts.

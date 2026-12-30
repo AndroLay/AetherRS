@@ -1,123 +1,162 @@
-//! The numbers of everything in the notch that can be clicked. Ranges must not overlap.
+//! The numbers of everything in the notch that can be clicked, and of its pages.
 
-pub(super) const NI_PREV: i32 = 1; // 1..3: back, play or pause, next
-pub(super) const NI_NEXT: i32 = 3;
-pub(super) const NI_MEDIA: i32 = 4;
-pub(super) const NI_TAB: i32 = 10;
-pub(super) const NI_RING: i32 = 20;
-pub(super) const NI_FSKIP: i32 = 22;
-pub(super) const NI_PMTOG: i32 = 23;
-pub(super) const NI_PMGO: i32 = 30;
-pub(super) const NI_PMSTOP: i32 = 31;
-pub(super) const NI_FDOWN: i32 = 400; // 400..403: focus tab, less in this row (work, rest, long rest, rounds)
-pub(super) const NI_FUP: i32 = 410; // 410..413: more
-pub(super) const NI_FVAL: i32 = 420; // 420..422: type the length
-pub(super) const NI_NOTE: i32 = 40;
-pub(super) const NI_NOTEFILE: i32 = 41;
-pub(super) const NI_SEEK: i32 = 42; // click on the media progress bar: seek to position
-pub(super) const NI_NOTEROW: i32 = 50; // 50..54
-pub(super) const NI_SYS: i32 = 60;
-pub(super) const NI_NET: i32 = 61;
-pub(super) const NI_BAT: i32 = 62;
-pub(super) const NI_MUTE: i32 = 63;
-pub(super) const NI_VOLTRK: i32 = 64;
-pub(super) const NI_SYS_MEDIA: i32 = 65; // "Media" chip on the System card: enable/disable the media island
-pub(super) const NI_SYS_ALWAYS: i32 = 66; // "Auto-hide"/"Always show" chip on the System card: notchalways
-pub(super) const NI_SYS_LYR: i32 = 67; // "Lyrics" chip in the notch Settings panel: notchlyrics
-pub(super) const NI_SYS_MEDTEMP: i32 = 68; // "Keep"/"Temporary" chip in the notch Settings panel: notchmedtemp
-pub(super) const NI_SET: i32 = 94; // gear button: open/close the notch Settings panel
-pub(super) const NI_SET_NOTIF: i32 = 95; // Settings panel: open Windows Notification settings
-pub(super) const NI_BODY: i32 = 70;
-pub(super) const NI_NOTIF: i32 = 71; // notification card in the HUD: open its app
-pub(super) const NI_NOTIF_ROW: i32 = 80; // 80..91: notification rows (single click expands wider, double click opens)
-pub(super) const NI_NOTIF_DISMISS: i32 = 300; // 300..311: per-row dismiss / Delete buttons
-pub(super) const NI_NOTIF_HUD_X: i32 = 315; // dismiss button on live HUD notification card
-pub(super) const NI_NOTIF_SRC: i32 = 320; // 320..331: clickable App · Source badges
-pub(super) const NI_NOTIF_OPEN: i32 = 340; // 340..351: expanded card Open buttons
-pub(super) const NI_NOTIF_COPY: i32 = 360; // 360..371: expanded card Copy buttons
-pub(super) const NI_ACT_OPEN: i32 = 130; // external Aether Island IPC v2 activity card: open validated deep_link
-pub(super) const NI_ACT_DISMISS: i32 = 131; // dismiss active external Aether Island activity
-pub(super) const NI_ACT_BTN: i32 = 132; // 132..134: up to 3 IPC v2 action callback buttons
-// Notch Drop Shelf (multi-file / app hold tray for drag-out, Copy, and Move)
-pub(super) const NTT_SHELF: i32 = 5;
-pub(super) const NTT_CUSTOM: i32 = 7;
-// Inline Notch Edit Mode controls (600..690, collision-free)
-pub(super) const NI_EDIT: i32 = 600;
-pub(super) const NI_EDIT_DONE: i32 = 601;
-pub(super) const NI_EDIT_RESET: i32 = 602;
-pub(super) const NI_EDIT_SZ_DN: i32 = 603;
-pub(super) const NI_EDIT_SZ_UP: i32 = 604;
-pub(super) const NI_EDIT_W_DN: i32 = 605;
-pub(super) const NI_EDIT_W_UP: i32 = 606;
-pub(super) const NI_EDIT_H_DN: i32 = 607;
-pub(super) const NI_EDIT_H_UP: i32 = 608;
-pub(super) const NI_EDIT_GAP_DN: i32 = 609;
-pub(super) const NI_EDIT_GAP_UP: i32 = 610;
-pub(super) const NI_EDIT_ALIGN: i32 = 612; // 612..614: Left, Center, Right
-pub(super) const NI_EDIT_MAIN: i32 = 616;  // set active page as Main Page
-pub(super) const NI_EDIT_RENAME: i32 = 617; // start/commit inline rename of active page
-pub(super) const NI_EDIT_CUSTOM_ADD: i32 = 618; // add/toggle custom page
-pub(super) const NI_EDIT_PAGE: i32 = 620;  // 620..627: enable/disable page by PAGES index
-pub(super) const NI_EDIT_CARD: i32 = 640;  // 640..643: toggle/restore card by CARDS index
-pub(super) const NI_EDIT_HIDE_CARD: i32 = 650; // 650..653: hide a card directly on the Notch
-// Floating Notch Edit Studio controls (Part C: 4-tab visual studio directly below live Notch)
-pub(super) const NI_EDIT_TAB: i32 = 660;       // 660..663: Layout & Cards | Appearance | Type & Motion | Sound & Alerts
-pub(super) const NI_EDIT_ALL_SET: i32 = 665;   // Open full Settings > Personalisation > Notch
-pub(super) const NI_EDIT_SHAPE: i32 = 670;     // 670..672: Floating | Attached | Flat Top
-pub(super) const NI_EDIT_PAD_DN: i32 = 674;
-pub(super) const NI_EDIT_PAD_UP: i32 = 675;
-pub(super) const NI_EDIT_RAD_DN: i32 = 676;
-pub(super) const NI_EDIT_RAD_UP: i32 = 677;
-pub(super) const NI_EDIT_BORDER: i32 = 680;    // 680..682: Off | Subtle | Accent
-pub(super) const NI_EDIT_SHADOW: i32 = 684;    // 684..686: 0% | 50% | 100%
-pub(super) const NI_EDIT_ANIM: i32 = 688;      // 688..691: Spring | Smooth | Fast | Off
-pub(super) const NI_EDIT_SOUND_TEST: i32 = 694;
-pub(super) const NI_EDIT_SOUND_OPEN: i32 = 695;
-pub(super) const NI_EDIT_NOTIF_OPEN: i32 = 696;
-pub(super) const NI_EDIT_RAD_SL: i32 = 710;    // 710..715: 8, 12, 16, 22, 28, 32 px
-pub(super) const NI_EDIT_PAD_SL: i32 = 716;    // 716..720: 8, 12, 14, 18, 22 px
-pub(super) const NI_EDIT_GAP_SL: i32 = 722;    // 722..726: 6, 9, 12, 16, 20 px
-pub(super) const NI_EDIT_SHAD_SL: i32 = 728;   // 728..732: 0, 25, 50, 75, 100 %
-pub(super) const NI_EDIT_ACC_SL: i32 = 734;    // 734=Auto, 735..740=accent swatches
-pub(super) const NI_SHELF_DRAG_ALL: i32 = 140;
-pub(super) const NI_SHELF_COPY_ALL: i32 = 141;
-pub(super) const NI_SHELF_CUT_ALL: i32 = 142;
-pub(super) const NI_SHELF_CLEAR: i32 = 143;
-pub(super) const NI_SHELF_ITEM: i32 = 150; // 150..213 (up to 64 items)
-pub(super) const NI_SHELF_DEL: i32 = 220; // 220..283 (remove single item)
-/// Notifications tab in the open notch.
+/// `NAME = first number, how many;`. A number that two things would share does not compile: a click on one of them would
+/// do what the other one does.
+macro_rules! ids {
+    ($($name:ident = $first:literal $(, $many:literal)?;)*) => {
+        $(pub(super) const $name: i32 = $first;)*
+        const _: () = {
+            let all = [$(($first, 1 $(* $many)?)),*];
+            let mut i = 0;
+            while i < all.len() {
+                let mut j = i + 1;
+                while j < all.len() {
+                    let apart = all[i].0 + all[i].1 <= all[j].0 || all[j].0 + all[j].1 <= all[i].0;
+                    assert!(apart, "two things in the notch have the same number");
+                    j += 1;
+                }
+                i += 1;
+            }
+        };
+    };
+}
+
+ids! {
+    // Always there.
+    NI_TAB = 10, 8;
+    NI_BODY = 70;
+    NI_SET = 94; // gear button: open/close the notch Settings panel
+
+    // Songs.
+    NI_PREV = 1, 2; // back, and play or pause
+    NI_NEXT = 3;
+    NI_MEDIA = 4;
+    NI_SEEK = 42; // click on the media progress bar: seek to position
+
+    // Activities of other programs (`island_host`).
+    NI_ACT_OPEN = 130; // external Aether Island IPC v2 activity card: open validated deep_link
+    NI_ACT_DISMISS = 131; // dismiss active external Aether Island activity
+    NI_ACT_BTN = 132, 3; // up to 3 IPC v2 action callback buttons
+
+    // Timer.
+    NI_RING = 20;
+    NI_FSKIP = 22;
+    NI_PMTOG = 23;
+    NI_PMGO = 30;
+    NI_PMSTOP = 31;
+    NI_FDOWN = 400, 4; // focus tab, less in this row (work, rest, long rest, rounds)
+    NI_FUP = 410, 4; // more
+    NI_FVAL = 420, 3; // type the length
+
+    // State of the PC. The chips are on the settings page too.
+    NI_SYS = 60;
+    NI_NET = 61;
+    NI_BAT = 62;
+    NI_MUTE = 63;
+    NI_VOLTRK = 64;
+    NI_SYS_MEDIA = 65; // "Media" chip on the System card: enable/disable the media island
+    NI_SYS_ALWAYS = 66; // "Auto-hide"/"Always show" chip on the System card: notchalways
+    NI_SYS_LYR = 67; // "Lyrics" chip in the notch Settings panel: notchlyrics
+    NI_SYS_MEDTEMP = 68; // "Keep"/"Temporary" chip in the notch Settings panel: notchmedtemp
+
+    // Notes.
+    NI_NOTE = 40;
+    NI_NOTEFILE = 41;
+    NI_NOTEROW = 50, 5;
+    NI_NOTECOPY = 850, 5;
+    NI_NOTEDEL = 860, 5;
+    NI_NOTECLEAR = 870;
+
+    // Messages.
+    NI_NOTIF = 71; // notification card in the HUD: open its app
+    NI_NOTIF_ROW = 80, 12; // notification rows (single click expands wider, double click opens)
+    NI_NOTIF_CLEAR = 92;
+    NI_NOTIF_CENTER = 93;
+    NI_NOTIF_DISMISS = 300, 12; // per-row dismiss / Delete buttons
+    NI_NOTIF_HUD_X = 315; // dismiss button on live HUD notification card
+    NI_NOTIF_SRC = 320, 12; // clickable App · Source badges
+    NI_NOTIF_OPEN = 340, 12; // expanded card Open buttons
+    NI_NOTIF_COPY = 360, 12; // expanded card Copy buttons
+
+    // Calendar.
+    NI_CAL_SYNC = 120;
+    NI_CAL_FEEDS = 121;
+    NI_CAL_EV = 122, 4; // up to 4 upcoming rows
+    NI_CAL_PREV = 126;
+    NI_CAL_NEXT = 127;
+    NI_CAL_TODAY = 128;
+
+    // Downloads.
+    NI_DL_OPEN = 430, 8; // a finished file
+    NI_DL_SHOW = 440, 8; // its folder
+    NI_DL_RUN = 450, 4; // what is running, where it lands
+    NI_DL_FOLDER = 460;
+    NI_DL_DISMISS = 461, 8; // dismiss a finished file from the list
+    NI_DL_CLEAR = 469;
+
+    // Shelf.
+    NI_SHELF_DRAG_ALL = 140;
+    NI_SHELF_COPY_ALL = 141;
+    NI_SHELF_CUT_ALL = 142;
+    NI_SHELF_CLEAR = 143;
+    NI_SHELF_ITEM = 150, 64; // up to 64 items
+    NI_SHELF_DEL = 220, 64; // remove single item
+
+    // The settings page.
+    NI_SET_NOTIF = 95; // Settings panel: open Windows Notification settings
+    NI_ST_SEC = 100, 4; // section navigation
+    NI_ST_HUD = 104; // notchhud: volume, brightness, battery, status messages
+    NI_ST_NOTIF = 105; // notchnotif: app notifications through the notch
+    NI_ST_ONLY = 106; // notchonly: hide Windows banners
+    NI_ST_FSV = 110, 3; // notchfsvideo 0/1/2
+    NI_ST_FSG = 113, 3; // notchfsgame 0/1/2
+    NI_ST_HOLD = 135, 4; // notchhold
+    NI_ST_STYLE = 500, 5; // notchstyle 0..4
+    NI_ST_OP = 510, 5; // notchopacity 40/60/75/84/100
+    NI_ST_COL = 520, 5; // notchcolor 5 presets
+
+    // Arranging.
+    NI_EDIT = 600; // start or stop arranging
+    NI_EDIT_DONE = 601;
+    NI_EDIT_RESET = 602;
+    NI_EDIT_SZ_DN = 603;
+    NI_EDIT_SZ_UP = 604;
+    NI_EDIT_W_DN = 605;
+    NI_EDIT_W_UP = 606;
+    NI_EDIT_H_DN = 607;
+    NI_EDIT_H_UP = 608;
+    NI_EDIT_GAP_DN = 609;
+    NI_EDIT_GAP_UP = 610;
+    NI_EDIT_ALIGN = 612, 3; // Left, Center, Right
+    NI_EDIT_MAIN = 616; // set active page as Main Page
+    NI_EDIT_RENAME = 617; // start/commit inline rename of active page
+    NI_EDIT_CUSTOM_ADD = 618; // add/toggle custom page
+    NI_EDIT_PAGE = 620, 8; // enable/disable page by PAGES index
+    NI_EDIT_CARD = 640, 4; // toggle/restore card by CARDS index
+    NI_EDIT_HIDE_CARD = 650, 4; // hide a card directly on the Notch
+    NI_EDIT_TAB = 660, 4; // Layout & Cards | Appearance | Type & Motion | Sound & Alerts
+    NI_EDIT_ALL_SET = 665; // Open full Settings > Personalisation > Notch
+    NI_EDIT_SHAPE = 670, 3; // Floating | Attached | Flat Top
+    NI_EDIT_PAD_DN = 674;
+    NI_EDIT_PAD_UP = 675;
+    NI_EDIT_RAD_DN = 676;
+    NI_EDIT_RAD_UP = 677;
+    NI_EDIT_BORDER = 680, 3; // Off | Subtle | Accent
+    NI_EDIT_SHADOW = 684, 3; // 0% | 50% | 100%
+    NI_EDIT_ANIM = 688, 4; // Spring | Smooth | Fast | Off
+    NI_EDIT_SOUND_TEST = 694;
+    NI_EDIT_SOUND_OPEN = 695;
+    NI_EDIT_NOTIF_OPEN = 696;
+    NI_EDIT_RAD_SL = 710, 6; // 8, 12, 16, 22, 28, 32 px
+    NI_EDIT_PAD_SL = 716, 5; // 8, 12, 14, 18, 22 px
+    NI_EDIT_GAP_SL = 722, 5; // 6, 9, 12, 16, 20 px
+    NI_EDIT_SHAD_SL = 728, 5; // 0, 25, 50, 75, 100 %
+    NI_EDIT_ACC_SL = 734, 7; // automatic, then the six colours
+}
+
+// Pages. `NTT_HOME` and the first ones are in `crate::state`.
 pub(super) const NTT_NOTIF: i32 = 3;
-pub(super) const NI_NOTIF_CLEAR: i32 = 92;
-pub(super) const NI_NOTIF_CENTER: i32 = 93;
-/// Calendar tab in the open notch: clean native monthly calendar + local agenda (no Google/Outlook/iCloud clutter).
 pub(super) const NTT_CAL: i32 = 4;
-pub(super) const NI_CAL_SYNC: i32 = 120;
-pub(super) const NI_CAL_FEEDS: i32 = 121;
-pub(super) const NI_CAL_EV: i32 = 122; // 122..125 (up to 4 upcoming rows)
-pub(super) const NI_CAL_PREV: i32 = 126;
-pub(super) const NI_CAL_NEXT: i32 = 127;
-pub(super) const NI_CAL_TODAY: i32 = 128;
-pub(super) const NI_NOTECOPY: i32 = 850;
-pub(super) const NI_NOTEDEL: i32 = 860;
-pub(super) const NI_NOTECLEAR: i32 = 870;
-// Open card: tab bar, clock/date, status cluster, tab content, then the note row
-// ---------------------------------------------------------------- notch Settings
-// Windows 11 Settings style: section navigation on the left, rows (title + description) with a toggle or segmented control
-// on the right. The old ids (NI_SYS_*) are kept so System card click handling does not change.
-pub(super) const NI_ST_SEC: i32 = 100; // 100..103: section navigation
-pub(super) const NI_ST_HUD: i32 = 104; // notchhud: volume, brightness, battery, status messages
-pub(super) const NI_ST_NOTIF: i32 = 105; // notchnotif: app notifications through the notch
-pub(super) const NI_ST_ONLY: i32 = 106; // notchonly: hide Windows banners
-pub(super) const NI_ST_FSV: i32 = 110; // 110..112: notchfsvideo 0/1/2
-pub(super) const NI_ST_FSG: i32 = 113; // 113..115: notchfsgame 0/1/2
-pub(super) const NI_ST_STYLE: i32 = 116; // 116..120: notchstyle 0..4
-pub(super) const NI_ST_OP: i32 = 121; // 121..125: notchopacity 40/60/75/84/100
-pub(super) const NI_ST_COL: i32 = 126; // 126..130: notchcolor 5 presets
-pub(super) const NI_ST_HOLD: i32 = 135; // 135..138: notchhold
+pub(super) const NTT_SHELF: i32 = 5;
 pub(super) const NTT_DOWN: i32 = 6;
-pub(super) const NI_DL_OPEN: i32 = 430; // 430..437: a finished file
-pub(super) const NI_DL_SHOW: i32 = 440; // 440..447: its folder
-pub(super) const NI_DL_RUN: i32 = 450; // 450..453: what is running, where it lands
-pub(super) const NI_DL_FOLDER: i32 = 460;
-pub(super) const NI_DL_DISMISS: i32 = 461; // 461..468: dismiss a finished file from the list
-pub(super) const NI_DL_CLEAR: i32 = 469;
+pub(super) const NTT_CUSTOM: i32 = 7;
