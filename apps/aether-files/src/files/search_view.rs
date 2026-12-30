@@ -889,8 +889,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                     p.sort_col = c;
                                     p.sort_asc = c != SortCol::Size;
                                 }
-                                let (sc, sa) = (p.sort_col, p.sort_asc);
-                                sort_rows(&mut p.rows, sc, sa);
+                                if p.total > p.rows.len() || p.sort_col == SortCol::Best {
+                                    // The first ones in the new order may not be here yet.
+                                    action = Some((p.frame, 1u8, p.root.clone(), p.query.clone(), p.scope_pc, rect));
+                                } else {
+                                    let (sc, sa) = (p.sort_col, p.sort_asc);
+                                    sort_rows(&mut p.rows, sc, sa);
+                                }
                             }
                             Hit::ToggleScope => {
                                 let new_pc = !p.scope_pc;
