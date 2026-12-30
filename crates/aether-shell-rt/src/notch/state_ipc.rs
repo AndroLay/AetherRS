@@ -163,7 +163,7 @@ static NT_TO: SyncCell<Cell<NtGeo>> = SyncCell::new(Cell::new(NT_GEO_ZERO));
 static NT_T0: SyncCell<Cell<i64>> = SyncCell::new(Cell::new(0));
 static NT_T: SyncCell<Cell<f32>> = SyncCell::new(Cell::new(1.0));
 static NT_BRI: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
-// Notch button records (like PAN_HIT in panel.rs). NT_HIT_EMPTY mirrors the private PAN_HIT_EMPTY in panel.rs.
+// Notch button records (like the boxes in features/panel_area).
 const NT_HIT_EMPTY: PanHitRec = PanHitRec { r: D2D_RECT_F { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }, id: 0 };
 static NT_HIT: SyncCell<RefCell<[PanHitRec; NT_MAXHIT as usize]>> =
     SyncCell::new(RefCell::new([NT_HIT_EMPTY; NT_MAXHIT as usize]));

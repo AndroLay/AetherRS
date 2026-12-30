@@ -1,4 +1,4 @@
-//! The Calendar flyout: measuring, drawing and clicks. The grid's logic is in crate::cal_logic; panel.rs calls the
+//! The Calendar flyout: measuring, drawing and clicks. The grid's logic is in crate::cal_logic; features/panel calls the
 //! functions here.
 
 use std::cell::{Cell, RefCell};
@@ -12,7 +12,6 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 
 use super::core_c1::{fill_rr, glyph, s, sf, text, w12_invalidate, PALETTE};
 use super::prelude::*; // bt_card, wf_text_c, shell_open
-use super::panel::pan_hover;
 use super::state::{
     PAN, PAN_ID_CAL_NEXT, PAN_ID_CAL_PREV, PAN_ID_CAL_TODAY, TF_B, TF_BS, TF_GLYPH, TF_S, TF_SS,
     TF_XS, TF_XSC,
@@ -976,7 +975,7 @@ pub fn cal_activate(id: i32) {
         CAL_NOTIF_OPEN_GRP.borrow_mut().clear();
         CAL_NOTIF_SCROLL.set(0.0);
         if was_exp {
-            super::panel::panel_resize_current();
+            panel_resize_current();
             return;
         }
     } else if (PAN_ID_CAL_NOTIF_GRP..PAN_ID_CAL_NOTIF_GRP + CAL_NOTIF_VIS_MAX).contains(&id) {
@@ -993,7 +992,7 @@ pub fn cal_activate(id: i32) {
             drop(og);
             CAL_NOTIF_EXPANDED.set(0);
             CAL_NOTIF_SCROLL.set(0.0);
-            super::panel::panel_resize_current();
+            panel_resize_current();
             return;
         }
     } else if (PAN_ID_CAL_NOTIF_GRP_X..PAN_ID_CAL_NOTIF_GRP_X + CAL_NOTIF_VIS_MAX).contains(&id) {
@@ -1008,7 +1007,7 @@ pub fn cal_activate(id: i32) {
             }
             CAL_NOTIF_EXPANDED.set(0);
             CAL_NOTIF_SCROLL.set(0.0);
-            super::panel::panel_resize_current();
+            panel_resize_current();
             return;
         }
     } else if (PAN_ID_CAL_NOTIF_ROW..PAN_ID_CAL_NOTIF_ROW + CAL_NOTIF_VIS_MAX).contains(&id) {
@@ -1023,7 +1022,7 @@ pub fn cal_activate(id: i32) {
                 // Double-click: open notification's source app immediately!
                 CAL_NOTIF_LAST_CLICK.set((0, 0));
                 if let Some(n) = super::notifications::find_notification(nid) {
-                    super::panel::panel_close();
+                    panel_close();
                     if !super::notifications::open_notification_source(&n.app, &n.aumid, &n.source) {
                 super::notch::notch_missing_app(&n.app);
             }
@@ -1033,7 +1032,7 @@ pub fn cal_activate(id: i32) {
                 // Single-click: toggle expanded wider view!
                 let next = if CAL_NOTIF_EXPANDED.get() == nid { 0 } else { nid };
                 CAL_NOTIF_EXPANDED.set(next);
-                super::panel::panel_resize_current();
+                panel_resize_current();
                 return;
             }
         }
@@ -1041,7 +1040,7 @@ pub fn cal_activate(id: i32) {
         let slot = (id - PAN_ID_CAL_NOTIF_SRC) as usize;
         let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
         if let Some(n) = super::notifications::find_notification(nid) {
-            super::panel::panel_close();
+            panel_close();
             if !super::notifications::open_notification_source(&n.app, &n.aumid, &n.source) {
                 super::notch::notch_missing_app(&n.app);
             }
@@ -1051,7 +1050,7 @@ pub fn cal_activate(id: i32) {
         let slot = (id - PAN_ID_CAL_NOTIF_OPEN) as usize;
         let nid = CAL_NOTIF_VIS.borrow().get(slot).copied().unwrap_or(0);
         if let Some(n) = super::notifications::find_notification(nid) {
-            super::panel::panel_close();
+            panel_close();
             if !super::notifications::open_notification_source(&n.app, &n.aumid, &n.source) {
                 super::notch::notch_missing_app(&n.app);
             }
@@ -1071,7 +1070,7 @@ pub fn cal_activate(id: i32) {
             super::notifications::dismiss_notification(nid);
             if CAL_NOTIF_EXPANDED.get() == nid {
                 CAL_NOTIF_EXPANDED.set(0);
-                super::panel::panel_resize_current();
+                panel_resize_current();
                 return;
             }
         }
@@ -1093,7 +1092,7 @@ pub fn cal_activate(id: i32) {
     } else if id == PAN_ID_CAL_NEW || (PAN_ID_CAL_EDIT..PAN_ID_CAL_EDIT + 3).contains(&id) {
         let day = (CAL_SEL_Y.get(), CAL_SEL_M.get() as u8, CAL_SEL_D.get() as u8);
         let event = (id != PAN_ID_CAL_NEW).then(|| super::cal_sync::events_for_day(day.0, day.1, day.2).into_iter().nth((id - PAN_ID_CAL_EDIT) as usize)).flatten();
-        super::panel::panel_close();
+        panel_close();
         super::cal_sync::edit_event(day, event);
         return;
     } else if (PAN_ID_CAL_EV..PAN_ID_CAL_EV + 3).contains(&id) {

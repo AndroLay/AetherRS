@@ -1917,21 +1917,12 @@ fn start_context_hit_center(hit: i32) -> Option<POINT> {
     if unsafe { GetWindowRect(pan, &mut wr) }.is_err() {
         return None;
     }
-    let n = PAN_N_HIT.get().clamp(0, PAN_MAXHIT) as usize;
-    let hits = PAN_HIT.borrow();
-    for i in (0..n).rev() {
-        let rec = hits[i];
-        if rec.id != hit {
-            continue;
-        }
-        let r = rec.r;
-        let pm = s(PAN_MARGIN as f32);
-        return Some(POINT {
-            x: wr.left + pm + ((r.left + r.right) * 0.5) as i32,
-            y: wr.top + pm + ((r.top + r.bottom) * 0.5) as i32,
-        });
-    }
-    None
+    let r = crate::features::panel_area::box_of(hit)?;
+    let pm = s(PAN_MARGIN as f32);
+    Some(POINT {
+        x: wr.left + pm + ((r.left + r.right) * 0.5) as i32,
+        y: wr.top + pm + ((r.top + r.bottom) * 0.5) as i32,
+    })
 }
 
 /// The id of the row selected with the keyboard.

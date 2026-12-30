@@ -1,0 +1,68 @@
+//! What a screen reader is told about the open panel.
+
+use crate::features::panel_area;
+use crate::shell::prelude::*;
+
+/// Exposes Start Menu, Quick Settings, and Calendar interactive hit regions to UI Automation.
+/// Only evaluated when a screen reader / accessibility client has queried `WM_GETOBJECT`.
+pub(super) fn items(fm: f32) -> Vec<aether_core::uia::Item> {
+    use aether_core::uia::{id_of, Item as UiaItem, Role};
+    let kind = PANEL_OPEN.get();
+    let hits = panel_area::boxes();
+    let apps = APPS.borrow();
+    let mut out = Vec::with_capacity(hits.len());
+    for (idx, h) in hits.iter().enumerate() {
+        let area = [h.r.left + fm, h.r.top + fm, h.r.right + fm, h.r.bottom + fm];
+        let (role, name): (Role, String) = if kind == PN_START {
+            match h.id {
+                PAN_ID_START_Q => (Role::Edit, "Search apps, files, and settings".into()),
+                PAN_ID_START_Q_CLEAR => (Role::Button, "Clear search".into()),
+                PAN_ID_START_GEAR => (Role::Button, "AetherRS Settings".into()),
+                PAN_ID_START_USER => (Role::Button, "User profile".into()),
+                PAN_ID_START_POWER => (Role::Button, "Power options".into()),
+                PAN_ID_START_LOCK => (Role::Button, "Lock PC".into()),
+                PAN_ID_START_SLEEP => (Role::Button, "Sleep".into()),
+                PAN_ID_START_RESTART => (Role::Button, "Restart".into()),
+                PAN_ID_START_OFF => (Role::Button, "Shut down".into()),
+                PAN_ID_START_ALL_VIEW => (Role::Button, "All apps".into()),
+                PAN_ID_START_HOME => (Role::Button, "Back to pinned".into()),
+                PAN_ID_START_FILES => (Role::Button, "Files".into()),
+                PAN_ID_START_PIN_EXPAND => (Role::Button, "Expand or collapse pinned apps".into()),
+                PAN_ID_START_SIDE_COLLAPSE => (Role::Button, "Toggle side hub".into()),
+                PAN_ID_START_FOOT_EXP => (Role::Button, "File Explorer".into()),
+                PAN_ID_START_FOOT_DOCS => (Role::Button, "Documents".into()),
+                PAN_ID_START_FOOT_DL => (Role::Button, "Downloads".into()),
+                PAN_ID_START_FOOT_PIC => (Role::Button, "Pictures".into()),
+                id if id >= PAN_ID_START_PIN && id < PAN_ID_START_PIN + MAXAPPS => {
+                    let ai = (id - PAN_ID_START_PIN) as usize;
+                    let nm = apps.get(ai).map(|a| a.name.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "Pinned app".into());
+                    (Role::Button, nm)
+                }
+                id if id >= PAN_ID_START_ALL_APP && id < PAN_ID_START_ALL_APP + 4096 => {
+                    (Role::Button, format!("App {}", id - PAN_ID_START_ALL_APP + 1))
+                }
+                _ => (Role::Button, format!("Start control {}", idx + 1)),
+            }
+        } else if kind == PN_QS {
+            match h.id {
+                PAN_ID_VOL_MUTE => (Role::Button, "Mute volume".into()),
+                PAN_ID_VOL_TRACK => (Role::Button, "Volume slider".into()),
+                PAN_ID_BRI_TRACK => (Role::Button, "Brightness slider".into()),
+                PAN_ID_QS_SET => (Role::Button, "Open Settings".into()),
+                PAN_ID_QS_EDIT => (Role::Button, "Edit Quick Settings".into()),
+                _ => (Role::Button, format!("Quick Settings item {}", idx + 1)),
+            }
+        } else if kind == PN_CAL {
+            match h.id {
+                PAN_ID_CAL_PREV => (Role::Button, "Previous month".into()),
+                PAN_ID_CAL_NEXT => (Role::Button, "Next month".into()),
+                PAN_ID_CAL_TODAY => (Role::Button, "Today".into()),
+                _ => (Role::Button, format!("Calendar item {}", idx + 1)),
+            }
+        } else {
+            (Role::Button, format!("Panel item {}", idx + 1))
+        };
+        out.push(UiaItem::new(id_of(&("pan", kind, h.id, idx)), role, area).named(&name));
+    }
+    out
+}

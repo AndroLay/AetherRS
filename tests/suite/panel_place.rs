@@ -1,6 +1,6 @@
 //! Placement of flyout panels above the taskbar. Pure geometry only.
 //! Run with `cargo test --test panel_place`.
-use aether_rs::shell::panel::place_panel_rect;
+use aether_rs::features::panel::place_panel_rect;
 
 // Scale helper: 100% = 96 DPI.
 fn px(v: i32, dpi: i32) -> i32 {

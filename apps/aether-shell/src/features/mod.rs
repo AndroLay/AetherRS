@@ -3,5 +3,7 @@
 #![deny(dead_code, unused_imports, unused_variables)]
 
 pub mod clipboard;
+pub mod panel;
+pub mod panel_area;
 pub mod taskbar_preview;
 pub mod tray;

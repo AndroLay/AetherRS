@@ -796,7 +796,7 @@ pub(crate) fn qs_toggle_mute() {
     MUTE.set(!m);
 }
 
-/// Dragging a slider: `lx` in content coordinates (without the panel's margin); PAN_DOWN says which slider.
+/// Dragging a slider: `lx` in content coordinates (without the panel's margin); `pan_down` says which slider.
 pub fn qs_drag(lx: f32) {
     if super::qs_sub::drag(lx) {
         return;
@@ -806,7 +806,7 @@ pub fn qs_drag(lx: f32) {
         return;
     }
     let f = ((lx - l) / (r - l)).clamp(0.0, 1.0);
-    if PAN_DOWN.get() == PAN_ID_BRI_TRACK {
+    if pan_down() == PAN_ID_BRI_TRACK {
         if BRI_VAL.get() < 0 {
             return;
         }
@@ -833,7 +833,7 @@ pub fn qs_drag(lx: f32) {
 
 /// The end of a brightness drag: the worker reads the final value after a pause.
 pub fn qs_drag_end() {
-    if PAN_DOWN.get() != PAN_ID_BRI_TRACK {
+    if pan_down() != PAN_ID_BRI_TRACK {
         return;
     }
     if let Some(job) = BRI_JOB.borrow().as_ref() {
@@ -1033,7 +1033,7 @@ pub fn qs_tile_hold(id: i32) {
     }
     let d = &G_QS_TILES[(id - PAN_ID_QS_TILE) as usize];
     match d.page {
-        PAGE_WIFI => panel_open(PN_WIFI, PAN_ANCHOR.get(), PAN_BAR.get()),
+        PAGE_WIFI => crate::features::panel::reopen(PN_WIFI),
         SUB_NONE => qs_tile_act(d),
         page => super::qs_sub::open(page),
     }
@@ -1205,7 +1205,7 @@ pub fn qs_wheel(delta: i32, ly: i32) {
     QS_SCROLL.set(QS_SCROLL.get() - steps);
     qs_clamp_scroll();
     QS_SCROLL_T.set(Some(std::time::Instant::now()));
-    super::panel::panel_sub_anim_kick();
+    panel_sub_anim_kick();
     PAN_HOV.set(-1); // the old click boxes don't fit the new scroll position
 }
 
@@ -1301,7 +1301,7 @@ fn qs_slider(
     QS_TRK_L.set(trk_l);
     QS_TRK_R.set(trk_r);
     pan_hit(trk_l - sf(10.0), tf, trk_r + sf(10.0), bf, track_id);
-    let press = PAN_DOWN.get() == track_id;
+    let press = pan_down() == track_id;
     let hot = press || PAN_HOV.get() == track_id;
     let bh = sf(4.0);
     let frac = if val < 0 {
@@ -1462,7 +1462,7 @@ fn qs_tile(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) {
     } else if !on {
         stroke_rr(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, rad, c.sep, 0.85, sf(1.0));
     }
-    if PAN_DOWN.get() == id {
+    if pan_down() == id {
         fill_rr(x0, y0, x1, y1, rad, c.press, 1.0);
     } else if PAN_HOV.get() == id {
         fill_rr(x0, y0, x1, y1, rad, c.hover, 1.0);
@@ -1555,7 +1555,7 @@ fn qs_hero_pill(i: usize, x0: f32, y0: f32, x1: f32, y1: f32, vt: f32, vb: f32) 
     } else {
         stroke_rr(x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5, rad, rgba(255, 255, 255, 0.22), 1.0, sf(1.0));
     }
-    if PAN_DOWN.get() == id {
+    if pan_down() == id {
         fill_rr(x0, y0, x1, y1, rad, c.press, 1.0);
     } else if PAN_HOV.get() == id {
         fill_rr(x0, y0, x1, y1, rad, c.hover, 1.0);
@@ -1769,7 +1769,7 @@ fn qs_clip_pop() {
     }
 }
 
-/// Draws all of Quick Settings. Called from `panel_content` (panel.rs).
+/// Draws all of Quick Settings. Called from features/panel/contents.rs.
 pub fn qs_draw(w: f32, h: f32) {
     if super::qs_sub::is_open() {
         super::qs_sub::draw(w, h);

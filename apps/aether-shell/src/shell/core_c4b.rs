@@ -1848,7 +1848,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         bar_h: super::core_c2::bar_h,
         mica_load: super::core_c2::mica_load,
         media_apply: super::core_c2::media_apply,
-        panel_toggle: super::panel::panel_toggle,
+        panel_toggle: panel_toggle,
         hk_toast: super::hotkeys::hk_toast,
         wallapps_live_here: super::wallapps::wallapps_live_here,
         action_run: super::hotkeys::action_run,
@@ -2147,7 +2147,7 @@ pub fn w_win_main() -> i32 {
     crate::features::taskbar_preview::register_class();
     reg_class(w!("AetherRSShellAnim"), Some(anim_wnd_proc), WNDCLASS_STYLES(0), true);
     reg_class(w!("AetherRSShellGlow"), Some(glow_proc), WNDCLASS_STYLES(0), true);
-    reg_class(w!("AetherRSShellPanel"), Some(panel_proc), WNDCLASS_STYLES(0), true);
+    crate::features::panel::register_class();
 
     // the message window and its message filter (so that commands from a normal process are still accepted).
     let msg_hwnd = match unsafe {

@@ -182,7 +182,7 @@ pub fn open(sub: i32) {
         }
         _ => {}
     }
-    super::panel::panel_sub_anim_kick();
+    panel_sub_anim_kick();
     if !PAN.get().0.is_null() {
         w12_invalidate(PAN.get(), None, false);
     }
@@ -263,7 +263,7 @@ pub fn on_wheel(delta: i32) -> bool {
     let ns = (SUB_SCROLL.get() - step).clamp(0, SUB_MOST.get());
     SUB_SCROLL.set(ns);
     SUB_LAST_TICK.set(Some(Instant::now()));
-    super::panel::panel_sub_anim_kick();
+    panel_sub_anim_kick();
     PAN_HOV.set(-1);
     true
 }
@@ -701,7 +701,7 @@ fn draw_slider_track(l: f32, r: f32, cy: f32, frac: f32, dim: bool, id: i32) {
     if kx - l > bh {
         fill_rr(l, cy - bh * 0.5, kx, cy + bh * 0.5, bh * 0.5, fill, 1.0);
     }
-    let press = PAN_DOWN.get() == id;
+    let press = pan_down() == id;
     let hot = press || PAN_HOV.get() == id;
     let ko = sf(8.5);
     let ki = if press { sf(4.0) } else if hot { sf(5.5) } else { sf(4.5) };
@@ -1050,7 +1050,7 @@ fn draw_bt_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
             let cb = r1.min(vb);
             if cb > ct && !d.connected {
                 pan_hit(lx, ct, main_r, cb, id);
-                if PAN_DOWN.get() == id {
+                if pan_down() == id {
                     fill_rr(lx, *y, main_r, r1, sf(11.0), pal.press, 1.0);
                 } else if PAN_HOV.get() == id {
                     fill_rr(lx, *y, main_r, r1, sf(11.0), pal.hover, 1.0);
@@ -1103,7 +1103,7 @@ fn draw_bt_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
                 );
                 if d.remembered && cb > ct {
                     pan_hit(main_r, ct, rx, cb, rm_id);
-                    if PAN_HOV.get() == rm_id || PAN_DOWN.get() == rm_id {
+                    if PAN_HOV.get() == rm_id || pan_down() == rm_id {
                         fill_rr(main_r + sf(2.0), cy - sf(14.0), rx - sf(6.0), cy + sf(14.0), sf(8.0), pal.hover, 1.0);
                     }
                     glyph(
@@ -1142,7 +1142,7 @@ fn draw_audio_body(lx: f32, rx: f32, y: &mut f32, vt: f32, vb: f32) {
             let cb = r1.min(vb);
             if cb > ct {
                 pan_hit(lx, ct, rx, cb, id);
-                if PAN_DOWN.get() == id {
+                if pan_down() == id {
                     fill_rr(lx, *y, rx, r1, sf(11.0), pal.press, 1.0);
                 } else if PAN_HOV.get() == id {
                     fill_rr(lx, *y, rx, r1, sf(11.0), pal.hover, 1.0);
@@ -1591,7 +1591,7 @@ pub fn activate(id: i32) -> bool {
         }
         SUB_ID_SET => {
             let page = settings_page(sub);
-            super::panel::panel_close();
+            panel_close();
             super::core_c3b::open_aether_settings(Some(&format!("--page={page}")));
         }
         SUB_ID_TOGGLE => {
@@ -1769,7 +1769,7 @@ pub fn drag(lx: f32) -> bool {
     if !is_open() {
         return false;
     }
-    let down = PAN_DOWN.get();
+    let down = pan_down();
     if down == SUB_ID_NIGHT_SLIDER {
         let (l, r) = (NIGHT_BAR_L.get(), NIGHT_BAR_R.get());
         if r > l {

@@ -1599,7 +1599,7 @@ fn own_settings(page: &str) {
 
 /// Quick Settings at one of its pages, where this panel is.
 fn qs_page(sub: i32) {
-    super::panel::panel_open(PN_QS, PAN_ANCHOR.get(), PAN_BAR.get());
+    crate::features::panel::reopen(PN_QS);
     super::qs_sub::open(sub);
 }
 
@@ -1660,16 +1660,6 @@ pub fn batt_activate(id: i32) {
 // ---------------------------------------------------------------- Wi-Fi: drawing helpers, click boxes, sizes,
 // scrolling
 
-/// Adds a click box of the panel.
-fn wf_hit(l: f32, t: f32, r: f32, b: f32, id: i32) {
-    let n = PAN_N_HIT.get();
-    if n >= PAN_MAXHIT {
-        return;
-    }
-    PAN_HIT.borrow_mut()[n as usize] = PanHitRec { r: rf(l, t, r, b), id };
-    PAN_N_HIT.set(n + 1);
-}
-
 // `wf_text_c` moved to `super::shell_gfx_base`.
 
 /// Wi-Fi signal icon: dim full arcs, and arcs for the strength.
@@ -1696,9 +1686,9 @@ fn wf_toggle(rx: f32, cy: f32, on: bool, id: i32) {
     let pal = *PALETTE.borrow();
     let tx = rx - sf(40.0);
     let ty = cy - sf(11.0);
-    wf_hit(tx - sf(6.0), ty - sf(6.0), rx + sf(4.0), ty + sf(28.0), id);
+    pan_hit(tx - sf(6.0), ty - sf(6.0), rx + sf(4.0), ty + sf(28.0), id);
     fill_rr(tx, ty, rx, ty + sf(22.0), sf(11.0), if on { pal.accent } else { pal.track }, 1.0);
-    if PAN_DOWN.get() == id {
+    if pan_down() == id {
         fill_rr(tx, ty, rx, ty + sf(22.0), sf(11.0), pal.press, 1.0);
     } else if PAN_HOV.get() == id {
         fill_rr(tx, ty, rx, ty + sf(22.0), sf(11.0), pal.hover, 1.0);
@@ -1997,8 +1987,8 @@ pub fn wifi_draw(w: f32, h: f32) {
                 continue;
             }
             let id = PAN_ID_WIFI_NET + i as i32;
-            wf_hit(lx, t.max(vt), rx, b.min(vb), id);
-            if PAN_DOWN.get() == id {
+            pan_hit(lx, t.max(vt), rx, b.min(vb), id);
+            if pan_down() == id {
                 fill_rr(lx, t + sf(2.0), rx, b - sf(2.0), sf(10.0), pal.press, 1.0);
             } else if PAN_HOV.get() == id {
                 fill_rr(lx, t + sf(2.0), rx, b - sf(2.0), sf(10.0), pal.hover, 1.0);
