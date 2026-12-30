@@ -193,6 +193,7 @@ const LAUNCHABLE_APPS: &[(&str, &str, &str, Option<&str>)] = &[
     ("aethernotepad.exe", "AetherRS Notepad", "Edit text, logs, configuration, and code files with tabs.", Some("notepad")),
     ("aethercalc.exe", "AetherRS Calculator", "Standard, Scientific, Programmer calculator, and unit converter.", Some("calc")),
     ("aetherclock.exe", "AetherRS Clock", "Focus sessions, timers, alarms, stopwatch, and world clock.", Some("clock")),
+    ("aethercalendar.exe", "Aether Calendar", "Events, tasks, and reminders on this PC.", Some("calendar")),
     ("aetherphotos.exe", "AetherRS Photos", "View and crop pictures in a folder.", Some("photos")),
     ("aethermedia.exe", "AetherRS Media Player", "Play music and videos with queue, shuffle, and repeat.", Some("media")),
     ("aethercam.exe", "AetherRS Camera", "Live webcam preview, photo, and video capture.", Some("camera")),
@@ -975,11 +976,12 @@ pub fn sync() {
         .map(|a| format!("{}={}{}", a.key, enabled(a) as u8, replaces_windows(a) as u8))
         .collect();
     let extra = format!(
-        "ao={}|f={}{}|t={}",
+        "ao={}|f={}{}|t={}|c={}",
         apps_only as u8,
         files_own() as u8,
         files_replace_mode() as u8,
-        launchable_enabled(&dir, "aethertools.exe", Some("tools")) as u8
+        launchable_enabled(&dir, "aethertools.exe", Some("tools")) as u8,
+        launchable_enabled(&dir, "aethercalendar.exe", Some("calendar")) as u8
     );
     let stamp = format!("6|{}|{}|{}", dir.display(), extra, all_state.join(","));
     // The stamp alone isn't enough: another copy of AetherRS (an old folder) can overwrite the handlers later,

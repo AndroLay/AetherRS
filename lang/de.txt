@@ -5329,3 +5329,5 @@ The events were imported = Die Termine wurden importiert
 The events were exported = Die Termine wurden exportiert
 Events: {} · Tasks: {} = Termine: {} · Aufgaben: {}
 Less = Weniger
+Aether Calendar = Aether Kalender
+Events, tasks, and reminders on this PC = Termine, Aufgaben und Erinnerungen auf diesem PC

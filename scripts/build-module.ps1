@@ -32,6 +32,7 @@ $catalog = [ordered]@{
     "notepad"    = @{ Name = "AetherRS-Notepad";    Pkg = "aether-studio";    Bins = @("aethernotepad"); Desc = "Multi-tab Notepad" }
     "calc"       = @{ Name = "AetherRS-Calc";       Pkg = "aether-utilities"; Bins = @("aethercalc"); Desc = "Standard & scientific Calculator" }
     "clock"      = @{ Name = "AetherRS-Clock";      Pkg = "aether-utilities"; Bins = @("aetherclock"); Desc = "World Clock, Timer, Stopwatch, and Alarm" }
+    "calendar"   = @{ Name = "Aether-Calendar";     Pkg = "aether-utilities"; Bins = @("aethercalendar"); Desc = "Events, tasks, and reminders on this PC, without an account" }
     "snip"       = @{ Name = "AetherRS-Snip";       Pkg = "aether-studio";    Bins = @("aethersnip"); Desc = "Screenshot & annotation editor" }
     "volmixer"   = @{ Name = "AetherRS-VolMixer";   Pkg = "aether-utilities"; Bins = @("aethervolmixer"); Desc = "Per-app Volume Mixer" }
     "admin"      = @{ Name = "AetherRS-Admin";      Pkg = "aether-settings";  Bins = @("aetheradmin"); Desc = "System & MMC tools (Services, Events, Registry, Devices, Disks)" }

@@ -318,6 +318,6 @@ fn run_or_panel_calendar() {
         let mon = crate::monitors::target_monitor().monitor;
         crate::hooks::panel_toggle(PN_CAL, mon.right - s(180.0), mon.bottom - crate::hooks::bar_h() - s(MARGIN_B as f32));
     } else {
-        run_own("aetherclock.exe", None);
+        run_own("aethercalendar.exe", None);
     }
 }

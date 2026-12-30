@@ -36,6 +36,7 @@ pub(super) const ST_SETTINGS: &[StSetting] = &[
     StSetting { name: "AetherRS Notepad", keywords: "aetherrs notepad text editor catatan", uri: "aethernotepad.exe" },
     StSetting { name: "AetherRS Calculator", keywords: "aetherrs calculator calc kalkulator", uri: "aethercalc.exe" },
     StSetting { name: "AetherRS Clock", keywords: "aetherrs clock jam alarm timer stopwatch", uri: "aetherclock.exe" },
+    StSetting { name: "Aether Calendar", keywords: "aetherrs calendar kalender jadwal agenda events tasks tugas appointments reminder termine calendario", uri: "aethercalendar.exe" },
     StSetting { name: "AetherRS Store (Preview)", keywords: "aetherrs store toko themes icons cursors widgets addons discover", uri: "aetherstore.exe" },
     StSetting { name: "AetherRS Snipping Tool", keywords: "aetherrs snipping tool screenshot capture", uri: "aethersnip.exe" },
     StSetting { name: "AetherRS Sound Recorder", keywords: "aetherrs sound recorder voice audio microphone record rekam suara", uri: "aetherrecorder.exe" },

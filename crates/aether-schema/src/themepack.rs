@@ -348,6 +348,7 @@ const SAME: &[(&str, &[&str])] = &[
     ("aethernotepad", &["notepad", "accessories-text-editor", "org.kde.kate"]),
     ("notepad", &["accessories-text-editor", "org.kde.kate"]),
     ("aetherclock", &["clock", "preferences-system-time", "org.gnome.clocks"]),
+    ("aethercalendar", &["calendar", "office-calendar", "org.gnome.calendar"]),
     ("aethertaskmgr", &["task-manager", "utilities-system-monitor"]),
     ("aetherphotos", &["photos", "image-viewer", "org.kde.gwenview"]),
     ("aethermedia", &["media-player", "multimedia-video-player", "vlc"]),

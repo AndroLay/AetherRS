@@ -44,6 +44,7 @@ pub(super) fn nt_act(id: i32) {
                             "notepad" => "aethernotepad.exe",
                             "calc" => "aethercalc.exe",
                             "clock" => "aetherclock.exe",
+                            "calendar" => "aethercalendar.exe",
                             "search" => "aethersearch.exe",
                             "cleanup" => "aethercleanup.exe",
                             _ => "",

@@ -686,6 +686,7 @@ pub const USER_APP_PROCESSES: &[(&str, &str)] = &[
     ("aethertools.exe", "AetherRS Daily Tools"),
     ("aethercalc.exe", "AetherRS Calculator"),
     ("aetherclock.exe", "AetherRS Clock"),
+    ("aethercalendar.exe", "Aether Calendar"),
     ("aethersnip.exe", "AetherRS Snipping Tool"),
     ("aethervolmixer.exe", "AetherRS Volume Mixer"),
     ("aetheradmin.exe", "AetherRS System Tools"),

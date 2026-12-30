@@ -29,7 +29,7 @@ const fn extra(exes: &'static [&'static str], key: &'static str, name: &'static 
     Program { exes, switch: ("apps", key), name, about, group: 4, explorer_dep: false }
 }
 
-pub const PROGRAMS: [Program; 19] = [
+pub const PROGRAMS: [Program; 20] = [
     Program { exes: &["aetherisland.exe", "aether-island-ctl.exe"], switch: ("shell", "notch"), name: "Aether Island", about: "Music and quick news at the top of the screen", group: 0, explorer_dep: false },
     Program { exes: &["aetherwidgets.exe"], switch: ("shell", "widgets"), name: "Widgets", about: "Weather, calendar and more on the desktop", group: 1, explorer_dep: false },
     Program { exes: &["aetherfiles.exe"], switch: ("files", "own"), name: "File Explorer", about: "Tabs, tags, fast search, and Windows shell namespace compatibility", group: 2, explorer_dep: true },
@@ -41,6 +41,7 @@ pub const PROGRAMS: [Program; 19] = [
     app(&["aethernotepad.exe"], "notepad", "Notepad", "Text and code in tabs"),
     extra(&["aethercalc.exe"], "calc", "Calculator", "Standard, scientific, programmer, and units"),
     app(&["aetherclock.exe"], "clock", "Clock", "Timers, alarms, stopwatch, and focus"),
+    app(&["aethercalendar.exe"], "calendar", "Aether Calendar", "Events, tasks, and reminders on this PC"),
     app(&["aethersnip.exe"], "snip", "Snipping Tool", "Take and mark up screenshots"),
     app(&["aetherphotos.exe"], "photos", "Photos", "View and crop pictures"),
     app(&["aethermedia.exe"], "media", "Media Player", "Music and videos"),

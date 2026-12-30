@@ -228,6 +228,7 @@ pub const APPS: &[(&str, &str)] = &[
     ("media", "aethermedia.exe"),
     ("calculator", "aethercalc.exe"),
     ("clock", "aetherclock.exe"),
+    ("calendar", "aethercalendar.exe"),
     ("camera", "aethercam.exe"),
     ("snip", "aethersnip.exe"),
     ("taskmanager", "aethertaskmgr.exe"),

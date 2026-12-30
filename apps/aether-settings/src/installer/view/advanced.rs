@@ -134,7 +134,7 @@ impl View {
         if let Some((l, ..)) = self.layout(&tr("Independent Applications \u{2014} run with AetherRS without requiring Windows Explorer"), Style::Small, WIDE, true) {
             self.put(&l, LEFT, TOP - 10.0, 0xA9C8FF, 0.95 * a);
         }
-        const ROW: f32 = 34.5;
+        const ROW: f32 = 32.0;
         const COLUMN: f32 = 374.0;
         let half = indep.len().div_ceil(2);
         let grid_top = TOP + 10.0;
@@ -152,7 +152,7 @@ impl View {
                 self.put(&l, x, y + 0.5, WHITE, (0.62 + 0.38 * k) * a);
             }
             if let Some((l, ..)) = self.layout(&tr(p.about), Style::Small, COLUMN - 56.0, true) {
-                self.put(&l, x, y + 17.0, SOFT, (0.55 + 0.35 * k) * a);
+                self.put(&l, x, y + 16.5, SOFT, (0.55 + 0.35 * k) * a);
             }
             self.switch(x + COLUMN - 40.0, y + (ROW - 23.5) * 0.5, k, a);
         }

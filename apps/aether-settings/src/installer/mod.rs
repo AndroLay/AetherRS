@@ -264,6 +264,7 @@ const PAYLOAD_EXES: &[&str] = &[
     "aethernotepad.exe",
     "aethercalc.exe",
     "aetherclock.exe",
+    "aethercalendar.exe",
     "aethersnip.exe",
     "aethervolmixer.exe",
     "aethercopy.exe",

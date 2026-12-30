@@ -1569,6 +1569,7 @@ fn all_pages() -> Vec<Page> {
             title: "Calendar",
             subtitle: "Show your events on the taskbar calendar and in the notch",
             items: vec![
+                act(Act::LaunchTarget("aethercalendar.exe"), "Aether Calendar", "Events, tasks, and reminders on this PC").i('\u{E787}').g("Events"),
                 // Deferred to a future release (Google/Microsoft OAuth verification):
                 // act(Act::CalSignInGoogle, "Google Calendar", "Sign in with your browser").i('\u{E77B}').g("Accounts"),
                 // act(Act::CalSignInMicrosoft, "Outlook and Microsoft 365", "Sign in with your browser").i('\u{E715}').g("Accounts"),
@@ -1719,6 +1720,7 @@ fn all_pages() -> Vec<Page> {
                 smart(ModuleId::App(AppMod::Calc), "Calculator", "Standard, scientific, programmer, and units").g("Everyday"),
                 smart(ModuleId::App(AppMod::Clock), "Clock", "Timers, alarms, stopwatch, and focus").g("Everyday"),
                 smart(ModuleId::App(AppMod::Snip), "Snipping Tool", "Take and mark up screenshots").g("Everyday"),
+                act(Act::LaunchTarget("aethercalendar.exe"), "Aether Calendar", "Events, tasks, and reminders on this PC").i('\u{E787}').g("Everyday"),
                 smart(ModuleId::App(AppMod::Search), "Fast File Search", "Find any file in an instant").g("Tools"),
                 smart(ModuleId::App(AppMod::Copy), "Copy progress", "Speed and time left when copying files").g("Tools"),
                 smart(ModuleId::App(AppMod::TaskMgr), "Task Manager", "Running apps and performance").g("Tools"),

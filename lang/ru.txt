@@ -5329,3 +5329,5 @@ The events were imported = События импортированы
 The events were exported = События экспортированы
 Events: {} · Tasks: {} = События: {} · Задачи: {}
 Less = Меньше
+Aether Calendar = Aether Календарь
+Events, tasks, and reminders on this PC = События, задачи и напоминания на этом ПК

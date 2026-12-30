@@ -5329,3 +5329,5 @@ The events were imported = 日程已导入
 The events were exported = 日程已导出
 Events: {} · Tasks: {} = 日程：{} · 任务：{}
 Less = 少
+Aether Calendar = Aether 日历
+Events, tasks, and reminders on this PC = 此电脑上的日程、任务和提醒

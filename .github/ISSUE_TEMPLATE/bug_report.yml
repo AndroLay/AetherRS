@@ -26,7 +26,7 @@ body:
         - aethercleanup (Disk Cleanup)
         - aethernotepad (Notepad)
         - aethersnip (Snipping Tool)
-        - aethercalc / aetherclock (Calculator / Clock)
+        - aethercalc / aetherclock / aethercalendar (Calculator / Clock / Calendar)
         - aethervolmixer / aetheradmin / aethercam
         - aethersetup / Installer / Uninstaller
         - Multiple / Unknown
