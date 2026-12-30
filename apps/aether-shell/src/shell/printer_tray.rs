@@ -309,9 +309,7 @@ pub fn on_notif_click(aumid: &str) -> bool {
             match cmd {
                 1 => {
                     let target = name.to_string();
-                    let _ = std::thread::spawn(move || {
-                        let _ = crate::printers::print_test_page(&target);
-                    });
+                    printer_do(move || crate::printers::print_test_page(&target));
                 }
                 2 => {
                     let exe = crate::log::exe_dir().join("aethersettings.exe");
@@ -332,9 +330,79 @@ pub fn on_notif_click(aumid: &str) -> bool {
     std::process::Command::new(exe).arg("--page=printers").spawn().is_ok()
 }
 
-/// Left-click or right-click menu on the taskbar printer icon.
+/// What the menu shows. Reading it asks the printers, and a network printer that is off can take seconds.
+struct MenuData {
+    at: (i32, i32),
+    right_click: bool,
+    asked: std::time::Instant,
+    printers: Vec<crate::printers::PrinterInfo>,
+    /// The jobs of the printer with this index.
+    jobs: Vec<(usize, Vec<crate::printers::PrintJob>)>,
+}
+
+static MENU_DATA: aether_core::sync::MsgQueue<MenuData> = aether_core::sync::MsgQueue::new();
+static MENU_BUSY: AtomicBool = AtomicBool::new(false);
+/// `wParam` of `WM_W12_PRINTER_UPD`: the menu can be shown.
+const MENU_READY: usize = 1;
+
+fn wants_attention(p: &crate::printers::PrinterInfo) -> bool {
+    p.jobs > 0 || p.has_problem || p.is_paused
+}
+
+/// Left-click or right-click menu on the taskbar printer icon. It opens as soon as the printers have answered.
 pub fn printer_menu(ax: i32, ay: i32, right_click: bool) {
-    let printers = crate::printers::list_printers();
+    if MENU_BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let asked = std::time::Instant::now();
+    let started = std::thread::Builder::new().name("aether-print-menu".into()).spawn(move || {
+        let printers = crate::printers::list_printers();
+        let jobs = if right_click {
+            Vec::new()
+        } else {
+            let busy = printers.iter().enumerate().filter(|(_, p)| wants_attention(p)).take(4);
+            busy.map(|(i, p)| (i, crate::printers::list_jobs(&p.name))).collect()
+        };
+        let data = MenuData { at: (ax, ay), right_click, asked, printers, jobs };
+        let _ = MENU_DATA.post(MSG.get(), WM_W12_PRINTER_UPD, MENU_READY, data);
+        MENU_BUSY.store(false, Ordering::SeqCst);
+    });
+    if started.is_err() {
+        MENU_BUSY.store(false, Ordering::SeqCst);
+    }
+}
+
+/// `WM_W12_PRINTER_UPD` (UI thread). False: only the icon has changed.
+pub fn on_update(wp: WPARAM) -> bool {
+    if wp.0 != MENU_READY {
+        return false;
+    }
+    for data in MENU_DATA.drain() {
+        // A menu that opens long after the click would be in the way of something else.
+        if data.asked.elapsed().as_secs() < 5 {
+            show_menu(&data);
+        } else {
+            super::hotkeys::hk_toast("The printer takes long to answer. Please try again", 0xE749);
+        }
+    }
+    true
+}
+
+/// A command to a printer, away from the UI thread.
+fn printer_do(work: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    let msg = MSG.get().0 as isize;
+    let _ = std::thread::Builder::new().name("aether-print-do".into()).spawn(move || {
+        if let Err(e) = work() {
+            log(&format!("printer: refused: {e}"));
+            super::hotkeys::toast_from_thread(crate::lang::tr("The printer did not accept this").into_owned(), 0xE749);
+        }
+        refresh_spool_state(msg);
+    });
+}
+
+fn show_menu(data: &MenuData) {
+    let (ax, ay) = data.at;
+    let (printers, right_click) = (&data.printers, data.right_click);
     crate::app_frame::menu_theme(!LIGHT.get());
     let Ok(m) = (unsafe { CreatePopupMenu() }) else { return };
 
@@ -363,18 +431,13 @@ pub fn printer_menu(ax: i32, ay: i32, right_click: bool) {
         sep();
         add(&crate::lang::tr("Devices & drivers"), CMD_DRIVERS, true);
     } else {
-        let active: Vec<(usize, &crate::printers::PrinterInfo)> = printers
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.jobs > 0 || p.has_problem || p.is_paused)
-            .collect();
-        if active.is_empty() {
+        if data.jobs.is_empty() {
             add(&crate::lang::tr("No active print jobs"), 0, false);
         } else {
-            for (idx, p) in active.iter().take(4) {
+            for (idx, jobs) in &data.jobs {
+                let p = &printers[*idx];
                 let head = format!("{} — {} ({})", p.name, crate::lang::tr(p.status_text), p.jobs);
                 add(&head, 0, false);
-                let jobs = crate::printers::list_jobs(&p.name);
                 for j in jobs.iter().take(5) {
                     let jid = CMD_CANCEL_JOB_BASE + job_actions.len();
                     job_actions.push((p.name.clone(), j.id));
@@ -414,25 +477,27 @@ pub fn printer_menu(ax: i32, ay: i32, right_click: bool) {
         }
         c if (CMD_TEST_BASE..CMD_PAUSE_BASE).contains(&c) => {
             if let Some(p) = printers.get(c - CMD_TEST_BASE) {
-                let _ = crate::printers::print_test_page(&p.name);
+                let name = p.name.clone();
+                printer_do(move || crate::printers::print_test_page(&name));
             }
         }
         c if (CMD_PAUSE_BASE..CMD_PURGE_BASE).contains(&c) => {
             if let Some(p) = printers.get(c - CMD_PAUSE_BASE) {
-                let _ = crate::printers::pause_printer(&p.name, !p.is_paused);
+                let (name, pause) = (p.name.clone(), !p.is_paused);
+                printer_do(move || crate::printers::pause_printer(&name, pause));
             }
         }
         c if (CMD_PURGE_BASE..CMD_CANCEL_JOB_BASE).contains(&c) => {
             if let Some(p) = printers.get(c - CMD_PURGE_BASE) {
-                let _ = crate::printers::purge_printer(&p.name);
+                let name = p.name.clone();
+                printer_do(move || crate::printers::purge_printer(&name));
             }
         }
         c if c >= CMD_CANCEL_JOB_BASE => {
-            if let Some((pname, jid)) = job_actions.get(c - CMD_CANCEL_JOB_BASE) {
-                let _ = crate::printers::control_job(pname, *jid, crate::printers::JobCmd::Cancel);
+            if let Some((name, id)) = job_actions.get(c - CMD_CANCEL_JOB_BASE).cloned() {
+                printer_do(move || crate::printers::control_job(&name, id, crate::printers::JobCmd::Cancel));
             }
         }
         _ => {}
     }
-    refresh_spool_state(MSG.get().0 as isize);
 }

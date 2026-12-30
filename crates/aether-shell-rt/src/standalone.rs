@@ -102,6 +102,7 @@ unsafe extern "system" fn island_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
         super::notch::notch_invalidate();
         return LRESULT(0);
     }
+    hooks::on_away(m, wp, lp);
     match m {
         WM_W12_ISLAND => {
             super::island_host::handle_ipc();
@@ -196,7 +197,13 @@ unsafe extern "system" fn island_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
 /// Entry point for standalone **`aetherisland.exe`** (works alongside stock Windows Explorer).
 pub fn run_standalone_island() -> i32 {
     aether_core::sync::bind_ui_thread();
-    super::notch::register_island_hooks();
+    static CALLS: hooks::Table = hooks::Table {
+        shell: hooks::ShellCalls::NONE,
+        taskbar: hooks::TaskbarHooks::NONE,
+        notch: super::notch::NOTCH_CALLS,
+        widgets: hooks::WidgetCalls::NONE,
+    };
+    hooks::install(&CALLS);
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a.eq_ignore_ascii_case("--exit")) {
         send_exit_to(ISLAND_CLS);
@@ -254,6 +261,7 @@ pub fn run_standalone_island() -> i32 {
     volume_attach();
     super::notch::notch_create();
     hooks::arm_clock();
+    super::away::watch(MSG.get());
     set_timer(T_STATUS, 10_000);
     set_timer(T_MEDIA, 3_000);
     set_timer(T_TRIM, 4_000);
@@ -454,6 +462,7 @@ unsafe extern "system" fn widgets_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPAR
         super::widgets::widgets_on_settings_reload();
         return LRESULT(0);
     }
+    hooks::on_away(m, wp, lp);
     match m {
         WM_W12_WIDGET_IPC => {
             super::widgets::widgets_handle_ipc();
@@ -521,9 +530,17 @@ unsafe extern "system" fn widgets_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPAR
 /// Entry point for standalone **`aetherwidgets.exe`** (works alongside stock Windows Explorer).
 pub fn run_standalone_widgets() -> i32 {
     aether_core::sync::bind_ui_thread();
-    super::widgets::register_widgets_hooks();
-    hooks::H_CREATE_PILL.set(standalone_create_widget_pill);
-    hooks::H_RENDER_PILL.set(standalone_render_widget_pill);
+    static CALLS: hooks::Table = hooks::Table {
+        shell: hooks::ShellCalls {
+            create_pill: standalone_create_widget_pill,
+            render_pill: standalone_render_widget_pill,
+            ..hooks::ShellCalls::NONE
+        },
+        taskbar: hooks::TaskbarHooks::NONE,
+        notch: hooks::NotchCalls::NONE,
+        widgets: super::widgets::WIDGET_CALLS,
+    };
+    hooks::install(&CALLS);
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a.eq_ignore_ascii_case("--exit")) {
         send_exit_to(WIDGETS_CLS);
@@ -618,6 +635,7 @@ pub fn run_standalone_widgets() -> i32 {
     super::widgets::widgets_visibility();
     super::widgets::widgets_start_ipc();
     hooks::arm_clock();
+    super::away::watch(MSG.get());
     set_timer(T_STATUS, 10_000);
     set_timer(T_TRIM, 4_000);
     super::cal_sync::init_and_sync();

@@ -274,24 +274,24 @@ pub(crate) fn flip_seconds_active() -> bool {
     board.items.iter().any(|p| p.enabled && wg_kind(&p.id) == "flipclock" && p.style.flip_seconds)
 }
 
-/// Register Widgets hooks into `super::hooks` (called by `aethershell.exe` and `aetherwidgets.exe`;
-/// never called by `aetherisland.exe` so LTO strips the entire widgets module from Island).
-pub fn register_widgets_hooks() {
-    use super::hooks;
-    hooks::H_WG_ON_SECOND.set(widgets_on_second);
-    hooks::H_WG_SECOND_TIMER.set(second_timer);
-    hooks::H_WG_STAGE_WATCH.set(stage_watch);
-    hooks::H_WG_TEMP.set(|| TEMP.get());
-}
+/// The calls of `super::hooks` that the widgets answer. `aetherisland.exe` never names this, so the linker leaves all
+/// widgets out of it.
+pub const WIDGET_CALLS: super::hooks::WidgetCalls = super::hooks::WidgetCalls {
+    widgets_on_second: widgets_on_second,
+    widgets_second_timer: second_timer,
+    widgets_stage_watch: stage_watch,
+    widget_temp: || TEMP.get(),
+    widgets_visibility: widgets_visibility,
+};
 
 /// Tick once a second only while something on screen moves every second (0% idle CPU when paused/idle).
 pub(crate) fn second_timer() {
     static ON: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
     let media_playing = MEDIA.borrow().status == 4;
-    let want = wg_visible("analog")
+    let want = !super::away::now() && (wg_visible("analog")
         || flip_seconds_active()
         || (media_playing && (wg_visible("media") || super::hooks::bar_live(crate::bar_plan::Part::Music)))
-        || (super::hooks::focus_view().0 == 1 && (wg_visible("timer") || super::hooks::bar_live(crate::bar_plan::Part::Timer)));
+        || (super::hooks::focus_view().0 == 1 && (wg_visible("timer") || super::hooks::bar_live(crate::bar_plan::Part::Timer))));
     if want != ON.replace(want) {
         if want {
             set_timer(T_WGSEC, 1000);
@@ -308,7 +308,7 @@ pub fn widgets_visibility() {
     if WIDGETS.get() {
         widgets_start_ipc();
     }
-    let on = SAMPLED.iter().any(|id| wg_visible(id)) || (super::state::BAR_STAT.get() || super::hooks::bar_live(crate::bar_plan::Part::Speed)) && !FULLSCREEN.get();
+    let on = !super::away::now() && (SAMPLED.iter().any(|id| wg_visible(id)) || (super::state::BAR_STAT.get() || super::hooks::bar_live(crate::bar_plan::Part::Speed)) && !FULLSCREEN.get());
     second_timer();
     if on && !SYS_TIMER.get() {
         SYS_TIMER.set(true);

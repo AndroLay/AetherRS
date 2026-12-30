@@ -23,6 +23,7 @@ pub use aether_shell_core::{
     shell_ipc, terminal_shell, to_windows, tones,
 };
 
+pub mod away;
 pub mod base_prelude;
 pub mod cal_sync;
 pub mod core_c1;

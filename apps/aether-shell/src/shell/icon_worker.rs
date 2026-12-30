@@ -226,7 +226,7 @@ pub fn icon_done(_lp: LPARAM) {
     }
 }
 
-/// Full-shell implementation of `core_c1::reload_icons` (registered via `hooks::H_RELOAD_ICONS`).
+/// Full-shell implementation of `core_c1::reload_icons` (called through `hooks::reload_icons`).
 pub fn reload_icons_full() {
     KNOWN_APPS.borrow_mut().clear();
     let gen = bump_app_icon_gen();

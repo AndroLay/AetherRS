@@ -2,6 +2,7 @@
 // `Winlogon\Shell`; shell_mode_configured only reads it.
 
 use super::prelude::*;
+use super::hooks::arm_clock;
 
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
@@ -23,7 +24,7 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyS
 use windows::Win32::UI::Shell::{
     ApplicationDocumentLists, IApplicationDocumentLists, IShellItem, SHGetIDListFromObject,
     SHGetKnownFolderPath, ShellExecuteExW, ShellExecuteW, ADLT_RECENT, FOLDERID_Startup,
-    KF_FLAG_DEFAULT, SEE_MASK_IDLIST, SHELLEXECUTEINFOW, SIGDN_NORMALDISPLAY,
+    KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SHELLEXECUTEINFOW, SIGDN_NORMALDISPLAY,
 };
 
 // ---------------------------------------------------------------- menu commands
@@ -813,12 +814,23 @@ pub fn jump_list_open(owner: HWND, item: &IShellItem) {
     // SAFETY: SHELLEXECUTEINFOW is plain data; zero is a valid start.
     let mut sei: SHELLEXECUTEINFOW = unsafe { zeroed() };
     sei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
-    sei.fMask = SEE_MASK_IDLIST;
+    sei.fMask = SEE_MASK_IDLIST | SEE_MASK_FLAG_NO_UI;
     sei.hwnd = owner;
     sei.nShow = SW_SHOWNORMAL.0;
     sei.lpIDList = pidl as *mut c_void;
     // SAFETY: sei and pidl live during ShellExecuteExW.
-    let _ = unsafe { ShellExecuteExW(&mut sei) };
+    let opened = unsafe { ShellExecuteExW(&mut sei) };
+    if let Err(e) = opened {
+        // SAFETY: item lives during the call; the string is freed right after it is read.
+        let name = unsafe {
+            item.GetDisplayName(SIGDN_NORMALDISPLAY).map(|p| {
+                let s = p.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(p.0 as *const c_void));
+                s
+            })
+        };
+        crate::shell::jumptasks::not_opened(&name.unwrap_or_default(), (e.code().0 & 0xFFFF) as u32);
+    }
     // SAFETY: pidl comes from SHGetIDListFromObject and is freed once, here.
     unsafe { CoTaskMemFree(Some(pidl as *const c_void)) };
 }
@@ -908,9 +920,13 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
         // SAFETY: a separator has no text.
         let _ = unsafe { crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null()) };
     }
-    let tasks = crate::shell::jumptasks::of(&aumid);
+    let mut tasks = crate::shell::jumptasks::of(&aumid);
     let ident = if snap.aumid.is_empty() { snap.launch.clone() } else { snap.aumid.clone() };
     let packaged = snap.aumid.contains('!');
+    let can_admin = if packaged { crate::shell::elevate::packaged_program(&snap.aumid).is_some() } else { !snap.exe.is_empty() };
+    if can_admin {
+        tasks = crate::shell::jumptasks::without_own_admin(tasks, &snap.exe);
+    }
     if !snap.launch.is_empty() {
         let title = if snap.name.is_empty() { "Open" } else { snap.name.as_str() };
         append_text(m, MF_STRING, CMD_APP_OPEN, title);
@@ -918,7 +934,7 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
             let _own = crate::lang::raw();
             append_text(m, MF_STRING, CMD_TASK0 + i as i32, &t.name.replace('&', "&&"));
         }
-        if !packaged && !snap.exe.is_empty() {
+        if can_admin {
             append_text(m, MF_STRING, CMD_APP_ADMIN, "Run as administrator");
         }
         // SAFETY: a separator has no text.
@@ -986,10 +1002,7 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
         launch_app(&snap.launch);
     } else if cmd == CMD_APP_CLOSE {
         for &hw in &snap.wins {
-            // SAFETY: checked with IsWindow first; posts SC_CLOSE.
-            if unsafe { IsWindow(Some(hw)) }.as_bool() {
-                let _ = unsafe { PostMessageW(Some(hw), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0)) };
-            }
+            super::other_windows::close_by_menu(hw);
         }
     } else if cmd == CMD_APP_RULE {
         let on = super::personal::rule_toggle(&snap.exe, snap.wins.first().copied().unwrap_or_default());
@@ -1019,7 +1032,11 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
             relayout();
         }
     } else if cmd == CMD_APP_ADMIN {
-        crate::shell::elevate::file(&snap.exe, "");
+        if packaged {
+            crate::shell::elevate::packaged(&snap.aumid, &snap.name);
+        } else {
+            crate::shell::elevate::file(&snap.exe, "");
+        }
     } else if cmd == CMD_APP_LOC {
         if let Some((dir, _)) = snap.exe.rsplit_once('\\') {
             open_folder_window(dir);

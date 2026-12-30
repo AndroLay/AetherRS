@@ -128,7 +128,7 @@ fn bar_fits() -> bool {
     }
     pills.iter().take(NBOTTOM as usize).zip(end).enumerate().filter(|(_, (p, _))| p.want).all(|(n, (p, e))| {
         // Only the bar one sees: the room for magnified icons around it may reach over the edge.
-        let r = (super::hooks::H_TB_HOOKS.get().bar_rect)(n as i32, p);
+        let r = (super::hooks::tb().bar_rect)(n as i32, p);
         r.left >= mon.left && r.right <= mon.right && r.top >= mon.top && r.bottom <= mon.bottom && e <= along(n as i32, p.w, p.ht) as f32 + 1.0
     })
 }

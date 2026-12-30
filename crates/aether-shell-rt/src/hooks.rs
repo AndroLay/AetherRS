@@ -2,18 +2,19 @@
 //! (`aetherisland.exe`, `aetherwidgets.exe`) from the full desktop shell (`core_c2..c4b`,
 //! `start`, `qs`, `panel`, `hotkeys`, `overlay`, `snap`, `winx`).
 //!
-//! - `aethershell.exe` registers every full-shell hook in `core_c4b::w_win_main()` -> 100% identical behavior.
-//! - `aetherisland.exe` registers only Island hooks -> LTO strips Taskbar, Start, QS, Overlay, Snap, Widgets.
-//! - `aetherwidgets.exe` registers only Widgets hooks + lightweight widget pill renderer -> LTO strips Taskbar,
+//! - `aethershell.exe` installs `core_c4b::SHELL_CALLS`: every call has a real function.
+//! - `aetherisland.exe` has only the notch's calls -> LTO strips Taskbar, Start, QS, Overlay, Snap, Widgets.
+//! - `aetherwidgets.exe` has only the widgets' calls and its own small pill renderer -> LTO strips Taskbar,
 //!   Start, QS, Overlay, Snap, Notch, Notification Worker, Media Worker.
 //!
 //! Strictly ZERO static imports of full-shell modules (`core_c2..c4b`, `hotkeys`, `qs`, `panel`, `notch`, `widgets`).
 
-use std::cell::Cell;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Imaging::IWICBitmapSource;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -25,7 +26,6 @@ use super::state::{
     DIR, EP_VOL, FILES_OWN, MSG, MUTE, SHELL_MODE, SMALL, T_CLOCK, WM_W12_VOLKEY,
 };
 use crate::reg;
-use crate::sync::SyncCell;
 use crate::wide::{pcw, to_wide_z};
 
 // ---------------------------------------------------------------------------
@@ -73,13 +73,28 @@ pub fn vol_key_post(cmd: u32) {
 /// Arm `T_CLOCK` to fire on the next second (if seconds shown) or next minute boundary.
 pub fn arm_clock() {
     let st = unsafe { GetLocalTime() };
-    if super::state::look_on(crate::bar_fields::Look::ClockSec) {
+    if super::state::look_on(crate::bar_fields::Look::ClockSec) && !super::away::now() {
         let wait = (1000 - st.wMilliseconds as i32 + 25).max(50) as u32;
         set_timer(T_CLOCK, wait);
     } else {
         let ms = st.wSecond as i32 * 1000 + st.wMilliseconds as i32;
         set_timer(T_CLOCK, (60000 - ms + 30).max(50) as u32);
     }
+}
+
+/// For the message window, before its own handling: stops what is only for the eye while nobody can see it, and starts it
+/// again. Gives the new answer of `away::now` when it changed.
+pub fn on_away(m: u32, wp: WPARAM, lp: LPARAM) -> Option<bool> {
+    let away = super::away::on_message(m, wp, lp)?;
+    widgets_visibility();
+    notch_bars();
+    if away {
+        arm_clock();
+    } else {
+        // Its handler draws every clock and sets the next time itself.
+        set_timer(T_CLOCK, 10);
+    }
+    Some(away)
 }
 
 /// Launch a file, URI, or command cleanly on a background worker via `ShellExecuteW`.
@@ -144,38 +159,34 @@ fn default_activate_window(h: HWND) {
 }
 
 // ---------------------------------------------------------------------------
-// Runtime dispatch hooks (set once at process startup; 0 overhead)
+// The table of calls between the parts
 // ---------------------------------------------------------------------------
 
-fn noop() {}
-fn noop_hwnd(_: i32) -> HWND { HWND(std::ptr::null_mut()) }
-fn noop_render(_: HWND, _: i32) {}
-fn noop_pair() -> (i32, i32) { (0, 0) }
-fn noop_bool() -> bool { false }
-fn noop_phase() -> crate::focus::Phase { crate::focus::Phase::Work }
-fn noop_i32() -> i32 { 0 }
-fn noop_i32_neg() -> i32 { -1 }
-fn noop_panel(_: i32, _: i32, _: i32) {}
-fn noop_toast(_: &str, _: u16) {}
-fn noop_str(_: &str) {}
-fn noop_app_menu(_: HWND, _: POINT, _: i32) {}
-fn noop_winx(_: Option<HWND>) {}
-fn noop_rad(_: i32, _: bool) -> bool { false }
-fn noop_set_i32(_: i32) {}
-fn noop_bat(_: i32) -> bool { false }
-fn noop_plug(_: bool, _: i32) {}
-fn noop_focus_view() -> (i32, i32, i32) { (0, 0, 0) }
-fn noop_stage(_: u32, _: LPARAM) {}
-fn noop_balloon(_: &str) -> Option<bool> { None }
-fn noop_printer(_: &str) -> bool { false }
-fn noop_hwnd_bool(_: HWND) -> bool { false }
-fn noop_progress() -> Vec<(HWND, u32, f32)> { Vec::new() }
-fn noop_pid_str(_: u32) -> String { String::new() }
-fn noop_bool_arg(_: bool) {}
-fn noop_two_bools(_: bool, _: bool) {}
-fn noop_pack_icon(_: &str, _: i32) -> Option<windows::Win32::Graphics::Imaging::IWICBitmapSource> { None }
-fn noop_pack_frame(s: windows::Win32::Graphics::Imaging::IWICBitmapSource, _: i32) -> windows::Win32::Graphics::Imaging::IWICBitmapSource { s }
-fn noop_opt_str() -> Option<String> { None }
+/// Everything this library asks of the program it runs in. Each program has one table that never changes, so a call
+/// that somebody forgets to fill in does not compile. To add one: a field here, its value in `NONE`, the function at
+/// the end of this file, and the entry in `SHELL_CALLS` (`core_c4b.rs`).
+pub struct Table {
+    pub shell: ShellCalls,
+    pub taskbar: TaskbarHooks,
+    pub notch: NotchCalls,
+    pub widgets: WidgetCalls,
+}
+
+static NONE: Table =
+    Table { shell: ShellCalls::NONE, taskbar: TaskbarHooks::NONE, notch: NotchCalls::NONE, widgets: WidgetCalls::NONE };
+
+static TABLE: AtomicPtr<Table> = AtomicPtr::new(&raw const NONE as *mut Table);
+
+/// Choose the table of this program. The first thing `main` does.
+pub fn install(table: &'static Table) {
+    TABLE.store(std::ptr::from_ref(table).cast_mut(), Ordering::Release);
+}
+
+#[inline]
+fn table() -> &'static Table {
+    // SAFETY: only `NONE` and the `&'static Table` of `install` are ever stored, and nothing writes through the pointer.
+    unsafe { &*TABLE.load(Ordering::Acquire) }
+}
 
 /// Taskbar progress paused flag (mirrors `compat::TBPF_PAUSED`).
 pub const TBPF_PAUSED: u32 = 8;
@@ -186,70 +197,155 @@ pub fn is_balloon_aumid(id: &str) -> bool {
     id.starts_with("tray-balloon:")
 }
 
-pub static H_SHELL_OPEN: SyncCell<Cell<fn(&str)>> = SyncCell::new(Cell::new(default_shell_open));
-pub static H_ACTIVATE_WIN: SyncCell<Cell<fn(HWND)>> = SyncCell::new(Cell::new(default_activate_window));
-pub static H_RELAYOUT: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
-pub static H_CREATE_PILL: SyncCell<Cell<fn(i32) -> HWND>> = SyncCell::new(Cell::new(noop_hwnd));
-pub static H_RENDER_PILL: SyncCell<Cell<fn(HWND, i32)>> = SyncCell::new(Cell::new(noop_render));
-pub static H_RESERVED: SyncCell<Cell<fn() -> (i32, i32)>> = SyncCell::new(Cell::new(noop_pair));
-pub static H_RESERVED_SIDES: SyncCell<Cell<fn() -> (i32, i32)>> = SyncCell::new(Cell::new(noop_pair));
-pub static H_BAR_H: SyncCell<Cell<fn() -> i32>> = SyncCell::new(Cell::new(noop_i32));
-pub static H_MICA_LOAD: SyncCell<Cell<fn() -> bool>> = SyncCell::new(Cell::new(noop_bool));
-pub static H_MEDIA_APPLY: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
-pub static H_PANEL_TOGGLE: SyncCell<Cell<fn(i32, i32, i32)>> = SyncCell::new(Cell::new(noop_panel));
-pub static H_HK_TOAST: SyncCell<Cell<fn(&str, u16)>> = SyncCell::new(Cell::new(noop_toast));
-pub static H_WALLAPPS_LIVE: SyncCell<Cell<fn() -> bool>> = SyncCell::new(Cell::new(noop_bool));
-pub static H_ACTION_RUN: SyncCell<Cell<fn(&str)>> = SyncCell::new(Cell::new(noop_str));
-pub static H_APP_MENU: SyncCell<Cell<fn(HWND, POINT, i32)>> = SyncCell::new(Cell::new(noop_app_menu));
-pub static H_WINX_MENU: SyncCell<Cell<fn(Option<HWND>)>> = SyncCell::new(Cell::new(noop_winx));
-pub static H_RAD_BT_GET: SyncCell<Cell<fn() -> i32>> = SyncCell::new(Cell::new(noop_i32_neg));
-pub static H_RAD_START: SyncCell<Cell<fn(i32, bool) -> bool>> = SyncCell::new(Cell::new(noop_rad));
-pub static H_TOGGLE_DARK: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
-pub static H_BAR_HIDE_GET: SyncCell<Cell<fn() -> i32>> = SyncCell::new(Cell::new(noop_i32));
-pub static H_BAR_HIDE_SET: SyncCell<Cell<fn(i32)>> = SyncCell::new(Cell::new(noop_set_i32));
-pub static H_KBD_SHOWN: SyncCell<Cell<fn() -> bool>> = SyncCell::new(Cell::new(noop_bool));
-pub static H_BALLOON_CLICK: SyncCell<Cell<fn(&str) -> Option<bool>>> = SyncCell::new(Cell::new(noop_balloon));
-pub static H_PRINTER_CLICK: SyncCell<Cell<fn(&str) -> bool>> = SyncCell::new(Cell::new(noop_printer));
-pub static H_BUTTON_HIDDEN: SyncCell<Cell<fn(HWND) -> bool>> = SyncCell::new(Cell::new(noop_hwnd_bool));
-pub static H_ALL_PROGRESS: SyncCell<Cell<fn() -> Vec<(HWND, u32, f32)>>> = SyncCell::new(Cell::new(noop_progress));
-pub static H_PROGRAM_PATH: SyncCell<Cell<fn(u32) -> String>> = SyncCell::new(Cell::new(noop_pid_str));
-pub static H_APP_NAME_OF: SyncCell<Cell<fn(u32) -> String>> = SyncCell::new(Cell::new(noop_pid_str));
-pub static H_RELOAD_ICONS: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
-pub static H_POWER_SAVER_SET: SyncCell<Cell<fn(bool)>> = SyncCell::new(Cell::new(noop_bool_arg));
-pub static H_WALL_FLAGS_SET: SyncCell<Cell<fn(bool, bool)>> = SyncCell::new(Cell::new(noop_two_bools));
-pub static H_PACK_ICON: SyncCell<Cell<fn(&str, i32) -> Option<windows::Win32::Graphics::Imaging::IWICBitmapSource>>> = SyncCell::new(Cell::new(noop_pack_icon));
-pub static H_PACK_FRAME: SyncCell<Cell<fn(windows::Win32::Graphics::Imaging::IWICBitmapSource, i32) -> windows::Win32::Graphics::Imaging::IWICBitmapSource>> = SyncCell::new(Cell::new(noop_pack_frame));
-pub static H_DESK_MENU_CLOSE: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
-pub static H_SLIDESHOW_CURRENT: SyncCell<Cell<fn() -> Option<String>>> = SyncCell::new(Cell::new(noop_opt_str));
+/// What the taskbar, Start and the other parts of the full shell do. Only `aethershell.exe` has all of it.
+pub struct ShellCalls {
+    pub shell_open: fn(&str),
+    pub activate_window: fn(HWND),
+    pub relayout: fn(),
+    pub create_pill: fn(i32) -> HWND,
+    pub render_pill: fn(HWND, i32),
+    pub reserved: fn() -> (i32, i32),
+    pub reserved_sides: fn() -> (i32, i32),
+    pub bar_h: fn() -> i32,
+    pub mica_load: fn() -> bool,
+    pub media_apply: fn(),
+    pub panel_toggle: fn(i32, i32, i32),
+    pub hk_toast: fn(&str, u16),
+    pub wallapps_live_here: fn() -> bool,
+    pub action_run: fn(&str),
+    pub app_menu: fn(HWND, POINT, i32),
+    pub winx_menu: fn(Option<HWND>),
+    pub rad_bt_get: fn() -> i32,
+    pub rad_start: fn(i32, bool) -> bool,
+    pub toggle_dark: fn(),
+    pub bar_hide_get: fn() -> i32,
+    pub bar_hide_set: fn(i32),
+    pub kbd_shown: fn() -> bool,
+    pub balloon_click: fn(&str) -> Option<bool>,
+    pub printer_click: fn(&str) -> bool,
+    pub button_hidden: fn(HWND) -> bool,
+    pub all_progress: fn() -> Vec<(HWND, u32, f32)>,
+    pub program_path: fn(u32) -> String,
+    pub app_name_of: fn(u32) -> String,
+    pub reload_icons: fn(),
+    pub power_saver_set: fn(bool),
+    pub wall_flags_set: fn(bool, bool),
+    pub pack_icon: fn(&str, i32) -> Option<IWICBitmapSource>,
+    pub pack_frame_fallback: fn(IWICBitmapSource, i32) -> IWICBitmapSource,
+    pub desk_menu_close: fn(),
+    pub slideshow_current: fn() -> Option<String>,
+    pub bat_hist_note: fn(i32, bool),
+    pub invalidate_pills: fn(bool, bool),
+    pub main_menu: fn(HWND, POINT, bool),
+    pub track_menu: fn(HMENU, HWND, POINT, bool) -> i32,
+    pub bar_live: fn(crate::bar_plan::Part) -> bool,
+}
 
-// Island hooks (registered by aethershell + aetherisland; no-op in aetherwidgets)
-pub static H_NOTCH_PAGES_LOAD: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
-pub static H_NOTCH_MEDIA: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
-pub static H_NOTCH_INVAL: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
-pub static H_NOTCH_BAT_ALERT: SyncCell<Cell<fn(i32) -> bool>> = SyncCell::new(Cell::new(noop_bat));
-pub static H_NOTCH_PLUG: SyncCell<Cell<fn(bool, i32)>> = SyncCell::new(Cell::new(noop_plug));
-pub static H_NOTCH_ENTER_EDIT: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
-pub static H_NOTCH_OPEN_NOTIFS: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
-pub static H_FOCUS_VIEW: SyncCell<Cell<fn() -> (i32, i32, i32)>> = SyncCell::new(Cell::new(noop_focus_view));
-pub static H_FOCUS_PHASE: SyncCell<Cell<fn() -> crate::focus::Phase>> = SyncCell::new(Cell::new(noop_phase));
-pub static H_FOCUS_TOGGLE: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
-pub static H_FOCUS_RESET: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
-pub static H_FOCUS_END_DUE: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
+impl ShellCalls {
+    /// For a program without this part.
+    pub const NONE: Self = Self {
+        shell_open: default_shell_open,
+        activate_window: default_activate_window,
+        relayout: || {},
+        create_pill: |_| HWND(std::ptr::null_mut()),
+        render_pill: |_, _| {},
+        reserved: || (0, 0),
+        reserved_sides: || (0, 0),
+        bar_h: || 0,
+        mica_load: || false,
+        media_apply: || {},
+        panel_toggle: |_, _, _| {},
+        hk_toast: |_, _| {},
+        wallapps_live_here: || false,
+        action_run: |_| {},
+        app_menu: |_, _, _| {},
+        winx_menu: |_| {},
+        rad_bt_get: || -1,
+        rad_start: |_, _| false,
+        toggle_dark: || {},
+        bar_hide_get: || 0,
+        bar_hide_set: |_| {},
+        kbd_shown: || false,
+        balloon_click: |_| None,
+        printer_click: |_| false,
+        button_hidden: |_| false,
+        all_progress: || Vec::new(),
+        program_path: |_| String::new(),
+        app_name_of: |_| String::new(),
+        reload_icons: || {},
+        power_saver_set: |_| {},
+        wall_flags_set: |_, _| {},
+        pack_icon: |_, _| None,
+        pack_frame_fallback: |picture, _| picture,
+        desk_menu_close: || {},
+        slideshow_current: || None,
+        bat_hist_note: |_, _| {},
+        invalidate_pills: standalone_invalidate_widget_pills,
+        main_menu: |_, _, _| {},
+        track_menu: standalone_track_menu,
+        bar_live: |_| false,
+    };
+}
 
-// Widgets hooks (registered by aethershell + aetherwidgets; no-op in aetherisland)
-pub static H_WG_ON_SECOND: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
-pub static H_WG_SECOND_TIMER: SyncCell<Cell<fn()>> = SyncCell::new(Cell::new(noop));
-pub static H_WG_STAGE_WATCH: SyncCell<Cell<fn(u32, LPARAM)>> = SyncCell::new(Cell::new(noop_stage));
-pub static H_WG_TEMP: SyncCell<Cell<fn() -> f32>> = SyncCell::new(Cell::new(|| -1.0));
-pub static H_BAT_HIST_NOTE: SyncCell<Cell<fn(i32, bool)>> = SyncCell::new(Cell::new(|_, _| {}));
-pub static H_INVALIDATE_PILLS: SyncCell<Cell<fn(bool, bool)>> = SyncCell::new(Cell::new(standalone_invalidate_widget_pills));
-pub static H_MAIN_MENU: SyncCell<Cell<fn(HWND, POINT, bool)>> = SyncCell::new(Cell::new(|_, _, _| {}));
-pub static H_TRACK_MENU: SyncCell<Cell<fn(HMENU, HWND, POINT, bool) -> i32>> = SyncCell::new(Cell::new(standalone_track_menu));
-pub static H_BAR_LIVE: SyncCell<Cell<fn(crate::bar_plan::Part) -> bool>> = SyncCell::new(Cell::new(|_| false));
+/// What the notch does. `notch::NOTCH_CALLS` in `aethershell.exe` and `aetherisland.exe`.
+pub struct NotchCalls {
+    pub notch_pages_load: fn(),
+    pub notch_media: fn(),
+    pub notch_invalidate: fn(),
+    pub notch_battery_alert: fn(i32) -> bool,
+    pub notch_plug: fn(bool, i32),
+    pub notch_enter_edit: fn(),
+    pub notch_open_notifications: fn(),
+    /// Starts or stops the moving bars and lyrics of the music.
+    pub notch_bars: fn(),
+    pub focus_view: fn() -> (i32, i32, i32),
+    pub focus_phase: fn() -> crate::focus::Phase,
+    pub focus_toggle: fn(),
+    pub focus_reset: fn(),
+    pub focus_end_if_due: fn(),
+}
+
+impl NotchCalls {
+    /// For a program without this part.
+    pub const NONE: Self = Self {
+        notch_pages_load: || {},
+        notch_media: || {},
+        notch_invalidate: || {},
+        notch_battery_alert: |_| false,
+        notch_plug: |_, _| {},
+        notch_enter_edit: || {},
+        notch_open_notifications: || {},
+        notch_bars: || {},
+        focus_view: || (0, 0, 0),
+        focus_phase: || crate::focus::Phase::Work,
+        focus_toggle: || {},
+        focus_reset: || {},
+        focus_end_if_due: || {},
+    };
+}
+
+/// What the desktop widgets do. `widgets::WIDGET_CALLS` in `aethershell.exe` and `aetherwidgets.exe`.
+pub struct WidgetCalls {
+    pub widgets_on_second: fn(),
+    pub widgets_second_timer: fn(),
+    pub widgets_stage_watch: fn(u32, LPARAM),
+    pub widget_temp: fn() -> f32,
+    pub widgets_visibility: fn(),
+}
+
+impl WidgetCalls {
+    /// For a program without this part.
+    pub const NONE: Self = Self {
+        widgets_on_second: || {},
+        widgets_second_timer: || {},
+        widgets_stage_watch: |_, _| {},
+        widget_temp: || -1.0,
+        widgets_visibility: || {},
+    };
+}
 
 /// Full-shell Taskbar layout/drawing callbacks used by `widgets/bar.rs` & `widgets/bar_edit.rs`.
 /// Standalone `aetherwidgets.exe` keeps the no-op default so it never links `core_c2`/`core_c3`.
-#[derive(Clone, Copy)]
 pub struct TaskbarHooks {
     pub bar_on: fn(crate::bar_plan::Part) -> bool,
     pub tray_w: fn() -> f32,
@@ -271,26 +367,27 @@ pub struct TaskbarHooks {
     pub draw_part: fn(crate::bar_plan::Part, f32, f32, f32),
 }
 
-const NOOP_TB_HOOKS: TaskbarHooks = TaskbarHooks {
-    bar_on: |_| false,
-    tray_w: || 32.0,
-    along: |_, x, _| x,
-    side_of: |_| 0,
-    bar_side: || 0,
-    second_edge: || None,
-    bar_part: |_, _| None,
-    hit_item: |_, _| -1,
-    app_bar_set_pos: || {},
-    set_mode: |_| {},
-    start_anim: || {},
-    tip_hide: || {},
-    draw_net: |_, _| {},
-    draw_task_view: |_, _, _| {},
-    bar_rect: |_, p| windows::Win32::Foundation::RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.ht },
-    draw_part: |_, _, _, _| {},
-};
-
-pub static H_TB_HOOKS: SyncCell<Cell<TaskbarHooks>> = SyncCell::new(Cell::new(NOOP_TB_HOOKS));
+impl TaskbarHooks {
+    /// For a program without a taskbar.
+    pub const NONE: Self = Self {
+        bar_on: |_| false,
+        tray_w: || 32.0,
+        along: |_, x, _| x,
+        side_of: |_| 0,
+        bar_side: || 0,
+        second_edge: || None,
+        bar_part: |_, _| None,
+        hit_item: |_, _| -1,
+        app_bar_set_pos: || {},
+        set_mode: |_| {},
+        start_anim: || {},
+        tip_hide: || {},
+        draw_net: |_, _| {},
+        draw_task_view: |_, _, _| {},
+        bar_rect: |_, p| windows::Win32::Foundation::RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.ht },
+        draw_part: |_, _, _, _| {},
+    };
+}
 
 fn standalone_invalidate_widget_pills(_bottom: bool, top: bool) {
     if !top {
@@ -318,62 +415,64 @@ fn standalone_track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i3
     }
 }
 
-#[inline] pub fn shell_open(target: &str) { (H_SHELL_OPEN.get())(target); }
-#[inline] pub fn activate_window(h: HWND) { (H_ACTIVATE_WIN.get())(h); }
-#[inline] pub fn relayout() { (H_RELAYOUT.get())(); }
-#[inline] pub fn create_pill(pi: i32) -> HWND { (H_CREATE_PILL.get())(pi) }
-#[inline] pub fn render_pill(h: HWND, pi: i32) { (H_RENDER_PILL.get())(h, pi); }
-#[inline] pub fn reserved() -> (i32, i32) { (H_RESERVED.get())() }
-#[inline] pub fn reserved_sides() -> (i32, i32) { (H_RESERVED_SIDES.get())() }
-#[inline] pub fn bar_h() -> i32 { (H_BAR_H.get())() }
-#[inline] pub fn mica_load() -> bool { (H_MICA_LOAD.get())() }
-#[inline] pub fn media_apply() { (H_MEDIA_APPLY.get())(); }
-#[inline] pub fn panel_toggle(kind: i32, x: i32, y: i32) { (H_PANEL_TOGGLE.get())(kind, x, y); }
-#[inline] pub fn hk_toast(msg: &str, glyph: u16) { (H_HK_TOAST.get())(msg, glyph); }
-#[inline] pub fn wallapps_live_here() -> bool { (H_WALLAPPS_LIVE.get())() }
-#[inline] pub fn action_run(cmd: &str) { (H_ACTION_RUN.get())(cmd); }
-#[inline] pub fn app_menu(h: HWND, pt: POINT, idx: i32) { (H_APP_MENU.get())(h, pt, idx); }
-#[inline] pub fn winx_menu(owner: Option<HWND>) { (H_WINX_MENU.get())(owner); }
-#[inline] pub fn rad_bt_get() -> i32 { (H_RAD_BT_GET.get())() }
-#[inline] pub fn rad_start(kind: i32, on: bool) -> bool { (H_RAD_START.get())(kind, on) }
-#[inline] pub fn toggle_dark() { (H_TOGGLE_DARK.get())(); }
-#[inline] pub fn bar_hide_get() -> i32 { (H_BAR_HIDE_GET.get())() }
-#[inline] pub fn bar_hide_set(v: i32) { (H_BAR_HIDE_SET.get())(v); }
-#[inline] pub fn kbd_shown() -> bool { (H_KBD_SHOWN.get())() }
-#[inline] pub fn balloon_click(aumid: &str) -> Option<bool> { (H_BALLOON_CLICK.get())(aumid) }
-#[inline] pub fn printer_click(aumid: &str) -> bool { (H_PRINTER_CLICK.get())(aumid) }
+#[inline] pub fn shell_open(target: &str) { (table().shell.shell_open)(target); }
+#[inline] pub fn activate_window(h: HWND) { (table().shell.activate_window)(h); }
+#[inline] pub fn relayout() { (table().shell.relayout)(); }
+#[inline] pub fn create_pill(pi: i32) -> HWND { (table().shell.create_pill)(pi) }
+#[inline] pub fn render_pill(h: HWND, pi: i32) { (table().shell.render_pill)(h, pi); }
+#[inline] pub fn reserved() -> (i32, i32) { (table().shell.reserved)() }
+#[inline] pub fn reserved_sides() -> (i32, i32) { (table().shell.reserved_sides)() }
+#[inline] pub fn bar_h() -> i32 { (table().shell.bar_h)() }
+#[inline] pub fn mica_load() -> bool { (table().shell.mica_load)() }
+#[inline] pub fn media_apply() { (table().shell.media_apply)(); }
+#[inline] pub fn panel_toggle(kind: i32, x: i32, y: i32) { (table().shell.panel_toggle)(kind, x, y); }
+#[inline] pub fn hk_toast(msg: &str, glyph: u16) { (table().shell.hk_toast)(msg, glyph); }
+#[inline] pub fn wallapps_live_here() -> bool { (table().shell.wallapps_live_here)() }
+#[inline] pub fn action_run(cmd: &str) { (table().shell.action_run)(cmd); }
+#[inline] pub fn app_menu(h: HWND, pt: POINT, idx: i32) { (table().shell.app_menu)(h, pt, idx); }
+#[inline] pub fn winx_menu(owner: Option<HWND>) { (table().shell.winx_menu)(owner); }
+#[inline] pub fn rad_bt_get() -> i32 { (table().shell.rad_bt_get)() }
+#[inline] pub fn rad_start(kind: i32, on: bool) -> bool { (table().shell.rad_start)(kind, on) }
+#[inline] pub fn toggle_dark() { (table().shell.toggle_dark)(); }
+#[inline] pub fn bar_hide_get() -> i32 { (table().shell.bar_hide_get)() }
+#[inline] pub fn bar_hide_set(v: i32) { (table().shell.bar_hide_set)(v); }
+#[inline] pub fn kbd_shown() -> bool { (table().shell.kbd_shown)() }
+#[inline] pub fn balloon_click(aumid: &str) -> Option<bool> { (table().shell.balloon_click)(aumid) }
+#[inline] pub fn printer_click(aumid: &str) -> bool { (table().shell.printer_click)(aumid) }
 
-#[inline] pub fn notch_pages_load() { (H_NOTCH_PAGES_LOAD.get())(); }
-#[inline] pub fn notch_media() { (H_NOTCH_MEDIA.get())(); }
-#[inline] pub fn notch_invalidate() { (H_NOTCH_INVAL.get())(); }
-#[inline] pub fn notch_battery_alert(lvl: i32) -> bool { (H_NOTCH_BAT_ALERT.get())(lvl) }
-#[inline] pub fn notch_plug(ch: bool, lvl: i32) { (H_NOTCH_PLUG.get())(ch, lvl); }
-#[inline] pub fn notch_enter_edit() { (H_NOTCH_ENTER_EDIT.get())(); }
-#[inline] pub fn notch_open_notifications() { (H_NOTCH_OPEN_NOTIFS.get())(); }
-#[inline] pub fn focus_view() -> (i32, i32, i32) { (H_FOCUS_VIEW.get())() }
-#[inline] pub fn focus_phase() -> crate::focus::Phase { (H_FOCUS_PHASE.get())() }
-#[inline] pub fn focus_toggle() { (H_FOCUS_TOGGLE.get())(); }
-#[inline] pub fn focus_reset() { (H_FOCUS_RESET.get())(); }
-#[inline] pub fn focus_end_if_due() { (H_FOCUS_END_DUE.get())(); }
+#[inline] pub fn notch_pages_load() { (table().notch.notch_pages_load)(); }
+#[inline] pub fn notch_media() { (table().notch.notch_media)(); }
+#[inline] pub fn notch_invalidate() { (table().notch.notch_invalidate)(); }
+#[inline] pub fn notch_battery_alert(lvl: i32) -> bool { (table().notch.notch_battery_alert)(lvl) }
+#[inline] pub fn notch_plug(ch: bool, lvl: i32) { (table().notch.notch_plug)(ch, lvl); }
+#[inline] pub fn notch_enter_edit() { (table().notch.notch_enter_edit)(); }
+#[inline] pub fn notch_open_notifications() { (table().notch.notch_open_notifications)(); }
+#[inline] pub fn notch_bars() { (table().notch.notch_bars)(); }
+#[inline] pub fn focus_view() -> (i32, i32, i32) { (table().notch.focus_view)() }
+#[inline] pub fn focus_phase() -> crate::focus::Phase { (table().notch.focus_phase)() }
+#[inline] pub fn focus_toggle() { (table().notch.focus_toggle)(); }
+#[inline] pub fn focus_reset() { (table().notch.focus_reset)(); }
+#[inline] pub fn focus_end_if_due() { (table().notch.focus_end_if_due)(); }
 
-#[inline] pub fn widgets_on_second() { (H_WG_ON_SECOND.get())(); }
-#[inline] pub fn widgets_second_timer() { (H_WG_SECOND_TIMER.get())(); }
-#[inline] pub fn widgets_stage_watch(m: u32, lp: LPARAM) { (H_WG_STAGE_WATCH.get())(m, lp); }
-#[inline] pub fn widget_temp() -> f32 { (H_WG_TEMP.get())() }
-#[inline] pub fn bat_hist_note(pct: i32, charging: bool) { (H_BAT_HIST_NOTE.get())(pct, charging); }
-#[inline] pub fn invalidate_pills(bottom: bool, top: bool) { (H_INVALIDATE_PILLS.get())(bottom, top); }
-#[inline] pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) { (H_MAIN_MENU.get())(owner, pt, from_top); }
-#[inline] pub fn track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i32 { (H_TRACK_MENU.get())(m, owner, pt, from_top) }
-#[inline] pub fn bar_live(p: crate::bar_plan::Part) -> bool { (H_BAR_LIVE.get())(p) }
-#[inline] pub fn tb() -> TaskbarHooks { H_TB_HOOKS.get() }
-#[inline] pub fn button_hidden(h: HWND) -> bool { (H_BUTTON_HIDDEN.get())(h) }
-#[inline] pub fn all_progress() -> Vec<(HWND, u32, f32)> { (H_ALL_PROGRESS.get())() }
-#[inline] pub fn program_path(pid: u32) -> String { (H_PROGRAM_PATH.get())(pid) }
-#[inline] pub fn app_name_of(pid: u32) -> String { (H_APP_NAME_OF.get())(pid) }
-#[inline] pub fn reload_icons() { (H_RELOAD_ICONS.get())(); }
-#[inline] pub fn power_saver_set(on: bool) { (H_POWER_SAVER_SET.get())(on); }
-#[inline] pub fn wall_flags_set(sync: bool, apps: bool) { (H_WALL_FLAGS_SET.get())(sync, apps); }
-#[inline] pub fn pack_icon(name: &str, size: i32) -> Option<windows::Win32::Graphics::Imaging::IWICBitmapSource> { (H_PACK_ICON.get())(name, size) }
-#[inline] pub fn pack_frame_fallback(s: windows::Win32::Graphics::Imaging::IWICBitmapSource, size: i32) -> windows::Win32::Graphics::Imaging::IWICBitmapSource { (H_PACK_FRAME.get())(s, size) }
-#[inline] pub fn desk_menu_close() { (H_DESK_MENU_CLOSE.get())(); }
-#[inline] pub fn slideshow_current() -> Option<String> { (H_SLIDESHOW_CURRENT.get())() }
+#[inline] pub fn widgets_on_second() { (table().widgets.widgets_on_second)(); }
+#[inline] pub fn widgets_second_timer() { (table().widgets.widgets_second_timer)(); }
+#[inline] pub fn widgets_stage_watch(m: u32, lp: LPARAM) { (table().widgets.widgets_stage_watch)(m, lp); }
+#[inline] pub fn widget_temp() -> f32 { (table().widgets.widget_temp)() }
+#[inline] pub fn widgets_visibility() { (table().widgets.widgets_visibility)(); }
+#[inline] pub fn bat_hist_note(pct: i32, charging: bool) { (table().shell.bat_hist_note)(pct, charging); }
+#[inline] pub fn invalidate_pills(bottom: bool, top: bool) { (table().shell.invalidate_pills)(bottom, top); }
+#[inline] pub fn main_menu(owner: HWND, pt: POINT, from_top: bool) { (table().shell.main_menu)(owner, pt, from_top); }
+#[inline] pub fn track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i32 { (table().shell.track_menu)(m, owner, pt, from_top) }
+#[inline] pub fn bar_live(p: crate::bar_plan::Part) -> bool { (table().shell.bar_live)(p) }
+#[inline] pub fn tb() -> &'static TaskbarHooks { &table().taskbar }
+#[inline] pub fn button_hidden(h: HWND) -> bool { (table().shell.button_hidden)(h) }
+#[inline] pub fn all_progress() -> Vec<(HWND, u32, f32)> { (table().shell.all_progress)() }
+#[inline] pub fn program_path(pid: u32) -> String { (table().shell.program_path)(pid) }
+#[inline] pub fn app_name_of(pid: u32) -> String { (table().shell.app_name_of)(pid) }
+#[inline] pub fn reload_icons() { (table().shell.reload_icons)(); }
+#[inline] pub fn power_saver_set(on: bool) { (table().shell.power_saver_set)(on); }
+#[inline] pub fn wall_flags_set(sync: bool, apps: bool) { (table().shell.wall_flags_set)(sync, apps); }
+#[inline] pub fn pack_icon(name: &str, size: i32) -> Option<IWICBitmapSource> { (table().shell.pack_icon)(name, size) }
+#[inline] pub fn pack_frame_fallback(s: IWICBitmapSource, size: i32) -> IWICBitmapSource { (table().shell.pack_frame_fallback)(s, size) }
+#[inline] pub fn desk_menu_close() { (table().shell.desk_menu_close)(); }
+#[inline] pub fn slideshow_current() -> Option<String> { (table().shell.slideshow_current)() }
