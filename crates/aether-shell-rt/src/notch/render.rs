@@ -229,6 +229,37 @@ pub(super) fn nt_draw_open(w: f32, h: f32) {
     }
 }
 
+/// How strong the glass has to be for its text to be read: as strong as chosen, or stronger where the wallpaper behind
+/// it is too much like the text. `seen` is how light the wallpaper is and how much that differs, `None` when it moves.
+/// The setting itself is never changed.
+fn readable(glass: D2D1_COLOR_F, text: D2D1_COLOR_F, sub: D2D1_COLOR_F, seen: Option<(f32, f32)>) -> f32 {
+    let light = |c: [f32; 3]| {
+        let v = c.map(|x| if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) });
+        0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+    };
+    let over = |c: D2D1_COLOR_F, a: f32, below: [f32; 3]| {
+        let mix = |t: f32, b: f32| t * a + b * (1.0 - a);
+        [mix(c.r, below[0]), mix(c.g, below[1]), mix(c.b, below[2])]
+    };
+    let text_is_light = light([text.r, text.g, text.b]) > 0.5;
+    // The part of the wallpaper that is most like the text.
+    let behind = match (seen, text_is_light) {
+        (Some((mean, spread)), true) => (mean + spread * 0.5).min(1.0),
+        (Some((mean, spread)), false) => (mean - spread * 0.5).max(0.0),
+        (None, true) => 1.0,
+        (None, false) => 0.0,
+    };
+    let good = |a: f32| {
+        let ground = over(glass, a, [behind; 3]);
+        [(text, 4.5), (sub, 3.0)].iter().all(|(c, least)| {
+            let (x, y) = (light(over(*c, c.a, ground)) + 0.05, light(ground) + 0.05);
+            x.max(y) / x.min(y) >= *least
+        })
+    };
+    // A colour that is too much like the text by itself gets no better with more of it.
+    (0..=20).map(|i| glass.a + (1.0 - glass.a) * i as f32 / 20.0).find(|a| good(*a)).unwrap_or(glass.a)
+}
+
 // Draw the whole island: shadow, surface, then content (or a crossfade while animating).
 pub(super) fn notch_render() {
     let h = NT_WND.get();
@@ -256,11 +287,12 @@ pub(super) fn notch_render() {
     let mon = crate::monitors::target_monitor().monitor;
     let sw = (mon.right - mon.left).max(640);
     let align_margin = sf(16.0);
-    let shape_x = match crate::prefs::NOTCH_ALIGN.get() {
+    let left_of = |w: f32| match crate::prefs::NOTCH_ALIGN.get() {
         1 => mon.left as f32 + align_margin,
-        2 => (mon.right as f32 - g.w - align_margin).max(mon.left as f32 + align_margin),
-        _ => mon.left as f32 + (sw as f32 - g.w) * 0.5,
+        2 => (mon.right as f32 - w - align_margin).max(mon.left as f32 + align_margin),
+        _ => mon.left as f32 + (sw as f32 - w) * 0.5,
     };
+    let shape_x = left_of(g.w);
     let shape_y = mon.top as f32 + g.y;
     let x0 = (shape_x - m).floor() as i32;
     let y0 = (shape_y - m).floor() as i32;
@@ -357,6 +389,14 @@ pub(super) fn notch_render() {
             c
         }
     };
+    if bg_col.a < 0.9 {
+        // Where it is going to be, so that the glass doesn't change its strength on the way.
+        let to = NOTCH.target.get();
+        let (x, y) = (left_of(to.w) as i32, mon.top + to.y as i32);
+        let area = RECT { left: x, top: y, right: x + to.w as i32, bottom: y + to.h as i32 };
+        let seen = if crate::hooks::wallapps_live_here() { None } else { crate::mica::wallpaper_light(area) };
+        bg_col.a = readable(bg_col, p.text, p.sub, seen);
+    }
     let border_col = match crate::prefs::NOTCH_BORDER.get() {
         0 => rgba(0, 0, 0, 0.0),
         2 => p.accent_line,
@@ -456,4 +496,23 @@ pub(super) fn notch_render() {
     }
     let a = g.a.clamp(0.0, 1.0);
     layer_present(h, &wr, (255.0 * a + 0.5) as u8);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_glass_gets_stronger_only_where_the_text_needs_it() {
+        let night = (rgba(21, 26, 58, 0.4), rgba(242, 243, 250, 1.0), rgba(232, 235, 250, 0.72));
+        let day = (rgba(252, 251, 255, 0.4), rgba(23, 24, 42, 1.0), rgba(23, 24, 42, 0.70));
+        let of = |t: (D2D1_COLOR_F, D2D1_COLOR_F, D2D1_COLOR_F), seen| readable(t.0, t.1, t.2, seen);
+        assert_eq!(of(night, Some((0.1, 0.1))), 0.4);
+        assert_eq!(of(day, Some((0.9, 0.1))), 0.4);
+        for a in [of(night, Some((0.95, 0.1))), of(night, None), of(day, Some((0.05, 0.1))), of(day, None)] {
+            assert!((0.5..0.8).contains(&a), "{a}");
+        }
+        // Dark glass under dark text: no strength helps, so the choice stays.
+        assert_eq!(readable(night.0, day.1, day.2, Some((0.1, 0.0))), 0.4);
+    }
 }
