@@ -18,7 +18,7 @@ use windows::Win32::UI::Shell::{
     SearchFolderItemFactory, SBSP_ABSOLUTE,
 };
 
-use crate::files::app::{fm_active, fm_status};
+use crate::files::win::{fm_active, fm_status};
 use crate::files::state::{FmTab, FmWin};
 
 /// Columns of a result list: the folder matters as much as the name.
@@ -35,7 +35,7 @@ pub(crate) fn origin(w: &mut FmWin) -> Option<String> {
         let on = t.filter.flat.load(Ordering::Relaxed);
         on.then(|| t.filter.root.lock().map(|s| s.clone()).unwrap_or_default())
     });
-    from.filter(|s| !s.is_empty()).or_else(|| crate::files::bar::fm_tab_path(w, w.tabs.active))
+    from.filter(|s| !s.is_empty()).or_else(|| crate::files::win::fm_tab_path(w, w.tabs.active))
 }
 
 /// Show the result folder `pidl` in the active tab. `query` is empty for the flat view.

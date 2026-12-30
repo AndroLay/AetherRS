@@ -208,7 +208,7 @@ pub(crate) fn start(w: &mut FmWin, root: &str, query: &str, scope_pc: bool) {
     }
 
     crate::files::app::fm_layout(w);
-    crate::files::app::fm_status(
+    crate::files::win::fm_status(
         w,
         if scope_pc {
             "Searching This PC\u{2026} Esc to close"
@@ -241,7 +241,7 @@ pub(crate) fn close(w: &mut FmWin) -> bool {
     if was {
         let _ = unsafe { ShowWindow(h, SW_HIDE) };
         crate::files::app::fm_layout(w);
-        crate::files::app::fm_status(w, "", false);
+        crate::files::win::fm_status(w, "", false);
         pcindex::release_cache();
     }
     was
@@ -663,7 +663,7 @@ fn paint(h: HWND, dc: HDC) {
 }
 
 fn sync_details(frame: HWND, row: Option<&HitRow>, total: usize) {
-    crate::files::app::fm_with_win(frame, |w| {
+    crate::files::win::fm_with_win(frame, |w| {
         crate::files::details::update(w.details_pane, row.map(|r| r.path.as_str()), if row.is_some() { 1 } else { 0 }, total as i32, false);
     });
 }
@@ -671,7 +671,7 @@ fn sync_details(frame: HWND, row: Option<&HitRow>, total: usize) {
 fn open_row(frame: HWND, row: &HitRow, open_parent: bool) {
     if open_parent {
         let target = row.path.clone();
-        crate::files::app::fm_with_win(frame, |w| {
+        crate::files::win::fm_with_win(frame, |w| {
             close(w);
             let _ = crate::files::app::fm_navigate_to(w, &target, true);
         });
@@ -679,7 +679,7 @@ fn open_row(frame: HWND, row: &HitRow, open_parent: bool) {
     }
     if row.is_dir {
         let target = row.path.clone();
-        crate::files::app::fm_with_win(frame, |w| {
+        crate::files::win::fm_with_win(frame, |w| {
             close(w);
             let _ = crate::files::app::fm_navigate_to(w, &target, false);
         });
@@ -794,7 +794,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }
             }
             if let Some((frame, msg)) = status_upd {
-                crate::files::app::fm_with_win(frame, |w| crate::files::app::fm_status(w, &msg, false));
+                crate::files::win::fm_with_win(frame, |w| crate::files::win::fm_status(w, &msg, false));
             }
             if let Some((frame, row, tot)) = first_row {
                 sync_details(frame, Some(&row), tot);
@@ -937,7 +937,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             if let Some((frame, kind, root, q, pc, rect)) = action {
                 match kind {
                     1 => {
-                        crate::files::app::fm_with_win(frame, |w| start(w, &root, &q, pc));
+                        crate::files::win::fm_with_win(frame, |w| start(w, &root, &q, pc));
                     }
                     2 => {
                         let mut tl = POINT { x: rect.left, y: rect.top };
@@ -947,10 +947,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         let _ = windows::Win32::Graphics::Gdi::ScreenToClient(frame, &mut tl);
                         let _ = windows::Win32::Graphics::Gdi::ScreenToClient(frame, &mut br);
                         let r = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
-                        crate::files::app::fm_with_win(frame, |w| crate::files::search_ui::filter_menu(w, r));
+                        crate::files::win::fm_with_win(frame, |w| crate::files::search_ui::filter_menu(w, r));
                     }
                     3 => {
-                        crate::files::app::fm_with_win(frame, |w| {
+                        crate::files::win::fm_with_win(frame, |w| {
                             if q.trim().is_empty() {
                                 crate::files::search_ui::fm_search_cancel(w);
                             } else {
@@ -961,7 +961,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         });
                     }
                     4 => {
-                        crate::files::app::fm_with_win(frame, crate::files::search_ui::fm_search_cancel);
+                        crate::files::win::fm_with_win(frame, crate::files::search_ui::fm_search_cancel);
                     }
                     _ => {}
                 }
@@ -1059,7 +1059,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             }
             if let Some((frame, kind, row)) = act {
                 match kind {
-                    1 => { crate::files::app::fm_with_win(frame, crate::files::search_ui::fm_search_cancel); }
+                    1 => { crate::files::win::fm_with_win(frame, crate::files::search_ui::fm_search_cancel); }
                     2 => if let Some(r) = row { open_row(frame, &r, false); },
                     _ => {}
                 }

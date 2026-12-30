@@ -7,7 +7,7 @@ use windows::core::Interface;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::Shell::{IFolderView2, FOLDERVIEWMODE, FVM_ICON, FVM_SMALLICON, FWF_AUTOCHECKSELECT};
 
-use crate::files::app::{fm_active, fm_current_view, fm_status};
+use crate::files::win::{fm_active, fm_current_view, fm_status};
 use crate::files::state::FmWin;
 
 const MIN: f32 = 16.0;

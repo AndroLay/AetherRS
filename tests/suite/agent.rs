@@ -289,7 +289,7 @@ fn live_takeover() {
     println!("{}", show(&aether_rs::agent::actions::selection(None).unwrap()));
     // the process Windows started for the window goes away as well
     let t = Instant::now();
-    while aether_rs::files::frame::process_running("explorer.exe") {
+    while aether_rs::files::win::process_running("explorer.exe") {
         assert!(t.elapsed() < Duration::from_secs(20), "an empty Explorer process stayed");
         std::thread::sleep(Duration::from_millis(200));
     }

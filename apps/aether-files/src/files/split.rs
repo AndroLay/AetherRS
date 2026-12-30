@@ -7,7 +7,7 @@
 //! dialog). Drag and drop between panes uses DefView's built-in OLE drag-drop.
 
 use windows::core::Interface;
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::System::Ole::IOleWindow;
 use windows::Win32::UI::Shell::{
@@ -16,45 +16,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, IsChild, GA_ROOT, MSG};
 
-use crate::files::app::{dpi_of, fm_active, fm_current_view, fm_status, fm_with_win, px};
+use crate::files::win::{active_id, fm_active, fm_current_view, fm_status, fm_with_win, pos_of, visible_pair};
 use crate::files::state::FmWin;
 
 const OFF: (i32, i32) = (-1, -1);
-
-fn pos_of(w: &FmWin, id: i32) -> Option<usize> {
-    let n = w.tabs.n.max(0) as usize;
-    (0..n.min(w.tab.len())).find(|&i| w.tabs.id[i] == id)
-}
-
-fn active_id(w: &FmWin) -> i32 {
-    if w.tabs.active < 0 {
-        return -1;
-    }
-    w.tabs.id[w.tabs.active as usize]
-}
-
-/// Tab positions (left, right) when the split view is visible (the active tab is part of the pair).
-pub(crate) fn visible_pair(w: &FmWin) -> Option<(usize, usize)> {
-    let (a, b) = w.split;
-    if a < 0 || b < 0 {
-        return None;
-    }
-    let act = active_id(w);
-    if act != a && act != b {
-        return None;
-    }
-    Some((pos_of(w, a)?, pos_of(w, b)?))
-}
-
-/// Left and right cards inside the content card `body`.
-pub(crate) fn pane_rects(w: &FmWin, body: RECT) -> (RECT, RECT) {
-    let dpi = dpi_of(w.h);
-    let gap = px(8, dpi);
-    let mid = (body.left + body.right) / 2;
-    let l = RECT { left: body.left, top: body.top, right: mid - gap / 2, bottom: body.bottom };
-    let r = RECT { left: mid + gap - gap / 2, top: body.top, right: body.right, bottom: body.bottom };
-    (l, r)
-}
 
 /// Ctrl+Shift+S: open or close the split view.
 pub(crate) fn toggle(w: &mut FmWin) {
@@ -67,7 +32,7 @@ pub(crate) fn toggle(w: &mut FmWin) {
             // SAFETY: both are absolute PIDLs owned by the tabs.
             && unsafe { windows::Win32::UI::Shell::ILIsEqual(w.tab[lp].cur, w.tab[rp].cur) }.as_bool();
         let right_active = w.tabs.active as usize == rp && !same;
-        let path = if right_active { crate::files::bar::fm_tab_path(w, rp as i32) } else { None };
+        let path = if right_active { crate::files::win::fm_tab_path(w, rp as i32) } else { None };
         let left_id = w.split.0;
         w.split = OFF;
         crate::files::bar::fm_close_tab(w, rp as i32);
@@ -83,7 +48,7 @@ pub(crate) fn toggle(w: &mut FmWin) {
         return;
     }
     let left = active_id(w);
-    let path = crate::files::bar::fm_tab_path(w, w.tabs.active);
+    let path = crate::files::win::fm_tab_path(w, w.tabs.active);
     // New tab at the end (same as Ctrl+T), without a navigation tree from the start: the pane state is queried on
     // the first navigation, so the pane does not need a reload.
     let id = crate::fm_logic::w12_tabs_add(&mut w.tabs, false);
@@ -200,7 +165,7 @@ pub(crate) fn transfer(w: &mut FmWin, mv: bool) {
         fm_status(w, "Select files or folders first", true);
         return;
     };
-    let src_paths = crate::files::ops::selected(w);
+    let src_paths = crate::files::win::selected(w);
     let dst_dir = crate::files::state::pidl_to_path(dest_pidl).map(std::path::PathBuf::from);
     // Only names that are free now: undo must never touch a file that was there before the operation.
     let expected_pairs: Vec<(std::path::PathBuf, std::path::PathBuf)> = dst_dir

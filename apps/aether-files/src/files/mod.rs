@@ -17,6 +17,7 @@ pub(crate) mod filter;
 pub(crate) mod split;
 pub mod ops;
 pub(crate) mod viewopts;
+pub mod win;
 pub(crate) mod props;
 pub(crate) mod services;
 pub(crate) mod flat;

@@ -175,7 +175,7 @@ pub(crate) fn load(key: &str) -> Option<String> {
 
 /// Save the tab's view state if it changed since the folder opened (called before leaving / closing the tab).
 pub(crate) fn save(t: &FmTab) {
-    let Some(sv) = crate::files::app::fm_current_view(t) else { return };
+    let Some(sv) = crate::files::win::fm_current_view(t) else { return };
     let (Some(key), Some(cur)) = (key_of_view(&sv), capture(&sv)) else { return };
     if t.searching || cur == t.vs_init {
         return;
@@ -191,7 +191,7 @@ pub(crate) fn fill_columns(t: &mut FmTab) {
     if lbtn_down {
         return;
     }
-    let Some(sv) = crate::files::app::fm_current_view(t) else { return };
+    let Some(sv) = crate::files::win::fm_current_view(t) else { return };
     let Ok(fv) = sv.cast::<IFolderView2>() else { return };
     let mut vm = FOLDERVIEWMODE(0);
     let mut size = 0i32;

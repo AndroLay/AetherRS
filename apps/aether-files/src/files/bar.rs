@@ -37,9 +37,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::files::app::{
-    fm_active, fm_browse, fm_current_view, fm_focus_view, fm_layout, fm_navigate, fm_refresh_chrome, fm_status,
-    fm_tab_destroy, fm_tab_empty, fm_tab_init, fm_tab_navigation_failed, free_pidl,
+    fm_browse, fm_focus_view, fm_layout, fm_navigate, fm_refresh_chrome, fm_tab_destroy, fm_tab_empty, fm_tab_init,
+    fm_tab_navigation_failed,
 };
+use crate::files::win::{fm_active, fm_current_view, fm_folder_view, fm_rgb, fm_status, fm_tab_path, free_pidl};
 use crate::files::state::{
     FmHit, FmTab, FmWin, FM_HIT_ADDR, FM_HIT_CHEV, FM_HIT_CMD, FM_HIT_CRUMB, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_NAV, FM_HIT_NONE, FM_HIT_VIEWBTN, FM_HIT_ZOOM, FM_HIT_FIND,
     FM_HIT_PLUS, FM_HIT_TAB, FM_HIT_TABCLOSE, FM_HISTMAX, FM_TIMER_SEL, FM_TOOL_ID, HOME_ADDRESS, SORT_LABEL,
@@ -54,14 +55,6 @@ use crate::files::chrome;
 use crate::wide::{pcw, to_wide, to_wide_z};
 
 // ---- utilities ----
-
-/// FmRgb: 0xRRGGBB to COLORREF (RGB macro: R in the low byte).
-pub(crate) fn fm_rgb(rgb: u32) -> COLORREF {
-    let r = (rgb >> 16) & 0xFF;
-    let g = (rgb >> 8) & 0xFF;
-    let b = rgb & 0xFF;
-    COLORREF(r | (g << 8) | (b << 16))
-}
 
 /// FmNoHit: no target.
 fn fm_no_hit() -> FmHit {
@@ -108,8 +101,8 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
             }
         }
     }
-    if crate::files::picker::active() {
-        let sel = if has { crate::files::extras::selected_paths(w) } else { Vec::new() };
+    if crate::files::win::is_dialog() {
+        let sel = if has { crate::files::win::selected_paths(w) } else { Vec::new() };
         crate::files::picker::selection_changed(&sel);
     }
     if has != w.has_sel || n_sel != w.n_sel || n_all != w.n_items || details != w.details || vm_val != w.view_mode || vm_sz != w.view_icon_sz {
@@ -123,7 +116,7 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
     }
     crate::files::thispc::sync(w);
     // Sync native Dolphin-style sidebar active path and right-side Details & Live Preview pane.
-    let cur_dir = crate::files::extras::cur_path(w);
+    let cur_dir = crate::files::win::cur_path(w);
     if !cur_dir.is_empty() {
         crate::files::viewstate::record_recent_location(&cur_dir);
     }
@@ -209,11 +202,6 @@ fn fm_sort_key(col: i32) -> PROPERTYKEY {
         _ => 10, // PKEY_ItemNameDisplay
     };
     PROPERTYKEY { fmtid, pid }
-}
-
-/// IFolderView2 of the tab's active view; None when the view is not ready.
-fn fm_folder_view(t: &FmTab) -> Option<IFolderView2> {
-    fm_current_view(t).and_then(|sv| sv.cast::<IFolderView2>().ok())
 }
 
 pub(crate) fn fm_hist_go(w: &mut FmWin, dir: i32) {
@@ -316,22 +304,6 @@ pub(crate) fn fm_new_tab(w: &mut FmWin) {
 thread_local! {
     /// Locations of closed tabs (newest last), for "Reopen closed tab" (Ctrl+Shift+T).
     static CLOSED_TABS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Tab parsing address (file path or shell:::{..}); None when the tab has no location yet.
-pub(crate) fn fm_tab_path(w: &FmWin, index: i32) -> Option<String> {
-    use windows::Win32::UI::Shell::{SHGetNameFromIDList, SIGDN_DESKTOPABSOLUTEPARSING};
-    let t = w.tab.get(usize::try_from(index).ok()?)?;
-    if t.cur.is_null() {
-        return None;
-    }
-    // SAFETY: the tab pidl is valid; the string is freed with CoTaskMemFree.
-    unsafe {
-        let s = SHGetNameFromIDList(t.cur, SIGDN_DESKTOPABSOLUTEPARSING).ok()?;
-        let out = String::from_utf16_lossy(s.as_wide());
-        windows::Win32::System::Com::CoTaskMemFree(Some(s.0 as *const std::ffi::c_void));
-        (!out.is_empty()).then_some(out)
-    }
 }
 
 /// A new tab that opens `path` right away.
@@ -563,12 +535,12 @@ pub(crate) fn fm_run_verb(w: &mut FmWin, background: bool, verb: &[u16]) {
             return;
         }
     }
-    if !background && verb_s.eq_ignore_ascii_case("delete") && !crate::files::extras::in_recycle_bin(w) {
+    if !background && verb_s.eq_ignore_ascii_case("delete") && !crate::files::win::in_recycle_bin(w) {
         let shift = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT.0 as i32) } < 0;
         crate::files::ops::delete_selection(w, shift);
         return;
     }
-    let in_bin = crate::files::extras::in_recycle_bin(w);
+    let in_bin = crate::files::win::in_recycle_bin(w);
     if !background && !in_bin && matches!(verb_s.as_str(), "cut" | "copy") {
         let ok = crate::files::ops::to_clipboard(w, verb_s == "cut");
         fm_status(w, if ok { "" } else { "Select an item first" }, !ok);
@@ -586,7 +558,7 @@ pub(crate) fn fm_run_verb(w: &mut FmWin, background: bool, verb: &[u16]) {
         let what = if background {
             fm_active(w).and_then(|t| crate::files::foreign::inside(t.cur))
         } else {
-            crate::files::ops::selection(w).and_then(|a| crate::files::foreign::all(&a))
+            crate::files::win::selection(w).and_then(|a| crate::files::foreign::all(&a))
         };
         if let Some(what) = what {
             if verb_s != "properties" {
@@ -1371,7 +1343,7 @@ fn fm_bar_command(w: &mut FmWin, c: i32) {
     match c {
         W12FC_NEWFOLDER => {
             let r = chrome::cmd_rect(w, c as usize);
-            if crate::files::extras::in_recycle_bin(w) {
+            if crate::files::win::in_recycle_bin(w) {
                 crate::files::extras::recycle_menu(w, r);
             } else {
                 crate::files::extras::new_menu(w, r);
@@ -1619,7 +1591,7 @@ pub(crate) fn fm_nav_up(w: &mut FmWin) {
 
 /// Refresh the active folder view (FmCommand REFRESH): clear live thumbs, refresh drives & details, IShellView::Refresh.
 pub(crate) fn fm_nav_refresh(w: &mut FmWin) {
-    let cur_dir = crate::files::extras::cur_path(w);
+    let cur_dir = crate::files::win::cur_path(w);
     if !cur_dir.is_empty() {
         crate::files::viewstate::record_recent_location(&cur_dir);
     }

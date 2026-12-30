@@ -8,11 +8,10 @@ use std::slice::from_raw_parts;
 
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, COLORREF, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HINSTANCE, HWND, LPARAM, S_OK, WPARAM,
+    CloseHandle, COLORREF, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, S_OK, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::HBRUSH;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::{InitCommonControlsEx, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX};
@@ -21,7 +20,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONT
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{IInputObject, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowExW, GetAncestor, GetWindowTextW, LoadCursorW,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowExW, GetAncestor, LoadCursorW,
     RegisterClassExW, SendMessageW, ShowWindow, TranslateMessage, CS_DBLCLKS, CW_USEDEFAULT, GA_ROOT, HWND_MESSAGE,
     IDC_ARROW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MSG, SW_SHOW, SW_SHOWNORMAL,
     WINDOW_EX_STYLE, WM_COPYDATA, WM_KEYDOWN, WM_SYSKEYDOWN, WNDCLASSEXW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
@@ -33,9 +32,10 @@ use crate::fm_logic::{
     W12FA_BACK, W12FA_CLOSE_TAB, W12FA_FOCUS_ADDRESS, W12FA_FOCUS_SEARCH, W12FA_FORWARD, W12FA_NEW_FOLDER,
     W12FA_NEW_TAB, W12FA_NEW_WINDOW, W12FA_NEXT_TAB, W12FA_NONE, W12FA_PREV_TAB, W12FA_REFRESH, W12FA_TAB_N, W12FA_UP,
 };
-use crate::files::app::{
-    fm_active, fm_browse, fm_current_view, fm_focus, fm_focus_view, fm_navigate_to, fm_refresh_chrome, fm_tab_empty,
-    fm_tab_init, fm_win_rc, fm_with_win,
+use crate::files::app::{fm_browse, fm_focus_view, fm_navigate_to, fm_refresh_chrome, fm_tab_empty, fm_tab_init};
+use crate::files::win::{
+    explorer_process_running, fm_active, fm_count, fm_current_view, fm_focus, fm_hinstance, fm_win_rc, fm_window_text,
+    fm_with_win,
 };
 use crate::files::bar::{
     fm_activate_tab, fm_close_tab, fm_hist_go, fm_nav_refresh, fm_nav_up, fm_navigate_home, fm_new_tab, fm_run_verb,
@@ -109,11 +109,6 @@ fn fm_win_new() -> Box<FmWin> {
     })
 }
 
-/// Number of live windows in WINS.
-pub(crate) fn fm_count() -> usize {
-    WINS.borrow().len()
-}
-
 /// Bind the newly created HWND to its pending `Rc<RefCell<FmWin>>` slot during `WM_NCCREATE`.
 pub(crate) fn fm_bind_hwnd(raw_rc: *const c_void, h: HWND) {
     let mut ws = WINS.borrow_mut();
@@ -137,15 +132,6 @@ fn fm_release_slot(raw_rc: *const c_void) {
     let mut ws = WINS.borrow_mut();
     if let Some(idx) = ws.iter().position(|(_, rc)| std::rc::Rc::as_ptr(rc) as *const c_void == raw_rc) {
         ws.swap_remove(idx);
-    }
-}
-
-/// Module instance for CreateWindowExW (equivalent of GetModuleHandleW(nullptr)).
-pub(crate) fn fm_hinstance() -> HINSTANCE {
-    // SAFETY: a null name means the process's main module.
-    match unsafe { GetModuleHandleW(PCWSTR::null()) } {
-        Ok(m) => HINSTANCE(m.0),
-        Err(_) => HINSTANCE(null_mut()),
     }
 }
 
@@ -240,8 +226,8 @@ pub(crate) fn fm_open(path: Option<&str>, select: bool) -> Option<HWND> {
     let side = rc.borrow().sidebar;
     crate::files::sidebar::settle(side, 200);
     // The first window returns to where the last one was closed; further ones cascade from Windows' default.
-    let own = !SEPARATE.load(std::sync::atomic::Ordering::Relaxed) && !crate::files::picker::active();
-    if !crate::files::picker::active() {
+    let own = !SEPARATE.load(std::sync::atomic::Ordering::Relaxed) && !crate::files::win::is_dialog();
+    if !crate::files::win::is_dialog() {
         crate::guide::on(h, "files");
     }
     if !(own && WINS.borrow().len() == 1 && crate::app_frame::restore_window(h, PLACE_KEY)) {
@@ -601,15 +587,6 @@ fn key_down(vk: u16) -> bool {
     unsafe { GetKeyState(vk as i32) < 0 }
 }
 
-/// Text of a window (edit), cut at the first NUL.
-pub(crate) fn fm_window_text(h: HWND) -> String {
-    let mut buf = [0u16; 1024];
-    // SAFETY: buf lives for the call; GetWindowTextW writes at most buf.len() units.
-    let n = unsafe { GetWindowTextW(h, &mut buf) };
-    let n = (n.max(0) as usize).min(buf.len());
-    from_wide(&buf[..n])
-}
-
 /// Shortcuts and the address box are intercepted before DispatchMessage.
 /// Returns true when the message is handled, so it needs no translation or dispatch.
 fn fm_handle_key(msg: &MSG) -> bool {
@@ -782,7 +759,7 @@ fn fm_handle_key(msg: &MSG) -> bool {
         return true;
     }
     // Del / Shift+Del outside Recycle Bin goes through tracked IFileOperation so Ctrl+Z restores cleanly.
-    if vk == 0x2E && !ctrl && !alt && !in_text && !crate::files::extras::in_recycle_bin(w) {
+    if vk == 0x2E && !ctrl && !alt && !in_text && !crate::files::win::in_recycle_bin(w) {
         crate::files::ops::delete_selection(w, shift);
         return true;
     }
@@ -1090,24 +1067,13 @@ pub(crate) fn fm_open_from_command_line(cmd: &str) -> bool {
     if saved.len() > 1 {
         for p in saved.iter().skip(1).take(6) {
             let p_clone = p.clone();
-            crate::files::app::fm_with_win(hwnd, |w| {
+            crate::files::win::fm_with_win(hwnd, |w| {
                 fm_new_tab(w);
                 crate::files::app::fm_navigate_to(w, &p_clone, false);
             });
         }
     }
     true
-}
-
-/// Whether the `explorer.exe` process is running (process snapshot).
-/// AetherRS registers its own `Shell_TrayWnd` class, so that window does not mean that Explorer runs.
-pub(crate) fn explorer_process_running() -> bool {
-    process_running("explorer.exe")
-}
-
-/// Whether a process named `exe` (case-insensitive) is running.
-pub fn process_running(exe: &str) -> bool {
-    aether_core::proc::process_running(exe)
 }
 
 /// The browser failed to initialize, the path is opened via explorer.exe.
@@ -1394,7 +1360,7 @@ pub fn fm_main() -> i32 {
         match fm_open(Some(folder.as_str()), false) {
             Some(h) => {
                 crate::files::picker::attach(h);
-                crate::files::app::fm_with_win(h, |w| crate::files::app::fm_layout(w));
+                crate::files::win::fm_with_win(h, |w| crate::files::app::fm_layout(w));
                 fm_run_loop();
             }
             None => return 1,
@@ -1407,9 +1373,9 @@ pub fn fm_main() -> i32 {
         // `--split`: start in split view.
         let extra = args.next().and_then(|a| a.into_string().ok()).unwrap_or_default();
         if extra == "--split" {
-            crate::files::app::fm_with_win(h, crate::files::split::toggle);
+            crate::files::win::fm_with_win(h, crate::files::split::toggle);
         } else if let Some(q) = extra.strip_prefix("--search=") {
-            crate::files::app::fm_with_win(h, |w| {
+            crate::files::win::fm_with_win(h, |w| {
                 // The folder is still loading, so name it as the place to search.
                 if let Some(t) = fm_active(w) {
                     t.filter.flat.store(true, std::sync::atomic::Ordering::Relaxed);

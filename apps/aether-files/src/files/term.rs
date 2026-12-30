@@ -805,7 +805,7 @@ fn ensure_class() {
         let wc = WNDCLASSW {
             style: CS_DBLCLKS,
             lpfnWndProc: Some(term_proc),
-            hInstance: crate::files::frame::fm_hinstance(),
+            hInstance: crate::files::win::fm_hinstance(),
             hCursor: unsafe { LoadCursorW(None, IDC_IBEAM) }.unwrap_or_default(),
             lpszClassName: pcw(&cls),
             ..Default::default()
@@ -991,7 +991,7 @@ pub(crate) fn term_open(frame: HWND, cwd: &str, dark: bool) -> Option<HWND> {
             100,
             Some(frame),
             None,
-            Some(crate::files::frame::fm_hinstance()),
+            Some(crate::files::win::fm_hinstance()),
             None,
         )
     }

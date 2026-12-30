@@ -15,13 +15,13 @@ use aether_shell_core::picker_watch::{
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use crate::files::win::{dialog, is_dialog, set_dialog};
 
 /// Height of the bar with Open and Cancel.
 pub(crate) const BAR_DIP: i32 = 60;
@@ -35,9 +35,6 @@ const T_WATCH: usize = 1;
 
 /// The list of file types in the Windows Open dialog.
 const ID_FILTER: i32 = 1136;
-
-/// The Windows dialog this process stands in for; 0 = normal File Explorer.
-static DIALOG: AtomicIsize = AtomicIsize::new(0);
 
 thread_local! {
     static BAR: RefCell<Bar> = RefCell::new(Bar::default());
@@ -66,10 +63,6 @@ struct Bar {
     can_open: bool,
     hover: i32,
     pending: Vec<String>,
-}
-
-pub(crate) fn active() -> bool {
-    DIALOG.load(Ordering::Relaxed) != 0
 }
 
 /// `SendMessage` that gives up after `ms` so a stuck app can't hang us.
@@ -149,7 +142,7 @@ pub(crate) fn begin(arg: &str) -> Option<String> {
         }
         kind_of(h)
     })?;
-    DIALOG.store(h.0 as isize, Ordering::Relaxed);
+    set_dialog(h.0 as isize);
     let combo = type_combo(h, kind);
     let filter = combo.map(text_of).unwrap_or_default();
     let (types, type_at) = combo.map(read_types).unwrap_or_default();
@@ -341,7 +334,7 @@ pub(crate) fn attach(frame: HWND) {
 /// Save: the name the app suggests, ready to be typed over (without its ending).
 unsafe fn make_name_box(bar: HWND, inst: windows::Win32::Foundation::HINSTANCE) {
     use windows::Win32::Graphics::Gdi::{CreateFontW, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS};
-    let name = path_edit(hw(DIALOG.load(Ordering::Relaxed)), Kind::Save).map(text_of).unwrap_or_default();
+    let name = path_edit(hw(dialog()), Kind::Save).map(text_of).unwrap_or_default();
     let text = to_wide_z(&name);
     let style = WINDOW_STYLE((WS_CHILD | WS_VISIBLE | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32);
     let Ok(e) = CreateWindowExW(WINDOW_EX_STYLE(0), w!("Edit"), pcw(&text), style, 0, 0, 10, 10, Some(bar), None, Some(inst), None) else { return };
@@ -406,8 +399,8 @@ pub fn save_path(folder: &str, typed: &str) -> Result<String, &'static str> {
 /// The highlighted button: hand over what is selected, typed, or open.
 fn press_ok() {
     let Some((frame, kind)) = BAR.with(|b| b.try_borrow().ok().map(|b| (hw(b.frame), b.kind))) else { return };
-    let sel = crate::files::app::fm_with_win(frame, crate::files::extras::selected_paths).unwrap_or_default();
-    let here = || crate::files::app::fm_with_win(frame, crate::files::extras::cur_path).unwrap_or_default();
+    let sel = crate::files::win::fm_with_win(frame, crate::files::win::selected_paths).unwrap_or_default();
+    let here = || crate::files::win::fm_with_win(frame, crate::files::win::cur_path).unwrap_or_default();
     match kind {
         Kind::Open => {
             accept(sel);
@@ -563,7 +556,7 @@ fn redraw(h: isize) {
 
 /// Hand `paths` to the app. The work happens in the bar's own message, after the caller released its state.
 pub(crate) fn accept(paths: Vec<String>) -> bool {
-    if !active() || paths.is_empty() {
+    if !is_dialog() || paths.is_empty() {
         return false;
     }
     let kind = BAR.with(|b| b.try_borrow().map(|b| b.kind).unwrap_or_default());
@@ -577,7 +570,7 @@ pub(crate) fn accept(paths: Vec<String>) -> bool {
 }
 
 pub(crate) fn cancel() -> bool {
-    active() && post(BAR.with(|b| b.try_borrow().map(|b| b.hwnd).unwrap_or(0)), MSG_CANCEL)
+    is_dialog() && post(BAR.with(|b| b.try_borrow().map(|b| b.hwnd).unwrap_or(0)), MSG_CANCEL)
 }
 
 fn post(h: isize, m: u32) -> bool {
@@ -587,7 +580,7 @@ fn post(h: isize, m: u32) -> bool {
 
 /// File Explorer is closing: if nothing was chosen, cancel the app's dialog too.
 pub(crate) fn frame_closed() {
-    let d = DIALOG.swap(0, Ordering::Relaxed);
+    let d = set_dialog(0);
     if d != 0 && !BUSY.with(|b| b.get()) {
         // SAFETY: posts Cancel to the dialog; harmless when it is gone.
         unsafe {
@@ -704,14 +697,14 @@ fn on_deliver(h: HWND) {
         let mut b = b.borrow_mut();
         (std::mem::take(&mut b.pending), hw(b.frame), b.kind)
     });
-    let d = hw(DIALOG.load(Ordering::Relaxed));
+    let d = hw(dialog());
     if paths.is_empty() || d.0.is_null() || BUSY.with(|b| b.get()) {
         return;
     }
     // A single folder: go into it instead of choosing it.
     if let ([one], Kind::Open | Kind::Save) = (&paths[..], kind) {
         if Path::new(one).is_dir() {
-            crate::files::app::fm_with_win(frame, |w| crate::files::app::fm_navigate_to(w, one, false));
+            crate::files::win::fm_with_win(frame, |w| crate::files::app::fm_navigate_to(w, one, false));
             return;
         }
     }
@@ -806,7 +799,7 @@ fn choose_type(bar: HWND) {
             hw(b.frame)
         });
         redraw(bar.0 as isize);
-        crate::files::app::fm_with_win(frame, |w| crate::files::extras::refresh_view(w));
+        crate::files::win::fm_with_win(frame, |w| crate::files::win::refresh_view(w));
         return;
     }
     if let Some(i) = usize::try_from(pick - 1).ok().filter(|i| *i != at) {
@@ -822,7 +815,7 @@ fn apply_type(bar: HWND, i: usize) {
     if i >= types.len() {
         return;
     }
-    let d = hw(DIALOG.load(Ordering::Relaxed));
+    let d = hw(dialog());
     if let Some(combo) = type_combo(d, kind) {
         send(combo, CB_SETCURSEL, i, 0, 800);
         // SAFETY: tells the dialog that its list changed, as a click would.
@@ -854,7 +847,7 @@ fn apply_type(bar: HWND, i: usize) {
         }
     }
     redraw(bar.0 as isize);
-    crate::files::app::fm_with_win(frame, |w| crate::files::extras::refresh_view(w));
+    crate::files::win::fm_with_win(frame, |w| crate::files::win::refresh_view(w));
 }
 
 /// `name` with the ending of the chosen type (supports multi-dot endings like `tar.gz`);
@@ -1043,7 +1036,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             let _ = DestroyWindow(hw(frame));
         }
         WM_TIMER if wp.0 == T_WATCH => {
-            let d = hw(DIALOG.load(Ordering::Relaxed));
+            let d = hw(dialog());
             let frame = hw(BAR.with(|b| b.borrow().frame));
             if d.0.is_null() || BUSY.with(|b| b.get()) {
                 return LRESULT(0);

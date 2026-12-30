@@ -1844,7 +1844,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     let want_px = frc.right - pt.x;
                     let new_dip = ((want_px as i64 * 96) / dpi.max(96) as i64) as i32;
                     let clamped = new_dip.clamp(DETAILS_W_MIN_DIP, DETAILS_W_MAX_DIP);
-                    let moved = crate::files::app::fm_with_win(frame, |w| {
+                    let moved = crate::files::win::fm_with_win(frame, |w| {
                         let moved = w.details_w != clamped;
                         if moved {
                             w.details_w = clamped;
@@ -1853,7 +1853,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         moved
                     });
                     if moved == Some(true) {
-                        crate::files::app::fm_flush_paint(frame);
+                        crate::files::win::fm_flush_paint(frame);
                     }
                 }
                 return LRESULT(0);
@@ -1911,7 +1911,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if GetCapture() == h {
                     let _ = ReleaseCapture();
                 }
-                crate::files::app::fm_with_win(frame, |w| save_details_width(w.details_w));
+                crate::files::win::fm_with_win(frame, |w| save_details_width(w.details_w));
                 crate::files::app::fm_refresh_active_view(frame);
                 let _ = InvalidateRect(Some(h), None, false);
                 return LRESULT(0);

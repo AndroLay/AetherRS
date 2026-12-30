@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN,
 };
 
-use crate::files::app::fm_status;
+use crate::files::win::fm_status;
 use crate::files::state::FmWin;
 
 const DEFAULTS: [(&str, &str); 2] =
@@ -130,8 +130,8 @@ pub(crate) fn run(w: &mut FmWin, i: usize) {
     }
     let list = load();
     let Some((name, cmd)) = list.get(i).cloned() else { return };
-    let sel: Vec<String> = crate::files::ops::selected(w).iter().map(|p| p.to_string_lossy().into_owned()).collect();
-    let dir = crate::files::bar::fm_tab_path(w, w.tabs.active)
+    let sel: Vec<String> = crate::files::win::selected(w).iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    let dir = crate::files::win::fm_tab_path(w, w.tabs.active)
         .filter(|p| p.len() >= 2 && (p.as_bytes()[1] == b':' || p.starts_with("\\\\")))
         .unwrap_or_default();
     if (cmd.contains("%F") || cmd.contains("%f")) && sel.is_empty() {

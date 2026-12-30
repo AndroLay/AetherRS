@@ -14,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use aether_shell_core::foreign_menu::{self, NoMenu};
 use aether_shell_core::menu_link::{Entry, What};
 
-use crate::files::app::{fm_status, fm_with_win};
+use crate::files::win::{fm_status, fm_with_win};
 use crate::wide::{pcw, to_wide_z};
 
 /// The first menu of a while also starts the helper.

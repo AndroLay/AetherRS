@@ -1500,7 +1500,7 @@ fn paint(h: HWND, dc: HDC) {
 }
 
 pub(crate) fn navigate_node(frame: HWND, path: Option<String>, pidl_bytes: Option<Vec<u8>>, new_tab: bool) {
-    crate::files::app::fm_with_win(frame, |w| {
+    crate::files::win::fm_with_win(frame, |w| {
         if let Some(ref p) = path {
             if new_tab {
                 crate::files::bar::fm_new_tab_at(w, p);
@@ -1512,10 +1512,10 @@ pub(crate) fn navigate_node(frame: HWND, path: Option<String>, pidl_bytes: Optio
         if let Some(ref bytes) = pidl_bytes {
             let pidl = unsafe { bytes_to_cotask_pidl(bytes) };
             if !pidl.is_null() {
-                if let Some(t) = crate::files::app::fm_active(w) {
+                if let Some(t) = crate::files::win::fm_active(w) {
                     let _ = crate::files::app::fm_browse(t, pidl);
                 }
-                crate::files::app::free_pidl(pidl);
+                crate::files::win::free_pidl(pidl);
             }
         }
     });
@@ -1571,7 +1571,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if GetCursorPos(&mut pt).is_ok() && ScreenToClient(frame, &mut pt).as_bool() {
                     let new_dip = ((pt.x as i64 * 96) / dpi.max(96) as i64) as i32;
                     let clamped = new_dip.clamp(SIDEBAR_W_MIN_DIP, SIDEBAR_W_MAX_DIP);
-                    let moved = crate::files::app::fm_with_win(frame, |w| {
+                    let moved = crate::files::win::fm_with_win(frame, |w| {
                         let moved = w.sidebar_w != clamped;
                         if moved {
                             w.sidebar_w = clamped;
@@ -1580,7 +1580,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         moved
                     });
                     if moved == Some(true) {
-                        crate::files::app::fm_flush_paint(frame);
+                        crate::files::win::fm_flush_paint(frame);
                     }
                 }
                 return LRESULT(0);
@@ -1736,7 +1736,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if GetCapture() == h {
                     let _ = ReleaseCapture();
                 }
-                crate::files::app::fm_with_win(frame, |w| save_sidebar_width(w.sidebar_w));
+                crate::files::win::fm_with_win(frame, |w| save_sidebar_width(w.sidebar_w));
                 crate::files::app::fm_refresh_active_view(frame);
                 let _ = InvalidateRect(Some(h), None, false);
                 return LRESULT(0);

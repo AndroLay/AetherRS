@@ -3,8 +3,9 @@
 
 use crate::agent_json::Json;
 use crate::agent_link as link;
-use crate::files::app::{fm_active, fm_current_view, fm_focus, fm_navigate_to, fm_with_win};
-use crate::files::bar::{fm_activate_tab, fm_close_tab, fm_new_tab_at, fm_tab_path};
+use crate::files::app::fm_navigate_to;
+use crate::files::win::{fm_active, fm_current_view, fm_focus, fm_tab_path, fm_with_win};
+use crate::files::bar::{fm_activate_tab, fm_close_tab, fm_new_tab_at};
 use crate::files::state::{FmWin, WINS};
 use crate::wide::{pcw, to_wide_z};
 use std::path::Path;
@@ -118,7 +119,7 @@ fn describe(w: &mut FmWin, front: bool) -> Json {
         ("minimized", min.into()),
         ("path", fm_tab_path(w, active).map(Json::from).unwrap_or(Json::Null)),
         ("items", (w.n_items as i64).into()),
-        ("selection", Json::strings(&crate::files::extras::selected_paths(w))),
+        ("selection", Json::strings(&crate::files::win::selected_paths(w))),
         ("tabs", Json::Arr(tabs)),
     ])
 }
@@ -187,7 +188,7 @@ fn open(q: &Json) -> Result<Json, String> {
 
 /// Select `paths` in the active tab; they must be in the folder it shows.
 fn select(w: &mut FmWin, paths: &[&str]) -> Result<Json, String> {
-    let dir = crate::files::extras::cur_path(w);
+    let dir = crate::files::win::cur_path(w);
     let sv = fm_active(w).and_then(|t| fm_current_view(t)).ok_or("This window shows no folder")?;
     if paths.is_empty() {
         return Err("No files were given".to_string());
@@ -215,6 +216,6 @@ fn select(w: &mut FmWin, paths: &[&str]) -> Result<Json, String> {
     Ok(Json::obj([
         ("window", (w.h.0 as i64).into()),
         ("path", dir.into()),
-        ("selection", Json::strings(&crate::files::extras::selected_paths(w))),
+        ("selection", Json::strings(&crate::files::win::selected_paths(w))),
     ]))
 }

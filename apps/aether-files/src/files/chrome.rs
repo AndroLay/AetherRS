@@ -32,7 +32,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_SYSCOMMAND,
 };
 
-use crate::files::app::{fm_active, fm_browse, fm_with_win, free_pidl};
+use crate::files::app::fm_browse;
+use crate::files::win::{fm_active, fm_with_win, free_pidl};
 use crate::files::state::{
     FmHit, FmWin, FM_CMDH_DIP, FM_HIT_ADDR, FM_HIT_CMD, FM_HIT_CRUMB, FM_HIT_NAV, FM_HIT_NONE, FM_HIT_PLUS,
     FM_HIT_TAB, FM_HIT_TABCLOSE, FM_HIT_VIEWBTN, FM_HIT_SPLIT, FM_HIT_TERMBTN, FM_HIT_CHEV, FM_HIT_ZOOM, FM_HIT_FIND, FM_NAVH_DIP, FM_STATH_DIP, FM_TABH_DIP, FM_TOOL_ID, NAV_TIP,
@@ -262,8 +263,8 @@ fn dib_of(dc: HDC) -> Option<(*mut u32, i32, i32)> {
 /// Memory DC with a 32-bit top-down DIB, so `round_fill` can draw smooth corners into it.
 pub(crate) struct Surface {
     pub dc: HDC,
-    bmp: windows::Win32::Graphics::Gdi::HBITMAP,
-    old: HGDIOBJ,
+    pub(crate) bmp: windows::Win32::Graphics::Gdi::HBITMAP,
+    pub(crate) old: HGDIOBJ,
 }
 
 impl Surface {
@@ -480,7 +481,7 @@ pub(crate) fn body_rect(w: &FmWin) -> RECT {
     let g = geo(w);
     let top = g.bar_h.min(g.ch);
     // While choosing a file for another app, the Open/Cancel bar sits below the file view.
-    let pick = if crate::files::picker::active() { px(crate::files::picker::BAR_DIP, g.dpi) } else { 0 };
+    let pick = if crate::files::win::is_dialog() { px(crate::files::picker::BAR_DIP, g.dpi) } else { 0 };
     RECT { left: 0, top, right: g.cw, bottom: (g.split_top - pick).max(top) }
 }
 
@@ -542,9 +543,9 @@ fn paint_body(w: &FmWin, dc: HDC, p: &Pal) {
     let c = card_rect(w);
     fill(dc, &RECT { left: b.left, top: b.top, right: c.left, bottom: b.bottom }, p.tabrow);
     fill(dc, &RECT { left: c.right, top: b.top, right: b.right, bottom: b.bottom }, p.tabrow);
-    match crate::files::split::visible_pair(w) {
+    match crate::files::win::visible_pair(w) {
         Some((lp, _)) => {
-            let (l, r) = crate::files::split::pane_rects(w, c);
+            let (l, r) = crate::files::win::pane_rects(w, c);
             fill(dc, &RECT { left: l.right, top: c.top, right: r.left, bottom: c.bottom }, p.tabrow);
             let left_active = w.tabs.active as usize == lp;
             let acc = accent_rgb(w.accent);
@@ -1711,7 +1712,7 @@ fn paint_cmd(w: &FmWin, dc: HDC, g: &Geo, p: &Pal, f: &Fonts) {
             p.text
         };
         // Inside the Recycle Bin the first button becomes "Restore" (restore / empty dropdown), like Windows 11.
-        let bin = c == 0 && crate::files::extras::in_recycle_bin(w);
+        let bin = c == 0 && crate::files::win::in_recycle_bin(w);
         let glyph = if c == 7 { view_mode_glyph(w.view_mode) } else if bin { "\u{E777}" } else { CMD_GLYPH[c] };
         let compact = cmd_w(g, c) < CMD_W_DIP[c];
         let label = if bin { "Restore" } else if compact { "" } else { CMD_TEXT[c] };

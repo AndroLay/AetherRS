@@ -36,9 +36,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use aether_core::canvas::{Canvas, Color, Font, Rect};
 
-use crate::files::app::{fm_active, fm_current_view, fm_with_win};
-use crate::files::foreign;
-use crate::files::openwith::{self, OW_CMD_CHOOSE, OW_CMD_FIRST};
+use crate::files::win::{fm_active, fm_current_view, fm_with_win};
+use crate::files::{foreign, openwith};
+use crate::files::openwith::{OW_CMD_CHOOSE, OW_CMD_FIRST};
 use crate::wide::{from_wide, pcw, to_wide_z};
 
 const SUBCLASS_ID: usize = 0x5731_434D; // "W1CM"
@@ -199,8 +199,8 @@ pub(crate) fn try_activate_selected_file(frame_hwnd: HWND, require_selected: boo
     if class_name(focused).eq_ignore_ascii_case("Edit") {
         return false;
     }
-    if crate::files::picker::active() {
-        let sel = fm_with_win(frame_hwnd, crate::files::extras::selected_paths).unwrap_or_default();
+    if crate::files::win::is_dialog() {
+        let sel = fm_with_win(frame_hwnd, crate::files::win::selected_paths).unwrap_or_default();
         if sel.len() > 1 {
             return crate::files::picker::accept(sel);
         }
@@ -1334,7 +1334,7 @@ fn show_windows_menu(
 /// The same for the empty space of a folder. False: this place has no folder on disk, and Windows shows its own menu.
 fn show_windows_background_menu(view_hwnd: HWND, frame_hwnd: HWND, dark: bool, pt: POINT) -> bool {
     let folder = fm_with_win(frame_hwnd, |w| {
-        if crate::files::extras::cur_path(w).is_empty() {
+        if crate::files::win::cur_path(w).is_empty() {
             return None;
         }
         fm_active(w).and_then(|t| foreign::inside(t.cur))
@@ -1371,7 +1371,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
         return false;
     };
     // Recycle Bin: the native DefView menu has Restore, Delete, Empty Recycle Bin and Properties.
-    if fm_with_win(frame_hwnd, |w| crate::files::extras::in_recycle_bin(w)).unwrap_or(false) {
+    if fm_with_win(frame_hwnd, |w| crate::files::win::in_recycle_bin(w)).unwrap_or(false) {
         return false;
     }
     let Ok(fv2) = sv.cast::<IFolderView2>() else { return false };
@@ -1658,7 +1658,7 @@ fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp: WPARAM, lp
                             } else {
                                 format!("Removed tag '{clean}'")
                             };
-                            crate::files::app::fm_status(w, &msg, false);
+                            crate::files::win::fm_status(w, &msg, false);
                         });
                     }
                 }

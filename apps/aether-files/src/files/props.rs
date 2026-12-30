@@ -17,7 +17,7 @@ use windows::Win32::System::Com::StructuredStorage::{
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreFromParsingName, GPS_READWRITE, GPS_DEFAULT};
 
-use crate::files::app::fm_status;
+use crate::files::win::fm_status;
 use crate::files::state::FmWin;
 
 pub(crate) fn store(p: &Path, write: bool) -> Option<IPropertyStore> {
@@ -76,7 +76,7 @@ fn report(w: &mut FmWin, what: &str, ok: usize, bad: usize) {
 
 /// Alt+0..5.
 pub(crate) fn set_rating(w: &mut FmWin, stars: u32) {
-    let paths = crate::files::ops::selected(w);
+    let paths = crate::files::win::selected(w);
     let Some(k) = key("System.Rating") else { return };
     let mut pv = PROPVARIANT::default();
     if stars > 0 {
@@ -120,7 +120,7 @@ pub(crate) fn read_meta(p: &Path) -> (u32, String) {
 
 /// Ctrl+Shift+K: open the tag input in the address box, prefilled with the first file's tags.
 pub(crate) fn tags_begin(w: &mut FmWin) {
-    let paths: Vec<PathBuf> = crate::files::ops::selected(w).into_iter().filter(|p| !p.is_dir()).collect();
+    let paths: Vec<PathBuf> = crate::files::win::selected(w).into_iter().filter(|p| !p.is_dir()).collect();
     if paths.is_empty() {
         fm_status(w, "Select files (not folders) to tag", true);
         return;

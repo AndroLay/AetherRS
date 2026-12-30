@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Gdi::{ClientToScreen, DeleteObject, InvalidateRect
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IBindCtx, IDataObject, IServiceProvider, IServiceProvider_Impl, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Ole::IObjectWithSite;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE,
+    RegCloseKey, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
     KEY_SET_VALUE, REG_DWORD,
 };
 use windows::Win32::System::SystemServices::{SFGAO_FOLDER, SFGAO_HIDDEN, SFGAO_STREAM};
@@ -39,7 +39,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TPM_RETURNCMD, TPM_TOPALIGN, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_SETTINGCHANGE,
 };
 
-use crate::files::app::{fm_active, fm_browse, fm_current_view, fm_focus_view, fm_layout, fm_status, free_pidl};
+use crate::files::app::{fm_browse, fm_focus_view, fm_layout};
+use crate::files::win::{
+    clip_set, cur_path, fm_active, fm_current_view, fm_status, folder_view, free_pidl, in_recycle_bin, paths_of,
+    reg_dword, selected_paths,
+};
 use crate::files::state::{FmWin, FM_TERMH_DIP};
 use crate::files::{chrome, term};
 use crate::wide::{pcw, to_wide_z};
@@ -511,7 +515,7 @@ impl IServiceProvider_Impl for FmSite_Impl {
 /// Attach the pane site to the IExplorerBrowser (before Initialize).
 pub(crate) fn panes_attach(eb: &IExplorerBrowser) {
     let vis: IExplorerPaneVisibility = FmPanes.into();
-    let site: IServiceProvider = FmSite { vis, pick: crate::files::picker::active().then(|| FmPickFilter.into()) }.into();
+    let site: IServiceProvider = FmSite { vis, pick: crate::files::win::is_dialog().then(|| FmPickFilter.into()) }.into();
     if let Ok(ows) = eb.cast::<IObjectWithSite>() {
         let _ = unsafe { ows.SetSite(&site) };
     }
@@ -577,23 +581,6 @@ fn pane_settings_save() {
         let _ = unsafe { RegSetValueExW(hk, pcw(&n), None, REG_DWORD, Some(&d.to_le_bytes())) };
     }
     let _ = unsafe { RegCloseKey(hk) };
-}
-
-fn reg_dword(root: HKEY, path: &str, name: &str) -> Option<u32> {
-    let key = to_wide_z(path);
-    let n = to_wide_z(name);
-    let mut hk = HKEY::default();
-    if unsafe { RegOpenKeyExW(root, pcw(&key), None, KEY_QUERY_VALUE, &mut hk) }.is_err() {
-        return None;
-    }
-    let mut buf = [0u8; 4];
-    let mut len = 4u32;
-    let r = unsafe { RegQueryValueExW(hk, pcw(&n), None, None, Some(buf.as_mut_ptr()), Some(&mut len)) };
-    let _ = unsafe { RegCloseKey(hk) };
-    if r.is_err() {
-        return None;
-    }
-    Some(u32::from_le_bytes(buf))
 }
 
 // ---- hidden items / file name extensions (the same Explorer settings) ----
@@ -678,10 +665,6 @@ pub(crate) fn toggle_adv(w: &mut FmWin, which: usize) {
 
 // ---- "See more" menu ----
 
-fn folder_view(w: &mut FmWin) -> Option<IFolderView2> {
-    fm_active(w).and_then(|t| fm_current_view(t)).and_then(|v| v.cast::<IFolderView2>().ok())
-}
-
 fn select_all(w: &mut FmWin, mode: u8) {
     let Some(fv) = folder_view(w) else { return };
     let n = unsafe { fv.ItemCount(SVGIO_ALLVIEW) }.unwrap_or(0);
@@ -709,17 +692,6 @@ fn select_all(w: &mut FmWin, mode: u8) {
         let _ = unsafe { fv.SelectItem(i, flag as u32) };
     }
     crate::files::bar::fm_refresh_selection(w);
-}
-
-/// Path of the active folder (file system); empty when it is not a file folder (Home, This PC).
-pub(crate) fn cur_path(w: &mut FmWin) -> String {
-    let Some(t) = fm_active(w) else { return String::new() };
-    crate::files::state::pidl_to_path(t.cur).unwrap_or_default()
-}
-
-/// Put `s` on the clipboard as Unicode text.
-pub(crate) fn clip_set(h: HWND, s: &str) -> bool {
-    aether_core::clipboard::set_text(h, s)
 }
 
 /// Format variants for Advanced Copy Path (`B1` / `71-1`).
@@ -838,34 +810,6 @@ fn folder_options(w: &mut FmWin) {
 
 // ---- Explorer contextual commands: Undo, Share, ZIP, Extract, background, rotate ----
 
-/// File paths of the selected items (unquoted). Items without a path (virtual) are skipped.
-/// Read the folder again (the file type filter changed).
-pub(crate) fn refresh_view(w: &mut FmWin) {
-    if let Some(v) = crate::files::app::fm_active(w).and_then(|t| crate::files::app::fm_current_view(t)) {
-        // SAFETY: live shell view of this window.
-        let _ = unsafe { v.Refresh() };
-    }
-}
-
-pub(crate) fn selected_paths(w: &mut FmWin) -> Vec<String> {
-    let Some(fv) = folder_view(w) else { return Vec::new() };
-    unsafe { fv.GetSelection(false) }.map(|a| paths_of(&a)).unwrap_or_default()
-}
-
-fn paths_of(arr: &IShellItemArray) -> Vec<String> {
-    let mut out = Vec::new();
-    let n = unsafe { arr.GetCount() }.unwrap_or(0);
-    for i in 0..n {
-        if let Ok(it) = unsafe { arr.GetItemAt(i) } {
-            if let Ok(s) = unsafe { it.GetDisplayName(SIGDN_FILESYSPATH) } {
-                out.push(String::from_utf16_lossy(unsafe { s.as_wide() }));
-                unsafe { CoTaskMemFree(Some(s.0 as *const c_void)) };
-            }
-        }
-    }
-    out
-}
-
 fn ext_of(p: &str) -> String {
     std::path::Path::new(p).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
@@ -905,40 +849,6 @@ fn compress_zip(w: &mut FmWin) {
 
 // "See more" menu (⋯) like Windows 11 Explorer, plus terminal and path commands.
 // ---- Recycle Bin: Restore selected / Restore all / Empty, like Windows 11 Explorer ----
-
-const RECYCLE_BIN_PARSE: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
-
-thread_local! {
-    /// (pidl pointer, pidl size, result) of the last check, so painting does not query the shell each frame.
-    static BIN_CACHE: std::cell::Cell<(usize, u32, bool)> = const { std::cell::Cell::new((0, 0, false)) };
-}
-
-/// The active tab shows the Recycle Bin.
-pub(crate) fn in_recycle_bin(w: &FmWin) -> bool {
-    use windows::Win32::UI::Shell::{ILGetSize, SHGetNameFromIDList, SIGDN_DESKTOPABSOLUTEPARSING};
-    if w.tabs.n <= 0 || w.tabs.active < 0 {
-        return false;
-    }
-    let Some(t) = w.tab.get(w.tabs.active as usize) else { return false };
-    if t.cur.is_null() {
-        return false;
-    }
-    let key = (t.cur as usize, unsafe { ILGetSize(Some(t.cur)) });
-    let (p, n, hit) = BIN_CACHE.with(|c| c.get());
-    if (p, n) == key {
-        return hit;
-    }
-    // SAFETY: t.cur is a valid absolute pidl owned by the tab; the returned string is freed below.
-    let hit = unsafe { SHGetNameFromIDList(t.cur, SIGDN_DESKTOPABSOLUTEPARSING) }
-        .map(|s| {
-            let v = String::from_utf16_lossy(unsafe { s.as_wide() });
-            unsafe { CoTaskMemFree(Some(s.0 as *const c_void)) };
-            v.eq_ignore_ascii_case(RECYCLE_BIN_PARSE)
-        })
-        .unwrap_or(false);
-    BIN_CACHE.with(|c| c.set((key.0, key.1, hit)));
-    hit
-}
 
 fn recycle_items(has_sel: bool) -> Vec<crate::files::popup::FmMenuItem> {
     use crate::files::popup::FmMenuItem;
@@ -1027,7 +937,7 @@ pub(crate) fn more_menu(w: &mut FmWin, anchor: RECT) {
         FmMenuItem::sep(),
         FmMenuItem::action(1, "\u{E718}", "Pin / unpin from Quick access", "Ctrl+B", false, true),
         FmMenuItem::action(47, "\u{E8FD}", "Flat view (all subfolders)", "Ctrl+Shift+F", false, fs),
-        FmMenuItem::action(48, "\u{E89F}", "Split view", "Ctrl+Shift+S", crate::files::split::visible_pair(w).is_some(), true),
+        FmMenuItem::action(48, "\u{E89F}", "Split view", "Ctrl+Shift+S", crate::files::win::visible_pair(w).is_some(), true),
         FmMenuItem::action(49, "\u{E8C8}", "Duplicate here", "Ctrl+Shift+D", false, fs && has_sel),
         FmMenuItem::action(50, "\u{E740}", "Full screen", "F11", w.ops.full.is_some(), true),
         FmMenuItem::action(59, "\u{E897}", "Help", "F1", false, true),

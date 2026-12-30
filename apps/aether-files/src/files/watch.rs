@@ -156,12 +156,12 @@ pub(crate) fn on_timer(w: &mut FmWin) {
     // SAFETY: timer owned by this window.
     let _ = unsafe { KillTimer(Some(w.h), FM_TIMER_WATCH) };
     // With explorer.exe running, DefView already updates itself; do not double up.
-    if crate::files::frame::explorer_process_running() {
+    if crate::files::win::explorer_process_running() {
         return;
     }
     let h = w.h;
-    let Some(t) = crate::files::app::fm_active(w) else { return };
-    let Some(sv) = crate::files::app::fm_current_view(t) else { return };
+    let Some(t) = crate::files::win::fm_active(w) else { return };
+    let Some(sv) = crate::files::win::fm_current_view(t) else { return };
     // SAFETY: GetWindow/GetFocus only read window state.
     unsafe {
         if let Ok(hv) = sv.GetWindow() {

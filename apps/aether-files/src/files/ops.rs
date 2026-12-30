@@ -16,13 +16,13 @@ use windows::core::{Interface, HSTRING};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
 use windows::Win32::UI::Shell::{
-    FileOperation, IFileOperation, IFolderView2, IShellItem, IShellItemArray, FOF_ALLOWUNDO, FOF_NOCONFIRMMKDIR,
-    FOF_RENAMEONCOLLISION, SIGDN_FILESYSPATH, SVGIO_FLAG_VIEWORDER, SVGIO_SELECTION, _SVGIO,
+    FileOperation, IFileOperation, IFolderView2, IShellItem, FOF_ALLOWUNDO, FOF_NOCONFIRMMKDIR,
+    FOF_RENAMEONCOLLISION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, SetWindowTextW, WM_APP};
 use windows::Win32::UI::Controls::EM_SETSEL;
 
-use crate::files::app::{fm_active, fm_current_view, fm_status};
+use crate::files::win::{fm_active, fm_current_view, fm_status, selection, selection_paths};
 use crate::files::state::FmWin;
 
 /// Selection size result: WPARAM = generation, LPARAM = Box<SizeMsg>.
@@ -32,17 +32,17 @@ pub(crate) const MSG_SELSIZE: u32 = WM_APP + 0x50;
 #[derive(Default)]
 pub struct OpsState {
     /// Address box input waiting for Enter (batch rename / tags).
-    prompt: Option<Prompt>,
+    pub(crate) prompt: Option<Prompt>,
     /// Fingerprint of the last selection (so the size is not recomputed without a change).
-    sel_key: u64,
+    pub(crate) sel_key: u64,
     /// (bytes, finished?, files, folders) for the current selection.
     pub sel_size: Option<(u64, bool, u64, u64)>,
     /// Largest file in a multi-file selection (`71-11` / `B6`).
     pub sel_largest: Option<(String, u64)>,
     /// Rating/tags of the single selected file (props.rs).
-    meta: Option<String>,
+    pub(crate) meta: Option<String>,
     /// (folder, time, text) of the last drive free space.
-    free: Option<(String, Instant, Option<String>)>,
+    pub(crate) free: Option<(String, Instant, Option<String>)>,
     /// Window placement before full screen (F11, viewopts.rs).
     pub full: Option<windows::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT>,
 }
@@ -62,36 +62,6 @@ pub(crate) enum Prompt {
 }
 
 static GEN: AtomicU64 = AtomicU64::new(0);
-
-/// Active view selection in view order.
-pub(crate) fn selection(w: &mut FmWin) -> Option<IShellItemArray> {
-    let fv = fm_active(w).and_then(|t| fm_current_view(t)).and_then(|sv| sv.cast::<IFolderView2>().ok())?;
-    // SAFETY: active view owned by the UI thread.
-    unsafe { fv.Items::<IShellItemArray>(_SVGIO(SVGIO_SELECTION.0 | SVGIO_FLAG_VIEWORDER.0)) }.ok()
-}
-
-fn fs_path(it: &IShellItem) -> Option<PathBuf> {
-    // SAFETY: the GetDisplayName string is freed with CoTaskMemFree.
-    unsafe {
-        let p = it.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let s = p.to_string().ok();
-        CoTaskMemFree(Some(p.0 as *const _));
-        s.filter(|s| !s.is_empty()).map(PathBuf::from)
-    }
-}
-
-/// File system paths of the selection (used by props.rs / services.rs).
-pub(crate) fn selected(w: &mut FmWin) -> Vec<PathBuf> {
-    selection_paths(w)
-}
-
-/// File system paths of all selected items (non-file items like This PC are skipped).
-fn selection_paths(w: &mut FmWin) -> Vec<PathBuf> {
-    let Some(arr) = selection(w) else { return Vec::new() };
-    // SAFETY: array owned by the UI thread.
-    let n = unsafe { arr.GetCount() }.unwrap_or(0);
-    (0..n).filter_map(|i| unsafe { arr.GetItemAt(i) }.ok()).filter_map(|it| fs_path(&it)).collect()
-}
 
 fn item_of(p: &Path) -> Option<IShellItem> {
     // SAFETY: absolute path; no bind context.
@@ -723,7 +693,7 @@ fn file_op(owner: HWND, flags: u32) -> windows::core::Result<IFileOperation> {
 
 /// Create a unique "New Text Document.txt" in the active folder (undoable with Ctrl+Z).
 pub(crate) fn new_text_file(w: &mut FmWin) {
-    let dir_s = crate::files::extras::cur_path(w);
+    let dir_s = crate::files::win::cur_path(w);
     if dir_s.is_empty() {
         return;
     }
@@ -768,7 +738,7 @@ pub(crate) fn new_text_file(w: &mut FmWin) {
 /// Ctrl+Shift+N / New folder: create a unique "New folder" in the active directory via IFileOperation
 /// (so Ctrl+Z undo works), ensure it is visible in DefView without duplicates, and enter inline rename (F2).
 pub(crate) fn new_folder(w: &mut FmWin) {
-    let dir_s = crate::files::extras::cur_path(w);
+    let dir_s = crate::files::win::cur_path(w);
     if dir_s.is_empty() {
         fm_status(w, "Cannot create a new folder in this location", true);
         return;
@@ -813,7 +783,7 @@ pub(crate) fn new_folder(w: &mut FmWin) {
     // Focus the view, ensure the new folder appears (when explorer.exe is off), and start inline rename.
     if let Some(t) = fm_active(w) {
         crate::files::app::fm_focus_view(t);
-        if let Some(sv) = crate::files::app::fm_current_view(t) {
+        if let Some(sv) = crate::files::win::fm_current_view(t) {
             unsafe {
                 use windows::Win32::System::Com::CoTaskMemFree;
                 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
@@ -1620,7 +1590,7 @@ pub(crate) fn toggle_pin(w: &mut FmWin) {
     let mut targets: Vec<String> =
         selection_paths(w).into_iter().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).collect();
     if targets.is_empty() {
-        if let Some(p) = crate::files::bar::fm_tab_path(w, w.tabs.active) {
+        if let Some(p) = crate::files::win::fm_tab_path(w, w.tabs.active) {
             targets.push(p);
         }
     }
@@ -1706,7 +1676,7 @@ pub(crate) fn toggle_hidden(w: &mut FmWin) {
 /// Free space of the active folder's drive ("120 GB free"), cached per folder for 5 seconds.
 pub(crate) fn free_label(w: &mut FmWin) -> Option<String> {
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-    let path = crate::files::bar::fm_tab_path(w, w.tabs.active)?;
+    let path = crate::files::win::fm_tab_path(w, w.tabs.active)?;
     if let Some((p, at, s)) = &w.ops.free {
         if *p == path && at.elapsed() < Duration::from_secs(5) {
             return s.clone();
@@ -1818,7 +1788,7 @@ fn measure(h: isize, gen: u64, paths: Vec<PathBuf>) {
 /// MSG_SELSIZE on the frame window.
 pub(crate) fn on_msg(h: HWND, wp: WPARAM, lp: LPARAM) {
     if let Some(m) = SIZES.take(h, lp) {
-        crate::files::app::fm_with_win(h, |w| show_size(w, wp, m));
+        crate::files::win::fm_with_win(h, |w| show_size(w, wp, m));
     }
 }
 

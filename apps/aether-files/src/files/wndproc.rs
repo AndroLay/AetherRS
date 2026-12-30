@@ -32,10 +32,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::fm_logic::{w12_edit_next_word, w12_edit_prev_word, W12FM_MAXTABS};
-use crate::files::app::{
-    dpi_of, fm_layout, fm_tab_destroy, fm_tab_navigated, fm_tab_navigation_failed, fm_win_rc, fm_with_win, free_pidl, };
-use crate::files::bar::{fm_init_bar, fm_mouse, fm_paint, fm_refresh_selection, fm_rgb};
-use crate::files::frame::{fm_bind_hwnd, fm_count, fm_hinstance, fm_open_from_command_line, fm_take_by_hwnd};
+use crate::files::app::{fm_layout, fm_tab_destroy, fm_tab_navigated, fm_tab_navigation_failed};
+use crate::files::win::{dpi_of, fm_count, fm_hinstance, fm_rgb, fm_win_rc, fm_with_win, free_pidl};
+use crate::files::bar::{fm_init_bar, fm_mouse, fm_paint, fm_refresh_selection};
+use crate::files::frame::{fm_bind_hwnd, fm_open_from_command_line, fm_take_by_hwnd};
 use crate::files::state::{
     COPY_TAG, FM_TIMER_SEL, MSG_NAV_COMPLETE, MSG_NAV_FAILED,
 };
@@ -355,7 +355,7 @@ fn on_size(h: HWND, lp: LPARAM) -> LRESULT {
         return LRESULT(0);
     }
     let _ = lp;
-    crate::files::app::fm_flush_paint(h);
+    crate::files::win::fm_flush_paint(h);
     LRESULT(0)
 }
 
@@ -453,7 +453,7 @@ fn nav_complete(h: HWND, id: i32, folder: &Folder) -> bool {
         fm_tab_navigated(w, id, folder.0 as *const _);
         if flat {
             let s = pos.map(|p| crate::files::flat::banner(&w.tab[p])).unwrap_or_default();
-            crate::files::app::fm_status(w, &s, false);
+            crate::files::win::fm_status(w, &s, false);
         }
     })
     .is_some()
@@ -544,7 +544,7 @@ fn on_destroy(h: HWND) -> LRESULT {
             None
         }).collect();
         // Choosing a file for another app must not replace the tabs of the real File Explorer.
-        if crate::files::picker::active() {
+        if crate::files::win::is_dialog() {
             crate::files::picker::frame_closed();
         } else if !crate::files::frame::SEPARATE.load(std::sync::atomic::Ordering::Relaxed) {
             crate::files::tags::save_session(&paths);
@@ -611,7 +611,7 @@ fn on_timer(h: HWND, wp: WPARAM) -> LRESULT {
     if wp.0 == crate::files::viewstate::FM_TIMER_FILL {
         let _ = unsafe { KillTimer(Some(h), crate::files::viewstate::FM_TIMER_FILL) };
         fm_with_win(h, |w| {
-            if let Some(t) = crate::files::app::fm_active(w) {
+            if let Some(t) = crate::files::win::fm_active(w) {
                 crate::files::viewstate::fill_columns(t);
             }
         });
@@ -768,7 +768,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
             Some(LRESULT(0))
         }
         0x0232 /* WM_EXITSIZEMOVE */ => {
-            crate::files::app::fm_flush_paint(h);
+            crate::files::win::fm_flush_paint(h);
             crate::files::app::fm_refresh_active_view(h);
             Some(LRESULT(0))
         }
@@ -809,7 +809,7 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         MSG_NOTE => {
             if let Some((text, error)) = NOTES.take(h, lp) {
-                fm_with_win(h, |w| crate::files::app::fm_status(w, &text, error));
+                fm_with_win(h, |w| crate::files::win::fm_status(w, &text, error));
             }
             Some(LRESULT(0))
         }

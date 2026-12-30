@@ -759,7 +759,7 @@ fn launch_default_windows_handler(owner: HWND, file_path: &Path) -> bool {
     }
 
     // 6. Fallback to direct ShellExecuteExW only when Explorer is running (never trigger broken OpenWith.exe in shell mode).
-    if crate::files::frame::explorer_process_running() && has_default_assoc(file_path) {
+    if crate::files::win::explorer_process_running() && has_default_assoc(file_path) {
         return shell_exec_no_ui(owner, file_path);
     }
     false
@@ -810,7 +810,7 @@ pub fn activate_file(owner: HWND, file_path: &Path) -> bool {
         return false;
     }
     // Choosing a file for another app: hand it over instead of opening it.
-    if crate::files::picker::active() {
+    if crate::files::win::is_dialog() {
         return crate::files::picker::accept(vec![file_path.to_string_lossy().into_owned()]);
     }
     // P0.4: Warn before executing deceptive double-extension files (e.g., invoice.pdf.exe).
@@ -2329,7 +2329,7 @@ pub fn invoke_handler(owner: HWND, app: &AssocApp, data_obj: Option<&IDataObject
     {
         return true;
     }
-    if crate::files::frame::explorer_process_running() {
+    if crate::files::win::explorer_process_running() {
         if let Some(ref handler) = app.handler {
             let owned_do;
             let pdo = match data_obj {

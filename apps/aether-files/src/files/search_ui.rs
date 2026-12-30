@@ -27,7 +27,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SetWindowTextW;
 
-use crate::files::app::{fm_active, fm_focus_view, fm_status};
+use crate::files::app::fm_focus_view;
+use crate::files::win::{fm_active, fm_status};
 use crate::files::flat;
 use crate::files::popup::{show_animated_menu, FmMenuItem};
 use crate::files::state::{FmWin, MSG_SEARCH_DONE};
@@ -186,7 +187,7 @@ fn read_files(h: HWND, text: &str, root: &str, needle: String) -> bool {
 /// `MSG_SEARCH_DONE`: show what the reader found together with what Windows finds.
 pub(crate) fn on_read(h: HWND, lp: LPARAM) {
     if let Some(r) = READS.take(h, lp) {
-        crate::files::app::fm_with_win(h, |w| show_read(w, r));
+        crate::files::win::fm_with_win(h, |w| show_read(w, r));
     }
 }
 
@@ -324,7 +325,7 @@ pub fn toggle_filter(text: &str, pick: &str) -> String {
 
 /// Magnifier menu: filter by scope, type, date, size, tags, or look inside files.
 pub(crate) fn filter_menu(w: &mut FmWin, r: RECT) {
-    let text = crate::files::frame::fm_window_text(w.search);
+    let text = crate::files::win::fm_window_text(w.search);
     let (words, on) = split_filters(&text);
     let in_files = words.to_ascii_lowercase().starts_with("content:");
     let tags = crate::files::tags::list_tags();

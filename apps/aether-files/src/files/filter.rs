@@ -20,7 +20,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
-use crate::files::app::{fm_active, fm_current_view, fm_status};
+use crate::files::win::{fm_active, fm_current_view, fm_status};
 use crate::files::state::{FmTab, FmWin};
 
 /// Per-tab site state shared with the ExplorerBrowser site object: the filter text and
@@ -176,7 +176,7 @@ pub(crate) fn on_timer(w: &mut FmWin) {
     unsafe {
         let _ = KillTimer(Some(w.h), FM_TIMER_FILTER);
     }
-    let text = crate::files::frame::fm_window_text(w.search).trim().to_string();
+    let text = crate::files::win::fm_window_text(w.search).trim().to_string();
     apply(w, &text);
 }
 
@@ -226,4 +226,3 @@ pub(crate) fn clear_silent(t: &FmTab) {
 pub(crate) fn active(t: &FmTab) -> bool {
     !get(&t.filter).is_empty()
 }
-

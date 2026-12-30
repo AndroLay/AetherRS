@@ -17,8 +17,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, TrackMouse
 use windows::Win32::UI::Shell::{FOLDERID_ComputerFolder, ILIsEqual, SHGetKnownFolderIDList};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::files::chrome;
-use crate::files::sidebar::{self, Node};
+use crate::files::{chrome, sidebar};
+use crate::files::sidebar::Node;
 use crate::files::state::FmWin;
 
 const CLASS: PCWSTR = w!("AetherRSFilesThisPC");
@@ -80,7 +80,7 @@ fn wanted(w: &FmWin) -> bool {
     if t.cur.is_null() || t.eb.is_none() || t.filter.flat.load(Ordering::Relaxed) || crate::files::filter::active(t) || crate::files::search_view::active(w.h) {
         return false;
     }
-    if !matches!(w.view_mode, 0 | FVM_TILE) || crate::files::split::visible_pair(w).is_some() || crate::files::picker::active() {
+    if !matches!(w.view_mode, 0 | FVM_TILE) || crate::files::win::visible_pair(w).is_some() || crate::files::win::is_dialog() {
         return false;
     }
     // SAFETY: the PIDL is freed after the comparison.

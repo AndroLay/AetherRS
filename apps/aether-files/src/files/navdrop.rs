@@ -23,11 +23,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, PostMessageW, SendMessageW, WM_MOUSEWHEEL,
 };
 
-use crate::files::app::{dpi_of, fm_with_win, px};
+use crate::files::win::{dpi_of, fm_with_win, px};
 use crate::files::popup::{show_animated_menu, FmMenuItem};
-use crate::files::sidebar::{self, Node};
+use crate::files::{sidebar, tags};
+use crate::files::sidebar::Node;
 use crate::files::state::{FM_HIT_CRUMB, FM_HIT_TAB, FM_HIT_TABCLOSE};
-use crate::files::tags;
 
 /// What the pointer is over: a stable key plus how to reach the folder.
 struct Place {
@@ -145,7 +145,7 @@ impl Target_Impl {
             match hit.kind {
                 FM_HIT_TAB | FM_HIT_TABCLOSE => Some(Place {
                     key: format!("t{}", hit.index),
-                    path: crate::files::bar::fm_tab_path(w, hit.index),
+                    path: crate::files::win::fm_tab_path(w, hit.index),
                     pidl: None,
                     spring: if hit.index == w.tabs.active { Spring::None } else { Spring::Tab(hit.index) },
                 }),
@@ -423,8 +423,8 @@ pub(crate) fn sidebar_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
         7 => {
             let s = format!("\"{}\"", dir.unwrap_or_default());
             fm_with_win(frame, |w| {
-                if crate::files::extras::clip_set(w.h, &s) {
-                    crate::files::app::fm_status(w, "Path copied", false);
+                if crate::files::win::clip_set(w.h, &s) {
+                    crate::files::win::fm_status(w, "Path copied", false);
                 }
             });
         }
@@ -433,7 +433,7 @@ pub(crate) fn sidebar_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
             let ok = crate::files::ops::invoke_verb(frame, &d, "eject");
             fm_with_win(frame, |w| {
                 let s = if ok { "Ejecting the drive..." } else { "This drive is busy — inspecting open handles..." };
-                crate::files::app::fm_status(w, s, !ok);
+                crate::files::win::fm_status(w, s, !ok);
             });
             if !ok && !d.is_empty() {
                 let owner_raw = frame.0 as isize;

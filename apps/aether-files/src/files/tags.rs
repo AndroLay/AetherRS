@@ -802,7 +802,7 @@ fn pick_custom_color(owner: HWND, initial_rgb: u32) -> Option<u32> {
 }
 
 fn refresh_owner_after_tag_change(owner: HWND) {
-    crate::files::app::fm_with_win(owner, |w| {
+    crate::files::win::fm_with_win(owner, |w| {
         crate::files::sidebar::refresh_drives(w.sidebar);
         let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
     });
@@ -1013,7 +1013,7 @@ unsafe extern "system" fn tm_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     TmHit::OpenTag(i) => {
                         if let Some(td) = tags.get(i) {
                             let uri = format!("{TAG_URI_PREFIX}{}", td.name);
-                            crate::files::app::fm_with_win(owner, |w| {
+                            crate::files::win::fm_with_win(owner, |w| {
                                 let _ = crate::files::app::fm_navigate_to(w, &uri, false);
                             });
                             let _ = DestroyWindow(h);

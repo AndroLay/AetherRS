@@ -11,7 +11,6 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IBindCtx, CLSCTX_INPROC_SERVER};
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
@@ -22,161 +21,25 @@ use windows::Win32::UI::Shell::{
     SVUIA_ACTIVATE_FOCUS, SVUIA_ACTIVATE_NOFOCUS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, IsIconic, MoveWindow, SendMessageW, SetForegroundWindow, SetWindowTextW, ShowWindow, HICON, ICON_SMALL,
-    SW_RESTORE, SW_SHOWNORMAL, WM_SETICON, };
+    DestroyIcon, MoveWindow, SendMessageW, SetWindowTextW, ShowWindow, HICON, ICON_SMALL, SW_SHOWNORMAL, WM_SETICON, };
 
 use crate::fm_logic::{
     w12_fm_normalize_address, W12FmSort, W12Hist, W12FM_MAXTABS,
 };
 use crate::files::state::{
-    FmTab, FmWin, FM_HISTMAX, FM_SEARCH_PATH, WINS,
+    FmTab, FmWin, FM_HISTMAX, FM_SEARCH_PATH,
 };
 use crate::files::bar::{
     fm_hist_record, fm_refresh_selection, };
 use crate::files::search_ui::fm_update_cue;
+use crate::files::win::{
+    cat_wide, copy_wide, fm_active, fm_current_view, fm_status, fm_win_rc, fm_with_win, free_pidl, pwstr_vec, px, rect0,
+    tab_pos, wide_z, wlen,
+};
 
 // ---- small helpers ----
 
-/// Replacement for MulDiv(a, b, c) with the same rounding for positive values. Does not need the WindowsProgramming feature.
-pub(crate) fn mul_div(a: i32, b: i32, c: i32) -> i32 {
-    if c == 0 {
-        return -1;
-    }
-    let p = a as i64 * b as i64;
-    let half = c as i64 / 2;
-    let r = if (p < 0) != (c < 0) { (p - half) / c as i64 } else { (p + half) / c as i64 };
-    r as i32
-}
-
-/// Scales DIP to pixels.
-pub(crate) fn px(dip: i32, dpi: i32) -> i32 {
-    mul_div(dip, dpi, 96)
-}
-
-/// DpiOf(h): 96 when 0.
-pub(crate) fn dpi_of(h: HWND) -> i32 {
-    let d = unsafe { GetDpiForWindow(h) } as i32;
-    if d == 0 { 96 } else { d }
-}
-
-/// An empty RECT.
-fn rect0() -> RECT {
-    RECT { left: 0, top: 0, right: 0, bottom: 0 }
-}
-
-/// Wide text with a trailing NUL (for Win32).
-pub(crate) fn wide_z(s: &str) -> Vec<u16> {
-    crate::wide::to_wide_z(s)
-}
-
-/// Length of a wide string up to NUL (without the NUL).
-fn wlen(s: &[u16]) -> usize {
-    s.iter().position(|&c| c == 0).unwrap_or(s.len())
-}
-
-/// Replacement for lstrcpynW: copy at most dst.len()-1 characters, then terminate with NUL.
-fn copy_wide(dst: &mut [u16], src: &[u16]) {
-    if dst.is_empty() {
-        return;
-    }
-    let n = wlen(src).min(dst.len() - 1);
-    dst[..n].copy_from_slice(&src[..n]);
-    dst[n] = 0;
-}
-
-/// Replacement for lstrcatW bounded by dst.len().
-fn cat_wide(dst: &mut [u16], src: &[u16]) {
-    let start = wlen(dst);
-    if start >= dst.len().saturating_sub(1) {
-        return;
-    }
-    let room = dst.len() - 1 - start;
-    let n = wlen(src).min(room);
-    dst[start..start + n].copy_from_slice(&src[..n]);
-    dst[start + n] = 0;
-}
-
-/// Copy a NUL-terminated wide string from a Win32 pointer into a Vec (without the NUL).
-///
-/// SAFETY: the caller guarantees `p` is null or points to a valid NUL-terminated wide string.
-unsafe fn pwstr_vec(p: *const u16) -> Vec<u16> {
-    let mut v = Vec::new();
-    if p.is_null() {
-        return v;
-    }
-    let mut i = 0isize;
-    loop {
-        let c = *p.offset(i);
-        if c == 0 {
-            break;
-        }
-        v.push(c);
-        i += 1;
-    }
-    v
-}
-
-/// Free a PIDL with CoTaskMemFree when not null (replaces the conditional CoTaskMemFree in C).
-pub(crate) fn free_pidl(p: *mut ITEMIDLIST) {
-    if !p.is_null() {
-        unsafe { CoTaskMemFree(Some(p as *const c_void)) };
-    }
-}
-
 // ---- window access  ----
-
-/// Find the `Rc<RefCell<FmWin>>` registered for `h` without borrowing the inner `RefCell`.
-pub(crate) fn fm_win_rc(h: HWND) -> Option<std::rc::Rc<std::cell::RefCell<FmWin>>> {
-    let slots = WINS.borrow();
-    slots.iter().find(|(hwnd, _)| *hwnd == h).map(|(_, rc)| rc.clone())
-}
-
-/// Execute `f` with `&mut FmWin` when the window exists and is not already mutably borrowed.
-/// Eliminates `&'static mut FmWin` aliasing UB during reentrant Win32/COM callbacks.
-pub(crate) fn fm_with_win<R>(h: HWND, f: impl FnOnce(&mut FmWin) -> R) -> Option<R> {
-    let rc = fm_win_rc(h)?;
-    let mut w = rc.try_borrow_mut().ok()?;
-    Some(f(&mut w))
-}
-
-/// The shell view of a tab, when there is one.
-/// Not a separate C function; used to select an item after navigation (/select,).
-pub(crate) fn fm_current_view(t: &FmTab) -> Option<IShellView> {
-    let eb = t.eb.as_ref()?;
-    unsafe { eb.GetCurrentView::<IShellView>() }.ok()
-}
-
-/// FmActive: the active tab, if any.
-pub(crate) fn fm_active(w: &mut FmWin) -> Option<&mut FmTab> {
-    if w.tabs.n <= 0 || w.tabs.active < 0 {
-        return None;
-    }
-    let i = w.tabs.active as usize;
-    w.tab.get_mut(i)
-}
-
-/// Position of the tab with a given id (replaces the id search in C).
-fn tab_pos(w: &FmWin, id: i32) -> Option<usize> {
-    let n = w.tabs.n.max(0) as usize;
-    (0..n.min(W12FM_MAXTABS)).find(|&i| w.tabs.id[i] == id)
-}
-
-/// Status bar text and error flag.
-pub(crate) fn fm_status(w: &mut FmWin, text: &str, error: bool) {
-    copy_wide(&mut w.status, &crate::wide::to_wide(text));
-    w.status_error = error;
-    let _ = unsafe { InvalidateRect(Some(w.h), None, false) };
-}
-
-/// Restore when minimized, then bring to front.
-pub(crate) fn fm_focus(w: &FmWin) {
-    unsafe {
-        if IsIconic(w.h).0 != 0 {
-            let _ = ShowWindow(w.h, SW_RESTORE);
-        }
-        let _ = SetForegroundWindow(w.h);
-    }
-}
 
 /// UIActivate(SVUIA_ACTIVATE_FOCUS) on the active tab's view.
 pub(crate) fn fm_focus_view(t: &mut FmTab) {
@@ -198,33 +61,13 @@ fn fm_body_rect(w: &FmWin) -> RECT {
     crate::files::chrome::body_rect(w)
 }
 
-/// Layout of the address box, search box, and tab area.
-/// Paint the frame and every child (file view, sidebar, details pane) now, before DWM composes the next
-/// frame. Called after each resize or splitter drag (with no FmWin borrow held) so the strip a resize uncovers
-/// never shows as unpainted white or black.
-pub(crate) fn fm_flush_paint(frame: HWND) {
-    use windows::Win32::Graphics::Gdi::{RedrawWindow, UpdateWindow, RDW_INVALIDATE, RDW_NOCHILDREN, RDW_UPDATENOW};
-    // SAFETY: frame is our top-level window; repaint the frame chrome synchronously without
-    // forcing child ExplorerBrowser (DirectUIHWND) to flash black on every resize/drag pixel.
-    let _ = unsafe { RedrawWindow(Some(frame), None, None, RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOCHILDREN) };
-    let (sb, det) = fm_with_win(frame, |w| (w.sidebar, w.details_pane)).unwrap_or_default();
-    if !sb.0.is_null() {
-        let _ = unsafe { InvalidateRect(Some(sb), None, false) };
-        let _ = unsafe { UpdateWindow(sb) };
-    }
-    if !det.0.is_null() {
-        let _ = unsafe { InvalidateRect(Some(det), None, false) };
-        let _ = unsafe { UpdateWindow(det) };
-    }
-}
-
 /// Cleanly repaint the active `IShellView` (`DirectUIHWND`) once a window resize or splitter drag finishes,
 /// clearing any stale/ghosted item pixels without triggering mid-drag black flashes.
 pub(crate) fn fm_refresh_active_view(frame: HWND) {
     use windows::Win32::Graphics::Gdi::{RedrawWindow, RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW};
     let views: Vec<HWND> = fm_with_win(frame, |w| {
         let mut out = Vec::new();
-        if let Some((lp, rp)) = crate::files::split::visible_pair(w) {
+        if let Some((lp, rp)) = crate::files::win::visible_pair(w) {
             for idx in [lp, rp] {
                 if let Some(sv) = w.tab.get(idx).and_then(fm_current_view) {
                     if let Ok(vh) = unsafe { sv.GetWindow() } {
@@ -261,7 +104,7 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
     }
     let mut body = fm_body_rect(w);
     let body_h = (body.bottom - body.top).max(0);
-    if crate::files::picker::active() {
+    if crate::files::win::is_dialog() {
         crate::files::picker::layout(g.cw, body.bottom, px(crate::files::picker::BAR_DIP, g.dpi));
     }
     // Left Windows-Explorer-style expandable sidebar with Dolphin disk bars (stops above F4 terminal!)
@@ -328,8 +171,8 @@ pub(crate) fn fm_layout(w: &mut FmWin) {
 
     let active = w.tabs.active;
     // Split view (Ctrl+Shift+S): the tab pair is shown side by side.
-    let pair = crate::files::split::visible_pair(w);
-    let (lc, rc) = crate::files::split::pane_rects(w, card);
+    let pair = crate::files::win::visible_pair(w);
+    let (lc, rc) = crate::files::win::pane_rects(w, card);
     let (lr, rr) = (crate::files::chrome::card_inner(w, &lc), crate::files::chrome::card_inner(w, &rc));
     let thispc_covered = crate::files::thispc::layout(w, view);
     let search_covered = crate::files::search_view::layout(w, view);
@@ -925,7 +768,7 @@ pub(crate) fn fm_navigate_to(w: &mut FmWin, text: &str, select: bool) -> bool {
             }
         };
     }
-    let cur = crate::files::extras::cur_path(w);
+    let cur = crate::files::win::cur_path(w);
     let smart = resolve_smart_address(text, &cur);
     let text = if smart.is_empty() { text } else { smart.as_str() };
     let mut norm = [0u16; FM_SEARCH_PATH];
