@@ -54,6 +54,11 @@ pub(super) fn key_cmd(vk: u16, ctrl: bool, shift: bool) -> Option<u32> {
 
 /// A key went down; `alt` when it came with Alt. True when it did something here.
 pub(super) fn down(h: HWND, vk: VIRTUAL_KEY, alt: bool) -> bool {
+    if vk == VK_TAB {
+        // Tab goes over the buttons, so they must be there.
+        with(|v| v.poke_bar());
+        return false;
+    }
     // Gallery Quick Look (`Space`) & Enter from Quick Look.
     if !alt && vk == VK_SPACE {
         let handled = with(|v| {

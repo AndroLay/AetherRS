@@ -548,6 +548,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let vk = wp.0 as u16;
                 let alt = m == WM_SYSKEYDOWN;
+                if vk == VK_TAB.0 {
+                    // Tab goes over the buttons, so they must be there.
+                    with(|p| p.poke());
+                }
                 if let Some(id) = key_cmd(vk, held(VK_CONTROL), held(VK_SHIFT), alt) {
                     with(|p| p.poke());
                     if (VK_MEDIA_NEXT_TRACK.0..=VK_MEDIA_PLAY_PAUSE.0).contains(&vk) {

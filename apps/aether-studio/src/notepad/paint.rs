@@ -26,6 +26,7 @@ impl App {
             return;
         }
         self.relayout();
+        aether_core::uia::begin();
         let labels = self.labels();
         let editor_on = self.is_editor();
         let zoomed = unsafe { IsZoomed(self.hwnd) }.as_bool();
@@ -257,6 +258,8 @@ impl App {
         // is darkened first, so that the card stands out.
         if self.settings_open {
             cx.cv.scrim(R::new(0, 0, w, h), 110);
+            // What was written so far lies in the dark behind the card.
+            aether_core::uia::begin();
             // The list is made from cfg and query. Scroll position and selection are clamped, because the list can
             // get shorter.
             let items = settings::visible(settings::entries(&self.cfg), self.nav, &self.settings_q);
@@ -294,6 +297,14 @@ impl App {
         drop(cx);
         self.hits = hits;
         self.follow = false;
+        if let Some(at) = aether_core::uia::offer(self.hwnd, 0.0, 1.0, || self.places()) {
+            let cv = Canvas::new(mem);
+            let [l, t, r, b] = at.map(|v| v as i32);
+            for out in 1..=2 {
+                let place = R::new((l - out).max(0), (t - out).max(0), (r + out).min(w), (b + out).min(h));
+                cv.round_frame(place, px(dpi, 6), self.th.text);
+            }
+        }
 
         unsafe {
             let _ = BitBlt(dc, 0, 0, w, h, Some(mem), 0, 0, SRCCOPY);

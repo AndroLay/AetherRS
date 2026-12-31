@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use windows_numerics::{Matrix3x2, Vector2};
 
+use aether_core::uia;
 use super::{Hit, View};
 
 pub const BAR: f32 = 48.0;
@@ -354,7 +355,9 @@ impl P<'_> {
         if s.is_empty() || r.right <= r.left {
             return;
         }
-        let u: Vec<u16> = crate::lang::tr(s).encode_utf16().collect();
+        let said = crate::lang::tr(s);
+        uia::wrote(&said, [r.left, r.top, r.right, r.bottom]);
+        let u: Vec<u16> = said.encode_utf16().collect();
         // SAFETY: valid target during drawing; local text buffer.
         unsafe {
             self.br.SetColor(&c);
@@ -381,6 +384,7 @@ pub fn paint(v: &mut View, hdc: HDC) {
     let pl = pal(v.dark);
     let shell = v.full;
     v.hits.clear();
+    uia::begin();
     if v.edit_mode {
         v.rebuild_edit_bmp();
     } else if v.bmp.is_none() {
@@ -450,6 +454,7 @@ pub fn paint(v: &mut View, hdc: HDC) {
             p.fill(r, 6.0 * s, pl.float);
             p.text(&t, &f.center, r, pl.text);
         }
+        frame(&p, v);
         let res = unsafe { rt.EndDraw(None, None) };
         if let Err(e) = res {
             if e.code().0 == D2DERR_RECREATE_TARGET {
@@ -709,6 +714,7 @@ pub fn paint(v: &mut View, hdc: HDC) {
         }
     }
 
+    frame(&p, v);
     // SAFETY: end of the frame begun above; blit only when running software DIB fallback.
     let res = unsafe { rt.EndDraw(None, None) };
     if let Err(e) = res {
@@ -724,6 +730,13 @@ pub fn paint(v: &mut View, hdc: HDC) {
         unsafe {
             let _ = BitBlt(hdc, 0, 0, bw, bh, Some(mem_dc), 0, 0, SRCCOPY);
         }
+    }
+}
+
+/// Tells screen readers what is on the picture, and draws the frame of the keyboard.
+fn frame(p: &P, v: &View) {
+    if let Some(at) = uia::offer(v.h, 0.0, 1.0, || v.places()) {
+        aether_ui::focus::draw_focus_frame_d2d(p.rt, &p.br, at, v.scale);
     }
 }
 

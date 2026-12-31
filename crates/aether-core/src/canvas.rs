@@ -1186,17 +1186,7 @@ impl Canvas {
     pub fn blit_items(&self, to: HDC, split: f32, items: impl Fn() -> Vec<crate::uia::Item>) {
         // SAFETY: a plain question about the DC of our own window.
         let h = unsafe { WindowFromDC(to) };
-        let here = crate::walk::shown(h, self.scale, || {
-            items().into_iter().map(|i| crate::walk::Place { id: i.id, role: i.enabled.then_some(i.role), at: i.at }).collect()
-        });
-        crate::uia::present(h, false, split, self.scale, || {
-            let mut all = items();
-            if here.is_some() {
-                all.iter_mut().for_each(|i| i.focused = here == Some((i.id, i.at)));
-            }
-            all
-        });
-        if let Some((_, at)) = here {
+        if let Some(at) = crate::uia::offer(h, split, self.scale, items) {
             self.focus_frame(at);
         }
         self.blit(to);

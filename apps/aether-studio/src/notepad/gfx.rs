@@ -330,7 +330,11 @@ impl Canvas {
         if s.is_empty() {
             return;
         }
-        with_units(&crate::lang::tr(s), |w| unsafe {
+        let said = crate::lang::tr(s);
+        if aether_core::uia::asked() {
+            aether_core::uia::wrote(&said, [x, y, x + self.width(font, s), y + self.line_h(font)].map(|v| v as f32));
+        }
+        with_units(&said, |w| unsafe {
             SelectObject(self.dc, font.into());
             SetTextColor(self.dc, COLORREF(cr(c)));
             let _ = TextOutW(self.dc, x, y, w);
@@ -340,7 +344,9 @@ impl Canvas {
     /// Text in a box with DrawTextW. `flags` holds DT_* (e.g. DT_CENTER | DT_VCENTER | DT_SINGLELINE).
     pub fn text_box(&self, font: HFONT, r: R, s: &str, c: u32, flags: u32) {
         let mut rc = r.rc();
-        with_units(&crate::lang::tr(s), |w| unsafe {
+        let said = crate::lang::tr(s);
+        aether_core::uia::wrote(&said, [r.l, r.t, r.r, r.b].map(|v| v as f32));
+        with_units(&said, |w| unsafe {
             SelectObject(self.dc, font.into());
             SetTextColor(self.dc, COLORREF(cr(c)));
             let _ = DrawTextW(self.dc, w, &mut rc, DRAW_TEXT_FORMAT(flags));

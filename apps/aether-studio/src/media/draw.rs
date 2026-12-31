@@ -3,6 +3,7 @@
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 
+use aether_core::uia::{self, Item, Role, id_of};
 use super::meta::{self, clock};
 use super::render::{rect, rgba, Pen};
 use super::{Aspect, Hit, Player, Repeat, BAR, QUEUE_W, ROW};
@@ -119,6 +120,39 @@ pub fn tip_label(p: &Player, h: Hit) -> Option<String> {
         Hit::More => "More options".into(),
         _ => return None,
     })
+}
+
+/// What can be used now, for screen readers and the Tab key.
+fn places(p: &Player) -> Vec<Item> {
+    let one = |&(r, hit): &(D2D_RECT_F, Hit)| {
+        let mut at = [r.left, r.top, r.right, r.bottom];
+        let mut slider = |track: D2D_RECT_F, value: f64, most: f64| {
+            (at[0], at[2]) = (track.left, track.right);
+            Role::Slider(value, 0.0, most)
+        };
+        let role = match hit {
+            Hit::Content => return None,
+            Hit::Seek => slider(p.seek_track, p.time().round(), p.duration().round()),
+            Hit::Volume => slider(p.vol_track, (p.volume * 100.0).round(), 100.0),
+            Hit::LibTab(t) => Role::Tab(p.lib_tab == t),
+            _ => Role::Button,
+        };
+        let item = Item::new(id_of(&hit), role, at);
+        Some(match hit {
+            Hit::Seek => item.called("Position"),
+            Hit::Volume => item.called("Volume"),
+            Hit::QueueDel(_) => item.called("Remove from the queue"),
+            Hit::LibRefresh => item.called("Refresh"),
+            Hit::CapMin => item.called("Minimize"),
+            Hit::CapMax => item.called("Maximize"),
+            Hit::CapClose => item.called("Close"),
+            _ => match tip_label(p, hit) {
+                Some(tip) => item.called(&tip),
+                None => item,
+            },
+        })
+    };
+    p.hits.iter().filter_map(one).collect()
 }
 
 fn button(p: &mut Player, pen: &Pen, pl: &Pal, r: D2D_RECT_F, hit: Hit, g: char, color: D2D1_COLOR_F, enabled: bool) {
@@ -899,6 +933,7 @@ pub fn paint(p: &mut Player) {
     let dark = p.dark || video;
     let pl = pal(dark);
     p.hits.clear();
+    uia::begin();
     let qw = if p.queue_open || p.lib_open { QUEUE_W * s } else { 0.0 };
     let content_w = (w - qw).max(1.0);
     if video {
@@ -1045,6 +1080,9 @@ pub fn paint(p: &mut Player) {
         let r = rect(cx - tw / 2.0, 24.0 * s, cx + tw / 2.0, 64.0 * s);
         pen.fill(r, 6.0 * s, pl.float);
         pen.text(&t, &f.center, r, pl.text);
+    }
+    if let Some(at) = uia::offer(p.hwnd, 0.0, 1.0, || places(p)) {
+        aether_ui::focus::draw_focus_frame_d2d(&dc, &br, at, s);
     }
     // SAFETY: ends the frame begun above.
     let done = unsafe { dc.EndDraw(None, None) };

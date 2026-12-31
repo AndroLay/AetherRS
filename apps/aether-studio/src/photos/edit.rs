@@ -45,6 +45,14 @@ pub const ADJUST_ROWS: &[(AdjustKey, &str, i32, i32)] = &[
     (AdjustKey::Vignette, "Vignette", 0, 100),
 ];
 
+/// The name of a slider, its smallest and its largest value.
+pub fn slider_of(key: AdjustKey) -> (&'static str, i32, i32) {
+    match key {
+        AdjustKey::Straighten => ("Straighten (\u{00B0})", -45, 45),
+        _ => ADJUST_ROWS.iter().find(|r| r.0 == key).map_or(("Strength", 0, 100), |r| (r.1, r.2, r.3)),
+    }
+}
+
 pub const FILTER_NAMES: &[&str] = &[
     "Original",
     "Auto Enhance",

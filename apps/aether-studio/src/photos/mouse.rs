@@ -107,15 +107,7 @@ pub(super) fn pressed(h: HWND, x: i32, y: i32) {
                 }
                 if let Hit::EditSlider(key) = hit {
                     if let Some((sr, _)) = v.hits.iter().find(|(_, hh)| *hh == hit).copied() {
-                        let (min_v, max_v) = if key == super::edit::AdjustKey::Straighten {
-                            (-45, 45)
-                        } else {
-                            super::edit::ADJUST_ROWS
-                                .iter()
-                                .find(|r| r.0 == key)
-                                .map(|r| (r.2, r.3))
-                                .unwrap_or((0, 100))
-                        };
+                        let (_, min_v, max_v) = super::edit::slider_of(key);
                         let next_v = slider_at(&sr, v.scale, x as f32, min_v, max_v);
                         v.edit_params.set(key, next_v);
                         v.edit_dirty_bmp = true;

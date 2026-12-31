@@ -3,9 +3,12 @@
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, ScreenToClient, PAINTSTRUCT};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_CONTROL, VK_F6, VK_TAB,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use aether_core::walk;
 use crate::notepad::app::{App, Drag, Next, CARET_MS, TIMER_AUTOSAVE, TIMER_CARET, TIMER_PREVIEW, TIMER_TAB_ANIM};
 use crate::notepad::flow::{self, with};
 use crate::notepad::gfx::{hit_at, px, Hit};
@@ -263,7 +266,17 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             with(hwnd, |a| a.hwheel(pt.x, pt.y, delta));
             LRESULT(0)
         }
+        WM_KEYDOWN if VIRTUAL_KEY(wp.0 as u16) == VK_F6 => {
+            walk::start(hwnd);
+            LRESULT(0)
+        }
         WM_KEYDOWN => {
+            if VIRTUAL_KEY(wp.0 as u16) == VK_TAB && GetKeyState(i32::from(VK_CONTROL.0)) >= 0 {
+                if walk::walking(hwnd) || with(hwnd, |a| a.wants_tab()) != Some(true) {
+                    return LRESULT(0); // the frame goes on
+                }
+                walk::took();
+            }
             let n = with(hwnd, |a| a.key(wp.0 as u32)).unwrap_or(Next::None);
             flow::run(hwnd, n);
             LRESULT(0)

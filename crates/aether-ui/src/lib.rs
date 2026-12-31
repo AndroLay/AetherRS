@@ -16,6 +16,7 @@ pub mod caption;
 pub mod controls;
 pub mod dock_picture;
 pub mod field;
+pub mod focus;
 pub mod icons;
 pub mod layout;
 pub mod render;

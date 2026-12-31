@@ -221,7 +221,7 @@ pub fn current_choice(c: &Config) -> usize {
     }
 }
 const FONTS: [&str; 5] = ["Cascadia Code", "Consolas", "Cascadia Mono", "Lucida Console", "Courier New"];
-const KEYS: [(&str, &str); 13] = [
+const KEYS: [(&str, &str); 14] = [
     ("New document", "Ctrl+N"),
     ("Open file", "Ctrl+O"),
     ("Save", "Ctrl+S"),
@@ -231,6 +231,7 @@ const KEYS: [(&str, &str); 13] = [
     ("Find", "Ctrl+F"),
     ("Go to line", "Ctrl+G"),
     ("Replace", "Ctrl+H"),
+    ("Go to the buttons", "F6"),
     ("Toggle preview", "Ctrl+Shift+M"),
     ("Undo", "Ctrl+Z"),
     ("Redo", "Ctrl+Y"),
@@ -246,7 +247,12 @@ const CENTER_VC: u32 = 1 | 4 | 32 | 2048;
 const ELLIPSIS: u32 = 32768;
 /// Height of one row of settings (logical pixels).
 const RH: i32 = 60;
-const PAD_MAX: i32 = 48;
+pub(super) const PAD_MAX: i32 = 48;
+
+/// One of the accent colors.
+pub(super) fn is_accent(id: u8) -> bool {
+    (CTL_ACCENT0..CTL_ACCENT0 + ACCENTS.len() as u8).contains(&id)
+}
 const SIZE_MIN: i32 = 8;
 const SIZE_MAX: i32 = 32;
 
@@ -784,7 +790,7 @@ impl App {
                 let v = if self.cfg.autosave_files { "false" } else { "true" };
                 self.set_cfg("autosave", "files", v);
             }
-            _ if (CTL_ACCENT0..CTL_ACCENT0 + ACCENTS.len() as u8).contains(&id) => {
+            _ if is_accent(id) => {
                 let c = ACCENTS[(id - CTL_ACCENT0) as usize];
                 self.set_cfg("ui", "accent", &config::hex(c));
             }

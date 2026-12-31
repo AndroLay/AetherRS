@@ -407,7 +407,9 @@ impl Pen<'_> {
         if s.is_empty() || r.right <= r.left {
             return;
         }
-        let u: Vec<u16> = crate::lang::tr(s).encode_utf16().collect();
+        let said = crate::lang::tr(s);
+        aether_core::uia::wrote(&said, [r.left, r.top, r.right, r.bottom]);
+        let u: Vec<u16> = said.encode_utf16().collect();
         // SAFETY: drawing during the frame; local text.
         unsafe {
             self.br.SetColor(&c);

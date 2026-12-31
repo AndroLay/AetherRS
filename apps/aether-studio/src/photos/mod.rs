@@ -28,6 +28,7 @@ use windows::Win32::Graphics::DirectWrite::IDWriteFactory;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, KillTimer, SetTimer, SetWindowTextW};
 
+use aether_core::uia::{Item, Role, id_of};
 use gfx::{inside, rect, BAR, INFO_W};
 use img::Decoded;
 
@@ -849,6 +850,38 @@ impl View {
             return None;
         }
         self.hits.iter().find(|(_, x)| *x == hit).map(|(r, _)| (hit, *r))
+    }
+
+    /// What can be used now, for screen readers and the Tab key.
+    pub fn places(&self) -> Vec<Item> {
+        let file = |g: usize| self.gallery_items.get(g).map_or("", |i| img::name_of(&i.path));
+        let one = |&(r, hit): &(D2D_RECT_F, Hit)| {
+            let mut at = [r.left, r.top, r.right, r.bottom];
+            let role = match hit {
+                // The mouse wheel and the arrow keys do that better.
+                Hit::GalScrollbar => return None,
+                Hit::GalTab(t) => Role::Tab(self.gallery_tab == t),
+                Hit::EditTab(t) => Role::Tab(self.edit_tab == t),
+                Hit::EditSlider(key) => {
+                    let (_, least, most) = edit::slider_of(key);
+                    at = [r.left + 4.0 * self.scale, r.top, r.right - 4.0 * self.scale, r.bottom];
+                    Role::Slider(f64::from(self.edit_params.get(key)), f64::from(least), f64::from(most))
+                }
+                _ => Role::Button,
+            };
+            let item = Item::new(id_of(&hit), role, at);
+            Some(match hit {
+                Hit::GalItem(g) => Item { name: file(g).to_string(), fixed: true, ..item },
+                Hit::EditSlider(key) => item.called(edit::slider_of(key).0),
+                Hit::EditSliderReset(_) => item.called("Back to default"),
+                Hit::QuickLookClose => item.called("Close"),
+                _ => match self.tip_label(hit) {
+                    tip if tip.is_empty() => item,
+                    tip => item.called(&tip),
+                },
+            })
+        };
+        self.hits.iter().filter_map(one).collect()
     }
 
     pub fn tip_label(&self, hit: Hit) -> String {

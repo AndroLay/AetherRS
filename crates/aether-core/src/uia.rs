@@ -314,6 +314,22 @@ pub fn present(h: HWND, own: bool, split: f32, scale: f32, items: impl FnOnce() 
     }
 }
 
+/// `present` for a window that is also used with the Tab key (see `walk`). The answer is where the frame belongs now.
+/// Costs next to nothing until somebody asks or walks. What comes later in the list lies above.
+pub fn offer(h: HWND, split: f32, scale: f32, items: impl Fn() -> Vec<Item>) -> Option<Area> {
+    let here = crate::walk::shown(h, scale, || {
+        items().into_iter().map(|i| crate::walk::Place { id: i.id, role: i.enabled.then_some(i.role), at: i.at }).collect()
+    });
+    present(h, false, split, scale, || {
+        let mut all = items();
+        if here.is_some() {
+            all.iter_mut().for_each(|i| i.focused = here == Some((i.id, i.at)));
+        }
+        all
+    });
+    here.map(|h| h.1)
+}
+
 /// "ToggleHist(3)" is said as "Toggle Hist". Only for pictures without a word on them.
 pub(crate) fn plain(s: &str) -> String {
     let mut out = String::new();
@@ -645,6 +661,13 @@ mod tests {
         let v = read(vec![row, close], &w, 0.0);
         let names: Vec<_> = v.iter().map(|i| (i.name.as_str(), i.role)).collect();
         assert_eq!(names, [("Appearance", Role::Text), ("Close", Role::Button), ("Theme, Dark", Role::Button)]);
+    }
+
+    #[test]
+    fn a_plus_sign_does_not_take_the_name() {
+        let w = [("+".to_string(), [0.0, 0.0, 20.0, 20.0])];
+        let more = Item::new(1, Role::Button, [0.0, 0.0, 20.0, 20.0]).called("An hour later");
+        assert_eq!(read(vec![more], &w, 0.0)[0].name, "An hour later");
     }
 
     #[test]

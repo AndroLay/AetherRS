@@ -139,6 +139,19 @@ pub fn took() {
     TOOK.set(true);
 }
 
+/// Starts at the first place, for a window that needs its Tab key for its text.
+pub fn start(h: HWND) {
+    let there = with(h, |w| (w.on, w.here, w.steps) = (true, None, 1));
+    if there.is_some() {
+        again(h);
+    }
+}
+
+/// The frame is shown, so the Tab key belongs to it.
+pub fn walking(h: HWND) -> bool {
+    with(h, |w| w.on) == Some(true)
+}
+
 /// Whether `f`, which gives the window its Tab, came to `took`. Then the frame goes.
 pub(crate) fn asked<R>(h: HWND, f: impl FnOnce() -> R) -> (R, bool) {
     TOOK.set(false);
