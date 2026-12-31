@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Microphone** in the sound page of Quick Settings and in Volume Mixer: choose which one is used, set its level, and mute it. In Volume Mixer a click on the name of the speaker offers the others too.
 - **Signs on the screen** for the touchpad and airplane mode when a key switches them, and for Num Lock and Scroll Lock when you want it (*Settings > Taskbar, dock & top bar*).
 - **Taskbar shortcuts of Windows**: `Shift` and a click start an app once more, `Ctrl+Shift` and a click as administrator (also `Win+Ctrl+Shift+1` to `9`), and `Shift` with a right click opens the window's own menu. In the full taskbar, a click at its very end shows the desktop, unless that is switched off in Windows.
 - **Power menu** in Start and Win+X: *Sign out*, *Switch user* (when somebody else uses the PC), *Hibernate* (when the PC can), and restarting to recovery or to the UEFI settings. Shift with *Restart* goes to recovery, as in Windows.

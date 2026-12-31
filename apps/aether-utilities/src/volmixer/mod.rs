@@ -1,17 +1,17 @@
 //! AetherRS Volume Mixer (`aethervolmixer.exe`).
 //! Win11 Mica Volume Mixer using Windows Core Audio (IMMDeviceEnumerator, IAudioEndpointVolume,
-//! IAudioSessionManager2, ISimpleAudioVolume) for live master volume and per-app sliders & mute.
+//! IAudioSessionManager2, ISimpleAudioVolume) for live master volume, the microphone, and per-app sliders & mute.
 
 use std::cell::RefCell;
 
 use windows::core::{Interface, PCWSTR, PWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, HDC, PAINTSTRUCT};
+use windows::Win32::Graphics::Gdi::{BeginPaint, ClientToScreen, EndPaint, InvalidateRect, HDC, PAINTSTRUCT};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+    eCapture, eConsole, eRender, EDataFlow, IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator,
     ISimpleAudioVolume, MMDeviceEnumerator,
 };
 use windows::Win32::System::Com::{
@@ -33,6 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use aether_ui::caption::CaptionButton;
 use aether_core::uia::Role;
+use aether_shell_core::devices::audio_devices;
 use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::chrome;
 use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
@@ -73,9 +74,22 @@ enum Hit {
     MasterSlider,
     AppMute(usize),
     AppSlider(usize),
+    MicMute,
+    MicSlider,
+    /// Choose another speaker or another microphone.
+    OutputDevice,
+    InputDevice,
     AudioRouting,
     ResetAll,
     Refresh,
+}
+
+/// The microphone Windows uses.
+struct Mic {
+    name: String,
+    level: f32,
+    muted: bool,
+    endpoint: IAudioEndpointVolume,
 }
 
 struct AppState {
@@ -89,6 +103,7 @@ struct AppState {
     master_vol: f32,
     master_muted: bool,
     endpoint: Option<IAudioEndpointVolume>,
+    mic: Option<Mic>,
     sessions: Vec<SessionRow>,
     dragging: Option<(Hit, Rect)>,
     scroll: f32,
@@ -148,34 +163,62 @@ fn proc_info(pid: u32, px: i32) -> (String, Option<HICON>) {
     (name, icon)
 }
 
+/// The device Windows uses for playing or recording, with its name.
+fn default_device(en: &IMMDeviceEnumerator, flow: EDataFlow) -> Option<(IMMDevice, Option<String>)> {
+    // SAFETY: questions to interfaces that live for the call.
+    unsafe {
+        let dev = en.GetDefaultAudioEndpoint(flow, eConsole).ok()?;
+        let name = dev.OpenPropertyStore(STGM_READ).and_then(|p| p.GetValue(&PKEY_Device_FriendlyName)).map(|v| v.to_string());
+        Some((dev, name.ok().filter(|n| !n.is_empty())))
+    }
+}
+
+/// Its volume, the level and whether it is muted.
+fn endpoint_of(dev: &IMMDevice) -> Option<(IAudioEndpointVolume, f32, bool)> {
+    // SAFETY: as above.
+    unsafe {
+        let ep = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()?;
+        let (level, muted) = (ep.GetMasterVolumeLevelScalar().unwrap_or(0.5), ep.GetMute().is_ok_and(|b| b.as_bool()));
+        Some((ep, level, muted))
+    }
+}
+
+/// Height of the card of the microphone with the space below it.
+const MIC_H: f32 = 72.0;
+
 impl AppState {
+    /// Where the list of programs starts: below the card of the microphone, when there is one.
+    fn apps_top(&self) -> f32 {
+        212.0 + if self.mic.is_some() { MIC_H } else { 0.0 }
+    }
+
     /// Everything on screen that can change by itself.
     fn levels(&self) -> Vec<(f32, bool)> {
-        std::iter::once((self.master_vol, self.master_muted)).chain(self.sessions.iter().map(|s| (s.vol, s.muted))).collect()
+        let mic = self.mic.iter().map(|m| (m.level, m.muted));
+        std::iter::once((self.master_vol, self.master_muted)).chain(mic).chain(self.sessions.iter().map(|s| (s.vol, s.muted))).collect()
     }
 
     fn reload_audio(&mut self) {
         self.sessions.clear();
         self.endpoint = None;
+        self.mic = None;
         self.device_name = "Default Output Device".into();
 
         let Ok(en) = (unsafe { CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None::<&windows::core::IUnknown>, CLSCTX_INPROC_SERVER) }) else {
             return;
         };
-        let Ok(dev) = (unsafe { en.GetDefaultAudioEndpoint(eRender, eConsole) }) else {
+        self.mic = default_device(&en, eCapture).and_then(|(dev, name)| {
+            let (endpoint, level, muted) = endpoint_of(&dev)?;
+            Some(Mic { name: name.unwrap_or_else(|| "Audio device".into()), level, muted, endpoint })
+        });
+        let Some((dev, name)) = default_device(&en, eRender) else {
             return;
         };
-        if let Ok(store) = unsafe { dev.OpenPropertyStore(STGM_READ) } {
-            if let Ok(pv) = unsafe { store.GetValue(&PKEY_Device_FriendlyName) } {
-                let s = pv.to_string();
-                if !s.is_empty() {
-                    self.device_name = s;
-                }
-            }
+        if let Some(name) = name {
+            self.device_name = name;
         }
-        if let Ok(ep) = unsafe { dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) } {
-            self.master_vol = unsafe { ep.GetMasterVolumeLevelScalar() }.unwrap_or(0.5);
-            self.master_muted = unsafe { ep.GetMute() }.map(|b| b.as_bool()).unwrap_or(false);
+        if let Some((ep, vol, muted)) = endpoint_of(&dev) {
+            (self.master_vol, self.master_muted) = (vol, muted);
             self.endpoint = Some(ep);
         }
         if let Ok(mgr) = unsafe { dev.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) } {
@@ -221,6 +264,13 @@ impl AppState {
                     let _ = unsafe { ep.SetMasterVolumeLevelScalar(frac, std::ptr::null()) };
                 }
             }
+            Hit::MicSlider => {
+                if let Some(m) = &mut self.mic {
+                    m.level = frac;
+                    // SAFETY: no context is given, as Windows allows.
+                    let _ = unsafe { m.endpoint.SetMasterVolumeLevelScalar(frac, std::ptr::null()) };
+                }
+            }
             Hit::AppSlider(i) => {
                 if let Some(s) = self.sessions.get_mut(i) {
                     s.vol = frac;
@@ -236,7 +286,9 @@ impl AppState {
         match *hit {
             Hit::MasterSlider => percent(self.master_vol),
             Hit::AppSlider(i) => percent(self.sessions.get(i).map_or(0.0, |s| s.vol)),
+            Hit::MicSlider => percent(self.mic.as_ref().map_or(0.0, |m| m.level)),
             Hit::MasterMute => Role::Switch(self.master_muted),
+            Hit::MicMute => Role::Switch(self.mic.as_ref().is_some_and(|m| m.muted)),
             Hit::AppMute(i) => Role::Switch(self.sessions.get(i).is_some_and(|s| s.muted)),
             _ => Role::Button,
         }
@@ -271,6 +323,7 @@ impl AppState {
         let f_sub = Font::new("Segoe UI Variable Text", 11.5, 400, false, self.scale);
         let f_btn = Font::new("Segoe UI Variable Text", 12.0, 600, true, self.scale);
         let f_ico = Font::new("Segoe Fluent Icons", 15.0, 400, true, self.scale);
+        let f_arrow = Font::new("Segoe Fluent Icons", 8.0, 400, true, self.scale);
 
         chrome::draw_titlebar(
             c,
@@ -323,7 +376,18 @@ impl AppState {
         let mr = Rect { left: pad, top: 82.0, right: self.w - pad, bottom: 174.0 };
         chrome::draw_card(c, mr, 12.0, dark, card, border);
         c.text("System", &f_sec, Rect { left: mr.left + 14.0, top: mr.top + 11.0, right: mr.left + 120.0, bottom: mr.top + 29.0 }, text);
-        c.text(&self.device_name, &f_sub, Rect { left: mr.left + 14.0, top: mr.top + 29.0, right: mr.right - 80.0, bottom: mr.top + 47.0 }, sub);
+        // The name of a device with an arrow; a click offers the others.
+        let device = |hits: &mut Vec<(Rect, Hit)>, name: &str, left: f32, top: f32, hit: Hit| {
+            let w = (c.text_w(name, &f_sub) + 8.0).min(mr.right - 40.0 - left);
+            let r = Rect { left: left - 6.0, top, right: left + w + 18.0, bottom: top + 20.0 };
+            if self.hover == Some(hits.len()) {
+                c.fill(r, 6.0, btn_hov);
+            }
+            c.text(name, &f_sub, Rect { left, top: top + 1.0, right: left + w, bottom: top + 19.0 }, sub);
+            c.text("\u{E70D}", &f_arrow, Rect { left: left + w, top, right: left + w + 14.0, bottom: top + 20.0 }, sub);
+            hits.push((r, hit));
+        };
+        device(&mut hits, &self.device_name, mr.left + 14.0, mr.top + 28.0, Hit::OutputDevice);
         let mpct = format!("{}%", (self.master_vol * 100.0).round() as i32);
         let mpw = c.text_w(&mpct, &f_sec) + 6.0;
         c.text(&mpct, &f_sec, Rect { left: mr.right - 14.0 - mpw, top: mr.top + 59.0, right: mr.right - 14.0, bottom: mr.top + 79.0 }, text);
@@ -336,9 +400,28 @@ impl AppState {
 
         draw_slider(&mut hits, Rect { left: mr.left + 56.0, top: mr.top + 57.0, right: mr.right - 64.0, bottom: mr.top + 81.0 }, self.master_vol, self.master_muted, Hit::MasterSlider);
 
+        // The microphone, when there is one
+        if let Some(m) = &self.mic {
+            let r = Rect { left: pad, top: 182.0, right: self.w - pad, bottom: 182.0 + MIC_H - 8.0 };
+            chrome::draw_card(c, r, 12.0, dark, card, border);
+            let title = "Microphone";
+            let tw = c.text_w(&crate::lang::tr(title), &f_sec) + 14.0;
+            c.text(title, &f_sec, Rect { left: r.left + 14.0, top: r.top + 9.0, right: r.left + 14.0 + tw, bottom: r.top + 27.0 }, text);
+            device(&mut hits, &m.name, r.left + 14.0 + tw, r.top + 8.0, Hit::InputDevice);
+            let pct = format!("{}%", (m.level * 100.0).round() as i32);
+            let pw = c.text_w(&pct, &f_sec) + 6.0;
+            c.text(&pct, &f_sec, Rect { left: r.right - 14.0 - pw, top: r.top + 33.0, right: r.right - 14.0, bottom: r.top + 53.0 }, text);
+            let b = Rect { left: r.left + 14.0, top: r.top + 30.0, right: r.left + 44.0, bottom: r.top + 57.0 };
+            c.fill(b, 7.0, if self.hover == Some(hits.len()) { btn_hov } else { btn_bg });
+            c.text(if m.muted { "\u{EC54}" } else { "\u{E720}" }, &f_ico, b, if m.muted { rgba(224, 82, 82, 1.0) } else { text });
+            hits.push((b, Hit::MicMute));
+            draw_slider(&mut hits, Rect { left: r.left + 56.0, top: r.top + 31.0, right: r.right - 64.0, bottom: r.top + 55.0 }, m.level, m.muted, Hit::MicSlider);
+        }
+
         // Apps section
-        c.text("Apps", &f_sec, Rect { left: pad, top: 186.0, right: self.w - pad, bottom: 208.0 }, sub);
-        let list_r = Rect { left: pad, top: 212.0, right: self.w - pad, bottom: self.h - 16.0 };
+        let apps_top = self.apps_top();
+        c.text("Apps", &f_sec, Rect { left: pad, top: apps_top - 26.0, right: self.w - pad, bottom: apps_top - 4.0 }, sub);
+        let list_r = Rect { left: pad, top: apps_top, right: self.w - pad, bottom: self.h - 16.0 };
         chrome::draw_card(c, list_r, 12.0, dark, card, border);
         c.set_clip(Some(list_r));
 
@@ -385,9 +468,38 @@ impl AppState {
     }
 }
 
+/// A menu with the speakers or the microphones at a point of the window; the chosen one is used from then on.
+fn choose_device(h: HWND, mic: bool, x: i32, y: i32) {
+    let all = if mic { audio_devices::inputs() } else { audio_devices::outputs() };
+    let mut pt = POINT { x, y };
+    // SAFETY: the menu is made and destroyed here; the names live for the calls.
+    let chosen = unsafe {
+        let _ = ClientToScreen(h, &mut pt);
+        let Ok(m) = CreatePopupMenu() else { return };
+        for (i, d) in all.iter().enumerate() {
+            let _own = crate::lang::raw();
+            let name = to_wide_z(&d.name.replace('&', "&&"));
+            let mark = if d.is_default { MF_CHECKED } else { MF_UNCHECKED };
+            let _ = crate::lang::AppendMenuW(m, MF_STRING | mark, i + 1, pcw(&name));
+        }
+        let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_LEFTBUTTON, pt.x, pt.y, Some(0), h, None).0 as usize;
+        let _ = DestroyMenu(m);
+        id.checked_sub(1).and_then(|i| all.get(i))
+    };
+    if chosen.is_some_and(|d| audio_devices::set_default_audio_device(&d.id)) {
+        STATE.with(|c| {
+            if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
+                st.reload_audio();
+            }
+        });
+        // SAFETY: a window of ours.
+        let _ = unsafe { InvalidateRect(Some(h), None, false) };
+    }
+}
+
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_GETMINMAXINFO {
-        crate::app_frame::keep_min_size(h, lp, 420.0, 360.0);
+        crate::app_frame::keep_min_size(h, lp, 420.0, 430.0);
         return LRESULT(0);
     }
     // Windows can send a message while an earlier one is still using the state (a resize that repaints a
@@ -471,6 +583,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                                 st.master_vol = ep.GetMasterVolumeLevelScalar().unwrap_or(st.master_vol);
                                 st.master_muted = ep.GetMute().map(|b| b.as_bool()).unwrap_or(st.master_muted);
                             }
+                            if let Some(m) = &mut st.mic {
+                                m.level = m.endpoint.GetMasterVolumeLevelScalar().unwrap_or(m.level);
+                                m.muted = m.endpoint.GetMute().map_or(m.muted, |b| b.as_bool());
+                            }
                             for s in &mut st.sessions {
                                 s.vol = s.simple.GetMasterVolume().unwrap_or(s.vol);
                                 s.muted = s.simple.GetMute().map(|b| b.as_bool()).unwrap_or(s.muted);
@@ -541,7 +657,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let delta = ((wp.0 >> 16) as i16) as f32 / 120.0;
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
-                    let max_s = (st.sessions.len() as f32 * 64.0 - (st.h - 242.0)).max(0.0);
+                    let max_s = (st.sessions.len() as f32 * 64.0 - (st.h - st.apps_top() - 30.0)).max(0.0);
                     st.scroll = (st.scroll - delta * 40.0).clamp(0.0, max_s);
                     let _ = InvalidateRect(Some(h), None, false);
                 }
@@ -558,19 +674,30 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             if cap_consumed {
                 return LRESULT(0);
             }
+            // A menu runs messages of its own, so it opens after the state is free again.
+            let mut choose = None;
             STATE.with(|c| {
                 if let Some(st) = c.try_borrow_mut().ok().as_mut().and_then(|g| g.as_mut()) {
                     let (dx, dy) = (px / st.scale, py / st.scale);
                     if let Some(idx) = st.hit_at(dx, dy) {
                         let (r, hit) = st.hits[idx];
                         match hit {
+                            Hit::OutputDevice | Hit::InputDevice => {
+                                choose = Some((hit == Hit::InputDevice, (r.left * st.scale) as i32, (r.bottom * st.scale) as i32));
+                            }
+                            Hit::MicMute => {
+                                if let Some(m) = &mut st.mic {
+                                    m.muted = !m.muted;
+                                    let _ = m.endpoint.SetMute(m.muted, std::ptr::null());
+                                }
+                            }
                             Hit::MasterMute => {
                                 st.master_muted = !st.master_muted;
                                 if let Some(ep) = &st.endpoint {
                                     let _ = ep.SetMute(st.master_muted, std::ptr::null());
                                 }
                             }
-                            Hit::MasterSlider | Hit::AppSlider(_) => {
+                            Hit::MasterSlider | Hit::MicSlider | Hit::AppSlider(_) => {
                                 st.dragging = Some((hit, r));
                                 st.apply_slider(hit, r, dx);
                                 let _ = SetCapture(h);
@@ -608,6 +735,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     }
                 }
             });
+            if let Some((mic, x, y)) = choose {
+                choose_device(h, mic, x, y);
+            }
             return LRESULT(0);
         }
         WM_LBUTTONUP => {
@@ -723,6 +853,7 @@ pub fn run() -> i32 {
         master_vol: 0.5,
         master_muted: false,
         endpoint: None,
+        mic: None,
         sessions: Vec::new(),
         dragging: None,
         scroll: 0.0,

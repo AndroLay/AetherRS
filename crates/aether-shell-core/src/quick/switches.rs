@@ -4,9 +4,6 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::{ERROR_SUCCESS, HLOCAL, LocalFree};
-use windows::Win32::Media::Audio::{eCapture, eConsole, IMMDeviceEnumerator, MMDeviceEnumerator};
-use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::System::Power::{
     PowerGetActiveScheme, PowerReadDCValueIndex, PowerSetActiveScheme, PowerWriteDCValueIndex,
 };
@@ -69,24 +66,6 @@ pub fn refresh_aside() {
     });
     if !started {
         READING.store(false, Ordering::SeqCst);
-    }
-}
-
-/// Mute/unmute the real default microphone capture endpoint alongside privacy ConsentStore.
-pub fn set_mic_endpoint_mute(muted: bool) {
-    unsafe {
-        let Ok(en): windows::core::Result<IMMDeviceEnumerator> =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-        else {
-            return;
-        };
-        let Ok(dev) = en.GetDefaultAudioEndpoint(eCapture, eConsole) else {
-            return;
-        };
-        let Ok(vol) = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) else {
-            return;
-        };
-        let _ = vol.SetMute(muted, std::ptr::null());
     }
 }
 

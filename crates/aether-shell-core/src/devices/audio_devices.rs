@@ -1,14 +1,15 @@
-//! Core Audio output device enumeration and default-endpoint switching (`IPolicyConfig`)
-//! shared between Quick Settings and AetherRS Settings.
+//! Where sound comes out and where it is recorded: the devices, which one Windows uses (`IPolicyConfig`), and the level
+//! of the microphone. Shared by Quick Settings, AetherRS Settings and the Volume Mixer.
 
 use std::ffi::c_void;
 
 use windows::core::{GUID, HRESULT, Interface, PCWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::{
-    eCommunications, eConsole, eMultimedia, eRender, ERole, IMMDevice, IMMDeviceEnumerator,
+    eCapture, eCommunications, eConsole, eMultimedia, eRender, EDataFlow, ERole, IMMDevice, IMMDeviceEnumerator,
     MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
 };
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::System::Com::StructuredStorage::PropVariantClear;
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
 use windows::Win32::System::Variant::VT_LPWSTR;
@@ -25,8 +26,27 @@ struct IPolicyConfigVtbl {
     set_default_endpoint: unsafe extern "system" fn(*mut c_void, PCWSTR, ERole) -> HRESULT,
 }
 
-/// Active audio render endpoints: `(device_id, friendly_name, icon_glyph, is_default)`.
-pub fn outputs() -> Vec<(String, String, u16, bool)> {
+/// A device that is connected and switched on.
+#[derive(Clone, Debug)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub glyph: u16,
+    /// The one Windows uses.
+    pub is_default: bool,
+}
+
+/// Speakers and headphones.
+pub fn outputs() -> Vec<Device> {
+    devices(eRender)
+}
+
+/// Microphones and other things to record from.
+pub fn inputs() -> Vec<Device> {
+    devices(eCapture)
+}
+
+fn devices(flow: EDataFlow) -> Vec<Device> {
     let mut out = Vec::new();
     unsafe {
         let Ok(en): windows::core::Result<IMMDeviceEnumerator> =
@@ -35,24 +55,60 @@ pub fn outputs() -> Vec<(String, String, u16, bool)> {
             return out;
         };
         let now = en
-            .GetDefaultAudioEndpoint(eRender, eConsole)
+            .GetDefaultAudioEndpoint(flow, eConsole)
             .ok()
             .as_ref()
             .map(dev_id_str)
             .unwrap_or_default();
-        let Ok(all) = en.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
+        let Ok(all) = en.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) else {
             return out;
         };
         for d in (0..all.GetCount().unwrap_or(0).min(16)).filter_map(|i| all.Item(i).ok()) {
             let (id, name) = (dev_id_str(&d), dev_friendly_name(&d));
-            let (glyph, on) = (audio_glyph_for_name(&name), !id.is_empty() && id == now);
-            out.push((id, name, glyph, on));
+            let glyph = match audio_glyph_for_name(&name) {
+                headset @ (0xE7F6 | 0xE702) => headset,
+                _ if flow == eCapture => 0xE720,
+                other => other,
+            };
+            let is_default = !id.is_empty() && id == now;
+            out.push(Device { id, name, glyph, is_default });
         }
     }
     out
 }
 
-pub fn set_default_audio_output(device_id: &str) -> bool {
+/// The microphone Windows uses.
+fn microphone() -> Option<IAudioEndpointVolume> {
+    // SAFETY: interfaces that end with their variables.
+    unsafe {
+        let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        en.GetDefaultAudioEndpoint(eCapture, eConsole).ok()?.Activate(CLSCTX_ALL, None).ok()
+    }
+}
+
+/// How loud the microphone records (0 to 1), and whether it is muted. None without a microphone.
+pub fn mic_level() -> Option<(f32, bool)> {
+    let v = microphone()?;
+    // SAFETY: two questions to an interface that is there.
+    unsafe { Some((v.GetMasterVolumeLevelScalar().ok()?, v.GetMute().ok()?.as_bool())) }
+}
+
+pub fn set_mic_level(level: f32) {
+    if let Some(v) = microphone() {
+        // SAFETY: no context is given, as Windows allows.
+        let _ = unsafe { v.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null()) };
+    }
+}
+
+pub fn mute_mic(muted: bool) {
+    if let Some(v) = microphone() {
+        // SAFETY: as above.
+        let _ = unsafe { v.SetMute(muted, std::ptr::null()) };
+    }
+}
+
+/// Makes this speaker or microphone the one Windows uses, also for calls.
+pub fn set_default_audio_device(device_id: &str) -> bool {
     // SAFETY: the interface has no public header; the order of its functions is the one of every Windows since 7.
     unsafe {
         let Ok(unk): windows::core::Result<windows::core::IUnknown> =
@@ -74,7 +130,7 @@ pub fn set_default_audio_output(device_id: &str) -> bool {
     }
 }
 
-pub fn dev_friendly_name(dev: &IMMDevice) -> String {
+fn dev_friendly_name(dev: &IMMDevice) -> String {
     let Ok(ps) = (unsafe { dev.OpenPropertyStore(STGM_READ) }) else {
         return "Audio device".into();
     };
@@ -96,7 +152,7 @@ pub fn dev_friendly_name(dev: &IMMDevice) -> String {
     if out.is_empty() { "Audio device".into() } else { out }
 }
 
-pub fn dev_id_str(dev: &IMMDevice) -> String {
+fn dev_id_str(dev: &IMMDevice) -> String {
     unsafe {
         let Ok(p) = dev.GetId() else { return String::new() };
         let s = p.to_string().unwrap_or_default();
@@ -105,7 +161,7 @@ pub fn dev_id_str(dev: &IMMDevice) -> String {
     }
 }
 
-pub fn audio_glyph_for_name(name: &str) -> u16 {
+fn audio_glyph_for_name(name: &str) -> u16 {
     let low = name.to_ascii_lowercase();
     if low.contains("headphone") || low.contains("headset") || low.contains("earbud") || low.contains("buds") || low.contains("airpod") {
         0xE7F6

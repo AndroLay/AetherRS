@@ -4,7 +4,7 @@ Devices of this PC.
 
 | File | What it holds |
 | --- | --- |
-| `audio_outputs.rs` | where sound comes out |
+| `audio_devices.rs` | speakers and microphones: which one is used, and the level of the microphone |
 | `battery.rs` | how much the battery can still hold |
 | `screen_tint.rs` | the color of the screens (night light) |
 | `printers.rs` | printers for paper, labels and things |

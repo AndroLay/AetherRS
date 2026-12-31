@@ -22,7 +22,7 @@ use super::pages::{
 };
 use aether_shell_core::quick::hotspot::hotspot_set;
 use aether_shell_core::quick::switches::{
-    apply_battery_saver, battery_saver_on, dnd_is_on, dnd_set, set_mic_endpoint_mute,
+    apply_battery_saver, battery_saver_on, dnd_is_on, dnd_set,
 };
 use aether_shell_core::quick::vpn::vpn_is_any_connected;
 
@@ -336,7 +336,7 @@ pub fn qs_tile_act(d: &QsTileDef) {
         QK_MIC => {
             qs_toggle_consent(QS_MIC_SUB);
             let allowed = qs_consent_allowed(QS_MIC_SUB);
-            set_mic_endpoint_mute(!allowed);
+            aether_shell_core::devices::audio_devices::mute_mic(!allowed);
             say(if allowed { "Microphone: Active" } else { "Microphone: Muted & blocked" });
         }
         QK_LOC => {

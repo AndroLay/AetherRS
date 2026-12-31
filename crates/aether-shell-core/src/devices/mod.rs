@@ -1,6 +1,6 @@
 //! Devices of this PC.
 
-pub mod audio_outputs;
+pub mod audio_devices;
 pub mod battery;
 pub mod printers;
 pub mod screen_tint;

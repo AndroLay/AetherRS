@@ -4,7 +4,7 @@
 use super::*;
 use aether_shell_core::quick::bt_ask::{BtAuthKind, BtAuthPrompt, BtDevice};
 use aether_shell_core::quick::vpn::VpnEntry;
-use aether_shell_core::devices::audio_outputs as qs_sub;
+use aether_shell_core::devices::audio_devices as sound;
 use aether_shell_core::devices::wifi;
 use aether_shell_core::devices::wifi::{Lock, Net};
 use aether_shell_core::quick::bluetooth::{bt_devices, bt_refresh_fast, bt_start_scan, bt_toggle_or_pair, bt_unpair};
@@ -189,7 +189,7 @@ impl Near {
         self.vpns = self.put(if all.is_empty() { vec![What::Say("No VPN yet. Add one in Quick Settings".into())] } else { all.into_iter().map(What::Vpn).collect() });
         let outs = OUTS.lock().map(|o| o.clone()).unwrap_or_default();
         let none = vec![What::Say("No speakers or headphones found".into())];
-        self.outs = self.put(if outs.is_empty() { none } else { outs.into_iter().map(|(i, n, g, on)| What::Out(i, n, g, on)).collect() });
+        self.outs = self.put(if outs.is_empty() { none } else { outs.into_iter().map(|d| What::Out(d.id, d.name, d.glyph, d.is_default)).collect() });
 
         let prns = PRINTERS.lock().map(|p| p.clone()).unwrap_or_default();
         self.printers = self.put(if prns.is_empty() {
@@ -226,8 +226,7 @@ impl Near {
     }
 }
 
-type Out = (String, String, u16, bool);
-static OUTS: std::sync::Mutex<Vec<Out>> = std::sync::Mutex::new(Vec::new());
+static OUTS: std::sync::Mutex<Vec<sound::Device>> = std::sync::Mutex::new(Vec::new());
 static PRINTERS: std::sync::Mutex<Vec<aether_shell_core::devices::printers::PrinterInfo>> = std::sync::Mutex::new(Vec::new());
 static FOUND_PRINTERS: std::sync::Mutex<Vec<aether_shell_core::devices::printers::DiscoveredPrinter>> = std::sync::Mutex::new(Vec::new());
 static PRINTER_SCANNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -278,9 +277,9 @@ fn look_for_outputs(choose: Option<String>) {
         // SAFETY: COM of this thread, ended after the last call.
         let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
         if let Some(id) = choose {
-            qs_sub::set_default_audio_output(&id);
+            sound::set_default_audio_device(&id);
         }
-        let now = qs_sub::outputs();
+        let now = sound::outputs();
         if let Ok(mut o) = OUTS.lock() {
             *o = now;
         }

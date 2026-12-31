@@ -15,7 +15,7 @@ use super::parts::*;
 use super::state::State;
 use super::tiles::*;
 use aether_shell_core::quick::hotspot::{hotspot_busy, hotspot_name, hotspot_refresh, hotspot_set};
-use aether_shell_core::quick::switches::{battery_saver_on, set_mic_endpoint_mute};
+use aether_shell_core::quick::switches::battery_saver_on;
 
 // Ids of this file; the others of 851..=899 are in `parts.rs`, `form.rs` and `vpn.rs`.
 const MORE: i32 = 880;
@@ -190,7 +190,7 @@ pub fn activate(sub: i32, id: i32) {
         }
         (SUB_PRIVACY, ROW) => {
             qs_toggle_consent(QS_MIC_SUB);
-            set_mic_endpoint_mute(!qs_consent_allowed(QS_MIC_SUB));
+            aether_shell_core::devices::audio_devices::mute_mic(!qs_consent_allowed(QS_MIC_SUB));
         }
         (SUB_PRIVACY, _) => qs_toggle_consent(QS_LOC_SUB),
         (SUB_NIGHT, _) => night::activate(id),
