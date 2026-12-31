@@ -131,6 +131,9 @@ pub fn widgets_on_sample() {
     }
     super::face_cores::cores_sample();
     for id in SAMPLED {
+        if id == "system" && super::samples::system_same() {
+            continue;
+        }
         invalidate_widget_by_id(id);
     }
     if crate::prefs::BAR_STAT.get() {

@@ -71,6 +71,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **Less work at rest:** The notch and the maximize-button popup no longer ask for the mouse all the time while it lies still, and the System widget is drawn only when a number changes.
 - **Media Player:** A video no longer stops by itself. A click that only brings the window to the front, a click beside a button or on an empty place of the queue, and a held Space key don't pause it any more; a media key counts once even when Windows sends it twice; and moving the mouse over the time bar doesn't freeze the picture.
 - **Media Player:** After the graphics driver restarts, the video goes on where it was.
 - Task View shows each desktop with the picture of its own.

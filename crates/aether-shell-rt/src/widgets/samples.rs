@@ -1,6 +1,7 @@
 //! The last values of processor, memory and network, for the graphs.
 
 use crate::prelude::*;
+use crate::sys_metrics::{CPU, GPU, RAM};
 use super::feeds::tick_now;
 
 /// How many values are kept: three minutes, one every three seconds.
@@ -68,6 +69,25 @@ pub(super) fn net_sample() {
         hist_push(3, (rx - r0) as f32 / dt);
         hist_push(4, (tx - t0) as f32 / dt);
     }
+}
+
+thread_local! {
+    /// The whole percents the System widget shows. `None` = it has to be drawn whatever they are.
+    static SYSTEM_SHOWS: Cell<Option<[i32; 3]>> = const { Cell::new(None) };
+}
+
+fn whole_percents() -> [i32; 3] {
+    [&CPU, &RAM, &GPU].map(|v| v.get().round() as i32)
+}
+
+/// The System widget is being drawn. Only its first design shows nothing but these numbers.
+pub(super) fn system_drawn(plain: bool) {
+    SYSTEM_SHOWS.set(plain.then(whole_percents));
+}
+
+/// It would look the same if it was drawn again.
+pub(super) fn system_same() -> bool {
+    SYSTEM_SHOWS.get() == Some(whole_percents())
 }
 
 pub(super) const SAMPLED: [&str; 6] = ["system", "cpu", "memory", "gpu", "network", "topapps"];
