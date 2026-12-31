@@ -188,17 +188,8 @@ pub(super) fn nt_tone() -> D2D1_COLOR_F {
     let mut c = NT_TONE.get();
     if c.0 != m.art_seq {
         c = (m.art_seq, None);
-        if let Some(src) = m.art.src.as_ref() {
-            let (mut w, mut h) = (0u32, 0u32);
-            // SAFETY: both pointers live for the call; the buffer matches the stride and height passed.
-            unsafe {
-                if src.GetSize(&mut w, &mut h).is_ok() && w > 0 && h > 0 && w <= 1024 && h <= 1024 {
-                    let mut px = vec![0u8; (w * h * 4) as usize];
-                    if src.CopyPixels(std::ptr::null(), w * 4, &mut px).is_ok() {
-                        c.1 = art_tone(&px);
-                    }
-                }
-            }
+        if let Some((_, _, px)) = m.art.src.as_ref().and_then(crate::icons::wic_pixels) {
+            c.1 = art_tone(&px);
         }
         NT_TONE.set(c);
     }

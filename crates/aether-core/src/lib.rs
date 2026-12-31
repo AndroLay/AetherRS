@@ -125,7 +125,7 @@ pub mod sync {
                 Ok(g) => g,
                 Err(e) => e.into_inner(),
             };
-            q.drain(..).collect()
+            Vec::from(std::mem::take(&mut *q))
         }
     }
 

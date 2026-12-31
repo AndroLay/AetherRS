@@ -629,7 +629,7 @@ impl Worker {
 
     fn run_cmds(&mut self, s: &Session) {
         let cmds: Vec<Cmd> = match CMDS.lock() {
-            Ok(mut q) => q.drain(..).collect(),
+            Ok(mut q) => std::mem::take(&mut *q).into(),
             Err(_) => return,
         };
         for c in cmds {

@@ -153,15 +153,8 @@ fn look_in(place: &Place, px: i32) -> Option<Found> {
 
 fn from_pack(what: &str, px: i32) -> Option<Found> {
     let src = crate::features::look::icon_pack::icon(what, px)?;
-    let (mut w, mut h) = (0u32, 0u32);
-    // SAFETY: local out-parameters on our own WIC bitmap created on this thread.
-    unsafe { src.GetSize(&mut w, &mut h) }.ok()?;
-    if w == 0 || h == 0 || w > 512 || h > 512 {
-        return None;
-    }
-    let mut buf = vec![0u8; (w * h * 4) as usize];
-    unsafe { src.CopyPixels(std::ptr::null(), w * 4, &mut buf) }.ok()?;
-    Some(Found::Pixels(w as i32, h as i32, buf))
+    let (w, h, buf) = aether_shell_rt::icons::wic_pixels(&src)?;
+    Some(Found::Pixels(w, h, buf))
 }
 
 static ICON_DONE_QUEUE: aether_core::sync::MsgQueue<Done> = aether_core::sync::MsgQueue::new();

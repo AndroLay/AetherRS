@@ -176,6 +176,20 @@ pub fn pixels_from_hbitmap(hb: HBITMAP) -> Option<(i32, i32, Vec<u8>)> {
     Some((w, h, px))
 }
 
+/// The pixels of a picture, 4 bytes each: width, height and rows without a gap. None when a side is over 1024.
+pub fn wic_pixels(src: &IWICBitmapSource) -> Option<(i32, i32, Vec<u8>)> {
+    let (mut w, mut h) = (0u32, 0u32);
+    // SAFETY: both numbers live for the call.
+    unsafe { src.GetSize(&mut w, &mut h) }.ok()?;
+    if w == 0 || h == 0 || w > 1024 || h > 1024 {
+        return None;
+    }
+    let mut px = vec![0u8; (w * h * 4) as usize];
+    // SAFETY: the buffer matches the length of a row and the height.
+    unsafe { src.CopyPixels(std::ptr::null(), w * 4, &mut px) }.ok()?;
+    Some((w as i32, h as i32, px))
+}
+
 /// A picture from premultiplied pixels. Only on the thread of the shell.
 pub fn wic_from_pixels(w: i32, h: i32, px: &[u8]) -> Option<IWICBitmapSource> {
     let wic_g = WIC.borrow();
