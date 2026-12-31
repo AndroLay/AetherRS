@@ -177,6 +177,7 @@ fn diff_settings() -> SettingsDiff {
 /// AetherRS Settings writes `settings.ini` and sends `AetherRS.SettingsChanged`: load it again and use it without
 /// restarting the shell. Only what changed is rebuilt (bar mode, icon size, theme). Returns false when nothing changed.
 pub fn settings_reload() -> bool {
+    crate::features::dock::per_screen::follow(); // first: it may change what is read below
     let diff = diff_settings();
     match diff {
         SettingsDiff::Unchanged => return false,

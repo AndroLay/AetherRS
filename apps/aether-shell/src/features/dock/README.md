@@ -20,6 +20,7 @@ widgets use them too.
 | `hide.rs`, `hide_edge.rs` | always visible, hiding, dodging, covered; the strips on the edge that bring it back |
 | `room.rs`, `fit.rs` | the room kept free on the screen; other windows fitted to it when it changes |
 | `mirror.rs` | the same taskbar on every screen |
+| `per_screen.rs` | another kind, edge and size for each screen the taskbar comes to |
 | `media.rs` | the song on it |
 
 Which edge a taskbar is at and how thick it is, is in `features/bar_place.rs`; icons and glass are in `features/look` and

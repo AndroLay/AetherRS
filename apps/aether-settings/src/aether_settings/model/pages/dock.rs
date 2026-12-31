@@ -180,6 +180,7 @@ pub(crate) fn page_dock() -> Page {
             .g("Switching windows"),
             item("shell", "monitor", "Screen of the taskbar", "It is known again after it was unplugged. Until then the main screen takes over", Kind::Choice { def: "0", opts: screens })
                 .i('\u{E7F4}'),
+            t("shell", "screenbar", "An arrangement for each screen", "Style, edge, size, and visibility change with the screen the taskbar is on", false).i('\u{E8A9}'),
             t("shell", "allscreens", "On every screen", "The same taskbar on all connected screens", false).i('\u{E7F9}'),
             item("shell", "tb_midclick", "Middle-click on taskbar apps", "Choose what happens when you middle-click an app icon on the taskbar", Kind::Choice {
                 def: "new",
@@ -237,7 +238,9 @@ pub(crate) fn page_dock() -> Page {
         ],
     };
     if screens.len() == 1 {
-        page.items.retain(|i| i.key != "monitor");
+        // On a laptop without its other screen it can still be switched off.
+        let kept = screens::number("shell", "screenbar") == 1;
+        page.items.retain(|i| i.key != "monitor" && (kept || i.key != "screenbar"));
     }
     page
 }

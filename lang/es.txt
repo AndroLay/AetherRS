@@ -5628,3 +5628,5 @@ All screens = Todas las pantallas
 Choose for = Elegir para
 A picture for every screen, or for one of them = Una imagen para todas las pantallas o para una de ellas
 Background of this screen changed = Fondo de esta pantalla cambiado
+An arrangement for each screen = Una disposición para cada pantalla
+Style, edge, size, and visibility change with the screen the taskbar is on = El estilo, el borde, el tamaño y la visibilidad cambian según la pantalla en la que está la barra de tareas

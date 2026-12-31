@@ -17,6 +17,7 @@ pub mod menus;
 pub mod minimize;
 pub mod mirror;
 pub mod parts;
+pub mod per_screen;
 pub mod pills;
 pub mod pins;
 pub mod place;

@@ -5628,3 +5628,5 @@ All screens = Semua layar
 Choose for = Pilih untuk
 A picture for every screen, or for one of them = Satu gambar untuk semua layar, atau untuk salah satunya
 Background of this screen changed = Latar layar ini sudah diganti
+An arrangement for each screen = Susunan untuk setiap layar
+Style, edge, size, and visibility change with the screen the taskbar is on = Gaya, tepi, ukuran, dan visibilitas berubah sesuai layar tempat taskbar berada

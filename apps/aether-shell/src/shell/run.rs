@@ -156,6 +156,7 @@ pub fn w_win_main() -> i32 {
     crate::features::look::trial::finish_old(); // before the settings are read
     open_setup_if_new();
     crate::envs::refresh();
+    crate::features::dock::per_screen::follow();
     load_settings();
     // Keep the AetherRS apps' file-handler registration in step with settings.ini (no-op when unchanged).
     aether_core::background::aside("handlers", move || {

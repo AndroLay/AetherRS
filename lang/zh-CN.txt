@@ -5628,3 +5628,5 @@ All screens = 所有屏幕
 Choose for = 应用到
 A picture for every screen, or for one of them = 为所有屏幕或其中一个选择图片
 Background of this screen changed = 已更改此屏幕的背景
+An arrangement for each screen = 每个屏幕使用各自的布局
+Style, edge, size, and visibility change with the screen the taskbar is on = 样式、边缘、大小和可见性随任务栏所在的屏幕而变化

@@ -103,6 +103,9 @@ pub(super) fn device(wp: WPARAM, lp: LPARAM) -> LRESULT {
 /// Another resolution or another screen.
 pub(super) fn display() -> LRESULT {
     aether_core::screens::forget();
+    if crate::features::dock::per_screen::follow() {
+        super::settings_reload::settings_reload();
+    }
     // A mode change can re-create the desktop stack; re-insert the widget pills above it.
     DESK_Z_DIRTY.set(true);
     crate::features::desktop::minimized::sweep_minimized_stubs();

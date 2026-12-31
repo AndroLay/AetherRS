@@ -5628,3 +5628,5 @@ All screens = Все экраны
 Choose for = Выбрать для
 A picture for every screen, or for one of them = Изображение для всех экранов или для одного из них
 Background of this screen changed = Фон этого экрана изменён
+An arrangement for each screen = Своё расположение для каждого экрана
+Style, edge, size, and visibility change with the screen the taskbar is on = Стиль, край, размер и видимость меняются вместе с экраном, на котором находится панель задач
