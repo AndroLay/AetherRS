@@ -45,7 +45,7 @@ pub fn parse_https_url(url: &str) -> Result<(String, u16, String), String> {
         Some(idx) => (&rest[..idx], &rest[idx..]),
         None => (rest, "/"),
     };
-    if authority.is_empty() || authority.contains('@') || authority.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if authority.is_empty() || authority.contains(['@', '?', '#', '\\']) || authority.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err("invalid HTTPS authority".into());
     }
     let (host, port) = match authority.rsplit_once(':') {
@@ -150,7 +150,14 @@ pub fn https_get(
 
         let mut body = Vec::new();
         let mut avail = 0u32;
-        while WinHttpQueryDataAvailable(req.0, &mut avail).is_ok() && avail > 0 {
+        loop {
+            // A connection that breaks is an error: half of a file must not pass for the whole.
+            if WinHttpQueryDataAvailable(req.0, &mut avail).is_err() {
+                return Err("the connection was lost".into());
+            }
+            if avail == 0 {
+                break;
+            }
             let chunk = (avail as usize).min(64 * 1024);
             if body.len().saturating_add(chunk) > max_bytes {
                 return Err(format!("response exceeded {max_bytes} byte limit"));
@@ -158,7 +165,7 @@ pub fn https_get(
             let mut buf = vec![0u8; chunk];
             let mut read = 0u32;
             if WinHttpReadData(req.0, buf.as_mut_ptr().cast(), chunk as u32, &mut read).is_err() || read == 0 {
-                break;
+                return Err("the connection was lost".into());
             }
             body.extend_from_slice(&buf[..read as usize]);
         }
@@ -195,4 +202,21 @@ pub fn https_get_url(
 ) -> Result<GetResult, String> {
     let (host, port, path) = parse_https_url(url)?;
     https_get(user_agent, &host, port, &path, if_none_match, &[], max_bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_https_url;
+
+    #[test]
+    fn addresses_are_taken_apart() {
+        let ok = |u: &str| parse_https_url(u).unwrap();
+        assert_eq!(ok("https://a.com/b/c?d=e"), ("a.com".into(), 443, "/b/c?d=e".into()));
+        assert_eq!(ok("https://a.com"), ("a.com".into(), 443, "/".into()));
+        assert_eq!(ok("https://a.com:8443/x"), ("a.com".into(), 8443, "/x".into()));
+        // Not HTTPS, another host than it seems, broken ports, and line breaks.
+        for bad in ["http://a.com/", "a.com", "https://", "https:///x", "https://a.com@b.com/", "https://a.com?x", "https://a.com#x", "https://a.com\\@b.com/", "https://a.com:/", "https://a.com:70000/", "https://a.com\r\nX: y/"] {
+            assert!(parse_https_url(bad).is_err(), "{bad:?}");
+        }
+    }
 }

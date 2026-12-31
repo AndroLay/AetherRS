@@ -260,3 +260,85 @@ pub fn click_messages(version: u32, uid: u32, mouse: u32, at: POINT) -> Vec<(usi
         events.map(|e| (uid as usize, e as isize)).collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn change(kind: Kind, hwnd: u32, uid: u32, tip: &str) -> Change {
+        Change { kind, hwnd, uid, guid: None, pid: hwnd / 10, version: 4, callback: None, picture: None, tip: Some(tip.into()), hidden: None }
+    }
+
+    fn add(t: &mut Tray, hwnd: u32, uid: u32, tip: &str) {
+        t.apply(change(Kind::Add, hwnd, uid, tip));
+    }
+
+    #[test]
+    fn an_icon_that_comes_again_is_the_same_one() {
+        let mut t = Tray::new();
+        assert!(matches!(t.apply(change(Kind::Add, 11, 1, "Mail"))[..], [Effect::Added(_)]));
+        // Another window of the same process with the same text; then a second icon, and one of another process.
+        add(&mut t, 12, 7, "Mail");
+        assert_eq!((t.icons.len(), t.icons[0].hwnd, t.icons[0].uid, t.icons[0].id), (1, 12, 7, 1));
+        add(&mut t, 12, 8, "Sync");
+        add(&mut t, 31, 7, "Mail");
+        assert_eq!(t.icons.len(), 3);
+        // What the program leaves out stays, and icons nobody added are not made up.
+        t.apply(Change { tip: None, callback: Some(99), ..change(Kind::Modify, 12, 7, "") });
+        assert_eq!((t.icons[0].tip.as_str(), t.icons[0].callback), ("Mail", 99));
+        assert!(t.apply(change(Kind::Modify, 50, 1, "x")).is_empty() && t.apply(change(Kind::Delete, 50, 1, "")).is_empty());
+        assert!(matches!(t.apply(change(Kind::Delete, 12, 7, ""))[..], [Effect::ForgetPicture(1)]));
+        assert_eq!(t.icons.len(), 2);
+    }
+
+    #[test]
+    fn a_program_cannot_fill_the_tray_without_end() {
+        let mut t = Tray::new();
+        (0..500).for_each(|k| add(&mut t, 10, k, &format!("icon {k}")));
+        assert_eq!(t.icons.len(), MOST_ICONS);
+        assert_eq!(t.sweep(|i| i.uid % 2 == 0).len(), MOST_ICONS / 2);
+        assert!(t.sweep(|_| true).is_empty());
+    }
+
+    #[test]
+    fn hidden_icons_come_last_and_a_click_finds_its_icon() {
+        let mut t = Tray::new();
+        t.apply(Change { hidden: Some(true), ..change(Kind::Add, 10, 1, "hidden") });
+        (2..9).for_each(|k| add(&mut t, 10, k, &format!("icon {k}")));
+        t.toggle(From { x: 990, bottom: 700, edge: 0 }, 40.0);
+        let sizes = Sizes { cell: 40, pad: 8, edge: 10, empty: 200 };
+        let screen = Screen { width: 1000, monitor: RECT { left: 0, top: 0, right: 1000, bottom: 800 }, top_bar: 30 };
+        let r = t.arrange(|i| i.uid != 3, &sizes, &screen);
+        // Seven icons in two rows of five, kept on the screen.
+        assert_eq!((r.left, r.top, r.right, r.bottom), (774, 604, 990, 700));
+        assert_eq!(t.in_cell(6).map(|i| i.tip.as_str()), Some("hidden"));
+        for k in 0..7 {
+            let (x, y) = t.flyout.center(k);
+            assert_eq!(t.flyout.grid.hit(x - r.left, y - r.top), Some(k));
+        }
+        assert_eq!((t.flyout.grid.hit(3, 3), t.flyout.grid.hit(8 + 3 * 40, 50)), (None, None));
+    }
+
+    #[test]
+    fn it_opens_closes_and_slides_to_a_stop() {
+        let mut t = Tray::new();
+        t.lost = true;
+        let from = From { x: 0, bottom: 0, edge: 1 };
+        assert!(matches!(t.toggle(from, 40.0)[..], [Effect::AskAgain, Effect::ShowFlyout]));
+        let steps = (0..100).take_while(|_| t.slide(0.5).is_some_and(|left| left > 0.0)).count();
+        assert!(steps < 10 && t.slide(0.5).is_none());
+        t.flyout.hold = 5;
+        assert!(matches!(t.toggle(from, 40.0)[..], [Effect::StopWatchingMenu, Effect::HideFlyout]));
+        assert!(t.close().is_empty());
+        assert!(matches!(t.toggle(from, 40.0)[..], [Effect::ShowFlyout]));
+    }
+
+    #[test]
+    fn clicks_have_the_form_the_program_knows() {
+        let at = POINT { x: -2, y: 5 };
+        assert_eq!(click_messages(0, 7, WM_LBUTTONUP, at), [(7, WM_LBUTTONDOWN as isize), (7, WM_LBUTTONUP as isize)]);
+        assert_eq!(click_messages(3, 7, WM_RBUTTONUP, at).last(), Some(&(7, WM_CONTEXTMENU as isize)));
+        let new = click_messages(4, 7, WM_LBUTTONUP, at);
+        assert_eq!(new.last(), Some(&(0x0005_FFFE, (7 << 16 | NIN_SELECT) as isize)));
+    }
+}

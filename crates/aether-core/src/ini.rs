@@ -438,4 +438,60 @@ mod tests {
         assert_eq!(st.get("shell", "glass").as_deref(), Some("1"));
         let _ = std::fs::remove_file(&p);
     }
+
+    fn store(name: &str, bytes: &[u8]) -> IniStore {
+        let p = std::env::temp_dir().join(format!("aether_ini_{name}_{}.ini", std::process::id()));
+        std::fs::write(&p, bytes).unwrap();
+        IniStore::from_path(p)
+    }
+
+    #[test]
+    fn a_change_leaves_every_other_line_as_it_was() {
+        let before = b"\xEF\xBB\xBF; mine\r\n[Shell]\r\n Theme = dark\r\nname=caf\xE9\r\n\r\n[other]\r\ntheme=x\r\n[shell]\r\ntheme=old\r\nlast=1";
+        let st = store("lines", before);
+        assert_eq!(st.get("shell", "theme").as_deref(), Some("dark"));
+        st.set("shell", "theme", "li\r\nght").unwrap();
+        st.set("shell", "new", "2").unwrap();
+        let want = b"\xEF\xBB\xBF; mine\r\n[Shell]\r\ntheme=li  ght\r\nname=caf\xE9\r\n\r\nnew=2\r\n[other]\r\ntheme=x\r\n[shell]\r\ntheme=old\r\nlast=1\r\n";
+        assert_eq!(std::fs::read(&st.path).unwrap(), want);
+        // Deleting takes all of them, so that an older line does not come back to life.
+        st.delete("shell", "theme").unwrap();
+        assert_eq!((st.get("shell", "theme"), st.get("other", "theme").as_deref()), (None, Some("x")));
+        std::fs::remove_file(&st.path).unwrap();
+    }
+
+    #[test]
+    fn numbers_and_quotes_as_windows_reads_them() {
+        let st = store("numbers", b"[a]\na=12px\nb=-7\nc=\nd=\"quoted\"\ne=text\nf= +3 \ng=on\nh='x\n");
+        assert_eq!(["a", "b", "c", "e", "f", "z"].map(|k| st.profile_int("a", k, 5)), [12, -7, 5, 0, 3, 5]);
+        assert_eq!(st.profile_string("a", "d").as_deref(), Some("quoted"));
+        assert_eq!(st.profile_string("a", "h").as_deref(), Some("'x"));
+        assert!(st.get_bool("a", "g", false) && st.get_bool("a", "e", true) && !st.get_bool("a", "z", false));
+        std::fs::remove_file(&st.path).unwrap();
+    }
+
+    #[test]
+    fn two_writers_lose_nothing() {
+        let st = store("race", b"");
+        std::thread::scope(|s| {
+            for t in 0..4 {
+                let st = &st;
+                s.spawn(move || (0..20).for_each(|i| st.set("s", &format!("k{t}_{i}"), "1").unwrap()));
+            }
+        });
+        assert_eq!(st.entries("s").len(), 80);
+        std::fs::remove_file(&st.path).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_replaced() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let st = store("held", b"[a]\r\nb=1\r\n");
+        assert_eq!(st.get("a", "b").as_deref(), Some("1"));
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&st.path).unwrap();
+        assert!(st.set("a", "b", "2").is_err());
+        drop(held);
+        assert_eq!(std::fs::read(&st.path).unwrap(), b"[a]\r\nb=1\r\n");
+        std::fs::remove_file(&st.path).unwrap();
+    }
 }

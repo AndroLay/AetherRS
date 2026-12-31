@@ -503,11 +503,9 @@ pub fn batch_rename_plan(paths: &[PathBuf], pattern: &str) -> Result<Vec<(PathBu
         } else if pat.eq_ignore_ascii_case("upper:") {
             stem.to_uppercase()
         } else if pat.contains("{name}") || pat.contains("{n}") {
-            let mut s = pat.replace("{name}", &stem).replace("{n}", &(idx + 1).to_string());
-            if s.contains('#') {
-                s = expand(&s, idx + 1);
-            }
-            s
+            // The numbers first: a name may have a # of its own.
+            let numbered = if pat.contains('#') { expand(pat, idx + 1) } else { pat.to_string() };
+            numbered.replace("{n}", &(idx + 1).to_string()).replace("{name}", &stem)
         } else {
             expand(pat, idx + 1)
         };
@@ -516,7 +514,7 @@ pub fn batch_rename_plan(paths: &[PathBuf], pattern: &str) -> Result<Vec<(PathBu
         }
         let full_name = format!("{new_stem}{ext}");
         let parent = p.parent().unwrap_or(Path::new("")).to_path_buf();
-        let low = full_name.to_ascii_lowercase();
+        let low = full_name.to_lowercase();
         if seen.iter().any(|(d, n)| *d == parent && *n == low) {
             return Err(format!("Name collision: \"{full_name}\" would be produced twice"));
         }

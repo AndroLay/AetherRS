@@ -262,7 +262,8 @@ impl PackManifest {
     }
 }
 
-fn is_valid_pack_id(id: &str) -> bool {
+/// The id becomes the name of a folder.
+pub fn is_valid_pack_id(id: &str) -> bool {
     let bytes = id.as_bytes();
     (2..=64).contains(&bytes.len())
         && bytes[0].is_ascii_alphanumeric()

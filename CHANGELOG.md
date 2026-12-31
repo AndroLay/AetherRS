@@ -33,6 +33,8 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **Rename several files**: a `#` that belongs to a file's own name, as in `C# notes`, stays as it is.
+- **Store**: a download that breaks off is no longer taken for a whole file, a damaged list can't close the Store, and a pack with an unreadable checksum isn't installed.
 - A file with a wrong description of itself, or a program that leaves unfinished text on the clipboard, can no longer close the taskbar or Notepad.
 - Widgets made by other programs show emoji that were written as `\u` codes, and long texts from the internet are read much faster.
 - A click on the **Now Playing** widget opens the media player again.

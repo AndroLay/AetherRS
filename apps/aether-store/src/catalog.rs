@@ -142,97 +142,21 @@ pub struct RevokedList {
     pub sha256s: Vec<String>,
 }
 
+fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
 impl RevokedList {
-    /// Zero-dependency parser for `revoked.json`:
-    /// supports both `{"revoked":["pack-id", ...]}` and `{"revoked":[{"id":"...","sha256":"..."}]}`.
+    /// Reads `revoked.json`: `{"revoked":["pack-id", ...]}` and `{"revoked":[{"id":"...","sha256":"..."}]}`.
     pub fn parse(raw: &str) -> Self {
         let mut out = Self::default();
-        let Some(pos) = raw.find("\"revoked\"") else {
-            return out;
-        };
-        let rest = &raw[pos + 9..];
-        let Some(open) = rest.find('[') else {
-            return out;
-        };
-        let mut depth = 0i32;
-        let mut end = rest.len();
-        let mut in_str = false;
-        let mut esc = false;
-        for (i, b) in rest[open..].bytes().enumerate() {
-            if in_str {
-                if esc {
-                    esc = false;
-                } else if b == b'\\' {
-                    esc = true;
-                } else if b == b'"' {
-                    in_str = false;
-                }
-                continue;
+        let Ok(doc) = Json::parse(raw) else { return out };
+        for item in doc.get("revoked").and_then(Json::as_array).unwrap_or_default() {
+            let named = [item.as_str(), item.get_str("id")].into_iter().flatten();
+            for word in named.map(|w| w.trim().to_ascii_lowercase()).filter(|w| !w.is_empty()) {
+                if is_sha256(&word) { out.sha256s.push(word) } else { out.ids.push(word) }
             }
-            match b {
-                b'"' => in_str = true,
-                b'[' => depth += 1,
-                b']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = open + i + 1;
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        let arr = &rest[open + 1..end.saturating_sub(1)];
-        let bytes = arr.as_bytes();
-        let mut i = 0usize;
-        let mut pending_key: Option<String> = None;
-        while i < bytes.len() {
-            if bytes[i] == b'"' {
-                i += 1;
-                let start = i;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                        i += 2;
-                        continue;
-                    }
-                    if bytes[i] == b'"' {
-                        break;
-                    }
-                    i += 1;
-                }
-                let tok = arr[start..i].trim().to_ascii_lowercase();
-                if i < bytes.len() {
-                    i += 1;
-                }
-                let mut j = i;
-                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                    j += 1;
-                }
-                if j < bytes.len() && bytes[j] == b':' {
-                    pending_key = Some(tok);
-                    i = j + 1;
-                    continue;
-                }
-                match pending_key.take().as_deref() {
-                    Some("sha256") => {
-                        if tok.len() == 64 && tok.bytes().all(|c| c.is_ascii_hexdigit()) {
-                            out.sha256s.push(tok);
-                        }
-                    }
-                    Some("id") | None => {
-                        if !tok.is_empty() {
-                            if tok.len() == 64 && tok.bytes().all(|c| c.is_ascii_hexdigit()) {
-                                out.sha256s.push(tok);
-                            } else {
-                                out.ids.push(tok);
-                            }
-                        }
-                    }
-                    Some(_) => {}
-                }
-            } else {
-                i += 1;
-            }
+            out.sha256s.extend(item.get_str("sha256").map(|h| h.trim().to_ascii_lowercase()).filter(|h| is_sha256(h)));
         }
         out
     }
@@ -643,7 +567,7 @@ pub fn parse_catalog_json(raw: &str) -> ParsedCatalog {
         return (packs, remotes);
     };
     for item in arr.iter().take(256) {
-        let Some(id) = item.get_str("id").filter(|s| !s.trim().is_empty()) else {
+        let Some(id) = item.get_str("id").filter(|s| aether_pack::manifest::is_valid_pack_id(s)) else {
             continue;
         };
         let name = item.get_str("name").unwrap_or(id).to_string();
@@ -760,7 +684,8 @@ fn fetch_signed_github_file(
     let prev_etag = fs::read_to_string(etag_file).ok().map(|s| s.trim().to_string());
     match https_get(ua, "raw.githubusercontent.com", 443, url_path, prev_etag.as_deref(), &[], 2 * 1024 * 1024) {
         Ok(GetResult::NotModified) if json_file.is_file() => SyncStatus::Synced,
-        Ok(GetResult::Ok { body, etag }) if !body.is_empty() => {
+        // Something that can't be read must not take the place of the list of before.
+        Ok(GetResult::Ok { body, etag }) if std::str::from_utf8(&body).is_ok_and(|t| Json::parse(t).is_ok()) => {
             let sig_opt = match https_get(ua, "raw.githubusercontent.com", 443, sig_path, None, &[], 4096) {
                 Ok(GetResult::Ok { body: sb, .. }) => String::from_utf8(sb).ok(),
                 _ => None,
@@ -783,9 +708,9 @@ fn fetch_signed_github_file(
             } else if has_embedded_keys() {
                 return SyncStatus::OfflineLocal;
             }
-            if fs::write(json_file, &body).is_ok() {
+            if aether_core::save::keep(json_file, &body) {
                 if let Some(et) = etag {
-                    let _ = fs::write(etag_file, et);
+                    aether_core::save::keep(etag_file, et);
                 }
                 SyncStatus::Synced
             } else {
@@ -815,5 +740,31 @@ mod tests {
         assert!(rl.is_revoked("COMPROMISED-PACK", None));
         assert!(rl.is_revoked("other", Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")));
         assert!(!rl.is_revoked("aether-glass", None));
+    }
+
+    #[test]
+    fn a_cut_list_only_loses_what_is_missing() {
+        let whole = r#"{"revoked":["bad", {"id":"worse\\", "sha256":"x"}, "caf\u00e9"]}"#;
+        assert!(RevokedList::parse(whole).is_revoked("bad", None));
+        for end in 0..=whole.len() {
+            RevokedList::parse(&whole[..end]);
+        }
+        assert!(RevokedList::parse(r#"{"revoked":["#).ids.is_empty());
+    }
+
+    #[test]
+    fn the_online_list_can_only_name_folders_and_our_downloads() {
+        let (packs, from) = parse_catalog_json(
+            r##"{"packs":[
+                {"id":"good-one","name":"Good","category":"dock","accent":"#102030","ini":{"dock.size":"40"},"download_url":"https://github.com/AndroLay/x","sha256":" AB "},
+                {"id":"..\\..\\evil"}, {"id":"a/b"}, {"id":""}, {"name":"no id"}, 5,
+                {"id":"elsewhere","download_url":"https://example.com/x"}
+            ]}"##,
+        );
+        assert_eq!(packs.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["good-one", "elsewhere"]);
+        assert_eq!((packs[0].nav, packs[0].accent), (StoreNav::DockStyles, (0x10, 0x20, 0x30)));
+        assert_eq!(from.len(), 1);
+        assert_eq!(from["good-one"].1.as_deref(), Some("ab"));
+        assert_eq!(parse_hex_rgb("#\u{e9}12"), (139, 92, 246));
     }
 }

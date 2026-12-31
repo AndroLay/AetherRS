@@ -107,3 +107,17 @@ pub fn winget_exit_outcome(code: u32) -> Outcome {
         c => Err(format!("The update failed (exit code 0x{c:08X})")),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_winget_says_becomes_an_answer() {
+        assert!(matches!(winget_exit_outcome(0), Ok(End::Done { restart: false })));
+        assert!(matches!(winget_exit_outcome(3010), Ok(End::Done { restart: true })));
+        assert_eq!(winget_exit_outcome(1223).err().as_deref(), Some("Cancelled"));
+        assert!(winget_exit_outcome(740).err().is_some_and(|e| e.contains("Administrator")));
+        assert!(winget_exit_outcome(0x8A15_FFFF).err().is_some_and(|e| e.contains("0x8A15FFFF")));
+    }
+}

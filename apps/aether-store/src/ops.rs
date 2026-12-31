@@ -263,7 +263,7 @@ pub fn download_and_install_remote_pack(
     };
     let tmp = std::env::temp_dir().join(format!("aether-pack-dl-{}.aetherpack", std::process::id()));
     fs::write(&tmp, &body).map_err(|e| format!("Failed to stage downloaded pack: {e}"))?;
-    if let Some(exp) = expected_sha256.filter(|s| s.len() == 64) {
+    if let Some(exp) = expected_sha256 {
         let got = hash_file(HashAlg::Sha256, &tmp).unwrap_or_default();
         if !got.eq_ignore_ascii_case(exp) {
             let _ = fs::remove_file(&tmp);
@@ -471,4 +471,21 @@ pub fn open_store_folder() {
 
 pub fn open_aether_settings() {
     aether_core::proc::run(Some(HWND::default()), &aether_core::log::exe_dir().join("aethersettings.exe"), &aether_core::proc::PLAIN);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_backup_has_no_secrets() {
+        let out = sanitize_ini("[calendar]\r\n client_secret = abc \ntheme = dark\n; note\n");
+        assert!(out.contains("client_secret=<REDACTED>\n") && !out.contains("abc"));
+        assert!(out.contains("[calendar]\n") && out.contains("theme=dark\n") && out.contains("; note\n"));
+    }
+
+    #[test]
+    fn names_stay_inside_their_quotes() {
+        assert_eq!(toml_escape("a\"b\\c\r\nd\u{7}\t"), "a\\\"b\\\\c\\nd\\t");
+    }
 }

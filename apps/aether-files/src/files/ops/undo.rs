@@ -87,14 +87,10 @@ pub(crate) fn record_transfer(is_move: bool, pairs: Vec<(PathBuf, PathBuf)>) {
     }
 }
 
-/// Consume completed transfer blocks written by `aethercopy.exe` and merge them into `UNDO_STACK`.
-pub(crate) fn ingest_copy_journal() {
-    let path = aether_shell_core::files::file_locks::undo_journal_path();
-    let Ok(text) = std::fs::read_to_string(&path) else { return };
-    let _ = std::fs::remove_file(&path);
-
+/// What a journal says, in the order of the file. Lines that make no sense are left out.
+fn read_journal(text: &str, now: u64) -> Vec<UndoRecord> {
     let mut parsed: Vec<UndoRecord> = Vec::new();
-    let mut cur_ts = now_ms();
+    let mut cur_ts = now;
     let mut cur_move: Option<bool> = None;
     let mut cur_pairs: Vec<(PathBuf, PathBuf)> = Vec::new();
 
@@ -128,7 +124,7 @@ pub(crate) fn ingest_copy_journal() {
         if let Some(rest) = line.strip_prefix("OP\t") {
             flush(&mut parsed, cur_ts, cur_move, &mut cur_pairs);
             if let Some((ts_s, kind)) = rest.split_once('\t') {
-                cur_ts = ts_s.trim().parse::<u64>().unwrap_or_else(|_| now_ms());
+                cur_ts = ts_s.trim().parse::<u64>().unwrap_or(now);
                 cur_move = match kind.trim() {
                     "move" => Some(true),
                     "copy" => Some(false),
@@ -142,7 +138,7 @@ pub(crate) fn ingest_copy_journal() {
         } else if line == "move" || line == "copy" {
             // Legacy single-block fallback format
             flush(&mut parsed, cur_ts, cur_move, &mut cur_pairs);
-            cur_ts = now_ms();
+            cur_ts = now;
             cur_move = Some(line == "move");
         } else if let Some((s, d)) = line.split_once('\t') {
             if cur_move.is_some() {
@@ -151,7 +147,16 @@ pub(crate) fn ingest_copy_journal() {
         }
     }
     flush(&mut parsed, cur_ts, cur_move, &mut cur_pairs);
+    parsed
+}
 
+/// Consume completed transfer blocks written by `aethercopy.exe` and merge them into `UNDO_STACK`.
+pub(crate) fn ingest_copy_journal() {
+    let path = aether_shell_core::files::file_locks::undo_journal_path();
+    let Ok(text) = std::fs::read_to_string(&path) else { return };
+    let _ = std::fs::remove_file(&path);
+
+    let parsed = read_journal(&text, now_ms());
     if !parsed.is_empty() {
         UNDO_STACK.with(|s| {
             let mut st = s.borrow_mut();
@@ -551,5 +556,30 @@ pub(crate) fn undo_tracked(w: &mut FmWin) -> bool {
             fm_status(w, if ok { "Undo: renamed items back" } else { "Undo rename failed" }, !ok);
             true
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn told(text: &str) -> Vec<String> {
+        let name = |p: &PathBuf| p.display().to_string();
+        read_journal(text, 9)
+            .iter()
+            .map(|r| match &r.op {
+                UndoOp::Move { pairs } => format!("{} move {}", r.at_ms, pairs.iter().map(|(a, b)| format!("{}>{}", name(a), name(b))).collect::<Vec<_>>().join(",")),
+                UndoOp::Create { created } => format!("{} copy {}", r.at_ms, created.iter().map(name).collect::<Vec<_>>().join(",")),
+                _ => "?".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_journal_of_copies_is_read() {
+        assert_eq!(told("OP\t5\tmove\nITEM\ta\tb\nITEM\tc\td\nOP\t6\tcopy\r\nITEM\te\tf\r\n"), ["5 move a>b,c>d", "6 copy f"]);
+        // The older form, a time that is no number, and lines without a sense.
+        assert_eq!(told("copy\na\tb\nOP\tx\tmove\nITEM\tc\td\n"), ["9 copy b", "9 move c>d"]);
+        assert!(told("ITEM\ta\tb\nOP\t5\tdelete\nITEM\ta\tb\nOP\t5\tmove\nOP\nITEM\tonly\n").is_empty());
     }
 }

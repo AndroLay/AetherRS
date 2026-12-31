@@ -95,3 +95,19 @@ pub fn on_app_progress(line: &str) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_plain_name_reaches_the_helper_with_more_rights() {
+        let line = |id, scope| format_elevated_app_args(42, id, false, scope);
+        assert_eq!(line("Mozilla.Firefox", "user"), Some(format!("{ARG_INSTALL_APP} 42 Mozilla.Firefox winget user")));
+        assert!(line("Mozilla.Firefox", "user --force").is_some_and(|l| l.ends_with(" winget any")));
+        assert!(format_elevated_app_args(1, "9NBLGGH4NNS1", true, "machine").is_some_and(|l| l.ends_with(" msstore machine")));
+        for id in ["", "a b", "a\" --override x", "a&calc"] {
+            assert_eq!(line(id, "user"), None, "{id}");
+        }
+    }
+}
