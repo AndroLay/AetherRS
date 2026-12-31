@@ -2,7 +2,7 @@
 //! Every `HTHUMBNAIL` is given back when its card or the window goes (zero DWM/GPU leaks).
 
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use aether_shell_rt::bar::HOT;
+use aether_shell_rt::bar::{HOT, ITEMS, IT_APP};
 use aether_shell_rt::live_cards;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::programs::APPS;
@@ -45,6 +45,19 @@ fn pointer_inside() -> bool {
         return false;
     }
     anchor.holds(&rc, pt, s(32.0), s(24.0))
+}
+
+/// Is the pointer on the button of a program with windows? Its preview takes the place of this one in a moment. Over
+/// Start, the clock, or a program that isn't running, nothing would come after it.
+fn on_program() -> bool {
+    let app = ITEMS.borrow().get(HOT.get() as usize).filter(|it| it.ty == IT_APP).map(|it| it.app);
+    app.is_some_and(|a| APPS.borrow().get(a as usize).is_some_and(|a| !a.wins.is_empty()))
+}
+
+/// Has the window of a card been closed in the meantime?
+fn card_is_gone() -> bool {
+    // SAFETY: IsWindow takes any handle and sends nothing.
+    with(|p| p.open.as_ref().is_some_and(|o| o.cards.iter().any(|c| !unsafe { IsWindow(Some(c.src)) }.as_bool())))
 }
 
 fn start_timer(h: HWND, id: usize, ms: u32) {
@@ -245,7 +258,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         }
         WM_TIMER if wp.0 == T_LEAVE => {
             let inside = pointer_inside();
-            with(|p| p.leave_tick(inside, HOT.get() >= 0))
+            if card_is_gone() {
+                with(|p| p.fit(inside))
+            } else {
+                let button = on_program();
+                with(|p| p.leave_tick(inside, button))
+            }
         }
         WM_MOUSEMOVE => {
             let (x, y) = point(lp);

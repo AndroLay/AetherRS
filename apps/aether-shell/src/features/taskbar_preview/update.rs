@@ -53,7 +53,7 @@ impl Preview {
     }
 
     /// The timer that looks whether the pointer is still here. `inside`: in the window or on the way to it; `button`: on
-    /// a button of the taskbar.
+    /// the button of a program with windows, whose preview comes next.
     pub fn leave_tick(&mut self, inside: bool, button: bool) -> Vec<Effect> {
         if inside || button { Vec::new() } else { self.close() }
     }
