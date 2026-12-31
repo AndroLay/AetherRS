@@ -22,7 +22,8 @@ pub fn register_class() {
     reg_class(w!("AetherRSShellPanel"), Some(proc), WNDCLASS_STYLES(0), true);
 }
 
-/// Start can be made wider and higher at its edges; the size is kept in `[shell] startW` and `startH`.
+/// Start can be made wider and higher at its edges; the size is kept in `[shell] startW` and `startH`, and how far that
+/// moved it from the taskbar in `startY`.
 fn start_edge_mask(h: HWND, x: i32, y: i32) -> u8 {
     if PANEL_OPEN.get() != PN_START {
         return 0;
@@ -44,9 +45,14 @@ fn start_resize_apply(h: HWND) {
     let work = crate::shell::monitors::target_monitor().work;
     let max_w = ((work.right - work.left) - s(32.0)).clamp(s(560.0), s(1120.0));
     let max_h = ((work.bottom - work.top) - s(32.0)).clamp(s(480.0), s(900.0));
-    let (nw, nh) = resize.size_at((pt.x, pt.y), (s(560.0), s(480.0)), (max_w, max_h));
+    let (nw, nh, top) = resize.size_at((pt.x, pt.y), (s(560.0), s(480.0)), (max_w, max_h));
+    with(|s| s.off = 0);
+    let home = view::place(nw, nh).1;
+    let off = top - margin() - home;
+    // Close to the taskbar it is at its usual place again.
+    with(|st| st.off = if off.abs() < s(10.0) { 0 } else { off });
     let (wx, wy, ww, wh) = view::place(nw, nh);
-    with(|s| s.up = 0);
+    with(|s| (s.up, s.off) = (0, wy - home));
     unsafe {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), wx, wy, ww, wh, SWP_NOACTIVATE);
     }
@@ -227,10 +233,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             if edges != 0 {
                 let mut pt = POINT::default();
                 let mut rc = RECT::default();
-                if GetCursorPos(&mut pt).is_ok() && GetClientRect(h, &mut rc).is_ok() {
+                if GetCursorPos(&mut pt).is_ok() && GetWindowRect(h, &mut rc).is_ok() {
                     let m2 = margin() * 2;
                     let size = ((rc.right - rc.left - m2).max(s(560.0)), (rc.bottom - rc.top - m2).max(s(480.0)));
-                    with(|st| st.resize = Some(Resize { edges, at: (pt.x, pt.y), size }));
+                    with(|st| st.resize = Some(Resize { edges, at: (pt.x, pt.y), size, top: rc.top + margin() }));
                     SetCapture(h);
                     return LRESULT(0);
                 }
@@ -272,6 +278,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                     let h_dip = (((rc.bottom - rc.top - m2) as f32) / scale).round() as i32;
                     let _ = ini_write("shell", "startW", &w_dip.clamp(560, 1120).to_string());
                     let _ = ini_write("shell", "startH", &h_dip.clamp(480, 900).to_string());
+                    let off = (with(|s| s.off) as f32 / scale).round() as i32;
+                    let _ = ini_write("shell", "startY", &off.to_string());
                 }
                 return LRESULT(0);
             }

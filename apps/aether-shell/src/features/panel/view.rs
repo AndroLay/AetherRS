@@ -24,7 +24,7 @@ fn ease() -> f32 {
 /// Start is centered in the work area; other panels are above the icon that opened them. The content's bottom = the
 /// dock's top - PAN_GAP. Gives the window's (x, y, width, height).
 pub(super) fn place(cw: i32, ch: i32) -> (i32, i32, i32, i32) {
-    let (anchor, bar, from) = with(|s| (s.anchor, s.bar, s.from));
+    let (anchor, bar, from, off) = with(|s| (s.anchor, s.bar, s.from, s.off));
     let down = from == 1;
     let pt = POINT { x: anchor, y: if down { bar + 1 } else { bar - 1 } };
     let mut mi = MONITORINFO {
@@ -41,18 +41,23 @@ pub(super) fn place(cw: i32, ch: i32) -> (i32, i32, i32, i32) {
     let gap = s(PAN_GAP as f32);
     let centered = PANEL_OPEN.get() == PN_START;
     let side = (from - 1).max(0);
+    // Start where the user put it, as a whole on the screen.
+    let moved = |r: (i32, i32, i32, i32)| {
+        let y = if centered && off != 0 { (r.1 + m + off).min(wa.bottom - gap - ch).max(wa.top + gap) - m } else { r.1 };
+        (r.0, y, r.2, r.3)
+    };
     if side != 0 {
         // Next to a taskbar that stands: level with what was clicked, and always as a whole on the screen.
         let x = if side == 1 { wa.left + gap.min(edge) } else { wa.right - gap.min(edge) - cw };
         let y = (bar - ch / 2).min(wa.bottom - edge - ch).max(wa.top + edge);
-        return (x - m, y - m, cw + 2 * m, ch + 2 * m);
+        return moved((x - m, y - m, cw + 2 * m, ch + 2 * m));
     }
     if down {
         // The bar is at the top: the panel hangs below it. The work area begins where the bar ends.
         let r = state::place_panel_rect((wa.left, wa.top, wa.right, wa.bottom), anchor, wa.bottom, (cw, ch), centered, edge, gap, m);
-        return (r.0, wa.top + gap.min(edge) - m, r.2, r.3);
+        return moved((r.0, wa.top + gap.min(edge) - m, r.2, r.3));
     }
-    state::place_panel_rect((wa.left, wa.top, wa.right, wa.bottom), anchor, bar, (cw, ch), centered, edge, gap, m)
+    moved(state::place_panel_rect((wa.left, wa.top, wa.right, wa.bottom), anchor, bar, (cw, ch), centered, edge, gap, m))
 }
 
 /// A soft shadow without a GPU blur: 4 calibrated layers (2x faster in Software D2D with identical falloff).

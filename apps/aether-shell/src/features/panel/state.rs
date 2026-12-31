@@ -15,22 +15,31 @@ pub(super) const BOTTOM: u8 = 8;
 #[derive(Clone, Copy)]
 pub(super) struct Resize {
     pub edges: u8,
-    /// Pointer and size when it began.
+    /// Pointer, size and upper edge when it began.
     pub at: (i32, i32),
     pub size: (i32, i32),
+    pub top: i32,
 }
 
 impl Resize {
-    /// The size with the pointer at `now`. `least` and `most` are width and height.
-    pub fn size_at(&self, now: (i32, i32), least: (i32, i32), most: (i32, i32)) -> (i32, i32) {
+    /// Width, height and upper edge with the pointer at `now`. `least` and `most` are width and height. The edge across
+    /// from the pulled one stays; at the least height Start moves along, so that it can be put lower or higher.
+    pub fn size_at(&self, now: (i32, i32), least: (i32, i32), most: (i32, i32)) -> (i32, i32, i32) {
         let (dx, dy) = (now.0 - self.at.0, now.1 - self.at.1);
         let (mut w, mut h) = self.size;
+        let mut top = self.top;
         // Start Menu is centered horizontally, so dragging left/right expands symmetrically by 2*dx.
         if self.edges & RIGHT != 0 { w = self.size.0 + dx * 2; }
         if self.edges & LEFT != 0 { w = self.size.0 - dx * 2; }
-        if self.edges & TOP != 0 { h = self.size.1 - dy; }
-        if self.edges & BOTTOM != 0 { h = self.size.1 + dy; }
-        (w.clamp(least.0, most.0), h.clamp(least.1, most.1))
+        if self.edges & TOP != 0 {
+            h = self.size.1 - dy;
+            top += if h < least.1 { dy } else { self.size.1 - h.min(most.1) };
+        }
+        if self.edges & BOTTOM != 0 {
+            h = self.size.1 + dy;
+            top += (h - least.1).min(0);
+        }
+        (w.clamp(least.0, most.0), h.clamp(least.1, most.1), top)
     }
 }
 
@@ -66,10 +75,12 @@ pub(super) struct State {
     /// How far the window is below its place, in pixels, while it rises.
     pub up: i32,
     pub resize: Option<Resize>,
+    /// How far the user moved Start from its place at the taskbar, in pixels; down is positive.
+    pub off: i32,
 }
 
 impl State {
-    pub const NEW: State = State { tracking: false, t: 1.0, t0: None, anchor: 0, bar: 0, from: 0, boost: false, sub_boost: false, up: 0, resize: None };
+    pub const NEW: State = State { tracking: false, t: 1.0, t0: None, anchor: 0, bar: 0, from: 0, boost: false, sub_boost: false, up: 0, resize: None, off: 0 };
 
     /// A panel opens.
     pub fn open(&mut self, anchor: i32, bar: i32, from: i32, animated: bool, now: Instant) {
@@ -149,10 +160,15 @@ mod tests {
 
     #[test]
     fn start_grows_to_both_sides_and_keeps_its_limits() {
-        let r = Resize { edges: RIGHT | TOP, at: (100, 100), size: (700, 600) };
-        assert_eq!(r.size_at((150, 80), (560, 480), (1120, 900)), (800, 620));
-        assert_eq!(r.size_at((900, 900), (560, 480), (1120, 900)), (1120, 480));
+        let r = Resize { edges: RIGHT | TOP, at: (100, 100), size: (700, 600), top: 50 };
+        assert_eq!(r.size_at((150, 80), (560, 480), (1120, 900)), (800, 620, 30));
+        assert_eq!(r.size_at((900, 900), (560, 480), (1120, 900)), (1120, 480, 850), "at the least height it moves along");
         let l = Resize { edges: LEFT, ..r };
-        assert_eq!(l.size_at((150, 80), (560, 480), (1120, 900)), (600, 600));
+        assert_eq!(l.size_at((150, 80), (560, 480), (1120, 900)), (600, 600, 50));
+        let t = Resize { edges: TOP, ..r };
+        assert_eq!(t.size_at((100, 160), (560, 480), (1120, 900)), (700, 540, 110), "the lower edge stays");
+        let b = Resize { edges: BOTTOM, ..r };
+        assert_eq!(b.size_at((100, 160), (560, 480), (1120, 900)), (700, 660, 50));
+        assert_eq!(b.size_at((100, -40), (560, 480), (1120, 900)), (700, 480, 30));
     }
 }

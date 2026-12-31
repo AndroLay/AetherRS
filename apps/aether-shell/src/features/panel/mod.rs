@@ -173,6 +173,8 @@ pub fn panel_open(id: i32, anchor_x: i32, bar_top: i32) {
     let mut ch = 0;
     contents::measure(id, &mut cw, &mut ch);
     if id == PN_START {
+        let off = aether_shell_rt::win::s(aether_shell_rt::prefs::ini_int("shell", "startY", 0) as f32);
+        with(|s| s.off = off);
         set_timer(T_NL, 10000);
         set_timer(T_NL_ICON, 300);
     }
