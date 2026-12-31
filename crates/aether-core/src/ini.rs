@@ -355,6 +355,8 @@ impl IniStore {
             }
         }
 
+        let value = |i: &usize| decode_line(&lines[*i]).split_once('=').map(|(_, v)| v.trim().to_string());
+        let before = found.first().and_then(value);
         match val {
             Some(val) => {
                 // A line break in a value would become a line of its own.
@@ -383,6 +385,7 @@ impl IniStore {
         let mut body = lines.join(&b"\r\n"[..]);
         body.extend_from_slice(b"\r\n");
         crate::save::write(&self.path, &body)?;
+        crate::ini_history::record(&self.path, section, key, before.as_deref(), val.map(str::trim));
         if let Ok(mut guard) = ini_cache().lock() {
             if let Ok(meta) = std::fs::metadata(&self.path) {
                 guard.insert(

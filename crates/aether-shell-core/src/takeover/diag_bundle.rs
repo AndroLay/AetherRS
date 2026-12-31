@@ -442,6 +442,11 @@ pub fn import_profile_zip_into(zip_path: &Path, dst_dir: &Path) -> Result<String
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_history_of_settings_knows_every_secret_word() {
+        assert!(aether_schema::SENSITIVE_KEY_WORDS.iter().all(|w| aether_core::ini_history::sounds_secret(w)));
+    }
+
     use super::*;
 
     #[test]

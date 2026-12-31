@@ -5,6 +5,7 @@ pub mod background;
 pub mod backup;
 pub mod clock;
 pub(crate) mod cost;
+pub(crate) mod history;
 pub(crate) mod crashes;
 pub mod default_apps;
 pub mod gallery;

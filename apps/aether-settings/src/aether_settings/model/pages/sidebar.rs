@@ -151,6 +151,9 @@ pub fn hub_of(page: &str) -> Option<&'static str> {
     if page == crate::aether_settings::model::cost::PAGE {
         return Some("performance");
     }
+    if page == crate::aether_settings::model::history::PAGE {
+        return Some("home");
+    }
     if page == "notch_edit" {
         return Some("notch");
     }
@@ -177,6 +180,7 @@ fn all_pages() -> Vec<Page> {
         page_input(), page_access(), page_winall(), page_net_wifi(), page_net_wifi_known(), page_net_ethernet(),
         page_net_bluetooth(), page_net_vpn(), page_net_hotspot(), page_net_proxy(), page_printers(),
         crate::aether_settings::model::crashes::page_crashes(), crate::aether_settings::model::cost::page_cost(),
+        crate::aether_settings::model::history::page_history(),
     ]
 }
 

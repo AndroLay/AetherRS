@@ -28,6 +28,7 @@ pub mod fmt;
 pub mod folders;
 pub mod hash;
 pub mod ini;
+pub mod ini_history;
 pub mod instance;
 pub mod lang;
 pub mod lazy;

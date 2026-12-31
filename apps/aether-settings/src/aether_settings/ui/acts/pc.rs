@@ -27,6 +27,22 @@ impl App {
         }
     }
 
+    /// Settings > What changed.
+    pub(crate) fn history_opened(&mut self) {
+        let items = model::history::items(&self.store, &self.pages);
+        if let Some(p) = self.pages.iter_mut().find(|p| p.id == model::history::PAGE) {
+            p.items = items;
+        }
+    }
+
+    pub(crate) fn history_undo(&mut self, at: u64) {
+        let said = model::history::put_back(&self.store, at);
+        let ok = said.is_ok();
+        self.history_opened();
+        self.rebuild();
+        self.set_status(said.unwrap_or_else(|e| e), ok);
+    }
+
     /// Settings > What AetherRS uses.
     pub(crate) fn cost_start(&mut self) {
         let said = model::cost::start();

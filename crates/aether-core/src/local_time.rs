@@ -29,6 +29,26 @@ pub fn ahead(utc: i64) -> i32 {
     if done.is_ok() { ((here - ticks) / TICKS) as i32 } else { 0 }
 }
 
+/// Date and time in the way of the chosen language.
+pub fn short(t: std::time::SystemTime) -> String {
+    use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, DATE_SHORTDATE, TIME_NOSECONDS};
+    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    let since = t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64 / 100) + 116_444_736_000_000_000;
+    let ft = FILETIME { dwLowDateTime: since as u32, dwHighDateTime: (since >> 32) as u32 };
+    let (mut utc, mut st) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    let (mut d, mut c) = ([0u16; 64], [0u16; 64]);
+    // SAFETY: local buffers and structures.
+    unsafe {
+        if FileTimeToSystemTime(&ft, &mut utc).is_err() || SystemTimeToTzSpecificLocalTime(None, &utc, &mut st).is_err() {
+            return String::new();
+        }
+        GetDateFormatEx(crate::lang::locale(), DATE_SHORTDATE, Some(&st), None, Some(&mut d), None);
+        GetTimeFormatEx(crate::lang::locale(), TIME_NOSECONDS, Some(&st), None, Some(&mut c));
+    }
+    format!("{}  {}", crate::wide::from_wide(&d), crate::wide::from_wide(&c))
+}
+
 /// What to say at this hour. The notch and Settings greet with the same words.
 pub fn greeting(hour: u16) -> &'static str {
     match hour {

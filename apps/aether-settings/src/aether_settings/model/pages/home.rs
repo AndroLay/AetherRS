@@ -40,6 +40,9 @@ pub(crate) fn page_home() -> Page {
             act(Act::ImportBackup, "Restore from backup", "From AetherRS-Backup.aether on the desktop, or a file you choose")
                 .i('\u{E777}')
                 .g("Updates & backup"),
+            act(Act::OpenPage(crate::aether_settings::model::history::PAGE), "What changed", "Every setting that changed, with a way back")
+                .i('\u{E81C}')
+                .g("Updates & backup"),
             t("shell", "emergencykey", "Emergency shortcut", "Ctrl+Alt+Shift+Backspace brings the Windows desktop back until you sign in again, even when AetherRS is stuck", true)
                 .i('\u{E7BA}')
                 .g("If something goes wrong"),

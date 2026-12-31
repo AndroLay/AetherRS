@@ -11,7 +11,7 @@
 | `default_apps`, `net_info`, `storage`, `perf_stats`, `privacy_activity`, `winlist` | what a page shows about this PC |
 | `pages/` | the rows of every page; `pages/sidebar.rs` has the order and the groups |
 | `search` | finding a row |
-| `backup`, `report`, `crashes`, `cost` | saving everything in a file, the report for a problem, what was written down about crashes, what AetherRS uses |
+| `backup`, `report`, `crashes`, `cost`, `history` | saving everything in a file, the report for a problem, what was written down about crashes, what AetherRS uses, which settings changed |
 | `actions` | what each button does |
 | `background` | the same work without a window, for the shell |
 

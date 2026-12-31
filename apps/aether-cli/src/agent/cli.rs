@@ -35,6 +35,7 @@ SHORTCUTS
   aether notify <title> [text] [--progress 0-100] [--id name]
                                                show status in the notch
   aether settings [words]                      list settings with their values
+  aether history settings                      which settings changed, when, and by which program
   aether set <name> <value>                    change one, for example: aether set shell.notchhold 1000
 
 AI AGENTS
@@ -1045,8 +1046,39 @@ fn run_diag_cli(args: &[String]) -> i32 {
 }
 
 /// `aether history [--json]` — recent privacy-safe AetherRS user actions (`71-18` / `A10`).
+fn run_settings_history(json: bool) -> i32 {
+    let ini = aether_core::ini::IniStore::new();
+    let changes = aether_core::ini_history::read(&ini);
+    let value = |v: &Option<String>| v.as_deref().map_or(Json::Null, Json::from);
+    if json {
+        let all = changes.iter().rev().map(|c| {
+            Json::obj([
+                ("time", Json::Num(c.at as f64)),
+                ("program", c.program.as_str().into()),
+                ("name", format!("{}.{}", c.section, c.key).into()),
+                ("before", value(&c.old)),
+                ("now", value(&c.new)),
+            ])
+        });
+        say(&Json::Arr(all.collect()).to_string());
+        return 0;
+    }
+    if changes.is_empty() {
+        say("No setting has changed yet.");
+    }
+    for c in changes.iter().rev() {
+        let when = aether_core::local_time::short(std::time::UNIX_EPOCH + std::time::Duration::from_secs(c.at));
+        let v = |v: &Option<String>| v.clone().unwrap_or_else(|| "(usual)".into());
+        say(&format!("{when}  {:<16} {}.{}: {} -> {}", c.program, c.section, c.key, v(&c.old), v(&c.new)));
+    }
+    0
+}
+
 fn run_history_cli(args: &[String]) -> i32 {
     let json = args.iter().any(|x| x == "--json");
+    if args.iter().any(|x| x == "settings") {
+        return run_settings_history(json);
+    }
     let items = aether_core::diag::recent_actions();
     if json {
         say(&Json::obj([("ok", Json::Bool(true)), ("actions", Json::strings(&items))]).to_string());

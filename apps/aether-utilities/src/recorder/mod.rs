@@ -11,7 +11,6 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
 
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -28,7 +27,7 @@ use aether_core::uia::Role;
 use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
 use crate::lang::keep;
-use crate::wide::{from_wide, pcw, to_wide_z};
+use crate::wide::{pcw, to_wide_z};
 use audio::{Player, Recording, Source, Trouble, Wave};
 use files::{fit, time_text, Item};
 
@@ -188,26 +187,6 @@ pub fn trouble_text(t: Trouble, kept: bool) -> (&'static str, bool) {
         Trouble::NoPcSound => ("The PC's sound couldn't be recorded. Check the output device in Windows.", false),
         Trouble::Other(_) => ("The microphone couldn't be started. Another app may be using it.", false),
     }
-}
-
-/// Date and time of a recording in the way of the chosen language.
-fn when_text(t: SystemTime) -> String {
-    use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
-    use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, DATE_SHORTDATE, TIME_NOSECONDS};
-    use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-    let since = t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64 / 100) + 116_444_736_000_000_000;
-    let ft = FILETIME { dwLowDateTime: since as u32, dwHighDateTime: (since >> 32) as u32 };
-    let (mut utc, mut st) = (SYSTEMTIME::default(), SYSTEMTIME::default());
-    let (mut d, mut c) = ([0u16; 64], [0u16; 64]);
-    // SAFETY: local buffers and structures.
-    unsafe {
-        if FileTimeToSystemTime(&ft, &mut utc).is_err() || SystemTimeToTzSpecificLocalTime(None, &utc, &mut st).is_err() {
-            return String::new();
-        }
-        GetDateFormatEx(crate::lang::locale(), DATE_SHORTDATE, Some(&st), None, Some(&mut d), None);
-        GetTimeFormatEx(crate::lang::locale(), TIME_NOSECONDS, Some(&st), None, Some(&mut c));
-    }
-    format!("{}  {}", from_wide(&d), from_wide(&c))
 }
 
 impl App {
@@ -535,7 +514,7 @@ impl App {
                 c.fill(rc(r.left + 1.0, y + 19.0, r.left + 4.0, y + ROW_H - 19.0), 1.5, self.accent());
             }
             c.text(keep(&it.name), &self.fonts.body, rc(r.left + 14.0, y + 9.0, r.right - 10.0, y + 29.0), text);
-            c.text(keep(&when_text(it.when)), &self.fonts.small, rc(r.left + 14.0, y + 30.0, r.right - 64.0, y + 48.0), sub);
+            c.text(keep(&aether_core::local_time::short(it.when)), &self.fonts.small, rc(r.left + 14.0, y + 30.0, r.right - 64.0, y + 48.0), sub);
             if let Some(s) = it.seconds {
                 let t = time_text(s);
                 let w = c.text_w(&t, &self.fonts.small);
@@ -666,7 +645,7 @@ impl App {
             x -= 42.0;
         }
         c.text(keep(&it.name), &self.fonts.title, rc(l, top, x + 10.0, top + 30.0), text);
-        c.text(keep(&when_text(it.when)), &self.fonts.small, rc(l, top + 32.0, x + 10.0, top + 50.0), sub);
+        c.text(keep(&aether_core::local_time::short(it.when)), &self.fonts.small, rc(l, top + 32.0, x + 10.0, top + 50.0), sub);
         // Picture of the sound; a click goes there.
         let (total, pos) = (self.total(), self.position());
         let area = rc(l, top + 74.0, r, (self.ht - 150.0).max(top + 124.0));
