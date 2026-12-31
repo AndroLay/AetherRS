@@ -174,7 +174,7 @@ fn tasks_shown(c: &Cx) -> Vec<Task> {
     if !c.preview || !list.is_empty() {
         return list;
     }
-    [("Review 0.8.0-dev binary sizes", true, 0), ("Refine widget tokens", false, 45), ("Verify multi-monitor DPI scaling", false, 0), ("Test Safe Mode watchdog trigger", false, 0), ("Update the release notes", false, 0)]
+    [("Water the plants", true, 0), ("Call the dentist", false, 45), ("Pay the electricity bill", false, 0), ("Buy a birthday present", false, 0), ("Back up the photos", false, 0)]
         .into_iter()
         .map(|(t, done, minutes)| Task { title: t.to_string(), done, minutes, ..Default::default() })
         .collect()
