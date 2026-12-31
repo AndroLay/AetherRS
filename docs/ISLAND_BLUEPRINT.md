@@ -1,5 +1,8 @@
 # Aether Island for Windows — Product & Technical Blueprint
 
+> This page is a plan, not a list of what works today. In 0.8.0 the notch shows media, notifications, timers, the calendar,
+> notes, downloads, and cards from scripts. The [pipe protocol](#local-named-pipe-protocol-v2--hardened) below is in the code.
+
 This specification defines how AetherRS evolves its native top-edge **Notch** (`crates/aether-shell-rt/src/notch`) into **Aether Island** — an original, system-level **Windows Floating Activity Hub** that stays **100% native Rust, ultra-lightweight (<15 MB RAM, ~0% idle CPU), and modular**.
 
 Designed from the ground up for Windows desktops and laptops, Aether Island integrates directly with Win32, Direct2D, WinRT, local Named Pipe IPC (`\\.\pipe\aether-island`), hardware telemetry, and developer/automation workflows.
@@ -8,7 +11,7 @@ Designed from the ground up for Windows desktops and laptops, Aether Island inte
 
 ## Design Principles
 
-1. **Lightweight:** Native Rust + Direct2D/DirectWrite only (no WebView2/Electron). Strictly bounded memory and automatic working-set trim.
+1. **Lightweight:** Native Rust + Direct2D/DirectWrite only (no WebView2/Electron). Strictly bounded memory.
 2. **Event-Driven:** Never poll all sensors or apps every few milliseconds. Subscribe to OS events (`GSMTC`, `WM_TIMECHANGE`, `AudioEndpointVolume`, Registry change notifications, Named Pipe messages) and wake timers only when an active deadline exists (`ActivityManager::next_deadline_ms()`).
 3. **Native Integration:** Use official Windows APIs (`GlobalSystemMediaTransportControlsSession`, `UserNotificationListener`, `CapabilityAccessManager`, `DXGI`/`PDH`) instead of fragile UI scraping.
 4. **Graceful Degradation:** If a sensor (e.g., vendor CPU temp or fan speed) or app integration is unavailable, hide that field cleanly — never show fake numbers.

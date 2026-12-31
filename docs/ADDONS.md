@@ -9,13 +9,13 @@ AetherRS add-ons are **100% out-of-process**. No third-party DLL or code is ever
 | Stage | Kind | Default | Capabilities |
 | --- | --- | --- | --- |
 | **Stage 1 (Default)** | `"kind": "data"` | Enabled | Global Themes, Icon Themes, Cursor Themes, Sound Themes, Widget Presets, and `"If X, then Y"` Automation Rules (`rules.json`). Zero executable code. |
-| **Stage 2 (Opt-in)** | `"kind": "program"` | **Off by default** | External processes communicating over local named pipes (`\\.\pipe\aether-widgets`, `\\.\pipe\aether-island`) with explicit permission scopes, Win32 Job Object RAM/CPU caps, and optional AppContainer containment. See [ADDON_SANDBOX.md](ADDON_SANDBOX.md). |
+| **Stage 2 (Opt-in)** | `"kind": "program"` | **Off by default** | External processes communicating over local named pipes (`\\.\pipe\aether-widgets`, `\\.\pipe\aether-island`) with explicit permission scopes. They run with the rights of your account: limits for memory and processor time, and an AppContainer, are researched but not used yet. See [ADDON_SANDBOX.md](ADDON_SANDBOX.md). |
 
 ### Built-in Safety Net (`X10`)
 - **Rate limit:** > 60 IPC messages per 10 seconds are dropped.
 - **Circuit breaker:** 3 malformed payloads or errors within 5 minutes automatically disables the offending add-on and notifies the user.
-- **Resource limits:** External add-on processes launched by AetherRS are constrained via Win32 Job Objects (RAM + CPU hard caps).
-- **Safe Mode:** Start `aethershell.exe --safe-mode` or toggle **Settings > Personalization > Store & Add-ons > Add-ons Safe Mode** to pause all external add-ons instantly.
+- **Resource limits:** none yet. A program add-on can use as much memory and processor time as any other program. The code for limits exists (`apply_addon_job_limits`) but nothing calls it in 0.8.0.
+- **Safe Mode:** Start `aethershell.exe --safe-mode` or toggle **Settings > Apps > Store & Add-ons > Add-ons Safe Mode** to pause all external add-ons instantly.
 
 ---
 

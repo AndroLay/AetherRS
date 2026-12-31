@@ -1,6 +1,6 @@
 //! AetherRS's resource guard: sets EcoQoS, memory priority and GPU priority of background processes when many
 //! programs are open. No administrator rights: only this account's processes are changed; Windows refuses system
-//! processes and they are skipped. Log: Documents\optimasi-backup\governor-log.txt
+//! processes and they are skipped. Log: `logs\governor.log` in the program folder.
 //! Usage: aethergov.exe [status|scan|test|apply|restore|run|install|uninstall]. `run --hidden` is what the sign-in
 //! task uses (it hides the console window).
 

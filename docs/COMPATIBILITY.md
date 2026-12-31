@@ -14,7 +14,8 @@ lists who answers. Numbers were recorded on Windows 11, build 26300; check them 
 | Windows apps (Settings, Store, Security) | the immersive shell inside Explorer | `features/windows_compat/store_host.rs`; `features/windows_compat/store_watch.rs` for launches by other programs |
 | Microsoft sign-in, choosing an account, pairing, sharing | `CLSID_ImmersiveShell`, service `faacf24c-…` (`IModalExperienceManager`) | `features/windows_compat/immersive.rs` starts the hidden Explorer and hands its service over |
 | Opening folders | Explorer window | `files/takeover.rs` |
-| Startup apps, RunOnce, Store startup tasks | Explorer at sign-in | Explorer itself runs for the first 20 s (`aetherboot --switch --login`) |
+| Virtual desktops and wallpaper of other programs (`IVirtualDesktopManager`, `IDesktopWallpaper`) | COM objects registered by the desktop | `features/windows_compat/virtual_desktops.rs`, `features/windows_compat/wallpaper.rs` |
+| Startup apps, RunOnce, Store startup tasks | Explorer at sign-in | Explorer itself, which runs beside AetherRS until they are open (`aetherboot --switch --login`) |
 
 `ITaskbarList` messages (WPARAM = window): `WM_USER+64` progress, LPARAM 0..0xFFFF; `WM_USER+65` state (`TBPF_*`);
 `WM_USER+79` badge icon; the shell hook message with WPARAM 1 or 2 = `AddTab`, `DeleteTab`. A program begins after it
@@ -38,7 +39,6 @@ nobody is at the PC).
 ## Not answered
 
 - Preview buttons (`ThumbBarAddButtons`), tab previews and preview clips: calls succeed, nothing is shown.
-- `IVirtualDesktopManager`: not registered without Explorer; programs treat it as "one desktop".
 - Desk bands and programs that change Explorer's own windows.
 
 ## Updates
@@ -57,4 +57,4 @@ nobody is at the PC).
 - `updates/pending.rs`: an update waits for a restart when `...\WindowsUpdate\Auto Update\RebootRequired` exists or
   `...\WindowsUpdate\Orchestrator\ShutdownFlyoutOptions` is not 0. The power menu then uses `SHUTDOWN_INSTALL_UPDATES`.
 
-Tests: `cargo test --test compat`. The ignored ones touch the signed-in session or the internet; run them by name.
+Tests: `cargo test -p aether-integration-tests --test suite compat`. The ignored ones touch the signed-in session or the internet; run them by name.

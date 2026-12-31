@@ -6,7 +6,7 @@ Every language is one text file in [`lang/`](../lang). You need a text editor, n
 
 1. Open the AetherRS folder: press `Win+R` and enter `%LOCALAPPDATA%\AetherRS\lang`.
 2. Change a line in a file, for example `de.txt`, and save it.
-3. In **Settings > Appearance**, choose another language and then yours again.
+3. In **Settings > Colors & appearance**, choose another language and then yours again.
 
 For a new language, copy an existing file and name it after the language: `fr.txt`, `pt-BR.txt`, `zh-CN.txt`. The first
 line is the name shown in Settings, written in that language:

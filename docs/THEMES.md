@@ -6,7 +6,7 @@ never start a program or change how Windows works.
 
 ## Without writing anything
 
-1. Set everything as you like it in **Settings > Appearance**, **Taskbar**, **Notch**, and **Widgets**.
+1. Set everything as you like it in **Settings > Colors & appearance**, **Taskbar**, **Notch**, and **Widgets**.
 2. Open **Settings > Themes** and choose **Save my look**. You decide whether your wallpaper is included.
 3. If you use icons or pointers of a theme, they are saved with it in one `.aetherpack` file, together with the notes about
    who made them. Look into its `license.txt` before you pass it on.
@@ -27,7 +27,7 @@ For notifications and volume a theme may set `shell.notifstyle` (`0` in the notc
 `shell.hudstyle` (`0` in the notch, `1` bar, `2` upright at the side, `3` large square), and `shell.poplook` (`0` glass, `1` solid, `2` accent color). How long cards stay
 (`shell.notifsecs`) is a habit of yours and never part of a theme.
 
-**Day and night.** Settings > Appearance > Change by day and night switches between light and dark, or between two themes,
+**Day and night.** Settings > Colors & appearance > Change by day and night switches between light and dark, or between two themes,
 by the clock or by the sun.
 
 ## The file
@@ -71,7 +71,7 @@ changed by hand is left alone unless they tick *Notch* when they use the theme.
 | `shell.tbopacity`, `shell.notchopacity` | Percent |
 | `files.surface`, `files.opacity` | File Explorer's background and how much shines through |
 | `shell.corners`, `shell.barcorners` | Rounding of everything and of the taskbar, `0` to `100` |
-| `shell.barhide` | `0` never, `1` always, `2` when a window is in the way |
+| `shell.barhide` | `0` always visible, `1` hides by itself, `2` hides when a window is in the way, `3` windows can cover it |
 | `shell.bar2` | Second taskbar: `0` off, `1` top, `2` left, `3` right, `4` bottom |
 | `shell.barorder` | What is on the taskbar, in order: `start,search,tasks,apps,gap,clock` and so on |
 | `shell.notch`, `shell.widgets` | `1` or `0` |

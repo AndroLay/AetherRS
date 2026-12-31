@@ -21,7 +21,7 @@ What we know and have not solved yet. Something else? [Tell us](https://github.c
 
 - Some apps from the Microsoft Store need Windows Explorer. AetherRS starts it for them in the background, so the first one takes a few seconds.
 - Windows can start its own `ShellHost.exe` again. It uses about 6 MB and does not show anything.
-- The programs for ARM64 were never tried on a real device.
+- Windows 10 22H2 has not been tested. The programs for ARM64 were never tried on a real device.
 - Windows SmartScreen may warn about the installer, because it has no paid certificate.
 
 How to get back to the Windows desktop at any time is in [RECOVERY.md](RECOVERY.md).
