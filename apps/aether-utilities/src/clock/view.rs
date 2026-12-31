@@ -469,6 +469,7 @@ impl AppState {
         let inner = row(bar.left + 38.0, bar.top + 9.0, bar.right - 40.0, 20.0);
         if self.find.is_empty() {
             u.c.text("Type a city or a country to add it", &u.f.body, inner, u.sub);
+            u.c.text_cursor(inner.left, inner.top, inner.bottom);
         } else {
             let (caret, sel) = crate::text_edit::view(CITY_BOX, &self.find);
             let x = |at: usize| (inner.left + u.c.text_w(&self.find[..at], &u.f.body)).min(inner.right);
@@ -477,6 +478,7 @@ impl AppState {
             }
             u.c.text(crate::lang::keep(&self.find), &u.f.body, inner, u.text);
             u.c.fill(rect(x(caret), inner.top, 1.2, 17.0), 0.0, u.text);
+            u.c.text_cursor(x(caret), inner.top, inner.bottom);
             u.sign(rect(bar.right - 34.0, bar.top + 4.0, 28.0, 28.0), "\u{E711}", Hit::CityClear);
         }
         let area = Rect { top: bar.bottom + 12.0, ..area };

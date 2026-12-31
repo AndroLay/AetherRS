@@ -1435,6 +1435,7 @@ fn paint(t: &mut Term, dc: HDC) {
             let cy = top_y + t.y as i32 * t.ch;
             let b = CreateSolidBrush(rgb(th.cursor));
             if t.focused {
+                aether_core::ime::here(cx as f32, cy as f32, (cy + t.ch) as f32);
                 let bw = (t.cw / 6).max(2);
                 let r = RECT { left: cx, top: cy, right: cx + bw, bottom: cy + t.ch };
                 FillRect(mem, &r, b);

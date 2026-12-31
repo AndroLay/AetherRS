@@ -76,6 +76,9 @@ pub fn field(a: &At, y: &mut f32, i: usize, hint: &str, secret: bool) {
     hit(a, a.l, *y, a.r, b, FIELD + i as i32);
     let line = if s.is_empty() && !here { hint.to_string() } else if here { format!("{s}|") } else { s.clone() };
     let r = if s.is_empty() || !here { a.r } else { a.r - sf(90.0) };
+    if here {
+        aether_core::ime::here(a.l + sf(10.0) + aether_shell_rt::drawing::measure_text(&line, TF_S.borrow().as_ref()), *y, b);
+    }
     let ink = if s.is_empty() && !here { pal.sub } else { pal.text };
     if s.is_empty() && !here {
         text(&line, TF_S.borrow().as_ref(), a.l + sf(10.0), *y, r - sf(10.0), b, ink, 1.0);

@@ -177,6 +177,8 @@ fn head(pen: &Pen, look: &Look, p: &Palette) {
     let k = pen.0;
     glyph(0xE721, TF_GLYPH_SM.borrow().as_ref(), 26.0 * k, 55.0 * k, 8.0 * k, p.sub, 0.85);
     let inside = (40.0, 40.0, w - 18.0, 70.0);
+    let typed = if typing { aether_shell_rt::drawing::measure_text(&look.query, TF_S.borrow().as_ref()) } else { 0.0 };
+    aether_core::ime::here((inside.0 * k + typed).min(inside.2 * k), 45.0 * k, 65.0 * k);
     if typing {
         pen.text(keep(&format!("{}|", look.query)), &TF_S, inside, p.text, 1.0);
     } else {

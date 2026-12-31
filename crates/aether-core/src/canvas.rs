@@ -764,6 +764,11 @@ impl Canvas {
         }
     }
 
+    /// Says where the text cursor of the box being drawn is, for an input method (`ime`). In DIP.
+    pub fn text_cursor(&self, x: f32, top: f32, bottom: f32) {
+        crate::ime::here(x * self.scale, top * self.scale, bottom * self.scale);
+    }
+
     /// Text width in DIP.
     pub fn text_w(&self, s: &str, f: &Font) -> f32 {
         crate::glyphs::width(&f.face, &crate::lang::tr(s)).unwrap_or(0.0) / self.scale

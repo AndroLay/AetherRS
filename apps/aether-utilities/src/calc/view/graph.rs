@@ -140,6 +140,7 @@ impl AppState {
             if active {
                 let (at, sel) = crate::text_edit::view("graph", expr);
                 let x_of = |at: usize| (row.left + 66.0 + if at == 0 { 0.0 } else { c.text_w(&expr[..at], f_mode_l) }).min(row.right - 8.0);
+                c.text_cursor(x_of(at), row.top + 4.0, row.bottom - 4.0);
                 if !sel.is_empty() {
                     let r = Rect { left: x_of(sel.start), top: row.top + 4.0, right: x_of(sel.end), bottom: row.bottom - 4.0 };
                     c.fill(r, 3.0, Color { a: 0.35, ..curve_colors[i] });

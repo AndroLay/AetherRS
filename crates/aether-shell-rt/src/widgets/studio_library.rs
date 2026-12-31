@@ -113,6 +113,8 @@ pub(super) fn studio_library(pen: &Pen, r: CR) {
     pen.mid("\u{E721}", &pen.glyph, studio_box(q.left + 6.0, q.top, 22.0, 32.0), pen.ink(0.6));
     let (t, ink) = if find.is_empty() { (crate::lang::tr("Type to search").into_owned(), pen.ink(0.5)) } else { (crate::lang::keep(&find).to_string(), pen.ink(0.96)) };
     pen.words(&t, &pen.text, CR { left: q.left + 32.0, right: q.right - 8.0, ..q }, ink);
+    let end = if find.is_empty() { 0.0 } else { pen.c.text_w(&find, &pen.text) };
+    pen.c.text_cursor((q.left + 32.0 + end).min(q.right - 8.0), q.top + 6.0, q.bottom - 6.0);
     pen.hit(q, StudioHit::Search);
     y += 40.0;
 

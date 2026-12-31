@@ -5,6 +5,7 @@
 //! * `key`, `typed` and `view` are for the boxes AetherRS draws itself. The cursor and the selection live here;
 //!   the box only keeps its text. One box per thread has the keyboard at a time, so one state is enough: `id`
 //!   names the box, and when another box or another text comes along, the cursor starts at its end.
+//!   Such a box also says with `ime::here` where its cursor is.
 
 use std::cell::RefCell;
 use std::ops::Range;
@@ -328,6 +329,9 @@ unsafe extern "system" fn on_message(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
         if code == HC_ACTION as i32 && wp.0 as u32 == PM_REMOVE.0 {
             let m = &mut *(lp.0 as *mut MSG);
             let vk = m.wParam.0 as u16;
+            if m.message == WM_KEYDOWN && vk == crate::ime::PROCESS_KEY {
+                crate::ime::place(m.hwnd);
+            }
             if m.message == WM_KEYDOWN && matches!(vk, 0x41 | BACK | DELETE) && down(0x11) && !down(0x12) && !down(0x10) {
                 let mut cls = [0u16; 8];
                 let n = GetClassNameW(m.hwnd, &mut cls);

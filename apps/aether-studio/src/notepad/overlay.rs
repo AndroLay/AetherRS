@@ -450,6 +450,8 @@ impl App {
             let ir = R::new(panel.l + pad, panel.t + pad, panel.r - pad, panel.t + pad + input_h - px(dpi, 6));
             let (txt, col) = if ov.query.is_empty() { (placeholder(ov.kind), th.muted) } else { (ov.query.as_str(), th.text) };
             cx.cv.text_box(f, ir, txt, col, LEFT_VC);
+            let end = if ov.query.is_empty() { 0 } else { cx.cv.width(f, &ov.query) };
+            aether_core::ime::here((ir.l + end).min(ir.r) as f32, ir.t as f32, ir.b as f32);
         }
 
         let top = panel.t + pad + input_h;

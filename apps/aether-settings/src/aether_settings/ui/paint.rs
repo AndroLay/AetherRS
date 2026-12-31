@@ -312,6 +312,9 @@ impl App {
             if !self.search.is_empty() {
                 self.text(&self.search, &self.fonts.body, tx, p.text);
             }
+            if self.caret_on {
+                aether_core::ime::here(x_of(caret).min(tx.right) * self.scale, (sr.top + 8.0) * self.scale, (sr.bottom - 8.0) * self.scale);
+            }
             if self.caret_on && self.caret_vis && sel.is_empty() {
                 let cx = x_of(caret).min(tx.right) + 1.0;
                 self.line(cx, sr.top + 10.0, cx, sr.bottom - 10.0, p.text, 1.0);

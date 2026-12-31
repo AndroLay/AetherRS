@@ -222,6 +222,7 @@ fn layout_rows(x: f32, t: f32, r: f32) -> f32 {
         let (save, cancel) = (w("Save"), w("Cancel"));
         let to = r - save - cancel - sf(12.0);
         bt_card(x, y, to, y + sf(ROW), sf(8.0), &p.chip, &p.accent, 1.0);
+        aether_core::ime::here(x + sf(10.0) + measure_text(&typed, TF_XS.borrow().as_ref()), y, y + sf(ROW));
         text(keep(&typed), TF_XS.borrow().as_ref(), x + sf(10.0), y, to - sf(6.0), y + sf(ROW), p.text, 1.0);
         nt_button(r - save - cancel - sf(6.0), y, r - cancel - sf(6.0), y + sf(ROW), "Save", NI_EDIT_RENAME, true);
         nt_button(r - cancel, y, r, y + sf(ROW), "Cancel", NI_EDIT_MAIN, false);

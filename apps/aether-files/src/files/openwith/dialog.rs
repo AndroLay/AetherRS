@@ -407,6 +407,7 @@ impl DlgState {
             let (caret, sel) = crate::text_edit::view("openwith", &self.filter);
             let (x0, x1) = (sr.left + 32.0, sr.right - 32.0);
             let x_of = |at: usize| (x0 + if at == 0 { 0.0 } else { c.text_w(&self.filter[..at], &f_file) }).min(x1);
+            c.text_cursor(x_of(caret), sr.top + 5.0, sr.bottom - 5.0);
             if sel.is_empty() {
                 c.line(x_of(caret) + 0.5, sr.top + 7.0, x_of(caret) + 0.5, sr.bottom - 7.0, text, 1.0);
             } else {

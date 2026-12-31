@@ -245,6 +245,7 @@ impl App {
         } else {
             self.text(crate::lang::keep(&pk.q), &self.fonts.body, tx, p.text);
         }
+        aether_core::ime::here(x_of(caret).min(tx.right) * self.scale, (tx.top + 9.0) * self.scale, (tx.bottom - 9.0) * self.scale);
         if sel.is_empty() {
             let cx = x_of(caret).min(tx.right) + 1.0;
             self.line(cx, tx.top + 11.0, cx, tx.bottom - 11.0, p.text, 1.0);

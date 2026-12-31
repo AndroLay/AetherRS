@@ -316,6 +316,7 @@ pub(super) fn ov_render() {
                     set_color(c.accent, 1.0);
                     ov_outline(&rrb, sf(1.5));
                     let edit_txt = format!("{}|", lists().rename_text.borrow());
+                    aether_core::ime::here(bx_l + sf(6.0) + aether_shell_rt::drawing::measure_text(&edit_txt, TF_S.borrow().as_ref()), bx_t, bx_b);
                     text(
                         crate::lang::keep(&edit_txt),
                         TF_S.borrow().as_ref(),

@@ -132,6 +132,7 @@ pub(super) fn gallery_draw(rt: &ID2D1DCRenderTarget, fw: f32, fh: f32) {
     }
     glyph(0xE721, TF_GLYPH_SM.borrow().as_ref(), s.left + sf(16.0), (s.top + s.bottom) / 2.0, sf(8.0), pal.sub, 1.0);
     let sr = rf(s.left + sf(32.0), s.top, s.right - sf(8.0), s.bottom);
+    aether_core::ime::here(sr.left, sr.top, sr.bottom);
     if find.is_empty() {
         t("Type to search", 12.0, REG, Al::L, sr, pal.sub);
     } else {

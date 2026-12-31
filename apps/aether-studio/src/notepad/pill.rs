@@ -78,6 +78,9 @@ fn field(cx: &mut Ctx, f: HFONT, r: R, id: &'static str, text: &str, on: bool, c
         cx.cv.fill(R::new(a, r.t + px(dpi, 5), b, r.b - px(dpi, 5)), th.sel);
     }
     cx.cv.text_box(f, inner, text, th.text, LEFT_VC | ELLIPSIS);
+    if on {
+        aether_core::ime::here(x_of(cx, at) as f32, (r.t + px(dpi, 4)) as f32, (r.b - px(dpi, 4)) as f32);
+    }
     if on && caret && sel.is_empty() {
         let x = x_of(cx, at);
         cx.cv.fill(R::at(x, r.t + px(dpi, 6), px(dpi, 2), r.h() - px(dpi, 12)), th.accent);

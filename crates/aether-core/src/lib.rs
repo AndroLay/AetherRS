@@ -27,6 +27,7 @@ pub mod few;
 pub mod fmt;
 pub mod folders;
 pub mod hash;
+pub mod ime;
 pub mod ini;
 pub mod ini_history;
 pub mod instance;

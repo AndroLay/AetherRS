@@ -153,6 +153,8 @@ impl AppState {
         if find.right - find.left > 90.0 && self.disk.view != View::Boxes {
             c.stroke(find, 6.0, look.hot, 1.0);
             let inner = Rect { left: find.left + 10.0, top: find.top + 5.0, right: find.right - 8.0, bottom: find.bottom };
+            let end = if self.disk.filter.is_empty() { 0.0 } else { c.text_w(&self.disk.filter, &look.small) };
+            c.text_cursor((inner.left + end).min(inner.right), find.top + 4.0, find.bottom - 4.0);
             if self.disk.filter.is_empty() {
                 c.text("Type to search", &look.small, inner, sub);
             } else {

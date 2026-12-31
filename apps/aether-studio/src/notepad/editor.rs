@@ -345,6 +345,7 @@ pub fn paint(cx: &mut Ctx, doc: &mut Doc, find: &Find, r: R, m: &Metrics, caret:
         if caret && li == buf.cur.line && seg_of(v, buf.cur.col) == si {
             let cxp = ox + col_x(cv, m, line, buf.cur.col);
             cv.fill(R::at(cxp, y, 2, m.lh), th.accent);
+            aether_core::ime::here(cxp as f32, y as f32, (y + m.lh) as f32);
         }
         true
     });

@@ -165,6 +165,8 @@ impl<'a> Ui<'a> {
         self.c.stroke(r, 6.0, self.line, 1.0);
         self.c.text("\u{E721}", &self.icon, Rect { right: left + 28.0, ..r }, self.sub);
         let inside = Rect { left: left + 30.0, top: y + 5.0, right: right - 8.0, bottom: y + 28.0 };
+        let end = if self.typed.is_empty() { 0.0 } else { self.c.text_w(keep(&self.typed), &self.body) };
+        self.c.text_cursor((inside.left + end).min(inside.right), y + 4.0, y + 24.0);
         if self.typed.is_empty() {
             self.c.text(hint, &self.body, inside, self.sub);
         } else {

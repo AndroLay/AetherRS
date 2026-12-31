@@ -554,6 +554,8 @@ fn studio_styles(rows: &mut Rows, b: &Setup) {
         let r = studio_box(rows.x0, rows.y, wide, 32.0);
         pen.c.fill(r, 9.0, pen.chip);
         pen.c.stroke(r, 9.0, pen.acc(1.0), 1.4);
+        let end = if name.is_empty() { 0.0 } else { pen.c.text_w(name, &pen.text) };
+        pen.c.text_cursor((r.left + 10.0 + end).min(r.right - 8.0), r.top + 6.0, r.bottom - 6.0);
         let t = if name.is_empty() { crate::lang::tr("Name of the style").into_owned() } else { format!("{name}\u{258F}") };
         pen.words(&crate::lang::keep(&t), &pen.text, CR { left: r.left + 10.0, right: r.right - 8.0, ..r }, pen.ink(if name.is_empty() { 0.5 } else { 0.96 }));
         rows.y = pen.row(rows.x0, rows.x1, rows.y + 38.0, &[("Save", StudioHit::StyleKeep, false), ("Cancel", StudioHit::StyleNaming(false), false)]) + 14.0;

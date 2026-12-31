@@ -420,6 +420,7 @@ fn emo_paint(h: HWND) {
         };
         let title_rect = RECT { left: px(EMO_PAD + 4), top: 0, right: rc.right - px(EMO_PAD), bottom: px(EMO_HEAD) };
         emo_draw(dc, &title_text, title_rect, col.dim, DT_LEFT.0);
+        aether_core::ime::here(title_rect.left as f32, title_rect.top as f32, title_rect.bottom as f32);
         aether_core::uia::wrote(&title_text, area(title_rect));
 
         let font = emo_font(EMO_FONT_H, w!("Segoe UI Emoji"));

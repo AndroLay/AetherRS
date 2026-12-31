@@ -567,6 +567,8 @@ fn paint(cx: &mut Ctx, area: R, g: &Geo, st: &Panel, face: &str, base: i32, hove
     cx.cv.round(sb, p(6), th.editor_bg);
     cx.cv.round_frame(sb, p(6), th.line);
     let tr = R::new(sb.l + p(10), sb.t, sb.r - p(10), sb.b);
+    let end = if st.q.is_empty() { 0 } else { cx.cv.width(f, st.q) };
+    aether_core::ime::here((tr.l + end).min(tr.r) as f32, (tr.t + p(4)) as f32, (tr.b - p(4)) as f32);
     if st.q.is_empty() {
         cx.cv.text_box(f, tr, "Search settings…", th.muted, LEFT_VC);
     } else {

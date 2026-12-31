@@ -115,6 +115,11 @@ impl App {
         let ssid_hot = self.hs_field == 1;
         self.fill(ssid_r, 7.0, p.btn);
         self.stroke(ssid_r, 7.0, if ssid_hot { p.accent } else { p.line }, if ssid_hot { 1.5 } else { 1.0 });
+        if ssid_hot {
+            let end = if ssid_val.is_empty() { 0.0 } else { self.text_w(ssid_val, &self.fonts.body) };
+            let x = (ssid_r.left + 10.0 + end).min(ssid_r.right - 10.0);
+            aether_core::ime::here(x * self.scale, (ssid_r.top + 4.0) * self.scale, (ssid_r.bottom - 4.0) * self.scale);
+        }
         let ssid_disp = if ssid_hot {
             format!("{ssid_val}|")
         } else if ssid_val.is_empty() {

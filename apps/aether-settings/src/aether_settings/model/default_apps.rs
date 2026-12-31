@@ -532,6 +532,8 @@ pub fn show_default_app_picker(
             let sr = CR { left: pad, top: 74.0, right: w - pad, bottom: 108.0 };
             c.fill(sr, 10.0, card);
             c.stroke(sr, 10.0, if !st.query.is_empty() { Color { a: 0.75, ..acc } } else { border }, 1.2);
+            let end = if st.query.is_empty() { 0.0 } else { c.text_w(&st.query, &f_sub) };
+            c.text_cursor((sr.left + 34.0 + end).min(sr.right - 12.0), sr.top + 6.0, sr.bottom - 6.0);
             c.text("\u{E721}", &f_glyph, CR { left: sr.left + 12.0, top: sr.top, right: sr.left + 32.0, bottom: sr.bottom }, ink(0.55));
             if st.query.is_empty() {
                 c.text("Type to filter installed apps...", &f_sub, CR { left: sr.left + 34.0, top: sr.top, right: sr.right - 12.0, bottom: sr.bottom }, ink(0.48));
@@ -1298,6 +1300,8 @@ pub fn show_default_browser_picker(
             let sr = CR { left: pad, top: 74.0, right: w - pad, bottom: 108.0 };
             c.fill(sr, 10.0, card);
             c.stroke(sr, 10.0, if !st.query.is_empty() { Color { a: 0.75, ..acc } } else { border }, 1.2);
+            let end = if st.query.is_empty() { 0.0 } else { c.text_w(&st.query, &f_sub) };
+            c.text_cursor((sr.left + 34.0 + end).min(sr.right - 12.0), sr.top + 6.0, sr.bottom - 6.0);
             c.text("\u{E721}", &f_glyph, CR { left: sr.left + 12.0, top: sr.top, right: sr.left + 32.0, bottom: sr.bottom }, ink(0.55));
             if st.query.is_empty() {
                 c.text("Filter installed web browsers...", &f_sub, CR { left: sr.left + 34.0, top: sr.top, right: sr.right - 12.0, bottom: sr.bottom }, ink(0.48));

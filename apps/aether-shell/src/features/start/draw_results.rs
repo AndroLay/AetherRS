@@ -215,6 +215,7 @@ pub(super) fn start_query_draw(m: f32, top: f32, lx1: f32) {
     let q_len = ST_Q_LEN.get();
     let h = sf(42.0);
     if q_len == 0 {
+        aether_core::ime::here(m + sf(42.0), top + sf(12.0), top + sf(30.0));
         text(
             "Search apps, files, settings, or =math...",
             TF_B.borrow().as_ref(),
@@ -236,6 +237,7 @@ pub(super) fn start_query_draw(m: f32, top: f32, lx1: f32) {
         fill_rr(x_of(sel.start) - sf(1.0), top + sf(9.0), x_of(sel.end) + sf(1.0), top + sf(33.0), sf(4.0), p.accent, 0.45);
     }
     text(&q, TF_B.borrow().as_ref(), x, top, right, top + h, p.text, 1.0);
+    aether_core::ime::here(x_of(caret), top + sf(12.0), top + sf(30.0));
     if sel.is_empty() {
         let cx = x_of(caret) + sf(1.0);
         fill_rr(cx, top + sf(12.0), cx + sf(1.5), top + sf(30.0), 0.0, p.accent, 1.0);

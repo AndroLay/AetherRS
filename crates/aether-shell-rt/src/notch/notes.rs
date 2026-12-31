@@ -302,6 +302,7 @@ pub(super) fn nt_note_row(l: f32, t: f32, r: f32, b: f32) {
         text(msg, TF_S.borrow().as_ref(), x0 + sf(3.0), t, x1, b, mc, 1.0);
     }
     if active && caret >= 0.0 {
+        aether_core::ime::here(caret, cy - sf(8.0), cy + sf(8.0));
         fill_rr(caret, cy - sf(8.0), caret + sf(1.5), cy + sf(8.0), 0.0, p.accent_ink, 1.0);
     }
     bt_card(r - sf(60.0), cy - sf(10.0), r - sf(12.0), cy + sf(10.0), sf(6.0), &p.chip, &p.line, 1.0);

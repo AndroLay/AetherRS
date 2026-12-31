@@ -51,6 +51,8 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- Chinese, Japanese and Korean: the list of characters opens at the text cursor in the boxes AetherRS draws itself, such as
+  Start, Notepad, the terminal, Settings and the note in the notch. It used to open in a corner.
 - **Caps Lock** was shown twice while the notch was hidden, and also when its sign was switched off. *Settings > Network* now knows whether airplane mode is on.
 - **Clipboard history** (Win+V) also keeps pictures of the whole screen. They used to be left out for their size. The window speaks your language, and what you copied is never translated.
 - The clipboard history and the emoji panel have the right size on a screen with another scale.
