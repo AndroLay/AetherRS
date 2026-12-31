@@ -10,3 +10,4 @@ pub use aether_shell_core::links::agent_json as json;
 pub use aether_shell_core::links::agent_link as link;
 pub mod mcp;
 pub mod rpc;
+mod watch;

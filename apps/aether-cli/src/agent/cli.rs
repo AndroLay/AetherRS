@@ -21,6 +21,7 @@ FOLDERS AND FILES
                                                streaming Windows CNG checksum & verification
   aether wake                                  inspect what is keeping this PC awake (powercfg)
   aether pack <init|check|export> <path>       create, validate, or export declarative .aetherpack bundles
+  aether watch [window|setting|media|battery]  one line for everything that happens, until Ctrl+C
   aether cost [seconds]                        processor time and memory of every program and part
   aether diag                                  print a privacy-redacted diagnostic report for bug reports
 
@@ -257,6 +258,9 @@ pub fn main() -> i32 {
     }
     if cmd == "diag" {
         return run_diag_cli(&all[1..]);
+    }
+    if cmd == "watch" {
+        return crate::agent::watch::run(&all[1..]);
     }
     if cmd == "cost" {
         return run_cost_cli(&all[1..]);
