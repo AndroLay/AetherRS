@@ -206,6 +206,7 @@ pub fn performance_items() -> Vec<Item> {
         act(Act::PerfMetric(4), "Background processes", "Sampling system metrics\u{2026}").i('\u{E9D9}').g("Live system telemetry"),
         act(Act::PerfMetric(5), "Startup impact", "Sampling system metrics\u{2026}").i('\u{E7B5}').g("Live system telemetry"),
         act(Act::PerfMetric(6), "AetherRS resource usage", "Sampling system metrics\u{2026}").i('\u{EC4A}').g("Live system telemetry"),
+        act(Act::OpenPage(crate::aether_settings::model::cost::PAGE), "What AetherRS uses", "Processor time and memory of every program and part, counted when you ask").i('\u{E916}').g("Live system telemetry"),
         {
             let (sw, title, desc) = governor("Background app optimizer");
             live(sw, title, desc).i('\u{EC4A}').g("Background apps")

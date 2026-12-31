@@ -53,6 +53,10 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
         return LRESULT(0);
     }
 
+    if m == aether_shell_core::programs::cost::message() {
+        return LRESULT(aether_shell_core::programs::cost::answer(wp.0));
+    }
+
     let tbc_msg = WM_TASKBARCREATED.get();
     if tbc_msg != 0 && m == tbc_msg {
         return super::system_changes::explorer_started();

@@ -334,9 +334,11 @@ fn message_loop() {
         }
         unsafe {
             let _ = TranslateMessage(&msg);
+            let cost = aether_shell_core::programs::cost::begin(|| super::parts::part_of(&msg));
             let t0 = Instant::now();
             DispatchMessageW(&msg);
             let took = t0.elapsed();
+            aether_shell_core::programs::cost::end(cost);
             crate::log::note_stall(took, msg.hwnd, msg.message, msg.wParam.0);
             aether_core::trace::event(|| trace_line(&msg, took));
         }

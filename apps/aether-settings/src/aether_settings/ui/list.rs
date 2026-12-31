@@ -296,6 +296,7 @@ impl App {
                 }
             }
             model::crashes::PAGE => self.crashes_opened(),
+            model::cost::PAGE => self.cost_changed(),
             "about" => {
                 crate::about_info::refresh_async(false);
                 model::net_info::refresh_async(false);

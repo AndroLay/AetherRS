@@ -21,6 +21,7 @@ FOLDERS AND FILES
                                                streaming Windows CNG checksum & verification
   aether wake                                  inspect what is keeping this PC awake (powercfg)
   aether pack <init|check|export> <path>       create, validate, or export declarative .aetherpack bundles
+  aether cost [seconds]                        processor time and memory of every program and part
   aether diag                                  print a privacy-redacted diagnostic report for bug reports
 
 EVERY APP
@@ -255,6 +256,9 @@ pub fn main() -> i32 {
     }
     if cmd == "diag" {
         return run_diag_cli(&all[1..]);
+    }
+    if cmd == "cost" {
+        return run_cost_cli(&all[1..]);
     }
     if cmd == "locks" {
         return run_locks_cli(&all[1..]);
@@ -1085,6 +1089,54 @@ fn run_privacy_cli(args: &[String]) -> i32 {
 }
 
 /// `aether wake [--json]` — "What's Keeping My PC Awake?" diagnostics via `powercfg` (`D2` / `71-7`).
+fn run_cost_cli(args: &[String]) -> i32 {
+    use aether_shell_core::programs::cost;
+    let json = args.iter().any(|a| a == "--json");
+    let seconds = match args.iter().find(|a| *a != "--json").map(|a| a.parse::<u64>()) {
+        None => 10,
+        Some(Ok(n @ 1..=55)) => n,
+        Some(_) => {
+            eprintln!("aether cost: seconds is a number from 1 to 55");
+            return 2;
+        }
+    };
+    if !json {
+        say(&format!("Counting for {seconds} seconds..."));
+    }
+    let r = cost::measure(std::time::Duration::from_secs(seconds));
+    let ms = |d: std::time::Duration| (d.as_secs_f64() * 10_000.0).round() / 10.0;
+    let mb = |b: u64| (b as f64 / (1024.0 * 1024.0) * 10.0).round() / 10.0;
+    if json {
+        let programs = r.programs.iter().map(|p| {
+            let parts = p.parts.iter().map(|s| Json::obj([("name", s.name.as_str().into()), ("cpu_ms", Json::Num(ms(s.cpu)))])).collect();
+            Json::obj([
+                ("name", p.name.as_str().into()),
+                ("pid", Json::Num(f64::from(p.pid))),
+                ("cpu_ms", Json::Num(ms(p.cpu))),
+                ("memory_mb", Json::Num(mb(p.memory))),
+                ("parts", Json::Arr(parts)),
+            ])
+        });
+        let all = Json::obj([("seconds", Json::Num(r.took.as_secs_f64())), ("programs", Json::Arr(programs.collect()))]);
+        say(&all.to_string());
+        return 0;
+    }
+    let line = |name: &str, cpu, memory: Option<u64>| {
+        let memory = memory.map_or(String::new(), |m| format!("{:>9.1} MB", mb(m)));
+        say(&format!("{name:<36}{:>9.1} ms{:>8.2} %{memory}", ms(cpu), r.percent(cpu)));
+    };
+    say("");
+    for p in &r.programs {
+        line(&p.name, p.cpu, Some(p.memory));
+        for s in &p.parts {
+            line(&format!("  {}", s.name), s.cpu, None);
+        }
+    }
+    line("All of AetherRS", r.cpu(), Some(r.memory()));
+    say("\nPercent of one processor core. Memory is what only that program has.");
+    0
+}
+
 fn run_wake_cli(args: &[String]) -> i32 {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let json = args.iter().any(|a| a == "--json");

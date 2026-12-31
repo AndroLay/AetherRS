@@ -441,6 +441,13 @@ pub(super) unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: L
                                 }
                             }
                             "display" => drop(model::quick_state(model::LiveSwitch::Sound)),
+                            model::cost::PAGE => {
+                                if model::cost::take_new() {
+                                    a.cost_changed();
+                                    a.rebuild();
+                                    dirty = true;
+                                }
+                            }
                             "background" => {
                                 let now = model::gallery::live_text();
                                 if now != a.live_note {

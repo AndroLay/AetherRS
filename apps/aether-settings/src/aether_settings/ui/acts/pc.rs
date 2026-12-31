@@ -27,6 +27,21 @@ impl App {
         }
     }
 
+    /// Settings > What AetherRS uses.
+    pub(crate) fn cost_start(&mut self) {
+        let said = model::cost::start();
+        let ok = said.is_ok();
+        self.cost_changed();
+        self.rebuild();
+        self.set_status(said.unwrap_or_else(|e| e), ok);
+    }
+
+    pub(crate) fn cost_changed(&mut self) {
+        if let Some(p) = self.pages.iter_mut().find(|p| p.id == model::cost::PAGE) {
+            p.items = model::cost::items();
+        }
+    }
+
     pub(crate) fn about_rename_pc(&mut self) {
         let cur = crate::about_info::snapshot()
             .map(|s| s.device_name)

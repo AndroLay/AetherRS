@@ -25,6 +25,7 @@ pub mod command_line;
 pub mod crash;
 pub mod messages;
 pub mod own_windows;
+mod parts;
 pub mod run;
 pub mod settings_helper;
 pub mod shell_hook;
