@@ -14,6 +14,7 @@ use it as the example for the next one.
 | `flyout.rs` | the window with the icons: pointer, keys, clicks, waiting for a program's menu | yes |
 | `view.rs` | pictures, drawing, tooltip | yes |
 | `host.rs` | the `Shell_TrayWnd` window that programs talk to | yes |
+| `kept.rs` | the layout of the file `tray-icons.dat` | no |
 | `mod.rs` | the functions that the rest of the shell may call | |
 
 ## How an icon arrives
@@ -32,6 +33,13 @@ sequenceDiagram
     H->>E: run the effects
     E->>E: copy the picture, move and draw the flyout
 ```
+
+## Over a restart of the shell
+
+After a start the shell asks every program to register its icons again (`TaskbarCreated`). Some programs, many games among
+them, don't answer. The shell therefore writes its icons to `tray-icons.dat` when one comes or goes and when it ends. Eight
+seconds after the question, `check` puts back the icons of programs that still run (same window, same process) and have
+registered nothing. A program that answers later takes over its old icon.
 
 ## Rules here
 

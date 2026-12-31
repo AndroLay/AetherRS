@@ -1,16 +1,20 @@
 //! Carries out what `update.rs` asked for, and the work around it that needs Windows. The state is never in use while
 //! Windows is called.
 
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use aether_shell_rt::bar::FLY;
 use aether_shell_rt::prelude::*;
-use aether_shell_rt::session::WM_TASKBARCREATED;
+use aether_shell_rt::session::{DIR, WM_TASKBARCREATED};
 use aether_shell_rt::win::{s, w12_invalidate};
 use crate::features::bar_place::{opening_edge, reserved};
 use crate::shell::hooks::{apply_pills, invalidate_pills, tb};
 use crate::shell::monitors::target_monitor;
-use super::{flyout, view, with};
+use super::{flyout, kept, view, with};
 use super::state::{From, TrayIcon};
 use super::update::{Effect, Screen, Sizes};
+
+/// Milliseconds that programs get to register their icons again after a start.
+const TIME_TO_ANSWER: u64 = 8_000;
 
 pub(super) fn window_of(icon: u32) -> HWND {
     HWND(icon as usize as *mut _)
@@ -133,4 +137,54 @@ pub fn check() {
     }
     let todo = with(|t| t.sweep(alive));
     run(todo);
+    // SAFETY: a plain question.
+    let now = unsafe { GetTickCount64() };
+    let (asked, kept, new) = with(|t| (t.asked, t.kept, t.mark()));
+    if kept.is_none() && asked != 0 && now - asked > TIME_TO_ANSWER {
+        put_back();
+    } else if kept.is_some_and(|k| k != new) {
+        keep_icons();
+    }
+}
+
+fn file() -> String {
+    format!("{}\\tray-icons.dat", DIR.borrow().as_str())
+}
+
+/// Write the icons down for the next start. Not before those of the last start are back: they are still in the file.
+pub(super) fn keep_icons() {
+    let icons = with(|t| {
+        t.kept.is_some().then(|| {
+            t.kept = Some(t.mark());
+            t.icons.clone()
+        })
+    });
+    if let Some(icons) = icons {
+        let all: Vec<_> = icons.into_iter().map(|t| (t.id, t)).map(|(id, t)| (t, view::pixels(id))).collect();
+        aether_core::save::keep(file(), kept::encode(&all));
+    }
+}
+
+/// Icons of programs that still run, but did not register again after the shell started.
+fn put_back() {
+    let mut old = kept::decode(&std::fs::read(file()).unwrap_or_default());
+    old.retain(|(t, _)| alive(t) && process_of(t.hwnd) == t.pid);
+    let pictures = with(|t| t.put_back(old));
+    if !pictures.is_empty() {
+        log(&format!("tray: {} icon(s) put back", pictures.len()));
+    }
+    pictures.iter().for_each(|(id, p)| view::put_pixels(*id, p));
+    let todo = with(|t| {
+        t.kept = Some((0, 0));
+        t.changed(Vec::new())
+    });
+    run(todo);
+}
+
+/// The process that owns a window, 0 when it is gone.
+pub(super) fn process_of(hwnd: u32) -> u32 {
+    let mut pid = 0;
+    // SAFETY: only asks about a handle; pid is an output parameter.
+    unsafe { GetWindowThreadProcessId(window_of(hwnd), Some(&mut pid)) };
+    pid
 }

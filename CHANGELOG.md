@@ -83,6 +83,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **Tray icons stay after a restart of AetherRS.** Some programs, many games among them, do not add their icon again when the taskbar restarts, for example after an update. Their icons now come back by themselves while the program is running.
 - Taskbar: a running AetherRS app stays on the pinned icon of the Windows app that it replaces, instead of getting an icon of its own.
 - Taskbar: the pictures of a program's windows close when its window is closed, and when the pointer is on Start, the clock, or a program that isn't running.
 - The help under F1 names what is really there: Settings and Photos described buttons of older versions. Aether Calendar has a page of its own.

@@ -6,7 +6,7 @@ use windows::Win32::UI::Controls::{
 use aether_core::uia::{Item, Role};
 use aether_shell_rt::bar::layer_present;
 use aether_shell_rt::drawing::{MEMDC, RT, TF_SC, create_target, ensure_mem, fill_rr, offer, text};
-use aether_shell_rt::icons::{Icon, icon_from_hicon};
+use aether_shell_rt::icons::{Icon, icon_from_hicon, wic_from_pixels, wic_pixels};
 use aether_shell_rt::mica::{mica_begin, surface};
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::theme::PALETTE;
@@ -15,6 +15,7 @@ use crate::features::look::icon_tile::draw_icon_tile;
 use crate::shell::hooks::tb;
 use crate::shell::points::make_lparam;
 use crate::wide::to_wide_z;
+use super::kept::Pixels;
 use super::with;
 
 /// The picture of each icon, by its `id`. Drawing makes bitmaps for the graphics card from them, so they are apart
@@ -36,6 +37,18 @@ pub(super) fn keep_picture(id: u32, hicon: u32) {
     forget_picture(id);
     if icon.src.is_some() {
         PICTURES.borrow_mut().push((id, icon));
+    }
+}
+
+/// The picture's pixels, for the file that keeps the icons over a restart. Empty when there is none.
+pub(super) fn pixels(id: u32) -> Pixels {
+    let kept = PICTURES.borrow();
+    kept.iter().find(|p| p.0 == id).and_then(|p| wic_pixels(p.1.src.as_ref()?)).unwrap_or_default()
+}
+
+pub(super) fn put_pixels(id: u32, (w, h, px): &Pixels) {
+    if let Some(src) = wic_from_pixels(*w, *h, px) {
+        PICTURES.borrow_mut().push((id, Icon { src: Some(src), ..Icon::new() }));
     }
 }
 

@@ -4,11 +4,13 @@
 mod effects;
 mod flyout;
 mod host;
+mod kept;
 mod state;
 mod update;
 mod view;
 
 use std::cell::RefCell;
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::WindowsAndMessaging::{CS_DBLCLKS, WNDCLASS_STYLES};
 use windows::core::w;
 use aether_shell_rt::win::reg_class;
@@ -37,11 +39,14 @@ pub fn flyout_open() -> bool {
 
 /// Every program is about to register its icons again, so none is missing any more.
 pub fn icons_asked_again() {
-    with(|t| t.lost = false);
+    // SAFETY: a plain question.
+    let now = unsafe { GetTickCount64() };
+    with(|t| (t.lost, t.asked) = (false, now));
 }
 
 /// The shell ends: the icons and their pictures go. The windows are closed by then.
 pub fn forget_icons() {
+    effects::keep_icons();
     let gone = with(|t| {
         t.flyout.open = false;
         t.sweep(|_| false)

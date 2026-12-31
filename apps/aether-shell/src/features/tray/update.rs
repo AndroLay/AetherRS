@@ -121,11 +121,27 @@ impl Tray {
     }
 
     /// The icons look different: that matters only while they are on the screen.
-    fn changed(&self, mut todo: Vec<Effect>) -> Vec<Effect> {
+    pub fn changed(&self, mut todo: Vec<Effect>) -> Vec<Effect> {
         if self.flyout.open {
             todo.push(Effect::Arrange);
         }
         todo
+    }
+
+    /// Icons from before a restart of the shell. Programs that registered an icon again are left alone; the others get
+    /// theirs back. Gives the new `id` for each picture.
+    pub fn put_back<P>(&mut self, old: Vec<(TrayIcon, P)>) -> Vec<(u32, P)> {
+        let answered: Vec<u32> = self.icons.iter().map(|t| t.pid).collect();
+        let mut pictures = Vec::new();
+        for (mut t, p) in old {
+            if !answered.contains(&t.pid) && self.icons.len() < MOST_ICONS {
+                self.last_id = self.last_id.wrapping_add(1);
+                t.id = self.last_id;
+                pictures.push((t.id, p));
+                self.icons.push(t);
+            }
+        }
+        pictures
     }
 
     /// Drop the icons whose window is gone.
@@ -314,6 +330,17 @@ mod tests {
         assert_eq!(t.icons.len(), MOST_ICONS);
         assert_eq!(t.sweep(|i| i.uid % 2 == 0).len(), MOST_ICONS / 2);
         assert!(t.sweep(|_| true).is_empty());
+    }
+
+    #[test]
+    fn only_programs_that_did_not_answer_get_their_icons_back() {
+        let old = |hwnd, uid| (TrayIcon { id: 1, hwnd, uid, guid: None, pid: hwnd / 10, callback: 5, version: 4, hidden: false, tip: String::new() }, uid);
+        let mut t = Tray::new();
+        add(&mut t, 11, 1, "Mail");
+        assert_eq!(t.put_back(vec![old(12, 1), old(31, 7), old(31, 8)]), [(2, 7), (3, 8)]);
+        // It registers late after all: the same icon, not another one.
+        add(&mut t, 31, 7, "Game");
+        assert_eq!((t.icons.len(), t.icons[1].tip.as_str()), (3, "Game"));
     }
 
     #[test]

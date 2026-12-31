@@ -149,9 +149,6 @@ fn icon_message(msg: u32, data: &[u8], explorer_has_it: bool) {
         m if m == NIM_SETVERSION.0 => Kind::Version,
         _ => return,
     };
-    let mut pid = 0;
-    // SAFETY: pid is an output parameter; a bad window gives 0.
-    unsafe { GetWindowThreadProcessId(effects::window_of(n.hwnd), Some(&mut pid)) };
     // Older programs send a shorter tooltip.
     let tip_len = if data.len() >= offset_of!(NotifyIcon, state) { 128 } else { 64 };
     let change = Change {
@@ -159,7 +156,7 @@ fn icon_message(msg: u32, data: &[u8], explorer_has_it: bool) {
         hwnd: n.hwnd,
         uid: n.uid,
         guid,
-        pid,
+        pid: effects::process_of(n.hwnd),
         version: n.version,
         callback: has(NIF_MESSAGE.0, 0).then_some(n.callback),
         picture: has(NIF_ICON.0, 0).then_some(n.hicon),

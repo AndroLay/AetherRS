@@ -6,6 +6,7 @@ use windows::Win32::Foundation::RECT;
 pub const MOST_ICONS: usize = 64;
 
 /// One icon, as its program registered it. The picture is kept in `view.rs` under `id`.
+#[derive(Clone)]
 pub struct TrayIcon {
     pub id: u32,
     /// The window that gets the clicks. Handles have 32 bits in these messages, also for 64-bit programs.
@@ -63,6 +64,10 @@ pub struct Tray {
     pub last_id: u32,
     /// Another program had the tray for a while: some icons may have gone there.
     pub lost: bool,
+    /// When the programs were asked for their icons, in milliseconds since Windows started. 0 = not yet.
+    pub asked: u64,
+    /// The `mark` of what `tray-icons.dat` holds. None until the icons of the last start are back.
+    pub kept: Option<(u32, usize)>,
     pub flyout: Flyout,
 }
 
@@ -119,6 +124,8 @@ impl Tray {
             icons: Vec::new(),
             last_id: 0,
             lost: false,
+            asked: 0,
+            kept: None,
             flyout: Flyout {
                 open: false,
                 rect: RECT { left: 0, top: 0, right: 0, bottom: 0 },
@@ -132,6 +139,11 @@ impl Tray {
                 hold_front: 0,
             },
         }
+    }
+
+    /// Another value after an icon came or went.
+    pub fn mark(&self) -> (u32, usize) {
+        (self.last_id, self.icons.len())
     }
 
     /// The icon a program means: by its GUID when it gave one, else by window and number.
