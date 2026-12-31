@@ -248,7 +248,7 @@ One cohesive Settings app for both **AetherRS** and core **Windows** controls â€
 <td width="60%">
   <picture>
     <source srcset="docs/media/settings.webp" type="image/webp">
-    <img src="docs/media/settings.jpg" alt="AetherRS Settings Personalisation and Home overview" width="100%" />
+    <img src="docs/media/settings.jpg" alt="AetherRS Settings: Home, Network &amp; internet, Apps and Accessibility" width="100%" />
   </picture>
 </td>
 </tr>
@@ -280,7 +280,7 @@ Clean, fast process & performance monitor with live CPU, RAM, Disk, Network, and
 <td width="60%">
   <picture>
     <source srcset="docs/media/taskmgr.webp" type="image/webp">
-    <img src="docs/media/taskmgr.jpg" alt="AetherRS Task Manager showing processes and low memory footprint" width="100%" />
+    <img src="docs/media/taskmgr.jpg" alt="AetherRS Task Manager: processes, performance charts, startup apps and search" width="100%" />
   </picture>
 </td>
 </tr>
@@ -296,7 +296,7 @@ Snap windows cleanly with **`Win + Arrow`** keys or arrange your entire workspac
 <td width="60%">
   <picture>
     <source srcset="docs/media/windows.webp" type="image/webp">
-    <img src="docs/media/windows.jpg" alt="Side-by-side window snapping with File Explorer and Notepad" width="100%" />
+    <img src="docs/media/windows.jpg" alt="Notepad and File Explorer snapped side by side, then resized together at their shared edge" width="100%" />
   </picture>
 </td>
 </tr>
