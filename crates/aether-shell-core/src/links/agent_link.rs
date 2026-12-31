@@ -5,19 +5,15 @@
 use crate::links::agent_json::Json;
 use crate::wide::{pcw, to_wide_z};
 use std::cell::RefCell;
-use std::ffi::c_void;
 use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// COPYDATASTRUCT.dwData of a request ("AEAQ") and of its answer ("AEAR").
 pub const ASK_TAG: usize = 0x4145_4151;
 pub const ANSWER_TAG: usize = 0x4145_4152;
-/// Longest request or answer, in bytes.
-pub const MAX_BYTES: usize = 4 << 20;
 const ANSWER_CLASS: PCWSTR = w!("AetherRSAgentAnswer");
 
 thread_local! {
@@ -29,32 +25,14 @@ thread_local! {
 /// # Safety
 /// `lp` must be the LPARAM of a WM_COPYDATA being handled.
 pub unsafe fn received(lp: LPARAM, tag: usize) -> Option<String> {
-    let c = unsafe { (lp.0 as *const COPYDATASTRUCT).as_ref() }?;
-    if c.dwData != tag || c.lpData.is_null() || c.cbData as usize > MAX_BYTES {
-        return None;
-    }
-    // SAFETY: the system keeps cbData bytes at lpData readable while the message is handled.
-    let bytes = unsafe { std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize) };
+    // SAFETY: passed on to the caller; the text is copied.
+    let bytes = unsafe { aether_core::copydata::bytes(lp, tag) }?;
     std::str::from_utf8(bytes).ok().map(str::to_string)
 }
 
 /// Send `text` with `tag` to `to`; true when it was accepted.
 pub fn deliver(to: HWND, from: HWND, tag: usize, text: &str) -> bool {
-    let cds = COPYDATASTRUCT { dwData: tag, cbData: text.len() as u32, lpData: text.as_ptr() as *mut c_void };
-    let mut r = 0usize;
-    // SAFETY: cds and text live for the synchronous call; the receiver copies them.
-    let sent = unsafe {
-        SendMessageTimeoutW(
-            to,
-            WM_COPYDATA,
-            WPARAM(from.0 as usize),
-            LPARAM(&cds as *const COPYDATASTRUCT as isize),
-            SMTO_ABORTIFHUNG,
-            5000,
-            Some(&mut r),
-        )
-    };
-    sent.0 != 0 && r == 1
+    aether_core::copydata::send(to, from, tag, text.as_bytes(), 5000) == Some(1)
 }
 
 unsafe extern "system" fn answer_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {

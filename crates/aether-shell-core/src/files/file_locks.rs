@@ -237,7 +237,7 @@ pub fn show_locks_dialog(owner: windows::Win32::Foundation::HWND, path: &Path) {
     };
     if ok && pressed == 100 {
         let exe = crate::log::exe_dir().join("aethertaskmgr.exe");
-        let _ = std::process::Command::new(exe).spawn();
+        aether_core::proc::run(Some(Default::default()), &exe, &aether_core::proc::PLAIN);
     }
 }
 

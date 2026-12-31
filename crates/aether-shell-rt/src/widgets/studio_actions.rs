@@ -563,9 +563,8 @@ pub(super) fn studio_click(h: HWND, hit: StudioHit) {
             studio_repaint();
         }
         StudioHit::StyleStore => {
-            let exe = crate::log::exe_dir().join("aetherstore.exe");
             wg_set_edit_mode(false);
-            let _ = std::process::Command::new(exe).arg("--tab=dock").spawn();
+            crate::popups::open_own("aetherstore.exe", &["--tab=dock"]);
         }
         StudioHit::ToggleLeftDrawer => {
             {
@@ -662,9 +661,8 @@ pub(super) fn studio_click(h: HWND, hit: StudioHit) {
         }
         StudioHit::OpenStore => {
             wg_set_edit_mode(false);
-            let exe = crate::log::exe_dir().join("aetherstore.exe");
             let arg = if WG.shelf.section.get() == SEC_BAR { "--tab=themes" } else { "--tab=widgets" };
-            let _ = std::process::Command::new(exe).arg(arg).spawn();
+            crate::popups::open_own("aetherstore.exe", &[arg]);
         }
     }
 }

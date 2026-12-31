@@ -4,7 +4,6 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::mem::zeroed;
-use std::slice::from_raw_parts;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -12,7 +11,6 @@ use windows::Win32::Graphics::Gdi::{
     HGDIOBJ, PAINTSTRUCT,
 };
 use windows::Win32::Graphics::Dwm::DwmDefWindowProc;
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Shell::SetWindowSubclass;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -36,7 +34,6 @@ use crate::files::frames::open::{fm_bind_hwnd, fm_take_by_hwnd};
 use crate::files::state::{
     COPY_TAG, FM_TIMER_SEL, MSG_NAV_COMPLETE, MSG_NAV_FAILED,
 };
-use crate::wide::from_wide;
 use crate::files::edits::{
     EDIT_SUBCLASS_ID, enable_path_autocomplete, focus_is_autosuggest_dropdown, make_edit, path_edit_subclass,
 };
@@ -677,22 +674,9 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
 
 /// WM_COPYDATA contents from a second instance.
 fn on_copy_data(lp: LPARAM) -> LRESULT {
-    let cds = lp.0 as *const COPYDATASTRUCT;
-    if cds.is_null() {
-        return LRESULT(0);
-    }
-    // SAFETY: the system passes a valid COPYDATASTRUCT for the duration of this WM_COPYDATA.
-    let c = unsafe { &*cds };
-    if c.dwData != COPY_TAG || c.lpData.is_null() || (c.cbData as usize) < 2 {
-        return LRESULT(0);
-    }
-    let chars = (c.cbData as usize) / 2;
-    // SAFETY: lpData holds cbData bytes; chars = cbData/2 UTF-16 units inside it.
-    let units = unsafe { from_raw_parts(c.lpData as *const u16, chars) };
-    if units[chars - 1] == 0 {
-        let text = from_wide(units);
-        fm_open_from_command_line(&text);
-    }
+    // SAFETY: called while WM_COPYDATA is handled.
+    let Some(line) = (unsafe { aether_core::copydata::text(lp, COPY_TAG) }).filter(|l| !l.is_empty()) else { return LRESULT(0) };
+    fm_open_from_command_line(&line);
     LRESULT(1)
 }
 

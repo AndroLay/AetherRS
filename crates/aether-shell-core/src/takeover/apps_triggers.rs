@@ -221,7 +221,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             if let Some(name) = exe {
                 let p = dir.join(name);
                 if p.is_file() {
-                    let _ = std::process::Command::new(p).current_dir(&dir).spawn();
+                    aether_core::proc::run(Some(HWND::default()), &p, &aether_core::proc::PLAIN);
                 }
             }
             return LRESULT(0);
@@ -310,7 +310,7 @@ pub fn run() -> i32 {
     let dir = aether_core::ini::install_dir();
     let wall = dir.join("aetherwall.exe");
     if aether_core::ini::IniStore::new().get("livewall", "on").as_deref() == Some("1") && wall.is_file() {
-        let _ = std::process::Command::new(wall).spawn();
+        aether_core::proc::run(None, &wall, &aether_core::proc::PLAIN);
     }
 
     // Keep GitHub update checks & first-run onboarding working in Apps-only mode without linking `aether_settings`.

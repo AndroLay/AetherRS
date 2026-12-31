@@ -464,14 +464,8 @@ pub fn mutate_zip(zip: &Path, op: ZipMutation, zone: i32, p: &Progress) -> Resul
         }
         let top_items: Vec<PathBuf> = std::fs::read_dir(&stage)?.flatten().map(|e| e.path()).collect();
         crate::write::create(&tmp_zip, &stage, &top_items, 6, zone, p)?;
-        // Atomic replace on Windows: remove backup if any, swap safely so original survives on failure.
-        let bak = parent.join(format!(".aether-bak-{stamp}.zip"));
-        std::fs::rename(zip, &bak)?;
-        if let Err(e) = std::fs::rename(&tmp_zip, zip) {
-            let _ = std::fs::rename(&bak, zip);
-            return Err(e.into());
-        }
-        let _ = std::fs::remove_file(&bak);
+        // Windows takes the new one for the old one in a single step: when that fails the old one is still there.
+        std::fs::rename(&tmp_zip, zip)?;
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&stage);

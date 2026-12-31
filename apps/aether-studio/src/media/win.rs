@@ -10,7 +10,6 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient, UpdateWindow, ValidateRect};
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS};
@@ -288,14 +287,11 @@ fn arg_paths() -> Vec<String> {
 
 /// Hand the files to a player that is already running and bring it to the front.
 fn forward(other: HWND, paths: &[String]) {
-    // SAFETY: the buffer outlives the synchronous SendMessage.
+    if !paths.is_empty() && !aether_core::copydata::send_text(other, COPY_FILES, &paths.join("\n")) {
+        crate::log::log("media: the player that runs did not take the files");
+    }
+    // SAFETY: plain calls for a window of ours.
     unsafe {
-        if !paths.is_empty() {
-            let u: Vec<u16> = paths.join("\n").encode_utf16().collect();
-            let cds = COPYDATASTRUCT { dwData: COPY_FILES, cbData: (u.len() * 2) as u32, lpData: u.as_ptr() as *mut _ };
-            let mut res = 0usize;
-            let _ = SendMessageTimeoutW(other, WM_COPYDATA, WPARAM(0), LPARAM(&cds as *const _ as isize), SMTO_ABORTIFHUNG, 5000, Some(&mut res));
-        }
         if IsIconic(other).as_bool() {
             let _ = ShowWindow(other, SW_RESTORE);
         }
@@ -614,12 +610,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 LRESULT(0)
             }
             WM_COPYDATA => {
-                let cds = &*(lp.0 as *const COPYDATASTRUCT);
-                if cds.dwData == COPY_FILES && !cds.lpData.is_null() {
+                if let Some(list) = aether_core::copydata::text(lp, COPY_FILES) {
                     // Copy the files and open them after SendMessage returns, so the sender isn't held while
                     // folders are scanned.
-                    let u = std::slice::from_raw_parts(cds.lpData as *const u16, cds.cbData as usize / 2);
-                    let paths: Vec<String> = String::from_utf16_lossy(u).split('\n').filter(|s| !s.is_empty()).map(str::to_string).collect();
+                    let paths: Vec<String> = list.split('\n').filter(|s| !s.is_empty()).map(str::to_string).collect();
                     PENDING.with(|q| q.borrow_mut().extend(paths));
                     let _ = PostMessageW(Some(h), WM_OPEN_PENDING, WPARAM(0), LPARAM(0));
                     return LRESULT(1);

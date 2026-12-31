@@ -1,17 +1,15 @@
 //! Opening windows, the command line, shortcuts, the message loop and the entry point.
 //! GetCommandLineW comes from the windows crate (Win32_System_Environment enabled).
 
-use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::null_mut;
 use std::slice::from_raw_parts;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, WPARAM,
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND,
 };
 use windows::Win32::Graphics::Gdi::HBRUSH;
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Ole::{OleInitialize, OleUninitialize};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::{InitCommonControlsEx, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX};
@@ -19,9 +17,9 @@ use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CON
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, FindWindowExW, LoadCursorW,
-    RegisterClassExW, SendMessageW, TranslateMessage, CS_DBLCLKS, HWND_MESSAGE,
+    RegisterClassExW, TranslateMessage, CS_DBLCLKS, HWND_MESSAGE,
     IDC_ARROW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MSG, SW_SHOWNORMAL,
-    WINDOW_EX_STYLE, WM_COPYDATA, WNDCLASSEXW,
+    WINDOW_EX_STYLE, WNDCLASSEXW,
     WINDOW_STYLE,
 };
 
@@ -319,21 +317,8 @@ pub fn fm_main() -> i32 {
         let other = unsafe { FindWindowExW(Some(HWND_MESSAGE), None, pcw(&msg_cls), PCWSTR::null()) }
             .ok()
             .filter(|h| !h.0.is_null());
-        if let Some(target) = other {
-            let cds = COPYDATASTRUCT {
-                dwData: COPY_TAG,
-                cbData: (units.len() * size_of::<u16>()) as u32,
-                lpData: units.as_ptr() as *mut c_void,
-            };
-            // SAFETY: cds and units live while SendMessageW (synchronous) runs.
-            unsafe {
-                let _ = SendMessageW(
-                    target,
-                    WM_COPYDATA,
-                    Some(WPARAM(0)),
-                    Some(LPARAM(&cds as *const COPYDATASTRUCT as isize)),
-                );
-            }
+        if other.is_some_and(|target| !aether_core::copydata::send_units(target, COPY_TAG, &units)) {
+            crate::log::log("files: the File Explorer that runs did not take the request");
         }
         if let Some(h) = mutex {
             // SAFETY: h is the mutex handle created above.

@@ -496,8 +496,7 @@ pub fn toggle_live_captions() -> bool {
         let sys = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
         let path = format!(r"{sys}\System32\LiveCaptions.exe");
         if std::path::Path::new(&path).exists() {
-            let _ = Command::new(&path).spawn();
-            true
+            aether_core::proc::run(None, std::path::Path::new(&path), &aether_core::proc::PLAIN)
         } else {
             false
         }

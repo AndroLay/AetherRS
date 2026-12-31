@@ -2,9 +2,8 @@
 
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-use windows::Win32::Foundation::{HWND, LPARAM};
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SendMessageW, WM_COPYDATA};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
 use aether_core::proc::{ElevatedResult, run_elevated};
 use crate::updates::windows_update;
@@ -194,14 +193,8 @@ pub fn run_install(window: isize) -> i32 {
     let gone = || !unsafe { IsWindow(Some(HWND(window as *mut _))) }.as_bool();
     let say = |r: Report| {
         let h = HWND(window as *mut _);
-        let u: Vec<u16> = r.write().encode_utf16().collect();
-        let cds = COPYDATASTRUCT { dwData: COPY_PROGRESS, cbData: (u.len() * 2) as u32, lpData: u.as_ptr() as _ };
-        // SAFETY: u and cds live for the call. When Settings was closed, the installation goes on without it.
-        unsafe {
-            if IsWindow(Some(h)).as_bool() {
-                SendMessageW(h, WM_COPYDATA, None, Some(LPARAM(&cds as *const _ as isize)));
-            }
-        }
+        // When Settings was closed or hangs, the installation goes on without it.
+        aether_core::copydata::send_text(h, COPY_PROGRESS, &r.write());
     };
     // SAFETY: named mutex for the life of the process; the PC stays awake while this thread installs.
     unsafe {

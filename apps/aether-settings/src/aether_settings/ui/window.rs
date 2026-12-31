@@ -505,10 +505,8 @@ pub(super) unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: L
             LRESULT(0)
         }
         WM_COPYDATA => {
-            let cds = &*(lp.0 as *const COPYDATASTRUCT);
-            if cds.dwData == COPY_PAGE && !cds.lpData.is_null() {
-                let units = std::slice::from_raw_parts(cds.lpData as *const u16, cds.cbData as usize / 2);
-                let id = String::from_utf16_lossy(units);
+            use aether_core::copydata::text;
+            if let Some(id) = text(lp, COPY_PAGE) {
                 with_app(|a| {
                     if let Some(i) = a.pages.iter().position(|p| p.id.eq_ignore_ascii_case(page_id(&id))) {
                         a.set_page(i);
@@ -516,15 +514,13 @@ pub(super) unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: L
                 });
                 redraw(h);
             }
-            if cds.dwData == crate::updates::system::COPY_PROGRESS && !cds.lpData.is_null() {
-                let units = std::slice::from_raw_parts(cds.lpData as *const u16, (cds.cbData as usize / 2).min(4000));
-                crate::updates::system::on_progress(&String::from_utf16_lossy(units));
+            if let Some(line) = text(lp, crate::updates::system::COPY_PROGRESS) {
+                crate::updates::system::on_progress(&line);
                 show_on_taskbar(h);
                 redraw(h);
             }
-            if cds.dwData == crate::updates::elevated::COPY_APP_PROGRESS && !cds.lpData.is_null() {
-                let units = std::slice::from_raw_parts(cds.lpData as *const u16, (cds.cbData as usize / 2).min(4000));
-                crate::updates::elevated::on_app_progress(&String::from_utf16_lossy(units));
+            if let Some(line) = text(lp, crate::updates::elevated::COPY_APP_PROGRESS) {
+                crate::updates::elevated::on_app_progress(&line);
                 show_on_taskbar(h);
                 redraw(h);
             }
@@ -729,13 +725,11 @@ pub(super) fn run_window() {
 }
 
 pub(super) fn forward_to(prev: HWND, page: Option<&str>) {
-    // SAFETY: COPYDATA data lives for the duration of SendMessageW.
+    if let Some(id) = page {
+        aether_core::copydata::send_text(prev, COPY_PAGE, id);
+    }
+    // SAFETY: plain calls for a window of ours.
     unsafe {
-        if let Some(id) = page {
-            let u: Vec<u16> = id.encode_utf16().collect();
-            let cds = COPYDATASTRUCT { dwData: COPY_PAGE, cbData: (u.len() * 2) as u32, lpData: u.as_ptr() as _ };
-            let _ = SendMessageW(prev, WM_COPYDATA, None, Some(LPARAM(&cds as *const _ as isize)));
-        }
         if IsIconic(prev).as_bool() {
             let _ = ShowWindow(prev, SW_RESTORE);
         }

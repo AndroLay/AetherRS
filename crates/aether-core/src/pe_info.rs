@@ -243,7 +243,7 @@ pub fn wake_clock_alarms_if_any() {
             if has_enabled_alarm {
                 let exe = crate::log::exe_dir().join("aetherclock.exe");
                 if exe.is_file() {
-                    let _ = std::process::Command::new(exe).arg("--hidden").spawn();
+                    crate::proc::run(None, &exe, &["--hidden"]);
                 }
             }
         });

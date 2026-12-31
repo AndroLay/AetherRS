@@ -2,7 +2,6 @@
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, ScreenToClient, PAINTSTRUCT};
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -319,11 +318,8 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             if aether_shell_core::links::agent_link::take(hwnd, wp, lp, super::MSG_AGENT) {
                 return LRESULT(1);
             }
-            let cds = &*(lp.0 as *const COPYDATASTRUCT);
-            if cds.dwData == 1 && !cds.lpData.is_null() {
-                let s = std::slice::from_raw_parts(cds.lpData as *const u16, cds.cbData as usize / 2);
-                let p = std::path::PathBuf::from(String::from_utf16_lossy(s));
-                flow::run(hwnd, Next::Open(p));
+            if let Some(p) = aether_core::copydata::text(lp, 1).filter(|p| !p.is_empty()) {
+                flow::run(hwnd, Next::Open(p.into()));
             }
             if IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);

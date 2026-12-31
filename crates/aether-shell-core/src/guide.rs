@@ -637,7 +637,7 @@ unsafe extern "system" fn tour_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 4 => {
                     let _ = DestroyWindow(h);
                     let exe = aether_core::ini::install_dir().join("aethersettings.exe");
-                    let _ = std::process::Command::new(exe).arg("--page=guide").spawn();
+                    aether_core::proc::run(Some(HWND::default()), &exe, &["--page=guide"]);
                 }
                 d if d >= 100 => {
                     TOUR.with(|t| {

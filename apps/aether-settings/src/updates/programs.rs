@@ -1,9 +1,7 @@
 //! Updates of programs: looking, installing one after the other, pausing. `apps` and `fetch` do the work.
 
 
-use windows::Win32::Foundation::{HWND, LPARAM};
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SendMessageW, WM_COPYDATA};
+use windows::Win32::Foundation::HWND;
 
 use crate::updates::kinds::{AppUpdate, Phase, Step, Work};
 use crate::updates::{apps, fetch, kinds};
@@ -26,18 +24,8 @@ pub fn run_install_app(args: &[String]) -> i32 {
         }
         let h = HWND(window as *mut _);
         let payload = format!("{id}{SEP}{kind}{SEP}{text}");
-        let u: Vec<u16> = payload.encode_utf16().collect();
-        let cds = COPYDATASTRUCT {
-            dwData: COPY_APP_PROGRESS,
-            cbData: (u.len() * 2) as u32,
-            lpData: u.as_ptr() as _,
-        };
-        // SAFETY: `u` and `cds` live for `SendMessageW`; closed parent is ignored safely.
-        unsafe {
-            if IsWindow(Some(h)).as_bool() {
-                SendMessageW(h, WM_COPYDATA, None, Some(LPARAM(&cds as *const _ as isize)));
-            }
-        }
+        // A Settings that was closed or hangs doesn't hold up the installation.
+        aether_core::copydata::send_text(h, COPY_APP_PROGRESS, &payload);
     };
     send("w", "Installing with administrator rights\u{2026}");
     let outcome = apps::upgrade_elevated_direct(id, store, scope, &|msg| send("w", msg));

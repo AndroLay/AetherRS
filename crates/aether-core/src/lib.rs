@@ -14,6 +14,7 @@ pub mod base64;
 pub mod canvas;
 pub mod clipboard;
 pub mod com;
+pub mod copydata;
 pub mod corners;
 pub mod crypto;
 pub mod diag;

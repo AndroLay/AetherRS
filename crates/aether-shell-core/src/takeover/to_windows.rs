@@ -335,7 +335,7 @@ fn why_dialog() {
     if b == 100 {
         match report() {
             Ok(p) => {
-                let _ = std::process::Command::new("notepad.exe").arg(p).spawn();
+                aether_core::proc::run(None, std::path::Path::new("notepad.exe"), &[p]);
             }
             Err(e) => log(&format!("the report could not be written: {e}")),
         }

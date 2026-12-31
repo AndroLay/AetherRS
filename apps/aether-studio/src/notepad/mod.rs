@@ -45,9 +45,8 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{ScreenToClient, HBRUSH};
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -225,13 +224,10 @@ unsafe fn forward(target: HWND, args: &[PathBuf]) {
     let mut pid = 0u32;
     GetWindowThreadProcessId(target, Some(&mut pid));
     let _ = AllowSetForegroundWindow(pid);
-    let send = |data: usize, buf: &[u16]| {
-        let cds = COPYDATASTRUCT {
-            dwData: data,
-            cbData: (buf.len() * 2) as u32,
-            lpData: buf.as_ptr() as *mut c_void,
-        };
-        SendMessageW(target, WM_COPYDATA, Some(WPARAM(0)), Some(LPARAM(&cds as *const _ as isize)));
+    let send = |tag: usize, buf: &[u16]| {
+        if !aether_core::copydata::send_units(target, tag, buf) {
+            crate::log::log("notepad: the Notepad that runs did not take the request");
+        }
     };
     if args.is_empty() {
         send(0, &[]);
