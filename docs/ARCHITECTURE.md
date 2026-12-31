@@ -54,7 +54,7 @@ flowchart TB
 
 The repository is a pure [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html) (zero monolith code in the root) organized into a strict **3-Layer Architecture**:
 
-- **Layer 0 (`crates/aether-core`)**: low-level Win32, Direct2D/GDI canvas, DPI/HiDPI, animation scheduler, INI/registry, i18n, crash hooks, and COM/process helpers.
+- **Layer 0 (`crates/aether-core`)**: the foundation. It uses none of our other crates except the color tokens of `aether-theme`: low-level Win32, Direct2D/GDI canvas, DPI/HiDPI, animation scheduler, INI/registry, i18n, crash hooks, and COM/process helpers.
 - **Layer 1 (`crates/aether-*`)**: focused domain libraries — pure zero-Win32 `aether-schema`, `aether-index` (`AEPCIX03` list of file names, mapped and shared by all programs), `aether-shell-core` (IPC, Named Pipes, policies, headless RPC), `aether-shell-rt` (shared surface runtime for Notch/Widgets without Taskbar/Start/QS), `aether-ui`, `aether-sensors`, `aether-zip`, `aether-pack`, `aether-ocr`, `aether-http`, `aether-json`, `aether-text`, `aether-theme`, `aether-tz`, `aether-ical`, `aether-build`, and zero-dep SDKs (`aether-island-sdk`, `aether-widget-sdk`).
 - **Layer 2 (`apps/aether-*`)**: 10 independent app/cluster crates with **zero cross-cluster imports** and fast isolated compilation (`cargo check -p <cluster>`). Only `apps/aether-files` uses `panic = "unwind"` (so that a mistake in reading one file does not close the window); all other 27 production binaries compile with `panic = "abort"` (`release-abort` profile).
 
@@ -75,7 +75,7 @@ flowchart BT
         Shell["<b>aether-shell</b><br/>shell, boot, guard, gov"]
         Surfaces["<b>aether-surfaces</b><br/>island, widgets, wall"]
         Files["<b>aether-files</b><br/>(unwind-isolated)"]
-        Settings["<b>aether-settings</b><br/>settings, admin, setup"]
+        Settings["<b>aether-settings</b><br/>settings, setup"]
         Studio["<b>aether-studio</b><br/>photos, media, notepad, snip"]
         Utils["<b>aether-utilities</b><br/>taskmgr, calc, clock, search, ..."]
         Store["<b>aether-store / cli / island-ctl</b>"]
@@ -93,14 +93,17 @@ flowchart BT
 | `crates/aether-index` | Layer 1 | MFT/USN file index (`AEPCIX03`, mapped from disk) and live search ranking |
 | `crates/aether-shell-core` | Layer 1 | Hardened Named Pipe IPC, headless RPC bridge, OS policies, Quick Settings ops |
 | `crates/aether-shell-rt` | Layer 1 | Standalone-safe surface runtime (settings, drawing, Mica, Notch, Widgets) shared by `aether-surfaces` and `aether-shell` |
-| `crates/aether-ui` & SDKs | Layer 1 | Borderless Mica window chrome, ScrollArea, ThemeTokens, `aether-zip`, `aether-pack`, `aether-theme`, `aether-text`, `aether-tz`, `aether-ical`, `aether-island-sdk`, `aether-widget-sdk` |
+| `crates/aether-ui`, `aether-theme` | Layer 1 | Window frame, buttons, scrolling and color tokens that all apps share |
+| `crates/aether-zip`, `aether-pack`, `aether-ocr`, `aether-http`, `aether-json`, `aether-sensors`, `aether-text`, `aether-tz`, `aether-ical` | Layer 1 | One job each: archives, `.aetherpack` files, text in pictures, downloads, JSON, sensors, text editing, time zones, calendar files |
+| `crates/aether-island-sdk`, `aether-widget-sdk` | Layer 1 | For programs that put a card in the notch or a widget on the desktop |
+| `crates/aether-build` | Build only | Icons and version numbers of the programs, never part of one |
 | `apps/aether-shell` | Layer 2 | `aethershell`, `aetherboot`, `aetherguard` (Watchdog Safe Mode), `aethergov` |
 | `apps/aether-surfaces` | Layer 2 | Standalone `aetherisland`, `aetherwidgets`, and `aetherwall` (lossless PNG still + pause-when-covered) |
 | `apps/aether-files` | Layer 2 | `aetherfiles` (the only one with `panic = "unwind"`) |
 | `apps/aether-settings` | Layer 2 | `aethersettings`, `aethersetup` (`AETHPKG2` installer + deploy backup rotation) |
 | `apps/aether-studio` | Layer 2 | `aetherphotos`, `aethermedia`, `aethernotepad`, `aethersnip` |
 | `apps/aether-utilities` | Layer 2 | `aethertaskmgr`, `aethercleanup`, `aethertools`, `aethercalc`, `aetherclock`, `aethercalendar`, `aethercopy`, `aetherrecorder`, `aethersearch`, `aethercam`, `aethervolmixer` |
-| `apps/aether-store`, `aether-cli`, `aether-island-ctl` | Layer 2 | Declarative Store v2, headless CLI/MCP (`aether`), and Island CLI bridge |
+| `apps/aether-store`, `aether-cli`, `aether-island-ctl`, `aether-ui-demo` | Layer 2 | Declarative Store v2, headless CLI/MCP (`aether`), Island CLI bridge, and a window that shows the shared controls (for developers, not installed) |
 | `lang/` | Assets | Localization files (7 languages) |
 | `tests/suite/` | Dev-only | Unified integration test crate (`aether-integration-tests`), never linked into production binaries |
 
@@ -120,14 +123,19 @@ sequenceDiagram
     participant E as Windows' desktop
 
     W->>B: You signed in
-    alt You hold Shift
+    alt You hold Shift, or Windows is in Safe Mode
         B-->>E: Nothing happens, Windows stays
     else
-        B->>S: Start the desktop
-        S-->>B: Taskbar is ready
-        B->>E: Please close
-        E-->>B: Closed, its memory is free
-        B->>W: Open your startup programs
+        B->>S: Start beside Windows' desktop
+        S-->>B: Taskbar is on the screen
+        E->>E: Opens your startup programs
+        alt They are open
+            B->>S: Take over
+            B->>E: Please close
+            E-->>B: Closed, its memory is free
+        else They still start after a very long time
+            B-->>E: Stays beside AetherRS this time
+        end
         loop While you are signed in
             B->>S: Still answering?
         end
