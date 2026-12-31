@@ -237,6 +237,8 @@ pub(super) fn st_setting_shown(st: &StSetting) -> bool {
         "windows:Taskmgr.exe" => apps::replaces_windows(&TASKMGR),
         "windows:cleanmgr.exe" => apps::replaces_windows(&CLEANUP),
         "aethersearch.exe" => apps::enabled(&SEARCH),
+        "aethercalendar.exe" => apps::extra_on(st.uri),
+        u if u.starts_with("aethertools.exe") => apps::extra_on("aethertools.exe"),
         u if st.name.starts_with("AetherRS ") && u.ends_with(".exe") => apps::show_side_by_side_entry(u),
         _ => true,
     }

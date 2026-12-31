@@ -850,6 +850,11 @@ fn launchable_enabled(dir: &std::path::Path, exe: &str, key: Option<&str>) -> bo
     }
 }
 
+/// Aether Calendar or Daily Tools (Windows has nothing like them) is there and switched on.
+pub fn extra_on(exe: &str) -> bool {
+    LAUNCHABLE_APPS.iter().any(|a| a.0 == exe && launchable_enabled(&aether_core::ini::install_dir(), exe, a.3))
+}
+
 fn sync_app_paths(dir: &std::path::Path) {
     forget_retired();
     let set = crate::reg::set_string;
@@ -912,27 +917,18 @@ fn notify_start_menu_dir(path: &std::path::Path) {
 }
 
 /// In `Apps only` mode, Windows Start Menu is active, so populate `Start Menu\Programs\AetherRS\Apps\`
-/// with shortcuts for every enabled & installed AetherRS app. Outside `Apps only` (or on uninstall),
-/// remove that subfolder so AetherRS Start Menu stays clean with zero duplicates.
+/// with shortcuts for every enabled & installed AetherRS app. Outside `Apps only` the entries of Windows open ours, so
+/// only Aether Calendar and Daily Tools get one: Windows has no entry that could stand for them.
 fn sync_apps_only_shortcuts(dir: &std::path::Path) {
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 
     let Some(menu_dir) = apps_start_menu_dir() else { return };
-    if !apps_only_mode() {
-        if menu_dir.is_dir() {
-            let _ = std::fs::remove_dir_all(&menu_dir);
-            if let Some(parent) = menu_dir.parent() {
-                notify_start_menu_dir(parent);
-            }
-        }
-        return;
-    }
-
+    let all = apps_only_mode();
     let _ = std::fs::create_dir_all(&menu_dir);
     let init_ok = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
     for &(exe, name, desc, key) in LAUNCHABLE_APPS {
         let lnk = menu_dir.join(format!("{name}.lnk"));
-        if launchable_enabled(dir, exe, key) {
+        if (all || matches!(key, Some("calendar" | "tools"))) && launchable_enabled(dir, exe, key) {
             create_lnk(&lnk, &dir.join(exe), dir, desc);
         } else if lnk.is_file() {
             let _ = std::fs::remove_file(&lnk);
@@ -941,7 +937,9 @@ fn sync_apps_only_shortcuts(dir: &std::path::Path) {
     if init_ok {
         unsafe { CoUninitialize() };
     }
-    notify_start_menu_dir(&menu_dir);
+    // Goes only when it is empty.
+    let _ = std::fs::remove_dir(&menu_dir);
+    notify_start_menu_dir(menu_dir.parent().unwrap_or(&menu_dir));
 }
 
 fn remove_apps_only_shortcuts() {
@@ -980,7 +978,7 @@ pub fn sync() {
         launchable_enabled(&dir, "aethertools.exe", Some("tools")) as u8,
         launchable_enabled(&dir, "aethercalendar.exe", Some("calendar")) as u8
     );
-    let stamp = format!("6|{}|{}|{}", dir.display(), extra, all_state.join(","));
+    let stamp = format!("7|{}|{}|{}", dir.display(), extra, all_state.join(","));
     // The stamp alone isn't enough: another copy of AetherRS (an old folder) can overwrite the handlers later,
     // or Apps-only shortcuts may have been removed manually.
     let intact = APPS.iter().filter(|a| enabled(a)).all(|a| {

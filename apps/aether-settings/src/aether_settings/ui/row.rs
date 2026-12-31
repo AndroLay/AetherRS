@@ -37,6 +37,8 @@ impl App {
             Kind::SmartModule(ModuleId::Shell) => Some("aethershell.exe"),
             Kind::SmartModule(ModuleId::Files) => Some("aetherfiles.exe"),
             Kind::SmartModule(ModuleId::App(a)) => Some(a.aether_exe()),
+            Kind::Toggle { .. } if it.sec == "apps" && it.key == "calendar" => Some("aethercalendar.exe"),
+            Kind::Toggle { .. } if it.sec == "apps" && it.key == "tools" => Some("aethertools.exe"),
             _ => None,
         };
         if let (Some(exe), Some(cv)) = (exe, &self.cv) {
