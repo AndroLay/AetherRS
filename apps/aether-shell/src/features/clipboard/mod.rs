@@ -1,7 +1,8 @@
-//! The clipboard history (Win+V): texts, links, code and small pictures that were copied, in memory only.
+//! The clipboard history (Win+V): texts, links, code and pictures that were copied, in memory only.
 //! `README.md` in this folder says what it owns and how a message travels through it.
 
 mod effects;
+mod pack;
 mod panel;
 mod reader;
 mod state;

@@ -2,6 +2,7 @@
 //! desktop.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use aether_index::search::Word;
 
@@ -14,8 +15,14 @@ pub const MOST_PICTURES: usize = 5;
 pub const MOST_UNITS: usize = 512 * 1024;
 /// All texts that are not pinned together, in bytes.
 pub const MOST_TEXT: usize = 2 * 1024 * 1024;
-/// The largest picture that is kept, in bytes.
+/// The largest picture that is kept as it is, in bytes. A larger one is packed.
 pub const MOST_PICTURE_BYTES: usize = 2 * 1024 * 1024;
+/// The largest picture that is looked at: two screens of 3840 x 2160 side by side.
+pub const MOST_RAW_BYTES: usize = 68 * 1024 * 1024;
+/// The largest packed picture.
+pub const MOST_PACKED: usize = 4 * 1024 * 1024;
+/// All pictures together, in bytes.
+pub const MOST_PICTURES_BYTES: usize = 10 * 1024 * 1024;
 pub const MOST_QUERY: usize = 48;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -29,11 +36,18 @@ pub enum Kind {
 /// A picture as it lies on the clipboard (`CF_DIB`): a header, sometimes colours, then the pixels.
 #[derive(PartialEq, Eq, Debug)]
 pub struct Picture {
+    /// Only a small one to look at when `packed` holds the picture.
     pub dib: Vec<u8>,
+    /// The size of the picture.
     pub w: i32,
     pub h: i32,
+    /// The size of what is in `dib`.
+    pub dw: i32,
+    pub dh: i32,
     /// Where the pixels begin.
     pub pixels: usize,
+    /// The whole picture as PNG (`pack.rs`), when it is too large to keep it as it was.
+    pub packed: Option<Arc<[u8]>>,
 }
 
 /// What the reader found on the clipboard.
@@ -78,6 +92,8 @@ pub struct Panel {
     /// The window that was in front, which gets what is picked.
     pub before: isize,
     pub height: i32,
+    /// How much larger the screen of the window shows things than at 96 DPI.
+    pub scale: f32,
     pub filter: Filter,
     pub query: String,
     /// The entries that match, in the order on the screen.
@@ -111,11 +127,11 @@ pub const CARD: i32 = 82;
 pub const STEP: i32 = CARD + 8;
 /// The filters with their left and right edges.
 pub const FILTERS: [(Filter, &str, i32, i32); 5] = [
-    (Filter::All, "All", 12, 54),
-    (Filter::Pinned, "Pinned", 58, 122),
-    (Filter::Text, "Text", 126, 178),
-    (Filter::Images, "Images", 182, 248),
-    (Filter::Links, "Links", 252, 310),
+    (Filter::All, "All", 12, 74),
+    (Filter::Pinned, "Pinned", 78, 166),
+    (Filter::Text, "Text", 170, 236),
+    (Filter::Images, "Images", 240, 320),
+    (Filter::Links, "Links", 324, 400),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -190,7 +206,12 @@ impl Picture {
         let pixels = head as usize + colours as usize * 4;
         let row = (w as u64 * bits as u64).div_ceil(32) * 4;
         let end = row.checked_mul(h.unsigned_abs() as u64)?.checked_add(pixels as u64)?;
-        (end <= dib.len() as u64).then_some(Picture { w, h: h.abs(), pixels, dib })
+        (end <= dib.len() as u64).then_some(Picture { w, h: h.abs(), dw: w, dh: h.abs(), pixels, dib, packed: None })
+    }
+
+    /// What it needs in memory.
+    pub fn bytes(&self) -> usize {
+        self.dib.len() + self.packed.as_ref().map_or(0, |p| p.len())
     }
 }
 
@@ -212,6 +233,12 @@ impl Clip {
     }
 }
 
+impl Entry {
+    fn picture_bytes(&self) -> usize {
+        self.clip.picture.as_ref().map_or(0, Picture::bytes)
+    }
+}
+
 impl Panel {
     const fn new() -> Panel {
         Panel {
@@ -219,6 +246,7 @@ impl Panel {
             window: 0,
             before: 0,
             height: HEIGHT,
+            scale: 1.0,
             filter: Filter::All,
             query: String::new(),
             shown: Vec::new(),
@@ -307,6 +335,7 @@ impl Clipboard {
     pub fn trim(&mut self) {
         let (mut plain, mut bytes) = (0, 0);
         let mut pictures = self.pinned_pictures();
+        let mut picture_bytes: usize = self.entries.iter().filter(|e| e.pinned).map(Entry::picture_bytes).sum();
         self.entries.retain(|e| {
             if e.pinned {
                 return true;
@@ -314,10 +343,15 @@ impl Clipboard {
             plain += 1;
             bytes += e.clip.text.len();
             let picture = e.clip.picture.is_some();
+            let more = picture_bytes + e.picture_bytes();
             // The newest always gets a place, also when it is large or all pictures are pinned.
             let keep = plain == 1
-                || plain <= MOST_ENTRIES && bytes <= MOST_TEXT && !(picture && pictures >= MOST_PICTURES);
-            pictures += (keep && picture) as usize;
+                || plain <= MOST_ENTRIES
+                    && bytes <= MOST_TEXT
+                    && !(picture && (pictures >= MOST_PICTURES || more > MOST_PICTURES_BYTES));
+            if keep && picture {
+                (pictures, picture_bytes) = (pictures + 1, more);
+            }
             keep
         });
     }

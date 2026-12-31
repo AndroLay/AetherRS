@@ -47,6 +47,8 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **Clipboard history** (Win+V) also keeps pictures of the whole screen. They used to be left out for their size. The window speaks your language, and what you copied is never translated.
+- The clipboard history and the emoji panel have the right size on a screen with another scale.
 - **The frame around icons** is now the same for pinned and running programs, in Start and in Alt+Tab, and icons of an icon pack show in Start and Alt+Tab too. A whole theme takes away the frame, the icons and the pointers of the theme before it, unless you untick them.
 - The switch *Highlight tagged files* is gone: Windows draws the list of files, so it never colored anything. Tags work as before.
 - **An update** now also changes the live wallpaper, the governor and the shortcuts of *Apps only* to the new version at once. They used to stay the old ones until the next sign-in.

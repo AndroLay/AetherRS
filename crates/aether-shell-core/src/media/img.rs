@@ -189,6 +189,14 @@ pub fn encode_jpeg_bytes(img: &BgraImage) -> Result<Vec<u8>, String> {
         frame.Commit().map_err(|e| e.to_string())?;
         enc.Commit().map_err(|e| e.to_string())?;
 
+        all_of(&stream)
+    }
+}
+
+/// Everything that was written into a stream in memory.
+fn all_of(stream: &IStream) -> Result<Vec<u8>, String> {
+    // SAFETY: a stream of this thread; `out` is as long as the reader is told.
+    unsafe {
         let mut stat = std::mem::zeroed();
         stream.Stat(&mut stat, windows::Win32::System::Com::STATFLAG_NONAME).map_err(|e| e.to_string())?;
         let len = stat.cbSize as usize;
@@ -198,6 +206,37 @@ pub fn encode_jpeg_bytes(img: &BgraImage) -> Result<Vec<u8>, String> {
         let _ = stream.Read(out.as_mut_ptr().cast(), len as u32, Some(&mut read));
         out.truncate(read as usize);
         Ok(out)
+    }
+}
+
+/// A PNG in memory, row by row, so that a large picture isn't copied for it. `deep`: 3 bytes for a pixel (blue, green,
+/// red) or 4 (and how much covers). `row` fills one row, from the top down.
+pub fn encode_png_rows(w: u32, h: u32, deep: usize, row: impl Fn(u32, &mut [u8])) -> Result<Vec<u8>, String> {
+    let f = wic_factory()?;
+    // SAFETY: WIC objects of this thread; `line` holds one row, as WritePixels is told.
+    unsafe {
+        let stream = SHCreateMemStream(None).ok_or("No memory for the picture")?;
+        let enc = f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null()).map_err(|e| e.to_string())?;
+        enc.Initialize(&stream, windows::Win32::Graphics::Imaging::WICBitmapEncoderNoCache).map_err(|e| e.to_string())?;
+        let mut frame = None;
+        enc.CreateNewFrame(&mut frame, std::ptr::null_mut()).map_err(|e| e.to_string())?;
+        let frame = frame.ok_or("Failed to create PNG frame")?;
+        frame.Initialize(None).map_err(|e| e.to_string())?;
+        frame.SetSize(w, h).map_err(|e| e.to_string())?;
+        let want = if deep == 4 { GUID_WICPixelFormat32bppBGRA } else { GUID_WICPixelFormat24bppBGR };
+        let mut fmt = want;
+        frame.SetPixelFormat(&mut fmt).map_err(|e| e.to_string())?;
+        if fmt != want {
+            return Err("Windows cannot write this picture".into());
+        }
+        let mut line = vec![0u8; w as usize * deep];
+        for y in 0..h {
+            row(y, &mut line);
+            frame.WritePixels(1, line.len() as u32, &line).map_err(|e| e.to_string())?;
+        }
+        frame.Commit().map_err(|e| e.to_string())?;
+        enc.Commit().map_err(|e| e.to_string())?;
+        all_of(&stream)
     }
 }
 

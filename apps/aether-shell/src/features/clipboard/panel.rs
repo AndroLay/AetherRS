@@ -2,7 +2,7 @@
 
 use windows::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute};
 use aether_shell_rt::prelude::*;
-use aether_shell_rt::win::{HI, reg_class, s, sf};
+use aether_shell_rt::win::{HI, reg_class, screen_at};
 use super::{view, with};
 use super::effects::run;
 use super::state::WIDTH;
@@ -20,29 +20,31 @@ pub fn register_class() {
 pub fn toggle() {
     // SAFETY: a plain question.
     let before = unsafe { GetForegroundWindow() }.0 as isize;
-    let work = work_area();
-    let room = ((work.bottom - work.top) as f32 / sf(1.0) - 2.0 * EDGE) as i32;
-    let todo = with(|c| c.toggle(before, room));
+    let (work, scale) = work_area();
+    let room = ((work.bottom - work.top) as f32 / scale - 2.0 * EDGE) as i32;
+    let todo = with(|c| {
+        c.panel.scale = scale;
+        c.toggle(before, room)
+    });
     run(todo);
 }
 
-/// The part of the pointer's screen that the taskbar leaves free.
-fn work_area() -> RECT {
+/// The part of the pointer's screen that the taskbar leaves free, and the scale of that screen.
+fn work_area() -> (RECT, f32) {
     let mut at = POINT::default();
-    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-    // SAFETY: plain questions; both structures live here.
-    unsafe {
-        let _ = GetCursorPos(&mut at);
-        let _ = GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY), &mut mi);
-    }
-    mi.rcWork
+    // SAFETY: fills the local point.
+    let _ = unsafe { GetCursorPos(&mut at) };
+    let (screen, scale) = screen_at(at);
+    (screen.rcWork, scale)
 }
 
 pub(super) fn show() {
-    let work = work_area();
-    let (w, h) = (s(WIDTH as f32), s(with(|c| c.panel.height) as f32));
-    let x = (work.right - w - s(EDGE)).max(work.left);
-    let y = (work.bottom - h - s(EDGE)).max(work.top);
+    let (work, _) = work_area();
+    let (height, scale) = with(|c| (c.panel.height, c.panel.scale));
+    let px = |v: f32| (v * scale).round() as i32;
+    let (w, h) = (px(WIDTH as f32), px(height as f32));
+    let x = (work.right - w - px(EDGE)).max(work.left);
+    let y = (work.bottom - h - px(EDGE)).max(work.top);
     let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW;
     // SAFETY: the class is registered when the shell starts.
     let made = unsafe { CreateWindowExW(style, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(HI.get()), None) };
@@ -86,7 +88,8 @@ pub(super) fn draw_again() {
 
 /// A position in a mouse message, for 96 DPI.
 fn point(lp: LPARAM) -> (i32, i32) {
-    let one = |v: isize| ((v & 0xFFFF) as u16 as i16 as f32 / sf(1.0)) as i32;
+    let scale = with(|c| c.panel.scale);
+    let one = |v: isize| ((v & 0xFFFF) as u16 as i16 as f32 / scale) as i32;
     (one(lp.0), one(lp.0 >> 16))
 }
 

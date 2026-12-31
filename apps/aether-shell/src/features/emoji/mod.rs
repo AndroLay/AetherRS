@@ -11,7 +11,7 @@ use aether_core::uia::{Item, Role};
 use aether_shell_rt::drawing::{D2D, make_format};
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::theme::{LIGHT, PALETTE};
-use aether_shell_rt::win::{HI, s, sf};
+use aether_shell_rt::win::{HI, screen_at};
 use data::{EMO_CATS, EMO_ITEMS, EmoItem};
 
 /// Columns and rows of the grid; at most COLS * ROWS emoji are visible at once.
@@ -20,7 +20,7 @@ const EMO_ROWS: usize = 8;
 const EMO_MAX_SHOWN: usize = EMO_COLS * EMO_ROWS;
 /// Longest query (characters).
 const EMO_QUERY_MAX: usize = 32;
-/// Size of a cell and the panel's margin. All lengths are for a screen of 96 DPI; `Dip` makes them fit the real one.
+/// Size of a cell and the panel's margin. All lengths are for a screen of 96 DPI; `px` makes them fit the real one.
 const EMO_CELL: i32 = 44;
 const EMO_PAD: i32 = 8;
 /// Height of the title and of the tabs.
@@ -59,9 +59,14 @@ impl Colors {
     }
 }
 
+thread_local! {
+    /// How much larger the screen of the panel shows things than at 96 DPI.
+    static SCALE: Cell<f32> = const { Cell::new(1.0) };
+}
+
 /// A length on the real screen.
 fn px(dip: i32) -> i32 {
-    s(dip as f32)
+    (dip as f32 * SCALE.get()).round() as i32
 }
 
 static EMO_WND: SyncCell<Cell<HWND>> = SyncCell::new(Cell::new(HWND(std::ptr::null_mut())));
@@ -112,14 +117,9 @@ fn emo_open() {
     let mut pt = POINT::default();
     // SAFETY: pt is a POINT that lives during the call.
     let _ = unsafe { GetCursorPos(&mut pt) };
-    let mut mi: MONITORINFO = unsafe { std::mem::zeroed() };
-    mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-    // SAFETY: mi has cbSize set and lives during the call.
-    let hm = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY) };
-    if !unsafe { GetMonitorInfoW(hm, &mut mi) }.as_bool() {
-        return;
-    }
-    let r = mi.rcWork;
+    let (screen, scale) = screen_at(pt);
+    SCALE.set(scale);
+    let r = screen.rcWork;
     let (x, y) = (r.right - px(EMO_W + 12), r.bottom - px(EMO_H + 12));
     // SAFETY: the class AetherRSEmojiPanel is registered; a top-level window without a parent.
     let Ok(hwnd) = (unsafe {
@@ -319,7 +319,7 @@ unsafe extern "system" fn emo_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let dip = |v: isize| ((v & 0xFFFF) as u16 as i16 as f32 / sf(1.0)) as i32;
+            let dip = |v: isize| ((v & 0xFFFF) as u16 as i16 as f32 / SCALE.get()) as i32;
             let (x, y) = (dip(lp.0), dip(lp.0 >> 16));
             if let Some(cat) = emo_tab_at(x, y) {
                 emo_set_cat(cat);
@@ -479,7 +479,7 @@ fn emo_draw_color(dc: HDC, client: RECT, glyphs: &[(&str, RECT)], ink: u32) -> b
     use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_NORMAL, DWRITE_MEASURING_MODE_NATURAL};
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
     let Some(d2d) = D2D.borrow().as_ref().cloned() else { return false };
-    let Some(fmt) = make_format("Segoe UI Emoji", sf(EMO_FONT_H as f32), DWRITE_FONT_WEIGHT_NORMAL, true) else {
+    let Some(fmt) = make_format("Segoe UI Emoji", px(EMO_FONT_H) as f32, DWRITE_FONT_WEIGHT_NORMAL, true) else {
         return false;
     };
     let p = D2D1_RENDER_TARGET_PROPERTIES {

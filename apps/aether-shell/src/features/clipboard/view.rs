@@ -2,6 +2,7 @@
 
 use windows::Win32::Graphics::Gdi::{DIB_RGB_COLORS, StretchDIBits};
 use aether_core::uia::{Item, Role, id_of};
+use windows_numerics::Matrix3x2;
 use aether_shell_rt::drawing::{
     MEMDC, RT, TF_BS, TF_GLYPH_SM, TF_S, TF_XS, create_target, ensure_mem, fill_rr, glyph, offer, rf, rgba, stroke_rr, text,
 };
@@ -9,6 +10,7 @@ use aether_shell_rt::mica::{mica_begin, surface};
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::theme::{PALETTE, Palette};
 use aether_shell_rt::win::sf;
+use crate::lang::{keep, tr};
 use super::with;
 use super::effects::now;
 use super::state::{CARD, Entry, FILTERS, FOOT, Filter, Picture, STEP, TOP, WIDTH};
@@ -40,6 +42,7 @@ impl Pen {
 /// What the window shows now, taken out so that the state is free while drawing.
 struct Look {
     height: f32,
+    scale: f32,
     query: String,
     filter: Filter,
     /// The cards on the screen: their place in the list, how far down they are, and what they show.
@@ -58,6 +61,7 @@ fn look() -> Look {
         });
         Look {
             height: p.height as f32,
+            scale: p.scale,
             query: p.query.clone(),
             filter: p.filter,
             cards: cards.collect(),
@@ -92,6 +96,9 @@ fn draw(h: HWND, dc: HDC) {
     let look = look();
     let p = *PALETTE.borrow();
     let pen = Pen(sf(1.0));
+    // The fonts are those of the taskbar's screen; on a screen with another scale everything is drawn that much larger.
+    let k = look.scale;
+    let fit = Matrix3x2 { M11: k / pen.0, M22: k / pen.0, ..Default::default() };
     let list = (TOP as f32, look.height - FOOT as f32);
     // SAFETY: drawing calls on the shell's own target, between BeginDraw and EndDraw.
     unsafe {
@@ -100,10 +107,9 @@ fn draw(h: HWND, dc: HDC) {
     }
     mica_begin(h, &wr);
     surface(0.0, 0.0, rc.right as f32, rc.bottom as f32, 0.0, p.panel);
-    head(&pen, &look, &p);
     unsafe {
-        let k = pen.0;
         rt.PushAxisAlignedClip(&rf(0.0, list.0 * k, rc.right as f32, list.1 * k), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        rt.SetTransform(&fit);
     }
     if look.cards.is_empty() {
         nothing(&pen, &look, &p);
@@ -113,8 +119,10 @@ fn draw(h: HWND, dc: HDC) {
         card(&pen, *y, e, *k == look.selected, Some(*k) == look.hot, time, &p);
     }
     unsafe { rt.PopAxisAlignedClip() };
+    head(&pen, &look, &p);
     foot(&pen, &look, &p);
-    offer(h, || places(&look, pen.0));
+    unsafe { rt.SetTransform(&Matrix3x2::identity()) };
+    offer(h, || places(&look, k));
     // SAFETY: ends what BeginDraw began.
     if let Err(e) = unsafe { rt.EndDraw(None, None) } {
         if e.code() == D2DERR_RECREATE_TARGET {
@@ -123,7 +131,7 @@ fn draw(h: HWND, dc: HDC) {
     }
     for (_, y, e) in &look.cards {
         if let Some(pic) = &e.clip.picture {
-            thumbnail(pic, *y, list, pen.0);
+            thumbnail(pic, *y, list, k);
         }
     }
     // SAFETY: copies our bitmap to the window that is being painted.
@@ -170,7 +178,7 @@ fn head(pen: &Pen, look: &Look, p: &Palette) {
     glyph(0xE721, TF_GLYPH_SM.borrow().as_ref(), 26.0 * k, 55.0 * k, 8.0 * k, p.sub, 0.85);
     let inside = (40.0, 40.0, w - 18.0, 70.0);
     if typing {
-        pen.text(&format!("{}|", look.query), &TF_S, inside, p.text, 1.0);
+        pen.text(keep(&format!("{}|", look.query)), &TF_S, inside, p.text, 1.0);
     } else {
         pen.text("Type to search clips, links, or notes...", &TF_XS, inside, p.sub, 0.85);
     }
@@ -206,20 +214,21 @@ fn card(pen: &Pen, y: f32, e: &Entry, selected: bool, hot: bool, time: u64, p: &
 
     let size = if let Some(pic) = &clip.picture {
         pen.fill((22.0, y + 8.0, 112.0, end - 26.0), 6.0, p.track, 0.8);
-        let name = format!("{} ({} \u{00D7} {})", crate::lang::tr("Image"), pic.w, pic.h);
-        pen.text(&name, &TF_BS, (122.0, y + 10.0, w - 22.0, y + 32.0), p.text, 1.0);
-        pen.text("Click card to paste image", &TF_XS, (122.0, y + 30.0, w - 22.0, y + 48.0), p.sub, 0.85);
+        let name = format!("{} ({} \u{00D7} {})", tr("Image"), pic.w, pic.h);
+        pen.text(keep(&name), &TF_BS, (122.0, y + 10.0, w - 22.0, y + 32.0), p.text, 1.0);
+        pen.text("Click to paste", &TF_XS, (122.0, y + 30.0, w - 22.0, y + 48.0), p.sub, 0.85);
         format!("{}\u{00D7}{}", pic.w, pic.h)
     } else {
         let (first, second) = two_lines(&clip.text);
-        pen.text(&first, &TF_S, (24.0, y + 7.0, w - 22.0, y + 27.0), p.text, 1.0);
-        pen.text(&second, &TF_XS, (24.0, y + 27.0, w - 22.0, y + 46.0), p.sub, 0.9);
+        pen.text(keep(&first), &TF_S, (24.0, y + 7.0, w - 22.0, y + 27.0), p.text, 1.0);
+        pen.text(keep(&second), &TF_XS, (24.0, y + 27.0, w - 22.0, y + 46.0), p.sub, 0.9);
         pen.fill((w - 126.0, end - 24.0, w - 72.0, end - 6.0), 5.0, p.track, 0.7);
         pen.text("Plain", &TF_XS, (w - 116.0, end - 24.0, w - 74.0, end - 6.0), p.text, 0.85);
-        format!("{} chars", clip.chars)
+        tr(&format!("{} chars", clip.chars)).into_owned()
     };
-    let about = format!("{} \u{00B7} {size} \u{00B7} {}", clip.kind.label(), ago(time.saturating_sub(clip.added)));
-    pen.text(&about, &TF_XS, (24.0, end - 24.0, w - 134.0, end - 6.0), p.sub, 0.78);
+    let since = ago(time.saturating_sub(clip.added));
+    let about = format!("{} \u{00B7} {size} \u{00B7} {}", tr(clip.kind.label()), tr(&since));
+    pen.text(keep(&about), &TF_XS, (24.0, end - 24.0, w - 134.0, end - 6.0), p.sub, 0.78);
     let (star, colour) = if e.pinned { ("\u{2605}", gold) } else { ("\u{2606}", p.sub) };
     pen.text(star, &TF_S, (w - 64.0, end - 26.0, w - 40.0, end - 4.0), colour, 1.0);
     pen.text("\u{00D7}", &TF_S, (w - 34.0, end - 26.0, w - 14.0, end - 4.0), p.sub, 0.85);
@@ -228,7 +237,7 @@ fn card(pen: &Pen, y: f32, e: &Entry, selected: bool, hot: bool, time: u64, p: &
 fn foot(pen: &Pen, look: &Look, p: &Palette) {
     let (w, top) = (WIDTH as f32, look.height - FOOT as f32);
     pen.fill((0.0, top, w, look.height), 0.0, p.chip, 0.55);
-    let tip = "Enter: Paste \u{00B7} Shift+Enter: Plain text \u{00B7} RAM-only";
+    let tip = "Enter: paste \u{00B7} Delete: remove \u{00B7} Kept in memory only";
     pen.text(tip, &TF_XS, (14.0, top + 4.0, w - 14.0, look.height), p.sub, 0.82);
 }
 
@@ -267,8 +276,8 @@ fn thumbnail(pic: &Picture, y: f32, list: (f32, f32), k: f32) {
             px(bottom) - t,
             0,
             0,
-            pic.w,
-            pic.h,
+            pic.dw,
+            pic.dh,
             Some(pic.dib.as_ptr().add(pic.pixels).cast()),
             pic.dib.as_ptr().cast(),
             DIB_RGB_COLORS,

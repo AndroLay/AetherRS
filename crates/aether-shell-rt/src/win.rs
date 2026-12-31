@@ -16,6 +16,22 @@ pub fn sf(v: f32) -> f32 {
     v * DPI.get() as f32 / 96.0
 }
 
+/// The screen at a place, or the main one, and how much larger it shows things than at 96 DPI. For windows that open where
+/// the pointer is: `s` and `sf` are for the screen of the taskbar.
+pub fn screen_at(at: POINT) -> (MONITORINFO, f32) {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let (mut dx, mut dy) = (96, 96);
+    // SAFETY: plain questions; what they fill lives here.
+    unsafe {
+        let mon = MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY);
+        let _ = GetMonitorInfoW(mon, &mut mi);
+        let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+    }
+    (mi, dx.max(96) as f32 / 96.0)
+}
+
 /// `SetTimer(g_msg, id, ms, nullptr)`.
 pub fn set_timer(id: i32, ms: u32) {
     unsafe { SetTimer(Some(MSG.get()), id as usize, ms, None) };

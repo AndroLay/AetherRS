@@ -4,12 +4,16 @@ use std::time::Duration;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_MENU, VK_RWIN};
 use aether_core::clipboard;
+use aether_shell_core::media::img;
 use aether_shell_rt::ids::W12_KBSIG;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::win::MSG;
 use super::{panel, reader, with};
 use super::state::{Clip, Found};
 use super::update::Effect;
+
+/// What a window needs to take the focus.
+const FOCUS_TIME: Duration = Duration::from_millis(120);
 
 pub(super) fn now() -> u64 {
     // SAFETY: a plain question.
@@ -39,6 +43,9 @@ pub(super) fn arrived(round: u32, found: Option<Found>) {
 }
 
 fn paste(clip: &Clip, into: isize) {
+    if let Some(png) = clip.picture.as_ref().and_then(|p| p.packed.clone()) {
+        return paste_packed(png, into);
+    }
     let ok = match &clip.picture {
         Some(p) => clipboard::set(MSG.get(), clipboard::CF_DIB, &p.dib),
         None => clipboard::set_text(MSG.get(), &clip.text),
@@ -48,6 +55,25 @@ fn paste(clip: &Clip, into: isize) {
     } else {
         log("clipboard history: another program has the clipboard open, so nothing was pasted");
     }
+}
+
+/// Unpacks a large picture and pastes it. The window gets the focus at once, while the shell may still give it.
+fn paste_packed(png: std::sync::Arc<[u8]>, into: isize) {
+    let owner = MSG.get().0 as isize;
+    focus(HWND(into as *mut _));
+    on_thread(move || {
+        let begun = std::time::Instant::now();
+        let ok = match img::decode_bytes_bgra(&png) {
+            Ok(picture) => img::copy_bgra_to_clipboard(HWND(owner as *mut _), &picture),
+            Err(_) => false,
+        };
+        if ok {
+            std::thread::sleep(FOCUS_TIME.saturating_sub(begun.elapsed()));
+            ctrl_v();
+        } else {
+            log("clipboard history: the picture could not be put on the clipboard");
+        }
+    });
 }
 
 /// Copies text and pastes it into the window `into`. Call it while the shell has the focus, otherwise Windows doesn't
@@ -62,14 +88,18 @@ pub fn paste_text(text: &str, into: HWND) -> bool {
 
 /// Gives the focus to `into`, and Ctrl+V once it had time to take it.
 fn paste_soon(into: HWND) {
+    focus(into);
+    on_thread(|| {
+        std::thread::sleep(FOCUS_TIME);
+        ctrl_v();
+    });
+}
+
+fn focus(into: HWND) {
     if !into.0.is_null() {
         // SAFETY: only a handle; Windows refuses one that is gone.
         let _ = unsafe { SetForegroundWindow(into) };
     }
-    on_thread(|| {
-        std::thread::sleep(Duration::from_millis(120));
-        ctrl_v();
-    });
 }
 
 /// Win+Shift+V: takes the formatting off what was copied, and pastes it.

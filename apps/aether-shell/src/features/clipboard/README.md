@@ -11,6 +11,7 @@ It has the shape of [decision 1](../../../../../docs/decisions/0001-features-in-
 | `update.rs` | what each message changes, and the effects that follow; its tests | no |
 | `effects.rs` | carries the effects out, pastes | yes |
 | `reader.rs` | the thread that reads the clipboard | yes |
+| `pack.rs` | large pictures as PNG, with a small one for the card | yes |
 | `panel.rs` | the window: place, pointer, keys | yes |
 | `view.rs` | drawing | yes |
 | `mod.rs` | the functions that the rest of the shell may call | |
@@ -45,10 +46,11 @@ would otherwise stop the taskbar.
 | --- | --- |
 | Threads | one while something is read or pasted, then none |
 | Timers | none |
-| Memory | texts up to 2 MB together, 5 pictures of at most 2 MB, 12 pinned entries on top |
+| Memory | texts up to 2 MB together, 5 pictures of at most 4 MB, together 10 MB, 12 pinned entries on top |
+| A large picture | packed on the reader's thread and unpacked on the one that pastes |
 | Switched off | no listener, no window, no entries |
 
 ## Trying it
 
-Run the shell and copy: text, a link, a small picture, a password from a password manager (must not appear), a large range in
+Run the shell and copy: text, a link, a small picture, a picture of the whole screen, a password from a password manager (must not appear), a large range in
 Excel (the taskbar must not stop). Open Win+V: search, filters, pin, delete, Enter, a click elsewhere. Win+Shift+V into Word.

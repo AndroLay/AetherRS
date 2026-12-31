@@ -7,7 +7,8 @@ use aether_core::sync::MsgQueue;
 use aether_shell_rt::ids::WM_W12_CLIP;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::win::MSG;
-use super::state::{Found, MOST_PICTURE_BYTES, MOST_UNITS, Picture};
+use super::pack::pack;
+use super::state::{Found, MOST_PACKED, MOST_PICTURE_BYTES, MOST_RAW_BYTES, MOST_UNITS, Picture};
 
 /// What a thread found, with the number it was asked with.
 type Answer = (u32, Option<Found>);
@@ -50,8 +51,12 @@ fn read() -> Option<Found> {
     if !has(CF_DIB) {
         return None;
     }
-    let dib = open.read(CF_DIB, |b| (b.len() <= MOST_PICTURE_BYTES).then(|| b.to_vec()))??;
-    Picture::check(dib).map(Found::Picture)
+    let dib = open.read(CF_DIB, |b| (b.len() <= MOST_RAW_BYTES).then(|| b.to_vec()))??;
+    // Packing takes a moment, and other programs want the clipboard.
+    drop(open);
+    let large = dib.len() > MOST_PICTURE_BYTES;
+    let pic = Picture::check(dib)?;
+    Some(Found::Picture(if large { pack(pic, MOST_PACKED)? } else { pic }))
 }
 
 /// All of the text on the clipboard, also when it is too long for the history. None when its program wants it private:

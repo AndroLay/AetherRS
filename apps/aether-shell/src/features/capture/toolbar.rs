@@ -1,7 +1,6 @@
 //! The toolbar of the capture overlay: its place, its buttons, and drawing it.
 
 use aether_core::uia::{Item, Role};
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use aether_core::canvas::{Canvas, Color as CColor, Font as CFont, Rect as CRect};
 use aether_shell_rt::prelude::*;
 use super::area::{Mode, Shot, mode, pt_in};
@@ -22,12 +21,7 @@ const TIP_H: f32 = 40.0;
 pub(super) fn toolbar_rect(vx: i32, vy: i32) -> (RECT, f32) {
     let mut pt = POINT::default();
     let _ = unsafe { GetCursorPos(&mut pt) };
-    let mon = unsafe { MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY) };
-    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-    let _ = unsafe { GetMonitorInfoW(mon, &mut mi) };
-    let (mut dx, mut dy) = (96u32, 96u32);
-    let _ = unsafe { GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) };
-    let scale = dx.max(96) as f32 / 96.0;
+    let (mi, scale) = aether_shell_rt::win::screen_at(pt);
     let w = (TB_W * scale).round() as i32;
     let h = (TB_H * scale).round() as i32;
     let m = mi.rcMonitor;
