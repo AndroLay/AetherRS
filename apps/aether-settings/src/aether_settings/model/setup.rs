@@ -74,7 +74,7 @@ impl Step {
                 ("background", "Add pictures"),
             ],
             Step::Apps => &[(PAGE, "*")],
-            Step::Tips if apps_only => &[("guide", "Go back to Windows"), ("guide", "Start over with the settings")],
+            Step::Tips if apps_only => &[("guide", "Go back to Windows"), ("guide", "Keep your settings safe")],
             Step::Tips => &[
                 ("guide", "Open an app or a file"),
                 ("guide", "Calendar and notifications"),
