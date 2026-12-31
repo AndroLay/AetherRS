@@ -7,6 +7,7 @@ Taking the place of Explorer, and giving it back.
 | `logon_task.rs` | the task that starts AetherRS at sign-in |
 | `watch.rs` | what `aetherboot` decides: whether the shell is frozen, and which desktop is running |
 | `restart.rs` | what `aetherboot` decides when the shell has ended: start it again, wait, or bring Explorer back |
+| `snap_popup.rs` | Windows' own popup with window layouts: off while AetherRS shows its own, given back afterwards |
 | `to_windows.rs` | "Switch to Windows" and the way back |
 | `explorer_takeover.rs` | folders that other programs open |
 | `handlers.rs` | who opens folders and unknown files without Explorer |

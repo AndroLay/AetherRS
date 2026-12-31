@@ -71,6 +71,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- Only one popup with window layouts appears over the maximize button. Windows' own came up on top of it; its setting is given back when AetherRS ends.
 - Themes: The style of numbers is kept when a look is saved, opened, or taken from a preset.
 - Task View: When a virtual desktop is closed, the names of the later ones stay with their desktops.
 - The search no longer stops a program when the last folder of its list changed. It also finds names by their first letters sooner ("oc" for "Org chart"), and forgives two letters in each other's place ("recepi").

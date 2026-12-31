@@ -210,6 +210,7 @@ fn tell_windows() {
 /// Brings the account in line with the settings. `desktop` = AetherRS runs without Explorer.
 /// Also activates cleanly in `Apps only` mode when File Explorer replace mode and `catch` are enabled.
 pub fn sync(desktop: bool) {
+    super::snap_popup::sync(desktop);
     let exe = crate::log::exe_dir().join("aetherfiles.exe");
     let catch = aether_core::ini::IniStore::new().get("files", "catch").is_none_or(|v| v.trim() != "0");
     let want = (desktop || crate::programs::apps::apps_only_mode()) && catch && exe.is_file() && crate::programs::apps::files_replace_mode();
@@ -232,6 +233,7 @@ pub fn sync(desktop: bool) {
 
 /// For the return to Windows' own desktop and for the removal of AetherRS.
 pub fn give_back() {
+    super::snap_popup::sync(false);
     if Handlers::default().give_back() {
         tell_windows();
     }

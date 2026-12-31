@@ -6,6 +6,7 @@ pub mod explorer_takeover;
 pub mod handlers;
 pub mod logon_task;
 pub mod restart;
+mod snap_popup;
 pub mod to_windows;
 pub mod uwp_cleanup;
 pub mod watch;
