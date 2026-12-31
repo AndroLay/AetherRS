@@ -392,6 +392,19 @@ pub fn wu_delivery_opt_summary() -> String {
     }
 }
 
+const DEVELOPER: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock";
+
+/// Whether apps that are not from a store may be installed for testing.
+pub fn developer_mode_on() -> bool {
+    crate::reg::get_dword_lm(DEVELOPER, "AllowDevelopmentWithoutDevLicense") == Some(1)
+}
+
+/// The value Microsoft documents for switching it without its settings page. Windows asks for an administrator.
+pub fn set_developer_mode(on: bool) -> Result<(), &'static str> {
+    let args = format!(r#"add "HKLM\{DEVELOPER}" /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d {} /f /reg:64"#, u32::from(on));
+    run_elevated_sys32("reg.exe", &args).map_err(|_| "Not changed: administrator permission is required")
+}
+
 /// Request UAC elevation for a System32 command (e.g. `netsh` interface IP/DNS updates),
 /// waiting for real completion and checking the actual exit code.
 pub fn run_elevated_sys32(exe: &str, args: &str) -> Result<(), String> {

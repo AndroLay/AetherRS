@@ -94,7 +94,8 @@ if ($statics -gt $MostPublicStatics) { $bad.Add("$statics public statics, at mos
 
 # ---------------------------------------------------------------- parts that call each other
 $pairs = 0
-$comment = [regex]::new('(?m)^\s*//.*$', 'Compiled')
+# Comments, and the crate `windows`: Settings has a module of the same name.
+$comment = [regex]::new('(?m)^\s*//.*$|\bwindows::(?=Win32\b|core\b)', 'Compiled')
 $named = [regex]::new('\b([a-z][a-z0-9_]*)::', 'Compiled')
 foreach ($place in $MostTwoWayPairs.Keys) {
     $uses = @{}

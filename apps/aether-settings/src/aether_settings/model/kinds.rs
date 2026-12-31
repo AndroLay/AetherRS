@@ -307,6 +307,8 @@ pub enum Act {
     ArrangeTaskbar,
     /// The night light window of the desktop.
     NightLight,
+    /// The numbers of the screens, on the screens.
+    ShowScreens,
     /// Settings > Date & time: set the clock of the PC, now or by hand.
     ClockSync,
     ClockSet,

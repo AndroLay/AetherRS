@@ -46,6 +46,7 @@ pub(crate) fn page_system() -> Page {
             t("shell", "uwphost", "Open Windows apps", "Lets Settings, Store, and other Windows apps run without Explorer", true).i('\u{E71D}').g("Windows"),
             t("shell", "ownsettings", "Settings open in AetherRS", "Off: buttons and shortcuts open the settings of Windows", true).i('\u{E713}').g("Windows"),
             act(Act::OpenWindowsSettings, "Windows Settings", "Everything that isn't part of AetherRS").i('\u{E713}').g("Windows"),
+            pc(PcSwitch::DeveloperMode, "Developer Mode", "Install and test apps that are not from a store. Changing this needs an administrator").i('\u{E943}').g("Windows"),
             act(Act::LaunchTarget("aetheradmin.exe"), "System Tools", "Services, events, registry, devices, and disks").i('\u{E90F}').g("Windows"),
             act(Act::LaunchTarget("ms-settings:optionalfeatures"), "Optional features", "Add or remove optional Windows components").i('\u{E71D}').g("Windows"),
             act(Act::OpenPage("about"), "About this PC", "Hardware overview, device specifications, Windows edition, and system tools").i('\u{E946}').g("Windows"),
@@ -169,11 +170,13 @@ pub(crate) fn page_display() -> Page {
             live_choice(LiveChoiceId::Pc(PcChoice::RefreshRate), crate::aether_settings::model::quick::rate_opts(), "Refresh rate", "Higher is smoother, lower saves battery").i('\u{E895}').g("Display"),
             live_choice(LiveChoiceId::Pc(PcChoice::Orientation), crate::aether_settings::model::quick::TURN_OPTS, "Orientation", "For a screen that stands or hangs").i('\u{E7AD}').g("Display"),
             live_choice(LiveChoiceId::Pc(PcChoice::Project), crate::aether_settings::model::quick::PROJECT_OPTS, "Second screen", "What a projector or another monitor shows").i('\u{E7F8}').g("Display"),
+            pc(PcSwitch::Hdr, "HDR", "Brighter light and richer colors, on screens that can show them").i('\u{E706}').g("Display"),
+            act(Act::ShowScreens, "Show the numbers of the screens", "Each screen shows its number for a few seconds").i('\u{E7F4}').g("Display"),
             act(Act::NightLight, "Night light", "Warmer colors in the evening (changes screen color accuracy)").i('\u{E708}').g("Display"),
             t("nightlight", "pausedesign", "Pause Night light in design apps", "Keeps monitor colors accurate in CorelDRAW, Illustrator, Photoshop, Affinity, and other print apps", true)
                 .i('\u{E790}')
                 .g("Display"),
-            act(Act::LaunchTarget("ms-settings:display"), "Resolution and scaling", "Screen layout, text size, and HDR").i('\u{E7F4}').g("Display"),
+            act(Act::LaunchTarget("ms-settings:display"), "Resolution and scaling", "Screen layout and text size").i('\u{E7F4}').g("Display"),
             act(Act::LaunchTarget("ms-settings:display-advancedgraphics"), "Graphics & GPU preference", "Choose High performance or Power saving GPU per app").i('\u{E7F4}').g("Display"),
             item("", "", "Sound comes out of", "Speakers and headphones", Kind::OutList).i('\u{E7F5}').g("Sound output"),
             live(LiveSwitch::Sound, "Sound", "Off mutes everything").i('\u{E767}').g("Sound"),

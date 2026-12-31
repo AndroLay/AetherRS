@@ -31,8 +31,12 @@ pub enum PcSwitch {
     UsbNotify,
     AdId,
     Consent(&'static str),
+    Hdr,
+    Metered,
+    DeveloperMode,
 }
 use PcSwitch::*;
+use aether_shell_core::quick::hdr;
 use aether_shell_core::quick::hotspot::hotspot_set;
 use aether_shell_core::quick::access::{
     acc_color_filter_on, acc_high_contrast_on, acc_magnifier_on, acc_mono_audio_on, acc_narrator_on,
@@ -74,6 +78,9 @@ pub fn pc_switch(s: PcSwitch) -> bool {
         UsbNotify => super::win_parity::usb_notify_on(),
         AdId => super::win_parity::advertising_id_on(),
         Consent(cap) => super::win_parity::consent_allowed(cap),
+        Hdr => hdr::state() == Some(true),
+        Metered => super::metered::state(),
+        DeveloperMode => super::win_parity::developer_mode_on(),
     }
 }
 
@@ -229,6 +236,16 @@ pub fn set_pc_switch(s: PcSwitch, on: bool) -> Option<&'static str> {
                 return Some(msg);
             }
         }
+        Hdr => {
+            if hdr::state().is_none() {
+                return Some("None of the connected screens can show HDR");
+            }
+            if !hdr::set(on) {
+                return Some("Windows did not allow this change");
+            }
+        }
+        Metered => return super::metered::set(on).err(),
+        DeveloperMode => return super::win_parity::set_developer_mode(on).err(),
     }
     None
 }

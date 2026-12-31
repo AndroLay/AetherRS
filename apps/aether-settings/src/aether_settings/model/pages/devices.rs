@@ -1,6 +1,6 @@
 //! Bluetooth, printers, mouse and keyboard, USB.
 
-use crate::aether_settings::model::kinds::{act, Act, choice, item, Kind, live, LiveSwitch, Page, pc, win, win_t};
+use crate::aether_settings::model::kinds::{act, Act, Item, choice, item, Kind, live, LiveSwitch, Page, pc, win, win_t};
 use crate::aether_settings::model::quick::PcSwitch;
 
 pub(crate) fn page_devices_usb() -> Page {
@@ -28,11 +28,11 @@ pub(crate) fn page_input() -> Page {
         section: 3,
         title: "Mouse & keyboard",
         subtitle: "Pointer, wheel, keys, and clipboard",
-        items: vec![
+        items: with_touchpad(vec![
             win("mousespeed", "Pointer speed", "", Kind::Slider { def: 10, min: 1, max: 20, unit: "" }).i('\u{E962}').g("Mouse"),
             win_t("precision", "Pointer precision", "Fast movements go farther than slow ones", true).i('\u{E962}').g("Mouse"),
             win_t("swapbuttons", "Swap the mouse buttons", "For the left hand", false).i('\u{E962}').g("Mouse"),
-            win_t("reversescroll", "Natural scroll direction", "Touchpad scrolls content with your fingers (mouse wheel uses Windows device settings)", false).i('\u{EFA5}').g("Mouse"),
+            win_t("reversescroll", "Natural scroll direction", "Touchpad scrolls content with your fingers (mouse wheel uses Windows device settings)", true).i('\u{EFA5}').g("Mouse"),
             win("doubleclick", "Time for a double click", "Longer is easier", Kind::Slider { def: 500, min: 200, max: 900, unit: " ms" }).i('\u{E8B0}').g("Mouse"),
             win("wheellines", "Lines per step of the wheel", "", Kind::Slider { def: 3, min: 1, max: 30, unit: "" }).i('\u{EC8F}').g("Wheel"),
             win("wheelchars", "Characters when scrolling sideways", "", Kind::Slider { def: 3, min: 1, max: 30, unit: "" }).i('\u{EC8F}').g("Wheel"),
@@ -54,10 +54,32 @@ pub(crate) fn page_input() -> Page {
             win_t("spellhighlight", "Highlight misspelled words", "Underline spelling mistakes in text boxes", true).i('\u{E8C1}').g("Typing"),
             win_t("textsuggest", "Show text suggestions for physical keyboard", "Predict words while typing on a hardware keyboard", false).i('\u{E765}').g("Typing"),
             win_t("printscrnsnip", "Use Print Screen key for screen capture", "Pressing PrtScn opens screen snipping", true).i('\u{E722}').g("Keyboard"),
-            act(Act::LaunchTarget("ms-settings:devices-touchpad"), "Touchpad in Windows", "Taps, gestures, and the direction of scrolling").i('\u{EFA5}').g("More"),
+            act(Act::LaunchTarget("ms-settings:devices-touchpad"), "Touchpad in Windows", "Gestures with three and four fingers").i('\u{EFA5}').g("More"),
             act(Act::LaunchTarget("ms-settings:typing"), "Typing in Windows", "Corrections, suggestions, and languages of the keyboard").i('\u{E765}').g("More"),
-        ],
+        ]),
     }
+}
+
+/// The rows of the touchpad go before the last group, on a PC that has one.
+fn with_touchpad(mut items: Vec<Item>) -> Vec<Item> {
+    const TOUCH: &[(&str, &str)] = &[("0", "Most sensitive"), ("1", "High"), ("2", "Medium"), ("3", "Low"), ("4", "Least sensitive")];
+    if !crate::aether_settings::model::touchpad::there() {
+        return items;
+    }
+    let rows = [
+        win("padspeed", "Speed of the pointer on the touchpad", "", Kind::Slider { def: 10, min: 1, max: 20, unit: "" }),
+        win("padtouch", "Sensitivity", "Lower helps when your hand moves the pointer while you type", Kind::Choice { def: "2", opts: TOUCH }),
+        win_t("padtap", "Tap with one finger to click", "", true),
+        win_t("padtwo", "Tap with two fingers to right-click", "", true),
+        win_t("paddrag", "Tap twice and drag to select", "", true),
+        win_t("padcorner", "Press the lower right corner to right-click", "", true),
+        win_t("padscroll", "Scroll with two fingers", "", true),
+        win_t("padzoom", "Pinch to zoom", "", true),
+        win_t("padmouse", "Keep the touchpad on when a mouse is connected", "", true),
+    ];
+    let at = items.iter().position(|i| i.group == "More").unwrap_or(items.len());
+    items.splice(at..at, rows.map(|r| r.i('\u{EFA5}').g("Touchpad")));
+    items
 }
 
 pub(crate) fn page_net_bluetooth() -> Page {

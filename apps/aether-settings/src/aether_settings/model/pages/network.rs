@@ -44,6 +44,7 @@ pub(crate) fn page_net_ethernet() -> Page {
             act(Act::EthEditDns, "DNS server assignment", "Click to switch between Automatic (DHCP) or Manual Primary/Secondary DNS").i('\u{E774}').g("IP & DNS assignment"),
             act(Act::NetInfo(8), "Adapter properties (IPv4, Gateway, DNS, IPv6, MAC)", "Reading adapter properties\u{2026}").i('\u{E946}').g("Properties"),
             act(Act::EthCopyProps, "Copy Ethernet properties", "Copy adapter, IPv4, subnet, gateway, DNS, IPv6, and MAC address to clipboard").i('\u{E8C8}').g("Properties"),
+            act(Act::LaunchTarget("ms-settings:network-ethernet"), "Metered connection for a cable", "Only Windows' own page can change this").i('\u{EC05}').g("Advanced"),
             act(Act::LaunchTarget("rundll32.exe shell32.dll,Control_RunDLL ncpa.cpl"), "Network adapters (ncpa.cpl)", "Classic adapter list for bindings and advanced NIC properties").i('\u{E839}').g("Advanced"),
         ],
     }
@@ -119,6 +120,7 @@ pub fn wifi_page_items() -> Vec<Item> {
         live(LiveSwitch::Wifi, "Wi-Fi", "Turn wireless internet radio on or off").i('\u{E701}').g("Wi-Fi"),
         act(Act::NetInfo(0), "Wi-Fi status & security", "Reading Wi-Fi adapter status\u{2026}").i('\u{E701}').g("Wi-Fi"),
         item("", "", "Show available networks", "Connect, disconnect, or inspect nearby Wi-Fi networks", Kind::WifiList).i('\u{E774}').g("Available networks"),
+        pc(PcSwitch::Metered, "Metered connection", "Programs load less over the Wi-Fi network you use now").i('\u{EC05}').g("Known networks"),
         act(Act::OpenPage("net_wifi_known"), "Manage known networks", known_sub).i('\u{E839}').g("Known networks"),
         act(Act::NetInfo(5), "Run Wi-Fi diagnostics", "Check adapter, IPv4/DHCP, gateway, DNS, and internet reachability").i('\u{E9D9}').g("Diagnostics"),
     ]

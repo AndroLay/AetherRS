@@ -669,6 +669,10 @@ pub fn run_action(a: Act) -> String {
         Act::ClockSync => crate::aether_settings::model::clock::sync_now(),
         // SAFETY: a question for our own active window.
         Act::ClockSet => crate::aether_settings::model::clock::set_by_hand(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow() }),
+        Act::ShowScreens => {
+            super::identify::show();
+            String::new()
+        }
         Act::NightLight => match shell_window() {
             // SAFETY: a message to the desktop, which shows its own window.
             Some(h) if unsafe { PostMessageW(Some(h), RegisterWindowMessageW(w!("AetherRS.SettingsChanged")), WPARAM(0x5749), LPARAM(0)) }.is_ok() => String::new(),

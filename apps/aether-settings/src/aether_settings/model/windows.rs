@@ -11,12 +11,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SYSTEM_PARAMETERS_INFO_ACTION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 
+use super::touchpad::Part;
+
 /// The section of these settings.
 pub const SECTION: &str = "win";
 
 const EXPLORER: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
 const CONTENT: &str = r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
 const GAMEBAR: &str = r"Software\Microsoft\GameBar";
+const PAD: &str = r"Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad";
+/// The page moves with the fingers unless the direction is reversed.
+const NATURAL: Part = Part::Switch(9, true);
 
 /// Where Windows keeps a setting.
 #[derive(Clone, Copy)]
@@ -27,6 +32,8 @@ enum Place {
     Flag(u32, u32, usize, u32),
     /// Numbers in the user's registry that change together; `true` = 0 there means on here.
     Reg(&'static str, &'static [&'static str], bool),
+    /// A precision touchpad.
+    Touch(Part),
     /// Has a function of its own.
     Own,
 }
@@ -40,7 +47,7 @@ const ALL: &[(&str, Place, i32)] = &[
     ("wheellines", Place::Spi(0x68, 0x69, true), 3),
     ("wheelchars", Place::Spi(0x6C, 0x6D, true), 3),
     ("wheelhover", Place::Own, 1),
-    ("reversescroll", Place::Reg(r"Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad", &["ScrollDirection"], true), 0),
+    ("reversescroll", Place::Own, 1),
     ("doubleclick", Place::Own, 500),
     ("snapdefault", Place::Spi(0x5F, 0x60, true), 0),
     ("trails", Place::Spi(0x5E, 0x5D, true), 0),
@@ -49,6 +56,16 @@ const ALL: &[(&str, Place, i32)] = &[
     ("focusmouse", Place::Spi(0x1000, 0x1001, false), 0),
     ("focusraise", Place::Spi(0x100C, 0x100D, false), 0),
     ("focusdelay", Place::Spi(0x2002, 0x2003, false), 0),
+    // Touchpad
+    ("padtap", Place::Touch(Part::Switch(2, false)), 1),
+    ("paddrag", Place::Touch(Part::Switch(3, false)), 1),
+    ("padtwo", Place::Touch(Part::Switch(4, false)), 1),
+    ("padcorner", Place::Touch(Part::Switch(5, false)), 1),
+    ("padscroll", Place::Touch(Part::Switch(7, false)), 1),
+    ("padzoom", Place::Touch(Part::Switch(8, false)), 1),
+    ("padmouse", Place::Touch(Part::Switch(0, false)), 1),
+    ("padtouch", Place::Touch(Part::Number(5)), 2),
+    ("padspeed", Place::Touch(Part::Number(6)), 10),
     // Keyboard
     ("keydelay", Place::Spi(0x16, 0x17, true), 1),
     ("keyspeed", Place::Spi(0x0A, 0x0B, true), 31),
@@ -169,9 +186,12 @@ pub fn read(key: &str) -> Option<i32> {
             let on = names.iter().any(|n| crate::reg::get_dword(k, n).map_or((*usual != 0) != flip, |v| v != 0));
             i32::from(on != flip)
         }
+        Place::Touch(part) => super::touchpad::read(part).unwrap_or(*usual),
         // SAFETY: plain questions.
         Place::Own => unsafe {
             match key {
+                // Before Windows 11 24H2 only the registry knows.
+                "reversescroll" => super::touchpad::read(NATURAL).unwrap_or_else(|| i32::from(crate::reg::get_dword(PAD, "ScrollDirection").unwrap_or(0) == 0)),
                 "swapbuttons" => GetSystemMetrics(SM_SWAPBUTTON),
                 "precision" => i32::from(acceleration()[2] != 0),
                 "wheelhover" => {
@@ -219,7 +239,15 @@ pub fn write(key: &str, n: i32) -> bool {
             announce();
             ok
         }
+        Place::Touch(part) => super::touchpad::write(part, n),
         Place::Own => match key {
+            "reversescroll" => {
+                super::touchpad::write(NATURAL, n) || {
+                    let ok = crate::reg::set_dword(PAD, "ScrollDirection", u32::from(n == 0));
+                    announce();
+                    ok
+                }
+            }
             "swapbuttons" => tell(0x21, u32::from(n != 0), std::ptr::null_mut()),
             "precision" => {
                 let mut m = if n != 0 { [6, 10, 1] } else { [0, 0, 0] };

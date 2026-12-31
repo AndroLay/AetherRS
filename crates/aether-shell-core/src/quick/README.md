@@ -10,6 +10,7 @@ What Quick Settings switches and lists. Settings uses the same code, so both alw
 | `vpn.rs` | connections (`rasapi32.dll`): the list, adding, removing, connecting |
 | `hotspot.rs` | the mobile hotspot |
 | `display.rs` | which screens are used, how often they draw, which way up |
+| `hdr.rs` | HDR of the connected screens |
 | `access.rs` | Magnifier, Narrator, color filters, contrast, sticky keys, mono sound, captions |
 | `switches.rs` | Do Not Disturb, battery saver, the microphone, nearby sharing |
 | `printer_list.rs` | the names of the printers, for the panel. Everything else about printers is in `devices/printers.rs` |

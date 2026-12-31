@@ -5,6 +5,7 @@ pub mod bluetooth;
 pub mod bt_ask;
 pub mod bt_le;
 pub mod display;
+pub mod hdr;
 pub mod hotspot;
 pub mod panel;
 pub mod printer_list;

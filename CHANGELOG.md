@@ -5,6 +5,8 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Settings** can now switch HDR, show the number of each screen on the screens, mark a Wi-Fi network as metered, switch Developer Mode, and
+  change the touchpad: speed, sensitivity, taps, scrolling and zoom (Windows 11 24H2 and newer).
 - **Disk images** in File Explorer: *Mount* opens an `.iso`, `.img`, `.vhd` or `.vhdx` as a drive, also when another program opens such
   files. The drive can be ejected again from the sidebar and from This PC.
 - **Linux** in the sidebar of File Explorer, with every system of WSL. Linux starts only when you open one.
@@ -55,6 +57,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- *Natural scroll direction* in Settings showed Off on a PC where nobody had changed it, although Windows starts with it on.
 - Chinese, Japanese and Korean: the list of characters opens at the text cursor in the boxes AetherRS draws itself, such as
   Start, Notepad, the terminal, Settings and the note in the notch. It used to open in a corner.
 - **Caps Lock** was shown twice while the notch was hidden, and also when its sign was switched off. *Settings > Network* now knows whether airplane mode is on.
