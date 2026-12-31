@@ -193,7 +193,7 @@ pub(crate) fn page_dock() -> Page {
                 def: "default",
                 opts: &[("compact", "Compact"), ("default", "Standard"), ("wide", "Wide")],
             }).i('\u{E740}').g("Items"),
-            item("shell", "barstart", "Start button", "What it shows", Kind::Choice { def: "1", opts: &[("1", "AetherRS logo"), ("0", "Grid"), ("2", "Your picture")] }).i('\u{E8FC}').g("Items"),
+            item("shell", "barstart", "Start button", "What it shows", Kind::Choice { def: "0", opts: &[("0", "Four panes"), ("1", "AetherRS logo"), ("2", "Your picture")] }).i('\u{E8FC}').g("Items"),
             act(Act::StartPicture, "Picture for the Start button", "A PNG, icon, or photo of yours. A simple shape without a background looks best").i('\u{EB9F}').g("Items"),
             t("shell", "iconsleft", "Icons on the left", "Start and your apps begin at the left edge", false).i('\u{E8E4}').g("Items").req("shell", "mode", "2", "1"),
             t("shell", "taskview", "All windows button", "Shows all open windows and desktops", true).i('\u{E7C4}').g("Items"),

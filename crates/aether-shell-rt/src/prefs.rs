@@ -86,8 +86,8 @@ pub static BAR_LEN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static BAR_ALIGN: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// `[shell] allscreens`: the taskbar is on every screen (`dock/mirror.rs`).
 pub static ALL_SCREENS: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
-/// `[shell] barstart`: what Start shows, 0 = a grid of dots, 1 = the logo of AetherRS, 2 = a picture of the user.
-pub static BAR_START: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(1));
+/// `[shell] barstart`: what Start shows, 0 = four panes, 1 = the logo of AetherRS, 2 = a picture of the user.
+pub static BAR_START: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 /// `[shell] barstartpic`: another number with every picture that is chosen.
 pub static BAR_START_PIC: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 pub static ICONS_LEFT: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));

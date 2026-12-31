@@ -843,18 +843,6 @@ pub fn perform_tryout_timed(src_dir: &Path, dry_run: bool, timeout_minutes: Opti
     Ok(format!("{tag} ({extracted} binaries in {} — zero registry changes).", tmp.display()))
 }
 
-/// Start shows the logo of AetherRS since 0.8. Whoever had AetherRS before and never chose a sign keeps the other one.
-/// Asked once: later an empty setting means the logo.
-fn keep_start_sign(ini: &crate::ini::IniStore, update: bool) {
-    if ini.get("setup", "startsign").is_some() {
-        return;
-    }
-    if update && ini.get("shell", "barstart").is_none() {
-        let _ = ini.set("shell", "barstart", "0");
-    }
-    let _ = ini.set("setup", "startsign", "1");
-}
-
 /// The notch of whoever had AetherRS before looks and opens as it did: its shapes have other names since 0.8, and a new
 /// one opens sooner. Asked once.
 fn keep_notch(ini: &crate::ini::IniStore, update: bool) {
@@ -919,7 +907,6 @@ locked=0\r\n";
         aether_core::save::keep(&settings_ini, default_settings);
     }
     let ini = crate::ini::IniStore::from_path(settings_ini);
-    keep_start_sign(&ini, update);
     keep_notch(&ini, update);
 
     // Seed widgets.ini on fresh install using the zero-dep aether-widget-sdk board engine.
@@ -1718,23 +1705,6 @@ mod tests {
         left.sort();
         let _ = std::fs::remove_dir_all(&d);
         assert_eq!(left, ["file-tags.ini", "mine.txt", "settings.ini", "widgets.ini"]);
-    }
-
-    #[test]
-    fn an_update_keeps_the_start_sign_and_asks_once() {
-        let file = std::env::temp_dir().join(format!("aether-start-sign-{}.ini", std::process::id()));
-        let ini = crate::ini::IniStore::from_path(file.clone());
-        let sign = || ini.get("shell", "barstart");
-        keep_start_sign(&ini, true);
-        assert_eq!(sign().as_deref(), Some("0"));
-        // Back to the usual one, and another update.
-        std::fs::write(&file, "[setup]\r\nstartsign=1\r\n").unwrap();
-        keep_start_sign(&ini, true);
-        assert_eq!(sign(), None);
-        std::fs::write(&file, "[shell]\r\n").unwrap();
-        keep_start_sign(&ini, false);
-        assert_eq!(sign(), None);
-        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

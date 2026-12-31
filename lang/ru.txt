@@ -5792,3 +5792,4 @@ PC Certificates = Сертификаты компьютера
 System File Checker (SFC) = Проверка системных файлов (SFC)
 DISM Image Servicing = Обслуживание образа DISM
 Devices, disks, services, events, and shared folders in one window of Windows = Устройства, диски, службы, события и общие папки в одном окне Windows
+Four panes = Четыре квадрата

@@ -129,7 +129,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Widgets that nobody can see rest**, also on a second screen and when several windows cover one together. When one comes into view again, it shows the right time and values at once.
 - **Widgets beside the Windows desktop** (`aetherwidgets.exe`) appear. The program ran, but never put its widgets on the screen; music, volume and transparency work there now as well.
 - Pictures of windows above the taskbar show the icon of the program, and the X stands exactly in the middle of its button at every screen scaling.
-- The Start button shows the logo of AetherRS on new installations. The other sign is a grid of nine dots now; whoever had AetherRS before keeps it until they choose. Themes leave the Start button alone.
+- Themes leave the Start button alone.
 - Some built-in themes have new names: *Aether Mist* and *Familiar Classic*. Your look stays the same, and links to the old names still work.
 - The themes in *Settings > Store & Add-ons* can be used again; four of them led nowhere.
 - Events of your own without an account: "+ Add" in the calendar of the clock is always there and saves on this PC, with repeats and reminders. A Google calendar still works as before.
