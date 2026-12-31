@@ -24,6 +24,8 @@ Turn it off in Settings > File Explorer > **Open folders from other apps**.
 | Show files selected in their folder | `aether reveal a.txt b.txt` |
 | What did the user select? | `aether selection --json` |
 | Which windows are open? | `aether windows --json` |
+| What does AetherRS use? | `aether cost --json` |
+| Which settings changed, and by whom? | `aether history settings --json` |
 | What can every app do? | `aether do` |
 | Use an app | `aether do notepad.read`, `aether do volume.set 40 app=spotify` |
 
