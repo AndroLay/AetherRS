@@ -115,6 +115,10 @@ pub fn resolve_entry(entry: &str) -> Option<App> {
             if let Some(src) = icon_from_exe_file(&repl.to_string_lossy(), src_px()) {
                 a.icon.src = Some(src);
             }
+            // A packaged program has no path. Ours opens instead of it, so its windows belong to this icon.
+            if a.exe.is_empty() {
+                a.exe = repl.to_string_lossy().into_owned();
+            }
         }
         a.exe = lower(&a.exe);
         return Some(a);

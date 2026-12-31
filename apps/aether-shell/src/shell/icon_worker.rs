@@ -295,6 +295,9 @@ pub fn reload_icons_full() {
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect();
+        // The path of a pinned Windows app is that of ours (`resolve_entry`). Asked by its id alone, the icon follows the
+        // choice between ours and the one of Windows.
+        let exe = if aumid.is_empty() { exe } else { String::new() };
         ask(
             Whose::App(aumid, launch, title.clone(), gen),
             vec![Place::Pack(pack_keys), Place::Ours(target, exe, title), Place::Name(own)],
