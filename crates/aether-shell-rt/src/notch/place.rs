@@ -390,6 +390,11 @@ pub(super) fn nt_target(st: i32) -> NtGeo {
                 g.w = sf(if crate::prefs::NOTCH_COMPACT.get() == 2 { 226.0 } else { 120.0 }) + shelf_extra;
                 g.h = sf(30.0);
                 g.rad = sf(15.0);
+                if in_bar() && crate::prefs::look(crate::bar_fields::Look::TopGap) > 0 {
+                    // In a bar that floats it lies in the middle, as high as the idle one.
+                    g.h = crate::hooks::slim_h() as f32 - sf(4.0);
+                    g.rad = g.rad.min(g.h * 0.5);
+                }
             } else {
                 if NOTCH.drop.hover.get() || NOTCH.drop.peek.get() {
                     g.w = sf(360.0);
