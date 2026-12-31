@@ -68,6 +68,14 @@ fn repaint() {
 }
 
 /// A short message over the header.
+/// Airplane mode was switched in Windows or with a key.
+pub fn airplane_changed(on: bool) {
+    with(|s| s.airplane = on);
+    if !PAN.get().0.is_null() {
+        w12_invalidate(PAN.get(), None, false);
+    }
+}
+
 fn say(msg: &str) {
     let now = unsafe { GetTickCount64() };
     with(|s| s.say(msg, now));

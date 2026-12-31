@@ -25,6 +25,7 @@ pub fn start() {
     icons::desk_icons_reload();
     crate::features::switcher::window::tasks_start();
     crate::features::hotkeys::hotkeys_start(); // Win shortcuts that Explorer normally handles, also while an admin window has focus
+    crate::features::signs::start();
     // SAFETY: GetShellWindow has no parameters.
     if unsafe { GetShellWindow() } != desk {
         // Without this line a SetShellWindow failure is invisible from outside.

@@ -49,9 +49,6 @@ fn kb_mask_start_key() {
     unsafe { SendInput(&inp, std::mem::size_of::<INPUT>() as i32) };
 }
 
-/// Posted by kb_hook_proc on Caps Lock keydown to show a native Fluent keyboard indicator (`71-23`).
-pub(crate) const WM_CAPSLOCK_OSD: u32 = WM_APP + 0x71;
-
 /// Runs on the hook's thread (kb_thread).
 unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
@@ -64,12 +61,7 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
             let down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
 
             crate::features::altdrag::key(vk, down);
-
-            // Native Caps Lock OSD (always passes the key through immediately; never uses a game icon, `71-23`).
-            if vk == VK_CAPITAL.0 as u32 && down && !MSG.get().0.is_null() {
-                let will_be_on = (GetKeyState(VK_CAPITAL.0 as i32) & 1) == 0;
-                let _ = PostMessageW(Some(MSG.get()), WM_CAPSLOCK_OSD, WPARAM(usize::from(will_be_on)), LPARAM(0));
-            }
+            crate::features::signs::key(vk, down);
 
             // Correct the Win state when its release never reached the hook (e.g. Win+L: it happens on the lock
             // screen). Without this, digits, arrows and shortcut letters are swallowed until Win is pressed again.

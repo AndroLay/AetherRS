@@ -13,7 +13,7 @@ use aether_shell_rt::ids::{
 use aether_shell_core::takeover::WM_W12_TAKEOVER;
 use aether_shell_rt::media::media_event;
 use aether_shell_rt::notch::{notch_hotkey, notch_invalidate};
-use aether_shell_rt::prefs::{MODE, ini_int};
+use aether_shell_rt::prefs::{MODE};
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::session::{PEEK, SHELL_MODE, WIN_KEY_TICK, WM_AETHER_SETTINGS, WM_SHELLHOOK, WM_TASKBARCREATED};
 use aether_shell_rt::theme::load_accent_colors;
@@ -171,12 +171,8 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             on_timer(wp.0 as i32);
             return LRESULT(0);
         }
-        super::keyboard_hook::WM_CAPSLOCK_OSD => {
-            if ini_int("shell", "capslock_osd", 1) != 0 {
-                let txt = if wp.0 != 0 { "Caps Lock ON" } else { "Caps Lock OFF" };
-                // Always uses the native Fluent keyboard glyph (0xE765), never an application/game logo.
-                super::popups::message(txt, 0xE765, false, 1200);
-            }
+        crate::features::signs::WM_SIGN => {
+            crate::features::signs::arrived(wp.0);
             return LRESULT(0);
         }
         WM_VOLCHG => return super::volume_keys::changed(wp, lp),

@@ -99,6 +99,20 @@ pub fn battery_saver_on() -> bool {
     saver_from_power_cfg() >= 100
 }
 
+/// Where Windows keeps airplane mode, in HKLM. It is the value without a name.
+pub const AIRPLANE_KEY: &str = r"SYSTEM\CurrentControlSet\Control\RadioManagement\SystemRadioState";
+/// Whether the touchpad is on, in HKCU.
+pub const TOUCHPAD_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad\Status";
+
+/// Airplane mode of Windows itself. None on a PC that doesn't have it.
+pub fn airplane_mode() -> Option<bool> {
+    reg::get_dword_lm(AIRPLANE_KEY, "").map(|v| v == 1)
+}
+
+pub fn touchpad_on() -> bool {
+    reg::get_dword(TOUCHPAD_KEY, "Enabled") != Some(0)
+}
+
 /// Does the connection to the internet cost money by what is loaded? Asks Windows, so not on a thread that draws.
 pub fn network_is_metered() -> bool {
     use windows::Win32::Networking::NetworkListManager::{INetworkCostManager, NetworkListManager, NLM_CONNECTION_COST_FIXED, NLM_CONNECTION_COST_VARIABLE};

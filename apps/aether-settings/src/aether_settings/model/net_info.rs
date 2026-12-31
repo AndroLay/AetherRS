@@ -18,7 +18,6 @@ use windows::Win32::UI::WindowsAndMessaging::{SendNotifyMessageW, HWND_BROADCAST
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const INET_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
-const RADIO_KEY: &str = r"SYSTEM\CurrentControlSet\Control\RadioManagement";
 
 #[derive(Clone, Default)]
 pub struct NetSnapshot {
@@ -94,7 +93,7 @@ fn run_cmd(exe: &str, args: &[&str]) -> String {
 
 /// Fast registry-only read so Proxy & Flight Mode render immediately on first paint.
 fn collect_fast_reg() -> NetSnapshot {
-    let flight_mode = read_flight_mode();
+    let flight_mode = aether_shell_core::quick::switches::airplane_mode();
     let proxy_auto_detect = crate::reg::get_dword(INET_KEY, "AutoDetect").unwrap_or(1) != 0;
     let proxy_script = crate::reg::get_string(INET_KEY, "AutoConfigURL").unwrap_or_default();
     let proxy_manual_on = crate::reg::get_dword(INET_KEY, "ProxyEnable").unwrap_or(0) != 0;
@@ -113,27 +112,6 @@ fn collect_fast_reg() -> NetSnapshot {
         dialup_profiles: read_dialup_profiles(),
         ..Default::default()
     }
-}
-
-pub fn read_flight_mode() -> Option<bool> {
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD};
-    let sub = crate::wide::to_wide_z(RADIO_KEY);
-    let val = crate::wide::to_wide_z("SystemRadioState");
-    let mut v = 0u32;
-    let mut cb = 4u32;
-    // SAFETY: read-only registry query into stack u32.
-    let rc = unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            crate::wide::pcw(&sub),
-            crate::wide::pcw(&val),
-            RRF_RT_REG_DWORD,
-            None,
-            Some((&raw mut v).cast()),
-            Some(&mut cb),
-        )
-    };
-    rc.is_ok().then_some(v == 1)
 }
 
 fn collect_full() -> NetSnapshot {

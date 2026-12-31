@@ -28,6 +28,7 @@ pub mod printers;
 pub mod quick_settings;
 pub mod quiet;
 pub mod rules;
+pub mod signs;
 pub mod snap;
 pub mod start;
 pub mod switcher;

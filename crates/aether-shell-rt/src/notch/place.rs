@@ -30,7 +30,6 @@ static NT_FROM: SyncCell<Cell<NtGeo>> = SyncCell::new(Cell::new(NT_GEO_ZERO));
 static NT_T0: SyncCell<Cell<i64>> = SyncCell::new(Cell::new(0));
 static NT_GROW: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));
 // Last Caps Lock state (0 off, 1 on, -1 not read yet): message only on change.
-static NT_CAPS: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 
 /// `[shell] notchshape` for a notch in the upper bar.
 const INLINE: i32 = 3;
@@ -193,14 +192,6 @@ pub(super) fn nt_poll() {
     if !NOTCH.shown.get() || !got {
         NOTCH.edge.set(EdgeHold::default());
         return;
-    }
-    // Caps Lock: GetKeyState toggle bit. The message appears only when the state changes, not on the first read.
-    // SAFETY: GetKeyState only reads the key toggle state.
-    let caps = (unsafe { GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_CAPITAL.0 as i32) } & 1) as i32;
-    let caps_prev = NT_CAPS.get();
-    NT_CAPS.set(caps);
-    if caps_prev >= 0 && caps_prev != caps {
-        crate::hooks::hk_toast(if caps == 1 { "Caps Lock on" } else { "Caps Lock off" }, 0xE765);
     }
     let mon = crate::monitors::target_monitor().monitor;
     let near_top = pt.x >= mon.left && pt.x < mon.right && pt.y >= mon.top && pt.y < mon.top + s(120.0);

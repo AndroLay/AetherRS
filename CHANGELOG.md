@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Signs on the screen** for the touchpad and airplane mode when a key switches them, and for Num Lock and Scroll Lock when you want it (*Settings > Taskbar, dock & top bar*).
 - **Taskbar shortcuts of Windows**: `Shift` and a click start an app once more, `Ctrl+Shift` and a click as administrator (also `Win+Ctrl+Shift+1` to `9`), and `Shift` with a right click opens the window's own menu. In the full taskbar, a click at its very end shows the desktop, unless that is switched off in Windows.
 - **Power menu** in Start and Win+X: *Sign out*, *Switch user* (when somebody else uses the PC), *Hibernate* (when the PC can), and restarting to recovery or to the UEFI settings. Shift with *Restart* goes to recovery, as in Windows.
 - **Brightness of external screens**: the slider in Quick Settings sets the screen with the taskbar, also one with a cable of its own that supports it (DDC/CI). On a desktop PC the slider appears for the first time.
@@ -49,6 +50,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **Caps Lock** was shown twice while the notch was hidden, and also when its sign was switched off. *Settings > Network* now knows whether airplane mode is on.
 - **Clipboard history** (Win+V) also keeps pictures of the whole screen. They used to be left out for their size. The window speaks your language, and what you copied is never translated.
 - The clipboard history and the emoji panel have the right size on a screen with another scale.
 - **The frame around icons** is now the same for pinned and running programs, in Start and in Alt+Tab, and icons of an icon pack show in Start and Alt+Tab too. A whole theme takes away the frame, the icons and the pointers of the theme before it, unless you untick them.

@@ -62,6 +62,7 @@ pub fn shutdown_app() {
     super::nightlight::end();
     kill_timer(T_START_TRIM);
     super::keyboard_hook::kb_hook_stop();
+    crate::features::signs::stop();
     kill_timer(T_CLOCK);
     kill_timer(T_STATUS);
     kill_timer(T_MEDIA);
