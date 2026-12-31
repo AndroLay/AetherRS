@@ -398,6 +398,11 @@ impl App {
     pub fn refresh_lists(&mut self, force: bool) {
         if self.page == Page::Startup && (force || self.startup.is_empty()) {
             self.startup = startup::list();
+            for e in &self.startup {
+                if let Some(app) = &e.app {
+                    self.m.store_apps.entry(e.path.to_ascii_lowercase()).or_insert_with(|| app.clone());
+                }
+            }
         }
         let stale = self.svc_at.is_none_or(|t| t.elapsed().as_secs() >= 5);
         if stale || (force && self.page == Page::Services) {

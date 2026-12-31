@@ -8,6 +8,7 @@ pub mod model;
 pub mod users;
 pub mod actions;
 pub mod startup;
+pub mod startup_store;
 pub mod svc;
 pub mod ui;
 mod draw;

@@ -5845,3 +5845,6 @@ Not installed = Belum terpasang
 Could not start yet: another program is still being installed = Belum bisa dimulai: program lain masih dipasang
 New app = Aplikasi baru
 Added. It appears when the top bar has room for it = Ditambahkan. Muncul saat bilah atas punya ruang untuknya
+Store app = Aplikasi Store
+A policy of this PC decides about this app = Kebijakan PC ini yang mengatur aplikasi ini
+Could not change this app's startup setting = Setelan startup aplikasi ini tidak bisa diubah

@@ -5845,3 +5845,6 @@ Not installed = 未安装
 Could not start yet: another program is still being installed = 暂时无法开始：正在安装其他程序
 New app = 新应用
 Added. It appears when the top bar has room for it = 已添加。顶部栏有空间时会显示
+Store app = 应用商店应用
+A policy of this PC decides about this app = 此应用由这台电脑的策略管理
+Could not change this app's startup setting = 无法更改此应用的启动设置

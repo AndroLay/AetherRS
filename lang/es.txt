@@ -5845,3 +5845,6 @@ Not installed = No instalado
 Could not start yet: another program is still being installed = Aún no se puede: se está instalando otro programa
 New app = App nueva
 Added. It appears when the top bar has room for it = Añadido. Aparece cuando la barra superior tiene espacio para ello
+Store app = Aplicación de la Tienda
+A policy of this PC decides about this app = Una directiva de este PC decide sobre esta aplicación
+Could not change this app's startup setting = No se pudo cambiar el inicio automático de esta aplicación

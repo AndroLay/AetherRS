@@ -5845,3 +5845,6 @@ Not installed = Не установлено
 Could not start yet: another program is still being installed = Пока нельзя начать: устанавливается другая программа
 New app = Новое приложение
 Added. It appears when the top bar has room for it = Добавлено. Появится, когда на верхней панели будет место
+Store app = Приложение из Магазина
+A policy of this PC decides about this app = Этим приложением управляет политика этого ПК
+Could not change this app's startup setting = Не удалось изменить автозапуск этого приложения

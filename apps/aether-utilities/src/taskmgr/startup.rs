@@ -1,10 +1,11 @@
-//! Startup apps like Task Manager: Run keys (HKCU, HKLM, HKLM 32-bit) and Startup folders.
+//! Startup apps like Task Manager: Run keys (HKCU, HKLM, HKLM 32-bit), Startup folders, and apps from the Store
+//! (`startup_store.rs`).
 //! Enabled/disabled state is stored in `Explorer\StartupApproved\...` (even first byte = enabled), exactly
 //! like Windows Task Manager, so both read each other's changes.
 
 use aether_core::few::SortFew;
 use windows::core::{HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{ERROR_SUCCESS, FILETIME};
+use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS, FILETIME};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
@@ -24,10 +25,12 @@ pub struct Entry {
     pub path: String,
     pub enabled: bool,
     pub hklm: bool,
-    /// StartupApproved subkey: "Run", "Run32", or "StartupFolder".
+    /// StartupApproved subkey: "Run", "Run32", or "StartupFolder"; empty for an app from the Store.
     pub approved: &'static str,
     /// Source location to display ("Registry (current user)", "Startup folder", ...).
     pub source: &'static str,
+    /// Id of an app from the Store, for its icon.
+    pub app: Option<String>,
 }
 
 fn open(root: HKEY, path: &str, access: REG_SAM_FLAGS) -> Option<HKEY> {
@@ -41,18 +44,23 @@ fn values(root: HKEY, path: &str) -> Vec<(String, String)> {
     let Some(k) = open(root, path, KEY_READ) else { return Vec::new() };
     let mut out = Vec::new();
     let mut i = 0u32;
+    // The longest a value's name can be, and room for a long command line.
+    let mut name = vec![0u16; 16_384];
+    let mut data = vec![0u8; 65_536];
     loop {
-        let mut name = [0u16; 512];
         let mut nl = name.len() as u32;
-        let mut data = vec![0u8; 4096];
         let mut dl = data.len() as u32;
         let mut ty = REG_VALUE_TYPE::default();
         // SAFETY: local buffers with the lengths passed.
         let r = unsafe { RegEnumValueW(k, i, Some(PWSTR(name.as_mut_ptr())), &mut nl, None, Some(&mut ty.0), Some(data.as_mut_ptr()), Some(&mut dl)) };
+        i += 1;
+        // One value that is too long must not hide the ones after it.
+        if r == ERROR_MORE_DATA {
+            continue;
+        }
         if r != ERROR_SUCCESS {
             break;
         }
-        i += 1;
         if ty != REG_SZ && ty != REG_EXPAND_SZ {
             continue;
         }
@@ -117,9 +125,12 @@ fn startup_folder(common: bool) -> Option<std::path::PathBuf> {
 
 fn make(key: String, command: String, path: String, enabled: bool, hklm: bool, approved: &'static str, source: &'static str) -> Entry {
     let ver = |f: &str| super::model::version_field(&path, f);
-    let name = ver("FileDescription").filter(|s| !s.is_empty()).unwrap_or_else(|| key.trim_end_matches(".lnk").to_string());
+    // Many programs are started by a helper; its own name ("Update", "Windows host process") says nothing.
+    let file = path.rsplit('\\').next().unwrap_or_default().to_ascii_lowercase();
+    let helper = ["update.exe", "rundll32.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "conhost.exe"].contains(&file.as_str());
+    let name = ver("FileDescription").filter(|s| !s.is_empty() && !helper).unwrap_or_else(|| key.trim_end_matches(".lnk").to_string());
     let publisher = ver("CompanyName").unwrap_or_default();
-    Entry { key, name, publisher, command, path, enabled, hklm, approved, source }
+    Entry { key, name, publisher, command, path, enabled, hklm, approved, source, app: None }
 }
 
 pub fn list() -> Vec<Entry> {
@@ -150,12 +161,16 @@ pub fn list() -> Vec<Entry> {
             out.push(make(name, p.clone(), p, en, common, "StartupFolder", src));
         }
     }
+    out.extend(super::startup_store::list());
     out.sort_few_by_key(|a| a.name.to_lowercase());
     out
 }
 
 /// Enable/disable like Task Manager. HKLM requires administrator rights.
 pub fn set_enabled(e: &Entry, on: bool) -> Result<(), String> {
+    if e.approved.is_empty() {
+        return super::startup_store::set_enabled(e, on);
+    }
     let root = if e.hklm { HKEY_LOCAL_MACHINE } else { HKEY_CURRENT_USER };
     let path = HSTRING::from(format!(r"{APPROVED}\{}", e.approved));
     let mut k = HKEY::default();
