@@ -207,7 +207,7 @@ impl StoreApp {
                 StoreNav::Installed => self.installed.contains(&p.id),
                 other => p.nav == other,
             };
-            let named = || format!("{} {} {} {}", p.name, p.creator, p.summary, p.tags.join(" ")).to_lowercase().contains(&q);
+            let named = || format!("{} {} {} {} {}", p.name, p.creator, p.summary, tr(&p.summary), p.tags.join(" ")).to_lowercase().contains(&q);
             here && self.filter.fits(p) && (q.is_empty() || named())
         };
         (0..self.packs.len()).filter(|&i| fits(&self.packs[i])).collect()
