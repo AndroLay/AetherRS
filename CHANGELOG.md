@@ -81,6 +81,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- The help under F1 names what is really there: Settings and Photos described buttons of older versions. Aether Calendar has a page of its own.
 - **Screen readers** no longer hang in Edit Desktop, where some buttons had the same number.
 - **Desktop menu**: its glass shows what is really behind it, an open window or the live wallpaper, instead of the first wallpaper.
 - **Start menu size** in Settings works again after Start was resized by hand.

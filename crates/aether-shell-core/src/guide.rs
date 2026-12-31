@@ -28,8 +28,8 @@ pub const ALL: &[Guide] = &[
         what: "Everything about AetherRS, and the settings of Windows people need most.",
         how: &[
             "Type a word in the search box. It finds every setting, also those of Windows.",
-            "A page shows what is needed most. The rest is under More settings.",
-            "Changes are used at once. Reset this page brings the usual values back.",
+            "Choose a group on the left, then a page. The line at the top leads back.",
+            "Changes are used at once.",
         ],
         keys: &[("Ctrl+F", "Search"), ("Ctrl+Tab", "Next page"), ("Esc", "Back")],
         trouble: "Back up settings on Home before you try a lot. Restore from backup brings everything back.",
@@ -82,9 +82,9 @@ pub const ALL: &[Guide] = &[
         how: &[
             "Open a picture from File Explorer. The arrow keys show the others in its folder.",
             "The mouse wheel makes the picture larger or smaller.",
-            "Crop with Ctrl+K. Edit opens the picture in the app you use for drawing and colors.",
+            "Ctrl+E edits it: crop, turn, light, colors, and filters. Your picture stays when you save a copy.",
         ],
-        keys: &[("F11", "Full screen"), ("F5", "Slideshow"), ("Ctrl+R", "Rotate"), ("Ctrl+K", "Crop"), ("Ctrl+P", "Print"), ("Del", "To the Recycle Bin")],
+        keys: &[("F11", "Full screen"), ("F5", "Slideshow"), ("Ctrl+R", "Rotate"), ("Ctrl+E", "Edit"), ("Ctrl+P", "Print"), ("Del", "To the Recycle Bin")],
         trouble: "A picture that doesn't open may be damaged, or of a kind Windows needs an extra part for.",
     },
     Guide {
@@ -125,6 +125,19 @@ pub const ALL: &[Guide] = &[
         ],
         keys: &[("Space", "Start or stop"), ("L", "Lap of the stopwatch"), ("Esc", "Stop the ringing")],
         trouble: "An alarm that stayed silent: look whether the PC was asleep and whether the sound is on.",
+    },
+    Guide {
+        id: "calendar",
+        name: "Aether Calendar",
+        icon: '\u{E787}',
+        what: "Plans your days: events, tasks, and reminders, all on this PC.",
+        how: &[
+            "Drag over the hours for a new event, or press Ctrl+N.",
+            "Drag a task from the list onto the hour when you want to do it.",
+            "Reminders also come while Calendar is closed, as long as the taskbar or the notch of AetherRS runs.",
+        ],
+        keys: &[("Ctrl+N", "New event"), ("A", "New task"), ("T", "Today"), ("Ctrl+F", "Search"), ("Ctrl+Z", "Undo")],
+        trouble: "No reminder came? Look whether the event has one, and whether Do not disturb is on.",
     },
     Guide {
         id: "snip",

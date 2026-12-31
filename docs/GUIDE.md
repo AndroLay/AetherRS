@@ -19,8 +19,8 @@ Choose one in Settings > Home. *Switch to Windows*, on the same page, brings the
 Everything about AetherRS, and the settings of Windows people need most.
 
 1. Type a word in the search box. It finds every setting, also those of Windows.
-2. A page shows what is needed most. The rest is under More settings.
-3. Changes are used at once. Reset this page brings the usual values back.
+2. Choose a group on the left, then a page. The line at the top leads back.
+3. Changes are used at once.
 
 | Keys | |
 |---|---|
@@ -90,14 +90,14 @@ Look at pictures, turn and crop them, and print them.
 
 1. Open a picture from File Explorer. The arrow keys show the others in its folder.
 2. The mouse wheel makes the picture larger or smaller.
-3. Crop with Ctrl+K. Edit opens the picture in the app you use for drawing and colors.
+3. Ctrl+E edits it: crop, turn, light, colors, and filters. Your picture stays when you save a copy.
 
 | Keys | |
 |---|---|
 | `F11` | Full screen |
 | `F5` | Slideshow |
 | `Ctrl+R` | Rotate |
-| `Ctrl+K` | Crop |
+| `Ctrl+E` | Edit |
 | `Ctrl+P` | Print |
 | `Del` | To the Recycle Bin |
 
@@ -153,6 +153,24 @@ Alarms, timers, a stopwatch, the time in other cities, and focus sessions.
 | `Esc` | Stop the ringing |
 
 **If something goes wrong:** An alarm that stayed silent: look whether the PC was asleep and whether the sound is on.
+
+## Aether Calendar
+
+Plans your days: events, tasks, and reminders, all on this PC.
+
+1. Drag over the hours for a new event, or press Ctrl+N.
+2. Drag a task from the list onto the hour when you want to do it.
+3. Reminders also come while Calendar is closed, as long as the taskbar or the notch of AetherRS runs.
+
+| Keys | |
+|---|---|
+| `Ctrl+N` | New event |
+| `A` | New task |
+| `T` | Today |
+| `Ctrl+F` | Search |
+| `Ctrl+Z` | Undo |
+
+**If something goes wrong:** No reminder came? Look whether the event has one, and whether Do not disturb is on.
 
 ## Snipping Tool
 

@@ -686,6 +686,7 @@ impl AetherApp for App {
             UiEvent::Resize(_) => {
                 if !self.started {
                     self.started = true;
+                    aether_shell_core::guide::on(ctx.hwnd, "calendar");
                     self.read_linked(ctx.hwnd);
                     self.wake(fx);
                     if self.ask != 0 {

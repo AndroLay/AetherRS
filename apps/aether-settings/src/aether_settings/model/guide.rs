@@ -21,7 +21,7 @@ pub fn guide_items() -> Vec<Item> {
         tell("An app does not open", "Right-click it on the taskbar and choose Open with the Windows desktop").i('\u{E7BA}').g("If something goes wrong"),
         act(Act::SwitchToWindows, "Go back to Windows", "For now or from now on. Your open programs stay open").i('\u{E7F4}').g("If something goes wrong"),
         tell("Nothing reacts any more", "Press Ctrl+Alt+Shift+Backspace. The Windows desktop comes back until you sign in again").i('\u{E765}').g("If something goes wrong"),
-        page("home", "Start over with the settings", "Reset this page is at the end of each page. Back up settings on Home keeps yours first").i('\u{E72C}').g("If something goes wrong"),
+        page("home", "Keep your settings safe", "Back up settings on Home saves them in a file. Restore from backup brings them back").i('\u{E72C}').g("If something goes wrong"),
     ];
     // Where these are in the list: with the questions, not at its end.
     let more = [
