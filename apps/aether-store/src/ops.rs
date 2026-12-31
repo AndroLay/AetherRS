@@ -17,21 +17,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, PostMessageW, HWND_BROADCAST, SW_SHOWNORMAL,
 };
 
-use crate::catalog::{store_root, RevokedList, StoreNav, StorePack};
+use crate::catalog::{community_dir, store_root, RevokedList, StoreNav, StorePack};
 
 use aether_schema::{dock_style, is_look_key, is_sensitive_key, look_keys, PROFILE_FILES};
 
-/// Honest 1-line pre-apply summary computed directly from the pack's declarative changes.
+/// One line that says what using this pack changes, counted from what is in it.
 pub fn describe_pack_changes(pack: &StorePack) -> String {
     if !pack.apply_ini.is_empty() {
-        format!(
-            "Changes {} appearance setting(s) in settings.ini · 0 executables · 1-click Revert",
-            pack.apply_ini.len()
-        )
+        format!("Changes {} settings of the look. You can go back.", pack.apply_ini.len())
     } else if pack.widget_id.is_some() {
-        "Adds 1 desktop widget in Desktop Studio · 0 executables · 1-click Revert".into()
+        "Adds one widget to the desktop.".into()
     } else {
-        "Installs declarative pack assets locally · 0 executables · 1-click Revert".into()
+        "There is nothing in this pack that can be used here yet.".into()
     }
 }
 
@@ -62,23 +59,35 @@ fn sanitize_ini(raw: &str) -> String {
     out
 }
 
-fn setup_backup_path() -> PathBuf {
-    if let Some(up) = std::env::var_os("USERPROFILE") {
-        let d = PathBuf::from(up).join("Desktop");
-        if d.is_dir() {
-            return d.join("AetherRS-Setup-Backup.aetherbackup");
-        }
-    }
-    store_root().join("AetherRS-Setup-Backup.aetherbackup")
+const BACKUP: &str = "AetherRS-Setup-Backup";
+
+fn backup_dir() -> PathBuf {
+    aether_core::folders::desktop().filter(|d| d.is_dir()).unwrap_or_else(store_root)
 }
 
-/// Export AetherRS taskbar/theme/widget preferences to a secret-free `.aetherbackup` ZIP on Desktop.
+/// A name that no backup has yet: an older one is never written over.
+fn new_backup() -> PathBuf {
+    let dir = backup_dir();
+    let name = |n: usize| if n == 1 { format!("{BACKUP}.aetherbackup") } else { format!("{BACKUP} ({n}).aetherbackup") };
+    (1..).map(|n| dir.join(name(n))).find(|p| !p.exists()).unwrap_or_default()
+}
+
+fn newest_backup() -> Option<PathBuf> {
+    let ours = |p: &PathBuf| {
+        let named = p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(BACKUP));
+        named && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("aetherbackup"))
+    };
+    let all = fs::read_dir(backup_dir()).ok()?.flatten().map(|e| e.path()).filter(ours);
+    all.max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
+}
+
+/// Puts the settings of the taskbar, the look and the widgets into a file on the desktop. Nothing secret is in it.
 pub fn export_setup_backup() -> Result<String, String> {
     let src = install_dir();
-    let out_zip = setup_backup_path();
+    let out_zip = new_backup();
     let stage = std::env::temp_dir().join(format!("aether-store-bkp-exp-{}", std::process::id()));
     let _ = fs::remove_dir_all(&stage);
-    fs::create_dir_all(&stage).map_err(|e| format!("Backup staging failed: {e}"))?;
+    fs::create_dir_all(&stage).map_err(|e| format!("The backup could not be written: {e}"))?;
     let mut count = 0usize;
     for &name in PROFILE_FILES {
         if let Ok(raw) = fs::read_to_string(src.join(name)) {
@@ -90,7 +99,7 @@ pub fn export_setup_backup() -> Result<String, String> {
     }
     if count == 0 {
         let _ = fs::remove_dir_all(&stage);
-        return Err("No AetherRS setup files found to back up.".into());
+        return Err("There are no settings to back up yet.".into());
     }
     let items: Vec<PathBuf> = fs::read_dir(&stage)
         .map_err(|e| e.to_string())?
@@ -98,30 +107,26 @@ pub fn export_setup_backup() -> Result<String, String> {
         .map(|e| e.path())
         .collect();
     let res = aether_zip::create(&out_zip, &stage, &items, 6, 128, &aether_zip::Progress::default())
-        .map_err(|e| format!("Failed to create setup backup: {e}"));
+        .map_err(|e| format!("The backup could not be written: {e}"));
     let _ = fs::remove_dir_all(&stage);
     res?;
     Ok(format!(
-        "Backed up {count} setup file(s) (0 secrets) to {}",
+        "Your setup is in '{}' on the desktop.",
         out_zip.file_name().unwrap_or_default().to_string_lossy()
     ))
 }
 
-/// Restore the saved `.aetherbackup` ZIP (strict allowlist, pre-restore snapshot, live reload).
+/// Takes back the newest backup on the desktop: only files that belong to a setup, and the settings of now are kept.
 pub fn restore_setup_backup() -> Result<String, String> {
-    let zip_path = setup_backup_path();
-    if !zip_path.is_file() {
-        return Err(format!(
-            "No backup found at {}. Click 'Backup Current Setup' first.",
-            zip_path.display()
-        ));
-    }
+    let Some(zip_path) = newest_backup() else {
+        return Err("There is no backup of your setup on the desktop.".into());
+    };
     let stage = std::env::temp_dir().join(format!("aether-store-bkp-imp-{}", std::process::id()));
     let _ = fs::remove_dir_all(&stage);
-    fs::create_dir_all(&stage).map_err(|e| format!("Restore staging failed: {e}"))?;
+    fs::create_dir_all(&stage).map_err(|e| format!("The backup could not be read: {e}"))?;
     if let Err(e) = aether_zip::extract(&zip_path, &stage, &aether_zip::Progress::default()) {
         let _ = fs::remove_dir_all(&stage);
-        return Err(format!("Corrupted or unsafe backup archive: {e}"));
+        return Err(format!("The backup could not be read: {e}"));
     }
     let dst = install_dir();
     let _ = fs::create_dir_all(&dst);
@@ -146,19 +151,45 @@ pub fn restore_setup_backup() -> Result<String, String> {
     }
     let _ = fs::remove_dir_all(&stage);
     if restored == 0 {
-        return Err("Backup archive contained no recognized AetherRS setup files.".into());
+        return Err("There is no setup in this backup.".into());
     }
     notify_shell_reload(false);
-    Ok(format!("Restored {restored} setup file(s) live across AetherRS."))
+    Ok(format!("Your setup from '{}' is back.", zip_path.file_name().unwrap_or_default().to_string_lossy()))
 }
 
 pub fn pack_dir(pack: &StorePack) -> PathBuf {
     store_root().join(pack.nav.folder()).join(&pack.id)
 }
 
+/// Where it can be: what comes from a file or the internet, and the note that a pack was used.
+fn dirs(pack: &StorePack) -> [PathBuf; 2] {
+    [community_dir().join(&pack.id), pack_dir(pack)]
+}
+
 pub fn is_installed(pack: &StorePack) -> bool {
-    let dir = pack_dir(pack);
-    dir.join("manifest.toml").is_file() || dir.join("manifest.json").is_file()
+    dirs(pack).iter().any(|d| d.join("manifest.toml").is_file() || d.join("manifest.json").is_file())
+}
+
+/// Takes a pack off this PC. The look stays as it is.
+pub fn remove_pack(pack: &StorePack) -> String {
+    if pack.is_builtin || !aether_pack::manifest::is_valid_pack_id(&pack.id) {
+        return "This pack belongs to AetherRS and stays.".into();
+    }
+    let failed = dirs(pack).iter().filter(|d| d.is_dir()).find_map(|d| fs::remove_dir_all(d).err());
+    match failed {
+        None => format!("'{}' was removed. Your look stays as it is.", pack.name),
+        Some(e) => format!("'{}' could not be removed: {e}", pack.name),
+    }
+}
+
+/// The ids of the packs that were kept for later.
+pub fn saved_packs() -> Vec<String> {
+    let text = fs::read_to_string(store_root().join("saved.txt")).unwrap_or_default();
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
+}
+
+pub fn keep_saved(ids: &[String]) {
+    aether_core::save::keep(store_root().join("saved.txt"), ids.join("\n"));
 }
 
 pub fn rollback_path() -> PathBuf {
@@ -222,10 +253,10 @@ pub fn revert_previous_look() -> Result<String, String> {
         }
         let _ = fs::remove_file(kept_by_settings());
         notify_shell_reload(false);
-        return Ok("Reverted to your previous desktop look.".into());
+        return Ok("The look before is back.".into());
     }
     if !path.is_file() {
-        return Err("No previous desktop look snapshot found yet.".into());
+        return Err("There is no look to go back to yet.".into());
     }
     let _ = fs::remove_file(pending_rollback_flag());
     let snap = IniStore::from_path(path);
@@ -239,7 +270,7 @@ pub fn revert_previous_look() -> Result<String, String> {
     }
     notify_shell_code(0x4B50);
     notify_shell_reload(false);
-    Ok("Reverted to your previous desktop look.".into())
+    Ok("The look before is back.".into())
 }
 
 /// Download a remote `.aetherpack` from the allowlisted catalog origin, verify SHA-256 + revocation
@@ -252,21 +283,21 @@ pub fn download_and_install_remote_pack(
     if !(url.starts_with("https://github.com/AndroLay/")
         || url.starts_with("https://raw.githubusercontent.com/AndroLay/"))
     {
-        return Err("Blocked pack download URL outside AndroLay allowlist.".into());
+        return Err("This pack comes from an address that is not allowed.".into());
     }
     let ua = concat!("AetherRS-Store/", env!("CARGO_PKG_VERSION"));
     let body = match aether_http::https_get_url(ua, url, None, 16 * 1024 * 1024)? {
         aether_http::GetResult::Ok { body, .. } if !body.is_empty() => body,
-        aether_http::GetResult::HttpStatus(c) => return Err(format!("Pack download failed (HTTP {c}).")),
-        _ => return Err("Pack download returned empty body.".into()),
+        aether_http::GetResult::HttpStatus(c) => return Err(format!("The pack could not be downloaded (error {c}).")),
+        _ => return Err("The pack could not be downloaded.".into()),
     };
     let tmp = std::env::temp_dir().join(format!("aether-pack-dl-{}.aetherpack", std::process::id()));
-    fs::write(&tmp, &body).map_err(|e| format!("Failed to stage downloaded pack: {e}"))?;
+    fs::write(&tmp, &body).map_err(|e| format!("The pack could not be saved: {e}"))?;
     if let Some(exp) = expected_sha256 {
         let got = hash_file(HashAlg::Sha256, &tmp).unwrap_or_default();
         if !got.eq_ignore_ascii_case(exp) {
             let _ = fs::remove_file(&tmp);
-            return Err("Rejected pack: downloaded SHA-256 does not match signed catalog.".into());
+            return Err("The pack is not the one from the list, so it was not installed.".into());
         }
     }
     let res = install_local_aetherpack(&tmp, revoked);
@@ -295,23 +326,20 @@ fn toml_escape(s: &str) -> String {
 pub fn install_local_aetherpack(path: &Path, revoked: &RevokedList) -> Result<String, String> {
     let sha = hash_file(HashAlg::Sha256, path).ok();
     if revoked.is_revoked("", sha.as_deref()) {
-        return Err("Blocked: this pack's SHA-256 is on the catalog security revocation list.".into());
+        return Err("This pack was withdrawn for safety and can't be used.".into());
     }
-    let dest_parent = store_root().join("community");
+    let dest_parent = community_dir();
     let _ = fs::create_dir_all(&dest_parent);
     let stage = dest_parent.join(format!(".stage-{}", std::process::id()));
     let _ = fs::remove_dir_all(&stage);
     let validated = extract_validated_pack(path, &stage, None, ValidationLimits::default())
         .map_err(|e| {
             let _ = fs::remove_dir_all(&stage);
-            format!("Rejected unsafe pack: {e}")
+            format!("This pack can't be installed: {e}")
         })?;
     if revoked.is_revoked(&validated.manifest.pack.id, sha.as_deref()) {
         let _ = fs::remove_dir_all(&stage);
-        return Err(format!(
-            "Blocked: pack '{}' is revoked by the catalog security list.",
-            validated.manifest.pack.id
-        ));
+        return Err("This pack was withdrawn for safety and can't be used.".into());
     }
     let is_dock = validated.manifest.pack.category == PackCategory::DockStyle;
     if is_dock {
@@ -328,14 +356,14 @@ pub fn install_local_aetherpack(path: &Path, revoked: &RevokedList) -> Result<St
     }
     if let Err(e) = fs::rename(&stage, &dest) {
         let _ = fs::remove_dir_all(&stage);
-        return Err(format!("Failed to finalize pack install: {e}"));
+        return Err(format!("The pack could not be saved: {e}"));
     }
     if is_dock {
         return Ok(format!("'{}' is installed. Choose it under Style in Edit Desktop.", validated.manifest.pack.name));
     }
     Ok(format!(
-        "Installed '{}' v{} (Safe · No Executable).",
-        validated.manifest.pack.name, validated.manifest.pack.version
+        "'{}' is installed.",
+        validated.manifest.pack.name
     ))
 }
 
@@ -345,7 +373,7 @@ pub fn install_inbox(revoked: &RevokedList) -> String {
     let _ = fs::create_dir_all(&dir);
     let is_pack = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("aetherpack"));
     let files: Vec<PathBuf> = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(is_pack).collect();
-    let mut last = format!("Drop .aetherpack files into {} then click Scan.", dir.display());
+    let mut last = format!("Put .aetherpack files into {} and choose this again.", dir.display());
     let mut installed = 0;
     for file in files {
         last = match install_local_aetherpack(&file, revoked) {
@@ -356,10 +384,13 @@ pub fn install_inbox(revoked: &RevokedList) -> String {
             Err(why) => why,
         };
     }
-    if installed > 1 { format!("Installed {installed} validated .aetherpack bundles.") } else { last }
+    if installed > 1 { format!("{installed} packs were installed.") } else { last }
 }
 
 fn note_installed(pack: &StorePack) {
+    if is_installed(pack) {
+        return;
+    }
     let meta = format!(
         "[pack]\nid = \"{}\"\nname = \"{}\"\nversion = \"{}\"\nlicense = \"{}\"\n",
         toml_escape(&pack.id),
@@ -373,7 +404,7 @@ fn note_installed(pack: &StorePack) {
 /// Apply a Store pack (checking revocation list and saving rollback snapshot first) and broadcast live reload.
 pub fn install_and_apply(pack: &StorePack, is_preview: bool, revoked: &RevokedList) -> String {
     if revoked.is_revoked(&pack.id, None) {
-        return format!("Blocked: '{}' is on the catalog revocation list.", pack.name);
+        return "This pack was withdrawn for safety and can't be used.".into();
     }
     save_rollback_snapshot();
     if !is_preview {
@@ -397,18 +428,18 @@ pub fn install_and_apply(pack: &StorePack, is_preview: bool, revoked: &RevokedLi
         if is_preview {
             aether_core::save::keep(pending_rollback_flag(), b"1");
             notify_shell_code(0x5242);
-            return format!("Live previewing '{}' — auto-reverts in 15s unless you click Keep.", pack.name);
+            return format!("'{}' is on for 15 seconds. Keep it?", pack.name);
         }
         let _ = fs::remove_file(pending_rollback_flag());
         notify_shell_code(0x4B50);
         notify_shell_reload(false);
-        return format!("Applied '{}' live across AetherRS.", pack.name);
+        return format!("'{}' is on.", pack.name);
     }
     if pack.widget_id.is_some() {
         notify_shell_reload(true);
-        return format!("Opened Desktop Studio — drag '{}' onto your desktop.", pack.name);
+        return format!("Edit Desktop is open. Drag '{}' onto your desktop there.", pack.name);
     }
-    format!("Installed '{}' locally.", pack.name)
+    format!("'{}' is installed.", pack.name)
 }
 
 /// Send a specific `WPARAM` control code on `AetherRS.SettingsChanged` to `AetherRSShellMsg`.
@@ -468,12 +499,13 @@ pub fn open_github_url(url: &str) {
     if !url.starts_with("https://github.com/AndroLay/") {
         return;
     }
-    let op = to_wide_z("open");
     let target = to_wide_z(url);
-    // SAFETY: allowlisted https URL passed to ShellExecuteW.
-    unsafe {
-        ShellExecuteW(None, pcw(&op), pcw(&target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
-    }
+    // Beside the window: the browser can take a while, and Windows would send this window messages meanwhile.
+    aether_core::background::aside("open-page", move || {
+        let _com = aether_core::com::ComGuard::sta();
+        // SAFETY: both texts end with a zero and live for the call.
+        unsafe { ShellExecuteW(None, w!("open"), pcw(&target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    });
 }
 
 pub fn open_store_folder() {

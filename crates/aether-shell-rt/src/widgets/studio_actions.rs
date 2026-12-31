@@ -125,7 +125,7 @@ fn studio_pack(id: &str, name: &str, category: &str, about: &str, files: &[(&str
         for (file, bytes) in files {
             std::fs::write(from.join(file), bytes).map_err(|e| e.to_string())?;
         }
-        let desk = std::env::var_os("USERPROFILE").map(|u| std::path::PathBuf::from(u).join("Desktop")).filter(|d| d.is_dir());
+        let desk = aether_core::folders::desktop().filter(|d| d.is_dir());
         let out = desk.unwrap_or(dir).join(format!("{id}.aetherpack"));
         // The same command that creators use. It checks the finished package too, and the shell doesn't have to carry
         // the code for packages.

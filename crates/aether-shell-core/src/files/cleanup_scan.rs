@@ -2,10 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
+use windows::core::GUID;
 use windows::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW, GetVolumeInformationW,
 };
 use windows::Win32::UI::Shell::{
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos,
     SHEmptyRecycleBinW, SHQueryRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI,
     SHERB_NOSOUND, SHQUERYRBINFO,
 };
@@ -479,15 +481,19 @@ pub fn scan_storage(drive: &DriveInfo, temp_bytes: u64) -> Vec<StorageBucket> {
 
     if is_sys {
         let home = env_path("USERPROFILE").unwrap_or_else(|| PathBuf::from(r"C:\Users\Default"));
-        let folders: [(&str, PathBuf, (u8, u8, u8)); 7] = [
-            ("Downloads", home.join("Downloads"), (56, 152, 236)),
-            ("Documents", home.join("Documents"), (76, 194, 130)),
-            ("Pictures", home.join("Pictures"), (234, 158, 56)),
-            ("Videos", home.join("Videos"), (174, 108, 240)),
-            ("Music", home.join("Music"), (230, 96, 132)),
-            ("Desktop", home.join("Desktop"), (78, 198, 212)),
+        // Where they are now: OneDrive or the person may have moved them, also to another drive.
+        let at = |id: &GUID, name: &str| aether_core::folders::known(id).unwrap_or_else(|| home.join(name));
+        let mut folders = vec![
+            ("Downloads", at(&FOLDERID_Downloads, "Downloads"), (56, 152, 236)),
+            ("Documents", at(&FOLDERID_Documents, "Documents"), (76, 194, 130)),
+            ("Pictures", at(&FOLDERID_Pictures, "Pictures"), (234, 158, 56)),
+            ("Videos", at(&FOLDERID_Videos, "Videos"), (174, 108, 240)),
+            ("Music", at(&FOLDERID_Music, "Music"), (230, 96, 132)),
+            ("Desktop", at(&FOLDERID_Desktop, "Desktop"), (78, 198, 212)),
             ("AppData", home.join("AppData"), (140, 148, 168)),
         ];
+        let here = drive.root.to_ascii_uppercase();
+        folders.retain(|f| f.1.to_string_lossy().to_ascii_uppercase().starts_with(&here));
         let sums = walk::sizes(&folders.iter().map(|f| f.1.clone()).collect::<Vec<_>>(), &|_, _| true);
         for ((name, path, rgb), (b, _)) in folders.into_iter().zip(sums) {
             // The temporary files have a line of their own.

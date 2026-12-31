@@ -21,6 +21,7 @@ pub enum StoreHit {
     InstallApply(usize),
     LivePreview(usize),
     Bookmark(usize),
+    Remove(usize),
     Slide(PreviewSlide),
     EditDesktop,
     OverflowMenu,

@@ -16,8 +16,9 @@ mod views;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::thread;
 
+use aether_core::background::aside;
+use aether_core::lang::tr;
 use aether_core::uia::Item;
 use aether_core::walk;
 use aether_ui::{
@@ -45,6 +46,13 @@ const TRY_MS: u32 = 15_000;
 
 type Effects = Vec<Effect>;
 
+/// What the background has found out.
+enum News {
+    Catalog(CatalogSyncResult),
+    /// The pack with this number is here, or why not.
+    Pack(usize, Result<String, String>),
+}
+
 struct StoreApp {
     packs: Vec<StorePack>,
     /// The ids of the installed packs, read from the disk when something changes and not for every picture.
@@ -71,7 +79,11 @@ struct StoreApp {
     sync: SyncStatus,
     revoked: RevokedList,
     remote_sources: catalog::RemoteSourceMap,
-    news: (Sender<CatalogSyncResult>, Receiver<CatalogSyncResult>),
+    /// The pack that comes from the internet now.
+    busy: Option<usize>,
+    /// The pack that goes with one more click on Remove.
+    sure: Option<usize>,
+    news: (Sender<News>, Receiver<News>),
 }
 
 impl StoreApp {
@@ -88,7 +100,7 @@ impl StoreApp {
             typing: false,
             scroll: ScrollArea::new(ScrollMode::OverlayAutoHide),
             menu: GlassMenu { width: 290.0, ..GlassMenu::default() },
-            saved: Vec::new(),
+            saved: ops::saved_packs(),
             mouse: (-1.0, -1.0),
             hot: None,
             hits: Vec::new(),
@@ -98,6 +110,8 @@ impl StoreApp {
             sync: SyncStatus::Checking,
             revoked: load_cached_revoked(),
             remote_sources: Default::default(),
+            busy: None,
+            sure: None,
             news: channel(),
         };
         if let Some(file) = std::env::args().nth(1).map(PathBuf::from).filter(|p| p.is_file()) {
@@ -107,8 +121,17 @@ impl StoreApp {
         app
     }
 
-    /// Which packs are installed now.
+    /// Which packs are installed now, also from files.
     fn look_up(&mut self) {
+        for p in catalog::local_packs() {
+            match self.packs.iter_mut().find(|o| o.id == p.id) {
+                None => self.packs.push(p),
+                // The list in the internet doesn't say what is in it. Now it is here.
+                Some(known) if !known.is_builtin && known.apply_ini.is_empty() => known.apply_ini = p.apply_ini,
+                Some(known) if known.is_local => *known = p,
+                Some(_) => {}
+            }
+        }
         self.installed = self.packs.iter().filter(|p| ops::is_installed(p)).map(|p| p.id.clone()).collect();
     }
 
@@ -118,30 +141,60 @@ impl StoreApp {
         if self.message.is_some() {
             fx.push(Effect::Later(READ_MS));
         }
-        let (tell, window) = (self.news.0.clone(), hwnd.0 as isize);
-        let work = move || {
-            if tell.send(fetch_github_catalog()).is_ok() {
-                // SAFETY: plain numbers; a window that is gone gives an error.
-                let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_APP + NEWS, WPARAM(0), LPARAM(0)) };
-            }
-        };
-        if thread::Builder::new().name("store-catalog-sync".into()).spawn(work).is_err() {
+        if !self.aside(hwnd, "store-catalog-sync", || News::Catalog(fetch_github_catalog())) {
             self.sync = SyncStatus::OfflineLocal;
         }
     }
 
-    fn hear_news(&mut self) {
-        while let Ok(got) = self.news.1.try_recv() {
-            self.sync = got.status;
-            self.revoked = got.revoked;
-            for p in got.online_packs {
-                if !self.packs.iter().any(|o| o.id == p.id) {
-                    self.packs.push(p);
+    /// Does `work` beside the window, which hears of it when it is done.
+    fn aside(&self, hwnd: HWND, name: &str, work: impl FnOnce() -> News + Send + 'static) -> bool {
+        let (tell, window) = (self.news.0.clone(), hwnd.0 as isize);
+        aside(name, move || {
+            if tell.send(work()).is_ok() {
+                // SAFETY: plain numbers; a window that is gone gives an error.
+                let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_APP + NEWS, WPARAM(0), LPARAM(0)) };
+            }
+        })
+    }
+
+    fn hear_news(&mut self, fx: &mut Effects) {
+        while let Ok(news) = self.news.1.try_recv() {
+            match news {
+                News::Catalog(got) => {
+                    self.sync = got.status;
+                    self.revoked = got.revoked;
+                    for p in got.online_packs {
+                        match self.packs.iter_mut().find(|o| o.id == p.id) {
+                            None => self.packs.push(p),
+                            Some(known) if known.is_local => *known = p,
+                            Some(_) => {}
+                        }
+                    }
+                    self.remote_sources.extend(got.remote_sources);
+                    self.look_up();
+                }
+                News::Pack(i, came) => {
+                    self.busy = None;
+                    self.look_up();
+                    match came {
+                        Ok(_) if self.packs[i].does_something() => self.apply(i, false, fx),
+                        Ok(said) | Err(said) => self.say(said, fx),
+                    }
                 }
             }
-            self.remote_sources.extend(got.remote_sources);
         }
-        self.look_up();
+    }
+
+    /// The pages with something on them.
+    fn pages(&self) -> Vec<(StoreNav, usize)> {
+        let count = |nav| match nav {
+            StoreNav::Discover => self.packs.len(),
+            StoreNav::Saved => self.packs.iter().filter(|p| self.saved.contains(&p.id)).count(),
+            StoreNav::Installed => self.installed.len(),
+            kind => self.packs.iter().filter(|p| p.nav == kind).count(),
+        };
+        let all = StoreNav::ALL.map(|nav| (nav, count(nav)));
+        all.into_iter().filter(|&(nav, n)| n > 0 || matches!(nav, StoreNav::Saved | StoreNav::Installed) || nav == self.nav).collect()
     }
 
     /// The packs for this page: its kind, the chosen origin, and the words of the search.
@@ -150,6 +203,7 @@ impl StoreApp {
         let fits = |p: &StorePack| {
             let here = match self.nav {
                 StoreNav::Discover => true,
+                StoreNav::Saved => self.saved.contains(&p.id),
                 StoreNav::Installed => self.installed.contains(&p.id),
                 other => p.nav == other,
             };
@@ -164,21 +218,33 @@ impl StoreApp {
     }
 
     fn say(&mut self, text: String, fx: &mut Effects) {
-        self.message = Some(text);
+        self.message = Some(tr(&text).into_owned());
         fx.push(Effect::Later(if self.trying.is_some() { TRY_MS } else { READ_MS }));
     }
 
-    /// Uses a pack, for good or as a preview that ends by itself.
-    fn use_pack(&mut self, i: usize, preview: bool, fx: &mut Effects) {
-        let Some(p) = self.packs.get(i).cloned() else { return };
-        let from = (!preview).then(|| self.remote_sources.get(&p.id).cloned()).flatten();
+    /// Uses a pack for good. One from the internet comes first, beside the window.
+    fn install(&mut self, hwnd: HWND, i: usize, fx: &mut Effects) {
+        let p = &self.packs[i];
+        let from = self.remote_sources.get(&p.id).filter(|_| !self.installed.contains(&p.id)).cloned();
+        let Some((url, sha)) = from else { return self.apply(i, false, fx) };
+        if self.busy.is_some() {
+            return;
+        }
+        let (text, revoked) = (format!("'{}' is being downloaded...", p.name), self.revoked.clone());
+        let work = move || News::Pack(i, ops::download_and_install_remote_pack(&url, sha.as_deref(), &revoked));
+        if self.aside(hwnd, "store-pack", work) {
+            self.busy = Some(i);
+            self.say(text, fx);
+            // It stays until the pack is here.
+            fx.push(Effect::Later(0));
+        }
+    }
+
+    /// Uses a pack that is here, for good or as a preview that ends by itself.
+    fn apply(&mut self, i: usize, preview: bool, fx: &mut Effects) {
+        let p = self.packs[i].clone();
         self.trying = None;
-        let said = if let Some((url, sha)) = from {
-            match ops::download_and_install_remote_pack(&url, sha.as_deref(), &self.revoked) {
-                Ok(_) if !p.apply_ini.is_empty() => ops::install_and_apply(&p, false, &self.revoked),
-                Ok(said) | Err(said) => said,
-            }
-        } else if let Some(said) = ops::try_whole_look(&p, preview, &self.revoked) {
+        let said = if let Some(said) = ops::try_whole_look(&p, preview, &self.revoked) {
             // For a whole look the shell asks, so there is nothing to keep or to end here.
             said
         } else {
@@ -195,8 +261,27 @@ impl StoreApp {
         self.say(said, fx);
     }
 
+    /// Asks once more, and then takes it off this PC.
+    fn remove(&mut self, hwnd: HWND, i: usize, fx: &mut Effects) {
+        // While one comes, its number has to stay the same.
+        if self.busy.is_some() || self.sure.replace(i) != Some(i) {
+            return;
+        }
+        let said = ops::remove_pack(&self.packs[i]);
+        self.say(said, fx);
+        if self.packs[i].is_local && !ops::is_installed(&self.packs[i]) {
+            // Nothing else knows it. The numbers of the packs after it change, so nothing may still mean one.
+            self.close_page(hwnd);
+            self.trying = None;
+            self.packs.remove(i);
+        }
+        self.look_up();
+        self.sure = None;
+    }
+
     /// Another page, from its beginning.
     fn turn(&mut self, open: Option<usize>) {
+        self.sure = None;
         self.open = open;
         self.scroll.jump_y(0.0);
     }
@@ -214,6 +299,9 @@ impl StoreApp {
     }
 
     fn hit(&mut self, ctx: &WindowCtx, hit: StoreHit, fx: &mut Effects) {
+        if !matches!(hit, StoreHit::Remove(_) | StoreHit::Cover) {
+            self.sure = None;
+        }
         match hit {
             StoreHit::Cover => {}
             StoreHit::Search => {
@@ -236,14 +324,16 @@ impl StoreApp {
                 self.turn(Some(i));
                 walk::go(ctx.hwnd, page::id(StoreHit::Back));
             }
-            StoreHit::InstallApply(i) => self.use_pack(i, false, fx),
-            StoreHit::LivePreview(i) => self.use_pack(i, true, fx),
+            StoreHit::InstallApply(i) => self.install(ctx.hwnd, i, fx),
+            StoreHit::LivePreview(i) => self.apply(i, true, fx),
+            StoreHit::Remove(i) => self.remove(ctx.hwnd, i, fx),
             StoreHit::Bookmark(i) => {
                 let id = &self.packs[i].id;
                 match self.saved.iter().position(|b| b == id) {
                     Some(at) => _ = self.saved.remove(at),
                     None => self.saved.push(id.clone()),
                 }
+                ops::keep_saved(&self.saved);
             }
             StoreHit::Slide(sl) => self.slide = sl,
             StoreHit::EditDesktop => ops::notify_shell_reload(true),
@@ -467,7 +557,7 @@ impl AetherApp for StoreApp {
                 fx.push(Effect::Redraw);
             }
             UiEvent::WorkerWake(NEWS) => {
-                self.hear_news();
+                self.hear_news(fx);
                 fx.push(Effect::Redraw);
             }
             UiEvent::Resize(_) | UiEvent::ThemeChanged => fx.push(Effect::Redraw),
@@ -480,10 +570,10 @@ impl AetherApp for StoreApp {
         dc.draw_indigo_mica_bg(Rect::new(0.0, 0.0, ctx.size.w, ctx.size.h), th);
         let mouse = if self.menu.open { (-1.0, -1.0) } else { self.mouse };
         let mut p = Page::new(dc, th, mouse);
-        side::draw_sidebar(&mut p, ctx.size, self.nav, self.typing, self.installed.len(), self.sync);
+        side::draw_sidebar(&mut p, ctx.size, self.nav, self.typing, &self.pages(), self.sync);
 
         let area = Self::content_area(ctx);
-        let shelf = Shelf { packs: &self.packs, installed: &self.installed, saved: &self.saved };
+        let shelf = Shelf { packs: &self.packs, installed: &self.installed, saved: &self.saved, busy: self.busy, sure: self.sure };
         let from = self.scroll.offset_y;
         let mut high = area.h;
         dc.clipped(area, || {
@@ -525,6 +615,6 @@ fn main() {
     cfg.width = 1160;
     cfg.height = 760;
     cfg.min_width = 760;
-    cfg.min_height = 560;
+    cfg.min_height = 600;
     let _ = run_window(cfg, StoreApp::new());
 }

@@ -2,14 +2,18 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use aether_core::few::SortFew;
 use aether_core::crypto::{has_embedded_keys, verify_envelope, SigEnvelope};
 use aether_core::ini::IniStore;
+use aether_core::lang::tr;
 use aether_http::{https_get, GetResult};
 use aether_json::Json;
+use aether_pack::manifest::{is_valid_pack_id, PackCategory, PackManifest};
 use aether_schema::bar_fields::FIELDS;
 use aether_schema::dock_style::{self, DockStyle};
+use aether_schema::is_look_key;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum StoreNav {
@@ -21,11 +25,12 @@ pub enum StoreNav {
     NotchStyles,
     DockStyles,
     CommunitySetups,
+    Saved,
     Installed,
 }
 
 impl StoreNav {
-    pub const ALL: [StoreNav; 9] = [
+    pub const ALL: [StoreNav; 10] = [
         Self::Discover,
         Self::GlobalThemes,
         Self::IconThemes,
@@ -34,6 +39,7 @@ impl StoreNav {
         Self::NotchStyles,
         Self::DockStyles,
         Self::CommunitySetups,
+        Self::Saved,
         Self::Installed,
     ];
 
@@ -47,6 +53,7 @@ impl StoreNav {
             Self::NotchStyles => "Notch Styles",
             Self::DockStyles => "Dock Styles",
             Self::CommunitySetups => "Setups",
+            Self::Saved => "Saved",
             Self::Installed => "Installed",
         }
     }
@@ -107,6 +114,8 @@ pub struct StorePack {
     pub accent: (u8, u8, u8),
     pub dark_preview: bool,
     pub is_builtin: bool,
+    /// It was installed from a file and is in no list, so it goes when it is removed.
+    pub is_local: bool,
     pub spotlight: bool,
     pub tags: Vec<String>,
     pub palette: Vec<(u8, u8, u8)>,
@@ -118,13 +127,20 @@ pub struct StorePack {
 }
 
 impl StorePack {
+    /// Whether there is anything in it that can be used here.
+    pub fn does_something(&self) -> bool {
+        !self.apply_ini.is_empty() || self.widget_id.is_some()
+    }
+
     /// Who made it, and where it comes from. Only what is known for sure: nobody counts installs or rates packs.
     pub fn origin(&self) -> String {
-        match (self.is_builtin, self.verified) {
-            (true, _) => format!("{} · Built in", self.creator),
-            (false, true) => format!("{} · Verified", self.creator),
-            (false, false) => format!("{} · Community", self.creator),
-        }
+        let from = match self {
+            Self { is_builtin: true, .. } => "Built in",
+            Self { is_local: true, .. } => "From a file",
+            Self { verified: true, .. } => "Checked by AetherRS",
+            _ => "Community",
+        };
+        format!("{} · {}", self.creator, tr(from))
     }
 }
 
@@ -221,10 +237,11 @@ fn dock_packs() -> Vec<StorePack> {
         accent: (124, 116, 248),
         dark_preview: true,
         is_builtin: true,
+        is_local: false,
         spotlight: false,
         tags: vec!["Dock".into()],
         palette: vec![],
-        components: vec!["Dock style (settings only)".into()],
+        components: vec!["A shape for the dock".into()],
         changelog: "First version.".into(),
         apply_ini: dock_ini(&s),
         widget_id: None,
@@ -259,6 +276,7 @@ fn desktop_packs() -> Vec<StorePack> {
             accent: value("accent").and_then(hex).unwrap_or((124, 116, 248)),
             dark_preview: value("theme") != Some("light"),
             is_builtin: true,
+            is_local: false,
             spotlight: false,
             tags: vec!["Desktop".into(), "Widgets".into()],
             palette: vec![],
@@ -291,19 +309,15 @@ fn own_packs() -> Vec<StorePack> {
             version: "1.0.0".into(),
             size_label: "1 KB".into(),
             license: "Apache-2.0".into(),
-            summary: "Signature balanced glass theme with floating dock, wave magnification, and adaptive notch.".into(),
+            summary: "Glass, a floating dock that grows under the pointer, and a small notch.".into(),
             accent: (124, 116, 248),
             dark_preview: true,
             is_builtin: true,
+            is_local: false,
             spotlight: true,
-            tags: strs(&["Floating Dock", "Adaptive Notch", "Acrylic Glass"]),
+            tags: strs(&["Dock", "Notch", "Dark"]),
             palette: vec![(64, 48, 85), (97, 55, 149), (139, 92, 246), (56, 189, 248), (30, 41, 59), (15, 23, 42)],
-            components: strs(&[
-                "Dock: Floating Dock (Subtle Magnification)",
-                "Top Bar: Optional Auto-hide",
-                "Notch: Compact Adaptive Pill",
-                "System Theme: Dark Indigo-Slate",
-            ]),
+            components: strs(&["Dock: floating, grows under the pointer", "Notch: a small pill", "Colors: dark with indigo"]),
             changelog: "First version.".into(),
             apply_ini: ini(&[("shell", "theme", "dark"), ("shell", "mode", "1"), ("shell", "barzoom", "2"), ("shell", "notchshape", "0"), ("shell", "accent", "7C74F8")]),
             widget_id: None,
@@ -318,18 +332,15 @@ fn own_packs() -> Vec<StorePack> {
             version: "1.0.0".into(),
             size_label: "1 KB".into(),
             license: "Apache-2.0".into(),
-            summary: "Deep high-contrast obsidian dark mode with indigo glow and calm floating dock.".into(),
+            summary: "Almost black with a little indigo, and a calm floating dock.".into(),
             accent: (129, 140, 248),
             dark_preview: true,
             is_builtin: true,
+            is_local: false,
             spotlight: false,
-            tags: strs(&["OLED Dark", "Indigo Glow", "Minimal"]),
+            tags: strs(&["Dock", "Dark"]),
             palette: vec![(11, 13, 24), (24, 26, 44), (129, 140, 248), (99, 102, 241), (167, 139, 250)],
-            components: strs(&[
-                "Dock: Calm Floating Obsidian",
-                "Taskbar Tint: #111424 Deep Slate",
-                "System Theme: High-Contrast Dark",
-            ]),
+            components: strs(&["Dock: floating", "Taskbar color: dark slate", "Colors: dark with indigo"]),
             changelog: "First version.".into(),
             apply_ini: ini(&[("shell", "theme", "dark"), ("shell", "mode", "1"), ("shell", "accent", "818CF8"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "111424")]),
             widget_id: None,
@@ -344,14 +355,15 @@ fn own_packs() -> Vec<StorePack> {
             version: "1.0.0".into(),
             size_label: "1 KB".into(),
             license: "Apache-2.0".into(),
-            summary: "Arctic slate palette with muted sky-blue accents designed for long focus sessions.".into(),
+            summary: "Slate gray with a quiet blue, and a taskbar from edge to edge.".into(),
             accent: (96, 165, 250),
             dark_preview: true,
             is_builtin: true,
+            is_local: false,
             spotlight: false,
-            tags: strs(&["Arctic Slate", "Focus", "Classic Bar"]),
+            tags: strs(&["Taskbar", "Dark"]),
             palette: vec![(30, 41, 59), (51, 65, 85), (96, 165, 250), (147, 197, 253), (226, 232, 240)],
-            components: strs(&["Dock: Segmented Slate Bar", "Accent: Muted Arctic Blue", "Notch: Minimal Calm"]),
+            components: strs(&["Taskbar: from edge to edge", "Taskbar color: slate gray", "Colors: dark with blue"]),
             changelog: "First version.".into(),
             apply_ini: ini(&[("shell", "theme", "dark"), ("shell", "mode", "2"), ("shell", "accent", "60A5FA"), ("shell", "tbcolormode", "2"), ("shell", "tbcolor", "1E293B")]),
             widget_id: None,
@@ -366,14 +378,15 @@ fn own_packs() -> Vec<StorePack> {
             version: "1.0.0".into(),
             size_label: "1 KB".into(),
             license: "Apache-2.0".into(),
-            summary: "Classic full-width bottom taskbar without notch — crisp, fast, and instantly familiar.".into(),
+            summary: "A taskbar from edge to edge and no notch, as you know it from Windows.".into(),
             accent: (56, 189, 248),
             dark_preview: false,
             is_builtin: true,
+            is_local: false,
             spotlight: false,
-            tags: strs(&["Classic Taskbar", "No Notch", "Zero Learning Curve"]),
+            tags: strs(&["Taskbar"]),
             palette: vec![(0, 120, 212), (56, 189, 248), (30, 41, 59), (241, 245, 249)],
-            components: strs(&["Taskbar: Classic Full-Width", "Notch: Disabled", "Magnification: Off"]),
+            components: strs(&["Taskbar: from edge to edge", "Notch: off", "Colors: light or dark like Windows"]),
             changelog: "First version.".into(),
             apply_ini: ini(&[("shell", "theme", "system"), ("shell", "mode", "2"), ("shell", "notch", "0"), ("shell", "barzoom", "0")]),
             widget_id: None,
@@ -381,45 +394,24 @@ fn own_packs() -> Vec<StorePack> {
         },
         StorePack {
             id: "icons-aether-line".into(),
-            name: "Aether Line Icons".into(),
+            name: "Icon Plates".into(),
             nav: StoreNav::IconThemes,
             creator: "AetherRS".into(),
             verified: true,
             version: "1.0.0".into(),
             size_label: "1 KB".into(),
             license: "Apache-2.0".into(),
-            summary: "Cohesive vector icon framing for AetherRS apps, folders, and popular third-party tools.".into(),
+            summary: "Every app icon stands on a soft plate of the same shape.".into(),
             accent: (99, 102, 241),
             dark_preview: true,
             is_builtin: true,
+            is_local: false,
             spotlight: false,
-            tags: strs(&["Vector Crisp", "HiDPI Ready"]),
+            tags: strs(&["Icons"]),
             palette: vec![(99, 102, 241), (139, 92, 246), (56, 189, 248)],
-            components: strs(&["Icon Frame: Balanced Soft Squircle"]),
+            components: strs(&["A plate behind the icons of apps"]),
             changelog: "First version.".into(),
             apply_ini: ini(&[("shell", "iconframe", "1")]),
-            widget_id: None,
-            discussion_id: None,
-        },
-        StorePack {
-            id: "cursor-high-contrast".into(),
-            name: "Crisp High-Contrast Pointer".into(),
-            nav: StoreNav::CursorThemes,
-            creator: "AetherRS".into(),
-            verified: true,
-            version: "1.0.0".into(),
-            size_label: "1 KB".into(),
-            license: "Apache-2.0".into(),
-            summary: "High-visibility enlarged cursor profile synced cleanly with Windows Accessibility.".into(),
-            accent: (16, 185, 129),
-            dark_preview: false,
-            is_builtin: true,
-            spotlight: false,
-            tags: strs(&["Accessibility", "HiDPI"]),
-            palette: vec![(16, 185, 129), (248, 250, 252), (15, 23, 42)],
-            components: strs(&["Pointer Size: Enhanced Visibility"]),
-            changelog: "First version.".into(),
-            apply_ini: ini(&[]),
             widget_id: None,
             discussion_id: None,
         },
@@ -430,16 +422,17 @@ fn own_packs() -> Vec<StorePack> {
             creator: "AetherRS".into(),
             verified: true,
             version: "1.0.0".into(),
-            size_label: "Built-in".into(),
+            size_label: "1 KB".into(),
             license: "Apache-2.0".into(),
-            summary: "Mechanical split-flap desktop clock with frameless dark tiles and subtle elevation shadow.".into(),
+            summary: "A clock for the desktop whose numbers flip over.".into(),
             accent: (245, 158, 11),
             dark_preview: true,
             is_builtin: true,
+            is_local: false,
             spotlight: false,
-            tags: strs(&["Widget", "Frameless", "Desktop Studio"]),
+            tags: strs(&["Widget"]),
             palette: vec![(24, 24, 27), (245, 158, 11), (244, 244, 245)],
-            components: strs(&["Desktop Widget: Flip Clock (Desktop Studio)"]),
+            components: strs(&["The widget Flip Clock"]),
             changelog: "First version.".into(),
             apply_ini: ini(&[]),
             widget_id: Some("flipclock".into()),
@@ -452,16 +445,17 @@ fn own_packs() -> Vec<StorePack> {
             creator: "AetherRS".into(),
             verified: true,
             version: "1.0.0".into(),
-            size_label: "Built-in".into(),
+            size_label: "1 KB".into(),
             license: "Apache-2.0".into(),
-            summary: "Live CPU, Memory, and GPU radial gauges with instant surface style switching.".into(),
+            summary: "The processor, memory, and graphics card as three rings.".into(),
             accent: (59, 130, 246),
             dark_preview: true,
             is_builtin: true,
+            is_local: false,
             spotlight: false,
-            tags: strs(&["Widget", "Performance", "0% Idle Overhead"]),
+            tags: strs(&["Widget"]),
             palette: vec![(59, 130, 246), (16, 185, 129), (139, 92, 246)],
-            components: strs(&["Desktop Widget: CPU / RAM / GPU Rings"]),
+            components: strs(&["The widget System Monitor"]),
             changelog: "First version.".into(),
             apply_ini: ini(&[]),
             widget_id: Some("system".into()),
@@ -474,16 +468,17 @@ fn own_packs() -> Vec<StorePack> {
             creator: "AetherRS".into(),
             verified: true,
             version: "1.0.0".into(),
-            size_label: "Built-in".into(),
+            size_label: "1 KB".into(),
             license: "Apache-2.0".into(),
-            summary: "Floating capsule island with live media visualizer, downloads, and native monthly calendar.".into(),
+            summary: "The notch as a floating pill with your music, downloads, and calendar.".into(),
             accent: (124, 116, 248),
             dark_preview: true,
             is_builtin: true,
+            is_local: false,
             spotlight: false,
-            tags: strs(&["Notch", "Scriptable SDK", "Media + Calendar"]),
+            tags: strs(&["Notch"]),
             palette: vec![(15, 16, 28), (124, 116, 248), (56, 189, 248)],
-            components: strs(&["Notch Shape: Floating pill", "SDK: aether-island-ctl ready"]),
+            components: strs(&["Notch: a floating pill"]),
             changelog: "First version.".into(),
             apply_ini: ini(&[("shell", "notch", "1"), ("shell", "notchshape", "0"), ("shell", "notchstyle", "0")]),
             widget_id: None,
@@ -498,20 +493,99 @@ fn own_packs() -> Vec<StorePack> {
             version: "1.0.0".into(),
             size_label: "1 KB".into(),
             license: "Apache-2.0".into(),
-            summary: "Full 1-click setup combining Aether Glass, Floating Dock, Flip Clock, and Compact Notch.".into(),
+            summary: "Dark indigo with a floating dock and a small notch, for quiet work.".into(),
             accent: (139, 92, 246),
             dark_preview: true,
             is_builtin: true,
+            is_local: false,
             spotlight: false,
-            tags: strs(&["1-Click Setup", "Dock + Widgets", "Dark Indigo"]),
+            tags: strs(&["Dock", "Notch", "Dark"]),
             palette: vec![(24, 24, 38), (139, 92, 246), (56, 189, 248), (74, 212, 146)],
-            components: strs(&["Global Theme: Aether Glass", "Taskbar: Floating Dock", "Notch: Dynamic Pill", "Widgets: Flip Clock + System Rings"]),
+            components: strs(&["Dock: floating", "Notch: a small pill", "Colors: dark with indigo"]),
             changelog: "First version.".into(),
             apply_ini: ini(&[("shell", "theme", "dark"), ("shell", "mode", "1"), ("shell", "barzoom", "1"), ("shell", "notch", "1"), ("shell", "notchshape", "0"), ("shell", "accent", "8B5CF6")]),
             widget_id: None,
             discussion_id: None,
         },
     ]
+}
+
+/// Where packs from a file or from the internet are.
+pub fn community_dir() -> PathBuf {
+    store_root().join("community")
+}
+
+/// The packs that were installed from a file or from the internet.
+pub fn local_packs() -> Vec<StorePack> {
+    let all = fs::read_dir(community_dir()).into_iter().flatten().flatten();
+    let mut packs: Vec<StorePack> = all.filter_map(|e| local_pack(&e.path())).collect();
+    packs.sort_few_by_key(|p| p.name.to_lowercase());
+    packs
+}
+
+fn local_pack(dir: &Path) -> Option<StorePack> {
+    let m = PackManifest::parse(&fs::read_to_string(dir.join("manifest.toml")).ok()?).ok()?;
+    if !is_valid_pack_id(&m.pack.id) || dir.file_name()? != m.pack.id.as_str() {
+        return None;
+    }
+    let nav = match m.pack.category {
+        PackCategory::GlobalTheme => StoreNav::GlobalThemes,
+        PackCategory::IconTheme => StoreNav::IconThemes,
+        PackCategory::CursorTheme => StoreNav::CursorThemes,
+        PackCategory::WidgetPack => StoreNav::DesktopWidgets,
+        PackCategory::NotchStyle => StoreNav::NotchStyles,
+        PackCategory::DockStyle => StoreNav::DockStyles,
+        PackCategory::CommunitySetup => StoreNav::CommunitySetups,
+    };
+    let read = |name: &str| fs::read(dir.join(name)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let apply_ini = if nav == StoreNav::DockStyles {
+        dock_style::parse(&m.pack.id, &read(dock_style::FILE)).map(|s| dock_ini(&s)).unwrap_or_default()
+    } else {
+        ["settings.ini", "theme.ini", "layout.ini"].iter().flat_map(|f| look_of(&read(f))).collect()
+    };
+    let value = |key: &str| apply_ini.iter().find(|i| i.1 == key).map(|i| i.2.as_str());
+    let palette: Vec<_> = m.components.palette.iter().map(|c| parse_hex_rgb(c)).collect();
+    let bytes: u64 = fs::read_dir(dir).ok()?.flatten().filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum();
+    Some(StorePack {
+        accent: value("accent").map(parse_hex_rgb).or(palette.first().copied()).unwrap_or((124, 116, 248)),
+        dark_preview: value("theme") != Some("light"),
+        nav,
+        creator: if m.author.name.is_empty() { m.author.github } else { m.author.name },
+        verified: false,
+        is_builtin: false,
+        is_local: true,
+        spotlight: false,
+        size_label: format!("{} KB", bytes.div_ceil(1024)),
+        id: m.pack.id,
+        name: m.pack.name,
+        version: m.pack.version,
+        license: m.pack.license,
+        summary: m.pack.description,
+        tags: m.pack.tags,
+        palette,
+        components: m.components.summary,
+        changelog: String::new(),
+        apply_ini,
+        widget_id: None,
+        discussion_id: m.community.discussion_id,
+    })
+}
+
+/// The settings in a file of a pack that are about the look. Everything else in it is left out.
+fn look_of(text: &str) -> Vec<(String, String, String)> {
+    let mut section = "";
+    let mut all = Vec::new();
+    for line in text.trim_start_matches('\u{FEFF}').lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name.trim();
+        } else if let Some((key, value)) = line.split_once('=') {
+            let (key, value) = (key.trim(), value.trim());
+            if is_look_key(section, key) && value.len() <= 200 {
+                all.push((section.to_lowercase(), key.to_lowercase(), value.to_string()));
+            }
+        }
+    }
+    all
 }
 
 /// Result of syncing `catalog.json` + `revoked.json` (with CNG signature & anti-downgrade checks).
@@ -567,7 +641,7 @@ pub fn parse_catalog_json(raw: &str) -> ParsedCatalog {
         return (packs, remotes);
     };
     for item in arr.iter().take(256) {
-        let Some(id) = item.get_str("id").filter(|s| aether_pack::manifest::is_valid_pack_id(s)) else {
+        let Some(id) = item.get_str("id").filter(|s| is_valid_pack_id(s)) else {
             continue;
         };
         let name = item.get_str("name").unwrap_or(id).to_string();
@@ -577,7 +651,7 @@ pub fn parse_catalog_json(raw: &str) -> ParsedCatalog {
         let version = item.get_str("version").unwrap_or("1.0.0").to_string();
         let size_label = item.get_str("size").unwrap_or("Pack").to_string();
         let license = item.get_str("license").unwrap_or("Apache-2.0").to_string();
-        let summary = item.get_str("summary").unwrap_or("Verified declarative AetherRS pack.").to_string();
+        let summary = item.get_str("summary").unwrap_or("").to_string();
         let accent = parse_hex_rgb(item.get_str("accent").unwrap_or("#8B5CF6"));
         let dark_preview = item.get_bool("dark").unwrap_or(true);
         let tags: Vec<String> = item
@@ -619,11 +693,12 @@ pub fn parse_catalog_json(raw: &str) -> ParsedCatalog {
             accent,
             dark_preview,
             is_builtin: false,
+            is_local: false,
             spotlight: false,
             tags,
             palette: vec![(22, 22, 34), accent],
-            components: vec!["Declarative .aetherpack (0 executables)".into()],
-            changelog: item.get_str("changelog").unwrap_or("Online catalog release.").to_string(),
+            components: vec!["Only settings, no programs".into()],
+            changelog: item.get_str("changelog").unwrap_or("").to_string(),
             apply_ini,
             widget_id: item.get_str("widget_id").map(str::to_string),
             discussion_id: item.get_u64("discussion_id"),
@@ -740,6 +815,13 @@ mod tests {
         assert!(rl.is_revoked("COMPROMISED-PACK", None));
         assert!(rl.is_revoked("other", Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")));
         assert!(!rl.is_revoked("aether-glass", None));
+    }
+
+    #[test]
+    fn a_pack_from_a_file_only_changes_the_look() {
+        let got = look_of("\u{FEFF}[shell]\r\ntheme = dark\nshell_mode=1\nACCENT=102030\n[calendar]\ngoogle_client_secret=x\ntheme=light\n; accent=1\n");
+        let v = |k: &str, v: &str| ("shell".to_string(), k.to_string(), v.to_string());
+        assert_eq!(got, [v("theme", "dark"), v("accent", "102030")]);
     }
 
     #[test]

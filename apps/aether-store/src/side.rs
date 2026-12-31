@@ -65,11 +65,13 @@ fn icon(nav: StoreNav) -> IconId {
         StoreNav::DesktopWidgets | StoreNav::DockStyles => IconId::Grid,
         StoreNav::NotchStyles => IconId::Notch,
         StoreNav::CommunitySetups => IconId::Users,
+        StoreNav::Saved => IconId::Heart,
         StoreNav::Installed => IconId::Check,
     }
 }
 
-pub fn draw_sidebar(p: &mut Page, size: Size, nav: StoreNav, typing: bool, installed: usize, sync: SyncStatus) {
+/// `pages`: every page with something on it, and how much for those that are about this PC.
+pub fn draw_sidebar(p: &mut Page, size: Size, nav: StoreNav, typing: bool, pages: &[(StoreNav, usize)], sync: SyncStatus) {
     let (dc, th) = (p.dc, p.th);
     dc.fill_rect(Rect::new(0.0, 0.0, WIDTH, size.h), th.sidebar_bg);
     dc.draw_line(WIDTH, 0.0, WIDTH, size.h, th.sidebar_border, 1.0);
@@ -83,9 +85,9 @@ pub fn draw_sidebar(p: &mut Page, size: Size, nav: StoreNav, typing: bool, insta
     dc.draw_icon(IconId::Search, Rect::new(SEARCH_AT.x + 10.0, SEARCH_AT.center_y() - 7.0, 14.0, 14.0), th.text_muted);
     p.place(SEARCH_AT, StoreHit::Search, Role::Edit, "Search packs");
 
-    for (i, n) in StoreNav::ALL.into_iter().enumerate() {
+    for (i, &(n, count)) in pages.iter().enumerate() {
         let r = Rect::new(10.0, 112.0 + i as f32 * 36.0, WIDTH - 20.0, 32.0);
-        let badge = (n == StoreNav::Installed).then(|| installed.to_string());
+        let badge = matches!(n, StoreNav::Saved | StoreNav::Installed).then(|| count.to_string());
         let item = SidebarItem { id: i as u32, label: tr(n.label()).into_owned(), icon: icon(n), badge };
         draw_sidebar_item(dc, th, r, &item, n == nav, p.over(r));
         p.place(r, StoreHit::Nav(n), Role::Tab(n == nav), "");

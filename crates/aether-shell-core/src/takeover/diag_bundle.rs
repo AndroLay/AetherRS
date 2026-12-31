@@ -85,13 +85,8 @@ pub fn sanitize_ini_text(raw: &str) -> String {
 }
 
 fn desktop_or_temp(file_name: &str) -> PathBuf {
-    if let Some(up) = std::env::var_os("USERPROFILE") {
-        let d = PathBuf::from(up).join("Desktop");
-        if d.is_dir() {
-            return d.join(file_name);
-        }
-    }
-    std::env::temp_dir().join(file_name)
+    let desk = aether_core::folders::desktop().filter(|d| d.is_dir());
+    desk.unwrap_or_else(std::env::temp_dir).join(file_name)
 }
 
 fn timestamp_slug() -> String {

@@ -25,6 +25,7 @@ pub mod envs;
 pub mod glyphs;
 pub mod few;
 pub mod fmt;
+pub mod folders;
 pub mod hash;
 pub mod ini;
 pub mod instance;

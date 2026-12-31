@@ -39,6 +39,9 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **The Store** remembers the packs you mark with the heart and shows them under *Saved*. Packs you installed from a file are listed, and a pack can be removed again. A download no longer holds up the window, and each pack says plainly what it changes. A pack for mouse pointers that changed nothing is gone.
+- **Backup of your setup** in the Store: a new backup no longer writes over an older one, and it is saved to the desktop also when OneDrive has moved it. *Disk Cleanup*, problem reports, and exported packs use the moved folders too.
+- **Smaller programs**: starting other programs takes less code, which saves up to 50 KB in each program that does it.
 - **Store**: *Keep* works for a preview that was started on the first page; it only closed the question before, and the look went back after 15 seconds. The line that says what happened goes away by itself, and labels in the menu are not cut any more.
 - **Search results in File Explorer**: `Enter`, `Delete`, copy, cut, *Properties* and the buttons of the bar now use the result you chose. Before, they could use a file that was still selected in the folder behind the results. The Details pane keeps showing the chosen result too.
 - **After a crash**, every program of AetherRS writes one line about it into `logs\crash.log`, also when another program's code caused it. The file stays on this PC and stays small.

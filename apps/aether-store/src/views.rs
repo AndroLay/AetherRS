@@ -19,11 +19,34 @@ pub struct Shelf<'a> {
     /// The ids of what is installed.
     pub installed: &'a [String],
     pub saved: &'a [String],
+    /// The pack that comes from the internet now.
+    pub busy: Option<usize>,
+    /// The pack that will be removed with one more click.
+    pub sure: Option<usize>,
 }
 
 impl Shelf<'_> {
     fn has(&self, p: &StorePack) -> bool {
         self.installed.contains(&p.id)
+    }
+
+    /// The first button: what it says, and whether it does something now.
+    fn apply(&self, i: usize, revoked: bool) -> Button {
+        let p = &self.packs[i];
+        // What is in a pack from the internet is only known when it is here.
+        let empty = !p.does_something() && (p.is_local || self.has(p));
+        let label = match () {
+            _ if revoked => "Withdrawn",
+            _ if self.busy == Some(i) => "Downloading...",
+            _ if self.has(p) => "Apply",
+            _ => "Install & Apply",
+        };
+        Button { enabled: !revoked && !empty && self.busy.is_none(), ..Button::new(label, ButtonKind::Primary, StoreHit::InstallApply(i)) }
+    }
+
+    fn preview(&self, i: usize, revoked: bool) -> Button {
+        let enabled = !revoked && !self.packs[i].apply_ini.is_empty();
+        Button { enabled, ..Button::new("Live Preview", ButtonKind::Secondary, StoreHit::LivePreview(i)) }
     }
 
     /// The button that keeps a pack for later.
@@ -63,7 +86,8 @@ pub fn draw_discover_page(p: &mut Page, area: Rect, scroll_y: f32, shelf: &Shelf
     if filtered.is_empty() {
         let empty = Rect::new(x0, y, w, 120.0);
         draw_card(dc, th, empty, false, false);
-        p.say("No packs match your current filter or search.", empty, FontSpec::body().aligned(TextAlign::Center), th.text_muted);
+        let why = if nav == StoreNav::Saved && filter == FilterTag::All { "The heart on the page of a pack keeps it here for later." } else { "No packs match your current filter or search." };
+        p.say(why, empty, FontSpec::body().aligned(TextAlign::Center), th.text_muted);
         y += 140.0;
     } else {
         let cols = if w >= 720.0 { 3 } else if w >= 460.0 { 2 } else { 1 };
@@ -90,12 +114,7 @@ fn featured(p: &mut Page, hero: Rect, shelf: &Shelf, i: usize) -> f32 {
     let left = (hero.w * 0.44).clamp(220.0, 360.0);
     let rx = hero.x + 14.0 + left + 22.0;
     let rw = (hero.right() - rx - 18.0).max(160.0);
-    let label = if shelf.has(pack) { "Apply" } else { "Install & Apply" };
-    let buttons = [
-        Button::new(label, ButtonKind::Primary, StoreHit::InstallApply(i)),
-        Button::new("Live Preview", ButtonKind::Secondary, StoreHit::LivePreview(i)),
-        shelf.keep(i),
-    ];
+    let buttons = [shelf.apply(i, false), shelf.preview(i, false), shelf.keep(i)];
     let at = p.flow((rx, hero.y + 158.0), rw, &buttons);
     let hero = Rect { h: at[at.len() - 1].bottom() + 14.0 - hero.y, ..hero };
 
@@ -168,18 +187,17 @@ pub fn draw_detail_page(p: &mut Page, area: Rect, scroll_y: f32, shelf: &Shelf, 
     let left_w = (w * 0.44).clamp(240.0, 370.0);
     let rx = x0 + 16.0 + left_w + 24.0;
     let rw = (x0 + w - rx - 18.0).max(200.0);
-    let label = match (revoked, shelf.has(pack)) {
-        (true, _) => "Revoked",
-        (_, true) => "Apply",
-        _ => "Install & Apply",
-    };
-    let buttons = [
-        Button { enabled: !revoked, ..Button::new(label, ButtonKind::Primary, StoreHit::InstallApply(i)) },
-        Button { enabled: !revoked, ..Button::new("Live Preview", ButtonKind::Secondary, StoreHit::LivePreview(i)) },
+    let mut buttons = vec![
+        shelf.apply(i, revoked),
+        shelf.preview(i, revoked),
         Button::new("Edit Desktop", ButtonKind::Ghost, StoreHit::EditDesktop),
         shelf.keep(i),
         Button::sign(IconId::More, "More actions", StoreHit::OverflowMenu),
     ];
+    if !pack.is_builtin && shelf.has(pack) {
+        let label = if shelf.sure == Some(i) { "Really remove?" } else { "Remove" };
+        buttons.insert(4, Button { enabled: shelf.busy.is_none(), ..Button::new(label, ButtonKind::Ghost, StoreHit::Remove(i)).with(IconId::Trash) });
+    }
     let at = p.flow((rx, y + 150.0), rw, &buttons);
     let by = at[at.len() - 1].y;
     let hero = Rect::new(x0, y, w, (by - y + 144.0).max(294.0));
@@ -251,6 +269,9 @@ fn contents(p: &Page, r: Rect, pack: &StorePack) {
     for (n, part) in pack.components.iter().take(4).enumerate() {
         let text = format!("•  {}", tr(part));
         dc.draw_text(&text, line(122.0 + n as f32 * 19.0, 18.0), FontSpec::small(), th.text_secondary);
+    }
+    if pack.changelog.is_empty() {
+        return;
     }
     p.say("What's new", line(202.0, 16.0), FontSpec::caption(), th.text_muted);
     p.say(&pack.changelog, line(220.0, 20.0), FontSpec::small(), th.text_secondary);
