@@ -5,6 +5,7 @@ mod addons;
 mod agent;
 mod apps_unit;
 mod audit_hardening;
+mod broken_input;
 mod cal_logic;
 mod calc_engine;
 mod calendar_layout;

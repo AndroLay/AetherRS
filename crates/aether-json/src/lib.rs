@@ -231,29 +231,24 @@ impl<'a> Parser<'a> {
                     b'r' => out.push('\r'),
                     b't' => out.push('\t'),
                     b'u' => {
-                        let code = self.parse_u16_hex()?;
-                        if (0xD800..=0xDBFF).contains(&code)
-                            && self.s.get(self.i..self.i + 2) == Some(b"\\u")
-                        {
+                        // Letters beyond 16 bits come as two halves, and a half alone is no letter.
+                        let mut units = vec![self.parse_u16_hex()?];
+                        while self.s.get(self.i..self.i + 2) == Some(b"\\u") {
                             self.i += 2;
-                            let low = self.parse_u16_hex()?;
-                            let cp = 0x10000 + (((code as u32 - 0xD800) << 10) | (low as u32 - 0xDC00));
-                            if let Some(ch) = char::from_u32(cp) {
-                                out.push(ch);
-                            }
-                        } else if let Some(ch) = char::from_u32(code as u32) {
-                            out.push(ch);
+                            units.push(self.parse_u16_hex()?);
                         }
+                        out.extend(char::decode_utf16(units).flatten());
                     }
                     _ => return Err(format!("invalid escape \\{}", esc as char)),
                 }
             } else if b < 0x20 {
                 return Err("unescaped control char in JSON string".into());
             } else {
-                let rest = std::str::from_utf8(&self.s[self.i..]).map_err(|_| "invalid UTF-8 in JSON".to_string())?;
-                let ch = rest.chars().next().ok_or_else(|| "unexpected EOF".to_string())?;
-                out.push(ch);
-                self.i += ch.len_utf8();
+                // Up to the next sign that means something, in one piece.
+                let run = &self.s[self.i..];
+                let run = &run[..run.iter().position(|&b| b < 0x20 || matches!(b, b'"' | b'\\')).unwrap_or(run.len())];
+                out.push_str(std::str::from_utf8(run).map_err(|_| "invalid UTF-8 in JSON".to_string())?);
+                self.i += run.len();
             }
         }
         Err("unterminated JSON string".into())

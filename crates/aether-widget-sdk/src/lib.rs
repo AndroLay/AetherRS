@@ -1725,13 +1725,14 @@ impl<'a> JsonParser<'a> {
                     b'n' => out.push('\n'),
                     b'r' => out.push('\r'),
                     b't' => out.push('\t'),
-                    b'u' if self.i + 4 <= self.b.len() => {
-                        let hex = std::str::from_utf8(&self.b[self.i..self.i + 4]).map_err(|_| "bad utf8")?;
-                        let code = u32::from_str_radix(hex, 16).map_err(|_| "bad \\u escape")?;
-                        self.i += 4;
-                        if let Some(ch) = char::from_u32(code) {
-                            out.push(ch);
+                    b'u' => {
+                        // An emoji comes as two halves, and a half alone is no letter.
+                        let mut units = vec![self.hex4()?];
+                        while self.b[self.i..].starts_with(b"\\u") {
+                            self.i += 2;
+                            units.push(self.hex4()?);
                         }
+                        out.extend(char::decode_utf16(units).flatten());
                     }
                     _ => return Err("unknown escape".into()),
                 }
@@ -1748,6 +1749,13 @@ impl<'a> JsonParser<'a> {
             }
         }
         Err("unterminated string".into())
+    }
+
+    fn hex4(&mut self) -> Result<u16, String> {
+        let hex = self.b.get(self.i..self.i + 4).and_then(|h| std::str::from_utf8(h).ok());
+        let unit = hex.and_then(|h| u16::from_str_radix(h, 16).ok()).ok_or("bad \\u escape")?;
+        self.i += 4;
+        Ok(unit)
     }
 
     fn parse_num(&mut self) -> Result<f64, String> {
