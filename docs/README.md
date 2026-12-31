@@ -6,6 +6,7 @@
 - [Performance measurements](PERFORMANCE.md)
 - [Getting your Windows desktop back](RECOVERY.md)
 - [Which programs work, and how](COMPATIBILITY.md)
+- [Known issues](known-issues.md)
 - [AetherRS for AI agents and scripts](AI-AGENTS.md)
 
 **Make something for it** (no Rust needed)
