@@ -79,7 +79,7 @@ pub const HUBS: [Hub; 5] = [
         tint: (100, 116, 139),
         title: "System",
         subtitle: "Display, sound, notifications, power, storage, multitasking, performance, and about",
-        pages: &["system", "display", "storage", "windows", "performance", "about", "winall"],
+        pages: &["system", "display", "storage", "windows", "performance", "about", "winall", "crashes"],
     },
     Hub {
         id: "devices",
@@ -145,6 +145,9 @@ pub fn hub_of(page: &str) -> Option<&'static str> {
     if page == "net_wifi_known" {
         return Some("net_wifi");
     }
+    if page == crate::aether_settings::model::crashes::PAGE {
+        return Some("windows");
+    }
     if page == "notch_edit" {
         return Some("notch");
     }
@@ -170,6 +173,7 @@ fn all_pages() -> Vec<Page> {
         page_acc_your_info(), page_gaming(), page_devices_usb(), page_storage(), page_display(), page_time(),
         page_input(), page_access(), page_winall(), page_net_wifi(), page_net_wifi_known(), page_net_ethernet(),
         page_net_bluetooth(), page_net_vpn(), page_net_hotspot(), page_net_proxy(), page_printers(),
+        crate::aether_settings::model::crashes::page_crashes(),
     ]
 }
 

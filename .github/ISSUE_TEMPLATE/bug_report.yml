@@ -77,5 +77,5 @@ body:
     id: logs
     attributes:
       label: Logs or Screenshots
-      description: Drag and drop screenshots or paste relevant log excerpts (redact personal info).
+      description: Drag and drop screenshots. After a crash, paste the text of Settings > System > Windows & shortcuts > Problem reports > Copy the report.
       render: text

@@ -295,6 +295,7 @@ impl App {
                     self.pages[pg].items = model::wifi_known_items();
                 }
             }
+            model::crashes::PAGE => self.crashes_opened(),
             "about" => {
                 crate::about_info::refresh_async(false);
                 model::net_info::refresh_async(false);

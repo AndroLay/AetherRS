@@ -4,6 +4,7 @@ pub mod actions;
 pub mod background;
 pub mod backup;
 pub mod clock;
+pub(crate) mod crashes;
 pub mod default_apps;
 pub mod gallery;
 pub mod guide;

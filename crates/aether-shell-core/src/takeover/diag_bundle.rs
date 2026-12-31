@@ -127,7 +127,8 @@ fn gpu_adapters() -> Vec<String> {
     out
 }
 
-fn windows_version_summary() -> String {
+/// "Windows 11 Home 25H2 (Build 26200.1)".
+pub fn windows_version_summary() -> String {
     use aether_core::wide::{pcw, to_wide_z};
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::System::Registry::{
@@ -179,6 +180,8 @@ fn windows_version_summary() -> String {
     let build = read_sz("CurrentBuildNumber")
         .or_else(|| read_sz("CurrentBuild"))
         .unwrap_or_default();
+    // Windows 11 still calls itself 10 there.
+    let product = if build.parse::<u32>().is_ok_and(|b| b >= 22000) { product.replacen("Windows 10", "Windows 11", 1) } else { product };
     let ubr = read_dw("UBR").unwrap_or(0);
     format!("{product} {display} (Build {build}.{ubr})").trim().to_string()
 }

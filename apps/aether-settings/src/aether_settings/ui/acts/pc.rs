@@ -3,6 +3,30 @@
 use crate::aether_settings::ui::*;
 
 impl App {
+    /// Settings > Problem reports.
+    pub(crate) fn crash_act(&mut self, a: model::Act) {
+        use crate::aether_settings::model::crashes;
+        let said = match a {
+            model::Act::CrashCopy => crashes::copy(),
+            model::Act::CrashShow => crashes::show(),
+            model::Act::CrashSend => crashes::send(),
+            _ => crashes::clear(),
+        };
+        let ok = said.is_ok();
+        if a == model::Act::CrashClear {
+            self.crashes_opened();
+            self.rebuild();
+        }
+        self.set_status(said.unwrap_or_else(|e| e), ok);
+    }
+
+    /// The rows are what is written down now.
+    pub(crate) fn crashes_opened(&mut self) {
+        if let Some(p) = self.pages.iter_mut().find(|p| p.id == model::crashes::PAGE) {
+            p.items = model::crashes::items();
+        }
+    }
+
     pub(crate) fn about_rename_pc(&mut self) {
         let cur = crate::about_info::snapshot()
             .map(|s| s.device_name)

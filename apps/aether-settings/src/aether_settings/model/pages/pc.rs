@@ -68,6 +68,7 @@ pub(crate) fn page_system() -> Page {
             pc(PcSwitch::OptBingSearch, "Turn off Windows Start web suggestions", aether_shell_core::takeover::win_components::presence_note(aether_shell_core::takeover::win_components::WinComp::BingSearch)).i('\u{E774}').g("Save memory"),
             act(Act::OpenInstallFolder, "AetherRS folder", "Open the folder AetherRS is installed in").i('\u{E838}').g("Troubleshooting"),
             act(Act::OpenLog, "Log file", "Useful when reporting a problem").i('\u{E9F9}').g("Troubleshooting"),
+            act(Act::OpenPage(crate::aether_settings::model::crashes::PAGE), "Problem reports", "What was written down when a program of AetherRS ended by a fault").i('\u{E7BA}').g("Troubleshooting"),
             act(Act::ExportDiagReport, "Create diagnostic report", "Saves a privacy-safe report to the Desktop (no personal names or files)").i('\u{E9D9}').g("Troubleshooting"),
             act(Act::Licenses, "Licenses", "What AetherRS is made with, and the terms of each part").i('\u{E8A5}').g("Troubleshooting"),
         ])

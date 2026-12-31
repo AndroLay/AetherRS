@@ -257,6 +257,11 @@ pub enum Act {
     OpenLog,
     /// Save a privacy-safe diagnostic report (no personal names or files) to Desktop (U1).
     ExportDiagReport,
+    /// Settings > Problem reports: copy, read, report, and delete what was written down about crashes.
+    CrashCopy,
+    CrashShow,
+    CrashSend,
+    CrashClear,
     /// THIRD_PARTY_NOTICES.txt beside the programs.
     Licenses,
     OpenWindowsSettings,
