@@ -198,13 +198,16 @@ fn quick_sound(change: Option<(usize, bool)>) -> Quick {
     }
 }
 
+pub(super) fn could_not_open(what: &str) -> String {
+    format!("Could not open {what}")
+}
+
 /// Starts a program of ours by its file name, or opens an address or a page of Windows.
 pub(crate) fn launch_target(target: &str) -> String {
     if target.ends_with(".exe") {
         let exe = crate::aether_settings::model::store::install_dir().join(target);
         if exe.is_file() {
-            let _ = std::process::Command::new(exe).spawn();
-            return format!("Opened {target}");
+            return if aether_core::proc::run(None, &exe, &aether_core::proc::PLAIN) { format!("Opened {target}") } else { could_not_open(target) };
         }
     }
     if !aether_shell_core::links::shell_ipc::ask_shell_open(target) {

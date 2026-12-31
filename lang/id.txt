@@ -5434,3 +5434,4 @@ Thin accent = Aksen tipis
 Monospace = Lebar tetap
 Segmented top pills & command bar = Bilah atas berkelompok & bilah pencarian
 Not saved: {} = Tidak tersimpan: {}
+The settings of now could not be kept, so nothing was changed: {} = Setelan sekarang tidak bisa disimpan, jadi tidak ada yang diubah: {}

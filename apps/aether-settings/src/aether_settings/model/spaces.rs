@@ -182,7 +182,7 @@ pub fn rename(store: &Store, new: &str) -> Result<String, String> {
     let failed = |_| "The workspace could not be renamed".to_string();
     std::fs::rename(list_of(&old).ini, list_of(&new).ini).map_err(failed)?;
     if let Err(e) = std::fs::rename(look_of(&old), look_of(&new)) {
-        let _ = std::fs::rename(list_of(&new).ini, list_of(&old).ini);
+        aether_core::save::noted("workspace: the old name", std::fs::rename(list_of(&new).ini, list_of(&old).ini));
         return Err(failed(e));
     }
     store.set("shell", SEC, Some(&new));

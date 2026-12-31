@@ -540,7 +540,7 @@ pub fn perform_install_progress(
         for (dst, bak) in backups.iter().rev() {
             if bak.is_file() {
                 let _ = std::fs::remove_file(dst);
-                let _ = std::fs::rename(bak, dst);
+                aether_core::save::noted("installer: the old program back", std::fs::rename(bak, dst));
             }
         }
     };
@@ -684,7 +684,7 @@ pub fn perform_install_progress(
             let _ = std::fs::remove_file(dst_dir.join(old));
         }
         let manifest = dst_dir.join("install-manifest.txt");
-        let _ = std::fs::write(&manifest, copied.join("\n"));
+        aether_core::save::keep(&manifest, copied.join("\n"));
         // Register per-user entry in Windows Settings > Apps > Installed apps.
         let uninst = format!("\"{}\" --uninstall --dir=\"{}\"", dst_dir.join("aethersetup.exe").display(), dst_dir.display());
         let icon = format!("{},0", dst_dir.join("aethersettings.exe").display());
@@ -807,7 +807,7 @@ pub fn perform_tryout_timed(src_dir: &Path, dry_run: bool, timeout_minutes: Opti
             let src = src_dir.join(name);
             if src.is_file() {
                 if !dry_run {
-                    let _ = std::fs::copy(&src, tmp.join(name));
+                    std::fs::copy(&src, tmp.join(name)).map_err(|e| format!("Failed to write {name}: {e}"))?;
                 }
                 extracted += 1;
             }
@@ -820,7 +820,7 @@ pub fn perform_tryout_timed(src_dir: &Path, dry_run: bool, timeout_minutes: Opti
         // Seed non-destructive settings.ini in %TEMP%\AetherRS-Try-<pid> (alongside Explorer, never replaces shell).
         let ini = tmp.join("settings.ini");
         if !ini.is_file() {
-            let _ = std::fs::write(&ini, "[shell]\r\ntheme=system\r\nglass=1\r\nmode=1\r\nshell_mode=sidebyside\r\n");
+            aether_core::save::keep(&ini, "[shell]\r\ntheme=system\r\nglass=1\r\nmode=1\r\nshell_mode=sidebyside\r\n");
         }
         let shell = tmp.join("aethershell.exe");
         if shell.is_file() {
@@ -918,7 +918,7 @@ desklayer=1\r\n\
 snap=1\r\n\
 grid=16\r\n\
 locked=0\r\n";
-        let _ = std::fs::write(&settings_ini, default_settings);
+        aether_core::save::keep(&settings_ini, default_settings);
     }
     let ini = crate::ini::IniStore::from_path(settings_ini);
     keep_start_sign(&ini, update);
@@ -930,7 +930,7 @@ locked=0\r\n";
         let mut board = crate::widget_sdk::WidgetBoard::new();
         board.ensure("system", true);
         board.ensure("calendar", true);
-        let _ = std::fs::write(&widgets_ini, board.format_ini());
+        aether_core::save::keep(&widgets_ini, board.format_ini());
     }
 }
 

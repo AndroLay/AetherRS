@@ -291,6 +291,6 @@ fn sync_livewall_standalone() {
     }
     let exe = install_dir().join("aetherwall.exe");
     if exe.is_file() {
-        let _ = std::process::Command::new(exe).current_dir(install_dir()).spawn();
+        aether_core::save::noted("live wallpaper", std::process::Command::new(exe).current_dir(install_dir()).spawn());
     }
 }

@@ -172,7 +172,7 @@ pub fn open_if_new() {
             std::thread::sleep(std::time::Duration::from_secs(2));
         }
         if crate::reg::our_dword(PENDING) != 0 {
-            let _ = std::process::Command::new(install_dir().join("aethersettings.exe")).arg("--page=setup").spawn();
+            aether_core::proc::run(None, &install_dir().join("aethersettings.exe"), &["--page=setup"]);
         }
     };
     let _ = std::thread::Builder::new().name("first-setup".into()).stack_size(128 * 1024).spawn(wait);

@@ -5434,3 +5434,4 @@ Thin accent = Dünner Akzent
 Monospace = Feste Breite
 Segmented top pills & command bar = Geteilte Leiste oben & Suchleiste
 Not saved: {} = Nicht gespeichert: {}
+The settings of now could not be kept, so nothing was changed: {} = Die jetzigen Einstellungen konnten nicht gesichert werden, daher wurde nichts geändert: {}

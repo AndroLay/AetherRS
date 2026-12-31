@@ -5434,3 +5434,4 @@ Thin accent = 细强调色
 Monospace = 等宽
 Segmented top pills & command bar = 顶部分段胶囊与搜索栏
 Not saved: {} = 未保存：{}
+The settings of now could not be kept, so nothing was changed: {} = 无法保存当前设置，因此未做任何更改：{}

@@ -406,7 +406,10 @@ pub fn import_profile_zip_into(zip_path: &Path, dst_dir: &Path) -> Result<String
     // Automatic pre-restore safety snapshot of settings.ini
     let cur_ini = dst_dir.join("settings.ini");
     if cur_ini.is_file() {
-        let _ = fs::copy(&cur_ini, dst_dir.join("settings.ini.pre-restore.bak"));
+        if let Err(e) = fs::copy(&cur_ini, dst_dir.join("settings.ini.pre-restore.bak")) {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(format!("The settings of now could not be kept, so nothing was changed: {e}"));
+        }
     }
 
     let mut restored = 0usize;
@@ -425,7 +428,7 @@ pub fn import_profile_zip_into(zip_path: &Path, dst_dir: &Path) -> Result<String
             } else {
                 raw
             };
-            if fs::write(dst_dir.join(name), clean).is_ok() {
+            if aether_core::save::keep(dst_dir.join(name), clean) {
                 restored += 1;
             }
         }

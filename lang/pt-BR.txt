@@ -5434,3 +5434,4 @@ Thin accent = Destaque fino
 Monospace = Largura fixa
 Segmented top pills & command bar = Pílulas no topo e barra de pesquisa
 Not saved: {} = Não foi salvo: {}
+The settings of now could not be kept, so nothing was changed: {} = Não foi possível guardar as configurações atuais, então nada foi alterado: {}

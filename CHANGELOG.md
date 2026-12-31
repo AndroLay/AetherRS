@@ -33,6 +33,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **Nothing fails in silence anymore**: tags, open tabs, favorites, playlists, alarms and layouts are written whole, so a full disk or a power cut keeps the old ones, and what could not be saved or opened is said or written to the log. Notepad shows in its status bar when your notes can't be kept.
 - **Themes leave your notch alone**: *Notch* is a part of its own when you use a theme, and it isn't ticked if you changed yours. Themes no longer change the pages and cards of the notch, or what it does
 - **The notch says where it is**, once, after a new installation. Opening it before that ends the matter
 - **Three shapes for the notch**: *Inline* lies in the upper bar, *Attached* hangs below it, *Floating* stands on its own. With or without curves at the top, and slim, medium or thick. After an update your notch looks as before

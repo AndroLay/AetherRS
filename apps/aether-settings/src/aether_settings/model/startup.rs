@@ -125,11 +125,8 @@ pub(crate) fn start_aether_shell(dir: &Path) -> String {
         && gov_cfg.profile != crate::gov_logic::GovernorProfile::Off
         && !is_process_running("aethergov.exe")
     {
-        let _ = std::process::Command::new(&gov_exe)
-            .args(["run", "--hidden"])
-            .current_dir(dir)
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
+        let started = std::process::Command::new(&gov_exe).args(["run", "--hidden"]).current_dir(dir).creation_flags(CREATE_NO_WINDOW).spawn();
+        aether_core::save::noted("aethergov.exe", started);
     }
 
     // Prefer aetherboot.exe in Full Shell mode so Explorer and redundant Windows background hosts

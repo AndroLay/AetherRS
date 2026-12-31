@@ -945,12 +945,17 @@ fn run_pack_cli(args: &[String]) -> i32 {
                 },
                 community: PackCommunity { discussion_id: None },
             };
-            if let Err(e) = std::fs::write(dir.join("manifest.toml"), m.to_toml()) {
-                eprintln!("aether pack init: {e}");
-                return 1;
+            let files = [
+                ("manifest.toml", m.to_toml()),
+                ("theme.ini", "[shell]\ntheme=dark\naccent=7C74F8\n".into()),
+                ("layout.ini", "[shell]\nmode=1\nbarzoom=2\nnotchshape=0\n".into()),
+            ];
+            for (name, text) in files {
+                if let Err(e) = std::fs::write(dir.join(name), text) {
+                    eprintln!("aether pack init: {name}: {e}");
+                    return 1;
+                }
             }
-            let _ = std::fs::write(dir.join("theme.ini"), "[shell]\ntheme=dark\naccent=7C74F8\n");
-            let _ = std::fs::write(dir.join("layout.ini"), "[shell]\nmode=1\nbarzoom=2\nnotchshape=0\n");
             say(&format!("Initialized declarative pack template in {}", dir.display()));
             0
         }

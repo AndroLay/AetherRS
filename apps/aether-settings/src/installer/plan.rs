@@ -288,7 +288,7 @@ fn put_away(exe: &Path) {
     if exe.is_file() && std::fs::remove_file(exe).is_err() {
         let old = exe.with_extension("exe.prev");
         let _ = std::fs::remove_file(&old);
-        let _ = std::fs::rename(exe, &old);
+        aether_core::save::noted("installer: put away", std::fs::rename(exe, &old));
     }
 }
 

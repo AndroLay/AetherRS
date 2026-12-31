@@ -5434,3 +5434,4 @@ Thin accent = Тонкий акцент
 Monospace = Моноширинные
 Segmented top pills & command bar = Группы сверху и строка поиска
 Not saved: {} = Не сохранено: {}
+The settings of now could not be kept, so nothing was changed: {} = Не удалось сохранить текущие настройки, поэтому ничего не изменено: {}

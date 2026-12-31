@@ -1205,8 +1205,9 @@ pub fn restore_previous_look(store: &Store) -> Result<String, String> {
 /// Reset all AetherRS personalization categories to clean defaults (automatically backs up current look first, O4).
 pub fn reset_to_default_look(store: &Store) -> Result<String, String> {
     let before = current(store, PREVIOUS, false);
-    let _ = std::fs::create_dir_all(folder());
-    let _ = std::fs::write(folder().join(format!("{PREVIOUS}.{EXTENSION}")), write(&before));
+    if !aether_core::save::keep(folder().join(format!("{PREVIOUS}.{EXTENSION}")), write(&before)) {
+        return Err("The look of now could not be kept, so nothing was changed".into());
+    }
     for &(s, k) in whole_look() {
         let _ = store.set(s, k, None);
     }
@@ -1318,7 +1319,7 @@ pub(crate) fn put(store: &Store, th: &Theme, on: impl Fn(&str) -> bool) -> bool 
         if let Ok(now) = std::fs::read_to_string(widgets_file()) {
             board.config = aether_widget_sdk::WidgetBoard::parse_ini(&now).config;
         }
-        ok &= std::fs::write(widgets_file(), board.format_ini()).is_ok();
+        ok &= aether_core::save::keep(widgets_file(), board.format_ini());
     }
     if on("p_background") {
         use_picture_of(th);
@@ -1498,8 +1499,7 @@ pub fn save_theme(store: &Store) -> Result<String, String> {
     let read = crate::themepack::read(&file)?;
     let own = file_name(&name);
     crate::themepack::install(&read, &folder().join(&own)).map_err(failed)?;
-    let _ = std::fs::create_dir_all(folder().join(".packs"));
-    let _ = std::fs::write(kept_pack(&own), &file);
+    aether_core::save::keep(kept_pack(&own), &file);
     Ok(format!("Theme saved with its icons and pointers: {name}"))
 }
 
@@ -1513,7 +1513,7 @@ fn open_pack(p: &Path) -> Result<Option<(String, usize)>, String> {
     let name = file_name(if look.name.is_empty() { p.file_stem().and_then(|s| s.to_str()).unwrap_or("Theme") } else { &look.name });
     let to = folder().join(&name);
     let _ = std::fs::create_dir_all(folder().join(".packs"));
-    let _ = std::fs::copy(p, kept_pack(&name));
+    aether_core::save::noted("theme pack", std::fs::copy(p, kept_pack(&name)));
     crate::themepack::install(&pack, &to).map_err(|_| "The theme could not be saved there".to_string())?;
     refresh();
     let at = LIST.lock().unwrap_or_else(|e| e.into_inner()).iter().position(|(_, x)| x.as_deref() == Some(&to.join(crate::themepack::LOOK_FILE)));

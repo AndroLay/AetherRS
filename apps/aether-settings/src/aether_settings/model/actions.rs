@@ -11,7 +11,7 @@ use crate::aether_settings::model::modules::{gov_apply_now, gov_restore_now};
 use crate::aether_settings::model::report::export_diag_report;
 use crate::updates::aetherrs::check_aether_updates;
 use crate::aether_settings::model::store::{install_dir, notify_shell, shell_window, Store};
-use crate::aether_settings::model::sys_actions::{launch_target, set_power_plan};
+use crate::aether_settings::model::sys_actions::{could_not_open, launch_target, set_power_plan};
 use crate::os::open;
 use crate::aether_settings::model::win_bg::{advance_background_now, pick_and_set_slideshow_folder};
 
@@ -267,11 +267,9 @@ pub fn run_action(a: Act) -> String {
             let launch_app = |exe_name: &str, arg: Option<&str>, ok_msg: &str| {
                 let exe = dir.join(exe_name);
                 if exe.is_file() {
-                    let mut cmd = std::process::Command::new(exe);
-                    if let Some(a) = arg {
-                        cmd.arg(a);
+                    if !aether_core::proc::run(None, &exe, arg.as_slice()) {
+                        return could_not_open(exe_name);
                     }
-                    let _ = cmd.spawn();
                     ok_msg.to_string()
                 } else {
                     open("taskmgr.exe");
@@ -399,9 +397,7 @@ pub fn run_action(a: Act) -> String {
                         let dir = wp::query_account().profile_dir;
                         if !dir.is_empty() {
                             let fm = crate::log::exe_dir().join("aetherfiles.exe");
-                            if fm.exists() {
-                                let _ = std::process::Command::new(fm).arg(&dir).spawn();
-                            } else {
+                            if !fm.exists() || !aether_core::proc::run(None, &fm, &[&dir]) {
                                 open(&dir);
                             }
                             format!("Opened {dir}")
@@ -416,9 +412,7 @@ pub fn run_action(a: Act) -> String {
                         if !dir.is_empty() {
                             let _ = std::fs::create_dir_all(&dir);
                             let fm = crate::log::exe_dir().join("aetherfiles.exe");
-                            if fm.exists() {
-                                let _ = std::process::Command::new(fm).arg(&dir).spawn();
-                            } else {
+                            if !fm.exists() || !aether_core::proc::run(None, &fm, &[&dir]) {
                                 open(&dir);
                             }
                             "Opened AccountPictures folder".into()
@@ -429,7 +423,9 @@ pub fn run_action(a: Act) -> String {
                     "open_aether_store" => {
                         let store = crate::log::exe_dir().join("aetherstore.exe");
                         if store.exists() {
-                            let _ = std::process::Command::new(store).spawn();
+                            if !aether_core::proc::run(None, &store, &aether_core::proc::PLAIN) {
+                                return could_not_open("aetherstore.exe");
+                            }
                             "Opened AetherRS Store (Preview)".into()
                         } else {
                             "AetherRS Store binary not found in install folder".into()
@@ -546,7 +542,9 @@ pub fn run_action(a: Act) -> String {
         Act::OpenDevicesDrivers => {
             let exe = dir.join("aetheradmin.exe");
             if exe.is_file() {
-                let _ = std::process::Command::new(exe).arg("--page=devices").spawn();
+                if !aether_core::proc::run(None, &exe, &["--page=devices"]) {
+                    return could_not_open("aetheradmin.exe");
+                }
                 "Opened Devices & drivers".into()
             } else {
                 open("devmgmt.msc");
@@ -642,7 +640,7 @@ pub fn run_action(a: Act) -> String {
 #\r\n\
 # After saving this file, click 'Sync calendars now' in AetherRS Settings (or wait for auto-sync).\r\n\
 \r\n";
-                let _ = std::fs::write(&feeds, tpl);
+                aether_core::save::keep(&feeds, tpl);
             }
             if !aether_shell_core::programs::apps::edit_text(&feeds.to_string_lossy()) {
                 open(&feeds.to_string_lossy());
@@ -703,7 +701,7 @@ pub fn run_action(a: Act) -> String {
                 let mut board = crate::widget_sdk::WidgetBoard::new();
                 board.ensure("system", true);
                 board.ensure("calendar", true);
-                let _ = std::fs::write(&ini, board.format_ini());
+                aether_core::save::keep(&ini, board.format_ini());
             }
             if !aether_shell_core::programs::apps::edit_text(&ini.to_string_lossy()) {
                 open(&ini.to_string_lossy());
@@ -738,7 +736,9 @@ pub fn run_action(a: Act) -> String {
                     "Desktop widget layout reset to defaults"
                 }
             };
-            let _ = std::fs::write(&ini, board.format_ini());
+            if !aether_core::save::keep(&ini, board.format_ini()) {
+                return format!("Could not write {}", ini.display());
+            }
             let _ = notify_shell();
             msg.into()
         }

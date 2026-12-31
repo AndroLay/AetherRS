@@ -251,7 +251,7 @@ pub fn stop_desktop_shell_only(dir: &Path, stop_livewall: bool) -> (usize, bool)
                 .ok()
                 .filter(|p| p.is_file())
                 .unwrap_or_else(|| PathBuf::from("explorer.exe"));
-            let _ = std::process::Command::new(&exp_path).spawn();
+            aether_core::proc::run(None, &exp_path, &aether_core::proc::PLAIN);
             for _ in 0..40 {
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 if explorer_taskbar_ready() {

@@ -127,7 +127,10 @@ pub fn restore_setup_backup() -> Result<String, String> {
     let _ = fs::create_dir_all(&dst);
     let cur_ini = dst.join("settings.ini");
     if cur_ini.is_file() {
-        let _ = fs::copy(&cur_ini, dst.join("settings.ini.pre-restore.bak"));
+        if let Err(e) = fs::copy(&cur_ini, dst.join("settings.ini.pre-restore.bak")) {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(format!("The settings of now could not be kept, so nothing was changed: {e}"));
+        }
     }
     let mut restored = 0usize;
     for &name in PROFILE_FILES {
@@ -135,7 +138,7 @@ pub fn restore_setup_backup() -> Result<String, String> {
         if p.is_file() && fs::metadata(&p).is_ok_and(|m| m.len() <= 2 * 1024 * 1024) {
             if let Ok(raw) = fs::read_to_string(&p) {
                 let data = if name == "settings.ini" { sanitize_ini(&raw) } else { raw };
-                if fs::write(dst.join(name), data).is_ok() {
+                if aether_core::save::keep(dst.join(name), data) {
                     restored += 1;
                 }
             }
@@ -195,7 +198,7 @@ pub fn try_whole_look(pack: &StorePack, is_preview: bool, revoked: &RevokedList)
     }
     let _ = fs::remove_file(rollback_path());
     let _ = fs::remove_file(pending_rollback_flag());
-    let _ = fs::write(kept_by_settings(), b"1");
+    aether_core::save::keep(kept_by_settings(), b"1");
     notify_shell_reload(false);
     Some(format!("'{}' is on. Say in the question on your screen whether to keep it.", pack.name))
 }
@@ -338,8 +341,6 @@ pub fn install_local_aetherpack(path: &Path, revoked: &RevokedList) -> Result<St
 }
 
 fn note_installed(pack: &StorePack) {
-    let dir = pack_dir(pack);
-    let _ = fs::create_dir_all(&dir);
     let meta = format!(
         "[pack]\nid = \"{}\"\nname = \"{}\"\nversion = \"{}\"\nlicense = \"{}\"\n",
         toml_escape(&pack.id),
@@ -347,7 +348,7 @@ fn note_installed(pack: &StorePack) {
         toml_escape(&pack.version),
         toml_escape(&pack.license),
     );
-    let _ = fs::write(dir.join("manifest.toml"), meta);
+    aether_core::save::keep(pack_dir(pack).join("manifest.toml"), meta);
 }
 
 /// Apply a Store pack (checking revocation list and saving rollback snapshot first) and broadcast live reload.
@@ -375,7 +376,7 @@ pub fn install_and_apply(pack: &StorePack, is_preview: bool, revoked: &RevokedLi
     }
     if !pack.apply_ini.is_empty() {
         if is_preview {
-            let _ = fs::write(pending_rollback_flag(), b"1");
+            aether_core::save::keep(pending_rollback_flag(), b"1");
             notify_shell_code(0x5242);
             return format!("Live previewing '{}' — auto-reverts in 15s unless you click Keep.", pack.name);
         }
@@ -462,15 +463,12 @@ pub fn open_store_folder() {
     let _ = fs::create_dir_all(&dir);
     let fm = aether_core::log::exe_dir().join("aetherfiles.exe");
     if fm.is_file() {
-        let _ = Command::new(fm).arg(&dir).spawn();
+        aether_core::proc::run(Some(HWND::default()), &fm, &[&dir]);
     } else {
-        let _ = Command::new("explorer.exe").arg(&dir).spawn();
+        aether_core::proc::run(Some(HWND::default()), Path::new("explorer.exe"), &[&dir]);
     }
 }
 
 pub fn open_aether_settings() {
-    let exe = aether_core::log::exe_dir().join("aethersettings.exe");
-    if exe.is_file() {
-        let _ = Command::new(exe).spawn();
-    }
+    aether_core::proc::run(Some(HWND::default()), &aether_core::log::exe_dir().join("aethersettings.exe"), &aether_core::proc::PLAIN);
 }
