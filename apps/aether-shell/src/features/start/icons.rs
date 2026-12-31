@@ -17,7 +17,7 @@ use super::results::{
     ST_HIT_APP_INDEX, ST_HIT_APP_LIST, ST_HIT_CALC, ST_HIT_CMD, ST_HIT_FILE, ST_HIT_SETTING, StHit,
 };
 use super::scroll::all_apps_anim_active;
-use super::settings_pages::ST_SETTINGS;
+use super::settings_pages::{ST_SETTINGS, icon_file};
 use super::state::{START, ST_ALL_APPS_MODE};
 
 static ST_NO_ICON: SyncCell<RefCell<Icon>> = SyncCell::new(RefCell::new(Icon::new()));
@@ -151,7 +151,7 @@ fn st_hit_icon_with<R>(h: &StHit, px: i32, f: impl FnOnce(&mut Icon) -> R) -> R 
                                 let sys_path = if st.uri.eq_ignore_ascii_case("regedit.exe") {
                                     format!("{sys_dir}\\regedit.exe")
                                 } else {
-                                    format!("{sys_dir}\\System32\\{}", st.uri)
+                                    format!("{sys_dir}\\System32\\{}", icon_file(st.uri))
                                 };
                                 ic.src = st_exe_icon(&sys_path, px)
                                     .or_else(|| icon_from_parsing_name(&sys_path, px));

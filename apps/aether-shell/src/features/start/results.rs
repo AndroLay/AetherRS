@@ -13,7 +13,7 @@ use aether_shell_core::search::{
 };
 use super::commands::{PALETTE_CMDS, is_command};
 use super::file_search;
-use super::settings_pages::{ST_SETTINGS, st_settings_ensure};
+use super::settings_pages::{ST_SETTINGS, st_setting_shown, st_settings_ensure};
 use super::state::{START, ST_HITS_Q, ST_Q_LEN};
 use super::usage::{Thing, lifted};
 
@@ -279,14 +279,7 @@ pub fn st_search() {
             let mut setting_hits = 0usize;
             for (i, f) in sfs.iter().enumerate() {
                 let Some(st) = ST_SETTINGS.get(i) else { continue };
-                // Explicit "AetherRS ..." entries only appear in Side-by-side mode (no duplicates in AetherRS-only, hidden when Off).
-                if st.name.starts_with("AetherRS ")
-                    && st.uri.ends_with(".exe")
-                    && !aether_shell_core::programs::apps::show_side_by_side_entry(st.uri)
-                {
-                    continue;
-                }
-                if st.uri == "aethersearch.exe" && !aether_shell_core::programs::apps::enabled(&aether_shell_core::programs::apps::SEARCH) {
+                if !st_setting_shown(st) {
                     continue;
                 }
                 let exact_cmd = st.uri.eq_ignore_ascii_case(&q_trim)
@@ -318,13 +311,7 @@ pub fn st_search() {
             if setting_hits == 0 {
                 for (i, f) in sfs.iter().enumerate() {
                     let Some(st) = ST_SETTINGS.get(i) else { continue };
-                    if st.name.starts_with("AetherRS ")
-                        && st.uri.ends_with(".exe")
-                        && !aether_shell_core::programs::apps::show_side_by_side_entry(st.uri)
-                    {
-                        continue;
-                    }
-                    if st.uri == "aethersearch.exe" && !aether_shell_core::programs::apps::enabled(&aether_shell_core::programs::apps::SEARCH) {
+                    if !st_setting_shown(st) {
                         continue;
                     }
                     let sc = aether_shell_core::search::w12_search_fuzzy(&f.lower, &wq);

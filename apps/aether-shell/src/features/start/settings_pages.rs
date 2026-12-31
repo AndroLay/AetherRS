@@ -1,4 +1,4 @@
-//! The pages of Settings that the search finds.
+//! The pages of Settings and the tools of Windows that the search finds.
 
 use aether_shell_rt::prelude::*;
 use aether_shell_core::search::{w12_search_build_fields, W12SearchFields};
@@ -15,7 +15,7 @@ static ST_SETTINGS_READY: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false))
 
 // Local catalog of Windows Settings and AetherRS built-in tools/apps (searchable by English or Indonesian keywords).
 pub(super) const ST_SETTINGS: &[StSetting] = &[
-    // AetherRS built-in replacement apps & system tools (routed via apps::open_builtin when enabled)
+    // AetherRS built-in replacement apps (routed via apps::open_builtin when enabled)
     StSetting { name: "AetherRS", keywords: "aetherrs home settings start stop startup pengaturan shell dock notch theme", uri: "aethersettings.exe" },
     StSetting { name: "Task Manager", keywords: "task manager taskmgr processes performance cpu ram gpu startup", uri: "taskmgr.exe" },
     StSetting { name: "Disk Cleanup & Storage", keywords: "disk cleanup cleanmgr storage space temp recycle bin", uri: "cleanmgr.exe" },
@@ -44,7 +44,6 @@ pub(super) const ST_SETTINGS: &[StSetting] = &[
     StSetting { name: "AetherRS Photos", keywords: "aetherrs photos foto picture gallery", uri: "aetherphotos.exe" },
     StSetting { name: "AetherRS Media Player", keywords: "aetherrs media player music video mp4", uri: "aethermedia.exe" },
     StSetting { name: "AetherRS File Explorer", keywords: "aetherrs files file explorer manager", uri: "aetherfiles.exe" },
-    StSetting { name: "AetherRS System Tools", keywords: "aetherrs system tools admin hub diagnostics control panel", uri: "aetheradmin.exe" },
     StSetting { name: "PDF files", keywords: "aetherrs pdf reader viewer merge split print document dokumen", uri: "aethertools.exe --page=pdf" },
     StSetting { name: "Scan a document", keywords: "aetherrs scanner scan wia document ocr text pindai", uri: "aethertools.exe --page=scan" },
     StSetting { name: "Back up my files", keywords: "aetherrs backup cadangan external drive usb copy files", uri: "aethertools.exe --page=backup" },
@@ -97,6 +96,32 @@ pub(super) const ST_SETTINGS: &[StSetting] = &[
     StSetting { name: "Hyper-V Manager", keywords: "hyper-v virtmgmt virtmgmt.msc virtual machine vm", uri: "virtmgmt.msc" },
     StSetting { name: "Windows Sandbox", keywords: "windows sandbox windowssandbox isolated desktop vm", uri: "WindowsSandbox.exe" },
     StSetting { name: "Character Map", keywords: "charmap charmap.exe character map symbols unicode peta karakter", uri: "charmap.exe" },
+    StSetting { name: "User Accounts", keywords: "netplwiz users accounts password akun pengguna", uri: "netplwiz.exe" },
+    StSetting { name: "Name of this PC", keywords: "computer name rename domain workgroup nama komputer", uri: "SystemPropertiesComputerName.exe" },
+    StSetting { name: "Windows Version", keywords: "winver winver.exe version build about versi", uri: "winver.exe" },
+    StSetting { name: "Date and Time", keywords: "timedate timedate.cpl clock internet time tanggal", uri: "rundll32.exe shell32.dll,Control_RunDLL timedate.cpl" },
+    StSetting { name: "Region & Formats", keywords: "intl intl.cpl region format currency wilayah", uri: "rundll32.exe shell32.dll,Control_RunDLL intl.cpl" },
+    StSetting { name: "Fonts", keywords: "fonts typeface huruf", uri: "ms-settings:fonts" },
+    StSetting { name: "Bluetooth File Transfer", keywords: "fsquirt fsquirt.exe send receive bluetooth kirim", uri: "fsquirt.exe" },
+    StSetting { name: "Mouse Properties", keywords: "main.cpl pointer cursor double click tetikus", uri: "rundll32.exe shell32.dll,Control_RunDLL main.cpl" },
+    StSetting { name: "Keyboard Properties", keywords: "keyboard repeat delay papan ketik", uri: "rundll32.exe shell32.dll,Control_RunDLL main.cpl,@1" },
+    StSetting { name: "Game Controllers", keywords: "joy joy.cpl gamepad joystick calibrate", uri: "rundll32.exe shell32.dll,Control_RunDLL joy.cpl" },
+    StSetting { name: "Color Management", keywords: "colorcpl colorcpl.exe icc profile monitor warna", uri: "colorcpl.exe" },
+    StSetting { name: "Display Calibration", keywords: "dccw dccw.exe calibrate gamma kalibrasi layar", uri: "dccw.exe" },
+    StSetting { name: "ClearType Text Tuner", keywords: "cttune cttune.exe cleartype sharp text", uri: "cttune.exe" },
+    StSetting { name: "On-Screen Keyboard", keywords: "osk osk.exe touch keyboard papan ketik layar", uri: "osk.exe" },
+    StSetting { name: "Windows Task Manager", keywords: "windows taskmgr processes", uri: "windows:Taskmgr.exe" },
+    StSetting { name: "Windows Disk Cleanup", keywords: "windows cleanmgr free space", uri: "windows:cleanmgr.exe" },
+    StSetting { name: "Autoruns (Sysinternals)", keywords: "autoruns autostart startup", uri: "autoruns.exe" },
+    StSetting { name: "Internet Options", keywords: "inetcpl inetcpl.cpl proxy certificate browser", uri: "rundll32.exe shell32.dll,Control_RunDLL inetcpl.cpl" },
+    StSetting { name: "Remote Access Settings", keywords: "remote desktop assistance allow", uri: "SystemPropertiesRemote.exe" },
+    StSetting { name: "Shared Folders", keywords: "fsmgmt fsmgmt.msc smb share session folder bersama", uri: "fsmgmt.msc" },
+    StSetting { name: "BitLocker Drive Encryption", keywords: "bitlocker device encryption enkripsi", uri: "ms-settings:deviceencryption" },
+    StSetting { name: "Windows Recovery Settings", keywords: "recovery reset winre advanced startup pemulihan", uri: "ms-settings:recovery" },
+    StSetting { name: "My Certificates", keywords: "certmgr certmgr.msc certificates sertifikat", uri: "certmgr.msc" },
+    StSetting { name: "PC Certificates", keywords: "certlm certlm.msc machine certificates sertifikat", uri: "certlm.msc" },
+    StSetting { name: "System File Checker (SFC)", keywords: "sfc scannow repair perbaiki", uri: "admin:cmd.exe /k sfc /scannow" },
+    StSetting { name: "DISM Image Servicing", keywords: "dism scanhealth repair image", uri: "admin:cmd.exe /k dism /Online /Cleanup-Image /ScanHealth" },
     StSetting { name: "File Explorer", keywords: "explorer explorer.exe file explorer files folders berkas penjelajah datei-explorer explorador проводник 文件资源管理器", uri: "explorer.exe" },
     // Windows Settings pages
     StSetting { name: "All Settings", keywords: "settings pengaturan preferences", uri: "ms-settings:" },
@@ -155,6 +180,10 @@ pub(super) fn st_settings_ensure() {
     let fields: Vec<W12SearchFields> = ST_SETTINGS
         .iter()
         .map(|st| {
+            // Not in this edition of Windows: nothing to search for, so it is never found.
+            if !on_this_pc(st.uri) {
+                return W12SearchFields { lower: Vec::new(), initials: Vec::new() };
+            }
             let localized = crate::lang::tr(st.name);
             let combined = if localized.as_ref() == st.name {
                 format!("{} {}", st.name, st.keywords)
@@ -170,6 +199,61 @@ pub(super) fn st_settings_ensure() {
     *START.settings.borrow_mut() = fields;
     ST_SETTINGS_LANG_VER.set(cur_ver);
     ST_SETTINGS_READY.set(true);
+}
+
+fn system32() -> Option<std::path::PathBuf> {
+    std::env::var_os("SystemRoot").map(|r| std::path::PathBuf::from(r).join("System32"))
+}
+
+/// The file whose icon stands for the tool.
+pub(super) fn icon_file(uri: &str) -> &str {
+    let file = uri.trim_start_matches("windows:").trim_start_matches("admin:");
+    match file.split_once("Control_RunDLL ") {
+        Some((_, panel)) => panel.split(',').next().unwrap_or(panel),
+        None => file.split(' ').next().unwrap_or(file),
+    }
+}
+
+/// Ours stand in for these, or Windows starts them from another place.
+const ALWAYS_THERE: [&str; 6] = ["taskmgr.exe", "cleanmgr.exe", "notepad.exe", "calc.exe", "snippingtool.exe", "mspaint.exe"];
+
+/// This edition of Windows has the tool: `gpedit.msc` and some others come only with Pro.
+fn on_this_pc(uri: &str) -> bool {
+    let file = uri.split(' ').next().unwrap_or(uri);
+    if file.contains(':') || file.starts_with("aether") || ALWAYS_THERE.contains(&file) {
+        return true;
+    }
+    let Some(sys) = system32() else { return true };
+    sys.join(file).is_file()
+        || file == "regedit.exe"
+        || std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| std::fs::symlink_metadata(d.join(file)).is_ok()))
+}
+
+/// What the search may show now. Ours stand beside those of Windows only when the user wants both, and a tool of
+/// Windows that ours replaces keeps an entry of its own.
+pub(super) fn st_setting_shown(st: &StSetting) -> bool {
+    use aether_shell_core::programs::apps::{self, CLEANUP, SEARCH, TASKMGR};
+    match st.uri {
+        "windows:Taskmgr.exe" => apps::replaces_windows(&TASKMGR),
+        "windows:cleanmgr.exe" => apps::replaces_windows(&CLEANUP),
+        "aethersearch.exe" => apps::enabled(&SEARCH),
+        u if st.name.starts_with("AetherRS ") && u.ends_with(".exe") => apps::show_side_by_side_entry(u),
+        _ => true,
+    }
+}
+
+/// Open what was found. `windows:` = the program of Windows itself, never ours; `admin:` = as administrator.
+pub(super) fn st_setting_open(uri: &str) {
+    if let Some(file) = uri.strip_prefix("windows:") {
+        aether_shell_rt::hooks::panel_close();
+        let Some(full) = system32().map(|s| s.join(file)) else { return };
+        crate::shell::open::start_aside(&full.to_string_lossy(), None, None);
+    } else if let Some((file, args)) = uri.strip_prefix("admin:").and_then(|c| c.split_once(' ')) {
+        aether_shell_rt::hooks::panel_close();
+        crate::shell::elevate::file(file, args);
+    } else {
+        super::pan_uri(uri);
+    }
 }
 
 /// True when a `ST_SETTINGS` entry is an app/system tool rather than a `ms-settings:` Windows Settings page.

@@ -43,7 +43,7 @@ use super::results::{
     st_query_string,
 };
 use super::scroll::all_scroll_to;
-use super::settings_pages::ST_SETTINGS;
+use super::settings_pages::{ST_SETTINGS, st_setting_open};
 use super::state::START;
 use super::usage::{Thing, opened};
 
@@ -105,7 +105,7 @@ pub(super) fn st_open_hit(k: i32) {
         ST_HIT_SETTING => {
             if let Some(s) = ST_SETTINGS.get(h.reference as usize) {
                 opened(Thing::Setting(s.uri), &st_query_string());
-                pan_uri(s.uri);
+                st_setting_open(s.uri);
             }
         }
         ST_HIT_FILE => st_open_file_hit(h.reference),
