@@ -299,9 +299,7 @@ impl App {
                             if let Some(code) = code.filter(|_| fresh || picked) {
                                 let _ = crate::ini::IniStore::from_path(dst.join("settings.ini")).set("shell", "language", &code);
                             }
-                            if !plan.apps_only() {
-                                super::switch_to_new_version(&dst);
-                            }
+                            super::switch_to_new_version(&dst, plan.apps_only());
                         }
                     })
                 }

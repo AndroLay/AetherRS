@@ -122,6 +122,7 @@ pub const USER_APP_PROCESSES: &[(&str, &str)] = &[
     ("aethervolmixer.exe", "AetherRS Volume Mixer"),
     ("aetheradmin.exe", "AetherRS System Tools"),
     ("aethersearch.exe", "AetherRS Fast File Search"),
+    ("aetherstore.exe", "AetherRS Store"),
     ("aethersettings.exe", "AetherRS Settings"),
 ];
 

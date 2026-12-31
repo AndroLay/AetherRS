@@ -1320,9 +1320,7 @@ pub fn run() -> i32 {
             let r = perform_install(&src_dir, &dst_dir, dry_run, plan.mods);
             if r.is_ok() && !dry_run {
                 plan.apply(&dst_dir);
-                if !plan.apps_only() {
-                    switch_to_new_version(&dst_dir);
-                }
+                switch_to_new_version(&dst_dir, plan.apps_only());
             } else if task && !again {
                 aether_shell_core::takeover::logon_task::remove();
             }
@@ -1601,8 +1599,53 @@ pub fn switched() -> bool {
 pub use aether_shell_core::NEW_VERSION;
 
 /// After an update: the desktop that is running is still the old one. Ends it and starts the new one; other programs
-/// stay open. Does nothing when AetherRS isn't running.
-fn switch_to_new_version(dir: &Path) {
+/// stay open. Does nothing when AetherRS isn't running. Then the same for the programs without a window.
+fn switch_to_new_version(dir: &Path, apps_only: bool) {
+    if !apps_only {
+        switch_desktop(dir);
+    }
+    switch_helpers(dir);
+}
+
+/// The programs that run beside the desktop and outlive it: the live wallpaper, the governor, and the shortcuts of
+/// "Apps only". What runs is ended and started again from its new file; what doesn't run stays off.
+fn switch_helpers(dir: &Path) {
+    use crate::aether_settings::model::{is_process_running, terminate_by_name};
+    use aether_shell_core::takeover::apps_triggers;
+    let gone = |exe: &str| {
+        for _ in 0..40 {
+            if !is_process_running(exe) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        false
+    };
+    let start = |exe: &str, args: &[&str]| {
+        // No black window: two of them are programs for the terminal.
+        let started = aether_core::start::Command::new(dir.join(exe)).args(args).current_dir(dir).creation_flags(0x0800_0000).spawn();
+        aether_core::save::noted(exe, started);
+    };
+    if is_process_running("aetherwall.exe") {
+        start("aetherwall.exe", &["--exit"]);
+        if !gone("aetherwall.exe") {
+            terminate_by_name("aetherwall.exe");
+        }
+        // It looks at the settings itself and ends when it is switched off.
+        start("aetherwall.exe", &[]);
+    }
+    if is_process_running("aethergov.exe") {
+        terminate_by_name("aethergov.exe");
+        gone("aethergov.exe");
+        start("aethergov.exe", &["run", "--hidden"]);
+    }
+    if apps_triggers::is_running() {
+        apps_triggers::stop();
+        start("aetherguard.exe", &["triggers"]);
+    }
+}
+
+fn switch_desktop(dir: &Path) {
     use crate::aether_settings::model::{is_process_running, shell_running, terminate_by_name};
     use std::time::Duration;
     let start = |exe: &str, arg: Option<&str>| aether_core::start::Command::new(dir.join(exe)).args(arg).current_dir(dir).spawn();
