@@ -81,6 +81,7 @@ Widgets can have narrow letters or letters of one width, and corners of 14 px
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+**Start menu size** in Settings works again after Start was resized by hand.
 **Task Manager**: Startup apps also lists the apps from the Store, and one very long entry no longer hides the ones after it.
 - **Signing in**: on a slow PC the desktop could stay black, without icons and Win shortcuts, because Explorer was closed before AetherRS was ready. It waits now.
 - **Edit Desktop**: adding Desktops to "Top bar and dock", or anything while the clock is in the middle, no longer says that there is no room left on the taskbar. What a small screen leaves out is named as such.

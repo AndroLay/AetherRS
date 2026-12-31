@@ -99,6 +99,14 @@ impl Store {
     }
 
     pub fn set(&self, sec: &str, key: &str, val: Option<&str>) -> bool {
+        // A size that was pulled at Start's edges wins over the choice, so a new choice takes it away.
+        if sec == "shell" && key == "start_size" {
+            for pulled in ["startW", "startH", "startY"] {
+                if self.get(sec, pulled).is_some() {
+                    self.set_raw(sec, pulled, None);
+                }
+            }
+        }
         let prev = self.get(sec, key);
         let ok = self.set_raw(sec, key, val);
         if ok && prev.as_deref() != val {
