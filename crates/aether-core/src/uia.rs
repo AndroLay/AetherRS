@@ -15,9 +15,10 @@ use windows::Win32::System::Com::SAFEARRAY;
 use windows::Win32::System::Ole::{SafeArrayCreateVector, SafeArrayDestroy, SafeArrayPutElement};
 use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetWindowTextW, PostMessageW, WM_APP, WM_GETOBJECT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY,
+    GetClientRect, GetWindowTextW, PostMessageW, WM_APP, WM_CHAR, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_NCDESTROY,
 };
 
 /// Sent to the window when a screen reader uses something: WPARAM = its id, LPARAM = 0 use it, 1 only go there,
@@ -186,11 +187,10 @@ impl Voice {
         Some(unsafe { UiaReturnRawElementProvider(self.shared.hwnd(), wp, lp, &root) })
     }
 
-    /// The middle of something, in pixels of the window.
-    fn middle(&self, id: i32) -> Option<(i32, i32)> {
+    /// Where something is, and how many pixels a unit has.
+    fn place(&self, id: i32) -> Option<(Area, f32)> {
         let s = self.shared.state();
-        let [l, t, r, b] = s.items.iter().find(|i| i.id == id)?.at.map(|v| v * s.scale);
-        Some((((l + r) / 2.0) as i32, ((t + b) / 2.0) as i32))
+        s.items.iter().find(|i| i.id == id).map(|i| (i.at, s.scale))
     }
 
     /// After a picture: what can be used on it. The texts were noted while it was drawn.
@@ -204,7 +204,10 @@ impl Voice {
         // SAFETY: only a question to Windows.
         let now_ms = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
         let prev_ms = LAST_UIA_MS.load(Ordering::Relaxed);
-        if now_ms.saturating_sub(prev_ms) < 250 {
+        // Where the keyboard is cannot wait: nobody draws again for it.
+        let focus = |v: &[Item]| v.iter().find(|i| i.focused).map(|i| i.id);
+        let moved = focus(&items) != focus(&self.shared.state().items);
+        if !moved && now_ms.saturating_sub(prev_ms) < 250 {
             return;
         }
         LAST_UIA_MS.store(now_ms, Ordering::Relaxed);
@@ -222,7 +225,6 @@ impl Voice {
             return;
         }
         let node = |id| -> IRawElementProviderSimple { Node { id, of: self.shared.clone() }.into() };
-        let focus = |v: &[Item]| v.iter().find(|i| i.focused).map(|i| i.id);
         // SAFETY: events about our own window; a failed one is only not heard.
         unsafe {
             if !old.iter().map(|i| i.id).eq(new.iter().map(|i| i.id)) {
@@ -304,16 +306,8 @@ pub fn present(h: HWND, own: bool, split: f32, scale: f32, items: impl FnOnce() 
     }
 }
 
-/// The same for a window that only knows its places: each one is a button.
-pub fn places<T: std::fmt::Debug>(h: HWND, scale: f32, hits: &[(crate::canvas::Rect, T)]) {
-    present(h, false, 0.0, scale, || {
-        let area = |r: &crate::canvas::Rect| [r.left, r.top, r.right, r.bottom];
-        hits.iter().map(|(r, t)| Item::new(id_of(t), Role::Button, area(r)).named(&plain(&format!("{t:?}")))).collect()
-    });
-}
-
 /// "ToggleHist(3)" is said as "Toggle Hist". Only for pictures without a word on them.
-fn plain(s: &str) -> String {
+pub(crate) fn plain(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars().take_while(|c| c.is_alphanumeric()) {
         if c.is_uppercase() && !out.is_empty() {
@@ -335,20 +329,28 @@ unsafe extern "system" fn voice_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _:
             }
         }
         WM_USE if own == 0 => {
-            let at = VOICES.with(|v| v.borrow().get(&key).and_then(|v| v.middle(wp.0 as u32 as i32)));
-            if let (Some((x, y)), 0) = (at, lp.0) {
-                let at = LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize);
-                for (m, w) in [(WM_MOUSEMOVE, 0), (WM_LBUTTONDOWN, 1), (WM_LBUTTONUP, 0)] {
-                    // SAFETY: plain numbers to our own window.
-                    let _ = unsafe { PostMessageW(Some(h), m, WPARAM(w), at) };
-                }
+            let at = VOICES.with(|v| v.borrow().get(&key).and_then(|v| v.place(wp.0 as u32 as i32)));
+            if let (Some((at, scale)), true) = (at, lp.0 != 1) {
+                crate::walk::press(h, at, scale, (lp.0 >= 2).then(|| (lp.0 - 2) as f32 / 1000.0));
             }
             return LRESULT(0);
         }
+        WM_KEYDOWN | WM_CHAR if own == 0 && crate::walk::offered(h) => {
+            if m == WM_KEYDOWN && wp.0 == usize::from(VK_TAB.0) {
+                // SAFETY: the message as Windows gave it.
+                let (answer, took) = crate::walk::asked(h, || unsafe { DefSubclassProc(h, m, wp, lp) });
+                return if !took && crate::walk::key(h, m, wp, lp) { LRESULT(0) } else { answer };
+            }
+            if crate::walk::key(h, m, wp, lp) {
+                return LRESULT(0);
+            }
+        }
+        WM_LBUTTONDOWN if own == 0 => crate::walk::mouse(h, lp),
         WM_NCDESTROY => {
             // SAFETY: put there by `present`.
             let _ = unsafe { RemoveWindowSubclass(h, Some(voice_proc), 0xA7) };
             drop(VOICES.with(|v| v.borrow_mut().remove(&key)));
+            crate::walk::gone(h);
         }
         _ => {}
     }

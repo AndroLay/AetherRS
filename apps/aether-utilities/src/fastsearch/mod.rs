@@ -282,6 +282,9 @@ unsafe extern "system" fn opaque_edit_proc(h: HWND, msg: u32, wp: WPARAM, lp: LP
         let _ = EndPaint(h, &ps);
         return LRESULT(0);
     }
+    if aether_core::walk::key(GetParent(h).unwrap_or_default(), msg, wp, lp) {
+        return LRESULT(0);
+    }
     if msg == WM_CHAR && (wp.0 == 13 || wp.0 == 27) {
         return LRESULT(0);
     }

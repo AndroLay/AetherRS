@@ -32,6 +32,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use aether_ui::caption::CaptionButton;
+use aether_core::uia::Role;
 use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::chrome;
 use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
@@ -230,12 +231,23 @@ impl AppState {
         }
     }
 
+    fn role(&self, hit: &Hit) -> Role {
+        let percent = |v: f32| Role::Slider(f64::from(v * 100.0).round(), 0.0, 100.0);
+        match *hit {
+            Hit::MasterSlider => percent(self.master_vol),
+            Hit::AppSlider(i) => percent(self.sessions.get(i).map_or(0.0, |s| s.vol)),
+            Hit::MasterMute => Role::Switch(self.master_muted),
+            Hit::AppMute(i) => Role::Switch(self.sessions.get(i).is_some_and(|s| s.muted)),
+            _ => Role::Button,
+        }
+    }
+
     fn paint(&mut self, hdc: HDC) {
         let pw = (self.w * self.scale).round().max(1.0) as i32;
         let ph = (self.h * self.scale).round().max(1.0) as i32;
         Canvas::with_cached(pw, ph, self.scale, |c| {
             self.paint_inner(c);
-            c.blit_with(hdc, &self.hits);
+            c.blit_told(hdc, &self.hits, |h| Some(self.role(h)));
         });
     }
 

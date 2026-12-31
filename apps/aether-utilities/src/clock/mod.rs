@@ -1090,6 +1090,8 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 used
             });
             if used == Some(true) {
+                // The cells of a time go round with Tab. Everywhere else it goes to the next button.
+                aether_core::walk::took();
                 return LRESULT(0);
             }
         }

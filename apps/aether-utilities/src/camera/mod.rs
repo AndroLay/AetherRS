@@ -29,6 +29,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, Tr
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use aether_core::uia::Role;
 use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::app_frame::{apply_frame, menu_theme, restore_window, save_window, settings_msg, want_dark};
 use crate::wide::{pcw, to_wide_z};
@@ -694,7 +695,9 @@ impl AppState {
         let ph = (self.h * self.scale).round().max(1.0) as i32;
         Canvas::with_cached(pw, ph, self.scale, |c| {
             self.paint_inner(c);
-            c.blit_with(hdc, &self.hits);
+            // The place of the zoom reaches 8 beyond both ends of its line, which is 136 long.
+            let zoom = f64::from((self.zoom - 1.0) / 3.0 * 136.0 + 8.0) / 152.0;
+            c.blit_told(hdc, &self.hits, |h| Some(if *h == Hit::ZoomBar { Role::Slider(zoom, 0.0, 1.0) } else { Role::Button }));
         });
     }
 

@@ -43,6 +43,7 @@ pub mod scroll_math;
 pub mod text_edit;
 pub mod trace;
 pub mod uia;
+pub mod walk;
 pub mod worker;
 
 pub use scroll_math::{clamp_f32_safe, clamp_i32_safe, ScrollbarMetrics};

@@ -328,8 +328,7 @@ impl App {
         self.layout_children();
         self.draw();
         if let Some(cv) = &self.cv {
-            aether_core::uia::present(self.h, false, self.nav_w(), self.scale, || self.spoken());
-            cv.blit(dc);
+            cv.blit_items(dc, self.nav_w(), || self.spoken());
         }
     }
 
@@ -960,6 +959,9 @@ unsafe extern "system" fn edit_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             let _ = DeleteDC(mem);
         }
         let _ = EndPaint(h, &ps);
+        return LRESULT(0);
+    }
+    if aether_core::walk::key(GetParent(h).unwrap_or_default(), m, wp, lp) {
         return LRESULT(0);
     }
     if m == WM_KEYDOWN {

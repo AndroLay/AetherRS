@@ -28,8 +28,7 @@ use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_ADD, VK_CONTROL, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
-    VK_SPACE, VK_SUBTRACT, VK_TAB, VK_UP,
+    GetKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VIRTUAL_KEY, VK_ADD, VK_CONTROL, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_OEM_MINUS, VK_OEM_PLUS, VK_PRIOR, VK_RIGHT, VK_SUBTRACT, VK_UP,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -138,8 +137,6 @@ struct AppState {
     scroll: f32,
     /// How far the page can be scrolled, from the last time it was drawn.
     scroll_most: f32,
-    /// Button that the keyboard is on.
-    focus: Option<usize>,
     hover: Hit,
     cap_hot: Option<CaptionButton>,
     hits: Vec<(Rect, Hit)>,
@@ -823,10 +820,6 @@ impl AppState {
             }
         }
 
-        if let Some((q, _)) = self.focus.and_then(|i| self.hits.get(i)) {
-            c.stroke(Rect { left: q.left - 2.0, top: q.top - 2.0, right: q.right + 2.0, bottom: q.bottom + 2.0 }, 7.0, accent, 2.0);
-        }
-
         // Bottom status bar
         c.text(&self.status, &f_sub, Rect { left: pad, top: self.h - 28.0, right: self.w - pad, bottom: self.h - 8.0 }, sub);
     }
@@ -1012,7 +1005,6 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let hit = STATE.with(|c| {
                 c.try_borrow().ok().as_ref().and_then(|g| g.as_ref()).map_or(Hit::None, |st| st.hit_at(px / st.scale, py / st.scale))
             });
-            state(|st| st.focus = None);
             handle_click(h, hit);
             let _ = InvalidateRect(Some(h), None, false);
             return LRESULT(0);
@@ -1021,21 +1013,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             let vk = VIRTUAL_KEY(wp.0 as u16);
             // SAFETY: a plain question about the keyboard.
             let held = |k: VIRTUAL_KEY| unsafe { GetKeyState(i32::from(k.0)) } < 0;
-            let (ctrl, shift) = (held(VK_CONTROL), held(VK_SHIFT));
+            let ctrl = held(VK_CONTROL);
             let pdf = state(|st| st.tab == Tab::Pdf).unwrap_or(false);
             let hit = match vk {
-                VK_TAB => {
-                    state(|st| {
-                        let n = st.hits.len().max(1);
-                        st.focus = Some(match st.focus {
-                            None if shift => n - 1,
-                            None => 0,
-                            Some(i) => (i + if shift { n - 1 } else { 1 }) % n,
-                        });
-                    });
-                    Hit::None
-                }
-                VK_RETURN | VK_SPACE => state(|st| st.focus.and_then(|i| st.hits.get(i)).map(|h| h.1)).flatten().unwrap_or(Hit::None),
                 VK_LEFT | VK_PRIOR if pdf => Hit::PdfPrev,
                 VK_RIGHT | VK_NEXT if pdf => Hit::PdfNext,
                 VK_LEFT if state(|st| st.tab == Tab::Scanner) == Some(true) => Hit::ScanPrev,
@@ -1688,7 +1668,6 @@ pub fn run() -> i32 {
         status: String::new(),
         scroll: 0.0,
         scroll_most: 0.0,
-        focus: None,
         hover: Hit::None,
         cap_hot: None,
         hits: Vec::new(),

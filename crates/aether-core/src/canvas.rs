@@ -7,6 +7,8 @@ use std::cell::{Cell, RefCell};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Gdi::*;
 
+use crate::uia::Role;
+
 pub type Color = D2D1_COLOR_F;
 pub type Rect = D2D_RECT_F;
 
@@ -1151,11 +1153,67 @@ impl Canvas {
         }
     }
 
-    /// The same as `blit`, for a window with places that can be used: screen readers hear about them.
+    /// The same as `blit`, for a window with places that can be used: screen readers hear about them, and the Tab key
+    /// goes through them.
     pub fn blit_with<T: std::fmt::Debug>(&self, to: HDC, hits: &[(Rect, T)]) {
+        self.blit_told(to, hits, |_| Some(Role::Button));
+    }
+
+    /// The same, for a window that also says what its places are. `None` = only for the mouse.
+    pub fn blit_told<T: std::fmt::Debug>(&self, to: HDC, hits: &[(Rect, T)], role: impl Fn(&T) -> Option<Role>) {
         // SAFETY: a plain question about the DC of our own window.
-        crate::uia::places(unsafe { WindowFromDC(to) }, self.scale, hits);
+        let h = unsafe { WindowFromDC(to) };
+        let area = |r: &Rect| [r.left, r.top, r.right, r.bottom];
+        let here = crate::walk::shown(h, self.scale, || {
+            hits.iter().map(|(r, t)| crate::walk::Place { id: crate::uia::id_of(t), role: role(t), at: area(r) }).collect()
+        });
+        crate::uia::present(h, false, 0.0, self.scale, || {
+            let one = |(r, t): &(Rect, T)| {
+                let i = crate::uia::Item::new(crate::uia::id_of(t), role(t)?, area(r)).named(&crate::uia::plain(&format!("{t:?}")));
+                Some(crate::uia::Item { focused: here == Some((i.id, i.at)), ..i })
+            };
+            hits.iter().filter_map(one).collect()
+        });
+        if let Some((_, at)) = here {
+            self.focus_frame(at);
+        }
         self.blit(to);
+    }
+
+    /// The same, for a window that has a name of its own for everything. What ends left of `split` is read first.
+    pub fn blit_items(&self, to: HDC, split: f32, items: impl Fn() -> Vec<crate::uia::Item>) {
+        // SAFETY: a plain question about the DC of our own window.
+        let h = unsafe { WindowFromDC(to) };
+        let here = crate::walk::shown(h, self.scale, || {
+            items().into_iter().map(|i| crate::walk::Place { id: i.id, role: i.enabled.then_some(i.role), at: i.at }).collect()
+        });
+        crate::uia::present(h, false, split, self.scale, || {
+            let mut all = items();
+            if here.is_some() {
+                all.iter_mut().for_each(|i| i.focused = here == Some((i.id, i.at)));
+            }
+            all
+        });
+        if let Some((_, at)) = here {
+            self.focus_frame(at);
+        }
+        self.blit(to);
+    }
+
+    /// The frame around what the keyboard would use, light or dark after what is behind it.
+    fn focus_frame(&self, [l, t, r, b]: [f32; 4]) {
+        let (w, h) = (self.w as f32 / self.scale, self.h as f32 / self.scale);
+        let at = Rect { left: (l - 2.0).max(1.0), top: (t - 2.0).max(1.0), right: (r + 2.0).min(w - 1.0), bottom: (b + 2.0).min(h - 1.0) };
+        if at.right <= at.left || at.bottom <= at.top {
+            return;
+        }
+        let x = ((at.left * self.scale) as i32).clamp(0, self.w - 1);
+        let y = ((at.top + at.bottom) / 2.0 * self.scale) as i32;
+        // SAFETY: bits points to the DIB's w*h pixels, and the point is inside.
+        let [b, g, r, _] = unsafe { *self.bits.add((y.clamp(0, self.h - 1) * self.w + x) as usize) }.to_le_bytes();
+        let light = u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 1280;
+        self.set_clip(None);
+        self.stroke(at, 7.0, if light { rgb(16, 16, 20) } else { rgb(255, 255, 255) }, 2.0);
     }
 
     /// The picture as a file, for looking at pages without a window.

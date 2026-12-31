@@ -24,6 +24,7 @@ use windows::Win32::UI::HiDpi::{GetDpiForWindow, SetProcessDpiAwarenessContext, 
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use aether_core::uia::Role;
 use crate::canvas::{Canvas, Color, Font, Rect};
 use crate::app_frame::{apply_frame, restore_window, save_window, settings_msg, want_dark};
 use crate::lang::keep;
@@ -480,7 +481,8 @@ impl App {
             self.draw_player(&cv, &mut hits);
         }
         self.hits = hits;
-        cv.blit_with(hdc, &self.hits);
+        let at = if self.total() > 0.0 { self.position() / self.total() * 100.0 } else { 0.0 };
+        cv.blit_told(hdc, &self.hits, |h| Some(if *h == Hit::Wave { Role::Slider(at.round(), 0.0, 100.0) } else { Role::Button }));
         cv.keep();
     }
 
