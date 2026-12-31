@@ -11,9 +11,9 @@ All notable changes to **AetherRS** are documented in this file.
 - Notch: while music plays it can show the title in one small line.
 - **Light glass** (Settings, Personalization): clearer, greyer glass for the taskbar, panels, and widgets in dark mode. The desktops on the taskbar can also be shown as wide numbers.
 - Taskbar: Start and the clock can stand in the upper bar of "Top bar and dock" (the clock in its middle), the weather at the left end with words, desktops as Roman numerals, and a frame in a color of your own.
-Ready-made desktops fill the screen: a poster of the time or the date, cards that belong together, and letters of their own
-Widgets have 31 more designs: meters, calendars with the next events, tasks, a card with network and music, sliders for volume and brightness
-Widgets can have narrow letters or letters of one width, and corners of 14 px
+- Ready-made desktops fill the screen: a poster of the time or the date, cards that belong together, and letters of their own
+- Widgets have 31 more designs: meters, calendars with the next events, tasks, a card with network and music, sliders for volume and brightness
+- Widgets can have narrow letters or letters of one width, and corners of 14 px
 - **Start finds the tools of Windows**: Device Manager, Services, Registry Editor, Event Viewer, Disk Management, and about twenty more, by name or by what they are for. Tools that your edition of Windows does not have are not shown.
 - Start and taskbar: "Change icon" in the menu of a program puts a picture of yours there; Settings, Themes saves all of them as an icon pack.
 - Task View: A virtual desktop can have a wallpaper of its own; right-click its card.
@@ -81,8 +81,9 @@ Widgets can have narrow letters or letters of one width, and corners of 14 px
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
-**Start menu size** in Settings works again after Start was resized by hand.
-**Task Manager**: Startup apps also lists the apps from the Store, and one very long entry no longer hides the ones after it.
+- **Desktop menu**: its glass shows what is really behind it, an open window or the live wallpaper, instead of the first wallpaper.
+- **Start menu size** in Settings works again after Start was resized by hand.
+- **Task Manager**: Startup apps also lists the apps from the Store, and one very long entry no longer hides the ones after it.
 - **Signing in**: on a slow PC the desktop could stay black, without icons and Win shortcuts, because Explorer was closed before AetherRS was ready. It waits now.
 - **Edit Desktop**: adding Desktops to "Top bar and dock", or anything while the clock is in the middle, no longer says that there is no room left on the taskbar. What a small screen leaves out is named as such.
 - **Start**: pulling its edge toward the middle now leaves the other edge where it is, so Start can be put lower or higher. It keeps that place; close to the taskbar it snaps back.

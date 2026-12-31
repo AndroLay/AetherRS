@@ -20,7 +20,7 @@ use aether_core::uia::{Item, Role};
 use aether_shell_rt::drawing::{
     BR, MEMDC, RT, TF_GLYPH, TF_S, TF_XS, TF_XSC, ensure_mem, fill_rr, glyph, rf, rgba, set_color, text,
 };
-use aether_shell_rt::mica::{mica_begin, mica_fill};
+use aether_shell_rt::mica::mica_begin;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::theme::{LIGHT, PALETTE, Palette};
 use aether_shell_rt::win::{HI, MSG, s, sf};
@@ -540,6 +540,8 @@ fn fade_from(a: u8) -> u8 {
 /// Show the right-click menu of the desktop at screen coordinates `pt`.
 pub fn desk_menu_open(pt: POINT) {
     desk_menu_close();
+    // The glass shows what is behind the menu now: a window, or the picture a live wallpaper is at.
+    crate::features::glass::live_glass_capture(true);
     ensure_registered();
 
     let quick_btns = build_quick_btns();
@@ -722,7 +724,7 @@ fn paint_menu_window(h: HWND, is_sub: bool) {
 
                 // Authentic Win11 Frosted Acrylic/Mica backdrop + ultra-subtle wallpaper accent tint
                 mica_begin(h, &wr);
-                mica_fill(0.0, 0.0, fw, fh, 0.0);
+                crate::features::glass::live_glass_fill(0.0, 0.0, fw, fh, 0.0);
                 let veil = if light {
                     rgba(250, 251, 254, 0.85)
                 } else {
