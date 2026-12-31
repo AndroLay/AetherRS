@@ -175,6 +175,17 @@ struct State {
     scale: f32,
 }
 
+/// Gives things with the same number different ones. A screen reader asks for "the next after this number", so two with
+/// one number would send it round in a circle for ever.
+fn apart(items: &mut [Item]) {
+    for n in 1..items.len() {
+        let (before, rest) = items.split_at_mut(n);
+        while before.iter().any(|i| i.id == rest[0].id) {
+            rest[0].id = rest[0].id.wrapping_add(1);
+        }
+    }
+}
+
 impl Shared {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
@@ -249,7 +260,8 @@ impl Voice {
             return;
         }
         LAST_UIA_MS.store(now_ms, Ordering::Relaxed);
-        let new = WRITTEN.with(|w| read(items, &w.borrow(), split));
+        let mut new = WRITTEN.with(|w| read(items, &w.borrow(), split));
+        apart(&mut new);
         let old = {
             let mut s = self.shared.state();
             s.scale = scale;
@@ -711,5 +723,13 @@ mod tests {
         assert_eq!(id_of(&("Row", 3)), id_of(&("Row", 3)));
         assert_ne!(id_of(&("Row", 3)), id_of(&("Row", 4)));
         assert!(id_of(&"x") > 0);
+    }
+
+    #[test]
+    fn no_two_things_share_a_number() {
+        let same = |n| Item::new(n, Role::Button, [0.0; 4]);
+        let mut v = vec![same(7), same(7), same(8), same(7)];
+        apart(&mut v);
+        assert_eq!(v.iter().map(|i| i.id).collect::<Vec<_>>(), [7, 8, 9, 10]);
     }
 }
