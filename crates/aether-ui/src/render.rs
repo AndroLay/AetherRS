@@ -92,6 +92,12 @@ impl Color {
         Self { a: a.clamp(0.0, 1.0), ..self }
     }
 
+    /// This color on top of another one that is not transparent.
+    pub fn over(self, under: Self) -> Self {
+        let mix = |t: f32, u: f32| t * self.a + u * (1.0 - self.a);
+        Self::new(mix(self.r, under.r), mix(self.g, under.g), mix(self.b, under.b), 1.0)
+    }
+
     pub fn to_d2d(self) -> D2D1_COLOR_F {
         D2D1_COLOR_F { r: self.r, g: self.g, b: self.b, a: self.a }
     }
@@ -420,6 +426,11 @@ impl DrawCtx {
 
     pub fn draw_icon(&self, icon: IconId, r: Rect, c: Color) {
         draw_icon(self, icon, r, c);
+    }
+
+    /// The frame around what the keyboard would use, after everything else. `at` is what `uia::offer` answered.
+    pub fn focus_ring(&self, at: aether_core::uia::Area) {
+        crate::focus::draw_focus_frame_d2d(&self.rt, &self.brush, at, 1.0);
     }
 
     pub fn clipped(&self, r: Rect, draw: impl FnOnce()) {

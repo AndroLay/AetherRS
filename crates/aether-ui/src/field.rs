@@ -103,6 +103,10 @@ pub(crate) fn fill(id: u16, all: &[Field]) {
 /// The keyboard goes to this field, or to the window itself.
 pub(crate) fn focus(window: HWND, id: Option<u16>) {
     let to = id.and_then(handle).unwrap_or(window);
+    if to != window {
+        // Somebody writes now, so the frame of the Tab key goes.
+        aether_core::walk::leave(window);
+    }
     // SAFETY: our own window or box.
     working(|| unsafe {
         let _ = SetFocus(Some(to));
@@ -253,7 +257,13 @@ pub(crate) fn hear(msg: u32, wp: WPARAM, lp: LPARAM) -> Heard {
         _ if WORKING.get() => Heard::Busy,
         WM_COMMAND if lp.0 != 0 => match ((wp.0 >> 16) as u32, (wp.0 & 0xFFFF) as u16) {
             (EN_CHANGE, id) => Heard::Changed(id),
-            (EN_SETFOCUS, id) => Heard::Entered(id),
+            (EN_SETFOCUS, id) => {
+                // SAFETY: only asks for the window that the box is in.
+                if let Ok(window) = unsafe { GetParent(HWND(lp.0 as *mut _)) } {
+                    aether_core::walk::leave(window);
+                }
+                Heard::Entered(id)
+            }
             _ => Heard::Answer(LRESULT(0)),
         },
         _ => Heard::No,

@@ -1,4 +1,7 @@
-//! AetherRS Store v2 (`aetherstore.exe`) — borderless indigo-Mica Community Hub on `crates/aether-ui`.
+//! AetherRS Store (`aetherstore.exe`): packs that change how the desktop looks. They are settings and never programs.
+//!
+//! `catalog` knows the packs, `ops` uses them, `views` and `side` draw, and `page` is the list of what can be used. Here
+//! is what the window does with the mouse and the keyboard.
 
 #![deny(clippy::undocumented_unsafe_blocks)]
 #![windows_subsystem = "windows"]
@@ -6,630 +9,512 @@
 
 mod catalog;
 mod ops;
+mod page;
 mod preview;
+mod side;
 mod views;
 
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
 
-use aether_ui::widgets::{
-    draw_button, draw_search_box, draw_sidebar_item,
-};
+use aether_core::uia::Item;
+use aether_core::walk;
 use aether_ui::{
-    run_window, AetherApp, ButtonKind, CursorKind, DrawCtx, Effect, FontSpec, GlassMenu, IconId,
-    MenuEntry, MouseBtn, Rect, ScrollArea, ScrollMode, SearchBoxState, SidebarItem, UiEvent,
+    field, run_window, AetherApp, CursorKind, DrawCtx, Effect, Field, GlassMenu, MouseBtn, Rect, ScrollArea, ScrollMode, UiEvent,
     WindowConfig, WindowCtx,
 };
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
-use crate::catalog::{
-    builtin_packs, fetch_github_catalog, load_cached_revoked, FilterTag, RevokedList, StoreNav,
-    StorePack, SyncStatus,
-};
-use crate::ops::{
-    export_setup_backup, install_and_apply, install_local_aetherpack, is_installed,
-    notify_shell_reload, open_aether_settings, open_github_url, open_store_folder,
-    restore_setup_backup, revert_previous_look,
-};
+use crate::catalog::{builtin_packs, fetch_github_catalog, load_cached_revoked, CatalogSyncResult, FilterTag, RevokedList, StoreNav, StorePack, SyncStatus};
+use crate::page::{HitRect, Page, StoreHit};
 use crate::preview::PreviewSlide;
-use crate::views::{draw_detail_page, draw_discover_page, HitRect, StoreHit};
+use crate::side::{menu, SEARCH};
+use crate::views::{draw_detail_page, draw_discover_page, Shelf};
 
-const SIDEBAR_W: f32 = 232.0;
 const CATALOG_REPO_SUBMIT: &str = "https://github.com/AndroLay/AetherRS/issues/new/choose";
 const CATALOG_REPO_DISCUSS: &str = "https://github.com/AndroLay/AetherRS/discussions";
 const CATALOG_REPO_ISSUES: &str = "https://github.com/AndroLay/AetherRS/issues";
 
+/// Something in the background is done: `UiEvent::WorkerWake`.
+const NEWS: u32 = 1;
+/// How long the line at the bottom stays. A look that is only tried ends by itself after 15 seconds.
+const READ_MS: u32 = 8000;
+const TRY_MS: u32 = 15_000;
+
+type Effects = Vec<Effect>;
+
 struct StoreApp {
     packs: Vec<StorePack>,
+    /// The ids of the installed packs, read from the disk when something changes and not for every picture.
+    installed: Vec<String>,
     nav: StoreNav,
     filter: FilterTag,
-    selected_pack: Option<usize>,
+    /// The pack whose page is open.
+    open: Option<usize>,
     slide: PreviewSlide,
-    search: SearchBoxState,
+    query: String,
+    /// The keyboard is in the search.
+    typing: bool,
     scroll: ScrollArea,
     menu: GlassMenu,
-    bookmarks: Vec<String>,
-    hover: (f32, f32),
+    saved: Vec<String>,
+    mouse: (f32, f32),
+    /// What the mouse is on. Only when this changes there is something new to draw.
+    hot: Option<StoreHit>,
     hits: Vec<HitRect>,
-    status_toast: Option<String>,
-    live_preview_active: bool,
-    sync_status: Arc<Mutex<SyncStatus>>,
-    revoked: Arc<Mutex<RevokedList>>,
-    online_inbox: Arc<Mutex<Option<catalog::ParsedCatalog>>>,
+    message: Option<String>,
+    /// The pack whose look is only tried.
+    trying: Option<usize>,
+    started: bool,
+    sync: SyncStatus,
+    revoked: RevokedList,
     remote_sources: catalog::RemoteSourceMap,
+    news: (Sender<CatalogSyncResult>, Receiver<CatalogSyncResult>),
 }
 
 impl StoreApp {
     fn new() -> Self {
-        let sync_status = Arc::new(Mutex::new(SyncStatus::Checking));
-        let revoked = Arc::new(Mutex::new(load_cached_revoked()));
-        let online_inbox = Arc::new(Mutex::new(None));
-        let sync_bg = Arc::clone(&sync_status);
-        let rev_bg = Arc::clone(&revoked);
-        let inbox_bg = Arc::clone(&online_inbox);
-        let _ = thread::Builder::new()
-            .name("store-catalog-sync".into())
-            .spawn(move || {
-                let res = fetch_github_catalog();
-                if let Ok(mut guard) = sync_bg.lock() {
-                    *guard = res.status;
-                }
-                if let Ok(mut rguard) = rev_bg.lock() {
-                    *rguard = res.revoked;
-                }
-                if !res.online_packs.is_empty() {
-                    if let Ok(mut ig) = inbox_bg.lock() {
-                        *ig = Some((res.online_packs, res.remote_sources));
-                    }
-                }
-            });
-
-        let mut status_toast = None;
-        if let Some(arg) = std::env::args().nth(1) {
-            let p = std::path::PathBuf::from(arg);
-            if p.is_file() {
-                let rev_snap = revoked.lock().map(|g| g.clone()).unwrap_or_default();
-                status_toast = Some(match install_local_aetherpack(&p, &rev_snap) {
-                    Ok(m) | Err(m) => m,
-                });
-            }
-        }
-
-        Self {
+        let mut app = Self {
             packs: builtin_packs(),
+            installed: Vec::new(),
             // `--tab=dock` from Edit Desktop.
-            nav: std::env::args().skip(1).find_map(|a| a.strip_prefix("--tab=").map(crate::catalog::parse_nav_str)).unwrap_or(StoreNav::Discover),
+            nav: std::env::args().skip(1).find_map(|a| a.strip_prefix("--tab=").map(catalog::parse_nav_str)).unwrap_or(StoreNav::Discover),
             filter: FilterTag::All,
-            selected_pack: None,
+            open: None,
             slide: PreviewSlide::Desktop,
-            search: SearchBoxState::default(),
+            query: String::new(),
+            typing: false,
             scroll: ScrollArea::new(ScrollMode::OverlayAutoHide),
-            menu: GlassMenu::default(),
-            bookmarks: Vec::new(),
-            hover: (-1.0, -1.0),
+            menu: GlassMenu { width: 290.0, ..GlassMenu::default() },
+            saved: Vec::new(),
+            mouse: (-1.0, -1.0),
+            hot: None,
             hits: Vec::new(),
-            status_toast,
-            live_preview_active: false,
-            sync_status,
-            revoked,
-            online_inbox,
-            remote_sources: std::collections::HashMap::new(),
+            message: None,
+            trying: None,
+            started: false,
+            sync: SyncStatus::Checking,
+            revoked: load_cached_revoked(),
+            remote_sources: Default::default(),
+            news: channel(),
+        };
+        if let Some(file) = std::env::args().nth(1).map(PathBuf::from).filter(|p| p.is_file()) {
+            app.message = Some(ops::install_local_aetherpack(&file, &app.revoked).unwrap_or_else(|e| e));
+        }
+        app.look_up();
+        app
+    }
+
+    /// Which packs are installed now.
+    fn look_up(&mut self) {
+        self.installed = self.packs.iter().filter(|p| ops::is_installed(p)).map(|p| p.id.clone()).collect();
+    }
+
+    /// The window is there: what takes longer begins, and says so when it is done.
+    fn start(&mut self, hwnd: HWND, fx: &mut Effects) {
+        self.started = true;
+        if self.message.is_some() {
+            fx.push(Effect::Later(READ_MS));
+        }
+        let (tell, window) = (self.news.0.clone(), hwnd.0 as isize);
+        let work = move || {
+            if tell.send(fetch_github_catalog()).is_ok() {
+                // SAFETY: plain numbers; a window that is gone gives an error.
+                let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_APP + NEWS, WPARAM(0), LPARAM(0)) };
+            }
+        };
+        if thread::Builder::new().name("store-catalog-sync".into()).spawn(work).is_err() {
+            self.sync = SyncStatus::OfflineLocal;
         }
     }
 
-    fn merge_online_catalog(&mut self) {
-        let incoming = self.online_inbox.lock().ok().and_then(|mut g| g.take());
-        if let Some((online_packs, remotes)) = incoming {
-            for p in online_packs {
-                if !self.packs.iter().any(|existing| existing.id == p.id) {
+    fn hear_news(&mut self) {
+        while let Ok(got) = self.news.1.try_recv() {
+            self.sync = got.status;
+            self.revoked = got.revoked;
+            for p in got.online_packs {
+                if !self.packs.iter().any(|o| o.id == p.id) {
                     self.packs.push(p);
                 }
             }
-            self.remote_sources.extend(remotes);
+            self.remote_sources.extend(got.remote_sources);
         }
+        self.look_up();
     }
 
-    fn revoked_snapshot(&self) -> RevokedList {
-        self.revoked.lock().map(|g| g.clone()).unwrap_or_default()
-    }
-
-    fn filtered_indices(&self) -> Vec<usize> {
-        let q = self.search.query.trim().to_ascii_lowercase();
-        let out: Vec<usize> = self
-            .packs
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| {
-                let nav_ok = match self.nav {
-                    StoreNav::Discover => true,
-                    StoreNav::Installed => is_installed(p),
-                    other => p.nav == other,
-                };
-                if !nav_ok {
-                    return false;
-                }
-                if !q.is_empty() {
-                    let hay = format!(
-                        "{} {} {} {}",
-                        p.name,
-                        p.creator,
-                        p.summary,
-                        p.tags.join(" ")
-                    )
-                    .to_ascii_lowercase();
-                    if !hay.contains(&q) {
-                        return false;
-                    }
-                }
-                self.filter.fits(p)
-            })
-            .map(|(i, _)| i)
-            .collect();
-        out
+    /// The packs for this page: its kind, the chosen origin, and the words of the search.
+    fn shown(&self) -> Vec<usize> {
+        let q = self.query.trim().to_lowercase();
+        let fits = |p: &StorePack| {
+            let here = match self.nav {
+                StoreNav::Discover => true,
+                StoreNav::Installed => self.installed.contains(&p.id),
+                other => p.nav == other,
+            };
+            let named = || format!("{} {} {} {}", p.name, p.creator, p.summary, p.tags.join(" ")).to_lowercase().contains(&q);
+            here && self.filter.fits(p) && (q.is_empty() || named())
+        };
+        (0..self.packs.len()).filter(|&i| fits(&self.packs[i])).collect()
     }
 
     fn content_area(ctx: &WindowCtx) -> Rect {
-        Rect::new(
-            SIDEBAR_W,
-            38.0,
-            (ctx.size.w - SIDEBAR_W).max(320.0),
-            (ctx.size.h - 38.0).max(240.0),
-        )
+        Rect::new(side::WIDTH, 38.0, (ctx.size.w - side::WIDTH).max(320.0), (ctx.size.h - 38.0).max(240.0))
     }
 
-    fn sidebar_items(&self) -> Vec<SidebarItem> {
-        let installed_count = self.packs.iter().filter(|p| is_installed(p)).count();
-        StoreNav::ALL
-            .into_iter()
-            .enumerate()
-            .map(|(idx, nav)| SidebarItem {
-                id: idx as u32,
-                label: nav.label().into(),
-                icon: match nav {
-                    StoreNav::Discover => IconId::Discover,
-                    StoreNav::GlobalThemes => IconId::Palette,
-                    StoreNav::IconThemes => IconId::Sparkles,
-                    StoreNav::CursorThemes => IconId::Cursor,
-                    StoreNav::DesktopWidgets => IconId::Grid,
-                    StoreNav::NotchStyles => IconId::Notch,
-                    StoreNav::DockStyles => IconId::Grid,
-                    StoreNav::CommunitySetups => IconId::Users,
-                    StoreNav::Installed => IconId::Check,
-                },
-                badge: if nav == StoreNav::Installed {
-                    Some(installed_count.to_string())
-                } else {
-                    None
-                },
-            })
-            .collect()
+    fn say(&mut self, text: String, fx: &mut Effects) {
+        self.message = Some(text);
+        fx.push(Effect::Later(if self.trying.is_some() { TRY_MS } else { READ_MS }));
     }
 
     /// Uses a pack, for good or as a preview that ends by itself.
-    fn use_pack(&mut self, p: &StorePack, preview: bool) {
-        let rev = self.revoked_snapshot();
-        let whole = ops::try_whole_look(p, preview, &rev);
-        // For a whole look the shell asks, so there is nothing to keep or to end here.
-        self.live_preview_active = preview && whole.is_none() && !rev.is_revoked(&p.id, None);
-        self.status_toast = Some(whole.unwrap_or_else(|| install_and_apply(p, preview, &rev)));
+    fn use_pack(&mut self, i: usize, preview: bool, fx: &mut Effects) {
+        let Some(p) = self.packs.get(i).cloned() else { return };
+        let from = (!preview).then(|| self.remote_sources.get(&p.id).cloned()).flatten();
+        self.trying = None;
+        let said = if let Some((url, sha)) = from {
+            match ops::download_and_install_remote_pack(&url, sha.as_deref(), &self.revoked) {
+                Ok(_) if !p.apply_ini.is_empty() => ops::install_and_apply(&p, false, &self.revoked),
+                Ok(said) | Err(said) => said,
+            }
+        } else if let Some(said) = ops::try_whole_look(&p, preview, &self.revoked) {
+            // For a whole look the shell asks, so there is nothing to keep or to end here.
+            said
+        } else {
+            self.trying = (preview && !self.revoked.is_revoked(&p.id, None)).then_some(i);
+            ops::install_and_apply(&p, preview, &self.revoked)
+        };
+        self.look_up();
+        self.say(said, fx);
     }
 
-    fn handle_hit(&mut self, hit: StoreHit, x: f32, y: f32) {
+    fn go_back_to_look(&mut self, fx: &mut Effects) {
+        self.trying = None;
+        let said = ops::revert_previous_look().unwrap_or_else(|e| e);
+        self.say(said, fx);
+    }
+
+    /// Another page, from its beginning.
+    fn turn(&mut self, open: Option<usize>) {
+        self.open = open;
+        self.scroll.jump_y(0.0);
+    }
+
+    fn close_page(&mut self, hwnd: HWND) {
+        if let Some(i) = self.open {
+            self.turn(None);
+            walk::go(hwnd, page::id(StoreHit::OpenPack(i)));
+        }
+    }
+
+    fn close_menu(&mut self, hwnd: HWND) {
+        self.menu.close();
+        walk::go(hwnd, page::id(StoreHit::OverflowMenu));
+    }
+
+    fn hit(&mut self, ctx: &WindowCtx, hit: StoreHit, fx: &mut Effects) {
         match hit {
-            StoreHit::Back => {
-                self.selected_pack = None;
-                self.scroll.jump_y(0.0);
+            StoreHit::Cover => {}
+            StoreHit::Search => {
+                self.typing = true;
+                fx.push(Effect::Focus(Some(SEARCH)));
             }
+            StoreHit::Nav(nav) => {
+                self.nav = nav;
+                self.turn(None);
+            }
+            StoreHit::Submit => ops::open_github_url(CATALOG_REPO_SUBMIT),
+            StoreHit::Settings => ops::open_aether_settings(),
+            StoreHit::Back => self.close_page(ctx.hwnd),
             StoreHit::Filter(tag) => {
                 self.filter = tag;
                 self.scroll.jump_y(0.0);
             }
-            StoreHit::OpenPack(idx) => {
-                self.selected_pack = Some(idx);
+            StoreHit::OpenPack(i) => {
                 self.slide = PreviewSlide::Desktop;
-                self.scroll.jump_y(0.0);
+                self.turn(Some(i));
+                walk::go(ctx.hwnd, page::id(StoreHit::Back));
             }
-            StoreHit::InstallApply(idx) => {
-                self.merge_online_catalog();
-                if let Some(p) = self.packs.get(idx).cloned() {
-                    let rev = self.revoked_snapshot();
-                    self.live_preview_active = false;
-                    if let Some((url, sha)) = self.remote_sources.get(&p.id).cloned() {
-                        match ops::download_and_install_remote_pack(&url, sha.as_deref(), &rev) {
-                            Ok(dl_msg) => {
-                                self.status_toast = Some(if !p.apply_ini.is_empty() {
-                                    install_and_apply(&p, false, &rev)
-                                } else {
-                                    dl_msg
-                                });
-                            }
-                            Err(e) => self.status_toast = Some(e),
-                        }
-                    } else {
-                        self.use_pack(&p, false);
-                    }
-                }
-            }
-            StoreHit::LivePreview(idx) => {
-                if let Some(p) = self.packs.get(idx).cloned() {
-                    self.use_pack(&p, true);
-                }
-            }
-            StoreHit::Bookmark(idx) => {
-                if let Some(p) = self.packs.get(idx) {
-                    if let Some(pos) = self.bookmarks.iter().position(|b| b == &p.id) {
-                        self.bookmarks.remove(pos);
-                    } else {
-                        self.bookmarks.push(p.id.clone());
-                    }
+            StoreHit::InstallApply(i) => self.use_pack(i, false, fx),
+            StoreHit::LivePreview(i) => self.use_pack(i, true, fx),
+            StoreHit::Bookmark(i) => {
+                let id = &self.packs[i].id;
+                match self.saved.iter().position(|b| b == id) {
+                    Some(at) => _ = self.saved.remove(at),
+                    None => self.saved.push(id.clone()),
                 }
             }
             StoreHit::Slide(sl) => self.slide = sl,
-            StoreHit::EditDesktop => {
-                notify_shell_reload(true);
-                self.status_toast = Some("Opened Desktop Studio v2.".into());
-            }
+            StoreHit::EditDesktop => ops::notify_shell_reload(true),
             StoreHit::OverflowMenu => {
-                self.menu.show(
-                    x - 190.0,
-                    y + 8.0,
-                    vec![
-                        MenuEntry::Action {
-                            id: 4,
-                            label: "Scan Local .aetherpack Files".into(),
-                            shortcut: None,
-                            icon: Some(IconId::Download),
-                            checked: false,
-                            has_submenu: false,
-                        },
-                        MenuEntry::Action {
-                            id: 1,
-                            label: "Browse Local Store Folder".into(),
-                            shortcut: None,
-                            icon: Some(IconId::Folder),
-                            checked: false,
-                            has_submenu: false,
-                        },
-                        MenuEntry::Action {
-                            id: 2,
-                            label: "Revert to Previous Look".into(),
-                            shortcut: None,
-                            icon: Some(IconId::Undo),
-                            checked: false,
-                            has_submenu: false,
-                        },
-                        MenuEntry::Action {
-                            id: 5,
-                            label: "Backup Current Setup (.aetherbackup)".into(),
-                            shortcut: None,
-                            icon: Some(IconId::Download),
-                            checked: false,
-                            has_submenu: false,
-                        },
-                        MenuEntry::Action {
-                            id: 6,
-                            label: "Restore Saved Setup Backup".into(),
-                            shortcut: None,
-                            icon: Some(IconId::Undo),
-                            checked: false,
-                            has_submenu: false,
-                        },
-                        MenuEntry::Separator,
-                        MenuEntry::Action {
-                            id: 3,
-                            label: "Report Issue on GitHub".into(),
-                            shortcut: None,
-                            icon: Some(IconId::Info),
-                            checked: false,
-                            has_submenu: false,
-                        },
-                    ],
-                );
+                let below = self.hits.iter().find(|h| h.hit == hit).map(|h| h.rect);
+                if let Some(r) = below {
+                    self.menu.show(r.right() - self.menu.width, r.bottom() + 6.0, side::menu_entries());
+                    walk::go(ctx.hwnd, page::id(StoreHit::Menu(menu::SCAN)));
+                }
             }
-            StoreHit::OpenGitHub(idx) => {
-                let url = self
-                    .packs
-                    .get(idx)
-                    .and_then(|p| p.discussion_id)
-                    .map(|id| format!("{CATALOG_REPO_DISCUSS}/{id}"))
-                    .unwrap_or_else(|| CATALOG_REPO_DISCUSS.to_string());
-                let _ = open_github_url(&url);
+            StoreHit::OpenGitHub(i) => {
+                let page = self.packs.get(i).and_then(|p| p.discussion_id);
+                ops::open_github_url(&page.map_or(CATALOG_REPO_DISCUSS.into(), |id| format!("{CATALOG_REPO_DISCUSS}/{id}")));
             }
             StoreHit::KeepPreview => {
-                if let Some(idx) = self.selected_pack {
-                    if let Some(p) = self.packs.get(idx) {
-                        let rev = self.revoked_snapshot();
-                        self.status_toast = Some(install_and_apply(p, false, &rev));
+                if let Some(p) = self.trying.take().and_then(|i| self.packs.get(i)) {
+                    let said = ops::install_and_apply(p, false, &self.revoked);
+                    self.look_up();
+                    self.say(said, fx);
+                }
+            }
+            StoreHit::RevertPreview => self.go_back_to_look(fx),
+            StoreHit::Menu(id) => {
+                self.close_menu(ctx.hwnd);
+                self.choose(id, fx);
+            }
+        }
+    }
+
+    fn choose(&mut self, id: u32, fx: &mut Effects) {
+        match id {
+            menu::SCAN => {
+                let said = ops::install_inbox(&self.revoked);
+                self.look_up();
+                self.say(said, fx);
+            }
+            menu::FOLDER => ops::open_store_folder(),
+            menu::GO_BACK => self.go_back_to_look(fx),
+            menu::BACK_UP => self.say(ops::export_setup_backup().unwrap_or_else(|e| e), fx),
+            menu::RESTORE => {
+                self.trying = None;
+                self.say(ops::restore_setup_backup().unwrap_or_else(|e| e), fx);
+            }
+            menu::REPORT => ops::open_github_url(CATALOG_REPO_ISSUES),
+            _ => {}
+        }
+    }
+
+    /// What lies on top at this point.
+    fn at(&self, x: f32, y: f32) -> Option<StoreHit> {
+        self.hits.iter().rev().find(|h| h.rect.contains(x, y)).map(|h| h.hit)
+    }
+
+    fn mouse_to(&mut self, ctx: &WindowCtx, x: f32, y: f32, fx: &mut Effects) {
+        self.mouse = (x, y);
+        if self.menu.open {
+            let on = self.menu.hit_test(x, y, ctx.size.w, ctx.size.h).map(|(i, _)| i);
+            if on != self.menu.hovered_index {
+                self.menu.hovered_index = on;
+                fx.push(Effect::Redraw);
+            }
+            return;
+        }
+        if self.scroll.on_pointer_move(x, y) {
+            fx.push(Effect::Animate(true));
+        }
+        let hot = self.at(x, y);
+        if hot != self.hot {
+            self.hot = hot;
+            fx.push(Effect::Redraw);
+        }
+        fx.push(Effect::SetCursor(match hot {
+            Some(StoreHit::Search) => CursorKind::Beam,
+            None | Some(StoreHit::Cover) => CursorKind::Arrow,
+            _ => CursorKind::Hand,
+        }));
+    }
+
+    fn press(&mut self, ctx: &WindowCtx, x: f32, y: f32, fx: &mut Effects) {
+        fx.push(Effect::Redraw);
+        if self.menu.open {
+            match self.menu.hit_test(x, y, ctx.size.w, ctx.size.h) {
+                Some((_, id)) => self.hit(ctx, StoreHit::Menu(id), fx),
+                None => self.close_menu(ctx.hwnd),
+            }
+            return;
+        }
+        if self.typing {
+            self.typing = false;
+            fx.push(Effect::Focus(None));
+        }
+        if self.scroll.on_pointer_down(x, y) {
+            fx.extend([Effect::Capture(true), Effect::Animate(true)]);
+        } else if let Some(hit) = self.at(x, y) {
+            self.hit(ctx, hit, fx);
+        }
+    }
+
+    /// Tab, Enter and the space bar are for the frame when there is one; then they don't come here.
+    fn key(&mut self, ctx: &WindowCtx, vk: u16, ctrl: bool, fx: &mut Effects) {
+        const BACKSPACE: u16 = 0x08;
+        const TAB: u16 = 0x09;
+        const ENTER: u16 = 0x0D;
+        const ESCAPE: u16 = 0x1B;
+        const SPACE: u16 = 0x20;
+        fx.push(Effect::Redraw);
+        if self.menu.open {
+            match vk {
+                0x26 | 0x28 => self.menu.step(vk == 0x28),
+                ESCAPE => self.close_menu(ctx.hwnd),
+                ENTER | SPACE => {
+                    if let Some(id) = self.menu.chosen() {
+                        self.hit(ctx, StoreHit::Menu(id), fx);
                     }
                 }
-                self.live_preview_active = false;
+                _ => {}
             }
-            StoreHit::RevertPreview => {
-                self.live_preview_active = false;
-                self.status_toast = Some(match revert_previous_look() {
-                    Ok(m) | Err(m) => m,
-                });
+            return;
+        }
+        if ctrl && vk == u16::from(b'F') {
+            return self.hit(ctx, StoreHit::Search, fx);
+        }
+        if self.typing {
+            match vk {
+                ESCAPE if !self.query.is_empty() => {
+                    self.query.clear();
+                    self.turn(None);
+                    fx.push(Effect::FillField(SEARCH));
+                }
+                TAB | ESCAPE | ENTER => {
+                    self.typing = false;
+                    fx.push(Effect::Focus(None));
+                }
+                _ => {}
             }
+            if vk == ENTER && !self.query.trim().is_empty() {
+                if let Some(&first) = self.shown().first() {
+                    self.hit(ctx, StoreHit::OpenPack(first), fx);
+                }
+            }
+            return;
+        }
+        let moved = match vk {
+            ESCAPE | BACKSPACE => {
+                self.close_page(ctx.hwnd);
+                return;
+            }
+            0x21 => self.scroll.key_page(-1.0),
+            0x22 | SPACE => self.scroll.key_page(1.0),
+            0x23 => self.scroll.key_end(),
+            0x24 => self.scroll.key_home(),
+            0x26 => self.scroll.wheel_y(-60.0),
+            0x28 => self.scroll.wheel_y(60.0),
+            _ => false,
+        };
+        if moved {
+            fx.push(Effect::Animate(true));
+        }
+    }
+
+    /// The frame of the Tab key went to `r`: it has to be seen.
+    fn show_place(&mut self, ctx: &WindowCtx, r: Rect, fx: &mut Effects) {
+        let area = Self::content_area(ctx);
+        // The list on the left and the line at the bottom stay where they are.
+        let line = if self.message.is_some() { 64.0 } else { 16.0 };
+        if r.x < area.x || matches!(self.at(r.center_x(), r.center_y()), Some(StoreHit::KeepPreview | StoreHit::RevertPreview)) {
+            return;
+        }
+        let was = self.scroll.offset_y;
+        if r.y < area.y + 8.0 || r.h > area.h {
+            self.scroll.jump_y(was + r.y - area.y - 16.0);
+        } else if r.bottom() > area.bottom() - line {
+            self.scroll.jump_y(was + r.bottom() - area.bottom() + line);
+        }
+        if self.scroll.offset_y != was {
+            fx.push(Effect::Redraw);
         }
     }
 }
 
 impl AetherApp for StoreApp {
-    fn on_event(&mut self, ctx: &WindowCtx, ev: UiEvent, effects: &mut Vec<Effect>) {
+    fn on_event(&mut self, ctx: &WindowCtx, ev: UiEvent, fx: &mut Effects) {
+        if !self.started {
+            self.start(ctx.hwnd, fx);
+        }
         match ev {
-            UiEvent::PointerMove { x, y, .. } => {
-                self.hover = (x, y);
-                if self.menu.open {
-                    self.menu.hovered_index = self.menu.hit_test(x, y, ctx.size.w, ctx.size.h).map(|(i, _)| i);
-                    effects.push(Effect::Redraw);
-                    return;
-                }
-                if self.scroll.on_pointer_move(x, y) {
-                    effects.push(Effect::Animate(true));
-                }
-                let search_r = Rect::new(14.0, 68.0, SIDEBAR_W - 28.0, 32.0);
-                let over_hit = self.hits.iter().any(|h| h.rect.contains(x, y));
-                effects.push(Effect::SetCursor(if search_r.contains(x, y) {
-                    CursorKind::Beam
-                } else if over_hit {
-                    CursorKind::Hand
-                } else {
-                    CursorKind::Arrow
-                }));
-                effects.push(Effect::Redraw);
-            }
-            UiEvent::PointerDown { x, y, btn: MouseBtn::Left, .. } => {
-                if self.menu.open {
-                    if let Some((_, id)) = self.menu.hit_test(x, y, ctx.size.w, ctx.size.h) {
-                        match id {
-                            4 => {
-                                let dir = crate::catalog::store_root().join("inbox");
-                                let _ = std::fs::create_dir_all(&dir);
-                                let mut installed = 0usize;
-                                let mut last_msg = format!(
-                                    "Drop .aetherpack files into {} then click Scan.",
-                                    dir.display()
-                                );
-                                if let Ok(rd) = std::fs::read_dir(&dir) {
-                                    for entry in rd.flatten() {
-                                        let p = entry.path();
-                                        if p.extension().and_then(|s| s.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("aetherpack")) {
-                                            let rev = self.revoked_snapshot();
-                                            match install_local_aetherpack(&p, &rev) {
-                                                Ok(m) => {
-                                                    installed += 1;
-                                                    last_msg = m;
-                                                }
-                                                Err(e) => last_msg = e,
-                                            }
-                                        }
-                                    }
-                                }
-                                if installed > 1 {
-                                    last_msg = format!("Installed {installed} validated .aetherpack bundles.");
-                                }
-                                self.status_toast = Some(last_msg);
-                            }
-                            1 => open_store_folder(),
-                            2 => {
-                                self.live_preview_active = false;
-                                self.status_toast = Some(match revert_previous_look() {
-                                    Ok(m) | Err(m) => m,
-                                });
-                            }
-                            5 => {
-                                self.status_toast = Some(match export_setup_backup() {
-                                    Ok(m) | Err(m) => m,
-                                });
-                            }
-                            6 => {
-                                self.live_preview_active = false;
-                                self.status_toast = Some(match restore_setup_backup() {
-                                    Ok(m) | Err(m) => m,
-                                });
-                            }
-                            3 => {
-                                let _ = open_github_url(CATALOG_REPO_ISSUES);
-                            }
-                            _ => {}
-                        }
-                    }
-                    self.menu.close();
-                    effects.push(Effect::Redraw);
-                    return;
-                }
-
-                let search_r = Rect::new(14.0, 68.0, SIDEBAR_W - 28.0, 32.0);
-                self.search.focused = search_r.contains(x, y);
-
-                if self.scroll.on_pointer_down(x, y) {
-                    effects.push(Effect::Capture(true));
-                    effects.push(Effect::Animate(true));
-                    effects.push(Effect::Redraw);
-                    return;
-                }
-
-                // Sidebar nav clicks
-                for (i, nav) in StoreNav::ALL.into_iter().enumerate() {
-                    let r = Rect::new(10.0, 112.0 + i as f32 * 36.0, SIDEBAR_W - 20.0, 32.0);
-                    if r.contains(x, y) {
-                        self.nav = nav;
-                        self.selected_pack = None;
-                        self.scroll.jump_y(0.0);
-                        effects.push(Effect::Redraw);
-                        return;
-                    }
-                }
-
-                // Sidebar footer buttons
-                let btn_submit = Rect::new(14.0, ctx.size.h - 108.0, SIDEBAR_W - 28.0, 32.0);
-                if btn_submit.contains(x, y) {
-                    let _ = open_github_url(CATALOG_REPO_SUBMIT);
-                    return;
-                }
-                let btn_settings = Rect::new(14.0, ctx.size.h - 44.0, SIDEBAR_W - 28.0, 32.0);
-                if btn_settings.contains(x, y) {
-                    open_aether_settings();
-                    return;
-                }
-
-                // Content hits (iterate in reverse so floating banners win over cards underneath)
-                if let Some(found) = self.hits.iter().rev().find(|h| h.rect.contains(x, y)).map(|h| h.hit) {
-                    self.handle_hit(found, x, y);
-                    effects.push(Effect::Redraw);
+            UiEvent::PointerMove { x, y, .. } => self.mouse_to(ctx, x, y, fx),
+            UiEvent::PointerLeave => {
+                self.mouse = (-1.0, -1.0);
+                if self.hot.take().is_some() {
+                    fx.push(Effect::Redraw);
                 }
             }
+            UiEvent::PointerDown { x, y, btn: MouseBtn::Left, .. } => self.press(ctx, x, y, fx),
             UiEvent::PointerUp { btn: MouseBtn::Left, .. } => {
                 if self.scroll.on_pointer_up() {
-                    effects.push(Effect::Capture(false));
-                    effects.push(Effect::Animate(true));
-                    effects.push(Effect::Redraw);
+                    fx.extend([Effect::Capture(false), Effect::Animate(true)]);
                 }
             }
             UiEvent::Wheel { delta, .. } => {
-                if self.scroll.wheel_y(-delta * 96.0) {
-                    effects.push(Effect::Animate(true));
-                    effects.push(Effect::Redraw);
+                // The frame would pull the page back to where it is.
+                walk::leave(ctx.hwnd);
+                if !self.menu.open && self.scroll.wheel_y(-delta * 96.0) {
+                    fx.push(Effect::Animate(true));
                 }
             }
-            UiEvent::Char(c) => {
-                if self.search.on_char(c) {
-                    self.selected_pack = None;
-                    self.scroll.jump_y(0.0);
-                    effects.push(Effect::Redraw);
-                }
+            UiEvent::KeyDown { vk, ctrl, .. } => self.key(ctx, vk, ctrl, fx),
+            UiEvent::Walked(r) if !self.menu.open => self.show_place(ctx, r, fx),
+            UiEvent::FieldChanged(SEARCH) => {
+                self.query = field::text(SEARCH);
+                self.turn(None);
+                fx.push(Effect::Redraw);
             }
-            UiEvent::KeyDown { vk: 0x1B, .. } => {
-                if self.menu.open {
-                    self.menu.close();
-                } else if self.selected_pack.is_some() {
-                    self.selected_pack = None;
-                }
-                effects.push(Effect::Redraw);
+            UiEvent::FieldEntered(SEARCH) => {
+                self.typing = true;
+                fx.push(Effect::Redraw);
             }
-            UiEvent::Tick(dt) => {
-                let going = self.scroll.step(dt);
-                effects.push(Effect::Animate(going));
-                effects.push(Effect::Redraw);
+            UiEvent::Tick(dt) => fx.extend([Effect::Animate(self.scroll.step(dt)), Effect::Redraw]),
+            UiEvent::Later => {
+                (self.message, self.trying) = (None, None);
+                fx.push(Effect::Redraw);
             }
-            UiEvent::Resize(_) | UiEvent::ThemeChanged => effects.push(Effect::Redraw),
+            UiEvent::WorkerWake(NEWS) => {
+                self.hear_news();
+                fx.push(Effect::Redraw);
+            }
+            UiEvent::Resize(_) | UiEvent::ThemeChanged => fx.push(Effect::Redraw),
             _ => {}
         }
     }
 
     fn on_paint(&mut self, dc: &DrawCtx, ctx: &WindowCtx) {
-        self.merge_online_catalog();
         let th = &ctx.theme;
         dc.draw_indigo_mica_bg(Rect::new(0.0, 0.0, ctx.size.w, ctx.size.h), th);
+        let mouse = if self.menu.open { (-1.0, -1.0) } else { self.mouse };
+        let mut p = Page::new(dc, th, mouse);
+        side::draw_sidebar(&mut p, ctx.size, self.nav, self.typing, self.installed.len(), self.sync);
 
-        // Left Sidebar (100% parity with aethersettings.exe)
-        let sb = Rect::new(0.0, 0.0, SIDEBAR_W, ctx.size.h);
-        dc.fill_rect(sb, th.sidebar_bg);
-        dc.draw_line(sb.right(), 0.0, sb.right(), ctx.size.h, th.sidebar_border, 1.0);
-        dc.draw_icon(IconId::Sparkles, Rect::new(16.0, 18.0, 22.0, 22.0), th.accent);
-        dc.draw_text("AetherRS Store", Rect::new(44.0, 14.0, 174.0, 22.0), FontSpec::body_semi(), th.text_primary);
-        dc.draw_text(
-            concat!("Beta · v", env!("CARGO_PKG_VERSION")),
-            Rect::new(44.0, 34.0, 160.0, 16.0),
-            FontSpec::small(),
-            th.text_muted,
-        );
-
-        draw_search_box(
-            dc,
-            th,
-            Rect::new(14.0, 68.0, SIDEBAR_W - 28.0, 32.0),
-            &self.search,
-            "Search themes, widgets...",
-        );
-
-        let items = self.sidebar_items();
-        for (i, item) in items.iter().enumerate() {
-            let r = Rect::new(10.0, 112.0 + i as f32 * 36.0, SIDEBAR_W - 20.0, 32.0);
-            let active = StoreNav::ALL[i] == self.nav;
-            draw_sidebar_item(dc, th, r, item, active, r.contains(self.hover.0, self.hover.1));
-        }
-
-        // Bottom Utility Footer
-        let btn_submit = Rect::new(14.0, ctx.size.h - 108.0, SIDEBAR_W - 28.0, 32.0);
-        draw_button(
-            dc,
-            th,
-            btn_submit,
-            "Submit Pack",
-            Some(IconId::Plus),
-            ButtonKind::Secondary,
-            btn_submit.contains(self.hover.0, self.hover.1),
-            false,
-            false,
-        );
-        let sync_state = self.sync_status.lock().map(|g| *g).unwrap_or(SyncStatus::OfflineLocal);
-        let (sync_lbl, sync_col) = match sync_state {
-            SyncStatus::Synced => ("GitHub Catalog · Synced ✓", th.success),
-            SyncStatus::Checking => ("GitHub Catalog · Syncing...", th.text_muted),
-            SyncStatus::OfflineLocal => ("Offline · Local Mode", th.text_muted),
-        };
-        dc.draw_text(sync_lbl, Rect::new(18.0, ctx.size.h - 70.0, SIDEBAR_W - 36.0, 20.0), FontSpec::caption(), sync_col);
-        let btn_settings = Rect::new(14.0, ctx.size.h - 44.0, SIDEBAR_W - 28.0, 32.0);
-        draw_button(
-            dc,
-            th,
-            btn_settings,
-            "AetherRS Settings",
-            Some(IconId::Settings),
-            ButtonKind::Ghost,
-            btn_settings.contains(self.hover.0, self.hover.1),
-            false,
-            false,
-        );
-
-        // Main Scrollable Content Stage
         let area = Self::content_area(ctx);
-        let filtered = self.filtered_indices();
-        let mut new_hits = Vec::new();
-        let mut content_h = area.h;
+        let shelf = Shelf { packs: &self.packs, installed: &self.installed, saved: &self.saved };
+        let from = self.scroll.offset_y;
+        let mut high = area.h;
         dc.clipped(area, || {
-            let (ch, h) = if let Some(idx) = self.selected_pack {
-                let rev = self.revoked_snapshot();
-                let is_rev = rev.is_revoked(&self.packs[idx].id, None);
-                draw_detail_page(dc, th, area, self.scroll.offset_y, idx, &self.packs[idx], is_rev, self.slide, self.hover)
-            } else {
-                draw_discover_page(
-                    dc,
-                    th,
-                    area,
-                    self.scroll.offset_y,
-                    self.nav,
-                    self.filter,
-                    &self.packs,
-                    &filtered,
-                    &self.bookmarks,
-                    self.hover,
-                )
+            high = match self.open {
+                Some(i) => draw_detail_page(&mut p, area, from, &shelf, i, self.revoked.is_revoked(&self.packs[i].id, None), self.slide),
+                None => draw_discover_page(&mut p, area, from, &shelf, self.nav, self.filter, &self.shown()),
             };
-            content_h = ch;
-            new_hits = h;
         });
-        self.scroll.set_bounds(area, content_h);
-        self.scroll.draw(dc, th, None);
-
-        // Non-blocking Live Preview / Status Toast Bar
-        if let Some(msg) = &self.status_toast {
-            let bar = Rect::new(area.x + 24.0, ctx.size.h - 54.0, (area.w - 48.0).max(280.0), 40.0);
-            dc.fill_rounded(bar, 10.0, th.glass_bg);
-            dc.stroke_rounded(bar, 10.0, th.accent.with_alpha(0.5), 1.0);
-            dc.draw_text(msg, Rect::new(bar.x + 14.0, bar.y, bar.w - 210.0, bar.h), FontSpec::small(), th.text_primary);
-            if self.live_preview_active {
-                let keep = Rect::new(bar.right() - 168.0, bar.y + 6.0, 72.0, 28.0);
-                let rev = Rect::new(bar.right() - 88.0, bar.y + 6.0, 76.0, 28.0);
-                draw_button(dc, th, keep, "Keep", None, ButtonKind::Primary, keep.contains(self.hover.0, self.hover.1), false, false);
-                draw_button(dc, th, rev, "Revert", None, ButtonKind::Secondary, rev.contains(self.hover.0, self.hover.1), false, false);
-                new_hits.push(HitRect { rect: keep, hit: StoreHit::KeepPreview });
-                new_hits.push(HitRect { rect: rev, hit: StoreHit::RevertPreview });
-            }
+        if let Some(text) = &self.message {
+            side::draw_message(&mut p, area, text, self.trying.is_some());
         }
-
-        self.hits = new_hits;
+        self.hits = p.hits;
+        self.scroll.set_bounds(area, high);
+        self.scroll.draw(dc, th, None);
         self.menu.draw(dc, th, ctx.size.w, ctx.size.h);
+        self.hot = if self.menu.open { None } else { self.at(self.mouse.0, self.mouse.1) };
+    }
+
+    fn fields(&self, ctx: &WindowCtx) -> Vec<Field> {
+        vec![side::search_field(&ctx.theme, &self.query)]
+    }
+
+    fn walks(&self) -> bool {
+        true
+    }
+
+    fn spoken(&self, ctx: &WindowCtx) -> Vec<Item> {
+        if self.menu.open {
+            return page::menu_places(&self.menu, ctx.size);
+        }
+        page::spoken(&self.hits)
     }
 }
 

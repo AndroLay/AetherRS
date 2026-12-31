@@ -1,399 +1,271 @@
-//! Discover, Category Grid, and Pack Detail page renderers for AetherRS Store v2.
+//! The pages of the Store: the list of packs (Discover, a kind, or what is installed) and the page of one pack.
 //!
-//! Designed for 100% visual parity with `aethersettings.exe` and the Store v2 mockup:
-//! - Featured hero card with realistic desktop miniature & live adaptive accent.
-//! - Quick filter pills (`All`, `Built in`, `Community`).
-//! - 3-column pack grid + Setups shelf.
-//! - Zero-dead-space Pack Detail page (3-slide preview with dark scrim, strict action hierarchy,
-//!   `Safe · No Executable` badge, lower 2-column `What's Included` swatches + `Feedback`).
+//! Each draws into a `Page`, which also gets everything that can be used on it, and answers how high its content is.
 
-use aether_ui::widgets::{draw_button, draw_card, draw_pill};
-use aether_ui::{
-    ButtonKind, Color, DrawCtx, FontSpec, GridLayout, IconId, Rect, TextAlign, ThemeTokens,
-};
+use aether_core::lang::tr;
+use aether_core::uia::Role;
+use aether_ui::widgets::{draw_card, draw_pill};
+use aether_ui::{ButtonKind, Color, FontSpec, GridLayout, IconId, Rect, TextAlign};
 
 use crate::catalog::{FilterTag, StoreNav, StorePack};
-use crate::ops::is_installed;
+use crate::page::{Button, Page, StoreHit};
 use crate::preview::{draw_pack_preview, draw_palette_swatches, PreviewSlide};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StoreHit {
-    Back,
-    Filter(FilterTag),
-    OpenPack(usize),
-    InstallApply(usize),
-    LivePreview(usize),
-    Bookmark(usize),
-    Slide(PreviewSlide),
-    EditDesktop,
-    OverflowMenu,
-    OpenGitHub(usize),
-    KeepPreview,
-    RevertPreview,
+const PAD: f32 = 26.0;
+
+/// What the pages show.
+pub struct Shelf<'a> {
+    pub packs: &'a [StorePack],
+    /// The ids of what is installed.
+    pub installed: &'a [String],
+    pub saved: &'a [String],
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct HitRect {
-    pub rect: Rect,
-    pub hit: StoreHit,
+impl Shelf<'_> {
+    fn has(&self, p: &StorePack) -> bool {
+        self.installed.contains(&p.id)
+    }
+
+    /// The button that keeps a pack for later.
+    fn keep(&self, i: usize) -> Button {
+        let on = self.saved.contains(&self.packs[i].id);
+        let sign = if on { IconId::HeartFilled } else { IconId::Heart };
+        Button { on: Some(on), ..Button::sign(sign, "Save for later", StoreHit::Bookmark(i)) }
+    }
 }
 
-/// Render the Discover or Category catalog page and return `(content_height, hit_rects)`.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_discover_page(
-    dc: &DrawCtx,
-    th: &ThemeTokens,
-    area: Rect,
-    scroll_y: f32,
-    nav: StoreNav,
-    active_filter: FilterTag,
-    packs: &[StorePack],
-    filtered: &[usize],
-    bookmarks: &[String],
-    hover: (f32, f32),
-) -> (f32, Vec<HitRect>) {
-    let mut hits = Vec::with_capacity(64);
-    let pad = 26.0;
-    let x0 = area.x + pad;
-    let w = (area.w - pad * 2.0).max(360.0);
+/// The list of packs. `filtered` are the numbers of the ones to show.
+pub fn draw_discover_page(p: &mut Page, area: Rect, scroll_y: f32, shelf: &Shelf, nav: StoreNav, filter: FilterTag, filtered: &[usize]) -> f32 {
+    let (dc, th) = (p.dc, p.th);
+    let x0 = area.x + PAD;
+    let w = (area.w - PAD * 2.0).max(360.0);
     let mut y = area.y + 12.0 - scroll_y;
 
-    // 1. Featured pack on Discover
     if nav == StoreNav::Discover {
-        if let Some(spot_idx) = packs.iter().position(|p| p.spotlight).or_else(|| filtered.first().copied()) {
-            let p = &packs[spot_idx];
-            let hero_h = 206.0;
-            let hero = Rect::new(x0, y, w, hero_h);
-            draw_card(dc, th, hero, hero.contains(hover.0, hover.1), false);
-            dc.fill_gradient_h(hero, th.radius_card, Color::TRANSPARENT, th.accent.with_alpha(0.11));
-
-            let prev_w = (w * 0.44).clamp(220.0, 360.0);
-            let prev_r = Rect::new(hero.x + 14.0, hero.y + 14.0, prev_w, hero_h - 28.0);
-            draw_pack_preview(dc, p, PreviewSlide::Desktop, prev_r, 10.0, None);
-            hits.push(HitRect { rect: prev_r, hit: StoreHit::OpenPack(spot_idx) });
-
-            let rx = prev_r.right() + 22.0;
-            let rw = (hero.right() - rx - 18.0).max(160.0);
-            dc.draw_text("FEATURED", Rect::new(rx, hero.y + 18.0, rw, 16.0), FontSpec::caption(), th.accent);
-            dc.draw_text(&p.name, Rect::new(rx, hero.y + 38.0, rw, 30.0), FontSpec::hero(), th.text_primary);
-            dc.draw_text(&p.origin(), Rect::new(rx, hero.y + 68.0, rw, 20.0), FontSpec::small(), th.text_secondary);
-            dc.draw_text(&p.summary, Rect::new(rx, hero.y + 92.0, rw, 44.0), FontSpec::small().wrapped(), th.text_secondary);
-
-            let by = hero.bottom() - 48.0;
-            let btn_apply = Rect::new(rx, by, 134.0, 34.0);
-            let installed = is_installed(p);
-            draw_button(
-                dc,
-                th,
-                btn_apply,
-                if installed { "Apply ✓" } else { "Install & Apply" },
-                None,
-                ButtonKind::Primary,
-                btn_apply.contains(hover.0, hover.1),
-                false,
-                false,
-            );
-            hits.push(HitRect { rect: btn_apply, hit: StoreHit::InstallApply(spot_idx) });
-
-            let btn_prev = Rect::new(btn_apply.right() + 10.0, by, 114.0, 34.0);
-            draw_button(
-                dc,
-                th,
-                btn_prev,
-                "Live Preview",
-                None,
-                ButtonKind::Secondary,
-                btn_prev.contains(hover.0, hover.1),
-                false,
-                false,
-            );
-            hits.push(HitRect { rect: btn_prev, hit: StoreHit::LivePreview(spot_idx) });
-
-            let btn_bm = Rect::new(btn_prev.right() + 10.0, by, 34.0, 34.0);
-            let is_bm = bookmarks.iter().any(|b| b == &p.id);
-            draw_button(
-                dc,
-                th,
-                btn_bm,
-                "",
-                Some(if is_bm { IconId::HeartFilled } else { IconId::Bookmark }),
-                ButtonKind::Secondary,
-                btn_bm.contains(hover.0, hover.1),
-                false,
-                false,
-            );
-            hits.push(HitRect { rect: btn_bm, hit: StoreHit::Bookmark(spot_idx) });
-
-            y += hero_h + 18.0;
+        if let Some(i) = shelf.packs.iter().position(|p| p.spotlight).or_else(|| filtered.first().copied()) {
+            y += featured(p, Rect::new(x0, y, w, 206.0), shelf, i) + 18.0;
         }
     } else {
-        dc.draw_text(nav.label(), Rect::new(x0, y, w, 30.0), FontSpec::hero(), th.text_primary);
+        p.say(nav.label(), Rect::new(x0, y, w, 30.0), FontSpec::hero(), th.text_primary);
         y += 38.0;
     }
 
-    // 2. Quick Filter & Tag Bar
     let mut px = x0;
     for tag in FilterTag::ALL {
-        let lbl = tag.label();
-        let pw = (dc.measure_text_width(lbl, FontSpec::small()) + 28.0).max(74.0);
-        let pr = Rect::new(px, y, pw, 28.0);
-        draw_pill(dc, th, pr, lbl, None, active_filter == tag, pr.contains(hover.0, hover.1));
-        hits.push(HitRect { rect: pr, hit: StoreHit::Filter(tag) });
-        px += pw + 8.0;
+        let label = tr(tag.label());
+        let r = Rect::new(px, y, (dc.measure_text_width(&label, FontSpec::small()) + 28.0).max(74.0), 28.0);
+        draw_pill(dc, th, r, &label, None, filter == tag, p.over(r));
+        p.place(r, StoreHit::Filter(tag), Role::Choice(filter == tag), "");
+        px = r.right() + 8.0;
     }
     y += 42.0;
 
-    // 3. 3-Column Live Pack Grid
     if filtered.is_empty() {
         let empty = Rect::new(x0, y, w, 120.0);
         draw_card(dc, th, empty, false, false);
-        dc.draw_text(
-            "No packs match your current filter or search.",
-            empty,
-            FontSpec::body().aligned(TextAlign::Center),
-            th.text_muted,
-        );
+        p.say("No packs match your current filter or search.", empty, FontSpec::body().aligned(TextAlign::Center), th.text_muted);
         y += 140.0;
     } else {
         let cols = if w >= 720.0 { 3 } else if w >= 460.0 { 2 } else { 1 };
-        let card_h = 224.0;
-        let grid = GridLayout::fixed_columns(Rect::new(x0, y, w, 0.0), cols, card_h, 16.0);
-        for (slot, &pack_idx) in filtered.iter().enumerate() {
-            let p = &packs[pack_idx];
+        let grid = GridLayout::fixed_columns(Rect::new(x0, y, w, 0.0), cols, 224.0, 16.0);
+        for (slot, &i) in filtered.iter().enumerate() {
             let r = grid.cell(slot);
             if r.bottom() >= area.y - 40.0 && r.y <= area.bottom() + 40.0 {
-                let hot = r.contains(hover.0, hover.1);
-                draw_card(dc, th, r, hot, false);
-                let prev = Rect::new(r.x + 10.0, r.y + 10.0, r.w - 20.0, 118.0);
-                draw_pack_preview(dc, p, PreviewSlide::Desktop, prev, 8.0, None);
-                dc.draw_text(&p.name, Rect::new(r.x + 12.0, prev.bottom() + 8.0, r.w - 24.0, 20.0), FontSpec::body_semi(), th.text_primary);
-                dc.draw_text(&p.origin(), Rect::new(r.x + 12.0, prev.bottom() + 27.0, r.w - 24.0, 16.0), FontSpec::small(), th.text_muted);
-                dc.draw_text(&p.summary, Rect::new(r.x + 12.0, prev.bottom() + 45.0, r.w - 24.0, 32.0), FontSpec::small().wrapped(), th.text_secondary);
-                let foot = if is_installed(p) {
-                    format!("Installed ✓ · {}", p.nav.label())
-                } else {
-                    p.nav.label().to_string()
-                };
-                dc.draw_text(&foot, Rect::new(r.x + 12.0, r.bottom() - 22.0, r.w - 24.0, 16.0), FontSpec::caption(), th.accent);
+                card(p, r, shelf, i);
             }
-            hits.push(HitRect { rect: r, hit: StoreHit::OpenPack(pack_idx) });
+            p.place(r, StoreHit::OpenPack(i), Role::Button, &shelf.packs[i].name);
         }
         y += grid.total_height(filtered.len()) + 26.0;
     }
 
-    // 4. Setups shelf on Discover
     if nav == StoreNav::Discover {
-        dc.draw_text("Setups", Rect::new(x0, y, w, 24.0), FontSpec::heading(), th.text_primary);
-        y += 32.0;
-        let setups: Vec<usize> = packs
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.nav == StoreNav::CommunitySetups)
-            .take(3)
-            .map(|(i, _)| i)
-            .collect();
-        let grid = GridLayout::fixed_columns(Rect::new(x0, y, w, 0.0), setups.len().clamp(1, 3), 86.0, 14.0);
-        for (slot, &pack_idx) in setups.iter().enumerate() {
-            let p = &packs[pack_idx];
-            let r = grid.cell(slot);
-            draw_card(dc, th, r, r.contains(hover.0, hover.1), false);
-            let thumb = Rect::new(r.x + 10.0, r.y + 10.0, 96.0, r.h - 20.0);
-            draw_pack_preview(dc, p, PreviewSlide::Desktop, thumb, 6.0, None);
-            dc.draw_text(&p.name, Rect::new(thumb.right() + 12.0, r.y + 14.0, r.right() - thumb.right() - 20.0, 20.0), FontSpec::body_semi(), th.text_primary);
-            dc.draw_text(&p.origin(), Rect::new(thumb.right() + 12.0, r.y + 36.0, r.right() - thumb.right() - 20.0, 18.0), FontSpec::small(), th.text_secondary);
-            dc.draw_text("1-Click Setup · Safe", Rect::new(thumb.right() + 12.0, r.y + 56.0, r.right() - thumb.right() - 20.0, 16.0), FontSpec::caption(), th.success);
-            hits.push(HitRect { rect: r, hit: StoreHit::OpenPack(pack_idx) });
-        }
-        y += 106.0;
+        y += setups(p, x0, y, w, shelf);
     }
-
-    let content_h = (y + scroll_y - area.y + 24.0).max(area.h);
-    (content_h, hits)
+    (y + scroll_y - area.y + 24.0).max(area.h)
 }
 
-/// Render the zero-dead-space Pack Detail page and return `(content_height, hit_rects)`.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_detail_page(
-    dc: &DrawCtx,
-    th: &ThemeTokens,
-    area: Rect,
-    scroll_y: f32,
-    pack_idx: usize,
-    pack: &StorePack,
-    is_revoked: bool,
-    slide: PreviewSlide,
-    hover: (f32, f32),
-) -> (f32, Vec<HitRect>) {
-    let mut hits = Vec::with_capacity(32);
-    let pad = 26.0;
-    let x0 = area.x + pad;
-    let w = (area.w - pad * 2.0).max(380.0);
+/// The large card at the top of Discover.
+fn featured(p: &mut Page, hero: Rect, shelf: &Shelf, i: usize) -> f32 {
+    let (dc, th, pack) = (p.dc, p.th, &shelf.packs[i]);
+    let left = (hero.w * 0.44).clamp(220.0, 360.0);
+    let rx = hero.x + 14.0 + left + 22.0;
+    let rw = (hero.right() - rx - 18.0).max(160.0);
+    let label = if shelf.has(pack) { "Apply" } else { "Install & Apply" };
+    let buttons = [
+        Button::new(label, ButtonKind::Primary, StoreHit::InstallApply(i)),
+        Button::new("Live Preview", ButtonKind::Secondary, StoreHit::LivePreview(i)),
+        shelf.keep(i),
+    ];
+    let at = p.flow((rx, hero.y + 158.0), rw, &buttons);
+    let hero = Rect { h: at[at.len() - 1].bottom() + 14.0 - hero.y, ..hero };
+
+    draw_card(dc, th, hero, p.over(hero), false);
+    dc.fill_gradient_h(hero, th.radius_card, Color::TRANSPARENT, th.accent.with_alpha(0.11));
+    p.place(hero, StoreHit::OpenPack(i), Role::Button, &pack.name);
+    draw_pack_preview(dc, pack, PreviewSlide::Desktop, Rect::new(hero.x + 14.0, hero.y + 14.0, left, hero.h - 28.0), 10.0, None);
+
+    p.say("FEATURED", Rect::new(rx, hero.y + 18.0, rw, 16.0), FontSpec::caption(), th.accent);
+    dc.draw_text(&pack.name, Rect::new(rx, hero.y + 38.0, rw, 30.0), FontSpec::hero(), th.text_primary);
+    dc.draw_text(&pack.origin(), Rect::new(rx, hero.y + 68.0, rw, 20.0), FontSpec::small(), th.text_secondary);
+    p.say(&pack.summary, Rect::new(rx, hero.y + 92.0, rw, 54.0), FontSpec::small().wrapped(), th.text_secondary);
+    for (r, b) in at.iter().zip(&buttons) {
+        p.button(*r, b);
+    }
+    hero.h
+}
+
+/// One pack in the grid.
+fn card(p: &Page, r: Rect, shelf: &Shelf, i: usize) {
+    let (dc, th, pack) = (p.dc, p.th, &shelf.packs[i]);
+    draw_card(dc, th, r, p.over(r), false);
+    let prev = Rect::new(r.x + 10.0, r.y + 10.0, r.w - 20.0, 118.0);
+    draw_pack_preview(dc, pack, PreviewSlide::Desktop, prev, 8.0, None);
+    let line = |from: f32, high: f32| Rect::new(r.x + 12.0, prev.bottom() + from, r.w - 24.0, high);
+    dc.draw_text(&pack.name, line(8.0, 20.0), FontSpec::body_semi(), th.text_primary);
+    dc.draw_text(&pack.origin(), line(27.0, 16.0), FontSpec::small(), th.text_muted);
+    p.say(&pack.summary, line(45.0, 32.0), FontSpec::small().wrapped(), th.text_secondary);
+    let kind = tr(pack.nav.label());
+    let foot = if shelf.has(pack) { format!("{} ✓ · {kind}", tr("Installed")) } else { kind.into_owned() };
+    dc.draw_text(&foot, Rect::new(r.x + 12.0, r.bottom() - 22.0, r.w - 24.0, 16.0), FontSpec::caption(), th.accent);
+}
+
+/// The first three whole setups, below the grid.
+fn setups(p: &mut Page, x0: f32, mut y: f32, w: f32, shelf: &Shelf) -> f32 {
+    let (dc, th, top) = (p.dc, p.th, y);
+    let all: Vec<usize> = (0..shelf.packs.len()).filter(|&i| shelf.packs[i].nav == StoreNav::CommunitySetups).take(3).collect();
+    if all.is_empty() {
+        return 0.0;
+    }
+    p.say("Setups", Rect::new(x0, y, w, 24.0), FontSpec::heading(), th.text_primary);
+    y += 32.0;
+    let grid = GridLayout::fixed_columns(Rect::new(x0, y, w, 0.0), all.len(), 86.0, 14.0);
+    for (slot, &i) in all.iter().enumerate() {
+        let (r, pack) = (grid.cell(slot), &shelf.packs[i]);
+        draw_card(dc, th, r, p.over(r), false);
+        let thumb = Rect::new(r.x + 10.0, r.y + 10.0, 96.0, r.h - 20.0);
+        draw_pack_preview(dc, pack, PreviewSlide::Desktop, thumb, 6.0, None);
+        let line = |from: f32, high: f32| Rect::new(thumb.right() + 12.0, r.y + from, r.right() - thumb.right() - 20.0, high);
+        dc.draw_text(&pack.name, line(14.0, 20.0), FontSpec::body_semi(), th.text_primary);
+        dc.draw_text(&pack.origin(), line(36.0, 18.0), FontSpec::small(), th.text_secondary);
+        p.say("Only settings, no programs", line(56.0, 16.0), FontSpec::caption(), th.success);
+        p.place(r, StoreHit::OpenPack(i), Role::Button, &pack.name);
+    }
+    y + 106.0 - top
+}
+
+/// The page of one pack.
+pub fn draw_detail_page(p: &mut Page, area: Rect, scroll_y: f32, shelf: &Shelf, i: usize, revoked: bool, slide: PreviewSlide) -> f32 {
+    let (dc, th, pack) = (p.dc, p.th, &shelf.packs[i]);
+    let x0 = area.x + PAD;
+    let w = (area.w - PAD * 2.0).max(380.0);
     let mut y = area.y + 10.0 - scroll_y;
 
-    // Breadcrumb
-    let back_r = Rect::new(x0, y, 164.0, 28.0);
-    draw_button(
-        dc,
-        th,
-        back_r,
-        "Back to Discover",
-        Some(IconId::Back),
-        ButtonKind::Ghost,
-        back_r.contains(hover.0, hover.1),
-        false,
-        false,
-    );
-    hits.push(HitRect { rect: back_r, hit: StoreHit::Back });
+    let back = Button::new("Back", ButtonKind::Ghost, StoreHit::Back).with(IconId::Back);
+    p.button(Rect::new(x0, y, p.width(&back), 28.0), &back);
     y += 38.0;
 
-    // Upper Hero Card
-    let hero_h = 294.0;
-    let hero = Rect::new(x0, y, w, hero_h);
+    // The buttons decide how high the card is.
+    let left_w = (w * 0.44).clamp(240.0, 370.0);
+    let rx = x0 + 16.0 + left_w + 24.0;
+    let rw = (x0 + w - rx - 18.0).max(200.0);
+    let label = match (revoked, shelf.has(pack)) {
+        (true, _) => "Revoked",
+        (_, true) => "Apply",
+        _ => "Install & Apply",
+    };
+    let buttons = [
+        Button { enabled: !revoked, ..Button::new(label, ButtonKind::Primary, StoreHit::InstallApply(i)) },
+        Button { enabled: !revoked, ..Button::new("Live Preview", ButtonKind::Secondary, StoreHit::LivePreview(i)) },
+        Button::new("Edit Desktop", ButtonKind::Ghost, StoreHit::EditDesktop),
+        shelf.keep(i),
+        Button::sign(IconId::More, "More actions", StoreHit::OverflowMenu),
+    ];
+    let at = p.flow((rx, y + 150.0), rw, &buttons);
+    let by = at[at.len() - 1].y;
+    let hero = Rect::new(x0, y, w, (by - y + 144.0).max(294.0));
     draw_card(dc, th, hero, false, false);
 
-    let left_w = (w * 0.44).clamp(240.0, 370.0);
-    let main_prev = Rect::new(hero.x + 16.0, hero.y + 16.0, left_w, 178.0);
-    draw_pack_preview(dc, pack, slide, main_prev, 10.0, None);
-
-    // 3-slide thumbnail selector with dark bottom scrims
-    let tab_gap = 8.0;
-    let tab_w = (left_w - tab_gap * 2.0) / 3.0;
-    for (i, sl) in PreviewSlide::ALL.into_iter().enumerate() {
-        let tr = Rect::new(main_prev.x + i as f32 * (tab_w + tab_gap), main_prev.bottom() + 10.0, tab_w, 58.0);
-        draw_pack_preview(dc, pack, sl, tr, 7.0, Some(sl.label()));
-        if sl == slide {
-            dc.stroke_rounded(tr, 7.0, th.accent, 2.0);
-        } else {
-            dc.stroke_rounded(tr, 7.0, th.card_border, 1.0);
-        }
-        hits.push(HitRect { rect: tr, hit: StoreHit::Slide(sl) });
+    let prev = Rect::new(hero.x + 16.0, hero.y + 16.0, left_w, 178.0);
+    draw_pack_preview(dc, pack, slide, prev, 10.0, None);
+    let tab_w = (left_w - 16.0) / 3.0;
+    for (n, sl) in PreviewSlide::ALL.into_iter().enumerate() {
+        let r = Rect::new(prev.x + n as f32 * (tab_w + 8.0), prev.bottom() + 10.0, tab_w, 58.0);
+        draw_pack_preview(dc, pack, sl, r, 7.0, Some(&tr(sl.label())));
+        let (line, thick) = if sl == slide { (th.accent, 2.0) } else { (th.card_border, 1.0) };
+        dc.stroke_rounded(r, 7.0, line, thick);
+        p.place(r, StoreHit::Slide(sl), Role::Choice(sl == slide), "");
     }
 
-    // Right column metadata & strict action button hierarchy
-    let rx = main_prev.right() + 24.0;
-    let rw = (hero.right() - rx - 18.0).max(200.0);
-    dc.draw_text(&pack.name, Rect::new(rx, hero.y + 16.0, rw, 30.0), FontSpec::hero(), th.text_primary);
-    dc.draw_text(&pack.origin(), Rect::new(rx, hero.y + 46.0, rw, 18.0), FontSpec::small(), th.accent);
-    let meta = format!(
-        "{} · v{} · {} · {}",
-        pack.nav.label(),
-        pack.version,
-        pack.size_label,
-        pack.license,
-    );
-    dc.draw_text(&meta, Rect::new(rx, hero.y + 66.0, rw, 18.0), FontSpec::small(), th.text_muted);
-    dc.draw_text(&pack.summary, Rect::new(rx, hero.y + 92.0, rw, 54.0), FontSpec::body().wrapped(), th.text_secondary);
-
-    let by = hero.y + 150.0;
-    let b_apply = Rect::new(rx, by, 134.0, 34.0);
-    draw_button(
-        dc,
-        th,
-        b_apply,
-        if is_revoked {
-            "Revoked"
-        } else if is_installed(pack) {
-            "Active / Apply"
-        } else {
-            "Install & Apply"
-        },
-        None,
-        ButtonKind::Primary,
-        !is_revoked && b_apply.contains(hover.0, hover.1),
-        false,
-        is_revoked,
-    );
-    if !is_revoked {
-        hits.push(HitRect { rect: b_apply, hit: StoreHit::InstallApply(pack_idx) });
+    let line = |from: f32, high: f32| Rect::new(rx, hero.y + from, rw, high);
+    dc.draw_text(&pack.name, line(16.0, 30.0), FontSpec::hero(), th.text_primary);
+    dc.draw_text(&pack.origin(), line(46.0, 18.0), FontSpec::small(), th.accent);
+    let meta = format!("{} · v{} · {} · {}", tr(pack.nav.label()), pack.version, tr(&pack.size_label), pack.license);
+    dc.draw_text(&meta, line(66.0, 18.0), FontSpec::small(), th.text_muted);
+    p.say(&pack.summary, line(92.0, 54.0), FontSpec::body().wrapped(), th.text_secondary);
+    for (r, b) in at.iter().zip(&buttons) {
+        p.button(*r, b);
     }
 
-    let b_prev = Rect::new(b_apply.right() + 8.0, by, 108.0, 34.0);
-    draw_button(dc, th, b_prev, "Live Preview", None, ButtonKind::Secondary, !is_revoked && b_prev.contains(hover.0, hover.1), false, is_revoked);
-    if !is_revoked {
-        hits.push(HitRect { rect: b_prev, hit: StoreHit::LivePreview(pack_idx) });
-    }
-
-    let b_edit = Rect::new(b_prev.right() + 8.0, by, 108.0, 34.0);
-    draw_button(dc, th, b_edit, "Edit Desktop", None, ButtonKind::Ghost, b_edit.contains(hover.0, hover.1), false, false);
-    hits.push(HitRect { rect: b_edit, hit: StoreHit::EditDesktop });
-
-    let b_more = Rect::new(b_edit.right() + 8.0, by, 34.0, 34.0);
-    draw_button(dc, th, b_more, "", Some(IconId::More), ButtonKind::Secondary, b_more.contains(hover.0, hover.1), false, false);
-    hits.push(HitRect { rect: b_more, hit: StoreHit::OverflowMenu });
-
-    // Honest 1-line pre-apply change summary
-    let change_line = if is_revoked {
-        "Blocked: listed in catalog revocation list (revoked.json) — cannot be applied.".to_string()
+    let (change, color) = if revoked {
+        ("This pack was withdrawn for safety and can't be used.".to_string(), th.danger)
     } else {
-        crate::ops::describe_pack_changes(pack)
+        (crate::ops::describe_pack_changes(pack), th.text_secondary)
     };
-    dc.draw_text(
-        &change_line,
-        Rect::new(rx, by + 40.0, rw, 18.0),
-        FontSpec::caption(),
-        if is_revoked { th.danger } else { th.text_secondary },
-    );
-
-    // Feature & Safety Pills (`Safe · No Executable` or `Revoked`)
+    p.say(&change, Rect::new(rx, by + 40.0, rw, 18.0), FontSpec::caption(), color);
     let mut px = rx;
-    let py = by + 64.0;
     for tag in pack.tags.iter().take(3) {
-        let tw = (dc.measure_text_width(tag, FontSpec::small()) + 22.0).max(70.0);
-        if px + tw < hero.right() - 12.0 {
-            draw_pill(dc, th, Rect::new(px, py, tw, 24.0), tag, None, false, false);
-            px += tw + 8.0;
+        let tag = tr(tag);
+        let r = Rect::new(px, by + 64.0, (dc.measure_text_width(&tag, FontSpec::small()) + 22.0).max(70.0), 24.0);
+        if r.right() < hero.right() - 12.0 {
+            draw_pill(dc, th, r, &tag, None, false, false);
+            px = r.right() + 8.0;
         }
     }
-    let badge_col = if is_revoked { th.danger } else { th.success };
-    let badge_w = if is_revoked { 218.0 } else { 152.0 };
-    let safe_r = Rect::new(rx, py + 30.0, badge_w, 24.0);
-    dc.fill_rounded(safe_r, 12.0, badge_col.with_alpha(0.16));
-    dc.stroke_rounded(safe_r, 12.0, badge_col.with_alpha(0.45), 1.0);
-    dc.draw_icon(IconId::ShieldCheck, Rect::new(safe_r.x + 8.0, safe_r.center_y() - 6.5, 13.0, 13.0), badge_col);
-    dc.draw_text(
-        if is_revoked { "Blocked · Revoked by Catalog" } else { "Safe · No Executable" },
-        Rect::new(safe_r.x + 25.0, safe_r.y, safe_r.w - 30.0, safe_r.h),
-        FontSpec::caption(),
-        badge_col,
-    );
+    let (badge, color) = if revoked { ("Withdrawn", th.danger) } else { ("Safe: no programs inside", th.success) };
+    let badge = tr(badge);
+    let r = Rect::new(rx, by + 94.0, dc.measure_text_width(&badge, FontSpec::caption()) + 38.0, 24.0);
+    dc.fill_rounded(r, 12.0, color.with_alpha(0.16));
+    dc.stroke_rounded(r, 12.0, color.with_alpha(0.45), 1.0);
+    dc.draw_icon(IconId::ShieldCheck, Rect::new(r.x + 8.0, r.center_y() - 6.5, 13.0, 13.0), color);
+    dc.draw_text(&badge, Rect::new(r.x + 25.0, r.y, r.w - 26.0, r.h), FontSpec::caption(), color);
 
-    y += hero_h + 18.0;
+    y += hero.h + 18.0;
+    let col = (w - 16.0) * 0.5;
+    contents(p, Rect::new(x0, y, col, 248.0), pack);
+    feedback(p, Rect::new(x0 + col + 16.0, y, col, 248.0), i);
+    (y + 272.0 + scroll_y - area.y).max(area.h)
+}
 
-    // Lower 2-Column Information Grid (Zero Dead Space)
-    let col_gap = 16.0;
-    let col_w = (w - col_gap) * 0.5;
-    let lower_h = 248.0;
-    let left_card = Rect::new(x0, y, col_w, lower_h);
-    let right_card = Rect::new(x0 + col_w + col_gap, y, col_w, lower_h);
-
-    // Left Card: What's Included
-    draw_card(dc, th, left_card, false, false);
-    dc.draw_text("What's Included", Rect::new(left_card.x + 18.0, left_card.y + 14.0, col_w - 36.0, 24.0), FontSpec::heading(), th.text_primary);
-    dc.draw_text("Color palette", Rect::new(left_card.x + 18.0, left_card.y + 44.0, 160.0, 18.0), FontSpec::caption(), th.text_muted);
-    draw_palette_swatches(dc, th, left_card.x + 18.0, left_card.y + 66.0, &pack.palette);
-    dc.draw_text("Components", Rect::new(left_card.x + 18.0, left_card.y + 102.0, 160.0, 18.0), FontSpec::caption(), th.text_muted);
-    let mut cy = left_card.y + 122.0;
-    for comp in pack.components.iter().take(4) {
-        dc.draw_text(&format!("•  {comp}"), Rect::new(left_card.x + 18.0, cy, col_w - 36.0, 18.0), FontSpec::small(), th.text_secondary);
-        cy += 19.0;
+fn contents(p: &Page, r: Rect, pack: &StorePack) {
+    let (dc, th) = (p.dc, p.th);
+    let line = |from: f32, high: f32| Rect::new(r.x + 18.0, r.y + from, r.w - 36.0, high);
+    draw_card(dc, th, r, false, false);
+    p.say("What's inside", line(14.0, 24.0), FontSpec::heading(), th.text_primary);
+    p.say("Colors", line(44.0, 18.0), FontSpec::caption(), th.text_muted);
+    if pack.palette.is_empty() {
+        draw_palette_swatches(dc, th, r.x + 18.0, r.y + 66.0, &[pack.accent]);
+    } else {
+        draw_palette_swatches(dc, th, r.x + 18.0, r.y + 66.0, &pack.palette);
     }
-    dc.draw_text("Changelog", Rect::new(left_card.x + 18.0, left_card.bottom() - 46.0, 140.0, 16.0), FontSpec::caption(), th.text_muted);
-    dc.draw_text(&pack.changelog, Rect::new(left_card.x + 18.0, left_card.bottom() - 28.0, col_w - 36.0, 20.0), FontSpec::small(), th.text_secondary);
+    p.say("Parts", line(102.0, 18.0), FontSpec::caption(), th.text_muted);
+    for (n, part) in pack.components.iter().take(4).enumerate() {
+        let text = format!("•  {}", tr(part));
+        dc.draw_text(&text, line(122.0 + n as f32 * 19.0, 18.0), FontSpec::small(), th.text_secondary);
+    }
+    p.say("What's new", line(202.0, 16.0), FontSpec::caption(), th.text_muted);
+    p.say(&pack.changelog, line(220.0, 20.0), FontSpec::small(), th.text_secondary);
+}
 
-    // Right Card: Feedback
-    draw_card(dc, th, right_card, false, false);
-    dc.draw_text("Feedback", Rect::new(right_card.x + 18.0, right_card.y + 14.0, col_w - 36.0, 24.0), FontSpec::heading(), th.text_primary);
-    dc.draw_text(
+fn feedback(p: &mut Page, r: Rect, i: usize) {
+    let (dc, th) = (p.dc, p.th);
+    draw_card(dc, th, r, false, false);
+    p.say("Feedback", Rect::new(r.x + 18.0, r.y + 14.0, r.w - 36.0, 24.0), FontSpec::heading(), th.text_primary);
+    p.say(
         "Questions, ideas, and opinions about packs are on GitHub Discussions.",
-        Rect::new(right_card.x + 18.0, right_card.y + 44.0, col_w - 36.0, 40.0),
+        Rect::new(r.x + 18.0, r.y + 44.0, r.w - 36.0, 40.0),
         FontSpec::small().wrapped(),
         th.text_secondary,
     );
-    let b_gh = Rect::new(right_card.x + 18.0, right_card.y + 92.0, 134.0, 28.0);
-    draw_button(dc, th, b_gh, "Open on GitHub", Some(IconId::Users), ButtonKind::Secondary, b_gh.contains(hover.0, hover.1), false, false);
-    hits.push(HitRect { rect: b_gh, hit: StoreHit::OpenGitHub(pack_idx) });
-
-    y += lower_h + 24.0;
-    let content_h = (y + scroll_y - area.y).max(area.h);
-    (content_h, hits)
+    let open = Button::new("Open on GitHub", ButtonKind::Secondary, StoreHit::OpenGitHub(i)).with(IconId::Users);
+    p.button(Rect::new(r.x + 18.0, r.y + 92.0, p.width(&open).min(r.w - 36.0), 28.0), &open);
 }

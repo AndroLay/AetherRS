@@ -220,7 +220,7 @@ impl<'a> Painter<'a> {
 
     /// The color of small windows, without anything shining through.
     pub fn panel(&self) -> Color {
-        over(self.th.glass_bg, self.th.bg_bottom)
+        self.th.glass_bg.over(self.th.bg_bottom)
     }
 
     /// The color of the ground in a text field there.
@@ -242,11 +242,5 @@ impl<'a> Painter<'a> {
 }
 
 pub fn ground(th: &ThemeTokens) -> Color {
-    over(th.input_bg, over(th.glass_bg, th.bg_bottom))
-}
-
-/// One color on top of another that is not transparent.
-fn over(top: Color, under: Color) -> Color {
-    let mix = |t: f32, u: f32| t * top.a + u * (1.0 - top.a);
-    Color::new(mix(top.r, under.r), mix(top.g, under.g), mix(top.b, under.b), 1.0)
+    th.input_bg.over(th.glass_bg.over(th.bg_bottom))
 }

@@ -40,7 +40,7 @@ use crate::caption::{
     draw_caption_buttons, CaptionButton, CaptionRects, CAPTION_TITLE_H,
 };
 use crate::field::{self, Field, Heard};
-use crate::layout::Size;
+use crate::layout::{Rect, Size};
 use crate::render::{DrawCtx, UiSurface, D2DERR_RECREATE_TARGET};
 use crate::theme::ThemeTokens;
 
@@ -117,6 +117,8 @@ pub enum UiEvent {
     Hidden(bool),
     /// A message with a name (`RegisterWindowMessageW`) from another program, and its number.
     Told { message: u32, number: usize },
+    /// The frame of the Tab key went to this place. A place outside the picture can be brought into it now.
+    Walked(Rect),
     /// Custom `WM_APP + offset` wake-up posted by an `aether_core::worker::AsyncWorker`.
     WorkerWake(u32),
 }
@@ -170,6 +172,11 @@ pub trait AetherApp: 'static {
     fn spoken(&self, _ctx: &WindowCtx) -> Vec<aether_core::uia::Item> {
         Vec::new()
     }
+    /// `true`: Tab goes through the places of `spoken`, Enter and the space bar use them, and the window draws the
+    /// frame. For apps that don't handle Tab themselves. What comes later in `spoken` lies above.
+    fn walks(&self) -> bool {
+        false
+    }
 }
 
 struct WindowHost<H: AetherApp> {
@@ -185,6 +192,8 @@ struct WindowHost<H: AetherApp> {
     last_tick: Instant,
     hidden: bool,
     settings_msg: u32,
+    /// Where the frame of the Tab key was in the last picture.
+    walked: Option<aether_core::uia::Area>,
 }
 
 impl<H: AetherApp> WindowHost<H> {
@@ -348,6 +357,7 @@ pub fn run_window<H: AetherApp>(cfg: WindowConfig, app: H) -> Result<(), String>
             last_tick: Instant::now(),
             hidden: false,
             settings_msg: settings_msg(),
+            walked: None,
         });
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(host) as isize);
 
@@ -613,11 +623,19 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
                 let cap_hot = host.caption_hot;
                 let cap_op = host.app.caption_opacity();
                 let cap_rects = host.caption_rects();
+                let walks = host.app.walks();
+                let was = host.walked;
                 if let Some(dc) = host.surface.ensure_hwnd(hwnd, w_px, h_px, host.scale) {
                     aether_core::uia::begin();
                     dc.begin_frame();
                     host.app.on_paint(dc, &ctx);
                     draw_caption_buttons_raw(dc, &ctx, cap_rects, cap_hot, cap_op);
+                    if walks {
+                        host.walked = aether_core::uia::offer(hwnd, 0.0, host.scale, || host.app.spoken(&ctx));
+                        if let Some(at) = host.walked {
+                            dc.focus_ring(at);
+                        }
+                    }
                     match dc.end_frame() {
                         Ok(()) => host.surface.mark_first_paint_ok(),
                         Err(hr) if hr == D2DERR_RECREATE_TARGET => {
@@ -628,11 +646,16 @@ unsafe extern "system" fn wnd_proc<H: AetherApp>(
                         Err(_) => {}
                     }
                 }
+                if let Some([l, t, r, b]) = host.walked.filter(|_| host.walked != was) {
+                    host.tell(hwnd, UiEvent::Walked(Rect::new(l, t, r - l, b - t)));
+                }
             }
             // SAFETY: inside WM_PAINT; ended below with the same structure.
             let _ = unsafe { EndPaint(hwnd, &ps) };
-            let ctx = host.ctx(hwnd);
-            aether_core::uia::present(hwnd, false, 0.0, host.scale, || host.app.spoken(&ctx));
+            if !host.app.walks() {
+                let ctx = host.ctx(hwnd);
+                aether_core::uia::present(hwnd, false, 0.0, host.scale, || host.app.spoken(&ctx));
+            }
             LRESULT(0)
         }
         WM_SETCURSOR if (lp.0 & 0xFFFF) as u32 == HTCLIENT => {

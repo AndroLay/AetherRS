@@ -340,6 +340,26 @@ pub fn install_local_aetherpack(path: &Path, revoked: &RevokedList) -> Result<St
     ))
 }
 
+/// Installs every `.aetherpack` in the folder for them.
+pub fn install_inbox(revoked: &RevokedList) -> String {
+    let dir = store_root().join("inbox");
+    let _ = fs::create_dir_all(&dir);
+    let is_pack = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("aetherpack"));
+    let files: Vec<PathBuf> = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(is_pack).collect();
+    let mut last = format!("Drop .aetherpack files into {} then click Scan.", dir.display());
+    let mut installed = 0;
+    for file in files {
+        last = match install_local_aetherpack(&file, revoked) {
+            Ok(said) => {
+                installed += 1;
+                said
+            }
+            Err(why) => why,
+        };
+    }
+    if installed > 1 { format!("Installed {installed} validated .aetherpack bundles.") } else { last }
+}
+
 fn note_installed(pack: &StorePack) {
     let meta = format!(
         "[pack]\nid = \"{}\"\nname = \"{}\"\nversion = \"{}\"\nlicense = \"{}\"\n",
@@ -445,9 +465,9 @@ pub fn notify_shell_reload(edit_desktop: bool) {
 }
 
 /// Strictly allowlisted external browser navigation (`https://github.com/AndroLay/...` only).
-pub fn open_github_url(url: &str) -> Result<(), String> {
+pub fn open_github_url(url: &str) {
     if !url.starts_with("https://github.com/AndroLay/") {
-        return Err("Blocked external URL outside allowlist.".into());
+        return;
     }
     let op = to_wide_z("open");
     let target = to_wide_z(url);
@@ -455,7 +475,6 @@ pub fn open_github_url(url: &str) -> Result<(), String> {
     unsafe {
         ShellExecuteW(None, pcw(&op), pcw(&target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
     }
-    Ok(())
 }
 
 pub fn open_store_folder() {

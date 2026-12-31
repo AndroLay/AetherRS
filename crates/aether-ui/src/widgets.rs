@@ -373,6 +373,8 @@ pub struct GlassMenu {
     pub y: f32,
     pub hovered_index: Option<usize>,
     pub items: Vec<MenuEntry>,
+    /// 0 = the usual width.
+    pub width: f32,
 }
 
 impl GlassMenu {
@@ -390,7 +392,7 @@ impl GlassMenu {
     }
 
     pub fn bounds(&self, viewport_w: f32, viewport_h: f32) -> Rect {
-        let w = 228.0;
+        let w = if self.width > 0.0 { self.width } else { 228.0 };
         let mut h = 12.0;
         for it in &self.items {
             h += match it {
@@ -411,19 +413,40 @@ impl GlassMenu {
         if !b.contains(px, py) {
             return None;
         }
+        self.places(viewport_w, viewport_h).into_iter().find(|(_, _, r)| py >= r.y && py < r.bottom()).map(|(idx, id, _)| (idx, id))
+    }
+
+    /// Every entry that can be used: its number in `items`, its id, and where it is.
+    pub fn places(&self, viewport_w: f32, viewport_h: f32) -> Vec<(usize, u32, Rect)> {
+        let b = self.bounds(viewport_w, viewport_h);
         let mut y = b.y + 6.0;
+        let mut all = Vec::with_capacity(self.items.len());
         for (idx, it) in self.items.iter().enumerate() {
-            match it {
+            y += match it {
                 MenuEntry::Action { id, .. } => {
-                    if py >= y && py < y + 32.0 {
-                        return Some((idx, *id));
-                    }
-                    y += 32.0;
+                    all.push((idx, *id, Rect::new(b.x + 5.0, y, b.w - 10.0, 32.0)));
+                    32.0
                 }
-                MenuEntry::Separator => y += 9.0,
-            }
+                MenuEntry::Separator => 9.0,
+            };
         }
-        None
+        all
+    }
+
+    /// The arrow keys: the next entry that can be used, and from the last one to the first.
+    pub fn step(&mut self, down: bool) {
+        let n = self.items.len();
+        let at = self.hovered_index.unwrap_or(if down { n.wrapping_sub(1) } else { 0 });
+        let way = |k: usize| if down { (at + k) % n } else { (at + n - k) % n };
+        self.hovered_index = (1..=n).map(way).find(|&i| matches!(self.items[i], MenuEntry::Action { .. })).or(self.hovered_index);
+    }
+
+    /// The entry that Enter would use.
+    pub fn chosen(&self) -> Option<u32> {
+        match self.items.get(self.hovered_index?)? {
+            MenuEntry::Action { id, .. } => Some(*id),
+            MenuEntry::Separator => None,
+        }
     }
 
     pub fn draw(&self, dc: &DrawCtx, theme: &ThemeTokens, viewport_w: f32, viewport_h: f32) {
@@ -452,7 +475,7 @@ impl GlassMenu {
                         let ic_c = if *checked { theme.accent } else { theme.text_secondary };
                         dc.draw_icon(ic, Rect::new(row.x + 10.0, row.center_y() - 7.0, 14.0, 14.0), ic_c);
                     }
-                    dc.draw_text(label, Rect::new(row.x + 32.0, row.y, row.w - 92.0, row.h), FontSpec::small(), theme.text_primary);
+                    dc.draw_text(label, Rect::new(row.x + 32.0, row.y, row.w - if shortcut.is_some() || *has_submenu { 92.0 } else { 40.0 }, row.h), FontSpec::small(), theme.text_primary);
                     if let Some(sc) = shortcut {
                         dc.draw_text(
                             sc,

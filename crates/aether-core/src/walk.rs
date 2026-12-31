@@ -169,6 +169,15 @@ pub fn step(h: HWND, n: i32) {
     }
 }
 
+/// The frame goes to a place that the next picture has, for a window that shows another page now.
+pub fn go(h: HWND, id: i32) {
+    with(h, |w| {
+        if w.on {
+            (w.here, w.steps) = (Some((id, [0.0; 4])), 0);
+        }
+    });
+}
+
 /// Which place has the frame.
 pub fn here(h: HWND) -> Option<i32> {
     with(h, |w| w.here.filter(|_| w.on).map(|p| p.0)).flatten()
