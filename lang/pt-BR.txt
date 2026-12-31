@@ -5782,3 +5782,5 @@ Snap group = Grupo de janelas
 Scan this with a phone to connect it. = Escaneie com um celular para conectá-lo.
 Hide notifications from recordings = Ocultar notificações das gravações
 Programs that record or share the screen don't get to see them. Your own screenshots don't show them either = Programas que gravam ou compartilham a tela não as veem. Elas também não aparecem nas suas capturas
+Choose a picture for this desktop... = Escolher uma imagem para esta área de trabalho...
+Same picture as the others = A mesma imagem das outras

@@ -236,6 +236,7 @@ pub fn settings_reload() -> bool {
     if crate::features::wallpaper::slideshow::wall_sync() && !old_sync {
         crate::features::wallpaper::slideshow::slideshow_refresh(); // brings the Windows wallpaper up to date
     }
+    crate::features::wallpaper::desk_picture::reload();
     if crate::features::wallpaper::host::allowed() != old_apps {
         crate::features::wallpaper::host::wallapps_settings_changed();
     }

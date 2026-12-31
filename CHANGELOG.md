@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Task View: A virtual desktop can have a wallpaper of its own; right-click its card.
 - Settings, Notch: "Hide notifications from recordings" keeps them out of recordings, video calls and streams that show the screen.
 - Quick Settings: The hotspot page shows a QR code next to the password, so that a phone connects without typing.
 - The preview over a taskbar button also shows the snap groups its windows belong to. A click brings the whole group to the front and leaves other groups where they are.
@@ -69,6 +70,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- Task View: When a virtual desktop is closed, the names of the later ones stay with their desktops.
 - The search no longer stops a program when the last folder of its list changed. It also finds names by their first letters sooner ("oc" for "Org chart"), and forgives two letters in each other's place ("recepi").
 - Settings are never lost when two programs save at the same moment on a busy disk.
 - With OneDrive or moved folders, Camera saves in the real Pictures folder, Media Player and Photos find what is there, and the backup of the settings lands on the real desktop.

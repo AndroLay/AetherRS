@@ -5782,3 +5782,5 @@ Snap group = 窗口组
 Scan this with a phone to connect it. = 用手机扫描即可连接。
 Hide notifications from recordings = 在录制画面中隐藏通知
 Programs that record or share the screen don't get to see them. Your own screenshots don't show them either = 录制或共享屏幕的程序看不到它们。您自己的截图中也不会显示
+Choose a picture for this desktop... = 为此桌面选择图片...
+Same picture as the others = 与其他桌面使用相同图片

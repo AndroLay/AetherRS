@@ -7,7 +7,7 @@
 | `screens`, `identify` | the screens there are, as choices, and showing their numbers |
 | `win_bg`, `gallery`, `power`, `privacy`, `quick`, `sys_actions`, `windows`, `clock`, `win_parity`, `touchpad`, `metered` | settings that belong to Windows |
 | `processes`, `startup`, `modules` | which programs of ours run; starting them with Windows; switching parts on and off |
-| `themes`, `spaces`, `start_pic`, `notch_editor` | looks, workspaces, the picture of Start, the look of the notch |
+| `themes`, `spaces`, `start_pic`, `desk_picture`, `notch_editor` | looks, workspaces, the picture of Start, a picture for one virtual desktop, the look of the notch |
 | `default_apps`, `net_info`, `storage`, `perf_stats`, `privacy_activity`, `winlist` | what a page shows about this PC |
 | `pages/` | the rows of every page; `pages/sidebar.rs` has the order and the groups |
 | `search` | finding a row |

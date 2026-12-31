@@ -28,6 +28,7 @@ pub(crate) mod screens;
 pub mod search;
 pub mod setup;
 pub mod spaces;
+pub mod desk_picture;
 pub mod start_pic;
 pub mod startup;
 pub mod storage;

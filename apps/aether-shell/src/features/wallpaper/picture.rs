@@ -158,6 +158,10 @@ fn desk_wall_read(j: &mut WallJob) {
             }
         }
     }
+    let mine = super::desk_picture::mine();
+    if let Some(p) = &mine {
+        path = p.clone();
+    }
     j.see_through = super::windows::wallapps_active();
     j.style = desk_wall_style();
 
@@ -181,8 +185,8 @@ fn desk_wall_read(j: &mut WallJob) {
         )
     };
     j.virt = RECT { left: x, top: y, right: x + cx, bottom: y + cy };
-    // The slideshow is for all screens.
-    let own = if super::slideshow::slideshow_current().is_some() { Own::default() } else { screen_pictures::load() };
+    // The slideshow and the picture of a virtual desktop are for all screens.
+    let own = if mine.is_some() || super::slideshow::slideshow_current().is_some() { Own::default() } else { screen_pictures::load() };
     if j.style != 22 {
         let all = aether_core::screens::all();
         j.mon = all.iter().map(|s| (s.monitor, own.of(&all, s).unwrap_or(&path).to_string())).collect();

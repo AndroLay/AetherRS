@@ -1,6 +1,7 @@
 //! What is behind the icons: pictures, slideshow and Spotlight, our own live wallpaper, and wallpaper programs.
 
 pub mod choice;
+pub mod desk_picture;
 pub mod glass_picture;
 pub mod host;
 pub mod live;

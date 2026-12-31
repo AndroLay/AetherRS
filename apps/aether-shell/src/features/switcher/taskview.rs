@@ -8,6 +8,7 @@ use aether_shell_rt::theme::LIGHT;
 use aether_shell_rt::win::{s, sf, sync_popup_menu_theme};
 use crate::features::panel::panel_close;
 use crate::features::task_requests::{TK_MSG, VD_MAX};
+use crate::features::wallpaper::desk_picture;
 use super::alttab::{at_reset_sticky, sw_boost_set};
 use super::cards::ov_collect;
 use super::draw::{ov_item_h, ov_layout, ov_offset, ov_rc, ov_render};
@@ -261,6 +262,10 @@ pub(super) fn tv_desk_menu(desk_idx: i32, pt: POINT) {
     let cnt = super::desktops::vd_count();
     let cmd = unsafe {
         let _ = crate::lang::AppendMenuW(m, MF_STRING, 1, w!("Rename desktop..."));
+        let _ = crate::lang::AppendMenuW(m, MF_STRING, 3, w!("Choose a picture for this desktop..."));
+        if desk_picture::has(desk_idx) {
+            let _ = crate::lang::AppendMenuW(m, MF_STRING, 4, w!("Same picture as the others"));
+        }
         if cnt > 1 {
             let _ = crate::lang::AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = crate::lang::AppendMenuW(m, MF_STRING, 2, w!("Close desktop"));
@@ -274,6 +279,11 @@ pub(super) fn tv_desk_menu(desk_idx: i32, pt: POINT) {
     } else if cmd == 2 && cnt > 1 {
         super::desktops::vd_close(desk_idx);
         tv_relayout();
+    } else if cmd == 3 {
+        tv_close(None);
+        crate::shell::open::open_aether_settings(Some(&format!("--desk-picture={desk_idx}")));
+    } else if cmd == 4 {
+        desk_picture::clear(desk_idx);
     }
 }
 

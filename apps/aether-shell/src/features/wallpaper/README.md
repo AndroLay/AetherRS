@@ -6,6 +6,7 @@ program such as Wallpaper Engine or Lively.
 | File | What it does |
 | --- | --- |
 | `picture.rs` | the picture itself: which file, how it lies on the screens, and decoding it on a thread of its own |
+| `desk_picture.rs` | a picture of its own for a virtual desktop |
 | `slideshow.rs` | runs the slideshow and Spotlight that are set in Windows, which stop without Explorer |
 | `live.rs` | starts and stops `aetherwall.exe`, our own live wallpaper |
 | `choice.rs` | the last choice wins: a picture chosen in Windows ends a live wallpaper, a live one chosen later comes back |

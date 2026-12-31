@@ -5782,3 +5782,5 @@ Snap group = Grup jendela
 Scan this with a phone to connect it. = Pindai dengan ponsel untuk menghubungkannya.
 Hide notifications from recordings = Sembunyikan notifikasi dari rekaman
 Programs that record or share the screen don't get to see them. Your own screenshots don't show them either = Program yang merekam atau membagikan layar tidak melihatnya. Tangkapan layar Anda sendiri juga tidak menampilkannya
+Choose a picture for this desktop... = Pilih gambar untuk desktop ini...
+Same picture as the others = Gambar yang sama dengan desktop lain

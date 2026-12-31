@@ -104,6 +104,7 @@ pub fn vd_reset() {
     VD_N.set(0);
     VD_COUNT.set(1);
     VD_CUR.set(0);
+    crate::features::wallpaper::desk_picture::went_to(0);
     vd_save(); // without hidden entries the file vdesk-hidden is deleted
 }
 
@@ -379,6 +380,7 @@ pub fn vd_go(n: i32, focus: bool) {
         }
     }
     vd_show(n);
+    crate::features::wallpaper::desk_picture::went_to(n);
     vd_tell();
     vd_save();
     if !super::taskview::tv_is_open() {
@@ -435,6 +437,23 @@ pub fn vd_set_name(index: i32, new_name: &str) {
     let _ = ini_write("vdesk", &key, &clean);
     // Sync to Windows 11 native VirtualDesktops registry if a matching GUID exists in VirtualDesktopIDs.
     sync_win11_vdesk_name(idx, &clean);
+}
+
+/// Desktop `n` is gone: the names of the later ones move up with them.
+fn names_closed(n: i32) {
+    vd_ensure_names_loaded();
+    let mut names = VD_NAMES.borrow().clone();
+    let n = n.max(0) as usize;
+    if names[n..].iter().all(String::is_empty) {
+        return;
+    }
+    names[n..].rotate_left(1);
+    names[VD_MAX as usize - 1].clear();
+    for (k, name) in names.iter().enumerate().skip(n) {
+        if VD_NAMES.borrow()[k] != *name {
+            vd_set_name(k as i32, name);
+        }
+    }
 }
 
 fn sync_win11_vdesk_name(idx: usize, name: &str) {
@@ -545,6 +564,8 @@ pub fn vd_close(n: i32) {
     }
     VD_CUR.set(w12_vd_index_after_close(VD_CUR.get(), n));
     VD_COUNT.set(count - 1);
+    names_closed(n);
+    crate::features::wallpaper::desk_picture::closed(n, VD_CUR.get());
     vd_tell();
     vd_save();
     if !super::taskview::tv_is_open() {

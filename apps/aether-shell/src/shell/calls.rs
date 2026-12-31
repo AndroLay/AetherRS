@@ -49,7 +49,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         pack_icon: crate::features::look::icon_pack::icon,
         pack_frame_fallback: crate::features::look::icon_pack::frame_fallback,
         desk_menu_close: crate::features::desktop::menu::desk_menu_close,
-        slideshow_current: crate::features::wallpaper::slideshow::slideshow_current,
+        slideshow_current: crate::features::wallpaper::desk_picture::shown,
         bat_hist_note: crate::features::power::note,
         invalidate_pills: crate::features::dock::pills::invalidate_pills,
         apply_pills: crate::features::dock::pills::apply_pills,
