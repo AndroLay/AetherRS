@@ -11,7 +11,7 @@ use super::board::widgets_save;
 use super::change::wg_set_enabled;
 use super::menu::all_widget_entries;
 use super::moving::{wg_is_edit_mode, wg_set_edit_mode, wg_toggle_edit_mode};
-use super::shelf::{gallery_repaint, wg_gallery_show};
+use super::shelf::gallery_repaint;
 use super::state::WG;
 
 /// Command ID base for the shared "Desktop widgets" context submenu (used by `desktop/icons.rs` and `wg_menu`).
@@ -100,7 +100,6 @@ pub fn wg_handle_desktop_cmd(cmd: i32) -> bool {
         }
         CMD_DESK_ADD => {
             wg_set_edit_mode(true);
-            wg_gallery_show(true);
         }
         CMD_DESK_OPEN_INI => open_widgets_ini_file(),
         CMD_DESK_RESET_ALL => {

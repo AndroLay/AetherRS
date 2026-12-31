@@ -11,7 +11,7 @@ use crate::win::sf;
 use super::bar::bar_widget_repaint;
 use super::calls::{along, relayout, side_of};
 use super::kit::disc;
-use super::shelf_draw::on_accent;
+use super::ink::on_accent;
 use super::state::WG;
 
 /// Room at both ends (DIP).

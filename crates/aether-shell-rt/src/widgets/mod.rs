@@ -42,7 +42,6 @@ mod programs;
 mod refresh;
 mod samples;
 mod shelf;
-mod shelf_draw;
 mod shelf_layout;
 mod spoken;
 mod stage;
@@ -82,7 +81,7 @@ pub use refresh::{
     WIDGET_CALLS, widgets_on_calsync, widgets_on_clock_tick, widgets_on_radio, widgets_on_sample,
     widgets_on_second, widgets_on_status_tick, widgets_on_volume,
 };
-pub use shelf_draw::on_accent;
+pub use ink::on_accent;
 pub use spoken::widget_tell;
 pub use stage::{edit_capture, edit_cursor, stage_on, stage_watch};
 pub use studio_layout::{studio_compute_layout, studio_stage_pose};

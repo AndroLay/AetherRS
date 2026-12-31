@@ -23,7 +23,7 @@ use super::moving::wg_is_edit_mode;
 use super::online::weather_city;
 use super::refresh::second_timer;
 use super::samples::hist;
-use super::shelf_draw::on_accent;
+use super::ink::on_accent;
 
 /// Faces (`Look::Face`) of the Adaptive Taskbar Smart Widget Slot (Smart Stack).
 /// 0=Weather, 1=CPU/RAM, 2=Network Speed, 3=Next Event, 4=Focus Timer, 5=Now Playing.

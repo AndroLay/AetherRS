@@ -361,7 +361,6 @@ pub struct TaskbarHooks {
     pub tray_w: fn() -> f32,
     pub along: fn(i32, i32, i32) -> i32,
     pub side_of: fn(i32) -> i32,
-    pub bar_side: fn() -> i32,
     pub second_edge: fn() -> Option<i32>,
     pub bar_part: fn(crate::bar_plan::Part, bool) -> Option<(i32, f32)>,
     pub hit_item: fn(i32, i32) -> i32,
@@ -369,8 +368,6 @@ pub struct TaskbarHooks {
     pub set_mode: fn(i32),
     pub start_anim: fn(),
     pub tip_hide: fn(),
-    pub draw_net: fn(f32, f32),
-    pub draw_task_view: fn(f32, f32, f32),
     /// The visible part of a taskbar window on the screen.
     pub bar_rect: fn(i32, &crate::bar::Pill) -> windows::Win32::Foundation::RECT,
     /// Draws one part by itself, as it looks on the taskbar: (part, x, width, height).
@@ -384,7 +381,6 @@ impl TaskbarHooks {
         tray_w: || 32.0,
         along: |_, x, _| x,
         side_of: |_| 0,
-        bar_side: || 0,
         second_edge: || None,
         bar_part: |_, _| None,
         hit_item: |_, _| -1,
@@ -392,8 +388,6 @@ impl TaskbarHooks {
         set_mode: |_| {},
         start_anim: || {},
         tip_hide: || {},
-        draw_net: |_, _| {},
-        draw_task_view: |_, _, _| {},
         bar_rect: |_, p| windows::Win32::Foundation::RECT { left: p.x, top: p.y, right: p.x + p.w, bottom: p.y + p.ht },
         draw_part: |_, _, _, _| {},
     };

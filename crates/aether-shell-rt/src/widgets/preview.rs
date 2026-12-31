@@ -20,16 +20,15 @@ use super::desktop_menu::{CMD_DESK_PRESET_POWER, wg_handle_desktop_cmd};
 use super::draw::widget_draw_id;
 use super::feeds::{Feed, extra};
 use super::guides::{wg_guides, wg_overlaps};
-use super::history::{wg_remember, wg_undo};
+use super::history::{wg_remember, wg_undo, wg_use_board};
 use super::moving::{wg_is_edit_mode, wg_set_edit_mode};
 use super::online::online_source;
 use super::designs::{design_size, designs_of};
 use super::place::{card_size, sizes_of};
 use super::refresh::{widgets_on_clock_tick, widgets_on_sample, widgets_on_second, widgets_on_status_tick};
 use super::samples::hist;
-use super::shelf::{gallery_click, gallery_scroll, wg_gallery_show};
-use super::shelf_draw::gallery_draw;
-use super::shelf_layout::{SH_TOOLS, SH_W, T_CANCEL, T_FOLD, gallery_cards, shelf_open_height};
+use super::shelf_layout::gallery_cards;
+use super::stage::stage_on;
 use super::state::WG;
 
 pub fn widgets_preview(dir: &str, light: bool) {
@@ -92,21 +91,6 @@ pub fn widgets_preview(dir: &str, light: bool) {
             });
         }
     }
-    let (gw, gh) = (sf(SH_W), shelf_open_height());
-    WG.moving.edit.set(true);
-    WG.shelf.open.set(true);
-    for sec in [0usize, 2, 4, 5, 6] {
-        WG.shelf.section.set(sec);
-        WG.shelf.hover.set(if sec == 0 { 1 } else { -1 });
-        shoot(&format!("shelf{sec}"), gw, gh, &|| gallery_draw(&rt, gw, gh));
-    }
-    WG.shelf.find.borrow_mut().push_str("clock");
-    WG.shelf.section.set(0);
-    shoot("shelf-search", gw, gh, &|| gallery_draw(&rt, gw, gh));
-    WG.shelf.find.borrow_mut().clear();
-    WG.shelf.open.set(false);
-    shoot("shelf-folded", gw, sf(SH_TOOLS), &|| gallery_draw(&rt, gw, sf(SH_TOOLS)));
-    WG.moving.edit.set(false);
 }
 
 /// Runs the real add, remove, gallery and layout code with real windows (`aetherwidgets.exe --selftest`). Meant for
@@ -179,15 +163,8 @@ pub fn widgets_selftest(pump: &dyn Fn(u64)) -> bool {
     }
     check("network history", !hist(3).is_empty(), String::new());
     wg_set_edit_mode(true);
-    wg_gallery_show(true);
-    let g = WG.shelf.wnd.get();
     pump(100);
-    for hit in [101, 102, 103, 104, 105, 106, 107, 100] {
-        gallery_click(g, hit);
-        gallery_scroll(g, sf(300.0));
-        pump(60);
-    }
-    check("shelf", unsafe { IsWindowVisible(g) }.as_bool(), String::new());
+    check("edit desktop", stage_on(), String::new());
     wg_remember();
     let _ = wg_handle_desktop_cmd(CMD_DESK_PRESET_POWER);
     pump(60);
@@ -219,15 +196,14 @@ pub fn widgets_selftest(pump: &dyn Fn(u64)) -> bool {
     check("a dropped widget stays where it was dropped", placed.is_some_and(|p| p.0 < at.x && p.1 < at.y && p.0 > 0), format!("{placed:?}"));
     wg_guides(&[Guide { vertical: true, at: 100, from: 0, to: 200 }]);
     check("guide line", unsafe { IsWindowVisible(WG.guides.get()[0]) }.as_bool(), String::new());
-    gallery_click(g, T_FOLD);
-    pump(60);
-    let mut rc = RECT::default();
-    let _ = unsafe { GetClientRect(g, &mut rc) };
-    check("folded", rc.bottom == s(SH_TOOLS), rc.bottom.to_string());
-    gallery_click(g, T_CANCEL);
+    let first = WG.history.borrow().cancel();
+    if let Some(b) = first {
+        wg_use_board(b);
+    }
+    wg_set_edit_mode(false);
     pump(100);
     check("cancel brings the first board back", shown().len() == BUILTIN_WIDGETS.len(), shown().len().to_string());
-    check("shelf and lines are gone", unsafe { !IsWindow(Some(g)).as_bool() } && WG.guides.get()[0].0.is_null() && !wg_is_edit_mode(), String::new());
+    check("the lines are gone", WG.guides.get()[0].0.is_null() && !wg_is_edit_mode(), String::new());
     let _ = wg_handle_desktop_cmd(CMD_DESK_PRESET_POWER);
     pump(60);
     widgets_load();

@@ -27,8 +27,8 @@ Edit Desktop:
 | `studio_layout.rs`, `studio_paint.rs` | where its parts are and what is chosen; its frame, top bar and tools |
 | `studio_library.rs`, `studio_props.rs` | the list on the left, the settings on the right |
 | `studio_shots.rs`, `studio_actions.rs` | the small pictures in its lists; clicks, styles, packages |
-| `shelf.rs`, `shelf_layout.rs`, `shelf_draw.rs` | the shelf with everything that can be added |
-| `bar_edit.rs`, `bar_shelf.rs` | arranging the taskbar with the mouse; its page on the shelf |
+| `shelf.rs`, `shelf_layout.rs` | the beginning and end of editing; the widgets that can be added |
+| `bar_edit.rs`, `bar_shelf.rs` | arranging the taskbar with the mouse; the parts that can be added to it |
 
 ## A new widget
 

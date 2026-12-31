@@ -45,6 +45,11 @@ pub(super) fn widget_palette(slot: usize, style: WidgetStyle) -> (Palette, bool)
     (pal, shadow)
 }
 
+/// Black or white, whichever reads better on the accent.
+pub fn on_accent(a: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    if 0.299 * a.r + 0.587 * a.g + 0.114 * a.b > 0.62 { crate::drawing::rgba(16, 18, 24, 1.0) } else { crate::drawing::rgba(255, 255, 255, 1.0) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

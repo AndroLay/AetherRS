@@ -29,8 +29,7 @@ use super::kit::disc;
 use super::moving::wg_is_edit_mode;
 use super::nodes::in_rf;
 use super::place::widgets_visibility;
-use super::shelf::{gallery_repaint, over_shelf, shelf_section, wg_gallery_show, wg_shelf_show};
-use super::shelf_layout::shelf_folded;
+use super::shelf::{gallery_repaint, over_shelf, shelf_section, wg_shelf_show};
 use super::stage::{edit_cursor, stage_on, stage_wnd};
 use super::state::WG;
 use super::studio_props::Focus;
@@ -251,8 +250,7 @@ pub(super) fn bar_show(b: &Setup) {
         GLOW_DIRTY.set(true);
         invalidate_pills(true, true);
         widgets_visibility();
-        // The shelf stands above the taskbar, which may be somewhere else now.
-        wg_gallery_show(!shelf_folded());
+        gallery_repaint();
     }
 }
 
@@ -377,7 +375,7 @@ pub fn bar_edit_down(pi: i32, x: i32, y: i32) -> bool {
         return true;
     }
     let c = edit_cursor();
-    let cap_h = if stage_on() { stage_wnd() } else { WG.shelf.wnd.get() };
+    let cap_h = stage_wnd();
     // SAFETY: our own window on this thread.
     unsafe { SetCapture(cap_h) };
     BAR_DOWN.set((at as i32, c));
@@ -657,7 +655,7 @@ pub fn bar_edit_menu(pi: i32, x: i32) -> bool {
         let _ = crate::lang::AppendMenuW(m, gray(!part.stays()), 3, w!("Remove from taskbar"));
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
-        let owner = WG.shelf.wnd.get();
+        let owner = stage_wnd();
         let _ = SetForegroundWindow(owner);
         let c = TrackPopupMenu(m, TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, None, owner, None).0;
         let _ = DestroyMenu(m);
