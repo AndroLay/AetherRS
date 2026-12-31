@@ -340,7 +340,7 @@ pub fn fits(all: &[Page], sec: &str, key: &str, value: &str) -> bool {
         return value.len() <= 400 && value.bytes().all(|b| b.is_ascii_lowercase() || b == b',');
     }
     let Some(it) = all.iter().flat_map(|p| &p.items).find(|i| i.sec == sec && i.key == key) else {
-        if let Some(f) = aether_schema::bar_fields::field(key).filter(|f| sec == "shell" && (f.style || f.of_part())) {
+        if let Some(f) = aether_schema::bar_fields::field(key).filter(|f| sec == "shell" && (f.style || f.of_part() || key == "digits")) {
             return f.write(f.read(value)) == value;
         }
         return sec == "shell" && matches!(value, "0" | "1") && crate::bar_plan::PARTS.iter().any(|p| !p.key.is_empty() && p.key == key);

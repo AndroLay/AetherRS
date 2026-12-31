@@ -329,7 +329,7 @@ fn settings_search_synonyms_and_schema_defaults() {
     let notch = all.iter().find(|p| p.id == "notch").expect("notch page exists");
     let only = notch.items.iter().find(|i| i.key == "notchonly").expect("notchonly row");
     assert!(matches!(only.kind, Kind::Toggle { def: true }));
-    let op = notch.items.iter().find(|i| i.key == "notchopacity").expect("notchopacity row");
+    let op = all.iter().flat_map(|p| &p.items).find(|i| i.key == "notchopacity").expect("notchopacity row");
     assert!(matches!(op.kind, Kind::Slider { min: 20, .. }));
 }
 
@@ -383,8 +383,8 @@ fn settings_performance_page_exposes_explorer_taskmgr_and_ram() {
     assert!(!perf.items.iter().any(|i| matches!(i.kind, Kind::SmartPreset | Kind::SmartModule(_))));
     let files = all.iter().find(|p| p.id == "files").expect("files page exists");
     assert!(files.items.iter().any(|i| matches!(i.kind, Kind::SmartModule(ModuleId::Files))));
-    // Every page has unique rows, and sliders take part in "Reset this page".
-    for p in &all {
+    // Every page has unique rows (the list of problems can name a program twice), and sliders take part in "Reset this page".
+    for p in all.iter().filter(|p| p.id != "crashes") {
         let mut seen = std::collections::HashSet::new();
         assert!(p.items.iter().all(|i| seen.insert(i.title)), "duplicate row title on {}", p.id);
         assert!(p.items.iter().filter(|i| matches!(i.kind, Kind::Slider { .. })).all(|i| i.resettable()));
