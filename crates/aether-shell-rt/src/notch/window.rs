@@ -670,6 +670,8 @@ pub fn notch_ensure() {
     }
     notch_sync();
     if NOTCH.shown.get() {
+        // Whether music shows by itself may just have been changed, and the next song can be far away.
+        nt_live_sync();
         let h = NT_WND.get();
         if NT_STATE.get() == NT_IDLE {
             let vis = unsafe { IsWindowVisible(h) }.as_bool();
