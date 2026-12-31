@@ -246,8 +246,7 @@ fn open_device(idx: usize) -> Opened {
 }
 
 fn camera_roll_dir() -> PathBuf {
-    let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Users\Default"));
-    home.join("Pictures").join("Camera Roll")
+    aether_core::folders::pictures().unwrap_or_else(|| PathBuf::from(r"C:\Users\Public\Pictures")).join("Camera Roll")
 }
 
 /// `WIN_20261128_14_05_09_Pro.<ext>`, the Windows Camera naming.

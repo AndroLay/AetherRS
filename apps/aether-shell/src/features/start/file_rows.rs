@@ -205,22 +205,11 @@ fn recent(folder: &str) -> Vec<(String, String, SystemTime)> {
 
 /// Where Windows really keeps the user's folders; OneDrive and the user can move them.
 fn known_folders() -> Vec<String> {
-    use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::UI::Shell::{
-        FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos, KF_FLAG_DEFAULT,
-        SHGetKnownFolderPath,
-    };
-    [FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Pictures, FOLDERID_Music, FOLDERID_Videos]
-        .iter()
-        .filter_map(|id| {
-            // SAFETY: the text ends with a NUL, is copied, and is freed once.
-            unsafe {
-                let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
-                let path = p.to_string();
-                CoTaskMemFree(Some(p.0 as *const _));
-                path.ok()
-            }
-        })
+    use aether_core::folders as f;
+    [f::desktop(), f::documents(), f::downloads(), f::pictures(), f::music(), f::videos()]
+        .into_iter()
+        .flatten()
+        .map(|p| p.to_string_lossy().into_owned())
         .collect()
 }
 

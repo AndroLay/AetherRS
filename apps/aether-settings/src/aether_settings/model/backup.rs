@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use crate::aether_settings::model::store::{install_dir, notify_shell};
 
 pub(crate) fn backup_file_path() -> PathBuf {
-    std::env::var_os("USERPROFILE")
-        .map(|u| PathBuf::from(u).join("Desktop").join("AetherRS-Backup.aether"))
+    aether_core::folders::desktop()
+        .map(|d| d.join("AetherRS-Backup.aether"))
         .unwrap_or_else(|| install_dir().join("AetherRS-Backup.aether"))
 }
 

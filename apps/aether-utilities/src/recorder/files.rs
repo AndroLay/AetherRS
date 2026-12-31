@@ -17,17 +17,7 @@ pub struct Item {
 
 /// `Documents\Sound Recordings`, the folder of the Windows app, so its recordings show too.
 pub fn folder() -> PathBuf {
-    use windows::Win32::System::Com::CoTaskMemFree;
-    use windows::Win32::UI::Shell::{FOLDERID_Documents, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
-    // SAFETY: the returned string is copied and freed.
-    let docs = unsafe {
-        SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None).ok().map(|p| {
-            let s = p.to_string().unwrap_or_default();
-            CoTaskMemFree(Some(p.0 as _));
-            PathBuf::from(s)
-        })
-    };
-    docs.filter(|p| !p.as_os_str().is_empty())
+    aether_core::folders::documents()
         .unwrap_or_else(|| PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join("Documents"))
         .join("Sound Recordings")
 }

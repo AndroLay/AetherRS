@@ -345,10 +345,7 @@ fn spawn_indexer(only: Option<Vec<PathBuf>>, again: bool, shared: Arc<Mutex<Shar
 }
 
 fn default_roots() -> Vec<PathBuf> {
-    use windows::Win32::UI::Shell::{
-        FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos, SHGetKnownFolderPath,
-        KF_FLAG_DEFAULT,
-    };
+    use aether_core::folders as f;
     let mut r: Vec<PathBuf> = Vec::new();
     let mut add = |p: PathBuf| {
         // not twice, and not inside one that is there already
@@ -358,14 +355,8 @@ fn default_roots() -> Vec<PathBuf> {
         }
     };
     // where Windows really keeps them: OneDrive moves Desktop, Documents and Pictures
-    for id in [FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Pictures, FOLDERID_Videos, FOLDERID_Music] {
-        // SAFETY: the returned string is freed with CoTaskMemFree.
-        unsafe {
-            if let Ok(p) = SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None) {
-                add(PathBuf::from(p.to_string().unwrap_or_default()));
-                windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
-            }
-        }
+    for p in [f::desktop(), f::documents(), f::downloads(), f::pictures(), f::videos(), f::music()].into_iter().flatten() {
+        add(p);
     }
     if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
         for sub in ["Desktop", "Documents", "Downloads", "Pictures", "Videos", "Music"] {

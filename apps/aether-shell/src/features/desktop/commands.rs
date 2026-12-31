@@ -1,15 +1,13 @@
 //! What can be done with the icons and the desktop: the menu of an icon with the entries of Windows and other programs
 //! (`foreign_menu`), paste, new, open.
 
-use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::time::Instant;
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IDataObject};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IDataObject};
 use windows::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
 use windows::Win32::UI::Shell::{
     CLSID_NewMenu, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, FOLDERID_Desktop, IContextMenu, IContextMenu2,
-    IContextMenu3, ILFree, IShellExtInit, KF_FLAG_DEFAULT, SHEmptyRecycleBinW, SHGetKnownFolderIDList,
-    SHGetKnownFolderPath,
+    IContextMenu3, ILFree, IShellExtInit, SHEmptyRecycleBinW, SHGetKnownFolderIDList,
 };
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::core::PCSTR;
@@ -265,16 +263,7 @@ pub fn desk_create_shortcut_wizard() {
 }
 
 pub(super) fn open_desktop_terminal() {
-    let desktop_dir = unsafe {
-        SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None)
-            .ok()
-            .map(|p| {
-                let s = p.to_string().unwrap_or_default();
-                CoTaskMemFree(Some(p.0 as *const c_void));
-                s
-            })
-            .unwrap_or_default()
-    };
+    let desktop_dir = user_desktop_dir();
     let dir_arg = if desktop_dir.is_empty() { ".".to_string() } else { desktop_dir };
     let _ = aether_shell_core::programs::terminal_shell::open_external(None, &dir_arg);
 }

@@ -5,8 +5,8 @@ use std::ffi::c_void;
 use std::mem::zeroed;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_PublicDesktop, IEnumIDList, ILFree, IShellFolder, KF_FLAG_DEFAULT, SHGDNF,
-    SHGetDesktopFolder, SHGetKnownFolderPath, StrCmpLogicalW, StrRetToStrW,
+    FOLDERID_Desktop, FOLDERID_PublicDesktop, IEnumIDList, ILFree, IShellFolder, SHGDNF,
+    SHGetDesktopFolder, StrCmpLogicalW, StrRetToStrW,
 };
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use aether_core::few::SortFew;
@@ -49,26 +49,11 @@ pub(super) fn display_name(sf: &IShellFolder, pidl: *const ITEMIDLIST, flags: u3
 }
 
 fn known_folder_path(id: &GUID) -> Option<String> {
-    // SAFETY: the string is freed with CoTaskMemFree.
-    unsafe {
-        let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok()?;
-        let s = from_pcwstr(p.0);
-        CoTaskMemFree(Some(p.0 as *const c_void));
-        (!s.is_empty()).then_some(s)
-    }
+    aether_core::folders::known(id).map(|p| p.to_string_lossy().into_owned())
 }
 
 pub(super) fn user_desktop_dir() -> String {
-    unsafe {
-        SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None)
-            .ok()
-            .map(|p| {
-                let s = p.to_string().unwrap_or_default();
-                CoTaskMemFree(Some(p.0 as *const c_void));
-                s
-            })
-            .unwrap_or_default()
-    }
+    aether_core::folders::text(aether_core::folders::desktop())
 }
 
 fn desktop_dirs() -> Vec<String> {

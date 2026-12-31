@@ -150,28 +150,18 @@ fn in_the_cloud(m: &std::fs::Metadata) -> bool {
 
 /// The user's own folders, where they really are: OneDrive and Windows can move them.
 pub fn default_personal_folders() -> Vec<BackupFolder> {
-    use windows::Win32::UI::Shell::{
-        FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
-    };
+    use aether_core::folders as f;
     let all = [
-        (FOLDERID_Desktop, "Desktop", true),
-        (FOLDERID_Documents, "Documents", true),
-        (FOLDERID_Pictures, "Pictures", true),
-        (FOLDERID_Music, "Music", false),
-        (FOLDERID_Videos, "Videos", false),
-        (FOLDERID_Downloads, "Downloads", false),
+        (f::desktop(), "Desktop", true),
+        (f::documents(), "Documents", true),
+        (f::pictures(), "Pictures", true),
+        (f::music(), "Music", false),
+        (f::videos(), "Videos", false),
+        (f::downloads(), "Downloads", false),
     ];
     let mut out: Vec<BackupFolder> = Vec::new();
-    for (id, name, checked) in all {
-        // SAFETY: the text is copied and given back.
-        let path = unsafe {
-            SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None).ok().and_then(|p| {
-                let s = p.to_string().ok();
-                windows::Win32::System::Com::CoTaskMemFree(Some(p.0.cast()));
-                s
-            })
-        };
-        if let Some(path) = path.map(PathBuf::from).filter(|p| p.is_dir()) {
+    for (path, name, checked) in all {
+        if let Some(path) = path.filter(|p| p.is_dir()) {
             out.push(BackupFolder { name: name.into(), ..BackupFolder::of(path, checked) });
         }
     }

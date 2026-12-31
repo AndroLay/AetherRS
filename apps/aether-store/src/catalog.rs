@@ -8,7 +8,7 @@ use aether_core::few::SortFew;
 use aether_core::crypto::{has_embedded_keys, verify_envelope, SigEnvelope};
 use aether_core::ini::IniStore;
 use aether_core::lang::tr;
-use aether_http::{https_get, GetResult};
+use aether_http::{https_get_url, GetResult};
 use aether_json::Json;
 use aether_pack::manifest::{is_valid_pack_id, PackCategory, PackManifest};
 use aether_schema::bar_fields::FIELDS;
@@ -756,12 +756,13 @@ fn fetch_signed_github_file(
     ts_key: &str,
 ) -> SyncStatus {
     let ua = concat!("AetherRS-Store/", env!("CARGO_PKG_VERSION"));
+    let at = |path: &str| format!("https://raw.githubusercontent.com{path}");
     let prev_etag = fs::read_to_string(etag_file).ok().map(|s| s.trim().to_string());
-    match https_get(ua, "raw.githubusercontent.com", 443, url_path, prev_etag.as_deref(), &[], 2 * 1024 * 1024) {
+    match https_get_url(ua, &at(url_path), prev_etag.as_deref(), 2 * 1024 * 1024) {
         Ok(GetResult::NotModified) if json_file.is_file() => SyncStatus::Synced,
         // Something that can't be read must not take the place of the list of before.
         Ok(GetResult::Ok { body, etag }) if std::str::from_utf8(&body).is_ok_and(|t| Json::parse(t).is_ok()) => {
-            let sig_opt = match https_get(ua, "raw.githubusercontent.com", 443, sig_path, None, &[], 4096) {
+            let sig_opt = match https_get_url(ua, &at(sig_path), None, 4096) {
                 Ok(GetResult::Ok { body: sb, .. }) => String::from_utf8(sb).ok(),
                 _ => None,
             };

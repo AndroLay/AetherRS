@@ -378,7 +378,7 @@ pub fn run_action(a: Act) -> String {
                     "mono_audio" => wp::toggle_mono_audio(),
                     "cursor_size" => wp::cycle_cursor_size(),
                     "captures" => {
-                        let p = std::env::var("USERPROFILE").map(|u| format!("{u}\\Videos\\Captures")).unwrap_or_default();
+                        let p = wp::captures_folder();
                         if !p.is_empty() {
                             let _ = std::fs::create_dir_all(&p);
                             open(&p);

@@ -196,11 +196,13 @@ pub fn hags_status() -> &'static str {
     }
 }
 
+/// `Videos\Captures`, empty when Windows doesn't know the folder.
+pub fn captures_folder() -> String {
+    aether_core::folders::text(aether_core::folders::videos().map(|v| v.join("Captures")))
+}
+
 pub fn captures_folder_summary() -> String {
-    let p = std::env::var("USERPROFILE")
-        .map(|u| format!("{u}\\Videos\\Captures"))
-        .unwrap_or_else(|_| "Videos\\Captures".into());
-    format!("Default folder: {p}")
+    format!("Default folder: {}", captures_folder())
 }
 
 // ---- Bluetooth & Devices: AutoPlay & USB (Batch 3) ----

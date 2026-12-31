@@ -79,14 +79,7 @@ pub(super) fn photo_folder() -> String {
 }
 
 pub(super) fn known_folder(id: &windows::core::GUID) -> String {
-    use windows::Win32::UI::Shell::{SHGetKnownFolderPath, KF_FLAG_DEFAULT};
-    // SAFETY: the returned string is copied, then freed.
-    unsafe {
-        let Ok(p) = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) else { return String::new() };
-        let s = p.to_string().unwrap_or_default();
-        windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const c_void));
-        s
-    }
+    aether_core::folders::text(aether_core::folders::known(id))
 }
 
 /// Pick another picture (never the same one twice in a row) and load it through the shell's thumbnail service,

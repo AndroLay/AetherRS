@@ -8,6 +8,7 @@ description = "Layer 1 shell IPC, system policy/services, snapshots, and RPC bri
 
 [dependencies]
 aether-core = { path = "../aether-core" }
+aether-http = { path = "../aether-http" }
 aether-ical = { path = "../aether-ical" }
 aether-index = { path = "../aether-index" }
 aether-json = { path = "../aether-json" }

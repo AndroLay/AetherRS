@@ -4,9 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Thin RAII WinHttp HTTPS client shared by AetherRS Store, Settings Updater, and shell network modules"
+description = "The one HTTP client of AetherRS, on WinHTTP, which is loaded at first use"
 
 [dependencies]
 aether-core = { path = "../aether-core" }
-windows = { version = "0.61", features = ["Win32_Networking_WinHttp"] }
+windows = { version = "0.61", features = ["Win32_Foundation"] }
 windows-core = "0.61"

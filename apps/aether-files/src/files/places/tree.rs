@@ -10,8 +10,7 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{
     FOLDERID_ComputerFolder, FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music,
     FOLDERID_NetworkFolder, FOLDERID_Pictures, FOLDERID_RecycleBinFolder, FOLDERID_Videos, IEnumIDList, ILCombine,
-    ILGetSize, IShellFolder, KF_FLAG_DEFAULT, SHBindToObject, SHCONTF_FOLDERS, SHGDN_NORMAL, SHGetKnownFolderIDList,
-    SHGetKnownFolderPath, StrRetToStrW,
+    ILGetSize, IShellFolder, SHBindToObject, SHCONTF_FOLDERS, SHGDN_NORMAL, SHGetKnownFolderIDList, StrRetToStrW,
 };
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::core::{GUID, PCWSTR, PWSTR};
@@ -78,10 +77,7 @@ fn pidl_fs_path(pidl: *const ITEMIDLIST) -> Option<String> {
 }
 
 fn known_folder_path(id: &GUID) -> Option<String> {
-    let p = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
-    let s = unsafe { p.to_string() }.ok();
-    unsafe { CoTaskMemFree(Some(p.0 as *const c_void)) };
-    s.filter(|v| !v.is_empty() && Path::new(v).is_dir())
+    aether_core::folders::known(id).filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned())
 }
 
 fn known_folder_pidl_bytes(id: &GUID) -> Option<Vec<u8>> {

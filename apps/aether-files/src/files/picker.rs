@@ -288,7 +288,7 @@ fn start_folder(h: HWND) -> String {
             }
         }
     }
-    profile.join("Downloads").to_string_lossy().into_owned()
+    aether_core::folders::downloads().unwrap_or_else(|| profile.join("Downloads")).to_string_lossy().into_owned()
 }
 
 /// Whether the app's filter allows this file. Folders are always shown by the caller.

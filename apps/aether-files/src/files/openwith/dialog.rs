@@ -597,7 +597,7 @@ fn dlg_trigger_action(action: i32) {
             });
         }
         Choice::PickFile(dlg_hwnd, scale) => {
-            let downloads = std::env::var("USERPROFILE").ok().map(|u| format!(r"{u}\Downloads"));
+            let downloads = aether_core::folders::downloads().map(|p| p.to_string_lossy().into_owned());
             let Some(path) = pick_path(dlg_hwnd, "Choose the file to open", None, downloads.as_deref()) else { return };
             let (file_name, ext_label) = file_labels(&path);
             let (apps, icons, default_idx) = load_apps(&path, &ext_label, scale);

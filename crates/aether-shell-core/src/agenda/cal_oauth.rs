@@ -14,24 +14,10 @@ use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use std::cell::Cell;
 use aether_ical::{CalDate, CalEvent};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::HMODULE;
 
-use crate::sync::SyncCell;
 use crate::wide::{pcw, to_wide_z};
-
-static G_WINHTTP: SyncCell<Cell<HMODULE>> = SyncCell::new(Cell::new(HMODULE(std::ptr::null_mut())));
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpOpen", fn winhttp_open(agent: PCWSTR, access: u32, proxy: PCWSTR, bypass: PCWSTR, flags: u32) -> *mut c_void, std::ptr::null_mut());
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpSetTimeouts", fn winhttp_set_timeouts(h: *mut c_void, resolve: i32, connect: i32, send: i32, recv: i32) -> i32, 0);
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpConnect", fn winhttp_connect(h: *mut c_void, server: PCWSTR, port: u16, reserved: u32) -> *mut c_void, std::ptr::null_mut());
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpOpenRequest", fn winhttp_open_request(h: *mut c_void, verb: PCWSTR, obj: PCWSTR, version: PCWSTR, referrer: PCWSTR, accept: *const PCWSTR, flags: u32) -> *mut c_void, std::ptr::null_mut());
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpSendRequest", fn winhttp_send_request(h: *mut c_void, headers: PCWSTR, hlen: u32, opt: *const c_void, optlen: u32, total: u32, ctx: usize) -> i32, 0);
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpReceiveResponse", fn winhttp_receive_response(h: *mut c_void, reserved: *mut c_void) -> i32, 0);
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpQueryHeaders", fn winhttp_query_headers(h: *mut c_void, info: u32, name: PCWSTR, buf: *mut c_void, len: *mut u32, index: *mut u32) -> i32, 0);
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpReadData", fn winhttp_read_data(h: *mut c_void, buf: *mut c_void, n: u32, read: *mut u32) -> i32, 0);
-crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpCloseHandle", fn winhttp_close(h: *mut c_void) -> i32, 0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalProvider {
@@ -627,107 +613,17 @@ fn winhttp_request(method: &str, url: &str, headers: &str, body_opt: Option<&[u8
 
 /// The status of the answer, and what it says.
 fn request(method: &str, url: &str, headers: &str, body_opt: Option<&[u8]>) -> Option<(u32, String)> {
-    const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
-    const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
-    const MAX_RESP_BYTES: usize = 2 * 1024 * 1024;
-
-    let (secure, rest) = if let Some(r) = url.strip_prefix("https://") {
-        (true, r)
-    } else if let Some(r) = url.strip_prefix("http://") {
-        (false, r)
-    } else {
-        return None;
+    let ask = aether_http::Ask {
+        agent: "AetherRS/0.3",
+        verb: method,
+        headers,
+        body: body_opt.unwrap_or(&[]),
+        wait: [6000, 6000, 10000, 15000],
+        most: 2 * 1024 * 1024,
+        ..aether_http::Ask::get(url)
     };
-    let (authority, path) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, "/"),
-    };
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) => match p.parse::<u16>() {
-            Ok(port) => (h, port),
-            Err(_) => (authority, if secure { 443 } else { 80 }),
-        },
-        None => (authority, if secure { 443 } else { 80 }),
-    };
-    if host.is_empty() {
-        return None;
-    }
-
-    unsafe {
-        let h_sess = winhttp_open(
-            w!("AetherRS/0.3"),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        );
-        if h_sess.is_null() {
-            return None;
-        }
-        let _ = winhttp_set_timeouts(h_sess, 6000, 6000, 10000, 15000);
-        let host_w = to_wide_z(host);
-        let h_conn = winhttp_connect(h_sess, pcw(&host_w), port, 0);
-        if h_conn.is_null() {
-            winhttp_close(h_sess);
-            return None;
-        }
-        let meth_w = to_wide_z(method);
-        let path_w = to_wide_z(path);
-        let flags = if secure { WINHTTP_FLAG_SECURE } else { 0 };
-        let h_req = winhttp_open_request(
-            h_conn,
-            pcw(&meth_w),
-            pcw(&path_w),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            std::ptr::null(),
-            flags,
-        );
-        if h_req.is_null() {
-            winhttp_close(h_conn);
-            winhttp_close(h_sess);
-            return None;
-        }
-        let hdr_w = if headers.is_empty() { Vec::new() } else { to_wide_z(headers) };
-        let (hdr_ptr, hdr_len) = if hdr_w.is_empty() {
-            (PCWSTR::null(), 0u32)
-        } else {
-            (pcw(&hdr_w), (hdr_w.len() - 1) as u32)
-        };
-        let (opt_ptr, opt_len) = match body_opt {
-            Some(b) if !b.is_empty() => (b.as_ptr() as *const c_void, b.len() as u32),
-            _ => (std::ptr::null(), 0u32),
-        };
-        let mut resp = Vec::new();
-        let ok = winhttp_send_request(h_req, hdr_ptr, hdr_len, opt_ptr, opt_len, opt_len, 0) != 0
-            && winhttp_receive_response(h_req, std::ptr::null_mut()) != 0;
-        let mut status = 0u32;
-        if ok {
-            // WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER
-            let mut len = 4u32;
-            winhttp_query_headers(h_req, 19 | 0x2000_0000, PCWSTR::null(), (&mut status as *mut u32).cast(), &mut len, std::ptr::null_mut());
-            let mut buf = [0u8; 8192];
-            loop {
-                let mut got = 0u32;
-                if winhttp_read_data(h_req, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut got) == 0
-                    || got == 0
-                {
-                    break;
-                }
-                if resp.len().saturating_add(got as usize) > MAX_RESP_BYTES {
-                    break;
-                }
-                resp.extend_from_slice(&buf[..got as usize]);
-            }
-        }
-        winhttp_close(h_req);
-        winhttp_close(h_conn);
-        winhttp_close(h_sess);
-        if !ok {
-            return None;
-        }
-        String::from_utf8(resp).ok().map(|b| (status, b))
-    }
+    let a = ask.send().ok()?;
+    String::from_utf8(a.body).ok().map(|b| (a.status, b))
 }
 
 // ---------------------------------------------------------------- Minimal Safe JSON Helpers

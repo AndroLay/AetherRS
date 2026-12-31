@@ -60,4 +60,3 @@ pub mod volume;
 pub mod widgets;
 pub mod win;
 pub mod window_identity;
-pub mod winhttp;

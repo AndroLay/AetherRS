@@ -687,7 +687,9 @@ fn scan_dir_images(
 
 /// Scan Pictures (incl. OneDrive Pictures, Screenshots, Camera Roll), Downloads, Desktop, and custom folders.
 pub fn scan_gallery_folders(extra_folders: &[String]) -> Vec<GalleryItem> {
-    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    // Where Windows has them now, and below also where they were before OneDrive or the user moved them.
+    use aether_core::folders as f;
+    let mut roots: Vec<std::path::PathBuf> = [f::pictures(), f::downloads(), f::desktop()].into_iter().flatten().collect();
     if let Some(home) = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from) {
         for rel in [
             "Pictures",

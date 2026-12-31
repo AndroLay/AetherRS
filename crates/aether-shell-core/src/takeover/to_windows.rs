@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 
 use windows::core::{w, Interface, HSTRING, PCWSTR};
 use windows::Win32::Foundation::CloseHandle;
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
 use windows::Win32::UI::Controls::{
     TASKDIALOGCONFIG, TASKDIALOG_BUTTON, TDCBF_CANCEL_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_USE_COMMAND_LINKS,
 };
 use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DEFAULT,
+    FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, ShellLink,
 };
 
 use crate::lang::tr;
@@ -154,14 +154,8 @@ fn make_shortcuts() {
     let file = format!("{}.lnk", tr("Back to AetherRS").replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], ""));
     let mut made = Vec::new();
     for id in [&FOLDERID_Desktop, &FOLDERID_Programs] {
-        // SAFETY: the text belongs to us after the call and is freed once.
-        let dir = unsafe {
-            let Ok(p) = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) else { continue };
-            let s = p.to_string().unwrap_or_default();
-            CoTaskMemFree(Some(p.0 as *const _));
-            s
-        };
-        let lnk = Path::new(&dir).join(&file);
+        let Some(dir) = aether_core::folders::known(id) else { continue };
+        let lnk = dir.join(&file);
         match shortcut(&lnk, &boot) {
             Ok(()) => made.push(lnk.to_string_lossy().into_owned()),
             Err(e) => log(&format!("Back to AetherRS: the shortcut could not be made: {e}")),

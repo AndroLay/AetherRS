@@ -266,84 +266,18 @@ pub fn parse_nominatim_place(body: &str) -> Option<(String, String)> {
     Some((name, region))
 }
 
-/// Lightweight one-shot HTTPS reverse geocode via WinHTTP (4 s timeout, <= 32 KiB).
-/// Only called after Windows Location itself returned real coordinates.
+/// The name of the place at these coordinates. Only called after Windows Location itself returned real coordinates.
 fn reverse_geocode(lat: f32, lon: f32) -> Option<(String, String)> {
-    use windows::core::PCWSTR;
-    use windows::Win32::Networking::WinHttp::{
-        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData,
-        WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
-        WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+    let url = format!(
+        "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={lat:.4}&lon={lon:.4}&zoom=14&addressdetails=1&accept-language=en"
+    );
+    let ask = aether_http::Ask {
+        agent: "AetherRS/0.7 (+https://github.com/AndroLay/AetherRS)",
+        wait: [2500, 2500, 4000, 4000],
+        most: 32 * 1024,
+        ..aether_http::Ask::get(&url)
     };
-    struct H(*mut std::ffi::c_void);
-    impl Drop for H {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                // SAFETY: closes the WinHTTP handle owned by this guard.
-                unsafe { let _ = WinHttpCloseHandle(self.0); }
-            }
-        }
-    }
-    let agent = crate::wide::to_wide_z("AetherRS/0.7 (+https://github.com/AndroLay/AetherRS)");
-    let host = crate::wide::to_wide_z("nominatim.openstreetmap.org");
-    let verb = crate::wide::to_wide_z("GET");
-    let path = crate::wide::to_wide_z(&format!(
-        "/reverse?format=jsonv2&lat={lat:.4}&lon={lon:.4}&zoom=14&addressdetails=1&accept-language=en"
-    ));
-    // SAFETY: valid wide strings and owned WinHTTP handles closed via RAII.
-    unsafe {
-        let ses = H(WinHttpOpen(crate::wide::pcw(&agent), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0));
-        if ses.0.is_null() {
-            return None;
-        }
-        let _ = WinHttpSetTimeouts(ses.0, 2500, 2500, 4000, 4000);
-        let con = H(WinHttpConnect(ses.0, crate::wide::pcw(&host), 443, 0));
-        if con.0.is_null() {
-            return None;
-        }
-        let req = H(WinHttpOpenRequest(con.0, crate::wide::pcw(&verb), crate::wide::pcw(&path), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE));
-        if req.0.is_null() {
-            return None;
-        }
-        if WinHttpSendRequest(req.0, None, None, 0, 0, 0).is_err() || WinHttpReceiveResponse(req.0, std::ptr::null_mut()).is_err() {
-            return None;
-        }
-        let (mut status, mut sz) = (0u32, 4u32);
-        if WinHttpQueryHeaders(
-            req.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some((&raw mut status).cast()),
-            &mut sz,
-            std::ptr::null_mut(),
-        )
-        .is_err()
-            || status != 200
-        {
-            return None;
-        }
-        let mut out = Vec::new();
-        loop {
-            let mut avail = 0u32;
-            if WinHttpQueryDataAvailable(req.0, &mut avail).is_err() || avail == 0 {
-                break;
-            }
-            let take = (avail as usize).min(32 * 1024 - out.len());
-            if take == 0 {
-                break;
-            }
-            let start = out.len();
-            out.resize(start + take, 0);
-            let mut got = 0u32;
-            if WinHttpReadData(req.0, out[start..].as_mut_ptr().cast(), take as u32, &mut got).is_err() || got == 0 {
-                out.truncate(start);
-                break;
-            }
-            out.truncate(start + got as usize);
-        }
-        let text = String::from_utf8(out).ok()?;
-        parse_nominatim_place(&text)
-    }
+    parse_nominatim_place(&ask.text()?)
 }
 
 /// Look where the PC is and remember it. Takes up to some 15 seconds: not for a window's thread.

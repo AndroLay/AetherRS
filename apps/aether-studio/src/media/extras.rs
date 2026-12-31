@@ -335,6 +335,10 @@ pub fn scan_library_with_folders(extra: &[String]) -> (Vec<String>, Vec<(String,
     let mut out = Vec::new();
     let mut seen_paths = std::collections::HashSet::new();
     let mut roots: Vec<PathBuf> = Vec::new();
+    {
+        use aether_core::folders as f;
+        roots.extend([f::videos(), f::music(), f::downloads()].into_iter().flatten());
+    }
     if let Some(home) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
         roots.push(home.join("Videos"));
         roots.push(home.join("Music"));

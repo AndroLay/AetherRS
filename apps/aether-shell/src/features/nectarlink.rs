@@ -19,9 +19,9 @@ const WH_REDIRECT_POLICY_NEVER: u32 = 0;
 /// WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER
 const WH_QUERY_STATUS_NUMBER: u32 = 19 | 0x2000_0000;
 
-use aether_shell_rt::winhttp::{winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_query_headers, winhttp_read_data, winhttp_receive_response, winhttp_send_request, winhttp_set_option, winhttp_set_timeouts};
+use aether_http::raw::{winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_query_headers, winhttp_read_data, winhttp_receive_response, winhttp_send_request, winhttp_set_option, winhttp_set_timeouts};
 
-// One more call than `aether_shell_rt::winhttp` offers.
+// One more call than `aether_http::raw` offers.
 static G_WINHTTP: SyncCell<Cell<HMODULE>> = SyncCell::new(Cell::new(HMODULE(std::ptr::null_mut())));
 crate::w12_lazy!(G_WINHTTP, "winhttp.dll", "WinHttpQueryDataAvailable", fn winhttp_query_data_available(h: *mut c_void, avail: *mut u32) -> i32, 0);
 

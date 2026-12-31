@@ -2,10 +2,8 @@
 //! Whether a setup may be started is decided by `may_start` alone, which downloads nothing and changes nothing.
 
 
-use windows::core::PCWSTR;
 
 use crate::os::open;
-use crate::wide::to_wide_z;
 
 fn parse_semver(s: &str) -> Option<(u32, u32, u32)> {
     let trimmed = s.trim().trim_start_matches(['v', 'V']);
@@ -29,28 +27,13 @@ fn extract_json_tag_name(body: &str) -> Option<String> {
     (!tag.is_empty()).then(|| tag.to_string())
 }
 
-#[link(name = "urlmon")]
-extern "system" {
-    fn URLDownloadToFileW(
-        caller: *mut std::ffi::c_void,
-        sz_url: *const u16,
-        sz_filename: *const u16,
-        dw_reserved: u32,
-        lpfn_cb: *mut std::ffi::c_void,
-    ) -> i32;
-}
-
-/// One file from the internet to `dst`.
-fn fetch(url: &str, dst: &std::path::Path) -> Result<(), String> {
-    let _ = std::fs::remove_file(dst);
-    let (url_w, dst_w) = (to_wide_z(url), to_wide_z(&dst.to_string_lossy()));
-    // SAFETY: NUL-terminated UTF-16 strings live for the duration of the call.
-    let hr = unsafe { URLDownloadToFileW(std::ptr::null_mut(), url_w.as_ptr(), dst_w.as_ptr(), 0, std::ptr::null_mut()) };
-    if hr != 0 || !dst.is_file() {
-        let _ = std::fs::remove_file(dst);
-        return Err(format!("Failed to download {url} (0x{hr:08X})"));
+/// One file of a release, at most `most` bytes.
+fn fetch(url: &str, most: usize) -> Result<Vec<u8>, String> {
+    match aether_http::https_get_url(concat!("AetherRS/", env!("CARGO_PKG_VERSION")), url, None, most)? {
+        aether_http::GetResult::Ok { body, .. } => Ok(body),
+        aether_http::GetResult::HttpStatus(code) => Err(format!("Failed to download {url} ({code})")),
+        aether_http::GetResult::NotModified => Err(format!("Failed to download {url}")),
     }
-    Ok(())
 }
 
 /// Does `SHA256SUMS.txt` name this file with exactly this content?
@@ -109,23 +92,16 @@ pub fn download_and_launch_update(tag: &str, silent: bool) -> Result<String, Str
     }
     let from = format!("https://github.com/AndroLay/AetherRS/releases/download/{tag}");
     let dst = std::env::temp_dir().join(format!("AetherRS-Update-{tag}.exe"));
-    fetch(&format!("{from}/AetherRS-Setup.exe"), &dst)?;
-    let small = |name: &str, end: &str| {
-        let to = dst.with_extension(end);
-        let got = fetch(&format!("{from}/{name}"), &to).ok().and_then(|()| std::fs::read(&to).ok());
-        let _ = std::fs::remove_file(&to);
-        got
-    };
-    let sums = small("SHA256SUMS.txt", "sha256");
-    let signature = small("SHA256SUMS.sig", "sig").and_then(|b| String::from_utf8(b).ok());
-    let setup = std::fs::read(&dst).unwrap_or_default();
+    let setup = fetch(&format!("{from}/AetherRS-Setup.exe"), 64 * 1024 * 1024)?;
+    let sums = fetch(&format!("{from}/SHA256SUMS.txt"), 64 * 1024).ok();
+    let signature = fetch(&format!("{from}/SHA256SUMS.sig"), 64 * 1024).ok().and_then(|b| String::from_utf8(b).ok());
 
     let ini = crate::ini::IniStore::new();
     let newest_seen = ini.get("updates", "last_published_at").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
     let release = Release { setup: &setup, sums: sums.as_deref(), signature: signature.as_deref() };
-    let signed_at = may_start(tag, &release, newest_seen, &[]).inspect_err(|_| {
-        let _ = std::fs::remove_file(&dst);
-    })?;
+    let signed_at = may_start(tag, &release, newest_seen, &[])?;
+    // Only a setup that was checked gets to the disk.
+    std::fs::write(&dst, &setup).map_err(|e| format!("Failed to save {}: {e}", dst.display()))?;
     if let Some(at) = signed_at {
         let _ = ini.set("updates", "last_published_at", &at.to_string());
     }
@@ -138,91 +114,12 @@ pub fn download_and_launch_update(tag: &str, silent: bool) -> Result<String, Str
 }
 
 fn fetch_latest_github_tag() -> Option<String> {
-    use windows::Win32::Networking::WinHttp::{
-        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-        WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
+    let ask = aether_http::Ask {
+        headers: "Accept: application/vnd.github+json\r\n",
+        wait: [4000; 4],
+        ..aether_http::Ask::get("https://api.github.com/repos/AndroLay/AetherRS/releases/latest")
     };
-
-    const MAX_BYTES: usize = 32 * 1024;
-    let cur = env!("CARGO_PKG_VERSION");
-    let ua = crate::wide::to_wide_z(&format!("AetherRS/{cur}"));
-    let host = crate::wide::to_wide_z("api.github.com");
-    let path = crate::wide::to_wide_z("/repos/AndroLay/AetherRS/releases/latest");
-    let verb = crate::wide::to_wide_z("GET");
-    let hdr = crate::wide::to_wide_z("Accept: application/vnd.github+json\r\n");
-
-    let mut body = Vec::with_capacity(4096);
-    let ok = unsafe {
-        let sess = WinHttpOpen(
-            crate::wide::pcw(&ua),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        );
-        if sess.is_null() {
-            false
-        } else {
-            let _ = WinHttpSetTimeouts(sess, 4000, 4000, 4000, 4000);
-            let conn = WinHttpConnect(sess, crate::wide::pcw(&host), 443, 0);
-            let mut got = false;
-            if !conn.is_null() {
-                let req = WinHttpOpenRequest(
-                    conn,
-                    crate::wide::pcw(&verb),
-                    crate::wide::pcw(&path),
-                    PCWSTR::null(),
-                    PCWSTR::null(),
-                    std::ptr::null(),
-                    WINHTTP_FLAG_SECURE,
-                );
-                if !req.is_null() {
-                    let sent = WinHttpSendRequest(
-                        req,
-                        Some(&hdr[..hdr.len() - 1]),
-                        None,
-                        0,
-                        0,
-                        0,
-                    )
-                    .is_ok();
-                    if sent && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok() {
-                        got = true;
-                        loop {
-                            let mut avail: u32 = 0;
-                            if WinHttpQueryDataAvailable(req, &mut avail).is_err() || avail == 0 {
-                                break;
-                            }
-                            let to_read = (avail as usize).min(MAX_BYTES.saturating_sub(body.len()));
-                            if to_read == 0 {
-                                break;
-                            }
-                            let start = body.len();
-                            body.resize(start + to_read, 0);
-                            let mut read: u32 = 0;
-                            if WinHttpReadData(req, body[start..].as_mut_ptr() as *mut _, to_read as u32, &mut read).is_err() {
-                                body.truncate(start);
-                                break;
-                            }
-                            body.truncate(start + read as usize);
-                            if read == 0 || body.len() >= MAX_BYTES {
-                                break;
-                            }
-                        }
-                    }
-                    let _ = WinHttpCloseHandle(req);
-                }
-                let _ = WinHttpCloseHandle(conn);
-            }
-            let _ = WinHttpCloseHandle(sess);
-            got
-        }
-    };
-    if !ok || body.is_empty() {
-        return None;
-    }
-    extract_json_tag_name(&String::from_utf8_lossy(&body))
+    extract_json_tag_name(&ask.text()?)
 }
 
 /// Is it time to look again? Twice a day.

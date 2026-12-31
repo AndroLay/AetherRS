@@ -18,11 +18,9 @@ use windows::Win32::Foundation::{HANDLE, HWND, WAIT_OBJECT_0, WAIT_TIMEOUT};
 use windows::Win32::Storage::FileSystem::{
     FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE,
 };
-use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{WaitForMultipleObjects, INFINITE};
 use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
-use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
 
 use aether_core::background::{Background, Stop};
 
@@ -52,16 +50,6 @@ thread_local! {
 
 fn put<T>(m: &Mutex<T>, v: T) {
     *m.lock().unwrap_or_else(|e| e.into_inner()) = v;
-}
-
-fn folder() -> Option<PathBuf> {
-    // SAFETY: the string is freed after it was copied.
-    unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KNOWN_FOLDER_FLAG(0), None).ok()?;
-        let s = p.to_string().ok();
-        CoTaskMemFree(Some(p.0 as _));
-        s.map(PathBuf::from)
-    }
 }
 
 /// Tells when something in a folder changes.
@@ -207,7 +195,7 @@ fn watch_steam(stop: &Stop) {
 }
 
 fn watch(stop: &Stop) {
-    let Some(dir) = folder() else { return };
+    let Some(dir) = aether_core::folders::downloads() else { return };
     let w = crate::wide::to_wide_z(&dir.to_string_lossy());
     // SAFETY: the path lives for the call; `Changes` closes the handle.
     let Ok(h) = (unsafe { FindFirstChangeNotificationW(PCWSTR(w.as_ptr()), false, FILE_NOTIFY_CHANGE_FILE_NAME) }) else {
@@ -484,7 +472,7 @@ fn age(t: std::time::SystemTime) -> String {
 /// Read the newest finished files in the background; the notch is drawn again when they are known.
 pub fn look_finished() {
     aether_core::background::aside("downloads-done", || {
-        let Some(dir) = folder() else { return };
+        let Some(dir) = aether_core::folders::downloads() else { return };
         let Ok(rd) = std::fs::read_dir(&dir) else { return };
         let dismissed: Vec<String> = DISMISSED.lock().map(|g| g.clone()).unwrap_or_default();
         let mut all: Vec<(std::time::SystemTime, String, u64)> = rd
@@ -519,7 +507,7 @@ fn show_file(p: &std::path::Path) {
 }
 
 pub fn open_finished(i: usize, show: bool) {
-    let (Some(dir), Some(d)) = (folder(), finished().into_iter().nth(i)) else { return };
+    let (Some(dir), Some(d)) = (aether_core::folders::downloads(), finished().into_iter().nth(i)) else { return };
     let p = dir.join(&d.name);
     if show {
         show_file(&p);
@@ -530,7 +518,7 @@ pub fn open_finished(i: usize, show: bool) {
 
 pub fn show_running(i: usize) {
     let Some(r) = running().0.into_iter().nth(i) else { return };
-    match folder().filter(|_| !r.file.is_empty()) {
+    match aether_core::folders::downloads().filter(|_| !r.file.is_empty()) {
         Some(d) => show_file(&d.join(&r.file)),
         None if r.source == "Steam" => super::hooks::start_aside("steam://open/downloads", None, None),
         None => {}
@@ -550,7 +538,7 @@ pub fn sample() {
 }
 
 pub fn open_folder() {
-    if let Some(d) = folder() {
+    if let Some(d) = aether_core::folders::downloads() {
         super::hooks::open_folder_window(&d.to_string_lossy());
     }
 }

@@ -15,12 +15,11 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute,
 };
 use windows::Win32::Media::MediaFoundation::*;
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI, SetThreadDpiAwarenessContext,
 };
-use windows::Win32::UI::Shell::{FOLDERID_Videos, KNOWN_FOLDER_FLAG, SHGetKnownFolderPath};
 use aether_core::canvas::{Canvas, Color as CColor, Font as CFont, Rect as CRect};
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::win::HI;
@@ -531,14 +530,7 @@ fn output_paths() -> Vec<PathBuf> {
         st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond
     );
     let mut dirs: Vec<PathBuf> = Vec::new();
-    unsafe {
-        if let Ok(p) = SHGetKnownFolderPath(&FOLDERID_Videos, KNOWN_FOLDER_FLAG(0), None) {
-            if let Ok(s) = p.to_string() {
-                dirs.push(PathBuf::from(s).join("Screen Recordings"));
-            }
-            CoTaskMemFree(Some(p.0 as *const c_void));
-        }
-    }
+    dirs.extend(aether_core::folders::videos().map(|d| d.join("Screen Recordings")));
     if let Ok(la) = std::env::var("LOCALAPPDATA") {
         dirs.push(PathBuf::from(la).join("AetherRS").join("Recordings"));
     }

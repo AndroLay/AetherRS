@@ -5,18 +5,11 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::Networking::WinHttp::{
-    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
-    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
-    WINHTTP_QUERY_STATUS_CODE,
-};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
-use crate::wide::{pcw, to_wide_z};
+use aether_http::Ask;
 
 /// ISO 4217 currency codes in the exact order of `ConvKind::Currency.units()`.
 pub const CODES: [&str; 12] = [
@@ -194,12 +187,12 @@ pub fn take_result() -> Option<FetchResult> {
 fn fetch_blocking() -> FetchResult {
     // Primary: Frankfurter (European Central Bank reference rates).
     // Fallback: ExchangeRate-API open USD feed when Frankfurter is unreachable or omits a currency.
-    let providers: [(&str, &str, &str); 2] = [
-        ("api.frankfurter.dev", "/v1/latest?base=USD", "Frankfurter (ECB)"),
-        ("open.er-api.com", "/v6/latest/USD", "ExchangeRate-API"),
+    let providers: [(&str, &str); 2] = [
+        ("https://api.frankfurter.dev/v1/latest?base=USD", "Frankfurter (ECB)"),
+        ("https://open.er-api.com/v6/latest/USD", "ExchangeRate-API"),
     ];
-    for (host, path, source) in providers {
-        if let Some(body) = https_get(host, path) {
+    for (url, source) in providers {
+        if let Some(body) = (Ask { most: MAX_BODY_BYTES, wait: [4000, 4000, 6000, 8000], ..Ask::get(url) }).text() {
             if let Some(usd_per_unit) = parse_usd_rates(&body) {
                 let updated = local_timestamp();
                 let updated_epoch = now_epoch();
@@ -249,78 +242,3 @@ fn find_json_number(obj: &str, key: &str) -> Option<f64> {
     rest[..end].parse::<f64>().ok()
 }
 
-struct WinHttpHandle(*mut std::ffi::c_void);
-impl Drop for WinHttpHandle {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: valid handle returned by WinHttpOpen / Connect / OpenRequest.
-            let _ = unsafe { WinHttpCloseHandle(self.0) };
-        }
-    }
-}
-
-fn https_get(host: &str, path: &str) -> Option<String> {
-    let host_w = to_wide_z(host);
-    let path_w = to_wide_z(path);
-    // SAFETY: WinHTTP handles are owned by RAII wrappers and closed in reverse creation order.
-    unsafe {
-        let sess = WinHttpHandle(WinHttpOpen(
-            w!("AetherRS-Calc/1.0"),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        ));
-        if sess.0.is_null() {
-            return None;
-        }
-        let _ = WinHttpSetTimeouts(sess.0, 4000, 4000, 6000, 8000);
-        let conn = WinHttpHandle(WinHttpConnect(sess.0, pcw(&host_w), 443, 0));
-        if conn.0.is_null() {
-            return None;
-        }
-        let req = WinHttpHandle(WinHttpOpenRequest(
-            conn.0,
-            w!("GET"),
-            pcw(&path_w),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            std::ptr::null(),
-            WINHTTP_FLAG_SECURE,
-        ));
-        if req.0.is_null() {
-            return None;
-        }
-        if WinHttpSendRequest(req.0, None, None, 0, 0, 0).is_err()
-            || WinHttpReceiveResponse(req.0, std::ptr::null_mut()).is_err()
-        {
-            return None;
-        }
-        let mut status: u32 = 0;
-        let mut status_len = std::mem::size_of::<u32>() as u32;
-        let _ = WinHttpQueryHeaders(
-            req.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some((&mut status as *mut u32).cast()),
-            &mut status_len,
-            std::ptr::null_mut(),
-        );
-        if status != 200 {
-            return None;
-        }
-        let mut body = Vec::new();
-        let mut buf = [0u8; 4096];
-        loop {
-            let mut got = 0u32;
-            if WinHttpReadData(req.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut got).is_err() || got == 0 {
-                break;
-            }
-            if body.len().saturating_add(got as usize) > MAX_BODY_BYTES {
-                break;
-            }
-            body.extend_from_slice(&buf[..got as usize]);
-        }
-        (!body.is_empty()).then(|| String::from_utf8(body).ok()).flatten()
-    }
-}

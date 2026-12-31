@@ -1,6 +1,5 @@
 //! Fetching, on threads of their own: the calendars, signing in through the browser, and signing out.
 
-use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use crate::win::MSG;
 use super::{
@@ -122,90 +121,10 @@ pub fn init_and_sync() {
     sync_async();
 }
 
-/// Fetch an HTTP/HTTPS iCal feed directly via WinHttp (zero `curl.exe` process spawn).
-fn fetch_ics_winhttp(url: &str) -> Option<String> {
-    use crate::winhttp::{winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_read_data, winhttp_receive_response, winhttp_send_request, winhttp_set_timeouts};
-    use crate::wide::{pcw, to_wide_z};
-    use windows::core::{w, PCWSTR};
-
-    const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
-    const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
-    const MAX_ICS_BYTES: usize = 2 * 1024 * 1024;
-
-    let (secure, rest) = if let Some(r) = url.strip_prefix("https://") {
-        (true, r)
-    } else if let Some(r) = url.strip_prefix("http://") {
-        (false, r)
-    } else {
-        return None;
-    };
-    let (authority, path) = match rest.find('/') {
-        Some(idx) => (&rest[..idx], &rest[idx..]),
-        None => (rest, "/"),
-    };
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) => match p.parse::<u16>() {
-            Ok(port) => (h, port),
-            Err(_) => (authority, if secure { 443 } else { 80 }),
-        },
-        None => (authority, if secure { 443 } else { 80 }),
-    };
-    if host.is_empty() {
-        return None;
-    }
-
-    unsafe {
-        let h_sess = winhttp_open(w!("AetherRS/1.0"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
-        if h_sess.is_null() {
-            return None;
-        }
-        let _ = winhttp_set_timeouts(h_sess, 5000, 5000, 8000, 12000);
-        let host_w = to_wide_z(host);
-        let h_conn = winhttp_connect(h_sess, pcw(&host_w), port, 0);
-        if h_conn.is_null() {
-            winhttp_close(h_sess);
-            return None;
-        }
-        let path_w = to_wide_z(path);
-        let flags = if secure { WINHTTP_FLAG_SECURE } else { 0 };
-        let h_req = winhttp_open_request(
-            h_conn,
-            w!("GET"),
-            pcw(&path_w),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            std::ptr::null(),
-            flags,
-        );
-        if h_req.is_null() {
-            winhttp_close(h_conn);
-            winhttp_close(h_sess);
-            return None;
-        }
-        let mut body = Vec::new();
-        let ok = winhttp_send_request(h_req, PCWSTR::null(), 0, std::ptr::null(), 0, 0, 0) != 0
-            && winhttp_receive_response(h_req, std::ptr::null_mut()) != 0;
-        if ok {
-            let mut buf = [0u8; 8192];
-            loop {
-                let mut got = 0u32;
-                if winhttp_read_data(h_req, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut got) == 0 || got == 0 {
-                    break;
-                }
-                if body.len().saturating_add(got as usize) > MAX_ICS_BYTES {
-                    break;
-                }
-                body.extend_from_slice(&buf[..got as usize]);
-            }
-        }
-        winhttp_close(h_req);
-        winhttp_close(h_conn);
-        winhttp_close(h_sess);
-        if !ok || body.is_empty() {
-            return None;
-        }
-        String::from_utf8(body).ok()
-    }
+/// One iCal feed. The user typed the address, so it may be without encryption.
+fn fetch_ics(url: &str) -> Option<String> {
+    use aether_http::Ask;
+    Ask { agent: "AetherRS/1.0", wait: [5000, 5000, 8000, 12000], most: 2 * 1024 * 1024, plain_too: true, ..Ask::get(url) }.text()
 }
 
 /// Fetch all configured OAuth accounts (Google/Microsoft) and iCal feeds on a background thread.
@@ -237,7 +156,7 @@ pub fn sync_async() {
         let mut blobs = Vec::new();
         for src in &feeds {
             if src.starts_with("https://") || src.starts_with("http://") {
-                if let Some(txt) = fetch_ics_winhttp(src) {
+                if let Some(txt) = fetch_ics(src) {
                     if txt.contains("BEGIN:VCALENDAR") {
                         blobs.push(txt);
                     }

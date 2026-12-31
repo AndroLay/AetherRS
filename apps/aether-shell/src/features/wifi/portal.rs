@@ -1,7 +1,7 @@
 //! Does the network want a sign-in on a web page first (a hotel, a train)?
 
 use aether_shell_rt::prelude::*;
-use aether_shell_rt::winhttp::{
+use aether_http::raw::{
     winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_query_headers, winhttp_read_data,
     winhttp_receive_response, winhttp_send_request, winhttp_set_option, winhttp_set_timeouts,
 };

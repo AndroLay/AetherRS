@@ -8,6 +8,7 @@ description = "AetherRS Core Desktop Shell & supervisor cluster (aethershell, ae
 
 [dependencies]
 aether-core = { path = "../../crates/aether-core" }
+aether-http = { path = "../../crates/aether-http" }
 aether-ical = { path = "../../crates/aether-ical" }
 aether-index = { path = "../../crates/aether-index" }
 aether-island-sdk = { path = "../../crates/aether-island-sdk" }

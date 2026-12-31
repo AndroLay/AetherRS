@@ -497,58 +497,6 @@ fn parse_fx_rates_json(text: &str) -> Vec<(String, f64)> {
     out
 }
 
-fn fx_winhttp_get(host: &str, path: &str) -> Option<String> {
-    use windows::core::{PCWSTR, HSTRING};
-    use windows::Win32::Networking::WinHttp::{
-        WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryDataAvailable,
-        WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-        WINHTTP_FLAG_SECURE,
-    };
-    unsafe {
-        let ua = HSTRING::from("AetherRS-FX/0.8");
-        let h_sess = WinHttpOpen(&ua, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
-        if h_sess.is_null() {
-            return None;
-        }
-        let h_host = HSTRING::from(host);
-        let h_conn = WinHttpConnect(h_sess, &h_host, 443, 0);
-        if h_conn.is_null() {
-            let _ = WinHttpCloseHandle(h_sess);
-            return None;
-        }
-        let verb = HSTRING::from("GET");
-        let h_path = HSTRING::from(path);
-        let h_req = WinHttpOpenRequest(h_conn, &verb, &h_path, PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE);
-        if h_req.is_null() {
-            let _ = WinHttpCloseHandle(h_conn);
-            let _ = WinHttpCloseHandle(h_sess);
-            return None;
-        }
-        let ok = WinHttpSendRequest(h_req, None, None, 0, 0, 0).is_ok()
-            && WinHttpReceiveResponse(h_req, std::ptr::null_mut()).is_ok();
-        let mut buf = Vec::new();
-        if ok {
-            let mut chunk = [0u8; 4096];
-            loop {
-                let mut avail = 0u32;
-                if WinHttpQueryDataAvailable(h_req, &mut avail).is_err() || avail == 0 || buf.len() > 256 * 1024 {
-                    break;
-                }
-                let want = (avail as usize).min(chunk.len()) as u32;
-                let mut read = 0u32;
-                if WinHttpReadData(h_req, chunk.as_mut_ptr() as *mut _, want, &mut read).is_err() || read == 0 {
-                    break;
-                }
-                buf.extend_from_slice(&chunk[..read as usize]);
-            }
-        }
-        let _ = WinHttpCloseHandle(h_req);
-        let _ = WinHttpCloseHandle(h_conn);
-        let _ = WinHttpCloseHandle(h_sess);
-        ok.then(|| String::from_utf8_lossy(&buf).into_owned())
-    }
-}
-
 fn fx_load_rates() -> &'static Vec<(String, f64)> {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::OnceLock;
@@ -576,7 +524,7 @@ fn fx_load_rates() -> &'static Vec<(String, f64)> {
             .map_or(true, |age| age.as_secs() >= 86_400);
         if stale {
             aether_core::background::aside("aether-fx-sync", move || {
-                if let Some(body) = fx_winhttp_get("open.er-api.com", "/v6/latest/USD") {
+                if let Some(body) = aether_http::Ask::get("https://open.er-api.com/v6/latest/USD").text() {
                     if parse_fx_rates_json(&body).len() >= 8 {
                         if let Some(par) = p.parent() {
                             let _ = std::fs::create_dir_all(par);

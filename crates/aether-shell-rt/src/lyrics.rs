@@ -9,19 +9,9 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
-use windows::core::{PCWSTR, w};
 use aether_core::few::SortFew;
 use crate::ids::WM_W12_LYRIC;
-use crate::wide::{pcw, to_wide_z};
 use crate::win::MSG;
-use crate::winhttp::{
-    winhttp_close, winhttp_connect, winhttp_open, winhttp_open_request, winhttp_read_data, winhttp_receive_response,
-    winhttp_send_request, winhttp_set_timeouts,
-};
-
-const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
-const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
-const MAX_LYRICS_BYTES: usize = 256 * 1024;
 
 struct Lyr {
     key: String,
@@ -194,65 +184,10 @@ fn winhttp_get_lrclib(path_and_query: &str) -> Option<String> {
     https_get("lrclib.net", path_and_query)
 }
 
-/// One HTTPS GET, at most `MAX_LYRICS_BYTES`. Blocks: call it from a worker thread.
+/// One HTTPS GET of at most 256 KB. Blocks: call it from a worker thread.
 pub(super) fn https_get(host: &str, path_and_query: &str) -> Option<String> {
-    let host_w = to_wide_z(host);
-    unsafe {
-        let h_sess = winhttp_open(
-            w!("AetherRS/1.0"),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        );
-        if h_sess.is_null() {
-            return None;
-        }
-        let _ = winhttp_set_timeouts(h_sess, 4000, 4000, 6000, 10000);
-        let h_conn = winhttp_connect(h_sess, pcw(&host_w), 443, 0);
-        if h_conn.is_null() {
-            winhttp_close(h_sess);
-            return None;
-        }
-        let pq_w = to_wide_z(path_and_query);
-        let h_req = winhttp_open_request(
-            h_conn,
-            w!("GET"),
-            pcw(&pq_w),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            std::ptr::null(),
-            WINHTTP_FLAG_SECURE,
-        );
-        if h_req.is_null() {
-            winhttp_close(h_conn);
-            winhttp_close(h_sess);
-            return None;
-        }
-        let mut body = Vec::new();
-        let ok = winhttp_send_request(h_req, PCWSTR::null(), 0, std::ptr::null(), 0, 0, 0) != 0
-            && winhttp_receive_response(h_req, std::ptr::null_mut()) != 0;
-        if ok {
-            let mut buf = [0u8; 4096];
-            loop {
-                let mut got = 0u32;
-                if winhttp_read_data(h_req, buf.as_mut_ptr() as *mut c_void, buf.len() as u32, &mut got) == 0 || got == 0 {
-                    break;
-                }
-                if body.len().saturating_add(got as usize) > MAX_LYRICS_BYTES {
-                    break;
-                }
-                body.extend_from_slice(&buf[..got as usize]);
-            }
-        }
-        winhttp_close(h_req);
-        winhttp_close(h_conn);
-        winhttp_close(h_sess);
-        if !ok || body.is_empty() {
-            return None;
-        }
-        String::from_utf8(body).ok()
-    }
+    let url = format!("https://{host}{path_and_query}");
+    aether_http::Ask { agent: "AetherRS/1.0", wait: [4000, 4000, 6000, 10000], ..aether_http::Ask::get(&url) }.text()
 }
 
 /// Extract a numeric field like `"duration":214.0` from a JSON object slice.

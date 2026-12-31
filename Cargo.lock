@@ -152,6 +152,7 @@ version = "0.8.0-dev"
 dependencies = [
  "aether-build",
  "aether-core",
+ "aether-http",
  "aether-ical",
  "aether-index",
  "aether-island-sdk",
@@ -175,6 +176,7 @@ version = "0.8.0-dev"
 dependencies = [
  "aether-build",
  "aether-core",
+ "aether-http",
  "aether-ical",
  "aether-index",
  "aether-island-sdk",
@@ -196,6 +198,7 @@ name = "aether-shell-core"
 version = "0.8.0-dev"
 dependencies = [
  "aether-core",
+ "aether-http",
  "aether-ical",
  "aether-index",
  "aether-json",
@@ -211,6 +214,7 @@ name = "aether-shell-rt"
 version = "0.8.0-dev"
 dependencies = [
  "aether-core",
+ "aether-http",
  "aether-ical",
  "aether-island-sdk",
  "aether-schema",
