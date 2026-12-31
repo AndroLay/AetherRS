@@ -151,9 +151,11 @@ pub(crate) fn arrange(window: HWND, scale: f32, dark: bool, want: &[Field]) {
 fn make(window: HWND, scale: f32, dark: bool, f: &Field) -> Option<Box_> {
     let more = if f.lines { (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32 | WS_VSCROLL.0 } else { ES_AUTOHSCROLL as u32 };
     let hint = to_wide_z(&f.hint);
+    // Its real size from the start: in a narrower box Windows scrolls the text to its end, and leaves it there.
+    let (wide, high) = ((f.at.w * scale).round() as i32, (f.at.h * scale).round() as i32);
     // SAFETY: a box of Windows in our own window; `keys` is taken off when it goes.
     let h = unsafe {
-        let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("EDIT"), w!(""), WS_CHILD | WS_TABSTOP | WINDOW_STYLE(more), 0, 0, 10, 10, Some(window), Some(HMENU(f.id as usize as *mut _)), None, None).ok()?;
+        let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("EDIT"), w!(""), WS_CHILD | WS_TABSTOP | WINDOW_STYLE(more), 0, 0, wide, high, Some(window), Some(HMENU(f.id as usize as *mut _)), None, None).ok()?;
         SendMessageW(h, EM_SETLIMITTEXT, Some(WPARAM(if f.lines { 20_000 } else { 500 })), None);
         SendMessageW(h, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(hint.as_ptr() as isize)));
         let _ = SetWindowSubclass(h, Some(keys), 1, usize::from(f.lines));
