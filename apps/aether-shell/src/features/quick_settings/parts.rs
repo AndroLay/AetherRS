@@ -5,6 +5,7 @@ use windows_numerics::Vector2;
 use aether_shell_rt::drawing::{
     BR, RT, TF_GLYPH, TF_S, TF_SC, TF_SUB, fill_rr, glyph, measure_text_wrap_h, rf, rgba, set_color, text, text_wrap,
 };
+use aether_shell_core::media::qr::QrMatrix;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::theme::{LIGHT, PALETTE};
 use aether_shell_rt::win::sf;
@@ -151,6 +152,36 @@ pub fn label(a: &At, y: &mut f32, s: &str) {
 }
 
 /// A few lines of explanation.
+/// A QR code, `side` pixels wide at most, around `mid`. Black on white in every theme: cameras need that.
+pub fn draw_code(code: &QrMatrix, mid: f32, top: f32, side: f32) {
+    // whole pixels per square, so that no seams show; four squares of white around it
+    let one = (side / (code.size + 8) as f32).floor().max(1.0);
+    let wide = one * (code.size + 8) as f32;
+    let (l, t) = ((mid - wide * 0.5).round(), top.round());
+    let rt_g = RT.borrow();
+    let br_g = BR.borrow();
+    let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) else { return };
+    let fill = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        // SAFETY: called between BeginDraw and EndDraw; target and brush live as long as the borrows above.
+        unsafe { rt.FillRectangle(&rf(x0, y0, x1, y1), br) };
+    };
+    set_color(rgba(255, 255, 255, 1.0), 1.0);
+    fill(l, t, l + wide, t + wide);
+    set_color(rgba(0, 0, 0, 1.0), 1.0);
+    for (i, row) in code.modules.chunks(code.size).enumerate() {
+        let y = t + (i + 4) as f32 * one;
+        let mut x = 0;
+        while x < row.len() {
+            let dark = row[x..].iter().take_while(|&&d| d).count();
+            if dark > 0 {
+                let x0 = l + (x + 4) as f32 * one;
+                fill(x0, y, x0 + dark as f32 * one, y + one);
+            }
+            x += dark.max(1);
+        }
+    }
+}
+
 pub fn note(a: &At, y: &mut f32, s: &str) {
     let h = measure_text_wrap_h(s, TF_SUB.borrow().as_ref(), a.r - a.l - sf(4.0)).max(sf(16.0));
     text_wrap(s, TF_SUB.borrow().as_ref(), a.l + sf(2.0), *y, a.r - sf(2.0), *y + h + sf(2.0), PALETTE.borrow().sub, 1.0);

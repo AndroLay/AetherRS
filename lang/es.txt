@@ -5779,3 +5779,4 @@ Wide left = Izquierda ancha
 Narrow right = Derecha estrecha
 Choose a window for this place = Elige una ventana para este lugar
 Snap group = Grupo de ventanas
+Scan this with a phone to connect it. = Escanéalo con un teléfono para conectarlo.

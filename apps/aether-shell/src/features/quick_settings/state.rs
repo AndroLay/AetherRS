@@ -1,5 +1,6 @@
 //! What Quick Settings remembers while it is open, without Windows.
 
+use aether_shell_core::media::qr::QrMatrix;
 use aether_shell_core::quick::display::DisplaySummary;
 use aether_shell_core::quick::secret::Secret;
 
@@ -87,8 +88,10 @@ pub struct State {
     pub form: Form,
     /// The VPN whose removal waits for a second click.
     pub sure: String,
-    /// The password of the hotspot is readable.
+    /// The password of the hotspot is readable, and its QR code is shown.
     pub plain: bool,
+    /// The QR code with the text it was made from.
+    pub code: Option<(String, QrMatrix)>,
     /// Small steps of a touchpad above a slider, until they make a whole one.
     wheel: i32,
     toast: String,
@@ -131,6 +134,7 @@ impl State {
         form: Form::NEW,
         sure: String::new(),
         plain: false,
+        code: None,
         wheel: 0,
         toast: String::new(),
         toast_until: 0,
@@ -156,6 +160,7 @@ impl State {
         self.form.end();
         self.sure.clear();
         self.plain = false;
+        self.code = None;
     }
 
     pub fn close_page(&mut self) {

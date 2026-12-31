@@ -5779,3 +5779,4 @@ Wide left = 左侧宽
 Narrow right = 右侧窄
 Choose a window for this place = 为此位置选择一个窗口
 Snap group = 窗口组
+Scan this with a phone to connect it. = 用手机扫描即可连接。

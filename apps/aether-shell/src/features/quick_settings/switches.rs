@@ -15,6 +15,7 @@ use super::parts::*;
 use super::state::State;
 use super::tiles::*;
 use aether_shell_core::quick::hotspot::{hotspot_busy, hotspot_name, hotspot_refresh, hotspot_set};
+use aether_shell_core::media::qr;
 use aether_shell_core::quick::switches::battery_saver_on;
 
 // Ids of this file; the others of 851..=899 are in `parts.rs`, `form.rs` and `vpn.rs`.
@@ -152,6 +153,22 @@ fn hotspot(a: &At, y: &mut f32) {
     button(a, a.l, mid - sf(4.0), *y, if plain { "Hide password" } else { "Show password" }, false, SHOW);
     button(a, mid + sf(4.0), a.r, *y, "Change", false, ADD);
     *y += sf(42.0);
+    if plain && !h.name.is_empty() {
+        code(a, y, qr::wifi_payload(&h.name, &h.password, false));
+    }
+}
+
+/// The QR code that connects a phone. It holds the password, so it is only there while that is readable.
+fn code(a: &At, y: &mut f32, holds: String) {
+    with(|s| {
+        if s.code.as_ref().is_none_or(|(of, _)| *of != holds) {
+            s.code = qr::encode_qr(&holds).ok().map(|made| (holds, made));
+        }
+        let Some((_, made)) = &s.code else { return };
+        draw_code(made, (a.l + a.r) * 0.5, *y, sf(168.0));
+        *y += sf(176.0);
+    });
+    note(a, y, "Scan this with a phone to connect it.");
 }
 
 /// Saves name and password of the hotspot.

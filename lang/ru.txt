@@ -5779,3 +5779,4 @@ Wide left = Широкая слева
 Narrow right = Узкая справа
 Choose a window for this place = Выберите окно для этого места
 Snap group = Группа окон
+Scan this with a phone to connect it. = Отсканируйте телефоном, чтобы подключить его.

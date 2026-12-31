@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Quick Settings: The hotspot page shows a QR code next to the password, so that a phone connects without typing.
 - The preview over a taskbar button also shows the snap groups its windows belong to. A click brings the whole group to the front and leaves other groups where they are.
 - Snap layouts: `Win+Z` shows numbers, so `Win+Z`, `4`, `2` puts a window in its place without the mouse. The place a window is in now has a colored edge, and there is a 70 / 30 layout.
 - Choosing another layout for a window that is snapped takes its partners along. When a place stays empty, you can choose one of the open windows for it; when every place is taken, nothing is asked.
