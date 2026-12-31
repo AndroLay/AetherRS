@@ -17,7 +17,7 @@ pub(super) fn action_label(a: model::Act) -> Option<&'static str> {
         UpdAppsCheck => {
             return crate::updates::state::with(|s| if !s.busy() { Some("Check now") } else { (!s.pausable().is_empty()).then_some("Pause") })
         }
-        UpdWindowsInstall => "Install",
+        UpdWindowsInstall | InstallPart(_) => "Install",
         UpdRestart => "Restart",
         UpdAppsAll => "Update all",
         UpdApp(i) => {

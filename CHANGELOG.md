@@ -5,6 +5,9 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Updates bring what is new:** programs that a version adds are ticked and marked in the setup, also when you come from an older version. What you left out yourself stays out.
+- **What's new:** the most important changes in six points, in the setup and in Settings, Home. After an update one notification leads there.
+- Settings, System Apps: programs that are not on this PC have an "Install" button. Aether Calendar and Daily Tools have a switch like the others.
 - Notch: while music plays it can show the title in one small line.
 - **Light glass** (Settings, Personalization): clearer, greyer glass for the taskbar, panels, and widgets in dark mode. The desktops on the taskbar can also be shown as wide numbers.
 - Taskbar: Start and the clock can stand in the upper bar of "Top bar and dock" (the clock in its middle), the weather at the left end with words, desktops as Roman numerals, and a frame in a color of your own.
@@ -78,6 +81,7 @@ Widgets can have narrow letters or letters of one width, and corners of 14 px
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- The setup shows which parts take the place of Windows Explorer and which are optional. Everything is ticked at first, and a note says so when an important part is left out.
 - Notch: turning "Show media by itself" on or off in Settings now counts at once, not only from the next song.
 - **Start search:** a tool of Windows is listed once, and the one with exactly the typed name comes first ("services" opens Services).
 - A window that cannot get as small as half the screen goes to a corner with Win+Up and Win+Down after it was snapped, instead of being minimized.

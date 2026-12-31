@@ -17,6 +17,7 @@ pub mod modules;
 pub mod net_info;
 pub mod notch_editor;
 pub mod pages;
+pub mod parts;
 pub mod perf_stats;
 pub mod power;
 pub mod privacy;

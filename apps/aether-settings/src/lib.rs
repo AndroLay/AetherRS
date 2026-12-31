@@ -26,6 +26,7 @@ pub mod taskmgr {
 pub mod about_info;
 pub mod aether_settings;
 pub mod installer;
+pub mod parts;
 pub(crate) mod os;
 pub mod sky;
 pub mod updates;

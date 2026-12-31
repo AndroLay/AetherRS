@@ -7,6 +7,10 @@ use crate::aether_settings::model::store::{notify_shell, Store};
 pub fn run_bg_command() -> Option<i32> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let first = args.first()?.as_str();
+    if let Some(new) = first.strip_prefix(crate::updates::news::ARG) {
+        crate::updates::news::show(new);
+        return Some(0);
+    }
     match first {
         "--bg-auto-update" => {
             // On unless it was switched off.

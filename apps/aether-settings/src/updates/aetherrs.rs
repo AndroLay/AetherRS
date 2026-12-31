@@ -87,6 +87,28 @@ fn is_version(tag: &str) -> bool {
 /// Download `AetherRS-Setup.exe` for `tag` from GitHub Releases and launch it (silently if `silent == true`).
 pub fn download_and_launch_update(tag: &str, silent: bool) -> Result<String, String> {
     let tag = tag.trim().trim_matches('"');
+    let mut cmd = aether_core::start::Command::new(&download(tag)?);
+    if silent {
+        cmd.arg("--silent");
+    }
+    cmd.spawn().map_err(|e| format!("Failed to launch installer: {e}"))?;
+    Ok(format!("Downloaded & launched AetherRS {tag} updater"))
+}
+
+/// A program that was left out, from the setup of exactly the version that is installed. Takes as long as the download.
+pub fn add_program(key: &str) -> Result<(), String> {
+    let setup = download(concat!("v", env!("CARGO_PKG_VERSION")))?;
+    let end = aether_core::start::Command::new(&setup).arg(format!("--only={key}")).status();
+    let _ = std::fs::remove_file(&setup);
+    match end {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("The setup ended with {:?}", s.code())),
+        Err(e) => Err(format!("The setup did not start: {e}")),
+    }
+}
+
+/// The checked setup of version `tag`, saved in the folder for temporary files.
+fn download(tag: &str) -> Result<std::path::PathBuf, String> {
     if !is_version(tag) {
         return Err("GitHub named a version that is none".into());
     }
@@ -105,12 +127,7 @@ pub fn download_and_launch_update(tag: &str, silent: bool) -> Result<String, Str
     if let Some(at) = signed_at {
         let _ = ini.set("updates", "last_published_at", &at.to_string());
     }
-    let mut cmd = aether_core::start::Command::new(&dst);
-    if silent {
-        cmd.arg("--silent");
-    }
-    cmd.spawn().map_err(|e| format!("Failed to launch installer: {e}"))?;
-    Ok(format!("Downloaded & launched AetherRS {tag} updater"))
+    Ok(dst)
 }
 
 fn fetch_latest_github_tag() -> Option<String> {

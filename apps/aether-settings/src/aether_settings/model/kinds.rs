@@ -324,6 +324,8 @@ pub enum Act {
     UpdApp(usize),
     /// Settings > Set up AetherRS: install the app in this row of `updates::bundle`, or stop its download.
     GetApp(usize),
+    /// Get a part of AetherRS that isn't installed: number in `installer::PROGRAMS`.
+    InstallPart(usize),
     GetCancel(usize),
     /// The apps listed in the backup of another PC.
     OldApps,

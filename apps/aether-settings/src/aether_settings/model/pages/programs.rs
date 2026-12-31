@@ -95,7 +95,7 @@ pub(crate) fn page_default_apps() -> Page {
 }
 
 pub(crate) fn page_apps() -> Page {
-    Page {
+    let mut page = Page {
         id: "apps",
         icon: '\u{E71D}',
         tint: (99, 102, 241),
@@ -115,12 +115,12 @@ pub(crate) fn page_apps() -> Page {
             smart(ModuleId::App(AppMod::Calc), "Calculator", "Standard, scientific, programmer, and units").g("Everyday"),
             smart(ModuleId::App(AppMod::Clock), "Clock", "Timers, alarms, stopwatch, and focus").g("Everyday"),
             smart(ModuleId::App(AppMod::Snip), "Snipping Tool", "Take and mark up screenshots").g("Everyday"),
-            act(Act::LaunchTarget("aethercalendar.exe"), "Aether Calendar", "Events, tasks, and reminders on this PC").i('\u{E787}').g("Everyday"),
+            t("apps", "calendar", "Aether Calendar", "Events, tasks, and reminders on this PC", true).i('\u{E787}').g("Everyday"),
             smart(ModuleId::App(AppMod::Search), "Fast File Search", "Find any file in an instant").g("Tools"),
             smart(ModuleId::App(AppMod::Copy), "Copy progress", "Speed and time left when copying files").g("Tools"),
             smart(ModuleId::App(AppMod::TaskMgr), "Task Manager", "Running apps and performance").g("Tools"),
             smart(ModuleId::App(AppMod::Cleanup), "Disk Cleanup", "Free up storage space").g("Tools"),
-            act(Act::LaunchTarget("aethertools.exe"), "Daily Tools", "PDF files, scanning, backup, and QR codes").i('\u{E8A5}').g("Tools"),
+            t("apps", "tools", "Daily Tools", "PDF files, scanning, backup, and QR codes", true).i('\u{E8A5}').g("Tools"),
             act(Act::ChooseScreenshotFolder, "Save screenshots to", "Used by PrtScn and Win+Shift+S").i('\u{E722}').g("Screenshots"),
             act(Act::OpenScreenshotFolder, "Open the screenshot folder", "See your saved screenshots").i('\u{E838}').g("Screenshots"),
             act(Act::ResetScreenshotFolder, "Use the Windows folder", "Go back to the normal Screenshots folder").i('\u{E72C}').g("Screenshots"),
@@ -134,7 +134,9 @@ pub(crate) fn page_apps() -> Page {
                 .i('\u{E9D9}')
                 .g("Apps-only triggers"),
         ],
-    }
+    };
+    crate::aether_settings::model::parts::offer_missing(&mut page.items);
+    page
 }
 
 pub(crate) fn page_installed() -> Page {

@@ -33,6 +33,7 @@ pub(crate) fn page_home() -> Page {
             t("shell", "autoupdate", "Automatic updates", "Download and install new versions when they come out", true)
                 .i('\u{E895}')
                 .g("Updates & backup"),
+            act(Act::OpenPage("news"), "What's new", "The most important changes of this version").i('\u{E8F1}').g("Updates & backup"),
             act(Act::CheckUpdates, "Check for updates", "Look for a newer version of AetherRS now").i('\u{E896}').g("Updates & backup"),
             act(Act::ExportBackup, "Back up settings", "Your settings, themes, widgets, and the list of your apps in one file on the desktop. No passwords and no files of yours")
                 .i('\u{E74E}')
@@ -63,6 +64,21 @@ pub(crate) fn page_setup() -> Page {
         title: "Set up AetherRS",
         subtitle: "Choose how it looks, and get apps for this PC",
         items: crate::aether_settings::model::setup::setup_items(),
+    }
+}
+
+pub(crate) fn page_news() -> Page {
+    use crate::updates::news::{ALL, POINTS};
+    let mut items: Vec<_> = POINTS.iter().map(|(icon, name, about)| act(Act::Tell, name, about).i(*icon)).collect();
+    items.push(act(Act::LaunchTarget(ALL), "All changes", "The full list on GitHub").i('\u{E8A7}'));
+    Page {
+        id: "news",
+        icon: '\u{E8F1}',
+        tint: (123, 85, 245),
+        section: 0,
+        title: "What's new",
+        subtitle: "The most important changes of this version",
+        items,
     }
 }
 

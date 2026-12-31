@@ -650,6 +650,7 @@ pub(super) unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: L
                     crate::lang::title(h, "AetherRS");
                     a.rebuild_keep_scroll();
                 }
+                a.parts_changed();
                 if a.pages[a.page].id == "background" || a.search_has_page("background") {
                     a.refresh_background(false);
                 }

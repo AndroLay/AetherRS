@@ -40,6 +40,8 @@ pub enum Page {
     Removing,
     Removed,
     Failed,
+    /// What this version brings.
+    News,
 }
 
 impl Page {
@@ -60,6 +62,7 @@ impl Page {
             "removing" => Self::Removing,
             "removed" => Self::Removed,
             "failed" => Self::Failed,
+            "news" => Self::News,
             _ => return None,
         })
     }
@@ -70,6 +73,7 @@ pub enum Hit {
     /// The one big button of the page.
     Main,
     Customize,
+    News,
     TryIt,
     Remove,
     /// To the page before.
@@ -213,6 +217,7 @@ impl State {
             Page::Removing => "Removing",
             Page::Removed => "AetherRS is removed",
             Page::Failed => "That didn't work",
+            Page::News => "What's new",
         }
     }
 
@@ -234,6 +239,7 @@ impl State {
                 p if p < 0.86 => "Clearing everything away",
                 _ => "Almost there",
             },
+            Page::News => "The most important changes. Everything stays the way you set it.",
             Page::Options | Page::Advanced(_) => "",
         }
     }
@@ -423,6 +429,33 @@ impl View {
             }
             y += h;
         }
+        if st.page == Page::Update {
+            let new = st.plan.new_names();
+            if !new.is_empty() {
+                let line = tr(&format!("New in this version: {}", crate::updates::news::names(&new))).into_owned();
+                if let Some((l, _, h)) = self.layout(&line, Style::Body, COL, false) {
+                    y += 6.0;
+                    if show {
+                        self.put(&l, X, y, 0xA9C8FF, a);
+                    }
+                    y += h;
+                }
+            }
+        }
+        if st.page == Page::News {
+            y += 14.0;
+            for (_, name, about) in crate::updates::news::POINTS {
+                for (text, style, color, gap) in [(name, Style::Row, WHITE, 1.0), (about, Style::Small, SOFT, 11.0)] {
+                    if let Some((l, _, h)) = self.layout(&tr(text), style, COL, false) {
+                        if show {
+                            self.put(&l, X, y, color, a);
+                        }
+                        y += h + gap;
+                    }
+                }
+            }
+            y -= 11.0;
+        }
         if st.busy() {
             y += 20.0;
             if show {
@@ -453,13 +486,15 @@ impl View {
             Page::Done => ("Open AetherRS", Look::Fill),
             Page::Confirm => ("Remove", Look::Danger),
             Page::Failed => ("Try again", Look::Fill),
+            Page::News => ("Back", Look::Fill),
             _ => ("Close", Look::Fill),
         };
         self.button(st, y, label, look, a, show);
         y += 48.0 + 16.0;
         let links: &[(&str, Hit)] = match st.page {
             Page::Start => &[("Customize", Hit::Customize), ("Try it first", Hit::TryIt)],
-            Page::Update => &[("Customize", Hit::Customize), ("Remove AetherRS", Hit::Remove)],
+            Page::Update => &[("What's new", Hit::News), ("Customize", Hit::Customize), ("Remove AetherRS", Hit::Remove)],
+            Page::Done if st.again => &[("What's new", Hit::News), ("Close", Hit::Close)],
             Page::Done | Page::Trying => &[("Close", Hit::Close)],
             Page::Confirm => &[("Keep AetherRS", Hit::Back)],
             Page::Failed if st.details => &[("Hide details", Hit::Details)],
@@ -777,7 +812,8 @@ mod tests {
         }
         all.extend(advanced::TEXTS.map(String::from));
         all.extend(advanced::TABS.iter().flat_map(|t| [t.0, t.1]).map(String::from));
-        all.extend(["Needed: {}", "Free: {}"].map(String::from));
+        all.extend(crate::updates::news::POINTS.iter().flat_map(|p| [p.1, p.2]).map(String::from));
+        all.extend(["Needed: {}", "Free: {}", "New in this version: {}"].map(String::from));
         all.extend(PROGRAMS.iter().flat_map(|p| [p.name, p.about]).filter(|t| *t != "Aether Island").map(String::from));
         all.extend(SETTINGS.iter().flat_map(|s| [s.name, s.about].into_iter().chain(s.opts.iter().map(|o| o.1))).map(String::from));
         all.extend([r"C:\Windows\x", r"\\server\x"].map(|d| super::super::plan::folder(std::path::Path::new(d)).unwrap_err().to_string()));

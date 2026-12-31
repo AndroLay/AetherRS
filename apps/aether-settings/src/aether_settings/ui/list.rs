@@ -319,6 +319,16 @@ impl App {
         }
     }
 
+    /// A program was installed, or could not be: say so, and give it its switch.
+    pub(super) fn parts_changed(&mut self) {
+        let Some((said, ok)) = model::parts::take_result() else { return };
+        if let Some(p) = self.pages.iter().position(|p| p.id == "apps") {
+            self.pages[p].items = model::pages::programs::page_apps().items;
+            self.rebuild_keep_scroll();
+        }
+        self.set_status(said, ok);
+    }
+
     /// Rebuild the active page while keeping the current scroll offset and focus when possible.
     pub(super) fn rebuild_keep_scroll(&mut self) {
         let (scroll, focus) = (self.scroll, self.focus);

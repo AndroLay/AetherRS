@@ -61,6 +61,8 @@ struct App {
     st: State,
     /// The page the options, or the question before removing, were opened from.
     home: Page,
+    /// The page "What's new" was opened from.
+    news_from: Page,
     /// The language was chosen here, so it is stored even over an older choice.
     picked: bool,
     factory: ID2D1Factory,
@@ -116,7 +118,7 @@ impl App {
         st.knobs = st.aims();
         let home = if start.again { Page::Update } else { Page::Start };
         Self {
-            hwnd, start, st, home, picked: false, factory, target: None, scale, last: Instant::now(), running: true, speed: 1.0,
+            hwnd, start, st, home, news_from: home, picked: false, factory, target: None, scale, last: Instant::now(), running: true, speed: 1.0,
             still: no_motion(), work: None, part: 0.0, tracking: false,
         }
     }
@@ -300,6 +302,7 @@ impl App {
                                 let _ = crate::ini::IniStore::from_path(dst.join("settings.ini")).set("shell", "language", &code);
                             }
                             super::switch_to_new_version(&dst, plan.apps_only());
+                            crate::updates::news::tell(&dst, again, &plan.new_names());
                         }
                     })
                 }
@@ -340,9 +343,15 @@ impl App {
                     return true;
                 }
                 Page::Removed => return true,
+                Page::News => self.go(self.news_from),
                 _ => self.begin(Work::Install),
             },
             Hit::Customize => self.go(Page::Options),
+            Hit::News => {
+                self.news_from = self.st.page;
+                self.go(Page::News);
+            }
+            Hit::Back if self.st.page == Page::News => self.go(self.news_from),
             Hit::Remove => self.go(Page::Confirm),
             Hit::Back if matches!(self.st.page, Page::Advanced(_)) => self.go(Page::Options),
             Hit::Back => self.go(self.home),
@@ -482,7 +491,7 @@ impl App {
                 }
             }
             VK_ESCAPE if self.st.list_open => self.act_quiet(Hit::Language),
-            VK_ESCAPE if matches!(self.st.page, Page::Options | Page::Advanced(_) | Page::Confirm) => return self.act(Hit::Back),
+            VK_ESCAPE if matches!(self.st.page, Page::Options | Page::Advanced(_) | Page::Confirm | Page::News) => return self.act(Hit::Back),
             VK_ESCAPE => return self.act(Hit::Close),
             _ => return false,
         }

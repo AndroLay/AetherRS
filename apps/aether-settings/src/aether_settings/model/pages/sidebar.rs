@@ -4,7 +4,7 @@ use crate::aether_settings::model::kinds::{act, Act, Page};
 use crate::aether_settings::model::pages::addons::page_addons;
 use crate::aether_settings::model::pages::devices::{page_devices_usb, page_input, page_net_bluetooth, page_printers};
 use crate::aether_settings::model::pages::dock::page_dock;
-use crate::aether_settings::model::pages::home::{page_guide, page_home, page_setup};
+use crate::aether_settings::model::pages::home::{page_guide, page_home, page_news, page_setup};
 use crate::aether_settings::model::pages::look::{page_appearance, page_background, page_themes, page_workspaces};
 use crate::aether_settings::model::pages::multitasking::page_windows;
 use crate::aether_settings::model::pages::network::{
@@ -34,6 +34,7 @@ pub fn pages() -> Vec<Page> {
             if id == "home" {
                 out.extend(take("setup").map(|p| Page { section, ..p }));
                 out.extend(take("guide").map(|p| Page { section, ..p }));
+                out.extend(take("news").map(|p| Page { section, ..p }));
             } else if id == "updates" {
                 out.extend(take("update_history").map(|p| Page { section, ..p }));
             } else if id == "accounts" {
@@ -137,7 +138,7 @@ const SIDEBAR: [(&str, u8); 12] = [
 
 /// Direct parent page id for hierarchical breadcrumbs (`Network & internet > Wi-Fi > Manage known networks`).
 pub fn hub_of(page: &str) -> Option<&'static str> {
-    if page == crate::aether_settings::model::setup::PAGE || page == "guide" {
+    if page == crate::aether_settings::model::setup::PAGE || page == "guide" || page == "news" {
         return Some("home");
     }
     if page == "update_history" {
@@ -176,7 +177,7 @@ pub fn sidebar_root(mut page: &str) -> &str {
 /// All pages, in no particular order: `pages` puts them where the sidebar wants them.
 fn all_pages() -> Vec<Page> {
     vec![
-        page_home(), page_setup(), page_guide(), page_appearance(), page_background(), page_workspaces(), page_addons(),
+        page_home(), page_setup(), page_guide(), page_news(), page_appearance(), page_background(), page_workspaces(), page_addons(),
         page_themes(), page_dock(), page_notch(), page_notch_edit(), page_widgets(), page_calendar(), page_search(),
         page_windows(), page_files(), page_default_apps(), page_apps(), page_performance(), page_installed(),
         page_updates(), page_update_history(), page_system(), page_about(), page_privacy(), page_accounts(),

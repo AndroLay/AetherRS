@@ -9,9 +9,15 @@ pub const TABS: [(&str, &str); 4] = [
     ("Look", "You can change all of this later in Settings"),
     ("Behavior", "You can change all of this later in Settings"),
 ];
+const RECOMMENDED: &str = "Recommended \u{2014} takes the place of Windows Explorer when only AetherRS runs";
+const OPTIONAL: &str = "Optional \u{2014} apps that make it complete";
+const MISSING: &str = "Without a recommended part, something Windows did before is missing. You can add it later in Settings, System Apps.";
+const LATER: &str = "What you leave out can be added later in Settings, System Apps.";
+
 /// The other texts of the page, for the check of the translations.
 #[cfg(test)]
-pub const TEXTS: [&str; 11] = [
+pub const TEXTS: [&str; 16] = [
+    RECOMMENDED, OPTIONAL, MISSING, LATER, "New app",
     "Folder", "Change", "Start with Windows", "AetherRS is there as soon as you sign in", "Start menu shortcut", "Find AetherRS in the Windows Start menu",
     "Restore point", "A way back for the whole PC. Windows asks first", "All", "None", "Use defaults",
 ];
@@ -125,22 +131,33 @@ impl View {
             self.chip(st, rect(right, 66.0, w + 26.0, 30.0), &tr(label), hit, false, a);
             right -= 8.0;
         }
-        // Group A: Independent Applications (can run without Windows Explorer, O2).
-        let indep: Vec<(usize, &crate::installer::plan::Program)> =
-            PROGRAMS.iter().enumerate().filter(|(_, p)| !p.explorer_dep).collect();
-        let shell_dep: Vec<(usize, &crate::installer::plan::Program)> =
-            PROGRAMS.iter().enumerate().filter(|(_, p)| p.explorer_dep).collect();
-
-        if let Some((l, ..)) = self.layout(&tr("Independent Applications \u{2014} run with AetherRS without requiring Windows Explorer"), Style::Small, WIDE, true) {
-            self.put(&l, LEFT, TOP - 10.0, 0xA9C8FF, 0.95 * a);
+        let mut y = TOP - 10.0;
+        for (recommended, head, color) in [(true, RECOMMENDED, 0xA9C8FF), (false, OPTIONAL, 0xFFD28E)] {
+            if let Some((l, ..)) = self.layout(&tr(head), Style::Small, WIDE, true) {
+                self.put(&l, LEFT, y, color, 0.95 * a);
+            }
+            y = self.parts(st, recommended, y + 20.0, a) + 12.0;
+            if recommended {
+                self.lines(&[(LEFT, y - 6.0), (LEFT + WIDE, y - 6.0)], 1.0, WHITE, 0.10 * a);
+            }
         }
+        // Said only when it matters.
+        let missing = PROGRAMS.iter().enumerate().any(|(i, p)| p.recommended && !st.plan.mods.has(i));
+        let note = if missing { MISSING } else { LATER };
+        if let Some((l, ..)) = self.layout(&tr(note), Style::Small, WIDE, false) {
+            self.put(&l, LEFT, y, if missing { 0xFF9AA8 } else { SOFT }, 0.9 * a);
+        }
+    }
+
+    /// The programs of one group in two columns; returns where they end.
+    fn parts(&self, st: &State, recommended: bool, top: f32, a: f32) -> f32 {
         const ROW: f32 = 32.0;
         const COLUMN: f32 = 374.0;
-        let half = indep.len().div_ceil(2);
-        let grid_top = TOP + 10.0;
-        for (slot, &(i, p)) in indep.iter().enumerate() {
+        let all: Vec<(usize, &crate::installer::plan::Program)> = PROGRAMS.iter().enumerate().filter(|(_, p)| p.recommended == recommended).collect();
+        let half = all.len().div_ceil(2);
+        for (slot, &(i, p)) in all.iter().enumerate() {
             let x = LEFT + if slot < half { 0.0 } else { COLUMN + 16.0 };
-            let y = grid_top + ROW * (slot % half) as f32;
+            let y = top + ROW * (slot % half) as f32;
             let hit = Hit::Program(i as u8);
             let r = rect(x - 8.0, y, COLUMN + 8.0, ROW - 1.5);
             if st.hover == Some(hit) {
@@ -148,43 +165,21 @@ impl View {
             }
             self.offer(st, r, hit, 8.0);
             let k = st.knobs[State::PARTS + i];
-            if let Some((l, ..)) = self.layout(&tr(p.name), Style::Row, COLUMN - 56.0, true) {
+            if let Some((l, w, _)) = self.layout(&tr(p.name), Style::Row, COLUMN - 150.0, true) {
                 self.put(&l, x, y + 0.5, WHITE, (0.62 + 0.38 * k) * a);
+                if st.plan.is_new(i) {
+                    if let Some((n, nw, nh)) = self.layout(&tr("New app"), Style::Small, 90.0, true) {
+                        self.round(rect(x + w + 8.0, y + 1.5, nw + 12.0, nh), 7.0, ACCENT, a);
+                        self.put(&n, x + w + 14.0, y + 1.0, WHITE, a);
+                    }
+                }
             }
             if let Some((l, ..)) = self.layout(&tr(p.about), Style::Small, COLUMN - 56.0, true) {
                 self.put(&l, x, y + 16.5, SOFT, (0.55 + 0.35 * k) * a);
             }
             self.switch(x + COLUMN - 40.0, y + (ROW - 23.5) * 0.5, k, a);
         }
-
-        // Group B: Applications Requiring Windows Explorer / Shell Components (Side-by-Side coexistence, O2).
-        let sec_y = grid_top + ROW * half as f32 + 12.0;
-        self.lines(&[(LEFT, sec_y - 4.0), (LEFT + WIDE, sec_y - 4.0)], 1.0, WHITE, 0.10 * a);
-        if let Some((l, ..)) = self.layout(&tr("Applications Requiring Windows Explorer or Shell Components"), Style::Small, WIDE, true) {
-            self.put(&l, LEFT, sec_y + 2.0, 0xFFD28E, 0.95 * a);
-        }
-        let mut cy = sec_y + 20.0;
-        for (i, p) in shell_dep {
-            let hit = Hit::Program(i as u8);
-            let r = rect(LEFT - 8.0, cy, WIDE + 8.0, 36.0);
-            if st.hover == Some(hit) {
-                self.round(r, 8.0, WHITE, 0.07 * a);
-            }
-            self.offer(st, r, hit, 8.0);
-            let k = st.knobs[State::PARTS + i];
-            if let Some((l, ..)) = self.layout(&tr(p.name), Style::Row, WIDE - 60.0, true) {
-                self.put(&l, LEFT, cy + 1.0, WHITE, (0.62 + 0.38 * k) * a);
-            }
-            if let Some((l, ..)) = self.layout(&tr(p.about), Style::Small, WIDE - 60.0, true) {
-                self.put(&l, LEFT, cy + 17.5, SOFT, (0.55 + 0.35 * k) * a);
-            }
-            self.switch(LEFT + WIDE - 40.0, cy + 6.0, k, a);
-            cy += 38.0;
-        }
-        let note = tr("Some Windows apps depend on Windows Explorer or shell components. When opened, AetherRS and Windows Explorer operate side by side \u{2014} this is expected compatibility behavior, not an installation failure.");
-        if let Some((l, ..)) = self.layout(&note, Style::Small, WIDE, false) {
-            self.put(&l, LEFT, cy + 2.0, SOFT, 0.85 * a);
-        }
+        top + ROW * half as f32
     }
 
     /// The settings of a tab from `y` down; returns where they end.

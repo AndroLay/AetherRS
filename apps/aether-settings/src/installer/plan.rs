@@ -4,53 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use super::InstallModules;
+pub use crate::parts::{part, Program, PROGRAMS};
 use crate::ini::IniStore;
 use crate::wide::{pcw, to_wide_z};
-
-/// A part that can be left out.
-pub struct Program {
-    pub exes: &'static [&'static str],
-    /// Where settings.ini says whether AetherRS uses it.
-    pub switch: (&'static str, &'static str),
-    pub name: &'static str,
-    pub about: &'static str,
-    /// The switch on the simple page: 0 notch, 1 widgets, 2 File Explorer, 3 apps.
-    pub group: u8,
-    /// True when this component integrates with Windows Explorer / shell namespace components (O2).
-    pub explorer_dep: bool,
-}
-
-const fn app(exes: &'static [&'static str], key: &'static str, name: &'static str, about: &'static str) -> Program {
-    Program { exes, switch: ("apps", key), name, about, group: 3, explorer_dep: false }
-}
-
-/// Tier 3 Optional Extras (frozen utilities, unchecked by default on fresh install).
-const fn extra(exes: &'static [&'static str], key: &'static str, name: &'static str, about: &'static str) -> Program {
-    Program { exes, switch: ("apps", key), name, about, group: 4, explorer_dep: false }
-}
-
-pub const PROGRAMS: [Program; 19] = [
-    Program { exes: &["aetherisland.exe", "aether-island-ctl.exe"], switch: ("shell", "notch"), name: "Aether Island", about: "Music and quick news at the top of the screen", group: 0, explorer_dep: false },
-    Program { exes: &["aetherwidgets.exe"], switch: ("shell", "widgets"), name: "Widgets", about: "Weather, calendar and more on the desktop", group: 1, explorer_dep: false },
-    Program { exes: &["aetherfiles.exe"], switch: ("files", "own"), name: "File Explorer", about: "Tabs, tags, fast search, and Windows shell namespace compatibility", group: 2, explorer_dep: true },
-    Program { exes: &["aethersearch.exe"], switch: ("apps", "search"), name: "Fast File Search", about: "Find any file in an instant", group: 2, explorer_dep: false },
-    Program { exes: &["aethercopy.exe"], switch: ("apps", "copy"), name: "Copy progress", about: "Speed and time left when copying files", group: 2, explorer_dep: false },
-    app(&["aethertaskmgr.exe"], "taskmgr", "Task Manager", "Running apps and performance"),
-    app(&["aethercleanup.exe"], "cleanup", "Disk Cleanup", "Free up storage space"),
-    app(&["aethernotepad.exe"], "notepad", "Notepad", "Text and code in tabs"),
-    extra(&["aethercalc.exe"], "calc", "Calculator", "Standard, scientific, programmer, and units"),
-    app(&["aetherclock.exe"], "clock", "Clock", "Timers, alarms, stopwatch, and focus"),
-    app(&["aethercalendar.exe"], "calendar", "Aether Calendar", "Events, tasks, and reminders on this PC"),
-    app(&["aethersnip.exe"], "snip", "Snipping Tool", "Take and mark up screenshots"),
-    app(&["aetherphotos.exe"], "photos", "Photos", "View and crop pictures"),
-    app(&["aethermedia.exe"], "media", "Media Player", "Music and videos"),
-    extra(&["aethercam.exe"], "camera", "Camera", "Take photos and videos"),
-    extra(&["aetherrecorder.exe"], "recorder", "Sound Recorder", "Record and play voice notes"),
-    app(&["aethervolmixer.exe"], "volmixer", "Volume Mixer", "Set the volume of each app"),
-    extra(&["aethertools.exe"], "tools", "Daily Tools", "PDF files, scanning, backup, and QR codes"),
-    // Its switch only says that it is there; whether something moves is set under Background, and off at first.
-    extra(&["aetherwall.exe"], "livewall", "Live wallpaper", "A video or a calm scene behind the icons"),
-];
 
 /// A value in settings.ini that can be chosen before AetherRS starts for the first time.
 pub struct Setting {
@@ -132,6 +88,8 @@ pub struct Plan {
     pub disable_win_widgets: bool,
     /// AetherRS starts with Windows already.
     started: bool,
+    /// One bit per part this PC doesn't have yet although nobody left it out: it is new in this version.
+    fresh: u32,
 }
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -147,6 +105,7 @@ impl Default for Plan {
             restore_point: false,
             disable_win_widgets: true,
             started: false,
+            fresh: 0,
         }
     }
 }
@@ -167,14 +126,14 @@ impl Plan {
         for (i, a) in PROGRAMS.iter().enumerate() {
             let off = ini.get(a.switch.0, a.switch.1).is_some_and(|v| v.trim() == "0");
             let present = a.exes.iter().any(|e| dir.join(e).is_file());
-            if a.group == 4 {
-                // Tier 3 Optional Extras: preserve installed extras on upgrade without marking user-touched.
-                if present && !off {
-                    p.mods.set_initial(i, true);
-                }
-            } else if off && !present {
-                // Left out on purpose: switched off and not there. A part that is new in this version comes along.
+            if present {
+                continue;
+            }
+            // Left out on purpose: switched off and not there. A part that is only missing is new and comes along.
+            if off {
                 p.mods.set_initial(i, false);
+            } else {
+                p.fresh |= 1 << i;
             }
         }
         for (i, s) in SETTINGS.iter().enumerate() {
@@ -183,6 +142,16 @@ impl Plan {
             }
         }
         p
+    }
+
+    /// New in this version for this PC.
+    pub fn is_new(&self, part: usize) -> bool {
+        self.fresh & (1 << part) != 0
+    }
+
+    /// The names of what is new and gets installed.
+    pub fn new_names(&self) -> Vec<&'static str> {
+        PROGRAMS.iter().enumerate().filter(|(i, _)| self.is_new(*i) && self.mods.has(*i)).map(|(_, p)| p.name).collect()
     }
 
     pub fn pick(&mut self, setting: usize, option: u8) {
@@ -222,10 +191,7 @@ impl Plan {
     /// `calc,notepad` from the command line: parts to leave out. False when one is unknown.
     pub fn leave_out(&mut self, names: &str) -> bool {
         names.split(',').map(str::trim).filter(|n| !n.is_empty()).all(|n| {
-            let i = PROGRAMS.iter().position(|p| {
-                let exe = p.exes[0].trim_start_matches("aether").trim_end_matches(".exe");
-                n.eq_ignore_ascii_case(p.switch.1) || n.eq_ignore_ascii_case(exe) || n.eq_ignore_ascii_case(p.exes[0])
-            });
+            let i = part(n);
             if let Some(i) = i {
                 self.mods.set(i, false);
             }
@@ -384,10 +350,50 @@ mod tests {
         // The next update keeps it out, and brings it back when it is switched on.
         let mut q = Plan::read(&d, &ini);
         let calc = PROGRAMS.iter().position(|p| p.switch.1 == "calc").unwrap();
-        assert!(!q.mods.has(calc) && !q.mods.includes("aethercalc.exe") && q.mods.group(3));
+        assert!(!q.mods.has(calc) && !q.mods.includes("aethercalc.exe") && q.mods.group(3) && !q.is_new(calc));
         q.mods.set(calc, true);
         q.write(&d);
         assert_eq!(ini.get("apps", "calc").as_deref(), Some("1"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// From 0.5.0 on, "Check for updates" starts the setup of the new version: what an old version didn't have comes along.
+    #[test]
+    fn an_update_brings_what_is_new() {
+        let d = place("new");
+        let at = |key: &str| PROGRAMS.iter().position(|p| p.switch.1 == key).unwrap();
+        std::fs::write(d.join("settings.ini"), "[apps]\r\ncamera=0\r\nclock=0\r\n").unwrap();
+        for p in PROGRAMS.iter().filter(|p| !["calendar", "tools", "camera"].contains(&p.switch.1)) {
+            std::fs::write(d.join(p.exes[0]), b"x").unwrap();
+        }
+        let ini = IniStore::from_path(d.join("settings.ini"));
+        let mut p = Plan::read(&d, &ini);
+        assert_eq!(p.new_names(), ["Aether Calendar", "Daily Tools"]);
+        assert!(p.mods.includes("aethercalendar.exe") && p.mods.includes("aethertools.exe"));
+        assert!(!p.mods.has(at("camera")) && !p.is_new(at("camera")), "left out by hand");
+        assert!(p.mods.has(at("clock")), "switched off, but it is there and stays up to date");
+        p.write(&d);
+        assert_eq!((ini.get("apps", "clock").as_deref(), ini.get("apps", "tools")), (Some("0"), None));
+
+        // A new part that is taken off the list stays away at the next update.
+        p.mods.set(at("tools"), false);
+        assert_eq!(p.new_names(), ["Aether Calendar"]);
+        p.write(&d);
+        let q = Plan::read(&d, &ini);
+        assert!(!q.mods.has(at("tools")) && !q.is_new(at("tools")) && q.is_new(at("calendar")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A new installation has everything; what is taken off the list is remembered.
+    #[test]
+    fn a_new_installation_has_everything() {
+        let d = place("first");
+        let mut p = Plan::default();
+        assert!((0..PROGRAMS.len()).all(|i| p.mods.has(i) && !p.is_new(i)));
+        assert!(p.leave_out("livewall"));
+        p.write(&d);
+        let q = Plan::read(&d, &IniStore::from_path(d.join("settings.ini")));
+        assert!(!q.mods.includes("aetherwall.exe"));
         let _ = std::fs::remove_dir_all(&d);
     }
 

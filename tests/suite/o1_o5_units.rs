@@ -60,10 +60,9 @@ fn o1_icon_pipeline_keying_and_bounded_lru_benchmark() {
 #[test]
 fn o2_installer_size_and_compatibility_classification() {
     assert!(INSTALLER_W >= 1080.0 && INSTALLER_H >= 660.0);
-    let indep = PROGRAMS.iter().filter(|p| !p.explorer_dep).count();
-    let dep = PROGRAMS.iter().filter(|p| p.explorer_dep).count();
-    assert!(indep >= 15, "most AetherRS apps are independent of Windows Explorer");
-    assert!(dep >= 1, "Explorer-integrated File Explorer is explicitly classified");
+    let recommended: Vec<&str> = PROGRAMS.iter().filter(|p| p.recommended).map(|p| p.switch.1).collect();
+    assert_eq!(recommended, ["notch", "widgets", "own", "search", "copy", "snip", "volmixer"]);
+    assert!(PROGRAMS.len() - recommended.len() >= 12, "everything else is optional");
 }
 
 #[test]

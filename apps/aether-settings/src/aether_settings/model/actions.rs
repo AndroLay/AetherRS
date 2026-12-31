@@ -150,6 +150,7 @@ pub fn run_action(a: Act) -> String {
         Act::GovApplyNow => gov_apply_now(&dir),
         Act::GovRestore => gov_restore_now(&dir),
         Act::CheckUpdates => check_aether_updates(),
+        Act::InstallPart(i) => super::parts::install(i),
         Act::UpdWindowsCheck if crate::updates::state::with(|s| s.win_step.is_some()) => {
             let on = crate::updates::state::with(|s| !s.win_paused);
             crate::updates::system::pause_windows(on);

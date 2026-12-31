@@ -321,25 +321,13 @@ fn find_source_dir() -> PathBuf {
 }
 
 /// Which parts of `plan::PROGRAMS` are installed. Everything else belongs to the core and always is.
-/// Tier 3 Optional Extras (`group == 4`) default to unchecked on fresh installs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// All of them, until one is taken off the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InstallModules {
     /// One bit per part that is left out.
     out: u32,
     /// Parts switched on by hand.
     woken: u32,
-}
-
-impl Default for InstallModules {
-    fn default() -> Self {
-        let mut out = 0u32;
-        for (i, p) in plan::PROGRAMS.iter().enumerate() {
-            if p.group == 4 {
-                out |= 1 << i;
-            }
-        }
-        Self { out, woken: 0 }
-    }
 }
 
 impl InstallModules {
@@ -1178,6 +1166,7 @@ pub fn run() -> i32 {
     let mut keep_win_widgets = false;
     // For setting up many PCs the same way: everything the advanced page offers.
     let (mut without, mut set, mut alongside, mut apps_only, mut no_shortcut, mut restore_point) = (Vec::new(), Vec::new(), false, false, false, false);
+    let mut only: Option<String> = None;
     let cli_args: Vec<String> = std::env::args().skip(1).collect();
     let mut ai = 0usize;
     while ai < cli_args.len() {
@@ -1220,6 +1209,8 @@ pub fn run() -> i32 {
             win_widgets_cmd = Some(v.trim() == "0");
         } else if let Some(p) = a.strip_prefix("--without=") {
             without.push(p.to_string());
+        } else if let Some(p) = a.strip_prefix("--only=") {
+            only = Some(p.to_string());
         } else if let Some(p) = a.strip_prefix("--set=") {
             set.push(p.to_string());
         } else if let Some(p) = a.strip_prefix("--preview=") {
@@ -1275,6 +1266,15 @@ pub fn run() -> i32 {
             Err(_) => 1,
         };
     }
+    if let Some(name) = only {
+        return match add_program(&src_dir, &dst_dir, &name) {
+            Ok(()) => 0,
+            Err(e) => {
+                crate::log::log(&format!("installer: {name} was not added: {e}"));
+                1
+            }
+        };
+    }
     let again = dst_dir.join("aethershell.exe").is_file();
     let mut plan = if again { plan::Plan::of(&dst_dir) } else { plan::Plan::default() };
     plan.with_windows |= enable_startup;
@@ -1305,6 +1305,7 @@ pub fn run() -> i32 {
             if r.is_ok() && !dry_run {
                 plan.apply(&dst_dir);
                 switch_to_new_version(&dst_dir, plan.apps_only());
+                crate::updates::news::tell(&dst_dir, again, &plan.new_names());
             } else if task && !again {
                 aether_shell_core::takeover::logon_task::remove();
             }
@@ -1582,6 +1583,43 @@ pub fn switched() -> bool {
 /// Set for `aetherboot` while the running version is replaced.
 pub use aether_shell_core::NEW_VERSION;
 
+/// One part that was left out, added to the version that is installed. Nothing else changes and nothing is restarted.
+/// (`--only=calc`, used by "Install" in Settings.)
+fn add_program(src_dir: &Path, dir: &Path, name: &str) -> Result<(), String> {
+    let part = plan::part(name).map(|i| &plan::PROGRAMS[i]).ok_or("no such program")?;
+    if !dir.join("aethersettings.exe").is_file() {
+        return Err("AetherRS is not installed".into());
+    }
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bundle = read_embedded_bundle(&me);
+    for exe in part.exes {
+        let bytes = match &bundle {
+            Some(b) => {
+                let entry = b.entries.iter().find(|e| e.name.eq_ignore_ascii_case(exe)).ok_or(format!("{exe} is not in this setup"))?;
+                read_bundle_entry(&mut std::fs::File::open(&me).map_err(|e| e.to_string())?, entry)?
+            }
+            None => std::fs::read(src_dir.join(exe)).map_err(|e| format!("{exe}: {e}"))?,
+        };
+        let to = dir.join(exe);
+        // It is there already, perhaps open: nothing to do.
+        if to.is_file() {
+            continue;
+        }
+        std::fs::write(&to, bytes).map_err(|e| format!("{exe}: {e}"))?;
+        let list = dir.join("install-manifest.txt");
+        let mut lines = std::fs::read_to_string(&list).unwrap_or_default();
+        if !lines.lines().any(|l| l.trim().eq_ignore_ascii_case(exe)) {
+            lines += if lines.is_empty() || lines.ends_with('\n') { "" } else { "\n" };
+            lines += exe;
+            aether_core::save::keep(&list, lines);
+        }
+    }
+    let ini = crate::ini::IniStore::from_path(dir.join("settings.ini"));
+    ini.set(part.switch.0, part.switch.1, "1").map_err(|e| format!("settings.ini: {e}"))?;
+    aether_shell_core::programs::apps::sync();
+    Ok(())
+}
+
 /// After an update: the desktop that is running is still the old one. Ends it and starts the new one; other programs
 /// stay open. Does nothing when AetherRS isn't running. Then the same for the programs without a window.
 fn switch_to_new_version(dir: &Path, apps_only: bool) {
@@ -1765,7 +1803,7 @@ mod tests {
         assert!(bundle.entries.iter().any(|e| e.name == "aethergov.exe"));
 
         let dry = perform_install(&src, &dst, true, InstallModules::default()).unwrap();
-        assert!(dry.contains("Dry-run verified 4 components"));
+        assert!(dry.contains("Dry-run verified 4 components"), "{dry}");
         assert!(!dst.exists(), "dry-run must not create destination directory");
 
         // Selective module filtering: excluding Island omits aether-island-ctl.exe.

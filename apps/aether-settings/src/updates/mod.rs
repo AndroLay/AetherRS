@@ -11,6 +11,7 @@ pub mod elevated;
 pub mod fetch;
 pub mod installed;
 pub mod kinds;
+pub mod news;
 pub mod pending;
 pub mod programs;
 pub mod reminder;
