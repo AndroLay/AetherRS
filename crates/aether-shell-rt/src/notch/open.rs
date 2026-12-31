@@ -152,6 +152,7 @@ pub(super) fn nt_close(restore_focus: bool) {
         super::studio::leave();
         NOTCH.msg.expanded.set(0);
         NOTCH.msg.scroll.set(0.0);
+        NOTCH.msg.open_group.borrow_mut().clear();
         let _ = unsafe { KillTimer(Some(wnd), 3) };
         let ex = unsafe { GetWindowLongPtrW(wnd, GWL_EXSTYLE) };
         unsafe { SetWindowLongPtrW(wnd, GWL_EXSTYLE, ex | WS_EX_NOACTIVATE.0 as isize) };

@@ -7,14 +7,14 @@ use crate::drawing::{
 };
 use crate::icons::{Icon, draw_icon_at, icon_free, icon_from_exe_file, icon_from_parsing_name};
 use crate::notch::state::{HUD_MSG, HUD_NOTIF, NT_HUD, NT_OPEN};
-use crate::notifications::NtNotif;
+use crate::notifications::{NotifGroup, NotifRecord, NtNotif};
 use crate::prefs::{NOTCH_HUD, NOTCH_ON};
 use crate::prelude::*;
 use crate::theme::{LIGHT, PALETTE};
 use crate::win::{s, sf};
 use super::ids::{
-    NI_NOTIF, NI_NOTIF_CENTER, NI_NOTIF_CLEAR, NI_NOTIF_COPY, NI_NOTIF_DISMISS, NI_NOTIF_HUD_X, NI_NOTIF_OPEN,
-    NI_NOTIF_ROW, NI_NOTIF_SRC,
+    NI_NOTIF, NI_NOTIF_CENTER, NI_NOTIF_CLEAR, NI_NOTIF_COPY, NI_NOTIF_DISMISS, NI_NOTIF_GROUP, NI_NOTIF_GROUP_X,
+    NI_NOTIF_HUD_X, NI_NOTIF_OPEN, NI_NOTIF_ROW, NI_NOTIF_SRC,
 };
 use super::open::{nt_close, nt_show_temp};
 use super::parts::{nt_button, nt_card, nt_hit, nt_inval, nt_text_r};
@@ -32,6 +32,9 @@ pub(super) struct MessageState {
     pub(super) expanded: Cell<u64>,
     pub(super) copied: Cell<(u64, u64)>,
     pub(super) visible: RefCell<Vec<u64>>,
+    /// The program whose messages are unfolded, and the programs with a line of their own on the screen.
+    pub(super) open_group: RefCell<String>,
+    pub(super) groups: RefCell<Vec<String>>,
     /// The icon of the program a message is about.
     pub(super) app_icon: RefCell<Option<Icon>>,
     pub(super) text: RefCell<String>,
@@ -49,6 +52,8 @@ impl MessageState {
             expanded: Cell::new(0),
             copied: Cell::new((0, 0)),
             visible: RefCell::new(Vec::new()),
+            open_group: RefCell::new(String::new()),
+            groups: RefCell::new(Vec::new()),
             app_icon: RefCell::new(None),
             text: RefCell::new(String::new()),
             warn: Cell::new(false),
@@ -296,7 +301,7 @@ pub(super) fn nt_draw_notif(w: f32, h: f32) {
     glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), xl + x_sz * 0.5, xt + x_sz * 0.5, sf(7.0), if hot_x { p.text } else { p.sub }, 1.0);
 }
 
-fn nt_notif_row_h(n: &crate::notifications::NotifRecord, expanded: bool, text_w: f32) -> f32 {
+fn nt_notif_row_h(n: &NotifRecord, expanded: bool, text_w: f32) -> f32 {
     if !expanded {
         return sf(34.0);
     }
@@ -313,39 +318,125 @@ fn nt_notif_row_h(n: &crate::notifications::NotifRecord, expanded: bool, text_w:
     (sf(30.0) + title_h + if body_h > 0.0 { body_h + sf(4.0) } else { 0.0 } + sf(32.0)).clamp(sf(98.0), sf(186.0))
 }
 
+/// A line of the list: all messages of a program (unfolded or not), or one message (inside its group or alone).
+enum Line<'a> {
+    Head(NotifGroup<'a>, bool),
+    One(&'a NotifRecord, bool),
+}
+
+/// Two or more messages of a program share a line, like in the calendar panel. The one that is unfolded shows them below it.
+fn nt_notif_lines(list: &[NotifRecord]) -> Vec<Line<'_>> {
+    let unfolded = NOTCH.msg.open_group.borrow().clone();
+    let mut lines = Vec::new();
+    for g in crate::notifications::notif_groups(list) {
+        if let [one] = g.items[..] {
+            lines.push(Line::One(one, false));
+            continue;
+        }
+        let open = g.key.eq_ignore_ascii_case(&unfolded);
+        let inside = if open { g.items.clone() } else { Vec::new() };
+        lines.push(Line::Head(g, open));
+        lines.extend(inside.into_iter().map(|n| Line::One(n, true)));
+    }
+    lines
+}
+
+/// The line of a program: its icon, how many there are, and what the newest one says. `clip` = top and bottom of the list.
+fn nt_notif_head(g: &NotifGroup, open: bool, (l, y, r, b): (f32, f32, f32, f32), clip: (f32, f32)) {
+    let slot = {
+        let mut shown = NOTCH.msg.groups.borrow_mut();
+        if shown.len() >= NT_NOTIF_VIS_MAX {
+            return;
+        }
+        shown.push(g.key.clone());
+        shown.len() as i32 - 1
+    };
+    let p = *PALETTE.borrow();
+    let (id, x_id) = (NI_NOTIF_GROUP + slot, NI_NOTIF_GROUP_X + slot);
+    let hov = NOTCH.hover.get();
+    let col = if g.nl_source { rgba(56, 189, 248, 1.0) } else { p.accent };
+    let tint = |a: f32| D2D1_COLOR_F { a, ..col };
+    let newest = g.items[0];
+    let small = TF_XS.borrow();
+    let small = small.as_ref();
+    if open {
+        fill_rr(l - sf(2.0), y, r + sf(2.0), b, sf(7.0), tint(0.14), 1.0);
+    } else {
+        // The edge of a second card behind it: there is more.
+        fill_rr(l + sf(8.0), b - sf(3.0), r - sf(8.0), b, sf(3.0), p.line, 0.6);
+        let bg = if hov == id || hov == x_id { p.hover } else { p.chip };
+        bt_card(l - sf(2.0), y, r + sf(2.0), b - sf(2.0), sf(7.0), &bg, &p.line, 1.0);
+    }
+    let seen = |top: f32, bottom: f32| Some((top.max(clip.0), bottom.min(clip.1))).filter(|(t, b)| b > t);
+    if let Some((t, b)) = seen(y, b) {
+        nt_hit(l - sf(2.0), t, r + sf(2.0), b, id);
+    }
+    let mid = (y + b) * 0.5;
+    let x = l + if nt_app_icon(&newest.aumid, l + sf(10.0), mid - sf(9.0), sf(18.0)) { sf(34.0) } else { sf(10.0) };
+
+    let x_l = r - sf(20.0);
+    if hov == x_id {
+        fill_rr(x_l, mid - sf(10.0), r, mid + sf(10.0), sf(6.0), rgba(239, 68, 68, 0.24), 1.0);
+    }
+    let x_col = if hov == x_id { rgba(248, 113, 113, 1.0) } else { p.sub };
+    glyph(0xE711, TF_GLYPH_SM.borrow().as_ref(), x_l + sf(10.0), mid, sf(6.5), x_col, 0.9);
+    if let Some((t, b)) = seen(mid - sf(10.0), mid + sf(10.0)) {
+        nt_hit(x_l, t, r + sf(2.0), b, x_id);
+    }
+    let chevron = x_l - sf(12.0);
+    glyph(if open { 0xE70E } else { 0xE70D }, TF_GLYPH_SM.borrow().as_ref(), chevron, mid, sf(6.5), p.sub, 0.9);
+    let when = crate::notifications::format_notif_when(&newest.time, newest.tick_ms);
+    let when_r = chevron - sf(10.0);
+    let when_l = when_r - measure_text(&when, small).min(sf(96.0));
+    nt_text_r(&when, small, when_r, y, b, p.sub);
+
+    let many = g.items.len().to_string();
+    let many_w = (measure_text(&many, small) + sf(12.0)).max(sf(20.0));
+    let name_w = measure_text(&g.key, small).min((when_l - x - many_w - sf(20.0)).clamp(sf(48.0), sf(160.0)));
+    text(crate::lang::keep(&g.key), small, x, y, x + name_w + sf(2.0), b, col, 1.0);
+    let c = x + name_w + sf(6.0);
+    fill_rr(c, mid - sf(8.0), c + many_w, mid + sf(8.0), sf(8.0), col, 0.92);
+    wf_text_c(&many, small, c + many_w * 0.5, mid - sf(9.0), mid + sf(9.0), &rgba(255, 255, 255, 1.0));
+    let text_l = c + many_w + sf(8.0);
+    if !open && when_l - text_l > sf(40.0) {
+        let says = [newest.title.as_str(), newest.body.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{2014} ");
+        text(crate::lang::keep(&says), small, text_l, y, when_l - sf(8.0), b, p.text, 1.0);
+    }
+}
+
 /// Scrollable interactive notification list in the open notch:
 /// single-click expands wider/taller with full message + Open/Copy/Delete pills,
 /// double-click opens the app immediately, clickable App·Source badge opens source directly!
-fn nt_notif_list(l: f32, t: f32, r: f32, b: f32, allow_expand: bool) -> bool {
+fn nt_notif_list(l: f32, t: f32, r: f32, b: f32) -> bool {
     let p = *PALETTE.borrow();
     let list = crate::notifications::recent_notifications();
     NOTCH.msg.visible.borrow_mut().clear();
+    NOTCH.msg.groups.borrow_mut().clear();
     if list.is_empty() {
         NOTCH.msg.scroll.set(0.0);
         NT_NOTIF_MAX_SCROLL.set(0.0);
+        NOTCH.msg.open_group.borrow_mut().clear();
         return false;
     }
-    let exp_id = if allow_expand { NOTCH.msg.expanded.get() } else { 0 };
+    let exp_id = NOTCH.msg.expanded.get();
     let vp_h = (b - t).max(sf(32.0));
     let gap = sf(4.0);
     let text_w = (r - l - sf(28.0)).max(sf(160.0));
-    let heights: Vec<f32> = list
+    let lines = nt_notif_lines(&list);
+    let inset = sf(12.0);
+    let heights: Vec<f32> = lines
         .iter()
-        .map(|n| nt_notif_row_h(n, exp_id != 0 && n.id == exp_id, text_w))
+        .map(|line| match line {
+            Line::Head(..) => sf(34.0),
+            Line::One(n, inside) => nt_notif_row_h(n, exp_id != 0 && n.id == exp_id, text_w - if *inside { inset } else { 0.0 }),
+        })
         .collect();
     let total_h: f32 = heights.iter().sum::<f32>() + gap * heights.len().saturating_sub(1) as f32;
-    let max_scroll = if allow_expand { (total_h - vp_h).max(0.0) } else { 0.0 };
-    if allow_expand {
-        NT_NOTIF_MAX_SCROLL.set(max_scroll);
-    }
-    let scroll = if allow_expand {
-        let sc = NOTCH.msg.scroll.get().clamp(0.0, max_scroll);
-        NOTCH.msg.scroll.set(sc);
-        sc
-    } else {
-        0.0
-    };
-    let has_sb = allow_expand && max_scroll > 1.0;
+    let max_scroll = (total_h - vp_h).max(0.0);
+    NT_NOTIF_MAX_SCROLL.set(max_scroll);
+    let scroll = NOTCH.msg.scroll.get().clamp(0.0, max_scroll);
+    NOTCH.msg.scroll.set(scroll);
+    let has_sb = max_scroll > 1.0;
     let cr = if has_sb { r - sf(9.0) } else { r };
 
     {
@@ -369,17 +460,25 @@ fn nt_notif_list(l: f32, t: f32, r: f32, b: f32, allow_expand: bool) -> bool {
     let mut cur_y = t - scroll;
     let mut vis: Vec<u64> = Vec::new();
 
-    for (i, n) in list.iter().enumerate() {
-        let rh = heights[i];
+    let left = l;
+    for (line, &rh) in lines.iter().zip(&heights) {
         let y = cur_y;
         let row_b = y + rh;
         cur_y = row_b + gap;
         if row_b <= t || y >= b {
             continue;
         }
+        let (n, inside) = match line {
+            Line::Head(g, open) => {
+                nt_notif_head(g, *open, (left, y, cr, row_b), (t, b));
+                continue;
+            }
+            Line::One(n, inside) => (*n, *inside),
+        };
         if vis.len() >= NT_NOTIF_VIS_MAX {
             break;
         }
+        let l = if inside { left + inset } else { left };
         let slot = vis.len() as i32;
         vis.push(n.id);
 
@@ -420,11 +519,13 @@ fn nt_notif_list(l: f32, t: f32, r: f32, b: f32, allow_expand: bool) -> bool {
         let time_r = if exp { cr - sf(6.0) } else { x_l - sf(6.0) };
 
         let icon_y = if exp { y + sf(5.0) } else { y + (rh - sf(18.0)) * 0.5 };
-        let has_icon = nt_app_icon(&n.aumid, l + sf(10.0), icon_y, sf(18.0));
+        // In a group its line already names the program; only another source is worth a badge.
+        let bare = inside && !exp && src_label.eq_ignore_ascii_case(&crate::notifications::notif_group_key(n));
+        let has_icon = !bare && nt_app_icon(&n.aumid, l + sf(10.0), icon_y, sf(18.0));
         let badge_l = l + if has_icon { sf(34.0) } else { sf(10.0) };
         let badge_txt = format!("{app_src} \u{2197}");
         let badge_max_w = ((time_r - tw - badge_l - sf(8.0)).max(sf(56.0))).min(if exp { sf(260.0) } else { sf(160.0) });
-        let bw = (measure_text(&badge_txt, TF_XS.borrow().as_ref()) + sf(10.0)).min(badge_max_w).max(sf(44.0));
+        let bw = if bare { -sf(6.0) } else { (measure_text(&badge_txt, TF_XS.borrow().as_ref()) + sf(10.0)).min(badge_max_w).max(sf(44.0)) };
         let badge_t = if exp { y + sf(5.0) } else { y + (rh - sf(18.0)) * 0.5 };
         let badge_b = badge_t + sf(18.0);
         let badge_bg = D2D1_COLOR_F {
@@ -433,11 +534,13 @@ fn nt_notif_list(l: f32, t: f32, r: f32, b: f32, allow_expand: bool) -> bool {
             b: bar_col.b,
             a: if hov == src_id { 0.30 } else { 0.17 },
         };
-        fill_rr(badge_l, badge_t, badge_l + bw, badge_b, sf(6.0), badge_bg, 1.0);
-        if badge_b > t && badge_t < b {
-            nt_hit(badge_l, badge_t.max(t), badge_l + bw, badge_b.min(b), src_id);
+        if !bare {
+            fill_rr(badge_l, badge_t, badge_l + bw, badge_b, sf(6.0), badge_bg, 1.0);
+            if badge_b > t && badge_t < b {
+                nt_hit(badge_l, badge_t.max(t), badge_l + bw, badge_b.min(b), src_id);
+            }
+            text(&badge_txt, TF_XS.borrow().as_ref(), badge_l + sf(5.0), badge_t, badge_l + bw - sf(3.0), badge_b, bar_col, 1.0);
         }
-        text(&badge_txt, TF_XS.borrow().as_ref(), badge_l + sf(5.0), badge_t, badge_l + bw - sf(3.0), badge_b, bar_col, 1.0);
 
         if !exp {
             let line = if n.body.is_empty() {
@@ -544,7 +647,7 @@ pub(super) fn nt_notif_tab(l: f32, t: f32, r: f32, b: f32) {
     nt_button(r - pad - sf(72.0), t + sf(8.0), r - pad, t + sf(32.0), "Open", NI_NOTIF_CENTER, false);
     let top = t + sf(40.0);
     let bot = b - sf(8.0);
-    if !nt_notif_list(l + pad, top, r - pad, bot, true) {
+    if !nt_notif_list(l + pad, top, r - pad, bot) {
         let cy = (top + b) * 0.5;
         glyph(0xEA8F, TF_GLYPH_LG.borrow().as_ref(), (l + r) * 0.5, cy - sf(14.0), sf(14.0), p.sub, 1.0);
         wf_text_c("No notifications yet", TF_S.borrow().as_ref(), (l + r) * 0.5, cy + sf(6.0), cy + sf(24.0), &p.sub);
@@ -577,6 +680,15 @@ pub(super) fn nt_set_msg(text: &str) {
 pub(super) fn nt_msg_string() -> String {
     // NOTCH.msg.text is a String (state.rs), also used by `shell/toast.rs`.
     NOTCH.msg.text.borrow().clone()
+}
+
+/// No message is unfolded any more; the notch takes its usual size again.
+fn nt_notif_fold() {
+    if NOTCH.msg.expanded.replace(0) != 0 && NT_STATE.get() == NT_OPEN {
+        nt_go(NT_OPEN);
+    } else {
+        nt_inval();
+    }
 }
 
 // Which message was clicked last and when: a second click opens it.
@@ -615,6 +727,22 @@ pub(super) fn act(id: i32) -> bool {
         nt_close(false);
         let work = crate::monitors::target_monitor().work;
         crate::hooks::panel_toggle(PN_CAL, work.right - s(170.0), work.bottom);
+        return true;
+    }
+    let group = |first: i32| usize::try_from(id - first).ok().and_then(|n| NOTCH.msg.groups.borrow().get(n).cloned());
+    if (NI_NOTIF_GROUP..NI_NOTIF_GROUP + NT_NOTIF_VIS_MAX as i32).contains(&id) {
+        if let Some(key) = group(NI_NOTIF_GROUP) {
+            let was = NOTCH.msg.open_group.borrow().eq_ignore_ascii_case(&key);
+            *NOTCH.msg.open_group.borrow_mut() = if was { String::new() } else { key };
+            nt_notif_fold();
+        }
+        return true;
+    }
+    if (NI_NOTIF_GROUP_X..NI_NOTIF_GROUP_X + NT_NOTIF_VIS_MAX as i32).contains(&id) {
+        if let Some(key) = group(NI_NOTIF_GROUP_X) {
+            crate::notifications::dismiss_notification_group(&key);
+            nt_notif_fold();
+        }
         return true;
     }
     if (NI_NOTIF_ROW..NI_NOTIF_ROW + NT_NOTIF_VIS_MAX as i32).contains(&id) {

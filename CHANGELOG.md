@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- The notch groups notifications by program, like the calendar panel: one line per program that opens to show all of its messages, with a button to clear the whole group.
 - **A window on every virtual desktop:** "Show on all desktops" in the menu of a program on the taskbar and of a window in Task View.
 - **Copies take turns** on hard disks and USB sticks, which is quicker than all at once. "Start now" skips the wait. Fast disks and network folders never wait.
 - **Shortcuts one by one:** Settings → Multitasking switches each built-in shortcut off, so that another tool can have its keys. The list also shows sixteen shortcuts that were missing.

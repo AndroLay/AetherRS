@@ -69,22 +69,7 @@ pub(super) fn draw(c: &Colors, notifs: &[NotifRecord], dnd_on: bool, (lx, notif_
             &c_sub,
         );
     } else {
-        // Group notifications per app (newest group first, newest message first inside each group).
-        struct NotifGroup<'a> {
-            key: String,
-            nl_source: bool,
-            items: Vec<&'a NotifRecord>,
-        }
-        let mut groups: Vec<NotifGroup> = Vec::new();
-        for n in notifs.iter() {
-            let key = crate::shell::notifications::notif_group_key(n);
-            if let Some(g) = groups.iter_mut().find(|g| g.key.eq_ignore_ascii_case(&key)) {
-                g.items.push(n);
-                g.nl_source |= n.nl_source;
-            } else {
-                groups.push(NotifGroup { key, nl_source: n.nl_source, items: vec![n] });
-            }
-        }
+        let groups = crate::shell::notifications::notif_groups(notifs);
         // Clear stale open-group state if that app no longer has >= 2 notifications.
         let (open_grp, expanded, scroll, (copied_id, copied_t)) = with(|s| {
             if !s.open_group.is_empty() && !groups.iter().any(|g| g.items.len() >= 2 && g.key.eq_ignore_ascii_case(&s.open_group)) {

@@ -29,7 +29,7 @@ use crate::notch::notch_notify;
 
 pub use banners::restore_banners;
 pub use history::{history_encode, history_parse, save_now, HistoryFile};
-pub use labels::{clean_source_label, format_notif_when, notif_group_key};
+pub use labels::{NotifGroup, clean_source_label, format_notif_when, notif_group_key, notif_groups};
 pub use open::open_notification_source;
 pub use state::*;
 

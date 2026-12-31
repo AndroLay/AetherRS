@@ -89,6 +89,28 @@ pub fn notif_group_key(n: &NotifRecord) -> String {
     clean_source_label(&n.app, &n.aumid, &n.source)
 }
 
+/// The notifications of one program.
+pub struct NotifGroup<'a> {
+    pub key: String,
+    pub nl_source: bool,
+    pub items: Vec<&'a NotifRecord>,
+}
+
+/// Together per program: the newest group first, and in each the newest message first.
+pub fn notif_groups(all: &[NotifRecord]) -> Vec<NotifGroup<'_>> {
+    let mut groups: Vec<NotifGroup> = Vec::new();
+    for n in all {
+        let key = notif_group_key(n);
+        if let Some(g) = groups.iter_mut().find(|g| g.key.eq_ignore_ascii_case(&key)) {
+            g.items.push(n);
+            g.nl_source |= n.nl_source;
+        } else {
+            groups.push(NotifGroup { key, nl_source: n.nl_source, items: vec![n] });
+        }
+    }
+    groups
+}
+
 /// Clean display label for a notification's source provider (`"NectarLink"`, `"Windows Security"`, etc.).
 pub fn clean_source_label(app: &str, aumid: &str, source: &str) -> String {
     if !source.trim().is_empty() {

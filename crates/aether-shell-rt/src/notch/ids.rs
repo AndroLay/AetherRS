@@ -74,6 +74,8 @@ ids! {
     NI_NOTIF_SRC = 320, 12; // clickable App · Source badges
     NI_NOTIF_OPEN = 340, 12; // expanded card Open buttons
     NI_NOTIF_COPY = 360, 12; // expanded card Copy buttons
+    NI_NOTIF_GROUP = 372, 12; // all messages of a program: open or fold them
+    NI_NOTIF_GROUP_X = 385, 12; // put them all away
 
     // Calendar.
     NI_CAL_SYNC = 120;

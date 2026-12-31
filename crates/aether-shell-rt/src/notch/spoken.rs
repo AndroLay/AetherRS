@@ -83,7 +83,7 @@ fn what(item: impl Fn(Role) -> Item, id: i32, on: bool) -> Option<Item> {
                 button("Copy")
             } else if nth(id, NI_NOTEDEL, 5).or(nth(id, NI_SHELF_DEL, 64)).or(nth(id, NI_DL_DISMISS, 8)).is_some() {
                 button("Remove")
-            } else if nth(id, NI_NOTIF_DISMISS, 12).is_some() {
+            } else if nth(id, NI_NOTIF_DISMISS, 12).or(nth(id, NI_NOTIF_GROUP_X, 12)).is_some() {
                 button("Dismiss")
             } else if nth(id, NI_DL_SHOW, 8).is_some() {
                 button("Show in folder")
