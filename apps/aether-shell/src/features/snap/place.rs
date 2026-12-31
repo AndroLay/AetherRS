@@ -259,7 +259,9 @@ pub fn snap_key(vk: i32) {
         cur = W12SN_RESTORED;
     } else if let Some(f) = saved_frac {
         if let Some((work, _, fr)) = monitor_and_frame(w) {
-            if !frac_matches(&work, &fr, &f) {
+            // A window that can't get as small as its area still stands in it: at its corner, only larger.
+            let least = RECT { left: fr.left, top: fr.top, right: fr.right.min(work.left + ((work.right - work.left) as f32 * f[2]) as i32), bottom: fr.bottom.min(work.top + ((work.bottom - work.top) as f32 * f[3]) as i32) };
+            if !frac_matches(&work, &least, &f) {
                 cur = W12SN_RESTORED;
             }
         }

@@ -72,6 +72,8 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- A window that cannot get as small as half the screen goes to a corner with Win+Up and Win+Down after it was snapped, instead of being minimized.
+- File Explorer: the search box no longer shows leftovers of its old text when the window gets narrower.
 - **System Tools is gone.** It had become a list of buttons for the tools of Windows, and Start finds those directly. Control Panel, Device Manager, and Services are those of Windows again; an update removes the old program, its shortcut, and its pin. Task Manager, Disk Cleanup, Volume Mixer, and Daily Tools stay.
 - **Less work at rest:** The notch and the maximize-button popup no longer ask for the mouse all the time while it lies still, and the System widget is drawn only when a number changes.
 - **Media Player:** A video no longer stops by itself. A click that only brings the window to the front, a click beside a button or on an empty place of the queue, and a held Space key don't pause it any more; a media key counts once even when Windows sends it twice; and moving the mouse over the time bar doesn't freeze the picture.
