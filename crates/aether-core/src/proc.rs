@@ -379,14 +379,37 @@ pub enum ElevatedResult {
 
 /// Returns true when the current process already runs with an elevated administrator token.
 pub fn is_elevated() -> bool {
-    use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
-    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-    let mut tok = HANDLE::default();
-    // SAFETY: queries our own process token and closes it before returning.
+    // SAFETY: gives a handle that needs no closing.
+    token_elevated(unsafe { windows::Win32::System::Threading::GetCurrentProcess() }).unwrap_or(false)
+}
+
+/// May this process move the window? Windows ignores that without an error when the window belongs to a program that
+/// runs as administrator and this one doesn't.
+pub fn may_move(h: HWND) -> bool {
+    static OURS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *OURS.get_or_init(is_elevated) {
+        return true;
+    }
+    let mut pid = 0u32;
+    // SAFETY: the output is ours; a window that is gone gives 0. The handle is closed below.
     unsafe {
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).is_err() {
-            return false;
-        }
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        // A token that may not be read belongs to a program with more rights.
+        let more = token_elevated(p).unwrap_or(true);
+        let _ = CloseHandle(p);
+        !more
+    }
+}
+
+/// `None` = this process may not know.
+fn token_elevated(process: HANDLE) -> Option<bool> {
+    use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows::Win32::System::Threading::OpenProcessToken;
+    let mut tok = HANDLE::default();
+    // SAFETY: the process handle is valid; the token is closed before returning.
+    unsafe {
+        OpenProcessToken(process, TOKEN_QUERY, &mut tok).ok()?;
         let mut elev = TOKEN_ELEVATION::default();
         let mut out_len = 0u32;
         let ok = GetTokenInformation(
@@ -398,7 +421,7 @@ pub fn is_elevated() -> bool {
         )
         .is_ok();
         let _ = CloseHandle(tok);
-        ok && elev.TokenIsElevated != 0
+        ok.then_some(elev.TokenIsElevated != 0)
     }
 }
 

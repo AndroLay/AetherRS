@@ -12,7 +12,7 @@ use aether_shell_rt::win::{HI, MSG, kill_timer, s, sf};
 use aether_shell_rt::window_identity::is_task_window;
 
 // The prelude doesn't export Dwm.
-use super::slots::is_iconic;
+use super::slots::{hit_test, is_iconic, takes_area};
 use super::place::snap_to_frac;
 use super::drag::{
     dragging, preview_window, DRAG_LAYOUTS, snap_ensure_classes, snap_ensure_windows, snap_paint_preview,
@@ -26,6 +26,8 @@ struct SnapFlyoutState {
     hwnd: HWND,
     visible: bool,
     target: HWND,
+    /// The window in front when it opened: over a window that isn't in front it stays open too.
+    front: HWND,
     work_rc: RECT,
     fly_rc: RECT,
     anchor_pt: POINT,
@@ -47,6 +49,7 @@ static SNAP_FLY: SyncCell<RefCell<SnapFlyoutState>> = SyncCell::new(RefCell::new
     hwnd: HWND(std::ptr::null_mut()),
     visible: false,
     target: HWND(std::ptr::null_mut()),
+    front: HWND(std::ptr::null_mut()),
     work_rc: RECT { left: 0, top: 0, right: 0, bottom: 0 },
     fly_rc: RECT { left: 0, top: 0, right: 0, bottom: 0 },
     anchor_pt: POINT { x: 0, y: 0 },
@@ -295,6 +298,8 @@ pub fn snap_flyout_open(target: HWND, anchor: POINT, by_key: bool) {
         let mut st = SNAP_FLY.borrow_mut();
         st.visible = true;
         st.target = target;
+        // SAFETY: a plain question.
+        st.front = unsafe { GetForegroundWindow() };
         st.work_rc = work;
         st.fly_rc = fly_rc;
         st.anchor_pt = anchor;
@@ -550,7 +555,7 @@ fn snap_tell_mouse_moves(on: bool) -> bool {
     unsafe { RegisterRawInputDevices(&[mouse], size_of::<RAWINPUTDEVICE>() as u32) }.is_ok()
 }
 
-/// Lightweight timer callback (`T_SNAP_HOVER`): detects when the cursor dwells over any foreground
+/// Lightweight timer callback (`T_SNAP_HOVER`): detects when the cursor dwells over any
 /// window's Maximize button (`HTMAXBUTTON`) for ~350 ms and shows the Windows 11-style Snap Layouts flyout.
 /// Zero `SendMessageTimeoutW` overhead whenever the cursor is outside the top-right 160x56 px caption corner.
 pub fn snap_hover_tick() {
@@ -582,7 +587,11 @@ pub fn snap_hover_tick() {
             return;
         }
         let fg = unsafe { GetForegroundWindow() };
-        if !fg.0.is_null() && fg != target && fg != SNAP_FLY.borrow().hwnd {
+        let (own, front) = {
+            let st = SNAP_FLY.borrow();
+            (st.hwnd, st.front)
+        };
+        if !fg.0.is_null() && ![target, own, front].contains(&fg) {
             snap_flyout_hide();
             return;
         }
@@ -612,10 +621,12 @@ pub fn snap_hover_tick() {
         return;
     }
 
-    // Fast reject: only probe HTMAXBUTTON when cursor sits inside the foreground window's top-right
+    // Two windows side by side are both in view, so it is the window under the mouse that counts, not the one in front.
+    // Fast reject: only probe HTMAXBUTTON when cursor sits inside that window's top-right
     // caption band (uses DWM extended frame bounds & per-window DPI so maximized / high-DPI windows
     // never lose their top border to invisible shadow frames).
-    let fg = unsafe { GetForegroundWindow() };
+    // SAFETY: plain questions; no window gives null.
+    let fg = unsafe { GetAncestor(WindowFromPoint(pt), GA_ROOT) };
     if fg.0.is_null() || !is_task_window(fg) || is_iconic(fg) {
         SNAP_FLY.borrow_mut().dwell_since = None;
         return;
@@ -645,24 +656,9 @@ pub fn snap_hover_tick() {
     }
 
     // Query WM_NCHITTEST safely with 60ms abort-if-hung timeout so busy browsers/apps don't drop probes.
-    let lp = LPARAM((((pt.y as u16 as u32) << 16) | (pt.x as u16 as u32)) as isize);
-    let mut ht = 0usize;
-    let ok = unsafe {
-        SendMessageTimeoutW(
-            fg,
-            WM_NCHITTEST,
-            WPARAM(0),
-            lp,
-            SMTO_ABORTIFHUNG | SMTO_BLOCK,
-            60,
-            Some(&mut ht),
-        )
-    };
-    if ok.0 == 0 {
-        // Transient timeout while the app is busy: keep existing dwell timer rather than resetting it.
-        return;
-    }
-    if ht != HTMAXBUTTON as usize {
+    // Transient timeout while the app is busy: keep existing dwell timer rather than resetting it.
+    let Some(ht) = hit_test(fg, pt) else { return };
+    if ht != HTMAXBUTTON {
         SNAP_FLY.borrow_mut().dwell_since = None;
         return;
     }
@@ -678,7 +674,7 @@ pub fn snap_hover_tick() {
             st.dwell_since.is_some_and(|t| now.duration_since(t).as_millis() >= SNAP_FLY_DWELL_MS)
         }
     };
-    if should_open {
+    if should_open && takes_area(fg) {
         snap_flyout_open(fg, POINT { x: pt.x, y: wr.top + (34.0 * ws).round() as i32 }, false);
     }
 }

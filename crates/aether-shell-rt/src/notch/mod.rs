@@ -39,7 +39,7 @@ pub use messages::{notch_alert, notch_missing_app, notch_notify};
 pub use notes::note_append;
 pub use open::{notch_hotkey, notch_invalidate, notch_open_notifications, nt_show_temp};
 pub use pages::{PAGES, chosen, home_columns, reorder_slot};
-pub use place::{EdgeHold, EdgeSample, edge_rel, in_bar, notch_follow_bars};
+pub use place::{EdgeHold, EdgeSample, edge_rel, in_bar, notch_follow_bars, step_aside};
 #[cfg(debug_assertions)]
 pub use preview::{notch_preview, preview_save};
 pub use shelf_drag::DropHold;

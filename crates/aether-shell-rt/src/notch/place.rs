@@ -1,6 +1,7 @@
 //! How large the notch is and where: the target of each state, the movement to it, and the edge of the screen.
 
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows::Win32::Graphics::Gdi::IntersectRect;
 use crate::bar::PANEL_OPEN;
 use crate::drawing::{BR, TF_S, measure_text, release_mem, set_color};
 use crate::notch::state::{HUD_MSG, HUD_NOTIF, NTT_HOME, NT_ANIM_MS, NT_GROW_MS, NT_HUD, NT_IDLE, NT_OPEN, NT_PEEK};
@@ -496,7 +497,7 @@ pub(super) fn nt_go(st: i32) {
         if !wnd.0.is_null() && NOTCH.shown.get() {
             notch_render();
             unsafe {
-                if st != NT_IDLE || nt_always() {
+                if in_view(st) {
                     if !IsWindowVisible(wnd).as_bool() {
                         let _ = ShowWindow(wnd, SW_SHOWNOACTIVATE);
                     }
@@ -529,7 +530,7 @@ pub(super) fn nt_go(st: i32) {
     // SAFETY: wnd is not null. Leaving hidden or re-entering visible: always assert HWND_TOPMOST so
     // the notch never gets buried behind a top bar, taskbar, or another topmost popup.
     unsafe {
-        if st != NT_IDLE || nt_always() {
+        if in_view(st) {
             if !IsWindowVisible(wnd).as_bool() {
                 let _ = ShowWindow(wnd, SW_SHOWNOACTIVATE);
             }
@@ -546,6 +547,36 @@ pub(super) fn nt_go(st: i32) {
     }
 }
 
+thread_local! {
+    /// The bar with layouts for a dragged window is where the notch is.
+    static ASIDE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Is there anything of the notch to see in this state?
+fn in_view(st: i32) -> bool {
+    !ASIDE.get() && (st != NT_IDLE || nt_always())
+}
+
+/// The notch makes room for something that is only there for a moment (`Some` = where), and comes back with `None`.
+pub fn step_aside(for_what: Option<RECT>) {
+    let h = NT_WND.get();
+    let mut r = RECT::default();
+    // SAFETY: the outputs are ours; without a window there is no rectangle.
+    let meets = for_what.is_some_and(|w| unsafe { GetWindowRect(h, &mut r).is_ok() && IntersectRect(&mut RECT::default(), &r, &w).as_bool() });
+    if ASIDE.replace(meets) == meets || h.0.is_null() || !NOTCH.shown.get() {
+        return;
+    }
+    // SAFETY: our own window.
+    unsafe {
+        if meets {
+            let _ = ShowWindow(h, SW_HIDE);
+        } else if in_view(NT_STATE.get()) {
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+}
+
 // Apply notchalways to the idle state: show (animate to the visible line) or hide (fade, then nt_tick hides it).
 // Other states (peek, HUD, open) already show the window and follow this rule when they return to idle.
 pub(super) fn nt_idle_apply() {
@@ -553,7 +584,7 @@ pub(super) fn nt_idle_apply() {
     if h.0.is_null() || !NOTCH.shown.get() || NT_STATE.get() != NT_IDLE {
         return;
     }
-    if nt_always() {
+    if in_view(NT_IDLE) {
         // SAFETY: h is a valid notch window.
         unsafe {
             if !IsWindowVisible(h).as_bool() {
@@ -592,7 +623,7 @@ pub(super) fn nt_tick() {
             aether_core::anim::beat_end(wnd, 1);
             nt_boost_set(false);
         }
-        if done && NT_STATE.get() == NT_IDLE && !nt_always() {
+        if done && !in_view(NT_STATE.get()) {
             // fully hidden: no window, no drawing
             let _ = ShowWindow(wnd, SW_HIDE);
         } else {

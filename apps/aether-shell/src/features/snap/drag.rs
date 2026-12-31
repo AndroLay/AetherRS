@@ -11,7 +11,7 @@ use aether_shell_rt::win::{HI, s, sf};
 use aether_shell_rt::window_identity::is_task_window;
 
 // The prelude doesn't export Dwm.
-use super::slots::{is_zoomed, monitor_and_frame};
+use super::slots::{hit_test, in_area, is_zoomed, monitor_and_frame, takes_area};
 use super::groups::frac_to_rect;
 use super::place::snap_to_frac;
 
@@ -86,6 +86,9 @@ struct DragSnapState {
     mon_rc: RECT,
     hover: Option<(usize, usize)>, // (layout_idx, zone_idx)
     anim_t: f32,
+    /// Its rectangle when the drag began, and whether it was in an area then.
+    was: RECT,
+    from_area: bool,
 }
 
 static DRAG_SNAP: SyncCell<RefCell<DragSnapState>> = SyncCell::new(RefCell::new(DragSnapState {
@@ -100,6 +103,8 @@ static DRAG_SNAP: SyncCell<RefCell<DragSnapState>> = SyncCell::new(RefCell::new(
     mon_rc: RECT { left: 0, top: 0, right: 0, bottom: 0 },
     hover: None,
     anim_t: 0.0,
+    was: RECT { left: 0, top: 0, right: 0, bottom: 0 },
+    from_area: false,
 }));
 
 pub(super) fn snap_ensure_classes() {
@@ -434,6 +439,7 @@ fn snap_drag_tick() {
         drop(st);
 
         if !was_vis {
+            aether_shell_rt::notch::step_aside(Some(RECT { top: mon.top, ..bar_rc }));
             unsafe {
                 let _ = ShowWindow(bar_h, SW_SHOWNOACTIVATE);
             }
@@ -472,6 +478,7 @@ fn snap_drag_tick() {
         let (bar, prev) = snap_reset_overlays(&mut st);
         drop(st);
         snap_hide_windows(bar, prev);
+        aether_shell_rt::notch::step_aside(None);
     }
 }
 
@@ -481,16 +488,27 @@ pub fn snap_drag_start(w: HWND) {
     if !SHELL_MODE.get() || w.0.is_null() || !is_task_window(w) {
         return;
     }
-    let style = unsafe { GetWindowLongW(w, GWL_STYLE) as u32 };
-    if (style & WS_THICKFRAME.0) == 0 {
+    if !takes_area(w) {
         return;
     }
+    let (mut pt, mut was) = (POINT::default(), RECT::default());
+    // SAFETY: both outputs are ours.
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+        let _ = GetWindowRect(w, &mut was);
+    }
+    // Pulling at an edge changes its size: that is no reason to offer layouts, not even at the top of the screen.
+    if hit_test(w, pt).is_some_and(|ht| (HTLEFT..=HTBOTTOMRIGHT).contains(&ht)) {
+        return;
+    }
+    let from_area = in_area(w).is_some();
     snap_ensure_classes();
     let (bar_h, _) = snap_ensure_windows();
     let (old_bar, old_prev) = {
         let mut st = DRAG_SNAP.borrow_mut();
         st.active = true;
         st.hwnd = w;
+        (st.was, st.from_area) = (was, from_area);
         snap_reset_overlays(&mut st)
     };
     snap_hide_windows(old_bar, old_prev);
@@ -502,7 +520,7 @@ pub fn snap_drag_start(w: HWND) {
 /// Finish window drag (`EVENT_SYSTEM_MOVESIZEEND` or mouse release): if dropped over a Snap Layouts zone,
 /// snap the window precisely into that zone and restack its snap siblings!
 pub fn snap_drag_end(w: HWND) {
-    let (was_active, drag_h, bar_h, drop_target, hide_bar, hide_prev) = {
+    let (drag_h, bar_h, drop_target, hide_bar, hide_prev, was) = {
         let mut st = DRAG_SNAP.borrow_mut();
         if !st.active {
             return;
@@ -516,11 +534,9 @@ pub fn snap_drag_end(w: HWND) {
         st.active = false;
         st.hwnd = HWND(std::ptr::null_mut());
         let (hb, hp) = snap_reset_overlays(&mut st);
-        (true, dh, hb, target, hb, hp)
+        (dh, hb, target, hb, hp, st.from_area.then_some(st.was))
     };
-    if !was_active {
-        return;
-    }
+    aether_shell_rt::notch::step_aside(None);
     snap_hide_windows(hide_bar, hide_prev);
     if !bar_h.0.is_null() {
         aether_core::anim::beat_end(bar_h, T_SNAP_DRAG);
@@ -563,6 +579,8 @@ pub fn snap_drag_end(w: HWND) {
                 }
             });
         }
+    } else if let Some(was) = was {
+        super::place::dragged_out(drag_h, was);
     }
 }
 

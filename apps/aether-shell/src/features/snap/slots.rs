@@ -3,7 +3,8 @@
 use std::ffi::c_void;
 use std::mem::size_of;
 use aether_shell_rt::prelude::*;
-use crate::tasks_logic::W12SN_RESTORED;
+use aether_shell_rt::window_identity::is_task_window;
+use crate::tasks_logic::{W12SN_MAX, W12SN_RESTORED};
 
 // The prelude doesn't export Dwm.
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
@@ -74,6 +75,45 @@ pub(super) fn snap_prune() {
     SNAP_SLOTS
         .borrow_mut()
         .retain(|sl| unsafe { IsWindow(Some(sl.hwnd)) }.as_bool());
+}
+
+/// Can the window be put into an area? Dialogs of a fixed size can't, and a program that runs as administrator doesn't
+/// let the desktop move it.
+pub(super) fn takes_area(w: HWND) -> bool {
+    // SAFETY: a plain question; a window that is gone gives 0.
+    let style = unsafe { GetWindowLongW(w, GWL_STYLE) } as u32;
+    style & WS_THICKFRAME.0 != 0 && is_task_window(w) && aether_core::proc::may_move(w)
+}
+
+/// What the window has at this point of the screen (`HTCAPTION`, `HTMAXBUTTON`, …). `None` = it didn't answer in time.
+pub(super) fn hit_test(w: HWND, pt: POINT) -> Option<u32> {
+    let at = LPARAM((((pt.y as u16 as u32) << 16) | (pt.x as u16 as u32)) as isize);
+    let mut answer = 0usize;
+    // SAFETY: the output is ours; a hung window is given up after 60 ms.
+    let ok = unsafe { SendMessageTimeoutW(w, WM_NCHITTEST, WPARAM(0), at, SMTO_ABORTIFHUNG | SMTO_BLOCK, 60, Some(&mut answer)) };
+    (ok.0 != 0).then_some(answer as u32)
+}
+
+/// Is the window in the area it was snapped into?
+pub(super) fn in_area(w: HWND) -> Option<[f32; 4]> {
+    let f = SNAP_SLOTS.borrow().iter().find(|sl| sl.hwnd == w)?.frac?;
+    let (work, _, fr) = monitor_and_frame(w)?;
+    (!is_iconic(w) && !is_zoomed(w) && super::groups::frac_matches(&work, &fr, &f)).then_some(f)
+}
+
+/// Notes where the window was before it is snapped: Win+Down and dragging it out give that back. A window that is in
+/// an area already keeps the note it has, also when it was maximized from there (`zoomed`).
+pub(super) fn keep_free_rect(w: HWND, zoomed: bool) {
+    let placed = in_area(w).is_some();
+    let mut rc = RECT::default();
+    // SAFETY: the output is ours.
+    let known = unsafe { GetWindowRect(w, &mut rc) }.is_ok();
+    snap_with(w, |sl| {
+        if known && !(sl.has_restore && (placed || zoomed && sl.state == W12SN_MAX)) {
+            sl.restore = rc;
+            sl.has_restore = true;
+        }
+    });
 }
 
 pub(super) fn is_iconic(w: HWND) -> bool {

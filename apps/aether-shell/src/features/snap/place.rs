@@ -14,7 +14,7 @@ use crate::tasks_logic::{
 };
 
 // The prelude doesn't export Dwm.
-use super::slots::{is_iconic, is_zoomed, monitor_and_frame, snap_prune, snap_set, snap_with};
+use super::slots::{in_area, is_iconic, is_zoomed, keep_free_rect, monitor_and_frame, snap_prune, snap_set, snap_with, takes_area};
 use super::groups::{frac_matches, frac_to_rect, snap_restack_siblings};
 use super::hover::snap_flyout_open;
 
@@ -108,12 +108,7 @@ pub fn tile_into(w: HWND, f: [f32; 4], gap: f32) {
     }
     let Some((work, wr, fr)) = monitor_and_frame(w) else { return };
     let saved = snap_with(w, |sl| sl.state);
-    if saved == W12SN_RESTORED {
-        snap_with(w, |sl| {
-            sl.restore = wr;
-            sl.has_restore = true;
-        });
-    }
+    keep_free_rect(w, false);
     let ww = (work.right - work.left) as f32;
     let hh = (work.bottom - work.top) as f32;
     // The visible frame we want: half a gap on inner sides, a full gap at the screen's edges.
@@ -179,21 +174,17 @@ fn adjacent_monitor(cur: HMONITOR, dir: i32) -> Option<RECT> {
     best.map(|(_, rc)| rc)
 }
 
-fn snap_place_on_work(w: HWND, state: i32, work: RECT) {
-    let (_, wr, fr) = match monitor_and_frame(w) {
-        Some(v) => v,
-        None => return,
-    };
-    let wk = W12RectI { l: work.left, t: work.top, r: work.right, b: work.bottom };
-    let inset = W12RectI {
-        l: fr.left - wr.left,
-        t: fr.top - wr.top,
-        r: wr.right - fr.right,
-        b: wr.bottom - fr.bottom,
-    };
-    let rc = w12_snap_rect(wk, state, inset);
+/// Puts the window into the same or another area of the screen beside its own. It goes there first and gets its size
+/// afterwards, because its frame can be another one there (screens with different scaling).
+fn to_screen(w: HWND, work: RECT, frac: [f32; 4]) {
+    let before = snap_with(w, |sl| (sl.has_restore, sl.restore));
+    // SAFETY: a window that is gone gives an error.
     unsafe {
-        let _ = SetWindowPos(w, None, rc.l, rc.t, rc.r - rc.l, rc.b - rc.t, SWP_NOZORDER | SWP_NOACTIVATE);
+        let _ = SetWindowPos(w, None, work.left, work.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    snap_to_frac(w, work, frac);
+    if before.0 {
+        snap_with(w, |sl| (sl.has_restore, sl.restore) = before);
     }
 }
 
@@ -207,6 +198,10 @@ pub fn snap_move_monitor(dir: i32) {
     let hm = unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) };
     let Some(dst) = adjacent_monitor(hm, dir) else { return };
     let was_max = is_zoomed(w);
+    if let Some(f) = in_area(w) {
+        to_screen(w, dst, f);
+        return;
+    }
     let Some((src, wr, _)) = monitor_and_frame(w) else { return };
     if was_max {
         unsafe {
@@ -248,7 +243,7 @@ pub fn snap_key(vk: i32) {
     } else {
         W12SK_DOWN
     };
-    if !resizable && matches!(key, W12SK_LEFT | W12SK_RIGHT) {
+    if !resizable && matches!(key, W12SK_LEFT | W12SK_RIGHT) || !aether_core::proc::may_move(w) {
         return;
     }
     snap_prune();
@@ -279,8 +274,9 @@ pub fn snap_key(vk: i32) {
                 W12SN_BL => W12SN_BR,
                 _ => W12SN_RIGHT,
             };
-            snap_place_on_work(w, next_m, dst_work);
-            snap_set(w, next_m, w12_snap_frac(next_m));
+            if let Some(f) = w12_snap_frac(next_m) {
+                to_screen(w, dst_work, f);
+            }
             return;
         }
     } else if matches!(cur, W12SN_RIGHT | W12SN_RIGHT_THIRD | W12SN_TR | W12SN_BR) && key == W12SK_RIGHT {
@@ -291,8 +287,9 @@ pub fn snap_key(vk: i32) {
                 W12SN_BR => W12SN_BL,
                 _ => W12SN_LEFT,
             };
-            snap_place_on_work(w, next_m, dst_work);
-            snap_set(w, next_m, w12_snap_frac(next_m));
+            if let Some(f) = w12_snap_frac(next_m) {
+                to_screen(w, dst_work, f);
+            }
             return;
         }
     }
@@ -360,7 +357,7 @@ pub fn snap_layout(w: HWND, layout: i32) {
         [0, 0, 4, 6],
         [2, 0, 6, 6],
     ];
-    if w.0.is_null() || !is_task_window(w) || !(SNL_LEFT..=SNL_MAX).contains(&layout) {
+    if w.0.is_null() || !takes_area(w) || !(SNL_LEFT..=SNL_MAX).contains(&layout) {
         return;
     }
     snap_prune();
@@ -371,23 +368,13 @@ pub fn snap_layout(w: HWND, layout: i32) {
         snap_set(w, W12SN_MAX, None);
         return;
     }
-    if is_iconic(w) || is_zoomed(w) {
+    let zoomed = is_zoomed(w);
+    if is_iconic(w) || zoomed {
         unsafe {
             let _ = ShowWindow(w, SW_RESTORE);
         }
     }
-    let (state, has_restore) = snap_with(w, |sl| (sl.state, sl.has_restore));
-    if state == W12SN_RESTORED || !has_restore {
-        // the rectangle Win+↓ goes back to
-        let mut rc = RECT::default();
-        unsafe {
-            let _ = GetWindowRect(w, &mut rc);
-        }
-        snap_with(w, |sl| {
-            sl.restore = rc;
-            sl.has_restore = true;
-        });
-    }
+    keep_free_rect(w, zoomed);
     let (work, wr, fr) = match monitor_and_frame(w) {
         Some(v) => v,
         None => return,
@@ -424,7 +411,7 @@ pub fn snap_layout(w: HWND, layout: i32) {
 /// Win+Z: opens the Windows 11-style visual Snap Layouts grid flyout anchored near the active window's Maximize button.
 pub fn snap_layout_menu() {
     let w = unsafe { GetForegroundWindow() };
-    if w.0.is_null() || !is_task_window(w) {
+    if w.0.is_null() || !takes_area(w) {
         return;
     }
     let mut r = RECT::default();
@@ -441,23 +428,14 @@ pub fn snap_to_frac(w: HWND, work: RECT, frac: [f32; 4]) {
         return;
     }
     snap_prune();
-    if is_iconic(w) || is_zoomed(w) {
+    let zoomed = is_zoomed(w);
+    if is_iconic(w) || zoomed {
         unsafe {
             let _ = ShowWindow(w, SW_RESTORE);
         }
         std::thread::sleep(std::time::Duration::from_millis(12));
     }
-    let (state, has_restore) = snap_with(w, |sl| (sl.state, sl.has_restore));
-    if state == W12SN_RESTORED || !has_restore {
-        let mut rc = RECT::default();
-        unsafe {
-            let _ = GetWindowRect(w, &mut rc);
-        }
-        snap_with(w, |sl| {
-            sl.restore = rc;
-            sl.has_restore = true;
-        });
-    }
+    keep_free_rect(w, zoomed);
     let (_, wr, fr) = match monitor_and_frame(w) {
         Some(v) => v,
         None => return,
@@ -472,4 +450,31 @@ pub fn snap_to_frac(w: HWND, work: RECT, frac: [f32; 4]) {
     let next = w12_snap_state_for_frac(frac);
     snap_set(w, next, Some(frac));
     snap_restack_siblings(w);
+}
+
+/// Gives a window that was dragged out of its area the size it had before. `was` = its rectangle when the drag began.
+pub(super) fn dragged_out(w: HWND, was: RECT) {
+    let (mut now, mut pt) = (RECT::default(), POINT::default());
+    let hm = unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) };
+    let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: the outputs are ours, `mi` has its size set.
+    if unsafe { GetWindowRect(w, &mut now).is_err() || GetCursorPos(&mut pt).is_err() || !GetMonitorInfoW(hm, &mut mi).as_bool() } {
+        return;
+    }
+    let size = |r: &RECT| (r.right - r.left, r.bottom - r.top);
+    let far = (now.left - was.left).abs().max((now.top - was.top).abs()) >= s(8.0);
+    // At an edge of the screen Windows puts it into an area itself.
+    let m = mi.rcMonitor;
+    let edge = pt.x <= m.left + 2 || pt.x >= m.right - 3 || pt.y <= m.top + 2;
+    if !far || edge || size(&now) != size(&was) || is_zoomed(w) {
+        return;
+    }
+    let (had, free) = snap_with(w, |sl| (std::mem::take(&mut sl.has_restore), sl.restore));
+    snap_set(w, W12SN_RESTORED, None);
+    if had {
+        // The title bar stays under the mouse.
+        let (cx, cy) = size(&free);
+        let x = pt.x - ((pt.x - now.left) as f32 / (now.right - now.left).max(1) as f32 * cx as f32) as i32;
+        aether_core::motion::glide_to(w, None, x, now.top, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
 }
