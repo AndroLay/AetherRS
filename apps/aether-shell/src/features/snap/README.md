@@ -9,13 +9,15 @@ Where windows go: snapping with keys, mouse and layouts, windows that arrange th
 | `drag.rs` | the bar with layouts while a window is dragged, and the preview |
 | `hover.rs` | the layouts over a window's maximize button |
 | `groups.rs` | which snapped windows belong together: remembered as a number in their slots; together in Alt+Tab, and the others stay when one closes |
+| `linked.rs` | pulling at the edge of a snapped or arranged window: the ones along the same line follow |
 | `tiling.rs` | `[windows] autotile`: each screen is divided among its windows; `tile_soon` does it when it is quiet |
 | `rules.rs` | "Always open like this": a program opens in its own place (`window-rules.txt`) |
 | `gestures.rs` | the touchpad: a thread of its own reads it and posts what the fingers did |
 
 ## Who calls what
 
-- `shell/window_events.rs` (events of windows): `drag::snap_drag_start` and `snap_drag_end`, the same two of `tiling`, and
+- `shell/window_events.rs` (events of windows): `linked::start`, `follow` and `end`, `drag::snap_drag_start` and `snap_drag_end`,
+  the same two of `tiling`, and
   `groups::snap_on_window_closed`.
 - `features/hotkeys` and `shell_key` (`shell/shell_key.rs`): `place`.
 - `shell/window_events.rs` also tells `rules` which windows came and went.

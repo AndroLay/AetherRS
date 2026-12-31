@@ -93,6 +93,79 @@ static DRAG: SyncCell<Cell<Option<(isize, RECT)>>> = SyncCell::new(Cell::new(Non
 /// Pre-tiled original window rects so disabling Auto Tiling cleanly restores user positions (`71-19`).
 static SAVED_RECTS: SyncCell<RefCell<Vec<(isize, RECT)>>> = SyncCell::new(RefCell::new(Vec::new()));
 
+thread_local! {
+    /// Screens whose edges were moved by hand: the part of each window. It counts as long as the same windows are there.
+    static OWN: RefCell<Vec<(isize, Vec<(isize, [f32; 4])>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The windows arranged beside `h` and `h` itself; `None` = it isn't arranged.
+pub(super) fn beside(h: HWND) -> Option<Vec<HWND>> {
+    let id = h.0 as isize;
+    let turns = TURNS.borrow().clone();
+    if !AUTOTILE.get() || !turns.contains(&id) || !takes_part(h) {
+        return None;
+    }
+    let m = screen_of(id);
+    // SAFETY: a plain question.
+    let there = |w: &HWND| screen_of(w.0 as isize) == m && takes_part(*w) && !unsafe { IsZoomed(*w) }.as_bool();
+    Some(turns.into_iter().map(|w| HWND(w as *mut _)).filter(there).collect())
+}
+
+pub(super) fn gap() -> i32 {
+    s(GAP.get() as f32)
+}
+
+/// Takes an arranged window out of the arrangement. `false` = it isn't arranged.
+pub(super) fn left_alone(h: HWND) -> bool {
+    let ours = beside(h).is_some();
+    if ours {
+        leave_out(h);
+    }
+    ours
+}
+
+/// The edges of arranged windows were moved: they keep these parts. `to` = where they are now, without frames.
+/// `false` = they aren't arranged.
+pub(super) fn reshaped(wins: &[HWND], to: &[[i32; 4]]) -> bool {
+    let Some(work) = wins.first().filter(|w| beside(**w).is_some()).and_then(|w| super::place::work_of(*w)) else { return false };
+    let g = gap();
+    // The reverse of `tile_into`: a whole gap at the edges of the screen, half of one between windows.
+    let part = |v: i32, from: i32, to: i32, inner: i32| {
+        if v - from <= g + 2 {
+            0.0
+        } else if to - v <= g + 2 {
+            1.0
+        } else {
+            (v + inner - from) as f32 / (to - from).max(1) as f32
+        }
+    };
+    let area = |r: &[i32; 4]| {
+        let (x, y) = ((work.left, work.right), (work.top, work.bottom));
+        [part(r[0], x.0, x.1, -g / 2), part(r[1], y.0, y.1, -g / 2), part(r[2], x.0, x.1, g / 2), part(r[3], y.0, y.1, g / 2)]
+    };
+    let m = screen_of(wins[0].0 as isize);
+    let parts = wins.iter().zip(to).map(|(w, r)| (w.0 as isize, area(r))).collect();
+    OWN.with_borrow_mut(|o| {
+        o.retain(|s| s.0 != m);
+        o.push((m, parts));
+    });
+    true
+}
+
+/// The parts the user gave these windows. Other windows than then: forgotten.
+fn own_parts(m: isize, mine: &[HWND]) -> Option<Vec<[f32; 4]>> {
+    OWN.with_borrow_mut(|o| {
+        let i = o.iter().position(|s| s.0 == m)?;
+        let parts = &o[i].1;
+        let part = |w: &HWND| parts.iter().find(|p| p.0 == w.0 as isize).map(|p| p.1);
+        let all = mine.iter().map(part).collect::<Option<Vec<_>>>().filter(|v| v.len() == parts.len());
+        if all.is_none() {
+            o.remove(i);
+        }
+        all
+    })
+}
+
 pub fn tiling_on() -> bool {
     AUTOTILE.get()
 }
@@ -118,7 +191,10 @@ unsafe extern "system" fn tile_tick(_h: HWND, _m: u32, _id: usize, _t: u32) {
 
 /// Read the settings again. Also the start.
 pub fn reload() {
-    LAYOUT.set(Layout::named(&ini_string("windows", "tilelayout", "grid", 16)));
+    let layout = Layout::named(&ini_string("windows", "tilelayout", "grid", 16));
+    if LAYOUT.replace(layout) != layout {
+        OWN.take();
+    }
     GAP.set(ini_int("windows", "tilegap", 3).clamp(0, 40));
     let on = ini_int("windows", "autotile", 0) == 1;
     if AUTOTILE.replace(on) && !on {
@@ -145,6 +221,7 @@ fn stop() {
     OUT.borrow_mut().clear();
     LARGE.borrow_mut().clear();
     DRAG.set(None);
+    OWN.take();
 }
 
 fn alive(w: isize) -> bool {
@@ -214,7 +291,8 @@ pub fn arrange() {
         let mine: Vec<HWND> = here.iter().filter(|h| h.1 == m).take(MOST).map(|h| HWND(h.0 as *mut _)).collect();
         let Some(work) = mine.first().and_then(|w| super::place::work_of(*w)) else { continue };
         let tall = work.bottom - work.top > work.right - work.left;
-        for (w, c) in mine.iter().zip(cells(LAYOUT.get(), mine.len(), PART.get(), tall)) {
+        let parts = own_parts(m, &mine).unwrap_or_else(|| cells(LAYOUT.get(), mine.len(), PART.get(), tall));
+        for (w, c) in mine.iter().zip(parts) {
             let id = w.0 as isize;
             // SAFETY: plain question.
             if unsafe { IsZoomed(*w) }.as_bool() && known.contains(&id) {
@@ -279,6 +357,7 @@ pub fn to_first(h: HWND) {
     let Some(i) = t.iter().position(|w| *w == id) else { return };
     if let Some(first) = t.iter().position(|w| screen_of(*w) == m && takes_part(HWND(*w as *mut _))) {
         t.swap(first, i);
+        OWN.take();
     }
 }
 
@@ -323,7 +402,14 @@ pub fn drag_end(h: HWND) {
         });
         let mut t = TURNS.borrow_mut();
         if let Some((a, b)) = t.iter().position(|w| *w == id).zip(under.and_then(|u| t.iter().position(|w| *w == u))) {
+            let (x, y) = (t[a], t[b]);
             t.swap(a, b);
+            // Each gets the part of the other.
+            OWN.with_borrow_mut(|o| {
+                for p in o.iter_mut().flat_map(|s| s.1.iter_mut()) {
+                    p.0 = if p.0 == x { y } else if p.0 == y { x } else { p.0 };
+                }
+            });
         }
     }
 }

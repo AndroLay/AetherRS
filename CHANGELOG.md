@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Windows snapped beside each other share their edges: pull at one and every window along that line follows, while the others stay where they are. It stops where a window can't get smaller. Hold Alt to change only the one window. It works with automatic arrangement too, and the arrangement keeps what you pulled.
 - The notch groups notifications by program, like the calendar panel: one line per program that opens to show all of its messages, with a button to clear the whole group.
 - **A window on every virtual desktop:** "Show on all desktops" in the menu of a program on the taskbar and of a window in Task View.
 - **Copies take turns** on hard disks and USB sticks, which is quicker than all at once. "Start now" skips the wait. Fast disks and network folders never wait.

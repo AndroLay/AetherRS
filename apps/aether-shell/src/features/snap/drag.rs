@@ -11,7 +11,7 @@ use aether_shell_rt::win::{HI, s, sf};
 use aether_shell_rt::window_identity::is_task_window;
 
 // The prelude doesn't export Dwm.
-use super::slots::{hit_test, in_area, is_zoomed, monitor_and_frame, takes_area};
+use super::slots::{in_area, is_zoomed, monitor_and_frame, takes_area};
 use super::groups::frac_to_rect;
 use super::place::snap_to_frac;
 
@@ -482,7 +482,8 @@ fn snap_drag_tick() {
     }
 }
 
-/// Start monitoring window drag (`EVENT_SYSTEM_MOVESIZESTART`) to show the top Snap Layouts Bar.
+/// Start monitoring window drag (`EVENT_SYSTEM_MOVESIZESTART`) to show the top Snap Layouts Bar. Not for a window that
+/// is pulled at an edge: that is `linked`.
 pub fn snap_drag_start(w: HWND) {
     aether_core::motion::cancel_glide(w);
     if !SHELL_MODE.get() || w.0.is_null() || !is_task_window(w) {
@@ -491,16 +492,9 @@ pub fn snap_drag_start(w: HWND) {
     if !takes_area(w) {
         return;
     }
-    let (mut pt, mut was) = (POINT::default(), RECT::default());
-    // SAFETY: both outputs are ours.
-    unsafe {
-        let _ = GetCursorPos(&mut pt);
-        let _ = GetWindowRect(w, &mut was);
-    }
-    // Pulling at an edge changes its size: that is no reason to offer layouts, not even at the top of the screen.
-    if hit_test(w, pt).is_some_and(|ht| (HTLEFT..=HTBOTTOMRIGHT).contains(&ht)) {
-        return;
-    }
+    let mut was = RECT::default();
+    // SAFETY: the output is ours.
+    let _ = unsafe { GetWindowRect(w, &mut was) };
     let from_area = in_area(w).is_some();
     snap_ensure_classes();
     let (bar_h, _) = snap_ensure_windows();

@@ -294,9 +294,10 @@ pub fn snap_key(vk: i32) {
         }
     }
 
-    let next = w12_snap_next(cur, key);
     // Keep the original restore rect while the window sits in a snap zone; capture it only from a free window.
-    let zoned = saved_frac.is_some() && snap_with(w, |sl| sl.has_restore);
+    let zoned = in_area(w).is_some() && snap_with(w, |sl| sl.has_restore);
+    // An area without a state of its own (two thirds, or after its edge was moved): Win+Down gives the old size back too.
+    let next = if zoned && cur == W12SN_RESTORED && key == W12SK_DOWN { W12SN_RESTORED } else { w12_snap_next(cur, key) };
     if cur == W12SN_RESTORED && next != W12SN_RESTORED && !zoned {
         let mut rc = RECT::default();
         unsafe {

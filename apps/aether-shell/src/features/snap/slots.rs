@@ -4,7 +4,7 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::window_identity::is_task_window;
-use crate::tasks_logic::{W12SN_MAX, W12SN_RESTORED};
+use crate::tasks_logic::{W12SN_MAX, W12SN_RESTORED, w12_snap_state_for_frac};
 
 // The prelude doesn't export Dwm.
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
@@ -38,6 +38,17 @@ pub(super) fn snap_set(h: HWND, state: i32, frac: Option<[f32; 4]>) {
         sl.frac = frac;
         sl.group = 0;
         sl.mon = mon;
+    });
+}
+
+/// The edges of a snapped window were moved: it has another area now and stays in its group. `None` = it left both.
+pub(super) fn set_area(h: HWND, area: Option<[f32; 4]>) {
+    snap_with(h, |sl| {
+        sl.frac = area;
+        sl.state = area.map_or(W12SN_RESTORED, w12_snap_state_for_frac);
+        if area.is_none() {
+            sl.group = 0;
+        }
     });
 }
 

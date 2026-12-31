@@ -5,7 +5,7 @@ use aether_shell_rt::bar::{MAXPILLS, PILLS, P_TOP, pills_ensure};
 use aether_shell_rt::prefs::{DESK_LAYER, FILES_OWN, ini_int};
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::programs::APPS;
-use aether_shell_rt::session::{FULLSCREEN, QUITTING, TRAY_WND};
+use aether_shell_rt::session::{FULLSCREEN, QUITTING, SHELL_MODE, TRAY_WND};
 use aether_shell_rt::win::{kill_timer, set_timer};
 use aether_shell_rt::window_identity::{is_our_window, is_task_window};
 
@@ -272,6 +272,7 @@ pub unsafe extern "system" fn win_event_proc(
     }
     if ev == EVENT_OBJECT_LOCATIONCHANGE {
         if is_win && is_self && has_h {
+            crate::features::snap::linked::follow(h);
             let fg = GetForegroundWindow();
             if h == fg {
                 if crate::features::snap::tiling::tiling_on() && crate::features::snap::tiling::restored(h) {
@@ -285,15 +286,22 @@ pub unsafe extern "system" fn win_event_proc(
         return;
     }
     if ev == 0x000A /* EVENT_SYSTEM_MOVESIZESTART */ {
-        if is_win && has_h && !(crate::features::snap::tiling::tiling_on() && crate::features::snap::tiling::drag_start(h)) {
-            crate::features::snap::drag::snap_drag_start(h);
+        if is_win && has_h {
+            let sizing = SHELL_MODE.get() && crate::features::snap::linked::start(h);
+            let arranged = crate::features::snap::tiling::tiling_on() && crate::features::snap::tiling::drag_start(h);
+            if !sizing && !arranged {
+                crate::features::snap::drag::snap_drag_start(h);
+            }
         }
         return;
     }
     if ev == EVENT_SYSTEM_MOVESIZEEND {
         if is_win && has_h {
-            crate::features::snap::drag::snap_drag_end(h);
-            crate::features::snap::groups::look();
+            // After a pull the others are still on their way, so the groups are not checked then.
+            if !crate::features::snap::linked::end(h) {
+                crate::features::snap::drag::snap_drag_end(h);
+                crate::features::snap::groups::look();
+            }
             crate::features::snap::tiling::drag_end(h);
             crate::features::snap::tiling::tile_after(40);
         }
