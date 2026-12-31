@@ -8,6 +8,7 @@ Where windows go: snapping with keys, mouse and layouts, windows that arrange th
 | `place.rs` | `Win`+arrows, `Win+Z`, the next screen, all windows side by side |
 | `drag.rs` | the bar with layouts while a window is dragged, and the preview |
 | `hover.rs` | the layouts over a window's maximize button |
+| `assist.rs` | after a layout was chosen: the partners take the other places, and an empty place asks for a window |
 | `groups.rs` | which snapped windows belong together: remembered as a number in their slots; together in Alt+Tab, and the others stay when one closes |
 | `linked.rs` | pulling at the edge of a snapped or arranged window: the ones along the same line follow |
 | `tiling.rs` | `[windows] autotile`: each screen is divided among its windows; `tile_soon` does it when it is quiet |

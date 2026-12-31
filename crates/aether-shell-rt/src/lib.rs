@@ -32,6 +32,7 @@ pub mod hooks;
 pub mod icons;
 pub mod ids;
 pub mod island_host;
+pub mod live_cards;
 pub mod lyrics;
 pub mod media;
 pub mod media_worker;

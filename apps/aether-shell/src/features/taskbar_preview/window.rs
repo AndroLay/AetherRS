@@ -1,13 +1,9 @@
 //! The window of the preview: where it opens, its live pictures, and what the pointer and the timers send to `update.rs`.
 //! Every `HTHUMBNAIL` is given back when its card or the window goes (zero DWM/GPU leaks).
 
-use windows::Win32::Graphics::Dwm::{
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION,
-    DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DwmQueryThumbnailSourceSize, DwmRegisterThumbnail,
-    DwmSetWindowAttribute, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
-};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use aether_shell_rt::bar::HOT;
+use aether_shell_rt::live_cards;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::programs::APPS;
 use aether_shell_rt::win::{HI, reg_class, s};
@@ -62,10 +58,7 @@ fn draw_again(h: HWND) {
 }
 
 fn give_back(card: &Card) {
-    if card.thumb != 0 {
-        // SAFETY: registered in `show`; the card was taken out of the state, so this happens once.
-        let _ = unsafe { DwmUnregisterThumbnail(card.thumb) };
-    }
+    live_cards::let_go(card.thumb);
 }
 
 fn run(todo: Vec<Effect>) {
@@ -169,37 +162,14 @@ fn show(anchor: Anchor, req_off: usize) -> bool {
         return false;
     };
 
-    unsafe {
-        let pref = aether_core::corners::dwm();
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            &pref as *const u32 as *const _,
-            std::mem::size_of::<u32>() as u32,
-        );
-    }
-
+    live_cards::round(hwnd);
     let mut cards = Vec::with_capacity(vis_wins.len());
     for (&w, (card_r, close_r)) in vis_wins.iter().zip(rects.into_iter()) {
-        let thumb = unsafe { DwmRegisterThumbnail(hwnd, w) }.unwrap_or(0);
-        let mut picture = RECT::default();
-        if thumb != 0 {
-            let dst = fit_thumb_rect(thumb, sizes.picture(&card_r));
-            picture = dst;
-            let props = DWM_THUMBNAIL_PROPERTIES {
-                dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
-                rcDestination: dst,
-                rcSource: RECT::default(),
-                opacity: 255,
-                fVisible: BOOL(1),
-                fSourceClientAreaOnly: BOOL(0),
-            };
-            unsafe { let _ = DwmUpdateThumbnailProperties(thumb, &props); }
-        }
+        let (thumb, picture) = live_cards::picture(hwnd, w, sizes.picture(&card_r));
         cards.push(Card {
             src: w,
             thumb,
-            title: win_title(w),
+            title: live_cards::title(w),
             card_r,
             close_r,
             picture,
@@ -229,27 +199,6 @@ fn show(anchor: Anchor, req_off: usize) -> bool {
     true
 }
 
-fn fit_thumb_rect(thumb: isize, area: RECT) -> RECT {
-    let aw = (area.right - area.left).max(1) as f32;
-    let ah = (area.bottom - area.top).max(1) as f32;
-    let sz = unsafe { DwmQueryThumbnailSourceSize(thumb) }.unwrap_or(SIZE { cx: 16, cy: 9 });
-    let sw = sz.cx.max(1) as f32;
-    let sh = sz.cy.max(1) as f32;
-    let scale = (aw / sw).min(ah / sh);
-    let dw = (sw * scale).round() as i32;
-    let dh = (sh * scale).round() as i32;
-    let l = area.left + ((aw as i32 - dw) / 2).max(0);
-    let t = area.top + ((ah as i32 - dh) / 2).max(0);
-    RECT { left: l, top: t, right: l + dw, bottom: t + dh }
-}
-
-fn win_title(h: HWND) -> String {
-    let mut buf = [0u16; 128];
-    let n = unsafe { GetWindowTextW(h, &mut buf) }.max(0) as usize;
-    let s = String::from_utf16_lossy(&buf[..n.min(buf.len())]).trim().to_string();
-    if s.is_empty() { "Window".into() } else { s }
-}
-
 /// A position in a mouse message.
 fn point(lp: LPARAM) -> (i32, i32) {
     ((lp.0 & 0xFFFF) as i16 as i32, ((lp.0 >> 16) & 0xFFFF) as i16 as i32)
@@ -261,7 +210,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
-            view::paint(h);
+            live_cards::paint(h, view::draw);
             return LRESULT(0);
         }
         WM_TIMER if wp.0 == T_FIT => {

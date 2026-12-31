@@ -136,6 +136,14 @@ pub(super) fn partners(h: HWND, just: bool) -> Vec<(HWND, [f32; 4])> {
     all.iter().filter(|w| group != 0 && w.group == group && !w.away).map(|w| (HWND(w.id as *mut c_void), w.area)).collect()
 }
 
+/// Makes these windows one group, whatever they belonged to before.
+pub(super) fn together(wins: &[HWND]) {
+    LAST.set(LAST.get() + 1);
+    for w in wins {
+        snap_with(*w, |sl| sl.group = LAST.get());
+    }
+}
+
 /// The groups that have two windows or more in view, the frontmost group first, each front to back.
 pub fn snap_groups() -> Vec<Vec<(HWND, [f32; 4])>> {
     let all = snapped(None);
@@ -151,7 +159,7 @@ pub fn snap_groups() -> Vec<Vec<(HWND, [f32; 4])>> {
 }
 
 /// Puts windows right behind `first`, in this order.
-fn stack_behind(first: HWND, rest: impl Iterator<Item = HWND>) {
+pub(super) fn stack_behind(first: HWND, rest: impl Iterator<Item = HWND>) {
     let mut after = first;
     for w in rest {
         // SAFETY: a window that is gone gives an error.

@@ -13,7 +13,6 @@ use aether_shell_rt::window_identity::is_task_window;
 // The prelude doesn't export Dwm.
 use super::slots::{in_area, is_zoomed, monitor_and_frame, takes_area};
 use super::groups::frac_to_rect;
-use super::place::snap_to_frac;
 
 const SNAP_BAR_CLS: PCWSTR = w!("AetherRSSnapBar");
 const SNAP_PREV_CLS: PCWSTR = w!("AetherRSSnapPreview");
@@ -33,10 +32,10 @@ pub(super) const DRAG_LAYOUTS: &[SnapLayoutDef] = &[
         ],
     },
     SnapLayoutDef {
-        name: "Split 66 / 33",
+        name: "Split 70 / 30",
         zones: &[
-            ("Left two-thirds", [0.0, 0.0, 2.0 / 3.0, 1.0]),
-            ("Right third", [2.0 / 3.0, 0.0, 1.0, 1.0]),
+            ("Wide left", [0.0, 0.0, 0.7, 1.0]),
+            ("Narrow right", [0.7, 0.0, 1.0, 1.0]),
         ],
     },
     SnapLayoutDef {
@@ -520,7 +519,7 @@ pub fn snap_drag_end(w: HWND) {
             return;
         }
         let target = if st.bar_visible {
-            st.hover.map(|(li, zi)| (DRAG_LAYOUTS[li].zones[zi].1, st.work_rc))
+            st.hover.map(|z| (z, st.work_rc))
         } else {
             None
         };
@@ -535,14 +534,15 @@ pub fn snap_drag_end(w: HWND) {
     if !bar_h.0.is_null() {
         aether_core::anim::beat_end(bar_h, T_SNAP_DRAG);
     }
-    if let Some((frac, work)) = drop_target {
+    if let Some(((li, zi), work)) = drop_target {
+        let frac = DRAG_LAYOUTS[li].zones[zi].1;
         if !drag_h.0.is_null() && unsafe { IsWindow(Some(drag_h)) }.as_bool() {
             // The frame inset is read here, not in the thread below (the glide state is per thread), and before
             // the snap (reading it finishes a running glide, which would skip the animation).
             let inset = monitor_and_frame(drag_h)
                 .map(|(_, wr, fr)| [fr.left - wr.left, fr.top - wr.top, wr.right - fr.right, wr.bottom - fr.bottom])
                 .unwrap_or([0; 4]);
-            snap_to_frac(drag_h, work, frac);
+            super::assist::settle(drag_h, work, DRAG_LAYOUTS[li].zones, zi);
             // Guard against Windows's own top-edge drag-maximize firing immediately after MOVESIZEEND.
             let raw = drag_h.0 as isize;
             aether_core::background::aside("snap-settle", move || {

@@ -12,8 +12,7 @@ use aether_shell_rt::win::{HI, MSG, kill_timer, s, sf};
 use aether_shell_rt::window_identity::is_task_window;
 
 // The prelude doesn't export Dwm.
-use super::slots::{hit_test, is_iconic, takes_area};
-use super::place::snap_to_frac;
+use super::slots::{hit_test, in_area, is_iconic, takes_area};
 use super::drag::{
     dragging, preview_window, DRAG_LAYOUTS, snap_ensure_classes, snap_ensure_windows, snap_paint_preview,
 };
@@ -33,6 +32,10 @@ struct SnapFlyoutState {
     anchor_pt: POINT,
     pinned_by_key: bool,
     hover: Option<(usize, usize)>,
+    /// Opened with the keyboard: the layout chosen with a number, so that the next number is a place in it.
+    numbered: Option<usize>,
+    /// The area the window is in now.
+    now: Option<[f32; 4]>,
     // Maximize button hover dwell tracker (0% CPU outside top-right 160x56 px corner).
     dwell_hwnd: HWND,
     dwell_since: Option<std::time::Instant>,
@@ -55,6 +58,8 @@ static SNAP_FLY: SyncCell<RefCell<SnapFlyoutState>> = SyncCell::new(RefCell::new
     anchor_pt: POINT { x: 0, y: 0 },
     pinned_by_key: false,
     hover: None,
+    numbered: None,
+    now: None,
     dwell_hwnd: HWND(std::ptr::null_mut()),
     dwell_since: None,
     last_cursor: POINT { x: i32::MIN, y: i32::MIN },
@@ -127,6 +132,10 @@ fn snap_fly_paint(h: HWND, wr: RECT, hover: Option<(usize, usize)>) {
     if unsafe { rt.BindDC(MEMDC.get(), &br) }.is_err() {
         return;
     }
+    let (numbers, numbered, now) = {
+        let st = SNAP_FLY.borrow();
+        (st.pinned_by_key, st.numbered, st.now)
+    };
     let pal = *PALETTE.borrow();
     let light = LIGHT.get();
     let (fw, fh) = (cw as f32, ch as f32);
@@ -171,17 +180,27 @@ fn snap_fly_paint(h: HWND, wr: RECT, hover: Option<(usize, usize)>) {
         for zi in 0..def.zones.len() {
             let zr = snap_fly_zone_rect(li, zi);
             let is_hot = hover == Some((li, zi));
+            let here = now.is_some_and(|n| n.iter().zip(&def.zones[zi].1).all(|(a, b)| (a - b).abs() < 0.02));
             let fill = if is_hot { pal.accent } else { zone_idle };
             fill_rr(zr.left, zr.top, zr.right, zr.bottom, sf(4.0), fill, if is_hot { 0.95 } else { 1.0 });
             if let Some(br_s) = BR.borrow().as_ref() {
-                set_color(if is_hot { rgba(255, 255, 255, 0.65) } else { zone_edge }, 1.0);
+                set_color(if is_hot { rgba(255, 255, 255, 0.65) } else if here { pal.accent } else { zone_edge }, 1.0);
                 let rr = aether_shell_rt::drawing::shaped(D2D1_ROUNDED_RECT {
                     rect: rf(zr.left + 0.5, zr.top + 0.5, zr.right - 0.5, zr.bottom - 0.5),
                     radiusX: sf(4.0),
                     radiusY: sf(4.0),
                 });
-                unsafe { rt.DrawRoundedRectangle(&rr, br_s, 1.0, None) };
+                unsafe { rt.DrawRoundedRectangle(&rr, br_s, if here && !is_hot { sf(1.5) } else { 1.0 }, None) };
             }
+            if numbered == Some(li) {
+                let ink = if is_hot { rgba(255, 255, 255, 1.0) } else { pal.text };
+                text(&(zi + 1).to_string(), TF_XSC.borrow().as_ref(), zr.left, zr.top, zr.right, zr.bottom, ink, 1.0);
+            }
+        }
+        if numbers && numbered.is_none() {
+            let (x, y, d) = (cr.right - sf(17.0), cr.bottom - sf(17.0), sf(15.0));
+            fill_rr(x, y, x + d, y + d, sf(4.0), bg, 1.0);
+            text(&(li + 1).to_string(), TF_XSC.borrow().as_ref(), x, y, x + d, y + d, pal.text, 1.0);
         }
     }
 
@@ -294,6 +313,7 @@ pub fn snap_flyout_open(target: HWND, anchor: POINT, by_key: bool) {
     y = y.clamp(work.top + s(8.0), (work.bottom - fh - s(8.0)).max(work.top));
     let fly_rc = RECT { left: x, top: y, right: x + fw, bottom: y + fh };
     snap_hover_wake(); // the same check closes the flyout
+    let now = in_area(target);
     {
         let mut st = SNAP_FLY.borrow_mut();
         st.visible = true;
@@ -305,6 +325,8 @@ pub fn snap_flyout_open(target: HWND, anchor: POINT, by_key: bool) {
         st.anchor_pt = anchor;
         st.pinned_by_key = by_key;
         st.hover = None;
+        st.numbered = None;
+        st.now = now;
     }
     if !prev.0.is_null() {
         unsafe {
@@ -371,9 +393,8 @@ fn snap_fly_pick(picked: Option<(usize, usize)>) {
     };
     snap_flyout_hide();
     if let Some((li, zi)) = picked {
-        let frac = DRAG_LAYOUTS[li].zones[zi].1;
-        snap_to_frac(target, work, frac);
         crate::shell::other_windows::activate_window(target);
+        super::assist::settle(target, work, DRAG_LAYOUTS[li].zones, zi);
     }
 }
 
@@ -412,6 +433,24 @@ fn snap_fly_beside(from: (usize, usize), key: VIRTUAL_KEY) -> Option<(usize, usi
 /// Win+Z gives the keyboard to the flyout: arrows, Tab, Enter, and Esc.
 fn snap_fly_key(h: HWND, key: VIRTUAL_KEY) {
     let now = SNAP_FLY.borrow().hover;
+    let number = [VK_1.0, VK_NUMPAD1.0].into_iter().find(|n| (*n..n + 9).contains(&key.0)).map(|n| usize::from(key.0 - n));
+    if let Some(n) = number {
+        // First a layout, then a place in it.
+        let layout = SNAP_FLY.borrow().numbered;
+        match layout {
+            None if n < DRAG_LAYOUTS.len() => {
+                SNAP_FLY.borrow_mut().numbered = Some(n);
+                snap_fly_choose(h, None);
+                snap_fly_choose(h, Some((n, 0)));
+            }
+            Some(li) if n < DRAG_LAYOUTS[li].zones.len() => snap_fly_pick(Some((li, n))),
+            _ => {}
+        }
+        return;
+    }
+    if key != VK_RETURN {
+        SNAP_FLY.borrow_mut().numbered = None;
+    }
     match (key, now) {
         (VK_ESCAPE, _) => snap_fly_leave(),
         (VK_RETURN | VK_SPACE, Some(_)) => snap_fly_pick(now),

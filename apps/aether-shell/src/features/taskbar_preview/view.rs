@@ -1,57 +1,15 @@
 //! Draws the cards.
 
-use aether_shell_rt::drawing::{MEMDC, RT, TF_SC, TF_XS, TF_XSC, create_target, ensure_mem, fill_rr, line_round, rgba, stroke_rr, text};
+use aether_shell_rt::drawing::{TF_SC, TF_XS, TF_XSC, fill_rr, line_round, rgba, stroke_rr, text};
 use aether_shell_rt::icons::draw_icon_at_ok;
-use aether_shell_rt::mica::{mica_begin, surface};
-use aether_shell_rt::prelude::*;
 use aether_shell_rt::programs::APPS;
 use aether_shell_rt::theme::PALETTE;
 use aether_shell_rt::win::sf;
 use super::with;
 use super::state::{Hit, MAX_VISIBLE, Open};
 
-pub(super) fn paint(h: HWND) {
-    let mut ps: PAINTSTRUCT = unsafe { std::mem::zeroed() };
-    let mut rc: RECT = unsafe { std::mem::zeroed() };
-    let mut wr: RECT = unsafe { std::mem::zeroed() };
-    let dc = unsafe { BeginPaint(h, &mut ps) };
-    unsafe {
-        let _ = GetClientRect(h, &mut rc);
-        let _ = GetWindowRect(h, &mut wr);
-    }
-    let w = (rc.right - rc.left).max(1);
-    let ht = (rc.bottom - rc.top).max(1);
-    let Some(rt) = RT.borrow().as_ref().cloned() else {
-        unsafe { let _ = EndPaint(h, &ps); }
-        return;
-    };
-    ensure_mem(w, ht);
-    let br = RECT { left: 0, top: 0, right: w, bottom: ht };
-    if unsafe { rt.BindDC(MEMDC.get(), &br) }.is_err() {
-        unsafe { let _ = EndPaint(h, &ps); }
-        return;
-    }
-
-    let p = *PALETTE.borrow();
-    unsafe {
-        rt.BeginDraw();
-        rt.Clear(Some(&p.panel));
-    }
-    mica_begin(h, &wr);
-    surface(0.0, 0.0, w as f32, ht as f32, 0.0, p.panel);
-
+pub(super) fn draw() {
     with(|p| if let Some(o) = &p.open { cards(o) });
-
-    let hr = unsafe { rt.EndDraw(None, None) };
-    if let Err(e) = hr {
-        if e.code() == D2DERR_RECREATE_TARGET {
-            create_target();
-        }
-    }
-    unsafe {
-        let _ = BitBlt(dc, 0, 0, w, ht, Some(MEMDC.get()), 0, 0, SRCCOPY);
-        let _ = EndPaint(h, &ps);
-    }
 }
 
 fn cards(o: &Open) {

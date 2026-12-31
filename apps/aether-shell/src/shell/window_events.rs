@@ -323,6 +323,7 @@ pub unsafe extern "system" fn win_event_proc(
         }
         crate::shell::stuck_dialogs::center_stuck_system_dialog(h);
         crate::features::personal::dim::on_foreground(h);
+        crate::features::snap::assist::front_is(h);
         crate::features::kbd::look();
         watch_place(h);
     }

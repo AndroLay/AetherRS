@@ -5,6 +5,8 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Snap layouts: `Win+Z` shows numbers, so `Win+Z`, `4`, `2` puts a window in its place without the mouse. The place a window is in now has a colored edge, and there is a 70 / 30 layout.
+- Choosing another layout for a window that is snapped takes its partners along. When a place stays empty, you can choose one of the open windows for it; when every place is taken, nothing is asked.
 - Windows snapped beside each other share their edges: pull at one and every window along that line follows, while the others stay where they are. It stops where a window can't get smaller. Hold Alt to change only the one window. It works with automatic arrangement too, and the arrangement keeps what you pulled.
 - The notch groups notifications by program, like the calendar panel: one line per program that opens to show all of its messages, with a button to clear the whole group.
 - **A window on every virtual desktop:** "Show on all desktops" in the menu of a program on the taskbar and of a window in Task View.
