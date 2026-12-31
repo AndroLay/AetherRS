@@ -5,7 +5,8 @@ takes place. You don't need to know Rust to follow it.
 
 - [The big picture](#the-big-picture)
 - [The parts](#the-parts)
-- [Workflows](#workflows): [signing in](#signing-in) · [when something goes wrong](#when-something-goes-wrong) · [updating](#updating-aetherrs) · [apps from the Store](#apps-from-the-microsoft-store) · [add-ons](#add-ons) · [updating your apps](#updating-your-apps)
+- [Inside the desktop](#inside-the-desktop)
+- [Workflows](#workflows): [signing in](#signing-in) · [changing a setting](#changing-a-setting) · [when something goes wrong](#when-something-goes-wrong) · [updating](#updating-aetherrs) · [apps from the Store](#apps-from-the-microsoft-store) · [searching](#searching) · [reminders](#reminders) · [add-ons](#add-ons) · [updating your apps](#updating-your-apps)
 - [Your data](#your-data)
 - [From source code to your PC](#from-source-code-to-your-pc)
 - [Rules every change follows](#rules-every-change-follows)
@@ -35,6 +36,8 @@ flowchart TB
     subgraph Care["Looking after it"]
         Boot["<b>aetherboot</b><br/>starts the desktop and<br/>brings Windows' back"]
         Setup["<b>aethersetup</b><br/>installs, updates, removes"]
+        Guard["<b>aetherguard</b><br/>keys such as Win+E when<br/>only the apps are used"]
+        Gov["<b>aethergov</b><br/>optional: background programs<br/>give way to the one you use"]
     end
 
     Win[("Windows<br/>unchanged")]
@@ -43,12 +46,22 @@ flowchart TB
     You --> Apps
     Boot -- "starts and watches" --> Shell
     Boot -. "if AetherRS can't run" .-> Win
+    Guard -. "opens" .-> Apps
+    Gov -. "sets priorities" .-> Win
     Setup -- "replaces old versions" --> Desktop
     Shell -- "opens" --> Apps
     Settings -- "changes apply at once" --> Shell
     Desktop --> Win
     Apps --> Win
 ```
+
+Three small programs look after the rest, and they are easy to mix up:
+
+| Program | What it does | When it runs |
+| :--- | :--- | :--- |
+| `aetherboot` | Starts the shell, closes Windows' desktop, watches the shell, and brings Windows' desktop back | When AetherRS replaces the desktop |
+| `aetherguard` | As `aetherguard triggers`: opens our apps for keys such as `Win+E`. Without `triggers`: starts a crashed shell again, from the second crash on in safe mode (without add-ons) | `triggers` when only the apps are used, without the shell. The other way only when somebody starts it by hand, for tests |
+| `aethergov` | Lowers the priority of programs in the background while many are open | While the background app optimizer is on in Settings |
 
 ## The parts
 
@@ -60,18 +73,21 @@ The repository is a pure [Cargo workspace](https://doc.rust-lang.org/cargo/refer
 
 ```mermaid
 flowchart BT
-    Core["<b>Layer 0: crates/aether-core</b><br/>Win32, Canvas, DPI, Anim, INI, i18n"]
-    subgraph L1["Layer 1: Shared Domain Crates (crates/)"]
-        direction LR
-        Schema["<b>aether-schema</b><br/>(zero Win32)"]
+    Theme["<b>aether-theme</b><br/>color tokens, uses nothing"]
+    Core["<b>Layer 0: aether-core</b><br/>Win32, Canvas, DPI, Anim, INI, i18n"]
+    subgraph L1W["Layer 1, built on aether-core"]
         Index["<b>aether-index</b><br/>(AEPCIX03, mapped)"]
         ShellCore["<b>aether-shell-core</b><br/>IPC, RPC, Events, Policies"]
         ShellRt["<b>aether-shell-rt</b><br/>Notch & Widgets Runtime"]
         Ui["<b>aether-ui</b><br/>Shared Widget Kit"]
-        Sdks["<b>aether-zip / pack / theme / text / SDKs</b>"]
+        Other["<b>aether-http, aether-pack</b>"]
+    end
+    subgraph L1P["Layer 1, without aether-core"]
+        Schema["<b>aether-schema</b><br/>settings, rules, layouts"]
+        Small["<b>zip, json, text, tz, ical,<br/>ocr, sensors</b>"]
+        Sdks["<b>aether-island-sdk<br/>aether-widget-sdk</b>"]
     end
     subgraph L2["Layer 2: 10 Independent App Clusters (apps/)"]
-        direction LR
         Shell["<b>aether-shell</b><br/>shell, boot, guard, gov"]
         Surfaces["<b>aether-surfaces</b><br/>island, widgets, wall"]
         Files["<b>aether-files</b><br/>(unwind-isolated)"]
@@ -81,10 +97,16 @@ flowchart BT
         Store["<b>aether-store / cli / island-ctl</b>"]
     end
 
-    L1 --> Core
-    L2 --> L1
+    Core --> Theme
+    L1W --> Core
+    L1W --> L1P
+    L2 --> L1W
+    L2 --> L1P
     L2 --> Core
 ```
+
+`aether-build` is not in the picture: it only runs while the programs are built. `scripts/check-layers.ps1` stops a change that
+breaks these layers.
 
 | Folder | Layer | What is in it |
 | :--- | :--- | :--- |
@@ -106,6 +128,52 @@ flowchart BT
 | `apps/aether-store`, `aether-cli`, `aether-island-ctl`, `aether-ui-demo` | Layer 2 | Declarative Store v2, headless CLI/MCP (`aether`), Island CLI bridge, and a window that shows the shared controls (for developers, not installed) |
 | `lang/` | Assets | Localization files (7 languages) |
 | `tests/suite/` | Dev-only | Unified integration test crate (`aether-integration-tests`), never linked into production binaries |
+
+## Inside the desktop
+
+`aethershell` is the largest program, and one process on purpose ([why](decisions/0006-one-process-for-the-desktop.md)). Inside
+it has three parts:
+
+```mermaid
+flowchart TB
+    W(["Messages from Windows:<br/>mouse, keys, timers, other windows"])
+
+    subgraph App["apps/aether-shell"]
+        S["<b>shell/</b><br/>start and end, the message loop, timers,<br/>new settings, opening programs"]
+        subgraph F["features/: one folder for each part"]
+            direction TB
+            Bar["dock, tray,<br/>taskbar_preview, glass"]
+            Panels["start, quick_settings, calendar,<br/>wifi, power, clipboard, emoji"]
+            Win["snap, switcher,<br/>desktop, wallpaper"]
+            Rest["hotkeys, look, capture,<br/>rules, windows_compat"]
+        end
+    end
+
+    subgraph Rt["crates/aether-shell-rt: also used by aetherisland and aetherwidgets"]
+        direction TB
+        Notch["notch"]
+        Wid["widgets, Edit Desktop"]
+        Noti["notifications, popups,<br/>calendar_sync"]
+        Shared["settings, colors, drawing, icons,<br/>programs, volume, network, battery"]
+    end
+
+    SC["<b>crates/aether-shell-core</b><br/>pipes, devices, the way to and from Windows' desktop"]
+
+    W --> S
+    S -- "passes on" --> F
+    S --> Rt
+    F -- "reads, draws with" --> Rt
+    Rt -. "hooks.rs: asks for something<br/>only the full shell has" .-> S
+    F --> SC
+    Rt --> SC
+```
+
+- **`shell/`** receives every message and decides which feature hears about it.
+- **`features/`** holds one folder for each part. A feature changes only its own data; others ask it through functions. How a
+  message becomes a change is in [decision 1](decisions/0001-features-in-the-shell.md), and `features/tray` is the example.
+- **`aether-shell-rt`** holds what also runs without the taskbar. So the notch and the widgets work beside Windows' own desktop.
+
+Most folders have a `README.md` with what they own and what they may cost. Which one you need is in [REPO_MAP.md](REPO_MAP.md).
 
 ## Workflows
 
@@ -142,6 +210,28 @@ sequenceDiagram
     end
 ```
 
+### Changing a setting
+
+All programs share one file, `settings.ini`. Whoever changes it writes the file first and then tells everybody. Only what is
+different is read and drawn again, and nothing has to restart.
+
+```mermaid
+flowchart LR
+    Set["Settings,<br/>Edit Desktop"] --> Ini[("settings.ini<br/>widgets.ini")]
+    Store["Store:<br/>try a look"] --> Copy["The old look<br/>is kept"] --> Ini
+    Ini --> Msg["Message to all:<br/>settings changed"]
+    Msg --> Diff{"What is<br/>different?"}
+    Diff -- "nothing" --> No["Nothing is drawn"]
+    Diff -- "one part" --> Part["Only that part"]
+    Diff -- "more" --> All["All of the desktop"]
+    Part & All --> Try{"Is it a look<br/>on trial?"}
+    Try -- "you keep it" --> Stay["It stays"]
+    Try -- "no answer<br/>for 15 seconds" --> Back["The old look<br/>comes back"]
+```
+
+The shell counts the 15 seconds, not Settings or the Store. So the old look also comes back when their window is closed. A theme
+that nobody answered before a crash is taken back at the next start.
+
 ### When something goes wrong
 
 ```mermaid
@@ -154,7 +244,7 @@ flowchart LR
     C -- yes --> Win
 ```
 
-`aetherboot` is a separate program on purpose: it still works when the desktop doesn't. Every way back is in
+`aetherboot` does this. It is a separate program on purpose: it still works when the desktop doesn't. Every way back is in
 [RECOVERY.md](RECOVERY.md).
 
 ### Updating AetherRS
@@ -193,6 +283,40 @@ sequenceDiagram
     S->>E: No longer needed, close
 ```
 
+### Searching
+
+There is one list of file names for the whole PC. One program writes it, the others only read it.
+
+```mermaid
+flowchart LR
+    Start["Start"] & Files["File Explorer"] & Fast["Fast Search"] & Cli["aether (command line)"] --> List[("names-….idx<br/>mapped, so all of them<br/>share the same memory")]
+    List --> Look["Folders that changed since then<br/>are read again"]
+    Look --> Answer["Answer"]
+    Look -- "many changes, or the<br/>list is over 30 minutes old" --> Make["<b>aether index</b><br/>low priority, one at a time,<br/>ends when it is done"]
+    Make -- "writes a new list" --> List
+```
+
+Nothing runs between two searches. The new list is a new file, so a search that is running keeps the one it has.
+
+### Reminders
+
+Aether Calendar doesn't have to be open. It writes the event into a file, and the desktop reminds you.
+
+```mermaid
+flowchart LR
+    App["Aether Calendar"] --> Ev[("events.ics")]
+    Panel["The clock's panel"] --> Ev
+    Web["Google, Microsoft,<br/>links"] --> Sync["Fetched by<br/>the shell"]
+    Ev & Sync --> Clock["<b>aethershell</b> (or aetherisland)<br/>looks when its clock moves on"]
+    Clock --> Due{"Due since<br/>the last look?"}
+    Due -- yes --> Card["Card in the notch<br/>and in the notifications"]
+    Card -- "remind me later" --> Snooze[("snoozed.json")]
+    Snooze --> Clock
+```
+
+It asks for everything that fell due since the last look, so an event isn't lost when the PC slept. Without the shell and
+without `aetherisland` nobody reminds you.
+
 ### Add-ons
 
 Nothing of an add-on runs inside AetherRS. It sends a line of text, and AetherRS draws it.
@@ -225,7 +349,10 @@ flowchart LR
 | :--- | :--- | :--- |
 | Settings, widgets, notes | `%LOCALAPPDATA%\AetherRS` | No |
 | Clipboard history (`Win+V`) | RAM only (never written to disk; honors password-manager exclusion formats) | No |
-| Index of file names for the search | `%LOCALAPPDATA%\AetherRS` | No |
+| Your events, calendars and tasks | `%LOCALAPPDATA%\AetherRS\Calendar` | No |
+| Themes, and what you got from the Store | `%LOCALAPPDATA%\AetherRS\themes` and `\store` | No |
+| Index of file names for the search | `%LOCALAPPDATA%\AetherRS\names-….idx` | No |
+| Logs: `boot.log` and `crash.log` | `%LOCALAPPDATA%\AetherRS` | Only if you send them with a report |
 | Sign-in for a calendar you connect | Encrypted by Windows for your account | Only to that calendar service |
 | Weather, news, markets, sports | Loaded when such a widget is on your desktop | The question, for example the city |
 | Updates | GitHub, the package manager, Windows Update | The question which version is the newest |

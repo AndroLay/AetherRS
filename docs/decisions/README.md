@@ -5,11 +5,14 @@ twice.
 
 | No. | Decision | State |
 | --- | --- | --- |
-| [1](0001-features-in-the-shell.md) | How the shell is divided into features | Accepted; the tray has the new shape and waits for its measurement |
-| [2](0002-foreign-code-stays-outside.md) | Code from others never runs in the desktop | Accepted, the desktop menu still breaks it |
+| [1](0001-features-in-the-shell.md) | How the shell is divided into features | Accepted, all parts are in `features/`; some are not divided inside yet |
+| [2](0002-foreign-code-stays-outside.md) | Code from others never runs in the desktop | Accepted; dropping a file on the desktop and the *New* menu still break it |
 | [3](0003-budgets-are-gates.md) | Size, memory, and processor time have limits | Accepted, only the sizes are checked automatically |
 | [4](0004-what-stays-compatible.md) | What stays compatible between versions | Accepted |
 | [5](0005-directcomposition.md) | Animations that Windows moves by itself | Open, a trial in the notch decides |
+| [6](0006-one-process-for-the-desktop.md) | The desktop is one process | Accepted |
+| [7](0007-no-async-runtime.md) | Threads and messages instead of an async runtime | Accepted |
+| [8](0008-windows-has-its-own-tools.md) | No copies of the tools that manage Windows | Accepted |
 
 "State" says what is true in the code today, not what is planned.
 

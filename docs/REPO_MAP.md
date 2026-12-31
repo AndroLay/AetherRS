@@ -48,6 +48,15 @@ You want to change something and don't know where it is? This page answers that.
 | Battery panel | `apps/aether-shell/src/features/power/` |
 | Phone in Start (NectarLink) | `apps/aether-shell/src/features/nectarlink.rs` |
 | Wi-Fi panel | `apps/aether-shell/src/features/wifi/` |
+| Panels: opening, placing, resizing, screen reader | `apps/aether-shell/src/features/panel/`; room and numbers: `apps/aether-shell/src/features/panel_area/` |
+| Do not disturb by itself, and what waits during a game | `apps/aether-shell/src/features/quiet.rs`, `apps/aether-shell/src/features/game.rs` |
+| Rules ("when this, then that") | `apps/aether-shell/src/features/rules.rs` |
+| Signs for Caps Lock and other keys, keyboard language | `apps/aether-shell/src/features/signs.rs`, `apps/aether-shell/src/features/kbd.rs` |
+| `Win+X` menu, moving a window with a key held down | `apps/aether-shell/src/features/winx.rs`, `apps/aether-shell/src/features/altdrag.rs` |
+| Messages about the network, and about a program that crashed | `apps/aether-shell/src/features/net_watch.rs`, `apps/aether-shell/src/features/crash_watch.rs` |
+| USB drives and safe removal | `apps/aether-shell/src/features/usb.rs` |
+| Calendars from links and accounts, reminders | `crates/aether-shell-rt/src/calendar_sync/`, `crates/aether-shell-core/src/agenda/` |
+| Keys when only the apps are used; priority of background programs | `apps/aether-shell/src/bin/aetherguard.rs`, `crates/aether-shell-core/src/takeover/apps_triggers.rs`; `apps/aether-shell/src/bin/aethergov.rs` |
 | What all parts of the desktop share: the user's settings | `crates/aether-shell-rt/src/settings.rs` (reads them), `crates/aether-shell-rt/src/prefs.rs` (their values) |
 | … drawing, colors, Mica, icons | `crates/aether-shell-rt/src/drawing.rs`, `crates/aether-shell-rt/src/theme.rs`, `crates/aether-shell-rt/src/mica.rs`, `crates/aether-shell-rt/src/icons.rs` |
 | … the programs in the taskbar, and which window is whose | `crates/aether-shell-rt/src/programs.rs`, `crates/aether-shell-rt/src/window_identity.rs` |
@@ -59,7 +68,6 @@ You want to change something and don't know where it is? This page answers that.
 | Widgets, Edit Desktop | `crates/aether-shell-rt/src/widgets` (see its README) |
 | Notifications | `crates/aether-shell-rt/src/notifications/`, `crates/aether-shell-rt/src/popups/`, `apps/aether-shell/src/features/calendar/` |
 | Music and covers | `crates/aether-shell-rt/src/media_worker.rs` |
-| Live wallpaper | `apps/aether-surfaces/src/livewall` |
 
 ## The apps
 
@@ -70,6 +78,7 @@ You want to change something and don't know where it is? This page answers that.
 | Installer | `apps/aether-settings/src/installer`, `scripts/pack-installer.ps1` |
 | Updates | `apps/aether-settings/src/updates` |
 | Notepad, Photos, Media Player, Snipping Tool | `apps/aether-studio/src` |
+| Aether Calendar | `apps/aether-utilities/src/calendar`; its files: `crates/aether-shell-core/src/agenda` |
 | Task Manager, Clock, Calculator, Disk Cleanup, and other small tools | `apps/aether-utilities/src` |
 | Store | `apps/aether-store/src` |
 | Command line and AI agents | `apps/aether-cli/src/agent` |
@@ -78,6 +87,25 @@ You want to change something and don't know where it is? This page answers that.
 
 Layer 0 is `crates/aether-core`: windows, drawing, settings files, languages, logs, and messages between threads.
 Everything else in `crates/` is layer 1. Which package may use which is checked by `scripts/check-layers.ps1`.
+
+| Crate | What it does | Knows Windows |
+| :--- | :--- | :---: |
+| `aether-core` | The foundation, see above | yes |
+| `aether-shell-core` | Pipes, devices, the way to and from Windows' desktop, the calendar's files. Draws nothing | yes |
+| `aether-shell-rt` | What the shell, `aetherisland`, and `aetherwidgets` share: notch, widgets, notifications | yes |
+| `aether-ui` | Window frame, tabs, scrolling, and controls of the apps. Try it with `aether-ui-demo` | yes |
+| `aether-index` | The list of all file names, and search in it | yes |
+| `aether-http` | Downloads, through WinHTTP | yes |
+| `aether-pack` | Reads, checks, and writes `.aetherpack` files | yes |
+| `aether-ocr` | Text in pictures, with the recognition of Windows | yes |
+| `aether-sensors` | Network adapters and their speed | yes |
+| `aether-schema` | What may stand in `settings.ini`, what belongs to a look or a backup, rules, layouts | no |
+| `aether-theme` | Color tokens, and the accent color from a wallpaper | no |
+| `aether-text` | Text with undo and search, comparing, Markdown | no |
+| `aether-json`, `aether-zip` | JSON; ZIP files | no |
+| `aether-ical`, `aether-tz` | Calendar files with repeating events; time zones and clocks | no |
+| `aether-island-sdk`, `aether-widget-sdk` | For your own program: a card in the notch, a widget on the desktop | no |
+| `aether-build` | Icons and version numbers, only while building | no |
 
 ## Before you open a pull request
 

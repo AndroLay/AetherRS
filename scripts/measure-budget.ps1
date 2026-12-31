@@ -1,5 +1,5 @@
 ﻿# measure-budget.ps1 - the limits for size, memory, and processor time (docs/decisions/0003-budgets-are-gates.md)
-# Goal: where we want to be. Limit: no change may go above it, and it only ever moves down.
+# Goal: where we want to be. Limit: no change may go above it. It only moves up when the maintainer agrees (decision 3).
 # Usage:
 #   .\scripts\measure-budget.ps1                    # Sizes of the programs and the installer
 #   .\scripts\measure-budget.ps1 -Live -IdleSeconds 60 -Strict   # Also measure live shell RAM, idle CPU, threads, Ring 2

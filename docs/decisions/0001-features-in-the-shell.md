@@ -1,16 +1,19 @@
 # 1. How the shell is divided into features
 
-**State:** accepted on 2026-12-30. The tray has the new shape (`features/tray`) and waits for its measurement on a real
-desktop. The other parts still have the old shape.
+**State:** accepted on 2026-12-30, in the code since 0.8.0. Every part of the shell has its own place in `features/`, and the
+message loop is in `shell/`. Not every feature is divided into `update`, `view`, and `effects` yet; `features/tray` is the example.
 
 ## The problem
 
 AetherRS is divided well between programs, but not inside `aethershell`:
 
-- About 900 global variables. `state.rs` alone holds 247 of them, and any file can change any of them.
+This is how it was before:
+
+- About 900 global variables. `state.rs` alone held 247 of them, and any file could change any of them. (In 0.8.0 there are 521,
+  and `scripts/check-layers.ps1` counts them.)
 - Most crashes on record had one cause: a `RefCell` was still borrowed when Windows was called, Windows sent a message in the
   middle of that call, and the code that answered borrowed the same cell again.
-- Names such as `core_c3` say nothing, so a newcomer can't find the part they want to improve.
+- Names such as `core_c3` said nothing, so a newcomer couldn't find the part they want to improve.
 
 ## The decision
 
@@ -18,8 +21,7 @@ One process, divided into **features**: the tray, the dock, Start, Quick Setting
 
 ```text
 apps/aether-shell/src/
-  host/       the message loop, start and end, the list of features
-  platform/   calls to Windows that several features need
+  shell/      the message loop, start and end, opening programs, what several features need
   features/
     tray/
       README.md   what it does, what it owns, what it may cost, how to try it

@@ -9,7 +9,8 @@
 ## The decision
 
 Two numbers for everything that counts. The **goal** is where we want to be. The **limit** is where we are now: no change may go
-above it, and it only ever moves down.
+above it by accident. It moves down whenever something got smaller. It may move up only when the maintainer agrees, and the commit
+says what the users get for it and what it costs.
 
 | `aethershell`, notch and widgets off | Goal | Checked |
 | --- | ---: | --- |
