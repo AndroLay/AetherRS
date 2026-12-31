@@ -166,6 +166,10 @@ unsafe extern "system" fn island_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             super::notch::notch_invalidate();
             LRESULT(0)
         }
+        WM_INPUT => {
+            super::notch::notch_mouse_moved();
+            unsafe { DefWindowProcW(h, m, wp, lp) }
+        }
         WM_TIMER => {
             match wp.0 as i32 {
                 T_CLOCK => {
@@ -179,7 +183,10 @@ unsafe extern "system" fn island_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                         super::notch::notch_invalidate();
                     }
                 }
-                T_MEDIA => media_tick_shared(),
+                T_MEDIA => {
+                    super::notch::notch_mouse_recheck();
+                    media_tick_shared();
+                }
                 T_TRIM => {
                     kill_timer(T_TRIM);
                     unsafe {

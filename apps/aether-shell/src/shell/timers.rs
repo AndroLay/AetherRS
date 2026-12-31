@@ -178,6 +178,7 @@ pub fn on_timer(id: i32) {
             crate::features::wallpaper::programs::side_tick();
             super::foreground::update_foreground_poll();
             crate::features::snap::hover::snap_hover_recheck();
+            super::notch::notch_mouse_recheck();
             crate::features::explorer_bar::keep_windows_bars_hidden();
             crate::features::tray::check();
         }

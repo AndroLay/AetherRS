@@ -158,6 +158,9 @@ fn nt_edge_pos(pt: POINT) -> (i32, i32) {
     edge_rel(pt.x, pt.y, mon.left, mon.top, mon.right, DPI.get())
 }
 
+/// Milliseconds between two checks while the pointer isn't near the edge.
+pub(super) const POLL_FAR: u32 = 160;
+
 // Cursor polling schedule (timer id 5), only when the period changes.
 pub(super) fn nt_poll_arm(ms: u32) {
     let h = NT_WND.get();
@@ -179,6 +182,44 @@ pub(super) fn nt_poll_arm(ms: u32) {
     }
 }
 
+/// How long the pointer lies still before the checks stop: longer than any hold at the edge takes.
+const STILL_MS: u64 = 5000;
+
+/// True when this check can't find anything new, because the pointer lies where it was.
+fn nt_rests(pt: POINT) -> bool {
+    let now = nt_tick64();
+    let (at, since) = NOTCH.still.get();
+    if at != pt {
+        NOTCH.still.set((pt, now));
+        return false;
+    }
+    if now.saturating_sub(since) > STILL_MS && crate::mouse_rest::rest(crate::mouse_rest::NOTCH, true) {
+        NOTCH.asleep.set(true);
+        nt_poll_arm(0);
+        return true;
+    }
+    NOTCH.poll_ms.get() == POLL_FAR // near the edge, the time it lies there counts
+}
+
+/// The mouse moved: check again.
+pub fn notch_mouse_moved() {
+    if NOTCH.asleep.replace(false) {
+        crate::mouse_rest::rest(crate::mouse_rest::NOTCH, false);
+        if NOTCH.shown.get() && NOTCH.full_screen.get() != 1 {
+            nt_poll_arm(POLL_FAR);
+        }
+    }
+}
+
+/// For pointers that move without a mouse message (a pen, or a program with more rights in front).
+pub fn notch_mouse_recheck() {
+    let mut pt = POINT::default();
+    // SAFETY: pt is an output parameter.
+    if NOTCH.asleep.get() && unsafe { GetCursorPos(&mut pt) }.is_ok() && pt != NOTCH.still.get().0 {
+        notch_mouse_moved();
+    }
+}
+
 // Peek trigger: the pointer rests on the top edge near center for the time set in Settings (EdgeHold).
 pub(super) fn nt_poll() {
     let h = NT_WND.get();
@@ -194,10 +235,13 @@ pub(super) fn nt_poll() {
         NOTCH.edge.set(EdgeHold::default());
         return;
     }
+    if nt_rests(pt) {
+        return;
+    }
     let mon = crate::monitors::target_monitor().monitor;
     let near_top = pt.x >= mon.left && pt.x < mon.right && pt.y >= mon.top && pt.y < mon.top + s(120.0);
     // Fast cadence near the top edge of the target monitor so quick touches never feel missed.
-    nt_poll_arm(if near_top { 50 } else { 160 });
+    nt_poll_arm(if near_top { 50 } else { POLL_FAR });
     let st = NT_STATE.get();
     let can_edge = st == NT_IDLE || (st == NT_PEEK && nt_compact());
     if !can_edge {

@@ -1,6 +1,7 @@
 //! What more than one part of the notch needs: whether it is open, what is below the pointer, what is dragged.
 
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
+use windows::Win32::Foundation::POINT;
 use crate::prelude::*;
 use super::calendar::CalendarState;
 use super::edit::EditState;
@@ -39,6 +40,10 @@ pub static NT_STATE: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(NT_IDLE));
 pub(super) struct Notch {
     pub(super) edge: Cell<EdgeHold>,
     pub(super) poll_ms: Cell<u32>,
+    /// Where the pointer was at the last check, and since when.
+    pub(super) still: Cell<(POINT, u64)>,
+    /// The checks stopped until the mouse moves (`crate::mouse_rest`).
+    pub(super) asleep: Cell<bool>,
     pub(super) shown: Cell<bool>,
     /// Where the notch is still has to be said (`hint`).
     pub(super) hint: Cell<bool>,
@@ -86,6 +91,8 @@ impl Notch {
         Self {
             edge: Cell::new(EdgeHold { since: None, blocked: false }),
             poll_ms: Cell::new(0),
+            still: Cell::new((POINT { x: i32::MIN, y: 0 }, 0)),
+            asleep: Cell::new(false),
             shown: Cell::new(false),
             hint: Cell::new(false),
             hover_peek: Cell::new(false),

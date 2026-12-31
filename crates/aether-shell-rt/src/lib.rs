@@ -38,6 +38,7 @@ pub mod media;
 pub mod media_worker;
 pub mod mica;
 pub mod monitors;
+pub mod mouse_rest;
 pub mod network;
 pub mod nightlight;
 pub mod notch;

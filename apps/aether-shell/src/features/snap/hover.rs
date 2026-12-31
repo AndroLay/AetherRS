@@ -5,10 +5,11 @@ use aether_core::uia::{Item, Role};
 use aether_shell_rt::bar::{PANEL_OPEN, layer_present};
 use aether_shell_rt::drawing::{BR, MEMDC, RT, TF_XSC, ensure_mem, fill_rr, rf, rgba, set_color, text};
 use aether_shell_rt::ids::WM_W12_RENDER;
+use aether_shell_rt::mouse_rest;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::session::SHELL_MODE;
 use aether_shell_rt::theme::{LIGHT, PALETTE};
-use aether_shell_rt::win::{HI, MSG, kill_timer, s, sf};
+use aether_shell_rt::win::{HI, kill_timer, s, sf};
 use aether_shell_rt::window_identity::is_task_window;
 
 // The prelude doesn't export Dwm.
@@ -547,7 +548,7 @@ fn snap_hover_rest(pt: Option<POINT>) -> bool {
         }
         st.still >= SNAP_HOVER_REST
     };
-    if !rests || !snap_tell_mouse_moves(true) {
+    if !rests || !mouse_rest::rest(mouse_rest::SNAP, true) {
         return false;
     }
     SNAP_FLY.borrow_mut().asleep = true;
@@ -563,7 +564,7 @@ pub fn snap_hover_wake() {
         std::mem::take(&mut st.asleep)
     };
     if slept {
-        snap_tell_mouse_moves(false);
+        mouse_rest::rest(mouse_rest::SNAP, false);
         aether_shell_rt::win::set_timer_loose(aether_shell_rt::ids::T_SNAP_HOVER, 140, 40);
     }
 }
@@ -578,20 +579,6 @@ pub fn snap_hover_recheck() {
     if unsafe { GetCursorPos(&mut pt) }.is_ok() && pt != SNAP_FLY.borrow().last_cursor {
         snap_hover_wake();
     }
-}
-
-/// Ask for WM_INPUT at the shell's message window with the next mouse movement, or stop that. It is only on while the
-/// pointer rests, so movements cost nothing.
-fn snap_tell_mouse_moves(on: bool) -> bool {
-    use windows::Win32::UI::Input::{RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_INPUTSINK, RIDEV_REMOVE};
-    let mouse = RAWINPUTDEVICE {
-        usUsagePage: 1,
-        usUsage: 2,
-        dwFlags: if on { RIDEV_INPUTSINK } else { RIDEV_REMOVE },
-        hwndTarget: if on { MSG.get() } else { HWND::default() },
-    };
-    // SAFETY: one complete structure; the window is ours.
-    unsafe { RegisterRawInputDevices(&[mouse], size_of::<RAWINPUTDEVICE>() as u32) }.is_ok()
 }
 
 /// Lightweight timer callback (`T_SNAP_HOVER`): detects when the cursor dwells over any

@@ -166,7 +166,10 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         // The mouse moved after a rest. Windows wants DefWindowProc to see this message too.
-        WM_INPUT => crate::features::snap::hover::snap_hover_wake(),
+        WM_INPUT => {
+            crate::features::snap::hover::snap_hover_wake();
+            super::notch::notch_mouse_moved();
+        }
         WM_TIMER => {
             on_timer(wp.0 as i32);
             return LRESULT(0);
