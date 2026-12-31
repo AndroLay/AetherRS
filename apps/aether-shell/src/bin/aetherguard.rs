@@ -3,9 +3,6 @@
 
 #![windows_subsystem = "windows"]
 
-use std::fs::OpenOptions;
-use std::io::Write;
-use std::path::Path;
 use std::time::Duration;
 
 use windows::core::{PCWSTR, PWSTR};
@@ -20,7 +17,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, ShowWindowAsync, SW_SHOWNA};
 
-use aether_core::log::{exe_dir, timestamp};
+use aether_core::log::exe_dir;
 use aether_core::wide::{pcw, to_wide_z};
 
 /// Name of the mutex that allows only one guard.
@@ -83,25 +80,6 @@ fn launch(exe: &str, dir: &str, safe_mode: bool) -> Option<HANDLE> {
         let _ = CloseHandle(pi.hThread);
     }
     Some(pi.hProcess)
-}
-
-/// Adds one line to `crash.log` in the program folder (UTF-8, CRLF).
-fn append_crash(dir: &Path, code: u32, restart_no: u32, safe_mode: bool) {
-    let mode = if safe_mode { " [safe-mode runtime override]" } else { "" };
-    let line = format!(
-        "{} guard: shell exited, code=0x{:08X}, restart no. {}{}\r\n",
-        timestamp(),
-        code,
-        restart_no,
-        mode
-    );
-    if let Ok(mut f) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("crash.log"))
-    {
-        let _ = f.write_all(line.as_bytes());
-    }
 }
 
 /// Shows the Windows taskbar again when its window exists.
@@ -172,7 +150,8 @@ fn main() {
         // temporary `--safe-mode` runtime override (external add-ons rejected, default Look override,
         // zero mutation of permanent user config).
         let use_safe_mode = restarts >= 2;
-        append_crash(&dir, code, restarts, use_safe_mode);
+        let mode = if use_safe_mode { " [safe mode]" } else { "" };
+        aether_core::crash::note(format_args!("the shell ended with 0x{code:08X}, restart no. {restarts}{mode}"));
         show_tray(&tray_cls);
         if restarts > MAX_RESTARTS {
             aether_shell_core::devices::screen_tint::neutral_after_shell();

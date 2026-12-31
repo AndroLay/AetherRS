@@ -51,8 +51,14 @@ to it, made with `aether sign <file> <key file>`. If both keys are lost, people 
 
 ## Reading a crash
 
-`crash.log` names the place of a crash as `rva=0x1A3F40`. The symbols of that very build turn it into a function and a line:
-unpack them, then open the program from the same folder in WinDbg.
+Every program writes one line into `logs\crash.log` when it ends by a fault:
+
+- `panic at src\...\tabs.rs:40:9`: the place in the code is there already.
+- `exception 0xC0000005 rva=0x1A3F40 in aethershell.exe`: the place in that file. If it names a library of Windows or of
+  somebody else, look at `own=` instead: the places in our own program that led there, the nearest first.
+
+The symbols of that very build turn such a number into a function and a line: unpack them, then open the program from the
+same folder in WinDbg.
 
 ```powershell
 windbgx -z aethershell.exe -y .

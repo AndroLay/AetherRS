@@ -1015,15 +1015,11 @@ fn run_diag_cli(args: &[String]) -> i32 {
     let mode = ini.get_or("shell", "shell_mode", "replace");
     let theme = ini.get_or("shell", "theme", "dark");
     let schema = ini.schema_version();
-    let crash_path = aether_core::log::exe_dir().join("logs").join("crash.log");
-    let crash_tail = std::fs::read_to_string(&crash_path)
-        .ok()
-        .map(|s| {
-            let lines: Vec<&str> = s.lines().rev().take(15).collect();
-            let joined = lines.into_iter().rev().collect::<Vec<_>>().join("\n");
-            aether_core::diag::redact_sensitive(&joined)
-        })
-        .unwrap_or_else(|| "none".into());
+    let crashes = aether_core::crash::read();
+    let crash_tail = match crashes.lines().count() {
+        0 => "none".to_string(),
+        n => aether_core::diag::redact_sensitive(&crashes.lines().skip(n.saturating_sub(15)).collect::<Vec<_>>().join("\n")),
+    };
     if json {
         say(&Json::obj([
             ("version", Json::Str(env!("CARGO_PKG_VERSION").into())),

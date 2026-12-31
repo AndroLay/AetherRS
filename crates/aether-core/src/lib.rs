@@ -2,8 +2,7 @@
 //!
 //! - `sync::SyncCell`: single-threaded UI-state wrapper with explicit safety contract.
 //! - `wide`: zero-bloat UTF-8 <-> UTF-16 helpers for Win32 APIs.
-//! - `crash`: local-only panic hook writing diagnostics to `%LOCALAPPDATA%\AetherRS\logs\crash.log`
-//!   (zero telemetry, zero network).
+//! - `crash`: what is written into `logs\crash.log` when a program ends by a fault (zero telemetry, zero network).
 
 #![deny(clippy::undocumented_unsafe_blocks)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -17,6 +16,7 @@ pub mod clipboard;
 pub mod com;
 pub mod copydata;
 pub mod corners;
+pub mod crash;
 pub mod crypto;
 pub mod diag;
 pub mod dialogs;
@@ -463,58 +463,6 @@ pub mod wide {
     /// Borrow a NUL-terminated UTF-16 buffer as `PCWSTR`.
     pub fn pcw(buf: &[u16]) -> PCWSTR {
         PCWSTR(buf.as_ptr())
-    }
-}
-
-pub mod crash {
-    use std::fs::{create_dir_all, OpenOptions};
-    use std::io::Write;
-    use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    /// Return `%LOCALAPPDATA%\AetherRS\logs\crash.log` (strictly local, zero telemetry).
-    pub fn crash_log_path() -> PathBuf {
-        let base = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
-        base.join("AetherRS").join("logs").join("crash.log")
-    }
-
-    /// Install a lightweight panic hook that appends structured crash details to `crash.log`.
-    pub fn install_crash_hook(app_name: &'static str) {
-        let prev = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            let path = crash_log_path();
-            if let Some(dir) = path.parent() {
-                let _ = create_dir_all(dir);
-            }
-            let ts = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            let thread = std::thread::current();
-            let tname = thread.name().unwrap_or("unnamed");
-            let loc = info
-                .location()
-                .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
-                .unwrap_or_else(|| "unknown".into());
-            let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
-                (*s).to_string()
-            } else if let Some(s) = info.payload().downcast_ref::<String>() {
-                s.clone()
-            } else {
-                "non-string panic payload".into()
-            };
-            if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&path) {
-                let _ = writeln!(
-                    f,
-                    "[{ts}] app={app_name} version={} pid={} thread={tname} loc={loc} msg={msg}",
-                    env!("CARGO_PKG_VERSION"),
-                    std::process::id()
-                );
-            }
-            prev(info);
-        }));
     }
 }
 

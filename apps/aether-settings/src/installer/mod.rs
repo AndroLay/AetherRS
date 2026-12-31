@@ -1429,8 +1429,8 @@ fn windows_language() -> String {
 /// What AetherRS wrote down by itself while it ran: names of files, notifications, what happened when. It goes with the
 /// programs. Settings and what somebody made (tags, notes, calendars, rules) stay for a later installation.
 fn forget_what_was_noted(dir: &Path) {
-    const FILES: [&str; 13] = [
-        "live-info.txt",
+    const FILES: [&str; 14] = [
+        "live-info.txt", "crash.log",
         "names.idx", "search.idx", "notif_history.txt", "battery-history.dat", "boot.log", "files-session.txt", "calendar-login.ini",
         "copy-undo.txt", "recent.txt", "vdesk-hidden.txt", "updating.flag", "cal_accounts.dat",
     ];

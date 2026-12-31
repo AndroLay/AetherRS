@@ -277,7 +277,7 @@ pub fn report_issue_url(addon_id: &str, version: &str) -> String {
     let id = addon_id.replace(' ', "%20");
     let ver = version.replace(' ', "%20");
     format!(
-        "https://github.com/andro-dev/AetherRS/issues/new?title=Add-on%20Report:%20{id}%20({ver})&labels=addon-report"
+        "https://github.com/AndroLay/AetherRS/issues/new?title=Add-on%20Report:%20{id}%20({ver})&labels=addon-report"
     )
 }
 
