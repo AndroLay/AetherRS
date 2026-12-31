@@ -29,12 +29,12 @@ impl Found {
 }
 
 /// The thread that looks for icons. It ends with the window.
-pub struct Finder(std::sync::mpsc::Sender<(String, String, Option<String>)>);
+pub struct Finder(aether_core::line::Sender<(String, String, Option<String>)>);
 
 impl Finder {
     pub fn new(h: windows::Win32::Foundation::HWND) -> Finder {
         use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
-        let (tx, rx) = std::sync::mpsc::channel::<(String, String, Option<String>)>();
+        let (tx, rx) = aether_core::line::channel::<(String, String, Option<String>)>();
         let to = h.0 as isize;
         aether_core::background::aside("icons", move || {
             // SAFETY: the shell needs COM on the thread that asks; it ends with the thread.

@@ -1,5 +1,6 @@
 //! Search on the disk itself, for folders that are not in the index and while there is none.
 
+use aether_core::few::SortFew;
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -155,7 +156,7 @@ pub fn find_live(
                 h.1 += found.len();
                 h.0.extend(found);
                 if h.0.len() > 20_000 {
-                    h.0.sort();
+                    h.0.sort_few();
                     h.0.truncate(limit);
                 }
             }
@@ -168,7 +169,7 @@ pub fn find_live(
         }
     });
     let (mut v, total) = hits.into_inner().unwrap_or_else(|e| e.into_inner());
-    v.sort();
+    v.sort_few();
     v.truncate(limit);
     Found {
         hits: v.into_iter().map(|h| (h.path, h.is_dir, h.size)).collect(),

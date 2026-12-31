@@ -4,7 +4,8 @@
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use aether_core::line::{channel, Sender};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 use aether_shell_rt::icons::{icon_free, icon_from_hicon, pixels_from_hbitmap, src_px, wic_from_pixels, window_icon_src};
 use aether_shell_rt::ids::WM_W12_ICON;

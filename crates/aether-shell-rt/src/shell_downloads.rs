@@ -7,7 +7,6 @@
 //! downloaded does it look once a second. The percentage is the one browsers report for their taskbar button.
 
 use aether_core::few::SortFew;
-use std::collections::BTreeSet;
 use std::os::windows::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -252,7 +251,8 @@ fn watch(stop: &Stop) {
                 }
                 News::Finished(name) => {
                     if let Ok(mut d) = DISMISSED.lock() {
-                        d.remove(&name.to_ascii_lowercase());
+                        let name = name.to_ascii_lowercase();
+                        d.retain(|n| *n != name);
                     }
                     alert = Some(format!("Downloaded: {name}"));
                     done = Some(name);
@@ -384,7 +384,16 @@ type SteamNow = Option<(String, Now, f32)>;
 static STEAM: Mutex<SteamNow> = Mutex::new(None);
 static DONE: Mutex<Vec<Done>> = Mutex::new(Vec::new());
 /// Lowercase file names dismissed from the Notch Downloads list (never deletes files on disk).
-static DISMISSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+static DISMISSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn dismiss(done: &[Done]) {
+    let mut hidden = DISMISSED.lock().unwrap_or_else(|e| e.into_inner());
+    for name in done.iter().map(|d| d.name.to_ascii_lowercase()) {
+        if !hidden.contains(&name) {
+            hidden.push(name);
+        }
+    }
+}
 /// Bytes per second, the newest last; at most a minute.
 static SPEEDS: Mutex<std::collections::VecDeque<f32>> = Mutex::new(std::collections::VecDeque::new());
 const MOST_DONE: usize = 8;
@@ -437,9 +446,7 @@ pub fn finished() -> Vec<Done> {
 pub fn dismiss_finished(i: usize) {
     let removed = DONE.lock().ok().and_then(|mut v| (i < v.len()).then(|| v.remove(i)));
     if let Some(d) = removed {
-        if let Ok(mut hidden) = DISMISSED.lock() {
-            hidden.insert(d.name.to_ascii_lowercase());
-        }
+        dismiss(&[d]);
         super::island_host::redraw();
     }
 }
@@ -448,11 +455,7 @@ pub fn dismiss_finished(i: usize) {
 pub fn clear_finished() {
     let drained: Vec<Done> = DONE.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
     if !drained.is_empty() {
-        if let Ok(mut hidden) = DISMISSED.lock() {
-            for d in drained {
-                hidden.insert(d.name.to_ascii_lowercase());
-            }
-        }
+        dismiss(&drained);
         super::island_host::redraw();
     }
 }
@@ -483,7 +486,7 @@ pub fn look_finished() {
     aether_core::background::aside("downloads-done", || {
         let Some(dir) = folder() else { return };
         let Ok(rd) = std::fs::read_dir(&dir) else { return };
-        let dismissed: BTreeSet<String> = DISMISSED.lock().map(|g| g.clone()).unwrap_or_default();
+        let dismissed: Vec<String> = DISMISSED.lock().map(|g| g.clone()).unwrap_or_default();
         let mut all: Vec<(std::time::SystemTime, String, u64)> = rd
             .flatten()
             .filter_map(|e| {

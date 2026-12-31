@@ -5,6 +5,7 @@
 use std::ffi::c_void;
 use std::io::{BufRead, BufReader, Write};
 use aether_core::start::{Child, Command, Stdio};
+use aether_core::line;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -26,8 +27,8 @@ type Answer = (u64, Option<Vec<Entry>>);
 
 struct Helper {
     child: Child,
-    to: mpsc::Sender<String>,
-    from: mpsc::Receiver<Answer>,
+    to: line::Sender<String>,
+    from: line::Receiver<Answer>,
 }
 
 impl Drop for Helper {
@@ -58,8 +59,8 @@ fn start() -> std::io::Result<Helper> {
     let (Some(mut pipe), Some(out)) = (child.stdin.take(), child.stdout.take()) else {
         return Err(std::io::ErrorKind::BrokenPipe.into());
     };
-    let (to, lines) = mpsc::channel::<String>();
-    let (tell, from) = mpsc::channel::<Answer>();
+    let (to, lines) = line::channel::<String>();
+    let (tell, from) = line::channel::<Answer>();
     // A helper that hangs doesn't read. Only this thread waits for it then.
     std::thread::Builder::new().name("menu-to".into()).stack_size(64 * 1024).spawn(move || {
         for line in lines {

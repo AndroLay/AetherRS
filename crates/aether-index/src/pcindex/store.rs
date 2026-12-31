@@ -34,7 +34,7 @@ pub(super) fn number(file: &str, name: &str) -> Option<u64> {
 pub(super) fn lists(dir: &Path, name: &str) -> Vec<(u64, PathBuf)> {
     let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
     let mut out: Vec<_> = files.filter_map(|f| Some((number(f.file_name().to_str()?, name)?, f.path()))).collect();
-    out.sort_unstable_by(|a, b| b.cmp(a));
+    aether_core::few::SortFew::sort_few_by(&mut out[..], |a, b| b.cmp(a));
     out
 }
 

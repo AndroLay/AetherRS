@@ -405,7 +405,7 @@ pub fn country() -> String {
 fn position() -> Option<(f32, f32)> {
     use windows::Devices::Geolocation::{Geolocator, PositionAccuracy};
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = aether_core::line::channel();
     // Its own thread: Windows may never answer.
     std::thread::Builder::new()
         .name("locate".into())

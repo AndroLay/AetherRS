@@ -10,7 +10,7 @@ use aether_core::few::SortFew;
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use aether_core::line::{channel, Sender};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -360,7 +360,7 @@ pub fn look(h: HWND) {
     }
 }
 
-fn wait(rx: &std::sync::mpsc::Receiver<Event>, most: Duration, done: impl Fn(&Event) -> bool) -> Option<Event> {
+fn wait(rx: &aether_core::line::Receiver<Event>, most: Duration, done: impl Fn(&Event) -> bool) -> Option<Event> {
     let end = std::time::Instant::now() + most;
     loop {
         let left = end.checked_duration_since(std::time::Instant::now())?;

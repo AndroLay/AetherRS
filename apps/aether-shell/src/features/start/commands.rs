@@ -38,7 +38,7 @@ pub(super) const PALETTE_CMDS: &[PaletteCmd] = &[
 ];
 
 /// The thread that keeps the PC awake waits on the other end. Dropping this lets it end at once.
-static AWAKE: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> = std::sync::Mutex::new(None);
+static AWAKE: std::sync::Mutex<Option<aether_core::line::Sender<()>>> = std::sync::Mutex::new(None);
 
 /// Keep the PC and the screen on for `mins` minutes; 0 = back to normal.
 fn set_keep_awake_minutes(mins: u32) {
@@ -48,7 +48,7 @@ fn set_keep_awake_minutes(mins: u32) {
     if mins == 0 {
         return crate::shell::popups::message("Keep Awake off \u{2014} normal sleep restored", 0xE708, false, 2400);
     }
-    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let (tx, rx) = aether_core::line::channel::<()>();
     // The wish belongs to the thread that makes it, so the same one has to take it back.
     let started = aether_core::background::aside("keep-awake", move || {
         // SAFETY: a wish of this thread; it ends with the second call.

@@ -11,7 +11,7 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use aether_core::line::{channel, Sender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 

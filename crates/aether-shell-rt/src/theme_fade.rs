@@ -39,8 +39,8 @@ pub fn set_dark(apps: bool, system: bool) -> bool {
     }
     let ms = aether_core::anim::scale_ms(FADE_MS);
     let covered = ms > 0.0 && !RUNNING.swap(true, Ordering::SeqCst);
-    let (tx, rx) = std::sync::mpsc::channel::<bool>();
-    let (told, heard) = std::sync::mpsc::channel::<()>();
+    let (tx, rx) = aether_core::line::channel::<bool>();
+    let (told, heard) = aether_core::line::channel::<()>();
     if covered {
         let started = aether_core::background::aside("theme-fade", move || {
             let cover = if game_in_front() { None } else { Cover::new() };

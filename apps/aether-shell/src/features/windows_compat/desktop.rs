@@ -259,7 +259,7 @@ pub fn publish(desk: HWND) {
         return;
     }
     let raw = desk.0 as isize;
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = aether_core::line::channel();
     let spawned = aether_core::background::aside("w12-desktop-com", move || {
         // SAFETY: creates this thread's message queue before the id is published.
         unsafe {
