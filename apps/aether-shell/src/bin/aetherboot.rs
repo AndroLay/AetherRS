@@ -40,12 +40,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ShowWindowAsync, WM_CLOSE, WM_HOTKEY, WM_USER,
 };
 use windows::core::{PCWSTR, PWSTR};
-use aether_shell::log::{boot_log_path, exe_dir, log};
-use aether_shell::reg::{self, OUR_KEY};
-use aether_shell::vdfile::w12_vd_parse_next;
+use aether_core::log::{boot_log_path, exe_dir, log};
+use aether_core::reg::{self, OUR_KEY};
+use aether_core::wide::{from_wide, pcw, to_wide_z};
+use aether_schema::vdfile::w12_vd_parse_next;
 use aether_shell_core::takeover::watch::{answers, Seen, Startup, startup, startup_log, STARTUP_LOG_MS, Watch};
-use aether_shell::wide::{from_wide, pcw, to_wide_z};
-use aether_shell_rt::ids::WM_W12_TAKEOVER;
+use aether_shell_core::takeover::WM_W12_TAKEOVER;
 
 /// Only used to read and write `Winlogon\Shell` in HKCU.
 const WINLOGON: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
@@ -581,7 +581,7 @@ fn show_hidden_taskbar() {
 
 /// Windows is the desktop now: leave the way back, and ask what did not work when the user wanted to leave.
 fn windows_leads(ask: bool) {
-    aether_shell::lang::start();
+    aether_core::lang::start();
     aether_shell_core::takeover::to_windows::leave_shortcuts();
     if ask {
         aether_shell_core::takeover::to_windows::ask_why();
@@ -1280,7 +1280,7 @@ fn store_programs_at_startup() -> bool {
 }
 
 fn main() {
-    aether_shell::crash::install_crash_hook("aetherboot");
+    aether_core::crash::install_crash_hook("aetherboot");
     if std::env::args_os().skip(1).any(|a| a == "--to-windows") {
         return to_windows();
     }

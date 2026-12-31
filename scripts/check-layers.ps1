@@ -119,6 +119,20 @@ foreach ($place in $MostTwoWayPairs.Keys) {
     }
 }
 
+# ---------------------------------------------------------------- the programs that help when the shell is broken
+# They stay small and must not need anything of the shell itself: no pictures, no panels, no data of it.
+foreach ($name in 'aetherboot', 'aetherguard', 'aethergov') {
+    $at = "apps/aether-shell/src/bin/$name"
+    $files = @(if (Test-Path "$at.rs") { Get-Item "$at.rs" } else { Get-ChildItem $at -Recurse -Filter '*.rs' })
+    if ($files.Count -eq 0) { $bad.Add("$name is not where it is looked for ($at).") }
+    foreach ($f in $files) {
+        $text = $comment.Replace([System.IO.File]::ReadAllText($f.FullName), '')
+        foreach ($m in [regex]::Matches($text, '\b(aether_shell|aether_shell_rt|aether_ui|aether_sensors)::') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique) {
+            $bad.Add("$name uses $m. It has to work when the shell does not; share what it needs through aether-core or aether-shell-core.")
+        }
+    }
+}
+
 # ---------------------------------------------------------------- the guides name files that exist
 $guides = @('AGENTS.md', 'CONTRIBUTING.md', '.github/CODEOWNERS') + @(Get-ChildItem 'docs' -Recurse -Filter '*.md' |
     Where-Object { $_.FullName -notmatch '\\docs\\releases\\' } | ForEach-Object { $_.FullName.Substring($Root.Length + 1) })

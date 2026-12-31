@@ -52,9 +52,7 @@ pub const WM_W12_ICON: u32 = WM_APP + 46;
 /// The small picture of a new wallpaper is ready.
 pub const WM_W12_GLASS: u32 = WM_APP + 47;
 pub const WM_W12_ISLAND: u32 = WM_APP + 37;
-/// From aetherboot at sign-in, while the shell runs beside Explorer. wParam: 1 = Explorer is about to go, 2 = it has
-/// gone, become the desktop, 3 = it stays after all.
-pub const WM_W12_TAKEOVER: u32 = WM_APP + 45;
+// WM_APP + 45 is `aether_shell_core::takeover::WM_W12_TAKEOVER`, which `aetherboot` sends.
 /// A short message from another thread waits to be shown (`shell/toast.rs`).
 pub const WM_W12_TOAST: u32 = WM_APP + 48;
 /// Print spooler status/job-count changed (event-driven from `FindFirstPrinterChangeNotification`).
