@@ -54,7 +54,6 @@ pub(crate) fn page_files() -> Page {
             .g("Look"),
             item("files", "opacity", "Opacity", "Lower is more see-through", Kind::Slider { def: 100, min: 20, max: 100, unit: "%" }).i('\u{E793}').g("Look"),
             t("files", "tags_bar", "Tags button", "Show Tags on the toolbar", true).i('\u{E8EC}').g("Features").req("files", "own", "1", "1"),
-            t("files", "tag_highlights", "Highlight tagged files", "Tint tagged items and show color dots in File Explorer", true).i('\u{E790}').g("Features").req("files", "own", "1", "1"),
             t("files", "checkboxes", "Item check boxes", "Select files by ticking them (Ctrl+Shift+Space)", false)
                 .i('\u{E73A}')
                 .g("Features")

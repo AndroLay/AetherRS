@@ -47,6 +47,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- The switch *Highlight tagged files* is gone: Windows draws the list of files, so it never colored anything. Tags work as before.
 - **Automation rules** in *Settings > Store & Add-ons* could be switched on but were never carried out. Now they are, and do not disturb, a resting live wallpaper or saving energy end together with the condition.
 - **Glass on another screen**: with the taskbar on a screen that isn't the main one, the glass shows the part of the wallpaper that is really behind it.
 - **The Store** remembers the packs you mark with the heart and shows them under *Saved*. Packs you installed from a file are listed, and a pack can be removed again. A download no longer holds up the window, and each pack says plainly what it changes. A pack for mouse pointers that changed nothing is gone.

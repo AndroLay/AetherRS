@@ -28,7 +28,6 @@ pub(crate) fn tags_menu(w: &mut FmWin, anchor: RECT) {
     items.push(FmMenuItem::sep());
     items.push(FmMenuItem::action(201, "\u{E710}", "New custom tag on selected...", "", false, !sel.is_empty()));
     items.push(FmMenuItem::action(203, "\u{E70F}", "Manage tags...", "", false, true));
-    items.push(FmMenuItem::action(204, "\u{E790}", "Highlight tagged files", "", crate::files::tags::highlights_enabled(), true));
     items.push(FmMenuItem::sep());
     items.push(FmMenuItem::action(202, "\u{ED1A}", "Hide Tags button", "", false, true));
 
@@ -66,9 +65,6 @@ pub(crate) fn tags_menu(w: &mut FmWin, anchor: RECT) {
         }
     } else if id == 203 {
         crate::files::tag_manager::show_manager(w.h);
-    } else if id == 204 {
-        let next = !crate::files::tags::highlights_enabled();
-        crate::files::tags::set_highlights_enabled(next);
     } else if id == 202 {
         w.tags_bar = false;
         let st = crate::ini::IniStore::new();

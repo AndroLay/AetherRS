@@ -4,7 +4,7 @@
 use aether_core::few::SortFew;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows::core::Interface;
 
@@ -41,30 +41,6 @@ pub const TAG_PALETTE: &[u32] = &[
 ];
 
 static TAG_EPOCH: AtomicU32 = AtomicU32::new(1);
-static HIGHLIGHTS_ON: AtomicBool = AtomicBool::new(true);
-static HIGHLIGHTS_LOADED: AtomicBool = AtomicBool::new(false);
-
-pub fn highlights_enabled() -> bool {
-    if !HIGHLIGHTS_LOADED.swap(true, Ordering::Relaxed) {
-        let on = crate::ini::IniStore::new()
-            .get("files", "tag_highlights")
-            .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
-            .unwrap_or(true);
-        HIGHLIGHTS_ON.store(on, Ordering::Relaxed);
-    }
-    HIGHLIGHTS_ON.load(Ordering::Relaxed)
-}
-
-pub fn set_highlights_enabled(on: bool) {
-    HIGHLIGHTS_LOADED.store(true, Ordering::Relaxed);
-    HIGHLIGHTS_ON.store(on, Ordering::Relaxed);
-    let _ = crate::ini::IniStore::new().set("files", "tag_highlights", if on { "1" } else { "0" });
-}
-
-pub fn reload_highlight_setting() {
-    HIGHLIGHTS_LOADED.store(false, Ordering::Relaxed);
-    let _ = highlights_enabled();
-}
 
 /// Changes when a tag changes. Who remembers something about tags keeps the number beside it.
 pub(crate) fn epoch() -> u32 {

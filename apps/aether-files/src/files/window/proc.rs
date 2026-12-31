@@ -709,7 +709,6 @@ pub unsafe extern "system" fn fm_wnd_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPA
                 }
             };
             if settings_msg != 0 && msg == settings_msg {
-                crate::files::tags::reload_highlight_setting();
                 fm_with_win(h, |w| {
                     crate::files::window::theme::fm_refresh_theme(w);
                     let _ = InvalidateRect(Some(h), None, false);

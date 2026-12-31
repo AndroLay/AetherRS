@@ -16,7 +16,7 @@ use windows::core::PCWSTR;
 use crate::app_frame::{apply_frame, want_dark};
 use crate::canvas::{Canvas, Font, Rect};
 use crate::files::tags::{
-    create_tag, delete_tag, highlights_enabled, list_tags, rename_tag, rgba, set_highlights_enabled, set_tag_color,
+    create_tag, delete_tag, list_tags, rename_tag, rgba, set_tag_color,
     TAG_PALETTE, TAG_URI_PREFIX, TagDef,
 };
 use crate::wide::{pcw, to_wide_z};
@@ -26,7 +26,6 @@ const TM_CLASS: &str = "AetherRSTagManager";
 #[derive(Clone, Debug)]
 enum TmHit {
     NewTag,
-    ToggleHighlights,
     ColorSwatch(usize),
     CustomColor(usize),
     OpenTag(usize),
@@ -239,9 +238,6 @@ unsafe extern "system" fn tm_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             });
             if let Some((owner, hit, tags)) = clicked {
                 match hit {
-                    TmHit::ToggleHighlights => {
-                        set_highlights_enabled(!highlights_enabled());
-                    }
                     TmHit::NewTag => {
                         if let Some(name) = crate::app_frame::prompt_text(h, "New Tag", "Enter tag name:", "") {
                             let col = TAG_PALETTE[tags.len() % TAG_PALETTE.len()];
@@ -315,8 +311,6 @@ unsafe extern "system" fn tm_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     if let Some(cv) = Canvas::new(pw, ph, st.scale) {
                         cv.set_mica(true);
                         cv.backdrop(st.dark);
-                        let (ar, ag, ab) = crate::app_frame::adaptive_accent(st.dark);
-                        let acc = rgba(ar, ag, ab, 1.0);
                         let text = if st.dark { rgba(245, 245, 248, 1.0) } else { rgba(24, 24, 28, 1.0) };
                         let sub = if st.dark { rgba(168, 172, 182, 1.0) } else { rgba(96, 100, 110, 1.0) };
                         let card = if st.dark { rgba(255, 255, 255, 0.06) } else { rgba(255, 255, 255, 0.88) };
@@ -331,15 +325,6 @@ unsafe extern "system" fn tm_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 
                         let mut hits = Vec::new();
                         cv.text("Manage Tags", &f_h1, Rect { left: 16.0, top: 12.0, right: 200.0, bottom: 38.0 }, text);
-
-                        // Highlight toggle pill
-                        let hl_on = highlights_enabled();
-                        let hl_r = Rect { left: st.w - 266.0, top: 12.0, right: st.w - 110.0, bottom: 38.0 };
-                        let hi = hits.len();
-                        cv.fill(hl_r, 6.0, if hl_on { acc } else if st.hover == Some(hi) { btn_h } else { btn });
-                        if !hl_on { cv.stroke(hl_r, 6.0, border, 1.0); }
-                        cv.text("Highlight tagged files", &f_btn, hl_r, if hl_on { rgba(255, 255, 255, 1.0) } else { text });
-                        hits.push((hl_r, TmHit::ToggleHighlights));
 
                         // "+ New tag" pill
                         let new_r = Rect { left: st.w - 102.0, top: 12.0, right: st.w - 16.0, bottom: 38.0 };
@@ -387,9 +372,7 @@ unsafe extern "system" fn tm_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         }
                         cv.set_clip(None);
                         st.hits = hits;
-                        cv.blit_told(hdc, &st.hits, |t| {
-                            Some(if matches!(t, TmHit::ToggleHighlights) { Role::Switch(hl_on) } else { Role::Button })
-                        });
+                        cv.blit_told(hdc, &st.hits, |_| Some(Role::Button));
                     }
                 }
             });
