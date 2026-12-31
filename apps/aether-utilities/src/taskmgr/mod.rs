@@ -10,7 +10,10 @@ pub mod actions;
 pub mod startup;
 pub mod svc;
 pub mod ui;
-mod rows;
 mod draw;
+mod look;
+mod mouse;
+mod rows;
+mod tray;
 
 pub use ui::run;

@@ -17,8 +17,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::model::Model;
-use super::{startup, svc};
-use crate::canvas::{accent, rgb, Canvas, Font};
+use super::look::*;
+use super::{mouse, startup, svc, tray};
+use crate::canvas::Canvas;
 
 pub(super) const CLASS: PCWSTR = w!("AetherRSTaskManager");
 pub(super) const NAV_W: f32 = 48.0;
@@ -31,10 +32,10 @@ const T_SAMPLE: usize = 1;
 const T_STATUS: usize = 2;
 const T_INIT: usize = 3;
 const T_HEAVY: usize = 4;
-const WM_TRAY: u32 = WM_APP + 10;
+pub(super) const WM_TRAY: u32 = WM_APP + 10;
 /// Posted by End task when Windows processes are selected; wparam = 1 for the tree.
 pub(super) const WM_END_CONFIRM: u32 = WM_APP + 11;
-const TRAY_ID: u32 = 1;
+
 const ID_SEARCH: usize = 100;
 const ID_RUN: usize = 101;
 const REG_SPEED: &str = "TaskMgrSpeed";
@@ -135,118 +136,6 @@ pub(super) enum Hit {
     Close,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Pal {
-    pub surf: D2D1_COLOR_F,
-    pub card: D2D1_COLOR_F,
-    pub btn: D2D1_COLOR_F,
-    pub hot: D2D1_COLOR_F,
-    pub sel: D2D1_COLOR_F,
-    pub field: D2D1_COLOR_F,
-    pub text: D2D1_COLOR_F,
-    pub sub: D2D1_COLOR_F,
-    pub faint: D2D1_COLOR_F,
-    pub line: D2D1_COLOR_F,
-    pub row_line: D2D1_COLOR_F,
-    pub card_stroke: D2D1_COLOR_F,
-    pub accent: D2D1_COLOR_F,
-    pub on_accent: D2D1_COLOR_F,
-    pub ok: D2D1_COLOR_F,
-    pub bad: D2D1_COLOR_F,
-    pub leaf: D2D1_COLOR_F,
-    /// Cell heat color (CPU/Memory/... columns): blended by tiered usage thresholds.
-    pub heat: D2D1_COLOR_F,
-}
-
-pub(super) fn palette(dark: bool) -> Pal {
-    let a = accent(dark);
-    // Every gray belongs to the accent color.
-    let t = |lift: f32| aether_core::canvas::tint(dark, lift);
-    if dark {
-        Pal {
-            surf: t(0.035),
-            card: t(0.065),
-            btn: t(0.095),
-            hot: t(0.085),
-            sel: t(0.12),
-            field: t(0.06),
-            text: rgb(255, 255, 255),
-            sub: rgb(198, 198, 198),
-            faint: rgb(120, 120, 120),
-            line: t(0.11),
-            row_line: t(0.075),
-            card_stroke: t(0.10),
-            accent: a,
-            on_accent: rgb(0, 0, 0),
-            ok: rgb(108, 203, 95),
-            bad: rgb(255, 153, 164),
-            leaf: rgb(108, 203, 95),
-            heat: a,
-        }
-    } else {
-        Pal {
-            surf: t(0.06),
-            card: rgb(255, 255, 255),
-            btn: rgb(253, 253, 253),
-            hot: rgb(240, 240, 240),
-            sel: rgb(232, 240, 250),
-            field: rgb(255, 255, 255),
-            text: rgb(26, 26, 26),
-            sub: rgb(96, 96, 96),
-            faint: rgb(156, 156, 156),
-            line: rgb(229, 229, 229),
-            row_line: rgb(237, 237, 237),
-            card_stroke: rgb(232, 232, 232),
-            accent: a,
-            on_accent: rgb(255, 255, 255),
-            ok: rgb(15, 123, 15),
-            bad: rgb(196, 43, 28),
-            leaf: rgb(16, 124, 16),
-            heat: a,
-        }
-    }
-}
-
-pub(super) struct Fonts {
-    pub title: Font,
-    pub h: Font,
-    pub body: Font,
-    pub small: Font,
-    pub tiny: Font,
-    pub semi: Font,
-    /// Group headers in the Processes list ("Apps (3)"): BodyLarge, regular weight.
-    pub sec: Font,
-    pub big: Font,
-    pub kpi: Font,
-    pub col_num: Font,
-    pub icon: Font,
-    pub icon_s: Font,
-    pub icon_xs: Font,
-    /// Window button glyphs (10 DIP like Windows 11).
-    pub cap: Font,
-}
-
-fn make_fonts(scale: f32) -> Fonts {
-    let (ui, disp, ic) = ("Segoe UI Variable Text", "Segoe UI Variable Display", "Segoe Fluent Icons");
-    let (n, med, sb) = (FW_NORMAL.0 as i32, FW_MEDIUM.0 as i32, FW_SEMIBOLD.0 as i32);
-    Fonts {
-        title: Font::new(disp, 15.0, sb, false, scale),
-        h: Font::new(disp, 14.0, sb, false, scale),
-        body: Font::new(ui, 12.5, n, false, scale),
-        small: Font::new(ui, 11.5, n, false, scale),
-        tiny: Font::new(ui, 11.0, n, false, scale),
-        semi: Font::new(ui, 12.5, sb, false, scale),
-        sec: Font::new(ui, 17.0, n, false, scale),
-        big: Font::new(disp, 24.0, sb, false, scale),
-        kpi: Font::new(disp, 20.0, med, false, scale),
-        col_num: Font::new(disp, 19.0, n, false, scale),
-        icon: Font::new(ic, 16.0, n, true, scale),
-        icon_s: Font::new(ic, 13.0, n, true, scale),
-        icon_xs: Font::new(ic, 9.0, n, true, scale),
-        cap: Font::new(ic, 10.0, n, true, scale),
-    }
-}
-
 pub(super) struct App {
     pub h: HWND,
     pub search: HWND,
@@ -323,21 +212,6 @@ thread_local! {
 
 pub(super) fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok().and_then(|mut g| g.as_mut().map(f)))
-}
-
-pub(super) fn resolve_dark(theme_mode: u8) -> bool {
-    match theme_mode {
-        1 => false,
-        2 => true,
-        _ => {
-            let st = crate::ini::IniStore::new();
-            match st.get("shell", "theme").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
-                "light" => false,
-                "system" => crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0),
-                _ => true,
-            }
-        }
-    }
 }
 
 fn apply_frame(h: HWND, dark: bool) {
@@ -556,55 +430,6 @@ impl App {
         }
     }
 
-    pub fn tray_show(&mut self, on: bool) {
-        use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW};
-        let mut nid = NOTIFYICONDATAW {
-            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: self.h,
-            uID: TRAY_ID,
-            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
-            uCallbackMessage: WM_TRAY,
-            hIcon: self.app_icon,
-            ..Default::default()
-        };
-        let tip = format!("Task Manager · CPU: {:.0}%", self.m.cpu);
-        for (dst, src) in nid.szTip.iter_mut().zip(tip.encode_utf16()) {
-            *dst = src;
-        }
-        // SAFETY: local NOTIFYICONDATAW with valid window and icon handles.
-        unsafe {
-            if on && !self.tray_added {
-                if Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
-                    self.tray_added = true;
-                }
-            } else if !on && self.tray_added {
-                let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
-                self.tray_added = false;
-            }
-        }
-    }
-
-    fn tray_update_tip(&self) {
-        use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_TIP, NIM_MODIFY, NOTIFYICONDATAW};
-        let used = self.m.mem.total.saturating_sub(self.m.mem.avail) as f64;
-        let mp = 100.0 * used / self.m.mem.total.max(1) as f64;
-        let tip = format!("Task Manager · CPU: {:.0}% · Memory: {:.0}%", self.m.cpu, mp);
-        let mut nid = NOTIFYICONDATAW {
-            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: self.h,
-            uID: TRAY_ID,
-            uFlags: NIF_TIP,
-            ..Default::default()
-        };
-        for (dst, src) in nid.szTip.iter_mut().zip(tip.encode_utf16()) {
-            *dst = src;
-        }
-        // SAFETY: local NOTIFYICONDATAW for active tray icon.
-        unsafe {
-            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
-        }
-    }
-
     pub fn set_speed(&mut self, ms: u32) {
         self.speed = ms;
         let _ = crate::reg::set_our_dword(REG_SPEED, if ms == 0 { 1 } else { ms });
@@ -750,10 +575,9 @@ pub(super) fn window_text(h: HWND) -> String {
     }
 }
 
-fn mouse_xy(lp: LPARAM, scale: f32) -> (f32, f32) {
-    let x = (lp.0 & 0xFFFF) as i16 as f32;
-    let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32;
-    (x / scale, y / scale)
+/// Where the mouse is in the window, in pixels.
+fn mouse_at(lp: LPARAM) -> POINT {
+    POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 }
 }
 
 /// System border thickness (for resize edges and maximized inset without calling DefWindowProc on NCCALCSIZE).
@@ -841,30 +665,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_LBUTTONUP => {
-            let was_drag = with_app(|a| {
-                let d = a.col_drag.take().is_some() | a.sb_drag.take().is_some();
-                d
-            })
-            .unwrap_or(false);
-            if was_drag {
-                let _ = ReleaseCapture();
-                redraw(h);
-                return LRESULT(0);
-            }
-            let hit = with_app(|a| {
-                let (x, y) = mouse_xy(lp, a.scale);
-                a.hit(x, y)
-            })
-            .flatten();
-            match hit {
-                Some(Hit::Min) => {
-                    let _ = ShowWindow(h, SW_MINIMIZE);
-                }
-                Some(Hit::Close) => {
-                    let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
-                }
-                _ => {}
-            }
+            mouse::released(h, mouse_at(lp));
             LRESULT(0)
         }
         WM_CAPTURECHANGED => {
@@ -957,46 +758,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_TRAY => {
-            let ev = (lp.0 & 0xFFFF) as u32;
-            if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
-                with_app(|a| a.tray_show(false));
-                let _ = ShowWindow(h, SW_SHOW);
-                let _ = ShowWindow(h, SW_RESTORE);
-                let _ = SetForegroundWindow(h);
-                redraw(h);
-            } else if ev == WM_RBUTTONUP {
-                let mut pt = POINT::default();
-                let _ = GetCursorPos(&mut pt);
-                let _ = SetForegroundWindow(h);
-                if let Ok(menu) = CreatePopupMenu() {
-                    let top_on = with_app(|a| a.top).unwrap_or(false);
-                    for (id, lbl, fl) in [
-                        (1usize, "Restore", MENU_ITEM_FLAGS(0)),
-                        (2, "Always on top", if top_on { MF_CHECKED } else { MENU_ITEM_FLAGS(0) }),
-                        (3, "Exit", MENU_ITEM_FLAGS(0)),
-                    ] {
-                        let t = crate::wide::to_wide_z(lbl);
-                        let _ = crate::lang::AppendMenuW(menu, MF_STRING | fl, id, crate::wide::pcw(&t));
-                    }
-                    let id = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, h, None).0 as usize;
-                    let _ = DestroyMenu(menu);
-                    match id {
-                        1 => {
-                            with_app(|a| a.tray_show(false));
-                            let _ = ShowWindow(h, SW_SHOW);
-                            let _ = ShowWindow(h, SW_RESTORE);
-                            let _ = SetForegroundWindow(h);
-                        }
-                        2 => {
-                            with_app(|a| a.set_top(!a.top));
-                        }
-                        3 => {
-                            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
-                        }
-                        _ => {}
-                    }
-                }
-            }
+            tray::clicked(h, (lp.0 & 0xFFFF) as u32);
             LRESULT(0)
         }
         WM_DPICHANGED => {
@@ -1039,37 +801,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let changed = with_app(|a| {
-                let (x, y) = mouse_xy(lp, a.scale);
-                if let Some((ci, sx, sw)) = a.col_drag {
-                    let pi = page_index(a.page);
-                    if a.col_widths[pi].len() <= ci {
-                        a.col_widths[pi].resize(ci + 1, 0.0);
-                    }
-                    a.col_widths[pi][ci] = (sw + (x - sx)).clamp(54.0, 560.0);
-                    return true;
-                }
-                if let Some((sy, sscroll)) = a.sb_drag {
-                    let (view, content) = a.table_h.get();
-                    let (_, track_h, _, thumb_h) = a.sb_geom.get();
-                    let span = (track_h - thumb_h).max(1.0);
-                    let max_s = (content - view).max(0.0);
-                    let pi = page_index(a.page);
-                    a.scroll[pi] = (sscroll + (y - sy) * max_s / span).clamp(0.0, max_s);
-                    a.scroll_to[pi] = a.scroll[pi];
-                    return true;
-                }
-                let hot = a.hit(x, y);
-                let c = hot != a.hot;
-                a.hot = hot;
-                c
-            })
-            .unwrap_or(false);
-            let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
-            let _ = TrackMouseEvent(&mut tme);
-            if changed {
-                redraw(h);
-            }
+            mouse::moved(h, mouse_at(lp));
             LRESULT(0)
         }
         0x02A3 => {
@@ -1078,111 +810,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             LRESULT(0)
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-            let dbl = m == WM_LBUTTONDBLCLK;
-            let _ = SetFocus(Some(h));
-            let mut open_drop: Option<(usize, POINT)> = None;
-            let mut need_capture = false;
-            with_app(|a| {
-                let (x, y) = mouse_xy(lp, a.scale);
-                let hit = a.hit(x, y);
-                match hit {
-                    Some(Hit::ColSplit(ci)) => {
-                        let pi = page_index(a.page);
-                        if dbl {
-                            if ci < a.col_widths[pi].len() {
-                                a.col_widths[pi][ci] = 0.0;
-                            }
-                        } else {
-                            let cur_w = a.hits.borrow().iter().rev().find_map(|(hh, r)| if *hh == Hit::Head(ci) { Some(r.right - r.left) } else { None }).unwrap_or(100.0);
-                            a.col_drag = Some((ci, x, cur_w));
-                            need_capture = true;
-                        }
-                        return;
-                    }
-                    Some(Hit::ScrollThumb) => {
-                        let pi = page_index(a.page);
-                        a.sb_drag = Some((y, a.scroll[pi]));
-                        need_capture = true;
-                        return;
-                    }
-                    Some(Hit::ScrollTrack) => {
-                        let (view, content) = a.table_h.get();
-                        let (track_top, track_h, _, thumb_h) = a.sb_geom.get();
-                        let max_s = (content - view).max(0.0);
-                        let span = (track_h - thumb_h).max(1.0);
-                        let pi = page_index(a.page);
-                        let frac = ((y - track_top - thumb_h / 2.0) / span).clamp(0.0, 1.0);
-                        a.scroll[pi] = frac * max_s;
-                        a.scroll_to[pi] = a.scroll[pi];
-                        a.sb_drag = Some((y, a.scroll[pi]));
-                        need_capture = true;
-                        return;
-                    }
-                    Some(Hit::Btn(Btn::More)) => {
-                        if let Some((_, rr)) = a.hits.borrow().iter().rev().find(|(hh, _)| *hh == Hit::Btn(Btn::More)) {
-                            let mut pt = POINT { x: (rr.right * a.scale).round() as i32, y: (rr.bottom * a.scale).round() as i32 };
-                            let _ = ClientToScreen(h, &mut pt);
-                            open_drop = Some((usize::MAX, pt));
-                        }
-                        return;
-                    }
-                    Some(Hit::SettingDrop(idx)) => {
-                        if let Some((_, rr)) = a.hits.borrow().iter().rev().find(|(hh, _)| *hh == Hit::SettingDrop(idx)) {
-                            let mut pt = POINT { x: (rr.left * a.scale).round() as i32, y: (rr.bottom * a.scale).round() as i32 };
-                            let _ = ClientToScreen(h, &mut pt);
-                            open_drop = Some((idx, pt));
-                        }
-                        return;
-                    }
-                    _ => {}
-                }
-                a.click(x, y, dbl);
-            });
-            if need_capture {
-                let _ = SetCapture(h);
-            }
-            redraw(h);
-            if let Some((idx, pt)) = open_drop {
-                if idx == usize::MAX {
-                    super::rows::more_menu(h, pt);
-                } else {
-                    super::rows::settings_dropdown(h, idx, pt);
-                }
-            }
+            mouse::pressed(h, mouse_at(lp), m == WM_LBUTTONDBLCLK);
             LRESULT(0)
         }
         WM_RBUTTONUP => {
-            let mut on_head = false;
-            let mut on_perf = false;
-            let pos = with_app(|a| {
-                let (x, y) = mouse_xy(lp, a.scale);
-                match a.hit(x, y) {
-                    Some(Hit::Head(_)) | Some(Hit::ColSplit(_)) if a.page == Page::Procs => {
-                        on_head = true;
-                    }
-                    Some(Hit::PerfGraph) if a.page == Page::Perf => {
-                        on_perf = true;
-                    }
-                    Some(Hit::Row(id)) => {
-                        let i = page_index(a.page);
-                        a.sel[i] = id;
-                    }
-                    _ => {}
-                }
-                (x, y)
-            });
-            redraw(h);
-            if pos.is_some() {
-                let mut pt = POINT { x: (lp.0 & 0xFFFF) as i16 as i32, y: ((lp.0 >> 16) & 0xFFFF) as i16 as i32 };
-                let _ = ClientToScreen(h, &mut pt);
-                if on_head {
-                    super::rows::column_menu(h, pt);
-                } else if on_perf {
-                    super::rows::perf_menu(h, pt);
-                } else {
-                    super::rows::context_menu(h, pt);
-                }
-            }
+            mouse::right(h, mouse_at(lp));
             LRESULT(0)
         }
         WM_MOUSEWHEEL => {
