@@ -8,6 +8,8 @@ use std::ffi::c_void;
 use std::path::PathBuf;
 
 use crate::files::{archive, foreign, openwith};
+use crate::files::ops::unblock;
+use crate::files::places::images;
 use crate::files::win::{ask_enter_folder, fm_active, fm_current_view, fm_with_win};
 
 use windows::core::Interface;
@@ -126,6 +128,13 @@ fn show_windows_background_menu(view_hwnd: HWND, frame_hwnd: HWND, dark: bool, p
         fm_with_win(frame_hwnd, |w| crate::files::commands::fm_run_verb(w, true, &to_wide_z("paste")));
     }
     true
+}
+
+/// The selected things that are files or folders on a disk.
+fn paths_of(all: &windows::Win32::UI::Shell::IShellItemArray) -> impl Iterator<Item = PathBuf> + '_ {
+    // SAFETY: the selection lives as long as the menu that asks for it.
+    let n = unsafe { all.GetCount() }.unwrap_or(0);
+    (0..n).filter_map(move |i| unsafe { all.GetItemAt(i) }.ok().and_then(|it| fs_path(&it)))
 }
 
 /// Show our modern Mica context menu (or classic menu directly when Shift is held).
@@ -281,6 +290,9 @@ pub(crate) fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp:
                 rows.push(ModRow { action: ModAction::ExtractTo, glyph: "\u{E8B7}", label: "Extract to...", shortcut: "", sep: false, has_submenu: false });
             }
         }
+        if single_file.as_ref().is_some_and(|p| images::is_image(p)) {
+            rows.push(ModRow { action: ModAction::Mount, glyph: "\u{E958}", label: "Mount", shortcut: "", sep: false, has_submenu: false });
+        }
         if count >= 2 {
             rows.push(ModRow { action: ModAction::BatchRename, glyph: "\u{E8AC}", label: "Batch rename...", shortcut: "F2", sep: false, has_submenu: false });
         }
@@ -292,6 +304,9 @@ pub(crate) fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp:
         if first_path.is_some() {
             rows.push(ModRow { action: ModAction::CopyPathMore, glyph: "\u{E8C8}", label: "Copy path as...", shortcut: "", sep: false, has_submenu: false });
             rows.push(ModRow { action: ModAction::CheckLocks, glyph: "\u{E72E}", label: "What's using this file?", shortcut: "", sep: false, has_submenu: false });
+        }
+        if unblock::any_blocked(paths_of(&psia)) {
+            rows.push(ModRow { action: ModAction::Unblock, glyph: "\u{E785}", label: "Unblock", shortcut: "", sep: false, has_submenu: false });
         }
         if single_file.is_some() {
             rows.push(ModRow { action: ModAction::Checksum, glyph: "\u{E73E}", label: "Verify checksum (SHA-256)...", shortcut: "", sep: false, has_submenu: false });
@@ -338,10 +353,17 @@ pub(crate) fn show_selection_context_menu(view_hwnd: HWND, frame_hwnd: HWND, wp:
     match act {
         ModAction::None | ModAction::Compress => true,
         ModAction::CompressAs(kind) => {
-            // SAFETY: the selection lives as long as this menu.
-            let n = unsafe { psia.GetCount() }.unwrap_or(0);
-            let items: Vec<PathBuf> = (0..n).filter_map(|i| unsafe { psia.GetItemAt(i) }.ok().and_then(|it| fs_path(&it))).collect();
-            archive::compress(kind, items, say);
+            archive::compress(kind, paths_of(&psia).collect(), say);
+            true
+        }
+        ModAction::Mount => {
+            if let Some(f) = single_file.clone() {
+                images::mount(frame, f);
+            }
+            true
+        }
+        ModAction::Unblock => {
+            unblock::unblock(paths_of(&psia).collect(), say);
             true
         }
         ModAction::Extract => {

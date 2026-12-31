@@ -18,6 +18,7 @@ use windows::core::{GUID, PCWSTR, PWSTR};
 
 use aether_core::few::SortFew;
 use crate::files::places::cloud::detect_cloud_dirs;
+use crate::files::places::linux;
 use crate::files::places::pins::known_pins;
 use crate::files::state::HOME_ADDRESS;
 use crate::files::win::bytes_to_cotask_pidl;
@@ -406,7 +407,28 @@ pub(crate) fn build_roots() -> Vec<TreeNode> {
         });
     }
 
-    // 5. Recycle Bin (always visible in Explorer navigation pane)
+    // 5. Linux: its folders are read when somebody opens one
+    let systems = linux::systems();
+    if !systems.is_empty() {
+        let node = |label: String, path: String, icon: i32, children: Vec<TreeNode>| TreeNode {
+            icon,
+            tint: 0,
+            label,
+            glyph: "\u{E756}",
+            path: Some(path),
+            pidl: None,
+            drive_space: None,
+            has_children: true,
+            expanded: false,
+            loaded: !children.is_empty(),
+            children,
+        };
+        // No picture from Windows for one system: asking for it would start Linux.
+        let kids = systems.into_iter().map(|(name, path)| node(name, path, -1, Vec::new())).collect();
+        roots.push(node("Linux".into(), linux::ALL.into(), ICON_UNSET, kids));
+    }
+
+    // 6. Recycle Bin (always visible in Explorer navigation pane)
     let rb_pidl = known_folder_pidl_bytes(&FOLDERID_RecycleBinFolder);
     roots.push(TreeNode {
             icon: ICON_UNSET,
@@ -422,7 +444,7 @@ pub(crate) fn build_roots() -> Vec<TreeNode> {
         children: Vec::new(),
     });
 
-    // 6. File Tags (local lightweight tags in file-tags.ini)
+    // 7. File Tags (local lightweight tags in file-tags.ini)
     let tag_defs = crate::files::tags::list_tags();
     let tag_kids: Vec<TreeNode> = tag_defs
         .into_iter()

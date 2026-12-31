@@ -5,6 +5,8 @@
 | `sidebar.rs` | the window at the left: drawing, mouse, keys |
 | `tree.rs` | its rows: reads folders, drives, and places, and finds their icons |
 | `cloud.rs` | finds the folders of cloud programs |
+| `linux.rs` | the Linux systems of WSL |
+| `images.rs` | disk images: opens them as a drive, and says which drives can be ejected |
 | `pins.rs` | the pinned folders; Windows keeps the list |
 | `this_pc.rs` | the page with drives and folders that covers the Windows list |
 | `drop.rs` | takes files that are dropped on a place, a crumb, or a tab |

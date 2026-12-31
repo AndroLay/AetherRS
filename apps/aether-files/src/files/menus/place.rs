@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use crate::files::tags;
 use crate::files::popup::{FmMenuItem, show_animated_menu};
 use crate::files::nav::browse;
-use crate::files::places::sidebar;
+use crate::files::places::{images, linux, sidebar};
 use crate::files::state::Node;
 use crate::files::win::{fm_with_win, shell_item};
 
@@ -29,10 +29,10 @@ pub(crate) fn sidebar_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
     // SAFETY: h is our window.
     let _ = unsafe { ClientToScreen(h, &mut pt) };
     let is_tag = n.path.as_deref().is_some_and(|p| p.starts_with(tags::TAG_URI_PREFIX));
-    let dir = n.path.clone().filter(|p| !is_tag && std::path::Path::new(p).is_dir());
+    let dir = n.path.clone().filter(|p| !is_tag && (linux::holds(p) || std::path::Path::new(p).is_dir()));
     let drive = dir.as_deref().is_some_and(|p| p.len() <= 3);
     let bin = n.path.as_deref().is_some_and(|p| p.to_ascii_uppercase().contains("645FF040"));
-    let removable = drive && n.removable;
+    let removable = drive && dir.as_deref().is_some_and(|d| n.removable || images::can_eject(d));
     let mut m = vec![
         FmMenuItem::action(1, "\u{E838}", "Open", "Enter", false, true),
         FmMenuItem::action(2, "\u{E8A0}", "Open in new tab", "", false, n.path.is_some()),

@@ -44,6 +44,10 @@ pub(crate) enum ModAction {
     CompressAs(archive::Kind),
     Extract,
     ExtractTo,
+    /// Open a disk image as a drive.
+    Mount,
+    /// Take the note "from the internet" off.
+    Unblock,
     OpenNewTab,
     OpenTerminal,
     CopyPath,

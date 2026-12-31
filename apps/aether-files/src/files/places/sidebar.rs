@@ -30,6 +30,7 @@ use crate::files::chrome::{self, area};
 use crate::files::state::Node;
 use crate::sync::SyncCell;
 use crate::wide::{pcw, to_wide, to_wide_z};
+use crate::files::places::linux;
 use crate::files::places::pins::{check_pins, MSG_PINS};
 use crate::files::places::tree::{
     build_roots, FlatRow, flatten_nodes, fmt_gb, load_children, resolve_icons, TreeNode,
@@ -268,6 +269,8 @@ fn load_roots(h: HWND, wait_ms: u64) {
         for n in nodes.iter_mut() {
             let k = key(parent, n);
             if let Some(&e) = open.get(&k) {
+                // Reading the folders of a Linux that was shut down meanwhile would start it again.
+                let e = e && !n.path.as_deref().is_some_and(linux::holds);
                 if e {
                     load_children(n);
                 }
