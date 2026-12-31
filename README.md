@@ -12,11 +12,11 @@
     <a href="https://github.com/AndroLay/AetherRS/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/AndroLay/AetherRS/ci.yml?branch=master&amp;style=flat-square&amp;label=CI" alt="CI" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-16A34A?style=flat-square" alt="Apache-2.0 license" /></a>
     <img src="https://img.shields.io/badge/Windows%2011-x64-0078D4?style=flat-square" alt="Windows 11 x64" />
-    <img src="https://img.shields.io/badge/Shell%20RAM-~25%20MB-0EA5E9?style=flat-square" alt="Shell RAM ~25 MB" />
+    <img src="https://img.shields.io/badge/Desktop%20memory-~18%20MB-0EA5E9?style=flat-square" alt="Desktop memory about 18 MB" />
   </p>
 
   <p>
-    <a href="https://github.com/AndroLay/AetherRS/releases/latest"><b>Download 0.7.1</b></a> ·
+    <a href="https://github.com/AndroLay/AetherRS/releases/latest"><b>Download 0.8.0 Beta</b></a> ·
     <a href="#feature-demos">Feature Demos</a> ·
     <a href="#built-in-app-ecosystem">Built-in Apps</a> ·
     <a href="#performance">Performance</a> ·
@@ -27,12 +27,12 @@
 
   <picture>
     <source srcset="docs/media/hero.webp" type="image/webp">
-    <img src="docs/media/hero.jpg" alt="AetherRS 0.7.1 desktop: floating dock with magnification, live Acrylic glass Start menu, and desktop widgets" width="960" />
+    <img src="docs/media/hero.jpg" alt="AetherRS 0.8.0 desktop: a bar at the top, a floating dock that grows under the pointer, Start, and widgets" width="960" />
   </picture>
 </div>
 
 > [!NOTE]
-> **AetherRS 0.7.1 (Public Beta)** is ready for community testing on **Windows 11 x64**.
+> **AetherRS 0.8.0 Beta** is ready to try on **Windows 11 x64**. It is made to run on **Windows 10 22H2 x64** too, but nobody has tested it there yet.
 > It never modifies or deletes Windows system files. You can run **AetherRS only**, **Side by side** with Windows Explorer, or **Apps only**, and switch back to Windows at any time without losing your open apps. Found a bug or idea? [Open an issue](https://github.com/AndroLay/AetherRS/issues/new/choose) or join [Discussions](https://github.com/AndroLay/AetherRS/discussions).
 
 ---
@@ -41,9 +41,9 @@
 
 Modern Windows ships a heavy web-backed desktop stack across Explorer, Widgets, Search, and Start. **AetherRS** gives you a cohesive, native Rust alternative for the parts you look at and interact with all day — without sacrificing Windows compatibility or forcing you into an all-or-nothing lock-in.
 
-- **Native & Lightweight:** Written in pure Rust against Win32, Direct2D, DirectWrite, and WIC — no Electron, no Chromium, no WebView2 in the shell. The entire desktop shell runs in **~25 MB** private RAM with **0.0% idle GPU** usage.
-- **Deep Customization:** Drag desktop widgets, rearrange taskbar parts with visual previews, pick curated Global Themes, tune live behind-window Acrylic glass, and manage themes/packs in **Desktop Studio v2** and **AetherRS Store (Preview)**.
-- **Interaction Polish:** Smooth sinusoidal **Dock Magnification**, true **Live Behind-Window Acrylic Glass**, Aether Island / Notch for media, calendar & quick notes, and crisp 120fps-aware animations.
+- **Native & Lightweight:** Written in pure Rust against Win32, Direct2D, DirectWrite, and WIC — no Electron, no Chromium, no WebView2 in the shell. On a clean Windows 11, the whole desktop used **18 MB** of memory at rest, where the Windows desktop used **199 MB** ([how it was measured](#performance)).
+- **Deep Customization:** Drag desktop widgets, rearrange taskbar parts with visual previews, start from one of **five ready-made desktops**, tune the glass, and share your own themes, icons and dock styles as one file.
+- **Interaction Polish:** Smooth **Dock Magnification**, true **Live Behind-Window Acrylic Glass**, Aether Island / Notch for media, calendar & quick notes, and animations that follow the refresh rate of your screen.
 - **Windows-First Compatibility & Safety:** Zero Windows system files are modified. Microsoft Store / UWP apps that need Explorer automatically launch it quietly in the background. A built-in watchdog (`aetherboot`) recovers automatically on crashes, and `Ctrl+Alt+Shift+Backspace` always restores Windows Explorer immediately.
 - **Privacy by Default:** Offline-first, zero telemetry, zero ads, no mandatory account. Your searches, notes, clipboard history, and files stay strictly on your machine.
 
@@ -51,15 +51,33 @@ Modern Windows ships a heavy web-backed desktop stack across Explorer, Widgets, 
 
 ## Feature Demos
 
-Every clip below was recorded directly on Windows 11 x64 running **AetherRS 0.7.1**.
+Every clip below was recorded with **AetherRS 0.8.0** on Windows 11 x64, in a virtual PC with sample files.
 
 <table>
 <tr>
 <td width="40%" valign="middle">
 
+### Five Desktops to Start From
+
+**Horizon**, **Mist**, **Stratos**, **Dusk** and **Aurora** each set the taskbar, the glass and the widgets in one click. Change anything afterwards, switch any time, and save your own as a file.
+
+You find them in *Settings > Themes*.
+
+</td>
+<td width="60%">
+  <picture>
+    <source srcset="docs/media/presets.webp" type="image/webp">
+    <img src="docs/media/presets.jpg" alt="The five ready-made desktops of AetherRS one after another" width="100%" />
+  </picture>
+</td>
+</tr>
+
+<tr>
+<td width="40%" valign="middle">
+
 ### Live Acrylic Taskbar & Dock Magnification
 
-Choose a **Floating Dock**, **Classic Full Bar**, **Segmented Bar**, or **Top Bar + Dock** on any screen edge. Enable **dock magnification** with smooth parabolic hover waves and real-time **Live Behind-Window Acrylic Glass** that refracts open windows behind the bar.
+Choose a **Floating Dock**, **Classic Full Bar**, **Segmented Bar**, or **Top Bar + Dock** on any screen edge. Enable **dock magnification** with a smooth wave under the pointer and real-time **Live Behind-Window Acrylic Glass** that refracts open windows behind the bar.
 
 </td>
 <td width="60%">
@@ -73,7 +91,7 @@ Choose a **Floating Dock**, **Classic Full Bar**, **Segmented Bar**, or **Top Ba
 <tr>
 <td width="40%" valign="middle">
 
-### Desktop Studio v2 (Edit Desktop)
+### Edit Desktop
 
 Right-click the desktop and open **Edit Desktop** for a full 3-panel visual studio:
 - **Left Library:** Desktop Widgets & **Taskbar Parts** with miniature visual previews.
@@ -84,7 +102,7 @@ Right-click the desktop and open **Edit Desktop** for a full 3-panel visual stud
 <td width="60%">
   <picture>
     <source srcset="docs/media/edit.webp" type="image/webp">
-    <img src="docs/media/edit.jpg" alt="Desktop Studio v2 with left library, center live desktop preview, and right properties inspector" width="100%" />
+    <img src="docs/media/edit.jpg" alt="Edit Desktop with left library, center live desktop preview, and right properties inspector" width="100%" />
   </picture>
 </td>
 </tr>
@@ -156,6 +174,24 @@ Fast native file manager with **Tabs**, **Split View**, **Color Tags**, **Detail
 <tr>
 <td width="40%" valign="middle">
 
+### Aether Calendar
+
+Month, week, day and year, several calendars with colors, repeats, reminders and tasks. Drag a task onto its time, search with `Ctrl+F`, and open or save `.ics` files.
+
+Everything stays on this PC and no account is needed.
+
+</td>
+<td width="60%">
+  <picture>
+    <source srcset="docs/media/calendar.webp" type="image/webp">
+    <img src="docs/media/calendar.jpg" alt="Aether Calendar with events, tasks and the month" width="100%" />
+  </picture>
+</td>
+</tr>
+
+<tr>
+<td width="40%" valign="middle">
+
 ### Photos Gallery & Windows 11-Style Editor
 
 Instant photo gallery with date grouping, favorites, folder sidebar, and a fast `IShellItemImageFactory` thumbnail cache for 4K/OneDrive photos. Press **`Ctrl+E`** to open the built-in **Image Editor**: **8-handle draggable Crop & Rotate**, **9 Light & Color Adjustments** (Brightness, Exposure, Contrast, Highlights, Shadows, Saturation, Warmth, Tint, Vignette), and **Presets/Filters** with non-destructive *Save a copy*.
@@ -190,7 +226,7 @@ Lightweight native video & audio player featuring a Photos-style **Media Library
 
 ### AetherRS Store *(Preview · In Development)*
 
-**AetherRS Store** lets you browse curated **Global Themes**, **Icon Themes**, **Cursor Themes**, **Desktop Widgets**, and **Notch Styles** with 3-slide previews, local package installation, File Explorer browsing, and an inline **Bug Reporter**. *(Online catalog sync is currently in development; local packs & built-in themes work today.)*
+**AetherRS Store** lets you browse curated **Global Themes**, **Icon Themes**, **Cursor Themes**, **Desktop Widgets**, **Notch Styles**, and **Dock Styles** with 3-slide previews, local package installation, File Explorer browsing, and an inline **Bug Reporter**. *(Online catalog sync is currently in development; local packs & built-in themes work today.)*
 
 </td>
 <td width="60%">
@@ -222,7 +258,7 @@ One cohesive Settings app for both **AetherRS** and core **Windows** controls �
 
 ### Notepad (`aethernotepad.exe`)
 
-Instant multi-tab text & Markdown editor (`~2.4 MB` private RAM, **`0.0%` idle CPU**). Features live Markdown formatting, split rendered preview with images & responsive tables, command palette, diff view, auto-saved scratch tabs, and PDF export.
+Instant multi-tab text & Markdown editor (about 2.5 MB of memory). Features live Markdown formatting, split rendered preview with images & responsive tables, command palette, diff view, auto-saved scratch tabs, and PDF export.
 
 </td>
 <td width="60%">
@@ -254,7 +290,7 @@ Clean, fast process & performance monitor with live CPU, RAM, Disk, Network, and
 
 ### Smart Window Snapping & Tiling
 
-Snap windows cleanly with **`Win + Arrow`** keys or arrange your entire workspace with **`Win + Alt + T`** (Auto Tiling). Snapped pairs are remembered as a group in **`Alt + Tab`** and restore cleanly to their original geometry when un-tiled.
+Snap windows cleanly with **`Win + Arrow`** keys or arrange your entire workspace with **`Win + Alt + T`** (Auto Tiling). Neighbors share their edge: pull one and the other follows. **`Win + Z`** shows numbers, so `Win + Z`, `4`, `2` puts a window in its place without the mouse. Snapped windows stay together as a group in **`Alt + Tab`** and on the taskbar.
 
 </td>
 <td width="60%">
@@ -274,35 +310,35 @@ AetherRS is modular — pick the full suite or only the tools you want in the in
 
 | Category | Applications | Highlights |
 | :--- | :--- | :--- |
-| **Desktop & Shell** | `aethershell.exe`, `aetherboot.exe`, `aetherwall.exe` | Floating Dock / Classic Bar, Dock Magnification, Live Acrylic Glass, Start Menu, Notch / Island, Quick Settings, Desktop Studio v2, Workspaces, Clipboard History (`Win+V`), Emoji Picker (`Win+.`), Live Wallpaper (scenes & video with auto game-pause), crash watchdog. |
+| **Desktop & Shell** | `aethershell.exe`, `aetherboot.exe`, `aetherguard.exe`, `aetherwall.exe`, `aetherisland.exe`, `aetherwidgets.exe` | Floating Dock / Classic Bar, Dock Magnification, Live Acrylic Glass, Start Menu, Notch / Island, Quick Settings, Edit Desktop, Workspaces, Clipboard History (`Win+V`), Emoji Picker (`Win+.`), Live Wallpaper (scenes & video with auto game-pause), crash watchdog. |
 | **Core Productivity** | `aetherfiles.exe`, `aethernotepad.exe`, `aethersearch.exe`, `aethercopy.exe` | Tabbed File Explorer + tags + checksums + lock inspector + fast ZIP/ZST/XZ; Multi-tab Markdown Notepad; Instant PC Search; Smart Copy/Move conflict dialog. |
-| **Media & Creation** | `aetherphotos.exe`, `aethermedia.exe`, `aethersnip.exe`, `aethercam.exe`, `aetherrec.exe` | Photos Gallery + Windows 11-style Image Editor; Media Player Visual Library; Snipping Tool with OCR & screen recording; Camera; Sound Recorder. |
+| **Media & Creation** | `aetherphotos.exe`, `aethermedia.exe`, `aethersnip.exe`, `aethercam.exe`, `aetherrecorder.exe` | Photos Gallery + Windows 11-style Image Editor; Media Player Visual Library; Snipping Tool with OCR & screen recording; Camera; Sound Recorder. |
 | **System & Optimization** | `aethersettings.exe`, `aethertaskmgr.exe`, `aethercleanup.exe`, `aethergov.exe`, `aethervolmixer.exe` | Unified Settings; Task Manager; Disk Cleanup & duplicate finder; Adaptive Resource Governor (EcoQoS + memory/GPU priority); Per-App Volume Mixer; sleep and wake diagnostics (`aether wake`). |
-| **Everyday & Personalization** | `aetherstore.exe`, `aethercalc.exe`, `aetherclock.exe`, `aethercalendar.exe`, `aethertools.exe`, `aether.exe`, `aether-island-ctl.exe` | AetherRS Store (Preview); Calculator (Standard, Scientific, Programmer, Graphing, Unit/Currency); Clock (Focus, Timers, Alarms, Stopwatch, World Clock); Aether Calendar (events, tasks, and reminders on this PC, without an account); Daily Tools (PDF merge/split, Scan/OCR, Backup, QR); CLI & AI/MCP bridge (`aether`); Scriptable Notch CLI. |
+| **Everyday & Personalization** | `aetherstore.exe`, `aethercalc.exe`, `aetherclock.exe`, `aethercalendar.exe`, `aethertools.exe`, `aether.exe`, `aether-island-ctl.exe` | AetherRS Store (Preview); Calculator (Standard, Scientific, Programmer, Graphing, Unit/Currency); Clock (Focus, Timers, Alarms, Stopwatch, World Clock); Aether Calendar (events, tasks, and reminders on this PC, without an account); Daily Tools (join PDF files, Scan/OCR, Backup, QR); CLI & AI/MCP bridge (`aether`); Scriptable Notch CLI. |
 
 ---
 
 ## Performance
 
-Every number below was measured directly on Windows 11 x64 (`v0.7.1` and `v0.7.0` baselines) — no estimates, no synthetic padding. Full methodology and caveats live in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+Measured with AetherRS 0.8.0 and with the Windows desktop on the same clean Windows 11 (virtual PC, 4 cores, 4 GB), each side from the same starting point. The method, all numbers and their limits are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
-| Component | Measured Private RAM | Measured Idle CPU / GPU | Binary Size |
+| At rest, for 60 seconds | Windows desktop | AetherRS only |
+| :--- | :---: | :---: |
+| **Memory of the desktop** *(private working set)* | 199 MB | **18 MB** |
+| **Processor time of the desktop** *(of one core)* | 1.28% | **0.41%** |
+
+"Desktop" means every program that belongs to it: Explorer, Start, Search, Widgets and their helpers on one side, every running `aether*` program plus the part of Windows that keeps running on the other. In **Side by side** and **Apps only** the Windows desktop stays, so its share comes on top.
+
+| Opening an app | Windows: seen / ready | AetherRS: seen / ready | Memory |
 | :--- | :---: | :---: | :---: |
-| **Desktop Shell (`aethershell.exe`)** | **19 – 26 MB** *(clean Win11 VM)*<br>**25 – 50 MB** *(active daily laptop)* | **< 1% of 1 core** / **0.0% GPU** | `4.38 MB` |
-| **Notepad (`aethernotepad.exe`)** | **2.4 MB** *(unfocused / minimized)* | **0.00% CPU** / **0.0% GPU** | `0.99 MB` |
-| **File Explorer (`aetherfiles.exe`)** | **16.3 MB** *(120-file `.exe`/`.msi` folder)* | **0.00% CPU** / **0.0% GPU** | `2.32 MB` |
-| **Resource Governor (`aethergov.exe`)** | **1.7 MB** | **~0.12% CPU** *(adaptive sleep)* | `0.50 MB` |
-| **AetherRS Store (`aetherstore.exe`)** | **~8 MB** | **0.00% CPU** *(when closed: 0 MB)* | `0.58 MB` |
-| **Photos (`aetherphotos.exe`)** | **~14 MB** *(gallery)* | **0.00% CPU** idle | `0.91 MB` |
-| **Media Player (`aethermedia.exe`)** | **~12 MB** *(library)* | **0.00% CPU** idle | `0.87 MB` |
-| **Calculator (`aethercalc.exe`)** | **3.5 – 4.9 MB** | **0.00% CPU** idle | `0.78 MB` |
-| **Standalone All-in-One Installer** | — | — | **`38.76 MB`** *(all 27+ binaries + 7 languages)* |
+| **File Explorer** | **0.77 s** / 2.95 s | 0.95 s / **1.47 s** | 57 → **13 MB** |
+| **Photos** | 0.72 s / 1.92 s | **0.15 s** / **0.29 s** | 114 → **27 MB** |
+| **Settings** | 1.00 s / 1.00 s | **0.27 s** / **0.33 s** | 59 → **23 MB** |
+| **Notepad** | 0.50 s / 1.42 s | **0.09 s** / **0.16 s** | 24 → **2.5 MB** |
 
-### Real-World Speed Highlights
-- **ZIP Compression:** `~3 s` for a 1.1 GB folder in `aetherfiles.exe` vs `71 s` in stock Windows Explorer.
-- **Disk Cleanup Scan:** `3.1 s` across 777,000 files.
-- **File Explorer Icon Pipeline:** 500 warm LRU icon lookups in `< 100 ms` with non-blocking 2-worker COM-STA extraction.
-- **Settings Close Time:** `48 ms` on a physical GPU laptop (`91 – 121 ms` on a software-rendered VM).
+The installer with every app and seven languages is **15.9 MB**, down from 38.76 MB in 0.7.1.
+
+Measured with 0.7 on a laptop: packing a folder of 1.1 GB as ZIP takes about 3 seconds (71 in Windows Explorer), and Disk Cleanup looks through 777,000 files in 3.1 seconds.
 
 ---
 
@@ -315,27 +351,27 @@ Every number below was measured directly on Windows 11 x64 (`v0.7.1` and `v0.7.0
 | **How do I go back to Windows?** | Pick **Windows only** in *Settings > Home* (all your open apps stay open), press **`Ctrl+Alt+Shift+Backspace`** at any moment, hold **`Shift`** during sign-in, or uninstall from Windows *Installed Apps*. See [docs/RECOVERY.md](docs/RECOVERY.md). |
 | **Do Microsoft Store / UWP apps work?** | **Yes.** Apps that depend on Explorer's immersive shell automatically trigger Explorer quietly in the background without disabling AetherRS. |
 | **Why does Windows SmartScreen warn on download?** | AetherRS is an independent open-source project without a paid Authenticode certificate yet. You can verify the official GitHub Actions provenance and SHA-256 checksum below, or compile directly from source. |
-| **Does it collect telemetry?** | **Zero telemetry, zero ads, no account required.** Network calls happen only for explicit user actions (checking GitHub releases, weather widget, or package search). |
-| **Is everything finished, or are there still rough edges?** | AetherRS is an **actively developed beta**. The core desktop, apps, and safety fallbacks are tested daily, and **every release brings meaningful improvements** — at the same time, edge-case bugs and evolving features are still a natural part of the journey (for example, **AetherRS Store's** online community catalog is marked *Preview · In Development* while local packs and built-in themes already work, and **Windows 10** has not been tested yet). Every bug report and suggestion directly shapes what lands next. |
+| **Does it collect telemetry?** | **Zero telemetry, zero ads, no account required.** AetherRS goes online for its own updates (GitHub, at most twice a day), for updates of your apps (once a day), for calendars you connect, and for widgets that need it, such as the weather. The checks for updates can be switched off. The [list](docs/ARCHITECTURE.md#your-data) says what is asked and where. |
+| **Is everything finished, or are there still rough edges?** | AetherRS is an **actively developed beta**. It is used every day, and there are still bugs. What we know about is in [known issues](docs/known-issues.md): for example, the online catalog of the Store is not open yet, and Windows 10 has not been tested. Every bug report and suggestion directly shapes what lands next. |
 
 ---
 
 ## Installation
 
 ### Option 1: Standalone Installer (Recommended)
-1. Download **`AetherRS-Setup-0.7.1.exe`** from the [Latest Release](https://github.com/AndroLay/AetherRS/releases/latest).
+1. Download **`AetherRS-Setup.exe`** from the [Latest Release](https://github.com/AndroLay/AetherRS/releases/latest).
 2. Run the installer — use **Customize** to pick between **AetherRS only**, **Side by side**, or **Apps only**, and select exactly which apps to install.
 3. Optional integrity verification:
 ```powershell
-gh attestation verify AetherRS-Setup-0.7.1.exe --repo AndroLay/AetherRS
-Get-FileHash AetherRS-Setup-0.7.1.exe -Algorithm SHA256
+gh attestation verify AetherRS-Setup.exe --repo AndroLay/AetherRS
+Get-FileHash AetherRS-Setup.exe -Algorithm SHA256
 ```
 
 <details>
 <summary><b>Silent / Scripted / Multi-PC Install Flags</b></summary>
 
 ```powershell
-.\AetherRS-Setup-0.7.1.exe --silent --startup --without=calc,camera --set=shell.theme=dark
+.\AetherRS-Setup.exe --silent --startup --without=calc,camera --set=shell.theme=dark
 ```
 
 | Flag | Description |
@@ -383,7 +419,7 @@ cargo build --locked -p aether-files --bins --release                           
 | `Win+Arrow` / `Win+Alt+T` | Snap Window / Auto-Tile Workspace |
 | `Win+Shift+S` / `Win+Alt+N` | Snipping Tool / Toggle Notch |
 | `Ctrl+Alt+Shift+Backspace` | Emergency Restore Windows Explorer |
-| `F1` | Context-Sensitive Guide in every AetherRS app |
+| `F1` | A short guide in nearly every AetherRS app |
 
 </details>
 
@@ -391,19 +427,32 @@ cargo build --locked -p aether-files --bins --release                           
 
 ## Architecture & Extensibility
 
-AetherRS is built as a modular multi-binary workspace rather than a monolith. If any app exits or crashes, the desktop keeps running; if the shell itself stalls, `aetherboot.exe` detects it and recovers cleanly.
+AetherRS is a set of small programs instead of a large one. Each does one job and starts only when it is needed. If an app stops, the desktop goes on; if the desktop itself stops answering, `aetherboot.exe` starts it again or brings the Windows desktop back.
 
 ```mermaid
 flowchart LR
-    Boot["<b>aetherboot.exe</b><br/>Watchdog & Mode Switcher"] -- "supervises" --> Shell["<b>aethershell.exe</b><br/>Dock, Start, Notch,<br/>Quick Settings, Studio"]
-    Shell -- "launches" --> Apps["<b>Modular Rust Apps</b><br/>Files, Settings, Photos,<br/>Media, Store, Notepad..."]
-    Addons["<b>Themes & Add-ons</b><br/>Data-only manifests & rules"] -- "sandboxed IPC" --> Shell
-    Boot -. "automatic fallback" .-> Win["<b>Windows Explorer</b><br/>Untouched & always ready"]
+    Boot["<b>aetherboot</b><br/>starts and watches"] -- "starts again<br/>if it stops" --> Shell["<b>aethershell</b><br/>taskbar, Start, notch,<br/>Quick Settings, widgets"]
+    Shell -- "opens" --> Apps["<b>Apps</b><br/>Files, Settings, Photos,<br/>Calendar, Notepad, ..."]
+    Scripts["<b>Your scripts and add-ons</b><br/>run outside AetherRS"] -- "a line of text<br/>over a local pipe" --> Shell
+    Boot -. "if AetherRS can't run" .-> Win["<b>Windows desktop</b><br/>unchanged"]
+```
+
+The code is one Cargo workspace in three layers. A layer never uses one above it, and no program uses the code of another. A check in every pull request makes sure of that.
+
+```mermaid
+flowchart BT
+    Core["<b>Foundation</b> · crates/aether-core<br/>windows, drawing, settings files, languages"]
+    Shared["<b>Shared crates</b> · crates/*<br/>search, window frame, notch and widgets, archives, calendar files, ..."]
+    AppsL["<b>Programs</b> · apps/*<br/>desktop, File Explorer, Settings, studio, utilities, Store, command line"]
+    AppsL --> Shared
+    AppsL --> Core
+    Shared -- "where they need Windows" --> Core
 ```
 
 | Want to extend AetherRS? | Guide |
 | :--- | :--- |
-| Understand the internals & IPC | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| See how the parts work together | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Find the code of a part | [docs/REPO_MAP.md](docs/REPO_MAP.md) |
 | Create Themes, Icon Packs & Cursors | [docs/THEMES.md](docs/THEMES.md) |
 | Build Widgets & Add-ons (`aether addon`) | [docs/ADDONS.md](docs/ADDONS.md) |
 | Push Live Activities to the Notch from scripts | [docs/ISLAND_BLUEPRINT.md](docs/ISLAND_BLUEPRINT.md) |
@@ -419,7 +468,7 @@ aether-island-ctl push --id build-1 --app cargo --title "Release build" --progre
 
 ## Community & Contributing
 
-We are launching **0.7.1** to the broader Windows, Rust, and desktop-customization communities and welcome feedback, bug reports, themes, translations, and PRs!
+**0.8.0** is a beta that is used every day. We welcome feedback, bug reports, themes, translations, and PRs!
 
 - **Discussions & Showcase:** [GitHub Discussions](https://github.com/AndroLay/AetherRS/discussions)
 - **Bug Reports & Feature Requests:** [GitHub Issues](https://github.com/AndroLay/AetherRS/issues/new/choose)
