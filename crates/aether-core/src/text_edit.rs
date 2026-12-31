@@ -9,14 +9,11 @@
 use std::cell::RefCell;
 use std::ops::Range;
 
-use windows::Win32::Foundation::{HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
-use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const CF_UNICODETEXT: u32 = 13;
 const BACK: u16 = 0x08;
 const END: u16 = 0x23;
 const HOME: u16 = 0x24;
@@ -299,25 +296,7 @@ pub fn view(id: &'static str, s: &str) -> (usize, Range<usize>) {
 }
 
 fn clip_get() -> Option<String> {
-    // SAFETY: the clipboard is closed again on every path; the data is copied while it is locked.
-    unsafe {
-        OpenClipboard(None).ok()?;
-        let read = || {
-            let g = HGLOBAL(GetClipboardData(CF_UNICODETEXT).ok()?.0);
-            let p = GlobalLock(g) as *const u16;
-            if p.is_null() {
-                return None;
-            }
-            let u = std::slice::from_raw_parts(p, GlobalSize(g) / 2);
-            let n = u.iter().position(|&c| c == 0).unwrap_or(u.len()).min(1 << 16);
-            let s = String::from_utf16_lossy(&u[..n]);
-            let _ = GlobalUnlock(g);
-            Some(s)
-        };
-        let s = read();
-        let _ = CloseClipboard();
-        s
-    }
+    crate::clipboard::text(HWND::default(), 1 << 16)
 }
 
 fn clip_put(s: &str) {

@@ -18,12 +18,9 @@ use windows::Win32::Graphics::Gdi::{
     FW_NORMAL, HDC, HFONT, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, TEXTMETRICW, };
 use windows::Win32::Storage::FileSystem::{ReadFile, WriteFile};
 use windows::Win32::System::Console::{ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, COORD, HPCON};
-use windows::Win32::System::DataExchange::{
-    CloseClipboard, GetClipboardData, OpenClipboard, };
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::System::Pipes::CreatePipe;
 use windows::Win32::System::Threading::{
     CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList, UpdateProcThreadAttribute,
@@ -1489,25 +1486,7 @@ fn copy_sel(t: &mut Term) -> bool {
 }
 
 fn paste(t: &mut Term) {
-    let mut text = String::new();
-    unsafe {
-        if OpenClipboard(Some(t.hwnd)).is_err() {
-            return;
-        }
-        if let Ok(h) = GetClipboardData(13) {
-            let hg = windows::Win32::Foundation::HGLOBAL(h.0);
-            let p = GlobalLock(hg) as *const u16;
-            if !p.is_null() {
-                let mut n = 0usize;
-                while *p.add(n) != 0 && n < 1 << 20 {
-                    n += 1;
-                }
-                text = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
-                let _ = GlobalUnlock(hg);
-            }
-        }
-        let _ = CloseClipboard();
-    }
+    let text = aether_core::clipboard::text(t.hwnd, 1 << 20).unwrap_or_default();
     if text.is_empty() {
         return;
     }

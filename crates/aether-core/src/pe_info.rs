@@ -2,6 +2,7 @@
 //! `aetherwidgets`, and standalone apps never pull heavy unrelated modules (`updates`, `taskmgr`,
 //! `snip`, `clock`, `admin`) just to call a 15-line Windows API helper.
 
+use std::ffi::c_void;
 use std::time::Duration;
 
 use windows::core::{w, HSTRING, PCWSTR, PWSTR};
@@ -35,49 +36,50 @@ const KEY_REBOOT: &str =
     r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired";
 const KEY_ORCH: &str = r"SOFTWARE\Microsoft\WindowsUpdate\Orchestrator";
 
+/// What a program says about itself.
+struct Version(Vec<u32>);
+
+impl Version {
+    fn of(path: &str) -> Option<Version> {
+        let p = HSTRING::from(path);
+        // SAFETY: the buffer is as long as the call was told, and aligned the way version data has to be.
+        unsafe {
+            let n = GetFileVersionInfoSizeW(&p, None);
+            if n == 0 || n > 4 << 20 {
+                return None;
+            }
+            let mut data = vec![0u32; (n as usize).div_ceil(4)];
+            GetFileVersionInfoW(&p, None, n, data.as_mut_ptr() as _).ok()?;
+            Some(Version(data))
+        }
+    }
+
+    /// The value and everything behind it, with the length the file claims. The length is not to be trusted: the file can
+    /// come from anywhere.
+    fn at(&self, name: &str) -> Option<(&[u16], usize)> {
+        let (mut value, mut len) = (std::ptr::null_mut::<c_void>(), 0u32);
+        // SAFETY: `self.0` holds what GetFileVersionInfoW wrote; the outputs are our own.
+        let found = unsafe { VerQueryValueW(self.0.as_ptr() as _, &HSTRING::from(name), &mut value, &mut len) }.as_bool();
+        // SAFETY: the same memory, seen as units of 16 bits.
+        let all = unsafe { std::slice::from_raw_parts(self.0.as_ptr().cast::<u16>(), self.0.len() * 2) };
+        let from = (value as usize).checked_sub(all.as_ptr() as usize)?;
+        if found { Some((all.get(from / 2..)?, len as usize)) } else { None }
+    }
+}
+
 /// Read one `StringFileInfo` field (`FileDescription`, `CompanyName`, ...) from a PE file's version resource.
 pub fn version_field(path: &str, field: &str) -> Option<String> {
-    let p = HSTRING::from(path);
-    // SAFETY: local version buffer; `VerQueryValueW` returns a pointer inside `data`.
-    unsafe {
-        let n = GetFileVersionInfoSizeW(&p, None);
-        if n == 0 {
-            return None;
-        }
-        let mut data = vec![0u8; n as usize];
-        GetFileVersionInfoW(&p, None, n, data.as_mut_ptr() as _).ok()?;
-        let mut tr: *mut u16 = std::ptr::null_mut();
-        let mut len = 0u32;
-        let lang = if VerQueryValueW(
-            data.as_ptr() as _,
-            &HSTRING::from(r"\VarFileInfo\Translation"),
-            &mut tr as *mut _ as _,
-            &mut len,
-        )
-        .as_bool()
-            && len >= 4
-        {
-            format!("{:04x}{:04x}", *tr, *tr.add(1))
-        } else {
-            "040904b0".to_string()
-        };
-        for l in [lang.as_str(), "040904b0", "040904e4"] {
-            let q = HSTRING::from(format!(r"\StringFileInfo\{l}\{field}"));
-            let mut s: *mut u16 = std::ptr::null_mut();
-            if VerQueryValueW(data.as_ptr() as _, PCWSTR(q.as_ptr()), &mut s as *mut _ as _, &mut len)
-                .as_bool()
-                && len > 1
-            {
-                let v = String::from_utf16_lossy(std::slice::from_raw_parts(s, len as usize - 1))
-                    .trim()
-                    .to_string();
-                if !v.is_empty() {
-                    return Some(v);
-                }
-            }
-        }
-        None
-    }
+    let version = Version::of(path)?;
+    let own = match version.at(r"\VarFileInfo\Translation") {
+        Some(([lang, page, ..], 4..)) => format!("{lang:04x}{page:04x}"),
+        _ => "040904b0".to_string(),
+    };
+    [own.as_str(), "040904b0", "040904e4"].iter().find_map(|lang| {
+        let (units, len) = version.at(&format!(r"\StringFileInfo\{lang}\{field}"))?;
+        let text: Vec<u16> = units.iter().copied().take(len).take_while(|&u| u != 0).collect();
+        let text = String::from_utf16_lossy(&text).trim().to_string();
+        (!text.is_empty()).then_some(text)
+    })
 }
 
 fn take_cotask_pwstr(p: PWSTR) -> String {

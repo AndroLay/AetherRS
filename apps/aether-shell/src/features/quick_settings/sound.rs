@@ -9,7 +9,7 @@ use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-use windows::core::{Interface, PCWSTR};
+use windows::core::Interface;
 use aether_core::few::SortFew;
 use aether_shell_core::devices::audio_outputs::{
     audio_glyph_for_name, dev_friendly_name, dev_id_str, set_default_audio_output,
@@ -56,52 +56,10 @@ fn lists() -> Rc<Sound> {
 }
 
 fn exe_friendly_name(exe_path: &str) -> Option<String> {
-    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
-    let w = to_wide(exe_path);
-    let mut handle = 0u32;
-    let sz = unsafe { GetFileVersionInfoSizeW(PCWSTR(w.as_ptr()), Some(&mut handle)) };
-    if sz == 0 || sz > 2 * 1024 * 1024 {
-        return None;
-    }
-    let mut buf = vec![0u8; sz as usize];
-    if unsafe { GetFileVersionInfoW(PCWSTR(w.as_ptr()), Some(0), sz, buf.as_mut_ptr().cast()) }.is_err() {
-        return None;
-    }
-    let mut trans_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
-    let mut trans_len = 0u32;
-    let mut langs: Vec<(u16, u16)> = Vec::new();
-    let q_trans = to_wide(r"\VarFileInfo\Translation");
-    if unsafe { VerQueryValueW(buf.as_ptr().cast(), PCWSTR(q_trans.as_ptr()), &mut trans_ptr, &mut trans_len) }.as_bool()
-        && !trans_ptr.is_null()
-        && trans_len >= 4
-    {
-        let pair = unsafe { std::slice::from_raw_parts(trans_ptr as *const u16, 2) };
-        langs.push((pair[0], pair[1]));
-    }
-    langs.push((0x0409, 0x04B0));
-    langs.push((0x0409, 0x04E4));
-    for (lang, cp) in langs {
-        for field in ["FileDescription", "ProductName"] {
-            let sub = to_wide(&format!(r"\StringFileInfo\{lang:04x}{cp:04x}\{field}"));
-            let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
-            let mut len = 0u32;
-            if unsafe { VerQueryValueW(buf.as_ptr().cast(), PCWSTR(sub.as_ptr()), &mut ptr, &mut len) }.as_bool()
-                && !ptr.is_null()
-                && len > 1
-            {
-                let sl = unsafe { std::slice::from_raw_parts(ptr as *const u16, len as usize) };
-                let end = sl.iter().position(|&c| c == 0).unwrap_or(sl.len());
-                let s = String::from_utf16_lossy(&sl[..end]).trim().to_string();
-                if !s.is_empty()
-                    && !s.eq_ignore_ascii_case("application")
-                    && !s.contains("Operating System")
-                {
-                    return Some(s);
-                }
-            }
-        }
-    }
-    None
+    ["FileDescription", "ProductName"]
+        .iter()
+        .filter_map(|field| aether_core::pe_info::version_field(exe_path, field))
+        .find(|s| !s.eq_ignore_ascii_case("application") && !s.contains("Operating System"))
 }
 
 fn proc_info_for_pid(pid: u32, session_display: &str) -> (String, String) {

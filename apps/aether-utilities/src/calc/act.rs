@@ -6,8 +6,6 @@ use crate::wide::{pcw, to_wide_z};
 use std::time::Instant;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
-use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -73,27 +71,7 @@ pub(super) fn copy_text_to_clipboard(hwnd: HWND, text: &str) {
 }
 
 pub(super) fn read_text_from_clipboard(hwnd: HWND) -> Option<String> {
-    unsafe {
-        if OpenClipboard(Some(hwnd)).is_err() {
-            return None;
-        }
-        let mut out = None;
-        if let Ok(h) = GetClipboardData(13 /* CF_UNICODETEXT */) {
-            let hmem = windows::Win32::Foundation::HGLOBAL(h.0);
-            let ptr = GlobalLock(hmem) as *const u16;
-            if !ptr.is_null() {
-                let mut len = 0usize;
-                while len < 1024 && *ptr.add(len) != 0 {
-                    len += 1;
-                }
-                let slice = std::slice::from_raw_parts(ptr, len);
-                out = Some(String::from_utf16_lossy(slice));
-                let _ = GlobalUnlock(hmem);
-            }
-        }
-        let _ = CloseClipboard();
-        out
-    }
+    aether_core::clipboard::text(hwnd, 1024)
 }
 
 impl AppState {

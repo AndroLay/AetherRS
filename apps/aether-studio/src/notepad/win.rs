@@ -9,10 +9,8 @@ use windows::core::{PCSTR, PCWSTR};
 use windows::Win32::Foundation::{GlobalFree, HGLOBAL, HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMWINDOWATTRIBUTE};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
-use windows::Win32::System::DataExchange::{
-    CloseClipboard, GetClipboardData, OpenClipboard, };
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
-use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -20,7 +18,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TrackPopupMenu, MF_SEPARATOR, MF_STRING, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN,
 };
 
-const CF_UNICODETEXT: u32 = 13;
 
 /// Accepts either `HWND` or a raw `*mut c_void` handle (for callers outside `notepad`).
 pub trait AsHwnd {
@@ -78,46 +75,25 @@ pub unsafe fn shell_open(hwnd: HWND, file: &str) {
 /// isn't needed. The handle is freed here, like DragFinish does.
 pub unsafe fn drop_paths(h: usize) -> Vec<PathBuf> {
     let h = HGLOBAL(h as *mut c_void);
-    let mut out = Vec::new();
     let p = GlobalLock(h) as *const u8;
-    if p.is_null() {
-        let _ = GlobalFree(Some(h));
-        return out;
-    }
-    // DROPFILES: pFiles (u32 offset), pt (2 x i32), fNC (i32), fWide (i32).
-    let off = std::ptr::read_unaligned(p as *const u32) as usize;
-    let is_wide = std::ptr::read_unaligned(p.add(16) as *const i32) != 0;
-    let base = p.add(off);
-    if is_wide {
-        let mut s = base as *const u16;
-        loop {
-            let mut n = 0usize;
-            while *s.add(n) != 0 {
-                n += 1;
-            }
-            if n == 0 {
-                break;
-            }
-            out.push(PathBuf::from(String::from_utf16_lossy(std::slice::from_raw_parts(s, n))));
-            s = s.add(n + 1);
-        }
-    } else {
-        let mut s = base;
-        loop {
-            let mut n = 0usize;
-            while *s.add(n) != 0 {
-                n += 1;
-            }
-            if n == 0 {
-                break;
-            }
-            out.push(PathBuf::from(String::from_utf8_lossy(std::slice::from_raw_parts(s, n)).into_owned()));
-            s = s.add(n + 1);
-        }
-    }
+    let out = if p.is_null() { Vec::new() } else { files_in(std::slice::from_raw_parts(p, GlobalSize(h))) };
     let _ = GlobalUnlock(h);
     let _ = GlobalFree(Some(h));
     out
+}
+
+/// The names in a DROPFILES block: pFiles (u32 offset), pt (2 x i32), fNC (i32), fWide (i32), then the names, each with a
+/// zero behind it. Another program made it, so nothing is read beyond its end.
+fn files_in(b: &[u8]) -> Vec<PathBuf> {
+    let number = |at: usize| b.get(at..at + 4).map(|n| u32::from_le_bytes([n[0], n[1], n[2], n[3]]));
+    let (Some(from), Some(wide)) = (number(0), number(16)) else { return Vec::new() };
+    let names = b.get(from as usize..).unwrap_or_default();
+    if wide != 0 {
+        let units: Vec<u16> = names.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        units.split(|&u| u == 0).take_while(|n| !n.is_empty()).map(|n| PathBuf::from(String::from_utf16_lossy(n))).collect()
+    } else {
+        names.split(|&u| u == 0).take_while(|n| !n.is_empty()).map(|n| PathBuf::from(String::from_utf8_lossy(n).into_owned())).collect()
+    }
 }
 
 /// Client coordinates from lParam (signed 16 bits).
@@ -187,25 +163,20 @@ pub unsafe fn clip_set(owner: impl AsHwnd, text: &str) -> bool {
     aether_core::clipboard::set_text(owner.as_hwnd(), text)
 }
 
-/// Takes CF_UNICODETEXT from the clipboard.
-pub unsafe fn clip_get(owner: HWND) -> Option<String> {
-    let owner_opt = (!owner.0.is_null()).then_some(owner);
-    if OpenClipboard(owner_opt).is_err() {
-        return None;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropped_names_end_with_the_block() {
+        let block = |wide: u8, names: &[u8]| [&[20, 0, 0, 0][..], &[0; 12], &[wide, 0, 0, 0], names].concat();
+        let two = [PathBuf::from("a"), PathBuf::from("bc")];
+        assert_eq!(files_in(&block(0, b"a\0bc\0\0rest")), two);
+        assert_eq!(files_in(&block(1, b"a\0\0\0b\0c\0\0\0\0\0x\0")), two);
+        // No zeros at the end, a place behind the end, and too short.
+        assert_eq!(files_in(&block(1, b"a\0\0\0b\0c\0")), two);
+        assert!(files_in(&[&[200, 0, 0, 0][..], &[1; 16]].concat()).is_empty());
+        assert!(files_in(&[20, 0, 0]).is_empty());
     }
-    let mut out = None;
-    if let Ok(h) = GetClipboardData(CF_UNICODETEXT) {
-        let hg = HGLOBAL(h.0);
-        let p = GlobalLock(hg) as *const u16;
-        if !p.is_null() {
-            let mut n = 0usize;
-            while *p.add(n) != 0 {
-                n += 1;
-            }
-            out = Some(String::from_utf16_lossy(std::slice::from_raw_parts(p, n)));
-            let _ = GlobalUnlock(hg);
-        }
-    }
-    let _ = CloseClipboard();
-    out
 }

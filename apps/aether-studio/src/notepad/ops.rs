@@ -124,7 +124,7 @@ impl App {
     }
 
     fn paste(&mut self) {
-        let Some(text) = (unsafe { win::clip_get(self.hwnd) }) else { return };
+        let Some(text) = aether_core::clipboard::text(self.hwnd, usize::MAX) else { return };
         if self.find.open && self.pill_focus {
             let line = text.lines().next().unwrap_or("").to_string();
             if self.find.insert(&line) {

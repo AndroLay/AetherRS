@@ -1,7 +1,6 @@
 //! Texts and paths from Windows: links, versions, environment variables.
 
 use std::ffi::c_void;
-use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ};
 use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
@@ -20,37 +19,7 @@ pub fn copy_wide(s: &str, cch: usize) -> String {
 
 /// FileDescription from the exe's version resource, or None.
 pub fn file_description(exe: &str, cch: usize) -> Option<String> {
-    let path = to_wide_z(exe);
-    let sz = unsafe { GetFileVersionInfoSizeW(pcw(&path), None) };
-    if sz == 0 {
-        return None;
-    }
-    // A Vec<u32> gives the 4-byte alignment that version data needs.
-    let mut buf = vec![0u32; (sz as usize + 3) / 4];
-    unsafe { GetFileVersionInfoW(pcw(&path), None, sz, buf.as_mut_ptr() as *mut c_void) }.ok()?;
-    let block = buf.as_ptr() as *const c_void;
-    // Translation: the first pair (lang, cp) of 16 bits each.
-    let mut tr: *mut c_void = std::ptr::null_mut();
-    let mut cb: u32 = 0;
-    let tq = to_wide_z("\\VarFileInfo\\Translation");
-    let ok_tr = unsafe { VerQueryValueW(block, pcw(&tq), &mut tr, &mut cb) }.as_bool();
-    if !ok_tr || cb < 4 || tr.is_null() {
-        return None;
-    }
-    let (lang, cp) = unsafe {
-        let p = tr as *const u16;
-        (*p, *p.add(1))
-    };
-    let q = to_wide_z(&format!("\\StringFileInfo\\{:04x}{:04x}\\FileDescription", lang, cp));
-    let mut v: *mut c_void = std::ptr::null_mut();
-    let mut vl: u32 = 0;
-    let ok_v = unsafe { VerQueryValueW(block, pcw(&q), &mut v, &mut vl) }.as_bool();
-    if !ok_v || vl <= 1 || v.is_null() {
-        return None;
-    }
-    let units = unsafe { std::slice::from_raw_parts(v as *const u16, vl as usize) };
-    let n = units.iter().position(|&c| c == 0).unwrap_or(units.len());
-    Some(copy_wide(&String::from_utf16_lossy(&units[..n]), cch))
+    aether_core::pe_info::version_field(exe, "FileDescription").map(|d| copy_wide(&d, cch))
 }
 
 /// MAX_PATH as usize: 260 characters with the NUL.
