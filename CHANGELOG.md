@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Shortcuts one by one:** Settings → Multitasking switches each built-in shortcut off, so that another tool can have its keys. The list also shows sixteen shortcuts that were missing.
 - **Arranging without a mouse:** in Edit Desktop, Tab chooses a widget or a part of the taskbar, the arrow keys move it (Shift for one pixel, Ctrl+Up and Ctrl+Down for the size), Delete puts it away, and Ctrl+Tab goes from widgets to the taskbar. The notch moves its cards and pages with the arrow keys too.
 - **Task Manager** copies the command line of a process, saves its memory in a file for its developer, and disconnects or signs out users.
 - **Settings** can now switch HDR, show the number of each screen on the screens, mark a Wi-Fi network as metered, switch Developer Mode, and

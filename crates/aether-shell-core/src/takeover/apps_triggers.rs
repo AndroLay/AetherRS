@@ -142,13 +142,14 @@ unsafe extern "system" fn kb_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
         let win_down = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0
             || (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0;
         let shift_down = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
-        let act = if vk == b'E' as u32 && win_down && !shift_down && crate::programs::apps::files_replace_mode() {
+        let act = if vk == b'E' as u32 && win_down && !shift_down && crate::programs::apps::files_replace_mode() && !crate::personal_cfg::builtin_off("Win+E") {
             ACT_FILES
         } else if ((vk == 0x2C /* VK_SNAPSHOT */ && !win_down) || (vk == b'S' as u32 && win_down && shift_down))
             && crate::programs::apps::replaces_windows(&crate::programs::apps::SNIP)
+            && !crate::personal_cfg::builtin_off(if win_down { "Win+Shift+S" } else { "PrtScn" })
         {
             ACT_SNIP
-        } else if vk == b'F' as u32 && win_down && shift_down && crate::programs::apps::replaces_windows(&crate::programs::apps::SEARCH) {
+        } else if vk == b'F' as u32 && win_down && shift_down && crate::programs::apps::replaces_windows(&crate::programs::apps::SEARCH) && !crate::personal_cfg::builtin_off("Win+Shift+F") {
             ACT_SEARCH
         } else if vk == 0xB7 /* VK_LAUNCH_APP2 (Calculator key) */ && crate::programs::apps::replaces_windows(&crate::programs::apps::CALC) {
             ACT_CALC

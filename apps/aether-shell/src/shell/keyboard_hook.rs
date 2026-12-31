@@ -8,6 +8,7 @@ use aether_shell_rt::ids::{W12_KBSIG, WM_W12_SHELLKEY, WM_W12_TASKMGR, WM_WINKEY
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::session::{GAME_FS, QUITTING, SHELL_MODE, WIN_KEY};
 use aether_shell_rt::win::{HI, MSG};
+use crate::features::hotkeys::is_off;
 use crate::ui_logic::{W12_STARTKEY_NONE, W12_STARTKEY_TOGGLE};
 
 static KB_HOOK: crate::sync::AtomicHandle<HHOOK> = crate::sync::AtomicHandle::null();
@@ -103,7 +104,8 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                 return LRESULT(1);
             }
 
-            if SHELL_MODE.get() {
+            let tab_off = vk == VK_TAB.0 as u32 && KB_WIN_DOWN.get() && is_off(MOD_WIN.0, vk);
+            if SHELL_MODE.get() && !tab_off {
                 let r = crate::features::switcher::window::tasks_key(k, wp.0, KB_WIN_DOWN.get());
                 if r == 2 {
                     KB_WIN_COMBO.set(true);
@@ -214,6 +216,18 @@ unsafe extern "system" fn kb_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                     return LRESULT(1);
                 }
             } else if KB_WIN_DOWN.get() && down {
+                // Switched off in Settings: it goes on to whoever wants it.
+                let mut held = MOD_WIN.0;
+                for (key, one) in [(VK_CONTROL, MOD_CONTROL), (VK_SHIFT, MOD_SHIFT), (VK_MENU, MOD_ALT)] {
+                    if ak(key.0 as u32) < 0 {
+                        held |= one.0;
+                    }
+                }
+                if is_off(held, vk) {
+                    KB_WIN_COMBO.set(true);
+                    KB_WIN_SEARCH.set(false);
+                    return CallNextHookEx(Some(KB_HOOK.get()), code, wp, lp);
+                }
                 if vk == 'S' as u32
                     && !KB_WIN_COMBO.get()
                     && ak(VK_CONTROL.0 as u32) >= 0

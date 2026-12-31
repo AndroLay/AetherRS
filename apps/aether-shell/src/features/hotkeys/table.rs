@@ -11,6 +11,7 @@ use super::actions::{
     HK_MINALL, HK_MINOTHERS, HK_OPEN, HK_PASTE_PLAIN, HK_PEEK, HK_RESTOREALL, HK_SHELLKEY, HK_SHOT, HK_SHOT_AREA,
     HK_SHOT_WIN, HK_SNAPLAYOUT, HK_SNAPMENU, HK_START, HK_TASK, HK_TILEALL, HK_TRAY, HkDef, run_def,
 };
+use super::off;
 use super::peek::hk_peek_end;
 
 const HK_ID0: i32 = 0x5700;
@@ -157,16 +158,17 @@ pub fn hotkeys_start() {
         return;
     }
     crate::features::clipboard::start(msg);
+    off::load();
     let mut t = hk_build();
     let mut ok = 0usize;
+    let mut left = 0usize;
     let mut taken = String::new();
     for (i, slot) in t.iter_mut().enumerate() {
-        let id = HK_ID0 + i as i32;
-        // SAFETY: msg is the shell's message window; the id is unique within the HK_ID0 range.
-        slot.on = unsafe {
-            RegisterHotKey(Some(msg), id, HOT_KEY_MODIFIERS(slot.def.mods | HK_M_NOREPEAT), slot.def.vk)
+        if off::is_off(slot.def.mods, slot.def.vk) {
+            left += 1;
+            continue;
         }
-        .is_ok();
+        slot.on = take(msg, i, &slot.def);
         if slot.on {
             ok += 1;
             continue;
@@ -186,11 +188,35 @@ pub fn hotkeys_start() {
         format!(": {}", taken)
     };
     log(&format!(
-        "shell mode shortcuts: {} registered, {} held by other processes{}",
+        "shell mode shortcuts: {} registered, {} switched off, {} held by other processes{}",
         ok,
-        total - ok,
+        left,
+        total - ok - left,
         suffix
     ));
+    *HK_TABLE.borrow_mut() = t;
+}
+
+fn take(msg: HWND, i: usize, def: &HkDef) -> bool {
+    // SAFETY: msg is the shell's message window; the id is unique within the HK_ID0 range.
+    unsafe { RegisterHotKey(Some(msg), HK_ID0 + i as i32, HOT_KEY_MODIFIERS(def.mods | HK_M_NOREPEAT), def.vk) }.is_ok()
+}
+
+/// The settings changed: give up what was switched off, take back what was switched on.
+pub fn hotkeys_reload() {
+    off::load();
+    let msg = MSG.get();
+    let mut t = std::mem::take(&mut *HK_TABLE.borrow_mut());
+    for (i, slot) in t.iter_mut().enumerate() {
+        let want = !off::is_off(slot.def.mods, slot.def.vk);
+        if slot.on && !want {
+            // SAFETY: the id is the same as registered by `take`.
+            let _ = unsafe { UnregisterHotKey(Some(msg), HK_ID0 + i as i32) };
+            slot.on = false;
+        } else if !slot.on && want {
+            slot.on = take(msg, i, &slot.def);
+        }
+    }
     *HK_TABLE.borrow_mut() = t;
 }
 
@@ -205,7 +231,7 @@ pub fn hotkeys_stop() {
         let mut t = HK_TABLE.borrow_mut();
         for (i, slot) in t.iter_mut().enumerate() {
             if slot.on {
-                // SAFETY: the id is the same as registered by hotkeys_start.
+                // SAFETY: the id is the same as registered by `take`.
                 let _ = unsafe { UnregisterHotKey(Some(msg), HK_ID0 + i as i32) };
                 slot.on = false;
             }

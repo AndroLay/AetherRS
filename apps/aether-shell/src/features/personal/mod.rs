@@ -17,6 +17,9 @@ pub fn reload() {
     if MSG.get().0.is_null() {
         return;
     }
+    // First: what is given up here can be one of the user's own shortcuts.
+    crate::features::hotkeys::hotkeys_reload();
+    aether_shell_rt::notch::notch_shortcut();
     shortcuts::keys_start();
     corners::corners_start();
     snap::rules::reload();

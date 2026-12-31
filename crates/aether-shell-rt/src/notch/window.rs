@@ -584,6 +584,11 @@ pub const NOTCH_CALLS: crate::hooks::NotchCalls = crate::hooks::NotchCalls {
 
 /// Win+Alt+N. The shell keeps it without a notch: then it opens the panel behind the clock.
 pub fn notch_shortcut() {
+    if aether_shell_core::personal_cfg::builtin_off("Win+Alt+N") {
+        // SAFETY: the shell's own window and number; nothing happens when it isn't registered.
+        let _ = unsafe { UnregisterHotKey(Some(MSG.get()), NT_HOTKEY) };
+        return;
+    }
     // SAFETY: MSG is the main message window; id NT_HOTKEY is only used by the notch.
     let _ = unsafe {
         RegisterHotKey(

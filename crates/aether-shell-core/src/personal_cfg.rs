@@ -29,26 +29,73 @@ pub const ACTIONS: &[(&str, &str)] = &[
 ];
 
 pub const BUILTIN_SHORTCUTS: &[(&str, &str, &str, bool)] = &[
-    ("Win", "Open Start menu", "AetherRS Start in Shell mode; Windows Start in Alongside/Apps-only", true),
-    ("Win+S", "Search apps, files, and settings", "AetherRS Search in Shell mode; Windows Search otherwise", true),
-    ("Win+A", "Quick Settings", "AetherRS Quick Settings in Shell mode", true),
-    ("Win+N", "Notifications and calendar", "AetherRS notifications in Shell mode", true),
-    ("Win+Alt+N", "Toggle Notch / Island", "Opens or closes the AetherRS Notch when enabled", true),
-    ("Win+D", "Show or hide desktop", "Minimizes or restores open windows", true),
-    ("Win+Tab", "Task View", "Shows open windows and workspaces", true),
-    ("Win+E", "File Explorer", "Opens AetherRS File Explorer when registered", true),
-    ("Win+I", "Settings", "Opens AetherRS Settings (or Windows Settings if Own Settings is off)", true),
-    ("Win+X", "Quick Link menu", "Power-user tools menu (Terminal, Device Manager, Disk, Settings)", true),
-    ("Win+V", "Clipboard history", "AetherRS clipboard history when enabled", true),
-    ("Win+.", "Emoji picker", "AetherRS emoji panel in Shell mode", true),
-    ("Win+Shift+S", "Screenshot / Snipping Tool", "AetherRS Snipping Tool when registered", true),
-    ("Win+G", "Xbox Game Bar", "Launches Windows Game Bar overlay when installed and enabled", true),
-    ("Win+L", "Lock PC", "Always handled directly by Windows (cannot be overridden)", false),
-    ("Win+R", "Run dialog", "Opens the Run command dialog", false),
-    ("Alt+Tab", "Switch windows", "AetherRS window switcher in Shell mode", true),
-    ("Ctrl+Shift+Esc", "Task Manager", "Opens Task Manager (Windows or AetherRS Task Manager)", false),
-    ("Ctrl+Alt+Shift+Backspace", "Emergency switch to Windows Explorer", "Always active via aetherboot recovery guard", true),
+    ("Win", "Open Start menu", "", true),
+    ("Win+S", "Search apps, files, and settings", "", true),
+    ("Win+A", "Quick Settings", "", true),
+    ("Win+N", "Notifications and calendar", "", true),
+    ("Win+Alt+N", "Toggle Notch / Island", "", true),
+    ("Win+D", "Show or hide desktop", "", true),
+    ("Win+Tab", "Task View", "", true),
+    ("Win+E", "File Explorer", "", true),
+    ("Win+I", "Settings", "", true),
+    ("Win+X", "Quick Link menu", "", true),
+    ("Win+V", "Clipboard history", "", true),
+    ("Win+.", "Emoji picker", "", true),
+    ("Win+Shift+S", "Screenshot / Snipping Tool", "", true),
+    ("Win+G", "Xbox Game Bar", "", true),
+    ("Win+Number", "Programs on the taskbar", "", true),
+    ("Win+Arrows", "Snap the window", "", true),
+    ("Win+Z", "Snap layouts", "", true),
+    ("Win+Alt+T", "Tile all windows", "", true),
+    ("Win+W", "Show the widgets", "", true),
+    ("Win+T", "Go through the taskbar", "", true),
+    ("Win+B", "Go to the icons beside the clock", "", true),
+    ("Win+M", "Minimize all windows", "", true),
+    ("Win+,", "Look at the desktop", "", true),
+    ("Win+Q", "Search", "", true),
+    ("Win+Shift+F", "Fast File Search", "", true),
+    ("Win+Shift+V", "Paste as plain text", "", true),
+    ("Win+Ctrl+C", "Pick a color", "", true),
+    ("Win+Alt+K", "Mute the microphone", "", true),
+    ("Win+Alt+R", "Record the screen", "", true),
+    ("PrtScn", "Take a screenshot", "", true),
+    ("Win+L", "Lock PC", "Windows handles this one itself", false),
+    ("Win+R", "Run dialog", "", false),
+    ("Alt+Tab", "Switch windows", "", true),
+    ("Ctrl+Shift+Esc", "Task Manager", "", false),
+    ("Ctrl+Alt+Shift+Backspace", "Emergency switch to Windows Explorer", "Works even when the shell does not answer", true),
 ];
+
+/// The section with a 0 for each shortcut of the list that is switched off, so that another tool can have the keys.
+pub const BUILTIN_SEC: &str = "builtinkeys";
+
+/// Windows' own, the way back to Windows, and those with a setting of their own can't be switched off here.
+pub fn builtin_stays(keys: &str) -> bool {
+    matches!(keys, "Win" | "Win+L" | "Alt+Tab" | "Ctrl+Shift+Esc" | "Ctrl+Alt+Shift+Backspace")
+}
+
+pub fn builtin_off(keys: &str) -> bool {
+    !builtin_stays(keys) && aether_core::ini::IniStore::new().get(BUILTIN_SEC, keys).is_some_and(|v| v.trim() == "0")
+}
+
+/// Every key of a line of the list, as `(modifiers, key)`.
+pub fn builtin_keys(keys: &str) -> Vec<(u32, u32)> {
+    let win = MOD_WIN.0;
+    match keys {
+        "Win+Number" => (0x30..=0x39).map(|vk| (win, vk)).collect(),
+        "Win+Arrows" => (0x25..=0x28).map(|vk| (win, vk)).collect(),
+        "Win+." => vec![(win, 0xBE), (win, 0xBA)],
+        "Win+," => vec![(win, 0xBC)],
+        _ => keys_parse(keys).into_iter().collect(),
+    }
+}
+
+/// The keys the shell leaves alone.
+pub fn builtin_off_keys() -> Vec<(u32, u32)> {
+    let ini = aether_core::ini::IniStore::new();
+    let off = |k: &str| !builtin_stays(k) && ini.get(BUILTIN_SEC, k).is_some_and(|v| v.trim() == "0");
+    BUILTIN_SHORTCUTS.iter().filter(|b| off(b.0)).flat_map(|b| builtin_keys(b.0)).collect()
+}
 
 pub const APP_SLOTS: usize = 5;
 
@@ -108,8 +155,8 @@ pub fn keys_allowed(mods: u32, vk: u32) -> bool {
 }
 
 pub fn shortcut_conflict(mods: u32, vk: u32) -> Option<String> {
-    if let Some(txt) = keys_text(mods, vk) {
-        if let Some((k, title, _, _)) = BUILTIN_SHORTCUTS.iter().find(|(k, _, _, _)| k.eq_ignore_ascii_case(&txt)) {
+    if let Some((k, title, _, _)) = BUILTIN_SHORTCUTS.iter().find(|b| builtin_keys(b.0).contains(&(mods, vk))) {
+        if !builtin_off(k) {
             return Some(format!("Reserved built-in shortcut: {title} ({k})"));
         }
     }

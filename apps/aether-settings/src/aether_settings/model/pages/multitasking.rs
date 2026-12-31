@@ -138,6 +138,7 @@ pub fn window_items() -> Vec<Item> {
     let custom = aether_shell_core::personal_cfg::all_custom_shortcuts();
     let builtins: Vec<(&str, &str)> = aether_shell_core::personal_cfg::BUILTIN_SHORTCUTS
         .iter()
+        .filter(|b| !aether_shell_core::personal_cfg::builtin_off(b.0))
         .map(|&(k, title, _, _)| (k, title))
         .collect();
     let conflicts = aether_schema::shortcuts::detect_conflicts(&custom, &builtins);
@@ -163,9 +164,19 @@ pub fn window_items() -> Vec<Item> {
             .i('\u{E946}')
             .g("Built-in AetherRS & Windows shortcuts"),
     );
+    v.push(
+        act(Act::Tell, "Another tool needs one of these?", "Switch it off here, and its keys go to that tool or to Windows")
+            .i('\u{E946}')
+            .g("Built-in AetherRS & Windows shortcuts"),
+    );
     for (keys, title, desc, _) in aether_shell_core::personal_cfg::BUILTIN_SHORTCUTS {
+        let title = keep(&format!("{keys}  \u{2014}  {}", crate::lang::tr(title)));
         v.push(
-            act(Act::Tell, keep(&format!("{keys}  \u{2014}  {title}")), *desc)
+            if aether_shell_core::personal_cfg::builtin_stays(keys) {
+                act(Act::Tell, title, *desc)
+            } else {
+                item(aether_shell_core::personal_cfg::BUILTIN_SEC, keys, title, *desc, Kind::Toggle { def: true })
+            }
                 .i('\u{E765}')
                 .g("Built-in AetherRS & Windows shortcuts"),
         );
