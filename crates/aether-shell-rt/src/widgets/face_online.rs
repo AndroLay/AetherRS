@@ -7,6 +7,7 @@ use crate::prelude::*;
 use crate::win::sf;
 use super::face_clock::{clock_text, local_time, unix_now, wday};
 use super::feeds::{Feed, Game, Quote, Weather, extra, feed_want};
+use super::state::WG;
 use super::kit::{Al, BOLD, Cx, GREEN, RED, REG, SEMI, THIN, col, disc, fade, hairline, hue, path, spark, wf};
 use super::online::{online_source, weather_auto, weather_city};
 
@@ -67,26 +68,128 @@ pub(super) fn sky_icon(cx: f32, cy: f32, r: f32, s: wl::Sky, day: bool) {
 }
 
 /// Sky and temperature in the upper right corner of a widget about something else; `r` = its right edge (DIP).
-pub(super) fn weather_corner(c: &mut Cx, r: f32) {
+/// The weather now, for a widget that is no weather widget. `Err(true)` = no city was chosen yet.
+fn weather_now(c: &Cx) -> Result<(f64, i64, bool, String), bool> {
+    if c.preview {
+        return Ok((18.0, 0, false, "Munich".into()));
+    }
     let set = weather_city();
-    let (temp, code, day) = if c.preview {
-        (29.0, 2, true)
-    } else if set.is_none() && !weather_auto() {
-        c.t("Choose your city", 11.0, REG, Al::R, [150.0, 10.0, r, 28.0], c.pal.sub);
-        return c.hit(rf(c.w * 0.5, 0.0, c.w, sf(34.0)), "wx:weather_city");
-    } else {
-        feed_want(Feed::Weather);
-        let now = extra().weather.as_ref().filter(|w| set.as_ref().is_some_and(|s| s.name == w.city)).map(|w| (w.temp, w.code, w.day));
-        let Some(now) = now else { return };
-        now
+    if set.is_none() && !weather_auto() {
+        return Err(true);
+    }
+    feed_want(Feed::Weather);
+    let e = extra();
+    let now = e.weather.as_ref().filter(|w| set.as_ref().is_some_and(|s| s.name == w.city));
+    now.map(|w| (w.temp, w.code, w.day, w.city.clone())).ok_or(false)
+}
+
+/// Where the line of the weather stands from its `x`. `Beside` = two lines, right of a larger picture.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Place {
+    Left,
+    Middle,
+    Right,
+    Beside,
+}
+
+/// Picture, temperature, sky and city in one line with its middle at `y`, in letters of `size` (DIP).
+/// How wide [`weather_line`] is, without the place for a city that is still to be chosen.
+pub(super) fn weather_width(c: &Cx, place: Place, size: f32) -> f32 {
+    weather_now(c).map_or(0.0, |(temp, code, _, city)| size * 1.95 + c.width(crate::lang::keep(&weather_text(place, temp, code, &city)), size, REG))
+}
+
+/// Beside a long date there is only room for the city, above the time only for the sky.
+fn weather_text(place: Place, temp: f64, code: i64, city: &str) -> String {
+    let sky = crate::lang::tr(wl::sky_text(code));
+    match place {
+        Place::Left if WG.letters.get() == 0 => format!("{temp:.0}°C {sky} \u{2022} {city}"),
+        Place::Right => format!("{temp:.0}°C \u{2022} {city}"),
+        _ => format!("{temp:.0}°C \u{2022} {sky}"),
+    }
+}
+
+pub(super) fn weather_line(c: &mut Cx, place: Place, x: f32, y: f32, size: f32) {
+    let ink = fade(c.pal.text, 0.80);
+    let (temp, code, day, city) = match weather_now(c) {
+        Ok(now) => now,
+        Err(false) => return,
+        Err(true) => {
+            let long = c.width("Choose your city", 13.0, REG);
+            let l = match place {
+                Place::Left | Place::Beside => x,
+                Place::Middle => x - long / 2.0,
+                Place::Right => x - long,
+            };
+            c.mid("Choose your city", 13.0, REG, Al::L, [l, l + long + 8.0], y, ink);
+            return c.hit(rf(sf(l), sf(y - 14.0), sf(l + long), sf(y + 14.0)), "wx:weather_city");
+        }
+    };
+    if place == Place::Beside {
+        let sky = crate::lang::tr(wl::sky_text(code));
+        sign(c, x + 15.0, y, 16.0, code, day);
+        // Only the date is narrow.
+        let was = WG.letters.replace(0);
+        c.big(&format!("{temp:.0}°C"), 16.0, SEMI, [x + 45.0, y - 16.0], c.pal.text);
+        let line = format!("{sky} \u{2022} {city}");
+        c.mid(crate::lang::keep(&line), 13.0, REG, Al::L, [x + 45.0, c.wd()], y + 13.0, ink);
+        WG.letters.set(was);
+        return c.hit(rf(sf(x), sf(y - 20.0), c.w, sf(y + 24.0)), "wx:weather_open");
+    }
+    let line = weather_text(place, temp, code, &city);
+    let (pic, gap) = (size * 1.35, size * 0.6);
+    let long = pic + gap + c.width(crate::lang::keep(&line), size, REG);
+    let l = match place {
+        Place::Middle => x - long / 2.0,
+        Place::Right => x - long,
+        _ => x,
+    };
+    sign(c, l + pic / 2.0, y, pic / 2.0, code, day);
+    c.mid(crate::lang::keep(&line), size, REG, Al::L, [l + pic + gap, l + long + 12.0], y, ink);
+    c.hit(rf(sf(l), sf(y - size), sf(l + long), sf(y + size)), "wx:weather_open");
+}
+
+/// The sky, with something behind white clouds where the text has to be dark.
+fn picture(c: &Cx, x: f32, y: f32, r: f32, code: i64, day: bool) {
+    if c.pal.text.g < 0.5 {
+        disc(sf(x), sf(y), sf(r * 1.15), col(0x73B7F5));
+    }
+    sky_icon(sf(x), sf(y), sf(r), wl::sky(code), day);
+}
+
+/// As [`picture`], in the colour of the text beside it: a clear night is a moon of the same size as the letters.
+fn sign(c: &Cx, x: f32, y: f32, r: f32, code: i64, day: bool) {
+    if day || code > 1 {
+        return picture(c, x, y, r, code, day);
+    }
+    // The part of a disc that a smaller one, up and to the right of it, leaves free.
+    let (big, cut, off) = (r * 0.92, r * 0.80, r * 0.42);
+    let far = off * std::f32::consts::SQRT_2;
+    let half = |a: f32, b: f32| ((a * a + far * far - b * b) / (2.0 * a * far)).clamp(-1.0, 1.0).acos();
+    let (outer, inner) = (half(big, cut), half(cut, big));
+    let at = std::f32::consts::FRAC_PI_4;
+    let point = |r: f32, a: f32, shift: f32| (sf(x + shift + r * a.cos()), sf(y - shift - r * a.sin()));
+    const N: usize = 24;
+    let whole = std::f32::consts::TAU - 2.0 * outer;
+    let mut p = [(0.0, 0.0); 2 * N + 2];
+    for i in 0..=N {
+        let k = i as f32 / N as f32;
+        p[i] = point(big, at + outer + whole * k, 0.0);
+        p[N + 1 + i] = point(cut, at + std::f32::consts::PI + inner * (1.0 - 2.0 * k), off);
+    }
+    path(&p, 0.0, fade(c.pal.text, 0.90), true);
+}
+
+pub(super) fn weather_corner(c: &mut Cx, r: f32) {
+    let (temp, code, day) = match weather_now(c) {
+        Ok((temp, code, day, _)) => (temp, code, day),
+        Err(false) => return,
+        Err(true) => {
+            c.t("Choose your city", 11.0, REG, Al::R, [150.0, 10.0, r, 28.0], c.pal.sub);
+            return c.hit(rf(c.w * 0.5, 0.0, c.w, sf(34.0)), "wx:weather_city");
+        }
     };
     c.t(&format!("{temp:.0}°"), 14.0, SEMI, Al::R, [150.0, 9.0, r, 28.0], c.pal.text);
-    let x = sf(r - 48.0);
-    if c.pal.text.g < 0.5 {
-        // White clouds need something behind them where the text has to be dark.
-        disc(x, sf(18.5), sf(13.0), col(0x73B7F5));
-    }
-    sky_icon(x, sf(18.0), sf(11.0), wl::sky(code), day);
+    picture(c, r - 48.0, 18.0, 11.0, code, day);
     c.hit(rf(sf(r - 66.0), 0.0, c.w, sf(34.0)), "wx:weather_open");
 }
 

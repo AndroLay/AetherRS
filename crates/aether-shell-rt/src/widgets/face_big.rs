@@ -26,7 +26,7 @@ fn short_day(t: &SYSTEMTIME) -> String {
 }
 
 /// Days since the week of `dow` (0 = Sunday) began, in a week that begins with `first` (0 = Monday, as Windows counts).
-fn into_week(dow: i32, first: i32) -> i32 {
+pub(super) fn into_week(dow: i32, first: i32) -> i32 {
     (dow + 6 - first).rem_euclid(7)
 }
 

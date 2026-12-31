@@ -43,6 +43,11 @@ A line in each of the three functions of `designs.rs`, and a face like any other
 is, because it is what people already have on their desktop. New ones may become the first choice for widgets that are
 added from now on: `widget_first_style` (`studio_shots.rs`).
 
+A design made for the ready-made desktops (`crates/aether-schema/src/presets.rs`) has its measures in DIP as the picture of
+the whole desktop has them, for a screen of 1440 x 810. `place.rs` makes them larger or smaller with the screen until
+somebody moves the widget. `aetherwidgets.exe --preview <folder> --presets` (a debug build) draws every ready-made desktop to
+a file, in four sizes of screen.
+
 ## Rules here
 
 - **Nothing runs for a widget that nobody sees.** A widget that is off or covered (`wg_visible`) is not drawn, its values

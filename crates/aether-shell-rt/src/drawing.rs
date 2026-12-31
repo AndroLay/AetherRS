@@ -35,12 +35,18 @@ pub fn release_mem() {
 
 /// text format for one line, vertically centered, cut with an ellipsis.
 pub fn make_format(family: &str, size: f32, weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT, center: bool) -> Option<IDWriteTextFormat> {
+    make_wide_format(family, size, weight, center, false)
+}
+
+/// `narrow` = the condensed letters of the family, where it has them.
+pub fn make_wide_format(family: &str, size: f32, weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT, center: bool, narrow: bool) -> Option<IDWriteTextFormat> {
     use windows::Win32::Graphics::DirectWrite::*;
     let dw = DW.borrow().as_ref().cloned()?;
+    let stretch = if narrow { DWRITE_FONT_STRETCH_CONDENSED } else { DWRITE_FONT_STRETCH_NORMAL };
     let fam = to_wide_z(family);
     let loc = to_wide_z("en-us");
     let f = unsafe {
-        dw.CreateTextFormat(pcw(&fam), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, pcw(&loc))
+        dw.CreateTextFormat(pcw(&fam), None, weight, DWRITE_FONT_STYLE_NORMAL, stretch, size, pcw(&loc))
     }
     .ok()?;
     unsafe {

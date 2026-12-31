@@ -13,14 +13,14 @@ use crate::prelude::*;
 use crate::sys_metrics::{CPU, GPU, RAM};
 use crate::theme::PALETTE;
 use crate::volume::VOL;
-use crate::win::{s, sf};
+use crate::win::{DPI, s, sf};
 use super::board::{PREVIEW_SLOT, ensure_slot_vecs, wg_slot_to_pill, widgets_load};
 use super::change::{wg_add, wg_copy, wg_remove, wg_set_enabled};
 use super::desktop_menu::{CMD_DESK_PRESET_POWER, wg_handle_desktop_cmd};
 use super::draw::widget_draw_id;
 use super::feeds::{Feed, extra};
 use super::guides::{wg_guides, wg_overlaps};
-use super::history::{wg_remember, wg_undo, wg_use_board};
+use super::history::{wg_kind, wg_remember, wg_undo, wg_use_board};
 use super::moving::{wg_is_edit_mode, wg_set_edit_mode};
 use super::online::online_source;
 use super::designs::{design_size, designs_of};
@@ -60,6 +60,10 @@ pub fn widgets_preview(dir: &str, light: bool) {
         let _ = unsafe { rt.EndDraw(None, None) };
         crate::notch::preview_save(&dir.join(format!("{tag}-{name}.bmp")), wi, hi);
     };
+    presets_preview(dir, tag);
+    if std::env::args().any(|a| a == "--presets") {
+        return;
+    }
     for d in BUILTIN_WIDGETS {
         let c = gallery_cards().into_iter().find(|c| c.id == d.id);
         let Some(c) = c else { continue };
@@ -91,6 +95,49 @@ pub fn widgets_preview(dir: &str, light: bool) {
             });
         }
     }
+}
+
+/// Every ready-made desktop as one picture for each size of screen, without a window. Its wallpaper is a plain blend.
+fn presets_preview(dir: &std::path::Path, tag: &str) {
+    let Some(rt) = RT.borrow().clone() else { return };
+    let was = DPI.get();
+    crate::clock::TIME.replace("10:48 PM".into());
+    for (i, p) in aether_schema::presets::PRESETS.iter().enumerate() {
+        let board = aether_widget_sdk::WidgetBoard::parse_ini(&p.board(true));
+        // The first is the size the layouts are made for, and drawn twice as large.
+        for (n, (w, h, dpi)) in [(1440, 810, 192), (1280, 800, 96), (1920, 1080, 96), (1366, 768, 96)].into_iter().enumerate() {
+            DPI.set(dpi as _);
+            crate::drawing::create_formats();
+            let all = aether_widget_sdk::Rect { left: 0, top: 0, right: w * dpi / 96, bottom: h * dpi / 96 };
+            ensure_mem(all.right, all.bottom);
+            if unsafe { rt.BindDC(MEMDC.get(), &RECT { left: 0, top: 0, right: all.right, bottom: all.bottom }) }.is_err() {
+                continue;
+            }
+            unsafe {
+                rt.BeginDraw();
+                rt.Clear(Some(&D2D1_COLOR_F { r: 0.13, g: 0.19, b: 0.30, a: 1.0 }));
+            }
+            let u = super::place::screen_fit(all, dpi);
+            for w in board.items.iter().filter(|w| w.enabled) {
+                let Some(at) = w.at else { continue };
+                let own = BUILTIN_WIDGETS.iter().find(|d| d.id == wg_kind(&w.id)).map_or((150, 150), |d| d.size.base_dips());
+                let (cw, ch) = match w.room {
+                    Some((a, b)) => (sf(a as f32), sf(b as f32)),
+                    None => design_size(&w.id, w.style.design).map_or((sf(own.0 as f32), sf(own.1 as f32)), |d| (sf(d.0), sf(d.1))),
+                };
+                let (x, y) = super::place::fitted_place(&at, (cw * u).round() as i32, (ch * u).round() as i32, all, dpi);
+                let m = Matrix3x2 { M11: u, M12: 0.0, M21: 0.0, M22: u, M31: x as f32, M32: y as f32 };
+                unsafe { rt.SetTransform(&m) };
+                super::backdrop::draw_card(w.style, &PALETTE.borrow(), [cw, ch], sf(w.style.corners.radius_dips()), false);
+                widget_draw_id(&w.id, PREVIEW_SLOT, w.style, cw, ch);
+            }
+            unsafe { rt.SetTransform(&Matrix3x2::identity()) };
+            let _ = unsafe { rt.EndDraw(None, None) };
+            crate::notch::preview_save(&dir.join(format!("{tag}-preset{i}-{n}.bmp")), all.right, all.bottom);
+        }
+    }
+    DPI.set(was);
+    crate::drawing::create_formats();
 }
 
 /// Runs the real add, remove, gallery and layout code with real windows (`aetherwidgets.exe --selftest`). Meant for

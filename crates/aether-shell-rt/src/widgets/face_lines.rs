@@ -18,7 +18,7 @@ use super::state::WG;
 const ROW: f32 = 36.0;
 const EDGE: f32 = 8.0;
 
-fn has_battery() -> bool {
+pub(super) fn has_battery() -> bool {
     HAS_BAT.get() && BAT.get() >= 0
 }
 
@@ -28,7 +28,7 @@ pub(super) fn system_lines_height() -> f32 {
 }
 
 /// "6.3 / 8.0 GB": the unit only once when both have the same.
-fn part_of(part: u64, all: u64) -> String {
+pub(super) fn part_of(part: u64, all: u64) -> String {
     let (a, b) = (wl::size_text(part), wl::size_text(all));
     match (a.split_once(' '), b.split_once(' ')) {
         (Some((n, u)), Some((_, v))) if u == v => format!("{n} / {b}"),
@@ -37,7 +37,7 @@ fn part_of(part: u64, all: u64) -> String {
 }
 
 /// How long the battery lasts, when Windows knows it.
-fn battery_left() -> Option<String> {
+pub(super) fn battery_left() -> Option<String> {
     let mut ps = SYSTEM_POWER_STATUS::default();
     // SAFETY: fills the structure owned here.
     unsafe { GetSystemPowerStatus(&mut ps) }.ok()?;
@@ -72,18 +72,18 @@ fn calm(c: &Cx) -> D2D1_COLOR_F {
     c.custom_acc.unwrap_or(c.pal.text)
 }
 
-fn load_color(c: &Cx, part: f32) -> D2D1_COLOR_F {
+pub(super) fn load_color(c: &Cx, part: f32) -> D2D1_COLOR_F {
     if part > 0.92 { hue(RED) } else if part > 0.80 { hue(ORANGE) } else { calm(c) }
 }
 
 /// Charge in percent and its colour.
-fn charge(c: &Cx) -> (i32, D2D1_COLOR_F) {
+pub(super) fn charge(c: &Cx) -> (i32, D2D1_COLOR_F) {
     let pct = BAT.get().clamp(0, 100);
     (pct, if CHARGING.get() { hue(GREEN) } else if pct <= 10 { hue(RED) } else if pct <= 20 { hue(ORANGE) } else { calm(c) })
 }
 
 /// Processor and memory in percent; below 0 while nothing is known.
-fn loads(c: &Cx) -> (f32, f32) {
+pub(super) fn loads(c: &Cx) -> (f32, f32) {
     if c.preview { (34.0, 58.0) } else { (CPU.get(), RAM.get()) }
 }
 

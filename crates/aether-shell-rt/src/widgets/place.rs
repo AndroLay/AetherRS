@@ -42,7 +42,10 @@ pub fn widgets_visibility() {
 }
 
 pub(super) fn base_size_for_id(id: &str) -> (i32, i32) {
-    let (picked, design) = WG.board.borrow().get(id).map_or((0, 0), |p| (p.size, p.style.design));
+    let (picked, design, room) = WG.board.borrow().get(id).map_or((0, 0, None), |p| (p.size, p.style.design, p.room));
+    if let Some((w, h)) = room {
+        return (s(w as f32), s(h as f32));
+    }
     if let Some((w, h)) = design_size(id, design) {
         return (s(w), s(h));
     }
@@ -100,6 +103,8 @@ pub(super) fn wg_set_design(id: &str, design: u8) {
 
 fn wg_reshape(id: &str, change: impl FnOnce(&mut WidgetPlacement)) {
     if let Some(p) = WG.board.borrow_mut().get_mut(id) {
+        p.scale = shown_scale(p);
+        p.room = None;
         change(p);
     }
     crate::hooks::relayout();
@@ -145,6 +150,33 @@ fn screen_area(screen: i32) -> SdkRect {
     sdk_rect(named.unwrap_or_else(target_monitor).work)
 }
 
+/// How much larger than drawn a widget is on the screen. One of a ready-made layout goes with the size of its screen until
+/// somebody moves it.
+pub(super) fn shown_scale(p: &WidgetPlacement) -> f32 {
+    let own = WidgetBoard::clamp_scale(p.scale);
+    match p.at.filter(|_| p.is_fitted()) {
+        Some(at) => own * screen_fit(whole_screen(at.screen), DPI.get() as i32),
+        None => own,
+    }
+}
+
+/// Ready-made layouts are made for 1440 x 810 DIP.
+pub(super) fn screen_fit(all: SdkRect, dpi: i32) -> f32 {
+    let dip = |px: i32| px as f32 * 96.0 / dpi.max(1) as f32;
+    (dip(all.width()) / 1440.0).min(dip(all.height()) / 810.0).clamp(0.85, 1.6)
+}
+
+fn whole_screen(screen: i32) -> SdkRect {
+    let named = if screen == 0 { None } else { screens::find(&enumerate_monitors(), screen) };
+    sdk_rect(named.unwrap_or_else(target_monitor).monitor)
+}
+
+/// Where a widget of a ready-made layout stands: its distances count from the edges of the whole screen and grow with it.
+pub(super) fn fitted_place(at: &Anchor, w: i32, h: i32, all: SdkRect, dpi: i32) -> (i32, i32) {
+    let u = screen_fit(all, dpi);
+    Anchor { dx: at.dx * u, dy: at.dy * u, ..*at }.place(w, h, all, dpi)
+}
+
 /// From now on this widget keeps its distance to the edges or the middle of its screen, also when that screen changes.
 /// Only for a widget somebody has just moved: all others stay as they were saved.
 pub(super) fn wg_pin(id: &str) {
@@ -159,7 +191,10 @@ pub(super) fn wg_pin(id: &str) {
         all.iter().position(|m| sdk_rect(m.work) == area).map_or(0, |n| screens::note(&all, n))
     };
     let at = Anchor::of(SdkRect::new(p.x, p.y, p.x + p.w, p.y + p.ht), area, DPI.get() as i32, screen);
-    WG.board.borrow_mut().ensure(id, true).keep(p.x, p.y, at);
+    let mut b = WG.board.borrow_mut();
+    let w = b.ensure(id, true);
+    w.scale = shown_scale(w);
+    w.keep(p.x, p.y, at);
 }
 
 pub(super) fn wg_clamp(p: &mut Pill) {
@@ -225,7 +260,7 @@ pub fn widgets_place(sw: i32, sh: i32) {
         };
         let pl = board_snap.get(id);
         let enabled = master_on && pl.map_or(true, |p| p.enabled);
-        let sc = pl.map_or(1.0, |p| WidgetBoard::clamp_scale(p.scale));
+        let sc = pl.map_or(1.0, shown_scale);
         let (bw, bh) = base_size_for_id(id);
         let w = (bw as f32 * sc).round() as i32;
         let h = (bh as f32 * sc).round() as i32;
@@ -233,7 +268,8 @@ pub fn widgets_place(sw: i32, sh: i32) {
             Some(p) if !enabled || !p.is_placed() => (NO_POS, NO_POS, primary_wa),
             Some(p @ WidgetPlacement { at: Some(at), .. }) => {
                 let area = screen_area(at.screen);
-                let (x, y) = at.place(w, h, area, DPI.get() as i32);
+                let dpi = DPI.get() as i32;
+                let (x, y) = if p.is_fitted() { fitted_place(&at, w, h, whole_screen(at.screen), dpi) } else { at.place(w, h, area, dpi) };
                 if p.gives_way() {
                     let (x, y) = WidgetBoard::clamp_to_work_area(x, y, w, h, area);
                     wishes.push((slot, SdkRect::new(x, y, x + w, y + h)));

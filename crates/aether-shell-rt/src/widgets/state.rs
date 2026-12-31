@@ -36,6 +36,8 @@ pub(super) struct Widgets {
     pub(super) history: RefCell<History<Desk>>,
     pub(super) stage: RefCell<Option<Stage>>,
     pub(super) studio: RefCell<StudioState>,
+    /// The letters of the widget that is drawn now (`WidgetStyle::letters`).
+    pub(super) letters: Cell<u8>,
     pub(super) blends: RefCell<Blends>,
     pub(super) busy: RefCell<Busy>,
     pub(super) cores: RefCell<Cores>,
@@ -63,6 +65,7 @@ impl Widgets {
             history: RefCell::new(History::new()),
             stage: RefCell::new(None),
             studio: RefCell::new(StudioState::new()),
+            letters: Cell::new(0),
             blends: RefCell::new(Blends::NEW),
             busy: RefCell::new(Busy::NEW),
             cores: RefCell::new(Cores::NEW),

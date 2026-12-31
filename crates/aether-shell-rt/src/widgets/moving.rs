@@ -11,7 +11,7 @@ use super::bar_shelf::bar_room;
 use super::board::{wg_id_for_pill, wg_scale, wg_slot_idx, widgets_save};
 use super::guides::{wg_drop_point, wg_guides};
 use super::history::wg_remember;
-use super::place::{wg_base, wg_clamp, wg_pin};
+use super::place::{shown_scale, wg_base, wg_clamp, wg_pin};
 use super::shelf::{gallery_repaint, wg_shelf_show};
 use super::stage::{edit_capture, edit_cursor, stage_size};
 use super::state::WG;
@@ -127,6 +127,8 @@ fn wg_apply(pi: i32, x: i32, y: i32, sc: f32, resize: bool) {
     p.y = sy;
     wg_clamp(&mut p);
     if let Some(pl) = WG.board.borrow_mut().get_mut(&id) {
+        // From here on it is no longer part of a ready-made layout, but it stays as large as it is.
+        pl.scale = shown_scale(pl);
         pl.stand(p.x, p.y);
     }
     if let Some(slot) = PILLS.borrow_mut().get_mut(pi as usize) {

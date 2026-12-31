@@ -52,6 +52,7 @@ fn items(pi: i32) -> Vec<Item> {
         out.push(one("all", whole));
     }
     let mut line: Option<Area> = None;
+    let mut levels: [Option<Area>; 2] = [None; 2];
     let hits = WG.hits.borrow().get(slot).cloned().unwrap_or_default();
     for hit in &hits {
         let at = area(&hit.rect, k);
@@ -59,6 +60,9 @@ fn items(pi: i32) -> Vec<Item> {
         if act.starts_with("cmd:media_seek:") {
             // The line of a song is made of pieces.
             let l = line.get_or_insert(at);
+            (l[0], l[2]) = (l[0].min(at[0]), l[2].max(at[2]));
+        } else if let Some(i) = ["wx:vol:to:", "wx:light:to:"].iter().position(|p| act.starts_with(p)) {
+            let l = levels[i].get_or_insert(at);
             (l[0], l[2]) = (l[0].min(at[0]), l[2].max(at[2]));
         } else if let Some(rest) = act.strip_prefix("v2:toggle:") {
             // The action holds what a click makes of it.
@@ -69,6 +73,10 @@ fn items(pi: i32) -> Vec<Item> {
             let i = one(act, at);
             out.push(if name.is_empty() { i } else { i.called(name) });
         }
+    }
+    let shown = [("Volume", crate::volume::VOL.get()), ("Brightness", crate::hooks::light(None))];
+    for (at, (name, v)) in levels.into_iter().zip(shown) {
+        out.extend(at.map(|at| Item { role: Role::Slider(f64::from(v), 0.0, 100.0), ..one(name, at) }.called(name)));
     }
     if let Some(at) = line {
         let song = song_now();

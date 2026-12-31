@@ -214,6 +214,8 @@ pub struct ShellCalls {
     pub winx_menu: fn(Option<HWND>),
     pub rad_bt_get: fn() -> i32,
     pub rad_start: fn(i32, bool) -> bool,
+    /// Sets the brightness of the screen and gives it, in percent; below 0 the screen can't be dimmed.
+    pub light: fn(Option<i32>) -> i32,
     pub toggle_dark: fn(),
     pub bar_hide_get: fn() -> i32,
     pub bar_hide_set: fn(i32),
@@ -268,6 +270,7 @@ impl ShellCalls {
         winx_menu: |_| {},
         rad_bt_get: || -1,
         rad_start: |_, _| false,
+        light: |_| -1,
         toggle_dark: || {},
         bar_hide_get: || 0,
         bar_hide_set: |_| {},
@@ -437,6 +440,7 @@ fn standalone_track_menu(m: HMENU, owner: HWND, pt: POINT, from_top: bool) -> i3
 #[inline] pub fn app_menu(h: HWND, pt: POINT, idx: i32) { (table().shell.app_menu)(h, pt, idx); }
 #[inline] pub fn winx_menu(owner: Option<HWND>) { (table().shell.winx_menu)(owner); }
 #[inline] pub fn rad_bt_get() -> i32 { (table().shell.rad_bt_get)() }
+#[inline] pub fn light(to: Option<i32>) -> i32 { (table().shell.light)(to) }
 #[inline] pub fn rad_start(kind: i32, on: bool) -> bool { (table().shell.rad_start)(kind, on) }
 #[inline] pub fn toggle_dark() { (table().shell.toggle_dark)(); }
 #[inline] pub fn bar_hide_get() -> i32 { (table().shell.bar_hide_get)() }

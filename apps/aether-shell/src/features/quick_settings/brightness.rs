@@ -455,6 +455,65 @@ pub fn set(v: i32) {
     }
 }
 
+/// What a widget wants the screen to be, for [`aside`]; -1 = only look.
+static WANTED: AtomicI32 = AtomicI32::new(-1);
+static ASIDE: AtomicBool = AtomicBool::new(false);
+
+/// For the slider on the desktop: sets the level and gives the one to show. The panel may be closed.
+pub fn from_desktop(to: Option<i32>) -> i32 {
+    let known = with(|s| if s.bri.value >= 0 { Some(s.bri.value) } else { s.bri.last });
+    let Some(to) = to.map(|v| v.clamp(0, 100)) else {
+        return known.unwrap_or_else(|| {
+            // Asked once; the answer is there for the next picture of the widget.
+            if aether_core::reg::get_dword(KEPT.0, KEPT.1).is_none() {
+                aside(-1);
+            }
+            kept()
+        });
+    };
+    if with(|s| s.bri.job.is_some()) {
+        set(to);
+    } else {
+        with(|s| s.bri.last = Some(to));
+        aside(to);
+    }
+    to
+}
+
+/// Finds the screen, sets it to the newest wish and ends. One thread at a time; clicks meanwhile are its next wish.
+fn aside(to: i32) {
+    WANTED.store(to, Ordering::SeqCst);
+    if ASIDE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let screen = aether_shell_rt::monitors::target_monitor();
+    let started = aether_core::background::aside("w12-bri", move || {
+        // SAFETY: a thread of our own, which leaves COM again below.
+        if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok() {
+            {
+                let mut light = Light::find(&screen);
+                loop {
+                    let to = WANTED.load(Ordering::SeqCst);
+                    let now = light.as_mut().map_or(-1, |l| if to >= 0 && l.set(to) { to } else { l.level() });
+                    remember(now);
+                    ASIDE.store(false, Ordering::SeqCst);
+                    // A wish that came while this one was set is ours, unless another thread took it.
+                    if WANTED.load(Ordering::SeqCst) == to || ASIDE.swap(true, Ordering::SeqCst) {
+                        break;
+                    }
+                }
+            }
+            // SAFETY: after the last COM object of this thread is gone.
+            unsafe { CoUninitialize() };
+        } else {
+            ASIDE.store(false, Ordering::SeqCst);
+        }
+    });
+    if !started {
+        ASIDE.store(false, Ordering::SeqCst);
+    }
+}
+
 /// While the slider is dragged, the thread doesn't read the value back; it does after a pause.
 pub fn dragged(on: bool) {
     if let Some(job) = with(|s| s.bri.job.clone()) {

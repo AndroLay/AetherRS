@@ -13,7 +13,7 @@ use super::bar_shelf::SEC_BAR;
 use super::board::widgets_save;
 use super::history::wg_kind;
 use super::designs::{design_size, designs_of};
-use super::place::{card_size, sizes_of, wg_set_design, wg_set_size};
+use super::place::{card_size, shown_scale, sizes_of, wg_set_design, wg_set_size};
 use super::refresh::invalidate_widget_by_id;
 use super::stage::stage_changed;
 use super::state::WG;
@@ -41,15 +41,16 @@ pub(super) struct StyleCard {
 }
 
 /// Options of a widget, with the same kinds of rows as the taskbar.
-static WIDGET_FIELDS: [(&str, &str, Kind); 15] = [
+static WIDGET_FIELDS: [(&str, &str, Kind); 16] = [
     // Every widget has its own designs: `studio_kind` puts them in.
     ("w.design", "Design", Kind::Choice(&[])),
     ("w.surface", "Background", Kind::Choice(&["Glass", "Tinted", "Solid", "Frameless", "Outline"])),
     ("w.size", "Layout", Kind::Choice(&["Usual", "Small", "Medium", "Large"])),
     ("w.scale", "Size", Kind::Range { min: 70, max: 180, step: 5, unit: "%" }),
     ("w.font", "Text size", Kind::Range { min: 80, max: 130, step: 5, unit: "%" }),
+    ("w.letters", "Letters", Kind::Choice(&["Usual", "Narrow", "Monospace"])),
     ("w.opacity", "Opacity", Kind::Range { min: 0, max: 100, step: 5, unit: "%" }),
-    ("w.corners", "Corners", Kind::Choice(&["Sharp", "Rounded", "Soft"])),
+    ("w.corners", "Corners", Kind::Choice(&["Sharp", "Medium", "Rounded", "Soft"])),
     ("w.accent", "Accent color", Kind::Color),
     ("w.border", "Border", Kind::Switch),
     ("w.shadow", "Shadow", Kind::Switch),
@@ -87,13 +88,15 @@ pub(super) fn studio_value(key: &str) -> i32 {
         "w.weather" => st.weather as i32,
         "w.hide" => st.hide_idle as i32,
         "w.size" => pl.map_or(0, |p| p.size as i32),
-        "w.scale" => (pl.map_or(1.0, |p| WidgetBoard::clamp_scale(p.scale)) * 100.0).round() as i32,
+        "w.scale" => (pl.map_or(1.0, shown_scale) * 100.0).round() as i32,
         "w.font" => st.font_scale.clamp(80, 130) as i32,
+        "w.letters" => st.letters as i32,
         "w.opacity" => st.clamped_opacity() as i32,
         "w.corners" => match st.corners {
             WidgetCorners::Sharp => 0,
-            WidgetCorners::Rounded => 1,
-            WidgetCorners::Soft => 2,
+            WidgetCorners::Medium => 1,
+            WidgetCorners::Rounded => 2,
+            WidgetCorners::Soft => 3,
         },
         "w.accent" => st.accent_rgb.map_or(-1, |v| v as i32),
         "w.border" => st.border as i32,
@@ -126,8 +129,9 @@ fn studio_put_widget(key: &str, v: i32, keep: bool) {
             }
             "w.scale" => pl.scale = WidgetBoard::clamp_scale(v as f32 / 100.0),
             "w.font" => st.font_scale = v.clamp(80, 130) as u8,
+            "w.letters" => st.letters = v.clamp(0, 2) as u8,
             "w.opacity" => st.opacity = v.clamp(0, 100) as u8,
-            "w.corners" => st.corners = [WidgetCorners::Sharp, WidgetCorners::Rounded, WidgetCorners::Soft][v.clamp(0, 2) as usize],
+            "w.corners" => st.corners = [WidgetCorners::Sharp, WidgetCorners::Medium, WidgetCorners::Rounded, WidgetCorners::Soft][v.clamp(0, 3) as usize],
             "w.accent" => st.accent_rgb = u32::try_from(v).ok(),
             "w.border" => st.border = on,
             "w.shadow" => st.shadow = on,

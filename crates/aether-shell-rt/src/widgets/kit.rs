@@ -1,12 +1,12 @@
 //! What the faces are drawn with: fonts, colours, text, arcs, gauges and graphs.
 
-use windows::Win32::Graphics::Direct2D::Common::{D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_GRADIENT_STOP};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_GRADIENT_STOP};
 use windows::Win32::Graphics::Direct2D::{
     D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, ID2D1DCRenderTarget, ID2D1LinearGradientBrush, ID2D1PathGeometry,
 };
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT, DWRITE_TEXT_ALIGNMENT_TRAILING};
 use aether_widget_sdk::WidgetStyle;
-use crate::drawing::{BR, D2D, RT, RT_GEN, fill_rr, make_format, round_ends, set_color, stroke_rr, text, text_number};
+use crate::drawing::{BR, D2D, RT, RT_GEN, fill_rr, make_wide_format, measure_number, measure_text, rf, round_ends, set_color, stroke_rr, text, text_number};
 use crate::prelude::*;
 use crate::theme::Palette;
 use crate::win::sf;
@@ -28,16 +28,22 @@ pub(super) enum Al {
 }
 
 /// Widget text formats by (size in 1/10 px, weight, alignment). Font sizes already include the display scale.
-static WF: SyncCell<RefCell<Vec<((i32, i32, u8), IDWriteTextFormat)>>> = SyncCell::new(RefCell::new(Vec::new()));
+static WF: SyncCell<RefCell<Vec<((i32, i32, u8, u8), IDWriteTextFormat)>>> = SyncCell::new(RefCell::new(Vec::new()));
 
 pub(super) fn wf(dip: f32, weight: i32, al: Al) -> Option<IDWriteTextFormat> {
     let px = sf(dip);
-    let key = ((px * 10.0).round() as i32, weight, al as u8);
+    let key = ((px * 10.0).round() as i32, weight, al as u8, WG.letters.get());
     if let Some(f) = WF.borrow().iter().find(|(k, _)| *k == key) {
         return Some(f.1.clone());
     }
-    let family = if dip >= 20.0 { "Segoe UI Variable Display" } else { "Segoe UI Variable Text" };
-    let f = make_format(family, px, DWRITE_FONT_WEIGHT(weight), al == Al::C)?;
+    let family = match WG.letters.get() {
+        1 if dip >= 20.0 => "Bahnschrift",
+        2 if aether_core::glyphs::has_cascadia() => "Cascadia Mono",
+        2 => "Consolas",
+        _ if dip >= 20.0 => "Segoe UI Variable Display",
+        _ => "Segoe UI Variable Text",
+    };
+    let f = make_wide_format(family, px, DWRITE_FONT_WEIGHT(weight), al == Al::C, family == "Bahnschrift")?;
     if al == Al::R {
         let _ = unsafe { f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING) };
     }
@@ -47,6 +53,16 @@ pub(super) fn wf(dip: f32, weight: i32, al: Al) -> Option<IDWriteTextFormat> {
     }
     c.push((key, f.clone()));
     Some(f)
+}
+
+/// For the letters in use: height of the capitals, and how far their middle is below the middle of the line, both as part
+/// of the font size.
+fn capitals() -> (f32, f32) {
+    match WG.letters.get() {
+        1 => (0.710, 0.039),
+        2 => (0.693, 0.0),
+        _ => (0.700, 0.064),
+    }
 }
 
 /// What a widget needs while it draws, and what it leaves behind for clicks.
@@ -85,13 +101,19 @@ impl Cx {
     }
 
     pub(super) fn t(&self, s: &str, dip: f32, wt: i32, al: Al, r: [f32; 4], c: D2D1_COLOR_F) {
+        self.write(s, dip, wt, al, r, c, is_number(s));
+    }
+
+    /// `even` = every digit is equally wide, so that nothing moves when they change.
+    #[allow(clippy::too_many_arguments)]
+    fn write(&self, s: &str, dip: f32, wt: i32, al: Al, r: [f32; 4], c: D2D1_COLOR_F, even: bool) {
         let f = wf(dip * self.fscale, wt, al);
         // Translated once: `keep` counts for one use only, and with a shadow there are two.
         let shown = crate::lang::tr(s);
         let put = |down: f32, c: D2D1_COLOR_F| {
             let s = crate::lang::keep(&shown);
             let (l, t, r, b) = (sf(r[0]), sf(r[1]) + down, sf(r[2]), sf(r[3]) + down);
-            if is_number(s) {
+            if even {
                 text_number(s, f.as_ref(), l, t, r, b, c);
             } else {
                 text(s, f.as_ref(), l, t, r, b, c, 1.0);
@@ -102,6 +124,76 @@ impl Cx {
             put(sf(1.0), D2D1_COLOR_F { r: v, g: v, b: v, a: 0.40 * c.a });
         }
         put(0.0, c);
+    }
+
+    /// One line of text between `x[0]` and `x[1]` with its middle at `y`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn mid(&self, s: &str, dip: f32, wt: i32, al: Al, x: [f32; 2], y: f32, c: D2D1_COLOR_F) {
+        self.t(s, dip, wt, al, [x[0], y - dip, x[1], y + dip], c);
+    }
+
+    /// Width of a line in DIP, as [`Cx::mid`] draws it.
+    pub(super) fn width(&self, s: &str, dip: f32, wt: i32) -> f32 {
+        let f = wf(dip * self.fscale, wt, Al::L);
+        (if is_number(s) { measure_number(s, f.as_ref()) } else { measure_text(s, f.as_ref()) }) / sf(1.0)
+    }
+
+    /// Text by the height of its capitals and digits, not of its font: they reach from `at[1]` down by `high`.
+    pub(super) fn big(&self, s: &str, high: f32, wt: i32, at: [f32; 2], c: D2D1_COLOR_F) {
+        let (cap, down) = capitals();
+        let (dip, y) = (high / cap, at[1] + high / 2.0);
+        let y = y - down * dip * self.fscale;
+        self.write(s, dip, wt, Al::L, [at[0], y - dip, at[0] + 2000.0, y + dip], c, false);
+    }
+
+    pub(super) fn big_width(&self, s: &str, high: f32, wt: i32) -> f32 {
+        let f = wf(high / capitals().0 * self.fscale, wt, Al::L);
+        measure_text(s, f.as_ref()) / sf(1.0)
+    }
+
+    /// What stands out, and the colour of what is written on it.
+    pub(super) fn mark(&self) -> (D2D1_COLOR_F, D2D1_COLOR_F) {
+        let back = self.accent();
+        let bright = 0.2126 * back.r + 0.7152 * back.g + 0.0722 * back.b > 0.45;
+        (back, if bright { col(0x101820) } else { col(0xFFFFFF) })
+    }
+
+    /// The name of a card. All capitals where all letters have the same width.
+    pub(super) fn title(&self, s: &str, y: f32) {
+        let s = crate::lang::tr(s);
+        let r = [18.0, self.wd() - 50.0];
+        if WG.letters.get() == 2 { self.mid(&s.to_uppercase(), 14.0, SEMI, Al::L, r, y, self.pal.text) } else { self.mid(&s, 15.2, SEMI, Al::L, r, y, self.pal.text) }
+    }
+
+    /// Draws something that has its own size at another place of the card (DIP).
+    pub(super) fn within(&mut self, r: [f32; 4], draw: impl FnOnce(&mut Cx)) {
+        let Some(rt) = RT.borrow().as_ref().cloned() else { return };
+        let (dx, dy) = (sf(r[0]).round(), sf(r[1]).round());
+        let mut was = Matrix3x2::default();
+        // SAFETY: a valid render target between BeginDraw and EndDraw; the matrix is a local.
+        unsafe { rt.GetTransform(&mut was) };
+        let now = Matrix3x2 { M31: dx * was.M11 + dy * was.M21 + was.M31, M32: dx * was.M12 + dy * was.M22 + was.M32, ..was };
+        // SAFETY: as above.
+        unsafe { rt.SetTransform(&now) };
+        let (size, first, bg) = ((self.w, self.h), self.hits.len(), self.bg.take());
+        (self.w, self.h) = (sf(r[2] - r[0]), sf(r[3] - r[1]));
+        draw(self);
+        let whole = rf(0.0, 0.0, self.w, self.h);
+        if let Some(act) = std::mem::replace(&mut self.bg, bg) {
+            self.hit(whole, act);
+        }
+        (self.w, self.h) = size;
+        for h in &mut self.hits[first..] {
+            h.rect = rf(h.rect.left + dx, h.rect.top + dy, h.rect.right + dx, h.rect.bottom + dy);
+        }
+        // SAFETY: as above.
+        unsafe { rt.SetTransform(&was) };
+    }
+
+    /// The card inside a card.
+    pub(super) fn inlay(&self) {
+        fill_rr(0.0, 0.0, self.w, self.h, sf(10.0), fade(self.pal.text, 0.05), 1.0);
+        rim(self.w, self.h, sf(10.0), fade(self.pal.text, 0.14), 1.0);
     }
 
     /// Width in DIP.
@@ -190,12 +282,44 @@ pub(super) fn soft_curve(r: [f32; 4], v: &[f32], max: f32, c: D2D1_COLOR_F, fill
     let n = line_points(r, v, HIST_LEN, max, &mut pts);
     let rt = RT.borrow().as_ref().cloned();
     if let Some(rt) = rt.filter(|_| filled) {
-        if let (Some(g), Some(b)) = (shape(&pts[..n + 2], true), blend(&rt, fade(c, 0.34), fade(c, 0.0), r[1], r[3])) {
+        if let (Some(g), Some(b)) = (bent(&pts[..n + 2], n), blend(&rt, fade(c, 0.34), fade(c, 0.0), r[1], r[3])) {
             // SAFETY: between BeginDraw and EndDraw, with a closed geometry owned here.
             unsafe { rt.FillGeometry(&g, &b, None::<&ID2D1Brush>) };
         }
     }
-    path(&pts[..n], sf(if filled { 2.0 } else { 1.3 }), c, false);
+    if let Some(g) = bent(&pts[..n], n) {
+        // SAFETY: as above.
+        unsafe { stroke_or_fill(&g, sf(if filled { 1.7 } else { 1.3 }), c, false) };
+    }
+}
+
+/// The first `n` points without corners. Points after them close the area.
+fn bent(pts: &[(f32, f32)], n: usize) -> Option<ID2D1PathGeometry> {
+    let f = D2D.borrow().as_ref().cloned()?;
+    let v = |p: (f32, f32)| Vector2 { X: p.0, Y: p.1 };
+    let close = pts.len() > n;
+    // SAFETY: COM objects owned here; the sink is closed before the geometry is used.
+    unsafe {
+        let g = f.CreatePathGeometry().ok()?;
+        let k = g.Open().ok()?;
+        k.BeginFigure(v(pts[0]), if close { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
+        for i in 1..n {
+            // Towards the points before and after, but never higher or lower than the two it goes between.
+            let (a, b) = (pts[i - 1], pts[i]);
+            let (before, after) = (pts[i.saturating_sub(2)], pts[(i + 1).min(n - 1)]);
+            let third = (b.0 - a.0) / 3.0;
+            let keep = |y: f32| y.clamp(a.1.min(b.1), a.1.max(b.1));
+            let point1 = v((a.0 + third, keep(a.1 + (b.1 - before.1) / 6.0)));
+            let point2 = v((b.0 - third, keep(b.1 - (after.1 - a.1) / 6.0)));
+            k.AddBezier(&D2D1_BEZIER_SEGMENT { point1, point2, point3: v(b) });
+        }
+        for p in &pts[n..] {
+            k.AddLine(v(*p));
+        }
+        k.EndFigure(if close { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+        k.Close().ok()?;
+        Some(g)
+    }
 }
 
 pub(crate) fn col(hex: u32) -> D2D1_COLOR_F {
@@ -222,6 +346,7 @@ pub(super) const ORANGE: u32 = 0xFF9F0A;
 pub(super) const GREEN: u32 = 0x30D158;
 pub(super) const BLUE: u32 = 0x0A84FF;
 pub(super) const TEAL: u32 = 0x40C8E0;
+pub(super) const INDIGO: u32 = 0x8478F0;
 pub(super) const VIOLET: u32 = 0xBF5AF2;
 
 /// Rounded-cap stroke along `pts` (pixels); `close` fills the shape instead.

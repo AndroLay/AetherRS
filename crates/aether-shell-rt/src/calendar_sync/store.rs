@@ -142,6 +142,12 @@ pub fn auth_status() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// How many events a day has.
+pub fn events_on(y: i32, m: u8, d: u8) -> usize {
+    let target = CalDate::new(y, m, d);
+    STORE.lock().map_or(0, |s| s.events.iter().filter(|e| e.date == target).count())
+}
+
 pub fn has_events_on(y: i32, m: u8, d: u8) -> bool {
     let target = CalDate::new(y, m, d);
     STORE

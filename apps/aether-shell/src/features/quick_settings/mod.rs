@@ -3,7 +3,7 @@
 
 mod access;
 mod bluetooth;
-mod brightness;
+pub mod brightness;
 mod ddc;
 mod form;
 pub mod layout;

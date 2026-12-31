@@ -109,16 +109,7 @@ pub(super) fn nt_status(rx: f32, cy: f32, tf: Option<&IDWriteTextFormat>, bg: D2
 
 // Volume from the island, same as Quick Settings; raising from 0 unmutes.
 pub(super) fn nt_vol_set(v: i32) {
-    // A COM copy is held so the EP_VOL borrow does not span the call that triggers the callback.
-    let ep = EP_VOL.borrow().clone();
-    if let Some(ep) = ep {
-        let v = v.clamp(0, 100);
-        let _ = unsafe { ep.SetMasterVolumeLevelScalar(v as f32 / 100.0, std::ptr::null()) };
-        VOL.set(v);
-        if MUTE.get() && v > 0 {
-            let _ = unsafe { ep.SetMute(false, std::ptr::null()) };
-            MUTE.set(false);
-        }
+    if crate::volume::set_level(v) {
         let _ = w12_invalidate(NT_WND.get(), None, false);
     }
 }

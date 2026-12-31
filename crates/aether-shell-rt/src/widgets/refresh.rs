@@ -28,9 +28,19 @@ fn flip_seconds_active() -> bool {
     board.items.iter().any(|p| p.enabled && wg_kind(&p.id) == "flipclock" && p.style.flip_seconds)
 }
 
-/// True when a slim player can be seen: its line moves with the song.
-fn slim_player_seen() -> bool {
-    wg_visible("mini") && WG.board.borrow().items.iter().any(|p| p.enabled && wg_kind(&p.id) == "mini" && p.style.design == 1)
+/// The widgets on screen that show the song; `moving` = only those with something that moves with it.
+fn players_seen(moving: bool) -> impl Iterator<Item = &'static str> {
+    let with_song = |p: &aether_widget_sdk::WidgetPlacement| match (wg_kind(&p.id), p.style.design) {
+        ("mini", d) => Some("mini").filter(|_| !moving || matches!(d, 1 | 2)),
+        ("network", 2) => Some("network"),
+        ("timer", 1) => Some("timer"),
+        _ => None,
+    };
+    let mut out = [None; 3];
+    WG.board.borrow().items.iter().filter(|p| p.enabled).filter_map(with_song).for_each(|id| {
+        out[match id { "mini" => 0, "network" => 1, _ => 2 }] = Some(id);
+    });
+    out.into_iter().flatten().filter(|id| wg_visible(id))
 }
 
 /// The calls of `crate::hooks` that the widgets answer. `aetherisland.exe` never names this, so the linker leaves all
@@ -49,7 +59,7 @@ pub(super) fn second_timer() {
     let media_playing = MEDIA.borrow().status == 4;
     let want = !crate::away::now() && (wg_visible("analog")
         || flip_seconds_active()
-        || (media_playing && (wg_visible("media") || slim_player_seen() || crate::hooks::bar_live(crate::bar_plan::Part::Music)))
+        || (media_playing && (wg_visible("media") || players_seen(true).next().is_some() || crate::hooks::bar_live(crate::bar_plan::Part::Music)))
         || (crate::hooks::focus_view().0 == 1 && (wg_visible("timer") || crate::hooks::bar_live(crate::bar_plan::Part::Timer))));
     if want != ON.replace(want) {
         if want {
@@ -153,9 +163,7 @@ pub fn widgets_on_second() {
     }
     if MEDIA.borrow().status == 4 {
         invalidate_widget_by_id("media");
-        if slim_player_seen() {
-            invalidate_widget_by_id("mini");
-        }
+        players_seen(true).for_each(invalidate_widget_by_id);
         // Without time and line nothing on it moves.
         if crate::hooks::bar_live(crate::bar_plan::Part::Music) && (look_on(Look::SongTime) || look_on(Look::SongLine)) {
             bar_widget_repaint(IT_MUSIC);
@@ -170,10 +178,11 @@ pub fn widgets_on_second() {
 /// Another song, or it stopped or went on. In the shell the taskbar draws all cards again.
 pub(crate) fn widgets_on_media() {
     invalidate_widget_by_id("media");
-    invalidate_widget_by_id("mini");
+    players_seen(false).for_each(invalidate_widget_by_id);
 }
 
 /// The volume changed.
 pub fn widgets_on_volume() {
     invalidate_widget_by_id("sound");
+    invalidate_widget_by_id("toggles");
 }

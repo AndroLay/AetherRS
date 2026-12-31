@@ -229,6 +229,7 @@ pub(super) fn feeds_deliver() {
             invalidate_widget_by_id(f.widget());
             if f == Feed::Weather {
                 invalidate_widget_by_id("clock");
+                invalidate_widget_by_id("today");
             }
             if f == Feed::Weather && crate::prefs::BAR_WEATHER.get() {
                 bar_widget_repaint(crate::bar::IT_WEATHER);

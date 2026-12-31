@@ -111,6 +111,7 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
             let _ = crate::lang::AppendMenuW(co_m, chk(st.corners == WidgetCorners::Sharp), 30, w!("Sharp (8 px)"));
             let _ = crate::lang::AppendMenuW(co_m, chk(st.corners == WidgetCorners::Rounded), 31, w!("Rounded (18 px)"));
             let _ = crate::lang::AppendMenuW(co_m, chk(st.corners == WidgetCorners::Soft), 32, w!("Soft (26 px)"));
+            let _ = crate::lang::AppendMenuW(co_m, chk(st.corners == WidgetCorners::Medium), 33, w!("Medium (14 px)"));
             let _ = crate::lang::AppendMenuW(m, MF_POPUP, co_m.0 as usize, w!("Corners"));
         }
         // Accent color submenu (presets + custom Windows color picker)
@@ -214,10 +215,11 @@ pub fn wg_menu(h: HWND, pi: i32, pt: POINT) {
             WG.board.borrow_mut().ensure(&id, true).style.opacity = op;
             style_changed = true;
         }
-        30..=32 => {
+        30..=33 => {
             let co = match cmd {
                 30 => WidgetCorners::Sharp,
                 32 => WidgetCorners::Soft,
+                33 => WidgetCorners::Medium,
                 _ => WidgetCorners::Rounded,
             };
             WG.board.borrow_mut().ensure(&id, true).style.corners = co;

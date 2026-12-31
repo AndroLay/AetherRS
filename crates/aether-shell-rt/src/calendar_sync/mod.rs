@@ -34,7 +34,7 @@ pub use aether_shell_core::agenda::cal_oauth::{CalProvider, ConnectedProviders};
 pub use edit::{can_change, day_typed, edit_event, time_typed};
 pub use files::{calendars_file_path, ensure_calendars_file, ensure_oauth_config_file, CALENDARS_TEMPLATE};
 pub use store::{
-    auth_status, events_for_day, feed_count, has_events_on, next_imminent, remind, save_looked, upcoming_list,
+    auth_status, events_for_day, feed_count, events_on, has_events_on, next_imminent, remind, save_looked, upcoming_list,
 };
 pub use sync::{heard, init_and_sync, load_cached, load_cached_in, sign_in_async, sign_out_all, sync_async};
 use store::Store;

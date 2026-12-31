@@ -24,7 +24,7 @@ use super::moving::wg_is_edit_mode;
 use super::state::WG;
 
 /// Format seconds as `m:ss` or `h:mm:ss` for long videos/tracks.
-fn wg_fmt_dur(sec: i32) -> String {
+pub(super) fn wg_fmt_dur(sec: i32) -> String {
     let s = sec.max(0);
     if s >= 3600 {
         format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
@@ -35,10 +35,10 @@ fn wg_fmt_dur(sec: i32) -> String {
 
 /// What plays, and how far it is now.
 pub(super) struct Song {
-    title: String,
-    artist: String,
+    pub(super) title: String,
+    pub(super) artist: String,
     /// 4 = it plays.
-    status: i32,
+    pub(super) status: i32,
     pub(super) pos_ms: i64,
     /// Length in seconds; 0 = not known.
     pub(super) dur_s: i32,
@@ -65,16 +65,21 @@ pub(super) fn song_now() -> Song {
 
 /// A slim player shows nothing at all: nothing plays, its owner wants it so, and the desktop isn't being arranged.
 pub(super) fn slim_hidden(id: &str, st: WidgetStyle) -> bool {
-    st.hide_idle && st.design == 1 && wg_kind(id) == "mini" && !wg_is_edit_mode() && MEDIA.borrow().title[0] == 0
+    st.hide_idle && st.design != 0 && wg_kind(id) == "mini" && !wg_is_edit_mode() && MEDIA.borrow().title[0] == 0
+}
+
+/// What plays, or an example for the library.
+pub(super) fn shown_song(c: &Cx) -> Song {
+    if c.preview {
+        Song { title: "Ambient-Chillout.mp3".into(), artist: "Ambient Chill".into(), status: 4, pos_ms: 134_000, dur_s: 285 }
+    } else {
+        song_now()
+    }
 }
 
 /// Title, three buttons and a thin line for how far the song is. Fainter while nothing plays.
 pub(super) fn x_mini_slim(c: &mut Cx) {
-    let song = if c.preview {
-        Song { title: "Song title".into(), artist: "Artist".into(), status: 4, pos_ms: 74_000, dur_s: 210 }
-    } else {
-        song_now()
-    };
+    let song = shown_song(c);
     let has = !song.title.is_empty();
     let dim = if has { 1.0 } else { 0.50 };
     let r = c.wd() - 14.0;
@@ -82,8 +87,8 @@ pub(super) fn x_mini_slim(c: &mut Cx) {
     let left = r - 104.0;
     if has {
         let keep = crate::lang::keep;
-        c.t(if c.preview { &song.title } else { keep(&song.title) }, 13.5, SEMI, Al::L, [14.0, 8.0, left, 28.0], ink);
-        c.t(if c.preview { &song.artist } else { keep(&song.artist) }, 11.0, REG, Al::L, [14.0, 27.0, left, 43.0], sub);
+        c.t(keep(&song.title), 13.5, SEMI, Al::L, [14.0, 8.0, left, 28.0], ink);
+        c.t(keep(&song.artist), 11.0, REG, Al::L, [14.0, 27.0, left, 43.0], sub);
     } else {
         c.t("Not playing", 13.5, SEMI, Al::L, [14.0, 16.0, left, 36.0], ink);
     }
@@ -313,16 +318,47 @@ fn dark_now() -> bool {
     crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0)
 }
 
-pub(super) fn x_toggles(c: &mut Cx) {
-    let wifi = RAD_WIFI.get() == 1 || (RAD_WIFI.get() < 0 && matches!(NET.get(), NET_WIFI | NET_BOTH));
-    let ssid = SSID.borrow().clone();
-    let onoff = |b: bool| if b { "On".to_string() } else { "Off".to_string() };
-    let tiles: [(&str, u16, bool, String, u32, &str); 4] = [
-        ("Wi-Fi", 0xE701, wifi, if wifi && !ssid.is_empty() { ssid } else { onoff(wifi) }, BLUE, "wx:tog:wifi"),
-        ("Bluetooth", 0xE702, crate::hooks::rad_bt_get() == 1, onoff(crate::hooks::rad_bt_get() == 1), BLUE, "wx:tog:bt"),
-        ("Night light", 0xE708, crate::nightlight::is_on(), onoff(crate::nightlight::is_on()), ORANGE, "wx:tog:night"),
-        ("Dark mode", 0xE793, dark_now(), onoff(dark_now()), VIOLET, "wx:tog:dark"),
-    ];
+/// Something that is on or off.
+pub(super) struct Switch {
+    pub(super) name: &'static str,
+    pub(super) sign: u16,
+    pub(super) on: bool,
+    /// The name of the network, or "On" and "Off".
+    pub(super) state: String,
+    tint: u32,
+    pub(super) act: &'static str,
+}
+
+fn switch(name: &'static str, sign: u16, on: bool, state: String, tint: u32, act: &'static str) -> Switch {
+    let state = if on && !state.is_empty() { state } else { (if on { "On" } else { "Off" }).to_string() };
+    Switch { name, sign, on, state, tint, act }
+}
+
+/// How much the PC may use, as Windows calls it.
+fn power_mode() -> &'static str {
+    let name = if crate::battery::CHARGING.get() { "ActiveOverlayAcPowerScheme" } else { "ActiveOverlayDcPowerScheme" };
+    let mode = crate::reg::get_string_lm(r"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes", name).unwrap_or_default();
+    match mode.get(..8) {
+        Some("961cc777") => "Efficient",
+        Some("ded574b5") => "Fast",
+        _ => "Balanced",
+    }
+}
+
+/// What makes the desktop quieter.
+pub(super) fn calm_switches(c: &Cx) -> [Switch; 4] {
+    let night = c.preview || crate::nightlight::is_on();
+    [
+        switch("Night light", 0xE708, night, String::new(), ORANGE, "wx:tog:night"),
+        Switch { name: "Power", sign: 0xE945, on: false, state: power_mode().into(), tint: BLUE, act: "open:ms-settings:powersleep" },
+        switch("Do Not Disturb", 0xE7ED, !c.preview && crate::hooks::dnd_is_on(), String::new(), VIOLET, "wx:tog:dnd"),
+        switch("Focus", 0xE823, !c.preview && crate::hooks::focus_view().0 == 1, String::new(), TEAL, "wx:pm"),
+    ]
+}
+
+fn switches(c: &Cx) -> [Switch; 4] {
+    let wifi = c.preview || RAD_WIFI.get() == 1 || (RAD_WIFI.get() < 0 && matches!(NET.get(), NET_WIFI | NET_BOTH));
+    let ssid = if c.preview { String::new() } else { SSID.borrow().clone() };
     // The first look at the radios; the answer repaints the widget. Not again for a minute when there is none.
     static ASKED: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
     let now = tick_now();
@@ -330,16 +366,25 @@ pub(super) fn x_toggles(c: &mut Cx) {
         ASKED.set(now + 60_000);
         crate::hooks::rad_start(0, false);
     }
+    [
+        switch("Wi-Fi", 0xE701, wifi, ssid, BLUE, "wx:tog:wifi"),
+        switch("Bluetooth", 0xE702, c.preview || crate::hooks::rad_bt_get() == 1, String::new(), BLUE, "wx:tog:bt"),
+        switch("Night light", 0xE708, !c.preview && crate::nightlight::is_on(), String::new(), ORANGE, "wx:tog:night"),
+        switch("Dark mode", 0xE793, dark_now(), String::new(), VIOLET, "wx:tog:dark"),
+    ]
+}
+
+pub(super) fn x_toggles(c: &mut Cx) {
     let (tw, th) = ((c.wd() - 36.0) / 2.0, 57.0);
-    for (i, (name, g, on, sub, tint, act)) in tiles.into_iter().enumerate() {
+    for (i, Switch { name, sign, on, state, tint, act }) in switches(c).into_iter().enumerate() {
         let (l, t) = (13.0 + (i % 2) as f32 * (tw + 10.0), 13.0 + (i / 2) as f32 * (th + 10.0));
         let r = rf(sf(l), sf(t), sf(l + tw), sf(t + th));
         fill_rr(r.left, r.top, r.right, r.bottom, sf(14.0), fade(c.pal.text, 0.08), 1.0);
         let (x, y) = (sf(l + 26.0), sf(t + th / 2.0));
         disc(x, y, sf(16.0), if on { c.tint(tint) } else { fade(c.pal.text, 0.14) });
-        glyph(g, TF_GLYPH.borrow().as_ref(), x, y, sf(11.0), if on { col(0xFFFFFF) } else { c.pal.text }, 1.0);
+        glyph(sign, TF_GLYPH.borrow().as_ref(), x, y, sf(11.0), if on { col(0xFFFFFF) } else { c.pal.text }, 1.0);
         c.t(name, 12.0, SEMI, Al::L, [l + 50.0, t + 11.0, l + tw - 6.0, t + 29.0], c.pal.text);
-        c.t(&sub, 10.5, REG, Al::L, [l + 50.0, t + 28.0, l + tw - 6.0, t + 44.0], c.pal.sub);
+        c.t(&state, 10.5, REG, Al::L, [l + 50.0, t + 28.0, l + tw - 6.0, t + 44.0], c.pal.sub);
         c.hit(r, act);
     }
 }

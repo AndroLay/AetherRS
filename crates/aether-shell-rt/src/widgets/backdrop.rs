@@ -1,7 +1,7 @@
 //! What is below a widget: glass, colour, border, shadow.
 
 use aether_widget_sdk::{WidgetStyle, WidgetSurface};
-use crate::drawing::{BR, D2D, RT, fill_rr, rf, rgba, round_ends, set_color};
+use crate::drawing::{BR, D2D, RT, fill_rr, stroke_rr, rf, rgba, round_ends, set_color};
 use crate::mica::{mica_fill, surface};
 use crate::prelude::*;
 use crate::theme::{LIGHT, PALETTE, Palette};
@@ -105,7 +105,36 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
         return;
     }
     let (pal, _) = widget_palette(wg_slot_idx(pi).max(0) as usize, st);
-    let (acc, _) = widget_accent_colors(st, &pal);
+    draw_card(st, &pal, [fw, fh], rad, hovered);
+    let acc = widget_accent_colors(st, &pal).0;
+    if wg_is_edit_mode() {
+        let selected = wg_id_for_pill(pi).is_some_and(|id| WG.studio.borrow().selected.as_deref() == Some(id.as_str()));
+        // Keep every widget's surface 100% visually accurate (no color tint overlay); only show a crisp
+        // selection outline when the user hovers or actively selects/interacts with this widget.
+        if selected || hovered {
+            if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
+                let stroke_a = if selected { 0.96 } else { 0.72 };
+                let stroke_w = if selected { sf(2.4).max(2.0) } else { sf(1.6).max(1.2) };
+                set_color(D2D1_COLOR_F { r: acc.r, g: acc.g, b: acc.b, a: stroke_a }, 1.0);
+                let ins = stroke_w * 0.5;
+                let rr = if rad > ins { rad - ins } else { 0.0 };
+                unsafe {
+                    rt.DrawRoundedRectangle(
+                        &wg_rrect(ins, ins, fw - ins, fh - ins, rr),
+                        br,
+                        stroke_w,
+                        None::<&ID2D1StrokeStyle>,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The card behind a widget with the style `st`, `size` wide and high.
+pub(super) fn draw_card(st: WidgetStyle, pal: &Palette, size: [f32; 2], rad: f32, hovered: bool) {
+    let [fw, fh] = size;
+    let (acc, _) = widget_accent_colors(st, pal);
     let border_col = if let Some(rgb) = st.border_rgb {
         rgb_to_d2d(rgb, 0.85)
     } else if st.accent_rgb.is_some() {
@@ -193,32 +222,15 @@ pub fn widget_draw_backdrop(pi: i32, fw: f32, fh: f32, rad: f32, hovered: bool) 
             }
         }
     }
+    if let Some(k) = st.border_rgb.filter(|_| st.border) {
+        // A colour somebody chose is there to be seen.
+        let t = sf(1.2);
+        stroke_rr(t / 2.0, t / 2.0, fw - t / 2.0, fh - t / 2.0, (rad - t / 2.0).max(0.0), rgb_to_d2d(k, 0.9), 1.0, t);
+    }
     // Subtle top specular highlight rim across Glass/Tinted/Solid cards for cohesive v0.8.0 polish.
     if st.surface != WidgetSurface::Transparent && st.border {
         let spec_a = if LIGHT.get() { 0.55 } else { 0.12 };
         let ins = (rad * 0.55).clamp(sf(8.0), (fw * 0.25).max(sf(8.0)));
         fill_rr(ins, sf(1.0), fw - ins, sf(2.0), sf(0.5), rgba(255, 255, 255, spec_a), 1.0);
-    }
-    if wg_is_edit_mode() {
-        let selected = wg_id_for_pill(pi).is_some_and(|id| WG.studio.borrow().selected.as_deref() == Some(id.as_str()));
-        // Keep every widget's surface 100% visually accurate (no color tint overlay); only show a crisp
-        // selection outline when the user hovers or actively selects/interacts with this widget.
-        if selected || hovered {
-            if let (Some(rt), Some(br)) = (RT.borrow().as_ref(), BR.borrow().as_ref()) {
-                let stroke_a = if selected { 0.96 } else { 0.72 };
-                let stroke_w = if selected { sf(2.4).max(2.0) } else { sf(1.6).max(1.2) };
-                set_color(D2D1_COLOR_F { r: acc.r, g: acc.g, b: acc.b, a: stroke_a }, 1.0);
-                let ins = stroke_w * 0.5;
-                let rr = if rad > ins { rad - ins } else { 0.0 };
-                unsafe {
-                    rt.DrawRoundedRectangle(
-                        &wg_rrect(ins, ins, fw - ins, fh - ins, rr),
-                        br,
-                        stroke_w,
-                        None::<&ID2D1StrokeStyle>,
-                    );
-                }
-            }
-        }
     }
 }

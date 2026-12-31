@@ -55,7 +55,7 @@ fn dispatch_action(action: &str) -> bool {
     if let Some(a) = action.strip_prefix("wx:") {
         let done = wx_action(a);
         widgets_visibility();
-        for id in ["timer", "todo", "toggles", "sound"] {
+        for id in ["timer", "todo", "agenda", "toggles", "sound"] {
             invalidate_widget_by_id(id);
         }
         return done;
@@ -82,6 +82,9 @@ fn dispatch_action(action: &str) -> bool {
             "settings" => crate::hooks::open_aether_settings(Some("--page=home")),
             "snip" => {
                 open_own("aethersnip.exe", &[]);
+            }
+            "notepad" => {
+                open_own("aethernotepad.exe", &[]);
             }
             "clock" => {
                 open_own("aetherclock.exe", &[]);
@@ -210,11 +213,20 @@ fn wx_action(a: &str) -> bool {
         "pmreset" => crate::hooks::focus_reset(),
         "vol" => {
             use windows::Win32::System::SystemServices::{APPCOMMAND_VOLUME_DOWN, APPCOMMAND_VOLUME_UP};
+            if let Some(v) = rest.strip_prefix("to:").and_then(|v| v.parse().ok()) {
+                crate::volume::set_level(v);
+                return true;
+            }
             let up = rest == "up";
             if FLY.get().0.is_null() {
                 send_keys(if up { 0xAF } else { 0xAE }, 0, 0); // standalone host: no shell to ask
             } else {
                 crate::hooks::vol_key_post(if up { APPCOMMAND_VOLUME_UP.0 } else { APPCOMMAND_VOLUME_DOWN.0 });
+            }
+        }
+        "light" => {
+            if let Some(v) = rest.strip_prefix("to:").and_then(|v| v.parse().ok()) {
+                crate::hooks::light(Some(v));
             }
         }
         "mute" => crate::hooks::toggle_mute(),
@@ -279,6 +291,7 @@ fn wx_action(a: &str) -> bool {
             "night" => {
                 crate::nightlight::toggle();
             }
+            "dnd" => aether_shell_core::quick::switches::dnd_set(!crate::hooks::dnd_is_on()),
             "dark" => {
                 crate::hooks::toggle_dark();
             }

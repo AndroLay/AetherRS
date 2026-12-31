@@ -6,7 +6,7 @@ use crate::bar::{MAXPILLS, MAX_WIDGET_SLOTS, P_CAL, P_SYS, P_WG_EXT, WG_SCALE};
 use crate::session::DIR;
 use super::feeds::{Feed, feed_refresh};
 use super::history::wg_kind;
-use super::place::wg_visible;
+use super::place::{shown_scale, wg_visible};
 use super::refresh::invalidate_widget_by_id;
 use super::state::WG;
 
@@ -113,7 +113,7 @@ fn sync_scales_from_board() {
     for slot in 0..MAX_WIDGET_SLOTS {
         if let Some(id) = ids[slot].as_deref() {
             if let Some(p) = board.get(id) {
-                sc[slot] = WidgetBoard::clamp_scale(p.scale);
+                sc[slot] = shown_scale(p);
             }
         }
     }

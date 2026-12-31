@@ -21,6 +21,7 @@ const HORIZON: Preset = Preset {
     about: "Full bottom taskbar & balanced cards",
     values: &[
         ("shell", "theme", "system"),
+        ("shell", "accent", "5BC8F5"),
         ("shell", "mode", "2"),
         ("shell", "searchform", "1"),
         ("shell", "barweather", "1"),
@@ -34,15 +35,13 @@ const HORIZON: Preset = Preset {
         ("files", "surface", "mica"),
     ],
     widgets: &[
-        ("clock", "left top 24 20", "design=1 weather=1 surface=transparent border=0 shadow=0"),
-        ("agenda", "right top 24 20", ""),
-        ("cpu", "left bottom 24 190", "size=small"),
-        ("memory", "left bottom 190 190", "size=small"),
-        ("storage", "left bottom 24 24", "size=small"),
-        ("batteryring", "left bottom 190 24", ""),
-        ("todo", "right top 24 250", "size=medium"),
-        ("network", "right bottom 24 102", "design=1"),
-        ("mini", "right bottom 24 24", "design=1 hide_idle=1"),
+        ("clock", "left top 68 118", "design=2 surface=transparent border=0 shadow=0"),
+        ("agenda", "right top 23 118", "design=1 corners=medium"),
+        ("network", "right top 23 430", "design=2 corners=medium"),
+        ("cpu", "left top 75 458", "design=2 corners=medium"),
+        ("memory", "left top 267 458", "design=1 corners=medium"),
+        ("storage", "left top 75 594", "design=1 corners=medium"),
+        ("batteryring", "left top 267 594", "design=1 corners=medium"),
     ],
 };
 
@@ -51,7 +50,7 @@ const MIST: Preset = Preset {
     about: "Top bar, floating dock & airy glass",
     values: &[
         ("shell", "theme", "system"),
-        ("shell", "accent", "2563EB"),
+        ("shell", "accent", "5BC8F5"),
         ("shell", "mode", "3"),
         ("shell", "barcorners", "88"),
         ("shell", "corners", "80"),
@@ -65,11 +64,11 @@ const MIST: Preset = Preset {
         ("files", "opacity", "86"),
     ],
     widgets: &[
-        ("today", "left top 24 20", "design=1 surface=transparent border=0 shadow=0"),
-        ("calendar", "right top 24 20", "design=1"),
-        ("system", "left top 24 186", "design=1 surface=transparent border=0 shadow=0"),
-        ("todo", "right bottom 24 102", "size=medium"),
-        ("mini", "right bottom 24 24", "design=1 hide_idle=1"),
+        ("today", "left top 110 145", "design=2 letters=narrow surface=transparent border=0 shadow=0"),
+        ("calendar", "right top 114 106", "design=2 corners=medium"),
+        ("system", "left top 110 448", "design=4 surface=transparent border=0 shadow=0"),
+        ("todo", "right top 114 419", "design=1 corners=medium"),
+        ("mini", "right top 114 592", "design=2 corners=medium"),
     ],
 };
 
@@ -78,7 +77,7 @@ const STRATOS: Preset = Preset {
     about: "Dual floating panels & live telemetry",
     values: &[
         ("shell", "theme", "system"),
-        ("shell", "accent", "0EA5E9"),
+        ("shell", "accent", "5BC8F5"),
         ("shell", "mode", "3"),
         ("shell", "topgap", "8"),
         ("shell", "bardist", "8"),
@@ -95,14 +94,13 @@ const STRATOS: Preset = Preset {
         ("files", "surface", "mica"),
     ],
     widgets: &[
-        ("clock", "center top 0 20", "design=1 surface=transparent border=0 shadow=0"),
-        ("cpu", "left top 24 20", "design=1"),
-        ("calendar", "right top 24 20", "design=1"),
-        ("network", "left top 24 182", "design=1"),
-        ("toggles", "right bottom 24 24", ""),
-        ("memory", "left top 24 344", "size=small"),
-        ("storage", "left top 190 344", "size=small"),
-        ("mini", "center top 0 190", "design=1 hide_idle=1"),
+        ("clock", "center top 0 160", "design=3 surface=transparent border=0 shadow=0"),
+        ("cpu", "left top 23 110", "design=3 corners=medium"),
+        ("calendar", "right top 23 110", "design=3 corners=medium"),
+        ("network", "left top 23 323", "design=3 corners=medium"),
+        ("toggles", "right top 23 480", "design=1 corners=medium"),
+        ("memory", "left top 23 523", "design=2 corners=medium"),
+        ("mini", "center top 0 442", "design=3 corners=medium"),
     ],
 };
 
@@ -111,7 +109,7 @@ const DUSK: Preset = Preset {
     about: "Left vertical dock & calm focus",
     values: &[
         ("shell", "theme", "system"),
-        ("shell", "accent", "6D5BD0"),
+        ("shell", "accent", "5BC8F5"),
         ("shell", "mode", "3"),
         ("shell", "dockside", "1"),
         ("shell", "topsize", "90"),
@@ -126,11 +124,10 @@ const DUSK: Preset = Preset {
         ("files", "surface", "mica"),
     ],
     widgets: &[
-        ("clock", "center top 0 48", "design=1 surface=transparent border=0 shadow=0"),
-        ("system", "center top 0 214", "design=3 surface=transparent border=0 shadow=0"),
-        ("todo", "right top 24 186", "size=medium"),
-        ("timer", "right top 24 20", ""),
-        ("mini", "right top 190 20", ""),
+        ("clock", "center top 0 278", "design=4 surface=transparent border=0 shadow=0"),
+        ("system", "center top 0 482", "design=5 surface=transparent border=0 shadow=0"),
+        ("todo", "right top 19 420", "design=2 corners=medium"),
+        ("timer", "right top 19 234", "design=1 corners=medium"),
     ],
 };
 
@@ -139,7 +136,7 @@ const AURORA: Preset = Preset {
     about: "Segmented top pills & command bar",
     values: &[
         ("shell", "theme", "system"),
-        ("shell", "accent", "06B6D4"),
+        ("shell", "accent", "1EE5F0"),
         ("shell", "mode", "3"),
         ("shell", "topgap", "6"),
         ("shell", "topgroups", "1"),
@@ -161,13 +158,14 @@ const AURORA: Preset = Preset {
         ("files", "surface", "mica"),
     ],
     widgets: &[
-        ("clock", "left top 24 20", "design=1 weather=1 surface=transparent border=0 shadow=0"),
-        ("calendar", "right top 24 20", "corners=sharp border_color=06B6D4"),
-        ("cpu", "left top 24 190", "design=1 corners=sharp border_color=06B6D4"),
-        ("network", "right top 24 266", "design=1 corners=sharp border_color=06B6D4"),
-        ("topapps", "right top 24 428", "corners=sharp border_color=06B6D4"),
-        ("memory", "left top 24 352", "size=small corners=sharp border_color=06B6D4"),
-        ("storage", "left top 190 352", "size=small corners=sharp border_color=06B6D4"),
+        ("clock", "left top 104 172", "design=5 letters=mono surface=transparent border=0 shadow=0"),
+        ("calendar", "right top 420 182", "design=4 letters=mono corners=medium border_color=4A67B5"),
+        ("system", "left top 110 415", "design=6 letters=mono corners=medium border_color=4A67B5"),
+        ("network", "right top 110 182", "design=4 letters=mono corners=medium border_color=4A67B5"),
+        ("todo", "left top 420 415", "design=1 box=291x181 letters=mono corners=medium border_color=4A67B5"),
+        ("topapps", "right top 110 415", "design=1 letters=mono corners=medium border_color=4A67B5"),
+        ("search", "center bottom 0 71", "design=1 letters=mono corners=medium border_color=1EE5F0"),
+        ("shortcuts", "center bottom 0 30", "design=1 letters=mono surface=transparent border=0 shadow=0"),
     ],
 };
 
@@ -185,7 +183,7 @@ impl Preset {
             .map(|id| format!("[widget:{id}]\nenabled=0\n"))
             .collect();
         for &(id, at, more) in self.widgets {
-            let (id, more) = if id == "batteryring" && !battery { ("gpu", "size=small") } else { (id, more) };
+            let (id, more) = if id == "batteryring" && !battery { ("gpu", more) } else { (id, more) };
             out += &format!("[widget:{id}]\nenabled=1\nat={at}\n");
             for line in more.split_whitespace() {
                 out += line;

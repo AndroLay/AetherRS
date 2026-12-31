@@ -167,6 +167,23 @@ pub fn vol_glyph() -> u16 {
 }
 
 pub static DEV_ENUM: SyncCell<RefCell<Option<IMMDeviceEnumerator>>> = SyncCell::new(RefCell::new(None));
+/// Sets the volume (0..100); raising it from 0 ends the muting. False = there is no device to ask.
+pub fn set_level(v: i32) -> bool {
+    // A copy, so that nothing is borrowed during the call, which tells us about the change.
+    let ep = EP_VOL.borrow().clone();
+    let Some(ep) = ep else { return false };
+    let v = v.clamp(0, 100);
+    // SAFETY: a COM object owned here; no event context.
+    let _ = unsafe { ep.SetMasterVolumeLevelScalar(v as f32 / 100.0, std::ptr::null()) };
+    VOL.set(v);
+    if MUTE.get() && v > 0 {
+        // SAFETY: as above.
+        let _ = unsafe { ep.SetMute(false, std::ptr::null()) };
+        MUTE.set(false);
+    }
+    true
+}
+
 pub static EP_VOL: SyncCell<RefCell<Option<IAudioEndpointVolume>>> = SyncCell::new(RefCell::new(None));
 pub static VOL: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(-1));
 pub static MUTE: SyncCell<Cell<bool>> = SyncCell::new(Cell::new(false));

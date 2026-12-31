@@ -36,7 +36,7 @@ impl Cores {
 
 /// Looks once, when a widget on the screen shows the cores.
 pub(super) fn cores_sample() {
-    let shown = WG.board.borrow().items.iter().any(|p| p.style.design == 1 && wg_kind(&p.id) == "cpu");
+    let shown = WG.board.borrow().items.iter().any(|p| matches!(p.style.design, 1 | 3) && wg_kind(&p.id) == "cpu");
     if shown && wg_visible("cpu") {
         let n = std::thread::available_parallelism().map_or(1, |n| n.get());
         WG.cores.borrow_mut().add(aether_core::procs::core_times(n));
@@ -44,8 +44,14 @@ pub(super) fn cores_sample() {
 }
 
 /// The heights of the bars: at most `BARS`.
-fn bars(load: &[f32]) -> impl ExactSizeIterator<Item = f32> + '_ {
+pub(super) fn bars(load: &[f32]) -> impl ExactSizeIterator<Item = f32> + '_ {
     load.chunks(load.len().div_ceil(BARS).max(1)).map(|c| c.iter().sum::<f32>() / c.len() as f32)
+}
+
+/// The load of every core for a widget that draws them.
+pub(super) fn cores_now(c: &mut Cx, draw: impl FnOnce(&mut Cx, &[f32])) {
+    let load = if c.preview { vec![0.17, 0.12, 0.13, 0.20, 0.09, 0.12, 0.10, 0.08] } else { WG.cores.borrow().load.clone() };
+    draw(c, &load);
 }
 
 pub(super) fn x_cores(c: &mut Cx) {

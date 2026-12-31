@@ -82,7 +82,10 @@ pub(super) fn widget_draw_id(id: &str, slot: usize, style: WidgetStyle, w: f32, 
     if id == "system" && !cx.preview {
         super::samples::system_drawn(style.design == 0);
     }
-    if draw_design(id, &mut cx) || draw_extra(id, &mut cx) {
+    WG.letters.set(style.letters);
+    let done = draw_design(id, &mut cx) || draw_extra(id, &mut cx);
+    WG.letters.set(0);
+    if done {
         WG.hits.borrow_mut()[slot] = cx.hits;
         WG.background_acts.borrow_mut()[slot] = cx.bg;
         return;

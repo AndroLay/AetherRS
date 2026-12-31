@@ -55,7 +55,7 @@ pub(super) fn cal_month() -> (i32, i32) {
     (t.div_euclid(12), t.rem_euclid(12) + 1)
 }
 
-fn days_in(y: i32, m: i32) -> i32 {
+pub(super) fn days_in(y: i32, m: i32) -> i32 {
     match m {
         2 => {
             if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
@@ -69,7 +69,7 @@ fn days_in(y: i32, m: i32) -> i32 {
     }
 }
 
-fn first_dow(y: i32, m: i32) -> i32 {
+pub(super) fn first_dow(y: i32, m: i32) -> i32 {
     let st = SYSTEMTIME {
         wYear: y as u16,
         wMonth: m as u16,

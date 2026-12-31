@@ -200,6 +200,8 @@ impl WidgetSurface {
 pub enum WidgetCorners {
     /// Crisp architectural corners (`8` DIPs).
     Sharp,
+    /// Calm corners of a denser desktop (`14` DIPs).
+    Medium,
     /// Balanced modern corners (`18` DIPs, default).
     Rounded,
     /// Soft pill-like corners (`26` DIPs).
@@ -210,6 +212,7 @@ impl WidgetCorners {
     pub fn radius_dips(self) -> f32 {
         match self {
             Self::Sharp => 8.0,
+            Self::Medium => 14.0,
             Self::Rounded => 18.0,
             Self::Soft => 26.0,
         }
@@ -218,6 +221,7 @@ impl WidgetCorners {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Sharp => "sharp",
+            Self::Medium => "medium",
             Self::Rounded => "rounded",
             Self::Soft => "soft",
         }
@@ -226,6 +230,7 @@ impl WidgetCorners {
     pub fn label(self) -> &'static str {
         match self {
             Self::Sharp => "Sharp (8 px)",
+            Self::Medium => "Medium (14 px)",
             Self::Rounded => "Rounded (18 px)",
             Self::Soft => "Soft (26 px)",
         }
@@ -234,6 +239,7 @@ impl WidgetCorners {
     pub fn parse(s: &str) -> Self {
         match s.trim().to_ascii_lowercase().as_str() {
             "sharp" | "square" | "small" => Self::Sharp,
+            "medium" => Self::Medium,
             "soft" | "pill" | "large" => Self::Soft,
             _ => Self::Rounded,
         }
@@ -259,6 +265,8 @@ pub struct WidgetStyle {
     pub border_rgb: Option<u32>,
     /// Relative text size percentage (`80..=130`, default `100`).
     pub font_scale: u8,
+    /// Letters of the widget: `0` = the usual ones, `1` = narrow, `2` = all of the same width.
+    pub letters: u8,
     /// Show subtle border stroke around the widget card.
     pub border: bool,
     /// Show subtle drop shadow under the widget card.
@@ -290,6 +298,7 @@ impl Default for WidgetStyle {
             text_rgb: None,
             border_rgb: None,
             font_scale: 100,
+            letters: 0,
             border: true,
             shadow: true,
             flip_seconds: false,
@@ -304,6 +313,9 @@ impl Default for WidgetStyle {
 }
 
 impl WidgetStyle {
+    /// Names of `letters` in `widgets.ini`.
+    pub const LETTERS: [&str; 3] = ["usual", "narrow", "mono"];
+
     pub fn clamped_opacity(self) -> u8 {
         self.opacity.clamp(30, 100)
     }
@@ -682,6 +694,8 @@ pub struct WidgetPlacement {
     pub scale: f32,
     /// Card size chosen by the user: 0 = the widget's own, 1 = small, 2 = medium, 3 = large.
     pub size: u8,
+    /// Width and height in DIP that a ready-made layout gives it, on a screen of 1440 x 810. None = the size of its kind.
+    pub room: Option<(u16, u16)>,
     pub style: WidgetStyle,
 }
 
@@ -695,6 +709,7 @@ impl WidgetPlacement {
             at: None,
             scale: 1.0,
             size: 0,
+            room: None,
             style: WidgetStyle::default(),
         }
     }
@@ -718,6 +733,11 @@ impl WidgetPlacement {
     /// else when that place is taken.
     pub fn gives_way(&self) -> bool {
         self.at.is_some() && self.x == NO_POS
+    }
+
+    /// Does it grow and shrink with the screen? Only as long as nobody has moved it.
+    pub fn is_fitted(&self) -> bool {
+        self.room.is_some() && self.gives_way()
     }
 
     /// Does it have a place of its own?
@@ -791,9 +811,9 @@ impl WidgetBoard {
         }
     }
 
-    /// Clamp a scale factor to `[0.70, 1.80]` in 5% increments.
+    /// Clamp a scale factor to `[0.70, 1.80]` in whole percents.
     pub fn clamp_scale(sc: f32) -> f32 {
-        ((sc * 20.0).round() / 20.0).clamp(MIN_SCALE, MAX_SCALE)
+        ((sc * 100.0).round() / 100.0).clamp(MIN_SCALE, MAX_SCALE)
     }
 
     /// Snap a coordinate `(x, y)` to the nearest grid point when enabled.
@@ -965,6 +985,11 @@ impl WidgetBoard {
                     }
                 }
                 "size" => p.size = ["", "small", "medium", "large"].iter().position(|n| val.eq_ignore_ascii_case(n)).unwrap_or(0) as u8,
+                "box" => {
+                    let mut n = val.split('x').map(|w| w.trim().parse::<u16>().ok().filter(|n| (24..=1440).contains(n)));
+                    p.room = n.next().flatten().zip(n.next().flatten());
+                }
+                "letters" => p.style.letters = WidgetStyle::LETTERS.iter().position(|n| val.eq_ignore_ascii_case(n)).unwrap_or(0) as u8,
                 "surface" => p.style.surface = WidgetSurface::parse(val),
                 "opacity" => {
                     if let Ok(op) = val.parse::<u8>() {
@@ -1011,7 +1036,7 @@ impl WidgetBoard {
     pub fn format_ini(&self) -> String {
         let mut out = String::with_capacity(512);
         out.push_str("# AetherRS Desktop Widgets Layout & Customization\r\n");
-        out.push_str("# Edit positions, scale (70-180), surface (glass/tinted/solid/transparent), opacity (30-100), corners (sharp/rounded/soft), or accent (#RRGGBB).\r\n\r\n");
+        out.push_str("# Edit positions, scale (70-180), surface (glass/tinted/solid/transparent), opacity (30-100), corners (sharp/medium/rounded/soft), or accent (#RRGGBB).\r\n\r\n");
         out.push_str("[board]\r\n");
         out.push_str(&format!("snap={}\r\n", if self.config.snap_to_grid { 1 } else { 0 }));
         out.push_str(&format!("grid={}\r\n", self.config.grid_size.clamp(8, 64)));
@@ -1031,6 +1056,12 @@ impl WidgetBoard {
             out.push_str(&format!("scale={}\r\n", pct));
             if let Some(n) = [None, Some("small"), Some("medium"), Some("large")].get(p.size as usize).copied().flatten() {
                 out.push_str(&format!("size={n}\r\n"));
+            }
+            if let Some((w, h)) = p.room {
+                out.push_str(&format!("box={w}x{h}\r\n"));
+            }
+            if let Some(name) = WidgetStyle::LETTERS.get(p.style.letters as usize).filter(|_| p.style.letters != 0) {
+                out.push_str(&format!("letters={name}\r\n"));
             }
             out.push_str(&format!("surface={}\r\n", p.style.surface.as_str()));
             out.push_str(&format!("opacity={}\r\n", p.style.clamped_opacity()));

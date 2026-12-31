@@ -5,6 +5,9 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+Ready-made desktops fill the screen: a poster of the time or the date, cards that belong together, and letters of their own
+Widgets have 31 more designs: meters, calendars with the next events, tasks, a card with network and music, sliders for volume and brightness
+Widgets can have narrow letters or letters of one width, and corners of 14 px
 - **Start finds the tools of Windows**: Device Manager, Services, Registry Editor, Event Viewer, Disk Management, and about twenty more, by name or by what they are for. Tools that your edition of Windows does not have are not shown.
 - Start and taskbar: "Change icon" in the menu of a program puts a picture of yours there; Settings, Themes saves all of them as an icon pack.
 - Task View: A virtual desktop can have a wallpaper of its own; right-click its card.

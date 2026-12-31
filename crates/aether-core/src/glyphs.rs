@@ -30,8 +30,13 @@ fn installed(family: PCWSTR) -> bool {
 
 /// A font of Windows whose letters all have the same width: the one of its terminal, or on a PC without it Consolas.
 pub fn mono_font() -> PCWSTR {
+    if has_cascadia() { w!("Cascadia Mono") } else { w!("Consolas") }
+}
+
+/// Is the font of the Windows terminal there?
+pub fn has_cascadia() -> bool {
     static NEW: OnceLock<bool> = OnceLock::new();
-    if *NEW.get_or_init(|| installed(w!("Cascadia Mono"))) { w!("Cascadia Mono") } else { w!("Consolas") }
+    *NEW.get_or_init(|| installed(w!("Cascadia Mono")))
 }
 
 static HAS_FLUENT_ICONS: OnceLock<bool> = OnceLock::new();

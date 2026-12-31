@@ -27,6 +27,7 @@ static SHELL_CALLS: super::hooks::Table = super::hooks::Table {
         winx_menu: crate::features::winx::menu,
         rad_bt_get: crate::features::quick_settings::radio::bluetooth,
         rad_start: crate::features::quick_settings::radio::start,
+        light: crate::features::quick_settings::brightness::from_desktop,
         toggle_dark: || {
             crate::features::quick_settings::note_dark(super::theme_fade::dark_now().0);
             crate::features::quick_settings::toggle_dark();

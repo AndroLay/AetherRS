@@ -94,7 +94,11 @@ fn x_network_small(c: &mut Cx) {
 pub(super) fn speeds(preview: bool) -> (Track, Track) {
     let (rx, tx) = (hist(3), hist(4));
     if preview && rx.len() < 8 {
-        return (Track::made(|i| 9.0e5 + 6.0e5 * (i * 0.35).sin()), Track::made(|i| 2.2e5 + 1.2e5 * (i * 0.5).cos()));
+        return {
+            let bump = |i: f32, at: f32, wide: f32| (-((i - at) / wide).powi(2)).exp();
+            let shape = move |i: f32| 0.12 + 0.05 * (i * 0.55).sin() + 0.42 * bump(i, 14.0, 1.8) + 0.8 * bump(i, 45.0, 2.0) + 0.25 * bump(i, 54.0, 2.2);
+            (Track::made(move |i| 9.0e5 * shape(i)), Track::made(move |i| 6.0e5 * shape(i + 0.5)))
+        };
     }
     (rx, tx)
 }
