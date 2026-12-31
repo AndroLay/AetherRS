@@ -5624,3 +5624,7 @@ Main screen = Layar utama
 Screen {} · {} × {} = Layar {} · {} × {}
 Screen with the pointer = Layar tempat penunjuk
 A screen that isn't connected = Layar yang tidak tersambung
+All screens = Semua layar
+Choose for = Pilih untuk
+A picture for every screen, or for one of them = Satu gambar untuk semua layar, atau untuk salah satunya
+Background of this screen changed = Latar layar ini sudah diganti

@@ -4,6 +4,7 @@
 |---|---|
 | `kinds` | what a page is made of: `Page`, `Item`, the kinds of rows, `Act`, and short functions that write a row |
 | `store` | `settings.ini` with a memory for reading, undo, and telling the shell about a change |
+| `screens` | the screens there are, as choices |
 | `win_bg`, `gallery`, `power`, `privacy`, `quick`, `sys_actions`, `windows`, `clock`, `win_parity` | settings that belong to Windows |
 | `processes`, `startup`, `modules` | which programs of ours run; starting them with Windows; switching parts on and off |
 | `themes`, `spaces`, `start_pic`, `notch_editor` | looks, workspaces, the picture of Start, the look of the notch |

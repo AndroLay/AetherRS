@@ -5624,3 +5624,7 @@ Main screen = 主屏幕
 Screen {} · {} × {} = 屏幕 {} · {} × {}
 Screen with the pointer = 指针所在屏幕
 A screen that isn't connected = 未连接的屏幕
+All screens = 所有屏幕
+Choose for = 应用到
+A picture for every screen, or for one of them = 为所有屏幕或其中一个选择图片
+Background of this screen changed = 已更改此屏幕的背景

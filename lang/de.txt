@@ -5624,3 +5624,7 @@ Main screen = Hauptbildschirm
 Screen {} · {} × {} = Bildschirm {} · {} × {}
 Screen with the pointer = Bildschirm mit dem Zeiger
 A screen that isn't connected = Ein nicht angeschlossener Bildschirm
+All screens = Alle Bildschirme
+Choose for = Auswählen für
+A picture for every screen, or for one of them = Ein Bild für alle Bildschirme oder für einen davon
+Background of this screen changed = Hintergrund dieses Bildschirms geändert

@@ -300,6 +300,7 @@ pub fn set_background(path: &str, img: Option<&Decoded>) -> Result<(), String> {
         out
     };
     let _ = crate::reg::set_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers", "BackgroundType", 0);
+    aether_shell_core::media::screen_pictures::same_for_all(&file);
     let wz = HSTRING::from(file.as_str());
     // SAFETY: NUL-terminated path that lives for the call.
     unsafe {

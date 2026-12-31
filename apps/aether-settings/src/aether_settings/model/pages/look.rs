@@ -3,6 +3,7 @@
 use crate::aether_settings::model::kinds::{
     act, Act, item, keep, Kind, live, live_choice, LiveChoiceId, LiveSwitch, Look, Page, t,
 };
+use crate::aether_settings::model::screens;
 use crate::aether_settings::model::win_bg::{BG_FIT_OPTS, BG_INTERVAL_OPTS, BG_SOLID_OPTS, BG_TYPE_OPTS};
 
 pub(crate) fn page_appearance() -> Page {
@@ -89,7 +90,8 @@ pub(crate) fn page_appearance() -> Page {
 }
 
 pub(crate) fn page_background() -> Page {
-    Page {
+    let screens = screens::opts(("0", "All screens"), screens::number("background", "screen"));
+    let mut page = Page {
         id: "background",
         icon: '\u{E91B}',
         tint: (46, 160, 120),
@@ -98,6 +100,7 @@ pub(crate) fn page_background() -> Page {
         subtitle: "The picture, color, or slideshow on your desktop",
         items: vec![
             live_choice(LiveChoiceId::BackgroundType, BG_TYPE_OPTS, "Background", "Windows and AetherRS always show the same one").i('\u{E91B}'),
+            item("background", "screen", "Choose for", "A picture for every screen, or for one of them", Kind::Choice { def: "0", opts: screens }).i('\u{E7F4}').g("Picture"),
             item("background", "group", "Show", "Right-click a picture to put it into a group", Kind::Choice { def: "", opts: crate::aether_settings::model::gallery::group_opts() }).i('\u{E71C}').g("Picture"),
             item("", "", "Pictures", "Yours first, then recently used ones and those of Windows", Kind::Gallery).i('\u{EB9F}').g("Picture"),
             act(Act::ChooseWallpaper, "Add pictures", "One or more of your own, up to 50. The files stay where they are").i('\u{E710}').g("Picture"),
@@ -182,7 +185,11 @@ pub(crate) fn page_background() -> Page {
                 .i('\u{E768}')
                 .g("More"),
         ],
+    };
+    if screens.len() == 1 {
+        page.items.retain(|i| i.key != "screen");
     }
+    page
 }
 
 pub(crate) fn page_workspaces() -> Page {

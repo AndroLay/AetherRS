@@ -74,6 +74,12 @@ pub fn key(at: &Screen) -> i32 {
     number
 }
 
+/// The name Windows gives this screen, for its own interfaces. Not for a log or a report.
+pub fn device_of(at: &Screen) -> Option<String> {
+    // SAFETY: plain query.
+    device(unsafe { MonitorFromRect(&at.monitor, MONITOR_DEFAULTTONULL) })
+}
+
 /// `\\?\DISPLAY#<model>#<connection>#{...}`
 fn device(screen: HMONITOR) -> Option<String> {
     let mut i = MONITORINFOEXW::default();
@@ -88,7 +94,8 @@ fn device(screen: HMONITOR) -> Option<String> {
     (ok && end > 0).then(|| String::from_utf16_lossy(&d.DeviceID[..end]))
 }
 
-fn number(device: &str) -> i32 {
+/// The number for the name Windows gives a device.
+pub fn number(device: &str) -> i32 {
     let half = |s: &str| {
         let h = s.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b.to_ascii_lowercase())).wrapping_mul(0x0100_0193));
         (h ^ (h >> 16)) & 0xffff

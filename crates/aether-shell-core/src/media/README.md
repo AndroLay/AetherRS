@@ -11,6 +11,7 @@ Pictures, sound and video.
 | `media_engine.rs` | playing (Media Foundation) |
 | `media_meta.rs` | titles, artists, covers and the order of files |
 | `tones.rs` | what rings when a time is over |
+| `screen_pictures.rs` | a picture of its own for one of several screens |
 | `wall_library.rs` | the user's own pictures and videos for the desktop |
 
 ## What must stay as it is

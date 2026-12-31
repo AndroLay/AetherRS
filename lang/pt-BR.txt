@@ -5624,3 +5624,7 @@ Main screen = Tela principal
 Screen {} · {} × {} = Tela {} · {} × {}
 Screen with the pointer = Tela com o ponteiro
 A screen that isn't connected = Uma tela não conectada
+All screens = Todas as telas
+Choose for = Escolher para
+A picture for every screen, or for one of them = Uma imagem para todas as telas ou para uma delas
+Background of this screen changed = Plano de fundo desta tela alterado

@@ -290,6 +290,11 @@ pub fn mica_resolve_wallpaper_path() -> String {
     {
         return path;
     }
+    // The glass lies on the screen with the taskbar, which may show a picture of its own.
+    let all = crate::monitors::enumerate_monitors();
+    if let Some(own) = aether_shell_core::media::screen_pictures::load().of(&all, &crate::monitors::target_monitor()) {
+        return mica_clip(own);
+    }
     let missing = path.is_empty() || {
         let w = to_wide_z(&path);
         // SAFETY: w ends with a NUL.

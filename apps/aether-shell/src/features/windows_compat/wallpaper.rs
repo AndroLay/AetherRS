@@ -22,6 +22,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW, EDD_GET_DEVICE_INTERFACE_NAME, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_GETDESKWALLPAPER, SPI_SETDESKWALLPAPER,
 };
 
+use aether_core::screens::{self, Screen};
+use aether_shell_core::media::screen_pictures;
+
 use crate::log::log;
 use crate::reg;
 use crate::wide::{from_wide, to_wide_z};
@@ -68,7 +71,7 @@ fn given(s: &str) -> Result<PWSTR> {
 }
 
 /// Every screen: the path of the device and where it is.
-fn screens() -> Vec<(String, RECT)> {
+fn devices() -> Vec<(String, RECT)> {
     unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
         // SAFETY: `l` is the list below, alive for the whole enumeration.
         let out = unsafe { &mut *(l.0 as *mut Vec<(String, RECT)>) };
@@ -106,11 +109,23 @@ fn show(path: Option<&str>) -> Result<()> {
     unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Some(w.as_mut_ptr().cast()), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) }
 }
 
+/// The place in `all` of the screen a program names. `None` = it means every screen.
+fn place(device: &PCWSTR, all: &[Screen]) -> Result<Option<usize>> {
+    if device.is_null() {
+        return Ok(None);
+    }
+    // SAFETY: COM hands over a text that ends with a zero.
+    let name = unsafe { device.to_string() }.unwrap_or_default();
+    let at = devices().into_iter().find(|s| s.0.eq_ignore_ascii_case(&name)).map(|s| s.1);
+    let n = at.and_then(|at| all.iter().position(|s| s.monitor == at));
+    n.map(Some).ok_or_else(|| E_INVALIDARG.into())
+}
+
 #[implement(IDesktopWallpaper)]
 struct Desk;
 
 impl IDesktopWallpaper_Impl for Desk_Impl {
-    fn SetWallpaper(&self, _: &PCWSTR, picture: &PCWSTR) -> Result<()> {
+    fn SetWallpaper(&self, screen: &PCWSTR, picture: &PCWSTR) -> Result<()> {
         if picture.is_null() {
             return Err(E_INVALIDARG.into());
         }
@@ -121,19 +136,34 @@ impl IDesktopWallpaper_Impl for Desk_Impl {
         }
         // One picture from now on: a slideshow would replace it again.
         let _ = reg::set_dword(WALLPAPERS, "BackgroundType", 0);
-        show(Some(&p))
+        let all = screens::all();
+        match place(screen, &all)? {
+            // The first picture there is counts for every screen.
+            Some(n) if !p.is_empty() && !wallpaper().is_empty() => {
+                screen_pictures::set(&all, n, &p);
+                show(None)
+            }
+            _ => {
+                screen_pictures::same_for_all(&p);
+                show(Some(&p))
+            }
+        }
     }
 
-    fn GetWallpaper(&self, _: &PCWSTR) -> Result<PWSTR> {
-        given(&wallpaper())
+    fn GetWallpaper(&self, screen: &PCWSTR) -> Result<PWSTR> {
+        let (all, own) = (screens::all(), screen_pictures::load());
+        match place(screen, &all)?.and_then(|n| own.of(&all, &all[n])) {
+            Some(picture) => given(picture),
+            None => given(&wallpaper()),
+        }
     }
 
     fn GetMonitorDevicePathAt(&self, n: u32) -> Result<PWSTR> {
-        screens().get(n as usize).map_or_else(|| Err(E_INVALIDARG.into()), |s| given(&s.0))
+        devices().get(n as usize).map_or_else(|| Err(E_INVALIDARG.into()), |s| given(&s.0))
     }
 
     fn GetMonitorDevicePathCount(&self) -> Result<u32> {
-        Ok(screens().len() as u32)
+        Ok(devices().len() as u32)
     }
 
     fn GetMonitorRECT(&self, id: &PCWSTR) -> Result<RECT> {
@@ -142,7 +172,7 @@ impl IDesktopWallpaper_Impl for Desk_Impl {
         }
         // SAFETY: as above.
         let id = unsafe { id.to_string() }.unwrap_or_default();
-        screens().iter().find(|s| s.0.eq_ignore_ascii_case(&id)).map(|s| s.1).ok_or_else(|| E_INVALIDARG.into())
+        devices().iter().find(|s| s.0.eq_ignore_ascii_case(&id)).map(|s| s.1).ok_or_else(|| E_INVALIDARG.into())
     }
 
     fn SetBackgroundColor(&self, c: COLORREF) -> Result<()> {

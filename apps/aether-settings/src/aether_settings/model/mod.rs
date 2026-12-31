@@ -20,6 +20,7 @@ pub mod privacy_activity;
 pub mod processes;
 pub mod quick;
 pub mod report;
+pub(crate) mod screens;
 pub mod search;
 pub mod setup;
 pub mod spaces;

@@ -12,6 +12,7 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+use aether_shell_core::media::screen_pictures::{self, Own};
 use aether_shell_rt::ids::WM_W12_WALL;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::session::DESK;
@@ -30,12 +31,13 @@ const ZERO_RECT: RECT = RECT { left: 0, top: 0, right: 0, bottom: 0 };
 struct WallJob {
     gen: i32,
     style: i32,
-    nmon: usize,
     /// The background color as a 0x00RRGGBB pixel.
     bg: u32,
     virt: RECT,
-    mon: [RECT; 8],
-    path: String,
+    /// Each screen and its picture; one entry over everything when the picture spans all of them.
+    mon: Vec<(RECT, String)>,
+    /// All screens show the same picture, so tiles go on from one to the next.
+    same: bool,
     /// A live wallpaper app draws behind the desktop (wallpaper/host.rs): no picture, alpha 1/255 so clicks still land.
     see_through: bool,
 }
@@ -52,21 +54,6 @@ fn wtoi(s: &str) -> i32 {
         end = i + c.len_utf8();
     }
     t[..end].parse::<i32>().unwrap_or(0)
-}
-
-unsafe extern "system" fn wall_mon_proc(m: HMONITOR, _dc: HDC, _rc: *mut RECT, lp: LPARAM) -> BOOL {
-    let j = &mut *(lp.0 as *mut WallJob);
-    let mut mi = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-        rcMonitor: ZERO_RECT,
-        rcWork: ZERO_RECT,
-        dwFlags: 0,
-    };
-    if j.nmon < 8 && GetMonitorInfoW(m, &mut mi).as_bool() {
-        j.mon[j.nmon] = mi.rcMonitor;
-        j.nmon += 1;
-    }
-    BOOL(1)
 }
 
 /// The style from the registry. -1 means Tile (WallpaperStyle 0 and TileWallpaper 1).
@@ -129,7 +116,7 @@ fn fallback_static_wallpaper() -> Option<String> {
     None
 }
 
-/// Fills `j`: path, style, background color, virtual screen and monitors.
+/// Fills `j`: style, background color, and the screens with their pictures.
 fn desk_wall_read(j: &mut WallJob) {
     let bg_type = reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers", "BackgroundType");
     // When Windows Personalization is set to "Solid color" (BackgroundType = 1), render the solid color directly.
@@ -171,7 +158,6 @@ fn desk_wall_read(j: &mut WallJob) {
             }
         }
     }
-    j.path = path;
     j.see_through = super::windows::wallapps_active();
     j.style = desk_wall_style();
 
@@ -195,17 +181,16 @@ fn desk_wall_read(j: &mut WallJob) {
         )
     };
     j.virt = RECT { left: x, top: y, right: x + cx, bottom: y + cy };
-    j.nmon = 0;
+    // The slideshow is for all screens.
+    let own = if super::slideshow::slideshow_current().is_some() { Own::default() } else { screen_pictures::load() };
     if j.style != 22 {
-        let lp = LPARAM(j as *mut WallJob as isize);
-        unsafe {
-            let _ = EnumDisplayMonitors(None, None, Some(wall_mon_proc), lp);
-        }
+        let all = aether_core::screens::all();
+        j.mon = all.iter().map(|s| (s.monitor, own.of(&all, s).unwrap_or(&path).to_string())).collect();
     }
-    if j.nmon == 0 {
-        j.nmon = 1;
-        j.mon[0] = j.virt;
+    if j.mon.is_empty() {
+        j.mon.push((j.virt, path));
     }
+    j.same = j.mon.iter().all(|m| m.1 == j.mon[0].1);
 }
 
 /// Copies the visible part of the picture into the DIB, in virtual screen coordinates. `d` = (width, height, dx, dy)
@@ -272,18 +257,24 @@ fn wall_place(
     }
 }
 
-/// Decodes the wallpaper into the DIB. When a step fails, the DIB keeps the background color.
-fn wall_decode(job: &WallJob, base: *mut u8, vw: i32, vh: i32, stride: i32) {
-    if job.path.is_empty() {
-        return;
-    }
+/// Puts the pictures into the DIB, each decoded once. Where a step fails, the DIB keeps the background color.
+fn wall_decode(job: &WallJob, base: *mut u8, stride: i32) {
     let f: IWICImagingFactory = match unsafe {
         CoCreateInstance(&CLSID_WICImagingFactory, None::<&IUnknown>, CLSCTX_INPROC_SERVER)
     } {
         Ok(v) => v,
         Err(_) => return,
     };
-    let wpath = to_wide_z(&job.path);
+    for (n, (_, path)) in job.mon.iter().enumerate() {
+        if !path.is_empty() && !job.mon[..n].iter().any(|m| m.1 == *path) {
+            picture_decode(&f, job, path, base, stride);
+        }
+    }
+}
+
+/// One picture on every screen that shows it.
+fn picture_decode(f: &IWICImagingFactory, job: &WallJob, path: &str, base: *mut u8, stride: i32) {
+    let wpath = to_wide_z(path);
     let Ok(dec) = (unsafe {
         f.CreateDecoderFromFilename(
             pcw(&wpath),
@@ -321,34 +312,44 @@ fn wall_decode(job: &WallJob, base: *mut u8, vw: i32, vh: i32, stride: i32) {
     let src: &IWICBitmapSource = &cv;
 
     if job.style == -1 {
-        // Tile: the source becomes a bitmap once and is repeated from the top left of the virtual screen.
+        // Tile: the source becomes a bitmap once and is repeated from the top left of the virtual screen, or of the
+        // screen when each has its own picture.
         let Ok(mem) = (unsafe { f.CreateBitmapFromSource(src, WICBitmapCacheOnLoad) }) else {
             return;
         };
-        let (sw_i, sh_i) = (sw as i32, sh as i32);
-        let mut ty = 0i32;
-        while ty < vh {
-            let mut tx = 0i32;
-            while tx < vw {
-                let r = WICRect {
-                    X: 0,
-                    Y: 0,
-                    Width: sw_i.min(vw - tx),
-                    Height: sh_i.min(vh - ty),
-                };
-                let len = (stride * (r.Height - 1) + r.Width * 4) as usize;
-                let off = (ty * stride + tx * 4) as isize;
-                // SAFETY: the tile is cut to the bitmap of the whole desktop.
-                let buf = unsafe { std::slice::from_raw_parts_mut(base.offset(off), len) };
-                let _ = unsafe { mem.CopyPixels(&r as *const WICRect, stride as u32, buf) };
-                tx += sw_i;
+        if job.same {
+            wall_tile(&mem, (sw as i32, sh as i32), &job.virt, &job.virt, base, stride);
+        } else {
+            for (m, _) in job.mon.iter().filter(|m| m.1 == path) {
+                wall_tile(&mem, (sw as i32, sh as i32), m, &job.virt, base, stride);
             }
-            ty += sh_i;
         }
     } else {
-        for m in &job.mon[..job.nmon] {
-            wall_place(&f, src, sw, sh, job.style, m, &job.virt, base, stride);
+        for (m, _) in job.mon.iter().filter(|m| m.1 == path) {
+            wall_place(f, src, sw, sh, job.style, m, &job.virt, base, stride);
         }
+    }
+}
+
+/// Repeats the picture over `area`.
+fn wall_tile(mem: &IWICBitmapSource, (sw, sh): (i32, i32), area: &RECT, virt: &RECT, base: *mut u8, stride: i32) {
+    // The monitors may have changed since the bitmap was made; writing outside it would crash.
+    if area.left < virt.left || area.top < virt.top || area.right > virt.right || area.bottom > virt.bottom {
+        return;
+    }
+    let mut y = area.top;
+    while y < area.bottom {
+        let mut x = area.left;
+        while x < area.right {
+            let r = WICRect { X: 0, Y: 0, Width: sw.min(area.right - x), Height: sh.min(area.bottom - y) };
+            let len = (stride * (r.Height - 1) + r.Width * 4) as usize;
+            let off = ((y - virt.top) as isize) * (stride as isize) + ((x - virt.left) as isize) * 4;
+            // SAFETY: the tile is cut to `area`, which lies inside the bitmap of the whole desktop.
+            let buf = unsafe { std::slice::from_raw_parts_mut(base.offset(off), len) };
+            let _ = unsafe { mem.CopyPixels(&r as *const WICRect, stride as u32, buf) };
+            x += sw;
+        }
+        y += sh;
     }
 }
 
@@ -388,7 +389,7 @@ fn wall_render(job: &WallJob) -> Option<HBITMAP> {
         let px = unsafe { std::slice::from_raw_parts_mut(bits as *mut u32, n) };
         px.fill(job.bg);
     }
-    wall_decode(job, base, vw, vh, stride);
+    wall_decode(job, base, stride);
     {
         // SAFETY: `bits` belongs to a bitmap of `n` pixels.
         let px = unsafe { std::slice::from_raw_parts_mut(bits as *mut u32, n) };
@@ -442,11 +443,10 @@ pub fn desk_wall_load() {
     let mut job = Box::new(WallJob {
         gen: 0,
         style: 0,
-        nmon: 0,
         bg: 0,
         virt: ZERO_RECT,
-        mon: [ZERO_RECT; 8],
-        path: String::new(),
+        mon: Vec::new(),
+        same: true,
         see_through: false,
     });
     desk_wall_read(&mut job);

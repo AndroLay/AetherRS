@@ -1,42 +1,10 @@
 //! Taskbar, dock, and top bar.
 
 use crate::aether_settings::model::kinds::{act, Act, item, Kind, Look, Page, t};
-
-/// The screens there are now, to choose the one with the taskbar. Only the first line when there is nothing to choose.
-fn screens() -> &'static [(&'static str, &'static str)] {
-    use aether_core::screens;
-    type Opts = Vec<(&'static str, &'static str)>;
-    static LAST: std::sync::Mutex<(Vec<(i32, String)>, &'static [(&'static str, &'static str)])> = std::sync::Mutex::new((Vec::new(), &[]));
-    screens::forget();
-    let all = screens::all();
-    let now: i32 = aether_core::ini::IniStore::new().get("shell", "monitor").and_then(|v| v.trim().parse().ok()).unwrap_or(0);
-    let chosen = screens::find(&all, now);
-    let size = |s: &screens::Screen| (s.monitor.right - s.monitor.left, s.monitor.bottom - s.monitor.top);
-    let mut names: Vec<(i32, String)> = all.iter().enumerate().map(|(n, s)| {
-        let (w, h) = size(s);
-        // An older setting names the screen by its place: it stays as it is until something else is chosen.
-        let value = if chosen == Some(*s) { now } else { screens::note(&all, n) };
-        (value, crate::lang::tr(&format!("Screen {} · {w} × {h}", n + 1)).into_owned())
-    }).collect();
-    match now {
-        // Not offered: the taskbar only moves there when something else changes too.
-        -1 => names.push((now, crate::lang::tr("Screen with the pointer").into_owned())),
-        1.. if chosen.is_none() => names.push((now, crate::lang::tr("A screen that isn't connected").into_owned())),
-        0 if all.len() == 1 => names.clear(),
-        _ => {}
-    }
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if last.0 != names || last.1.is_empty() {
-        let mut opts: Opts = vec![("0", "Main screen")];
-        // Kept for good, and only when something about the screens has changed.
-        opts.extend(names.iter().map(|(v, name)| (&*v.to_string().leak(), &*name.clone().leak())));
-        *last = (names, opts.leak());
-    }
-    last.1
-}
+use crate::aether_settings::model::screens;
 
 pub(crate) fn page_dock() -> Page {
-    let screens = screens();
+    let screens = screens::opts(("0", "Main screen"), screens::number("shell", "monitor"));
     let mut page = Page {
         id: "dock",
         icon: '\u{E90E}',

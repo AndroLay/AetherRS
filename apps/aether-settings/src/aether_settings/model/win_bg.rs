@@ -193,16 +193,30 @@ pub fn set_live_choice(id: LiveChoiceId, idx: usize) -> String {
 
 /// Make `path` the desktop picture, in Windows and in AetherRS.
 pub(crate) fn use_picture(path: &str) {
+    aether_shell_core::media::screen_pictures::same_for_all(path);
     crate::reg::set_dword(WIN_WALLPAPERS_KEY, "BackgroundType", 0);
     crate::reg::set_string(WIN_DESK_KEY, "WallPaper", path);
     crate::reg::set_string(crate::reg::OUR_KEY, "LastWallpaper", path);
     remember(path);
-    // The last choice is the one that is seen: a video would go on playing in front of the picture, or behind it.
+    end_live();
+    apply_windows_wallpaper(path);
+    let _ = notify_shell();
+}
+
+/// The last choice is the one that is seen: a video would go on playing in front of the picture, or behind it.
+fn end_live() {
     let st = crate::aether_settings::model::store::Store::new();
     if st.get("livewall", "on").as_deref() == Some("1") {
         st.set("livewall", "on", Some("0"));
     }
-    apply_windows_wallpaper(path);
+}
+
+/// Only one of the screens shows this picture.
+pub(crate) fn use_on(screens: &[aether_core::screens::Screen], place: usize, path: &str) {
+    aether_shell_core::media::screen_pictures::set(screens, place, path);
+    remember(path);
+    end_live();
+    super::screens::tell_explorer(&screens[place], path);
     let _ = notify_shell();
 }
 

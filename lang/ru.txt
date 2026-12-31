@@ -5624,3 +5624,7 @@ Main screen = Главный экран
 Screen {} · {} × {} = Экран {} · {} × {}
 Screen with the pointer = Экран с указателем
 A screen that isn't connected = Неподключённый экран
+All screens = Все экраны
+Choose for = Выбрать для
+A picture for every screen, or for one of them = Изображение для всех экранов или для одного из них
+Background of this screen changed = Фон этого экрана изменён

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::aether_settings::model::store::{notify_shell, Store};
 use aether_shell_core::media::wall_library::{Library, MOST as MOST_OWN, Of, same};
 use crate::aether_settings::model::win_bg::recent;
+use aether_shell_core::media::screen_pictures;
 
 /// Pictures in one line, and the most lines.
 pub const ACROSS: usize = 5;
@@ -310,15 +311,23 @@ pub fn menu(owner: windows::Win32::Foundation::HWND, of: Of, p: &Path) -> Option
     Some(if l.save(of) { "Saved".into() } else { "Could not save the setting".to_string() })
 }
 
-/// Is this the picture on the desktop?
+/// Is this the picture on the desktop, or on the screen one is chosen for?
 pub fn in_use(p: &Path) -> bool {
-    super::win_bg::current_picture().is_some_and(|c| same(Path::new(&c), p))
+    let Some(all) = super::win_bg::current_picture() else { return false };
+    let own = super::screens::for_background().and_then(|(screens, n)| screen_pictures::load().of(&screens, &screens[n]).map(String::from));
+    same(Path::new(&own.unwrap_or(all)), p)
 }
 
 pub fn use_gallery_picture(p: &Path) -> String {
     if !p.is_file() {
         return "This picture no longer exists".into();
     }
-    super::win_bg::use_picture(&p.to_string_lossy());
+    let name = p.to_string_lossy();
+    // The first picture after a color or a slideshow is for every screen.
+    if let Some((screens, n)) = super::screens::for_background().filter(|_| super::win_bg::current_picture().is_some()) {
+        super::win_bg::use_on(&screens, n, &name);
+        return "Background of this screen changed".into();
+    }
+    super::win_bg::use_picture(&name);
     "Background changed, in Windows too".into()
 }
