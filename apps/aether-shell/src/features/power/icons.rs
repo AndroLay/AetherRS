@@ -93,7 +93,7 @@ pub(super) fn icon(kind: i32, cx: f32, cy: f32, s: f32, c: D2D1_COLOR_F) {
     unsafe {
         let _ = k.Close();
     }
-    set_color(c, 1.0);
+    set_color(aether_shell_rt::drawing::ink(c, [cx - 1.0, cy - 1.0, cx + 1.0, cy + 1.0]), 1.0);
     let rt_g = RT.borrow();
     let br_g = BR.borrow();
     if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
@@ -132,7 +132,7 @@ pub(super) fn bolt(cx: f32, cy: f32, h: f32, c: D2D1_COLOR_F) {
         k.EndFigure(D2D1_FIGURE_END_CLOSED);
         let _ = k.Close();
     }
-    set_color(c, 1.0);
+    set_color(aether_shell_rt::drawing::ink(c, [cx - 1.0, cy - 1.0, cx + 1.0, cy + 1.0]), 1.0);
     let rt_g = RT.borrow();
     let br_g = BR.borrow();
     if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {

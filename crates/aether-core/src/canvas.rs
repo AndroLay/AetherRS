@@ -330,12 +330,17 @@ impl Canvas {
         let (w, ht) = (r.right - r.left, r.bottom - r.top);
         let all = self.px(w) >= self.w as f32 * 0.98 && self.px(ht) >= self.h as f32 * 0.98;
         let under = self.at(self.px((r.left + r.right) / 2.0), self.px((r.top + r.bottom) / 2.0));
-        match h.shape(c, base, under, w.min(ht) <= 3.0) {
+        let is = h.shape(c, base, under, w.min(ht) <= 3.0);
+        match is {
             Shape::Nothing => {}
+            Shape::AsItIs | Shape::Ring(_) if all => {}
+            Shape::AsItIs => self.rrect(r, rad, c, None),
             Shape::Plain(c) => self.rrect(r, rad, c, None),
             Shape::Framed(c, _) if all => self.rrect(r, rad, c, None),
-            Shape::Framed(c, line) => {
-                self.rrect(r, rad, c, None);
+            Shape::Ring(line) | Shape::Framed(_, line) => {
+                if let Shape::Framed(c, _) = is {
+                    self.rrect(r, rad, c, None);
+                }
                 // Inside its place, so that the line isn't cut off by the next one.
                 let i = 0.5;
                 self.rrect(Rect { left: r.left + i, top: r.top + i, right: r.right - i, bottom: r.bottom - i }, rad, line, Some(1.0));

@@ -30,6 +30,10 @@ pub struct Contrast {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
     Nothing,
+    /// Hardly visible, but it may catch the mouse: drawn as it is.
+    AsItIs,
+    /// Only a line around it, because one looked through it before.
+    Ring(Color),
     Plain(Color),
     /// The color inside, and a thin line around it.
     Framed(Color, Color),
@@ -68,7 +72,7 @@ pub fn is_on() -> bool {
 /// Dark or light, as far as a contrast theme decides it. Whoever asks takes on a new look, so Windows is asked anew.
 pub fn dark() -> Option<bool> {
     KEPT.with(|k| k.set(None));
-    now().map(|c| light(c.ground) < 0.4)
+    now().map(|c| c.is_dark())
 }
 
 fn sys(which: SYS_COLOR_INDEX) -> Color {
@@ -132,6 +136,10 @@ impl Contrast {
         mix(self.ground, self.mark, 0.3)
     }
 
+    pub fn is_dark(&self) -> bool {
+        light(self.ground) < 0.4
+    }
+
     /// `c`, or the ink when `c` can't be read on the ground.
     pub fn readable(&self, c: Color) -> Color {
         if apart(c, self.ground) >= 4.5 { c } else { self.ink }
@@ -156,16 +164,19 @@ impl Contrast {
         let colorful = c.r.max(c.g).max(c.b) - c.r.min(c.g).min(c.b) > 0.22;
         let from_base = |v: f32| (gray(base) + (v - gray(base)) * c.a - gray(base)).abs();
         match () {
-            _ if c.a < 0.01 => Shape::Nothing,
-            _ if near(solid, self.mark) => if c.a >= 0.5 { Shape::Plain(self.mark) } else { Shape::Framed(self.ground, self.mark) },
+            _ if c.a < 0.025 => Shape::AsItIs,
+            // A breath of the accent color over everything.
+            _ if near(solid, self.mark) && c.a < 0.05 => Shape::Nothing,
+            _ if near(solid, self.mark) => if c.a >= 0.5 { Shape::Plain(self.mark) } else { Shape::Ring(self.mark) },
             _ if thin => Shape::Plain(self.ink_on(under)),
             // A color that tells something of its own: a sample, a warning, somebody's calendar.
             _ if colorful && c.a >= 0.5 => Shape::Framed(solid, self.ink),
-            _ if colorful => Shape::Framed(self.ground, self.ink),
+            _ if colorful => Shape::Ring(self.ink),
             // A shadow, or the veil behind a question.
             _ if c.a < 0.99 && gray(c) < 0.05 && gray(base) < 0.5 => Shape::Nothing,
             _ if from_base(gray(c)) > 0.45 => Shape::Plain(self.ink_on(under)),
             _ if from_base(gray(c)) < 0.004 => Shape::Plain(self.ground),
+            _ if c.a < 0.5 => Shape::Ring(self.ink),
             _ => Shape::Framed(self.ground, self.ink),
         }
     }
@@ -219,11 +230,13 @@ mod tests {
         let base = rgb(33, 34, 40);
         let shape = |c: Color, thin| t.shape(c, base, t.ground, thin);
         let white = |a: f32| Color { a, ..rgb(255, 255, 255) };
-        assert_eq!(shape(white(0.07), false), Shape::Framed(t.ground, t.ink)); // a card
+        assert_eq!(shape(white(0.07), false), Shape::Ring(t.ink)); // a card
+        assert_eq!(shape(white(0.86), false), Shape::Plain(t.ink));
+        assert_eq!(shape(rgb(44, 46, 56), false), Shape::Framed(t.ground, t.ink)); // a panel
         assert_eq!(shape(white(0.07), true), Shape::Plain(t.ink)); // a separator
         assert_eq!(shape(white(1.0), false), Shape::Plain(t.ink)); // the knob of a switch
         assert_eq!(shape(t.mark, false), Shape::Plain(t.mark)); // the main button
-        assert_eq!(shape(Color { a: 0.2, ..t.mark }, false), Shape::Framed(t.ground, t.mark)); // what is selected
+        assert_eq!(shape(Color { a: 0.2, ..t.mark }, false), Shape::Ring(t.mark)); // what is selected
         assert_eq!(shape(Color { a: 0.6, ..rgb(0, 0, 0) }, false), Shape::Nothing); // a veil
         assert_eq!(shape(rgb(196, 43, 28), false), Shape::Framed(rgb(196, 43, 28), t.ink)); // a warning
         // The knob on a switch that is on lies on the mark.

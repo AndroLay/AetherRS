@@ -49,7 +49,7 @@ fn st_layout(text_s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32
         let align = if center { DWRITE_TEXT_ALIGNMENT_CENTER } else { DWRITE_TEXT_ALIGNMENT_LEADING };
         let _ = lay.SetTextAlignment(align);
     }
-    set_color(c, 1.0);
+    set_color(aether_shell_rt::drawing::ink(c, [l, t, r, b]), 1.0);
     let opts = if clip { D2D1_DRAW_TEXT_OPTIONS_CLIP } else { D2D1_DRAW_TEXT_OPTIONS_NONE };
     if let Some(br) = BR.borrow().as_ref() {
         unsafe { rt.DrawTextLayout(pt2(l, t), &lay, br, opts) };

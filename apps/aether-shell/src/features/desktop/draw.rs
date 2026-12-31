@@ -9,6 +9,7 @@ use windows::Win32::UI::Shell::{
     SIID_LINK, SIIGBF_ICONONLY,
 };
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+use aether_core::contrast::hex;
 use aether_shell_rt::prelude::*;
 use super::icons::{desk_icon_size, desk_icons_layout};
 use super::state::{DeskIcon, Metrics, desk_hwnd, scale, state};
@@ -277,7 +278,9 @@ fn desk_icons_paint(dc: HDC) {
                     right: ic.x + m.cell_w - 2,
                     bottom: tx_top + text_h + m.pad,
                 };
-                if ic.selected {
+                if let Some(h) = aether_shell_rt::contrast::now() {
+                    highlight(dc, &rc, hex(h.mark), 0, 0xFF);
+                } else if ic.selected {
                     highlight(dc, &rc, 0x99C9EF, if hot { 0x80 } else { 0x66 }, 0xB0);
                 } else {
                     highlight(dc, &rc, 0xFFFFFF, 0x26, 0x50);
@@ -301,6 +304,15 @@ fn desk_icons_paint(dc: HDC) {
                 right: ic.x + m.cell_w - m.pad,
                 bottom: tx_top + lines * m.line_h,
             };
+            // In a contrast theme every name stands on a plate, the chosen one on the color of the mark.
+            if let Some(h) = aether_shell_rt::contrast::now() {
+                let (under, ink) = if ic.selected { (h.mark, h.on_mark) } else { (h.ground, h.ink) };
+                let (mid, half) = (ic.x + m.cell_w / 2, (calc.right - calc.left) / 2 + 3);
+                fill_alpha(dc, &RECT { left: mid - half, top: tx_top, right: mid + half, bottom: tx_top + text_h }, hex(under), 0xFF);
+                SetTextColor(dc, COLORREF(hex(ink).swap_bytes() >> 8));
+                let _ = DrawTextW(dc, &mut buf, &mut tr, fmt);
+                continue;
+            }
             let mut sh = RECT { left: tr.left + 1, top: tr.top + 1, right: tr.right + 1, bottom: tr.bottom + 1 };
             SetTextColor(dc, COLORREF(0x0000_0000));
             let _ = DrawTextW(dc, &mut buf.clone(), &mut sh, fmt);

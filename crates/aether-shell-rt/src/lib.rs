@@ -26,6 +26,7 @@ pub mod bar;
 pub mod battery;
 pub mod calendar_sync;
 pub mod clock;
+pub mod contrast;
 pub mod drawing;
 pub mod hooks;
 pub mod icons;

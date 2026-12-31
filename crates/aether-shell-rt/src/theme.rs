@@ -1,5 +1,6 @@
 //! Light or dark, the accent color, and all colors that follow from them.
 
+use crate::contrast;
 use crate::reg;
 use crate::drawing::rgba;
 use crate::prefs::{GLASS, THEME_PREF};
@@ -74,10 +75,14 @@ pub static PALETTE: SyncCell<RefCell<Palette>> = SyncCell::new(RefCell::new(Pale
 
 /// Mica glass (unless a full-screen picture is used), palette, then accent.
 pub fn load_theme() {
+    contrast::load();
     if !MICA_FULLSCREEN_SNAPSHOT.get() {
         GLASS_OK.set(crate::hooks::mica_load());
     }
-    let light = THEME_PREF.get() == 2 || (THEME_PREF.get() == 0 && windows_uses_light());
+    let light = match contrast::now() {
+        Some(h) => !h.is_dark(),
+        None => THEME_PREF.get() == 2 || (THEME_PREF.get() == 0 && windows_uses_light()),
+    };
     LIGHT.set(light);
     {
         let mut p = PALETTE.borrow_mut();
@@ -116,6 +121,16 @@ pub fn load_theme() {
             p.track = rgba(255, 255, 255, 0.14);
             p.shadow = rgba(2, 4, 20, 0.46);
         }
+        if let Some(h) = contrast::now() {
+            let part = |a: f32| D2D1_COLOR_F { a, ..h.ink };
+            (p.text, p.glyph, p.sub, p.sub2) = (h.ink, h.ink, h.ink, h.ink);
+            (p.veil, p.panel) = (h.ground, h.ground);
+            (p.sep, p.line, p.track) = (h.ink, h.ink, h.faint);
+            // Seen as lines: around what can be pressed, and in the color of the mark below the pointer.
+            (p.chip, p.active) = (part(0.10), part(0.10));
+            (p.hover, p.press, p.chip_hover) = (D2D1_COLOR_F { a: 0.2, ..h.mark }, part(0.10), D2D1_COLOR_F { a: 0.2, ..h.mark });
+            p.shadow = ZERO_COLOR;
+        }
         let veil = p.veil;
         let panel = p.panel;
         THEME_VEIL_BASE.set(veil);
@@ -145,9 +160,10 @@ pub fn windows_transparency() -> bool {
         != 0
 }
 
-/// Glass on the dock and panels: `[shell] glass` and Windows' Transparency effects (off = solid, as in Windows).
+/// Glass on the dock and panels: `[shell] glass` and Windows' Transparency effects (off = solid, as in Windows). None in a
+/// contrast theme.
 pub fn glass_wanted() -> bool {
-    GLASS.get() && windows_transparency()
+    contrast::now().is_none() && GLASS.get() && windows_transparency()
 }
 
 /// Linear interpolation, alpha 1.0.
@@ -163,6 +179,9 @@ pub fn accent_tint(base: D2D1_COLOR_F, target: D2D1_COLOR_F, amount: f32) -> D2D
 /// The colours for what stands directly on the wallpaper, without a card: `bright` is the wallpaper there, `light` the
 /// theme. At night nothing is pure white, so that it doesn't dazzle.
 pub fn on_wallpaper(mut p: Palette, bright: bool, light: bool) -> Palette {
+    if contrast::now().is_some() {
+        return p;
+    }
     let ink = match (bright, light) {
         (false, true) => rgba(255, 255, 255, 0.96),
         (false, false) => rgba(232, 236, 242, 0.92),
@@ -198,6 +217,11 @@ pub fn load_accent_colors() {
 
 /// One accent color and the shades made from it.
 pub fn accents_into(p: &mut Palette, accent: D2D1_COLOR_F, light: bool) {
+    if let Some(h) = contrast::now() {
+        (p.accent, p.accent_ink, p.accent_line, p.flash, p.dot) = (h.mark, h.mark, h.mark, h.mark, h.mark);
+        (p.accent_soft, p.glow) = (D2D1_COLOR_F { a: 0.2, ..h.mark }, ZERO_COLOR);
+        return;
+    }
     let luminance = 0.2126 * accent.r + 0.7152 * accent.g + 0.0722 * accent.b;
     let shade = if light {
         if luminance > 0.52 { 0.38 } else { 0.12 }
@@ -244,6 +268,9 @@ pub fn wallpaper_tinted_surface(base: D2D1_COLOR_F, amount: u8) -> D2D1_COLOR_F 
 
 /// Tints the surfaces with the wallpaper's color.
 pub fn apply_wallpaper_surface_tint() {
+    if contrast::now().is_some() {
+        return;
+    }
     let light = LIGHT.get();
     let veil = wallpaper_tinted_surface(THEME_VEIL_BASE.get(), if light { 28 } else { 72 });
     let panel = wallpaper_tinted_surface(THEME_PANEL_BASE.get(), if light { 22 } else { 56 });

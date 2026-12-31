@@ -1,5 +1,7 @@
 //! Direct2D: the shared target, brushes and text formats, and drawing boxes and text with them.
 
+use aether_core::contrast::Shape;
+use crate::contrast;
 use std::ffi::c_void;
 use windows::Win32::Graphics::Imaging::{IWICBitmapSource, IWICImagingFactory};
 use windows_numerics::Vector2;
@@ -133,6 +135,7 @@ pub fn create_target() -> bool {
 /// The shared 32-bit DIB of at least `w` x `h`, selected into `MEMDC`.
 pub fn ensure_mem(w: i32, h: i32) {
     aether_core::uia::begin();
+    contrast::begin();
     use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, CreateDIBSection};
     let mut memdc = MEMDC.get();
     if !memdc.0.is_null() && w <= MEMW.get() && h <= MEMH.get() {
@@ -204,7 +207,24 @@ pub fn shaped(mut r: D2D1_ROUNDED_RECT) -> D2D1_ROUNDED_RECT {
 }
 
 /// filled rounded rectangle in color `c` (times `mul`).
-pub fn fill_rr(l: f32, t: f32, r: f32, b: f32, rad: f32, c: D2D1_COLOR_F, mul: f32) {
+pub fn fill_rr(l: f32, t: f32, r: f32, b: f32, rad: f32, mut c: D2D1_COLOR_F, mul: f32) {
+    if let Some(h) = contrast::now() {
+        match contrast::shape(&h, placed([l, t, r, b]), c, sf(3.0)) {
+            Shape::Nothing => return,
+            Shape::AsItIs => {}
+            Shape::Ring(line) => return stroke_rr(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rad, line, mul, sf(1.0)),
+            Shape::Plain(own) => c = own,
+            Shape::Framed(own, line) => {
+                fill_plain(l, t, r, b, rad, own, mul);
+                return stroke_rr(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rad, line, mul, sf(1.0));
+            }
+        }
+    }
+    fill_plain(l, t, r, b, rad, c, mul);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill_plain(l: f32, t: f32, r: f32, b: f32, rad: f32, c: D2D1_COLOR_F, mul: f32) {
     let rr = shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad });
     set_color(c, mul);
     let rt_g = RT.borrow();
@@ -219,7 +239,7 @@ pub fn fill_rr(l: f32, t: f32, r: f32, b: f32, rad: f32, c: D2D1_COLOR_F, mul: f
 #[allow(clippy::too_many_arguments)]
 pub fn stroke_rr(l: f32, t: f32, r: f32, b: f32, rad: f32, c: D2D1_COLOR_F, mul: f32, w: f32) {
     let rr = shaped(D2D1_ROUNDED_RECT { rect: rf(l, t, r, b), radiusX: rad, radiusY: rad });
-    set_color(c, mul);
+    set_color(contrast::edge(c), mul);
     let rt_g = RT.borrow();
     let br_g = BR.borrow();
     if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
@@ -254,7 +274,7 @@ pub fn round_ends() -> Option<ID2D1StrokeStyle> {
 
 /// A line with round ends.
 pub fn line_round(x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: D2D1_COLOR_F) {
-    set_color(c, 1.0);
+    set_color(contrast::edge(c), 1.0);
     let style = round_ends();
     let (rt_g, br_g) = (RT.borrow(), BR.borrow());
     if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
@@ -268,10 +288,21 @@ pub fn note_text(s: &str, l: f32, t: f32, r: f32, b: f32) {
     if !aether_core::uia::asked() {
         return;
     }
+    aether_core::uia::wrote(s, placed([l, t, r, b]));
+}
+
+/// Where something lies on the picture, whatever moves or scales it.
+fn placed([l, t, r, b]: [f32; 4]) -> [f32; 4] {
     let mut m = Matrix3x2 { M11: 1.0, M22: 1.0, ..Default::default() };
     // SAFETY: fills the local matrix.
     let _ = RT.borrow().as_ref().map(|rt| unsafe { rt.GetTransform(&mut m) });
-    aether_core::uia::wrote(s, [l * m.M11 + m.M31, t * m.M22 + m.M32, r * m.M11 + m.M31, b * m.M22 + m.M32]);
+    [l * m.M11 + m.M31, t * m.M22 + m.M32, r * m.M11 + m.M31, b * m.M22 + m.M32]
+}
+
+/// The color for a word or a sign that is drawn here: `c`, or in a contrast theme the one that can be read on what lies
+/// below it.
+pub fn ink(c: D2D1_COLOR_F, at: [f32; 4]) -> D2D1_COLOR_F {
+    if contrast::now().is_some() { contrast::ink(c, placed(at)) } else { c }
 }
 
 /// text with `DrawText` (CLIP, NATURAL). Skipped when the string or format is empty.
@@ -284,7 +315,7 @@ pub fn text(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f
     }
     let rc = rf(l, t, r, b);
     note_text(s, l, t, r, b);
-    set_color(c, mul);
+    set_color(ink(c, [l, t, r, b]), mul);
     if s.len() <= 256 {
         let mut buf = [0u16; 256];
         let mut n = 0usize;
@@ -357,7 +388,7 @@ pub fn text_number(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f3
     let Some(f) = f else { return };
     let Some(layout) = number_layout(&crate::lang::tr(s), f, r - l, b - t) else { return text(s, Some(f), l, t, r, b, c, 1.0) };
     note_text(s, l, t, r, b);
-    set_color(c, 1.0);
+    set_color(ink(c, [l, t, r, b]), 1.0);
     let (rt, br) = (RT.borrow().as_ref().cloned(), BR.borrow().as_ref().cloned());
     if let (Some(rt), Some(br)) = (rt, br) {
         // SAFETY: a valid render target between BeginDraw and EndDraw.
@@ -393,7 +424,7 @@ pub fn text_wrap(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32,
         let _ = layout.SetWordWrapping(windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
         let _ = layout.SetParagraphAlignment(windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
     }
-    set_color(c, mul);
+    set_color(ink(c, [l, t, r, b]), mul);
     let rt_g = RT.borrow();
     let br_g = BR.borrow();
     if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
@@ -442,7 +473,7 @@ pub fn glyph(g: u16, f: Option<&IDWriteTextFormat>, cx: f32, cy: f32, bx: f32, c
     let Some(f) = f else { return };
     let units = [g];
     let rc = rf(cx - bx, cy - bx, cx + bx, cy + bx);
-    set_color(c, mul);
+    set_color(ink(c, [cx - bx, cy - bx, cx + bx, cy + bx]), mul);
     draw_text_units(&units, f, &rc, D2D1_DRAW_TEXT_OPTIONS_NONE);
 }
 
@@ -546,7 +577,7 @@ pub fn bt_card(l: f32, t: f32, r: f32, b: f32, rad: f32, fill: &D2D1_COLOR_F, li
         radiusX: rad,
         radiusY: rad,
     });
-    set_color(*line, 1.0);
+    set_color(contrast::edge(*line), 1.0);
     let rt_g = RT.borrow();
     let br_g = BR.borrow();
     if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
@@ -561,7 +592,7 @@ pub fn dashed_rr(l: f32, t: f32, r: f32, b: f32, rad: f32, line: D2D1_COLOR_F, l
     // SAFETY: `look` lives during the call.
     let style = D2D.borrow().as_ref().and_then(|f| unsafe { f.CreateStrokeStyle(&look, None) }.ok());
     let rr = shaped(D2D1_ROUNDED_RECT { rect: rf(l + 0.5, t + 0.5, r - 0.5, b - 0.5), radiusX: rad, radiusY: rad });
-    set_color(line, 1.0);
+    set_color(contrast::edge(line), 1.0);
     let (rt_g, br_g) = (RT.borrow(), BR.borrow());
     if let (Some(rt), Some(br)) = (rt_g.as_ref(), br_g.as_ref()) {
         // SAFETY: drawing into the current target, between BeginDraw and EndDraw.

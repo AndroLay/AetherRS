@@ -1,5 +1,6 @@
 //! One picture of the notch.
 
+use crate::contrast;
 use crate::bar::{IT_CLOCK, IT_TCLOCK, layer_present, seen_on_top};
 use crate::bar_fields::Look;
 use crate::clock::{DATE_SHORT, TIME};
@@ -378,6 +379,9 @@ pub(super) fn notch_render() {
             c
         }
     };
+    if let Some(h) = contrast::now() {
+        bg_col = h.ground;
+    }
     if bg_col.a < 0.9 {
         // Where it is going to be, so that the glass doesn't change its strength on the way.
         let to = NOTCH.target.get();
@@ -387,6 +391,7 @@ pub(super) fn notch_render() {
         bg_col.a = readable(bg_col, p.text, p.sub, seen);
     }
     let border_col = match crate::prefs::NOTCH_BORDER.get() {
+        _ if contrast::now().is_some() => p.line,
         0 => rgba(0, 0, 0, 0.0),
         2 => p.accent_line,
         _ => p.line,

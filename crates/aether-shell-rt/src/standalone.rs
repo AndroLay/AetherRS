@@ -157,7 +157,7 @@ unsafe extern "system" fn island_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             super::notch::notch_invalidate();
             LRESULT(0)
         }
-        WM_SETTINGCHANGE | WM_DISPLAYCHANGE => {
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_DISPLAYCHANGE => {
             load_theme();
             clock_update();
             super::notch::notch_invalidate();
@@ -543,7 +543,7 @@ unsafe extern "system" fn widgets_msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPAR
             super::widgets::widgets_on_clock_tick();
             LRESULT(0)
         }
-        WM_SETTINGCHANGE | WM_DISPLAYCHANGE => {
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_DISPLAYCHANGE => {
             load_theme();
             standalone_arrange();
             LRESULT(0)

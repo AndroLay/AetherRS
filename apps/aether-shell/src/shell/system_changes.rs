@@ -170,14 +170,34 @@ pub(super) fn setting(wp: WPARAM, lp: LPARAM) -> LRESULT {
             crate::features::wallpaper::glass_picture::mica_reload_wallpaper_if_changed(true, false);
         }
         crate::features::quick_settings::note_dark(!windows_uses_light());
-        GLOW_DIRTY.set(true);
-        crate::features::dock::pills::invalidate_pills(true, true);
-        if PANEL_OPEN.get() >= 0 {
-            invalidate_pan(); // an open panel kept its old colors until the mouse moved
-        }
-        notch_invalidate();
+        colors_again();
+    }
+    if wp.0 == SPI_SETHIGHCONTRAST.0 as usize {
+        return contrast_theme();
     }
     return LRESULT(0);
+}
+
+/// Draws everything in the new colors.
+fn colors_again() {
+    GLOW_DIRTY.set(true);
+    crate::features::dock::pills::invalidate_pills(true, true);
+    if PANEL_OPEN.get() >= 0 {
+        invalidate_pan(); // an open panel kept its old colors until the mouse moved
+    }
+    notch_invalidate();
+}
+
+/// A contrast theme came, went, or has other colors. `WM_SYSCOLORCHANGE` also comes with every new accent color; then
+/// there is nothing to do here.
+pub(super) fn contrast_theme() -> LRESULT {
+    if aether_shell_rt::contrast::changed() {
+        load_theme();
+        crate::features::dock::menus::menu_icons();
+        crate::features::desktop::draw::desk_icons_dirty();
+        colors_again();
+    }
+    LRESULT(0)
 }
 
 /// `TaskbarCreated`: Explorer started again, or it is our own broadcast.

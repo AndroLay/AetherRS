@@ -252,6 +252,7 @@ pub unsafe extern "system" fn msg_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_SETTINGCHANGE => return super::system_changes::setting(wp, lp),
+        WM_SYSCOLORCHANGE => return super::system_changes::contrast_theme(),
         WM_DWMCOLORIZATIONCOLORCHANGED => {
             load_accent_colors();
             GLOW_DIRTY.set(true);

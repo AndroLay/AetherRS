@@ -1,5 +1,7 @@
 //! The blurred wallpaper behind the bar, panels, notch and widgets (Mica).
 
+use crate::drawing::stroke_rr;
+use crate::contrast;
 use std::ffi::c_void;
 use windows::Win32::Graphics::Imaging::{
     GUID_WICPixelFormat32bppPBGRA, IWICBitmap, IWICImagingFactory, IWICPalette, WICBitmapDitherTypeNone,
@@ -121,6 +123,9 @@ pub fn surface(l: f32, t: f32, r: f32, b: f32, rad: f32, mut fill: D2D1_COLOR_F)
         mica_fill(l, t, r, b, rad);
     }
     fill_rr(l, t, r, b, rad, fill, 1.0);
+    if contrast::now().is_some() {
+        return stroke_rr(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rad, PALETTE.borrow().line, 1.0, 1.0);
+    }
     let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
     let ed = rrect(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rr);
     let Some(rt) = RT.borrow().as_ref().cloned() else { return };

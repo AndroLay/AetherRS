@@ -1,5 +1,7 @@
 //! What shows through the glass of the taskbar and the panels: the wallpaper, or a live picture of the screen behind.
 
+use aether_shell_rt::drawing::stroke_rr;
+use aether_shell_rt::contrast;
 use std::cell::{Cell, RefCell};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct2D::{D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, ID2D1Bitmap, ID2D1StrokeStyle};
@@ -346,6 +348,9 @@ pub fn taskbar_wants_static_mica() -> bool {
 /// Compute the taskbar surface fill color & alpha from user's Taskbar Appearance settings
 /// (`Look::Behind`, `Opacity`, `Tint`, `Color`).
 pub fn taskbar_backdrop_fill() -> D2D1_COLOR_F {
+    if let Some(h) = contrast::now() {
+        return h.ground;
+    }
     let pal = *PALETTE.borrow();
     let style = look(Look::Behind);
     let mut base = match look(Look::Tint) {
@@ -376,6 +381,9 @@ pub fn surface_live(l: f32, t: f32, r: f32, b: f32, rad: f32, mut fill: D2D1_COL
         mica_fill(l, t, r, b, rad);
     }
     fill_rr(l, t, r, b, rad, fill, 1.0);
+    if contrast::now().is_some() {
+        return stroke_rr(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rad, PALETTE.borrow().line, 1.0, 1.0);
+    }
     let rr = if rad > 0.5 { rad - 0.5 } else { 0.0 };
     let ed = rrect(l + 0.5, t + 0.5, r - 0.5, b - 0.5, rr);
     let Some(rt) = RT.borrow().as_ref().cloned() else { return };

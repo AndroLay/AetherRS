@@ -1,7 +1,7 @@
 //! Which widgets there are and their settings (`widgets.ini`). A widget on the screen has a slot; its window is a pill.
 
 use aether_schema::widget_catalog::BUILTIN_WIDGETS;
-use aether_widget_sdk::{WidgetBoard, WidgetStyle};
+use aether_widget_sdk::{WidgetBoard, WidgetStyle, WidgetSurface};
 use crate::bar::{MAXPILLS, MAX_WIDGET_SLOTS, P_CAL, P_SYS, P_WG_EXT, WG_SCALE};
 use crate::session::DIR;
 use super::feeds::{Feed, feed_refresh};
@@ -82,11 +82,22 @@ pub fn wg_style(pi: i32) -> WidgetStyle {
     let Some(id) = wg_id_for_pill(pi) else {
         return WidgetStyle::default();
     };
-    WG.board
-        .borrow()
-        .get(&id)
-        .map(|p| p.style)
-        .unwrap_or_default()
+    let style = WG.board.borrow().get(&id).map(|p| p.style).unwrap_or_default();
+    if crate::contrast::now().is_none() {
+        return style;
+    }
+    // Words on the wallpaper can't be read by everybody: a card, and no colors of its own.
+    WidgetStyle {
+        surface: WidgetSurface::Solid,
+        opacity: 100,
+        accent_rgb: None,
+        bg_rgb: None,
+        text_rgb: None,
+        border_rgb: None,
+        border: true,
+        shadow: false,
+        ..style
+    }
 }
 
 pub(super) fn widgets_ini_path() -> String {
