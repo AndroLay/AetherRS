@@ -92,9 +92,10 @@ pub fn addon_items() -> Vec<Item> {
     for (i, r) in rules.iter().enumerate() {
         let state = if r.enabled { "Active" } else { "Off" };
         let desc = format!(
-            "{state} \u{00B7} {} \u{2192} {} (data-only rule, 0 code)",
-            r.trigger.human_label(),
-            r.action.human_label()
+            "{} \u{00B7} {} \u{2192} {}",
+            crate::lang::tr(state),
+            crate::lang::tr(&r.trigger.human_label()),
+            crate::lang::tr(&r.action.human_label())
         );
         v.push(
             act(Act::RuleToggle(i), keep(&r.name), keep(&desc))

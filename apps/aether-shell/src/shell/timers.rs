@@ -70,6 +70,7 @@ pub fn on_timer(id: i32) {
             }
             super::nightlight::tick_schedule();
             crate::features::quiet::look();
+            crate::features::rules::look();
             crate::features::diagnosis::usage_tick();
             super::calendar_sync::remind();
             super::widgets::widgets_on_clock_tick();

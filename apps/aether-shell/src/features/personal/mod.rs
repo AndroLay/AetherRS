@@ -10,7 +10,7 @@ pub mod shortcuts;
 pub use actions::{is_on_top, set_on_top};
 
 use aether_shell_rt::win::MSG;
-use crate::features::{altdrag, kbd, quiet, snap};
+use crate::features::{altdrag, kbd, quiet, rules, snap};
 
 /// Read the settings again. Also the start.
 pub fn reload() {
@@ -22,6 +22,7 @@ pub fn reload() {
     snap::rules::reload();
     altdrag::reload();
     quiet::look();
+    rules::reload();
     kbd::look();
     snap::tiling::reload();
     dim::reload();

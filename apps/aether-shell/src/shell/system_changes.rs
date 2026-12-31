@@ -20,6 +20,7 @@ pub(super) fn network() -> LRESULT {
     let was = NET.get();
     if net_update() {
         crate::features::net_watch::on_change(was);
+        crate::features::rules::network();
         if (was == NET_BOTH) != (NET.get() == NET_BOTH) {
             crate::features::dock::place::relayout();
         } else {
@@ -55,6 +56,7 @@ pub(super) fn power(m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             } else {
                 crate::features::dock::pills::invalidate_pills(true, false);
             }
+            crate::features::rules::look();
         }
     } else if ev == PBT_POWERSETTINGCHANGE {
         // the screen's brightness changed: show it in the notch

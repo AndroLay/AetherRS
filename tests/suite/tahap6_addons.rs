@@ -5,8 +5,8 @@ use aether_shell_core::addons::addon_sandbox::{
     SURFACE_FALLBACK_TIMEOUT_MS,
 };
 use aether_shell_core::addons::addon_store::{
-    AddonKind, check_file_policy, evaluate_rules, install_package_into, list_installed_in, pack_directory,
-    rollback_addon_in, Rule, RuleAction, safe_zip_path, scaffold_addon, STORE_CATALOG, SystemSnapshot, Trigger,
+    AddonKind, check_file_policy, install_package_into, list_installed_in, pack_directory,
+    rollback_addon_in, Rule, RuleAction, safe_zip_path, scaffold_addon, STORE_CATALOG, step, SystemSnapshot, Trigger,
     uninstall_addon_in, validate_package,
 };
 use aether_shell_core::addons::{allows, CIRCUIT_MAX_FAILURES, CircuitBreaker, Extra, Place, Program};
@@ -184,8 +184,28 @@ fn x9_data_only_if_x_then_y_rules_engine() {
         dnd: false,
         metered: false,
     };
-    let actions = evaluate_rules(&rules, &snap);
-    assert_eq!(actions, vec![RuleAction::LiveWallPause, RuleAction::ThemeDark]);
+    let mut met = Vec::new();
+    let s = step(&rules, &snap, &mut met, "");
+    assert_eq!(s.start, vec![RuleAction::LiveWallPause, RuleAction::ThemeDark]);
+    assert!(s.end.is_empty());
+
+    // A rule acts when its condition begins, not at every look.
+    let s = step(&rules, &snap, &mut met, "livewall_pause");
+    assert!(s.start.is_empty() && s.end.is_empty());
+
+    // The charger: what lasts ends, the dark theme stays.
+    let charged = SystemSnapshot { on_ac: true, minute_of_day: 12 * 60, ..snap };
+    let s = step(&rules, &charged, &mut met, "livewall_pause");
+    assert!(s.start.is_empty());
+    assert_eq!(s.end, vec![RuleAction::LiveWallPause]);
+
+    // A rule that was switched off while it held something lets go of it.
+    assert_eq!(step(&[], &snap, &mut met, "dnd_on").end, vec![RuleAction::DndOn]);
+
+    // After a restart nothing began, so there is no message, and what is held is not done twice.
+    let told = [Rule { action: RuleAction::Notify("hi".into()), ..rules[0].clone() }];
+    assert!(step(&told, &snap, &mut Vec::new(), "").start.is_empty());
+    assert!(step(&rules[..1], &snap, &mut Vec::new(), "livewall_pause").start.is_empty());
 }
 
 #[test]

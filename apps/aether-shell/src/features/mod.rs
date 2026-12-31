@@ -27,6 +27,7 @@ pub mod power;
 pub mod printers;
 pub mod quick_settings;
 pub mod quiet;
+pub mod rules;
 pub mod snap;
 pub mod start;
 pub mod switcher;

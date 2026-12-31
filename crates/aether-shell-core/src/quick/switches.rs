@@ -99,6 +99,19 @@ pub fn battery_saver_on() -> bool {
     saver_from_power_cfg() >= 100
 }
 
+/// Does the connection to the internet cost money by what is loaded? Asks Windows, so not on a thread that draws.
+pub fn network_is_metered() -> bool {
+    use windows::Win32::Networking::NetworkListManager::{INetworkCostManager, NetworkListManager, NLM_CONNECTION_COST_FIXED, NLM_CONNECTION_COST_VARIABLE};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED};
+    let mut cost = 0u32;
+    // SAFETY: the object ends with this function; `cost` lives for the call; no address means "the internet".
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let asked = CoCreateInstance::<_, INetworkCostManager>(&NetworkListManager, None, CLSCTX_ALL).and_then(|m| m.GetCost(&mut cost, std::ptr::null()));
+        asked.is_ok() && cost & (NLM_CONNECTION_COST_FIXED.0 | NLM_CONNECTION_COST_VARIABLE.0) as u32 != 0
+    }
+}
+
 pub fn dnd_is_on() -> bool {
     reg::get_dword(r"Software\AetherRS", "DoNotDisturb").unwrap_or(0) != 0
 }

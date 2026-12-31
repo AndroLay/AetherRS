@@ -691,18 +691,14 @@ pub struct SystemSnapshot {
     pub metered: bool,
 }
 
-/// Evaluates all enabled data-only rules against the current system snapshot (`X9`).
-pub fn evaluate_rules(rules: &[Rule], snap: &SystemSnapshot) -> Vec<RuleAction> {
-    let mut actions = Vec::new();
-    for r in rules {
-        if !r.enabled {
-            continue;
-        }
-        let matched = match r.trigger {
-            Trigger::BatteryBelow(pct) => snap.battery_pct.is_some_and(|b| !snap.on_ac && b < pct),
-            Trigger::BatteryCharging => snap.on_ac && snap.battery_pct.is_some_and(|b| b < 100),
-            Trigger::AcPower => snap.on_ac,
-            Trigger::TimeRange { start_min, end_min } => {
+impl Trigger {
+    /// Is the condition met at the moment?
+    pub fn met(&self, snap: &SystemSnapshot) -> bool {
+        match *self {
+            Self::BatteryBelow(pct) => snap.battery_pct.is_some_and(|b| !snap.on_ac && b < pct),
+            Self::BatteryCharging => snap.on_ac && snap.battery_pct.is_some_and(|b| b < 100),
+            Self::AcPower => snap.on_ac,
+            Self::TimeRange { start_min, end_min } => {
                 if start_min <= end_min {
                     snap.minute_of_day >= start_min && snap.minute_of_day < end_min
                 } else {
@@ -710,15 +706,56 @@ pub fn evaluate_rules(rules: &[Rule], snap: &SystemSnapshot) -> Vec<RuleAction> 
                     snap.minute_of_day >= start_min || snap.minute_of_day < end_min
                 }
             }
-            Trigger::FullscreenApp => snap.fullscreen,
-            Trigger::DndActive => snap.dnd,
-            Trigger::NetworkMetered => snap.metered,
-        };
-        if matched && !actions.contains(&r.action) {
-            actions.push(r.action.clone());
+            Self::FullscreenApp => snap.fullscreen,
+            Self::DndActive => snap.dnd,
+            Self::NetworkMetered => snap.metered,
         }
     }
-    actions
+}
+
+impl RuleAction {
+    /// Makes sense only as long as the condition is met, so it ends with it.
+    pub fn lasts(&self) -> bool {
+        matches!(self, Self::LiveWallPause | Self::DndOn | Self::PowerSaver)
+    }
+}
+
+/// What the rules ask for after a look at the PC.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Step {
+    /// Conditions that began.
+    pub start: Vec<RuleAction>,
+    /// What a rule holds and no condition asks for any more.
+    pub end: Vec<RuleAction>,
+}
+
+/// `met`: the answer of the last look for each rule, brought up to date. `held`: the actions that a rule began and
+/// that still last, as words with commas.
+pub fn step(rules: &[Rule], snap: &SystemSnapshot, met: &mut Vec<(String, bool)>, held: &str) -> Step {
+    let mut out = Step::default();
+    let mut wanted: Vec<&RuleAction> = Vec::new();
+    for r in rules.iter().filter(|r| r.enabled) {
+        let now = r.trigger.met(snap);
+        let before = match met.iter_mut().find(|(id, _)| *id == r.id) {
+            Some((_, was)) => Some(std::mem::replace(was, now)),
+            None => {
+                met.push((r.id.clone(), now));
+                None
+            }
+        };
+        if !now {
+            continue;
+        }
+        wanted.push(&r.action);
+        // A message tells that something began. At the start of the shell nothing did.
+        let begins = if matches!(r.action, RuleAction::Notify(_)) { before == Some(false) } else { before != Some(true) };
+        let holds = r.action.lasts() && held.split(',').any(|w| w == r.action.as_str());
+        if begins && !holds && !out.start.contains(&r.action) {
+            out.start.push(r.action.clone());
+        }
+    }
+    out.end = held.split(',').filter_map(RuleAction::parse).filter(|a| a.lasts() && !wanted.contains(&a)).collect();
+    out
 }
 
 /// Built-in starter rules (OFF by default so zero unsolicited behavior happens until user toggles them on).

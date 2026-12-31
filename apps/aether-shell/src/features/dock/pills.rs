@@ -54,6 +54,7 @@ pub fn apply_pills(repaint: bool) {
     }
     crate::features::personal::corners::on_fullscreen(FULLSCREEN.get());
     crate::features::quiet::look();
+    crate::features::rules::look();
     super::hide::think();
     let mut repaint = repaint;
     for i in 0..MAXPILLS {

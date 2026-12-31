@@ -106,6 +106,10 @@ Rules require zero code and can be packaged in a `rules_pack`:
 - **Triggers:** `battery_below:<5-95>`, `battery_charging`, `ac_power`, `time_range:HH:MM-HH:MM`, `fullscreen_app`, `dnd_active`, `network_metered`.
 - **Actions:** `livewall_pause`, `livewall_resume`, `theme_dark`, `theme_light`, `dnd_on`, `dnd_off`, `power_saver`, `notify:<message>`.
 
+A rule acts once, when its condition begins. `livewall_pause`, `dnd_on` and `power_saver` last only as long as the
+condition and end with it, unless you changed them yourself in between. The desktop looks at the rules when the minute, the
+charger, the network, the settings or the program in front change; nothing runs for them in between.
+
 ---
 
 ## 5. Creator CLI (`aether addon`)
