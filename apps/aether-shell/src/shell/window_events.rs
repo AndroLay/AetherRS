@@ -293,6 +293,7 @@ pub unsafe extern "system" fn win_event_proc(
     if ev == EVENT_SYSTEM_MOVESIZEEND {
         if is_win && has_h {
             crate::features::snap::drag::snap_drag_end(h);
+            crate::features::snap::groups::look();
             crate::features::snap::tiling::drag_end(h);
             crate::features::snap::tiling::tile_after(40);
         }

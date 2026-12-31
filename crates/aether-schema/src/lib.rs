@@ -19,6 +19,7 @@ pub mod nl_json;
 pub mod notch_look;
 pub mod presets;
 pub mod shortcuts;
+pub mod snap_sets;
 pub mod start_lists;
 pub mod stophosts;
 pub mod switcher_logic;

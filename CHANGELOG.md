@@ -63,6 +63,11 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- The snap layouts open over the maximize button of every window, also of one beside the window in use.
+- A window dragged out of its snap area gets back the size it had before, and keeps its area when it moves to another screen. Snapping a window twice no longer forgets its first size.
+- Pulling at the top edge of a window no longer opens the bar with layouts. The notch makes room for that bar.
+- Windows of a fixed size, and those of programs that run as administrator, are no longer offered layouts that can't work.
+- Several snap groups can exist at once on one screen: a new pair in front of an older one no longer mixes with it or breaks it up. A minimized window keeps its place in its group.
 - *Natural scroll direction* in Settings showed Off on a PC where nobody had changed it, although Windows starts with it on.
 - Chinese, Japanese and Korean: the list of characters opens at the text cursor in the boxes AetherRS draws itself, such as
   Start, Notepad, the terminal, Settings and the note in the notch. It used to open in a corner.

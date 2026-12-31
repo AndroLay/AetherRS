@@ -21,24 +21,22 @@ pub(super) struct SnapSlot {
     pub(super) restore: RECT,
     /// Its last snap area (part of the work area: left, top, right, bottom); None = not snapped. For snap groups.
     pub(super) frac: Option<[f32; 4]>,
-    /// Order of snapping (larger = later).
-    pub(super) seq: u64,
+    /// The windows snapped beside it have the same number; 0 = none.
+    pub(super) group: u32,
     /// Monitor handle at the last snap; still usable after the window is destroyed.
     pub(super) mon: isize,
 }
 
 static SNAP_SLOTS: SyncCell<RefCell<Vec<SnapSlot>>> = SyncCell::new(RefCell::new(Vec::new()));
-static SNAP_SEQ: SyncCell<Cell<u64>> = SyncCell::new(Cell::new(0));
 
-/// Remembers the state and snap area of `h` (used by Alt+Tab's snap groups).
+
+/// Remembers the state and snap area of `h`. It leaves its group; `groups` finds it one that suits the new area.
 pub(super) fn snap_set(h: HWND, state: i32, frac: Option<[f32; 4]>) {
-    let seq = SNAP_SEQ.get() + 1;
-    SNAP_SEQ.set(seq);
     let mon = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }.0 as isize;
     snap_with(h, |sl| {
         sl.state = state;
         sl.frac = frac;
-        sl.seq = seq;
+        sl.group = 0;
         sl.mon = mon;
     });
 }
@@ -64,7 +62,7 @@ fn slot_index(slots: &mut Vec<SnapSlot>, h: HWND) -> usize {
         has_restore: false,
         restore: RECT::default(),
         frac: None,
-        seq: 0,
+        group: 0,
         mon: 0,
     });
     slots.len() - 1

@@ -56,9 +56,7 @@ fn ov_item_new(w: HWND) -> OvItem {
 
 /// Alt+Tab: joins the windows of a snap group into one card (at the place of the member used last).
 pub(super) fn sw_group_items() {
-    // The cards are in window order; the borrow ends before snap_groups calls Win32.
-    let zorder: Vec<HWND> = lists().items.borrow().iter().filter(|it| it.gn == 0).map(|it| it.h).collect();
-    let groups = crate::features::snap::groups::snap_groups(&zorder);
+    let groups = crate::features::snap::groups::snap_groups();
     if groups.is_empty() {
         return;
     }

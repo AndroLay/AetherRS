@@ -1,6 +1,7 @@
 //! Snap zone math and group logic (pure, no Win32 calls). Run with `cargo test --test snap_zones`.
 
-use aether_rs::features::snap::groups::{frac_matches_px, frac_to_rect, fracs_overlap, group_snap_indices, SNAP_STD_FRACS};
+use aether_rs::features::snap::groups::{frac_matches_px, frac_to_rect, SNAP_STD_FRACS};
+use aether_schema::snap_sets::overlap;
 
 /// Work areas at common scales and taskbar edges: (l, t, r, b).
 const WORK_AREAS: &[[i32; 4]] = &[
@@ -85,12 +86,12 @@ fn zones_of_one_layout_never_overlap() {
     for set in sets {
         for (i, a) in set.iter().enumerate() {
             for b in set.iter().skip(i + 1) {
-                assert!(!fracs_overlap(a, b), "{a:?} overlaps {b:?}");
+                assert!(!overlap(a, b), "{a:?} overlaps {b:?}");
             }
         }
     }
-    assert!(fracs_overlap(&LEFT, &FULL));
-    assert!(!fracs_overlap(&LEFT, &RIGHT), "touching edges must not count as overlap");
+    assert!(overlap(&LEFT, &FULL));
+    assert!(!overlap(&LEFT, &RIGHT), "touching edges must not count as overlap");
 }
 
 #[test]
@@ -102,48 +103,4 @@ fn frame_match_allows_small_drift_but_not_wrong_size() {
     assert!(!frac_matches_px(work, [0, 0, 920, 1032], &LEFT));
     // A maximized frame is not a left half.
     assert!(!frac_matches_px(work, [0, 0, 1920, 1032], &LEFT));
-}
-
-#[test]
-fn two_snapped_halves_form_one_group() {
-    let cands = [(LEFT, 1isize), (RIGHT, 1isize)];
-    assert_eq!(group_snap_indices(&cands), vec![vec![0, 1]]);
-}
-
-#[test]
-fn halves_on_different_monitors_are_not_grouped() {
-    let cands = [(LEFT, 1isize), (RIGHT, 2isize)];
-    assert!(group_snap_indices(&cands).is_empty());
-}
-
-#[test]
-fn overlapping_window_is_not_grouped_with_a_half() {
-    // A maximized window next to a half is not a snap partner; a lone window never forms a group.
-    let cands = [(FULL, 1isize), (LEFT, 1isize)];
-    assert!(group_snap_indices(&cands).is_empty());
-    assert!(group_snap_indices(&[(LEFT, 1isize)]).is_empty());
-}
-
-#[test]
-fn group_takes_most_recent_first_and_caps_at_four() {
-    // Four quadrants plus a third-column window: the group keeps the first four in priority order.
-    let cands = [(TL, 1isize), (TR, 1isize), (BL, 1isize), (BR, 1isize), (THIRD_M, 1isize)];
-    let g = group_snap_indices(&cands);
-    assert_eq!(g, vec![vec![0, 1, 2, 3]]);
-}
-
-#[test]
-fn group_drops_member_that_overlaps_a_kept_member() {
-    // Closing or dragging away a member leaves the remaining ones grouped only when they still fit.
-    let after_close = [(LEFT, 1isize), (THIRD_R, 1isize)];
-    assert_eq!(group_snap_indices(&after_close), vec![vec![0, 1]]);
-    let after_drag = [(TOP, 1isize), (BOTTOM, 1isize), (RIGHT, 1isize)];
-    // TOP and BOTTOM are kept; RIGHT overlaps both, so it is left out of the group.
-    assert_eq!(group_snap_indices(&after_drag), vec![vec![0, 1]]);
-}
-
-#[test]
-fn one_member_left_is_not_a_group() {
-    let after_close = [(LEFT, 1isize)];
-    assert!(group_snap_indices(&after_close).is_empty());
 }
