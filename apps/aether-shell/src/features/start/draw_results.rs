@@ -36,6 +36,7 @@ fn st_text_hl(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b:
         text(s, Some(f), l, t, r, b, c, 1.0);
         return;
     };
+    aether_shell_rt::drawing::note_text(s, l, t, r, b);
     let rg = DWRITE_TEXT_RANGE { startPosition: mpos as u32, length: mlen as u32 };
     unsafe {
         let _ = lay.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, rg);

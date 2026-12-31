@@ -34,17 +34,17 @@ fn wg_fmt_dur(sec: i32) -> String {
 }
 
 /// What plays, and how far it is now.
-struct Song {
+pub(super) struct Song {
     title: String,
     artist: String,
     /// 4 = it plays.
     status: i32,
-    pos_ms: i64,
+    pub(super) pos_ms: i64,
     /// Length in seconds; 0 = not known.
-    dur_s: i32,
+    pub(super) dur_s: i32,
 }
 
-fn song_now() -> Song {
+pub(super) fn song_now() -> Song {
     let m = MEDIA.borrow();
     let words = |b: &[u16]| String::from_utf16_lossy(&b[..b.iter().position(|&c| c == 0).unwrap_or(b.len())]);
     let span = m.tl_end - m.tl_start;

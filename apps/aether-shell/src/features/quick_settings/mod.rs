@@ -43,7 +43,7 @@ use state::State;
 use tiles::*;
 
 pub use brightness::arrived as brightness_arrived;
-pub use levels::{drag, drag_end, toggle_mute, wheel};
+pub use levels::{brightness_now, drag, drag_end, toggle_mute, wheel};
 pub use tiles::{qs_is_tile as is_tile, qs_tile_hold as hold, qs_toggle_dark as toggle_dark};
 pub use view::draw;
 use aether_shell_core::quick::hotspot::hotspot_refresh;

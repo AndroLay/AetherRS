@@ -16,6 +16,8 @@ use aether_shell_rt::win::sf;
 use aether_shell_rt::bar::{G_COUNT, NITEMS};
 use aether_shell_rt::prefs::MODE;
 use aether_shell_rt::programs::APPS;
+use aether_shell_rt::battery::BAT;
+use aether_shell_rt::volume::{MUTE, VOL};
 use aether_shell_rt::bar::{IT_APP, IT_BAT, IT_BELL, IT_CHEV, IT_CLOCK, IT_MEDIA_MAIN, IT_MEDIA_NEXT, IT_MEDIA_PLAY, IT_MEDIA_PREV, IT_NET, IT_SEARCH, IT_START, IT_TASKVIEW, IT_TCLOCK, IT_USB, IT_VOL, MODE_CLASSIC, MODE_SEGMENTED, NBOTTOM, P_TOP};
 use aether_shell_rt::clock::TIME;
 use windows::core::w;
@@ -211,8 +213,10 @@ pub fn render_pill(h: HWND, pi: i32) {
         }
     }
     layer_present(h, &wr, if widget { wg_st.window_alpha() } else { 255 });
-    if !widget {
-        aether_core::uia::present(h, false, 0.0, 1.0, || taskbar_uia_items(pi, fw, fh));
+    if widget {
+        crate::shell::widgets::widget_tell(h, pi);
+    } else {
+        aether_shell_rt::win::tell(h, || taskbar_uia_items(pi, fw, fh));
     }
     if pi < NBOTTOM {
         super::mirror::show(pi, &wr, 255);
@@ -227,6 +231,10 @@ fn taskbar_uia_items(pi: i32, fw: f32, fh: f32) -> Vec<aether_core::uia::Item> {
     let items = ITEMS.borrow();
     let apps = APPS.borrow();
     let side = crate::features::bar_place::side_of(pi);
+    let amount = |name: &str, v: i32| {
+        let name = crate::lang::tr(name);
+        if v < 0 { name.into_owned() } else { format!("{name}, {v}%") }
+    };
     let mut out = Vec::new();
     for (idx, it) in items.iter().take(n).enumerate() {
         if it.pill != pi || it.w <= 1.0 {
@@ -247,9 +255,10 @@ fn taskbar_uia_items(pi: i32, fw: f32, fh: f32) -> Vec<aether_core::uia::Item> {
                     if a.name.is_empty() { "Application".to_string() } else { a.name.clone() }
                 })
                 .unwrap_or_else(|| "Application".into()),
-            IT_VOL => "Volume".into(),
+            IT_VOL if MUTE.get() => format!("{}, {}", crate::lang::tr("Volume"), crate::lang::tr("Muted")),
+            IT_VOL => amount("Volume", VOL.get()),
             IT_NET => "Network".into(),
-            IT_BAT => "Battery".into(),
+            IT_BAT => amount("Battery", BAT.get()),
             IT_BELL => "Notifications".into(),
             IT_CHEV => "System tray overflow".into(),
             IT_USB => "Safely remove hardware".into(),
@@ -261,9 +270,12 @@ fn taskbar_uia_items(pi: i32, fw: f32, fh: f32) -> Vec<aether_core::uia::Item> {
             IT_MEDIA_PREV => "Previous track".into(),
             IT_MEDIA_PLAY => "Play or pause".into(),
             IT_MEDIA_NEXT => "Next track".into(),
-            _ => format!("Taskbar item {}", idx + 1),
+            _ => String::new(),
         };
-        out.push(UiaItem::new(id_of(&("tb", pi, idx, it.ty, it.app)), Role::Button, area).named(&label));
+        let item = UiaItem::new(id_of(&("tb", pi, idx, it.ty, it.app)), Role::Button, area);
+        // A clock, a song or a widget reads best as it is written; on the others there is at most a small number.
+        let written = label.is_empty() || matches!(it.ty, IT_CLOCK | IT_TCLOCK | IT_MEDIA_MAIN);
+        out.push(if written { item.named(&label) } else { item.called(&label) });
     }
     out
 }

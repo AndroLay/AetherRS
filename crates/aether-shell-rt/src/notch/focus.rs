@@ -246,6 +246,9 @@ pub(super) fn nt_focus_ring(f: &aether_shell_core::focus::Focus, cx: f32, cy: f3
 }
 
 // Timer tab: large ring on the left; length, start and stop on the right.
+/// The lengths that can be set on the page of the timer.
+pub(super) const ROWS: [&str; 4] = ["Focus", "Rest", "Long rest", "Rounds"];
+
 pub(super) fn nt_timer_tab(l: f32, t: f32, r: f32, b: f32) {
     use aether_shell_core::focus::show_length;
     let p = *PALETTE.borrow();
@@ -274,8 +277,8 @@ pub(super) fn nt_timer_tab(l: f32, t: f32, r: f32, b: f32) {
     // The lengths: less, the value (click to type it), more.
     let (h, gap) = (sf(28.0), sf(6.0));
     let mut y = top + sf(50.0);
-    let rows = [("Focus", show_length(f.work)), ("Rest", show_length(f.rest)), ("Long rest", show_length(f.long)), ("Rounds", f.rounds.to_string())];
-    for (i, (label, value)) in rows.iter().enumerate() {
+    let values = [show_length(f.work), show_length(f.rest), show_length(f.long), f.rounds.to_string()];
+    for (i, (label, value)) in ROWS.iter().zip(&values).enumerate() {
         let i = i as i32;
         let typed = i < 3 && NOTCH.focus.editing.get() == i;
         let (m0, m1) = (x1 - sf(34.0) - gap - sf(76.0), x1 - sf(34.0) - gap);

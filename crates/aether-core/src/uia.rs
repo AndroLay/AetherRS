@@ -18,12 +18,16 @@ use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetWindowTextW, PostMessageW, WM_APP, WM_CHAR, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_NCDESTROY,
+    GetClientRect, GetWindowTextW, KillTimer, PostMessageW, SetTimer, WM_APP, WM_CHAR, WM_GETOBJECT, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_NCDESTROY, WM_TIMER,
 };
 
 /// Sent to the window when a screen reader uses something: WPARAM = its id, LPARAM = 0 use it, 1 only go there,
 /// 2 and more: set the slider to (LPARAM - 2) thousandths.
 pub const WM_USE: u32 = WM_APP + 0x3A7;
+
+/// Our timer in a window of somebody else's making.
+const LATER: usize = 0xA7A7;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Role {
@@ -92,6 +96,21 @@ pub fn asked() -> bool {
     ASKED.load(Ordering::Relaxed)
 }
 
+static REDRAW: std::sync::OnceLock<fn(HWND)> = std::sync::OnceLock::new();
+
+/// How a window of this program is drawn again. Layered windows need this: WM_PAINT means nothing to them.
+pub fn redraws(how: fn(HWND)) {
+    let _ = REDRAW.set(how);
+}
+
+fn redraw(h: HWND) {
+    match REDRAW.get() {
+        Some(how) => how(h),
+        // SAFETY: our own window; one that is gone gives an error.
+        None => _ = unsafe { InvalidateRect(Some(h), None, false) },
+    }
+}
+
 /// A new picture begins.
 pub fn begin() {
     if asked() {
@@ -106,8 +125,10 @@ pub fn wrote(text: &str, at: Area) {
     }
     WRITTEN.with(|w| {
         let mut w = w.borrow_mut();
+        // The same once more, a little lower, is only its shadow.
+        let shadow = w.last().is_some_and(|(t, a)| t == text.trim() && (a[0] - at[0]).abs() < 4.0 && (a[1] - at[1]).abs() < 4.0);
         // Something draws without ever beginning a new picture: keep it small.
-        if w.len() < 4000 {
+        if !shadow && w.len() < 4000 {
             w.push((text.trim().to_string(), at));
         }
     });
@@ -170,12 +191,14 @@ impl Shared {
 /// The voice of one window.
 pub struct Voice {
     shared: Arc<Shared>,
+    /// It was drawn once more because somebody asked and nothing was known yet.
+    drawn: std::cell::Cell<bool>,
 }
 
 impl Voice {
     pub fn new(window: HWND, title: &str) -> Self {
         let state = Mutex::new(State { items: Vec::new(), scale: 1.0 });
-        Self { shared: Arc::new(Shared { window: window.0 as isize, title: title.to_string(), state }) }
+        Self { shared: Arc::new(Shared { window: window.0 as isize, title: title.to_string(), state }), drawn: Default::default() }
     }
 
     /// The answer to WM_GETOBJECT, when it is the question of a screen reader.
@@ -183,20 +206,24 @@ impl Voice {
         if lp.0 as i32 != UiaRootObjectId {
             return None;
         }
-        if !ASKED.swap(true, Ordering::Relaxed) {
-            // The first question: what is on the picture was not kept so far.
-            // SAFETY: our own window.
-            let _ = unsafe { InvalidateRect(Some(self.shared.hwnd()), None, false) };
+        let first = !ASKED.swap(true, Ordering::Relaxed);
+        if first || self.shared.state().items.is_empty() && !self.drawn.replace(true) {
+            // What is on the picture was not kept so far.
+            redraw(self.shared.hwnd());
         }
         let root: IRawElementProviderSimple = Node { id: 0, of: self.shared.clone() }.into();
         // SAFETY: the numbers Windows sent, and our own provider.
         Some(unsafe { UiaReturnRawElementProvider(self.shared.hwnd(), wp, lp, &root) })
     }
 
-    /// Where something is, and how many pixels a unit has.
-    fn place(&self, id: i32) -> Option<(Area, f32)> {
+    /// Everything that can be used, what is large first, and how many pixels a unit has.
+    fn places(&self) -> (Vec<crate::walk::Place>, f32) {
         let s = self.shared.state();
-        s.items.iter().find(|i| i.id == id).map(|i| (i.at, s.scale))
+        let used = s.items.iter().filter(|i| i.role != Role::Text);
+        let mut all: Vec<_> = used.map(|i| crate::walk::Place { id: i.id, role: i.enabled.then_some(i.role), at: i.at }).collect();
+        let size = |p: &crate::walk::Place| ((p.at[2] - p.at[0]) * (p.at[3] - p.at[1])) as i64;
+        all.sort_few_by_key(|p| std::cmp::Reverse(size(p)));
+        (all, s.scale)
     }
 
     /// After a picture: what can be used on it. The texts were noted while it was drawn.
@@ -216,6 +243,9 @@ impl Voice {
         // Nor can the first picture of a window: nothing may ever change on it.
         let first = self.shared.state().items.is_empty();
         if !moved && !first && now_ms.saturating_sub(prev_ms) < 250 {
+            // Perhaps this was the last picture for a long time (the end of an animation): look once more.
+            // SAFETY: a timer of our own window; `voice_proc` answers and ends it.
+            unsafe { SetTimer(Some(self.shared.hwnd()), LATER, 260, None) };
             return;
         }
         LAST_UIA_MS.store(now_ms, Ordering::Relaxed);
@@ -352,10 +382,16 @@ unsafe extern "system" fn voice_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _:
                 return a;
             }
         }
+        WM_TIMER if wp.0 == LATER => {
+            // SAFETY: the timer that `tell` started.
+            let _ = unsafe { KillTimer(Some(h), LATER) };
+            redraw(h);
+            return LRESULT(0);
+        }
         WM_USE if own == 0 => {
-            let at = VOICES.with(|v| v.borrow().get(&key).and_then(|v| v.place(wp.0 as u32 as i32)));
-            if let (Some((at, scale)), true) = (at, lp.0 != 1) {
-                crate::walk::press(h, at, scale, (lp.0 >= 2).then(|| (lp.0 - 2) as f32 / 1000.0));
+            let all = VOICES.with(|v| v.borrow().get(&key).map(Voice::places));
+            if let (Some((all, scale)), true) = (all, lp.0 != 1) {
+                crate::walk::press(h, &all, wp.0 as u32 as i32, scale, (lp.0 >= 2).then(|| (lp.0 - 2) as f32 / 1000.0));
             }
             return LRESULT(0);
         }

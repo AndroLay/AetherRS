@@ -3,6 +3,7 @@
 //! A click writes settings.ini and reads the notch's settings again, the same way as a change made in the Settings app.
 //! So a control only has to know what it is about; names, limits and first values are in that list.
 
+use aether_core::uia::{Item, Role};
 use aether_schema::notch_look::{self as look, Flag, Num, Pick};
 use crate::drawing::{TF_XS, bt_card, fill_rr, measure_text, rgba, text, wf_text_c};
 use crate::prefs::{ini_write, notch_flag, notch_num};
@@ -13,6 +14,7 @@ use super::pages::nt_refit;
 use super::parts::{nt_button, nt_hit, nt_hit_rect, nt_inval, nt_local, nt_segment, nt_switch};
 use super::place::nt_idle_apply;
 use super::song::{nt_live_sync, nt_lyr_want};
+use super::spoken::chosen;
 use super::state::NOTCH;
 
 static NUMS: [&Num; 10] = [
@@ -81,6 +83,9 @@ pub(super) fn nt_colors(x: f32, t: f32, r: f32, d: f32, p: &'static Pick, now: u
         let Some(c) = look::rgb(hex) else {
             let w = measure_text(none, TF_XS.borrow().as_ref()) + sf(18.0);
             nt_button(x, t, x + w, t + d, none, id, now == u32::MAX);
+            if now == u32::MAX {
+                chosen(id);
+            }
             x += w + sf(7.0);
             continue;
         };
@@ -90,6 +95,9 @@ pub(super) fn nt_colors(x: f32, t: f32, r: f32, d: f32, p: &'static Pick, now: u
         let col = rgba((c >> 16 & 0xFF) as i32, (c >> 8 & 0xFF) as i32, (c & 0xFF) as i32, 1.0);
         fill_rr(x, t, x + d, t + d, d * 0.5, col, 1.0);
         let on = now == c;
+        if on {
+            chosen(id);
+        }
         let o = if on { sf(1.5) } else { 0.0 };
         bt_card(x - o, t - o, x + d + o, t + d + o, d * 0.5 + o, &clear, if on { &pal.text } else { &pal.line }, if on { 1.6 } else { 1.0 });
         nt_hit(x - sf(3.0), t - sf(3.0), x + d + sf(3.0), t + d + sf(3.0), id);
@@ -111,6 +119,19 @@ pub(super) fn nt_slider(l: f32, t: f32, r: f32, n: &'static Num, now: i32) {
     fill_rr(k - sf(6.0), y - sf(6.0), k + sf(6.0), y + sf(6.0), sf(6.0), p.accent, 1.0);
     fill_rr(k - sf(3.0), y - sf(3.0), k + sf(3.0), y + sf(3.0), sf(3.0), rgba(255, 255, 255, 0.95), 1.0);
     nt_hit(l, t + sf(12.0), r, t + sf(32.0), num_id(n));
+}
+
+/// What a screen reader hears about `id`, when it is one of these.
+pub(super) fn spoken(id: i32, on: bool, item: impl Fn(Role) -> Item) -> Option<Item> {
+    if let Some(n) = slider(id) {
+        return Some(item(Role::Slider(notch_num(n).into(), n.min.into(), n.max.into())).called(n.name));
+    }
+    if let Some(f) = usize::try_from(id - NI_FLAG).ok().and_then(|i| FLAGS.get(i)) {
+        return Some(item(Role::Switch(on)).called(f.name));
+    }
+    let at = id - NI_PICK;
+    let p = usize::try_from(at / PER_PICK).ok().filter(|_| at >= 0).and_then(|i| PICKS.get(i))?;
+    Some(item(Role::Choice(on)).named(p.opts.get((at % PER_PICK) as usize)?.1))
 }
 
 /// The slider with this number.

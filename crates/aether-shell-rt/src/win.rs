@@ -60,6 +60,14 @@ pub fn w12_invalidate(h: HWND, rect: Option<&RECT>, erase: bool) -> bool {
     unsafe { InvalidateRect(Some(h), rect.map(|r| r as *const RECT), erase) }.as_bool()
 }
 
+/// `uia::present` for a window that is drawn with `w12_invalidate`. The places are pixels of the window.
+pub fn tell(h: HWND, items: impl FnOnce() -> Vec<aether_core::uia::Item>) {
+    aether_core::uia::redraws(|h| {
+        w12_invalidate(h, None, false);
+    });
+    aether_core::uia::present(h, false, 0.0, 1.0, items);
+}
+
 /// Used instead of `UpdateWindow` in the whole shell.
 pub fn w12_update(h: HWND) -> bool {
     if is_layered_ours(h) {

@@ -79,6 +79,7 @@ pub(super) fn nt_draw_open(w: f32, h: f32) {
             tw += measure_text(&badge, TF_XS.borrow().as_ref()) + sf(8.0);
         }
         if on {
+            super::spoken::chosen(NI_TAB + tid);
             fill_rr(x, t0, x + tw, t1, rad, p.accent_soft, 1.0);
         } else if on_edit {
             bt_card(x, t0, x + tw, t1, rad, &rgba(0, 0, 0, 0.0), &p.accent_line, 1.0);
@@ -310,6 +311,7 @@ pub(super) fn notch_render() {
         return;
     }
     NOTCH.hits.set(0);
+    NOTCH.chosen.borrow_mut().clear();
     NOTCH.no_hit.set(false);
     NOTCH.origin_x.set(sx);
     NOTCH.origin_y.set(sy);
@@ -491,6 +493,7 @@ pub(super) fn notch_render() {
     }
     let a = g.a.clamp(0.0, 1.0);
     layer_present(h, &wr, (255.0 * a + 0.5) as u8);
+    super::spoken::tell(h);
 }
 
 #[cfg(test)]

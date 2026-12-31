@@ -132,6 +132,7 @@ pub fn create_target() -> bool {
 
 /// The shared 32-bit DIB of at least `w` x `h`, selected into `MEMDC`.
 pub fn ensure_mem(w: i32, h: i32) {
+    aether_core::uia::begin();
     use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, CreateDIBSection};
     let mut memdc = MEMDC.get();
     if !memdc.0.is_null() && w <= MEMW.get() && h <= MEMH.get() {
@@ -262,6 +263,17 @@ pub fn line_round(x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: D2D1_COLOR_F) {
     }
 }
 
+/// Tells screen readers about a text that was just drawn: where it lies in the window, whatever moves or scales it.
+pub fn note_text(s: &str, l: f32, t: f32, r: f32, b: f32) {
+    if !aether_core::uia::asked() {
+        return;
+    }
+    let mut m = Matrix3x2 { M11: 1.0, M22: 1.0, ..Default::default() };
+    // SAFETY: fills the local matrix.
+    let _ = RT.borrow().as_ref().map(|rt| unsafe { rt.GetTransform(&mut m) });
+    aether_core::uia::wrote(s, [l * m.M11 + m.M31, t * m.M22 + m.M32, r * m.M11 + m.M31, b * m.M22 + m.M32]);
+}
+
 /// text with `DrawText` (CLIP, NATURAL). Skipped when the string or format is empty.
 #[allow(clippy::too_many_arguments)]
 pub fn text(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F, mul: f32) {
@@ -271,6 +283,7 @@ pub fn text(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f
         return;
     }
     let rc = rf(l, t, r, b);
+    note_text(s, l, t, r, b);
     set_color(c, mul);
     if s.len() <= 256 {
         let mut buf = [0u16; 256];
@@ -343,6 +356,7 @@ fn number_layout(s: &str, f: &IDWriteTextFormat, w: f32, h: f32) -> Option<IDWri
 pub fn text_number(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32, b: f32, c: D2D1_COLOR_F) {
     let Some(f) = f else { return };
     let Some(layout) = number_layout(&crate::lang::tr(s), f, r - l, b - t) else { return text(s, Some(f), l, t, r, b, c, 1.0) };
+    note_text(s, l, t, r, b);
     set_color(c, 1.0);
     let (rt, br) = (RT.borrow().as_ref().cloned(), BR.borrow().as_ref().cloned());
     if let (Some(rt), Some(br)) = (rt, br) {
@@ -374,6 +388,7 @@ pub fn text_wrap(s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32,
         text(s, Some(f), l, t, r, b, c, mul);
         return;
     };
+    note_text(s, l, t, r, b);
     unsafe {
         let _ = layout.SetWordWrapping(windows::Win32::Graphics::DirectWrite::DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
         let _ = layout.SetParagraphAlignment(windows::Win32::Graphics::DirectWrite::DWRITE_PARAGRAPH_ALIGNMENT_NEAR);

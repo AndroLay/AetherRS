@@ -360,6 +360,7 @@ fn standalone_render_widget_pill(h: HWND, pi: i32) {
         return;
     }
     layer_present(h, &wr, st.window_alpha());
+    super::widgets::widget_tell(h, pi);
 }
 
 /// Gives every widget its place, shows the ones that are on and hides the others. In the shell the dock does this.

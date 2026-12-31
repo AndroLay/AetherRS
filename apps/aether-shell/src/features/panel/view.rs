@@ -148,7 +148,7 @@ pub(super) fn render(h: HWND) {
     let at = RECT { top: wr.top + up, bottom: wr.bottom + up, ..wr };
     with(|s| s.up = up);
     crate::log::timed("show", || layer_present(h, &at, (255.0 * ease()) as u8));
-    aether_core::uia::present(h, false, 0.0, 1.0, || uia::items(fm));
+    aether_shell_rt::win::tell(h, || uia::items(fm));
     let ms = begun.elapsed().as_millis();
     if ms > 40 {
         log(&format!("panel {}: one picture took {ms} ms ({ww} x {wh}){}", PANEL_OPEN.get(), crate::log::slow_steps()));

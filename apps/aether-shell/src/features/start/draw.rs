@@ -39,7 +39,9 @@ fn st_layout(text_s: &str, f: Option<&IDWriteTextFormat>, l: f32, t: f32, r: f32
     let Some(f) = f else { return };
     let Some(dw) = DW.borrow().as_ref().cloned() else { return };
     let Some(rt) = RT.borrow().as_ref().cloned() else { return };
-    let wide = to_wide(&crate::lang::tr(text_s));
+    let said = crate::lang::tr(text_s);
+    aether_shell_rt::drawing::note_text(&said, l, t, r, b);
+    let wide = to_wide(&said);
     let Ok(lay) = (unsafe { dw.CreateTextLayout(&wide, f, (r - l).max(1.0), (b - t).max(1.0)) }) else { return };
     unsafe {
         let _ = lay.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);

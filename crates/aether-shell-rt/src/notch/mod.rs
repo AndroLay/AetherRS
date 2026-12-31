@@ -25,6 +25,7 @@ mod settings_tab;
 mod shelf;
 mod shelf_drag;
 mod song;
+mod spoken;
 mod state;
 mod studio;
 mod window;

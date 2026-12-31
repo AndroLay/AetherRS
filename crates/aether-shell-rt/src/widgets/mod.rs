@@ -44,6 +44,7 @@ mod samples;
 mod shelf;
 mod shelf_draw;
 mod shelf_layout;
+mod spoken;
 mod stage;
 mod state;
 mod studio_actions;
@@ -81,5 +82,6 @@ pub use refresh::{
     widgets_on_second, widgets_on_status_tick, widgets_on_volume,
 };
 pub use shelf_draw::on_accent;
+pub use spoken::widget_tell;
 pub use stage::{edit_capture, edit_cursor, stage_on, stage_watch};
 pub use studio_layout::{studio_compute_layout, studio_stage_pose};

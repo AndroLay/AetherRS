@@ -23,6 +23,11 @@ pub fn toggle_mute() {
     MUTE.set(!m);
 }
 
+/// The brightness in percent; below 0 it is not known.
+pub fn brightness_now() -> i32 {
+    with(|s| s.bri.value)
+}
+
 /// Dragging a slider: `lx` in content coordinates (without the panel's margin); `pan_down` says which slider.
 pub fn drag(lx: f32) {
     if pages::drag(lx) {

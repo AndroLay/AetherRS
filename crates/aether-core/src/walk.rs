@@ -277,9 +277,11 @@ pub fn key(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> bool {
     used
 }
 
-/// A screen reader used something: a click on it, or on that part of a slider.
-pub(crate) fn press(h: HWND, at: Area, scale: f32, part: Option<f32>) {
-    let spot = part.map_or(((at[0] + at[2]) / 2.0, (at[1] + at[3]) / 2.0), |p| slider_spot(at, p));
+/// A screen reader used `id`: a click where nothing lies above it, or on that part of a slider.
+pub(crate) fn press(h: HWND, all: &[Place], id: i32, scale: f32, part: Option<f32>) {
+    let Some(at) = all.iter().find(|p| p.id == id).map(|p| p.at) else { return };
+    let free = || stops(all).iter().find(|s| s.id == id).map_or(((at[0] + at[2]) / 2.0, (at[1] + at[3]) / 2.0), |s| s.spot);
+    let spot = part.map_or_else(free, |p| slider_spot(at, p));
     with(h, |w| w.ours += 1);
     click(h, spot, scale, WM_LBUTTONDOWN, WM_LBUTTONUP);
 }

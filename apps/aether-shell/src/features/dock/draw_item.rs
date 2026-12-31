@@ -64,6 +64,7 @@ fn text_pair(
         }
     }
     set_color(ca, 1.0);
+    aether_shell_rt::drawing::note_text(&format!("{a} {b}"), x, y, x + w, y + h);
     if let Some(br) = BR.borrow().as_ref() {
         unsafe { rt.DrawTextLayout(v2(x, y), &l, br, D2D1_DRAW_TEXT_OPTIONS_NONE) };
     }

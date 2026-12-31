@@ -41,6 +41,7 @@ pub(super) fn nt_settings_tab(l: f32, t: f32, r: f32, b: f32) {
         let on = sec == i as i32;
         let id = NI_ST_SEC + i as i32;
         if on {
+            super::spoken::chosen(id);
             fill_rr(nl, y, nr, y + ih, sf(8.0), p.chip_hover, 1.0);
             // vertical accent indicator on the left, like Windows 11 Settings navigation
             fill_rr(nl, y + sf(10.0), nl + sf(3.0), y + ih - sf(10.0), sf(1.5), p.accent, 1.0);

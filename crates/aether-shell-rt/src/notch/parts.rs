@@ -10,6 +10,7 @@ use crate::prelude::*;
 use crate::theme::{LIGHT, PALETTE, Palette, accents_into};
 use crate::win::{sf, w12_invalidate};
 use super::pages::nt_k;
+use super::spoken::chosen;
 use super::state::{NOTCH, NT_WND};
 
 // Notch button records (like the boxes in features/panel_area).
@@ -70,6 +71,13 @@ pub(super) fn nt_local(x: f32) -> f32 {
     (x - NOTCH.origin_x.get()) / nt_k()
 }
 
+/// Everything on this picture that can be clicked, in pixels of the window. What comes later lies above.
+pub(super) fn nt_hits() -> Vec<(i32, aether_core::uia::Area)> {
+    let (x, y, k) = (NOTCH.origin_x.get(), NOTCH.origin_y.get(), nt_k());
+    let place = |r: &D2D_RECT_F| [x + r.left * k, y + r.top * k, x + r.right * k, y + r.bottom * k];
+    NT_HIT.borrow()[..NOTCH.hits.get().max(0) as usize].iter().map(|h| (h.id, place(&h.r))).collect()
+}
+
 /// Where the thing `id` was drawn last, in the same measure as `nt_local`.
 pub(super) fn nt_hit_rect(id: i32) -> Option<D2D_RECT_F> {
     let hits = NT_HIT.borrow();
@@ -100,6 +108,7 @@ pub(super) fn nt_chip(l: f32, t: f32, r: f32, b: f32, s: &str, id: i32, on: bool
     let rad = (b - t) * 0.5;
     let p = *PALETTE.borrow();
     if on {
+        chosen(id);
         bt_card(l, t, r, b, rad, &p.accent_soft, &p.accent_line, 1.0);
     } else {
         fill_rr(l, t, r, b, rad, p.chip_hover, 1.0);
@@ -310,6 +319,7 @@ pub(super) fn nt_switch(r: f32, cy: f32, on: bool, id: i32) {
     let down = !NOTCH.no_hit.get() && NOTCH.down.get() == id;
     let kr = if down { sf(7.0) } else if hov { sf(6.0) } else { sf(5.0) };
     if on {
+        chosen(id);
         fill_rr(l, t, r, t + h, h * 0.5, p.accent, if hov { 0.9 } else { 1.0 });
         fill_rr(r - h * 0.5 - kr, cy - kr, r - h * 0.5 + kr, cy + kr, kr, rgba(255, 255, 255, 1.0), 1.0);
     } else {
@@ -330,6 +340,7 @@ pub(super) fn nt_segment(l: f32, t: f32, r: f32, b: f32, labels: &[&str], sel: u
         let sl = l + sw * i as f32;
         let id = id0 + i as i32;
         if i == sel {
+            chosen(id);
             bt_card(sl + sf(2.0), t + sf(2.0), sl + sw - sf(2.0), b - sf(2.0), rad - sf(1.0), &p.chip, &p.line, 1.0);
             // small accent line under the selection, like the Windows 11 segmented picker
             let cx = sl + sw * 0.5;
