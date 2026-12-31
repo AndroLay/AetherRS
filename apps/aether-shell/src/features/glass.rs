@@ -269,7 +269,8 @@ pub fn mica_capture_fullscreen() -> bool {
     let Some(wic) = WIC.borrow().as_ref().cloned() else {
         return false;
     };
-    let (mw, mh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let screen = aether_shell_rt::monitors::target_monitor().monitor;
+    let (mw, mh) = (screen.right - screen.left, screen.bottom - screen.top);
     let tw = (mw + MICA_K - 1) / MICA_K;
     let th = (mh + MICA_K - 1) / MICA_K;
     if mw <= 0 || mh <= 0 || tw <= 0 || th <= 0 {
@@ -312,12 +313,7 @@ pub fn mica_capture_fullscreen() -> bool {
     MICA_BMP.replace(None);
     MICA_SRC.replace(Some(captured));
     MICA_GEN.set(-1);
-    MICA_MON.set(RECT {
-        left: 0,
-        top: 0,
-        right: mw,
-        bottom: mh,
-    });
+    MICA_MON.set(screen);
     WALLPAPER_TINT.set(tint);
     apply_wallpaper_surface_tint();
     true

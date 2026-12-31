@@ -180,7 +180,7 @@ pub const MICA_K: i32 = 16;
 pub(super) const MICA_PATH_MAX: usize = 260;
 /// The wallpaper settings in HKCU.
 pub(super) const DESKTOP_KEY: &str = "Control Panel\\Desktop";
-/// The wallpaper of the main screen, made smaller and blurred.
+/// The wallpaper of the screen with the taskbar, made smaller and blurred.
 pub static MICA_SRC: SyncCell<RefCell<Option<IWICBitmap>>> = SyncCell::new(RefCell::new(None));
 /// The bitmap of `MICA_SRC` (made in `mica_fill` when `MICA_GEN` doesn't match).
 pub static MICA_BMP: SyncCell<RefCell<Option<ID2D1Bitmap>>> = SyncCell::new(RefCell::new(None));
@@ -459,6 +459,8 @@ pub(super) struct MicaWant {
     pub(super) style: i32,
     pub(super) mw: i32,
     pub(super) mh: i32,
+    /// The upper left corner of the screen it lies on: the one with the taskbar.
+    pub(super) at: (i32, i32),
     /// The color of the desktop: red, green, blue.
     pub(super) ground: [u8; 3],
 }
@@ -514,14 +516,16 @@ pub(super) fn mica_want(path: &str) -> MicaWant {
     let st = reg_wallpaper_value("WallpaperStyle", "10");
     let tl = reg_wallpaper_value("TileWallpaper", "0");
     let (size, write) = mica_wallpaper_stamp(path);
+    let screen = crate::monitors::target_monitor().monitor;
     // SAFETY: only asks.
-    let (mw, mh, bg) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), GetSysColor(COLOR_DESKTOP)) };
+    let bg = unsafe { GetSysColor(COLOR_DESKTOP) };
     MicaWant {
         path: path.to_string(),
         stamp: (size, write),
         style: if wtoi(&tl) == 1 { 10 } else { wtoi(&st) }, // tiling is treated like fill
-        mw,
-        mh,
+        mw: screen.right - screen.left,
+        mh: screen.bottom - screen.top,
+        at: (screen.left, screen.top),
         // COLORREF: low byte = R, then G, then B
         ground: [bg as u8, (bg >> 8) as u8, (bg >> 16) as u8],
     }
@@ -588,10 +592,10 @@ pub fn mica_load() -> bool {
     mica_remember_wallpaper(&path);
     let want = mica_want(&path);
     MICA_MON.set(RECT {
-        left: 0,
-        top: 0,
-        right: want.mw,
-        bottom: want.mh,
+        left: want.at.0,
+        top: want.at.1,
+        right: want.at.0 + want.mw,
+        bottom: want.at.1 + want.mh,
     });
     let (tw, th) = want.small();
     let ([r, g, b], known) = (want.ground, MICA_READY.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|k| k.0 == want).map(|k| k.1.clone()));
