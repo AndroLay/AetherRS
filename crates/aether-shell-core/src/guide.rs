@@ -368,6 +368,9 @@ fn open_tour(owner: HWND, slides: Vec<TourSlide>, more: bool) {
 }
 
 fn tour_is_dark() -> bool {
+    if let Some(dark) = aether_core::contrast::dark() {
+        return dark;
+    }
     let st = crate::ini::IniStore::new();
     match st.get("shell", "theme").as_deref() {
         Some("light") => false,

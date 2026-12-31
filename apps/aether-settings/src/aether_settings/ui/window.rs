@@ -548,7 +548,7 @@ pub(super) unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: L
             redraw(h);
             LRESULT(0)
         }
-        WM_SETTINGCHANGE | 0x0320 /* WM_DWMCOLORIZATIONCOLORCHANGED */ => {
+        WM_SYSCOLORCHANGE | WM_SETTINGCHANGE | 0x0320 /* WM_DWMCOLORIZATIONCOLORCHANGED */ => {
             with_app(|a| {
                 a.dark = want_dark(&a.store);
                 a.pal = palette(a.dark);

@@ -8,7 +8,9 @@ impl App {
         let p = self.pal;
         let gh = 128.0;
         let top = h - gh;
-        let bg = if self.dark {
+        let bg = if contrast::now().is_some() {
+            p.menu
+        } else if self.dark {
             D2D1_COLOR_F { r: 0.105, g: 0.115, b: 0.142, a: 0.98 }
         } else {
             D2D1_COLOR_F { r: 0.965, g: 0.975, b: 0.992, a: 0.98 }

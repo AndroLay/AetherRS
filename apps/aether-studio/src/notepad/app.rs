@@ -309,8 +309,10 @@ impl App {
 
     /// AetherRS changed its theme or accent color.
     pub fn restyle_auto(&mut self) {
-        if self.cfg.theme == config::ThemeKind::Auto {
-            self.th = Theme::new(&self.cfg);
+        let th = Theme::new(&self.cfg);
+        // Colors of its own only give way to a contrast theme.
+        if self.cfg.theme == config::ThemeKind::Auto || (th.editor_bg, th.accent) != (self.th.editor_bg, self.th.accent) {
+            self.th = th;
             self.gen += 1;
             self.pcache = None;
             self.pics.clear();

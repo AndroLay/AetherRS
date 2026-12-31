@@ -6,6 +6,7 @@ use super::gpu::{rgb, Canvas, Font};
 use super::model::setup::Step;
 use super::model::{self, Item, Kind, Look, ModuleId, Page, Store};
 use super::scene::{self, Backdrop, Hero, Wallpaper, GROUND};
+use aether_core::contrast;
 use std::cell::RefCell;
 use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -406,6 +407,30 @@ fn palette(dark: bool) -> Pal {
     let ink = |a: f32| D2D1_COLOR_F { r: 0.13, g: 0.10, b: 0.36, a };
     let hex = |c: u32| rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
     let glow = [hex(0x7B4DF3), hex(0x4B5FEC)];
+    if let Some(c) = contrast::now() {
+        return Pal {
+            bg: c.ground,
+            nav_sel: c.chosen(),
+            card: c.ground,
+            card_hot: c.soft(0.12),
+            hover: c.soft(0.12),
+            btn: c.soft(0.12),
+            btn_hot: c.soft(0.2),
+            menu: c.ground,
+            track: c.faint,
+            knob: c.ground,
+            field: c.soft(0.12),
+            text: c.ink,
+            sub: c.ink,
+            faint: c.faint,
+            line: c.ink,
+            accent: c.mark,
+            on_accent: c.on_mark,
+            ok: c.readable(hex(0x6FDC8C)),
+            bad: c.readable(hex(0xFF8FA3)),
+            glow: [c.mark; 2],
+        };
+    }
     if dark {
         Pal {
             bg: hex(GROUND[0]),
@@ -457,6 +482,9 @@ fn palette(dark: bool) -> Pal {
 
 /// The app theme follows the AetherRS theme (`[shell] theme`).
 fn want_dark(store: &Store) -> bool {
+    if let Some(dark) = contrast::dark() {
+        return dark;
+    }
     match store.get("shell", "theme").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
         "light" => false,
         "system" => crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0),

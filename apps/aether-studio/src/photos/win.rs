@@ -284,6 +284,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 }
                 return LRESULT(0);
             }
+            WM_SYSCOLORCHANGE => retheme(h),
             WM_SETTINGCHANGE => {
                 let s = if lp.0 != 0 { PCWSTR(lp.0 as *const u16).to_string().unwrap_or_default() } else { String::new() };
                 if s == "ImmersiveColorSet" {

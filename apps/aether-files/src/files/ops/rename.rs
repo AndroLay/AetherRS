@@ -1,5 +1,6 @@
 //! Renames one file in the list, or many with a pattern.
 
+use aether_core::contrast;
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -99,6 +100,7 @@ pub(crate) fn show_batch_rename_dialog(owner: HWND, paths: &[PathBuf]) -> Option
                     let g = s.borrow();
                     let st = g.as_ref()?;
                     let (fg, bg, br) = if st.dark { (0x00F0_F0F0, 0x0020_2020, st.bg_brush) } else { (0x001A_1A1A, 0x00F6_F6F6, st.bg_brush) };
+                    let (fg, bg) = (contrast::bgr(fg, |c| c.ink), contrast::bgr(bg, |c| c.ground));
                     unsafe {
                         SetTextColor(hdc, windows::Win32::Foundation::COLORREF(fg));
                         SetBkColor(hdc, windows::Win32::Foundation::COLORREF(bg));
@@ -115,6 +117,7 @@ pub(crate) fn show_batch_rename_dialog(owner: HWND, paths: &[PathBuf]) -> Option
                     let g = s.borrow();
                     let st = g.as_ref()?;
                     let (fg, bg, br) = if st.dark { (0x00F4_F4F4, 0x002A_2A2A, st.edit_brush) } else { (0x0011_1111, 0x00FF_FFFF, st.edit_brush) };
+                    let (fg, bg) = (contrast::bgr(fg, |c| c.ink), contrast::bgr(bg, |c| c.ground));
                     unsafe {
                         SetTextColor(hdc, windows::Win32::Foundation::COLORREF(fg));
                         SetBkColor(hdc, windows::Win32::Foundation::COLORREF(bg));
@@ -357,8 +360,8 @@ pub(crate) fn show_batch_rename_dialog(owner: HWND, paths: &[PathBuf]) -> Option
         ID_CANCEL,
     );
 
-    let bg_brush = unsafe { CreateSolidBrush(windows::Win32::Foundation::COLORREF(if dark { 0x0020_2020 } else { 0x00F6_F6F6 })) };
-    let edit_brush = unsafe { CreateSolidBrush(windows::Win32::Foundation::COLORREF(if dark { 0x002A_2A2A } else { 0x00FF_FFFF })) };
+    let bg_brush = unsafe { CreateSolidBrush(windows::Win32::Foundation::COLORREF(contrast::bgr(if dark { 0x0020_2020 } else { 0x00F6_F6F6 }, |c| c.ground))) };
+    let edit_brush = unsafe { CreateSolidBrush(windows::Win32::Foundation::COLORREF(contrast::bgr(if dark { 0x002A_2A2A } else { 0x00FF_FFFF }, |c| c.ground))) };
     DLG_STATE.with(|s| {
         *s.borrow_mut() = Some(State {
             paths: paths.to_vec(),

@@ -117,6 +117,9 @@ pub(super) fn make_fonts(scale: f32) -> Fonts {
 }
 
 pub(super) fn resolve_dark(theme_mode: u8) -> bool {
+    if let Some(dark) = aether_core::contrast::dark() {
+        return dark;
+    }
     match theme_mode {
         1 => false,
         2 => true,

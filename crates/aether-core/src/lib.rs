@@ -15,6 +15,7 @@ pub mod canvas;
 pub mod clipboard;
 pub mod com;
 pub mod copydata;
+pub mod contrast;
 pub mod corners;
 pub mod crash;
 pub mod crypto;

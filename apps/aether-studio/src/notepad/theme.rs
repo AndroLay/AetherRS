@@ -1,6 +1,7 @@
 //! The palettes of Dark Mica, Light Mica and Custom. Every color is 0xRRGGBB.
 use crate::notepad::config::{Config, ThemeKind};
 use crate::notepad::gfx::{lum, mix};
+use aether_core::contrast::{self, Contrast};
 
 /// UI colors. Derived values (current, hover, etc.) are worked out in `Theme::new`.
 #[derive(Clone)]
@@ -116,8 +117,45 @@ const LIGHT: Pal = Pal {
 };
 
 impl Theme {
+    /// The colors of a contrast theme of Windows. It goes before what was chosen in Notepad.
+    fn contrast(c: &Contrast) -> Theme {
+        let [ground, ink, mark] = [c.ground, c.ink, c.mark].map(contrast::hex);
+        let [soft, hot, chosen] = [c.soft(0.12), c.soft(0.2), c.chosen()].map(contrast::hex);
+        Theme {
+            dark: lum(ground) <= 128,
+            editor_bg: ground,
+            editor_fg: ink,
+            current: soft,
+            title: ground,
+            tab_on: chosen,
+            tab_off: ground,
+            bar: ground,
+            status: ground,
+            text: ink,
+            muted: ink,
+            accent: mark,
+            heading: ink,
+            code: ink,
+            code_bg: soft,
+            link: mark,
+            pv_bg: ground,
+            pv_fg: ink,
+            find_bg: ground,
+            hit: soft,
+            hit_cur: chosen,
+            hover: hot,
+            card: ground,
+            line: ink,
+            input: soft,
+            sel: chosen,
+        }
+    }
+
     /// Builds the palette from the settings. Custom uses the editor and preview colors from the file.
     pub fn new(cfg: &Config) -> Theme {
+        if let Some(c) = contrast::dark().and_then(|_| contrast::now()) {
+            return Theme::contrast(&c);
+        }
         let dark = match cfg.theme {
             ThemeKind::Auto => crate::app_frame::want_dark(),
             ThemeKind::Dark => true,

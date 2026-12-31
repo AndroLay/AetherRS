@@ -667,6 +667,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                 });
                 DefWindowProcW(h, m, wp, lp)
             }
+            WM_SYSCOLORCHANGE => {
+                retheme(h);
+                DefWindowProcW(h, m, wp, lp)
+            }
             WM_SETTINGCHANGE => {
                 if lp.0 != 0 {
                     let s = PCWSTR(lp.0 as *const u16).to_string().unwrap_or_default();

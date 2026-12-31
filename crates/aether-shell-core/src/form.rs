@@ -14,6 +14,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Colors as 0xBBGGRR: ground, fields, text, quieter text, lines.
 pub fn colors(dark: bool) -> [COLORREF; 5] {
+    use aether_core::contrast::{bgr, now};
+    if now().is_some() {
+        let ink = COLORREF(bgr(0, |c| c.ink));
+        let ground = COLORREF(bgr(0, |c| c.ground));
+        return [ground, ground, ink, ink, ink];
+    }
     if dark { [0x202020, 0x191919, 0xF2F2F2, 0xA8A8A8, 0x3A3A3A] } else { [0xF3F3F3, 0xFFFFFF, 0x1B1B1B, 0x606060, 0xDADADA] }.map(COLORREF)
 }
 

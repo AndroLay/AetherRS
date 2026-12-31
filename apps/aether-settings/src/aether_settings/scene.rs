@@ -18,9 +18,9 @@ fn parts(c: u32) -> [f32; 3] {
 }
 
 /// The background of the whole window: one colour with a light in the lower left corner and, with `tint`, one in the
-/// colour of the page at the top. Kept until the window or the page changes.
+/// colour of the page at the top; or only `flat`. Kept until the window or the page changes.
 pub struct Backdrop {
-    key: (i32, i32, bool, Option<u32>),
+    key: (i32, i32, bool, Option<u32>, Option<u32>),
     /// Changes with every new picture.
     pub id: usize,
     pub px: Vec<u32>,
@@ -33,11 +33,18 @@ fn new_id() -> usize {
 }
 
 impl Backdrop {
-    pub fn get(old: Option<Backdrop>, w: i32, h: i32, scale: f32, dark: bool, tint: Option<u32>) -> Backdrop {
-        let key = (w, h, dark, tint);
+    pub fn get(old: Option<Backdrop>, w: i32, h: i32, scale: f32, dark: bool, flat: Option<u32>, tint: Option<u32>) -> Backdrop {
+        let key = (w, h, dark, flat, tint);
         match old {
             Some(b) if b.key == key => b,
-            old => Self { key, id: new_id(), px: Self::paint(old.map(|b| b.px).unwrap_or_default(), w, h, scale, dark, tint) },
+            old => {
+                let px = old.map(|b| b.px).unwrap_or_default();
+                let px = match flat {
+                    Some(c) => vec![0xFF << 24 | c; (w.max(1) * h.max(1)) as usize],
+                    None => Self::paint(px, w, h, scale, dark, tint),
+                };
+                Self { key, id: new_id(), px }
+            }
         }
     }
 
@@ -372,16 +379,16 @@ mod tests {
     fn backdrop_covers_everything() {
         for (w, h) in [(1, 1), (16, 16), (17, 31), (640, 401)] {
             for dark in [true, false] {
-                let b = Backdrop::get(None, w, h, 1.25, dark, Some(0xD946A0));
+                let b = Backdrop::get(None, w, h, 1.25, dark, None, Some(0xD946A0));
                 assert_eq!(b.px.len(), (w * h) as usize);
                 assert!(b.px.iter().all(|p| p >> 24 == 0xFF));
             }
         }
-        let b = Backdrop::get(None, 1600, 1000, 1.0, true, None);
+        let b = Backdrop::get(None, 1600, 1000, 1.0, true, None, None);
         let (far, ground) = (parts(b.px[400 * 1600 + 1500]), parts(GROUND[0]));
         assert!((0..3).all(|k| (far[k] - ground[k]).abs() <= 1.0), "{far:?}");
         let at = b.px.as_ptr();
-        assert_eq!(Backdrop::get(Some(b), 1600, 1000, 1.0, true, None).px.as_ptr(), at);
+        assert_eq!(Backdrop::get(Some(b), 1600, 1000, 1.0, true, None, None).px.as_ptr(), at);
     }
 
     /// The kite glides to rest within seconds, then nothing is drawn any more; it flies again when it may.

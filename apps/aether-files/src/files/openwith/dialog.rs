@@ -1046,7 +1046,7 @@ pub fn show_dialog_opts(owner: HWND, file_path: &Path, data_obj: Option<IDataObj
     let dark = want_dark();
     apply_frame(hwnd, dark, true);
     let pref = DWMWCP_ROUND;
-    let border_col = COLORREF(if dark { 0x0046_4852 } else { 0x00D0_D4DC });
+    let border_col = COLORREF(aether_core::contrast::bgr(if dark { 0x0046_4852 } else { 0x00D0_D4DC }, |c| c.ink));
     let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
     unsafe {
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const _ as _, 4);

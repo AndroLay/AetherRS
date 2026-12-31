@@ -6,6 +6,7 @@ All notable changes to **AetherRS** are documented in this file.
 
 ### Added
 - **Without a mouse**: in Clock, Calculator, Camera, Sound Recorder, Volume Mixer, Disk Cleanup, Daily Tools, Fast Search, Snipping Tool, Task Manager, the copy window, System Tools and Edit Desktop, `Tab` goes from button to button, `Enter` or the space bar uses it, and the arrow keys move a slider. Photos and Media do it as well. In Notepad `Tab` stays part of the text: `F6` goes to the buttons.
+- **Contrast themes** of Windows: Settings, File Explorer, the Store, Notepad, Photos, Media Player and the small programs take on their few strong colors, draw a line around everything that can be pressed, and follow at once when you change the theme.
 - **Problem reports** in *Settings > System > Windows & shortcuts*: what was written down when a program ended by a fault. Read it, copy it, delete it, or open the form on GitHub to report it. Nothing is sent by itself.
 - **Aether Horizon**, a whole desktop to choose under *Settings > Themes* or in the Store: a full taskbar with a search field, a large clock, and cards for the PC, your day and your music. Your own widgets are kept and come back with *Previous look*; no wallpaper is changed.
 - **Aether Mist** is a whole desktop now too: a bar at the top, a floating dock that grows under the pointer, a large date, thin lines for the PC, and the month. It follows day and night.

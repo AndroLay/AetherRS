@@ -5,6 +5,7 @@
 //! as `aethersettings.exe`.
 
 use aether_core::app_frame::want_dark;
+use aether_core::contrast::{self, Contrast};
 use aether_core::ini::IniStore;
 use aether_theme::{contrast_on_accent, harmonize_accent};
 use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
@@ -51,8 +52,58 @@ impl ThemeTokens {
     /// Load live dark/light mode and adaptive accent from `settings.ini` + Windows DWM.
     pub fn load_live() -> Self {
         let dark = want_dark();
+        if let Some(c) = contrast::now() {
+            return Self::from_contrast(dark, &c);
+        }
         let accent_rgb = resolve_accent_rgb(dark);
         Self::from_mode_and_accent(dark, accent_rgb)
+    }
+
+    /// The live colors for a window that has chosen dark or light itself. A contrast theme decides for everybody.
+    pub fn for_mode(dark: bool) -> Self {
+        let live = Self::load_live();
+        if live.dark == dark || contrast::now().is_some() {
+            live
+        } else {
+            Self::from_mode_and_accent(dark, live.accent_rgb)
+        }
+    }
+
+    /// The colors of a contrast theme of Windows: no veils, and a line around everything that stands out.
+    pub fn from_contrast(dark: bool, c: &Contrast) -> Self {
+        let own = |c: aether_core::canvas::Color| Color { r: c.r, g: c.g, b: c.b, a: c.a };
+        let (ground, ink, mark) = (own(c.ground), own(c.ink), own(c.mark));
+        let (hover, sign) = (own(c.soft(0.2)), |r, g, b| own(c.readable(aether_core::canvas::rgb(r, g, b))));
+        let m = contrast::hex(c.mark);
+        let usual = Self::from_mode_and_accent(dark, ((m >> 16) as u8, (m >> 8) as u8, m as u8));
+        Self {
+            accent_rgb: ((m >> 16) as u8, (m >> 8) as u8, m as u8),
+            bg_top: ground,
+            bg_bottom: ground,
+            sidebar_bg: ground,
+            sidebar_border: ink,
+            card_bg: ground,
+            card_hover: hover,
+            card_border: ink,
+            input_bg: ground,
+            input_border: ink,
+            glass_bg: ground,
+            glass_border: ink,
+            pill_bg: own(c.soft(0.12)),
+            pill_hover: hover,
+            text_primary: ink,
+            text_secondary: ink,
+            text_muted: own(c.faint),
+            accent: mark,
+            accent_hover: mark,
+            accent_soft: own(c.chosen()),
+            accent_ink: own(c.on_mark),
+            danger: sign(239, 98, 108),
+            success: sign(74, 212, 146),
+            warning: sign(245, 190, 74),
+            focus_ring: mark,
+            ..usual
+        }
     }
 
     /// Construct a deterministic token set for any dark/light mode and base RGB accent.

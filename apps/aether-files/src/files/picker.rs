@@ -6,6 +6,7 @@
 //! app the normal way. No code is loaded into other programs. If anything fails, the Windows dialog is made
 //! visible again, so choosing a file always stays possible.
 
+use aether_core::contrast;
 use aether_core::uia::{Item, Role};
 use aether_core::few::SortFew;
 use crate::canvas::{Canvas, Color, Font, Rect};
@@ -1029,6 +1030,7 @@ unsafe extern "system" fn bar_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             use windows::Win32::Graphics::Gdi::{SetBkColor, SetDCBrushColor, SetTextColor, GetStockObject, DC_BRUSH, HDC};
             let dc = HDC(wp.0 as *mut c_void);
             let (bg, fg) = if crate::app_frame::want_dark() { (0x003F_3938, 0x00F9_F6F5) } else { (0x00FF_FFFF, 0x0022_1A16) };
+            let (bg, fg) = (contrast::bgr(bg, |c| c.ground), contrast::bgr(fg, |c| c.ink));
             SetTextColor(dc, COLORREF(fg));
             SetBkColor(dc, COLORREF(bg));
             SetDCBrushColor(dc, COLORREF(bg));

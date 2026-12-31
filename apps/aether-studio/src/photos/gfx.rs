@@ -84,12 +84,7 @@ struct Pal {
 }
 
 fn pal(dark: bool) -> Pal {
-    let live = aether_ui::ThemeTokens::load_live();
-    let th = if live.dark == dark {
-        live
-    } else {
-        aether_ui::ThemeTokens::from_mode_and_accent(dark, live.accent_rgb)
-    };
+    let th = aether_ui::ThemeTokens::for_mode(dark);
     Pal {
         bar: th.sidebar_bg.to_d2d(),
         canvas: th.bg_bottom.to_d2d(),

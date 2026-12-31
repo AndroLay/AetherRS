@@ -19,6 +19,9 @@ pub fn want_dark() -> bool {
     crate::anim::set_preset_str(&st.get("shell", "animpreset").unwrap_or_default());
     crate::lang::follow(&st.get("shell", "language").unwrap_or_default());
     crate::corners::set_str(&st.get("shell", "corners").unwrap_or_default());
+    if let Some(dark) = crate::contrast::dark() {
+        return dark;
+    }
     match st.get("shell", "theme").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
         "light" => false,
         "system" => crate::reg::get_dword(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme") == Some(0),
@@ -26,7 +29,8 @@ pub fn want_dark() -> bool {
     }
 }
 
-/// The name of the app in its title bar, in the language of the settings, also when that changes while it is open.
+/// The name of the app in its title bar, in the language of the settings, also when that changes while it is open. The
+/// window also hears of a new contrast theme here.
 pub fn follow_title(h: HWND, name: &'static str) {
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     static NAME: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
@@ -34,6 +38,11 @@ pub fn follow_title(h: HWND, name: &'static str) {
         // The app reads the settings first.
         // SAFETY: passes on the message Windows gave us.
         let r = unsafe { DefSubclassProc(h, m, wp, lp) };
+        if m == WM_SYSCOLORCHANGE {
+            // Another contrast theme: everything takes on its colors.
+            // SAFETY: a message without a pointer to our own window.
+            let _ = unsafe { PostMessageW(Some(h), settings_msg(), WPARAM(0), LPARAM(0)) };
+        }
         if m == settings_msg() {
             if let Some(n) = NAME.get() {
                 let t = crate::wide::to_wide_z(&crate::lang::tr(n));
@@ -53,7 +62,7 @@ pub fn follow_title(h: HWND, name: &'static str) {
 /// Dark or light title bar; `mica` asks DWM for the Mica backdrop behind a transparent client area.
 pub fn apply_frame(h: HWND, dark: bool, mica: bool) {
     let d = BOOL(dark as i32);
-    let backdrop: i32 = if mica { 2 } else { 1 };
+    let backdrop: i32 = if mica && crate::contrast::now().is_none() { 2 } else { 1 };
     // 0 leaves it to Windows.
     let corner: u32 = if crate::corners::part() == 0 { 1 } else { 0 };
     // SAFETY: DWM attributes with pointers to local values.
@@ -370,6 +379,10 @@ pub fn publish_wallpaper_accent(dom: Option<(u8, u8, u8)>) {
 ///    to a blue/red/purple wallpaper automatically adapts every AetherRS window.
 /// 2. Windows `AccentPalette` / `DWM\AccentColor` fallback when monochrome or standalone.
 pub fn adaptive_accent(dark: bool) -> (u8, u8, u8) {
+    if let Some(c) = crate::contrast::now() {
+        let f = |v: f32| (v * 255.0).round() as u8;
+        return (f(c.mark.r), f(c.mark.g), f(c.mark.b));
+    }
     use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
 

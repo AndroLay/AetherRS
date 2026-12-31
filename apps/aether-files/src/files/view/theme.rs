@@ -1,5 +1,6 @@
 //! Dark or light, in the Windows view as well.
 
+use aether_core::contrast;
 use std::ffi::c_void;
 
 use windows::Win32::Foundation::HWND;
@@ -17,6 +18,9 @@ use crate::wide::{pcw, to_wide_z};
 /// Helper: read active dark-mode flag from `%LOCALAPPDATA%\AetherRS\settings.ini` (`[shell] theme`)
 /// falling back to Windows `AppsUseLightTheme` (which matches ExplorerBrowser / uxtheme).
 pub(crate) fn read_fm_dark(st: &crate::ini::IniStore) -> bool {
+    if let Some(dark) = contrast::dark() {
+        return dark;
+    }
     let theme_s = st.get("shell", "theme").unwrap_or_default();
     let theme_arg = if theme_s.is_empty() { None } else { Some(theme_s.as_str()) };
     let mut apps_light: u32 = 1;
@@ -84,6 +88,7 @@ pub(crate) fn apply_view_theme(view_hwnd: HWND, dark: bool) {
             if cls.eq_ignore_ascii_case("SysListView32") {
                 // Guarantee crisp white text on dark background in dark mode, and crisp dark text on light background in light mode.
                 let (bg, fg) = if ctx.dark { (0x0019_1919isize, 0x00F5_F5F7isize) } else { (0x00FF_FFFFisize, 0x001F_1C1Bisize) };
+                let (bg, fg) = (contrast::bgr(bg as u32, |c| c.ground) as isize, contrast::bgr(fg as u32, |c| c.ink) as isize);
                 let _ = SendMessageW(child, LVM_SETBKCOLOR, None, Some(windows::Win32::Foundation::LPARAM(bg)));
                 let _ = SendMessageW(child, LVM_SETTEXTBKCOLOR, None, Some(windows::Win32::Foundation::LPARAM(bg)));
                 let _ = SendMessageW(child, LVM_SETTEXTCOLOR, None, Some(windows::Win32::Foundation::LPARAM(fg)));

@@ -427,6 +427,9 @@ fn split_overwide_tokens(cv: &Canvas, widths: &mut Widths, chip: i32, toks: Vec<
 /// The font for style `flags` in a heading of level `lvl` (0 = paragraph). `Fonts` keeps the fonts.
 fn code_color(k: codecolor::Kind, st: &Style) -> u32 {
     use codecolor::Kind::*;
+    if aether_core::contrast::now().is_some() {
+        return st.fg;
+    }
     let (word, text, number) = if st.dark { (0xC58AF9, 0x8BD49C, 0xF5B971) } else { (0x7A3EC8, 0x1E7F3C, 0xB05A00) };
     match k {
         Plain => st.fg,

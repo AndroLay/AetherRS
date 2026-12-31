@@ -4,6 +4,7 @@
 //! The panel folder follows the active folder (automatic cd while the shell is idle). One session per window; F4 hides
 //! without closing the session; `exit` in the shell closes the panel.
 
+use aether_core::contrast;
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
@@ -65,6 +66,14 @@ struct Theme {
 }
 
 fn theme(dark: bool) -> Theme {
+    if let Some(c) = contrast::now() {
+        let [fg, bg, sel] = [c.ink, c.ground, c.chosen()].map(contrast::hex);
+        return Theme { fg, bg, cursor: fg, sel, ..usual_theme(dark) };
+    }
+    usual_theme(dark)
+}
+
+fn usual_theme(dark: bool) -> Theme {
     if dark {
         // Campbell (Windows Terminal) on top of the dark Explorer content background.
         Theme {
@@ -1372,6 +1381,11 @@ fn paint(t: &mut Term, dc: HDC) {
                 }
                 if s0 {
                     bg = th.sel;
+                }
+                // Colors that a program chose for the usual ground.
+                if bg == th.bg || s0 {
+                    let [r, g, b] = [fg >> 16, fg >> 8, fg].map(|v| v as u8);
+                    fg = contrast::rgb(fg, |c| c.readable(aether_core::canvas::rgb(r, g, b)));
                 }
                 let start = x;
                 text.clear();

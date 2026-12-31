@@ -376,7 +376,7 @@ pub unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             LRESULT(0)
         }
         _ => {
-            if msg == super::settings_message() {
+            if msg == super::settings_message() || msg == WM_SYSCOLORCHANGE {
                 crate::lang::start();
                 with(hwnd, |a| a.restyle_auto());
             }

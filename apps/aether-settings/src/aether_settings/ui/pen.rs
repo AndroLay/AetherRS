@@ -71,6 +71,9 @@ impl App {
 
     /// The soft shadow of what lies above the page.
     pub(super) fn shade(&self, r: D2D_RECT_F, rad: f32) {
+        if contrast::now().is_some() {
+            return;
+        }
         let c = D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.05, a: if self.dark { 0.055 } else { 0.022 } };
         for i in (1..=8).rev() {
             let g = i as f32 * 2.0;

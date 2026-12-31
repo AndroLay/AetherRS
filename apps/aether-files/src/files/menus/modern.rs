@@ -1,5 +1,6 @@
 //! The menu of our own drawing, with a row of buttons and one level below.
 
+use aether_core::contrast;
 use aether_core::uia::{Item, Role};
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -525,7 +526,7 @@ impl ModMenuState {
                     let d = BOOL(self.dark as i32);
                     let corner = DWMWCP_ROUND;
                     let backdrop: i32 = 1;
-                    let bcol: u32 = if self.dark { 0x0046_423E } else { 0x00D6_D2CE };
+                    let bcol = contrast::bgr(if self.dark { 0x0046_423E } else { 0x00D6_D2CE }, |c| c.ink);
                     let _ = DwmSetWindowAttribute(sh, DWMWA_USE_IMMERSIVE_DARK_MODE, &d as *const BOOL as _, 4);
                     let _ = DwmSetWindowAttribute(sh, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as _, 4);
                     let _ = DwmSetWindowAttribute(sh, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop as *const i32 as _, 4);
@@ -941,7 +942,7 @@ pub(crate) fn run_modern_popup_with_sub(
         // DWMSBT_NONE: an opaque, pixel-exact surface like the desktop menu. A translucent veil over
         // DWM acrylic made text and icons look soft (blurred content bled through every pixel).
         let backdrop: i32 = 1;
-        let bcol: u32 = if dark { 0x0046_423E } else { 0x00D6_D2CE };
+        let bcol = contrast::bgr(if dark { 0x0046_423E } else { 0x00D6_D2CE }, |c| c.ink);
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &d as *const BOOL as _, 4);
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as _, 4);
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop as *const i32 as _, 4);

@@ -14,11 +14,12 @@ impl App {
         self.dt.set(if dt > 0.12 { 0.008 } else { dt.max(0.001) });
         let Some((cw, ch)) = self.cv.as_ref().map(|c| (c.w, c.h)) else { return };
         let (r, g, b) = self.pages[self.page].tint;
+        let ground = contrast::now().map(|c| contrast::hex(c.ground));
         let tint = (!self.at_home() && !self.searching()).then(|| (r as u32) << 16 | (g as u32) << 8 | b as u32);
         let Some(cv) = &self.cv else { return };
         // Its pixels are only here until the graphics card has them; a new canvas needs them again.
         let old = self.back.take().filter(|b| !b.px.is_empty() || cv.has(b.id));
-        let mut back = Backdrop::get(old, cw, ch, self.scale, self.dark, tint);
+        let mut back = Backdrop::get(old, cw, ch, self.scale, self.dark, ground, tint);
         cv.begin();
         cv.cover_kept(back.id, &back.px, cw, ch, rf(0.0, 0.0, w, h), 0.0);
         if cv.has(back.id) {
@@ -172,7 +173,8 @@ impl App {
 
     pub(super) fn draw_sky(&mut self) {
         let seen = HERO_H - self.scroll;
-        if !self.at_home() || seen <= 0.0 {
+        // Words can't be read well on a picture.
+        if !self.at_home() || seen <= 0.0 || contrast::now().is_some() {
             return;
         }
         let rail = self.rail_w();
@@ -569,7 +571,7 @@ impl App {
                 let ml = anchor.left.clamp(12.0, (w - mw - 12.0).max(12.0));
                 let mt = (anchor.bottom + 4.0).clamp(12.0, (h - mh - 12.0).max(12.0));
                 let mr = rf(ml, mt, ml + mw, mt + mh);
-                self.fill(mr, 10.0, if self.dark { D2D1_COLOR_F { r: 0.125, g: 0.133, b: 0.165, a: 0.98 } } else { D2D1_COLOR_F { r: 0.988, g: 0.992, b: 1.0, a: 0.98 } });
+                self.fill(mr, 10.0, if contrast::now().is_some() { p.menu } else if self.dark { D2D1_COLOR_F { r: 0.125, g: 0.133, b: 0.165, a: 0.98 } } else { D2D1_COLOR_F { r: 0.988, g: 0.992, b: 1.0, a: 0.98 } });
                 self.stroke(mr, 10.0, p.line, 1.0);
                 for (idx, pi) in hidden.into_iter().enumerate() {
                     let rr = rf(ml + 5.0, mt + 5.0 + idx as f32 * 34.0, ml + mw - 5.0, mt + 37.0 + idx as f32 * 34.0);

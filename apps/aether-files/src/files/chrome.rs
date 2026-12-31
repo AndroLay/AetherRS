@@ -3,6 +3,7 @@
 //! navigation buttons, a command row with icons + labels, and a status bar (item count, selection, view buttons).
 //! Replaces the old geometry, hit testing, and drawing functions of the toolbar. The folder contents remain the real IExplorerBrowser.
 
+use aether_core::contrast;
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 
@@ -113,6 +114,28 @@ pub(crate) struct Pal {
 
 /// Colors close to Windows 11 File Explorer (light/dark). 0xRRGGBB.
 pub(crate) fn pal(dark: bool) -> Pal {
+    if let Some(c) = contrast::now() {
+        let [ground, ink, faint] = [c.ground, c.ink, c.faint].map(contrast::hex);
+        let [soft, hot] = [c.soft(0.12), c.soft(0.2)].map(contrast::hex);
+        return Pal {
+            tabrow: ground,
+            layer: ground,
+            box_fill: ground,
+            box_line: ink,
+            line: ink,
+            sep: ink,
+            text: ink,
+            dim: faint,
+            hover: soft,
+            press: hot,
+            tab_hover: soft,
+            status: ground,
+            sub: ink,
+            card: ground,
+            card_line: ink,
+            raised: ground,
+        };
+    }
     if dark {
         Pal {
             tabrow: 0x202023,

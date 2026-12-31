@@ -7,6 +7,7 @@ use std::cell::{Cell, RefCell};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Gdi::*;
 
+use crate::contrast::{Contrast, Shape};
 use crate::uia::Role;
 
 pub type Color = D2D1_COLOR_F;
@@ -52,6 +53,8 @@ pub struct Canvas {
     clip: Cell<(i32, i32, i32, i32)>,
     /// Premultiplied-alpha mode for DWM Mica backdrop (`DwmExtendFrameIntoClientArea`).
     mica: Cell<bool>,
+    /// The contrast theme of Windows for this picture, and the ground the window believes to have.
+    contrast: Cell<Option<(Contrast, Color)>>,
 }
 
 /// Colors of the window that is being drawn, once it has a `backdrop`.
@@ -209,6 +212,7 @@ impl Canvas {
                 scale,
                 clip: Cell::new((0, 0, w, h)),
                 mica: Cell::new(false),
+                contrast: Cell::new(None),
             })
         }
     }
@@ -277,8 +281,12 @@ impl Canvas {
     /// The ground of an AetherRS window: soft, made from the accent color, a little stronger at the top. The title bar
     /// gets the same color (see `blit`), so window and content are one piece.
     pub fn backdrop(&self, dark: bool) {
-        crate::uia::begin();
         self.step();
+        if let Some(h) = self.begin(Some(tint(dark, 0.0))) {
+            let g = h.ground;
+            LOOK.with(|l| l.set(Some(Look { accent: h.mark, partner: h.mark, caption: c8(g.r) | c8(g.g) << 8 | c8(g.b) << 16 })));
+            return;
+        }
         let (accent, ground, top) = (accent(dark), tint(dark, 0.0), ground_top(dark));
         let deep = (self.px(360.0) as i32).max(1);
         // SAFETY: bits points to the DIB's w*h pixels.
@@ -289,6 +297,50 @@ impl Canvas {
             row.fill(0xFF00_0000 | c8(c.r) << 16 | c8(c.g) << 8 | c8(c.b));
         }
         LOOK.with(|l| l.set(Some(Look { accent, partner: partner(accent), caption: c8(top.r) | c8(top.g) << 8 | c8(top.b) << 16 })));
+    }
+
+    /// A new picture on `base`. The answer is the contrast theme, if there is one; the ground is painted then.
+    fn begin(&self, base: Option<Color>) -> Option<Contrast> {
+        crate::uia::begin();
+        let h = crate::contrast::now();
+        self.contrast.set(h.map(|h| (h, base.unwrap_or(h.ground))));
+        if let Some(h) = h {
+            self.flood(h.ground);
+        }
+        h
+    }
+
+    fn flood(&self, c: Color) {
+        let v = (0xFFu32 << 24) | (c8(c.r) << 16) | (c8(c.g) << 8) | c8(c.b);
+        // SAFETY: bits points to the DIB's w*h pixels.
+        let px = unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) };
+        px.fill(v);
+    }
+
+    /// What is on the picture at a pixel now.
+    fn at(&self, x: f32, y: f32) -> Color {
+        let (x, y) = ((x as i32).clamp(0, self.w - 1), (y as i32).clamp(0, self.h - 1));
+        // SAFETY: inside the picture.
+        let p = unsafe { *self.bits.add((y * self.w + x) as usize) };
+        rgb((p >> 16) as u8, (p >> 8) as u8, p as u8)
+    }
+
+    /// A shape in the colors of the contrast theme.
+    fn contrast_shape(&self, r: Rect, rad: f32, c: Color, (h, base): (Contrast, Color)) {
+        let (w, ht) = (r.right - r.left, r.bottom - r.top);
+        let all = self.px(w) >= self.w as f32 * 0.98 && self.px(ht) >= self.h as f32 * 0.98;
+        let under = self.at(self.px((r.left + r.right) / 2.0), self.px((r.top + r.bottom) / 2.0));
+        match h.shape(c, base, under, w.min(ht) <= 3.0) {
+            Shape::Nothing => {}
+            Shape::Plain(c) => self.rrect(r, rad, c, None),
+            Shape::Framed(c, _) if all => self.rrect(r, rad, c, None),
+            Shape::Framed(c, line) => {
+                self.rrect(r, rad, c, None);
+                // Inside its place, so that the line isn't cut off by the next one.
+                let i = 0.5;
+                self.rrect(Rect { left: r.left + i, top: r.top + i, right: r.right - i, bottom: r.bottom - i }, rad, line, Some(1.0));
+            }
+        }
     }
 
     /// Where something that scrolls is right now: it glides to `to` and keeps the window drawing until it is there.
@@ -341,7 +393,9 @@ impl Canvas {
 
     /// Clear the entire canvas to fully transparent (`0x00000000`) so DWM Mica shows through.
     pub fn clear_transparent(&self) {
-        crate::uia::begin();
+        if self.begin(None).is_some() {
+            return;
+        }
         // SAFETY: bits points to the DIB's w*h pixels.
         let px = unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) };
         px.fill(0);
@@ -373,11 +427,9 @@ impl Canvas {
     }
 
     pub fn clear(&self, c: Color) {
-        crate::uia::begin();
-        let v = (0xFFu32 << 24) | (c8(c.r) << 16) | (c8(c.g) << 8) | c8(c.b);
-        // SAFETY: bits points to the DIB's w*h pixels.
-        let px = unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) };
-        px.fill(v);
+        if self.begin(Some(c)).is_none() {
+            self.flood(c);
+        }
     }
 
     #[inline]
@@ -581,6 +633,9 @@ impl Canvas {
 
     /// Buttons and marks in the accent color get its two tones, as in Settings, once a window has a `backdrop`.
     pub fn fill(&self, r: Rect, rad: f32, c: Color) {
+        if let Some(h) = self.contrast.get() {
+            return self.contrast_shape(r, rad, c, h);
+        }
         if let Some(l) = LOOK.with(|l| l.get()).filter(|l| rad >= 4.0 && r.right - r.left >= 24.0 && r.bottom - r.top >= 18.0 && c.a > 0.98 && near(c, l.accent)) {
             return self.fill_across(r, rad, l.partner, l.accent);
         }
@@ -588,16 +643,27 @@ impl Canvas {
     }
 
     pub fn stroke(&self, r: Rect, rad: f32, c: Color, w: f32) {
+        // A line that can hardly be seen is a shadow.
+        let c = match self.contrast.get() {
+            Some(_) if c.a < 0.02 || c.a < 0.5 && c.r + c.g + c.b < 0.1 => return,
+            Some((h, _)) => h.line(c),
+            None => c,
+        };
         self.rrect(r, rad, c, Some(w));
     }
 
     pub fn circle(&self, cx: f32, cy: f32, rad: f32, c: Color) {
-        self.rrect(Rect { left: cx - rad, top: cy - rad, right: cx + rad, bottom: cy + rad }, rad, c, None);
+        let r = Rect { left: cx - rad, top: cy - rad, right: cx + rad, bottom: cy + rad };
+        match self.contrast.get() {
+            Some(h) => self.contrast_shape(r, rad, c, h),
+            None => self.rrect(r, rad, c, None),
+        }
     }
 
     /// A ring that is `part` full (0 to 1), clockwise from the top. `w` is its thickness.
     #[allow(clippy::too_many_arguments)]
     pub fn ring(&self, cx: f32, cy: f32, rad: f32, w: f32, part: f32, track: Color, fill: Color) {
+        let (track, fill) = self.contrast.get().map_or((track, fill), |(h, _)| (h.faint, h.mark));
         let (x0, y0, r, half) = (self.px(cx), self.px(cy), self.px(rad), self.px(w) / 2.0);
         let (cl, ct, cr, cb) = self.clip.get();
         let out = r + half + 1.0;
@@ -627,6 +693,9 @@ impl Canvas {
     /// Straight line. Horizontal and vertical lines are crisp rectangles; slanted ones are anti-aliased
     /// with round ends.
     pub fn line(&self, x0: f32, y0: f32, x1: f32, y1: f32, c: Color, w: f32) {
+        let c = self.contrast.get().map_or(c, |(h, _)| {
+            if near(c, h.mark) { h.mark } else { h.ink_on(self.at(self.px(x0), self.px(y0))) }
+        });
         if x0 != x1 && y0 != y1 {
             return self.slanted_line(x0, y0, x1, y1, c, w);
         }
@@ -667,6 +736,8 @@ impl Canvas {
         let x = if f.center { left + ((right - left - m.wide) / 2.0).max(0.0) } else { left };
         let y = (self.px(r.top) + self.px(r.bottom) - m.high) / 2.0;
         crate::uia::wrote(&s, [x / self.scale, r.top, (x + m.wide) / self.scale, r.bottom]);
+        // Beside the first letter there is only what lies below the writing.
+        let c = self.contrast.get().map_or(c, |(h, _)| h.ink_on(self.at(x - 1.0, y + m.high / 2.0)));
         let (x, y) = (x.round() as i32 + m.x, y.round() as i32 + m.y);
         // Dark letters on a light ground look thinner than they are; light ones on a dark ground don't.
         let light = c.r * 0.30 + c.g * 0.59 + c.b * 0.11;
