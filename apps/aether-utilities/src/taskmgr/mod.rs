@@ -11,6 +11,7 @@ pub mod startup;
 pub mod svc;
 pub mod ui;
 mod draw;
+mod dump;
 mod look;
 mod mouse;
 mod rows;

@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Task Manager** copies the command line of a process, saves its memory in a file for its developer, and disconnects or signs out users.
 - **Settings** can now switch HDR, show the number of each screen on the screens, mark a Wi-Fi network as metered, switch Developer Mode, and
   change the touchpad: speed, sensitivity, taps, scrolling and zoom (Windows 11 24H2 and newer).
 - **Disk images** in File Explorer: *Mount* opens an `.iso`, `.img`, `.vhd` or `.vhdx` as a drive, also when another program opens such

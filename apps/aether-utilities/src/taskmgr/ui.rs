@@ -743,6 +743,13 @@ unsafe extern "system" fn wnd_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
             }
             return LRESULT(0);
         }
+        super::dump::WM_DUMPED => {
+            if let Some((text, good)) = super::dump::said(h, lp) {
+                with_app(|a| a.set_status(text, good));
+                redraw(h);
+            }
+            return LRESULT(0);
+        }
         WM_END_CONFIRM => {
             // Shown here, outside any app borrow, because the modal dialog pumps messages.
             let msg = crate::wide::to_wide_z("Ending a Windows process can make Windows unstable or shut it down, and unsaved data may be lost.\n\nEnd this process anyway?");

@@ -113,8 +113,8 @@ unsafe fn read_process_cmdline(pid: u32) -> Option<String> {
         let _ = unsafe { CloseHandle(h) };
         return None;
     }
-    let byte_len = (cmd_us.length as usize).min(4096);
-    let mut buf = vec![0u16; byte_len / 2];
+    // Its length is a small number, so this is at most 64 KB.
+    let mut buf = vec![0u16; cmd_us.length as usize / 2];
     // SAFETY: a failed read gives an error, and the size given is the one of our own buffer.
     let ok3 = unsafe {
         ReadProcessMemory(

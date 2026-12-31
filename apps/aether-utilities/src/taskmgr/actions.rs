@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProces
 /// Action result for the status message.
 pub type Res = Result<(), String>;
 
-fn err_text(e: windows::core::Error) -> String {
+pub(super) fn err_text(e: windows::core::Error) -> String {
     if e.code().0 as u32 == 0x8007_0005 {
         "Access denied. Run Task Manager as administrator to change this process.".into()
     } else {
@@ -44,6 +44,11 @@ fn image_name(h: windows::Win32::Foundation::HANDLE) -> String {
     path.rsplit('\\').next().unwrap_or("").to_ascii_lowercase()
 }
 
+/// Windows itself depends on it.
+pub(super) fn is_critical(h: windows::Win32::Foundation::HANDLE) -> bool {
+    CRITICAL_IMAGES.contains(&image_name(h).as_str())
+}
+
 pub fn terminate(pid: u32) -> Res {
     if pid <= 4 {
         return Err("System processes cannot be ended".into());
@@ -51,7 +56,7 @@ pub fn terminate(pid: u32) -> Res {
     // SAFETY: the handle is closed before returning.
     unsafe {
         let h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).map_err(err_text)?;
-        if CRITICAL_IMAGES.contains(&image_name(h).as_str()) {
+        if is_critical(h) {
             let _ = CloseHandle(h);
             return Err("This is a critical Windows process and cannot be ended".into());
         }

@@ -4,7 +4,7 @@ use windows::core::PWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Security::{GetTokenInformation, LookupAccountSidW, TokenUser, SID_NAME_USE, TOKEN_QUERY, TOKEN_USER};
 use windows::Win32::System::RemoteDesktop::{
-    WTSActive, WTSDisconnected, WTSEnumerateSessionsW, WTSFreeMemory, WTSQuerySessionInformationW, WTSUserName,
+    WTSActive, WTSDisconnectSession, WTSDisconnected, WTSEnumerateSessionsW, WTSFreeMemory, WTSLogoffSession, WTSQuerySessionInformationW, WTSUserName,
     WTS_CURRENT_SERVER_HANDLE, WTS_SESSION_INFOW,
 };
 use windows::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
@@ -37,6 +37,18 @@ pub fn process_user(pid: u32) -> Option<String> {
         LookupAccountSidW(None, tu.User.Sid, Some(PWSTR(name.as_mut_ptr())), &mut nl, Some(PWSTR(dom.as_mut_ptr())), &mut dl, &mut use_).ok()?;
         Some(String::from_utf16_lossy(&name[..nl as usize]))
     }
+}
+
+/// Leaves the user's programs running and shows the sign-in screen.
+pub fn disconnect(session: u32) -> super::actions::Res {
+    // SAFETY: plain call; it returns before the session is gone.
+    unsafe { WTSDisconnectSession(Some(WTS_CURRENT_SERVER_HANDLE), session, false) }.map_err(super::actions::err_text)
+}
+
+/// Ends the user's programs and signs the user out.
+pub fn sign_out(session: u32) -> super::actions::Res {
+    // SAFETY: as above.
+    unsafe { WTSLogoffSession(Some(WTS_CURRENT_SERVER_HANDLE), session, false) }.map_err(super::actions::err_text)
 }
 
 /// Logged-on user sessions: (session id, user name, active?).

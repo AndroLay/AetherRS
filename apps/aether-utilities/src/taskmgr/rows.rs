@@ -960,6 +960,15 @@ impl App {
     }
 }
 
+/// Asked outside any borrow, because the question pumps messages.
+fn sure_to_sign_out(h: HWND) -> bool {
+    let msg = crate::wide::to_wide_z("Sign this user out? The user's programs end, and what isn't saved is lost.");
+    let cap = crate::wide::to_wide_z("Task Manager");
+    // SAFETY: local strings live for the duration of the dialog.
+    let r = unsafe { crate::lang::MessageBoxW(Some(h), crate::wide::pcw(&msg), crate::wide::pcw(&cap), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) };
+    r == IDYES
+}
+
 /// Context menu for the selected row. App is not borrowed while the menu is open (the menu pumps messages).
 pub(super) fn context_menu(h: HWND, pt: POINT) {
     let Some((page, sel, pids, eff, startup, prio, aff, svc_running)) = with_app(|a| {
@@ -991,6 +1000,7 @@ pub(super) fn context_menu(h: HWND, pt: POINT) {
     // SAFETY: temporary menu destroyed after use.
     let Ok(menu) = (unsafe { CreatePopupMenu() }) else { return };
     let has_p = !pids.is_empty();
+    let session = sel.strip_prefix("u:").and_then(|s| s.parse::<u32>().ok());
     match page {
         Page::Startup => {
             let en = startup.as_ref().is_some_and(|e| e.enabled);
@@ -1007,6 +1017,12 @@ pub(super) fn context_menu(h: HWND, pt: POINT) {
             add(menu, 22, "Restart", if run { MENU_ITEM_FLAGS(0) } else { MF_GRAYED });
             sep(menu);
             add(menu, 6, "Go to details", if has_p { MENU_ITEM_FLAGS(0) } else { MF_GRAYED });
+            add(menu, 8, "Copy name", MENU_ITEM_FLAGS(0));
+        }
+        _ if session.is_some() => {
+            add(menu, 40, "Disconnect", MENU_ITEM_FLAGS(0));
+            add(menu, 41, "Sign out", MENU_ITEM_FLAGS(0));
+            sep(menu);
             add(menu, 8, "Copy name", MENU_ITEM_FLAGS(0));
         }
         _ => {
@@ -1069,6 +1085,9 @@ pub(super) fn context_menu(h: HWND, pt: POINT) {
             add(menu, 8, "Copy name", MENU_ITEM_FLAGS(0));
             add(menu, 9, "Copy PID", if has_p { MENU_ITEM_FLAGS(0) } else { MF_GRAYED });
             add(menu, 16, "Copy file path", MENU_ITEM_FLAGS(0));
+            add(menu, 18, "Copy command line", if has_p { MENU_ITEM_FLAGS(0) } else { MF_GRAYED });
+            sep(menu);
+            add(menu, 19, "Save its memory in a file", if pids.len() == 1 { MENU_ITEM_FLAGS(0) } else { MF_GRAYED });
         }
     }
     // SAFETY: the menu belongs to this function; the owner window belongs to this thread.
@@ -1077,12 +1096,32 @@ pub(super) fn context_menu(h: HWND, pt: POINT) {
         let _ = DestroyMenu(menu);
         id
     };
-    if id == 0 {
+    if id == 0 || id == 41 && !sure_to_sign_out(h) {
         return;
     }
     with_app(|a| {
         match id {
             1 => a.end_task(false),
+            18 => {
+                let lines: Vec<String> = pids.iter().filter_map(|p| aether_core::proc::process_cmdline(*p)).collect();
+                if lines.is_empty() {
+                    a.set_status("Cannot read the command line of this process", false);
+                } else {
+                    aether_core::clipboard::set_text(h, &lines.join("\r\n"));
+                }
+            }
+            19 => {
+                if let Some(p) = pids.first().and_then(|p| a.m.proc(*p)) {
+                    super::dump::start(h, p.pid, &p.name);
+                    a.set_status("Saving the memory of the process. This can take a while.", true);
+                }
+            }
+            40 | 41 => {
+                if let Some(s) = session {
+                    let r = if id == 40 { super::users::disconnect(s) } else { super::users::sign_out(s) };
+                    a.report(r, "");
+                }
+            }
             17 => {
                 if let Some(&pid) = a.selected_pids().first() {
                     let res = actions::restart_process(pid);
