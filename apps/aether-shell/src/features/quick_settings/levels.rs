@@ -82,7 +82,6 @@ pub fn wheel(delta: i32, ly: i32) {
         }
         if on_bri {
             brightness::set(bri + d);
-            super::save_soon();
             return;
         }
         let Some(ep) = EP_VOL.borrow().clone() else {

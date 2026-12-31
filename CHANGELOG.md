@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Brightness of external screens**: the slider in Quick Settings sets the screen with the taskbar, also one with a cable of its own that supports it (DDC/CI). On a desktop PC the slider appears for the first time.
 - **A background for each screen**: with more than one screen, *Settings > Background > Choose for* says which one gets the picture. What was chosen per screen in Windows is taken over, and programs that set a picture for one screen work too. A picture chosen for all screens replaces them, as in Windows.
 - **Screen of the taskbar**: with more than one screen, choose which one has the taskbar and the notch under *Settings > Taskbar, dock & top bar*. AetherRS knows the screen again after it was unplugged, also when the order has changed. Widgets and windows that *always open like this* remember their screen in the same way.
 - **Without a mouse**: in Clock, Calculator, Camera, Sound Recorder, Volume Mixer, Disk Cleanup, Daily Tools, Fast Search, Snipping Tool, Task Manager, the copy window, System Tools and Edit Desktop, `Tab` goes from button to button, `Enter` or the space bar uses it, and the arrow keys move a slider. Photos and Media do it as well. In Notepad `Tab` stays part of the text: `F6` goes to the buttons.

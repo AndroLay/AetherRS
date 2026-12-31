@@ -11,7 +11,8 @@ opens Windows' Settings, except connecting a wireless display: Windows gives tha
 | `tiles.rs` | the tiles: which there are, which are hidden, what each does |
 | `view.rs` | the drawing of the first page |
 | `levels.rs` | the sliders for volume and brightness: dragging and the wheel |
-| `brightness.rs` | the brightness of the screen (WMI) and its thread |
+| `brightness.rs` | the brightness of the screen with the taskbar, and its thread |
+| `ddc.rs` | the same for a screen with a cable of its own (DDC/CI) |
 | `radio.rs` | Wi-Fi and Bluetooth on and off |
 | `parts.rs` | what the pages are drawn with: cards, rows with a switch, choices, sliders, buttons |
 | `form.rs` | text that is typed on a page, and the keys for it |

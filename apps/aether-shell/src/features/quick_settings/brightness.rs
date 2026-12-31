@@ -1,4 +1,5 @@
-//! The brightness of the screen through WMI. A thread sets it, and only while the panel is open.
+//! The brightness of the screen with the taskbar. A laptop's own screen is set through WMI, another one through its cable
+//! (`ddc.rs`). A thread does it, and only while the panel is open. Both kinds of screen keep their level themselves.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -14,13 +15,14 @@ use windows::Win32::System::Wmi::{
     WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_GENERIC_FLAG_TYPE, WBEM_S_NO_ERROR, WbemLocator,
 };
 use windows::core::BSTR;
+use aether_core::screens::Screen;
 use aether_shell_rt::bar::{PAN, PANEL_OPEN, PN_QS};
 use aether_shell_rt::ids::WM_W12_BRI;
 use aether_shell_rt::prelude::*;
 use aether_shell_rt::win::w12_invalidate;
 use crate::features::panel_area::ids::PAN_DRAG;
 use crate::features::panel_area::{Ask, ask};
-use super::with;
+use super::{ddc, with};
 
 /// What the slider shows, and the thread that makes the screen follow.
 pub struct Brightness {
@@ -28,15 +30,13 @@ pub struct Brightness {
     pub value: i32,
     /// What the panel showed when it was closed.
     last: Option<i32>,
-    /// The screen and the level that are not in the settings yet.
-    unsaved: Option<(String, i32)>,
     job: Option<Arc<BriJob>>,
     /// The number of the newest thread; answers of an older one are left out.
     gen: i32,
 }
 
 impl Brightness {
-    pub const NEW: Brightness = Brightness { value: -1, last: None, unsaved: None, job: None, gen: 0 };
+    pub const NEW: Brightness = Brightness { value: -1, last: None, job: None, gen: 0 };
 
     /// What thread `gen` has read from the screen. `false` = nobody waits for it any more.
     fn heard(&mut self, gen: i32, value: i32) -> bool {
@@ -62,6 +62,7 @@ struct BriJob {
     wake: HANDLE,
     notify: HWND,
     gen: i32,
+    screen: Screen,
     target: AtomicI32,
     stop: AtomicBool,
     drag: AtomicBool,
@@ -82,6 +83,61 @@ impl BriJob {
         // SAFETY: the handle is open as long as the job is there.
         let _ = unsafe { SetEvent(self.wake) };
     }
+}
+
+/// What the thread dims.
+enum Light {
+    /// The screen of a laptop.
+    Own(IWbemServices, BriSetter),
+    Other(ddc::Monitor),
+}
+
+impl Light {
+    fn find(screen: &Screen) -> Option<Self> {
+        let svc = bri_connect();
+        let own = svc.as_ref().and_then(|s| bri_text(s, "SELECT * FROM WmiMonitorBrightness WHERE Active=TRUE", w!("InstanceName")));
+        let other = || ddc::Monitor::open(screen).map(Self::Other);
+        let device = aether_core::screens::device_of(screen).unwrap_or_default();
+        let light = |svc| Self::Own(svc, BriSetter { path: None, input: None });
+        match (svc, own) {
+            (Some(svc), Some(own)) if same_device(&device, &own.to_string()) => Some(light(svc)),
+            // Not the one with the taskbar, and that one can't be dimmed: better the laptop's than none.
+            (Some(svc), Some(_)) => other().or_else(|| Some(light(svc))),
+            _ => other(),
+        }
+    }
+
+    fn level(&mut self) -> i32 {
+        match self {
+            Self::Own(svc, _) => bri_get(svc),
+            Self::Other(m) => m.level(),
+        }
+    }
+
+    fn set(&mut self, v: i32) -> bool {
+        match self {
+            Self::Own(svc, st) => bri_set(svc, st, v),
+            Self::Other(m) => m.set(v),
+        }
+    }
+
+    /// From `cur` towards `t`. A laptop's screen glides: half of the way each time, at least 2 points. Another one needs
+    /// far longer for each step, so it goes there at once.
+    fn step(&self, cur: i32, t: i32) -> i32 {
+        let far = (t - cur).abs();
+        match self {
+            Self::Own(..) if far > 2 => cur + (far / 2).max(2) * (t - cur).signum(),
+            _ => t,
+        }
+    }
+}
+
+/// `\\?\DISPLAY#MODEL#CONNECTION#{...}` and WMI's `DISPLAY\MODEL\CONNECTION_0`.
+fn same_device(device: &str, wmi: &str) -> bool {
+    let mut parts = device.trim_start_matches(r"\\?\").split('#');
+    let (Some(kind), Some(model), Some(connection)) = (parts.next(), parts.next(), parts.next()) else { return false };
+    let name = format!("{kind}\\{model}\\{connection}").to_lowercase();
+    wmi.to_lowercase().strip_prefix(&name).is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
 }
 
 /// What the worker needs for WmiSetBrightness, used again each time.
@@ -168,12 +224,12 @@ fn bri_get(svc: &IWbemServices) -> i32 {
     r.min(100)
 }
 
-/// The instance path of WmiMonitorBrightnessMethods.
-fn bri_path(svc: &IWbemServices) -> Option<BSTR> {
-    let o = bri_first(svc, "SELECT * FROM WmiMonitorBrightnessMethods WHERE Active=TRUE")?;
+/// A text of the first object of a WQL query.
+fn bri_text(svc: &IWbemServices, wql: &str, name: PCWSTR) -> Option<BSTR> {
+    let o = bri_first(svc, wql)?;
     let mut p = unsafe { VariantInit() };
     let mut out = None;
-    if unsafe { o.Get(w!("__PATH"), 0, &mut p, None, None) }.is_ok()
+    if unsafe { o.Get(name, 0, &mut p, None, None) }.is_ok()
         && unsafe { p.Anonymous.Anonymous.vt } == VT_BSTR
     {
         let b = unsafe { (*p.Anonymous.Anonymous.Anonymous.bstrVal).clone() };
@@ -218,7 +274,7 @@ fn bri_input(svc: &IWbemServices) -> Option<IWbemClassObject> {
 fn bri_set(svc: &IWbemServices, st: &mut BriSetter, v: i32) -> bool {
     let v = v.clamp(0, 100);
     if st.path.is_none() {
-        st.path = bri_path(svc);
+        st.path = bri_text(svc, "SELECT * FROM WmiMonitorBrightnessMethods WHERE Active=TRUE", w!("__PATH"));
     }
     if st.input.is_none() {
         st.input = bri_input(svc);
@@ -262,10 +318,8 @@ fn tell(j: &BriJob, v: i32) {
 }
 
 /// The worker's loop: follows the target with an ease-out, then reads the real value every second.
-fn bri_run(svc: &IWbemServices, j: &BriJob) {
-    // Declared after svc, so that st is released first.
-    let mut st = BriSetter { path: None, input: None };
-    let mut cur = bri_get(svc);
+fn bri_run(mut light: Light, j: &BriJob) {
+    let mut cur = light.level();
     remember(cur);
     // Somebody was quicker and has moved the slider already: then the screen follows the slider.
     if cur < 0 || j.target.load(Ordering::SeqCst) < 0 {
@@ -277,18 +331,14 @@ fn bri_run(svc: &IWbemServices, j: &BriJob) {
         if j.stop.load(Ordering::SeqCst) {
             // The final value is always set before stopping.
             if t >= 0 && t != cur {
-                bri_set(svc, &mut st, t);
+                light.set(t);
             }
             break;
         }
         if t >= 0 && t != cur {
-            // Ease-out: half of the remaining distance per step (at least 2 points).
-            let d = t - cur;
-            let a = d.abs();
-            let m = if a <= 2 { a } else { (a / 2).max(2) };
-            let nv = if d < 0 { cur - m } else { cur + m };
+            let nv = light.step(cur, t);
             // It failed: don't keep trying; the next reading corrects the value.
-            cur = if bri_set(svc, &mut st, nv) { nv } else { t };
+            cur = if light.set(nv) { nv } else { t };
             last_set = unsafe { GetTickCount64() };
             let _ = unsafe { WaitForSingleObject(j.wake, 12) };
             continue;
@@ -305,7 +355,10 @@ fn bri_run(svc: &IWbemServices, j: &BriJob) {
         if t0 >= 0 && t0 != cur {
             continue; // a new request came in: do that first
         }
-        let r = bri_get(svc);
+        if matches!(light, Light::Other(_)) {
+            continue; // nobody else changes it, except with the buttons on it
+        }
+        let r = light.level();
         if r >= 0
             && r != cur
             && j.target
@@ -321,9 +374,12 @@ fn bri_run(svc: &IWbemServices, j: &BriJob) {
 /// The worker thread's entry; the Arc is released at the end.
 fn bri_thread(job: Arc<BriJob>) {
     if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok() {
-        match bri_connect() {
-            Some(svc) => bri_run(&svc, &job),
-            None => tell(&job, -1),
+        match Light::find(&job.screen) {
+            Some(light) => bri_run(light, &job),
+            None => {
+                remember(-1);
+                tell(&job, -1);
+            }
         }
         unsafe { CoUninitialize() };
     }
@@ -346,6 +402,7 @@ fn start() {
         wake,
         notify: PAN.get(),
         gen,
+        screen: aether_shell_rt::monitors::target_monitor(),
         target: AtomicI32::new(-1),
         stop: AtomicBool::new(false),
         drag: AtomicBool::new(false),
@@ -384,34 +441,17 @@ pub fn read() {
     start();
 }
 
-fn monitor_bri_key() -> String {
-    let m = crate::shell::monitors::target_monitor().monitor;
-    format!("mon_{}x{}_{}_{}", m.right - m.left, m.bottom - m.top, m.left, m.top)
-}
-
-/// A request from the UI: the screen shows it at once, the thread follows,
-/// and `save` writes the level when the slider rests.
+/// A request from the UI: the slider shows it at once, the thread follows.
 pub fn set(v: i32) {
     if with(|s| s.bri.value) < 0 {
         return;
     }
     let nv = v.clamp(0, 100);
-    let screen = if with(|s| s.bri.unsaved.is_none()) { monitor_bri_key() } else { String::new() };
-    with(|s| {
-        s.bri.value = nv;
-        s.bri.unsaved.get_or_insert((screen, nv)).1 = nv;
-    });
+    with(|s| s.bri.value = nv);
     start();
     if let Some(job) = with(|s| s.bri.job.clone()) {
         job.target.store(nv, Ordering::SeqCst);
         job.wake();
-    }
-}
-
-/// Remembers the level of the screen in `[display_bri]`: once, not for every step of the slider.
-pub fn save() {
-    if let Some((screen, level)) = with(|s| s.bri.unsaved.take()) {
-        let _ = aether_core::ini::IniStore::new().set("display_bri", &screen, &level.to_string());
     }
 }
 
@@ -453,19 +493,30 @@ mod tests {
 
     fn job(gen: i32) -> Arc<BriJob> {
         let none = || AtomicBool::new(false);
-        Arc::new(BriJob { wake: HANDLE::default(), notify: HWND::default(), gen, target: AtomicI32::new(-1), stop: none(), drag: none() })
+        let r = RECT::default();
+        let screen = Screen { monitor: r, work: r, primary: true };
+        Arc::new(BriJob { wake: HANDLE::default(), notify: HWND::default(), gen, screen, target: AtomicI32::new(-1), stop: none(), drag: none() })
+    }
+
+    #[test]
+    fn the_screen_of_a_laptop_is_found_by_its_name() {
+        let device = r"\\?\DISPLAY#SHP1515#5&2f1b&0&UID43#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+        assert!(same_device(device, r"DISPLAY\SHP1515\5&2F1B&0&UID43_0"));
+        assert!(!same_device(device, r"DISPLAY\SHP1515\5&2F1B&0&UID4352_0"));
+        assert!(!same_device(device, r"DISPLAY\DEL40A9\5&2F1B&0&UID43_0"));
+        assert!(!same_device("", ""));
     }
 
     #[test]
     fn an_answer_of_an_older_thread_is_left_out() {
-        let mut b = Brightness { value: 40, last: None, unsaved: None, job: Some(job(2)), gen: 2 };
+        let mut b = Brightness { value: 40, last: None, job: Some(job(2)), gen: 2 };
         assert!(!b.heard(1, 90) && b.value == 40);
         assert!(b.heard(2, 55) && b.value == 55);
     }
 
     #[test]
     fn after_the_panel_has_closed_nothing_changes_any_more() {
-        let mut b = Brightness { value: 40, last: None, unsaved: None, job: Some(job(1)), gen: 1 };
+        let mut b = Brightness { value: 40, last: None, job: Some(job(1)), gen: 1 };
         assert!(b.end().is_some());
         assert!(!b.heard(1, 90) && b.value == -1);
         assert!(b.end().is_none() && b.last == Some(40));
