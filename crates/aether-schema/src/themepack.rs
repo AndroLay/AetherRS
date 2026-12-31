@@ -410,10 +410,40 @@ fn index(dir: &Path, ends: &[&str]) -> Index {
 
 static IN_USE: RwLock<Option<Index>> = RwLock::new(None);
 
-/// Use the icons of this folder, or none. Only the names are read; a picture is opened when its program is shown.
-pub fn use_icons(folder: Option<&Path>) {
-    let i = folder.map(|f| index(&f.join(ICONS), &["png"])).filter(|i| !i.is_empty());
-    *IN_USE.write().unwrap_or_else(|e| e.into_inner()) = i;
+/// Use the icons of this pack, if any, and before them the ones the user chose for single programs. Only the names are
+/// read; a picture is opened when its program is shown.
+pub fn use_icons(pack: Option<&Path>, themes: &Path) {
+    let mut i = pack.map(|f| index(&f.join(ICONS), &["png"])).unwrap_or_default();
+    i.extend(index(&own_icons(themes), &["png"]));
+    *IN_USE.write().unwrap_or_else(|e| e.into_inner()) = Some(i).filter(|i| !i.is_empty());
+}
+
+/// Made like a pack, but in no list: the icons the user chose for single programs.
+pub fn own_dir(themes: &Path) -> PathBuf {
+    themes.join(".own")
+}
+
+pub fn own_icons(themes: &Path) -> PathBuf {
+    own_dir(themes).join(ICONS)
+}
+
+/// Programs that run other programs: with a name of its own, a web app must not change the icon of its browser.
+const HOSTS: &[&str] = &[
+    "applicationframehost", "brave", "chrome", "chrome_proxy", "cmd", "explorer", "java", "javaw", "mmc", "msedge", "msedge_proxy",
+    "mshta", "opera", "powershell", "pwsh", "python", "pythonw", "rundll32", "vivaldi", "wscript",
+];
+
+/// The files in `own_icons` for one program. `names` = its app id and its file, separated by `|`; one may be missing.
+pub fn own_keys(names: &str) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for what in names.split('|').map(str::trim).filter(|w| !w.is_empty()) {
+        let key = names_for(what).swap_remove(0);
+        let fits = !key.trim_matches('.').is_empty() && key.len() < 200 && !key.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*']) && !key.contains(char::is_control);
+        if fits && !v.contains(&key) && (v.is_empty() || !HOSTS.contains(&key.as_str())) {
+            v.push(key);
+        }
+    }
+    v
 }
 
 /// The picture for a program, when the pack in use has one.
@@ -469,6 +499,17 @@ mod tests {
         }
         body.extend(part(b"LIST", &[b"fram".to_vec(), part(b"icon", &cur())].concat()));
         part(b"RIFF", &body)
+    }
+
+    #[test]
+    fn an_own_icon_belongs_to_one_program() {
+        assert_eq!(own_keys(r"|C:\Apps\Code.exe"), ["code"]);
+        assert_eq!(own_keys(r"Microsoft.VisualStudioCode|C:\Apps\Code.exe"), ["microsoft.visualstudiocode", "code"]);
+        assert_eq!(own_keys("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App|"), ["microsoft.windowscalculator"]);
+        // A web app leaves its browser alone; the browser itself can be changed.
+        assert_eq!(own_keys(r"Chrome._crx_abc|C:\Chrome\chrome.exe"), ["chrome._crx_abc"]);
+        assert_eq!(own_keys(r"Chrome|C:\Chrome\chrome.exe"), ["chrome"]);
+        assert!(own_keys("|").is_empty() && own_keys("..|").is_empty() && own_keys("a:b|").is_empty());
     }
 
     #[test]

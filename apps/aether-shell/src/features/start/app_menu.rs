@@ -8,6 +8,7 @@ use windows::Win32::System::Registry::{
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::core::{PCWSTR, PWSTR};
 use aether_shell_core::links::menu_link::Entry;
+use crate::shell::program_icon;
 use aether_shell_rt::bar::PAN;
 use aether_shell_rt::hooks::panel_close;
 use aether_shell_rt::icons::icon_free;
@@ -21,6 +22,8 @@ const ID_ADMIN: u32 = 0x9002;
 const ID_PIN_START: u32 = 0x9003;
 const ID_PIN_TASK: u32 = 0x9004;
 const ID_LOC: u32 = 0x9005;
+const ID_ICON: u32 = 0x9021;
+const ID_ICON_BACK: u32 = 0x9022;
 const ID_COPY: u32 = 0x9006;
 const ID_SETTINGS: u32 = 0x9007;
 const ID_UNINST: u32 = 0x9008;
@@ -132,7 +135,14 @@ pub(super) fn menu_build(m: HMENU, app: &CtxApp, sv: &ShellVerbs, sub: Option<HM
     if let Some(s) = sub {
         if !app.is_file {
             // Always there, also for an app whose own menu could not be read.
-            menu_add_first(s, &[(ID_SETTINGS, "App settings", true), (ID_COPY, "Copy path", !app.exe.is_empty() || app.packaged)]);
+            let own = [
+                (ID_SETTINGS, "App settings", true),
+                (ID_COPY, "Copy path", !app.exe.is_empty() || app.packaged),
+                (ID_ICON, "Change icon...", true),
+                (ID_ICON_BACK, "Use the original icon", true),
+            ];
+            let shown = if program_icon::chosen(&program_icon::names(&app.ident, &app.exe)) { 4 } else { 3 };
+            menu_add_first(s, &own[..shown]);
         }
         // SAFETY: s becomes owned by m after AppendMenuW (destroyed with m).
         if unsafe { GetMenuItemCount(Some(s)) } > 0 {
@@ -232,6 +242,11 @@ pub(super) fn menu_run(cmd: u32, app: &CtxApp, parsing: &str, sv: &ShellVerbs, i
                 let _ = w12_invalidate(PAN.get(), None, false);
             }
         }
+        ID_ICON => {
+            panel_close();
+            program_icon::choose(&program_icon::names(&app.ident, &app.exe));
+        }
+        ID_ICON_BACK => program_icon::forget(&program_icon::names(&app.ident, &app.exe)),
         ID_LOC => {
             panel_close();
             if sv.location != 0 && !app.is_file {

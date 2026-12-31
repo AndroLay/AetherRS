@@ -481,6 +481,8 @@ pub enum Act {
     AddonRemove(usize),
     /// Convert a local Linux SVG/PNG icon theme folder into an installable `.aetherpack`.
     ConvertIconTheme,
+    /// The icons chosen in the menus of programs, as a pack.
+    ExportOwnIcons,
     /// Store & Add-ons (`X4`, `X6`, `X9`, `X10`, `X5`).
     StoreInstallCatalog(usize),
     StoreInstallFile,

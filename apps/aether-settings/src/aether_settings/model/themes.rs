@@ -608,6 +608,13 @@ pub fn theme_items() -> Vec<Item> {
         .i('\u{E8D7}')
         .g("Icons & pointers"),
     );
+    if super::program_icon::count() > 0 {
+        v.push(
+            act(Act::ExportOwnIcons, "Save your own icons as a pack", "The icons you chose with \"Change icon\" in the menu of a program, in one file")
+                .i('\u{E74E}')
+                .g("Icons & pointers"),
+        );
+    }
     v.push(
         act(Act::ConvertIconTheme, "Convert Linux icon theme (SVG folder)", "Turns a local Freedesktop SVG/PNG icon folder into an installable .aetherpack with author & license notes")
             .i('\u{E8B5}')

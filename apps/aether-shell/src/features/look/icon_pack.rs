@@ -4,6 +4,7 @@
 //! come back at once when the pack is given up, when AetherRS ends, or when Windows loads its own again.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicI32, Ordering};
 use windows::Win32::Foundation::GENERIC_READ;
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmapSource, IWICImagingFactory,
@@ -23,8 +24,15 @@ static NOW_ICONS: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String:
 static NOW_CURSORS: SyncCell<RefCell<String>> = SyncCell::new(RefCell::new(String::new()));
 static NOW_FRAME: SyncCell<Cell<i32>> = SyncCell::new(Cell::new(0));
 
+/// `[shell] ownicons` goes up whenever the user chose an icon for a program or took it back.
+static NOW_OWN: AtomicI32 = AtomicI32::new(0);
+
+fn themes() -> PathBuf {
+    crate::log::exe_dir().join("themes")
+}
+
 fn folder(name: &str) -> Option<PathBuf> {
-    tp::folder_of(&crate::log::exe_dir().join("themes"), name)
+    tp::folder_of(&themes(), name)
 }
 
 /// Active uniform fallback icon frame mode (`0=Off, 1=Squircle, 2=Rounded, 3=Circle`).
@@ -58,13 +66,15 @@ pub fn reload_only() -> bool {
     let name_c = if dir_c.is_some() { want_c } else { String::new() };
     let frame = frame_mode();
 
-    let icons_changed = *NOW_ICONS.borrow() != name_i || NOW_FRAME.get() != frame;
+    let own = aether_shell_rt::prefs::ini_int("shell", "ownicons", 0);
+    let own_changed = NOW_OWN.swap(own, Ordering::Relaxed) != own;
+    let icons_changed = own_changed || *NOW_ICONS.borrow() != name_i || NOW_FRAME.get() != frame;
     let cursors_changed = *NOW_CURSORS.borrow() != name_c;
 
     if icons_changed {
         *NOW_ICONS.borrow_mut() = name_i;
         NOW_FRAME.set(frame);
-        tp::use_icons(dir_i.as_deref());
+        tp::use_icons(dir_i.as_deref(), &themes());
     }
     if cursors_changed {
         let had = !NOW_CURSORS.replace(name_c).is_empty();

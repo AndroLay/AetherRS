@@ -5,6 +5,7 @@ All notable changes to **AetherRS** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Start and taskbar: "Change icon" in the menu of a program puts a picture of yours there; Settings, Themes saves all of them as an icon pack.
 - Task View: A virtual desktop can have a wallpaper of its own; right-click its card.
 - Settings, Notch: "Hide notifications from recordings" keeps them out of recordings, video calls and streams that show the screen.
 - Quick Settings: The hotspot page shows a QR code next to the password, so that a phone connects without typing.

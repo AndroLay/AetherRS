@@ -1,5 +1,6 @@
 //! The menus of the taskbar and of a program on it.
 
+use crate::shell::program_icon;
 use crate::features::switcher::desktops::{vd_count, vd_everywhere, vd_set_everywhere};
 use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
@@ -38,6 +39,8 @@ const CMD_APP_RULE: i32 = 207;
 const CMD_APP_TOP: i32 = 208;
 const CMD_APP_DESKS: i32 = 218;
 const CMD_APP_WINDOWS: i32 = 219;
+const CMD_APP_ICON: i32 = 220;
+const CMD_APP_ICON_BACK: i32 = 221;
 const CMD_WIN0: i32 = 300;
 const CMD_RECENT0: i32 = 400;
 const CMD_TASK0: i32 = 450;
@@ -401,6 +404,10 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
     if !snap.exe.is_empty() {
         append_text(m, MF_STRING, CMD_APP_LOC, "Open file location");
     }
+    append_text(m, MF_STRING, CMD_APP_ICON, "Change icon...");
+    if program_icon::chosen(&program_icon::names(&snap.aumid, &snap.exe)) {
+        append_text(m, MF_STRING, CMD_APP_ICON_BACK, "Use the original icon");
+    }
     let ours = crate::shell::open::explorer::windows_version(&snap.exe).is_some();
     if ours {
         append_text(m, MF_STRING, CMD_APP_WINDOWS, "Open the Windows version");
@@ -493,6 +500,10 @@ pub fn app_menu(owner: HWND, pt: POINT, ai: i32) {
         } else {
             crate::shell::elevate::file(&snap.exe, "");
         }
+    } else if cmd == CMD_APP_ICON {
+        program_icon::choose(&program_icon::names(&snap.aumid, &snap.exe));
+    } else if cmd == CMD_APP_ICON_BACK {
+        program_icon::forget(&program_icon::names(&snap.aumid, &snap.exe));
     } else if cmd == CMD_APP_LOC {
         if let Some((dir, _)) = snap.exe.rsplit_once('\\') {
             crate::shell::open::open_folder_window(dir);

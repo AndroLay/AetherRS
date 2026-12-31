@@ -29,6 +29,7 @@ pub mod search;
 pub mod setup;
 pub mod spaces;
 pub mod desk_picture;
+pub mod program_icon;
 pub mod start_pic;
 pub mod startup;
 pub mod storage;

@@ -12,6 +12,7 @@ pub mod other_windows;
 pub mod icon_worker;
 pub mod menu;
 pub mod open;
+pub mod program_icon;
 pub mod toast;
 pub mod settings_reload;
 pub mod shell_key;

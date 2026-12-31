@@ -17,6 +17,14 @@ impl App {
         }
     }
 
+    pub(crate) fn export_own_icons(&mut self) {
+        match model::program_icon::export() {
+            Ok(msg) if msg.is_empty() => {}
+            Ok(msg) => self.set_status(msg, true),
+            Err(e) => self.set_status(e, false),
+        }
+    }
+
     pub(crate) fn notch_accent(&mut self, a: model::Act) {
         let ground = a == model::Act::NotchColor;
         let key = if ground { "notchcolor" } else { "notchaccent" };

@@ -771,6 +771,9 @@ pub fn run() -> i32 {
     if let Some(n) = std::env::args().find_map(|a| a.strip_prefix(model::desk_picture::ARG).map(str::to_string)) {
         return model::desk_picture::run(&n);
     }
+    if let Some(names) = std::env::args().find_map(|a| a.strip_prefix(model::program_icon::ARG).map(str::to_string)) {
+        return model::program_icon::run(&names);
+    }
     let want = std::env::args().find_map(|a| a.strip_prefix("--page=").map(str::to_string));
     let mut args = std::env::args().skip_while(|a| a != crate::updates::system::ARG_INSTALL);
     if args.next().is_some() {

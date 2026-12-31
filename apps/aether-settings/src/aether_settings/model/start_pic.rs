@@ -33,7 +33,7 @@ pub fn choose() -> String {
     "The Start button shows your picture".into()
 }
 
-fn read(p: &Path) -> Option<BgraImage> {
+pub(super) fn read(p: &Path) -> Option<BgraImage> {
     let len = std::fs::metadata(p).ok()?.len();
     if len > MOST_BYTES {
         return None;

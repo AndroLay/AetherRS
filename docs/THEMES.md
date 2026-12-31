@@ -140,6 +140,8 @@ license.txt             who made it, and what others may do with it
 - **Icons** are found by the name of the program, without `.exe`: `chrome.png`, `code.png`, `spotify.png`. Many names from
   Linux icon themes work too, such as `org.kde.dolphin.png`, `utilities-terminal.png`, or `system-file-manager.png`.
   Programs without a picture keep their own. SVG files have to be turned into PNG first.
+- To make a pack without looking up names, right-click a program in Start or on the taskbar and choose **Change icon**.
+  **Settings > Themes > Save your own icons as a pack** puts all of them into one file.
 - **Pointers** have the names of Linux cursor themes or simple ones: `default` (or `arrow`), `pointer` (`hand`), `text`,
   `wait`, `progress`, `crosshair`, `help`, `not-allowed`, `move`, `ns-resize`, `ew-resize`, `nwse-resize`, `nesw-resize`,
   `up-arrow`.

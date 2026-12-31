@@ -330,6 +330,7 @@ pub fn run_action(a: Act) -> String {
         | Act::KeysReset
         | Act::AddonRemove(_)
         | Act::ConvertIconTheme
+        | Act::ExportOwnIcons
         | Act::StoreInstallCatalog(_)
         | Act::StoreInstallFile
         | Act::StoreUninstallPkg(_)
