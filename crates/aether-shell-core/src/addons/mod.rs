@@ -4,7 +4,7 @@
 //! That is a switch, not a wall: a program of the same account could pretend to be another one. What can't happen either
 //! way: nothing of it runs inside AetherRS, and it can only send texts, numbers, and links to web pages and settings.
 //! So there is no permission for files or the internet to give: through AetherRS a program gets neither. What can be
-//! chosen is where it may appear.
+//! chosen is where it may appear, whether its links open, and whether it may announce its news.
 
 pub mod addon_sandbox;
 pub mod addon_store;
@@ -181,8 +181,6 @@ pub const CHOICES: &[(&str, &str)] = &[
     ("1", "Desktop & Notch"),
     ("notch", "Only in the notch"),
     ("desktop", "Only on the desktop"),
-    ("desktop.widget,notch.card,taskbar.pill", "Desktop, Notch & Taskbar"),
-    ("desktop.widget,notch.card,taskbar.pill,search.provider", "Include Search provider"),
     ("0", "Nowhere"),
 ];
 
@@ -418,6 +416,44 @@ pub fn admit(pid: u32, place: Place) -> Option<Program> {
         }
     }
     Some(p)
+}
+
+/// What a program that may appear somewhere can still be kept from. Each has a switch of its own, and is allowed until
+/// it is switched off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extra {
+    /// A click on its widget or card opens a web page, a page of Settings, or a program.
+    Links,
+    /// The notch opens for a moment to tell its news.
+    Alerts,
+}
+
+impl Extra {
+    /// Its entry in settings.ini, beside the one of the program.
+    pub fn key(self, p: &Program) -> String {
+        format!("{}-{}", p.key(), match self {
+            Self::Links => "links",
+            Self::Alerts => "alerts",
+        })
+    }
+}
+
+/// Is it allowed to this program? AetherRS' own programs always are.
+pub fn may(path: &str, what: Extra) -> bool {
+    let p = Program { name: name_of(path), path: path.into() };
+    let dir = crate::log::exe_dir();
+    own(&p, &dir) || crate::ini::IniStore::from_path(dir.join("settings.ini")).get_bool(SECTION, &what.key(&p), true)
+}
+
+/// Somebody clicked a link of a program that may not open any: false, and the notch says why nothing happens.
+pub fn may_open(path: &str) -> bool {
+    let yes = may(path, Extra::Links);
+    if !yes {
+        // SAFETY: no arguments.
+        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        push_notify("AetherRS", &format!("{} may not open links", name_of(path)), "You can change this in Settings, under Add-ons.", now);
+    }
+    yes
 }
 
 /// Whether a program that is shown already may stay.

@@ -9,7 +9,7 @@ use aether_shell_core::addons::addon_store::{
     rollback_addon_in, Rule, RuleAction, safe_zip_path, scaffold_addon, STORE_CATALOG, SystemSnapshot, Trigger,
     uninstall_addon_in, validate_package,
 };
-use aether_shell_core::addons::{allows, CIRCUIT_MAX_FAILURES, CircuitBreaker, Place};
+use aether_shell_core::addons::{allows, CIRCUIT_MAX_FAILURES, CircuitBreaker, Extra, Place, Program};
 use aether_widget_sdk::{safe_rel_asset_path, CanvasOp, WidgetEnvelope, WidgetEvent, WidgetNode, WidgetSpec};
 
 #[test]
@@ -93,6 +93,15 @@ fn x3_x10_granular_permissions_and_circuit_breaker() {
     assert!(cb.record("demo", 3_000));
     assert_eq!(cb.count("demo", 3_000), CIRCUIT_MAX_FAILURES);
     assert_eq!(cb.count("demo", 400_000), 0);
+}
+
+/// The place of a program and its two switches are three entries: one never answers for another.
+#[test]
+fn the_switches_of_a_program_have_entries_of_their_own() {
+    let p = Program { name: "Demo".into(), path: "C:\\Demo\\demo.exe".into() };
+    let (links, alerts) = (Extra::Links.key(&p), Extra::Alerts.key(&p));
+    assert_eq!(links, format!("{}-links", p.key()));
+    assert_eq!(alerts, format!("{}-alerts", p.key()));
 }
 
 #[test]

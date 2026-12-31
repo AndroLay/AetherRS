@@ -7,6 +7,7 @@ All notable changes to **AetherRS** are documented in this file.
 ### Added
 - **Brightness of external screens**: the slider in Quick Settings sets the screen with the taskbar, also one with a cable of its own that supports it (DDC/CI). On a desktop PC the slider appears for the first time.
 - **A background for each screen**: with more than one screen, *Settings > Background > Choose for* says which one gets the picture. What was chosen per screen in Windows is taken over, and programs that set a picture for one screen work too. A picture chosen for all screens replaces them, as in Windows.
+- **What another program may do**: besides where its widgets and cards appear, *Settings > Store & Add-ons* now says for each program whether its links open and whether the notch announces its news.
 - **`aether watch`** prints one line for each window that opens, closes or comes to the front, each changed setting, each song and each change of the battery, so a script can answer to it. The desktop does nothing for it.
 - **What changed**: *Settings > Home > What changed* lists every setting that changed, when, and by which program, also `aether history settings`. One click puts a change back, or everything a theme set. Passwords and accounts are never written down.
 - **What AetherRS uses**: processor time and memory of every program, and of each part of the desktop such as the taskbar, the notch and the widgets. *Settings > Performance > What AetherRS uses*, or `aether cost`. Nothing is counted until you ask.

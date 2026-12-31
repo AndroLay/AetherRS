@@ -182,14 +182,14 @@ pub fn widget_click(pi: i32, x: i32, y: i32) -> bool {
         .borrow()
         .get(slot)
         .and_then(|list| list.iter().find(|h| in_rf(&h.rect, x, y)).map(|h| h.action_id.clone()));
-    if let Some(act) = hit_act {
-        return dispatch_action(&act);
+    let act = hit_act.or_else(|| WG.background_acts.borrow().get(slot).cloned().flatten());
+    let Some(act) = act else { return false };
+    // A widget of another program: may its clicks do something here?
+    let from = WG.owners.borrow().iter().find(|o| o.0 == id).map(|o| o.1.clone());
+    if from.is_some_and(|path| !aether_shell_core::addons::may_open(&path)) {
+        return true;
     }
-    let bg_act = WG.background_acts.borrow().get(slot).cloned().flatten();
-    if let Some(act) = bg_act {
-        return dispatch_action(&act);
-    }
-    false
+    dispatch_action(&act)
 }
 
 /// Open a text file in Notepad, creating it with `first` when it isn't there.

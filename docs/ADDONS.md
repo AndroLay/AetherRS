@@ -73,14 +73,14 @@ Two-way events emitted by AetherRS:
 {"v":2,"event":"visibility","widget":"dev-panel","visible":true}
 ```
 
-### Granular Permission Scopes (`X3`)
-- `desktop.widget` — desktop widget cards (max 4 per program)
-- `notch.card` — temporary Notch / Island live activity cards
-- `taskbar.pill` — compact taskbar indicator
-- `explorer.menu` — declarative File Explorer submenu entries
-- `settings.schema` — AetherRS-rendered settings rows
-- `search.provider` — **off by default** (explicit opt-in; search queries are private)
-- `desktop.control` — **off by default** (Stage 2 window/workspace/theme control)
+### What the user decides for each program (*Settings > Store & Add-ons*)
+- **Where it appears:** desktop and notch, only one of them, or nowhere. At most 4 widgets per program (`desktop.widget`, `notch.card`).
+- **Its links open:** whether a click on its widget or card opens a web page, a page of Settings, or a program. When it is off, a click says so.
+- **It announces its news:** whether the notch opens for a moment when a new card arrives. When it is off, the card is just there.
+
+All of it is allowed until the user switches it off. Buttons that only answer to the program's own `reply_pipe` always work: they do nothing in AetherRS.
+
+Reserved names for later, which nothing uses yet: `taskbar.pill`, `explorer.menu`, `settings.schema`, `search.provider`, `desktop.control`. The last two will never be allowed without being chosen by name.
 
 ---
 

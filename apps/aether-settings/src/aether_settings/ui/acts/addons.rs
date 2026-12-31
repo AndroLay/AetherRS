@@ -8,7 +8,10 @@ impl App {
         let all = aether_shell_core::addons::programs(&file);
         if let Some(p) = all.get(i) {
             let _ = aether_shell_core::addons::remove(&file, &p.path);
-            let _ = self.store.set(aether_shell_core::addons::SECTION, &p.key(), None);
+            use aether_shell_core::addons::Extra;
+            for key in [p.key(), Extra::Links.key(p), Extra::Alerts.key(p)] {
+                let _ = self.store.set(aether_shell_core::addons::SECTION, &key, None);
+            }
             self.changed(&format!("Removed add-on: {}", p.name));
         }
         if let Some(pg) = self.pages.iter().position(|pg| pg.id == "addons") {

@@ -338,6 +338,12 @@ pub fn change(id: &str, f: impl FnOnce(&mut Activity)) {
     });
 }
 
+/// May the card open its link? Cards of AetherRS itself always may.
+pub fn may_open(activity_id: &str) -> bool {
+    let from = with_state(|st| st.owners.get(activity_id).cloned()).flatten();
+    from.is_none_or(|path| aether_shell_core::addons::may_open(&path))
+}
+
 /// Trigger an IPC v2 action callback (or validated deep_link) for an external Island activity.
 pub fn trigger_action(activity_id: &str, action_id: &str) -> bool {
     if activity_id == super::notch::FOCUS_ID {
@@ -414,7 +420,7 @@ fn spawn_pid_lease_watcher(pid: u32) {
     });
 }
 
-fn ingest_line(line: &str, client_pid: u32) {
+fn ingest_line(line: &str, client_pid: u32, alerts: bool) {
     let trimmed = line.trim();
     if trimmed.is_empty() || trimmed.len() > MAX_ISLAND_LINE_BYTES {
         return;
@@ -494,7 +500,7 @@ fn ingest_line(line: &str, client_pid: u32) {
                     st.leases.remove(&id);
                 }
                 st.mgr.upsert(act, now);
-                if st.pending_alerts.len() < 8 {
+                if alerts && st.pending_alerts.len() < 8 {
                     st.pending_alerts.push((alert_text, glyph, red, show_ms));
                 }
                 is_persistent && client_pid != 0 && !pid_already_watched
@@ -532,11 +538,12 @@ fn received(client_pid: u32, data: &[u8]) {
     // Who sends: known by its file, and may be switched off (addons.rs).
     let who = aether_shell_core::addons::admit(client_pid, aether_shell_core::addons::Place::Notch);
     if let (Some(p), Ok(text)) = (&who, std::str::from_utf8(data)) {
+        let alerts = aether_shell_core::addons::may(&p.path, aether_shell_core::addons::Extra::Alerts);
         for line in text.lines() {
             if let Some(id) = json_get_str(line, "id") {
                 with_state(|st| st.owners.insert(id, p.path.clone()));
             }
-            ingest_line(line, client_pid);
+            ingest_line(line, client_pid, alerts);
         }
     }
 }

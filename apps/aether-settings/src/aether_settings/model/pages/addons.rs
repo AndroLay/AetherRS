@@ -17,7 +17,7 @@ pub(crate) fn page_addons() -> Page {
 /// Rows of Add-ons: master toggle, grouped built-in modules with clear purpose/permissions/resources,
 /// and connected external IPC programs with placement permissions & Remove button.
 pub fn addon_items() -> Vec<Item> {
-    use aether_shell_core::addons::addon_store;
+    use aether_shell_core::addons::{addon_store, Extra};
     let safe_on = aether_shell_core::addons::is_safe_mode();
     let store = crate::aether_settings::model::store::Store::new();
     let cur_icons = store.get("shell", "iconpack").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Windows / Theme default".into());
@@ -203,13 +203,18 @@ pub fn addon_items() -> Vec<Item> {
         );
     } else {
         for (i, p) in all.iter().enumerate() {
-            let desc = format!("{} \u{00B7} Permissions: granular scopes (search & desktop control off by default)", p.path);
             v.push(
-                item("addons", keep(&p.key()), keep(&p.name), keep(&desc), Kind::Choice { def: "1", opts: aether_shell_core::addons::CHOICES })
+                item("addons", keep(&p.key()), keep(&p.name), keep(&p.path), Kind::Choice { def: "1", opts: aether_shell_core::addons::CHOICES })
                     .i('\u{E71D}')
                     .g("Connected external add-ons")
                     .req("addons", "on", "1", "1"),
             );
+            for (what, icon, title, desc) in [
+                (Extra::Links, '\u{E71B}', "Its links open", "A click on its widget or card opens a web page, a page of Settings, or a program"),
+                (Extra::Alerts, '\u{EA8F}', "It announces its news", "The notch opens for a moment when something new arrives. Without it the card is just there"),
+            ] {
+                v.push(t("addons", keep(&what.key(p)), title, desc, true).i(icon).g("Connected external add-ons").req("addons", keep(&p.key()), "!0", "1"));
+            }
             v.push(
                 act(Act::AddonRemove(i), keep(&format!("Remove {}", p.name)), "Forgets this add-on from AetherRS and removes its permission entry (does not uninstall the program)")
                     .i('\u{E74D}')
