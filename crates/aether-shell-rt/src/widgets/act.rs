@@ -4,6 +4,7 @@ use aether_shell_core::agenda;
 use crate::widget_logic as wl;
 use crate::bar::{FLY, MARGIN_B, PILLS, PN_CAL};
 use crate::media::{media_cmd, media_seek};
+use crate::popups::open_own;
 use crate::prelude::*;
 use crate::session::{DIR, RAD_WIFI};
 use crate::win::{s, send_keys, w12_invalidate};
@@ -30,7 +31,7 @@ pub(super) struct ActionHit {
 fn open_notes_file() {
     let path = notes_file_path();
     if !std::path::Path::new(&path).is_file() {
-        let _ = std::fs::write(
+        aether_core::save::keep(
             &path,
             "# AetherRS Quick Notes (each line appears on your desktop Notes widget)\r\nShip AetherRS desktop widgets\r\n",
         );
@@ -68,38 +69,32 @@ fn dispatch_action(action: &str) -> bool {
         return false;
     }
     if let Some(app) = action.strip_prefix("app:") {
-        let dir = DIR.borrow().clone();
         match app {
             "files" => {
-                let exe = format!("{dir}\\aetherfiles.exe");
-                if std::path::Path::new(&exe).is_file() {
-                    let _ = std::process::Command::new(exe).spawn();
-                } else {
+                if !std::path::Path::new(&format!("{}\\aetherfiles.exe", DIR.borrow())).is_file() || !open_own("aetherfiles.exe", &[]) {
                     crate::hooks::shell_open("explorer.exe");
                 }
             }
             "search" => {
-                let exe = format!("{dir}\\aethersearch.exe");
-                if std::path::Path::new(&exe).is_file() {
-                    let _ = std::process::Command::new(exe).spawn();
-                }
+                open_own("aethersearch.exe", &[]);
             }
             "taskmgr" => aether_shell_core::programs::apps::launch_taskmgr(None),
             "settings" => crate::hooks::open_aether_settings(Some("--page=home")),
             "snip" => {
-                let exe = format!("{dir}\\aethersnip.exe");
-                if std::path::Path::new(&exe).is_file() {
-                    let _ = std::process::Command::new(exe).spawn();
-                }
+                open_own("aethersnip.exe", &[]);
             }
             "clock" => {
-                let exe = format!("{dir}\\aetherclock.exe");
-                if std::path::Path::new(&exe).is_file() {
-                    let _ = std::process::Command::new(exe).spawn();
-                }
+                open_own("aetherclock.exe", &[]);
             }
-            "cleanup" => run_own("aethercleanup.exe", None),
-            "volmixer" => run_own("aethervolmixer.exe", None),
+            "media" => {
+                open_own("aethermedia.exe", &[]);
+            }
+            "cleanup" => {
+                open_own("aethercleanup.exe", &[]);
+            }
+            "volmixer" => {
+                open_own("aethervolmixer.exe", &[]);
+            }
             "terminal" => {
                 let _ = aether_shell_core::programs::terminal_shell::open_external(None, "");
             }
@@ -131,14 +126,6 @@ fn dispatch_action(action: &str) -> bool {
         }
         "cmd:media_next" => {
             media_cmd(2, "widget");
-            true
-        }
-        "app:media" => {
-            let dir = DIR.borrow().clone();
-            let exe = format!("{dir}\\aethermedia.exe");
-            if std::path::Path::new(&exe).is_file() {
-                let _ = std::process::Command::new(exe).spawn();
-            }
             true
         }
         a if a.starts_with("cmd:media_seek:") => {
@@ -205,22 +192,10 @@ pub fn widget_click(pi: i32, x: i32, y: i32) -> bool {
     false
 }
 
-/// Open one of our apps from the install folder.
-fn run_own(exe: &str, arg: Option<&str>) {
-    let p = format!("{}\\{exe}", DIR.borrow());
-    if std::path::Path::new(&p).is_file() {
-        let mut c = std::process::Command::new(p);
-        if let Some(a) = arg {
-            c.arg(a);
-        }
-        let _ = c.spawn();
-    }
-}
-
 /// Open a text file in Notepad, creating it with `first` when it isn't there.
 fn edit_text(path: &str, first: &str) {
     if !std::path::Path::new(path).is_file() {
-        let _ = std::fs::write(path, first);
+        aether_core::save::keep(path, first);
     }
     if !aether_shell_core::programs::apps::edit_text(path) {
         crate::hooks::shell_open(path);
@@ -274,7 +249,9 @@ fn wx_action(a: &str) -> bool {
                 Err(e) => crate::log::log(&format!("widgets: the task could not be saved: {e}")),
             }
         }
-        "todo_edit" => run_own("aethercalendar.exe", Some("--tasks")),
+        "todo_edit" => {
+            open_own("aethercalendar.exe", &["--tasks"]);
+        }
         "sticky_edit" => edit_text(&sticky_path(), ""),
         "calendar" => run_or_panel_calendar(),
         "notifs" => crate::hooks::notch_open_notifications(),
@@ -318,6 +295,8 @@ fn run_or_panel_calendar() {
         let mon = crate::monitors::target_monitor().monitor;
         crate::hooks::panel_toggle(PN_CAL, mon.right - s(180.0), mon.bottom - crate::hooks::bar_h() - s(MARGIN_B as f32));
     } else {
-        run_own("aethercalendar.exe", None);
+        {
+                open_own("aethercalendar.exe", &[]);
+            };
     }
 }

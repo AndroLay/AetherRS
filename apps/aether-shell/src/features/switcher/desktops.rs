@@ -142,7 +142,7 @@ pub fn vd_save() {
         let _ = std::fs::remove_file(&p);
         return;
     }
-    let _ = std::fs::write(&p, out.as_bytes());
+    aether_core::save::noted("hidden windows", std::fs::write(&p, out.as_bytes()));
 }
 
 /// The last shell stopped while windows of other desktops were hidden: show them again and delete the file.

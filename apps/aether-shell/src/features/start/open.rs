@@ -292,7 +292,7 @@ pub fn start_activate(id: i32) {
         panel_close();
         let path = notes_path();
         if !std::path::Path::new(&path).is_file() {
-            let _ = std::fs::write(&path, "");
+            aether_core::save::keep(&path, "");
         }
         if !aether_shell_core::programs::apps::edit_text(&path) {
             crate::shell::open::shell_open(&path);

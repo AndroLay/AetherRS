@@ -17,9 +17,7 @@ pub(super) fn open_setup_if_new() {
         }
         if crate::reg::our_dword("SetupPending") != 0 {
             let exe = crate::log::exe_dir().join("aethersettings.exe");
-            if exe.is_file() {
-                let _ = std::process::Command::new(exe).arg("--page=setup").spawn();
-            }
+            aether_core::proc::run(None, &exe, &["--page=setup"]);
         }
     });
 }
@@ -101,10 +99,8 @@ pub fn spawn_bg_auto_update() {
         let exe = crate::log::exe_dir().join("aethersettings.exe");
         if exe.is_file() {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let _ = std::process::Command::new(exe)
-                .arg("--bg-auto-update")
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn();
+            let started = std::process::Command::new(exe).arg("--bg-auto-update").creation_flags(CREATE_NO_WINDOW).spawn();
+            aether_core::save::noted("the check for updates", started);
         }
     });
 }

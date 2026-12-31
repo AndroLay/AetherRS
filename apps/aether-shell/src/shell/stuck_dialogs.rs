@@ -217,7 +217,7 @@ unsafe fn hijack_broken_openwith(h: HWND) -> bool {
     let exe = crate::log::exe_dir().join("aetherfiles.exe");
     if exe.is_file() {
         if let Some(ref t) = target {
-            let _ = std::process::Command::new(&exe).args(["--openwith", t]).spawn();
+            aether_core::proc::run(None, &exe, &["--openwith", t.as_str()]);
             log(&format!("openwith: replaced broken OpenWith.exe (pid={pid}) with aetherfiles --openwith for {t}"));
         } else {
             // One file-less dialog at a time: reuse the open one instead of stacking another.
@@ -229,7 +229,7 @@ unsafe fn hijack_broken_openwith(h: HWND) -> bool {
                     return true;
                 }
             }
-            let _ = std::process::Command::new(&exe).args(["--openwith-empty", ""]).spawn();
+            aether_core::proc::run(None, &exe, &["--openwith-empty", ""]);
             log(&format!("openwith: replaced broken OpenWith.exe -Embedding (pid={pid}) with aetherfiles --openwith-empty"));
         }
         return true;

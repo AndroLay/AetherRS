@@ -60,13 +60,9 @@ pub fn remember(file: &Path, p: &Program) -> bool {
 
 /// Remove a remembered external add-on from `live-info.txt` (does not uninstall the external program).
 pub fn remove(file: &Path, path: &str) -> bool {
-    let before = programs(file);
-    let kept: Vec<Program> = before.into_iter().filter(|p| !p.path.eq_ignore_ascii_case(path)).collect();
-    let mut out = String::new();
-    for p in &kept {
-        out.push_str(&format!("{}\t{}\n", p.path, p.name));
-    }
-    std::fs::write(file, out).is_ok()
+    let other = |l: &&str| !l.split_once('\t').is_some_and(|(p, _)| p.eq_ignore_ascii_case(path));
+    let done = aether_core::ini::change_text(file, |old| Some(old.lines().filter(other).map(|l| format!("{l}\n")).collect()));
+    aether_core::save::noted("live-info.txt", done).is_some()
 }
 
 /// Built-in modular extensions surfaced in Settings > Add-ons with clear purpose, permissions, and resource info.

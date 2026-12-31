@@ -323,6 +323,12 @@ impl IniStore {
     }
 
     fn change(&self, section: &str, key: &str, val: Option<&str>) -> std::io::Result<()> {
+        // Many callers can do nothing about a failure, so it is written down here.
+        self.change_line(section, key, val)
+            .inspect_err(|e| crate::log::log(&format!("not saved: [{section}] {key} in {}: {e}", self.path.display())))
+    }
+
+    fn change_line(&self, section: &str, key: &str, val: Option<&str>) -> std::io::Result<()> {
         let _lock = WriteLock::take(&self.path);
         let existing = read_for_update(&self.path)?;
         let mut lines: Vec<Vec<u8>> =

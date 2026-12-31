@@ -289,8 +289,7 @@ fn push_device_notif(aumid: &str, title: String, body: String) {
 /// Handle a click on a printer/device notification card in the Notch or Notification Center.
 pub fn on_notif_click(aumid: &str) -> bool {
     if aumid.starts_with("AetherRS.Printer.Driver:") {
-        let exe = crate::log::exe_dir().join("aetheradmin.exe");
-        return std::process::Command::new(exe).arg("--page=devices").spawn().is_ok();
+        return crate::shell::popups::open_own("aetheradmin.exe", &["--page=devices"]);
     }
     if let Some(name) = aumid.strip_prefix("AetherRS.Printer.Ready:") {
         let mut pt = POINT::default();
@@ -317,22 +316,18 @@ pub fn on_notif_click(aumid: &str) -> bool {
                     printer_do(move || aether_shell_core::devices::printers::print_test_page(&target));
                 }
                 2 => {
-                    let exe = crate::log::exe_dir().join("aethersettings.exe");
-                    let _ = std::process::Command::new(exe).arg("--page=printers").spawn();
+                    crate::shell::popups::open_own("aethersettings.exe", &["--page=printers"]);
                 }
                 3 => {
-                    let exe = crate::log::exe_dir().join("aetheradmin.exe");
-                    let _ = std::process::Command::new(exe).arg("--page=devices").spawn();
+                    crate::shell::popups::open_own("aetheradmin.exe", &["--page=devices"]);
                 }
                 _ => {}
             }
             return true;
         }
-        let exe = crate::log::exe_dir().join("aethersettings.exe");
-        return std::process::Command::new(exe).arg("--page=printers").spawn().is_ok();
+        return crate::shell::popups::open_own("aethersettings.exe", &["--page=printers"]);
     }
-    let exe = crate::log::exe_dir().join("aethersettings.exe");
-    std::process::Command::new(exe).arg("--page=printers").spawn().is_ok()
+    crate::shell::popups::open_own("aethersettings.exe", &["--page=printers"])
 }
 
 /// What the menu shows. Reading it asks the printers, and a network printer that is off can take seconds.

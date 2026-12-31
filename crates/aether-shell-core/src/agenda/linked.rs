@@ -46,7 +46,7 @@ pub fn save_accounts(path: &Path, events: &[CalEvent]) -> bool {
             ev.part,
         ));
     }
-    std::fs::read_to_string(path).ok().as_deref() != Some(out.as_str()) && std::fs::write(path, out).is_ok()
+    std::fs::read_to_string(path).ok().as_deref() != Some(out.as_str()) && aether_core::save::keep(path, out)
 }
 
 pub fn load_accounts(path: &Path) -> Vec<CalEvent> {

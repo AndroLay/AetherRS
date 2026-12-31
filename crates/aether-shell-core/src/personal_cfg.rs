@@ -138,33 +138,25 @@ pub fn shortcuts_get(key: &str) -> String {
 }
 
 pub fn shortcuts_set(key: &str, value: Option<&str>) {
-    let path = shortcuts_file_path();
-    let mut map = std::fs::read_to_string(&path)
-        .ok()
-        .map(|t| aether_schema::shortcuts::parse_shortcuts_ini(&t))
-        .unwrap_or_default();
-    match value.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(v) => {
-            let stored = if key.ends_with("path") {
-                v.to_string()
-            } else {
-                let norm = aether_schema::shortcuts::normalize_chord(v);
-                if norm.is_empty() { v.to_string() } else { norm }
-            };
-            map.insert(key.to_string(), stored);
+    let done = aether_core::ini::change_text(&shortcuts_file_path(), |old| {
+        let mut map = aether_schema::shortcuts::parse_shortcuts_ini(old);
+        match value.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(v) => {
+                let stored = if key.ends_with("path") {
+                    v.to_string()
+                } else {
+                    let norm = aether_schema::shortcuts::normalize_chord(v);
+                    if norm.is_empty() { v.to_string() } else { norm }
+                };
+                map.insert(key.to_string(), stored);
+            }
+            None => {
+                map.remove(key);
+            }
         }
-        None => {
-            map.remove(key);
-        }
-    }
-    let out = aether_schema::shortcuts::format_shortcuts_ini(&map);
-    let tmp = path.with_extension("ini.tmp");
-    if std::fs::write(&tmp, out.as_bytes()).is_ok() {
-        let _ = std::fs::rename(&tmp, &path).or_else(|_| {
-            let _ = std::fs::remove_file(&path);
-            std::fs::rename(&tmp, &path)
-        });
-    }
+        Some(aether_schema::shortcuts::format_shortcuts_ini(&map))
+    });
+    aether_core::save::noted("shortcuts", done);
 }
 
 pub fn all_custom_shortcuts() -> Vec<(String, String)> {
@@ -266,5 +258,5 @@ pub fn rules_save(v: &[Rule]) -> bool {
         t.push_str(&r.line());
         t.push_str("\r\n");
     }
-    std::fs::write(rules_file(), t).is_ok()
+    aether_core::save::keep(rules_file(), t)
 }

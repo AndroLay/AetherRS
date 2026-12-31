@@ -261,9 +261,7 @@ pub fn desk_create_shortcut_wizard() {
     if dir.is_empty() {
         return;
     }
-    let _ = std::process::Command::new("rundll32.exe")
-        .args(["appwiz.cpl,NewLinkHere", &dir])
-        .spawn();
+    aether_core::proc::run(None, std::path::Path::new("rundll32.exe"), &["appwiz.cpl,NewLinkHere", &dir]);
 }
 
 pub(super) fn open_desktop_terminal() {

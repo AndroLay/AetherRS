@@ -107,6 +107,15 @@ pub fn message(text: &str, g: u16, red: bool, ms: u32) {
     show(What::Message(text.chars().take(95).collect(), g, red), ms);
 }
 
+/// Open one of our own programs. The user hears about it when that does not work.
+pub fn open_own(exe: &str, args: &[&str]) -> bool {
+    let started = aether_core::proc::run(None, &aether_core::log::exe_dir().join(exe), args);
+    if !started {
+        message(&format!("Could not open {exe}"), 0xE7BA, true, 4000);
+    }
+    started
+}
+
 fn show(w: What, ms: u32) {
     if hidden_now() {
         return;

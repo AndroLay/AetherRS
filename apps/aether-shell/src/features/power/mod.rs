@@ -70,7 +70,7 @@ pub fn note(pct: i32, charging: bool) {
     let hour = hour_now();
     let bytes = with(|s| s.history.as_mut().and_then(|h| h.note(hour, pct, charging).then(|| h.encode())));
     if let Some(bytes) = bytes {
-        let _ = std::fs::write(&path, bytes);
+        aether_core::save::keep(&path, bytes);
     }
 }
 

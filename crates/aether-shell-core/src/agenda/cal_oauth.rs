@@ -150,8 +150,7 @@ pub fn accounts_dat_path(dir: &Path) -> PathBuf {
 pub fn ensure_oauth_config_file(dir: &Path) -> PathBuf {
     let p = oauth_config_path(dir);
     if !p.is_file() {
-        let _ = std::fs::create_dir_all(dir);
-        let _ = std::fs::write(&p, OAUTH_CONFIG_TEMPLATE);
+        aether_core::save::keep(&p, OAUTH_CONFIG_TEMPLATE);
     }
     p
 }
@@ -426,8 +425,7 @@ pub fn save_accounts(dir: &Path, accounts: &[OAuthAccount]) -> bool {
     let Some(cipher) = dpapi_protect(buf.as_bytes()) else {
         return false;
     };
-    let _ = std::fs::create_dir_all(dir);
-    std::fs::write(&p, cipher).is_ok()
+    aether_core::save::keep(&p, cipher)
 }
 
 /// Held while the list of accounts is read, changed and written.
@@ -1011,7 +1009,7 @@ fn save_client_cfg(dir: &Path, cfg: &OAuthClientCfg) {
         encoded_secret,
         cfg.ms_client_id.trim(),
     );
-    let _ = std::fs::write(&p, content);
+    aether_core::save::keep(&p, content);
 }
 
 fn append_ics_feed(dir: &Path, raw_url: &str) -> Result<String, &'static str> {

@@ -93,7 +93,7 @@ pub(super) fn load_slots_if_needed(st: &mut DeskState) {
 }
 
 pub(super) fn save_slots(slots: &BTreeMap<String, (i32, i32)>) {
-    let _ = std::fs::write(slots_file_path(), serialize_icon_slots(slots));
+    aether_core::save::keep(slots_file_path(), serialize_icon_slots(slots));
 }
 
 pub(super) fn icon_key(ic: &DeskIcon) -> String {

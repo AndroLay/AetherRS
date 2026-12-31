@@ -49,10 +49,7 @@ pub fn ensure_oauth_config_file() -> PathBuf {
 pub fn ensure_calendars_file() -> PathBuf {
     let p = calendars_file_path();
     if !p.is_file() {
-        if let Some(parent) = p.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(&p, CALENDARS_TEMPLATE);
+        aether_core::save::keep(&p, CALENDARS_TEMPLATE);
     }
     p
 }

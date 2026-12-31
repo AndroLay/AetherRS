@@ -312,9 +312,7 @@ fn open_document(target: &str) -> bool {
 
 fn open_with_window(target: &str) {
     let exe = crate::log::exe_dir().join("aetherfiles.exe");
-    if exe.is_file() {
-        let _ = std::process::Command::new(&exe).args(["--openwith", target]).spawn();
-    }
+    aether_core::proc::run(None, &exe, &["--openwith", target]);
 }
 
 /// `shell_exec` for a worker thread: Windows finishes the launch before this returns. Above 32 = started.

@@ -273,7 +273,7 @@ pub fn hk_publish_shot_ex(px: &[u8], w: i32, h: i32, open_snip: bool) {
             };
             crate::shell::toast::hk_toast(&msg, 0xE722);
             if open_snip && aether_shell_core::programs::apps::enabled(&aether_shell_core::programs::apps::SNIP) {
-                let _ = std::process::Command::new(aether_shell_core::programs::apps::exe_path(&aether_shell_core::programs::apps::SNIP)).arg(sp).spawn();
+                aether_core::proc::run(None, &aether_shell_core::programs::apps::exe_path(&aether_shell_core::programs::apps::SNIP), &[sp]);
             }
         }
         None if clip => crate::shell::toast::hk_toast("Couldn't save the screenshot; copied to clipboard", 0xE783),

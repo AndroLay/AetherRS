@@ -34,5 +34,5 @@ pub(crate) fn switch_workspace_async(name: Option<&str>) {
             cmd.arg("--bg-space-next");
         }
     }
-    let _ = cmd.creation_flags(0x0800_0000).spawn();
+    aether_core::save::noted("the change of the workspace", cmd.creation_flags(0x0800_0000).spawn());
 }
