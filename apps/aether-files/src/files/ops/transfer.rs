@@ -2,13 +2,12 @@
 
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::UI::Shell::{
-    FileOperation, FOF_ALLOWUNDO, FOF_NOCONFIRMMKDIR, IFileOperation, IFolderView2, IShellItem, IShellItemArray,
+    FileOperation, FOF_ALLOWUNDO, FOF_NOCONFIRMMKDIR, IFileOperation, IShellItem,
     SHCreateItemFromIDList,
 };
-use windows::core::Interface;
 
 use crate::files::state::FmWin;
-use crate::files::win::{fm_active, fm_current_view, fm_status, selection, visible_pair};
+use crate::files::win::{fm_active, fm_status, selection, visible_pair};
 
 /// Puts the selected items on the clipboard, for Explorer and every other program.
 pub(crate) fn to_clipboard(w: &mut FmWin, cut: bool) -> bool {
@@ -57,11 +56,7 @@ pub(crate) fn transfer(w: &mut FmWin, mv: bool) {
     if dest_pidl.is_null() {
         return;
     }
-    let sel: Option<IShellItemArray> = fm_active(w)
-        .and_then(|t| fm_current_view(t))
-        .and_then(|sv| sv.cast::<IFolderView2>().ok())
-        // SAFETY: active view; GetSelection(false) = selected items only.
-        .and_then(|fv| unsafe { fv.GetSelection(false) }.ok());
+    let sel = selection(w);
     let n = sel.as_ref().and_then(|a| unsafe { a.GetCount() }.ok()).unwrap_or(0);
     let Some(sel) = sel.filter(|_| n > 0) else {
         fm_status(w, "Select files or folders first", true);

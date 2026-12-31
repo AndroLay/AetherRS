@@ -37,6 +37,7 @@ All notable changes to **AetherRS** are documented in this file.
 - **Aether Calendar**, a program of its own: month, week and day, several calendars with colors, repeats, reminders and Undo, all of it on this PC and from the keyboard. Free time of a day is one click away from an event, and calendars from links are shown beside your own.
 
 ### Improved & Fixed
+- **Search results in File Explorer**: `Enter`, `Delete`, copy, cut, *Properties* and the buttons of the bar now use the result you chose. Before, they could use a file that was still selected in the folder behind the results. The Details pane keeps showing the chosen result too.
 - **After a crash**, every program of AetherRS writes one line about it into `logs\crash.log`, also when another program's code caused it. The file stays on this PC and stays small.
 - *Report* for an add-on opens the right page on GitHub.
 - **Rename several files**: a `#` that belongs to a file's own name, as in `C# notes`, stays as it is.

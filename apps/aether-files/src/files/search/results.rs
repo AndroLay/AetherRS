@@ -25,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use aether_core::background::{Background, Stop};
 use aether_core::fmt::fmt_bytes;
+use crate::files::asks::Found;
 use crate::files::chrome;
 use crate::files::popup::{FmMenuItem, show_animated_menu};
 use crate::files::state::FmWin;
@@ -147,6 +148,12 @@ impl Default for Page {
     }
 }
 
+/// Whether `h` is such a page.
+pub(crate) fn is_page(h: HWND) -> bool {
+    // SAFETY: plain window questions.
+    unsafe { GetParent(h) }.ok().and_then(find) == Some(h)
+}
+
 fn page_of(h: HWND) -> Option<&'static RefCell<Page>> {
     // SAFETY: set in WM_NCCREATE, freed in WM_NCDESTROY; UI thread only.
     unsafe { (GetWindowLongPtrW(h, GWLP_USERDATA) as *const RefCell<Page>).as_ref() }
@@ -173,6 +180,26 @@ pub(crate) fn active(frame: HWND) -> bool {
         .and_then(page_of)
         .and_then(|c| c.try_borrow().ok().map(|p| p.active))
         .unwrap_or(false)
+}
+
+/// What `asks::found` answers.
+pub(crate) fn found(frame: HWND) -> Option<Found> {
+    let cell = find(frame).and_then(page_of)?;
+    // In use means shown: then nothing is chosen, rather than something in the folder behind.
+    let Ok(p) = cell.try_borrow() else { return Some(Found { path: None, total: 0 }) };
+    p.active.then(|| Found { path: p.sel.and_then(|i| p.rows.get(i)).map(|r| r.path.clone()), total: p.total as i32 })
+}
+
+/// Takes the chosen result out when its file is gone.
+pub(crate) fn drop_gone(frame: HWND) {
+    let Some(h) = find(frame) else { return };
+    let Some(mut p) = page_of(h).and_then(|c| c.try_borrow_mut().ok()) else { return };
+    let Some(i) = p.sel.filter(|&i| p.rows.get(i).is_some_and(|r| !Path::new(&r.path).exists())) else { return };
+    p.rows.remove(i);
+    p.total = p.total.saturating_sub(1);
+    p.sel = p.rows.len().checked_sub(1).map(|last| i.min(last));
+    // SAFETY: our own window.
+    let _ = unsafe { InvalidateRect(Some(h), None, false) };
 }
 
 /// Start (or update) a fast background search and display the overlay over the active tab view.

@@ -1,18 +1,16 @@
 //! Copy, cut, paste, delete, rename, properties: what a button, a key, or a menu can ask for by name.
 
-use std::ffi::c_void;
 
-use windows::Win32::System::Com::{CoTaskMemFree, IBindCtx};
+use windows::Win32::System::Com::IBindCtx;
 use windows::Win32::UI::Shell::{
-    BHID_SFUIObject, CMF_NORMAL, CMINVOKECOMMANDINFO, GCS_VERBW, IContextMenu,
-    IFolderView2, IShellItemArray, IShellView, SIGDN_FILESYSPATH, SVGIO_ALLVIEW, SVGIO_BACKGROUND, SVSI_DESELECT,
+    BHID_SFUIObject, CMF_NORMAL, CMINVOKECOMMANDINFO, GCS_VERBW, IContextMenu, IShellItemArray, SVGIO_ALLVIEW, SVGIO_BACKGROUND, SVSI_DESELECT,
     SVSI_SELECT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreatePopupMenu, DestroyMenu, GetMenuItemCount, GetMenuItemInfoW, HMENU, MENUITEMINFOW, MIIM_ID, MIIM_SUBMENU,
     SW_SHOWNORMAL,
 };
-use windows::core::{Interface, PCSTR, PSTR};
+use windows::core::{PCSTR, PSTR};
 
 use crate::files::state::FmWin;
 use crate::files::win::{clip_set, cur_path, fm_active, fm_current_view, fm_status, folder_view, free_pidl};
@@ -163,7 +161,7 @@ pub(crate) fn fm_run_verb(w: &mut FmWin, background: bool, verb: &[u16]) {
     let cm = if background {
         unsafe { sv.GetItemObject::<IContextMenu>(SVGIO_BACKGROUND) }.ok()
     } else {
-        fm_selection_menu(&sv)
+        crate::files::win::selection(w).and_then(|a| fm_selection_menu(&a))
     };
     let Some(cm) = cm else {
         let msg = if background {
@@ -206,9 +204,7 @@ pub(crate) fn fm_run_verb(w: &mut FmWin, background: bool, verb: &[u16]) {
 }
 
 /// Context menu of the selected items; None when nothing is selected.
-fn fm_selection_menu(sv: &IShellView) -> Option<IContextMenu> {
-    let fv: IFolderView2 = sv.cast().ok()?;
-    let psia = unsafe { fv.GetSelection(false) }.ok()?;
+fn fm_selection_menu(psia: &IShellItemArray) -> Option<IContextMenu> {
     if unsafe { psia.GetCount() }.unwrap_or(0) == 0 {
         return None;
     }
@@ -351,22 +347,8 @@ pub fn format_path_as(path: &std::path::Path, kind: CopyPathKind) -> String {
 
 /// Copy paths of the selected items (or active folder) in any `CopyPathKind` format (`B1`).
 pub(crate) fn copy_path_as(w: &mut FmWin, kind: CopyPathKind) {
-    let mut out: Vec<String> = Vec::new();
-    if let Some(fv) = folder_view(w) {
-        if let Ok(arr) = unsafe { fv.GetSelection(false) } {
-            let arr: IShellItemArray = arr;
-            let n = unsafe { arr.GetCount() }.unwrap_or(0);
-            for i in 0..n {
-                if let Ok(it) = unsafe { arr.GetItemAt(i) } {
-                    if let Ok(s) = unsafe { it.GetDisplayName(SIGDN_FILESYSPATH) } {
-                        let p = String::from_utf16_lossy(unsafe { s.as_wide() });
-                        out.push(format_path_as(std::path::Path::new(&p), kind));
-                        unsafe { CoTaskMemFree(Some(s.0 as *const c_void)) };
-                    }
-                }
-            }
-        }
-    }
+    let chosen = crate::files::win::selected_paths(w);
+    let mut out: Vec<String> = chosen.iter().map(|p| format_path_as(std::path::Path::new(p), kind)).collect();
     if out.is_empty() {
         let p = cur_path(w);
         if !p.is_empty() {

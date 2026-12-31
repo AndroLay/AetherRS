@@ -259,6 +259,9 @@ pub(crate) fn refresh_view(w: &mut FmWin) {
 }
 
 pub(crate) fn selected_paths(w: &mut FmWin) -> Vec<String> {
+    if let Some(found) = crate::files::asks::found(w.h) {
+        return found.path.into_iter().collect();
+    }
     let Some(fv) = folder_view(w) else { return Vec::new() };
     unsafe { fv.GetSelection(false) }.map(|a| paths_of(&a)).unwrap_or_default()
 }
@@ -345,8 +348,13 @@ pub fn process_running(exe: &str) -> bool {
     aether_core::proc::process_running(exe)
 }
 
-/// Active view selection in view order.
+/// Active view selection in view order, or the chosen result of a search that covers it.
 pub(crate) fn selection(w: &mut FmWin) -> Option<IShellItemArray> {
+    if let Some(found) = crate::files::asks::found(w.h) {
+        let item = shell_item(Some(&found.path?), None)?;
+        // SAFETY: an item made just now.
+        return unsafe { windows::Win32::UI::Shell::SHCreateShellItemArrayFromShellItem(&item) }.ok();
+    }
     let fv = fm_active(w).and_then(|t| fm_current_view(t)).and_then(|sv| sv.cast::<IFolderView2>().ok())?;
     // SAFETY: active view owned by the UI thread.
     unsafe { fv.Items::<IShellItemArray>(_SVGIO(SVGIO_SELECTION.0 | SVGIO_FLAG_VIEWORDER.0)) }.ok()

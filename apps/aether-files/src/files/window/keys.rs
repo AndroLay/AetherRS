@@ -95,6 +95,19 @@ fn key_down(vk: u16) -> bool {
     unsafe { GetKeyState(vk as i32) < 0 }
 }
 
+/// The keys Windows' list would answer itself, while the results of a search cover it.
+fn fm_found_key(w: &mut FmWin, vk: u32, held: (bool, bool, bool)) -> bool {
+    let verb = match (vk, held) {
+        (0x43, (true, false, false)) => "copy",
+        (0x58, (true, false, false)) => "cut",
+        (0x71, (false, false, false)) => "rename",
+        (0x0D, (false, false, true)) => "properties",
+        _ => return false,
+    };
+    fm_run_verb(w, false, &crate::wide::to_wide_z(verb));
+    true
+}
+
 /// Shortcuts and the address box are intercepted before DispatchMessage.
 /// Returns true when the message is handled, so it needs no translation or dispatch.
 pub(crate) fn fm_handle_key(msg: &MSG) -> bool {
@@ -159,6 +172,16 @@ pub(crate) fn fm_handle_key(msg: &MSG) -> bool {
     }
     if in_side && plain && (crate::files::places::sidebar::wants_key(vk) || matches!(vk, 0x2E | 0x71)) {
         return !crate::files::places::sidebar::wants_key(vk);
+    }
+    let found = crate::files::asks::found(w.h).is_some();
+    if found && !in_text && fm_found_key(w, vk, (ctrl, shift, alt)) {
+        return true;
+    }
+    // A page that covers the Windows list has keys of its own. The list behind it would use them for what is selected
+    // there, which nobody sees.
+    let own_page = crate::files::search::results::is_page(msg.hwnd) || crate::files::places::this_pc::is_page(msg.hwnd);
+    if own_page && plain && (matches!(vk, 0x0D | 0x23..=0x28 | 0x5D) || found && vk == VK_ESCAPE.0 as u32) {
+        return false;
     }
     // Explorer shortcuts take precedence: F3 search, F4 address bar, Ctrl+D delete, Ctrl+Shift+1..8 layouts,
     // Backspace back. Conflicting Dolphin features moved: terminal Ctrl+Shift+` (Ctrl+` opens it too),
@@ -367,7 +390,7 @@ pub(crate) fn fm_handle_key(msg: &MSG) -> bool {
     if in_edit {
         return false;
     }
-    if in_side {
+    if in_side || found {
         return false;
     }
     if vk == VK_RETURN.0 as u32 && !key_down(VK_CONTROL.0) && !key_down(VK_SHIFT.0) && !key_down(VK_MENU.0) && !in_text {

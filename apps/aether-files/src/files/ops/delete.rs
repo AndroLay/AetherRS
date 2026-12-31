@@ -59,11 +59,13 @@ pub(crate) fn delete_selection(w: &mut FmWin, permanent: bool) {
                     }
                     push_undo(now_ms(), UndoOp::Delete { items: deleted });
                     refresh_tab_views(w);
+                    crate::files::asks::found_gone(w.h);
                     fm_status(w, &format!("Moved {n} item(s) to Recycle Bin · Ctrl+Z to undo"), false);
                     return;
                 }
             }
             refresh_tab_views(w);
+            crate::files::asks::found_gone(w.h);
             fm_status(w, "Deleted", false);
         }
         Err(e) => {

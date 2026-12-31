@@ -118,6 +118,9 @@ pub(crate) fn toggle_fullscreen(w: &mut FmWin) {
 /// Ctrl+A select all; Ctrl+Shift+A invert selection (Dolphin).
 pub(crate) fn select_all(w: &mut FmWin, invert: bool) {
     use windows::Win32::UI::Shell::{IFolderView, SVGIO_ALLVIEW, SVSI_DESELECT, SVSI_SELECT};
+    if crate::files::asks::found(w.h).is_some() {
+        return;
+    }
     let Some(fv) = fm_active(w).and_then(|t| fm_current_view(t)).and_then(|sv| sv.cast::<IFolderView2>().ok()) else {
         return;
     };

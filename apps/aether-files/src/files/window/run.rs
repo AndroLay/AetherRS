@@ -177,6 +177,8 @@ pub fn fm_main() -> i32 {
         focus_view: crate::files::layout::fm_focus_view,
         place_menu: crate::files::menus::place::sidebar_menu,
         view_ready: crate::files::menus::list::attach,
+        found: crate::files::search::results::found,
+        found_gone: crate::files::search::results::drop_gone,
     });
     // SAFETY: called once at process start, before any window is created.
     unsafe {

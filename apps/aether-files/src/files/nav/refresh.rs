@@ -103,6 +103,11 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
             }
         }
     }
+    let found = crate::files::asks::found(w.h);
+    if let Some(f) = &found {
+        has = f.path.is_some();
+        (n_sel, n_all) = (i32::from(has), f.total);
+    }
     if crate::files::win::is_dialog() {
         let sel = if has { crate::files::win::selected_paths(w) } else { Vec::new() };
         crate::files::picker::selection_changed(&sel);
@@ -128,7 +133,9 @@ pub(crate) fn fm_refresh_selection(w: &mut FmWin) {
         fm_tab_path(w, w.tabs.active).unwrap_or_default()
     };
     crate::files::places::sidebar::set_active_path(w.sidebar, &side_dir);
-    let sel_path = if n_sel == 1 {
+    let sel_path = if let Some(f) = found {
+        f.path
+    } else if n_sel == 1 {
         fm_active(w)
             .and_then(|t| fm_folder_view(t))
             .and_then(|fv| unsafe { fv.GetSelection(false) }.ok())

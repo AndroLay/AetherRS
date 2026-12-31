@@ -20,6 +20,15 @@ pub(crate) struct Asks {
     pub focus_view: fn(&mut FmTab),
     pub place_menu: fn(HWND, HWND, Node, POINT),
     pub view_ready: fn(&IShellView, HWND),
+    pub found: fn(HWND) -> Option<Found>,
+    pub found_gone: fn(HWND),
+}
+
+/// The results of a search, while they cover the list of the folder.
+pub(crate) struct Found {
+    /// The one that is chosen.
+    pub path: Option<String>,
+    pub total: i32,
 }
 
 static ASKS: OnceLock<Asks> = OnceLock::new();
@@ -72,6 +81,18 @@ pub(crate) fn focus_view(t: &mut FmTab) {
 pub(crate) fn place_menu(h: HWND, frame: HWND, n: Node, at: POINT) {
     if let Some(a) = ASKS.get() {
         (a.place_menu)(h, frame, n, at);
+    }
+}
+
+/// Results that cover the folder now. What is selected in the list behind them can't be seen, so nothing may use it.
+pub(crate) fn found(frame: HWND) -> Option<Found> {
+    ASKS.get().and_then(|a| (a.found)(frame))
+}
+
+/// The chosen result was deleted: it leaves the list if its file is gone.
+pub(crate) fn found_gone(frame: HWND) {
+    if let Some(a) = ASKS.get() {
+        (a.found_gone)(frame);
     }
 }
 

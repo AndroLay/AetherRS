@@ -436,6 +436,10 @@ pub(crate) fn rename_begin(w: &mut FmWin) -> bool {
 /// Lets the person type a new name for the focused item, in its place.
 pub(crate) fn rename_focused(w: &mut FmWin) {
     use windows::Win32::UI::Shell::SVSI_EDIT;
+    if crate::files::asks::found(w.h).is_some() {
+        fm_status(w, "Use \"Open file location\" to rename a search result", true);
+        return;
+    }
     let Some(fv) = fm_active(w).and_then(|t| fm_current_view(t)).and_then(|sv| sv.cast::<IFolderView2>().ok()) else { return };
     // SAFETY: active view owned by the UI thread.
     unsafe {

@@ -5499,3 +5499,4 @@ Activity = Aktivitäten
 Travel = Reisen
 Click a zone to snap window = Bereich anklicken, um das Fenster anzudocken
 Type to search clips, links, or notes... = Tippen, um Kopiertes, Links oder Notizen zu suchen …
+Use "Open file location" to rename a search result = Zum Umbenennen eines Suchergebnisses „Dateipfad öffnen“ verwenden

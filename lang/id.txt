@@ -5499,3 +5499,4 @@ Activity = Aktivitas
 Travel = Perjalanan
 Click a zone to snap window = Klik satu bagian untuk menempatkan jendela
 Type to search clips, links, or notes... = Ketik untuk mencari salinan, tautan, atau catatan...
+Use "Open file location" to rename a search result = Pakai "Buka lokasi file" untuk mengganti nama hasil pencarian

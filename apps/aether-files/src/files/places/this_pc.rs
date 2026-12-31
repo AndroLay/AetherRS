@@ -59,6 +59,12 @@ struct Page {
     tracking: bool,
 }
 
+/// Whether `h` is such a page.
+pub(crate) fn is_page(h: HWND) -> bool {
+    // SAFETY: plain window questions.
+    unsafe { GetParent(h) }.ok().and_then(find) == Some(h)
+}
+
 fn page_of(h: HWND) -> Option<&'static std::cell::RefCell<Page>> {
     // SAFETY: set in WM_NCCREATE, cleared in WM_NCDESTROY; only this window's thread uses it.
     unsafe { (GetWindowLongPtrW(h, GWLP_USERDATA) as *const std::cell::RefCell<Page>).as_ref() }
