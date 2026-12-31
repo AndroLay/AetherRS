@@ -376,6 +376,11 @@ fn adopt_running_shell() -> Option<HANDLE> {
     match unsafe { OpenProcess(access, false, pid) } {
         Ok(p) => {
             log(&format!("watching the shell that is already running (pid {})", pid));
+            if !explorer_is_shell() {
+                // It may have begun beside Explorer, which is gone. A shell that is the desktop already ignores this.
+                // SAFETY: our own window. Posted: becoming the desktop needs calls that a sent message does not allow.
+                let _ = unsafe { PostMessageW(Some(w), WM_W12_TAKEOVER, WPARAM(2), LPARAM(0)) };
+            }
             Some(p)
         }
         Err(_) => None,
@@ -753,6 +758,17 @@ fn open_program(path: &Path) -> Option<Opened> {
 ///
 /// `keep`: the shell runs beside Explorer and stays open; it becomes the desktop once Explorer has gone.
 fn switch_from_explorer(keep: bool) -> bool {
+    if keep {
+        // Started a moment ago: a slow PC needs longer for it than Windows needs for its startup programs. Asked too
+        // early it would never hear that it is the desktop now, and the screen would stay black without icons.
+        for _ in 0..150 {
+            if find_window(SHELL_CLASS).is_some() {
+                break;
+            }
+            // SAFETY: waits only.
+            unsafe { Sleep(100) };
+        }
+    }
     let msg = find_window(SHELL_CLASS);
     let had_aether = msg.is_some();
     let keep = msg.filter(|_| keep);
