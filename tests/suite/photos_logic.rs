@@ -1,6 +1,6 @@
 //! Photos geometry: EXIF orientation, fit zoom, pan limits and zoom about a point.
 
-use aether_rs::photos::geom::{clamp_pan, fit_zoom, orient_turns, zoom_about};
+use aether_rs::photos::geom::{clamp_pan, drag_crop, fit_zoom, orient_turns, zoom_about};
 
 #[test]
 fn exif_orientation_maps_to_turns_and_mirror() {
@@ -65,4 +65,17 @@ fn zoom_about_centre_does_not_pan() {
     let mid = (400.0, 300.0);
     let (px, py) = zoom_about(1.0, 3.0, (0.0, 0.0), mid, mid);
     assert!(px.abs() < 1e-4 && py.abs() < 1e-4);
+}
+
+#[test]
+fn a_dragged_crop_frame_stays_in_the_picture() {
+    use aether_rs::photos::CropHandle::*;
+    let orig = [0.2, 0.2, 0.6, 0.6];
+    let near = |a: [f32; 4], b: [f32; 4]| assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5), "{a:?} instead of {b:?}");
+    near(drag_crop(Left, orig, -0.1, 0.5), [0.1, 0.2, 0.6, 0.6]);
+    // Never past the edge, never narrower than 5 %.
+    near(drag_crop(TopLeft, orig, -1.0, 1.0), [0.0, 0.55, 0.6, 0.6]);
+    near(drag_crop(BottomRight, orig, 1.0, -1.0), [0.2, 0.2, 1.0, 0.25]);
+    // Moving keeps the size.
+    near(drag_crop(Move, orig, 1.0, -1.0), [0.6, 0.0, 1.0, 0.4]);
 }

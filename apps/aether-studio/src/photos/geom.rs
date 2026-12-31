@@ -1,6 +1,10 @@
 //! Picture geometry: EXIF orientation as quarter turns, fit zoom, and zoom about a point.
 //! Kept free of window state so the math can be tested on its own.
 
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+
+use super::CropHandle;
+
 /// Quarter turns clockwise and whether to mirror, for EXIF orientation `o` (1..=8) plus `rot` user turns.
 /// The mirror is applied first, then the rotation.
 pub fn orient_turns(o: u32, rot: u32) -> (u32, bool) {
@@ -46,4 +50,62 @@ pub fn crop_pixels(w: u32, h: u32, part: [f64; 4]) -> (u32, u32, u32, u32) {
     };
     let ((x, cw), (y, ch)) = (along(w, part[0], part[2]), along(h, part[1], part[3]));
     (x, y, cw, ch)
+}
+
+/// What a crop frame becomes when it is dragged by `handle`: `orig` are left, top, right and bottom as parts of the
+/// picture, `dx` and `dy` how far the mouse went. It never leaves the picture and never gets narrower than 5 %.
+pub fn drag_crop(handle: CropHandle, orig: [f32; 4], dx: f32, dy: f32) -> [f32; 4] {
+    let min_s = 0.05f32;
+    let [mut l, mut t, mut r, mut b] = orig;
+    match handle {
+        CropHandle::Left => {
+            l = (orig[0] + dx).clamp(0.0, orig[2] - min_s);
+        }
+        CropHandle::Right => {
+            r = (orig[2] + dx).clamp(orig[0] + min_s, 1.0);
+        }
+        CropHandle::Top => {
+            t = (orig[1] + dy).clamp(0.0, orig[3] - min_s);
+        }
+        CropHandle::Bottom => {
+            b = (orig[3] + dy).clamp(orig[1] + min_s, 1.0);
+        }
+        CropHandle::TopLeft => {
+            l = (orig[0] + dx).clamp(0.0, orig[2] - min_s);
+            t = (orig[1] + dy).clamp(0.0, orig[3] - min_s);
+        }
+        CropHandle::TopRight => {
+            r = (orig[2] + dx).clamp(orig[0] + min_s, 1.0);
+            t = (orig[1] + dy).clamp(0.0, orig[3] - min_s);
+        }
+        CropHandle::BottomLeft => {
+            l = (orig[0] + dx).clamp(0.0, orig[2] - min_s);
+            b = (orig[3] + dy).clamp(orig[1] + min_s, 1.0);
+        }
+        CropHandle::BottomRight => {
+            r = (orig[2] + dx).clamp(orig[0] + min_s, 1.0);
+            b = (orig[3] + dy).clamp(orig[1] + min_s, 1.0);
+        }
+        CropHandle::Move => {
+            let w_box = orig[2] - orig[0];
+            let h_box = orig[3] - orig[1];
+            l = (orig[0] + dx).clamp(0.0, (1.0 - w_box).max(0.0));
+            t = (orig[1] + dy).clamp(0.0, (1.0 - h_box).max(0.0));
+            r = l + w_box;
+            b = t + h_box;
+        }
+    }
+    [l, t, r, b]
+}
+
+/// The value of a slider drawn in `r` when the mouse is at `x`.
+pub(crate) fn slider_at(r: &D2D_RECT_F, scale: f32, x: f32, min: i32, max: i32) -> i32 {
+    let tw = (r.right - r.left - 8.0 * scale).max(1.0);
+    let frac = ((x - (r.left + 4.0 * scale)) / tw).clamp(0.0, 1.0);
+    (min as f32 + frac * (max - min) as f32).round() as i32
+}
+
+/// How far a list is scrolled when the mouse is at `y` on its scroll track.
+pub(crate) fn scroll_at(track: &D2D_RECT_F, y: f32, most: f32) -> f32 {
+    ((y - track.top) / (track.bottom - track.top).max(1.0)).clamp(0.0, 1.0) * most
 }

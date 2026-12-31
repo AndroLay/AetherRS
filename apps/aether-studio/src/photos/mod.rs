@@ -6,11 +6,15 @@
 //! - `actions`: file actions (delete, copy, background, open with, info);
 //! - `win`: window procedure, commands, keyboard and mouse.
 
-pub mod geom;
 pub(crate) mod actions;
+mod commands;
 pub mod edit;
+pub mod geom;
 mod gfx;
 pub mod img;
+mod keys;
+mod menus;
+mod mouse;
 pub(crate) mod save;
 mod win;
 

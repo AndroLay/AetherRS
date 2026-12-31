@@ -5,11 +5,14 @@
 //! system media controls (`SystemMediaTransportControls`) so media keys, the lock screen, and the AetherRS notch
 //! can drive it. Shared plumbing (file handler registration, the `[apps] media` switch) lives in `aether_shell_core::programs::apps`.
 
+mod commands;
 pub mod dialogs;
 mod draw;
 pub use aether_shell_core::media::media_engine as engine;
 pub mod extras;
 pub use aether_shell_core::media::media_meta as meta;
+mod menus;
+mod mouse;
 pub mod recent;
 mod render;
 mod smtc;
