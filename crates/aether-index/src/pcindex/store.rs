@@ -174,10 +174,9 @@ pub fn release_cache() {
 
 /// Make or update the index in a small program of its own, with low priority: no memory stays behind here.
 pub fn build_aside() {
-    use std::os::windows::process::CommandExt;
     let exe = aether_core::log::exe_dir().join("aether.exe");
     // CREATE_NO_WINDOW and BELOW_NORMAL_PRIORITY_CLASS
-    let _ = std::process::Command::new(exe).arg("index").creation_flags(0x0800_0000 | 0x0000_4000).spawn();
+    let _ = aether_core::start::Command::new(exe).arg("index").creation_flags(0x0800_0000 | 0x0000_4000).spawn();
 }
 
 /// Only one program at a time does this work, as long as the answer is kept. None: another one does it.

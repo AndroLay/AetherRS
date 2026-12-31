@@ -25,7 +25,6 @@ pub(super) fn open_setup_if_new() {
 /// Runs the daily app-update reminder via `aethersettings.exe --bg-app-updates` so `aethershell.exe`
 /// does not link the Windows Package Manager / winget client.
 pub(super) fn spawn_bg_app_update_reminder() {
-    use std::os::windows::process::CommandExt;
     aether_core::background::aside("app-reminder", || {
         std::thread::sleep(Duration::from_secs(5 * 60));
         loop {
@@ -43,7 +42,7 @@ pub(super) fn spawn_bg_app_update_reminder() {
             if enabled && aether_core::pe_info::update_reminder_due(now, last) {
                 let exe = crate::log::exe_dir().join("aethersettings.exe");
                 if exe.is_file()
-                    && std::process::Command::new(exe)
+                    && aether_core::start::Command::new(exe)
                         .arg("--bg-app-updates")
                         .creation_flags(0x0800_0000)
                         .status()
@@ -75,7 +74,6 @@ pub(super) fn spawn_bg_app_update_reminder() {
 /// Delegates the 12-hour GitHub Releases check to `aethersettings.exe --bg-auto-update` so `aethershell.exe`
 /// stays lean and does not link the Settings model or updater client.
 pub fn spawn_bg_auto_update() {
-    use std::os::windows::process::CommandExt;
     aether_core::background::aside("bg-upd", || {
         std::thread::sleep(std::time::Duration::from_secs(18));
         let enabled = crate::ini::IniStore::new()
@@ -99,7 +97,7 @@ pub fn spawn_bg_auto_update() {
         let exe = crate::log::exe_dir().join("aethersettings.exe");
         if exe.is_file() {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let started = std::process::Command::new(exe).arg("--bg-auto-update").creation_flags(CREATE_NO_WINDOW).spawn();
+            let started = aether_core::start::Command::new(exe).arg("--bg-auto-update").creation_flags(CREATE_NO_WINDOW).spawn();
             aether_core::save::noted("the check for updates", started);
         }
     });

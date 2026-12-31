@@ -475,7 +475,7 @@ impl App {
             Hit::NewEvent => self.new_event(self.day, self.next_hour(), 60, fx),
             Hit::Settings => {
                 let exe = aether_core::log::exe_dir().join("aethersettings.exe");
-                if std::process::Command::new(exe).arg("--page=calendar").spawn().is_err() {
+                if aether_core::start::Command::new(exe).arg("--page=calendar").spawn().is_err() {
                     self.say("The Settings could not be opened");
                 }
                 self.close(fx);

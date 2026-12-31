@@ -279,7 +279,7 @@ pub const PLAIN: [&str; 0] = [];
 
 /// Start one of our own programs. When it does not work boot.log has a line, and with an `owner` the user is told.
 pub fn run(owner: Option<HWND>, exe: &Path, args: &[impl AsRef<std::ffi::OsStr>]) -> bool {
-    std::process::Command::new(exe).args(args).spawn().map_err(|e| not_started(owner, exe, &e)).is_ok()
+    crate::start::Command::new(exe).args(args).spawn().map_err(|e| not_started(owner, exe, &e)).is_ok()
 }
 
 fn not_started(owner: Option<HWND>, exe: &Path, e: &std::io::Error) {

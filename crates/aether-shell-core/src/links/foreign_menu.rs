@@ -4,7 +4,7 @@
 
 use std::ffi::c_void;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, Command, Stdio};
+use aether_core::start::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 

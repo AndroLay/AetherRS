@@ -147,7 +147,7 @@ impl Tool for Page {
                 let res = match t.kind {
                     ToolTarget::ControlStandalone => {
                         let exe = aether_core::ini::install_dir().join("aetheradmin.exe");
-                        std::process::Command::new(exe)
+                        aether_core::start::Command::new(exe)
                             .args(["--page=control", "--standalone"])
                             .spawn()
                             .map(|_| ())
@@ -155,7 +155,7 @@ impl Tool for Page {
                     }
                     ToolTarget::Aether(exe_name, args) => {
                         let exe = aether_core::ini::install_dir().join(exe_name);
-                        std::process::Command::new(exe)
+                        aether_core::start::Command::new(exe)
                             .args(args)
                             .spawn()
                             .map(|_| ())
@@ -168,8 +168,7 @@ impl Tool for Page {
                     ToolTarget::WakeDiag => {
                         let aether = aether_core::ini::install_dir().join("aether.exe");
                         std::thread::spawn(move || {
-                            use std::os::windows::process::CommandExt;
-                            let out = std::process::Command::new(&aether)
+                            let out = aether_core::start::Command::new(&aether)
                                 .arg("wake")
                                 .creation_flags(0x0800_0000)
                                 .output()

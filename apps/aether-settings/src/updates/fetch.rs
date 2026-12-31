@@ -162,16 +162,15 @@ pub fn find_winget_exe() -> Option<PathBuf> {
 }
 
 fn ask(args: &[&str]) -> Option<String> {
-    use std::os::windows::process::CommandExt;
     const NO_WINDOW: u32 = 0x0800_0000;
     let exe = find_winget_exe()?;
-    let mut child = std::process::Command::new(exe)
+    let mut child = aether_core::start::Command::new(exe)
         .current_dir(crate::log::exe_dir())
         .args(args)
         .creation_flags(NO_WINDOW)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stdin(aether_core::start::Stdio::null())
+        .stdout(aether_core::start::Stdio::piped())
+        .stderr(aether_core::start::Stdio::null())
         .spawn()
         .ok()?;
     let mut out = child.stdout.take()?;
@@ -207,12 +206,11 @@ fn version_in(text: &str, id: &str) -> Option<String> {
 /// Run `winget.exe upgrade` directly in the current (elevated) process with proper working directory and
 /// explicit exit code capture.
 pub fn upgrade_cli(id: &str, store: bool, scope: &str) -> Option<u32> {
-    use std::os::windows::process::CommandExt;
     if !plain(id) {
         return None;
     }
     let exe = find_winget_exe()?;
-    let mut cmd = std::process::Command::new(exe);
+    let mut cmd = aether_core::start::Command::new(exe);
     cmd.current_dir(crate::log::exe_dir())
         .args(["upgrade", "--id", id, "--exact", "--silent", "--source", if store { "msstore" } else { "winget" }])
         .args(["--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"]);
@@ -221,9 +219,9 @@ pub fn upgrade_cli(id: &str, store: bool, scope: &str) -> Option<u32> {
     }
     let end = cmd
         .creation_flags(0x0800_0000)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdin(aether_core::start::Stdio::null())
+        .stdout(aether_core::start::Stdio::null())
+        .stderr(aether_core::start::Stdio::null())
         .status()
         .ok()?;
     end.code().map(|c| c as u32)
@@ -232,7 +230,6 @@ pub fn upgrade_cli(id: &str, store: bool, scope: &str) -> Option<u32> {
 /// Let the package manager install `id`, without a window of its own; if the installer fails because it needs
 /// administrator rights, prompt once via Windows UAC and return the real exit code.
 pub fn install(id: &str, store: bool) -> Option<u32> {
-    use std::os::windows::process::CommandExt;
     if !plain(id) {
         return None;
     }
@@ -250,13 +247,13 @@ pub fn install(id: &str, store: bool) -> Option<u32> {
         "--accept-source-agreements",
         "--disable-interactivity",
     ];
-    let end = std::process::Command::new(&exe)
+    let end = aether_core::start::Command::new(&exe)
         .current_dir(crate::log::exe_dir())
         .args(args)
         .creation_flags(0x0800_0000) // no window
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdin(aether_core::start::Stdio::null())
+        .stdout(aether_core::start::Stdio::null())
+        .stderr(aether_core::start::Stdio::null())
         .status()
         .ok()?;
     let code = end.code().map(|c| c as u32)?;

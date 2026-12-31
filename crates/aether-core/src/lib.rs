@@ -41,6 +41,7 @@ pub mod profile;
 pub mod reg;
 pub mod save;
 pub mod scroll_math;
+pub mod start;
 pub mod text_edit;
 pub mod trace;
 pub mod uia;

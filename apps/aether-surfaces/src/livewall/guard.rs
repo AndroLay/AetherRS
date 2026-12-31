@@ -3,7 +3,7 @@
 
 use super::*;
 use std::path::PathBuf;
-use std::process::Child;
+use aether_core::start::Child;
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, EndPaint, RedrawWindow, SetStretchBltMode, StretchDIBits, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HALFTONE, PAINTSTRUCT, RDW_INVALIDATE,
@@ -350,7 +350,7 @@ pub fn run() -> windows::core::Result<i32> {
                     && !fit::copy_of(std::path::Path::new(&vid), target).exists()
                     && !look().on_battery
                 {
-                    preparer = std::process::Command::new(&me)
+                    preparer = aether_core::start::Command::new(&me)
                         .args(["--prepare", &vid, &tw.to_string(), &th.to_string()])
                         .spawn()
                         .ok();
@@ -363,7 +363,7 @@ pub fn run() -> windows::core::Result<i32> {
             && backoff.can_start(guard_begun.elapsed().as_secs())
             && (must || (!wish.paused && rest::rest_with(&look(), wish.battery, wish.pause_mode).is_none()));
         if player.is_none() && want_play {
-            player = std::process::Command::new(&me).arg("--play").spawn().ok();
+            player = aether_core::start::Command::new(&me).arg("--play").spawn().ok();
             player_started = Instant::now();
             if player.is_none() {
                 break 1;

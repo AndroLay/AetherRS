@@ -299,7 +299,7 @@ fn open_document(target: &str) -> bool {
     // activator) so `aethershell.exe` stays decoupled from `files::openwith` (3,700+ LOC) while
     // preserving exact document activation, UserChoice, and AetherRS handler routing.
     let fm = crate::log::exe_dir().join("aetherfiles.exe");
-    if fm.is_file() && std::process::Command::new(&fm).args(["--open", cleaned]).spawn().is_ok() {
+    if fm.is_file() && aether_core::start::Command::new(&fm).args(["--open", cleaned]).spawn().is_ok() {
         return true;
     }
     let dir = p.parent().map(|d| d.to_string_lossy().into_owned());

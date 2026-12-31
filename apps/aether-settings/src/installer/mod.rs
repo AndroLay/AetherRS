@@ -825,7 +825,7 @@ pub fn perform_tryout_timed(src_dir: &Path, dry_run: bool, timeout_minutes: Opti
         }
         let shell = tmp.join("aethershell.exe");
         if shell.is_file() {
-            if let Ok(mut child) = std::process::Command::new(&shell).current_dir(&tmp).spawn() {
+            if let Ok(mut child) = aether_core::start::Command::new(&shell).current_dir(&tmp).spawn() {
                 if let Some(mins) = timeout_minutes {
                     let limit = std::time::Duration::from_secs(u64::from(mins.clamp(1, 120)) * 60);
                     let start = std::time::Instant::now();
@@ -1605,7 +1605,7 @@ pub use aether_shell_core::NEW_VERSION;
 fn switch_to_new_version(dir: &Path) {
     use crate::aether_settings::model::{is_process_running, shell_running, terminate_by_name};
     use std::time::Duration;
-    let start = |exe: &str, arg: Option<&str>| std::process::Command::new(dir.join(exe)).args(arg).current_dir(dir).spawn();
+    let start = |exe: &str, arg: Option<&str>| aether_core::start::Command::new(dir.join(exe)).args(arg).current_dir(dir).spawn();
     let wait = |ms: u64, done: &dyn Fn() -> bool| {
         let until = std::time::Instant::now() + Duration::from_millis(ms);
         while !done() && std::time::Instant::now() < until {

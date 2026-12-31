@@ -452,7 +452,7 @@ impl App {
         let hub = self.start.dst.join("aethersettings.exe");
         if !self.start.dry_run && hub.is_file() {
             let page = if crate::reg::our_dword(crate::aether_settings::model::setup::PENDING) != 0 { "--page=setup" } else { "--page=home" };
-            aether_core::save::noted("aethersettings.exe", std::process::Command::new(&hub).arg(page).current_dir(&self.start.dst).spawn());
+            aether_core::save::noted("aethersettings.exe", aether_core::start::Command::new(&hub).arg(page).current_dir(&self.start.dst).spawn());
         }
     }
 

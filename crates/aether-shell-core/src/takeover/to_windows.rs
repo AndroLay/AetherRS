@@ -1,7 +1,6 @@
 //! "Switch to Windows" and the way back. One place for the question, the request and the shortcut; `aetherboot` does
 //! the switching. The question is shown by `aethersettings.exe`, so it also works when the taskbar does not answer.
 
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 use windows::core::{w, Interface, HSTRING, PCWSTR};
@@ -37,7 +36,7 @@ const NO_WINDOW: u32 = 0x0800_0000;
 
 fn run(exe: &str, args: &[String]) -> bool {
     let p = exe_dir().join(exe);
-    p.is_file() && std::process::Command::new(p).args(args).creation_flags(NO_WINDOW).spawn().is_ok()
+    p.is_file() && aether_core::start::Command::new(p).args(args).creation_flags(NO_WINDOW).spawn().is_ok()
 }
 
 /// AetherRS is the desktop, so there is something to switch: `aetherboot` only waits for the event while AetherRS leads.

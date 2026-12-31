@@ -171,7 +171,7 @@ fn take_over(h: HWND) {
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
-    match std::process::Command::new(&exe)
+    match aether_core::start::Command::new(&exe)
         .args(["--pick", &(h.0 as isize).to_string()])
         .spawn()
     {

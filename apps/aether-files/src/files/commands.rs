@@ -92,7 +92,7 @@ fn try_aethercopy_paste(w: &mut FmWin) -> bool {
     if sources.is_empty() {
         return false;
     }
-    let mut cmd = std::process::Command::new(copy_exe);
+    let mut cmd = aether_core::start::Command::new(copy_exe);
     if is_move {
         cmd.arg("--move");
     }

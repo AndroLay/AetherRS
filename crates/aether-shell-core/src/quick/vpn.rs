@@ -1,8 +1,7 @@
 //! VPN connections: the list, adding, removing, connecting.
 
 use std::ffi::c_void;
-use std::os::windows::process::CommandExt;
-use std::process::Command;
+use aether_core::start::Command;
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 

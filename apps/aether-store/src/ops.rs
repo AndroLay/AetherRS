@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use aether_core::start::Command;
 
 use aether_core::app_frame::settings_msg;
 use aether_core::diag::redact_sensitive;
@@ -176,7 +176,6 @@ fn kept_by_settings() -> PathBuf {
 
 /// Runs Settings without a window and waits for it.
 fn settings(args: &[&str]) -> Option<i32> {
-    use std::os::windows::process::CommandExt;
     let exe = aether_core::log::exe_dir().join("aethersettings.exe");
     Command::new(exe).args(args).creation_flags(0x0800_0000).status().ok()?.code()
 }

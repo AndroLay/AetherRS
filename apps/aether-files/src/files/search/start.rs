@@ -221,7 +221,7 @@ mod tests {
         std::fs::create_dir_all(&sub).unwrap();
         std::fs::write(sub.join("desktop.ini"), "[.ShellClassInfo]\r\nLocalizedResourceName=Shown Name\r\n").unwrap();
         for (p, a) in [(sub.join("desktop.ini"), "+h"), (sub.clone(), "+r")] {
-            assert!(std::process::Command::new("attrib").arg(a).arg(p).status().unwrap().success());
+            assert!(aether_core::start::Command::new("attrib").arg(a).arg(p).status().unwrap().success());
         }
         std::fs::write(sub.join("b.md"), "a zebra").unwrap();
         std::fs::write(d.join("c.rs"), "a zebra").unwrap();
@@ -238,7 +238,7 @@ mod tests {
         let short = String::from_utf16_lossy(&b[..n]);
         // Drives can have short names switched off; then this is the long name again.
         assert_eq!(sorted(std::path::Path::new(&short)), ["b.md", "c.rs"], "{short}");
-        let _ = std::process::Command::new("attrib").arg("-r").arg(&sub).status();
+        let _ = aether_core::start::Command::new("attrib").arg("-r").arg(&sub).status();
         let _ = std::fs::remove_dir_all(&d);
     }
 

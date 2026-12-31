@@ -20,12 +20,11 @@ pub(crate) fn workspace_names() -> Vec<String> {
 
 /// Switch workspace asynchronously via `aethersettings.exe` (`None` = next workspace).
 pub(crate) fn switch_workspace_async(name: Option<&str>) {
-    use std::os::windows::process::CommandExt;
     let exe = crate::log::exe_dir().join("aethersettings.exe");
     if !exe.is_file() {
         return;
     }
-    let mut cmd = std::process::Command::new(exe);
+    let mut cmd = aether_core::start::Command::new(exe);
     match name {
         Some(n) => {
             cmd.args(["--bg-space", n]);

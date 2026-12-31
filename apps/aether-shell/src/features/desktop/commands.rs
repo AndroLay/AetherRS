@@ -157,7 +157,7 @@ pub(super) fn item_menu(pt: POINT, extended: bool) {
             let exe = format!("{}\\aetherfiles.exe", DIR.borrow());
             if !p.is_empty()
                 && std::path::Path::new(&exe).is_file()
-                && std::process::Command::new(&exe).args(["--openwith-pick", &p]).spawn().is_ok()
+                && aether_core::start::Command::new(&exe).args(["--openwith-pick", &p]).spawn().is_ok()
             {
                 return;
             }
@@ -312,7 +312,7 @@ pub(super) fn open_icon(i: usize) {
         if SHELL_MODE.get() && p.is_file() && !is_direct_exec {
             let exe = format!("{}\\aetherfiles.exe", DIR.borrow());
             if std::path::Path::new(&exe).is_file()
-                && std::process::Command::new(&exe).args(["--open", &path]).spawn().is_ok()
+                && aether_core::start::Command::new(&exe).args(["--open", &path]).spawn().is_ok()
             {
                 return;
             }

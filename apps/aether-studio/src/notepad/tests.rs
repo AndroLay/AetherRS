@@ -134,7 +134,7 @@ fn save_keeps_hidden_attribute_and_leaves_no_temp() {
     let dir = scratch("attr");
     let file = dir.join("note.txt");
     std::fs::write(&file, b"old").unwrap();
-    let status = std::process::Command::new("attrib").arg("+h").arg(&file).status().unwrap();
+    let status = aether_core::start::Command::new("attrib").arg("+h").arg(&file).status().unwrap();
     assert!(status.success());
     write_atomic(&file, b"new text").unwrap();
     assert_eq!(std::fs::read(&file).unwrap(), b"new text");

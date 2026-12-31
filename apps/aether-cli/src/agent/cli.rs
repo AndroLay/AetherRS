@@ -127,12 +127,12 @@ fn connect(which: Option<&str>) -> Outcome {
     if let (Some(p), "agy") = (agy, a.key) {
         add[0] = p.into();
     }
-    let ok = std::process::Command::new("cmd")
+    let ok = aether_core::start::Command::new("cmd")
         .arg("/D")
         .arg("/C")
         .args(add)
         .args([me.as_str(), "mcp"])
-        .stdin(std::process::Stdio::null())
+        .stdin(aether_core::start::Stdio::null())
         .status()
         .map_err(|e| e.to_string())?
         .success();
@@ -226,7 +226,7 @@ pub fn main() -> i32 {
     }
     if cmd == "index" {
         let exe = crate::log::exe_dir().join("aethersearch.exe");
-        return match std::process::Command::new(exe).arg("--run-index").status() {
+        return match aether_core::start::Command::new(exe).arg("--run-index").status() {
             Ok(st) => st.code().unwrap_or(0),
             Err(e) => {
                 eprintln!("aether index: failed to start aethersearch.exe: {e}");
@@ -236,7 +236,7 @@ pub fn main() -> i32 {
     }
     if cmd == "triggers" {
         let exe = crate::log::exe_dir().join("aetherguard.exe");
-        return match std::process::Command::new(exe).arg("triggers").status() {
+        return match aether_core::start::Command::new(exe).arg("triggers").status() {
             Ok(st) => st.code().unwrap_or(0),
             Err(e) => {
                 eprintln!("aether triggers: failed to start aetherguard.exe: {e}");
@@ -1086,11 +1086,10 @@ fn run_privacy_cli(args: &[String]) -> i32 {
 
 /// `aether wake [--json]` — "What's Keeping My PC Awake?" diagnostics via `powercfg` (`D2` / `71-7`).
 fn run_wake_cli(args: &[String]) -> i32 {
-    use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let json = args.iter().any(|a| a == "--json");
     let run_pcfg = |arg: &str| -> (bool, String) {
-        match std::process::Command::new("powercfg").arg(arg).creation_flags(CREATE_NO_WINDOW).output() {
+        match aether_core::start::Command::new("powercfg").arg(arg).creation_flags(CREATE_NO_WINDOW).output() {
             Ok(o) => {
                 let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
                 let e = String::from_utf8_lossy(&o.stderr).trim().to_string();

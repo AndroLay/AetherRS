@@ -1,9 +1,8 @@
 //! Packing and unpacking from the menu of File Explorer. ZIP is our own (`aether-zip`). Everything else is done by the tool
 //! Windows brings along (`tar.exe`, libarchive), and RAR files are made by WinRAR, when it is installed: nobody else may.
 
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use aether_core::start::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;

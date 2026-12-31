@@ -44,12 +44,12 @@ pub fn open_notification_source(app: &str, aumid: &str, source: &str) -> bool {
     }
     if aumid == aether_core::pe_info::UPDATE_REMINDER_AUMID {
         let exe = crate::log::exe_dir().join("aethersettings.exe");
-        return std::process::Command::new(exe).arg("--page=updates").spawn().is_ok();
+        return aether_core::start::Command::new(exe).arg("--page=updates").spawn().is_ok();
     }
     if aumid == aether_shell_core::agenda::AUMID {
         let exe = crate::log::exe_dir().join("aethercalendar.exe");
         // Without the program the click has nothing to open, but the reminder is no app that is gone.
-        return !exe.is_file() || std::process::Command::new(exe).spawn().is_ok();
+        return !exe.is_file() || aether_core::start::Command::new(exe).spawn().is_ok();
     }
     if aumid.starts_with("AetherRS.Printer.") {
         return hooks::printer_click(aumid);

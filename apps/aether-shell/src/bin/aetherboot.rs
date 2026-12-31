@@ -693,7 +693,7 @@ fn open_after_switch() -> Option<Opened> {
     }
     unsafe { Sleep(2500) };
     if let Some(f) = folder {
-        let mut c = std::process::Command::new(format!("{}\\explorer.exe", windows_dir()));
+        let mut c = aether_core::start::Command::new(format!("{}\\explorer.exe", windows_dir()));
         if !f.is_empty() {
             c.arg(f);
         }

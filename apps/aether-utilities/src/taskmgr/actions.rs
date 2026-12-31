@@ -89,7 +89,7 @@ pub fn restart_process(pid: u32) -> Res {
     // If still running after soft close, terminate before relaunching.
     let _ = terminate(pid);
     std::thread::sleep(std::time::Duration::from_millis(200));
-    std::process::Command::new(&path)
+    aether_core::start::Command::new(&path)
         .spawn()
         .map(|_| ())
         .map_err(|e| format!("Process stopped, but relaunch failed: {e}"))

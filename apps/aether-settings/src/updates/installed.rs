@@ -496,13 +496,12 @@ pub fn install_winget(id_or_name: String, done: impl FnOnce(String) + Send + 'st
         return;
     }
     let _ = std::thread::Builder::new().name("winget-install".into()).spawn(move || {
-        use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let Some(winget) = crate::updates::fetch::find_winget_exe() else {
             done("Windows Package Manager (winget) was not found on this PC".into());
             return;
         };
-        let out = std::process::Command::new(&winget)
+        let out = aether_core::start::Command::new(&winget)
             .args([
                 "install",
                 "--exact",

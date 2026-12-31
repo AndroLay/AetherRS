@@ -4,8 +4,7 @@
 //! window or Direct2D device. Normal GUI launches only pay a ~100 ns argv check.
 
 use std::io::{Read, Write};
-use std::os::windows::process::CommandExt;
-use std::process::{Command, Stdio};
+use aether_core::start::{Command, Stdio};
 
 use crate::links::agent_json::Json;
 

@@ -129,7 +129,7 @@ pub fn download_and_launch_update(tag: &str, silent: bool) -> Result<String, Str
     if let Some(at) = signed_at {
         let _ = ini.set("updates", "last_published_at", &at.to_string());
     }
-    let mut cmd = std::process::Command::new(&dst);
+    let mut cmd = aether_core::start::Command::new(&dst);
     if silent {
         cmd.arg("--silent");
     }

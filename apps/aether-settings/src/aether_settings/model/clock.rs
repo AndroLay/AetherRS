@@ -208,9 +208,8 @@ pub fn set_by_hand(owner: HWND) -> String {
 
 /// The part with rights. It only knows these four things, whatever it is started with.
 pub fn run_admin(args: &[String]) -> i32 {
-    use std::os::windows::process::CommandExt;
     let sys = system_dir();
-    let quiet = |exe: &str, a: &[&str]| std::process::Command::new(sys.join(exe)).args(a).creation_flags(0x0800_0000).status().is_ok_and(|s| s.success());
+    let quiet = |exe: &str, a: &[&str]| aether_core::start::Command::new(sys.join(exe)).args(a).creation_flags(0x0800_0000).status().is_ok_and(|s| s.success());
     let ok = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["auto", "on"] => {
             let kept = set_type("NTP") && quiet("sc.exe", &["config", "w32time", "start=", "demand"]);

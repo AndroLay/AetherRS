@@ -1,8 +1,7 @@
 //! Accessibility: Magnifier, Narrator, color filters, contrast, sticky keys, mono sound, captions.
 
 use std::ffi::c_void;
-use std::os::windows::process::CommandExt;
-use std::process::Command;
+use aether_core::start::Command;
 
 use windows::Win32::Foundation::{CloseHandle, LPARAM, WPARAM};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW, SKF_STICKYKEYSON, STICKYKEYS};

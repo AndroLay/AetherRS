@@ -31,7 +31,7 @@ pub(crate) fn start_aether_side_by_side(dir: &Path) -> String {
         invalidate_shell_cache();
         return "AetherRS is already running Side by Side with Windows Explorer".into();
     }
-    match std::process::Command::new(&shell_exe).current_dir(dir).spawn() {
+    match aether_core::start::Command::new(&shell_exe).current_dir(dir).spawn() {
         Ok(_) => {
             invalidate_shell_cache();
             "AetherRS started Side by Side with Windows Explorer".into()
@@ -102,7 +102,6 @@ pub(crate) fn set_startup_enabled(enable: bool, dir: &Path) -> String {
 }
 
 pub(crate) fn start_aether_shell(dir: &Path) -> String {
-    use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     if (shell_running() || is_process_running("aethershell.exe")) && !is_explorer_shell() {
@@ -125,7 +124,7 @@ pub(crate) fn start_aether_shell(dir: &Path) -> String {
         && gov_cfg.profile != crate::gov_logic::GovernorProfile::Off
         && !is_process_running("aethergov.exe")
     {
-        let started = std::process::Command::new(&gov_exe).args(["run", "--hidden"]).current_dir(dir).creation_flags(CREATE_NO_WINDOW).spawn();
+        let started = aether_core::start::Command::new(&gov_exe).args(["run", "--hidden"]).current_dir(dir).creation_flags(CREATE_NO_WINDOW).spawn();
         aether_core::save::noted("aethergov.exe", started);
     }
 
@@ -134,7 +133,7 @@ pub(crate) fn start_aether_shell(dir: &Path) -> String {
     let boot_exe = dir.join("aetherboot.exe");
     if boot_exe.is_file() {
         let arg = if is_explorer_shell() { "--switch" } else { "--no-startup" };
-        return match std::process::Command::new(&boot_exe).arg(arg).current_dir(dir).spawn() {
+        return match aether_core::start::Command::new(&boot_exe).arg(arg).current_dir(dir).spawn() {
             Ok(_) => "AetherRS is taking over the desktop…".into(),
             Err(_) => "AetherRS could not be started".into(),
         };
@@ -144,7 +143,7 @@ pub(crate) fn start_aether_shell(dir: &Path) -> String {
     if !shell_exe.is_file() {
         return format!("aethershell.exe not found in {}", dir.display());
     }
-    match std::process::Command::new(&shell_exe).current_dir(dir).spawn() {
+    match aether_core::start::Command::new(&shell_exe).current_dir(dir).spawn() {
         Ok(_) => "AetherRS started".into(),
         Err(_) => "AetherRS could not be started".into(),
     }

@@ -49,7 +49,7 @@ pub fn open_folder_window(path: &Path) -> bool {
     let ps = path.to_string_lossy();
     if crate::programs::apps::files_own() {
         let exe = aether_core::log::exe_dir().join("aetherfiles.exe");
-        if exe.is_file() && std::process::Command::new(&exe).arg(path).spawn().is_ok() {
+        if exe.is_file() && aether_core::start::Command::new(&exe).arg(path).spawn().is_ok() {
             return true;
         }
     }
@@ -65,7 +65,7 @@ pub fn reveal_path(path: &Path) -> bool {
     if crate::programs::apps::files_own() {
         let exe = aether_core::log::exe_dir().join("aetherfiles.exe");
         if exe.is_file()
-            && std::process::Command::new(&exe)
+            && aether_core::start::Command::new(&exe)
                 .args(["--select", &path.to_string_lossy()])
                 .spawn()
                 .is_ok()
@@ -112,7 +112,7 @@ pub fn activate_file_smart(owner: HWND, path: &Path) -> bool {
     }
     let exe = aether_core::log::exe_dir().join("aetherfiles.exe");
     exe.is_file()
-        && std::process::Command::new(&exe)
+        && aether_core::start::Command::new(&exe)
             .args(["--openwith", &path.to_string_lossy()])
             .spawn()
             .is_ok()

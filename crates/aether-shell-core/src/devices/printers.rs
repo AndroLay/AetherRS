@@ -850,7 +850,7 @@ pub fn open_in_slicer(path: &Path, slicer: Option<&SlicerApp>) -> bool {
     let list = installed_slicers();
     let target = slicer.or_else(|| list.first());
     let Some(app) = target else { return false };
-    std::process::Command::new(&app.exe).arg(path).spawn().is_ok()
+    aether_core::start::Command::new(&app.exe).arg(path).spawn().is_ok()
 }
 
 fn read_dev_str(
@@ -1150,7 +1150,6 @@ fn extract_mdns_printer_name(pkt: &[u8]) -> Option<String> {
 /// Add a Wi-Fi / LAN printer by its address with the IPP support of Windows, only after a click.
 /// Falls back to Windows' Add Printer wizard if permissions or driver binding require user elevation.
 pub fn add_network_printer_ip(ip: &str, name: &str) -> Result<String, String> {
-    use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let ip = ip.trim();
     if ip.parse::<std::net::IpAddr>().is_err() {
@@ -1171,7 +1170,7 @@ pub fn add_network_printer_ip(ip: &str, name: &str) -> Result<String, String> {
          }}; \
          throw 'no answer by IPP'"
     );
-    let out = std::process::Command::new("powershell.exe")
+    let out = aether_core::start::Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &ps])
         .creation_flags(CREATE_NO_WINDOW)
         .output();

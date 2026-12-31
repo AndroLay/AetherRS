@@ -2,7 +2,6 @@
 //! status tick asks once a minute. Only the change from day to night does something, so what is chosen by hand stays
 //! until then.
 
-use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::SeqCst};
 use windows::Win32::UI::WindowsAndMessaging::HWND_BROADCAST;
 use aether_shell_rt::prefs::{ini_int, ini_string};
@@ -114,7 +113,7 @@ pub fn look(changed: bool) {
         let done = if themed && !name.is_empty() {
             let exe = crate::log::exe_dir().join("aethersettings.exe");
             exe.is_file()
-                && std::process::Command::new(exe)
+                && aether_core::start::Command::new(exe)
                     .args(["--bg-theme", &name])
                     .creation_flags(0x0800_0000)
                     .status()

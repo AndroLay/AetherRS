@@ -180,7 +180,6 @@ pub fn close_user_apps_gracefully(exclude_self: bool, timeout_ms: u64) -> Vec<(&
 /// (`aethershell`, `aetherboot`, `aetherisland`, `aetherwidgets`, `aethergov`, `aetherguard`, and
 /// optionally `aetherwall`). Open user apps (`USER_APP_PROCESSES`) are NEVER closed or killed.
 pub fn stop_desktop_shell_only(dir: &Path, stop_livewall: bool) -> (usize, bool) {
-    use std::os::windows::process::CommandExt;
     use windows::Win32::System::Threading::{TerminateProcess, PROCESS_TERMINATE};
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -196,7 +195,7 @@ pub fn stop_desktop_shell_only(dir: &Path, stop_livewall: bool) -> (usize, bool)
     let shell_exe = dir.join("aethershell.exe");
     if is_process_running("aethershell.exe") {
         if shell_exe.is_file() {
-            if let Ok(mut child) = std::process::Command::new(&shell_exe)
+            if let Ok(mut child) = aether_core::start::Command::new(&shell_exe)
                 .arg("--exit")
                 .current_dir(dir)
                 .creation_flags(CREATE_NO_WINDOW)
@@ -273,7 +272,7 @@ pub fn stop_desktop_shell_only(dir: &Path, stop_livewall: bool) -> (usize, bool)
 
     let gov_exe = dir.join("aethergov.exe");
     if is_process_running("aethergov.exe") && gov_exe.is_file() {
-        let _ = std::process::Command::new(&gov_exe)
+        let _ = aether_core::start::Command::new(&gov_exe)
             .arg("restore")
             .current_dir(dir)
             .creation_flags(CREATE_NO_WINDOW)

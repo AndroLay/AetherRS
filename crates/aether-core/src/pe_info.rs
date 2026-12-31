@@ -219,7 +219,7 @@ pub fn open_classic_control_panel() -> bool {
         .map(|r| std::path::PathBuf::from(r).join("System32"))
         .unwrap_or_else(|_| std::path::PathBuf::from(r"C:\Windows\System32"));
     let rundll = sys32.join("rundll32.exe");
-    std::process::Command::new(rundll)
+    crate::start::Command::new(rundll)
         .args(["shell32.dll,Control_RunDLL"])
         .spawn()
         .is_ok()

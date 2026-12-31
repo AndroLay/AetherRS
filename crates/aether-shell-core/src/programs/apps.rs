@@ -214,7 +214,7 @@ pub fn exe_path(app: &App) -> PathBuf {
 /// Open a text file in AetherRS Notepad. False when it isn't there.
 pub fn edit_text(path: &str) -> bool {
     let exe = exe_path(&NOTEPAD);
-    exe.is_file() && std::process::Command::new(exe).arg(path).spawn().is_ok()
+    exe.is_file() && aether_core::start::Command::new(exe).arg(path).spawn().is_ok()
 }
 
 /// Switched on in AetherRS Settings and installed.
@@ -263,13 +263,13 @@ pub fn open_file(target: &str) -> bool {
         return false;
     }
     let Some(app) = handler_for(t) else { return false };
-    std::process::Command::new(exe_path(app)).arg(t).spawn().is_ok()
+    aether_core::start::Command::new(exe_path(app)).arg(t).spawn().is_ok()
 }
 
 /// Launch AetherRS Task Manager when `[apps] taskmgr` replaces Windows Task Manager, falling back to `taskmgr.exe`.
 pub fn launch_taskmgr(page: Option<&str>) {
     if replaces_windows(&TASKMGR) {
-        let mut cmd = std::process::Command::new(exe_path(&TASKMGR));
+        let mut cmd = aether_core::start::Command::new(exe_path(&TASKMGR));
         if let Some(p) = page {
             cmd.arg(format!("--page={p}"));
         }
@@ -277,7 +277,7 @@ pub fn launch_taskmgr(page: Option<&str>) {
             return;
         }
     }
-    let mut cmd = std::process::Command::new("taskmgr.exe");
+    let mut cmd = aether_core::start::Command::new("taskmgr.exe");
     if page == Some("startup") {
         cmd.args(["/0", "/startup"]);
     }
@@ -360,11 +360,11 @@ pub fn show_side_by_side_entry(exe: &str) -> bool {
 /// Start a program. In the taskbar this happens on a thread of its own: Windows can take a second or more for it (a
 /// virus scan of a new file, a sleeping disk), and the taskbar must not wait. Other programs may end right after, so
 /// there it is done at once.
-fn start(cmd: &mut std::process::Command) -> bool {
+fn start(cmd: &mut aether_core::start::Command) -> bool {
     if crate::links::shell_ipc::shell_msg_window().is_none() {
         return cmd.spawn().is_ok();
     }
-    let mut own = std::process::Command::new(cmd.get_program());
+    let mut own = aether_core::start::Command::new(cmd.get_program());
     own.args(cmd.get_args());
     aether_core::background::aside("launch", move || {
         if let Err(e) = own.spawn() {
@@ -581,7 +581,7 @@ pub fn open_control_panel() -> bool {
     let exe = exe_path(&ADMIN);
     replaces_windows(&ADMIN)
         && exe.is_file()
-        && start(std::process::Command::new(exe).args(["--page=control", "--standalone"]))
+        && start(aether_core::start::Command::new(exe).args(["--page=control", "--standalone"]))
 }
 
 /// Intercept built-in Windows app launches (Start, search, Run, Win+X, notch, widgets, `.lnk`, `ms-settings:`)
@@ -596,14 +596,14 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     if leaf == "aethersettings.exe" {
         let p = aether_core::ini::install_dir().join("aethersettings.exe");
         if p.is_file() {
-            return start(&mut std::process::Command::new(p));
+            return start(&mut aether_core::start::Command::new(p));
         }
     }
     if leaf == "aetherfiles.exe" {
         if files_own() {
             let p = aether_core::ini::install_dir().join("aetherfiles.exe");
             if p.is_file() {
-                let mut cmd = std::process::Command::new(p);
+                let mut cmd = aether_core::start::Command::new(p);
                 if let Some(a) = args {
                     let a = a.trim().trim_matches('"');
                     if !a.is_empty() {
@@ -617,7 +617,7 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
     }
     if let Some(app) = app_by_exe(leaf) {
         if enabled(app) {
-            let mut cmd = std::process::Command::new(exe_path(app));
+            let mut cmd = aether_core::start::Command::new(exe_path(app));
             if let Some(a) = args {
                 let a = a.trim().trim_matches('"');
                 if !a.is_empty() {
@@ -642,7 +642,7 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
 
     match matched {
         BuiltinTarget::App(app) if replaces_windows(app) => {
-            let mut cmd = std::process::Command::new(exe_path(app));
+            let mut cmd = aether_core::start::Command::new(exe_path(app));
             if app.key == TASKMGR.key {
                 if let Some(a) = args {
                     let al = a.to_ascii_lowercase();
@@ -675,7 +675,7 @@ pub fn open_builtin(target: &str, args: Option<&str>) -> bool {
         BuiltinTarget::Explorer if files_replace_mode() => {
             let p = aether_core::ini::install_dir().join("aetherfiles.exe");
             if p.is_file() {
-                start(&mut std::process::Command::new(p))
+                start(&mut aether_core::start::Command::new(p))
             } else {
                 false
             }
@@ -694,12 +694,12 @@ pub fn open_builtin_by_name(display_name: &str) -> bool {
     };
     match matched {
         BuiltinTarget::App(app) if replaces_windows(app) => {
-            start(&mut std::process::Command::new(exe_path(app)))
+            start(&mut aether_core::start::Command::new(exe_path(app)))
         }
         BuiltinTarget::Explorer if files_replace_mode() => {
             let p = aether_core::ini::install_dir().join("aetherfiles.exe");
             if p.is_file() {
-                start(&mut std::process::Command::new(p))
+                start(&mut aether_core::start::Command::new(p))
             } else {
                 false
             }

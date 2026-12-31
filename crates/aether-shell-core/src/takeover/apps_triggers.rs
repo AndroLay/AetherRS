@@ -9,7 +9,6 @@
 //!
 //! Exits automatically if the user switches out of `Apps only` mode or turns `[apps] triggers` off.
 
-use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 
@@ -103,7 +102,7 @@ pub fn sync(dir: &Path, startup_with_windows: bool) {
         crate::reg::delete_value(RUN_KEY, RUN_VAL);
     }
     if !is_running() {
-        let _ = std::process::Command::new(&exe)
+        let _ = aether_core::start::Command::new(&exe)
             .arg("triggers")
             .current_dir(dir)
             .creation_flags(CREATE_NO_WINDOW)
@@ -316,11 +315,11 @@ pub fn run() -> i32 {
     // Keep GitHub update checks & first-run onboarding working in Apps-only mode without linking `aether_settings`.
     let settings_exe = dir.join("aethersettings.exe");
     if settings_exe.is_file() {
-        let _ = std::process::Command::new(&settings_exe)
+        let _ = aether_core::start::Command::new(&settings_exe)
             .arg("--bg-auto-update")
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
-        let _ = std::process::Command::new(&settings_exe)
+        let _ = aether_core::start::Command::new(&settings_exe)
             .arg("--bg-setup-if-new")
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();

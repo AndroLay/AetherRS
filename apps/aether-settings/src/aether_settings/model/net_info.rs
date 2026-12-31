@@ -7,7 +7,6 @@
 //! - Proxy settings (`HKCU\...\Internet Settings`: AutoDetect, AutoConfigURL, ProxyEnable, ProxyServer, ProxyOverride)
 //! - Dial-up connections (`rasphone.pbk`)
 
-use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -83,7 +82,7 @@ pub fn refresh_async(force: bool) {
 }
 
 fn run_cmd(exe: &str, args: &[&str]) -> String {
-    std::process::Command::new(exe)
+    aether_core::start::Command::new(exe)
         .args(args)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
@@ -341,7 +340,7 @@ pub fn forget_wifi_profile(profile: &str) -> Result<String, String> {
     if p.is_empty() || p.contains('"') || p.contains('\n') {
         return Err("Invalid Wi-Fi profile name".into());
     }
-    let out = std::process::Command::new("netsh")
+    let out = aether_core::start::Command::new("netsh")
         .args(["wlan", "delete", "profile", &format!("name={p}")])
         .creation_flags(CREATE_NO_WINDOW)
         .output()

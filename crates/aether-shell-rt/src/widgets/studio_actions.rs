@@ -1,6 +1,5 @@
 //! Edit Desktop: what a click does, styles, packages, dragging.
 
-use std::os::windows::process::CommandExt;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use aether_core::few::SortFew;
 use crate::bar::{PILLS, WG_MODE, WG_PILL};
@@ -130,7 +129,7 @@ fn studio_pack(id: &str, name: &str, category: &str, about: &str, files: &[(&str
         let out = desk.unwrap_or(dir).join(format!("{id}.aetherpack"));
         // The same command that creators use. It checks the finished package too, and the shell doesn't have to carry
         // the code for packages.
-        let made = std::process::Command::new(home.join("aether.exe"))
+        let made = aether_core::start::Command::new(home.join("aether.exe"))
             .args(["pack", "export"])
             .args([&from, &out])
             .creation_flags(CREATE_NO_WINDOW.0)

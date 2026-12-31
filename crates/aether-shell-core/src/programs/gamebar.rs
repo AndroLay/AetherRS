@@ -197,14 +197,13 @@ pub fn start_repair(manifest: Option<PathBuf>) -> bool {
         s.done = None;
     }
     let spawned = aether_core::background::aside("aether-gamebar-repair", move || {
-        use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
         // 1) Official per-user registration by package family name (works for bundles and split resources).
         let ps_family = format!(
             "Add-AppxPackage -RegisterByFamilyName -MainPackage '{FAMILY}'"
         );
-        let _ = std::process::Command::new("powershell.exe")
+        let _ = aether_core::start::Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &ps_family])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
@@ -218,7 +217,7 @@ pub fn start_repair(manifest: Option<PathBuf>) -> bool {
                 let ps_reg = format!(
                     "Add-AppxPackage -DisableDevelopmentMode -Register '{escaped}'"
                 );
-                let _ = std::process::Command::new("powershell.exe")
+                let _ = aether_core::start::Command::new("powershell.exe")
                     .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &ps_reg])
                     .creation_flags(CREATE_NO_WINDOW)
                     .output();

@@ -4,7 +4,6 @@
 
 use crate::reg;
 use crate::wide::{pcw, to_wide_z};
-use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -19,7 +18,7 @@ static ASKING: AtomicU32 = AtomicU32::new(0);
 fn revert_theme_via_settings() -> bool {
     let exe = crate::log::exe_dir().join("aethersettings.exe");
     exe.is_file()
-        && std::process::Command::new(exe)
+        && aether_core::start::Command::new(exe)
             .arg("--bg-theme-back")
             .creation_flags(0x0800_0000)
             .status()

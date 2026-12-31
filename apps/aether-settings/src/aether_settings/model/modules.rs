@@ -502,7 +502,6 @@ pub fn apply_smart_preset(store: &Store, idx: usize) -> String {
 }
 
 fn set_governor_running(enable: bool, dir: &Path) -> String {
-    use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let gov = dir.join("aethergov.exe");
     if !gov.is_file() {
@@ -510,7 +509,7 @@ fn set_governor_running(enable: bool, dir: &Path) -> String {
     }
     if !enable {
         let _ = terminate_by_name("aethergov.exe");
-        let _ = std::process::Command::new(&gov).arg("restore").current_dir(dir).creation_flags(CREATE_NO_WINDOW).output();
+        let _ = aether_core::start::Command::new(&gov).arg("restore").current_dir(dir).creation_flags(CREATE_NO_WINDOW).output();
         return "The background app optimizer is off".into();
     }
     let store = Store::new();
@@ -520,7 +519,7 @@ fn set_governor_running(enable: bool, dir: &Path) -> String {
     if is_process_running("aethergov.exe") {
         return "The background app optimizer is on already".into();
     }
-    match std::process::Command::new(&gov)
+    match aether_core::start::Command::new(&gov)
         .args(["run", "--hidden"])
         .current_dir(dir)
         .creation_flags(CREATE_NO_WINDOW)
@@ -532,13 +531,12 @@ fn set_governor_running(enable: bool, dir: &Path) -> String {
 }
 
 pub(crate) fn gov_apply_now(dir: &Path) -> String {
-    use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let gov = dir.join("aethergov.exe");
     if !gov.is_file() {
         return "aethergov.exe not found in install folder".into();
     }
-    match std::process::Command::new(&gov).arg("apply").current_dir(dir).creation_flags(CREATE_NO_WINDOW).output() {
+    match aether_core::start::Command::new(&gov).arg("apply").current_dir(dir).creation_flags(CREATE_NO_WINDOW).output() {
         Ok(o) => {
             let line = String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("Memory was freed").trim().to_string();
             if line.is_empty() { "Memory was freed".into() } else { line }
@@ -548,13 +546,12 @@ pub(crate) fn gov_apply_now(dir: &Path) -> String {
 }
 
 pub(crate) fn gov_restore_now(dir: &Path) -> String {
-    use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let gov = dir.join("aethergov.exe");
     if !gov.is_file() {
         return "aethergov.exe not found in install folder".into();
     }
-    let ok = std::process::Command::new(&gov).arg("restore").current_dir(dir).creation_flags(CREATE_NO_WINDOW).status().is_ok_and(|s| s.success());
+    let ok = aether_core::start::Command::new(&gov).arg("restore").current_dir(dir).creation_flags(CREATE_NO_WINDOW).status().is_ok_and(|s| s.success());
     if ok {
         "All apps run at normal speed again".into()
     } else {
