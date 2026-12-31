@@ -41,6 +41,7 @@ pub mod proc;
 pub mod procs;
 pub mod profile;
 pub mod reg;
+pub mod reg_watch;
 pub mod save;
 pub mod screens;
 pub mod scroll_math;
